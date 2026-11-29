@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # The steps of .github/workflows/deploy-hub.yml that decide and tell: whether a push changed
 # what runs in the VM, what a build is made of, and the GitHub Deployment the VM's updater
-# installs from (docs/spec/11-deploy.md).
+# installs from.
 #   scripts/deploy-hub.sh changed <base> <head>      exit 0 when the hub has to be deployed, 1 when not
 #   scripts/deploy-hub.sh package <sha>              bin/ → dist/vm-<sha>/ with SHA256SUMS
 #   scripts/deploy-hub.sh deployment <sha> <run id>  create the deployment, queued for the VM

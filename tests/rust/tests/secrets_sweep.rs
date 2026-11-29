@@ -1,4 +1,4 @@
-//! The secrets of a host never leave their files (docs/spec/14-security.md). This runs every
+//! The secrets of a host never leave their files. This runs every
 //! host command of the CLI on a host that is set up — with passwords, a GitHub token and the
 //! secrets `devbox up` makes itself — and looks for each of them in everything the commands
 //! print, in the arguments and environment of every program they run (which other users of

@@ -1,5 +1,5 @@
 #!/bin/sh
-# Builds what a computer downloads to reach a devbox over SSH (docs/spec/18-ssh.md): the
+# Builds what a computer downloads to reach a devbox over SSH: the
 # devbox-ssh client for macOS and Linux on both architectures, gzip-compressed, and SHA256SUMS
 # naming each build as its .gz and as the unpacked program.
 #   scripts/build-ssh-client.sh <directory> [version]

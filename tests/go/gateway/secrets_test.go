@@ -9,7 +9,7 @@ import (
 	"testing"
 )
 
-// The secrets of a host never leave their files (docs/spec/14-security.md). This drives every
+// The secrets of a host never leave their files. This drives every
 // surface of the gateway that says something — each endpoint with and without a login, the
 // boot screen, the SSH host's page, script and pairing, an SSH session, its log, the files it
 // keeps — and looks for each secret in all of it.

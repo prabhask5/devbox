@@ -58,7 +58,7 @@ go_() { step "go test"; go test -race -p 2 ./...; }
 
 rust() { step "cargo test"; cargo test --workspace --locked; }
 
-# What moi needs of the library crates it embeds (docs/spec/12-moi.md): they build with moi's
+# What moi needs of the library crates it embeds: they build with moi's
 # toolchain, work through moi's host, bring nothing moi's policy refuses, and can be published.
 compat() {
   local consumer=tests/compat/moi-consumer msrv

@@ -9,7 +9,7 @@ import (
 	"github.com/prabhask5/devbox/internal/proto"
 )
 
-// What a terminal that waits for the VM is shown (spec 18, "Boot-aware UX"). Everything here
+// What a terminal that waits for the VM is shown. Everything here
 // is text made from a view of the wake: nothing reads a clock or a connection, so every
 // transcript can be tested byte for byte.
 

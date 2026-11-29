@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Makes the files of an ssh-v* release (docs/spec/11-deploy.md, 18-ssh.md): the four client
+# Makes the files of an ssh-v* release: the four client
 # builds, the setup script whose default client base is this very release, and SHA256SUMS.
 #   scripts/release-ssh-client.sh <tag> <directory>
 # moi's printed command runs the setup script from the release, so what is in it is a public

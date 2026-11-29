@@ -412,7 +412,7 @@ func TestASessionThatLostItsTagIsTaggedAgain(t *testing.T) {
 
 // The keys the app's answer buttons send are what the agents' own prompts take. Claude Code's
 // are checked against screens recorded from the running agent (tests/fixtures/hooks/screens,
-// docs/spec/05-agents-and-hooks.md says how to record them again).
+// tests/fixtures/hooks/README.md says how to record them again).
 func TestClaudesAnswerKeysAreWhatItsRecordedPromptsTake(t *testing.T) {
 	adapter, _ := hub.AdapterByID("claude")
 	keys := map[string]string{}

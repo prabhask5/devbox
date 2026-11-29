@@ -1,6 +1,6 @@
 # What moi does with devbox, in small: a crate outside the workspace that depends on devbox's
 # library crates, drives them through a copy of moi's `host::Host`, and is built with moi's
-# toolchain and checked against moi's dependency policy (docs/spec/12-moi.md).
+# toolchain and checked against moi's dependency policy.
 [package]
 name = "moi-consumer"
 version = "0.0.0"

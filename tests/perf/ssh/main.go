@@ -1,4 +1,4 @@
-// Command ssh measures the gateway's SSH server against its budgets (docs/spec/13-performance.md):
+// Command ssh measures the gateway's SSH server against its budgets:
 // what the relay adds to a keystroke, how fast it carries bulk data, how long it takes to start
 // relaying to a VM that is awake, and how much memory the client uses while it proxies.
 package main

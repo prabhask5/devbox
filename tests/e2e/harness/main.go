@@ -1,4 +1,4 @@
-// Command harness runs the devbox stack for end-to-end tests (docs/spec/15-testing.md): a fake
+// Command harness runs the devbox stack for end-to-end tests: a fake
 // Incus, the real gateway, a fake VM (code-server, the hub, sshd) and a fake push service,
 // behind a TLS front that plays Traefik. Browser tests reach the editor and the agents app on two HTTPS ports and steer
 // the fakes through a small control API.

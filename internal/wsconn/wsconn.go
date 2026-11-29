@@ -1,5 +1,5 @@
 // Package wsconn carries one byte stream in a WebSocket (RFC 6455): SSH from anywhere, as
-// docs/spec/18-ssh.md describes it. Every binary message holds the next bytes of the stream;
+// docs/ssh.md describes it. Every binary message holds the next bytes of the stream;
 // where one message ends and the next begins means nothing. It is the convention Cloudflare
 // Tunnel speaks for its ssh:// and tcp:// ingress, so either end can be one of those.
 //

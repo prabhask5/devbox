@@ -22,7 +22,7 @@ import (
 	"github.com/prabhask5/devbox/internal/wsconn"
 )
 
-// What the SSH host serves besides SSH itself (spec 18): a page that says what it is, the
+// What the SSH host serves besides SSH itself: a page that says what it is, the
 // setup script with this devbox's values filled in, the client that script installs, and
 // pairing. None of it carries a secret, and none of it wakes the VM.
 

@@ -11,7 +11,7 @@ async function signIn(page: Page, password: string) {
   await page.getByRole("button", { name: "Wake" }).click();
 }
 
-// Scenario 1 (docs/spec/15-testing.md): asleep → visit the editor → password → phases → the page.
+// Scenario 1: asleep → visit the editor → password → phases → the page.
 test("an asleep devbox wakes on sign-in and opens the page that was asked for", async ({
   page,
   request,

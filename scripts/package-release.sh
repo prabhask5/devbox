@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Makes the files of a v* release from the binaries of scripts/ci.sh build (docs/spec/11-deploy.md):
+# Makes the files of a v* release from the binaries of scripts/ci.sh build:
 #   scripts/package-release.sh <tag> <directory of binaries> <directory to fill>
 # For each of amd64 and arm64: devbox-linux-<arch> (what install.sh installs on the host),
 # devbox-gateway-linux-<arch>, devbox-hub-linux-<arch>, and devbox-vm-linux-<arch>.tar.gz with its

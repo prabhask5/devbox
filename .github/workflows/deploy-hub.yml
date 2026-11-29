@@ -3,7 +3,7 @@ name: Deploy hub
 # Every push to main that changes what runs in the VM, once CI has passed for it: build the
 # hub and the devbox CLI, keep the build as a workflow artifact with a provenance attestation,
 # and create a GitHub Deployment in the `agents-hub` environment. The updater in the VM
-# (`devbox-hub update`) installs it and reports how it went (docs/spec/11-deploy.md). Nothing
+# (`devbox-hub update`) installs it and reports how it went. Nothing
 # here publishes a release.
 
 on:

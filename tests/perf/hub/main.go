@@ -1,4 +1,4 @@
-// Command hub measures the hub's performance budgets (docs/spec/13-performance.md) and appends
+// Command hub measures the hub's performance budgets and appends
 // the results to the file scripts/budgets.sh reads: how long the hook relay holds up an agent,
 // as the agent experiences it — the whole `devbox-hub event` process, start to exit, against a
 // running hub — how much a phone downloads to start the app, how soon a phone is told of an

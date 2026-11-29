@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Builds the gateway image and checks what docs/spec/11-deploy.md promises: it is small, runs as
+# Builds the gateway image and checks what docs/deploy-gateway.md promises: it is small, runs as
 # an unprivileged user, starts without any config, says so on its health endpoint, passes its own
 # health check, knows the commit it was built from, and stops cleanly. Needs Docker.
 #   scripts/check-image.sh            check

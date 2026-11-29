@@ -1,4 +1,4 @@
-// Command gateway measures the gateway's performance budgets (docs/spec/13-performance.md) on
+// Command gateway measures the gateway's performance budgets on
 // loopback against a fake Incus and a fake VM, and appends the results to the file
 // scripts/budgets.sh reads. Each result is the median of five runs.
 package main

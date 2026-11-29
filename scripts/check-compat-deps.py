@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Checks what devbox's library crates bring into moi (docs/spec/12-moi.md).
+"""Checks what devbox's library crates bring into moi.
 
 Reads `cargo metadata` of tests/compat/moi-consumer, resolved with moi's own direct
 dependencies next to devbox's library crates, and fails when:

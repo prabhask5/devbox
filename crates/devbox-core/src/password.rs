@@ -4,7 +4,7 @@
 
 use argon2::{Algorithm, Argon2, Params, Version};
 
-// Parameters for new hashes (docs/spec/14-security.md).
+// Parameters for new hashes.
 const MEMORY_KIB: u32 = 64 * 1024;
 const PASSES: u32 = 3;
 const LANES: u32 = 1;

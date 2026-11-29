@@ -31,7 +31,7 @@ async function open(page: Page) {
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Agents");
 }
 
-// Scenario 2 (docs/spec/15-testing.md): sign in, start a session, the agent asks for permission →
+// Scenario 2: sign in, start a session, the agent asks for permission →
 // a push arrives → its link opens the session → Yes → the agent goes on → it stops → a second push.
 test("an agent asks, the phone is told, one tap answers, and the end of the turn is announced", async ({
   page,

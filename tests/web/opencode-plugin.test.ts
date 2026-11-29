@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { expect, test } from "vitest";
 
-// The plugin devbox installs into opencode (docs/spec/05-agents-and-hooks.md), run as opencode
+// The plugin devbox installs into opencode, run as opencode
 // runs it: its exported function is called with the project's directory, and what it returns
 // is called with opencode's events — `event` with { type, properties }, `tool.execute.before`
 // with { tool, sessionID, callID }, `chat.message` with the message and its parts. The relay is

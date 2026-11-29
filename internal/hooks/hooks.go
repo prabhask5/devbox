@@ -1,5 +1,5 @@
 // Package hooks installs the configuration that makes each agent report its lifecycle to the
-// hub: every hook runs `devbox-hub event <agent> <Event>` (docs/spec/05-agents-and-hooks.md).
+// hub: every hook runs `devbox-hub event <agent> <Event>`.
 // Installing is idempotent and never removes what the owner configured.
 package hooks
 

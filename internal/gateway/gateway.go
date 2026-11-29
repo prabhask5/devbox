@@ -1,6 +1,6 @@
 // Package gateway is the front door of a devbox: it proxies the editor and the agents app to
 // the VM, wakes the VM when someone arrives, puts it to sleep when idle, proxies SSH, and
-// reports health. See docs/spec/02-gateway.md.
+// reports health.
 package gateway
 
 import (

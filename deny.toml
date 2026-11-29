@@ -1,4 +1,4 @@
-# Supply-chain policy (docs/spec/14-security.md): advisories, permissive licenses, crates.io only.
+# Supply-chain policy: advisories, permissive licenses, crates.io only.
 [graph]
 all-features = true
 

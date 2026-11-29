@@ -6,8 +6,6 @@ devbox is public and the same for everyone. **Everything personal** — your she
 sudo devbox up --domain example.com --dotfiles git@github.com:you/dotfiles
 ```
 
-(The contract is specified in [spec 10](spec/10-dotfiles.md); this page is the guide.)
-
 ## What devbox does with your dotfiles
 
 1. Clones the repo to `~/dotfiles` in the VM (with the VM user's GitHub credentials).

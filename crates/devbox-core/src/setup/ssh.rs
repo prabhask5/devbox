@@ -1,5 +1,5 @@
 //! `devbox ssh keys` and `devbox ssh status`: the computers that may log in through the
-//! gateway's SSH server, and how that server stands (docs/spec/18-ssh.md). The keys are the
+//! gateway's SSH server, and how that server stands. The keys are the
 //! lines of `ssh/authorized_keys` in the gateway's state directory, which the gateway reads
 //! again whenever it changes; the file keeps its owner and stays private.
 

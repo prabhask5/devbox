@@ -1,5 +1,5 @@
 // Command context measures the developer context's performance budget
-// (docs/spec/13-performance.md) and appends the result to the file scripts/budgets.sh reads:
+// and appends the result to the file scripts/budgets.sh reads:
 // how long `devbox context` takes on eleven repositories without the network and without the
 // AI summary.
 package main

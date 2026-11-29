@@ -1,5 +1,5 @@
 //! The adapter: `devbox_core::system::System` implemented by a moi host. Every method is the
-//! moi method of the same name (the table in docs/spec/12-moi.md); only the types differ.
+//! moi method of the same name; only the types differ.
 
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};

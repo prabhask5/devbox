@@ -1,4 +1,4 @@
-//! Property tests for what devbox parses from files the owner writes (docs/spec/14-security.md):
+//! Property tests for what devbox parses from files the owner writes:
 //! whatever a config file holds, every parser answers with a config or with the problems of the
 //! file — it never panics and never blames its own contracts. The inputs are the fixture files
 //! with random damage, which reach further into the parsers than random text does, and random

@@ -1,4 +1,4 @@
-// Command sync measures the repo sync's performance budget (docs/spec/13-performance.md) and
+// Command sync measures the repo sync's performance budget and
 // appends the result to the file scripts/budgets.sh reads: how long `devbox sync` takes on
 // eleven repositories with local upstreams when there is nothing to pull — what every wake
 // pays before the editor opens.

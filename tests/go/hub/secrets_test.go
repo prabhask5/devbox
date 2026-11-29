@@ -14,7 +14,7 @@ import (
 	"github.com/prabhask5/devbox/internal/hub"
 )
 
-// The hub's secrets never leave their file (docs/spec/14-security.md). This drives every
+// The hub's secrets never leave their file. This drives every
 // surface of the hub that says something — the app's API signed in and not, the gateway's
 // endpoints with and without the token, its own socket, its log, what it keeps on disk — and
 // looks for each secret in all of it.

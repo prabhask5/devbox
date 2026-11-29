@@ -460,7 +460,7 @@ fn public_checks(system: &dyn System, config: &Value, checks: &mut Checks) {
 }
 
 /// SSH, as seen from inside the VM: it lets the gateway's own key in, and is the VM the
-/// gateway expects (spec 18).
+/// gateway expects.
 fn ssh_checks(
     system: &dyn System,
     paths: &Paths,

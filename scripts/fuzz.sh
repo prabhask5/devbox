@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Searches for inputs that break what devbox parses from outside itself (docs/spec/14-security.md): every Go
+# Searches for inputs that break what devbox parses from outside itself: every Go
 # fuzz target for a while, and the property tests of the Rust config parsers with many more cases than a
 # usual run. The seeds of the fuzz targets run with every `go test`; this goes further, nightly in CI.
 #   scripts/fuzz.sh [seconds per target, default 60]
