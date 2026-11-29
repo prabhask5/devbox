@@ -89,7 +89,7 @@ phone / browser / ssh ─► Traefik ─► devbox-gateway (host, Docker) ─┬
 
 **Do I need Dokploy or Cloudflare?** No. The gateway is a plain container (`docker compose`, or the image `ghcr.io/prabhask5/devbox-gateway`), and any DNS that reaches your Traefik works.
 
-**Is it safe to put this on the internet?** That is what it is built for: every public surface asks for a credential, only the gateway can reach the VM, SSH takes paired keys only, and secrets stay in two files that nothing prints. The details are in [docs/security.md](docs/security.md). Report problems privately ([SECURITY.md](SECURITY.md)).
+**Is it safe to put this on the internet?** That is what it is built for: every public surface asks for a credential, only the gateway can reach the VM, SSH takes paired keys only, and secrets stay in two files that nothing prints. The details are in [docs/security.md](docs/security.md). Report a vulnerability privately: the repository's Security tab → "Report a vulnerability".
 
 **More than one person, or more than one VM?** No: one owner, one VM per server.
 

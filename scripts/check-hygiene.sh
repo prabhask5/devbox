@@ -72,7 +72,7 @@ elif [[ ${HYGIENE_DENYLIST_REQUIRED:-} == 1 ]]; then
 else
   echo "HYGIENE_DENYLIST is not set: personal identifiers are not looked for in this run"
 fi
-allowed='^(README\.md|CLAUDE\.md|SECURITY\.md|LICENSE|contracts|cmd|internal|crates|web|deploy|docs|tests|scripts|\.github|go\.mod|go\.sum|Cargo\.toml|Cargo\.lock|rust-toolchain\.toml|rustfmt\.toml|clippy\.toml|deny\.toml|\.golangci\.yml|budgets\.toml|\.gitignore|\.gitattributes|\.editorconfig|\.node-version|install\.sh)$'
+allowed='^(README\.md|CLAUDE\.md|LICENSE|contracts|cmd|internal|crates|web|deploy|docs|tests|scripts|\.github|go\.mod|go\.sum|Cargo\.toml|Cargo\.lock|rust-toolchain\.toml|rustfmt\.toml|clippy\.toml|deny\.toml|\.golangci\.yml|budgets\.toml|\.gitignore|\.gitattributes|\.editorconfig|\.node-version|install\.sh)$'
 hits=$(echo "$files" | cut -d/ -f1 | sort -u | grep -vE "$allowed" || true)
 [[ -n $hits ]] && problem "unexpected top-level paths:"$'\n'"$hits"
 
