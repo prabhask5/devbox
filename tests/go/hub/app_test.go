@@ -443,6 +443,9 @@ func TestPushSubscriptions(t *testing.T) {
 		a.do("GET", "/api/state", nil).json(t, &state)
 		return state.PushDevices == 1
 	})
+	// (The device that is still there gets its notification in its own time: the dead one
+	// being forgotten does not wait for it.)
+	eventually(t, "the third delivery, to the device that is left", func() bool { return len(service.Deliveries()) >= 3 })
 	if got := len(service.Deliveries()); got != 3 {
 		t.Errorf("%d deliveries", got)
 	}

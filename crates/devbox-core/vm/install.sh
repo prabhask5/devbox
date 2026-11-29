@@ -85,7 +85,8 @@ elif [ ! -x "$releases/$RELEASE/devbox-hub" ]; then
   curl -fsSL "$url" -o "$tmp/vm.tar.gz"
   curl -fsSL "$url.sha256" -o "$tmp/vm.tar.gz.sha256"
   (cd "$tmp" && echo "$(cut -d' ' -f1 vm.tar.gz.sha256)  vm.tar.gz" | sha256sum --check --quiet)
-  as_user tar -xzf "$tmp/vm.tar.gz" -C "$releases/$RELEASE" devbox-hub devbox
+  # Root downloaded it into a directory of its own; the user unpacks what root hands over.
+  as_user tar -xzf - -C "$releases/$RELEASE" devbox-hub devbox <"$tmp/vm.tar.gz"
   rm -rf "$tmp"
 fi
 as_user ln -sfn "releases/$RELEASE" "$home/.local/lib/devbox/current"

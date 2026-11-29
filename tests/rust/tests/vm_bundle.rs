@@ -18,13 +18,16 @@ impl Vm {
     fn new() -> Self {
         let dir = TempDir::new();
         let vm = Self { dir };
-        for path in ["home", "bundle", "stubs", "root/etc/sudoers.d", "root/usr/local/sbin"] {
+        for path in ["home", "bundle", "stubs", "tmp", "root/etc/sudoers.d", "root/usr/local/sbin"]
+        {
             std::fs::create_dir_all(vm.path(path)).unwrap();
         }
         copy_dir(&devbox_tests::repo(BUNDLE), &vm.path("bundle"));
         // sudo -u dev -H env VAR=… PATH=… program…: run the program, as the "user", with the
-        // stand-ins still in front.
-        vm.stub("sudo", "shift 3\n[ \"$1\" = env ] && shift\nwhile case \"$1\" in *=*) true ;; *) false ;; esac; do\n  case \"$1\" in PATH=*) export PATH=\"$STUBS:${1#PATH=}:$REAL_PATH\" ;; *) export \"$1\" ;; esac\n  shift\ndone\nexport HOME=\"$FAKE_HOME\"\nexec \"$@\"");
+        // stand-ins still in front. What root keeps in its temporary directories is root's
+        // alone: the user cannot open a file there, and a command that names one fails as it
+        // does in a real VM.
+        vm.stub("sudo", "for arg in \"$@\"; do case \"$arg\" in \"$TMPDIR\"/*) echo \"$arg: Permission denied\" >&2; exit 1 ;; esac; done\nshift 3\n[ \"$1\" = env ] && shift\nwhile case \"$1\" in *=*) true ;; *) false ;; esac; do\n  case \"$1\" in PATH=*) export PATH=\"$STUBS:${1#PATH=}:$REAL_PATH\" ;; *) export \"$1\" ;; esac\n  shift\ndone\nexport HOME=\"$FAKE_HOME\"\nexec \"$@\"");
         vm.stub("getent", "echo \"dev:x:1000:1000::$FAKE_HOME:/bin/bash\"");
         vm.stub("id", "echo 1000");
         vm.stub("dpkg", "echo amd64");
@@ -72,6 +75,7 @@ impl Vm {
             .env("FAKE_HOME", self.path("home"))
             .env("CALLS", self.path("calls"))
             .env("DEVBOX_ROOT", self.path("root"))
+            .env("TMPDIR", self.path("tmp"))
             .env("GIT_CONFIG_GLOBAL", self.home(".gitconfig"))
             .env("GIT_CONFIG_NOSYSTEM", "1")
             .output()
@@ -294,4 +298,74 @@ fn the_example_dotfiles_are_applied_as_their_manifest_says() {
     assert!(calls.contains("apt-get install -y -qq fd-find htop"), "{calls}");
     assert!(calls.contains("code-server --install-extension rust-lang.rust-analyzer"), "{calls}");
     assert!(!calls.contains("--install-extension #"), "{calls}");
+}
+
+/// Without binaries from the host, the installer downloads the release's archive for the VM,
+/// checks it against its checksum and unpacks it as the user.
+#[test]
+fn the_release_is_downloaded_checked_and_unpacked_when_the_host_brought_no_binaries() {
+    let vm = provisioned();
+    std::fs::remove_dir_all(vm.path("bundle/bin")).unwrap();
+    vm.write(
+        "bundle/env",
+        "DEVBOX_USER='dev'\nCODE_PORT=8080\nAGENTS=''\nRELEASE='v1.2.3'\nREPO='example/devbox'\n",
+    );
+    // The release, as scripts/package-release.sh makes it.
+    vm.write("release/devbox-hub", "#!/bin/sh\necho \"devbox-hub $*\" >> \"$CALLS\"\n");
+    vm.write("release/devbox", "#!/bin/sh\n");
+    let packed = |args: &[&str]| {
+        let status =
+            Command::new(args[0]).args(&args[1..]).current_dir(vm.path("release")).status();
+        assert!(status.unwrap().success(), "{args:?}");
+    };
+    packed(&["chmod", "755", "devbox-hub", "devbox"]);
+    packed(&["tar", "-czf", "devbox-vm-linux-amd64.tar.gz", "devbox-hub", "devbox"]);
+    packed(&[
+        "sh",
+        "-c",
+        "(sha256sum devbox-vm-linux-amd64.tar.gz 2>/dev/null || shasum -a 256 devbox-vm-linux-amd64.tar.gz) > devbox-vm-linux-amd64.tar.gz.sha256",
+    ]);
+    // curl -fsSL <url> -o <file>: the files of that release, and nothing else.
+    let release = vm.path("release");
+    vm.stub("curl", &format!("echo \"curl $2\" >> \"$CALLS\"\ncase \"$2\" in https://github.com/example/devbox/releases/download/v1.2.3/*) cp \"{}/${{2##*/}}\" \"$4\" ;; *) exit 22 ;; esac", release.display()));
+    vm.stub("sha256sum", "if [ -x /usr/bin/sha256sum ]; then exec /usr/bin/sha256sum \"$@\"; else exec shasum -a 256 \"$@\"; fi");
+
+    let (ok, out) = vm.run("install.sh");
+    assert!(ok, "{out}");
+    let installed = vm.home(".local/lib/devbox/releases/v1.2.3");
+    assert_eq!(mode(&installed.join("devbox-hub")), 0o755);
+    assert_eq!(mode(&installed.join("devbox")), 0o755);
+    assert_eq!(
+        std::fs::read_link(vm.home(".local/lib/devbox/current")).unwrap(),
+        Path::new("releases/v1.2.3")
+    );
+    let calls = vm.calls();
+    assert!(calls.contains("curl https://github.com/example/devbox/releases/download/v1.2.3/devbox-vm-linux-amd64.tar.gz\n"), "{calls}");
+    assert!(calls.contains("curl https://github.com/example/devbox/releases/download/v1.2.3/devbox-vm-linux-amd64.tar.gz.sha256\n"), "{calls}");
+
+    // A second run (with the secrets `devbox up` hands over each time) finds the release there
+    // and downloads nothing.
+    let downloads = calls.matches("/releases/download/").count();
+    vm.write("bundle/hub.secrets.toml", "version = 1\napp_password_hash = 'FAKE-hash'\ncookie_secret = \"FAKE-cookie\"\nhub_token = \"FAKE-token\"\n");
+    vm.write("bundle/github-token", "FAKE-github-token\n");
+    let (ok, out) = vm.run("install.sh");
+    assert!(ok, "{out}");
+    assert_eq!((downloads, vm.calls().matches("/releases/download/").count()), (2, 2));
+
+    // An archive that is not the one its checksum names is not unpacked.
+    let other = provisioned();
+    std::fs::remove_dir_all(other.path("bundle/bin")).unwrap();
+    other.write(
+        "bundle/env",
+        "DEVBOX_USER='dev'\nCODE_PORT=8080\nAGENTS=''\nRELEASE='v1.2.3'\nREPO='example/devbox'\n",
+    );
+    std::fs::write(
+        release.join("devbox-vm-linux-amd64.tar.gz.sha256"),
+        format!("{}  devbox-vm-linux-amd64.tar.gz\n", "0".repeat(64)),
+    )
+    .unwrap();
+    other.stub("curl", &format!("cp \"{}/${{2##*/}}\" \"$4\"", release.display()));
+    other.stub("sha256sum", "if [ -x /usr/bin/sha256sum ]; then exec /usr/bin/sha256sum \"$@\"; else exec shasum -a 256 \"$@\"; fi");
+    let (ok, out) = other.run("install.sh");
+    assert!(!ok && !other.home(".local/lib/devbox/releases/v1.2.3/devbox-hub").exists(), "{out}");
 }
