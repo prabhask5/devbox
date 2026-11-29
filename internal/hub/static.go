@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"path"
 	"strings"
+	"sync"
 )
 
 // webapp is the agents app, built from web/hub-app by scripts/gen.sh.
@@ -22,7 +23,11 @@ type staticFile struct {
 	etag        string
 }
 
-var static = func() map[string]staticFile {
+// static is every file of the app by its path. It is made when the first one is asked for,
+// not when the program starts: the hook relay is this same program, started for every event of
+// every agent, and has no use for it (hashing the app and reading the system's MIME types took
+// half of the relay's time).
+var static = sync.OnceValue(func() map[string]staticFile {
 	files := map[string]staticFile{}
 	entries, err := webapp.ReadDir("webapp")
 	if err != nil {
@@ -48,13 +53,13 @@ var static = func() map[string]staticFile {
 		}
 	}
 	return files
-}()
+})
 
 // serveStatic answers with a file of the app. The files keep their names from one version to
 // the next, so browsers always ask whether theirs is still current; the service worker's cache
 // is what makes the app start without the network.
 func serveStatic(w http.ResponseWriter, r *http.Request) {
-	file, found := static[r.URL.Path]
+	file, found := static()[r.URL.Path]
 	if !found || (r.Method != http.MethodGet && r.Method != http.MethodHead) {
 		fail(w, http.StatusNotFound, "not found")
 		return

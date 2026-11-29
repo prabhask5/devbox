@@ -45,7 +45,7 @@ Invoked by the agent for every event with the hook JSON on stdin. Requirements:
 - Body: `agent-event` (01) with `devboxSession=$DEVBOX_SESSION`, `tmuxPane=$TMUX_PANE` (both left out when unset), `cwd=$PWD`, `ts` (ms), `payload` = stdin as JSON, passed through as written apart from whitespace (invalid JSON, or none, is sent as a string). Max 8 MB; a larger payload is dropped.
 - It waits for the hub's answer (within the same 2 s), so one agent's events arrive in order.
 - Only exactly `devbox-hub event <agent> <Event>` is the relay; anything else prints usage and exits 2.
-- The relay is the first thing `devbox-hub` does and it lives in a package that imports almost nothing (`internal/relay`).
+- The relay is the first thing `devbox-hub` does and it lives in a package that imports almost nothing (`internal/relay`). The hub's packages are part of the same program, so none of them does work when the program starts: what the server needs (the app's files and their hashes, for one) is made when it is first used.
 
 ## Hook configs (installed by provisioning, spec 09)
 

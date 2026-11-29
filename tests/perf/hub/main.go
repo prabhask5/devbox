@@ -110,22 +110,36 @@ func measure(out, binary string, idleFor time.Duration) error {
 		err := cmd.Run()
 		return time.Since(began), err
 	}
+	// The same program started for nothing: it says how it is used and exits. What a start
+	// costs is the machine's doing, and differs between runners by a factor of two.
+	bare := func() time.Duration {
+		cmd := exec.Command(binary, "event")
+		cmd.Env = env
+		began := time.Now()
+		_ = cmd.Run()
+		return time.Since(began)
+	}
 	for range 20 {
 		if _, err := relay(); err != nil {
 			return err
 		}
 	}
-	var p50, p99 []float64
+	var p50, p99, start []float64
 	for range 5 {
-		times := make([]time.Duration, 200)
+		times, starts := make([]time.Duration, 200), make([]time.Duration, 200)
 		for i := range times {
 			if times[i], err = relay(); err != nil {
 				return err
 			}
+			starts[i] = bare()
 		}
 		slices.Sort(times)
+		slices.Sort(starts)
 		p50 = append(p50, float64(times[100])/float64(time.Millisecond))
 		p99 = append(p99, float64(times[197])/float64(time.Millisecond))
+		start = append(start, float64(starts[100])/float64(time.Millisecond))
+		fmt.Fprintf(os.Stderr, "relay round: p50 %.3f ms, p99 %.3f ms; a bare start p50 %.3f ms, p99 %.3f ms\n",
+			p50[len(p50)-1], p99[len(p99)-1], start[len(start)-1], float64(starts[197])/float64(time.Millisecond))
 	}
 	slices.Sort(p50)
 	slices.Sort(p99)
