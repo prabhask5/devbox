@@ -43,6 +43,7 @@ done
 [[ $status == healthy ]] || { docker logs "$container"; fail "the container is '$status' without a config; it must be healthy"; }
 
 port=$(docker port "$container" 8080/tcp | head -1 | sed 's/.*://')
+mkdir -p target
 code=$(curl --silent --output target/health.json --write-out '%{http_code}' "http://127.0.0.1:$port/__devbox/health")
 [[ $code == 503 ]] && grep -q '"problems":\["not configured"\]' target/health.json ||
   fail "health without a config: HTTP $code $(cat target/health.json)"
