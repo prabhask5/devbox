@@ -384,12 +384,14 @@ func (h *harness) run(clock sys.Clock, timings gateway.Timings) {
 	ctx, cancel := context.WithCancel(context.Background())
 	h.stop, h.stopped = cancel, make(chan error, 1)
 	go func() { h.stopped <- h.gw.Run(ctx) }()
-	// What `devbox up` does: the VM lets the gateway's own key in.
+	// What `devbox up` does: the VM lets the gateway's own key in. authorized_keys is the last
+	// file the gateway makes, so with it there the SSH server's files are all there.
 	upstream := filepath.Join(h.stateDir, "ssh", "upstream_ed25519_key.pub")
 	var key []byte
 	eventually(h.t, "the gateway's SSH keys", func() bool {
 		key, _ = os.ReadFile(upstream)
-		return strings.HasSuffix(string(key), "\n")
+		_, err := os.Stat(filepath.Join(h.stateDir, "ssh", "authorized_keys"))
+		return strings.HasSuffix(string(key), "\n") && err == nil
 	})
 	if !h.vmForgetsGateway {
 		h.vm.sshd.Authorize(string(key))
