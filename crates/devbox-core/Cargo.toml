@@ -3,7 +3,7 @@ name = "devbox-core"
 description = "Configuration, Incus client and the plan/apply engine behind the devbox CLI"
 version = "0.1.0"
 edition.workspace = true
-# At most moi's, which embeds this crate (docs/spec/12-moi.md).
+# At most moi's, which embeds this crate.
 rust-version = "1.88"
 license.workspace = true
 repository.workspace = true

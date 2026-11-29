@@ -8,11 +8,10 @@ import (
 	"github.com/prabhask5/devbox/tests/go/repo"
 )
 
-// A repository in the end state of docs/spec/17-public-readiness.md.
+// A repository with nothing in it that does not belong there.
 var cleanRepo = []file{
 	{path: "README.md", content: "# devbox\n\nSee https://github.com/jdoe/devbox.\n"},
 	{path: "LICENSE", content: "Copyright (c) jdoe\n"},
-	{path: "CHANGELOG.md", content: "## 1.0.0\n\nFirst release, by jdoe.\n"},
 	{path: "cmd/devbox-hub/main.go", content: "package main\n\nfunc main() {}\n"},
 	{path: ".github/workflows/ci.yml", content: "steps:\n  - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7\n  - uses: ./.github/actions/setup\n"},
 }
@@ -55,24 +54,19 @@ func TestHygieneRejectsEachViolation(t *testing.T) {
 		{name: "focused ts test", violation: file{path: "tests/web/a.test.ts", content: "test.only(\"a\", () => {});\n"}, want: "skipped or focused TS tests"},
 		{name: "action pinned by tag", violation: file{path: ".github/workflows/a.yml", content: "steps:\n  - uses: actions/checkout@v7\n"}, want: "GitHub Actions not pinned by commit SHA"},
 
-		{name: "reference directory", violation: file{path: "reference/README.md", content: "x\n"}, want: "development artifact still present: reference", topLevel: true},
-		{name: "claude directory", violation: file{path: ".claude/settings.json", content: "{}\n"}, want: "development artifact still present: .claude", topLevel: true},
-		{name: "milestones file", violation: file{path: "docs/milestones.md", content: "x\n"}, want: "development artifact still present: docs/milestones.md"},
-		{name: "agent workflow file", violation: file{path: "docs/agent-workflow.md", content: "x\n"}, want: "development artifact still present: docs/agent-workflow.md"},
-		{name: "issue script", violation: file{path: "scripts/create-issues.sh", content: "#!/bin/sh\n", executable: true}, want: "development artifact still present: scripts/create-issues.sh"},
+		{name: "an agent's own configuration", violation: file{path: ".claude/settings.json", content: "{}\n"}, want: "unexpected top-level paths:\n.claude"},
 		{name: "scaffold command", violation: file{path: "internal/a/a.go", content: "package a\n\nconst msg = \"not implemented yet\"\n"}, want: "scaffolding or TODOs"},
 		{name: "TODO", violation: file{path: "internal/a/a.go", content: "package a\n\n// TODO(#3): finish.\n"}, want: "scaffolding or TODOs"},
 		{name: "FIXME in a doc", violation: file{path: "docs/a.md", content: "FIXME later\n"}, want: "scaffolding or TODOs"},
-		{name: "milestone reference", violation: file{path: "docs/spec/01.md", content: "The uid is chosen in M2.\n"}, want: "provisional wording"},
-		{name: "decided in", violation: file{path: "docs/spec/01.md", content: "This is decided in the next version.\n"}, want: "provisional wording"},
+		{name: "a stage of the work", violation: file{path: "docs/a.md", content: "The uid is chosen in M2.\n"}, want: "provisional wording"},
+		{name: "decided in", violation: file{path: "tests/README.md", content: "This is decided in the next version.\n"}, want: "provisional wording"},
 		{name: "planned", violation: file{path: "README.md", content: "# devbox\n\nSleep (planned).\n"}, want: "provisional wording"},
 		{name: "spike", violation: file{path: "CLAUDE.md", content: "After a spike, we chose A.\n"}, want: "provisional wording"},
 		{name: "open question", violation: file{path: "docs/a.md", content: "An open question remains.\n"}, want: "provisional wording"},
 		{name: "TBD", violation: file{path: "docs/a.md", content: "Port: TBD\n"}, want: "provisional wording"},
-		{name: "link into reference", violation: file{path: "docs/a.md", content: "See [design](../reference/design/a.png).\n"}, want: "provisional wording"},
 		{name: "unchecked box", violation: file{path: "docs/a.md", content: "- [x] done\n- [ ] not done\n"}, want: "unchecked boxes in docs"},
 		{name: "personal identifier", violation: file{path: "docs/a.md", content: "Ask JDoe about it.\n"}, want: "personal identifier found"},
-		{name: "unexpected top-level path", violation: file{path: "notes.md", content: "x\n"}, want: "unexpected top-level paths (not in the spec-17 end state):\nnotes.md"},
+		{name: "unexpected top-level path", violation: file{path: "notes.md", content: "x\n"}, want: "unexpected top-level paths:\nnotes.md"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -122,7 +116,7 @@ func TestHygieneDenylistTakesSeveralTerms(t *testing.T) {
 	}
 }
 
-// This repository is in the end state: the script passes on it, top level and all.
+// The script passes on this repository, top level and all.
 func TestTopLevelIsWhatTheEndStateAllows(t *testing.T) {
 	code, out := runScript(t, filepath.Join(repo.Root(t), "scripts/check-hygiene.sh"), []string{"HYGIENE_DENYLIST=", "HYGIENE_DENYLIST_REQUIRED="})
 	if code != 0 || strings.Contains(out, "✗") {

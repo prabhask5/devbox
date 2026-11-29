@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The end-to-end scenarios (docs/spec/15-testing.md): Playwright in WebKit (iPhone) and Chromium
+# The end-to-end scenarios: Playwright in WebKit (iPhone) and Chromium
 # against tests/e2e/harness — a fake Incus, the real gateway and a fake VM — plus the visual
 # regression of the UI against the approved design.
 #   scripts/e2e.sh [playwright arguments]   run the scenarios, e.g. scripts/e2e.sh --project chromium wake

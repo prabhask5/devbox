@@ -66,8 +66,16 @@ phone / browser / ssh ─► Traefik ─► devbox-gateway (host, Docker) ─┬
 ## Guides
 
 - [Deploying the gateway](docs/deploy-gateway.md): Dokploy or Docker Compose, checking it, going back.
+- [Commands and configuration](docs/configuration.md): what `devbox up` does step by step, every option, every file.
+- [Sleeping, waking and health](docs/sleep-and-wake.md): what keeps the devbox awake, how to tune it, what to point a monitor at.
+- [Coding agents](docs/agents.md): the app, the agents it knows, notifications.
+- [SSH from anywhere](docs/ssh.md): what the setup command does to a computer, keys, how it is secured.
+- [Repo sync](docs/sync.md) and [developer context](docs/context.md).
 - [Your dotfiles](docs/dotfiles.md): devbox is generic; your shell, git identity, editor settings, extra tools and agent instructions live in your own private repository, which `devbox up --dotfiles <repo>` applies. Rebuilding your exact machine is then one command.
 - [Adopting a VM you already have](docs/adopting-an-existing-vm.md): putting devbox around an existing Incus VM without rebuilding it, and taking it off again.
+- [Updates and releases](docs/updates.md): how the hub updates itself, running your own fork.
+- [Security](docs/security.md): what is reachable and by what, and what devbox does not protect against.
+- [Using devbox as a library](docs/embedding.md): the Rust crates behind the command.
 
 ## Questions
 
@@ -81,24 +89,22 @@ phone / browser / ssh ─► Traefik ─► devbox-gateway (host, Docker) ─┬
 
 **Do I need Dokploy or Cloudflare?** No. The gateway is a plain container (`docker compose`, or the image `ghcr.io/prabhask5/devbox-gateway`), and any DNS that reaches your Traefik works.
 
-**Is it safe to put this on the internet?** That is what it is built for: every public surface asks for a credential, only the gateway can reach the VM, SSH takes paired keys only, and secrets stay in two files that nothing prints. The rules and the tests that hold them are in [docs/spec/14-security.md](docs/spec/14-security.md). Report problems privately ([SECURITY.md](SECURITY.md)).
+**Is it safe to put this on the internet?** That is what it is built for: every public surface asks for a credential, only the gateway can reach the VM, SSH takes paired keys only, and secrets stay in two files that nothing prints. The details are in [docs/security.md](docs/security.md). Report problems privately ([SECURITY.md](SECURITY.md)).
 
-**More than one person, or more than one VM?** Not in this version: one owner, one VM per server. See the [roadmap](docs/roadmap.md).
+**More than one person, or more than one VM?** No: one owner, one VM per server.
 
 **How do I get rid of it?** `sudo devbox down` restores every file it replaced and leaves the VM as a plain Incus VM; `--destroy` removes a VM that devbox created.
 
 ## Development
 
-devbox is specified before it is built: [docs/spec/](docs/spec/README.md) says what every part does and which tests hold it. Architecture and conventions are in [CLAUDE.md](CLAUDE.md), how to contribute in [CONTRIBUTING.md](CONTRIBUTING.md).
-
 ```bash
-scripts/ci.sh              # everything CI runs; `scripts/ci.sh go rust` for single stages
+scripts/ci.sh              # everything CI runs; `scripts/ci.sh static go` for single stages
 go test ./...              # Go
 cargo test --workspace     # Rust
 pnpm -C web test           # TypeScript; scripts/e2e.sh for the browser scenarios
 ```
 
-It needs Go, Rust (rustup) and Node with pnpm, at the versions pinned in `go.mod`, `rust-toolchain.toml` and `.node-version`. Tests never touch the machine they run on: Incus, GitHub and the push service are faked, and the real thing runs nightly on a throwaway runner.
+It needs Go, Rust (rustup) and Node with pnpm, at the versions pinned in `go.mod`, `rust-toolchain.toml` and `.node-version`, and tmux, git and an OpenSSH client for the tests. Tests never touch the machine they run on: Incus, GitHub and the push service are faked, and the real thing runs nightly on a throwaway runner.
 
 ```
 cmd/         the Go programs: devbox-gateway, devbox-hub, devbox-ssh
@@ -108,8 +114,10 @@ web/         the boot screen and the agents app (Preact)
 contracts/   JSON Schemas of every message and config file; Go, Rust and TypeScript types are generated
 deploy/      the gateway's Dockerfile and compose file
 tests/       every test, the fakes and the fixtures
-docs/        the specs and the guides
+docs/        the guides
 ```
+
+[CLAUDE.md](CLAUDE.md) has the architecture, the rules and how each part works; [tests/README.md](tests/README.md), [contracts/README.md](contracts/README.md) and [web/README.md](web/README.md) cover their folders. Pull requests are welcome: tests first, `scripts/ci.sh` green, and for anything larger than a fix, an issue before the code. Changes written with a coding agent are welcome on the same terms as any other; you answer for what you submit.
 
 ## License
 

@@ -1,0 +1,60 @@
+# Using devbox as a library
+
+Everything the `devbox` command does on a host is a Rust library, published as three crates. Another program can embed them and offer the same commands with its own way of reaching the machine, its own firewall and its own prompts. [moi](https://github.com/prabhask5/moi), a daemon that runs a Linux server, does exactly that as `moi devbox …`.
+
+| Crate | What |
+|---|---|
+| `devbox-core` | `up`, `down`, `status`, `doctor`, `connect`, `password`, `ssh keys`, `ssh status`; config and contracts; the Incus client |
+| `devbox-sync` | the repo sync ([sync.md](sync.md)) |
+| `devbox-context` | the developer context ([context.md](context.md)) |
+
+## The shape of it
+
+**Every command is a function that returns a report.** In `devbox_core::setup`:
+
+```rust
+up(sys, &UpOptions, &mut dyn Confirm) -> Result<UpReport>
+down(sys, &DownOptions) -> Result<DownReport>          // with dry_run: the plan of a down
+status(sys, &StatusOptions) -> Result<StatusReport>
+doctor(sys, &StatusOptions) -> DoctorReport            // a check that fails is a result, not an error
+connect(sys, &StatusOptions) -> Result<ConnectReport>
+password(sys, &PasswordOptions) -> Result<PasswordReport>
+```
+
+Reports are plain data (`serde::Serialize`). `render::human(&report)` and `render::json(&report)` make the text the `devbox` command prints, so an embedder's output is byte-identical; `render::plan` and `render::outcome` are the two halves of an `up` for a caller that shows the plan before applying it. Neither the library nor the renderers print, read standard input, parse arguments or exit.
+
+**Nothing prompts.** Passwords are fields of `UpOptions` (`None` keeps the stored hash, or fails with "needs a password" when there is none). Agreement to a plan goes through the `Confirm` trait (`confirm(&mut self, &Plan) -> bool`, and `progress(&mut self, step)` as each step starts); `setup::Yes` agrees to everything, and a plan that changes nothing is not put to it. When `/etc/devbox` already holds config and secrets, `up` needs no input at all and rebuilds the VM from the `[provision]` section. That is how a restored server gets its devbox back.
+
+**All access to the machine goes through one trait**, `devbox_core::system::System`:
+
+| | |
+|---|---|
+| programs | `run(&Command) -> io::Result<Output>` |
+| files | `read`, `read_dir`, `exists`, `metadata`, `read_link`, `write(path, data, mode)`, `append`, `create_dir_all`, `remove_file`, `symlink`, `set_mode`, `set_owner` |
+| sockets | `connect_unix(path) -> io::Result<Box<dyn Conn>>` |
+| the rest | `env`, `now`, `monotonic`, `sleep`, `random_bytes` |
+
+`system::Host` is the real machine. The library crates use nothing else of the operating system (no `std::fs`, `std::process`, `std::net` or `std::env`; a lint enforces it), so an embedder that implements `System` decides everything devbox does to the machine, and a test that implements it needs no machine.
+
+**Incus is spoken over a connection you provide**: a small blocking HTTP/1.1 client on `System::connect_unix`. There is no HTTP crate, no TLS stack and no async runtime in the dependency tree; GitHub is asked through `curl` and git through `git`, both run through `System`.
+
+**The firewall is a trait.** `devbox_core::firewall::Manager` has `check` (changes nothing; it is what the plan shows), `ensure`, `remove` and `describe`. The built-in managers cover a rules file for `iptables-restore`, ufw and nftables. Pass your own in `UpOptions::firewall_manager` and `DownOptions::firewall_manager`, and devbox runs no firewall command and edits no firewall file.
+
+**Errors** are `thiserror` enums, `Send + Sync + 'static`, and every message a person may see says what to do next. No `anyhow`, no panics on bad input.
+
+## Dependencies
+
+Besides the standard library: `serde`, `serde_json`, `toml`, `thiserror` and `argon2`. `rust-version` is 1.88. Licenses are permissive, and everything comes from crates.io.
+
+## Versions
+
+The crates are versioned on their own, apart from devbox's releases. While they are `0.x`, a minor version may break the API: pin `devbox-core = "0.<minor>"`. Breaking changes are named in the release notes.
+
+## What else a tool on the same server can rely on
+
+Without embedding anything:
+
+- `https://<code host>/__devbox/health` and `/__devbox/status` ([sleep-and-wake.md](sleep-and-wake.md)); the health strings do not change.
+- `devbox status --json` and `devbox doctor --json`.
+- The config files and their schemas ([configuration.md](configuration.md), `contracts/`).
+- For backups: `/etc/devbox/` and `/var/lib/devbox/gateway/` are what identifies a devbox (config, secrets, the SSH host key and paired computers). The VM's disk can be rebuilt with `devbox up`; what is in it is yours to back up.

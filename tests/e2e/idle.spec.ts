@@ -43,7 +43,7 @@ test.beforeEach(async ({ request }) => {
   await reset(request);
 });
 
-// Scenario 3 (docs/spec/15-testing.md): no traffic and an idle hub → the gateway puts the VM to
+// Scenario 3: no traffic and an idle hub → the gateway puts the VM to
 // sleep with its memory saved → a request of the app gets the asleep status → the app wakes it.
 test("an idle devbox is put to sleep, and the app wakes it", async ({ request }) => {
   await wake(request);

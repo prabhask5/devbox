@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Performance budgets (docs/spec/13-performance.md): compares measurements with budgets.toml and prints a table
+# Performance budgets: compares measurements with budgets.toml and prints a table
 # (metric, budget, measured, result), also into the CI job summary. A metric fails when it is more than 10 % worse
 # than its budget; metrics ending in _rps are minimums, every other metric is a maximum.
 # Measurements are read from a TOML file of `metric = value` lines: $BUDGETS_MEASURED, default

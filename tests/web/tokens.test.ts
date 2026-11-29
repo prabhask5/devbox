@@ -6,7 +6,7 @@ import type { Tokens } from "@devbox/shared";
 const root = new URL("../../", import.meta.url);
 const tokens = JSON.parse(readFileSync(new URL("web/shared/tokens.json", root), "utf8")) as Tokens;
 
-// The table in docs/spec/16-design.md.
+// The table in web/README.md.
 const design: Record<string, string> = {
   "--bg": "#0b0d10",
   "--bg2": "#101318",

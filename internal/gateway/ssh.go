@@ -19,7 +19,7 @@ import (
 	"github.com/prabhask5/devbox/internal/proto"
 )
 
-// The gateway's SSH server (spec 18). It answers SSH itself on the TCP listener and on the
+// The gateway's SSH server. It answers SSH itself on the TCP listener and on the
 // WebSocket of the SSH host: a connection is authenticated here, with a key the owner paired,
 // and only then may it wake the VM. The session is relayed over a second SSH connection, from
 // the gateway to the VM, channel by channel and request by request, so that everything SSH
@@ -46,7 +46,7 @@ type sshServer struct {
 	}
 }
 
-// The limits on connections that have not authenticated (spec 18).
+// The limits on connections that have not authenticated.
 const (
 	sshAuthWithin     = 30 * time.Second
 	sshAttemptsPerMin = 10

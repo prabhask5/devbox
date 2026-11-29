@@ -15,7 +15,7 @@ async function health(request: APIRequestContext): Promise<{ code: number; body:
 
 const problems = (request: APIRequestContext) => async () => (await health(request)).body.problems;
 
-// Scenario 7 (docs/spec/15-testing.md): the gateway's health follows the faults injected around it.
+// Scenario 7: the gateway's health follows the faults injected around it.
 test("health follows Incus, a failed wake and the VM's services", async ({ request }) => {
   await reset(request);
   await expect.poll(async () => (await health(request)).body.vm).toBe("stopped");

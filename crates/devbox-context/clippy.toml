@@ -1,4 +1,4 @@
-# The library crates reach the machine only through `system::System` (docs/spec/12-moi.md):
+# The library crates reach the machine only through `system::System`:
 # moi embeds them and gives them its own host. `system::Host`, the real machine, is the one
 # place that is allowed to.
 allow-unwrap-in-tests = true

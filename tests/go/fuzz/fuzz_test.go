@@ -1,6 +1,6 @@
 // Package fuzz_test holds the fuzz targets for what devbox parses from outside itself: the
 // headers of a request, a cookie, an agent's event, a line of sync progress and the config
-// files (docs/spec/14-security.md). Their seeds run with every `go test`; `go test -fuzz
+// files. Their seeds run with every `go test`; `go test -fuzz
 // FuzzAgentEvent ./tests/go/fuzz` searches further.
 package fuzz_test
 

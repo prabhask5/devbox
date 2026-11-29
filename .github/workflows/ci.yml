@@ -40,7 +40,7 @@ jobs:
       - run: scripts/ci.sh static
         env:
           CARGO_TOOLS_ROOT: /home/runner/.cargo # cached by the setup action, so cargo-typify is built once
-          # Personal identifiers that must not be in the repository (spec 17). A run without the
+          # Personal identifiers that must not be in the repository. A run without the
           # secret (a pull request from a fork) is checked for everything else; a release needs it.
           HYGIENE_DENYLIST: ${{ secrets.HYGIENE_DENYLIST }}
 

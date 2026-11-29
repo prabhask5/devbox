@@ -18,7 +18,7 @@ FROM scratch
 COPY --from=build /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
 COPY --from=build /devbox-gateway /devbox-gateway
 COPY --from=build /ssh-client /usr/share/devbox/ssh-client
-# A dedicated unprivileged user (docs/spec/14-security.md). It reads /etc/devbox, writes its
+# A dedicated unprivileged user. It reads /etc/devbox, writes its
 # state directory, and reaches the Incus socket through a supplementary group (compose.yml).
 USER 65532:65532
 EXPOSE 8080 2222

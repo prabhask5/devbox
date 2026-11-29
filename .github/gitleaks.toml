@@ -1,4 +1,4 @@
-# The full-history secret scan of the release workflow (docs/spec/17-public-readiness.md):
+# The full-history secret scan of the release workflow:
 # gitleaks' own rules, minus what looks like a secret and is not one.
 title = "devbox"
 

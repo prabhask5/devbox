@@ -147,7 +147,7 @@ pub trait Conn: Read + Write + Send + std::fmt::Debug {
 }
 
 /// The machine devbox runs on. Every method maps onto the method of the same name of moi's
-/// `host::Host` (docs/spec/12-moi.md), so that moi can drive devbox through its own host.
+/// `host::Host`, so that moi can drive devbox through its own host.
 pub trait System: Send + Sync {
     /// Runs a program to its end.
     ///

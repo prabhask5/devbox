@@ -1,5 +1,5 @@
 // Command devbox-ssh carries an SSH connection in a WebSocket: the ProxyCommand behind
-// `ssh devbox` from anywhere (docs/spec/18-ssh.md). It has no config file and keeps no state.
+// `ssh devbox` from anywhere. It has no config file and keeps no state.
 //
 //	devbox-ssh proxy <https-url> [--header 'Name: value']...
 //	devbox-ssh version

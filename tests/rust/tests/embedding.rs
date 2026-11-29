@@ -1,4 +1,4 @@
-//! The contract an embedder (moi) relies on, docs/spec/12-moi.md: every command is a library
+//! The contract an embedder (moi) relies on, docs/embedding.md: every command is a library
 //! function that takes options, returns a report and asks nothing itself; the firewall goes
 //! through a manager the embedder can replace; and a host whose config and secrets are there
 //! is set up again without any input.

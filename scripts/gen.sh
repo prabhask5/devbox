@@ -2,10 +2,10 @@
 # Regenerates the committed files that are built from other sources:
 #   internal/proto/                    Go types, contract versions, the bundled schema   ┐
 #   crates/devbox-core/src/proto/      Rust types, contract versions, the bundled schema ├ from contracts/*.schema.json
-#   web/shared/src/proto/              TypeScript types, contract versions               ┘ (docs/spec/01-contracts.md)
-#   internal/gateway/boot.gen.html     the boot screen, from web/gateway-ui (docs/spec/03-gateway-ui.md)
-#   internal/gateway/setup.gen.sh      the client setup script the SSH host serves, from cmd/devbox-ssh/setup.sh (docs/spec/18-ssh.md)
-#   internal/hub/webapp/               the agents app, from web/hub-app (docs/spec/06-hub-app.md)
+#   web/shared/src/proto/              TypeScript types, contract versions               ┘
+#   internal/gateway/boot.gen.html     the boot screen, from web/gateway-ui
+#   internal/gateway/setup.gen.sh      the client setup script the SSH host serves, from cmd/devbox-ssh/setup.sh
+#   internal/hub/webapp/               the agents app, from web/hub-app
 # Never edit those files by hand; scripts/check-generated.sh fails when they are stale.
 set -euo pipefail
 cd "$(dirname "$0")/.."

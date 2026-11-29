@@ -1,6 +1,6 @@
 # moi's cargo-deny policy, copied from deny.toml of github.com/prabhask5/moi (refreshed when it
 # changes). The compat job checks devbox's library crates, next to moi's own dependencies,
-# against it (docs/spec/12-moi.md).
+# against it.
 [graph]
 all-features = true
 

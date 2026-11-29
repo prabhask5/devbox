@@ -1,0 +1,67 @@
+# Repo sync
+
+`devbox sync` brings every repository in `~/code` up to date with its upstream, and clones the ones you own on GitHub that are not there yet. It runs on every wake, after a fresh boot, from the agents app (**Sync now**) and by hand.
+
+```
+devbox sync [--json] [--repo <name>]
+```
+
+## The guarantee
+
+**It never loses work.** After a sync, each repository is in one of two states:
+
+- updated, with every local change still there (commits, staged and unstaged changes, untracked files); or
+- **exactly as it was before**, byte for byte (HEAD, index, working tree, untracked files, stashes), and reported.
+
+Ignored files are never touched. This is tested with a matrix of situations in real git and with randomly generated working trees and upstream changes.
+
+## What it does
+
+1. **Finds the repositories**: every directory of `~/code` with a `.git`. With a GitHub token (`GITHUB_TOKEN`, `GH_TOKEN`, or `gh` signed in), it lists the repositories you own and clones the missing ones, over SSH, or over HTTPS with the token when SSH does not work. Without a token nothing is cloned, which is not an error. Something already in `~/code` under a repository's name is left alone.
+2. **Fetches** all of them, six at a time, 60 seconds each at most.
+3. **Updates** each one:
+
+   | Situation | Result |
+   |---|---|
+   | nothing new upstream | `current` |
+   | behind, no local commits | fast-forwarded: `updated` |
+   | behind, with local commits | rebased onto upstream: `updated` |
+   | behind, with uncommitted changes | they are set aside, the branch is updated, and they are put back, staged changes still staged: `updated` |
+   | your commits or your uncommitted changes conflict with upstream | everything is put back: `conflict`, "left exactly as it was" |
+   | a merge, rebase, cherry-pick or revert is in progress; detached HEAD; no upstream | not touched: `skipped` |
+   | the fetch failed | not touched: `error` |
+
+   Other local branches that are strictly behind their upstream are fast-forwarded too, without checking them out.
+
+Before it sets uncommitted changes aside, sync saves them as git objects and keeps a reference to them (`refs/devbox-sync/backup-<time>`) for 30 days. A stash of your own is never touched.
+
+It uses your `git`, so your hooks, credential helpers and config apply. A repository with nothing to pull costs one fetch and one query.
+
+Two things git does not see as content can change: an empty untracked directory may be gone, and an empty new file takes the content of a file upstream added under the same name.
+
+## What you see
+
+```
+Syncing 6 repos in /home/you/code, cloning 1
+  ↓ website                        new on GitHub
+  ✓ devbox                         up to date on main
+  ↓ notes                          pulled 3 commits, kept your uncommitted changes
+  ⚠ engine                         your 2 unpushed commits conflict with 3 upstream commits; left exactly as it was
+  · scratch                        detached HEAD
+```
+
+On a wake the boot screen shows the same, one chip per repository. Conflicts and errors are also sent as a notification, and listed in the agents app's settings. Every result is appended to `~/.local/state/devbox/sync.log`.
+
+`--json` prints one JSON object per line as it goes (the `sync-progress` contract). `--repo <name>` syncs that one repository and clones nothing. The exit code is 0 even when single repositories had conflicts or errors, and 2 when the sync could not run at all.
+
+## Choosing what is cloned
+
+In the `devbox.toml` of your dotfiles ([dotfiles.md](dotfiles.md)):
+
+```toml
+[sync]
+owner = "you"              # whose repositories; default: the signed-in GitHub user
+include_orgs = ["my-org"]  # organizations to clone from as well
+exclude = ["old-*"]        # names not to clone (* and ?, case-insensitive)
+archived = false           # archived repositories are left out unless true
+```

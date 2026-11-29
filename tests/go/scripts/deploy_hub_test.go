@@ -50,7 +50,7 @@ func TestTheHubIsDeployedOnlyWhenWhatRunsInTheVMChanged(t *testing.T) {
 	base := commit(t, root, "start")
 	changed := func(head string) (int, string) { return runScript(t, script, nil, "changed", base, head) }
 
-	for _, path := range []string{"docs/spec/11-deploy.md", "internal/gateway/wake.go", "cmd/devbox-gateway/main.go", "web/gateway-ui/src/boot.tsx", "scripts/ci.sh", "internal/hubcap/x.go"} {
+	for _, path := range []string{"docs/updates.md", "internal/gateway/wake.go", "cmd/devbox-gateway/main.go", "web/gateway-ui/src/boot.tsx", "scripts/ci.sh", "internal/hubcap/x.go"} {
 		touch(t, root, path)
 	}
 	elsewhere := commit(t, root, "the gateway and the docs")

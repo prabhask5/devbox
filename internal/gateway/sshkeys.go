@@ -20,7 +20,7 @@ import (
 	"github.com/prabhask5/devbox/internal/proto"
 )
 
-// The files of the gateway's SSH server, under ssh/ in its state directory (spec 18).
+// The files of the gateway's SSH server, under ssh/ in its state directory.
 const (
 	sshHostKeyFile     = "host_ed25519_key"
 	sshUpstreamKeyFile = "upstream_ed25519_key"

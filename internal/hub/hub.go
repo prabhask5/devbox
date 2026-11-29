@@ -1,6 +1,6 @@
 // Package hub is the agents hub that runs in the VM: it owns agent sessions in tmux, follows
 // their state from the agents' hook events, tells the gateway whether the VM may sleep, and
-// starts the repo sync on wake. See docs/spec/04-hub.md and 05-agents-and-hooks.md.
+// starts the repo sync on wake.
 package hub
 
 import (

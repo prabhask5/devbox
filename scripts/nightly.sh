@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The nightly real-VM run (docs/spec/15-testing.md): on a throwaway machine with KVM, everything
+# The nightly real-VM run: on a throwaway machine with KVM, everything
 # for real — Incus, the gateway in Docker behind a Traefik, `devbox up`, a stateful sleep, a
 # wake over HTTP and one over SSH, `devbox down`.
 #

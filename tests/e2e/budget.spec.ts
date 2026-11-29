@@ -5,7 +5,7 @@ import { AGENTS, WAKE_PASSWORD, reset } from "./stack.ts";
 
 const ROOT = resolve(import.meta.dirname, "../..");
 
-/** A budget of budgets.toml (docs/spec/13-performance.md). */
+/** A budget of budgets.toml. */
 function budget(metric: string): number {
   const line = readFileSync(resolve(ROOT, "budgets.toml"), "utf8")
     .split("\n")

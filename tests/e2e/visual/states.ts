@@ -39,7 +39,7 @@ export function read(path: string): string {
   return readFileSync(join(root, path), "utf8");
 }
 
-/** The design's reference viewport (docs/spec/16-design.md). */
+/** The design's reference viewport. */
 export const VIEWPORT = { viewport: { width: 390, height: 844 }, deviceScaleFactor: 2 };
 
 /**

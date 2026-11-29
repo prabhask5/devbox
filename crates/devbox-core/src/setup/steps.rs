@@ -677,7 +677,7 @@ fn bridge_address(c: &Context, host: &Host) -> Result<Option<String>, SetupError
 }
 
 /// The second half of step 4: the VM lets the gateway's own SSH key in, from the bridge and
-/// nowhere else, and says which host key it has (spec 18).
+/// nowhere else, and says which host key it has.
 fn trust(c: &Context, host: &Host, same_vm: bool, step: &mut Step) -> Result<(), SetupError> {
     let path = c.paths.gateway_ssh().join("upstream_ed25519_key.pub");
     let Some(public) = read(c.system, &path) else {

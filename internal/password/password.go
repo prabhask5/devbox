@@ -15,7 +15,7 @@ import (
 	"golang.org/x/crypto/argon2"
 )
 
-// Parameters for new hashes (docs/spec/14-security.md).
+// Parameters for new hashes.
 const (
 	memoryKiB = 64 * 1024
 	passes    = 3
