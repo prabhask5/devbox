@@ -30,7 +30,7 @@ jobs:
         env:
           HYGIENE_DENYLIST: ${{ secrets.HYGIENE_DENYLIST }}
           # A release needs the list; a pre-release may be cut without it.
-          HYGIENE_DENYLIST_REQUIRED: ${{ contains(github.ref_name, '-') && '' || '1' }}
+          HYGIENE_DENYLIST_REQUIRED: ${{ !contains(github.ref_name, '-') && '1' || '' }}
       - name: Full-history secret scan
         run: go run github.com/zricethezav/gitleaks/v8@v8.30.1 git --config .github/gitleaks.toml --redact --verbose .
 
