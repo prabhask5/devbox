@@ -333,7 +333,7 @@ dependencies = [
 
 [[package]]
 name = "devbox-context"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "devbox-core",
  "serde_json",
@@ -343,7 +343,7 @@ dependencies = [
 
 [[package]]
 name = "devbox-core"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "argon2",
  "serde",
@@ -354,7 +354,7 @@ dependencies = [
 
 [[package]]
 name = "devbox-sync"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "devbox-core",
  "thiserror",
