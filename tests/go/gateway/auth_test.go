@@ -241,3 +241,30 @@ func TestOnlyTheWakeCookieWakesOrStopsTheVM(t *testing.T) {
 	eventually(t, "the VM to be stopped", h.asleep)
 	eventually(t, "the stop to be recorded", func() bool { s := h.status().LastStop; return s != nil && s.Reason == "requested" })
 }
+
+// A wake that the status says is over is over: a sleep asked for at that moment is carried out,
+// never accepted and then dropped. The gateway is held at the last thing a wake does after it
+// has published its end, which is to log it.
+func TestASleepAcceptedAsAWakeEndsIsCarriedOut(t *testing.T) {
+	h := start(t, stoppedVM(true))
+	wakeCookie := cookie(signedCookie(t, time.Now().Add(time.Hour)))
+	eventually(t, "the first poll", func() bool { return h.status().VM == proto.VMStateStopped })
+	reached, release := h.logs.holdAt("Ready in")
+	defer release()
+	if resp := h.do("POST", codeHost, "/__devbox/wake", "{}", jsonBody, wakeCookie); resp.code != http.StatusAccepted {
+		t.Fatalf("wake: HTTP %d", resp.code)
+	}
+	select {
+	case <-reached:
+	case <-time.After(8 * time.Second):
+		t.Fatal("the wake did not end")
+	}
+	if wake := h.wakeDone(); !wake.Done {
+		t.Fatalf("wake: %+v", wake)
+	}
+	if resp := h.do("POST", codeHost, "/__devbox/sleep", "{}", jsonBody, wakeCookie); resp.code != http.StatusAccepted {
+		t.Fatalf("sleep: HTTP %d %s", resp.code, resp.body)
+	}
+	release()
+	eventually(t, "the VM to be stopped", h.asleep)
+}

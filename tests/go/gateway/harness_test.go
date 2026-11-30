@@ -312,11 +312,31 @@ func testTimings() gateway.Timings {
 
 // syncBuffer collects the gateway's log.
 type syncBuffer struct {
-	mu  sync.Mutex
-	buf bytes.Buffer
+	mu   sync.Mutex
+	buf  bytes.Buffer
+	hold atomic.Pointer[logHold]
+}
+
+// logHold stops the gateway where it writes a line that contains text, until released.
+type logHold struct {
+	text     string
+	reached  chan struct{}
+	released chan struct{}
+}
+
+// holdAt makes the next log line that contains text wait: reached is closed when the gateway
+// is there, and it goes on when release is called.
+func (b *syncBuffer) holdAt(text string) (reached <-chan struct{}, release func()) {
+	hold := &logHold{text: text, reached: make(chan struct{}), released: make(chan struct{})}
+	b.hold.Store(hold)
+	return hold.reached, sync.OnceFunc(func() { close(hold.released) })
 }
 
 func (b *syncBuffer) Write(p []byte) (int, error) {
+	if hold := b.hold.Load(); hold != nil && bytes.Contains(p, []byte(hold.text)) && b.hold.CompareAndSwap(hold, nil) {
+		close(hold.reached)
+		<-hold.released
+	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	return b.buf.Write(p)
