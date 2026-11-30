@@ -43,9 +43,9 @@ The gateway image of a release is `ghcr.io/prabhask5/devbox-gateway:<version>`.
 
 ```bash
 # the latest release
-curl -fsSL https://github.com/prabhask5/devbox/releases/latest/download/install.sh | sudo sh
+curl -fsSL https://get.prabhas.io/devbox/install.sh | sudo sh
 # a given one
-curl -fsSL https://github.com/prabhask5/devbox/releases/download/v1.0.0/install.sh | sudo sh
+curl -fsSL https://get.prabhas.io/devbox/install.sh | sudo DEVBOX_VERSION=v1.0.0 sh
 ```
 
 `devbox up` on a host with no VM yet installs the newest release that is not a pre-release; `--release <tag>` names another. Releases named `ssh-v…` hold only the SSH client, for tools that use it on its own.

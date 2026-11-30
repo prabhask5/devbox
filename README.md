@@ -47,9 +47,11 @@ phone / browser / ssh ─► Traefik ─► devbox-gateway (host, Docker) ─┬
 2. **Install the command and run it** on the server:
 
    ```bash
-   curl -fsSL https://github.com/prabhask5/devbox/releases/latest/download/install.sh | sudo sh
+   curl -fsSL https://get.prabhas.io/devbox/install.sh | sudo sh
    sudo devbox up --domain example.com
    ```
+
+   That is the only installer of the command. The Rust libraries behind it are on crates.io (`devbox-core`, `devbox-sync`, `devbox-context`) for a program that embeds them ([docs/embedding.md](docs/embedding.md)).
 
    It shows its plan and asks before it changes anything: the VM, code-server, the agents and the hub in it, the routes for the three names, exactly the firewall rule that is needed. It asks for two passwords, one for waking and one for the agents app, and ends by checking the whole path from outside. `sudo devbox doctor` repeats the checks at any time.
 

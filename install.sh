@@ -1,10 +1,12 @@
 #!/bin/sh
 # Installs the devbox CLI on a Linux server from a release, checksum-verified:
-#   curl -fsSL https://github.com/prabhask5/devbox/releases/latest/download/install.sh | sudo sh
-# The script attached to a release installs that release. Another one, or the script as it is
-# in the repository, takes the version from DEVBOX_VERSION (a tag such as v1.0.0).
+#   curl -fsSL https://get.prabhas.io/devbox/install.sh | sudo sh
+# That is this file as it is in the repository, and installs the latest release. The copy attached
+# to a release installs that release.
+#   DEVBOX_VERSION       a release other than those (a tag such as v1.0.0)
 #   DEVBOX_INSTALL_DIR   where the binary goes (default /usr/local/bin)
-#   DEVBOX_BASE_URL      where the release's files are (default: the release on GitHub)
+#   DEVBOX_RELEASES_URL  where the releases are (default: the repository's on GitHub)
+#   DEVBOX_BASE_URL      where the release's files are (default: under the releases)
 set -eu
 
 VERSION=''
@@ -13,10 +15,8 @@ REPOSITORY='prabhask5/devbox'
 say() { printf '%s\n' "$*"; }
 die() { printf 'install.sh: %s\n' "$*" >&2; exit 1; }
 
-version=${DEVBOX_VERSION:-$VERSION}
-[ -n "$version" ] || die "which release? Set DEVBOX_VERSION to a tag such as v1.0.0, or run the install.sh attached to a release."
+releases=${DEVBOX_RELEASES_URL:-https://github.com/$REPOSITORY/releases}
 dir=${DEVBOX_INSTALL_DIR:-/usr/local/bin}
-base=${DEVBOX_BASE_URL:-https://github.com/$REPOSITORY/releases/download/$version}
 
 [ "$(uname -s)" = Linux ] || die "devbox runs on a Linux server (this is $(uname -s)). On your own computer you only need the SSH client: your server's \`devbox connect\` prints the command."
 case $(uname -m) in
@@ -32,7 +32,21 @@ elif command -v shasum >/dev/null 2>&1; then
 else
   die "sha256sum is needed to check the download."
 fi
+
 [ -d "$dir" ] && [ -w "$dir" ] || die "$dir cannot be written to: run this with sudo, or set DEVBOX_INSTALL_DIR."
+
+# With no version named, the latest release: its page is where /latest redirects to. With no
+# release there yet, that is the list of releases.
+version=${DEVBOX_VERSION:-$VERSION}
+if [ -z "$version" ]; then
+  latest=$(curl -fsSL -o /dev/null -w '%{url_effective}' "$releases/latest" 2>/dev/null) ||
+    die "could not find the latest release at $releases/latest. Set DEVBOX_VERSION to a tag such as v1.0.0."
+  case $latest in
+    */tag/v*) version=${latest##*/} ;;
+    *) die "there is no release yet. Set DEVBOX_VERSION to a tag, such as a release candidate." ;;
+  esac
+fi
+base=${DEVBOX_BASE_URL:-$releases/download/$version}
 
 name=devbox-linux-$arch
 tmp=$(mktemp -d)

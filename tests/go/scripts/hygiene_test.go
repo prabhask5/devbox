@@ -30,6 +30,19 @@ func TestHygieneAcceptsACleanRepo(t *testing.T) {
 	}
 }
 
+// The owner's name is in the places the project is published at, and only there: its
+// repositories, and the address its installer is served from.
+func TestHygieneAcceptsTheOwnersNameWhereTheProjectIsPublished(t *testing.T) {
+	published := file{path: "docs/a.md", content: "See github.com/jdoe/devbox.\n\n    curl -fsSL https://get.jdoe.example/devbox/install.sh | sudo sh\n"}
+	if code, out := hygiene(t, []string{denylist}, published); code != 0 || out != "ok\n" {
+		t.Errorf("exit %d\n%s", code, out)
+	}
+	elsewhere := file{path: "docs/a.md", content: "Mine is at https://code.jdoe.example.\n"}
+	if code, out := hygiene(t, []string{denylist}, elsewhere); code != 1 || !strings.Contains(out, "personal identifier found") {
+		t.Errorf("exit %d\n%s", code, out)
+	}
+}
+
 // Each case violates exactly one rule once.
 func TestHygieneRejectsEachViolation(t *testing.T) {
 	big := strings.Repeat("a", 1<<20+1)

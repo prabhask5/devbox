@@ -2,9 +2,10 @@
 # Repo hygiene: nothing in the repository but what belongs to a public, finished project — no debug output,
 # no scaffolding, no provisional wording in the docs, no stray files, no personal data.
 #   scripts/check-hygiene.sh
-# HYGIENE_DENYLIST: personal identifiers, one per line or comma-separated, that must not appear outside LICENSE
-# and repository URLs. The list is a CI secret, so that it is never committed; a run that does not
-# have it (a pull request from a fork, a contributor's machine) says so and checks everything else.
+# HYGIENE_DENYLIST: personal identifiers, one per line or comma-separated, that must not appear outside LICENSE,
+# repository URLs and the address the installer is served from (get.<domain>/devbox/install.sh).
+# The list is a CI secret, so that it is never committed; a run that does not have it (a pull
+# request from a fork, a contributor's machine) says so and checks everything else.
 # HYGIENE_DENYLIST_REQUIRED=1 (release tags) makes its absence a failure.
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -64,7 +65,7 @@ hits=$(echo "$docs" | xargs -r grep -nE '^\s*- \[ \]' 2>/dev/null || true)
 if [[ -n ${HYGIENE_DENYLIST:-} ]]; then
   while IFS= read -r term; do
     term=$(echo "$term" | xargs); [[ -z $term ]] && continue
-    hits=$(echo "$all" | grep -vE '^LICENSE$' | xargs -r grep -niF -- "$term" 2>/dev/null | grep -viE "(github\.com|ghcr\.io)/[^ ]*$term|$term[A-Za-z0-9_-]*/(devbox|dotfiles|moi)" || true)
+    hits=$(echo "$all" | grep -vE '^LICENSE$' | xargs -r grep -niF -- "$term" 2>/dev/null | grep -viE "(github\.com|ghcr\.io)/[^ ]*$term|$term[A-Za-z0-9_-]*/(devbox|dotfiles|moi)|get\.[^ /]*$term[^ /]*/(devbox|moi)/install\.sh" || true)
     [[ -n $hits ]] && problem "personal identifier found (term from HYGIENE_DENYLIST):"$'\n'"$(echo "$hits" | cut -d: -f1,2)"
   done < <(echo "$HYGIENE_DENYLIST" | tr ',' '\n')
 elif [[ ${HYGIENE_DENYLIST_REQUIRED:-} == 1 ]]; then

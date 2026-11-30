@@ -41,7 +41,7 @@ says "devbox is not set up yet"; it does not touch the VM or your route.
 Install the CLI on the server, then ask for the plan without changing anything:
 
 ```bash
-curl -fsSL https://github.com/prabhask5/devbox/releases/latest/download/install.sh | sudo sh
+curl -fsSL https://get.prabhas.io/devbox/install.sh | sudo sh
 sudo devbox up --adopt --instance devbox --domain example.com --user dev \
   --dotfiles git@github.com:you/dotfiles --kuma-monitor Devbox --dry-run
 ```
