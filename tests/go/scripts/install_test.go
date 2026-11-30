@@ -16,7 +16,9 @@ import (
 )
 
 // A release as install.sh sees it: the two builds of the CLI (scripts that say who they are) and
-// SHA256SUMS. tamper changes a build after its checksum was written.
+// SHA256SUMS. tamper changes a build after its checksum was written. It also answers as GitHub's
+// releases page does: /latest redirects to the newest release's tag, and to the list when there
+// is none (/none/latest); under /ssh the newest is a release of the SSH client alone.
 func fakeRelease(t *testing.T, tamper bool) *httptest.Server {
 	t.Helper()
 	files := map[string]string{}
@@ -32,7 +34,20 @@ func fakeRelease(t *testing.T, tamper bool) *httptest.Server {
 	}
 	files["SHA256SUMS"] = sums.String() + "0000  devbox-vm-linux-amd64.tar.gz\n"
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		content, found := files[strings.TrimPrefix(r.URL.Path, "/v1.2.3/")]
+		switch r.URL.Path {
+		case "/latest":
+			http.Redirect(w, r, "/tag/v1.2.3", http.StatusFound)
+			return
+		case "/none/latest":
+			http.Redirect(w, r, "/none", http.StatusFound)
+			return
+		case "/ssh/latest":
+			http.Redirect(w, r, "/ssh/tag/ssh-v0.1.0", http.StatusFound)
+			return
+		case "/tag/v1.2.3", "/none", "/ssh/tag/ssh-v0.1.0":
+			return
+		}
+		content, found := files[strings.TrimPrefix(strings.TrimPrefix(r.URL.Path, "/download"), "/v1.2.3/")]
 		if !found {
 			http.NotFound(w, r)
 			return
@@ -90,6 +105,18 @@ func TestInstallScriptInstallsTheBuildForTheMachineAfterCheckingIt(t *testing.T)
 	}
 }
 
+func TestInstallScriptWithNoVersionInstallsTheLatestRelease(t *testing.T) {
+	release := fakeRelease(t, false)
+	for _, shell := range shells(t) {
+		code, out, dir := install(t, shell, "Linux", "x86_64", "DEVBOX_RELEASES_URL="+release.URL)
+		installed := filepath.Join(dir, "devbox")
+		want := "Downloading devbox v1.2.3 (amd64)…\nInstalled " + installed + " (devbox 1.2.3 (amd64)).\nNext: deploy the gateway, then run `sudo devbox up --domain <your domain>`.\n"
+		if code != 0 || out != want {
+			t.Errorf("%s: exit %d\n%s", shell, code, out)
+		}
+	}
+}
+
 func TestInstallScriptRefusesWhatItCannotInstallAndInstallsNothing(t *testing.T) {
 	release, tampered := fakeRelease(t, false), fakeRelease(t, true)
 	at := func(server *httptest.Server) []string {
@@ -103,7 +130,9 @@ func TestInstallScriptRefusesWhatItCannotInstallAndInstallsNothing(t *testing.T)
 		}{
 			"a download that is not what was released": {"Linux", "x86_64", at(tampered), "install.sh: the download does not match its checksum (expected "},
 			"a release that does not exist":            {"Linux", "x86_64", []string{"DEVBOX_VERSION=v9.9.9", "DEVBOX_BASE_URL=" + release.URL + "/v9.9.9"}, "install.sh: could not download " + release.URL + "/v9.9.9/devbox-linux-amd64\n"},
-			"no release named":                         {"Linux", "x86_64", nil, "install.sh: which release? Set DEVBOX_VERSION to a tag such as v1.0.0, or run the install.sh attached to a release.\n"},
+			"no release yet":                           {"Linux", "x86_64", []string{"DEVBOX_RELEASES_URL=" + release.URL + "/none"}, "install.sh: there is no release yet. Set DEVBOX_VERSION to a tag, such as a release candidate.\n"},
+			"only an SSH client release":               {"Linux", "x86_64", []string{"DEVBOX_RELEASES_URL=" + release.URL + "/ssh"}, "install.sh: there is no release yet. Set DEVBOX_VERSION to a tag, such as a release candidate.\n"},
+			"releases that cannot be reached":          {"Linux", "x86_64", []string{"DEVBOX_RELEASES_URL=http://127.0.0.1:1"}, "install.sh: could not find the latest release at http://127.0.0.1:1/latest. Set DEVBOX_VERSION to a tag such as v1.0.0.\n"},
 			"a Mac":                                    {"Darwin", "arm64", at(release), "install.sh: devbox runs on a Linux server (this is Darwin). On your own computer you only need the SSH client: your server's `devbox connect` prints the command.\n"},
 			"a machine there is no build for":          {"Linux", "riscv64", at(release), "install.sh: there is no build for riscv64: amd64 and arm64 are built.\n"},
 		} {

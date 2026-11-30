@@ -162,5 +162,5 @@ A key devbox does not know is a warning, not an error, so a file written by a ne
 | `DEVBOX_DOTFILES` | `devbox context` | instead of `~/dotfiles` |
 | `GITHUB_TOKEN`, `GH_TOKEN` | `devbox sync`, `devbox context` | else what `gh auth token` prints |
 | `DEVBOX_HUB_SOCKET` | the hub, its hook relay, `devbox-hub agent` | instead of `$XDG_RUNTIME_DIR/devbox-hub.sock` |
-| `DEVBOX_VERSION`, `DEVBOX_INSTALL_DIR` | `install.sh` | a release other than the latest; a directory other than `/usr/local/bin` |
+| `DEVBOX_VERSION`, `DEVBOX_INSTALL_DIR` | `install.sh` | a release other than the latest (a tag such as `v1.0.0`); a directory other than `/usr/local/bin` |
 | `DEVBOX_INCUS_GID` | the gateway's compose file | the group of the Incus socket |

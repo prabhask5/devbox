@@ -40,7 +40,7 @@ crates/        devbox-cli (the `devbox` binary), devbox-core, devbox-sync, devbo
 crates/devbox-core/vm/   what is installed into the VM, embedded in the CLI: installer, units, cloud-init, defaults
 web/           pnpm workspace: gateway-ui, hub-app, shared
 deploy/gateway/  Dockerfile and compose.yml
-install.sh     installs the devbox command on a host from a release
+install.sh     installs the devbox command on a host from a release; the owner serves it at get.prabhas.io/devbox/install.sh
 docs/          guides for users
 tests/         every test, the fakes, the fixtures, the measurements
 scripts/       ci.sh and its checks; what the workflows call
