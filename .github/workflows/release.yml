@@ -5,6 +5,7 @@ name: Release
 # script, checksums and build provenance attestations; and the gateway image on GHCR. The tag must pass
 # release-mode hygiene and a full-history secret scan. A tag with a suffix (v1.0.0-rc.1) is a
 # pre-release: it is published the same way and is nobody's latest release.
+# A final tag also publishes the command to crates.io as devbox-cli, after the release is out.
 # The library crates and the SSH client on its own have their own tags and workflows.
 
 on:
@@ -87,6 +88,23 @@ jobs:
           gh release create "$GITHUB_REF_NAME" dist/* --verify-tag --generate-notes "${kind[@]}"
         env:
           GH_TOKEN: ${{ github.token }}
+
+  crate:
+    name: crate
+    # crates.io keeps a version for ever, so only what was released, and never a pre-release.
+    if: ${{ !contains(github.ref_name, '-') }}
+    needs: [release]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    environment: crates-io
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/setup
+        with: { go: false, rust: true, web: false }
+      - name: Publish devbox-cli
+        run: scripts/publish-crates.sh --cli "${GITHUB_REF_NAME#v}"
+        env:
+          CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
 
   image:
     name: image
