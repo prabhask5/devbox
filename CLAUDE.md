@@ -25,8 +25,8 @@ Not in scope: several users, several VMs per host (instance names are configurab
 | `devbox-gateway` | host, Docker container | Go + embedded boot screen | The only way into the VM: proxy for the editor and the agents app, its own SSH server, wake, boot screen with ETA, idle sleep, health |
 | `devbox-ssh` | the owner's computers | Go | SSH-over-WebSocket `ProxyCommand`, and `setup.sh`, which pairs a computer |
 | `devbox-hub` | VM, systemd user service | Go + embedded PWA | Agent sessions in tmux, hook events, web push, the agents app, idle and sync status for the gateway. Subcommands: `serve`, `event` (the hook relay), `agent`, `update`, `selftest`, `healthcheck` |
-| `devbox` | host and VM | Rust | Host: `up`, `down`, `status`, `doctor`, `connect`, `password`, `ssh`. VM: `sync`, `context` |
-| `devbox-core`, `devbox-sync`, `devbox-context` | | Rust | The libraries behind the CLI, published so another program can embed them (`docs/embedding.md`) |
+| `devbox` | host and VM | Rust | Host: `up`, `down`, `status`, `doctor`, `connect`, `password`, `ssh`. VM: `sync`, `context`. The crate is `devbox-cli`, on crates.io with each release |
+| `devbox-core`, `devbox-sync`, `devbox-context` | | Rust | The libraries behind the CLI, published on crates.io so another program can embed them (`docs/embedding.md`) |
 | `gateway-ui`, `hub-app` | browser | TypeScript, Preact, Vite | Built to static files that are committed and embedded in the Go binaries (`web/README.md`) |
 
 The long-running network services are Go: fast start, small static binaries, good HTTP and proxy support, low memory. Everything that sets a machine up is Rust, so that moi (`github.com/prabhask5/moi`, a Rust daemon that runs a server) can embed it as a library. Messages between them are JSON Schema in `contracts/`, generated into all three languages (`contracts/README.md`).
@@ -207,10 +207,10 @@ No WebSocket library (the proxy is a byte copy; `internal/wsconn` frames SSH), n
 
 ## 7. Releasing
 
-- **`v*` tag** runs `release.yml`: hygiene and a full-history secret scan (`gitleaks`, allowlist in `.github/gitleaks.toml`), builds, `scripts/package-release.sh`, attestations, the GitHub release, and the gateway image on GHCR. A tag with a suffix (`v1.1.0-rc.1`) is a pre-release and nobody's latest. A final tag needs the `HYGIENE_DENYLIST` secret. Before tagging: set the workspace version in `Cargo.toml`.
+- **`v*` tag** runs `release.yml`: hygiene and a full-history secret scan (`gitleaks`, allowlist in `.github/gitleaks.toml`), builds, `scripts/package-release.sh`, attestations, the GitHub release, and the gateway image on GHCR. A tag with a suffix (`v1.1.0-rc.1`) is a pre-release and nobody's latest. A final tag needs the `HYGIENE_DENYLIST` secret. A final tag then publishes the command to crates.io as `devbox-cli` at the workspace version, which crates.io keeps for ever; that build uses the library crates as they are on crates.io, so if they changed since the last `crates-v*` tag, bump and tag them first. Before tagging: set the workspace version in `Cargo.toml`.
 - **Prove a release before calling it final**: tag a release candidate, then run the nightly workflow by hand with `release=<tag>`. It installs that release on a real Incus VM the way a user would.
 - **`ssh-v*` tag** runs `release-ssh-client.yml`: the client and its setup script alone, published as not-latest.
-- **`crates-v*` tag** runs `publish-crates.yml` (needs `CARGO_REGISTRY_TOKEN` in the `crates-io` environment): the three library crates, in dependency order, at the tag's version.
+- **`crates-v*` tag** runs `publish-crates.yml` (needs `CARGO_REGISTRY_TOKEN` in the `crates-io` environment): the three library crates, in dependency order, at the tag's version. The token must be allowed to publish `devbox-cli` too (`release.yml` uses it).
 - The hub's own builds are deployments, not releases (section 4, Updates).
 
 ## 8. What would come next

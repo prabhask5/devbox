@@ -48,6 +48,13 @@ curl -fsSL https://get.prabhas.io/devbox/install.sh | sudo sh
 curl -fsSL https://get.prabhas.io/devbox/install.sh | sudo DEVBOX_VERSION=v1.0.0 sh
 ```
 
+Each release's command is also on crates.io as `devbox-cli`, for building it yourself (`--version` names a release):
+
+```bash
+cargo install devbox-cli --locked
+sudo install ~/.cargo/bin/devbox /usr/local/bin/devbox    # where sudo finds it
+```
+
 `devbox up` on a host with no VM yet installs the newest release that is not a pre-release; `--release <tag>` names another. Releases named `ssh-v…` hold only the SSH client, for tools that use it on its own.
 
 ## Versions
