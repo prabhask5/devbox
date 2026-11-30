@@ -70,10 +70,7 @@ func (g *Gateway) RequestWake(reason string) <-chan struct{} {
 		if stopping != nil {
 			<-stopping
 		}
-		g.runWake(reason)
-		g.mu.Lock()
-		g.wakeDone = nil
-		g.mu.Unlock()
+		g.runWake(reason) // which lets go of wakeDone as it publishes the wake's end
 		close(done)
 	}()
 	return done
@@ -103,6 +100,9 @@ func (g *Gateway) runWake(reason string) {
 	g.update(func() {
 		w.current = nil
 		g.phase = proto.GatewayPhaseIdle
+		// In the same step as the phase: whoever reads "idle" may ask for a sleep at once, and a
+		// sleep asked for while a wake still holds this is dropped.
+		g.wakeDone = nil
 		g.transitions++
 		if err != nil {
 			w.err = err.Error()
