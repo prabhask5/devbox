@@ -84,7 +84,7 @@ What is here is what you cannot see by reading one function: the invariants, and
 
 ### Gateway (`internal/gateway`, `internal/incus`)
 
-- **State**: `vm ∈ {unknown, stopped, running, error}`, `phase ∈ {idle, waking, stopping}`. One wake or stop at a time. A wake asked for during a stop waits, then starts; a stop asked for during a wake is dropped. The proxy reads an atomically swapped snapshot and takes no lock.
+- **State**: `vm ∈ {unknown, stopped, running, error}`, `phase ∈ {idle, waking, stopping}`. One wake or stop at a time. A wake asked for during a stop waits, then starts; a stop asked for during a wake is dropped. A wake lets go in the same step that publishes `idle`, so a sleep asked for by whoever read `idle` is never dropped. The proxy reads an atomically swapped snapshot and takes no lock.
 - **Wake** has four timed phases: `start` (Incus), `code` (`GET /healthz` on code-server, fails the wake after 180 s), `hub` (`GET /devbox/status`, skipped after 60 s), `sync` (`POST /devbox/wake` returns a `runId`; poll until that run is done; skipped after `gateway.sync_wait`). Kinds: `restore`, `cold`, `attach` (already running).
 - **A start always says whether it is stateful.** Incus restores saved memory only when asked, and a start that does not ask throws the saved memory away. A restore that fails is retried once as a cold boot: corrupt saved state must never lock the owner out.
 - **ETA** per phase is the median of the last 10 wakes of the same kind (`history.json`); defaults when there is none. Durations of `attach`, of fallbacks and of skipped phases are not recorded.
