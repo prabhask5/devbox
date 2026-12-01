@@ -43,6 +43,17 @@ func TestHygieneAcceptsTheOwnersNameWhereTheProjectIsPublished(t *testing.T) {
 	}
 }
 
+// The repository standard's files: the managed CI stub, which follows the shared pipeline
+// (<owner>/standards) at main, the pre-push hook, and ARCHITECTURE.md.
+func TestHygieneAcceptsTheStandardsFiles(t *testing.T) {
+	stub := file{path: ".github/workflows/ci.yml", content: "# Managed by jdoe/standards (reconcile).\njobs:\n  ci:\n    uses: jdoe/standards/.github/workflows/pipeline.yml@main\n"}
+	hook := file{path: ".githooks/pre-push", content: "#!/usr/bin/env bash\n# Managed by jdoe/standards (templates/pre-push)\n", executable: true}
+	arch := file{path: "ARCHITECTURE.md", content: "# devbox: architecture\n"}
+	if code, out := hygiene(t, []string{denylist}, stub, hook, arch); code != 0 || out != "ok\n" {
+		t.Errorf("exit %d\n%s", code, out)
+	}
+}
+
 // Each case violates exactly one rule once.
 func TestHygieneRejectsEachViolation(t *testing.T) {
 	big := strings.Repeat("a", 1<<20+1)
@@ -66,6 +77,7 @@ func TestHygieneRejectsEachViolation(t *testing.T) {
 		{name: "skipped go test", violation: file{path: "tests/go/a/a_test.go", content: "package a_test\n\nfunc TestA(t *testing.T) { t.Skip() }\n"}, want: "t.Skip() without a reason"},
 		{name: "focused ts test", violation: file{path: "tests/web/a.test.ts", content: "test.only(\"a\", () => {});\n"}, want: "skipped or focused TS tests"},
 		{name: "action pinned by tag", violation: file{path: ".github/workflows/a.yml", content: "steps:\n  - uses: actions/checkout@v7\n"}, want: "GitHub Actions not pinned by commit SHA"},
+		{name: "another reusable workflow at main", violation: file{path: ".github/workflows/b.yml", content: "jobs:\n  ci:\n    uses: someone/else/.github/workflows/x.yml@main\n"}, want: "GitHub Actions not pinned by commit SHA"},
 
 		{name: "an agent's own configuration", violation: file{path: ".claude/settings.json", content: "{}\n"}, want: "unexpected top-level paths:\n.claude"},
 		{name: "scaffold command", violation: file{path: "internal/a/a.go", content: "package a\n\nconst msg = \"not implemented yet\"\n"}, want: "scaffolding or TODOs"},

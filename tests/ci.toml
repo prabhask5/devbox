@@ -1,0 +1,127 @@
+# CI stages for the shared pipeline (github.com/prabhask5/standards, README "tests/ci.toml").
+# Each stage runs one stage of scripts/ci.sh, so `scripts/ci.sh` locally is the same as CI.
+# Releases (release.yml, release-ssh-client.yml, publish-crates.yml) and hub deployments
+# (deploy-hub.yml, after CI passes on main) are their own workflows.
+version = 1
+
+[quick]
+run = ["scripts/check-hygiene.sh", "scripts/check-tests-location.sh", "python3 scripts/check-links.py"]
+
+[sync]
+# Small unit tests of pure functions may sit next to their Go package (CLAUDE.md, section 3).
+allow-outside = ["internal/**/*_test.go", "cmd/**/*_test.go"]
+
+[[stage]]
+name = "static"
+retry = 0
+setup = ["go", "rust", "node", "pnpm"]
+apt = ["tmux"]
+tools = ["cargo-deny@0.22.1", "cargo-machete@0.10.1"]
+# Personal identifiers that must not be in the repository. A run without the secret (a pull
+# request from a fork) is checked for everything else; a release needs it.
+secrets = ["HYGIENE_DENYLIST"]
+run = "scripts/ci.sh static"
+
+[[stage]]
+name = "go"
+setup = ["go"]
+# The hub's tests and measurements run real agent sessions in tmux.
+apt = ["tmux"]
+run = "scripts/ci.sh go"
+covers = ["tests/go/**/*_test.go", "internal/**/*_test.go"]
+
+[[stage]]
+name = "rust"
+setup = ["rust"]
+run = "scripts/ci.sh rust"
+covers = ["tests/rust/tests/*.rs"]
+
+[[stage]]
+name = "compat"
+setup = ["rust"]
+tools = ["cargo-deny@0.22.1"]
+run = "scripts/ci.sh compat"
+covers = ["tests/compat/moi-consumer/tests/*.rs"]
+
+# The SSH client runs on people's Macs, under macOS's own sh.
+[[stage]]
+name = "ssh-client"
+runs-on = "macos-15"
+setup = ["go"]
+run = "scripts/ci.sh ssh-client"
+
+[[stage]]
+name = "web"
+setup = ["node", "pnpm"]
+run = "scripts/ci.sh web"
+covers = ["tests/web/**/*.test.{ts,tsx}"]
+
+# `Run workflow` with args `update-baselines` rewrites the visual baselines and uploads them
+# (artifact visual-baselines) instead of comparing.
+[[stage]]
+name = "e2e"
+setup = ["go", "rust", "node", "pnpm"]
+apt = ["tmux"]
+before = [
+  "pnpm -C web install --frozen-lockfile",
+  "pnpm -C web --filter devbox-e2e exec playwright install --with-deps chromium webkit",
+]
+run = 'if [[ " ${CI_ARGS:-} " == *" update-baselines "* ]]; then scripts/e2e.sh --update-baselines; else scripts/ci.sh e2e; fi'
+upload = [
+  { name = "e2e-results", path = ["tests/e2e/test-results/", "tests/e2e/playwright-report/"], when = "failure" },
+  { name = "visual-baselines", path = "tests/e2e/visual/*-linux.png", when = "always" },
+]
+covers = ["tests/e2e/**/*.spec.ts"]
+
+[[stage]]
+name = "build"
+setup = ["go", "rust"]
+matrix = { include = [
+  { arch = "amd64", runner = "ubuntu-24.04", target = "x86_64-unknown-linux-musl" },
+  { arch = "arm64", runner = "ubuntu-24.04-arm", target = "aarch64-unknown-linux-musl" },
+] }
+runs-on = "{matrix.runner}"
+env = { DEVBOX_RUST_TARGET = "{matrix.target}", DEVBOX_DOCKER = "1" }
+run = [
+  "scripts/ci.sh build",
+  # the binaries are static
+  "for f in bin/*; do file \"$f\"; file \"$f\" | grep -qE 'statically linked|static-pie linked'; done",
+]
+
+[[stage]]
+name = "budgets"
+setup = ["go", "rust", "node", "pnpm"]
+apt = ["tmux"]
+env = { DEVBOX_DOCKER = "1" }
+before = [
+  "pnpm -C web install --frozen-lockfile",
+  "pnpm -C web --filter devbox-e2e exec playwright install --with-deps chromium",
+]
+run = "scripts/ci.sh budgets"
+
+# Nightly, and on pull requests that change them. Not merge gates for anything else.
+# A minute of fuzzing for everything devbox parses from outside itself.
+[[stage]]
+name = "fuzz"
+on = ["nightly"]
+paths = ["scripts/fuzz.sh"]
+retry = 0
+timeout = 30
+setup = ["go", "rust"]
+apt = ["tmux"]
+run = "scripts/fuzz.sh 60"
+upload = { name = "fuzz-findings", path = "**/testdata/fuzz/**", when = "failure", retention = 14 }
+
+# The real thing: a real Incus VM on a runner with KVM, the gateway in Docker behind a Traefik,
+# `devbox up`, a stateful sleep, a wake over HTTP, `devbox down`. `Run workflow` → nightly with
+# args set to a tag (v1.0.0) tries that release instead of the checkout.
+[[stage]]
+name = "real-vm"
+on = ["nightly"]
+paths = ["scripts/nightly.sh"]
+retry = 0
+timeout = 60
+setup = ["go", "rust"]
+apt = ["tmux"]
+run = 'DEVBOX_NIGHTLY_RELEASE="${CI_ARGS:-}" scripts/nightly.sh'
+upload = { name = "nightly", path = "nightly-out", when = "always", retention = 14 }
