@@ -37,8 +37,8 @@ while IFS= read -r f; do
   s=$(wc -c <"$f")
   (( s > 1048576 )) && problem "file over 1 MB: $f ($((s/1024)) KB)"
 done <<<"$files"
-hits=$(git ls-files -s | awk '$1 == "100755" {print $4}' | grep -vE '^(scripts|deploy)/' || true)
-[[ -n $hits ]] && problem "executable files outside scripts/, deploy/:"$'\n'"$hits"
+hits=$(git ls-files -s | awk '$1 == "100755" {print $4}' | grep -vE '^(scripts|deploy|\.githooks)/' || true)
+[[ -n $hits ]] && problem "executable files outside scripts/, deploy/, .githooks/:"$'\n'"$hits"
 
 # 4. skipped tests must say why
 tests=$(echo "$files" | grep -E '^tests/' | grep -vE "$self" || true)
@@ -49,8 +49,9 @@ hits=$(echo "$tests" | grep -E '\.go$' | xargs -r grep -nE 't\.Skip\(\)' || true
 hits=$(echo "$tests" | grep -E '\.(ts|tsx)$' | xargs -r grep -nE '\.(skip|only)\(' || true)
 [[ -n $hits ]] && problem "skipped or focused TS tests (.skip/.only):"$'\n'"$hits"
 
-# 5. GitHub Actions are pinned by commit SHA
-hits=$(echo "$files" | grep -E '^\.github/.*\.ya?ml$' | xargs -r grep -nE '^\s*(- )?uses:' | grep -vE 'uses: +(\./|[^ ]+@[0-9a-f]{40}( |$))' || true)
+# 5. GitHub Actions are pinned by commit SHA, except the shared CI pipeline (<owner>/standards),
+#    which the managed ci.yml follows at main by design
+hits=$(echo "$files" | grep -E '^\.github/.*\.ya?ml$' | xargs -r grep -nE '^\s*(- )?uses:' | grep -vE 'uses: +(\./|[^ ]+@[0-9a-f]{40}( |$)|[^ /]+/standards/\.github/workflows/pipeline\.yml@main( |$))' || true)
 [[ -n $hits ]] && problem "GitHub Actions not pinned by commit SHA:"$'\n'"$hits"
 
 # 6. scaffolding, provisional wording, personal data, and nothing at the top level that does not belong there
@@ -65,7 +66,7 @@ hits=$(echo "$docs" | xargs -r grep -nE '^\s*- \[ \]' 2>/dev/null || true)
 if [[ -n ${HYGIENE_DENYLIST:-} ]]; then
   while IFS= read -r term; do
     term=$(echo "$term" | xargs); [[ -z $term ]] && continue
-    hits=$(echo "$all" | grep -vE '^LICENSE$' | xargs -r grep -niF -- "$term" 2>/dev/null | grep -viE "(github\.com|ghcr\.io)/[^ ]*$term|$term[A-Za-z0-9_-]*/(devbox|dotfiles|moi)|get\.[^ /]*$term[^ /]*/(devbox|moi)/install\.sh" || true)
+    hits=$(echo "$all" | grep -vE '^LICENSE$' | xargs -r grep -niF -- "$term" 2>/dev/null | grep -viE "(github\.com|ghcr\.io)/[^ ]*$term|$term[A-Za-z0-9_-]*/(devbox|dotfiles|moi|standards)|get\.[^ /]*$term[^ /]*/(devbox|moi)/install\.sh" || true)
     [[ -n $hits ]] && problem "personal identifier found (term from HYGIENE_DENYLIST):"$'\n'"$(echo "$hits" | cut -d: -f1,2)"
   done < <(echo "$HYGIENE_DENYLIST" | tr ',' '\n')
 elif [[ ${HYGIENE_DENYLIST_REQUIRED:-} == 1 ]]; then
@@ -73,7 +74,7 @@ elif [[ ${HYGIENE_DENYLIST_REQUIRED:-} == 1 ]]; then
 else
   echo "HYGIENE_DENYLIST is not set: personal identifiers are not looked for in this run"
 fi
-allowed='^(README\.md|CLAUDE\.md|LICENSE|contracts|cmd|internal|crates|web|deploy|docs|tests|scripts|\.github|go\.mod|go\.sum|Cargo\.toml|Cargo\.lock|rust-toolchain\.toml|rustfmt\.toml|clippy\.toml|deny\.toml|\.golangci\.yml|budgets\.toml|\.gitignore|\.gitattributes|\.editorconfig|\.node-version|install\.sh)$'
+allowed='^(README\.md|CLAUDE\.md|ARCHITECTURE\.md|LICENSE|contracts|cmd|internal|crates|web|deploy|docs|tests|scripts|\.github|go\.mod|go\.sum|Cargo\.toml|Cargo\.lock|rust-toolchain\.toml|rustfmt\.toml|clippy\.toml|deny\.toml|\.golangci\.yml|budgets\.toml|\.gitignore|\.gitattributes|\.editorconfig|\.node-version|\.githooks|install\.sh)$'
 hits=$(echo "$files" | cut -d/ -f1 | sort -u | grep -vE "$allowed" || true)
 [[ -n $hits ]] && problem "unexpected top-level paths:"$'\n'"$hits"
 

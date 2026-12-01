@@ -119,7 +119,7 @@ tests/       every test, the fakes and the fixtures
 docs/        the guides
 ```
 
-[CLAUDE.md](CLAUDE.md) has the architecture, the rules and how each part works; [tests/README.md](tests/README.md), [contracts/README.md](contracts/README.md) and [web/README.md](web/README.md) cover their folders. Pull requests are welcome: tests first, `scripts/ci.sh` green, and for anything larger than a fix, an issue before the code. Changes written with a coding agent are welcome on the same terms as any other; you answer for what you submit.
+[docs/development.md](docs/development.md) has setup and every command; [ARCHITECTURE.md](ARCHITECTURE.md) explains how each part works; [CLAUDE.md](CLAUDE.md) holds the rules; [tests/README.md](tests/README.md), [contracts/README.md](contracts/README.md) and [web/README.md](web/README.md) cover their folders. Pull requests are welcome: tests first, `scripts/ci.sh` green, and for anything larger than a fix, an issue before the code. Changes written with a coding agent are welcome on the same terms as any other; you answer for what you submit.
 
 ## License
 

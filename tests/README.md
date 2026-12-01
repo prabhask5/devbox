@@ -28,7 +28,7 @@ tests/
 
 Browsers, once: `pnpm -C web --filter devbox-e2e exec playwright install chromium webkit`.
 
-The stages of `scripts/ci.sh` are the jobs of CI: `static` (formatters, linters, unused code and dependencies, vulnerability checks, generated code up to date, repository hygiene, links in the docs), `go`, `rust`, `compat`, `ssh-client` (the SSH setup script under macOS's `/bin/sh`), `web`, `e2e`, `build`, `budgets`. A pull request merges when `required` is green, which is all of them.
+The stages of `scripts/ci.sh` are the stages of CI (`tests/ci.toml`, run by the shared pipeline): `static` (formatters, linters, unused code and dependencies, vulnerability checks, generated code up to date, repository hygiene, links in the docs), `go`, `rust`, `compat`, `ssh-client` (the SSH setup script under macOS's `/bin/sh`), `web`, `e2e`, `build`, `budgets`, and nightly `fuzz` and `real-vm`. Every test file must be matched by a stage's `covers` in `tests/ci.toml`, or CI fails. A pull request merges when `ci / required` is green, which is all of them.
 
 ## The fakes
 
