@@ -123,4 +123,4 @@ docs/        the guides
 
 ## License
 
-[MIT](LICENSE) © 2026 Prabhas Kurapati
+[MIT](LICENSE)
