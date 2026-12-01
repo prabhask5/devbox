@@ -1,7 +1,7 @@
 # CI stages for the shared pipeline (github.com/prabhask5/standards, README "tests/ci.toml").
 # Each stage runs one stage of scripts/ci.sh, so `scripts/ci.sh` locally is the same as CI.
-# Releases (release.yml, release-ssh-client.yml, publish-crates.yml) and hub deployments
-# (deploy-hub.yml, after CI passes on main) are their own workflows.
+# Releases are the [[release]] channels at the end. Hub deployments are deploy-hub.yml, after CI
+# passes on main: the updater in the VM completes each one (ARCHITECTURE.md, Updates).
 version = 1
 
 [quick]
@@ -83,10 +83,12 @@ matrix = { include = [
 runs-on = "{matrix.runner}"
 env = { DEVBOX_RUST_TARGET = "{matrix.target}", DEVBOX_DOCKER = "1" }
 run = [
-  "scripts/ci.sh build",
+  # a release builds as the version of its tag
+  'if [[ ${GITHUB_REF_TYPE:-} == tag && $GITHUB_REF_NAME == v* ]]; then export DEVBOX_VERSION=${GITHUB_REF_NAME#v}; fi; scripts/ci.sh build',
   # the binaries are static
   "for f in bin/*; do file \"$f\"; file \"$f\" | grep -qE 'statically linked|static-pie linked'; done",
 ]
+upload = { name = "bin-{matrix.arch}", path = "bin/", retention = 1 }
 
 [[stage]]
 name = "budgets"
@@ -125,3 +127,93 @@ setup = ["go", "rust"]
 apt = ["tmux"]
 run = 'DEVBOX_NIGHTLY_RELEASE="${CI_ARGS:-}" scripts/nightly.sh'
 upload = { name = "nightly", path = "nightly-out", when = "always", retention = 14 }
+
+# Releases. CLAUDE.md §7 has the procedure.
+
+# A v* tag: hygiene with the personal-identifier denylist (required for a final tag) and a
+# full-history secret scan.
+[[stage]]
+name = "release-check"
+on = ["release"]
+retry = 0
+fetch-depth = 0
+setup = ["go"]
+secrets = ["HYGIENE_DENYLIST"]
+run = [
+  'if [[ $GITHUB_REF_NAME != *-* ]]; then export HYGIENE_DENYLIST_REQUIRED=1; fi; scripts/check-hygiene.sh',
+  "go run github.com/zricethezav/gitleaks/v8@v8.30.1 git --config .github/gitleaks.toml --redact --verbose .",
+]
+
+# The files of a v* release from both builds (scripts/package-release.sh says what is in it).
+[[stage]]
+name = "package"
+on = ["release"]
+needs = ["build"]
+setup = ["go"]
+download = ["bin-amd64", "bin-arm64"]
+run = [
+  "mkdir -p bin && mv devbox-linux-* devbox-gateway-linux-* devbox-hub-linux-* bin/ 2>/dev/null || true",
+  'scripts/package-release.sh "$GITHUB_REF_NAME" bin dist',
+]
+upload = { name = "release", path = "dist/" }
+
+# The gateway image passes its checks before the pipeline builds and pushes it.
+[[stage]]
+name = "image"
+on = ["release"]
+setup = ["docker"]
+run = "scripts/check-image.sh"
+
+# After a final v* release: the command on crates.io, which keeps a version for ever.
+[[stage]]
+name = "crate"
+on = ["release"]
+environment = "crates-io"
+setup = ["rust"]
+secrets = ["CARGO_REGISTRY_TOKEN"]
+run = 'if [[ $GITHUB_REF_NAME == *-* ]]; then echo "pre-release: devbox-cli is not published"; else scripts/publish-crates.sh --cli "${GITHUB_REF_NAME#v}"; fi'
+
+# An ssh-v* tag: the SSH client and its setup script on their own.
+[[stage]]
+name = "ssh-release"
+on = ["release"]
+setup = ["go"]
+run = [
+  "go test -count=1 ./tests/go/sshclient ./tests/go/sshsetup ./tests/go/wsconn",
+  'scripts/release-ssh-client.sh "$GITHUB_REF_NAME" dist',
+]
+upload = { name = "ssh-release", path = "dist/" }
+
+# A crates-v* tag: the library crates moi embeds, in dependency order.
+[[stage]]
+name = "publish-crates"
+on = ["release"]
+environment = "crates-io"
+setup = ["rust"]
+secrets = ["CARGO_REGISTRY_TOKEN"]
+run = 'scripts/publish-crates.sh "${GITHUB_REF_NAME#crates-v}"'
+
+[[release]]
+tag = "v*"
+version-from = "Cargo.toml"
+stages = ["release-check", "build", "package", "image"]
+artifacts = ["release"]
+assets = ["*"]
+title = "{tag}"
+images = [{ name = "devbox-gateway", dockerfile = "deploy/gateway/Dockerfile", context = ".", platforms = "linux/amd64", build-args = { VERSION = "{version}" } }]
+after = ["crate"]
+
+[[release]]
+tag = "ssh-v*"
+stages = ["ssh-release"]
+artifacts = ["ssh-release"]
+assets = ["*"]
+latest = false
+title = "devbox-ssh {version}"
+notes = "The SSH client of devbox and its setup script. Set a computer up with the command your server prints; `sh devbox-ssh-setup.sh` without arguments says what it takes."
+
+[[release]]
+tag = "crates-v*"
+stages = ["compat"]
+after = ["publish-crates"]
+github-release = false

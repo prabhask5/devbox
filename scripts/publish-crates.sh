@@ -4,8 +4,8 @@
 #   scripts/publish-crates.sh <version>        publish the libraries; each must be at <version>
 #   scripts/publish-crates.sh --cli <version>  publish devbox-cli; the workspace must be at <version>
 # Publishing needs CARGO_REGISTRY_TOKEN. The libraries are published by
-# .github/workflows/publish-crates.yml on a `crates-v<version>` tag, the command by release.yml on
-# a final `v<version>` tag. The command is built against the libraries as they are on crates.io, so
+# the `publish-crates` stage on a `crates-v<version>` tag, the command by the `crate` stage after
+# a final `v<version>` release (tests/ci.toml). The command is built against the libraries as they are on crates.io, so
 # a change to them is published (a new `crates-v` tag) before the release that needs it.
 set -euo pipefail
 cd "$(dirname "$0")/.."

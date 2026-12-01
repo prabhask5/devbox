@@ -38,7 +38,7 @@ CI is the shared pipeline ([prabhask5/standards](https://github.com/prabhask5/st
 
 Every test file must be matched by a stage's `covers`, or CI fails. A stage that passes on its retry is reported as flaky, in the run summary and the notification. The pre-push hook runs the `[quick]` list; `git push --no-verify` skips it once.
 
-Releases and hub deployments are their own workflows (`release.yml`, `release-ssh-client.yml`, `publish-crates.yml`, `deploy-hub.yml`); CLAUDE.md §7 has the procedure.
+Releases are the `[[release]]` channels of `tests/ci.toml` (`v*`, `ssh-v*`, `crates-v*`), run by the shared pipeline on a tag; hub deployments are `deploy-hub.yml`. CLAUDE.md §7 has the procedure.
 
 ## Making a change
 
