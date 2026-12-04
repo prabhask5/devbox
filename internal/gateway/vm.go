@@ -80,10 +80,11 @@ func (g *Gateway) runInVM(ctx context.Context, command string, line func([]byte)
 
 // runInVMWith is runInVM with stdin as the command's input.
 func (g *Gateway) runInVMWith(ctx context.Context, command string, stdin io.Reader, line func([]byte)) error {
-	if g.sshd == nil {
+	sshd := g.sshd.Load()
+	if sshd == nil {
 		return errNoVMSSH
 	}
-	conn, channels, requests, err := g.sshd.dialVM(ctx)
+	conn, channels, requests, err := sshd.dialVM(ctx)
 	if err != nil {
 		return err
 	}

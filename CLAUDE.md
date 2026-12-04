@@ -82,7 +82,7 @@ Recorded with the evidence and the version it was checked against. Re-check when
 
 **Rex** (1.0.1, iOS app 1.0.0, measured 2026-12-03; the client and server checked in `tests/container` 2026-12-04): everything is in [docs/notes/rex.md](docs/notes/rex.md). The parts the design leans on: the app uses one SSH connection with two non-pty `exec` channels running `rex __internal dial-stdio`, no forwarding; it closes the connection within about 10 s of being backgrounded and reconnects within 1 s of being foregrounded, never in the background; during a held wake it shows "Reconnecting" and waits at least 60 s; Rex terminals are real ptys under `rex server run`, whose `tpgid` names the foreground program. From its docs (not yet checked against the app): config in `~/.config/rex/init.lua` (Lua 5.1, `rex config reload`), actions with `rex.action{…}`, events wrapped as `session_event` > `block_event`; the fields of a program status `record` are undocumented, and there is no `rex://` deep link.
 
-**ntfy** (iOS, 2026-12-03): publishing again with the same `X-Sequence-ID` leaves two notifications instead of replacing the first. So there is no "ready" message; the gateway sends ntfy's clear for the sequence ID instead.
+**ntfy** (iOS, 2026-12-03): publishing again with the same `X-Sequence-ID` leaves two notifications instead of replacing the first. So the "devbox is ready" message has a sequence ID of its own, and the waking one is cleared just before it.
 
 **Claude Code** (2.1.332): emits OSC 7501 program status (`working`, `done`, `blocked`) by itself, which Rex reports as `program_status_changed`.
 

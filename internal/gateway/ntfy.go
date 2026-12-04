@@ -13,9 +13,10 @@ import (
 )
 
 // Pushes to the owner's phone through ntfy (REDESIGN.md §4). The Rex app cannot show the boot
-// screen, so a wake it starts is announced: one notification, "Waking devbox / Ready in ~N s",
-// and ntfy's clear for it once Rex answers. There is no "ready" message: on ntfy for iOS a
-// second message with the same sequence id adds a notification instead of replacing the first.
+// screen, so a wake it starts is announced: "Waking devbox / Ready in ~N s"; once Rex answers,
+// ntfy's clear for it, then "devbox is ready", so that the owner who put the phone down knows.
+// The ready push has a sequence id of its own: on ntfy for iOS a second message with the same
+// id adds a notification instead of replacing the first, so the waking one is cleared instead.
 
 // push is one ntfy message.
 type push struct {
@@ -56,35 +57,53 @@ func ntfyRequest(ctx context.Context, n *config.Ntfy, p push, clear bool) (*http
 	return req, nil
 }
 
+// pushing is one message to send: a push, or the clear of its sequence id.
+type pushing struct {
+	push
+	clear bool
+}
+
 // sendPush publishes p, or clears its sequence id, in the background. A push that fails is
 // logged; nothing waits for it.
 func (g *Gateway) sendPush(n *config.Ntfy, p push, clear bool) {
+	g.sendPushes(n, pushing{p, clear})
+}
+
+// sendPushes sends the messages one after another, in that order, in the background. One that
+// fails is logged and the next goes anyway.
+func (g *Gateway) sendPushes(n *config.Ntfy, messages ...pushing) {
 	g.operations.Add(1)
 	go func() {
 		defer g.operations.Done()
-		ctx, cancel := context.WithTimeout(context.Background(), g.t.PushTimeout)
-		defer cancel()
-		what := "push"
-		if clear {
-			what = "clear"
+		for _, m := range messages {
+			g.deliver(n, m.push, m.clear)
 		}
-		req, err := ntfyRequest(ctx, n, p, clear)
-		if err == nil {
-			var resp *http.Response
-			if resp, err = g.pushes.Do(req); err == nil {
-				_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 64<<10))
-				_ = resp.Body.Close()
-				if resp.StatusCode/100 != 2 {
-					err = fmt.Errorf("ntfy answered %s", resp.Status)
-				}
+	}()
+}
+
+func (g *Gateway) deliver(n *config.Ntfy, p push, clear bool) {
+	ctx, cancel := context.WithTimeout(context.Background(), g.t.PushTimeout)
+	defer cancel()
+	what := "push"
+	if clear {
+		what = "clear"
+	}
+	req, err := ntfyRequest(ctx, n, p, clear)
+	if err == nil {
+		var resp *http.Response
+		if resp, err = g.pushes.Do(req); err == nil {
+			_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 64<<10))
+			_ = resp.Body.Close()
+			if resp.StatusCode/100 != 2 {
+				err = fmt.Errorf("ntfy answered %s", resp.Status)
 			}
 		}
-		if err != nil {
-			g.log.Warn("ntfy: "+what+" failed", "title", p.title, "sequence", p.sequence, "error", redactTopic(err.Error(), n))
-			return
-		}
-		g.log.Info("ntfy: "+what+" sent", "title", p.title, "sequence", p.sequence)
-	}()
+	}
+	if err != nil {
+		g.log.Warn("ntfy: "+what+" failed", "title", p.title, "sequence", p.sequence, "error", redactTopic(err.Error(), n))
+		return
+	}
+	g.log.Info("ntfy: "+what+" sent", "title", p.title, "sequence", p.sequence)
 }
 
 // redactTopic keeps the topic, which is the secret on a public server, out of the log.
@@ -164,11 +183,13 @@ func phaseEstimate(p PhaseDurations, id WakePhaseID) int {
 	return 0
 }
 
-// wakeAnnounced takes back the wake's notification once Rex answers, or says why when the
-// wake failed before that. A failure after Rex answered is not the Rex app's: it works.
+// wakeAnnounced takes back the wake's notification once Rex answers and says the devbox is
+// ready, or says why when the wake failed before that. A failure after Rex answered is not
+// the Rex app's: it works.
 func (g *Gateway) wakeAnnounced(w *wakeRun, failure string) {
 	g.mu.Lock()
 	s, announced, cleared := g.settings(), w.announced, w.cleared
+	took := g.now().Sub(w.requestedAt)
 	if announced && failure == "" {
 		w.cleared = true
 	}
@@ -178,7 +199,11 @@ func (g *Gateway) wakeAnnounced(w *wakeRun, failure string) {
 	}
 	sequence := "devbox-wake-" + w.id
 	if failure == "" {
-		g.sendPush(s.ntfy, push{sequence: sequence}, true)
+		seconds := max(1, int((took+time.Second/2)/time.Second))
+		g.sendPushes(s.ntfy, pushing{push{sequence: sequence}, true}, pushing{push{
+			title: "devbox is ready", body: fmt.Sprintf("Woke in %d s", seconds),
+			priority: 3, tags: []string{"white_check_mark"}, sequence: "devbox-ready-" + w.id,
+		}, false})
 		return
 	}
 	g.sendPush(s.ntfy, push{

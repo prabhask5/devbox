@@ -94,7 +94,7 @@ type Gateway struct {
 	clock sys.Clock
 	fs    sys.FS
 	log   *slog.Logger
-	sshd  *sshServer // nil when its keys could not be read or made
+	sshd  atomic.Pointer[sshServer] // set by Run; nil when its keys could not be read or made
 
 	// Read on every request without locking.
 	loaded       atomic.Pointer[loaded]
@@ -205,7 +205,7 @@ func (g *Gateway) Run(ctx context.Context) error {
 	if sshd, err := newSSHServer(g); err != nil {
 		g.log.Error("the SSH server is off: its keys cannot be read or made", "error", err)
 	} else {
-		g.sshd = sshd
+		g.sshd.Store(sshd)
 	}
 	loops := []func(context.Context){g.pollLoop, g.configLoop, g.minuteLoop}
 	if g.opt.SSH != nil {
@@ -295,8 +295,8 @@ func (g *Gateway) configLoop(ctx context.Context) {
 			return
 		case <-ticker.C:
 			g.reload()
-			if g.sshd != nil {
-				g.sshd.reloadKeys()
+			if sshd := g.sshd.Load(); sshd != nil {
+				sshd.reloadKeys()
 			}
 		}
 	}

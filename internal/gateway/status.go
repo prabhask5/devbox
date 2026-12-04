@@ -25,8 +25,8 @@ func (g *Gateway) status() Status {
 			Cold:    estimate(g.history, WakeCold),
 		},
 	}
-	if g.sshd != nil {
-		stats := g.sshd.guard.stats(g.now())
+	if sshd := g.sshd.Load(); sshd != nil {
+		stats := sshd.guard.stats(g.now())
 		status.SSH = &stats
 	}
 	if w := g.wake; w != nil {
@@ -95,8 +95,8 @@ func (g *Gateway) health() Health {
 		if g.vm == VMRunning && !g.upSince.IsZero() && now.Sub(g.upSince) >= g.t.MaintainMaxWait {
 			add("VM has not slept in " + waited(g.t.MaintainMaxWait) + ", so its maintenance has not run")
 		}
-		if g.sshd != nil {
-			for _, problem := range g.sshd.problems(now, g.t.WakeFailedFor) {
+		if sshd := g.sshd.Load(); sshd != nil {
+			for _, problem := range sshd.problems(now, g.t.WakeFailedFor) {
 				add(problem)
 			}
 		}

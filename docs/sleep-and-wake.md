@@ -25,7 +25,7 @@ A wake runs in phases, shown on the boot screen and, for `ssh devbox`, in the te
 
 A hundred page loads at once start the VM once. A wake asked for while the VM is going to sleep waits and then starts it.
 
-**On your phone.** The Rex app cannot show the boot screen, so a wake it starts is announced through ntfy, if `/etc/devbox/ntfy.toml` is there ([phone.md](phone.md)): one notification, *Waking devbox — Ready in ~N s*, which the gateway takes back (ntfy's clear) as soon as Rex answers; meanwhile the app shows *Reconnecting* and gets back in by itself. A wake that fails before then says *devbox didn't wake* and why. `ntfy.wake` in `gateway.toml` says which wakes are announced: `rex` (those the Rex app starts, the default), `all`, or `off`. A push that fails is logged and delays nothing.
+**On your phone.** The Rex app cannot show the boot screen, so a wake it starts is announced through ntfy, if `/etc/devbox/ntfy.toml` is there ([phone.md](phone.md)): one notification, *Waking devbox — Ready in ~N s*, which the gateway takes back (ntfy's clear) as soon as Rex answers, followed by *devbox is ready — Woke in N s*; meanwhile the app shows *Reconnecting* and gets back in by itself. A wake that fails before then says *devbox didn't wake* and why. `ntfy.wake` in `gateway.toml` says which wakes are announced: `rex` (those the Rex app starts, the default), `all`, or `off`. A push that fails is logged and delays nothing.
 
 ## Sleeping
 

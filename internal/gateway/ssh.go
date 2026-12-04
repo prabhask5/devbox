@@ -915,11 +915,12 @@ func (g *Gateway) sshLoop(ctx context.Context) {
 			source = conn.RemoteAddr().String()
 		}
 		go func() {
-			if g.sshd == nil {
+			sshd := g.sshd.Load()
+			if sshd == nil {
 				_ = conn.Close()
 				return
 			}
-			g.sshd.serve(ctx, conn, source)
+			sshd.serve(ctx, conn, source)
 		}()
 	}
 }
