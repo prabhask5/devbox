@@ -883,7 +883,8 @@ fn a_v1_host_is_converted_in_place_once_its_dokploy_gateway_is_gone() {
 fn doctor_checks_the_way_in_from_the_internet() {
     let outside = |dns: &'static str, keyscan: Option<&'static str>| {
         let system = dokploy();
-        devbox(&system, &["up", "--domain", "example.com", "--wake-password-file", "/run/secrets/wake", "--yes"]);
+        let (code, out, _) = devbox(&system, &["up", "--domain", "example.com", "--wake-password-file", "/run/secrets/wake", "--yes"]);
+        assert_eq!(code, ExitCode::SUCCESS, "{out}");
         system.program("getent", move |command| {
             (command.args.last().map(String::as_str) == Some("devbox.example.com"))
                 .then(|| devbox_tests::hosts::printed(&format!("{dns} devbox.example.com\n")))?

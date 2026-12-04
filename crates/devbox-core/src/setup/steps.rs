@@ -111,6 +111,82 @@ fn routing_file(c: &Context, existing: Option<&Value>) -> Result<PathBuf, String
     }
 }
 
+/// Traefik's Docker network: asked for, the one before, or Dokploy's. With it, whether a
+/// Traefik file was found.
+fn traefik_network(
+    c: &Context,
+    existing: Option<&Value>,
+    (routing, found): (Routing, bool),
+    problems: &mut Vec<String>,
+) -> Option<Network> {
+    let traefik = routing == Routing::TraefikFile;
+    let found_traefik = traefik && found;
+    // The gateway listens where Traefik reaches it and the internet does not: the host's
+    // address on Traefik's Docker network.
+    let network_name = c
+        .options
+        .traefik_network
+        .clone()
+        .or_else(|| {
+            existing.and_then(|config| config["routing"]["network"].as_str().map(str::to_owned))
+        })
+        .or_else(|| {
+            (traefik && c.system.exists(Path::new(DOKPLOY_TRAEFIK)))
+                .then(|| DOKPLOY_NETWORK.to_owned())
+        });
+    match &network_name {
+        Some(name) => {
+            let found = docker_network(c.system, name);
+            if found.is_none() {
+                problems.push(format!(
+                    "Traefik's Docker network {name} was not found (`docker network inspect {name}`): pass --traefik-network <name>, the network your Traefik container is on."
+                ));
+            }
+            found
+        }
+        None if found_traefik => {
+            problems.push("which Docker network is Traefik on? Pass --traefik-network <name>: the gateway listens on that network's address on this host, where Traefik reaches it and the internet does not.".to_owned());
+            None
+        }
+        None => None,
+    }
+}
+
+/// What stands in the way of the gateway: it is not installed, v1's still runs, or its ports
+/// are taken.
+fn gateway_problems(c: &Context, existing: Option<&Value>) -> Vec<String> {
+    let mut problems = Vec::new();
+    let gateway_binary = c.paths.current().join("devbox-gateway");
+    if !c.system.exists(&gateway_binary) {
+        problems.push(format!(
+            "the gateway is not installed ({} is missing): install devbox with its install.sh, which puts a release in {}.",
+            gateway_binary.display(),
+            c.paths.lib.display()
+        ));
+    }
+    // devbox v1's gateway ran as a Dokploy app, container devbox-gateway, and served the routes
+    // and port this one takes over. Dokploy's app is Dokploy's to delete.
+    let v1 = run(c.system, "docker", &["ps", "--filter", "name=^devbox-gateway$", "--format", "{{.Names}}"])
+        .is_some_and(|names| names.lines().any(|name| name.trim() == "devbox-gateway"));
+    if v1 {
+        problems.push("devbox v1's gateway still runs (the Docker container devbox-gateway, a Dokploy app), and serves what this gateway takes over: delete that app in Dokploy (open its project, then the app, then Delete), then run `devbox up` again. Its config and wake history in /etc/devbox and /var/lib/devbox/gateway are kept and used.".to_owned());
+    }
+    let listen_of = |key: &str, usual: &str| {
+        existing
+            .and_then(|config| config["gateway"][key].as_str())
+            .unwrap_or(usual)
+            .to_owned()
+    };
+    let ports: Vec<u16> = [listen_of("ssh_listen", ":2222"), listen_of("listen", ":8080")]
+        .iter()
+        .filter_map(|listen| listen.rsplit_once(':').and_then(|(_, port)| port.parse().ok()))
+        .collect();
+    problems.extend(taken(c, &ports).into_iter().map(|taken| {
+        format!("{taken}: the gateway listens there. Stop what listens, or change [gateway] in /etc/devbox/devbox.toml.")
+    }));
+    problems
+}
+
 /// Step 1: is this host ready? Every problem is said at once, each with what to do about it.
 fn preflight(c: &Context) -> Result<(Step, Host), SetupError> {
     let mut problems: Vec<String> = Vec::new();
@@ -149,64 +225,9 @@ fn preflight(c: &Context) -> Result<(Step, Host), SetupError> {
             None
         }
     };
-    // The gateway listens where Traefik reaches it and the internet does not: the host's
-    // address on Traefik's Docker network.
-    let network_name = c
-        .options
-        .traefik_network
-        .clone()
-        .or_else(|| {
-            existing.as_ref().and_then(|config| config["routing"]["network"].as_str().map(str::to_owned))
-        })
-        .or_else(|| {
-            (routing == Routing::TraefikFile && c.system.exists(Path::new(DOKPLOY_TRAEFIK)))
-                .then(|| DOKPLOY_NETWORK.to_owned())
-        });
-    let network = match &network_name {
-        Some(name) => {
-            let found = docker_network(c.system, name);
-            if found.is_none() {
-                problems.push(format!(
-                    "Traefik's Docker network {name} was not found (`docker network inspect {name}`): pass --traefik-network <name>, the network your Traefik container is on."
-                ));
-            }
-            found
-        }
-        None if routing == Routing::TraefikFile && !file.as_os_str().is_empty() => {
-            problems.push("which Docker network is Traefik on? Pass --traefik-network <name>: the gateway listens on that network's address on this host, where Traefik reaches it and the internet does not.".to_owned());
-            None
-        }
-        None => None,
-    };
-    let gateway_binary = c.paths.current().join("devbox-gateway");
-    if !c.system.exists(&gateway_binary) {
-        problems.push(format!(
-            "the gateway is not installed ({} is missing): install devbox with its install.sh, which puts a release in {}.",
-            gateway_binary.display(),
-            c.paths.lib.display()
-        ));
-    }
-    // devbox v1's gateway ran as a Dokploy app, container devbox-gateway, and served the routes
-    // and port this one takes over. Dokploy's app is Dokploy's to delete.
-    let v1 = run(c.system, "docker", &["ps", "--filter", "name=^devbox-gateway$", "--format", "{{.Names}}"])
-        .is_some_and(|names| names.lines().any(|name| name.trim() == "devbox-gateway"));
-    if v1 {
-        problems.push("devbox v1's gateway still runs (the Docker container devbox-gateway, a Dokploy app), and serves what this gateway takes over: delete that app in Dokploy (open its project, then the app, then Delete), then run `devbox up` again. Its config and wake history in /etc/devbox and /var/lib/devbox/gateway are kept and used.".to_owned());
-    }
-    let listen_of = |key: &str, usual: &str| {
-        existing
-            .as_ref()
-            .and_then(|config| config["gateway"][key].as_str())
-            .unwrap_or(usual)
-            .to_owned()
-    };
-    let ports: Vec<u16> = [listen_of("ssh_listen", ":2222"), listen_of("listen", ":8080")]
-        .iter()
-        .filter_map(|listen| listen.rsplit_once(':').and_then(|(_, port)| port.parse().ok()))
-        .collect();
-    problems.extend(taken(c, &ports).into_iter().map(|taken| {
-        format!("{taken}: the gateway listens there. Stop what listens, or change [gateway] in /etc/devbox/devbox.toml.")
-    }));
+    let found = !file.as_os_str().is_empty();
+    let network = traefik_network(c, existing.as_ref(), (routing, found), &mut problems);
+    problems.extend(gateway_problems(c, existing.as_ref()));
     let (true, Some(manager)) = (problems.is_empty(), manager) else {
         let list: Vec<String> = problems.iter().map(|problem| format!("  ✗ {problem}")).collect();
         return fail(format!("devbox up cannot start:\n{}", list.join("\n")));
@@ -331,6 +352,31 @@ fn built(c: &Context, host: &Host, user: &str, provision: &mut Value) -> Result<
     Ok(())
 }
 
+/// How the host reaches the gateway, and what reports on it: routing, the firewall manager,
+/// where the gateway listens (on Traefik's network) and the updates monitor.
+fn gateway_settings(c: &Context, host: &Host, settings: &mut Value) {
+    if host.routing == Routing::TraefikFile {
+        settings["routing"]["provider"] = json!("traefik-file");
+        settings["routing"]["file"] = json!(host.routing_file);
+    } else {
+        settings["routing"]["provider"] = json!("none");
+    }
+    settings["firewall"]["manager"] = json!(host.firewall.describe());
+    if let Some(network) = &host.network {
+        let port = settings["gateway"]["listen"]
+            .as_str()
+            .and_then(|listen| listen.rsplit_once(':').and_then(|(_, port)| port.parse::<u16>().ok()))
+            .unwrap_or(8080);
+        let listen = format!("{}:{port}", network.gateway);
+        settings["routing"]["service_url"] = json!(format!("http://{listen}"));
+        settings["gateway"]["listen"] = json!(listen);
+        settings["routing"]["network"] = json!(network.name);
+    }
+    if let Some(url) = &c.options.kuma_updates_url {
+        settings["monitor"]["updates_url"] = json!(url);
+    }
+}
+
 /// What the host is to be like: the options, where given; else what is there; else the default.
 fn desired(c: &Context, host: &Host) -> Result<Desired, SetupError> {
     let was = |keys: &[&str]| -> Option<String> {
@@ -403,25 +449,7 @@ fn desired(c: &Context, host: &Host) -> Result<Desired, SetupError> {
     if let Some(idle) = &c.options.idle {
         settings["sleep"]["idle"] = json!(idle);
     }
-    if host.routing == Routing::TraefikFile {
-        settings["routing"]["provider"] = json!("traefik-file");
-        settings["routing"]["file"] = json!(host.routing_file);
-    } else {
-        settings["routing"]["provider"] = json!("none");
-    }
-    settings["firewall"]["manager"] = json!(host.firewall.describe());
-    if let Some(network) = &host.network {
-        let port = was(&["gateway", "listen"])
-            .and_then(|listen| listen.rsplit_once(':').and_then(|(_, port)| port.parse::<u16>().ok()))
-            .unwrap_or(8080);
-        let listen = format!("{}:{port}", network.gateway);
-        settings["routing"]["service_url"] = json!(format!("http://{listen}"));
-        settings["gateway"]["listen"] = json!(listen);
-        settings["routing"]["network"] = json!(network.name);
-    }
-    if let Some(url) = &c.options.kuma_updates_url {
-        settings["monitor"]["updates_url"] = json!(url);
-    }
+    gateway_settings(c, host, &mut settings);
     built(c, host, &user, &mut settings["provision"])?;
     let resolved = match config::host("devbox.toml", &files::host_config(&settings)) {
         Ok(parsed) => serde_json::to_value(parsed.value).unwrap_or(Value::Null),
@@ -659,25 +687,19 @@ fn instance(c: &Context, host: &Host, desired: &Desired) -> Result<(Step, bool),
     Ok((step, false))
 }
 
-/// Steps 5 and 6: what is installed into the VM, and the dotfiles; and, when the VM runs the
-/// host's release, that release's devbox, for the gateway to bring into a VM that slept through
-/// an update.
-fn inside(
-    c: &Context,
-    host: &Host,
-    desired: &Desired,
-    created: bool,
-) -> Result<(Step, Step, Option<String>), SetupError> {
-    let mut step = Step::new(5, "Provision the VM");
-    let agents: Vec<String> = desired.config["provision"]["agents"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(|agent| agent.as_str().map(str::to_owned))
-        .collect();
-    let same_vm = !created
-        && host.remembered["instance"] == json!(desired.instance)
-        && host.remembered["user"] == json!(desired.user);
+/// The devbox that goes into the VM, and what was asked for.
+struct Chosen {
+    /// What the options or the host's release ask for, if anything.
+    asked: Option<Release>,
+    /// What is installed.
+    release: Release,
+    /// Whether that is what was installed the last time.
+    same_build: bool,
+    /// The host release's devbox, when the VM runs it.
+    vm_devbox: Option<String>,
+}
+
+fn chosen_release(c: &Context, host: &Host, same_vm: bool) -> Chosen {
     // The build that was asked for; without one, the build the VM has, and the latest release
     // for a VM that has none.
     let explicit = match (&c.options.binaries, &c.options.release) {
@@ -712,6 +734,29 @@ fn inside(
         .as_ref()
         .filter(|_| runs_host_release && c.system.exists(&current.join("devbox")))
         .map(|tag| c.paths.lib.join("releases").join(tag).join("devbox").display().to_string());
+    Chosen { asked, release, same_build, vm_devbox }
+}
+
+/// Steps 5 and 6: what is installed into the VM, and the dotfiles; and, when the VM runs the
+/// host's release, that release's devbox, for the gateway to bring into a VM that slept through
+/// an update.
+fn inside(
+    c: &Context,
+    host: &Host,
+    desired: &Desired,
+    created: bool,
+) -> Result<(Step, Step, Option<String>), SetupError> {
+    let mut step = Step::new(5, "Provision the VM");
+    let agents: Vec<String> = desired.config["provision"]["agents"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|agent| agent.as_str().map(str::to_owned))
+        .collect();
+    let same_vm = !created
+        && host.remembered["instance"] == json!(desired.instance)
+        && host.remembered["user"] == json!(desired.user);
+    let Chosen { asked, release, same_build, vm_devbox } = chosen_release(c, host, same_vm);
     let repo = DEFAULT_REPO.to_owned();
     let github_token = if c.options.github_token {
         let Some(token) = crate::github::token(c.system) else {

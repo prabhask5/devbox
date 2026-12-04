@@ -208,6 +208,7 @@ enum KeysAction {
     },
 }
 
+#[allow(clippy::struct_excessive_bools)] // one for each switch of `devbox up`
 #[derive(Args)]
 struct UpArgs {
     /// The domain: the editor is at code.<domain>, SSH at devbox.<domain>
@@ -267,7 +268,7 @@ struct UpArgs {
     /// The Docker network Traefik is on [default: dokploy-network, with Dokploy]
     #[arg(long, value_name = "NAME")]
     traefik_network: Option<String>,
-    /// The ntfy server pushes to your phone go through [default: https://ntfy.sh]
+    /// The ntfy server pushes to your phone go through [default: ntfy.sh]
     #[arg(long, value_name = "URL")]
     ntfy_url: Option<String>,
     /// The ntfy topic [default: a new unguessable one]

@@ -148,6 +148,7 @@ pub enum Routing {
 
 /// What `devbox up` was asked for. `None` is "as it is, or the default".
 #[derive(Clone, Debug, Default)]
+#[allow(clippy::struct_excessive_bools)] // one for each switch of `devbox up`
 pub struct UpOptions {
     /// Where devbox keeps its files on this host.
     pub paths: Paths,

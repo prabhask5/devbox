@@ -2,6 +2,7 @@
 //! installed beside the one in use, set up by its own `devbox up`, and the one before put back
 //! when that fails. Every run reports to the "Devbox updates" monitor.
 
+use std::fmt::Write as _;
 use std::path::Path;
 use std::process::ExitCode;
 use std::sync::{Arc, Mutex};
@@ -22,7 +23,7 @@ fn publish(system: &FakeSystem, tag: &'static str, tampered: bool) {
     let mut sums = String::new();
     for name in ["devbox", "devbox-gateway"] {
         let content = if tampered && name == "devbox-gateway" { "other bytes".to_owned() } else { program(name) };
-        sums.push_str(&format!("{}  {name}-linux-amd64\n", devbox_core::sha256::hex(content.as_bytes())));
+        let _ = writeln!(sums, "{}  {name}-linux-amd64", devbox_core::sha256::hex(content.as_bytes()));
     }
     sums.push_str("0000  devbox-vm-linux-amd64.tar.gz\n");
     system.program("curl", move |command| {
@@ -69,7 +70,7 @@ fn host(setup: fn(&str) -> Option<Output>) -> (FakeSystem, Arc<Mutex<Vec<String>
     // The devbox up of whichever release is current.
     system.program("/usr/local/lib/devbox/current/devbox", move |command| {
         assert_eq!(command.args, ["up", "--yes", "--keep-asleep"]);
-        Some(setup("")?)
+        setup("")
     });
     (system, pushed)
 }
@@ -139,7 +140,7 @@ fn a_download_that_is_not_what_was_released_changes_nothing() {
     assert!(error.starts_with("devbox-gateway-linux-amd64 of v2.1.0 does not match its checksum (expected "), "{error}");
     assert!(error.ends_with(". Nothing was changed."), "{error}");
     assert_eq!(current(&system), "releases/v2.0.0");
-    assert!(ran(&system, "/usr/local/lib/devbox/current/devbox").is_empty());
+    assert_eq!(ran(&system, "/usr/local/lib/devbox/current/devbox"), Vec::<Vec<String>>::new());
     let pushed = kuma.lock().unwrap().last().unwrap().clone();
     assert!(pushed.starts_with("https://status.example.com/api/push/FAKEpushTOKEN?status=down&msg=devbox-gateway-linux-amd64%20of%20v2.1.0%20does%20not%20match"), "{pushed}");
     assert_eq!(update::last(&system, &setup::Paths::default()).unwrap()["ok"], false);

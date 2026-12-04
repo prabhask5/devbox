@@ -4,6 +4,7 @@
 //! back. Every run's result goes to the Uptime Kuma push monitor "Devbox updates", and is kept
 //! in `/var/lib/devbox/update.json` for `devbox status`.
 
+use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, UNIX_EPOCH};
 
@@ -348,10 +349,14 @@ pub fn render(report: &UpdateReport) -> String {
         text.push_str(line);
         text.push('\n');
     }
-    text.push_str(&match report.outcome {
-        UpdateOutcome::Planned => "Nothing was changed: run it without --dry-run to update.\n".to_owned(),
-        UpdateOutcome::UpToDate => String::new(),
-        _ => format!("{}.\n", summary(report)),
-    });
+    match report.outcome {
+        UpdateOutcome::Planned => {
+            text.push_str("Nothing was changed: run it without --dry-run to update.\n");
+        }
+        UpdateOutcome::UpToDate => {}
+        _ => {
+            let _ = writeln!(text, "{}.", summary(report));
+        }
+    }
     text
 }
