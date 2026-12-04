@@ -4,7 +4,7 @@ Everything the `devbox` command does on a host is a Rust library, published as t
 
 | Crate | What |
 |---|---|
-| `devbox-core` | `up`, `down`, `status`, `doctor`, `connect`, `password`, `ssh keys`, `ssh status`; config and contracts; the Incus client |
+| `devbox-core` | `up`, `down`, `status`, `doctor`, `password`, `ssh keys`, `ssh status`; the config files; the Incus client |
 | `devbox-sync` | the repo sync ([sync.md](sync.md)) |
 | `devbox-context` | the developer context ([context.md](context.md)) |
 
@@ -17,7 +17,6 @@ up(sys, &UpOptions, &mut dyn Confirm) -> Result<UpReport>
 down(sys, &DownOptions) -> Result<DownReport>          // with dry_run: the plan of a down
 status(sys, &StatusOptions) -> Result<StatusReport>
 doctor(sys, &StatusOptions) -> DoctorReport            // a check that fails is a result, not an error
-connect(sys, &StatusOptions) -> Result<ConnectReport>
 password(sys, &PasswordOptions) -> Result<PasswordReport>
 ```
 
@@ -56,5 +55,5 @@ Without embedding anything:
 
 - `https://<code host>/__devbox/health` and `/__devbox/status` ([sleep-and-wake.md](sleep-and-wake.md)); the health strings do not change.
 - `devbox status --json` and `devbox doctor --json`.
-- The config files and their schemas ([configuration.md](configuration.md), `contracts/`).
-- For backups: `/etc/devbox/` and `/var/lib/devbox/gateway/` are what identifies a devbox (config, secrets, the SSH host key and paired computers). The VM's disk can be rebuilt with `devbox up`; what is in it is yours to back up.
+- The config files ([configuration.md](configuration.md)), with their types in `devbox_core::config`.
+- For backups: `/etc/devbox/` and `/var/lib/devbox/gateway/` are what identifies a devbox (config, secrets, the SSH host key and the keys let in). The VM's disk can be rebuilt with `devbox up`; what is in it is yours to back up.

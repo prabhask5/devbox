@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 import type { Page } from "@playwright/test";
-import { AGENTS, CODE, WAKE_PASSWORD, incus, reset, set } from "./stack.ts";
+import { CODE, WAKE_PASSWORD, incus, reset, set } from "./stack.ts";
 
 test.beforeEach(async ({ request }) => {
   await reset(request);
@@ -45,7 +45,7 @@ test("an asleep devbox wakes on sign-in and opens the page that was asked for", 
   await expect(page.locator("li.active small")).toHaveText(
     "Restoring saved memory — your sessions pick up where they left off",
   );
-  await expect(page.locator("li")).toHaveCount(4);
+  await expect(page.locator("li")).toHaveCount(3);
   // The phases advance, and the page reloads into the editor when the wake is done.
   await expect(page.locator("li.done").first()).toContainText("Starting the VM");
   await expect(page.getByRole("heading")).toHaveText("code-server", { timeout: 20_000 });
@@ -61,46 +61,6 @@ test("an asleep devbox wakes on sign-in and opens the page that was asked for", 
   // Signed in and awake: the next visit goes straight through.
   await page.goto(`${CODE}/another`);
   await expect(page.locator("#url")).toHaveText("/another");
-});
-
-test("Open now during the repo sync opens the editor at once", async ({ page, request }) => {
-  await set(request, { sync: "hold" });
-  await page.goto(`${CODE}/`);
-  await signIn(page, WAKE_PASSWORD);
-
-  await expect(page.locator("li.active .lbl")).toContainText("Syncing repos from GitHub", {
-    timeout: 20_000,
-  });
-  // The real `devbox sync` on three repositories: one current, one three commits behind, and
-  // the third held just as its turn begins.
-  await expect(page.locator("li.active small")).toHaveText("2 of 3 repos · website");
-  await expect(page.locator(".chip")).toHaveText(["devbox", "notes ↓", "website…"]);
-  await expect(page.locator(".chip").nth(1)).toHaveAttribute("title", "pulled 3 commits");
-  await expect(page.locator("li.done")).toHaveCount(3);
-
-  await page.getByRole("button", { name: "Open now" }).click();
-  await expect(page.getByRole("heading")).toHaveText("code-server");
-  // The wake is still running: only this browser skipped the wait.
-  const status = (await (await request.get(`${CODE}/__devbox/status`)).json()) as { phase: string };
-  expect(status.phase).toBe("waking");
-
-  await set(request, { sync: "release" });
-  await expect
-    .poll(
-      async () =>
-        ((await (await request.get(`${CODE}/__devbox/status`)).json()) as { phase: string }).phase,
-    )
-    .toBe("idle");
-});
-
-test("the agents host gets its own boot screen and is routed to the hub", async ({ page }) => {
-  await page.goto(`${AGENTS}/`);
-  await expect(page).toHaveTitle("Agents · devbox");
-  await expect(page.locator(".brand")).toHaveText("agents.example.com");
-  await signIn(page, WAKE_PASSWORD);
-  // The page reloads into the app the hub serves, which wants its own sign-in.
-  await expect(page.getByText("Sign in to your devbox.")).toBeVisible({ timeout: 20_000 });
-  await expect(page).toHaveTitle("Agents");
 });
 
 test("a failed wake says why and Try again retries", async ({ page, request }) => {

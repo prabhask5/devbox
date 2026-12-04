@@ -11,13 +11,12 @@ import (
 	"time"
 
 	"github.com/prabhask5/devbox/internal/httpx"
-	"github.com/prabhask5/devbox/internal/proto"
 )
 
 // bootData is what the gateway tells the boot screen about the request it is answering.
 type bootData struct {
 	Host         string `json:"host"`
-	App          string `json:"app"` // "code" or "agents"
+	App          string `json:"app"` // always "code": the editor is the only app behind the gateway
 	NeedsAuth    bool   `json:"needsAuth"`
 	Error        string `json:"error,omitempty"`
 	Next         string `json:"next,omitempty"` // after a failed sign-in: the page still to return to
@@ -42,11 +41,8 @@ var bootBefore, bootAfter = func() (string, string) {
 }()
 
 // serveBoot answers a page load with the boot screen.
-func (g *Gateway) serveBoot(w http.ResponseWriter, r *http.Request, s *settings, data bootData, code int) {
+func (g *Gateway) serveBoot(w http.ResponseWriter, r *http.Request, data bootData, code int) {
 	data.Host, data.App = httpx.RequestHost(r), "code"
-	if s != nil && data.Host == *s.host.Hosts.Agents {
-		data.App = "agents"
-	}
 	// encoding/json escapes <, > and &, so the data cannot end the script element.
 	injected, _ := json.Marshal(data) //nolint:errchkjson // strings and booleans
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
@@ -81,7 +77,7 @@ func (g *Gateway) serveDevbox(w http.ResponseWriter, r *http.Request) {
 		route(http.MethodGet, false, false, func() {
 			health := g.health()
 			code := http.StatusOK
-			if health.Status != proto.GatewayHealthStatusOk {
+			if health.Status != HealthOK {
 				code = http.StatusServiceUnavailable
 			}
 			writeJSON(w, code, health)
@@ -104,7 +100,7 @@ func (g *Gateway) serveDevbox(w http.ResponseWriter, r *http.Request) {
 		})
 	case "/__devbox/sleep":
 		route(http.MethodPost, true, true, func() {
-			if v := g.view.Load(); !v.running || v.phase != proto.GatewayPhaseIdle {
+			if v := g.view.Load(); !v.running || v.phase != PhaseIdle {
 				writeJSON(w, http.StatusConflict, map[string]string{"error": "the VM is not running and idle"})
 				return
 			}
@@ -134,7 +130,7 @@ func (g *Gateway) serveDevbox(w http.ResponseWriter, r *http.Request) {
 }
 
 // serveLogin checks the wake password, sets the wake cookie and starts a wake. The boot
-// screen's form posts here and is redirected; the agents app posts JSON and gets a status.
+// screen's form posts here and is redirected; a JSON request gets a status instead.
 func (g *Gateway) serveLogin(w http.ResponseWriter, r *http.Request, s *settings) {
 	asJSON := httpx.IsJSON(r)
 	next := "/"
@@ -143,7 +139,7 @@ func (g *Gateway) serveLogin(w http.ResponseWriter, r *http.Request, s *settings
 			writeJSON(w, code, map[string]string{"error": message})
 			return
 		}
-		g.serveBoot(w, r, s, bootData{NeedsAuth: true, Error: message, Next: next}, code)
+		g.serveBoot(w, r, bootData{NeedsAuth: true, Error: message, Next: next}, code)
 	}
 	if s == nil {
 		fail(http.StatusServiceUnavailable, "devbox is not set up yet")
@@ -214,7 +210,7 @@ func (g *Gateway) serveEvents(w http.ResponseWriter, r *http.Request) {
 		return flusher.Flush() == nil
 	}
 	event := func() bool {
-		data, _ := json.Marshal(g.status()) //nolint:errchkjson // generated contract type
+		data, _ := json.Marshal(g.status()) //nolint:errchkjson // plain struct
 		return send("data: " + string(data) + "\n\n")
 	}
 	if !event() {

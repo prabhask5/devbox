@@ -49,16 +49,10 @@
       "title": "The firewall lets the gateway reach the VM"
     },
     {
-      "detail": "devbox-gateway: running",
-      "id": "gateway",
-      "result": "ok",
-      "title": "The gateway container runs"
-    },
-    {
       "detail": "/etc/dokploy/traefik/dynamic/devbox.yml",
       "id": "routing",
       "result": "ok",
-      "title": "The three hosts are routed to the gateway"
+      "title": "The editor's host is routed to the gateway"
     },
     {
       "detail": "203.0.113.7",
@@ -68,21 +62,9 @@
     },
     {
       "detail": "203.0.113.7",
-      "id": "dns-agents",
-      "result": "ok",
-      "title": "agents.example.com resolves"
-    },
-    {
-      "detail": "203.0.113.7",
       "id": "dns-ssh",
       "result": "ok",
       "title": "devbox.example.com resolves"
-    },
-    {
-      "detail": "https://devbox.example.com",
-      "id": "ssh-stream",
-      "result": "ok",
-      "title": "SSH is answered through the public host"
     },
     {
       "detail": "ok",
@@ -98,27 +80,9 @@
     },
     {
       "detail": "active",
-      "id": "hub",
-      "result": "ok",
-      "title": "The agents hub runs"
-    },
-    {
-      "detail": "active",
-      "id": "tmux",
-      "result": "ok",
-      "title": "The tmux server for agent sessions runs"
-    },
-    {
-      "detail": "active",
       "id": "context-timer",
       "result": "ok",
       "title": "The developer context is refreshed on a timer"
-    },
-    {
-      "detail": "active",
-      "id": "update-timer",
-      "result": "ok",
-      "title": "New builds of the hub are looked for on a timer"
     },
     {
       "detail": "yes",
@@ -128,33 +92,15 @@
     },
     {
       "detail": "yes",
-      "id": "hooks-claude",
-      "result": "ok",
-      "title": "claude reports to the hub"
-    },
-    {
-      "detail": "yes",
       "id": "agent-codex",
       "result": "ok",
       "title": "codex is installed"
     },
     {
       "detail": "yes",
-      "id": "hooks-codex",
-      "result": "ok",
-      "title": "codex reports to the hub"
-    },
-    {
-      "detail": "yes",
       "id": "agent-opencode",
       "result": "ok",
       "title": "opencode is installed"
-    },
-    {
-      "detail": "yes",
-      "id": "hooks-opencode",
-      "result": "ok",
-      "title": "opencode reports to the hub"
     },
     {
       "detail": "from the bridge only",

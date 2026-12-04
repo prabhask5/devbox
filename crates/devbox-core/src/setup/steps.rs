@@ -9,8 +9,8 @@ use serde_json::{Value, json};
 
 use super::vm::{CLOUD_INIT, Provision, Release, remembered};
 use super::{
-    Action, Context, Desired, GATEWAY_CONTAINER, GATEWAY_UID, Plan, Routing, SetupError, Step,
-    existing_config, existing_secrets, fail, files, read, run, secret, secrets_file,
+    Action, Context, Desired, Plan, Routing, SetupError, Step, existing_config, existing_secrets,
+    fail, files, read, run, secret, secrets_file,
 };
 use crate::config;
 use crate::firewall::{self, Manager, Rule};
@@ -94,16 +94,6 @@ fn preflight(c: &Context) -> Result<(Step, Host), SetupError> {
             String::new()
         }
     };
-    let status = ["inspect", "--format", "{{.State.Status}}", GATEWAY_CONTAINER];
-    if run(c.system, "docker", &status).as_deref() != Some("running") {
-        if run(c.system, "docker", &["version", "--format", "{{.Server.Version}}"]).is_none() {
-            problems.push("Docker is not installed or its daemon does not answer: the gateway runs in a container.".to_owned());
-        } else {
-            problems.push(format!(
-                "the gateway is not deployed: there is no running container named {GATEWAY_CONTAINER}.\n    Deploy it first (docs/deploy-gateway.md): in Dokploy, create a Compose application from the\n    devbox repository with compose path deploy/gateway/compose.yml, Auto Deploy on and no domains;\n    without Dokploy: docker compose -f deploy/gateway/compose.yml up -d --build\n    Then run devbox up again."
-            ));
-        }
-    }
     let existing = existing_config(c.system, c.paths);
     let was_none =
         existing.as_ref().is_some_and(|config| config["routing"]["provider"] == json!("none"));
@@ -151,7 +141,7 @@ fn preflight(c: &Context) -> Result<(Step, Host), SetupError> {
         Routing::None => "routing left to you".to_owned(),
     };
     step.say(format!(
-        "ok: root, Incus {incus_version}, the gateway container runs, {routes}, firewall: {}",
+        "ok: root, Incus {incus_version}, {routes}, firewall: {}",
         host.firewall.describe()
     ));
     Ok((step, host))
@@ -249,7 +239,7 @@ fn desired(c: &Context, host: &Host) -> Result<Desired, SetupError> {
     };
     let Some(domain) = c.options.domain.clone().or_else(|| was(&["domain"])) else {
         return fail(
-            "which domain? Pass --domain example.com: the editor will be at code.example.com and the agents app at agents.example.com.",
+            "which domain? Pass --domain example.com: the editor will be at code.example.com and SSH at devbox.example.com.",
         );
     };
     let same_domain = was(&["domain"]).as_deref() == Some(domain.as_str());
@@ -300,7 +290,6 @@ fn desired(c: &Context, host: &Host) -> Result<Desired, SetupError> {
         .unwrap_or_else(|| format!("devbox.{domain}"));
     settings["hosts"] = json!({
         "code": host_name(&c.options.code_host, "code"),
-        "agents": host_name(&c.options.agents_host, "agents"),
         "ssh": ssh_host,
     });
     // Recorded when the VM was last asked for it; the gateway connects to no other.
@@ -331,42 +320,31 @@ fn desired(c: &Context, host: &Host) -> Result<Desired, SetupError> {
     Ok(Desired {
         instance,
         code_host: resolved["hosts"]["code"].as_str().unwrap_or_default().to_owned(),
-        agents_host: resolved["hosts"]["agents"].as_str().unwrap_or_default().to_owned(),
         ssh_host: resolved["hosts"]["ssh"].as_str().unwrap_or_default().to_owned(),
         address,
-        ports: [port("code_port"), port("hub_port"), port("ssh_port")],
+        ports: [port("code_port"), port("ssh_port")],
         user,
         config: resolved,
-        hub_token: String::new(),
-        app_hash: None,
         firewall: Arc::clone(&host.firewall),
     })
 }
 
 /// Step 2: the host's secrets. What is there is kept; a password is changed with
 /// `devbox password`. Returns whether the wake password is needed and was not given.
-fn secrets(c: &Context, desired: &mut Desired) -> Result<(Step, bool), SetupError> {
+fn secrets(c: &Context) -> Result<(Step, bool), SetupError> {
     let mut step = Step::new(2, "Secrets");
     let path = c.paths.secrets();
-    if let Some(existing) = existing_secrets(c.system, c.paths) {
-        existing["hub_token"].as_str().unwrap_or_default().clone_into(&mut desired.hub_token);
-        desired.app_hash = existing["app_password_hash"].as_str().map(str::to_owned);
+    if existing_secrets(c.system, c.paths).is_some() {
         step.say(format!("up to date: {}", path.display()));
         return Ok((step, false));
     }
-    let line = format!(
-        "+ write {}: wake password hash, cookie secret, gateway↔hub token (mode 0600, owner {})",
-        path.display(),
-        GATEWAY_UID.0
-    );
-    desired.hub_token = secret(c.system)?;
+    let line = format!("+ write {}: wake password hash, cookie secret (mode 0600)", path.display());
     let Some(wake) = &c.options.wake_password else {
         step.say(line);
         return Ok((step, true));
     };
-    let content = secrets_file(c.system, wake, &secret(c.system)?, &desired.hub_token, None)?;
-    let owner = Some(GATEWAY_UID);
-    step.act(line, Action::Write { path, content: content.into_bytes(), mode: 0o600, owner });
+    let content = secrets_file(c.system, wake, &secret(c.system)?)?;
+    step.act(line, Action::Write { path, content: content.into_bytes(), mode: 0o600, owner: None });
     Ok((step, false))
 }
 
@@ -582,8 +560,8 @@ fn inside(
     let same_vm = !created
         && host.remembered["instance"] == json!(desired.instance)
         && host.remembered["user"] == json!(desired.user);
-    // The build that was asked for; without one, the build the VM has (the hub keeps itself
-    // up to date from there), and the latest release for a VM that has none.
+    // The build that was asked for; without one, the build the VM has, and the latest release
+    // for a VM that has none.
     let asked = match (&c.options.binaries, &c.options.release) {
         (Some(dir), _) => Some(Release::Local(dir.clone())),
         (None, Some(tag)) => Some(Release::Tag(tag.clone())),
@@ -596,11 +574,7 @@ fn inside(
         .clone()
         .or_else(|| installed.map(|name| Release::Installed(name.to_owned())))
         .unwrap_or(Release::Latest);
-    let repo = desired.config["deploy"]["repo"].as_str().unwrap_or(DEFAULT_REPO).to_owned();
-    let hub_toml = format!(
-        "# Written by `devbox up`.\nversion = 1\nlisten = \":{}\"\n\n[hosts]\ncode = \"{}\"\nagents = \"{}\"\n\n[deploy]\nrepo = \"{repo}\"\n",
-        desired.ports[1], desired.code_host, desired.agents_host
-    );
+    let repo = DEFAULT_REPO.to_owned();
     let github_token = if c.options.github_token {
         let Some(token) = crate::github::token(c.system) else {
             return fail(
@@ -611,7 +585,7 @@ fn inside(
     } else {
         None
     };
-    let stamp = Provision::fingerprint(desired, &agents, &hub_toml, github_token.is_some());
+    let stamp = Provision::fingerprint(desired, &agents, github_token.is_some());
     let dotfiles_url = desired.config["provision"]["dotfiles"].as_str().map(str::to_owned);
     if same_vm && same_build && host.remembered["stamp"] == json!(stamp) {
         step.say(format!("up to date: installed as {} in {}", desired.user, desired.instance));
@@ -624,7 +598,7 @@ fn inside(
         };
         let agent_list = if agents.is_empty() { "no agents".to_owned() } else { agents.join(", ") };
         let line = format!(
-            "+ install as {} in {}: base packages, code-server on :{}, {agent_list}, devbox-hub and devbox ({source}), their services, agent hooks, the hub's config and secrets{}",
+            "+ install as {} in {}: base packages, code-server on :{}, {agent_list}, devbox ({source}) and its timer, agent instructions{}",
             desired.user,
             desired.instance,
             desired.ports[0],
@@ -635,9 +609,7 @@ fn inside(
             release,
             asked: asked.map(|asked| format!("{asked:?}")),
             repo,
-            hub_toml,
             github_token,
-            app_password: c.options.app_password.clone(),
             stamp,
         };
         step.act(line, Action::Provision(Box::new(provision)));
@@ -772,10 +744,7 @@ fn routing(c: &Context, host: &Host, desired: &Desired) -> Step {
     let mut step = Step::new(7, "Routing");
     let service_url = desired.config["routing"]["service_url"].as_str().unwrap_or_default();
     if host.routing == Routing::None {
-        step.say(format!(
-            "left to you: route https://{}, https://{} and https://{} to {service_url}",
-            desired.code_host, desired.agents_host, desired.ssh_host
-        ));
+        step.say(format!("left to you: route https://{} to {service_url}", desired.code_host));
         return step;
     }
     // A router that serves one of the hosts today says how TLS is done here: the new routes do
@@ -790,11 +759,10 @@ fn routing(c: &Context, host: &Host, desired: &Desired) -> Step {
             candidates.push(dir.join(entry));
         }
     }
-    let found = candidates.iter().filter_map(|file| read(c.system, file)).find_map(|yaml| {
-        files::existing_router(&yaml, &desired.code_host)
-            .or_else(|| files::existing_router(&yaml, &desired.agents_host))
-            .or_else(|| files::existing_router(&yaml, &desired.ssh_host))
-    });
+    let found = candidates
+        .iter()
+        .filter_map(|file| read(c.system, file))
+        .find_map(|yaml| files::existing_router(&yaml, &desired.code_host));
     let entrypoint = desired.config["routing"]["entrypoint"].as_str().unwrap_or("websecure");
     let mut settings =
         found.unwrap_or(files::RouterSettings { entry_points: Vec::new(), tls: Vec::new() });
@@ -804,20 +772,13 @@ fn routing(c: &Context, host: &Host, desired: &Desired) -> Step {
     if settings.tls.is_empty() {
         settings.tls = vec!["{}".to_owned()];
     }
-    let content = files::traefik_routes(
-        [&desired.code_host, &desired.agents_host, &desired.ssh_host],
-        service_url,
-        &settings,
-    );
-    let what = format!(
-        "{}, {} and {} → {service_url}",
-        desired.code_host, desired.agents_host, desired.ssh_host
-    );
+    let content = files::traefik_routes(&desired.code_host, service_url, &settings);
+    let what = format!("{} → {service_url}", desired.code_host);
     write_if_changed(c, &mut step, &host.routing_file, &content, &what);
     step
 }
 
-/// Step 8: the firewall lets the gateway's containers reach the VM on its three ports. The
+/// Step 8: the firewall lets the gateway's containers reach the VM on its ports. The
 /// manager says whether that is so already; putting it in force is the manager's work too.
 fn firewall(c: &Context, host: &Host, desired: &Desired) -> Result<Step, SetupError> {
     let mut step = Step::new(8, "Firewall");
@@ -837,8 +798,8 @@ fn firewall(c: &Context, host: &Host, desired: &Desired) -> Result<Step, SetupEr
 /// Works out the whole plan.
 pub(crate) fn plan(c: &Context) -> Result<Plan, SetupError> {
     let (preflight, host) = preflight(c)?;
-    let mut desired = desired(c, &host)?;
-    let (secrets, needs_wake_password) = secrets(c, &mut desired)?;
+    let desired = desired(c, &host)?;
+    let (secrets, needs_wake_password) = secrets(c)?;
     let (instance, created) = instance(c, &host, &desired)?;
     let (provision, dotfiles) = inside(c, &host, &desired, created)?;
 
@@ -867,16 +828,5 @@ pub(crate) fn plan(c: &Context) -> Result<Plan, SetupError> {
         preflight, secrets, instance, provision, dotfiles, config, routing, firewall, monitor,
         verify,
     ];
-    let planned = |step: &Step, wanted: fn(&Action) -> bool| step.actions.iter().any(wanted);
-    // A VM that was provisioned before has the app password's hash in it; so may the host.
-    let first_install = planned(&steps[3], |action| matches!(action, Action::Provision(_)))
-        && host.remembered["stamp"].is_null();
-    Ok(Plan {
-        needs_wake_password,
-        needs_app_password: first_install
-            && c.options.app_password.is_none()
-            && desired.app_hash.is_none(),
-        steps,
-        desired,
-    })
+    Ok(Plan { steps, needs_wake_password, desired })
 }

@@ -3,8 +3,8 @@
 # as root; running it again changes nothing that is already as it should be.
 #
 # Next to it: `env` (what to install, written by `devbox up`), `units/`, `code-server/`,
-# `agents/`, `hub.toml`, `hub.secrets.toml`, optionally `bin/` (devbox-hub and devbox, when
-# they come from the host instead of a release) and `github-token`. `DEVBOX_ROOT` is put in
+# `agents/`, optionally `bin/` (devbox, when it comes from the host instead of a release) and
+# `github-token`. `DEVBOX_ROOT` is put in
 # front of the one path outside the user's home, for the tests.
 set -euo pipefail
 bundle=$(cd "$(dirname "$0")" && pwd)
@@ -77,8 +77,8 @@ step "devbox $RELEASE"
 releases=$home/.local/lib/devbox/releases
 as_user mkdir -p "$releases/$RELEASE" "$home/.local/bin" "$home/.config/devbox" "$home/.local/state/devbox" "$home/code"
 if [ -d "$bundle/bin" ]; then
-  give -m 755 "$bundle/bin/devbox-hub" "$bundle/bin/devbox" "$releases/$RELEASE/"
-elif [ ! -x "$releases/$RELEASE/devbox-hub" ]; then
+  give -m 755 "$bundle/bin/devbox" "$releases/$RELEASE/"
+elif [ ! -x "$releases/$RELEASE/devbox" ]; then
   arch=$(dpkg --print-architecture)
   url=https://github.com/$REPO/releases/download/$RELEASE/devbox-vm-linux-$arch.tar.gz
   tmp=$(mktemp -d)
@@ -86,31 +86,13 @@ elif [ ! -x "$releases/$RELEASE/devbox-hub" ]; then
   curl -fsSL "$url.sha256" -o "$tmp/vm.tar.gz.sha256"
   (cd "$tmp" && echo "$(cut -d' ' -f1 vm.tar.gz.sha256)  vm.tar.gz" | sha256sum --check --quiet)
   # Root downloaded it into a directory of its own; the user unpacks what root hands over.
-  as_user tar -xzf - -C "$releases/$RELEASE" devbox-hub devbox <"$tmp/vm.tar.gz"
+  as_user tar -xzf - -C "$releases/$RELEASE" devbox <"$tmp/vm.tar.gz"
   rm -rf "$tmp"
 fi
 as_user ln -sfn "releases/$RELEASE" "$home/.local/lib/devbox/current"
-for binary in devbox-hub devbox; do
-  as_user ln -sf "$home/.local/lib/devbox/current/$binary" "$home/.local/bin/$binary"
-done
-# `agent` is the hub's session command under the name people type.
-as_user tee "$home/.local/bin/agent" >/dev/null <<'AGENT'
-#!/bin/sh
-exec devbox-hub agent "$@"
-AGENT
-chmod 755 "$home/.local/bin/agent"
+as_user ln -sf "$home/.local/lib/devbox/current/devbox" "$home/.local/bin/devbox"
 
-step "hub configuration"
-give -m 644 "$bundle/hub.toml" "$home/.config/devbox/hub.toml"
-secrets=$home/.config/devbox/hub.secrets.toml
-# The hub adds its web push keys to this file on its first start; they are the devices' subscriptions.
-kept=$(grep -E '^(# Web push keys|vapid_(public|private)_key = )' "$secrets" 2>/dev/null || true)
-give -m 600 "$bundle/hub.secrets.toml" "$secrets"
-[ -z "$kept" ] || printf '\n%s\n' "$kept" >>"$secrets"
-rm -f "$bundle/hub.secrets.toml"
-
-step "agent hooks and instructions"
-as_user "$home/.local/bin/devbox-hub" hooks install
+step "agent instructions"
 give -m 644 "$bundle/agents/AGENTS.md" "$home/.config/devbox/AGENTS.md"
 as_user mkdir -p "$home/.claude" "$home/.codex" "$home/.config/opencode"
 [ -e "$home/.claude/CLAUDE.md" ] || as_user sh -c "printf '@~/.config/devbox/AGENTS.md\n' > '$home/.claude/CLAUDE.md'"
@@ -119,14 +101,14 @@ for link in "$home/.codex/AGENTS.md" "$home/.config/opencode/AGENTS.md"; do
 done
 
 step "clock"
-# After a restore the VM's clock is behind; the hub sets it, and may do exactly that as root:
+# After a restore the VM's clock is behind; devbox sets it, and may do exactly that as root:
 # one program that takes a time in seconds and nothing else. (sudo allows a program, not a
 # pattern of arguments: newer versions refuse wildcards there.)
 set_clock=/usr/local/sbin/devbox-set-clock
 mkdir -p "${DEVBOX_ROOT:-}/usr/local/sbin"
 cat >"${DEVBOX_ROOT:-}$set_clock" <<'CLOCK'
 #!/bin/sh
-# Sets the clock to the given Unix time, for the devbox hub after the VM is restored.
+# Sets the clock to the given Unix time, for devbox after the VM is restored.
 case "${1:-}" in '' | *[!0-9]*) echo "usage: devbox-set-clock <unix seconds>" >&2; exit 2 ;; esac
 date -s "@$1" >/dev/null || exit 1
 systemctl restart systemd-timesyncd 2>/dev/null || true
@@ -155,8 +137,7 @@ done
 as_user mkdir -p "$home/.config/systemd/user"
 give -m 644 "$bundle"/units/* "$home/.config/systemd/user/"
 as_user systemctl --user daemon-reload
-as_user systemctl --user enable --now devbox-tmux.service devbox-hub.service devbox-context.timer devbox-update.timer >/dev/null 2>&1
-as_user systemctl --user restart devbox-hub.service
+as_user systemctl --user enable --now devbox-context.timer >/dev/null 2>&1
 # The developer context once now, so that agents have it before the timer first fires.
 as_user systemctl --user start devbox-context.service >/dev/null 2>&1 || true
 echo "done"

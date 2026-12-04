@@ -1,5 +1,5 @@
-//! Gathering the facts: the repositories and what git knows about them, GitHub, the hub's event
-//! log, agent transcripts, shell history, the machine and the editor. Everything is read; nothing
+//! Gathering the facts: the repositories and what git knows about them, GitHub, agent
+//! transcripts, shell history, the machine and the editor. Everything is read; nothing
 //! here changes anything.
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -89,12 +89,6 @@ pub(crate) struct Repo {
     pub remote: Remote,
 }
 
-/// A repo sync that left something for the owner to do.
-pub(crate) struct SyncProblem {
-    pub at: i64,
-    pub line: String,
-}
-
 /// The machine.
 #[derive(Default)]
 pub(crate) struct Machine {
@@ -102,8 +96,6 @@ pub(crate) struct Machine {
     pub cpus: usize,
     pub memory_gib: u64,
     pub tools: Vec<(String, String)>,
-    pub code_host: String,
-    pub agents_host: String,
 }
 
 /// Everything the context files are written from.
@@ -119,9 +111,6 @@ pub(crate) struct Facts {
     pub repos: Vec<Repo>,
     pub commits: Vec<Commit>,
     pub prompts: Vec<Prompt>,
-    pub needs_input: usize,
-    pub turn_seconds: Vec<u64>,
-    pub sync_problems: Vec<SyncProblem>,
     /// Command heads of the shell history with how often each was run, most used first.
     pub commands: Vec<(String, usize)>,
     pub machine: Machine,
@@ -603,25 +592,6 @@ fn walk(
     }
 }
 
-/// The hub's event log since `since` (Unix ms). Empty when the hub does not answer.
-fn hub_events(system: &dyn System, since_ms: i64) -> Vec<Value> {
-    let set = |name: &str| system.env(name).filter(|value| !value.is_empty());
-    let Some(socket) = set("DEVBOX_HUB_SOCKET")
-        .or_else(|| set("XDG_RUNTIME_DIR").map(|dir| format!("{dir}/devbox-hub.sock")))
-    else {
-        return Vec::new();
-    };
-    let url = format!("http://hub/internal/events?since={since_ms}");
-    let curl = Command::new(
-        "curl",
-        ["--silent", "--fail", "--max-time", "10", "--unix-socket", &socket, &url],
-    )
-    .timeout(Duration::from_secs(15));
-    let Ok(output) = system.run(&curl) else { return Vec::new() };
-    let answer: Value = serde_json::from_slice(&output.stdout).unwrap_or(Value::Null);
-    answer["events"].as_array().cloned().unwrap_or_default()
-}
-
 /// What the owner typed, as the agents' own transcripts on disk have it: when, to which agent,
 /// in which repository, and the text.
 fn transcripts(
@@ -687,73 +657,19 @@ fn transcripts(
     said_to
 }
 
-struct Agents {
-    prompts: Vec<Prompt>,
-    needs_input: usize,
-    turn_seconds: Vec<u64>,
-    sync_problems: Vec<SyncProblem>,
-}
-
-/// What the owner asked agents, from the hub's log (every agent) and from the transcripts the
-/// agents keep on disk (which also cover sessions the hub never saw), each prompt once.
-fn agents(system: &dyn System, options: &Options, now: i64) -> Agents {
+/// What the owner asked agents, from the transcripts the agents keep on disk, each prompt once.
+fn prompts(system: &dyn System, options: &Options, now: i64) -> Vec<Prompt> {
     let since = now - HISTORY_DAYS * DAY;
-    let mut found = Agents {
-        prompts: Vec::new(),
-        needs_input: 0,
-        turn_seconds: Vec::new(),
-        sync_problems: Vec::new(),
-    };
+    let mut found = Vec::new();
     let mut seen: BTreeSet<String> = BTreeSet::new();
-    let mut add = |found: &mut Agents, at: i64, agent: &str, repo: Option<String>, text: &str| {
-        if noise(text) || at < since || !seen.insert(format!("{agent}:{}", clip(text, 80))) {
-            return;
-        }
-        found.prompts.push(Prompt { at, agent: agent.to_owned(), repo, text: text.to_owned() });
-    };
-
-    for event in hub_events(system, since * 1000) {
-        let at = event["at"].as_i64().unwrap_or(0) / 1000;
-        let data = &event["data"];
-        match event["type"].as_str().unwrap_or_default() {
-            "prompt" => {
-                let repo = data["repo"].as_str().filter(|repo| !repo.is_empty()).map(str::to_owned);
-                let agent = data["agent"].as_str().unwrap_or("agent");
-                add(&mut found, at, agent, repo, data["prompt"].as_str().unwrap_or_default());
-            }
-            "needs_input" => found.needs_input += 1,
-            "turn.done" => {
-                found.turn_seconds.extend(data["seconds"].as_u64().filter(|seconds| *seconds > 0));
-            }
-            "sync" => {
-                let bad: Vec<String> = data["results"]
-                    .as_array()
-                    .into_iter()
-                    .flatten()
-                    .filter(|result| {
-                        matches!(result["status"].as_str(), Some("conflict" | "error"))
-                    })
-                    .map(|result| {
-                        format!(
-                            "**{}**: {}",
-                            result["name"].as_str().unwrap_or_default(),
-                            clip(result["detail"].as_str().unwrap_or_default(), 90)
-                        )
-                    })
-                    .collect();
-                if !bad.is_empty() {
-                    found.sync_problems.push(SyncProblem { at, line: bad.join("; ") });
-                }
-            }
-            _ => {}
-        }
-    }
 
     for (at, agent, repo, said) in transcripts(system, options) {
-        add(&mut found, at, agent, repo, &said);
+        if noise(&said) || at < since || !seen.insert(format!("{agent}:{}", clip(&said, 80))) {
+            continue;
+        }
+        found.push(Prompt { at, agent: agent.to_owned(), repo, text: said });
     }
-    found.prompts.sort_by(|a, b| a.at.cmp(&b.at).then_with(|| a.text.cmp(&b.text)));
-    found.turn_seconds.sort_unstable();
+    found.sort_by(|a, b| a.at.cmp(&b.at).then_with(|| a.text.cmp(&b.text)));
     found
 }
 
@@ -816,7 +732,7 @@ fn commands(history: &str) -> Vec<(String, usize)> {
 const TOOLS: [&str; 10] =
     ["git", "node", "pnpm", "rustc", "go", "gh", "docker", "claude", "codex", "opencode"];
 
-fn machine(system: &dyn System, options: &Options) -> Machine {
+fn machine(system: &dyn System) -> Machine {
     let release = text(system, Path::new("/etc/os-release"), 10_000);
     let os = release
         .lines()
@@ -837,15 +753,11 @@ fn machine(system: &dyn System, options: &Options) -> Machine {
         let line = output.text().lines().next().unwrap_or_default().to_owned();
         (!line.is_empty()).then(|| ((*tool).to_owned(), clip(&line, 60)))
     });
-    let hub = text(system, &options.home.join(".config/devbox/hub.toml"), 100_000);
-    let hosts = devbox_core::config::hub("hub.toml", &hub).ok().map(|parsed| parsed.value.hosts);
     Machine {
         os,
         cpus,
         memory_gib: (memory_kb + (1 << 19)) >> 20,
         tools: versions.into_iter().flatten().collect(),
-        code_host: hosts.as_ref().map_or_else(String::new, |hosts| hosts.code.clone()),
-        agents_host: hosts.as_ref().map_or_else(String::new, |hosts| hosts.agents.clone()),
     }
 }
 
@@ -871,7 +783,7 @@ fn clock(system: &dyn System) -> (i64, String) {
 pub(crate) fn facts(
     system: &dyn System,
     options: &Options,
-    manifest: &devbox_core::proto::DotfilesManifest,
+    manifest: &devbox_core::config::DotfilesManifest,
 ) -> Facts {
     let now = system
         .now()
@@ -916,7 +828,7 @@ pub(crate) fn facts(
     }
     commits.sort_by(|a, b| a.at.cmp(&b.at).then_with(|| a.subject.cmp(&b.subject)));
 
-    let agents = agents(system, options, now);
+    let prompts = prompts(system, options, now);
     let dotfile =
         |relative: Option<&str>, usual: &str| options.dotfiles.join(relative.unwrap_or(usual));
     let settings = text(
@@ -938,12 +850,9 @@ pub(crate) fn facts(
         git_config,
         repos,
         commits,
-        prompts: agents.prompts,
-        needs_input: agents.needs_input,
-        turn_seconds: agents.turn_seconds,
-        sync_problems: agents.sync_problems,
+        prompts,
         commands: commands(&text(system, &options.home.join(".bash_history"), 5 << 20)),
-        machine: machine(system, options),
+        machine: machine(system),
         settings: serde_json::from_str(&settings).unwrap_or(Value::Null),
         extensions: extensions
             .lines()

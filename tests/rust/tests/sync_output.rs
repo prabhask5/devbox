@@ -1,12 +1,12 @@
 //! What `devbox sync` prints and logs, against golden files in `tests/fixtures/sync/`
-//! (`UPDATE_GOLDEN=1 cargo test -p devbox-tests --test sync_output` rewrites them). The hub
-//! reads the `--json` lines and the boot screen and the app show them, so they are a contract.
+//! (`UPDATE_GOLDEN=1 cargo test -p devbox-tests --test sync_output` rewrites them). Other
+//! programs read the `--json` lines, so they are a contract.
 
 use std::process::ExitCode;
 
-use devbox_core::proto::{SyncProgress, versions};
 use devbox_tests::github::{FakeGitHub, TOKEN, repo};
 use devbox_tests::sandbox::Sandbox;
+use serde_json::Value;
 
 /// One repository per outcome that does not depend on the wording of git or curl.
 fn scenario() -> (Sandbox, FakeGitHub) {
@@ -49,10 +49,14 @@ fn json_output_and_the_log() {
     let (code, out, err) = s.devbox(&["sync", "--json"]);
     assert_eq!((code, err.as_str()), (ExitCode::SUCCESS, ""));
     golden("progress.ndjson", &out);
-    // Every line is a sync-progress message of the current version.
+    // Every line is a sync-progress message of version 1, of a known type.
     for line in out.lines() {
-        let progress: SyncProgress = serde_json::from_str(line).unwrap();
-        assert_eq!(progress.v, versions::SYNC_PROGRESS_VERSION, "{line}");
+        let progress: Value = serde_json::from_str(line).unwrap();
+        assert_eq!(progress["v"], 1, "{line}");
+        assert!(
+            ["start", "begin", "repo", "done"].contains(&progress["type"].as_str().unwrap()),
+            "{line}"
+        );
     }
     let log = std::fs::read_to_string(s.home().join(".local/state/devbox/sync.log")).unwrap();
     golden("sync.log", &log);

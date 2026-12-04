@@ -5,7 +5,6 @@ _Facts gathered automatically from my devbox. Times are UTC._
 ## Environment
 
 - Devbox: Ubuntu 26.04 LTS VM, 4 vCPU, 8 GiB RAM; repos in `~/code`; config in `~/dotfiles`
-- Reached at code.example.com (VS Code in the browser), agents.example.com (phone app for agent sessions) and SSH. Sleeps when idle with its memory saved; sessions resume.
 - Tools: git: git version <installed>; node: v24.1.0; pnpm: 12.23.0; rustc: rustc 1.100.0 (0ef1bc386 2026-08-04); gh: gh version 2.80.0 (2026-07-01)
 - Git identity: Dev <dev@example.com>; pull.rebase true; default branch main; push.autoSetupRemote true
 
@@ -50,10 +49,8 @@ By weekday: Sun 2 · Mon 0 · Tue 1 · Wed 0 · Thu 1 · Fri 1 · Sat 0
 
 ## Coding agents
 
-- Prompts in the last 90 days: claude 4, codex 3, opencode 1
-- Repos I use agents on most: engine (3), site (3)
-- Permission/input requests: 2; median turn 40s, 90th pct 95s
-- Sessions run in tmux via the devbox hub (`agent` CLI / phone app); they keep running when I disconnect.
+- Prompts in the last 90 days: claude 4, codex 2
+- Repos I use agents on most: site (3), engine (2)
 
 ## Shell (most used commands)
 

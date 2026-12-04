@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
-import type { Wake } from "@devbox/shared/proto/types";
-import { progress, seconds } from "@devbox/shared";
+import type { Wake } from "@devbox/gateway-ui/status.ts";
+import { progress, seconds } from "@devbox/gateway-ui/wake.ts";
 
 const T0 = 1_760_000_000_000;
 
@@ -12,7 +12,7 @@ function wake(overrides: Partial<Wake>): Wake {
     requestedAt: T0,
     phases: {},
     done: false,
-    eta: { phases: { start: 6000, code: 1000, hub: 1000, sync: 8000 }, samples: 3 },
+    eta: { phases: { start: 6000, code: 1000, sync: 8000 }, samples: 3 },
     log: [],
     ...overrides,
   };
@@ -22,7 +22,7 @@ test("before any phase starts everything is still to come", () => {
   expect(progress(wake({}), T0)).toEqual({
     percent: 0,
     elapsedMs: 0,
-    remainingMs: 16000,
+    remainingMs: 15000,
     overrun: false,
   });
 });
@@ -30,8 +30,8 @@ test("before any phase starts everything is still to come", () => {
 test("remaining is what is left of the current phase plus the phases not started", () => {
   const p = progress(wake({ current: "start", phases: { start: { start: T0 } } }), T0 + 2000);
   expect(p.elapsedMs).toBe(2000);
-  expect(p.remainingMs).toBe(4000 + 1000 + 1000 + 8000);
-  expect(p.percent).toBeCloseTo((100 * 2000) / 16000);
+  expect(p.remainingMs).toBe(4000 + 1000 + 8000);
+  expect(p.percent).toBeCloseTo((100 * 2000) / 15000);
   expect(p.overrun).toBe(false);
 });
 
@@ -44,7 +44,7 @@ test("finished phases count with what they really took", () => {
     T0 + 9500,
   );
   expect(p.elapsedMs).toBe(9500);
-  expect(p.remainingMs).toBe(500 + 1000 + 8000);
+  expect(p.remainingMs).toBe(500 + 8000);
 });
 
 test("a phase that overruns its estimate adds nothing more and says so", () => {
@@ -54,7 +54,6 @@ test("a phase that overruns its estimate adds nothing more and says so", () => {
       phases: {
         start: { start: T0, end: T0 + 1000 },
         code: { start: T0 + 1000, end: T0 + 2000 },
-        hub: { start: T0 + 2000, end: T0 + 3000 },
         sync: { start: T0 + 3000 },
       },
     }),
@@ -72,7 +71,6 @@ test("skipped phases are not waited for", () => {
       phases: {
         start: { start: T0, end: T0 + 1000 },
         code: { start: T0 + 1000, end: T0 + 2000 },
-        hub: { start: T0 + 2000, end: T0 + 62000, skipped: true },
         sync: { start: T0 + 62000, end: T0 + 62000, skipped: true },
       },
     }),
@@ -88,7 +86,6 @@ test("a finished wake is at 100 % and its elapsed time stops", () => {
     phases: {
       start: { start: T0, end: T0 + 1000 },
       code: { start: T0 + 1000, end: T0 + 2000 },
-      hub: { start: T0 + 2000, end: T0 + 3000 },
       sync: { start: T0 + 3000, end: T0 + 3500 },
     },
   });

@@ -19,7 +19,6 @@ export const STATES: readonly { name: string; heading: string }[] = [
   { name: "syncing", heading: "Waking your devbox" },
   { name: "syncing-results", heading: "Waking your devbox" },
   { name: "cold-first", heading: "Booting your devbox" },
-  { name: "hub-skipped", heading: "Waking your devbox" },
   { name: "error", heading: "Couldn't wake the devbox" },
   { name: "stopping", heading: "Going to sleep…" },
 ];

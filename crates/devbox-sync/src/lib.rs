@@ -11,8 +11,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::UNIX_EPOCH;
 
 use devbox_core::config;
-use devbox_core::proto::DotfilesManifestSync;
-pub use devbox_core::proto::SyncStatus;
+use devbox_core::config::DotfilesSync;
 use devbox_core::system::System;
 use devbox_core::time::rfc3339;
 
@@ -55,6 +54,44 @@ impl Options {
             github_api: devbox_core::github::api(system),
             home,
         }
+    }
+}
+
+/// The outcome of syncing one repository.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum SyncStatus {
+    /// Nothing to do.
+    Current,
+    /// Upstream commits were brought in.
+    Updated,
+    /// It was new on GitHub and is cloned now.
+    Cloned,
+    /// Bringing in upstream would have conflicted: it is exactly as it was.
+    Conflict,
+    /// It is in a state sync leaves alone (detached, no upstream, mid-rebase).
+    Skipped,
+    /// Something failed; it is exactly as it was.
+    Error,
+}
+
+impl SyncStatus {
+    /// The name `devbox sync --json` reports it by.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Current => "current",
+            Self::Updated => "updated",
+            Self::Cloned => "cloned",
+            Self::Conflict => "conflict",
+            Self::Skipped => "skipped",
+            Self::Error => "error",
+        }
+    }
+}
+
+impl std::fmt::Display for SyncStatus {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.as_str())
     }
 }
 
@@ -117,7 +154,7 @@ struct Missing {
 }
 
 /// The `[sync]` rules of the dotfiles manifest; the defaults without one.
-fn rules(system: &dyn System, options: &Options) -> Result<DotfilesManifestSync, String> {
+fn rules(system: &dyn System, options: &Options) -> Result<DotfilesSync, String> {
     let path = options.home.join("dotfiles/devbox.toml");
     let text = match system.read(&path) {
         Ok(bytes) => String::from_utf8_lossy(&bytes).into_owned(),

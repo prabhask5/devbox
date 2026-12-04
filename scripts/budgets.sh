@@ -5,7 +5,7 @@
 # Measurements are read from a TOML file of `metric = value` lines: $BUDGETS_MEASURED, default
 # target/budgets/measured.toml. A metric without a measurement fails as "not measured": a budget nobody
 # measures is not enforced. $BUDGETS_NOT_MEASURED_HERE names (separated by spaces) the metrics this run
-# cannot measure — the image size where there is no Docker — which are reported as that and do not fail.
+# cannot measure, which are reported as that and do not fail.
 # The budgets are for Linux, where devbox runs. BUDGETS_REPORT_ONLY=1 prints the table without failing, for
 # measurements taken on a developer's machine.
 set -euo pipefail

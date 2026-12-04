@@ -4,12 +4,11 @@
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
-use devbox_core::proto::SyncStatus;
 use devbox_core::system::System;
 
-use crate::RepoResult;
 use crate::git::Git;
 use crate::text::{count, one_line};
+use crate::{RepoResult, SyncStatus};
 use devbox_core::time::rfc3339;
 
 /// How long a safety ref to a stash is kept.

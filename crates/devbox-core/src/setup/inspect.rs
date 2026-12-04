@@ -8,9 +8,7 @@ use std::time::Duration;
 use serde_json::{Value, json};
 
 use super::vm::remembered;
-use super::{
-    GATEWAY_CONTAINER, Paths, SetupError, existing_config, existing_secrets, fail, files, read, run,
-};
+use super::{Paths, SetupError, existing_config, existing_secrets, fail, files, read, run};
 use crate::incus::{Exec, Incus, Instance};
 use crate::system::{Command, System};
 use crate::time;
@@ -54,46 +52,6 @@ impl DoctorReport {
     }
 }
 
-/// How to reach a devbox.
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
-pub struct ConnectReport {
-    /// The editor's host.
-    pub code_host: String,
-    /// The agents app's host.
-    pub agents_host: String,
-    /// The SSH host: where a computer is set up from, and what `ssh devbox` connects through.
-    pub ssh_host: String,
-    /// The user in the VM, once it is provisioned.
-    pub user: Option<String>,
-    /// Whether Codex is among the agents: its hooks wait for the owner to trust them.
-    pub codex: bool,
-}
-
-/// Whether a host config has Codex among the agents of the VM.
-pub(crate) fn has_codex(config: &Value) -> bool {
-    config["provision"]["agents"]
-        .as_array()
-        .is_some_and(|agents| agents.iter().any(|agent| agent == "codex"))
-}
-
-/// `devbox connect`: how to reach the devbox of this host.
-///
-/// # Errors
-///
-/// When the host is not set up.
-pub fn connect(system: &dyn System, options: &StatusOptions) -> Result<ConnectReport, SetupError> {
-    let paths = &options.paths;
-    let Some(config) = existing_config(system, paths) else { return not_set_up(paths) };
-    let host = |key: &str| config["hosts"][key].as_str().unwrap_or_default().to_owned();
-    Ok(ConnectReport {
-        code_host: host("code"),
-        agents_host: host("agents"),
-        ssh_host: host("ssh"),
-        user: super::vm_user(&config, &remembered(system, paths)),
-        codex: has_codex(&config),
-    })
-}
-
 /// `devbox status`: the VM, the gateway, routing and health.
 ///
 /// # Errors
@@ -114,8 +72,6 @@ pub fn status(system: &dyn System, options: &StatusOptions) -> Result<StatusRepo
             json!({"name": name, "state": "unknown", "memorySaved": false, "error": error.to_string()})
         }
     };
-    let inspect = ["inspect", "--format", "{{.State.Status}}", GATEWAY_CONTAINER];
-    let container = run(system, "docker", &inspect).unwrap_or_else(|| "missing".to_owned());
     let health = fetch(system, &format!("https://{code_host}/__devbox/health"));
     let gateway =
         fetch(system, &format!("https://{code_host}/__devbox/status")).unwrap_or(Value::Null);
@@ -131,7 +87,6 @@ pub fn status(system: &dyn System, options: &StatusOptions) -> Result<StatusRepo
         "hosts": config["hosts"],
         "vm": {"name": vm["name"], "state": vm["state"], "memorySaved": vm["memorySaved"], "address": config["vm"]["address"], "user": user},
         "gateway": {
-            "container": container,
             "version": gateway["version"],
             "health": health.as_ref().map_or(json!("unreachable"), |health| health["status"].clone()),
             "problems": health.as_ref().map_or(json!([]), |health| health["problems"].clone()),
@@ -161,12 +116,11 @@ pub(crate) fn render_status(status: &Value) -> String {
     }
     let mut out = format!("devbox — {}\n\n", text(&status["domain"]));
     let _ = writeln!(out, "  VM          {}: {state}, {}", text(&vm["name"]), text(&vm["address"]));
-    let version =
-        gateway["version"].as_str().map_or(String::new(), |version| format!(", version {version}"));
-    let _ = writeln!(out, "  Gateway     container {}{version}", text(&gateway["container"]));
+    let version = gateway["version"].as_str().unwrap_or("unknown");
+    let _ = writeln!(out, "  Gateway     version {version}");
     let _ = writeln!(out, "  Health      {health}");
     let _ = writeln!(out, "  Editor      https://{}", text(&status["hosts"]["code"]));
-    let _ = writeln!(out, "  Agents app  https://{}", text(&status["hosts"]["agents"]));
+    let _ = writeln!(out, "  SSH         {}", text(&status["hosts"]["ssh"]));
     let routing = match status["routing"]["file"].as_str() {
         Some(file) if !file.is_empty() => file.to_owned(),
         _ if status["routing"]["provider"] == json!("none") => "left to you".to_owned(),
@@ -225,16 +179,10 @@ impl Checks {
 const VM_CHECKS: &str = r#"u="$1"; h=$(getent passwd "$u" | cut -d: -f6); uid=$(id -u "$u")
 as() { sudo -u "$u" -H env "XDG_RUNTIME_DIR=/run/user/$uid" "PATH=$h/.local/bin:/usr/local/bin:/usr/bin:/bin" "$@"; }
 echo "code_server=$(systemctl is-active "code-server@$u" 2>/dev/null)"
-echo "hub=$(as systemctl --user is-active devbox-hub.service 2>/dev/null)"
-echo "tmux=$(as systemctl --user is-active devbox-tmux.service 2>/dev/null)"
 echo "context_timer=$(as systemctl --user is-active devbox-context.timer 2>/dev/null)"
-echo "update_timer=$(as systemctl --user is-active devbox-update.timer 2>/dev/null)"
 echo "gateway_key=$(grep -s ' devbox-gateway$' "$h/.ssh/authorized_keys" | tail -n 1 | sed 's/^[^ ]* //; s/ devbox-gateway$//')"
 echo "host_key=$(cut -d' ' -f1,2 /etc/ssh/ssh_host_ed25519_key.pub 2>/dev/null)"
 for a in claude codex opencode; do as sh -c "command -v $a" >/dev/null 2>&1 && echo "agent_$a=yes" || echo "agent_$a=no"; done
-grep -qs 'devbox-hub event' "$h/.claude/settings.json" && echo hooks_claude=yes || echo hooks_claude=no
-grep -qs 'devbox-hub event' "$h/.codex/hooks.json" && echo hooks_codex=yes || echo hooks_codex=no
-[ -f "$h/.config/opencode/plugins/devbox.js" ] && echo hooks_opencode=yes || echo hooks_opencode=no
 echo "sync=$(grep -s -- '--- sync done' "$h/.local/state/devbox/sync.log" | tail -n 1 | cut -d' ' -f1)"
 echo "context=$(cat "$h/.local/state/devbox/context-last-run" 2>/dev/null)"
 if [ -d "$h/dotfiles/.git" ]; then echo "dotfiles=$(as git -C "$h/dotfiles" status --porcelain | wc -l | tr -d ' ') $(as git -C "$h/dotfiles" rev-list --count '@{u}..HEAD' 2>/dev/null || echo 0)"; fi
@@ -361,7 +309,7 @@ fn host_checks(
         "The secrets are valid and private",
         existing_secrets(system, paths).is_some() && private,
         paths.secrets().display().to_string(),
-        "run `devbox up` to write them again; the file must be mode 0600 and owned by the gateway's user (65532)",
+        "run `devbox up` to write them again; the file must be mode 0600",
     );
     let config = config?;
     let instance = instance_checks(&incus, &config, checks);
@@ -369,40 +317,28 @@ fn host_checks(
 }
 
 fn public_checks(system: &dyn System, config: &Value, checks: &mut Checks) {
-    let inspect = ["inspect", "--format", "{{.State.Status}}", GATEWAY_CONTAINER];
-    let container = run(system, "docker", &inspect).unwrap_or_else(|| "missing".to_owned());
-    checks.check(
-        "gateway",
-        "The gateway container runs",
-        container == "running",
-        format!("{GATEWAY_CONTAINER}: {container}"),
-        "deploy the gateway (docs/deploy-gateway.md), or start its Compose application",
-    );
-    let (code, agents, ssh) = (
+    let (code, ssh) = (
         config["hosts"]["code"].as_str().unwrap_or_default(),
-        config["hosts"]["agents"].as_str().unwrap_or_default(),
         config["hosts"]["ssh"].as_str().unwrap_or_default(),
     );
     if config["routing"]["provider"] == json!("traefik-file") {
         let file = config["routing"]["file"].as_str().unwrap_or_default();
         let routes = read(system, Path::new(file)).unwrap_or_default();
-        let all =
-            [code, agents, ssh].iter().all(|host| files::existing_router(&routes, host).is_some());
         checks.check(
             "routing",
-            "The three hosts are routed to the gateway",
-            all,
+            "The editor's host is routed to the gateway",
+            files::existing_router(&routes, code).is_some(),
             file,
             "run `devbox up`",
         );
     } else {
         checks.skip(
             "routing",
-            "The three hosts are routed to the gateway",
+            "The editor's host is routed to the gateway",
             "routing is left to you",
         );
     }
-    for (id, host) in [("dns-code", code), ("dns-agents", agents), ("dns-ssh", ssh)] {
+    for (id, host) in [("dns-code", code), ("dns-ssh", ssh)] {
         let resolved = run(system, "getent", &["hosts", host]).filter(|answer| !answer.is_empty());
         checks.check(
             id,
@@ -415,47 +351,33 @@ fn public_checks(system: &dyn System, config: &Value, checks: &mut Checks) {
             "add a DNS record for the host that points at this server, like the one for the editor",
         );
     }
-    // The path `ssh devbox` takes: a WebSocket on the SSH host, in which the gateway's SSH server
-    // says who it is. Asking for it logs nobody in and wakes nothing.
-    let handshake = Command::new(
-        "curl",
-        [
-            "--silent",
-            "--http1.1",
-            "--no-buffer",
-            "--max-time",
-            "5",
-            "--output",
-            "-",
-            "--header",
-            "Connection: Upgrade",
-            "--header",
-            "Upgrade: websocket",
-            "--header",
-            "Sec-WebSocket-Version: 13",
-            "--header",
-            "Sec-WebSocket-Key: ZGV2Ym94IGRvY3RvciBjaGVjaw==",
-            &format!("https://{ssh}/"),
-        ],
-    )
-    .timeout(Duration::from_secs(10));
-    let answered = system
-        .run(&handshake)
-        .map(|output| String::from_utf8_lossy(&output.stdout).contains("SSH-2.0-"));
-    checks.check(
-        "ssh-stream",
-        "SSH is answered through the public host",
-        answered.unwrap_or(false),
-        format!("https://{ssh}"),
-        "check DNS and the route for the SSH host, and that the gateway is this version (redeploy it); `devbox ssh status` says more",
-    );
     match fetch(system, &format!("https://{code}/__devbox/health")) {
-        Some(health) if health["status"] == json!("ok") => checks.add("health", "The gateway is healthy, asked through the public host", Ok("ok".to_owned())),
+        Some(health) if health["status"] == json!("ok") => checks.add(
+            "health",
+            "The gateway is healthy, asked through the public host",
+            Ok("ok".to_owned()),
+        ),
         Some(health) => {
-            let problems: Vec<&str> = health["problems"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
-            checks.add("health", "The gateway is healthy, asked through the public host", Err((problems.join("; "), "each problem names its part; if Incus is unreachable from the gateway, set DEVBOX_INCUS_GID for its container (docs/deploy-gateway.md)")));
+            let problems: Vec<&str> = health["problems"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_str)
+                .collect();
+            checks.add(
+                "health",
+                "The gateway is healthy, asked through the public host",
+                Err((problems.join("; "), "each problem names its part")),
+            );
         }
-        None => checks.add("health", "The gateway is healthy, asked through the public host", Err((format!("https://{code}/__devbox/health does not answer"), "check DNS, Traefik's route and that the gateway container is on the network Traefik routes to"))),
+        None => checks.add(
+            "health",
+            "The gateway is healthy, asked through the public host",
+            Err((
+                format!("https://{code}/__devbox/health does not answer"),
+                "check DNS, Traefik's route and that Traefik reaches the gateway",
+            )),
+        ),
     }
 }
 
@@ -502,31 +424,16 @@ fn vm_checks(
     instance: Option<&Instance>,
     checks: &mut Checks,
 ) {
-    const TITLES: [(&str, &str, &str); 5] = [
+    const TITLES: [(&str, &str, &str); 2] = [
         (
             "code_server",
             "code-server runs",
             "in the VM: `sudo systemctl status code-server@<user>`; `devbox up` installs it again",
         ),
         (
-            "hub",
-            "The agents hub runs",
-            "in the VM: `systemctl --user status devbox-hub` and `journalctl --user -u devbox-hub`",
-        ),
-        (
-            "tmux",
-            "The tmux server for agent sessions runs",
-            "in the VM: `systemctl --user start devbox-tmux`",
-        ),
-        (
             "context_timer",
             "The developer context is refreshed on a timer",
             "in the VM: `systemctl --user enable --now devbox-context.timer`",
-        ),
-        (
-            "update_timer",
-            "New builds of the hub are looked for on a timer",
-            "in the VM: `systemctl --user enable --now devbox-update.timer`; `devbox up` installs it again",
         ),
     ];
     let record = remembered(system, paths);
@@ -538,7 +445,7 @@ fn vm_checks(
         } else {
             "the VM is asleep: open the editor to wake it, then run `devbox doctor` again"
         };
-        checks.skip("vm", "Inside the VM: services, agents, hooks, sync, context, dotfiles", why);
+        checks.skip("vm", "Inside the VM: services, agents, sync, context, dotfiles", why);
         return;
     };
     let exec = Exec {
@@ -549,7 +456,7 @@ fn vm_checks(
     let Ok(ran) = Incus::new(system, &paths.incus_socket).exec(name, &exec) else {
         checks.skip(
             "vm",
-            "Inside the VM: services, agents, hooks, sync, context, dotfiles",
+            "Inside the VM: services, agents, sync, context, dotfiles",
             "no program can be run in the VM right now",
         );
         return;
@@ -573,13 +480,6 @@ fn vm_checks(
             value(&format!("agent_{agent}")) == "yes",
             value(&format!("agent_{agent}")),
             "run `devbox up` again",
-        );
-        checks.check(
-            &format!("hooks-{agent}"),
-            &format!("{agent} reports to the hub"),
-            value(&format!("hooks_{agent}")) == "yes",
-            value(&format!("hooks_{agent}")),
-            "in the VM: `devbox-hub hooks install`",
         );
     }
     ssh_checks(system, paths, config, (value("gateway_key"), value("host_key")), checks);
@@ -611,7 +511,7 @@ fn firewall_check(system: &dyn System, config: &Value, checks: &mut Checks) {
     };
     let rule = crate::firewall::Rule::new(
         config["vm"]["address"].as_str().unwrap_or_default(),
-        &[port("code_port"), port("hub_port"), port("ssh_port")],
+        &[port("code_port"), port("ssh_port")],
     );
     // Asked of the manager `up` used; one of an embedder's is not here to be asked.
     let named = config["firewall"]["manager"].as_str();
@@ -685,18 +585,4 @@ pub(crate) fn render_doctor(report: &Value) -> String {
         }
     }
     out
-}
-
-/// How to reach a devbox: the URLs, the command that sets a computer up for SSH, and how to install the phone app.
-pub(crate) fn render_connect(report: &ConnectReport) -> String {
-    let (code_host, agents_host, ssh_host) =
-        (&report.code_host, &report.agents_host, &report.ssh_host);
-    let codex = if report.codex {
-        "\nCodex runs a new hook only after you have trusted it: start `codex` on the devbox once, type\n/hooks and trust the hooks devbox installed. Until then the agents app does not see what\nCodex does.\n"
-    } else {
-        ""
-    };
-    format!(
-        "Your devbox\n\n  Editor       https://{code_host}\n  Agents app   https://{agents_host}\n  SSH          ssh devbox\n\nOn each of your computers (macOS or Linux), once:\n\n  curl -fsSL https://{ssh_host}/setup | sh\n\nIt installs a small client, asks for the password of the agents app to pair the computer's\nkey, and writes one block of SSH config. After that `ssh devbox` works from anywhere and wakes\nthe VM. Paired computers: `devbox ssh keys`.\n\nOn your phone: open https://{agents_host} in Safari, Share → Add to Home Screen, open it from\nthere, then Settings → Enable notifications.\n{codex}"
-    )
 }

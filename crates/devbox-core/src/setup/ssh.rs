@@ -9,7 +9,7 @@ use std::path::Path;
 use serde::Serialize;
 use serde_json::Value;
 
-use super::{Paths, SetupError, existing_config, fail, files, read};
+use super::{Paths, SetupError, existing_config, fail, read};
 use crate::system::{Command, System};
 use crate::time;
 
@@ -65,8 +65,6 @@ pub struct SshStatusReport {
     pub v: u32,
     /// The SSH host.
     pub host: String,
-    /// Whether the host is routed to the gateway; `None` when routing is left to the owner.
-    pub routed: Option<bool>,
     /// The fingerprint of the gateway's SSH host key; `None` when the gateway has made none yet.
     #[serde(rename = "hostKey")]
     pub host_key: Option<String>,
@@ -78,8 +76,6 @@ pub struct SshStatusReport {
     pub vm_host_key_recorded: bool,
     /// How many keys are let in.
     pub paired: usize,
-    /// What sets a computer up.
-    pub setup: String,
 }
 
 struct Line {
@@ -97,7 +93,7 @@ fn lines(system: &dyn System, paths: &Paths) -> Result<Vec<Line>, SetupError> {
     let path = paths.gateway_ssh().join("authorized_keys");
     let Some(text) = read(system, &path) else {
         return fail(format!(
-            "{} is not there: the gateway makes it when it starts. Deploy the gateway from this version of devbox (docs/deploy-gateway.md), then run this again.",
+            "{} is not there: the gateway makes it when it starts. Start the gateway from this version of devbox, then run this again.",
             path.display()
         ));
     };
@@ -309,8 +305,8 @@ pub fn remove_key(
     Ok(SshKeyChange { v: 1, change: "removed".to_owned(), keys: removed })
 }
 
-/// `devbox ssh status`: the SSH host and its route, the gateway's host key, whether the VM
-/// lets the gateway in, how many computers are paired, and what sets one up.
+/// `devbox ssh status`: the SSH host, the gateway's host key, whether the VM lets the gateway
+/// in, and how many keys are let in.
 ///
 /// # Errors
 ///
@@ -318,11 +314,6 @@ pub fn remove_key(
 pub fn status(system: &dyn System, options: &SshOptions) -> Result<SshStatusReport, SetupError> {
     let paths = &options.paths;
     let (config, host) = ssh_host(system, paths)?;
-    let routed = (config["routing"]["provider"] == "traefik-file").then(|| {
-        let file = config["routing"]["file"].as_str().unwrap_or_default();
-        read(system, Path::new(file))
-            .is_some_and(|routes| files::existing_router(&routes, &host).is_some())
-    });
     let public = |name: &str| {
         read(system, &paths.gateway_ssh().join(name))
             .map(|line| line.split_whitespace().take(2).collect::<Vec<_>>().join(" "))
@@ -335,9 +326,7 @@ pub fn status(system: &dyn System, options: &SshOptions) -> Result<SshStatusRepo
     let upstream = public("upstream_ed25519_key.pub");
     Ok(SshStatusReport {
         v: 1,
-        setup: format!("curl -fsSL https://{host}/setup | sh"),
         host,
-        routed,
         host_key,
         vm_accepts_gateway: upstream.is_some()
             && record["ssh"]["upstream"].as_str() == upstream.as_deref(),
@@ -350,7 +339,7 @@ pub fn status(system: &dyn System, options: &SshOptions) -> Result<SshStatusRepo
 pub(crate) fn render_keys(report: &SshKeysReport) -> String {
     if report.keys.is_empty() {
         return format!(
-            "No computer is paired yet. On a Mac or a Linux computer, run:\n\n  curl -fsSL https://{}/setup | sh\n",
+            "No key is let in to {} yet. Add one with `devbox ssh keys add <public key>`.\n",
             report.host
         );
     }
@@ -398,19 +387,14 @@ pub(crate) fn render_change(report: &SshKeyChange) -> String {
 
 /// The status as a few lines.
 pub(crate) fn render_status(report: &SshStatusReport) -> String {
-    let routed = match report.routed {
-        Some(true) => "routed to the gateway",
-        Some(false) => "not routed: run `devbox up`",
-        None => "routing is left to you",
-    };
     let yes = |ok: bool, good: &str, bad: &str| if ok { good.to_owned() } else { bad.to_owned() };
     format!(
-        "SSH — {}\n\n  Route        {routed}\n  Host key     {}\n  VM           {}\n               {}\n  Paired       {} computer(s) (`devbox ssh keys`)\n\nTo set up a computer (macOS or Linux):\n\n  {}\n",
+        "SSH — {}\n\n  Host key     {}\n  VM           {}\n               {}\n  Keys         {} (`devbox ssh keys`)\n",
         report.host,
         report
             .host_key
             .as_deref()
-            .unwrap_or("the gateway has made none yet: deploy it from this version"),
+            .unwrap_or("the gateway has made none yet: start it from this version"),
         yes(
             report.vm_accepts_gateway,
             "lets the gateway's key in",
@@ -421,7 +405,6 @@ pub(crate) fn render_status(report: &SshStatusReport) -> String {
             "its host key is recorded for the gateway",
             "its host key is not recorded: run `devbox up`"
         ),
-        report.paired,
-        report.setup
+        report.paired
     )
 }

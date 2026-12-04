@@ -7,24 +7,20 @@ use std::time::Duration;
 
 use serde_json::{Value, json};
 
-use super::{Desired, Paths, SetupError, fail, files, read, secret};
+use super::{Desired, Paths, SetupError, fail, files, read};
+use crate::config;
 use crate::incus::{Exec, ExecOutput, Incus};
 use crate::system::System;
-use crate::{config, password};
 
 /// Where the bundle is put in the VM.
 const BUNDLE: &str = "/var/lib/devbox-install";
 
 /// The files of the bundle that are the same for every VM: path in the bundle and content.
-const FILES: [(&str, &str); 11] = [
+const FILES: [(&str, &str); 7] = [
     ("install.sh", include_str!("../../vm/install.sh")),
     ("dotfiles.sh", include_str!("../../vm/dotfiles.sh")),
-    ("units/devbox-tmux.service", include_str!("../../vm/units/devbox-tmux.service")),
-    ("units/devbox-hub.service", include_str!("../../vm/units/devbox-hub.service")),
     ("units/devbox-context.service", include_str!("../../vm/units/devbox-context.service")),
     ("units/devbox-context.timer", include_str!("../../vm/units/devbox-context.timer")),
-    ("units/devbox-update.service", include_str!("../../vm/units/devbox-update.service")),
-    ("units/devbox-update.timer", include_str!("../../vm/units/devbox-update.timer")),
     ("code-server/settings.json", include_str!("../../vm/code-server/settings.json")),
     ("agents/AGENTS.md", include_str!("../../vm/agents/AGENTS.md")),
     ("cloud-init.yaml.tmpl", CLOUD_INIT),
@@ -33,7 +29,7 @@ const FILES: [(&str, &str); 11] = [
 /// The first-boot configuration of a new VM, with `{{user}}` and `{{ssh_keys}}` to fill in.
 pub(crate) const CLOUD_INIT: &str = include_str!("../../vm/cloud-init.yaml.tmpl");
 
-/// Which build of `devbox-hub` and `devbox` goes into the VM.
+/// Which build of `devbox` goes into the VM.
 #[derive(Clone, Debug)]
 pub(crate) enum Release {
     /// Binaries from a directory on the host.
@@ -54,26 +50,19 @@ pub(crate) struct Provision {
     /// The build that was asked for, when one was: remembered, to tell when another is.
     pub asked: Option<String>,
     pub repo: String,
-    pub hub_toml: String,
-    /// The host's GitHub token, for `gh` in the VM and for the hub's deployments.
+    /// The host's GitHub token, for `gh` in the VM.
     pub github_token: Option<String>,
-    pub app_password: Option<super::SecretString>,
     /// A fingerprint of all of the above and of the bundle.
     pub stamp: String,
 }
 
 impl Provision {
     /// The fingerprint of what would be installed: the bundle, and what the options say.
-    pub fn fingerprint(
-        desired: &Desired,
-        agents: &[String],
-        hub_toml: &str,
-        token: bool,
-    ) -> String {
+    pub fn fingerprint(desired: &Desired, agents: &[String], token: bool) -> String {
         let settings =
             format!("{} {} {} {token}", desired.user, desired.ports[0], agents.join(","));
         let mut parts: Vec<&[u8]> = FILES.iter().map(|(_, content)| content.as_bytes()).collect();
-        parts.extend([settings.as_bytes(), hub_toml.as_bytes()]);
+        parts.push(settings.as_bytes());
         files::fingerprint(&parts)
     }
 }
@@ -233,52 +222,18 @@ pub(crate) fn provision(
 ) -> Result<(), SetupError> {
     let inside = Inside { incus, instance: &desired.instance };
     inside.ready(system)?;
-    let user = inside.find_user(&desired.user)?;
-
-    // The hub's secrets: what the VM has is kept (its devices' sessions and subscriptions
-    // depend on it); the app password is needed only when the VM has none yet.
-    let hub_secrets = format!("{}/.config/devbox/hub.secrets.toml", user.home);
-    let existing: toml::Table = incus
-        .pull_file(&desired.instance, &hub_secrets)?
-        .and_then(|bytes| String::from_utf8_lossy(&bytes).parse().ok())
-        .unwrap_or_default();
-    let kept = |key: &str| existing.get(key).and_then(toml::Value::as_str).map(str::to_owned);
-    let in_vm = kept("app_password_hash");
-    let app_hash = match (&provision.app_password, in_vm.or_else(|| desired.app_hash.clone())) {
-        (Some(app_password), _) => password::hash(system, app_password.expose())
-            .map_err(|err| SetupError(format!("the app password could not be hashed: {err}")))?,
-        (None, Some(hash)) => hash,
-        (None, None) => {
-            return fail(
-                "neither the VM nor this host has a password for the agents app yet: run `devbox up` with --app-password-file, or without --yes to be asked for it",
-            );
-        }
-    };
-    // The host keeps the hash too: a VM that is built again gets it back.
-    super::rotate::keep_app_hash(system, paths, &app_hash)?;
-    let cookie_secret = match kept("cookie_secret") {
-        Some(cookie_secret) => cookie_secret,
-        None => secret(system)?,
-    };
-    let mut secrets = format!(
-        "# Written by `devbox up`. The hub adds its web push keys below.\nversion = 1\napp_password_hash = '{app_hash}'\ncookie_secret = \"{cookie_secret}\"\nhub_token = \"{}\"\n",
-        desired.hub_token
-    );
-    if let Some(token) = provision.github_token.as_ref().or(kept("github_token").as_ref()) {
-        secrets = format!("{secrets}github_token = \"{token}\"\n");
-    }
+    // The installer runs as root for the user: there must be one.
+    inside.find_user(&desired.user)?;
 
     let release = match &provision.release {
         Release::Local(dir) => {
             let local = format!("local-{}", &provision.stamp[..8]);
-            for binary in ["devbox-hub", "devbox"] {
-                let path = dir.join(binary);
-                let data = system
-                    .read(&path)
-                    .map_err(|err| SetupError(format!("{}: {err}", path.display())))?;
-                inside.root(&["mkdir", "-p", &format!("{BUNDLE}/bin")], Duration::from_secs(30))?;
-                inside.push(&format!("bin/{binary}"), &data, 0o755)?;
-            }
+            let path = dir.join("devbox");
+            let data = system
+                .read(&path)
+                .map_err(|err| SetupError(format!("{}: {err}", path.display())))?;
+            inside.root(&["mkdir", "-p", &format!("{BUNDLE}/bin")], Duration::from_secs(30))?;
+            inside.push("bin/devbox", &data, 0o755)?;
             local
         }
         Release::Tag(tag) | Release::Installed(tag) => tag.clone(),
@@ -308,8 +263,6 @@ pub(crate) fn provision(
         inside.push(path, content.as_bytes(), 0o644)?;
     }
     inside.push("env", env.as_bytes(), 0o600)?;
-    inside.push("hub.toml", provision.hub_toml.as_bytes(), 0o644)?;
-    inside.push("hub.secrets.toml", secrets.as_bytes(), 0o600)?;
     if let Some(token) = &provision.github_token {
         inside.push("github-token", token.as_bytes(), 0o600)?;
     }

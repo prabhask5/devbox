@@ -9,28 +9,18 @@ import (
 	"testing"
 	"time"
 
-	"github.com/prabhask5/devbox/internal/proto"
+	"github.com/prabhask5/devbox/internal/gateway"
 )
 
-func TestProxiesByHost(t *testing.T) {
+func TestProxiesToTheEditor(t *testing.T) {
 	h := start(t)
 	h.awake()
 	if resp := h.get(codeHost, "/", page); resp.code != 200 || resp.body != "<html>code-server</html>" {
 		t.Errorf("code host: %d %s", resp.code, resp.body)
 	}
-	if resp := h.get(agentsHost, "/", page); resp.code != 200 || resp.body != "<html>agents app</html>" {
-		t.Errorf("agents host: %d %s", resp.code, resp.body)
-	}
-	// Any other host is the editor; the host Traefik reports wins over the Host header; ports
-	// and case do not matter.
+	// The editor is the only app behind the gateway: any host reaches it.
 	if resp := h.get("anything.example.com", "/", page); resp.body != "<html>code-server</html>" {
 		t.Errorf("unknown host: %s", resp.body)
-	}
-	if resp := h.get("devbox-gateway:8080", "/", page, header("X-Forwarded-Host", "AGENTS.example.com:443")); resp.body != "<html>agents app</html>" {
-		t.Errorf("X-Forwarded-Host: %s", resp.body)
-	}
-	if resp := h.get(agentsHost, "/api/state"); resp.code != 200 || resp.body != `{"sessions": []}` {
-		t.Errorf("hub API: %d %s", resp.code, resp.body)
 	}
 	if resp := h.do("POST", codeHost, "/upload", strings.Repeat("x", 100000)); resp.body != "received 100000" {
 		t.Errorf("request body: %s", resp.body)
@@ -136,10 +126,7 @@ func TestUpstreamDown(t *testing.T) {
 	if _, code := h.dialWS(codeHost, "/ws"); code != http.StatusBadGateway {
 		t.Errorf("websocket: HTTP %d", code)
 	}
-	// The hub is unaffected, and the editor is back as soon as it answers.
-	if resp := h.get(agentsHost, "/", page); resp.body != "<html>agents app</html>" {
-		t.Errorf("hub while code-server is down: %d %s", resp.code, resp.body)
-	}
+	// The editor is back as soon as it answers.
 	h.vm.codeUp.Store(true)
 	if resp := h.get(codeHost, "/", page); resp.body != "<html>code-server</html>" {
 		t.Errorf("after code-server came back: %d %s", resp.code, resp.body)
@@ -148,21 +135,17 @@ func TestUpstreamDown(t *testing.T) {
 
 func TestAsleepPagesGetTheBootScreenAndRequestsGetTheStatus(t *testing.T) {
 	h := start(t, stoppedVM(true))
-	eventually(t, "the first poll", func() bool { return h.status().VM == proto.VMStateStopped })
+	eventually(t, "the first poll", func() bool { return h.status().VM == gateway.VMStopped })
 
 	resp := h.get(codeHost, "/some/path?q=1", page)
 	boot := resp.boot(t)
 	if resp.code != 200 || boot["needsAuth"] != true || boot["host"] != codeHost || boot["app"] != "code" || resp.header.Get("Cache-Control") != "no-store" {
 		t.Errorf("page: HTTP %d %v %v", resp.code, boot, resp.header)
 	}
-	if boot := h.get(agentsHost, "/", page).boot(t); boot["app"] != "agents" || boot["host"] != agentsHost {
-		t.Errorf("agents page: %v", boot)
-	}
-
-	resp = h.get(agentsHost, "/api/state")
-	var status proto.GatewayStatus
+	resp = h.get(codeHost, "/api/state")
+	var status gateway.Status
 	resp.json(t, &status)
-	if resp.code != http.StatusServiceUnavailable || status.VM != proto.VMStateStopped || status.Authed == nil || *status.Authed || status.V != 1 {
+	if resp.code != http.StatusServiceUnavailable || status.VM != gateway.VMStopped || status.Authed == nil || *status.Authed || status.V != 1 {
 		t.Errorf("request: HTTP %d %+v", resp.code, status)
 	}
 	if _, code := h.dialWS(codeHost, "/ws"); code != http.StatusServiceUnavailable {
@@ -171,7 +154,7 @@ func TestAsleepPagesGetTheBootScreenAndRequestsGetTheStatus(t *testing.T) {
 
 	// None of that woke the VM: only a signed-in page load, or the wake endpoint, does.
 	wakeCookie := signedCookie(t, time.Now().Add(time.Hour))
-	resp = h.get(agentsHost, "/api/state", cookie(wakeCookie))
+	resp = h.get(codeHost, "/api/state", cookie(wakeCookie))
 	resp.json(t, &status)
 	if resp.code != http.StatusServiceUnavailable || !*status.Authed {
 		t.Errorf("signed-in request: HTTP %d %+v", resp.code, status)
@@ -186,36 +169,30 @@ func TestAsleepPagesGetTheBootScreenAndRequestsGetTheStatus(t *testing.T) {
 	}
 }
 
-func TestDuringAWakePagesWaitForTheSyncButAssetsFlow(t *testing.T) {
+func TestDuringAWakePagesWaitButAssetsFlow(t *testing.T) {
 	h := start(t, stoppedVM(true))
-	h.vm.mu.Lock()
-	h.vm.syncPolls = 1 << 30 // the sync runs until the test ends it
-	h.vm.mu.Unlock()
+	// The wake stops right after code-server answered, before it is done.
+	reached, release := h.logs.holdAt("code-server is up")
+	defer release()
 	wakeCookie := h.login()
-	var wakeID string
-	eventually(t, "the sync phase", func() bool {
-		w := h.status().Wake
-		if w == nil || w.Current == nil || *w.Current != proto.WakePhaseIDSync {
-			return false
-		}
-		wakeID = w.ID
-		return true
-	})
-
-	// Requests and WebSockets reach the services that are up; pages still show the boot screen.
-	if resp := h.get(codeHost, "/headers"); resp.code != 200 {
-		t.Errorf("asset during sync: HTTP %d", resp.code)
+	<-reached
+	w := h.status().Wake
+	if w == nil || !finished(w.Phases.Code) || w.Done {
+		t.Fatalf("wake: %+v", w)
 	}
-	if resp := h.get(agentsHost, "/api/state"); resp.code != 200 {
-		t.Errorf("hub API during sync: HTTP %d", resp.code)
+	wakeID := w.ID
+
+	// Requests and WebSockets reach code-server; pages still show the boot screen.
+	if resp := h.get(codeHost, "/headers"); resp.code != 200 {
+		t.Errorf("asset during the wake: HTTP %d", resp.code)
 	}
 	if socket, code := h.dialWS(codeHost, "/ws"); code != http.StatusSwitchingProtocols {
-		t.Errorf("websocket during sync: HTTP %d", code)
+		t.Errorf("websocket during the wake: HTTP %d", code)
 	} else {
 		socket.echo(t, "hello")
 	}
 	if resp := h.get(codeHost, "/", page, cookie(wakeCookie)); resp.boot(t)["needsAuth"] != false {
-		t.Errorf("page during sync: %s", resp.body)
+		t.Errorf("page during the wake: %s", resp.body)
 	}
 
 	// "Open now": the skip cookie for this wake lets pages through.
@@ -231,34 +208,33 @@ func TestDuringAWakePagesWaitForTheSyncButAssetsFlow(t *testing.T) {
 		t.Errorf("a skip cookie from another wake must not skip: %s", resp.body)
 	}
 
-	h.vm.mu.Lock()
-	h.vm.syncPolls = 0
-	h.vm.mu.Unlock()
+	release()
 	h.wakeDone()
 	if resp := h.get(codeHost, "/", page); resp.body != "<html>code-server</html>" {
 		t.Errorf("page after the wake: %s", resp.body)
 	}
 }
 
-func TestBeforeAServiceIsUpDuringAWakeItsRequestsGet503(t *testing.T) {
-	h := start(t, stoppedVM(false), withTimings(func(t *gatewayTimings) { t.HubTimeout = 3 * time.Second }))
-	h.vm.hubUp.Store(false)
+func TestBeforeCodeServerIsUpDuringAWakeRequestsGet503(t *testing.T) {
+	h := start(t, stoppedVM(false), withCodeDown(), withTimings(func(t *gatewayTimings) { t.CodeTimeout = 3 * time.Second }))
 	h.gw.RequestWake("test")
-	eventually(t, "code-server to be up", func() bool {
+	eventually(t, "the code phase", func() bool {
 		w := h.status().Wake
-		return w != nil && w.Current != nil && *w.Current == proto.WakePhaseIDHub
+		return w != nil && w.Current != nil && *w.Current == gateway.StepCode
 	})
-	if resp := h.get(codeHost, "/headers"); resp.code != 200 {
-		t.Errorf("code-server is up: HTTP %d", resp.code)
-	}
-	resp := h.get(agentsHost, "/api/state")
-	var status proto.GatewayStatus
+	resp := h.get(codeHost, "/headers")
+	var status gateway.Status
 	resp.json(t, &status)
-	if resp.code != http.StatusServiceUnavailable || status.Phase != proto.GatewayPhaseWaking || status.Wake == nil {
-		t.Errorf("the hub is not up yet: HTTP %d %+v", resp.code, status)
+	if resp.code != http.StatusServiceUnavailable || status.Phase != gateway.PhaseWaking || status.Wake == nil {
+		t.Errorf("code-server is not up yet: HTTP %d %+v", resp.code, status)
 	}
-	h.vm.hubUp.Store(true)
-	h.wakeDone()
+	h.vm.codeUp.Store(true)
+	if wake := h.wakeDone(); !wake.Done {
+		t.Errorf("wake: %+v", wake)
+	}
+	if resp := h.get(codeHost, "/headers"); resp.code != 200 {
+		t.Errorf("after the wake: HTTP %d", resp.code)
+	}
 }
 
 func TestPagesAreRefusedWhileStopping(t *testing.T) {
@@ -266,7 +242,7 @@ func TestPagesAreRefusedWhileStopping(t *testing.T) {
 	h.awake()
 	h.incus.SetDelays(0, 250*time.Millisecond)
 	stopped := h.gw.Sleep("test")
-	eventually(t, "the stop to begin", func() bool { return h.status().Phase == proto.GatewayPhaseStopping })
+	eventually(t, "the stop to begin", func() bool { return h.status().Phase == gateway.PhaseStopping })
 	if resp := h.get(codeHost, "/headers"); resp.code != http.StatusServiceUnavailable {
 		t.Errorf("request while stopping: HTTP %d", resp.code)
 	}

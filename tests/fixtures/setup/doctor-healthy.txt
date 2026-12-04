@@ -6,24 +6,15 @@
   ✓ It does not start with the host — boot.autostart = false
   ✓ There is room on disk for its memory — size.state = 6GiB for 5GiB of memory
   · The firewall lets the gateway reach the VM — no firewall manager is used here: the rule is left to you
-  ✓ The gateway container runs — devbox-gateway: running
-  ✓ The three hosts are routed to the gateway — /etc/dokploy/traefik/dynamic/devbox.yml
+  ✓ The editor's host is routed to the gateway — /etc/dokploy/traefik/dynamic/devbox.yml
   ✓ code.example.com resolves — 203.0.113.7
-  ✓ agents.example.com resolves — 203.0.113.7
   ✓ devbox.example.com resolves — 203.0.113.7
-  ✓ SSH is answered through the public host — https://devbox.example.com
   ✓ The gateway is healthy, asked through the public host — ok
   ✓ code-server runs — active
-  ✓ The agents hub runs — active
-  ✓ The tmux server for agent sessions runs — active
   ✓ The developer context is refreshed on a timer — active
-  ✓ New builds of the hub are looked for on a timer — active
   ✓ claude is installed — yes
-  ✓ claude reports to the hub — yes
   ✓ codex is installed — yes
-  ✓ codex reports to the hub — yes
   ✓ opencode is installed — yes
-  ✓ opencode reports to the hub — yes
   ✓ The VM lets the gateway's SSH key in — from the bridge only
   ✓ The VM's SSH host key is the one the gateway connects to — recorded in the host config
   ✓ The repositories have been synced — 2026-09-21T14:00:00Z

@@ -1,11 +1,11 @@
 import { readFileSync } from "node:fs";
 import { defineConfig } from "vite";
 import type { Plugin } from "vite";
-import { tokensCss } from "@devbox/shared";
-import type { Tokens } from "@devbox/shared";
+import { tokensCss } from "./src/tokens.ts";
+import type { Tokens } from "./src/tokens.ts";
 
 const tokens = JSON.parse(
-  readFileSync(new URL("../shared/tokens.json", import.meta.url), "utf8"),
+  readFileSync(new URL("./tokens.json", import.meta.url), "utf8"),
 ) as Tokens;
 
 /**

@@ -3,8 +3,8 @@
 use std::path::Path;
 use std::time::Duration;
 
+use devbox_core::config::DotfilesSync;
 use devbox_core::github::get;
-use devbox_core::proto::DotfilesManifestSync;
 use devbox_core::system::{Command, System};
 
 use crate::git;
@@ -26,7 +26,7 @@ pub(crate) fn list(
     system: &dyn System,
     api: &str,
     token: &str,
-    rules: &DotfilesManifestSync,
+    rules: &DotfilesSync,
 ) -> Result<Vec<Remote>, String> {
     // Without rules about owners, "what I own" is exactly the list. With them, organization
     // repositories are listed too and the owners decide.

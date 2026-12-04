@@ -308,13 +308,6 @@ fn environment(md: &mut String, facts: &Facts) {
         let _ = write!(box_line, ", {} vCPU, {} GiB RAM", m.cpus, m.memory_gib);
     }
     let _ = writeln!(md, "{box_line}; repos in `~/code`; config in `~/dotfiles`");
-    if !m.code_host.is_empty() {
-        let _ = writeln!(
-            md,
-            "- Reached at {} (VS Code in the browser), {} (phone app for agent sessions) and SSH. Sleeps when idle with its memory saved; sessions resume.",
-            m.code_host, m.agents_host
-        );
-    }
     if !m.tools.is_empty() {
         let listed: Vec<String> =
             m.tools.iter().map(|(tool, version)| format!("{tool}: {version}")).collect();
@@ -355,21 +348,7 @@ fn agent_habits(md: &mut String, facts: &Facts) {
         if !most.is_empty() {
             let _ = writeln!(md, "- Repos I use agents on most: {}", most.join(", "));
         }
-        let turns = &facts.turn_seconds;
-        let at = |index: usize| {
-            turns
-                .get(index.min(turns.len().saturating_sub(1)))
-                .map_or("n/a".to_owned(), |s| format!("{s}s"))
-        };
-        let _ = writeln!(
-            md,
-            "- Permission/input requests: {}; median turn {}, 90th pct {}",
-            facts.needs_input,
-            at(turns.len() / 2),
-            at(turns.len() * 9 / 10)
-        );
     }
-    md.push_str("- Sessions run in tmux via the devbox hub (`agent` CLI / phone app); they keep running when I disconnect.\n");
 
     md.push_str("\n## Shell (most used commands)\n\n");
     if facts.commands.is_empty() {
@@ -501,9 +480,6 @@ fn activity(facts: &Facts) -> String {
     for prompt in facts.prompts.iter().filter(|prompt| prompt.at >= since) {
         let place = prompt.repo.as_ref().map_or("~".to_owned(), |repo| format!("**{repo}**"));
         add(prompt.at, format!("- {} · {place} · “{}”", prompt.agent, clip(&prompt.text, 160)));
-    }
-    for problem in facts.sync_problems.iter().filter(|problem| problem.at >= since) {
-        add(problem.at, format!("- sync problem · {}", problem.line));
     }
     let mut md = "# Last 14 days\n".to_owned();
     if by_day.is_empty() {

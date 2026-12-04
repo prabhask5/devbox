@@ -16,8 +16,6 @@ import (
 	"time"
 
 	"golang.org/x/crypto/ssh"
-
-	"github.com/prabhask5/devbox/internal/proto"
 )
 
 // The files of the gateway's SSH server, under ssh/ in its state directory.
@@ -27,6 +25,17 @@ const (
 	sshAuthorizedFile  = "authorized_keys"
 	sshKeysUsedFile    = "keys-used.json"
 )
+
+// keysUsed is keys-used.json: when each key last logged in.
+type keysUsed struct {
+	V    int      `json:"v"`
+	Keys []keyUse `json:"keys"`
+}
+
+type keyUse struct {
+	Fingerprint string `json:"fingerprint"` // as `ssh-keygen -l` prints it
+	At          int    `json:"at"`          // Unix ms
+}
 
 // sshKeys is what the SSH server knows keys by: its own two, and the ones it lets in.
 type sshKeys struct {
@@ -61,7 +70,7 @@ func loadSSHKeys(dir string) (*sshKeys, error) {
 		}
 	}
 	if data, err := os.ReadFile(filepath.Join(dir, sshKeysUsedFile)); err == nil { //nolint:gosec // the gateway's own state
-		var recorded proto.GatewaySSHKeysUsed
+		var recorded keysUsed
 		if json.Unmarshal(data, &recorded) == nil {
 			for _, use := range recorded.Keys {
 				keys.used[use.Fingerprint] = int64(use.At)
@@ -191,9 +200,9 @@ func (k *sshKeys) allowedFingerprint(fingerprint string) bool {
 func (k *sshKeys) markUsed(fingerprint string, at time.Time) {
 	k.mu.Lock()
 	k.used[fingerprint] = at.UnixMilli()
-	recorded := proto.GatewaySSHKeysUsed{V: proto.GatewaySshKeysUsedVersion, Keys: []proto.SSHKeyUse{}}
+	recorded := keysUsed{V: 1, Keys: []keyUse{}}
 	for fingerprint, at := range k.used {
-		recorded.Keys = append(recorded.Keys, proto.SSHKeyUse{Fingerprint: fingerprint, At: int(at)})
+		recorded.Keys = append(recorded.Keys, keyUse{Fingerprint: fingerprint, At: int(at)})
 	}
 	k.mu.Unlock()
 	sort.Slice(recorded.Keys, func(i, j int) bool { return recorded.Keys[i].Fingerprint < recorded.Keys[j].Fingerprint })
@@ -222,44 +231,4 @@ func strongKey(key ssh.PublicKey) bool {
 		return ok && public.N.BitLen() >= 3072
 	}
 	return false
-}
-
-// hostKeyLine is the gateway's host key as clients pin it: its type and its key, no comment.
-func (k *sshKeys) hostKeyLine() string {
-	return strings.TrimSpace(string(ssh.MarshalAuthorizedKey(k.host.PublicKey())))
-}
-
-// add lets a key in under a device name: a line `<key> <name> paired <date>` at the end of
-// authorized_keys. A key that is there already only gets the new name.
-func (k *sshKeys) add(key ssh.PublicKey, name string, at time.Time) error {
-	k.mu.Lock()
-	defer k.mu.Unlock()
-	path := filepath.Join(k.dir, sshAuthorizedFile)
-	existing, err := os.ReadFile(path) //nolint:gosec // the gateway's own state
-	if err != nil && !os.IsNotExist(err) {
-		return err
-	}
-	wanted := strings.TrimSpace(string(ssh.MarshalAuthorizedKey(key))) + " " + name + " paired " + at.UTC().Format("2006-01-02")
-	var lines []string
-	replaced := false
-	for _, line := range strings.Split(strings.TrimRight(string(existing), "\n"), "\n") {
-		if line == "" && len(existing) == 0 {
-			continue
-		}
-		if present, _, _, _, err := ssh.ParseAuthorizedKey([]byte(line)); err == nil && bytes.Equal(present.Marshal(), key.Marshal()) {
-			if !replaced {
-				lines = append(lines, wanted)
-				replaced = true
-			}
-			continue
-		}
-		lines = append(lines, line)
-	}
-	if !replaced {
-		lines = append(lines, wanted)
-	}
-	if err := os.WriteFile(path+".new", []byte(strings.Join(lines, "\n")+"\n"), 0o600); err != nil { //nolint:gosec // a fixed name in the gateway's own directory
-		return err
-	}
-	return os.Rename(path+".new", path)
 }

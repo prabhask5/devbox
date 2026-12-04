@@ -1,6 +1,6 @@
 //! Property tests for what devbox parses from files the owner writes:
 //! whatever a config file holds, every parser answers with a config or with the problems of the
-//! file — it never panics and never blames its own contracts. The inputs are the fixture files
+//! file — it never panics and never fails inside itself. The inputs are the fixture files
 //! with random damage, which reach further into the parsers than random text does, and random
 //! text besides.
 
@@ -22,13 +22,11 @@ fn check(text: &str) -> Result<(), TestCaseError> {
     let results = [
         config::host("devbox.toml", text).map(drop),
         config::host_secrets("secrets.toml", text).map(drop),
-        config::hub("hub.toml", text).map(drop),
-        config::hub_secrets("hub.secrets.toml", text).map(drop),
         config::dotfiles_manifest("devbox.toml", text).map(drop),
     ];
     for result in results {
         if let Err(error) = result {
-            prop_assert!(!matches!(error, ConfigError::Contract(_)), "{error}");
+            prop_assert!(!matches!(error, ConfigError::Internal(_)), "{error}");
             prop_assert!(!error.to_string().trim().is_empty());
         }
     }

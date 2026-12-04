@@ -22,7 +22,7 @@ The files contain absolute dates and fixed orderings only, so unchanged facts pr
 
 ## Where the facts come from
 
-Your repositories in `~/code` (git history, branches, working tree); GitHub's API, when a token is there (descriptions, open pull requests and issues); the agents hub's log of sessions and prompts; the transcripts Claude Code and Codex keep on disk; your shell history; the machine itself; your editor settings in the dotfiles. A source that is missing or does not answer is left out and is never an error.
+Your repositories in `~/code` (git history, branches, working tree); GitHub's API, when a token is there (descriptions, open pull requests and issues); the transcripts Claude Code and Codex keep on disk; your shell history; the machine itself; your editor settings in the dotfiles. A source that is missing or does not answer is left out and is never an error.
 
 ## What never gets in
 
@@ -49,4 +49,4 @@ The command says which it was: `context unchanged`, `context written to <dir>`, 
 
 ## How agents find it
 
-`devbox up` makes each agent's global instructions point at the `agents/AGENTS.md` of your dotfiles, and Claude Code's at `summary.md` as well, so a session starts knowing it. Point your `AGENTS.md` at the context folder for the others ([agents.md](agents.md)).
+`devbox up` makes each agent's global instructions point at the `agents/AGENTS.md` of your dotfiles, and Claude Code's at `summary.md` as well, so a session starts knowing it. Point your `AGENTS.md` at the context folder for the others.

@@ -9,28 +9,18 @@ import (
 	"testing"
 	"time"
 
-	"github.com/prabhask5/devbox/internal/proto"
+	"github.com/prabhask5/devbox/internal/gateway"
 	incusfake "github.com/prabhask5/devbox/tests/fakes/incus"
 )
 
-// hubIdle sets what the hub reports about itself.
-func (h *harness) hubIdle(busy bool, idleSeconds int, reasons ...string) {
-	h.vm.mu.Lock()
-	defer h.vm.mu.Unlock()
-	if reasons == nil {
-		reasons = []string{}
-	}
-	h.vm.hubStatus.Idle = proto.HubIdle{Busy: busy, IdleSeconds: idleSeconds, Reasons: reasons}
-}
-
 // stopRecorded waits until the gateway has finished putting the VM to sleep and returns what
 // it recorded.
-func (h *harness) stopRecorded() proto.LastStop {
+func (h *harness) stopRecorded() gateway.LastStop {
 	h.t.Helper()
-	var stop proto.LastStop
+	var stop gateway.LastStop
 	eventually(h.t, "the stop to be recorded", func() bool {
 		status := h.status()
-		if status.LastStop == nil || status.Phase != proto.GatewayPhaseIdle || status.VM != proto.VMStateStopped {
+		if status.LastStop == nil || status.Phase != gateway.PhaseIdle || status.VM != gateway.VMStopped {
 			return false
 		}
 		stop = *status.LastStop
@@ -44,9 +34,9 @@ func (h *harness) asleep() bool {
 	return status == "Stopped"
 }
 
-func lastStop(t testing.TB, h *harness) proto.LastStop {
+func lastStop(t testing.TB, h *harness) gateway.LastStop {
 	t.Helper()
-	var stop proto.LastStop
+	var stop gateway.LastStop
 	data, err := os.ReadFile(filepath.Join(h.stateDir, "last-stop.json"))
 	if err != nil {
 		t.Fatal(err)
@@ -57,16 +47,15 @@ func lastStop(t testing.TB, h *harness) proto.LastStop {
 	return stop
 }
 
-func TestSleepsWhenTheGatewayAndTheHubHaveBeenIdle(t *testing.T) {
+func TestSleepsWhenTheGatewayHasBeenIdle(t *testing.T) {
 	h := start(t, withFakeClock())
 	h.awake()
-	h.hubIdle(false, 3600)
 
 	// Idle for less than sleep.idle (15m): stays up.
 	h.clock.Advance(14 * time.Minute)
 	eventually(t, "the idle report", func() bool { idle := h.status().Idle; return idle != nil && idle.IdleMs == 14*60000 })
 	idle := h.status().Idle
-	if idle.GatewayIdleMs != 14*60000 || *idle.HubIdleMs != 3600000 || idle.LimitMs != 15*60000 || len(idle.HubReasons) != 0 {
+	if idle.GatewayIdleMs != 14*60000 || idle.LimitMs != 15*60000 {
 		t.Errorf("idle report: %+v", idle)
 	}
 	never(t, "sleeping before the idle limit", h.asleep)
@@ -81,43 +70,24 @@ func TestSleepsWhenTheGatewayAndTheHubHaveBeenIdle(t *testing.T) {
 	}
 	h.stopRecorded()
 	status := h.status()
-	if status.VM != proto.VMStateStopped || status.Phase != proto.GatewayPhaseIdle || status.Idle != nil ||
+	if status.VM != gateway.VMStopped || status.Phase != gateway.PhaseIdle || status.Idle != nil ||
 		status.LastStop.Reason != "idle 15m" || status.LastStop.Mode != "stateful" || status.LastStop.At != int(h.clock.Now().UnixMilli()) {
 		t.Errorf("status after sleeping: %+v, last stop %+v", status, status.LastStop)
 	}
 	if stop := lastStop(t, h); stop != *status.LastStop {
 		t.Errorf("last-stop.json: %+v", stop)
 	}
-	if health := h.health(); health.Status != proto.GatewayHealthStatusOk || health.VM != proto.VMStateStopped {
-		t.Errorf("asleep is healthy: %+v", health)
-	}
-}
-
-func TestABusyHubKeepsTheVMAwakeAndAnUnreachableOneDoesNot(t *testing.T) {
-	h := start(t, withFakeClock())
-	h.awake()
-	h.hubIdle(true, 0, "claude-devbox is working")
-	h.clock.Advance(3 * time.Hour)
-	eventually(t, "the idle report", func() bool { idle := h.status().Idle; return idle != nil && len(idle.HubReasons) == 1 })
-	if idle := h.status().Idle; idle.IdleMs != 0 || *idle.HubIdleMs != 0 || idle.HubReasons[0] != "claude-devbox is working" {
-		t.Errorf("idle report with a busy hub: %+v", idle)
-	}
-	never(t, "sleeping while the hub is busy", h.asleep)
-
-	// The hub was idle for less time than the gateway: the smaller idle time counts.
-	h.hubIdle(false, 14*60)
-	never(t, "sleeping before the hub has been idle long enough", h.asleep)
-
-	// A hub that does not answer cannot keep the VM awake.
-	h.vm.hubUp.Store(false)
-	eventually(t, "the VM to be put to sleep", h.asleep)
+	// Asleep is healthy, once a poll has seen Incus at the new time.
+	eventually(t, "asleep to be healthy", func() bool {
+		health := h.health()
+		return health.Status == gateway.HealthOK && health.VM == gateway.VMStopped
+	})
 }
 
 func TestMinUpAndModeOffKeepTheVMAwake(t *testing.T) {
 	t.Run("min_up", func(t *testing.T) {
 		h := start(t, withFakeClock(), withConfig("[sleep]\nidle = \"1m\"\nmin_up = \"30m\""))
 		h.awake()
-		h.hubIdle(false, 3600)
 		h.clock.Advance(29 * time.Minute)
 		never(t, "sleeping before min_up", h.asleep)
 		h.clock.Advance(time.Minute)
@@ -128,17 +98,15 @@ func TestMinUpAndModeOffKeepTheVMAwake(t *testing.T) {
 	t.Run("mode off", func(t *testing.T) {
 		h := start(t, withFakeClock(), withConfig("[sleep]\nmode = \"off\""))
 		h.awake()
-		h.hubIdle(false, 36000)
 		h.clock.Advance(10 * time.Hour)
 		never(t, "sleeping with sleep.mode = off", h.asleep)
-		if health := h.health(); health.Status != proto.GatewayHealthStatusOk {
+		if health := h.health(); health.Status != gateway.HealthOK {
 			t.Errorf("a VM that never sleeps by choice is healthy: %+v", health)
 		}
 	})
 	t.Run("mode shutdown", func(t *testing.T) {
 		h := start(t, withFakeClock(), withConfig("[sleep]\nmode = \"shutdown\""))
 		h.awake()
-		h.hubIdle(false, 3600)
 		h.clock.Advance(16 * time.Minute)
 		eventually(t, "the VM to be shut down", h.asleep)
 		if got := kinds(h.incus.StateChanges()); !reflect.DeepEqual(got, []string{"stop"}) {
@@ -159,26 +127,27 @@ func TestAFailedStatefulStopFallsBackToACleanShutdown(t *testing.T) {
 		t.Errorf("state changes: %v", got)
 	}
 	status := h.status()
-	if status.VM != proto.VMStateStopped || status.LastStop.Mode != "shutdown (stateful failed)" || status.LastStop.Reason != "test" {
+	if status.VM != gateway.VMStopped || status.LastStop.Mode != "shutdown (stateful failed)" || status.LastStop.Reason != "test" {
 		t.Errorf("after the fallback: %s %+v", status.VM, status.LastStop)
 	}
-	if health := h.health(); health.Status != proto.GatewayHealthStatusOk {
+	if health := h.health(); health.Status != gateway.HealthOK {
 		t.Errorf("health: %+v", health)
 	}
 	// The next wake is a cold boot: there is no saved state.
 	<-h.gw.RequestWake("test")
-	if wake := h.wakeDone(); wake.Kind != proto.WakeKindCold {
+	if wake := h.wakeDone(); wake.Kind != gateway.WakeCold {
 		t.Errorf("wake after a clean shutdown: %s", wake.Kind)
 	}
 }
 
 func TestAFailedStopIsAHealthProblemForAnHour(t *testing.T) {
-	h := start(t, withFakeClock())
+	// An idle limit beyond the hour, so that no sleep of its own fails again meanwhile.
+	h := start(t, withFakeClock(), withConfig("[sleep]\nidle = \"2h\""))
 	h.awake()
 	h.incus.Fail(incusfake.FailStop, "Instance is busy running a backup")
 	<-h.gw.Sleep("test")
 	status := h.status()
-	if status.VM != proto.VMStateRunning || status.Phase != proto.GatewayPhaseIdle || status.LastStop != nil {
+	if status.VM != gateway.VMRunning || status.Phase != gateway.PhaseIdle || status.LastStop != nil {
 		t.Errorf("after a failed stop: %+v", status)
 	}
 	problem := "last sleep failed: incus: Instance is busy running a backup"
@@ -188,19 +157,17 @@ func TestAFailedStopIsAHealthProblemForAnHour(t *testing.T) {
 	if resp := h.get(codeHost, "/", page); resp.body != "<html>code-server</html>" {
 		t.Errorf("the VM still serves: %s", resp.body)
 	}
-	h.hubIdle(true, 0, "busy")
 	h.clock.Advance(61 * time.Minute)
-	eventually(t, "health to recover an hour after the failed stop", func() bool { return h.health().Status == proto.GatewayHealthStatusOk })
+	eventually(t, "health to recover an hour after the failed stop", func() bool { return h.health().Status == gateway.HealthOK })
 }
 
 func TestProxiedRequestsCountAsActivityExceptStreamsAndHealthChecks(t *testing.T) {
 	h := start(t, withFakeClock())
 	h.awake()
-	h.hubIdle(false, 36000)
 	idleMs := func() int {
 		h.t.Helper()
 		before := h.status().ServerNow
-		var idle *proto.GatewayIdle
+		var idle *gateway.Idle
 		eventually(t, "a fresh idle report", func() bool {
 			status := h.status()
 			idle = status.Idle
@@ -211,10 +178,9 @@ func TestProxiedRequestsCountAsActivityExceptStreamsAndHealthChecks(t *testing.T
 	}
 
 	h.clock.Advance(10 * time.Minute)
-	eventually(t, "a poll at the new time", func() bool { return h.health().Status == proto.GatewayHealthStatusOk })
+	eventually(t, "a poll at the new time", func() bool { return h.health().Status == gateway.HealthOK })
 	for _, request := range [][2]string{
-		{codeHost, "/healthz"}, {agentsHost, "/api/stream"}, {agentsHost, "/api/sessions/a1b2c3d4/screen"},
-		{agentsHost, "/sw.js"}, {agentsHost, "/manifest.webmanifest"}, {codeHost, "/__devbox/status"}, {codeHost, "/__devbox/health"},
+		{codeHost, "/healthz"}, {codeHost, "/__devbox/status"}, {codeHost, "/__devbox/health"},
 	} {
 		if resp := h.get(request[0], request[1]); resp.code != 200 {
 			t.Fatalf("%s%s: HTTP %d", request[0], request[1], resp.code)
@@ -224,7 +190,7 @@ func TestProxiedRequestsCountAsActivityExceptStreamsAndHealthChecks(t *testing.T
 		t.Errorf("after streams and health checks the gateway has been idle %d ms, want 10 minutes", got)
 	}
 
-	if resp := h.get(agentsHost, "/api/state"); resp.code != 200 {
+	if resp := h.get(codeHost, "/headers"); resp.code != 200 {
 		t.Fatal(resp.code)
 	}
 	if got := idleMs(); got != 0 {
@@ -242,7 +208,6 @@ func TestProxiedRequestsCountAsActivityExceptStreamsAndHealthChecks(t *testing.T
 func TestWebSocketTrafficCountsAsActivityOnlyAboveTheThreshold(t *testing.T) {
 	h := start(t, withFakeClock(), withConfig("[sleep]\nactivity_bytes_per_min = 4096"))
 	h.awake()
-	h.hubIdle(false, 36000)
 	socket, code := h.dialWS(codeHost, "/ws")
 	if code != 101 {
 		t.Fatal(code)
@@ -309,8 +274,7 @@ func TestRequestBodiesCountTowardsTheThreshold(t *testing.T) {
 
 func TestAManualStartIsNoticedAndGetsAFullIdlePeriod(t *testing.T) {
 	h := start(t, stoppedVM(true), withFakeClock())
-	eventually(t, "the first poll", func() bool { return h.status().VM == proto.VMStateStopped })
-	h.hubIdle(false, 36000)
+	eventually(t, "the first poll", func() bool { return h.status().VM == gateway.VMStopped })
 	h.clock.Advance(5 * time.Hour)
 	h.incus.SetInstance("devbox", "Running", false) // `incus start devbox` on the host
 	h.awake()
@@ -319,12 +283,12 @@ func TestAManualStartIsNoticedAndGetsAFullIdlePeriod(t *testing.T) {
 	}
 	never(t, "sleeping right after a manual start", h.asleep)
 	h.incus.SetInstance("devbox", "Stopped", false) // and `incus stop devbox`
-	eventually(t, "the manual stop to be noticed", func() bool { return h.status().VM == proto.VMStateStopped })
+	eventually(t, "the manual stop to be noticed", func() bool { return h.status().VM == gateway.VMStopped })
 	if resp := h.get(codeHost, "/headers"); resp.code != 503 {
 		t.Errorf("after a manual stop: HTTP %d", resp.code)
 	}
 	h.incus.SetInstance("devbox", "Frozen", false)
-	eventually(t, "the odd state to be noticed", func() bool { return h.status().VM == proto.VMStateError })
+	eventually(t, "the odd state to be noticed", func() bool { return h.status().VM == gateway.VMError })
 	if health := h.health(); !reflect.DeepEqual(health.Problems, []string{`VM is in state "Frozen"`}) {
 		t.Errorf("health: %+v", health)
 	}

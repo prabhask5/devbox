@@ -1,6 +1,4 @@
 packages:
   - gateway-ui
-  - hub-app
-  - shared
   - ../tests/web
   - ../tests/e2e

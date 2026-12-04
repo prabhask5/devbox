@@ -116,25 +116,26 @@ pub fn existing_router(yaml: &str, host: &str) -> Option<RouterSettings> {
     Some(settings)
 }
 
-/// The Traefik dynamic file that routes both hosts to the gateway.
+/// The Traefik dynamic file that routes the editor's host to the gateway. SSH does not go
+/// through Traefik: it reaches the gateway's own port.
 #[must_use]
-pub fn traefik_routes(hosts: [&str; 3], service_url: &str, settings: &RouterSettings) -> String {
-    let mut out = "# Written by `devbox up`: the editor, the agents app and SSH, through the devbox gateway.\nhttp:\n  routers:\n".to_owned();
-    for (name, host) in ["devbox-code", "devbox-agents", "devbox-ssh"].into_iter().zip(hosts) {
-        let _ = writeln!(out, "    {name}:\n      rule: Host(`{host}`)\n      entryPoints:");
-        for entry_point in &settings.entry_points {
-            let _ = writeln!(out, "        - {entry_point}");
+pub fn traefik_routes(code_host: &str, service_url: &str, settings: &RouterSettings) -> String {
+    let mut out =
+        "# Written by `devbox up`: the editor, through the devbox gateway.\nhttp:\n  routers:\n"
+            .to_owned();
+    let _ = writeln!(out, "    devbox-code:\n      rule: Host(`{code_host}`)\n      entryPoints:");
+    for entry_point in &settings.entry_points {
+        let _ = writeln!(out, "        - {entry_point}");
+    }
+    out.push_str("      service: devbox-gateway\n");
+    match settings.tls.as_slice() {
+        [inline] if inline.starts_with('{') => {
+            let _ = writeln!(out, "      tls: {inline}");
         }
-        out.push_str("      service: devbox-gateway\n");
-        match settings.tls.as_slice() {
-            [inline] if inline.starts_with('{') => {
-                let _ = writeln!(out, "      tls: {inline}");
-            }
-            block => {
-                out.push_str("      tls:\n");
-                for line in block {
-                    let _ = writeln!(out, "        {line}");
-                }
+        block => {
+            out.push_str("      tls:\n");
+            for line in block {
+                let _ = writeln!(out, "        {line}");
             }
         }
     }
@@ -268,9 +269,9 @@ mod tests {
 
     #[test]
     fn the_host_config_is_written_out_in_full() {
-        let config = json!({"version": 1, "domain": "example.com", "hosts": {"code": "code.example.com"}, "vm": {"address": "10.77.0.10", "code_port": 8080}, "deploy": {"wake_to_deploy": false}});
+        let config = json!({"version": 1, "domain": "example.com", "hosts": {"code": "code.example.com"}, "vm": {"address": "10.77.0.10", "code_port": 8080}, "sleep": {"idle": "15m"}});
         let text = host_config(&config);
-        assert!(text.ends_with("domain = \"example.com\"\nversion = 1\n\n[deploy]\nwake_to_deploy = false\n\n[hosts]\ncode = \"code.example.com\"\n\n[vm]\naddress = \"10.77.0.10\"\ncode_port = 8080\n"), "{text}");
+        assert!(text.ends_with("domain = \"example.com\"\nversion = 1\n\n[hosts]\ncode = \"code.example.com\"\n\n[sleep]\nidle = \"15m\"\n\n[vm]\naddress = \"10.77.0.10\"\ncode_port = 8080\n"), "{text}");
     }
 
     const BEFORE: &str = "http:\n  routers:\n    other:\n      rule: Host(`blog.example.com`)\n      entryPoints: [web]\n      service: blog\n    code:\n      rule: Host(`code.example.com`)\n      entryPoints:\n        - websecure\n      service: code\n      tls:\n        certResolver: letsencrypt\n        domains:\n          - main: example.com\n  services:\n    code:\n      loadBalancer:\n        servers:\n          - url: http://10.77.0.10:8080\n";
@@ -297,22 +298,14 @@ mod tests {
             tls: vec!["{}".to_owned()],
         };
         assert_eq!(
-            traefik_routes(
-                ["code.example.com", "agents.example.com", "devbox.example.com"],
-                "http://devbox-gateway:8080",
-                &simple
-            ),
-            "# Written by `devbox up`: the editor, the agents app and SSH, through the devbox gateway.\nhttp:\n  routers:\n    devbox-code:\n      rule: Host(`code.example.com`)\n      entryPoints:\n        - websecure\n      service: devbox-gateway\n      tls: {}\n    devbox-agents:\n      rule: Host(`agents.example.com`)\n      entryPoints:\n        - websecure\n      service: devbox-gateway\n      tls: {}\n    devbox-ssh:\n      rule: Host(`devbox.example.com`)\n      entryPoints:\n        - websecure\n      service: devbox-gateway\n      tls: {}\n  services:\n    devbox-gateway:\n      loadBalancer:\n        servers:\n          - url: http://devbox-gateway:8080\n"
+            traefik_routes("code.example.com", "http://devbox-gateway:8080", &simple),
+            "# Written by `devbox up`: the editor, through the devbox gateway.\nhttp:\n  routers:\n    devbox-code:\n      rule: Host(`code.example.com`)\n      entryPoints:\n        - websecure\n      service: devbox-gateway\n      tls: {}\n  services:\n    devbox-gateway:\n      loadBalancer:\n        servers:\n          - url: http://devbox-gateway:8080\n"
         );
         let resolver = existing_router(BEFORE, "code.example.com").unwrap();
-        let routes = traefik_routes(
-            ["code.example.com", "agents.example.com", "devbox.example.com"],
-            "http://devbox-gateway:8080",
-            &resolver,
-        );
-        assert!(routes.contains("      tls:\n        certResolver: letsencrypt\n        domains:\n          - main: example.com\n    devbox-agents:"), "{routes}");
+        let routes = traefik_routes("code.example.com", "http://devbox-gateway:8080", &resolver);
+        assert!(routes.contains("      tls:\n        certResolver: letsencrypt\n        domains:\n          - main: example.com\n  services:"), "{routes}");
         // What was written is read back the same.
-        assert_eq!(existing_router(&routes, "agents.example.com").unwrap(), resolver);
+        assert_eq!(existing_router(&routes, "code.example.com").unwrap(), resolver);
     }
 
     const RULES: &str = "*filter\n:INPUT DROP [0:0]\n:DOCKER-USER - [0:0]\n-A INPUT -i incusbr0 -p udp --dport 67 -j ACCEPT\n-A DOCKER-USER -s 172.16.0.0/12 -d 10.77.0.10/32 -p tcp -m multiport --dports 22,8080 -m comment --comment \"devbox: proxies to VM\" -j ACCEPT\n-A DOCKER-USER -i incusbr0 -d 10.0.0.0/8 -j DROP\n-A DOCKER-USER -i incusbr0 -j ACCEPT\nCOMMIT\n";

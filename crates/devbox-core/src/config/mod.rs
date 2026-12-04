@@ -1,0 +1,594 @@
+//! Parses devbox's TOML files: the host config and secrets, and the dotfiles manifest. Parsing
+//! checks the whole file against its shape (`shape.rs`, written by hand) and reports every
+//! problem at once; the gateway's own parser (Go) reads the host files the same way, and both
+//! are held to `tests/fixtures/config/`.
+
+use std::net::Ipv4Addr;
+use std::num::NonZeroU16;
+use std::time::Duration;
+
+use serde::de::DeserializeOwned;
+use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value};
+
+use crate::secret::Secret;
+
+mod shape;
+
+use shape::{
+    ABSPATH, DURATION, Default as D, Field, HOSTNAME, IPV4, Kind, LISTEN, LISTEN_OPTIONAL, NAME,
+    NONEMPTY, PHC, PORT, Problem, RELPATH, URL,
+};
+
+/// The version of the host config, the host secrets and the dotfiles manifest this build reads.
+pub const VERSION: i64 = 1;
+
+/// A parsed file.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Parsed<T> {
+    /// The file with every default applied.
+    pub value: T,
+    /// Keys this version does not know and ignores.
+    pub warnings: Vec<String>,
+}
+
+/// Why a file could not be used.
+#[derive(Debug, thiserror::Error)]
+pub enum ConfigError {
+    /// Everything wrong with the file, one problem per line, each starting with the file's name
+    /// and, where there is one, the key (`devbox.toml: vm.code_port: expected …`).
+    #[error("{}", .0.join("\n"))]
+    Invalid(Vec<String>),
+    /// A file that passed its checks does not fit its type; a bug in devbox.
+    #[error("{0}")]
+    Internal(String),
+}
+
+/// Host configuration, `/etc/devbox/devbox.toml`: written by `devbox up`, read by the CLI and
+/// the gateway.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct HostConfig {
+    /// Version of this file's format.
+    pub version: i64,
+    /// Incus instance name.
+    pub instance: String,
+    /// Domain the devbox is served under.
+    pub domain: String,
+    /// Public hostnames.
+    pub hosts: Hosts,
+    /// How the gateway reaches the VM.
+    pub vm: Vm,
+    /// When the VM is put to sleep.
+    pub sleep: Sleep,
+    /// Gateway listeners and timing.
+    pub gateway: Gateway,
+    /// How public traffic reaches the gateway.
+    pub routing: Routing,
+    /// What puts the firewall rule for the VM in force.
+    pub firewall: Firewall,
+    /// How `devbox up` built the VM, so that it can build it again without asking.
+    pub provision: Provision,
+}
+
+/// Public hostnames. Both are filled in when the file is read.
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+pub struct Hosts {
+    /// Editor hostname. Default: `code.<domain>`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub code: Option<String>,
+    /// SSH hostname. Default: `devbox.<domain>`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ssh: Option<String>,
+}
+
+/// How the gateway reaches the VM.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct Vm {
+    /// Static address of the VM on the Incus bridge.
+    pub address: Ipv4Addr,
+    /// code-server port.
+    pub code_port: NonZeroU16,
+    /// sshd port.
+    pub ssh_port: NonZeroU16,
+    /// The VM's SSH host key, as one `ssh-ed25519 AAAA…` line, recorded by `devbox up`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ssh_host_key: Option<String>,
+}
+
+/// When the VM is put to sleep.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct Sleep {
+    /// Idle time after which the VM sleeps.
+    pub idle: String,
+    /// Minimum time the VM stays up after a wake.
+    pub min_up: String,
+    /// How it sleeps.
+    pub mode: SleepMode,
+    /// Client bytes per minute that count as activity.
+    pub activity_bytes_per_min: u64,
+}
+
+/// How the VM sleeps.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum SleepMode {
+    /// Its memory is saved.
+    Stateful,
+    /// It stops cleanly.
+    Shutdown,
+    /// It never sleeps.
+    Off,
+}
+
+/// Gateway listeners and timing.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct Gateway {
+    /// HTTP listen address.
+    pub listen: String,
+    /// SSH listen address; empty turns SSH off.
+    pub ssh_listen: String,
+    /// How long a wake waits for the repo sync before going on without it.
+    pub sync_wait: String,
+}
+
+/// How public traffic reaches the gateway.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct Routing {
+    /// What routes it.
+    pub provider: RoutingProvider,
+    /// The Traefik dynamic file devbox owns.
+    pub file: String,
+    /// Traefik entrypoint for the routes.
+    pub entrypoint: String,
+    /// URL Traefik uses to reach the gateway.
+    pub service_url: String,
+}
+
+/// What routes public traffic to the gateway.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RoutingProvider {
+    /// A Traefik dynamic file that `devbox up` writes.
+    #[serde(rename = "traefik-file")]
+    TraefikFile,
+    /// The owner.
+    #[serde(rename = "none")]
+    None,
+}
+
+/// What puts the firewall rule for the VM in force.
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+pub struct Firewall {
+    /// The manager `devbox up` uses; absent, it finds out which.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub manager: Option<String>,
+}
+
+/// How `devbox up` built the VM.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct Provision {
+    /// The user in the VM; absent until `devbox up` has run.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub user: Option<String>,
+    /// vCPUs of the VM.
+    pub cpu: i64,
+    /// Memory of the VM, like `5GiB`.
+    pub memory: String,
+    /// Root disk of the VM, like `60GiB`.
+    pub disk: String,
+    /// Image the VM is created from, as `remote:alias`.
+    pub image: String,
+    /// Coding agents installed in the VM.
+    pub agents: Vec<String>,
+    /// The owner's dotfiles repository.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub dotfiles: Option<String>,
+}
+
+/// Host secrets, `/etc/devbox/secrets.toml` (mode 0600).
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct HostSecrets {
+    /// Version of this file's format.
+    pub version: i64,
+    /// argon2id hash (PHC string) of the password that wakes the VM.
+    pub wake_password_hash: Secret,
+    /// Key that signs wake cookies.
+    pub cookie_secret: Secret,
+}
+
+/// `devbox.toml` at the root of a dotfiles repository: what devbox installs from it. Paths are
+/// relative to the repository root.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct DotfilesManifest {
+    /// Version of this file's format.
+    pub version: i64,
+    /// Additions to the VM.
+    pub vm: DotfilesVm,
+    /// Shell and git configuration.
+    pub shell: DotfilesShell,
+    /// Editor configuration.
+    pub code_server: DotfilesCodeServer,
+    /// Agent instructions.
+    pub agents: DotfilesAgents,
+    /// Generated developer context.
+    pub context: DotfilesContext,
+    /// Which repositories are cloned and synced.
+    pub sync: DotfilesSync,
+}
+
+/// Additions to the VM.
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+pub struct DotfilesVm {
+    /// apt packages on top of devbox's base set.
+    pub packages: Vec<String>,
+    /// Script run as the VM user after provisioning; must be idempotent.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub install: Option<String>,
+}
+
+/// Shell and git configuration.
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+pub struct DotfilesShell {
+    /// File sourced from `~/.bashrc`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub bashrc: Option<String>,
+    /// File included from `~/.gitconfig`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub gitconfig: Option<String>,
+}
+
+/// Editor configuration.
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+pub struct DotfilesCodeServer {
+    /// `settings.json` linked into code-server's User directory.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub settings: Option<String>,
+    /// `keybindings.json` linked into code-server's User directory.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub keybindings: Option<String>,
+    /// File with one Open VSX extension id per line.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub extensions: Option<String>,
+}
+
+/// Agent instructions.
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+pub struct DotfilesAgents {
+    /// Instructions every agent reads.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub instructions: Option<String>,
+}
+
+/// Generated developer context.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct DotfilesContext {
+    /// Directory of the dotfiles `devbox context` writes to. Absent: `context`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub dir: Option<String>,
+    /// Write an AI summary.
+    pub ai: bool,
+    /// Commit the context directory after each run.
+    pub commit: bool,
+}
+
+/// Which repositories are cloned and synced.
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+pub struct DotfilesSync {
+    /// Whose repositories to clone. Absent: the authenticated GitHub user.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub owner: Option<String>,
+    /// Extra owners or organizations.
+    pub include_orgs: Vec<String>,
+    /// Globs on repository names to leave out.
+    pub exclude: Vec<String>,
+    /// Include archived repositories.
+    pub archived: bool,
+}
+
+const fn string(format: &'static shape::Format) -> Kind {
+    Kind::Str(Some(format))
+}
+
+const VERSION_FIELD: Field = Field::required("version", Kind::Int { min: None, max: None });
+
+const HOST: Kind = Kind::Table(&[
+    VERSION_FIELD,
+    Field::or("instance", string(&NAME), D::Str("devbox")),
+    Field::required("domain", string(&HOSTNAME)),
+    Field::or(
+        "hosts",
+        Kind::Table(&[
+            Field::optional("code", string(&HOSTNAME)),
+            Field::optional("ssh", string(&HOSTNAME)),
+        ]),
+        D::Table,
+    ),
+    Field::required(
+        "vm",
+        Kind::Table(&[
+            Field::required("address", string(&IPV4)),
+            Field::or("code_port", PORT, D::Int(8080)),
+            Field::or("ssh_port", PORT, D::Int(22)),
+            Field::optional("ssh_host_key", string(&NONEMPTY)),
+        ]),
+    ),
+    Field::or(
+        "sleep",
+        Kind::Table(&[
+            Field::or("idle", string(&DURATION), D::Str("15m")),
+            Field::or("min_up", string(&DURATION), D::Str("5m")),
+            Field::or("mode", Kind::Enum(&["stateful", "shutdown", "off"]), D::Str("stateful")),
+            Field::or(
+                "activity_bytes_per_min",
+                Kind::Int { min: Some(0), max: None },
+                D::Int(4096),
+            ),
+        ]),
+        D::Table,
+    ),
+    Field::or(
+        "gateway",
+        Kind::Table(&[
+            Field::or("listen", string(&LISTEN), D::Str(":8080")),
+            Field::or("ssh_listen", string(&LISTEN_OPTIONAL), D::Str(":2222")),
+            Field::or("sync_wait", string(&DURATION), D::Str("90s")),
+        ]),
+        D::Table,
+    ),
+    Field::or(
+        "routing",
+        Kind::Table(&[
+            Field::or("provider", Kind::Enum(&["traefik-file", "none"]), D::Str("traefik-file")),
+            Field::or("file", string(&ABSPATH), D::Str("/etc/dokploy/traefik/dynamic/devbox.yml")),
+            Field::or("entrypoint", string(&NONEMPTY), D::Str("websecure")),
+            Field::or("service_url", string(&URL), D::Str("http://devbox-gateway:8080")),
+        ]),
+        D::Table,
+    ),
+    Field::or("firewall", Kind::Table(&[Field::optional("manager", string(&NONEMPTY))]), D::Table),
+    Field::or(
+        "provision",
+        Kind::Table(&[
+            Field::optional("user", string(&NONEMPTY)),
+            Field::or("cpu", Kind::Int { min: None, max: None }, D::Int(3)),
+            Field::or("memory", string(&NONEMPTY), D::Str("5GiB")),
+            Field::or("disk", string(&NONEMPTY), D::Str("60GiB")),
+            Field::or("image", string(&NONEMPTY), D::Str("images:ubuntu/26.04/cloud")),
+            Field::or(
+                "agents",
+                Kind::List(&string(&NONEMPTY)),
+                D::List(&["claude", "codex", "opencode"]),
+            ),
+            Field::optional("dotfiles", string(&NONEMPTY)),
+        ]),
+        D::Table,
+    ),
+]);
+
+const SECRETS: Kind = Kind::Table(&[
+    VERSION_FIELD,
+    Field::required("wake_password_hash", string(&PHC)),
+    Field::required("cookie_secret", string(&NONEMPTY)),
+]);
+
+const DOTFILES: Kind = Kind::Table(&[
+    VERSION_FIELD,
+    Field::or(
+        "vm",
+        Kind::Table(&[
+            Field::or("packages", Kind::List(&string(&NONEMPTY)), D::List(&[])),
+            Field::optional("install", string(&RELPATH)),
+        ]),
+        D::Table,
+    ),
+    Field::or(
+        "shell",
+        Kind::Table(&[
+            Field::optional("bashrc", string(&RELPATH)),
+            Field::optional("gitconfig", string(&RELPATH)),
+        ]),
+        D::Table,
+    ),
+    Field::or(
+        "code_server",
+        Kind::Table(&[
+            Field::optional("settings", string(&RELPATH)),
+            Field::optional("keybindings", string(&RELPATH)),
+            Field::optional("extensions", string(&RELPATH)),
+        ]),
+        D::Table,
+    ),
+    Field::or(
+        "agents",
+        Kind::Table(&[Field::optional("instructions", string(&RELPATH))]),
+        D::Table,
+    ),
+    Field::or(
+        "context",
+        Kind::Table(&[
+            Field::optional("dir", string(&RELPATH)),
+            Field::or("ai", Kind::Bool, D::Bool(true)),
+            Field::or("commit", Kind::Bool, D::Bool(true)),
+        ]),
+        D::Table,
+    ),
+    Field::or(
+        "sync",
+        Kind::Table(&[
+            Field::optional("owner", string(&NONEMPTY)),
+            Field::or("include_orgs", Kind::List(&string(&NONEMPTY)), D::List(&[])),
+            Field::or("exclude", Kind::List(&string(&NONEMPTY)), D::List(&[])),
+            Field::or("archived", Kind::Bool, D::Bool(false)),
+        ]),
+        D::Table,
+    ),
+]);
+
+/// Parses the host config, `/etc/devbox/devbox.toml`. `name` is how messages refer to the file.
+///
+/// # Errors
+///
+/// [`ConfigError::Invalid`] with every problem in the file.
+pub fn host(name: &str, text: &str) -> Result<Parsed<HostConfig>, ConfigError> {
+    parse(name, text, &HOST, |file| {
+        let domain = file.get("domain").and_then(Value::as_str).unwrap_or_default().to_owned();
+        let Some(Value::Object(hosts)) = file.get_mut("hosts") else { return Vec::new() };
+        for (app, label) in [("code", "code"), ("ssh", "devbox")] {
+            hosts.entry(app).or_insert_with(|| Value::String(format!("{label}.{domain}")));
+        }
+        if hosts.get("ssh") == hosts.get("code") {
+            return vec![Problem {
+                path: "hosts.ssh".to_owned(),
+                message: "must differ from hosts.code".to_owned(),
+            }];
+        }
+        Vec::new()
+    })
+}
+
+/// Parses the host secrets, `/etc/devbox/secrets.toml`.
+///
+/// # Errors
+///
+/// [`ConfigError::Invalid`] with every problem in the file.
+pub fn host_secrets(name: &str, text: &str) -> Result<Parsed<HostSecrets>, ConfigError> {
+    parse(name, text, &SECRETS, |_| Vec::new())
+}
+
+/// Parses `devbox.toml` from the root of a dotfiles repository.
+///
+/// # Errors
+///
+/// [`ConfigError::Invalid`] with every problem in the file.
+pub fn dotfiles_manifest(name: &str, text: &str) -> Result<Parsed<DotfilesManifest>, ConfigError> {
+    parse(name, text, &DOTFILES, |_| Vec::new())
+}
+
+/// Whether `value` has the named string format (`hostname`, `devbox-duration`, …); `None` for a
+/// name no file uses. For the tests that hold both parsers to the same formats.
+#[doc(hidden)]
+#[must_use]
+pub fn format_accepts(format: &str, value: &str) -> Option<bool> {
+    shape::FORMATS.iter().find(|(name, _)| *name == format).map(|(_, f)| f.accepts(value))
+}
+
+/// The names of every string format the files use.
+#[doc(hidden)]
+#[must_use]
+pub fn format_names() -> Vec<&'static str> {
+    shape::FORMATS.iter().map(|(name, _)| *name).collect()
+}
+
+/// Converts a duration that passed validation (`15m`, `90s`, `1h30m`). `None` for anything else.
+#[must_use]
+pub fn duration(value: &str) -> Option<Duration> {
+    let mut total = Duration::ZERO;
+    let mut rest = value;
+    if rest.is_empty() {
+        return None;
+    }
+    while !rest.is_empty() {
+        let digits = rest.bytes().take_while(u8::is_ascii_digit).count();
+        let amount: u64 = rest[..digits].parse().ok()?;
+        rest = &rest[digits..];
+        let (unit, after) = if let Some(after) = rest.strip_prefix("ms") {
+            (Duration::from_millis(amount), after)
+        } else if let Some(after) = rest.strip_prefix('s') {
+            (Duration::from_secs(amount), after)
+        } else if let Some(after) = rest.strip_prefix('m') {
+            (Duration::from_secs(amount.checked_mul(60)?), after)
+        } else {
+            (Duration::from_secs(amount.checked_mul(3600)?), rest.strip_prefix('h')?)
+        };
+        total = total.checked_add(unit)?;
+        rest = after;
+    }
+    Some(total)
+}
+
+/// The steps every file goes through. `finish` runs on the valid file with defaults applied: it
+/// fills in computed defaults and reports problems across keys.
+fn parse<T: DeserializeOwned>(
+    name: &str,
+    text: &str,
+    kind: &Kind,
+    finish: impl FnOnce(&mut Map<String, Value>) -> Vec<Problem>,
+) -> Result<Parsed<T>, ConfigError> {
+    let invalid = |problems: Vec<String>| {
+        ConfigError::Invalid(problems.into_iter().map(|p| format!("{name}: {p}")).collect())
+    };
+
+    let table: toml::Table = text.parse().map_err(|err: toml::de::Error| {
+        let line = err.span().map_or(1, |span| text[..span.start].matches('\n').count() + 1);
+        invalid(vec![format!("line {line}: {}", err.message())])
+    })?;
+    let mut dates = Vec::new();
+    let mut file = to_json(toml::Value::Table(table), "", &mut dates);
+    if !dates.is_empty() {
+        dates.sort();
+        return Err(invalid(
+            dates.into_iter().map(|path| format!("{path}: dates are not supported")).collect(),
+        ));
+    }
+
+    if let Some(got) = file.get("version").and_then(Value::as_i64)
+        && got != VERSION
+    {
+        let fix = if got > VERSION {
+            "update devbox".to_owned()
+        } else {
+            format!("update the file to version {VERSION}")
+        };
+        return Err(invalid(vec![format!(
+            "version {got} is not supported (this devbox reads version {VERSION}); {fix}"
+        )]));
+    }
+    let mut problems = shape::check(kind, &file);
+    if problems.is_empty()
+        && let Value::Object(object) = &mut file
+    {
+        shape::defaults(kind, object);
+        problems = finish(object);
+    }
+    if !problems.is_empty() {
+        return Err(invalid(problems.iter().map(ToString::to_string).collect()));
+    }
+
+    let warnings = shape::unknown(kind, &file)
+        .into_iter()
+        .map(|path| format!("{name}: {path}: unknown key, ignored"))
+        .collect();
+    let value = serde_json::from_value(file)
+        .map_err(|err| ConfigError::Internal(format!("{name}: {err}")))?;
+    Ok(Parsed { value, warnings })
+}
+
+/// Converts TOML to JSON, collecting the paths of date and time values, which no file uses.
+fn to_json(value: toml::Value, path: &str, dates: &mut Vec<String>) -> Value {
+    match value {
+        toml::Value::String(s) => Value::String(s),
+        toml::Value::Integer(i) => Value::from(i),
+        toml::Value::Float(f) => Value::from(f),
+        toml::Value::Boolean(b) => Value::Bool(b),
+        toml::Value::Datetime(_) => {
+            dates.push(path.to_owned());
+            Value::Null
+        }
+        toml::Value::Array(list) => Value::Array(
+            list.into_iter()
+                .enumerate()
+                .map(|(i, child)| to_json(child, &format!("{path}[{i}]"), dates))
+                .collect(),
+        ),
+        toml::Value::Table(table) => Value::Object(
+            table
+                .into_iter()
+                .map(|(key, child)| {
+                    let child_path =
+                        if path.is_empty() { key.clone() } else { format!("{path}.{key}") };
+                    let child = to_json(child, &child_path, dates);
+                    (key, child)
+                })
+                .collect(),
+        ),
+    }
+}

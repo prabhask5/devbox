@@ -1,9 +1,0 @@
-[Unit]
-Description=devbox: look for a new build of the hub every two minutes
-
-[Timer]
-OnBootSec=1min
-OnUnitActiveSec=2min
-
-[Install]
-WantedBy=timers.target

@@ -3,7 +3,6 @@
 
 pub mod github;
 pub mod hosts;
-pub mod hub;
 pub mod sandbox;
 
 use std::path::{Path, PathBuf};

@@ -7,8 +7,7 @@ use serde::Serialize;
 
 use crate::setup::ssh::{SshKeyChange, SshKeysReport, SshStatusReport};
 use crate::setup::{
-    ConnectReport, DoctorReport, DownReport, Outcome, PasswordKind, PasswordReport, Plan,
-    StatusReport, UpReport,
+    DoctorReport, DownReport, Outcome, PasswordKind, PasswordReport, Plan, StatusReport, UpReport,
 };
 
 /// What a command returns: data that can be shown to people or to programs.
@@ -60,11 +59,15 @@ pub fn plan(plan: &Plan) -> String {
 /// that nothing was changed.
 #[must_use]
 pub fn outcome(report: &UpReport) -> String {
+    let reach = format!(
+        "Your devbox\n\n  Editor   https://{}\n  SSH      {}\n",
+        report.code_host, report.ssh_host
+    );
     match report.outcome {
         Outcome::Planned => String::new(),
-        Outcome::Unchanged => format!("\n{}", report.connect.human()),
+        Outcome::Unchanged => format!("\n{reach}"),
         Outcome::Declined => "Nothing was changed.\n".to_owned(),
-        Outcome::Applied => format!("\nDone.\n\n{}", report.connect.human()),
+        Outcome::Applied => format!("\nDone.\n\n{reach}"),
     }
 }
 
@@ -99,17 +102,10 @@ impl Report for DoctorReport {
     }
 }
 
-impl Report for ConnectReport {
-    fn human(&self) -> String {
-        crate::setup::render_connect(self)
-    }
-}
-
 impl Report for PasswordReport {
     fn human(&self) -> String {
         let which = match self.changed {
             PasswordKind::Wake => "The password that wakes the VM",
-            PasswordKind::App => "The password of the agents app",
         };
         format!("{which} is changed. Every device that was signed in has to sign in again.\n")
     }

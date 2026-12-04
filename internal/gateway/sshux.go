@@ -5,8 +5,6 @@ import (
 	"math"
 	"strings"
 	"time"
-
-	"github.com/prabhask5/devbox/internal/proto"
 )
 
 // What a terminal that waits for the VM is shown. Everything here
@@ -33,9 +31,9 @@ type bootPhase struct {
 
 // bootView is the wake as one moment of an SSH connection sees it.
 type bootView struct {
-	Kind   proto.WakeKind // restore or cold
-	Joined bool           // the wake was already under way when the connection came
-	ETA    time.Duration  // of the whole wait, when it began
+	Kind   WakeKind      // restore or cold
+	Joined bool          // the wake was already under way when the connection came
+	ETA    time.Duration // of the whole wait, when it began
 	VM     bootPhase
 	SSH    bootPhase
 	Ready  bool
@@ -144,7 +142,7 @@ func (s *bootScreen) draw(view bootView) string {
 		switch {
 		case view.Joined:
 			what = "devbox is waking up"
-		case view.Kind == proto.WakeKindCold:
+		case view.Kind == WakeCold:
 			what = "devbox is off " + dash + " starting it"
 		}
 		out.WriteString(what + " (" + about(view.ETA) + ")\r\n\r\n")
@@ -175,7 +173,7 @@ func (s *bootScreen) draw(view bootView) string {
 	switch {
 	case view.Joined && view.VM.Elapsed == 0:
 		vmDone = "running"
-	case view.Kind == proto.WakeKindCold:
+	case view.Kind == WakeCold:
 		vmDone = "started in " + seconds(view.VM.Elapsed)
 	}
 	phase("vm", "VM", view.VM, vmDone, &s.vm)
@@ -188,7 +186,7 @@ func (s *bootScreen) draw(view bootView) string {
 		s.ended = true
 		out.WriteString("    " + fmt.Sprintf("%-12s ", "Repos") + s.paint(ansiMuted, "sync continues in the background") + "\r\n\r\n")
 		how := "restored"
-		if view.Kind == proto.WakeKindCold {
+		if view.Kind == WakeCold {
 			how = "booted"
 		}
 		out.WriteString("  Ready in " + seconds(view.Total) + " (" + how + ").\r\n\r\n")

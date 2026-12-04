@@ -9,7 +9,7 @@ use devbox_core::system::Output;
 pub const HEALTH_OK: &str = r#"{"v":1,"status":"ok","problems":[],"vm":"running","phase":"idle","checkedAt":1790000000000}"#;
 
 /// What the checks inside a VM print when everything is as it should be.
-pub const VM_FINE: &str = "code_server=active\nhub=active\ntmux=active\ncontext_timer=active\nupdate_timer=active\ngateway_key=ssh-ed25519 AAAAFAKEGATEWAYUPSTREAMKEY\nhost_key=ssh-ed25519 AAAAFAKEVMHOSTKEY\nagent_claude=yes\nagent_codex=yes\nagent_opencode=yes\nhooks_claude=yes\nhooks_codex=yes\nhooks_opencode=yes\nsync=2026-09-21T14:00:00Z\ncontext=2026-09-21T12:00:00Z\ndotfiles=0 0\n";
+pub const VM_FINE: &str = "code_server=active\ncontext_timer=active\ngateway_key=ssh-ed25519 AAAAFAKEGATEWAYUPSTREAMKEY\nhost_key=ssh-ed25519 AAAAFAKEVMHOSTKEY\nagent_claude=yes\nagent_codex=yes\nagent_opencode=yes\nsync=2026-09-21T14:00:00Z\ncontext=2026-09-21T12:00:00Z\ndotfiles=0 0\n";
 
 /// A program that succeeds and prints `text`.
 #[allow(clippy::unnecessary_wraps)] // the shape a program handler answers in
@@ -17,16 +17,12 @@ pub fn printed(text: &str) -> Option<Output> {
     Some(Output { code: Some(0), stdout: text.as_bytes().to_vec(), ..Output::default() })
 }
 
-/// A server with Incus, Docker and the gateway deployed, where `sudo devbox up` is run by the
+/// A server with Incus and the gateway's keys made, where `sudo devbox up` is run by the
 /// user `dev`. Nothing else is there: no instance, no routes, no firewall devbox knows.
 pub fn host() -> FakeSystem {
     let system = FakeSystem::new();
     system.set_env("SUDO_USER", "dev");
     system.prints("id", "0\n");
-    system.program("docker", |command| match command.args.first().map(String::as_str) {
-        Some("inspect") => printed("running\n"),
-        _ => printed("29.1.0\n"),
-    });
     system.prints("chown", "");
     system.program("getent", |command| {
         printed(&format!("203.0.113.7 {}\n", command.args.last().map_or_default(String::as_str)))
@@ -59,10 +55,8 @@ pub fn host() -> FakeSystem {
             printed(HEALTH_OK)
         } else if url.ends_with("/__devbox/status") {
             printed(r#"{"v":1,"version":"3f9c2d1","phase":"idle","vm":"running","lastStop":{"at":1789990000000,"reason":"idle","mode":"stateful","ms":4200}}"#)
-        } else if command.args.iter().any(|arg| arg == "Upgrade: websocket") {
-            printed("\u{0}\u{10}SSH-2.0-devbox\r\n")
         } else if url.ends_with("/releases?per_page=100") {
-            // The newest first, as GitHub lists them: the SSH client's, a pre-release, a release.
+            // The newest first, as GitHub lists them: another kind of tag, a pre-release, a release.
             printed(r#"[{"tag_name": "ssh-v0.3.0"}, {"tag_name": "v1.3.0-rc.1", "prerelease": true}, {"tag_name": "v1.2.3"}, {"tag_name": "v1.2.2"}]"#)
         } else {
             None
@@ -82,7 +76,6 @@ pub fn host() -> FakeSystem {
         "ssh-ed25519 FAKEkeyFAKEkeyFAKEkey dev@laptop\n# a comment\n",
     );
     system.put("/run/secrets/wake", "FAKE-wake-password\n");
-    system.put("/run/secrets/app", "FAKE-app-password\n");
     system.incus(|incus| {
         incus.inside = Some(Box::new(|command: &[String]| {
             let script = command.get(2).map_or_default(String::as_str);

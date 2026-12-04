@@ -23,13 +23,7 @@ static() {
   step "no secrets in the repo"; scripts/check-secrets.sh
   step "repo hygiene";           scripts/check-hygiene.sh
   step "docs links";             python3 scripts/check-links.py
-  step "generated contracts";    web_install; scripts/check-generated.sh
-
-  # The setup script runs on other people's computers, under whatever /bin/sh they have.
-  step "shellcheck"
-  if command -v shellcheck >/dev/null; then shellcheck --shell=sh cmd/devbox-ssh/setup.sh
-  elif [[ -n ${CI:-} ]]; then echo "shellcheck is not installed"; return 1
-  else echo "shellcheck is not installed here: skipped (CI runs it)"; fi
+  step "boot screen is current"; web_install; scripts/build-boot.sh --check
   step "gofmt";         unformatted=$(gofmt -l .); [[ -z $unformatted ]] || { echo "$unformatted"; return 1; }
   step "go vet";        go vet ./...
   step "go mod tidy";   go mod tidy -diff
@@ -53,7 +47,7 @@ static() {
 }
 
 # Two packages at a time: several of them build and run the real programs, and the ones that
-# measure time (wakes, idle, tmux) fail when the machine has nothing left for them.
+# measure time (wakes, idle) fail when the machine has nothing left for them.
 go_() { step "go test"; go test -race -p 2 ./...; }
 
 rust() { step "cargo test"; cargo test --workspace --locked; }
@@ -80,15 +74,6 @@ compat() {
   step "cargo publish (dry run)"; scripts/publish-crates.sh --dry-run
 }
 
-# The SSH client side on a Mac (the `ssh-client` job): the setup script under macOS's /bin/sh
-# with its sed, awk and shasum, and the client against a tunnel.
-ssh_client() {
-  step "the setup script under /bin/sh"
-  SETUP_SHELLS=/bin/sh go test -count=1 ./tests/go/sshsetup
-  step "devbox-ssh"
-  go test -count=1 ./tests/go/sshclient ./tests/go/wsconn
-}
-
 web() {
   step "web install"; web_install
   step "vitest";      pnpm -C web run test
@@ -102,9 +87,7 @@ e2e() {
 
 # Static release binaries in bin/. DEVBOX_RUST_TARGET (a linux musl triple, set per runner in CI) builds one
 # architecture; without it the Go binaries are cross-compiled for both and `devbox` is built for this machine.
-# DEVBOX_DOCKER=1 (set in CI) also builds and checks the gateway image.
 build() {
-  if [[ ${DEVBOX_DOCKER:-} == 1 ]]; then step "gateway image"; scripts/check-image.sh; fi
   local archs="amd64 arm64" target=${DEVBOX_RUST_TARGET:-} arch cmd
   case $target in
     "") ;;
@@ -114,7 +97,7 @@ build() {
   esac
   mkdir -p bin
   for arch in $archs; do
-    for cmd in devbox-gateway devbox-hub; do
+    for cmd in devbox-gateway; do
       step "go build $cmd linux/$arch"
       CGO_ENABLED=0 GOOS=linux GOARCH=$arch go build -trimpath -ldflags "-s -w -X main.version=${DEVBOX_VERSION:-$(git rev-parse --short HEAD)}" \
         -o "bin/$cmd-linux-$arch" "./cmd/$cmd"
@@ -137,22 +120,8 @@ budgets() {
   step "measure the gateway"
   go build -trimpath -ldflags "-s -w" -o target/budgets/devbox-gateway ./cmd/devbox-gateway
   go run ./tests/perf/gateway -gateway target/budgets/devbox-gateway
-  step "measure the SSH client"
-  # The largest of the four builds that ship: every computer that connects downloads one.
-  local largest=0 platform size
-  for platform in linux/amd64 linux/arm64 darwin/amd64 darwin/arm64; do
-    CGO_ENABLED=0 GOOS=${platform%/*} GOARCH=${platform#*/} go build -trimpath -ldflags "-s -w" -o target/budgets/devbox-ssh ./cmd/devbox-ssh
-    size=$(wc -c <target/budgets/devbox-ssh)
-    (( size > largest )) && largest=$size
-  done
-  go build -trimpath -ldflags "-s -w" -o target/budgets/devbox-ssh-native ./cmd/devbox-ssh
-  mkdir -p target/budgets
-  awk -v bytes="$largest" 'BEGIN { printf "devbox_ssh_mb = %.2f\n", bytes / 1048576 }' >>target/budgets/measured.toml
   step "measure SSH through the gateway"
-  go run ./tests/perf/ssh -client target/budgets/devbox-ssh-native
-  step "measure the hub"
-  go build -trimpath -ldflags "-s -w" -o target/budgets/devbox-hub ./cmd/devbox-hub
-  go run ./tests/perf/hub -hub target/budgets/devbox-hub
+  go run ./tests/perf/ssh
   step "measure the repo sync"
   cargo build --release --locked -p devbox-cli
   go run ./tests/perf/sync -devbox target/release/devbox
@@ -160,23 +129,17 @@ budgets() {
   go run ./tests/perf/context -devbox target/release/devbox
   step "measure the devbox command"
   go run ./tests/perf/cli -devbox target/release/devbox
-  step "measure the app's first render"
-  web_install
-  DEVBOX_BUDGETS_OUT=target/budgets/measured.toml scripts/e2e.sh --project=chromium budget.spec.ts
-  local not_here=""
-  if [[ ${DEVBOX_DOCKER:-} == 1 ]]; then step "measure the gateway image"; scripts/check-image.sh --measure; else not_here=gateway_image_mb; fi
   # Process start-up and scheduling differ too much elsewhere for the numbers to mean the same.
-  step "budgets"; BUDGETS_NOT_MEASURED_HERE=$not_here BUDGETS_REPORT_ONLY=$([[ $(uname -s) == Linux ]] || echo 1) scripts/budgets.sh
+  step "budgets"; BUDGETS_REPORT_ONLY=$([[ $(uname -s) == Linux ]] || echo 1) scripts/budgets.sh
 }
 
 stages=("$@")
-[[ ${#stages[@]} -gt 0 ]] || stages=(static go rust compat web e2e build budgets) # ssh-client runs on a Mac
+[[ ${#stages[@]} -gt 0 ]] || stages=(static go rust compat web e2e build budgets)
 for stage in "${stages[@]}"; do
   case $stage in
     static|rust|compat|web|e2e|build|budgets) "$stage" ;;
     go) go_ ;;
-    ssh-client) ssh_client ;;
-    *) echo "unknown stage: $stage (static go rust compat ssh-client web e2e build budgets)"; exit 2 ;;
+    *) echo "unknown stage: $stage (static go rust compat web e2e build budgets)"; exit 2 ;;
   esac
 done
 printf '\n\033[1;32mall green\033[0m\n'

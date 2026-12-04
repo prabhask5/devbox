@@ -1,5 +1,5 @@
 import { render } from "preact";
-import type { GatewayStatus } from "@devbox/shared/proto/types";
+import type { GatewayStatus } from "./status.ts";
 import { App, followup } from "./App.tsx";
 import type { Boot } from "./App.tsx";
 import "./styles.css";
@@ -7,7 +7,7 @@ import "./styles.css";
 const boot = JSON.parse(document.getElementById("devbox-boot")?.textContent ?? "{}") as Boot;
 const root = document.getElementById("app");
 const next = boot.next ?? location.pathname + location.search + location.hash;
-document.title = `${boot.app === "agents" ? "Agents" : "Code"} · devbox`;
+document.title = "Code · devbox";
 
 let status: GatewayStatus | undefined;
 let clockOffset = 0; // the gateway's clock minus this device's

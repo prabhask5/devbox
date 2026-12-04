@@ -11,7 +11,6 @@ import (
 	"time"
 
 	"github.com/prabhask5/devbox/internal/config"
-	"github.com/prabhask5/devbox/internal/proto"
 	"github.com/prabhask5/devbox/internal/sys"
 )
 
@@ -30,11 +29,11 @@ const (
 // settings is one valid load of the host config and secrets, with what the gateway derives
 // from them. It is immutable; a reload swaps the whole value.
 type settings struct {
-	host    *proto.HostConfig
-	secrets *proto.HostSecrets
+	host    *config.HostConfig
+	secrets *config.HostSecrets
 
 	idle, minUp, syncWait time.Duration
-	code, hub             *url.URL // where the VM serves code-server and the hub
+	code                  *url.URL // where the VM serves code-server
 	ssh                   string   // host:port of sshd in the VM
 }
 
@@ -89,7 +88,7 @@ func loadSettings(fsys sys.FS, dir string) (*settings, string) {
 	if err != nil {
 		return nil, problemConfigInvalid + hostSecretsFile + ": " + err.Error()
 	}
-	secrets, _, err := config.HostSecrets(hostSecretsFile, secretsData)
+	secrets, _, err := config.HostSecretsFile(hostSecretsFile, secretsData)
 	if err != nil {
 		return nil, problemConfigInvalid + summarize(err)
 	}
@@ -100,7 +99,6 @@ func loadSettings(fsys sys.FS, dir string) (*settings, string) {
 	s.minUp, _ = config.Duration(host.Sleep.MinUp)
 	s.syncWait, _ = config.Duration(host.Gateway.SyncWait)
 	s.code = &url.URL{Scheme: "http", Host: net.JoinHostPort(host.VM.Address.String(), strconv.Itoa(host.VM.CodePort))}
-	s.hub = &url.URL{Scheme: "http", Host: net.JoinHostPort(host.VM.Address.String(), strconv.Itoa(host.VM.HubPort))}
 	s.ssh = net.JoinHostPort(host.VM.Address.String(), strconv.Itoa(host.VM.SSHPort))
 	return s, ""
 }

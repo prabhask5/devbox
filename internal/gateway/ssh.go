@@ -15,8 +15,6 @@ import (
 	"time"
 
 	"golang.org/x/crypto/ssh"
-
-	"github.com/prabhask5/devbox/internal/proto"
 )
 
 // The gateway's SSH server. It answers SSH itself on the TCP listener and on the
@@ -311,7 +309,7 @@ func (s *sshSession) vmAnswers(ctx context.Context) bool {
 	if settings == nil {
 		return false
 	}
-	if view := s.g.view.Load(); !view.running || view.phase == proto.GatewayPhaseStopping {
+	if view := s.g.view.Load(); !view.running || view.phase == PhaseStopping {
 		return false
 	}
 	return s.g.sshReady(ctx, settings)
@@ -521,14 +519,14 @@ func waited(d time.Duration) string {
 func (s *sshSession) view(started time.Time, sshSince *time.Time, answers bool) (view bootView, failure string) {
 	now := s.g.now()
 	status := s.g.status()
-	view.Kind = proto.WakeKindRestore
+	view.Kind = WakeRestore
 	wake := status.Wake
 	if wake == nil {
 		view.VM = bootPhase{State: phaseActive, Elapsed: now.Sub(started)}
 		return view, ""
 	}
-	if wake.Kind == proto.WakeKindCold {
-		view.Kind = proto.WakeKindCold
+	if wake.Kind == WakeCold {
+		view.Kind = WakeCold
 	}
 	requested := time.UnixMilli(int64(wake.RequestedAt))
 	view.Joined = started.Sub(requested) > time.Second

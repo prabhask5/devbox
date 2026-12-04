@@ -1,6 +1,6 @@
 // Command ssh measures the gateway's SSH server against its budgets:
 // what the relay adds to a keystroke, how fast it carries bulk data, how long it takes to start
-// relaying to a VM that is awake, and how much memory the client uses while it proxies.
+// relaying to a VM that is awake.
 package main
 
 import (
@@ -12,10 +12,7 @@ import (
 	"io"
 	"log/slog"
 	"net"
-	"net/http"
-	"net/http/httptest"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"sort"
 	"strconv"
@@ -26,7 +23,6 @@ import (
 
 	"github.com/prabhask5/devbox/internal/gateway"
 	"github.com/prabhask5/devbox/internal/sys"
-	"github.com/prabhask5/devbox/internal/wsconn"
 	incusfake "github.com/prabhask5/devbox/tests/fakes/incus"
 	"github.com/prabhask5/devbox/tests/fakes/sshd"
 )
@@ -38,10 +34,9 @@ const (
 
 func main() {
 	out := flag.String("out", "target/budgets/measured.toml", "file to append `metric = value` lines to")
-	client := flag.String("client", "", "path of a devbox-ssh binary, for its memory use")
 	megabytes := flag.Int("megabytes", 1024, "how much is sent for the throughput")
 	flag.Parse()
-	results, err := measure(*client, *megabytes)
+	results, err := measure(*megabytes)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "perf:", err)
 		os.Exit(1)
@@ -103,9 +98,9 @@ func newEnvironment() (*environment, error) {
 		return nil, err
 	}
 	_, vmPort, _ := net.SplitHostPort(env.vm.Addr())
-	config := fmt.Sprintf("version = 1\ndomain = \"example.com\"\n[vm]\naddress = \"127.0.0.1\"\ncode_port = 1\nhub_port = 1\nssh_port = %s\nssh_host_key = %q\n[provision]\nuser = %q\n", vmPort, env.vm.HostKey(), user)
+	config := fmt.Sprintf("version = 1\ndomain = \"example.com\"\n[vm]\naddress = \"127.0.0.1\"\ncode_port = 1\nssh_port = %s\nssh_host_key = %q\n[provision]\nuser = %q\n", vmPort, env.vm.HostKey(), user)
 	secrets := "version = 1\nwake_password_hash = '$argon2id$v=19$m=64,t=1,p=1$RkFLRXNhbHRGQUtFc2FsdA$RkFLRWhhc2hGQUtFaGFzaEZBS0VoYXNoRkFLRWhhc2g'\n" +
-		"cookie_secret = \"FAKE-cookie-secret\"\nhub_token = \"FAKE-hub-token\"\n"
+		"cookie_secret = \"FAKE-cookie-secret\"\n"
 	etc, state := filepath.Join(dir, "etc"), filepath.Join(dir, "state")
 	if err := os.MkdirAll(etc, 0o755); err != nil {
 		return nil, err
@@ -116,8 +111,8 @@ func newEnvironment() (*environment, error) {
 	if err := os.WriteFile(filepath.Join(etc, "secrets.toml"), []byte(secrets), 0o600); err != nil {
 		return nil, err
 	}
-	// Paired before the gateway starts, as pairing would have: logins that fail count against
-	// the address, so the client must be let in from its first connection.
+	// Authorized before the gateway starts: logins that fail count against the address, so the
+	// client must be let in from its first connection.
 	_, private, _ := ed25519.GenerateKey(rand.Reader)
 	env.signer, _ = ssh.NewSignerFromKey(private)
 	line := strings.TrimSpace(string(ssh.MarshalAuthorizedKey(env.signer.PublicKey()))) + " perf paired 2026-01-01\n"
@@ -293,43 +288,7 @@ func (e *environment) firstCommand(address string) (handshake, command time.Dura
 	return handshake, command, nil
 }
 
-// clientRSS runs devbox-ssh against an echo and returns the most memory it held, in MiB.
-func clientRSS(binary string, megabytes int) (float64, error) {
-	echo := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		conn, err := wsconn.Accept(w, r)
-		if err != nil {
-			return
-		}
-		defer conn.Close()
-		_, _ = io.Copy(conn, conn)
-	}))
-	defer echo.Close()
-	cmd := exec.Command(binary, "proxy", echo.URL)
-	stdin, _ := cmd.StdinPipe()
-	stdout, _ := cmd.StdoutPipe()
-	if err := cmd.Start(); err != nil {
-		return 0, err
-	}
-	defer func() { _ = cmd.Process.Kill(); _, _ = cmd.Process.Wait() }()
-	go func() { _, _ = io.Copy(io.Discard, stdout) }()
-	peak, chunk := 0.0, make([]byte, 1<<20)
-	for i := range megabytes {
-		if _, err := stdin.Write(chunk); err != nil {
-			return 0, err
-		}
-		if i%16 == 0 {
-			out, err := exec.Command("ps", "-o", "rss=", "-p", strconv.Itoa(cmd.Process.Pid)).Output()
-			if err != nil {
-				return 0, err
-			}
-			kib, _ := strconv.ParseFloat(strings.TrimSpace(string(out)), 64)
-			peak = max(peak, kib/1024)
-		}
-	}
-	return peak, nil
-}
-
-func measure(client string, megabytes int) (map[string]float64, error) {
+func measure(megabytes int) (map[string]float64, error) {
 	env, err := newEnvironment()
 	if err != nil {
 		return nil, err
@@ -372,12 +331,5 @@ func measure(client string, megabytes int) (map[string]float64, error) {
 	results["gateway_ssh_keystroke_p99_ms"] = max(0, median(added))
 	results["gateway_ssh_accept_ms"] = median(accept)
 	results["gateway_ssh_relay_mbps"] = median(speed)
-	if client != "" {
-		rss, err := clientRSS(client, 256)
-		if err != nil {
-			return nil, err
-		}
-		results["devbox_ssh_rss_mb"] = rss
-	}
 	return results, nil
 }

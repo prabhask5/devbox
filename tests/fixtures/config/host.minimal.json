@@ -1,8 +1,4 @@
 {
-  "deploy": {
-    "hub_environment": "agents-hub",
-    "wake_to_deploy": false
-  },
   "domain": "example.com",
   "firewall": {},
   "gateway": {
@@ -11,7 +7,6 @@
     "sync_wait": "90s"
   },
   "hosts": {
-    "agents": "agents.example.com",
     "code": "code.example.com",
     "ssh": "devbox.example.com"
   },
@@ -43,7 +38,6 @@
   "vm": {
     "address": "10.77.0.10",
     "code_port": 8080,
-    "hub_port": 8090,
     "ssh_port": 22
   }
 }

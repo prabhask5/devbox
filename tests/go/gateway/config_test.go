@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/prabhask5/devbox/internal/proto"
+	"github.com/prabhask5/devbox/internal/gateway"
 )
 
 func TestUnconfiguredModeThenSetup(t *testing.T) {
@@ -16,13 +16,13 @@ func TestUnconfiguredModeThenSetup(t *testing.T) {
 	if boot := resp.boot(t); resp.code != 503 || boot["unconfigured"] != true || !strings.Contains(resp.body, "devbox is not set up yet") || !strings.Contains(resp.body, "devbox up") {
 		t.Errorf("page: HTTP %d %s", resp.code, resp.body)
 	}
-	resp = h.get(agentsHost, "/api/state")
-	var status proto.GatewayStatus
+	resp = h.get(codeHost, "/api/state")
+	var status gateway.Status
 	resp.json(t, &status)
-	if resp.code != 503 || status.Configured || status.VM != proto.VMStateUnknown {
+	if resp.code != 503 || status.Configured || status.VM != gateway.VMUnknown {
 		t.Errorf("request: HTTP %d %+v", resp.code, status)
 	}
-	matchesContract(t, "GatewayStatus", resp.body)
+	matchesContract[gateway.Status](t, resp.body)
 	if resp := h.do("POST", codeHost, "/__devbox/login", `{"password": "`+wakePass+`"}`, jsonBody); resp.code != 503 {
 		t.Errorf("login: HTTP %d", resp.code)
 	}
@@ -30,7 +30,7 @@ func TestUnconfiguredModeThenSetup(t *testing.T) {
 		t.Errorf("wake: HTTP %d", resp.code)
 	}
 	<-h.gw.RequestWake("test")
-	if status := h.status(); status.Wake != nil || status.Phase != proto.GatewayPhaseIdle {
+	if status := h.status(); status.Wake != nil || status.Phase != gateway.PhaseIdle {
 		t.Errorf("a wake request without a config did something: %+v", status)
 	}
 	if got := len(h.incus.Requests()); got != 0 {
@@ -41,7 +41,7 @@ func TestUnconfiguredModeThenSetup(t *testing.T) {
 	h.writeConfig("")
 	h.writeSecrets(cheapHash, 0o600)
 	eventually(t, "the config to be picked up", func() bool { return h.status().Configured })
-	eventually(t, "health to be ok", func() bool { return h.health().Status == proto.GatewayHealthStatusOk })
+	eventually(t, "health to be ok", func() bool { return h.health().Status == gateway.HealthOK })
 	wakeCookie := h.login()
 	h.wakeDone()
 	if resp := h.get(codeHost, "/", page, cookie(wakeCookie)); resp.body != "<html>code-server</html>" {
@@ -78,7 +78,7 @@ func TestInvalidConfigAtStartup(t *testing.T) {
 		}, "config invalid: secrets.toml: readable by group or others (mode 0640); run chmod 600"},
 		{"invalid secrets.toml", func(h *harness) {
 			h.writeConfig("")
-			h.writeFile(filepath.Join(h.configDir, "secrets.toml"), "version = 1\nwake_password_hash = \"FAKE-plain\"\ncookie_secret = \"FAKE-x\"\nhub_token = \"FAKE-y\"\n", 0o600)
+			h.writeFile(filepath.Join(h.configDir, "secrets.toml"), "version = 1\nwake_password_hash = \"FAKE-plain\"\ncookie_secret = \"FAKE-x\"\n", 0o600)
 		}, "config invalid: secrets.toml: wake_password_hash: expected an argon2id hash; set it with `devbox password`"},
 		{"newer config version", func(h *harness) {
 			h.writeFile(filepath.Join(h.configDir, "devbox.toml"), "version = 2\n", 0o644)
@@ -97,7 +97,7 @@ func TestInvalidConfigAtStartup(t *testing.T) {
 			if resp := h.get(codeHost, "/", page); resp.code != 503 || resp.boot(t)["unconfigured"] != true {
 				t.Errorf("page: HTTP %d", resp.code)
 			}
-			for _, leak := range []string{cookieKey, hubToken, "FAKE-plain"} {
+			for _, leak := range []string{cookieKey, "FAKE-plain"} {
 				if strings.Contains(h.logs.String(), leak) || strings.Contains(h.get(codeHost, "/__devbox/health").body, leak) {
 					t.Errorf("%q leaked into the log or the health output", leak)
 				}
@@ -116,15 +116,14 @@ func TestConfigReloadKeepsConnectionsAndAppliesChanges(t *testing.T) {
 	socket.echo(t, "before the reload")
 	wakeCookie := h.login()
 
-	// New hostnames, a new idle limit and a new cookie secret.
-	h.writeConfig("[hosts]\ncode = \"ide.example.com\"\nagents = \"bots.example.com\"\n[sleep]\nidle = \"42m\"")
+	// A new idle limit and a new cookie secret.
+	h.writeConfig("[sleep]\nidle = \"42m\"")
 	h.writeFile(filepath.Join(h.configDir, "secrets.toml"),
-		"version = 1\nwake_password_hash = '"+cheapHash+"'\ncookie_secret = \"FAKE-rotated-secret\"\nhub_token = \""+hubToken+"\"\n", 0o600)
+		"version = 1\nwake_password_hash = '"+cheapHash+"'\ncookie_secret = \"FAKE-rotated-secret\"\n", 0o600)
 	eventually(t, "the new idle limit", func() bool { idle := h.status().Idle; return idle != nil && idle.LimitMs == 42*60000 })
-	eventually(t, "the new hostnames", func() bool { return h.get("bots.example.com", "/", page).body == "<html>agents app</html>" })
-	if resp := h.get(agentsHost, "/", page); resp.body != "<html>code-server</html>" {
-		t.Errorf("the old agents host is no longer the hub: %s", resp.body)
-	}
+	eventually(t, "the new cookie secret", func() bool {
+		return strings.Contains(h.get(codeHost, "/__devbox/status", cookie(wakeCookie)).body, `"authed":false`)
+	})
 	if status := h.get(codeHost, "/__devbox/status", cookie(wakeCookie)); !strings.Contains(status.body, `"authed":false`) {
 		t.Errorf("a cookie signed with the old secret still works: %s", status.body)
 	}
@@ -137,8 +136,8 @@ func TestConfigReloadKeepsConnectionsAndAppliesChanges(t *testing.T) {
 	h.writeFile(filepath.Join(h.configDir, "devbox.toml"), "version = 1\ndomain = \"example.com\"\n[vm]\naddress = \"not an address\"\n", 0o644)
 	problem := "config invalid: devbox.toml: vm.address: expected an IPv4 address like 10.0.0.2"
 	eventually(t, "the problem in health", func() bool { return reflect.DeepEqual(h.health().Problems, []string{problem}) })
-	if resp := h.get("bots.example.com", "/", page); resp.body != "<html>agents app</html>" || !h.status().Configured {
-		t.Errorf("the working config is no longer in force: %s", resp.body)
+	if idle := h.status().Idle; idle == nil || idle.LimitMs != 42*60000 || !h.status().Configured {
+		t.Errorf("the working config is no longer in force: %+v", idle)
 	}
 	socket.echo(t, "after the broken edit")
 	if !strings.Contains(h.logs.String(), "config not applied") {
@@ -146,26 +145,17 @@ func TestConfigReloadKeepsConnectionsAndAppliesChanges(t *testing.T) {
 	}
 
 	h.writeConfig("")
-	eventually(t, "the fixed config", func() bool { return h.health().Status == proto.GatewayHealthStatusOk })
-	if resp := h.get(agentsHost, "/", page); resp.body != "<html>agents app</html>" {
-		t.Errorf("after the fix: %s", resp.body)
-	}
+	eventually(t, "the fixed config", func() bool { return h.health().Status == gateway.HealthOK })
+	eventually(t, "the fixed idle limit", func() bool { idle := h.status().Idle; return idle != nil && idle.LimitMs == 15*60000 })
 	socket.echo(t, "after the fix")
 }
 
-func TestTheHubTokenIsSentOnlyToTheHub(t *testing.T) {
+func TestProxiedRequestsCarryNoCredentialOfTheGateway(t *testing.T) {
 	h := start(t)
 	h.awake()
 	var seen map[string][]string
-	h.get(codeHost, "/headers").json(t, &seen)
+	h.get(codeHost, "/headers", cookie(h.login())).json(t, &seen)
 	if len(seen["Authorization"]) != 0 {
 		t.Errorf("a proxied request carried %v", seen["Authorization"])
 	}
-	if got := h.vm.seen("GET hub /devbox/status"); got == 0 {
-		t.Error("the hub's status was never read")
-	}
-	// A wrong token: the hub refuses, so the gateway treats it as not answering.
-	h.writeFile(filepath.Join(h.configDir, "secrets.toml"),
-		"version = 1\nwake_password_hash = '"+cheapHash+"'\ncookie_secret = \""+cookieKey+"\"\nhub_token = \"FAKE-wrong-token\"\n", 0o600)
-	eventually(t, "the hub to stop answering the gateway", func() bool { idle := h.status().Idle; return idle != nil && idle.HubIdleMs == nil })
 }

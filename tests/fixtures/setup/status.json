@@ -2,7 +2,6 @@
   "domain": "example.com",
   "dotfiles": null,
   "gateway": {
-    "container": "running",
     "health": "ok",
     "lastStop": {
       "at": 1789990000000,
@@ -15,7 +14,6 @@
     "version": "3f9c2d1"
   },
   "hosts": {
-    "agents": "agents.example.com",
     "code": "code.example.com",
     "ssh": "devbox.example.com"
   },
