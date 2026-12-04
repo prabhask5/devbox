@@ -130,7 +130,12 @@ fn plans_for_other_ways_to_route_and_to_firewall() {
             "proxy",
         ],
     );
-    assert!(out.contains("+ write /etc/traefik/dynamic/devbox.yml: code.example.com → http://172.20.0.1:8080"), "{out}");
+    assert!(
+        out.contains(
+            "+ write /etc/traefik/dynamic/devbox.yml: code.example.com → http://172.20.0.1:8080"
+        ),
+        "{out}"
+    );
 
     let out =
         plan(&host(), "plan-routing-none.txt", &["--domain", "example.com", "--routing", "none"]);
@@ -171,7 +176,9 @@ fn plans_for_other_ways_to_route_and_to_firewall() {
         &["--adopt", "--domain", "example.com", "--firewall", "none"],
     );
     assert!(
-        out.contains("left to you: allow tcp 2222 from anywhere, tcp 172.18.0.1:8080 from 172.18.0.0/16"),
+        out.contains(
+            "left to you: allow tcp 2222 from anywhere, tcp 172.18.0.1:8080 from 172.18.0.0/16"
+        ),
         "{out}"
     );
 }
@@ -322,7 +329,11 @@ fn a_fresh_host_is_set_up_and_a_second_run_changes_nothing() {
     );
     assert_eq!(parsed.cookie_secret.expose().len(), 64);
     // The gateway's, which reads only files of its own; and so are its keys and the ntfy settings.
-    for path in ["/etc/devbox/secrets.toml", "/etc/devbox/ntfy.toml", "/var/lib/devbox/gateway/ssh/upstream_ed25519_key"] {
+    for path in [
+        "/etc/devbox/secrets.toml",
+        "/etc/devbox/ntfy.toml",
+        "/var/lib/devbox/gateway/ssh/upstream_ed25519_key",
+    ] {
         assert_eq!(system.owner(path), Some((998, 997)), "{path}");
     }
     let (mode, ntfy) = &files["/etc/devbox/ntfy.toml"];
@@ -333,8 +344,16 @@ fn a_fresh_host_is_set_up_and_a_second_run_changes_nothing() {
     for unit in ["devbox-gateway.service", "devbox-update.service", "devbox-update.timer"] {
         assert_eq!(files[&format!("/etc/systemd/system/{unit}")].0, 0o644, "{unit}");
     }
-    let ran: Vec<String> = system.ran().iter().map(|command| format!("{} {}", command.program, command.args.join(" "))).collect();
-    for line in ["useradd --system --user-group --no-create-home --home-dir /nonexistent --shell /usr/sbin/nologin devbox-gateway", "systemctl daemon-reload", "systemctl enable --now devbox-gateway.service devbox-update.timer"] {
+    let ran: Vec<String> = system
+        .ran()
+        .iter()
+        .map(|command| format!("{} {}", command.program, command.args.join(" ")))
+        .collect();
+    for line in [
+        "useradd --system --user-group --no-create-home --home-dir /nonexistent --shell /usr/sbin/nologin devbox-gateway",
+        "systemctl daemon-reload",
+        "systemctl enable --now devbox-gateway.service devbox-update.timer",
+    ] {
         assert!(ran.contains(&line.to_owned()), "{line}\n{ran:#?}");
     }
     let (mode, config_text) = &files["/etc/devbox/devbox.toml"];
@@ -550,7 +569,12 @@ fn a_step_that_fails_says_why_and_the_next_run_goes_on() {
     args.push("--yes");
     let (code, out, err) = devbox(&system, &args);
     assert_eq!(code, ExitCode::from(2));
-    assert!(out.ends_with(" 2. Gateway user and keys\n 3. Secrets\n 4. Incus instance\n 5. Provision the VM\n"), "{out}");
+    assert!(
+        out.ends_with(
+            " 2. Gateway user and keys\n 3. Secrets\n 4. Incus instance\n 5. Provision the VM\n"
+        ),
+        "{out}"
+    );
     assert_eq!(
         err,
         "\ndevbox up stopped: installing into the VM failed (exit code 100). The end of what it printed:\n== packages\nE: Unable to locate package ripgrep\nFix what it complains about and run `devbox up` again; what is installed already is not installed twice.\n"
@@ -563,11 +587,15 @@ fn a_step_that_fails_says_why_and_the_next_run_goes_on() {
     // The public path that does not answer is the last thing that can go wrong.
     let unreachable = dokploy();
     unreachable.program("curl", |command| {
-        command.args.last().is_some_and(|url| url == "https://code.example.com/__devbox/health").then(|| Output {
-            code: Some(6),
-            stderr: b"curl: (6) Could not resolve host: code.example.com\n".to_vec(),
-            ..Output::default()
-        })
+        command
+            .args
+            .last()
+            .is_some_and(|url| url == "https://code.example.com/__devbox/health")
+            .then(|| Output {
+                code: Some(6),
+                stderr: b"curl: (6) Could not resolve host: code.example.com\n".to_vec(),
+                ..Output::default()
+            })
     });
     let (code, _, err) = devbox(&unreachable, &args);
     assert_eq!(code, ExitCode::from(2));
@@ -773,7 +801,10 @@ fn doctor_checks_every_part_and_says_how_to_fix_what_fails() {
         .filter(|check| check["result"] == "fail")
         .map(|check| check["id"].as_str().unwrap())
         .collect();
-    assert_eq!(failed, ["secrets", "autostart", "dns-ssh", "dns-public", "context-timer", "dotfiles"]);
+    assert_eq!(
+        failed,
+        ["secrets", "autostart", "dns-ssh", "dns-public", "context-timer", "dotfiles"]
+    );
 
     // Asleep: what is inside the VM cannot be looked at, which is said, and is not a failure.
     let asleep = set_up();
@@ -840,7 +871,8 @@ fn the_wake_password_is_rotated_and_everybody_is_signed_out() {
 #[test]
 fn a_v1_host_is_converted_in_place_once_its_dokploy_gateway_is_gone() {
     let system = adoption();
-    system.put("/etc/devbox/devbox.toml", devbox_tests::read("tests/fixtures/hosts/v1/devbox.toml"));
+    system
+        .put("/etc/devbox/devbox.toml", devbox_tests::read("tests/fixtures/hosts/v1/devbox.toml"));
     let history = r#"[{"kind":"restore","at":1789990000000,"ms":9400}]"#;
     system.put("/var/lib/devbox/gateway/history.json", history);
     system.set_owner_of("/var/lib/devbox/gateway/history.json", (65532, 65532));
@@ -883,7 +915,17 @@ fn a_v1_host_is_converted_in_place_once_its_dokploy_gateway_is_gone() {
 fn doctor_checks_the_way_in_from_the_internet() {
     let outside = |dns: &'static str, keyscan: Option<&'static str>| {
         let system = dokploy();
-        let (code, out, _) = devbox(&system, &["up", "--domain", "example.com", "--wake-password-file", "/run/secrets/wake", "--yes"]);
+        let (code, out, _) = devbox(
+            &system,
+            &[
+                "up",
+                "--domain",
+                "example.com",
+                "--wake-password-file",
+                "/run/secrets/wake",
+                "--yes",
+            ],
+        );
         assert_eq!(code, ExitCode::SUCCESS, "{out}");
         system.program("getent", move |command| {
             (command.args.last().map(String::as_str) == Some("devbox.example.com"))
@@ -896,8 +938,17 @@ fn doctor_checks_the_way_in_from_the_internet() {
         let (_, json, _) = devbox(&system, &["doctor", "--json"]);
         let report: Value = serde_json::from_str(&json).unwrap();
         let check = |id: &str| {
-            let check = report["checks"].as_array().unwrap().iter().find(|check| check["id"] == id).unwrap().clone();
-            (check["result"].as_str().unwrap().to_owned(), check["detail"].as_str().unwrap().to_owned())
+            let check = report["checks"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|check| check["id"] == id)
+                .unwrap()
+                .clone();
+            (
+                check["result"].as_str().unwrap().to_owned(),
+                check["detail"].as_str().unwrap().to_owned(),
+            )
         };
         (check("dns-public"), check("ssh-public"))
     };
@@ -906,11 +957,18 @@ fn doctor_checks_the_way_in_from_the_internet() {
     // The router forwards 22 to the host's own sshd instead of the gateway.
     let (dns, ssh) = outside("203.0.113.7", Some("203.0.113.7 ssh-ed25519 AAAAsomethingELSE\n"));
     assert_eq!(dns, pair("ok", "203.0.113.7"));
-    assert_eq!(ssh, pair("fail", "203.0.113.7:22 answers with another host key than the gateway's"));
+    assert_eq!(
+        ssh,
+        pair("fail", "203.0.113.7:22 answers with another host key than the gateway's")
+    );
 
     // The record is stale (the address changed, and nothing updated it).
-    let (dns, _) = outside("198.51.100.4", Some("203.0.113.7 ssh-ed25519 AAAAFAKEGATEWAYHOSTKEY\n"));
-    assert_eq!(dns, pair("fail", "it points at 198.51.100.4; this server's public address is 203.0.113.7"));
+    let (dns, _) =
+        outside("198.51.100.4", Some("203.0.113.7 ssh-ed25519 AAAAFAKEGATEWAYHOSTKEY\n"));
+    assert_eq!(
+        dns,
+        pair("fail", "it points at 198.51.100.4; this server's public address is 203.0.113.7")
+    );
 
     // The local network's DNS answers with the LAN address, and the router does not let the
     // host reach its own public address: neither can be told from here, and neither fails.

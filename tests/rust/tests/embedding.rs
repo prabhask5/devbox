@@ -217,17 +217,31 @@ fn the_embedders_firewall_manager_is_the_only_thing_that_touches_the_firewall() 
     let report = setup::up(&system, &options, &mut Yes).unwrap();
     assert!(report.notices.is_empty(), "moi is the one running it: nothing to tell it");
     let step = &report.plan.steps[9];
-    assert_eq!(step.lines, ["+ recording: the rule for tcp 2222 from anywhere, tcp 172.18.0.1:8080 from 172.18.0.0/16"]);
-    assert_eq!(*manager.calls.lock().unwrap(), ["ensure tcp 2222 from anywhere, tcp 172.18.0.1:8080 from 172.18.0.0/16"]);
+    assert_eq!(
+        step.lines,
+        [
+            "+ recording: the rule for tcp 2222 from anywhere, tcp 172.18.0.1:8080 from 172.18.0.0/16"
+        ]
+    );
+    assert_eq!(
+        *manager.calls.lock().unwrap(),
+        ["ensure tcp 2222 from anywhere, tcp 172.18.0.1:8080 from 172.18.0.0/16"]
+    );
     assert_eq!(system.text("/etc/host-firewall/rules4.txt").unwrap(), rules);
     let touched = |program: &str| system.ran().iter().any(|command| command.program == program);
-    let applied = system.ran().iter().any(|command| command.args.iter().any(|arg| arg == "host-firewall"));
+    let applied =
+        system.ran().iter().any(|command| command.args.iter().any(|arg| arg == "host-firewall"));
     assert!(!touched("moi") && !touched("ufw") && !touched("nft") && !applied);
 
     // Again: the manager says the rule is in force, and is asked for nothing.
     let report = setup::up(&system, &options, &mut Yes).unwrap();
     assert_eq!(report.outcome, Outcome::Unchanged);
-    assert_eq!(report.plan.steps[9].lines, ["up to date: recording: the rule for tcp 2222 from anywhere, tcp 172.18.0.1:8080 from 172.18.0.0/16"]);
+    assert_eq!(
+        report.plan.steps[9].lines,
+        [
+            "up to date: recording: the rule for tcp 2222 from anywhere, tcp 172.18.0.1:8080 from 172.18.0.0/16"
+        ]
+    );
     assert_eq!(manager.calls.lock().unwrap().len(), 1);
 
     // Down: first what it would do, which does nothing; then the manager takes the rule back.
@@ -251,7 +265,10 @@ fn the_embedders_firewall_manager_is_the_only_thing_that_touches_the_firewall() 
     down.dry_run = false;
     let report = setup::down(&system, &down).unwrap();
     assert!(report.done.contains(&"recording: taken out of force".to_owned()), "{:?}", report.done);
-    assert_eq!(manager.calls.lock().unwrap().last().unwrap(), "remove tcp 2222 from anywhere, tcp 172.18.0.1:8080 from 172.18.0.0/16");
+    assert_eq!(
+        manager.calls.lock().unwrap().last().unwrap(),
+        "remove tcp 2222 from anywhere, tcp 172.18.0.1:8080 from 172.18.0.0/16"
+    );
     assert_eq!(system.text("/etc/host-firewall/rules4.txt").unwrap(), rules);
     assert!(system.text("/etc/devbox/devbox.toml").is_none());
 }
@@ -648,13 +665,18 @@ fn the_vm_runs_the_release_the_host_runs_and_gets_the_next_one_with_it() {
     let pushed = |system: &FakeSystem| {
         system.incus(|incus| {
             let files = &incus.instances["devbox"].files;
-            let env = String::from_utf8_lossy(&files["/var/lib/devbox-install/env"].data).into_owned();
-            let binary = String::from_utf8_lossy(&files["/var/lib/devbox-install/bin/devbox"].data).into_owned();
+            let env =
+                String::from_utf8_lossy(&files["/var/lib/devbox-install/env"].data).into_owned();
+            let binary = String::from_utf8_lossy(&files["/var/lib/devbox-install/bin/devbox"].data)
+                .into_owned();
             (env.lines().find(|line| line.starts_with("RELEASE=")).unwrap().to_owned(), binary)
         })
     };
     assert_eq!(pushed(&system), ("RELEASE='v2.0.0'".to_owned(), "FAKE devbox binary".to_owned()));
-    let asked_github = system.ran().iter().any(|command| command.args.iter().any(|arg| arg.contains("/releases?")));
+    let asked_github = system
+        .ran()
+        .iter()
+        .any(|command| command.args.iter().any(|arg| arg.contains("/releases?")));
     assert!(!asked_github, "the VM's devbox comes from the host, not from GitHub");
 
     // Nothing changed on the host: nothing is installed again.
@@ -663,15 +685,37 @@ fn the_vm_runs_the_release_the_host_runs_and_gets_the_next_one_with_it() {
 
     // `devbox update` installed the next release: the VM gets it too.
     system.put("/usr/local/lib/devbox/current/devbox", "FAKE devbox binary, next");
-    system.symlink(std::path::Path::new("releases/v2.1.0"), std::path::Path::new("/usr/local/lib/devbox/current")).unwrap();
+    system
+        .symlink(
+            std::path::Path::new("releases/v2.1.0"),
+            std::path::Path::new("/usr/local/lib/devbox/current"),
+        )
+        .unwrap();
     let next = setup::up(&system, &UpOptions::default(), &mut Yes).unwrap();
-    assert!(next.plan.steps[4].lines[0].contains("devbox (v2.1.0, as on this host)"), "{}", render::human(&next));
+    assert!(
+        next.plan.steps[4].lines[0].contains("devbox (v2.1.0, as on this host)"),
+        "{}",
+        render::human(&next)
+    );
     // The gateway behind the same unit is the new release's: it is restarted.
-    assert!(next.plan.steps[7].lines.contains(&"~ restart the gateway: v2.1.0 is the release in use now".to_owned()), "{}", render::human(&next));
-    assert!(system.ran().iter().any(|command| command.program == "systemctl" && command.args == ["restart", "devbox-gateway.service"]));
-    assert_eq!(pushed(&system), ("RELEASE='v2.1.0'".to_owned(), "FAKE devbox binary, next".to_owned()));
+    assert!(
+        next.plan.steps[7]
+            .lines
+            .contains(&"~ restart the gateway: v2.1.0 is the release in use now".to_owned()),
+        "{}",
+        render::human(&next)
+    );
+    assert!(system.ran().iter().any(|command| command.program == "systemctl"
+        && command.args == ["restart", "devbox-gateway.service"]));
+    assert_eq!(
+        pushed(&system),
+        ("RELEASE='v2.1.0'".to_owned(), "FAKE devbox binary, next".to_owned())
+    );
     let gateway = system.text("/etc/devbox/gateway.toml").unwrap();
-    assert!(gateway.contains("devbox = \"/usr/local/lib/devbox/releases/v2.1.0/devbox\"\n"), "{gateway}");
+    assert!(
+        gateway.contains("devbox = \"/usr/local/lib/devbox/releases/v2.1.0/devbox\"\n"),
+        "{gateway}"
+    );
 
     // The next release comes while the VM sleeps, and `devbox update` asks `up` to leave it
     // asleep: the gateway is told to bring the release in at the next wake, and the VM is not
@@ -682,7 +726,12 @@ fn the_vm_runs_the_release_the_host_runs_and_gets_the_next_one_with_it() {
         vm.stateful = true;
     });
     system.put("/usr/local/lib/devbox/current/devbox", "FAKE devbox binary, after that");
-    system.symlink(std::path::Path::new("releases/v2.2.0"), std::path::Path::new("/usr/local/lib/devbox/current")).unwrap();
+    system
+        .symlink(
+            std::path::Path::new("releases/v2.2.0"),
+            std::path::Path::new("/usr/local/lib/devbox/current"),
+        )
+        .unwrap();
     let asleep = UpOptions { keep_asleep: true, ..UpOptions::default() };
     let report = setup::up(&system, &asleep, &mut Yes).unwrap();
     assert_eq!(
@@ -698,9 +747,15 @@ fn the_vm_runs_the_release_the_host_runs_and_gets_the_next_one_with_it() {
         let vm = &incus.instances["devbox"];
         assert_eq!((vm.status.as_str(), vm.stateful), ("Stopped", true), "the VM was woken");
     });
-    assert_eq!(pushed(&system), ("RELEASE='v2.1.0'".to_owned(), "FAKE devbox binary, next".to_owned()));
+    assert_eq!(
+        pushed(&system),
+        ("RELEASE='v2.1.0'".to_owned(), "FAKE devbox binary, next".to_owned())
+    );
     let gateway = system.text("/etc/devbox/gateway.toml").unwrap();
-    assert!(gateway.contains("devbox = \"/usr/local/lib/devbox/releases/v2.2.0/devbox\"\n"), "{gateway}");
+    assert!(
+        gateway.contains("devbox = \"/usr/local/lib/devbox/releases/v2.2.0/devbox\"\n"),
+        "{gateway}"
+    );
     let again = setup::up(&system, &asleep, &mut Yes).unwrap();
     assert_eq!(again.outcome, Outcome::Unchanged, "{}", render::human(&again));
 }

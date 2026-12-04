@@ -22,8 +22,13 @@ fn publish(system: &FakeSystem, tag: &'static str, tampered: bool) {
     let program = move |name: &str| format!("FAKE {name} {tag}\n");
     let mut sums = String::new();
     for name in ["devbox", "devbox-gateway"] {
-        let content = if tampered && name == "devbox-gateway" { "other bytes".to_owned() } else { program(name) };
-        let _ = writeln!(sums, "{}  {name}-linux-amd64", devbox_core::sha256::hex(content.as_bytes()));
+        let content = if tampered && name == "devbox-gateway" {
+            "other bytes".to_owned()
+        } else {
+            program(name)
+        };
+        let _ =
+            writeln!(sums, "{}  {name}-linux-amd64", devbox_core::sha256::hex(content.as_bytes()));
     }
     sums.push_str("0000  devbox-vm-linux-amd64.tar.gz\n");
     system.program("curl", move |command| {
@@ -80,7 +85,12 @@ fn current(system: &FakeSystem) -> String {
 }
 
 fn ran(system: &FakeSystem, program: &str) -> Vec<Vec<String>> {
-    system.ran().into_iter().filter(|command| command.program == program).map(|command| command.args).collect()
+    system
+        .ran()
+        .into_iter()
+        .filter(|command| command.program == program)
+        .map(|command| command.args)
+        .collect()
 }
 
 fn options() -> UpdateOptions {
@@ -116,20 +126,32 @@ fn the_newest_release_is_checked_installed_beside_the_old_one_and_set_up() {
     );
     assert_eq!(
         *kuma.lock().unwrap(),
-        ["https://status.example.com/api/push/FAKEpushTOKEN?status=up&msg=devbox%20updated%20from%20v2.0.0%20to%20v2.1.0"]
+        [
+            "https://status.example.com/api/push/FAKEpushTOKEN?status=up&msg=devbox%20updated%20from%20v2.0.0%20to%20v2.1.0"
+        ]
     );
     let last = update::last(&system, &setup::Paths::default()).unwrap();
     assert_eq!((last["ok"].as_bool(), last["release"].as_str()), (Some(true), Some("v2.1.0")));
-    let status = devbox_core::render::human(&setup::status(&system, &setup::StatusOptions::default()).unwrap());
+    let status = devbox_core::render::human(
+        &setup::status(&system, &setup::StatusOptions::default()).unwrap(),
+    );
     assert!(status.contains("\n  Release     v2.1.0; last update 2026-09-21T14:13:20Z: devbox updated from v2.0.0 to v2.1.0\n"), "{status}");
 
     // The next day: nothing newer. Nothing is downloaded, and the monitor hears it is fine.
-    let downloads = |system: &FakeSystem| ran(system, "curl").iter().filter(|args| args.last().is_some_and(|url| url.starts_with(RELEASES))).count();
+    let downloads = |system: &FakeSystem| {
+        ran(system, "curl")
+            .iter()
+            .filter(|args| args.last().is_some_and(|url| url.starts_with(RELEASES)))
+            .count()
+    };
     let before = downloads(&system);
     let report = update::update(&system, &options()).unwrap();
     assert_eq!(report.outcome, UpdateOutcome::UpToDate);
     assert_eq!(downloads(&system), before);
-    assert_eq!(kuma.lock().unwrap().last().unwrap(), "https://status.example.com/api/push/FAKEpushTOKEN?status=up&msg=devbox%20v2.1.0%20is%20the%20newest");
+    assert_eq!(
+        kuma.lock().unwrap().last().unwrap(),
+        "https://status.example.com/api/push/FAKEpushTOKEN?status=up&msg=devbox%20v2.1.0%20is%20the%20newest"
+    );
 }
 
 #[test]
@@ -137,7 +159,12 @@ fn a_download_that_is_not_what_was_released_changes_nothing() {
     let (system, kuma) = host(|_| printed(""));
     publish(&system, "v2.1.0", true);
     let error = update::update(&system, &options()).unwrap_err().to_string();
-    assert!(error.starts_with("devbox-gateway-linux-amd64 of v2.1.0 does not match its checksum (expected "), "{error}");
+    assert!(
+        error.starts_with(
+            "devbox-gateway-linux-amd64 of v2.1.0 does not match its checksum (expected "
+        ),
+        "{error}"
+    );
     assert!(error.ends_with(". Nothing was changed."), "{error}");
     assert_eq!(current(&system), "releases/v2.0.0");
     assert_eq!(ran(&system, "/usr/local/lib/devbox/current/devbox"), Vec::<Vec<String>>::new());
@@ -168,8 +195,14 @@ fn a_release_whose_setup_fails_is_taken_back() {
     assert!(!report.ok());
     assert_eq!(current(&system), "releases/v2.0.0");
     assert_eq!(*attempts.lock().unwrap(), 2);
-    assert!(ran(&system, "systemctl").contains(&vec!["restart".to_owned(), "devbox-gateway.service".to_owned()]));
-    assert!(ran(&system, "rm").contains(&vec!["-rf".to_owned(), "/usr/local/lib/devbox/releases/v2.1.0".to_owned()]));
+    assert!(
+        ran(&system, "systemctl")
+            .contains(&vec!["restart".to_owned(), "devbox-gateway.service".to_owned()])
+    );
+    assert!(
+        ran(&system, "rm")
+            .contains(&vec!["-rf".to_owned(), "/usr/local/lib/devbox/releases/v2.1.0".to_owned()])
+    );
     assert!(report.done.iter().any(|line| line.contains("reports: no VM")), "{:?}", report.done);
     assert_eq!(
         kuma.lock().unwrap().last().unwrap(),
@@ -192,21 +225,41 @@ fn with_gh_signed_in_the_build_attestations_are_verified() {
         _ => None,
     });
     let report = update::update(&system, &options()).unwrap();
-    assert!(report.done.contains(&"its build attestations verify (gh attestation verify)".to_owned()));
-    let checks: Vec<Vec<String>> = ran(&system, "gh").into_iter().filter(|args| args[0] == "attestation").collect();
+    assert!(
+        report.done.contains(&"its build attestations verify (gh attestation verify)".to_owned())
+    );
+    let checks: Vec<Vec<String>> =
+        ran(&system, "gh").into_iter().filter(|args| args[0] == "attestation").collect();
     assert_eq!(
         checks,
         [
-            ["attestation", "verify", "/usr/local/lib/devbox/releases/v2.1.0/devbox", "--repo", "prabhask5/devbox"],
-            ["attestation", "verify", "/usr/local/lib/devbox/releases/v2.1.0/devbox-gateway", "--repo", "prabhask5/devbox"]
+            [
+                "attestation",
+                "verify",
+                "/usr/local/lib/devbox/releases/v2.1.0/devbox",
+                "--repo",
+                "prabhask5/devbox"
+            ],
+            [
+                "attestation",
+                "verify",
+                "/usr/local/lib/devbox/releases/v2.1.0/devbox-gateway",
+                "--repo",
+                "prabhask5/devbox"
+            ]
         ]
     );
 
     // A build that was not attested here is not installed.
     *verified.lock().unwrap() = false;
     publish(&system, "v2.2.0", false);
-    let error = update::update(&system, &UpdateOptions { release: Some("v2.2.0".to_owned()), ..options() }).unwrap_err();
-    assert_eq!(error.to_string(), "devbox-linux-amd64 of v2.2.0 has no build attestation from prabhask5/devbox that gh can verify. Nothing was changed.");
+    let error =
+        update::update(&system, &UpdateOptions { release: Some("v2.2.0".to_owned()), ..options() })
+            .unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        "devbox-linux-amd64 of v2.2.0 has no build attestation from prabhask5/devbox that gh can verify. Nothing was changed."
+    );
     assert_eq!(current(&system), "releases/v2.1.0");
 }
 
@@ -216,7 +269,12 @@ fn the_command_asks_first_and_says_how_it_went() {
     publish(&system, "v2.1.0", false);
     let devbox = |args: &[&str]| {
         let (mut out, mut err) = (Vec::new(), Vec::new());
-        let code = devbox_cli::run_on(&system, std::iter::once("devbox").chain(args.iter().copied()), &mut out, &mut err);
+        let code = devbox_cli::run_on(
+            &system,
+            std::iter::once("devbox").chain(args.iter().copied()),
+            &mut out,
+            &mut err,
+        );
         (code, String::from_utf8(out).unwrap(), String::from_utf8(err).unwrap())
     };
     let (code, out, _) = devbox(&["update", "--dry-run"]);
@@ -237,6 +295,9 @@ fn the_command_asks_first_and_says_how_it_went() {
     let (code, out, err) = devbox(&["update", "--yes", "--json"]);
     assert_eq!((code, err.as_str()), (ExitCode::SUCCESS, ""), "{out}");
     let report: serde_json::Value = serde_json::from_str(&out).unwrap();
-    assert_eq!((report["outcome"].as_str(), report["to"].as_str()), (Some("updated"), Some("v2.1.0")));
+    assert_eq!(
+        (report["outcome"].as_str(), report["to"].as_str()),
+        (Some("updated"), Some("v2.1.0"))
+    );
     assert_eq!(current(&system), "releases/v2.1.0");
 }

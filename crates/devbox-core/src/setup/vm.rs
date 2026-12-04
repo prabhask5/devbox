@@ -300,7 +300,11 @@ pub(crate) fn provision(
 
 /// Records that the VM runs the host's release `tag`, which the gateway brings in at its next
 /// wake if the VM was asleep.
-pub(crate) fn record_release(system: &dyn System, paths: &Paths, tag: &str) -> Result<(), SetupError> {
+pub(crate) fn record_release(
+    system: &dyn System,
+    paths: &Paths,
+    tag: &str,
+) -> Result<(), SetupError> {
     remember(system, paths, |record| {
         record["release"] = json!(tag);
         record["host_release"] = json!(tag);
@@ -308,7 +312,11 @@ pub(crate) fn record_release(system: &dyn System, paths: &Paths, tag: &str) -> R
 }
 
 /// Records the release the gateway on the host was (re)started with.
-pub(crate) fn record_gateway_release(system: &dyn System, paths: &Paths, tag: &str) -> Result<(), SetupError> {
+pub(crate) fn record_gateway_release(
+    system: &dyn System,
+    paths: &Paths,
+    tag: &str,
+) -> Result<(), SetupError> {
     remember(system, paths, |record| record["gateway_release"] = json!(tag))
 }
 

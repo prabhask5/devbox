@@ -67,7 +67,9 @@ fn settings(system: &dyn System, path: &Path) -> Result<NtfySettings, SetupError
             path.display()
         ));
     };
-    config::ntfy("ntfy.toml", &text).map(|parsed| parsed.value).map_err(|error| SetupError(error.to_string()))
+    config::ntfy("ntfy.toml", &text)
+        .map(|parsed| parsed.value)
+        .map_err(|error| SetupError(error.to_string()))
 }
 
 fn report(system: &dyn System, settings: &NtfySettings, done: Vec<String>) -> NtfyReport {
@@ -121,10 +123,14 @@ pub fn rotate(system: &dyn System, options: &NtfyOptions) -> Result<NtfyReport, 
     let path = options.paths.ntfy();
     let old = settings(system, &path)?;
     let topic = new_topic(system)?;
-    let content = files::ntfy_file(&old.url, &topic, old.token.as_ref().map(crate::secret::Secret::expose));
+    let content =
+        files::ntfy_file(&old.url, &topic, old.token.as_ref().map(crate::secret::Secret::expose));
     let mode = system.metadata(&path).map_or(0o600, |meta| meta.mode);
-    system.write(&path, content.as_bytes(), mode).map_err(|err| SetupError(format!("{}: {err}", path.display())))?;
-    let mut done = vec![format!("made a new topic in {}; the gateway uses it at once", path.display())];
+    system
+        .write(&path, content.as_bytes(), mode)
+        .map_err(|err| SetupError(format!("{}: {err}", path.display())))?;
+    let mut done =
+        vec![format!("made a new topic in {}; the gateway uses it at once", path.display())];
     let config = existing_config(system, &options.paths).unwrap_or_default();
     let record = vm::remembered(system, &options.paths);
     let instance = config["instance"].as_str().or(record["instance"].as_str());

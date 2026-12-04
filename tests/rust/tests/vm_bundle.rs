@@ -380,11 +380,21 @@ fn the_release_is_downloaded_checked_and_unpacked_when_the_host_brought_no_binar
 /// A VM that ran devbox v1: its hub, tmux and update units, and its hooks in the agents'
 /// settings next to the owner's own (as v1's `devbox-hub hooks install` merged them).
 fn with_v1(vm: &Vm) {
-    for unit in ["devbox-hub.service", "devbox-tmux.service", "devbox-update.service", "devbox-update.timer"] {
-        vm.write(&format!("home/.config/systemd/user/{unit}"), &format!("[Unit]\nDescription=v1 {unit}\n"));
+    for unit in [
+        "devbox-hub.service",
+        "devbox-tmux.service",
+        "devbox-update.service",
+        "devbox-update.timer",
+    ] {
+        vm.write(
+            &format!("home/.config/systemd/user/{unit}"),
+            &format!("[Unit]\nDescription=v1 {unit}\n"),
+        );
     }
     let hub = |event: &str| {
-        format!(r#"{{"matcher": "", "hooks": [{{"type": "command", "command": "/home/dev/.local/lib/devbox/current/devbox-hub event claude {event}", "timeout": 5}}]}}"#)
+        format!(
+            r#"{{"matcher": "", "hooks": [{{"type": "command", "command": "/home/dev/.local/lib/devbox/current/devbox-hub event claude {event}", "timeout": 5}}]}}"#
+        )
     };
     vm.write(
         "home/.claude/settings.json",
@@ -395,7 +405,10 @@ fn with_v1(vm: &Vm) {
         ),
     );
     vm.write("home/.codex/hooks.json", &format!(r#"{{"hooks": {{"Stop": [{}]}}}}"#, hub("Stop")));
-    vm.write("home/.config/opencode/plugins/devbox.js", "// relay to /home/dev/.local/lib/devbox/current/devbox-hub\n");
+    vm.write(
+        "home/.config/opencode/plugins/devbox.js",
+        "// relay to /home/dev/.local/lib/devbox/current/devbox-hub\n",
+    );
 }
 
 #[test]
@@ -414,13 +427,22 @@ fn what_v1_ran_in_the_vm_is_turned_off_and_kept_and_the_owners_own_settings_stay
     assert!(calls.contains("systemctl --user disable devbox-tmux.service\n"), "{calls}");
     assert!(!calls.contains("disable --now devbox-tmux.service"), "{calls}");
     let v1 = ".local/state/devbox/v1";
-    for unit in ["devbox-hub.service", "devbox-tmux.service", "devbox-update.service", "devbox-update.timer"] {
-        assert!(!vm.home(&format!(".config/systemd/user/{unit}")).exists(), "{unit} is still a unit");
+    for unit in [
+        "devbox-hub.service",
+        "devbox-tmux.service",
+        "devbox-update.service",
+        "devbox-update.timer",
+    ] {
+        assert!(
+            !vm.home(&format!(".config/systemd/user/{unit}")).exists(),
+            "{unit} is still a unit"
+        );
         assert_eq!(vm.read(&format!("{v1}/{unit}")), format!("[Unit]\nDescription=v1 {unit}\n"));
     }
 
     // The hub's hooks are out; the owner's hooks and settings are as they were.
-    let settings: serde_json::Value = serde_json::from_str(&vm.read(".claude/settings.json")).unwrap();
+    let settings: serde_json::Value =
+        serde_json::from_str(&vm.read(".claude/settings.json")).unwrap();
     assert_eq!(
         settings,
         serde_json::json!({

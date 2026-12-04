@@ -128,8 +128,13 @@ fn run(system: &dyn System, options: &UpdateOptions) -> Result<UpdateReport, Set
         Some(tag) => return fail(format!("{tag} is not the tag of a release, such as v2.3.0.")),
         None => vm::latest_release(system, REPOSITORY)?,
     };
-    let mut report =
-        UpdateReport { v: 1, from: from.clone(), to: to.clone(), outcome: UpdateOutcome::UpToDate, done: Vec::new() };
+    let mut report = UpdateReport {
+        v: 1,
+        from: from.clone(),
+        to: to.clone(),
+        outcome: UpdateOutcome::UpToDate,
+        done: Vec::new(),
+    };
     if from.as_deref() == Some(to.as_str()) && options.release.is_none() {
         report.done.push(format!("devbox {to} is in use, and is the newest release"));
         return Ok(report);
@@ -138,8 +143,14 @@ fn run(system: &dyn System, options: &UpdateOptions) -> Result<UpdateReport, Set
     if options.dry_run {
         report.outcome = UpdateOutcome::Planned;
         report.done = vec![
-            format!("download devbox {to}, check it against its SHA256SUMS, and install it in {}", release.display()),
-            format!("make it current, and set it up with its own `devbox up`; if that fails, go back to {}", from.as_deref().unwrap_or("nothing")),
+            format!(
+                "download devbox {to}, check it against its SHA256SUMS, and install it in {}",
+                release.display()
+            ),
+            format!(
+                "make it current, and set it up with its own `devbox up`; if that fails, go back to {}",
+                from.as_deref().unwrap_or("nothing")
+            ),
         ];
         return Ok(report);
     }
@@ -157,7 +168,9 @@ fn run(system: &dyn System, options: &UpdateOptions) -> Result<UpdateReport, Set
         }
         Err(why) => {
             let Some(previous) = from else {
-                return fail(format!("devbox {to} is installed, but its setup failed, and there is no release before it to go back to:\n{why}"));
+                return fail(format!(
+                    "devbox {to} is installed, but its setup failed, and there is no release before it to go back to:\n{why}"
+                ));
             };
             report.done.push(format!("devbox up failed with {to}:\n{why}"));
             switch(system, paths, &previous)?;
@@ -166,14 +179,17 @@ fn run(system: &dyn System, options: &UpdateOptions) -> Result<UpdateReport, Set
                 .timeout(Duration::from_secs(120));
             let _ = system.run(&restart);
             match up(system, paths) {
-                Ok(()) => report.done.push(format!("devbox up ran with {previous}, and the gateway is healthy")),
+                Ok(()) => report
+                    .done
+                    .push(format!("devbox up ran with {previous}, and the gateway is healthy")),
                 Err(again) => {
                     return fail(format!(
                         "devbox {to} failed its setup, and {previous}, put back, failed too: run `devbox doctor`.\n{to}: {why}\n{previous}: {again}"
                     ));
                 }
             }
-            let _ = system.run(&Command::new("rm", ["-rf".to_owned(), release.display().to_string()]));
+            let _ =
+                system.run(&Command::new("rm", ["-rf".to_owned(), release.display().to_string()]));
             report.done.push(format!("removed {}", release.display()));
             report.outcome = UpdateOutcome::RolledBack;
             Ok(report)
@@ -192,22 +208,35 @@ fn arch(system: &dyn System) -> Result<&'static str, SetupError> {
     match machine.as_str() {
         "x86_64" | "amd64" => Ok("amd64"),
         "aarch64" | "arm64" => Ok("arm64"),
-        other => fail(format!("there is no build of devbox for this machine ({other}): amd64 and arm64 are built.")),
+        other => fail(format!(
+            "there is no build of devbox for this machine ({other}): amd64 and arm64 are built."
+        )),
     }
 }
 
 fn fetch(system: &dyn System, url: &str) -> Result<Vec<u8>, SetupError> {
-    let curl = Command::new("curl", ["--silent", "--show-error", "--fail", "--location", "--max-time", "600", url])
-        .timeout(Duration::from_secs(660));
+    let curl = Command::new(
+        "curl",
+        ["--silent", "--show-error", "--fail", "--location", "--max-time", "600", url],
+    )
+    .timeout(Duration::from_secs(660));
     match system.run(&curl) {
         Ok(output) if output.success() => Ok(output.stdout),
-        Ok(output) => fail(format!("could not download {url}: {}. Nothing was changed.", output.error_text().trim())),
+        Ok(output) => fail(format!(
+            "could not download {url}: {}. Nothing was changed.",
+            output.error_text().trim()
+        )),
         Err(err) => fail(format!("could not download {url}: {err}. Nothing was changed.")),
     }
 }
 
 /// Downloads the release's two programs into its directory, checked.
-fn download(system: &dyn System, tag: &str, release: &Path, done: &mut Vec<String>) -> Result<(), SetupError> {
+fn download(
+    system: &dyn System,
+    tag: &str,
+    release: &Path,
+    done: &mut Vec<String>,
+) -> Result<(), SetupError> {
     let arch = arch(system)?;
     let releases = system
         .env("DEVBOX_RELEASES_URL")
@@ -222,12 +251,16 @@ fn download(system: &dyn System, tag: &str, release: &Path, done: &mut Vec<Strin
             let (sum, file) = line.split_once("  ")?;
             (file.trim() == name).then(|| sum.trim().to_owned())
         }) else {
-            return fail(format!("the SHA256SUMS of {tag} does not list {name}. Nothing was changed."));
+            return fail(format!(
+                "the SHA256SUMS of {tag} does not list {name}. Nothing was changed."
+            ));
         };
         let data = fetch(system, &format!("{base}/{name}"))?;
         let got = crate::sha256::hex(&data);
         if got != want {
-            return fail(format!("{name} of {tag} does not match its checksum (expected {want}, got {got}). Nothing was changed."));
+            return fail(format!(
+                "{name} of {tag} does not match its checksum (expected {want}, got {got}). Nothing was changed."
+            ));
         }
         let path = release.join(program);
         system
@@ -236,13 +269,22 @@ fn download(system: &dyn System, tag: &str, release: &Path, done: &mut Vec<Strin
         if attest {
             let verify = Command::new(
                 "gh",
-                ["attestation".to_owned(), "verify".to_owned(), path.display().to_string(), "--repo".to_owned(), REPOSITORY.to_owned()],
+                [
+                    "attestation".to_owned(),
+                    "verify".to_owned(),
+                    path.display().to_string(),
+                    "--repo".to_owned(),
+                    REPOSITORY.to_owned(),
+                ],
             )
             .timeout(Duration::from_secs(120));
             let verified = system.run(&verify).is_ok_and(|output| output.success());
             if !verified {
-                let _ = system.run(&Command::new("rm", ["-rf".to_owned(), release.display().to_string()]));
-                return fail(format!("{name} of {tag} has no build attestation from {REPOSITORY} that gh can verify. Nothing was changed."));
+                let _ = system
+                    .run(&Command::new("rm", ["-rf".to_owned(), release.display().to_string()]));
+                return fail(format!(
+                    "{name} of {tag} has no build attestation from {REPOSITORY} that gh can verify. Nothing was changed."
+                ));
             }
         }
     }
@@ -273,7 +315,8 @@ fn switch(system: &dyn System, paths: &Paths, tag: &str) -> Result<(), SetupErro
 /// The current release's own `devbox up`, which leaves a sleeping VM asleep.
 fn up(system: &dyn System, paths: &Paths) -> Result<(), String> {
     let devbox = paths.current().join("devbox").display().to_string();
-    let command = Command::new(&devbox, ["up", "--yes", "--keep-asleep"]).timeout(Duration::from_secs(3600));
+    let command =
+        Command::new(&devbox, ["up", "--yes", "--keep-asleep"]).timeout(Duration::from_secs(3600));
     match system.run(&command) {
         Ok(output) if output.success() => Ok(()),
         Ok(output) => {
@@ -286,20 +329,35 @@ fn up(system: &dyn System, paths: &Paths) -> Result<(), String> {
 }
 
 /// Removes releases other than the one in use and the one before it.
-fn prune(system: &dyn System, paths: &Paths, current: &str, previous: Option<&str>, done: &mut Vec<String>) {
+fn prune(
+    system: &dyn System,
+    paths: &Paths,
+    current: &str,
+    previous: Option<&str>,
+    done: &mut Vec<String>,
+) {
     let dir = paths.lib.join("releases");
     let Ok(names) = system.read_dir(&dir) else { return };
     let keep: Vec<&str> = [Some(current), previous].into_iter().flatten().take(KEEP).collect();
     for name in names.iter().filter(|name| !keep.contains(&name.as_str()) && tag_ok(name)) {
         let path = dir.join(name);
-        if system.run(&Command::new("rm", ["-rf".to_owned(), path.display().to_string()])).is_ok_and(|out| out.success()) {
+        if system
+            .run(&Command::new("rm", ["-rf".to_owned(), path.display().to_string()]))
+            .is_ok_and(|out| out.success())
+        {
             done.push(format!("removed {}, an older release", path.display()));
         }
     }
 }
 
 /// Keeps the result for `devbox status`.
-fn keep(system: &dyn System, paths: &Paths, status: &str, message: &str, report: Option<&UpdateReport>) {
+fn keep(
+    system: &dyn System,
+    paths: &Paths,
+    status: &str,
+    message: &str,
+    report: Option<&UpdateReport>,
+) {
     let at = system.now().duration_since(UNIX_EPOCH).map_or(0, |since| since.as_secs());
     let record = json!({
         "v": 1,
@@ -322,9 +380,13 @@ pub fn last(system: &dyn System, paths: &Paths) -> Option<Value> {
 /// shown with, and the status and message of this run.
 fn push(system: &dyn System, url: &str, status: &str, message: &str) {
     let base = url.split_once('?').map_or(url, |(base, _)| base);
-    let url = format!("{base}?status={status}&msg={}", encode(message.lines().next().unwrap_or_default()));
-    let curl = Command::new("curl", ["--silent", "--show-error", "--fail", "--max-time", "30", &url])
-        .timeout(Duration::from_secs(40));
+    let url = format!(
+        "{base}?status={status}&msg={}",
+        encode(message.lines().next().unwrap_or_default())
+    );
+    let curl =
+        Command::new("curl", ["--silent", "--show-error", "--fail", "--max-time", "30", &url])
+            .timeout(Duration::from_secs(40));
     let _ = system.run(&curl);
 }
 

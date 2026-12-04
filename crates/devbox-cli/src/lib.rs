@@ -1060,7 +1060,12 @@ fn update(
                 return ExitCode::SUCCESS;
             }
             Ok(report) => {
-                let _ = write!(stdout, "{}", render::human(&report).replace("Nothing was changed: run it without --dry-run to update.\n", ""));
+                let _ = write!(
+                    stdout,
+                    "{}",
+                    render::human(&report)
+                        .replace("Nothing was changed: run it without --dry-run to update.\n", "")
+                );
             }
             Err(error) => {
                 let _ = writeln!(stderr, "devbox update: {error}");

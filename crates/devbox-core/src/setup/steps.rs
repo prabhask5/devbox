@@ -7,8 +7,8 @@ use std::sync::Arc;
 
 use serde_json::{Value, json};
 
-use super::vm::{CLOUD_INIT, Provision, Release, remembered};
 use super::host::{GATEWAY_USER, UNITS};
+use super::vm::{CLOUD_INIT, Provision, Release, remembered};
 use super::{
     Action, Context, Desired, Network, Plan, Routing, SetupError, Step, docker_network,
     existing_config, existing_secrets, fail, files, firewall_rule, gateway_ids, read, run, secret,
@@ -63,7 +63,10 @@ fn taken(c: &Context, ports: &[u16]) -> Vec<String> {
         for port in ports {
             if local.ends_with(&format!(":{port}")) {
                 let by = line.split("((\"").nth(1).and_then(|rest| rest.split('"').next());
-                found.push(format!("port {port} is taken ({local}{})", by.map_or_else(String::new, |by| format!(", by {by}"))));
+                found.push(format!(
+                    "port {port} is taken ({local}{})",
+                    by.map_or_else(String::new, |by| format!(", by {by}"))
+                ));
             }
         }
     }
@@ -166,16 +169,17 @@ fn gateway_problems(c: &Context, existing: Option<&Value>) -> Vec<String> {
     }
     // devbox v1's gateway ran as a Dokploy app, container devbox-gateway, and served the routes
     // and port this one takes over. Dokploy's app is Dokploy's to delete.
-    let v1 = run(c.system, "docker", &["ps", "--filter", "name=^devbox-gateway$", "--format", "{{.Names}}"])
-        .is_some_and(|names| names.lines().any(|name| name.trim() == "devbox-gateway"));
+    let v1 = run(
+        c.system,
+        "docker",
+        &["ps", "--filter", "name=^devbox-gateway$", "--format", "{{.Names}}"],
+    )
+    .is_some_and(|names| names.lines().any(|name| name.trim() == "devbox-gateway"));
     if v1 {
         problems.push("devbox v1's gateway still runs (the Docker container devbox-gateway, a Dokploy app), and serves what this gateway takes over: delete that app in Dokploy (open its project, then the app, then Delete), then run `devbox up` again. Its config and wake history in /etc/devbox and /var/lib/devbox/gateway are kept and used.".to_owned());
     }
     let listen_of = |key: &str, usual: &str| {
-        existing
-            .and_then(|config| config["gateway"][key].as_str())
-            .unwrap_or(usual)
-            .to_owned()
+        existing.and_then(|config| config["gateway"][key].as_str()).unwrap_or(usual).to_owned()
     };
     let ports: Vec<u16> = [listen_of("ssh_listen", ":2222"), listen_of("listen", ":8080")]
         .iter()
@@ -365,7 +369,9 @@ fn gateway_settings(c: &Context, host: &Host, settings: &mut Value) {
     if let Some(network) = &host.network {
         let port = settings["gateway"]["listen"]
             .as_str()
-            .and_then(|listen| listen.rsplit_once(':').and_then(|(_, port)| port.parse::<u16>().ok()))
+            .and_then(|listen| {
+                listen.rsplit_once(':').and_then(|(_, port)| port.parse::<u16>().ok())
+            })
             .unwrap_or(8080);
         let listen = format!("{}:{port}", network.gateway);
         settings["routing"]["service_url"] = json!(format!("http://{listen}"));
@@ -488,7 +494,10 @@ fn secrets(c: &Context) -> Result<(Step, bool), SetupError> {
         return Ok((step, true));
     };
     let content = secrets_file(c.system, wake, &secret(c.system)?)?;
-    step.act(line, Action::Write { path, content: content.into_bytes(), mode: 0o600, gateway: true });
+    step.act(
+        line,
+        Action::Write { path, content: content.into_bytes(), mode: 0o600, gateway: true },
+    );
     Ok((step, false))
 }
 
@@ -1044,7 +1053,9 @@ fn owned_by_gateway(c: &Context, host: &Host, path: &Path) -> bool {
             return false;
         }
         if crate::system::is_dir(c.system, &path) {
-            todo.extend(c.system.read_dir(&path).unwrap_or_default().iter().map(|name| path.join(name)));
+            todo.extend(
+                c.system.read_dir(&path).unwrap_or_default().iter().map(|name| path.join(name)),
+            );
         }
     }
     true
@@ -1054,8 +1065,9 @@ fn owned_by_gateway(c: &Context, host: &Host, path: &Path) -> bool {
 /// the first run, ntfy.sh with a new unguessable topic. The VM gets a copy for its alerts.
 fn ntfy(c: &Context, host: &Host, desired: &Desired, step: &mut Step) -> Result<(), SetupError> {
     let path = c.paths.ntfy();
-    let existing =
-        read(c.system, &path).and_then(|text| config::ntfy("ntfy.toml", &text).ok()).map(|parsed| parsed.value);
+    let existing = read(c.system, &path)
+        .and_then(|text| config::ntfy("ntfy.toml", &text).ok())
+        .map(|parsed| parsed.value);
     let url = c
         .options
         .ntfy_url
@@ -1067,12 +1079,13 @@ fn ntfy(c: &Context, host: &Host, desired: &Desired, step: &mut Step) -> Result<
         (None, Some(settings)) => settings.topic.expose().to_owned(),
         (None, None) => super::phone::new_topic(c.system)?,
     };
-    let token = c
-        .options
-        .ntfy_token
-        .as_ref()
-        .map(|token| token.expose().to_owned())
-        .or_else(|| existing.as_ref().and_then(|settings| settings.token.as_ref()).map(|token| token.expose().to_owned()));
+    let token =
+        c.options.ntfy_token.as_ref().map(|token| token.expose().to_owned()).or_else(|| {
+            existing
+                .as_ref()
+                .and_then(|settings| settings.token.as_ref())
+                .map(|token| token.expose().to_owned())
+        });
     let content = files::ntfy_file(&url, &topic, token.as_deref());
     if let Err(error) = config::ntfy("ntfy.toml", &content) {
         return fail(format!("these ntfy settings are not valid:\n{error}"));
@@ -1088,15 +1101,26 @@ fn ntfy(c: &Context, host: &Host, desired: &Desired, step: &mut Step) -> Result<
             "on your topic"
         };
         step.act(
-            format!("{what} {}: pushes to your phone through {url}, {topic} (mode 0600)", path.display()),
-            Action::Write { path, content: content.clone().into_bytes(), mode: 0o600, gateway: true },
+            format!(
+                "{what} {}: pushes to your phone through {url}, {topic} (mode 0600)",
+                path.display()
+            ),
+            Action::Write {
+                path,
+                content: content.clone().into_bytes(),
+                mode: 0o600,
+                gateway: true,
+            },
         );
     }
     let same_vm = host.remembered["instance"] == json!(desired.instance)
         && host.remembered["user"] == json!(desired.user);
     if !(same_vm && host.remembered["ntfy"] == json!(files::fingerprint(&[content.as_bytes()]))) {
         step.act(
-            format!("+ copy them into the VM as ~{}/.config/devbox/ntfy.toml, for agent alerts", desired.user),
+            format!(
+                "+ copy them into the VM as ~{}/.config/devbox/ntfy.toml, for agent alerts",
+                desired.user
+            ),
             Action::VmNtfy(content.into_bytes()),
         );
     }
@@ -1117,8 +1141,13 @@ fn gateway_service(c: &Context, host: &Host, desired: &Desired, gateway_toml: &s
     }
     let mut units_changed = false;
     for (name, content) in UNITS {
-        units_changed |=
-            write_if_changed(c, &mut step, &c.paths.units.join(name), content, "the unit as this release has it");
+        units_changed |= write_if_changed(
+            c,
+            &mut step,
+            &c.paths.units.join(name),
+            content,
+            "the unit as this release has it",
+        );
     }
     if units_changed {
         let reload = words(&["systemctl", "daemon-reload"]);
@@ -1128,13 +1157,17 @@ fn gateway_service(c: &Context, host: &Host, desired: &Desired, gateway_toml: &s
         );
     }
     let units = ["devbox-gateway.service", "devbox-update.timer"];
-    let enabled = run(c.system, "systemctl", &[&["is-enabled"][..], &units].concat())
-        .is_some_and(|out| out.lines().filter(|line| line.trim() == "enabled").count() == units.len());
-    let active = run(c.system, "systemctl", &["is-active", units[0]]).is_some_and(|out| out.trim() == "active");
+    let enabled =
+        run(c.system, "systemctl", &[&["is-enabled"][..], &units].concat()).is_some_and(|out| {
+            out.lines().filter(|line| line.trim() == "enabled").count() == units.len()
+        });
+    let active = run(c.system, "systemctl", &["is-active", units[0]])
+        .is_some_and(|out| out.trim() == "active");
     let listen = |text: &str| -> Vec<String> {
         text.lines().filter(|line| line.starts_with("listen = ")).map(str::to_owned).collect()
     };
-    let moved = read(c.system, &c.paths.gateway_config()).is_some_and(|was| listen(&was) != listen(gateway_toml));
+    let moved = read(c.system, &c.paths.gateway_config())
+        .is_some_and(|was| listen(&was) != listen(gateway_toml));
     // A new release (`devbox update`) has a new gateway behind the same unit.
     let release_moved =
         host.release.is_some() && host.remembered["gateway_release"] != json!(host.release);
@@ -1155,17 +1188,28 @@ fn gateway_service(c: &Context, host: &Host, desired: &Desired, gateway_toml: &s
         record(&mut step);
     } else if units_changed || moved || release_moved {
         let why = if release_moved && !units_changed && !moved {
-            format!("~ restart the gateway: {} is the release in use now", host.release.as_deref().unwrap_or_default())
+            format!(
+                "~ restart the gateway: {} is the release in use now",
+                host.release.as_deref().unwrap_or_default()
+            )
         } else {
             "~ restart the gateway: its unit or where it listens changed".to_owned()
         };
-        step.act(why, Action::Run { command: words(&["systemctl", "restart", units[0]]), undo: None, reload: None });
+        step.act(
+            why,
+            Action::Run {
+                command: words(&["systemctl", "restart", units[0]]),
+                undo: None,
+                reload: None,
+            },
+        );
         record(&mut step);
     } else {
         step.say("up to date: the gateway runs, and updates daily");
     }
     let listen = desired.config["gateway"]["listen"].as_str().unwrap_or(":8080");
-    let address = if listen.starts_with(':') { format!("127.0.0.1{listen}") } else { listen.to_owned() };
+    let address =
+        if listen.starts_with(':') { format!("127.0.0.1{listen}") } else { listen.to_owned() };
     let health = format!("http://{address}/__devbox/health");
     step.act(format!("check that it answers at {health}"), Action::Health(health));
     step

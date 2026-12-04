@@ -600,7 +600,9 @@ fn apply(
 }
 
 fn write(system: &dyn System, path: &Path, content: &[u8], mode: u32) -> Result<(), SetupError> {
-    system.write(path, content, mode).map_err(|err| SetupError(format!("{}: {err}", path.display())))
+    system
+        .write(path, content, mode)
+        .map_err(|err| SetupError(format!("{}: {err}", path.display())))
 }
 
 /// The user and group ids of the gateway's user, when it exists.
@@ -623,7 +625,9 @@ fn own(system: &dyn System, paths: &[PathBuf]) -> Result<(), SetupError> {
             .set_owner(&path, uid, gid)
             .map_err(|err| SetupError(format!("{}: {err}", path.display())))?;
         if crate::system::is_dir(system, &path) {
-            todo.extend(system.read_dir(&path).unwrap_or_default().iter().map(|name| path.join(name)));
+            todo.extend(
+                system.read_dir(&path).unwrap_or_default().iter().map(|name| path.join(name)),
+            );
         }
     }
     Ok(())
@@ -675,14 +679,19 @@ pub(crate) fn docker_network(system: &dyn System, name: &str) -> Option<Network>
         let ipv4 = |text: &str| text.split('/').next()?.parse::<std::net::Ipv4Addr>().ok();
         ipv4(subnet)?;
         ipv4(gateway)?;
-        Some(Network { name: name.to_owned(), subnet: subnet.to_owned(), gateway: gateway.to_owned() })
+        Some(Network {
+            name: name.to_owned(),
+            subnet: subnet.to_owned(),
+            gateway: gateway.to_owned(),
+        })
     })
 }
 
 /// What the firewall must let in for the gateway of `config`: its SSH port from anywhere, and
 /// its HTTP port from Traefik's network when it listens on that network's address.
 pub(crate) fn firewall_rule(config: &Value, network: Option<&Network>) -> Rule {
-    let port = |listen: &str| listen.rsplit_once(':').and_then(|(_, port)| port.parse::<u16>().ok());
+    let port =
+        |listen: &str| listen.rsplit_once(':').and_then(|(_, port)| port.parse::<u16>().ok());
     let mut allow = Vec::new();
     if let Some(ssh) = config["gateway"]["ssh_listen"].as_str().and_then(port) {
         allow.push(firewall::Allow::anywhere(ssh));

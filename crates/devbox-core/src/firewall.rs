@@ -291,8 +291,10 @@ impl Ufw {
     fn put(system: &dyn System, rule: &Rule, apply: bool) -> Result<Change, Error> {
         let wanted: Vec<Vec<String>> = rule.allow.iter().map(files::ufw_args).collect();
         let present = Self::present(system);
-        let stale: Vec<&Vec<String>> = present.iter().filter(|args| !wanted.contains(args)).collect();
-        let missing: Vec<&Vec<String>> = wanted.iter().filter(|args| !present.contains(args)).collect();
+        let stale: Vec<&Vec<String>> =
+            present.iter().filter(|args| !wanted.contains(args)).collect();
+        let missing: Vec<&Vec<String>> =
+            wanted.iter().filter(|args| !present.contains(args)).collect();
         let summary = match (rule.allow.is_empty(), stale.len()) {
             (true, _) => "no rules of devbox's".to_owned(),
             (false, 0) => format!("allow {}", rule.what()),

@@ -58,13 +58,20 @@ fn systemd(system: &FakeSystem) {
                 on.remove(unit);
             }),
             Some(ask @ ("is-enabled" | "is-active")) => {
-                let (yes, no) =
-                    if ask == "is-active" { ("active", "inactive") } else { ("enabled", "disabled") };
+                let (yes, no) = if ask == "is-active" {
+                    ("active", "inactive")
+                } else {
+                    ("enabled", "disabled")
+                };
                 let lines: Vec<&str> =
                     units.clone().map(|unit| if on.contains(unit) { yes } else { no }).collect();
                 let all = units.clone().all(|unit| on.contains(unit));
                 let out = lines.join("\n") + "\n";
-                return Some(Output { code: Some(if all { 0 } else { 3 }), stdout: out.into_bytes(), ..Output::default() });
+                return Some(Output {
+                    code: Some(if all { 0 } else { 3 }),
+                    stdout: out.into_bytes(),
+                    ..Output::default()
+                });
             }
             _ => {}
         }
@@ -86,14 +93,18 @@ pub fn host() -> FakeSystem {
         let args: Vec<&str> = command.args.iter().map(String::as_str).collect();
         match args.as_slice() {
             ["network", "inspect", "dokploy-network", ..] => printed("172.18.0.0/16 172.18.0.1\n"),
-            ["network", "inspect", ..] => failed(1, "Error response from daemon: network not found\n"),
+            ["network", "inspect", ..] => {
+                failed(1, "Error response from daemon: network not found\n")
+            }
             _ => None,
         }
     });
     // A release of devbox, as install.sh puts it.
     system.put("/usr/local/lib/devbox/current/devbox", "FAKE devbox binary");
     system.put("/usr/local/lib/devbox/current/devbox-gateway", "FAKE gateway binary");
-    system.symlink(Path::new("releases/v2.0.0"), Path::new("/usr/local/lib/devbox/current")).unwrap();
+    system
+        .symlink(Path::new("releases/v2.0.0"), Path::new("/usr/local/lib/devbox/current"))
+        .unwrap();
     system.program("getent", |command| {
         printed(&format!("203.0.113.7 {}\n", command.args.last().map_or_default(String::as_str)))
     });

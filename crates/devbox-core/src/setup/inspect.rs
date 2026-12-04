@@ -121,8 +121,11 @@ pub(crate) fn render_status(status: &Value) -> String {
     let _ = writeln!(out, "  VM          {}: {state}, {}", text(&vm["name"]), text(&vm["address"]));
     let version = gateway["version"].as_str().unwrap_or("unknown");
     let _ = writeln!(out, "  Gateway     version {version}");
-    let mut release = status["release"].as_str().unwrap_or("not installed from a release").to_owned();
-    if let (Some(at), Some(message)) = (status["update"]["at"].as_i64(), status["update"]["message"].as_str()) {
+    let mut release =
+        status["release"].as_str().unwrap_or("not installed from a release").to_owned();
+    if let (Some(at), Some(message)) =
+        (status["update"]["at"].as_i64(), status["update"]["message"].as_str())
+    {
         let mark = if status["update"]["ok"] == true { "" } else { "✗ " };
         let _ = write!(release, "; last update {}: {mark}{message}", time::rfc3339(at));
     }
@@ -404,8 +407,9 @@ fn public_checks(system: &dyn System, config: &Value, checks: &mut Checks) {
 
 /// This server's address on the internet, as a service out there sees it.
 fn public_address(system: &dyn System) -> Option<String> {
-    let curl = Command::new("curl", ["--silent", "--fail", "--max-time", "10", "https://api.ipify.org"])
-        .timeout(Duration::from_secs(15));
+    let curl =
+        Command::new("curl", ["--silent", "--fail", "--max-time", "10", "https://api.ipify.org"])
+            .timeout(Duration::from_secs(15));
     let output = system.run(&curl).ok().filter(crate::system::Output::success)?;
     let address = output.text().trim().to_owned();
     address.parse::<std::net::Ipv4Addr>().is_ok().then_some(address)
@@ -457,17 +461,14 @@ fn outside_checks(system: &dyn System, paths: &Paths, config: &Value, checks: &m
         .and_then(|line| line.split_whitespace().nth(1).map(str::to_owned));
     let scan = Command::new("ssh-keyscan", ["-T", "10", "-t", "ed25519", "-p", "22", &public])
         .timeout(Duration::from_secs(20));
-    let answered = system
-        .run(&scan)
-        .ok()
-        .and_then(|output| {
-            output.text().lines().find_map(|line| {
-                let mut words = line.split_whitespace();
-                (words.next().is_some() && words.next() == Some("ssh-ed25519"))
-                    .then(|| words.next().map(str::to_owned))
-                    .flatten()
-            })
-        });
+    let answered = system.run(&scan).ok().and_then(|output| {
+        output.text().lines().find_map(|line| {
+            let mut words = line.split_whitespace();
+            (words.next().is_some() && words.next() == Some("ssh-ed25519"))
+                .then(|| words.next().map(str::to_owned))
+                .flatten()
+        })
+    });
     match (answered, ours) {
         (Some(key), Some(ours)) if key == ours => checks.add(
             "ssh-public",
@@ -615,9 +616,8 @@ fn vm_checks(
 /// Whether the firewall lets in what the gateway needs, as far as the host's manager can tell.
 fn firewall_check(system: &dyn System, config: &Value, checks: &mut Checks) {
     let title = "The firewall lets in the gateway's SSH port, and Traefik to the gateway";
-    let network = config["routing"]["network"]
-        .as_str()
-        .and_then(|name| super::docker_network(system, name));
+    let network =
+        config["routing"]["network"].as_str().and_then(|name| super::docker_network(system, name));
     let rule = super::firewall_rule(config, network.as_ref());
     // Asked of the manager `up` used; one of an embedder's is not here to be asked.
     let named = config["firewall"]["manager"].as_str();

@@ -468,6 +468,9 @@ mod tests {
         assert_ne!(fingerprint(&[b"ab", b"c"]), fingerprint(&[b"a", b"bc"]));
         let table = nftables_table(&[ssh(), http()]);
         assert!(table.contains("\t\ttcp dport 2222 accept comment \"devbox: gateway\"\n\t\tip saddr 172.18.0.0/16 ip daddr 172.18.0.1 tcp dport 8080 accept comment \"devbox: gateway\"\n"), "{table}");
-        assert!(table.contains("type filter hook input priority filter - 1; policy accept;"), "{table}");
+        assert!(
+            table.contains("type filter hook input priority filter - 1; policy accept;"),
+            "{table}"
+        );
     }
 }
