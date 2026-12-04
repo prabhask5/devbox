@@ -31,7 +31,9 @@ impl Vm {
         vm.stub("getent", "echo \"dev:x:1000:1000::$FAKE_HOME:/bin/bash\"");
         vm.stub("id", "echo 1000");
         vm.stub("dpkg", "echo amd64");
-        for logged in ["apt-get", "systemctl", "loginctl", "npm", "gh", "code-server"] {
+        // Nothing in a test reaches the network: a download is a failure unless a test says so.
+        vm.stub("curl", "echo \"curl $*\" >> \"$CALLS\"\nexit 22");
+        for logged in ["apt-get", "systemctl", "loginctl", "npm", "gh", "code-server", "rex"] {
             vm.stub(logged, &format!("echo \"{logged} $*\" >> \"$CALLS\"\n[ \"{logged} $1\" != 'gh auth' ] || cat > /dev/null"));
         }
         // An extension that is not on Open VSX cannot be installed, which must not stop anything.
@@ -120,6 +122,7 @@ fn provisioned() -> Vm {
     vm.write("bundle/env", "DEVBOX_USER='dev'\nCODE_PORT=8080\nAGENTS='claude codex'\nRELEASE='local-abc'\nREPO='example/devbox'\n");
     vm.write("bundle/bin/devbox", "#!/bin/sh\n");
     vm.write("bundle/github-token", "FAKE-github-token\n");
+    vm.write("bundle/ntfy.toml", "version = 1\ntopic = \"devbox-FAKEtopicFAKEtopic12\"\n");
     vm
 }
 
@@ -128,7 +131,7 @@ fn the_installer_puts_everything_in_its_place_and_can_be_run_again() {
     let vm = provisioned();
     let (ok, out) = vm.run("install.sh");
     assert!(ok, "{out}");
-    assert!(out.ends_with("== services\ndone\n"), "{out}");
+    assert!(out.ends_with("== services\n== rex\ndone\n"), "{out}");
 
     // The binary of this release, and the name people type.
     assert_eq!(mode(&vm.home(".local/lib/devbox/releases/local-abc/devbox")), 0o755);
@@ -158,14 +161,41 @@ fn the_installer_puts_everything_in_its_place_and_can_be_run_again() {
         .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
         .collect();
     units.sort();
-    assert_eq!(units, ["devbox-context.service", "devbox-context.timer"]);
+    assert_eq!(units, ["devbox-alerts.service", "devbox-context.service", "devbox-context.timer"]);
+    // The ntfy settings, the user's alone, and not left in the bundle.
+    assert_eq!(mode(&vm.home(".config/devbox/ntfy.toml")), 0o600);
+    assert!(!vm.path("bundle/ntfy.toml").exists());
+    // Rex: devbox's actions, loaded from the init file once.
+    assert!(vm.read(".config/rex/devbox.lua").contains("rex.action"));
+    assert_eq!(vm.read(".config/rex/init.lua"), "require(\"devbox\")\n");
     assert_eq!(vm.read(".claude/CLAUDE.md"), "@~/.config/devbox/AGENTS.md\n");
     assert_eq!(
         std::fs::read_link(vm.home(".codex/AGENTS.md")).unwrap(),
         vm.home(".config/devbox/AGENTS.md")
     );
     let sudoers = std::fs::read_to_string(vm.path("root/etc/sudoers.d/devbox")).unwrap();
-    assert_eq!(sudoers, "dev ALL=(root) NOPASSWD: /usr/local/sbin/devbox-set-clock\n");
+    assert_eq!(
+        sudoers,
+        "dev ALL=(root) NOPASSWD: /usr/local/sbin/devbox-set-clock, /usr/local/sbin/devbox-root\n"
+    );
+    // The other one does a few fixed things, with arguments it checks.
+    let root = vm.path("root/usr/local/sbin/devbox-root");
+    assert_eq!(mode(&root), 0o755);
+    for args in [
+        &["reboot"][..],
+        &["rex-install", "1.0; reboot"],
+        &["rex-install", "--purge"],
+        &["code-server-fetch", "4.1.0", "../x"],
+        &[],
+    ] {
+        let refused = std::process::Command::new("sh").arg(&root).args(args).output().unwrap();
+        assert_eq!(refused.status.code(), Some(2), "{args:?}");
+    }
+    // The system's own upgrade timers are off, and which were on is written down for `down`.
+    assert_eq!(
+        std::fs::read_to_string(vm.path("root/var/lib/devbox/apt-timers")).unwrap(),
+        "apt-daily.timer\napt-daily-upgrade.timer\n"
+    );
     // The one program the user may run as root takes a number and nothing else.
     let set_clock = vm.path("root/usr/local/sbin/devbox-set-clock");
     assert_eq!(mode(&set_clock), 0o755);
@@ -183,6 +213,9 @@ fn the_installer_puts_everything_in_its_place_and_can_be_run_again() {
         "gh auth setup-git",
         "loginctl enable-linger dev",
         "systemctl --user enable --now devbox-context.timer",
+        "systemctl --user enable devbox-alerts.service",
+        "systemctl disable --now apt-daily.timer apt-daily-upgrade.timer",
+        "rex server install",
     ] {
         assert!(calls.contains(call), "{call}\n{calls}");
     }
@@ -198,6 +231,7 @@ fn the_installer_puts_everything_in_its_place_and_can_be_run_again() {
     let (ok, out) = vm.run("install.sh");
     assert!(ok, "{out}");
     assert_eq!(vm.read(".claude/CLAUDE.md"), "my own\n");
+    assert_eq!(vm.read(".config/rex/init.lua"), "require(\"devbox\")\n", "loaded once");
     assert_eq!(vm.read(".config/code-server/config.yaml"), config);
 }
 
@@ -227,7 +261,7 @@ fn the_example_dotfiles_are_applied_as_their_manifest_says() {
     )
     .unwrap();
     assert_eq!(manifest.warnings, [] as [&str; 0]);
-    vm.write("bundle/dotfiles.env", "PACKAGES='fd-find htop'\nINSTALL='install.sh'\nBASHRC='bashrc'\nGITCONFIG='gitconfig'\nSETTINGS='code-server/settings.json'\nKEYBINDINGS='code-server/keybindings.json'\nEXTENSIONS='code-server/extensions.txt'\nINSTRUCTIONS='agents/AGENTS.md'\nCONTEXT_DIR='context'\n");
+    vm.write("bundle/dotfiles.env", "PACKAGES='fd-find htop'\nINSTALL='install.sh'\nBASHRC='bashrc'\nGITCONFIG='gitconfig'\nSETTINGS='code-server/settings.json'\nKEYBINDINGS='code-server/keybindings.json'\nEXTENSIONS='code-server/extensions.txt'\nINSTRUCTIONS='agents/AGENTS.md'\nCONTEXT_DIR='context'\nREX_ACTIONS='rex/actions.lua'\n");
     std::fs::write(vm.home(".bashrc"), "# the distribution's own\n").unwrap();
 
     for run in 1..=2 {
@@ -261,6 +295,12 @@ fn the_example_dotfiles_are_applied_as_their_manifest_says() {
             "# the distribution's own\n[ -f ~/dotfiles/bashrc ] && . ~/dotfiles/bashrc\n"
         );
         assert_eq!(vm.read(".gitconfig").matches("dotfiles/gitconfig").count(), 1);
+        // The owner's Rex actions, loaded after devbox's.
+        assert_eq!(
+            std::fs::read_link(vm.home(".config/rex/dotfiles.lua")).unwrap(),
+            dotfiles.join("rex/actions.lua")
+        );
+        assert_eq!(vm.read(".config/rex/init.lua"), "require(\"devbox\")\nrequire(\"dotfiles\")\n");
         // The install hook runs on every provisioning, as the user.
         assert_eq!(vm.read(".local/share/example/runs").lines().count(), run);
     }

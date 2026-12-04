@@ -9,7 +9,7 @@ sudo devbox up --domain example.com --dotfiles git@github.com:you/dotfiles
 ## What devbox does with your dotfiles
 
 1. Clones the repo to `~/dotfiles` in the VM (with the VM user's GitHub credentials).
-2. Reads `devbox.toml` at its root (optional) and applies it: installs extra packages, links your shell and git config, your code-server settings and extensions, and your agent instructions.
+2. Reads `devbox.toml` at its root (optional) and applies it: installs extra packages, links your shell and git config, your code-server settings and extensions, your agent instructions and your Rex actions. The VM's own commands (`devbox busy`, `alerts`, `maintain`) read their settings from it too.
 3. Runs your `install` script (if you have one) after its own provisioning, every time `devbox up` provisions.
 4. Writes your generated **developer context** into the folder you choose (default `context/`) every few hours and commits + pushes only that folder.
 
@@ -44,6 +44,23 @@ install = "install.sh"            # your own setup (language toolchains, etc.); 
 
 [sync]
 exclude = ["old-*"]               # repos devbox should not clone/sync
+
+[idle]                            # what keeps the VM awake (devbox busy)
+shells = ["bash", "zsh", "fish", "sh", "dash"]  # in front of a terminal: waiting for you
+ignore = ["less", "man", "more", "top", "htop", "btop", "watch"]  # in front: not work either
+always_busy = []                  # programs that keep the VM awake wherever they run
+load = 80                         # 1-minute load in percent of the CPUs above which it is busy; 0: never
+
+[alerts]                          # pushes to your phone (phone.md)
+min_work = "60s"                  # a task this long is worth a push when it ends
+cooldown = "2m"                   # at most one push about the same program this often
+
+[maintain]                        # the VM's upgrades (updates.md)
+every = "24h"
+max_wait = "168h"
+
+[rex]
+actions = "rex/actions.lua"       # your own Lua for Rex, loaded after devbox's actions
 ```
 
 Every key is optional. Paths are relative to the repo root.

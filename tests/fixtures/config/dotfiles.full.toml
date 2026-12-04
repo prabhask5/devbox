@@ -26,3 +26,20 @@ owner = "you"                                  # whose repos to clone (default: 
 include_orgs = []                             # extra owners/orgs
 exclude = ["old-*"]                           # glob on repo names
 archived = false
+
+[idle]
+shells = ["bash", "zsh", "fish"]              # a terminal with one of these in front is waiting for you
+ignore = ["less", "man", "top", "htop"]       # programs that do not keep the VM awake
+always_busy = ["rsync"]                       # programs that keep it awake wherever they run
+load = 50                                     # 1-minute load in percent of the CPUs; 0: never
+
+[alerts]
+min_work = "2m"                               # a task this long is worth a push when it ends
+cooldown = "5m"
+
+[maintain]
+every = "48h"
+max_wait = "336h"
+
+[rex]
+actions = "rex/actions.lua"                   # your own Lua for Rex, loaded after devbox's

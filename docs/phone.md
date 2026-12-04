@@ -1,0 +1,38 @@
+# Your agents on your phone
+
+The [Rex](https://superlogical.com/rex) iPhone app runs your terminals and agents on the VM; devbox adds its own actions to the app's command palette, and pushes to your phone through [ntfy](https://ntfy.sh) when an agent needs you.
+
+## In the Rex app
+
+`devbox up` installs Rex in the VM from its own package repository and starts your personal Rex server (`rex server install`), so your sessions live on the VM and outlast the app. It also puts devbox's actions in `~/.config/rex/devbox.lua`, loaded from `~/.config/rex/init.lua`. In the app's command palette:
+
+| Action | What it does |
+|---|---|
+| **New agent in repo…** | Pick one of your repositories, then `claude`, `codex` or `opencode`: a new window opens in that repository and starts the agent. When the agent ends, the shell is still there. |
+| **Sync now** | `devbox sync` in a new window ([sync.md](sync.md)). |
+| **Devbox status** | `devbox status` in a new window: the versions of Rex and code-server, the last sync, the last maintenance, and what keeps the VM awake. |
+
+Your own Rex Lua (actions, key bindings) goes in your dotfiles, named in `devbox.toml` (`[rex] actions = "rex/actions.lua"`); it is linked to `~/.config/rex/dotfiles.lua` and loaded after devbox's ([dotfiles.md](dotfiles.md)).
+
+## Alerts
+
+`devbox-alerts.service`, a user service in the VM, follows what Rex reports (`rex events --all --json`) and pushes to your phone:
+
+| When | Title | Priority |
+|---|---|---|
+| A program asks a question or for permission (Claude Code reports this by itself) | "Claude Code needs you" and what it asks | high |
+| A program that worked for at least `alerts.min_work` (60 s) finishes or fails | "Claude Code finished" / "… failed" | default |
+| A program in a terminal asks for a notification (OSC 9, 99, 777) | its own title and text | default |
+
+Each push says which session (its label) and which directory. The same program is pushed about at most once per `alerts.cooldown` (2 minutes); both are set in your dotfiles' `[alerts]`. A push that fails is written to the service's log (`journalctl --user -u devbox-alerts`) and stops nothing. The service runs whenever the VM does, and the VM does not sleep while an agent runs ([sleep-and-wake.md](sleep-and-wake.md)), so an alert is never missed for sleeping.
+
+The service reads `~/.config/devbox/ntfy.toml` (mode 0600), which `devbox up` copies into the VM when it brings one:
+
+```toml
+version = 1
+url = "https://ntfy.sh"                        # or your own server
+topic = "devbox-…"                             # on a public server, the topic is the only secret: make it unguessable
+token = "tk_…"                                 # optional, for a server that wants one
+```
+
+Without it the service does not start. Subscribe to the topic in the ntfy app, then `devbox alerts test` in the VM sends a test push.

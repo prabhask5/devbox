@@ -242,8 +242,8 @@ docs/  tests/  scripts/
 Each milestone is a PR to `main` that passes the `required` check. Nothing touches the real server without the owner's go-ahead.
 
 - **M0 — Rex spike. DONE 2026-12-03** with the owner. Findings are in §11; copy them into `docs/notes/rex.md` in M1.
-- **M1 — Clean tree.** Delete everything in §8's list. Make CI green on what remains. Rewrite `CLAUDE.md`, `ARCHITECTURE.md` and `README.md` for v2 (short).
-- **M2 — VM side.** `devbox busy`, `devbox wake`, `devbox maintain`, `devbox alerts` (ntfy) with its user unit, the Rex palette actions, the trimmed VM installer with Rex, units, golden fixtures. Tests with fake `/proc` trees and a fake apt/code-server.
+- **M1 — Clean tree. DONE 2026-12-04** (PR #59). Delete everything in §8's list. Make CI green on what remains. Rewrite `CLAUDE.md`, `ARCHITECTURE.md` and `README.md` for v2 (short).
+- **M2 — VM side. DONE 2026-12-04.** `devbox busy`, `devbox wake`, `devbox maintain`, `devbox alerts` (ntfy) with its user unit, the Rex palette actions, the trimmed VM installer with Rex, units, golden fixtures. Tests with fake `/proc` trees and a fake apt/code-server.
 - **M3 — Gateway as a host service.** Config, systemd unit, Incus, HTTP proxy for code-server, boot screen with the `rex` and `maintenance` phases, idle sleep using `busy` over SSH, the pre-sleep maintenance window, the **wake notification** (with a fake ntfy server in tests), and the time-boxed restore-speed investigation.
 - **M4 — Gateway SSH on raw TCP.** Key auth and `ssh keys`, hardening (rate limits, deadlines, caps, pre-auth fuzz target), generic relay incl. forwarding channels, pty boot screen, immediate-confirm + queued exec for non-pty. A test that drives the real `rex __internal dial-stdio` through the relay across a simulated wake. End-to-end test against a containerised sshd as the "VM".
 - **M5 — Setup and updates.** `up` / `down` / `--adopt` / v1 migration / VM stateful settings / ntfy setup (`devbox ntfy`) / Traefik / firewall / Kuma (incl. Devbox updates monitor) / `doctor` external checks / `update` with rollback / `devbox-update.timer` / automatic releases on merge.

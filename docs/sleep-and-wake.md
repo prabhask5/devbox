@@ -1,6 +1,6 @@
 # Sleeping, waking and health
 
-The gateway decides when the VM sleeps and wakes. This page says by what rules, how to tune them, and what to point a monitor at. What v2 adds to it (the Rex app, `devbox busy`, wake notifications, maintenance before sleep) is designed in [REDESIGN.md](../REDESIGN.md) §4 and is not in this tree yet.
+The gateway decides when the VM sleeps and wakes. This page says by what rules, how to tune them, and what to point a monitor at. What v2 adds to the gateway (the Rex app, asking `devbox busy`, wake notifications, maintenance before sleep) is designed in [REDESIGN.md](../REDESIGN.md) §4 and is not in this tree yet; the VM's side of it is (`devbox busy`, `devbox wake`, `devbox maintain`, [configuration.md](configuration.md)).
 
 ## Waking
 

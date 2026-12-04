@@ -30,3 +30,14 @@ Measured on 2026-12-03 on the owner's server with the owner's iPhone, before v2 
 - The owner's login user isn't in `incus-admin` (`incus` needs `sudo`). `devbox up` runs with sudo, and the gateway unit needs Incus socket access (REDESIGN.md §4).
 - No v1 gateway container was running.
 - The owner already uses ntfy. On ntfy for iOS, publishing again with the same `X-Sequence-ID` left **two** notifications (no replace in place). The owner doesn't want image attachments.
+
+## From Rex's documentation (read 2026-12-04, Rex 1.0.1)
+
+What devbox's VM side is built on, from superlogical.com/rex/docs. Not yet checked against the app: the live QA does that.
+
+- **Configuration**: `~/.config/rex/init.lua` (`$XDG_CONFIG_HOME/rex/init.lua` when set; `REX_CONFIG` overrides it, in the server's environment). Lua 5.1; `require("name")` loads `name.lua` beside it. Rex does not watch the file: `rex config reload`; `rex config check` validates.
+- **Actions**: `rex.action{ name = "…", title = "…", run = function(ctx, args) … end }`, names of lowercase letters, digits and underscores; they appear in the command palette and run with `rex do <name>`. `rex.ui.pick{ title, items }` returns the chosen item, or nil (cancelled, no client, unsupported, …); prompts do not work at the top level of the config or in event handlers. `rex.exec(argv, opts)` returns `{ ok, code, stdout, stderr, … }`; an action may run 30 s. A terminal: `rex.session.new_window{ layout = rex.layout.block{ flavor = "com.superlogical.terminal.shell", options = { cwd, command, initial_input, … } } }`. The docs do not say whether the iOS app lists Lua actions or shows prompts (prompts need control API revision 17).
+- **Events**: `rex events --json` prints one `{"type", "payload"}` per line; `--all` adds everything. A session's events come as `session_event` (`session_id`, `event`), a terminal's inside that as `block_event` (`block_id`, `creator_name`, `name`, `payload`). `session_created` carries `session.label`, `session_label_changed` `label`, `terminal.pwd_changed` a `pwd` URL (`file://host/path`), `terminal.desktop_notification` `title` and `body`, `terminal.program_status_changed` `id`, `record`, `reason`. **The fields of `record` are not documented**; devbox reads the Program Status Protocol's keys.
+- **Program Status Protocol** (OSC 7501): `state` ∈ `idle`, `working`, `done`, `blocked`, `error` (`clear` removes a record); `kind` for `blocked` ∈ `permission`, `question`, `auth`; also `id`, `progress`, `app`, `title` and `msg` (base64 on the wire). `working` and `blocked` records go when the process exits or a new prompt starts; `done` and `error` stay.
+- **No deep link**: nothing documents a `rex://` URL that opens a session, so pushes carry no click action.
+- **Server**: `rex server status` (`--json`), `rex server stop` (`--if-idle` exits 1 when busy), `rex server start` (succeeds when one runs); `rex version` prints the versions.

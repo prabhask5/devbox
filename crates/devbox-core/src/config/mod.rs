@@ -17,7 +17,7 @@ mod shape;
 
 use shape::{
     ABSPATH, DURATION, Default as D, Field, HOSTNAME, IPV4, Kind, LISTEN, LISTEN_OPTIONAL, NAME,
-    NONEMPTY, PHC, PORT, Problem, RELPATH, URL,
+    NONEMPTY, PHC, PORT, Problem, RELPATH, TOPIC, URL,
 };
 
 /// The version of the host config, the host secrets and the dotfiles manifest this build reads.
@@ -195,6 +195,22 @@ pub struct HostSecrets {
     pub cookie_secret: Secret,
 }
 
+/// Where pushes to the owner's phone go: an ntfy server and topic. `/etc/devbox/ntfy.toml` on the
+/// host, copied into the VM as `~/.config/devbox/ntfy.toml`; both mode 0600, because on a public
+/// server the topic is the secret.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct NtfySettings {
+    /// Version of this file's format.
+    pub version: i64,
+    /// The server, like `https://ntfy.sh`.
+    pub url: String,
+    /// The topic.
+    pub topic: Secret,
+    /// An access token, for a server that wants one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub token: Option<Secret>,
+}
+
 /// `devbox.toml` at the root of a dotfiles repository: what devbox installs from it. Paths are
 /// relative to the repository root.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
@@ -213,6 +229,14 @@ pub struct DotfilesManifest {
     pub context: DotfilesContext,
     /// Which repositories are cloned and synced.
     pub sync: DotfilesSync,
+    /// What keeps the VM awake (`devbox busy`).
+    pub idle: DotfilesIdle,
+    /// Agent alerts to the phone (`devbox alerts`).
+    pub alerts: DotfilesAlerts,
+    /// Upgrades of the VM (`devbox maintain`).
+    pub maintain: DotfilesMaintain,
+    /// The Rex server's configuration.
+    pub rex: DotfilesRex,
 }
 
 /// Additions to the VM.
@@ -282,6 +306,46 @@ pub struct DotfilesSync {
     pub exclude: Vec<String>,
     /// Include archived repositories.
     pub archived: bool,
+}
+
+/// What keeps the VM awake: a terminal whose foreground program is not a shell and not ignored,
+/// a program that is always busy, or the load.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct DotfilesIdle {
+    /// Programs that count as a shell waiting for a command.
+    pub shells: Vec<String>,
+    /// Programs in the foreground of a terminal that do not count as work.
+    pub ignore: Vec<String>,
+    /// Programs that keep the VM awake wherever they run, terminal or not.
+    pub always_busy: Vec<String>,
+    /// The one-minute load, in percent of the CPUs, above which the VM is busy. 0: never.
+    pub load: i64,
+}
+
+/// Agent alerts to the phone.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct DotfilesAlerts {
+    /// How long a program must have worked for its end to be worth a push.
+    pub min_work: String,
+    /// The shortest time between two pushes about the same program.
+    pub cooldown: String,
+}
+
+/// Upgrades of the VM.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct DotfilesMaintain {
+    /// How often the VM is upgraded, at most.
+    pub every: String,
+    /// How long without an upgrade before `devbox status` says so.
+    pub max_wait: String,
+}
+
+/// The Rex server's configuration.
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+pub struct DotfilesRex {
+    /// Your own Lua for Rex (actions, key bindings), loaded after devbox's.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub actions: Option<String>,
 }
 
 const fn string(format: &'static shape::Format) -> Kind {
@@ -370,6 +434,13 @@ const SECRETS: Kind = Kind::Table(&[
     Field::required("cookie_secret", string(&NONEMPTY)),
 ]);
 
+const NTFY: Kind = Kind::Table(&[
+    VERSION_FIELD,
+    Field::or("url", string(&URL), D::Str("https://ntfy.sh")),
+    Field::required("topic", string(&TOPIC)),
+    Field::optional("token", string(&NONEMPTY)),
+]);
+
 const DOTFILES: Kind = Kind::Table(&[
     VERSION_FIELD,
     Field::or(
@@ -421,6 +492,41 @@ const DOTFILES: Kind = Kind::Table(&[
         ]),
         D::Table,
     ),
+    Field::or(
+        "idle",
+        Kind::Table(&[
+            Field::or(
+                "shells",
+                Kind::List(&string(&NONEMPTY)),
+                D::List(&["bash", "zsh", "fish", "sh", "dash"]),
+            ),
+            Field::or(
+                "ignore",
+                Kind::List(&string(&NONEMPTY)),
+                D::List(&["less", "man", "more", "top", "htop", "btop", "watch"]),
+            ),
+            Field::or("always_busy", Kind::List(&string(&NONEMPTY)), D::List(&[])),
+            Field::or("load", Kind::Int { min: Some(0), max: Some(10_000) }, D::Int(80)),
+        ]),
+        D::Table,
+    ),
+    Field::or(
+        "alerts",
+        Kind::Table(&[
+            Field::or("min_work", string(&DURATION), D::Str("60s")),
+            Field::or("cooldown", string(&DURATION), D::Str("2m")),
+        ]),
+        D::Table,
+    ),
+    Field::or(
+        "maintain",
+        Kind::Table(&[
+            Field::or("every", string(&DURATION), D::Str("24h")),
+            Field::or("max_wait", string(&DURATION), D::Str("168h")),
+        ]),
+        D::Table,
+    ),
+    Field::or("rex", Kind::Table(&[Field::optional("actions", string(&RELPATH))]), D::Table),
 ]);
 
 /// Parses the host config, `/etc/devbox/devbox.toml`. `name` is how messages refer to the file.
@@ -452,6 +558,15 @@ pub fn host(name: &str, text: &str) -> Result<Parsed<HostConfig>, ConfigError> {
 /// [`ConfigError::Invalid`] with every problem in the file.
 pub fn host_secrets(name: &str, text: &str) -> Result<Parsed<HostSecrets>, ConfigError> {
     parse(name, text, &SECRETS, |_| Vec::new())
+}
+
+/// Parses the ntfy settings, `ntfy.toml`.
+///
+/// # Errors
+///
+/// [`ConfigError::Invalid`] with every problem in the file.
+pub fn ntfy(name: &str, text: &str) -> Result<Parsed<NtfySettings>, ConfigError> {
+    parse(name, text, &NTFY, |_| Vec::new())
 }
 
 /// Parses `devbox.toml` from the root of a dotfiles repository.

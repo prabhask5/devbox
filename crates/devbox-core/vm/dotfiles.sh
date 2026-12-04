@@ -7,7 +7,7 @@ bundle=$(cd "$(dirname "$0")" && pwd)
 # shellcheck source=/dev/null
 . "$bundle/env"            # DEVBOX_USER
 # shellcheck source=/dev/null
-. "$bundle/dotfiles.env"   # PACKAGES INSTALL BASHRC GITCONFIG SETTINGS KEYBINDINGS EXTENSIONS INSTRUCTIONS
+. "$bundle/dotfiles.env"   # PACKAGES INSTALL BASHRC GITCONFIG SETTINGS KEYBINDINGS EXTENSIONS INSTRUCTIONS REX_ACTIONS
 
 home=$(getent passwd "$DEVBOX_USER" | cut -d: -f6)
 uid=$(id -u "$DEVBOX_USER")
@@ -50,6 +50,14 @@ if [ -n "${INSTRUCTIONS:-}" ] && [ -f "$dotfiles/$INSTRUCTIONS" ]; then
   link "$INSTRUCTIONS" "$home/.codex/AGENTS.md"
   link "$INSTRUCTIONS" "$home/.config/opencode/AGENTS.md"
   as_user sh -c "printf '%s\n' '@~/dotfiles/$INSTRUCTIONS' '@~/dotfiles/${CONTEXT_DIR:-context}/summary.md' > '$home/.claude/CLAUDE.md'"
+fi
+
+if [ -n "${REX_ACTIONS:-}" ] && [ -f "$dotfiles/$REX_ACTIONS" ]; then
+  # Your own Lua for Rex, loaded after devbox's actions.
+  link "$REX_ACTIONS" "$home/.config/rex/dotfiles.lua"
+  grep -qxF 'require("dotfiles")' "$home/.config/rex/init.lua" 2>/dev/null ||
+    as_user sh -c "printf '%s\n' 'require(\"dotfiles\")' >> '$home/.config/rex/init.lua'"
+  as_user rex config reload >/dev/null 2>&1 || true
 fi
 
 if [ -n "${INSTALL:-}" ] && [ -f "$dotfiles/$INSTALL" ]; then

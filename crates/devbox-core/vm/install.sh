@@ -3,8 +3,8 @@
 # as root; running it again changes nothing that is already as it should be.
 #
 # Next to it: `env` (what to install, written by `devbox up`), `units/`, `code-server/`,
-# `agents/`, optionally `bin/` (devbox, when it comes from the host instead of a release) and
-# `github-token`. `DEVBOX_ROOT` is put in
+# `agents/`, `rex/`, `root/`, optionally `bin/` (devbox, when it comes from the host instead of a
+# release), `github-token` and `ntfy.toml`. `DEVBOX_ROOT` is put in
 # front of the one path outside the user's home, for the tests.
 set -euo pipefail
 bundle=$(cd "$(dirname "$0")" && pwd)
@@ -114,12 +114,28 @@ date -s "@$1" >/dev/null || exit 1
 systemctl restart systemd-timesyncd 2>/dev/null || true
 CLOCK
 chmod 755 "${DEVBOX_ROOT:-}$set_clock"
+# devbox maintain's upgrades, through one program that does a few fixed things.
+install -m 755 "$bundle/root/devbox-root" "${DEVBOX_ROOT:-}/usr/local/sbin/devbox-root"
 sudoers=${DEVBOX_ROOT:-}/etc/sudoers.d/devbox
 rm -f "$sudoers"
 cat >"$sudoers" <<SUDO
-$DEVBOX_USER ALL=(root) NOPASSWD: $set_clock
+$DEVBOX_USER ALL=(root) NOPASSWD: $set_clock, /usr/local/sbin/devbox-root
 SUDO
 chmod 440 "$sudoers"
+
+step "upgrades"
+# devbox maintain is what upgrades the VM, just before it sleeps; the system's own timers would
+# upgrade under running work. Those that were on are written down, for devbox down.
+state=${DEVBOX_ROOT:-}/var/lib/devbox
+mkdir -p "$state"
+if [ ! -e "$state/apt-timers" ]; then
+  : >"$state/apt-timers.new"
+  for timer in apt-daily.timer apt-daily-upgrade.timer; do
+    ! systemctl is-enabled --quiet "$timer" 2>/dev/null || echo "$timer" >>"$state/apt-timers.new"
+  done
+  mv "$state/apt-timers.new" "$state/apt-timers"
+fi
+systemctl disable --now apt-daily.timer apt-daily-upgrade.timer >/dev/null 2>&1 || true
 
 if [ -f "$bundle/github-token" ]; then
   step "GitHub"
@@ -137,7 +153,25 @@ done
 as_user mkdir -p "$home/.config/systemd/user"
 give -m 644 "$bundle"/units/* "$home/.config/systemd/user/"
 as_user systemctl --user daemon-reload
+
+step "rex"
+# Rex from its own package repository, so `apt-get upgrade` (devbox maintain) updates it; then the
+# owner's personal server, which keeps their sessions and starts at boot.
+command -v rex >/dev/null || curl -fsSL https://pkgs.superlogical.com/rex/install.sh | sh >/dev/null
+as_user rex server install >/dev/null
+as_user mkdir -p "$home/.config/rex"
+give -m 644 "$bundle/rex/devbox.lua" "$home/.config/rex/devbox.lua"
+grep -qxF 'require("devbox")' "$home/.config/rex/init.lua" 2>/dev/null ||
+  as_user sh -c "printf '%s\n' 'require(\"devbox\")' >> '$home/.config/rex/init.lua'"
+as_user rex config reload >/dev/null 2>&1 || true
+
 as_user systemctl --user enable --now devbox-context.timer >/dev/null 2>&1
+if [ -f "$bundle/ntfy.toml" ]; then
+  give -m 600 "$bundle/ntfy.toml" "$home/.config/devbox/ntfy.toml"
+  rm -f "$bundle/ntfy.toml"
+fi
+as_user systemctl --user enable devbox-alerts.service >/dev/null 2>&1
+as_user systemctl --user restart devbox-alerts.service >/dev/null 2>&1 || true
 # The developer context once now, so that agents have it before the timer first fires.
 as_user systemctl --user start devbox-context.service >/dev/null 2>&1 || true
 echo "done"

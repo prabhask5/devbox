@@ -33,6 +33,7 @@ fn golden() {
             "host" => outcome(config::host("devbox.toml", &text)),
             "host-secrets" => outcome(config::host_secrets("secrets.toml", &text)),
             "dotfiles" => outcome(config::dotfiles_manifest("devbox.toml", &text)),
+            "ntfy" => outcome(config::ntfy("ntfy.toml", &text)),
             _ => panic!("{fixture}: unknown kind"),
         };
         if case == "syntax" {

@@ -1,0 +1,5 @@
+# ~/.config/devbox/ntfy.toml in the VM, written by `devbox up`.
+version = 1
+url = "https://ntfy.example.com"
+topic = "devbox-FAKEtopicFAKEtopic12"
+token = "FAKE-ntfy-token"

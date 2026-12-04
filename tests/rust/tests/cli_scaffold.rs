@@ -14,7 +14,10 @@ fn help_lists_every_command_on_stdout() {
     let (code, out, err) = devbox(&["--help"]);
     assert_eq!(code, ExitCode::SUCCESS);
     assert_eq!(err, "");
-    for command in ["up", "down", "status", "doctor", "password", "ssh", "sync", "context"] {
+    for command in [
+        "up", "down", "status", "doctor", "password", "ssh", "sync", "context", "busy", "wake",
+        "maintain", "alerts",
+    ] {
         assert!(
             out.lines().any(|l| l.trim_start().starts_with(command)),
             "{command} missing:\n{out}"

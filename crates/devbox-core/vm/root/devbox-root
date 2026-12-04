@@ -1,0 +1,38 @@
+#!/bin/sh
+# What `devbox maintain` does as root, and nothing else: the user may run this with sudo and no
+# password, so every argument is checked. Installed by devbox's install.sh.
+set -eu
+cache=/var/cache/devbox
+usage() {
+  echo "usage: devbox-root upgrade | code-server-fetch <version> <arch> | code-server-install <version> <arch> | code-server-restart | rex-install <version>" >&2
+  exit 2
+}
+version() { case "${1:-}" in '' | -* | *[!0-9A-Za-z.~+-]*) echo "devbox-root: not a version: ${1:-}" >&2; exit 2 ;; esac; }
+arch() { case "${1:-}" in amd64 | arm64) ;; *) echo "devbox-root: not an architecture: ${1:-}" >&2; exit 2 ;; esac; }
+export DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=l
+case "${1:-}" in
+  upgrade)
+    apt-get update -qq
+    apt-get -y -qq -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold upgrade
+    ;;
+  code-server-fetch)
+    version "${2:-}"; arch "${3:-}"
+    deb=$cache/code-server_$2_$3.deb
+    [ -s "$deb" ] && exit 0
+    mkdir -p "$cache"
+    curl -fsSL --retry 3 -o "$deb.part" "https://github.com/coder/code-server/releases/download/v$2/code-server_$2_$3.deb"
+    mv "$deb.part" "$deb"
+    ;;
+  code-server-install)
+    version "${2:-}"; arch "${3:-}"
+    apt-get install -y -qq --allow-downgrades "$cache/code-server_$2_$3.deb"
+    ;;
+  code-server-restart)
+    systemctl restart "code-server@${SUDO_USER:?run it with sudo}"
+    ;;
+  rex-install)
+    version "${2:-}"
+    apt-get install -y -qq --allow-downgrades "rex=$2"
+    ;;
+  *) usage ;;
+esac

@@ -110,11 +110,18 @@ pub(crate) const PHC: Format = Format {
     valid: |s| s.starts_with("$argon2id$"),
     message: "expected an argon2id hash; set it with `devbox password`",
 };
+pub(crate) const TOPIC: Format = Format {
+    valid: |s| {
+        (1..=64).contains(&s.len())
+            && s.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'-' || c == b'_')
+    },
+    message: "expected an ntfy topic of letters, digits, dashes and underscores",
+};
 pub(crate) const NONEMPTY: Format =
     Format { valid: |s| !s.is_empty(), message: "must not be empty" };
 
 /// Every format by the name the shared fixture `tests/fixtures/schema/formats.json` gives it.
-pub(crate) const FORMATS: [(&str, &Format); 11] = [
+pub(crate) const FORMATS: [(&str, &Format); 12] = [
     ("hostname", &HOSTNAME),
     ("ipv4", &IPV4),
     ("devbox-duration", &DURATION),
@@ -126,6 +133,7 @@ pub(crate) const FORMATS: [(&str, &Format); 11] = [
     ("devbox-url", &URL),
     ("devbox-phc", &PHC),
     ("devbox-nonempty", &NONEMPTY),
+    ("devbox-topic", &TOPIC),
 ];
 
 impl Format {

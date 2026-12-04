@@ -1,10 +1,39 @@
 {
   "agents": {},
+  "alerts": {
+    "cooldown": "2m",
+    "min_work": "60s"
+  },
   "code_server": {},
   "context": {
     "ai": true,
     "commit": true
   },
+  "idle": {
+    "always_busy": [],
+    "ignore": [
+      "less",
+      "man",
+      "more",
+      "top",
+      "htop",
+      "btop",
+      "watch"
+    ],
+    "load": 80,
+    "shells": [
+      "bash",
+      "zsh",
+      "fish",
+      "sh",
+      "dash"
+    ]
+  },
+  "maintain": {
+    "every": "24h",
+    "max_wait": "168h"
+  },
+  "rex": {},
   "shell": {},
   "sync": {
     "archived": false,

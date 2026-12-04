@@ -104,6 +104,17 @@ func measure(out, binary string) error {
 	if err != nil {
 		return err
 	}
+	// `devbox busy` on a VM with 400 processes and 12 terminals, one of them running an agent:
+	// what the gateway pays every minute while the VM is up.
+	proc := filepath.Join(dir, "proc")
+	if err := fakeProc(proc); err != nil {
+		return err
+	}
+	busyEnv := append(slices.Clone(env), "DEVBOX_PROC="+proc, "HOME="+dir)
+	busy, err := median(21, busyEnv, `"busy":true`, binary, "busy", "--json")
+	if err != nil {
+		return err
+	}
 	if err := os.MkdirAll(filepath.Dir(out), 0o755); err != nil {
 		return err
 	}
@@ -113,6 +124,7 @@ func measure(out, binary string) error {
 	}
 	defer file.Close()
 	for _, line := range []string{
+		"devbox_busy_ms = " + strconv.FormatFloat(busy, 'f', 3, 64),
 		"devbox_status_ms = " + strconv.FormatFloat(status, 'f', 3, 64),
 		"devbox_version_ms = " + strconv.FormatFloat(version, 'f', 3, 64),
 	} {
@@ -122,4 +134,38 @@ func measure(out, binary string) error {
 		}
 	}
 	return file.Close()
+}
+
+// fakeProc writes a /proc of 400 processes: services without a terminal, and 12 terminals with
+// a shell in front, except one with an agent.
+func fakeProc(proc string) error {
+	write := func(path, text string) error {
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			return err
+		}
+		return os.WriteFile(path, []byte(text), 0o644)
+	}
+	for name, text := range map[string]string{
+		"uptime":  "3600.00 7000.00\n",
+		"loadavg": "0.10 0.10 0.10 1/400 9999\n",
+		"cpuinfo": "processor\t: 0\nprocessor\t: 1\nprocessor\t: 2\n",
+	} {
+		if err := write(filepath.Join(proc, name), text); err != nil {
+			return err
+		}
+	}
+	for pid := 1; pid <= 400; pid++ {
+		comm, tty, tpgid := "worker", 0, -1
+		if pid > 300 && pid <= 312 {
+			comm, tty, tpgid = "bash", 136<<8|(pid-300), pid
+		}
+		if pid == 312 {
+			comm = "claude"
+		}
+		stat := fmt.Sprintf("%d (%s) S 1 %d %d %d %d 4194560 100 0 0 0 1 2 0 0 20 0 1 0 100 1000 100\n", pid, comm, pid, pid, tty, tpgid)
+		if err := write(filepath.Join(proc, strconv.Itoa(pid), "stat"), stat); err != nil {
+			return err
+		}
+	}
+	return nil
 }

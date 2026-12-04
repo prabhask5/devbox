@@ -2,10 +2,16 @@
 //! with their own arguments and output streams.
 
 use std::ffi::OsString;
+use std::fmt::Write as _;
 use std::io::Write;
 use std::process::ExitCode;
 
 use std::path::PathBuf;
+
+pub mod alerts;
+pub mod busy;
+pub mod maintain;
+pub mod wake;
 
 use clap::{Args, Parser, Subcommand, ValueEnum};
 use devbox_core::render;
@@ -81,6 +87,38 @@ enum Command {
         /// Sync only this repository of the code directory, and clone nothing
         #[arg(long, value_name = "NAME")]
         repo: Option<String>,
+        /// List the repositories of the code directory, one per line, and sync nothing
+        #[arg(long, conflicts_with = "repo")]
+        list: bool,
+    },
+    /// In the VM: whether anything runs that should keep it awake
+    Busy {
+        /// Print it as JSON
+        #[arg(long)]
+        json: bool,
+    },
+    /// In the VM, after it wakes: set the clock, then sync the repositories
+    Wake {
+        /// Print progress as one JSON object per line
+        #[arg(long)]
+        json: bool,
+        /// The right time, in Unix seconds (the gateway sends the host's)
+        #[arg(long, value_name = "UNIX SECONDS")]
+        now: Option<u64>,
+    },
+    /// In the VM: upgrade packages, code-server and agents, if due
+    Maintain {
+        /// Print the result as JSON
+        #[arg(long)]
+        json: bool,
+        /// Run even when the last maintenance was recent
+        #[arg(long)]
+        force: bool,
+    },
+    /// In the VM: push agent alerts to your phone (the devbox-alerts service runs this)
+    Alerts {
+        #[command(subcommand)]
+        command: Option<AlertsCommand>,
     },
     /// Refresh the developer context for AI agents
     Context {
@@ -94,6 +132,12 @@ enum Command {
         #[arg(long)]
         print: bool,
     },
+}
+
+#[derive(Subcommand)]
+enum AlertsCommand {
+    /// Send a test push
+    Test,
 }
 
 #[derive(Subcommand)]
@@ -249,6 +293,10 @@ impl Command {
             Self::Password { .. } => "password",
             Self::Sync { .. } => "sync",
             Self::Context { .. } => "context",
+            Self::Busy { .. } => "busy",
+            Self::Wake { .. } => "wake",
+            Self::Maintain { .. } => "maintain",
+            Self::Alerts { .. } => "alerts",
         }
     }
 }
@@ -285,6 +333,52 @@ fn progress(event: &Event) -> Value {
     Value::Object(line)
 }
 
+/// Prints one step of a sync: a JSON line, or a line for people.
+fn print_event(event: &Event, json: bool, code_dir: &str, stdout: &mut dyn Write) {
+    // Whoever reads the output may stop reading; the sync goes on and the log has it all.
+    let _ = if json {
+        match serde_json::to_string(&progress(event)) {
+            Ok(line) => writeln!(stdout, "{line}"),
+            Err(_) => Ok(()),
+        }
+    } else {
+        match event {
+            Event::Start { local, new } => {
+                let repos =
+                    if *local == 1 { "1 repo".to_owned() } else { format!("{local} repos") };
+                let cloning = if *new > 0 { format!(", cloning {new}") } else { String::new() };
+                writeln!(stdout, "Syncing {repos} in {code_dir}{cloning}")
+            }
+            Event::Repo(result) => {
+                let icon = match result.status {
+                    SyncStatus::Updated | SyncStatus::Cloned => '↓',
+                    SyncStatus::Conflict => '⚠',
+                    SyncStatus::Error => '✕',
+                    SyncStatus::Current => '✓',
+                    SyncStatus::Skipped => '·',
+                };
+                writeln!(stdout, "  {icon} {:<30} {}", result.name, result.detail)
+            }
+            Event::Begin(_) | Event::Done => Ok(()),
+        }
+    };
+    let _ = stdout.flush();
+}
+
+/// Runs a sync while holding the lock, keeping its results for a `devbox wake` that waits.
+fn locked_sync(
+    system: &dyn System,
+    options: &devbox_sync::Options,
+    report: &mut dyn FnMut(&Event),
+) -> Result<Vec<devbox_sync::RepoResult>, devbox_sync::Error> {
+    let _lock = wake::SyncLock::take(system, &options.state_dir);
+    let results = devbox_sync::sync(system, options, report)?;
+    if options.only.is_none() {
+        wake::save_results(system, &options.state_dir, &results);
+    }
+    Ok(results)
+}
+
 /// `devbox sync`: every repository current, or exactly as it was. Repositories that could not
 /// be synced are reported, not failures of the command.
 fn sync(
@@ -297,43 +391,361 @@ fn sync(
     let mut options = devbox_sync::Options::from_env(system);
     options.only = repo;
     let code_dir = options.code_dir.display().to_string();
-    // Whoever reads the output may stop reading; the sync goes on and the log has it all.
-    let mut report = |event: &Event| {
-        let _ = if json {
-            match serde_json::to_string(&progress(event)) {
-                Ok(line) => writeln!(stdout, "{line}"),
-                Err(_) => Ok(()),
-            }
-        } else {
-            match event {
-                Event::Start { local, new } => {
-                    let repos =
-                        if *local == 1 { "1 repo".to_owned() } else { format!("{local} repos") };
-                    let cloning = if *new > 0 { format!(", cloning {new}") } else { String::new() };
-                    writeln!(stdout, "Syncing {repos} in {code_dir}{cloning}")
-                }
-                Event::Repo(result) => {
-                    let icon = match result.status {
-                        SyncStatus::Updated | SyncStatus::Cloned => '↓',
-                        SyncStatus::Conflict => '⚠',
-                        SyncStatus::Error => '✕',
-                        SyncStatus::Current => '✓',
-                        SyncStatus::Skipped => '·',
-                    };
-                    writeln!(stdout, "  {icon} {:<30} {}", result.name, result.detail)
-                }
-                Event::Begin(_) | Event::Done => Ok(()),
-            }
-        };
-        let _ = stdout.flush();
-    };
-    match devbox_sync::sync(system, &options, &mut report) {
+    let mut report = |event: &Event| print_event(event, json, &code_dir, stdout);
+    match locked_sync(system, &options, &mut report) {
         Ok(_) => ExitCode::SUCCESS,
         Err(error) => {
             let _ = writeln!(stderr, "devbox sync: {error}");
             ExitCode::from(EXIT_FAILED)
         }
     }
+}
+
+/// `devbox sync --list`: the repositories of the code directory, for the Rex actions.
+fn list_repos(
+    system: &dyn System,
+    json: bool,
+    stdout: &mut dyn Write,
+    stderr: &mut dyn Write,
+) -> ExitCode {
+    let options = devbox_sync::Options::from_env(system);
+    let names = match system.read_dir(&options.code_dir) {
+        Ok(names) => names,
+        Err(error) => {
+            let _ = writeln!(stderr, "devbox sync: {}: {error}", options.code_dir.display());
+            return ExitCode::from(EXIT_FAILED);
+        }
+    };
+    let repos: Vec<String> = names
+        .into_iter()
+        .filter(|name| !name.starts_with('.'))
+        .filter(|name| system.exists(&options.code_dir.join(name).join(".git")))
+        .collect();
+    let _ = if json {
+        let list: Vec<Value> = repos
+            .iter()
+            .map(|name| serde_json::json!({"name": name, "path": options.code_dir.join(name).display().to_string()}))
+            .collect();
+        writeln!(stdout, "{}", serde_json::json!({"repos": list, "v": SYNC_PROGRESS_VERSION}))
+    } else {
+        repos.iter().try_for_each(|name| writeln!(stdout, "{name}"))
+    };
+    ExitCode::SUCCESS
+}
+
+/// The owner's home, from `HOME`.
+fn home(system: &dyn System) -> PathBuf {
+    PathBuf::from(system.env("HOME").filter(|h| !h.is_empty()).unwrap_or_else(|| "/".to_owned()))
+}
+
+/// The dotfiles manifest's settings, or the defaults when there is none. A manifest that cannot
+/// be read is said on `stderr` and the defaults are used: nothing in the VM stops for it.
+fn manifest(system: &dyn System, stderr: &mut dyn Write) -> devbox_core::config::DotfilesManifest {
+    let dir = system
+        .env("DEVBOX_DOTFILES")
+        .filter(|d| !d.is_empty())
+        .map_or_else(|| home(system).join("dotfiles"), PathBuf::from);
+    let text =
+        system.read(&dir.join("devbox.toml")).map(|b| String::from_utf8_lossy(&b).into_owned());
+    let text = match text {
+        Ok(text) => text,
+        Err(_) => "version = 1\n".to_owned(),
+    };
+    match devbox_core::config::dotfiles_manifest("devbox.toml", &text) {
+        Ok(parsed) => parsed.value,
+        Err(error) => {
+            let _ = writeln!(stderr, "devbox: {error}; using the defaults");
+            #[allow(clippy::expect_used)]
+            devbox_core::config::dotfiles_manifest("devbox.toml", "version = 1\n")
+                .expect("the defaults are valid")
+                .value
+        }
+    }
+}
+
+/// Whether this is the VM: the program that does devbox's work as root there is installed, and
+/// the host's config is not.
+fn in_vm(system: &dyn System) -> bool {
+    system.exists(std::path::Path::new(maintain::ROOT))
+        && !system.exists(&Paths::from_env(system).etc.join("devbox.toml"))
+}
+
+/// `devbox status` in the VM: versions, the last sync and maintenance, what keeps it awake.
+fn vm_status(
+    system: &dyn System,
+    json: bool,
+    stdout: &mut dyn Write,
+    stderr: &mut dyn Write,
+) -> ExitCode {
+    use devbox_core::time::rfc3339;
+    let state_dir = devbox_sync::Options::from_env(system).state_dir;
+    let package = |name: &str| {
+        let command =
+            devbox_core::system::Command::new("dpkg-query", ["-W", "-f=${Version}", name]);
+        system
+            .run(&command)
+            .ok()
+            .filter(devbox_core::system::Output::success)
+            .map(|o| o.text().trim().to_owned())
+    };
+    let rex_answers = system
+        .run(&devbox_core::system::Command::new("rex", ["server", "status"]))
+        .is_ok_and(|o| o.success());
+    let results = wake::last_results(system, &state_dir);
+    let synced = wake::last_sync_at(system, &state_dir);
+    let maintenance: Option<Value> = system
+        .read(&state_dir.join("maintain.json"))
+        .ok()
+        .and_then(|data| serde_json::from_slice(&data).ok());
+    let found = busy::check(
+        system,
+        &busy::Options {
+            proc: PathBuf::from("/proc"),
+            state_dir: state_dir.clone(),
+            idle: manifest(system, stderr).idle,
+        },
+    );
+    let at = |secs: u64| rfc3339(i64::try_from(secs).unwrap_or(0));
+    let count = |status: SyncStatus| results.iter().filter(|r| r.status == status).count();
+    if json {
+        let value = serde_json::json!({
+            "busy": found.json(),
+            "maintain": maintenance,
+            "sync": {
+                "conflicts": count(SyncStatus::Conflict),
+                "errors": count(SyncStatus::Error),
+                "finished_at": synced,
+                "repos": results.len(),
+            },
+            "v": 1,
+            "versions": {
+                "code-server": package("code-server"),
+                "devbox": VERSION,
+                "rex": package("rex"),
+            },
+            "rex_server": rex_answers,
+        });
+        let _ = writeln!(stdout, "{value}");
+        return ExitCode::SUCCESS;
+    }
+    let none = || "not installed".to_owned();
+    let mut text = format!("devbox {VERSION}, in the VM\n");
+    let rex = package("rex").map_or_else(none, |v| {
+        format!(
+            "{v} ({})",
+            if rex_answers { "the server answers" } else { "the server does not answer" }
+        )
+    });
+    let _ = writeln!(text, "  rex           {rex}");
+    let _ = writeln!(text, "  code-server   {}", package("code-server").unwrap_or_else(none));
+    let sync_line = match synced {
+        None => "never".to_owned(),
+        Some(secs) => {
+            let mut line = format!("{} · {} repos", at(secs), results.len());
+            for (n, what) in
+                [(count(SyncStatus::Conflict), "conflict"), (count(SyncStatus::Error), "error")]
+            {
+                if n > 0 {
+                    let _ = write!(line, ", {n} {what}{}", if n == 1 { "" } else { "s" });
+                }
+            }
+            line
+        }
+    };
+    let _ = writeln!(text, "  last sync     {sync_line}");
+    let maintained = maintenance.as_ref().and_then(|m| {
+        let finished = m.get("finished_at")?.as_u64()?;
+        let ok = m.get("ok").and_then(Value::as_bool).unwrap_or(false);
+        Some(format!("{} · {}", at(finished), if ok { "ok" } else { "had problems" }))
+    });
+    let _ = writeln!(text, "  maintenance   {}", maintained.unwrap_or_else(|| "never".to_owned()));
+    let awake = if found.busy {
+        found.human().lines().map(|l| l.trim_start_matches("busy: ")).collect::<Vec<_>>().join("; ")
+    } else {
+        found.human().trim_end().to_owned()
+    };
+    let _ = writeln!(text, "  activity      {awake}");
+    let _ = write!(stdout, "{text}");
+    ExitCode::SUCCESS
+}
+
+/// `/proc`, or `DEVBOX_PROC` (for measuring on a machine that is not a VM).
+fn proc_dir(system: &dyn System) -> PathBuf {
+    system
+        .env("DEVBOX_PROC")
+        .filter(|p| !p.is_empty())
+        .map_or_else(|| PathBuf::from("/proc"), PathBuf::from)
+}
+
+/// `devbox busy`.
+fn busy(
+    system: &dyn System,
+    json: bool,
+    stdout: &mut dyn Write,
+    stderr: &mut dyn Write,
+) -> ExitCode {
+    let options = busy::Options {
+        proc: proc_dir(system),
+        state_dir: devbox_sync::Options::from_env(system).state_dir,
+        idle: manifest(system, stderr).idle,
+    };
+    let found = busy::check(system, &options);
+    let _ = if json {
+        writeln!(stdout, "{}", found.json())
+    } else {
+        write!(stdout, "{}", found.human())
+    };
+    ExitCode::SUCCESS
+}
+
+/// `devbox wake`: the clock, then the sync of the wake, or the results of the sync that runs.
+fn wake(
+    system: &dyn System,
+    json: bool,
+    now: Option<u64>,
+    stdout: &mut dyn Write,
+    stderr: &mut dyn Write,
+) -> ExitCode {
+    let started = system.monotonic();
+    let clock = wake::fix_clock(system, now);
+    let _ = if json {
+        writeln!(stdout, "{}", clock.json())
+    } else {
+        write!(stdout, "{}", clock.human())
+    };
+    let options = devbox_sync::Options::from_env(system);
+    let code_dir = options.code_dir.display().to_string();
+    let outcome = if wake::SyncLock::holder(system, &options.state_dir).is_some() {
+        // A sync runs already (the timer, the owner, an earlier wake): its results are this one's.
+        if json {
+            let _ =
+                writeln!(stdout, "{}", serde_json::json!({"type": "joined", "v": wake::VERSION}));
+        } else {
+            let _ = writeln!(stdout, "A sync is running; waiting for it");
+        }
+        wake::SyncLock::wait(system, &options.state_dir);
+        let results = wake::last_results(system, &options.state_dir);
+        print_event(&Event::Start { local: results.len(), new: 0 }, json, &code_dir, stdout);
+        for result in results {
+            print_event(&Event::Repo(result), json, &code_dir, stdout);
+        }
+        print_event(&Event::Done, json, &code_dir, stdout);
+        Ok(())
+    } else {
+        let mut report = |event: &Event| print_event(event, json, &code_dir, stdout);
+        locked_sync(system, &options, &mut report).map(|_| ())
+    };
+    let took_ms =
+        u64::try_from(system.monotonic().saturating_sub(started).as_millis()).unwrap_or(u64::MAX);
+    let error = outcome.err().map(|error| error.to_string());
+    if json {
+        let mut line = serde_json::json!({"ok": error.is_none(), "took_ms": took_ms, "type": "result", "v": wake::VERSION});
+        if let Some(error) = &error {
+            line["error"] = Value::from(error.as_str());
+        }
+        let _ = writeln!(stdout, "{line}");
+    }
+    match error {
+        None => ExitCode::SUCCESS,
+        Some(error) => {
+            let _ = writeln!(stderr, "devbox wake: {error}");
+            ExitCode::from(EXIT_FAILED)
+        }
+    }
+}
+
+/// Exit code of `devbox maintain` when something failed (and what could be was put back).
+pub const EXIT_MAINTENANCE_FAILED: u8 = 1;
+
+/// `devbox maintain`.
+fn maintain(
+    system: &dyn System,
+    json: bool,
+    force: bool,
+    stdout: &mut dyn Write,
+    stderr: &mut dyn Write,
+) -> ExitCode {
+    let config = manifest(system, stderr).maintain;
+    let options = maintain::Options {
+        home: home(system),
+        state_dir: devbox_sync::Options::from_env(system).state_dir,
+        every: devbox_core::config::duration(&config.every)
+            .unwrap_or(std::time::Duration::from_hours(24)),
+        force,
+    };
+    let report = maintain::maintain(system, &options);
+    let _ = if json {
+        writeln!(stdout, "{}", report.json())
+    } else {
+        write!(stdout, "{}", report.human())
+    };
+    if report.ok { ExitCode::SUCCESS } else { ExitCode::from(EXIT_MAINTENANCE_FAILED) }
+}
+
+/// The ntfy settings in the VM.
+fn ntfy_settings(system: &dyn System) -> Result<devbox_core::config::NtfySettings, String> {
+    let path = system
+        .env("DEVBOX_NTFY")
+        .filter(|p| !p.is_empty())
+        .map_or_else(|| home(system).join(".config/devbox/ntfy.toml"), PathBuf::from);
+    let data = system
+        .read(&path)
+        .map_err(|error| format!("{}: {error}; `devbox up` writes it", path.display()))?;
+    devbox_core::config::ntfy("ntfy.toml", &String::from_utf8_lossy(&data))
+        .map(|parsed| parsed.value)
+        .map_err(|error| error.to_string())
+}
+
+/// `devbox alerts`: follows Rex's events and pushes; `devbox alerts test`: one push.
+fn alerts(
+    system: &dyn System,
+    test: bool,
+    stdout: &mut dyn Write,
+    stderr: &mut dyn Write,
+) -> ExitCode {
+    let settings = match ntfy_settings(system) {
+        Ok(settings) => settings,
+        Err(why) => {
+            let _ = writeln!(stderr, "devbox alerts: {why}");
+            return ExitCode::from(EXIT_FAILED);
+        }
+    };
+    if test {
+        let mut message = devbox_core::ntfy::Message::new(
+            "devbox alerts work",
+            "Agent alerts from your devbox will look like this.",
+        );
+        message.tags = vec!["tada".to_owned()];
+        return match devbox_core::ntfy::publish(system, &settings, &message) {
+            Ok(()) => {
+                let _ = writeln!(stdout, "sent a test push to {}", settings.url);
+                ExitCode::SUCCESS
+            }
+            Err(error) => {
+                let _ = writeln!(stderr, "devbox alerts: {error}");
+                ExitCode::from(EXIT_FAILED)
+            }
+        };
+    }
+    let home = home(system);
+    let rules = alerts::Rules::from(&manifest(system, stderr).alerts, &home.display().to_string());
+    let mut watcher = alerts::Watcher::new(rules);
+    let mut open = || -> std::io::Result<Box<dyn std::io::BufRead>> {
+        let child = std::process::Command::new("rex")
+            .args(["events", "--all", "--json"])
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::piped())
+            .spawn()?;
+        let out = child.stdout.ok_or_else(|| std::io::Error::other("no output"))?;
+        Ok(Box::new(std::io::BufReader::new(out)))
+    };
+    let mut log = |line: &str| {
+        let _ = writeln!(stderr, "devbox alerts: {line}");
+        let _ = stderr.flush();
+    };
+    let _ = writeln!(stdout, "devbox alerts: following rex's events, pushing to {}", settings.url);
+    alerts::follow(system, &settings, &mut watcher, &mut open, &|| false, &mut log);
+    ExitCode::SUCCESS
 }
 
 /// Asks a question on the terminal and returns the line typed; `secret` hides what is typed.
@@ -534,7 +946,7 @@ fn shown(report: &impl render::Report, json: bool) -> String {
 
 /// `devbox status`, `doctor`, `ssh` and `password`: looking at a host that is set up, and
 /// changing what it lets in.
-fn maintain(
+fn inspect(
     system: &dyn System,
     command: &Command,
     stdout: &mut dyn Write,
@@ -684,10 +1096,16 @@ where
         Command::Down { destroy, dry_run, yes } => {
             down(system, (destroy, dry_run, yes), stdout, stderr)
         }
-        Command::Sync { json, repo } => sync(system, json, repo, stdout, stderr),
+        Command::Sync { list: true, json, .. } => list_repos(system, json, stdout, stderr),
+        Command::Sync { json, repo, .. } => sync(system, json, repo, stdout, stderr),
+        Command::Status { json } if in_vm(system) => vm_status(system, json, stdout, stderr),
+        Command::Busy { json } => busy(system, json, stdout, stderr),
+        Command::Wake { json, now } => wake(system, json, now, stdout, stderr),
+        Command::Maintain { json, force } => maintain(system, json, force, stdout, stderr),
+        Command::Alerts { command } => alerts(system, command.is_some(), stdout, stderr),
         Command::Context { commit, no_ai, print } => {
             context(system, (commit, no_ai, print), stdout, stderr)
         }
-        other => maintain(system, &other, stdout, stderr),
+        other => inspect(system, &other, stdout, stderr),
     }
 }

@@ -22,3 +22,9 @@ dir = "context"
 
 [sync]
 exclude = ["old-*"]
+
+[idle]
+ignore = ["less", "man", "top", "htop", "btop", "watch", "lazygit"]
+
+[rex]
+actions = "rex/actions.lua"
