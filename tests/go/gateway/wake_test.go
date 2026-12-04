@@ -338,7 +338,7 @@ func TestAWakeDuringAStopWaitsThenStarts(t *testing.T) {
 	}
 }
 
-// REDESIGN.md §6a: `devbox update` does not wake a sleeping VM, so the VM gets the devbox of the
+// ARCHITECTURE.md § Automatic updates: `devbox update` does not wake a sleeping VM, so the VM gets the devbox of the
 // new release at its next wake, before `devbox wake` runs, over the gateway's own SSH.
 func TestAVMThatSleptThroughAnUpdateGetsTheReleaseAtItsNextWake(t *testing.T) {
 	release := filepath.Join(t.TempDir(), "releases", "v2.1.0", "devbox")

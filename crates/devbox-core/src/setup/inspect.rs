@@ -415,7 +415,7 @@ fn public_address(system: &dyn System) -> Option<String> {
     address.parse::<std::net::Ipv4Addr>().is_ok().then_some(address)
 }
 
-/// What only the internet sees (REDESIGN.md §6, step 7): the SSH host's record points at this
+/// What only the internet sees (ARCHITECTURE.md § Setup): the SSH host's record points at this
 /// server's public address, and port 22 there is the gateway (the router forwards it to port
 /// 2222), which answers with the host key the owner's computers pin.
 fn outside_checks(system: &dyn System, paths: &Paths, config: &Value, checks: &mut Checks) {

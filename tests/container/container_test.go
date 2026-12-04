@@ -347,7 +347,7 @@ func TestOpenSSHThroughTheGatewayToARealSSHD(t *testing.T) {
 	}
 }
 
-// REDESIGN.md §4 and §10 (M4): the real Rex client, through `rex __internal dial-stdio` relayed by
+// ARCHITECTURE.md § The gateway's SSH server: the real Rex client, through `rex __internal dial-stdio` relayed by
 // the gateway, across a wake: its protocol arrives intact, and the session it made is there
 // after the VM sleeps and wakes again.
 func TestTheRealRexClientThroughTheGatewayAcrossAWake(t *testing.T) {

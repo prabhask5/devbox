@@ -23,10 +23,10 @@ moment stops, as with any reboot.
 
 ## 1. Before you start
 
-- **The gateway.** Nothing in this tree installs or runs `devbox-gateway`; it is in each release,
-  and running it as a host service is designed in [REDESIGN.md](../REDESIGN.md) §4. Until
-  `devbox up` has run, a gateway is healthy and says "devbox is not set up yet"; it does not touch
-  the VM or your route.
+- **The gateway.** `devbox up` installs `devbox-gateway` as a host service
+  (`devbox-gateway.service`): HTTP on Traefik's Docker network, SSH on port 2222. Until `up` has
+  configured it, a gateway is healthy and says "devbox is not set up yet"; it does not touch the
+  VM or your route.
 - **Disk.** Sleeping saves the VM's memory to the storage pool: have its memory plus 1 GiB free.
 - **A snapshot,** if you want one more way back: `incus snapshot create devbox before-devbox`.
 - **Your dotfiles,** if you keep any: give them a `devbox.toml` first ([dotfiles.md](dotfiles.md),

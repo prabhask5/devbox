@@ -5,7 +5,7 @@ import (
 	"time"
 )
 
-// The SSH server faces the internet (REDESIGN.md §4). Before a connection has logged in it
+// The SSH server faces the internet (ARCHITECTURE.md § The gateway's SSH server). Before a connection has logged in it
 // costs the gateway little and learns nothing: each address may try a few times a minute and
 // have a few connections in the middle of logging in; an address that keeps failing is banned
 // for a while; and the server takes only so many connections at once.

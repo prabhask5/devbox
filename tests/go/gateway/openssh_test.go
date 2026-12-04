@@ -274,7 +274,7 @@ func TestOpenSSHIsShownTheWakeOfASleepingDevbox(t *testing.T) {
 	}
 
 	// Without a terminal: the command waits, and gets nothing but what the VM sends
-	// (REDESIGN.md §4: the Rex app speaks its own protocol on such a channel).
+	// (ARCHITECTURE.md § The gateway's SSH server: the Rex app speaks its own protocol on such a channel).
 	put()
 	stdout, stderr, code := o.run("", "ssh", "devbox", "echo from the VM")
 	if stdout != "from the VM\n" || code != 0 || stderr != "" {

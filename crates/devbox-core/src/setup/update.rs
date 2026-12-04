@@ -1,4 +1,4 @@
-//! `devbox update` (REDESIGN.md §6a): the newest release of devbox, checked against its
+//! `devbox update` (ARCHITECTURE.md § Automatic updates): the newest release of devbox, checked against its
 //! `SHA256SUMS` (and its build attestation, where `gh` can check one), installed beside the
 //! release in use, then set up by its own `devbox up`. If that fails, the release before is put
 //! back. Every run's result goes to the Uptime Kuma push monitor "Devbox updates", and is kept

@@ -2,7 +2,7 @@
 //! and setting the clock after a restore.
 //!
 //! The gateway runs `devbox wake --json --now <unix seconds>` over SSH as soon as the VM answers
-//! (REDESIGN.md §4): it sets the clock if the VM's is off (a restored VM's clock is where it was
+//! (ARCHITECTURE.md § Gateway): it sets the clock if the VM's is off (a restored VM's clock is where it was
 //! when it went to sleep), then runs a sync, or waits for the one already running and reports
 //! what it did.
 

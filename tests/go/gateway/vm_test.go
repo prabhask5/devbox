@@ -19,7 +19,7 @@ import (
 	incusfake "github.com/prabhask5/devbox/tests/fakes/incus"
 )
 
-// What the gateway runs in the VM over its own SSH (REDESIGN.md §4 and §6a): `devbox busy` for
+// What the gateway runs in the VM over its own SSH (ARCHITECTURE.md § Gateway and § Automatic updates): `devbox busy` for
 // the idle decision, `devbox maintain` before a sleep, `rex server status` and `devbox wake`
 // during a wake. The VM is the fake sshd with the stand-ins of tests/fakes/vmcmd; a test
 // replaces a stand-in to make the VM say something else.

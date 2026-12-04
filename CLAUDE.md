@@ -1,6 +1,6 @@
 # devbox
 
-Context for anyone, person or AI, who works on this code. **[REDESIGN.md](REDESIGN.md) is the plan for v2 and wins wherever another document or the code disagrees with it.** What devbox does for its user is in `README.md` and `docs/`; how every part works in [ARCHITECTURE.md](ARCHITECTURE.md); what Rex and the real server were measured to do in [docs/notes/rex.md](docs/notes/rex.md); how to test in `tests/README.md`; the commands in `docs/development.md`. This file is the rules and the reasons that are not visible in the code. When the code and a document disagree, fix one of them in the same change.
+Context for anyone, person or AI, who works on this code. What devbox does for its user is in `README.md` and `docs/`; how every part works and why in [ARCHITECTURE.md](ARCHITECTURE.md), including what Rex, Incus and ntfy were measured to do (§ Outside programs, as measured); how to test in `tests/README.md`; the commands in `docs/development.md`. This file is the rules and the reasons that are not visible in the code. When the code and a document disagree, fix one of them in the same change.
 
 ## 1. What it is
 
@@ -16,11 +16,11 @@ The pillars, used to break ties:
 
 Not in scope: several users, several VMs per host (instance names are configurable everywhere so this can come), Kubernetes, other hypervisors, Windows or macOS as the server, devbox's own phone app (Rex is the app), hosting a model.
 
-## 2. Status and how the work goes
+## 2. How the work goes
 
-v2 is built milestone by milestone (REDESIGN.md §10 lists them and says which are done): **one branch and one pull request per milestone**, each green on `ci / required`, squash-merged. **The v1 code that was carried over was never run on the real server: treat it as unverified** until the live QA at the end. Nothing touches the owner's server, and nothing is pushed to moi, without the owner's go-ahead; moi (`../moi`) is only read, for the `devbox-core` API it uses, until its own milestone.
+One focused branch and one pull request per change, green on `ci / required`, squash-merged. Every merge that changes shipped code becomes a release that hosts install the next morning (§ 7), so `main` is always releasable. Nothing in development touches a real server, and moi (`../moi`) is only read, for the `devbox-core` API it uses; a change moi needs is its own pull request there, after devbox's crates are published.
 
-The user-facing docs (`README.md`, `docs/`) describe what the tree does now, and `scripts/check-hygiene.sh` refuses milestone names and provisional wording in them; what is coming belongs in REDESIGN.md and ARCHITECTURE.md.
+The user-facing docs (`README.md`, `docs/`) describe what the tree does now, and `scripts/check-hygiene.sh` refuses milestone names and provisional wording in them. What is not built yet is an issue, not a paragraph.
 
 ## 3. Components
 
@@ -58,7 +58,7 @@ scripts/build-boot.sh      # after changing web/gateway-ui: rebuilds the committ
 
 How a change goes:
 
-1. Read the part of REDESIGN.md and ARCHITECTURE.md for what you touch. Decide what the behaviour should be before writing code; design to the measured facts in `docs/notes/rex.md`.
+1. Read the section of ARCHITECTURE.md for what you touch. Decide what the behaviour should be before writing code; design to the measured facts in its § Outside programs, as measured.
 2. Write the test first, in `tests/`, against the fakes. Then make it pass.
 3. `scripts/ci.sh` green.
 4. Update `README.md`, `docs/` and ARCHITECTURE.md for what changed, and this file for what the next developer must know.
@@ -68,10 +68,10 @@ Rules:
 - **Never run devbox, its tests or its scripts against the real system of the machine you are on**: no real Incus socket, `systemctl`, firewall, Traefik files or `/etc`. All OS access goes through an interface with a real and a fake implementation (Go `internal/sys`; Rust `devbox_core::system::System`).
 - **Tests live in `tests/`**; only small unit tests of pure functions sit next to the code.
 - **Interfaces do not change casually**: `/__devbox/*`, every `--json` output, the health strings (monitors match on them), the config files, and the names of a release's files. Each is held by golden tests.
-- **Non-pty SSH channels get no bytes the VM did not send.** The Rex app speaks its own protocol over `exec` channels; one stray byte breaks it. Held channels are released together at one ready moment (REDESIGN.md §4).
+- **Non-pty SSH channels get no bytes the VM did not send.** The Rex app speaks its own protocol over `exec` channels; one stray byte breaks it. Held channels are released together at one ready moment (ARCHITECTURE.md § The gateway's SSH server).
 - **The look of the boot screen is fixed** by the baselines in `tests/e2e/visual/`. A change to them is a design change and is called out in the pull request.
 - **A test is never weakened to make it pass** without saying why. A flaky test is a bug until shown otherwise.
-- **What an outside program does is checked against that program** and written down in section 5 (or `docs/notes/`) with its version. "The tests pass" is a claim about the fakes.
+- **What an outside program does is checked against that program** and written down in section 5 and ARCHITECTURE.md § Outside programs, with its version. "The tests pass" is a claim about the fakes.
 - Never commit secrets; fixtures use values that start with `FAKE`, `example.com`, the user `dev`.
 - Go: standard library first, no cgo (static binaries), `gofmt`, `go vet`, `golangci-lint`, `staticcheck`, `deadcode`, `govulncheck`. Rust: stable, edition 2024, `clippy -D warnings`, `cargo deny`, `thiserror` in libraries, `#![forbid(unsafe_code)]`. TypeScript: strict, `eslint`, `prettier`, `knip`.
 - `scripts/check-hygiene.sh` (in `static`) fails on debug output, to-do markers, stray or large files, skipped tests without a reason, Actions not pinned by commit, an unexpected top-level path, and personal identifiers (the list is the `HYGIENE_DENYLIST` CI secret, so that it is not committed).
@@ -80,7 +80,7 @@ Rules:
 
 Recorded with the evidence and the version it was checked against. Re-check when the program changes; a wrong assumption here is a bug no test of ours catches.
 
-**Rex** (1.0.1, iOS app 1.0.0, measured 2026-12-03; the client and server checked in `tests/container` 2026-12-04): everything is in [docs/notes/rex.md](docs/notes/rex.md). The parts the design leans on: the app uses one SSH connection with two non-pty `exec` channels running `rex __internal dial-stdio`, no forwarding; it closes the connection within about 10 s of being backgrounded and reconnects within 1 s of being foregrounded, never in the background; during a held wake it shows "Reconnecting" and waits at least 60 s; Rex terminals are real ptys under `rex server run`, whose `tpgid` names the foreground program. From its docs (not yet checked against the app): config in `~/.config/rex/init.lua` (Lua 5.1, `rex config reload`), actions with `rex.action{…}`, events wrapped as `session_event` > `block_event`; the fields of a program status `record` are undocumented, and there is no `rex://` deep link.
+**Rex** (1.0.1, iOS app 1.0.0, measured 2026-12-03; the client and server checked in `tests/container` 2026-12-04): everything is in ARCHITECTURE.md § Outside programs, as measured. The parts the design leans on: the app uses one SSH connection with two non-pty `exec` channels running `rex __internal dial-stdio`, no forwarding; it closes the connection within about 10 s of being backgrounded and reconnects within 1 s of being foregrounded, never in the background; during a held wake it shows "Reconnecting" and waits at least 60 s; Rex terminals are real ptys under `rex server run`, whose `tpgid` names the foreground program. From its docs (not yet checked against the app): config in `~/.config/rex/init.lua` (Lua 5.1, `rex config reload`), actions with `rex.action{…}`, events wrapped as `session_event` > `block_event`; the fields of a program status `record` are undocumented, and there is no `rex://` deep link.
 
 **ntfy** (iOS, 2026-12-03): publishing again with the same `X-Sequence-ID` leaves two notifications instead of replacing the first. So the "devbox is ready" message has a sequence ID of its own, and the waking one is cleared just before it.
 
