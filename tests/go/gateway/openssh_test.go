@@ -13,8 +13,6 @@ import (
 	"strings"
 	"testing"
 	"time"
-
-	"github.com/prabhask5/devbox/internal/gateway"
 )
 
 // openssh is a computer with the real OpenSSH client and nothing else: `ssh devbox` goes
@@ -265,7 +263,7 @@ func TestOpenSSHForwardsPortsAndItsAgentThroughTheGateway(t *testing.T) {
 }
 
 func TestOpenSSHIsShownTheWakeOfASleepingDevbox(t *testing.T) {
-	h := start(t, stoppedVM(true), withTimings(func(t *gateway.Timings) { t.SSHTimeout = 20 * time.Second }))
+	h := start(t, stoppedVM(true), withConfig("[ssh]\nwake_timeout = \"20s\""))
 	h.vm.sshd.Up.Store(true)
 	// Let in while the VM sleeps; newOpenSSH's first connection is what wakes it.
 	h.incus.SetInstance("devbox", "Running", false)
@@ -275,10 +273,11 @@ func TestOpenSSHIsShownTheWakeOfASleepingDevbox(t *testing.T) {
 		eventually(t, "the VM to be asleep", func() bool { status, _ := h.incus.Instance("devbox"); return status == "Stopped" })
 	}
 
-	// Without a terminal: two lines on standard error, and the command's own output untouched.
+	// Without a terminal: the command waits, and gets nothing but what the VM sends
+	// (REDESIGN.md §4: the Rex app speaks its own protocol on such a channel).
 	put()
 	stdout, stderr, code := o.run("", "ssh", "devbox", "echo from the VM")
-	if stdout != "from the VM\n" || code != 0 || !regexp.MustCompile(`^devbox: waking the VM \(about \d+s\)…\ndevbox: ready in \d+\.\ds\n$`).MatchString(stderr) {
+	if stdout != "from the VM\n" || code != 0 || stderr != "" {
 		t.Errorf("exec on a sleeping devbox: stdout %q, stderr %q, exit %d", stdout, stderr, code)
 	}
 	// On a terminal: the screen, then the shell.

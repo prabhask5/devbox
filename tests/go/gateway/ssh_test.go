@@ -14,7 +14,10 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -40,11 +43,14 @@ func newKey(t testing.TB) (ssh.Signer, string) {
 
 func (h *harness) sshFile(name string) string { return filepath.Join(h.stateDir, "ssh", name) }
 
+// authorizedKeys is the keys the gateway lets in: /etc/devbox/authorized_keys.
+func (h *harness) authorizedKeys() string { return filepath.Join(h.configDir, "authorized_keys") }
+
 // authorize rewrites the gateway's authorized_keys, as `devbox ssh keys` does.
 func (h *harness) authorize(lines ...string) {
 	h.t.Helper()
-	path := h.sshFile("authorized_keys")
-	if err := os.WriteFile(path+".new", []byte(strings.Join(lines, "\n")+"\n"), 0o600); err != nil {
+	path := h.authorizedKeys()
+	if err := os.WriteFile(path+".new", []byte(strings.Join(lines, "\n")+"\n"), 0o640); err != nil {
 		h.t.Fatal(err)
 	}
 	if err := os.Rename(path+".new", path); err != nil {
@@ -124,7 +130,7 @@ func run(t testing.TB, client *ssh.Client, command string) (stdout, stderr strin
 func TestSSHKeysAreMadeOnTheFirstStartAndKept(t *testing.T) {
 	h := start(t)
 	modes := map[string]os.FileMode{
-		"host_ed25519_key": 0o600, "host_ed25519_key.pub": 0o644, "upstream_ed25519_key": 0o600, "upstream_ed25519_key.pub": 0o644, "authorized_keys": 0o600,
+		"host_ed25519_key": 0o600, "host_ed25519_key.pub": 0o644, "upstream_ed25519_key": 0o600, "upstream_ed25519_key.pub": 0o644,
 	}
 	before := map[string]string{}
 	for name, mode := range modes {
@@ -137,6 +143,11 @@ func TestSSHKeysAreMadeOnTheFirstStartAndKept(t *testing.T) {
 	}
 	if dir, _ := os.Stat(filepath.Join(h.stateDir, "ssh")); dir.Mode().Perm() != 0o700 {
 		t.Errorf("the directory: %v", dir.Mode())
+	}
+	// The keys it lets in are devbox's config, which it only reads: none until `devbox ssh keys
+	// add` writes the file.
+	if _, err := os.Stat(h.authorizedKeys()); !os.IsNotExist(err) {
+		t.Errorf("the gateway made %s: %v", h.authorizedKeys(), err)
 	}
 	if !strings.HasPrefix(before["host_ed25519_key"], "-----BEGIN OPENSSH "+"PRIVATE KEY-----") || !strings.HasPrefix(before["host_ed25519_key.pub"], "ssh-ed25519 AAAA") ||
 		!strings.HasSuffix(before["upstream_ed25519_key.pub"], " devbox-gateway\n") || before["host_ed25519_key"] == before["upstream_ed25519_key"] {
@@ -220,7 +231,7 @@ func TestOnlyAPairedKeyOfTheVMUserGetsInAndNothingElseWakesTheVM(t *testing.T) {
 	refused("a key that was removed", vmUser, paired)
 }
 
-func TestAWaitingConnectionIsToldAndItsSessionRunsWhenTheVMAnswers(t *testing.T) {
+func TestAWaitingCommandGetsNothingButWhatTheVMSendsAndRunsWhenTheVMAnswers(t *testing.T) {
 	h := start(t, stoppedVM(true))
 	h.vm.sshd.Up.Store(false) // the VM comes up before its SSH server does
 	client := h.mustSSH(h.pair())
@@ -236,10 +247,11 @@ func TestAWaitingConnectionIsToldAndItsSessionRunsWhenTheVMAnswers(t *testing.T)
 	if err := session.Start(`printf '%s' "$DEVBOX_TEST"; exit 4`); err != nil {
 		t.Fatal(err)
 	}
-	// Opened and asked for, with nothing behind it yet.
-	eventually(t, "the first line on standard error", func() bool { return strings.HasPrefix(errOut.String(), "devbox: waking the VM (about ") })
-	if h.vm.sshd.Connections() != 0 || out.String() != "" {
-		t.Fatalf("before sshd answers: %d connections to it, stdout %q", h.vm.sshd.Connections(), out.String())
+	// Opened and asked for, with nothing behind it yet, and nothing said on it.
+	eventually(t, "the wake", func() bool { return h.status().Wake != nil })
+	never(t, "a byte on a channel without a terminal before the VM sends one", func() bool { return out.String()+errOut.String() != "" })
+	if h.vm.sshd.Connections() != 0 {
+		t.Fatalf("before sshd answers: %d connections to it", h.vm.sshd.Connections())
 	}
 	h.vm.sshd.Up.Store(true)
 	var exit *ssh.ExitError
@@ -249,7 +261,7 @@ func TestAWaitingConnectionIsToldAndItsSessionRunsWhenTheVMAnswers(t *testing.T)
 	if out.String() != "sent before the VM was there" {
 		t.Errorf("stdout: %q", out.String())
 	}
-	if !regexp.MustCompile(`^devbox: waking the VM \(about \d+s\)…\ndevbox: ready in \d+\.\ds\n$`).MatchString(errOut.String()) {
+	if errOut.String() != "" {
 		t.Errorf("stderr: %q", errOut.String())
 	}
 	if got := kinds(h.incus.StateChanges()); len(got) != 1 || got[0] != "start stateful=true" {
@@ -262,6 +274,99 @@ func TestAWaitingConnectionIsToldAndItsSessionRunsWhenTheVMAnswers(t *testing.T)
 	// A second session on the same connection goes straight through, with nothing added.
 	if stdout, stderr, status := run(t, client, "printf out; printf err >&2; exit 3"); stdout != "out" || stderr != "err" || status != 3 {
 		t.Errorf("an awake VM: stdout %q, stderr %q, exit %d", stdout, stderr, status)
+	}
+}
+
+// REDESIGN.md §4 and §11: the Rex app opens a connection with exec channels that have no
+// terminal, and retries a slow one. They are held until Rex answers in the VM and then all go
+// at one moment; a terminal on the same wake does not wait for Rex; a channel after that
+// moment does not wait at all.
+func TestTheRexAppsChannelsAreHeldUntilRexAnswersAndReleasedTogether(t *testing.T) {
+	h := start(t, stoppedVM(true), withTimings(func(t *gateway.Timings) { t.RexTimeout = 20 * time.Second }))
+	var rexUp atomic.Bool
+	var mu sync.Mutex
+	var dialed []time.Time
+	h.program("rex", func(args []string) (string, uint32) {
+		if args[0] == "server" {
+			if rexUp.Load() {
+				return "", 0
+			}
+			return "", 1
+		}
+		mu.Lock()
+		dialed = append(dialed, time.Now())
+		mu.Unlock()
+		return "from rex\n", 0
+	})
+	dials := func() int {
+		mu.Lock()
+		defer mu.Unlock()
+		return len(dialed)
+	}
+	signer := h.pair()
+	type result struct {
+		out, errOut string
+		err         error
+	}
+	results := make(chan result, 4)
+	dial := func(client *ssh.Client) {
+		session, err := client.NewSession()
+		if err != nil {
+			results <- result{err: err}
+			return
+		}
+		defer session.Close()
+		var out, errOut bytes.Buffer
+		session.Stdout, session.Stderr = &out, &errOut
+		err = session.Run("rex __internal dial-stdio")
+		results <- result{out.String(), errOut.String(), err}
+	}
+	for range 2 { // a retried connection, two channels on each
+		client := h.mustSSH(signer)
+		go dial(client)
+		go dial(client)
+	}
+	eventually(t, "the wake to wait for Rex", func() bool {
+		w := h.status().Wake
+		return w != nil && w.Current != nil && *w.Current == gateway.StepRex
+	})
+
+	// A terminal goes as soon as the VM's SSH server answers.
+	terminal, err := h.mustSSH(signer).NewSession()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := terminal.RequestPty("xterm-256color", 24, 80, ssh.TerminalModes{}); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := terminal.Output("echo terminal"); err != nil || !strings.Contains(string(out), "terminal") {
+		t.Fatalf("a terminal during the wait for Rex: %q, %v", out, err)
+	}
+	never(t, "a held channel to reach the VM before Rex answers", func() bool { return dials() > 0 })
+
+	rexUp.Store(true)
+	for range 4 {
+		r := <-results
+		if r.err != nil || r.out != "from rex\n" || r.errOut != "" {
+			t.Errorf("a held channel: stdout %q, stderr %q, %v", r.out, r.errOut, r.err)
+		}
+	}
+	mu.Lock()
+	first, last := slices.MinFunc(dialed, time.Time.Compare), slices.MaxFunc(dialed, time.Time.Compare)
+	mu.Unlock()
+	if spread := last.Sub(first); spread > 250*time.Millisecond {
+		t.Errorf("the held channels went %s apart, not together", spread)
+	}
+
+	// After the moment, nothing waits.
+	go dial(h.mustSSH(signer))
+	select {
+	case r := <-results:
+		if r.err != nil || r.out != "from rex\n" {
+			t.Errorf("a channel after the release: %q, %v", r.out, r.err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Error("a channel after the release waited")
 	}
 }
 
@@ -316,11 +421,12 @@ func TestATerminalIsShownTheWakeAndThenTheShell(t *testing.T) {
 }
 
 func TestAVMThatDoesNotAnswerIsSaidSoWithExit255(t *testing.T) {
-	h := start(t, withTimings(func(t *gateway.Timings) { t.SSHTimeout = 300 * time.Millisecond }))
+	h := start(t, withConfig("[ssh]\nwake_timeout = \"300ms\""))
 	h.vm.sshd.Up.Store(false)
 	client := h.mustSSH(h.pair())
 	stdout, stderr, status := run(t, client, "echo never")
-	if stdout != "" || status != 255 || !regexp.MustCompile(`^devbox: waking the VM \(about \d+s\)…\ndevbox: wake failed: the VM's SSH server did not answer in 300ms\n$`).MatchString(stderr) {
+	// Without a terminal, the reason is in the log, not on the channel.
+	if stdout != "" || status != 255 || stderr != "" {
 		t.Errorf("stdout %q, stderr %q, exit %d", stdout, stderr, status)
 	}
 }
@@ -337,7 +443,7 @@ func TestAVMThatRefusesTheGatewayOrChangedItsKeyIsAHealthProblem(t *testing.T) {
 	upstream, _ := os.ReadFile(h.sshFile("upstream_ed25519_key.pub"))
 	h.vm.sshd.Forget()
 	_, stderr, status := run(t, h.mustSSH(signer), "echo no")
-	if status != 255 || stderr != "devbox: wake failed: the VM rejected the gateway's SSH key; run `devbox up` on the server\n" {
+	if status != 255 || stderr != "" || !strings.Contains(h.logs.String(), "the VM rejected the gateway's SSH key; run `devbox up` on the server") {
 		t.Errorf("stderr %q, exit %d", stderr, status)
 	}
 	if got := problems(); len(got) != 1 || got[0] != "the VM rejected the gateway's SSH key" {
@@ -352,7 +458,7 @@ func TestAVMThatRefusesTheGatewayOrChangedItsKeyIsAHealthProblem(t *testing.T) {
 	// The VM answers with another host key than the one `devbox up` recorded.
 	h.vm.sshd.NewHostKey()
 	_, stderr, status = run(t, h.mustSSH(signer), "echo no")
-	if status != 255 || !strings.HasPrefix(stderr, "devbox: wake failed: the VM's SSH host key is not the one `devbox up` recorded") {
+	if status != 255 || stderr != "" || !strings.Contains(h.logs.String(), "the VM's SSH host key is not the one `devbox up` recorded") {
 		t.Errorf("stderr %q, exit %d", stderr, status)
 	}
 	if got := problems(); len(got) != 1 || got[0] != "the VM's SSH host key changed" {
@@ -514,16 +620,16 @@ func TestSSHFailsClosedWhenItsFilesAreNotPrivate(t *testing.T) {
 	_ = h.mustSSH(signer).Close()
 
 	// Anybody could add a key to a file others may write: nobody gets in from it.
-	if err := os.Chmod(h.sshFile("authorized_keys"), 0o666); err != nil {
+	if err := os.Chmod(h.authorizedKeys(), 0o666); err != nil {
 		t.Fatal(err)
 	}
 	eventually(t, "the warning", func() bool {
-		return strings.Contains(h.logs.String(), "ssh/authorized_keys is writable by others (mode 0666): no key is accepted until it is chmod 600")
+		return strings.Contains(h.logs.String(), h.authorizedKeys()+" is writable by others (mode 0666): no key is accepted until it is chmod 640")
 	})
 	if _, err := ssh.Dial("tcp", h.sshAddr, h.clientConfig(vmUser, signer)); err == nil {
 		t.Fatal("a key from a file anybody can write was accepted")
 	}
-	if err := os.Chmod(h.sshFile("authorized_keys"), 0o600); err != nil {
+	if err := os.Chmod(h.authorizedKeys(), 0o640); err != nil {
 		t.Fatal(err)
 	}
 	_ = h.mustSSH(signer).Close()

@@ -1,7 +1,7 @@
 //! `devbox ssh keys` and `devbox ssh status`: the computers that may log in through the
-//! gateway's SSH server, and how that server stands. The keys are the
-//! lines of `ssh/authorized_keys` in the gateway's state directory, which the gateway reads
-//! again whenever it changes; the file keeps its owner and stays private.
+//! gateway's SSH server, and how that server stands. The keys are the lines of
+//! `/etc/devbox/authorized_keys`, which the gateway reads again whenever it changes. The file
+//! belongs to root and is readable by the gateway's group (`authorized_keys_owner`).
 
 use std::fmt::Write as _;
 use std::path::Path;
@@ -89,14 +89,8 @@ fn io(path: &Path) -> impl Fn(std::io::Error) -> SetupError + '_ {
 }
 
 /// The lines of the gateway's `authorized_keys` that are keys.
-fn lines(system: &dyn System, paths: &Paths) -> Result<Vec<Line>, SetupError> {
-    let path = paths.gateway_ssh().join("authorized_keys");
-    let Some(text) = read(system, &path) else {
-        return fail(format!(
-            "{} is not there: the gateway makes it when it starts. Start the gateway from this version of devbox, then run this again.",
-            path.display()
-        ));
-    };
+fn lines(system: &dyn System, paths: &Paths) -> Vec<Line> {
+    let text = read(system, &paths.authorized_keys()).unwrap_or_default();
     let mut found = Vec::new();
     for line in
         text.lines().map(str::trim).filter(|line| !line.is_empty() && !line.starts_with('#'))
@@ -110,7 +104,7 @@ fn lines(system: &dyn System, paths: &Paths) -> Result<Vec<Line>, SetupError> {
         };
         found.push(Line { key: format!("{kind} {blob}"), name: name.to_owned(), paired });
     }
-    Ok(found)
+    found
 }
 
 /// What `ssh-keygen -l` says of a key: its size in bits, its fingerprint and its kind.
@@ -169,17 +163,45 @@ fn ssh_host(system: &dyn System, paths: &Paths) -> Result<(Value, String), Setup
 ///
 /// # Errors
 ///
-/// When the host is not set up or the gateway has not made its key file yet.
+/// When the host is not set up.
 pub fn keys(system: &dyn System, options: &SshOptions) -> Result<SshKeysReport, SetupError> {
     let (_, host) = ssh_host(system, &options.paths)?;
-    let lines = lines(system, &options.paths)?;
+    let lines = lines(system, &options.paths);
     Ok(SshKeysReport { v: 1, host, keys: listed(system, &options.paths, &lines) })
 }
 
-/// Writes the key file: private, and owned by whoever owned it (the gateway).
+/// The group the gateway runs in, which may read the key file: its id, when it exists.
+fn gateway_group(system: &dyn System) -> Option<u32> {
+    let output = system.run(&Command::new("getent", ["group", "devbox-gateway"])).ok()?;
+    if !output.success() {
+        return None;
+    }
+    output.text().split(':').nth(2)?.trim().parse().ok()
+}
+
+/// Writes the key file as `authorized_keys_owner` says.
+pub(crate) fn write_authorized_keys(
+    system: &dyn System,
+    paths: &Paths,
+    text: &str,
+) -> Result<(), SetupError> {
+    let path = paths.authorized_keys();
+    // Whoever owned it keeps it; a new one is root's, readable by the gateway's group. Nobody
+    // else may write it: the gateway lets nobody in from a file others could change.
+    let owner = system
+        .metadata(&path)
+        .map(|meta| (meta.uid, meta.gid))
+        .ok()
+        .or_else(|| gateway_group(system).map(|gid| (0, gid)));
+    system.write(&path, text.as_bytes(), 0o640).map_err(io(&path))?;
+    if let Some((uid, gid)) = owner {
+        system.set_owner(&path, uid, gid).map_err(io(&path))?;
+    }
+    Ok(())
+}
+
+/// Writes the key file.
 fn store(system: &dyn System, paths: &Paths, lines: &[Line]) -> Result<(), SetupError> {
-    let path = paths.gateway_ssh().join("authorized_keys");
-    let owner = system.metadata(&path).map(|meta| (meta.uid, meta.gid)).ok();
     let mut text = String::new();
     for line in lines {
         text.push_str(&line.key);
@@ -193,11 +215,7 @@ fn store(system: &dyn System, paths: &Paths, lines: &[Line]) -> Result<(), Setup
         }
         text.push('\n');
     }
-    system.write(&path, text.as_bytes(), 0o600).map_err(io(&path))?;
-    if let Some((uid, gid)) = owner {
-        system.set_owner(&path, uid, gid).map_err(io(&path))?;
-    }
-    Ok(())
+    write_authorized_keys(system, paths, &text)
 }
 
 /// `devbox ssh keys add`: lets a key in without pairing. `key` is a public key line or a file
@@ -224,6 +242,13 @@ pub fn add_key(
         .map(str::trim)
         .filter(|line| !line.is_empty() && !line.starts_with('#'))
         .collect();
+    // A fingerprint names a key but is not one: it cannot be checked against what a computer
+    // proves when it logs in.
+    if given.iter().any(|line| line.starts_with("SHA256:") || line.starts_with("MD5:")) {
+        return fail(
+            "that is a key's fingerprint, not the key: give the public key itself (the line in ~/.ssh/id_ed25519.pub on that computer).",
+        );
+    }
     let [line] = given.as_slice() else {
         return fail(
             "give one public key: a line like `ssh-ed25519 AAAA… name`, or a file that holds one (~/.ssh/id_ed25519.pub).",
@@ -260,7 +285,7 @@ pub fn add_key(
     if name.chars().count() > 64 || name.chars().any(char::is_control) {
         return fail("the name must be at most 64 printable characters on one line.");
     }
-    let mut all = lines(system, paths)?;
+    let mut all = lines(system, paths);
     let today = time::date(super::now(system), 0);
     let change = if let Some(existing) = all.iter_mut().find(|line| line.key == key) {
         name.clone_into(&mut existing.name);
@@ -286,7 +311,7 @@ pub fn remove_key(
     which: &str,
 ) -> Result<SshKeyChange, SetupError> {
     let paths = &options.paths;
-    let all = lines(system, paths)?;
+    let all = lines(system, paths);
     let described = listed(system, paths, &all);
     let (mut kept, mut removed) = (Vec::new(), Vec::new());
     for (line, key) in all.into_iter().zip(described) {
@@ -331,7 +356,7 @@ pub fn status(system: &dyn System, options: &SshOptions) -> Result<SshStatusRepo
         vm_accepts_gateway: upstream.is_some()
             && record["ssh"]["upstream"].as_str() == upstream.as_deref(),
         vm_host_key_recorded: config["vm"]["ssh_host_key"].is_string(),
-        paired: lines(system, paths).map_or(0, |lines| lines.len()),
+        paired: lines(system, paths).len(),
     })
 }
 

@@ -4,7 +4,7 @@ devbox — example.com
   Gateway     version 3f9c2d1
   Health      ok
   Editor      https://code.example.com
-  SSH         devbox.example.com
+  SSH         devbox.example.com (14 failed logins, 2 addresses banned in 24 h; 1 banned now)
   Routing     /etc/dokploy/traefik/dynamic/devbox.yml
   Sleeps      after 15m idle (stateful)
   Last sleep  2026-09-21T11:26:40Z (idle)

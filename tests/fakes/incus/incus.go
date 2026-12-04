@@ -50,6 +50,7 @@ type Server struct {
 	failures   map[Failure]string
 	startDelay time.Duration
 	stopDelay  time.Duration
+	onChange   func(name, action string, stateful bool) error
 }
 
 type instance struct {
@@ -284,7 +285,18 @@ func (s *Server) putState(w http.ResponseWriter, name string, body map[string]an
 		time.Sleep(delay)
 		s.mu.Lock()
 		op.err = s.apply(i, action, body)
+		change, failed := s.onChange, op.err != ""
 		s.mu.Unlock()
+		if change != nil && !failed {
+			// The operation ends when the change does: a start is not over until the machine
+			// behind it runs.
+			stateful, _ := body["stateful"].(bool)
+			if err := change(op.instance, action, stateful); err != nil {
+				s.mu.Lock()
+				op.err = err.Error()
+				s.mu.Unlock()
+			}
+		}
 		close(op.done)
 	}()
 	w.Header().Set("Location", "/1.0/operations/"+op.id)
@@ -297,6 +309,15 @@ func (s *Server) putState(w http.ResponseWriter, name string, body map[string]an
 // notFound is what Incus says of an instance that is not there.
 func notFound(name string) string {
 	return fmt.Sprintf("Failed to fetch instance %q in project \"default\": Instance not found", name)
+}
+
+// OnChange runs change after every start and stop that succeeds, before its operation ends:
+// the container tests pause and unpause a container there. An error fails the operation with
+// its message.
+func (s *Server) OnChange(change func(name, action string, stateful bool) error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.onChange = change
 }
 
 // apply performs a state change and returns the operation's error. The caller holds s.mu.

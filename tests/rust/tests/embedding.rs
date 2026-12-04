@@ -465,16 +465,17 @@ fn golden(name: &str, actual: &str) {
 fn the_owners_keys_are_let_in_once_and_keys_are_listed_added_and_removed() {
     let system = dokploy();
     system.set_now(std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_790_000_000));
-    let keys = "/var/lib/devbox/gateway/ssh/authorized_keys";
-    system.set_owner_of(keys, (65532, 65532));
+    let keys = "/etc/devbox/authorized_keys";
+    // The group the gateway runs in, which may read the file.
+    system.prints("getent", "devbox-gateway:x:997:\n");
     setup::up(&system, &fresh(), &mut Yes).unwrap();
     // The key the owner logs in to the server with is the first one let in through the gateway.
     assert_eq!(
         system.text(keys).unwrap(),
         "ssh-ed25519 FAKEkeyFAKEkeyFAKEkey devbox up paired 2026-09-21\n"
     );
-    assert_eq!(system.files()[keys].0, 0o600);
-    assert_eq!(system.owner(keys), Some((65532, 65532)), "the file stays the gateway's");
+    assert_eq!(system.files()[keys].0, 0o640);
+    assert_eq!(system.owner(keys), Some((0, 997)), "root's, readable by the gateway");
 
     let ssh = |args: &[&str]| {
         let mut all = vec!["ssh"];
@@ -483,7 +484,7 @@ fn the_owners_keys_are_let_in_once_and_keys_are_listed_added_and_removed() {
     };
     // Paired from a laptop since (as the gateway writes it), and used.
     system.put(keys, "ssh-ed25519 AAAAlaptopFAKEFAKEFAKE Ada's MacBook Pro paired 2026-09-22\nssh-rsa AAAAserverFAKEFAKE build server paired 2026-09-23\n");
-    system.set_owner_of(keys, (65532, 65532));
+    system.set_owner_of(keys, (0, 997));
     system.put(
         "/var/lib/devbox/gateway/ssh/keys-used.json",
         r#"{"v": 1, "keys": [{"fingerprint": "SHA256:laptopFAKEFAKEFAKE", "at": 1790003600000}]}"#,
@@ -512,13 +513,17 @@ fn the_owners_keys_are_let_in_once_and_keys_are_listed_added_and_removed() {
             .unwrap()
             .ends_with("\nssh-ed25519 AAAAdeskFAKEFAKE desk paired 2026-09-21\n")
     );
-    assert_eq!(system.owner(keys), Some((65532, 65532)));
+    assert_eq!(system.owner(keys), Some((0, 997)));
 
     // What is not a key that is accepted is said to be, and changes nothing.
     let before = system.text(keys).unwrap();
     for (key, why) in [
         ("ssh-rsa AAAASHORTFAKE old", "devbox ssh: an RSA key of 2048 bits is too short"),
         ("ssh-dss AAAAFAKE old", "devbox ssh: that is not a public key devbox accepts"),
+        (
+            "SHA256:deskFAKEFAKE",
+            "devbox ssh: that is a key's fingerprint, not the key: give the public key itself",
+        ),
         (
             "command=\"sh\" ssh-ed25519 AAAAFAKE x",
             "devbox ssh: that is not a public key devbox accepts",
@@ -577,7 +582,7 @@ fn the_owners_keys_are_let_in_once_and_keys_are_listed_added_and_removed() {
 fn down_takes_the_gateways_key_out_of_a_vm_that_stays_and_leaves_the_paired_computers() {
     let system = dokploy();
     setup::up(&system, &fresh(), &mut Yes).unwrap();
-    let keys = system.text("/var/lib/devbox/gateway/ssh/authorized_keys").unwrap();
+    let keys = system.text("/etc/devbox/authorized_keys").unwrap();
     let report = setup::down(&system, &DownOptions::default()).unwrap();
     assert!(
         report.done.contains(&"took the gateway's SSH key out of devbox".to_owned()),
@@ -592,7 +597,7 @@ fn down_takes_the_gateways_key_out_of_a_vm_that_stays_and_leaves_the_paired_comp
             "{last:?}"
         );
     });
-    assert_eq!(system.text("/var/lib/devbox/gateway/ssh/authorized_keys").unwrap(), keys);
+    assert_eq!(system.text("/etc/devbox/authorized_keys").unwrap(), keys);
     assert!(system.text("/var/lib/devbox/gateway/ssh/host_ed25519_key.pub").is_some());
 }
 

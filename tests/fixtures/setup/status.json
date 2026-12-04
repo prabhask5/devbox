@@ -11,6 +11,11 @@
     },
     "phase": "idle",
     "problems": [],
+    "ssh": {
+      "banned": 1,
+      "bans": 2,
+      "failures": 14
+    },
     "version": "3f9c2d1"
   },
   "hosts": {

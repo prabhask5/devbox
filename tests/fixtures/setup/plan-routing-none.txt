@@ -12,7 +12,7 @@
  6. Host config
     + write /etc/devbox/devbox.toml: code.example.com → devbox (10.77.0.10)
     + write /etc/devbox/gateway.toml: what the gateway reads of it
-    + let 1 SSH key(s) of yours in through the gateway (/var/lib/devbox/gateway/ssh/authorized_keys)
+    + let 1 SSH key(s) of yours in through the gateway (/etc/devbox/authorized_keys)
  7. Routing
     left to you: route https://code.example.com to http://devbox-gateway:8080
  8. Firewall

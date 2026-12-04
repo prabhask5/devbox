@@ -25,6 +25,10 @@ func (g *Gateway) status() Status {
 			Cold:    estimate(g.history, WakeCold),
 		},
 	}
+	if g.sshd != nil {
+		stats := g.sshd.guard.stats(g.now())
+		status.SSH = &stats
+	}
 	if w := g.wake; w != nil {
 		// The wake keeps writing to its timings; hand out copies made under the lock.
 		timing := func(id WakePhaseID) *PhaseTiming {

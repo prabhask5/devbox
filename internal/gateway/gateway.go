@@ -25,7 +25,6 @@ type Timings struct {
 	Probe         time.Duration // between readiness probes during a wake
 	ProbeTimeout  time.Duration // for one probe of code-server or sshd
 	CodeTimeout   time.Duration // for code-server to come up during a wake
-	SSHTimeout    time.Duration // for a waking VM to accept an SSH connection
 	StopTimeout   time.Duration // Incus gives the guest this long to stop
 	IncusWait     time.Duration // for an Incus start or stop operation
 	Shutdown      time.Duration // for in-flight requests when the gateway stops
@@ -40,7 +39,9 @@ type Timings struct {
 	PushTimeout   time.Duration // for one push to ntfy
 	// the VM up this long has not had its maintenance, which runs only before a sleep
 	MaintainMaxWait time.Duration
-	SSHPending      int // SSH connections that may be in the middle of logging in at once
+	SSHPending      int           // SSH connections that may be in the middle of logging in at once
+	SSHHandshake    time.Duration // for a new SSH connection to finish its key exchange
+	SSHAuthIdle     time.Duration // between its attempts to log in, once that is done
 }
 
 // DefaultTimings are the production values.
@@ -51,7 +52,6 @@ func DefaultTimings() Timings {
 		Probe:           400 * time.Millisecond,
 		ProbeTimeout:    2 * time.Second,
 		CodeTimeout:     180 * time.Second,
-		SSHTimeout:      180 * time.Second,
 		StopTimeout:     120 * time.Second,
 		IncusWait:       10 * time.Minute,
 		Shutdown:        10 * time.Second,
@@ -66,6 +66,8 @@ func DefaultTimings() Timings {
 		PushTimeout:     15 * time.Second,
 		MaintainMaxWait: 7 * 24 * time.Hour,
 		SSHPending:      128,
+		SSHHandshake:    10 * time.Second,
+		SSHAuthIdle:     20 * time.Second,
 	}
 }
 
@@ -130,7 +132,8 @@ type Gateway struct {
 	stopDone  chan struct{} // closed when the stop in progress ends
 	// closed when the maintenance before a sleep ends; set while it runs
 	maintainDone chan struct{}
-	announceNext bool // the wake that has not begun yet is to be announced on the phone
+	announceNext bool          // the wake that has not begun yet is to be announced on the phone
+	rexHold      chan struct{} // closed when the wake running now has Rex up: what held channels wait for
 	// What `devbox busy` last said, by the gateway's clock: when it was asked, and the last
 	// moment the VM was busy (never the VM's own clock, which is behind after a restore).
 	busyAskedAt   time.Time

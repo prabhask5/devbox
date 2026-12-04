@@ -169,11 +169,20 @@ type Status struct {
 	LastStop   *LastStop `json:"lastStop,omitempty"`
 	Phase      Phase     `json:"phase"`
 	ServerNow  int       `json:"serverNow"`
+	SSH        *SSHStats `json:"ssh,omitempty"`
 	Typical    Typical   `json:"typical"`
 	V          int       `json:"v"`
 	Version    string    `json:"version"`
 	VM         VMState   `json:"vm"`
 	Wake       *Wake     `json:"wake,omitempty"`
+}
+
+// SSHStats is what the SSH server turned away: connections that did not log in and addresses
+// banned for it, in the last 24 hours, and the addresses banned now.
+type SSHStats struct {
+	Banned   int `json:"banned"`
+	Bans     int `json:"bans"`
+	Failures int `json:"failures"`
 }
 
 // Health is /__devbox/health: "ok", or "problem" with one stable sentence per problem.

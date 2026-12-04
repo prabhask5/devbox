@@ -133,13 +133,19 @@ budgets() {
   step "budgets"; BUDGETS_REPORT_ONLY=$([[ $(uname -s) == Linux ]] || echo 1) scripts/budgets.sh
 }
 
+# The gateway against the real OpenSSH server and the real Rex, in containers (tests/container).
+container() {
+  step "the gateway in front of real sshd and Rex"
+  DEVBOX_CONTAINER_TESTS=1 go test -count=1 -v ./tests/container
+}
+
 stages=("$@")
-[[ ${#stages[@]} -gt 0 ]] || stages=(static go rust compat web e2e build budgets)
+[[ ${#stages[@]} -gt 0 ]] || stages=(static go rust compat web e2e container build budgets)
 for stage in "${stages[@]}"; do
   case $stage in
-    static|rust|compat|web|e2e|build|budgets) "$stage" ;;
+    static|rust|compat|web|e2e|container|build|budgets) "$stage" ;;
     go) go_ ;;
-    *) echo "unknown stage: $stage (static go rust compat web e2e build budgets)"; exit 2 ;;
+    *) echo "unknown stage: $stage (static go rust compat web e2e container build budgets)"; exit 2 ;;
   esac
 done
 printf '\n\033[1;32mall green\033[0m\n'

@@ -75,7 +75,7 @@ What decides how the VM is built (user, CPU, memory, disk, image, agents, dotfil
 
 ### `devbox down`
 
-Restores every file `up` replaced and removes the ones it created, takes back the firewall rule, puts the instance's Incus configuration back and removes the gateway's key from the VM. The VM stays, as a plain Incus VM, unless you pass `--destroy`. The gateway's SSH keys and the keys it lets in stay in its state directory, so a later `up` brings SSH back unchanged. `--dry-run` lists all of it and changes nothing.
+Restores every file `up` replaced and removes the ones it created, takes back the firewall rule, puts the instance's Incus configuration back and removes the gateway's key from the VM. The VM stays, as a plain Incus VM, unless you pass `--destroy`. The gateway's SSH keys (in its state directory) and the keys it lets in (`/etc/devbox/authorized_keys`) stay, so a later `up` brings SSH back unchanged. `--dry-run` lists all of it and changes nothing.
 
 ### `devbox doctor`
 
@@ -88,8 +88,9 @@ Checks, each with what to do when it fails: Incus reachable; config and secrets 
 | `/etc/devbox/devbox.toml` | the host config, below: what `devbox up` set up and how |
 | `/etc/devbox/gateway.toml` | what the gateway reads, written by `up` from `devbox.toml`, below |
 | `/etc/devbox/secrets.toml` | the wake password's hash and the cookie secret. Mode 0600. The gateway refuses a secrets file others can read |
+| `/etc/devbox/authorized_keys` | the keys the gateway's SSH server lets in, written by `devbox ssh keys` ([ssh.md](ssh.md)). Root's, mode 0640, readable by the gateway's group |
 | `/etc/devbox/ntfy.toml` | where pushes to your phone go ([phone.md](phone.md)), optional. Mode 0600: on a public ntfy server the topic is the secret |
-| `/var/lib/devbox/gateway/` | the gateway's state: wake history, the last stop, traffic of the last hour, and `ssh/` (its SSH keys and the keys it lets in) |
+| `/var/lib/devbox/gateway/` | the gateway's state: wake history, the last stop, traffic of the last hour, and `ssh/` (its own SSH keys and when each of yours was last used) |
 | `/var/lib/devbox/backup/<timestamp>/` | what `up` replaced, for `down` |
 | `/var/lib/devbox/provisioned.json` | what `up` installed into the VM, so an unchanged run installs nothing |
 
@@ -159,7 +160,7 @@ host = "code.example.com"           # the editor's host name, shown in an SSH te
 
 [ssh]
 listen = ":2222"                    # faces the internet; "" turns SSH off
-wake_timeout = "180s"               # how long a connection waits for a wake
+wake_timeout = "180s"               # how long an SSH connection waits for a wake
 
 [sleep]                             # as in devbox.toml
 idle = "15m"
