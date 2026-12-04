@@ -149,6 +149,16 @@ setup = ["rust"]
 secrets = ["CARGO_REGISTRY_TOKEN"]
 run = 'scripts/publish-crates.sh "${GITHUB_REF_NAME#crates-v}"'
 
+# Automatic releases, v2.1.0 on (.github/workflows/release-on-merge.yml tags them on main):
+# built and released as a v* tag is, without the version in Cargo.toml (which only a tag made by
+# hand changes) and without crates.io. Listed first: the first channel that matches is used.
+[[release]]
+tag = "v2.[1-9]*"
+stages = ["release-check", "build", "package"]
+artifacts = ["release"]
+assets = ["*"]
+title = "{tag}"
+
 [[release]]
 tag = "v*"
 version-from = "Cargo.toml"

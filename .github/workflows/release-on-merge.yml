@@ -1,0 +1,59 @@
+# Automatic releases (REDESIGN.md §6a): a push to main that changes shipped code is tagged
+# v2.<n>.0, the next number (scripts/next-release.sh), and released through the shared pipeline,
+# so `devbox update` installs it the next morning. A tag pushed with the workflow's own token
+# starts no workflow, so this workflow starts itself on the new tag, where it runs the release.
+# Not managed by prabhask5/standards.
+name: Release on merge
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: release-on-merge-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  tag:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write # the tag
+      actions: write # starting this workflow on it
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - name: The next release
+        id: next
+        run: echo "tag=$(scripts/next-release.sh "$GITHUB_SHA")" >> "$GITHUB_OUTPUT"
+      - name: Tag it and release it
+        if: steps.next.outputs.tag != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.next.outputs.tag }}
+        run: |
+          git tag "$TAG" "$GITHUB_SHA"
+          git push origin "refs/tags/$TAG"
+          gh workflow run release-on-merge.yml --repo "$GITHUB_REPOSITORY" --ref "$TAG"
+          echo "Tagged $TAG; its release runs in this workflow, on the tag." >> "$GITHUB_STEP_SUMMARY"
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v2.')
+    uses: prabhask5/standards/.github/workflows/pipeline.yml@main
+    secrets: inherit
+    permissions:
+      contents: write
+      packages: write
+      id-token: write
+      attestations: write
+      deployments: write
+      pull-requests: read
+      actions: read
+    with:
+      mode: release

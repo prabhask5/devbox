@@ -123,7 +123,9 @@ pub fn host() -> FakeSystem {
     });
     system.program("curl", |command| {
         let url = command.args.last().map_or_default(String::as_str);
-        if url.ends_with("/__devbox/health") {
+        if url == "https://api.ipify.org" {
+            printed("203.0.113.7")
+        } else if url.ends_with("/__devbox/health") {
             printed(HEALTH_OK)
         } else if url.ends_with("/__devbox/status") {
             printed(r#"{"v":1,"version":"3f9c2d1","phase":"idle","vm":"running","lastStop":{"at":1789990000000,"reason":"idle","mode":"stateful","ms":4200},"ssh":{"banned":1,"bans":2,"failures":14}}"#)
@@ -138,6 +140,8 @@ pub fn host() -> FakeSystem {
             None
         }
     });
+    // From the internet, port 22 of the public address is the gateway (the router forwards it).
+    system.prints("ssh-keyscan", "203.0.113.7 ssh-ed25519 AAAAFAKEGATEWAYHOSTKEY\n");
     system.put(
         "/var/lib/devbox/gateway/ssh/upstream_ed25519_key.pub",
         "ssh-ed25519 AAAAFAKEGATEWAYUPSTREAMKEY devbox-gateway\n",

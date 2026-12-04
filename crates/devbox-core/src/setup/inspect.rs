@@ -97,6 +97,8 @@ pub fn status(system: &dyn System, options: &StatusOptions) -> Result<StatusRepo
         "routing": {"provider": config["routing"]["provider"], "file": if routed { json!(routing_file) } else { Value::Null }},
         "sleep": {"idle": config["sleep"]["idle"], "mode": config["sleep"]["mode"]},
         "dotfiles": dotfiles,
+        "release": super::update::installed(system, paths),
+        "update": super::update::last(system, paths),
     })))
 }
 
@@ -119,6 +121,12 @@ pub(crate) fn render_status(status: &Value) -> String {
     let _ = writeln!(out, "  VM          {}: {state}, {}", text(&vm["name"]), text(&vm["address"]));
     let version = gateway["version"].as_str().unwrap_or("unknown");
     let _ = writeln!(out, "  Gateway     version {version}");
+    let mut release = status["release"].as_str().unwrap_or("not installed from a release").to_owned();
+    if let (Some(at), Some(message)) = (status["update"]["at"].as_i64(), status["update"]["message"].as_str()) {
+        let mark = if status["update"]["ok"] == true { "" } else { "✗ " };
+        let _ = write!(release, "; last update {}: {mark}{message}", time::rfc3339(at));
+    }
+    let _ = writeln!(out, "  Release     {release}");
     let _ = writeln!(out, "  Health      {health}");
     let _ = writeln!(out, "  Editor      https://{}", text(&status["hosts"]["code"]));
     let mut ssh = text(&status["hosts"]["ssh"]);
@@ -394,6 +402,94 @@ fn public_checks(system: &dyn System, config: &Value, checks: &mut Checks) {
     }
 }
 
+/// This server's address on the internet, as a service out there sees it.
+fn public_address(system: &dyn System) -> Option<String> {
+    let curl = Command::new("curl", ["--silent", "--fail", "--max-time", "10", "https://api.ipify.org"])
+        .timeout(Duration::from_secs(15));
+    let output = system.run(&curl).ok().filter(crate::system::Output::success)?;
+    let address = output.text().trim().to_owned();
+    address.parse::<std::net::Ipv4Addr>().is_ok().then_some(address)
+}
+
+/// What only the internet sees (REDESIGN.md §6, step 7): the SSH host's record points at this
+/// server's public address, and port 22 there is the gateway (the router forwards it to port
+/// 2222), which answers with the host key the owner's computers pin.
+fn outside_checks(system: &dyn System, paths: &Paths, config: &Value, checks: &mut Checks) {
+    let host = config["hosts"]["ssh"].as_str().unwrap_or_default();
+    let title_dns = format!("{host} points at this server's public address");
+    let title_ssh = format!("{host} port 22 is the gateway, from the internet");
+    let Some(public) = public_address(system) else {
+        let why = "this server's public address could not be found (https://api.ipify.org does not answer)";
+        checks.skip("dns-public", &title_dns, why);
+        checks.skip("ssh-public", &title_ssh, why);
+        return;
+    };
+    let resolved = run(system, "getent", &["hosts", host])
+        .and_then(|answer| answer.split_whitespace().next().map(str::to_owned));
+    let private = |address: &str| {
+        address.parse::<std::net::Ipv4Addr>().is_ok_and(|ip| ip.is_private() || ip.is_loopback())
+    };
+    match resolved {
+        Some(address) if address == public => checks.add("dns-public", &title_dns, Ok(public.clone())),
+        Some(address) if private(&address) => checks.skip(
+            "dns-public",
+            &title_dns,
+            &format!("it is {address} here, from the local network's DNS; from the internet it must be {public}"),
+        ),
+        Some(address) => checks.add(
+            "dns-public",
+            &title_dns,
+            Err((
+                format!("it points at {address}; this server's public address is {public}"),
+                "point the record at the public address, DNS only (not proxied), and keep it current with DDNS",
+            )),
+        ),
+        None => checks.add(
+            "dns-public",
+            &title_dns,
+            Err((
+                "it has no address".to_owned(),
+                "add the DNS record, DNS only (not proxied), for this server's public address",
+            )),
+        ),
+    }
+    let ours = read(system, &paths.gateway_ssh().join("host_ed25519_key.pub"))
+        .and_then(|line| line.split_whitespace().nth(1).map(str::to_owned));
+    let scan = Command::new("ssh-keyscan", ["-T", "10", "-t", "ed25519", "-p", "22", &public])
+        .timeout(Duration::from_secs(20));
+    let answered = system
+        .run(&scan)
+        .ok()
+        .and_then(|output| {
+            output.text().lines().find_map(|line| {
+                let mut words = line.split_whitespace();
+                (words.next().is_some() && words.next() == Some("ssh-ed25519"))
+                    .then(|| words.next().map(str::to_owned))
+                    .flatten()
+            })
+        });
+    match (answered, ours) {
+        (Some(key), Some(ours)) if key == ours => checks.add(
+            "ssh-public",
+            &title_ssh,
+            Ok(format!("{public}:22 answers with the gateway's host key")),
+        ),
+        (Some(_), _) => checks.add(
+            "ssh-public",
+            &title_ssh,
+            Err((
+                format!("{public}:22 answers with another host key than the gateway's"),
+                "forward TCP port 22 on the router to this host's port 2222 (the gateway), not to port 22",
+            )),
+        ),
+        (None, _) => checks.skip(
+            "ssh-public",
+            &title_ssh,
+            &format!("{public}:22 does not answer from this server, which is what a router that does not let a host reach its own public address does; check from elsewhere: `ssh devbox` from your computer, off this network"),
+        ),
+    }
+}
+
 /// SSH, as seen from inside the VM: it lets the gateway's own key in, and is the VM the
 /// gateway expects.
 fn ssh_checks(
@@ -559,6 +655,7 @@ pub fn doctor(system: &dyn System, options: &StatusOptions) -> DoctorReport {
     if let Some((config, instance)) = host_checks(system, paths, &mut checks) {
         firewall_check(system, &config, &mut checks);
         public_checks(system, &config, &mut checks);
+        outside_checks(system, paths, &config, &mut checks);
         vm_checks(system, paths, &config, instance.as_ref(), &mut checks);
     }
     let ok = !checks.0.iter().any(|check| check["result"] == json!("fail"));

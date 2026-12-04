@@ -773,7 +773,7 @@ fn doctor_checks_every_part_and_says_how_to_fix_what_fails() {
         .filter(|check| check["result"] == "fail")
         .map(|check| check["id"].as_str().unwrap())
         .collect();
-    assert_eq!(failed, ["secrets", "autostart", "dns-ssh", "context-timer", "dotfiles"]);
+    assert_eq!(failed, ["secrets", "autostart", "dns-ssh", "dns-public", "context-timer", "dotfiles"]);
 
     // Asleep: what is inside the VM cannot be looked at, which is said, and is not a failure.
     let asleep = set_up();
@@ -831,4 +831,91 @@ fn the_wake_password_is_rotated_and_everybody_is_signed_out() {
         devbox(&dokploy(), &["password", "wake", "--password-file", "/run/secrets/wake"]).2,
         "devbox password: /etc/devbox/secrets.toml is missing: run `devbox up` first.\n"
     );
+}
+
+/// REDESIGN.md §6: a host that ran devbox v1, its gateway a Dokploy app. `up` stops while that
+/// app runs, saying what to do; once it is gone, it converts what v1 left in place: v1's config
+/// is read (keys v2 has no use for are dropped), the gateway's wake history is kept and becomes
+/// the new gateway's, and the route goes to the new gateway.
+#[test]
+fn a_v1_host_is_converted_in_place_once_its_dokploy_gateway_is_gone() {
+    let system = adoption();
+    system.put("/etc/devbox/devbox.toml", devbox_tests::read("tests/fixtures/hosts/v1/devbox.toml"));
+    let history = r#"[{"kind":"restore","at":1789990000000,"ms":9400}]"#;
+    system.put("/var/lib/devbox/gateway/history.json", history);
+    system.set_owner_of("/var/lib/devbox/gateway/history.json", (65532, 65532));
+    let running = std::sync::Arc::new(std::sync::Mutex::new(true));
+    let container = std::sync::Arc::clone(&running);
+    system.program("docker", move |command| {
+        (command.args.first().map(String::as_str) == Some("ps")).then(|| {
+            let names = if *container.lock().unwrap() { "devbox-gateway\n" } else { "" };
+            devbox_tests::hosts::printed(names)
+        })?
+    });
+    let args = ["up", "--wake-password-file", "/run/secrets/wake", "--yes"];
+
+    let before = system.files();
+    let (code, out, err) = devbox(&system, &args);
+    assert_eq!(code, ExitCode::from(devbox_cli::EXIT_FAILED), "{out}");
+    assert!(
+        err.contains("  ✗ devbox v1's gateway still runs (the Docker container devbox-gateway, a Dokploy app), and serves what this gateway takes over: delete that app in Dokploy"),
+        "{err}"
+    );
+    assert_eq!(system.files(), before, "nothing changes while v1's gateway runs");
+
+    *running.lock().unwrap() = false;
+    let (code, out, err) = devbox(&system, &args);
+    assert_eq!((code, err.as_str()), (ExitCode::SUCCESS, ""), "{out}");
+    let config = system.text("/etc/devbox/devbox.toml").unwrap();
+    for gone in ["agents.example.com", "hub_port", "[deploy]", "devbox-gateway:8080"] {
+        assert!(!config.contains(gone), "{gone} is still in:\n{config}");
+    }
+    assert!(config.contains("service_url = \"http://172.18.0.1:8080\"\n"), "{config}");
+    assert_eq!(system.text("/var/lib/devbox/gateway/history.json").unwrap(), history);
+    assert_eq!(system.owner("/var/lib/devbox/gateway/history.json"), Some((998, 997)));
+    let route = system.text("/etc/dokploy/traefik/dynamic/devbox.yml").unwrap();
+    assert!(route.contains("http://172.18.0.1:8080"), "{route}");
+}
+
+/// What `devbox doctor` sees of the way in from the internet: whether the SSH host's record is
+/// this server's public address, and whether port 22 there is the gateway.
+#[test]
+fn doctor_checks_the_way_in_from_the_internet() {
+    let outside = |dns: &'static str, keyscan: Option<&'static str>| {
+        let system = dokploy();
+        devbox(&system, &["up", "--domain", "example.com", "--wake-password-file", "/run/secrets/wake", "--yes"]);
+        system.program("getent", move |command| {
+            (command.args.last().map(String::as_str) == Some("devbox.example.com"))
+                .then(|| devbox_tests::hosts::printed(&format!("{dns} devbox.example.com\n")))?
+        });
+        system.program("ssh-keyscan", move |_| match keyscan {
+            Some(answer) => devbox_tests::hosts::printed(answer),
+            None => devbox_tests::hosts::failed(1, ""),
+        });
+        let (_, json, _) = devbox(&system, &["doctor", "--json"]);
+        let report: Value = serde_json::from_str(&json).unwrap();
+        let check = |id: &str| {
+            let check = report["checks"].as_array().unwrap().iter().find(|check| check["id"] == id).unwrap().clone();
+            (check["result"].as_str().unwrap().to_owned(), check["detail"].as_str().unwrap().to_owned())
+        };
+        (check("dns-public"), check("ssh-public"))
+    };
+    let pair = |result: &str, detail: &str| (result.to_owned(), detail.to_owned());
+
+    // The router forwards 22 to the host's own sshd instead of the gateway.
+    let (dns, ssh) = outside("203.0.113.7", Some("203.0.113.7 ssh-ed25519 AAAAsomethingELSE\n"));
+    assert_eq!(dns, pair("ok", "203.0.113.7"));
+    assert_eq!(ssh, pair("fail", "203.0.113.7:22 answers with another host key than the gateway's"));
+
+    // The record is stale (the address changed, and nothing updated it).
+    let (dns, _) = outside("198.51.100.4", Some("203.0.113.7 ssh-ed25519 AAAAFAKEGATEWAYHOSTKEY\n"));
+    assert_eq!(dns, pair("fail", "it points at 198.51.100.4; this server's public address is 203.0.113.7"));
+
+    // The local network's DNS answers with the LAN address, and the router does not let the
+    // host reach its own public address: neither can be told from here, and neither fails.
+    let (dns, ssh) = outside("192.168.1.20", None);
+    assert_eq!(dns.0, "skipped");
+    assert!(dns.1.contains("it is 192.168.1.20 here, from the local network's DNS; from the internet it must be 203.0.113.7"), "{}", dns.1);
+    assert_eq!(ssh.0, "skipped");
+    assert!(ssh.1.starts_with("203.0.113.7:22 does not answer from this server"), "{}", ssh.1);
 }

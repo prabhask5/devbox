@@ -186,6 +186,13 @@ fn preflight(c: &Context) -> Result<(Step, Host), SetupError> {
             c.paths.lib.display()
         ));
     }
+    // devbox v1's gateway ran as a Dokploy app, container devbox-gateway, and served the routes
+    // and port this one takes over. Dokploy's app is Dokploy's to delete.
+    let v1 = run(c.system, "docker", &["ps", "--filter", "name=^devbox-gateway$", "--format", "{{.Names}}"])
+        .is_some_and(|names| names.lines().any(|name| name.trim() == "devbox-gateway"));
+    if v1 {
+        problems.push("devbox v1's gateway still runs (the Docker container devbox-gateway, a Dokploy app), and serves what this gateway takes over: delete that app in Dokploy (open its project, then the app, then Delete), then run `devbox up` again. Its config and wake history in /etc/devbox and /var/lib/devbox/gateway are kept and used.".to_owned());
+    }
     let listen_of = |key: &str, usual: &str| {
         existing
             .as_ref()

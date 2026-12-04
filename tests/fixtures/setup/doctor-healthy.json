@@ -73,6 +73,18 @@
       "title": "The gateway is healthy, asked through the public host"
     },
     {
+      "detail": "203.0.113.7",
+      "id": "dns-public",
+      "result": "ok",
+      "title": "devbox.example.com points at this server's public address"
+    },
+    {
+      "detail": "203.0.113.7:22 answers with the gateway's host key",
+      "id": "ssh-public",
+      "result": "ok",
+      "title": "devbox.example.com port 22 is the gateway, from the internet"
+    },
+    {
       "detail": "active",
       "id": "code-server",
       "result": "ok",

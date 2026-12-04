@@ -376,3 +376,70 @@ fn the_release_is_downloaded_checked_and_unpacked_when_the_host_brought_no_binar
     let (ok, out) = other.run("install.sh");
     assert!(!ok && !other.home(".local/lib/devbox/releases/v1.2.3/devbox").exists(), "{out}");
 }
+
+/// A VM that ran devbox v1: its hub, tmux and update units, and its hooks in the agents'
+/// settings next to the owner's own (as v1's `devbox-hub hooks install` merged them).
+fn with_v1(vm: &Vm) {
+    for unit in ["devbox-hub.service", "devbox-tmux.service", "devbox-update.service", "devbox-update.timer"] {
+        vm.write(&format!("home/.config/systemd/user/{unit}"), &format!("[Unit]\nDescription=v1 {unit}\n"));
+    }
+    let hub = |event: &str| {
+        format!(r#"{{"matcher": "", "hooks": [{{"type": "command", "command": "/home/dev/.local/lib/devbox/current/devbox-hub event claude {event}", "timeout": 5}}]}}"#)
+    };
+    vm.write(
+        "home/.claude/settings.json",
+        &format!(
+            r#"{{"model": "opus", "hooks": {{"PreToolUse": [{{"matcher": "Bash", "hooks": [{{"type": "command", "command": "~/bin/audit-bash.sh"}}]}}, {}], "Stop": [{{"matcher": "", "hooks": [{{"type": "command", "command": "/old/path/devbox-hub event claude Stop", "timeout": 5}}, {{"type": "command", "command": "say done"}}]}}], "Notification": [{}]}}}}"#,
+            hub("PreToolUse"),
+            hub("Notification")
+        ),
+    );
+    vm.write("home/.codex/hooks.json", &format!(r#"{{"hooks": {{"Stop": [{}]}}}}"#, hub("Stop")));
+    vm.write("home/.config/opencode/plugins/devbox.js", "// relay to /home/dev/.local/lib/devbox/current/devbox-hub\n");
+}
+
+#[test]
+fn what_v1_ran_in_the_vm_is_turned_off_and_kept_and_the_owners_own_settings_stay() {
+    let vm = provisioned();
+    with_v1(&vm);
+    let before = vm.read(".claude/settings.json");
+    let (ok, out) = vm.run("install.sh");
+    assert!(ok, "{out}");
+
+    // The hub and the update timer stop; tmux, where agents may still run, is only disabled.
+    let calls = vm.calls();
+    for unit in ["devbox-hub.service", "devbox-update.timer", "devbox-update.service"] {
+        assert!(calls.contains(&format!("systemctl --user disable --now {unit}\n")), "{calls}");
+    }
+    assert!(calls.contains("systemctl --user disable devbox-tmux.service\n"), "{calls}");
+    assert!(!calls.contains("disable --now devbox-tmux.service"), "{calls}");
+    let v1 = ".local/state/devbox/v1";
+    for unit in ["devbox-hub.service", "devbox-tmux.service", "devbox-update.service", "devbox-update.timer"] {
+        assert!(!vm.home(&format!(".config/systemd/user/{unit}")).exists(), "{unit} is still a unit");
+        assert_eq!(vm.read(&format!("{v1}/{unit}")), format!("[Unit]\nDescription=v1 {unit}\n"));
+    }
+
+    // The hub's hooks are out; the owner's hooks and settings are as they were.
+    let settings: serde_json::Value = serde_json::from_str(&vm.read(".claude/settings.json")).unwrap();
+    assert_eq!(
+        settings,
+        serde_json::json!({
+            "model": "opus",
+            "hooks": {
+                "PreToolUse": [{"matcher": "Bash", "hooks": [{"type": "command", "command": "~/bin/audit-bash.sh"}]}],
+                "Stop": [{"matcher": "", "hooks": [{"type": "command", "command": "say done"}]}]
+            }
+        })
+    );
+    assert_eq!(vm.read(&format!("{v1}/claude-settings.json")), before);
+    let codex: serde_json::Value = serde_json::from_str(&vm.read(".codex/hooks.json")).unwrap();
+    assert_eq!(codex, serde_json::json!({}));
+    assert!(!vm.home(".config/opencode/plugins/devbox.js").exists());
+    assert!(vm.home(&format!("{v1}/opencode-devbox.js")).exists());
+    assert!(out.contains("v1: devbox-hub.service is off, kept in "), "{out}");
+
+    // Again: nothing more to do, and the backups are the originals still.
+    let (ok, out) = vm.run("install.sh");
+    assert!(ok && !out.contains("v1: "), "{out}");
+    assert_eq!(vm.read(&format!("{v1}/claude-settings.json")), before);
+}

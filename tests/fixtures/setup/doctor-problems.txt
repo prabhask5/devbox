@@ -13,6 +13,9 @@
   ✗ devbox.example.com resolves — no address
       fix: add a DNS record for the host that points at this server, like the one for the editor
   ✓ The gateway is healthy, asked through the public host — ok
+  ✗ devbox.example.com points at this server's public address — it has no address
+      fix: add the DNS record, DNS only (not proxied), for this server's public address
+  ✓ devbox.example.com port 22 is the gateway, from the internet — 203.0.113.7:22 answers with the gateway's host key
   ✓ code-server runs — active
   ✗ The developer context is refreshed on a timer — inactive
       fix: in the VM: `systemctl --user enable --now devbox-context.timer`
@@ -26,4 +29,4 @@
   ✗ The dotfiles are committed and pushed — 2 uncommitted file(s), 1 unpushed commit(s)
       fix: in the VM: commit and push in ~/dotfiles, so a rebuilt devbox starts from the same setup
 
-5 checks failed.
+6 checks failed.
