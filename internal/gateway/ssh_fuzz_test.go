@@ -28,7 +28,7 @@ func FuzzSSHBeforeLogin(f *testing.F) {
 	if err != nil {
 		f.Fatal(err)
 	}
-	g.sshd = server
+	g.sshd.Store(server)
 
 	f.Add([]byte("SSH-2.0-OpenSSH_9.9\r\n"))
 	f.Add([]byte("GET / HTTP/1.1\r\nHost: devbox.example.com\r\n\r\n"))

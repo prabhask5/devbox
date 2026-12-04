@@ -306,13 +306,13 @@ func (h *harness) rexApp() {
 	}
 }
 
-func TestAWakeTheRexAppStartsIsAnnouncedOnThePhoneAndTakenBackWhenRexAnswers(t *testing.T) {
+func TestAWakeTheRexAppStartsIsAnnouncedOnThePhoneAndSaysWhenItIsReady(t *testing.T) {
 	n := newNtfy(t)
 	h := start(t, stoppedVM(true), withNtfy(n))
 	h.slowStart()
 	h.rexApp()
 	wake := h.wakeDone()
-	eventually(t, "the notification and its clear", func() bool { return len(n.got()) == 2 })
+	eventually(t, "the notification, its clear and the ready push", func() bool { return len(n.got()) == 3 })
 	got := n.got()
 	sequence := "devbox-wake-" + wake.ID
 	want := fmt.Sprintf("POST /%s | Authorization: Bearer FAKE-ntfy-token | Title: Waking devbox | Priority: 3 | Tags: hourglass | X-Sequence-Id: %s | Ready in ~", ntfyTopic, sequence)
@@ -322,9 +322,15 @@ func TestAWakeTheRexAppStartsIsAnnouncedOnThePhoneAndTakenBackWhenRexAnswers(t *
 	if got[1] != fmt.Sprintf("PUT /%s/%s/clear | Authorization: Bearer FAKE-ntfy-token", ntfyTopic, sequence) {
 		t.Errorf("clear: %s", got[1])
 	}
+	// A notification of its own, which stays: one with the waking one's sequence id would not
+	// replace it on iOS but stand beside it, and the waking one is taken back just before.
+	ready := fmt.Sprintf("POST /%s | Authorization: Bearer FAKE-ntfy-token | Title: devbox is ready | Priority: 3 | Tags: white_check_mark | X-Sequence-Id: devbox-ready-%s | Woke in ", ntfyTopic, wake.ID)
+	if !strings.HasPrefix(got[2], ready) || !strings.HasSuffix(got[2], " s") {
+		t.Errorf("ready:\n got %s\nwant %s…", got[2], ready)
+	}
 	// Another connection while it is awake is not a wake.
 	h.rexApp()
-	never(t, "a second notification", func() bool { return len(n.got()) > 2 })
+	never(t, "a second notification", func() bool { return len(n.got()) > 3 })
 	if strings.Contains(h.logs.String(), ntfyTopic) {
 		t.Error("the topic, which is the secret, is in the log")
 	}
@@ -396,8 +402,8 @@ func TestAWakeThatFailsAfterRexAnsweredIsNotAFailureOnThePhone(t *testing.T) {
 	if wake := h.wakeDone(); wake.Error == nil {
 		t.Fatalf("wake: %+v", wake)
 	}
-	eventually(t, "the notification and its clear", func() bool { return len(n.got()) == 2 })
-	never(t, "a failure on the phone: the Rex app works", func() bool { return len(n.got()) > 2 })
+	eventually(t, "the notification, its clear and the ready push", func() bool { return len(n.got()) == 3 })
+	never(t, "a failure on the phone: the Rex app works", func() bool { return len(n.got()) > 3 })
 }
 
 func TestAPushThatFailsDelaysNothingAndKeepsTheTopicOutOfTheLog(t *testing.T) {
