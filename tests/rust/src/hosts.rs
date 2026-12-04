@@ -54,7 +54,7 @@ pub fn host() -> FakeSystem {
         if url.ends_with("/__devbox/health") {
             printed(HEALTH_OK)
         } else if url.ends_with("/__devbox/status") {
-            printed(r#"{"v":1,"version":"3f9c2d1","phase":"idle","vm":"running","lastStop":{"at":1789990000000,"reason":"idle","mode":"stateful","ms":4200}}"#)
+            printed(r#"{"v":1,"version":"3f9c2d1","phase":"idle","vm":"running","lastStop":{"at":1789990000000,"reason":"idle","mode":"stateful","ms":4200},"ssh":{"banned":1,"bans":2,"failures":14}}"#)
         } else if url.ends_with("/releases?per_page=100") {
             // The newest first, as GitHub lists them: another kind of tag, a pre-release, a release.
             printed(r#"[{"tag_name": "ssh-v0.3.0"}, {"tag_name": "v1.3.0-rc.1", "prerelease": true}, {"tag_name": "v1.2.3"}, {"tag_name": "v1.2.2"}]"#)
@@ -70,7 +70,6 @@ pub fn host() -> FakeSystem {
         "/var/lib/devbox/gateway/ssh/host_ed25519_key.pub",
         "ssh-ed25519 AAAAFAKEGATEWAYHOSTKEY devbox-gateway host key\n",
     );
-    system.put("/var/lib/devbox/gateway/ssh/authorized_keys", "");
     system.put(
         "/home/dev/.ssh/authorized_keys",
         "ssh-ed25519 FAKEkeyFAKEkeyFAKEkey dev@laptop\n# a comment\n",

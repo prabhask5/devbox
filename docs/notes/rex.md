@@ -41,3 +41,9 @@ What devbox's VM side is built on, from superlogical.com/rex/docs. Not yet check
 - **Program Status Protocol** (OSC 7501): `state` ∈ `idle`, `working`, `done`, `blocked`, `error` (`clear` removes a record); `kind` for `blocked` ∈ `permission`, `question`, `auth`; also `id`, `progress`, `app`, `title` and `msg` (base64 on the wire). `working` and `blocked` records go when the process exits or a new prompt starts; `done` and `error` stay.
 - **No deep link**: nothing documents a `rex://` URL that opens a session, so pushes carry no click action.
 - **Server**: `rex server status` (`--json`), `rex server stop` (`--if-idle` exits 1 when busy), `rex server start` (succeeds when one runs); `rex version` prints the versions.
+
+## Checked against the program (2026-12-04, Rex 1.0.1 from its apt repository, in `tests/container`)
+
+- `rex server run` as the user, with no systemd and no `XDG_RUNTIME_DIR`, listens on `/run/user/<uid>/rex/server.sock` (and `login-server.sock`), and `rex server status` finds it without `XDG_RUNTIME_DIR` set, as in a command run over SSH.
+- `rex __internal dial-stdio` carries the whole client protocol: the real client, given `-S unix://<socket>` (a socket that bridges to `ssh devbox rex __internal dial-stdio`) and `--autostart=false`, runs `server status`, `session ls` and `new` against the VM's server through the gateway, across a wake.
+- `rex session ls` lists a session by the last six hex digits of its ID; `rex new` prints `session:<uuid>`.

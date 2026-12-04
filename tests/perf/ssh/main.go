@@ -119,7 +119,7 @@ func newEnvironment() (*environment, error) {
 	if err := os.MkdirAll(filepath.Join(state, "ssh"), 0o700); err != nil {
 		return nil, err
 	}
-	if err := os.WriteFile(filepath.Join(state, "ssh", "authorized_keys"), []byte(line), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(etc, "authorized_keys"), []byte(line), 0o640); err != nil {
 		return nil, err
 	}
 	httpListener, err := net.Listen("tcp", "127.0.0.1:0")

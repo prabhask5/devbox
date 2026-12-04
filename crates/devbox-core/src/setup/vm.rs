@@ -447,11 +447,8 @@ pub(crate) fn with_host_key(system: &dyn System, paths: &Paths, content: &[u8]) 
 }
 
 /// Lets the owner's own keys in through the gateway's SSH server, and remembers that it did.
-/// The file is the gateway's: it keeps its owner and stays private.
 pub(crate) fn seed(system: &dyn System, paths: &Paths, lines: &[String]) -> Result<(), SetupError> {
-    let path = paths.gateway_ssh().join("authorized_keys");
-    let failed = |err: std::io::Error| SetupError(format!("{}: {err}", path.display()));
-    let mut text = read(system, &path).unwrap_or_default();
+    let mut text = read(system, &paths.authorized_keys()).unwrap_or_default();
     if !text.is_empty() && !text.ends_with('\n') {
         text.push('\n');
     }
@@ -459,10 +456,6 @@ pub(crate) fn seed(system: &dyn System, paths: &Paths, lines: &[String]) -> Resu
         text.push_str(line);
         text.push('\n');
     }
-    let owner = system.metadata(&path).map(|meta| (meta.uid, meta.gid)).ok();
-    system.write(&path, text.as_bytes(), 0o600).map_err(failed)?;
-    if let Some((uid, gid)) = owner {
-        system.set_owner(&path, uid, gid).map_err(failed)?;
-    }
+    super::ssh::write_authorized_keys(system, paths, &text)?;
     remember(system, paths, |record| record["ssh"]["seeded"] = json!(true))
 }

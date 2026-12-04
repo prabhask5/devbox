@@ -52,6 +52,7 @@ scripts/ci.sh              # everything CI runs; `scripts/ci.sh static go` for s
 go test ./...              # Go
 cargo test --workspace     # Rust
 pnpm -C web test           # TypeScript; scripts/e2e.sh for the browser scenarios
+scripts/ci.sh container    # the gateway in front of the real sshd and Rex, in Docker
 scripts/build-boot.sh      # after changing web/gateway-ui: rebuilds the committed boot screen
 ```
 
@@ -79,7 +80,7 @@ Rules:
 
 Recorded with the evidence and the version it was checked against. Re-check when the program changes; a wrong assumption here is a bug no test of ours catches.
 
-**Rex** (1.0.1, iOS app 1.0.0, measured 2026-12-03): everything is in [docs/notes/rex.md](docs/notes/rex.md). The parts the design leans on: the app uses one SSH connection with two non-pty `exec` channels running `rex __internal dial-stdio`, no forwarding; it closes the connection within about 10 s of being backgrounded and reconnects within 1 s of being foregrounded, never in the background; during a held wake it shows "Reconnecting" and waits at least 60 s; Rex terminals are real ptys under `rex server run`, whose `tpgid` names the foreground program. From its docs (not yet checked against the app): config in `~/.config/rex/init.lua` (Lua 5.1, `rex config reload`), actions with `rex.action{…}`, events wrapped as `session_event` > `block_event`; the fields of a program status `record` are undocumented, and there is no `rex://` deep link.
+**Rex** (1.0.1, iOS app 1.0.0, measured 2026-12-03; the client and server checked in `tests/container` 2026-12-04): everything is in [docs/notes/rex.md](docs/notes/rex.md). The parts the design leans on: the app uses one SSH connection with two non-pty `exec` channels running `rex __internal dial-stdio`, no forwarding; it closes the connection within about 10 s of being backgrounded and reconnects within 1 s of being foregrounded, never in the background; during a held wake it shows "Reconnecting" and waits at least 60 s; Rex terminals are real ptys under `rex server run`, whose `tpgid` names the foreground program. From its docs (not yet checked against the app): config in `~/.config/rex/init.lua` (Lua 5.1, `rex config reload`), actions with `rex.action{…}`, events wrapped as `session_event` > `block_event`; the fields of a program status `record` are undocumented, and there is no `rex://` deep link.
 
 **ntfy** (iOS, 2026-12-03): publishing again with the same `X-Sequence-ID` leaves two notifications instead of replacing the first. So there is no "ready" message; the gateway sends ntfy's clear for the sequence ID instead.
 

@@ -99,6 +99,7 @@ func (g *Gateway) runWake(reason string, maintaining <-chan struct{}) {
 	}
 	g.markActivity()
 	g.update(func() {
+		g.rexHold = make(chan struct{})
 		g.wake, g.phase = w, PhaseWaking
 		g.transitions++
 		w.eta = estimate(g.history, w.kind)
@@ -109,6 +110,7 @@ func (g *Gateway) runWake(reason string, maintaining <-chan struct{}) {
 	})
 
 	err := g.wakeSteps(ctx, w, note, maintaining)
+	g.releaseHeld() // a wake that failed before Rex lets them go too, to be told so by the VM
 	g.markActivity()
 	g.update(func() {
 		w.current = nil
@@ -241,6 +243,9 @@ func (g *Gateway) wakeSteps(ctx context.Context, w *wakeRun, note func(string), 
 		}
 		return errSkipped
 	})
+	// The channels the Rex app opened during the wake go now, all together (REDESIGN.md §4):
+	// the app opens several in a row and retries a slow one, so they must not each wait.
+	g.releaseHeld()
 	if rexErr == nil && w.finished(StepRex) && !g.skipped(w, StepRex) {
 		note("Rex is up")
 		g.wakeAnnounced(w, "")
@@ -266,6 +271,27 @@ func (g *Gateway) wakeSteps(ctx context.Context, w *wakeRun, note func(string), 
 		return g.syncOnWake(w, s, note)
 	})
 	return nil
+}
+
+// heldUntil is what a channel without a terminal waits on before it goes to the VM: closed
+// once the wake running now has Rex up (or gave up on it), and at once when there is no wake.
+func (g *Gateway) heldUntil() <-chan struct{} {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.rexHold == nil {
+		return closedChan
+	}
+	return g.rexHold
+}
+
+// releaseHeld lets every held channel go, at one moment.
+func (g *Gateway) releaseHeld() {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.rexHold != nil {
+		close(g.rexHold)
+		g.rexHold = nil
+	}
 }
 
 // skipped reports whether a step of the wake was skipped.

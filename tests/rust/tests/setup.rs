@@ -369,7 +369,8 @@ fn a_fresh_host_is_set_up_and_a_second_run_changes_nothing() {
     );
     let left: Vec<String> =
         system.files().into_keys().filter(|path| path.starts_with("/etc/")).collect();
-    assert_eq!(left, ["/etc/dokploy/traefik/dynamic/dokploy.yml"]);
+    // The computers that may log in stay, so that a later `up` brings SSH back as it was.
+    assert_eq!(left, ["/etc/devbox/authorized_keys", "/etc/dokploy/traefik/dynamic/dokploy.yml"]);
     assert_eq!(
         devbox(&system, &["down", "--yes"]).1,
         "nothing to undo: `devbox up` has not changed this host\n"
@@ -473,8 +474,10 @@ fn adopting_changes_only_what_sleeping_needs_and_down_puts_every_byte_back() {
         .files()
         .into_iter()
         .filter(|(path, _)| {
+            // What is kept on purpose: the gateway's state and the computers that may log in.
             !path.starts_with("/var/lib/devbox/backup/")
                 && !path.starts_with("/var/lib/devbox/gateway/")
+                && path != "/etc/devbox/authorized_keys"
         })
         .collect();
     let before: BTreeMap<String, (u32, String)> = before_files

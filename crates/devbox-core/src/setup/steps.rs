@@ -684,8 +684,8 @@ fn trust(c: &Context, host: &Host, same_vm: bool, step: &mut Step) -> Result<(),
 /// VM's user gets (`--ssh-keys`, or the invoking user's). Later, keys are paired and removed
 /// with `devbox ssh keys`, and `up` does not bring a removed one back.
 fn seed(c: &Context, host: &Host, step: &mut Step) {
-    let path = c.paths.gateway_ssh().join("authorized_keys");
-    if host.remembered["ssh"]["seeded"] == json!(true) || !c.system.exists(&path) {
+    let path = c.paths.authorized_keys();
+    if host.remembered["ssh"]["seeded"] == json!(true) {
         return;
     }
     let present = read(c.system, &path).unwrap_or_default();

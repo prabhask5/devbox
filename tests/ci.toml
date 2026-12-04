@@ -61,6 +61,13 @@ upload = [
 ]
 covers = ["tests/e2e/**/*.spec.ts"]
 
+# The gateway in front of the real OpenSSH server and the real Rex, in Docker (tests/container).
+[[stage]]
+name = "container"
+setup = ["go"]
+run = "scripts/ci.sh container"
+covers = ["tests/container/*_test.go"]
+
 [[stage]]
 name = "build"
 setup = ["go", "rust"]

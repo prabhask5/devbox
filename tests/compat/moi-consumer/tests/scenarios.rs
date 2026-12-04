@@ -48,7 +48,6 @@ fn server() -> FixtureHost {
     });
     machine.put("/var/lib/devbox/gateway/ssh/upstream_ed25519_key.pub", "ssh-ed25519 AAAAFAKEGATEWAYUPSTREAMKEY devbox-gateway\n");
     machine.put("/var/lib/devbox/gateway/ssh/host_ed25519_key.pub", "ssh-ed25519 AAAAFAKEGATEWAYHOSTKEY devbox-gateway host key\n");
-    machine.put("/var/lib/devbox/gateway/ssh/authorized_keys", "");
     machine.put(
         "/home/dev/.ssh/authorized_keys",
         "ssh-ed25519 FAKEkeyFAKEkeyFAKEkey dev@laptop\n# a comment\n",

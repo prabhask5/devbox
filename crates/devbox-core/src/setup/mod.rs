@@ -94,10 +94,17 @@ impl Paths {
         self.etc.join("secrets.toml")
     }
 
-    /// Where the gateway keeps its SSH keys and the keys it lets in.
+    /// Where the gateway keeps its own SSH keys and when each of yours was last used.
     #[must_use]
     pub fn gateway_ssh(&self) -> PathBuf {
         self.state.join("gateway/ssh")
+    }
+
+    /// The keys the gateway's SSH server lets in: written by `devbox ssh keys`, read by the
+    /// gateway.
+    #[must_use]
+    pub fn authorized_keys(&self) -> PathBuf {
+        self.etc.join("authorized_keys")
     }
 
     /// What `up` remembers about the VM it provisioned.

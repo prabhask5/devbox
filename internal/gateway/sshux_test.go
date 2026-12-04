@@ -164,13 +164,6 @@ func TestTheTranscriptWithoutUTF8(t *testing.T) {
 	}
 }
 
-func TestTheLinesWithoutATerminal(t *testing.T) {
-	check(t, plainWaking(ms(6800)), "devbox: waking the VM (about 7s)…\n")
-	check(t, plainWaking(0), "devbox: waking the VM (about 1s)…\n")
-	check(t, plainReady(ms(6449)), "devbox: ready in 6.4s\n")
-	check(t, plainFailed(`incus: Failed to start device "eth0"`), "devbox: wake failed: incus: Failed to start device \"eth0\"\n")
-}
-
 func TestWhatATerminalCanShowIsReadFromWhatTheClientSent(t *testing.T) {
 	for _, c := range []struct {
 		term string

@@ -198,13 +198,3 @@ func (s *bootScreen) draw(view bootView) string {
 func (s *bootScreen) failure(codeHost string) string {
 	return "\r\nSee https://" + codeHost + " for details.\r\n"
 }
-
-// The lines a connection without a terminal gets on its standard error.
-
-func plainWaking(eta time.Duration) string {
-	return "devbox: waking the VM (" + about(eta) + ")…\n"
-}
-
-func plainReady(total time.Duration) string { return "devbox: ready in " + seconds(total) + "\n" }
-
-func plainFailed(reason string) string { return "devbox: wake failed: " + reason + "\n" }

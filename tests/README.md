@@ -8,6 +8,7 @@ tests/
   rust/             the devbox-tests crate: the CLI, setup plans, sync, context, config
   web/              Vitest suites for the boot screen
   e2e/              Playwright scenarios, the full-stack harness, the visual baselines
+  container/        the gateway in front of the real OpenSSH server and the real Rex, in Docker
   compat/           a consumer crate outside the workspace: the library crates as an embedder sees them
   perf/             the measurements behind budgets.toml
   fakes/            fake Incus and VM services
@@ -28,7 +29,7 @@ tests/
 
 Browsers, once: `pnpm -C web --filter devbox-e2e exec playwright install chromium webkit`.
 
-The stages of `scripts/ci.sh` are the stages of CI (`tests/ci.toml`, run by the shared pipeline): `static` (formatters, linters, unused code and dependencies, vulnerability checks, the committed boot screen up to date, repository hygiene, links in the docs), `go`, `rust`, `compat`, `web`, `e2e`, `build`, `budgets`, and nightly `fuzz`. Every test file must be matched by a stage's `covers` in `tests/ci.toml`, or CI fails. A pull request merges when `ci / required` is green, which is all of them.
+The stages of `scripts/ci.sh` are the stages of CI (`tests/ci.toml`, run by the shared pipeline): `static` (formatters, linters, unused code and dependencies, vulnerability checks, the committed boot screen up to date, repository hygiene, links in the docs), `go`, `rust`, `compat`, `web`, `e2e`, `container`, `build`, `budgets`, and nightly `fuzz`. Every test file must be matched by a stage's `covers` in `tests/ci.toml`, or CI fails. A pull request merges when `ci / required` is green, which is all of them.
 
 ## The fakes
 
@@ -36,6 +37,10 @@ A fake is only worth something if it answers like the real thing, so each is hel
 
 - **Incus** (`fakes/incus`): the part of Incus's REST API devbox uses, on a unix socket, with delays and failures a test can switch on (a start that fails, a restore that fails, a socket that is gone) and a log of what it was asked. `fixtures/incus/` holds what a real Incus 6.0 answered in the nightly run; the fake is tested to answer with the same shapes. Like Incus, it restores saved memory only when a start asks for it.
 - **The VM's services** (`fakes/sshd`, `fakes/wsecho` and the test harnesses): stand-ins for code-server and for sshd (a real SSH server with a shell, exec, sftp, forwards and agent forwarding).
+
+## Real programs (`container/`)
+
+`scripts/ci.sh container` builds `container/vm/Dockerfile` (Ubuntu with OpenSSH and Rex, pinned by digest and by the `.deb`'s SHA-256) and runs the gateway in the test process in front of it, with the fake Incus pausing the container on a stop and unpausing it on a start. The host's OpenSSH client and, in a second container, the real Rex client (through `rex __internal dial-stdio` over `ssh devbox`) go through the gateway across wakes. It needs Docker and the network; without `DEVBOX_CONTAINER_TESTS` set (`go test ./...`) it skips.
 
 ## End to end (`e2e/`)
 

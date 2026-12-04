@@ -253,7 +253,6 @@ func testTimings() gateway.Timings {
 	t.Probe = 5 * time.Millisecond
 	t.ProbeTimeout = 500 * time.Millisecond
 	t.CodeTimeout = 400 * time.Millisecond
-	t.SSHTimeout = 3 * time.Second
 	t.StopTimeout = time.Second
 	t.IncusWait = 5 * time.Second
 	t.Shutdown = 2 * time.Second
@@ -366,10 +365,10 @@ func (h *harness) run(clock sys.Clock, timings gateway.Timings) {
 	ctx, cancel := context.WithCancel(context.Background())
 	h.stop, h.stopped = cancel, make(chan error, 1)
 	go func() { h.stopped <- h.gw.Run(ctx) }()
-	// authorized_keys is the last file the gateway makes, so with it there the SSH server's
-	// files are all there.
+	// The public half of the upstream key is the last file the gateway makes, so with it there
+	// the SSH server's files are all there.
 	eventually(h.t, "the gateway's SSH keys", func() bool {
-		_, err := os.Stat(filepath.Join(h.stateDir, "ssh", "authorized_keys"))
+		_, err := os.Stat(filepath.Join(h.stateDir, "ssh", "upstream_ed25519_key.pub"))
 		return err == nil
 	})
 }
@@ -403,8 +402,16 @@ ssh_port = %s
 ssh_host_key = %q
 [http]
 host = "code.example.com"
-%s`, vmUser, port(h.t, h.vm.code.URL), port(h.t, h.vm.sshd.Addr()), h.vm.sshd.HostKey(), extra)
+%s%s`, vmUser, port(h.t, h.vm.code.URL), port(h.t, h.vm.sshd.Addr()), h.vm.sshd.HostKey(), sshDefaults(extra), extra)
 	h.writeFile(filepath.Join(h.configDir, "gateway.toml"), config, 0o644)
+}
+
+// sshDefaults is the [ssh] table of a test's config, unless the test writes its own.
+func sshDefaults(extra string) string {
+	if strings.Contains(extra, "[ssh]") {
+		return ""
+	}
+	return "[ssh]\nwake_timeout = \"3s\"\n"
 }
 
 func (h *harness) writeSecrets(hash string, mode os.FileMode) {

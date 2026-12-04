@@ -33,10 +33,9 @@ type sshServer struct {
 	g    *Gateway
 	keys *sshKeys
 
-	pending atomic.Int64 // connections that have not authenticated yet
+	guard *sshGuard // what is allowed before a connection has logged in
 
 	mu       sync.Mutex
-	attempts map[string][]time.Time // unauthenticated connections per source address
 	sessions map[*sshSession]string // open sessions and the key each came in with
 	health   struct {
 		rejectedAt     time.Time // the VM last refused the gateway's key
@@ -44,19 +43,14 @@ type sshServer struct {
 	}
 }
 
-// The limits on connections that have not authenticated.
-const (
-	sshAuthWithin     = 30 * time.Second
-	sshAttemptsPerMin = 10
-	sshRedraw         = 100 * time.Millisecond
-)
+const sshRedraw = 100 * time.Millisecond // between frames of the wake on a terminal
 
 func newSSHServer(g *Gateway) (*sshServer, error) {
-	keys, err := loadSSHKeys(filepath.Join(g.opt.StateDir, "ssh"))
+	keys, err := loadSSHKeys(filepath.Join(g.opt.StateDir, "ssh"), filepath.Join(g.opt.ConfigDir, sshAuthorizedFile))
 	if err != nil {
 		return nil, err
 	}
-	server := &sshServer{g: g, keys: keys, attempts: map[string][]time.Time{}, sessions: map[*sshSession]string{}}
+	server := &sshServer{g: g, keys: keys, guard: newSSHGuard(), sessions: map[*sshSession]string{}}
 	server.reloadKeys()
 	return server, nil
 }
@@ -85,38 +79,16 @@ func (s *sshServer) reloadKeys() {
 	}
 }
 
-// admit counts a new connection from an address and reports whether it is within the limit.
-func (s *sshServer) admit(source string) bool {
-	now := s.g.now()
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	recent := s.attempts[source][:0]
-	for _, at := range s.attempts[source] {
-		if now.Sub(at) < time.Minute {
-			recent = append(recent, at)
-		}
-	}
-	if len(recent) >= sshAttemptsPerMin {
-		s.attempts[source] = recent
-		return false
-	}
-	s.attempts[source] = append(recent, now)
-	return true
-}
-
-// authenticated takes a connection that logged in off the count of its address.
-func (s *sshServer) authenticated(source string) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if attempts := s.attempts[source]; len(attempts) > 0 {
-		s.attempts[source] = attempts[:len(attempts)-1]
-	}
-}
-
-func (s *sshServer) config() *ssh.ServerConfig {
+// config is the server's side of one connection, conn.
+func (s *sshServer) config(conn net.Conn) *ssh.ServerConfig {
 	config := &ssh.ServerConfig{
 		MaxAuthTries:  6,
-		ServerVersion: "SSH-2.0-devbox",
+		ServerVersion: "SSH-2.0-devbox", // says nothing of the VM, its system or versions
+		// Called for every attempt to log in, which only comes once the key exchange is
+		// done: from then on, each attempt has its own while.
+		AuthLogCallback: func(ssh.ConnMetadata, string, error) {
+			_ = conn.SetDeadline(time.Now().Add(s.g.t.SSHAuthIdle))
+		},
 		PublicKeyCallback: func(meta ssh.ConnMetadata, key ssh.PublicKey) (*ssh.Permissions, error) {
 			settings := s.g.settings()
 			if settings == nil || meta.User() != settings.host.User {
@@ -147,24 +119,37 @@ func (s *sshServer) config() *ssh.ServerConfig {
 func (s *sshServer) serve(ctx context.Context, conn net.Conn, source string) {
 	defer conn.Close() //nolint:errcheck // closing a finished connection
 	// Connections that have not logged in yet are few per address and bounded in all, and
-	// each has half a minute: nobody ties the gateway up by connecting and saying nothing.
-	if !s.admit(source) {
+	// have seconds to do it: nobody ties the gateway up by connecting and saying nothing.
+	switch s.guard.admit(source, s.g.now(), s.g.t.SSHPending) {
+	case guardAdmit:
+	case guardBanned:
+		return // logged when it was banned; not again for every connection
+	case guardTooFast:
+		s.g.log.Warn("ssh: turned away a connection", "from", source, "reason", "too many connections in a minute")
+		return
+	default:
+		s.g.log.Warn("ssh: turned away a connection", "from", source, "reason", "too many connections logging in at once")
 		return
 	}
-	if s.pending.Add(1) > int64(s.g.t.SSHPending) {
-		s.pending.Add(-1)
-		return
+	_ = conn.SetDeadline(time.Now().Add(s.g.t.SSHHandshake))
+	client, channels, requests, err := ssh.NewServerConn(conn, s.config(conn))
+	if s.guard.done(source, s.g.now(), err == nil) {
+		s.g.log.Warn("ssh: banned an address", "from", source, "for", sshBanFor.String(), "after", fmt.Sprintf("%d connections that did not log in", sshBanAfter))
 	}
-	_ = conn.SetDeadline(time.Now().Add(sshAuthWithin))
-	client, channels, requests, err := ssh.NewServerConn(conn, s.config())
-	s.pending.Add(-1)
 	if err != nil {
 		// Not SSH, not authenticated, or too slow: nothing was woken and nothing reached.
 		s.g.log.Warn("ssh: a connection did not log in", "from", source, "error", err)
 		return
 	}
 	_ = conn.SetDeadline(time.Time{})
-	s.authenticated(source)
+	s.mu.Lock()
+	full := len(s.sessions) >= sshSessionsMax
+	s.mu.Unlock()
+	if full {
+		s.g.log.Warn("ssh: turned away a connection that logged in", "from", source, "reason", fmt.Sprintf("%d are open already", sshSessionsMax))
+		_ = client.Close()
+		return
+	}
 	fingerprint := client.Permissions.Extensions["fingerprint"]
 	s.g.log.Info("ssh: logged in", "from", source, "key", fingerprint, "name", s.keys.name(fingerprint))
 
@@ -428,27 +413,19 @@ func (s *sshSession) tell(what func(*wakeDisplay)) {
 	what(display)
 }
 
-// wakeDisplay writes the wake to the client's first session: a screen that updates in place
-// on a terminal, two lines on standard error without one.
+// wakeDisplay writes the wake to the client's first session when it has a terminal. A
+// session without one gets no byte the VM did not send: the Rex app speaks its own protocol
+// over it, and one stray byte breaks it.
 type wakeDisplay struct {
 	channel     ssh.Channel
 	interactive bool
 	screen      *bootScreen
 	codeHost    string
-	began       bool
 }
 
 func (d *wakeDisplay) show(view bootView) {
 	if d.interactive {
 		_, _ = io.WriteString(d.channel, d.screen.draw(view))
-		return
-	}
-	if !d.began {
-		d.began = true
-		_, _ = io.WriteString(d.channel.Stderr(), plainWaking(view.ETA))
-	}
-	if view.Ready {
-		_, _ = io.WriteString(d.channel.Stderr(), plainReady(view.Total))
 	}
 }
 
@@ -462,8 +439,6 @@ func (d *wakeDisplay) failed(reason string) {
 		if d.screen.header {
 			_, _ = io.WriteString(d.channel, d.screen.failure(d.codeHost))
 		}
-	} else {
-		_, _ = io.WriteString(d.channel.Stderr(), plainFailed(reason))
 	}
 	_, _ = d.channel.SendRequest("exit-status", false, binary.BigEndian.AppendUint32(nil, 255))
 	_ = d.channel.Close()
@@ -473,7 +448,11 @@ func (d *wakeDisplay) failed(reason string) {
 func (s *sshSession) wait(ctx context.Context) error {
 	s.g.RequestWake("ssh")
 	started := s.g.now()
-	deadline := time.Now().Add(s.g.t.SSHTimeout)
+	timeout := 180 * time.Second
+	if settings := s.g.settings(); settings != nil && settings.wakeTimeout > 0 {
+		timeout = settings.wakeTimeout // ssh.wake_timeout
+	}
+	deadline := time.Now().Add(timeout)
 	var sshSince time.Time
 	for {
 		answers := s.vmAnswers(ctx)
@@ -484,7 +463,7 @@ func (s *sshSession) wait(ctx context.Context) error {
 		display := s.display
 		timedOut := !answers && failure == "" && time.Now().After(deadline)
 		if timedOut {
-			failure = "the VM's SSH server did not answer in " + waited(s.g.t.SSHTimeout)
+			failure = "the VM's SSH server did not answer in " + waited(timeout)
 			view.SSH = bootPhase{State: phaseFailed, Error: failure}
 			if view.VM.State != phaseDone {
 				view.VM, view.SSH = bootPhase{State: phaseFailed, Error: failure}, bootPhase{}
@@ -513,6 +492,25 @@ func (s *sshSession) wait(ctx context.Context) error {
 		default:
 		}
 	}
+}
+
+// isClosed reports whether c is closed, without waiting.
+func isClosed(c <-chan struct{}) bool {
+	select {
+	case <-c:
+		return true
+	default:
+		return false
+	}
+}
+
+// readyOnce is s.ready until the upstream is known, then nil, so that a select no longer
+// wakes on it.
+func (s *sshSession) readyOnce(upstream ssh.Conn) <-chan struct{} {
+	if upstream != nil {
+		return nil
+	}
+	return s.ready
 }
 
 // waited is a timeout as a person says it.
@@ -588,7 +586,8 @@ func (s *sshSession) clientChannel(asked ssh.NewChannel) {
 	s.mu.Lock()
 	upstream := s.upstream
 	s.mu.Unlock()
-	if upstream != nil {
+	session := asked.ChannelType() == "session"
+	if upstream != nil && (!session || isClosed(s.g.heldUntil())) {
 		opened, openedRequests, err := upstream.OpenChannel(asked.ChannelType(), asked.ExtraData())
 		if err != nil {
 			reject(asked, err)
@@ -608,16 +607,31 @@ func (s *sshSession) clientChannel(asked ssh.NewChannel) {
 		return
 	}
 	waiting := &waitingChannel{channel: channel, env: map[string]string{}}
-	if asked.ChannelType() == "session" {
+	if session {
 		s.mu.Lock()
 		if s.first == nil {
 			s.first = waiting
 		}
 		s.mu.Unlock()
 	}
+	// Held until the VM's SSH server answers; a session without a terminal (the Rex app's
+	// channels) until Rex answers as well, released with every other held channel at once.
 	var queued []*ssh.Request
-	for upstream == nil {
+	var held <-chan struct{}
+	for {
+		if upstream != nil {
+			if !session || waiting.hasPty() {
+				break
+			}
+			if held == nil {
+				held = s.g.heldUntil()
+			}
+			if isClosed(held) {
+				break
+			}
+		}
 		select {
+		case <-held: // nil, and so never ready, until the VM's SSH server answers
 		case request, open := <-requests:
 			if !open {
 				return // the client closed it while it waited
@@ -634,12 +648,14 @@ func (s *sshSession) clientChannel(asked ssh.NewChannel) {
 			if request.WantReply {
 				_ = request.Reply(true, nil)
 			}
-		case <-s.ready:
+		case <-s.readyOnce(upstream):
 			s.mu.Lock()
 			upstream = s.upstream
 			s.mu.Unlock()
 		case <-s.failed:
 			_ = channel.Close()
+			return
+		case <-s.gone:
 			return
 		}
 	}
@@ -651,7 +667,9 @@ func (s *sshSession) clientChannel(asked ssh.NewChannel) {
 		if errors.As(err, &refused) {
 			reason = refused.Message
 		}
-		_, _ = io.WriteString(channel.Stderr(), "devbox: the VM refused the channel: "+reason+"\r\n")
+		if waiting.hasPty() { // without a terminal, no byte the VM did not send
+			_, _ = io.WriteString(channel, "devbox: the VM refused the channel: "+reason+"\r\n")
+		}
 		_, _ = channel.SendRequest("exit-status", false, binary.BigEndian.AppendUint32(nil, 255))
 		_ = channel.Close()
 		return
@@ -664,7 +682,9 @@ func (s *sshSession) clientChannel(asked ssh.NewChannel) {
 		starts := request.Type == "shell" || request.Type == "exec" || request.Type == "subsystem"
 		if (err != nil || !ok) && starts {
 			// The gateway said yes to it while the VM was not there to ask.
-			_, _ = io.WriteString(channel.Stderr(), "devbox: the VM refused the "+request.Type+" request\r\n")
+			if waiting.hasPty() {
+				_, _ = io.WriteString(channel, "devbox: the VM refused the "+request.Type+" request\r\n")
+			}
 			_, _ = channel.SendRequest("exit-status", false, binary.BigEndian.AppendUint32(nil, 255))
 			_ = channel.Close()
 			_ = opened.Close()

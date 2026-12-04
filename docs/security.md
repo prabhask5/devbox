@@ -1,13 +1,13 @@
 # Security
 
-devbox puts a machine with your code, your credentials and your agents on the internet. It is built for one owner: every public surface asks for a credential, and nothing internal can be reached from outside. To report a vulnerability, use "Report a vulnerability" under the repository's Security tab on GitHub, not a public issue. What v2 adds (the Rex app, ntfy, hardening of the SSH port for the internet) is designed in [REDESIGN.md](../REDESIGN.md) and is not in this tree yet.
+devbox puts a machine with your code, your credentials and your agents on the internet. It is built for one owner: every public surface asks for a credential, and nothing internal can be reached from outside. To report a vulnerability, use "Report a vulnerability" under the repository's Security tab on GitHub, not a public issue.
 
 ## What is reachable, and by what
 
 | Surface | Reachable from | Protected by |
 |---|---|---|
 | Gateway, HTTP (`code.<domain>`) | the internet, through your Traefik; the listener itself only from Traefik's network | Health, status and the event stream are open and hold no secrets. Waking needs the wake password. Everything passed on to the VM needs code-server's own password |
-| Gateway, SSH (port 2222 on the host) | wherever the host's firewall lets it; do not forward it from the internet before the hardening of REDESIGN.md §4 is in | SSH public-key authentication against the authorized keys; only an authenticated connection wakes or reaches the VM ([ssh.md](ssh.md)) |
+| Gateway, SSH (port 2222 on the host) | the internet, through your router's forward | SSH public-key authentication against `/etc/devbox/authorized_keys`, with deadlines, rate limits and bans before it; only an authenticated connection wakes or reaches the VM ([ssh.md](ssh.md)) |
 | VM: code-server, sshd | the gateway only; the host firewall allows nothing else in | code-server's password; for sshd, the gateway's key, accepted only from the host's bridge address |
 | Incus socket | the gateway | It is as good as root on the host, so the gateway's Incus client refuses every call but the few it needs: read the instance, read and change its state, wait for an operation |
 
@@ -31,7 +31,7 @@ Secrets are never in logs, `--json` output, status endpoints, the generated cont
 - **Nothing wakes the VM without the wake password or an authorized key.** A fuzzer sends a sleeping devbox arbitrary methods, hosts, paths, cookies and forwarding headers; Incus is never asked to start anything.
 - **No secret leaves its file**, as above.
 - **The gateway asks Incus only for what is on its list.**
-- **What the gateway parses from outside is fuzzed**: request headers, cookies, config files.
+- **What the gateway parses from outside is fuzzed**: request headers, cookies, config files, and whatever a stranger sends the SSH server before logging in.
 - **Sync never loses work** ([sync.md](sync.md)), and **the context never contains a secret** ([context.md](context.md)).
 
 ## Supply chain

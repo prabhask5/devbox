@@ -92,6 +92,7 @@ pub fn status(system: &dyn System, options: &StatusOptions) -> Result<StatusRepo
             "problems": health.as_ref().map_or(json!([]), |health| health["problems"].clone()),
             "phase": gateway["phase"],
             "lastStop": gateway["lastStop"],
+            "ssh": gateway["ssh"],
         },
         "routing": {"provider": config["routing"]["provider"], "file": if routed { json!(routing_file) } else { Value::Null }},
         "sleep": {"idle": config["sleep"]["idle"], "mode": config["sleep"]["mode"]},
@@ -120,7 +121,19 @@ pub(crate) fn render_status(status: &Value) -> String {
     let _ = writeln!(out, "  Gateway     version {version}");
     let _ = writeln!(out, "  Health      {health}");
     let _ = writeln!(out, "  Editor      https://{}", text(&status["hosts"]["code"]));
-    let _ = writeln!(out, "  SSH         {}", text(&status["hosts"]["ssh"]));
+    let mut ssh = text(&status["hosts"]["ssh"]);
+    // What its SSH server turned away in the last day: it faces the internet.
+    let refused = &gateway["ssh"];
+    if let (Some(failures), Some(bans)) = (refused["failures"].as_u64(), refused["bans"].as_u64()) {
+        let _ = write!(ssh, " ({failures} failed logins, {bans} addresses banned in 24 h");
+        match refused["banned"].as_u64() {
+            Some(now) if now > 0 => {
+                let _ = write!(ssh, "; {now} banned now)");
+            }
+            _ => ssh.push(')'),
+        }
+    }
+    let _ = writeln!(out, "  SSH         {ssh}");
     let routing = match status["routing"]["file"].as_str() {
         Some(file) if !file.is_empty() => file.to_owned(),
         _ if status["routing"]["provider"] == json!("none") => "left to you".to_owned(),
