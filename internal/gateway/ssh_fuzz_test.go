@@ -14,7 +14,7 @@ import (
 )
 
 // FuzzSSHBeforeLogin gives the SSH server whatever a stranger on the internet might send before
-// logging in (REDESIGN.md §4): it must neither crash, hang nor let anything in.
+// logging in (ARCHITECTURE.md § The gateway's SSH server): it must neither crash, hang nor let anything in.
 // `scripts/fuzz.sh` runs it for longer, nightly.
 func FuzzSSHBeforeLogin(f *testing.F) {
 	dir := f.TempDir()

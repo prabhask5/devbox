@@ -53,7 +53,7 @@ sudo devbox up --domain example.com --dotfiles git@github.com:you/dotfiles
 
 ## Guides
 
-[docs/](docs/) has the guides: [configuration](docs/configuration.md), [sleeping and waking](docs/sleep-and-wake.md), [SSH](docs/ssh.md), [your agents on your phone](docs/phone.md), [repo sync](docs/sync.md), [context](docs/context.md), [dotfiles](docs/dotfiles.md), [adopting a VM](docs/adopting-an-existing-vm.md), [updates](docs/updates.md), [security](docs/security.md), [embedding the crates](docs/embedding.md). What Rex and the server were measured to do is in [docs/notes/rex.md](docs/notes/rex.md).
+[docs/](docs/) has the guides: [configuration](docs/configuration.md), [sleeping and waking](docs/sleep-and-wake.md), [SSH](docs/ssh.md), [your agents on your phone](docs/phone.md), [repo sync](docs/sync.md), [context](docs/context.md), [dotfiles](docs/dotfiles.md), [adopting a VM](docs/adopting-an-existing-vm.md), [updates](docs/updates.md), [security](docs/security.md), [embedding the crates](docs/embedding.md). How it works, and what Rex and Incus were measured to do: [ARCHITECTURE.md](ARCHITECTURE.md).
 
 ## Development
 

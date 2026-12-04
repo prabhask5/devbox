@@ -14,7 +14,7 @@ import (
 	"github.com/prabhask5/devbox/internal/gateway"
 )
 
-// REDESIGN.md §4: the SSH port faces the internet. An address whose connections keep failing to
+// ARCHITECTURE.md § The gateway's SSH server: the SSH port faces the internet. An address whose connections keep failing to
 // log in is banned for a while, even with a good key; what it did is logged and counted; a
 // login from it before the ban forgives what it got wrong.
 func TestAnAddressThatKeepsFailingIsBannedForAWhile(t *testing.T) {

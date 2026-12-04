@@ -8,7 +8,7 @@ import (
 	"testing"
 )
 
-// REDESIGN.md §6a: after v2.0.0, every merge to main that changes shipped code is released as
+// ARCHITECTURE.md § Automatic updates: after v2.0.0, every merge to main that changes shipped code is released as
 // the next v2.<n>.0; a merge of only tests or docs is not.
 func TestTheNextReleaseIsTheNextNumberWhenShippedCodeChanged(t *testing.T) {
 	root := fixtureRepo(t, "next-release.sh", file{path: "internal/gateway/gateway.go", content: "package gateway\n"}, file{path: "docs/a.md", content: "a\n"})

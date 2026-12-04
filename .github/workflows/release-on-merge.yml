@@ -1,4 +1,4 @@
-# Automatic releases (REDESIGN.md §6a): a push to main that changes shipped code is tagged
+# Automatic releases (ARCHITECTURE.md § Automatic updates): a push to main that changes shipped code is tagged
 # v2.<n>.0, the next number (scripts/next-release.sh), and released through the shared pipeline,
 # so `devbox update` installs it the next morning. A tag pushed with the workflow's own token
 # starts no workflow, so this workflow starts itself on the new tag, where it runs the release.

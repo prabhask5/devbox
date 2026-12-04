@@ -33,7 +33,7 @@ scripts/ci.sh static go               # two stages of CI
 
 ## CI
 
-CI is the shared pipeline ([prabhask5/standards](https://github.com/prabhask5/standards)). Each stage in [`tests/ci.toml`](../tests/ci.toml) runs one stage of `scripts/ci.sh`, so what CI runs is what you run. `build` runs on an amd64 and an arm64 runner. Nightly, and on pull requests that change its script: `fuzz`. To rewrite the visual baselines, use *Run workflow* with mode `ci` and args `update-baselines` (they are uploaded as the `visual-baselines` artifact). There is no run on a real VM yet (REDESIGN.md §10).
+CI is the shared pipeline ([prabhask5/standards](https://github.com/prabhask5/standards)). Each stage in [`tests/ci.toml`](../tests/ci.toml) runs one stage of `scripts/ci.sh`, so what CI runs is what you run. `build` runs on an amd64 and an arm64 runner. Nightly, and on pull requests that change its script: `fuzz`. To rewrite the visual baselines, use *Run workflow* with mode `ci` and args `update-baselines` (they are uploaded as the `visual-baselines` artifact). No stage runs a real Incus VM (ARCHITECTURE.md § Limits).
 
 Every test file must be matched by a stage's `covers`, or CI fails. A stage that passes on its retry is reported as flaky, in the run summary and the notification. The pre-push hook runs the `[quick]` list; `git push --no-verify` skips it once.
 
@@ -41,4 +41,4 @@ Releases are the `[[release]]` channels of `tests/ci.toml` (`v*`, `crates-v*`), 
 
 ## Making a change
 
-Follow CLAUDE.md §4: read the part of REDESIGN.md and the section of ARCHITECTURE.md for the part you touch, write the test first against the fakes, `scripts/ci.sh` green, update the docs. One focused pull request, squash-merged when `ci / required` is green.
+Follow CLAUDE.md §4: read the section of ARCHITECTURE.md for the part you touch, write the test first against the fakes, `scripts/ci.sh` green, update the docs. One focused pull request, squash-merged when `ci / required` is green.

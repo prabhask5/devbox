@@ -39,7 +39,7 @@ var phaseOrder = []WakePhaseID{StepStart, StepRex, StepCode, StepSync}
 
 // defaultETA is what a wake is expected to take before there is history, in ms. The start of a
 // restore (9.4 to 10 s) and of a cold boot (11.4 s) were measured on the owner's server
-// (REDESIGN.md §11).
+// (ARCHITECTURE.md § Outside programs).
 var defaultETA = map[WakeKind]PhaseDurations{
 	WakeRestore: {Start: 10000, Rex: 500, Code: 1000, Sync: 8000},
 	WakeCold:    {Start: 11500, Rex: 2000, Code: 4000, Sync: 10000},

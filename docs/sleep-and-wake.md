@@ -21,7 +21,7 @@ A wake runs in phases, shown on the boot screen and, for `ssh devbox`, in the te
 | `code` | code-server answers `/healthz` | the wake fails after 3 minutes |
 | `sync` | `devbox wake` in the VM has set its clock to the host's (a restored VM's clock is behind) and synced your repositories ([sync.md](sync.md)) | after `wake.sync_wait` (90 s) the wake goes on without it; the sync is never stopped half-way, and the boot screen keeps showing it. Skipped when the VM was already running |
 
-`rex` comes before `code` so that the Rex app, which waits only for Rex, waits for nothing else. The editor's requests go through as soon as `code` is done. **Open now** on the boot screen skips the rest of the wait. The estimate for each phase is the median of the last ten wakes of the same kind (restored, or booted fresh), learned from your machine. On the owner's server a restore takes about 10 s and a fresh boot about 11 s.
+`rex` comes before `code` so that the Rex app, which waits only for Rex, waits for nothing else. The editor's requests go through as soon as `code` is done. **Open now** on the boot screen skips the rest of the wait. The estimate for each phase is the median of the last ten wakes of the same kind (restored, or booted fresh), learned from your machine. On a small desktop server a restore takes about 10 s and a fresh boot about 11 s.
 
 A hundred page loads at once start the VM once. A wake asked for while the VM is going to sleep waits and then starts it.
 

@@ -245,7 +245,7 @@ func (g *Gateway) wakeSteps(ctx context.Context, w *wakeRun, note func(string), 
 		}
 		return errSkipped
 	})
-	// The channels the Rex app opened during the wake go now, all together (REDESIGN.md §4):
+	// The channels the Rex app opened during the wake go now, all together (ARCHITECTURE.md § The gateway's SSH server):
 	// the app opens several in a row and retries a slow one, so they must not each wait.
 	g.releaseHeld()
 	if rexErr == nil && w.finished(StepRex) && !g.skipped(w, StepRex) {

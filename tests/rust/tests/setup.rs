@@ -864,7 +864,7 @@ fn the_wake_password_is_rotated_and_everybody_is_signed_out() {
     );
 }
 
-/// REDESIGN.md §6: a host that ran devbox v1, its gateway a Dokploy app. `up` stops while that
+/// ARCHITECTURE.md § Setup: a host that ran devbox v1, its gateway a Dokploy app. `up` stops while that
 /// app runs, saying what to do; once it is gone, it converts what v1 left in place: v1's config
 /// is read (keys v2 has no use for are dropped), the gateway's wake history is kept and becomes
 /// the new gateway's, and the route goes to the new gateway.

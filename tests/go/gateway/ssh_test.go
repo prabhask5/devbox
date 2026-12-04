@@ -277,7 +277,7 @@ func TestAWaitingCommandGetsNothingButWhatTheVMSendsAndRunsWhenTheVMAnswers(t *t
 	}
 }
 
-// REDESIGN.md §4 and §11: the Rex app opens a connection with exec channels that have no
+// ARCHITECTURE.md § The gateway's SSH server and § Outside programs: the Rex app opens a connection with exec channels that have no
 // terminal, and retries a slow one. They are held until Rex answers in the VM and then all go
 // at one moment; a terminal on the same wake does not wait for Rex; a channel after that
 // moment does not wait at all.
@@ -556,7 +556,7 @@ func TestForwardsAndTheAgentGoThroughTheRelay(t *testing.T) {
 	}
 }
 
-// REDESIGN.md §4: typing in a terminal is activity; the Rex app's channels (commands without a
+// ARCHITECTURE.md § Gateway: typing in a terminal is activity; the Rex app's channels (commands without a
 // terminal) are not, so an app left open does not keep the VM awake. Logging in is not either:
 // the app logs in whenever it is opened.
 func TestATerminalIsActivityAndTheRexAppIsNotAndSleepEndsBoth(t *testing.T) {

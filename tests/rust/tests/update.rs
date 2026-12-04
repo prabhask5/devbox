@@ -1,4 +1,4 @@
-//! `devbox update` (REDESIGN.md §6a): the newest release, checked against its SHA256SUMS,
+//! `devbox update` (ARCHITECTURE.md § Automatic updates): the newest release, checked against its SHA256SUMS,
 //! installed beside the one in use, set up by its own `devbox up`, and the one before put back
 //! when that fails. Every run reports to the "Devbox updates" monitor.
 

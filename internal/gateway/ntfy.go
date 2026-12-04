@@ -12,7 +12,7 @@ import (
 	"github.com/prabhask5/devbox/internal/config"
 )
 
-// Pushes to the owner's phone through ntfy (REDESIGN.md §4). The Rex app cannot show the boot
+// Pushes to the owner's phone through ntfy (ARCHITECTURE.md § Gateway). The Rex app cannot show the boot
 // screen, so a wake it starts is announced: "Waking devbox / Ready in ~N s"; once Rex answers,
 // ntfy's clear for it, then "devbox is ready", so that the owner who put the phone down knows.
 // The ready push has a sequence id of its own: on ntfy for iOS a second message with the same

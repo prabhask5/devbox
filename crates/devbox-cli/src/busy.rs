@@ -1,5 +1,5 @@
 //! `devbox busy`: whether anything runs in the VM that should keep it awake. The gateway asks
-//! every minute while the VM is up (REDESIGN.md §4, §5).
+//! every minute while the VM is up (ARCHITECTURE.md § Gateway, § In the VM).
 //!
 //! A terminal is busy when the program in its foreground is not a shell waiting for a command
 //! and not one of the ignored programs (pagers, monitors). Agents count even while they wait for

@@ -1,5 +1,5 @@
 //! `devbox alerts`: pushes to the owner's phone when an agent needs them or a long task ends
-//! (REDESIGN.md §5). A user service in the VM follows `rex events --all --json` and sends through
+//! (ARCHITECTURE.md § In the VM). A user service in the VM follows `rex events --all --json` and sends through
 //! ntfy when
 //!
 //! - a program's status becomes `blocked` (it asks a question or for permission): priority high;

@@ -1,5 +1,5 @@
 //! `devbox maintain`: the VM's upgrades, run by the gateway just before an idle sleep, at most
-//! once per `maintain.every` (REDESIGN.md §6a).
+//! once per `maintain.every` (ARCHITECTURE.md § Automatic updates).
 //!
 //! It upgrades the system's packages (which covers Rex, from its own repository), installs a
 //! newer code-server keeping the one it replaces, and updates the agents installed with npm. Then

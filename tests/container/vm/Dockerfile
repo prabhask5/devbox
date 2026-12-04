@@ -1,6 +1,6 @@
 # The "VM" of the container tests (tests/container): the real OpenSSH server and the real Rex,
 # as `devbox up` installs them, without systemd. Pinned: the base by digest, Rex by its .deb's
-# SHA-256 from its apt repository (docs/notes/rex.md).
+# SHA-256 from its apt repository (ARCHITECTURE.md § Outside programs).
 FROM ubuntu:24.04@sha256:168a88cc61bdd95c8f871e3903d4e0a525e340c2b28a70dadd6d1503ecc7c391
 
 ARG TARGETARCH

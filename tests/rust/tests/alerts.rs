@@ -1,7 +1,7 @@
 //! `devbox alerts`: from Rex's events to pushes, and the pushes themselves (ntfy through curl,
 //! with every secret on standard input). The events are in the envelopes Rex documents
 //! (`tests/fixtures/rex/events.jsonl`); the fields of a program status are the Program Status
-//! Protocol's, which the live QA checks against the real app.
+//! Protocol's, which have not been compared with the real app (ARCHITECTURE.md § Limits).
 
 use std::io::{BufRead, Cursor};
 use std::process::ExitCode;

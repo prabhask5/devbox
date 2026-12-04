@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The tag of the next automatic release (REDESIGN.md §6a), printed; nothing when there is none:
+# The tag of the next automatic release (ARCHITECTURE.md § Automatic updates), printed; nothing when there is none:
 #   scripts/next-release.sh [<commit>]        (default HEAD)
 # Releases are v2.<n>.0. Once v2.0.0 is out (tagged by hand, CLAUDE.md §7), every commit on main
 # that changes shipped code since the newest of them is the next, with the next number. Why there
