@@ -37,6 +37,8 @@ pub(crate) const CLOUD_INIT: &str = include_str!("../../vm/cloud-init.yaml.tmpl"
 pub(crate) enum Release {
     /// Binaries from a directory on the host.
     Local(PathBuf),
+    /// The release installed on the host (`current`), by its tag: what `devbox update` installed.
+    Host { dir: PathBuf, tag: String },
     /// A release of the repository, by tag.
     Tag(String),
     /// The build the VM has already, by the name it is installed under.
@@ -49,6 +51,8 @@ pub(crate) enum Release {
 #[derive(Clone, Debug)]
 pub(crate) struct Provision {
     pub agents: Vec<String>,
+    /// The release installed on the host when the VM was provisioned.
+    pub host_release: Option<String>,
     pub release: Release,
     /// The build that was asked for, when one was: remembered, to tell when another is.
     pub asked: Option<String>,
@@ -229,8 +233,11 @@ pub(crate) fn provision(
     inside.find_user(&desired.user)?;
 
     let release = match &provision.release {
-        Release::Local(dir) => {
-            let local = format!("local-{}", &provision.stamp[..8]);
+        Release::Local(dir) | Release::Host { dir, .. } => {
+            let local = match &provision.release {
+                Release::Host { tag, .. } => tag.clone(),
+                _ => format!("local-{}", &provision.stamp[..8]),
+            };
             let path = dir.join("devbox");
             let data = system
                 .read(&path)
@@ -284,16 +291,39 @@ pub(crate) fn provision(
         record["stamp"] = json!(provision.stamp);
         record["agents"] = json!(provision.agents);
         record["release"] = json!(release);
+        record["host_release"] = json!(provision.host_release);
         if let Some(asked) = &provision.asked {
             record["asked"] = json!(asked);
         }
     })
 }
 
+/// Records that the VM runs the host's release `tag`, which the gateway brings in at its next
+/// wake if the VM was asleep.
+pub(crate) fn record_release(
+    system: &dyn System,
+    paths: &Paths,
+    tag: &str,
+) -> Result<(), SetupError> {
+    remember(system, paths, |record| {
+        record["release"] = json!(tag);
+        record["host_release"] = json!(tag);
+    })
+}
+
+/// Records the release the gateway on the host was (re)started with.
+pub(crate) fn record_gateway_release(
+    system: &dyn System,
+    paths: &Paths,
+    tag: &str,
+) -> Result<(), SetupError> {
+    remember(system, paths, |record| record["gateway_release"] = json!(tag))
+}
+
 /// The tag of the repository's latest release of devbox itself: the newest `v…` release that is
 /// neither a draft nor a pre-release. The repository has other releases (the SSH client's, tagged
 /// `ssh-v…`), so what GitHub calls its latest release is not asked for.
-fn latest_release(system: &dyn System, repo: &str) -> Result<String, SetupError> {
+pub(crate) fn latest_release(system: &dyn System, repo: &str) -> Result<String, SetupError> {
     let url = format!("{}/repos/{repo}/releases?per_page=100", crate::github::api(system));
     let curl = crate::system::Command::new(
         "curl",
@@ -420,6 +450,29 @@ pub(crate) fn trust(
         record["ssh"]["upstream"] = json!(key);
         record["ssh"]["from"] = json!(from);
         record["ssh"]["host_key"] = json!(host_key.join(" "));
+    })
+}
+
+/// Puts the ntfy settings into the VM, where `devbox alerts` reads them: the user's
+/// `~/.config/devbox/ntfy.toml`, mode 0600.
+pub(crate) fn ntfy(
+    system: &dyn System,
+    paths: &Paths,
+    incus: &Incus,
+    (instance, user): (&str, &str),
+    content: &[u8],
+) -> Result<(), SetupError> {
+    let inside = Inside { incus, instance };
+    inside.ready(system)?;
+    let user = inside.find_user(user)?;
+    let made = inside.user(&user, "mkdir -p \"$HOME/.config/devbox\"", Duration::from_secs(30))?;
+    if made.code != 0 {
+        return fail(format!("~/.config/devbox could not be made in the VM:\n{}", tail(&made)));
+    }
+    let path = format!("{}/.config/devbox/ntfy.toml", user.home);
+    incus.push_file(instance, &path, content, 0o600, user.ids)?;
+    remember(system, paths, |record| {
+        record["ntfy"] = json!(super::files::fingerprint(&[content]));
     })
 }
 

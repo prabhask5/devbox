@@ -22,6 +22,7 @@
     "code": "code.example.com",
     "ssh": "devbox.example.com"
   },
+  "release": "v2.0.0",
   "routing": {
     "file": "/etc/dokploy/traefik/dynamic/devbox.yml",
     "provider": "traefik-file"
@@ -30,6 +31,7 @@
     "idle": "15m",
     "mode": "stateful"
   },
+  "update": null,
   "v": 1,
   "vm": {
     "address": "10.77.0.10",

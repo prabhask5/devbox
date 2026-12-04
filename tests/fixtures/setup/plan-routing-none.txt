@@ -1,25 +1,42 @@
  1. Preflight
     ok: root, Incus 6.0.5, routing left to you, firewall: none
- 2. Secrets
+ 2. Gateway user and keys
+    + create the system user devbox-gateway, which the gateway runs as
+ 3. Secrets
     + write /etc/devbox/secrets.toml: wake password hash, cookie secret (mode 0600)
- 3. Incus instance
+ 4. Incus instance
     + create devbox: images:ubuntu/26.04/cloud, 3 CPU, 5GiB memory, 60GiB disk, 10.77.0.10 on incusbr0, memory saved on sleep (6GiB of disk), not started with the host, user dev with 1 SSH key(s)
- 4. Provision the VM
-    + install as dev in devbox: base packages, code-server on :8080, claude, codex, opencode, devbox (the latest release of prabhask5/devbox) and its timer, agent instructions
+ 5. Provision the VM
+    + install as dev in devbox: base packages, code-server on :8080, claude, codex, opencode, devbox (v2.0.0, as on this host) and its timer, agent instructions
     + let the gateway's SSH key into the VM, from 10.77.0.1 only, and record the VM's SSH host key
- 5. Dotfiles
+ 6. Dotfiles
     none given: pass --dotfiles <git url> to bring your shell, editor and agent setup
- 6. Host config
+ 7. Host config
     + write /etc/devbox/devbox.toml: code.example.com → devbox (10.77.0.10)
     + write /etc/devbox/gateway.toml: what the gateway reads of it
     + let 1 SSH key(s) of yours in through the gateway (/etc/devbox/authorized_keys)
- 7. Routing
-    left to you: route https://code.example.com to http://devbox-gateway:8080
- 8. Firewall
-    left to you: allow tcp from 172.16.0.0/12 to 10.77.0.10 ports 22,8080, and nothing else to the VM
- 9. Monitor
+    + write /etc/devbox/ntfy.toml: pushes to your phone through https://ntfy.sh, on a new unguessable topic (mode 0600)
+    + copy them into the VM as ~dev/.config/devbox/ntfy.toml, for agent alerts
+ 8. Gateway
+    ~ make /var/lib/devbox/gateway the gateway's own
+    + write /etc/systemd/system/devbox-gateway.service: the unit as this release has it
+    + write /etc/systemd/system/devbox-update.service: the unit as this release has it
+    + write /etc/systemd/system/devbox-update.timer: the unit as this release has it
+    + systemctl daemon-reload
+    + start the gateway, and the daily update, now and with the host
+    check that it answers at http://127.0.0.1:8080/__devbox/health
+ 9. Routing
+    left to you: route https://code.example.com to http://127.0.0.1:8080
+10. Firewall
+    left to you: allow tcp 2222 from anywhere
+11. From the internet
+    left to you: on your router, forward TCP port 22 to this host's port 2222
+    left to you: a DNS record devbox.example.com for your public address, DNS only (not proxied); if that address changes, keep the record current with DDNS
+    then `devbox doctor` checks both from outside, and `devbox ssh status` shows the host key your computers pin
+12. Monitors
     the health URL for a monitor is https://code.example.com/__devbox/health
-10. Verify
+    left to you: an Uptime Kuma push monitor "Devbox updates" (heartbeat interval 26 h); pass its URL with --kuma-updates-url, and every update reports to it
+13. Verify
     ask https://code.example.com/__devbox/health through the public path, as a browser would
 
-6 changes.
+15 changes.

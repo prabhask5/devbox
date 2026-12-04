@@ -210,6 +210,8 @@ type harness struct {
 	vm    *fakeVM
 	gw    *gateway.Gateway
 	clock *sys.FakeClock // nil when the gateway runs on the real clock
+	// vmDevbox is vm.devbox of the gateway's config: the host release's devbox for the VM.
+	vmDevbox string
 	// vmForgetsGateway leaves the gateway's key out of the VM, as before `devbox up` put it there.
 	vmForgetsGateway bool
 
@@ -231,6 +233,7 @@ type setup struct {
 	history    string // content of history.json before the gateway starts
 	codeDown   bool   // code-server does not answer until the test says so
 	ntfy       string // content of ntfy.toml; "" for none
+	vmDevbox   string // vm.devbox of gateway.toml; "" for none
 }
 
 type option func(*setup)
@@ -245,6 +248,7 @@ func unconfigured() option                        { return func(s *setup) { s.co
 func withHistory(json string) option              { return func(s *setup) { s.history = json } }
 func withTimings(f func(*gateway.Timings)) option { return func(s *setup) { s.timings = f } }
 func withNtfyFile(toml string) option             { return func(s *setup) { s.ntfy = toml } }
+func withVMDevbox(path string) option             { return func(s *setup) { s.vmDevbox = path } }
 
 func testTimings() gateway.Timings {
 	t := gateway.DefaultTimings()
@@ -313,6 +317,7 @@ func start(t testing.TB, options ...option) *harness {
 	h.incus.SetInstance("devbox", s.vmStatus, s.stateful)
 	h.vm = newFakeVM(t, h.incus)
 	h.vm.codeUp.Store(!s.codeDown)
+	h.vmDevbox = s.vmDevbox
 	if s.configured {
 		h.writeConfig(s.config)
 		h.writeSecrets(cheapHash, 0o600)
@@ -400,10 +405,18 @@ address = "127.0.0.1"
 code_port = %s
 ssh_port = %s
 ssh_host_key = %q
-[http]
+%s[http]
 host = "code.example.com"
-%s%s`, vmUser, port(h.t, h.vm.code.URL), port(h.t, h.vm.sshd.Addr()), h.vm.sshd.HostKey(), sshDefaults(extra), extra)
+%s%s`, vmUser, port(h.t, h.vm.code.URL), port(h.t, h.vm.sshd.Addr()), h.vm.sshd.HostKey(), vmDevboxLine(h.vmDevbox), sshDefaults(extra), extra)
 	h.writeFile(filepath.Join(h.configDir, "gateway.toml"), config, 0o644)
+}
+
+// vmDevboxLine is the vm.devbox line of a test's config, if it has one.
+func vmDevboxLine(path string) string {
+	if path == "" {
+		return ""
+	}
+	return fmt.Sprintf("devbox = %q\n", path)
 }
 
 // sshDefaults is the [ssh] table of a test's config, unless the test writes its own.

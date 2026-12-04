@@ -5,11 +5,13 @@
   ✓ Its memory is saved when it sleeps — migration.stateful = true
   ✓ It does not start with the host — boot.autostart = false
   ✓ There is room on disk for its memory — size.state = 6GiB for 5GiB of memory
-  · The firewall lets the gateway reach the VM — no firewall manager is used here: the rule is left to you
+  · The firewall lets in the gateway's SSH port, and Traefik to the gateway — no firewall manager is used here: the rule is left to you
   ✓ The editor's host is routed to the gateway — /etc/dokploy/traefik/dynamic/devbox.yml
   ✓ code.example.com resolves — 203.0.113.7
   ✓ devbox.example.com resolves — 203.0.113.7
   ✓ The gateway is healthy, asked through the public host — ok
+  ✓ devbox.example.com points at this server's public address — 203.0.113.7
+  ✓ devbox.example.com port 22 is the gateway, from the internet — 203.0.113.7:22 answers with the gateway's host key
   ✓ code-server runs — active
   ✓ The developer context is refreshed on a timer — active
   ✓ claude is installed — yes

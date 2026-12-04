@@ -1,25 +1,27 @@
-//! The gateway's systemd unit (`crates/devbox-core/host/`): it runs the gateway as its own user
+//! The host's systemd units (`crates/devbox-core/host/`). The gateway's runs it as its own user
 //! with access to Incus and nothing more, hardened because it faces the internet, with the
-//! paths and flags the gateway takes.
+//! paths and flags the gateway takes. The update's runs `devbox update --yes` once a day.
 
-use devbox_core::setup::host::{GATEWAY_UNIT, GATEWAY_UNIT_PATH};
+use devbox_core::setup::host::{GATEWAY_UNIT, UNITS, UPDATE_SERVICE, UPDATE_TIMER};
 
-/// Every `Key=value` line of the unit, in order.
-fn settings() -> Vec<(&'static str, &'static str)> {
-    GATEWAY_UNIT
-        .lines()
+/// Every `Key=value` line of a unit, in order.
+fn settings(unit: &'static str) -> Vec<(&'static str, &'static str)> {
+    unit.lines()
         .filter(|line| !line.starts_with('#') && !line.starts_with('['))
         .filter_map(|line| line.split_once('='))
         .collect()
 }
 
+fn value_in(unit: &'static str, key: &str) -> Vec<&'static str> {
+    settings(unit).into_iter().filter(|(k, _)| *k == key).map(|(_, v)| v).collect()
+}
+
 fn value(key: &str) -> Vec<&'static str> {
-    settings().into_iter().filter(|(k, _)| *k == key).map(|(_, v)| v).collect()
+    value_in(GATEWAY_UNIT, key)
 }
 
 #[test]
 fn it_runs_the_installed_gateway_with_its_config_and_state() {
-    assert_eq!(GATEWAY_UNIT_PATH, "/etc/systemd/system/devbox-gateway.service");
     let exec = value("ExecStart");
     assert_eq!(
         exec,
@@ -57,4 +59,15 @@ fn it_is_its_own_user_with_incus_and_nothing_of_root() {
     ] {
         assert_eq!(value(key), [want], "{key}");
     }
+}
+
+#[test]
+fn the_update_runs_daily_at_a_quiet_hour() {
+    let names: Vec<&str> = UNITS.iter().map(|(name, _)| *name).collect();
+    assert_eq!(names, ["devbox-gateway.service", "devbox-update.service", "devbox-update.timer"]);
+    assert_eq!(value_in(UPDATE_SERVICE, "ExecStart"), ["/usr/local/bin/devbox update --yes"]);
+    assert_eq!(value_in(UPDATE_SERVICE, "Type"), ["oneshot"]);
+    assert_eq!(value_in(UPDATE_TIMER, "OnCalendar"), ["*-*-* 04:00:00"]);
+    assert_eq!(value_in(UPDATE_TIMER, "RandomizedDelaySec"), ["1h"]);
+    assert_eq!(value_in(UPDATE_TIMER, "Persistent"), ["true"]);
 }

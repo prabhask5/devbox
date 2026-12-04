@@ -10,9 +10,7 @@ use std::time::{Duration, SystemTime};
 use devbox_core::fake::FakeSystem;
 use devbox_core::system::{self, Command, System};
 
-use crate::host::{
-    Cmd, CmdOutput, Conn, FileKind, FsUsage, Host, Listener, Metadata, Watch,
-};
+use crate::host::{Cmd, CmdOutput, Conn, FileKind, FsUsage, Host, Listener, Metadata, Watch};
 
 /// A server in memory, as moi sees servers.
 pub struct FixtureHost {

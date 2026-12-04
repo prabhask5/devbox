@@ -46,7 +46,7 @@
       "detail": "no firewall manager is used here: the rule is left to you",
       "id": "firewall",
       "result": "skipped",
-      "title": "The firewall lets the gateway reach the VM"
+      "title": "The firewall lets in the gateway's SSH port, and Traefik to the gateway"
     },
     {
       "detail": "/etc/dokploy/traefik/dynamic/devbox.yml",
@@ -71,6 +71,18 @@
       "id": "health",
       "result": "ok",
       "title": "The gateway is healthy, asked through the public host"
+    },
+    {
+      "detail": "203.0.113.7",
+      "id": "dns-public",
+      "result": "ok",
+      "title": "devbox.example.com points at this server's public address"
+    },
+    {
+      "detail": "203.0.113.7:22 answers with the gateway's host key",
+      "id": "ssh-public",
+      "result": "ok",
+      "title": "devbox.example.com port 22 is the gateway, from the internet"
     },
     {
       "detail": "active",

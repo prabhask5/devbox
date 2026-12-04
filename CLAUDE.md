@@ -86,7 +86,11 @@ Recorded with the evidence and the version it was checked against. Re-check when
 
 **Claude Code** (2.1.332): emits OSC 7501 program status (`working`, `done`, `blocked`) by itself, which Rex reports as `program_status_changed`.
 
-**GitHub**: "latest release" is whatever was published last as latest, so `devbox up` finds its release in the list. A squash merge uses the pull request's body as the commit message, so a CI-skip marker quoted in a body skips CI on `main`.
+**GitHub**: "latest release" is whatever was published last as latest, so `devbox up` finds its release in the list. A squash merge uses the pull request's body as the commit message, so a CI-skip marker quoted in a body skips CI on `main`. A tag pushed with the workflow's `GITHUB_TOKEN` starts no workflow, but a `workflow_dispatch` sent with it does (GitHub's docs, "Triggering a workflow from a workflow"): `release-on-merge.yml` tags, then dispatches itself on the tag.
+
+**Docker** 29.9.3: `docker network inspect <net>` with a format of `.IPAM.Config`'s `Subnet` and `Gateway` prints `172.18.0.0/16 172.18.0.1` for Dokploy's `dokploy-network`; that address is the host's on the network, where Traefik's container reaches the gateway.
+
+**ufw** (from its manual, not yet checked on the server): `ufw show added` lists rules in the words that added them, and `ufw delete <the same words>` removes one, which is how `up` and `down` find and take back devbox's rules.
 
 **Incus** 6.0: recorded answers in `tests/fixtures/incus/`. The state file of a stateful stop is not in the instance's `config/`, and Incus removes it after a restore. If Incus restarts, its socket is replaced.
 
@@ -111,4 +115,4 @@ No WebSocket library (the proxy is a byte copy), no git library, no UI framework
 
 - **`v*` tag** runs the `v*` `[[release]]` of `tests/ci.toml`: hygiene and a full-history secret scan (`release-check`), both builds, `scripts/package-release.sh` (`package`), then the pipeline's attestations and GitHub release. The tag must equal the workspace version in `Cargo.toml` (a suffix is allowed and makes a pre-release). A final tag needs the `HYGIENE_DENYLIST` secret, and then publishes `devbox-cli` to crates.io (`crate`), which keeps a version for ever; if the library crates changed since the last `crates-v*` tag, bump and tag them first.
 - **`crates-v*` tag** runs `compat`, then `publish-crates` (needs `CARGO_REGISTRY_TOKEN` in the `crates-io` environment): the three library crates in dependency order, no GitHub release.
-- Coming with `devbox update` (REDESIGN.md §6a): a release cut automatically on every merge to `main` that changes shipped code, installed by `devbox update` on the host. Release order with moi: devbox crates first, then moi.
+- **Automatic releases**: every merge to `main` that changes shipped code is tagged `v2.N.0` by `.github/workflows/release-on-merge.yml` (`scripts/next-release.sh` decides) and released by the first `[[release]]` of `tests/ci.toml` (`v2.[1-9]*`: no crates.io, so the workspace version need not match), which the host's `devbox-update.timer` installs. `v2.0.0` is tagged by hand, as a final release, with the workspace at `2.0.0`. Release order with moi: devbox crates first, then moi.

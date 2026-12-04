@@ -490,6 +490,8 @@ struct File {
 struct State {
     files: BTreeMap<PathBuf, File>,
     dirs: BTreeSet<PathBuf>,
+    /// Directories given to someone other than root.
+    dir_owners: BTreeMap<PathBuf, (u32, u32)>,
     links: BTreeMap<PathBuf, PathBuf>,
     env: BTreeMap<String, String>,
     now: SystemTime,
@@ -519,6 +521,7 @@ impl FakeSystem {
             state: Arc::new(Mutex::new(State {
                 files: BTreeMap::new(),
                 dirs: BTreeSet::new(),
+                dir_owners: BTreeMap::new(),
                 links: BTreeMap::new(),
                 env: BTreeMap::new(),
                 now: SystemTime::UNIX_EPOCH + Duration::from_secs(1_790_000_000),
@@ -692,7 +695,8 @@ impl System for FakeSystem {
         let is_dir = state.dirs.contains(path)
             || state.files.keys().chain(&state.dirs).any(|other| other.starts_with(path));
         if is_dir {
-            Ok(Metadata { kind: FileKind::Dir, size: 0, mode: 0o755, uid: 0, gid: 0, mtime: now })
+            let (uid, gid) = state.dir_owners.get(path).copied().unwrap_or((0, 0));
+            Ok(Metadata { kind: FileKind::Dir, size: 0, mode: 0o755, uid, gid, mtime: now })
         } else {
             Err(missing(&path.display()))
         }
@@ -748,13 +752,18 @@ impl System for FakeSystem {
     }
 
     fn set_owner(&self, path: &Path, uid: u32, gid: u32) -> io::Result<()> {
-        match self.state().files.get_mut(path) {
-            Some(file) => {
-                file.owner = (uid, gid);
-                Ok(())
-            }
-            None => Err(missing(&path.display())),
+        let mut state = self.state();
+        if let Some(file) = state.files.get_mut(path) {
+            file.owner = (uid, gid);
+            return Ok(());
         }
+        let is_dir = state.dirs.contains(path)
+            || state.files.keys().chain(&state.dirs).any(|other| other.starts_with(path));
+        if !is_dir {
+            return Err(missing(&path.display()));
+        }
+        state.dir_owners.insert(path.to_owned(), (uid, gid));
+        Ok(())
     }
 
     fn connect_unix(&self, path: &Path) -> io::Result<Box<dyn Conn>> {

@@ -7,8 +7,23 @@ What updates by itself today:
 | Your repositories and dotfiles | `devbox sync`, which never loses work ([sync.md](sync.md)) | when you run it in the VM |
 | Agent context | `devbox-context.timer` ([context.md](context.md)) | daily |
 | Claude Code | updates itself | whenever it runs |
+| devbox and its gateway, on the host and in the VM | `devbox update`, from `devbox-update.timer` | daily, between 04:00 and 05:00 |
+| The VM's packages, code-server, agents | `devbox maintain` | before an idle sleep, at most daily |
 
-devbox itself and the gateway are updated by installing a new release and running `sudo devbox up` again. Updating devbox on its own is designed in [REDESIGN.md](../REDESIGN.md) §6a.
+## devbox itself
+
+`sudo devbox update` installs the newest release of devbox on the host:
+
+1. It downloads the release's `SHA256SUMS`, `devbox` and `devbox-gateway` for this machine, and refuses them unless each matches its checksum; when `gh` is signed in, their build provenance is checked too (`gh attestation verify`).
+2. It puts them in `/usr/local/lib/devbox/releases/<tag>/` beside the release in use, and points `/usr/local/lib/devbox/current` at the new one (`/usr/local/bin/devbox` runs `current/devbox`).
+3. It runs the new release's `devbox up --yes`, which restarts the gateway on the new binary and puts the same `devbox` in the VM. A VM that is asleep is not woken for it: the gateway brings the new `devbox` into the VM at its next wake, before the sync.
+4. If that fails, or the gateway is not healthy afterwards, it goes back: `current` points at the release before, the gateway restarts on it, that release's `up` runs, and the new release is removed. The result says `rolled-back`, with why.
+
+Only the release in use and the one before it are kept. `--release v2.3.0` installs that release instead of the newest (also to go back to it by hand), `--dry-run` shows what would change, `--json` prints the result. Without `--yes` it asks first.
+
+`devbox-update.timer`, which `devbox up` installs and turns on, runs `devbox update --yes` once a day. The last result, with when and from which release to which, is kept in `/var/lib/devbox/update.json` and shown by `devbox status`. With `--kuma-updates-url <push url>` given to `devbox up` (an Uptime Kuma push monitor), every update reports up or down there, so a failed update reaches you like any other alert.
+
+Releases are cut on their own: every merge to `main` that changes what is shipped (the programs, the VM's installer, the boot screen) is released as the next `v2.N.0`, so the timer has it the next morning.
 
 ## The VM's maintenance
 
@@ -33,6 +48,8 @@ Each release has:
 | `devbox-gateway-linux-<arch>` | the gateway |
 | `devbox-vm-linux-<arch>.tar.gz` | the `devbox` that goes into the VM |
 | `SHA256SUMS` | of all of it; every file also has a build provenance attestation (`gh attestation verify <file> -R prabhask5/devbox`) |
+
+`install.sh` puts a release where `devbox update` keeps them: `/usr/local/lib/devbox/releases/<tag>/` with both programs, `current` pointing at it, and `/usr/local/bin/devbox` running `current/devbox`. A release installed before is kept, to go back to.
 
 ```bash
 curl -fsSL https://get.prabhas.io/devbox/install.sh | sudo sh                          # the latest release

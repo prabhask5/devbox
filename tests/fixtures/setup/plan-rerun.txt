@@ -1,24 +1,39 @@
  1. Preflight
     ok: root, Incus 6.0.5, routes in /etc/dokploy/traefik/dynamic/devbox.yml, firewall: none
- 2. Secrets
+    Traefik is on the Docker network dokploy-network (172.18.0.0/16): the gateway listens on 172.18.0.1
+ 2. Gateway user and keys
+    up to date: the user devbox-gateway
+ 3. Secrets
     up to date: /etc/devbox/secrets.toml
- 3. Incus instance
+ 4. Incus instance
     up to date: devbox (running, 5GiB memory, 10.77.0.10)
- 4. Provision the VM
+ 5. Provision the VM
     up to date: installed as dev in devbox
     up to date: the VM lets the gateway's SSH key in, from 10.77.0.1 only
- 5. Dotfiles
+ 6. Dotfiles
     none given: pass --dotfiles <git url> to bring your shell, editor and agent setup
- 6. Host config
+ 7. Host config
     up to date: /etc/devbox/devbox.toml
     up to date: /etc/devbox/gateway.toml
- 7. Routing
+    up to date: /etc/devbox/ntfy.toml (pushes to your phone through https://ntfy.sh)
+ 8. Gateway
+    up to date: /etc/systemd/system/devbox-gateway.service
+    up to date: /etc/systemd/system/devbox-update.service
+    up to date: /etc/systemd/system/devbox-update.timer
+    up to date: the gateway runs, and updates daily
+    check that it answers at http://172.18.0.1:8080/__devbox/health
+ 9. Routing
     up to date: /etc/dokploy/traefik/dynamic/devbox.yml
- 8. Firewall
-    left to you: allow tcp from 172.16.0.0/12 to 10.77.0.10 ports 22,8080, and nothing else to the VM
- 9. Monitor
+10. Firewall
+    left to you: allow tcp 2222 from anywhere, tcp 172.18.0.1:8080 from 172.18.0.0/16
+11. From the internet
+    left to you: on your router, forward TCP port 22 to this host's port 2222
+    left to you: a DNS record devbox.example.com for your public address, DNS only (not proxied); if that address changes, keep the record current with DDNS
+    then `devbox doctor` checks both from outside, and `devbox ssh status` shows the host key your computers pin
+12. Monitors
     the health URL for a monitor is https://code.example.com/__devbox/health
-10. Verify
+    left to you: an Uptime Kuma push monitor "Devbox updates" (heartbeat interval 26 h); pass its URL with --kuma-updates-url, and every update reports to it
+13. Verify
     ask https://code.example.com/__devbox/health through the public path, as a browser would
 
 Everything is already up to date.

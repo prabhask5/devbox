@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -334,5 +335,79 @@ func TestAWakeDuringAStopWaitsThenStarts(t *testing.T) {
 	<-woken
 	if status, _ := h.incus.Instance("devbox"); status != "Running" {
 		t.Errorf("the VM is %s after a sleep request during a wake", status)
+	}
+}
+
+// REDESIGN.md §6a: `devbox update` does not wake a sleeping VM, so the VM gets the devbox of the
+// new release at its next wake, before `devbox wake` runs, over the gateway's own SSH.
+func TestAVMThatSleptThroughAnUpdateGetsTheReleaseAtItsNextWake(t *testing.T) {
+	release := filepath.Join(t.TempDir(), "releases", "v2.1.0", "devbox")
+	if err := os.MkdirAll(filepath.Dir(release), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	binary := strings.Repeat("FAKE devbox v2.1.0\n", 50000) // about a megabyte
+	if err := os.WriteFile(release, []byte(binary), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	h := start(t, stoppedVM(true), withVMDevbox(release))
+	home := h.vm.sshd.Dir
+	var found atomic.Bool
+	synced := readContract(t, "wake.synced.jsonl")
+	h.devbox("wake", func() (string, uint32) {
+		_, err := os.Stat(filepath.Join(home, ".local/lib/devbox/current/devbox"))
+		found.Store(err == nil)
+		return synced, 0
+	})
+	<-h.gw.RequestWake("test")
+	if wake := h.wakeDone(); !wake.Done || !slices.Contains(wake.Log, "Bringing the VM devbox v2.1.0") {
+		t.Fatalf("wake: %+v", wake)
+	}
+	installed := filepath.Join(home, ".local/lib/devbox/releases/v2.1.0/devbox")
+	data, err := os.ReadFile(installed)
+	info, _ := os.Stat(installed)
+	if err != nil || string(data) != binary || info.Mode().Perm() != 0o755 {
+		t.Fatalf("in the VM: %v, %d bytes", err, len(data))
+	}
+	if target, _ := os.Readlink(filepath.Join(home, ".local/lib/devbox/current")); target != "releases/v2.1.0" {
+		t.Errorf("current is %q", target)
+	}
+	// Before `devbox wake`, so the wake runs the new one: the stand-in for it finds it there.
+	if !slices.ContainsFunc(h.vm.Commands(), func(c string) bool { return strings.HasPrefix(c, "devbox wake --json") }) {
+		t.Errorf("commands in the VM: %v", h.vm.Commands())
+	}
+	if !found.Load() {
+		t.Error("devbox wake ran before the release was in the VM")
+	}
+	if !strings.Contains(h.logs.String(), `msg="wake: brought devbox into the VM" release=v2.1.0`) {
+		t.Errorf("log:\n%s", h.logs.String())
+	}
+}
+
+func TestAVMThatHasTheReleaseIsNotSentItAgain(t *testing.T) {
+	release := filepath.Join(t.TempDir(), "releases", "v2.1.0", "devbox")
+	h := start(t, stoppedVM(true), withVMDevbox(release))
+	home := h.vm.sshd.Dir
+	dir := filepath.Join(home, ".local/lib/devbox/releases/v2.1.0")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "devbox"), []byte("installed by up\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	<-h.gw.RequestWake("test")
+	if wake := h.wakeDone(); !wake.Done || slices.Contains(wake.Log, "Bringing the VM devbox v2.1.0") {
+		t.Fatalf("wake: %+v", wake)
+	}
+	for _, session := range h.vm.sshd.Sessions() {
+		if strings.Contains(session.Command, "cat >") {
+			t.Errorf("sent again: %s", session.Command)
+		}
+	}
+	if target, _ := os.Readlink(filepath.Join(home, ".local/lib/devbox/current")); target != "releases/v2.1.0" {
+		t.Errorf("current is %q", target)
+	}
+	// (The release on the host is not even read: the file does not exist.)
+	if strings.Contains(h.logs.String(), "can't be read") {
+		t.Errorf("log:\n%s", h.logs.String())
 	}
 }

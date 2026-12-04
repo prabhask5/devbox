@@ -5,7 +5,7 @@ Every test in the repository lives here, apart from small unit tests of pure fun
 ```
 tests/
   go/<package>/     Go tests, as external test packages (package <name>_test)
-  rust/             the devbox-tests crate: the CLI, setup plans, sync, context, config
+  rust/             the devbox-tests crate: the CLI, setup plans, update, sync, context, config; src/hosts.rs is the fake server
   web/              Vitest suites for the boot screen
   e2e/              Playwright scenarios, the full-stack harness, the visual baselines
   container/        the gateway in front of the real OpenSSH server and the real Rex, in Docker
@@ -37,6 +37,8 @@ A fake is only worth something if it answers like the real thing, so each is hel
 
 - **Incus** (`fakes/incus`): the part of Incus's REST API devbox uses, on a unix socket, with delays and failures a test can switch on (a start that fails, a restore that fails, a socket that is gone) and a log of what it was asked. `fixtures/incus/` holds what a real Incus 6.0 answered in the nightly run; the fake is tested to answer with the same shapes. Like Incus, it restores saved memory only when a start asks for it.
 - **The VM's services** (`fakes/sshd`, `fakes/wsecho` and the test harnesses): stand-ins for code-server and for sshd (a real SSH server with a shell, exec, sftp, forwards and agent forwarding).
+
+- **The host** (`rust/src/hosts.rs`): a `FakeSystem` that answers as a server with Incus, Dokploy's Traefik and Docker network, an installed release, `systemctl` that remembers what is on, and the outside view (`api.ipify.org`, `ssh-keyscan`) for `doctor`. `fixtures/hosts/` holds real hosts' files, anonymized, and a v1 host's config.
 
 ## Real programs (`container/`)
 

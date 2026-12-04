@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -26,6 +27,24 @@ const (
 	vmMaintain = vmDevbox + " maintain --json"
 	vmRex      = "rex server status"
 )
+
+// vmReleases is where the VM keeps its releases of devbox, relative to the user's home;
+// `current` there is the one ~/.local/bin/devbox runs.
+const vmReleases = ".local/lib/devbox"
+
+// releaseName is what a release's directory may be called: a tag such as v2.1.0.
+var releaseName = regexp.MustCompile(`^v[0-9][0-9A-Za-z.+-]*$`)
+
+// vmHasRelease makes the VM's release tag current, if the VM has it.
+func vmHasRelease(tag string) string {
+	return fmt.Sprintf("test -x %[1]s/releases/%[2]s/devbox && ln -sfn releases/%[2]s %[1]s/current", vmReleases, tag)
+}
+
+// vmInstallRelease puts the devbox command it reads into the VM as release tag, and makes it
+// current: written beside the old one and moved into place, so it is never half a file.
+func vmInstallRelease(tag string) string {
+	return fmt.Sprintf(`d=%[1]s/releases/%[2]s && mkdir -p "$d" && cat >"$d/.devbox.new" && chmod 755 "$d/.devbox.new" && mv -f "$d/.devbox.new" "$d/devbox" && ln -sfn releases/%[2]s %[1]s/current`, vmReleases, tag)
+}
 
 // vmWake is `devbox wake` with the host's time, which a restored VM's clock lags behind.
 func vmWake(now time.Time) string {
@@ -56,6 +75,11 @@ func (e *vmError) Error() string {
 // runInVM runs command in the VM and calls line with each line of its output as it comes. It
 // returns when the command ends, or when ctx ends, which closes the connection.
 func (g *Gateway) runInVM(ctx context.Context, command string, line func([]byte)) error {
+	return g.runInVMWith(ctx, command, nil, line)
+}
+
+// runInVMWith is runInVM with stdin as the command's input.
+func (g *Gateway) runInVMWith(ctx context.Context, command string, stdin io.Reader, line func([]byte)) error {
 	if g.sshd == nil {
 		return errNoVMSSH
 	}
@@ -78,6 +102,7 @@ func (g *Gateway) runInVM(ctx context.Context, command string, line func([]byte)
 	}
 	var stderr bytes.Buffer
 	session.Stderr = &limitedWriter{&stderr, 64 << 10}
+	session.Stdin = stdin
 	if err := session.Start(command); err != nil {
 		return fmt.Errorf("%s did not start in the VM: %w", command, err)
 	}

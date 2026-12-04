@@ -144,6 +144,43 @@ if [ -f "$bundle/github-token" ]; then
   rm -f "$bundle/github-token"
 fi
 
+step "devbox v1"
+# What devbox v1 ran in this VM goes, kept in ~/.local/state/devbox/v1 for whoever wants it back:
+# the hub and its update timer are stopped; its tmux server is only kept from starting again, so
+# agents still running in it are not ended; the hooks that called the hub come out of the
+# agents' settings, which keep everything else; and its opencode plugin is moved away.
+v1=$home/.local/state/devbox/v1
+user_units=$home/.config/systemd/user
+for unit in devbox-hub.service devbox-update.timer devbox-update.service devbox-tmux.service; do
+  [ -f "$user_units/$unit" ] || continue
+  as_user mkdir -p "$v1"
+  if [ "$unit" = devbox-tmux.service ]; then
+    as_user systemctl --user disable "$unit" >/dev/null 2>&1 || true
+  else
+    as_user systemctl --user disable --now "$unit" >/dev/null 2>&1 || true
+  fi
+  as_user mv -f "$user_units/$unit" "$v1/$unit"
+  echo "v1: $unit is off, kept in $v1"
+done
+# Each event's entries lose the hub's hooks; an entry left with none, and an event left with
+# none, go too.
+without_hub='if (.hooks | type) == "object" then .hooks |= (with_entries(.value |= (map(if (.hooks | type) == "array" then .hooks |= map(select((.command // "") | contains("devbox-hub event") | not)) else . end) | map(select((.hooks | type) != "array" or (.hooks | length) > 0)))) | with_entries(select(.value | length > 0))) | if .hooks == {} then del(.hooks) else . end else . end'
+for settings in .claude/settings.json .codex/hooks.json; do
+  file=$home/$settings
+  grep -q 'devbox-hub event' "$file" 2>/dev/null || continue
+  as_user mkdir -p "$v1"
+  backup=$v1/$(printf '%s' "${settings#.}" | tr / -)
+  [ -e "$backup" ] || as_user cp "$file" "$backup"
+  as_user sh -c 'jq "$1" "$2" > "$2.new" && mv -f "$2.new" "$2"' sh "$without_hub" "$file"
+  echo "v1: the hub's hooks are out of ~/$settings (it was kept as $backup)"
+done
+plugin=$home/.config/opencode/plugins/devbox.js
+if grep -q 'devbox-hub' "$plugin" 2>/dev/null; then
+  as_user mkdir -p "$v1"
+  as_user mv -f "$plugin" "$v1/opencode-devbox.js"
+  echo "v1: the hub's opencode plugin is kept in $v1"
+fi
+
 step "services"
 loginctl enable-linger "$DEVBOX_USER"
 for _ in 1 2 3 4 5 6 7 8 9 10; do

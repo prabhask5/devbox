@@ -8,13 +8,15 @@ version = 1
 manager = "none"
 
 [gateway]
-listen = ":8080"
+listen = "172.18.0.1:8080"
 ssh_listen = ":2222"
 sync_wait = "90s"
 
 [hosts]
 code = "code.example.com"
 ssh = "devbox.example.com"
+
+[monitor]
 
 [provision]
 agents = ["claude","codex","opencode"]
@@ -27,8 +29,9 @@ user = "dev"
 [routing]
 entrypoint = "websecure"
 file = "/etc/dokploy/traefik/dynamic/devbox.yml"
+network = "dokploy-network"
 provider = "traefik-file"
-service_url = "http://devbox-gateway:8080"
+service_url = "http://172.18.0.1:8080"
 
 [sleep]
 activity_bytes_per_min = 4096
@@ -39,5 +42,6 @@ mode = "stateful"
 [vm]
 address = "10.77.0.10"
 code_port = 8080
+devbox = "/usr/local/lib/devbox/releases/v2.0.0/devbox"
 ssh_host_key = "ssh-ed25519 AAAAFAKEVMHOSTKEY"
 ssh_port = 22

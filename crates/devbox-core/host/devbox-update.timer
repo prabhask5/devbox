@@ -1,0 +1,11 @@
+# Runs devbox-update.service once a day, at a quiet hour. Installed by `devbox up`.
+[Unit]
+Description=devbox update, daily
+
+[Timer]
+OnCalendar=*-*-* 04:00:00
+RandomizedDelaySec=1h
+Persistent=true
+
+[Install]
+WantedBy=timers.target

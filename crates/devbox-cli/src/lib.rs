@@ -54,6 +54,21 @@ enum Command {
         #[arg(long)]
         yes: bool,
     },
+    /// Install the newest release of devbox, set it up, and go back if that fails
+    Update {
+        /// Install this release (a tag such as v2.3.0) instead of the newest, or go back to it
+        #[arg(long, value_name = "TAG")]
+        release: Option<String>,
+        /// Show what would be done and change nothing
+        #[arg(long)]
+        dry_run: bool,
+        /// Do not ask before updating
+        #[arg(long)]
+        yes: bool,
+        /// Print the result as JSON
+        #[arg(long)]
+        json: bool,
+    },
     /// Show the VM, gateway, routing and health on one screen
     Status {
         /// Print it as JSON
@@ -70,6 +85,14 @@ enum Command {
     Ssh {
         #[command(subcommand)]
         command: SshCommand,
+    },
+    /// Where pushes to your phone go: how to subscribe, a test push, a new topic
+    Ntfy {
+        #[command(subcommand)]
+        command: NtfyCommand,
+        /// Print it as JSON
+        #[arg(long, global = true)]
+        json: bool,
     },
     /// Rotate the password that wakes the VM
     Password {
@@ -140,6 +163,16 @@ enum AlertsCommand {
     Test,
 }
 
+#[derive(Subcommand, Clone, Copy)]
+enum NtfyCommand {
+    /// How to subscribe your phone
+    Show,
+    /// Send a test push
+    Test,
+    /// Make a new topic, for when the old one got out
+    Rotate,
+}
+
 #[derive(Subcommand)]
 enum SshCommand {
     /// List the keys that are let in, add one or remove one
@@ -175,6 +208,7 @@ enum KeysAction {
     },
 }
 
+#[allow(clippy::struct_excessive_bools)] // one for each switch of `devbox up`
 #[derive(Args)]
 struct UpArgs {
     /// The domain: the editor is at code.<domain>, SSH at devbox.<domain>
@@ -228,6 +262,21 @@ struct UpArgs {
     /// The Uptime Kuma monitor to point at the health URL
     #[arg(long, value_name = "NAME")]
     kuma_monitor: Option<String>,
+    /// An Uptime Kuma push monitor's URL, which every update reports to
+    #[arg(long, value_name = "URL")]
+    kuma_updates_url: Option<String>,
+    /// The Docker network Traefik is on [default: dokploy-network, with Dokploy]
+    #[arg(long, value_name = "NAME")]
+    traefik_network: Option<String>,
+    /// The ntfy server pushes to your phone go through [default: ntfy.sh]
+    #[arg(long, value_name = "URL")]
+    ntfy_url: Option<String>,
+    /// The ntfy topic [default: a new unguessable one]
+    #[arg(long, value_name = "TOPIC")]
+    ntfy_topic: Option<String>,
+    /// A file with an access token for the ntfy server, when it wants one
+    #[arg(long, value_name = "FILE")]
+    ntfy_token_file: Option<PathBuf>,
     /// Give the VM this host's GitHub token: from gh, or from the environment
     #[arg(long, value_name = "SOURCE")]
     github_token_from: Option<TokenSource>,
@@ -240,6 +289,10 @@ struct UpArgs {
     /// A directory with devbox built for the VM, instead of a release
     #[arg(long, value_name = "DIR")]
     binaries: Option<PathBuf>,
+    /// Leave a sleeping VM asleep when all it lacks is this host's new release; the gateway
+    /// brings that in when it next wakes (what `devbox update` runs)
+    #[arg(long, hide = true)]
+    keep_asleep: bool,
     /// The release to install into the VM [default: the latest]
     #[arg(long, value_name = "TAG")]
     release: Option<String>,
@@ -287,9 +340,11 @@ impl Command {
         match self {
             Self::Up(_) => "up",
             Self::Down { .. } => "down",
+            Self::Update { .. } => "update",
             Self::Status { .. } => "status",
             Self::Doctor { .. } => "doctor",
             Self::Ssh { .. } => "ssh",
+            Self::Ntfy { .. } => "ntfy",
             Self::Password { .. } => "password",
             Self::Sync { .. } => "sync",
             Self::Context { .. } => "context",
@@ -851,7 +906,13 @@ fn up_options(system: &dyn System, args: &UpArgs) -> UpOptions {
         firewall_manager: None,
         wake_password: None,
         kuma_monitor: args.kuma_monitor.clone(),
+        kuma_updates_url: args.kuma_updates_url.clone(),
+        traefik_network: args.traefik_network.clone(),
+        ntfy_url: args.ntfy_url.clone(),
+        ntfy_topic: args.ntfy_topic.clone().map(SecretString::new),
+        ntfy_token: None,
         github_token: args.github_token_from.is_some(),
+        keep_asleep: args.keep_asleep,
         ssh_keys: args.ssh_keys.clone(),
         binaries: args.binaries.clone(),
         release: args.release.clone(),
@@ -876,6 +937,11 @@ fn up(
         Ok(wake) => options.wake_password = wake,
         Err(why) => return failed(&format!("devbox up: {why}")),
     }
+    match password(system, args.ntfy_token_file.as_ref(), "the ntfy token", false) {
+        Ok(token) => options.ntfy_token = token,
+        Err(why) => return failed(&format!("devbox up: {why}")),
+    }
+    let first = !system.exists(&options.paths.ntfy());
     // First the plan, which asks for nothing and changes nothing.
     let planned = match setup::up(system, &options, &mut Yes) {
         Ok(report) => report,
@@ -904,10 +970,51 @@ fn up(
     match applied {
         Ok(report) => {
             let _ = write!(stdout, "{}", render::outcome(&report));
+            if first && report.outcome == setup::Outcome::Applied {
+                welcome(system, &options.paths, args.yes, stdout);
+            }
             ExitCode::SUCCESS
         }
         Err(error) if started => failed(&format!("\ndevbox up stopped: {error}")),
         Err(error) => failed(&error.to_string()),
+    }
+}
+
+/// The end of a first `up`: the phone subscribes to the pushes, a test push checks it, and the
+/// Rex app's key is let in.
+fn welcome(system: &dyn System, paths: &Paths, yes: bool, stdout: &mut dyn Write) {
+    let options = setup::phone::NtfyOptions { paths: paths.clone() };
+    match setup::phone::test(system, &options) {
+        Ok(report) => {
+            let _ = write!(stdout, "\n{}", render::human(&report));
+        }
+        Err(error) => {
+            let _ = writeln!(stdout, "\nThe test push was not sent: {error}");
+            return;
+        }
+    }
+    if yes {
+        return;
+    }
+    let got = ask(system, "Did your phone get the test push? [Y/n] ", false);
+    if got.as_deref().is_some_and(|answer| matches!(answer.trim(), "n" | "N" | "no")) {
+        let _ = writeln!(
+            stdout,
+            "Check that the ntfy app is subscribed to the address above (on that server), and that notifications are allowed for it in the phone's settings. Then `devbox ntfy test` sends another."
+        );
+    }
+    let key = ask(
+        system,
+        "\nThe Rex app's public key, to let it in (in Rex: the host's settings, Copy Public Key), or Enter to skip: ",
+        false,
+    );
+    if let Some(key) = key.map(|key| key.trim().to_owned()).filter(|key| !key.is_empty()) {
+        let ssh = setup::ssh::SshOptions { paths: paths.clone() };
+        let said = match setup::ssh::add_key(system, &ssh, &key, Some("rex")) {
+            Ok(change) => render::human(&change),
+            Err(error) => format!("{error}\nLet it in later with `devbox ssh keys add`.\n"),
+        };
+        let _ = write!(stdout, "{said}");
     }
 }
 
@@ -932,6 +1039,51 @@ fn down(
         }
         Err(error) => {
             let _ = writeln!(stderr, "devbox down stopped: {error}");
+            ExitCode::from(EXIT_FAILED)
+        }
+    }
+}
+
+fn update(
+    system: &dyn System,
+    release: Option<String>,
+    (dry_run, yes, json): (bool, bool, bool),
+    stdout: &mut dyn Write,
+    stderr: &mut dyn Write,
+) -> ExitCode {
+    let options = setup::update::UpdateOptions { paths: Paths::from_env(system), release, dry_run };
+    if !yes && !dry_run {
+        let plan = setup::update::UpdateOptions { dry_run: true, ..options.clone() };
+        match setup::update::update(system, &plan) {
+            Ok(report) if report.outcome == setup::update::UpdateOutcome::UpToDate => {
+                let _ = write!(stdout, "{}", shown(&report, json));
+                return ExitCode::SUCCESS;
+            }
+            Ok(report) => {
+                let _ = write!(
+                    stdout,
+                    "{}",
+                    render::human(&report)
+                        .replace("Nothing was changed: run it without --dry-run to update.\n", "")
+                );
+            }
+            Err(error) => {
+                let _ = writeln!(stderr, "devbox update: {error}");
+                return ExitCode::from(EXIT_FAILED);
+            }
+        }
+        if !agreed(system, "Update devbox? [y/N] ") {
+            let _ = writeln!(stdout, "Nothing was changed.");
+            return ExitCode::SUCCESS;
+        }
+    }
+    match setup::update::update(system, &options) {
+        Ok(report) => {
+            let _ = write!(stdout, "{}", shown(&report, json));
+            if report.ok() { ExitCode::SUCCESS } else { ExitCode::from(EXIT_FAILED) }
+        }
+        Err(error) => {
+            let _ = writeln!(stderr, "devbox update: {error}");
             ExitCode::from(EXIT_FAILED)
         }
     }
@@ -982,6 +1134,15 @@ fn inspect(
                     .map(|report| (shown(&report, *json), 0))
                     .map_err(failed),
             }
+        }
+        Command::Ntfy { command, json } => {
+            let options = setup::phone::NtfyOptions { paths: options.paths.clone() };
+            let done = match command {
+                NtfyCommand::Show => setup::phone::show(system, &options),
+                NtfyCommand::Test => setup::phone::test(system, &options),
+                NtfyCommand::Rotate => setup::phone::rotate(system, &options),
+            };
+            done.map(|report| (shown(&report, *json), 0)).map_err(|error| error.to_string())
         }
         Command::Password { which, password_file } => {
             let (kind, what) = match which {
@@ -1095,6 +1256,9 @@ where
         Command::Up(args) => up(system, &args, stdout, stderr),
         Command::Down { destroy, dry_run, yes } => {
             down(system, (destroy, dry_run, yes), stdout, stderr)
+        }
+        Command::Update { release, dry_run, yes, json } => {
+            update(system, release, (dry_run, yes, json), stdout, stderr)
         }
         Command::Sync { list: true, json, .. } => list_repos(system, json, stdout, stderr),
         Command::Sync { json, repo, .. } => sync(system, json, repo, stdout, stderr),

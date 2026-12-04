@@ -2,6 +2,7 @@ devbox — example.com
 
   VM          devbox: running, 10.77.0.10
   Gateway     version 3f9c2d1
+  Release     v2.0.0
   Health      ok
   Editor      https://code.example.com
   SSH         devbox.example.com (14 failed logins, 2 addresses banned in 24 h; 1 banned now)

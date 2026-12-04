@@ -1,5 +1,5 @@
-//! The plan of `devbox up`: its ten steps, each looking at what is there and saying what it
-//! will change.
+//! The plan of `devbox up`: its steps, each looking at what is there and saying what it will
+//! change.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -7,16 +7,20 @@ use std::sync::Arc;
 
 use serde_json::{Value, json};
 
+use super::host::{GATEWAY_USER, UNITS};
 use super::vm::{CLOUD_INIT, Provision, Release, remembered};
 use super::{
-    Action, Context, Desired, Plan, Routing, SetupError, Step, existing_config, existing_secrets,
-    fail, files, read, run, secret, secrets_file,
+    Action, Context, Desired, Network, Plan, Routing, SetupError, Step, docker_network,
+    existing_config, existing_secrets, fail, files, firewall_rule, gateway_ids, read, run, secret,
+    secrets_file,
 };
 use crate::config;
-use crate::firewall::{self, Manager, Rule};
+use crate::firewall::{self, Manager};
 use crate::incus::{Devices, Instance};
 
 const DOKPLOY_TRAEFIK: &str = "/etc/dokploy/traefik/dynamic";
+/// The Docker network Dokploy's Traefik is on.
+const DOKPLOY_NETWORK: &str = "dokploy-network";
 const DEFAULT_REPO: &str = "prabhask5/devbox";
 const AGENTS: [&str; 3] = ["claude", "codex", "opencode"];
 
@@ -32,6 +36,41 @@ struct Host {
     profile: Devices,
     existing: Option<Value>,
     remembered: Value,
+    /// Traefik's Docker network, where the gateway's HTTP listener is.
+    network: Option<Network>,
+    /// The gateway's user's ids, when it exists.
+    gateway: Option<(u32, u32)>,
+    /// The tag of the release installed on the host, when there is one.
+    release: Option<String>,
+}
+
+fn words(line: &[&str]) -> Vec<String> {
+    line.iter().map(|word| (*word).to_owned()).collect()
+}
+
+/// The release `current` links to, by its tag.
+fn installed_release(c: &Context) -> Option<String> {
+    let target = c.system.read_link(&c.paths.current()).ok()?;
+    target.file_name().map(|name| name.to_string_lossy().into_owned())
+}
+
+/// The listeners on the ports the gateway takes that are not the gateway's, one line each.
+fn taken(c: &Context, ports: &[u16]) -> Vec<String> {
+    let Some(listening) = run(c.system, "ss", &["-Hltnp"]) else { return Vec::new() };
+    let mut found = Vec::new();
+    for line in listening.lines().filter(|line| !line.contains("\"devbox-gateway\"")) {
+        let Some(local) = line.split_whitespace().nth(3) else { continue };
+        for port in ports {
+            if local.ends_with(&format!(":{port}")) {
+                let by = line.split("((\"").nth(1).and_then(|rest| rest.split('"').next());
+                found.push(format!(
+                    "port {port} is taken ({local}{})",
+                    by.map_or_else(String::new, |by| format!(", by {by}"))
+                ));
+            }
+        }
+    }
+    found
 }
 
 fn version_at_least(version: &str, major: u32, minor: u32) -> bool {
@@ -75,6 +114,83 @@ fn routing_file(c: &Context, existing: Option<&Value>) -> Result<PathBuf, String
     }
 }
 
+/// Traefik's Docker network: asked for, the one before, or Dokploy's. With it, whether a
+/// Traefik file was found.
+fn traefik_network(
+    c: &Context,
+    existing: Option<&Value>,
+    (routing, found): (Routing, bool),
+    problems: &mut Vec<String>,
+) -> Option<Network> {
+    let traefik = routing == Routing::TraefikFile;
+    let found_traefik = traefik && found;
+    // The gateway listens where Traefik reaches it and the internet does not: the host's
+    // address on Traefik's Docker network.
+    let network_name = c
+        .options
+        .traefik_network
+        .clone()
+        .or_else(|| {
+            existing.and_then(|config| config["routing"]["network"].as_str().map(str::to_owned))
+        })
+        .or_else(|| {
+            (traefik && c.system.exists(Path::new(DOKPLOY_TRAEFIK)))
+                .then(|| DOKPLOY_NETWORK.to_owned())
+        });
+    match &network_name {
+        Some(name) => {
+            let found = docker_network(c.system, name);
+            if found.is_none() {
+                problems.push(format!(
+                    "Traefik's Docker network {name} was not found (`docker network inspect {name}`): pass --traefik-network <name>, the network your Traefik container is on."
+                ));
+            }
+            found
+        }
+        None if found_traefik => {
+            problems.push("which Docker network is Traefik on? Pass --traefik-network <name>: the gateway listens on that network's address on this host, where Traefik reaches it and the internet does not.".to_owned());
+            None
+        }
+        None => None,
+    }
+}
+
+/// What stands in the way of the gateway: it is not installed, v1's still runs, or its ports
+/// are taken.
+fn gateway_problems(c: &Context, existing: Option<&Value>) -> Vec<String> {
+    let mut problems = Vec::new();
+    let gateway_binary = c.paths.current().join("devbox-gateway");
+    if !c.system.exists(&gateway_binary) {
+        problems.push(format!(
+            "the gateway is not installed ({} is missing): install devbox with its install.sh, which puts a release in {}.",
+            gateway_binary.display(),
+            c.paths.lib.display()
+        ));
+    }
+    // devbox v1's gateway ran as a Dokploy app, container devbox-gateway, and served the routes
+    // and port this one takes over. Dokploy's app is Dokploy's to delete.
+    let v1 = run(
+        c.system,
+        "docker",
+        &["ps", "--filter", "name=^devbox-gateway$", "--format", "{{.Names}}"],
+    )
+    .is_some_and(|names| names.lines().any(|name| name.trim() == "devbox-gateway"));
+    if v1 {
+        problems.push("devbox v1's gateway still runs (the Docker container devbox-gateway, a Dokploy app), and serves what this gateway takes over: delete that app in Dokploy (open its project, then the app, then Delete), then run `devbox up` again. Its config and wake history in /etc/devbox and /var/lib/devbox/gateway are kept and used.".to_owned());
+    }
+    let listen_of = |key: &str, usual: &str| {
+        existing.and_then(|config| config["gateway"][key].as_str()).unwrap_or(usual).to_owned()
+    };
+    let ports: Vec<u16> = [listen_of("ssh_listen", ":2222"), listen_of("listen", ":8080")]
+        .iter()
+        .filter_map(|listen| listen.rsplit_once(':').and_then(|(_, port)| port.parse().ok()))
+        .collect();
+    problems.extend(taken(c, &ports).into_iter().map(|taken| {
+        format!("{taken}: the gateway listens there. Stop what listens, or change [gateway] in /etc/devbox/devbox.toml.")
+    }));
+    problems
+}
+
 /// Step 1: is this host ready? Every problem is said at once, each with what to do about it.
 fn preflight(c: &Context) -> Result<(Step, Host), SetupError> {
     let mut problems: Vec<String> = Vec::new();
@@ -113,6 +229,9 @@ fn preflight(c: &Context) -> Result<(Step, Host), SetupError> {
             None
         }
     };
+    let found = !file.as_os_str().is_empty();
+    let network = traefik_network(c, existing.as_ref(), (routing, found), &mut problems);
+    problems.extend(gateway_problems(c, existing.as_ref()));
     let (true, Some(manager)) = (problems.is_empty(), manager) else {
         let list: Vec<String> = problems.iter().map(|problem| format!("  ✗ {problem}")).collect();
         return fail(format!("devbox up cannot start:\n{}", list.join("\n")));
@@ -134,6 +253,9 @@ fn preflight(c: &Context) -> Result<(Step, Host), SetupError> {
         profile: c.incus.profile_devices("default")?.unwrap_or_default(),
         existing,
         remembered: remembered(c.system, c.paths),
+        network,
+        gateway: gateway_ids(c.system),
+        release: installed_release(c),
     };
     let mut step = Step::new(1, "Preflight");
     let routes = match routing {
@@ -144,6 +266,12 @@ fn preflight(c: &Context) -> Result<(Step, Host), SetupError> {
         "ok: root, Incus {incus_version}, {routes}, firewall: {}",
         host.firewall.describe()
     ));
+    if let Some(network) = &host.network {
+        step.say(format!(
+            "Traefik is on the Docker network {} ({}): the gateway listens on {}",
+            network.name, network.subnet, network.gateway
+        ));
+    }
     Ok((step, host))
 }
 
@@ -228,6 +356,33 @@ fn built(c: &Context, host: &Host, user: &str, provision: &mut Value) -> Result<
     Ok(())
 }
 
+/// How the host reaches the gateway, and what reports on it: routing, the firewall manager,
+/// where the gateway listens (on Traefik's network) and the updates monitor.
+fn gateway_settings(c: &Context, host: &Host, settings: &mut Value) {
+    if host.routing == Routing::TraefikFile {
+        settings["routing"]["provider"] = json!("traefik-file");
+        settings["routing"]["file"] = json!(host.routing_file);
+    } else {
+        settings["routing"]["provider"] = json!("none");
+    }
+    settings["firewall"]["manager"] = json!(host.firewall.describe());
+    if let Some(network) = &host.network {
+        let port = settings["gateway"]["listen"]
+            .as_str()
+            .and_then(|listen| {
+                listen.rsplit_once(':').and_then(|(_, port)| port.parse::<u16>().ok())
+            })
+            .unwrap_or(8080);
+        let listen = format!("{}:{port}", network.gateway);
+        settings["routing"]["service_url"] = json!(format!("http://{listen}"));
+        settings["gateway"]["listen"] = json!(listen);
+        settings["routing"]["network"] = json!(network.name);
+    }
+    if let Some(url) = &c.options.kuma_updates_url {
+        settings["monitor"]["updates_url"] = json!(url);
+    }
+}
+
 /// What the host is to be like: the options, where given; else what is there; else the default.
 fn desired(c: &Context, host: &Host) -> Result<Desired, SetupError> {
     let was = |keys: &[&str]| -> Option<String> {
@@ -300,13 +455,7 @@ fn desired(c: &Context, host: &Host) -> Result<Desired, SetupError> {
     if let Some(idle) = &c.options.idle {
         settings["sleep"]["idle"] = json!(idle);
     }
-    if host.routing == Routing::TraefikFile {
-        settings["routing"]["provider"] = json!("traefik-file");
-        settings["routing"]["file"] = json!(host.routing_file);
-    } else {
-        settings["routing"]["provider"] = json!("none");
-    }
-    settings["firewall"]["manager"] = json!(host.firewall.describe());
+    gateway_settings(c, host, &mut settings);
     built(c, host, &user, &mut settings["provision"])?;
     let resolved = match config::host("devbox.toml", &files::host_config(&settings)) {
         Ok(parsed) => serde_json::to_value(parsed.value).unwrap_or(Value::Null),
@@ -324,6 +473,7 @@ fn desired(c: &Context, host: &Host) -> Result<Desired, SetupError> {
         address,
         ports: [port("code_port"), port("ssh_port")],
         user,
+        rule: firewall_rule(&resolved, host.network.as_ref()),
         config: resolved,
         firewall: Arc::clone(&host.firewall),
     })
@@ -332,7 +482,7 @@ fn desired(c: &Context, host: &Host) -> Result<Desired, SetupError> {
 /// Step 2: the host's secrets. What is there is kept; a password is changed with
 /// `devbox password`. Returns whether the wake password is needed and was not given.
 fn secrets(c: &Context) -> Result<(Step, bool), SetupError> {
-    let mut step = Step::new(2, "Secrets");
+    let mut step = Step::new(3, "Secrets");
     let path = c.paths.secrets();
     if existing_secrets(c.system, c.paths).is_some() {
         step.say(format!("up to date: {}", path.display()));
@@ -344,7 +494,10 @@ fn secrets(c: &Context) -> Result<(Step, bool), SetupError> {
         return Ok((step, true));
     };
     let content = secrets_file(c.system, wake, &secret(c.system)?)?;
-    step.act(line, Action::Write { path, content: content.into_bytes(), mode: 0o600, owner: None });
+    step.act(
+        line,
+        Action::Write { path, content: content.into_bytes(), mode: 0o600, gateway: true },
+    );
     Ok((step, false))
 }
 
@@ -464,7 +617,7 @@ fn create(c: &Context, host: &Host, desired: &Desired, step: &mut Step) -> Resul
 /// Step 3: the instance. A new one is created as devbox wants it; one that is there keeps its
 /// disk and everything in it, and gets only what sleeping needs. Returns whether it is new.
 fn instance(c: &Context, host: &Host, desired: &Desired) -> Result<(Step, bool), SetupError> {
-    let mut step = Step::new(3, "Incus instance");
+    let mut step = Step::new(4, "Incus instance");
     let name = &desired.instance;
     let Some(found) = &host.instance else {
         if c.options.adopt {
@@ -543,14 +696,66 @@ fn instance(c: &Context, host: &Host, desired: &Desired) -> Result<(Step, bool),
     Ok((step, false))
 }
 
-/// Steps 4 and 5: what is installed into the VM, and the dotfiles.
+/// The devbox that goes into the VM, and what was asked for.
+struct Chosen {
+    /// What the options or the host's release ask for, if anything.
+    asked: Option<Release>,
+    /// What is installed.
+    release: Release,
+    /// Whether that is what was installed the last time.
+    same_build: bool,
+    /// The host release's devbox, when the VM runs it.
+    vm_devbox: Option<String>,
+}
+
+fn chosen_release(c: &Context, host: &Host, same_vm: bool) -> Chosen {
+    // The build that was asked for; without one, the build the VM has, and the latest release
+    // for a VM that has none.
+    let explicit = match (&c.options.binaries, &c.options.release) {
+        (Some(dir), _) => Some(Release::Local(dir.clone())),
+        (None, Some(tag)) => Some(Release::Tag(tag.clone())),
+        (None, None) => None,
+    };
+    let installed = host.remembered["release"].as_str().filter(|_| same_vm);
+    // Without one, the release installed on this host goes in when the VM has none, and again
+    // whenever the host's changes (`devbox update`): the VM runs the devbox the host runs.
+    let current = c.paths.current();
+    let from_host = host
+        .release
+        .clone()
+        .filter(|_| c.system.exists(&current.join("devbox")))
+        .map(|tag| Release::Host { dir: current.clone(), tag });
+    let host_moved = host.remembered["host_release"] != json!(host.release);
+    let asked = explicit.or_else(|| from_host.filter(|_| installed.is_none() || host_moved));
+    let same_build =
+        asked.as_ref().is_none_or(|asked| host.remembered["asked"] == json!(format!("{asked:?}")));
+    let release = asked
+        .clone()
+        .or_else(|| installed.map(|name| Release::Installed(name.to_owned())))
+        .unwrap_or(Release::Latest);
+    let runs_host_release = match &release {
+        Release::Host { .. } => true,
+        Release::Installed(name) => host.release.as_deref() == Some(name.as_str()),
+        _ => false,
+    };
+    let vm_devbox = host
+        .release
+        .as_ref()
+        .filter(|_| runs_host_release && c.system.exists(&current.join("devbox")))
+        .map(|tag| c.paths.lib.join("releases").join(tag).join("devbox").display().to_string());
+    Chosen { asked, release, same_build, vm_devbox }
+}
+
+/// Steps 5 and 6: what is installed into the VM, and the dotfiles; and, when the VM runs the
+/// host's release, that release's devbox, for the gateway to bring into a VM that slept through
+/// an update.
 fn inside(
     c: &Context,
     host: &Host,
     desired: &Desired,
     created: bool,
-) -> Result<(Step, Step), SetupError> {
-    let mut step = Step::new(4, "Provision the VM");
+) -> Result<(Step, Step, Option<String>), SetupError> {
+    let mut step = Step::new(5, "Provision the VM");
     let agents: Vec<String> = desired.config["provision"]["agents"]
         .as_array()
         .into_iter()
@@ -560,20 +765,7 @@ fn inside(
     let same_vm = !created
         && host.remembered["instance"] == json!(desired.instance)
         && host.remembered["user"] == json!(desired.user);
-    // The build that was asked for; without one, the build the VM has, and the latest release
-    // for a VM that has none.
-    let asked = match (&c.options.binaries, &c.options.release) {
-        (Some(dir), _) => Some(Release::Local(dir.clone())),
-        (None, Some(tag)) => Some(Release::Tag(tag.clone())),
-        (None, None) => None,
-    };
-    let installed = host.remembered["release"].as_str().filter(|_| same_vm);
-    let same_build =
-        asked.as_ref().is_none_or(|asked| host.remembered["asked"] == json!(format!("{asked:?}")));
-    let release = asked
-        .clone()
-        .or_else(|| installed.map(|name| Release::Installed(name.to_owned())))
-        .unwrap_or(Release::Latest);
+    let Chosen { asked, release, same_build, vm_devbox } = chosen_release(c, host, same_vm);
     let repo = DEFAULT_REPO.to_owned();
     let github_token = if c.options.github_token {
         let Some(token) = crate::github::token(c.system) else {
@@ -587,11 +779,25 @@ fn inside(
     };
     let stamp = Provision::fingerprint(desired, &agents, github_token.is_some());
     let dotfiles_url = desired.config["provision"]["dotfiles"].as_str().map(str::to_owned);
+    let asleep = host.instance.as_ref().is_some_and(|found| found.status != "Running");
+    let only_the_release = same_vm
+        && host.remembered["stamp"] == json!(stamp)
+        && matches!(release, Release::Host { .. });
     if same_vm && same_build && host.remembered["stamp"] == json!(stamp) {
         step.say(format!("up to date: installed as {} in {}", desired.user, desired.instance));
+    } else if c.options.keep_asleep && asleep && only_the_release {
+        let tag = host.release.clone().unwrap_or_default();
+        step.act(
+            format!(
+                "~ {} sleeps: it gets devbox {tag} from the gateway when it next wakes",
+                desired.instance
+            ),
+            Action::Release(tag),
+        );
     } else {
         let source = match &release {
             Release::Local(dir) => format!("from {}", dir.display()),
+            Release::Host { tag, .. } => format!("{tag}, as on this host"),
             Release::Tag(tag) => format!("release {tag} of {repo}"),
             Release::Installed(name) => format!("{name}, which is installed"),
             Release::Latest => format!("the latest release of {repo}"),
@@ -606,6 +812,7 @@ fn inside(
         );
         let provision = Provision {
             agents,
+            host_release: host.release.clone(),
             release,
             asked: asked.map(|asked| format!("{asked:?}")),
             repo,
@@ -617,7 +824,7 @@ fn inside(
 
     trust(c, host, same_vm, &mut step)?;
 
-    let mut dotfiles = Step::new(5, "Dotfiles");
+    let mut dotfiles = Step::new(6, "Dotfiles");
     match dotfiles_url {
         None => dotfiles.say(
             "none given: pass --dotfiles <git url> to bring your shell, editor and agent setup",
@@ -632,7 +839,7 @@ fn inside(
             Action::Dotfiles(url),
         ),
     }
-    Ok((step, dotfiles))
+    Ok((step, dotfiles, vm_devbox))
 }
 
 /// The address the gateway's connections to the VM come from: the host's own on the VM's bridge.
@@ -733,15 +940,15 @@ fn write_if_changed(c: &Context, step: &mut Step, path: &Path, content: &str, wh
             path: path.to_owned(),
             content: content.as_bytes().to_vec(),
             mode: 0o644,
-            owner: None,
+            gateway: false,
         },
     );
     true
 }
 
-/// Step 7: the routes from the public hosts to the gateway.
+/// The routes from the public hosts to the gateway.
 fn routing(c: &Context, host: &Host, desired: &Desired) -> Step {
-    let mut step = Step::new(7, "Routing");
+    let mut step = Step::new(9, "Routing");
     let service_url = desired.config["routing"]["service_url"].as_str().unwrap_or_default();
     if host.routing == Routing::None {
         step.say(format!("left to you: route https://{} to {service_url}", desired.code_host));
@@ -778,11 +985,11 @@ fn routing(c: &Context, host: &Host, desired: &Desired) -> Step {
     step
 }
 
-/// Step 8: the firewall lets the gateway's containers reach the VM on its ports. The
-/// manager says whether that is so already; putting it in force is the manager's work too.
+/// The firewall lets in the gateway's SSH port from anywhere and its HTTP port from Traefik's
+/// network. The manager says whether that is so already; putting it in force is its work too.
 fn firewall(c: &Context, host: &Host, desired: &Desired) -> Result<Step, SetupError> {
-    let mut step = Step::new(8, "Firewall");
-    let rule = Rule::new(&desired.address, &desired.ports);
+    let mut step = Step::new(10, "Firewall");
+    let rule = desired.rule.clone();
     let change = host.firewall.check(c.system, &rule)?;
     let name = host.firewall.describe();
     if change.changed {
@@ -795,15 +1002,253 @@ fn firewall(c: &Context, host: &Host, desired: &Desired) -> Result<Step, SetupEr
     Ok(step)
 }
 
+/// The gateway's own user, and its SSH keys: the VM is told to let the gateway's key in
+/// before the gateway first runs.
+fn gateway_user(c: &Context, host: &Host) -> Step {
+    let mut step = Step::new(2, "Gateway user and keys");
+    if host.gateway.is_some() {
+        step.say(format!("up to date: the user {GATEWAY_USER}"));
+    } else {
+        step.act(
+            format!("+ create the system user {GATEWAY_USER}, which the gateway runs as"),
+            Action::Run {
+                command: words(&[
+                    "useradd",
+                    "--system",
+                    "--user-group",
+                    "--no-create-home",
+                    "--home-dir",
+                    "/nonexistent",
+                    "--shell",
+                    "/usr/sbin/nologin",
+                    GATEWAY_USER,
+                ]),
+                undo: Some(words(&["userdel", GATEWAY_USER])),
+                reload: None,
+            },
+        );
+    }
+    let dir = c.paths.gateway_ssh();
+    for (file, comment, what) in [
+        ("host_ed25519_key", "devbox-gateway host key", "its host key, which your computers pin"),
+        ("upstream_ed25519_key", "devbox-gateway", "the key it logs in to the VM with"),
+    ] {
+        let path = dir.join(file);
+        if !c.system.exists(&path) {
+            step.act(
+                format!("+ make the gateway's {what} ({})", path.display()),
+                Action::Keygen { path, comment: comment.to_owned() },
+            );
+        }
+    }
+    step
+}
+
+/// Whether a file, and everything in it, is the gateway's user's.
+fn owned_by_gateway(c: &Context, host: &Host, path: &Path) -> bool {
+    let Some((uid, _)) = host.gateway else { return false };
+    let mut todo = vec![path.to_owned()];
+    while let Some(path) = todo.pop() {
+        if c.system.metadata(&path).is_ok_and(|meta| meta.uid != uid) {
+            return false;
+        }
+        if crate::system::is_dir(c.system, &path) {
+            todo.extend(
+                c.system.read_dir(&path).unwrap_or_default().iter().map(|name| path.join(name)),
+            );
+        }
+    }
+    true
+}
+
+/// Where pushes to the owner's phone go: kept as it is unless an option says otherwise; on
+/// the first run, ntfy.sh with a new unguessable topic. The VM gets a copy for its alerts.
+fn ntfy(c: &Context, host: &Host, desired: &Desired, step: &mut Step) -> Result<(), SetupError> {
+    let path = c.paths.ntfy();
+    let existing = read(c.system, &path)
+        .and_then(|text| config::ntfy("ntfy.toml", &text).ok())
+        .map(|parsed| parsed.value);
+    let url = c
+        .options
+        .ntfy_url
+        .clone()
+        .or_else(|| existing.as_ref().map(|settings| settings.url.clone()))
+        .unwrap_or_else(|| "https://ntfy.sh".to_owned());
+    let topic = match (&c.options.ntfy_topic, &existing) {
+        (Some(topic), _) => topic.expose().to_owned(),
+        (None, Some(settings)) => settings.topic.expose().to_owned(),
+        (None, None) => super::phone::new_topic(c.system)?,
+    };
+    let token =
+        c.options.ntfy_token.as_ref().map(|token| token.expose().to_owned()).or_else(|| {
+            existing
+                .as_ref()
+                .and_then(|settings| settings.token.as_ref())
+                .map(|token| token.expose().to_owned())
+        });
+    let content = files::ntfy_file(&url, &topic, token.as_deref());
+    if let Err(error) = config::ntfy("ntfy.toml", &content) {
+        return fail(format!("these ntfy settings are not valid:\n{error}"));
+    }
+    let written = read(c.system, &path).as_deref() == Some(content.as_str());
+    if written {
+        step.say(format!("up to date: {} (pushes to your phone through {url})", path.display()));
+    } else {
+        let what = if existing.is_some() { "~ replace" } else { "+ write" };
+        let topic = if existing.is_none() && c.options.ntfy_topic.is_none() {
+            "on a new unguessable topic"
+        } else {
+            "on your topic"
+        };
+        step.act(
+            format!(
+                "{what} {}: pushes to your phone through {url}, {topic} (mode 0600)",
+                path.display()
+            ),
+            Action::Write {
+                path,
+                content: content.clone().into_bytes(),
+                mode: 0o600,
+                gateway: true,
+            },
+        );
+    }
+    let same_vm = host.remembered["instance"] == json!(desired.instance)
+        && host.remembered["user"] == json!(desired.user);
+    if !(same_vm && host.remembered["ntfy"] == json!(files::fingerprint(&[content.as_bytes()]))) {
+        step.act(
+            format!(
+                "+ copy them into the VM as ~{}/.config/devbox/ntfy.toml, for agent alerts",
+                desired.user
+            ),
+            Action::VmNtfy(content.into_bytes()),
+        );
+    }
+    Ok(())
+}
+
+/// The gateway as a service of the host: its units, enabled and running, and healthy.
+fn gateway_service(c: &Context, host: &Host, desired: &Desired, gateway_toml: &str) -> Step {
+    let mut step = Step::new(8, "Gateway");
+    // Files from before that the gateway reads must be its own: it reads no other.
+    let own: Vec<PathBuf> = [c.paths.secrets(), c.paths.ntfy(), c.paths.state.join("gateway")]
+        .into_iter()
+        .filter(|path| c.system.exists(path) && !owned_by_gateway(c, host, path))
+        .collect();
+    if !own.is_empty() {
+        let list: Vec<String> = own.iter().map(|path| path.display().to_string()).collect();
+        step.act(format!("~ make {} the gateway's own", list.join(", ")), Action::Own(own));
+    }
+    let mut units_changed = false;
+    for (name, content) in UNITS {
+        units_changed |= write_if_changed(
+            c,
+            &mut step,
+            &c.paths.units.join(name),
+            content,
+            "the unit as this release has it",
+        );
+    }
+    if units_changed {
+        let reload = words(&["systemctl", "daemon-reload"]);
+        step.act(
+            "+ systemctl daemon-reload".to_owned(),
+            Action::Run { command: reload.clone(), undo: None, reload: Some(reload) },
+        );
+    }
+    let units = ["devbox-gateway.service", "devbox-update.timer"];
+    let enabled =
+        run(c.system, "systemctl", &[&["is-enabled"][..], &units].concat()).is_some_and(|out| {
+            out.lines().filter(|line| line.trim() == "enabled").count() == units.len()
+        });
+    let active = run(c.system, "systemctl", &["is-active", units[0]])
+        .is_some_and(|out| out.trim() == "active");
+    let listen = |text: &str| -> Vec<String> {
+        text.lines().filter(|line| line.starts_with("listen = ")).map(str::to_owned).collect()
+    };
+    let moved = read(c.system, &c.paths.gateway_config())
+        .is_some_and(|was| listen(&was) != listen(gateway_toml));
+    // A new release (`devbox update`) has a new gateway behind the same unit.
+    let release_moved =
+        host.release.is_some() && host.remembered["gateway_release"] != json!(host.release);
+    let record = |step: &mut Step| {
+        if let Some(tag) = host.release.clone().filter(|_| release_moved) {
+            step.actions.push(Action::GatewayRelease(tag));
+        }
+    };
+    if !enabled || !active {
+        let mut command = words(&["systemctl", "enable", "--now"]);
+        command.extend(words(&units));
+        let mut undo = words(&["systemctl", "disable", "--now"]);
+        undo.extend(words(&units));
+        step.act(
+            "+ start the gateway, and the daily update, now and with the host".to_owned(),
+            Action::Run { command, undo: Some(undo), reload: None },
+        );
+        record(&mut step);
+    } else if units_changed || moved || release_moved {
+        let why = if release_moved && !units_changed && !moved {
+            format!(
+                "~ restart the gateway: {} is the release in use now",
+                host.release.as_deref().unwrap_or_default()
+            )
+        } else {
+            "~ restart the gateway: its unit or where it listens changed".to_owned()
+        };
+        step.act(
+            why,
+            Action::Run {
+                command: words(&["systemctl", "restart", units[0]]),
+                undo: None,
+                reload: None,
+            },
+        );
+        record(&mut step);
+    } else {
+        step.say("up to date: the gateway runs, and updates daily");
+    }
+    let listen = desired.config["gateway"]["listen"].as_str().unwrap_or(":8080");
+    let address =
+        if listen.starts_with(':') { format!("127.0.0.1{listen}") } else { listen.to_owned() };
+    let health = format!("http://{address}/__devbox/health");
+    step.act(format!("check that it answers at {health}"), Action::Health(health));
+    step
+}
+
+/// What devbox cannot do itself: the router and DNS. `devbox doctor` checks both from outside.
+fn outside(desired: &Desired) -> Step {
+    let mut step = Step::new(11, "From the internet");
+    let port = desired.config["gateway"]["ssh_listen"]
+        .as_str()
+        .and_then(|listen| listen.rsplit_once(':').map(|(_, port)| port.to_owned()));
+    let Some(port) = port else {
+        step.say("SSH is turned off ([gateway] ssh_listen = \"\"): nothing to forward");
+        return step;
+    };
+    step.say(format!(
+        "left to you: on your router, forward TCP port 22 to this host's port {port}"
+    ));
+    step.say(format!(
+        "left to you: a DNS record {} for your public address, DNS only (not proxied); if that address changes, keep the record current with DDNS",
+        desired.ssh_host
+    ));
+    step.say("then `devbox doctor` checks both from outside, and `devbox ssh status` shows the host key your computers pin");
+    step
+}
+
 /// Works out the whole plan.
 pub(crate) fn plan(c: &Context) -> Result<Plan, SetupError> {
     let (preflight, host) = preflight(c)?;
-    let desired = desired(c, &host)?;
+    let mut desired = desired(c, &host)?;
+    let user = gateway_user(c, &host);
     let (secrets, needs_wake_password) = secrets(c)?;
     let (instance, created) = instance(c, &host, &desired)?;
-    let (provision, dotfiles) = inside(c, &host, &desired, created)?;
+    let (provision, dotfiles, vm_devbox) = inside(c, &host, &desired, created)?;
+    if let Some(path) = vm_devbox {
+        desired.config["vm"]["devbox"] = json!(path);
+    }
 
-    let mut config = Step::new(6, "Host config");
+    let mut config = Step::new(7, "Host config");
     let content = files::host_config(&desired.config);
     let what = format!("{} → {} ({})", desired.code_host, desired.instance, desired.address);
     write_if_changed(c, &mut config, &c.paths.config(), &content, &what);
@@ -816,25 +1261,32 @@ pub(crate) fn plan(c: &Context) -> Result<Plan, SetupError> {
         "what the gateway reads of it",
     );
     seed(c, &host, &mut config);
+    ntfy(c, &host, &desired, &mut config)?;
+    let service = gateway_service(c, &host, &desired, &gateway);
     let routing = routing(c, &host, &desired);
     let firewall = firewall(c, &host, &desired)?;
+    let outside = outside(&desired);
 
     let health = format!("https://{}/__devbox/health", desired.code_host);
-    let mut monitor = Step::new(9, "Monitor");
+    let mut monitor = Step::new(12, "Monitors");
     match &c.options.kuma_monitor {
         Some(name) => monitor.say(format!(
             "left to you: point the Uptime Kuma monitor \"{name}\" at {health} (HTTP, accepted status 200-299, every 60 s) and resume it. A sleeping devbox is healthy."
         )),
         None => monitor.say(format!("the health URL for a monitor is {health}")),
     }
-    let mut verify = Step::new(10, "Verify");
+    match desired.config["monitor"]["updates_url"].as_str() {
+        Some(_) => monitor.say("updates report to your Uptime Kuma push monitor"),
+        None => monitor.say("left to you: an Uptime Kuma push monitor \"Devbox updates\" (heartbeat interval 26 h); pass its URL with --kuma-updates-url, and every update reports to it"),
+    }
+    let mut verify = Step::new(13, "Verify");
     verify.act(
         format!("ask {health} through the public path, as a browser would"),
         Action::Verify(health),
     );
     let steps = vec![
-        preflight, secrets, instance, provision, dotfiles, config, routing, firewall, monitor,
-        verify,
+        preflight, user, secrets, instance, provision, dotfiles, config, service, routing,
+        firewall, outside, monitor, verify,
     ];
     Ok(Plan { steps, needs_wake_password, desired })
 }

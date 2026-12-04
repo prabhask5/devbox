@@ -45,6 +45,9 @@ type VM struct {
 	CodePort   int        `json:"code_port"`
 	SSHPort    int        `json:"ssh_port"`
 	SSHHostKey *string    `json:"ssh_host_key,omitempty"` // recorded by `devbox up`; the only key accepted
+	// Devbox is the host release's devbox command (…/releases/<tag>/devbox) that the VM runs. An
+	// update that came while the VM slept left it out; the gateway brings it in at the next wake.
+	Devbox *string `json:"devbox,omitempty"`
 }
 
 // HTTP is the gateway's HTTP listener, which Traefik reaches and the internet does not.

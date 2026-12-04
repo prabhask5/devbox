@@ -11,4 +11,4 @@ http:
     devbox-gateway:
       loadBalancer:
         servers:
-          - url: http://devbox-gateway:8080
+          - url: http://172.18.0.1:8080

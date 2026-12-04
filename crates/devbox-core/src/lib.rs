@@ -12,5 +12,6 @@ pub mod password;
 pub mod render;
 pub mod secret;
 pub mod setup;
+pub mod sha256;
 pub mod system;
 pub mod time;
