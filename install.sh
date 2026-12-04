@@ -1,10 +1,13 @@
 #!/bin/sh
-# Installs the devbox CLI on a Linux server from a release, checksum-verified:
+# Installs devbox (the command and the gateway) on a Linux server from a release,
+# checksum-verified:
 #   curl -fsSL https://get.prabhas.io/devbox/install.sh | sudo sh
 # That is this file as it is in the repository, and installs the latest release. The copy attached
 # to a release installs that release.
 #   DEVBOX_VERSION       a release other than those (a tag such as v1.0.0)
-#   DEVBOX_INSTALL_DIR   where the binary goes (default /usr/local/bin)
+#   DEVBOX_LIB_DIR       where releases go (default /usr/local/lib/devbox): each in releases/<tag>,
+#                        the one in use linked as current. `devbox update` installs the next.
+#   DEVBOX_INSTALL_DIR   where the devbox command is linked from (default /usr/local/bin)
 #   DEVBOX_RELEASES_URL  where the releases are (default: the repository's on GitHub)
 #   DEVBOX_BASE_URL      where the release's files are (default: under the releases)
 set -eu
@@ -17,6 +20,7 @@ die() { printf 'install.sh: %s\n' "$*" >&2; exit 1; }
 
 releases=${DEVBOX_RELEASES_URL:-https://github.com/$REPOSITORY/releases}
 dir=${DEVBOX_INSTALL_DIR:-/usr/local/bin}
+lib=${DEVBOX_LIB_DIR:-/usr/local/lib/devbox}
 
 [ "$(uname -s)" = Linux ] || die "devbox runs on a Linux server (this is $(uname -s)). On your own computer you only need the SSH client: your server's \`devbox connect\` prints the command."
 case $(uname -m) in
@@ -34,6 +38,7 @@ else
 fi
 
 [ -d "$dir" ] && [ -w "$dir" ] || die "$dir cannot be written to: run this with sudo, or set DEVBOX_INSTALL_DIR."
+mkdir -p "$lib/releases" 2>/dev/null && [ -w "$lib/releases" ] || die "$lib cannot be written to: run this with sudo, or set DEVBOX_LIB_DIR."
 
 # With no version named, the latest release: its page is where /latest redirects to. With no
 # release there yet, that is the list of releases.
@@ -48,20 +53,31 @@ if [ -z "$version" ]; then
 fi
 base=${DEVBOX_BASE_URL:-$releases/download/$version}
 
-name=devbox-linux-$arch
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT INT TERM
 say "Downloading devbox $version ($arch)…"
-curl -fsSL "$base/$name" -o "$tmp/$name" || die "could not download $base/$name"
 curl -fsSL "$base/SHA256SUMS" -o "$tmp/SHA256SUMS" || die "could not download $base/SHA256SUMS"
-want=$(awk -v name="$name" '$2 == name { print $1 }' "$tmp/SHA256SUMS")
-[ -n "$want" ] || die "SHA256SUMS of $version does not list $name."
-got=$(sum "$tmp/$name")
-[ "$got" = "$want" ] || die "the download does not match its checksum (expected $want, got $got). Nothing was installed."
+for program in devbox devbox-gateway; do
+  name=$program-linux-$arch
+  curl -fsSL "$base/$name" -o "$tmp/$name" || die "could not download $base/$name"
+  want=$(awk -v name="$name" '$2 == name { print $1 }' "$tmp/SHA256SUMS")
+  [ -n "$want" ] || die "SHA256SUMS of $version does not list $name."
+  got=$(sum "$tmp/$name")
+  [ "$got" = "$want" ] || die "the download does not match its checksum (expected $want, got $got). Nothing was installed."
+  chmod 755 "$tmp/$name"
+done
 
-# Into place in one step, so a devbox that is running is never half a file.
-chmod 755 "$tmp/$name"
-cp "$tmp/$name" "$dir/.devbox.new"
-mv "$dir/.devbox.new" "$dir/devbox"
-say "Installed $dir/devbox ($("$dir/devbox" --version 2>/dev/null || echo "$version"))."
-say "Next: deploy the gateway, then run \`sudo devbox up --domain <your domain>\`."
+# The release in a directory of its own, next to the ones before it; then it is made current in
+# one step, and the command linked to it, so a devbox that is running is never half a file.
+release=$lib/releases/$version
+rm -rf "$release.new"
+mkdir -p "$release.new"
+for program in devbox devbox-gateway; do cp "$tmp/$program-linux-$arch" "$release.new/$program"; done
+rm -rf "$release"
+mv "$release.new" "$release"
+ln -sfn "releases/$version" "$lib/.current.new"
+mv -T "$lib/.current.new" "$lib/current" 2>/dev/null || { rm -f "$lib/.current.new"; ln -sfn "releases/$version" "$lib/current"; }
+ln -sfn "$lib/current/devbox" "$dir/.devbox.new"
+mv -f "$dir/.devbox.new" "$dir/devbox"
+say "Installed $release ($("$dir/devbox" --version 2>/dev/null || echo "$version")); $dir/devbox runs it."
+say "Next: \`sudo devbox up --domain <your domain>\`."

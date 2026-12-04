@@ -107,15 +107,15 @@ func TestAReleaseHoldsWhatTheInstallerAndTheVMDownload(t *testing.T) {
 	}
 	server := httptest.NewServer(http.StripPrefix("/you/devbox/releases/download/v1.2.3/", http.FileServer(http.Dir(out))))
 	defer server.Close()
-	dir, tools := t.TempDir(), t.TempDir()
+	dir, tools, lib := t.TempDir(), t.TempDir(), filepath.Join(t.TempDir(), "lib")
 	if err := os.WriteFile(filepath.Join(tools, "uname"), []byte("#!/bin/sh\ncase $1 in -s) echo Linux ;; -m) echo aarch64 ;; esac\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	code, output := runScript(t, filepath.Join(out, "install.sh"), []string{
 		"PATH=" + tools + string(os.PathListSeparator) + os.Getenv("PATH"), "DEVBOX_INSTALL_DIR=" + dir,
-		"DEVBOX_BASE_URL=" + server.URL + "/you/devbox/releases/download/v1.2.3",
+		"DEVBOX_LIB_DIR=" + lib, "DEVBOX_BASE_URL=" + server.URL + "/you/devbox/releases/download/v1.2.3",
 	})
-	if code != 0 || !strings.Contains(output, "Installed "+dir+"/devbox (devbox 1.2.3 (arm64)).") {
+	if code != 0 || !strings.Contains(output, "Installed "+lib+"/releases/v1.2.3 (devbox 1.2.3 (arm64)); "+dir+"/devbox runs it.") {
 		t.Errorf("the release's installer: exit %d\n%s", code, output)
 	}
 
