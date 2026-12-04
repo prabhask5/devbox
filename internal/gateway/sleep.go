@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
+	"net/http"
 	"strings"
 	"time"
 
@@ -103,6 +105,7 @@ func (g *Gateway) maintainFirst(ctx context.Context, done chan struct{}) bool {
 	default:
 		g.log.Info("sleep: maintenance done", "ok", report.OK, "rolled_back", strings.Join(report.RolledBack, ","))
 	}
+	g.reportMaintenance(err, report)
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	close(g.maintainDone)
@@ -119,6 +122,62 @@ func (g *Gateway) maintainFirst(ctx context.Context, done chan struct{}) bool {
 	g.publishLocked()
 	close(done)
 	return false
+}
+
+// reportMaintenance tells the updates monitor (`monitor.updates_url`, an Uptime Kuma push
+// monitor, the one `devbox update` reports to) how a maintenance that ran went, so that a
+// failure reaches the owner like any other alert. One that was not due is not reported.
+func (g *Gateway) reportMaintenance(err error, report maintainReport) {
+	s := g.settings()
+	if s == nil || s.host.Monitor.UpdatesURL == nil || (err == nil && !report.Ran) {
+		return
+	}
+	status, message := "up", "devbox maintain: the VM is up to date"
+	switch {
+	case report.Ran && len(report.RolledBack) > 0:
+		status, message = "down", "devbox maintain: put back "+strings.Join(report.RolledBack, " and ")+" after a failed upgrade"
+	case err != nil:
+		status, message = "down", "devbox maintain: failed: "+err.Error()
+	}
+	base, _, _ := strings.Cut(*s.host.Monitor.UpdatesURL, "?")
+	target := base + "?status=" + status + "&msg=" + queryEscape(message)
+	g.operations.Add(1)
+	go func() {
+		defer g.operations.Done()
+		ctx, cancel := context.WithTimeout(context.Background(), g.t.PushTimeout)
+		defer cancel()
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, target, http.NoBody)
+		if err == nil {
+			var resp *http.Response
+			if resp, err = g.pushes.Do(req); err == nil {
+				_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 64<<10))
+				_ = resp.Body.Close()
+				if resp.StatusCode/100 != 2 {
+					err = fmt.Errorf("the monitor answered %s", resp.Status)
+				}
+			}
+		}
+		if err != nil {
+			// The URL holds the monitor's token: it is left out of the log.
+			g.log.Warn("monitor: the maintenance report failed", "status", status, "error", strings.ReplaceAll(err.Error(), base, "<updates_url>"))
+			return
+		}
+		g.log.Info("monitor: maintenance reported", "status", status)
+	}()
+}
+
+// queryEscape percent-encodes all but letters, digits and -_.~, as `devbox update` does for
+// the same monitor.
+func queryEscape(text string) string {
+	var b strings.Builder
+	for _, c := range []byte(text) {
+		if c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || strings.IndexByte("-_.~", c) >= 0 {
+			b.WriteByte(c)
+		} else {
+			fmt.Fprintf(&b, "%%%02X", c)
+		}
+	}
+	return b.String()
 }
 
 // maintainReport is what the gateway reads of `devbox maintain --json`.

@@ -21,7 +21,7 @@ What updates by itself today:
 
 Only the release in use and the one before it are kept. `--release v2.3.0` installs that release instead of the newest (also to go back to it by hand), `--dry-run` shows what would change, `--json` prints the result. Without `--yes` it asks first.
 
-`devbox-update.timer`, which `devbox up` installs and turns on, runs `devbox update --yes` once a day. The last result, with when and from which release to which, is kept in `/var/lib/devbox/update.json` and shown by `devbox status`. With `--kuma-updates-url <push url>` given to `devbox up` (an Uptime Kuma push monitor), every update reports up or down there, so a failed update reaches you like any other alert.
+`devbox-update.timer`, which `devbox up` installs and turns on, runs `devbox update --yes` once a day. The last result, with when and from which release to which, is kept in `/var/lib/devbox/update.json` and shown by `devbox status`. With `--kuma-updates-url <push url>` given to `devbox up` (an Uptime Kuma push monitor), every update reports up or down there, so a failed update reaches you like any other alert. The gateway reports each maintenance that ran there too (below), so the monitor goes down for whichever of the two failed last.
 
 Releases are cut on their own: every merge to `main` that changes what is shipped (the programs, the VM's installer, the boot screen) is released as the next `v2.N.0`, so the timer has it the next morning.
 
@@ -33,7 +33,7 @@ Releases are cut on their own: every merge to `main` that changes what is shippe
 2. code-server, when its latest release on GitHub is newer: the installed package is kept in `/var/cache/devbox/` first;
 3. agents installed with npm (`codex`, `opencode`).
 
-Then it restarts what changed and checks it: code-server must answer `/healthz` and `rex server status` must work within 30 seconds. What fails goes back to the version it had. The result, with the versions before and after, is kept in `~/.local/state/devbox/maintain.json` and shown by `devbox status`; `--json` prints it.
+Then it restarts what changed and checks it: code-server must answer `/healthz` and `rex server status` must work within 30 seconds. What fails goes back to the version it had. The result, with the versions before and after, is kept in `~/.local/state/devbox/maintain.json` and shown by `devbox status`; `--json` prints it. With an updates monitor (`--kuma-updates-url`), the gateway pushes each maintenance that ran to it: up when all went well, down with what was put back or why it failed.
 
 The gateway runs it just before every idle sleep, when nobody is using the VM ([sleep-and-wake.md](sleep-and-wake.md)); it runs at most once per `maintain.every` (24 h, from your dotfiles' `[maintain]`), and `--force` runs it anyway. A VM kept awake for days by long agent runs is not maintained until it sleeps: after 7 days the gateway's health says so. The system's own upgrade timers are turned off, so that nothing upgrades under running work. What needs root goes through `/usr/local/sbin/devbox-root`, which does these few things and nothing else.
 

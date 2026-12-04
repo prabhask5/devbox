@@ -978,3 +978,60 @@ fn doctor_checks_the_way_in_from_the_internet() {
     assert_eq!(ssh.0, "skipped");
     assert!(ssh.1.starts_with("203.0.113.7:22 does not answer from this server"), "{}", ssh.1);
 }
+
+/// The gateway answers health with `problems`, as JSON.
+fn health_says(system: &FakeSystem, problems: &'static [&'static str]) {
+    system.program("curl", move |command| {
+        command.args.last().is_some_and(|url| url.ends_with("/__devbox/health")).then(|| {
+            let body = serde_json::json!({"v": 1, "status": "problem", "problems": problems, "vm": "stopped", "phase": "idle", "checkedAt": 1});
+            Output { code: Some(0), stdout: body.to_string().into_bytes(), ..Output::default() }
+        })
+    });
+}
+
+#[test]
+fn what_the_vm_went_through_does_not_fail_the_setup_of_a_gateway_that_works() {
+    // Problems of the VM's own: the gateway is set up and works. A nightly `devbox update`
+    // must not take a good release back for a wake that failed an hour ago.
+    let system = set_up();
+    health_says(
+        &system,
+        &[
+            "last wake failed: incus: Failed to start device \"eth0\"",
+            "last maintenance put back code-server after a failed upgrade",
+            "VM has not slept in 7 days, so its maintenance has not run",
+        ],
+    );
+    let (code, out, err) = devbox(&system, &["up", "--idle", "20m", "--yes"]);
+    assert_eq!((code, err.as_str()), (ExitCode::SUCCESS, ""), "{out}");
+    assert!(out.contains("the gateway works; it reports: last wake failed: incus: Failed to start device \"eth0\"; last maintenance put back code-server after a failed upgrade; VM has not slept in 7 days, so its maintenance has not run. `devbox doctor` checks each part.\n"), "{out}");
+
+    // Problems of the gateway's: it is not set up right.
+    for (problem, idle) in [
+        ("config invalid: gateway.toml: vm.address: required", "25m"),
+        ("Incus API unreachable", "26m"),
+        ("the VM rejected the gateway's SSH key", "27m"),
+    ] {
+        let leaked: &'static str = Box::leak(problem.to_owned().into_boxed_str());
+        health_says(&system, Box::leak(Box::new([leaked])));
+        let (code, out, err) = devbox(&system, &["up", "--idle", idle, "--yes"]);
+        assert_ne!(code, ExitCode::SUCCESS, "{problem}: {out}");
+        assert!(format!("{out}{err}").contains(&format!("reports: {problem}.")), "{out}{err}");
+    }
+}
+
+#[test]
+fn the_updates_monitor_is_where_both_update_and_the_gateways_maintenance_report() {
+    let system = set_up();
+    assert!(!system.text("/etc/devbox/gateway.toml").unwrap().contains("[monitor]"));
+    let url = "https://status.example.com/api/push/FAKEpushtoken?status=up&msg=OK&ping=";
+    let (code, out, err) = devbox(&system, &["up", "--kuma-updates-url", url, "--yes"]);
+    assert_eq!((code, err.as_str()), (ExitCode::SUCCESS, ""), "{out}");
+    assert!(out.contains("updates report to your Uptime Kuma push monitor"), "{out}");
+    let want = format!("\n[monitor]\nupdates_url = \"{url}\"\n");
+    assert!(system.text("/etc/devbox/devbox.toml").unwrap().contains(&want));
+    let gateway = system.text("/etc/devbox/gateway.toml").unwrap();
+    assert!(gateway.contains(&want), "{gateway}");
+    let parsed = devbox_core::config::gateway("gateway.toml", &gateway).unwrap();
+    assert_eq!(parsed.value.monitor.updates_url.as_deref(), Some(url));
+}

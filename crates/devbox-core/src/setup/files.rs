@@ -47,7 +47,7 @@ pub fn gateway_config(config: &Value) -> String {
     if let Some(code) = config["hosts"]["code"].as_str() {
         http.insert("host".to_owned(), Value::from(code));
     }
-    let gateway = serde_json::json!({
+    let mut gateway = serde_json::json!({
         "version": 1,
         "instance": config["instance"],
         "user": config["provision"]["user"].as_str().unwrap_or("dev"),
@@ -58,6 +58,10 @@ pub fn gateway_config(config: &Value) -> String {
         "wake": {"sync_wait": at("gateway", "sync_wait")},
         "ntfy": {"wake": "rex"},
     });
+    // Where the VM's maintenance is reported, the monitor `devbox update` reports to.
+    if let Some(url) = config["monitor"]["updates_url"].as_str() {
+        gateway["monitor"] = serde_json::json!({"updates_url": url});
+    }
     host_config(&gateway).replacen(
         "# Written by `devbox up`. The gateway picks up changes to this file by itself;\n# run `devbox up` again after changing what it set up (hosts, the VM's address, routing).\n",
         "# Written by `devbox up` from devbox.toml. The gateway picks up changes to this file by\n# itself, except to the listen addresses, which take a restart of devbox-gateway.service.\n",

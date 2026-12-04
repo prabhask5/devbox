@@ -306,6 +306,9 @@ var gatewaySpec = &field{kind: table, required: []string{"version", "user", "vm"
 	"ntfy": {kind: table, def: map[string]any{}, fields: map[string]*field{
 		"wake": {kind: text, enum: []string{"rex", "all", "off"}, def: "rex"},
 	}},
+	"monitor": {kind: table, def: map[string]any{}, fields: map[string]*field{
+		"updates_url": str(urlFormat, nil),
+	}},
 }}
 
 // secretsSpec describes /etc/devbox/secrets.toml.

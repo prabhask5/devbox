@@ -556,7 +556,7 @@ fn apply(
                     (&plan.desired.instance, &plan.desired.user),
                     content,
                 ),
-                Action::Health(url) => verify(system, url).map_err(|error| {
+                Action::Health(url) => verify(system, url).map(|note| note.map_or((), |note| progress(&note))).map_err(|error| {
                     SetupError(format!(
                         "the gateway was started, and does not answer as it should at {url}: {error}\nSee what it says with `journalctl -u devbox-gateway`, then run devbox up again."
                     ))
@@ -589,7 +589,9 @@ fn apply(
                 Action::Release(tag) => vm::record_release(system, paths, tag),
                 Action::GatewayRelease(tag) => vm::record_gateway_release(system, paths, tag),
                 Action::Dotfiles(url) => vm::dotfiles(system, paths, &incus, &plan.desired, url),
-                Action::Verify(url) => verify(system, url),
+                Action::Verify(url) => {
+                    verify(system, url).map(|note| note.map_or((), |note| progress(&note)))
+                }
             };
             // What was saved so far is on disk before anything can go wrong with the next action.
             saved.store()?;
@@ -737,7 +739,22 @@ fn configure(
 /// Asks the gateway through the public host — the path a browser takes — how things are. The
 /// gateway and the router take a moment to pick up what was just written for them, so an
 /// answer that is not "ok" is asked for again for up to a minute and a half.
-fn verify(system: &dyn System, url: &str) -> Result<(), SetupError> {
+/// What the gateway's health says about the VM rather than about the gateway: what a wake, a
+/// sleep or a maintenance went through, or how long the VM has run. They do not mean that
+/// setting the gateway up failed. Health's strings are an interface, so these stay the same.
+const VM_PROBLEMS: [&str; 7] = [
+    "last wake failed",
+    "last sleep failed",
+    "last maintenance",
+    "VM has not slept",
+    "VM is up but code-server",
+    "VM stayed awake",
+    "VM is in state",
+];
+
+/// Whether the gateway answers at `url` and is set up right. Problems of the VM's own do not
+/// fail it; they come back as a note to show.
+fn verify(system: &dyn System, url: &str) -> Result<Option<String>, SetupError> {
     let mut outcome = verify_once(system, url);
     for _ in 0..30 {
         if outcome.is_ok() {
@@ -749,7 +766,7 @@ fn verify(system: &dyn System, url: &str) -> Result<(), SetupError> {
     outcome
 }
 
-fn verify_once(system: &dyn System, url: &str) -> Result<(), SetupError> {
+fn verify_once(system: &dyn System, url: &str) -> Result<Option<String>, SetupError> {
     let curl = Command::new("curl", ["--silent", "--show-error", "--max-time", "20", url])
         .timeout(std::time::Duration::from_secs(30));
     let unreachable = |why: String| {
@@ -764,7 +781,7 @@ fn verify_once(system: &dyn System, url: &str) -> Result<(), SetupError> {
     };
     let health: Value = serde_json::from_slice(&output.stdout).unwrap_or(Value::Null);
     match health["status"].as_str() {
-        Some("ok") => Ok(()),
+        Some("ok") => Ok(None),
         Some(_) => {
             let problems: Vec<&str> = health["problems"]
                 .as_array()
@@ -772,6 +789,14 @@ fn verify_once(system: &dyn System, url: &str) -> Result<(), SetupError> {
                 .flatten()
                 .filter_map(Value::as_str)
                 .collect();
+            let of_the_vm = |problem: &&str| VM_PROBLEMS.iter().any(|vm| problem.starts_with(vm));
+            if !problems.is_empty() && problems.iter().all(of_the_vm) {
+                return Ok(Some(format!(
+                    "    the gateway works; it reports: {}. `devbox doctor` checks each part.",
+                    problems.join("; ")
+                )));
+            }
+            let problems: Vec<&str> = problems.into_iter().filter(|p| !of_the_vm(p)).collect();
             fail(format!(
                 "the gateway answers at {url} and reports: {}.\n`devbox doctor` checks each part.",
                 problems.join("; ")

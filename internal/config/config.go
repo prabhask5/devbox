@@ -28,15 +28,22 @@ const (
 
 // Gateway is /etc/devbox/gateway.toml: written by `devbox up`, read by the gateway.
 type Gateway struct {
-	Version  int    `json:"version"`
-	Instance string `json:"instance"` // the Incus instance
-	User     string `json:"user"`     // the owner's user in the VM, whom SSH logs in as
-	VM       VM     `json:"vm"`
-	HTTP     HTTP   `json:"http"`
-	SSH      SSH    `json:"ssh"`
-	Sleep    Sleep  `json:"sleep"`
-	Wake     Wake   `json:"wake"`
-	Ntfy     Notify `json:"ntfy"`
+	Version  int     `json:"version"`
+	Instance string  `json:"instance"` // the Incus instance
+	User     string  `json:"user"`     // the owner's user in the VM, whom SSH logs in as
+	VM       VM      `json:"vm"`
+	HTTP     HTTP    `json:"http"`
+	SSH      SSH     `json:"ssh"`
+	Sleep    Sleep   `json:"sleep"`
+	Wake     Wake    `json:"wake"`
+	Ntfy     Notify  `json:"ntfy"`
+	Monitor  Monitor `json:"monitor"`
+}
+
+// Monitor is where the gateway reports the VM's maintenance: an Uptime Kuma push monitor, the
+// one `devbox update` reports to.
+type Monitor struct {
+	UpdatesURL *string `json:"updates_url,omitempty"`
 }
 
 // VM is how the gateway reaches the VM.

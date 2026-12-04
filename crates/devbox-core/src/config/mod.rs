@@ -222,6 +222,8 @@ pub struct GatewayConfig {
     pub wake: GatewayWake,
     /// What the gateway pushes through ntfy.
     pub ntfy: GatewayNtfy,
+    /// Where the gateway reports the VM's maintenance: the same push monitor as `devbox update`.
+    pub monitor: Monitor,
 }
 
 /// The gateway's HTTP listener.
@@ -570,6 +572,7 @@ const GATEWAY: Kind = Kind::Table(&[
         Kind::Table(&[Field::or("wake", Kind::Enum(&["rex", "all", "off"]), D::Str("rex"))]),
         D::Table,
     ),
+    Field::or("monitor", Kind::Table(&[Field::optional("updates_url", string(&URL))]), D::Table),
 ]);
 
 const SECRETS: Kind = Kind::Table(&[
