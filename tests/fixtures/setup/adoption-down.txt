@@ -1,5 +1,6 @@
 removed /etc/devbox/secrets.toml
 removed /etc/devbox/devbox.toml
+removed /etc/devbox/gateway.toml
 restored /etc/dokploy/traefik/dynamic/devbox.yml
 took the gateway's SSH key out of devbox
 restored the Incus configuration of devbox

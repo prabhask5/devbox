@@ -29,6 +29,7 @@ import (
 	"github.com/prabhask5/devbox/internal/sys"
 	incusfake "github.com/prabhask5/devbox/tests/fakes/incus"
 	"github.com/prabhask5/devbox/tests/fakes/sshd"
+	"github.com/prabhask5/devbox/tests/fakes/vmcmd"
 	"github.com/prabhask5/devbox/tests/fakes/wsecho"
 )
 
@@ -62,6 +63,7 @@ type fakeVM struct {
 
 	mu          sync.Mutex
 	requests    []string // "METHOD host path" of every proxied request seen by a service
+	commands    []string // what the gateway ran in the VM over SSH
 	codeHandler http.Handler
 }
 
@@ -154,11 +156,42 @@ func newFakeVM(t testing.TB, incus *incusfake.Server) *fakeVM {
 
 	vm.sshd = sshd.Start(t, vmUser)
 	vm.sshd.SetRunning(vm.running)
+	vm.standIns(t)
 	t.Cleanup(func() {
 		vm.code.CloseClientConnections()
 		vm.code.Close()
 	})
 	return vm
+}
+
+// standIns installs what the gateway runs in the VM (tests/fakes/vmcmd).
+func (vm *fakeVM) standIns(t testing.TB) {
+	if err := vmcmd.Install(vm.sshd, vm.ran); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// ran records a command the gateway ran in the VM.
+func (vm *fakeVM) ran(command string) {
+	vm.mu.Lock()
+	defer vm.mu.Unlock()
+	vm.commands = append(vm.commands, command)
+}
+
+// Commands returns what the gateway ran in the VM so far.
+func (vm *fakeVM) Commands() []string {
+	vm.mu.Lock()
+	defer vm.mu.Unlock()
+	return append([]string{}, vm.commands...)
+}
+
+func readContract(t testing.TB, name string) string {
+	t.Helper()
+	data, err := os.ReadFile(filepath.Join(vmcmd.Contracts(), name))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(data)
 }
 
 func port(t testing.TB, address string) string {
@@ -191,12 +224,13 @@ type harness struct {
 type setup struct {
 	vmStatus   string
 	stateful   bool
-	config     string // extra TOML appended to devbox.toml
+	config     string // extra TOML appended to gateway.toml
 	fakeClock  bool
 	configured bool
 	timings    func(*gateway.Timings)
 	history    string // content of history.json before the gateway starts
 	codeDown   bool   // code-server does not answer until the test says so
+	ntfy       string // content of ntfy.toml; "" for none
 }
 
 type option func(*setup)
@@ -210,6 +244,7 @@ func withFakeClock() option                       { return func(s *setup) { s.fa
 func unconfigured() option                        { return func(s *setup) { s.configured = false } }
 func withHistory(json string) option              { return func(s *setup) { s.history = json } }
 func withTimings(f func(*gateway.Timings)) option { return func(s *setup) { s.timings = f } }
+func withNtfyFile(toml string) option             { return func(s *setup) { s.ntfy = toml } }
 
 func testTimings() gateway.Timings {
 	t := gateway.DefaultTimings()
@@ -224,6 +259,8 @@ func testTimings() gateway.Timings {
 	t.Shutdown = 2 * time.Second
 	t.Minute = 40 * time.Millisecond
 	t.EventsPing = 30 * time.Millisecond
+	t.RexTimeout = 400 * time.Millisecond
+	t.BusyPoll = 0 // every poll
 	return t
 }
 
@@ -281,6 +318,9 @@ func start(t testing.TB, options ...option) *harness {
 		h.writeConfig(s.config)
 		h.writeSecrets(cheapHash, 0o600)
 	}
+	if s.ntfy != "" {
+		h.writeFile(filepath.Join(h.configDir, "ntfy.toml"), s.ntfy, 0o600)
+	}
 	if s.history != "" {
 		if err := os.WriteFile(filepath.Join(h.stateDir, "history.json"), []byte(s.history), 0o644); err != nil {
 			t.Fatal(err)
@@ -311,6 +351,13 @@ func (h *harness) run(clock sys.Clock, timings gateway.Timings) {
 		h.t.Fatal(err)
 	}
 	h.base, h.sshAddr = "http://"+httpListener.Addr().String(), sshListener.Addr().String()
+	// What `devbox up` does before the gateway starts: the VM lets the gateway's own key in.
+	// The gateway asks the VM whether it is busy on its first poll.
+	if !h.vmForgetsGateway {
+		if err := h.vm.sshd.AuthorizeGateway(filepath.Join(h.stateDir, "ssh")); err != nil {
+			h.t.Fatal(err)
+		}
+	}
 	h.gw = gateway.New(gateway.Options{
 		ConfigDir: h.configDir, StateDir: h.stateDir, IncusSocket: h.incus.Socket(), Version: "test-commit",
 		HTTP: httpListener, SSH: sshListener, FS: sys.OS(), Clock: clock, Timings: timings,
@@ -319,18 +366,12 @@ func (h *harness) run(clock sys.Clock, timings gateway.Timings) {
 	ctx, cancel := context.WithCancel(context.Background())
 	h.stop, h.stopped = cancel, make(chan error, 1)
 	go func() { h.stopped <- h.gw.Run(ctx) }()
-	// What `devbox up` does: the VM lets the gateway's own key in. authorized_keys is the last
-	// file the gateway makes, so with it there the SSH server's files are all there.
-	upstream := filepath.Join(h.stateDir, "ssh", "upstream_ed25519_key.pub")
-	var key []byte
+	// authorized_keys is the last file the gateway makes, so with it there the SSH server's
+	// files are all there.
 	eventually(h.t, "the gateway's SSH keys", func() bool {
-		key, _ = os.ReadFile(upstream)
 		_, err := os.Stat(filepath.Join(h.stateDir, "ssh", "authorized_keys"))
-		return strings.HasSuffix(string(key), "\n") && err == nil
+		return err == nil
 	})
-	if !h.vmForgetsGateway {
-		h.vm.sshd.Authorize(string(key))
-	}
 }
 
 // shutdown stops the gateway and waits for Run to return.
@@ -354,16 +395,16 @@ func (h *harness) shutdown() {
 func (h *harness) writeConfig(extra string) {
 	h.t.Helper()
 	config := fmt.Sprintf(`version = 1
-domain = "example.com"
+user = %q
 [vm]
 address = "127.0.0.1"
 code_port = %s
 ssh_port = %s
 ssh_host_key = %q
-[provision]
-user = %q
-%s`, port(h.t, h.vm.code.URL), port(h.t, h.vm.sshd.Addr()), h.vm.sshd.HostKey(), vmUser, extra)
-	h.writeFile(filepath.Join(h.configDir, "devbox.toml"), config, 0o644)
+[http]
+host = "code.example.com"
+%s`, vmUser, port(h.t, h.vm.code.URL), port(h.t, h.vm.sshd.Addr()), h.vm.sshd.HostKey(), extra)
+	h.writeFile(filepath.Join(h.configDir, "gateway.toml"), config, 0o644)
 }
 
 func (h *harness) writeSecrets(hash string, mode os.FileMode) {

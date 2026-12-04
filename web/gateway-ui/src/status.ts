@@ -5,13 +5,16 @@
 type VmState = "unknown" | "stopped" | "running" | "error";
 
 /** What the gateway is doing with the VM. */
-type GatewayPhase = "idle" | "waking" | "stopping";
+type GatewayPhase = "idle" | "waking" | "maintaining" | "stopping";
 
 /** How the VM comes up: from saved memory, from a cold boot, or it was already running. */
 type WakeKind = "restore" | "cold" | "attach";
 
-/** A phase of a wake. */
-export type WakePhaseId = "start" | "code" | "sync";
+/** A phase of a wake. `maintenance` is one only of a wake that came while the VM's maintenance ran. */
+export type WakePhaseId = "maintenance" | "start" | "rex" | "code" | "sync";
+
+/** The phases of a wake that are estimated. */
+type TimedPhaseId = Exclude<WakePhaseId, "maintenance">;
 
 /** Outcome of syncing one repository. */
 type SyncStatus = "current" | "updated" | "cloned" | "conflict" | "skipped" | "error";
@@ -24,6 +27,10 @@ interface GatewayIdle {
   gatewayIdleMs: number;
   /** Idle time after which the VM sleeps, in ms. */
   limitMs: number;
+  /** Time since `devbox busy` last saw the VM busy, in ms; absent when the VM did not answer. */
+  vmIdleMs?: number;
+  /** What keeps the VM awake, e.g. `claude on pts/3`. */
+  vmBusy?: string[];
 }
 
 export interface GatewayStatus {
@@ -98,7 +105,7 @@ interface WakeEstimate {
 }
 
 /** Milliseconds per wake phase. */
-type PhaseDurations = Record<WakePhaseId, number>;
+type PhaseDurations = Record<TimedPhaseId, number>;
 
 /** Progress of a repo sync run. */
 export interface SyncState {

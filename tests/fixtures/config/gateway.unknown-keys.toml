@@ -1,0 +1,8 @@
+version = 1
+user = "dev"
+flavour = "mint"
+[vm]
+address = "10.77.0.10"
+speed = 3
+[ssh]
+listen = ""

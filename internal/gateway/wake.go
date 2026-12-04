@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/prabhask5/devbox/internal/config"
 	"github.com/prabhask5/devbox/internal/incus"
 )
 
@@ -29,6 +30,16 @@ type wakeRun struct {
 	log         []string
 	sync        *SyncState
 	fellBack    bool // the restore failed and the VM was booted fresh instead
+	announced   bool // its notification went to the owner's phone
+	cleared     bool // and was taken back, because Rex answered
+}
+
+// phaseNow is the step running now, or "".
+func (w *wakeRun) phaseNow() WakePhaseID {
+	if w.current == nil {
+		return ""
+	}
+	return *w.current
 }
 
 func (w *wakeRun) finished(id WakePhaseID) bool {
@@ -45,7 +56,8 @@ var closedChan = func() chan struct{} {
 // RequestWake starts waking the VM unless it is awake or a wake is already running, and
 // returns a channel that is closed when the wake ends (at once if there was nothing to do, as
 // when the gateway is not configured). A wake requested while the VM is being stopped waits
-// for the stop, then starts.
+// for the stop, then starts. One requested during the maintenance before a sleep calls the
+// sleep off and waits for the maintenance, which is never interrupted.
 func (g *Gateway) RequestWake(reason string) <-chan struct{} {
 	g.mu.Lock()
 	defer g.mu.Unlock()
@@ -57,14 +69,17 @@ func (g *Gateway) RequestWake(reason string) <-chan struct{} {
 	}
 	done := make(chan struct{})
 	g.wakeDone = done
-	stopping := g.stopDone
+	stopping, maintaining := g.stopDone, g.maintainDone
+	if maintaining != nil {
+		stopping = nil // the sleep sees this wake and does not stop the VM
+	}
 	g.operations.Add(1)
 	go func() {
 		defer g.operations.Done()
 		if stopping != nil {
 			<-stopping
 		}
-		g.runWake(reason) // which lets go of wakeDone as it publishes the wake's end
+		g.runWake(reason, maintaining) // which lets go of wakeDone as it publishes the wake's end
 		close(done)
 	}()
 	return done
@@ -73,7 +88,7 @@ func (g *Gateway) RequestWake(reason string) <-chan struct{} {
 // errSkipped ends a phase the wake goes on without.
 var errSkipped = errors.New("skipped")
 
-func (g *Gateway) runWake(reason string) {
+func (g *Gateway) runWake(reason string, maintaining <-chan struct{}) {
 	ctx := context.Background()
 	id := make([]byte, 8)
 	_, _ = rand.Read(id)
@@ -87,9 +102,13 @@ func (g *Gateway) runWake(reason string) {
 		g.wake, g.phase = w, PhaseWaking
 		g.transitions++
 		w.eta = estimate(g.history, w.kind)
+		if s := g.settings(); s != nil && (g.announceNext || s.host.Ntfy.Wake == config.NotifyAll) {
+			g.announceLocked(s, w)
+		}
+		g.announceNext = false
 	})
 
-	err := g.wakeSteps(ctx, w, note)
+	err := g.wakeSteps(ctx, w, note, maintaining)
 	g.markActivity()
 	g.update(func() {
 		w.current = nil
@@ -121,12 +140,13 @@ func (g *Gateway) runWake(reason string) {
 	g.requestPoll()
 	if err != nil {
 		g.log.Warn("wake failed", "error", err)
+		g.wakeAnnounced(w, err.Error())
 		return
 	}
 	note(fmt.Sprintf("Ready in %.1fs", g.now().Sub(w.requestedAt).Seconds()))
 }
 
-func (g *Gateway) wakeSteps(ctx context.Context, w *wakeRun, note func(string)) error {
+func (g *Gateway) wakeSteps(ctx context.Context, w *wakeRun, note func(string), maintaining <-chan struct{}) error {
 	s := g.settings()
 	if s == nil {
 		return errors.New(problemNotConfigured)
@@ -155,6 +175,14 @@ func (g *Gateway) wakeSteps(ctx context.Context, w *wakeRun, note func(string)) 
 			return nil
 		}
 		return err
+	}
+
+	if maintaining != nil {
+		note("Waiting for the VM's maintenance to finish")
+		_ = phase(StepMaintenance, func() error {
+			<-maintaining
+			return nil
+		})
 	}
 
 	instance, err := client.Get(ctx)
@@ -205,6 +233,21 @@ func (g *Gateway) wakeSteps(ctx context.Context, w *wakeRun, note func(string)) 
 	}
 	note("VM is running")
 
+	// Rex before code-server: the Rex app, and taking back the wake's notification, wait for
+	// nothing else.
+	rexErr := phase(StepRex, func() error {
+		if g.waitFor(ctx, g.t.RexTimeout, g.t.Probe, func() bool { return g.rexAnswers(ctx) }) {
+			return nil
+		}
+		return errSkipped
+	})
+	if rexErr == nil && w.finished(StepRex) && !g.skipped(w, StepRex) {
+		note("Rex is up")
+		g.wakeAnnounced(w, "")
+	} else {
+		note(fmt.Sprintf("Rex did not answer within %s; going on without it", g.t.RexTimeout))
+	}
+
 	if err := phase(StepCode, func() error {
 		if !g.waitFor(ctx, g.t.CodeTimeout, g.t.Probe, func() bool { return g.codeHealthy(ctx, s) }) {
 			return fmt.Errorf("code-server did not come up within %s", g.t.CodeTimeout)
@@ -216,9 +259,101 @@ func (g *Gateway) wakeSteps(ctx context.Context, w *wakeRun, note func(string)) 
 	}
 	note("code-server is up")
 
-	// The repo sync of a wake is `devbox wake` in the VM, which the gateway does not run yet.
-	_ = phase(StepSync, func() error { return errSkipped })
+	_ = phase(StepSync, func() error {
+		if w.kind == WakeAttach {
+			return errSkipped // it was running: nothing to catch up on
+		}
+		return g.syncOnWake(w, s, note)
+	})
 	return nil
+}
+
+// skipped reports whether a step of the wake was skipped.
+func (g *Gateway) skipped(w *wakeRun, id WakePhaseID) bool {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	timing := w.phases[id]
+	return timing != nil && timing.Skipped != nil && *timing.Skipped
+}
+
+// rexAnswers reports whether the owner's Rex server in the VM answers.
+func (g *Gateway) rexAnswers(ctx context.Context) bool {
+	probe, cancel := context.WithTimeout(ctx, 4*g.t.ProbeTimeout)
+	defer cancel()
+	return g.runInVM(probe, vmRex, nil) == nil
+}
+
+// syncOnWake runs `devbox wake` in the VM, which sets the clock and syncs the repositories,
+// and shows its progress. After sync_wait the wake goes on without it; the sync is not
+// interrupted (a sync stopped half-way could leave a repository in the middle of a merge), and
+// the boot screen keeps showing it.
+func (g *Gateway) syncOnWake(w *wakeRun, s *settings, note func(string)) error {
+	g.update(func() {
+		reason := "wake (" + string(w.kind) + ")"
+		w.sync = &SyncState{State: "running", Reason: &reason, Results: []SyncResult{}}
+	})
+	finished := make(chan error, 1)
+	g.operations.Add(1)
+	go func() {
+		defer g.operations.Done()
+		finished <- g.runInVM(context.Background(), vmWake(g.now()), func(data []byte) {
+			line, err := ParseWakeLine(data)
+			if err != nil {
+				g.log.Warn("wake: unexpected line from devbox wake", "error", err)
+				return
+			}
+			var said string
+			g.update(func() { said = g.applyWakeLine(w, line) })
+			if said != "" {
+				note(said)
+			}
+		})
+	}()
+	select {
+	case err := <-finished:
+		if err != nil {
+			g.update(func() {
+				w.sync.State = "done"
+				now := int(g.now().UnixMilli())
+				w.sync.FinishedAt = &now
+			})
+			note("The sync did not run: " + err.Error())
+			return errSkipped
+		}
+		return nil
+	case <-time.After(s.syncWait):
+		note(fmt.Sprintf("The sync goes on after %s; the VM is ready", s.syncWait))
+		return errSkipped
+	}
+}
+
+// applyWakeLine shows one line of `devbox wake --json`, and returns what to say about it in
+// the wake log. The caller holds mu.
+func (g *Gateway) applyWakeLine(w *wakeRun, line *WakeLine) string {
+	sync, now := w.sync, int(g.now().UnixMilli())
+	switch line.Type {
+	case "clock":
+		if line.Fixed && line.DriftMs != nil {
+			return fmt.Sprintf("Set the VM's clock, which was %.1fs off", float64(*line.DriftMs)/1000)
+		} else if line.Error != "" {
+			return "The VM's clock could not be set: " + line.Error
+		}
+	case "joined":
+		reason := "a sync that was already running"
+		sync.Reason = &reason
+	case "start":
+		sync.Total, sync.StartedAt = line.Total, &now
+	case "begin":
+		name := line.Name
+		sync.Current = &name
+	case "repo":
+		sync.Results = append(sync.Results, SyncResult{Name: line.Name, Status: line.Status, Detail: line.Detail})
+		sync.Done = len(sync.Results)
+		sync.Total = max(sync.Total, sync.Done)
+	case "done":
+		sync.State, sync.Current, sync.FinishedAt = "done", nil, &now
+	}
+	return ""
 }
 
 // setRunning records that the VM is up. The caller holds mu.

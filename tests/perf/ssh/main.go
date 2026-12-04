@@ -98,14 +98,14 @@ func newEnvironment() (*environment, error) {
 		return nil, err
 	}
 	_, vmPort, _ := net.SplitHostPort(env.vm.Addr())
-	config := fmt.Sprintf("version = 1\ndomain = \"example.com\"\n[vm]\naddress = \"127.0.0.1\"\ncode_port = 1\nssh_port = %s\nssh_host_key = %q\n[provision]\nuser = %q\n", vmPort, env.vm.HostKey(), user)
+	config := fmt.Sprintf("version = 1\nuser = %q\n[vm]\naddress = \"127.0.0.1\"\ncode_port = 1\nssh_port = %s\nssh_host_key = %q\n[http]\nhost = \"code.example.com\"\n", user, vmPort, env.vm.HostKey())
 	secrets := "version = 1\nwake_password_hash = '$argon2id$v=19$m=64,t=1,p=1$RkFLRXNhbHRGQUtFc2FsdA$RkFLRWhhc2hGQUtFaGFzaEZBS0VoYXNoRkFLRWhhc2g'\n" +
 		"cookie_secret = \"FAKE-cookie-secret\"\n"
 	etc, state := filepath.Join(dir, "etc"), filepath.Join(dir, "state")
 	if err := os.MkdirAll(etc, 0o755); err != nil {
 		return nil, err
 	}
-	if err := os.WriteFile(filepath.Join(etc, "devbox.toml"), []byte(config), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(etc, "gateway.toml"), []byte(config), 0o644); err != nil {
 		return nil, err
 	}
 	if err := os.WriteFile(filepath.Join(etc, "secrets.toml"), []byte(secrets), 0o600); err != nil {

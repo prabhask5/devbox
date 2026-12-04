@@ -13,6 +13,7 @@
       "restore": {
         "phases": {
           "start": 2400,
+          "rex": 400,
           "code": 300,
           "sync": 300
         },
@@ -21,6 +22,7 @@
       "cold": {
         "phases": {
           "start": 4000,
+          "rex": 400,
           "code": 6000,
           "sync": 10000
         },

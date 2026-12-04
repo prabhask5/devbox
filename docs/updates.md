@@ -8,7 +8,7 @@ What updates by itself today:
 | Agent context | `devbox-context.timer` ([context.md](context.md)) | daily |
 | Claude Code | updates itself | whenever it runs |
 
-devbox itself and the gateway are updated by installing a new release and running `sudo devbox up` again. Updating devbox on its own, and having the gateway run the VM's maintenance just before an idle sleep, are designed in [REDESIGN.md](../REDESIGN.md) §6a and are not in this tree yet.
+devbox itself and the gateway are updated by installing a new release and running `sudo devbox up` again. Updating devbox on its own is designed in [REDESIGN.md](../REDESIGN.md) §6a.
 
 ## The VM's maintenance
 
@@ -20,7 +20,7 @@ devbox itself and the gateway are updated by installing a new release and runnin
 
 Then it restarts what changed and checks it: code-server must answer `/healthz` and `rex server status` must work within 30 seconds. What fails goes back to the version it had. The result, with the versions before and after, is kept in `~/.local/state/devbox/maintain.json` and shown by `devbox status`; `--json` prints it.
 
-It runs at most once per `maintain.every` (24 h, from your dotfiles' `[maintain]`); `--force` runs it anyway. The system's own upgrade timers are turned off, so that nothing upgrades under running work. What needs root goes through `/usr/local/sbin/devbox-root`, which does these few things and nothing else.
+The gateway runs it just before every idle sleep, when nobody is using the VM ([sleep-and-wake.md](sleep-and-wake.md)); it runs at most once per `maintain.every` (24 h, from your dotfiles' `[maintain]`), and `--force` runs it anyway. A VM kept awake for days by long agent runs is not maintained until it sleeps: after 7 days the gateway's health says so. The system's own upgrade timers are turned off, so that nothing upgrades under running work. What needs root goes through `/usr/local/sbin/devbox-root`, which does these few things and nothing else.
 
 ## Releases
 

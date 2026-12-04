@@ -807,6 +807,14 @@ pub(crate) fn plan(c: &Context) -> Result<Plan, SetupError> {
     let content = files::host_config(&desired.config);
     let what = format!("{} → {} ({})", desired.code_host, desired.instance, desired.address);
     write_if_changed(c, &mut config, &c.paths.config(), &content, &what);
+    let gateway = files::gateway_config(&desired.config);
+    write_if_changed(
+        c,
+        &mut config,
+        &c.paths.gateway_config(),
+        &gateway,
+        "what the gateway reads of it",
+    );
     seed(c, &host, &mut config);
     let routing = routing(c, &host, &desired);
     let firewall = firewall(c, &host, &desired)?;

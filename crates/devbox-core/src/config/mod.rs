@@ -1,7 +1,7 @@
 //! Parses devbox's TOML files: the host config and secrets, and the dotfiles manifest. Parsing
 //! checks the whole file against its shape (`shape.rs`, written by hand) and reports every
-//! problem at once; the gateway's own parser (Go) reads the host files the same way, and both
-//! are held to `tests/fixtures/config/`.
+//! problem at once. The gateway's own parser (Go) reads `gateway.toml`, the host secrets and the
+//! ntfy settings the same way, and both are held to `tests/fixtures/config/`.
 
 use std::net::Ipv4Addr;
 use std::num::NonZeroU16;
@@ -44,8 +44,7 @@ pub enum ConfigError {
     Internal(String),
 }
 
-/// Host configuration, `/etc/devbox/devbox.toml`: written by `devbox up`, read by the CLI and
-/// the gateway.
+/// Host configuration, `/etc/devbox/devbox.toml`: written and read by `devbox` on the host.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 pub struct HostConfig {
     /// Version of this file's format.
@@ -182,6 +181,75 @@ pub struct Provision {
     /// The owner's dotfiles repository.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub dotfiles: Option<String>,
+}
+
+/// The gateway's config, `/etc/devbox/gateway.toml`: written by `devbox up`, read by the gateway
+/// (Go), which parses it to the same values (`tests/fixtures/config/gateway.*`).
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct GatewayConfig {
+    /// Version of this file's format.
+    pub version: i64,
+    /// Incus instance name.
+    pub instance: String,
+    /// The owner's user in the VM, whom the gateway's SSH logs in as.
+    pub user: String,
+    /// How the gateway reaches the VM.
+    pub vm: Vm,
+    /// The HTTP listener, which Traefik reaches and the internet does not.
+    pub http: GatewayHttp,
+    /// The SSH listener, which faces the internet.
+    pub ssh: GatewaySsh,
+    /// When the VM is put to sleep.
+    pub sleep: Sleep,
+    /// How a wake goes.
+    pub wake: GatewayWake,
+    /// What the gateway pushes through ntfy.
+    pub ntfy: GatewayNtfy,
+}
+
+/// The gateway's HTTP listener.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct GatewayHttp {
+    /// Listen address.
+    pub listen: String,
+    /// The editor's public host name, shown in an SSH terminal during a wake.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub host: Option<String>,
+}
+
+/// The gateway's SSH listener.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct GatewaySsh {
+    /// Listen address; empty turns SSH off.
+    pub listen: String,
+    /// How long a connection waits for a wake.
+    pub wake_timeout: String,
+}
+
+/// How a wake goes.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct GatewayWake {
+    /// How long a wake waits for the repo sync before going on without it.
+    pub sync_wait: String,
+}
+
+/// What the gateway pushes through ntfy.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct GatewayNtfy {
+    /// Which wakes are announced on the owner's phone.
+    pub wake: NotifyWakes,
+}
+
+/// Which wakes are announced on the owner's phone.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum NotifyWakes {
+    /// Those the Rex app starts: the browser and `ssh` show the boot screen.
+    Rex,
+    /// Every wake.
+    All,
+    /// None.
+    Off,
 }
 
 /// Host secrets, `/etc/devbox/secrets.toml` (mode 0600).
@@ -428,6 +496,61 @@ const HOST: Kind = Kind::Table(&[
     ),
 ]);
 
+const GATEWAY: Kind = Kind::Table(&[
+    VERSION_FIELD,
+    Field::or("instance", string(&NAME), D::Str("devbox")),
+    Field::required("user", string(&NAME)),
+    Field::required(
+        "vm",
+        Kind::Table(&[
+            Field::required("address", string(&IPV4)),
+            Field::or("code_port", PORT, D::Int(8080)),
+            Field::or("ssh_port", PORT, D::Int(22)),
+            Field::optional("ssh_host_key", string(&NONEMPTY)),
+        ]),
+    ),
+    Field::or(
+        "http",
+        Kind::Table(&[
+            Field::or("listen", string(&LISTEN), D::Str("127.0.0.1:8080")),
+            Field::optional("host", string(&HOSTNAME)),
+        ]),
+        D::Table,
+    ),
+    Field::or(
+        "ssh",
+        Kind::Table(&[
+            Field::or("listen", string(&LISTEN_OPTIONAL), D::Str(":2222")),
+            Field::or("wake_timeout", string(&DURATION), D::Str("180s")),
+        ]),
+        D::Table,
+    ),
+    Field::or(
+        "sleep",
+        Kind::Table(&[
+            Field::or("idle", string(&DURATION), D::Str("15m")),
+            Field::or("min_up", string(&DURATION), D::Str("5m")),
+            Field::or("mode", Kind::Enum(&["stateful", "shutdown", "off"]), D::Str("stateful")),
+            Field::or(
+                "activity_bytes_per_min",
+                Kind::Int { min: Some(0), max: None },
+                D::Int(4096),
+            ),
+        ]),
+        D::Table,
+    ),
+    Field::or(
+        "wake",
+        Kind::Table(&[Field::or("sync_wait", string(&DURATION), D::Str("90s"))]),
+        D::Table,
+    ),
+    Field::or(
+        "ntfy",
+        Kind::Table(&[Field::or("wake", Kind::Enum(&["rex", "all", "off"]), D::Str("rex"))]),
+        D::Table,
+    ),
+]);
+
 const SECRETS: Kind = Kind::Table(&[
     VERSION_FIELD,
     Field::required("wake_password_hash", string(&PHC)),
@@ -549,6 +672,15 @@ pub fn host(name: &str, text: &str) -> Result<Parsed<HostConfig>, ConfigError> {
         }
         Vec::new()
     })
+}
+
+/// Parses the gateway's config, `/etc/devbox/gateway.toml`.
+///
+/// # Errors
+///
+/// [`ConfigError::Invalid`] with every problem in the file.
+pub fn gateway(name: &str, text: &str) -> Result<Parsed<GatewayConfig>, ConfigError> {
+    parse(name, text, &GATEWAY, |_| Vec::new())
 }
 
 /// Parses the host secrets, `/etc/devbox/secrets.toml`.

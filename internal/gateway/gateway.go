@@ -35,34 +35,43 @@ type Timings struct {
 	StopFailedFor time.Duration // a failed sleep is a health problem this long
 	SettleFor     time.Duration // a running VM has this long before unanswered services are a problem
 	OverIdleBy    time.Duration // staying awake this long past the idle limit is a problem
-	SSHPending    int           // SSH connections that may be in the middle of logging in at once
+	RexTimeout    time.Duration // for the Rex server in the VM to answer during a wake
+	BusyPoll      time.Duration // between asking the VM whether it is busy, while it runs
+	PushTimeout   time.Duration // for one push to ntfy
+	// the VM up this long has not had its maintenance, which runs only before a sleep
+	MaintainMaxWait time.Duration
+	SSHPending      int // SSH connections that may be in the middle of logging in at once
 }
 
 // DefaultTimings are the production values.
 func DefaultTimings() Timings {
 	return Timings{
-		Poll:          15 * time.Second,
-		ConfigPoll:    2 * time.Second,
-		Probe:         400 * time.Millisecond,
-		ProbeTimeout:  2 * time.Second,
-		CodeTimeout:   180 * time.Second,
-		SSHTimeout:    180 * time.Second,
-		StopTimeout:   120 * time.Second,
-		IncusWait:     10 * time.Minute,
-		Shutdown:      10 * time.Second,
-		Minute:        time.Minute,
-		EventsPing:    20 * time.Second,
-		WakeFailedFor: 30 * time.Minute,
-		StopFailedFor: time.Hour,
-		SettleFor:     3 * time.Minute,
-		OverIdleBy:    10 * time.Minute,
-		SSHPending:    128,
+		Poll:            15 * time.Second,
+		ConfigPoll:      2 * time.Second,
+		Probe:           400 * time.Millisecond,
+		ProbeTimeout:    2 * time.Second,
+		CodeTimeout:     180 * time.Second,
+		SSHTimeout:      180 * time.Second,
+		StopTimeout:     120 * time.Second,
+		IncusWait:       10 * time.Minute,
+		Shutdown:        10 * time.Second,
+		Minute:          time.Minute,
+		EventsPing:      20 * time.Second,
+		WakeFailedFor:   30 * time.Minute,
+		StopFailedFor:   time.Hour,
+		SettleFor:       3 * time.Minute,
+		OverIdleBy:      10 * time.Minute,
+		RexTimeout:      60 * time.Second,
+		BusyPoll:        time.Minute,
+		PushTimeout:     15 * time.Second,
+		MaintainMaxWait: 7 * 24 * time.Hour,
+		SSHPending:      128,
 	}
 }
 
 // Options configure a [Gateway].
 type Options struct {
-	ConfigDir   string // holds devbox.toml and secrets.toml
+	ConfigDir   string // holds gateway.toml, secrets.toml and ntfy.toml
 	StateDir    string // holds wake history, the last stop and traffic counts
 	IncusSocket string // the Incus unix socket
 	Version     string // commit the binary was built from
@@ -95,6 +104,7 @@ type Gateway struct {
 	transport *http.Transport // the connection pool to the VM
 	toCode    http.Handler
 	probes    *http.Client
+	pushes    *http.Client // to ntfy
 	login     *httpx.LoginLimiter
 	pollNow   chan struct{} // asks the poll loop to run without waiting for its tick
 	closing   chan struct{} // closed when the gateway stops, to end event streams
@@ -118,8 +128,17 @@ type Gateway struct {
 	wake      *wakeRun
 	wakeDone  chan struct{} // closed when the wake in progress, or waiting for a stop, ends
 	stopDone  chan struct{} // closed when the stop in progress ends
-	upSince   time.Time
-	codeOKAt  time.Time
+	// closed when the maintenance before a sleep ends; set while it runs
+	maintainDone chan struct{}
+	announceNext bool // the wake that has not begun yet is to be announced on the phone
+	// What `devbox busy` last said, by the gateway's clock: when it was asked, and the last
+	// moment the VM was busy (never the VM's own clock, which is behind after a restore).
+	busyAskedAt   time.Time
+	vmActiveAt    time.Time
+	vmBusyReasons []string
+	maintenance   *maintenanceRun // the last one before a sleep
+	upSince       time.Time
+	codeOKAt      time.Time
 	// Counts wakes and stops as they begin and end, so a poll can tell that the answer it got
 	// from Incus is from before one of them.
 	transitions uint64
@@ -163,6 +182,7 @@ func New(opt Options) *Gateway {
 			IdleConnTimeout:     time.Minute,
 		},
 	}
+	g.pushes = &http.Client{Timeout: g.t.PushTimeout}
 	g.transport = newTransport()
 	g.toCode = g.newForwarder(g.transport, func(s *settings) *url.URL { return s.code })
 	g.proxy = &http.Server{Handler: http.HandlerFunc(g.serveHTTP), ReadHeaderTimeout: 30 * time.Second, ErrorLog: slog.NewLogLogger(slog.DiscardHandler, 0)}

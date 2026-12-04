@@ -25,19 +25,25 @@ var kinds = map[string]struct {
 	name  string
 	parse func(name string, data []byte) (any, []string, error)
 }{
-	"host":         {"devbox.toml", func(n string, d []byte) (any, []string, error) { return config.Host(n, d) }},
+	"gateway":      {"gateway.toml", func(n string, d []byte) (any, []string, error) { return config.GatewayFile(n, d) }},
+	"ntfy":         {"ntfy.toml", func(n string, d []byte) (any, []string, error) { return config.NtfyFile(n, d) }},
 	"host-secrets": {"secrets.toml", func(n string, d []byte) (any, []string, error) { return config.HostSecretsFile(n, d) }},
 }
 
-// TestGolden parses every tests/fixtures/config/host*.<case>.toml. <case>.out holds "ok"
+// TestGolden parses every tests/fixtures/config/<kind>.<case>.toml of the files the gateway reads. <case>.out holds "ok"
 // followed by the warnings, or every problem. A valid file also has <case>.json: the parsed
 // value with defaults applied. For syntax errors the wording after the line number is the TOML
 // library's, so only the part before it is compared.
 func TestGolden(t *testing.T) {
 	dir := filepath.Join(repo.Root(t), "tests/fixtures/config")
-	// The dotfiles manifest fixtures are the Rust side's alone: it is read only in the VM.
-	fixtures, _ := filepath.Glob(filepath.Join(dir, "host*.toml"))
-	if len(fixtures) < 15 {
+	// The host config and the dotfiles manifest are the Rust side's alone: the gateway reads
+	// neither.
+	var fixtures []string
+	for kind := range kinds {
+		found, _ := filepath.Glob(filepath.Join(dir, kind+".*.toml"))
+		fixtures = append(fixtures, found...)
+	}
+	if len(fixtures) < 13 {
 		t.Fatalf("only %d fixtures in %s", len(fixtures), dir)
 	}
 	for _, fixture := range fixtures {

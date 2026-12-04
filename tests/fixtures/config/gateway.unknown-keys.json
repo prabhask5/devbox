@@ -1,0 +1,29 @@
+{
+  "version": 1,
+  "instance": "devbox",
+  "user": "dev",
+  "vm": {
+    "address": "10.77.0.10",
+    "code_port": 8080,
+    "ssh_port": 22
+  },
+  "http": {
+    "listen": "127.0.0.1:8080"
+  },
+  "ssh": {
+    "listen": "",
+    "wake_timeout": "180s"
+  },
+  "sleep": {
+    "idle": "15m",
+    "min_up": "5m",
+    "mode": "stateful",
+    "activity_bytes_per_min": 4096
+  },
+  "wake": {
+    "sync_wait": "90s"
+  },
+  "ntfy": {
+    "wake": "rex"
+  }
+}

@@ -1,0 +1,23 @@
+version = 1
+instance = "devbox"                 # Incus instance name
+user = "dev"                        # the owner's user in the VM
+[vm]
+address = "10.77.0.10"              # static address on the Incus bridge
+code_port = 8080
+ssh_port = 22
+ssh_host_key = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKE"
+[http]
+listen = "172.18.0.1:8080"          # where Traefik reaches the gateway
+host = "code.example.com"
+[ssh]
+listen = ":2222"                    # "" turns SSH off
+wake_timeout = "180s"
+[sleep]
+idle = "15m"
+min_up = "5m"
+mode = "stateful"                   # stateful | shutdown | off
+activity_bytes_per_min = 4096
+[wake]
+sync_wait = "90s"
+[ntfy]
+wake = "rex"                        # rex | all | off

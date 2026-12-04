@@ -14,6 +14,10 @@ The [Rex](https://superlogical.com/rex) iPhone app runs your terminals and agent
 
 Your own Rex Lua (actions, key bindings) goes in your dotfiles, named in `devbox.toml` (`[rex] actions = "rex/actions.lua"`); it is linked to `~/.config/rex/dotfiles.lua` and loaded after devbox's ([dotfiles.md](dotfiles.md)).
 
+## While the VM wakes
+
+Opening the Rex app while the VM sleeps wakes it. The app shows *Reconnecting* and gets back in by itself, about ten seconds later; meanwhile your phone gets one notification, *Waking devbox — Ready in ~N s*, which the gateway takes back as soon as Rex answers. A wake that fails says so instead ([sleep-and-wake.md](sleep-and-wake.md)). The gateway sends it from the host with the same settings, in `/etc/devbox/ntfy.toml`.
+
 ## Alerts
 
 `devbox-alerts.service`, a user service in the VM, follows what Rex reports (`rex events --all --json`) and pushes to your phone:

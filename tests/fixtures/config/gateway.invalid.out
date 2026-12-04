@@ -1,0 +1,11 @@
+gateway.toml: http.host: expected a lowercase hostname like code.example.com
+gateway.toml: http.listen: expected a listen address like :8080
+gateway.toml: instance: expected a name of lowercase letters, digits and dashes
+gateway.toml: ntfy.wake: expected one of: rex, all, off
+gateway.toml: sleep.activity_bytes_per_min: expected an integer of at least 0
+gateway.toml: sleep.mode: expected one of: stateful, shutdown, off
+gateway.toml: ssh.listen: expected a listen address like :2222, or "" to turn it off
+gateway.toml: ssh.wake_timeout: expected a duration like 15m or 90s
+gateway.toml: user: expected a name of lowercase letters, digits and dashes
+gateway.toml: vm.address: expected an IPv4 address like 10.0.0.2
+gateway.toml: vm.code_port: expected an integer between 1 and 65535

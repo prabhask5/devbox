@@ -9,12 +9,14 @@ import (
 	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/binary"
+	"encoding/pem"
 	"errors"
 	"fmt"
 	"io"
 	"net"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
@@ -39,10 +41,23 @@ type Server struct {
 	mu         sync.Mutex
 	running    func() bool     // whether the VM runs at all; nil: it does
 	authorized map[string]bool // marshalled public keys that may log in
+	programs   map[string]Program
 	user       string
 	sessions   []Session
 	conns      map[net.Conn]struct{}
 	received   atomic.Int64
+}
+
+// Program stands in for a command in the VM: it gets the command's arguments and its input,
+// writes its output, and returns its exit status.
+type Program func(args []string, stdin io.Reader, stdout, stderr io.Writer) uint32
+
+// Program makes the command named name (its first word, exactly) run program instead of a
+// shell.
+func (s *Server) Program(name string, program Program) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.programs[name] = program
 }
 
 // Session is what a session channel asked for, for assertions.
@@ -80,7 +95,7 @@ func New(user, dir string) (*Server, error) {
 	if err != nil {
 		return nil, err
 	}
-	s := &Server{listener: listener, signer: signer, user: user, authorized: map[string]bool{}, conns: map[net.Conn]struct{}{}, Dir: dir}
+	s := &Server{listener: listener, signer: signer, user: user, authorized: map[string]bool{}, programs: map[string]Program{}, conns: map[net.Conn]struct{}{}, Dir: dir}
 	s.Up.Store(true)
 	go s.accept()
 	return s, nil
@@ -120,6 +135,37 @@ func (s *Server) Authorize(line string) {
 	s.mu.Lock()
 	s.authorized[string(key.Marshal())] = true
 	s.mu.Unlock()
+}
+
+// AuthorizeGateway does what `devbox up` does before the gateway starts: it makes the key the
+// gateway logs in to the VM with, where the gateway keeps it (unless it is there already), and
+// lets it in. sshDir is the gateway's state directory's ssh/.
+func (s *Server) AuthorizeGateway(sshDir string) error {
+	path := filepath.Join(sshDir, "upstream_ed25519_key")
+	data, err := os.ReadFile(path)
+	if err != nil {
+		_, private, err := ed25519.GenerateKey(rand.Reader)
+		if err != nil {
+			return err
+		}
+		block, err := ssh.MarshalPrivateKey(private, "devbox-gateway")
+		if err != nil {
+			return err
+		}
+		data = pem.EncodeToMemory(block)
+		if err := os.MkdirAll(sshDir, 0o700); err != nil {
+			return err
+		}
+		if err := os.WriteFile(path, data, 0o600); err != nil {
+			return err
+		}
+	}
+	signer, err := ssh.ParsePrivateKey(data)
+	if err != nil {
+		return err
+	}
+	s.Authorize(string(ssh.MarshalAuthorizedKey(signer.PublicKey())))
+	return nil
 }
 
 // Forget takes every authorized key away.
@@ -405,7 +451,9 @@ func (c *connection) session(channel ssh.Channel, requests <-chan *ssh.Request) 
 				session.Command = command.Text
 			}
 			c.server.mu.Lock()
-			c.server.sessions = append(c.server.sessions, session)
+			if words := strings.Fields(session.Command); session.Kind != "exec" || len(words) == 0 || c.server.programs[words[0]] == nil {
+				c.server.sessions = append(c.server.sessions, session) // a stand-in keeps its own record
+			}
 			c.server.mu.Unlock()
 			_ = request.Reply(true, nil)
 			status := c.run(channel, requests, session)
@@ -432,6 +480,23 @@ func sftpServer() string {
 // run runs what a session asked for and returns its exit status.
 func (c *connection) run(channel ssh.Channel, requests <-chan *ssh.Request, session Session) uint32 {
 	counting := &counter{from: channel, total: &c.server.received}
+	words := strings.Fields(session.Command)
+	c.server.mu.Lock()
+	var program Program
+	if session.Kind == "exec" && len(words) > 0 {
+		program = c.server.programs[words[0]]
+	}
+	c.server.mu.Unlock()
+	if program != nil {
+		go func() {
+			for request := range requests {
+				if request.WantReply {
+					_ = request.Reply(false, nil)
+				}
+			}
+		}()
+		return program(words[1:], counting, channel, channel.Stderr())
+	}
 	var cmd *exec.Cmd
 	switch {
 	case session.Kind == "subsystem" && session.Command == "sftp":

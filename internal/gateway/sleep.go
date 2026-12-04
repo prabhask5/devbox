@@ -2,7 +2,9 @@ package gateway
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/prabhask5/devbox/internal/config"
@@ -11,7 +13,11 @@ import (
 // Sleep stops the VM and returns a channel that is closed when the stop ends. A stop already
 // running is joined; a wake in progress, or pending, wins and nothing is stopped. With
 // sleep.mode "stateful" the VM's memory is saved; if that fails it is shut down cleanly instead.
-func (g *Gateway) Sleep(reason string) <-chan struct{} {
+//
+// With maintain, `devbox maintain` runs in the VM first (it does nothing unless it is due): the
+// VM is idle, so nobody waits for it. A wake asked for while it runs waits for it, never
+// interrupts it, and calls the sleep off.
+func (g *Gateway) Sleep(reason string, maintain bool) <-chan struct{} {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	if g.stopDone != nil {
@@ -24,6 +30,9 @@ func (g *Gateway) Sleep(reason string) <-chan struct{} {
 	done := make(chan struct{})
 	g.stopDone = done
 	g.phase = PhaseStopping
+	if maintain {
+		g.phase, g.maintainDone = PhaseMaintaining, make(chan struct{})
+	}
 	g.transitions++
 	g.publishLocked()
 	client := g.incusClient(s)
@@ -31,6 +40,9 @@ func (g *Gateway) Sleep(reason string) <-chan struct{} {
 	go func() {
 		defer g.operations.Done()
 		ctx := context.Background()
+		if maintain && !g.maintainFirst(ctx, done) {
+			return // the owner arrived
+		}
 		started := g.now()
 		timeout := int(g.t.StopTimeout.Seconds())
 		mode := string(s.host.Sleep.Mode)
@@ -75,6 +87,65 @@ func (g *Gateway) Sleep(reason string) <-chan struct{} {
 		close(done)
 	}()
 	return done
+}
+
+// maintainFirst runs the VM's maintenance before a sleep. It returns false, having ended the
+// sleep, when a wake was asked for meanwhile.
+func (g *Gateway) maintainFirst(ctx context.Context, done chan struct{}) bool {
+	g.log.Info("sleep: the VM's maintenance first")
+	var report maintainReport
+	err := g.runInVM(ctx, vmMaintain, func(data []byte) { _ = json.Unmarshal(data, &report) })
+	switch {
+	case err != nil:
+		g.log.Warn("sleep: maintenance did not run", "error", err)
+	case !report.Ran:
+		g.log.Info("sleep: maintenance is not due")
+	default:
+		g.log.Info("sleep: maintenance done", "ok", report.OK, "rolled_back", strings.Join(report.RolledBack, ","))
+	}
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	close(g.maintainDone)
+	g.maintainDone = nil
+	g.maintenance = &maintenanceRun{at: g.now(), err: err, report: report}
+	if g.wakeDone == nil {
+		g.phase = PhaseStopping
+		g.publishLocked()
+		return true
+	}
+	g.log.Info("sleep: called off, the owner arrived during the maintenance")
+	g.stopDone = nil
+	g.transitions++
+	g.publishLocked()
+	close(done)
+	return false
+}
+
+// maintainReport is what the gateway reads of `devbox maintain --json`.
+type maintainReport struct {
+	Ran        bool     `json:"ran"`
+	OK         bool     `json:"ok"`
+	RolledBack []string `json:"rolled_back"`
+}
+
+// maintenanceRun is the last maintenance the gateway ran.
+type maintenanceRun struct {
+	at     time.Time
+	err    error
+	report maintainReport
+}
+
+// problem is what health says about it, or "".
+func (m *maintenanceRun) problem() string {
+	switch {
+	case m == nil:
+		return ""
+	case m.err != nil:
+		return "last maintenance failed: " + m.err.Error()
+	case m.report.Ran && len(m.report.RolledBack) > 0:
+		return "last maintenance put back " + strings.Join(m.report.RolledBack, " and ") + " after a failed upgrade"
+	}
+	return ""
 }
 
 func (g *Gateway) pollLoop(ctx context.Context) {
@@ -133,6 +204,7 @@ func (g *Gateway) poll(ctx context.Context) {
 		if !running {
 			g.upSince, g.codeOKAt = time.Time{}, time.Time{}
 			g.idle = nil
+			g.busyAskedAt, g.vmActiveAt, g.vmBusyReasons = time.Time{}, time.Time{}, nil
 		}
 	})
 	if busy || !running {
@@ -140,10 +212,20 @@ func (g *Gateway) poll(ctx context.Context) {
 	}
 
 	codeOK := g.codeHealthy(ctx, s)
+	g.askBusy(ctx)
 	now := g.now()
 	gatewayIdle := now.Sub(time.UnixMilli(g.lastActivity.Load()))
 	idle := gatewayIdle
 	report := &Idle{IdleMs: int(idle.Milliseconds()), GatewayIdleMs: int(gatewayIdle.Milliseconds()), LimitMs: int(s.idle.Milliseconds())}
+	g.mu.Lock()
+	if !g.vmActiveAt.IsZero() {
+		// The VM answered: what runs in it counts too. A VM that does not answer counts as idle.
+		vmIdle := max(0, now.Sub(g.vmActiveAt))
+		idle = min(idle, vmIdle)
+		ms := int(vmIdle.Milliseconds())
+		report.VMIdleMs, report.VMBusy, report.IdleMs = &ms, g.vmBusyReasons, int(idle.Milliseconds())
+	}
+	g.mu.Unlock()
 
 	sleep := false
 	g.update(func() {
@@ -157,6 +239,39 @@ func (g *Gateway) poll(ctx context.Context) {
 		sleep = s.host.Sleep.Mode != config.SleepOff && idle >= s.idle && now.Sub(g.upSince) >= s.minUp
 	})
 	if sleep {
-		g.Sleep(fmt.Sprintf("idle %dm", int(idle.Round(time.Minute).Minutes())))
+		g.Sleep(fmt.Sprintf("idle %dm", int(idle.Round(time.Minute).Minutes())), true)
+	}
+}
+
+// askBusy asks the VM whether anything in it is running, at most every BusyPoll. The answer is
+// kept by the gateway's clock: the VM gives seconds since it was last busy, by its uptime.
+func (g *Gateway) askBusy(ctx context.Context) {
+	g.mu.Lock()
+	due := g.busyAskedAt.IsZero() || g.now().Sub(g.busyAskedAt) >= g.t.BusyPoll
+	if due {
+		g.busyAskedAt = g.now()
+	}
+	g.mu.Unlock()
+	if !due {
+		return
+	}
+	probe, cancel := context.WithTimeout(ctx, 4*g.t.ProbeTimeout)
+	defer cancel()
+	var report *BusyReport
+	err := g.runInVM(probe, vmBusy, func(data []byte) {
+		if parsed, err := ParseBusy(data); err == nil {
+			report = parsed
+		}
+	})
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if err != nil || report == nil {
+		g.vmActiveAt, g.vmBusyReasons = time.Time{}, nil
+		return
+	}
+	g.vmActiveAt = g.now().Add(-time.Duration(report.IdleSecs) * time.Second)
+	g.vmBusyReasons = nil
+	for _, reason := range report.Reasons {
+		g.vmBusyReasons = append(g.vmBusyReasons, reason.String())
 	}
 }

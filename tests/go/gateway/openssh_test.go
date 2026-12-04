@@ -271,7 +271,7 @@ func TestOpenSSHIsShownTheWakeOfASleepingDevbox(t *testing.T) {
 	h.incus.SetInstance("devbox", "Running", false)
 	o := newOpenSSH(t, h)
 	put := func() { // asleep, with its memory saved
-		<-h.gw.Sleep("test")
+		<-h.gw.Sleep("test", false)
 		eventually(t, "the VM to be asleep", func() bool { status, _ := h.incus.Instance("devbox"); return status == "Stopped" })
 	}
 

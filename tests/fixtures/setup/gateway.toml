@@ -1,0 +1,31 @@
+# Written by `devbox up` from devbox.toml. The gateway picks up changes to this file by
+# itself, except to the listen addresses, which take a restart of devbox-gateway.service.
+instance = "devbox"
+user = "dev"
+version = 1
+
+[http]
+host = "code.example.com"
+listen = ":8080"
+
+[ntfy]
+wake = "rex"
+
+[sleep]
+activity_bytes_per_min = 4096
+idle = "15m"
+min_up = "5m"
+mode = "stateful"
+
+[ssh]
+listen = ":2222"
+wake_timeout = "180s"
+
+[vm]
+address = "10.77.0.10"
+code_port = 8080
+ssh_host_key = "ssh-ed25519 AAAAFAKEVMHOSTKEY"
+ssh_port = 22
+
+[wake]
+sync_wait = "90s"

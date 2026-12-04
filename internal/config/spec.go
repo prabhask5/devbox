@@ -174,10 +174,10 @@ var (
 	listenFormat         = &format{listen, "expected a listen address like :8080"}
 	listenOptionalFormat = &format{func(s string) bool { return s == "" || listen(s) }, "expected a listen address like :2222, or \"\" to turn it off"}
 	nameFormat           = &format{name, "expected a name of lowercase letters, digits and dashes"}
-	absPathFormat        = &format{func(s string) bool { return strings.HasPrefix(s, "/") }, "expected an absolute path"}
 	urlFormat            = &format{url, "expected an http:// or https:// URL"}
 	phcFormat            = &format{func(s string) bool { return strings.HasPrefix(s, "$argon2id$") }, "expected an argon2id hash; set it with `devbox password`"}
 	nonEmptyFormat       = &format{func(s string) bool { return s != "" }, "must not be empty"}
+	topicFormat          = &format{topic, "expected an ntfy topic of letters, digits, dashes and underscores"}
 )
 
 func all(s string, allowed func(byte) bool) bool {
@@ -194,6 +194,12 @@ func lowerOrDigit(c byte) bool { return c >= 'a' && c <= 'z' || c >= '0' && c <=
 func name(s string) bool {
 	return s != "" && len(s) <= 63 && lowerOrDigit(s[0]) && lowerOrDigit(s[len(s)-1]) &&
 		all(s, func(c byte) bool { return lowerOrDigit(c) || c == '-' })
+}
+
+func topic(s string) bool {
+	return s != "" && len(s) <= 64 && all(s, func(c byte) bool {
+		return lowerOrDigit(c) || c >= 'A' && c <= 'Z' || c == '-' || c == '_'
+	})
 }
 
 func hostname(s string) bool {
@@ -267,20 +273,24 @@ func port(def int64) *field {
 
 func str(f *format, def any) *field { return &field{kind: text, format: f, def: def} }
 
-// hostSpec describes /etc/devbox/devbox.toml.
-var hostSpec = &field{kind: table, required: []string{"version", "domain", "vm"}, fields: map[string]*field{
+// gatewaySpec describes /etc/devbox/gateway.toml.
+var gatewaySpec = &field{kind: table, required: []string{"version", "user", "vm"}, fields: map[string]*field{
 	"version":  {kind: integer},
 	"instance": str(nameFormat, "devbox"),
-	"domain":   str(hostnameFormat, nil),
-	"hosts": {kind: table, def: map[string]any{}, fields: map[string]*field{
-		"code": str(hostnameFormat, nil),
-		"ssh":  str(hostnameFormat, nil),
-	}},
+	"user":     str(nameFormat, nil),
 	"vm": {kind: table, required: []string{"address"}, fields: map[string]*field{
 		"address":      str(ipv4Format, nil),
 		"code_port":    port(8080),
 		"ssh_port":     port(22),
 		"ssh_host_key": str(nonEmptyFormat, nil),
+	}},
+	"http": {kind: table, def: map[string]any{}, fields: map[string]*field{
+		"listen": str(listenFormat, "127.0.0.1:8080"),
+		"host":   str(hostnameFormat, nil),
+	}},
+	"ssh": {kind: table, def: map[string]any{}, fields: map[string]*field{
+		"listen":       str(listenOptionalFormat, ":2222"),
+		"wake_timeout": str(durationFormat, "180s"),
 	}},
 	"sleep": {kind: table, def: map[string]any{}, fields: map[string]*field{
 		"idle":                   str(durationFormat, "15m"),
@@ -288,28 +298,11 @@ var hostSpec = &field{kind: table, required: []string{"version", "domain", "vm"}
 		"mode":                   {kind: text, enum: []string{"stateful", "shutdown", "off"}, def: "stateful"},
 		"activity_bytes_per_min": {kind: integer, min: bound(0), def: int64(4096)},
 	}},
-	"gateway": {kind: table, def: map[string]any{}, fields: map[string]*field{
-		"listen":     str(listenFormat, ":8080"),
-		"ssh_listen": str(listenOptionalFormat, ":2222"),
-		"sync_wait":  str(durationFormat, "90s"),
+	"wake": {kind: table, def: map[string]any{}, fields: map[string]*field{
+		"sync_wait": str(durationFormat, "90s"),
 	}},
-	"routing": {kind: table, def: map[string]any{}, fields: map[string]*field{
-		"provider":    {kind: text, enum: []string{"traefik-file", "none"}, def: "traefik-file"},
-		"file":        str(absPathFormat, "/etc/dokploy/traefik/dynamic/devbox.yml"),
-		"entrypoint":  str(nonEmptyFormat, "websecure"),
-		"service_url": str(urlFormat, "http://devbox-gateway:8080"),
-	}},
-	"firewall": {kind: table, def: map[string]any{}, fields: map[string]*field{
-		"manager": str(nonEmptyFormat, nil),
-	}},
-	"provision": {kind: table, def: map[string]any{}, fields: map[string]*field{
-		"user":     str(nonEmptyFormat, nil),
-		"cpu":      {kind: integer, def: int64(3)},
-		"memory":   str(nonEmptyFormat, "5GiB"),
-		"disk":     str(nonEmptyFormat, "60GiB"),
-		"image":    str(nonEmptyFormat, "images:ubuntu/26.04/cloud"),
-		"agents":   {kind: list, items: str(nonEmptyFormat, nil), def: []any{"claude", "codex", "opencode"}},
-		"dotfiles": str(nonEmptyFormat, nil),
+	"ntfy": {kind: table, def: map[string]any{}, fields: map[string]*field{
+		"wake": {kind: text, enum: []string{"rex", "all", "off"}, def: "rex"},
 	}},
 }}
 
@@ -318,4 +311,12 @@ var secretsSpec = &field{kind: table, required: []string{"version", "wake_passwo
 	"version":            {kind: integer},
 	"wake_password_hash": str(phcFormat, nil),
 	"cookie_secret":      str(nonEmptyFormat, nil),
+}}
+
+// ntfySpec describes /etc/devbox/ntfy.toml, and the copy in the VM.
+var ntfySpec = &field{kind: table, required: []string{"version", "topic"}, fields: map[string]*field{
+	"version": {kind: integer},
+	"url":     str(urlFormat, "https://ntfy.sh"),
+	"topic":   str(topicFormat, nil),
+	"token":   str(nonEmptyFormat, nil),
 }}

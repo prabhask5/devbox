@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -58,14 +59,17 @@ func TestWakeRestoresAStatefulVM(t *testing.T) {
 	if !wake.Done || wake.Error != nil || wake.Kind != gateway.WakeRestore || wake.Reason != "test" || wake.Current != nil {
 		t.Fatalf("wake: %+v", wake)
 	}
-	for name, timing := range map[string]*gateway.PhaseTiming{"start": wake.Phases.Start, "code": wake.Phases.Code} {
-		if !finished(timing) {
+	for name, timing := range map[string]*gateway.PhaseTiming{"start": wake.Phases.Start, "rex": wake.Phases.Rex, "code": wake.Phases.Code, "sync": wake.Phases.Sync} {
+		if !finished(timing) || skipped(timing) {
 			t.Errorf("phase %s did not finish: %+v", name, timing)
 		}
 	}
-	// Nothing in the VM runs the repo sync for the gateway yet: the phase is skipped.
-	if !skipped(wake.Phases.Sync) || wake.Sync != nil {
-		t.Errorf("sync: %+v, progress %+v", wake.Phases.Sync, wake.Sync)
+	// The VM's clock is set to the host's and the repositories synced, by `devbox wake`.
+	if wake.Sync == nil || wake.Sync.State != "done" || wake.Sync.Reason == nil || *wake.Sync.Reason != "wake (restore)" {
+		t.Errorf("sync: %+v", wake.Sync)
+	}
+	if !slices.ContainsFunc(h.vm.Commands(), func(c string) bool { return strings.HasPrefix(c, "devbox wake --json --now ") }) {
+		t.Errorf("commands in the VM: %v", h.vm.Commands())
 	}
 	if got := kinds(h.incus.StateChanges()); !reflect.DeepEqual(got, []string{"start stateful=true"}) {
 		t.Errorf("Incus state changes: %v", got)
@@ -77,7 +81,7 @@ func TestWakeRestoresAStatefulVM(t *testing.T) {
 		t.Errorf("instance: %s stateful=%v", status, stateful)
 	}
 	log := strings.Join(wake.Log, "\n")
-	for _, line := range []string{"Restoring the VM from its saved memory", "VM is running", "code-server is up", "Ready in "} {
+	for _, line := range []string{"Restoring the VM from its saved memory", "VM is running", "Rex is up", "code-server is up", "Set the VM's clock, which was 60.0s off", "Ready in "} {
 		if !strings.Contains(log, line) {
 			t.Errorf("wake log lacks %q:\n%s", line, log)
 		}
@@ -88,13 +92,13 @@ func TestWakeRestoresAStatefulVM(t *testing.T) {
 		t.Fatalf("history.json: %v", records)
 	}
 	phases := records[0]["phases"].(map[string]any)
-	for _, phase := range []string{"start", "code"} {
+	for _, phase := range []string{"start", "rex", "code", "sync"} {
 		if _, recorded := phases[phase]; !recorded {
 			t.Errorf("history lacks the duration of %s: %v", phase, phases)
 		}
 	}
-	if _, recorded := phases["sync"]; recorded || len(phases) != 2 {
-		t.Errorf("a skipped phase must not be recorded: %v", phases)
+	if len(phases) != 4 {
+		t.Errorf("history records more than the phases: %v", phases)
 	}
 	if status := h.status(); status.Typical.Restore.Samples != 1 || status.Typical.Cold.Samples != 0 {
 		t.Errorf("typical after one restore: %+v", status.Typical)
@@ -226,10 +230,10 @@ func TestWakeFailsWhenCodeServerDoesNotComeUp(t *testing.T) {
 func TestETAUsesDefaultsWithoutHistory(t *testing.T) {
 	h := start(t, stoppedVM(true))
 	typical := h.status().Typical
-	if typical.Restore != (gateway.WakeEstimate{Phases: gateway.PhaseDurations{Start: 6000, Code: 1000, Sync: 8000}}) {
+	if typical.Restore != (gateway.WakeEstimate{Phases: gateway.PhaseDurations{Start: 10000, Rex: 500, Code: 1000, Sync: 8000}}) {
 		t.Errorf("restore: %+v", typical.Restore)
 	}
-	if typical.Cold != (gateway.WakeEstimate{Phases: gateway.PhaseDurations{Start: 4000, Code: 6000, Sync: 10000}}) {
+	if typical.Cold != (gateway.WakeEstimate{Phases: gateway.PhaseDurations{Start: 11500, Rex: 2000, Code: 4000, Sync: 10000}}) {
 		t.Errorf("cold: %+v", typical.Cold)
 	}
 }
@@ -246,12 +250,12 @@ func TestETAIsTheMedianOfTheLastTenWakesOfTheSameKind(t *testing.T) {
 	}
 	h := start(t, stoppedVM(true), withHistory("["+strings.Join(records, ",")+"]"))
 	typical := h.status().Typical
-	// start: median of 100..1000 = 550. sync: median of 10..100 = 55. cold: code and sync never
-	// recorded, so the defaults.
-	if typical.Restore != (gateway.WakeEstimate{Phases: gateway.PhaseDurations{Start: 550, Code: 700, Sync: 55}, Samples: 10}) {
+	// start: median of 100..1000 = 550. sync: median of 10..100 = 55. rex never recorded, and
+	// cold's code and sync neither, so the defaults.
+	if typical.Restore != (gateway.WakeEstimate{Phases: gateway.PhaseDurations{Start: 550, Rex: 500, Code: 700, Sync: 55}, Samples: 10}) {
 		t.Errorf("restore: %+v", typical.Restore)
 	}
-	if typical.Cold != (gateway.WakeEstimate{Phases: gateway.PhaseDurations{Start: 5000, Code: 6000, Sync: 10000}, Samples: 10}) {
+	if typical.Cold != (gateway.WakeEstimate{Phases: gateway.PhaseDurations{Start: 5000, Rex: 2000, Code: 4000, Sync: 10000}, Samples: 10}) {
 		t.Errorf("cold: %+v", typical.Cold)
 	}
 	done := h.gw.RequestWake("test")
@@ -306,7 +310,7 @@ func TestAWakeDuringAStopWaitsThenStarts(t *testing.T) {
 	h := start(t)
 	h.awake()
 	h.incus.SetDelays(0, 200*time.Millisecond)
-	stopped := h.gw.Sleep("test")
+	stopped := h.gw.Sleep("test", false)
 	eventually(t, "the stop to begin", func() bool { return h.status().Phase == gateway.PhaseStopping })
 	woken := h.gw.RequestWake("test")
 	select {
@@ -323,10 +327,10 @@ func TestAWakeDuringAStopWaitsThenStarts(t *testing.T) {
 	}
 	// A stop requested while a wake runs does nothing: the wake wins.
 	h.incus.SetDelays(200*time.Millisecond, 0)
-	<-h.gw.Sleep("test")
+	<-h.gw.Sleep("test", false)
 	woken = h.gw.RequestWake("test")
 	eventually(t, "the wake to begin", func() bool { return h.status().Phase == gateway.PhaseWaking })
-	<-h.gw.Sleep("must be ignored")
+	<-h.gw.Sleep("must be ignored", false)
 	<-woken
 	if status, _ := h.incus.Instance("devbox"); status != "Running" {
 		t.Errorf("the VM is %s after a sleep request during a wake", status)

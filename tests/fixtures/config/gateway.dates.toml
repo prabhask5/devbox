@@ -1,0 +1,5 @@
+version = 1
+user = "dev"
+when = 2026-12-04
+[vm]
+address = "10.77.0.10"

@@ -308,6 +308,15 @@ fn a_fresh_host_is_set_up_and_a_second_run_changes_nothing() {
     let (mode, config_text) = &files["/etc/devbox/devbox.toml"];
     assert_eq!(*mode, 0o644);
     golden("devbox.toml", config_text);
+    // What the gateway reads: the same settings, in the file the gateway parses (Go, held to
+    // the same fixtures as config::gateway), with the VM's host key recorded.
+    let gateway_text = &files["/etc/devbox/gateway.toml"].1;
+    golden("gateway.toml", gateway_text);
+    let gateway = devbox_core::config::gateway("gateway.toml", gateway_text).unwrap();
+    assert_eq!(gateway.warnings, [] as [String; 0]);
+    assert_eq!(gateway.value.user, "dev");
+    assert_eq!(gateway.value.http.host.as_deref(), Some("code.example.com"));
+    assert!(gateway.value.vm.ssh_host_key.is_some());
     golden("traefik-devbox.yml", &files["/etc/dokploy/traefik/dynamic/devbox.yml"].1);
 
     // What went into the VM: the bundle, and the installer ran as root.
@@ -356,7 +365,7 @@ fn a_fresh_host_is_set_up_and_a_second_run_changes_nothing() {
     assert_eq!((code, err.as_str()), (ExitCode::SUCCESS, ""));
     assert_eq!(
         out,
-        "removed /etc/devbox/secrets.toml\nremoved /etc/devbox/devbox.toml\nremoved /etc/dokploy/traefik/dynamic/devbox.yml\ntook the gateway's SSH key out of devbox\nkept the instance devbox, which `devbox up` created (delete it with `devbox down --destroy`)\n"
+        "removed /etc/devbox/secrets.toml\nremoved /etc/devbox/devbox.toml\nremoved /etc/devbox/gateway.toml\nremoved /etc/dokploy/traefik/dynamic/devbox.yml\ntook the gateway's SSH key out of devbox\nkept the instance devbox, which `devbox up` created (delete it with `devbox down --destroy`)\n"
     );
     let left: Vec<String> =
         system.files().into_keys().filter(|path| path.starts_with("/etc/")).collect();

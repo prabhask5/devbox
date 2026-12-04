@@ -104,7 +104,7 @@ func (g *Gateway) serveDevbox(w http.ResponseWriter, r *http.Request) {
 				writeJSON(w, http.StatusConflict, map[string]string{"error": "the VM is not running and idle"})
 				return
 			}
-			g.Sleep("requested")
+			g.Sleep("requested", false)
 			accepted()
 		})
 	case "/__devbox/skip":

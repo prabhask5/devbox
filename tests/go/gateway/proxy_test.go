@@ -241,7 +241,7 @@ func TestPagesAreRefusedWhileStopping(t *testing.T) {
 	h := start(t)
 	h.awake()
 	h.incus.SetDelays(0, 250*time.Millisecond)
-	stopped := h.gw.Sleep("test")
+	stopped := h.gw.Sleep("test", false)
 	eventually(t, "the stop to begin", func() bool { return h.status().Phase == gateway.PhaseStopping })
 	if resp := h.get(codeHost, "/headers"); resp.code != http.StatusServiceUnavailable {
 		t.Errorf("request while stopping: HTTP %d", resp.code)
@@ -280,7 +280,7 @@ func TestOpenStreamsEndWhenTheVMIsPutToSleep(t *testing.T) {
 		}
 	})
 	// A stopped VM says nothing more: a client left waiting would never learn it went to sleep.
-	<-h.gw.Sleep("test")
+	<-h.gw.Sleep("test", false)
 	select {
 	case <-ended:
 	case <-time.After(5 * time.Second):

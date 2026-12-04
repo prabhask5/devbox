@@ -34,6 +34,34 @@ pub fn host_config(config: &Value) -> String {
     out
 }
 
+/// The gateway's config (`gateway.toml`), from the resolved host config: the part of it the
+/// gateway reads, every setting written out.
+#[must_use]
+pub fn gateway_config(config: &Value) -> String {
+    let at = |table: &str, key: &str| config[table][key].clone();
+    let mut http = serde_json::Map::new();
+    http.insert("listen".to_owned(), at("gateway", "listen"));
+    if let Some(code) = config["hosts"]["code"].as_str() {
+        http.insert("host".to_owned(), Value::from(code));
+    }
+    let gateway = serde_json::json!({
+        "version": 1,
+        "instance": config["instance"],
+        "user": config["provision"]["user"].as_str().unwrap_or("dev"),
+        "vm": config["vm"],
+        "http": http,
+        "ssh": {"listen": at("gateway", "ssh_listen"), "wake_timeout": "180s"},
+        "sleep": config["sleep"],
+        "wake": {"sync_wait": at("gateway", "sync_wait")},
+        "ntfy": {"wake": "rex"},
+    });
+    host_config(&gateway).replacen(
+        "# Written by `devbox up`. The gateway picks up changes to this file by itself;\n# run `devbox up` again after changing what it set up (hosts, the VM's address, routing).\n",
+        "# Written by `devbox up` from devbox.toml. The gateway picks up changes to this file by\n# itself, except to the listen addresses, which take a restart of devbox-gateway.service.\n",
+        1,
+    )
+}
+
 /// How an existing Traefik router for a host is set up: what a new router for the same host
 /// must keep.
 #[derive(Clone, Debug, PartialEq, Eq)]

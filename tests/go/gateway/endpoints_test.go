@@ -129,7 +129,13 @@ func TestHealthReportsEveryProblem(t *testing.T) {
 		h := start(t, withFakeClock())
 		h.awake()
 		h.incus.Pause()
-		never(t, "a problem before the poll is stale", func() bool { return len(problems(h)) > 0 })
+		never(t, "a problem before the poll is stale", func() bool {
+			p := problems(h)
+			if len(p) > 0 {
+				t.Logf("problems: %v", p)
+			}
+			return len(p) > 0
+		})
 		h.clock.Advance(2 * time.Second) // more than four poll intervals, and more than the second a busy machine is given
 		settled(h, "Incus API unreachable: incus: connect: no such file or directory")
 		if err := h.incus.Resume(); err != nil {
@@ -265,7 +271,7 @@ func TestStateSurvivesARestart(t *testing.T) {
 	h := start(t, stoppedVM(true))
 	<-h.gw.RequestWake("test")
 	h.wakeDone()
-	<-h.gw.Sleep("before the restart")
+	<-h.gw.Sleep("before the restart", false)
 	before := h.status()
 	h.shutdown()
 
