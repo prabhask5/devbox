@@ -4,7 +4,7 @@ Your own development machine on your own server: it sleeps when you are away, wa
 
 devbox turns one Linux server with [Incus](https://linuxcontainers.org/incus/) into a personal, always-reachable dev VM. VS Code in the browser, `ssh devbox` from any Mac, your agents in the [Rex](https://superlogical.com/rex) iPhone app, and nothing running while you are not there.
 
-> **Status: v2 is being built** from the plan in [REDESIGN.md](REDESIGN.md). This page describes v2 as it will be. The tree today is the v1 code that v2 carries over, with the agents app, its hub and the SSH client removed; none of it has run on a real server yet. The guides in [docs/](docs/) describe what the tree does today.
+> **Status: v2 is built and awaits its first run on a real server.** Everything is tested against faithful fakes; none of it has run on a real server yet. The guides in [docs/](docs/) describe what the tree does today.
 
 <p align="center">
   <img src="docs/images/boot-waking.png" alt="The boot screen while the devbox wakes: phases, progress and an ETA" width="32%">
@@ -39,6 +39,17 @@ Rex iPhone app ───┴─ devbox.<domain> ── SSH ─▶  wake · boot  
 - [Traefik](https://traefik.io) with HTTPS in front of `code.<domain>`.
 - A router that forwards one TCP port (22 by default) to the server, and a DNS-only record `devbox.<domain>` for it, kept current if your IP changes.
 - An iPhone with Rex and ntfy, for the phone side.
+
+## Install
+
+On the server, as root:
+
+```bash
+curl -fsSL https://get.prabhas.io/devbox/install.sh | sudo sh
+sudo devbox up --domain example.com --dotfiles git@github.com:you/dotfiles
+```
+
+`install.sh` checks the release against its checksums and installs `devbox` and the gateway. `devbox up` shows its plan, asks, and sets everything up; on a host that ran devbox v1 it converts it in place. Then `sudo devbox ntfy` says how to subscribe your phone, `sudo devbox ssh keys add` lets in another Mac, and `devbox status` and `devbox doctor` say how it stands. `devbox-update.timer` keeps devbox current by itself ([updates](docs/updates.md)).
 
 ## Guides
 

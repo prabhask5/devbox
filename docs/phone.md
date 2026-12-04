@@ -39,4 +39,4 @@ topic = "devbox-…"                             # on a public server, the topic
 token = "tk_…"                                 # optional, for a server that wants one
 ```
 
-Without it the service does not start. Subscribe to the topic in the ntfy app, then `devbox alerts test` in the VM sends a test push.
+`devbox up` makes it the first time, on ntfy.sh with a new unguessable topic unless `--ntfy-url`, `--ntfy-topic` or `--ntfy-token-file` say otherwise, and keeps it as `/etc/devbox/ntfy.toml` on the host. On the host, `sudo devbox ntfy` shows how to subscribe in the ntfy app, `devbox ntfy test` sends a test push, and `devbox ntfy rotate` makes a new topic (when the old one got out) and puts it in the VM. Without the file the service does not start. In the VM, `devbox alerts test` sends a test push.
