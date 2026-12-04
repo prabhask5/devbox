@@ -15,3 +15,12 @@ ai = "yes"
 owner = ""
 exclude = "old-*"
 archived = 1
+[idle]
+shells = "bash"
+load = -1
+[alerts]
+min_work = "soon"
+[maintain]
+every = 24
+[rex]
+actions = "/etc/rex.lua"

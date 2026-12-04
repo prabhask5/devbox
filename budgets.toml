@@ -15,4 +15,5 @@ sync_11_repos_ms = 600
 context_11_repos_ms = 1500
 devbox_version_ms = 10
 devbox_status_ms = 150
+devbox_busy_ms = 20
 boot_screen_kb_gzip = 15

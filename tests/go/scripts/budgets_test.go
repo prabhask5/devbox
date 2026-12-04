@@ -50,8 +50,8 @@ func TestABudgetNobodyMeasuresFails(t *testing.T) {
 		t.Fatalf("exit %d\n%s", code, out)
 	}
 	lines := strings.Split(strings.TrimSpace(out), "\n")
-	if lines[0] != "| Metric | Budget | Measured | Result |" || len(lines) != 2+15 {
-		t.Fatalf("want a header and the 15 metrics of budgets.toml, got %d lines\n%s", len(lines), out)
+	if lines[0] != "| Metric | Budget | Measured | Result |" || len(lines) != 2+16 {
+		t.Fatalf("want a header and the 16 metrics of budgets.toml, got %d lines\n%s", len(lines), out)
 	}
 	for _, line := range lines[2:] {
 		if !strings.HasSuffix(line, "|  | not measured |") {

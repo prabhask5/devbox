@@ -87,6 +87,14 @@ impl SyncStatus {
             Self::Error => "error",
         }
     }
+
+    /// The status `devbox sync --json` reports by this name.
+    #[must_use]
+    pub fn parse(name: &str) -> Option<Self> {
+        [Self::Current, Self::Updated, Self::Cloned, Self::Conflict, Self::Skipped, Self::Error]
+            .into_iter()
+            .find(|status| status.as_str() == name)
+    }
 }
 
 impl std::fmt::Display for SyncStatus {

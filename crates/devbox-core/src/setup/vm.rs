@@ -16,11 +16,14 @@ use crate::system::System;
 const BUNDLE: &str = "/var/lib/devbox-install";
 
 /// The files of the bundle that are the same for every VM: path in the bundle and content.
-const FILES: [(&str, &str); 7] = [
+const FILES: [(&str, &str); 10] = [
     ("install.sh", include_str!("../../vm/install.sh")),
     ("dotfiles.sh", include_str!("../../vm/dotfiles.sh")),
     ("units/devbox-context.service", include_str!("../../vm/units/devbox-context.service")),
     ("units/devbox-context.timer", include_str!("../../vm/units/devbox-context.timer")),
+    ("units/devbox-alerts.service", include_str!("../../vm/units/devbox-alerts.service")),
+    ("root/devbox-root", include_str!("../../vm/root/devbox-root")),
+    ("rex/devbox.lua", include_str!("../../vm/rex/devbox.lua")),
     ("code-server/settings.json", include_str!("../../vm/code-server/settings.json")),
     ("agents/AGENTS.md", include_str!("../../vm/agents/AGENTS.md")),
     ("cloud-init.yaml.tmpl", CLOUD_INIT),
@@ -355,7 +358,7 @@ pub(crate) fn dotfiles(
     };
     let optional = |value: &Option<String>| quoted(value.as_deref().unwrap_or_default());
     let env = format!(
-        "PACKAGES={}\nINSTALL={}\nBASHRC={}\nGITCONFIG={}\nSETTINGS={}\nKEYBINDINGS={}\nEXTENSIONS={}\nINSTRUCTIONS={}\nCONTEXT_DIR={}\n",
+        "PACKAGES={}\nINSTALL={}\nBASHRC={}\nGITCONFIG={}\nSETTINGS={}\nKEYBINDINGS={}\nEXTENSIONS={}\nINSTRUCTIONS={}\nCONTEXT_DIR={}\nREX_ACTIONS={}\n",
         quoted(&manifest.vm.packages.join(" ")),
         optional(&manifest.vm.install),
         optional(&manifest.shell.bashrc),
@@ -365,6 +368,7 @@ pub(crate) fn dotfiles(
         optional(&manifest.code_server.extensions),
         optional(&manifest.agents.instructions),
         quoted(manifest.context.dir.as_deref().unwrap_or("context")),
+        optional(&manifest.rex.actions),
     );
     inside.push("dotfiles.env", env.as_bytes(), 0o600)?;
     let applied =

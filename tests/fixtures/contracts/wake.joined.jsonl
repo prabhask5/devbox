@@ -1,0 +1,7 @@
+{"drift_ms":null,"fixed":false,"type":"clock","v":1}
+{"type":"joined","v":1}
+{"total":2,"type":"start","v":1}
+{"detail":"2 new commits","name":"api","status":"updated","type":"repo","v":1}
+{"detail":"your 1 unpushed commit conflicts with 2 upstream commits; left exactly as it was","name":"web","status":"conflict","type":"repo","v":1}
+{"type":"done","v":1}
+{"ok":true,"took_ms":0,"type":"result","v":1}

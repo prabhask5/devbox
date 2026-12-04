@@ -13,10 +13,25 @@ devbox doctor            every check, with the fix for each one that fails
 devbox ssh keys [add|remove] | status     the SSH keys let in, and the SSH host (ssh.md)
 devbox password wake                      change the wake password
 devbox down [--destroy] [--dry-run]       put back what `up` replaced; the VM is kept unless --destroy
-devbox sync | context                     run in the VM (sync.md, context.md)
 ```
 
-`status`, `doctor`, `ssh keys` and `ssh status` take `--json`. That output is stable: other tools read it.
+In the VM:
+
+```
+devbox sync [--repo <name>] [--list]      every repository current, never losing work (sync.md)
+devbox context                            the developer context for agents (context.md)
+devbox status                             versions, the last sync and maintenance, what keeps it awake
+devbox busy                               whether anything runs that should keep the VM awake
+devbox wake [--now <unix seconds>]        after a wake: set the clock, then sync
+devbox maintain [--force]                 upgrade packages, Rex, code-server and agents, if due (updates.md)
+devbox alerts [test]                      push agent alerts to your phone (phone.md)
+```
+
+`status`, `doctor`, `ssh keys`, `ssh status`, `sync`, `busy`, `wake` and `maintain` take `--json`. That output is stable: other tools read it, the gateway among them.
+
+`devbox busy --json` is one line: `{"busy": true, "idle_secs": 0, "reasons": [{"comm": "claude", "kind": "terminal", "pid": 4242, "tty": "pts/3"}], "v": 1}`. A reason's `kind` is `terminal`, `process` or `load`. `idle_secs` counts from the last time it was busy, by the VM's uptime.
+
+`devbox wake --json` prints a `clock` line (`drift_ms`, `fixed`, and `error` when it could not be set), then the lines of `devbox sync --json` (or a `joined` line and the results of the sync that was already running), then a `result` line with `ok` and `took_ms`. `tests/fixtures/contracts/` has examples of both.
 
 ### `devbox up`
 
@@ -140,8 +155,14 @@ A key devbox does not know is a warning, not an error, so a file written by a ne
 | Path | What |
 |---|---|
 | `~/.local/lib/devbox/releases/<version>/`, `current` | `devbox`; earlier versions are kept for going back |
-| `~/.local/state/devbox/` | the sync log |
+| `~/.local/state/devbox/` | `sync.log`, `last-sync.json`, `sync.lock` while a sync runs, `maintain.json`, `busy-since-boot` |
 | `~/.config/systemd/user/devbox-context.*` | the context service and its timer |
+| `~/.config/systemd/user/devbox-alerts.service` | the alerts service ([phone.md](phone.md)) |
+| `~/.config/devbox/ntfy.toml` | where pushes go; mode 0600 |
+| `~/.config/rex/devbox.lua`, `init.lua` | devbox's Rex actions, and the file that loads them and yours |
+| `/usr/local/sbin/devbox-set-clock`, `/usr/local/sbin/devbox-root` | what the user may run as root (`/etc/sudoers.d/devbox`): setting the clock, and the upgrades of `devbox maintain` |
+| `/var/cache/devbox/` | code-server packages, the installed one kept to go back to |
+| `/var/lib/devbox/apt-timers` | which of the system's upgrade timers were on before devbox turned them off |
 | `~/code/<repo>` | your repositories |
 | `~/dotfiles` | your dotfiles, if you gave any |
 
@@ -151,6 +172,8 @@ A key devbox does not know is a warning, not an error, so a file written by a ne
 |---|---|---|
 | `DEVBOX_CODE_DIR` | `devbox sync`, `devbox context` | instead of `~/code` |
 | `DEVBOX_STATE_DIR` | the same | instead of `~/.local/state/devbox` |
-| `DEVBOX_DOTFILES` | `devbox context` | instead of `~/dotfiles` |
+| `DEVBOX_DOTFILES` | `devbox context`, `busy`, `maintain`, `alerts` | instead of `~/dotfiles` |
+| `DEVBOX_NTFY` | `devbox alerts` | instead of `~/.config/devbox/ntfy.toml` |
+| `DEVBOX_PROC` | `devbox busy` | instead of `/proc` |
 | `GITHUB_TOKEN`, `GH_TOKEN` | `devbox sync`, `devbox context` | else what `gh auth token` prints |
 | `DEVBOX_VERSION`, `DEVBOX_INSTALL_DIR` | `install.sh` | a release other than the latest (a tag such as `v1.0.0`); a directory other than `/usr/local/bin` |

@@ -1,0 +1,5 @@
+{"drift_ms":60000,"fixed":true,"type":"clock","v":1}
+{"total":0,"type":"start","v":1}
+{"name":"fetching","type":"begin","v":1}
+{"type":"done","v":1}
+{"ok":true,"took_ms":0,"type":"result","v":1}

@@ -1,0 +1,3 @@
+ntfy.toml: token: must not be empty
+ntfy.toml: topic: expected an ntfy topic of letters, digits, dashes and underscores
+ntfy.toml: url: expected an http:// or https:// URL

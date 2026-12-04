@@ -2,6 +2,10 @@
   "agents": {
     "instructions": "agents/AGENTS.md"
   },
+  "alerts": {
+    "cooldown": "5m",
+    "min_work": "2m"
+  },
   "code_server": {
     "extensions": "code-server/extensions.txt",
     "keybindings": "code-server/keybindings.json",
@@ -11,6 +15,30 @@
     "ai": true,
     "commit": true,
     "dir": "context"
+  },
+  "idle": {
+    "always_busy": [
+      "rsync"
+    ],
+    "ignore": [
+      "less",
+      "man",
+      "top",
+      "htop"
+    ],
+    "load": 50,
+    "shells": [
+      "bash",
+      "zsh",
+      "fish"
+    ]
+  },
+  "maintain": {
+    "every": "48h",
+    "max_wait": "336h"
+  },
+  "rex": {
+    "actions": "rex/actions.lua"
   },
   "shell": {
     "bashrc": "bashrc",

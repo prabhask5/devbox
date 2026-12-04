@@ -320,6 +320,9 @@ fn a_fresh_host_is_set_up_and_a_second_run_changes_nothing() {
             ("/var/lib/devbox-install/dotfiles.sh", 0o644),
             ("/var/lib/devbox-install/env", 0o600),
             ("/var/lib/devbox-install/install.sh", 0o644),
+            ("/var/lib/devbox-install/rex/devbox.lua", 0o644),
+            ("/var/lib/devbox-install/root/devbox-root", 0o644),
+            ("/var/lib/devbox-install/units/devbox-alerts.service", 0o644),
             ("/var/lib/devbox-install/units/devbox-context.service", 0o644),
             ("/var/lib/devbox-install/units/devbox-context.timer", 0o644),
         ]);
@@ -581,7 +584,7 @@ fn dotfiles_are_cloned_read_and_applied() {
         assert_eq!(vm.files["/var/lib/devbox-install/bin/devbox"].mode, 0o755);
         assert_eq!(text("/var/lib/devbox-install/github-token"), "FAKE-github-token");
         // Without a devbox.toml in the checkout, the defaults are applied.
-        assert_eq!(text("/var/lib/devbox-install/dotfiles.env"), "PACKAGES=''\nINSTALL=''\nBASHRC=''\nGITCONFIG=''\nSETTINGS=''\nKEYBINDINGS=''\nEXTENSIONS=''\nINSTRUCTIONS=''\nCONTEXT_DIR='context'\n");
+        assert_eq!(text("/var/lib/devbox-install/dotfiles.env"), "PACKAGES=''\nINSTALL=''\nBASHRC=''\nGITCONFIG=''\nSETTINGS=''\nKEYBINDINGS=''\nEXTENSIONS=''\nINSTRUCTIONS=''\nCONTEXT_DIR='context'\nREX_ACTIONS=''\n");
         let as_user: Vec<&(Vec<String>, Option<u32>)> = vm.executed.iter().filter(|(_, user)| *user == Some(1000)).collect();
         assert_eq!(as_user.len(), 1);
         assert_eq!(as_user[0].0[2], "[ -d dotfiles/.git ] || git clone --quiet 'git@github.com:dev/dotfiles' dotfiles");
@@ -623,7 +626,7 @@ fn dotfiles_are_cloned_read_and_applied() {
     });
     assert_eq!(
         env,
-        "PACKAGES='fd-find htop'\nINSTALL='install.sh'\nBASHRC='bashrc'\nGITCONFIG=''\nSETTINGS='code-server/settings.json'\nKEYBINDINGS=''\nEXTENSIONS=''\nINSTRUCTIONS='agents/AGENTS.md'\nCONTEXT_DIR='context'\n"
+        "PACKAGES='fd-find htop'\nINSTALL='install.sh'\nBASHRC='bashrc'\nGITCONFIG=''\nSETTINGS='code-server/settings.json'\nKEYBINDINGS=''\nEXTENSIONS=''\nINSTRUCTIONS='agents/AGENTS.md'\nCONTEXT_DIR='context'\nREX_ACTIONS=''\n"
     );
 }
 

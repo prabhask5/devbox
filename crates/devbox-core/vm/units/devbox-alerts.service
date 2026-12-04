@@ -1,0 +1,14 @@
+[Unit]
+Description=devbox: agent alerts to your phone
+After=rex.socket
+Wants=rex.socket
+ConditionPathExists=%h/.config/devbox/ntfy.toml
+
+[Service]
+ExecStart=%h/.local/bin/devbox alerts
+Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
+Restart=always
+RestartSec=10
+
+[Install]
+WantedBy=default.target

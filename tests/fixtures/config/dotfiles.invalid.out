@@ -1,7 +1,12 @@
 devbox.toml: agents.instructions: expected a path inside the repository, like dir/file
+devbox.toml: alerts.min_work: expected a duration like 15m or 90s
 devbox.toml: code_server.extensions: expected a string
 devbox.toml: context.ai: expected true or false
 devbox.toml: context.dir: expected a path inside the repository, like dir/file
+devbox.toml: idle.load: expected an integer between 0 and 10000
+devbox.toml: idle.shells: expected a list
+devbox.toml: maintain.every: expected a string
+devbox.toml: rex.actions: expected a path inside the repository, like dir/file
 devbox.toml: shell.bashrc: expected a path inside the repository, like dir/file
 devbox.toml: sync.archived: expected true or false
 devbox.toml: sync.exclude: expected a list
