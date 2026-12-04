@@ -437,3 +437,59 @@ func TestNtfySettingsOthersCanReadAreRefused(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// kumaPushes records what reaches an Uptime Kuma push monitor: path and query of each request.
+func kumaPushes(t *testing.T) (url string, got func() []string) {
+	var mu sync.Mutex
+	var pushes []string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		pushes = append(pushes, r.Method+" "+r.URL.Path+"?"+r.URL.RawQuery)
+		mu.Unlock()
+		_, _ = io.WriteString(w, `{"ok":true}`)
+	}))
+	t.Cleanup(server.Close)
+	return server.URL + "/api/push/FAKEpushtoken?status=up&msg=OK&ping=", func() []string {
+		mu.Lock()
+		defer mu.Unlock()
+		return append([]string{}, pushes...)
+	}
+}
+
+func TestEachMaintenanceThatRanIsReportedToTheUpdatesMonitor(t *testing.T) {
+	for _, c := range []struct {
+		name, answer string
+		code         uint32
+		want         string
+	}{
+		{"went well", `{"ok":true,"ran":true,"rolled_back":[],"v":1}`, 0, "GET /api/push/FAKEpushtoken?status=up&msg=devbox%20maintain%3A%20the%20VM%20is%20up%20to%20date"},
+		{"put something back", `{"ok":false,"ran":true,"rolled_back":["code-server"],"v":1}`, 1, "GET /api/push/FAKEpushtoken?status=down&msg=devbox%20maintain%3A%20put%20back%20code-server%20after%20a%20failed%20upgrade"},
+		{"failed", "", 255, "GET /api/push/FAKEpushtoken?status=down&msg=devbox%20maintain%3A%20failed%3A%20.local%2Fbin%2Fdevbox%20maintain%20--json%20exited%20with%20255"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			url, got := kumaPushes(t)
+			h := start(t, withFakeClock(), withConfig(fmt.Sprintf("[sleep]\nidle = \"15m\"\nmin_up = \"0s\"\n[monitor]\nupdates_url = %q", url)))
+			h.devbox("maintain", func() (string, uint32) { return c.answer + "\n", c.code })
+			h.awake()
+			h.clock.Advance(16 * time.Minute)
+			h.stopRecorded()
+			eventually(t, "the push", func() bool { return len(got()) == 1 })
+			if got()[0] != c.want {
+				t.Errorf("push:\n got %s\nwant %s", got()[0], c.want)
+			}
+			if strings.Contains(h.logs.String(), "FAKEpushtoken") {
+				t.Error("the push URL, whose token lets anyone report, is in the log")
+			}
+		})
+	}
+}
+
+func TestAMaintenanceThatWasNotDueIsNotReported(t *testing.T) {
+	url, got := kumaPushes(t)
+	h := start(t, withFakeClock(), withConfig(fmt.Sprintf("[sleep]\nidle = \"15m\"\nmin_up = \"0s\"\n[monitor]\nupdates_url = %q", url)))
+	h.devbox("maintain", func() (string, uint32) { return `{"ok":true,"ran":false,"rolled_back":[],"v":1}` + "\n", 0 })
+	h.awake()
+	h.clock.Advance(16 * time.Minute)
+	h.stopRecorded()
+	never(t, "a push for a maintenance that did nothing", func() bool { return len(got()) > 0 })
+}

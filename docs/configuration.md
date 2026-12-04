@@ -52,7 +52,7 @@ devbox alerts [test]                      push agent alerts to your phone (phone
 | Gateway service | installs `devbox-gateway.service` and `devbox-update.timer`, turns them on, and restarts the gateway when the release changed |
 | Routing | writes a Traefik dynamic file that routes the editor's host name to the gateway, with the TLS settings of an existing router for the same host. `--routing none` prints what to route instead |
 | Firewall | lets the internet reach the gateway's SSH port (2222) and Traefik's network reach its HTTP port, and nothing else, through your firewall manager (`--firewall host-firewall\|ufw\|nftables\|moi\|none`; found out when not given). `none` changes nothing and says what to allow |
-| Verify | asks `https://<code host>/__devbox/health` through the public path |
+| Verify | asks `https://<code host>/__devbox/health` through the public path. A problem of the gateway's (its config, Incus, the VM's SSH keys) fails it; what the VM went through (a failed wake, sleep or maintenance, a long time awake) is shown and does not |
 
 Options:
 
@@ -194,6 +194,9 @@ sync_wait = "90s"                   # how long a wake waits for the repo sync; t
 
 [ntfy]
 wake = "rex"                        # which wakes are announced on your phone: rex | all | off
+
+[monitor]                           # optional, from devbox.toml's [monitor]
+updates_url = "https://kuma.example.com/api/push/FAKE"   # where the VM's maintenance is reported
 ```
 
 The gateway checks `gateway.toml`, `secrets.toml` and `ntfy.toml` for changes every two seconds and applies a change without dropping connections: the VM's address and ports, sleep settings, the instance name, the push settings and all secrets take effect at once. Only the listen addresses need a restart. **An edit that is not valid never replaces a config that works**: the previous settings stay in force and the health says `config invalid: …`.
