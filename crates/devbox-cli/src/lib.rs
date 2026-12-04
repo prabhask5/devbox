@@ -54,6 +54,21 @@ enum Command {
         #[arg(long)]
         yes: bool,
     },
+    /// Install the newest release of devbox, set it up, and go back if that fails
+    Update {
+        /// Install this release (a tag such as v2.3.0) instead of the newest, or go back to it
+        #[arg(long, value_name = "TAG")]
+        release: Option<String>,
+        /// Show what would be done and change nothing
+        #[arg(long)]
+        dry_run: bool,
+        /// Do not ask before updating
+        #[arg(long)]
+        yes: bool,
+        /// Print the result as JSON
+        #[arg(long)]
+        json: bool,
+    },
     /// Show the VM, gateway, routing and health on one screen
     Status {
         /// Print it as JSON
@@ -273,6 +288,10 @@ struct UpArgs {
     /// A directory with devbox built for the VM, instead of a release
     #[arg(long, value_name = "DIR")]
     binaries: Option<PathBuf>,
+    /// Leave a sleeping VM asleep when all it lacks is this host's new release; the gateway
+    /// brings that in when it next wakes (what `devbox update` runs)
+    #[arg(long, hide = true)]
+    keep_asleep: bool,
     /// The release to install into the VM [default: the latest]
     #[arg(long, value_name = "TAG")]
     release: Option<String>,
@@ -320,6 +339,7 @@ impl Command {
         match self {
             Self::Up(_) => "up",
             Self::Down { .. } => "down",
+            Self::Update { .. } => "update",
             Self::Status { .. } => "status",
             Self::Doctor { .. } => "doctor",
             Self::Ssh { .. } => "ssh",
@@ -891,6 +911,7 @@ fn up_options(system: &dyn System, args: &UpArgs) -> UpOptions {
         ntfy_topic: args.ntfy_topic.clone().map(SecretString::new),
         ntfy_token: None,
         github_token: args.github_token_from.is_some(),
+        keep_asleep: args.keep_asleep,
         ssh_keys: args.ssh_keys.clone(),
         binaries: args.binaries.clone(),
         release: args.release.clone(),
@@ -1017,6 +1038,46 @@ fn down(
         }
         Err(error) => {
             let _ = writeln!(stderr, "devbox down stopped: {error}");
+            ExitCode::from(EXIT_FAILED)
+        }
+    }
+}
+
+fn update(
+    system: &dyn System,
+    release: Option<String>,
+    (dry_run, yes, json): (bool, bool, bool),
+    stdout: &mut dyn Write,
+    stderr: &mut dyn Write,
+) -> ExitCode {
+    let options = setup::update::UpdateOptions { paths: Paths::from_env(system), release, dry_run };
+    if !yes && !dry_run {
+        let plan = setup::update::UpdateOptions { dry_run: true, ..options.clone() };
+        match setup::update::update(system, &plan) {
+            Ok(report) if report.outcome == setup::update::UpdateOutcome::UpToDate => {
+                let _ = write!(stdout, "{}", shown(&report, json));
+                return ExitCode::SUCCESS;
+            }
+            Ok(report) => {
+                let _ = write!(stdout, "{}", render::human(&report).replace("Nothing was changed: run it without --dry-run to update.\n", ""));
+            }
+            Err(error) => {
+                let _ = writeln!(stderr, "devbox update: {error}");
+                return ExitCode::from(EXIT_FAILED);
+            }
+        }
+        if !agreed(system, "Update devbox? [y/N] ") {
+            let _ = writeln!(stdout, "Nothing was changed.");
+            return ExitCode::SUCCESS;
+        }
+    }
+    match setup::update::update(system, &options) {
+        Ok(report) => {
+            let _ = write!(stdout, "{}", shown(&report, json));
+            if report.ok() { ExitCode::SUCCESS } else { ExitCode::from(EXIT_FAILED) }
+        }
+        Err(error) => {
+            let _ = writeln!(stderr, "devbox update: {error}");
             ExitCode::from(EXIT_FAILED)
         }
     }
@@ -1189,6 +1250,9 @@ where
         Command::Up(args) => up(system, &args, stdout, stderr),
         Command::Down { destroy, dry_run, yes } => {
             down(system, (destroy, dry_run, yes), stdout, stderr)
+        }
+        Command::Update { release, dry_run, yes, json } => {
+            update(system, release, (dry_run, yes, json), stdout, stderr)
         }
         Command::Sync { list: true, json, .. } => list_repos(system, json, stdout, stderr),
         Command::Sync { json, repo, .. } => sync(system, json, repo, stdout, stderr),

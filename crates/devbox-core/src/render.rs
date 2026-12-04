@@ -134,3 +134,9 @@ impl Report for crate::setup::phone::NtfyReport {
         crate::setup::phone::render(self)
     }
 }
+
+impl Report for crate::setup::update::UpdateReport {
+    fn human(&self) -> String {
+        crate::setup::update::render(self)
+    }
+}

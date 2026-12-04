@@ -102,6 +102,10 @@ pub struct Vm {
     /// The VM's SSH host key, as one `ssh-ed25519 AAAA…` line, recorded by `devbox up`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub ssh_host_key: Option<String>,
+    /// The host release's devbox command (`…/releases/<tag>/devbox`) that the VM runs: what the
+    /// gateway brings into a VM that slept through an update, at its next wake.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub devbox: Option<String>,
 }
 
 /// When the VM is put to sleep.
@@ -454,6 +458,7 @@ const HOST: Kind = Kind::Table(&[
             Field::or("code_port", PORT, D::Int(8080)),
             Field::or("ssh_port", PORT, D::Int(22)),
             Field::optional("ssh_host_key", string(&NONEMPTY)),
+            Field::optional("devbox", string(&ABSPATH)),
         ]),
     ),
     Field::or(
@@ -522,6 +527,7 @@ const GATEWAY: Kind = Kind::Table(&[
             Field::or("code_port", PORT, D::Int(8080)),
             Field::or("ssh_port", PORT, D::Int(22)),
             Field::optional("ssh_host_key", string(&NONEMPTY)),
+            Field::optional("devbox", string(&ABSPATH)),
         ]),
     ),
     Field::or(

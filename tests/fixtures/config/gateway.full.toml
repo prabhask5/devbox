@@ -6,6 +6,7 @@ address = "10.77.0.10"              # static address on the Incus bridge
 code_port = 8080
 ssh_port = 22
 ssh_host_key = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKE"
+devbox = "/usr/local/lib/devbox/releases/v2.1.0/devbox"   # what the VM runs, brought in at a wake
 [http]
 listen = "172.18.0.1:8080"          # where Traefik reaches the gateway
 host = "code.example.com"

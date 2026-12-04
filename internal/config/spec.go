@@ -178,6 +178,7 @@ var (
 	phcFormat            = &format{func(s string) bool { return strings.HasPrefix(s, "$argon2id$") }, "expected an argon2id hash; set it with `devbox password`"}
 	nonEmptyFormat       = &format{func(s string) bool { return s != "" }, "must not be empty"}
 	topicFormat          = &format{topic, "expected an ntfy topic of letters, digits, dashes and underscores"}
+	absPathFormat        = &format{func(s string) bool { return strings.HasPrefix(s, "/") }, "expected an absolute path"}
 )
 
 func all(s string, allowed func(byte) bool) bool {
@@ -283,6 +284,7 @@ var gatewaySpec = &field{kind: table, required: []string{"version", "user", "vm"
 		"code_port":    port(8080),
 		"ssh_port":     port(22),
 		"ssh_host_key": str(nonEmptyFormat, nil),
+		"devbox":       str(absPathFormat, nil),
 	}},
 	"http": {kind: table, def: map[string]any{}, fields: map[string]*field{
 		"listen": str(listenFormat, "127.0.0.1:8080"),

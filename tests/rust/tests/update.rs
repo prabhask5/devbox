@@ -1,0 +1,239 @@
+//! `devbox update` (REDESIGN.md §6a): the newest release, checked against its SHA256SUMS,
+//! installed beside the one in use, set up by its own `devbox up`, and the one before put back
+//! when that fails. Every run reports to the "Devbox updates" monitor.
+
+use std::path::Path;
+use std::process::ExitCode;
+use std::sync::{Arc, Mutex};
+
+use devbox_core::fake::FakeSystem;
+use devbox_core::setup::update::{self, UpdateOptions, UpdateOutcome};
+use devbox_core::setup::{self, UpOptions, Yes};
+use devbox_core::system::{Output, System};
+use devbox_tests::hosts::{dokploy, failed, printed};
+
+const KUMA: &str = "https://status.example.com/api/push/FAKEpushTOKEN?status=up&msg=OK&ping=";
+const RELEASES: &str = "https://github.com/prabhask5/devbox/releases/download";
+
+/// A release on GitHub: its two programs for amd64, and SHA256SUMS of them (of other bytes, when
+/// `tampered`).
+fn publish(system: &FakeSystem, tag: &'static str, tampered: bool) {
+    let program = move |name: &str| format!("FAKE {name} {tag}\n");
+    let mut sums = String::new();
+    for name in ["devbox", "devbox-gateway"] {
+        let content = if tampered && name == "devbox-gateway" { "other bytes".to_owned() } else { program(name) };
+        sums.push_str(&format!("{}  {name}-linux-amd64\n", devbox_core::sha256::hex(content.as_bytes())));
+    }
+    sums.push_str("0000  devbox-vm-linux-amd64.tar.gz\n");
+    system.program("curl", move |command| {
+        let url = command.args.last()?.clone();
+        let file = url.strip_prefix(&format!("{RELEASES}/{tag}/"))?;
+        match file {
+            "SHA256SUMS" => printed(&sums),
+            "devbox-linux-amd64" => printed(&program("devbox")),
+            "devbox-gateway-linux-amd64" => printed(&program("devbox-gateway")),
+            _ => failed(22, "curl: (22) The requested URL returned error: 404"),
+        }
+    });
+}
+
+/// A host set up with release v2.0.0, an older one still there, and v2.1.0 the newest on GitHub.
+/// `setup` is how the new release's `devbox up` goes.
+fn host(setup: fn(&str) -> Option<Output>) -> (FakeSystem, Arc<Mutex<Vec<String>>>) {
+    let system = dokploy();
+    let options = UpOptions {
+        domain: Some("example.com".to_owned()),
+        wake_password: Some(devbox_core::setup::SecretString::new("FAKE-wake-password")),
+        kuma_updates_url: Some(KUMA.to_owned()),
+        ..UpOptions::default()
+    };
+    setup::up(&system, &options, &mut Yes).unwrap();
+    system.put("/usr/local/lib/devbox/releases/v1.9.0/devbox", "FAKE devbox v1.9.0\n");
+    system.prints("uname", "x86_64\n");
+    system.prints("rm", "");
+    system.program("curl", |command| {
+        let url = command.args.last()?;
+        url.contains("/releases?").then(|| {
+            printed(r#"[{"tag_name": "ssh-v0.2.0"}, {"tag_name": "v2.2.0-rc.1", "prerelease": true}, {"tag_name": "v2.1.0"}, {"tag_name": "v2.0.0"}]"#)
+        })?
+    });
+    let pushed = Arc::new(Mutex::new(Vec::new()));
+    let kuma = Arc::clone(&pushed);
+    system.program("curl", move |command| {
+        let url = command.args.last()?;
+        url.starts_with("https://status.example.com/").then(|| {
+            kuma.lock().unwrap().push(url.clone());
+            printed("{\"ok\":true}")
+        })?
+    });
+    // The devbox up of whichever release is current.
+    system.program("/usr/local/lib/devbox/current/devbox", move |command| {
+        assert_eq!(command.args, ["up", "--yes", "--keep-asleep"]);
+        Some(setup("")?)
+    });
+    (system, pushed)
+}
+
+fn current(system: &FakeSystem) -> String {
+    system.read_link(Path::new("/usr/local/lib/devbox/current")).unwrap().display().to_string()
+}
+
+fn ran(system: &FakeSystem, program: &str) -> Vec<Vec<String>> {
+    system.ran().into_iter().filter(|command| command.program == program).map(|command| command.args).collect()
+}
+
+fn options() -> UpdateOptions {
+    UpdateOptions::default()
+}
+
+#[test]
+fn the_newest_release_is_checked_installed_beside_the_old_one_and_set_up() {
+    let (system, kuma) = host(|_| printed("Everything is set up.\n"));
+    publish(&system, "v2.1.0", false);
+
+    let report = update::update(&system, &options()).unwrap();
+    assert_eq!(report.outcome, UpdateOutcome::Updated, "{:?}", report.done);
+    assert_eq!((report.from.as_deref(), report.to.as_str()), (Some("v2.0.0"), "v2.1.0"));
+    for program in ["devbox", "devbox-gateway"] {
+        let path = format!("/usr/local/lib/devbox/releases/v2.1.0/{program}");
+        assert_eq!(system.text(&path).unwrap(), format!("FAKE {program} v2.1.0\n"));
+        assert_eq!(system.files()[&path].0, 0o755);
+    }
+    assert_eq!(current(&system), "releases/v2.1.0");
+    assert_eq!(ran(&system, "/usr/local/lib/devbox/current/devbox").len(), 1);
+    // The one before is kept to go back to; older ones go.
+    assert_eq!(ran(&system, "rm"), [["-rf", "/usr/local/lib/devbox/releases/v1.9.0"]]);
+    assert_eq!(
+        devbox_core::render::human(&report),
+        "downloaded devbox v2.1.0 (amd64); it matches its SHA256SUMS\n\
+         its build attestations were not checked: that takes gh, installed and signed in\n\
+         installed it in /usr/local/lib/devbox/releases/v2.1.0\n\
+         /usr/local/lib/devbox/releases/v2.1.0 is now current\n\
+         devbox up ran with v2.1.0, and the gateway is healthy\n\
+         removed /usr/local/lib/devbox/releases/v1.9.0, an older release\n\
+         devbox updated from v2.0.0 to v2.1.0.\n"
+    );
+    assert_eq!(
+        *kuma.lock().unwrap(),
+        ["https://status.example.com/api/push/FAKEpushTOKEN?status=up&msg=devbox%20updated%20from%20v2.0.0%20to%20v2.1.0"]
+    );
+    let last = update::last(&system, &setup::Paths::default()).unwrap();
+    assert_eq!((last["ok"].as_bool(), last["release"].as_str()), (Some(true), Some("v2.1.0")));
+
+    // The next day: nothing newer. Nothing is downloaded, and the monitor hears it is fine.
+    let downloads = |system: &FakeSystem| ran(system, "curl").iter().filter(|args| args.last().is_some_and(|url| url.starts_with(RELEASES))).count();
+    let before = downloads(&system);
+    let report = update::update(&system, &options()).unwrap();
+    assert_eq!(report.outcome, UpdateOutcome::UpToDate);
+    assert_eq!(downloads(&system), before);
+    assert_eq!(kuma.lock().unwrap().last().unwrap(), "https://status.example.com/api/push/FAKEpushTOKEN?status=up&msg=devbox%20v2.1.0%20is%20the%20newest");
+}
+
+#[test]
+fn a_download_that_is_not_what_was_released_changes_nothing() {
+    let (system, kuma) = host(|_| printed(""));
+    publish(&system, "v2.1.0", true);
+    let error = update::update(&system, &options()).unwrap_err().to_string();
+    assert!(error.starts_with("devbox-gateway-linux-amd64 of v2.1.0 does not match its checksum (expected "), "{error}");
+    assert!(error.ends_with(". Nothing was changed."), "{error}");
+    assert_eq!(current(&system), "releases/v2.0.0");
+    assert!(ran(&system, "/usr/local/lib/devbox/current/devbox").is_empty());
+    let pushed = kuma.lock().unwrap().last().unwrap().clone();
+    assert!(pushed.starts_with("https://status.example.com/api/push/FAKEpushTOKEN?status=down&msg=devbox-gateway-linux-amd64%20of%20v2.1.0%20does%20not%20match"), "{pushed}");
+    assert_eq!(update::last(&system, &setup::Paths::default()).unwrap()["ok"], false);
+}
+
+#[test]
+fn a_release_whose_setup_fails_is_taken_back() {
+    // The new release's `up` fails; the old one's, run after it is current again, works.
+    let (system, kuma) = host(|_| None);
+    let attempts = Arc::new(Mutex::new(0));
+    let count = Arc::clone(&attempts);
+    system.program("/usr/local/lib/devbox/current/devbox", move |_| {
+        let mut count = count.lock().unwrap();
+        *count += 1;
+        if *count == 1 {
+            failed(1, "devbox up stopped: the gateway answers at http://172.18.0.1:8080/__devbox/health and reports: no VM")
+        } else {
+            printed("Everything is already up to date.\n")
+        }
+    });
+    publish(&system, "v2.1.0", false);
+
+    let report = update::update(&system, &options()).unwrap();
+    assert_eq!(report.outcome, UpdateOutcome::RolledBack, "{:?}", report.done);
+    assert!(!report.ok());
+    assert_eq!(current(&system), "releases/v2.0.0");
+    assert_eq!(*attempts.lock().unwrap(), 2);
+    assert!(ran(&system, "systemctl").contains(&vec!["restart".to_owned(), "devbox-gateway.service".to_owned()]));
+    assert!(ran(&system, "rm").contains(&vec!["-rf".to_owned(), "/usr/local/lib/devbox/releases/v2.1.0".to_owned()]));
+    assert!(report.done.iter().any(|line| line.contains("reports: no VM")), "{:?}", report.done);
+    assert_eq!(
+        kuma.lock().unwrap().last().unwrap(),
+        "https://status.example.com/api/push/FAKEpushTOKEN?status=down&msg=devbox%20v2.1.0%20failed%20its%20setup%3B%20back%20on%20v2.0.0"
+    );
+    let last = update::last(&system, &setup::Paths::default()).unwrap();
+    assert_eq!((last["ok"].as_bool(), last["release"].as_str()), (Some(false), Some("v2.0.0")));
+}
+
+#[test]
+fn with_gh_signed_in_the_build_attestations_are_verified() {
+    let (system, _) = host(|_| printed(""));
+    publish(&system, "v2.1.0", false);
+    let verified = Arc::new(Mutex::new(true));
+    let answer = Arc::clone(&verified);
+    system.program("gh", move |command| match command.args.first().map(String::as_str) {
+        Some("auth") => printed("Logged in to github.com\n"),
+        Some("attestation") if *answer.lock().unwrap() => printed("Verification succeeded!\n"),
+        Some("attestation") => failed(1, "no attestations found"),
+        _ => None,
+    });
+    let report = update::update(&system, &options()).unwrap();
+    assert!(report.done.contains(&"its build attestations verify (gh attestation verify)".to_owned()));
+    let checks: Vec<Vec<String>> = ran(&system, "gh").into_iter().filter(|args| args[0] == "attestation").collect();
+    assert_eq!(
+        checks,
+        [
+            ["attestation", "verify", "/usr/local/lib/devbox/releases/v2.1.0/devbox", "--repo", "prabhask5/devbox"],
+            ["attestation", "verify", "/usr/local/lib/devbox/releases/v2.1.0/devbox-gateway", "--repo", "prabhask5/devbox"]
+        ]
+    );
+
+    // A build that was not attested here is not installed.
+    *verified.lock().unwrap() = false;
+    publish(&system, "v2.2.0", false);
+    let error = update::update(&system, &UpdateOptions { release: Some("v2.2.0".to_owned()), ..options() }).unwrap_err();
+    assert_eq!(error.to_string(), "devbox-linux-amd64 of v2.2.0 has no build attestation from prabhask5/devbox that gh can verify. Nothing was changed.");
+    assert_eq!(current(&system), "releases/v2.1.0");
+}
+
+#[test]
+fn the_command_asks_first_and_says_how_it_went() {
+    let (system, _) = host(|_| printed(""));
+    publish(&system, "v2.1.0", false);
+    let devbox = |args: &[&str]| {
+        let (mut out, mut err) = (Vec::new(), Vec::new());
+        let code = devbox_cli::run_on(&system, std::iter::once("devbox").chain(args.iter().copied()), &mut out, &mut err);
+        (code, String::from_utf8(out).unwrap(), String::from_utf8(err).unwrap())
+    };
+    let (code, out, _) = devbox(&["update", "--dry-run"]);
+    assert_eq!(code, ExitCode::SUCCESS);
+    assert_eq!(
+        out,
+        "download devbox v2.1.0, check it against its SHA256SUMS, and install it in /usr/local/lib/devbox/releases/v2.1.0\n\
+         make it current, and set it up with its own `devbox up`; if that fails, go back to v2.0.0\n\
+         Nothing was changed: run it without --dry-run to update.\n"
+    );
+    assert_eq!(current(&system), "releases/v2.0.0");
+    // Not at a terminal, and not told --yes: nothing is done.
+    let (code, out, _) = devbox(&["update"]);
+    assert_eq!(code, ExitCode::SUCCESS);
+    assert!(out.ends_with("Nothing was changed.\n"), "{out}");
+    assert_eq!(current(&system), "releases/v2.0.0");
+
+    let (code, out, err) = devbox(&["update", "--yes", "--json"]);
+    assert_eq!((code, err.as_str()), (ExitCode::SUCCESS, ""), "{out}");
+    let report: serde_json::Value = serde_json::from_str(&out).unwrap();
+    assert_eq!((report["outcome"].as_str(), report["to"].as_str()), (Some("updated"), Some("v2.1.0")));
+    assert_eq!(current(&system), "releases/v2.1.0");
+}

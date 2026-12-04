@@ -652,13 +652,15 @@ fn instance(c: &Context, host: &Host, desired: &Desired) -> Result<(Step, bool),
     Ok((step, false))
 }
 
-/// Steps 4 and 5: what is installed into the VM, and the dotfiles.
+/// Steps 5 and 6: what is installed into the VM, and the dotfiles; and, when the VM runs the
+/// host's release, that release's devbox, for the gateway to bring into a VM that slept through
+/// an update.
 fn inside(
     c: &Context,
     host: &Host,
     desired: &Desired,
     created: bool,
-) -> Result<(Step, Step), SetupError> {
+) -> Result<(Step, Step, Option<String>), SetupError> {
     let mut step = Step::new(5, "Provision the VM");
     let agents: Vec<String> = desired.config["provision"]["agents"]
         .as_array()
@@ -693,6 +695,16 @@ fn inside(
         .clone()
         .or_else(|| installed.map(|name| Release::Installed(name.to_owned())))
         .unwrap_or(Release::Latest);
+    let runs_host_release = match &release {
+        Release::Host { .. } => true,
+        Release::Installed(name) => host.release.as_deref() == Some(name.as_str()),
+        _ => false,
+    };
+    let vm_devbox = host
+        .release
+        .as_ref()
+        .filter(|_| runs_host_release && c.system.exists(&current.join("devbox")))
+        .map(|tag| c.paths.lib.join("releases").join(tag).join("devbox").display().to_string());
     let repo = DEFAULT_REPO.to_owned();
     let github_token = if c.options.github_token {
         let Some(token) = crate::github::token(c.system) else {
@@ -706,8 +718,21 @@ fn inside(
     };
     let stamp = Provision::fingerprint(desired, &agents, github_token.is_some());
     let dotfiles_url = desired.config["provision"]["dotfiles"].as_str().map(str::to_owned);
+    let asleep = host.instance.as_ref().is_some_and(|found| found.status != "Running");
+    let only_the_release = same_vm
+        && host.remembered["stamp"] == json!(stamp)
+        && matches!(release, Release::Host { .. });
     if same_vm && same_build && host.remembered["stamp"] == json!(stamp) {
         step.say(format!("up to date: installed as {} in {}", desired.user, desired.instance));
+    } else if c.options.keep_asleep && asleep && only_the_release {
+        let tag = host.release.clone().unwrap_or_default();
+        step.act(
+            format!(
+                "~ {} sleeps: it gets devbox {tag} from the gateway when it next wakes",
+                desired.instance
+            ),
+            Action::Release(tag),
+        );
     } else {
         let source = match &release {
             Release::Local(dir) => format!("from {}", dir.display()),
@@ -753,7 +778,7 @@ fn inside(
             Action::Dotfiles(url),
         ),
     }
-    Ok((step, dotfiles))
+    Ok((step, dotfiles, vm_devbox))
 }
 
 /// The address the gateway's connections to the VM come from: the host's own on the VM's bridge.
@@ -1058,6 +1083,14 @@ fn gateway_service(c: &Context, host: &Host, desired: &Desired, gateway_toml: &s
         text.lines().filter(|line| line.starts_with("listen = ")).map(str::to_owned).collect()
     };
     let moved = read(c.system, &c.paths.gateway_config()).is_some_and(|was| listen(&was) != listen(gateway_toml));
+    // A new release (`devbox update`) has a new gateway behind the same unit.
+    let release_moved =
+        host.release.is_some() && host.remembered["gateway_release"] != json!(host.release);
+    let record = |step: &mut Step| {
+        if let Some(tag) = host.release.clone().filter(|_| release_moved) {
+            step.actions.push(Action::GatewayRelease(tag));
+        }
+    };
     if !enabled || !active {
         let mut command = words(&["systemctl", "enable", "--now"]);
         command.extend(words(&units));
@@ -1067,11 +1100,15 @@ fn gateway_service(c: &Context, host: &Host, desired: &Desired, gateway_toml: &s
             "+ start the gateway, and the daily update, now and with the host".to_owned(),
             Action::Run { command, undo: Some(undo), reload: None },
         );
-    } else if units_changed || moved {
-        step.act(
-            "~ restart the gateway: its unit or where it listens changed".to_owned(),
-            Action::Run { command: words(&["systemctl", "restart", units[0]]), undo: None, reload: None },
-        );
+        record(&mut step);
+    } else if units_changed || moved || release_moved {
+        let why = if release_moved && !units_changed && !moved {
+            format!("~ restart the gateway: {} is the release in use now", host.release.as_deref().unwrap_or_default())
+        } else {
+            "~ restart the gateway: its unit or where it listens changed".to_owned()
+        };
+        step.act(why, Action::Run { command: words(&["systemctl", "restart", units[0]]), undo: None, reload: None });
+        record(&mut step);
     } else {
         step.say("up to date: the gateway runs, and updates daily");
     }
@@ -1106,11 +1143,14 @@ fn outside(desired: &Desired) -> Step {
 /// Works out the whole plan.
 pub(crate) fn plan(c: &Context) -> Result<Plan, SetupError> {
     let (preflight, host) = preflight(c)?;
-    let desired = desired(c, &host)?;
+    let mut desired = desired(c, &host)?;
     let user = gateway_user(c, &host);
     let (secrets, needs_wake_password) = secrets(c)?;
     let (instance, created) = instance(c, &host, &desired)?;
-    let (provision, dotfiles) = inside(c, &host, &desired, created)?;
+    let (provision, dotfiles, vm_devbox) = inside(c, &host, &desired, created)?;
+    if let Some(path) = vm_devbox {
+        desired.config["vm"]["devbox"] = json!(path);
+    }
 
     let mut config = Step::new(7, "Host config");
     let content = files::host_config(&desired.config);

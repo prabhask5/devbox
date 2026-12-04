@@ -26,6 +26,7 @@ pub mod phone;
 mod rotate;
 pub mod ssh;
 mod steps;
+pub mod update;
 mod vm;
 
 pub use backup::{DownOptions, DownReport, down};
@@ -202,6 +203,9 @@ pub struct UpOptions {
     pub ntfy_token: Option<SecretString>,
     /// Give the VM the host's GitHub token (`gh` or the environment).
     pub github_token: bool,
+    /// Leave a VM that sleeps asleep when all it lacks is the host's new release: the gateway
+    /// brings that in at its next wake. `devbox update` asks for this.
+    pub keep_asleep: bool,
     /// A file of SSH public keys for a new VM's user; else the invoking user's `authorized_keys`.
     pub ssh_keys: Option<PathBuf>,
     /// A directory with `devbox` built for the VM, instead of a release.
@@ -281,6 +285,10 @@ pub(crate) enum Action {
     Configure { config: BTreeMap<String, String>, devices: Devices },
     /// Install everything into the VM.
     Provision(Box<vm::Provision>),
+    /// Record that the VM has (or gets at its next wake) the host's release, without waking it.
+    Release(String),
+    /// Record the release the gateway was (re)started with.
+    GatewayRelease(String),
     /// Clone and apply the dotfiles in the VM.
     Dotfiles(String),
     /// Ask the gateway, through the public host, whether everything works.
@@ -348,7 +356,9 @@ impl Plan {
     /// How many things the plan changes. Checking that everything works is not a change.
     #[must_use]
     pub fn changes(&self) -> usize {
-        let counted = |action: &&Action| !matches!(action, Action::Verify(_) | Action::Health(_));
+        let counted = |action: &&Action| {
+            !matches!(action, Action::Verify(_) | Action::Health(_) | Action::GatewayRelease(_))
+        };
         self.steps.iter().map(|step| step.actions.iter().filter(counted).count()).sum()
     }
 }
@@ -575,6 +585,8 @@ fn apply(
                 Action::Provision(provision) => {
                     vm::provision(system, paths, &incus, &plan.desired, provision)
                 }
+                Action::Release(tag) => vm::record_release(system, paths, tag),
+                Action::GatewayRelease(tag) => vm::record_gateway_release(system, paths, tag),
                 Action::Dotfiles(url) => vm::dotfiles(system, paths, &incus, &plan.desired, url),
                 Action::Verify(url) => verify(system, url),
             };

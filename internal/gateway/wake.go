@@ -1,6 +1,7 @@
 package gateway
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
@@ -8,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"path/filepath"
 	"time"
 
 	"github.com/prabhask5/devbox/internal/config"
@@ -268,6 +270,7 @@ func (g *Gateway) wakeSteps(ctx context.Context, w *wakeRun, note func(string), 
 		if w.kind == WakeAttach {
 			return errSkipped // it was running: nothing to catch up on
 		}
+		g.bringRelease(ctx, s, note)
 		return g.syncOnWake(w, s, note)
 	})
 	return nil
@@ -307,6 +310,36 @@ func (g *Gateway) rexAnswers(ctx context.Context) bool {
 	probe, cancel := context.WithTimeout(ctx, 4*g.t.ProbeTimeout)
 	defer cancel()
 	return g.runInVM(probe, vmRex, nil) == nil
+}
+
+// bringRelease gives a VM that slept through `devbox update` the devbox of the host's release,
+// before `devbox wake` runs: `up` could not, without waking it. A VM that has it already is
+// asked one quick question; one that does not gets the binary over the gateway's own SSH
+// connection. A failure is logged, and the wake goes on with the devbox the VM has.
+func (g *Gateway) bringRelease(ctx context.Context, s *settings, note func(string)) {
+	if s.host.VM.Devbox == nil {
+		return
+	}
+	binary := *s.host.VM.Devbox
+	tag := filepath.Base(filepath.Dir(binary))
+	if filepath.Base(binary) != "devbox" || !releaseName.MatchString(tag) {
+		g.log.Warn("wake: vm.devbox is not a release's devbox", "path", binary)
+		return
+	}
+	if g.runInVM(ctx, vmHasRelease(tag), nil) == nil {
+		return
+	}
+	data, err := g.fs.ReadFile(binary)
+	if err != nil {
+		g.log.Warn("wake: the release for the VM can't be read", "error", err)
+		return
+	}
+	note("Bringing the VM devbox " + tag)
+	if err := g.runInVMWith(ctx, vmInstallRelease(tag), bytes.NewReader(data), nil); err != nil {
+		g.log.Warn("wake: devbox could not be brought into the VM", "release", tag, "error", err)
+		return
+	}
+	g.log.Info("wake: brought devbox into the VM", "release", tag)
 }
 
 // syncOnWake runs `devbox wake` in the VM, which sets the clock and syncs the repositories,

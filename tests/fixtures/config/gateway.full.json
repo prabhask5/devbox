@@ -6,6 +6,7 @@
     "address": "10.77.0.10",
     "code_port": 8080,
     "ssh_port": 22,
+    "devbox": "/usr/local/lib/devbox/releases/v2.1.0/devbox",
     "ssh_host_key": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKE"
   },
   "http": {

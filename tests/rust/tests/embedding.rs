@@ -666,5 +666,41 @@ fn the_vm_runs_the_release_the_host_runs_and_gets_the_next_one_with_it() {
     system.symlink(std::path::Path::new("releases/v2.1.0"), std::path::Path::new("/usr/local/lib/devbox/current")).unwrap();
     let next = setup::up(&system, &UpOptions::default(), &mut Yes).unwrap();
     assert!(next.plan.steps[4].lines[0].contains("devbox (v2.1.0, as on this host)"), "{}", render::human(&next));
+    // The gateway behind the same unit is the new release's: it is restarted.
+    assert!(next.plan.steps[7].lines.contains(&"~ restart the gateway: v2.1.0 is the release in use now".to_owned()), "{}", render::human(&next));
+    assert!(system.ran().iter().any(|command| command.program == "systemctl" && command.args == ["restart", "devbox-gateway.service"]));
     assert_eq!(pushed(&system), ("RELEASE='v2.1.0'".to_owned(), "FAKE devbox binary, next".to_owned()));
+    let gateway = system.text("/etc/devbox/gateway.toml").unwrap();
+    assert!(gateway.contains("devbox = \"/usr/local/lib/devbox/releases/v2.1.0/devbox\"\n"), "{gateway}");
+
+    // The next release comes while the VM sleeps, and `devbox update` asks `up` to leave it
+    // asleep: the gateway is told to bring the release in at the next wake, and the VM is not
+    // touched.
+    system.incus(|incus| {
+        let vm = incus.instances.get_mut("devbox").unwrap();
+        vm.status = "Stopped".to_owned();
+        vm.stateful = true;
+    });
+    system.put("/usr/local/lib/devbox/current/devbox", "FAKE devbox binary, after that");
+    system.symlink(std::path::Path::new("releases/v2.2.0"), std::path::Path::new("/usr/local/lib/devbox/current")).unwrap();
+    let asleep = UpOptions { keep_asleep: true, ..UpOptions::default() };
+    let report = setup::up(&system, &asleep, &mut Yes).unwrap();
+    assert_eq!(
+        report.plan.steps[4].lines,
+        [
+            "~ devbox sleeps: it gets devbox v2.2.0 from the gateway when it next wakes",
+            "up to date: the VM lets the gateway's SSH key in, from 10.77.0.1 only"
+        ],
+        "{}",
+        render::human(&report)
+    );
+    system.incus(|incus| {
+        let vm = &incus.instances["devbox"];
+        assert_eq!((vm.status.as_str(), vm.stateful), ("Stopped", true), "the VM was woken");
+    });
+    assert_eq!(pushed(&system), ("RELEASE='v2.1.0'".to_owned(), "FAKE devbox binary, next".to_owned()));
+    let gateway = system.text("/etc/devbox/gateway.toml").unwrap();
+    assert!(gateway.contains("devbox = \"/usr/local/lib/devbox/releases/v2.2.0/devbox\"\n"), "{gateway}");
+    let again = setup::up(&system, &asleep, &mut Yes).unwrap();
+    assert_eq!(again.outcome, Outcome::Unchanged, "{}", render::human(&again));
 }

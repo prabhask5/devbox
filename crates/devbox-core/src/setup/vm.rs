@@ -298,10 +298,24 @@ pub(crate) fn provision(
     })
 }
 
+/// Records that the VM runs the host's release `tag`, which the gateway brings in at its next
+/// wake if the VM was asleep.
+pub(crate) fn record_release(system: &dyn System, paths: &Paths, tag: &str) -> Result<(), SetupError> {
+    remember(system, paths, |record| {
+        record["release"] = json!(tag);
+        record["host_release"] = json!(tag);
+    })
+}
+
+/// Records the release the gateway on the host was (re)started with.
+pub(crate) fn record_gateway_release(system: &dyn System, paths: &Paths, tag: &str) -> Result<(), SetupError> {
+    remember(system, paths, |record| record["gateway_release"] = json!(tag))
+}
+
 /// The tag of the repository's latest release of devbox itself: the newest `v…` release that is
 /// neither a draft nor a pre-release. The repository has other releases (the SSH client's, tagged
 /// `ssh-v…`), so what GitHub calls its latest release is not asked for.
-fn latest_release(system: &dyn System, repo: &str) -> Result<String, SetupError> {
+pub(crate) fn latest_release(system: &dyn System, repo: &str) -> Result<String, SetupError> {
     let url = format!("{}/repos/{repo}/releases?per_page=100", crate::github::api(system));
     let curl = crate::system::Command::new(
         "curl",
