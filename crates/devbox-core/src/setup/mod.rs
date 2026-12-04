@@ -22,6 +22,7 @@ mod backup;
 pub mod files;
 pub mod host;
 mod inspect;
+pub mod phone;
 mod rotate;
 pub mod ssh;
 mod steps;
@@ -44,6 +45,11 @@ pub struct Paths {
     pub state: PathBuf,
     /// Where Incus listens.
     pub incus_socket: PathBuf,
+    /// Where releases of devbox are installed, `/usr/local/lib/devbox`: `releases/<tag>/`, and
+    /// `current`, a link to the one in use.
+    pub lib: PathBuf,
+    /// Where systemd units are installed, `/etc/systemd/system`.
+    pub units: PathBuf,
 }
 
 impl Default for Paths {
@@ -52,13 +58,15 @@ impl Default for Paths {
             etc: PathBuf::from("/etc/devbox"),
             state: PathBuf::from("/var/lib/devbox"),
             incus_socket: PathBuf::from(crate::incus::SOCKET),
+            lib: PathBuf::from("/usr/local/lib/devbox"),
+            units: PathBuf::from("/etc/systemd/system"),
         }
     }
 }
 
 impl Paths {
-    /// The usual places; `DEVBOX_CONFIG_DIR`, `DEVBOX_HOST_STATE_DIR` and `DEVBOX_INCUS_SOCKET`
-    /// override them.
+    /// The usual places; `DEVBOX_CONFIG_DIR`, `DEVBOX_HOST_STATE_DIR`, `DEVBOX_INCUS_SOCKET`,
+    /// `DEVBOX_LIB_DIR` and `DEVBOX_UNIT_DIR` override them.
     #[must_use]
     pub fn from_env(system: &dyn System) -> Self {
         let set = |name: &str, usual: &str| {
@@ -73,6 +81,8 @@ impl Paths {
             etc: set("DEVBOX_CONFIG_DIR", "/etc/devbox"),
             state: set("DEVBOX_HOST_STATE_DIR", "/var/lib/devbox"),
             incus_socket: set("DEVBOX_INCUS_SOCKET", crate::incus::SOCKET),
+            lib: set("DEVBOX_LIB_DIR", "/usr/local/lib/devbox"),
+            units: set("DEVBOX_UNIT_DIR", "/etc/systemd/system"),
         }
     }
 
@@ -105,6 +115,18 @@ impl Paths {
     #[must_use]
     pub fn authorized_keys(&self) -> PathBuf {
         self.etc.join("authorized_keys")
+    }
+
+    /// The ntfy settings: where pushes to the owner's phone go.
+    #[must_use]
+    pub fn ntfy(&self) -> PathBuf {
+        self.etc.join("ntfy.toml")
+    }
+
+    /// The release in use: a link to `releases/<tag>`.
+    #[must_use]
+    pub fn current(&self) -> PathBuf {
+        self.lib.join("current")
     }
 
     /// What `up` remembers about the VM it provisioned.
@@ -168,6 +190,16 @@ pub struct UpOptions {
     pub wake_password: Option<SecretString>,
     /// The Uptime Kuma monitor to point at the health URL.
     pub kuma_monitor: Option<String>,
+    /// An Uptime Kuma push monitor's URL, which every `devbox update` reports to.
+    pub kuma_updates_url: Option<String>,
+    /// The Docker network Traefik is on; found out on a host with Dokploy.
+    pub traefik_network: Option<String>,
+    /// The ntfy server pushes go to; `https://ntfy.sh` the first time.
+    pub ntfy_url: Option<String>,
+    /// The ntfy topic; an unguessable one is made the first time.
+    pub ntfy_topic: Option<SecretString>,
+    /// An access token for the ntfy server, when it wants one.
+    pub ntfy_token: Option<SecretString>,
     /// Give the VM the host's GitHub token (`gh` or the environment).
     pub github_token: bool,
     /// A file of SSH public keys for a new VM's user; else the invoking user's `authorized_keys`.
@@ -224,8 +256,19 @@ fn fail<T>(message: impl Into<String>) -> Result<T, SetupError> {
 /// One thing `up` does to the machine.
 #[derive(Clone, Debug)]
 pub(crate) enum Action {
-    /// Write a file, saving what was there.
-    Write { path: PathBuf, content: Vec<u8>, mode: u32, owner: Option<(u32, u32)> },
+    /// Write a file, saving what was there; with `gateway`, owned by the gateway's user, which
+    /// reads only files of its own.
+    Write { path: PathBuf, content: Vec<u8>, mode: u32, gateway: bool },
+    /// Make files that are there the gateway's user's (a directory with everything in it).
+    Own(Vec<PathBuf>),
+    /// Make an ed25519 key with `ssh-keygen`, in OpenSSH's format, which the gateway reads.
+    Keygen { path: PathBuf, comment: String },
+    /// Run a command; `undo` takes it back in `down`, `reload` is run there once files are back.
+    Run { command: Vec<String>, undo: Option<Vec<String>>, reload: Option<Vec<String>> },
+    /// Put the ntfy settings into the VM, for `devbox alerts`.
+    VmNtfy(Vec<u8>),
+    /// Ask the gateway on this host whether it is healthy, once it has started.
+    Health(String),
     /// Let the gateway's SSH key into the VM, from the bridge only, and read the VM's host key.
     Trust { key: String, from: String },
     /// Let the owner's own keys in through the gateway's SSH server, once.
@@ -247,7 +290,7 @@ pub(crate) enum Action {
 /// A step of the plan.
 #[derive(Clone, Debug, Serialize)]
 pub struct Step {
-    /// Its number, 1 to 10.
+    /// Its number, from 1.
     pub number: u8,
     /// What it is about.
     pub title: &'static str,
@@ -286,6 +329,8 @@ pub(crate) struct Desired {
     pub config: Value,
     /// What manages the firewall.
     pub firewall: Arc<dyn Manager>,
+    /// What the firewall must let in.
+    pub rule: Rule,
 }
 
 /// The plan of an `up`.
@@ -303,7 +348,7 @@ impl Plan {
     /// How many things the plan changes. Checking that everything works is not a change.
     #[must_use]
     pub fn changes(&self) -> usize {
-        let counted = |action: &&Action| !matches!(action, Action::Verify(_));
+        let counted = |action: &&Action| !matches!(action, Action::Verify(_) | Action::Health(_));
         self.steps.iter().map(|step| step.actions.iter().filter(counted).count()).sum()
     }
 }
@@ -468,17 +513,43 @@ fn apply(
         progress(&format!("{:>2}. {}", step.number, step.title));
         for action in &step.actions {
             let done = match action {
-                Action::Write { path, content, mode, owner } => {
+                Action::Write { path, content, mode, gateway } => {
                     saved.file(path);
                     // The VM's SSH host key is known once the VM has been asked for it, which
                     // is after the plan was made: the configs that are written have it.
-                    if *path == paths.config() || *path == paths.gateway_config() {
-                        let content = vm::with_host_key(system, paths, content);
-                        write(system, path, &content, *mode, *owner)
+                    let content = if *path == paths.config() || *path == paths.gateway_config() {
+                        vm::with_host_key(system, paths, content)
                     } else {
-                        write(system, path, content, *mode, *owner)
-                    }
+                        content.clone()
+                    };
+                    write(system, path, &content, *mode).and_then(|()| {
+                        if *gateway { own(system, std::slice::from_ref(path)) } else { Ok(()) }
+                    })
                 }
+                Action::Own(paths) => own(system, paths),
+                Action::Keygen { path, comment } => keygen(system, path, comment),
+                Action::Run { command, undo, reload } => {
+                    if let Some(undo) = undo {
+                        saved.undo(undo);
+                    }
+                    if let Some(reload) = reload {
+                        saved.restore(firewall::Restore::Reload(reload.clone()));
+                    }
+                    saved.store()?;
+                    run_checked(system, command)
+                }
+                Action::VmNtfy(content) => vm::ntfy(
+                    system,
+                    paths,
+                    &incus,
+                    (&plan.desired.instance, &plan.desired.user),
+                    content,
+                ),
+                Action::Health(url) => verify(system, url).map_err(|error| {
+                    SetupError(format!(
+                        "the gateway was started, and does not answer as it should at {url}: {error}\nSee what it says with `journalctl -u devbox-gateway`, then run devbox up again."
+                    ))
+                }),
                 Action::Trust { key, from } => {
                     vm::trust(system, paths, &incus, &plan.desired, key, from)
                 }
@@ -515,19 +586,106 @@ fn apply(
     Ok(())
 }
 
-fn write(
-    system: &dyn System,
-    path: &Path,
-    content: &[u8],
-    mode: u32,
-    owner: Option<(u32, u32)>,
-) -> Result<(), SetupError> {
-    let failed = |err: std::io::Error| SetupError(format!("{}: {err}", path.display()));
-    system.write(path, content, mode).map_err(failed)?;
-    match owner {
-        Some((uid, gid)) => system.set_owner(path, uid, gid).map_err(failed),
-        None => Ok(()),
+fn write(system: &dyn System, path: &Path, content: &[u8], mode: u32) -> Result<(), SetupError> {
+    system.write(path, content, mode).map_err(|err| SetupError(format!("{}: {err}", path.display())))
+}
+
+/// The user and group ids of the gateway's user, when it exists.
+pub(crate) fn gateway_ids(system: &dyn System) -> Option<(u32, u32)> {
+    let id = |flag: &str| run(system, "id", &[flag, host::GATEWAY_USER])?.trim().parse().ok();
+    Some((id("-u")?, id("-g")?))
+}
+
+/// Makes files the gateway's user's; a directory with everything in it.
+fn own(system: &dyn System, paths: &[PathBuf]) -> Result<(), SetupError> {
+    let Some((uid, gid)) = gateway_ids(system) else {
+        return fail(format!("there is no user {}: run devbox up again", host::GATEWAY_USER));
+    };
+    let mut todo: Vec<PathBuf> = paths.to_vec();
+    while let Some(path) = todo.pop() {
+        if !system.exists(&path) {
+            continue;
+        }
+        system
+            .set_owner(&path, uid, gid)
+            .map_err(|err| SetupError(format!("{}: {err}", path.display())))?;
+        if crate::system::is_dir(system, &path) {
+            todo.extend(system.read_dir(&path).unwrap_or_default().iter().map(|name| path.join(name)));
+        }
     }
+    Ok(())
+}
+
+/// Makes an ed25519 key pair with `ssh-keygen`, in a directory only its owner may enter.
+fn keygen(system: &dyn System, path: &Path, comment: &str) -> Result<(), SetupError> {
+    if let Some(dir) = path.parent() {
+        system
+            .create_dir_all(dir, 0o700)
+            .map_err(|err| SetupError(format!("{}: {err}", dir.display())))?;
+    }
+    let name = path.to_string_lossy();
+    run_checked(
+        system,
+        &["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-C", comment, "-f", &name]
+            .map(str::to_owned),
+    )?;
+    // The gateway reads only keys of its own.
+    let made = [path.to_owned(), path.with_extension("pub")];
+    if gateway_ids(system).is_some() { own(system, &made) } else { Ok(()) }
+}
+
+/// Runs a command, and fails with what it said when it fails.
+fn run_checked(system: &dyn System, words: &[String]) -> Result<(), SetupError> {
+    let line = words.join(" ");
+    let Some((program, args)) = words.split_first() else { return Ok(()) };
+    match system.run(&crate::system::Command::new(program, args.iter().cloned())) {
+        Ok(output) if output.success() => Ok(()),
+        Ok(output) => fail(format!("`{line}` failed: {}", output.error_text())),
+        Err(err) => fail(format!("`{line}` could not be run: {err}")),
+    }
+}
+
+/// Traefik's Docker network: its IPv4 subnet and the host's address on it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Network {
+    pub name: String,
+    pub subnet: String,
+    pub gateway: String,
+}
+
+/// Asks Docker for a network's IPv4 subnet and gateway address.
+pub(crate) fn docker_network(system: &dyn System, name: &str) -> Option<Network> {
+    let format = "{{range .IPAM.Config}}{{.Subnet}} {{.Gateway}}{{\"\\n\"}}{{end}}";
+    let out = run(system, "docker", &["network", "inspect", name, "--format", format])?;
+    out.lines().find_map(|line| {
+        let (subnet, gateway) = line.trim().split_once(' ')?;
+        let ipv4 = |text: &str| text.split('/').next()?.parse::<std::net::Ipv4Addr>().ok();
+        ipv4(subnet)?;
+        ipv4(gateway)?;
+        Some(Network { name: name.to_owned(), subnet: subnet.to_owned(), gateway: gateway.to_owned() })
+    })
+}
+
+/// What the firewall must let in for the gateway of `config`: its SSH port from anywhere, and
+/// its HTTP port from Traefik's network when it listens on that network's address.
+pub(crate) fn firewall_rule(config: &Value, network: Option<&Network>) -> Rule {
+    let port = |listen: &str| listen.rsplit_once(':').and_then(|(_, port)| port.parse::<u16>().ok());
+    let mut allow = Vec::new();
+    if let Some(ssh) = config["gateway"]["ssh_listen"].as_str().and_then(port) {
+        allow.push(firewall::Allow::anywhere(ssh));
+    }
+    if let (Some(network), Some(listen)) = (network, config["gateway"]["listen"].as_str())
+        && let Some((address, _)) = listen.rsplit_once(':')
+        && address == network.gateway
+        && let Some(http) = port(listen)
+    {
+        allow.push(firewall::Allow {
+            source: Some(network.subnet.clone()),
+            address: Some(address.to_owned()),
+            port: http,
+        });
+    }
+    Rule::new(allow)
 }
 
 /// Sets the instance's configuration. A running VM is shut down for it and started again:

@@ -67,6 +67,16 @@ pub struct HostConfig {
     pub firewall: Firewall,
     /// How `devbox up` built the VM, so that it can build it again without asking.
     pub provision: Provision,
+    /// Where devbox reports what it does by itself.
+    pub monitor: Monitor,
+}
+
+/// Where devbox reports what it does by itself.
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+pub struct Monitor {
+    /// An Uptime Kuma push monitor's URL: every `devbox update` reports to it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub updates_url: Option<String>,
 }
 
 /// Public hostnames. Both are filled in when the file is read.
@@ -141,6 +151,9 @@ pub struct Routing {
     pub entrypoint: String,
     /// URL Traefik uses to reach the gateway.
     pub service_url: String,
+    /// The Docker network Traefik is on, whose gateway address the gateway listens on.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub network: Option<String>,
 }
 
 /// What routes public traffic to the gateway.
@@ -460,7 +473,7 @@ const HOST: Kind = Kind::Table(&[
     Field::or(
         "gateway",
         Kind::Table(&[
-            Field::or("listen", string(&LISTEN), D::Str(":8080")),
+            Field::or("listen", string(&LISTEN), D::Str("127.0.0.1:8080")),
             Field::or("ssh_listen", string(&LISTEN_OPTIONAL), D::Str(":2222")),
             Field::or("sync_wait", string(&DURATION), D::Str("90s")),
         ]),
@@ -472,7 +485,8 @@ const HOST: Kind = Kind::Table(&[
             Field::or("provider", Kind::Enum(&["traefik-file", "none"]), D::Str("traefik-file")),
             Field::or("file", string(&ABSPATH), D::Str("/etc/dokploy/traefik/dynamic/devbox.yml")),
             Field::or("entrypoint", string(&NONEMPTY), D::Str("websecure")),
-            Field::or("service_url", string(&URL), D::Str("http://devbox-gateway:8080")),
+            Field::or("service_url", string(&URL), D::Str("http://127.0.0.1:8080")),
+            Field::optional("network", string(&NONEMPTY)),
         ]),
         D::Table,
     ),
@@ -494,6 +508,7 @@ const HOST: Kind = Kind::Table(&[
         ]),
         D::Table,
     ),
+    Field::or("monitor", Kind::Table(&[Field::optional("updates_url", string(&URL))]), D::Table),
 ]);
 
 const GATEWAY: Kind = Kind::Table(&[

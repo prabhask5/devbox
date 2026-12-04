@@ -46,7 +46,7 @@
       "detail": "no firewall manager is used here: the rule is left to you",
       "id": "firewall",
       "result": "skipped",
-      "title": "The firewall lets the gateway reach the VM"
+      "title": "The firewall lets in the gateway's SSH port, and Traefik to the gateway"
     },
     {
       "detail": "/etc/dokploy/traefik/dynamic/devbox.yml",

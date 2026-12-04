@@ -516,16 +516,13 @@ fn vm_checks(
     }
 }
 
-/// Whether the firewall lets the gateway reach the VM, as far as the host's manager can tell.
+/// Whether the firewall lets in what the gateway needs, as far as the host's manager can tell.
 fn firewall_check(system: &dyn System, config: &Value, checks: &mut Checks) {
-    let title = "The firewall lets the gateway reach the VM";
-    let port = |name: &str| {
-        config["vm"][name].as_u64().and_then(|port| u16::try_from(port).ok()).unwrap_or(0)
-    };
-    let rule = crate::firewall::Rule::new(
-        config["vm"]["address"].as_str().unwrap_or_default(),
-        &[port("code_port"), port("ssh_port")],
-    );
+    let title = "The firewall lets in the gateway's SSH port, and Traefik to the gateway";
+    let network = config["routing"]["network"]
+        .as_str()
+        .and_then(|name| super::docker_network(system, name));
+    let rule = super::firewall_rule(config, network.as_ref());
     // Asked of the manager `up` used; one of an embedder's is not here to be asked.
     let named = config["firewall"]["manager"].as_str();
     let Some(manager) =

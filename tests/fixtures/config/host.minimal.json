@@ -2,7 +2,7 @@
   "domain": "example.com",
   "firewall": {},
   "gateway": {
-    "listen": ":8080",
+    "listen": "127.0.0.1:8080",
     "ssh_listen": ":2222",
     "sync_wait": "90s"
   },
@@ -11,6 +11,7 @@
     "ssh": "devbox.example.com"
   },
   "instance": "devbox",
+  "monitor": {},
   "provision": {
     "agents": [
       "claude",
@@ -26,7 +27,7 @@
     "entrypoint": "websecure",
     "file": "/etc/dokploy/traefik/dynamic/devbox.yml",
     "provider": "traefik-file",
-    "service_url": "http://devbox-gateway:8080"
+    "service_url": "http://127.0.0.1:8080"
   },
   "sleep": {
     "activity_bytes_per_min": 4096,

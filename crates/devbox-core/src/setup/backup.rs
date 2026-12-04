@@ -206,6 +206,35 @@ fn undo(system: &dyn System, options: &DownOptions) -> Result<Vec<String>, Setup
     // What is said of each thing: that it was done, or that it would be.
     let said = |did: &str, would: &str| if real { did.to_owned() } else { would.to_owned() };
 
+    // Commands are taken back first, latest first: a service is stopped while its unit is
+    // there. Then the files go back, and what reads them is told to.
+    let mut commands: Vec<&Value> = Vec::new();
+    for (_, manifest) in manifests.iter().rev() {
+        commands.extend(manifest["undo"].as_array().into_iter().flatten().rev());
+    }
+    let mut reloads: Vec<&Value> = Vec::new();
+    for (_, manifest) in &manifests {
+        for reload in manifest["reload"].as_array().into_iter().flatten() {
+            if !reloads.contains(&reload) {
+                reloads.push(reload);
+            }
+        }
+    }
+    let run_all = |commands: Vec<&Value>, done: &mut Vec<String>| {
+        for command in commands.into_iter().filter_map(command_of) {
+            let line = format!("{} {}", command.program, command.args.join(" "));
+            if !real {
+                done.push(format!("run {line}"));
+                continue;
+            }
+            match system.run(&command) {
+                Ok(output) if output.success() => done.push(format!("ran {line}")),
+                Ok(output) => done.push(format!("`{line}` failed: {}", output.error_text())),
+                Err(err) => done.push(format!("`{line}` could not be run: {err}")),
+            }
+        }
+    };
+    run_all(commands, &mut done);
     // Each file goes back to what the earliest run saved of it: the state before devbox.
     let mut restored = BTreeSet::new();
     for (dir, manifest) in &manifests {
@@ -233,31 +262,7 @@ fn undo(system: &dyn System, options: &DownOptions) -> Result<Vec<String>, Setup
             }
         }
     }
-    // Commands are taken back latest first; then what reads the restored files is told to.
-    let mut commands: Vec<&Value> = Vec::new();
-    for (_, manifest) in manifests.iter().rev() {
-        commands.extend(manifest["undo"].as_array().into_iter().flatten().rev());
-    }
-    let mut reloads: Vec<&Value> = Vec::new();
-    for (_, manifest) in &manifests {
-        for reload in manifest["reload"].as_array().into_iter().flatten() {
-            if !reloads.contains(&reload) {
-                reloads.push(reload);
-            }
-        }
-    }
-    for command in commands.into_iter().chain(reloads).filter_map(command_of) {
-        let line = format!("{} {}", command.program, command.args.join(" "));
-        if !real {
-            done.push(format!("run {line}"));
-            continue;
-        }
-        match system.run(&command) {
-            Ok(output) if output.success() => done.push(format!("ran {line}")),
-            Ok(output) => done.push(format!("`{line}` failed: {}", output.error_text())),
-            Err(err) => done.push(format!("`{line}` could not be run: {err}")),
-        }
-    }
+    run_all(reloads, &mut done);
     // A manager of the embedder's takes its rule back itself; the built-in ones were undone
     // above, through the files and commands they said they changed.
     let asked = manifests
@@ -277,11 +282,11 @@ fn undo(system: &dyn System, options: &DownOptions) -> Result<Vec<String>, Setup
             Some(manager) => done.push(format!(
                 "{}: take the rule for {} out of force",
                 manager.describe(),
-                rule.address
+                rule.what()
             )),
             None if firewall::named(by).is_none() => done.push(format!(
                 "the firewall rule for {} was put in force by {by}: take it out of force there",
-                rule.address
+                rule.what()
             )),
             None => {}
         }

@@ -1,5 +1,6 @@
-//! The one firewall rule devbox needs — the gateway's containers may reach the VM on its three
-//! ports — and the managers that put it in force, each in its own format.
+//! What devbox's gateway needs the host's firewall to let in — its SSH port from anywhere, and
+//! its HTTP port from Traefik's network — and the managers that put that in force, each in its
+//! own format.
 //!
 //! A [`Manager`] is what `up` and `down` talk to. The built-in ones edit a rules file applied by
 //! `host-firewall.service`, run `ufw`, load an nftables table, or ask moi on a host moi manages.
@@ -13,36 +14,59 @@ use std::sync::Arc;
 use crate::setup::files;
 use crate::system::{Command, System};
 
-/// The comment that marks devbox's rule, in every manager's format.
+/// The comment that marks devbox's rules, in every manager's format.
 pub const COMMENT: &str = files::RULE_COMMENT;
 
-/// What must be allowed: TCP from `source` to `address` on `ports`, and nothing else to it.
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub struct Rule {
-    /// Where the gateway's containers come from, as a CIDR.
-    pub source: String,
-    /// The VM's address.
-    pub address: String,
-    /// The ports of the editor, the hub and SSH.
-    pub ports: Vec<u16>,
+/// One thing the host lets in: TCP to `port`, at `address` if given, from `source` if given.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize)]
+pub struct Allow {
+    /// Where it may come from, as a CIDR; `None` is anywhere.
+    pub source: Option<String>,
+    /// The host's address it is for; `None` is any of them.
+    pub address: Option<String>,
+    /// The port.
+    pub port: u16,
 }
 
-impl Rule {
-    /// The rule for a VM at `address`, from Docker's usual networks.
+impl Allow {
+    /// A port open to the internet.
     #[must_use]
-    pub fn new(address: &str, ports: &[u16]) -> Self {
-        let mut ports = ports.to_vec();
-        ports.sort_unstable();
-        ports.dedup();
-        Self { source: files::DOCKER_SOURCE.to_owned(), address: address.to_owned(), ports }
-    }
-
-    fn list(&self) -> String {
-        files::port_list(&self.ports)
+    pub const fn anywhere(port: u16) -> Self {
+        Self { source: None, address: None, port }
     }
 
     fn what(&self) -> String {
-        format!("containers → {} tcp {}", self.address, self.list())
+        let to = self.address.as_ref().map_or_else(
+            || format!("tcp {}", self.port),
+            |address| format!("tcp {address}:{}", self.port),
+        );
+        format!("{to} from {}", self.source.as_deref().unwrap_or("anywhere"))
+    }
+}
+
+/// What must be let in, and nothing else of devbox's.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct Rule {
+    /// What the host lets in for the gateway.
+    pub allow: Vec<Allow>,
+}
+
+impl Rule {
+    /// The rule that lets in `allow`, in a fixed order.
+    #[must_use]
+    pub fn new(mut allow: Vec<Allow>) -> Self {
+        allow.sort();
+        allow.dedup();
+        Self { allow }
+    }
+
+    /// The rule as one line, for plans and reports.
+    #[must_use]
+    pub fn what(&self) -> String {
+        if self.allow.is_empty() {
+            return "nothing".to_owned();
+        }
+        self.allow.iter().map(Allow::what).collect::<Vec<_>>().join(", ")
     }
 }
 
@@ -190,14 +214,14 @@ impl HostFirewall {
         Ok(Change { changed: true, summary, restore })
     }
 
-    fn wanted(&self, system: &dyn System, rule: &Rule) -> String {
+    fn wanted(&self, system: &dyn System, allow: &[Allow]) -> String {
         let existing = system.read(&self.rules).unwrap_or_default();
-        files::iptables_rules(&String::from_utf8_lossy(&existing), &rule.address, &rule.ports)
+        files::iptables_rules(&String::from_utf8_lossy(&existing), allow)
     }
 
     fn summary(&self, rule: &Rule) -> String {
         format!(
-            "{} in {}, applied with `systemctl restart host-firewall`",
+            "allow {} in {}, applied with `systemctl restart host-firewall`",
             rule.what(),
             self.rules.display()
         )
@@ -210,32 +234,25 @@ impl Manager for HostFirewall {
     }
 
     fn check(&self, system: &dyn System, rule: &Rule) -> Result<Change, Error> {
-        self.put(system, &self.wanted(system, rule), self.summary(rule), false)
+        self.put(system, &self.wanted(system, &rule.allow), self.summary(rule), false)
     }
 
     fn ensure(&self, system: &dyn System, rule: &Rule) -> Result<Change, Error> {
-        self.put(system, &self.wanted(system, rule), self.summary(rule), true)
+        self.put(system, &self.wanted(system, &rule.allow), self.summary(rule), true)
     }
 
-    fn remove(&self, system: &dyn System, rule: &Rule) -> Result<Change, Error> {
-        let existing = system.read(&self.rules).unwrap_or_default();
-        let kept: Vec<&str> = std::str::from_utf8(&existing)
-            .unwrap_or_default()
-            .lines()
-            .filter(|line| !line.contains(COMMENT))
-            .collect();
-        let without = if kept.is_empty() { String::new() } else { kept.join("\n") + "\n" };
-        if existing.is_empty() {
+    fn remove(&self, system: &dyn System, _: &Rule) -> Result<Change, Error> {
+        if system.read(&self.rules).unwrap_or_default().is_empty() {
             return Ok(Change {
                 changed: false,
-                summary: format!("no rule for {}", rule.address),
+                summary: "no rules of devbox's".to_owned(),
                 restore: Vec::new(),
             });
         }
         self.put(
             system,
-            &without,
-            format!("no rule for {} in {}", rule.address, self.rules.display()),
+            &self.wanted(system, &[]),
+            format!("no rules of devbox's in {}", self.rules.display()),
             true,
         )
     }
@@ -246,73 +263,63 @@ impl Manager for HostFirewall {
 pub struct Ufw;
 
 impl Ufw {
-    fn rule(rule: &Rule, ports: &str) -> Vec<String> {
-        words(&["allow", "proto", "tcp", "from", &rule.source, "to", &rule.address, "port", ports])
+    /// devbox's rules that ufw has now, as ufw's arguments.
+    fn present(system: &dyn System) -> Vec<Vec<String>> {
+        let added = system
+            .run(&Command::new("ufw", ["show", "added"]))
+            .map(|output| output.text())
+            .unwrap_or_default();
+        added.lines().filter(|line| files::is_ours(line)).filter_map(files::ufw_parse).collect()
     }
 
-    fn delete(rule: &Rule, ports: &str) -> Vec<String> {
-        let mut line = words(&["ufw", "route", "delete"]);
-        line.extend(Self::rule(rule, ports));
+    /// The arguments that delete a rule ufw printed back.
+    fn delete(args: &[String]) -> Vec<String> {
+        let mut line = vec!["ufw".to_owned()];
+        match args.split_first() {
+            Some((route, rest)) if route == "route" => {
+                line.extend(["route".to_owned(), "delete".to_owned()]);
+                line.extend(rest.iter().cloned());
+            }
+            _ => {
+                line.push("delete".to_owned());
+                line.extend(args.iter().cloned());
+            }
+        }
         line
     }
 
-    /// The port lists of devbox's rules that ufw has now.
-    fn present(system: &dyn System) -> Vec<String> {
-        let status = system
-            .run(&Command::new("ufw", ["status"]))
-            .map(|output| output.text())
-            .unwrap_or_default();
-        status
-            .lines()
-            .filter(|line| line.contains(COMMENT))
-            .filter_map(|line| {
-                line.split_whitespace().nth(1)?.strip_suffix("/tcp").map(str::to_owned)
-            })
-            .collect()
-    }
-
-    fn put(
-        system: &dyn System,
-        rule: &Rule,
-        wanted: Option<&str>,
-        apply: bool,
-    ) -> Result<Change, Error> {
+    fn put(system: &dyn System, rule: &Rule, apply: bool) -> Result<Change, Error> {
+        let wanted: Vec<Vec<String>> = rule.allow.iter().map(files::ufw_args).collect();
         let present = Self::present(system);
-        let stale: Vec<&String> =
-            present.iter().filter(|ports| Some(ports.as_str()) != wanted).collect();
-        let replacing = match stale.first() {
-            Some(old) if wanted.is_some() => format!(", replacing the rule for ports {old}"),
-            _ => String::new(),
+        let stale: Vec<&Vec<String>> = present.iter().filter(|args| !wanted.contains(args)).collect();
+        let missing: Vec<&Vec<String>> = wanted.iter().filter(|args| !present.contains(args)).collect();
+        let summary = match (rule.allow.is_empty(), stale.len()) {
+            (true, _) => "no rules of devbox's".to_owned(),
+            (false, 0) => format!("allow {}", rule.what()),
+            (false, n) => format!("allow {}, in place of {n} rule(s) of devbox's", rule.what()),
         };
-        let summary = match wanted {
-            Some(_) => format!("allow {}{replacing}", rule.what()),
-            None => format!("no rule for {}", rule.address),
-        };
-        let missing = wanted.filter(|wanted| !present.iter().any(|ports| ports == wanted));
         let mut change = Change {
-            changed: !stale.is_empty() || missing.is_some(),
+            changed: !stale.is_empty() || !missing.is_empty(),
             summary,
             restore: Vec::new(),
         };
         if !apply {
             return Ok(change);
         }
-        // A rule of ours for other ports is replaced, not added to.
-        for ports in stale {
-            run(system, &Self::delete(rule, ports))?;
-            let mut again = words(&["ufw", "route"]);
-            again.extend(Self::rule(rule, ports));
-            again.extend(words(&["comment", COMMENT]));
+        // A rule of devbox's that is not wanted now goes; `down` puts it back.
+        for args in stale {
+            run(system, &Self::delete(args))?;
+            let mut again = vec!["ufw".to_owned()];
+            again.extend(args.iter().cloned());
             change.restore.push(Restore::Command(again));
         }
-        if let Some(ports) = missing {
-            let mut add = words(&["ufw", "route"]);
-            add.extend(Self::rule(rule, ports));
-            add.extend(words(&["comment", COMMENT]));
+        for args in missing {
+            let mut add = vec!["ufw".to_owned()];
+            add.extend(args.iter().cloned());
             run(system, &add)?;
-            change.restore.push(Restore::Command(Self::delete(rule, ports)));
+            change.restore.push(Restore::Command(Self::delete(args)));
         }
-        // Taken back in the opposite order: the new rule goes before the old one returns.
+        // Taken back in the opposite order: the new rules go before the old ones return.
         change.restore.reverse();
         Ok(change)
     }
@@ -324,15 +331,15 @@ impl Manager for Ufw {
     }
 
     fn check(&self, system: &dyn System, rule: &Rule) -> Result<Change, Error> {
-        Self::put(system, rule, Some(&rule.list()), false)
+        Self::put(system, rule, false)
     }
 
     fn ensure(&self, system: &dyn System, rule: &Rule) -> Result<Change, Error> {
-        Self::put(system, rule, Some(&rule.list()), true)
+        Self::put(system, rule, true)
     }
 
-    fn remove(&self, system: &dyn System, rule: &Rule) -> Result<Change, Error> {
-        Self::put(system, rule, None, true)
+    fn remove(&self, system: &dyn System, _: &Rule) -> Result<Change, Error> {
+        Self::put(system, &Rule::new(Vec::new()), true)
     }
 }
 
@@ -353,8 +360,9 @@ impl Nftables {
     const DELETE: [&'static str; 5] = ["nft", "delete", "table", "inet", "devbox"];
 
     fn put(&self, system: &dyn System, rule: &Rule, apply: bool) -> Result<Change, Error> {
-        let wanted = files::nftables_table(&rule.address, &rule.ports);
-        let summary = format!("{} in {}, loaded with `nft -f`", rule.what(), self.file.display());
+        let wanted = files::nftables_table(&rule.allow);
+        let summary =
+            format!("allow {} in {}, loaded with `nft -f`", rule.what(), self.file.display());
         if system.read(&self.file).ok().as_deref() == Some(wanted.as_bytes()) {
             return Ok(Change { changed: false, summary, restore: Vec::new() });
         }
@@ -381,8 +389,8 @@ impl Manager for Nftables {
         self.put(system, rule, true)
     }
 
-    fn remove(&self, system: &dyn System, rule: &Rule) -> Result<Change, Error> {
-        let summary = format!("no table for {}", rule.address);
+    fn remove(&self, system: &dyn System, _: &Rule) -> Result<Change, Error> {
+        let summary = "no table of devbox's".to_owned();
         if !system.exists(&self.file) {
             return Ok(Change { changed: false, summary, restore: Vec::new() });
         }
@@ -428,14 +436,11 @@ impl Moi {
     }
 
     /// moi's rules file holds the bodies of its chains only: no table header, no `COMMIT`.
-    fn with_rule(existing: &str, rule: &Rule) -> String {
-        let full =
-            files::iptables_rules(&format!("{existing}COMMIT\n"), &rule.address, &rule.ports);
-        let kept: Vec<&str> = full
-            .lines()
-            .filter(|line| *line != "COMMIT" && !line.starts_with(":DOCKER-USER "))
-            .collect();
-        kept.join("\n") + "\n"
+    fn with_rule(existing: &str, allow: &[Allow]) -> String {
+        let full = files::iptables_rules(&format!("*filter\n{existing}COMMIT\n"), allow);
+        let kept: Vec<&str> =
+            full.lines().filter(|line| *line != "COMMIT" && *line != "*filter").collect();
+        if kept.is_empty() { String::new() } else { kept.join("\n") + "\n" }
     }
 
     fn put(
@@ -481,36 +486,34 @@ impl Moi {
     }
 }
 
+impl Moi {
+    fn summary(&self, system: &dyn System, rule: &Rule) -> String {
+        format!(
+            "allow {} in {}, applied with `moi firewall apply`",
+            rule.what(),
+            self.rules(system).display()
+        )
+    }
+}
+
 impl Manager for Moi {
     fn describe(&self) -> &'static str {
         "moi"
     }
 
     fn check(&self, system: &dyn System, rule: &Rule) -> Result<Change, Error> {
-        let summary = format!(
-            "{} in {}, applied with `moi firewall apply`",
-            rule.what(),
-            self.rules(system).display()
-        );
-        self.put(system, |existing| Self::with_rule(existing, rule), summary, false)
+        let summary = self.summary(system, rule);
+        self.put(system, |existing| Self::with_rule(existing, &rule.allow), summary, false)
     }
 
     fn ensure(&self, system: &dyn System, rule: &Rule) -> Result<Change, Error> {
-        let summary = format!(
-            "{} in {}, applied with `moi firewall apply`",
-            rule.what(),
-            self.rules(system).display()
-        );
-        self.put(system, |existing| Self::with_rule(existing, rule), summary, true)
+        let summary = self.summary(system, rule);
+        self.put(system, |existing| Self::with_rule(existing, &rule.allow), summary, true)
     }
 
-    fn remove(&self, system: &dyn System, rule: &Rule) -> Result<Change, Error> {
-        let summary = format!("no rule for {}", rule.address);
-        let without = |existing: &str| {
-            let kept: Vec<&str> = existing.lines().filter(|line| !line.contains(COMMENT)).collect();
-            if kept.is_empty() { String::new() } else { kept.join("\n") + "\n" }
-        };
-        self.put(system, without, summary, true)
+    fn remove(&self, system: &dyn System, _: &Rule) -> Result<Change, Error> {
+        let summary = "no rules of devbox's".to_owned();
+        self.put(system, |existing| Self::with_rule(existing, &[]), summary, true)
     }
 }
 
@@ -524,12 +527,7 @@ impl Manager for Manual {
     }
 
     fn check(&self, _: &dyn System, rule: &Rule) -> Result<Change, Error> {
-        let summary = format!(
-            "left to you: allow tcp from {} to {} ports {}, and nothing else to the VM",
-            rule.source,
-            rule.address,
-            rule.list()
-        );
+        let summary = format!("left to you: allow {}", rule.what());
         Ok(Change { changed: false, summary, restore: Vec::new() })
     }
 

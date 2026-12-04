@@ -84,8 +84,8 @@ fn up_is_a_function_that_asks_through_confirm_and_returns_a_report() {
     let mut yes = Answer::new(true);
     let report = setup::up(&system, &fresh(), &mut yes).unwrap();
     assert_eq!((report.outcome, yes.asked), (Outcome::Applied, 1));
-    assert_eq!(yes.steps.first().map(String::as_str), Some(" 2. Secrets"));
-    assert_eq!(yes.steps.last().map(String::as_str), Some("10. Verify"));
+    assert_eq!(yes.steps.first().map(String::as_str), Some(" 2. Gateway user and keys"));
+    assert_eq!(yes.steps.last().map(String::as_str), Some("13. Verify"));
     assert!(system.text("/etc/devbox/devbox.toml").is_some());
     assert_eq!(
         (report.code_host.as_str(), report.ssh_host.as_str()),
@@ -172,7 +172,7 @@ struct Recording {
 
 impl Recording {
     fn said(&self, what: &str, rule: &Rule) {
-        self.calls.lock().unwrap().push(format!("{what} {} {:?}", rule.address, rule.ports));
+        self.calls.lock().unwrap().push(format!("{what} {}", rule.what()));
     }
 }
 
@@ -185,7 +185,7 @@ impl Manager for Recording {
         let changed = self.in_force.lock().unwrap().as_ref() != Some(rule);
         Ok(Change {
             changed,
-            summary: format!("the rule for {}", rule.address),
+            summary: format!("the rule for {}", rule.what()),
             restore: Vec::new(),
         })
     }
@@ -216,17 +216,18 @@ fn the_embedders_firewall_manager_is_the_only_thing_that_touches_the_firewall() 
 
     let report = setup::up(&system, &options, &mut Yes).unwrap();
     assert!(report.notices.is_empty(), "moi is the one running it: nothing to tell it");
-    let step = &report.plan.steps[7];
-    assert_eq!(step.lines, ["+ recording: the rule for 10.77.0.10"]);
-    assert_eq!(*manager.calls.lock().unwrap(), ["ensure 10.77.0.10 [22, 8080]"]);
+    let step = &report.plan.steps[9];
+    assert_eq!(step.lines, ["+ recording: the rule for tcp 2222 from anywhere, tcp 172.18.0.1:8080 from 172.18.0.0/16"]);
+    assert_eq!(*manager.calls.lock().unwrap(), ["ensure tcp 2222 from anywhere, tcp 172.18.0.1:8080 from 172.18.0.0/16"]);
     assert_eq!(system.text("/etc/host-firewall/rules4.txt").unwrap(), rules);
     let touched = |program: &str| system.ran().iter().any(|command| command.program == program);
-    assert!(!touched("moi") && !touched("ufw") && !touched("nft") && !touched("systemctl"));
+    let applied = system.ran().iter().any(|command| command.args.iter().any(|arg| arg == "host-firewall"));
+    assert!(!touched("moi") && !touched("ufw") && !touched("nft") && !applied);
 
     // Again: the manager says the rule is in force, and is asked for nothing.
     let report = setup::up(&system, &options, &mut Yes).unwrap();
     assert_eq!(report.outcome, Outcome::Unchanged);
-    assert_eq!(report.plan.steps[7].lines, ["up to date: recording: the rule for 10.77.0.10"]);
+    assert_eq!(report.plan.steps[9].lines, ["up to date: recording: the rule for tcp 2222 from anywhere, tcp 172.18.0.1:8080 from 172.18.0.0/16"]);
     assert_eq!(manager.calls.lock().unwrap().len(), 1);
 
     // Down: first what it would do, which does nothing; then the manager takes the rule back.
@@ -241,16 +242,16 @@ fn the_embedders_firewall_manager_is_the_only_thing_that_touches_the_firewall() 
         planned.dry_run && system.files() == before && manager.calls.lock().unwrap().len() == 1
     );
     assert!(
-        planned.done.contains(&"recording: take the rule for 10.77.0.10 out of force".to_owned())
+        planned.done.contains(&"recording: take the rule for tcp 2222 from anywhere, tcp 172.18.0.1:8080 from 172.18.0.0/16 out of force".to_owned())
             && planned.done.contains(&"remove /etc/devbox/devbox.toml".to_owned()),
         "{:?}",
         planned.done
     );
-    assert!(render::human(&planned).starts_with("`devbox down` would:\n  remove "));
+    assert!(render::human(&planned).starts_with("`devbox down` would:\n  run systemctl disable "));
     down.dry_run = false;
     let report = setup::down(&system, &down).unwrap();
     assert!(report.done.contains(&"recording: taken out of force".to_owned()), "{:?}", report.done);
-    assert_eq!(manager.calls.lock().unwrap().last().unwrap(), "remove 10.77.0.10 [22, 8080]");
+    assert_eq!(manager.calls.lock().unwrap().last().unwrap(), "remove tcp 2222 from anywhere, tcp 172.18.0.1:8080 from 172.18.0.0/16");
     assert_eq!(system.text("/etc/host-firewall/rules4.txt").unwrap(), rules);
     assert!(system.text("/etc/devbox/devbox.toml").is_none());
 }
@@ -291,7 +292,7 @@ fn on_a_host_that_moi_manages_devbox_says_so_once_and_asks_moi_for_the_rule() {
     assert!(out.contains("firewall: moi\n"), "{out}");
     assert_eq!(
         system.text("/etc/moi/fw/v4.rules").unwrap(),
-        "-A INPUT -i lo -j ACCEPT\n-A DOCKER-USER -s 172.16.0.0/12 -d 10.77.0.10/32 -p tcp -m multiport --dports 22,8080 -m comment --comment \"devbox: proxies to VM\" -j ACCEPT\n-A DOCKER-USER -j DROP\n"
+        "-A INPUT -p tcp -m tcp --dport 2222 -m comment --comment \"devbox: gateway\" -j ACCEPT\n-A INPUT -s 172.18.0.0/16 -d 172.18.0.1/32 -p tcp -m tcp --dport 8080 -m comment --comment \"devbox: gateway\" -j ACCEPT\n-A INPUT -i lo -j ACCEPT\n-A DOCKER-USER -j DROP\n"
     );
     assert!(*applied.lock().unwrap());
 
@@ -374,7 +375,7 @@ fn the_firewall_manager_that_was_chosen_is_the_one_that_is_kept() {
     let doctor = render::human(&setup::doctor(&system, &StatusOptions::default()));
     assert!(
         doctor.contains(
-            "· The firewall lets the gateway reach the VM — no firewall manager is used here"
+            "· The firewall lets in the gateway's SSH port, and Traefik to the gateway — no firewall manager is used here"
         ),
         "{doctor}"
     );
@@ -419,9 +420,9 @@ fn the_build_in_the_vm_is_kept_unless_another_is_asked_for() {
     let report = setup::up(&system, &fewer, &mut Yes).unwrap();
     assert_eq!(report.outcome, Outcome::Applied);
     assert!(
-        report.plan.steps[3].lines[0].contains(", which is installed)"),
+        report.plan.steps[4].lines[0].contains(", which is installed)"),
         "{:?}",
-        report.plan.steps[3].lines
+        report.plan.steps[4].lines
     );
     assert_eq!(installed(&system), first);
     assert!(!asked_github(&system));
@@ -489,6 +490,7 @@ fn the_owners_keys_are_let_in_once_and_keys_are_listed_added_and_removed() {
         "/var/lib/devbox/gateway/ssh/keys-used.json",
         r#"{"v": 1, "keys": [{"fingerprint": "SHA256:laptopFAKEFAKEFAKE", "at": 1790003600000}]}"#,
     );
+    system.set_owner_of("/var/lib/devbox/gateway/ssh/keys-used.json", (998, 997));
     let (code, out, err) = ssh(&["keys"]);
     assert_eq!((code, err.as_str()), (ExitCode::SUCCESS, ""));
     golden("ssh-keys.txt", &out);
@@ -604,7 +606,12 @@ fn down_takes_the_gateways_key_out_of_a_vm_that_stays_and_leaves_the_paired_comp
 #[test]
 fn the_release_for_a_new_vm_is_the_newest_devbox_release_whatever_else_was_released() {
     // The repository's releases, newest first: the SSH client's, a pre-release, two releases.
+    // On a host where devbox was not installed from a release, the VM gets the newest one.
     let system = dokploy();
+    let no_release = |system: &FakeSystem| {
+        system.remove_file(std::path::Path::new("/usr/local/lib/devbox/current/devbox")).unwrap();
+    };
+    no_release(&system);
     let report = setup::up(&system, &fresh(), &mut Yes).unwrap();
     assert_eq!(report.outcome, Outcome::Applied, "{}", render::human(&report));
     system.incus(|incus| {
@@ -615,6 +622,7 @@ fn the_release_for_a_new_vm_is_the_newest_devbox_release_whatever_else_was_relea
 
     // A repository that has released only other things has no devbox to install, and says so.
     let system = dokploy();
+    no_release(&system);
     system.program("curl", |command| {
         let url = command.args.last().map_or_default(String::as_str);
         url.contains("/releases?").then(|| devbox_core::system::Output {
@@ -631,4 +639,32 @@ fn the_release_for_a_new_vm_is_the_newest_devbox_release_whatever_else_was_relea
             || error.to_string().contains("has no release of devbox yet"),
         "{error}"
     );
+}
+
+#[test]
+fn the_vm_runs_the_release_the_host_runs_and_gets_the_next_one_with_it() {
+    let system = dokploy();
+    setup::up(&system, &fresh(), &mut Yes).unwrap();
+    let pushed = |system: &FakeSystem| {
+        system.incus(|incus| {
+            let files = &incus.instances["devbox"].files;
+            let env = String::from_utf8_lossy(&files["/var/lib/devbox-install/env"].data).into_owned();
+            let binary = String::from_utf8_lossy(&files["/var/lib/devbox-install/bin/devbox"].data).into_owned();
+            (env.lines().find(|line| line.starts_with("RELEASE=")).unwrap().to_owned(), binary)
+        })
+    };
+    assert_eq!(pushed(&system), ("RELEASE='v2.0.0'".to_owned(), "FAKE devbox binary".to_owned()));
+    let asked_github = system.ran().iter().any(|command| command.args.iter().any(|arg| arg.contains("/releases?")));
+    assert!(!asked_github, "the VM's devbox comes from the host, not from GitHub");
+
+    // Nothing changed on the host: nothing is installed again.
+    let again = setup::up(&system, &UpOptions::default(), &mut Yes).unwrap();
+    assert_eq!(again.outcome, Outcome::Unchanged, "{}", render::human(&again));
+
+    // `devbox update` installed the next release: the VM gets it too.
+    system.put("/usr/local/lib/devbox/current/devbox", "FAKE devbox binary, next");
+    system.symlink(std::path::Path::new("releases/v2.1.0"), std::path::Path::new("/usr/local/lib/devbox/current")).unwrap();
+    let next = setup::up(&system, &UpOptions::default(), &mut Yes).unwrap();
+    assert!(next.plan.steps[4].lines[0].contains("devbox (v2.1.0, as on this host)"), "{}", render::human(&next));
+    assert_eq!(pushed(&system), ("RELEASE='v2.1.0'".to_owned(), "FAKE devbox binary, next".to_owned()));
 }

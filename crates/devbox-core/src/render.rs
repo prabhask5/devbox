@@ -128,3 +128,9 @@ impl Report for SshStatusReport {
         crate::setup::ssh::render_status(self)
     }
 }
+
+impl Report for crate::setup::phone::NtfyReport {
+    fn human(&self) -> String {
+        crate::setup::phone::render(self)
+    }
+}

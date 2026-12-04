@@ -1,0 +1,11 @@
+# Updates devbox and its gateway to the latest release, and goes back to the one before if the
+# gateway is not healthy after it. Run daily by devbox-update.timer. Installed by `devbox up`.
+[Unit]
+Description=devbox update
+Documentation=https://github.com/prabhask5/devbox/blob/main/docs/updates.md
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/devbox update --yes

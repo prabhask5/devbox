@@ -6,10 +6,13 @@ use std::fmt::Write as _;
 
 use serde_json::Value;
 
-/// The comment that marks devbox's firewall rule, in every manager's format.
-pub const RULE_COMMENT: &str = "devbox: proxies to VM";
-/// Where Docker's containers come from, unless an existing rule says otherwise.
-pub const DOCKER_SOURCE: &str = "172.16.0.0/12";
+use crate::firewall::Allow;
+
+/// The comment that marks devbox's firewall rules, in every manager's format.
+pub const RULE_COMMENT: &str = "devbox: gateway";
+/// The comment of the rule an earlier devbox had (containers to the VM), taken out wherever
+/// devbox writes its rules now.
+pub const OLD_RULE_COMMENT: &str = "devbox: proxies to VM";
 
 /// A config as TOML: the top-level values, then one table per object. `config` is the resolved
 /// file as JSON, so every setting is written out and nothing depends on a default.
@@ -174,78 +177,132 @@ pub fn traefik_routes(code_host: &str, service_url: &str, settings: &RouterSetti
     out
 }
 
-/// The ports as iptables and ufw list them: ascending, comma-separated.
+/// Whether a line of a rules file is devbox's, now or from before.
 #[must_use]
-pub fn port_list(ports: &[u16]) -> String {
-    let mut sorted = ports.to_vec();
-    sorted.sort_unstable();
-    sorted.dedup();
-    sorted.iter().map(u16::to_string).collect::<Vec<_>>().join(",")
+pub fn is_ours(line: &str) -> bool {
+    line.contains(RULE_COMMENT) || line.contains(OLD_RULE_COMMENT)
 }
 
-/// An iptables-restore rules file with devbox's rule in it: containers may reach the VM on
-/// `ports` and on nothing else. An existing rule for the VM (devbox's, or one from before that
-/// accepts a list of ports to the same address) is changed in place and keeps its source; with
-/// none, the rule goes in front of the first rule of `DOCKER-USER`, where Docker sends what
-/// containers forward.
+/// One of devbox's rules in iptables-restore's format.
 #[must_use]
-pub fn iptables_rules(existing: &str, address: &str, ports: &[u16]) -> String {
-    let wanted = port_list(ports);
-    let target = format!("-d {address}/32");
-    let ours = |line: &str| {
-        line.contains(RULE_COMMENT)
-            || (line.starts_with("-A ")
-                && line.contains(&target)
-                && line.contains("--dports")
-                && line.contains("-j ACCEPT"))
-    };
-    let mut lines: Vec<String> = existing.lines().map(str::to_owned).collect();
-    if let Some(line) = lines.iter_mut().find(|line| ours(line)) {
-        let mut words: Vec<String> = line.split(' ').map(str::to_owned).collect();
-        if let Some(at) = words.iter().position(|word| word == "--dports")
-            && let Some(list) = words.get_mut(at + 1)
-        {
-            list.clone_from(&wanted);
+pub fn iptables_line(allow: &Allow) -> String {
+    let mut line = "-A INPUT".to_owned();
+    if let Some(source) = &allow.source {
+        let _ = write!(line, " -s {source}");
+    }
+    if let Some(address) = &allow.address {
+        let _ = write!(line, " -d {address}/32");
+    }
+    let _ = write!(
+        line,
+        " -p tcp -m tcp --dport {} -m comment --comment \"{RULE_COMMENT}\" -j ACCEPT",
+        allow.port
+    );
+    line
+}
+
+/// An iptables-restore rules file with devbox's rules in it, and no other of devbox's: they
+/// go in front of the first rule of `INPUT` in the `filter` table, so that they come before its
+/// drops. Everything else is kept as it is, byte for byte.
+#[must_use]
+pub fn iptables_rules(existing: &str, allow: &[Allow]) -> String {
+    let mut lines: Vec<String> =
+        existing.lines().filter(|line| !is_ours(line)).map(str::to_owned).collect();
+    let rules = allow.iter().map(iptables_line);
+    match lines.iter().position(|line| line.trim() == "*filter") {
+        Some(filter) => {
+            let end = lines[filter..]
+                .iter()
+                .position(|line| line.trim() == "COMMIT")
+                .map_or(lines.len(), |at| filter + at);
+            let at = lines[filter..end]
+                .iter()
+                .position(|line| line.starts_with("-A INPUT "))
+                .map_or(end, |at| filter + at);
+            lines.splice(at..at, rules);
         }
-        *line = words.join(" ");
-    } else {
-        let rule = format!(
-            "-A DOCKER-USER -s {DOCKER_SOURCE} {target} -p tcp -m multiport --dports {wanted} -m comment --comment \"{RULE_COMMENT}\" -j ACCEPT"
-        );
-        let first_rule = lines.iter().position(|line| line.starts_with("-A DOCKER-USER "));
-        let commit = lines.iter().position(|line| line.trim() == "COMMIT");
-        match (first_rule, commit) {
-            (Some(at), _) => lines.insert(at, rule),
-            (None, Some(at)) => {
-                if lines.iter().any(|line| line.starts_with(":DOCKER-USER ")) {
-                    lines.insert(at, rule);
-                } else {
-                    lines.insert(at, ":DOCKER-USER - [0:0]".to_owned());
-                    lines.insert(at + 1, rule);
-                }
-            }
-            (None, None) => {
-                lines.extend([
-                    "*filter".to_owned(),
-                    ":DOCKER-USER - [0:0]".to_owned(),
-                    rule,
-                    "COMMIT".to_owned(),
-                ]);
-            }
+        None if allow.is_empty() => {}
+        None => {
+            lines.push("*filter".to_owned());
+            lines.extend(rules);
+            lines.push("COMMIT".to_owned());
         }
     }
-    lines.join("\n") + "\n"
+    if lines.is_empty() { String::new() } else { lines.join("\n") + "\n" }
 }
 
-/// devbox's own nftables table: a forward chain that accepts containers reaching the VM on
-/// `ports`. A ruleset that drops this traffic in another chain still drops it — nftables asks
-/// every chain — which `devbox doctor` notices.
+/// devbox's own nftables table: an input chain that accepts what devbox lets in. A ruleset that
+/// drops this traffic in another chain still drops it (nftables asks every chain), which
+/// `devbox doctor` notices from outside.
 #[must_use]
-pub fn nftables_table(address: &str, ports: &[u16]) -> String {
-    let list = port_list(ports).replace(',', ", ");
+pub fn nftables_table(allow: &[Allow]) -> String {
+    let mut rules = String::new();
+    for allow in allow {
+        rules.push_str("\t\t");
+        if let Some(source) = &allow.source {
+            let _ = write!(rules, "ip saddr {source} ");
+        }
+        if let Some(address) = &allow.address {
+            let _ = write!(rules, "ip daddr {address} ");
+        }
+        let _ = writeln!(rules, "tcp dport {} accept comment \"{RULE_COMMENT}\"", allow.port);
+    }
     format!(
-        "# Written by `devbox up`.\ntable inet devbox\ndelete table inet devbox\ntable inet devbox {{\n\tchain forward {{\n\t\ttype filter hook forward priority filter - 1; policy accept;\n\t\tip saddr {DOCKER_SOURCE} ip daddr {address} tcp dport {{ {list} }} accept comment \"{RULE_COMMENT}\"\n\t}}\n}}\n"
+        "# Written by `devbox up`.\ntable inet devbox\ndelete table inet devbox\ntable inet devbox {{\n\tchain input {{\n\t\ttype filter hook input priority filter - 1; policy accept;\n{rules}\t}}\n}}\n"
     )
+}
+
+/// One of devbox's rules as ufw's arguments, in the form `ufw show added` prints them back
+/// (checked against ufw on Ubuntu 24.04): `allow 2222/tcp …` for a port open to anyone,
+/// `allow from … to … port … proto tcp …` for the rest.
+#[must_use]
+pub fn ufw_args(allow: &Allow) -> Vec<String> {
+    let mut args = vec!["allow".to_owned()];
+    if allow.source.is_none() && allow.address.is_none() {
+        args.push(format!("{}/tcp", allow.port));
+    } else {
+        for word in [
+            "from",
+            allow.source.as_deref().unwrap_or("any"),
+            "to",
+            allow.address.as_deref().unwrap_or("any"),
+            "port",
+            &allow.port.to_string(),
+            "proto",
+            "tcp",
+        ] {
+            args.push(word.to_owned());
+        }
+    }
+    args.extend(["comment".to_owned(), RULE_COMMENT.to_owned()]);
+    args
+}
+
+/// A line of `ufw show added` as arguments: `ufw` and the quotes around the comment taken off.
+#[must_use]
+pub fn ufw_parse(line: &str) -> Option<Vec<String>> {
+    let rest = line.trim().strip_prefix("ufw ")?;
+    let (head, comment) = match rest.split_once(" comment ") {
+        Some((head, comment)) => (head, Some(comment.trim().trim_matches('\''))),
+        None => (rest, None),
+    };
+    let mut args: Vec<String> = head.split_whitespace().map(str::to_owned).collect();
+    if let Some(comment) = comment {
+        args.extend(["comment".to_owned(), comment.to_owned()]);
+    }
+    Some(args)
+}
+
+/// The ntfy settings file, which the gateway and the VM's alerts read.
+#[must_use]
+pub fn ntfy_file(url: &str, topic: &str, token: Option<&str>) -> String {
+    let mut out = format!(
+        "# Written by `devbox up`: where pushes to your phone go. `devbox ntfy show` says how to\n# subscribe. On a public server the topic is the secret: keep this file private.\nversion = 1\nurl = {url:?}\ntopic = {topic:?}\n"
+    );
+    if let Some(token) = token {
+        let _ = writeln!(out, "token = {token:?}");
+    }
+    out
 }
 
 /// A size like `5GiB` plus one gibibyte: what a VM with that much memory needs to save its
@@ -336,40 +393,67 @@ mod tests {
         assert_eq!(existing_router(&routes, "code.example.com").unwrap(), resolver);
     }
 
-    const RULES: &str = "*filter\n:INPUT DROP [0:0]\n:DOCKER-USER - [0:0]\n-A INPUT -i incusbr0 -p udp --dport 67 -j ACCEPT\n-A DOCKER-USER -s 172.16.0.0/12 -d 10.77.0.10/32 -p tcp -m multiport --dports 22,8080 -m comment --comment \"devbox: proxies to VM\" -j ACCEPT\n-A DOCKER-USER -i incusbr0 -d 10.0.0.0/8 -j DROP\n-A DOCKER-USER -i incusbr0 -j ACCEPT\nCOMMIT\n";
+    fn ssh() -> Allow {
+        Allow { source: None, address: None, port: 2222 }
+    }
+
+    fn http() -> Allow {
+        Allow {
+            source: Some("172.18.0.0/16".to_owned()),
+            address: Some("172.18.0.1".to_owned()),
+            port: 8080,
+        }
+    }
+
+    const RULES: &str = "*nat\n:POSTROUTING ACCEPT [0:0]\nCOMMIT\n*filter\n:INPUT DROP [0:0]\n:DOCKER-USER - [0:0]\n-A INPUT -i lo -j ACCEPT\n-A INPUT -p tcp --dport 22 -j ACCEPT\n-A DOCKER-USER -s 172.16.0.0/12 -d 10.77.0.10/32 -p tcp -m multiport --dports 22,8080 -m comment --comment \"devbox: proxies to VM\" -j ACCEPT\n-A DOCKER-USER -i incusbr0 -j ACCEPT\nCOMMIT\n";
 
     #[test]
-    fn an_existing_firewall_rule_is_extended_in_place() {
-        let extended = iptables_rules(RULES, "10.77.0.10", &[8090, 22, 8080]);
-        assert_eq!(extended, RULES.replace("--dports 22,8080 ", "--dports 22,8080,8090 "));
-        // Already as it should be: not a byte changes.
-        assert_eq!(iptables_rules(&extended, "10.77.0.10", &[22, 8080, 8090]), extended);
-        // A hand-written rule for the VM, without devbox's comment and from another source.
-        let by_hand = RULES
-            .replace("172.16.0.0/12", "172.18.0.0/16")
-            .replace(" -m comment --comment \"devbox: proxies to VM\"", "");
+    fn the_rules_go_first_in_input_and_the_old_rule_goes() {
+        let written = iptables_rules(RULES, &[ssh(), http()]);
         assert_eq!(
-            iptables_rules(&by_hand, "10.77.0.10", &[22, 8080, 8090]),
-            by_hand.replace("--dports 22,8080 ", "--dports 22,8080,8090 ")
+            written,
+            "*nat\n:POSTROUTING ACCEPT [0:0]\nCOMMIT\n*filter\n:INPUT DROP [0:0]\n:DOCKER-USER - [0:0]\n-A INPUT -p tcp -m tcp --dport 2222 -m comment --comment \"devbox: gateway\" -j ACCEPT\n-A INPUT -s 172.18.0.0/16 -d 172.18.0.1/32 -p tcp -m tcp --dport 8080 -m comment --comment \"devbox: gateway\" -j ACCEPT\n-A INPUT -i lo -j ACCEPT\n-A INPUT -p tcp --dport 22 -j ACCEPT\n-A DOCKER-USER -i incusbr0 -j ACCEPT\nCOMMIT\n"
+        );
+        // Already as it should be: not a byte changes.
+        assert_eq!(iptables_rules(&written, &[ssh(), http()]), written);
+        // Other ports: the rules are replaced, not added to.
+        let moved = iptables_rules(&written, &[Allow { port: 2200, ..ssh() }]);
+        assert!(moved.contains("--dport 2200 ") && !moved.contains("--dport 2222 "), "{moved}");
+        assert!(!moved.contains("--dport 8080 -m comment"), "{moved}");
+        // None at all: what is left is what was there, without devbox's.
+        assert_eq!(
+            iptables_rules(&written, &[]),
+            RULES.replace("-A DOCKER-USER -s 172.16.0.0/12 -d 10.77.0.10/32 -p tcp -m multiport --dports 22,8080 -m comment --comment \"devbox: proxies to VM\" -j ACCEPT\n", "")
         );
     }
 
     #[test]
-    fn without_a_rule_one_is_added_before_the_drops() {
-        let without = "*filter\n:DOCKER-USER - [0:0]\n-A DOCKER-USER -i incusbr0 -d 10.0.0.0/8 -j DROP\nCOMMIT\n";
+    fn without_an_input_rule_or_a_filter_table_they_are_added() {
         assert_eq!(
-            iptables_rules(without, "10.77.0.10", &[22, 8080, 8090]),
-            "*filter\n:DOCKER-USER - [0:0]\n-A DOCKER-USER -s 172.16.0.0/12 -d 10.77.0.10/32 -p tcp -m multiport --dports 22,8080,8090 -m comment --comment \"devbox: proxies to VM\" -j ACCEPT\n-A DOCKER-USER -i incusbr0 -d 10.0.0.0/8 -j DROP\nCOMMIT\n"
+            iptables_rules("*filter\n:INPUT ACCEPT [0:0]\nCOMMIT\n", &[ssh()]),
+            "*filter\n:INPUT ACCEPT [0:0]\n-A INPUT -p tcp -m tcp --dport 2222 -m comment --comment \"devbox: gateway\" -j ACCEPT\nCOMMIT\n"
         );
-        let no_chain = "*filter\n:INPUT ACCEPT [0:0]\nCOMMIT\n";
         assert_eq!(
-            iptables_rules(no_chain, "10.77.0.10", &[22]),
-            "*filter\n:INPUT ACCEPT [0:0]\n:DOCKER-USER - [0:0]\n-A DOCKER-USER -s 172.16.0.0/12 -d 10.77.0.10/32 -p tcp -m multiport --dports 22 -m comment --comment \"devbox: proxies to VM\" -j ACCEPT\nCOMMIT\n"
+            iptables_rules("", &[ssh()]),
+            "*filter\n-A INPUT -p tcp -m tcp --dport 2222 -m comment --comment \"devbox: gateway\" -j ACCEPT\nCOMMIT\n"
         );
-        assert!(
-            iptables_rules("", "10.77.0.10", &[22])
-                .starts_with("*filter\n:DOCKER-USER - [0:0]\n-A DOCKER-USER ")
+        assert_eq!(iptables_rules("", &[]), "");
+    }
+
+    #[test]
+    fn ufw_rules_are_written_as_ufw_prints_them() {
+        // What `ufw show added` printed for these (Ubuntu 24.04).
+        let shown = [
+            "ufw allow 2222/tcp comment 'devbox: gateway'",
+            "ufw allow from 172.18.0.0/16 to 172.18.0.1 port 8080 proto tcp comment 'devbox: gateway'",
+        ];
+        assert_eq!(ufw_parse(shown[0]).unwrap(), ufw_args(&ssh()));
+        assert_eq!(ufw_parse(shown[1]).unwrap(), ufw_args(&http()));
+        assert_eq!(
+            ufw_parse("ufw route allow from 172.16.0.0/12 to 10.77.0.10 port 22,8080 proto tcp comment 'devbox: proxies to VM'").unwrap()[..3],
+            ["route", "allow", "from"]
         );
+        assert_eq!(ufw_parse("Added user rules (see 'ufw status' for running firewall):"), None);
     }
 
     #[test]
@@ -380,12 +464,10 @@ mod tests {
         assert_eq!((gib("6GiB"), gib("5000MiB"), gib("x")), (Some(6), Some(5), None));
         assert_eq!(vm_address("10.77.0.1/24").as_deref(), Some("10.77.0.10"));
         assert_eq!(vm_address("none"), None);
-        assert_eq!(port_list(&[8090, 22, 8080, 22]), "22,8080,8090");
         assert_eq!(fingerprint(&[b"ab", b"c"]).len(), 16);
         assert_ne!(fingerprint(&[b"ab", b"c"]), fingerprint(&[b"a", b"bc"]));
-        assert!(
-            nftables_table("10.77.0.10", &[22, 8080])
-                .contains("tcp dport { 22, 8080 } accept comment \"devbox: proxies to VM\"")
-        );
+        let table = nftables_table(&[ssh(), http()]);
+        assert!(table.contains("\t\ttcp dport 2222 accept comment \"devbox: gateway\"\n\t\tip saddr 172.18.0.0/16 ip daddr 172.18.0.1 tcp dport 8080 accept comment \"devbox: gateway\"\n"), "{table}");
+        assert!(table.contains("type filter hook input priority filter - 1; policy accept;"), "{table}");
     }
 }

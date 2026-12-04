@@ -2,8 +2,12 @@
 
 #![allow(clippy::must_use_candidate, clippy::missing_panics_doc)]
 
+use std::collections::BTreeSet;
+use std::path::Path;
+use std::sync::{Arc, Mutex};
+
 use devbox_core::fake::FakeSystem;
-use devbox_core::system::Output;
+use devbox_core::system::{Output, System};
 
 /// What the gateway's health endpoint answers when all is well.
 pub const HEALTH_OK: &str = r#"{"v":1,"status":"ok","problems":[],"vm":"running","phase":"idle","checkedAt":1790000000000}"#;
@@ -17,23 +21,91 @@ pub fn printed(text: &str) -> Option<Output> {
     Some(Output { code: Some(0), stdout: text.as_bytes().to_vec(), ..Output::default() })
 }
 
-/// A server with Incus and the gateway's keys made, where `sudo devbox up` is run by the
-/// user `dev`. Nothing else is there: no instance, no routes, no firewall devbox knows.
+/// A program that fails with `code`, saying `stderr`.
+pub fn failed(code: i32, stderr: &str) -> Option<Output> {
+    Some(Output { code: Some(code), stderr: stderr.as_bytes().to_vec(), ..Output::default() })
+}
+
+/// `useradd`, `userdel` and `id` for the gateway's user, which is there once it is made.
+fn users(system: &FakeSystem) {
+    let made = Arc::new(Mutex::new(false));
+    for (program, there) in [("useradd", true), ("userdel", false)] {
+        let made = Arc::clone(&made);
+        system.program(program, move |_| {
+            *made.lock().unwrap() = there;
+            printed("")
+        });
+    }
+    system.program("id", move |command| match command.args.as_slice() {
+        [flag, user] if user == "devbox-gateway" && *made.lock().unwrap() => {
+            printed(if flag == "-u" { "998\n" } else { "997\n" })
+        }
+        [_, user] if user == "devbox-gateway" => failed(1, "id: 'devbox-gateway': no such user\n"),
+        _ => printed("0\n"),
+    });
+}
+
+/// `systemctl`, which remembers what is enabled and running.
+fn systemd(system: &FakeSystem) {
+    let on = Arc::new(Mutex::new(BTreeSet::<String>::new()));
+    system.program("systemctl", move |command| {
+        let args = &command.args;
+        let units = args.iter().skip(1).filter(|arg| !arg.starts_with('-'));
+        let mut on = on.lock().unwrap();
+        match args.first().map(String::as_str) {
+            Some("enable") => on.extend(units.cloned()),
+            Some("disable") => units.for_each(|unit| {
+                on.remove(unit);
+            }),
+            Some(ask @ ("is-enabled" | "is-active")) => {
+                let (yes, no) =
+                    if ask == "is-active" { ("active", "inactive") } else { ("enabled", "disabled") };
+                let lines: Vec<&str> =
+                    units.clone().map(|unit| if on.contains(unit) { yes } else { no }).collect();
+                let all = units.clone().all(|unit| on.contains(unit));
+                let out = lines.join("\n") + "\n";
+                return Some(Output { code: Some(if all { 0 } else { 3 }), stdout: out.into_bytes(), ..Output::default() });
+            }
+            _ => {}
+        }
+        printed("")
+    });
+}
+
+/// A server with Incus, devbox installed and the gateway's keys made, where `sudo devbox up`
+/// is run by the user `dev`. Nothing else is there: no instance, no routes, no firewall devbox
+/// knows.
 pub fn host() -> FakeSystem {
     let system = FakeSystem::new();
     system.set_env("SUDO_USER", "dev");
-    system.prints("id", "0\n");
+    users(&system);
+    systemd(&system);
     system.prints("chown", "");
+    // Docker's network for Dokploy's Traefik.
+    system.program("docker", |command| {
+        let args: Vec<&str> = command.args.iter().map(String::as_str).collect();
+        match args.as_slice() {
+            ["network", "inspect", "dokploy-network", ..] => printed("172.18.0.0/16 172.18.0.1\n"),
+            ["network", "inspect", ..] => failed(1, "Error response from daemon: network not found\n"),
+            _ => None,
+        }
+    });
+    // A release of devbox, as install.sh puts it.
+    system.put("/usr/local/lib/devbox/current/devbox", "FAKE devbox binary");
+    system.put("/usr/local/lib/devbox/current/devbox-gateway", "FAKE gateway binary");
+    system.symlink(Path::new("releases/v2.0.0"), Path::new("/usr/local/lib/devbox/current")).unwrap();
     system.program("getent", |command| {
         printed(&format!("203.0.113.7 {}\n", command.args.last().map_or_default(String::as_str)))
     });
-    system.prints("systemctl", "");
     system.program("sh", |command| {
         let script = command.args.get(1).map_or_default(String::as_str);
         if script.starts_with("getent passwd dev") { printed("/home/dev\n") } else { None }
     });
-    // ssh-keygen -l: the size, a fingerprint made from the key and its kind.
+    // ssh-keygen -l: the size, a fingerprint made from the key and its kind. Making a key works.
     system.program("ssh-keygen", |command| {
+        if command.args.iter().any(|arg| arg == "-t") {
+            return printed("");
+        }
         let line =
             String::from_utf8_lossy(command.stdin.as_deref().unwrap_or_default()).into_owned();
         let mut words = line.split_whitespace();
@@ -55,6 +127,10 @@ pub fn host() -> FakeSystem {
             printed(HEALTH_OK)
         } else if url.ends_with("/__devbox/status") {
             printed(r#"{"v":1,"version":"3f9c2d1","phase":"idle","vm":"running","lastStop":{"at":1789990000000,"reason":"idle","mode":"stateful","ms":4200},"ssh":{"banned":1,"bans":2,"failures":14}}"#)
+        } else if url == "-" {
+            // A push to ntfy, whose request is on standard input.
+            let config = String::from_utf8_lossy(command.stdin.as_deref().unwrap_or_default()).into_owned();
+            config.contains("url = \"https://ntfy.sh/devbox-").then(|| printed("{}")).flatten()
         } else if url.ends_with("/releases?per_page=100") {
             // The newest first, as GitHub lists them: another kind of tag, a pre-release, a release.
             printed(r#"[{"tag_name": "ssh-v0.3.0"}, {"tag_name": "v1.3.0-rc.1", "prerelease": true}, {"tag_name": "v1.2.3"}, {"tag_name": "v1.2.2"}]"#)
@@ -70,6 +146,9 @@ pub fn host() -> FakeSystem {
         "/var/lib/devbox/gateway/ssh/host_ed25519_key.pub",
         "ssh-ed25519 AAAAFAKEGATEWAYHOSTKEY devbox-gateway host key\n",
     );
+    for key in ["upstream_ed25519_key", "host_ed25519_key"] {
+        system.put(&format!("/var/lib/devbox/gateway/ssh/{key}"), "FAKE private key\n");
+    }
     system.put(
         "/home/dev/.ssh/authorized_keys",
         "ssh-ed25519 FAKEkeyFAKEkeyFAKEkey dev@laptop\n# a comment\n",

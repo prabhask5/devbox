@@ -6,7 +6,7 @@ version = 1
 
 [http]
 host = "code.example.com"
-listen = ":8080"
+listen = "172.18.0.1:8080"
 
 [ntfy]
 wake = "rex"

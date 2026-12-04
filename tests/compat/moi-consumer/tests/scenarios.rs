@@ -2,12 +2,16 @@
 //! `status`, `doctor` and the plan of a `down`. What comes out is compared with the same golden
 //! files as devbox's own tests, so `moi devbox` prints what `devbox` prints, byte for byte.
 
+use std::collections::BTreeSet;
+use std::path::Path;
+use std::sync::{Arc, Mutex};
+
 use devbox_core::fake::FakeSystem;
 use devbox_core::render;
 use devbox_core::setup::{
     self, DownOptions, Outcome, SecretString, StatusOptions, UpOptions, Yes,
 };
-use devbox_core::system::Output;
+use devbox_core::system::{Output, System};
 use moi_consumer::host::Host;
 use moi_consumer::{FixtureHost, OnMoi};
 
@@ -19,12 +23,62 @@ fn printed(text: &str) -> Option<Output> {
     Some(Output { code: Some(0), stdout: text.as_bytes().to_vec(), ..Output::default() })
 }
 
-/// The server of devbox's own tests (`tests/rust/src/hosts.rs`): Incus, Dokploy's Traefik, and
-/// `dev` running the command with sudo.
+fn failed(code: i32) -> Option<Output> {
+    Some(Output { code: Some(code), ..Output::default() })
+}
+
+/// The server of devbox's own tests (`tests/rust/src/hosts.rs`): Incus, Dokploy's Traefik, a
+/// release of devbox installed, and `dev` running the command with sudo.
+#[allow(clippy::too_many_lines)] // one machine, every program it has
 fn server() -> FixtureHost {
     let machine = FakeSystem::new();
     machine.set_env("SUDO_USER", "dev");
-    machine.prints("id", "0\n");
+    let made = Arc::new(Mutex::new(false));
+    for (program, there) in [("useradd", true), ("userdel", false)] {
+        let made = Arc::clone(&made);
+        machine.program(program, move |_| {
+            *made.lock().unwrap() = there;
+            printed("")
+        });
+    }
+    machine.program("id", move |command| match command.args.as_slice() {
+        [flag, user] if user == "devbox-gateway" && *made.lock().unwrap() => {
+            printed(if flag == "-u" { "998\n" } else { "997\n" })
+        }
+        [_, user] if user == "devbox-gateway" => failed(1),
+        _ => printed("0\n"),
+    });
+    let on = Arc::new(Mutex::new(BTreeSet::<String>::new()));
+    machine.program("systemctl", move |command| {
+        let args = &command.args;
+        let units: Vec<&String> = args.iter().skip(1).filter(|arg| !arg.starts_with('-')).collect();
+        let mut on = on.lock().unwrap();
+        match args.first().map(String::as_str) {
+            Some("enable") => on.extend(units.into_iter().cloned()),
+            Some("disable") => units.into_iter().for_each(|unit| {
+                on.remove(unit);
+            }),
+            Some(ask @ ("is-enabled" | "is-active")) => {
+                let yes = if ask == "is-active" { "active" } else { "enabled" };
+                let lines: Vec<&str> = units.iter().map(|unit| if on.contains(*unit) { yes } else { "no" }).collect();
+                let all = units.iter().all(|unit| on.contains(*unit));
+                return Some(Output { code: Some(if all { 0 } else { 3 }), stdout: (lines.join("\n") + "\n").into_bytes(), ..Output::default() });
+            }
+            _ => {}
+        }
+        printed("")
+    });
+    machine.program("docker", |command| {
+        (command.args.get(2).map(String::as_str) == Some("dokploy-network"))
+            .then(|| printed("172.18.0.0/16 172.18.0.1\n"))
+            .flatten()
+    });
+    machine.put("/usr/local/lib/devbox/current/devbox", "FAKE devbox binary");
+    machine.put("/usr/local/lib/devbox/current/devbox-gateway", "FAKE gateway binary");
+    machine.symlink(Path::new("releases/v2.0.0"), Path::new("/usr/local/lib/devbox/current")).unwrap();
+    for key in ["upstream_ed25519_key", "host_ed25519_key"] {
+        machine.put(&format!("/var/lib/devbox/gateway/ssh/{key}"), "FAKE private key\n");
+    }
     machine.program("getent", |command| {
         let name = command.args.last().map(String::as_str).unwrap_or_default();
         printed(&format!("203.0.113.7 {name}\n"))
@@ -35,7 +89,9 @@ fn server() -> FixtureHost {
     });
     machine.program("curl", |command| {
         let url = command.args.last().map(String::as_str).unwrap_or_default();
-        if url.ends_with("/__devbox/health") {
+        if url == "-" {
+            printed("{}")
+        } else if url.ends_with("/__devbox/health") {
             printed(HEALTH_OK)
         } else if url.ends_with("/__devbox/status") {
             printed(GATEWAY_STATUS)
@@ -122,10 +178,17 @@ fn moi_drives_up_status_doctor_and_down_through_its_own_host() {
     assert_eq!(
         down.done,
         [
+            "run systemctl disable --now devbox-gateway.service devbox-update.timer",
+            "run userdel devbox-gateway",
             "remove /etc/devbox/secrets.toml",
             "remove /etc/devbox/devbox.toml",
             "remove /etc/devbox/gateway.toml",
+            "remove /etc/devbox/ntfy.toml",
+            "remove /etc/systemd/system/devbox-gateway.service",
+            "remove /etc/systemd/system/devbox-update.service",
+            "remove /etc/systemd/system/devbox-update.timer",
             "remove /etc/dokploy/traefik/dynamic/devbox.yml",
+            "run systemctl daemon-reload",
             "take the gateway's SSH key out of devbox",
             "kept the instance devbox, which `devbox up` created (delete it with `devbox down --destroy`)",
         ]
