@@ -1,6 +1,6 @@
 # Repo sync
 
-`devbox sync` brings every repository in `~/code` up to date with its upstream, and clones the ones you own on GitHub that are not there yet. It runs on every wake, after a fresh boot, from the agents app (**Sync now**) and by hand.
+`devbox sync` brings every repository in `~/code` up to date with its upstream, and clones the ones you own on GitHub that are not there yet. You run it in the VM.
 
 ```
 devbox sync [--json] [--repo <name>]
@@ -50,9 +50,9 @@ Syncing 6 repos in /home/you/code, cloning 1
   · scratch                        detached HEAD
 ```
 
-On a wake the boot screen shows the same, one chip per repository. Conflicts and errors are also sent as a notification, and listed in the agents app's settings. Every result is appended to `~/.local/state/devbox/sync.log`.
+Every result is appended to `~/.local/state/devbox/sync.log`.
 
-`--json` prints one JSON object per line as it goes (the `sync-progress` contract). `--repo <name>` syncs that one repository and clones nothing. The exit code is 0 even when single repositories had conflicts or errors, and 2 when the sync could not run at all.
+`--json` prints one JSON object per line as it goes (`{"v": 1, …}`, the same shape in every version). `--repo <name>` syncs that one repository and clones nothing. The exit code is 0 even when single repositories had conflicts or errors, and 2 when the sync could not run at all.
 
 ## Choosing what is cloned
 

@@ -40,7 +40,7 @@ test("health follows Incus, a failed wake and the VM's services", async ({ reque
   await set(request, { start: "ok", startMs: "0" });
   expect((await request.post(`${CODE}/__devbox/wake`, { data: {} })).status()).toBe(202);
   await expect.poll(problems(request)).toEqual([]);
-  // The wake has to be over before the next faults: during one, a silent hub is waited for.
+  // The wake has to be over before the next faults.
   await expect
     .poll(async () => {
       const now = (await (await request.get(`${CODE}/__devbox/status`)).json()) as {
@@ -51,17 +51,10 @@ test("health follows Incus, a failed wake and the VM's services", async ({ reque
     })
     .toBe("running idle");
 
-  // The VM is up but its services stop answering, one after the other.
-  await set(request, { hub: "down" });
-  await expect.poll(problems(request)).toEqual(["VM is up but the agents hub is not responding"]);
+  // The VM is up but code-server stops answering.
   await set(request, { code: "down" });
-  await expect
-    .poll(problems(request))
-    .toEqual([
-      "VM is up but code-server is not responding",
-      "VM is up but the agents hub is not responding",
-    ]);
-  await set(request, { code: "up", hub: "up" });
+  await expect.poll(problems(request)).toEqual(["VM is up but code-server is not responding"]);
+  await set(request, { code: "up" });
   await expect.poll(problems(request)).toEqual([]);
 
   // Asleep is healthy.

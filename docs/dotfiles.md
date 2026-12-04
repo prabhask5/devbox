@@ -52,7 +52,7 @@ Every key is optional. Paths are relative to the repo root.
 
 If your repo already has a bootstrap script that installs everything:
 
-- Delete the parts devbox now does itself: installing code-server, tmux, gh, coding agents, cloning your repos, systemd units for anything devbox-related.
+- Delete the parts devbox now does itself: installing code-server, gh, coding agents, cloning your repos, systemd units for anything devbox-related.
 - Move what remains (language toolchains, personal CLIs) into `install.sh`, keeping it idempotent.
 - Point `devbox.toml` at your existing config files.
 - Add `context/` (empty) and an `agents/AGENTS.md`.

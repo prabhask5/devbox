@@ -45,7 +45,6 @@ fn fresh() -> UpOptions {
     UpOptions {
         domain: Some("example.com".to_owned()),
         wake_password: Some(SecretString::new("FAKE-wake-password")),
-        app_password: Some(SecretString::new("FAKE-app-password")),
         ..UpOptions::default()
     }
 }
@@ -88,13 +87,12 @@ fn up_is_a_function_that_asks_through_confirm_and_returns_a_report() {
     assert_eq!(yes.steps.first().map(String::as_str), Some(" 2. Secrets"));
     assert_eq!(yes.steps.last().map(String::as_str), Some("10. Verify"));
     assert!(system.text("/etc/devbox/devbox.toml").is_some());
-    assert_eq!(report.connect.user.as_deref(), Some("dev"));
-    let said = render::human(&report);
-    assert!(
-        said.contains("\nDone.\n\nYour devbox\n")
-            && said.contains("  curl -fsSL https://devbox.example.com/setup | sh\n"),
-        "{said}"
+    assert_eq!(
+        (report.code_host.as_str(), report.ssh_host.as_str()),
+        ("code.example.com", "devbox.example.com")
     );
+    let said = render::human(&report);
+    assert!(said.contains("\nDone.\n\nYour devbox\n"), "{said}");
 
     // The report is data: passwords are not in it, in any form.
     let json = render::json(&report);
@@ -113,9 +111,6 @@ fn without_a_password_and_without_a_stored_hash_up_fails_and_says_what_it_needs(
     let options = UpOptions { wake_password: None, ..fresh() };
     let error = setup::up(&system, &options, &mut Yes).unwrap_err().to_string();
     assert!(error.starts_with("devbox up needs a password to wake the VM with"), "{error}");
-    let options = UpOptions { app_password: None, ..fresh() };
-    let error = setup::up(&system, &options, &mut Yes).unwrap_err().to_string();
-    assert!(error.starts_with("devbox up needs a password for the agents app"), "{error}");
     assert_eq!(system.files(), before, "nothing is started without what it needs");
     // The library never asks: no terminal was touched.
     assert!(!system.ran().iter().any(|command| command.program == "sh"
@@ -139,16 +134,7 @@ fn a_host_with_config_and_secrets_is_rebuilt_without_any_input() {
         "{config}"
     );
     let secrets = system.text("/etc/devbox/secrets.toml").unwrap();
-    assert!(secrets.contains("\napp_password_hash = '$argon2id$"), "{secrets}");
-    assert_eq!(system.owner("/etc/devbox/secrets.toml"), Some((65532, 65532)));
-    let hub_before = system.incus(|incus| {
-        String::from_utf8(
-            incus.instances["devbox"].files["/var/lib/devbox-install/hub.secrets.toml"]
-                .data
-                .clone(),
-        )
-        .unwrap()
-    });
+    assert!(secrets.contains("\nwake_password_hash = '$argon2id$"), "{secrets}");
 
     // The server is lost and restored from a backup: /etc/devbox is back, the VM and what
     // devbox remembered about it are not. Nobody is asked anything and nothing is passed.
@@ -171,10 +157,6 @@ fn a_host_with_config_and_secrets_is_rebuilt_without_any_input() {
         };
         assert!(text("env").contains("DEVBOX_USER='dev'\n"), "{}", text("env"));
         assert!(text("env").contains("AGENTS='claude opencode'\n"), "{}", text("env"));
-        let hash = |text: &str| {
-            text.lines().find(|line| line.starts_with("app_password_hash")).unwrap().to_owned()
-        };
-        assert_eq!(hash(&text("hub.secrets.toml")), hash(&hub_before), "the app password is kept");
         assert!(vm.files.contains_key("/var/lib/devbox-install/dotfiles.env"));
     });
     assert_eq!(system.text("/etc/devbox/devbox.toml").unwrap(), config);
@@ -236,7 +218,7 @@ fn the_embedders_firewall_manager_is_the_only_thing_that_touches_the_firewall() 
     assert!(report.notices.is_empty(), "moi is the one running it: nothing to tell it");
     let step = &report.plan.steps[7];
     assert_eq!(step.lines, ["+ recording: the rule for 10.77.0.10"]);
-    assert_eq!(*manager.calls.lock().unwrap(), ["ensure 10.77.0.10 [22, 8080, 8090]"]);
+    assert_eq!(*manager.calls.lock().unwrap(), ["ensure 10.77.0.10 [22, 8080]"]);
     assert_eq!(system.text("/etc/host-firewall/rules4.txt").unwrap(), rules);
     let touched = |program: &str| system.ran().iter().any(|command| command.program == program);
     assert!(!touched("moi") && !touched("ufw") && !touched("nft") && !touched("systemctl"));
@@ -268,7 +250,7 @@ fn the_embedders_firewall_manager_is_the_only_thing_that_touches_the_firewall() 
     down.dry_run = false;
     let report = setup::down(&system, &down).unwrap();
     assert!(report.done.contains(&"recording: taken out of force".to_owned()), "{:?}", report.done);
-    assert_eq!(manager.calls.lock().unwrap().last().unwrap(), "remove 10.77.0.10 [22, 8080, 8090]");
+    assert_eq!(manager.calls.lock().unwrap().last().unwrap(), "remove 10.77.0.10 [22, 8080]");
     assert_eq!(system.text("/etc/host-firewall/rules4.txt").unwrap(), rules);
     assert!(system.text("/etc/devbox/devbox.toml").is_none());
 }
@@ -298,16 +280,8 @@ fn on_a_host_that_moi_manages_devbox_says_so_once_and_asks_moi_for_the_rule() {
             _ => None,
         }
     });
-    let args = [
-        "up",
-        "--domain",
-        "example.com",
-        "--wake-password-file",
-        "/run/secrets/wake",
-        "--app-password-file",
-        "/run/secrets/app",
-        "--yes",
-    ];
+    let args =
+        ["up", "--domain", "example.com", "--wake-password-file", "/run/secrets/wake", "--yes"];
     let (code, out, err) = devbox(&system, &args);
     assert_eq!((code, err.as_str()), (ExitCode::SUCCESS, ""), "{out}");
     let notice =
@@ -317,7 +291,7 @@ fn on_a_host_that_moi_manages_devbox_says_so_once_and_asks_moi_for_the_rule() {
     assert!(out.contains("firewall: moi\n"), "{out}");
     assert_eq!(
         system.text("/etc/moi/fw/v4.rules").unwrap(),
-        "-A INPUT -i lo -j ACCEPT\n-A DOCKER-USER -s 172.16.0.0/12 -d 10.77.0.10/32 -p tcp -m multiport --dports 22,8080,8090 -m comment --comment \"devbox: proxies to VM\" -j ACCEPT\n-A DOCKER-USER -j DROP\n"
+        "-A INPUT -i lo -j ACCEPT\n-A DOCKER-USER -s 172.16.0.0/12 -d 10.77.0.10/32 -p tcp -m multiport --dports 22,8080 -m comment --comment \"devbox: proxies to VM\" -j ACCEPT\n-A DOCKER-USER -j DROP\n"
     );
     assert!(*applied.lock().unwrap());
 
@@ -360,9 +334,6 @@ fn what_the_cli_prints_is_what_the_renderers_return_byte_for_byte() {
         render::json(&doctor),
         devbox_tests::read("tests/fixtures/setup/doctor-healthy.json")
     );
-
-    let connect = setup::connect(&system, &options).unwrap();
-    assert_eq!(devbox(&system, &["connect"]).1, render::human(&connect));
 
     let dry = UpOptions { dry_run: true, ..UpOptions::default() };
     let plan = setup::up(&system, &dry, &mut Yes).unwrap();
@@ -419,7 +390,6 @@ fn the_firewall_manager_that_was_chosen_is_the_one_that_is_kept() {
 #[test]
 fn the_build_in_the_vm_is_kept_unless_another_is_asked_for() {
     let system = dokploy();
-    system.put("/opt/build/devbox-hub", "FAKE hub binary");
     system.put("/opt/build/devbox", "FAKE devbox binary");
     let local = UpOptions { binaries: Some("/opt/build".into()), ..fresh() };
     setup::up(&system, &local, &mut Yes).unwrap();
@@ -593,13 +563,13 @@ fn the_owners_keys_are_let_in_once_and_keys_are_listed_added_and_removed() {
     let (_, json, _) = ssh(&["status", "--json"]);
     golden("ssh-status.json", &json);
 
-    // With nobody paired, the list says how to pair.
+    // With no key let in, the list says how to add one.
     let (_, out, _) = ssh(&["keys", "remove", "desk"]);
     assert!(out.starts_with("Removed desk "), "{out}");
     let (_, out, _) = ssh(&["keys"]);
     assert_eq!(
         out,
-        "No computer is paired yet. On a Mac or a Linux computer, run:\n\n  curl -fsSL https://devbox.example.com/setup | sh\n"
+        "No key is let in to devbox.example.com yet. Add one with `devbox ssh keys add <public key>`.\n"
     );
 }
 

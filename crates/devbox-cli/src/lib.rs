@@ -8,14 +8,14 @@ use std::process::ExitCode;
 use std::path::PathBuf;
 
 use clap::{Args, Parser, Subcommand, ValueEnum};
-use devbox_core::proto::{SyncProgress, SyncProgressType, SyncStatus, versions};
 use devbox_core::render;
 use devbox_core::setup::{
     self, Confirm, DownOptions, PasswordOptions, Paths, Plan, Routing, SecretString, StatusOptions,
     UpOptions, Yes,
 };
 use devbox_core::system::{Host, System};
-use devbox_sync::Event;
+use devbox_sync::{Event, SyncStatus};
+use serde_json::{Map, Value};
 
 /// The version this build says it is: the release it was built for (`DEVBOX_VERSION` at build
 /// time, set by the release workflow), or the crate's own for a build from a checkout.
@@ -48,7 +48,7 @@ enum Command {
         #[arg(long)]
         yes: bool,
     },
-    /// Show the VM, gateway, routing, hub and health on one screen
+    /// Show the VM, gateway, routing and health on one screen
     Status {
         /// Print it as JSON
         #[arg(long)]
@@ -60,14 +60,12 @@ enum Command {
         #[arg(long)]
         json: bool,
     },
-    /// Print the URLs, the command that sets a computer up for SSH, and how to install the phone app
-    Connect,
-    /// The computers that may log in over SSH, and how SSH stands
+    /// The keys that may log in over SSH, and how SSH stands
     Ssh {
         #[command(subcommand)]
         command: SshCommand,
     },
-    /// Rotate a password
+    /// Rotate the password that wakes the VM
     Password {
         /// Which password to rotate
         which: PasswordKind,
@@ -100,7 +98,7 @@ enum Command {
 
 #[derive(Subcommand)]
 enum SshCommand {
-    /// List the paired keys, add one or remove one
+    /// List the keys that are let in, add one or remove one
     Keys {
         #[command(subcommand)]
         action: Option<KeysAction>,
@@ -108,7 +106,7 @@ enum SshCommand {
         #[arg(long)]
         json: bool,
     },
-    /// The SSH host, its route, the gateway's host key and what sets a computer up
+    /// The SSH host, the gateway's host key and whether the VM lets the gateway in
     Status {
         /// Print it as JSON
         #[arg(long)]
@@ -118,7 +116,7 @@ enum SshCommand {
 
 #[derive(Subcommand)]
 enum KeysAction {
-    /// Let a key in without pairing: a public key line, or a file that holds one
+    /// Let a key in: a public key line, or a file that holds one
     Add {
         /// The key, or the file
         key: String,
@@ -135,15 +133,12 @@ enum KeysAction {
 
 #[derive(Args)]
 struct UpArgs {
-    /// The domain: the editor is at code.<domain>, the agents app at agents.<domain>
+    /// The domain: the editor is at code.<domain>, SSH at devbox.<domain>
     #[arg(long)]
     domain: Option<String>,
     /// The editor's host, when it is not code.<domain>
     #[arg(long, value_name = "HOST")]
     code_host: Option<String>,
-    /// The agents app's host, when it is not agents.<domain>
-    #[arg(long, value_name = "HOST")]
-    agents_host: Option<String>,
     /// The SSH host, when it is not devbox.<domain>
     #[arg(long, value_name = "HOST")]
     ssh_host: Option<String>,
@@ -198,10 +193,7 @@ struct UpArgs {
     /// A file with the password that wakes the VM
     #[arg(long, value_name = "FILE")]
     wake_password_file: Option<PathBuf>,
-    /// A file with the password of the agents app
-    #[arg(long, value_name = "FILE")]
-    app_password_file: Option<PathBuf>,
-    /// A directory with devbox-hub and devbox built for the VM, instead of a release
+    /// A directory with devbox built for the VM, instead of a release
     #[arg(long, value_name = "DIR")]
     binaries: Option<PathBuf>,
     /// The release to install into the VM [default: the latest]
@@ -244,8 +236,6 @@ enum TokenSource {
 enum PasswordKind {
     /// The password that wakes the VM
     Wake,
-    /// The agents app password
-    App,
 }
 
 impl Command {
@@ -255,7 +245,6 @@ impl Command {
             Self::Down { .. } => "down",
             Self::Status { .. } => "status",
             Self::Doctor { .. } => "doctor",
-            Self::Connect => "connect",
             Self::Ssh { .. } => "ssh",
             Self::Password { .. } => "password",
             Self::Sync { .. } => "sync",
@@ -267,34 +256,33 @@ impl Command {
 /// Exit code of a command that could not do its work at all.
 pub const EXIT_FAILED: u8 = 2;
 
-/// One line of `devbox sync --json`.
-fn progress(event: &Event) -> SyncProgress {
-    let mut line = SyncProgress {
-        v: versions::SYNC_PROGRESS_VERSION,
-        type_: SyncProgressType::Done,
-        total: None,
-        name: None,
-        status: None,
-        detail: None,
-    };
-    match event {
+/// The version of the lines `devbox sync --json` prints.
+const SYNC_PROGRESS_VERSION: i64 = 1;
+
+/// One line of `devbox sync --json`: `start` carries `total`; `begin` carries `name`; `repo`
+/// carries `name`, `status` and `detail`; `done` ends the run. Keys in alphabetical order.
+fn progress(event: &Event) -> Value {
+    let mut line = Map::new();
+    let kind = match event {
         Event::Start { local, new } => {
-            line.type_ = SyncProgressType::Start;
-            line.total = i64::try_from(local + new).ok();
+            line.insert("total".to_owned(), Value::from(local + new));
+            "start"
         }
         Event::Begin(name) => {
-            line.type_ = SyncProgressType::Begin;
-            line.name = Some(name.clone());
+            line.insert("name".to_owned(), Value::from(name.as_str()));
+            "begin"
         }
         Event::Repo(result) => {
-            line.type_ = SyncProgressType::Repo;
-            line.name = Some(result.name.clone());
-            line.status = Some(result.status);
-            line.detail = Some(result.detail.clone());
+            line.insert("detail".to_owned(), Value::from(result.detail.as_str()));
+            line.insert("name".to_owned(), Value::from(result.name.as_str()));
+            line.insert("status".to_owned(), Value::from(result.status.as_str()));
+            "repo"
         }
-        Event::Done => {}
-    }
-    line
+        Event::Done => "done",
+    };
+    line.insert("type".to_owned(), Value::from(kind));
+    line.insert("v".to_owned(), Value::from(SYNC_PROGRESS_VERSION));
+    Value::Object(line)
 }
 
 /// `devbox sync`: every repository current, or exactly as it was. Repositories that could not
@@ -422,7 +410,6 @@ fn up_options(system: &dyn System, args: &UpArgs) -> UpOptions {
         paths: Paths::from_env(system),
         domain: args.domain.clone(),
         code_host: args.code_host.clone(),
-        agents_host: args.agents_host.clone(),
         ssh_host: args.ssh_host.clone(),
         instance: args.instance.clone(),
         adopt: args.adopt,
@@ -451,7 +438,6 @@ fn up_options(system: &dyn System, args: &UpArgs) -> UpOptions {
         }),
         firewall_manager: None,
         wake_password: None,
-        app_password: None,
         kuma_monitor: args.kuma_monitor.clone(),
         github_token: args.github_token_from.is_some(),
         ssh_keys: args.ssh_keys.clone(),
@@ -462,7 +448,7 @@ fn up_options(system: &dyn System, args: &UpArgs) -> UpOptions {
 }
 
 /// `devbox up`: the plan, a question, and its application. The library does the work; here
-/// the passwords are read or asked for, the question is put, and the report is printed.
+/// the password is read or asked for, the question is put, and the report is printed.
 fn up(
     system: &dyn System,
     args: &UpArgs,
@@ -474,13 +460,9 @@ fn up(
         let _ = writeln!(stderr, "{message}");
         ExitCode::from(EXIT_FAILED)
     };
-    let from_file = |file: Option<&PathBuf>, what: &str| password(system, file, what, false);
-    match (
-        from_file(args.wake_password_file.as_ref(), "the wake password"),
-        from_file(args.app_password_file.as_ref(), "the app password"),
-    ) {
-        (Ok(wake), Ok(app)) => (options.wake_password, options.app_password) = (wake, app),
-        (Err(why), _) | (_, Err(why)) => return failed(&format!("devbox up: {why}")),
+    match password(system, args.wake_password_file.as_ref(), "the wake password", false) {
+        Ok(wake) => options.wake_password = wake,
+        Err(why) => return failed(&format!("devbox up: {why}")),
     }
     // First the plan, which asks for nothing and changes nothing.
     let planned = match setup::up(system, &options, &mut Yes) {
@@ -491,25 +473,17 @@ fn up(
     if args.dry_run {
         return ExitCode::SUCCESS;
     }
-    let (needs_wake, needs_app) =
-        (planned.plan.needs_wake_password, planned.plan.needs_app_password);
-    let changes = planned.changes > 0 || needs_wake || needs_app;
+    let needs_wake = planned.plan.needs_wake_password;
+    let changes = planned.changes > 0 || needs_wake;
     if changes && !args.yes && !agreed(system, "Apply? [y/N] ") {
         let _ = writeln!(stdout, "Nothing was changed.");
         return ExitCode::SUCCESS;
     }
-    let asked = |needed: bool, what: &str| {
-        if needed { password(system, None, what, !args.yes) } else { Ok(None) }
-    };
-    match (
-        asked(needs_wake, "The password that wakes the VM"),
-        asked(needs_app, "The password of the agents app"),
-    ) {
-        (Ok(wake), Ok(app)) => {
-            options.wake_password = options.wake_password.or(wake);
-            options.app_password = options.app_password.or(app);
+    if needs_wake {
+        match password(system, None, "The password that wakes the VM", !args.yes) {
+            Ok(wake) => options.wake_password = options.wake_password.or(wake),
+            Err(why) => return failed(&format!("devbox up: {why}")),
         }
-        (Err(why), _) | (_, Err(why)) => return failed(&format!("devbox up: {why}")),
     }
     options.dry_run = false;
     let mut applying = Applying { stdout, started: false };
@@ -558,8 +532,8 @@ fn shown(report: &impl render::Report, json: bool) -> String {
     if json { render::json(report) } else { render::human(report) }
 }
 
-/// `devbox status`, `doctor`, `connect` and `password`: looking at a host that is set up, and
-/// changing a password on it.
+/// `devbox status`, `doctor`, `ssh` and `password`: looking at a host that is set up, and
+/// changing what it lets in.
 fn maintain(
     system: &dyn System,
     command: &Command,
@@ -597,16 +571,10 @@ fn maintain(
                     .map_err(failed),
             }
         }
-        Command::Connect => setup::connect(system, &options)
-            .map(|report| (render::human(&report), 0))
-            .map_err(|error| error.to_string()),
         Command::Password { which, password_file } => {
             let (kind, what) = match which {
                 PasswordKind::Wake => {
                     (setup::PasswordKind::Wake, "The new password that wakes the VM")
-                }
-                PasswordKind::App => {
-                    (setup::PasswordKind::App, "The new password of the agents app")
                 }
             };
             password(system, password_file.as_ref(), what, true).and_then(|new| {

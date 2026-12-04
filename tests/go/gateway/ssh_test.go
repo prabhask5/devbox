@@ -2,7 +2,6 @@ package gateway_test
 
 import (
 	"bytes"
-	"context"
 	"crypto/ecdsa"
 	"crypto/ed25519"
 	"crypto/elliptic"
@@ -12,7 +11,6 @@ import (
 	"fmt"
 	"io"
 	"net"
-	"net/http"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -24,8 +22,6 @@ import (
 	"golang.org/x/crypto/ssh/agent"
 
 	"github.com/prabhask5/devbox/internal/gateway"
-	"github.com/prabhask5/devbox/internal/proto"
-	"github.com/prabhask5/devbox/internal/wsconn"
 )
 
 // newKey makes a client key and its authorized_keys line.
@@ -44,7 +40,7 @@ func newKey(t testing.TB) (ssh.Signer, string) {
 
 func (h *harness) sshFile(name string) string { return filepath.Join(h.stateDir, "ssh", name) }
 
-// authorize rewrites the gateway's authorized_keys, as pairing and `devbox ssh keys` do.
+// authorize rewrites the gateway's authorized_keys, as `devbox ssh keys` does.
 func (h *harness) authorize(lines ...string) {
 	h.t.Helper()
 	path := h.sshFile("authorized_keys")
@@ -490,69 +486,6 @@ func TestSSHCountsAsActivityAndEndsWhenTheVMSleeps(t *testing.T) {
 	}
 }
 
-func TestTheSameServerAnswersInAWebSocketOnTheSSHHost(t *testing.T) {
-	h := start(t)
-	signer := h.pair()
-	_ = h.mustSSH(signer).Close() // the key is in force
-	dial := func(forwardedFor string) (*wsconn.Conn, error) {
-		header := http.Header{"Host": {"devbox.example.com"}}
-		if forwardedFor != "" {
-			header.Set("X-Forwarded-For", forwardedFor)
-		}
-		return wsconn.Dial(context.Background(), h.base, header)
-	}
-	stream, err := dial("")
-	if err != nil {
-		t.Fatal(err)
-	}
-	conn, channels, requests, err := ssh.NewClientConn(stream, "devbox.example.com", h.clientConfig(vmUser, signer))
-	if err != nil {
-		t.Fatal(err)
-	}
-	client := ssh.NewClient(conn, channels, requests)
-	defer client.Close()
-	if stdout, _, status := run(t, client, "echo over a websocket"); stdout != "over a websocket\n" || status != 0 {
-		t.Errorf("stdout %q, exit %d", stdout, status)
-	}
-
-	// The other hosts do not answer SSH, and the SSH host proxies nothing.
-	if _, err := wsconn.Dial(context.Background(), h.base+"/terminal", http.Header{"Host": {"devbox.example.com"}}); err == nil {
-		t.Error("another path of the SSH host answered a WebSocket")
-	}
-	if response := h.get("devbox.example.com", "/terminal"); response.code != http.StatusNotFound {
-		t.Errorf("another path of the SSH host: HTTP %d", response.code)
-	}
-	if h.vm.seen("GET code /") != 0 || h.vm.seen("GET code /terminal") != 0 {
-		t.Error("a request for the SSH host was proxied to the editor")
-	}
-
-	// Ten connections a minute that do not authenticate, per address the proxy in front names.
-	stranger, _ := newKey(t)
-	attempt := func(from string) error {
-		stream, err := dial(from)
-		if err != nil {
-			return err
-		}
-		defer stream.Close()
-		_, _, _, err = ssh.NewClientConn(stream, "devbox.example.com", h.clientConfig(vmUser, stranger))
-		return err
-	}
-	for i := range 10 {
-		if err := attempt("203.0.113.9"); err == nil || !strings.Contains(err.Error(), "unable to authenticate") {
-			t.Fatalf("attempt %d: %v", i+1, err)
-		}
-	}
-	if err := attempt("203.0.113.9"); err == nil || strings.Contains(err.Error(), "unable to authenticate") {
-		t.Errorf("the eleventh attempt from one address got as far as authentication: %v", err)
-	}
-	if err := attempt("203.0.113.10"); err == nil || !strings.Contains(err.Error(), "unable to authenticate") {
-		t.Errorf("another address: %v", err)
-	}
-	if got := h.status(); got.VM != proto.VMStateRunning {
-		t.Errorf("status: %+v", got)
-	}
-}
-
 // The files that decide who gets in are trusted only while nobody else can change or read them.
 func TestSSHFailsClosedWhenItsFilesAreNotPrivate(t *testing.T) {
 	h := start(t)
@@ -683,16 +616,26 @@ func TestASignalReachesTheCommandInTheVM(t *testing.T) {
 	}
 }
 
-func TestAComputerThatWasJustPairedLogsInAtOnce(t *testing.T) {
+func TestAKeyThatWasJustAddedLogsInAtOnce(t *testing.T) {
 	h := start(t)
-	// Not at the gateway's next look at the file: the setup script tries the connection the
-	// moment pairing has answered.
+	// Not at the gateway's next look at the file: whoever adds a key tries it at once.
 	for range 5 {
 		signer := h.pair()
 		client, err := ssh.Dial("tcp", h.sshAddr, h.clientConfig(vmUser, signer))
 		if err != nil {
-			t.Fatalf("the first connection after pairing: %v", err)
+			t.Fatalf("the first connection with a new key: %v", err)
 		}
 		_ = client.Close()
 	}
+}
+
+// hostKeyLine is the gateway's SSH host key as a client pins it: type and key, no comment.
+func (h *harness) hostKeyLine() string {
+	h.t.Helper()
+	data, err := os.ReadFile(h.sshFile("host_ed25519_key.pub"))
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	fields := strings.Fields(string(data))
+	return fields[0] + " " + fields[1]
 }

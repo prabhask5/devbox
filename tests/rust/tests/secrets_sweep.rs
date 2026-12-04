@@ -10,14 +10,12 @@ use std::process::ExitCode;
 use devbox_core::fake::FakeSystem;
 use devbox_tests::hosts::dokploy;
 
-const UP: [&str; 11] = [
+const UP: [&str; 9] = [
     "up",
     "--domain",
     "example.com",
     "--wake-password-file",
     "/run/secrets/wake",
-    "--app-password-file",
-    "/run/secrets/app",
     "--github-token-from",
     "env",
     "--dotfiles",
@@ -51,7 +49,6 @@ fn commands(system: &FakeSystem) -> String {
         &["status", "--json"],
         &["doctor"],
         &["doctor", "--json"],
-        &["connect"],
         &["ssh", "keys"],
         &["ssh", "keys", "--json"],
         &["ssh", "status"],
@@ -61,19 +58,6 @@ fn commands(system: &FakeSystem) -> String {
     ] {
         run(system, &mut said, command, true);
     }
-    // The app's password goes into the VM, to the user the hub runs as.
-    system.incus(|incus| {
-        // What the installer did with the secrets file it was handed.
-        let vm = incus.instances.get_mut("devbox").unwrap();
-        let pushed = vm.files["/var/lib/devbox-install/hub.secrets.toml"].clone();
-        vm.files.insert("/home/dev/.config/devbox/hub.secrets.toml".to_owned(), pushed);
-        incus.inside = Some(Box::new(|command: &[String]| {
-            let known = command.get(2).is_some_and(|script| script.starts_with("id -u"));
-            let out = if known { "1000\n1000\n/home/dev\n" } else { "" };
-            (0, out.to_owned(), String::new())
-        }));
-    });
-    run(system, &mut said, &["password", "app", "--password-file", "/run/secrets/new"], true);
     // Commands that fail say why, and not with what they were given.
     run(system, &mut said, &["password", "wake", "--password-file", "/run/secrets/none"], false);
     run(system, &mut said, &["ssh", "keys", "add", "FAKE-wake-password"], false);
@@ -85,7 +69,6 @@ fn commands(system: &FakeSystem) -> String {
 fn secrets_file(path: &str) -> bool {
     path.starts_with("/run/secrets/")
         || path == "/etc/devbox/secrets.toml"
-        || path.ends_with("hub.secrets.toml")
         || path.ends_with("/github-token")
 }
 
@@ -145,18 +128,13 @@ fn no_secret_of_the_host_is_printed_passed_as_an_argument_or_written_outside_its
     let host = devbox_core::config::host_secrets("secrets.toml", file).unwrap().value;
     let mut secrets = vec![
         ("the wake password", "FAKE-wake-password".to_owned()),
-        ("the app password", "FAKE-app-password".to_owned()),
         ("the new password", "FAKE-new-password".to_owned()),
         ("the GitHub token", "FAKE-github-token".to_owned()),
         ("the cookie secret", host.cookie_secret.expose().to_owned()),
-        ("the hub token", host.hub_token.expose().to_owned()),
         ("a password hash", "$argon2id$".to_owned()),
     ];
-    let hashes =
-        [Some(host.wake_password_hash.expose().to_owned()), host.app_password_hash.clone()];
-    for hash in hashes.into_iter().flatten() {
-        secrets.push(("the tail of a password hash", hash.rsplit('$').next().unwrap().to_owned()));
-    }
+    let hash = host.wake_password_hash.expose();
+    secrets.push(("the tail of a password hash", hash.rsplit('$').next().unwrap().to_owned()));
     assert!(secrets.iter().all(|(_, secret)| secret.len() >= 10), "{secrets:?}");
 
     for (name, secret) in &secrets {

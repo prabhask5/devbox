@@ -11,8 +11,8 @@ import (
 
 // The secrets of a host never leave their files. This drives every
 // surface of the gateway that says something — each endpoint with and without a login, the
-// boot screen, the SSH host's page, script and pairing, an SSH session, its log, the files it
-// keeps — and looks for each secret in all of it.
+// boot screen, what the paths v1 served for its SSH host say now, an SSH session, its log, the
+// files it keeps — and looks for each secret in all of it.
 func TestNoSecretOfTheHostReachesAnySurfaceOfTheGateway(t *testing.T) {
 	h := start(t, stoppedVM(true))
 	const sshHost = "devbox.example.com"
@@ -28,7 +28,7 @@ func TestNoSecretOfTheHostReachesAnySurfaceOfTheGateway(t *testing.T) {
 	}
 	paths := []string{"/", "/__devbox/health", "/__devbox/status", "/__devbox/history", "/__devbox/login", "/__devbox/wake", "/__devbox/skip", "/__devbox/sleep", "/__devbox/nope", "/setup", "/__devbox/ssh/client/SHA256SUMS", "/__devbox/ssh/pair"}
 	ask := func(when, cookies string) {
-		for _, host := range []string{codeHost, agentsHost, sshHost, "other.example.com"} {
+		for _, host := range []string{codeHost, sshHost, "other.example.com"} {
 			for _, path := range paths {
 				for _, method := range []string{http.MethodGet, http.MethodPost} {
 					options := []requestOption{page}
@@ -51,7 +51,7 @@ func TestNoSecretOfTheHostReachesAnySurfaceOfTheGateway(t *testing.T) {
 	h.awake()
 	ask("the owner, awake", wake)
 	ask("a stranger, awake", "")
-	// A paired computer logs in over SSH and runs a command; a key that is not paired is refused.
+	// A computer whose key is in logs in over SSH and runs a command.
 	client := h.mustSSH(h.pair())
 	session, err := client.NewSession()
 	if err != nil {
@@ -100,9 +100,9 @@ func TestNoSecretOfTheHostReachesAnySurfaceOfTheGateway(t *testing.T) {
 		t.Fatalf("the surfaces were not driven: %d bytes", len(all))
 	}
 	secrets := map[string]string{
-		"the wake password": wakePass, "the app password": appPass, "the cookie secret": cookieKey, "the hub token": hubToken,
-		"the wake password's hash": strings.Split(cheapHash, "$")[5], "the app password's hash": strings.Split(cheapAppHash, "$")[5],
-		"a password hash": "$argon2id$", "the SSH host key": private["host_ed25519_key"], "the upstream SSH key": private["upstream_ed25519_key"],
+		"the wake password": wakePass, "the cookie secret": cookieKey,
+		"the wake password's hash": strings.Split(cheapHash, "$")[5],
+		"a password hash":          "$argon2id$", "the SSH host key": private["host_ed25519_key"], "the upstream SSH key": private["upstream_ed25519_key"],
 	}
 	for name, secret := range secrets {
 		if secret == "" {

@@ -12,7 +12,7 @@ import (
 var cleanRepo = []file{
 	{path: "README.md", content: "# devbox\n\nSee https://github.com/jdoe/devbox.\n"},
 	{path: "LICENSE", content: "Copyright (c) jdoe\n"},
-	{path: "cmd/devbox-hub/main.go", content: "package main\n\nfunc main() {}\n"},
+	{path: "cmd/devbox-gateway/main.go", content: "package main\n\nfunc main() {}\n"},
 	{path: ".github/workflows/ci.yml", content: "steps:\n  - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7\n  - uses: ./.github/actions/setup\n"},
 }
 

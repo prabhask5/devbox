@@ -4,13 +4,6 @@
   "workspaces": {
     "gateway-ui": {
       "entry": ["index.html"]
-    },
-    "hub-app": {
-      "entry": ["index.html", "src/sw.ts"]
-    },
-    "shared": {
-      "entry": ["gen-proto.mjs"],
-      "ignore": ["src/proto/**"]
     }
   }
 }

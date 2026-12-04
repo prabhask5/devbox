@@ -3,11 +3,10 @@ version = 1
 instance = "dev-2"
 domain = "devbox.test"
 [hosts]
-agents = "a.devbox.test"
+code = "c.devbox.test"
 [vm]
 address = "192.0.2.7"
 code_port = 1
-hub_port = 65535
 ssh_port = 2222
 [sleep]
 idle = "0s"
@@ -20,5 +19,3 @@ ssh_listen = ""
 sync_wait = "250ms"
 [routing]
 provider = "none"
-[deploy]
-wake_to_deploy = true

@@ -24,7 +24,7 @@ fn outcome<T: Serialize>(result: Result<Parsed<T>, ConfigError>) -> (String, Opt
 fn golden() {
     let dir = "tests/fixtures/config";
     let fixtures = devbox_tests::list(dir, ".toml");
-    assert!(fixtures.len() >= 20, "only {} fixtures", fixtures.len());
+    assert!(fixtures.len() >= 19, "only {} fixtures", fixtures.len());
     for base in &fixtures {
         let fixture = format!("{base}.toml");
         let (kind, case) = base.split_once('.').unwrap();
@@ -32,8 +32,6 @@ fn golden() {
         let (mut out, resolved) = match kind {
             "host" => outcome(config::host("devbox.toml", &text)),
             "host-secrets" => outcome(config::host_secrets("secrets.toml", &text)),
-            "hub" => outcome(config::hub("hub.toml", &text)),
-            "hub-secrets" => outcome(config::hub_secrets("hub.secrets.toml", &text)),
             "dotfiles" => outcome(config::dotfiles_manifest("devbox.toml", &text)),
             _ => panic!("{fixture}: unknown kind"),
         };
@@ -60,18 +58,12 @@ fn golden() {
 
 #[test]
 fn secrets_are_usable_but_never_serialized() {
-    let text = devbox_tests::read("tests/fixtures/config/hub-secrets.full.toml");
-    let secrets = config::hub_secrets("hub.secrets.toml", &text).unwrap().value;
-    assert_eq!(secrets.hub_token.expose(), "FAKE-hub-token");
-    assert_eq!(secrets.github_token.as_ref().unwrap().expose(), "FAKE-github-token");
+    let text = devbox_tests::read("tests/fixtures/config/host-secrets.valid.toml");
+    let secrets = config::host_secrets("secrets.toml", &text).unwrap().value;
+    assert_eq!(secrets.cookie_secret.expose(), "FAKE-cookie-secret");
+    assert!(secrets.wake_password_hash.expose().starts_with("$argon2id$"));
     let printed = format!("{secrets:?} {secrets:#?} {}", serde_json::to_string(&secrets).unwrap());
-    for leak in [
-        "FAKE-hub-token",
-        "FAKE-cookie-secret",
-        "FAKE-github-token",
-        "FAKE-vapid-private-key",
-        "argon2id",
-    ] {
+    for leak in ["FAKE-cookie-secret", "argon2id"] {
         assert!(!printed.contains(leak), "{leak} leaks: {printed}");
     }
 }
@@ -81,8 +73,9 @@ fn resolved_config_is_typed() {
     let text = devbox_tests::read("tests/fixtures/config/host.minimal.toml");
     let host = config::host("devbox.toml", &text).unwrap().value;
     assert_eq!(host.vm.address, std::net::Ipv4Addr::new(10, 77, 0, 10));
-    assert_eq!(host.vm.hub_port.get(), 8090);
-    assert_eq!(host.hosts.agents.as_deref(), Some("agents.example.com"));
+    assert_eq!(host.vm.code_port.get(), 8080);
+    assert_eq!(host.hosts.ssh.as_deref(), Some("devbox.example.com"));
+    assert_eq!(host.sleep.mode, config::SleepMode::Stateful);
     assert_eq!(config::duration(&host.sleep.idle), Some(Duration::from_mins(15)));
 }
 

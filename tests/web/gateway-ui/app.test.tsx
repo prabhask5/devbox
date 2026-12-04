@@ -55,26 +55,24 @@ test("asleep: shows why signing in failed", () => {
   expect(screen.getByRole("alert").textContent).toBe("Wrong password.");
 });
 
-test("waking: title by kind, typical duration, progress and the four phases", () => {
+test("waking: title by kind, typical duration, progress and the three phases", () => {
   const { then } = show("waking");
   expect(screen.getByRole("heading").textContent).toBe("Waking your devbox");
-  expect(text(".sub")).toEqual(["Usually takes about 3.2s (median of last 7)"]);
+  expect(text(".sub")).toEqual(["Usually takes about 3.0s (median of last 7)"]);
   expect(dot()).toBe("dot live");
-  expect(text(".meta span")).toEqual(["1.9s", "about 1.3s left"]);
-  expect(screen.getByRole("progressbar").getAttribute("aria-valuenow")).toBe("59");
+  expect(text(".meta span")).toEqual(["1.9s", "about 1.1s left"]);
+  expect(screen.getByRole("progressbar").getAttribute("aria-valuenow")).toBe("63");
   expect(text("li .lbl")).toEqual([
     "Starting the VMRestoring saved memory — your sessions pick up where they left off",
     "Waiting for code-server",
-    "Waiting for the agents hub",
     "Syncing repos from GitHub",
   ]);
   expect([...document.querySelectorAll("li")].map((li) => li.className)).toEqual([
     "active",
     "pending",
     "pending",
-    "pending",
   ]);
-  expect(text("li .t")).toEqual(["1.9s / ~2.4s", "~0.3s", "~0.2s", "~0.3s"]);
+  expect(text("li .t")).toEqual(["1.9s / ~2.4s", "~0.3s", "~0.3s"]);
   expect(screen.queryByText("Open now")).toBeNull();
   expect(text("footer")[0]).toMatch(/^Went to sleep .+ \(idle 15m\)$/);
   expect(text("pre")).toEqual(["Restoring the VM from its saved memory"]);
@@ -88,10 +86,9 @@ test("syncing: repo progress, the current repo and Open now", () => {
   expect([...document.querySelectorAll("li")].map((li) => li.className)).toEqual([
     "done",
     "done",
-    "done",
     "active",
   ]);
-  expect(text("li .t")).toEqual(["2.5s", "2.4s", "1.2s", "0.6s / ~1.4s"]);
+  expect(text("li .t")).toEqual(["2.5s", "2.4s", "0.6s / ~1.4s"]);
   expect(text("li small").at(-1)).toBe("0 of 3 repos · stellar");
   expect(text(".chip")).toEqual(["stellar…"]);
   screen.getByText("Open now").click();
@@ -122,22 +119,21 @@ test("syncing: every result is a chip marked by its outcome", () => {
   expect(text(".meta span")[1]).toBe("taking a bit longer…");
 });
 
-test("cold boot without history: says it is learning, for the agents app", () => {
+test("cold boot without history: says it is learning", () => {
   show("cold-first");
   expect(screen.getByRole("heading").textContent).toBe("Booting your devbox");
   expect(text(".sub")).toEqual(["First wake — learning how long this takes"]);
-  expect(text(".brand")).toEqual(["agents.example.com"]);
+  expect(text(".brand")).toEqual(["code.example.com"]);
   expect(text("li small")).toEqual(["Fresh boot"]);
   expect(text("footer")).toEqual([""]);
 });
 
 test("a skipped phase is struck through", () => {
-  show("hub-skipped");
+  show("sync-skipped");
   expect([...document.querySelectorAll("li")].map((li) => li.className)).toEqual([
     "done",
     "done",
     "skipped",
-    "active",
   ]);
   expect(text("li .t")[2]).toBe("skipped");
 });

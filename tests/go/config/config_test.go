@@ -26,20 +26,18 @@ var kinds = map[string]struct {
 	parse func(name string, data []byte) (any, []string, error)
 }{
 	"host":         {"devbox.toml", func(n string, d []byte) (any, []string, error) { return config.Host(n, d) }},
-	"host-secrets": {"secrets.toml", func(n string, d []byte) (any, []string, error) { return config.HostSecrets(n, d) }},
-	"hub":          {"hub.toml", func(n string, d []byte) (any, []string, error) { return config.Hub(n, d) }},
-	"hub-secrets":  {"hub.secrets.toml", func(n string, d []byte) (any, []string, error) { return config.HubSecrets(n, d) }},
-	"dotfiles":     {"devbox.toml", func(n string, d []byte) (any, []string, error) { return config.DotfilesManifest(n, d) }},
+	"host-secrets": {"secrets.toml", func(n string, d []byte) (any, []string, error) { return config.HostSecretsFile(n, d) }},
 }
 
-// TestGolden parses every tests/fixtures/config/<kind>.<case>.toml. <case>.out holds "ok"
+// TestGolden parses every tests/fixtures/config/host*.<case>.toml. <case>.out holds "ok"
 // followed by the warnings, or every problem. A valid file also has <case>.json: the parsed
 // value with defaults applied. For syntax errors the wording after the line number is the TOML
 // library's, so only the part before it is compared.
 func TestGolden(t *testing.T) {
 	dir := filepath.Join(repo.Root(t), "tests/fixtures/config")
-	fixtures, _ := filepath.Glob(filepath.Join(dir, "*.toml"))
-	if len(fixtures) < 20 {
+	// The dotfiles manifest fixtures are the Rust side's alone: it is read only in the VM.
+	fixtures, _ := filepath.Glob(filepath.Join(dir, "host*.toml"))
+	if len(fixtures) < 15 {
 		t.Fatalf("only %d fixtures in %s", len(fixtures), dir)
 	}
 	for _, fixture := range fixtures {
@@ -124,22 +122,22 @@ func golden(t *testing.T, path, got string) {
 }
 
 func TestSecretsAreUsableButNeverSerialized(t *testing.T) {
-	data, err := os.ReadFile(filepath.Join(repo.Root(t), "tests/fixtures/config/hub-secrets.full.toml"))
+	data, err := os.ReadFile(filepath.Join(repo.Root(t), "tests/fixtures/config/host-secrets.valid.toml"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	secrets, _, err := config.HubSecrets("hub.secrets.toml", data)
+	secrets, _, err := config.HostSecretsFile("secrets.toml", data)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := secrets.HubToken.Expose(); got != "FAKE-hub-token" {
-		t.Errorf("hub token: %q", got)
+	if got := secrets.CookieSecret.Expose(); got != "FAKE-cookie-secret" {
+		t.Errorf("cookie secret: %q", got)
 	}
-	if secrets.GithubToken == nil || secrets.GithubToken.Expose() != "FAKE-github-token" {
-		t.Errorf("github token: %v", secrets.GithubToken)
+	if got := secrets.WakePasswordHash.Expose(); !strings.HasPrefix(got, "$argon2id$") {
+		t.Errorf("wake password hash: %q", got)
 	}
 	encoded, _ := json.Marshal(secrets)
-	for _, leak := range []string{"FAKE-hub-token", "FAKE-cookie-secret", "FAKE-github-token", "FAKE-vapid-private-key", "argon2id"} {
+	for _, leak := range []string{"FAKE-cookie-secret", "argon2id"} {
 		if strings.Contains(string(encoded), leak) {
 			t.Errorf("serialized secrets contain %q: %s", leak, encoded)
 		}

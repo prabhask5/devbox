@@ -3,10 +3,9 @@ package gateway
 import (
 	"context"
 	"fmt"
-	"math"
 	"time"
 
-	"github.com/prabhask5/devbox/internal/proto"
+	"github.com/prabhask5/devbox/internal/config"
 )
 
 // Sleep stops the VM and returns a channel that is closed when the stop ends. A stop already
@@ -24,7 +23,7 @@ func (g *Gateway) Sleep(reason string) <-chan struct{} {
 	}
 	done := make(chan struct{})
 	g.stopDone = done
-	g.phase = proto.GatewayPhaseStopping
+	g.phase = PhaseStopping
 	g.transitions++
 	g.publishLocked()
 	client := g.incusClient(s)
@@ -38,14 +37,14 @@ func (g *Gateway) Sleep(reason string) <-chan struct{} {
 		g.log.Info("sleep: stopping the VM", "reason", reason, "mode", mode)
 
 		var err error
-		if s.host.Sleep.Mode == proto.HostConfigSleepModeStateful {
+		if s.host.Sleep.Mode == config.SleepStateful {
 			if err = client.Stop(ctx, true, timeout); err != nil {
 				g.log.Warn("sleep: stateful stop failed, shutting down cleanly instead", "error", err)
 				mode = "shutdown (stateful failed)"
 				err = client.Stop(ctx, false, timeout)
 			}
 		} else {
-			mode = string(proto.HostConfigSleepModeShutdown)
+			mode = string(config.SleepShutdown)
 			err = client.Stop(ctx, false, timeout)
 		}
 
@@ -59,16 +58,16 @@ func (g *Gateway) Sleep(reason string) <-chan struct{} {
 			g.stopErr, g.stopErrAt = err.Error(), g.now()
 			g.log.Warn("sleep: stop failed", "error", err)
 		} else {
-			g.vm, g.vmStatus = proto.VMStateStopped, "Stopped"
-			g.upSince, g.codeOKAt, g.hubSeenAt = time.Time{}, time.Time{}, time.Time{}
-			g.hub, g.idle, g.stopErr = nil, nil, ""
-			g.lastStop = &proto.LastStop{At: int(g.now().UnixMilli()), Reason: reason, Mode: mode, Ms: int(g.now().Sub(started).Milliseconds())}
+			g.vm, g.vmStatus = VMStopped, "Stopped"
+			g.upSince, g.codeOKAt = time.Time{}, time.Time{}
+			g.idle, g.stopErr = nil, ""
+			g.lastStop = &LastStop{At: int(g.now().UnixMilli()), Reason: reason, Mode: mode, Ms: int(g.now().Sub(started).Milliseconds())}
 			g.writeState(lastStopFile, g.lastStop)
 			if g.wake != nil && (g.wake.done || g.wake.err != "") {
 				g.wake = nil
 			}
 		}
-		g.phase = proto.GatewayPhaseIdle
+		g.phase = PhaseIdle
 		g.transitions++
 		g.stopDone = nil
 		g.publishLocked()
@@ -115,25 +114,25 @@ func (g *Gateway) poll(ctx context.Context) {
 		g.incusOKAt, g.incusErr = g.now(), ""
 		// A wake or stop in progress owns the VM state, and one that began or ended since
 		// Incus was asked has made the answer old news: the next poll asks again.
-		busy = g.phase != proto.GatewayPhaseIdle || g.transitions != asked
+		busy = g.phase != PhaseIdle || g.transitions != asked
 		if busy {
 			return
 		}
 		g.vmStatus = instance.Status
 		switch {
 		case running:
-			if g.vm != proto.VMStateRunning {
+			if g.vm != VMRunning {
 				g.markActivity() // started by hand: give it a full idle period
 			}
 			g.setRunning()
 		case instance.Status == "Stopped":
-			g.vm = proto.VMStateStopped
+			g.vm = VMStopped
 		default:
-			g.vm = proto.VMStateError
+			g.vm = VMError
 		}
 		if !running {
-			g.upSince, g.codeOKAt, g.hubSeenAt = time.Time{}, time.Time{}, time.Time{}
-			g.hub, g.idle = nil, nil
+			g.upSince, g.codeOKAt = time.Time{}, time.Time{}
+			g.idle = nil
 		}
 	})
 	if busy || !running {
@@ -141,38 +140,21 @@ func (g *Gateway) poll(ctx context.Context) {
 	}
 
 	codeOK := g.codeHealthy(ctx, s)
-	hub := g.hubStatus(ctx, s)
 	now := g.now()
 	gatewayIdle := now.Sub(time.UnixMilli(g.lastActivity.Load()))
 	idle := gatewayIdle
-	report := &proto.GatewayIdle{GatewayIdleMs: int(gatewayIdle.Milliseconds()), LimitMs: int(s.idle.Milliseconds()), HubReasons: []string{}}
-	if hub != nil {
-		// Relative seconds from the hub, never its wall clock: the guest clock is stale right
-		// after a restore.
-		hubIdle := time.Duration(0)
-		if !hub.Idle.Busy {
-			hubIdle = time.Duration(min(hub.Idle.IdleSeconds, math.MaxInt32)) * time.Second
-		}
-		hubIdleMs := int(hubIdle.Milliseconds())
-		report.HubIdleMs = &hubIdleMs
-		report.HubReasons = append(report.HubReasons, hub.Idle.Reasons...)
-		idle = min(idle, hubIdle)
-	}
-	report.IdleMs = int(idle.Milliseconds())
+	report := &Idle{IdleMs: int(idle.Milliseconds()), GatewayIdleMs: int(gatewayIdle.Milliseconds()), LimitMs: int(s.idle.Milliseconds())}
 
 	sleep := false
 	g.update(func() {
-		if g.phase != proto.GatewayPhaseIdle || g.vm != proto.VMStateRunning {
+		if g.phase != PhaseIdle || g.vm != VMRunning {
 			return // a wake or stop began while probing
 		}
 		if codeOK {
 			g.codeOKAt = now
 		}
-		if hub != nil {
-			g.hub, g.hubSeenAt = hub, now
-		}
 		g.idle = report
-		sleep = s.host.Sleep.Mode != proto.HostConfigSleepModeOff && idle >= s.idle && now.Sub(g.upSince) >= s.minUp
+		sleep = s.host.Sleep.Mode != config.SleepOff && idle >= s.idle && now.Sub(g.upSince) >= s.minUp
 	})
 	if sleep {
 		g.Sleep(fmt.Sprintf("idle %dm", int(idle.Round(time.Minute).Minutes())))

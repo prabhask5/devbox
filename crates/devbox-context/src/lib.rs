@@ -1,8 +1,7 @@
 //! Developer context behind `devbox context`: a factual, current description of how the owner
 //! works, written for AI agents to read.
 //!
-//! [`run`] gathers the facts (git, GitHub, the hub's event log, agent transcripts, shell history,
-//! the editor), writes them as markdown into the owner's dotfiles, optionally has the owner's
+//! [`run`] gathers the facts (git, GitHub, agent transcripts, shell history, the editor), writes them as markdown into the owner's dotfiles, optionally has the owner's
 //! own Claude Code summarize them, and commits the result. Unchanged facts give byte-identical
 //! files, and nothing is written without passing through [`redact::redact`].
 
@@ -10,7 +9,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use devbox_core::proto::DotfilesManifest;
+use devbox_core::config::DotfilesManifest;
 use devbox_core::system::{Command, System};
 use devbox_core::{config, time};
 
@@ -184,7 +183,7 @@ fn commit(system: &dyn System, dotfiles: &Path, dir: &Path) -> Committed {
 ///
 /// # Errors
 ///
-/// When a context file cannot be written. Sources that cannot be read (GitHub offline, no hub,
+/// When a context file cannot be written. Sources that cannot be read (GitHub offline,
 /// no transcripts) are not errors: the context is written from what there is.
 pub fn run(system: &dyn System, options: &Options) -> Result<Outcome, Error> {
     let io = |path: &Path| {

@@ -26,8 +26,7 @@ export default defineConfig({
     {
       name: "webkit-iphone",
       use: { ...devices["iPhone 14"] },
-      // The first-render budget is defined for Chromium, whose CPU can be slowed.
-      testIgnore: /(health|idle|budget)\.spec\.ts/,
+      testIgnore: /(health|idle)\.spec\.ts/,
     },
     {
       name: "chromium",

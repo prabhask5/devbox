@@ -40,4 +40,3 @@ You made 2 commit(s) here in the last 30 days (+15/-0 lines).
 
 - 2026-09-16 [codex] Use the JWT <redacted-jwt>
 - 2026-09-16 [codex] Benchmark the matcher
-- 2026-09-15 [codex] Add price levels to the matcher

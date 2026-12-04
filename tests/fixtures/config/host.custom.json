@@ -1,8 +1,4 @@
 {
-  "deploy": {
-    "hub_environment": "agents-hub",
-    "wake_to_deploy": true
-  },
   "domain": "devbox.test",
   "firewall": {},
   "gateway": {
@@ -11,8 +7,7 @@
     "sync_wait": "250ms"
   },
   "hosts": {
-    "agents": "a.devbox.test",
-    "code": "code.devbox.test",
+    "code": "c.devbox.test",
     "ssh": "devbox.devbox.test"
   },
   "instance": "dev-2",
@@ -43,7 +38,6 @@
   "vm": {
     "address": "192.0.2.7",
     "code_port": 1,
-    "hub_port": 65535,
     "ssh_port": 2222
   }
 }

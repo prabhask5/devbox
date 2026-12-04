@@ -26,7 +26,6 @@ import (
 	"time"
 
 	"github.com/prabhask5/devbox/internal/gateway"
-	"github.com/prabhask5/devbox/internal/proto"
 	"github.com/prabhask5/devbox/internal/sys"
 	incusfake "github.com/prabhask5/devbox/tests/fakes/incus"
 	"github.com/prabhask5/devbox/tests/fakes/wsecho"
@@ -156,29 +155,21 @@ type environment struct {
 	closed      bool
 }
 
-// fakeVM answers as code-server and as the hub: a health check, a 1 KiB page, a WebSocket echo,
-// and a hub whose repo sync is always already done.
+// fakeVM answers as code-server: a health check, a 1 KiB page and a WebSocket echo.
 func fakeVM() http.Handler {
 	page := []byte(strings.Repeat("x", 1024))
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, "ok") })
 	mux.HandleFunc("GET /page", func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write(page) })
 	mux.HandleFunc("GET /ws", wsecho.ServeEcho)
-	mux.HandleFunc("GET /devbox/status", func(w http.ResponseWriter, _ *http.Request) {
-		fmt.Fprintf(w, `{"v": %d, "version": "perf", "uptime": 1, "idle": {"busy": true, "reasons": ["measuring"], "idleSeconds": 0},
-			"sync": {"runId": "s-1", "state": "done", "total": 0, "done": 0, "results": []}}`, proto.HubStatusVersion)
-	})
-	mux.HandleFunc("POST /devbox/wake", func(w http.ResponseWriter, _ *http.Request) {
-		fmt.Fprintf(w, `{"v": %d, "runId": "s-1"}`, proto.HubWakeResponseVersion)
-	})
 	return mux
 }
 
 func writeConfig(dir, vmAddr string) error {
 	_, port, _ := net.SplitHostPort(vmAddr)
-	config := fmt.Sprintf("version = 1\ndomain = \"example.com\"\n[vm]\naddress = \"127.0.0.1\"\ncode_port = %s\nhub_port = %s\n", port, port)
+	config := fmt.Sprintf("version = 1\ndomain = \"example.com\"\n[vm]\naddress = \"127.0.0.1\"\ncode_port = %s\n", port)
 	secrets := "version = 1\nwake_password_hash = '$argon2id$v=19$m=64,t=1,p=1$RkFLRXNhbHRGQUtFc2FsdA$RkFLRWhhc2hGQUtFaGFzaEZBS0VoYXNoRkFLRWhhc2g'\n" +
-		"cookie_secret = \"FAKE-cookie-secret\"\nhub_token = \"FAKE-hub-token\"\n"
+		"cookie_secret = \"FAKE-cookie-secret\"\n"
 	if err := os.MkdirAll(filepath.Join(dir, "etc"), 0o755); err != nil {
 		return err
 	}

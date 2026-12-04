@@ -1,10 +1,11 @@
-import type { GatewayStatus, SyncState, Wake } from "@devbox/shared/proto/types";
-import { PHASES, progress, seconds } from "@devbox/shared";
+import type { GatewayStatus, SyncState, Wake } from "./status.ts";
+import { PHASES, progress, seconds } from "./wake.ts";
 
 /** What the gateway tells the page about the request it answered with the boot screen. */
 export interface Boot {
   host: string;
-  app: "code" | "agents";
+  /** The app the request was for; code-server is the only one. */
+  app: "code";
   needsAuth: boolean;
   error?: string;
   /** After a failed sign-in: the page the form should still return to. */
@@ -36,10 +37,6 @@ interface Headline {
 /** What the page should do by itself once it shows a state. */
 export type Followup = "none" | "open" | "reconnect";
 
-function service(boot: Boot): string {
-  return boot.app === "agents" ? "the agents hub" : "code-server";
-}
-
 function headline(boot: Boot, status: GatewayStatus | undefined): Headline {
   if (boot.unconfigured) {
     return {
@@ -61,7 +58,7 @@ function headline(boot: Boot, status: GatewayStatus | undefined): Headline {
     return {
       dot: "live",
       title: "Reconnecting…",
-      sub: `The devbox is up but ${service(boot)} isn't answering yet.`,
+      sub: "The devbox is up but code-server isn't answering yet.",
     };
   }
   if (status.phase === "stopping") {
@@ -81,7 +78,7 @@ function headline(boot: Boot, status: GatewayStatus | undefined): Headline {
     return {
       dot: "ok",
       title: "Ready",
-      sub: `Opening ${boot.app === "agents" ? "Agents" : "VS Code"}…`,
+      sub: "Opening VS Code…",
     };
   }
   const titles = {

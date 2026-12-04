@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/prabhask5/devbox/internal/proto"
+	"github.com/prabhask5/devbox/internal/gateway"
 )
 
 func form(r *http.Request) { r.Header.Set("Content-Type", "application/x-www-form-urlencoded") }
@@ -45,13 +45,13 @@ func TestLoginWithTheForm(t *testing.T) {
 
 func TestLoginWithJSON(t *testing.T) {
 	h := start(t, stoppedVM(true))
-	if resp := h.do("POST", agentsHost, "/__devbox/login", `{"password": "FAKE-wrong"}`, jsonBody); resp.code != 401 || resp.body != "{\"error\":\"Wrong password.\"}\n" {
+	if resp := h.do("POST", codeHost, "/__devbox/login", `{"password": "FAKE-wrong"}`, jsonBody); resp.code != 401 || resp.body != "{\"error\":\"Wrong password.\"}\n" {
 		t.Errorf("wrong password: HTTP %d %q", resp.code, resp.body)
 	}
-	if resp := h.do("POST", agentsHost, "/__devbox/login", `{"password": `, jsonBody); resp.code != 400 {
+	if resp := h.do("POST", codeHost, "/__devbox/login", `{"password": `, jsonBody); resp.code != 400 {
 		t.Errorf("broken JSON: HTTP %d", resp.code)
 	}
-	resp := h.do("POST", agentsHost, "/__devbox/login", `{"password": "`+wakePass+`"}`, jsonBody)
+	resp := h.do("POST", codeHost, "/__devbox/login", `{"password": "`+wakePass+`"}`, jsonBody)
 	if resp.code != http.StatusAccepted || resp.body != "{\"ok\":true}\n" || cookieFrom(t, resp, "devbox_wake") == "" {
 		t.Errorf("right password: HTTP %d %q", resp.code, resp.body)
 	}
@@ -206,7 +206,7 @@ func TestWakeCookieTamperingAndExpiry(t *testing.T) {
 
 func TestOnlyTheWakeCookieWakesOrStopsTheVM(t *testing.T) {
 	h := start(t, stoppedVM(true))
-	eventually(t, "the first poll", func() bool { return h.status().VM == proto.VMStateStopped })
+	eventually(t, "the first poll", func() bool { return h.status().VM == gateway.VMStopped })
 	if resp := h.do("POST", codeHost, "/__devbox/wake", "{}", jsonBody); resp.code != 401 || resp.body != "{\"error\":\"login required\"}\n" {
 		t.Errorf("wake without the cookie: HTTP %d %q", resp.code, resp.body)
 	}
@@ -248,7 +248,7 @@ func TestOnlyTheWakeCookieWakesOrStopsTheVM(t *testing.T) {
 func TestASleepAcceptedAsAWakeEndsIsCarriedOut(t *testing.T) {
 	h := start(t, stoppedVM(true))
 	wakeCookie := cookie(signedCookie(t, time.Now().Add(time.Hour)))
-	eventually(t, "the first poll", func() bool { return h.status().VM == proto.VMStateStopped })
+	eventually(t, "the first poll", func() bool { return h.status().VM == gateway.VMStopped })
 	reached, release := h.logs.holdAt("Ready in")
 	defer release()
 	if resp := h.do("POST", codeHost, "/__devbox/wake", "{}", jsonBody, wakeCookie); resp.code != http.StatusAccepted {

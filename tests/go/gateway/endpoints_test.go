@@ -14,47 +14,77 @@ import (
 	"testing"
 	"time"
 
-	"github.com/prabhask5/devbox/internal/proto"
-	"github.com/prabhask5/devbox/internal/schema"
+	"github.com/prabhask5/devbox/internal/gateway"
 	incusfake "github.com/prabhask5/devbox/tests/fakes/incus"
 	"github.com/prabhask5/devbox/tests/go/repo"
 )
 
-// matchesContract checks a response body against its schema, as every consumer will read it.
-func matchesContract(t testing.TB, contract, body string) {
+// matchesContract checks that a response body is exactly the shape the gateway's type (and
+// with it the boot screen's) describes: it decodes with no unknown key, and encoding it again
+// gives the same JSON, so nothing was dropped or added.
+func matchesContract[T any](t testing.TB, body string) {
 	t.Helper()
-	contracts, err := schema.Load(proto.Schema)
+	decoder := json.NewDecoder(strings.NewReader(body))
+	decoder.DisallowUnknownFields()
+	var typed T
+	if err := decoder.Decode(&typed); err != nil {
+		t.Errorf("%T does not match: %v\n%s", typed, err, body)
+		return
+	}
+	again, err := json.Marshal(typed)
 	if err != nil {
 		t.Fatal(err)
 	}
-	decoder := json.NewDecoder(strings.NewReader(body))
-	decoder.UseNumber()
-	var value any
-	if err := decoder.Decode(&value); err != nil {
-		t.Fatalf("%s: %v: %s", contract, err, body)
+	var want, got any
+	if err := json.Unmarshal([]byte(body), &want); err != nil {
+		t.Fatal(err)
 	}
-	if problems := contracts.Validate(contract, value); len(problems) > 0 {
-		t.Errorf("%s does not match its contract: %v\n%s", contract, problems, body)
+	_ = json.Unmarshal(again, &got)
+	if !reflect.DeepEqual(want, got) {
+		t.Errorf("%T does not round-trip:\n got %s\nwant %s", typed, again, body)
 	}
-	if unknown := contracts.UnknownKeys(contract, value); len(unknown) > 0 {
-		t.Errorf("%s has keys its contract does not define: %v", contract, unknown)
+}
+
+// TestBootFixturesMatchTheStatus holds the boot screen's fixtures, which its tests render, to
+// what the gateway serves.
+func TestBootFixturesMatchTheStatus(t *testing.T) {
+	paths, _ := filepath.Glob(filepath.Join(repo.Root(t), "tests/fixtures/boot/*.json"))
+	if len(paths) == 0 {
+		t.Fatal("no boot fixtures")
+	}
+	for _, path := range paths {
+		t.Run(filepath.Base(path), func(t *testing.T) {
+			data, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var fixture struct {
+				Status json.RawMessage `json:"status"`
+			}
+			if err := json.Unmarshal(data, &fixture); err != nil {
+				t.Fatal(err)
+			}
+			if fixture.Status != nil && string(fixture.Status) != "null" {
+				matchesContract[gateway.Status](t, string(fixture.Status))
+			}
+		})
 	}
 }
 
 func TestStatusAndHealthMatchTheirContracts(t *testing.T) {
 	h := start(t, stoppedVM(true), withFakeClock())
-	eventually(t, "the first poll", func() bool { return h.status().VM == proto.VMStateStopped })
+	eventually(t, "the first poll", func() bool { return h.status().VM == gateway.VMStopped })
 
 	health := h.get(codeHost, "/__devbox/health")
 	want := `{"checkedAt":1772600767000,"phase":"idle","problems":[],"status":"ok","v":1,"vm":"stopped"}` + "\n"
 	if health.code != 200 || health.body != want || health.header.Get("Content-Type") != "application/json" || health.header.Get("Cache-Control") != "no-store" {
 		t.Errorf("health asleep: HTTP %d %v\n got %s\nwant %s", health.code, health.header, health.body, want)
 	}
-	matchesContract(t, "GatewayHealth", health.body)
+	matchesContract[gateway.Health](t, health.body)
 
 	status := h.get(codeHost, "/__devbox/status")
-	matchesContract(t, "GatewayStatus", status.body)
-	var asleep proto.GatewayStatus
+	matchesContract[gateway.Status](t, status.body)
+	var asleep gateway.Status
 	status.json(t, &asleep)
 	if asleep.V != 1 || asleep.Version != "test-commit" || !asleep.Configured || asleep.ServerNow != 1772600767000 || *asleep.Authed || asleep.Wake != nil {
 		t.Errorf("status asleep: %s", status.body)
@@ -64,12 +94,12 @@ func TestStatusAndHealthMatchTheirContracts(t *testing.T) {
 	h.wakeDone()
 	h.awake()
 	status = h.get(codeHost, "/__devbox/status")
-	matchesContract(t, "GatewayStatus", status.body)
-	matchesContract(t, "GatewayHealth", h.get(codeHost, "/__devbox/health").body)
+	matchesContract[gateway.Status](t, status.body)
+	matchesContract[gateway.Health](t, h.get(codeHost, "/__devbox/health").body)
 	if status := h.status(); status.Wake == nil || status.Idle == nil || status.Wake.ID == "" {
 		t.Errorf("status awake: %+v", status)
 	}
-	for _, leak := range []string{hubToken, cookieKey, "argon2id", wakePass} {
+	for _, leak := range []string{cookieKey, "argon2id", wakePass} {
 		if strings.Contains(status.body, leak) {
 			t.Errorf("the status contains %q", leak)
 		}
@@ -80,9 +110,9 @@ func TestHealthReportsEveryProblem(t *testing.T) {
 	problems := func(h *harness) []string {
 		h.t.Helper()
 		resp := h.get(codeHost, "/__devbox/health")
-		var health proto.GatewayHealth
+		var health gateway.Health
 		resp.json(h.t, &health)
-		if (resp.code == 200) != (len(health.Problems) == 0) || (health.Status == proto.GatewayHealthStatusOk) != (len(health.Problems) == 0) {
+		if (resp.code == 200) != (len(health.Problems) == 0) || (health.Status == gateway.HealthOK) != (len(health.Problems) == 0) {
 			h.t.Errorf("HTTP %d, status %s, problems %v", resp.code, health.Status, health.Problems)
 		}
 		return health.Problems
@@ -111,24 +141,19 @@ func TestHealthReportsEveryProblem(t *testing.T) {
 	t.Run("services not responding", func(t *testing.T) {
 		h := start(t, withFakeClock())
 		h.awake()
-		h.hubIdle(true, 0, "busy")
 		h.vm.codeUp.Store(false)
-		h.vm.hubUp.Store(false)
 		// A VM that just came up gets three minutes before silence is a problem.
 		h.advance(2 * time.Minute)
 		never(t, "a problem while the VM settles", func() bool { return len(problems(h)) > 0 })
 		h.advance(2 * time.Minute)
-		settled(h, "VM is up but code-server is not responding", "VM is up but the agents hub is not responding")
+		settled(h, "VM is up but code-server is not responding")
 		h.vm.codeUp.Store(true)
-		settled(h, "VM is up but the agents hub is not responding")
-		h.vm.hubUp.Store(true)
 		settled(h)
 	})
 
 	t.Run("awake long past the idle limit", func(t *testing.T) {
 		h := start(t, withFakeClock())
 		h.awake()
-		h.hubIdle(false, 36000)
 		h.incus.Fail(incusfake.FailStop, "Instance is busy")
 		h.clock.Advance(26 * time.Minute) // sleep.idle (15m) + 10m, and the stop keeps failing
 		settled(h, "last sleep failed: incus: Instance is busy", "VM stayed awake long past the idle limit")
@@ -144,7 +169,7 @@ func TestHealthReportsEveryProblem(t *testing.T) {
 
 func TestEventStream(t *testing.T) {
 	h := start(t, stoppedVM(true))
-	eventually(t, "the first poll", func() bool { return h.status().VM == proto.VMStateStopped })
+	eventually(t, "the first poll", func() bool { return h.status().VM == gateway.VMStopped })
 	req, _ := http.NewRequest("GET", h.base+"/__devbox/events", nil)
 	req.Host = codeHost
 	resp, err := client.Do(req)
@@ -164,16 +189,16 @@ func TestEventStream(t *testing.T) {
 		}
 		close(lines)
 	}()
-	next := func() (proto.GatewayStatus, bool) {
+	next := func() (gateway.Status, bool) {
 		for {
 			select {
 			case line, open := <-lines:
 				if !open {
-					return proto.GatewayStatus{}, false
+					return gateway.Status{}, false
 				}
 				if data, isEvent := strings.CutPrefix(line, "data: "); isEvent {
-					matchesContract(t, "GatewayEvent", data)
-					var event proto.GatewayStatus
+					matchesContract[gateway.Status](t, data)
+					var event gateway.Status
 					_ = json.Unmarshal([]byte(data), &event)
 					return event, true
 				}
@@ -187,13 +212,13 @@ func TestEventStream(t *testing.T) {
 	}
 
 	first, _ := next()
-	if first.VM != proto.VMStateStopped || first.Phase != proto.GatewayPhaseIdle || first.Authed != nil {
+	if first.VM != gateway.VMStopped || first.Phase != gateway.PhaseIdle || first.Authed != nil {
 		t.Errorf("first event: %+v", first)
 	}
 	// The start takes long enough to be seen as the current phase, however busy the machine.
 	h.incus.SetDelays(200*time.Millisecond, 0)
 	h.gw.RequestWake("test")
-	seen := map[proto.WakePhaseID]bool{}
+	seen := map[gateway.WakePhaseID]bool{}
 	for {
 		event, open := next()
 		if !open {
@@ -202,13 +227,13 @@ func TestEventStream(t *testing.T) {
 		if event.Wake != nil && event.Wake.Current != nil {
 			seen[*event.Wake.Current] = true
 		}
-		if event.Wake != nil && event.Wake.Done && event.Phase == proto.GatewayPhaseIdle {
+		if event.Wake != nil && event.Wake.Done && event.Phase == gateway.PhaseIdle {
 			break
 		}
 	}
 	// Changes that follow each other within a write are sent as one event, so a phase that
 	// takes no time may never be seen as the current one: only the start is sure to be.
-	if !seen[proto.WakePhaseIDStart] {
+	if !seen[gateway.StepStart] {
 		t.Errorf("the stream showed these phases as current: %v", seen)
 	}
 
@@ -245,7 +270,7 @@ func TestStateSurvivesARestart(t *testing.T) {
 	h.shutdown()
 
 	h.run(sysClock(), testTimings())
-	eventually(t, "the first poll", func() bool { return h.status().VM == proto.VMStateStopped })
+	eventually(t, "the first poll", func() bool { return h.status().VM == gateway.VMStopped })
 	after := h.status()
 	if after.LastStop == nil || *after.LastStop != *before.LastStop || after.Typical != before.Typical || after.Typical.Restore.Samples != 1 {
 		t.Errorf("after the restart: last stop %+v, typical %+v", after.LastStop, after.Typical)
@@ -304,8 +329,7 @@ func TestGracefulShutdown(t *testing.T) {
 }
 
 // TestBinary runs the real devbox-gateway: without a config it must start, stay up, say so on
-// its health endpoint, and stop cleanly on SIGTERM. That is how Dokploy deploys it before
-// `devbox up` has run.
+// its health endpoint, and stop cleanly on SIGTERM, as before `devbox up` has configured it.
 func TestBinary(t *testing.T) {
 	bin := filepath.Join(t.TempDir(), "devbox-gateway")
 	build := exec.Command("go", "build", "-ldflags", "-X main.version=abc1234", "-o", bin, "./cmd/devbox-gateway")
@@ -341,7 +365,7 @@ func TestBinary(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var health proto.GatewayHealth
+	var health gateway.Health
 	_ = json.NewDecoder(resp.Body).Decode(&health)
 	resp.Body.Close()
 	if resp.StatusCode != 503 || !reflect.DeepEqual(health.Problems, []string{"not configured"}) {
@@ -358,7 +382,7 @@ func TestBinary(t *testing.T) {
 	if resp.StatusCode != 503 || !strings.Contains(string(body), `"unconfigured":true`) || !strings.Contains(string(body), "devbox is not set up yet") {
 		t.Errorf("page: HTTP %d %.300s", resp.StatusCode, body)
 	}
-	var status proto.GatewayStatus
+	var status gateway.Status
 	resp, _ = http.Get("http://" + address + "/__devbox/status")
 	_ = json.NewDecoder(resp.Body).Decode(&status)
 	resp.Body.Close()

@@ -3,13 +3,9 @@ package gateway_test
 import (
 	"bytes"
 	"crypto/rand"
-	"encoding/pem"
 	"fmt"
 	"io"
 	"net"
-	"net/http/httptest"
-	"net/http/httputil"
-	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -19,18 +15,17 @@ import (
 	"time"
 
 	"github.com/prabhask5/devbox/internal/gateway"
-	"github.com/prabhask5/devbox/tests/go/repo"
 )
 
-// openssh is a computer with the real OpenSSH client, set up as the setup script sets one up:
-// `ssh devbox` goes through `devbox-ssh proxy` to the gateway's SSH host behind a TLS front
-// that plays Traefik, and `ssh direct` to the gateway's TCP listener.
+// openssh is a computer with the real OpenSSH client and nothing else: `ssh devbox` goes
+// straight to the gateway's TCP listener, with the gateway's host key pinned.
 type openssh struct {
 	t      testing.TB
 	h      *harness
 	dir    string
 	config string
-	proxy  string // the ProxyCommand of `ssh devbox`
+	host   string // where the gateway's SSH listener is
+	port   string
 }
 
 func newOpenSSH(t testing.TB, h *harness) *openssh {
@@ -50,45 +45,26 @@ func newOpenSSH(t testing.TB, h *harness) *openssh {
 	}
 	t.Cleanup(func() { _ = os.RemoveAll(dir) })
 	o := &openssh{t: t, h: h, dir: dir, config: filepath.Join(dir, "config")}
-	client := filepath.Join(dir, "devbox-ssh")
-	build := exec.Command("go", "build", "-o", client, "./cmd/devbox-ssh")
-	build.Dir = repo.Root(t)
-	if out, err := build.CombinedOutput(); err != nil {
-		t.Fatalf("go build: %v\n%s", err, out)
-	}
 	key := filepath.Join(dir, "id_ed25519")
 	if out, err := exec.Command("ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-C", "me@laptop", "-f", key).CombinedOutput(); err != nil {
 		t.Fatalf("ssh-keygen: %v\n%s", err, out)
 	}
 	public, _ := os.ReadFile(key + ".pub")
 	fields := strings.Fields(string(public))
-	h.authorize(fields[0] + " " + fields[1] + " laptop paired 2026-03-04")
+	h.authorize(fields[0] + " " + fields[1] + " laptop")
 	known := filepath.Join(dir, "known_hosts")
 	if err := os.WriteFile(known, []byte("devbox.example.com "+h.hostKeyLine()+"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	// The front: TLS ends there, and the request goes on to the gateway with its Host.
-	target, _ := url.Parse(h.base)
-	front := httptest.NewTLSServer(&httputil.ReverseProxy{Rewrite: func(r *httputil.ProxyRequest) {
-		r.SetURL(target)
-		r.Out.Host = r.In.Host
-	}})
-	t.Cleanup(front.Close)
-	ca := filepath.Join(dir, "ca.pem")
-	if err := os.WriteFile(ca, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: front.Certificate().Raw}), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	o.proxy = fmt.Sprintf("env SSL_CERT_FILE=%s HTTPS_PROXY= https_proxy= 'NO_PROXY=*' %s proxy %s --header 'Host: devbox.example.com'", ca, client, front.URL)
-	host, port, _ := net.SplitHostPort(h.sshAddr)
-	common := fmt.Sprintf("  User %s\n  HostKeyAlias devbox.example.com\n  UserKnownHostsFile %s\n  StrictHostKeyChecking yes\n  IdentityFile %s\n  IdentitiesOnly yes\n  LogLevel ERROR\n", vmUser, known, key)
-	config := fmt.Sprintf("Host devbox\n  HostName devbox.example.com\n  ProxyCommand %s\n%s\nHost direct\n  HostName %s\n  Port %s\n%s",
-		o.proxy, common, host, port, common)
+	o.host, o.port, _ = net.SplitHostPort(h.sshAddr)
+	config := fmt.Sprintf("Host devbox\n  HostName %s\n  Port %s\n  User %s\n  HostKeyAlias devbox.example.com\n  UserKnownHostsFile %s\n  StrictHostKeyChecking yes\n  IdentityFile %s\n  IdentitiesOnly yes\n  LogLevel ERROR\n",
+		o.host, o.port, vmUser, known, key)
 	if err := os.WriteFile(o.config, []byte(config), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	// The key is in force within a poll of the gateway.
-	eventually(t, "the paired key to be in force", func() bool {
-		return exec.Command("ssh", "-F", o.config, "-o", "BatchMode=yes", "direct", "true").Run() == nil
+	eventually(t, "the key to be in force", func() bool {
+		return exec.Command("ssh", "-F", o.config, "-o", "BatchMode=yes", "devbox", "true").Run() == nil
 	})
 	return o
 }
@@ -105,11 +81,11 @@ func (o *openssh) run(stdin string, program string, args ...string) (stdout, std
 	return out.String(), errOut.String(), cmd.ProcessState.ExitCode()
 }
 
-func TestOpenSSHDoesWhatItDoesAgainstSSHDThroughBothEntries(t *testing.T) {
+func TestOpenSSHDoesWhatItDoesAgainstSSHDThroughTheGateway(t *testing.T) {
 	h := start(t)
 	o := newOpenSSH(t, h)
 	vmDir := h.vm.sshd.Dir
-	for _, alias := range []string{"devbox", "direct"} {
+	for _, alias := range []string{"devbox"} {
 		// A command, with its output, its errors and its exit status.
 		stdout, stderr, code := o.run("", "ssh", alias, "printf out; printf err >&2; exit 7")
 		if stdout != "out" || stderr != "err" || code != 7 {
@@ -153,14 +129,14 @@ func TestOpenSSHDoesWhatItDoesAgainstSSHDThroughBothEntries(t *testing.T) {
 			t.Errorf("%s: what sftp brought back is not what was sent", alias)
 		}
 	}
-	// A key that is not paired gets what sshd would say, and no further.
+	// A key that is not let in gets what sshd would say, and no further.
 	other := filepath.Join(o.dir, "other")
 	_ = exec.Command("ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", other).Run()
 	_, stderr, code := o.run("", "ssh", "-i", other, "-o", "IdentityFile="+other, "-o", "IdentitiesOnly=yes", "-o", "BatchMode=yes", "-o", "IdentityAgent=none", "-F", "/dev/null",
-		"-o", "ProxyCommand="+o.proxy,
-		"-o", "UserKnownHostsFile="+filepath.Join(o.dir, "known_hosts"), "-o", "HostKeyAlias=devbox.example.com", vmUser+"@devbox.example.com", "true")
+		"-p", o.port,
+		"-o", "UserKnownHostsFile="+filepath.Join(o.dir, "known_hosts"), "-o", "HostKeyAlias=devbox.example.com", vmUser+"@"+o.host, "true")
 	if code != 255 || !strings.Contains(stderr, "Permission denied (publickey)") {
-		t.Errorf("a key that is not paired: exit %d %q", code, stderr)
+		t.Errorf("a key that is not let in: exit %d %q", code, stderr)
 	}
 }
 
@@ -291,7 +267,7 @@ func TestOpenSSHForwardsPortsAndItsAgentThroughTheGateway(t *testing.T) {
 func TestOpenSSHIsShownTheWakeOfASleepingDevbox(t *testing.T) {
 	h := start(t, stoppedVM(true), withTimings(func(t *gateway.Timings) { t.SSHTimeout = 20 * time.Second }))
 	h.vm.sshd.Up.Store(true)
-	// Paired while the VM sleeps; newOpenSSH's first connection is what wakes it.
+	// Let in while the VM sleeps; newOpenSSH's first connection is what wakes it.
 	h.incus.SetInstance("devbox", "Running", false)
 	o := newOpenSSH(t, h)
 	put := func() { // asleep, with its memory saved

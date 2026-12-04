@@ -14,7 +14,6 @@
         "phases": {
           "start": 2400,
           "code": 300,
-          "hub": 200,
           "sync": 300
         },
         "samples": 7
@@ -23,7 +22,6 @@
         "phases": {
           "start": 4000,
           "code": 6000,
-          "hub": 2000,
           "sync": 10000
         },
         "samples": 0

@@ -1,22 +1,12 @@
 import { expect, test } from "@playwright/test";
 import type { APIRequestContext } from "@playwright/test";
-import {
-  AGENTS,
-  CODE,
-  WAKE_PASSWORD,
-  incus,
-  reset,
-  sessions,
-  set,
-  startSession,
-  typeInto,
-} from "./stack.ts";
+import { CODE, WAKE_PASSWORD, incus, reset, set } from "./stack.ts";
 
 interface Status {
   vm: string;
   phase: string;
   authed?: boolean;
-  idle?: { hubReasons: string[] };
+  idle?: { idleMs: number; gatewayIdleMs: number; limitMs: number };
   lastStop?: { reason: string; mode: string };
 }
 
@@ -36,19 +26,16 @@ async function wake(request: APIRequestContext) {
     .toBe("running idle polled");
 }
 
-const state = (request: APIRequestContext, id: string) => async () =>
-  (await sessions(request)).find((session) => session.id === id)?.state;
-
 test.beforeEach(async ({ request }) => {
   await reset(request);
 });
 
-// Scenario 3: no traffic and an idle hub → the gateway puts the VM to
-// sleep with its memory saved → a request of the app gets the asleep status → the app wakes it.
-test("an idle devbox is put to sleep, and the app wakes it", async ({ request }) => {
+// No traffic → the gateway puts the VM to sleep with its memory saved → a request that is not a
+// page load gets the asleep status and wakes nothing → an explicit wake brings it back.
+test("an idle devbox is put to sleep, and a wake brings it back", async ({ request }) => {
   await wake(request);
-  // Awake, the app's requests reach the hub, which wants its own sign-in.
-  expect((await request.get(`${AGENTS}/api/state`)).status()).toBe(401);
+  // Awake, requests reach code-server.
+  expect((await request.get(`${CODE}/api/state`)).status()).toBe(200);
 
   await set(request, { idle: "1s" });
   await expect.poll(async () => (await incus(request)).status).toBe("Stopped");
@@ -56,7 +43,7 @@ test("an idle devbox is put to sleep, and the app wakes it", async ({ request })
   expect(stopped.stateful).toBe(true);
   expect(stopped.stateChanges?.at(-1)).toEqual({ action: "stop", stateful: true, timeout: 120 });
 
-  const asleep = await request.get(`${AGENTS}/api/state`);
+  const asleep = await request.get(`${CODE}/api/state`);
   expect(asleep.status()).toBe(503);
   const body = (await asleep.json()) as Status;
   expect(body).toMatchObject({
@@ -70,51 +57,12 @@ test("an idle devbox is put to sleep, and the app wakes it", async ({ request })
   expect((await incus(request)).status).toBe("Stopped");
 
   await set(request, { idle: "15m" });
-  expect((await request.post(`${AGENTS}/__devbox/wake`, { data: {} })).status()).toBe(202);
+  expect((await request.post(`${CODE}/__devbox/wake`, { data: {} })).status()).toBe(202);
   await expect.poll(async () => (await status(request)).vm).toBe("running");
-  await expect.poll(async () => (await request.get(`${AGENTS}/api/state`)).status()).toBe(401);
+  await expect.poll(async () => (await request.get(`${CODE}/api/state`)).status()).toBe(200);
   expect((await incus(request)).stateChanges?.at(-1)).toEqual({
     action: "start",
     stateful: true,
     timeout: -1,
-  });
-});
-
-// Scenario 4: an agent that is working keeps the VM awake; one that waits for the owner does not.
-test("a working agent keeps the devbox awake, one waiting for an answer does not", async ({
-  request,
-}) => {
-  await wake(request);
-  const session = await startSession(request, {
-    agent: "claude",
-    cwd: "devbox",
-    prompt: "a long job",
-  });
-  expect(session.name).toBe("claude-devbox");
-  await expect.poll(state(request, session.id)).toBe("working");
-
-  await set(request, { idle: "1s" });
-  await expect
-    .poll(async () => (await status(request)).idle?.hubReasons)
-    .toEqual(["claude working in claude-devbox"]);
-  // Several idle periods pass and the VM is still up.
-  await new Promise((resolve) => setTimeout(resolve, 3000));
-  expect((await incus(request)).status).toBe("Running");
-  expect(await state(request, session.id)()).toBe("working");
-
-  // The agent asks for permission: it now waits for the owner, and the VM may sleep.
-  await typeInto(request, session.id, "ask");
-  await expect.poll(state(request, session.id)).toBe("needs_input");
-  await expect.poll(async () => (await incus(request)).status).toBe("Stopped");
-  expect((await status(request)).lastStop?.mode).toBe("stateful");
-
-  // It is still at the same prompt when the devbox comes back.
-  await set(request, { idle: "15m" });
-  expect((await request.post(`${CODE}/__devbox/wake`, { data: {} })).status()).toBe(202);
-  await expect.poll(async () => (await status(request)).vm).toBe("running");
-  const waiting = (await sessions(request)).find((candidate) => candidate.id === session.id);
-  expect(waiting).toMatchObject({
-    state: "needs_input",
-    waitingFor: "Permission to use Bash: cargo test",
   });
 });

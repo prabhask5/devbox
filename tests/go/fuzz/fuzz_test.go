@@ -1,11 +1,9 @@
-// Package fuzz_test holds the fuzz targets for what devbox parses from outside itself: the
-// headers of a request, a cookie, an agent's event, a line of sync progress and the config
-// files. Their seeds run with every `go test`; `go test -fuzz
-// FuzzAgentEvent ./tests/go/fuzz` searches further.
+// Package fuzz_test holds the fuzz targets for what the gateway parses from outside itself:
+// the headers of a request, a cookie and the config files. Their seeds run with every
+// `go test`; `go test -fuzz FuzzConfig ./tests/go/fuzz` searches further.
 package fuzz_test
 
 import (
-	"encoding/json"
 	"net/http"
 	"net/url"
 	"os"
@@ -17,7 +15,6 @@ import (
 
 	"github.com/prabhask5/devbox/internal/config"
 	"github.com/prabhask5/devbox/internal/httpx"
-	"github.com/prabhask5/devbox/internal/proto"
 	"github.com/prabhask5/devbox/tests/go/repo"
 )
 
@@ -41,7 +38,7 @@ func seeds(f *testing.F, pattern string) {
 // origin whatever a client or a proxy might put in the headers.
 func FuzzRequestHeaders(f *testing.F) {
 	f.Add("code.example.com", "", "", "", "", "", "192.0.2.7:4711")
-	f.Add("10.0.0.1:8080", "Agents.Example.com:443", "198.51.100.1, 10.0.0.2", "203.0.113.9", "https://agents.example.com", "application/json; charset=utf-8", "10.0.0.2:1")
+	f.Add("10.0.0.1:8080", "Code.Example.com:443", "198.51.100.1, 10.0.0.2", "203.0.113.9", "https://code.example.com", "application/json; charset=utf-8", "10.0.0.2:1")
 	f.Add("[::1]:8080", "a.example.com, b.example.com", " ,", "", "null", "text/plain", "@")
 	f.Add("", ",", "", "::1", "https://evil.example/\\@code.example.com", "application/json;", "")
 	f.Add("code.example.com", "", "", "", "//code.example.com", "APPLICATION/JSON", "[::1]:9")
@@ -106,59 +103,10 @@ func FuzzCookie(f *testing.F) {
 	})
 }
 
-// again decodes what was decoded and encoded once more: what a build reads, it also writes in
-// a form it reads.
-func again[T any](t *testing.T, first *T, contract string, version int) {
-	t.Helper()
-	data, err := json.Marshal(first)
-	if err != nil {
-		t.Fatalf("%s: what was read cannot be written: %v", contract, err)
-	}
-	if _, err := proto.Decode[T](data, contract, version, "fuzz"); err != nil {
-		t.Errorf("%s: what was read and written again is refused: %v\n%s", contract, err, data)
-	}
-}
-
-// FuzzAgentEvent gives the hub's socket whatever a hook might send.
-func FuzzAgentEvent(f *testing.F) {
-	seeds(f, "contracts/examples/agent-event*.json")
-	f.Add([]byte(`{"v": 1}`))
-	f.Add([]byte(`{"v": 1, "agent": "claude", "cwd": "/", "event": "Nope", "payload": null, "ts": 1}`))
-	f.Add([]byte(`{"v": 2, "agent": "claude"}`))
-	f.Add([]byte(`{"v": "1"}`))
-	f.Add([]byte(`[]`))
-	f.Add([]byte(``))
-	f.Add([]byte(`{"v": 1, "agent": "claude", "cwd": "/", "event": "Stop", "payload": {"a": {"b": [1e999]}}, "ts": -1}`))
-	f.Fuzz(func(t *testing.T, data []byte) {
-		event, err := proto.Decode[proto.AgentEvent](data, "agent-event", proto.AgentEventVersion, "fuzz")
-		if err != nil {
-			return
-		}
-		again(t, event, "agent-event", proto.AgentEventVersion)
-	})
-}
-
-// FuzzSyncProgress gives the hub whatever `devbox sync --json` might print on a line.
-func FuzzSyncProgress(f *testing.F) {
-	seeds(f, "contracts/examples/sync-progress*.json")
-	f.Add([]byte(`{"v": 1, "type": "repo"}`))
-	f.Add([]byte(`{"v": 1, "type": "nope"}`))
-	f.Add([]byte(`{"v": 1, "type": "start", "total": -3}`))
-	f.Add([]byte(`Cloning into 'devbox'...`))
-	f.Add([]byte(`{`))
-	f.Fuzz(func(t *testing.T, data []byte) {
-		progress, err := proto.Decode[proto.SyncProgress](data, "sync-progress", proto.SyncProgressVersion, "fuzz")
-		if err != nil {
-			return
-		}
-		again(t, progress, "sync-progress", proto.SyncProgressVersion)
-	})
-}
-
 // FuzzConfig gives every config parser whatever a file might hold: each answers with a
 // config or with an error that says what is wrong, never with both or neither.
 func FuzzConfig(f *testing.F) {
-	seeds(f, "tests/fixtures/config/*.toml")
+	seeds(f, "tests/fixtures/config/host*.toml")
 	f.Add([]byte("version = 1\n[vm]\naddress = \"\x00\"\n"))
 	f.Add([]byte("version = 99999999999999999999\n"))
 	f.Add([]byte("[[[\n"))
@@ -173,13 +121,7 @@ func FuzzConfig(f *testing.F) {
 		}
 		host, _, err := config.Host("devbox.toml", data)
 		check("host", host == nil, err)
-		hostSecrets, _, err := config.HostSecrets("secrets.toml", data)
+		hostSecrets, _, err := config.HostSecretsFile("secrets.toml", data)
 		check("host secrets", hostSecrets == nil, err)
-		hub, _, err := config.Hub("hub.toml", data)
-		check("hub", hub == nil, err)
-		hubSecrets, _, err := config.HubSecrets("hub.secrets.toml", data)
-		check("hub secrets", hubSecrets == nil, err)
-		manifest, _, err := config.DotfilesManifest("devbox.toml", data)
-		check("dotfiles manifest", manifest == nil, err)
 	})
 }

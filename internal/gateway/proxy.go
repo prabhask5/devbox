@@ -15,7 +15,6 @@ import (
 	"time"
 
 	"github.com/prabhask5/devbox/internal/httpx"
-	"github.com/prabhask5/devbox/internal/proto"
 )
 
 // newForwarder returns a reverse proxy to one of the VM's services. The target is read from
@@ -79,7 +78,7 @@ func (copyBuffers) Put(buffer []byte) { bufferPool.Put((*[32 << 10]byte)(buffer)
 func (g *Gateway) upstreamFailed(w http.ResponseWriter, r *http.Request, _ error) {
 	g.requestPoll()
 	if isPage(r) {
-		g.serveBoot(w, r, g.settings(), bootData{UpstreamDown: true}, http.StatusBadGateway)
+		g.serveBoot(w, r, bootData{UpstreamDown: true}, http.StatusBadGateway)
 		return
 	}
 	writeJSON(w, http.StatusBadGateway, map[string]string{"error": "devbox upstream not responding"})
@@ -90,24 +89,13 @@ func isPage(r *http.Request) bool {
 }
 
 // countsAsActivity reports whether a proxied request shows the owner is using the devbox.
-// Health checks, the hub's long-lived streams and what an installed app fetches by itself do
+// Health checks and what a browser fetches by itself (a service worker, a web manifest) do
 // not, so an open tab cannot keep the VM awake.
 func countsAsActivity(path string) bool {
-	switch {
-	case path == "/healthz", path == "/sw.js", path == "/api/stream",
-		strings.HasPrefix(path, "/devbox/"), strings.HasPrefix(path, "/manifest"):
-		return false
-	case strings.HasPrefix(path, "/api/sessions/") && strings.HasSuffix(path, "/screen"):
-		return strings.Count(path, "/") != 4 // exactly /api/sessions/<id>/screen is the stream
-	}
-	return true
+	return path != "/healthz" && path != "/sw.js" && !strings.HasPrefix(path, "/manifest")
 }
 
 func (g *Gateway) serveHTTP(w http.ResponseWriter, r *http.Request) {
-	if strings.HasPrefix(r.URL.Path, "/__devbox/ssh/") {
-		g.serveSSHAPI(w, r)
-		return
-	}
 	if strings.HasPrefix(r.URL.Path, "/__devbox/") {
 		g.serveDevbox(w, r)
 		return
@@ -115,41 +103,31 @@ func (g *Gateway) serveHTTP(w http.ResponseWriter, r *http.Request) {
 	s := g.settings()
 	if s == nil {
 		if isPage(r) {
-			g.serveBoot(w, r, nil, bootData{Unconfigured: true}, http.StatusServiceUnavailable)
+			g.serveBoot(w, r, bootData{Unconfigured: true}, http.StatusServiceUnavailable)
 			return
 		}
 		g.serveUnavailable(w, r, nil)
 		return
 	}
 
-	// The SSH host is never proxied: it is the gateway's own SSH server and what goes with it.
-	if httpx.RequestHost(r) == hostOf(s.host.Hosts.SSH) {
-		g.serveSSHHost(w, r)
-		return
-	}
-
-	forward, ready := g.toCode, false
-	toHub := httpx.RequestHost(r) == *s.host.Hosts.Agents
-	if toHub {
-		forward = g.toHub
-	}
+	ready := false
 	v := g.view.Load()
 	if v.running {
 		switch v.phase {
-		case proto.GatewayPhaseIdle:
+		case PhaseIdle:
 			ready = true
-		case proto.GatewayPhaseWaking:
-			// Assets and WebSockets flow as soon as the service answers, while pages still
+		case PhaseWaking:
+			// Assets and WebSockets flow as soon as code-server answers, while pages still
 			// show the boot screen until the wake (repo sync included) is done.
-			ready = toHub && v.hubReady || !toHub && v.codeReady
+			ready = v.codeReady
 		}
 	}
-	if isPage(r) && (!ready || v.phase == proto.GatewayPhaseWaking && !g.skips(r, v.wakeID)) {
+	if isPage(r) && (!ready || v.phase == PhaseWaking && !g.skips(r, v.wakeID)) {
 		authed := g.authed(r, s)
 		if authed {
 			g.RequestWake("page load " + httpx.RequestHost(r))
 		}
-		g.serveBoot(w, r, s, bootData{NeedsAuth: !authed}, http.StatusOK)
+		g.serveBoot(w, r, bootData{NeedsAuth: !authed}, http.StatusOK)
 		return
 	}
 	if !ready {
@@ -178,7 +156,7 @@ func (g *Gateway) serveHTTP(w http.ResponseWriter, r *http.Request) {
 		g.connMu.Unlock()
 		cancel()
 	}()
-	forward.ServeHTTP(w, r.WithContext(ctx))
+	g.toCode.ServeHTTP(w, r.WithContext(ctx))
 }
 
 // endFlights ends every proxied request that is still being answered.
@@ -195,8 +173,7 @@ func (g *Gateway) skips(r *http.Request, wakeID string) bool {
 	return err == nil && cookie.Value == wakeID
 }
 
-// serveUnavailable answers a request that cannot be proxied with the gateway status, so the
-// agents app can show its own asleep screen.
+// serveUnavailable answers a request that cannot be proxied with the gateway status.
 func (g *Gateway) serveUnavailable(w http.ResponseWriter, r *http.Request, s *settings) {
 	status := g.status()
 	authed := g.authed(r, s)

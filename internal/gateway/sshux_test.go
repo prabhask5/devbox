@@ -4,8 +4,6 @@ import (
 	"strings"
 	"testing"
 	"time"
-
-	"github.com/prabhask5/devbox/internal/proto"
 )
 
 // Every transcript is what a terminal receives, byte for byte: the sequence of views a wake
@@ -47,7 +45,7 @@ func check(t *testing.T, got, want string) {
 }
 
 func TestTheTranscriptOfARestore(t *testing.T) {
-	restore := proto.WakeKindRestore
+	restore := WakeRestore
 	got := transcript(xterm,
 		bootView{Kind: restore, ETA: ms(6800), VM: active(0, 5800)},
 		bootView{Kind: restore, ETA: ms(6800), VM: active(2100, 3700)},
@@ -68,7 +66,7 @@ func TestTheTranscriptOfARestore(t *testing.T) {
 }
 
 func TestTheTranscriptOfAColdBoot(t *testing.T) {
-	cold := proto.WakeKindCold
+	cold := WakeCold
 	got := transcript(xterm,
 		bootView{Kind: cold, ETA: ms(22000), VM: active(100, 20900)},
 		bootView{Kind: cold, ETA: ms(22000), VM: done(18200), SSH: active(3000, 0)},
@@ -85,7 +83,7 @@ func TestTheTranscriptOfAColdBoot(t *testing.T) {
 
 // A wake that was already running when the connection came is shown from where it is.
 func TestTheTranscriptOfAWakeThatWasUnderWay(t *testing.T) {
-	restore := proto.WakeKindRestore
+	restore := WakeRestore
 	got := transcript(xterm,
 		bootView{Kind: restore, Joined: true, ETA: ms(1000), VM: done(0), SSH: active(200, 800)},
 		bootView{Kind: restore, Joined: true, ETA: ms(1000), VM: done(0), SSH: done(700), Ready: true, Total: ms(700)},
@@ -99,7 +97,7 @@ func TestTheTranscriptOfAWakeThatWasUnderWay(t *testing.T) {
 }
 
 func TestTheTranscriptOfAFailureAndOfATimeout(t *testing.T) {
-	restore := proto.WakeKindRestore
+	restore := WakeRestore
 	screen := &bootScreen{term: xterm}
 	failed := screen.draw(bootView{Kind: restore, ETA: ms(6800), VM: active(900, 4900)}) +
 		screen.draw(bootView{Kind: restore, ETA: ms(6800), VM: bootPhase{State: phaseFailed, Error: `incus: Failed to start device "eth0"`}}) +
@@ -126,7 +124,7 @@ func TestTheTranscriptOfAFailureAndOfATimeout(t *testing.T) {
 
 // A dumb terminal cannot redraw a line or show colour: each phase is one line, when it is over.
 func TestTheTranscriptOnADumbTerminal(t *testing.T) {
-	restore := proto.WakeKindRestore
+	restore := WakeRestore
 	dumb := terminalOf("dumb", map[string]string{"LC_ALL": "en_US.UTF-8"})
 	got := transcript(dumb,
 		bootView{Kind: restore, ETA: ms(6800), VM: active(0, 5800)},
@@ -146,7 +144,7 @@ func TestTheTranscriptOnADumbTerminal(t *testing.T) {
 
 // Without a UTF-8 locale the symbols are plain characters.
 func TestTheTranscriptWithoutUTF8(t *testing.T) {
-	restore := proto.WakeKindRestore
+	restore := WakeRestore
 	ascii := terminalOf("vt100", map[string]string{"LANG": "C"})
 	got := transcript(ascii,
 		bootView{Kind: restore, ETA: ms(6800), VM: active(2100, 3700)},

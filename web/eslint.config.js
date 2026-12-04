@@ -3,13 +3,7 @@ import tseslint from "typescript-eslint";
 
 export default tseslint.config(
   {
-    ignores: [
-      "**/node_modules/",
-      "**/dist/",
-      "**/test-results/",
-      "**/playwright-report/",
-      "web/shared/src/proto/",
-    ],
+    ignores: ["**/node_modules/", "**/dist/", "**/test-results/", "**/playwright-report/"],
   },
   js.configs.recommended,
   ...tseslint.configs.strictTypeChecked,

@@ -37,8 +37,8 @@ while IFS= read -r f; do
   s=$(wc -c <"$f")
   (( s > 1048576 )) && problem "file over 1 MB: $f ($((s/1024)) KB)"
 done <<<"$files"
-hits=$(git ls-files -s | awk '$1 == "100755" {print $4}' | grep -vE '^(scripts|deploy|\.githooks)/' || true)
-[[ -n $hits ]] && problem "executable files outside scripts/, deploy/, .githooks/:"$'\n'"$hits"
+hits=$(git ls-files -s | awk '$1 == "100755" {print $4}' | grep -vE '^(scripts|\.githooks)/' || true)
+[[ -n $hits ]] && problem "executable files outside scripts/, .githooks/:"$'\n'"$hits"
 
 # 4. skipped tests must say why
 tests=$(echo "$files" | grep -E '^tests/' | grep -vE "$self" || true)
@@ -74,7 +74,7 @@ elif [[ ${HYGIENE_DENYLIST_REQUIRED:-} == 1 ]]; then
 else
   echo "HYGIENE_DENYLIST is not set: personal identifiers are not looked for in this run"
 fi
-allowed='^(README\.md|CLAUDE\.md|ARCHITECTURE\.md|LICENSE|contracts|cmd|internal|crates|web|deploy|docs|tests|scripts|\.github|go\.mod|go\.sum|Cargo\.toml|Cargo\.lock|rust-toolchain\.toml|rustfmt\.toml|clippy\.toml|deny\.toml|\.golangci\.yml|budgets\.toml|\.gitignore|\.gitattributes|\.editorconfig|\.node-version|\.githooks|install\.sh)$'
+allowed='^(README\.md|CLAUDE\.md|ARCHITECTURE\.md|LICENSE|REDESIGN\.md|cmd|internal|crates|web|docs|tests|scripts|\.github|go\.mod|go\.sum|Cargo\.toml|Cargo\.lock|rust-toolchain\.toml|rustfmt\.toml|clippy\.toml|deny\.toml|\.golangci\.yml|budgets\.toml|\.gitignore|\.gitattributes|\.editorconfig|\.node-version|\.githooks|install\.sh)$'
 hits=$(echo "$files" | cut -d/ -f1 | sort -u | grep -vE "$allowed" || true)
 [[ -n $hits ]] && problem "unexpected top-level paths:"$'\n'"$hits"
 

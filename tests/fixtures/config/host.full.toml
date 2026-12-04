@@ -2,12 +2,10 @@ version = 1
 instance = "devbox"                 # Incus instance name
 domain = "example.com"
 [hosts]
-code = "code.example.com"           # defaults: code.<domain>, agents.<domain>
-agents = "agents.example.com"
+code = "code.example.com"           # default: code.<domain>
 [vm]
 address = "10.77.0.10"              # static address on the Incus bridge
 code_port = 8080
-hub_port = 8090
 ssh_port = 22
 [sleep]
 idle = "15m"
@@ -23,7 +21,3 @@ provider = "traefik-file"           # traefik-file | none
 file = "/etc/dokploy/traefik/dynamic/devbox.yml"
 entrypoint = "websecure"
 service_url = "http://devbox-gateway:8080"
-[deploy]
-repo = "you/devbox"                  # where GitHub Deployments for the hub are read from
-hub_environment = "agents-hub"
-wake_to_deploy = false

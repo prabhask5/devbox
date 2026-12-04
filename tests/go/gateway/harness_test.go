@@ -26,7 +26,6 @@ import (
 	"golang.org/x/crypto/argon2"
 
 	"github.com/prabhask5/devbox/internal/gateway"
-	"github.com/prabhask5/devbox/internal/proto"
 	"github.com/prabhask5/devbox/internal/sys"
 	incusfake "github.com/prabhask5/devbox/tests/fakes/incus"
 	"github.com/prabhask5/devbox/tests/fakes/sshd"
@@ -37,11 +36,9 @@ import (
 const vmUser = "dev"
 
 const (
-	codeHost   = "code.example.com"
-	agentsHost = "agents.example.com"
-	wakePass   = "FAKE-password"
-	hubToken   = "FAKE-hub-token"
-	cookieKey  = "FAKE-cookie-secret"
+	codeHost  = "code.example.com"
+	wakePass  = "FAKE-password"
+	cookieKey = "FAKE-cookie-secret"
 )
 
 // cheapHash is an argon2id hash of the wake password with parameters small enough that tests
@@ -52,33 +49,19 @@ var cheapHash = func() string {
 	return fmt.Sprintf("$argon2id$v=19$m=64,t=1,p=1$%s$%s", base64.RawStdEncoding.EncodeToString(salt), base64.RawStdEncoding.EncodeToString(hash))
 }()
 
-// appPass is the agents app's password, whose hash the host keeps too: pairing asks for it.
-const appPass = "FAKE-app-password"
-
-var cheapAppHash = func() string {
-	salt := []byte("FAKEsaltFAKEsalt")
-	hash := argon2.IDKey([]byte(appPass), salt, 1, 64, 1, 32)
-	return fmt.Sprintf("$argon2id$v=19$m=64,t=1,p=1$%s$%s", base64.RawStdEncoding.EncodeToString(salt), base64.RawStdEncoding.EncodeToString(hash))
-}()
-
-// fakeVM stands in for what runs inside the VM: code-server, the hub and sshd. Its services
+// fakeVM stands in for what runs inside the VM: code-server and sshd. Its services
 // answer only while the fake Incus says the instance is running, and only when switched on.
 type fakeVM struct {
 	t     testing.TB
 	incus *incusfake.Server
 
-	code, hub *httptest.Server
-	sshd      *sshd.Server // a real SSH server; with Up off its port accepts and sends no banner
+	code *httptest.Server
+	sshd *sshd.Server // a real SSH server; with Up off its port accepts and sends no banner
 
-	codeUp, hubUp atomic.Bool
+	codeUp atomic.Bool
 
 	mu          sync.Mutex
-	hubStatus   proto.HubStatus
-	wakes       []proto.HubWake // bodies of POST /devbox/wake
-	syncPolls   int             // status polls after which the sync run is done
-	noSyncRun   bool            // POST /devbox/wake answers without a run
-	requests    []string        // "METHOD host path" of every proxied request seen by a service
-	hubVersion  int             // the "v" the hub reports
+	requests    []string // "METHOD host path" of every proxied request seen by a service
 	codeHandler http.Handler
 }
 
@@ -117,14 +100,8 @@ func (vm *fakeVM) seen(request string) int {
 }
 
 func newFakeVM(t testing.TB, incus *incusfake.Server) *fakeVM {
-	vm := &fakeVM{t: t, incus: incus, hubVersion: proto.HubStatusVersion}
+	vm := &fakeVM{t: t, incus: incus}
 	vm.codeUp.Store(true)
-	vm.hubUp.Store(true)
-	vm.hubStatus = proto.HubStatus{
-		Version: "hub-commit", Uptime: 100,
-		Idle: proto.HubIdle{Busy: false, Reasons: []string{}, IdleSeconds: 0},
-		Sync: proto.SyncState{State: proto.SyncStateStateIdle, Results: []proto.SyncResult{}},
-	}
 
 	code := http.NewServeMux()
 	code.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { fmt.Fprint(w, `{"status":"alive"}`) })
@@ -159,7 +136,7 @@ func newFakeVM(t testing.TB, incus *incusfake.Server) *fakeVM {
 			}
 		}
 	})
-	// A stream that never ends by itself, like the hub's.
+	// A stream that never ends by itself.
 	code.HandleFunc("GET /forever", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/event-stream")
 		fmt.Fprint(w, "data: open\n\n")
@@ -175,63 +152,11 @@ func newFakeVM(t testing.TB, incus *incusfake.Server) *fakeVM {
 	vm.codeHandler = code
 	vm.code = httptest.NewServer(vm.guard(&vm.codeUp, "code", code))
 
-	hub := http.NewServeMux()
-	bearer := func(next http.HandlerFunc) http.HandlerFunc {
-		return func(w http.ResponseWriter, r *http.Request) {
-			if r.Header.Get("Authorization") != "Bearer "+hubToken {
-				http.Error(w, "unauthorized", http.StatusUnauthorized)
-				return
-			}
-			next(w, r)
-		}
-	}
-	hub.HandleFunc("GET /devbox/status", bearer(func(w http.ResponseWriter, _ *http.Request) {
-		vm.mu.Lock()
-		defer vm.mu.Unlock()
-		status := vm.hubStatus
-		status.V = vm.hubVersion
-		if status.Sync.State == proto.SyncStateStateRunning {
-			if vm.syncPolls--; vm.syncPolls <= 0 {
-				vm.hubStatus.Sync.State = proto.SyncStateStateDone
-				vm.hubStatus.Sync.Done = vm.hubStatus.Sync.Total
-				status = vm.hubStatus
-				status.V = vm.hubVersion
-			}
-		}
-		_ = json.NewEncoder(w).Encode(status)
-	}))
-	hub.HandleFunc("POST /devbox/wake", bearer(func(w http.ResponseWriter, r *http.Request) {
-		var wake proto.HubWake
-		_ = json.NewDecoder(r.Body).Decode(&wake)
-		vm.mu.Lock()
-		defer vm.mu.Unlock()
-		vm.wakes = append(vm.wakes, wake)
-		if vm.noSyncRun {
-			fmt.Fprint(w, `{"v": 1}`)
-			return
-		}
-		run := fmt.Sprintf("s-%d", len(vm.wakes))
-		vm.hubStatus.Sync = proto.SyncState{
-			RunID: &run, State: proto.SyncStateStateRunning, Total: 2, Done: 1,
-			Results: []proto.SyncResult{{Name: "dotfiles", Status: proto.SyncStatusCurrent, Detail: "up to date"}},
-		}
-		_ = json.NewEncoder(w).Encode(proto.HubWakeResponse{V: proto.HubWakeResponseVersion, RunID: run})
-	}))
-	hub.HandleFunc("GET /{$}", func(w http.ResponseWriter, _ *http.Request) { fmt.Fprint(w, "<html>agents app</html>") })
-	hub.HandleFunc("GET /api/state", func(w http.ResponseWriter, _ *http.Request) { fmt.Fprint(w, `{"sessions": []}`) })
-	hub.HandleFunc("GET /api/stream", func(w http.ResponseWriter, _ *http.Request) { fmt.Fprint(w, "data: {}\n\n") })
-	hub.HandleFunc("GET /api/sessions/{id}/screen", func(w http.ResponseWriter, _ *http.Request) { fmt.Fprint(w, "data: {}\n\n") })
-	hub.HandleFunc("GET /sw.js", func(w http.ResponseWriter, _ *http.Request) { fmt.Fprint(w, "// worker") })
-	hub.HandleFunc("GET /manifest.webmanifest", func(w http.ResponseWriter, _ *http.Request) { fmt.Fprint(w, "{}") })
-	vm.hub = httptest.NewServer(vm.guard(&vm.hubUp, "hub", hub))
-
 	vm.sshd = sshd.Start(t, vmUser)
 	vm.sshd.SetRunning(vm.running)
 	t.Cleanup(func() {
 		vm.code.CloseClientConnections()
-		vm.hub.CloseClientConnections()
 		vm.code.Close()
-		vm.hub.Close()
 	})
 	return vm
 }
@@ -247,13 +172,11 @@ func port(t testing.TB, address string) string {
 
 // harness is a gateway under test with everything around it faked.
 type harness struct {
-	t         testing.TB
-	incus     *incusfake.Server
-	vm        *fakeVM
-	gw        *gateway.Gateway
-	clock     *sys.FakeClock // nil when the gateway runs on the real clock
-	github    string         // the GitHub API the gateway reads deployments from; "" is the real one
-	clientDir string         // the devbox-ssh builds the SSH host serves
+	t     testing.TB
+	incus *incusfake.Server
+	vm    *fakeVM
+	gw    *gateway.Gateway
+	clock *sys.FakeClock // nil when the gateway runs on the real clock
 	// vmForgetsGateway leaves the gateway's key out of the VM, as before `devbox up` put it there.
 	vmForgetsGateway bool
 
@@ -272,7 +195,6 @@ type setup struct {
 	fakeClock  bool
 	configured bool
 	timings    func(*gateway.Timings)
-	github     string
 	history    string // content of history.json before the gateway starts
 	codeDown   bool   // code-server does not answer until the test says so
 }
@@ -289,9 +211,6 @@ func unconfigured() option                        { return func(s *setup) { s.co
 func withHistory(json string) option              { return func(s *setup) { s.history = json } }
 func withTimings(f func(*gateway.Timings)) option { return func(s *setup) { s.timings = f } }
 
-// withGitHub makes the gateway read deployments from a fake GitHub.
-func withGitHub(api string) option { return func(s *setup) { s.github = api } }
-
 func testTimings() gateway.Timings {
 	t := gateway.DefaultTimings()
 	t.Poll = 25 * time.Millisecond
@@ -299,8 +218,6 @@ func testTimings() gateway.Timings {
 	t.Probe = 5 * time.Millisecond
 	t.ProbeTimeout = 500 * time.Millisecond
 	t.CodeTimeout = 400 * time.Millisecond
-	t.HubTimeout = 300 * time.Millisecond
-	t.SyncPoll = 5 * time.Millisecond
 	t.SSHTimeout = 3 * time.Second
 	t.StopTimeout = time.Second
 	t.IncusWait = 5 * time.Second
@@ -356,7 +273,7 @@ func start(t testing.TB, options ...option) *harness {
 	for _, option := range options {
 		option(&s)
 	}
-	h := &harness{t: t, incus: incusfake.StartT(t), configDir: t.TempDir(), stateDir: t.TempDir(), clientDir: t.TempDir(), logs: &syncBuffer{}}
+	h := &harness{t: t, incus: incusfake.StartT(t), configDir: t.TempDir(), stateDir: t.TempDir(), logs: &syncBuffer{}}
 	h.incus.SetInstance("devbox", s.vmStatus, s.stateful)
 	h.vm = newFakeVM(t, h.incus)
 	h.vm.codeUp.Store(!s.codeDown)
@@ -378,7 +295,6 @@ func start(t testing.TB, options ...option) *harness {
 		h.clock = sys.NewFakeClock(time.Date(2026, 3, 4, 5, 6, 7, 0, time.UTC))
 		clock = h.clock
 	}
-	h.github = s.github
 	h.run(clock, timings)
 	t.Cleanup(h.shutdown)
 	return h
@@ -397,7 +313,6 @@ func (h *harness) run(clock sys.Clock, timings gateway.Timings) {
 	h.base, h.sshAddr = "http://"+httpListener.Addr().String(), sshListener.Addr().String()
 	h.gw = gateway.New(gateway.Options{
 		ConfigDir: h.configDir, StateDir: h.stateDir, IncusSocket: h.incus.Socket(), Version: "test-commit",
-		GitHubAPI: h.github, SSHClientDir: h.clientDir,
 		HTTP: httpListener, SSH: sshListener, FS: sys.OS(), Clock: clock, Timings: timings,
 		Log: slog.New(slog.NewTextHandler(h.logs, nil)),
 	})
@@ -443,18 +358,17 @@ domain = "example.com"
 [vm]
 address = "127.0.0.1"
 code_port = %s
-hub_port = %s
 ssh_port = %s
 ssh_host_key = %q
 [provision]
 user = %q
-%s`, port(h.t, h.vm.code.URL), port(h.t, h.vm.hub.URL), port(h.t, h.vm.sshd.Addr()), h.vm.sshd.HostKey(), vmUser, extra)
+%s`, port(h.t, h.vm.code.URL), port(h.t, h.vm.sshd.Addr()), h.vm.sshd.HostKey(), vmUser, extra)
 	h.writeFile(filepath.Join(h.configDir, "devbox.toml"), config, 0o644)
 }
 
 func (h *harness) writeSecrets(hash string, mode os.FileMode) {
 	h.t.Helper()
-	secrets := fmt.Sprintf("version = 1\nwake_password_hash = '%s'\ncookie_secret = %q\nhub_token = %q\napp_password_hash = '%s'\n", hash, cookieKey, hubToken, cheapAppHash)
+	secrets := fmt.Sprintf("version = 1\nwake_password_hash = '%s'\ncookie_secret = %q\n", hash, cookieKey)
 	h.writeFile(filepath.Join(h.configDir, "secrets.toml"), secrets, mode)
 }
 
@@ -564,16 +478,16 @@ func cookieFrom(t testing.TB, resp response, name string) string {
 	return ""
 }
 
-func (h *harness) status() proto.GatewayStatus {
+func (h *harness) status() gateway.Status {
 	h.t.Helper()
-	var status proto.GatewayStatus
+	var status gateway.Status
 	h.get(codeHost, "/__devbox/status").json(h.t, &status)
 	return status
 }
 
-func (h *harness) health() proto.GatewayHealth {
+func (h *harness) health() gateway.Health {
 	h.t.Helper()
-	var health proto.GatewayHealth
+	var health gateway.Health
 	h.get(codeHost, "/__devbox/health").json(h.t, &health)
 	return health
 }
@@ -607,17 +521,17 @@ func (h *harness) awake() {
 	h.t.Helper()
 	eventually(h.t, "the gateway to see the running VM", func() bool {
 		status := h.status()
-		return status.VM == proto.VMStateRunning && status.Idle != nil
+		return status.VM == gateway.VMRunning && status.Idle != nil
 	})
 }
 
 // wakeDone waits for the wake in progress to end and returns it.
-func (h *harness) wakeDone() proto.Wake {
+func (h *harness) wakeDone() gateway.Wake {
 	h.t.Helper()
-	var wake proto.Wake
+	var wake gateway.Wake
 	eventually(h.t, "the wake to end", func() bool {
 		status := h.status()
-		if status.Wake == nil || status.Phase != proto.GatewayPhaseIdle {
+		if status.Wake == nil || status.Phase != gateway.PhaseIdle {
 			return false
 		}
 		wake = *status.Wake

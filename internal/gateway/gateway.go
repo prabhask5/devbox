@@ -1,5 +1,4 @@
-// Package gateway is the front door of a devbox: it proxies the editor and the agents app to
-// the VM, wakes the VM when someone arrives, puts it to sleep when idle, proxies SSH, and
+// Package gateway is the front door of a devbox: it proxies the editor to the VM, wakes the VM when someone arrives, puts it to sleep when idle, proxies SSH, and
 // reports health.
 package gateway
 
@@ -16,7 +15,6 @@ import (
 
 	"github.com/prabhask5/devbox/internal/httpx"
 	"github.com/prabhask5/devbox/internal/incus"
-	"github.com/prabhask5/devbox/internal/proto"
 	"github.com/prabhask5/devbox/internal/sys"
 )
 
@@ -25,10 +23,8 @@ type Timings struct {
 	Poll          time.Duration // between polls of Incus, the VM's services and the idle decision
 	ConfigPoll    time.Duration // between checks for changed config files
 	Probe         time.Duration // between readiness probes during a wake
-	ProbeTimeout  time.Duration // for one probe of code-server, the hub or sshd
+	ProbeTimeout  time.Duration // for one probe of code-server or sshd
 	CodeTimeout   time.Duration // for code-server to come up during a wake
-	HubTimeout    time.Duration // for the hub to come up during a wake; then the wake goes on without it
-	SyncPoll      time.Duration // between polls of the hub's sync progress during a wake
 	SSHTimeout    time.Duration // for a waking VM to accept an SSH connection
 	StopTimeout   time.Duration // Incus gives the guest this long to stop
 	IncusWait     time.Duration // for an Incus start or stop operation
@@ -39,7 +35,6 @@ type Timings struct {
 	StopFailedFor time.Duration // a failed sleep is a health problem this long
 	SettleFor     time.Duration // a running VM has this long before unanswered services are a problem
 	OverIdleBy    time.Duration // staying awake this long past the idle limit is a problem
-	DeployPoll    time.Duration // between looks for a build of the hub that waits for a sleeping VM
 	SSHPending    int           // SSH connections that may be in the middle of logging in at once
 }
 
@@ -51,8 +46,6 @@ func DefaultTimings() Timings {
 		Probe:         400 * time.Millisecond,
 		ProbeTimeout:  2 * time.Second,
 		CodeTimeout:   180 * time.Second,
-		HubTimeout:    60 * time.Second,
-		SyncPoll:      700 * time.Millisecond,
 		SSHTimeout:    180 * time.Second,
 		StopTimeout:   120 * time.Second,
 		IncusWait:     10 * time.Minute,
@@ -63,7 +56,6 @@ func DefaultTimings() Timings {
 		StopFailedFor: time.Hour,
 		SettleFor:     3 * time.Minute,
 		OverIdleBy:    10 * time.Minute,
-		DeployPoll:    5 * time.Minute,
 		SSHPending:    128,
 	}
 }
@@ -74,11 +66,6 @@ type Options struct {
 	StateDir    string // holds wake history, the last stop and traffic counts
 	IncusSocket string // the Incus unix socket
 	Version     string // commit the binary was built from
-	GitHubAPI   string // the GitHub API deployments are read from; "" is api.github.com
-	GitHubToken string // for a private repository's deployments; "" asks without one
-	// SSHClientDir holds the devbox-ssh builds the setup script downloads and their SHA256SUMS;
-	// "" serves none.
-	SSHClientDir string
 
 	HTTP net.Listener // serves the proxy and /__devbox/*
 	SSH  net.Listener // serves the SSH proxy; nil turns it off
@@ -107,7 +94,6 @@ type Gateway struct {
 	proxy     *http.Server
 	transport *http.Transport // the connection pool to the VM
 	toCode    http.Handler
-	toHub     http.Handler
 	probes    *http.Client
 	login     *httpx.LoginLimiter
 	pollNow   chan struct{} // asks the poll loop to run without waiting for its tick
@@ -126,9 +112,9 @@ type Gateway struct {
 	mu        sync.Mutex
 	client    *incus.Client
 	clientFor string // the instance client was made for
-	vm        proto.VMState
+	vm        VMState
 	vmStatus  string // the Incus status behind vm, for the health message
-	phase     proto.GatewayPhase
+	phase     Phase
 	wake      *wakeRun
 	wakeDone  chan struct{} // closed when the wake in progress, or waiting for a stop, ends
 	stopDone  chan struct{} // closed when the stop in progress ends
@@ -137,12 +123,10 @@ type Gateway struct {
 	// Counts wakes and stops as they begin and end, so a poll can tell that the answer it got
 	// from Incus is from before one of them.
 	transitions uint64
-	hubSeenAt   time.Time
 	incusOKAt   time.Time
 	incusErr    string
-	hub         *proto.HubStatus
-	idle        *proto.GatewayIdle
-	lastStop    *proto.LastStop
+	idle        *Idle
+	lastStop    *LastStop
 	stopErr     string
 	stopErrAt   time.Time
 	history     []wakeRecord
@@ -153,9 +137,8 @@ type Gateway struct {
 // view is the part of the state the proxy needs for every request.
 type view struct {
 	running   bool // the VM is running
-	phase     proto.GatewayPhase
+	phase     Phase
 	codeReady bool   // during a wake: code-server answered
-	hubReady  bool   // during a wake: the hub answered
 	wakeID    string // the wake in progress, for the skip cookie
 }
 
@@ -164,7 +147,7 @@ type view struct {
 func New(opt Options) *Gateway {
 	g := &Gateway{
 		opt: opt, t: opt.Timings, clock: opt.Clock, fs: opt.FS, log: opt.Log,
-		vm: proto.VMStateUnknown, phase: proto.GatewayPhaseIdle,
+		vm: VMUnknown, phase: PhaseIdle,
 		pollNow: make(chan struct{}, 1),
 		closing: make(chan struct{}),
 		conns:   map[*trackedConn]struct{}{},
@@ -182,7 +165,6 @@ func New(opt Options) *Gateway {
 	}
 	g.transport = newTransport()
 	g.toCode = g.newForwarder(g.transport, func(s *settings) *url.URL { return s.code })
-	g.toHub = g.newForwarder(g.transport, func(s *settings) *url.URL { return s.hub })
 	g.proxy = &http.Server{Handler: http.HandlerFunc(g.serveHTTP), ReadHeaderTimeout: 30 * time.Second, ErrorLog: slog.NewLogLogger(slog.DiscardHandler, 0)}
 	g.proxy.RegisterOnShutdown(func() { close(g.closing) })
 	g.lastActivity.Store(g.clock.Now().UnixMilli())
@@ -203,9 +185,6 @@ func (g *Gateway) Run(ctx context.Context) error {
 		g.sshd = sshd
 	}
 	loops := []func(context.Context){g.pollLoop, g.configLoop, g.minuteLoop}
-	if g.t.DeployPoll > 0 {
-		loops = append(loops, g.deployLoop)
-	}
 	if g.opt.SSH != nil {
 		loops = append(loops, g.sshLoop)
 	}
@@ -316,11 +295,10 @@ func (g *Gateway) publish() {
 }
 
 func (g *Gateway) publishLocked() {
-	v := &view{running: g.vm == proto.VMStateRunning, phase: g.phase}
-	if g.wake != nil && g.phase == proto.GatewayPhaseWaking {
+	v := &view{running: g.vm == VMRunning, phase: g.phase}
+	if g.wake != nil && g.phase == PhaseWaking {
 		v.wakeID = g.wake.id
-		v.codeReady = g.wake.finished(proto.WakePhaseIDCode)
-		v.hubReady = g.wake.finished(proto.WakePhaseIDHub)
+		v.codeReady = g.wake.finished(StepCode)
 	}
 	g.view.Store(v)
 	for sub := range g.subs {

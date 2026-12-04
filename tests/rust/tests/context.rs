@@ -1,15 +1,13 @@
-//! `devbox context` on a fixture home: repositories with known history, agent transcripts, a
-//! hub with an event log, shell history, a GitHub that knows two of the repositories. What it
+//! `devbox context` on a fixture home: repositories with known history, agent transcripts,
+//! shell history, a GitHub that knows two of the repositories. What it
 //! writes is compared with `tests/fixtures/context/expected/` (`UPDATE_GOLDEN=1` rewrites it).
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
-use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{Duration, SystemTime};
 
 use devbox_tests::github::{FakeGitHub, TOKEN};
-use devbox_tests::hub::FakeHub;
 use devbox_tests::sandbox::Sandbox;
 use serde_json::{Value, json};
 
@@ -21,15 +19,7 @@ fn secrets() -> Vec<String> {
 struct Home {
     s: Sandbox,
     github: FakeGitHub,
-    hub: FakeHub,
 }
-
-fn ms(date: &str) -> i64 {
-    devbox_core::time::parse_rfc3339(date).unwrap() * 1000
-}
-
-/// Numbers the fake hubs' sockets.
-static NEXT: AtomicU32 = AtomicU32::new(0);
 
 /// A commit of everything in `dir`, made at `date`.
 fn commit(s: &mut Sandbox, dir: &Path, date: &str, subject: &str) {
@@ -56,11 +46,6 @@ fn home() -> Home {
     s.write(&rootfs, "etc/os-release", "NAME=\"Ubuntu\"\nPRETTY_NAME=\"Ubuntu 26.04 LTS\"\n");
     s.write(&rootfs, "proc/cpuinfo", "processor\t: 0\nmodel name\t: x\n\n".repeat(4));
     s.write(&rootfs, "proc/meminfo", "MemTotal:        8132456 kB\nMemFree:          100000 kB\n");
-    s.write(
-        &s.home(),
-        ".config/devbox/hub.toml",
-        "version = 1\n[hosts]\ncode = \"code.example.com\"\nagents = \"agents.example.com\"\n",
-    );
     s.git(&s.home(), &["config", "--global", "pull.rebase", "true"]);
     s.git(&s.home(), &["config", "--global", "push.autoSetupRemote", "true"]);
 
@@ -141,76 +126,13 @@ fn home() -> Home {
     // Not a repository: not in the context.
     s.write(&s.code(), "scratch/todo.txt", "x\n");
 
-    // What the owner asked agents: through the hub, and in the agents' own transcripts.
-    let event =
-        |at: &str, kind: &str, data: Value| json!({"at": ms(at), "type": kind, "data": data});
-    let prompt = |at: &str, agent: &str, repo: &str, text: &str| {
-        event(
-            at,
-            "prompt",
-            json!({"sessionId": "a1b2c3d4", "agent": agent, "repo": repo, "prompt": text}),
-        )
-    };
-    let events = vec![
-        prompt("2026-09-12T10:00:00Z", "claude", "site", "Make the landing page hero responsive"),
-        event(
-            "2026-09-12T10:01:00Z",
-            "needs_input",
-            json!({"agent": "claude", "repo": "site", "what": "Run pnpm test?"}),
-        ),
-        event(
-            "2026-09-12T10:03:00Z",
-            "turn.done",
-            json!({"agent": "claude", "repo": "site", "seconds": 95}),
-        ),
-        prompt("2026-09-15T19:00:00Z", "codex", "engine", "Add price levels to the matcher"),
-        event(
-            "2026-09-15T19:20:00Z",
-            "turn.done",
-            json!({"agent": "codex", "repo": "engine", "seconds": 40}),
-        ),
-        event(
-            "2026-09-19T06:00:00Z",
-            "sync",
-            json!({"reason": "wake", "results": [
-                {"name": "site", "status": "conflict", "detail": "your 1 unpushed commit conflicts with 1 upstream commit; left exactly as it was"},
-                {"name": "engine", "status": "current", "detail": "up to date on main"},
-            ]}),
-        ),
-        event(
-            "2026-09-19T06:05:00Z",
-            "sync",
-            json!({"reason": "requested", "results": [{"name": "site", "status": "updated", "detail": "pulled 1 commit"}]}),
-        ),
-        prompt(
-            "2026-09-20T21:30:00Z",
-            "claude",
-            "site",
-            &format!(
-                "Deploy it. The token is {} and the hook is https://deploy:{}@hooks.example.com/site",
-                secret[0], secret[7]
-            ),
-        ),
-        event(
-            "2026-09-20T21:31:00Z",
-            "needs_input",
-            json!({"agent": "claude", "repo": "site", "what": "Push to main?"}),
-        ),
-        event(
-            "2026-09-20T21:40:00Z",
-            "turn.done",
-            json!({"agent": "claude", "repo": "site", "seconds": 12}),
-        ),
-        prompt("2026-09-21T08:00:00Z", "opencode", "", "What changed upstream this week?"),
-        event("2026-09-21T08:00:30Z", "session.kill", json!({"sessionId": "a1b2c3d4"})),
-    ];
+    // What the owner asked agents, in the agents' own transcripts.
     let user = |at: &str, cwd: &Path, content: Value, extra: Value| {
         let mut line = json!({"type": "user", "timestamp": at, "cwd": cwd, "message": {"role": "user", "content": content}});
         line.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
         line.to_string()
     };
     let transcript = [
-        // Already in the hub's log: counted once.
         user("2026-09-12T10:00:01Z", &site, json!("Make the landing page hero responsive"), json!({})),
         user("2026-09-13T14:00:00.250Z", &site, json!([{"type": "text", "text": "Write the blog index"}, {"type": "text", "text": format!("with the Slack hook {}", secret[3])}]), json!({})),
         user("2026-09-13T14:05:00Z", &site, json!("<command-name>/clear</command-name>"), json!({})),
@@ -221,6 +143,15 @@ fn home() -> Home {
         "not json at all".to_owned(),
         // Long ago: outside what is looked at.
         user("2026-01-05T09:00:00Z", &site, json!("Set up the repository"), json!({})),
+        user(
+            "2026-09-20T21:30:00Z",
+            &site,
+            json!(format!(
+                "Deploy it. The token is {} and the hook is https://deploy:{}@hooks.example.com/site",
+                secret[0], secret[7]
+            )),
+            json!({}),
+        ),
         user("2026-09-14T16:00:00Z", &s.home(), json!(format!("Why does my shell say AWS key {} is invalid?", secret[4])), json!({})),
     ];
     s.write(
@@ -284,16 +215,7 @@ fn home() -> Home {
     s.set_env("GITHUB_TOKEN", TOKEN);
     s.set_env("DEVBOX_GITHUB_API", &github.url);
 
-    // Unix socket paths are short: not under the sandbox, whose own path is long already.
-    let socket = PathBuf::from(format!(
-        "/tmp/dbx-hub-{}-{}.sock",
-        std::process::id(),
-        NEXT.fetch_add(1, Ordering::Relaxed)
-    ));
-    let _ = std::fs::remove_file(&socket);
-    let hub = FakeHub::start(&socket, events);
-    s.set_env("DEVBOX_HUB_SOCKET", &socket.to_string_lossy());
-    Home { s, github, hub }
+    Home { s, github }
 }
 
 /// `content` as it is on any machine: the sandbox's own directory and the version of the git
@@ -362,8 +284,6 @@ fn the_context_of_the_fixture_home() {
     );
 
     // Sources were asked the way they should be.
-    assert_eq!(home.hub.requests().len(), 1);
-    assert!(home.hub.requests()[0].starts_with("/internal/events?since="));
     assert_eq!(
         home.github.targets(),
         [
@@ -489,7 +409,7 @@ fn a_repository_that_is_gone_leaves_the_context() {
 }
 
 #[test]
-fn without_dotfiles_github_or_a_hub_the_context_is_still_written() {
+fn without_dotfiles_or_github_the_context_is_still_written() {
     let mut s = Sandbox::new();
     s.only_tools(&["git", "curl", "date", "sh"]);
     s.set_env("TZ", "UTC");

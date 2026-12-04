@@ -1,17 +1,9 @@
 # Last 14 days
 
-## 2026-09-21 (Monday)
-
-- opencode · ~ · “What changed upstream this week?”
-
 ## 2026-09-20 (Sunday)
 
 - commit · **site** · wip navigation, deploy with <redacted-key> (+1/-0)
 - claude · **site** · “Deploy it. The token is <redacted-token> and the hook is https://<redacted>@hooks.example.com/site”
-
-## 2026-09-19 (Saturday)
-
-- sync problem · **site**: your 1 unpushed commit conflicts with 1 upstream commit; left exactly as it was
 
 ## 2026-09-18 (Friday)
 
@@ -25,7 +17,6 @@
 ## 2026-09-15 (Tuesday)
 
 - commit · **engine** · feat: price levels (+1/-0)
-- codex · **engine** · “Add price levels to the matcher”
 
 ## 2026-09-14 (Monday)
 

@@ -27,19 +27,12 @@ mod steps;
 mod vm;
 
 pub use backup::{DownOptions, DownReport, down};
-pub use inspect::{
-    ConnectReport, DoctorReport, StatusOptions, StatusReport, connect, doctor, status,
-};
-pub(crate) use inspect::{render_connect, render_doctor, render_status};
+pub use inspect::{DoctorReport, StatusOptions, StatusReport, doctor, status};
+pub(crate) use inspect::{render_doctor, render_status};
 pub use rotate::{PasswordKind, PasswordOptions, PasswordReport, password};
 
 /// A password on its way to being hashed: never printed, logged or serialized.
 pub type SecretString = crate::secret::Secret;
-
-/// The container the gateway runs in.
-pub const GATEWAY_CONTAINER: &str = "devbox-gateway";
-/// The uid the gateway runs as in its container, which owns the secrets it reads.
-const GATEWAY_UID: (u32, u32) = (65532, 65532);
 
 /// Where devbox keeps its files on the host.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -125,8 +118,6 @@ pub struct UpOptions {
     pub domain: Option<String>,
     /// The editor's host, when it is not `code.<domain>`.
     pub code_host: Option<String>,
-    /// The agents app's host, when it is not `agents.<domain>`.
-    pub agents_host: Option<String>,
     /// The SSH host, when it is not `devbox.<domain>`.
     pub ssh_host: Option<String>,
     /// The Incus instance.
@@ -161,15 +152,13 @@ pub struct UpOptions {
     /// The password that wakes the VM. `None` keeps the hash that is stored; with none stored,
     /// `up` fails and says that it needs one.
     pub wake_password: Option<SecretString>,
-    /// The password of the agents app, likewise.
-    pub app_password: Option<SecretString>,
     /// The Uptime Kuma monitor to point at the health URL.
     pub kuma_monitor: Option<String>,
     /// Give the VM the host's GitHub token (`gh` or the environment).
     pub github_token: bool,
     /// A file of SSH public keys for a new VM's user; else the invoking user's `authorized_keys`.
     pub ssh_keys: Option<PathBuf>,
-    /// A directory with `devbox-hub` and `devbox` built for the VM, instead of a release.
+    /// A directory with `devbox` built for the VM, instead of a release.
     pub binaries: Option<PathBuf>,
     /// The release to install, instead of the latest.
     pub release: Option<String>,
@@ -274,16 +263,13 @@ impl Step {
 pub(crate) struct Desired {
     pub instance: String,
     pub code_host: String,
-    pub agents_host: String,
     pub ssh_host: String,
     pub address: String,
-    pub ports: [u16; 3],
+    /// The ports of code-server and sshd in the VM.
+    pub ports: [u16; 2],
     pub user: String,
     /// The host config, resolved, as JSON.
     pub config: Value,
-    pub hub_token: String,
-    /// The hash of the app password the host keeps, for a VM that has none.
-    pub app_hash: Option<String>,
     /// What manages the firewall.
     pub firewall: Arc<dyn Manager>,
 }
@@ -295,8 +281,6 @@ pub struct Plan {
     pub steps: Vec<Step>,
     /// Whether applying needs the wake password, which was not given.
     pub needs_wake_password: bool,
-    /// Whether applying needs the app password, which was not given.
-    pub needs_app_password: bool,
     #[serde(skip)]
     pub(crate) desired: Desired,
 }
@@ -307,18 +291,6 @@ impl Plan {
     pub fn changes(&self) -> usize {
         let counted = |action: &&Action| !matches!(action, Action::Verify(_));
         self.steps.iter().map(|step| step.actions.iter().filter(counted).count()).sum()
-    }
-
-    /// How to reach what the plan sets up.
-    #[must_use]
-    pub fn connect(&self) -> ConnectReport {
-        ConnectReport {
-            code_host: self.desired.code_host.clone(),
-            agents_host: self.desired.agents_host.clone(),
-            ssh_host: self.desired.ssh_host.clone(),
-            user: Some(self.desired.user.clone()),
-            codex: inspect::has_codex(&self.desired.config),
-        }
     }
 }
 
@@ -349,8 +321,10 @@ pub struct UpReport {
     pub changes: usize,
     /// What became of it.
     pub outcome: Outcome,
-    /// How to reach the devbox.
-    pub connect: ConnectReport,
+    /// The editor's host.
+    pub code_host: String,
+    /// The SSH host.
+    pub ssh_host: String,
 }
 
 /// What is said on a host that moi manages.
@@ -433,7 +407,8 @@ pub fn up(
         notices: notices(system, options.firewall_manager.is_some()),
         changes: plan.changes(),
         outcome: Outcome::Planned,
-        connect: plan.connect(),
+        code_host: plan.desired.code_host.clone(),
+        ssh_host: plan.desired.ssh_host.clone(),
         plan,
     };
     if options.dry_run {
@@ -442,11 +417,6 @@ pub fn up(
     if report.plan.needs_wake_password {
         return fail(
             "devbox up needs a password to wake the VM with: this host has none stored. Pass --wake-password-file <file>, or run without --yes to be asked for it.",
-        );
-    }
-    if report.plan.needs_app_password {
-        return fail(
-            "devbox up needs a password for the agents app: neither this host nor the VM has one stored. Pass --app-password-file <file>, or run without --yes to be asked for it.",
         );
     }
     if report.changes == 0 {
@@ -518,8 +488,6 @@ fn apply(
                     configure(&incus, &mut saved, instance, config, devices)
                 }
                 Action::Provision(provision) => {
-                    // Provisioning records the app password's hash in the host's secrets.
-                    saved.file(&paths.secrets());
                     vm::provision(system, paths, &incus, &plan.desired, provision)
                 }
                 Action::Dotfiles(url) => vm::dotfiles(system, paths, &incus, &plan.desired, url),
@@ -592,7 +560,7 @@ fn verify_once(system: &dyn System, url: &str) -> Result<(), SetupError> {
         .timeout(std::time::Duration::from_secs(30));
     let unreachable = |why: String| {
         fail(format!(
-            "{url} does not answer ({why}).\nEverything is set up, but the public path to the gateway does not work yet: check that DNS for the host points at this server and that the gateway container ({GATEWAY_CONTAINER}) is on the network Traefik routes to. Then run `devbox doctor`."
+            "{url} does not answer ({why}).\nEverything is set up, but the public path to the gateway does not work yet: check that DNS for the host points at this server and that Traefik reaches the gateway. Then run `devbox doctor`."
         ))
     };
     let output = match system.run(&curl) {
@@ -611,7 +579,7 @@ fn verify_once(system: &dyn System, url: &str) -> Result<(), SetupError> {
                 .filter_map(Value::as_str)
                 .collect();
             fail(format!(
-                "the gateway answers at {url} and reports: {}.\nIf it cannot reach Incus, give its container the group of the Incus socket (DEVBOX_INCUS_GID, see docs/deploy-gateway.md) and redeploy it. `devbox doctor` checks each part.",
+                "the gateway answers at {url} and reports: {}.\n`devbox doctor` checks each part.",
                 problems.join("; ")
             ))
         }
@@ -634,24 +602,17 @@ pub(crate) fn existing_secrets(system: &dyn System, paths: &Paths) -> Option<Val
     serde_json::to_value(table).ok()
 }
 
-/// The secrets file: the wake password's hash, the secret cookies are signed with, the token
-/// the gateway and the hub know each other by and, once known, the app password's hash.
+/// The secrets file: the wake password's hash and the secret cookies are signed with.
 pub(crate) fn secrets_file(
     system: &dyn System,
     wake_password: &SecretString,
     cookie_secret: &str,
-    hub_token: &str,
-    app_hash: Option<&str>,
 ) -> Result<String, SetupError> {
     let hash = password::hash(system, wake_password.expose())
         .map_err(|err| SetupError(format!("the wake password could not be hashed: {err}")))?;
-    let mut text = format!(
-        "# Written by `devbox up`. Rotate a password with `devbox password wake|app`.\nversion = 1\nwake_password_hash = '{hash}'\ncookie_secret = \"{cookie_secret}\"\nhub_token = \"{hub_token}\"\n"
-    );
-    if let Some(app_hash) = app_hash {
-        let _ = writeln!(text, "app_password_hash = '{app_hash}'");
-    }
-    Ok(text)
+    Ok(format!(
+        "# Written by `devbox up`. Rotate the password with `devbox password`.\nversion = 1\nwake_password_hash = '{hash}'\ncookie_secret = \"{cookie_secret}\"\n"
+    ))
 }
 
 /// The user in the VM: what the config's `[provision]` says, else what `up` remembers.

@@ -30,7 +30,7 @@ func TestTestsLocationRejectsTestsElsewhere(t *testing.T) {
 	cases := []struct{ name, path, content string }{
 		{"go external test package", "internal/eta/eta_test.go", "package eta_test\n"},
 		{"rust integration test in a crate", "crates/devbox-core/tests/plan.rs", "#[test]\nfn a() {}\n"},
-		{"ts test next to the code", "web/hub-app/src/app.test.tsx", "test(\"a\", () => {});\n"},
+		{"ts test next to the code", "web/gateway-ui/src/app.test.tsx", "test(\"a\", () => {});\n"},
 		{"ts spec next to the code", "web/gateway-ui/src/boot.spec.ts", "test(\"a\", () => {});\n"},
 		{"js test next to the code", "web/shared/src/tokens.test.js", "test(\"a\", () => {});\n"},
 	}
