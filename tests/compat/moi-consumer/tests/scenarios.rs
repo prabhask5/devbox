@@ -125,6 +125,7 @@ fn moi_drives_up_status_doctor_and_down_through_its_own_host() {
         [
             "remove /etc/devbox/secrets.toml",
             "remove /etc/devbox/devbox.toml",
+            "remove /etc/devbox/gateway.toml",
             "remove /etc/dokploy/traefik/dynamic/devbox.yml",
             "take the gateway's SSH key out of devbox",
             "kept the instance devbox, which `devbox up` created (delete it with `devbox down --destroy`)",
