@@ -12,7 +12,7 @@ function wake(overrides: Partial<Wake>): Wake {
     requestedAt: T0,
     phases: {},
     done: false,
-    eta: { phases: { start: 6000, code: 1000, sync: 8000 }, samples: 3 },
+    eta: { phases: { start: 6000, rex: 0, code: 1000, sync: 8000 }, samples: 3 },
     log: [],
     ...overrides,
   };
@@ -121,4 +121,13 @@ test("durations show a decimal below ten seconds", () => {
     "10s",
     "61s",
   ]);
+});
+
+test("a wake that waits for maintenance has no estimate for it", () => {
+  const p = progress(
+    wake({ current: "maintenance", phases: { maintenance: { start: T0 } } }),
+    T0 + 30000,
+  );
+  expect(p.remainingMs).toBe(6000 + 1000 + 8000);
+  expect(p.overrun).toBe(false); // nothing to overrun
 });

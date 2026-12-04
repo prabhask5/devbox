@@ -55,15 +55,16 @@ test("asleep: shows why signing in failed", () => {
   expect(screen.getByRole("alert").textContent).toBe("Wrong password.");
 });
 
-test("waking: title by kind, typical duration, progress and the three phases", () => {
+test("waking: title by kind, typical duration, progress and the four phases", () => {
   const { then } = show("waking");
   expect(screen.getByRole("heading").textContent).toBe("Waking your devbox");
-  expect(text(".sub")).toEqual(["Usually takes about 3.0s (median of last 7)"]);
+  expect(text(".sub")).toEqual(["Usually takes about 3.4s (median of last 7)"]);
   expect(dot()).toBe("dot live");
-  expect(text(".meta span")).toEqual(["1.9s", "about 1.1s left"]);
-  expect(screen.getByRole("progressbar").getAttribute("aria-valuenow")).toBe("63");
+  expect(text(".meta span")).toEqual(["1.9s", "about 1.5s left"]);
+  expect(screen.getByRole("progressbar").getAttribute("aria-valuenow")).toBe("56");
   expect(text("li .lbl")).toEqual([
     "Starting the VMRestoring saved memory — your sessions pick up where they left off",
+    "Starting RexYour terminals and agents in the Rex app",
     "Waiting for code-server",
     "Syncing repos from GitHub",
   ]);
@@ -71,8 +72,9 @@ test("waking: title by kind, typical duration, progress and the three phases", (
     "active",
     "pending",
     "pending",
+    "pending",
   ]);
-  expect(text("li .t")).toEqual(["1.9s / ~2.4s", "~0.3s", "~0.3s"]);
+  expect(text("li .t")).toEqual(["1.9s / ~2.4s", "~0.4s", "~0.3s", "~0.3s"]);
   expect(screen.queryByText("Open now")).toBeNull();
   expect(text("footer")[0]).toMatch(/^Went to sleep .+ \(idle 15m\)$/);
   expect(text("pre")).toEqual(["Restoring the VM from its saved memory"]);
@@ -86,9 +88,10 @@ test("syncing: repo progress, the current repo and Open now", () => {
   expect([...document.querySelectorAll("li")].map((li) => li.className)).toEqual([
     "done",
     "done",
+    "done",
     "active",
   ]);
-  expect(text("li .t")).toEqual(["2.5s", "2.4s", "0.6s / ~1.4s"]);
+  expect(text("li .t")).toEqual(["2.5s", "0.0s", "2.4s", "0.6s / ~1.4s"]);
   expect(text("li small").at(-1)).toBe("0 of 3 repos · stellar");
   expect(text(".chip")).toEqual(["stellar…"]);
   screen.getByText("Open now").click();
@@ -124,7 +127,7 @@ test("cold boot without history: says it is learning", () => {
   expect(screen.getByRole("heading").textContent).toBe("Booting your devbox");
   expect(text(".sub")).toEqual(["First wake — learning how long this takes"]);
   expect(text(".brand")).toEqual(["code.example.com"]);
-  expect(text("li small")).toEqual(["Fresh boot"]);
+  expect(text("li small")).toEqual(["Fresh boot", "Your terminals and agents in the Rex app"]);
   expect(text("footer")).toEqual([""]);
 });
 
@@ -133,9 +136,10 @@ test("a skipped phase is struck through", () => {
   expect([...document.querySelectorAll("li")].map((li) => li.className)).toEqual([
     "done",
     "done",
+    "done",
     "skipped",
   ]);
-  expect(text("li .t")[2]).toBe("skipped");
+  expect(text("li .t")[3]).toBe("skipped");
 });
 
 test("ready: says what opens and reloads into it", () => {
@@ -203,4 +207,55 @@ test("before the first event it says it is connecting", () => {
     />,
   );
   expect(screen.getByRole("heading").textContent).toBe("Connecting…");
+});
+
+test("a wake that came during maintenance waits for it first", () => {
+  const { boot, status, now } = fixture("waking");
+  const wake = status?.wake;
+  if (!status || !wake) throw new Error("the waking fixture has a wake");
+  render(
+    <App
+      boot={boot}
+      status={{
+        ...status,
+        phase: "waking",
+        wake: {
+          ...wake,
+          current: "maintenance",
+          phases: { maintenance: { start: wake.requestedAt } },
+        },
+      }}
+      now={now ?? 0}
+      next="/"
+      onSkip={() => undefined}
+      onRetry={() => undefined}
+    />,
+  );
+  expect(text("li .lbl")[0]).toBe(
+    "Finishing the VM's maintenanceUpdates run while nobody uses the devbox; never stopped half-way",
+  );
+  expect(text("li .t")[0]).toBe("1.9s");
+  expect([...document.querySelectorAll("li")].map((li) => li.className)).toEqual([
+    "active",
+    "pending",
+    "pending",
+    "pending",
+    "pending",
+  ]);
+});
+
+test("maintenance before a sleep, with nobody waiting yet", () => {
+  const { boot, status, now } = fixture("stopping");
+  if (!status) throw new Error("the stopping fixture has a status");
+  render(
+    <App
+      boot={boot}
+      status={{ ...status, phase: "maintaining" }}
+      now={now ?? 0}
+      next="/"
+      onSkip={() => undefined}
+      onRetry={() => undefined}
+    />,
+  );
+  expect(screen.getByRole("heading").textContent).toBe("Finishing maintenance…");
 });

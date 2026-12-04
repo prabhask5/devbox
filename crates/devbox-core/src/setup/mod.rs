@@ -20,6 +20,7 @@ use crate::{config, password, time};
 
 mod backup;
 pub mod files;
+pub mod host;
 mod inspect;
 mod rotate;
 pub mod ssh;
@@ -79,6 +80,12 @@ impl Paths {
     #[must_use]
     pub fn config(&self) -> PathBuf {
         self.etc.join("devbox.toml")
+    }
+
+    /// The gateway's config.
+    #[must_use]
+    pub fn gateway_config(&self) -> PathBuf {
+        self.etc.join("gateway.toml")
     }
 
     /// The host secrets.
@@ -457,8 +464,8 @@ fn apply(
                 Action::Write { path, content, mode, owner } => {
                     saved.file(path);
                     // The VM's SSH host key is known once the VM has been asked for it, which
-                    // is after the plan was made: the config that is written has it.
-                    if *path == paths.config() {
+                    // is after the plan was made: the configs that are written have it.
+                    if *path == paths.config() || *path == paths.gateway_config() {
                         let content = vm::with_host_key(system, paths, content);
                         write(system, path, &content, *mode, *owner)
                     } else {

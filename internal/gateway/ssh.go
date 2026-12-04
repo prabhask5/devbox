@@ -119,7 +119,7 @@ func (s *sshServer) config() *ssh.ServerConfig {
 		ServerVersion: "SSH-2.0-devbox",
 		PublicKeyCallback: func(meta ssh.ConnMetadata, key ssh.PublicKey) (*ssh.Permissions, error) {
 			settings := s.g.settings()
-			if settings == nil || settings.host.Provision.User == nil || meta.User() != *settings.host.Provision.User {
+			if settings == nil || meta.User() != settings.host.User {
 				return nil, errors.New("not the devbox user")
 			}
 			if !s.keys.allowed(key) {
@@ -168,11 +168,11 @@ func (s *sshServer) serve(ctx context.Context, conn net.Conn, source string) {
 	fingerprint := client.Permissions.Extensions["fingerprint"]
 	s.g.log.Info("ssh: logged in", "from", source, "key", fingerprint, "name", s.keys.name(fingerprint))
 
-	// From here on the connection is the owner's: it may wake the VM, counts as activity, and
-	// ends when the VM is put to sleep.
+	// From here on the connection is the owner's: it may wake the VM, and ends when the VM is
+	// put to sleep. Logging in is not activity (the Rex app logs in whenever it is opened);
+	// typing in a terminal is.
 	tracked := s.g.track(conn, false)
 	defer tracked.Close() //nolint:errcheck // closing a finished connection
-	s.g.markActivity()
 	session := &sshSession{
 		server: s, g: s.g, client: client, fingerprint: client.Permissions.Extensions["fingerprint"],
 		connected: s.g.now(), ready: make(chan struct{}), failed: make(chan struct{}), gone: make(chan struct{}),
@@ -244,6 +244,12 @@ type waitingChannel struct {
 	pty     bool              // a pty was asked for before it
 	term    string            // the TERM of that pty
 	env     map[string]string // variables the client sent
+}
+
+func (w *waitingChannel) hasPty() bool {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.pty
 }
 
 // note looks at a queued request for what the wake display needs to know.
@@ -337,11 +343,16 @@ func (s *sshSession) connect(ctx context.Context) (ssh.Conn, <-chan ssh.NewChann
 	return upstream, channels, requests, nil
 }
 
+// dial opens the gateway's own SSH connection to the VM for this session.
+func (s *sshSession) dial(ctx context.Context) (ssh.Conn, <-chan ssh.NewChannel, <-chan *ssh.Request, error) {
+	return s.server.dialVM(ctx)
+}
+
 // dial opens the gateway's own SSH connection to the VM: to the address in the config, to the
 // host key recorded there and no other, as the VM's user, with the gateway's upstream key.
-func (s *sshSession) dial(ctx context.Context) (ssh.Conn, <-chan ssh.NewChannel, <-chan *ssh.Request, error) {
+func (s *sshServer) dialVM(ctx context.Context) (ssh.Conn, <-chan ssh.NewChannel, <-chan *ssh.Request, error) {
 	settings := s.g.settings()
-	if settings == nil || settings.host.Provision.User == nil {
+	if settings == nil {
 		return nil, nil, nil, errors.New("devbox is not set up")
 	}
 	var pinned ssh.PublicKey
@@ -349,8 +360,8 @@ func (s *sshSession) dial(ctx context.Context) (ssh.Conn, <-chan ssh.NewChannel,
 		pinned, _, _, _, _ = ssh.ParseAuthorizedKey([]byte(*recorded))
 	}
 	config := &ssh.ClientConfig{
-		User:    *settings.host.Provision.User,
-		Auth:    []ssh.AuthMethod{ssh.PublicKeys(s.server.keys.upstream)},
+		User:    settings.host.User,
+		Auth:    []ssh.AuthMethod{ssh.PublicKeys(s.keys.upstream)},
 		Timeout: s.g.t.ProbeTimeout,
 		HostKeyCallback: func(_ string, _ net.Addr, key ssh.PublicKey) error {
 			switch {
@@ -371,9 +382,9 @@ func (s *sshSession) dial(ctx context.Context) (ssh.Conn, <-chan ssh.NewChannel,
 	}
 	_ = conn.SetDeadline(time.Now().Add(10 * s.g.t.ProbeTimeout))
 	upstream, channels, requests, err := ssh.NewClientConn(conn, settings.ssh, config)
-	health := &s.server.health
-	s.server.mu.Lock()
-	defer s.server.mu.Unlock()
+	health := &s.health
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	if err != nil {
 		_ = conn.Close()
 		switch {
@@ -412,7 +423,7 @@ func (s *sshSession) tell(what func(*wakeDisplay)) {
 		display.screen = &bootScreen{term: terminalOf(term, env)}
 	}
 	if settings := s.g.settings(); settings != nil {
-		display.codeHost = hostOf(settings.host.Hosts.Code)
+		display.codeHost = hostOf(settings.host.HTTP.Host)
 	}
 	what(display)
 }
@@ -588,7 +599,7 @@ func (s *sshSession) clientChannel(asked ssh.NewChannel) {
 			_ = opened.Close()
 			return
 		}
-		s.pipe(channel, requests, opened, openedRequests, true)
+		s.pipe(channel, requests, opened, openedRequests, activityOf(asked.ChannelType()), false)
 		return
 	}
 
@@ -613,6 +624,11 @@ func (s *sshSession) clientChannel(asked ssh.NewChannel) {
 			}
 			waiting.note(request)
 			queued = append(queued, request)
+			if request.Type == "exec" && !waiting.hasPty() {
+				// A program, not a person at a terminal: the Rex app, which cannot show the
+				// boot screen. The owner's phone hears about the wake instead.
+				s.g.announceWake(true)
+			}
 			// Answered now, for the VM: a client that waits for each answer before it sends
 			// the next request would otherwise never get as far as asking for its shell.
 			if request.WantReply {
@@ -655,7 +671,7 @@ func (s *sshSession) clientChannel(asked ssh.NewChannel) {
 			return
 		}
 	}
-	s.pipe(channel, requests, opened, openedRequests, true)
+	s.pipe(channel, requests, opened, openedRequests, activityOf(asked.ChannelType()), waiting.hasPty())
 }
 
 // upstreamChannel relays a channel the VM opens: a forwarded connection, the agent.
@@ -670,7 +686,8 @@ func (s *sshSession) upstreamChannel(asked ssh.NewChannel) {
 		_ = opened.Close()
 		return
 	}
-	s.pipe(opened, openedRequests, channel, requests, true)
+	// What the VM sends the client is not the client's input: nothing to count.
+	s.pipe(opened, openedRequests, channel, requests, notActivity, false)
 }
 
 // reject refuses a channel with the reason the other side gave.
@@ -697,24 +714,55 @@ func forward(to ssh.Channel, request *ssh.Request) {
 	}
 }
 
-// counted counts what the client sends as activity, like the bytes of a proxied request.
+// activity says what of a channel's input from the client is the owner using the devbox. The
+// Rex app's channels (commands without a terminal) are not: an app left open must not keep
+// the VM awake; the agents it runs do, through `devbox busy`.
+type activity int
+
+const (
+	notActivity   activity = iota
+	terminalInput          // a session: any input once it has a terminal
+	bulkInput              // a forwarded port: its bytes, like the editor's
+)
+
+// counted passes what the client sends on, and counts it as activity.
 type counted struct {
-	to io.Writer
-	g  *Gateway
+	to       io.Writer
+	g        *Gateway
+	kind     activity
+	terminal *atomic.Bool // for terminalInput: the session asked for a pty
 }
 
 func (c counted) Write(p []byte) (int, error) {
 	n, err := c.to.Write(p)
-	c.g.minuteBytes.Add(int64(n))
+	switch {
+	case c.kind == bulkInput:
+		c.g.minuteBytes.Add(int64(n))
+	case c.kind == terminalInput && c.terminal.Load() && n > 0:
+		c.g.markActivity()
+	}
 	return n, err
+}
+
+// activityOf is how a channel of a type counts.
+func activityOf(channelType string) activity {
+	switch channelType {
+	case "session":
+		return terminalInput
+	case "direct-tcpip", "direct-streamlocal@openssh.com", "forwarded-tcpip", "forwarded-streamlocal@openssh.com":
+		return bulkInput
+	}
+	return notActivity
 }
 
 // pipe copies a channel between the client's side and the VM's side until both directions
 // are over: data, standard error, requests, the end of input and the close.
-func (s *sshSession) pipe(client ssh.Channel, clientRequests <-chan *ssh.Request, vm ssh.Channel, vmRequests <-chan *ssh.Request, count bool) {
+func (s *sshSession) pipe(client ssh.Channel, clientRequests <-chan *ssh.Request, vm ssh.Channel, vmRequests <-chan *ssh.Request, kind activity, pty bool) {
+	terminal := &atomic.Bool{}
+	terminal.Store(pty)
 	var toVM io.Writer = vm
-	if count {
-		toVM = counted{to: vm, g: s.g}
+	if kind != notActivity {
+		toVM = counted{to: vm, g: s.g, kind: kind, terminal: terminal}
 	}
 	// The VM answers a request before it sends what follows from it (the exit status of a
 	// command that is over at once, the close): the client must get them in that order too.
@@ -764,6 +812,9 @@ func (s *sshSession) pipe(client ssh.Channel, clientRequests <-chan *ssh.Request
 	}()
 	go func() {
 		for request := range clientRequests {
+			if request.Type == "pty-req" {
+				terminal.Store(true)
+			}
 			order.Lock()
 			forward(vm, request)
 			order.Unlock()

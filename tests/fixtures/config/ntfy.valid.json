@@ -1,6 +1,6 @@
 {
-  "token": "***",
-  "topic": "***",
+  "version": 1,
   "url": "https://ntfy.example.com",
-  "version": 1
+  "topic": "***",
+  "token": "***"
 }

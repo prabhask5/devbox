@@ -1,11 +1,25 @@
 import type { PhaseTiming, Wake, WakePhaseId } from "./status.ts";
 
 /** The phases of a wake, in order, with what the boot screen calls them. */
-export const PHASES: readonly { id: WakePhaseId; label: string }[] = [
+const ALL_PHASES: readonly { id: WakePhaseId; label: string }[] = [
+  { id: "maintenance", label: "Finishing the VM's maintenance" },
   { id: "start", label: "Starting the VM" },
+  { id: "rex", label: "Starting Rex" },
   { id: "code", label: "Waiting for code-server" },
   { id: "sync", label: "Syncing repos from GitHub" },
 ];
+
+/** The phases this wake has: maintenance only when it had to wait for it. */
+export function phasesOf(wake: Wake): readonly { id: WakePhaseId; label: string }[] {
+  return ALL_PHASES.filter(
+    ({ id }) => id !== "maintenance" || wake.phases.maintenance !== undefined,
+  );
+}
+
+/** The expected duration of a phase; maintenance has no estimate. */
+export function estimateOf(wake: Wake, id: WakePhaseId): number {
+  return id === "maintenance" ? 0 : wake.eta.phases[id];
+}
 
 interface Progress {
   /** Width of the progress bar, 0 to 100. */
@@ -27,15 +41,15 @@ export function progress(wake: Wake, now: number): Progress {
   let remainingMs = 0;
   let overrun = false;
   let lastEnd = wake.requestedAt;
-  for (const { id } of PHASES) {
+  for (const { id } of phasesOf(wake)) {
     const timing = wake.phases[id];
-    const eta = wake.eta.phases[id];
+    const eta = estimateOf(wake, id);
     if (timing?.end !== undefined) lastEnd = Math.max(lastEnd, timing.end);
     if (finished(timing)) continue;
     if (timing !== undefined && wake.current === id) {
       const running = now - timing.start;
       remainingMs += Math.max(0, eta - running);
-      overrun = running > eta;
+      overrun = eta > 0 && running > eta;
     } else {
       remainingMs += eta;
     }

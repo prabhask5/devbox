@@ -1,0 +1,17 @@
+version = 1
+user = "Dev User"
+instance = "-bad"
+[vm]
+address = "10.77.0"
+code_port = 0
+[http]
+listen = "8080"
+host = "Code.Example.com"
+[ssh]
+listen = "nowhere"
+wake_timeout = "3 minutes"
+[sleep]
+mode = "hibernate"
+activity_bytes_per_min = -1
+[ntfy]
+wake = "sometimes"

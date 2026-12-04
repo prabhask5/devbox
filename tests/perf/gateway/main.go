@@ -28,6 +28,8 @@ import (
 	"github.com/prabhask5/devbox/internal/gateway"
 	"github.com/prabhask5/devbox/internal/sys"
 	incusfake "github.com/prabhask5/devbox/tests/fakes/incus"
+	"github.com/prabhask5/devbox/tests/fakes/sshd"
+	"github.com/prabhask5/devbox/tests/fakes/vmcmd"
 	"github.com/prabhask5/devbox/tests/fakes/wsecho"
 )
 
@@ -81,7 +83,7 @@ func measure(out, binary string, idleFor time.Duration) error {
 
 	var wake []float64
 	for range runs {
-		<-env.gateway.Sleep("perf")
+		<-env.gateway.Sleep("perf", false)
 		began := time.Now()
 		<-env.gateway.RequestWake("perf")
 		wake = append(wake, ms(time.Since(began)))
@@ -147,6 +149,7 @@ type environment struct {
 	dir         string
 	incus       *incusfake.Server
 	vm          *http.Server
+	vmSSH       *sshd.Server
 	upstream    string // host:port of the fake VM
 	gateway     *gateway.Gateway
 	gatewayAddr string
@@ -165,15 +168,20 @@ func fakeVM() http.Handler {
 	return mux
 }
 
-func writeConfig(dir, vmAddr string) error {
+// writeConfig writes the gateway's files; vmSSH is the VM's sshd, or nil for none.
+func writeConfig(dir, vmAddr string, vmSSH *sshd.Server) error {
 	_, port, _ := net.SplitHostPort(vmAddr)
-	config := fmt.Sprintf("version = 1\ndomain = \"example.com\"\n[vm]\naddress = \"127.0.0.1\"\ncode_port = %s\n", port)
+	config := fmt.Sprintf("version = 1\nuser = \"dev\"\n[vm]\naddress = \"127.0.0.1\"\ncode_port = %s\n[http]\nhost = \"code.example.com\"\n", port)
+	if vmSSH != nil {
+		_, sshPort, _ := net.SplitHostPort(vmSSH.Addr())
+		config = strings.Replace(config, "[http]", fmt.Sprintf("ssh_port = %s\nssh_host_key = %q\n[http]", sshPort, vmSSH.HostKey()), 1)
+	}
 	secrets := "version = 1\nwake_password_hash = '$argon2id$v=19$m=64,t=1,p=1$RkFLRXNhbHRGQUtFc2FsdA$RkFLRWhhc2hGQUtFaGFzaEZBS0VoYXNoRkFLRWhhc2g'\n" +
 		"cookie_secret = \"FAKE-cookie-secret\"\n"
 	if err := os.MkdirAll(filepath.Join(dir, "etc"), 0o755); err != nil {
 		return err
 	}
-	if err := os.WriteFile(filepath.Join(dir, "etc", "devbox.toml"), []byte(config), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "etc", "gateway.toml"), []byte(config), 0o644); err != nil {
 		return err
 	}
 	return os.WriteFile(filepath.Join(dir, "etc", "secrets.toml"), []byte(secrets), 0o600)
@@ -198,7 +206,22 @@ func newEnvironment() (*environment, error) {
 	env.upstream = vmListener.Addr().String()
 	env.vm = &http.Server{Handler: fakeVM(), ReadHeaderTimeout: time.Minute}
 	go env.vm.Serve(vmListener)
-	if err := writeConfig(dir, env.upstream); err != nil {
+	// The VM's sshd, with what the gateway runs in it (`rex server status`, `devbox wake`), so
+	// that a wake measures the gateway's own work on each phase.
+	if env.vmSSH, err = sshd.New("dev", dir); err != nil {
+		return nil, err
+	}
+	if err := vmcmd.Install(env.vmSSH, nil); err != nil {
+		return nil, err
+	}
+	if err := env.vmSSH.AuthorizeGateway(filepath.Join(dir, "state", "ssh")); err != nil {
+		return nil, err
+	}
+	if err := writeConfig(dir, env.upstream, env.vmSSH); err != nil {
+		return nil, err
+	}
+	sshListener, err := listen.Listen(context.Background(), "tcp", "127.0.0.1:0")
+	if err != nil {
 		return nil, err
 	}
 
@@ -209,7 +232,7 @@ func newEnvironment() (*environment, error) {
 	env.gatewayAddr = gatewayListener.Addr().String()
 	env.gateway = gateway.New(gateway.Options{
 		ConfigDir: filepath.Join(dir, "etc"), StateDir: filepath.Join(dir, "state"), IncusSocket: env.incus.Socket(), Version: "perf",
-		HTTP: gatewayListener, FS: sys.OS(), Clock: sys.SystemClock(), Timings: gateway.DefaultTimings(),
+		HTTP: gatewayListener, SSH: sshListener, FS: sys.OS(), Clock: sys.SystemClock(), Timings: gateway.DefaultTimings(),
 		Log: slog.New(slog.DiscardHandler),
 	})
 	ctx, cancel := context.WithCancel(context.Background())
@@ -239,6 +262,7 @@ func (e *environment) close() {
 	e.stop()
 	<-e.stopped
 	_ = e.vm.Close()
+	e.vmSSH.Close()
 	e.incus.Close()
 	_ = os.RemoveAll(e.dir)
 }
@@ -360,7 +384,7 @@ func idle(binary string, watch time.Duration) (rssMiB, cpuPercent float64, err e
 	vm := &http.Server{Handler: fakeVM(), ReadHeaderTimeout: time.Minute}
 	go vm.Serve(vmListener)
 	defer vm.Close()
-	if err := writeConfig(dir, vmListener.Addr().String()); err != nil {
+	if err := writeConfig(dir, vmListener.Addr().String(), nil); err != nil {
 		return 0, 0, err
 	}
 

@@ -33,13 +33,17 @@ type trafficMinute struct {
 	Bytes int64 `json:"bytes"`
 }
 
-var phaseOrder = []WakePhaseID{StepStart, StepCode, StepSync}
+// phaseOrder is the steps a wake records, in order. The time spent waiting for maintenance is
+// not a measure of a wake.
+var phaseOrder = []WakePhaseID{StepStart, StepRex, StepCode, StepSync}
 
-// defaultETA is what a wake is expected to take before there is history, in ms.
+// defaultETA is what a wake is expected to take before there is history, in ms. The start of a
+// restore (9.4 to 10 s) and of a cold boot (11.4 s) were measured on the owner's server
+// (REDESIGN.md §11).
 var defaultETA = map[WakeKind]PhaseDurations{
-	WakeRestore: {Start: 6000, Code: 1000, Sync: 8000},
-	WakeCold:    {Start: 4000, Code: 6000, Sync: 10000},
-	WakeAttach:  {Start: 0, Code: 3000, Sync: 0},
+	WakeRestore: {Start: 10000, Rex: 500, Code: 1000, Sync: 8000},
+	WakeCold:    {Start: 11500, Rex: 2000, Code: 4000, Sync: 10000},
+	WakeAttach:  {Start: 0, Rex: 500, Code: 3000, Sync: 0},
 }
 
 // estimate returns the expected duration of each phase for a kind of wake: the median of the
@@ -58,7 +62,7 @@ func estimate(history []wakeRecord, kind WakeKind) WakeEstimate {
 	for _, target := range []struct {
 		id  WakePhaseID
 		out *int
-	}{{StepStart, &phases.Start}, {StepCode, &phases.Code}, {StepSync, &phases.Sync}} {
+	}{{StepStart, &phases.Start}, {StepRex, &phases.Rex}, {StepCode, &phases.Code}, {StepSync, &phases.Sync}} {
 		var durations []int
 		for _, record := range same {
 			if d, ok := record.Phases[target.id]; ok {

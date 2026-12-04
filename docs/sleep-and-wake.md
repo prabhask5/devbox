@@ -1,6 +1,6 @@
 # Sleeping, waking and health
 
-The gateway decides when the VM sleeps and wakes. This page says by what rules, how to tune them, and what to point a monitor at. What v2 adds to the gateway (the Rex app, asking `devbox busy`, wake notifications, maintenance before sleep) is designed in [REDESIGN.md](../REDESIGN.md) §4 and is not in this tree yet; the VM's side of it is (`devbox busy`, `devbox wake`, `devbox maintain`, [configuration.md](configuration.md)).
+The gateway decides when the VM sleeps and wakes. This page says by what rules, how to tune them, and what to point a monitor at. For what it runs in the VM it logs in over SSH as your user, with its own key: `devbox busy`, `devbox maintain`, `rex server status` and `devbox wake` ([configuration.md](configuration.md)).
 
 ## Waking
 
@@ -15,13 +15,17 @@ A wake runs in phases, shown on the boot screen and, for `ssh devbox`, in the te
 
 | Phase | Done when | If it does not happen |
 |---|---|---|
+| `maintenance` | only for a wake that came while the VM's maintenance ran before a sleep: the maintenance is done | it is never interrupted; the sleep is called off |
 | `start` | Incus has started the instance, restoring its memory when it was saved | a failed restore is tried once more as a fresh boot, so damaged saved memory never locks you out; then the wake fails |
+| `rex` | `rex server status` works in the VM: the Rex app's sessions are back | skipped after a minute; the wake goes on |
 | `code` | code-server answers `/healthz` | the wake fails after 3 minutes |
-| `sync` | the repo sync of the wake is done ([sync.md](sync.md)) | always skipped in this tree: the gateway does not yet run the sync in the VM |
+| `sync` | `devbox wake` in the VM has set its clock to the host's (a restored VM's clock is behind) and synced your repositories ([sync.md](sync.md)) | after `wake.sync_wait` (90 s) the wake goes on without it; the sync is never stopped half-way, and the boot screen keeps showing it. Skipped when the VM was already running |
 
-The editor's requests go through as soon as `code` is done. **Open now** on the boot screen skips the rest of the wait. The estimate for each phase is the median of the last ten wakes of the same kind (restored, or booted fresh), learned from your machine. On the owner's server a restore takes about 10 s and a fresh boot about 11 s.
+`rex` comes before `code` so that the Rex app, which waits only for Rex, waits for nothing else. The editor's requests go through as soon as `code` is done. **Open now** on the boot screen skips the rest of the wait. The estimate for each phase is the median of the last ten wakes of the same kind (restored, or booted fresh), learned from your machine. On the owner's server a restore takes about 10 s and a fresh boot about 11 s.
 
 A hundred page loads at once start the VM once. A wake asked for while the VM is going to sleep waits and then starts it.
+
+**On your phone.** The Rex app cannot show the boot screen, so a wake it starts is announced through ntfy, if `/etc/devbox/ntfy.toml` is there ([phone.md](phone.md)): one notification, *Waking devbox — Ready in ~N s*, which the gateway takes back (ntfy's clear) as soon as Rex answers; meanwhile the app shows *Reconnecting* and gets back in by itself. A wake that fails before then says *devbox didn't wake* and why. `ntfy.wake` in `gateway.toml` says which wakes are announced: `rex` (those the Rex app starts, the default), `all`, or `off`. A push that fails is logged and delays nothing.
 
 ## Sleeping
 
@@ -33,9 +37,17 @@ the VM has been up for sleep.min_up       (default 5m)
 sleep.mode is not "off"
 ```
 
-**Activity** is code-server traffic from you: proxied requests, and bytes you send above `sleep.activity_bytes_per_min` (4096) a minute, which the keep-alives of an idle tab stay below. Requests a browser makes by itself (`/healthz`, a service worker, a web manifest) don't count. Nothing in the VM is asked yet, so a long job you started and left alone does not keep the VM awake.
+**Activity** is any of:
 
-Sleeping stops the VM with its memory saved to disk (`mode = "stateful"`). If that fails, the VM is shut down cleanly instead, and the next wake is a fresh boot. Every relayed connection is closed.
+- code-server traffic from you: proxied requests, and bytes you send above `sleep.activity_bytes_per_min` (4096) a minute, which the keep-alives of an idle tab stay below. Requests a browser makes by itself (`/healthz`, a service worker, a web manifest) don't count;
+- an SSH terminal (`ssh devbox`) with your input;
+- **what runs in the VM**: every minute the gateway asks `devbox busy`, which looks at every terminal, Rex's included. A program in front of a terminal that is not a shell keeps the VM awake: an agent, even while it waits for your answer, a build, a test run. Pagers and monitors (`less`, `htop`, …) don't. Your dotfiles' `[idle]` says what counts ([dotfiles.md](dotfiles.md)). A VM that does not answer counts as idle.
+
+The Rex app's own connection is not activity: an app left open does not keep the VM awake, the agents it runs do.
+
+**Before an idle sleep** the gateway runs `devbox maintain` in the VM, which upgrades what is due ([updates.md](updates.md)): nobody is using the VM, so nobody waits. If you arrive meanwhile, the boot screen shows the `maintenance` phase, the wake waits for it to finish, and the sleep is called off.
+
+Sleeping then stops the VM with its memory saved to disk (`mode = "stateful"`). If that fails, the VM is shut down cleanly instead, and the next wake is a fresh boot. Every relayed connection is closed.
 
 **Tuning.** `https://<code host>/__devbox/history` (signed in) shows the last 30 wakes and the bytes per minute of the last hour next to the threshold. `mode = "off"` never sleeps; `mode = "shutdown"` shuts down instead of saving memory. A signed-in browser can put it to sleep at once with `POST /__devbox/sleep`.
 
@@ -58,6 +70,9 @@ Sleeping stops the VM with its memory saved to disk (`mode = "stateful"`). If th
 | `VM is up but code-server is not responding` | for more than a minute, on a VM up at least 3 minutes |
 | `the VM rejected the gateway's SSH key` | in the last 30 minutes, and no login has worked since |
 | `the VM's SSH host key changed` | it is not the one `devbox up` recorded |
+| `last maintenance failed: <error>` | the maintenance before the last sleep failed, in the last hour |
+| `last maintenance put back <what> after a failed upgrade` | an upgrade did not pass its check and the previous version is back, in the last hour |
+| `VM has not slept in 7 days, so its maintenance has not run` | the VM has been kept awake that long |
 | `VM stayed awake long past the idle limit` | idle for more than `sleep.idle` + 10 minutes |
 
 These strings do not change between versions. Point an HTTP monitor (Uptime Kuma) at the URL and have it expect status 200.

@@ -37,9 +37,10 @@ func (g *Gateway) status() Status {
 		}
 		wake := &Wake{
 			ID: w.id, Kind: w.kind, Reason: w.reason, RequestedAt: int(w.requestedAt.UnixMilli()),
-			Current: w.current, Done: w.done, ETA: w.eta, Sync: w.sync,
+			Current: w.current, Done: w.done, ETA: w.eta, Sync: w.sync.snapshot(),
 			Phases: WakePhases{
-				Start: timing(StepStart), Code: timing(StepCode), Sync: timing(StepSync),
+				Maintenance: timing(StepMaintenance), Start: timing(StepStart), Rex: timing(StepRex),
+				Code: timing(StepCode), Sync: timing(StepSync),
 			},
 			Log: append([]string{}, w.log[max(0, len(w.log)-wakeLogKept):]...),
 		}
@@ -83,6 +84,12 @@ func (g *Gateway) health() Health {
 		}
 		if g.stopErr != "" && now.Sub(g.stopErrAt) < g.t.StopFailedFor {
 			add("last sleep failed: " + g.stopErr)
+		}
+		if problem := g.maintenance.problem(); problem != "" && now.Sub(g.maintenance.at) < g.t.StopFailedFor {
+			add(problem)
+		}
+		if g.vm == VMRunning && !g.upSince.IsZero() && now.Sub(g.upSince) >= g.t.MaintainMaxWait {
+			add("VM has not slept in " + waited(g.t.MaintainMaxWait) + ", so its maintenance has not run")
 		}
 		if g.sshd != nil {
 			for _, problem := range g.sshd.problems(now, g.t.WakeFailedFor) {

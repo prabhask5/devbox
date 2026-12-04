@@ -1,5 +1,5 @@
-// Package config parses the host's TOML files the gateway reads: the host config and the host
-// secrets. Parsing checks the whole file and reports every problem at once.
+// Package config parses the host's TOML files the gateway reads: its config, the host
+// secrets and the ntfy settings. Parsing checks the whole file and reports every problem at once.
 //
 // The Rust side (devbox-core) writes and reads the same files. Both parsers are held to the
 // golden files in tests/fixtures/config, so they agree on every message and resolved value.
@@ -21,28 +21,22 @@ import (
 
 // The versions of the files this build reads.
 const (
-	HostConfigVersion  = 1
+	GatewayVersion     = 1
 	HostSecretsVersion = 1
+	NtfyVersion        = 1
 )
 
-// HostConfig is /etc/devbox/devbox.toml: written by `devbox up`, read by the CLI and the gateway.
-type HostConfig struct {
-	Version   int           `json:"version"`
-	Instance  string        `json:"instance"` // the Incus instance
-	Domain    string        `json:"domain"`
-	Hosts     HostNames     `json:"hosts"`
-	VM        VM            `json:"vm"`
-	Sleep     Sleep         `json:"sleep"`
-	Gateway   GatewayConfig `json:"gateway"`
-	Routing   Routing       `json:"routing"`
-	Firewall  Firewall      `json:"firewall"`
-	Provision Provision     `json:"provision"`
-}
-
-// HostNames are the public host names. Absent ones default from the domain.
-type HostNames struct {
-	Code *string `json:"code,omitempty"` // default code.<domain>
-	SSH  *string `json:"ssh,omitempty"`  // default devbox.<domain>
+// Gateway is /etc/devbox/gateway.toml: written by `devbox up`, read by the gateway.
+type Gateway struct {
+	Version  int    `json:"version"`
+	Instance string `json:"instance"` // the Incus instance
+	User     string `json:"user"`     // the owner's user in the VM, whom SSH logs in as
+	VM       VM     `json:"vm"`
+	HTTP     HTTP   `json:"http"`
+	SSH      SSH    `json:"ssh"`
+	Sleep    Sleep  `json:"sleep"`
+	Wake     Wake   `json:"wake"`
+	Ntfy     Notify `json:"ntfy"`
 }
 
 // VM is how the gateway reaches the VM.
@@ -51,6 +45,18 @@ type VM struct {
 	CodePort   int        `json:"code_port"`
 	SSHPort    int        `json:"ssh_port"`
 	SSHHostKey *string    `json:"ssh_host_key,omitempty"` // recorded by `devbox up`; the only key accepted
+}
+
+// HTTP is the gateway's HTTP listener, which Traefik reaches and the internet does not.
+type HTTP struct {
+	Listen string  `json:"listen"`
+	Host   *string `json:"host,omitempty"` // the editor's public host name, shown in an SSH terminal during a wake
+}
+
+// SSH is the gateway's SSH listener, which faces the internet.
+type SSH struct {
+	Listen      string `json:"listen"`       // "" turns SSH off
+	WakeTimeout string `json:"wake_timeout"` // how long a connection waits for a wake
 }
 
 // SleepMode is how the VM is put to sleep.
@@ -71,35 +77,24 @@ type Sleep struct {
 	ActivityBytesPerMin int       `json:"activity_bytes_per_min"`
 }
 
-// GatewayConfig holds the gateway's listeners and timing.
-type GatewayConfig struct {
-	Listen    string `json:"listen"`
-	SSHListen string `json:"ssh_listen"` // "" turns SSH off
-	SyncWait  string `json:"sync_wait"`
+// Wake is how a wake goes.
+type Wake struct {
+	SyncWait string `json:"sync_wait"` // how long a wake waits for the repo sync before going on without it
 }
 
-// Routing is how public traffic reaches the gateway.
-type Routing struct {
-	Provider   string `json:"provider"` // traefik-file or none
-	File       string `json:"file"`
-	Entrypoint string `json:"entrypoint"`
-	ServiceURL string `json:"service_url"`
-}
+// NotifyWakes says which wakes are announced on the owner's phone.
+type NotifyWakes string
 
-// Firewall names what puts the firewall rules in force; absent, `devbox up` finds out.
-type Firewall struct {
-	Manager *string `json:"manager,omitempty"`
-}
+// Which wakes are announced: those the Rex app starts, every one, or none.
+const (
+	NotifyRex NotifyWakes = "rex"
+	NotifyAll NotifyWakes = "all"
+	NotifyOff NotifyWakes = "off"
+)
 
-// Provision is how `devbox up` built the VM.
-type Provision struct {
-	User     *string  `json:"user,omitempty"`
-	CPU      int      `json:"cpu"`
-	Memory   string   `json:"memory"`
-	Disk     string   `json:"disk"`
-	Image    string   `json:"image"`
-	Agents   []string `json:"agents"`
-	Dotfiles *string  `json:"dotfiles,omitempty"`
+// Notify is what the gateway pushes through ntfy.
+type Notify struct {
+	Wake NotifyWakes `json:"wake"`
 }
 
 // HostSecrets is /etc/devbox/secrets.toml (mode 0600).
@@ -109,33 +104,35 @@ type HostSecrets struct {
 	CookieSecret     secret.Secret `json:"cookie_secret"`      // signs wake cookies
 }
 
+// Ntfy is /etc/devbox/ntfy.toml (mode 0600): where pushes to the owner's phone go. On a public
+// server the topic is the secret.
+type Ntfy struct {
+	Version int            `json:"version"`
+	URL     string         `json:"url"`
+	Topic   secret.Secret  `json:"topic"`
+	Token   *secret.Secret `json:"token,omitempty"`
+}
+
 // Error lists everything wrong with a file, one problem per line, each starting with the
-// file's name and, where there is one, the key ("devbox.toml: vm.code_port: expected …").
+// file's name and, where there is one, the key ("gateway.toml: vm.code_port: expected …").
 type Error struct{ Problems []string }
 
 func (e *Error) Error() string { return strings.Join(e.Problems, "\n") }
 
-// Host parses the host config. name is how messages refer to the file. Warnings are keys this
-// version does not know and ignores.
-func Host(name string, data []byte) (*HostConfig, []string, error) {
-	return parse[HostConfig](name, data, hostSpec, HostConfigVersion, func(file map[string]any) []problem {
-		hosts, _ := file["hosts"].(map[string]any)
-		domain, _ := file["domain"].(string)
-		for key, label := range map[string]string{"code": "code", "ssh": "devbox"} {
-			if _, set := hosts[key]; !set {
-				hosts[key] = label + "." + domain
-			}
-		}
-		if hosts["ssh"] == hosts["code"] {
-			return []problem{{"hosts.ssh", "must differ from hosts.code"}}
-		}
-		return nil
-	})
+// GatewayFile parses the gateway's config. name is how messages refer to the file. Warnings
+// are keys this version does not know and ignores.
+func GatewayFile(name string, data []byte) (*Gateway, []string, error) {
+	return parse[Gateway](name, data, gatewaySpec, GatewayVersion, nil)
 }
 
 // HostSecretsFile parses the host secrets.
 func HostSecretsFile(name string, data []byte) (*HostSecrets, []string, error) {
 	return parse[HostSecrets](name, data, secretsSpec, HostSecretsVersion, nil)
+}
+
+// NtfyFile parses the ntfy settings.
+func NtfyFile(name string, data []byte) (*Ntfy, []string, error) {
+	return parse[Ntfy](name, data, ntfySpec, NtfyVersion, nil)
 }
 
 // Duration converts a duration that passed validation ("15m", "90s", "1h30m").

@@ -119,9 +119,11 @@ func FuzzConfig(f *testing.F) {
 				t.Errorf("%s: an error that says nothing", kind)
 			}
 		}
-		host, _, err := config.Host("devbox.toml", data)
-		check("host", host == nil, err)
+		gateway, _, err := config.GatewayFile("gateway.toml", data)
+		check("gateway", gateway == nil, err)
 		hostSecrets, _, err := config.HostSecretsFile("secrets.toml", data)
 		check("host secrets", hostSecrets == nil, err)
+		ntfy, _, err := config.NtfyFile("ntfy.toml", data)
+		check("ntfy", ntfy == nil, err)
 	})
 }

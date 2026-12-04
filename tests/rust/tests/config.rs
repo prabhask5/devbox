@@ -1,6 +1,7 @@
-//! The config parsers against `tests/fixtures/config/`. The golden files are written by the Go
-//! tests (`go test ./tests/go/config -update`), so both parsers must produce the same messages
-//! and the same resolved values.
+//! The config parsers against `tests/fixtures/config/`. The golden files of the files the gateway
+//! reads (`gateway`, `host-secrets`, `ntfy`) are written by the Go tests (`go test
+//! ./tests/go/config -update`), so both parsers must produce the same messages and the same
+//! resolved values; those of the files only Rust reads (`host`, `dotfiles`) are checked by hand.
 
 use std::time::Duration;
 
@@ -31,6 +32,7 @@ fn golden() {
         let text = devbox_tests::read(&format!("{dir}/{fixture}"));
         let (mut out, resolved) = match kind {
             "host" => outcome(config::host("devbox.toml", &text)),
+            "gateway" => outcome(config::gateway("gateway.toml", &text)),
             "host-secrets" => outcome(config::host_secrets("secrets.toml", &text)),
             "dotfiles" => outcome(config::dotfiles_manifest("devbox.toml", &text)),
             "ntfy" => outcome(config::ntfy("ntfy.toml", &text)),

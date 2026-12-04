@@ -1,5 +1,7 @@
 package gateway
 
+import "slices"
+
 // The JSON the gateway serves (fields in the order of their JSON names, which is the order
 // they are written in, as v1 wrote them): /__devbox/status (and its event stream) for the boot screen,
 // and /__devbox/health for monitors. The boot screen's types (web/gateway-ui/src/status.ts)
@@ -27,9 +29,10 @@ type Phase string
 
 // The gateway's phases.
 const (
-	PhaseIdle     Phase = "idle"
-	PhaseWaking   Phase = "waking"
-	PhaseStopping Phase = "stopping"
+	PhaseIdle        Phase = "idle"
+	PhaseWaking      Phase = "waking"
+	PhaseMaintaining Phase = "maintaining" // `devbox maintain` before an idle sleep
+	PhaseStopping    Phase = "stopping"
 )
 
 // WakeKind is how the VM comes up.
@@ -45,11 +48,14 @@ const (
 // WakePhaseID names a step of a wake.
 type WakePhaseID string
 
-// The steps of a wake, in order.
+// The steps of a wake, in order. Maintenance is a step only of a wake that came while the
+// VM's maintenance ran, which it waits for.
 const (
-	StepStart WakePhaseID = "start"
-	StepCode  WakePhaseID = "code"
-	StepSync  WakePhaseID = "sync"
+	StepMaintenance WakePhaseID = "maintenance"
+	StepStart       WakePhaseID = "start"
+	StepRex         WakePhaseID = "rex"
+	StepCode        WakePhaseID = "code"
+	StepSync        WakePhaseID = "sync"
 )
 
 // PhaseTiming is when one step of a wake ran (Unix ms).
@@ -62,6 +68,7 @@ type PhaseTiming struct {
 // PhaseDurations holds a duration in ms per step.
 type PhaseDurations struct {
 	Code  int `json:"code"`
+	Rex   int `json:"rex"`
 	Start int `json:"start"`
 	Sync  int `json:"sync"`
 }
@@ -74,9 +81,11 @@ type WakeEstimate struct {
 
 // WakePhases holds the timing of each step started so far.
 type WakePhases struct {
-	Code  *PhaseTiming `json:"code,omitempty"`
-	Start *PhaseTiming `json:"start,omitempty"`
-	Sync  *PhaseTiming `json:"sync,omitempty"`
+	Code        *PhaseTiming `json:"code,omitempty"`
+	Maintenance *PhaseTiming `json:"maintenance,omitempty"`
+	Rex         *PhaseTiming `json:"rex,omitempty"`
+	Start       *PhaseTiming `json:"start,omitempty"`
+	Sync        *PhaseTiming `json:"sync,omitempty"`
 }
 
 // SyncStatus is the outcome for one repository.
@@ -102,6 +111,18 @@ type SyncState struct {
 	Total      int          `json:"total"`
 }
 
+// snapshot is a copy that later changes do not reach: the sync of a wake goes on changing
+// while a copy of the status is written out. Its pointers are only ever replaced, never
+// written through, so they are shared.
+func (s *SyncState) snapshot() *SyncState {
+	if s == nil {
+		return nil
+	}
+	copied := *s
+	copied.Results = slices.Clone(s.Results)
+	return &copied
+}
+
 // Wake is one wake, in progress or finished.
 type Wake struct {
 	Current     *WakePhaseID `json:"current,omitempty"`
@@ -119,9 +140,11 @@ type Wake struct {
 
 // Idle is the idle accounting of the last poll while the VM runs, in ms.
 type Idle struct {
-	GatewayIdleMs int `json:"gatewayIdleMs"`
-	IdleMs        int `json:"idleMs"`
-	LimitMs       int `json:"limitMs"`
+	GatewayIdleMs int      `json:"gatewayIdleMs"`
+	IdleMs        int      `json:"idleMs"`
+	LimitMs       int      `json:"limitMs"`
+	VMBusy        []string `json:"vmBusy,omitempty"`   // what `devbox busy` last said keeps the VM awake
+	VMIdleMs      *int     `json:"vmIdleMs,omitempty"` // idle time by `devbox busy`; absent when the VM did not answer
 }
 
 // LastStop is the last time the VM was put to sleep.

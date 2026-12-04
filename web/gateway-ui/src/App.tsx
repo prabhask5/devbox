@@ -1,5 +1,5 @@
 import type { GatewayStatus, SyncState, Wake } from "./status.ts";
-import { PHASES, progress, seconds } from "./wake.ts";
+import { estimateOf, phasesOf, progress, seconds } from "./wake.ts";
 
 /** What the gateway tells the page about the request it answered with the boot screen. */
 export interface Boot {
@@ -64,6 +64,13 @@ function headline(boot: Boot, status: GatewayStatus | undefined): Headline {
   if (status.phase === "stopping") {
     return { dot: "live", title: "Going to sleep…", sub: "It will wake right back up after." };
   }
+  if (status.phase === "maintaining" && !wake) {
+    return {
+      dot: "live",
+      title: "Finishing maintenance…",
+      sub: "Updates run while nobody uses the devbox; it wakes right after.",
+    };
+  }
   if (!wake) {
     return {
       dot: "",
@@ -87,7 +94,7 @@ function headline(boot: Boot, status: GatewayStatus | undefined): Headline {
     attach: "Getting things ready",
   };
   const samples = wake.kind === "attach" ? 0 : status.typical[wake.kind].samples;
-  const total = PHASES.reduce((sum, { id }) => sum + wake.eta.phases[id], 0);
+  const total = phasesOf(wake).reduce((sum, { id }) => sum + estimateOf(wake, id), 0);
   return {
     dot: "live",
     title: titles[wake.kind],
@@ -131,9 +138,9 @@ function syncLine(sync: SyncState | undefined): string {
 function Phases({ wake, now }: { wake: Wake; now: number }) {
   return (
     <ol>
-      {PHASES.map(({ id, label }) => {
+      {phasesOf(wake).map(({ id, label }) => {
         const timing = wake.phases[id];
-        const eta = wake.eta.phases[id];
+        const eta = estimateOf(wake, id);
         let state = "pending";
         let icon = <span class="ring" />;
         let time = eta > 0 ? `~${seconds(eta)}` : "";
@@ -155,6 +162,10 @@ function Phases({ wake, now }: { wake: Wake; now: number }) {
           detail = "Restoring saved memory — your sessions pick up where they left off";
         } else if (id === "start" && wake.kind === "cold") {
           detail = "Fresh boot";
+        } else if (id === "rex") {
+          detail = "Your terminals and agents in the Rex app";
+        } else if (id === "maintenance") {
+          detail = "Updates run while nobody uses the devbox; never stopped half-way";
         } else if (id === "sync") {
           detail = syncLine(wake.sync);
         }

@@ -49,7 +49,7 @@ func TestUnconfiguredModeThenSetup(t *testing.T) {
 	}
 
 	// `devbox down` removes them: back to unconfigured.
-	os.Remove(filepath.Join(h.configDir, "devbox.toml"))
+	os.Remove(filepath.Join(h.configDir, "gateway.toml"))
 	os.Remove(filepath.Join(h.configDir, "secrets.toml"))
 	eventually(t, "the removal to be noticed", func() bool { return !h.status().Configured })
 	if health := h.health(); !reflect.DeepEqual(health.Problems, []string{"not configured"}) {
@@ -63,10 +63,10 @@ func TestInvalidConfigAtStartup(t *testing.T) {
 		prepare func(h *harness)
 		problem string
 	}{
-		{"invalid devbox.toml", func(h *harness) {
-			h.writeFile(filepath.Join(h.configDir, "devbox.toml"), "version = 1\ndomain = \"Example.com\"\n[sleep]\nmode = \"hibernate\"\n", 0o644)
+		{"invalid gateway.toml", func(h *harness) {
+			h.writeFile(filepath.Join(h.configDir, "gateway.toml"), "version = 1\nuser = \"Dev\"\n[sleep]\nmode = \"hibernate\"\n", 0o644)
 			h.writeSecrets(cheapHash, 0o600)
-		}, "config invalid: devbox.toml: domain: expected a lowercase hostname like code.example.com (and 2 more)"},
+		}, "config invalid: gateway.toml: sleep.mode: expected one of: stateful, shutdown, off (and 2 more)"},
 		{"no secrets.toml", func(h *harness) { h.writeConfig("") }, "config invalid: secrets.toml: missing"},
 		{"secrets readable by others", func(h *harness) {
 			h.writeConfig("")
@@ -81,9 +81,9 @@ func TestInvalidConfigAtStartup(t *testing.T) {
 			h.writeFile(filepath.Join(h.configDir, "secrets.toml"), "version = 1\nwake_password_hash = \"FAKE-plain\"\ncookie_secret = \"FAKE-x\"\n", 0o600)
 		}, "config invalid: secrets.toml: wake_password_hash: expected an argon2id hash; set it with `devbox password`"},
 		{"newer config version", func(h *harness) {
-			h.writeFile(filepath.Join(h.configDir, "devbox.toml"), "version = 2\n", 0o644)
+			h.writeFile(filepath.Join(h.configDir, "gateway.toml"), "version = 2\n", 0o644)
 			h.writeSecrets(cheapHash, 0o600)
-		}, "config invalid: devbox.toml: version 2 is not supported (this devbox reads version 1); update devbox"},
+		}, "config invalid: gateway.toml: version 2 is not supported (this devbox reads version 1); update devbox"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -133,8 +133,8 @@ func TestConfigReloadKeepsConnectionsAndAppliesChanges(t *testing.T) {
 	}
 
 	// A broken edit never replaces a config that works: it is reported and the old one stays.
-	h.writeFile(filepath.Join(h.configDir, "devbox.toml"), "version = 1\ndomain = \"example.com\"\n[vm]\naddress = \"not an address\"\n", 0o644)
-	problem := "config invalid: devbox.toml: vm.address: expected an IPv4 address like 10.0.0.2"
+	h.writeFile(filepath.Join(h.configDir, "gateway.toml"), "version = 1\nuser = \"dev\"\n[vm]\naddress = \"not an address\"\n", 0o644)
+	problem := "config invalid: gateway.toml: vm.address: expected an IPv4 address like 10.0.0.2"
 	eventually(t, "the problem in health", func() bool { return reflect.DeepEqual(h.health().Problems, []string{problem}) })
 	if idle := h.status().Idle; idle == nil || idle.LimitMs != 42*60000 || !h.status().Configured {
 		t.Errorf("the working config is no longer in force: %+v", idle)

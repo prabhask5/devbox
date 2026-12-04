@@ -11,6 +11,7 @@
     none given: pass --dotfiles <git url> to bring your shell, editor and agent setup
  6. Host config
     up to date: /etc/devbox/devbox.toml
+    up to date: /etc/devbox/gateway.toml
  7. Routing
     up to date: /etc/dokploy/traefik/dynamic/devbox.yml
  8. Firewall

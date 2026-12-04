@@ -450,35 +450,56 @@ func TestForwardsAndTheAgentGoThroughTheRelay(t *testing.T) {
 	}
 }
 
-func TestSSHCountsAsActivityAndEndsWhenTheVMSleeps(t *testing.T) {
-	h := start(t, withConfig("[sleep]\nactivity_bytes_per_min = 1000"), withTimings(func(t *gateway.Timings) { t.Minute = 100 * time.Millisecond }))
+// REDESIGN.md §4: typing in a terminal is activity; the Rex app's channels (commands without a
+// terminal) are not, so an app left open does not keep the VM awake. Logging in is not either:
+// the app logs in whenever it is opened.
+func TestATerminalIsActivityAndTheRexAppIsNotAndSleepEndsBoth(t *testing.T) {
+	h := start(t, withFakeClock())
+	h.awake()
 	client := h.mustSSH(h.pair())
+	h.clock.Advance(10 * time.Minute)
+	idleFor := func(d time.Duration) func() bool {
+		return func() bool {
+			idle := h.status().Idle
+			return idle != nil && idle.GatewayIdleMs >= int(d.Milliseconds())
+		}
+	}
+	eventually(t, "ten idle minutes", idleFor(10*time.Minute))
+
+	// A command without a terminal, as the Rex app runs, sending plenty.
 	if stdout, _, _ := run(t, client, "cat >/dev/null; echo done"); stdout != "done\n" {
 		t.Fatal(stdout)
 	}
-	session, _ := client.NewSession()
-	defer session.Close()
-	stdin, _ := session.StdinPipe()
-	if err := session.Start("cat >/dev/null"); err != nil {
+	app, _ := client.NewSession()
+	defer app.Close()
+	appIn, _ := app.StdinPipe()
+	if err := app.Start("cat >/dev/null"); err != nil {
 		t.Fatal(err)
 	}
-	_, _ = stdin.Write(bytes.Repeat([]byte("x"), 6000))
-	eventually(t, "what the client sent in the traffic", func() bool {
-		var history struct {
-			BytesPerMinute []struct{ Bytes int64 } `json:"bytesPerMinute"`
-		}
-		h.get(codeHost, "/__devbox/history", cookie(signedCookie(t, time.Now().Add(time.Hour)))).json(t, &history)
-		for _, minute := range history.BytesPerMinute {
-			if minute.Bytes >= 6000 {
-				return true
-			}
-		}
-		return false
+	_, _ = appIn.Write(bytes.Repeat([]byte("x"), 6000))
+	never(t, "the Rex app's traffic counted as activity", func() bool { return !idleFor(10 * time.Minute)() })
+
+	// A terminal: one keystroke is activity.
+	terminal, _ := client.NewSession()
+	defer terminal.Close()
+	if err := terminal.RequestPty("xterm-256color", 24, 80, ssh.TerminalModes{}); err != nil {
+		t.Fatal(err)
+	}
+	typed, _ := terminal.StdinPipe()
+	terminal.Stdout = io.Discard
+	if err := terminal.Shell(); err != nil {
+		t.Fatal(err)
+	}
+	_, _ = typed.Write([]byte("l"))
+	eventually(t, "the keystroke to count", func() bool {
+		idle := h.status().Idle
+		return idle != nil && idle.GatewayIdleMs < int(time.Minute.Milliseconds())
 	})
+
 	// Putting the VM to sleep ends the connection.
 	gone := make(chan error, 1)
 	go func() { gone <- client.Wait() }()
-	h.gw.Sleep("test")
+	h.gw.Sleep("test", false)
 	select {
 	case <-gone:
 	case <-time.After(5 * time.Second):

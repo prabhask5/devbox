@@ -1,0 +1,54 @@
+# The gateway: the only way into the devbox VM. Installed by `devbox up`.
+[Unit]
+Description=devbox gateway
+Documentation=https://github.com/prabhask5/devbox/blob/main/ARCHITECTURE.md
+# Its HTTP listener is on the gateway address of Traefik's Docker network, which exists once
+# Docker is up; Incus may start after it, which the gateway reports until it can reach it.
+After=network-online.target docker.service incus.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+ExecStart=/usr/local/lib/devbox/current/devbox-gateway --config-dir /etc/devbox --state-dir /var/lib/devbox/gateway
+Restart=always
+RestartSec=2
+
+# Its own user. The Incus socket is root:incus-admin 0660, so the group is all it needs of root.
+User=devbox-gateway
+Group=devbox-gateway
+SupplementaryGroups=incus-admin
+StateDirectory=devbox/gateway
+StateDirectoryMode=0700
+UMask=0077
+
+# Hardened: it faces the internet on the SSH port.
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectProc=invisible
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+RemoveIPC=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged @resources
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+# What it writes. It reads /etc/devbox (gateway.toml, secrets.toml, ntfy.toml) and connects to
+# the Incus socket, which a read-only /var allows: connecting is not writing the file.
+ReadWritePaths=/var/lib/devbox/gateway
+
+[Install]
+WantedBy=multi-user.target

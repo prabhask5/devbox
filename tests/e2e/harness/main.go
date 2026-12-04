@@ -4,7 +4,6 @@
 package main
 
 import (
-	"bufio"
 	"context"
 	"crypto/ecdsa"
 	"crypto/elliptic"
@@ -27,6 +26,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"syscall"
@@ -37,6 +37,8 @@ import (
 	"github.com/prabhask5/devbox/internal/gateway"
 	"github.com/prabhask5/devbox/internal/sys"
 	incusfake "github.com/prabhask5/devbox/tests/fakes/incus"
+	"github.com/prabhask5/devbox/tests/fakes/sshd"
+	"github.com/prabhask5/devbox/tests/fakes/vmcmd"
 	"github.com/prabhask5/devbox/tests/fakes/wsecho"
 )
 
@@ -97,31 +99,6 @@ func (v *vm) codeServer() http.Handler {
 		}
 		mux.ServeHTTP(w, r)
 	})
-}
-
-// sshd sends a banner and echoes lines.
-func (v *vm) sshd(listener net.Listener) {
-	for {
-		conn, err := listener.Accept()
-		if err != nil {
-			return
-		}
-		go func() {
-			defer conn.Close()
-			if status, _ := v.incus.Instance("devbox"); status != "Running" {
-				return
-			}
-			_, _ = io.WriteString(conn, "SSH-2.0-FakeSSH\r\n")
-			reader := bufio.NewReader(conn)
-			for {
-				line, err := reader.ReadString('\n')
-				if err != nil {
-					return
-				}
-				_, _ = io.WriteString(conn, "echo "+line)
-			}
-		}()
-	}
 }
 
 func listen(address string) (net.Listener, error) {
@@ -189,24 +166,32 @@ func run(ctx context.Context, controlAddr, codeAddr string) error {
 	if err != nil {
 		return err
 	}
-	sshListener, err := listen("127.0.0.1:0")
+	// The VM's sshd, with stand-ins for what the gateway runs in the VM (tests/fakes/vmcmd).
+	vmSSH, err := sshd.New("dev", dir)
 	if err != nil {
 		return err
 	}
+	defer vmSSH.Close()
+	vmSSH.SetRunning(func() bool {
+		status, _ := incus.Instance("devbox")
+		return status == "Running"
+	})
+	if err := vmcmd.Install(vmSSH, nil); err != nil {
+		return err
+	}
 	go http.Serve(codeListener, machine.codeServer()) // ends with the process
-	go machine.sshd(sshListener)
 
 	salt := []byte("FAKEsaltFAKEsalt")
 	hash := fmt.Sprintf("$argon2id$v=19$m=64,t=1,p=1$%s$%s", base64.RawStdEncoding.EncodeToString(salt),
 		base64.RawStdEncoding.EncodeToString(argon2.IDKey([]byte(wakePassword), salt, 1, 64, 1, 32)))
 	writeConfig := func(idle string) error {
-		config := fmt.Sprintf("version = 1\ndomain = \"example.com\"\n[vm]\naddress = \"127.0.0.1\"\ncode_port = %d\nssh_port = %d\n[sleep]\nidle = %q\nmin_up = \"0s\"\n",
-			portOf(codeListener), portOf(sshListener), idle)
-		tmp := filepath.Join(dir, "etc", "devbox.toml.new")
+		config := fmt.Sprintf("version = 1\nuser = \"dev\"\n[vm]\naddress = \"127.0.0.1\"\ncode_port = %d\nssh_port = %s\nssh_host_key = %q\n[http]\nhost = %q\n[sleep]\nidle = %q\nmin_up = \"0s\"\n",
+			portOf(codeListener), vmSSH.Addr()[strings.LastIndexByte(vmSSH.Addr(), ':')+1:], vmSSH.HostKey(), codeHost, idle)
+		tmp := filepath.Join(dir, "etc", "gateway.toml.new")
 		if err := os.WriteFile(tmp, []byte(config), 0o644); err != nil {
 			return err
 		}
-		return os.Rename(tmp, filepath.Join(dir, "etc", "devbox.toml"))
+		return os.Rename(tmp, filepath.Join(dir, "etc", "gateway.toml"))
 	}
 	secrets := fmt.Sprintf("version = 1\nwake_password_hash = '%s'\ncookie_secret = \"FAKE-cookie-secret\"\n", hash)
 	if err := os.MkdirAll(filepath.Join(dir, "etc"), 0o755); err != nil {
@@ -242,8 +227,13 @@ func run(ctx context.Context, controlAddr, codeAddr string) error {
 		if err != nil {
 			return nil, err
 		}
+		// What `devbox up` does before the gateway starts: the VM lets the gateway's key in.
+		state := filepath.Join(dir, "state", strconv.Itoa(generation))
+		if err := vmSSH.AuthorizeGateway(filepath.Join(state, "ssh")); err != nil {
+			return nil, err
+		}
 		gw := gateway.New(gateway.Options{
-			ConfigDir: filepath.Join(dir, "etc"), StateDir: filepath.Join(dir, "state", strconv.Itoa(generation)),
+			ConfigDir: filepath.Join(dir, "etc"), StateDir: state,
 			IncusSocket: incus.Socket(), Version: "e2e", HTTP: httpListener, SSH: sshProxy,
 			FS: sys.OS(), Clock: sys.SystemClock(), Timings: timings, Log: slog.New(slog.NewTextHandler(os.Stderr, nil)),
 		})
@@ -255,6 +245,19 @@ func run(ctx context.Context, controlAddr, codeAddr string) error {
 			}
 			close(done)
 		}()
+		// What `devbox up` does: let the gateway's key into the VM.
+		upstream := filepath.Join(dir, "state", strconv.Itoa(generation), "ssh", "upstream_ed25519_key.pub")
+		for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+			if key, err := os.ReadFile(upstream); err == nil {
+				vmSSH.Authorize(string(key))
+				break
+			}
+			if time.Now().After(deadline) {
+				cancel()
+				<-done
+				return nil, fmt.Errorf("the gateway made no SSH key in %s", upstream)
+			}
+		}
 		address := httpListener.Addr().String()
 		gatewayAddr.Store(&address)
 		return func() {

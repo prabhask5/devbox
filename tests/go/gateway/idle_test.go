@@ -122,7 +122,7 @@ func TestAFailedStatefulStopFallsBackToACleanShutdown(t *testing.T) {
 	h := start(t)
 	h.awake()
 	h.incus.Fail(incusfake.FailStatefulStop, "Failed to save instance state: not enough disk space")
-	<-h.gw.Sleep("test")
+	<-h.gw.Sleep("test", false)
 	if got := kinds(h.incus.StateChanges()); !reflect.DeepEqual(got, []string{"stop stateful=true", "stop"}) {
 		t.Errorf("state changes: %v", got)
 	}
@@ -145,7 +145,7 @@ func TestAFailedStopIsAHealthProblemForAnHour(t *testing.T) {
 	h := start(t, withFakeClock(), withConfig("[sleep]\nidle = \"2h\""))
 	h.awake()
 	h.incus.Fail(incusfake.FailStop, "Instance is busy running a backup")
-	<-h.gw.Sleep("test")
+	<-h.gw.Sleep("test", false)
 	status := h.status()
 	if status.VM != gateway.VMRunning || status.Phase != gateway.PhaseIdle || status.LastStop != nil {
 		t.Errorf("after a failed stop: %+v", status)

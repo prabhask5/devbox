@@ -2,7 +2,7 @@
 
 `devbox up` writes every file described here; you rarely edit one by hand. This page says what the commands do and what the files mean.
 
-Nothing in this tree installs or runs the gateway itself: v1's Docker image is gone, and the gateway as a host service is designed in [REDESIGN.md](../REDESIGN.md) §4. The commands below set up everything around it.
+The gateway runs on the host as `devbox-gateway.service` (its unit is `crates/devbox-core/host/devbox-gateway.service`: its own user in the `incus-admin` group, hardened). `devbox up` writes its config; installing the binary and the unit with `up` is designed in [REDESIGN.md](../REDESIGN.md) §6.
 
 ## The command
 
@@ -44,7 +44,7 @@ devbox alerts [test]                      push agent alerts to your phone (phone
 | VM | creates the Incus instance, or adopts yours with `--adopt` ([adopting-an-existing-vm.md](adopting-an-existing-vm.md)); turns on stateful stop, reserves disk for the memory, turns autostart off, gives it a fixed address on the bridge |
 | Provisioning | installs into the VM: base packages, code-server, the agents you selected, `devbox`, the context timer; authorizes the gateway's SSH key |
 | Dotfiles | with `--dotfiles`: clones the repository and applies it ([dotfiles.md](dotfiles.md)) |
-| Host config | writes `/etc/devbox/devbox.toml`; the gateway picks it up without a restart |
+| Host config | writes `/etc/devbox/devbox.toml`, and from it `/etc/devbox/gateway.toml`, which the gateway picks up without a restart |
 | Routing | writes a Traefik dynamic file that routes the editor's host name to the gateway, with the TLS settings of an existing router for the same host. `--routing none` prints what to route instead |
 | Firewall | allows the gateway to reach the VM on the editor and SSH ports and nothing else, through your firewall manager (`--firewall host-firewall\|ufw\|nftables\|moi\|none`; found out when not given). `none` changes nothing and says what to allow |
 | Verify | asks `https://<code host>/__devbox/health` through the public path |
@@ -85,8 +85,10 @@ Checks, each with what to do when it fails: Incus reachable; config and secrets 
 
 | Path | What |
 |---|---|
-| `/etc/devbox/devbox.toml` | the host config, below |
-| `/etc/devbox/secrets.toml` | the wake password's hash and the cookie secret. Mode 0600, owned by root. The gateway refuses a secrets file others can read |
+| `/etc/devbox/devbox.toml` | the host config, below: what `devbox up` set up and how |
+| `/etc/devbox/gateway.toml` | what the gateway reads, written by `up` from `devbox.toml`, below |
+| `/etc/devbox/secrets.toml` | the wake password's hash and the cookie secret. Mode 0600. The gateway refuses a secrets file others can read |
+| `/etc/devbox/ntfy.toml` | where pushes to your phone go ([phone.md](phone.md)), optional. Mode 0600: on a public ntfy server the topic is the secret |
 | `/var/lib/devbox/gateway/` | the gateway's state: wake history, the last stop, traffic of the last hour, and `ssh/` (its SSH keys and the keys it lets in) |
 | `/var/lib/devbox/backup/<timestamp>/` | what `up` replaced, for `down` |
 | `/var/lib/devbox/provisioned.json` | what `up` installed into the VM, so an unchanged run installs nothing |
@@ -138,14 +140,48 @@ agents = ["claude", "codex", "opencode"]
 dotfiles = "git@github.com:you/dotfiles"   # optional
 ```
 
-The gateway checks both files for changes every two seconds and applies a change without dropping connections: host names, the VM's address and ports, sleep settings, the instance name and all secrets take effect at once. Only the listen addresses need a restart. **An edit that is not valid never replaces a config that works**: the previous settings stay in force and the health says `config invalid: …`.
+### `/etc/devbox/gateway.toml`
+
+```toml
+version = 1
+instance = "devbox"                 # Incus instance name
+user = "dev"                        # your user in the VM, whom the gateway's SSH logs in as
+
+[vm]
+address = "10.77.0.10"
+code_port = 8080
+ssh_port = 22
+ssh_host_key = "ssh-ed25519 AAAA…"  # pinned: the gateway accepts no other
+
+[http]
+listen = "172.18.0.1:8080"          # where Traefik reaches it; not reachable from outside (default 127.0.0.1:8080)
+host = "code.example.com"           # the editor's host name, shown in an SSH terminal during a wake
+
+[ssh]
+listen = ":2222"                    # faces the internet; "" turns SSH off
+wake_timeout = "180s"               # how long a connection waits for a wake
+
+[sleep]                             # as in devbox.toml
+idle = "15m"
+min_up = "5m"
+mode = "stateful"
+activity_bytes_per_min = 4096
+
+[wake]
+sync_wait = "90s"                   # how long a wake waits for the repo sync; the sync goes on after
+
+[ntfy]
+wake = "rex"                        # which wakes are announced on your phone: rex | all | off
+```
+
+The gateway checks `gateway.toml`, `secrets.toml` and `ntfy.toml` for changes every two seconds and applies a change without dropping connections: the VM's address and ports, sleep settings, the instance name, the push settings and all secrets take effect at once. Only the listen addresses need a restart. **An edit that is not valid never replaces a config that works**: the previous settings stay in force and the health says `config invalid: …`.
 
 Every problem in a file is reported, with where it is:
 
 ```
-devbox.toml: sleep.mode: expected one of: stateful, shutdown, off
-devbox.toml: vm.address: required
-devbox.toml: vm.code_port: expected an integer between 1 and 65535
+gateway.toml: sleep.mode: expected one of: stateful, shutdown, off
+gateway.toml: vm.address: required
+gateway.toml: vm.code_port: expected an integer between 1 and 65535
 ```
 
 A key devbox does not know is a warning, not an error, so a file written by a newer devbox still loads.

@@ -38,11 +38,11 @@ func run(args []string) int {
 		args = args[1:]
 	}
 	flags := flag.NewFlagSet("devbox-gateway", flag.ContinueOnError)
-	configDir := flags.String("config-dir", "/etc/devbox", "directory holding devbox.toml and secrets.toml")
+	configDir := flags.String("config-dir", "/etc/devbox", "directory holding gateway.toml, secrets.toml and ntfy.toml")
 	stateDir := flags.String("state-dir", "/var/lib/devbox/gateway", "directory for wake history and other state")
 	incusSocket := flags.String("incus-socket", "/var/lib/incus/unix.socket", "the Incus unix socket")
-	listen := flags.String("listen", "", "HTTP listen address (default: gateway.listen from the config, or :8080)")
-	sshListen := flags.String("ssh-listen", "", `SSH proxy listen address (default: gateway.ssh_listen from the config, or :2222); "off" turns it off`)
+	listen := flags.String("listen", "", "HTTP listen address (default: http.listen from the config, or 127.0.0.1:8080)")
+	sshListen := flags.String("ssh-listen", "", `SSH proxy listen address (default: ssh.listen from the config, or :2222); "off" turns it off`)
 	flags.Usage = func() {
 		fmt.Fprintln(flags.Output(), "usage: devbox-gateway [healthcheck] [flags]\n\nWithout a command it serves; healthcheck asks a running gateway whether it answers.")
 		flags.PrintDefaults()
@@ -54,12 +54,13 @@ func run(args []string) int {
 		return exitUsage
 	}
 
-	// The listen addresses are read once: the container's ports do not change while it runs.
-	// Without a usable config the gateway still starts, on the defaults, and says it is not set up.
-	httpAddr, sshAddr := ":8080", ":2222"
-	if data, err := os.ReadFile(filepath.Join(*configDir, "devbox.toml")); err == nil {
-		if host, _, err := config.Host("devbox.toml", data); err == nil {
-			httpAddr, sshAddr = host.Gateway.Listen, host.Gateway.SSHListen
+	// The listen addresses are read once: changing them takes a restart of the service, which
+	// `devbox up` does. Without a usable config the gateway still starts, on the defaults, and
+	// says it is not set up.
+	httpAddr, sshAddr := "127.0.0.1:8080", ":2222"
+	if data, err := os.ReadFile(filepath.Join(*configDir, "gateway.toml")); err == nil {
+		if host, _, err := config.GatewayFile("gateway.toml", data); err == nil {
+			httpAddr, sshAddr = host.HTTP.Listen, host.SSH.Listen
 		}
 	}
 	if *listen != "" {
