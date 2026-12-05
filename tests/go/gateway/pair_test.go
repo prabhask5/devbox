@@ -82,7 +82,7 @@ func TestPairingLetsOnePhoneHandItsKeyOnce(t *testing.T) {
 	}
 	goldenPage(t, "page.html", opened.body)
 	for name, want := range map[string]string{
-		"Cache-Control": "no-store", "Referrer-Policy": "no-referrer", "X-Frame-Options": "DENY",
+		"Cache-Control": "no-store", "Referrer-Policy": "same-origin", "X-Frame-Options": "DENY",
 		"Content-Type": "text/html; charset=utf-8",
 	} {
 		if got := opened.header.Get(name); got != want {

@@ -49,12 +49,17 @@ type PairReceived struct {
 	At          int64  `json:"at"` // Unix ms
 }
 
+// refusal is what the page says when it refuses: a sentence for the phone's owner.
+type refusal string
+
+func (r refusal) Error() string { return string(r) }
+
 // pairing serializes the check and the spending of a token.
 var pairing sync.Mutex
 
 // errPairInvalid is one answer for a token that is wrong, spent or expired, and for no
 // pairing at all: which of them it is would tell a guesser something.
-var errPairInvalid = errors.New("This pairing link is not valid: it is wrong, it was used, or it expired. Run devbox ssh keys pair on the server for a new one.")
+var errPairInvalid error = refusal("This pairing link is not valid: it is wrong, it was used, or it expired. Run devbox ssh keys pair on the server for a new one.")
 
 // pairToken checks token against pair.json, and returns the request it opens.
 func (g *Gateway) pairToken(token string) (PairRequest, string, error) {
@@ -86,19 +91,19 @@ func (g *Gateway) pairToken(token string) (PairRequest, string, error) {
 func pairKey(line string) (ssh.PublicKey, error) {
 	line = strings.TrimSpace(line)
 	if line == "" || strings.ContainsAny(line, "\r\n") {
-		return nil, errors.New("Paste one public key, on one line: the one Rex shows with Copy Public Key.")
+		return nil, refusal("Paste one public key, on one line: the one Rex shows with Copy Public Key.")
 	}
 	if strings.HasPrefix(line, "SHA256:") || strings.HasPrefix(line, "MD5:") {
-		return nil, errors.New("That is a key's fingerprint, not the key: paste the public key itself.")
+		return nil, refusal("That is a key's fingerprint, not the key: paste the public key itself.")
 	}
 	key, _, options, rest, err := ssh.ParseAuthorizedKey([]byte(line))
 	switch {
 	case err != nil || len(rest) > 0:
-		return nil, errors.New("That is not a public key: it starts with ssh-ed25519, ecdsa-sha2-nistp… or ssh-rsa.")
+		return nil, refusal("That is not a public key: it starts with ssh-ed25519, ecdsa-sha2-nistp… or ssh-rsa.")
 	case len(options) > 0:
-		return nil, errors.New("Paste the key without options in front of it.")
+		return nil, refusal("Paste the key without options in front of it.")
 	case !strongKey(key):
-		return nil, errors.New("That kind of key is not accepted: ed25519, ECDSA, or RSA of at least 3072 bits.")
+		return nil, refusal("That kind of key is not accepted: ed25519, ECDSA, or RSA of at least 3072 bits.")
 	}
 	return key, nil
 }
@@ -108,8 +113,10 @@ func (g *Gateway) servePair(w http.ResponseWriter, r *http.Request, token string
 	asJSON := httpx.IsJSON(r)
 	from := httpx.ClientAddress(r)
 	// The token is in the address: no other site gets it as a referrer, and nothing keeps it.
+	// (same-origin, not no-referrer: under no-referrer a browser sends the form with an Origin
+	// of "null", which the same-origin check below cannot tell from another site's.)
 	w.Header().Set("Cache-Control", "no-store")
-	w.Header().Set("Referrer-Policy", "no-referrer")
+	w.Header().Set("Referrer-Policy", "same-origin")
 	w.Header().Set("X-Frame-Options", "DENY")
 	w.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'")
 	answer := func(code int, page pairPage) {
@@ -205,7 +212,7 @@ type pairPage struct {
 
 func (p pairPage) render() string {
 	var b strings.Builder
-	b.WriteString(`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="referrer" content="no-referrer"><title>devbox: pair</title><style>` +
+	b.WriteString(`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="referrer" content="same-origin"><title>devbox: pair</title><style>` +
 		`body{font:16px/1.5 -apple-system,system-ui,sans-serif;margin:0;padding:24px;background:#0b0d10;color:#e6e8eb}main{max-width:32rem;margin:0 auto}` +
 		`h1{font-size:1.25rem;margin:0 0 12px}textarea{box-sizing:border-box;width:100%;min-height:8rem;font:14px ui-monospace,monospace;padding:8px;border-radius:8px;border:1px solid #3a3f46;background:#14171b;color:inherit}` +
 		`button{margin-top:12px;font:inherit;padding:10px 16px;border:0;border-radius:8px;background:#e6e8eb;color:#0b0d10}.error{color:#ff8a80}code{word-break:break-all}` +
