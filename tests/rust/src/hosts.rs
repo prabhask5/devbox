@@ -3,6 +3,7 @@
 #![allow(clippy::must_use_candidate, clippy::missing_panics_doc)]
 
 use std::collections::BTreeSet;
+use std::fmt::Write as _;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 
@@ -76,6 +77,35 @@ fn systemd(system: &FakeSystem) {
             _ => {}
         }
         printed("")
+    });
+}
+
+/// A release on GitHub: its two programs for amd64, and SHA256SUMS of them (of other bytes, when
+/// `tampered`).
+pub fn publish(system: &FakeSystem, tag: &'static str, tampered: bool) {
+    let program = move |name: &str| format!("FAKE {name} {tag}\n");
+    let mut sums = String::new();
+    for name in ["devbox", "devbox-gateway"] {
+        let content = if tampered && name == "devbox-gateway" {
+            "other bytes".to_owned()
+        } else {
+            program(name)
+        };
+        let _ =
+            writeln!(sums, "{}  {name}-linux-amd64", devbox_core::sha256::hex(content.as_bytes()));
+    }
+    sums.push_str("0000  devbox-vm-linux-amd64.tar.gz\n");
+    system.program("curl", move |command| {
+        let url = command.args.last()?.clone();
+        let file = url.strip_prefix(&format!(
+            "https://github.com/prabhask5/devbox/releases/download/{tag}/"
+        ))?;
+        match file {
+            "SHA256SUMS" => printed(&sums),
+            "devbox-linux-amd64" => printed(&program("devbox")),
+            "devbox-gateway-linux-amd64" => printed(&program("devbox-gateway")),
+            _ => failed(22, "curl: (22) The requested URL returned error: 404"),
+        }
     });
 }
 

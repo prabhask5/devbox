@@ -7,7 +7,7 @@ use std::collections::BTreeMap;
 use std::process::ExitCode;
 
 use devbox_core::fake::{FakeInstance, FakeSystem};
-use devbox_core::system::Output;
+use devbox_core::system::{Output, System};
 use devbox_tests::hosts::{VM_FINE, dokploy, host};
 use serde_json::{Value, json};
 
@@ -283,7 +283,7 @@ fn a_fresh_host_is_set_up_and_a_second_run_changes_nothing() {
     args.push("--yes");
     let (code, out, err) = devbox(&system, &args);
     assert_eq!((code, err.as_str()), (ExitCode::SUCCESS, ""), "{out}");
-    assert!(out.contains("\nDone.\n\nYour devbox\n\n  Editor   https://code.example.com\n  SSH      devbox.example.com\n\nsent a test push to https://ntfy.sh\n\nPushes to your phone go through ntfy. In the ntfy app, subscribe to:\n\n  https://ntfy.sh/devbox-"), "{out}");
+    assert!(out.contains("\nDone.\n\nYour devbox\n\n  Editor   https://code.example.com\n  SSH      devbox.example.com\n  Repos    not cloned or synced: there is no GitHub token. Run devbox up on a terminal to give one\n\nsent a test push to https://ntfy.sh\n\nPushes to your phone go through ntfy. In the ntfy app, subscribe to:\n\n  https://ntfy.sh/devbox-"), "{out}");
 
     // The instance, exactly as asked of Incus.
     let created = system.incus(|incus| incus.instances["devbox"].created_from.clone());
@@ -453,8 +453,8 @@ fn adopting_changes_only_what_sleeping_needs_and_down_puts_every_byte_back() {
     let (code, out, err) = devbox(&system, &args);
     assert_eq!((code, err.as_str()), (ExitCode::SUCCESS, ""), "{out}");
 
-    // Incus: what was there stays (limits, the snapshot schedule, the address), and three
-    // settings are what sleeping needs.
+    // Incus: what was there stays (limits, the address), three settings are what sleeping
+    // needs, and the daily snapshots stop (ARCHITECTURE.md § Setup, snapshots).
     let (config, devices) = instance(&system, "devbox");
     assert_eq!(
         config,
@@ -464,7 +464,7 @@ fn adopting_changes_only_what_sleeping_needs_and_down_puts_every_byte_back() {
             ("limits.memory".to_owned(), "5GiB".to_owned()),
             ("migration.stateful".to_owned(), "true".to_owned()),
             ("snapshots.expiry".to_owned(), "7d".to_owned()),
-            ("snapshots.schedule".to_owned(), "@daily".to_owned()),
+            ("snapshots.schedule".to_owned(), String::new()),
         ])
     );
     assert_eq!(
@@ -472,13 +472,15 @@ fn adopting_changes_only_what_sleeping_needs_and_down_puts_every_byte_back() {
         json!({"path": "/", "pool": "default", "size": "60GiB", "size.state": "6GiB", "type": "disk"})
     );
     assert_eq!(devices["eth0"], before_instance.1["eth0"]);
-    // It was running: shut down for the change, and running again.
+    // Its snapshots stopped while it ran; then, as it was running, it was shut down for the
+    // change and is running again.
     let asked = system.incus(|incus| incus.requests.clone());
     let changes: Vec<&String> =
         asked.iter().filter(|request| request.starts_with("PUT ")).collect();
     assert_eq!(
         changes,
         [
+            "PUT /1.0/instances/devbox",
             "PUT /1.0/instances/devbox/state",
             "PUT /1.0/instances/devbox",
             "PUT /1.0/instances/devbox/state"
@@ -582,7 +584,7 @@ fn a_step_that_fails_says_why_and_the_next_run_goes_on() {
     // What was done stays done and is saved for `down`; the next run starts where this one stopped.
     assert!(system.files().contains_key("/etc/devbox/secrets.toml"));
     let (_, plan, _) = devbox(&system, &["up", "--domain", "example.com", "--adopt", "--dry-run"]);
-    assert!(plan.contains(" 2. Gateway user and keys\n    up to date: the user devbox-gateway\n 3. Secrets\n    up to date: /etc/devbox/secrets.toml\n 4. Incus instance\n    up to date: devbox (running, 5GiB memory, 10.77.0.10)\n 5. Provision the VM\n    + install as dev in devbox"), "{plan}");
+    assert!(plan.contains(" 3. Gateway user and keys\n    up to date: the user devbox-gateway\n 4. Secrets\n    up to date: /etc/devbox/secrets.toml\n 5. Incus instance\n    up to date: devbox (running, 5GiB memory, 10.77.0.10)\n 6. Provision the VM\n    + install as dev in devbox"), "{plan}");
 
     // The public path that does not answer is the last thing that can go wrong.
     let unreachable = dokploy();
@@ -1117,4 +1119,283 @@ fn traefiks_network_is_found_from_its_container() {
         out.contains("    Traefik network: proxy (172.20.0.1; from --traefik-network)\n"),
         "{out}"
     );
+}
+
+/// A host where nothing of devbox is installed yet: no release, no gateway.
+fn without_a_release() -> FakeSystem {
+    let system = dokploy();
+    for path in ["current/devbox", "current/devbox-gateway", "current"] {
+        system.remove_file(std::path::Path::new(&format!("/usr/local/lib/devbox/{path}"))).unwrap();
+    }
+    system.prints("uname", "x86_64\n");
+    system
+}
+
+/// ARCHITECTURE.md § Setup: on a host without devbox, `up` installs the newest final release
+/// first, as install.sh does, and goes on with it.
+#[test]
+fn a_host_without_devbox_gets_the_newest_release_first() {
+    let system = without_a_release();
+    devbox_tests::hosts::publish(&system, "v1.2.3", false);
+    let out = plan(&system, "plan-no-release.txt", &["--domain", "example.com"]);
+    assert!(
+        out.starts_with(" 1. Preflight\n") && out.contains("\n 2. Release\n    + install devbox v1.2.3: downloaded, checked against its SHA256SUMS"),
+        "{out}"
+    );
+    assert!(out.contains("devbox (v1.2.3, as on this host)"), "{out}");
+
+    let mut args = vec!["up"];
+    args.extend(FRESH);
+    args.push("--yes");
+    let (code, out, err) = devbox(&system, &args);
+    assert_eq!((code, err.as_str()), (ExitCode::SUCCESS, ""), "{out}");
+    assert_eq!(
+        system.read_link(std::path::Path::new("/usr/local/lib/devbox/current")).unwrap(),
+        std::path::Path::new("releases/v1.2.3")
+    );
+    for program in ["devbox", "devbox-gateway"] {
+        let path = format!("/usr/local/lib/devbox/releases/v1.2.3/{program}");
+        assert_eq!(system.files()[&path], (0o755, format!("FAKE {program} v1.2.3\n")));
+    }
+    // The command the update timer runs, linked as install.sh links it.
+    assert_eq!(
+        system.read_link(std::path::Path::new("/usr/local/bin/devbox")).unwrap(),
+        std::path::Path::new("/usr/local/lib/devbox/current/devbox")
+    );
+    // The VM runs the release that was just installed.
+    let pushed = system.incus(|incus| {
+        incus.instances["devbox"].files["/var/lib/devbox-install/bin/devbox"].data.clone()
+    });
+    assert_eq!(pushed, b"FAKE devbox v1.2.3\n");
+
+    // --release names another, a pre-release say.
+    let named = without_a_release();
+    let (code, out, _) =
+        devbox(&named, &["up", "--domain", "example.com", "--release", "v1.3.0-rc.1", "--dry-run"]);
+    assert_eq!(code, ExitCode::SUCCESS);
+    assert!(out.contains("    + install devbox v1.3.0-rc.1: "), "{out}");
+
+    // --no-install: as before, a stop that says what to do.
+    let (code, _, err) = devbox(
+        &without_a_release(),
+        &["up", "--domain", "example.com", "--no-install", "--dry-run"],
+    );
+    assert_eq!(code, ExitCode::from(2));
+    assert!(err.contains("the gateway is not installed (/usr/local/lib/devbox/current/devbox-gateway is missing), and --no-install says not to install it"), "{err}");
+}
+
+/// A release that does not match its SHA256SUMS is refused, and nothing of it is left.
+#[test]
+fn a_release_that_does_not_match_its_checksums_leaves_nothing_behind() {
+    let system = without_a_release();
+    devbox_tests::hosts::publish(&system, "v1.2.3", true);
+    let before = system.files();
+    let mut args = vec!["up"];
+    args.extend(FRESH);
+    args.push("--yes");
+    let (code, _, err) = devbox(&system, &args);
+    assert_eq!(code, ExitCode::from(devbox_cli::EXIT_FAILED));
+    assert!(
+        err.contains("devbox-gateway-linux-amd64 of v1.2.3 does not match its checksum"),
+        "{err}"
+    );
+    assert_eq!(system.files(), before, "nothing is written");
+    assert!(system.read_link(std::path::Path::new("/usr/local/lib/devbox/current")).is_err());
+    assert!(system.incus(|incus| incus.instances.is_empty()), "nothing after it is done");
+}
+
+/// The terminal, as `devbox up` asks on it: each question answered by the first answer whose
+/// key it contains, and a question nobody answers ends like an empty line.
+fn terminal(system: &FakeSystem, answers: &'static [(&'static str, &'static str)]) {
+    system.program("sh", move |command| {
+        let script = command.args.get(1)?;
+        if !script.contains("/dev/tty") {
+            return None;
+        }
+        let question = command.args.last()?;
+        let answer =
+            answers.iter().find(|(key, _)| question.contains(key)).map_or("", |(_, answer)| answer);
+        devbox_tests::hosts::printed(answer)
+    });
+}
+
+/// ARCHITECTURE.md § Setup: without a GitHub token, `up` on a terminal asks for one, keeps it
+/// in /etc/devbox/github-token and gives it to the VM; unanswered, it goes on without and says
+/// so.
+#[test]
+fn without_a_github_token_up_asks_for_one() {
+    let args = ["up", "--domain", "example.com", "--wake-password-file", "/run/secrets/wake"];
+    let system = dokploy();
+    terminal(&system, &[("GitHub token", "FAKEgithubTOKEN\n"), ("Apply?", "y")]);
+    let (code, out, err) = devbox(&system, &args);
+    assert_eq!((code, err.as_str()), (ExitCode::SUCCESS, ""), "{out}");
+    assert!(
+        out.contains("    + store the GitHub token you gave in /etc/devbox/github-token (mode 0600), and use it from now on\n"),
+        "{out}"
+    );
+    assert!(!out.contains("Repos    not cloned"), "{out}");
+    assert_eq!(system.files()["/etc/devbox/github-token"], (0o600, "FAKEgithubTOKEN\n".to_owned()));
+    let given = system.incus(|incus| {
+        incus.instances["devbox"].files["/var/lib/devbox-install/github-token"].data.clone()
+    });
+    assert_eq!(given, b"FAKEgithubTOKEN");
+    let asked = |system: &FakeSystem| {
+        system
+            .ran()
+            .iter()
+            .filter(|command| command.args.last().is_some_and(|q| q.contains("GitHub token")))
+            .count()
+    };
+    assert_eq!(asked(&system), 1);
+    // From then on it is found: not asked again, and the plan does not miss it.
+    let (_, out, _) = devbox(&system, &["up", "--dry-run"]);
+    assert!(!out.contains("no GitHub token"), "{out}");
+    let (code, _, _) = devbox(&system, &args[..1]);
+    assert_eq!(code, ExitCode::SUCCESS);
+    assert_eq!(asked(&system), 1);
+
+    // Not answered: up goes on without repository sync, and says so at the end.
+    let skipped = dokploy();
+    terminal(&skipped, &[("Apply?", "y")]);
+    let (code, out, err) = devbox(&skipped, &args);
+    assert_eq!((code, err.as_str()), (ExitCode::SUCCESS, ""), "{out}");
+    assert_eq!(asked(&skipped), 1);
+    assert!(!skipped.files().contains_key("/etc/devbox/github-token"));
+    assert!(out.contains("\n  Repos    not cloned or synced: there is no GitHub token. Run devbox up on a terminal to give one\n"), "{out}");
+}
+
+/// ARCHITECTURE.md § Setup, snapshots: before changing a VM that was there, `up` snapshots it.
+/// The snapshot stays until a later `up` or `update` succeeds after the VM has woken, and stays
+/// when that run fails.
+#[test]
+fn an_existing_vm_is_snapshotted_before_it_is_changed() {
+    let system = adoption();
+    let mut args = vec!["up"];
+    args.extend(ADOPT);
+    args.extend(["Devbox", "--wake-password-file", "/run/secrets/wake", "--yes"]);
+    let (code, out, err) = devbox(&system, &args);
+    assert_eq!((code, err.as_str()), (ExitCode::SUCCESS, ""), "{out}");
+    let snapshot = "devbox-before-up-20260921-141320";
+    let snapshots = |system: &FakeSystem| {
+        system
+            .incus(|incus| incus.instances["devbox"].snapshots.keys().cloned().collect::<Vec<_>>())
+    };
+    assert_eq!(snapshots(&system), [snapshot]);
+    // Taken before anything else in Incus changed.
+    let asked = system.incus(|incus| incus.requests.clone());
+    let first_change = asked.iter().position(|request| !request.starts_with("GET ")).unwrap();
+    assert_eq!(asked[first_change], "POST /1.0/instances/devbox/snapshots");
+
+    // Not woken since: kept, and not taken again.
+    let (_, out, _) = devbox(&system, &["up", "--dry-run"]);
+    assert!(!out.contains("delete the snapshot"), "{out}");
+    let (code, _, _) = devbox(&system, &["up", "--no-agents", "codex", "--yes"]);
+    assert_eq!(code, ExitCode::SUCCESS);
+    assert_eq!(snapshots(&system), [snapshot]);
+
+    // Woken since, and the next run fails: kept.
+    let later = 1_790_000_000_000_i64 + 60_000;
+    system.put(
+        "/var/lib/devbox/gateway/history.json",
+        format!(r#"[{{"kind":"restore","at":{later},"total":9400,"phases":{{}}}}]"#),
+    );
+    system.program("curl", |command| {
+        command
+            .args
+            .last()
+            .is_some_and(|url| url == "https://code.example.com/__devbox/health")
+            .then(|| devbox_tests::hosts::failed(7, "curl: (7) Failed to connect\n"))
+            .flatten()
+    });
+    let (code, out, _) = devbox(&system, &["up", "--dry-run"]);
+    assert_eq!(code, ExitCode::SUCCESS);
+    assert!(out.contains(&format!("    - delete the snapshot {snapshot}, taken before an earlier devbox up: the VM has woken since\n")), "{out}");
+    let (code, _, _) = devbox(&system, &["up", "--yes"]);
+    assert_eq!(code, ExitCode::from(devbox_cli::EXIT_FAILED));
+    assert_eq!(snapshots(&system), [snapshot]);
+
+    // It succeeds: the snapshot is deleted, and so is devbox's note of it.
+    system.program("curl", |command| {
+        command
+            .args
+            .last()
+            .is_some_and(|url| url == "https://code.example.com/__devbox/health")
+            .then(|| devbox_tests::hosts::printed(devbox_tests::hosts::HEALTH_OK))
+            .flatten()
+    });
+    let (code, out, err) = devbox(&system, &["up", "--yes"]);
+    assert_eq!((code, err.as_str()), (ExitCode::SUCCESS, ""), "{out}");
+    assert_eq!(snapshots(&system), Vec::<String>::new());
+    assert!(!system.files().contains_key("/var/lib/devbox/pre-up-snapshot.json"));
+
+    // --no-snapshot takes none.
+    let unsnapped = adoption();
+    let mut args = vec!["up"];
+    args.extend(ADOPT);
+    args.extend(["Devbox", "--wake-password-file", "/run/secrets/wake", "--no-snapshot", "--yes"]);
+    let (code, _, _) = devbox(&unsnapped, &args);
+    assert_eq!(code, ExitCode::SUCCESS);
+    assert_eq!(snapshots(&unsnapped), Vec::<String>::new());
+}
+
+/// ARCHITECTURE.md § Setup, snapshots: an adopted VM's scheduled snapshots stop once the plan
+/// is agreed to; those there are kept, with the command that deletes them.
+#[test]
+fn an_adopted_vms_snapshot_schedule_stops_when_agreed_to() {
+    let scheduled = || {
+        let system = adoption();
+        system.incus(|incus| {
+            let vm = incus.instances.get_mut("devbox").unwrap();
+            for (name, day) in [("snap0", 19), ("snap1", 20)] {
+                vm.snapshots.insert(name.to_owned(), (format!("2026-09-{day}T00:00:00Z"), 3 << 29));
+            }
+        });
+        system
+    };
+    let schedule = |system: &FakeSystem| {
+        system.incus(|incus| incus.instances["devbox"].config["snapshots.schedule"].clone())
+    };
+    let mut args = vec!["up"];
+    args.extend(ADOPT);
+    args.extend(["Devbox", "--wake-password-file", "/run/secrets/wake"]);
+
+    // Declined: nothing changes.
+    let declined = scheduled();
+    terminal(&declined, &[("Apply?", "n")]);
+    let (code, out, _) = devbox(&declined, &args);
+    assert_eq!(code, ExitCode::SUCCESS);
+    for line in [
+        "    ~ stop the schedule @daily; 2 existing scheduled snapshots (3.0 GiB) kept\n",
+        "      to free their space: for s in snap0 snap1; do incus snapshot delete devbox \"$s\"; done\n",
+        "Nothing was changed.\n",
+    ] {
+        assert!(out.contains(line), "{line}\n{out}");
+    }
+    assert_eq!(schedule(&declined), "@daily");
+
+    // Agreed to: the schedule stops, and the snapshots that are there stay.
+    let agreed = scheduled();
+    let mut yes = args.clone();
+    yes.push("--yes");
+    let (code, out, err) = devbox(&agreed, &yes);
+    assert_eq!((code, err.as_str()), (ExitCode::SUCCESS, ""), "{out}");
+    assert_eq!(schedule(&agreed), "");
+    let names = agreed
+        .incus(|incus| incus.instances["devbox"].snapshots.keys().cloned().collect::<Vec<_>>());
+    assert_eq!(names, ["devbox-before-up-20260921-141320", "snap0", "snap1"]);
+    // doctor says what there is.
+    let (_, out, _) = devbox(&agreed, &["doctor"]);
+    assert!(out.contains("  ✓ Its snapshots — 3 (3.0 GiB), none scheduled\n"), "{out}");
+    // down puts the schedule back.
+    assert_eq!(devbox(&agreed, &["down", "--yes"]).0, ExitCode::SUCCESS);
+    assert_eq!(schedule(&agreed), "@daily");
+
+    // --keep-snapshot-schedule leaves it alone.
+    let kept = scheduled();
+    let mut keep = yes.clone();
+    keep.push("--keep-snapshot-schedule");
+    let (code, out, _) = devbox(&kept, &keep);
+    assert_eq!(code, ExitCode::SUCCESS);
+    assert!(!out.contains("stop the schedule"), "{out}");
+    assert_eq!(schedule(&kept), "@daily");
 }

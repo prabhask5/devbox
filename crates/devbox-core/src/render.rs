@@ -59,10 +59,13 @@ pub fn plan(plan: &Plan) -> String {
 /// that nothing was changed.
 #[must_use]
 pub fn outcome(report: &UpReport) -> String {
-    let reach = format!(
+    let mut reach = format!(
         "Your devbox\n\n  Editor   https://{}\n  SSH      {}\n",
         report.code_host, report.ssh_host
     );
+    if !report.plan.repo_sync {
+        reach.push_str("  Repos    not cloned or synced: there is no GitHub token. Run devbox up on a terminal to give one\n");
+    }
     match report.outcome {
         Outcome::Planned => String::new(),
         Outcome::Unchanged => format!("\n{reach}"),

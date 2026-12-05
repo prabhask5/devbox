@@ -50,6 +50,8 @@ pub struct FakeInstance {
     pub created_from: Value,
     /// Whether a start threw its saved memory away, by not asking for it to be restored.
     pub lost_memory: bool,
+    /// Its snapshots: name, and when it was taken (RFC 3339) and its size in bytes.
+    pub snapshots: BTreeMap<String, (String, u64)>,
 }
 
 impl FakeInstance {
@@ -66,6 +68,7 @@ impl FakeInstance {
             executed: Vec::new(),
             created_from: Value::Null,
             lost_memory: false,
+            snapshots: BTreeMap::new(),
         }
     }
 
@@ -82,6 +85,13 @@ impl FakeInstance {
         let device =
             settings.iter().map(|(key, value)| ((*key).to_owned(), (*value).to_owned())).collect();
         self.devices.insert(name.to_owned(), device);
+        self
+    }
+
+    /// Adds a snapshot taken at `at` (RFC 3339) that holds `size` bytes.
+    #[must_use]
+    pub fn snapshot(mut self, name: &str, at: &str, size: u64) -> Self {
+        self.snapshots.insert(name.to_owned(), (at.to_owned(), size));
         self
     }
 
@@ -181,7 +191,7 @@ impl FakeIncus {
     }
 
     #[allow(clippy::too_many_lines)] // one route per arm, as flat as the API
-    fn answer(&mut self, request: &Request) -> (u16, Vec<u8>) {
+    fn answer(&mut self, request: &Request, now: SystemTime) -> (u16, Vec<u8>) {
         let ok = |metadata: Value| {
             (
                 200,
@@ -368,6 +378,42 @@ impl FakeIncus {
                         self.outputs.insert(log("stderr"), stderr);
                         self.operation("exec", "Executing command", &json!({"return": code, "output": {"1": log("stdout"), "2": log("stderr")}}))
                     }
+                    ("GET", ["snapshots"]) => ok(Value::Array(
+                        instance
+                            .snapshots
+                            .iter()
+                            .map(|(snapshot, (at, size))| {
+                                json!({"name": snapshot, "created_at": at, "size": size, "stateful": false})
+                            })
+                            .collect(),
+                    )),
+                    ("POST", ["snapshots"]) => {
+                        let snapshot = body["name"].as_str().unwrap_or_default().to_owned();
+                        let fails = self.failures.contains_key("snapshot");
+                        match instance.snapshots.entry(snapshot) {
+                            std::collections::btree_map::Entry::Occupied(_) => {
+                                error(409, "Snapshot already exists")
+                            }
+                            std::collections::btree_map::Entry::Vacant(entry) => {
+                                if !fails {
+                                    let at = now
+                                        .duration_since(SystemTime::UNIX_EPOCH)
+                                        .map_or(0, |since| {
+                                            i64::try_from(since.as_secs()).unwrap_or(0)
+                                        });
+                                    entry.insert((crate::time::rfc3339(at), 1 << 20));
+                                }
+                                self.operation("snapshot", "Snapshotting instance", &Value::Null)
+                            }
+                        }
+                    }
+                    ("DELETE", ["snapshots", snapshot]) => {
+                        if instance.snapshots.remove(*snapshot).is_some() {
+                            self.operation("delete-snapshot", "Deleting snapshot", &Value::Null)
+                        } else {
+                            error(404, "Snapshot not found")
+                        }
+                    }
                     ("GET", ["logs", "exec-output", _]) => {
                         let output = self.outputs.get(path).cloned().unwrap_or_default();
                         return (200, output.into_bytes());
@@ -399,6 +445,21 @@ impl FakeIncus {
         };
         (status, answer.to_string().into_bytes())
     }
+}
+
+/// `path` with the links among its directories followed, as the kernel follows them: a link's
+/// target is taken from the directory the link is in.
+fn through_links(links: &BTreeMap<PathBuf, PathBuf>, path: &Path) -> PathBuf {
+    let mut path = path.to_owned();
+    for _ in 0..8 {
+        let Some((link, target)) = links.iter().find(|(link, _)| path.starts_with(link)) else {
+            break;
+        };
+        let rest = path.strip_prefix(link).map(Path::to_owned).unwrap_or_default();
+        let base = link.parent().unwrap_or(Path::new("/")).join(target);
+        path = if rest.as_os_str().is_empty() { base } else { base.join(rest) };
+    }
+    path
 }
 
 /// An HTTP request as the fake Incus reads it off a connection.
@@ -461,9 +522,11 @@ impl io::Read for FakeConn {
                 .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "not an HTTP request"))?;
             let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
             state.incus.requests.push(format!("{} {}", request.method, request.path));
-            let (status, body) = match &state.incus.recorded {
-                Some((status, body)) => (*status, body.clone().into_bytes()),
-                None => state.incus.answer(&request),
+            let (status, body) = if let Some((status, body)) = &state.incus.recorded {
+                (*status, body.clone().into_bytes())
+            } else {
+                let now = state.now;
+                state.incus.answer(&request, now)
             };
             let mut answer =
                 format!("HTTP/1.1 {status} X\r\nContent-Length: {}\r\n\r\n", body.len())
@@ -647,9 +710,11 @@ impl System for FakeSystem {
     }
 
     fn read(&self, path: &Path) -> io::Result<Vec<u8>> {
-        self.state()
+        let state = self.state();
+        state
             .files
             .get(path)
+            .or_else(|| state.files.get(&through_links(&state.links, path)))
             .map(|file| file.data.clone())
             .ok_or_else(|| missing(&path.display()))
     }
@@ -672,9 +737,12 @@ impl System for FakeSystem {
 
     fn exists(&self, path: &Path) -> bool {
         let state = self.state();
-        state.files.contains_key(path)
-            || state.dirs.contains(path)
-            || state.files.keys().chain(&state.dirs).any(|other| other.starts_with(path))
+        let there = |path: &Path| {
+            state.files.contains_key(path)
+                || state.dirs.contains(path)
+                || state.files.keys().chain(&state.dirs).any(|other| other.starts_with(path))
+        };
+        there(path) || there(&through_links(&state.links, path))
     }
 
     fn metadata(&self, path: &Path) -> io::Result<Metadata> {

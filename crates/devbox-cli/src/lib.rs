@@ -293,9 +293,18 @@ struct UpArgs {
     /// brings that in when it next wakes (what `devbox update` runs)
     #[arg(long, hide = true)]
     keep_asleep: bool,
-    /// The release to install into the VM [default: the latest]
+    /// The release to install, on this host when it has none and in the VM [default: the newest final release]
     #[arg(long, value_name = "TAG")]
     release: Option<String>,
+    /// Stop when devbox is not installed on this host, instead of installing a release
+    #[arg(long)]
+    no_install: bool,
+    /// Do not snapshot an existing VM before changing it
+    #[arg(long)]
+    no_snapshot: bool,
+    /// Leave an adopted VM's scheduled Incus snapshots as they are
+    #[arg(long)]
+    keep_snapshot_schedule: bool,
     /// Show what would change and change nothing
     #[arg(long)]
     dry_run: bool,
@@ -816,6 +825,14 @@ fn ask(system: &dyn System, question: &str, secret: bool) -> Option<String> {
     output.success().then(|| String::from_utf8_lossy(&output.stdout).into_owned())
 }
 
+/// What is asked when there is no GitHub token.
+const GITHUB_TOKEN_QUESTION: &str = "\
+There is no GitHub token on this host, so the VM would not clone or sync your repositories.
+Make one at https://github.com/settings/tokens/new?scopes=repo,read:org&description=devbox
+with the scopes repo, and read:org for repositories of organizations; or run `gh auth login`
+and then devbox up again. It is kept in /etc/devbox/github-token (mode 0600).
+GitHub token (not shown; Enter to go on without): ";
+
 /// A password from a file (its first line), or asked for twice on the terminal.
 fn password(
     system: &dyn System,
@@ -912,6 +929,10 @@ fn up_options(system: &dyn System, args: &UpArgs) -> UpOptions {
         ntfy_topic: args.ntfy_topic.clone().map(SecretString::new),
         ntfy_token: None,
         github_token: args.github_token_from.is_some(),
+        new_github_token: None,
+        no_install: args.no_install,
+        no_snapshot: args.no_snapshot,
+        keep_snapshot_schedule: args.keep_snapshot_schedule,
         keep_asleep: args.keep_asleep,
         ssh_keys: args.ssh_keys.clone(),
         binaries: args.binaries.clone(),
@@ -943,10 +964,25 @@ fn up(
     }
     let first = !system.exists(&options.paths.ntfy());
     // First the plan, which asks for nothing and changes nothing.
-    let planned = match setup::up(system, &options, &mut Yes) {
+    let mut planned = match setup::up(system, &options, &mut Yes) {
         Ok(report) => report,
         Err(error) => return failed(&error.to_string()),
     };
+    // Without a GitHub token the VM syncs no repositories: one is asked for, and the plan made
+    // again with it.
+    if !args.dry_run
+        && !args.yes
+        && devbox_core::github::token(system).is_none()
+        && let Some(token) = ask(system, GITHUB_TOKEN_QUESTION, true)
+            .map(|token| token.trim().to_owned())
+            .filter(|token| !token.is_empty())
+    {
+        options.new_github_token = Some(SecretString::new(token));
+        planned = match setup::up(system, &options, &mut Yes) {
+            Ok(report) => report,
+            Err(error) => return failed(&error.to_string()),
+        };
+    }
     let _ = write!(stdout, "{}", render::human(&planned));
     if args.dry_run {
         return ExitCode::SUCCESS;

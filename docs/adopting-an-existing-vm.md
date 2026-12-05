@@ -12,7 +12,7 @@ The examples use the instance name `devbox`, the user `dev` and the domain `exam
 | | Before | After |
 |---|---|---|
 | The VM's disk, users, repositories, running services | yours | untouched |
-| Incus settings of the instance | as you set them | `migration.stateful=true`, `size.state` on the root disk (memory + 1 GiB), `boot.autostart=false`; a snapshot schedule is kept |
+| Incus settings of the instance | as you set them | `migration.stateful=true`, `size.state` on the root disk (memory + 1 GiB), `boot.autostart=false`; a `snapshots.schedule` is stopped (the snapshots there are kept; `--keep-snapshot-schedule` leaves it) |
 | Inside the VM | what you installed | plus code-server settings devbox manages, the agents you choose, `devbox` and its context timer, one line in `~/.ssh/authorized_keys` for the gateway |
 | Traefik | a route `code.example.com` → the VM | a route `code.example.com` → the gateway; TLS settings and entry point copied from your route |
 | Firewall | your rules | the gateway may reach the VM on the editor and SSH ports |
@@ -28,7 +28,8 @@ moment stops, as with any reboot.
   configured it, a gateway is healthy and says "devbox is not set up yet"; it does not touch the
   VM or your route.
 - **Disk.** Sleeping saves the VM's memory to the storage pool: have its memory plus 1 GiB free.
-- **A snapshot,** if you want one more way back: `incus snapshot create devbox before-devbox`.
+- **A snapshot** is taken for you before anything in the VM changes: `devbox-before-up-<time>`, named in the plan. `incus snapshot restore devbox <that name>` puts the VM back, and `devbox down` says so. It is deleted when a later `devbox up` or `devbox update` succeeds after the VM has woken once; `--no-snapshot` takes none.
+- **Scheduled snapshots.** devbox treats the VM's disk as something it can rebuild, and daily snapshots of a VM that saves its memory are slow and fill the pool. The plan stops the schedule and prints the `incus snapshot delete` command for the snapshots already there, which it never deletes; `devbox doctor` shows how many there are and their size.
 - **Your dotfiles,** if you keep any: give them a `devbox.toml` first ([dotfiles.md](dotfiles.md),
   "Converting an existing dotfiles repo").
 

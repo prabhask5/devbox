@@ -43,6 +43,12 @@
       "title": "There is room on disk for its memory"
     },
     {
+      "detail": "0 (0.0 GiB), none scheduled",
+      "id": "snapshots",
+      "result": "ok",
+      "title": "Its snapshots"
+    },
+    {
       "detail": "no firewall manager is used here: the rule is left to you",
       "id": "firewall",
       "result": "skipped",

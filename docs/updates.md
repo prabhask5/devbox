@@ -49,7 +49,7 @@ Each release has:
 | `devbox-vm-linux-<arch>.tar.gz` | the `devbox` that goes into the VM |
 | `SHA256SUMS` | of all of it; every file also has a build provenance attestation (`gh attestation verify <file> -R prabhask5/devbox`) |
 
-`install.sh` puts a release where `devbox update` keeps them: `/usr/local/lib/devbox/releases/<tag>/` with both programs, `current` pointing at it, and `/usr/local/bin/devbox` running `current/devbox`. A release installed before is kept, to go back to.
+`install.sh` puts a release where `devbox update` keeps them: `/usr/local/lib/devbox/releases/<tag>/` with both programs, `current` pointing at it, and `/usr/local/bin/devbox` running `current/devbox`. A release installed before is kept, to go back to. `devbox up` on a host with no release installs one the same way, with the same code and checks as `devbox update`, so `moi devbox up` needs no install.sh.
 
 ```bash
 curl -fsSL https://get.prabhas.io/devbox/install.sh | sudo sh                          # the latest release

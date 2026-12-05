@@ -5,13 +5,23 @@ use std::time::Duration;
 
 use crate::system::{Command, System};
 
-/// The token to talk to GitHub with: `GITHUB_TOKEN` or `GH_TOKEN`, else what `gh auth token`
-/// prints. `None` when there is none, which is not an error: GitHub is then not asked.
+/// The token to talk to GitHub with: `GITHUB_TOKEN` or `GH_TOKEN`, else the one `devbox up`
+/// stored on a host (`/etc/devbox/github-token`), else what `gh auth token` prints. `None` when
+/// there is none, which is not an error: GitHub is then not asked.
 pub fn token(system: &dyn System) -> Option<String> {
     for name in ["GITHUB_TOKEN", "GH_TOKEN"] {
         if let Some(value) = system.env(name).filter(|value| !value.trim().is_empty()) {
             return Some(value.trim().to_owned());
         }
+    }
+    let stored = crate::setup::Paths::from_env(system).github_token();
+    if let Some(value) = system
+        .read(&stored)
+        .ok()
+        .map(|bytes| String::from_utf8_lossy(&bytes).trim().to_owned())
+        .filter(|value| !value.is_empty())
+    {
+        return Some(value);
     }
     let output = system.run(&Command::new("gh", ["auth", "token"])).ok()?;
     Some(output.text()).filter(|token| output.success() && !token.is_empty())

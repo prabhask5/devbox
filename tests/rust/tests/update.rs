@@ -2,7 +2,6 @@
 //! installed beside the one in use, set up by its own `devbox up`, and the one before put back
 //! when that fails. Every run reports to the "Devbox updates" monitor.
 
-use std::fmt::Write as _;
 use std::path::Path;
 use std::process::ExitCode;
 use std::sync::{Arc, Mutex};
@@ -11,37 +10,10 @@ use devbox_core::fake::FakeSystem;
 use devbox_core::setup::update::{self, UpdateOptions, UpdateOutcome};
 use devbox_core::setup::{self, UpOptions, Yes};
 use devbox_core::system::{Output, System};
-use devbox_tests::hosts::{dokploy, failed, printed};
+use devbox_tests::hosts::{dokploy, failed, printed, publish};
 
-const KUMA: &str = "https://status.example.com/api/push/FAKEpushTOKEN?status=up&msg=OK&ping=";
 const RELEASES: &str = "https://github.com/prabhask5/devbox/releases/download";
-
-/// A release on GitHub: its two programs for amd64, and SHA256SUMS of them (of other bytes, when
-/// `tampered`).
-fn publish(system: &FakeSystem, tag: &'static str, tampered: bool) {
-    let program = move |name: &str| format!("FAKE {name} {tag}\n");
-    let mut sums = String::new();
-    for name in ["devbox", "devbox-gateway"] {
-        let content = if tampered && name == "devbox-gateway" {
-            "other bytes".to_owned()
-        } else {
-            program(name)
-        };
-        let _ =
-            writeln!(sums, "{}  {name}-linux-amd64", devbox_core::sha256::hex(content.as_bytes()));
-    }
-    sums.push_str("0000  devbox-vm-linux-amd64.tar.gz\n");
-    system.program("curl", move |command| {
-        let url = command.args.last()?.clone();
-        let file = url.strip_prefix(&format!("{RELEASES}/{tag}/"))?;
-        match file {
-            "SHA256SUMS" => printed(&sums),
-            "devbox-linux-amd64" => printed(&program("devbox")),
-            "devbox-gateway-linux-amd64" => printed(&program("devbox-gateway")),
-            _ => failed(22, "curl: (22) The requested URL returned error: 404"),
-        }
-    });
-}
+const KUMA: &str = "https://status.example.com/api/push/FAKEpushTOKEN?status=up&msg=OK&ping=";
 
 /// A host set up with release v2.0.0, an older one still there, and v2.1.0 the newest on GitHub.
 /// `setup` is how the new release's `devbox up` goes.

@@ -10,6 +10,7 @@
  5. Provision the VM
     up to date: installed as dev in devbox
     up to date: the VM lets the gateway's SSH key in, from 10.77.0.1 only
+    no GitHub token on this host: your repositories are not cloned or kept current. Run devbox up on a terminal to be asked for one, or sign in with `gh auth login`
  6. Dotfiles
     none given: pass --dotfiles <git url> to bring your shell, editor and agent setup
  7. Host config
@@ -42,3 +43,4 @@ Your devbox
 
   Editor   https://code.example.com
   SSH      devbox.example.com
+  Repos    not cloned or synced: there is no GitHub token. Run devbox up on a terminal to give one
