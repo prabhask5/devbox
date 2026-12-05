@@ -18,7 +18,7 @@ use devbox_tests::sandbox::TempDir;
 fn set_up() -> FakeSystem {
     let system = dokploy();
     system.set_now(UNIX_EPOCH + Duration::from_secs(1_790_000_000));
-    system.put("/etc/devbox/devbox.toml", &devbox_tests::read("tests/fixtures/setup/devbox.toml"));
+    system.put("/etc/devbox/devbox.toml", devbox_tests::read("tests/fixtures/setup/devbox.toml"));
     // The group the gateway runs in, which may read what it is given.
     system.prints("getent", "devbox-gateway:x:997:\n");
     system.prints("qrencode", "█▀▀▀█ FAKE QR\n");
@@ -156,7 +156,7 @@ fn one_paste_sets_up_a_computer_and_pasting_again_changes_nothing() {
     );
 
     // Again: nothing changes, and the backup stays the file from before the first change.
-    assert_eq!(computer.paste(&pasted).0, true);
+    assert!(computer.paste(&pasted).0);
     assert_eq!(computer.file("config").unwrap(), config);
     assert!(computer.file("config.devbox-new").is_none());
     assert_eq!(computer.file("config.before-devbox").unwrap(), OWN_CONFIG);
@@ -305,7 +305,7 @@ fn a_pairing_link_expires_and_ignores_what_another_link_brought() {
     let old = devbox_core::sha256::hex(first.url.rsplit('/').next().unwrap().as_bytes());
     system.put(
         "/var/lib/devbox/gateway/pair-received.json",
-        &format!(r#"{{"v":1,"tokenSha256":"{old}","key":"ssh-ed25519 AAAAoldFAKE","fingerprint":"SHA256:oldFAKE","at":1}}"#),
+        format!(r#"{{"v":1,"tokenSha256":"{old}","key":"ssh-ed25519 AAAAoldFAKE","fingerprint":"SHA256:oldFAKE","at":1}}"#),
     );
     let error = ssh::pair_wait(&system, &options, &second).unwrap_err();
     assert_eq!(
