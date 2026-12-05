@@ -14,7 +14,9 @@ test("a phone hands its key over through a pairing link, once", async ({ page, r
   await page.goto(`${CODE}/__devbox/pair/${token}`);
   await expect(page.getByRole("heading", { name: "Let this phone in" })).toBeVisible();
   // Something that is not a key is refused, and the page says why.
-  await page.locator("textarea[name=key]").fill("SHA256:eVkCKHnc5RjanBduU2vmOecbFl3M9wOgHdk24INJytY");
+  await page
+    .locator("textarea[name=key]")
+    .fill("SHA256:eVkCKHnc5RjanBduU2vmOecbFl3M9wOgHdk24INJytY");
   await page.getByRole("button", { name: "Let it in" }).click();
   await expect(page.getByText("That is a key's fingerprint, not the key")).toBeVisible();
   expect(await pairReceived(request)).toBeNull();
