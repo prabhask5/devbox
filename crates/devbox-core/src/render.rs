@@ -5,7 +5,7 @@ use std::fmt::Write as _;
 
 use serde::Serialize;
 
-use crate::setup::ssh::{SshKeyChange, SshKeysReport, SshStatusReport};
+use crate::setup::ssh::{PairLink, SshConnectReport, SshKeyChange, SshKeysReport, SshStatusReport};
 use crate::setup::{
     DoctorReport, DownReport, Outcome, PasswordKind, PasswordReport, Plan, StatusReport, UpReport,
 };
@@ -66,6 +66,9 @@ pub fn outcome(report: &UpReport) -> String {
     if !report.plan.repo_sync {
         reach.push_str("  Repos    not cloned or synced: there is no GitHub token. Run devbox up on a terminal to give one\n");
     }
+    reach.push_str(
+        "\n  A computer   sudo devbox ssh connect      one block to paste there: then `ssh devbox`\n  The phone    sudo devbox ssh keys pair    a QR code to scan: Rex's key goes in by itself\n",
+    );
     match report.outcome {
         Outcome::Planned => String::new(),
         Outcome::Unchanged => format!("\n{reach}"),
@@ -129,6 +132,18 @@ impl Report for SshKeyChange {
 impl Report for SshStatusReport {
     fn human(&self) -> String {
         crate::setup::ssh::render_status(self)
+    }
+}
+
+impl Report for SshConnectReport {
+    fn human(&self) -> String {
+        crate::setup::ssh::render_connect(self)
+    }
+}
+
+impl Report for PairLink {
+    fn human(&self) -> String {
+        crate::setup::ssh::render_pair(self)
     }
 }
 

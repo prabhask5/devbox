@@ -14,23 +14,55 @@ are kept in `/etc/devbox/authorized_keys`, which belongs to root and which the g
 Then, on the server:
 
 ```
-devbox ssh keys                      the keys let in
-devbox ssh keys add <line or file>   let a key in: a public key line, or a file that holds one (not a fingerprint)
-devbox ssh keys remove <name|fp>     take a key away, by its name or its fingerprint
-devbox ssh status                    the SSH host, the gateway's host key, whether the VM lets the gateway in
+devbox ssh connect [--name devbox] [--port 22]   one block to paste on a computer
+devbox ssh keys pair [--name phone]              let the phone in: a QR code of a one-time link
+devbox ssh keys                                  the keys let in
+devbox ssh keys add <line, file or ->            let a key in: a public key line, a file that holds one, or - for standard input
+devbox ssh keys remove <name|fp>                 take a key away, by its name or its fingerprint
+devbox ssh status                                the SSH host, the gateway's host key, whether the VM lets the gateway in
 ```
 
-On a computer, add to `~/.ssh/config`:
+### A computer
 
-```
-Host devbox
-  HostName <the server>
-  Port 2222
-  User <you>
-```
+`sudo devbox ssh connect` prints a block. Paste it into a terminal on each Mac or Linux computer;
+it needs only `sh` and OpenSSH. It:
 
-and pin the gateway's host key that `devbox ssh status` prints. Then `ssh devbox`, `scp`, `sftp`,
-`rsync`, `git` over SSH, `-L`/`-R`/`-D` forwards and VS Code Remote-SSH work as with any server.
+- writes the gateway's host key to `~/.ssh/known_hosts_devbox`, so the first connection already
+  checks it;
+- puts this at the top of `~/.ssh/config`, between `# >>> devbox devbox` and `# <<< devbox devbox`,
+  replacing the block an earlier paste wrote (the file is copied to `~/.ssh/config.before-devbox`
+  before devbox first changes it):
+
+  ```
+  Host devbox
+    HostName devbox.<domain>
+    Port 22
+    User <you>
+    UserKnownHostsFile ~/.ssh/known_hosts_devbox
+    StrictHostKeyChecking yes
+    ServerAliveInterval 30
+  Match all
+  ```
+
+  `Match all` closes the block, so the lines that were at the top of your file still apply to every
+  host;
+- runs `ssh devbox true` and says `ok`, or why not.
+
+Pasting it again changes nothing. The port is 22, the one your router forwards to the gateway;
+`--port 443` for a router that forwards another. `--name` makes another block, for another alias.
+To undo, delete the block and `~/.ssh/known_hosts_devbox`.
+
+A computer whose key is not let in yet: on the server, `sudo devbox ssh keys add -`, paste the line
+of that computer's `~/.ssh/id_ed25519.pub`, then Enter and Ctrl-D.
+
+### The phone
+
+`sudo devbox ssh keys pair` shows a QR code of a link on your editor's host,
+`https://code.<domain>/__devbox/pair/<token>`. Scan it with the phone, paste the key Rex gives with
+*Copy Public Key*, and send. The key is let in as `phone` (`--name` for another) and the command
+ends. The link works once and for ten minutes; it takes only a public key of a kind the gateway
+accepts. Every use is in the gateway's log. Without `qrencode` on the server, the link is printed
+alone.
 
 ## Waking
 

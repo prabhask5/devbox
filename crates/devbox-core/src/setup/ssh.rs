@@ -185,7 +185,13 @@ pub(crate) fn write_authorized_keys(
     paths: &Paths,
     text: &str,
 ) -> Result<(), SetupError> {
-    let path = paths.authorized_keys();
+    write_for_gateway(system, &paths.authorized_keys(), text)
+}
+
+/// Writes a file of the config directory that the gateway reads and must not write: root's,
+/// readable by the gateway's group.
+fn write_for_gateway(system: &dyn System, path: &Path, text: &str) -> Result<(), SetupError> {
+    let path = path.to_path_buf();
     // Whoever owned it keeps it; a new one is root's, readable by the gateway's group. Nobody
     // else may write it: the gateway lets nobody in from a file others could change.
     let owner = system
@@ -232,7 +238,10 @@ pub fn add_key(
     name: Option<&str>,
 ) -> Result<SshKeyChange, SetupError> {
     let paths = &options.paths;
-    let text = if key.contains(' ') {
+    let text = if key == "-" {
+        // A key pasted into a terminal, or piped in.
+        read(system, Path::new("/dev/stdin")).unwrap_or_default()
+    } else if key.contains(' ') {
         key.to_owned()
     } else {
         read(system, Path::new(key)).unwrap_or_else(|| key.to_owned())
@@ -432,4 +441,274 @@ pub(crate) fn render_status(report: &SshStatusReport) -> String {
         ),
         report.paired
     )
+}
+
+/// What `devbox ssh connect` prints: one block for a computer's shell that pins the gateway's
+/// host key and writes a `Host` block into `~/.ssh/config`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct SshConnectReport {
+    /// The version of this report's shape.
+    pub v: u32,
+    /// The name the computer connects with: `ssh <name>`.
+    pub name: String,
+    /// The SSH host.
+    pub host: String,
+    /// The port the router forwards to the gateway.
+    pub port: u16,
+    /// The user in the VM.
+    pub user: String,
+    /// The gateway's host key, `type base64`.
+    #[serde(rename = "hostKey")]
+    pub host_key: String,
+    /// The block to paste.
+    pub script: String,
+}
+
+/// A name that goes into an SSH configuration and a shell unquoted: letters, digits, `.`, `_`,
+/// `-`, not starting with `-`.
+fn plain(text: &str) -> bool {
+    !text.is_empty()
+        && !text.starts_with('-')
+        && text.chars().all(|c| c.is_ascii_alphanumeric() || "._-".contains(c))
+}
+
+/// The block for a computer's shell: POSIX `sh` and OpenSSH, nothing of devbox. It writes
+/// `~/.ssh/known_hosts_<name>` with `host_key` for the host and port, puts a `Host <name>`
+/// block between `# >>> devbox <name>` and `# <<< devbox <name>` at the top of
+/// `~/.ssh/config` (replacing the one an earlier run wrote, and copying the file to
+/// `~/.ssh/config.before-devbox` before devbox first changes it), and tries `ssh <name> true`. Run
+/// again, it changes nothing. The block ends with `Match all`, so that the lines that were at
+/// the top of the file apply to every host as before.
+///
+/// `name`, `host` and `user` are plain names and `host_key` is `type base64`, as
+/// [`connect`] checks.
+#[must_use]
+pub fn connect_block(name: &str, host: &str, port: u16, user: &str, host_key: &str) -> String {
+    let known = format!("~/.ssh/known_hosts_{name}");
+    let pinned = if port == 22 { host.to_owned() } else { format!("[{host}]:{port}") };
+    let (begin, end) = (format!("# >>> devbox {name}"), format!("# <<< devbox {name}"));
+    // Run by `sh` whatever the computer's shell is, and whatever options it has set.
+    format!(
+        "sh <<'DEVBOX'\n\
+         set -e\n\
+         umask 077\n\
+         mkdir -p ~/.ssh && chmod 700 ~/.ssh && touch ~/.ssh/config\n\
+         printf '%s\\n' '{pinned} {host_key}' > {known}.new && mv {known}.new {known}\n\
+         {{ cat <<'EOF'\n\
+         {begin}\n\
+         Host {name}\n\
+         \x20 HostName {host}\n\
+         \x20 Port {port}\n\
+         \x20 User {user}\n\
+         \x20 UserKnownHostsFile {known}\n\
+         \x20 StrictHostKeyChecking yes\n\
+         \x20 ServerAliveInterval 30\n\
+         Match all\n\
+         {end}\n\
+         EOF\n\
+         sed '/^{begin}$/,/^{end}$/d' ~/.ssh/config; }} > ~/.ssh/config.devbox-new\n\
+         if cmp -s ~/.ssh/config.devbox-new ~/.ssh/config; then\n\
+         \x20 rm ~/.ssh/config.devbox-new\n\
+         else\n\
+         \x20 if [ -s ~/.ssh/config ] && [ ! -e ~/.ssh/config.before-devbox ] && ! grep -q '^# >>> devbox ' ~/.ssh/config; then cp -p ~/.ssh/config ~/.ssh/config.before-devbox; fi\n\
+         \x20 cat ~/.ssh/config.devbox-new > ~/.ssh/config && rm ~/.ssh/config.devbox-new\n\
+         fi\n\
+         if said=$(ssh -o BatchMode=yes {name} true 2>&1 </dev/null); then\n\
+         \x20 echo ok\n\
+         else\n\
+         \x20 printf 'ssh {name} did not work: %s\\n' \"$said\" >&2\n\
+         \x20 case $said in *'Permission denied'*) echo 'This computer'\"'\"'s key is not let in yet: on the server, run devbox ssh keys add - and paste the line of ~/.ssh/id_ed25519.pub.' >&2 ;; esac\n\
+         \x20 exit 1\n\
+         fi\n\
+         DEVBOX\n"
+    )
+}
+
+/// `devbox ssh connect`: the block for a computer, with the gateway's host key. `port` is the
+/// one the router forwards to the gateway (22 when not given).
+///
+/// # Errors
+///
+/// When the host is not set up, the gateway has made no host key yet, or the name, host or
+/// user cannot go into an SSH configuration.
+pub fn connect(
+    system: &dyn System,
+    options: &SshOptions,
+    name: Option<&str>,
+    port: Option<u16>,
+) -> Result<SshConnectReport, SetupError> {
+    let paths = &options.paths;
+    let (config, host) = ssh_host(system, paths)?;
+    let name = name.unwrap_or("devbox").to_owned();
+    let user = config["provision"]["user"].as_str().unwrap_or_default().to_owned();
+    for (what, value) in [("--name", &name), ("the SSH host", &host), ("the user", &user)] {
+        if !plain(value) {
+            return fail(format!(
+                "{what} `{value}` cannot go into an SSH configuration: letters, digits, `.`, `_` and `-` only."
+            ));
+        }
+    }
+    let file = paths.gateway_ssh().join("host_ed25519_key.pub");
+    let host_key = read(system, &file)
+        .map(|line| line.split_whitespace().take(2).collect::<Vec<_>>().join(" "))
+        .filter(|key| {
+            key.split_once(' ').is_some_and(|(kind, blob)| {
+                plain(kind) && blob.chars().all(|c| c.is_ascii_alphanumeric() || "+/=".contains(c))
+            })
+        });
+    let Some(host_key) = host_key else {
+        return fail(format!(
+            "{} is missing: the gateway makes its host key when it starts. Run `devbox up`, or `systemctl start devbox-gateway`.",
+            file.display()
+        ));
+    };
+    let port = port.unwrap_or(22);
+    let script = connect_block(&name, &host, port, &user, &host_key);
+    Ok(SshConnectReport { v: 1, name, host, port, user, host_key, script })
+}
+
+/// The block and what it does.
+pub(crate) fn render_connect(report: &SshConnectReport) -> String {
+    let known = format!("~/.ssh/known_hosts_{}", report.name);
+    format!(
+        "Paste this into a terminal on each Mac or Linux computer that should reach the devbox with `ssh {name}`:\n\n{script}\n\
+         It pins the gateway's host key in {known}, puts a `Host {name}` block at the top of ~/.ssh/config\n\
+         (copied to ~/.ssh/config.before-devbox first) and tries it. Pasting it again changes nothing.\n\
+         Undo: delete the block between `# >>> devbox {name}` and `# <<< devbox {name}`, and {known}.\n\
+         A computer whose key is not let in yet: `devbox ssh keys add -` here, then paste its ~/.ssh/id_ed25519.pub.\n",
+        name = report.name,
+        script = report.script,
+    )
+}
+
+/// How long a pairing link works.
+const PAIR_FOR_SECS: i64 = 10 * 60;
+
+/// A pairing link: what `devbox ssh keys pair` shows while it waits for the phone.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct PairLink {
+    /// The version of this report's shape.
+    pub v: u32,
+    /// The name the key gets.
+    pub name: String,
+    /// The link to open on the phone. It works once and is the only secret.
+    pub url: String,
+    /// The link as a QR code for a terminal, when `qrencode` is installed.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub qr: Option<String>,
+    /// When it stops working (Unix time, ms).
+    pub expires: i64,
+    #[serde(skip)]
+    token_sha256: String,
+}
+
+/// `devbox ssh keys pair`, its first half: makes a one-time link on the gateway, valid for ten
+/// minutes, where a phone pastes its public key. Any link made before stops working.
+///
+/// # Errors
+///
+/// When the host is not set up, the machine gives no random bytes, or the file cannot be
+/// written.
+pub fn pair(system: &dyn System, options: &SshOptions, name: &str) -> Result<PairLink, SetupError> {
+    let paths = &options.paths;
+    let (config, _) = ssh_host(system, paths)?;
+    let name = name.trim();
+    if name.is_empty() || name.chars().count() > 64 || name.chars().any(char::is_control) {
+        return fail("the name must be at most 64 printable characters on one line.");
+    }
+    let code = config["hosts"]["code"].as_str().unwrap_or_default();
+    if code.is_empty() {
+        return fail("the editor has no host in devbox.toml ([hosts] code): run `devbox up`.");
+    }
+    let bytes = system
+        .random_bytes(24)
+        .map_err(|err| SetupError(format!("no random bytes for the pairing link: {err}")))?;
+    let mut token = String::new();
+    for byte in &bytes {
+        let _ = write!(token, "{byte:02x}");
+    }
+    let token_sha256 = crate::sha256::hex(token.as_bytes());
+    let expires = super::now(system).saturating_add(PAIR_FOR_SECS).saturating_mul(1000);
+    let request = serde_json::json!({ "v": 1, "tokenSha256": token_sha256, "name": name, "expires": expires });
+    let _ = system.remove_file(&paths.pair_received());
+    write_for_gateway(system, &paths.pair(), &format!("{request}\n"))?;
+    let url = format!("https://{code}/__devbox/pair/{token}");
+    let qr = system
+        .run(&Command::new("qrencode", ["-t", "UTF8", "-m", "2", &url]))
+        .ok()
+        .filter(crate::system::Output::success)
+        .map(|output| output.text());
+    Ok(PairLink { v: 1, name: name.to_owned(), url, qr, expires, token_sha256 })
+}
+
+/// `devbox ssh keys pair`, its second half: waits for the key the phone sends through `link`
+/// and lets it in as `devbox ssh keys add` does. The link is spent either way.
+///
+/// # Errors
+///
+/// When the link expires first, or the key cannot be added.
+pub fn pair_wait(
+    system: &dyn System,
+    options: &SshOptions,
+    link: &PairLink,
+) -> Result<SshKeyChange, SetupError> {
+    let paths = &options.paths;
+    let finish = || {
+        let _ = system.remove_file(&paths.pair());
+        let _ = system.remove_file(&paths.pair_received());
+    };
+    loop {
+        let received = read(system, &paths.pair_received())
+            .and_then(|text| serde_json::from_str::<Value>(&text).ok())
+            .filter(|value| value["tokenSha256"] == link.token_sha256.as_str());
+        if let Some(key) = received.as_ref().and_then(|value| value["key"].as_str()) {
+            finish();
+            return add_key(system, options, key, Some(&link.name));
+        }
+        if super::now(system).saturating_mul(1000) >= link.expires {
+            finish();
+            return fail(
+                "the pairing link expired before a key came: run `devbox ssh keys pair` again.",
+            );
+        }
+        system.sleep(std::time::Duration::from_secs(1));
+    }
+}
+
+/// The link, the QR code and what to do with them.
+pub(crate) fn render_pair(link: &PairLink) -> String {
+    let mut out = format!(
+        "On the phone, open this link (it works once, for 10 minutes), paste Rex's public key\n\
+         (Copy Public Key in Rex) and send it. It is let in as {}.\n\n  {}\n\n",
+        link.name, link.url
+    );
+    match &link.qr {
+        Some(qr) => {
+            let _ = writeln!(out, "or scan this with the phone's camera:\n\n{qr}");
+        }
+        None => out.push_str("(With qrencode installed, a QR code to scan is shown here.)\n\n"),
+    }
+    out.push_str(
+        "Waiting for the key… (Ctrl-C stops; the link then stops working when it expires)\n",
+    );
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::connect_block;
+
+    #[test]
+    fn the_block_pins_the_key_for_the_port() {
+        let on_22 =
+            connect_block("devbox", "devbox.example.com", 22, "dev", "ssh-ed25519 AAAAFAKE");
+        assert!(on_22.contains("printf '%s\\n' 'devbox.example.com ssh-ed25519 AAAAFAKE' > ~/.ssh/known_hosts_devbox.new"));
+        assert!(on_22.contains("Host devbox\n  HostName devbox.example.com\n  Port 22\n  User dev\n  UserKnownHostsFile ~/.ssh/known_hosts_devbox\n  StrictHostKeyChecking yes\n  ServerAliveInterval 30\nMatch all\n# <<< devbox devbox\n"));
+        let on_443 = connect_block("box", "devbox.example.com", 443, "dev", "ssh-ed25519 AAAAFAKE");
+        assert!(on_443.contains(
+            "'[devbox.example.com]:443 ssh-ed25519 AAAAFAKE' > ~/.ssh/known_hosts_box.new"
+        ));
+        assert!(on_443.contains("# >>> devbox box\nHost box\n"));
+        assert!(on_443.contains("  Port 443\n"));
+    }
 }

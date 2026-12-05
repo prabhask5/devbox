@@ -31,7 +31,7 @@ The user-facing docs (`README.md`, `docs/`) describe what the tree does now, and
 | `devbox-core`, `devbox-sync`, `devbox-context` | | Rust | The libraries behind the CLI, on crates.io so that moi can embed them (`docs/embedding.md`) |
 | `gateway-ui` | browser | TypeScript, Preact, Vite | The boot screen, built by `scripts/build-boot.sh` into `internal/gateway/boot.gen.html`, which is committed and embedded |
 
-Only three shapes cross Go and Rust: `gateway.toml`, `devbox busy --json` and `devbox wake --json`. Each side has hand-written types, held together by golden fixtures in `tests/fixtures/` that both test suites parse. There is no code generation and no versioned contract machinery: the gateway and the CLI ship together. `devbox up` writes `gateway.toml` from the host config `devbox.toml`, which only Rust reads. The gateway's tests run the VM-side commands against stand-ins in `tests/fakes/vmcmd`, which answer with the contract fixtures.
+Five shapes cross Go and Rust: `gateway.toml`, `devbox busy --json`, `devbox wake --json`, and pairing's `pair.json` (written by `devbox ssh keys pair`) and `pair-received.json` (written by the gateway). Each side has hand-written types, held together by golden fixtures in `tests/fixtures/` that both test suites parse. There is no code generation and no versioned contract machinery: the gateway and the CLI ship together. `devbox up` writes `gateway.toml` from the host config `devbox.toml`, which only Rust reads. The gateway's tests run the VM-side commands against stand-ins in `tests/fakes/vmcmd`, which answer with the contract fixtures.
 
 ```
 cmd/devbox-gateway/   the gateway's main

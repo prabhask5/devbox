@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"strings"
 	"time"
 
 	"github.com/prabhask5/devbox/internal/httpx"
@@ -71,6 +72,11 @@ func (g *Gateway) serveDevbox(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	accepted := func() { writeJSON(w, http.StatusAccepted, map[string]bool{"ok": true}) }
+
+	if token, ok := strings.CutPrefix(r.URL.Path, "/__devbox/pair/"); ok {
+		g.servePair(w, r, token)
+		return
+	}
 
 	switch r.URL.Path {
 	case "/__devbox/health":
@@ -252,6 +258,7 @@ func (g *Gateway) minuteLoop(ctx context.Context) {
 			g.markActivity()
 		}
 		g.login.Prune(g.now())
+		g.pairLimit.Prune(g.now())
 		g.mu.Lock()
 		g.traffic = append(g.traffic, trafficMinute{At: g.now().UnixMilli(), Bytes: bytes})
 		if len(g.traffic) > trafficKept {

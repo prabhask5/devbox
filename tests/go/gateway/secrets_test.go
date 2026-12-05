@@ -26,7 +26,7 @@ func TestNoSecretOfTheHostReachesAnySurfaceOfTheGateway(t *testing.T) {
 		}
 		said.WriteString(resp.body)
 	}
-	paths := []string{"/", "/__devbox/health", "/__devbox/status", "/__devbox/history", "/__devbox/login", "/__devbox/wake", "/__devbox/skip", "/__devbox/sleep", "/__devbox/nope", "/setup", "/__devbox/ssh/client/SHA256SUMS", "/__devbox/ssh/pair"}
+	paths := []string{"/", "/__devbox/health", "/__devbox/status", "/__devbox/history", "/__devbox/login", "/__devbox/wake", "/__devbox/skip", "/__devbox/sleep", "/__devbox/nope", "/setup", "/__devbox/ssh/client/SHA256SUMS", "/__devbox/ssh/pair", "/__devbox/pair/FAKEpairFAKEpairFAKEpairFAKEpair0123456789abcdef"}
 	ask := func(when, cookies string) {
 		for _, host := range []string{codeHost, sshHost, "other.example.com"} {
 			for _, path := range paths {
