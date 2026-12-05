@@ -13,6 +13,8 @@ regexes = [
   '''Sec-WebSocket-Key''',
   # an empty default that a server fills in when it serves the script
   '''DEFAULT_HOST_KEY=''',
+  # the name of a cipher in prose (docs/ssh.md): it follows "key exchange," and reads as a key
+  '''ChaCha20-Poly1305''',
 ]
 paths = [
   # what devbox-context must redact: every kind of secret, each one fake
