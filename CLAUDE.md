@@ -88,7 +88,7 @@ Recorded with the evidence and the version it was checked against. Re-check when
 
 **GitHub**: "latest release" is whatever was published last as latest, so `devbox up` finds its release in the list. A squash merge uses the pull request's body as the commit message, so a CI-skip marker quoted in a body skips CI on `main`. A tag pushed with the workflow's `GITHUB_TOKEN` starts no workflow, but a `workflow_dispatch` sent with it does (GitHub's docs, "Triggering a workflow from a workflow"): `release-on-merge.yml` tags, then dispatches itself on the tag.
 
-**Docker** 29.9.3: `docker network inspect <net>` with a format of `.IPAM.Config`'s `Subnet` and `Gateway` prints `172.18.0.0/16 172.18.0.1` for Dokploy's `dokploy-network`; that address is the host's on the network, where Traefik's container reaches the gateway.
+**Docker** 29.9.3 and 29.1.3: `docker network inspect <net>` with a format of `.IPAM.Config`'s `Subnet` and `Gateway` prints the subnet and gateway; on a `bridge` network the gateway is the host's address, where Traefik's container reaches the gateway. Without Swarm, Dokploy's `dokploy-network` is such a bridge (`172.18.0.0/16 172.18.0.1`, 29.9.3). Under Docker Swarm (29.1.3, recorded) it is an `overlay`, whose IPAM gateway is not the host's, and `dokploy-traefik` is on a bridge network of the owner's as well; so `up` finds the network from Traefik's container and takes a bridge (ARCHITECTURE.md § Setup, § Outside programs).
 
 **ufw** (from its manual, not yet checked on the server): `ufw show added` lists rules in the words that added them, and `ufw delete <the same words>` removes one, which is how `up` and `down` find and take back devbox's rules.
 

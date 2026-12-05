@@ -41,7 +41,7 @@ devbox alerts [test]                      push agent alerts to your phone (phone
 
 | Step | What happens |
 |---|---|
-| Preflight | root; Incus 6.0 or newer reachable; Traefik's dynamic directory and its Docker network (Dokploy's are found); the firewall manager; the gateway's ports free; a release installed; devbox v1's gateway no longer running (see below) |
+| Preflight | root; Incus 6.0 or newer reachable; Traefik's dynamic directory (Dokploy's is found) and its Docker network (found from Traefik's container); the firewall manager; the gateway's ports free; a release installed; devbox v1's gateway no longer running (see below) |
 | Gateway user and keys | makes the system user `devbox-gateway` (in `incus-admin`) and its SSH keys |
 | Secrets | asks for the wake password (or reads `--wake-password-file`), stores its argon2id hash, and generates the cookie secret. Secrets that exist are kept |
 | VM | creates the Incus instance, or adopts yours with `--adopt` ([adopting-an-existing-vm.md](adopting-an-existing-vm.md)); turns on stateful stop, reserves disk for the memory, turns autostart off, gives it a fixed address on the bridge |
@@ -74,7 +74,7 @@ Options:
 | `--github-token-from gh\|env` | | signs `gh` in inside the VM, for repo sync and updates |
 | `--kuma-monitor <name>` | | prints how to point that Uptime Kuma monitor at the health URL |
 | `--kuma-updates-url <url>` | | an Uptime Kuma push monitor every `devbox update` reports to |
-| `--traefik-network <name>` | `dokploy-network` with Dokploy | the Docker network Traefik is on; the gateway listens on this host's address there |
+| `--traefik-network <name>` | the one from the last run, else found | the Docker network Traefik is on; the gateway listens on this host's address there. Found from Traefik's container (Dokploy's `dokploy-traefik`, else one running a `traefik` image, else one that mounts the routing file's directory): its `bridge` network, or among several, the one shared with the most containers Traefik routes to. An overlay network, such as Dokploy's `dokploy-network` under Docker Swarm, gives the host no address and is never chosen |
 | `--ntfy-url`, `--ntfy-topic`, `--ntfy-token-file` | `https://ntfy.sh`, a new topic | where pushes to your phone go ([phone.md](phone.md)) |
 | `--release <tag>`, `--binaries <dir>` | | which build goes into the VM. Without either, the VM gets the release the host runs ([updates.md](updates.md)) |
 | `--dry-run`, `--yes` | | show the plan only; do not ask |

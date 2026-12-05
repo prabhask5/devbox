@@ -265,7 +265,7 @@ struct UpArgs {
     /// An Uptime Kuma push monitor's URL, which every update reports to
     #[arg(long, value_name = "URL")]
     kuma_updates_url: Option<String>,
-    /// The Docker network Traefik is on [default: dokploy-network, with Dokploy]
+    /// The Docker network Traefik is on [default: the bridge network found on its container]
     #[arg(long, value_name = "NAME")]
     traefik_network: Option<String>,
     /// The ntfy server pushes to your phone go through [default: ntfy.sh]

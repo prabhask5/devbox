@@ -26,6 +26,7 @@ pub mod phone;
 mod rotate;
 pub mod ssh;
 mod steps;
+mod traefik;
 pub mod update;
 mod vm;
 

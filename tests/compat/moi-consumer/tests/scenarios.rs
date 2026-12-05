@@ -71,10 +71,22 @@ fn server() -> FixtureHost {
         }
         printed("")
     });
+    // Docker with Dokploy's Traefik on its bridge network, as `devbox up` asks it.
     machine.program("docker", |command| {
-        (command.args.get(2).map(String::as_str) == Some("dokploy-network"))
-            .then(|| printed("172.18.0.0/16 172.18.0.1\n"))
-            .flatten()
+        let args: Vec<&str> = command.args.iter().map(String::as_str).collect();
+        match args.as_slice() {
+            ["ps", "-q", "--no-trunc"] => printed("FAKEtraefik\n"),
+            ["inspect", "FAKEtraefik"] => printed(
+                r#"[{"Id":"FAKEtraefik","Name":"/dokploy-traefik","Config":{"Image":"traefik:v3.6.1","Labels":{}},"Mounts":[{"Source":"/etc/dokploy/traefik/dynamic"}],"NetworkSettings":{"Networks":{"dokploy-network":{"IPAddress":"172.18.0.3"}}}}]"#,
+            ),
+            ["network", "inspect", "dokploy-network", "--format", _] => {
+                printed("172.18.0.0/16 172.18.0.1\n")
+            }
+            ["network", "inspect", "dokploy-network"] => printed(
+                r#"[{"Name":"dokploy-network","Driver":"bridge","IPAM":{"Config":[{"Subnet":"172.18.0.0/16","Gateway":"172.18.0.1"}]}}]"#,
+            ),
+            _ => None,
+        }
     });
     machine.put("/usr/local/lib/devbox/current/devbox", "FAKE devbox binary");
     machine.put("/usr/local/lib/devbox/current/devbox-gateway", "FAKE gateway binary");

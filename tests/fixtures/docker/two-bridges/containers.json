@@ -1,0 +1,122 @@
+[
+ {
+  "Id": "536a9fd84c8d5932f0de6253ecb7d57d336ef7a7c6f46ef9cbfe3ec38452cffb",
+  "Name": "/proxy",
+  "Config": {
+   "Image": "traefik:v3.6.1",
+   "Labels": {}
+  },
+  "Mounts": [
+   {
+    "Type": "bind",
+    "Source": "/etc/traefik",
+    "Destination": "/etc/traefik",
+    "Mode": "",
+    "RW": true,
+    "Propagation": "rprivate"
+   }
+  ],
+  "NetworkSettings": {
+   "Networks": {
+    "front": {
+     "IPAMConfig": null,
+     "Aliases": [
+      "proxy"
+     ],
+     "NetworkID": "e71e1f814d32de9132892e8549bfcfed57740a61cc8e1bdf4aa803b59c921c6d",
+     "Gateway": "172.20.0.1",
+     "IPAddress": "172.20.0.2",
+     "IPPrefixLen": 16
+    },
+    "back": {
+     "IPAMConfig": null,
+     "Aliases": [
+      "proxy"
+     ],
+     "NetworkID": "4b1825a254577f669cc536d132072e6614159c62e3b9889b94b9a4edc12034a7",
+     "Gateway": "172.21.0.1",
+     "IPAddress": "172.21.0.2",
+     "IPPrefixLen": 16
+    }
+   }
+  }
+ },
+ {
+  "Id": "51625471ca8760fb162a6ff10efabece7408e7e1757defecf4ad660e34af8930",
+  "Name": "/wiki",
+  "Config": {
+   "Image": "example/wiki:1.0",
+   "Labels": {
+    "traefik.enable": "true",
+    "traefik.http.routers.wiki.rule": "Host(`wiki.example.com`)",
+    "traefik.http.services.wiki.loadbalancer.server.port": "3000"
+   }
+  },
+  "Mounts": [],
+  "NetworkSettings": {
+   "Networks": {
+    "front": {
+     "IPAMConfig": null,
+     "Aliases": [
+      "wiki"
+     ],
+     "NetworkID": "e71e1f814d32de9132892e8549bfcfed57740a61cc8e1bdf4aa803b59c921c6d",
+     "Gateway": "172.20.0.1",
+     "IPAddress": "172.20.0.5",
+     "IPPrefixLen": 16
+    }
+   }
+  }
+ },
+ {
+  "Id": "85513cbaec1a19c650a2f472407da7c5d1e8002cca15feb79aceb7db2c4d1433",
+  "Name": "/notes",
+  "Config": {
+   "Image": "example/notes:1.0",
+   "Labels": {
+    "traefik.http.routers.notes.rule": "Host(`notes.example.com`)"
+   }
+  },
+  "Mounts": [],
+  "NetworkSettings": {
+   "Networks": {
+    "back": {
+     "IPAMConfig": null,
+     "Aliases": [
+      "notes"
+     ],
+     "NetworkID": "4b1825a254577f669cc536d132072e6614159c62e3b9889b94b9a4edc12034a7",
+     "Gateway": "172.21.0.1",
+     "IPAddress": "172.21.0.5",
+     "IPPrefixLen": 16
+    }
+   }
+  }
+ },
+ {
+  "Id": "0a342dda3cf8662f1326eab0ac23451d8e75af59d444cf0dcf9baa3ec422cbac",
+  "Name": "/off",
+  "Config": {
+   "Image": "example/off:1.0",
+   "Labels": {
+    "traefik.enable": "false",
+    "traefik.http.routers.off.rule": "Host(`off.example.com`)"
+   }
+  },
+  "Mounts": [],
+  "NetworkSettings": {
+   "Networks": {
+    "front": {
+     "IPAMConfig": null,
+     "Aliases": [
+      "off"
+     ],
+     "NetworkID": "e71e1f814d32de9132892e8549bfcfed57740a61cc8e1bdf4aa803b59c921c6d",
+     "Gateway": "172.20.0.1",
+     "IPAddress": "172.20.0.6",
+     "IPPrefixLen": 16
+    }
+   }
+  }
+ }
+]

@@ -8,6 +8,7 @@ use std::sync::Arc;
 use serde_json::{Value, json};
 
 use super::host::{GATEWAY_USER, UNITS};
+use super::traefik;
 use super::vm::{CLOUD_INIT, Provision, Release, remembered};
 use super::{
     Action, Context, Desired, Network, Plan, Routing, SetupError, Step, docker_network,
@@ -19,8 +20,6 @@ use crate::firewall::{self, Manager};
 use crate::incus::{Devices, Instance};
 
 const DOKPLOY_TRAEFIK: &str = "/etc/dokploy/traefik/dynamic";
-/// The Docker network Dokploy's Traefik is on.
-const DOKPLOY_NETWORK: &str = "dokploy-network";
 const DEFAULT_REPO: &str = "prabhask5/devbox";
 const AGENTS: [&str; 3] = ["claude", "codex", "opencode"];
 
@@ -114,44 +113,50 @@ fn routing_file(c: &Context, existing: Option<&Value>) -> Result<PathBuf, String
     }
 }
 
-/// Traefik's Docker network: asked for, the one before, or Dokploy's. With it, whether a
-/// Traefik file was found.
+/// Traefik's Docker network, with where it came from: asked for, the one before, or detected
+/// from Traefik's container.
 fn traefik_network(
     c: &Context,
     existing: Option<&Value>,
-    (routing, found): (Routing, bool),
+    routing_file: Option<&Path>,
     problems: &mut Vec<String>,
-) -> Option<Network> {
-    let traefik = routing == Routing::TraefikFile;
-    let found_traefik = traefik && found;
+) -> Option<(Network, String)> {
     // The gateway listens where Traefik reaches it and the internet does not: the host's
     // address on Traefik's Docker network.
-    let network_name = c
-        .options
-        .traefik_network
-        .clone()
-        .or_else(|| {
-            existing.and_then(|config| config["routing"]["network"].as_str().map(str::to_owned))
-        })
-        .or_else(|| {
-            (traefik && c.system.exists(Path::new(DOKPLOY_TRAEFIK)))
-                .then(|| DOKPLOY_NETWORK.to_owned())
+    let named =
+        c.options.traefik_network.clone().map(|name| (name, "--traefik-network")).or_else(|| {
+            existing
+                .and_then(|config| config["routing"]["network"].as_str())
+                .map(|name| (name.to_owned(), "the last run"))
         });
-    match &network_name {
-        Some(name) => {
-            let found = docker_network(c.system, name);
-            if found.is_none() {
-                problems.push(format!(
-                    "Traefik's Docker network {name} was not found (`docker network inspect {name}`): pass --traefik-network <name>, the network your Traefik container is on."
-                ));
-            }
-            found
+    if let Some((name, from)) = named {
+        let found = docker_network(c.system, &name);
+        if found.is_none() {
+            problems.push(format!(
+                "Traefik's Docker network {name} was not found (`docker network inspect {name}`): pass --traefik-network <name>, the bridge network your Traefik container is on."
+            ));
         }
-        None if found_traefik => {
-            problems.push("which Docker network is Traefik on? Pass --traefik-network <name>: the gateway listens on that network's address on this host, where Traefik reaches it and the internet does not.".to_owned());
+        return found.map(|network| {
+            let why = format!("{}; from {from}", network.gateway);
+            (network, why)
+        });
+    }
+    let dir = routing_file?.parent()?;
+    match traefik::detect(c.system, dir) {
+        Ok(detected) => {
+            let mut why = format!(
+                "bridge, {}; detected from {}",
+                detected.network.gateway, detected.container
+            );
+            if let Some(more) = detected.why {
+                why = format!("{why}: {more}");
+            }
+            Some((detected.network, why))
+        }
+        Err(problem) => {
+            problems.push(problem);
             None
         }
-        None => None,
     }
 }
 
@@ -229,8 +234,9 @@ fn preflight(c: &Context) -> Result<(Step, Host), SetupError> {
             None
         }
     };
-    let found = !file.as_os_str().is_empty();
-    let network = traefik_network(c, existing.as_ref(), (routing, found), &mut problems);
+    let watched =
+        (routing == Routing::TraefikFile && !file.as_os_str().is_empty()).then_some(file.as_path());
+    let network = traefik_network(c, existing.as_ref(), watched, &mut problems);
     problems.extend(gateway_problems(c, existing.as_ref()));
     let (true, Some(manager)) = (problems.is_empty(), manager) else {
         let list: Vec<String> = problems.iter().map(|problem| format!("  ✗ {problem}")).collect();
@@ -253,7 +259,7 @@ fn preflight(c: &Context) -> Result<(Step, Host), SetupError> {
         profile: c.incus.profile_devices("default")?.unwrap_or_default(),
         existing,
         remembered: remembered(c.system, c.paths),
-        network,
+        network: network.as_ref().map(|(network, _)| network.clone()),
         gateway: gateway_ids(c.system),
         release: installed_release(c),
     };
@@ -266,11 +272,8 @@ fn preflight(c: &Context) -> Result<(Step, Host), SetupError> {
         "ok: root, Incus {incus_version}, {routes}, firewall: {}",
         host.firewall.describe()
     ));
-    if let Some(network) = &host.network {
-        step.say(format!(
-            "Traefik is on the Docker network {} ({}): the gateway listens on {}",
-            network.name, network.subnet, network.gateway
-        ));
+    if let Some((network, why)) = &network {
+        step.say(format!("Traefik network: {} ({why})", network.name));
     }
     Ok((step, host))
 }

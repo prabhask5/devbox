@@ -879,7 +879,8 @@ fn a_v1_host_is_converted_in_place_once_its_dokploy_gateway_is_gone() {
     let running = std::sync::Arc::new(std::sync::Mutex::new(true));
     let container = std::sync::Arc::clone(&running);
     system.program("docker", move |command| {
-        (command.args.first().map(String::as_str) == Some("ps")).then(|| {
+        // v1's check alone: `docker ps --filter name=^devbox-gateway$`.
+        (command.args.get(1).map(String::as_str) == Some("--filter")).then(|| {
             let names = if *container.lock().unwrap() { "devbox-gateway\n" } else { "" };
             devbox_tests::hosts::printed(names)
         })?
@@ -1034,4 +1035,86 @@ fn the_updates_monitor_is_where_both_update_and_the_gateways_maintenance_report(
     assert!(gateway.contains(&want), "{gateway}");
     let parsed = devbox_core::config::gateway("gateway.toml", &gateway).unwrap();
     assert_eq!(parsed.value.monitor.updates_url.as_deref(), Some(url));
+}
+
+/// ARCHITECTURE.md § Setup: with no `--traefik-network` and none from an earlier run, `up` asks
+/// Docker which network Traefik is on, and takes the bridge network there, where this host has
+/// an address. Each host is one of `tests/fixtures/docker/`.
+#[test]
+fn traefiks_network_is_found_from_its_container() {
+    let preflight = |system: &FakeSystem| {
+        let (code, out, err) = devbox(system, &["up", "--domain", "example.com", "--dry-run"]);
+        (code, out.lines().find(|line| line.contains("Traefik network")).map(str::to_owned), err)
+    };
+    let on = |docker: &str| {
+        let system = dokploy();
+        devbox_tests::hosts::docker(&system, docker);
+        system
+    };
+
+    // Dokploy without Swarm: its network is a bridge.
+    let (code, line, _) = preflight(&on("dokploy"));
+    assert_eq!(code, ExitCode::SUCCESS);
+    assert_eq!(
+        line.as_deref(),
+        Some(
+            "    Traefik network: dokploy-network (bridge, 172.18.0.1; detected from dokploy-traefik)"
+        )
+    );
+
+    // Dokploy under Swarm: dokploy-network is an overlay, and Traefik is on homelab too.
+    let swarm = on("dokploy-swarm");
+    let out = plan(&swarm, "plan-dokploy-swarm.txt", &["--domain", "example.com"]);
+    for line in [
+        "    Traefik network: homelab (bridge, 172.19.0.1; detected from dokploy-traefik)",
+        "code.example.com → http://172.19.0.1:8080",
+        "tcp 172.19.0.1:8080 from 172.19.0.0/16",
+    ] {
+        assert!(out.contains(line), "{line}\n{out}");
+    }
+
+    // Two bridges, each shared with one container Traefik routes to (a container whose labels
+    // turn Traefik off does not count): the owner says which.
+    let tie = host();
+    tie.put("/etc/traefik/dynamic/apps.yml", "http: {}\n");
+    devbox_tests::hosts::docker(&tie, "two-bridges");
+    let traefik_args =
+        ["up", "--domain", "example.com", "--traefik-file", "/etc/traefik/dynamic/devbox.yml"];
+    let mut args = traefik_args.to_vec();
+    args.push("--dry-run");
+    let (code, _, err) = devbox(&tie, &args);
+    assert_eq!(code, ExitCode::from(2));
+    assert_eq!(
+        err,
+        "devbox up cannot start:\n  ✗ Traefik (the container proxy) is on more than one bridge network, each shared with as many of the containers it routes to: back (172.21.0.1), front (172.20.0.1). Pass --traefik-network <name> with the one the gateway should listen on.\n"
+    );
+
+    // Traefik on an overlay alone: the host has no address there.
+    let (code, _, err) = preflight(&on("overlay-only"));
+    assert_eq!(code, ExitCode::from(2));
+    assert_eq!(
+        err,
+        "devbox up cannot start:\n  ✗ Traefik (the container dokploy-traefik) is on no bridge network (dokploy-network: overlay), and this host has an address only on a bridge network. Attach it to one: `docker network create devbox-traefik && docker network connect devbox-traefik dokploy-traefik`, then run devbox up again; or pass --traefik-network <name>, the bridge network your Traefik container is on.\n"
+    );
+
+    // A Traefik that is not Dokploy's, found by its image, on two bridges: the file provider
+    // routes to a container on one of them.
+    let own = host();
+    own.put("/etc/traefik/dynamic/apps.yml", "http:\n  services:\n    wiki:\n      loadBalancer:\n        servers:\n          - url: \"http://wiki:3000\"\n");
+    devbox_tests::hosts::docker(&own, "traefik");
+    let (code, out, err) = devbox(&own, &args);
+    assert_eq!((code, err.as_str()), (ExitCode::SUCCESS, ""), "{out}");
+    assert!(
+        out.contains("    Traefik network: apps (bridge, 172.21.0.1; detected from edge: 1 routed container(s) there, 0 on proxy)\n"),
+        "{out}"
+    );
+
+    // Asked for, a network is used as it is, and kept for the next run.
+    let mut args = traefik_args.to_vec();
+    args.extend(["--traefik-network", "proxy", "--dry-run"]);
+    let (_, out, _) = devbox(&own, &args);
+    assert!(
+        out.contains("    Traefik network: proxy (172.20.0.1; from --traefik-network)\n"),
+        "{out}"
+    );
 }

@@ -1,0 +1,25 @@
+[
+ {
+  "Name": "dokploy-network",
+  "Id": "a952ea23e4d699ac16c57f32d636bffc44bcf3e9c8f2447be6b40cbbaecc0dcb",
+  "Scope": "local",
+  "Driver": "bridge",
+  "EnableIPv4": true,
+  "EnableIPv6": false,
+  "IPAM": {
+   "Driver": "default",
+   "Options": null,
+   "Config": [
+    {
+     "Subnet": "172.18.0.0/16",
+     "Gateway": "172.18.0.1"
+    }
+   ]
+  },
+  "Internal": false,
+  "Attachable": true,
+  "Ingress": false,
+  "Options": {},
+  "Labels": {}
+ }
+]
