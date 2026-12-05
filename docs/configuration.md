@@ -71,12 +71,15 @@ Options:
 | `--routing`, `--traefik-file` | `traefik-file`, found | |
 | `--firewall` | found | |
 | `--ssh-keys <file>` | your `authorized_keys` | keys for the VM, and the first keys let through the gateway's SSH server |
-| `--github-token-from gh\|env` | | signs `gh` in inside the VM, for repo sync and updates |
+| `--github-token-from gh\|env` | | fail unless the host has a GitHub token. Without it, a token that is found (`GITHUB_TOKEN`, `GH_TOKEN`, `/etc/devbox/github-token`, `gh auth token`) signs `gh` in inside the VM, for repo sync and updates, and none is said in the plan and the summary. On a terminal without `--yes`, `up` asks for one when none is found (scopes `repo`, and `read:org` for organizations' repositories) and keeps it in `/etc/devbox/github-token` (mode 0600) |
 | `--kuma-monitor <name>` | | prints how to point that Uptime Kuma monitor at the health URL |
 | `--kuma-updates-url <url>` | | an Uptime Kuma push monitor every `devbox update` reports to |
 | `--traefik-network <name>` | the one from the last run, else found | the Docker network Traefik is on; the gateway listens on this host's address there. Found from Traefik's container (Dokploy's `dokploy-traefik`, else one running a `traefik` image, else one that mounts the routing file's directory): its `bridge` network, or among several, the one shared with the most containers Traefik routes to. An overlay network, such as Dokploy's `dokploy-network` under Docker Swarm, gives the host no address and is never chosen |
 | `--ntfy-url`, `--ntfy-topic`, `--ntfy-token-file` | `https://ntfy.sh`, a new topic | where pushes to your phone go ([phone.md](phone.md)) |
-| `--release <tag>`, `--binaries <dir>` | | which build goes into the VM. Without either, the VM gets the release the host runs ([updates.md](updates.md)) |
+| `--release <tag>`, `--binaries <dir>` | | which build goes into the VM. Without either, the VM gets the release the host runs ([updates.md](updates.md)). On a host with no release, `--release` is also the one installed there (else the newest final release) |
+| `--no-install` | | on a host with no release, stop instead of installing one as install.sh does |
+| `--no-snapshot` | | do not snapshot an existing VM before changing it |
+| `--keep-snapshot-schedule` | | leave an existing VM's `snapshots.schedule` as it is |
 | `--dry-run`, `--yes` | | show the plan only; do not ask |
 
 What decides how the VM is built (user, CPU, memory, disk, image, agents, dotfiles) is saved in the `[provision]` section of the host config. An option you do not give keeps what is saved, so `sudo devbox up` with no options rebuilds the same VM.
@@ -236,6 +239,6 @@ A key devbox does not know is a warning, not an error, so a file written by a ne
 | `DEVBOX_DOTFILES` | `devbox context`, `busy`, `maintain`, `alerts` | instead of `~/dotfiles` |
 | `DEVBOX_NTFY` | `devbox alerts` | instead of `~/.config/devbox/ntfy.toml` |
 | `DEVBOX_PROC` | `devbox busy` | instead of `/proc` |
-| `GITHUB_TOKEN`, `GH_TOKEN` | `devbox sync`, `devbox context` | else what `gh auth token` prints |
+| `GITHUB_TOKEN`, `GH_TOKEN` | `devbox sync`, `devbox context`, `devbox up` | else `/etc/devbox/github-token` (on the host), else what `gh auth token` prints |
 | `DEVBOX_VERSION`, `DEVBOX_INSTALL_DIR`, `DEVBOX_LIB_DIR` | `install.sh` | a release other than the latest (a tag such as `v2.0.0`); where the `devbox` link goes instead of `/usr/local/bin`; where releases go instead of `/usr/local/lib/devbox` |
 | `DEVBOX_RELEASES_URL` | `devbox update` | where releases are downloaded from instead of GitHub |

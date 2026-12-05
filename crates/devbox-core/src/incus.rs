@@ -88,6 +88,17 @@ impl Instance {
     }
 }
 
+/// A snapshot of an instance, as Incus lists it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Snapshot {
+    /// Its name, unique within the instance.
+    pub name: String,
+    /// When it was taken, as Incus writes it (RFC 3339).
+    pub created_at: String,
+    /// The bytes it holds in the storage pool; `None` when the pool does not say.
+    pub size: Option<u64>,
+}
+
 /// A program to run inside an instance.
 #[derive(Clone, Debug, Default)]
 pub struct Exec {
@@ -465,6 +476,54 @@ impl<'a> Incus<'a> {
             let space = &answer["metadata"]["space"];
             Some(space["total"].as_u64()?.saturating_sub(space["used"].as_u64()?))
         }))
+    }
+
+    /// The instance's snapshots, oldest first.
+    ///
+    /// # Errors
+    ///
+    /// When Incus cannot be reached or refuses.
+    pub fn snapshots(&self, name: &str) -> Result<Vec<Snapshot>, Error> {
+        let path = format!("/1.0/instances/{name}/snapshots?recursion=1");
+        let answer = self.call("GET", &path, None, Duration::from_secs(30))?.unwrap_or(Value::Null);
+        let mut found: Vec<Snapshot> = answer["metadata"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(|snapshot| Snapshot {
+                name: snapshot["name"].as_str().unwrap_or_default().to_owned(),
+                created_at: snapshot["created_at"].as_str().unwrap_or_default().to_owned(),
+                size: snapshot["size"].as_i64().and_then(|size| u64::try_from(size).ok()),
+            })
+            .collect();
+        found.sort_by(|a, b| a.created_at.cmp(&b.created_at));
+        Ok(found)
+    }
+
+    /// Takes a snapshot of the instance's disk (not of its memory) called `snapshot`.
+    ///
+    /// # Errors
+    ///
+    /// When Incus cannot be reached, refuses, or the snapshot fails.
+    pub fn create_snapshot(&self, name: &str, snapshot: &str) -> Result<(), Error> {
+        let path = format!("/1.0/instances/{name}/snapshots");
+        let body = json!({"name": snapshot, "stateful": false});
+        let answer =
+            self.call("POST", &path, Some(&body), Duration::from_secs(60))?.unwrap_or(Value::Null);
+        self.finished(&answer, Duration::from_secs(600)).map(|_| ())
+    }
+
+    /// Deletes the instance's snapshot `snapshot`; `false` when there was none.
+    ///
+    /// # Errors
+    ///
+    /// When Incus cannot be reached, refuses, or the deletion fails.
+    pub fn delete_snapshot(&self, name: &str, snapshot: &str) -> Result<bool, Error> {
+        let path = format!("/1.0/instances/{name}/snapshots/{}", query(snapshot));
+        let Some(answer) = self.call("DELETE", &path, None, Duration::from_secs(60))? else {
+            return Ok(false);
+        };
+        self.finished(&answer, Duration::from_secs(600)).map(|_| true)
     }
 
     /// A managed network's configuration (`ipv4.address` is its gateway address with the prefix

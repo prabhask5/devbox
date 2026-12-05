@@ -49,7 +49,7 @@ curl -fsSL https://get.prabhas.io/devbox/install.sh | sudo sh
 sudo devbox up --domain example.com --dotfiles git@github.com:you/dotfiles
 ```
 
-`install.sh` checks the release against its checksums and installs `devbox` and the gateway. `devbox up` shows its plan, asks, and sets everything up; on a host that ran devbox v1 it converts it in place. Then `sudo devbox ntfy` says how to subscribe your phone, `sudo devbox ssh keys add` lets in another Mac, and `devbox status` and `devbox doctor` say how it stands. `devbox-update.timer` keeps devbox current by itself ([updates](docs/updates.md)).
+`install.sh` checks the release against its checksums and installs `devbox` and the gateway; `devbox up` does the same itself when it finds no release (`moi devbox up` needs no install.sh). `devbox up` shows its plan, asks, and sets everything up. With no GitHub token on the host it asks for one, to clone and sync your repositories; a VM it changes is snapshotted first; on a host that ran devbox v1 it converts it in place. Then `sudo devbox ntfy` says how to subscribe your phone, `sudo devbox ssh keys add` lets in another Mac, and `devbox status` and `devbox doctor` say how it stands. `devbox-update.timer` keeps devbox current by itself ([updates](docs/updates.md)).
 
 ## Guides
 

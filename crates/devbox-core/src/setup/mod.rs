@@ -125,6 +125,18 @@ impl Paths {
         self.etc.join("ntfy.toml")
     }
 
+    /// The GitHub token `devbox up` asked for, when neither the environment nor `gh` had one.
+    #[must_use]
+    pub fn github_token(&self) -> PathBuf {
+        self.etc.join("github-token")
+    }
+
+    /// The snapshot `up` took of the VM before changing it, until it is no longer needed.
+    #[must_use]
+    pub fn pre_up_snapshot(&self) -> PathBuf {
+        self.state.join("pre-up-snapshot.json")
+    }
+
     /// The release in use: a link to `releases/<tag>`.
     #[must_use]
     pub fn current(&self) -> PathBuf {
@@ -203,8 +215,18 @@ pub struct UpOptions {
     pub ntfy_topic: Option<SecretString>,
     /// An access token for the ntfy server, when it wants one.
     pub ntfy_token: Option<SecretString>,
-    /// Give the VM the host's GitHub token (`gh` or the environment).
+    /// Give the VM the host's GitHub token (`gh` or the environment), and fail without one.
+    /// Without this, a token that is found is given anyway, and its absence is said.
     pub github_token: bool,
+    /// A GitHub token to store in `/etc/devbox/github-token` (mode 0600) and use from then on:
+    /// what the owner answered when asked, because no token was found.
+    pub new_github_token: Option<SecretString>,
+    /// Do not install a release when the gateway is not installed: stop and say so instead.
+    pub no_install: bool,
+    /// Do not snapshot an existing instance before changing it.
+    pub no_snapshot: bool,
+    /// Leave an adopted instance's `snapshots.schedule` as it is.
+    pub keep_snapshot_schedule: bool,
     /// Leave a VM that sleeps asleep when all it lacks is the host's new release: the gateway
     /// brings that in at its next wake. `devbox update` asks for this.
     pub keep_asleep: bool,
@@ -212,7 +234,8 @@ pub struct UpOptions {
     pub ssh_keys: Option<PathBuf>,
     /// A directory with `devbox` built for the VM, instead of a release.
     pub binaries: Option<PathBuf>,
-    /// The release to install, instead of the latest.
+    /// The release to install, instead of the newest final one: on the host when it has none,
+    /// and in the VM.
     pub release: Option<String>,
     /// Only plan: nothing is changed, and nobody is asked anything.
     pub dry_run: bool,
@@ -295,6 +318,14 @@ pub(crate) enum Action {
     Dotfiles(String),
     /// Ask the gateway, through the public host, whether everything works.
     Verify(String),
+    /// Install a release on the host, which has none.
+    InstallRelease(String),
+    /// Snapshot the instance before changing it, and remember the snapshot.
+    Snapshot(String),
+    /// Stop the instance's scheduled snapshots (its configuration is saved for `down` first).
+    StopSchedule,
+    /// Delete the snapshot an earlier run took, and forget it.
+    DeleteSnapshot(String),
 }
 
 /// A step of the plan.
@@ -352,6 +383,9 @@ pub struct Plan {
     pub needs_wake_password: bool,
     #[serde(skip)]
     pub(crate) desired: Desired,
+    /// Whether the VM has a GitHub token to clone and sync the owner's repositories with.
+    #[serde(skip)]
+    pub(crate) repo_sync: bool,
 }
 
 impl Plan {
@@ -593,6 +627,12 @@ fn apply(
                 Action::Verify(url) => {
                     verify(system, url).map(|note| note.map_or((), |note| progress(&note)))
                 }
+                Action::InstallRelease(tag) => update::install(system, paths, tag).map(|_| ()),
+                Action::Snapshot(snapshot) => take_snapshot(system, paths, &incus, instance, snapshot),
+                Action::StopSchedule => stop_schedule(&incus, &mut saved, instance),
+                Action::DeleteSnapshot(snapshot) => {
+                    forget_snapshot(system, paths, &incus, instance, snapshot)
+                }
             };
             // What was saved so far is on disk before anything can go wrong with the next action.
             saved.store()?;
@@ -734,6 +774,55 @@ fn configure(
     if running {
         incus.change_state(name, "start", false, std::time::Duration::from_secs(300))?;
     }
+    Ok(())
+}
+
+/// Snapshots the instance before `up` changes it, and remembers the snapshot.
+fn take_snapshot(
+    system: &dyn System,
+    paths: &Paths,
+    incus: &Incus,
+    instance: &str,
+    snapshot: &str,
+) -> Result<(), SetupError> {
+    incus.create_snapshot(instance, snapshot)?;
+    let at = system
+        .now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |since| i64::try_from(since.as_millis()).unwrap_or(0));
+    let record = serde_json::json!({"v": 1, "instance": instance, "snapshot": snapshot, "at": at});
+    write(system, &paths.pre_up_snapshot(), format!("{record}\n").as_bytes(), 0o644)
+}
+
+/// Deletes a snapshot an earlier `up` took, and forgets it if it is the one remembered.
+fn forget_snapshot(
+    system: &dyn System,
+    paths: &Paths,
+    incus: &Incus,
+    instance: &str,
+    snapshot: &str,
+) -> Result<(), SetupError> {
+    incus.delete_snapshot(instance, snapshot)?;
+    let ours =
+        steps::pending_snapshot(system, paths, instance).is_some_and(|(kept, _)| kept == snapshot);
+    if ours {
+        let path = paths.pre_up_snapshot();
+        system
+            .remove_file(&path)
+            .map_err(|err| SetupError(format!("{}: {err}", path.display())))?;
+    }
+    Ok(())
+}
+
+/// Stops an instance's scheduled snapshots, without a restart; what it was is saved for `down`.
+fn stop_schedule(incus: &Incus, saved: &mut backup::Backup, name: &str) -> Result<(), SetupError> {
+    let Some(current) = incus.instance(name)? else {
+        return fail(format!("there is no instance {name}"));
+    };
+    saved.instance(name, &current);
+    let mut config = current.config.clone();
+    config.insert("snapshots.schedule".to_owned(), String::new());
+    incus.configure(name, &config, &current.devices)?;
     Ok(())
 }
 

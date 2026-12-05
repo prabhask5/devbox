@@ -9,7 +9,7 @@ use serde_json::{Value, json};
 
 use super::host::{GATEWAY_USER, UNITS};
 use super::traefik;
-use super::vm::{CLOUD_INIT, Provision, Release, remembered};
+use super::vm::{self, CLOUD_INIT, Provision, Release, remembered};
 use super::{
     Action, Context, Desired, Network, Plan, Routing, SetupError, Step, docker_network,
     existing_config, existing_secrets, fail, files, firewall_rule, gateway_ids, read, run, secret,
@@ -22,6 +22,10 @@ use crate::incus::{Devices, Instance};
 const DOKPLOY_TRAEFIK: &str = "/etc/dokploy/traefik/dynamic";
 const DEFAULT_REPO: &str = "prabhask5/devbox";
 const AGENTS: [&str; 3] = ["claude", "codex", "opencode"];
+/// How the snapshot `up` takes before changing an existing VM is named, before its time.
+pub(crate) const PRE_UP: &str = "devbox-before-up-";
+/// What the plan says when there is no GitHub token.
+const NO_TOKEN: &str = "no GitHub token on this host: your repositories are not cloned or kept current. Run devbox up on a terminal to be asked for one, or sign in with `gh auth login`";
 
 type Device = BTreeMap<String, String>;
 
@@ -39,8 +43,11 @@ struct Host {
     network: Option<Network>,
     /// The gateway's user's ids, when it exists.
     gateway: Option<(u32, u32)>,
-    /// The tag of the release installed on the host, when there is one.
+    /// The tag of the release installed on the host, when there is one, or of the one `up`
+    /// installs.
     release: Option<String>,
+    /// The release `up` installs first, because none is.
+    install: Option<String>,
 }
 
 fn words(line: &[&str]) -> Vec<String> {
@@ -165,9 +172,9 @@ fn traefik_network(
 fn gateway_problems(c: &Context, existing: Option<&Value>) -> Vec<String> {
     let mut problems = Vec::new();
     let gateway_binary = c.paths.current().join("devbox-gateway");
-    if !c.system.exists(&gateway_binary) {
+    if c.options.no_install && !c.system.exists(&gateway_binary) {
         problems.push(format!(
-            "the gateway is not installed ({} is missing): install devbox with its install.sh, which puts a release in {}.",
+            "the gateway is not installed ({} is missing), and --no-install says not to install it: install devbox with its install.sh, which puts a release in {}, or run devbox up without --no-install.",
             gateway_binary.display(),
             c.paths.lib.display()
         ));
@@ -194,6 +201,25 @@ fn gateway_problems(c: &Context, existing: Option<&Value>) -> Vec<String> {
         format!("{taken}: the gateway listens there. Stop what listens, or change [gateway] in /etc/devbox/devbox.toml.")
     }));
     problems
+}
+
+/// The release to install when the gateway is not: `--release`, else the newest final one.
+fn release_to_install(c: &Context, problems: &mut Vec<String>) -> Option<String> {
+    if c.options.no_install || c.system.exists(&c.paths.current().join("devbox-gateway")) {
+        return None;
+    }
+    match &c.options.release {
+        Some(tag) => Some(tag.clone()),
+        None => match vm::latest_release(c.system, super::update::REPOSITORY) {
+            Ok(tag) => Some(tag),
+            Err(error) => {
+                problems.push(format!(
+                    "devbox is not installed on this host, and {error} Or install it with its install.sh."
+                ));
+                None
+            }
+        },
+    }
 }
 
 /// Step 1: is this host ready? Every problem is said at once, each with what to do about it.
@@ -238,6 +264,7 @@ fn preflight(c: &Context) -> Result<(Step, Host), SetupError> {
         (routing == Routing::TraefikFile && !file.as_os_str().is_empty()).then_some(file.as_path());
     let network = traefik_network(c, existing.as_ref(), watched, &mut problems);
     problems.extend(gateway_problems(c, existing.as_ref()));
+    let install = release_to_install(c, &mut problems);
     let (true, Some(manager)) = (problems.is_empty(), manager) else {
         let list: Vec<String> = problems.iter().map(|problem| format!("  ✗ {problem}")).collect();
         return fail(format!("devbox up cannot start:\n{}", list.join("\n")));
@@ -261,7 +288,8 @@ fn preflight(c: &Context) -> Result<(Step, Host), SetupError> {
         remembered: remembered(c.system, c.paths),
         network: network.as_ref().map(|(network, _)| network.clone()),
         gateway: gateway_ids(c.system),
-        release: installed_release(c),
+        release: installed_release(c).or_else(|| install.clone()),
+        install,
     };
     let mut step = Step::new(1, "Preflight");
     let routes = match routing {
@@ -695,6 +723,10 @@ fn instance(c: &Context, host: &Host, desired: &Desired) -> Result<(Step, bool),
     for change in changes {
         step.say(change);
     }
+    // The schedule the Snapshots step stops stays stopped when the rest is written.
+    if stops_schedule(c, host).is_some() {
+        config.insert("snapshots.schedule".to_owned(), String::new());
+    }
     step.actions.push(Action::Configure { config, devices });
     Ok((step, false))
 }
@@ -726,7 +758,7 @@ fn chosen_release(c: &Context, host: &Host, same_vm: bool) -> Chosen {
     let from_host = host
         .release
         .clone()
-        .filter(|_| c.system.exists(&current.join("devbox")))
+        .filter(|_| host.install.is_some() || c.system.exists(&current.join("devbox")))
         .map(|tag| Release::Host { dir: current.clone(), tag });
     let host_moved = host.remembered["host_release"] != json!(host.release);
     let asked = explicit.or_else(|| from_host.filter(|_| installed.is_none() || host_moved));
@@ -744,9 +776,43 @@ fn chosen_release(c: &Context, host: &Host, same_vm: bool) -> Chosen {
     let vm_devbox = host
         .release
         .as_ref()
-        .filter(|_| runs_host_release && c.system.exists(&current.join("devbox")))
+        .filter(|_| {
+            runs_host_release
+                && (host.install.is_some() || c.system.exists(&current.join("devbox")))
+        })
         .map(|tag| c.paths.lib.join("releases").join(tag).join("devbox").display().to_string());
     Chosen { asked, release, same_build, vm_devbox }
+}
+
+/// The GitHub token the VM gets: the one just given (stored for later runs, which the step
+/// says), else the environment's, the stored one or `gh`'s. Without one, a failure only when
+/// `--github-token-from` asked for one.
+fn github_token(c: &Context, step: &mut Step) -> Result<Option<String>, SetupError> {
+    let token = match &c.options.new_github_token {
+        Some(given) => {
+            let path = c.paths.github_token();
+            step.act(
+                format!(
+                    "+ store the GitHub token you gave in {} (mode 0600), and use it from now on",
+                    path.display()
+                ),
+                Action::Write {
+                    path,
+                    content: format!("{}\n", given.expose().trim()).into_bytes(),
+                    mode: 0o600,
+                    gateway: false,
+                },
+            );
+            Some(given.expose().trim().to_owned())
+        }
+        None => crate::github::token(c.system),
+    };
+    if token.is_none() && c.options.github_token {
+        return fail(
+            "--github-token-from: there is no GitHub token on this host. Sign in with `gh auth login`, or set GITHUB_TOKEN.",
+        );
+    }
+    Ok(token)
 }
 
 /// Steps 5 and 6: what is installed into the VM, and the dotfiles; and, when the VM runs the
@@ -770,16 +836,8 @@ fn inside(
         && host.remembered["user"] == json!(desired.user);
     let Chosen { asked, release, same_build, vm_devbox } = chosen_release(c, host, same_vm);
     let repo = DEFAULT_REPO.to_owned();
-    let github_token = if c.options.github_token {
-        let Some(token) = crate::github::token(c.system) else {
-            return fail(
-                "--github-token-from: there is no GitHub token on this host. Sign in with `gh auth login`, or set GITHUB_TOKEN.",
-            );
-        };
-        Some(token)
-    } else {
-        None
-    };
+    let github_token = github_token(c, &mut step)?;
+    let github_token_missing = github_token.is_none();
     let stamp = Provision::fingerprint(desired, &agents, github_token.is_some());
     let dotfiles_url = desired.config["provision"]["dotfiles"].as_str().map(str::to_owned);
     let asleep = host.instance.as_ref().is_some_and(|found| found.status != "Running");
@@ -826,6 +884,9 @@ fn inside(
     }
 
     trust(c, host, same_vm, &mut step)?;
+    if github_token_missing {
+        step.say(NO_TOKEN);
+    }
 
     let mut dotfiles = Step::new(6, "Dotfiles");
     match dotfiles_url {
@@ -1239,6 +1300,132 @@ fn outside(desired: &Desired) -> Step {
     step
 }
 
+/// The snapshot an earlier `up` took and that is kept: its name and when it was taken (Unix ms).
+pub(crate) fn pending_snapshot(
+    system: &dyn crate::system::System,
+    paths: &super::Paths,
+    instance: &str,
+) -> Option<(String, i64)> {
+    let record: Value = serde_json::from_str(&read(system, &paths.pre_up_snapshot())?).ok()?;
+    if record["instance"] != json!(instance) {
+        return None;
+    }
+    Some((record["snapshot"].as_str()?.to_owned(), record["at"].as_i64()?))
+}
+
+/// Whether the gateway has woken the VM (or found it running for someone) since `at`, Unix ms:
+/// a wake in its history after then.
+fn woken_since(c: &Context, at: i64) -> bool {
+    let history = c.paths.state.join("gateway/history.json");
+    let Some(wakes) =
+        read(c.system, &history).and_then(|text| serde_json::from_str::<Value>(&text).ok())
+    else {
+        return false;
+    };
+    wakes
+        .as_array()
+        .into_iter()
+        .flatten()
+        .any(|wake| wake["at"].as_i64().is_some_and(|when| when > at))
+}
+
+/// The `snapshots.schedule` of an existing instance that `up` stops; `None` with
+/// `--keep-snapshot-schedule` or without one.
+fn stops_schedule(c: &Context, host: &Host) -> Option<String> {
+    if c.options.keep_snapshot_schedule {
+        return None;
+    }
+    let found = host.instance.as_ref()?;
+    found
+        .expanded_config
+        .get("snapshots.schedule")
+        .filter(|value| !value.trim().is_empty())
+        .cloned()
+}
+
+/// Bytes as GiB with one decimal.
+fn gib_text(bytes: u64) -> String {
+    let tenths = bytes.saturating_mul(10) / (1 << 30);
+    format!("{}.{} GiB", tenths / 10, tenths % 10)
+}
+
+/// The release step, first of all: devbox installed on a host that has none.
+fn release_step(c: &Context, host: &Host) -> Option<Step> {
+    let tag = host.install.as_ref()?;
+    let mut step = Step::new(0, "Release");
+    step.act(
+        format!(
+            "+ install devbox {tag}: downloaded, checked against its SHA256SUMS (and its build attestations, where gh can), unpacked into {} and made current, with {} linked to it unless it is there, as install.sh does",
+            c.paths.lib.join("releases").join(tag).display(),
+            super::update::command_link(c.system).display()
+        ),
+        Action::InstallRelease(tag.clone()),
+    );
+    Some(step)
+}
+
+/// The snapshots step, before anything changes an existing VM: a snapshot to go back to, and
+/// the adopted instance's scheduled snapshots stopped.
+fn snapshots_step(
+    c: &Context,
+    host: &Host,
+    desired: &Desired,
+    changes_vm: bool,
+) -> Result<Step, SetupError> {
+    let mut step = Step::new(0, "Snapshots");
+    let name = &desired.instance;
+    if host.instance.is_none() {
+        return Ok(step);
+    }
+    let schedule = stops_schedule(c, host);
+    if (changes_vm || schedule.is_some()) && !c.options.no_snapshot {
+        match pending_snapshot(c.system, c.paths, name) {
+            Some((snapshot, at)) if !woken_since(c, at) => step.say(format!(
+                "kept: {snapshot}, taken before an earlier devbox up, is the way back until the VM has woken once"
+            )),
+            _ => {
+                let at = c.system.now().duration_since(std::time::UNIX_EPOCH).map_or(0, |since| i64::try_from(since.as_secs()).unwrap_or(0));
+                let t = crate::time::civil(at);
+                let snapshot = format!(
+                    "{PRE_UP}{:04}{:02}{:02}-{:02}{:02}{:02}",
+                    t.year, t.month, t.day, t.hour, t.minute, t.second
+                );
+                step.act(
+                    format!(
+                        "+ snapshot {name} as {snapshot} before changing it: `incus snapshot restore {name} {snapshot}` puts it back. It is deleted when a later devbox up or update succeeds after the VM has woken"
+                    ),
+                    Action::Snapshot(snapshot),
+                );
+            }
+        }
+    }
+    if let Some(schedule) = schedule {
+        let existing: Vec<crate::incus::Snapshot> = c
+            .incus
+            .snapshots(name)?
+            .into_iter()
+            .filter(|snapshot| !snapshot.name.starts_with(PRE_UP))
+            .collect();
+        let bytes = existing.iter().filter_map(|snapshot| snapshot.size).sum();
+        step.act(
+            format!(
+                "~ stop the schedule {schedule}; {} existing scheduled snapshots ({}) kept",
+                existing.len(),
+                gib_text(bytes)
+            ),
+            Action::StopSchedule,
+        );
+        if !existing.is_empty() {
+            let names: Vec<&str> = existing.iter().map(|snapshot| snapshot.name.as_str()).collect();
+            step.say(format!(
+                "  to free their space: for s in {}; do incus snapshot delete {name} \"$s\"; done",
+                names.join(" ")
+            ));
+        }
+    }
+    Ok(step)
+}
+
 /// Works out the whole plan.
 pub(crate) fn plan(c: &Context) -> Result<Plan, SetupError> {
     let (preflight, host) = preflight(c)?;
@@ -1287,9 +1474,34 @@ pub(crate) fn plan(c: &Context) -> Result<Plan, SetupError> {
         format!("ask {health} through the public path, as a browser would"),
         Action::Verify(health),
     );
-    let steps = vec![
-        preflight, user, secrets, instance, provision, dotfiles, config, service, routing,
-        firewall, outside, monitor, verify,
-    ];
-    Ok(Plan { steps, needs_wake_password, desired })
+    // The snapshot taken before this run is not needed once the VM has woken after it and
+    // this run, which ends here, succeeded.
+    if let Some((snapshot, _)) = pending_snapshot(c.system, c.paths, &desired.instance)
+        .filter(|(_, at)| host.instance.is_some() && woken_since(c, *at))
+    {
+        verify.act(
+            format!("- delete the snapshot {snapshot}, taken before an earlier devbox up: the VM has woken since"),
+            Action::DeleteSnapshot(snapshot),
+        );
+    }
+    let changes_vm = [&instance, &provision, &dotfiles].iter().any(|step| {
+        step.actions.iter().any(|action| {
+            matches!(action, Action::Configure { .. } | Action::Provision(_) | Action::Dotfiles(_))
+        })
+    });
+    let snapshots = snapshots_step(c, &host, &desired, changes_vm)?;
+    let repo_sync = !provision.lines.iter().any(|line| line == NO_TOKEN);
+    let mut steps = vec![preflight];
+    steps.extend(release_step(c, &host));
+    if !snapshots.lines.is_empty() {
+        steps.push(snapshots);
+    }
+    steps.extend([
+        user, secrets, instance, provision, dotfiles, config, service, routing, firewall, outside,
+        monitor, verify,
+    ]);
+    for (number, step) in (1..).zip(steps.iter_mut()) {
+        step.number = number;
+    }
+    Ok(Plan { steps, needs_wake_password, desired, repo_sync })
 }

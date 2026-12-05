@@ -244,7 +244,9 @@ fn download(
         .unwrap_or_else(|| format!("https://github.com/{REPOSITORY}/releases"));
     let base = format!("{}/download/{tag}", releases.trim_end_matches('/'));
     let sums = String::from_utf8_lossy(&fetch(system, &format!("{base}/SHA256SUMS"))?).into_owned();
-    let attest = attestations(system);
+    // Both programs are downloaded and checked before either is written: a release that does
+    // not match leaves nothing behind.
+    let mut checked = Vec::new();
     for program in ["devbox", "devbox-gateway"] {
         let name = format!("{program}-linux-{arch}");
         let Some(want) = sums.lines().find_map(|line| {
@@ -262,6 +264,10 @@ fn download(
                 "{name} of {tag} does not match its checksum (expected {want}, got {got}). Nothing was changed."
             ));
         }
+        checked.push((program, name, data));
+    }
+    let attest = attestations(system);
+    for (program, name, data) in checked {
         let path = release.join(program);
         system
             .write(&path, &data, 0o755)
@@ -296,6 +302,42 @@ fn download(
     });
     done.push(format!("installed it in {}", release.display()));
     Ok(())
+}
+
+/// Installs release `tag` on a host that has none, as `install.sh` does: downloaded, checked
+/// against its `SHA256SUMS` (and its attestations, where `gh` can), unpacked into
+/// `releases/<tag>`, and made current. `devbox up` runs this when the gateway is not installed.
+pub(crate) fn install(
+    system: &dyn System,
+    paths: &Paths,
+    tag: &str,
+) -> Result<Vec<String>, SetupError> {
+    if !tag_ok(tag) {
+        return fail(format!("{tag} is not the tag of a release, such as v2.3.0."));
+    }
+    let mut done = Vec::new();
+    download(system, tag, &paths.lib.join("releases").join(tag), &mut done)?;
+    switch(system, paths, tag)?;
+    // The command, as install.sh links it, which the update timer runs; one that is there is
+    // left as it is.
+    let command = command_link(system);
+    if system.read_link(&command).is_err() && !system.exists(&command) {
+        system.symlink(&paths.current().join("devbox"), &command).map_err(|err| {
+            SetupError(format!("could not link {}: {err}", command.display()))
+        })?;
+        done.push(format!("linked {} to the release's devbox", command.display()));
+    }
+    Ok(done)
+}
+
+/// Where the `devbox` command is linked: `DEVBOX_INSTALL_DIR`, as install.sh reads it, else
+/// `/usr/local/bin`.
+pub(crate) fn command_link(system: &dyn System) -> PathBuf {
+    let dir = system
+        .env("DEVBOX_INSTALL_DIR")
+        .filter(|dir| !dir.is_empty())
+        .unwrap_or_else(|| "/usr/local/bin".to_owned());
+    PathBuf::from(dir).join("devbox")
 }
 
 /// Whether `gh` is there and signed in, so it can verify attestations.

@@ -353,9 +353,19 @@ fn undo(system: &dyn System, options: &DownOptions) -> Result<Vec<String>, Setup
         }
     }
 
+    // The snapshot `up` took before changing the VM is the way back to what was in it.
+    if let Some(name) = config["instance"].as_str().or(record["instance"].as_str())
+        && let Some((snapshot, _)) = super::steps::pending_snapshot(system, paths, name)
+    {
+        done.push(format!(
+            "{name} as it was before devbox up changed it is its snapshot {snapshot}: `incus snapshot restore {name} {snapshot}` puts it back"
+        ));
+    }
     if !real {
         return Ok(done);
     }
+    // The snapshot is the owner's now: devbox forgets it.
+    let _ = system.remove_file(&paths.pre_up_snapshot());
     // The saved copies stay where they are; without their manifests they are not applied again.
     let _ = system.remove_file(&paths.provisioned());
     for (dir, _) in &manifests {

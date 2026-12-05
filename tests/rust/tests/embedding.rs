@@ -41,6 +41,11 @@ impl Confirm for Answer {
     }
 }
 
+/// The step of a plan with this title: steps are numbered by what the plan has.
+fn titled<'a>(steps: &'a [setup::Step], title: &str) -> &'a setup::Step {
+    steps.iter().find(|step| step.title == title).unwrap()
+}
+
 fn fresh() -> UpOptions {
     UpOptions {
         domain: Some("example.com".to_owned()),
@@ -216,7 +221,7 @@ fn the_embedders_firewall_manager_is_the_only_thing_that_touches_the_firewall() 
 
     let report = setup::up(&system, &options, &mut Yes).unwrap();
     assert!(report.notices.is_empty(), "moi is the one running it: nothing to tell it");
-    let step = &report.plan.steps[9];
+    let step = titled(report.plan.steps.as_slice(), "Firewall");
     assert_eq!(
         step.lines,
         [
@@ -237,7 +242,7 @@ fn the_embedders_firewall_manager_is_the_only_thing_that_touches_the_firewall() 
     let report = setup::up(&system, &options, &mut Yes).unwrap();
     assert_eq!(report.outcome, Outcome::Unchanged);
     assert_eq!(
-        report.plan.steps[9].lines,
+        titled(report.plan.steps.as_slice(), "Firewall").lines,
         [
             "up to date: recording: the rule for tcp 2222 from anywhere, tcp 172.18.0.1:8080 from 172.18.0.0/16"
         ]
@@ -437,9 +442,10 @@ fn the_build_in_the_vm_is_kept_unless_another_is_asked_for() {
     let report = setup::up(&system, &fewer, &mut Yes).unwrap();
     assert_eq!(report.outcome, Outcome::Applied);
     assert!(
-        report.plan.steps[4].lines[0].contains(", which is installed)"),
+        titled(report.plan.steps.as_slice(), "Provision the VM").lines[0]
+            .contains(", which is installed)"),
         "{:?}",
-        report.plan.steps[4].lines
+        titled(report.plan.steps.as_slice(), "Provision the VM").lines
     );
     assert_eq!(installed(&system), first);
     assert!(!asked_github(&system));
@@ -693,13 +699,14 @@ fn the_vm_runs_the_release_the_host_runs_and_gets_the_next_one_with_it() {
         .unwrap();
     let next = setup::up(&system, &UpOptions::default(), &mut Yes).unwrap();
     assert!(
-        next.plan.steps[4].lines[0].contains("devbox (v2.1.0, as on this host)"),
+        titled(next.plan.steps.as_slice(), "Provision the VM").lines[0]
+            .contains("devbox (v2.1.0, as on this host)"),
         "{}",
         render::human(&next)
     );
     // The gateway behind the same unit is the new release's: it is restarted.
     assert!(
-        next.plan.steps[7]
+        titled(next.plan.steps.as_slice(), "Gateway")
             .lines
             .contains(&"~ restart the gateway: v2.1.0 is the release in use now".to_owned()),
         "{}",
@@ -735,10 +742,11 @@ fn the_vm_runs_the_release_the_host_runs_and_gets_the_next_one_with_it() {
     let asleep = UpOptions { keep_asleep: true, ..UpOptions::default() };
     let report = setup::up(&system, &asleep, &mut Yes).unwrap();
     assert_eq!(
-        report.plan.steps[4].lines,
+        titled(report.plan.steps.as_slice(), "Provision the VM").lines,
         [
             "~ devbox sleeps: it gets devbox v2.2.0 from the gateway when it next wakes",
-            "up to date: the VM lets the gateway's SSH key in, from 10.77.0.1 only"
+            "up to date: the VM lets the gateway's SSH key in, from 10.77.0.1 only",
+            "no GitHub token on this host: your repositories are not cloned or kept current. Run devbox up on a terminal to be asked for one, or sign in with `gh auth login`"
         ],
         "{}",
         render::human(&report)
