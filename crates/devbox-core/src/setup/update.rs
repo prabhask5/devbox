@@ -322,9 +322,9 @@ pub(crate) fn install(
     // left as it is.
     let command = command_link(system);
     if system.read_link(&command).is_err() && !system.exists(&command) {
-        system.symlink(&paths.current().join("devbox"), &command).map_err(|err| {
-            SetupError(format!("could not link {}: {err}", command.display()))
-        })?;
+        system
+            .symlink(&paths.current().join("devbox"), &command)
+            .map_err(|err| SetupError(format!("could not link {}: {err}", command.display())))?;
         done.push(format!("linked {} to the release's devbox", command.display()));
     }
     Ok(done)
