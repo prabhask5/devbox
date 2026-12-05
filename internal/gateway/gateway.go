@@ -108,8 +108,9 @@ type Gateway struct {
 	probes    *http.Client
 	pushes    *http.Client // to ntfy
 	login     *httpx.LoginLimiter
-	pollNow   chan struct{} // asks the poll loop to run without waiting for its tick
-	closing   chan struct{} // closed when the gateway stops, to end event streams
+	pairLimit *httpx.LoginLimiter // guesses at a pairing link
+	pollNow   chan struct{}       // asks the poll loop to run without waiting for its tick
+	closing   chan struct{}       // closed when the gateway stops, to end event streams
 
 	operations sync.WaitGroup // wakes and stops in progress
 
@@ -170,12 +171,13 @@ func New(opt Options) *Gateway {
 	g := &Gateway{
 		opt: opt, t: opt.Timings, clock: opt.Clock, fs: opt.FS, log: opt.Log,
 		vm: VMUnknown, phase: PhaseIdle,
-		pollNow: make(chan struct{}, 1),
-		closing: make(chan struct{}),
-		conns:   map[*trackedConn]struct{}{},
-		flights: map[uint64]context.CancelFunc{},
-		subs:    map[chan struct{}]struct{}{},
-		login:   httpx.NewLoginLimiter(),
+		pollNow:   make(chan struct{}, 1),
+		closing:   make(chan struct{}),
+		conns:     map[*trackedConn]struct{}{},
+		flights:   map[uint64]context.CancelFunc{},
+		subs:      map[chan struct{}]struct{}{},
+		login:     httpx.NewLoginLimiter(),
+		pairLimit: httpx.NewLoginLimiter(),
 	}
 	g.probes = &http.Client{
 		Timeout: g.t.ProbeTimeout,

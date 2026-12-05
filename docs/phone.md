@@ -2,6 +2,12 @@
 
 The [Rex](https://superlogical.com/rex) iPhone app runs your terminals and agents on the VM; devbox adds its own actions to the app's command palette, and pushes to your phone through [ntfy](https://ntfy.sh) when an agent needs you.
 
+## Letting the app in
+
+In Rex, add the host as `ssh://<you>@devbox.<domain>` (port 22, or the one your router forwards).
+On the server, `sudo devbox ssh keys pair` shows a QR code: scan it with the phone, paste the key
+Rex gives with *Copy Public Key*, and send. The link works once, for ten minutes ([ssh.md](ssh.md)).
+
 ## In the Rex app
 
 `devbox up` installs Rex in the VM from its own package repository and starts your personal Rex server (`rex server install`), so your sessions live on the VM and outlast the app. It also puts devbox's actions in `~/.config/rex/devbox.lua`, loaded from `~/.config/rex/init.lua`. In the app's command palette:

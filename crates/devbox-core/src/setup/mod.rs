@@ -119,6 +119,19 @@ impl Paths {
         self.etc.join("authorized_keys")
     }
 
+    /// A pairing link that is open: the SHA-256 of its token, the name and when it expires.
+    /// Written by `devbox ssh keys pair`, read by the gateway.
+    #[must_use]
+    pub fn pair(&self) -> PathBuf {
+        self.etc.join("pair.json")
+    }
+
+    /// The key a pairing link brought: written by the gateway, read by `devbox ssh keys pair`.
+    #[must_use]
+    pub fn pair_received(&self) -> PathBuf {
+        self.state.join("gateway/pair-received.json")
+    }
+
     /// The ntfy settings: where pushes to the owner's phone go.
     #[must_use]
     pub fn ntfy(&self) -> PathBuf {

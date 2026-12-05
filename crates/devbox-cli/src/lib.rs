@@ -183,6 +183,19 @@ enum SshCommand {
         #[arg(long)]
         json: bool,
     },
+    /// Print one block to paste on a computer: it pins the gateway's host key and writes
+    /// `Host <name>` into ~/.ssh/config
+    Connect {
+        /// The name the computer connects with: `ssh <name>`
+        #[arg(long, default_value = "devbox")]
+        name: String,
+        /// The port the router forwards to the gateway's SSH port
+        #[arg(long, default_value_t = 22)]
+        port: u16,
+        /// Print it as JSON
+        #[arg(long)]
+        json: bool,
+    },
     /// The SSH host, the gateway's host key and whether the VM lets the gateway in
     Status {
         /// Print it as JSON
@@ -193,13 +206,20 @@ enum SshCommand {
 
 #[derive(Subcommand)]
 enum KeysAction {
-    /// Let a key in: a public key line, or a file that holds one
+    /// Let a key in: a public key line, a file that holds one, or - to read it from standard input
     Add {
-        /// The key, or the file
+        /// The key, the file, or - for standard input
+        #[arg(allow_hyphen_values = true)]
         key: String,
         /// The computer's name [default: the key's comment]
         #[arg(long)]
         name: Option<String>,
+    },
+    /// Let the phone in: a QR code of a one-time link where it pastes its public key
+    Pair {
+        /// The name the key gets
+        #[arg(long, default_value = "phone")]
+        name: String,
     },
     /// Take a key away, by its name or its fingerprint
     Remove {
@@ -1132,6 +1152,56 @@ fn shown(report: &impl render::Report, json: bool) -> String {
     if json { render::json(report) } else { render::human(report) }
 }
 
+/// `devbox ssh`: the keys let in, the block for a computer, pairing the phone.
+fn ssh(
+    system: &dyn System,
+    paths: &Paths,
+    command: &SshCommand,
+    stdout: &mut dyn Write,
+    stderr: &mut dyn Write,
+) -> Result<(String, u8), String> {
+    use setup::ssh;
+    let options = ssh::SshOptions { paths: paths.clone() };
+    let failed = |error: setup::SetupError| error.to_string();
+    match command {
+        SshCommand::Keys { action: None, json } => {
+            ssh::keys(system, &options).map(|report| (shown(&report, *json), 0)).map_err(failed)
+        }
+        SshCommand::Keys { action: Some(KeysAction::Add { key, name }), json } => {
+            if key == "-" {
+                let _ = writeln!(
+                    stderr,
+                    "Reading the public key from standard input: paste it, then Enter and Ctrl-D."
+                );
+            }
+            ssh::add_key(system, &options, key, name.as_deref())
+                .map(|report| (shown(&report, *json), 0))
+                .map_err(failed)
+        }
+        SshCommand::Keys { action: Some(KeysAction::Pair { name }), json } => {
+            let link = ssh::pair(system, &options, name).map_err(failed)?;
+            let _ = write!(stdout, "{}", shown(&link, *json));
+            let _ = stdout.flush();
+            ssh::pair_wait(system, &options, &link)
+                .map(|report| (shown(&report, *json), 0))
+                .map_err(failed)
+        }
+        SshCommand::Keys { action: Some(KeysAction::Remove { which }), json } => {
+            ssh::remove_key(system, &options, which)
+                .map(|report| (shown(&report, *json), 0))
+                .map_err(failed)
+        }
+        SshCommand::Connect { name, port, json } => {
+            ssh::connect(system, &options, Some(name), Some(*port))
+                .map(|report| (shown(&report, *json), 0))
+                .map_err(failed)
+        }
+        SshCommand::Status { json } => {
+            ssh::status(system, &options).map(|report| (shown(&report, *json), 0)).map_err(failed)
+        }
+    }
+}
+
 /// `devbox status`, `doctor`, `ssh` and `password`: looking at a host that is set up, and
 /// changing what it lets in.
 fn inspect(
@@ -1149,28 +1219,7 @@ fn inspect(
             let report = setup::doctor(system, &options);
             Ok((shown(&report, *json), if report.ok() { 0 } else { EXIT_UNHEALTHY }))
         }
-        Command::Ssh { command } => {
-            let options = setup::ssh::SshOptions { paths: options.paths.clone() };
-            let failed = |error: setup::SetupError| error.to_string();
-            match command {
-                SshCommand::Keys { action: None, json } => setup::ssh::keys(system, &options)
-                    .map(|report| (shown(&report, *json), 0))
-                    .map_err(failed),
-                SshCommand::Keys { action: Some(KeysAction::Add { key, name }), json } => {
-                    setup::ssh::add_key(system, &options, key, name.as_deref())
-                        .map(|report| (shown(&report, *json), 0))
-                        .map_err(failed)
-                }
-                SshCommand::Keys { action: Some(KeysAction::Remove { which }), json } => {
-                    setup::ssh::remove_key(system, &options, which)
-                        .map(|report| (shown(&report, *json), 0))
-                        .map_err(failed)
-                }
-                SshCommand::Status { json } => setup::ssh::status(system, &options)
-                    .map(|report| (shown(&report, *json), 0))
-                    .map_err(failed),
-            }
-        }
+        Command::Ssh { command } => ssh(system, &options.paths, command, stdout, stderr),
         Command::Ntfy { command, json } => {
             let options = setup::phone::NtfyOptions { paths: options.paths.clone() };
             let done = match command {

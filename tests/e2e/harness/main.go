@@ -8,10 +8,12 @@ import (
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
+	"crypto/sha256"
 	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"flag"
 	"fmt"
@@ -347,6 +349,30 @@ func run(ctx context.Context, controlAddr, codeAddr string) error {
 			incus.SetDelays(time.Duration(ms)*time.Millisecond, 0)
 		}
 		_, _ = io.WriteString(w, "ok")
+	})
+	// POST /pair?token=<t>&name=<n>: what `devbox ssh keys pair` writes for the gateway, a link
+	// that works for ten minutes. GET /pair-received: what the gateway kept of the key it got.
+	control.HandleFunc("POST /pair", func(w http.ResponseWriter, r *http.Request) {
+		sum := sha256.Sum256([]byte(r.URL.Query().Get("token")))
+		request, _ := json.Marshal(map[string]any{
+			"v": 1, "tokenSha256": hex.EncodeToString(sum[:]), "name": r.URL.Query().Get("name"),
+			"expires": time.Now().Add(10 * time.Minute).UnixMilli(),
+		})
+		if err := os.WriteFile(filepath.Join(dir, "etc", "pair.json"), request, 0o644); err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+		_, _ = io.WriteString(w, "ok")
+	})
+	control.HandleFunc("GET /pair-received", func(w http.ResponseWriter, _ *http.Request) {
+		resetting.Lock()
+		defer resetting.Unlock()
+		data, err := os.ReadFile(filepath.Join(dir, "state", strconv.Itoa(generation), "pair-received.json"))
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusNotFound)
+			return
+		}
+		_, _ = w.Write(data)
 	})
 	control.HandleFunc("GET /incus", func(w http.ResponseWriter, _ *http.Request) {
 		status, stateful := incus.Instance("devbox")

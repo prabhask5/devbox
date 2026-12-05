@@ -44,3 +44,6 @@ Your devbox
   Editor   https://code.example.com
   SSH      devbox.example.com
   Repos    not cloned or synced: there is no GitHub token. Run devbox up on a terminal to give one
+
+  A computer   sudo devbox ssh connect      one block to paste there: then `ssh devbox`
+  The phone    sudo devbox ssh keys pair    a QR code to scan: Rex's key goes in by itself
