@@ -79,6 +79,51 @@ fn systemd(system: &FakeSystem) {
     });
 }
 
+/// Docker on a host as recorded in `tests/fixtures/docker/<host>/`: `docker ps -q`, `docker
+/// inspect` and `docker network inspect`, as JSON or with the format `docker_network` asks for.
+/// What is not there fails as Docker fails; other commands are left to other handlers.
+pub fn docker(system: &FakeSystem, host: &str) {
+    let fixture = |name: &str| -> Vec<serde_json::Value> {
+        serde_json::from_str(&crate::read(&format!("tests/fixtures/docker/{host}/{name}"))).unwrap()
+    };
+    let (containers, networks) = (fixture("containers.json"), fixture("networks.json"));
+    let field =
+        |value: &serde_json::Value, key: &str| value[key].as_str().unwrap_or_default().to_owned();
+    system.program("docker", move |command| {
+        let args: Vec<&str> = command.args.iter().map(String::as_str).collect();
+        let pick = |all: &[serde_json::Value], key: &str, names: &[&str]| {
+            names
+                .iter()
+                .map(|name| all.iter().find(|value| field(value, key) == *name).cloned())
+                .collect::<Option<Vec<_>>>()
+        };
+        let missing = || failed(1, "Error response from daemon: No such object\n");
+        match args.as_slice() {
+            ["ps", "-q", "--no-trunc"] => printed(
+                &containers.iter().map(|value| field(value, "Id") + "\n").collect::<String>(),
+            ),
+            ["inspect", ids @ ..] => pick(&containers, "Id", ids)
+                .map_or_else(missing, |found| printed(&serde_json::to_string(&found).unwrap())),
+            ["network", "inspect", name, "--format", _] => pick(&networks, "Name", &[name])
+                .map_or_else(missing, |found| {
+                    let configs =
+                        found[0]["IPAM"]["Config"].as_array().cloned().unwrap_or_default();
+                    let mut out = String::new();
+                    for config in &configs {
+                        out += &field(config, "Subnet");
+                        out += " ";
+                        out += &field(config, "Gateway");
+                        out += "\n";
+                    }
+                    printed(&out)
+                }),
+            ["network", "inspect", names @ ..] => pick(&networks, "Name", names)
+                .map_or_else(missing, |found| printed(&serde_json::to_string(&found).unwrap())),
+            _ => None,
+        }
+    });
+}
+
 /// A server with Incus, devbox installed and the gateway's keys made, where `sudo devbox up`
 /// is run by the user `dev`. Nothing else is there: no instance, no routes, no firewall devbox
 /// knows.
@@ -88,17 +133,8 @@ pub fn host() -> FakeSystem {
     users(&system);
     systemd(&system);
     system.prints("chown", "");
-    // Docker's network for Dokploy's Traefik.
-    system.program("docker", |command| {
-        let args: Vec<&str> = command.args.iter().map(String::as_str).collect();
-        match args.as_slice() {
-            ["network", "inspect", "dokploy-network", ..] => printed("172.18.0.0/16 172.18.0.1\n"),
-            ["network", "inspect", ..] => {
-                failed(1, "Error response from daemon: network not found\n")
-            }
-            _ => None,
-        }
-    });
+    // Docker, with Dokploy's Traefik on its bridge network.
+    docker(&system, "dokploy");
     // A release of devbox, as install.sh puts it.
     system.put("/usr/local/lib/devbox/current/devbox", "FAKE devbox binary");
     system.put("/usr/local/lib/devbox/current/devbox-gateway", "FAKE gateway binary");

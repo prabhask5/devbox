@@ -1,0 +1,48 @@
+[
+ {
+  "Name": "front",
+  "Id": "e71e1f814d32de9132892e8549bfcfed57740a61cc8e1bdf4aa803b59c921c6d",
+  "Scope": "local",
+  "Driver": "bridge",
+  "EnableIPv4": true,
+  "EnableIPv6": false,
+  "IPAM": {
+   "Driver": "default",
+   "Options": null,
+   "Config": [
+    {
+     "Subnet": "172.20.0.0/16",
+     "Gateway": "172.20.0.1"
+    }
+   ]
+  },
+  "Internal": false,
+  "Attachable": true,
+  "Ingress": false,
+  "Options": {},
+  "Labels": {}
+ },
+ {
+  "Name": "back",
+  "Id": "4b1825a254577f669cc536d132072e6614159c62e3b9889b94b9a4edc12034a7",
+  "Scope": "local",
+  "Driver": "bridge",
+  "EnableIPv4": true,
+  "EnableIPv6": false,
+  "IPAM": {
+   "Driver": "default",
+   "Options": null,
+   "Config": [
+    {
+     "Subnet": "172.21.0.0/16",
+     "Gateway": "172.21.0.1"
+    }
+   ]
+  },
+  "Internal": false,
+  "Attachable": true,
+  "Ingress": false,
+  "Options": {},
+  "Labels": {}
+ }
+]

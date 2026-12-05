@@ -1,0 +1,50 @@
+[
+ {
+  "Id": "53d84987f78e5788d4d86806a800f9afdee2b907e9116bc8cc7f7e06c5b6b5d8",
+  "Name": "/dokploy-traefik",
+  "Config": {
+   "Image": "traefik:v3.6.1",
+   "Labels": {}
+  },
+  "Mounts": [
+   {
+    "Type": "bind",
+    "Source": "/etc/dokploy/traefik/traefik.yml",
+    "Destination": "/etc/dokploy/traefik/traefik.yml",
+    "Mode": "",
+    "RW": true,
+    "Propagation": "rprivate"
+   },
+   {
+    "Type": "bind",
+    "Source": "/etc/dokploy/traefik/dynamic",
+    "Destination": "/etc/dokploy/traefik/dynamic",
+    "Mode": "",
+    "RW": true,
+    "Propagation": "rprivate"
+   },
+   {
+    "Type": "bind",
+    "Source": "/var/run/docker.sock",
+    "Destination": "/var/run/docker.sock",
+    "Mode": "",
+    "RW": true,
+    "Propagation": "rprivate"
+   }
+  ],
+  "NetworkSettings": {
+   "Networks": {
+    "dokploy-network": {
+     "IPAMConfig": null,
+     "Aliases": [
+      "dokploy-traefik"
+     ],
+     "NetworkID": "a952ea23e4d699ac16c57f32d636bffc44bcf3e9c8f2447be6b40cbbaecc0dcb",
+     "Gateway": "",
+     "IPAddress": "10.0.1.4",
+     "IPPrefixLen": 24
+    }
+   }
+  }
+ }
+]

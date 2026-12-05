@@ -1,0 +1,48 @@
+[
+ {
+  "Name": "proxy",
+  "Id": "a4b4ba9801a85dc88fb7609054cae8beea554ee4984c135888859243c713a880",
+  "Scope": "local",
+  "Driver": "bridge",
+  "EnableIPv4": true,
+  "EnableIPv6": false,
+  "IPAM": {
+   "Driver": "default",
+   "Options": null,
+   "Config": [
+    {
+     "Subnet": "172.20.0.0/16",
+     "Gateway": "172.20.0.1"
+    }
+   ]
+  },
+  "Internal": false,
+  "Attachable": true,
+  "Ingress": false,
+  "Options": {},
+  "Labels": {}
+ },
+ {
+  "Name": "apps",
+  "Id": "e535fc4a6b30df465d66faebfa0a6aad4e5cb1ef7409cab42bbe5b9699ded921",
+  "Scope": "local",
+  "Driver": "bridge",
+  "EnableIPv4": true,
+  "EnableIPv6": false,
+  "IPAM": {
+   "Driver": "default",
+   "Options": null,
+   "Config": [
+    {
+     "Subnet": "172.21.0.0/16",
+     "Gateway": "172.21.0.1"
+    }
+   ]
+  },
+  "Internal": false,
+  "Attachable": true,
+  "Ingress": false,
+  "Options": {},
+  "Labels": {}
+ }
+]

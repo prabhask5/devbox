@@ -1,6 +1,6 @@
  1. Preflight
     ok: root, Incus 6.0.5, routes in /etc/dokploy/traefik/dynamic/devbox.yml, firewall: none
-    Traefik is on the Docker network dokploy-network (172.18.0.0/16): the gateway listens on 172.18.0.1
+    Traefik network: dokploy-network (172.18.0.1; from the last run)
  2. Gateway user and keys
     up to date: the user devbox-gateway
  3. Secrets

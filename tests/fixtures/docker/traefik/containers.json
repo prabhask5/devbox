@@ -1,0 +1,90 @@
+[
+ {
+  "Id": "61f9109a2a43bcdae5cf276b0772d26ad940b23de7c8b639289d33e7e461e766",
+  "Name": "/edge",
+  "Config": {
+   "Image": "docker.io/library/traefik:v3.6",
+   "Labels": {}
+  },
+  "Mounts": [
+   {
+    "Type": "bind",
+    "Source": "/etc/traefik",
+    "Destination": "/etc/traefik",
+    "Mode": "",
+    "RW": true,
+    "Propagation": "rprivate"
+   }
+  ],
+  "NetworkSettings": {
+   "Networks": {
+    "proxy": {
+     "IPAMConfig": null,
+     "Aliases": [
+      "edge"
+     ],
+     "NetworkID": "a4b4ba9801a85dc88fb7609054cae8beea554ee4984c135888859243c713a880",
+     "Gateway": "172.20.0.1",
+     "IPAddress": "172.20.0.2",
+     "IPPrefixLen": 16
+    },
+    "apps": {
+     "IPAMConfig": null,
+     "Aliases": [
+      "edge"
+     ],
+     "NetworkID": "e535fc4a6b30df465d66faebfa0a6aad4e5cb1ef7409cab42bbe5b9699ded921",
+     "Gateway": "172.21.0.1",
+     "IPAddress": "172.21.0.2",
+     "IPPrefixLen": 16
+    }
+   }
+  }
+ },
+ {
+  "Id": "51625471ca8760fb162a6ff10efabece7408e7e1757defecf4ad660e34af8930",
+  "Name": "/wiki",
+  "Config": {
+   "Image": "example/wiki:1.0",
+   "Labels": {}
+  },
+  "Mounts": [],
+  "NetworkSettings": {
+   "Networks": {
+    "apps": {
+     "IPAMConfig": null,
+     "Aliases": [
+      "wiki"
+     ],
+     "NetworkID": "e535fc4a6b30df465d66faebfa0a6aad4e5cb1ef7409cab42bbe5b9699ded921",
+     "Gateway": "172.21.0.1",
+     "IPAddress": "172.21.0.5",
+     "IPPrefixLen": 16
+    }
+   }
+  }
+ },
+ {
+  "Id": "d8884ad388f3f765bee516754aa3e5cd4c58a8b090c17edb62bce1b764322331",
+  "Name": "/db",
+  "Config": {
+   "Image": "postgres:18",
+   "Labels": {}
+  },
+  "Mounts": [],
+  "NetworkSettings": {
+   "Networks": {
+    "apps": {
+     "IPAMConfig": null,
+     "Aliases": [
+      "db"
+     ],
+     "NetworkID": "e535fc4a6b30df465d66faebfa0a6aad4e5cb1ef7409cab42bbe5b9699ded921",
+     "Gateway": "172.21.0.1",
+     "IPAddress": "172.21.0.6",
+     "IPPrefixLen": 16
+    }
+   }
+  }
+ }
+]

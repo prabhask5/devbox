@@ -1,0 +1,110 @@
+[
+ {
+  "Id": "53d84987f78e5788d4d86806a800f9afdee2b907e9116bc8cc7f7e06c5b6b5d8",
+  "Name": "/dokploy-traefik",
+  "Config": {
+   "Image": "traefik:v3.6.1",
+   "Labels": {}
+  },
+  "Mounts": [
+   {
+    "Type": "bind",
+    "Source": "/etc/dokploy/traefik/traefik.yml",
+    "Destination": "/etc/dokploy/traefik/traefik.yml",
+    "Mode": "",
+    "RW": true,
+    "Propagation": "rprivate"
+   },
+   {
+    "Type": "bind",
+    "Source": "/etc/dokploy/traefik/dynamic",
+    "Destination": "/etc/dokploy/traefik/dynamic",
+    "Mode": "",
+    "RW": true,
+    "Propagation": "rprivate"
+   },
+   {
+    "Type": "bind",
+    "Source": "/var/run/docker.sock",
+    "Destination": "/var/run/docker.sock",
+    "Mode": "",
+    "RW": true,
+    "Propagation": "rprivate"
+   }
+  ],
+  "NetworkSettings": {
+   "Networks": {
+    "dokploy-network": {
+     "IPAMConfig": null,
+     "Aliases": [
+      "dokploy-traefik"
+     ],
+     "NetworkID": "a952ea23e4d699ac16c57f32d636bffc44bcf3e9c8f2447be6b40cbbaecc0dcb",
+     "Gateway": "",
+     "IPAddress": "10.0.1.4",
+     "IPPrefixLen": 24
+    },
+    "homelab": {
+     "IPAMConfig": null,
+     "Aliases": [
+      "dokploy-traefik"
+     ],
+     "NetworkID": "266bf3b96d83207e9977f37777ae1293f50190ca0fc45502a6bff428da9e22e2",
+     "Gateway": "172.19.0.1",
+     "IPAddress": "172.19.0.2",
+     "IPPrefixLen": 16
+    }
+   }
+  }
+ },
+ {
+  "Id": "14ec4d1bffac3a5acc41c2a8c05b18292ba574f2deb0c910617721632f37157f",
+  "Name": "/dokploy.1.FAKEtask",
+  "Config": {
+   "Image": "dokploy/dokploy:v0.31.0",
+   "Labels": {}
+  },
+  "Mounts": [],
+  "NetworkSettings": {
+   "Networks": {
+    "dokploy-network": {
+     "IPAMConfig": null,
+     "Aliases": [
+      "dokploy.1.FAKEtask"
+     ],
+     "NetworkID": "a952ea23e4d699ac16c57f32d636bffc44bcf3e9c8f2447be6b40cbbaecc0dcb",
+     "Gateway": "",
+     "IPAddress": "10.0.1.3",
+     "IPPrefixLen": 24
+    }
+   }
+  }
+ },
+ {
+  "Id": "51625471ca8760fb162a6ff10efabece7408e7e1757defecf4ad660e34af8930",
+  "Name": "/wiki",
+  "Config": {
+   "Image": "example/wiki:1.0",
+   "Labels": {
+    "traefik.enable": "true",
+    "traefik.http.routers.wiki.rule": "Host(`wiki.example.com`)",
+    "traefik.http.services.wiki.loadbalancer.server.port": "3000"
+   }
+  },
+  "Mounts": [],
+  "NetworkSettings": {
+   "Networks": {
+    "homelab": {
+     "IPAMConfig": null,
+     "Aliases": [
+      "wiki"
+     ],
+     "NetworkID": "266bf3b96d83207e9977f37777ae1293f50190ca0fc45502a6bff428da9e22e2",
+     "Gateway": "172.19.0.1",
+     "IPAddress": "172.19.0.5",
+     "IPPrefixLen": 16
+    }
+   }
+  }
+ }
+]
