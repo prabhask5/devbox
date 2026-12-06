@@ -1,11 +1,11 @@
-//! The terminal look (`devbox_cli::ui`): what is drawn where, and that without a terminal
+//! The terminal look (`devbox_core::ui`): what is drawn where, and that without a terminal
 //! nothing changes, byte for byte.
 
 use std::io::Write;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
-use devbox_cli::ui::{self, Status, Style, Tone, Ui};
+use devbox_core::ui::{self, Status, Style, Tone, Ui};
 use proptest::prelude::*;
 
 /// A sink the tests can read back.

@@ -1,0 +1,717 @@
+//! The host commands as a person runs them: `up`, `down`, `update`, `status`, `doctor`, `ntfy`,
+//! `ssh` and `password`, with their questions, their live progress on the terminal ([`crate::ui`])
+//! and the text they print. `devbox` runs them, and so does every program that embeds devbox
+//! (`moi devbox …`): one copy of each flow, so both say and show the same.
+//!
+//! What differs between programs comes in through [`Front`] (the machine, how the command is
+//! typed, and how a question is put) and, for `up`, [`UpExtras`]: an embedder's own steps around
+//! devbox's plan (moi keeps the SSH host's DNS record and its "Devbox updates" monitor there).
+//!
+//! Spec: ARCHITECTURE.md § Setup (The commands, shared).
+
+use std::fmt;
+use std::io::Write;
+use std::path::PathBuf;
+use std::time::Duration;
+
+use crate::render;
+use crate::setup::phone::NtfyOptions;
+use crate::setup::ssh::SshOptions;
+use crate::setup::update::{UpdateOptions, UpdateOutcome};
+use crate::setup::{
+    self, Confirm, DownOptions, PasswordKind, PasswordOptions, Paths, Plan, SecretString,
+    StatusOptions, UpOptions, UpReport, Yes,
+};
+use crate::system::System;
+use crate::ui::{self, Tone};
+
+/// Who a command talks to: the machine, the way its commands are typed, and the person.
+pub struct Front<'a> {
+    /// The host the command runs on.
+    pub system: &'a dyn System,
+    /// The command as the owner types it, in what a command tells them to run: `devbox`, or
+    /// `moi devbox`.
+    pub program: &'a str,
+    /// Puts a question to the owner (`secret`: without echo) and returns the answer; `None` when
+    /// nobody is there to answer. It pauses the live region ([`ui::Ui::pause`]) while it asks.
+    pub ask: &'a dyn Fn(&str, bool) -> Option<String>,
+}
+
+impl fmt::Debug for Front<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Front").field("program", &self.program).finish_non_exhaustive()
+    }
+}
+
+impl Front<'_> {
+    fn agreed(&self, question: &str) -> bool {
+        matches!((self.ask)(question, false).unwrap_or_default().trim(), "y" | "Y" | "yes")
+    }
+
+    /// A secret from a file (its first line), or asked for twice when `may_ask`.
+    fn secret(
+        &self,
+        file: Option<&PathBuf>,
+        what: &str,
+        may_ask: bool,
+    ) -> Result<Option<SecretString>, String> {
+        if let Some(file) = file {
+            let text =
+                self.system.read(file).map_err(|err| format!("{}: {err}", file.display()))?;
+            let line = String::from_utf8_lossy(&text).lines().next().unwrap_or_default().to_owned();
+            if line.is_empty() {
+                return Err(format!("{} is empty", file.display()));
+            }
+            return Ok(Some(SecretString::new(line)));
+        }
+        if !may_ask {
+            return Ok(None);
+        }
+        let first =
+            (self.ask)(&format!("{what} (not shown as you type): "), true).ok_or_else(|| {
+                format!("{what} is needed and there is no terminal to ask on: pass it in a file")
+            })?;
+        if first.is_empty() {
+            return Err(format!("{what} must not be empty"));
+        }
+        if (self.ask)(&format!("{what}, again: "), true).as_deref() != Some(first.as_str()) {
+            return Err("the two do not match".to_owned());
+        }
+        Ok(Some(SecretString::new(first)))
+    }
+}
+
+/// Asks on the controlling terminal (`/dev/tty`) through `system`, without echo for a secret:
+/// how `devbox` itself puts its questions. `None` without a terminal.
+#[must_use]
+pub fn ask_on_terminal(system: &dyn System, question: &str, secret: bool) -> Option<String> {
+    let script = if secret {
+        "printf '%s' \"$1\" >/dev/tty; stty -echo </dev/tty; IFS= read -r answer </dev/tty; stty echo </dev/tty; printf '\\n' >/dev/tty; printf '%s' \"$answer\""
+    } else {
+        "printf '%s' \"$1\" >/dev/tty; IFS= read -r answer </dev/tty; printf '%s' \"$answer\""
+    };
+    let command = crate::system::Command::new("sh", ["-c", script, "sh", question]);
+    let output = ui::current().pause(|| system.run(&command)).ok()?;
+    output.success().then(|| String::from_utf8_lossy(&output.stdout).into_owned())
+}
+
+/// How a command ended, when it did not fail.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Done {
+    /// The exit code: 0, or [`EXIT_UNHEALTHY`] for an unhealthy `doctor` or an `update` that went
+    /// back to the release before.
+    pub code: u8,
+    /// Whether the command changed something on the host (an embedder's records follow it).
+    pub changed: bool,
+}
+
+impl Done {
+    const NOTHING: Self = Self { code: 0, changed: false };
+    const CHANGED: Self = Self { code: 0, changed: true };
+}
+
+/// Exit code of a command that worked and found a problem: an unhealthy `doctor`, a rolled back
+/// `update`.
+pub const EXIT_UNHEALTHY: u8 = 1;
+
+/// Why a command stopped: the whole message, as it is printed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Failed {
+    /// The message, starting with the command (`devbox up stopped: …`).
+    pub message: String,
+    /// Steps were printed before it stopped: a blank line sets the message apart from them.
+    pub after_steps: bool,
+}
+
+impl Failed {
+    fn new(message: impl Into<String>) -> Self {
+        Self { message: message.into(), after_steps: false }
+    }
+
+    fn of(command: &str, why: impl fmt::Display) -> Self {
+        Self::new(format!("devbox {command}: {why}"))
+    }
+}
+
+impl fmt::Display for Failed {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.message)
+    }
+}
+
+impl std::error::Error for Failed {}
+
+/// A report for people, coloured on a terminal ([`ui::Ui::highlight`]); the same text otherwise.
+#[must_use]
+pub fn human(report: &impl render::Report) -> String {
+    ui::current().highlight(&render::human(report))
+}
+
+/// A report as `--json` asked: JSON, or [`human`].
+#[must_use]
+pub fn shown(report: &impl render::Report, json: bool) -> String {
+    if json { render::json(report) } else { human(report) }
+}
+
+/// What a step of `devbox up` does, in plain words, and about how long it takes. The times are
+/// what a small server takes; the bar says "taking longer than usual" past them.
+#[must_use]
+pub fn step_story(title: &str) -> (&'static str, u64) {
+    match title {
+        "Preflight" => ("Checking that this host has what devbox needs", 3),
+        "Release" => ("Downloading devbox's release and installing it on this host", 30),
+        "Snapshots" => {
+            ("Taking a snapshot of the VM first, so that it can be put back as it was", 20)
+        }
+        "Gateway user and keys" => ("Making the gateway's own user and its SSH keys", 3),
+        "Secrets" => ("Storing the wake password and tokens, readable by root only", 2),
+        "Incus instance" => (
+            "Creating or adjusting the VM in Incus; a new VM downloads its Ubuntu image first, which takes a few minutes",
+            90,
+        ),
+        "Provision the VM" => (
+            "Installing Rex, code-server and devbox inside the VM: the longest step, mostly downloads",
+            180,
+        ),
+        "Dotfiles" => ("Cloning your dotfiles into the VM and running their installer", 60),
+        "Host config" => ("Writing devbox's configuration on this host", 2),
+        "Gateway" => {
+            ("Installing and starting the gateway service, then checking that it answers", 15)
+        }
+        "Routing" => ("Pointing Traefik at the gateway for the editor's address", 3),
+        "Firewall" => ("Opening the gateway's SSH port, and nothing else", 3),
+        "From the internet" => ("Checking that the devbox can be reached from outside", 10),
+        "Monitors" => ("Setting up the Uptime Kuma monitors", 5),
+        "Verify" => ("Checking end to end that the editor and SSH answer", 20),
+        _ => ("", 10),
+    }
+}
+
+// ------------------------------------------------------------------------------------------ up
+
+/// What `up` takes besides devbox's [`UpOptions`]: where secrets come from, and how far to go.
+#[derive(Debug, Clone, Default)]
+pub struct UpFlags {
+    /// `--wake-password-file`.
+    pub wake_password_file: Option<PathBuf>,
+    /// `--ntfy-token-file`.
+    pub ntfy_token_file: Option<PathBuf>,
+    /// `--dry-run`: the plan, nothing changed.
+    pub dry_run: bool,
+    /// `--yes`: the plan is agreed to; nothing is asked (and no password is made up).
+    pub yes: bool,
+}
+
+/// The plan as an embedder shows it ([`UpExtras::plan`]).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Shown {
+    /// The plan's text, plain (it is coloured afterwards).
+    pub text: String,
+    /// Changes of the embedder's own, besides devbox's.
+    pub changes: usize,
+    /// A reason not to apply: shown with the plan, and `up` stops before asking.
+    pub stop: Option<String>,
+}
+
+/// An embedder's own work around `up`. Every method has a default that does nothing, which is
+/// what `devbox up` uses ([`NoExtras`]).
+pub trait UpExtras {
+    /// Fills in options before the plan (`agreed` false) and once more after the owner agreed
+    /// to it (`agreed` true), when something may be created for it.
+    fn prepare(&mut self, options: &mut UpOptions, agreed: bool, out: &mut dyn Write) {
+        let _ = (options, agreed, out);
+    }
+
+    /// The plan as it is shown, from devbox's text (`text`, plain): the embedder may change the
+    /// text, add changes of its own, or give a reason not to apply.
+    ///
+    /// # Errors
+    ///
+    /// A message that stops `up` before anything is shown.
+    fn plan(&mut self, planned: &UpReport, text: String) -> Result<Shown, String> {
+        let _ = planned;
+        Ok(Shown { text, ..Shown::default() })
+    }
+
+    /// After devbox's plan was applied: the embedder's own changes. Whether it changed something.
+    ///
+    /// # Errors
+    ///
+    /// Why the embedder's part failed; devbox's part stays applied.
+    fn applied(&mut self, report: &UpReport, out: &mut dyn Write) -> Result<bool, String> {
+        let _ = (report, out);
+        Ok(false)
+    }
+}
+
+/// [`UpExtras`] that adds nothing: `devbox up`.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct NoExtras;
+
+impl UpExtras for NoExtras {}
+
+/// What is asked when there is no GitHub token.
+fn github_token_question(program: &str) -> String {
+    format!(
+        "\
+There is no GitHub token on this host, so the VM would not clone or sync your repositories.
+Make one at https://github.com/settings/tokens/new?scopes=repo,read:org&description=devbox
+with the scopes repo, and read:org for repositories of organizations; or run `gh auth login`
+and then {program} up again. It is kept in /etc/devbox/github-token (mode 0600).
+GitHub token (not shown; Enter to go on without): "
+    )
+}
+
+/// The answer to "apply this plan?" when it was given before `up` was called, and the steps
+/// printed as they are applied: plain lines, or on a terminal one live task per step with what
+/// it does and about how long it takes.
+struct Applying<'a> {
+    out: &'a mut dyn Write,
+    started: bool,
+    /// The number of the last step, for `[3/13]`.
+    steps: usize,
+    task: Option<ui::Task>,
+}
+
+impl Applying<'_> {
+    /// Ends the step on the screen: done, or where `up` stopped.
+    fn end(&mut self, failed: bool) {
+        if let Some(task) = self.task.take() {
+            task.end(!failed, "stopped here");
+        }
+    }
+}
+
+impl Confirm for Applying<'_> {
+    fn confirm(&mut self, _: &Plan) -> bool {
+        true
+    }
+
+    fn progress(&mut self, step: &str) {
+        let ui = ui::current();
+        if !self.started {
+            let _ = writeln!(self.out);
+            self.started = true;
+        }
+        if !ui.live() {
+            let _ = writeln!(self.out, "{step}");
+            let _ = self.out.flush();
+            return;
+        }
+        // A step starts as " 3. Title"; anything else is a note from inside the step.
+        let numbered = step
+            .trim_start()
+            .split_once(". ")
+            .and_then(|(number, title)| Some((number.parse::<usize>().ok()?, title)));
+        match numbered {
+            Some((number, title)) => {
+                self.end(false);
+                let (explain, secs) = step_story(title);
+                let task = ui
+                    .task(title)
+                    .step(number, self.steps.max(number))
+                    .explain(explain)
+                    .expect(Duration::from_secs(secs));
+                self.task = Some(task);
+            }
+            None => match &self.task {
+                Some(task) => task.note(Tone::Info, step.trim()),
+                None => ui.note(Tone::Info, step.trim()),
+            },
+        }
+    }
+}
+
+/// `up`: the plan, a question, and its application; on a first `up`, the phone's test push and
+/// the Rex app's key.
+///
+/// # Errors
+///
+/// Why it stopped, as it is printed.
+pub fn up(
+    front: &Front<'_>,
+    mut options: UpOptions,
+    flags: &UpFlags,
+    extras: &mut dyn UpExtras,
+    out: &mut dyn Write,
+) -> Result<Done, Failed> {
+    let system = front.system;
+    options.dry_run = true;
+    // A file given wins over what the options already hold.
+    let wake = front
+        .secret(flags.wake_password_file.as_ref(), "the wake password", false)
+        .map_err(|why| Failed::of("up", why))?;
+    options.wake_password = wake.or(options.wake_password);
+    let token = front
+        .secret(flags.ntfy_token_file.as_ref(), "the ntfy token", false)
+        .map_err(|why| Failed::of("up", why))?;
+    options.ntfy_token = token.or(options.ntfy_token);
+    extras.prepare(&mut options, false, out);
+    let first = !system.exists(&options.paths.ntfy());
+    // First the plan, which asks for nothing and changes nothing.
+    let looking = ui::current().task("Looking at this host").explain(
+        "Reading Incus, Traefik, the firewall and GitHub's releases to work out what to change; nothing is changed yet",
+    );
+    let planned = setup::up(system, &options, &mut Yes);
+    looking.end(planned.is_ok(), "");
+    let mut planned = planned.map_err(|error| Failed::new(error.to_string()))?;
+    // Without a GitHub token the VM syncs no repositories: one is asked for, and the plan made
+    // again with it.
+    if !flags.dry_run
+        && !flags.yes
+        && crate::github::token(system).is_none()
+        && let Some(token) = (front.ask)(&github_token_question(front.program), true)
+            .map(|token| token.trim().to_owned())
+            .filter(|token| !token.is_empty())
+    {
+        options.new_github_token = Some(SecretString::new(token));
+        planned = setup::up(system, &options, &mut Yes)
+            .map_err(|error| Failed::new(error.to_string()))?;
+    }
+    let shown = extras.plan(&planned, render::human(&planned)).map_err(Failed::new)?;
+    let _ = write!(out, "{}", ui::current().highlight(&shown.text));
+    if flags.dry_run {
+        return Ok(Done::NOTHING);
+    }
+    if let Some(why) = shown.stop {
+        return Err(Failed::of("up", format!("{why}\nNothing was changed.")));
+    }
+    let needs_wake = planned.plan.needs_wake_password;
+    let changes = planned.changes > 0 || needs_wake || shown.changes > 0;
+    if changes && !flags.yes && !front.agreed("Apply? [y/N] ") {
+        let _ = writeln!(out, "Nothing was changed.");
+        return Ok(Done::NOTHING);
+    }
+    // `--yes` agrees to the plan; it never makes up a password.
+    if needs_wake {
+        let wake = front
+            .secret(None, "The password that wakes the VM", !flags.yes)
+            .map_err(|why| Failed::of("up", why))?;
+        options.wake_password = options.wake_password.or(wake);
+    }
+    extras.prepare(&mut options, true, out);
+    options.dry_run = false;
+    let steps = planned.plan.steps.iter().map(|step| usize::from(step.number)).max().unwrap_or(0);
+    let mut applying = Applying { out, started: false, steps, task: None };
+    let applied = setup::up(system, &options, &mut applying);
+    applying.end(applied.is_err());
+    let started = applying.started;
+    let report = match applied {
+        Ok(report) => report,
+        Err(error) if started => {
+            return Err(Failed {
+                message: format!("devbox up stopped: {error}"),
+                after_steps: true,
+            });
+        }
+        Err(error) => return Err(Failed::new(error.to_string())),
+    };
+    let _ = write!(out, "{}", ui::current().highlight(&render::outcome(&report)));
+    let theirs = extras.applied(&report, out).map_err(|why| Failed::of("up", why))?;
+    if first && report.outcome == setup::Outcome::Applied {
+        welcome(front, &options.paths, flags.yes, out);
+    }
+    Ok(Done { code: 0, changed: report.changes > 0 || theirs })
+}
+
+/// The end of a first `up`: the phone subscribes to the pushes, a test push checks it, and the
+/// Rex app's key is let in.
+fn welcome(front: &Front<'_>, paths: &Paths, yes: bool, out: &mut dyn Write) {
+    let program = front.program;
+    let options = NtfyOptions { paths: paths.clone() };
+    let sending = ui::current().task("Sending a test push to your phone");
+    let sent = setup::phone::test(front.system, &options);
+    drop(sending);
+    match sent {
+        Ok(report) => {
+            let _ = write!(out, "\n{}", human(&report));
+        }
+        Err(error) => {
+            let _ = writeln!(out, "\nThe test push was not sent: {error}");
+            return;
+        }
+    }
+    if yes {
+        return;
+    }
+    let got = (front.ask)("Did your phone get the test push? [Y/n] ", false);
+    if got.as_deref().is_some_and(|answer| matches!(answer.trim(), "n" | "N" | "no")) {
+        let _ = writeln!(
+            out,
+            "Check that the ntfy app is subscribed to the address above (on that server), and that notifications are allowed for it in the phone's settings. Then `{program} ntfy test` sends another."
+        );
+    }
+    let key = (front.ask)(
+        "\nThe Rex app's public key, to let it in (in Rex: the host's settings, Copy Public Key), or Enter to skip: ",
+        false,
+    );
+    if let Some(key) = key.map(|key| key.trim().to_owned()).filter(|key| !key.is_empty()) {
+        let ssh = SshOptions { paths: paths.clone() };
+        let said = match setup::ssh::add_key(front.system, &ssh, &key, Some("rex")) {
+            Ok(change) => human(&change),
+            Err(error) => format!("{error}\nLet it in later with `{program} ssh keys add`.\n"),
+        };
+        let _ = write!(out, "{said}");
+    }
+}
+
+// -------------------------------------------------------------------------- down and update
+
+/// `down`: everything `up` changed on the host, back as it was (after a question, unless `yes`
+/// or a dry run).
+///
+/// # Errors
+///
+/// Why it stopped, as it is printed.
+pub fn down(
+    front: &Front<'_>,
+    options: &DownOptions,
+    yes: bool,
+    out: &mut dyn Write,
+) -> Result<Done, Failed> {
+    let question = "Undo what `devbox up` changed on this host (routing, firewall, config, Incus settings)? [y/N] ";
+    if !yes && !options.dry_run && !front.agreed(question) {
+        let _ = writeln!(out, "Nothing was changed.");
+        return Ok(Done::NOTHING);
+    }
+    let task = ui::current()
+        .task(if options.dry_run { "Working out what to undo" } else { "Undoing what devbox up changed" })
+        .explain("Routing, firewall rules, config and Incus settings go back to what was saved before `up`")
+        .expect(Duration::from_secs(if options.destroy { 30 } else { 10 }));
+    let undone = setup::down(front.system, options);
+    task.end(undone.is_ok(), "stopped");
+    let report = undone.map_err(|error| Failed::new(format!("devbox down stopped: {error}")))?;
+    let _ = write!(out, "{}", human(&report));
+    Ok(Done { code: 0, changed: !options.dry_run })
+}
+
+/// `update`: the newest release (or `options.release`), checked, installed and set up by its own
+/// `up`, the one before put back if that fails. Without `yes`, what would change is shown and
+/// asked about first.
+///
+/// # Errors
+///
+/// Why it stopped, as it is printed.
+pub fn update(
+    front: &Front<'_>,
+    options: &UpdateOptions,
+    (yes, json): (bool, bool),
+    out: &mut dyn Write,
+) -> Result<Done, Failed> {
+    let system = front.system;
+    if !yes && !options.dry_run {
+        let plan = UpdateOptions { dry_run: true, ..options.clone() };
+        let checking = ui::current()
+            .task("Checking for a new release")
+            .explain("Asking GitHub for devbox's releases");
+        let checked = setup::update::update(system, &plan);
+        drop(checking);
+        let report = checked.map_err(|error| Failed::of("update", error))?;
+        if report.outcome == UpdateOutcome::UpToDate {
+            let _ = write!(out, "{}", shown(&report, json));
+            return Ok(Done::NOTHING);
+        }
+        let _ = write!(
+            out,
+            "{}",
+            human(&report)
+                .replace("Nothing was changed: run it without --dry-run to update.\n", "")
+        );
+        if !front.agreed("Update devbox? [y/N] ") {
+            let _ = writeln!(out, "Nothing was changed.");
+            return Ok(Done::NOTHING);
+        }
+    }
+    let task = ui::current()
+        .task(if options.dry_run { "Checking for a new release" } else { "Updating devbox" })
+        .explain("Download, check, install, restart the gateway and set up again; any failure goes back to the release before")
+        .expect(Duration::from_secs(if options.dry_run { 3 } else { 60 }));
+    let updated = setup::update::update(system, options);
+    match &updated {
+        Ok(report) if report.ok() => task.done(None),
+        Ok(_) => task.fail("went back to the release before"),
+        Err(_) => task.fail("stopped"),
+    }
+    let report = updated.map_err(|error| Failed::of("update", error))?;
+    let _ = write!(out, "{}", shown(&report, json));
+    let changed = matches!(report.outcome, UpdateOutcome::Updated | UpdateOutcome::RolledBack);
+    Ok(Done { code: if report.ok() { 0 } else { EXIT_UNHEALTHY }, changed })
+}
+
+// ------------------------------------------------------------------- looking and letting in
+
+fn paths(front: &Front<'_>) -> Paths {
+    Paths::from_env(front.system)
+}
+
+/// `status`: how devbox stands on this host.
+///
+/// # Errors
+///
+/// Why it could not be told, as it is printed.
+pub fn status(front: &Front<'_>, json: bool, out: &mut dyn Write) -> Result<Done, Failed> {
+    let options = StatusOptions { paths: paths(front) };
+    let report = setup::status(front.system, &options).map_err(|e| Failed::of("status", e))?;
+    let _ = write!(out, "{}", shown(&report, json));
+    Ok(Done::NOTHING)
+}
+
+/// `doctor`: every check, with what to do about a failed one ([`EXIT_UNHEALTHY`] then).
+///
+/// # Errors
+///
+/// None today; the signature matches the other commands.
+pub fn doctor(front: &Front<'_>, json: bool, out: &mut dyn Write) -> Result<Done, Failed> {
+    let report = setup::doctor(front.system, &StatusOptions { paths: paths(front) });
+    let _ = write!(out, "{}", shown(&report, json));
+    Ok(Done { code: if report.ok() { 0 } else { EXIT_UNHEALTHY }, changed: false })
+}
+
+/// What `ntfy` is asked to do.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Ntfy {
+    /// How to subscribe.
+    Show,
+    /// A test push.
+    Test,
+    /// A new topic.
+    Rotate,
+}
+
+/// `ntfy show|test|rotate`: where pushes to the owner's phone go.
+///
+/// # Errors
+///
+/// Why it failed, as it is printed.
+pub fn ntfy(
+    front: &Front<'_>,
+    what: Ntfy,
+    json: bool,
+    out: &mut dyn Write,
+) -> Result<Done, Failed> {
+    let options = NtfyOptions { paths: paths(front) };
+    let report = match what {
+        Ntfy::Show => setup::phone::show(front.system, &options),
+        Ntfy::Test => {
+            let _sending = ui::current().task("Sending a test push");
+            setup::phone::test(front.system, &options)
+        }
+        Ntfy::Rotate => setup::phone::rotate(front.system, &options),
+    }
+    .map_err(|e| Failed::of("ntfy", e))?;
+    let _ = write!(out, "{}", shown(&report, json));
+    Ok(Done { code: 0, changed: what == Ntfy::Rotate })
+}
+
+/// What `ssh keys` is asked to do.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Keys<'a> {
+    /// The keys let in.
+    List,
+    /// A public key line, a file that holds one, or `-` for standard input; and the computer's
+    /// name.
+    Add {
+        /// The key, its file, or `-`.
+        key: &'a str,
+        /// The name it is let in under.
+        name: Option<&'a str>,
+    },
+    /// A name or a fingerprint.
+    Remove(&'a str),
+    /// The phone, by a one-time link: the name its key gets.
+    Pair(&'a str),
+}
+
+/// `ssh keys [add|remove|pair]`: the computers that may log in to the VM through the gateway's
+/// SSH server. `pair` shows the link at once, then waits for the phone.
+///
+/// # Errors
+///
+/// Why it failed, as it is printed.
+pub fn ssh_keys(
+    front: &Front<'_>,
+    keys: Keys<'_>,
+    json: bool,
+    out: &mut dyn Write,
+) -> Result<Done, Failed> {
+    use setup::ssh;
+    let options = SshOptions { paths: paths(front) };
+    let system = front.system;
+    let failed = |error: setup::SetupError| Failed::of("ssh", error);
+    let (text, changed) = match keys {
+        Keys::List => (shown(&ssh::keys(system, &options).map_err(failed)?, json), false),
+        Keys::Add { key, name } => {
+            (shown(&ssh::add_key(system, &options, key, name).map_err(failed)?, json), true)
+        }
+        Keys::Remove(which) => {
+            (shown(&ssh::remove_key(system, &options, which).map_err(failed)?, json), true)
+        }
+        Keys::Pair(name) => {
+            let link = ssh::pair(system, &options, name).map_err(failed)?;
+            let _ = write!(out, "{}", shown(&link, json));
+            let _ = out.flush();
+            let waiting = ui::current()
+                .task("Waiting for the phone")
+                .explain("Scan the code or open the link on the phone; this ends by itself once Rex's key arrives");
+            let paired = ssh::pair_wait(system, &options, &link);
+            waiting.end(paired.is_ok(), "no key came");
+            (shown(&paired.map_err(failed)?, json), true)
+        }
+    };
+    let _ = write!(out, "{text}");
+    Ok(Done { code: 0, changed })
+}
+
+/// `ssh connect`: the block to paste on a computer. It changes nothing here.
+///
+/// # Errors
+///
+/// Why it failed, as it is printed.
+pub fn ssh_connect(
+    front: &Front<'_>,
+    (name, port): (&str, u16),
+    json: bool,
+    out: &mut dyn Write,
+) -> Result<Done, Failed> {
+    let options = SshOptions { paths: paths(front) };
+    let report = setup::ssh::connect(front.system, &options, Some(name), Some(port))
+        .map_err(|e| Failed::of("ssh", e))?;
+    let _ = write!(out, "{}", shown(&report, json));
+    Ok(Done::NOTHING)
+}
+
+/// `ssh status`.
+///
+/// # Errors
+///
+/// Why it failed, as it is printed.
+pub fn ssh_status(front: &Front<'_>, json: bool, out: &mut dyn Write) -> Result<Done, Failed> {
+    let options = SshOptions { paths: paths(front) };
+    let report = setup::ssh::status(front.system, &options).map_err(|e| Failed::of("ssh", e))?;
+    let _ = write!(out, "{}", shown(&report, json));
+    Ok(Done::NOTHING)
+}
+
+/// `password <kind>`: a new password, from a file or asked for twice.
+///
+/// # Errors
+///
+/// Why it failed, as it is printed.
+pub fn password(
+    front: &Front<'_>,
+    kind: PasswordKind,
+    file: Option<&PathBuf>,
+    out: &mut dyn Write,
+) -> Result<Done, Failed> {
+    let what = match kind {
+        PasswordKind::Wake => "The new password that wakes the VM",
+    };
+    let new = front
+        .secret(file, what, true)
+        .map_err(|why| Failed::of("password", why))?
+        .unwrap_or_else(|| SecretString::new(""));
+    let options = PasswordOptions { paths: paths(front), kind, new };
+    let report = setup::password(front.system, &options).map_err(|e| Failed::of("password", e))?;
+    let _ = write!(out, "{}", human(&report));
+    Ok(Done::CHANGED)
+}
