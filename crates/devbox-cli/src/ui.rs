@@ -247,7 +247,10 @@ pub fn status_lines(style: Style, status: &Status, elapsed: Duration) -> Vec<Str
     let frames: &[&str] = if style.unicode { &SPINNER } else { &SPINNER_ASCII };
     let tick = usize::try_from(elapsed.as_millis() / TICK.as_millis()).unwrap_or(0);
     let spin = frames[tick % frames.len()];
-    let step = status.step.map(|(at, of)| format!("[{at}/{of}] ")).unwrap_or_default();
+    let step = match status.step {
+        Some((at, of)) => format!("[{at}/{of}] "),
+        None => String::new(),
+    };
     let (fraction, left) = progress(status, elapsed);
     let mut times = duration(elapsed);
     if let Some((done, total)) = status.count {
