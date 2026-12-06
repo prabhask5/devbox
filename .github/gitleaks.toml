@@ -15,6 +15,8 @@ regexes = [
   '''DEFAULT_HOST_KEY=''',
   # the name of a cipher in prose (docs/ssh.md): it follows "key exchange," and reads as a key
   '''ChaCha20-Poly1305''',
+  # pairing's contract files: the SHA-256 of a one-time token, which is all the gateway keeps of it
+  '''"tokenSha256":"[0-9a-f]{64}"''',
 ]
 paths = [
   # what devbox-context must redact: every kind of secret, each one fake
