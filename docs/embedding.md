@@ -4,7 +4,7 @@ Everything the `devbox` command does on a host is a Rust library, published as t
 
 | Crate | What |
 |---|---|
-| `devbox-core` | `up`, `down`, `status`, `doctor`, `password`, `ssh keys`, `ssh status`; the config files; the Incus client |
+| `devbox-core` | `up`, `down`, `status`, `doctor`, `password`, `ssh keys`, `ssh status`; the same commands as a person runs them (`commands`) and the terminal they are shown on (`ui`); the config files; the Incus client |
 | `devbox-sync` | the repo sync ([sync.md](sync.md)) |
 | `devbox-context` | the developer context ([context.md](context.md)) |
 
@@ -22,7 +22,17 @@ password(sys, &PasswordOptions) -> Result<PasswordReport>
 
 Reports are plain data (`serde::Serialize`). `render::human(&report)` and `render::json(&report)` make the text the `devbox` command prints, so an embedder's output is byte-identical; `render::plan` and `render::outcome` are the two halves of an `up` for a caller that shows the plan before applying it. Neither the library nor the renderers print, read standard input, parse arguments or exit.
 
-**Nothing prompts.** Passwords are fields of `UpOptions` (`None` keeps the stored hash, or fails with "needs a password" when there is none). Agreement to a plan goes through the `Confirm` trait (`confirm(&mut self, &Plan) -> bool`, and `progress(&mut self, step)` as each step starts); `setup::Yes` agrees to everything, and a plan that changes nothing is not put to it. When `/etc/devbox` already holds config and secrets, `up` needs no input at all and rebuilds the VM from the `[provision]` section. That is how a restored server gets its devbox back.
+**Nothing in `setup` prompts.** Passwords are fields of `UpOptions` (`None` keeps the stored hash, or fails with "needs a password" when there is none). Agreement to a plan goes through the `Confirm` trait (`confirm(&mut self, &Plan) -> bool`, and `progress(&mut self, step)` as each step starts); `setup::Yes` agrees to everything, and a plan that changes nothing is not put to it. When `/etc/devbox` already holds config and secrets, `up` needs no input at all and rebuilds the VM from the `[provision]` section. That is how a restored server gets its devbox back.
+
+**The commands as a person runs them** are in `devbox_core::commands`, so an embedder offers exactly what `devbox` offers, questions, live progress and text included:
+
+```rust
+up(&Front, UpOptions, &UpFlags, &mut dyn UpExtras, out) -> Result<Done, Failed>
+down(&Front, &DownOptions, yes, out)     update(&Front, &UpdateOptions, (yes, json), out)
+status / doctor / ntfy / ssh_keys / ssh_connect / ssh_status / password
+```
+
+`Front` is the `System`, the command as your owner types it (`"moi devbox"`, in every "run …" the commands print) and a function that asks a question (`ask_on_terminal` is devbox's). `UpExtras` is your part around `up`: `prepare` (options before the plan and after agreement), `plan` (change the shown plan, add your own changes, or a reason not to apply) and `applied` (after devbox's part); `NoExtras` adds nothing. `Done { code, changed }` says whether the host changed. To look like `devbox` on a terminal, install `devbox_core::ui` once at your real entry: `ui::install(Ui::new(Style::detect("<your program>", …), Box::new(stderr)))`; `<YOUR PROGRAM>_PLAIN=1` then turns it off. Without that nothing is drawn, so tests stay plain.
 
 **All access to the machine goes through one trait**, `devbox_core::system::System`:
 

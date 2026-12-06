@@ -1,7 +1,9 @@
-//! Configuration, the Incus client and the plan/apply engine behind `devbox up`, `down`, `status`
-//! and `doctor`, built to be embedded by other Rust programs.
+//! Configuration, the Incus client, the plan/apply engine behind `devbox up`, `down`, `status`
+//! and `doctor`, the host commands as a person runs them ([`commands`]) and the terminal they are
+//! shown on ([`ui`]), built to be embedded by other Rust programs.
 
 pub mod base64;
+pub mod commands;
 pub mod config;
 pub mod fake;
 pub mod firewall;
@@ -15,3 +17,4 @@ pub mod setup;
 pub mod sha256;
 pub mod system;
 pub mod time;
+pub mod ui;

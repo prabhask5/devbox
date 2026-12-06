@@ -1,15 +1,19 @@
 //! What moi does with devbox, on a moi host in memory: `up` (a plan first, then for real),
 //! `status`, `doctor` and the plan of a `down`. What comes out is compared with the same golden
-//! files as devbox's own tests, so `moi devbox` prints what `devbox` prints, byte for byte.
+//! files as devbox's own tests, so `moi devbox` prints what `devbox` prints, byte for byte. And
+//! the shared host commands (`devbox_core::commands`) and terminal (`devbox_core::ui`), which
+//! `moi devbox` runs instead of copies of its own.
 
 use std::collections::BTreeSet;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 
+use devbox_core::commands::{self, Front, Shown, UpExtras, UpFlags};
 use devbox_core::fake::FakeSystem;
 use devbox_core::render;
 use devbox_core::setup::{self, DownOptions, Outcome, SecretString, StatusOptions, UpOptions, Yes};
 use devbox_core::system::{Output, System};
+use devbox_core::ui::{self, Style};
 use moi_consumer::host::Host;
 use moi_consumer::{FixtureHost, OnMoi};
 
@@ -236,4 +240,59 @@ fn the_other_library_crates_take_the_same_host() {
         std::path::Path::new("/home/dev/code")
     );
     let _ = devbox_context::Options::from_env(&system);
+}
+
+/// moi's own part around `up`: a line in the plan, its DNS record after devbox's part.
+struct MoiExtras;
+
+impl UpExtras for MoiExtras {
+    fn plan(&mut self, _: &setup::UpReport, text: String) -> Result<Shown, String> {
+        Ok(Shown {
+            text: format!("{text}    DNS: devbox.example.com → 203.0.113.7\n"),
+            changes: 1,
+            stop: None,
+        })
+    }
+
+    fn applied(
+        &mut self,
+        _: &setup::UpReport,
+        out: &mut dyn std::io::Write,
+    ) -> Result<bool, String> {
+        let _ = writeln!(out, "DNS: created devbox.example.com");
+        Ok(true)
+    }
+}
+
+#[test]
+fn moi_runs_devboxs_own_commands_and_terminal_with_its_questions_and_its_part() {
+    let moi = server();
+    let host: &dyn Host = &moi;
+    let system = OnMoi(host);
+    // moi's questions go through its host, which answers nothing here: `--yes` needs none.
+    let ask = |question: &str, _secret: bool| {
+        host.ask(question, std::time::Duration::from_secs(600)).ok().flatten()
+    };
+    let front = Front { system: &system, program: "moi devbox", ask: &ask };
+    let options = UpOptions {
+        domain: Some("example.com".to_owned()),
+        wake_password: Some(SecretString::new("FAKE-wake-password")),
+        ..UpOptions::default()
+    };
+    let flags = UpFlags { yes: true, ..UpFlags::default() };
+    let mut out = Vec::new();
+    let done = commands::up(&front, options, &flags, &mut MoiExtras, &mut out).unwrap();
+    let said = String::from_utf8(out).unwrap();
+    assert!(said.contains("    DNS: devbox.example.com → 203.0.113.7\n"), "{said}");
+    assert!(said.contains("DNS: created devbox.example.com\n"), "{said}");
+    assert!(done.changed);
+
+    let mut out = Vec::new();
+    commands::status(&front, false, &mut out).unwrap();
+    assert_eq!(String::from_utf8(out).unwrap(), golden("status.txt"));
+
+    // moi's terminal is devbox's, under its own name: `MOI_PLAIN` turns it off.
+    let env = |name: &str| (name == "MOI_PLAIN").then(|| "1".to_owned());
+    assert_eq!(Style::detect("moi", &env, true, true, None), Style::PLAIN);
+    assert!(ui::VARIABLES.contains(&"NO_COLOR"));
 }

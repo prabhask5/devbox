@@ -22,11 +22,16 @@
 //!   of through it. [`Ui::pause`]: clears the region while the terminal is asked something.
 //! - [`Ui::paint`], [`Ui::mark`], [`Ui::highlight`]: colour for text and for whole reports.
 //!
-//! No dependency: ANSI escapes, one ticker thread while something is live, `std` only. The same
-//! module is `src/ui.rs` in moi and `crates/devbox-cli/src/ui.rs` in devbox (each formatted by
-//! its repository's rustfmt): change both together.
+//! No dependency: ANSI escapes, one ticker thread while something is live, `std` only. Every
+//! program that embeds devbox uses this module for its whole terminal (moi does, under the
+//! program name `moi`), so `devbox …` and `moi devbox …` look the same and there is one copy.
 //!
 //! Spec: ARCHITECTURE.md § The terminal.
+
+// The terminal's own clock and ticker thread are the one exception besides `system::Host` to the
+// rule that the library reaches the machine through `System`: they read no state of the machine,
+// only time how long a step is taking, and a test drives the drawing by hand (`Ui::manual`).
+#![allow(clippy::disallowed_methods)]
 
 use std::fmt::Write as _;
 use std::io::{self, Write};

@@ -325,7 +325,8 @@ impl Conn for UnixConn {
     }
 }
 
-// The one place in the library crates that touches the operating system directly.
+// The one place in the library crates that touches the operating system directly (`ui` only
+// keeps time for the terminal).
 #[allow(clippy::disallowed_methods)]
 impl System for Host {
     fn run(&self, command: &Command) -> io::Result<Output> {

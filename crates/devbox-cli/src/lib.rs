@@ -12,20 +12,16 @@ pub mod alerts;
 pub mod busy;
 pub mod elevate;
 pub mod maintain;
-pub mod ui;
 pub mod wake;
 
 use clap::{Args, Parser, Subcommand, ValueEnum};
-use devbox_core::render;
-use devbox_core::setup::{
-    self, Confirm, DownOptions, PasswordOptions, Paths, Plan, Routing, SecretString, StatusOptions,
-    UpOptions, Yes,
-};
+use devbox_core::commands::{self, Front, Keys};
+use devbox_core::setup::{self, DownOptions, Paths, Routing, SecretString, UpOptions};
 use devbox_core::system::{Host, System};
+use devbox_core::ui;
 use devbox_sync::{Event, SyncStatus};
 use serde_json::{Map, Value};
 use std::time::Duration;
-use ui::Tone;
 
 /// The version this build says it is: the release it was built for (`DEVBOX_VERSION` at build
 /// time, set by the release workflow), or the crate's own for a build from a checkout.
@@ -402,25 +398,6 @@ impl Command {
             | Self::Busy { .. }
             | Self::Alerts { .. } => return None,
         })
-    }
-
-    fn name(&self) -> &'static str {
-        match self {
-            Self::Up(_) => "up",
-            Self::Down { .. } => "down",
-            Self::Update { .. } => "update",
-            Self::Status { .. } => "status",
-            Self::Doctor { .. } => "doctor",
-            Self::Ssh { .. } => "ssh",
-            Self::Ntfy { .. } => "ntfy",
-            Self::Password { .. } => "password",
-            Self::Sync { .. } => "sync",
-            Self::Context { .. } => "context",
-            Self::Busy { .. } => "busy",
-            Self::Wake { .. } => "wake",
-            Self::Maintain { .. } => "maintain",
-            Self::Alerts { .. } => "alerts",
-        }
     }
 }
 
@@ -934,122 +911,20 @@ fn alerts(
 
 /// Asks a question on the terminal and returns the line typed; `secret` hides what is typed.
 /// The terminal is the one the command was started from, whatever its input and output are.
-fn ask(system: &dyn System, question: &str, secret: bool) -> Option<String> {
-    let script = if secret {
-        "printf '%s' \"$1\" >/dev/tty; stty -echo </dev/tty; IFS= read -r answer </dev/tty; stty echo </dev/tty; printf '\\n' >/dev/tty; printf '%s' \"$answer\""
-    } else {
-        "printf '%s' \"$1\" >/dev/tty; IFS= read -r answer </dev/tty; printf '%s' \"$answer\""
-    };
-    let command = devbox_core::system::Command::new("sh", ["-c", script, "sh", question]);
-    let output = ui::current().pause(|| system.run(&command)).ok()?;
-    output.success().then(|| String::from_utf8_lossy(&output.stdout).into_owned())
+/// What the shared host commands ([`commands`]) need of `devbox`: this machine, and questions
+/// put on its terminal.
+fn front<'a>(system: &'a dyn System, ask: &'a dyn Fn(&str, bool) -> Option<String>) -> Front<'a> {
+    Front { system, program: "devbox", ask }
 }
 
-/// What is asked when there is no GitHub token.
-const GITHUB_TOKEN_QUESTION: &str = "\
-There is no GitHub token on this host, so the VM would not clone or sync your repositories.
-Make one at https://github.com/settings/tokens/new?scopes=repo,read:org&description=devbox
-with the scopes repo, and read:org for repositories of organizations; or run `gh auth login`
-and then devbox up again. It is kept in /etc/devbox/github-token (mode 0600).
-GitHub token (not shown; Enter to go on without): ";
-
-/// A password from a file (its first line), or asked for twice on the terminal.
-fn password(
-    system: &dyn System,
-    file: Option<&PathBuf>,
-    what: &str,
-    may_ask: bool,
-) -> Result<Option<SecretString>, String> {
-    if let Some(file) = file {
-        let text = system.read(file).map_err(|err| format!("{}: {err}", file.display()))?;
-        let line = String::from_utf8_lossy(&text).lines().next().unwrap_or_default().to_owned();
-        if line.is_empty() {
-            return Err(format!("{} is empty", file.display()));
-        }
-        return Ok(Some(SecretString::new(line)));
-    }
-    if !may_ask {
-        return Ok(None);
-    }
-    let first = ask(system, &format!("{what}: "), true).ok_or_else(|| {
-        format!("{what} is needed and there is no terminal to ask on: pass it in a file")
-    })?;
-    if first.is_empty() {
-        return Err(format!("{what} must not be empty"));
-    }
-    if ask(system, &format!("{what}, again: "), true).as_deref() != Some(first.as_str()) {
-        return Err("the two do not match".to_owned());
-    }
-    Ok(Some(SecretString::new(first)))
-}
-
-fn agreed(system: &dyn System, question: &str) -> bool {
-    matches!(ask(system, question, false).unwrap_or_default().trim(), "y" | "Y" | "yes")
-}
-
-/// The answer to "apply this plan?" when it was given before `up` was called, and the steps
-/// printed as they are applied: plain lines, or on a terminal one live task per step with what
-/// it does and about how long it takes.
-struct Applying<'a> {
-    stdout: &'a mut dyn Write,
-    started: bool,
-    /// The number of the last step, for `[3/13]`.
-    steps: usize,
-    task: Option<ui::Task>,
-}
-
-impl Applying<'_> {
-    /// Ends the step on the screen: done, or where `up` stopped.
-    fn end(&mut self, failed: Option<&str>) {
-        if let Some(task) = self.task.take() {
-            match failed {
-                None => task.done(None),
-                Some(why) => task.fail(why),
-            }
-        }
-    }
-}
-
-impl Confirm for Applying<'_> {
-    fn confirm(&mut self, _: &Plan) -> bool {
-        true
-    }
-
-    fn progress(&mut self, step: &str) {
-        let ui = ui::current();
-        if !ui.live() {
-            if !self.started {
-                let _ = writeln!(self.stdout);
-                self.started = true;
-            }
-            let _ = writeln!(self.stdout, "{step}");
-            let _ = self.stdout.flush();
-            return;
-        }
-        if !self.started {
-            let _ = writeln!(self.stdout);
-        }
-        self.started = true;
-        // A step starts as " 3. Title"; anything else is a note from inside the step.
-        let numbered = step
-            .trim_start()
-            .split_once(". ")
-            .and_then(|(number, title)| Some((number.parse::<usize>().ok()?, title)));
-        match numbered {
-            Some((number, title)) => {
-                self.end(None);
-                let (explain, secs) = step_story(title);
-                let task = ui
-                    .task(title)
-                    .step(number, self.steps.max(number))
-                    .explain(explain)
-                    .expect(Duration::from_secs(secs));
-                self.task = Some(task);
-            }
-            None => match &self.task {
-                Some(task) => task.note(Tone::Info, step.trim()),
-                None => ui.note(Tone::Info, step.trim()),
-            },
+/// Prints how a shared host command ended, and gives its exit code.
+fn ended(done: Result<commands::Done, commands::Failed>, stderr: &mut dyn Write) -> ExitCode {
+    match done {
+        Ok(done) => ExitCode::from(done.code),
+        Err(failed) => {
+            let gap = if failed.after_steps { "\n" } else { "" };
+            let _ = writeln!(stderr, "{gap}{failed}");
+            ExitCode::from(EXIT_FAILED)
         }
     }
 }
@@ -1106,129 +981,28 @@ fn up_options(system: &dyn System, args: &UpArgs) -> UpOptions {
     }
 }
 
-/// `devbox up`: the plan, a question, and its application. The library does the work; here
-/// the password is read or asked for, the question is put, and the report is printed.
+/// `devbox up`: the flow is `devbox_core::commands::up`; here the flags become options.
 fn up(
     system: &dyn System,
     args: &UpArgs,
     stdout: &mut dyn Write,
     stderr: &mut dyn Write,
 ) -> ExitCode {
-    let mut options = up_options(system, args);
-    let mut failed = |message: &str| {
-        let _ = writeln!(stderr, "{message}");
-        ExitCode::from(EXIT_FAILED)
+    let ask = |question: &str, secret: bool| commands::ask_on_terminal(system, question, secret);
+    let flags = commands::UpFlags {
+        wake_password_file: args.wake_password_file.clone(),
+        ntfy_token_file: args.ntfy_token_file.clone(),
+        dry_run: args.dry_run,
+        yes: args.yes,
     };
-    match password(system, args.wake_password_file.as_ref(), "the wake password", false) {
-        Ok(wake) => options.wake_password = wake,
-        Err(why) => return failed(&format!("devbox up: {why}")),
-    }
-    match password(system, args.ntfy_token_file.as_ref(), "the ntfy token", false) {
-        Ok(token) => options.ntfy_token = token,
-        Err(why) => return failed(&format!("devbox up: {why}")),
-    }
-    let first = !system.exists(&options.paths.ntfy());
-    // First the plan, which asks for nothing and changes nothing.
-    let looking = ui::current().task("Looking at this host").explain(
-        "Reading Incus, Traefik, the firewall and GitHub's releases to work out what to change; nothing is changed yet",
+    let done = commands::up(
+        &front(system, &ask),
+        up_options(system, args),
+        &flags,
+        &mut commands::NoExtras,
+        stdout,
     );
-    let mut planned = match setup::up(system, &options, &mut Yes) {
-        Ok(report) => report,
-        Err(error) => {
-            looking.fail("");
-            return failed(&error.to_string());
-        }
-    };
-    looking.done(None);
-    // Without a GitHub token the VM syncs no repositories: one is asked for, and the plan made
-    // again with it.
-    if !args.dry_run
-        && !args.yes
-        && devbox_core::github::token(system).is_none()
-        && let Some(token) = ask(system, GITHUB_TOKEN_QUESTION, true)
-            .map(|token| token.trim().to_owned())
-            .filter(|token| !token.is_empty())
-    {
-        options.new_github_token = Some(SecretString::new(token));
-        planned = match setup::up(system, &options, &mut Yes) {
-            Ok(report) => report,
-            Err(error) => return failed(&error.to_string()),
-        };
-    }
-    let _ = write!(stdout, "{}", human(&planned));
-    if args.dry_run {
-        return ExitCode::SUCCESS;
-    }
-    let needs_wake = planned.plan.needs_wake_password;
-    let changes = planned.changes > 0 || needs_wake;
-    if changes && !args.yes && !agreed(system, "Apply? [y/N] ") {
-        let _ = writeln!(stdout, "Nothing was changed.");
-        return ExitCode::SUCCESS;
-    }
-    if needs_wake {
-        match password(system, None, "The password that wakes the VM", !args.yes) {
-            Ok(wake) => options.wake_password = options.wake_password.or(wake),
-            Err(why) => return failed(&format!("devbox up: {why}")),
-        }
-    }
-    options.dry_run = false;
-    let steps = planned.plan.steps.iter().map(|step| usize::from(step.number)).max().unwrap_or(0);
-    let mut applying = Applying { stdout, started: false, steps, task: None };
-    let applied = setup::up(system, &options, &mut applying);
-    applying.end(applied.as_ref().err().map(|_| "stopped here"));
-    let started = applying.started;
-    match applied {
-        Ok(report) => {
-            let _ = write!(stdout, "{}", ui::current().highlight(&render::outcome(&report)));
-            if first && report.outcome == setup::Outcome::Applied {
-                welcome(system, &options.paths, args.yes, stdout);
-            }
-            ExitCode::SUCCESS
-        }
-        Err(error) if started => failed(&format!("\ndevbox up stopped: {error}")),
-        Err(error) => failed(&error.to_string()),
-    }
-}
-
-/// The end of a first `up`: the phone subscribes to the pushes, a test push checks it, and the
-/// Rex app's key is let in.
-fn welcome(system: &dyn System, paths: &Paths, yes: bool, stdout: &mut dyn Write) {
-    let options = setup::phone::NtfyOptions { paths: paths.clone() };
-    let sending = ui::current().task("Sending a test push to your phone");
-    let sent = setup::phone::test(system, &options);
-    drop(sending);
-    match sent {
-        Ok(report) => {
-            let _ = write!(stdout, "\n{}", human(&report));
-        }
-        Err(error) => {
-            let _ = writeln!(stdout, "\nThe test push was not sent: {error}");
-            return;
-        }
-    }
-    if yes {
-        return;
-    }
-    let got = ask(system, "Did your phone get the test push? [Y/n] ", false);
-    if got.as_deref().is_some_and(|answer| matches!(answer.trim(), "n" | "N" | "no")) {
-        let _ = writeln!(
-            stdout,
-            "Check that the ntfy app is subscribed to the address above (on that server), and that notifications are allowed for it in the phone's settings. Then `devbox ntfy test` sends another."
-        );
-    }
-    let key = ask(
-        system,
-        "\nThe Rex app's public key, to let it in (in Rex: the host's settings, Copy Public Key), or Enter to skip: ",
-        false,
-    );
-    if let Some(key) = key.map(|key| key.trim().to_owned()).filter(|key| !key.is_empty()) {
-        let ssh = setup::ssh::SshOptions { paths: paths.clone() };
-        let said = match setup::ssh::add_key(system, &ssh, &key, Some("rex")) {
-            Ok(change) => human(&change),
-            Err(error) => format!("{error}\nLet it in later with `devbox ssh keys add`.\n"),
-        };
-        let _ = write!(stdout, "{said}");
-    }
+    ended(done, stderr)
 }
 
 /// `devbox down`: everything `up` changed on the host, back as it was.
@@ -1238,29 +1012,10 @@ fn down(
     stdout: &mut dyn Write,
     stderr: &mut dyn Write,
 ) -> ExitCode {
-    let question = "Undo what `devbox up` changed on this host (routing, firewall, config, Incus settings)? [y/N] ";
-    if !yes && !dry_run && !agreed(system, question) {
-        let _ = writeln!(stdout, "Nothing was changed.");
-        return ExitCode::SUCCESS;
-    }
+    let ask = |question: &str, secret: bool| commands::ask_on_terminal(system, question, secret);
     let options =
         DownOptions { paths: Paths::from_env(system), destroy, dry_run, firewall_manager: None };
-    let task = ui::current()
-        .task(if dry_run { "Working out what to undo" } else { "Undoing what devbox up changed" })
-        .explain("Routing, firewall rules, config and Incus settings go back to what was saved before `up`")
-        .expect(Duration::from_secs(if destroy { 30 } else { 10 }));
-    let undone = setup::down(system, &options);
-    task.end(undone.is_ok(), "stopped");
-    match undone {
-        Ok(report) => {
-            let _ = write!(stdout, "{}", human(&report));
-            ExitCode::SUCCESS
-        }
-        Err(error) => {
-            let _ = writeln!(stderr, "devbox down stopped: {error}");
-            ExitCode::from(EXIT_FAILED)
-        }
-    }
+    ended(commands::down(&front(system, &ask), &options, yes, stdout), stderr)
 }
 
 fn update(
@@ -1270,216 +1025,71 @@ fn update(
     stdout: &mut dyn Write,
     stderr: &mut dyn Write,
 ) -> ExitCode {
+    let ask = |question: &str, secret: bool| commands::ask_on_terminal(system, question, secret);
     let options = setup::update::UpdateOptions { paths: Paths::from_env(system), release, dry_run };
-    if !yes && !dry_run {
-        let plan = setup::update::UpdateOptions { dry_run: true, ..options.clone() };
-        let checking = ui::current()
-            .task("Checking for a new release")
-            .explain("Asking GitHub for devbox's releases");
-        let checked = setup::update::update(system, &plan);
-        drop(checking);
-        match checked {
-            Ok(report) if report.outcome == setup::update::UpdateOutcome::UpToDate => {
-                let _ = write!(stdout, "{}", shown(&report, json));
-                return ExitCode::SUCCESS;
-            }
-            Ok(report) => {
-                let _ = write!(
-                    stdout,
-                    "{}",
-                    human(&report)
-                        .replace("Nothing was changed: run it without --dry-run to update.\n", "")
-                );
-            }
-            Err(error) => {
-                let _ = writeln!(stderr, "devbox update: {error}");
-                return ExitCode::from(EXIT_FAILED);
-            }
-        }
-        if !agreed(system, "Update devbox? [y/N] ") {
-            let _ = writeln!(stdout, "Nothing was changed.");
-            return ExitCode::SUCCESS;
-        }
-    }
-    let task = ui::current()
-        .task(if dry_run { "Checking for a new release" } else { "Updating devbox" })
-        .explain("Download, check, install, restart the gateway and set up again; any failure goes back to the release before")
-        .expect(Duration::from_secs(if dry_run { 3 } else { 60 }));
-    let updated = setup::update::update(system, &options);
-    match &updated {
-        Ok(report) if report.ok() => task.done(None),
-        Ok(_) => task.fail("went back to the release before"),
-        Err(_) => task.fail("stopped"),
-    }
-    match updated {
-        Ok(report) => {
-            let _ = write!(stdout, "{}", shown(&report, json));
-            if report.ok() { ExitCode::SUCCESS } else { ExitCode::from(EXIT_FAILED) }
-        }
-        Err(error) => {
-            let _ = writeln!(stderr, "devbox update: {error}");
-            ExitCode::from(EXIT_FAILED)
-        }
+    match commands::update(&front(system, &ask), &options, (yes, json), stdout) {
+        // `devbox update` has always exited 2 when it went back to the release before.
+        Ok(done) if done.code != 0 => ExitCode::from(EXIT_FAILED),
+        done => ended(done, stderr),
     }
 }
 
 /// Exit code of `devbox doctor` when a check failed.
-pub const EXIT_UNHEALTHY: u8 = 1;
+pub const EXIT_UNHEALTHY: u8 = commands::EXIT_UNHEALTHY;
 
-fn shown(report: &impl render::Report, json: bool) -> String {
-    if json { render::json(report) } else { human(report) }
-}
-
-/// A report for people, coloured on a terminal ([`ui::highlight`]); the same text otherwise.
-fn human(report: &impl render::Report) -> String {
-    ui::current().highlight(&render::human(report))
-}
-
-/// What a step of `devbox up` does, in plain words, and about how long it takes. The times
-/// are what a small server takes; the bar says "taking longer than usual" past them.
-fn step_story(title: &str) -> (&'static str, u64) {
-    match title {
-        "Preflight" => ("Checking that this host has what devbox needs", 3),
-        "Release" => ("Downloading devbox's release and installing it on this host", 30),
-        "Snapshots" => {
-            ("Taking a snapshot of the VM first, so that it can be put back as it was", 20)
-        }
-        "Gateway user and keys" => ("Making the gateway's own user and its SSH keys", 3),
-        "Secrets" => ("Storing the wake password and tokens, readable by root only", 2),
-        "Incus instance" => (
-            "Creating or adjusting the VM in Incus; a new VM downloads its Ubuntu image first, which takes a few minutes",
-            90,
-        ),
-        "Provision the VM" => (
-            "Installing Rex, code-server and devbox inside the VM: the longest step, mostly downloads",
-            180,
-        ),
-        "Dotfiles" => ("Cloning your dotfiles into the VM and running their installer", 60),
-        "Host config" => ("Writing devbox's configuration on this host", 2),
-        "Gateway" => {
-            ("Installing and starting the gateway service, then checking that it answers", 15)
-        }
-        "Routing" => ("Pointing Traefik at the gateway for the editor's address", 3),
-        "Firewall" => ("Opening the gateway's SSH port, and nothing else", 3),
-        "From the internet" => ("Checking that the devbox can be reached from outside", 10),
-        "Monitors" => ("Setting up the Uptime Kuma monitors", 5),
-        "Verify" => ("Checking end to end that the editor and SSH answer", 20),
-        _ => ("", 10),
-    }
-}
-
-/// `devbox ssh`: the keys let in, the block for a computer, pairing the phone.
-fn ssh(
-    system: &dyn System,
-    paths: &Paths,
-    command: &SshCommand,
-    stdout: &mut dyn Write,
-    stderr: &mut dyn Write,
-) -> Result<(String, u8), String> {
-    use setup::ssh;
-    let options = ssh::SshOptions { paths: paths.clone() };
-    let failed = |error: setup::SetupError| error.to_string();
-    match command {
-        SshCommand::Keys { action: None, json } => {
-            ssh::keys(system, &options).map(|report| (shown(&report, *json), 0)).map_err(failed)
-        }
-        SshCommand::Keys { action: Some(KeysAction::Add { key, name }), json } => {
-            if key == "-" {
-                let _ = writeln!(
-                    stderr,
-                    "Reading the public key from standard input: paste it, then Enter and Ctrl-D."
-                );
-            }
-            ssh::add_key(system, &options, key, name.as_deref())
-                .map(|report| (shown(&report, *json), 0))
-                .map_err(failed)
-        }
-        SshCommand::Keys { action: Some(KeysAction::Pair { name }), json } => {
-            let link = ssh::pair(system, &options, name).map_err(failed)?;
-            let _ = write!(stdout, "{}", shown(&link, *json));
-            let _ = stdout.flush();
-            let waiting = ui::current()
-                .task("Waiting for the phone")
-                .explain("Scan the code or open the link on the phone; this ends by itself once Rex's key arrives");
-            let paired = ssh::pair_wait(system, &options, &link);
-            waiting.end(paired.is_ok(), "no key came");
-            paired.map(|report| (shown(&report, *json), 0)).map_err(failed)
-        }
-        SshCommand::Keys { action: Some(KeysAction::Remove { which }), json } => {
-            ssh::remove_key(system, &options, which)
-                .map(|report| (shown(&report, *json), 0))
-                .map_err(failed)
-        }
-        SshCommand::Connect { name, port, json } => {
-            ssh::connect(system, &options, Some(name), Some(*port))
-                .map(|report| (shown(&report, *json), 0))
-                .map_err(failed)
-        }
-        SshCommand::Status { json } => {
-            ssh::status(system, &options).map(|report| (shown(&report, *json), 0)).map_err(failed)
-        }
-    }
-}
-
-/// `devbox status`, `doctor`, `ssh` and `password`: looking at a host that is set up, and
-/// changing what it lets in.
+/// `devbox status`, `doctor`, `ssh`, `ntfy` and `password`: looking at a host that is set up,
+/// and changing what it lets in.
 fn inspect(
     system: &dyn System,
     command: &Command,
     stdout: &mut dyn Write,
     stderr: &mut dyn Write,
 ) -> ExitCode {
-    let options = StatusOptions { paths: Paths::from_env(system) };
-    let outcome: Result<(String, u8), String> = match command {
-        Command::Status { json } => setup::status(system, &options)
-            .map(|report| (shown(&report, *json), 0))
-            .map_err(|error| error.to_string()),
-        Command::Doctor { json } => {
-            let report = setup::doctor(system, &options);
-            Ok((shown(&report, *json), if report.ok() { 0 } else { EXIT_UNHEALTHY }))
-        }
-        Command::Ssh { command } => ssh(system, &options.paths, command, stdout, stderr),
+    let ask = |question: &str, secret: bool| commands::ask_on_terminal(system, question, secret);
+    let front = front(system, &ask);
+    let done = match command {
+        Command::Status { json } => commands::status(&front, *json, stdout),
+        Command::Doctor { json } => commands::doctor(&front, *json, stdout),
+        Command::Ssh { command } => match command {
+            SshCommand::Keys { action, json } => {
+                let keys = match action {
+                    None => Keys::List,
+                    Some(KeysAction::Add { key, name }) => {
+                        if key == "-" {
+                            let _ = writeln!(
+                                stderr,
+                                "Reading the public key from standard input: paste it, then Enter and Ctrl-D."
+                            );
+                        }
+                        Keys::Add { key, name: name.as_deref() }
+                    }
+                    Some(KeysAction::Pair { name }) => Keys::Pair(name),
+                    Some(KeysAction::Remove { which }) => Keys::Remove(which),
+                };
+                commands::ssh_keys(&front, keys, *json, stdout)
+            }
+            SshCommand::Connect { name, port, json } => {
+                commands::ssh_connect(&front, (name, *port), *json, stdout)
+            }
+            SshCommand::Status { json } => commands::ssh_status(&front, *json, stdout),
+        },
         Command::Ntfy { command, json } => {
-            let options = setup::phone::NtfyOptions { paths: options.paths.clone() };
-            let done = match command {
-                NtfyCommand::Show => setup::phone::show(system, &options),
-                NtfyCommand::Test => {
-                    let _sending = ui::current().task("Sending a test push");
-                    setup::phone::test(system, &options)
-                }
-                NtfyCommand::Rotate => setup::phone::rotate(system, &options),
+            let what = match command {
+                NtfyCommand::Show => commands::Ntfy::Show,
+                NtfyCommand::Test => commands::Ntfy::Test,
+                NtfyCommand::Rotate => commands::Ntfy::Rotate,
             };
-            done.map(|report| (shown(&report, *json), 0)).map_err(|error| error.to_string())
+            commands::ntfy(&front, what, *json, stdout)
         }
         Command::Password { which, password_file } => {
-            let (kind, what) = match which {
-                PasswordKind::Wake => {
-                    (setup::PasswordKind::Wake, "The new password that wakes the VM")
-                }
+            let kind = match which {
+                PasswordKind::Wake => setup::PasswordKind::Wake,
             };
-            password(system, password_file.as_ref(), what, true).and_then(|new| {
-                let options = PasswordOptions {
-                    paths: options.paths.clone(),
-                    kind,
-                    new: new.unwrap_or_else(|| SecretString::new("")),
-                };
-                setup::password(system, &options)
-                    .map(|report| (human(&report), 0))
-                    .map_err(|error| error.to_string())
-            })
+            commands::password(&front, kind, password_file.as_ref(), stdout)
         }
-        _ => Ok((String::new(), 0)),
+        _ => Ok(commands::Done { code: 0, changed: false }),
     };
-    match outcome {
-        Ok((text, code)) => {
-            let _ = write!(stdout, "{text}");
-            ExitCode::from(code)
-        }
-        Err(why) => {
-            let _ = writeln!(stderr, "devbox {}: {why}", command.name());
-            ExitCode::from(EXIT_FAILED)
-        }
-    }
+    ended(done, stderr)
 }
 
 /// `devbox context`: the facts about how the owner works, written where agents read them.
