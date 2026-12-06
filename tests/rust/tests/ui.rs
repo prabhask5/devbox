@@ -80,7 +80,7 @@ fn the_environment_can_turn_each_part_off_or_force_colour() {
 fn durations_and_time_left_read_like_people_say_them() {
     assert_eq!(ui::duration(Duration::from_secs(8)), "8s");
     assert_eq!(ui::duration(Duration::from_secs(65)), "1m 05s");
-    assert_eq!(ui::duration(Duration::from_secs(7380)), "2h 03m");
+    assert_eq!(ui::duration(Duration::from_mins(123)), "2h 03m");
     assert_eq!(ui::remaining(Duration::from_secs(4)), "a few seconds left");
     assert_eq!(ui::remaining(Duration::from_secs(22)), "about 25s left");
     assert_eq!(ui::remaining(Duration::from_secs(150)), "about 3 min left");
@@ -108,7 +108,7 @@ fn an_expected_duration_that_ran_out_says_so_instead_of_a_full_bar() {
     let status = Status {
         title: "Provision the VM".to_owned(),
         explain: Some("Installing Rex".to_owned()),
-        expect: Some(Duration::from_secs(60)),
+        expect: Some(Duration::from_mins(1)),
         step: Some((5, 13)),
         ..Status::default()
     };
