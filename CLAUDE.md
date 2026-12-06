@@ -66,6 +66,7 @@ How a change goes:
 Rules:
 
 - **Never run devbox, its tests or its scripts against the real system of the machine you are on**: no real Incus socket, `systemctl`, firewall, Traefik files or `/etc`. All OS access goes through an interface with a real and a fake implementation (Go `internal/sys`; Rust `devbox_core::system::System`).
+- **The one process the CLI starts outside `System`** is sudo, in `devbox_cli::run` (the real machine's entry), when a host command needs root (`elevate.rs`). Whether to is decided through `System` and tested; `run_on` never elevates.
 - **Tests live in `tests/`**; only small unit tests of pure functions sit next to the code.
 - **Interfaces do not change casually**: `/__devbox/*`, every `--json` output, the health strings (monitors match on them), the config files, and the names of a release's files. Each is held by golden tests.
 - **Non-pty SSH channels get no bytes the VM did not send.** The Rex app speaks its own protocol over `exec` channels; one stray byte breaks it. Held channels are released together at one ready moment (ARCHITECTURE.md § The gateway's SSH server).

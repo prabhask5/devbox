@@ -10,6 +10,7 @@ use std::path::PathBuf;
 
 pub mod alerts;
 pub mod busy;
+pub mod elevate;
 pub mod maintain;
 pub mod wake;
 
@@ -1302,13 +1303,32 @@ fn context(
 }
 
 /// Runs `devbox` with `args` (the first is the program name) on this machine, writing to
-/// `stdout` and `stderr`.
+/// `stdout` and `stderr`. A host command typed without `sudo` starts devbox again through sudo
+/// ([`elevate`]) and passes its exit code on.
 pub fn run<I, T>(args: I, stdout: &mut dyn Write, stderr: &mut dyn Write) -> ExitCode
 where
     I: IntoIterator<Item = T>,
     T: Into<OsString> + Clone,
 {
-    run_on(&Host::new(), args, stdout, stderr)
+    let args: Vec<OsString> = args.into_iter().map(Into::into).collect();
+    let host = Host::new();
+    let exe = std::env::current_exe().unwrap_or_else(|_| PathBuf::from("devbox"));
+    let env: Vec<String> =
+        std::env::vars_os().filter_map(|(name, _)| name.into_string().ok()).collect();
+    match elevate::decide(&host, &args, &exe, &env) {
+        Ok(elevate::Decision::Run) => run_on(&host, args, stdout, stderr),
+        Ok(elevate::Decision::Sudo(command)) => match elevate::sudo(&command) {
+            Ok(code) => ExitCode::from(code),
+            Err(error) => {
+                let _ = writeln!(stderr, "devbox: cannot start sudo: {error}");
+                ExitCode::from(EXIT_FAILED)
+            }
+        },
+        Err(message) => {
+            let _ = writeln!(stderr, "devbox: {message}");
+            ExitCode::from(EXIT_FAILED)
+        }
+    }
 }
 
 /// Runs `devbox` with `args` (the first is the program name) on `system`, writing to `stdout`
