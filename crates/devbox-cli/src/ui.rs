@@ -180,7 +180,7 @@ pub fn remaining(span: Duration) -> String {
 pub struct Status {
     /// What is being done, in a few words: "Creating the VM".
     pub title: String,
-    /// The latest thing that happened inside it: "cloning prabhask5/stellar".
+    /// The latest thing that happened inside it: "cloning dev/notes-app".
     pub detail: Option<String>,
     /// Why it takes the time it takes, in plain words, for whoever is waiting.
     pub explain: Option<String>,
@@ -663,7 +663,7 @@ impl Task {
         self
     }
 
-    /// The latest thing that happened inside it: "cloning stellar".
+    /// The latest thing that happened inside it: "cloning notes-app".
     pub fn say(&self, detail: &str) {
         self.ui.update(|status| status.detail = Some(detail.to_owned()));
     }

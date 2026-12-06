@@ -90,7 +90,7 @@ fn durations_and_time_left_read_like_people_say_them() {
 fn a_count_gives_a_bar_and_the_time_left_at_the_rate_so_far() {
     let status = Status {
         title: "Syncing repositories".to_owned(),
-        detail: Some("fetching stellar".to_owned()),
+        detail: Some("fetching notes-app".to_owned()),
         count: Some((4, 12)),
         ..Status::default()
     };
@@ -100,7 +100,7 @@ fn a_count_gives_a_bar_and_the_time_left_at_the_rate_so_far() {
     assert!(lines[0].contains("4/12"), "{lines:?}");
     assert!(lines[0].contains("about 40s left"), "{lines:?}");
     assert!(lines[0].contains('━') && lines[0].contains('─'), "{lines:?}");
-    assert_eq!(lines[1], "  ↳ fetching stellar");
+    assert_eq!(lines[1], "  ↳ fetching notes-app");
 }
 
 #[test]
@@ -145,8 +145,8 @@ fn what_is_printed_while_a_task_runs_appears_above_it() {
     let _task = ui.task("Syncing");
     ui.redraw();
     let mut stdout = Vec::new();
-    writeln!(ui.out(&mut stdout), "  ✓ stellar").unwrap();
-    assert_eq!(stdout, b"  \xe2\x9c\x93 stellar\n");
+    writeln!(ui.out(&mut stdout), "  ✓ notes-app").unwrap();
+    assert_eq!(stdout, b"  \xe2\x9c\x93 notes-app\n");
     // Cleared before the line, drawn again after it.
     let text = screen.text();
     let cleared = text.rfind("\x1b[2K").unwrap();
