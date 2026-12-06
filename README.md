@@ -53,6 +53,8 @@ sudo devbox up --domain example.com --dotfiles git@github.com:you/dotfiles
 
 The host commands need root. Typed without `sudo`, devbox starts itself again through `sudo` with the same arguments, so `devbox status` works like `sudo devbox status` (`DEVBOX_NO_SUDO=1` turns this off). The commands in the VM run as you and never ask.
 
+On a terminal, devbox shows what it is doing as it does it: a spinner, a progress bar and the time left for long steps, and colour. Piped or redirected it prints plain text; `NO_COLOR=1` turns colour off and `DEVBOX_PLAIN=1` turns both off.
+
 ## Guides
 
 [docs/](docs/) has the guides: [configuration](docs/configuration.md), [sleeping and waking](docs/sleep-and-wake.md), [SSH](docs/ssh.md), [your agents on your phone](docs/phone.md), [repo sync](docs/sync.md), [context](docs/context.md), [dotfiles](docs/dotfiles.md), [adopting a VM](docs/adopting-an-existing-vm.md), [updates](docs/updates.md), [security](docs/security.md), [embedding the crates](docs/embedding.md). How it works, and what Rex and Incus were measured to do: [ARCHITECTURE.md](ARCHITECTURE.md).

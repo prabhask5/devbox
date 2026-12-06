@@ -12,6 +12,7 @@ pub mod alerts;
 pub mod busy;
 pub mod elevate;
 pub mod maintain;
+pub mod ui;
 pub mod wake;
 
 use clap::{Args, Parser, Subcommand, ValueEnum};
@@ -23,6 +24,8 @@ use devbox_core::setup::{
 use devbox_core::system::{Host, System};
 use devbox_sync::{Event, SyncStatus};
 use serde_json::{Map, Value};
+use std::time::Duration;
+use ui::Tone;
 
 /// The version this build says it is: the release it was built for (`DEVBOX_VERSION` at build
 /// time, set by the release workflow), or the crate's own for a build from a checkout.
@@ -366,6 +369,41 @@ enum PasswordKind {
 }
 
 impl Command {
+    /// The command as one activity on a terminal: what it is doing and why it takes a while,
+    /// shown when it runs for more than a moment. `None` for a command that is quick, that
+    /// keeps the terminal for itself, or whose output a program reads line by line.
+    fn activity(&self) -> Option<(&'static str, Option<&'static str>)> {
+        Some(match self {
+            Self::Up(_) => ("Setting up devbox", None),
+            Self::Down { .. } => ("Taking devbox down", None),
+            Self::Update { .. } => ("Updating devbox", None),
+            Self::Status { .. } => (
+                "Asking the gateway and Incus how things are",
+                Some("Reading the VM's state, the gateway's health and the release"),
+            ),
+            Self::Doctor { .. } => (
+                "Checking everything devbox depends on",
+                Some(
+                    "Incus, the VM, the gateway, routing, the firewall and the SSH port, one by one",
+                ),
+            ),
+            Self::Ntfy { .. } => ("Working on phone notifications", None),
+            Self::Sync { list: false, .. } => ("Syncing repositories", None),
+            Self::Context { print: false, .. } => ("Writing the context", None),
+            Self::Wake { .. } => {
+                ("Waking up", Some("Fixing the clock after sleep, then syncing your repositories"))
+            }
+            Self::Maintain { .. } => ("Maintaining the VM", None),
+            // `ssh` reads keys from the terminal and has a task of its own where it waits.
+            Self::Ssh { .. }
+            | Self::Password { .. }
+            | Self::Sync { .. }
+            | Self::Context { .. }
+            | Self::Busy { .. }
+            | Self::Alerts { .. } => return None,
+        })
+    }
+
     fn name(&self) -> &'static str {
         match self {
             Self::Up(_) => "up",
@@ -442,12 +480,56 @@ fn print_event(event: &Event, json: bool, code_dir: &str, stdout: &mut dyn Write
                     SyncStatus::Current => '✓',
                     SyncStatus::Skipped => '·',
                 };
-                writeln!(stdout, "  {icon} {:<30} {}", result.name, result.detail)
+                let line = format!("  {icon} {:<30} {}", result.name, result.detail);
+                writeln!(stdout, "{}", ui::current().highlight(&line))
             }
             Event::Begin(_) | Event::Done => Ok(()),
         }
     };
     let _ = stdout.flush();
+}
+
+/// The live progress of a sync on a terminal: a bar over the repositories, the one being
+/// synced, the time left at the rate so far. Nothing when the terminal shows nothing live.
+struct SyncBar {
+    task: Option<ui::Task>,
+    done: u64,
+    total: u64,
+}
+
+impl SyncBar {
+    fn new() -> Self {
+        Self { task: None, done: 0, total: 0 }
+    }
+
+    fn see(&mut self, event: &Event) {
+        match event {
+            Event::Start { local, new } => {
+                self.total = u64::try_from(local + new).unwrap_or(u64::MAX);
+                let task = ui::current().task("Syncing repositories").explain(
+                    "Fetching every repository and fast-forwarding the clean ones; local changes are never touched",
+                );
+                task.count(0, self.total);
+                self.task = Some(task);
+            }
+            Event::Begin(name) => {
+                if let Some(task) = &self.task {
+                    task.say(&format!("fetching {name}"));
+                }
+            }
+            Event::Repo(_) => {
+                self.done += 1;
+                if let Some(task) = &self.task {
+                    task.count(self.done, self.total);
+                }
+            }
+            Event::Done => {
+                if let Some(task) = self.task.take() {
+                    task.done(Some(&format!("{} of {}", self.done, self.total)));
+                }
+            }
+        }
+    }
 }
 
 /// Runs a sync while holding the lock, keeping its results for a `devbox wake` that waits.
@@ -476,7 +558,11 @@ fn sync(
     let mut options = devbox_sync::Options::from_env(system);
     options.only = repo;
     let code_dir = options.code_dir.display().to_string();
-    let mut report = |event: &Event| print_event(event, json, &code_dir, stdout);
+    let mut bar = SyncBar::new();
+    let mut report = |event: &Event| {
+        bar.see(event);
+        print_event(event, json, &code_dir, stdout);
+    };
     match locked_sync(system, &options, &mut report) {
         Ok(_) => ExitCode::SUCCESS,
         Err(error) => {
@@ -708,7 +794,11 @@ fn wake(
         } else {
             let _ = writeln!(stdout, "A sync is running; waiting for it");
         }
+        let waiting = ui::current()
+            .task("Waiting for the sync that is running")
+            .explain("Another sync (the timer, or an earlier wake) holds the lock; its results are this one's");
         wake::SyncLock::wait(system, &options.state_dir);
+        waiting.done(None);
         let results = wake::last_results(system, &options.state_dir);
         print_event(&Event::Start { local: results.len(), new: 0 }, json, &code_dir, stdout);
         for result in results {
@@ -717,7 +807,11 @@ fn wake(
         print_event(&Event::Done, json, &code_dir, stdout);
         Ok(())
     } else {
-        let mut report = |event: &Event| print_event(event, json, &code_dir, stdout);
+        let mut bar = SyncBar::new();
+        let mut report = |event: &Event| {
+            bar.see(event);
+            print_event(event, json, &code_dir, stdout);
+        };
         locked_sync(system, &options, &mut report).map(|_| ())
     };
     let took_ms =
@@ -758,11 +852,16 @@ fn maintain(
             .unwrap_or(std::time::Duration::from_hours(24)),
         force,
     };
+    let task = ui::current()
+        .task("Maintaining the VM")
+        .explain("Upgrading Rex, code-server, the OS packages and the agents; whatever breaks is put back")
+        .expect(Duration::from_mins(3));
     let report = maintain::maintain(system, &options);
+    task.end(report.ok, "something failed and was put back");
     let _ = if json {
         writeln!(stdout, "{}", report.json())
     } else {
-        write!(stdout, "{}", report.human())
+        write!(stdout, "{}", ui::current().highlight(&report.human()))
     };
     if report.ok { ExitCode::SUCCESS } else { ExitCode::from(EXIT_MAINTENANCE_FAILED) }
 }
@@ -842,7 +941,7 @@ fn ask(system: &dyn System, question: &str, secret: bool) -> Option<String> {
         "printf '%s' \"$1\" >/dev/tty; IFS= read -r answer </dev/tty; printf '%s' \"$answer\""
     };
     let command = devbox_core::system::Command::new("sh", ["-c", script, "sh", question]);
-    let output = system.run(&command).ok()?;
+    let output = ui::current().pause(|| system.run(&command)).ok()?;
     output.success().then(|| String::from_utf8_lossy(&output.stdout).into_owned())
 }
 
@@ -889,10 +988,26 @@ fn agreed(system: &dyn System, question: &str) -> bool {
 }
 
 /// The answer to "apply this plan?" when it was given before `up` was called, and the steps
-/// printed as they are applied.
+/// printed as they are applied: plain lines, or on a terminal one live task per step with what
+/// it does and about how long it takes.
 struct Applying<'a> {
     stdout: &'a mut dyn Write,
     started: bool,
+    /// The number of the last step, for `[3/13]`.
+    steps: usize,
+    task: Option<ui::Task>,
+}
+
+impl Applying<'_> {
+    /// Ends the step on the screen: done, or where `up` stopped.
+    fn end(&mut self, failed: Option<&str>) {
+        if let Some(task) = self.task.take() {
+            match failed {
+                None => task.done(None),
+                Some(why) => task.fail(why),
+            }
+        }
+    }
 }
 
 impl Confirm for Applying<'_> {
@@ -901,12 +1016,41 @@ impl Confirm for Applying<'_> {
     }
 
     fn progress(&mut self, step: &str) {
+        let ui = ui::current();
+        if !ui.live() {
+            if !self.started {
+                let _ = writeln!(self.stdout);
+                self.started = true;
+            }
+            let _ = writeln!(self.stdout, "{step}");
+            let _ = self.stdout.flush();
+            return;
+        }
         if !self.started {
             let _ = writeln!(self.stdout);
-            self.started = true;
         }
-        let _ = writeln!(self.stdout, "{step}");
-        let _ = self.stdout.flush();
+        self.started = true;
+        // A step starts as " 3. Title"; anything else is a note from inside the step.
+        let numbered = step
+            .trim_start()
+            .split_once(". ")
+            .and_then(|(number, title)| Some((number.parse::<usize>().ok()?, title)));
+        match numbered {
+            Some((number, title)) => {
+                self.end(None);
+                let (explain, secs) = step_story(title);
+                let task = ui
+                    .task(title)
+                    .step(number, self.steps.max(number))
+                    .explain(explain)
+                    .expect(Duration::from_secs(secs));
+                self.task = Some(task);
+            }
+            None => match &self.task {
+                Some(task) => task.note(Tone::Info, step.trim()),
+                None => ui.note(Tone::Info, step.trim()),
+            },
+        }
     }
 }
 
@@ -985,10 +1129,17 @@ fn up(
     }
     let first = !system.exists(&options.paths.ntfy());
     // First the plan, which asks for nothing and changes nothing.
+    let looking = ui::current().task("Looking at this host").explain(
+        "Reading Incus, Traefik, the firewall and GitHub's releases to work out what to change; nothing is changed yet",
+    );
     let mut planned = match setup::up(system, &options, &mut Yes) {
         Ok(report) => report,
-        Err(error) => return failed(&error.to_string()),
+        Err(error) => {
+            looking.fail("");
+            return failed(&error.to_string());
+        }
     };
+    looking.done(None);
     // Without a GitHub token the VM syncs no repositories: one is asked for, and the plan made
     // again with it.
     if !args.dry_run
@@ -1004,7 +1155,7 @@ fn up(
             Err(error) => return failed(&error.to_string()),
         };
     }
-    let _ = write!(stdout, "{}", render::human(&planned));
+    let _ = write!(stdout, "{}", human(&planned));
     if args.dry_run {
         return ExitCode::SUCCESS;
     }
@@ -1021,12 +1172,14 @@ fn up(
         }
     }
     options.dry_run = false;
-    let mut applying = Applying { stdout, started: false };
+    let steps = planned.plan.steps.iter().map(|step| usize::from(step.number)).max().unwrap_or(0);
+    let mut applying = Applying { stdout, started: false, steps, task: None };
     let applied = setup::up(system, &options, &mut applying);
+    applying.end(applied.as_ref().err().map(|_| "stopped here"));
     let started = applying.started;
     match applied {
         Ok(report) => {
-            let _ = write!(stdout, "{}", render::outcome(&report));
+            let _ = write!(stdout, "{}", ui::current().highlight(&render::outcome(&report)));
             if first && report.outcome == setup::Outcome::Applied {
                 welcome(system, &options.paths, args.yes, stdout);
             }
@@ -1041,9 +1194,12 @@ fn up(
 /// Rex app's key is let in.
 fn welcome(system: &dyn System, paths: &Paths, yes: bool, stdout: &mut dyn Write) {
     let options = setup::phone::NtfyOptions { paths: paths.clone() };
-    match setup::phone::test(system, &options) {
+    let sending = ui::current().task("Sending a test push to your phone");
+    let sent = setup::phone::test(system, &options);
+    drop(sending);
+    match sent {
         Ok(report) => {
-            let _ = write!(stdout, "\n{}", render::human(&report));
+            let _ = write!(stdout, "\n{}", human(&report));
         }
         Err(error) => {
             let _ = writeln!(stdout, "\nThe test push was not sent: {error}");
@@ -1068,7 +1224,7 @@ fn welcome(system: &dyn System, paths: &Paths, yes: bool, stdout: &mut dyn Write
     if let Some(key) = key.map(|key| key.trim().to_owned()).filter(|key| !key.is_empty()) {
         let ssh = setup::ssh::SshOptions { paths: paths.clone() };
         let said = match setup::ssh::add_key(system, &ssh, &key, Some("rex")) {
-            Ok(change) => render::human(&change),
+            Ok(change) => human(&change),
             Err(error) => format!("{error}\nLet it in later with `devbox ssh keys add`.\n"),
         };
         let _ = write!(stdout, "{said}");
@@ -1089,9 +1245,15 @@ fn down(
     }
     let options =
         DownOptions { paths: Paths::from_env(system), destroy, dry_run, firewall_manager: None };
-    match setup::down(system, &options) {
+    let task = ui::current()
+        .task(if dry_run { "Working out what to undo" } else { "Undoing what devbox up changed" })
+        .explain("Routing, firewall rules, config and Incus settings go back to what was saved before `up`")
+        .expect(Duration::from_secs(if destroy { 30 } else { 10 }));
+    let undone = setup::down(system, &options);
+    task.end(undone.is_ok(), "stopped");
+    match undone {
         Ok(report) => {
-            let _ = write!(stdout, "{}", render::human(&report));
+            let _ = write!(stdout, "{}", human(&report));
             ExitCode::SUCCESS
         }
         Err(error) => {
@@ -1111,7 +1273,12 @@ fn update(
     let options = setup::update::UpdateOptions { paths: Paths::from_env(system), release, dry_run };
     if !yes && !dry_run {
         let plan = setup::update::UpdateOptions { dry_run: true, ..options.clone() };
-        match setup::update::update(system, &plan) {
+        let checking = ui::current()
+            .task("Checking for a new release")
+            .explain("Asking GitHub for devbox's releases");
+        let checked = setup::update::update(system, &plan);
+        drop(checking);
+        match checked {
             Ok(report) if report.outcome == setup::update::UpdateOutcome::UpToDate => {
                 let _ = write!(stdout, "{}", shown(&report, json));
                 return ExitCode::SUCCESS;
@@ -1120,7 +1287,7 @@ fn update(
                 let _ = write!(
                     stdout,
                     "{}",
-                    render::human(&report)
+                    human(&report)
                         .replace("Nothing was changed: run it without --dry-run to update.\n", "")
                 );
             }
@@ -1134,7 +1301,17 @@ fn update(
             return ExitCode::SUCCESS;
         }
     }
-    match setup::update::update(system, &options) {
+    let task = ui::current()
+        .task(if dry_run { "Checking for a new release" } else { "Updating devbox" })
+        .explain("Download, check, install, restart the gateway and set up again; any failure goes back to the release before")
+        .expect(Duration::from_secs(if dry_run { 3 } else { 60 }));
+    let updated = setup::update::update(system, &options);
+    match &updated {
+        Ok(report) if report.ok() => task.done(None),
+        Ok(_) => task.fail("went back to the release before"),
+        Err(_) => task.fail("stopped"),
+    }
+    match updated {
         Ok(report) => {
             let _ = write!(stdout, "{}", shown(&report, json));
             if report.ok() { ExitCode::SUCCESS } else { ExitCode::from(EXIT_FAILED) }
@@ -1150,7 +1327,45 @@ fn update(
 pub const EXIT_UNHEALTHY: u8 = 1;
 
 fn shown(report: &impl render::Report, json: bool) -> String {
-    if json { render::json(report) } else { render::human(report) }
+    if json { render::json(report) } else { human(report) }
+}
+
+/// A report for people, coloured on a terminal ([`ui::highlight`]); the same text otherwise.
+fn human(report: &impl render::Report) -> String {
+    ui::current().highlight(&render::human(report))
+}
+
+/// What a step of `devbox up` does, in plain words, and about how long it takes. The times
+/// are what a small server takes; the bar says "taking longer than usual" past them.
+fn step_story(title: &str) -> (&'static str, u64) {
+    match title {
+        "Preflight" => ("Checking that this host has what devbox needs", 3),
+        "Release" => ("Downloading devbox's release and installing it on this host", 30),
+        "Snapshots" => {
+            ("Taking a snapshot of the VM first, so that it can be put back as it was", 20)
+        }
+        "Gateway user and keys" => ("Making the gateway's own user and its SSH keys", 3),
+        "Secrets" => ("Storing the wake password and tokens, readable by root only", 2),
+        "Incus instance" => (
+            "Creating or adjusting the VM in Incus; a new VM downloads its Ubuntu image first, which takes a few minutes",
+            90,
+        ),
+        "Provision the VM" => (
+            "Installing Rex, code-server and devbox inside the VM: the longest step, mostly downloads",
+            180,
+        ),
+        "Dotfiles" => ("Cloning your dotfiles into the VM and running their installer", 60),
+        "Host config" => ("Writing devbox's configuration on this host", 2),
+        "Gateway" => {
+            ("Installing and starting the gateway service, then checking that it answers", 15)
+        }
+        "Routing" => ("Pointing Traefik at the gateway for the editor's address", 3),
+        "Firewall" => ("Opening the gateway's SSH port, and nothing else", 3),
+        "From the internet" => ("Checking that the devbox can be reached from outside", 10),
+        "Monitors" => ("Setting up the Uptime Kuma monitors", 5),
+        "Verify" => ("Checking end to end that the editor and SSH answer", 20),
+        _ => ("", 10),
+    }
 }
 
 /// `devbox ssh`: the keys let in, the block for a computer, pairing the phone.
@@ -1183,9 +1398,12 @@ fn ssh(
             let link = ssh::pair(system, &options, name).map_err(failed)?;
             let _ = write!(stdout, "{}", shown(&link, *json));
             let _ = stdout.flush();
-            ssh::pair_wait(system, &options, &link)
-                .map(|report| (shown(&report, *json), 0))
-                .map_err(failed)
+            let waiting = ui::current()
+                .task("Waiting for the phone")
+                .explain("Scan the code or open the link on the phone; this ends by itself once Rex's key arrives");
+            let paired = ssh::pair_wait(system, &options, &link);
+            waiting.end(paired.is_ok(), "no key came");
+            paired.map(|report| (shown(&report, *json), 0)).map_err(failed)
         }
         SshCommand::Keys { action: Some(KeysAction::Remove { which }), json } => {
             ssh::remove_key(system, &options, which)
@@ -1225,7 +1443,10 @@ fn inspect(
             let options = setup::phone::NtfyOptions { paths: options.paths.clone() };
             let done = match command {
                 NtfyCommand::Show => setup::phone::show(system, &options),
-                NtfyCommand::Test => setup::phone::test(system, &options),
+                NtfyCommand::Test => {
+                    let _sending = ui::current().task("Sending a test push");
+                    setup::phone::test(system, &options)
+                }
                 NtfyCommand::Rotate => setup::phone::rotate(system, &options),
             };
             done.map(|report| (shown(&report, *json), 0)).map_err(|error| error.to_string())
@@ -1243,7 +1464,7 @@ fn inspect(
                     new: new.unwrap_or_else(|| SecretString::new("")),
                 };
                 setup::password(system, &options)
-                    .map(|report| (render::human(&report), 0))
+                    .map(|report| (human(&report), 0))
                     .map_err(|error| error.to_string())
             })
         }
@@ -1271,7 +1492,13 @@ fn context(
     use devbox_context::Committed;
     let mut options = devbox_context::Options::from_env(system);
     (options.commit, options.ai, options.print) = (commit, !no_ai, print);
-    let outcome = match devbox_context::run(system, &options) {
+    let task = ui::current()
+        .task("Writing the context")
+        .explain("Reading your repositories and, unless --no-ai, asking for a summary of how you work; that can take a minute")
+        .expect(Duration::from_secs(if no_ai { 5 } else { 45 }));
+    let ran = devbox_context::run(system, &options);
+    task.end(ran.is_ok(), "stopped");
+    let outcome = match ran {
         Ok(outcome) => outcome,
         Err(error) => {
             let _ = writeln!(stderr, "devbox context: {error}");
@@ -1310,7 +1537,18 @@ where
     I: IntoIterator<Item = T>,
     T: Into<OsString> + Clone,
 {
+    use std::io::IsTerminal;
     let args: Vec<OsString> = args.into_iter().map(Into::into).collect();
+    let style = ui::Style::detect(
+        "devbox",
+        &|name| std::env::var(name).ok(),
+        std::io::stdout().is_terminal(),
+        std::io::stderr().is_terminal(),
+        None,
+    );
+    ui::install(ui::Ui::new(style, Box::new(std::io::stderr())));
+    let terminal = ui::current();
+    let (stdout, stderr) = (&mut terminal.out(stdout), &mut terminal.out(stderr));
     let host = Host::new();
     let exe = std::env::current_exe().unwrap_or_else(|_| PathBuf::from("devbox"));
     let env: Vec<String> =
@@ -1357,6 +1595,21 @@ where
             return ExitCode::from(u8::try_from(err.exit_code()).unwrap_or(1));
         }
     };
+    let activity =
+        cli.command.activity().map(|(title, explain)| ui::current().command(title, explain));
+    let code = dispatch(system, cli, stdout, stderr);
+    if let Some(activity) = activity {
+        activity.finish(code == ExitCode::SUCCESS);
+    }
+    code
+}
+
+fn dispatch(
+    system: &dyn System,
+    cli: Cli,
+    stdout: &mut dyn Write,
+    stderr: &mut dyn Write,
+) -> ExitCode {
     match cli.command {
         Command::Up(args) => up(system, &args, stdout, stderr),
         Command::Down { destroy, dry_run, yes } => {

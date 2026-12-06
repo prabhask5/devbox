@@ -15,6 +15,7 @@ This document is how every part works and why: the invariants and the reasons th
 - [Setup](#setup): `up`, `down`, adoption, v1 migration, `doctor`, running as root without `sudo`
 - [Automatic updates](#automatic-updates)
 - [Library crates and moi](#library-crates-and-moi)
+- [The terminal](#the-terminal): colour, spinners, progress bars, time left, and why plain output never changes
 - [Releases](#releases)
 - [Outside programs, as measured](#outside-programs-as-measured): Rex, Incus, ntfy
 - [Testing and CI](#testing-and-ci)
@@ -166,6 +167,23 @@ Everything updates on its own, at a moment when nobody is using it, with a healt
 `docs/embedding.md` is the contract. The `compat` stage holds it: the crates build with moi's `rust-version`, `tests/compat/moi-consumer` drives them through a copy of moi's `host::Host` signature, `cargo deny` runs moi's policy, `scripts/check-compat-deps.py` refuses an async runtime, an HTTP crate, a TLS stack or a second version of a dependency shared with moi, and `cargo publish --dry-run` runs. `System`'s methods map one to one onto moi's `Host`; do not add one that moi's does not have. A clippy `disallowed-methods` list keeps `std::fs`, `std::process`, `std::net` and `std::env` out of the library crates.
 
 What moi does around devbox: its firewall carries the gateway's TCP 2222 rule, and its block matches devbox's built-in `moi` manager byte for byte, because `devbox doctor` (whose `StatusOptions` takes no manager) checks with that one; its backup treats `/etc/devbox` and `/var/lib/devbox/gateway` as identity and `/var/lib/incus` as fungible. While developing both, moi points at the local crate with an uncommitted `[patch.crates-io] devbox-core = { path = "../devbox/crates/devbox-core" }`. Release order: devbox's crates first, then moi.
+
+## The terminal
+
+`crates/devbox-cli/src/ui.rs` is how the `devbox` command looks on a terminal: colour, a live region with a spinner, a progress bar, the time taken and the time left, the latest thing that happened, and a sentence on why the work takes the time it does. No long command looks hung: a command that runs past 350 ms shows what it is doing, and one that took more than 2 s ends with `✓ done in 1m 04s` (or `✕ failed after …`).
+
+**The invariant: plain output never changes.** The live region is drawn on **stderr**, and only when stderr is a terminal; colour is added to **stdout** only when stdout is a terminal. Piped, redirected, under `CI`, with `NO_COLOR`, `TERM=dumb` or `DEVBOX_PLAIN=1`, every command prints exactly what it printed before, byte for byte: `--json`, the golden tests, the gateway's calls of `devbox wake --json` and Rex's actions see no difference. `run_on` (what tests and embedders call) never installs a terminal, so it is always plain; only `run` (the real entry) calls `Style::detect` and `ui::install`. *Chose stderr for the live region over stdout because a redirected stdout must stay clean while the person at the terminal still sees progress (the same split as `cargo` and `curl`); chose to keep the plain output as the contract over a separate "fancy" mode because the health strings and `--json` are interfaces (CLAUDE.md §4).*
+
+The pieces, from the outside in:
+
+- **The command as one activity**: `Command::activity` is a table of every subcommand's title and explanation; `run_on` wraps each in `ui::current().command(…)`. A command with nothing more specific still never looks hung. `None` for a command that is instant, keeps the terminal for itself (`alerts`, `ssh keys add -`, passwords) or whose stdout is read by a program line by line (`busy`, `sync --list`).
+- **Tasks** (`ui::current().task(title)`): one piece of long work. `.explain(…)` says why it takes time, `.expect(duration)` gives a bar that fills over the usual duration with the time left (past it: "taking longer than usual", never a full bar that lies), `.step(3, 13)` puts `[3/13]` before the title, `.count(done, total)` gives a bar and the time left at the rate so far, `.say(…)` is the latest mid-message, `.note(…)` a permanent line above. It ends with `.done(…)`, `.fail(why)`, `.skip(…)` or `.end(ok, why_not)`: one permanent `✓`/`✕`/`·` line with its time. Dropped, it leaves the screen without a line.
+- **Output above the region**: `run` wraps stdout and stderr in `ui.out(…)`, which clears the region, writes, and draws it again below; a line left open (a question) keeps the region off until it ends. `ask` runs inside `ui.pause(…)`, which also takes the time spent answering out of the activity's.
+- **Colour for reports**: `human()` and `shown()` pass every report through `ui::highlight`, which colours by what lines say (`✓` green, `✗` red, `fix:` yellow, step titles bold, label columns dim, addresses and `` `commands` `` magenta) and only ever adds escapes: without colour it returns its input, and with colour stripping the escapes gives the input back (a property test).
+
+`devbox up` shows each step of its plan as a task with `[n/13]`, what it does and about how long it takes (`step_story`); the times are what a small server takes and only drive the bar. `sync` (and the sync of `wake`) is a bar over the repositories with the one being fetched; `update`, `down`, `maintain`, `context`, `ssh keys pair` (waiting for the phone) and `ntfy test` are tasks.
+
+The live region is redrawn every 80 ms by one ticker thread, which exists only while something is shown. Its lines are cut to the terminal's width (`COLUMNS`, else 80) so they never wrap, which is what keeps clearing exact. The spinner is braille, and ASCII on the Linux console (`TERM=linux`). The module uses `std` only: no terminal crate, in keeping with § Library crates and moi's dependency policy and moi's identical module (`src/ui.rs` there: the same file, kept the same).
 
 ## Releases
 
