@@ -22,7 +22,11 @@
 //!   of through it. [`Ui::pause`]: clears the region while the terminal is asked something.
 //! - [`Ui::paint`], [`Ui::mark`], [`Ui::highlight`]: colour for text and for whole reports.
 //!
-//! No dependency: ANSI escapes, one ticker thread while something is live, `std` only.
+//! No dependency: ANSI escapes, one ticker thread while something is live, `std` only. The same
+//! module is `src/ui.rs` in moi and `crates/devbox-cli/src/ui.rs` in devbox (each formatted by
+//! its repository's rustfmt): change both together.
+//!
+//! Spec: ARCHITECTURE.md § The terminal.
 
 use std::fmt::Write as _;
 use std::io::{self, Write};
@@ -79,6 +83,11 @@ impl Style {
         }
     }
 }
+
+/// The variables besides `<PROGRAM>_PLAIN` that [`Style::detect`] reads: a command that starts
+/// itself again through sudo passes them along, so that the terminal looks the same as root.
+pub const VARIABLES: [&str; 6] =
+    ["NO_COLOR", "FORCE_COLOR", "CLICOLOR_FORCE", "COLUMNS", "CI", "TERM"];
 
 /// The kind of thing a piece of text says, which decides its colour.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -538,7 +547,23 @@ impl Ui {
     /// `out` (stdout) as a writer that keeps the region below what is printed: lines appear
     /// above it, and a half-written line (a question) keeps it off until the line ends.
     pub fn out<'a>(&'a self, out: &'a mut dyn Write) -> Out<'a> {
-        Out { ui: self, out }
+        Out { ui: self, inner: out, highlight: false }
+    }
+
+    /// Like [`Ui::out`], and every whole line written is coloured by [`highlight`]: for a
+    /// program whose output is reports for people, so that every command gets colour without
+    /// doing anything. Without colour the bytes are untouched.
+    pub fn out_highlighted<'a>(&'a self, out: &'a mut dyn Write) -> Out<'a> {
+        Out { ui: self, inner: out, highlight: self.shared.style.color }
+    }
+
+    /// One line on stderr, above the live region when there is one.
+    pub fn eprintln(&self, text: &str) {
+        if self.live() {
+            self.lock().line(self.shared.style, text);
+        } else {
+            let _ = writeln!(io::stderr(), "{text}");
+        }
     }
 
     fn update(&self, edit: impl FnOnce(&mut Status)) {
@@ -707,7 +732,26 @@ impl Drop for Task {
 /// Stdout that prints above the live region; see [`Ui::out`].
 pub struct Out<'a> {
     ui: &'a Ui,
-    out: &'a mut dyn Write,
+    inner: &'a mut dyn Write,
+    highlight: bool,
+}
+
+impl Out<'_> {
+    /// `buf` as it goes out: its whole lines coloured when asked, the rest as it is.
+    fn send(&mut self, buf: &[u8]) -> io::Result<()> {
+        let text = match std::str::from_utf8(buf) {
+            Ok(text) if self.highlight => text,
+            _ => return self.inner.write_all(buf),
+        };
+        let (lines, rest) =
+            text.rsplit_once('\n').map_or(("", text), |(lines, rest)| (lines, rest));
+        if text.contains('\n') {
+            let style = self.ui.shared.style;
+            self.inner.write_all(highlight(style, lines).as_bytes())?;
+            self.inner.write_all(b"\n")?;
+        }
+        self.inner.write_all(rest.as_bytes())
+    }
 }
 
 impl std::fmt::Debug for Out<'_> {
@@ -719,13 +763,15 @@ impl std::fmt::Debug for Out<'_> {
 impl Write for Out<'_> {
     fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
         if !self.ui.live() {
-            return self.out.write(buf);
+            self.send(buf)?;
+            return Ok(buf.len());
         }
-        let mut inner = self.ui.lock();
+        let ui = self.ui;
+        let mut inner = ui.lock();
         let was_held = inner.held_since.is_some();
         inner.clear();
-        self.out.write_all(buf)?;
-        self.out.flush()?;
+        self.send(buf)?;
+        self.inner.flush()?;
         // A line left open is a question, or a line still being written: the region stays off
         // until it ends.
         match (buf.last() == Some(&b'\n'), was_held) {
@@ -739,12 +785,12 @@ impl Write for Out<'_> {
             }
             _ => {}
         }
-        inner.draw(self.ui.shared.style, Instant::now());
+        inner.draw(ui.shared.style, Instant::now());
         Ok(buf.len())
     }
 
     fn flush(&mut self) -> io::Result<()> {
-        self.out.flush()
+        self.inner.flush()
     }
 }
 
@@ -756,7 +802,10 @@ impl Write for Out<'_> {
 /// - A numbered step (` 3. Create the VM`): the number dim, the title bold.
 /// - A label column (`  Editor      https://…`): the label dim.
 ///
-/// And anywhere: `https://…` addresses and `` `commands` `` in magenta.
+/// - `review …` → the word yellow; a check's result (`[storage] up: …`) → its state green, red
+///   or yellow.
+///
+/// And anywhere: `https://…` addresses and `` `commands` `` in magenta, `**names**` bold.
 #[must_use]
 pub fn highlight(style: Style, text: &str) -> String {
     if !style.color {
@@ -807,6 +856,27 @@ fn highlight_line(style: Style, line: &str) -> String {
         }
         return format!("{indent}{}:{}", paint(style, Tone::Warn, label), inline(style, rest));
     }
+    if let Some(rest) = body.strip_prefix("review ") {
+        return format!("{indent}{} {}", paint(style, Tone::Warn, "review"), inline(style, rest));
+    }
+    // A check's result: `[storage] up: …`, `[backup] down: …`.
+    if body.starts_with('[')
+        && let Some((tag, rest)) = body.split_once("] ")
+        && let Some((state, message)) = rest.split_once(':')
+        && let Some(tone) = match state {
+            "up" | "ok" => Some(Tone::Good),
+            "down" | "failed" => Some(Tone::Bad),
+            "pending" | "warning" => Some(Tone::Warn),
+            _ => None,
+        }
+    {
+        return format!(
+            "{indent}{} {}:{}",
+            paint(style, Tone::Dim, &format!("{tag}]")),
+            paint(style, tone, state),
+            inline(style, message)
+        );
+    }
     if starts(&["ok ", "Done.", "Everything ", "Backup OK"]) {
         return whole(Tone::Good);
     }
@@ -841,14 +911,15 @@ fn inline(style: Style, text: &str) -> String {
     loop {
         let url = rest.find("https://").or_else(|| rest.find("http://"));
         let tick = rest.find('`');
-        let next = match (url, tick) {
-            (Some(url), Some(tick)) => url.min(tick),
-            (Some(at), None) | (None, Some(at)) => at,
-            (None, None) => break,
-        };
+        let strong = rest.find("**");
+        let Some(next) = [url, tick, strong].into_iter().flatten().min() else { break };
         out.push_str(&rest[..next]);
         rest = &rest[next..];
-        if rest.starts_with('`') {
+        if rest.starts_with("**") {
+            let Some(close) = rest[2..].find("**") else { break };
+            out.push_str(&paint(style, Tone::Strong, &rest[..close + 4]));
+            rest = &rest[close + 4..];
+        } else if rest.starts_with('`') {
             let Some(close) = rest[1..].find('`') else { break };
             out.push_str(&paint(style, Tone::Accent, &rest[..close + 2]));
             rest = &rest[close + 2..];

@@ -218,6 +218,26 @@ fn a_report_gets_colour_by_what_its_lines_say() {
     assert!(lit.contains("\x1b[35m`devbox up`"), "{lit:?}");
     assert!(lit.contains("\x1b[35mhttps://code.example.com"), "{lit:?}");
     assert!(lit.contains("\x1b[1mSecrets"), "{lit:?}");
+    let more = "[storage] down: sda failing\n  review **qbittorrent** `/config`\n";
+    let lit = ui::highlight(style, more);
+    assert_eq!(strip(&lit), more);
+    assert!(lit.contains("\x1b[31mdown"), "{lit:?}");
+    assert!(lit.contains("\x1b[33mreview"), "{lit:?}");
+    assert!(lit.contains("\x1b[1m**qbittorrent**"), "{lit:?}");
+}
+
+#[test]
+fn highlighted_output_colours_whole_lines_and_keeps_the_bytes_without_colour() {
+    let colour = Ui::manual(Style { color: true, ..Style::PLAIN }, Box::new(std::io::sink()));
+    let mut stdout = Vec::new();
+    write!(colour.out_highlighted(&mut stdout), "  ✓ fine\nhalf ").unwrap();
+    let text = String::from_utf8(stdout).unwrap();
+    assert!(text.starts_with("  \x1b[32m✓\x1b[0m fine\n"), "{text:?}");
+    assert!(text.ends_with("\nhalf "), "{text:?}");
+    let plain = Ui::manual(Style::PLAIN, Box::new(std::io::sink()));
+    let mut stdout = Vec::new();
+    write!(plain.out_highlighted(&mut stdout), "  ✓ fine\nhalf ").unwrap();
+    assert_eq!(stdout, "  ✓ fine\nhalf ".as_bytes());
 }
 
 proptest! {

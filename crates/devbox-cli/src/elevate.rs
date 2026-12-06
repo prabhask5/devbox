@@ -5,7 +5,8 @@
 //! another user is started again through `sudo` with the same arguments: sudo asks for the password,
 //! and the command runs as if it had been typed after `sudo`. In the VM nothing is ever elevated: its
 //! commands run as the owner. devbox's own variables (`DEVBOX_*`) and the GitHub token
-//! (`GITHUB_TOKEN`, `GH_TOKEN`) go along by name; nothing else does.
+//! (`GITHUB_TOKEN`, `GH_TOKEN`) go along by name, and so do the terminal's settings
+//! ([`crate::ui::VARIABLES`]: `NO_COLOR`, `COLUMNS`, …); nothing else does.
 
 use std::ffi::OsString;
 use std::path::Path;
@@ -91,7 +92,11 @@ pub fn decide(
     let mut keep: Vec<&str> = env
         .iter()
         .map(String::as_str)
-        .filter(|name| name.starts_with("DEVBOX_") || matches!(*name, "GITHUB_TOKEN" | "GH_TOKEN"))
+        .filter(|name| {
+            name.starts_with("DEVBOX_")
+                || matches!(*name, "GITHUB_TOKEN" | "GH_TOKEN")
+                || crate::ui::VARIABLES.contains(name)
+        })
         .chain([ELEVATED])
         .collect();
     keep.sort_unstable();

@@ -70,6 +70,16 @@ fn devbox_s_variables_and_the_github_token_go_along_and_nothing_else() {
 }
 
 #[test]
+fn the_terminal_s_settings_go_along_so_that_it_looks_the_same_as_root() {
+    let env = ["NO_COLOR", "DEVBOX_PLAIN", "COLUMNS", "TERM", "LS_COLORS"];
+    let command = sudo(decide(&host(1000, true), &["up"], &env));
+    assert_eq!(
+        command.args[0],
+        "--preserve-env=COLUMNS,DEVBOX_ELEVATED,DEVBOX_PLAIN,NO_COLOR,TERM"
+    );
+}
+
+#[test]
 fn the_vm_s_commands_never_ask() {
     let system = host(1000, true);
     for args in
