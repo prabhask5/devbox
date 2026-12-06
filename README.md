@@ -51,6 +51,8 @@ sudo devbox up --domain example.com --dotfiles git@github.com:you/dotfiles
 
 `install.sh` checks the release against its checksums and installs `devbox` and the gateway; `devbox up` does the same itself when it finds no release (`moi devbox up` needs no install.sh). `devbox up` shows its plan, asks, and sets everything up. With no GitHub token on the host it asks for one, to clone and sync your repositories; a VM it changes is snapshotted first; on a host that ran devbox v1 it converts it in place. Then `sudo devbox ssh connect` prints one block to paste on each Mac, `sudo devbox ssh keys pair` lets the Rex app in with one QR scan, `sudo devbox ntfy` says how to subscribe your phone, and `devbox status` and `devbox doctor` say how it stands. `devbox-update.timer` keeps devbox current by itself ([updates](docs/updates.md)).
 
+The host commands need root. Typed without `sudo`, devbox starts itself again through `sudo` with the same arguments, so `devbox status` works like `sudo devbox status` (`DEVBOX_NO_SUDO=1` turns this off). The commands in the VM run as you and never ask.
+
 ## Guides
 
 [docs/](docs/) has the guides: [configuration](docs/configuration.md), [sleeping and waking](docs/sleep-and-wake.md), [SSH](docs/ssh.md), [your agents on your phone](docs/phone.md), [repo sync](docs/sync.md), [context](docs/context.md), [dotfiles](docs/dotfiles.md), [adopting a VM](docs/adopting-an-existing-vm.md), [updates](docs/updates.md), [security](docs/security.md), [embedding the crates](docs/embedding.md). How it works, and what Rex and Incus were measured to do: [ARCHITECTURE.md](ARCHITECTURE.md).

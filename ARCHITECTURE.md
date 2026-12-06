@@ -12,7 +12,7 @@ This document is how every part works and why: the invariants and the reasons th
 - [The gateway's SSH server](#the-gateways-ssh-server)
 - [In the VM](#in-the-vm): installer, root helpers, `busy`, `wake`, `maintain`, `alerts`, Rex actions
 - [Sync](#sync) and [Context](#context)
-- [Setup](#setup): `up`, `down`, adoption, v1 migration, `doctor`
+- [Setup](#setup): `up`, `down`, adoption, v1 migration, `doctor`, running as root without `sudo`
 - [Automatic updates](#automatic-updates)
 - [Library crates and moi](#library-crates-and-moi)
 - [Releases](#releases)
@@ -141,6 +141,7 @@ There are two programs and no deploy pipeline: `devbox up` installs both, on the
 - **ntfy** (first `up`; later runs keep what is there): the server (`--ntfy-url`, default `https://ntfy.sh`), the topic (`--ntfy-topic`, else `devbox-` + 22 random base62 characters, because on a public server the topic name is the only secret), an optional token. Stored in `/etc/devbox/ntfy.toml` (0600), copied into the VM for `devbox alerts`. `up` prints the topic URL and a QR code, sends a test and asks whether it arrived. `devbox ntfy show|test|rotate`.
 - **v1 migration**: a v1 host is converted in place by `up`. v1's gateway was a Dokploy app (container `devbox-gateway`); preflight refuses while it runs, because deleting a Dokploy app is Dokploy's job. v1's `devbox.toml` keys are dropped, its secrets and wake history kept (and given to the gateway's user). In the VM the installer disables v1's user units, moves them to `~/.local/state/devbox/v1/`, and strips only the hub's hooks from `~/.claude/settings.json` and `~/.codex/hooks.json` (with backups).
 - **`doctor` from outside**: asks `api.ipify.org` for the public address, then checks that the SSH host resolves to it and that `ssh-keyscan` on port 22 there returns the gateway's host key. When the host cannot reach its own address (no hairpin NAT), the check is reported as skipped, not failed.
+- **Running as root without `sudo`** (`crates/devbox-cli/src/elevate.rs`). The host commands (`up`, `down`, `update`, `status`, `doctor`, `ssh`, `ntfy`, `password`) need root; one typed by another user starts devbox again as `sudo --preserve-env=<names> -- <this binary> <the same arguments>`, and the first process only waits and passes the exit code on. sudo asks for the password at the terminal and fails at once when there is none. In the VM nothing is elevated: its commands are the owner's. Only `DEVBOX_*`, `GITHUB_TOKEN` and `GH_TOKEN` go along, by name, so a token reaches `up` as it would have with `sudo -E`, and nothing else of the user's environment reaches root. Not elevated: root, `DEVBOX_NO_SUDO` set to anything but `0`, and a command line that does not parse (clap reports it). No sudo: `needs root: run it as root (there is no sudo on this machine)`. The devbox that sudo starts carries `DEVBOX_ELEVATED=1` and refuses instead of asking again if it still is not root. *Why the decision reads through `System` and the start does not:* `System::run` captures output, and sudo needs the terminal; so `decide` is tested against the fake (`tests/rust/tests/elevate.rs`) and only `devbox_cli::run`, the real machine's entry, starts sudo, while `run_on`, which every test and embedder uses, never elevates.
 
 ## Automatic updates
 
