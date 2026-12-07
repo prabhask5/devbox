@@ -40,9 +40,16 @@ it needs only `sh` and OpenSSH. It:
     User <you>
     UserKnownHostsFile ~/.ssh/known_hosts_devbox
     StrictHostKeyChecking yes
-    ServerAliveInterval 30
+    ConnectTimeout 15
+    ServerAliveInterval 15
+    ServerAliveCountMax 3
+    SendEnv COLORTERM
   Match all
   ```
+
+  It gives up after 15 seconds when the server cannot be reached, keeps a quiet session open, ends
+  a dead one after about a minute instead of freezing the terminal, and tells programs in the VM
+  when your terminal has full colour.
 
   `Match all` closes the block, so the lines that were at the top of your file still apply to every
   host;
