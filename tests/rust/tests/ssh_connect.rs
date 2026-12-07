@@ -19,6 +19,10 @@ fn set_up() -> FakeSystem {
     let system = dokploy();
     system.set_now(UNIX_EPOCH + Duration::from_secs(1_790_000_000));
     system.put("/etc/devbox/devbox.toml", devbox_tests::read("tests/fixtures/setup/devbox.toml"));
+    system.put(
+        "/var/lib/devbox/gateway/ssh/host_ed25519_key.pub",
+        "ssh-ed25519 AAAAFAKEGATEWAYHOSTKEY devbox-gateway host key\n",
+    );
     // The group the gateway runs in, which may read what it is given.
     system.prints("getent", "devbox-gateway:x:997:\n");
     system.prints("qrencode", "█▀▀▀█ FAKE QR\n");

@@ -6,6 +6,8 @@
     ~ stop the schedule @daily; 0 existing scheduled snapshots (0.0 GiB) kept
  3. Gateway user and keys
     + create the system user devbox-gateway, which the gateway runs as
+    + make the gateway's host key, which your computers pin (/var/lib/devbox/gateway/ssh/host_ed25519_key)
+    + make the gateway's own key, which lets it log in to the VM (/var/lib/devbox/gateway/ssh/upstream_ed25519_key)
  4. Secrets
     + write /etc/devbox/secrets.toml: wake password hash, cookie secret (mode 0600)
  5. Incus instance
@@ -26,7 +28,6 @@
     + write /etc/devbox/ntfy.toml: pushes to your phone through https://ntfy.sh, on a new unguessable topic (mode 0600)
     + copy them into the VM as ~dev/.config/devbox/ntfy.toml, for agent alerts
  9. Gateway
-    ~ make /var/lib/devbox/gateway the gateway's own
     + write /etc/systemd/system/devbox-gateway.service: the unit as this release has it
     + write /etc/systemd/system/devbox-update.service: the unit as this release has it
     + write /etc/systemd/system/devbox-update.timer: the unit as this release has it
@@ -47,4 +48,4 @@
 14. Verify
     ask https://code.example.com/__devbox/health through the public path, as a browser would
 
-20 changes.
+21 changes.

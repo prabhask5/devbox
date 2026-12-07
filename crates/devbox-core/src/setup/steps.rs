@@ -920,24 +920,25 @@ fn bridge_address(c: &Context, host: &Host) -> Result<Option<String>, SetupError
 }
 
 /// The second half of step 4: the VM lets the gateway's own SSH key in, from the bridge and
-/// nowhere else, and says which host key it has.
+/// nowhere else, and says which host key it has. A key this very run makes (`gateway_user`, a step
+/// before) has no public half to read yet: it is read when the step is applied.
 fn trust(c: &Context, host: &Host, same_vm: bool, step: &mut Step) -> Result<(), SetupError> {
-    let path = c.paths.gateway_ssh().join("upstream_ed25519_key.pub");
-    let Some(public) = read(c.system, &path) else {
+    let private = c.paths.gateway_ssh().join("upstream_ed25519_key");
+    let public = read(c.system, &private.with_extension("pub"));
+    if public.is_none() && c.system.exists(&private) {
         step.say(format!(
-            "SSH: the gateway has not made its keys yet ({} is missing): redeploy the gateway from this version, then run devbox up again",
-            path.display()
+            "SSH: {} has no public half next to it, which the gateway writes when it starts: run devbox up again after this",
+            private.display()
         ));
         return Ok(());
-    };
-    let key: Vec<&str> = public.split_whitespace().take(2).collect();
-    let (key, Some(from)) = (key.join(" "), bridge_address(c, host)?) else {
+    }
+    let Some(from) = bridge_address(c, host)? else {
         step.say("SSH: the VM is on no bridge Incus manages, so the gateway's key is not restricted to one address: left to you");
         return Ok(());
     };
     let known = &host.remembered["ssh"];
     if same_vm
-        && known["upstream"] == json!(key)
+        && public.is_some_and(|public| known["upstream"] == json!(key_of(&public)))
         && known["from"] == json!(from)
         && known["host_key"].is_string()
     {
@@ -945,10 +946,15 @@ fn trust(c: &Context, host: &Host, same_vm: bool, step: &mut Step) -> Result<(),
     } else {
         step.act(
             format!("+ let the gateway's SSH key into the VM, from {from} only, and record the VM's SSH host key"),
-            Action::Trust { key, from },
+            Action::Trust { from },
         );
     }
     Ok(())
+}
+
+/// The kind and the key of a public key line, without its comment.
+pub(crate) fn key_of(line: &str) -> String {
+    line.split_whitespace().take(2).collect::<Vec<_>>().join(" ")
 }
 
 /// The owner's own keys, let in through the gateway's SSH server the first time: the ones the
@@ -1094,8 +1100,8 @@ fn gateway_user(c: &Context, host: &Host) -> Step {
     }
     let dir = c.paths.gateway_ssh();
     for (file, comment, what) in [
-        ("host_ed25519_key", "devbox-gateway host key", "its host key, which your computers pin"),
-        ("upstream_ed25519_key", "devbox-gateway", "the key it logs in to the VM with"),
+        ("host_ed25519_key", "devbox-gateway host key", "host key, which your computers pin"),
+        ("upstream_ed25519_key", "devbox-gateway", "own key, which lets it log in to the VM"),
     ] {
         let path = dir.join(file);
         if !c.system.exists(&path) {
@@ -1441,15 +1447,29 @@ pub(crate) fn plan(c: &Context) -> Result<Plan, SetupError> {
     let mut config = Step::new(7, "Host config");
     let content = files::host_config(&desired.config);
     let what = format!("{} → {} ({})", desired.code_host, desired.instance, desired.address);
-    write_if_changed(c, &mut config, &c.paths.config(), &content, &what);
     let gateway = files::gateway_config(&desired.config);
-    write_if_changed(
-        c,
-        &mut config,
-        &c.paths.gateway_config(),
-        &gateway,
-        "what the gateway reads of it",
-    );
+    // The VM's host key is asked for while the plan is applied, and both files record it: they are
+    // written then even when nothing else in them changes.
+    let records_host_key =
+        provision.actions.iter().any(|action| matches!(action, Action::Trust { .. }));
+    for (path, content, what) in [
+        (c.paths.config(), &content, what.as_str()),
+        (c.paths.gateway_config(), &gateway, "what the gateway reads of it"),
+    ] {
+        if records_host_key && read(c.system, &path).as_deref() == Some(content.as_str()) {
+            config.act(
+                format!("~ write the VM's SSH host key into {}", path.display()),
+                Action::Write {
+                    path,
+                    content: content.clone().into_bytes(),
+                    mode: 0o644,
+                    gateway: false,
+                },
+            );
+        } else {
+            write_if_changed(c, &mut config, &path, content, what);
+        }
+    }
     seed(c, &host, &mut config);
     ntfy(c, &host, &desired, &mut config)?;
     let service = gateway_service(c, &host, &desired, &gateway);

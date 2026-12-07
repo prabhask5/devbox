@@ -178,7 +178,8 @@ pub fn host() -> FakeSystem {
         let script = command.args.get(1).map_or_default(String::as_str);
         if script.starts_with("getent passwd dev") { printed("/home/dev\n") } else { None }
     });
-    // ssh-keygen -l: the size, a fingerprint made from the key and its kind. Making a key works.
+    // ssh-keygen -l: the size, a fingerprint made from the key and its kind. Making a key works, and leaves
+    // its files (`FakeSystem`).
     system.program("ssh-keygen", |command| {
         if command.args.iter().any(|arg| arg == "-t") {
             return printed("");
@@ -219,17 +220,6 @@ pub fn host() -> FakeSystem {
     });
     // From the internet, port 22 of the public address is the gateway (the router forwards it).
     system.prints("ssh-keyscan", "203.0.113.7 ssh-ed25519 AAAAFAKEGATEWAYHOSTKEY\n");
-    system.put(
-        "/var/lib/devbox/gateway/ssh/upstream_ed25519_key.pub",
-        "ssh-ed25519 AAAAFAKEGATEWAYUPSTREAMKEY devbox-gateway\n",
-    );
-    system.put(
-        "/var/lib/devbox/gateway/ssh/host_ed25519_key.pub",
-        "ssh-ed25519 AAAAFAKEGATEWAYHOSTKEY devbox-gateway host key\n",
-    );
-    for key in ["upstream_ed25519_key", "host_ed25519_key"] {
-        system.put(&format!("/var/lib/devbox/gateway/ssh/{key}"), "FAKE private key\n");
-    }
     system.put(
         "/home/dev/.ssh/authorized_keys",
         "ssh-ed25519 FAKEkeyFAKEkeyFAKEkey dev@laptop\n# a comment\n",

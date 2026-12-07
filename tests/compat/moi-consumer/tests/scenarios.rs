@@ -97,9 +97,7 @@ fn server() -> FixtureHost {
     machine
         .symlink(Path::new("releases/v2.0.0"), Path::new("/usr/local/lib/devbox/current"))
         .unwrap();
-    for key in ["upstream_ed25519_key", "host_ed25519_key"] {
-        machine.put(&format!("/var/lib/devbox/gateway/ssh/{key}"), "FAKE private key\n");
-    }
+    machine.prints("ssh-keygen", "");
     machine.program("getent", |command| {
         let name = command.args.last().map(String::as_str).unwrap_or_default();
         printed(&format!("203.0.113.7 {name}\n"))
@@ -127,14 +125,6 @@ fn server() -> FixtureHost {
     });
     // From the internet, port 22 of the public address is the gateway (the router forwards it).
     machine.prints("ssh-keyscan", "203.0.113.7 ssh-ed25519 AAAAFAKEGATEWAYHOSTKEY\n");
-    machine.put(
-        "/var/lib/devbox/gateway/ssh/upstream_ed25519_key.pub",
-        "ssh-ed25519 AAAAFAKEGATEWAYUPSTREAMKEY devbox-gateway\n",
-    );
-    machine.put(
-        "/var/lib/devbox/gateway/ssh/host_ed25519_key.pub",
-        "ssh-ed25519 AAAAFAKEGATEWAYHOSTKEY devbox-gateway host key\n",
-    );
     machine.put(
         "/home/dev/.ssh/authorized_keys",
         "ssh-ed25519 FAKEkeyFAKEkeyFAKEkey dev@laptop\n# a comment\n",
