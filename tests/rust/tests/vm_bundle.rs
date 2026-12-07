@@ -140,6 +140,24 @@ fn provisioned() -> Vm {
 }
 
 #[test]
+fn rex_takes_every_keywords_of_devbox_s_actions() {
+    let vm = provisioned();
+    let (ok, out) = vm.run("install.sh");
+    assert!(ok, "{out}");
+    // Rex takes an action's `keywords` as one string of words, and refuses the whole file for a
+    // table (Rex 1.0.1: `field "keywords" must be a string, got table`)
+    let lua = vm.read(".config/rex/devbox.lua");
+    for line in lua.lines().filter(|line| line.trim_start().starts_with("keywords")) {
+        let value =
+            line.split_once('=').map_or("", |(_, value)| value.trim().trim_end_matches(','));
+        assert!(
+            value.starts_with('"') && value.ends_with('"'),
+            "keywords must be a string: {line}"
+        );
+    }
+}
+
+#[test]
 fn the_installer_puts_everything_in_its_place_and_can_be_run_again() {
     let vm = provisioned();
     let (ok, out) = vm.run("install.sh");
@@ -182,19 +200,6 @@ fn the_installer_puts_everything_in_its_place_and_can_be_run_again() {
     assert!(vm.home(".local/lib/devbox/mac-bridge").exists());
     // Rex: devbox's actions, loaded from the init file once.
     assert!(vm.read(".config/rex/devbox.lua").contains("rex.action"));
-    // Rex takes an action's `keywords` as one string of words, and refuses the whole file for a
-    // table (Rex 1.0.1: `field "keywords" must be a string, got table`)
-    let lua = vm.read(".config/rex/devbox.lua");
-    for line in lua.lines().filter(|line| line.trim_start().starts_with("keywords")) {
-        let value = line
-            .split_once('=')
-            .map(|(_, value)| value.trim().trim_end_matches(','))
-            .unwrap_or_default();
-        assert!(
-            value.starts_with('"') && value.ends_with('"'),
-            "keywords must be a string: {line}"
-        );
-    }
     assert_eq!(vm.read(".config/rex/init.lua"), "require(\"devbox\")\n");
     assert_eq!(vm.read(".claude/CLAUDE.md"), "@~/.config/devbox/AGENTS.md\n");
     assert_eq!(
