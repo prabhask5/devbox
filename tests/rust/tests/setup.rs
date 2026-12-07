@@ -382,6 +382,7 @@ fn a_fresh_host_is_set_up_and_a_second_run_changes_nothing() {
             ("/var/lib/devbox-install/dotfiles.sh", 0o644),
             ("/var/lib/devbox-install/env", 0o600),
             ("/var/lib/devbox-install/install.sh", 0o644),
+            ("/var/lib/devbox-install/packages.txt", 0o644),
             ("/var/lib/devbox-install/rex/devbox.lua", 0o644),
             ("/var/lib/devbox-install/root/devbox-root", 0o644),
             ("/var/lib/devbox-install/units/devbox-alerts.service", 0o644),
@@ -703,9 +704,19 @@ fn dotfiles_are_cloned_read_and_applied() {
         env,
         "PACKAGES='fd-find htop'\nINSTALL='install.sh'\nBASHRC='bashrc'\nGITCONFIG=''\nSETTINGS='code-server/settings.json'\nKEYBINDINGS=''\nEXTENSIONS=''\nINSTRUCTIONS='agents/AGENTS.md'\nCONTEXT_DIR='context'\nREX_ACTIONS=''\n"
     );
+}
 
-    // Later runs leave them alone, until they are named again or the VM gets something new: here
-    // a new GitHub token, which reaches the VM. The unattended update never applies them again.
+/// Dotfiles that were applied are left alone, until they are named again or the VM gets something
+/// new: here a new GitHub token, which reaches the VM. The unattended update never applies them.
+#[test]
+fn dotfiles_are_applied_again_when_named_or_when_the_vm_gets_something_new() {
+    let system = dokploy();
+    system.set_env("GITHUB_TOKEN", "FAKE-github-token");
+    let mut args = vec!["up"];
+    args.extend(FRESH);
+    args.extend(["--dotfiles", "git@github.com:dev/dotfiles", "--yes"]);
+    let (code, out, err) = devbox(&system, &args);
+    assert_eq!(code, ExitCode::SUCCESS, "{out}{err}");
     let plan = |extra: &[&str]| {
         let mut args = vec!["up", "--dry-run"];
         args.extend(extra);
