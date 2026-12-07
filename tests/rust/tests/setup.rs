@@ -752,6 +752,32 @@ fn status_on_a_host_that_is_set_up() {
     let (_, out, _) = devbox(&system, &["status"]);
     assert!(out.contains("  VM          devbox: asleep, its memory saved, 10.77.0.10\n"), "{out}");
     assert!(out.contains("  Health      problem\n              ✗ the last wake failed: incus: Failed to start device \"eth0\"\n"), "{out}");
+
+    // Behind Cloudflare Access, the public status is a sign-in page: the gateway is asked where
+    // it listens on this host.
+    system.program("curl", |command| {
+        let url = command.args.last()?;
+        url.starts_with("https://").then(|| Output {
+            code: Some(0),
+            stdout: b"<html>sign in</html>".to_vec(),
+            ..Output::default()
+        })
+    });
+    let (_, out, _) = devbox(&system, &["status", "--json"]);
+    let report: serde_json::Value = serde_json::from_str(&out).unwrap();
+    assert_eq!(report["gateway"]["version"], "3f9c2d1", "{out}");
+    let asked: Vec<String> = system
+        .ran()
+        .iter()
+        .filter(|c| c.program == "curl")
+        .filter_map(|c| c.args.last().cloned())
+        .filter(|url| url.ends_with("/__devbox/status"))
+        .collect();
+    assert_eq!(
+        asked.last().map(String::as_str),
+        Some("http://172.18.0.1:8080/__devbox/status"),
+        "{asked:?}"
+    );
 }
 
 #[test]

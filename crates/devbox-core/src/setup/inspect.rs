@@ -20,6 +20,18 @@ fn fetch(system: &dyn System, url: &str) -> Option<Value> {
     serde_json::from_slice(&output.stdout).ok()
 }
 
+/// The gateway's HTTP address on this host, from its listen address: `:8080` and `0.0.0.0:8080`
+/// are reached on the loopback.
+fn local(listen: &str) -> Option<String> {
+    let (host, port) = listen.rsplit_once(':')?;
+    if port.is_empty() {
+        return None;
+    }
+    let host =
+        if host.is_empty() || host == "0.0.0.0" || host == "[::]" { "127.0.0.1" } else { host };
+    Some(format!("http://{host}:{port}"))
+}
+
 fn not_set_up<T>(paths: &Paths) -> Result<T, SetupError> {
     fail(format!(
         "this host is not set up: {} is missing or not valid. Run `devbox up --domain <your domain>`; `devbox doctor` says what is wrong with a file that is there.",
@@ -73,8 +85,13 @@ pub fn status(system: &dyn System, options: &StatusOptions) -> Result<StatusRepo
         }
     };
     let health = fetch(system, &format!("https://{code_host}/__devbox/health"));
-    let gateway =
-        fetch(system, &format!("https://{code_host}/__devbox/status")).unwrap_or(Value::Null);
+    // The gateway's own state is asked where it listens, on this host: the public path may have
+    // something in front of it (Cloudflare Access) that lets only the health through. Health
+    // itself is asked publicly, because that is what it reports on.
+    let gateway = local(config["gateway"]["listen"].as_str().unwrap_or_default())
+        .and_then(|base| fetch(system, &format!("{base}/__devbox/status")))
+        .or_else(|| fetch(system, &format!("https://{code_host}/__devbox/status")))
+        .unwrap_or(Value::Null);
     let routing_file = config["routing"]["file"].as_str().unwrap_or_default();
     let routed = config["routing"]["provider"] != json!("traefik-file")
         || system.exists(Path::new(routing_file));
