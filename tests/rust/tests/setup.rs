@@ -382,6 +382,9 @@ fn a_fresh_host_is_set_up_and_a_second_run_changes_nothing() {
             ("/var/lib/devbox-install/dotfiles.sh", 0o644),
             ("/var/lib/devbox-install/env", 0o600),
             ("/var/lib/devbox-install/install.sh", 0o644),
+            ("/var/lib/devbox-install/mac/bridge", 0o644),
+            ("/var/lib/devbox-install/mac/mac", 0o644),
+            ("/var/lib/devbox-install/packages.txt", 0o644),
             ("/var/lib/devbox-install/rex/devbox.lua", 0o644),
             ("/var/lib/devbox-install/root/devbox-root", 0o644),
             ("/var/lib/devbox-install/units/devbox-alerts.service", 0o644),
@@ -428,6 +431,69 @@ fn a_fresh_host_is_set_up_and_a_second_run_changes_nothing() {
         devbox(&system, &["down", "--yes"]).1,
         "nothing to undo: `devbox up` has not changed this host\n"
     );
+}
+
+/// SSH works after one `up`: the key it makes is in the VM, and both configs have the VM's host key.
+fn assert_ssh_is_set_up(system: &FakeSystem) {
+    for file in ["/etc/devbox/devbox.toml", "/etc/devbox/gateway.toml"] {
+        let text = system.text(file).unwrap();
+        assert_eq!(
+            text.matches("\nssh_host_key = \"ssh-ed25519 AAAAFAKEVMHOSTKEY\"\n").count(),
+            1,
+            "{file}\n{text}"
+        );
+    }
+    let let_in = system.incus(|incus| {
+        incus.instances["devbox"].executed.iter().any(|(command, _)| {
+            command.last().is_some_and(|line| line == "from=\"10.77.0.1\",no-X11-forwarding ssh-ed25519 AAAAFAKEGATEWAYUPSTREAMKEY devbox-gateway")
+        })
+    });
+    assert!(let_in, "the gateway's key is not in the VM");
+}
+
+#[test]
+fn one_up_makes_the_gateways_keys_and_puts_them_to_use() {
+    for (system, options) in [(dokploy(), vec![]), (adoption(), vec!["--adopt"])] {
+        assert_eq!(system.text("/var/lib/devbox/gateway/ssh/upstream_ed25519_key"), None);
+        let mut args = vec!["up"];
+        args.extend(FRESH);
+        args.extend(options);
+        args.push("--yes");
+        let (code, out, err) = devbox(&system, &args);
+        assert_eq!((code, err.as_str()), (ExitCode::SUCCESS, ""), "{out}");
+        assert_ssh_is_set_up(&system);
+        let (_, out, _) = devbox(&system, &args);
+        assert!(out.contains("\nEverything is already up to date.\n"), "{out}");
+    }
+}
+
+#[test]
+fn one_up_finishes_ssh_where_an_earlier_one_left_it_half_done() {
+    let system = dokploy();
+    let mut args = vec!["up"];
+    args.extend(FRESH);
+    args.push("--yes");
+    assert_eq!(devbox(&system, &args).0, ExitCode::SUCCESS);
+    // As an earlier devbox left a host: the keys are made, the VM was not told, and neither
+    // config has the VM's host key.
+    for file in ["/etc/devbox/devbox.toml", "/etc/devbox/gateway.toml"] {
+        let text = system.text(file).unwrap();
+        let without: String =
+            text.split_inclusive('\n').filter(|line| !line.starts_with("ssh_host_key")).collect();
+        system.put(file, without);
+    }
+    let record = "/var/lib/devbox/provisioned.json";
+    let mut remembered: Value = serde_json::from_str(&system.text(record).unwrap()).unwrap();
+    remembered["ssh"] = json!({"seeded": true});
+    system.put(record, remembered.to_string());
+    system.incus(|incus| incus.instances.get_mut("devbox").unwrap().executed.clear());
+
+    let (code, out, err) = devbox(&system, &args);
+    assert_eq!((code, err.as_str()), (ExitCode::SUCCESS, ""), "{out}");
+    assert!(out.contains("~ write the VM's SSH host key into /etc/devbox/gateway.toml"), "{out}");
+    assert_ssh_is_set_up(&system);
+    let (_, out, _) = devbox(&system, &args);
+    assert!(out.contains("\nEverything is already up to date.\n"), "{out}");
 }
 
 #[test]
@@ -660,7 +726,7 @@ fn dotfiles_are_cloned_read_and_applied() {
         assert_eq!(text("/var/lib/devbox-install/dotfiles.env"), "PACKAGES=''\nINSTALL=''\nBASHRC=''\nGITCONFIG=''\nSETTINGS=''\nKEYBINDINGS=''\nEXTENSIONS=''\nINSTRUCTIONS=''\nCONTEXT_DIR='context'\nREX_ACTIONS=''\n");
         // As the user: the clone, and the directory for the ntfy settings.
         let as_user: Vec<&str> = vm.executed.iter().filter(|(_, user)| *user == Some(1000)).map(|(command, _)| command[2].as_str()).collect();
-        assert_eq!(as_user, ["[ -d dotfiles/.git ] || git clone --quiet 'git@github.com:dev/dotfiles' dotfiles", "mkdir -p \"$HOME/.config/devbox\""]);
+        assert_eq!(as_user, ["if [ -d dotfiles/.git ]; then git -C dotfiles pull --quiet --ff-only || true; else git clone --quiet 'git@github.com:dev/dotfiles' dotfiles; fi", "mkdir -p \"$HOME/.config/devbox\""]);
         let applied = vm.executed.iter().position(|(command, _)| command == &["bash", "/var/lib/devbox-install/dotfiles.sh"]);
         let cloned = vm.executed.iter().position(|(_, user)| *user == Some(1000));
         assert!(applied > cloned, "{:?}", vm.executed);
@@ -703,6 +769,31 @@ fn dotfiles_are_cloned_read_and_applied() {
         env,
         "PACKAGES='fd-find htop'\nINSTALL='install.sh'\nBASHRC='bashrc'\nGITCONFIG=''\nSETTINGS='code-server/settings.json'\nKEYBINDINGS=''\nEXTENSIONS=''\nINSTRUCTIONS='agents/AGENTS.md'\nCONTEXT_DIR='context'\nREX_ACTIONS=''\n"
     );
+}
+
+/// Dotfiles that were applied are left alone, until they are named again or the VM gets something
+/// new: here a new GitHub token, which reaches the VM. The unattended update never applies them.
+#[test]
+fn dotfiles_are_applied_again_when_named_or_when_the_vm_gets_something_new() {
+    let system = dokploy();
+    system.set_env("GITHUB_TOKEN", "FAKE-github-token");
+    let mut args = vec!["up"];
+    args.extend(FRESH);
+    args.extend(["--dotfiles", "git@github.com:dev/dotfiles", "--yes"]);
+    let (code, out, err) = devbox(&system, &args);
+    assert_eq!(code, ExitCode::SUCCESS, "{out}{err}");
+    let plan = |extra: &[&str]| {
+        let mut args = vec!["up", "--dry-run"];
+        args.extend(extra);
+        let (code, out, err) = devbox(&system, &args);
+        assert_eq!((code, err.as_str()), (ExitCode::SUCCESS, ""), "{out}");
+        (out.contains("+ install as dev"), out.contains("+ clone git@github.com:dev/dotfiles"))
+    };
+    assert_eq!(plan(&[]), (false, false));
+    assert_eq!(plan(&["--dotfiles", "git@github.com:dev/dotfiles"]), (false, true));
+    system.set_env("GITHUB_TOKEN", "FAKE-another-token");
+    assert_eq!(plan(&[]), (true, true));
+    assert_eq!(plan(&["--keep-asleep"]), (true, false));
 }
 
 /// A fresh host after `devbox up`.
@@ -791,13 +882,19 @@ fn doctor_checks_every_part_and_says_how_to_fix_what_fails() {
     golden("doctor-healthy.json", &out);
 
     // Things go wrong: the VM starts with the host again, the SSH host has no DNS record,
-    // the dotfiles have work that is not pushed, the context timer is off.
+    // the dotfiles have work that is not pushed, the context timer is off, and agents have
+    // neither their sign-ins, an author nor Docker.
     system.incus(|incus| {
         let vm = incus.instances.get_mut("devbox").unwrap();
         vm.config.insert("boot.autostart".to_owned(), "true".to_owned());
         incus.inside = Some(Box::new(|_: &[String]| {
             let report = VM_FINE
                 .replace("dotfiles=0 0", "dotfiles=2 1")
+                .replace("login_claude=yes", "login_claude=no")
+                .replace("github=yes", "github=no")
+                .replace("git_author=yes", "git_author=no")
+                .replace("docker=yes", "docker=no")
+                .replace("browser=yes", "browser=no")
                 .replace("context_timer=active", "context_timer=inactive");
             (0, report, String::new())
         }));
@@ -831,7 +928,19 @@ fn doctor_checks_every_part_and_says_how_to_fix_what_fails() {
         .collect();
     assert_eq!(
         failed,
-        ["secrets", "autostart", "dns-ssh", "dns-public", "context-timer", "dotfiles"]
+        [
+            "secrets",
+            "autostart",
+            "dns-ssh",
+            "dns-public",
+            "context-timer",
+            "login-claude",
+            "github",
+            "git-author",
+            "docker",
+            "browser",
+            "dotfiles"
+        ]
     );
 
     // Asleep: what is inside the VM cannot be looked at, which is said, and is not a failure.
@@ -1288,6 +1397,54 @@ fn without_a_github_token_up_asks_for_one() {
     assert_eq!(asked(&skipped), 1);
     assert!(!skipped.files().contains_key("/etc/devbox/github-token"));
     assert!(out.contains("\n  Repos    not cloned or synced: there is no GitHub token. Run devbox up on a terminal to give one\n"), "{out}");
+}
+
+/// A token that is not enough for pull requests is asked for again, with why; the new one is
+/// stored and given to the VM. GitHub saying nothing about it is not a reason to ask.
+#[test]
+fn a_github_token_that_is_not_enough_is_asked_for_again() {
+    let args = ["up", "--domain", "example.com", "--wake-password-file", "/run/secrets/wake"];
+    let run = |answer: &'static str| {
+        let system = dokploy();
+        system.put("/etc/devbox/github-token", "FAKEoldTOKEN\n");
+        system.program("curl", move |command| {
+            (command.args.last()? == "https://api.github.com/user"
+                && command.args.iter().any(|arg| arg == "--head"))
+            .then(|| devbox_tests::hosts::printed(answer))?
+        });
+        terminal(&system, &[("GitHub token", "FAKEnewTOKEN\n"), ("Apply?", "y")]);
+        let (code, out, err) = devbox(&system, &args);
+        assert_eq!((code, err.as_str()), (ExitCode::SUCCESS, ""), "{out}");
+        let question = system
+            .ran()
+            .iter()
+            .filter_map(|command| command.args.last().cloned())
+            .find(|question| question.contains("GitHub token"));
+        assert!(
+            system.ran().iter().all(|c| !c.args.iter().any(|arg| arg.contains("FAKEoldTOKEN")))
+        );
+        let given = system.incus(|incus| {
+            incus.instances["devbox"].files["/var/lib/devbox-install/github-token"].data.clone()
+        });
+        (question, String::from_utf8(given).unwrap())
+    };
+    for (answer, why) in [
+        ("HTTP/2 200 \r\nx-oauth-scopes: read:org, repo\r\n\r\n", "it lacks the scope workflow."),
+        ("HTTP/2 200 \r\nX-OAuth-Scopes: \r\n\r\n", "it lacks the scope repo, workflow, read:org."),
+        ("HTTP/2 401 \r\n\r\n", "GitHub does not accept it: it has expired or was revoked."),
+    ] {
+        let (question, given) = run(answer);
+        assert!(question.is_some_and(|question| question.contains(why)), "{why}");
+        assert_eq!(given, "FAKEnewTOKEN");
+    }
+    for fine in [
+        "HTTP/1.1 200 Connection established\r\n\r\nHTTP/2 200 \r\nx-oauth-scopes: admin:org, repo, workflow\r\n\r\n",
+        "HTTP/2 200 \r\n\r\n",
+        "HTTP/2 503 \r\n\r\n",
+        "",
+    ] {
+        assert_eq!(run(fine), (None, "FAKEoldTOKEN".to_owned()), "{fine:?}");
+    }
 }
 
 /// ARCHITECTURE.md § Setup, snapshots: before changing a VM that was there, `up` snapshots it.

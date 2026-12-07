@@ -3,12 +3,14 @@
     Traefik network: dokploy-network (bridge, 172.18.0.1; detected from dokploy-traefik)
  2. Gateway user and keys
     + create the system user devbox-gateway, which the gateway runs as
+    + make the gateway's host key, which your computers pin (/var/lib/devbox/gateway/ssh/host_ed25519_key)
+    + make the gateway's own key, which lets it log in to the VM (/var/lib/devbox/gateway/ssh/upstream_ed25519_key)
  3. Secrets
     + write /etc/devbox/secrets.toml: wake password hash, cookie secret (mode 0600)
  4. Incus instance
     + create devbox: images:ubuntu/26.04/cloud, 3 CPU, 5GiB memory, 60GiB disk, 10.77.0.10 on incusbr0, memory saved on sleep (6GiB of disk), not started with the host, user dev with 1 SSH key(s)
  5. Provision the VM
-    + install as dev in devbox: base packages, code-server on :8080, claude, codex, opencode, devbox (v2.0.0, as on this host) and its timer, agent instructions
+    + install as dev in devbox: base packages, Docker, code-server on :8080, claude, codex, opencode, devbox (v2.0.0, as on this host) and its timer, agent instructions
     + let the gateway's SSH key into the VM, from 10.77.0.1 only, and record the VM's SSH host key
     no GitHub token on this host: your repositories are not cloned or kept current. Run devbox up on a terminal to be asked for one, or sign in with `gh auth login`
  6. Dotfiles
@@ -20,7 +22,6 @@
     + write /etc/devbox/ntfy.toml: pushes to your phone through https://ntfy.sh, on a new unguessable topic (mode 0600)
     + copy them into the VM as ~dev/.config/devbox/ntfy.toml, for agent alerts
  8. Gateway
-    ~ make /var/lib/devbox/gateway the gateway's own
     + write /etc/systemd/system/devbox-gateway.service: the unit as this release has it
     + write /etc/systemd/system/devbox-update.service: the unit as this release has it
     + write /etc/systemd/system/devbox-update.timer: the unit as this release has it
@@ -41,4 +42,4 @@
 13. Verify
     ask https://code.example.com/__devbox/health through the public path, as a browser would
 
-16 changes.
+17 changes.

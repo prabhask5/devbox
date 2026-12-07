@@ -1,0 +1,17 @@
+# The base packages of every devbox, installed by install.sh: what people and coding agents reach
+# for. Language toolchains are the dotfiles' business. The names are Ubuntu's.
+
+# git and GitHub
+git git-lfs gh
+# downloads and archives
+ca-certificates curl wget zip unzip rsync
+# finding and reading
+ripgrep fd-find fzf bat tree jq file
+# the machine
+sudo tmux htop lsof strace bind9-dnsutils netcat-openbsd
+# building
+build-essential pkg-config libssl-dev cmake clang lld
+# scripts
+python3 python3-venv python3-pip pipx shellcheck
+# databases' clients
+sqlite3 postgresql-client redis-tools

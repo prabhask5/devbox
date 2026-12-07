@@ -311,8 +311,9 @@ pub(crate) enum Action {
     VmNtfy(Vec<u8>),
     /// Ask the gateway on this host whether it is healthy, once it has started.
     Health(String),
-    /// Let the gateway's SSH key into the VM, from the bridge only, and read the VM's host key.
-    Trust { key: String, from: String },
+    /// Let the gateway's SSH key (read when this is done: an earlier step may have made it) into
+    /// the VM, from the bridge only, and read the VM's host key.
+    Trust { from: String },
     /// Let the owner's own keys in through the gateway's SSH server, once.
     Seed(Vec<String>),
     /// Have the firewall manager put the rule in force.
@@ -616,9 +617,7 @@ fn apply(
                         "the gateway was started, and does not answer as it should at {url}: {error}\nSee what it says with `journalctl -u devbox-gateway`, then run devbox up again."
                     ))
                 }),
-                Action::Trust { key, from } => {
-                    vm::trust(system, paths, &incus, &plan.desired, key, from)
-                }
+                Action::Trust { from } => vm::trust(system, paths, &incus, &plan.desired, from),
                 Action::Seed(lines) => vm::seed(system, paths, lines),
                 Action::Firewall(rule) => {
                     let manager = &plan.desired.firewall;
@@ -719,9 +718,10 @@ fn keygen(system: &dyn System, path: &Path, comment: &str) -> Result<(), SetupEr
         &["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-C", comment, "-f", &name]
             .map(str::to_owned),
     )?;
-    // The gateway reads only keys of its own.
-    let made = [path.to_owned(), path.with_extension("pub")];
-    if gateway_ids(system).is_some() { own(system, &made) } else { Ok(()) }
+    // The gateway reads only keys of its own, in a directory of its own in its state directory,
+    // both of which may have been made just now.
+    let state = path.parent().and_then(Path::parent).unwrap_or(path).to_owned();
+    if gateway_ids(system).is_some() { own(system, &[state]) } else { Ok(()) }
 }
 
 /// Runs a command, and fails with what it said when it fails.

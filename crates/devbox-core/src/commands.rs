@@ -170,8 +170,8 @@ pub fn step_story(title: &str) -> (&'static str, u64) {
             90,
         ),
         "Provision the VM" => (
-            "Installing Rex, code-server and devbox inside the VM: the longest step, mostly downloads",
-            180,
+            "Installing tools, Docker, Rex, code-server, the agents and devbox inside the VM: the longest step, mostly downloads",
+            420,
         ),
         "Dotfiles" => ("Cloning your dotfiles into the VM and running their installer", 60),
         "Host config" => ("Writing devbox's configuration on this host", 2),
@@ -250,16 +250,37 @@ pub struct NoExtras;
 
 impl UpExtras for NoExtras {}
 
-/// What is asked when there is no GitHub token.
-fn github_token_question(program: &str) -> String {
+/// What is asked when there is no GitHub token, or (`shortcoming`) one that is not enough.
+fn github_token_question(program: &str, shortcoming: Option<&str>) -> String {
+    let (why, without) = match shortcoming {
+        None => (
+            "There is no GitHub token on this host, so the VM would not clone or sync your repositories,\nand agents could not open pull requests.".to_owned(),
+            "go on without",
+        ),
+        Some(why) => (
+            format!("The GitHub token on this host is not enough for agents to push and open pull requests:\n{why}."),
+            "keep the one there is",
+        ),
+    };
     format!(
         "\
-There is no GitHub token on this host, so the VM would not clone or sync your repositories.
-Make one at https://github.com/settings/tokens/new?scopes=repo,read:org&description=devbox
-with the scopes repo, and read:org for repositories of organizations; or run `gh auth login`
-and then {program} up again. It is kept in /etc/devbox/github-token (mode 0600).
-GitHub token (not shown; Enter to go on without): "
+{why}
+Make one at {}
+with the scopes repo, workflow (to push changes to GitHub Actions) and read:org (which gh needs);
+or run `gh auth login --scopes workflow` and then {program} up again.
+It is kept in /etc/devbox/github-token (mode 0600).
+GitHub token (not shown; Enter to {without}): ",
+        crate::github::NEW_TOKEN
     )
+}
+
+/// The question about the GitHub token, when there is something to ask.
+fn github_token_needed(system: &dyn System, program: &str) -> Option<String> {
+    match crate::github::token(system) {
+        None => Some(github_token_question(program, None)),
+        Some(token) => crate::github::shortcoming(system, &token)
+            .map(|why| github_token_question(program, Some(&why))),
+    }
 }
 
 /// The answer to "apply this plan?" when it was given before `up` was called, and the steps
@@ -355,12 +376,12 @@ pub fn up(
     let planned = setup::up(system, &options, &mut Yes);
     looking.end(planned.is_ok(), "");
     let mut planned = planned.map_err(|error| Failed::new(error.to_string()))?;
-    // Without a GitHub token the VM syncs no repositories: one is asked for, and the plan made
-    // again with it.
+    // Without a GitHub token the VM syncs no repositories, and with a weak one agents cannot open
+    // every pull request: one is asked for, and the plan made again with it.
     if !flags.dry_run
         && !flags.yes
-        && crate::github::token(system).is_none()
-        && let Some(token) = (front.ask)(&github_token_question(front.program), true)
+        && let Some(question) = github_token_needed(system, front.program)
+        && let Some(token) = (front.ask)(&question, true)
             .map(|token| token.trim().to_owned())
             .filter(|token| !token.is_empty())
     {
