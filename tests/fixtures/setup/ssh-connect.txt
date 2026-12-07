@@ -13,7 +13,10 @@ Host devbox
   User dev
   UserKnownHostsFile ~/.ssh/known_hosts_devbox
   StrictHostKeyChecking yes
-  ServerAliveInterval 30
+  ConnectTimeout 15
+  ServerAliveInterval 15
+  ServerAliveCountMax 3
+  SendEnv COLORTERM
 Match all
 # <<< devbox devbox
 EOF

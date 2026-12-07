@@ -478,7 +478,8 @@ fn plain(text: &str) -> bool {
 /// `~/.ssh/config` (replacing the one an earlier run wrote, and copying the file to
 /// `~/.ssh/config.before-devbox` before devbox first changes it), and tries `ssh <name> true`. Run
 /// again, it changes nothing. The block ends with `Match all`, so that the lines that were at
-/// the top of the file apply to every host as before.
+/// the top of the file apply to every host as before. Why each setting is there, and which are
+/// left out: ARCHITECTURE.md § The gateway's SSH server.
 ///
 /// `name`, `host` and `user` are plain names and `host_key` is `type base64`, as
 /// [`connect`] checks.
@@ -502,7 +503,10 @@ pub fn connect_block(name: &str, host: &str, port: u16, user: &str, host_key: &s
          \x20 User {user}\n\
          \x20 UserKnownHostsFile {known}\n\
          \x20 StrictHostKeyChecking yes\n\
-         \x20 ServerAliveInterval 30\n\
+         \x20 ConnectTimeout 15\n\
+         \x20 ServerAliveInterval 15\n\
+         \x20 ServerAliveCountMax 3\n\
+         \x20 SendEnv COLORTERM\n\
          Match all\n\
          {end}\n\
          EOF\n\
@@ -703,7 +707,7 @@ mod tests {
         let on_22 =
             connect_block("devbox", "devbox.example.com", 22, "dev", "ssh-ed25519 AAAAFAKE");
         assert!(on_22.contains("printf '%s\\n' 'devbox.example.com ssh-ed25519 AAAAFAKE' > ~/.ssh/known_hosts_devbox.new"));
-        assert!(on_22.contains("Host devbox\n  HostName devbox.example.com\n  Port 22\n  User dev\n  UserKnownHostsFile ~/.ssh/known_hosts_devbox\n  StrictHostKeyChecking yes\n  ServerAliveInterval 30\nMatch all\n# <<< devbox devbox\n"));
+        assert!(on_22.contains("Host devbox\n  HostName devbox.example.com\n  Port 22\n  User dev\n  UserKnownHostsFile ~/.ssh/known_hosts_devbox\n  StrictHostKeyChecking yes\n  ConnectTimeout 15\n  ServerAliveInterval 15\n  ServerAliveCountMax 3\n  SendEnv COLORTERM\nMatch all\n# <<< devbox devbox\n"));
         let on_443 = connect_block("box", "devbox.example.com", 443, "dev", "ssh-ed25519 AAAAFAKE");
         assert!(on_443.contains(
             "'[devbox.example.com]:443 ssh-ed25519 AAAAFAKE' > ~/.ssh/known_hosts_box.new"

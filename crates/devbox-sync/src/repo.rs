@@ -221,6 +221,11 @@ fn assess(
         return Err(result(name, SyncStatus::Skipped, detail));
     }
     if let Some(error) = fetch_error {
+        if gone(error) {
+            let detail =
+                "not on GitHub any more (deleted, or out of this key's reach): left as it is";
+            return Err(result(name, SyncStatus::Skipped, detail));
+        }
         return Err(result(name, SyncStatus::Error, format!("fetch failed: {error}")));
     }
     let Some((branches, expired)) = refs(git, now) else {
@@ -379,6 +384,16 @@ pub(crate) fn update(
 }
 
 /// Fetches everything for one repository; `Some` is why it failed.
+/// Whether a fetch failed because the remote repository does not exist: GitHub says "ERROR:
+/// Repository not found." over SSH and "repository '…' not found" over HTTPS, for one that was
+/// deleted and for one the key cannot see alike. The local copy is the owner's work either way,
+/// so it is not a sync failure: nothing is touched and nothing alerts.
+fn gone(error: &str) -> bool {
+    let error = error.to_ascii_lowercase();
+    error.contains("repository not found")
+        || (error.contains("repository '") && error.contains("' not found"))
+}
+
 pub(crate) fn fetch(system: &dyn System, dir: &Path) -> Option<String> {
     const LIMIT: std::time::Duration = std::time::Duration::from_secs(60);
     match (Git { system, dir }).run_within(LIMIT, &["fetch", "--all", "--prune", "--quiet"]) {
@@ -386,5 +401,20 @@ pub(crate) fn fetch(system: &dyn System, dir: &Path) -> Option<String> {
         Ok(output) if output.timed_out => Some("no answer within 60 s".to_owned()),
         Ok(output) => Some(one_line(&output.error_text(), 200)),
         Err(error) => Some(format!("couldn't run git: {error}")),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn a_repository_github_no_longer_has_is_gone() {
+        let ssh = "ERROR: Repository not found. fatal: Could not read from remote repository. Please make sure you have the correct access rights and the repository exists.";
+        let https = "remote: Repository not found. fatal: repository 'https://github.com/me/old/' not found";
+        assert!(super::gone(ssh));
+        assert!(super::gone(https));
+        assert!(!super::gone(
+            "fatal: unable to access 'https://github.com/me/app/': Could not resolve host: github.com"
+        ));
+        assert!(!super::gone("no answer within 60 s"));
     }
 }

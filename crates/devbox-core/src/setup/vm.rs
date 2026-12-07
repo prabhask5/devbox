@@ -263,15 +263,15 @@ pub(crate) fn provision(
         quoted(&provision.repo)
     );
 
-    // Incus writes a file only into a directory that is there.
+    // Incus makes no directories for a file: every one the bundle has is made first.
     let directories: BTreeSet<String> = FILES
         .iter()
-        .filter_map(|(path, _)| path.split_once('/'))
+        .filter_map(|(path, _)| path.rsplit_once('/'))
         .map(|(directory, _)| format!("{BUNDLE}/{directory}"))
         .collect();
-    let mut make = vec!["mkdir", "-p"];
-    make.extend(directories.iter().map(String::as_str));
-    inside.root(&make, Duration::from_secs(30))?;
+    let mut mkdir = vec!["mkdir", "-p", BUNDLE];
+    mkdir.extend(directories.iter().map(String::as_str));
+    inside.root(&mkdir, Duration::from_secs(30))?;
     inside.root(&["chmod", "700", BUNDLE], Duration::from_secs(30))?;
     for (path, content) in FILES.iter().filter(|(path, _)| *path != "cloud-init.yaml.tmpl") {
         inside.push(path, content.as_bytes(), 0o644)?;

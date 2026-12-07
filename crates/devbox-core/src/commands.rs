@@ -415,7 +415,7 @@ pub fn up(
     let steps = planned.plan.steps.iter().map(|step| usize::from(step.number)).max().unwrap_or(0);
     let mut applying = Applying { out, started: false, steps, task: None };
     let applied = setup::up(system, &options, &mut applying);
-    applying.end(applied.is_err());
+    applying.end(applied.as_ref().map_or(true, |report| report.unverified.is_some()));
     let started = applying.started;
     let report = match applied {
         Ok(report) => report,
@@ -428,7 +428,12 @@ pub fn up(
         Err(error) => return Err(Failed::new(error.to_string())),
     };
     let _ = write!(out, "{}", ui::current().highlight(&render::outcome(&report)));
+    // everything is in place even when the public path does not answer yet: the embedder's part
+    // (a DNS record, a monitor) is done first, then the failure is reported
     let theirs = extras.applied(&report, out).map_err(|why| Failed::of("up", why))?;
+    if let Some(why) = &report.unverified {
+        return Err(Failed { message: format!("devbox up stopped: {why}"), after_steps: true });
+    }
     if first && report.outcome == setup::Outcome::Applied {
         welcome(front, &options.paths, flags.yes, out);
     }
