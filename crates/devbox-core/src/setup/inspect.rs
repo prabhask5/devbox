@@ -20,6 +20,18 @@ fn fetch(system: &dyn System, url: &str) -> Option<Value> {
     serde_json::from_slice(&output.stdout).ok()
 }
 
+/// Like `fetch`, for the gateway on this host: a local listener accepts or refuses at once, so an
+/// address that does not answer within a moment is not this host's, and `status` does not wait on it.
+fn fetch_local(system: &dyn System, url: &str) -> Option<Value> {
+    let curl = Command::new(
+        "curl",
+        ["--silent", "--show-error", "--connect-timeout", "0.05", "--max-time", "2", url],
+    )
+    .timeout(Duration::from_secs(5));
+    let output = system.run(&curl).ok()?;
+    serde_json::from_slice(&output.stdout).ok()
+}
+
 /// The gateway's HTTP address on this host, from its listen address: `:8080` and `0.0.0.0:8080`
 /// are reached on the loopback.
 fn local(listen: &str) -> Option<String> {
@@ -89,7 +101,7 @@ pub fn status(system: &dyn System, options: &StatusOptions) -> Result<StatusRepo
     // something in front of it (Cloudflare Access) that lets only the health through. Health
     // itself is asked publicly, because that is what it reports on.
     let gateway = local(config["gateway"]["listen"].as_str().unwrap_or_default())
-        .and_then(|base| fetch(system, &format!("{base}/__devbox/status")))
+        .and_then(|base| fetch_local(system, &format!("{base}/__devbox/status")))
         .or_else(|| fetch(system, &format!("https://{code_host}/__devbox/status")))
         .unwrap_or(Value::Null);
     let routing_file = config["routing"]["file"].as_str().unwrap_or_default();
