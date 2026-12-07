@@ -93,6 +93,10 @@ Recorded with the evidence and the version it was checked against. Re-check when
 
 **Docker** 29.9.3 and 29.1.3: `docker network inspect <net>` with a format of `.IPAM.Config`'s `Subnet` and `Gateway` prints the subnet and gateway; on a `bridge` network the gateway is the host's address, where Traefik's container reaches the gateway. Without Swarm, Dokploy's `dokploy-network` is such a bridge (`172.18.0.0/16 172.18.0.1`, 29.9.3). Under Docker Swarm (29.1.3, recorded) it is an `overlay`, whose IPAM gateway is not the host's, and `dokploy-traefik` is on a bridge network of the owner's as well; so `up` finds the network from Traefik's container and takes a bridge (ARCHITECTURE.md § Setup, § Outside programs).
 
+**Cloudflare Access** (2026-12-07, on the owner's host): a host behind Access answers an unauthenticated request with `302` to `https://<team>.cloudflareaccess.com/cdn-cgi/access/login/<host>?…`, the gateway's health included; an Access application for a path with a Bypass policy lets that path through. Verify and `doctor` name it.
+
+**GitHub, deleted repositories** (2026-12-07): fetching one over SSH fails with `ERROR: Repository not found.` (over HTTPS, `repository '…' not found`), as for one the key cannot see; sync skips it and keeps the local copy.
+
 **ufw** (from its manual, not yet checked on the server): `ufw show added` lists rules in the words that added them, and `ufw delete <the same words>` removes one, which is how `up` and `down` find and take back devbox's rules.
 
 **Incus** 6.0: recorded answers in `tests/fixtures/incus/`. The state file of a stateful stop is not in the instance's `config/`, and Incus removes it after a restore. If Incus restarts, its socket is replaced. Snapshots (from Incus's REST API definition, not yet checked on the server): `POST /1.0/instances/<name>/snapshots` with `name` and `stateful: false` takes one as an operation, `GET …/snapshots?recursion=1` lists them with `created_at` and `size` in bytes (−1 when the pool cannot say), `DELETE …/snapshots/<snapshot>` deletes one; `snapshots.schedule` is changed without a restart.

@@ -415,6 +415,14 @@ fn public_checks(system: &dyn System, config: &Value, checks: &mut Checks) {
                 Err((problems.join("; "), "each problem names its part")),
             );
         }
+        None if super::behind_access(system, &format!("https://{code}/__devbox/health")) => checks.add(
+            "health",
+            "The gateway is healthy, asked through the public host",
+            Err((
+                format!("https://{code}/__devbox/health is behind Cloudflare Access: its sign-in page answers"),
+                "in Cloudflare Zero Trust, add an Access application for the host's /__devbox/health with a Bypass policy (Everyone); the editor stays behind Access",
+            )),
+        ),
         None => checks.add(
             "health",
             "The gateway is healthy, asked through the public host",
