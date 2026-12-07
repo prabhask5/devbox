@@ -382,6 +382,8 @@ fn a_fresh_host_is_set_up_and_a_second_run_changes_nothing() {
             ("/var/lib/devbox-install/dotfiles.sh", 0o644),
             ("/var/lib/devbox-install/env", 0o600),
             ("/var/lib/devbox-install/install.sh", 0o644),
+            ("/var/lib/devbox-install/mac/bridge", 0o644),
+            ("/var/lib/devbox-install/mac/mac", 0o644),
             ("/var/lib/devbox-install/packages.txt", 0o644),
             ("/var/lib/devbox-install/rex/devbox.lua", 0o644),
             ("/var/lib/devbox-install/root/devbox-root", 0o644),

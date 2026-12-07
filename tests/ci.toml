@@ -90,6 +90,17 @@ name = "budgets"
 setup = ["go", "rust"]
 run = "scripts/ci.sh budgets"
 
+# The Mac bridge and the iOS Simulator, on a Mac; the screenshots are kept to be looked at.
+[[stage]]
+name = "mac"
+on = ["nightly"]
+paths = ["crates/devbox-core/vm/mac/**", "tests/mac/**"]
+runs-on = "macos-26"
+timeout = 30
+run = 'MAC_SHOTS="$PWD/mac-shots" tests/mac/bridge.sh'
+upload = { name = "mac-shots", path = "mac-shots/", when = "always" }
+covers = ["tests/mac/*.sh"]
+
 # Nightly, and on pull requests that change them. Not merge gates for anything else.
 # A minute of fuzzing for everything devbox parses from outside itself.
 [[stage]]

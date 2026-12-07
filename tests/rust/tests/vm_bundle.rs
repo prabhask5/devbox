@@ -178,6 +178,8 @@ fn the_installer_puts_everything_in_its_place_and_can_be_run_again() {
     // The ntfy settings, the user's alone, and not left in the bundle.
     assert_eq!(mode(&vm.home(".config/devbox/ntfy.toml")), 0o600);
     assert!(!vm.path("bundle/ntfy.toml").exists());
+    assert_eq!(mode(&vm.home(".local/bin/mac")), 0o755);
+    assert!(vm.home(".local/lib/devbox/mac-bridge").exists());
     // Rex: devbox's actions, loaded from the init file once.
     assert!(vm.read(".config/rex/devbox.lua").contains("rex.action"));
     assert_eq!(vm.read(".config/rex/init.lua"), "require(\"devbox\")\n");
@@ -222,6 +224,7 @@ fn the_installer_puts_everything_in_its_place_and_can_be_run_again() {
         "apt-get install -y -qq git git-lfs gh ca-certificates curl",
         "apt-get install -y -qq docker.io docker-compose-v2 docker-buildx",
         "usermod -aG docker dev",
+        "usermod -aG kvm dev",
         "npx --yes playwright@latest install-deps chromium webkit firefox",
         "systemctl enable --now code-server@dev",
         "npm install --global --silent --prefix",

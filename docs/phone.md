@@ -32,6 +32,7 @@ Your own Rex Lua (actions, key bindings) goes in your dotfiles, named in `devbox
 | Commits | the author from your dotfiles' git config, else your GitHub name and `noreply` address |
 | Docker | with Compose and Buildx, without `sudo`. One that is there is kept |
 | Eyes | [`playwright-cli`](https://playwright.dev/docs/getting-started-cli) with Chromium and WebKit, and its skill for the agents: they open a page, click through it and look at screenshots of it. A repository's own `npx playwright install` needs no root |
+| iOS | on a Mac you connect: build, simulator, screenshots ([mac.md](mac.md)) |
 | Tools | compilers, Node, Python, search, database clients: [`packages.txt`](../crates/devbox-core/vm/packages.txt). Other toolchains come from your dotfiles ([dotfiles.md](dotfiles.md)) |
 
 `sudo devbox doctor` checks the sign-ins, the author, Docker and the browser, with the fix for each.

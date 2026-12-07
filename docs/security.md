@@ -44,6 +44,8 @@ Secrets are never in logs, `--json` output, status endpoints, the generated cont
 
 What runs in the VM as you can do what you can: agents read your code, use your GitHub token (`repo`, `workflow`, `read:org`) and, through Docker, are as good as root **in the VM**. The boundary is the VM, not the user in it. To give agents less, give devbox a [fine-grained token](https://github.com/settings/personal-access-tokens) for the repositories they may touch (contents, pull requests and workflows: read and write), and protect your default branches with a ruleset.
 
+A Mac you connect ([mac.md](mac.md)) is open to agents as the user who connected it.
+
 ## What devbox does not protect against
 
 - Whoever holds an authorized key is your VM's user: they can do anything you can.

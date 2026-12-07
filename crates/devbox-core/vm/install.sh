@@ -3,7 +3,7 @@
 # as root; running it again changes nothing that is already as it should be.
 #
 # Next to it: `env` (what to install, written by `devbox up`), `units/`, `code-server/`,
-# `agents/`, `rex/`, `root/`, optionally `bin/` (devbox, when it comes from the host instead of a
+# `agents/`, `mac/`, `rex/`, `root/`, optionally `bin/` (devbox, when it comes from the host instead of a
 # release), `github-token` and `ntfy.toml`. `DEVBOX_ROOT` is put in
 # front of the paths outside the user's home, for the tests.
 set -euo pipefail
@@ -73,6 +73,8 @@ done
 getent group docker >/dev/null || groupadd --system docker
 # Without sudo for every command. Terminals that are open get it when the VM next boots.
 usermod -aG docker "$DEVBOX_USER"
+# The same for an Android emulator, where the host lets the VM use its CPU for virtual machines.
+! getent group kvm >/dev/null || usermod -aG kvm "$DEVBOX_USER"
 
 step "browsers for agents"
 # Eyes: playwright-cli opens a page, works it and takes pictures of it, in Chromium or WebKit. It
@@ -154,6 +156,11 @@ elif [ ! -x "$releases/$RELEASE/devbox" ]; then
 fi
 as_user ln -sfn "releases/$RELEASE" "$home/.local/lib/devbox/current"
 as_user ln -sf "$home/.local/lib/devbox/current/devbox" "$home/.local/bin/devbox"
+
+step "mac"
+# A Mac the owner connects, for the iOS Simulator: the command here, and the program for the Mac.
+give -m 755 "$bundle/mac/mac" "$home/.local/bin/mac"
+give -m 644 "$bundle/mac/bridge" "$home/.local/lib/devbox/mac-bridge"
 
 step "agent instructions"
 give -m 644 "$bundle/agents/AGENTS.md" "$home/.config/devbox/AGENTS.md"

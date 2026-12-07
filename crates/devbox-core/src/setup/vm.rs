@@ -1,7 +1,7 @@
 //! What `up` does inside the VM, through Incus: installing everything (`vm/install.sh` and the
 //! files next to it, which are part of this crate) and applying the owner's dotfiles.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 use std::time::Duration;
 
@@ -16,7 +16,7 @@ use crate::system::System;
 const BUNDLE: &str = "/var/lib/devbox-install";
 
 /// The files of the bundle that are the same for every VM: path in the bundle and content.
-const FILES: [(&str, &str); 11] = [
+const FILES: [(&str, &str); 13] = [
     ("install.sh", include_str!("../../vm/install.sh")),
     ("packages.txt", include_str!("../../vm/packages.txt")),
     ("dotfiles.sh", include_str!("../../vm/dotfiles.sh")),
@@ -25,6 +25,8 @@ const FILES: [(&str, &str); 11] = [
     ("units/devbox-alerts.service", include_str!("../../vm/units/devbox-alerts.service")),
     ("root/devbox-root", include_str!("../../vm/root/devbox-root")),
     ("rex/devbox.lua", include_str!("../../vm/rex/devbox.lua")),
+    ("mac/mac", include_str!("../../vm/mac/mac")),
+    ("mac/bridge", include_str!("../../vm/mac/bridge")),
     ("code-server/settings.json", include_str!("../../vm/code-server/settings.json")),
     ("agents/AGENTS.md", include_str!("../../vm/agents/AGENTS.md")),
     ("cloud-init.yaml.tmpl", CLOUD_INIT),
@@ -261,16 +263,15 @@ pub(crate) fn provision(
         quoted(&provision.repo)
     );
 
-    inside.root(
-        &[
-            "mkdir",
-            "-p",
-            &format!("{BUNDLE}/units"),
-            &format!("{BUNDLE}/code-server"),
-            &format!("{BUNDLE}/agents"),
-        ],
-        Duration::from_secs(30),
-    )?;
+    // Incus writes a file only into a directory that is there.
+    let directories: BTreeSet<String> = FILES
+        .iter()
+        .filter_map(|(path, _)| path.split_once('/'))
+        .map(|(directory, _)| format!("{BUNDLE}/{directory}"))
+        .collect();
+    let mut make = vec!["mkdir", "-p"];
+    make.extend(directories.iter().map(String::as_str));
+    inside.root(&make, Duration::from_secs(30))?;
     inside.root(&["chmod", "700", BUNDLE], Duration::from_secs(30))?;
     for (path, content) in FILES.iter().filter(|(path, _)| *path != "cloud-init.yaml.tmpl") {
         inside.push(path, content.as_bytes(), 0o644)?;

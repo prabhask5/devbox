@@ -1,0 +1,105 @@
+#!/usr/bin/env bash
+# A Mac that its owner connected to this devbox, for what Linux cannot do: Xcode, the iOS Simulator.
+set -euo pipefail
+usage() {
+  cat <<'TEXT'
+usage: mac <command>
+  status                   which Mac is connected, its Xcode and what runs on it for you
+  run <command…>           copy this repository there as it is now (what git ignores stays here)
+                           and run the command in the same directory of the copy
+  sim [device type]        boot a simulator named "devbox" (default: the newest iPhone), and only that
+  look <file.png>          a screenshot of it
+  get <path> [to]          bring a file or directory of the copy back
+  clean                    delete the simulator and this repository's copy with all it built
+  bridge                   print the program the owner runs on the Mac to connect it
+TEXT
+}
+state=$HOME/.local/state/devbox/mac
+key=$HOME/.ssh/devbox_mac
+port=${DEVBOX_MAC_PORT:-2299}
+
+on_mac() { ssh -F /dev/null -i "$key" -p "$port" -l "$(cat "$state/user")" -o IdentitiesOnly=yes -o BatchMode=yes \
+  -o UserKnownHostsFile="$state/known_hosts" -o HostKeyAlias=devbox-mac -o StrictHostKeyChecking=yes -o ConnectTimeout=10 -o LogLevel=ERROR "$@"; }
+connected() {
+  [ -s "$state/user" ] && on_mac 127.0.0.1 true 2>/dev/null </dev/null && return
+  cat >&2 <<'TEXT'
+no Mac is connected. The owner connects one that has `ssh devbox`, in a terminal there:
+  bash <(ssh devbox .local/bin/mac bridge)
+TEXT
+  exit 3
+}
+quote() { local word; for word; do printf "'%s' " "${word//\'/\'\\\'\'}"; done; }
+# The Mac's login shell, for the PATH its owner set up; awake while the command runs.
+there() { # there [-t] <script> [argument…]
+  local tty=-T; [ "$1" != -t ] || { tty=-t; shift; }
+  local script='command -v caffeinate >/dev/null && caffeinate -i -w $$ & '$1; shift
+  # shellcheck disable=SC2016 # $SHELL is the Mac's
+  on_mac "$tty" 127.0.0.1 'exec "${SHELL:-/bin/sh}" -lc '"$(quote "exec bash -c $(quote "$script" mac "$@")")"
+}
+repository() { # sets root, inside and copy
+  root=$(git rev-parse --show-toplevel)
+  inside=$(git rev-parse --show-prefix)
+  copy=$(cat "$state/dir")/work/$(basename "$root")-$(printf %s "$root" | sha256sum | cut -c1-8)
+}
+send() {
+  local tmp; tmp=$(mktemp -d)
+  # What git knows or would add, without what was deleted. The list goes along: what it no longer
+  # names is deleted there, and what the Mac built stays, so the next build is a small one.
+  (cd "$root" && git ls-files -z --cached --others --exclude-standard --deduplicate |
+    while IFS= read -r -d '' file; do [ ! -e "$file" ] && [ ! -L "$file" ] || printf '%s\n' "$file"; done) | LC_ALL=C sort >"$tmp/.devbox-files"
+  # shellcheck disable=SC2016 # expanded on the Mac
+  tar -czf - -C "$tmp" .devbox-files -C "$root" --verbatim-files-from -T "$tmp/.devbox-files" |
+    there 'set -e; mkdir -p "$1"; cd "$1"; touch .devbox-files; cp .devbox-files .devbox-before; tar -xzf -
+      LC_ALL=C comm -23 .devbox-before .devbox-files | while IFS= read -r old; do rm -f "$old"; done; rm -f .devbox-before' "$copy"
+  rm -rf "$tmp"
+}
+
+command=${1:-}; [ $# -eq 0 ] || shift
+case $command in
+  bridge)
+    [ -s "$key" ] || { mkdir -p "$HOME/.ssh"; chmod 700 "$HOME/.ssh"; ssh-keygen -q -t ed25519 -N '' -C devbox-mac -f "$key"; }
+    sed "s|@KEY@|$(cat "$key.pub")|" "$HOME/.local/lib/devbox/mac-bridge" ;;
+  hold) # what the Mac runs here for as long as it is connected: who it is, and then nothing
+    mkdir -p "$state"; chmod 700 "$state"
+    printf '%s\n' "$1" >"$state/user"; printf '%s\n' "$2" >"$state/dir"; printf 'devbox-mac %s\n' "$3" >"$state/known_hosts"
+    echo "connected: agents on the devbox can use this Mac"
+    exec cat >/dev/null ;;
+  status)
+    connected
+    # shellcheck disable=SC2016
+    there 'echo "$(id -un)@$(hostname -s): $(sw_vers -productName 2>/dev/null || uname -s) $(sw_vers -productVersion 2>/dev/null)"
+      xcodebuild -version 2>/dev/null | head -1 || echo "no Xcode"; xcrun simctl list devices booted 2>/dev/null | grep Booted || true; du -sh "$1"/work/* 2>/dev/null || true' "$(cat "$state/dir")" ;;
+  run)
+    [ $# -gt 0 ] || { usage >&2; exit 2; }
+    [ "$1" != -- ] || shift
+    connected; repository; send
+    # shellcheck disable=SC2016
+    if [ -t 0 ] && [ -t 1 ]; then there -t 'cd "$1" && shift && exec "$@"' "$copy/$inside" "$@"
+    else there 'cd "$1" && shift && exec "$@"' "$copy/$inside" "$@" </dev/null; fi ;;
+  sim)
+    connected
+    # shellcheck disable=SC2016
+    there 'set -e; xcrun simctl list devices | grep -q "^ *devbox (" || {
+        type=${1:-$(xcrun simctl list devicetypes | sed -n "s/^\(iPhone [0-9][0-9]*\) (.*/\1/p" | sort -t" " -k2n | tail -1)}
+        xcrun simctl create devbox "$type" >/dev/null; echo "made a simulator: $type"; }
+      xcrun simctl bootstatus devbox -b >/dev/null; echo "devbox is booted"' "$@" </dev/null ;;
+  look)
+    [ $# -eq 1 ] || { usage >&2; exit 2; }
+    connected
+    there 'file=$(mktemp -d)/look.png; xcrun simctl io devbox screenshot --type=png "$file" >&2 && cat "$file"; code=$?; rm -rf "$(dirname "$file")"; exit $code' </dev/null >"$1.part" 2>"$1.why" ||
+      { cat "$1.why" >&2; rm -f "$1.part" "$1.why"; echo "no screenshot: is the simulator up? (mac sim)" >&2; exit 1; }
+    rm -f "$1.why"; mv "$1.part" "$1"; echo "$1" ;;
+  get)
+    [ $# -ge 1 ] || { usage >&2; exit 2; }
+    connected; repository
+    mkdir -p "${2:-.}"
+    # shellcheck disable=SC2016
+    there 'cd "$1" && tar -czf - -- "$2"' "$copy/$inside" "$1" </dev/null | tar -xzf - -C "${2:-.}" ;;
+  clean)
+    connected; repository
+    # shellcheck disable=SC2016
+    there 'if command -v xcrun >/dev/null; then xcrun simctl shutdown devbox 2>/dev/null; xcrun simctl delete devbox 2>/dev/null; fi; rm -rf "$1"' "$copy" </dev/null
+    echo "the Mac is as it was" ;;
+  -h | --help | help) usage ;;
+  *) usage >&2; exit 2 ;;
+esac

@@ -1,0 +1,126 @@
+#!/bin/bash
+# Lets the agents on your devbox use this Mac: Xcode, the iOS Simulator, whatever is installed.
+# Printed by `mac bridge` in the VM. On the Mac:
+#
+#   bash <(ssh devbox .local/bin/mac bridge)              until Ctrl-C
+#   bash <(ssh devbox .local/bin/mac bridge) install      whenever the devbox is awake
+#   bash <(ssh devbox .local/bin/mac bridge) uninstall    never again; removes everything it made
+#
+# The Mac calls the devbox, over the same `ssh devbox` you use, so nothing listens on your network
+# and Remote Login stays off: an SSH server of your own user listens on 127.0.0.1 only, lets in one
+# key, the VM's, and is reached through that connection. It never wakes a sleeping devbox by itself.
+set -euo pipefail
+DEVBOX=${DEVBOX:-devbox}                          # the name in ~/.ssh/config
+DIR=${DEVBOX_MAC_DIR:-$HOME/.devbox-mac}
+KEY='@KEY@'                                       # the VM's public key
+PORT=2299                                         # where the VM finds this Mac, on its own 127.0.0.1
+LABEL=dev.devbox.mac
+PLIST=$HOME/Library/LaunchAgents/$LABEL.plist
+SSHD=$(PATH=$PATH:/usr/sbin:/usr/local/sbin command -v sshd) || { echo "there is no sshd here" >&2; exit 1; }
+
+say() { echo "devbox-mac: $*" >&2; }
+
+agree() {
+  [ ! -e "$DIR/agreed" ] || return 0
+  cat >&2 <<TEXT
+This gives the devbox's agents a shell on this computer as $(id -un). They can do what you can:
+read your files, run programs, use what you are signed in to. Building an app runs its code, so
+this cannot be narrowed down to "only Xcode". To keep your own files out of reach, run it in a
+macOS account made for this.
+TEXT
+  if [ "${DEVBOX_MAC_YES:-}" != 1 ]; then
+    printf 'Let the devbox in? [y/N] ' >&2
+    read -r answer </dev/tty
+    case $answer in y | Y | yes) ;; *) echo "Nothing was changed." >&2; exit 1 ;; esac
+  fi
+  mkdir -p "$DIR" && chmod 700 "$DIR" && touch "$DIR/agreed"
+}
+
+# Whether the devbox is awake, asked of its health page, which never wakes it.
+awake() {
+  local host url=${DEVBOX_HEALTH:-}
+  if [ -z "$url" ]; then
+    host=$(ssh -G "$DEVBOX" | sed -n 's/^hostname //p')
+    url=https://code.${host#*.}/__devbox/health
+  fi
+  curl -fsS --max-time 10 "$url" 2>/dev/null | grep -Eq '"vm": *"running"'
+}
+
+serve() { # serve now|when-awake
+  local port first=$1
+  [ -s "$DIR/host_key" ] || ssh-keygen -q -t ed25519 -N '' -C devbox-mac -f "$DIR/host_key"
+  # `restrict`: a shell and nothing else, so this Mac is no way into its network by port forwards.
+  echo "restrict,pty $KEY" >"$DIR/authorized_keys"
+  chmod 600 "$DIR/authorized_keys"
+  port=$((20000 + RANDOM))
+  cat >"$DIR/sshd_config" <<CONFIG
+Port $port
+ListenAddress 127.0.0.1
+HostKey $DIR/host_key
+PidFile $DIR/sshd.pid
+AuthorizedKeysFile $DIR/authorized_keys
+AuthenticationMethods publickey
+PasswordAuthentication no
+KbdInteractiveAuthentication no
+PermitRootLogin prohibit-password
+UsePAM no
+AllowUsers $(id -un)
+CONFIG
+  "$SSHD" -D -e -f "$DIR/sshd_config" 2>"$DIR/sshd.log" &
+  sshd=$!
+  # Open for as long as this runs, so the connection ends when it breaks and not before.
+  rm -f "$DIR/open" && mkfifo "$DIR/open" && exec 3<>"$DIR/open"
+  # Stopping it takes the way in with it: the SSH server, the connection, and what came through.
+  link=
+  trap 'exit 0' INT TERM HUP
+  trap 'set +e; kill $link 2>/dev/null; pkill -P $sshd 2>/dev/null; kill $sshd 2>/dev/null; rm -f "$DIR/open" "$DIR/sshd.pid"' EXIT
+  while kill -0 "$sshd" 2>/dev/null; do
+    if [ "$first" = now ] || awake; then
+      first=
+      ssh -T -o BatchMode=yes -o ExitOnForwardFailure=yes -o ServerAliveInterval=15 -o ServerAliveCountMax=3 \
+        -R "127.0.0.1:$PORT:127.0.0.1:$port" "$DEVBOX" \
+        ".local/bin/mac hold '$(id -un)' '$DIR' '$(cut -d' ' -f1,2 "$DIR/host_key.pub")'" <&3 >&2 &
+      link=$!
+      wait "$link" || true
+      link=
+      say "the connection ended; it comes back when the devbox is awake (Ctrl-C to stop)"
+    fi
+    sleep "${DEVBOX_MAC_PAUSE:-20}" &
+    wait $! || true
+  done
+  say "the SSH server on this Mac ended:"
+  cat "$DIR/sshd.log" >&2
+  return 1
+}
+
+stop_agent() { launchctl bootout "gui/$(id -u)/$LABEL" 2>/dev/null || true; }
+
+case ${1:-} in
+  '') agree; say "connecting (Ctrl-C to stop)"; serve now ;;
+  serve) serve when-awake ;;
+  install)
+    agree
+    ssh -o BatchMode=yes "$DEVBOX" .local/bin/mac bridge >"$DIR/bridge.new" && mv "$DIR/bridge.new" "$DIR/bridge"
+    mkdir -p "$(dirname "$PLIST")"
+    cat >"$PLIST" <<XML
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+  <key>Label</key><string>$LABEL</string>
+  <key>ProgramArguments</key><array><string>/bin/bash</string><string>$DIR/bridge</string><string>serve</string></array>
+  <key>EnvironmentVariables</key><dict><key>DEVBOX</key><string>$DEVBOX</string><key>DEVBOX_MAC_DIR</key><string>$DIR</string></dict>
+  <key>RunAtLoad</key><true/><key>KeepAlive</key><true/>
+  <key>StandardErrorPath</key><string>$DIR/bridge.log</string>
+</dict></plist>
+XML
+    stop_agent
+    launchctl bootstrap "gui/$(id -u)" "$PLIST"
+    say "installed: this Mac is there for the devbox whenever both are awake" ;;
+  uninstall)
+    stop_agent
+    rm -f "$PLIST"
+    if command -v xcrun >/dev/null; then xcrun simctl delete devbox 2>/dev/null || true; fi
+    rm -rf "$DIR"
+    say "removed" ;;
+  *) echo "usage: bridge [install | uninstall]" >&2; exit 2 ;;
+esac
