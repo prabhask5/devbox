@@ -1,7 +1,7 @@
 //! What `up` does inside the VM, through Incus: installing everything (`vm/install.sh` and the
 //! files next to it, which are part of this crate) and applying the owner's dotfiles.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 use std::time::Duration;
 
@@ -258,16 +258,15 @@ pub(crate) fn provision(
         quoted(&provision.repo)
     );
 
-    inside.root(
-        &[
-            "mkdir",
-            "-p",
-            &format!("{BUNDLE}/units"),
-            &format!("{BUNDLE}/code-server"),
-            &format!("{BUNDLE}/agents"),
-        ],
-        Duration::from_secs(30),
-    )?;
+    // Incus makes no directories for a file: every one the bundle has is made first.
+    let directories: BTreeSet<String> = FILES
+        .iter()
+        .filter_map(|(path, _)| path.rsplit_once('/'))
+        .map(|(directory, _)| format!("{BUNDLE}/{directory}"))
+        .collect();
+    let mut mkdir = vec!["mkdir", "-p", BUNDLE];
+    mkdir.extend(directories.iter().map(String::as_str));
+    inside.root(&mkdir, Duration::from_secs(30))?;
     inside.root(&["chmod", "700", BUNDLE], Duration::from_secs(30))?;
     for (path, content) in FILES.iter().filter(|(path, _)| *path != "cloud-init.yaml.tmpl") {
         inside.push(path, content.as_bytes(), 0o644)?;

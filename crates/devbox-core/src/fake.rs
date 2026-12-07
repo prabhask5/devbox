@@ -127,6 +127,24 @@ pub struct FakeIncus {
     pub recorded: Option<(u16, String)>,
     operations: BTreeMap<String, Value>,
     outputs: BTreeMap<String, String>,
+    /// The directories made in the instances: instance and path.
+    directories: BTreeSet<(String, String)>,
+}
+
+/// The directories a command makes: `mkdir -p <path>…`, or the same in `sh -c` for one path
+/// under `$HOME`, which are the ways devbox makes them.
+fn made_directories(command: &[String], home: &str) -> Vec<String> {
+    let words: Vec<&str> = command.iter().map(String::as_str).collect();
+    match words.as_slice() {
+        ["mkdir", "-p", paths @ ..] => paths.iter().map(|path| (*path).to_owned()).collect(),
+        ["sh", "-c", script] => script
+            .strip_prefix("mkdir -p \"$HOME/")
+            .and_then(|rest| rest.strip_suffix('"'))
+            .map(|path| format!("{home}/{path}"))
+            .into_iter()
+            .collect(),
+        _ => Vec::new(),
+    }
 }
 
 impl FakeIncus {
@@ -157,7 +175,14 @@ impl FakeIncus {
             recorded: None,
             operations: BTreeMap::new(),
             outputs: BTreeMap::new(),
+            directories: BTreeSet::new(),
         }
+    }
+
+    /// Whether the directory `path` is in the instance: it was made, or something is in it.
+    fn has_directory(&self, name: &str, instance: &FakeInstance, path: &str) -> bool {
+        let made = self.directories.iter().filter(|(of, _)| of == name).map(|(_, made)| made);
+        made.chain(instance.files.keys()).any(|there| Path::new(there).starts_with(path))
     }
 
     fn describe(&self, name: &str, instance: &FakeInstance) -> Value {
@@ -370,6 +395,12 @@ impl FakeIncus {
                             (Some(program), _) => program(&command),
                             (None, _) => (0, String::new(), String::new()),
                         };
+                        if code == 0 {
+                            let home = body["environment"]["HOME"].as_str().unwrap_or("/root");
+                            for made in made_directories(&command, home) {
+                                self.directories.insert((name.clone(), made));
+                            }
+                        }
                         let run = self.outputs.len();
                         let log = |stream: &str| {
                             format!("/1.0/instances/{name}/logs/exec-output/exec_{run}.{stream}")
@@ -429,8 +460,15 @@ impl FakeIncus {
                             mode,
                             owner: (id("X-Incus-uid"), id("X-Incus-gid")),
                         };
-                        instance.files.insert(file_path(), pushed);
-                        ok(Value::Null)
+                        let target = file_path();
+                        let parent = target.rsplit_once('/').map_or("", |(parent, _)| parent);
+                        // As Incus does: it makes no directories for a file.
+                        if self.has_directory(&name, &instance, parent) {
+                            instance.files.insert(target, pushed);
+                            ok(Value::Null)
+                        } else {
+                            error(404, "Not Found")
+                        }
                     }
                     ("GET", ["files"]) => match instance.files.get(&file_path()) {
                         Some(file) => return (200, file.data.clone()),

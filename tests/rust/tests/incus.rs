@@ -116,6 +116,7 @@ fn programs_run_inside_and_files_go_in_and_out() {
         );
         incus.inside = Some(Box::new(|command| match command {
             [program, ..] if program == "id" => (0, "uid=1000(dev)\n".to_owned(), String::new()),
+            [program, ..] if program == "mkdir" => (0, String::new(), String::new()),
             _ => (3, String::new(), "no such thing\n".to_owned()),
         }));
     });
@@ -134,15 +135,23 @@ fn programs_run_inside_and_files_go_in_and_out() {
         .unwrap();
     assert_eq!((failed.code, failed.stderr.as_str()), (3, "no such thing\n"));
 
-    client
-        .push_file(
+    let push = || {
+        client.push_file(
             "devbox",
             "/home/dev/.config/devbox/hub secrets.toml",
             b"FAKE",
             0o600,
             (1000, 1000),
         )
-        .unwrap();
+    };
+    // Incus makes no directories for a file.
+    assert_eq!(
+        push().unwrap_err().to_string(),
+        "Incus: /home/dev/.config/devbox/hub secrets.toml cannot be written in devbox"
+    );
+    let mkdir = ["mkdir", "-p", "/home/dev/.config/devbox"].map(str::to_owned).to_vec();
+    client.exec("devbox", &Exec { command: mkdir.clone(), ..Exec::default() }).unwrap();
+    push().unwrap();
     assert_eq!(
         client.pull_file("devbox", "/home/dev/.config/devbox/hub secrets.toml").unwrap().as_deref(),
         Some(&b"FAKE"[..])
@@ -156,7 +165,8 @@ fn programs_run_inside_and_files_go_in_and_out() {
             instance.executed,
             [
                 (vec!["id".to_owned(), "-u".to_owned()], Some(1000)),
-                (vec!["false".to_owned()], None)
+                (vec!["false".to_owned()], None),
+                (mkdir, None)
             ]
         );
     });
