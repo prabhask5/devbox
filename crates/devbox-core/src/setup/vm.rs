@@ -234,6 +234,17 @@ pub(crate) fn provision(
 ) -> Result<(), SetupError> {
     let inside = Inside { incus, instance: &desired.instance };
     inside.ready(system)?;
+    // The VM's clock first: one started from its saved memory other than by the gateway's wake
+    // (`incus start`) keeps the time it went to sleep at until NTP's next poll, and apt refuses
+    // package lists from "the future". The host's clock is the VM's (the gateway's wake sets it too).
+    let now = system.now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_secs();
+    let clock = inside.root(&["date", "-u", "-s", &format!("@{now}")], Duration::from_secs(30))?;
+    if clock.code != 0 {
+        return fail(format!(
+            "setting the VM's clock to the host's failed (exit code {})",
+            clock.code
+        ));
+    }
     // The installer runs as root for the user: there must be one.
     inside.find_user(&desired.user)?;
 
