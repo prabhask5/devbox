@@ -562,6 +562,29 @@ fn what_others_pushed_to_the_dotfiles_is_taken_in_before_pushing() {
 }
 
 #[test]
+fn a_context_another_machine_pushed_gives_way_to_the_one_just_written() {
+    let home = home();
+    let dir = dotfiles(&home);
+    let _ = home.s.git(&home.s.seed("dotfiles"), &["pull", "--quiet"]);
+    // another devbox wrote its context first, and this checkout has never seen it
+    home.s.push_upstream("dotfiles", "main", "context/README.md", "an older context\n");
+    home.s.push_upstream("dotfiles", "main", "context/me.md", "from the other machine\n");
+
+    let (_, out, _) = home.s.devbox(&["context", "--no-ai", "--commit"]);
+    assert_eq!(out, "context updated and pushed\n");
+    assert_eq!(
+        pushed(&home),
+        "context: auto-update\nupstream: context/me.md\nupstream: context/README.md\ndotfiles\nfirst"
+    );
+    for file in ["context/README.md", "context/me.md"] {
+        let upstream = home.s.git(&home.s.remote("dotfiles"), &["show", &format!("main:{file}")]);
+        let written = std::fs::read_to_string(dir.join(file)).unwrap();
+        assert_eq!(upstream, written.trim_end(), "{file}: the newest context is upstream");
+    }
+    assert_eq!(home.s.git(&dir, &["status", "--porcelain"]), "");
+}
+
+#[test]
 fn the_manifest_can_turn_commits_off_and_without_a_repository_there_is_none() {
     let home = home();
     let dir = dotfiles(&home);

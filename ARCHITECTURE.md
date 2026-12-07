@@ -124,7 +124,7 @@ There are two programs and no deploy pipeline: `devbox up` installs both, on the
 
 ## Context
 
-`crates/devbox-context`, from v1 without the hub's inputs. Deterministic (absolute dates, fixed orderings, a file written only when its content differs); redaction runs over every file before it is written and over the AI's answer; `git log` reads `--branches --remotes` only; commits take only the context path, and a push happens only when every unpushed commit is a `context: auto-update`. The summary runs the owner's `claude -p` at most once in 20 h, and only when the facts changed.
+`crates/devbox-context`, from v1 without the hub's inputs. Deterministic (absolute dates, fixed orderings, a file written only when its content differs); redaction runs over every file before it is written and over the AI's answer; `git log` reads `--branches --remotes` only; commits take only the context path, and a push happens only when every unpushed commit is a `context: auto-update`. Those commits are rebased onto upstream with `-X theirs` (in a rebase, the commit replayed): a clash in the context is only ever another machine's older context, so the newest wins. The summary runs the owner's `claude -p` at most once in 20 h, and only when the facts changed.
 
 ## Setup
 
