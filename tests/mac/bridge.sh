@@ -23,7 +23,7 @@ export DEVBOX_MAC_PORT=2299
 ssh-keygen -q -t ed25519 -N '' -f "$work/vm_host"; ssh-keygen -q -t ed25519 -N '' -f "$work/owner"
 cp "$work/owner.pub" "$work/owners"; chmod 600 "$work/owners"
 vmport=$((10000 + RANDOM % 9000))
-printf '#!/bin/sh\nexport HOME=%s; cd "$HOME"; exec sh -c "$SSH_ORIGINAL_COMMAND"\n' "$vm" >"$work/enter"; chmod 755 "$work/enter"
+printf '#!/bin/sh\nexport HOME=%s; cd "$HOME"; PATH=$HOME/.local/bin:$PATH; exec sh -c "$SSH_ORIGINAL_COMMAND"\n' "$vm" >"$work/enter"; chmod 755 "$work/enter"
 printf '%s\n' "Port $vmport" "ListenAddress 127.0.0.1" "HostKey $work/vm_host" "PidFile none" "AuthorizedKeysFile $work/owners" "UsePAM no" "StrictModes no" "ForceCommand $work/enter" >"$work/vm_sshd"
 "$sshd" -D -e -f "$work/vm_sshd" 2>"$work/vm_sshd.log" & pids+=($!)
 # The owner's `ssh devbox`, which the bridge uses by name, and a health page that says "asleep".
@@ -41,9 +41,9 @@ fi
 in_vm() { env HOME="$vm" PATH="$work/linux:$PATH" "$vm/.local/bin/mac" "$@"; }
 
 # Nobody connected yet: said so, with how.
-out=$(in_vm status 2>&1) && fail "status without a Mac"; grep -q 'bash <(ssh devbox .local/bin/mac bridge)' <<<"$out" || fail "$out"
+out=$(in_vm status 2>&1) && fail "status without a Mac"; grep -q 'bash <(ssh devbox mac bridge)' <<<"$out" || fail "$out"
 
-"$work/bin/ssh" devbox .local/bin/mac bridge >"$work/bridge"
+"$work/bin/ssh" devbox mac bridge >"$work/bridge"
 bridge() { exec env PATH="$work/bin:$PATH" DEVBOX_MAC_DIR="$work/mac" DEVBOX_MAC_YES=1 DEVBOX_MAC_PAUSE=1 DEVBOX_HEALTH="file://$work/health" bash "$work/bridge" "$@"; }
 # In the background it waits for a devbox that is awake, and does not wake it.
 mkdir -p "$work/mac"; chmod 700 "$work/mac"

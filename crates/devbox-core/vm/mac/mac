@@ -24,7 +24,7 @@ connected() {
   [ -s "$state/user" ] && on_mac 127.0.0.1 true 2>/dev/null </dev/null && return
   cat >&2 <<'TEXT'
 no Mac is connected. The owner connects one that has `ssh devbox`, in a terminal there:
-  bash <(ssh devbox .local/bin/mac bridge)
+  bash <(ssh devbox mac bridge)
 TEXT
   exit 3
 }

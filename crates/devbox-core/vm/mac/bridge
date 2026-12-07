@@ -2,9 +2,9 @@
 # Lets the agents on your devbox use this Mac: Xcode, the iOS Simulator, whatever is installed.
 # Printed by `mac bridge` in the VM. On the Mac:
 #
-#   bash <(ssh devbox .local/bin/mac bridge)              until Ctrl-C
-#   bash <(ssh devbox .local/bin/mac bridge) install      whenever the devbox is awake
-#   bash <(ssh devbox .local/bin/mac bridge) uninstall    never again; removes everything it made
+#   bash <(ssh devbox mac bridge)              until Ctrl-C
+#   bash <(ssh devbox mac bridge) install      whenever the devbox is awake
+#   bash <(ssh devbox mac bridge) uninstall    never again; removes everything it made
 #
 # The Mac calls the devbox, over the same `ssh devbox` you use, so nothing listens on your network
 # and Remote Login stays off: an SSH server of your own user listens on 127.0.0.1 only, lets in one
@@ -79,7 +79,7 @@ CONFIG
       first=
       ssh -T -o BatchMode=yes -o ExitOnForwardFailure=yes -o ServerAliveInterval=15 -o ServerAliveCountMax=3 \
         -R "127.0.0.1:$PORT:127.0.0.1:$port" "$DEVBOX" \
-        ".local/bin/mac hold '$(id -un)' '$DIR' '$(cut -d' ' -f1,2 "$DIR/host_key.pub")'" <&3 >&2 &
+        "mac hold '$(id -un)' '$DIR' '$(cut -d' ' -f1,2 "$DIR/host_key.pub")'" <&3 >&2 &
       link=$!
       wait "$link" || true
       link=
@@ -100,7 +100,7 @@ case ${1:-} in
   serve) serve when-awake ;;
   install)
     agree
-    ssh -o BatchMode=yes "$DEVBOX" .local/bin/mac bridge >"$DIR/bridge.new" && mv "$DIR/bridge.new" "$DIR/bridge"
+    ssh -o BatchMode=yes "$DEVBOX" mac bridge >"$DIR/bridge.new" && mv "$DIR/bridge.new" "$DIR/bridge"
     mkdir -p "$(dirname "$PLIST")"
     cat >"$PLIST" <<XML
 <?xml version="1.0" encoding="UTF-8"?>

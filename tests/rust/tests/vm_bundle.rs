@@ -180,6 +180,12 @@ fn the_installer_puts_everything_in_its_place_and_can_be_run_again() {
     assert!(!vm.path("bundle/ntfy.toml").exists());
     assert_eq!(mode(&vm.home(".local/bin/mac")), 0o755);
     assert!(vm.home(".local/lib/devbox/mac-bridge").exists());
+    // Found from a shell that is not a login shell, too.
+    assert_eq!(
+        std::fs::read_link(vm.path("root/usr/local/bin/mac")).unwrap(),
+        vm.home(".local/bin/mac")
+    );
+    assert!(vm.path("root/usr/local/bin/playwright-cli").is_symlink());
     // Rex: devbox's actions, loaded from the init file once.
     assert!(vm.read(".config/rex/devbox.lua").contains("rex.action"));
     assert_eq!(vm.read(".config/rex/init.lua"), "require(\"devbox\")\n");
@@ -362,6 +368,20 @@ fn the_example_dotfiles_are_applied_as_their_manifest_says() {
     assert_eq!(manifest.warnings, [] as [&str; 0]);
     vm.write("bundle/dotfiles.env", "PACKAGES='fd-find htop'\nINSTALL='install.sh'\nBASHRC='bashrc'\nGITCONFIG='gitconfig'\nSETTINGS='code-server/settings.json'\nKEYBINDINGS='code-server/keybindings.json'\nEXTENSIONS='code-server/extensions.txt'\nINSTRUCTIONS='agents/AGENTS.md'\nCONTEXT_DIR='context'\nREX_ACTIONS='rex/actions.lua'\n");
     std::fs::write(vm.home(".bashrc"), "# the distribution's own\n").unwrap();
+    // Commands of the owner's: one that is new, one the system has, one somebody put there.
+    for name in ["mine", "systems", "theirs"] {
+        vm.write(&format!("home/.local/bin/{name}"), "#!/bin/sh\n");
+        assert!(
+            Command::new("chmod")
+                .arg("755")
+                .arg(vm.home(&format!(".local/bin/{name}")))
+                .status()
+                .unwrap()
+                .success()
+        );
+    }
+    vm.write("root/usr/bin/systems", "the system's\n");
+    vm.write("root/usr/local/bin/theirs", "somebody's\n");
 
     for run in 1..=2 {
         let (ok, out) = vm.run("dotfiles.sh");
@@ -400,6 +420,11 @@ fn the_example_dotfiles_are_applied_as_their_manifest_says() {
             dotfiles.join("rex/actions.lua")
         );
         assert_eq!(vm.read(".config/rex/init.lua"), "require(\"devbox\")\nrequire(\"dotfiles\")\n");
+        // The owner's commands are found from every shell, and nothing else is hidden by them.
+        let pinned = vm.path("root/usr/local/bin");
+        assert_eq!(std::fs::read_link(pinned.join("mine")).unwrap(), vm.home(".local/bin/mine"));
+        assert!(!pinned.join("systems").exists());
+        assert_eq!(std::fs::read_to_string(pinned.join("theirs")).unwrap(), "somebody's\n");
         // The install hook runs on every provisioning, as the user.
         assert_eq!(vm.read(".local/share/example/runs").lines().count(), run);
     }

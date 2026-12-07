@@ -33,6 +33,20 @@ give() {
     as_user mv -f "$dest.new" "$dest"
   done
 }
+# Links a command of ~/.local/bin into /usr/local/bin, so that it is found from every shell: only a
+# login shell has ~/.local/bin on its PATH, and `ssh devbox '<command>'`, scripts and agents often
+# run without one. A name the system has, or somebody else put there, is left alone.
+pin() { # pin <name>
+  local link=${DEVBOX_ROOT:-}/usr/local/bin/$1
+  [ -x "$home/.local/bin/$1" ] && [ ! -e "${DEVBOX_ROOT:-}/usr/bin/$1" ] || return 0
+  if [ -L "$link" ]; then
+    case $(readlink "$link") in "$home"/*) ;; *) return 0 ;; esac
+  elif [ -e "$link" ]; then
+    return 0
+  fi
+  mkdir -p "${link%/*}"
+  ln -sfn "$home/.local/bin/$1" "$link"
+}
 step() { echo "== $*"; }
 
 step "packages"
@@ -59,6 +73,7 @@ apt-get install -y -qq $(sed 's/#.*//' "$bundle/packages.txt") >/dev/null
 as_user mkdir -p "$home/.local/bin"
 for pair in fd:fdfind bat:batcat; do
   [ -e "$home/.local/bin/${pair%:*}" ] || as_user ln -sfn "/usr/bin/${pair#*:}" "$home/.local/bin/${pair%:*}"
+  pin "${pair%:*}"
 done
 # Node for the agents that come from npm and for the browsers' libraries. One that is there is kept.
 command -v npm >/dev/null || apt-get install -y -qq nodejs npm >/dev/null
@@ -101,6 +116,7 @@ export PLAYWRIGHT_MCP_BROWSER
 exec "$HOME/.local/lib/devbox/browser/node_modules/.bin/playwright-cli" "$@"
 CLI
   chmod 755 "$home/.local/bin/playwright-cli"
+  pin playwright-cli
 else
   echo "the browsers could not be installed"
 fi
@@ -160,6 +176,7 @@ as_user ln -sf "$home/.local/lib/devbox/current/devbox" "$home/.local/bin/devbox
 step "mac"
 # A Mac the owner connects, for the iOS Simulator: the command here, and the program for the Mac.
 give -m 755 "$bundle/mac/mac" "$home/.local/bin/mac"
+pin mac
 give -m 644 "$bundle/mac/bridge" "$home/.local/lib/devbox/mac-bridge"
 
 step "agent instructions"
