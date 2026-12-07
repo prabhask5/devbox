@@ -145,6 +145,12 @@
       "title": "Docker runs, without sudo"
     },
     {
+      "detail": "playwright-cli is installed",
+      "id": "browser",
+      "result": "ok",
+      "title": "Agents can open and look at web pages"
+    },
+    {
       "detail": "from the bridge only",
       "id": "ssh-upstream",
       "result": "ok",

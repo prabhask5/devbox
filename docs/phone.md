@@ -31,10 +31,10 @@ Your own Rex Lua (actions, key bindings) goes in your dotfiles, named in `devbox
 | GitHub | `gh`, from GitHub's own package repository, and `git` over HTTPS, signed in with the host's token. The token needs the scopes `repo`, `workflow` and `read:org`; on a terminal `devbox up` asks for a new one when it lacks them or has expired. Without an SSH key in the VM, `git@github.com:` addresses go over HTTPS too |
 | Commits | the author from your dotfiles' git config, else your GitHub name and `noreply` address |
 | Docker | with Compose and Buildx, without `sudo`. One that is there is kept |
-| Browsers | the system libraries of Chromium and WebKit; `npx playwright install` in a repository fetches the browser itself, without root |
+| Eyes | [`playwright-cli`](https://playwright.dev/docs/getting-started-cli) with Chromium and WebKit, and its skill for the agents: they open a page, click through it and look at screenshots of it. A repository's own `npx playwright install` needs no root |
 | Tools | compilers, Node, Python, search, database clients: [`packages.txt`](../crates/devbox-core/vm/packages.txt). Other toolchains come from your dotfiles ([dotfiles.md](dotfiles.md)) |
 
-`sudo devbox doctor` checks the sign-ins, the author and Docker, with the fix for each.
+`sudo devbox doctor` checks the sign-ins, the author, Docker and the browser, with the fix for each.
 
 ## While the VM wakes
 

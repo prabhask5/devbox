@@ -74,11 +74,34 @@ getent group docker >/dev/null || groupadd --system docker
 # Without sudo for every command. Terminals that are open get it when the VM next boots.
 usermod -aG docker "$DEVBOX_USER"
 
-step "browser libraries"
-# What Chromium and WebKit need from the system, so that an agent can open what it builds: each
-# repository's own `playwright install` then needs no root. Not worth stopping for.
-npx --yes playwright@latest install-deps chromium webkit >/dev/null 2>&1 ||
-  echo "the browsers' libraries could not be installed; in a repository: npx playwright install --with-deps"
+step "browsers for agents"
+# Eyes: playwright-cli opens a page, works it and takes pictures of it, in Chromium or WebKit. It
+# and its browsers belong together, so they have a directory of their own, where `devbox maintain`
+# (npm update) does not move one without the other. The libraries from the system also serve each
+# repository's own `playwright install`, which then needs no root. Not worth stopping for:
+# `devbox doctor` says when it is missing.
+browser=$home/.local/lib/devbox/browser
+browsers() {
+  npx --yes playwright@latest install-deps chromium webkit firefox >/dev/null &&
+    as_user mkdir -p "$browser" &&
+    as_user npm install --silent --no-fund --no-audit --prefix "$browser" @playwright/cli@latest axe-core@latest >/dev/null &&
+    as_user "$browser/node_modules/.bin/playwright-cli" install-browser chromium >/dev/null &&
+    as_user "$browser/node_modules/.bin/playwright-cli" install-browser webkit >/dev/null &&
+    as_user "$browser/node_modules/.bin/playwright-cli" install --skills=claude --global >/dev/null &&
+    as_user "$browser/node_modules/.bin/playwright-cli" install --skills=agents --global >/dev/null
+}
+if browsers; then
+  # Left to itself it looks for Google Chrome, which is not here.
+  as_user tee "$home/.local/bin/playwright-cli" >/dev/null <<'CLI'
+#!/bin/sh
+PLAYWRIGHT_MCP_BROWSER=${PLAYWRIGHT_MCP_BROWSER:-chromium}
+export PLAYWRIGHT_MCP_BROWSER
+exec "$HOME/.local/lib/devbox/browser/node_modules/.bin/playwright-cli" "$@"
+CLI
+  chmod 755 "$home/.local/bin/playwright-cli"
+else
+  echo "the browsers could not be installed"
+fi
 
 step "code-server"
 command -v code-server >/dev/null || curl -fsSL https://code-server.dev/install.sh | sh >/dev/null

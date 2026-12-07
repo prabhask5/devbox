@@ -211,6 +211,7 @@ as timeout 20 claude auth status >/dev/null 2>&1 && echo "login_claude=yes" || e
 as timeout 20 gh auth status >/dev/null 2>&1 && echo "github=yes" || echo "github=no"
 as git -C "$h" config user.email >/dev/null 2>&1 && echo "git_author=yes" || echo "git_author=no"
 as timeout 20 docker info >/dev/null 2>&1 && echo "docker=yes" || echo "docker=no"
+[ -x "$h/.local/bin/playwright-cli" ] && echo "browser=yes" || echo "browser=no"
 echo "sync=$(grep -s -- '--- sync done' "$h/.local/state/devbox/sync.log" | tail -n 1 | cut -d' ' -f1)"
 echo "context=$(cat "$h/.local/state/devbox/context-last-run" 2>/dev/null)"
 if [ -d "$h/dotfiles/.git" ]; then echo "dotfiles=$(as git -C "$h/dotfiles" status --porcelain | wc -l | tr -d ' ') $(as git -C "$h/dotfiles" rev-list --count '@{u}..HEAD' 2>/dev/null || echo 0)"; fi
@@ -617,6 +618,17 @@ fn agent_checks<'a>(
         value("docker") == "yes",
         value("docker"),
         "run `devbox up` again; in the VM: `sudo systemctl status docker`",
+    );
+    checks.check(
+        "browser",
+        "Agents can open and look at web pages",
+        value("browser") == "yes",
+        if value("browser") == "yes" {
+            "playwright-cli is installed"
+        } else {
+            "playwright-cli is not installed"
+        },
+        "in the VM: `sudo bash /var/lib/devbox-install/install.sh` shows why it fails",
     );
 }
 

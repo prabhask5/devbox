@@ -803,6 +803,7 @@ fn doctor_checks_every_part_and_says_how_to_fix_what_fails() {
                 .replace("github=yes", "github=no")
                 .replace("git_author=yes", "git_author=no")
                 .replace("docker=yes", "docker=no")
+                .replace("browser=yes", "browser=no")
                 .replace("context_timer=active", "context_timer=inactive");
             (0, report, String::new())
         }));
@@ -846,6 +847,7 @@ fn doctor_checks_every_part_and_says_how_to_fix_what_fails() {
             "github",
             "git-author",
             "docker",
+            "browser",
             "dotfiles"
         ]
     );

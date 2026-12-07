@@ -31,6 +31,8 @@
       fix: in the VM: `git config --global user.email <address>`, or put it in your dotfiles' gitconfig
   ✗ Docker runs, without sudo — no
       fix: run `devbox up` again; in the VM: `sudo systemctl status docker`
+  ✗ Agents can open and look at web pages — playwright-cli is not installed
+      fix: in the VM: `sudo bash /var/lib/devbox-install/install.sh` shows why it fails
   ✓ The VM lets the gateway's SSH key in — from the bridge only
   ✓ The VM's SSH host key is the one the gateway connects to — recorded in the host config
   ✓ The repositories have been synced — 2026-09-21T14:00:00Z
@@ -38,4 +40,4 @@
   ✗ The dotfiles are committed and pushed — 2 uncommitted file(s), 1 unpushed commit(s)
       fix: in the VM: commit and push in ~/dotfiles, so a rebuilt devbox starts from the same setup
 
-10 checks failed.
+11 checks failed.

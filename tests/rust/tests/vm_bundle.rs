@@ -220,7 +220,7 @@ fn the_installer_puts_everything_in_its_place_and_can_be_run_again() {
         "apt-get install -y -qq git git-lfs gh ca-certificates curl",
         "apt-get install -y -qq docker.io docker-compose-v2 docker-buildx",
         "usermod -aG docker dev",
-        "npx --yes playwright@latest install-deps chromium webkit",
+        "npx --yes playwright@latest install-deps chromium webkit firefox",
         "systemctl enable --now code-server@dev",
         "npm install --global --silent --prefix",
         "gh auth login --with-token",
@@ -272,6 +272,8 @@ fn agents_can_commit_and_push_and_what_the_owner_set_up_stays() {
         "curl",
         "case \"$2\" in https://cli.github.com/*) echo FAKE-keyring > \"$4\" ;; *) exit 22 ;; esac",
     );
+    // npm install --prefix <dir> …: a playwright-cli that writes down what it is asked.
+    vm.stub("npm", "echo \"npm $*\" >> \"$CALLS\"\nwhile [ $# -gt 0 ]; do [ \"$1\" = --prefix ] && dir=$2; shift; done\ncase \"$dir\" in */devbox/browser) ;; *) exit 0 ;; esac\nmkdir -p \"$dir/node_modules/.bin\"\nprintf '#!/bin/sh\\necho \"playwright-cli $* on ${PLAYWRIGHT_MCP_BROWSER:-unset}\" >> \"$CALLS\"\\n' > \"$dir/node_modules/.bin/playwright-cli\"\nchmod 755 \"$dir/node_modules/.bin/playwright-cli\"");
     for _ in 0..2 {
         vm.write("bundle/github-token", "FAKE-github-token\n");
         let (ok, out) = vm.run("install.sh");
@@ -290,6 +292,26 @@ fn agents_can_commit_and_push_and_what_the_owner_set_up_stays() {
         );
     }
 
+    // Eyes: the tool with its browsers and its skill, and a command that opens Chromium.
+    let calls = vm.calls();
+    for call in [
+        "playwright-cli install-browser chromium on",
+        "playwright-cli install-browser webkit on",
+        "playwright-cli install --skills=claude --global on",
+    ] {
+        assert!(calls.contains(call), "{call}\n{calls}");
+    }
+    let command = vm.home(".local/bin/playwright-cli");
+    assert_eq!(mode(&command), 0o755);
+    let ran = Command::new(&command)
+        .args(["open", "http://localhost:3000"])
+        .env("HOME", vm.path("home"))
+        .env("CALLS", vm.path("calls"))
+        .env_remove("PLAYWRIGHT_MCP_BROWSER")
+        .status();
+    assert!(ran.unwrap().success());
+    assert!(vm.calls().ends_with("playwright-cli open http://localhost:3000 on chromium\n"));
+
     let theirs = provisioned();
     theirs.stub("gh", github);
     theirs.write("home/.gitconfig", "[user]\n\temail = me@example.com\n\tname = Me\n");
@@ -299,12 +321,13 @@ fn agents_can_commit_and_push_and_what_the_owner_set_up_stays() {
     theirs.write("root/usr/bin/docker", "#!/bin/sh\n");
     let docker = theirs.path("root/usr/bin/docker");
     assert!(Command::new("chmod").arg("755").arg(&docker).status().unwrap().success());
-    // The browsers' libraries are worth a line, not a failure.
+    // Browsers that cannot be installed are worth a line, not a failure.
     theirs.stub("npx", "exit 1");
     let (ok, out) = theirs.run("install.sh");
-    assert!(ok && out.contains("the browsers' libraries could not be installed"), "{out}");
+    assert!(ok && out.contains("the browsers could not be installed"), "{out}");
     assert_eq!(theirs.read(".gitconfig"), "[user]\n\temail = me@example.com\n\tname = Me\n");
     assert!(!theirs.path("root/etc/apt/sources.list.d/github-cli.list").exists());
+    assert!(!theirs.home(".local/bin/playwright-cli").exists(), "doctor looks for it");
     assert!(!theirs.calls().contains("docker.io"), "{}", theirs.calls());
 }
 

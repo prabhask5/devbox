@@ -7,5 +7,5 @@ This machine is a devbox: a development VM that sleeps when idle and wakes on de
 - When you need a decision, ask: the owner is notified on their phone and can answer there.
 - GitHub: `git push` and `gh` are signed in as the owner when they gave devbox a token (`gh auth status`). Work on a branch, push it, open the pull request with `gh pr create`, and follow its checks with `gh pr checks --watch`.
 - Docker runs here, with Compose and Buildx, without `sudo`. Remove the containers and images you made when you are done: the disk is small.
-- Browsers: the system libraries are installed, so `npx playwright install chromium` (or `webkit`) is all a repository needs to open what it builds.
+- You can see: `playwright-cli` opens a page, clicks through it and takes screenshots, in Chromium (the default) or `--browser=webkit`; read the screenshot to look at it. After changing a user interface, look at it before you call it done. A repository's own Playwright needs only `npx playwright install`, no root.
 - The repository's own `CLAUDE.md` / `AGENTS.md` come first; this file is only the default.
