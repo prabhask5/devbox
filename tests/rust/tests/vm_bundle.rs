@@ -348,6 +348,10 @@ fn the_users_commands_are_found_from_a_shell_that_is_not_a_login_shell() {
     // an agent installed in the user's bin, and a codex of someone else's in /usr/local/bin
     vm.write("home/.local/bin/claude", "#!/bin/sh\n");
     vm.write("home/.local/bin/codex", "#!/bin/sh\n");
+    for program in ["home/.local/bin/claude", "home/.local/bin/codex"] {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(vm.path(program), std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
     vm.write("root/usr/local/bin/codex", "#!/bin/sh\necho theirs\n");
     for _ in 0..2 {
         let (ok, out) = vm.run("install.sh");
