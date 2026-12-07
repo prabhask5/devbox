@@ -47,6 +47,8 @@ impl Vm {
         ] {
             vm.stub(logged, &format!("echo \"{logged} $*\" >> \"$CALLS\"\n[ \"{logged} $1\" != 'gh auth' ] || cat > /dev/null"));
         }
+        // npm install --prefix <dir> …: a playwright-cli that writes down what it is asked.
+        vm.stub("npm", "echo \"npm $*\" >> \"$CALLS\"\nwhile [ $# -gt 0 ]; do [ \"$1\" = --prefix ] && dir=$2; shift; done\ncase \"$dir\" in */devbox/browser) ;; *) exit 0 ;; esac\nmkdir -p \"$dir/node_modules/.bin\"\nprintf '#!/bin/sh\\necho \"playwright-cli $* on ${PLAYWRIGHT_MCP_BROWSER:-unset}\" >> \"$CALLS\"\\n' > \"$dir/node_modules/.bin/playwright-cli\"\nchmod 755 \"$dir/node_modules/.bin/playwright-cli\"");
         // An extension that is not on Open VSX cannot be installed, which must not stop anything.
         vm.stub(
             "code-server",
@@ -272,8 +274,6 @@ fn agents_can_commit_and_push_and_what_the_owner_set_up_stays() {
         "curl",
         "case \"$2\" in https://cli.github.com/*) echo FAKE-keyring > \"$4\" ;; *) exit 22 ;; esac",
     );
-    // npm install --prefix <dir> …: a playwright-cli that writes down what it is asked.
-    vm.stub("npm", "echo \"npm $*\" >> \"$CALLS\"\nwhile [ $# -gt 0 ]; do [ \"$1\" = --prefix ] && dir=$2; shift; done\ncase \"$dir\" in */devbox/browser) ;; *) exit 0 ;; esac\nmkdir -p \"$dir/node_modules/.bin\"\nprintf '#!/bin/sh\\necho \"playwright-cli $* on ${PLAYWRIGHT_MCP_BROWSER:-unset}\" >> \"$CALLS\"\\n' > \"$dir/node_modules/.bin/playwright-cli\"\nchmod 755 \"$dir/node_modules/.bin/playwright-cli\"");
     for _ in 0..2 {
         vm.write("bundle/github-token", "FAKE-github-token\n");
         let (ok, out) = vm.run("install.sh");
