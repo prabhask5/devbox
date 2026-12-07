@@ -93,8 +93,9 @@ case $command in
     [ $# -ge 1 ] || { usage >&2; exit 2; }
     connected; repository
     mkdir -p "${2:-.}"
+    # gzip by itself: the Mac's tar pads what it compresses, which the one here calls garbage.
     # shellcheck disable=SC2016
-    there 'cd "$1" && tar -czf - -- "$2"' "$copy/$inside" "$1" </dev/null | tar -xzf - -C "${2:-.}" ;;
+    there 'cd "$1" && tar -cf - -- "$2" | gzip -c' "$copy/$inside" "$1" </dev/null | tar -xzf - -C "${2:-.}" ;;
   clean)
     connected; repository
     # shellcheck disable=SC2016
