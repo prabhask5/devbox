@@ -2,6 +2,10 @@
 
 The [Rex](https://superlogical.com/rex) iPhone app runs your terminals and agents on the VM; devbox adds its own actions to the app's command palette, and pushes to your phone through [ntfy](https://ntfy.sh) when an agent needs you.
 
+## The Claude app
+
+Every `claude` you start on the devbox, in a Rex terminal, over `ssh devbox` or in the editor, is also in the Claude app (tap **Code**) and on [claude.ai/code](https://claude.ai/code), through Claude Code's Remote Control: `devbox up` sets `remoteControlAtStartup` in `~/.claude/settings.json` unless you chose already. It needs `claude auth login` with a claude.ai account once, and asks once whether to turn Remote Control on. A session runs on the VM, so the VM stays awake while it runs. To keep a session off, set `"remoteControlAtStartup": false` in that file.
+
 ## Letting the app in
 
 In Rex, add the host as `ssh://<you>@devbox.<domain>` (port 22, or the one your router forwards).
@@ -15,7 +19,6 @@ Rex gives with *Copy Public Key*, and send. The link works once, for ten minutes
 | Action | What it does |
 |---|---|
 | **New agent in repo…** | Pick one of your repositories, then `claude`, `codex` or `opencode`: a new window opens in that repository and starts the agent. When the agent ends, the shell is still there. |
-| **Claude app in repo…** | Pick a repository: `claude remote-control` starts in it, and the repository is in the Claude app and on [claude.ai/code](https://claude.ai/code), each session in a git worktree of its own. The first time it asks whether to trust the repository and to turn Remote Control on. It needs `claude auth login` with a claude.ai account. While it runs the VM stays awake; end it with Ctrl-C to let the VM sleep. |
 | **Sync now** | `devbox sync` in a new window ([sync.md](sync.md)). |
 | **Devbox status** | `devbox status` in a new window: the versions of Rex and code-server, the last sync, the last maintenance, and what keeps the VM awake. |
 

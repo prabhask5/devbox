@@ -356,6 +356,38 @@ fn agents_can_commit_and_push_and_what_the_owner_set_up_stays() {
 }
 
 #[test]
+fn claude_sessions_connect_to_remote_control_and_shells_start_in_code() {
+    let vm = provisioned();
+    for _ in 0..2 {
+        let (ok, out) = vm.run("install.sh");
+        assert!(ok, "{out}");
+        let settings: serde_json::Value =
+            serde_json::from_str(&vm.read(".claude/settings.json")).unwrap();
+        assert_eq!(settings["remoteControlAtStartup"], true);
+        // once, however many times it runs
+        assert_eq!(vm.read(".bashrc").matches("# devbox: start in ~/code").count(), 1);
+    }
+    // the owner's choice is kept, and the rest of their settings with it
+    vm.write(
+        "home/.claude/settings.json",
+        "{\"model\": \"opus\", \"remoteControlAtStartup\": false}\n",
+    );
+    let (ok, out) = vm.run("install.sh");
+    assert!(ok, "{out}");
+    let settings: serde_json::Value =
+        serde_json::from_str(&vm.read(".claude/settings.json")).unwrap();
+    assert_eq!(
+        (settings["remoteControlAtStartup"].as_bool(), settings["model"].as_str()),
+        (Some(false), Some("opus"))
+    );
+    // a file that is not JSON is left as it is
+    vm.write("home/.claude/settings.json", "not json\n");
+    let (ok, out) = vm.run("install.sh");
+    assert!(ok, "{out}");
+    assert_eq!(vm.read(".claude/settings.json"), "not json\n");
+}
+
+#[test]
 fn the_users_commands_are_found_from_a_shell_that_is_not_a_login_shell() {
     let vm = provisioned();
     // an agent installed in the user's bin, and a codex of someone else's in /usr/local/bin
@@ -609,13 +641,14 @@ fn what_v1_ran_in_the_vm_is_turned_off_and_kept_and_the_owners_own_settings_stay
         assert_eq!(vm.read(&format!("{v1}/{unit}")), format!("[Unit]\nDescription=v1 {unit}\n"));
     }
 
-    // The hub's hooks are out; the owner's hooks and settings are as they were.
+    // The hub's hooks are out; the owner's hooks and settings are as they were, and Remote Control is on.
     let settings: serde_json::Value =
         serde_json::from_str(&vm.read(".claude/settings.json")).unwrap();
     assert_eq!(
         settings,
         serde_json::json!({
             "model": "opus",
+            "remoteControlAtStartup": true,
             "hooks": {
                 "PreToolUse": [{"matcher": "Bash", "hooks": [{"type": "command", "command": "~/bin/audit-bash.sh"}]}],
                 "Stop": [{"matcher": "", "hooks": [{"type": "command", "command": "say done"}]}]

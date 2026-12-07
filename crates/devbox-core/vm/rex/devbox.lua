@@ -56,24 +56,6 @@ rex.action{
   end,
 }
 
--- Claude Code's Remote Control: while it runs, the repository is in the Claude app and on
--- claude.ai/code, and each session started there works in a git worktree of its own.
-rex.action{
-  name = "devbox_claude_remote",
-  title = "Claude app in repo…",
-  category = "devbox",
-  description = "Open one of your repositories to the Claude app and claude.ai/code",
-  keywords = "claude remote web phone repo",
-  run = function(ctx, args)
-    local repo, problem = pick_repo()
-    if not repo then
-      return problem and { error = problem }
-    end
-    terminal(home .. "/code/" .. repo, "claude remote-control --spawn worktree")
-    return { repo = repo }
-  end,
-}
-
 rex.action{
   name = "devbox_sync",
   title = "Sync now",
