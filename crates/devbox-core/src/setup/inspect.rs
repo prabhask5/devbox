@@ -20,6 +20,30 @@ fn fetch(system: &dyn System, url: &str) -> Option<Value> {
     serde_json::from_slice(&output.stdout).ok()
 }
 
+/// Like `fetch`, for the gateway on this host: a local listener accepts or refuses at once, so an
+/// address that does not answer within a moment is not this host's, and `status` does not wait on it.
+fn fetch_local(system: &dyn System, url: &str) -> Option<Value> {
+    let curl = Command::new(
+        "curl",
+        ["--silent", "--show-error", "--connect-timeout", "0.05", "--max-time", "2", url],
+    )
+    .timeout(Duration::from_secs(5));
+    let output = system.run(&curl).ok()?;
+    serde_json::from_slice(&output.stdout).ok()
+}
+
+/// The gateway's HTTP address on this host, from its listen address: `:8080` and `0.0.0.0:8080`
+/// are reached on the loopback.
+fn local(listen: &str) -> Option<String> {
+    let (host, port) = listen.rsplit_once(':')?;
+    if port.is_empty() {
+        return None;
+    }
+    let host =
+        if host.is_empty() || host == "0.0.0.0" || host == "[::]" { "127.0.0.1" } else { host };
+    Some(format!("http://{host}:{port}"))
+}
+
 fn not_set_up<T>(paths: &Paths) -> Result<T, SetupError> {
     fail(format!(
         "this host is not set up: {} is missing or not valid. Run `devbox up --domain <your domain>`; `devbox doctor` says what is wrong with a file that is there.",
@@ -73,8 +97,13 @@ pub fn status(system: &dyn System, options: &StatusOptions) -> Result<StatusRepo
         }
     };
     let health = fetch(system, &format!("https://{code_host}/__devbox/health"));
-    let gateway =
-        fetch(system, &format!("https://{code_host}/__devbox/status")).unwrap_or(Value::Null);
+    // The gateway's own state is asked where it listens, on this host: the public path may have
+    // something in front of it (Cloudflare Access) that lets only the health through. Health
+    // itself is asked publicly, because that is what it reports on.
+    let gateway = local(config["gateway"]["listen"].as_str().unwrap_or_default())
+        .and_then(|base| fetch_local(system, &format!("{base}/__devbox/status")))
+        .or_else(|| fetch(system, &format!("https://{code_host}/__devbox/status")))
+        .unwrap_or(Value::Null);
     let routing_file = config["routing"]["file"].as_str().unwrap_or_default();
     let routed = config["routing"]["provider"] != json!("traefik-file")
         || system.exists(Path::new(routing_file));
@@ -420,6 +449,14 @@ fn public_checks(system: &dyn System, config: &Value, checks: &mut Checks) {
                 Err((problems.join("; "), "each problem names its part")),
             );
         }
+        None if super::behind_access(system, &format!("https://{code}/__devbox/health")) => checks.add(
+            "health",
+            "The gateway is healthy, asked through the public host",
+            Err((
+                format!("https://{code}/__devbox/health is behind Cloudflare Access: its sign-in page answers"),
+                "in Cloudflare Zero Trust, add an Access application for the host's /__devbox/health with a Bypass policy (Everyone); the editor stays behind Access",
+            )),
+        ),
         None => checks.add(
             "health",
             "The gateway is healthy, asked through the public host",

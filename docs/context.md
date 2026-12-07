@@ -43,7 +43,7 @@ commit = false    # write the files but do not commit them
 
 ## Commits
 
-With `--commit` (which is how the timer runs it), devbox commits **only the context folder** as `context: auto-update`; anything else you have staged or changed in your dotfiles stays as it is. It pushes only when every commit waiting to be pushed is one of its own. If you have unpushed commits of your own, nothing is pushed: they are yours to push.
+With `--commit` (which is how the timer runs it), devbox commits **only the context folder** as `context: auto-update`; anything else you have staged or changed in your dotfiles stays as it is. It pushes only when every commit waiting to be pushed is one of its own. If you have unpushed commits of your own, nothing is pushed: they are yours to push. When someone else pushed to your dotfiles meanwhile, its commits go on top of theirs; where another machine's context clashes with the one just written, the one just written wins, since only devbox writes the context.
 
 The command says which it was: `context unchanged`, `context written to <dir>`, `context updated and pushed`, or `context committed in <dir>, not pushed: <why>`. `--print` writes everything to the terminal and nothing to disk.
 

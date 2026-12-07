@@ -19,6 +19,10 @@ fn set_up() -> FakeSystem {
     let system = dokploy();
     system.set_now(UNIX_EPOCH + Duration::from_secs(1_790_000_000));
     system.put("/etc/devbox/devbox.toml", devbox_tests::read("tests/fixtures/setup/devbox.toml"));
+    system.put(
+        "/var/lib/devbox/gateway/ssh/host_ed25519_key.pub",
+        "ssh-ed25519 AAAAFAKEGATEWAYHOSTKEY devbox-gateway host key\n",
+    );
     // The group the gateway runs in, which may read what it is given.
     system.prints("getent", "devbox-gateway:x:997:\n");
     system.prints("qrencode", "█▀▀▀█ FAKE QR\n");
@@ -102,8 +106,7 @@ fn block(system: &FakeSystem, args: &[&str]) -> String {
     report["script"].as_str().unwrap().to_owned()
 }
 
-const OWN_CONFIG: &str =
-    "# mine\nServerAliveCountMax 7\n\nHost build\n  HostName build.example.com\n  User dev\n";
+const OWN_CONFIG: &str = "# mine\nConnectionAttempts 7\nServerAliveCountMax 7\nSendEnv MINE\n\nHost build\n  HostName build.example.com\n  User dev\n";
 
 #[test]
 fn one_paste_sets_up_a_computer_and_pasting_again_changes_nothing() {
@@ -127,7 +130,7 @@ fn one_paste_sets_up_a_computer_and_pasting_again_changes_nothing() {
     assert_eq!(
         config,
         format!(
-            "# >>> devbox devbox\nHost devbox\n  HostName devbox.example.com\n  Port 22\n  User dev\n  UserKnownHostsFile ~/.ssh/known_hosts_devbox\n  StrictHostKeyChecking yes\n  ServerAliveInterval 30\nMatch all\n# <<< devbox devbox\n{OWN_CONFIG}"
+            "# >>> devbox devbox\nHost devbox\n  HostName devbox.example.com\n  Port 22\n  User dev\n  UserKnownHostsFile ~/.ssh/known_hosts_devbox\n  StrictHostKeyChecking yes\n  ConnectTimeout 15\n  ServerAliveInterval 15\n  ServerAliveCountMax 3\n  SendEnv COLORTERM\nMatch all\n# <<< devbox devbox\n{OWN_CONFIG}"
         )
     );
     assert_eq!(computer.file("config.before-devbox").unwrap(), OWN_CONFIG, "backed up first");
@@ -140,8 +143,12 @@ fn one_paste_sets_up_a_computer_and_pasting_again_changes_nothing() {
         "port 22\n",
         "user dev\n",
         "stricthostkeychecking true\n",
-        "serveraliveinterval 30\n",
-        "serveralivecountmax 7\n",
+        "connecttimeout 15\n",
+        "serveraliveinterval 15\n",
+        "serveralivecountmax 3\n",
+        "sendenv COLORTERM\n",
+        "sendenv MINE\n",
+        "connectionattempts 7\n",
     ] {
         assert!(devbox_host.contains(line), "ssh -G devbox lacks {line:?}:\n{devbox_host}");
     }
@@ -151,7 +158,7 @@ fn one_paste_sets_up_a_computer_and_pasting_again_changes_nothing() {
         "{build}"
     );
     assert!(
-        !build.contains("serveraliveinterval 30\n"),
+        !build.contains("serveraliveinterval 15\n") && !build.contains("sendenv COLORTERM\n"),
         "devbox's block leaked to another host:\n{build}"
     );
 

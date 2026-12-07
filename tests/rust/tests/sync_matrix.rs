@@ -261,6 +261,22 @@ fn a_rebase_or_merge_in_progress_is_skipped() {
 }
 
 #[test]
+fn a_repository_deleted_on_github_is_skipped_and_kept() {
+    let s = Sandbox::new();
+    let dir = s.repository("old");
+    s.write(&dir, "README.md", "# old\nedited\n");
+    // what GitHub answers for a repository that is gone, through a remote helper
+    s.program("git-remote-gone", "echo 'ERROR: Repository not found.' >&2\nexit 128");
+    s.git(&dir, &["remote", "set-url", "origin", "gone::github.com/me/old"]);
+    let before = s.snapshot(&dir);
+
+    let result = s.sync_one("old");
+    assert_eq!(result.status, SyncStatus::Skipped, "{}", result.detail);
+    assert!(result.detail.starts_with("not on GitHub any more"), "{}", result.detail);
+    assert_eq!(s.snapshot(&dir), before);
+}
+
+#[test]
 fn a_failed_fetch_is_an_error_and_nothing_is_touched() {
     let s = Sandbox::new();
     let dir = s.repository("app");

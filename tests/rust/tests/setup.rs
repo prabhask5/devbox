@@ -433,6 +433,69 @@ fn a_fresh_host_is_set_up_and_a_second_run_changes_nothing() {
     );
 }
 
+/// SSH works after one `up`: the key it makes is in the VM, and both configs have the VM's host key.
+fn assert_ssh_is_set_up(system: &FakeSystem) {
+    for file in ["/etc/devbox/devbox.toml", "/etc/devbox/gateway.toml"] {
+        let text = system.text(file).unwrap();
+        assert_eq!(
+            text.matches("\nssh_host_key = \"ssh-ed25519 AAAAFAKEVMHOSTKEY\"\n").count(),
+            1,
+            "{file}\n{text}"
+        );
+    }
+    let let_in = system.incus(|incus| {
+        incus.instances["devbox"].executed.iter().any(|(command, _)| {
+            command.last().is_some_and(|line| line == "from=\"10.77.0.1\",no-X11-forwarding ssh-ed25519 AAAAFAKEGATEWAYUPSTREAMKEY devbox-gateway")
+        })
+    });
+    assert!(let_in, "the gateway's key is not in the VM");
+}
+
+#[test]
+fn one_up_makes_the_gateways_keys_and_puts_them_to_use() {
+    for (system, options) in [(dokploy(), vec![]), (adoption(), vec!["--adopt"])] {
+        assert_eq!(system.text("/var/lib/devbox/gateway/ssh/upstream_ed25519_key"), None);
+        let mut args = vec!["up"];
+        args.extend(FRESH);
+        args.extend(options);
+        args.push("--yes");
+        let (code, out, err) = devbox(&system, &args);
+        assert_eq!((code, err.as_str()), (ExitCode::SUCCESS, ""), "{out}");
+        assert_ssh_is_set_up(&system);
+        let (_, out, _) = devbox(&system, &args);
+        assert!(out.contains("\nEverything is already up to date.\n"), "{out}");
+    }
+}
+
+#[test]
+fn one_up_finishes_ssh_where_an_earlier_one_left_it_half_done() {
+    let system = dokploy();
+    let mut args = vec!["up"];
+    args.extend(FRESH);
+    args.push("--yes");
+    assert_eq!(devbox(&system, &args).0, ExitCode::SUCCESS);
+    // As an earlier devbox left a host: the keys are made, the VM was not told, and neither
+    // config has the VM's host key.
+    for file in ["/etc/devbox/devbox.toml", "/etc/devbox/gateway.toml"] {
+        let text = system.text(file).unwrap();
+        let without: String =
+            text.split_inclusive('\n').filter(|line| !line.starts_with("ssh_host_key")).collect();
+        system.put(file, without);
+    }
+    let record = "/var/lib/devbox/provisioned.json";
+    let mut remembered: Value = serde_json::from_str(&system.text(record).unwrap()).unwrap();
+    remembered["ssh"] = json!({"seeded": true});
+    system.put(record, remembered.to_string());
+    system.incus(|incus| incus.instances.get_mut("devbox").unwrap().executed.clear());
+
+    let (code, out, err) = devbox(&system, &args);
+    assert_eq!((code, err.as_str()), (ExitCode::SUCCESS, ""), "{out}");
+    assert!(out.contains("~ write the VM's SSH host key into /etc/devbox/gateway.toml"), "{out}");
+    assert_ssh_is_set_up(&system);
+    let (_, out, _) = devbox(&system, &args);
+    assert!(out.contains("\nEverything is already up to date.\n"), "{out}");
+}
+
 #[test]
 fn down_can_delete_the_vm_that_up_created() {
     let system = dokploy();
@@ -780,6 +843,32 @@ fn status_on_a_host_that_is_set_up() {
     let (_, out, _) = devbox(&system, &["status"]);
     assert!(out.contains("  VM          devbox: asleep, its memory saved, 10.77.0.10\n"), "{out}");
     assert!(out.contains("  Health      problem\n              ✗ the last wake failed: incus: Failed to start device \"eth0\"\n"), "{out}");
+
+    // Behind Cloudflare Access, the public status is a sign-in page: the gateway is asked where
+    // it listens on this host.
+    system.program("curl", |command| {
+        let url = command.args.last()?;
+        url.starts_with("https://").then(|| Output {
+            code: Some(0),
+            stdout: b"<html>sign in</html>".to_vec(),
+            ..Output::default()
+        })
+    });
+    let (_, out, _) = devbox(&system, &["status", "--json"]);
+    let report: serde_json::Value = serde_json::from_str(&out).unwrap();
+    assert_eq!(report["gateway"]["version"], "3f9c2d1", "{out}");
+    let asked: Vec<String> = system
+        .ran()
+        .iter()
+        .filter(|c| c.program == "curl")
+        .filter_map(|c| c.args.last().cloned())
+        .filter(|url| url.ends_with("/__devbox/status"))
+        .collect();
+    assert_eq!(
+        asked.last().map(String::as_str),
+        Some("http://172.18.0.1:8080/__devbox/status"),
+        "{asked:?}"
+    );
 }
 
 #[test]

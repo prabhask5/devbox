@@ -52,7 +52,7 @@ devbox alerts [test]                      push agent alerts to your phone (phone
 | Gateway service | installs `devbox-gateway.service` and `devbox-update.timer`, turns them on, and restarts the gateway when the release changed |
 | Routing | writes a Traefik dynamic file that routes the editor's host name to the gateway, with the TLS settings of an existing router for the same host. `--routing none` prints what to route instead |
 | Firewall | lets the internet reach the gateway's SSH port (2222) and Traefik's network reach its HTTP port, and nothing else, through your firewall manager (`--firewall host-firewall\|ufw\|nftables\|moi\|none`; found out when not given). `none` changes nothing and says what to allow |
-| Verify | asks `https://<code host>/__devbox/health` through the public path. A problem of the gateway's (its config, Incus, the VM's SSH keys) fails it; what the VM went through (a failed wake, sleep or maintenance, a long time awake) is shown and does not |
+| Verify | asks `https://<code host>/__devbox/health` through the public path. A problem of the gateway's (its config, Incus, the VM's SSH keys) fails it; what the VM went through (a failed wake, sleep or maintenance, a long time awake) is shown and does not. When it fails, the steps before it are in place, `moi devbox` still makes its DNS record and monitor, and a host behind Cloudflare Access is named as such |
 
 Options:
 

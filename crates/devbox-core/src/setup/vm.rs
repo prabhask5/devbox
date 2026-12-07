@@ -263,15 +263,15 @@ pub(crate) fn provision(
         quoted(&provision.repo)
     );
 
-    // Incus writes a file only into a directory that is there.
+    // Incus makes no directories for a file: every one the bundle has is made first.
     let directories: BTreeSet<String> = FILES
         .iter()
-        .filter_map(|(path, _)| path.split_once('/'))
+        .filter_map(|(path, _)| path.rsplit_once('/'))
         .map(|(directory, _)| format!("{BUNDLE}/{directory}"))
         .collect();
-    let mut make = vec!["mkdir", "-p"];
-    make.extend(directories.iter().map(String::as_str));
-    inside.root(&make, Duration::from_secs(30))?;
+    let mut mkdir = vec!["mkdir", "-p", BUNDLE];
+    mkdir.extend(directories.iter().map(String::as_str));
+    inside.root(&mkdir, Duration::from_secs(30))?;
     inside.root(&["chmod", "700", BUNDLE], Duration::from_secs(30))?;
     for (path, content) in FILES.iter().filter(|(path, _)| *path != "cloud-init.yaml.tmpl") {
         inside.push(path, content.as_bytes(), 0o644)?;
@@ -438,9 +438,12 @@ pub(crate) fn trust(
     paths: &Paths,
     incus: &Incus,
     desired: &Desired,
-    key: &str,
     from: &str,
 ) -> Result<(), SetupError> {
+    let path = paths.gateway_ssh().join("upstream_ed25519_key.pub");
+    let Some(key) = read(system, &path).map(|public| super::steps::key_of(&public)) else {
+        return fail(format!("{} cannot be read: run devbox up again", path.display()));
+    };
     let inside = Inside { incus, instance: &desired.instance };
     inside.ready(system)?;
     let line = format!("from=\"{from}\",no-X11-forwarding {key} devbox-gateway");
@@ -498,9 +501,9 @@ pub(crate) fn with_host_key(system: &dyn System, paths: &Paths, content: &[u8]) 
     let text = String::from_utf8_lossy(content);
     let record = remembered(system, paths);
     let Some(key) = record["ssh"]["host_key"].as_str() else { return content.to_vec() };
-    if text.contains("\nssh_host_key = ") {
-        return content.to_vec();
-    }
+    // One recorded before gives way to the key the VM has now.
+    let text: String =
+        text.split_inclusive('\n').filter(|line| !line.starts_with("ssh_host_key = ")).collect();
     // The keys of a section are in alphabetical order: this one goes before ssh_port.
     text.replacen("\nssh_port = ", &format!("\nssh_host_key = {key:?}\nssh_port = "), 1)
         .into_bytes()

@@ -127,6 +127,24 @@ pub struct FakeIncus {
     pub recorded: Option<(u16, String)>,
     operations: BTreeMap<String, Value>,
     outputs: BTreeMap<String, String>,
+    /// The directories made in the instances: instance and path.
+    directories: BTreeSet<(String, String)>,
+}
+
+/// The directories a command makes: `mkdir -p <path>…`, or the same in `sh -c` for one path
+/// under `$HOME`, which are the ways devbox makes them.
+fn made_directories(command: &[String], home: &str) -> Vec<String> {
+    let words: Vec<&str> = command.iter().map(String::as_str).collect();
+    match words.as_slice() {
+        ["mkdir", "-p", paths @ ..] => paths.iter().map(|path| (*path).to_owned()).collect(),
+        ["sh", "-c", script] => script
+            .strip_prefix("mkdir -p \"$HOME/")
+            .and_then(|rest| rest.strip_suffix('"'))
+            .map(|path| format!("{home}/{path}"))
+            .into_iter()
+            .collect(),
+        _ => Vec::new(),
+    }
 }
 
 impl FakeIncus {
@@ -157,7 +175,14 @@ impl FakeIncus {
             recorded: None,
             operations: BTreeMap::new(),
             outputs: BTreeMap::new(),
+            directories: BTreeSet::new(),
         }
+    }
+
+    /// Whether the directory `path` is in the instance: it was made, or something is in it.
+    fn has_directory(&self, name: &str, instance: &FakeInstance, path: &str) -> bool {
+        let made = self.directories.iter().filter(|(of, _)| of == name).map(|(_, made)| made);
+        made.chain(instance.files.keys()).any(|there| Path::new(there).starts_with(path))
     }
 
     fn describe(&self, name: &str, instance: &FakeInstance) -> Value {
@@ -370,6 +395,12 @@ impl FakeIncus {
                             (Some(program), _) => program(&command),
                             (None, _) => (0, String::new(), String::new()),
                         };
+                        if code == 0 {
+                            let home = body["environment"]["HOME"].as_str().unwrap_or("/root");
+                            for made in made_directories(&command, home) {
+                                self.directories.insert((name.clone(), made));
+                            }
+                        }
                         let run = self.outputs.len();
                         let log = |stream: &str| {
                             format!("/1.0/instances/{name}/logs/exec-output/exec_{run}.{stream}")
@@ -429,8 +460,15 @@ impl FakeIncus {
                             mode,
                             owner: (id("X-Incus-uid"), id("X-Incus-gid")),
                         };
-                        instance.files.insert(file_path(), pushed);
-                        ok(Value::Null)
+                        let target = file_path();
+                        let parent = target.rsplit_once('/').map_or("", |(parent, _)| parent);
+                        // As Incus does: it makes no directories for a file.
+                        if self.has_directory(&name, &instance, parent) {
+                            instance.files.insert(target, pushed);
+                            ok(Value::Null)
+                        } else {
+                            error(404, "Not Found")
+                        }
                     }
                     ("GET", ["files"]) => match instance.files.get(&file_path()) {
                         Some(file) => return (200, file.data.clone()),
@@ -562,6 +600,26 @@ struct State {
     ran: Vec<Command>,
     incus: FakeIncus,
     counter: u8,
+}
+
+impl State {
+    /// What `ssh-keygen -t <kind> -C <comment> -f <file>` leaves behind: both halves of a key
+    /// named after the file, so that a step after it finds them, as on a real machine.
+    fn make_key(&mut self, args: &[String]) {
+        let after = |flag: &str| args.iter().skip_while(|arg| *arg != flag).nth(1);
+        let (Some(kind), Some(file)) = (after("-t"), after("-f")) else { return };
+        let name = file.rsplit('/').next().unwrap_or_default();
+        let name = name.split('_').next().unwrap_or_default().to_uppercase();
+        let comment = after("-C").map(String::as_str).unwrap_or_default();
+        let public = format!("ssh-{kind} AAAAFAKEGATEWAY{name}KEY {comment}\n");
+        for (path, data, mode) in [
+            (file.clone(), "FAKE private key\n".to_owned(), 0o600),
+            (format!("{file}.pub"), public, 0o644),
+        ] {
+            let made = File { data: data.into_bytes(), mode, owner: (0, 0) };
+            self.files.insert(PathBuf::from(path), made);
+        }
+    }
 }
 
 /// The machine in memory. It starts empty: no files, no programs, 2026-09-21 on the clock, and
@@ -701,12 +759,16 @@ impl System for FakeSystem {
     fn run(&self, command: &Command) -> io::Result<Output> {
         let mut state = self.state();
         state.ran.push(command.clone());
-        state
+        let output = state
             .programs
             .iter()
             .filter(|(name, _)| *name == command.program)
             .find_map(|(_, handler)| handler(command))
-            .ok_or_else(|| missing(&command.program))
+            .ok_or_else(|| missing(&command.program))?;
+        if command.program == "ssh-keygen" && output.success() {
+            state.make_key(&command.args);
+        }
+        Ok(output)
     }
 
     fn read(&self, path: &Path) -> io::Result<Vec<u8>> {
