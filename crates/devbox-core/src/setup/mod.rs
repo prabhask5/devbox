@@ -444,6 +444,10 @@ pub struct UpReport {
     pub code_host: String,
     /// The SSH host.
     pub ssh_host: String,
+    /// Why the last step, the check through the public path, failed: everything before it is
+    /// done, so an embedder still does its own part before reporting this.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub unverified: Option<String>,
 }
 
 /// What is said on a host that moi manages.
@@ -528,6 +532,7 @@ pub fn up(
         outcome: Outcome::Planned,
         code_host: plan.desired.code_host.clone(),
         ssh_host: plan.desired.ssh_host.clone(),
+        unverified: None,
         plan,
     };
     if options.dry_run {
@@ -546,7 +551,8 @@ pub fn up(
         report.outcome = Outcome::Declined;
         return Ok(report);
     }
-    apply(system, &options.paths, &report.plan, &mut |step| confirm.progress(step))?;
+    report.unverified =
+        apply(system, &options.paths, &report.plan, &mut |step| confirm.progress(step))?;
     report.outcome = Outcome::Applied;
     Ok(report)
 }
@@ -558,7 +564,8 @@ fn apply(
     paths: &Paths,
     plan: &Plan,
     progress: &mut dyn FnMut(&str),
-) -> Result<(), SetupError> {
+) -> Result<Option<String>, SetupError> {
+    let mut unverified = None;
     let now = system
         .now()
         .duration_since(UNIX_EPOCH)
@@ -636,8 +643,14 @@ fn apply(
                 Action::Release(tag) => vm::record_release(system, paths, tag),
                 Action::GatewayRelease(tag) => vm::record_gateway_release(system, paths, tag),
                 Action::Dotfiles(url) => vm::dotfiles(system, paths, &incus, &plan.desired, url),
+                // when it fails, what came before is in place all the same: `up` reports it
+                // after the embedder's part
                 Action::Verify(url) => {
-                    verify(system, url).map(|note| note.map_or((), |note| progress(&note)))
+                    match verify(system, url) {
+                        Ok(note) => note.iter().for_each(|note| progress(note)),
+                        Err(error) => unverified = Some(error.to_string()),
+                    }
+                    Ok(())
                 }
                 Action::InstallRelease(tag) => update::install(system, paths, tag).map(|_| ()),
                 Action::Snapshot(snapshot) => take_snapshot(system, paths, &incus, instance, snapshot),
@@ -649,9 +662,13 @@ fn apply(
             // What was saved so far is on disk before anything can go wrong with the next action.
             saved.store()?;
             done?;
+            // nothing after a failed check runs: the snapshot taken before this run stays the way back
+            if unverified.is_some() {
+                return Ok(unverified);
+            }
         }
     }
-    Ok(())
+    Ok(unverified)
 }
 
 fn write(system: &dyn System, path: &Path, content: &[u8], mode: u32) -> Result<(), SetupError> {
@@ -905,8 +922,40 @@ fn verify_once(system: &dyn System, url: &str) -> Result<Option<String>, SetupEr
                 problems.join("; ")
             ))
         }
+        None if behind_access(system, url) => fail(format!(
+            "{url} is behind Cloudflare Access: its sign-in page answers, not the gateway.\nEverything is set up. In Cloudflare Zero Trust, add an Access application for {}/__devbox/health with a Bypass policy (Everyone), so this check and uptime monitors reach the gateway; the editor stays behind Access. Then run `devbox doctor`.",
+            host_of(url)
+        )),
         None => unreachable("the answer is not the gateway's".to_owned()),
     }
+}
+
+/// Whether `url` answers with Cloudflare Access's sign-in redirect: Access in front of the host
+/// lets nothing unauthenticated through, the gateway's health included.
+pub(crate) fn behind_access(system: &dyn System, url: &str) -> bool {
+    let curl = Command::new(
+        "curl",
+        [
+            "--silent",
+            "--max-time",
+            "15",
+            "--output",
+            "/dev/null",
+            "--write-out",
+            "%{redirect_url}",
+            url,
+        ],
+    )
+    .timeout(std::time::Duration::from_secs(20));
+    system.run(&curl).is_ok_and(|output| {
+        let to = String::from_utf8_lossy(&output.stdout).to_ascii_lowercase();
+        to.contains(".cloudflareaccess.com/") || to.contains("/cdn-cgi/access/")
+    })
+}
+
+fn host_of(url: &str) -> &str {
+    let rest = url.split_once("://").map_or(url, |(_, rest)| rest);
+    rest.split('/').next().unwrap_or(rest)
 }
 
 /// The host config that is there, resolved, as JSON; `None` when there is none or it is not valid.

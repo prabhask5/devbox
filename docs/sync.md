@@ -29,7 +29,8 @@ Ignored files are never touched. This is tested with a matrix of situations in r
    | behind, with uncommitted changes | they are set aside, the branch is updated, and they are put back, staged changes still staged: `updated` |
    | your commits or your uncommitted changes conflict with upstream | everything is put back: `conflict`, "left exactly as it was" |
    | a merge, rebase, cherry-pick or revert is in progress; detached HEAD; no upstream | not touched: `skipped` |
-   | the fetch failed | not touched: `error` |
+   | the repository is not on GitHub any more ("Repository not found": deleted, or out of your key's reach) | not touched: `skipped` |
+   | the fetch failed otherwise | not touched: `error` |
 
    Other local branches that are strictly behind their upstream are fast-forwarded too, without checking them out.
 

@@ -313,6 +313,10 @@ if [ -f "$bundle/ntfy.toml" ]; then
 fi
 as_user systemctl --user enable devbox-alerts.service >/dev/null 2>&1
 as_user systemctl --user restart devbox-alerts.service >/dev/null 2>&1 || true
+# devbox and the agents in ~/.local/bin are found from every shell too (`pin`, above).
+for name in devbox claude codex opencode; do
+  pin "$name"
+done
 # The developer context once now, so that agents have it before the timer first fires.
 as_user systemctl --user start devbox-context.service >/dev/null 2>&1 || true
 echo "done"

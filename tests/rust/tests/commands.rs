@@ -8,6 +8,7 @@ use std::process::ExitCode;
 use devbox_core::commands::{self, Front, NoExtras, Shown, UpExtras, UpFlags};
 use devbox_core::fake::FakeSystem;
 use devbox_core::setup::{self, SecretString, UpOptions, UpReport, Yes};
+use devbox_core::system::Output;
 use devbox_tests::hosts::dokploy;
 
 fn fresh() -> UpOptions {
@@ -155,4 +156,57 @@ fn what_a_command_tells_the_owner_to_run_is_typed_as_the_program_is() {
     // The questions went to the embedder, never to a terminal of devbox's own.
     assert!(!system.ran().iter().any(|command| command.program == "sh"
         && command.args.iter().any(|arg| arg.contains("/dev/tty"))));
+}
+
+/// The public path answers with Cloudflare Access's sign-in redirect, as a host behind Access does.
+fn behind_access(system: &FakeSystem) {
+    system.program("curl", |command| {
+        let url = command.args.last()?;
+        if url != "https://code.example.com/__devbox/health" {
+            return None;
+        }
+        let asks_where = command.args.iter().any(|arg| arg == "%{redirect_url}");
+        Some(Output {
+            code: Some(0),
+            stdout: if asks_where {
+                b"https://team.cloudflareaccess.com/cdn-cgi/access/login/code.example.com".to_vec()
+            } else {
+                b"<html>sign in</html>".to_vec()
+            },
+            ..Output::default()
+        })
+    });
+}
+
+#[test]
+fn a_public_path_that_does_not_answer_yet_still_lets_the_embedder_do_its_part() {
+    let system = dokploy();
+    behind_access(&system);
+    let ask = |_: &str, _: bool| Some("y".to_owned());
+    let front = Front { system: &system, program: "moi devbox", ask: &ask };
+    let mut embedder = Embedder::default();
+    let mut out = Vec::new();
+    let failed =
+        commands::up(&front, fresh(), &UpFlags::default(), &mut embedder, &mut out).unwrap_err();
+    let said = String::from_utf8(out).unwrap();
+    // everything else is in place, and the record and monitor are made before the failure is said
+    assert_eq!(embedder.applied, 1);
+    assert!(
+        said.contains("\nSet up, but the public path does not answer yet (below).\n"),
+        "{said}"
+    );
+    assert!(said.ends_with("the embedder's part is done\n"), "{said}");
+    assert!(failed.after_steps);
+    assert!(
+        failed.message.starts_with("devbox up stopped: https://code.example.com/__devbox/health is behind Cloudflare Access: its sign-in page answers, not the gateway.\nEverything is set up. In Cloudflare Zero Trust, add an Access application for code.example.com/__devbox/health with a Bypass policy"),
+        "{}",
+        failed.message
+    );
+
+    // `devbox doctor` says the same
+    let (_, report, _) = devbox(&system, &["doctor"]);
+    assert!(
+        report.contains("https://code.example.com/__devbox/health is behind Cloudflare Access: its sign-in page answers"),
+        "{report}"
+    );
 }

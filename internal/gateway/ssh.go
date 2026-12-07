@@ -79,15 +79,19 @@ func (s *sshServer) reloadKeys() {
 	}
 }
 
-// config is the server's side of one connection, conn.
-func (s *sshServer) config(conn net.Conn) *ssh.ServerConfig {
+// config is the server's side of one connection, conn. tried is set once the connection
+// offers something to log in with (a key, a password): only such a connection can be guessing.
+func (s *sshServer) config(conn net.Conn, tried *bool) *ssh.ServerConfig {
 	config := &ssh.ServerConfig{
 		MaxAuthTries:  6,
 		ServerVersion: "SSH-2.0-devbox", // says nothing of the VM, its system or versions
 		// Called for every attempt to log in, which only comes once the key exchange is
 		// done: from then on, each attempt has its own while.
-		AuthLogCallback: func(ssh.ConnMetadata, string, error) {
+		AuthLogCallback: func(_ ssh.ConnMetadata, method string, _ error) {
 			_ = conn.SetDeadline(time.Now().Add(s.g.t.SSHAuthIdle))
+			if method != "none" {
+				*tried = true
+			}
 		},
 		PublicKeyCallback: func(meta ssh.ConnMetadata, key ssh.PublicKey) (*ssh.Permissions, error) {
 			settings := s.g.settings()
@@ -132,8 +136,12 @@ func (s *sshServer) serve(ctx context.Context, conn net.Conn, source string) {
 		return
 	}
 	_ = conn.SetDeadline(time.Now().Add(s.g.t.SSHHandshake))
-	client, channels, requests, err := ssh.NewServerConn(conn, s.config(conn))
-	if s.guard.done(source, s.g.now(), err == nil) {
+	// A connection that hangs up without offering a key learns the host key, which is public:
+	// ssh-keyscan, `devbox doctor`, an app checking the host before it trusts it. It is not
+	// counted towards a ban, so the owner's own checks never lock the owner out.
+	tried := false
+	client, channels, requests, err := ssh.NewServerConn(conn, s.config(conn, &tried))
+	if s.guard.done(source, s.g.now(), err == nil, err != nil && tried) {
 		s.g.log.Warn("ssh: banned an address", "from", source, "for", sshBanFor.String(), "after", fmt.Sprintf("%d connections that did not log in", sshBanAfter))
 	}
 	if err != nil {
