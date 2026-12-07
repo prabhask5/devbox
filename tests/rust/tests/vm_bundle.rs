@@ -140,6 +140,24 @@ fn provisioned() -> Vm {
 }
 
 #[test]
+fn rex_takes_every_keywords_of_devbox_s_actions() {
+    let vm = provisioned();
+    let (ok, out) = vm.run("install.sh");
+    assert!(ok, "{out}");
+    // Rex takes an action's `keywords` as one string of words, and refuses the whole file for a
+    // table (Rex 1.0.1: `field "keywords" must be a string, got table`)
+    let lua = vm.read(".config/rex/devbox.lua");
+    for line in lua.lines().filter(|line| line.trim_start().starts_with("keywords")) {
+        let value =
+            line.split_once('=').map_or("", |(_, value)| value.trim().trim_end_matches(','));
+        assert!(
+            value.starts_with('"') && value.ends_with('"'),
+            "keywords must be a string: {line}"
+        );
+    }
+}
+
+#[test]
 fn the_installer_puts_everything_in_its_place_and_can_be_run_again() {
     let vm = provisioned();
     let (ok, out) = vm.run("install.sh");
@@ -340,6 +358,38 @@ fn agents_can_commit_and_push_and_what_the_owner_set_up_stays() {
     assert!(!theirs.path("root/etc/apt/sources.list.d/github-cli.list").exists());
     assert!(!theirs.home(".local/bin/playwright-cli").exists(), "doctor looks for it");
     assert!(!theirs.calls().contains("docker.io"), "{}", theirs.calls());
+}
+
+#[test]
+fn claude_sessions_connect_to_remote_control_and_shells_start_in_code() {
+    let vm = provisioned();
+    for _ in 0..2 {
+        let (ok, out) = vm.run("install.sh");
+        assert!(ok, "{out}");
+        let settings: serde_json::Value =
+            serde_json::from_str(&vm.read(".claude/settings.json")).unwrap();
+        assert_eq!(settings["remoteControlAtStartup"], true);
+        // once, however many times it runs
+        assert_eq!(vm.read(".bashrc").matches("# devbox: start in ~/code").count(), 1);
+    }
+    // the owner's choice is kept, and the rest of their settings with it
+    vm.write(
+        "home/.claude/settings.json",
+        "{\"model\": \"opus\", \"remoteControlAtStartup\": false}\n",
+    );
+    let (ok, out) = vm.run("install.sh");
+    assert!(ok, "{out}");
+    let settings: serde_json::Value =
+        serde_json::from_str(&vm.read(".claude/settings.json")).unwrap();
+    assert_eq!(
+        (settings["remoteControlAtStartup"].as_bool(), settings["model"].as_str()),
+        (Some(false), Some("opus"))
+    );
+    // a file that is not JSON is left as it is
+    vm.write("home/.claude/settings.json", "not json\n");
+    let (ok, out) = vm.run("install.sh");
+    assert!(ok, "{out}");
+    assert_eq!(vm.read(".claude/settings.json"), "not json\n");
 }
 
 #[test]
@@ -596,13 +646,14 @@ fn what_v1_ran_in_the_vm_is_turned_off_and_kept_and_the_owners_own_settings_stay
         assert_eq!(vm.read(&format!("{v1}/{unit}")), format!("[Unit]\nDescription=v1 {unit}\n"));
     }
 
-    // The hub's hooks are out; the owner's hooks and settings are as they were.
+    // The hub's hooks are out; the owner's hooks and settings are as they were, and Remote Control is on.
     let settings: serde_json::Value =
         serde_json::from_str(&vm.read(".claude/settings.json")).unwrap();
     assert_eq!(
         settings,
         serde_json::json!({
             "model": "opus",
+            "remoteControlAtStartup": true,
             "hooks": {
                 "PreToolUse": [{"matcher": "Bash", "hooks": [{"type": "command", "command": "~/bin/audit-bash.sh"}]}],
                 "Stop": [{"matcher": "", "hooks": [{"type": "command", "command": "say done"}]}]

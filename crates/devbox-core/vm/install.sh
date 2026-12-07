@@ -317,6 +317,21 @@ as_user systemctl --user restart devbox-alerts.service >/dev/null 2>&1 || true
 for name in devbox claude codex opencode; do
   pin "$name"
 done
+# Every Claude Code session connects to Remote Control, so the Claude app and claude.ai/code reach
+# it with nothing to start first. A choice of the owner's in the file (true or false) is kept, and so
+# is a file that is not JSON.
+claude_settings=$home/.claude/settings.json
+as_user mkdir -p "$home/.claude"
+[ -s "$claude_settings" ] || as_user sh -c 'printf "{}\n" > "$1"' sh "$claude_settings"
+if jq -e 'type == "object" and (has("remoteControlAtStartup") | not)' "$claude_settings" >/dev/null 2>&1; then
+  as_user sh -c 'jq ".remoteControlAtStartup = true" "$1" > "$1.new" && mv -f "$1.new" "$1"' sh "$claude_settings"
+fi
+# A new interactive shell that would start in the home folder starts in ~/code, where the editor
+# opens: Rex's terminals and `ssh devbox`. A command run over SSH, and a shell opened elsewhere, are
+# left where they are.
+start='case $- in *i*) [ "$PWD" = "$HOME" ] && [ -d "$HOME/code" ] && cd "$HOME/code" ;; esac # devbox: start in ~/code'
+grep -qF '# devbox: start in ~/code' "$home/.bashrc" 2>/dev/null \
+  || as_user sh -c 'printf "%s\n" "$1" >> "$2"' sh "$start" "$home/.bashrc"
 # The developer context once now, so that agents have it before the timer first fires.
 as_user systemctl --user start devbox-context.service >/dev/null 2>&1 || true
 echo "done"
