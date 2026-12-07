@@ -602,6 +602,26 @@ struct State {
     counter: u8,
 }
 
+impl State {
+    /// What `ssh-keygen -t <kind> -C <comment> -f <file>` leaves behind: both halves of a key
+    /// named after the file, so that a step after it finds them, as on a real machine.
+    fn make_key(&mut self, args: &[String]) {
+        let after = |flag: &str| args.iter().skip_while(|arg| *arg != flag).nth(1);
+        let (Some(kind), Some(file)) = (after("-t"), after("-f")) else { return };
+        let name = file.rsplit('/').next().unwrap_or_default();
+        let name = name.split('_').next().unwrap_or_default().to_uppercase();
+        let comment = after("-C").map(String::as_str).unwrap_or_default();
+        let public = format!("ssh-{kind} AAAAFAKEGATEWAY{name}KEY {comment}\n");
+        for (path, data, mode) in [
+            (file.clone(), "FAKE private key\n".to_owned(), 0o600),
+            (format!("{file}.pub"), public, 0o644),
+        ] {
+            let made = File { data: data.into_bytes(), mode, owner: (0, 0) };
+            self.files.insert(PathBuf::from(path), made);
+        }
+    }
+}
+
 /// The machine in memory. It starts empty: no files, no programs, 2026-09-21 on the clock, and
 /// an Incus with no instances.
 pub struct FakeSystem {
@@ -739,12 +759,16 @@ impl System for FakeSystem {
     fn run(&self, command: &Command) -> io::Result<Output> {
         let mut state = self.state();
         state.ran.push(command.clone());
-        state
+        let output = state
             .programs
             .iter()
             .filter(|(name, _)| *name == command.program)
             .find_map(|(_, handler)| handler(command))
-            .ok_or_else(|| missing(&command.program))
+            .ok_or_else(|| missing(&command.program))?;
+        if command.program == "ssh-keygen" && output.success() {
+            state.make_key(&command.args);
+        }
+        Ok(output)
     }
 
     fn read(&self, path: &Path) -> io::Result<Vec<u8>> {
