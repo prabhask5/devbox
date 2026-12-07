@@ -41,7 +41,7 @@ rex.action{
   title = "New agent in repo…",
   category = "devbox",
   description = "Start a coding agent in one of your repositories",
-  keywords = { "claude", "codex", "opencode", "agent", "repo" },
+  keywords = "claude codex opencode agent repo",
   run = function(ctx, args)
     local repo, problem = pick_repo()
     if not repo then
@@ -63,7 +63,7 @@ rex.action{
   title = "Claude app in repo…",
   category = "devbox",
   description = "Open one of your repositories to the Claude app and claude.ai/code",
-  keywords = { "claude", "remote", "web", "phone", "repo" },
+  keywords = "claude remote web phone repo",
   run = function(ctx, args)
     local repo, problem = pick_repo()
     if not repo then
@@ -79,7 +79,7 @@ rex.action{
   title = "Sync now",
   category = "devbox",
   description = "Bring every repository up to date without losing local work",
-  keywords = { "git", "pull", "repos" },
+  keywords = "git pull repos",
   run = function(ctx, args)
     terminal(home, devbox .. " sync")
   end,
