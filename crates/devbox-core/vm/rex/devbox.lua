@@ -23,6 +23,19 @@ local function terminal(dir, input)
   }
 end
 
+-- The repository the owner picks, or nothing and why.
+local function pick_repo()
+  local listed = rex.exec({ devbox, "sync", "--list" })
+  if not listed or not listed.ok then
+    return nil, "devbox sync --list failed: " .. ((listed and listed.stderr) or "")
+  end
+  local repos = lines(listed.stdout)
+  if #repos == 0 then
+    return nil, "no repositories in ~/code yet: run Sync now"
+  end
+  return rex.ui.pick{ title = "Repository", items = repos }
+end
+
 rex.action{
   name = "devbox_new_agent",
   title = "New agent in repo…",
@@ -30,17 +43,9 @@ rex.action{
   description = "Start a coding agent in one of your repositories",
   keywords = { "claude", "codex", "opencode", "agent", "repo" },
   run = function(ctx, args)
-    local listed = rex.exec({ devbox, "sync", "--list" })
-    if not listed or not listed.ok then
-      return { error = "devbox sync --list failed: " .. ((listed and listed.stderr) or "") }
-    end
-    local repos = lines(listed.stdout)
-    if #repos == 0 then
-      return { error = "no repositories in ~/code yet: run Sync now" }
-    end
-    local repo = rex.ui.pick{ title = "Repository", items = repos }
+    local repo, problem = pick_repo()
     if not repo then
-      return
+      return problem and { error = problem }
     end
     local agent = rex.ui.pick{ title = "Agent", items = { "claude", "codex", "opencode" } }
     if not agent then
@@ -48,6 +53,24 @@ rex.action{
     end
     terminal(home .. "/code/" .. repo, agent)
     return { repo = repo, agent = agent }
+  end,
+}
+
+-- Claude Code's Remote Control: while it runs, the repository is in the Claude app and on
+-- claude.ai/code, and each session started there works in a git worktree of its own.
+rex.action{
+  name = "devbox_claude_remote",
+  title = "Claude app in repo…",
+  category = "devbox",
+  description = "Open one of your repositories to the Claude app and claude.ai/code",
+  keywords = { "claude", "remote", "web", "phone", "repo" },
+  run = function(ctx, args)
+    local repo, problem = pick_repo()
+    if not repo then
+      return problem and { error = problem }
+    end
+    terminal(home .. "/code/" .. repo, "claude remote-control --spawn worktree")
+    return { repo = repo }
   end,
 }
 

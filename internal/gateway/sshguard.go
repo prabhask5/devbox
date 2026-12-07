@@ -71,9 +71,10 @@ func (g *sshGuard) admit(addr string, now time.Time, pendingMax int) guardVerdic
 	return guardAdmit
 }
 
-// done ends an admitted connection's time before login. It reports whether the address is
-// now banned, which happens when it failed sshBanAfter times within sshBanWindow.
-func (g *sshGuard) done(addr string, now time.Time, loggedIn bool) (banned bool) {
+// done ends an admitted connection's time before login. failed is a connection that offered
+// something to log in with and was refused. It reports whether the address is now banned, which
+// happens when it failed sshBanAfter times within sshBanWindow.
+func (g *sshGuard) done(addr string, now time.Time, loggedIn, failed bool) (banned bool) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	a := g.addr(addr, now)
@@ -82,6 +83,9 @@ func (g *sshGuard) done(addr string, now time.Time, loggedIn bool) (banned bool)
 	if loggedIn {
 		// The owner: what this address got wrong before does not count against it.
 		a.failed, a.opened = nil, a.opened[:max(0, len(a.opened)-1)]
+		return false
+	}
+	if !failed {
 		return false
 	}
 	g.failures = append(within(g.failures, now, sshStatsFor), now)

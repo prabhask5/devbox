@@ -52,7 +52,7 @@ devbox alerts [test]                      push agent alerts to your phone (phone
 | Gateway service | installs `devbox-gateway.service` and `devbox-update.timer`, turns them on, and restarts the gateway when the release changed |
 | Routing | writes a Traefik dynamic file that routes the editor's host name to the gateway, with the TLS settings of an existing router for the same host. `--routing none` prints what to route instead |
 | Firewall | lets the internet reach the gateway's SSH port (2222) and Traefik's network reach its HTTP port, and nothing else, through your firewall manager (`--firewall host-firewall\|ufw\|nftables\|moi\|none`; found out when not given). `none` changes nothing and says what to allow |
-| Verify | asks `https://<code host>/__devbox/health` through the public path. A problem of the gateway's (its config, Incus, the VM's SSH keys) fails it; what the VM went through (a failed wake, sleep or maintenance, a long time awake) is shown and does not |
+| Verify | asks `https://<code host>/__devbox/health` through the public path. A problem of the gateway's (its config, Incus, the VM's SSH keys) fails it; what the VM went through (a failed wake, sleep or maintenance, a long time awake) is shown and does not. When it fails, the steps before it are in place, `moi devbox` still makes its DNS record and monitor, and a host behind Cloudflare Access is named as such |
 
 Options:
 
@@ -71,7 +71,7 @@ Options:
 | `--routing`, `--traefik-file` | `traefik-file`, found | |
 | `--firewall` | found | |
 | `--ssh-keys <file>` | your `authorized_keys` | keys for the VM, and the first keys let through the gateway's SSH server |
-| `--github-token-from gh\|env` | | fail unless the host has a GitHub token. Without it, a token that is found (`GITHUB_TOKEN`, `GH_TOKEN`, `/etc/devbox/github-token`, `gh auth token`) signs `gh` in inside the VM, for repo sync and updates, and none is said in the plan and the summary. On a terminal without `--yes`, `up` asks for one when none is found (scopes `repo`, and `read:org` for organizations' repositories) and keeps it in `/etc/devbox/github-token` (mode 0600) |
+| `--github-token-from gh\|env` | | fail unless the host has a GitHub token. Without it, a token that is found (`GITHUB_TOKEN`, `GH_TOKEN`, `/etc/devbox/github-token`, `gh auth token`) signs `gh` in inside the VM, for repo sync and updates, and none is said in the plan and the summary. On a terminal without `--yes`, `up` asks for one when none is found, when GitHub no longer accepts the one there is, and when a classic token lacks a scope agents need for pull requests (`repo`, `workflow`, `read:org`), and keeps it in `/etc/devbox/github-token` (mode 0600) |
 | `--kuma-monitor <name>` | | prints how to point that Uptime Kuma monitor at the health URL |
 | `--kuma-updates-url <url>` | | an Uptime Kuma push monitor every `devbox update` reports to |
 | `--traefik-network <name>` | the one from the last run, else found | the Docker network Traefik is on; the gateway listens on this host's address there. Found from Traefik's container (Dokploy's `dokploy-traefik`, else one running a `traefik` image, else one that mounts the routing file's directory): its `bridge` network, or among several, the one shared with the most containers Traefik routes to. An overlay network, such as Dokploy's `dokploy-network` under Docker Swarm, gives the host no address and is never chosen |

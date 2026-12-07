@@ -16,8 +16,13 @@
   ✓ code-server runs — active
   ✓ The developer context is refreshed on a timer — active
   ✓ claude is installed — yes
+  ✓ claude is signed in — yes
   ✓ codex is installed — yes
   ✓ opencode is installed — yes
+  ✓ Agents can push and open pull requests on GitHub — gh is signed in
+  ✓ Commits have an author — set
+  ✓ Docker runs, without sudo — yes
+  ✓ Agents can open and look at web pages — playwright-cli is installed
   ✓ The VM lets the gateway's SSH key in — from the bridge only
   ✓ The VM's SSH host key is the one the gateway connects to — recorded in the host config
   ✓ The repositories have been synced — 2026-09-21T14:00:00Z

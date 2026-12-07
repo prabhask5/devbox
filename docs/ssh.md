@@ -107,8 +107,10 @@ The gateway answers SSH itself. It is not a tunnel to the VM's sshd.
 - **Before logging in, a connection costs little.** It has 10 seconds to finish the key exchange
   and 20 seconds between attempts to log in, and 6 attempts. An address may open 10 connections a
   minute, with 4 of them logging in at once, and 128 may be logging in in all. An address whose
-  connections fail to log in 5 times in 10 minutes is banned for 15 minutes, your keys included;
-  logging in from it before that forgives what it got wrong. At most 32 connections are logged in
+  connections offer a key (or a password) and are refused 5 times in 10 minutes is banned for 15
+  minutes, your keys included; logging in from it before that forgives what it got wrong. A
+  connection that only looks at the host key and hangs up (`ssh-keyscan`, `devbox doctor`, the Rex
+  app checking a new host) is not held against it. At most 32 connections are logged in
   at once. Every failure and ban is logged, and `devbox status` shows the counts of the last day.
 - Then the gateway opens **its own SSH connection to the VM**, as your user, with a key the VM
   accepts only from the gateway's address, and checks the VM's host key against the one

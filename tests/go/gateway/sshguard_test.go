@@ -71,6 +71,39 @@ func TestAnAddressThatKeepsFailingIsBannedForAWhile(t *testing.T) {
 	}
 }
 
+// A connection that only looks at the host key and hangs up offers nothing to log in with:
+// ssh-keyscan, `devbox doctor`, an app checking the host before it trusts it. However many of
+// them come from an address, it is not banned for them; the owner's key still gets in.
+func TestLookingAtTheHostKeyIsNeverHeldAgainstAnAddress(t *testing.T) {
+	h := start(t, withFakeClock())
+	owner := h.pair()
+	for range 12 {
+		h.clock.Advance(7 * time.Second) // under the limit of connections a minute
+		conn, err := net.Dial("tcp", h.sshAddr)
+		if err != nil {
+			t.Fatal(err)
+		}
+		seen := make(chan struct{})
+		config := &ssh.ClientConfig{
+			User: vmUser,
+			HostKeyCallback: func(string, net.Addr, ssh.PublicKey) error {
+				close(seen)
+				return io.EOF // hang up with the key, as ssh-keyscan does
+			},
+		}
+		_, _, _, _ = ssh.NewClientConn(conn, h.sshAddr, config)
+		_ = conn.Close()
+		<-seen
+	}
+	_ = h.mustSSH(owner).Close()
+	if strings.Contains(h.logs.String(), "ssh: banned an address") {
+		t.Errorf("looking at the host key got an address banned:\n%s", h.logs.String())
+	}
+	if stats := h.status().SSH; stats == nil || stats.Failures != 0 || stats.Bans != 0 {
+		t.Errorf("looking at the host key was counted: %+v", stats)
+	}
+}
+
 // A connection has seconds to finish its key exchange, and seconds between attempts to log in
 // after it: nobody holds a place by going quiet.
 func TestAConnectionThatGoesQuietBeforeLoggingInIsClosed(t *testing.T) {

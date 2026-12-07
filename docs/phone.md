@@ -15,10 +15,27 @@ Rex gives with *Copy Public Key*, and send. The link works once, for ten minutes
 | Action | What it does |
 |---|---|
 | **New agent in repo…** | Pick one of your repositories, then `claude`, `codex` or `opencode`: a new window opens in that repository and starts the agent. When the agent ends, the shell is still there. |
+| **Claude app in repo…** | Pick a repository: `claude remote-control` starts in it, and the repository is in the Claude app and on [claude.ai/code](https://claude.ai/code), each session in a git worktree of its own. The first time it asks whether to trust the repository and to turn Remote Control on. It needs `claude auth login` with a claude.ai account. While it runs the VM stays awake; end it with Ctrl-C to let the VM sleep. |
 | **Sync now** | `devbox sync` in a new window ([sync.md](sync.md)). |
 | **Devbox status** | `devbox status` in a new window: the versions of Rex and code-server, the last sync, the last maintenance, and what keeps the VM awake. |
 
 Your own Rex Lua (actions, key bindings) goes in your dotfiles, named in `devbox.toml` (`[rex] actions = "rex/actions.lua"`); it is linked to `~/.config/rex/dotfiles.lua` and loaded after devbox's ([dotfiles.md](dotfiles.md)).
+
+## What an agent has to work with
+
+`devbox up` sets the VM up so that an agent you start from your phone can finish with a pull request:
+
+| | |
+|---|---|
+| Agents | `claude`, `codex`, `opencode` (fewer with `--no-agents`). Each signs in once, in the VM: `claude auth login` shows a link to open on any device |
+| GitHub | `gh`, from GitHub's own package repository, and `git` over HTTPS, signed in with the host's token. The token needs the scopes `repo`, `workflow` and `read:org`; on a terminal `devbox up` asks for a new one when it lacks them or has expired. Without an SSH key in the VM, `git@github.com:` addresses go over HTTPS too |
+| Commits | the author from your dotfiles' git config, else your GitHub name and `noreply` address |
+| Docker | with Compose and Buildx, without `sudo`. One that is there is kept |
+| Eyes | [`playwright-cli`](https://playwright.dev/docs/getting-started-cli) with Chromium and WebKit, and its skill for the agents: they open a page, click through it and look at screenshots of it. A repository's own `npx playwright install` needs no root |
+| iOS | on a Mac you connect: build, simulator, screenshots ([mac.md](mac.md)) |
+| Tools | compilers, Node, Python, search, database clients: [`packages.txt`](../crates/devbox-core/vm/packages.txt). Other toolchains come from your dotfiles ([dotfiles.md](dotfiles.md)) |
+
+`sudo devbox doctor` checks the sign-ins, the author, Docker and the browser, with the fix for each.
 
 ## While the VM wakes
 

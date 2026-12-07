@@ -20,6 +20,30 @@ fn fetch(system: &dyn System, url: &str) -> Option<Value> {
     serde_json::from_slice(&output.stdout).ok()
 }
 
+/// Like `fetch`, for the gateway on this host: a local listener accepts or refuses at once, so an
+/// address that does not answer within a moment is not this host's, and `status` does not wait on it.
+fn fetch_local(system: &dyn System, url: &str) -> Option<Value> {
+    let curl = Command::new(
+        "curl",
+        ["--silent", "--show-error", "--connect-timeout", "0.05", "--max-time", "2", url],
+    )
+    .timeout(Duration::from_secs(5));
+    let output = system.run(&curl).ok()?;
+    serde_json::from_slice(&output.stdout).ok()
+}
+
+/// The gateway's HTTP address on this host, from its listen address: `:8080` and `0.0.0.0:8080`
+/// are reached on the loopback.
+fn local(listen: &str) -> Option<String> {
+    let (host, port) = listen.rsplit_once(':')?;
+    if port.is_empty() {
+        return None;
+    }
+    let host =
+        if host.is_empty() || host == "0.0.0.0" || host == "[::]" { "127.0.0.1" } else { host };
+    Some(format!("http://{host}:{port}"))
+}
+
 fn not_set_up<T>(paths: &Paths) -> Result<T, SetupError> {
     fail(format!(
         "this host is not set up: {} is missing or not valid. Run `devbox up --domain <your domain>`; `devbox doctor` says what is wrong with a file that is there.",
@@ -73,8 +97,13 @@ pub fn status(system: &dyn System, options: &StatusOptions) -> Result<StatusRepo
         }
     };
     let health = fetch(system, &format!("https://{code_host}/__devbox/health"));
-    let gateway =
-        fetch(system, &format!("https://{code_host}/__devbox/status")).unwrap_or(Value::Null);
+    // The gateway's own state is asked where it listens, on this host: the public path may have
+    // something in front of it (Cloudflare Access) that lets only the health through. Health
+    // itself is asked publicly, because that is what it reports on.
+    let gateway = local(config["gateway"]["listen"].as_str().unwrap_or_default())
+        .and_then(|base| fetch_local(system, &format!("{base}/__devbox/status")))
+        .or_else(|| fetch(system, &format!("https://{code_host}/__devbox/status")))
+        .unwrap_or(Value::Null);
     let routing_file = config["routing"]["file"].as_str().unwrap_or_default();
     let routed = config["routing"]["provider"] != json!("traefik-file")
         || system.exists(Path::new(routing_file));
@@ -207,6 +236,11 @@ echo "context_timer=$(as systemctl --user is-active devbox-context.timer 2>/dev/
 echo "gateway_key=$(grep -s ' devbox-gateway$' "$h/.ssh/authorized_keys" | tail -n 1 | sed 's/^[^ ]* //; s/ devbox-gateway$//')"
 echo "host_key=$(cut -d' ' -f1,2 /etc/ssh/ssh_host_ed25519_key.pub 2>/dev/null)"
 for a in claude codex opencode; do as sh -c "command -v $a" >/dev/null 2>&1 && echo "agent_$a=yes" || echo "agent_$a=no"; done
+as timeout 20 claude auth status >/dev/null 2>&1 && echo "login_claude=yes" || echo "login_claude=no"
+as timeout 20 gh auth status >/dev/null 2>&1 && echo "github=yes" || echo "github=no"
+as git -C "$h" config user.email >/dev/null 2>&1 && echo "git_author=yes" || echo "git_author=no"
+as timeout 20 docker info >/dev/null 2>&1 && echo "docker=yes" || echo "docker=no"
+[ -x "$h/.local/bin/playwright-cli" ] && echo "browser=yes" || echo "browser=no"
 echo "sync=$(grep -s -- '--- sync done' "$h/.local/state/devbox/sync.log" | tail -n 1 | cut -d' ' -f1)"
 echo "context=$(cat "$h/.local/state/devbox/context-last-run" 2>/dev/null)"
 if [ -d "$h/dotfiles/.git" ]; then echo "dotfiles=$(as git -C "$h/dotfiles" status --porcelain | wc -l | tr -d ' ') $(as git -C "$h/dotfiles" rev-list --count '@{u}..HEAD' 2>/dev/null || echo 0)"; fi
@@ -415,6 +449,14 @@ fn public_checks(system: &dyn System, config: &Value, checks: &mut Checks) {
                 Err((problems.join("; "), "each problem names its part")),
             );
         }
+        None if super::behind_access(system, &format!("https://{code}/__devbox/health")) => checks.add(
+            "health",
+            "The gateway is healthy, asked through the public host",
+            Err((
+                format!("https://{code}/__devbox/health is behind Cloudflare Access: its sign-in page answers"),
+                "in Cloudflare Zero Trust, add an Access application for the host's /__devbox/health with a Bypass policy (Everyone); the editor stays behind Access",
+            )),
+        ),
         None => checks.add(
             "health",
             "The gateway is healthy, asked through the public host",
@@ -548,6 +590,85 @@ fn ssh_checks(
     );
 }
 
+/// What an agent needs to take a task to a pull request by itself: the agents, Claude Code's
+/// sign-in, GitHub, an author for its commits, and Docker.
+fn agent_checks<'a>(
+    system: &dyn System,
+    config: &Value,
+    value: &dyn Fn(&str) -> &'a str,
+    checks: &mut Checks,
+) {
+    let installed: Vec<&str> = config["provision"]["agents"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .collect();
+    for agent in installed {
+        checks.check(
+            &format!("agent-{agent}"),
+            &format!("{agent} is installed"),
+            value(&format!("agent_{agent}")) == "yes",
+            value(&format!("agent_{agent}")),
+            "run `devbox up` again",
+        );
+        if agent == "claude" && value("agent_claude") == "yes" {
+            let signed_in = value("login_claude") == "yes";
+            checks.check(
+                "login-claude",
+                "claude is signed in",
+                signed_in,
+                if signed_in { "yes" } else { "no" },
+                "in the VM: `claude auth login`, which shows a link to open on any device",
+            );
+        }
+    }
+    let signed_in = value("github") == "yes";
+    let shortcoming = crate::github::token(system)
+        .filter(|_| signed_in)
+        .and_then(|token| crate::github::shortcoming(system, &token));
+    checks.add(
+        "github",
+        "Agents can push and open pull requests on GitHub",
+        match (signed_in, shortcoming) {
+            (true, None) => Ok("gh is signed in".to_owned()),
+            (true, Some(why)) => Err((
+                format!("the host's GitHub token is not enough: {why}"),
+                "run `devbox up` on a terminal: it asks for a new token and gives it to the VM",
+            )),
+            (false, _) => Err((
+                "gh is not signed in".to_owned(),
+                "run `devbox up` on a terminal: it asks for a token when the host has none; or in the VM: `gh auth login --scopes workflow`",
+            )),
+        },
+    );
+    checks.check(
+        "git-author",
+        "Commits have an author",
+        value("git_author") == "yes",
+        if value("git_author") == "yes" { "set" } else { "git has no user.email" },
+        "in the VM: `git config --global user.email <address>`, or put it in your dotfiles' gitconfig",
+    );
+    checks.check(
+        "docker",
+        "Docker runs, without sudo",
+        value("docker") == "yes",
+        value("docker"),
+        "run `devbox up` again; in the VM: `sudo systemctl status docker`",
+    );
+    checks.check(
+        "browser",
+        "Agents can open and look at web pages",
+        value("browser") == "yes",
+        if value("browser") == "yes" {
+            "playwright-cli is installed"
+        } else {
+            "playwright-cli is not installed"
+        },
+        "in the VM: `sudo bash /var/lib/devbox-install/install.sh` shows why it fails",
+    );
+}
+
 fn vm_checks(
     system: &dyn System,
     paths: &Paths,
@@ -598,21 +719,7 @@ fn vm_checks(
     for (key, title, fix) in TITLES {
         checks.check(&key.replace('_', "-"), title, value(key) == "active", value(key), fix);
     }
-    let installed: Vec<&str> = config["provision"]["agents"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(Value::as_str)
-        .collect();
-    for agent in installed {
-        checks.check(
-            &format!("agent-{agent}"),
-            &format!("{agent} is installed"),
-            value(&format!("agent_{agent}")) == "yes",
-            value(&format!("agent_{agent}")),
-            "run `devbox up` again",
-        );
-    }
+    agent_checks(system, config, &value, checks);
     ssh_checks(system, paths, config, (value("gateway_key"), value("host_key")), checks);
     checks.check(
         "sync",

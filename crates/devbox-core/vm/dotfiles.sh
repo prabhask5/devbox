@@ -15,6 +15,20 @@ dotfiles=$home/dotfiles
 as_user() {
   sudo -u "$DEVBOX_USER" -H env "XDG_RUNTIME_DIR=/run/user/$uid" "PATH=$home/.local/bin:/usr/local/bin:/usr/bin:/bin" "$@"
 }
+# Links a command of ~/.local/bin into /usr/local/bin, so that it is found from every shell: only a
+# login shell has ~/.local/bin on its PATH, and `ssh devbox '<command>'`, scripts and agents often
+# run without one. A name the system has, or somebody else put there, is left alone.
+pin() { # pin <name>
+  local link=${DEVBOX_ROOT:-}/usr/local/bin/$1
+  [ -x "$home/.local/bin/$1" ] && [ ! -e "${DEVBOX_ROOT:-}/usr/bin/$1" ] || return 0
+  if [ -L "$link" ]; then
+    case $(readlink "$link") in "$home"/*) ;; *) return 0 ;; esac
+  elif [ -e "$link" ]; then
+    return 0
+  fi
+  mkdir -p "${link%/*}"
+  ln -sfn "$home/.local/bin/$1" "$link"
+}
 # Links a file of the dotfiles to where a program reads it, so an edit in either place is the same file.
 link() { # link <path in dotfiles> <target>
   [ -n "$1" ] && [ -e "$dotfiles/$1" ] || return 0
@@ -64,4 +78,8 @@ if [ -n "${INSTALL:-}" ] && [ -f "$dotfiles/$INSTALL" ]; then
   echo "== $INSTALL"
   (cd "$dotfiles" && as_user bash "$dotfiles/$INSTALL")
 fi
+# The commands the owner's setup put into ~/.local/bin, all of them, without naming any.
+for command in "$home"/.local/bin/*; do
+  pin "${command##*/}"
+done
 echo "done"
