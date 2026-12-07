@@ -236,6 +236,32 @@ fn the_installer_puts_everything_in_its_place_and_can_be_run_again() {
 }
 
 #[test]
+fn the_users_commands_are_found_from_a_shell_that_is_not_a_login_shell() {
+    let vm = provisioned();
+    // an agent installed in the user's bin, and a codex of someone else's in /usr/local/bin
+    vm.write("home/.local/bin/claude", "#!/bin/sh\n");
+    vm.write("home/.local/bin/codex", "#!/bin/sh\n");
+    vm.write("root/usr/local/bin/codex", "#!/bin/sh\necho theirs\n");
+    for _ in 0..2 {
+        let (ok, out) = vm.run("install.sh");
+        assert!(ok, "{out}");
+        for name in ["devbox", "claude"] {
+            assert_eq!(
+                std::fs::read_link(vm.path(&format!("root/usr/local/bin/{name}"))).unwrap(),
+                vm.home(&format!(".local/bin/{name}")),
+                "{name}"
+            );
+        }
+        assert_eq!(
+            std::fs::read_to_string(vm.path("root/usr/local/bin/codex")).unwrap(),
+            "#!/bin/sh\necho theirs\n",
+            "what is not devbox's link is left alone"
+        );
+        assert!(!vm.path("root/usr/local/bin/opencode").exists(), "only what is installed");
+    }
+}
+
+#[test]
 fn an_unknown_user_or_agent_stops_the_installer_before_it_changes_anything() {
     let vm = provisioned();
     vm.write(
