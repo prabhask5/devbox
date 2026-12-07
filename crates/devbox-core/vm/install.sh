@@ -313,18 +313,9 @@ if [ -f "$bundle/ntfy.toml" ]; then
 fi
 as_user systemctl --user enable devbox-alerts.service >/dev/null 2>&1
 as_user systemctl --user restart devbox-alerts.service >/dev/null 2>&1 || true
-# The commands in ~/.local/bin are found from every shell: only a login shell puts that directory
-# on PATH, and `ssh devbox '<command>'`, scripts and agents often run without one. Each is linked
-# into /usr/local/bin, unless something that is not one of these links has that name there.
-bin=${DEVBOX_ROOT:-}/usr/local/bin
-mkdir -p "$bin"
+# devbox and the agents in ~/.local/bin are found from every shell too (`pin`, above).
 for name in devbox claude codex opencode; do
-  [ -e "$home/.local/bin/$name" ] || continue
-  if [ -L "$bin/$name" ] || [ ! -e "$bin/$name" ]; then
-    case $(readlink "$bin/$name" 2>/dev/null || true) in
-      "" | "$home"/*) ln -sfn "$home/.local/bin/$name" "$bin/$name" ;;
-    esac
-  fi
+  pin "$name"
 done
 # The developer context once now, so that agents have it before the timer first fires.
 as_user systemctl --user start devbox-context.service >/dev/null 2>&1 || true
