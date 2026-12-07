@@ -399,6 +399,9 @@ fn a_fresh_host_is_set_up_and_a_second_run_changes_nothing() {
         assert!(waited.is_some() && waited < looked_up, "{:?}", vm.executed);
         let installed = vm.executed.iter().position(|(command, user)| command == &["bash", "/var/lib/devbox-install/install.sh"] && user.is_none());
         assert!(installed.is_some(), "{:?}", vm.executed);
+        // The VM's clock is the host's before anything is installed: apt refuses lists from the future.
+        let clock = vm.executed.iter().position(|(command, user)| command.len() == 4 && command[..3] == ["date", "-u", "-s"] && command[3].starts_with('@') && user.is_none());
+        assert!(clock.is_some() && clock < installed, "{:?}", vm.executed);
         // Then the VM lets the gateway's own key in, from the bridge and nowhere else.
         let trusted = vm.executed.iter().position(|(command, user)| command.get(2).is_some_and(|script| script.contains("authorized_keys")) && user.is_none()).unwrap();
         assert!(installed < Some(trusted), "{:?}", vm.executed);
