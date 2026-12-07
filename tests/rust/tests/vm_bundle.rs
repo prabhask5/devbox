@@ -33,9 +33,22 @@ impl Vm {
         vm.stub("dpkg", "echo amd64");
         // Nothing in a test reaches the network: a download is a failure unless a test says so.
         vm.stub("curl", "echo \"curl $*\" >> \"$CALLS\"\nexit 22");
-        for logged in ["apt-get", "systemctl", "loginctl", "npm", "gh", "code-server", "rex"] {
+        for logged in [
+            "apt-get",
+            "systemctl",
+            "loginctl",
+            "npm",
+            "npx",
+            "usermod",
+            "groupadd",
+            "gh",
+            "code-server",
+            "rex",
+        ] {
             vm.stub(logged, &format!("echo \"{logged} $*\" >> \"$CALLS\"\n[ \"{logged} $1\" != 'gh auth' ] || cat > /dev/null"));
         }
+        // npm install --prefix <dir> …: a playwright-cli that writes down what it is asked.
+        vm.stub("npm", "echo \"npm $*\" >> \"$CALLS\"\nwhile [ $# -gt 0 ]; do [ \"$1\" = --prefix ] && dir=$2; shift; done\ncase \"$dir\" in */devbox/browser) ;; *) exit 0 ;; esac\nmkdir -p \"$dir/node_modules/.bin\"\nprintf '#!/bin/sh\\necho \"playwright-cli $* on ${PLAYWRIGHT_MCP_BROWSER:-unset}\" >> \"$CALLS\"\\n' > \"$dir/node_modules/.bin/playwright-cli\"\nchmod 755 \"$dir/node_modules/.bin/playwright-cli\"");
         // An extension that is not on Open VSX cannot be installed, which must not stop anything.
         vm.stub(
             "code-server",
@@ -165,6 +178,8 @@ fn the_installer_puts_everything_in_its_place_and_can_be_run_again() {
     // The ntfy settings, the user's alone, and not left in the bundle.
     assert_eq!(mode(&vm.home(".config/devbox/ntfy.toml")), 0o600);
     assert!(!vm.path("bundle/ntfy.toml").exists());
+    assert_eq!(mode(&vm.home(".local/bin/mac")), 0o755);
+    assert!(vm.home(".local/lib/devbox/mac-bridge").exists());
     // Rex: devbox's actions, loaded from the init file once.
     assert!(vm.read(".config/rex/devbox.lua").contains("rex.action"));
     assert_eq!(vm.read(".config/rex/init.lua"), "require(\"devbox\")\n");
@@ -206,7 +221,11 @@ fn the_installer_puts_everything_in_its_place_and_can_be_run_again() {
 
     let calls = vm.calls();
     for call in [
-        "apt-get install -y -qq git gh curl",
+        "apt-get install -y -qq git git-lfs gh ca-certificates curl",
+        "apt-get install -y -qq docker.io docker-compose-v2 docker-buildx",
+        "usermod -aG docker dev",
+        "usermod -aG kvm dev",
+        "npx --yes playwright@latest install-deps chromium webkit firefox",
         "systemctl enable --now code-server@dev",
         "npm install --global --silent --prefix",
         "gh auth login --with-token",
@@ -233,6 +252,94 @@ fn the_installer_puts_everything_in_its_place_and_can_be_run_again() {
     assert_eq!(vm.read(".claude/CLAUDE.md"), "my own\n");
     assert_eq!(vm.read(".config/rex/init.lua"), "require(\"devbox\")\n", "loaded once");
     assert_eq!(vm.read(".config/code-server/config.yaml"), config);
+}
+
+/// What an agent needs to take a task to a pull request, on a VM with nothing of the owner's: gh
+/// from GitHub's repository, an author for commits, and git@github.com: addresses that work
+/// without an SSH key. What the owner has already is theirs and stays.
+#[test]
+fn agents_can_commit_and_push_and_what_the_owner_set_up_stays() {
+    let github = "echo \"gh $*\" >> \"$CALLS\"\ncase \"$*\" in\n  'auth login'*) cat >/dev/null ;;\n  'api user --jq '*noreply*) echo 7+dev@users.noreply.github.com ;;\n  'api user --jq '*) echo 'Dev Example' ;;\nesac";
+    let git = |vm: &Vm, args: &[&str]| {
+        let output = Command::new("git")
+            .args(args)
+            .current_dir("/")
+            .env("GIT_CONFIG_GLOBAL", vm.home(".gitconfig"))
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .output()
+            .unwrap();
+        String::from_utf8(output.stdout).unwrap()
+    };
+
+    let vm = provisioned();
+    vm.stub("gh", github);
+    vm.stub(
+        "curl",
+        "case \"$2\" in https://cli.github.com/*) echo FAKE-keyring > \"$4\" ;; *) exit 22 ;; esac",
+    );
+    for _ in 0..2 {
+        vm.write("bundle/github-token", "FAKE-github-token\n");
+        let (ok, out) = vm.run("install.sh");
+        assert!(ok, "{out}");
+        assert_eq!(git(&vm, &["config", "user.email"]), "7+dev@users.noreply.github.com\n");
+        assert_eq!(git(&vm, &["config", "user.name"]), "Dev Example\n");
+        assert_eq!(
+            git(&vm, &["config", "--global", "--get-all", "url.https://github.com/.insteadOf"]),
+            "git@github.com:\nssh://git@github.com/\n",
+            "once each, however often it runs"
+        );
+        assert_eq!(
+            std::fs::read_to_string(vm.path("root/etc/apt/sources.list.d/github-cli.list"))
+                .unwrap(),
+            "deb [arch=amd64 signed-by=/etc/apt/keyrings/githubcli-archive-keyring.gpg] https://cli.github.com/packages stable main\n"
+        );
+    }
+
+    // Eyes: the tool with its browsers and its skill, and a command that opens Chromium.
+    let calls = vm.calls();
+    for call in [
+        "playwright-cli install-browser chromium on",
+        "playwright-cli install-browser webkit on",
+        "playwright-cli install --skills=claude --global on",
+    ] {
+        assert!(calls.contains(call), "{call}\n{calls}");
+    }
+    let command = vm.home(".local/bin/playwright-cli");
+    assert_eq!(mode(&command), 0o755);
+    let ran = Command::new(&command)
+        .args(["open", "http://localhost:3000"])
+        .env("HOME", vm.path("home"))
+        .env("CALLS", vm.path("calls"))
+        .env_remove("PLAYWRIGHT_MCP_BROWSER")
+        .status();
+    assert!(ran.unwrap().success());
+    assert!(vm.calls().ends_with("playwright-cli open http://localhost:3000 on chromium\n"));
+
+    // What is installed here is found from a shell that is not a login shell, too.
+    for name in ["mac", "playwright-cli"] {
+        assert_eq!(
+            std::fs::read_link(vm.path("root/usr/local/bin").join(name)).unwrap(),
+            vm.home(".local/bin").join(name)
+        );
+    }
+
+    let theirs = provisioned();
+    theirs.stub("gh", github);
+    theirs.write("home/.gitconfig", "[user]\n\temail = me@example.com\n\tname = Me\n");
+    theirs.write("home/.ssh/id_ed25519", "FAKE key\n");
+    theirs
+        .write("root/etc/apt/sources.list.d/gh.sources", "URIs: https://cli.github.com/packages\n");
+    theirs.write("root/usr/bin/docker", "#!/bin/sh\n");
+    let docker = theirs.path("root/usr/bin/docker");
+    assert!(Command::new("chmod").arg("755").arg(&docker).status().unwrap().success());
+    // Browsers that cannot be installed are worth a line, not a failure.
+    theirs.stub("npx", "exit 1");
+    let (ok, out) = theirs.run("install.sh");
+    assert!(ok && out.contains("the browsers could not be installed"), "{out}");
+    assert_eq!(theirs.read(".gitconfig"), "[user]\n\temail = me@example.com\n\tname = Me\n");
+    assert!(!theirs.path("root/etc/apt/sources.list.d/github-cli.list").exists());
+    assert!(!theirs.home(".local/bin/playwright-cli").exists(), "doctor looks for it");
+    assert!(!theirs.calls().contains("docker.io"), "{}", theirs.calls());
 }
 
 #[test]
@@ -263,6 +370,20 @@ fn the_example_dotfiles_are_applied_as_their_manifest_says() {
     assert_eq!(manifest.warnings, [] as [&str; 0]);
     vm.write("bundle/dotfiles.env", "PACKAGES='fd-find htop'\nINSTALL='install.sh'\nBASHRC='bashrc'\nGITCONFIG='gitconfig'\nSETTINGS='code-server/settings.json'\nKEYBINDINGS='code-server/keybindings.json'\nEXTENSIONS='code-server/extensions.txt'\nINSTRUCTIONS='agents/AGENTS.md'\nCONTEXT_DIR='context'\nREX_ACTIONS='rex/actions.lua'\n");
     std::fs::write(vm.home(".bashrc"), "# the distribution's own\n").unwrap();
+    // Commands of the owner's: one that is new, one the system has, one somebody put there.
+    for name in ["mine", "systems", "theirs"] {
+        vm.write(&format!("home/.local/bin/{name}"), "#!/bin/sh\n");
+        assert!(
+            Command::new("chmod")
+                .arg("755")
+                .arg(vm.home(&format!(".local/bin/{name}")))
+                .status()
+                .unwrap()
+                .success()
+        );
+    }
+    vm.write("root/usr/bin/systems", "the system's\n");
+    vm.write("root/usr/local/bin/theirs", "somebody's\n");
 
     for run in 1..=2 {
         let (ok, out) = vm.run("dotfiles.sh");
@@ -301,6 +422,11 @@ fn the_example_dotfiles_are_applied_as_their_manifest_says() {
             dotfiles.join("rex/actions.lua")
         );
         assert_eq!(vm.read(".config/rex/init.lua"), "require(\"devbox\")\nrequire(\"dotfiles\")\n");
+        // The owner's commands are found from every shell, and nothing else is hidden by them.
+        let pinned = vm.path("root/usr/local/bin");
+        assert_eq!(std::fs::read_link(pinned.join("mine")).unwrap(), vm.home(".local/bin/mine"));
+        assert!(!pinned.join("systems").exists());
+        assert_eq!(std::fs::read_to_string(pinned.join("theirs")).unwrap(), "somebody's\n");
         // The install hook runs on every provisioning, as the user.
         assert_eq!(vm.read(".local/share/example/runs").lines().count(), run);
     }

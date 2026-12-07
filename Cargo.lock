@@ -164,7 +164,7 @@ dependencies = [
 
 [[package]]
 name = "devbox-context"
-version = "0.5.1"
+version = "0.6.0"
 dependencies = [
  "devbox-core",
  "serde_json",
@@ -174,7 +174,7 @@ dependencies = [
 
 [[package]]
 name = "devbox-core"
-version = "0.5.1"
+version = "0.6.0"
 dependencies = [
  "argon2",
  "serde",
@@ -185,7 +185,7 @@ dependencies = [
 
 [[package]]
 name = "devbox-sync"
-version = "0.5.1"
+version = "0.6.0"
 dependencies = [
  "devbox-core",
  "thiserror",

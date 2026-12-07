@@ -12,7 +12,7 @@
  5. Incus instance
     + create devbox: images:ubuntu/26.04/cloud, 3 CPU, 5GiB memory, 60GiB disk, 10.77.0.10 on incusbr0, memory saved on sleep (6GiB of disk), not started with the host, user dev with 1 SSH key(s)
  6. Provision the VM
-    + install as dev in devbox: base packages, code-server on :8080, claude, codex, opencode, devbox (v1.2.3, as on this host) and its timer, agent instructions
+    + install as dev in devbox: base packages, Docker, code-server on :8080, claude, codex, opencode, devbox (v1.2.3, as on this host) and its timer, agent instructions
     + let the gateway's SSH key into the VM, from 10.77.0.1 only, and record the VM's SSH host key
     no GitHub token on this host: your repositories are not cloned or kept current. Run devbox up on a terminal to be asked for one, or sign in with `gh auth login`
  7. Dotfiles

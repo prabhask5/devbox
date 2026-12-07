@@ -1,7 +1,7 @@
 [package]
 name = "devbox-sync"
 description = "Repository sync for devbox: every GitHub repo current, never losing local work"
-version = "0.5.1"
+version = "0.6.0"
 edition.workspace = true
 # At most moi's, which embeds this crate.
 rust-version = "1.88"
