@@ -40,6 +40,10 @@ Secrets are never in logs, `--json` output, status endpoints, the generated cont
 - GitHub Actions are pinned by commit.
 - Every file of a release has a checksum and a build provenance attestation. `install.sh` checks the checksum.
 
+## Agents
+
+What runs in the VM as you can do what you can: agents read your code, use your GitHub token (`repo`, `workflow`, `read:org`) and, through Docker, are as good as root **in the VM**. The boundary is the VM, not the user in it. To give agents less, give devbox a [fine-grained token](https://github.com/settings/personal-access-tokens) for the repositories they may touch (contents, pull requests and workflows: read and write), and protect your default branches with a ruleset.
+
 ## What devbox does not protect against
 
 - Whoever holds an authorized key is your VM's user: they can do anything you can.

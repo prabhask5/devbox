@@ -33,7 +33,18 @@ impl Vm {
         vm.stub("dpkg", "echo amd64");
         // Nothing in a test reaches the network: a download is a failure unless a test says so.
         vm.stub("curl", "echo \"curl $*\" >> \"$CALLS\"\nexit 22");
-        for logged in ["apt-get", "systemctl", "loginctl", "npm", "gh", "code-server", "rex"] {
+        for logged in [
+            "apt-get",
+            "systemctl",
+            "loginctl",
+            "npm",
+            "npx",
+            "usermod",
+            "groupadd",
+            "gh",
+            "code-server",
+            "rex",
+        ] {
             vm.stub(logged, &format!("echo \"{logged} $*\" >> \"$CALLS\"\n[ \"{logged} $1\" != 'gh auth' ] || cat > /dev/null"));
         }
         // An extension that is not on Open VSX cannot be installed, which must not stop anything.
@@ -206,7 +217,10 @@ fn the_installer_puts_everything_in_its_place_and_can_be_run_again() {
 
     let calls = vm.calls();
     for call in [
-        "apt-get install -y -qq git gh curl",
+        "apt-get install -y -qq git git-lfs gh ca-certificates curl",
+        "apt-get install -y -qq docker.io docker-compose-v2 docker-buildx",
+        "usermod -aG docker dev",
+        "npx --yes playwright@latest install-deps chromium webkit",
         "systemctl enable --now code-server@dev",
         "npm install --global --silent --prefix",
         "gh auth login --with-token",
@@ -233,6 +247,65 @@ fn the_installer_puts_everything_in_its_place_and_can_be_run_again() {
     assert_eq!(vm.read(".claude/CLAUDE.md"), "my own\n");
     assert_eq!(vm.read(".config/rex/init.lua"), "require(\"devbox\")\n", "loaded once");
     assert_eq!(vm.read(".config/code-server/config.yaml"), config);
+}
+
+/// What an agent needs to take a task to a pull request, on a VM with nothing of the owner's: gh
+/// from GitHub's repository, an author for commits, and git@github.com: addresses that work
+/// without an SSH key. What the owner has already is theirs and stays.
+#[test]
+fn agents_can_commit_and_push_and_what_the_owner_set_up_stays() {
+    let github = "echo \"gh $*\" >> \"$CALLS\"\ncase \"$*\" in\n  'auth login'*) cat >/dev/null ;;\n  'api user --jq '*noreply*) echo 7+dev@users.noreply.github.com ;;\n  'api user --jq '*) echo 'Dev Example' ;;\nesac";
+    let git = |vm: &Vm, args: &[&str]| {
+        let output = Command::new("git")
+            .args(args)
+            .current_dir("/")
+            .env("GIT_CONFIG_GLOBAL", vm.home(".gitconfig"))
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .output()
+            .unwrap();
+        String::from_utf8(output.stdout).unwrap()
+    };
+
+    let vm = provisioned();
+    vm.stub("gh", github);
+    vm.stub(
+        "curl",
+        "case \"$2\" in https://cli.github.com/*) echo FAKE-keyring > \"$4\" ;; *) exit 22 ;; esac",
+    );
+    for _ in 0..2 {
+        vm.write("bundle/github-token", "FAKE-github-token\n");
+        let (ok, out) = vm.run("install.sh");
+        assert!(ok, "{out}");
+        assert_eq!(git(&vm, &["config", "user.email"]), "7+dev@users.noreply.github.com\n");
+        assert_eq!(git(&vm, &["config", "user.name"]), "Dev Example\n");
+        assert_eq!(
+            git(&vm, &["config", "--global", "--get-all", "url.https://github.com/.insteadOf"]),
+            "git@github.com:\nssh://git@github.com/\n",
+            "once each, however often it runs"
+        );
+        assert_eq!(
+            std::fs::read_to_string(vm.path("root/etc/apt/sources.list.d/github-cli.list"))
+                .unwrap(),
+            "deb [arch=amd64 signed-by=/etc/apt/keyrings/githubcli-archive-keyring.gpg] https://cli.github.com/packages stable main\n"
+        );
+    }
+
+    let theirs = provisioned();
+    theirs.stub("gh", github);
+    theirs.write("home/.gitconfig", "[user]\n\temail = me@example.com\n\tname = Me\n");
+    theirs.write("home/.ssh/id_ed25519", "FAKE key\n");
+    theirs
+        .write("root/etc/apt/sources.list.d/gh.sources", "URIs: https://cli.github.com/packages\n");
+    theirs.write("root/usr/bin/docker", "#!/bin/sh\n");
+    let docker = theirs.path("root/usr/bin/docker");
+    assert!(Command::new("chmod").arg("755").arg(&docker).status().unwrap().success());
+    // The browsers' libraries are worth a line, not a failure.
+    theirs.stub("npx", "exit 1");
+    let (ok, out) = theirs.run("install.sh");
+    assert!(ok && out.contains("the browsers' libraries could not be installed"), "{out}");
+    assert_eq!(theirs.read(".gitconfig"), "[user]\n\temail = me@example.com\n\tname = Me\n");
+    assert!(!theirs.path("root/etc/apt/sources.list.d/github-cli.list").exists());
+    assert!(!theirs.calls().contains("docker.io"), "{}", theirs.calls());
 }
 
 #[test]

@@ -838,8 +838,12 @@ fn inside(
     let repo = DEFAULT_REPO.to_owned();
     let github_token = github_token(c, &mut step)?;
     let github_token_missing = github_token.is_none();
-    let stamp = Provision::fingerprint(desired, &agents, github_token.is_some());
+    let stamp = Provision::fingerprint(desired, &agents, github_token.as_deref());
     let dotfiles_url = desired.config["provision"]["dotfiles"].as_str().map(str::to_owned);
+    // The dotfiles are applied again when they are named, and when the VM gets more than a new
+    // devbox. Not by the unattended update, which a failing install hook would take back.
+    let dotfiles_again = c.options.dotfiles.is_some()
+        || (!c.options.keep_asleep && host.remembered["stamp"] != json!(stamp));
     let asleep = host.instance.as_ref().is_some_and(|found| found.status != "Running");
     let only_the_release = same_vm
         && host.remembered["stamp"] == json!(stamp)
@@ -865,7 +869,7 @@ fn inside(
         };
         let agent_list = if agents.is_empty() { "no agents".to_owned() } else { agents.join(", ") };
         let line = format!(
-            "+ install as {} in {}: base packages, code-server on :{}, {agent_list}, devbox ({source}) and its timer, agent instructions{}",
+            "+ install as {} in {}: base packages, Docker, code-server on :{}, {agent_list}, devbox ({source}) and its timer, agent instructions{}",
             desired.user,
             desired.instance,
             desired.ports[0],
@@ -893,12 +897,14 @@ fn inside(
         None => dotfiles.say(
             "none given: pass --dotfiles <git url> to bring your shell, editor and agent setup",
         ),
-        Some(url) if same_vm && host.remembered["dotfiles"] == json!(url) => {
-            dotfiles.say(format!("up to date: {url}"));
+        Some(url) if same_vm && host.remembered["dotfiles"] == json!(url) && !dotfiles_again => {
+            dotfiles.say(format!(
+                "up to date: {url} (name it with --dotfiles to apply its changes)"
+            ));
         }
         Some(url) => dotfiles.act(
             format!(
-                "+ clone {url} into ~/dotfiles (a checkout that is there is kept) and apply its devbox.toml: packages, shell, git, editor, agent instructions, install hook"
+                "+ clone {url} into ~/dotfiles (a checkout that is there is kept, and fast-forwarded if it can be) and apply its devbox.toml: packages, shell, git, editor, agent instructions, install hook"
             ),
             Action::Dotfiles(url),
         ),

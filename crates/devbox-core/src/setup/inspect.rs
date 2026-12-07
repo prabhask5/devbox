@@ -207,6 +207,10 @@ echo "context_timer=$(as systemctl --user is-active devbox-context.timer 2>/dev/
 echo "gateway_key=$(grep -s ' devbox-gateway$' "$h/.ssh/authorized_keys" | tail -n 1 | sed 's/^[^ ]* //; s/ devbox-gateway$//')"
 echo "host_key=$(cut -d' ' -f1,2 /etc/ssh/ssh_host_ed25519_key.pub 2>/dev/null)"
 for a in claude codex opencode; do as sh -c "command -v $a" >/dev/null 2>&1 && echo "agent_$a=yes" || echo "agent_$a=no"; done
+as timeout 20 claude auth status >/dev/null 2>&1 && echo "login_claude=yes" || echo "login_claude=no"
+as timeout 20 gh auth status >/dev/null 2>&1 && echo "github=yes" || echo "github=no"
+as git -C "$h" config user.email >/dev/null 2>&1 && echo "git_author=yes" || echo "git_author=no"
+as timeout 20 docker info >/dev/null 2>&1 && echo "docker=yes" || echo "docker=no"
 echo "sync=$(grep -s -- '--- sync done' "$h/.local/state/devbox/sync.log" | tail -n 1 | cut -d' ' -f1)"
 echo "context=$(cat "$h/.local/state/devbox/context-last-run" 2>/dev/null)"
 if [ -d "$h/dotfiles/.git" ]; then echo "dotfiles=$(as git -C "$h/dotfiles" status --porcelain | wc -l | tr -d ' ') $(as git -C "$h/dotfiles" rev-list --count '@{u}..HEAD' 2>/dev/null || echo 0)"; fi
@@ -548,6 +552,74 @@ fn ssh_checks(
     );
 }
 
+/// What an agent needs to take a task to a pull request by itself: the agents, Claude Code's
+/// sign-in, GitHub, an author for its commits, and Docker.
+fn agent_checks<'a>(
+    system: &dyn System,
+    config: &Value,
+    value: &dyn Fn(&str) -> &'a str,
+    checks: &mut Checks,
+) {
+    let installed: Vec<&str> = config["provision"]["agents"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .collect();
+    for agent in installed {
+        checks.check(
+            &format!("agent-{agent}"),
+            &format!("{agent} is installed"),
+            value(&format!("agent_{agent}")) == "yes",
+            value(&format!("agent_{agent}")),
+            "run `devbox up` again",
+        );
+        if agent == "claude" && value("agent_claude") == "yes" {
+            let signed_in = value("login_claude") == "yes";
+            checks.check(
+                "login-claude",
+                "claude is signed in",
+                signed_in,
+                if signed_in { "yes" } else { "no" },
+                "in the VM: `claude auth login`, which shows a link to open on any device",
+            );
+        }
+    }
+    let signed_in = value("github") == "yes";
+    let shortcoming = crate::github::token(system)
+        .filter(|_| signed_in)
+        .and_then(|token| crate::github::shortcoming(system, &token));
+    checks.add(
+        "github",
+        "Agents can push and open pull requests on GitHub",
+        match (signed_in, shortcoming) {
+            (true, None) => Ok("gh is signed in".to_owned()),
+            (true, Some(why)) => Err((
+                format!("the host's GitHub token is not enough: {why}"),
+                "run `devbox up` on a terminal: it asks for a new token and gives it to the VM",
+            )),
+            (false, _) => Err((
+                "gh is not signed in".to_owned(),
+                "run `devbox up` on a terminal: it asks for a token when the host has none; or in the VM: `gh auth login --scopes workflow`",
+            )),
+        },
+    );
+    checks.check(
+        "git-author",
+        "Commits have an author",
+        value("git_author") == "yes",
+        if value("git_author") == "yes" { "set" } else { "git has no user.email" },
+        "in the VM: `git config --global user.email <address>`, or put it in your dotfiles' gitconfig",
+    );
+    checks.check(
+        "docker",
+        "Docker runs, without sudo",
+        value("docker") == "yes",
+        value("docker"),
+        "run `devbox up` again; in the VM: `sudo systemctl status docker`",
+    );
+}
+
 fn vm_checks(
     system: &dyn System,
     paths: &Paths,
@@ -598,21 +670,7 @@ fn vm_checks(
     for (key, title, fix) in TITLES {
         checks.check(&key.replace('_', "-"), title, value(key) == "active", value(key), fix);
     }
-    let installed: Vec<&str> = config["provision"]["agents"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(Value::as_str)
-        .collect();
-    for agent in installed {
-        checks.check(
-            &format!("agent-{agent}"),
-            &format!("{agent} is installed"),
-            value(&format!("agent_{agent}")) == "yes",
-            value(&format!("agent_{agent}")),
-            "run `devbox up` again",
-        );
-    }
+    agent_checks(system, config, &value, checks);
     ssh_checks(system, paths, config, (value("gateway_key"), value("host_key")), checks);
     checks.check(
         "sync",

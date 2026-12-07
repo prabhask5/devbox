@@ -110,6 +110,12 @@
     },
     {
       "detail": "yes",
+      "id": "login-claude",
+      "result": "ok",
+      "title": "claude is signed in"
+    },
+    {
+      "detail": "yes",
       "id": "agent-codex",
       "result": "ok",
       "title": "codex is installed"
@@ -119,6 +125,24 @@
       "id": "agent-opencode",
       "result": "ok",
       "title": "opencode is installed"
+    },
+    {
+      "detail": "gh is signed in",
+      "id": "github",
+      "result": "ok",
+      "title": "Agents can push and open pull requests on GitHub"
+    },
+    {
+      "detail": "set",
+      "id": "git-author",
+      "result": "ok",
+      "title": "Commits have an author"
+    },
+    {
+      "detail": "yes",
+      "id": "docker",
+      "result": "ok",
+      "title": "Docker runs, without sudo"
     },
     {
       "detail": "from the bridge only",

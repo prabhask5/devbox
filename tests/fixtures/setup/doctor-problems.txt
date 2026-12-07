@@ -21,8 +21,16 @@
   ✗ The developer context is refreshed on a timer — inactive
       fix: in the VM: `systemctl --user enable --now devbox-context.timer`
   ✓ claude is installed — yes
+  ✗ claude is signed in — no
+      fix: in the VM: `claude auth login`, which shows a link to open on any device
   ✓ codex is installed — yes
   ✓ opencode is installed — yes
+  ✗ Agents can push and open pull requests on GitHub — gh is not signed in
+      fix: run `devbox up` on a terminal: it asks for a token when the host has none; or in the VM: `gh auth login --scopes workflow`
+  ✗ Commits have an author — git has no user.email
+      fix: in the VM: `git config --global user.email <address>`, or put it in your dotfiles' gitconfig
+  ✗ Docker runs, without sudo — no
+      fix: run `devbox up` again; in the VM: `sudo systemctl status docker`
   ✓ The VM lets the gateway's SSH key in — from the bridge only
   ✓ The VM's SSH host key is the one the gateway connects to — recorded in the host config
   ✓ The repositories have been synced — 2026-09-21T14:00:00Z
@@ -30,4 +38,4 @@
   ✗ The dotfiles are committed and pushed — 2 uncommitted file(s), 1 unpushed commit(s)
       fix: in the VM: commit and push in ~/dotfiles, so a rebuilt devbox starts from the same setup
 
-6 checks failed.
+10 checks failed.

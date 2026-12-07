@@ -8,9 +8,11 @@ sudo devbox up --domain example.com --dotfiles git@github.com:you/dotfiles
 
 ## What devbox does with your dotfiles
 
-1. Clones the repo to `~/dotfiles` in the VM (with the VM user's GitHub credentials).
+1. Clones the repo to `~/dotfiles` in the VM (with the VM user's GitHub credentials). A checkout that is there is fast-forwarded when that loses nothing, and otherwise left as it is.
 2. Reads `devbox.toml` at its root (optional) and applies it: installs extra packages, links your shell and git config, your code-server settings and extensions, your agent instructions and your Rex actions. The VM's own commands (`devbox busy`, `alerts`, `maintain`) read their settings from it too.
-3. Runs your `install` script (if you have one) after its own provisioning, every time `devbox up` provisions.
+3. Runs your `install` script (if you have one).
+
+   Steps 1 to 3 happen on the first `devbox up`, whenever a later one installs more into the VM than a new devbox, and whenever you name the repository: after changing a package, an extension or `install.sh`, run `sudo devbox up --dotfiles <url>`. The daily update never runs them, so a broken script cannot take an update back.
 4. Writes your generated **developer context** into the folder you choose (default `context/`) every few hours and commits + pushes only that folder.
 
 devbox never touches anything else in the repo.

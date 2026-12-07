@@ -16,8 +16,9 @@ use crate::system::System;
 const BUNDLE: &str = "/var/lib/devbox-install";
 
 /// The files of the bundle that are the same for every VM: path in the bundle and content.
-const FILES: [(&str, &str); 10] = [
+const FILES: [(&str, &str); 11] = [
     ("install.sh", include_str!("../../vm/install.sh")),
+    ("packages.txt", include_str!("../../vm/packages.txt")),
     ("dotfiles.sh", include_str!("../../vm/dotfiles.sh")),
     ("units/devbox-context.service", include_str!("../../vm/units/devbox-context.service")),
     ("units/devbox-context.timer", include_str!("../../vm/units/devbox-context.timer")),
@@ -64,8 +65,10 @@ pub(crate) struct Provision {
 }
 
 impl Provision {
-    /// The fingerprint of what would be installed: the bundle, and what the options say.
-    pub fn fingerprint(desired: &Desired, agents: &[String], token: bool) -> String {
+    /// The fingerprint of what would be installed: the bundle, what the options say, and which
+    /// GitHub token (by its SHA-256), so that a new one reaches the VM.
+    pub fn fingerprint(desired: &Desired, agents: &[String], token: Option<&str>) -> String {
+        let token = token.map(|token| crate::sha256::hex(token.as_bytes())).unwrap_or_default();
         let settings =
             format!("{} {} {} {token}", desired.user, desired.ports[0], agents.join(","));
         let mut parts: Vec<&[u8]> = FILES.iter().map(|(_, content)| content.as_bytes()).collect();
@@ -357,8 +360,8 @@ pub(crate) fn latest_release(system: &dyn System, repo: &str) -> Result<String, 
     }
 }
 
-/// Clones the owner's dotfiles into the VM (a checkout that is there is left as it is), reads
-/// their manifest and applies it.
+/// Clones the owner's dotfiles into the VM (a checkout that is there is fast-forwarded when that
+/// loses nothing, and otherwise left as it is), reads their manifest and applies it.
 pub(crate) fn dotfiles(
     system: &dyn System,
     paths: &Paths,
@@ -369,7 +372,10 @@ pub(crate) fn dotfiles(
     let inside = Inside { incus, instance: &desired.instance };
     inside.ready(system)?;
     let user = inside.find_user(&desired.user)?;
-    let clone = format!("[ -d dotfiles/.git ] || git clone --quiet {} dotfiles", quoted(url));
+    let clone = format!(
+        "if [ -d dotfiles/.git ]; then git -C dotfiles pull --quiet --ff-only || true; else git clone --quiet {} dotfiles; fi",
+        quoted(url)
+    );
     let cloned = inside.user(&user, &clone, Duration::from_secs(600))?;
     if cloned.code != 0 {
         return fail(format!(
