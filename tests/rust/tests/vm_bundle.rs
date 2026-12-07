@@ -180,12 +180,6 @@ fn the_installer_puts_everything_in_its_place_and_can_be_run_again() {
     assert!(!vm.path("bundle/ntfy.toml").exists());
     assert_eq!(mode(&vm.home(".local/bin/mac")), 0o755);
     assert!(vm.home(".local/lib/devbox/mac-bridge").exists());
-    // Found from a shell that is not a login shell, too.
-    assert_eq!(
-        std::fs::read_link(vm.path("root/usr/local/bin/mac")).unwrap(),
-        vm.home(".local/bin/mac")
-    );
-    assert!(vm.path("root/usr/local/bin/playwright-cli").is_symlink());
     // Rex: devbox's actions, loaded from the init file once.
     assert!(vm.read(".config/rex/devbox.lua").contains("rex.action"));
     assert_eq!(vm.read(".config/rex/init.lua"), "require(\"devbox\")\n");
@@ -320,6 +314,14 @@ fn agents_can_commit_and_push_and_what_the_owner_set_up_stays() {
         .status();
     assert!(ran.unwrap().success());
     assert!(vm.calls().ends_with("playwright-cli open http://localhost:3000 on chromium\n"));
+
+    // What is installed here is found from a shell that is not a login shell, too.
+    for name in ["mac", "playwright-cli"] {
+        assert_eq!(
+            std::fs::read_link(vm.path("root/usr/local/bin").join(name)).unwrap(),
+            vm.home(".local/bin").join(name)
+        );
+    }
 
     let theirs = provisioned();
     theirs.stub("gh", github);
