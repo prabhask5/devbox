@@ -169,7 +169,10 @@ fn commit(system: &dyn System, dotfiles: &Path, dir: &Path) -> Committed {
     }
     let _ = run(60, &["fetch", "--quiet"]);
     let behind = run(20, &["rev-list", "--count", "HEAD..@{u}"]).is_some_and(|count| count != "0");
-    if behind && run(60, &["rebase", "--quiet", "--autostash", "@{u}"]).is_none() {
+    // The commits replayed are the context's own, and only devbox writes the context: where one
+    // clashes with what is upstream (another machine's run), the one just written is the newest,
+    // so it wins (`-X theirs`: in a rebase, "theirs" is the commit being replayed).
+    if behind && run(60, &["rebase", "--quiet", "--autostash", "-X", "theirs", "@{u}"]).is_none() {
         let _ = run(20, &["rebase", "--abort"]);
         return Committed::Kept("it could not be rebased onto what is upstream".to_owned());
     }

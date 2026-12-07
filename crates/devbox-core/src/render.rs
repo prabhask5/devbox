@@ -73,6 +73,9 @@ pub fn outcome(report: &UpReport) -> String {
         Outcome::Planned => String::new(),
         Outcome::Unchanged => format!("\n{reach}"),
         Outcome::Declined => "Nothing was changed.\n".to_owned(),
+        Outcome::Applied if report.unverified.is_some() => {
+            format!("\nSet up, but the public path does not answer yet (below).\n\n{reach}")
+        }
         Outcome::Applied => format!("\nDone.\n\n{reach}"),
     }
 }
