@@ -97,7 +97,7 @@ on = ["nightly"]
 paths = ["crates/devbox-core/vm/mac/**", "tests/mac/**"]
 runs-on = "macos-26"
 timeout = 30
-run = 'MAC_SHOTS="$PWD/mac-shots" tests/mac/bridge.sh'
+run = 'MAC_SHOTS="$PWD/mac-shots" bash tests/mac/bridge.sh'
 upload = { name = "mac-shots", path = "mac-shots/", when = "always" }
 covers = ["tests/mac/*.sh"]
 

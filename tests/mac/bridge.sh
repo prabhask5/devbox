@@ -12,7 +12,7 @@ finish() { code=$?; for pid in "${pids[@]:-}"; do [ -z "$pid" ] || kill "$pid" 2
   [ $code = 0 ] || tail -n 30 "$work"/*.log "$work"/mac/*.log 2>/dev/null; rm -rf "$work"; exit $code; }
 trap finish EXIT
 fail() { echo "FAILED: $*" >&2; exit 1; }
-eventually() { local i; for i in $(seq 100); do "$@" >/dev/null 2>&1 && return; sleep 0.2; done; fail "never: $*"; }
+eventually() { local _; for _ in $(seq 100); do "$@" >/dev/null 2>&1 && return; sleep 0.2; done; fail "never: $*"; }
 sshd=$(PATH=$PATH:/usr/sbin command -v sshd)
 
 # The devbox: a home with what install.sh puts there, behind sshd.
@@ -32,7 +32,13 @@ printf '#!/bin/sh\nexec /usr/bin/ssh -F %s "$@"\n' "$work/ssh_config" >"$work/bi
 printf 'Host devbox\n  HostName 127.0.0.1\n  Port %s\n  IdentityFile %s\n  IdentitiesOnly yes\n  StrictHostKeyChecking no\n  UserKnownHostsFile /dev/null\n  LogLevel ERROR\n' "$vmport" "$work/owner" >"$work/ssh_config"
 echo '{"vm":"stopped"}' >"$work/health"
 eventually "$work/bin/ssh" devbox true
-in_vm() { env HOME="$vm" "$vm/.local/bin/mac" "$@"; }
+# The VM is Linux: where this is a Mac, its half gets the GNU tools it has there.
+mkdir "$work/linux"
+if [ "$(uname)" = Darwin ]; then
+  ln -s "$(command -v gtar)" "$work/linux/tar"
+  command -v sha256sum >/dev/null || { printf '#!/bin/sh\nexec shasum -a 256 "$@"\n' >"$work/linux/sha256sum"; chmod 755 "$work/linux/sha256sum"; }
+fi
+in_vm() { env HOME="$vm" PATH="$work/linux:$PATH" "$vm/.local/bin/mac" "$@"; }
 
 # Nobody connected yet: said so, with how.
 out=$(in_vm status 2>&1) && fail "status without a Mac"; grep -q 'bash <(ssh devbox .local/bin/mac bridge)' <<<"$out" || fail "$out"
@@ -41,7 +47,7 @@ out=$(in_vm status 2>&1) && fail "status without a Mac"; grep -q 'bash <(ssh dev
 bridge() { exec env PATH="$work/bin:$PATH" DEVBOX_MAC_DIR="$work/mac" DEVBOX_MAC_YES=1 DEVBOX_MAC_PAUSE=1 DEVBOX_HEALTH="file://$work/health" bash "$work/bridge" "$@"; }
 # In the background it waits for a devbox that is awake, and does not wake it.
 mkdir -p "$work/mac"; chmod 700 "$work/mac"
-bridge serve 2>"$work/bridge.log" & first=$!; pids+=($first)
+bridge serve 2>"$work/bridge.log" & first=$!; pids+=("$first")
 sleep 4; in_vm status >/dev/null 2>&1 && fail "it connected to a devbox that sleeps"
 echo '{"vm":"running"}' >"$work/health"
 eventually in_vm status

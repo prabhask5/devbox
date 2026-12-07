@@ -28,7 +28,7 @@ no Mac is connected. The owner connects one that has `ssh devbox`, in a terminal
 TEXT
   exit 3
 }
-quote() { local word; for word; do printf "'%s' " "${word//\'/\'\\\'\'}"; done; }
+quote() { local word; for word; do printf "'%s' " "$(printf %s "$word" | sed "s/'/'\\\\''/g")"; done; }
 # The Mac's login shell, for the PATH its owner set up; awake while the command runs.
 there() { # there [-t] <script> [argument…]
   local tty=-T; [ "$1" != -t ] || { tty=-t; shift; }
