@@ -792,7 +792,9 @@ pub(crate) fn facts(
     let (offset, zone) = clock(system);
 
     let git_config: BTreeMap<String, String> =
-        git(system, &options.home, &["config", "--global", "--list"])
+        // `--includes`: the owner's settings are in the dotfiles' gitconfig, which ~/.gitconfig
+        // includes, and git leaves includes out when it is told which file to read.
+        git(system, &options.home, &["config", "--global", "--includes", "--list"])
             .lines()
             .filter_map(|line| line.split_once('='))
             .map(|(key, value)| (key.to_lowercase(), value.to_owned()))

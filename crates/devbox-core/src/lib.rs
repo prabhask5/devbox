@@ -5,6 +5,7 @@
 pub mod base64;
 pub mod commands;
 pub mod config;
+pub mod dotfiles;
 pub mod fake;
 pub mod firewall;
 pub mod github;

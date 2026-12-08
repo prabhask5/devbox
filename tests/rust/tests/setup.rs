@@ -692,7 +692,7 @@ fn dotfiles_are_cloned_read_and_applied() {
     ]);
     system.put("/opt/build/devbox", "FAKE devbox binary");
     // What the VM's dotfiles checkout holds, once cloned.
-    let manifest = "version = 1\n[vm]\npackages = [\"fd-find\", \"htop\"]\ninstall = \"install.sh\"\n[shell]\nbashrc = \"bashrc\"\n[code_server]\nsettings = \"code-server/settings.json\"\n[agents]\ninstructions = \"agents/AGENTS.md\"\n";
+    let manifest = "version = 1\n[vm]\npackages = [\"fd-find\", \"htop\"]\ninstall = \"install.sh\"\n[shell]\nbashrc = \"bashrc\"\n[code_server]\nsettings = \"code-server/settings.json\"\n[agents]\ninstructions = \"agents/AGENTS.md\"\nskills = \"agents/skills\"\n";
     system.incus(|incus| {
         incus.inside = Some(Box::new(|command: &[String]| {
             let script = command.get(2).map_or_default(String::as_str);
@@ -726,10 +726,10 @@ fn dotfiles_are_cloned_read_and_applied() {
         assert_eq!(vm.files["/var/lib/devbox-install/bin/devbox"].mode, 0o755);
         assert_eq!(text("/var/lib/devbox-install/github-token"), "FAKE-github-token");
         // Without a devbox.toml in the checkout, the defaults are applied.
-        assert_eq!(text("/var/lib/devbox-install/dotfiles.env"), "PACKAGES=''\nINSTALL=''\nBASHRC=''\nGITCONFIG=''\nSETTINGS=''\nKEYBINDINGS=''\nEXTENSIONS=''\nINSTRUCTIONS=''\nCONTEXT_DIR='context'\nREX_ACTIONS=''\n");
+        assert_eq!(text("/var/lib/devbox-install/dotfiles.env"), "PACKAGES=''\nINSTALL=''\nBASHRC=''\nGITCONFIG=''\nSETTINGS=''\nKEYBINDINGS=''\nEXTENSIONS=''\nINSTRUCTIONS=''\nSKILLS=''\nCONTEXT_DIR='context'\nREX_ACTIONS=''\n");
         // As the user: the clone, and the directory for the ntfy settings.
         let as_user: Vec<&str> = vm.executed.iter().filter(|(_, user)| *user == Some(1000)).map(|(command, _)| command[2].as_str()).collect();
-        assert_eq!(as_user, ["if [ -d dotfiles/.git ]; then git -C dotfiles pull --quiet --ff-only || true; else git clone --quiet 'git@github.com:dev/dotfiles' dotfiles; fi", "mkdir -p \"$HOME/.config/devbox\""]);
+        assert_eq!(as_user, ["if [ -d dotfiles/.git ]; then git -C dotfiles fetch --quiet && git -C dotfiles merge --quiet --ff-only '@{u}' >&2 || echo devbox-dotfiles-not-updated; else git clone --quiet 'git@github.com:dev/dotfiles' dotfiles; fi", "mkdir -p \"$HOME/.config/devbox\""]);
         let applied = vm.executed.iter().position(|(command, _)| command == &["bash", "/var/lib/devbox-install/dotfiles.sh"]);
         let cloned = vm.executed.iter().position(|(_, user)| *user == Some(1000));
         assert!(applied > cloned, "{:?}", vm.executed);
@@ -770,8 +770,38 @@ fn dotfiles_are_cloned_read_and_applied() {
     });
     assert_eq!(
         env,
-        "PACKAGES='fd-find htop'\nINSTALL='install.sh'\nBASHRC='bashrc'\nGITCONFIG=''\nSETTINGS='code-server/settings.json'\nKEYBINDINGS=''\nEXTENSIONS=''\nINSTRUCTIONS='agents/AGENTS.md'\nCONTEXT_DIR='context'\nREX_ACTIONS=''\n"
+        "PACKAGES='fd-find htop'\nINSTALL='install.sh'\nBASHRC='bashrc'\nGITCONFIG=''\nSETTINGS='code-server/settings.json'\nKEYBINDINGS=''\nEXTENSIONS=''\nINSTRUCTIONS='agents/AGENTS.md'\nSKILLS='agents/skills'\nCONTEXT_DIR='context'\nREX_ACTIONS=''\n"
     );
+}
+
+/// A checkout that cannot be updated is applied as it is, and that is said.
+#[test]
+fn dotfiles_that_could_not_be_updated_are_applied_and_the_owner_is_told() {
+    let system = set_up();
+    system.incus(|incus| {
+        incus.inside = Some(Box::new(|command: &[String]| {
+            let script = command.get(2).map_or_default(String::as_str);
+            if script.starts_with("id -u") {
+                (0, "1000\n1000\n/home/dev\n".to_owned(), String::new())
+            } else if script.contains("ssh_host_ed25519_key.pub") {
+                (0, "ssh-ed25519 AAAAFAKEVMHOSTKEY root@devbox\n".to_owned(), String::new())
+            } else if script.contains("dotfiles/.git") {
+                let why = "fatal: Not possible to fast-forward,\n aborting.\n";
+                (0, "devbox-dotfiles-not-updated\n".to_owned(), why.to_owned())
+            } else {
+                (0, String::new(), String::new())
+            }
+        }));
+    });
+    let args = ["up", "--dotfiles", "git@github.com:dev/dotfiles", "--yes"];
+    let (code, out, err) = devbox(&system, &args);
+    assert_eq!(code, ExitCode::SUCCESS, "{out}{err}");
+    let said = "the dotfiles in the VM could not be updated, so what was there is applied: fatal: Not possible to fast-forward, aborting.";
+    assert!(format!("{out}{err}").contains(said), "{out}{err}");
+    system.incus(|incus| {
+        let applied = ["bash", "/var/lib/devbox-install/dotfiles.sh"];
+        assert!(incus.instances["devbox"].executed.iter().any(|(command, _)| command == &applied));
+    });
 }
 
 /// Dotfiles that were applied are left alone, until they are named again or the VM gets something
@@ -893,6 +923,8 @@ fn doctor_checks_every_part_and_says_how_to_fix_what_fails() {
         incus.inside = Some(Box::new(|_: &[String]| {
             let report = VM_FINE
                 .replace("dotfiles=0 0", "dotfiles=2 1")
+                .replace("dotfiles_behind=0", "dotfiles_behind=3")
+                .replace("agent_rules=yes", "agent_rules=no")
                 .replace("login_claude=yes", "login_claude=no")
                 .replace("github=yes", "github=no")
                 .replace("git_author=yes", "git_author=no")
@@ -942,7 +974,9 @@ fn doctor_checks_every_part_and_says_how_to_fix_what_fails() {
             "git-author",
             "docker",
             "browser",
-            "dotfiles"
+            "dotfiles",
+            "dotfiles-current",
+            "agent-rules"
         ]
     );
 

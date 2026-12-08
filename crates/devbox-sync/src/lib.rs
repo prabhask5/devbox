@@ -174,6 +174,14 @@ fn rules(system: &dyn System, options: &Options) -> Result<DotfilesSync, String>
     }
 }
 
+/// Where the dotfiles, as they are now, keep the agents' skills.
+fn skills(system: &dyn System, dotfiles: &std::path::Path) -> Option<String> {
+    let text = system.read(&dotfiles.join("devbox.toml")).ok()?;
+    let manifest =
+        config::dotfiles_manifest("devbox.toml", &String::from_utf8_lossy(&text)).ok()?;
+    manifest.value.agents.skills
+}
+
 /// Looks on GitHub for repositories that are not in the code directory. Without a token there
 /// is nothing to look with, which is not a problem; a manifest that cannot be read or a GitHub
 /// that does not answer is one, and nothing is cloned then.
@@ -209,7 +217,7 @@ fn missing(system: &dyn System, options: &Options, have: &[String]) -> Missing {
 }
 
 /// Syncs the code directory: clones what is missing, fetches everything, and updates every
-/// repository or leaves it exactly as it was. `report` is told each step as it happens; the
+/// repository, and the dotfiles in `~/dotfiles`, or leaves it exactly as it was. `report` is told each step as it happens; the
 /// results are also appended to `sync.log` in the state directory.
 ///
 /// # Errors
@@ -258,9 +266,18 @@ pub fn sync(
         missing(system, options, &have)
     };
 
+    // The repositories, and the dotfiles agents and shells read live from `~/dotfiles`.
+    let mut targets: Vec<(String, PathBuf)> =
+        repos.into_iter().map(|name| (name.clone(), options.code_dir.join(name))).collect();
+    let dotfiles = options.home.join("dotfiles");
+    let with_dotfiles = options.only.is_none() && system.exists(&dotfiles.join(".git"));
+    if with_dotfiles {
+        targets.push(("~/dotfiles".to_owned(), dotfiles.clone()));
+    }
+
     let mut results = Vec::new();
-    report(&Event::Start { local: repos.len(), new: found.remotes.len() });
-    log(&format!("--- sync start ({} local, {} new)", repos.len(), found.remotes.len()))?;
+    report(&Event::Start { local: targets.len(), new: found.remotes.len() });
+    log(&format!("--- sync start ({} local, {} new)", targets.len(), found.remotes.len()))?;
     let mut finish = |result: RepoResult, report: &mut dyn FnMut(&Event)| {
         let logged = log(&format!("{} {} {}", result.name, result.status, result.detail));
         report(&Event::Repo(result.clone()));
@@ -274,15 +291,15 @@ pub fn sync(
     // Fetching is the slow part and independent per repository, so it runs in parallel; the
     // updates after it are local and quick, and run one by one.
     report(&Event::Begin("fetching".to_owned()));
-    let fetch_errors: Mutex<Vec<Option<String>>> = Mutex::new(vec![None; repos.len()]);
+    let fetch_errors: Mutex<Vec<Option<String>>> = Mutex::new(vec![None; targets.len()]);
     let next = AtomicUsize::new(0);
     std::thread::scope(|scope| {
-        for _ in 0..FETCHES.min(repos.len()) {
+        for _ in 0..FETCHES.min(targets.len()) {
             scope.spawn(|| {
                 loop {
                     let index = next.fetch_add(1, Ordering::Relaxed);
-                    let Some(name) = repos.get(index) else { break };
-                    let error = repo::fetch(system, &options.code_dir.join(name));
+                    let Some((_, dir)) = targets.get(index) else { break };
+                    let error = repo::fetch(system, dir);
                     if let Ok(mut errors) = fetch_errors.lock() {
                         errors[index] = error;
                     }
@@ -302,10 +319,12 @@ pub fn sync(
             };
         finish(RepoResult { name: remote.name.clone(), status, detail }, report)?;
     }
-    for (name, fetch_error) in repos.iter().zip(&fetch_errors) {
+    for ((name, dir), fetch_error) in targets.iter().zip(&fetch_errors) {
         report(&Event::Begin(name.clone()));
-        let dir = options.code_dir.join(name);
-        finish(repo::update(system, &dir, name, fetch_error.as_deref(), now()), report)?;
+        finish(repo::update(system, dir, name, fetch_error.as_deref(), now()), report)?;
+    }
+    if with_dotfiles && let Some(skills) = skills(system, &dotfiles) {
+        devbox_core::dotfiles::link_skills(system, &options.home, &dotfiles, &skills);
     }
     report(&Event::Done);
     log("--- sync done")?;

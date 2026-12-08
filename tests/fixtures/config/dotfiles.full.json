@@ -1,6 +1,7 @@
 {
   "agents": {
-    "instructions": "agents/AGENTS.md"
+    "instructions": "agents/AGENTS.md",
+    "skills": "agents/skills"
   },
   "alerts": {
     "cooldown": "5m",

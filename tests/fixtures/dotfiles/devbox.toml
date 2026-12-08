@@ -16,6 +16,7 @@ extensions = "code-server/extensions.txt"
 
 [agents]
 instructions = "agents/AGENTS.md"
+skills = "agents/skills"
 
 [context]
 dir = "context"

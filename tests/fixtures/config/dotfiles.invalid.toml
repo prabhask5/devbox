@@ -8,6 +8,7 @@ bashrc = "../bashrc"
 extensions = ["a.b"]
 [agents]
 instructions = ""
+skills = "/skills"
 [context]
 dir = "context/"
 ai = "yes"

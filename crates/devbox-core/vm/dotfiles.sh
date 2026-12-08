@@ -7,7 +7,7 @@ bundle=$(cd "$(dirname "$0")" && pwd)
 # shellcheck source=/dev/null
 . "$bundle/env"            # DEVBOX_USER
 # shellcheck source=/dev/null
-. "$bundle/dotfiles.env"   # PACKAGES INSTALL BASHRC GITCONFIG SETTINGS KEYBINDINGS EXTENSIONS INSTRUCTIONS REX_ACTIONS
+. "$bundle/dotfiles.env"   # PACKAGES INSTALL BASHRC GITCONFIG SETTINGS KEYBINDINGS EXTENSIONS INSTRUCTIONS SKILLS CONTEXT_DIR REX_ACTIONS
 
 home=$(getent passwd "$DEVBOX_USER" | cut -d: -f6)
 uid=$(id -u "$DEVBOX_USER")
@@ -29,10 +29,20 @@ pin() { # pin <name>
   mkdir -p "${link%/*}"
   ln -sfn "$home/.local/bin/$1" "$link"
 }
+# Keeps a file of the owner's that the dotfiles take the place of. The first one kept is the
+# original, so it is never written over.
+keep() { # keep <file>
+  local kept=$home/.local/state/devbox/before-dotfiles/${1#"$home"/}
+  [ -f "$1" ] && [ ! -L "$1" ] && [ ! -e "$kept" ] || return 0
+  as_user mkdir -p "$(dirname "$kept")"
+  as_user cp -p "$1" "$kept"
+  echo "   $1 was there: kept as $kept"
+}
 # Links a file of the dotfiles to where a program reads it, so an edit in either place is the same file.
 link() { # link <path in dotfiles> <target>
   [ -n "$1" ] && [ -e "$dotfiles/$1" ] || return 0
   as_user mkdir -p "$(dirname "$2")"
+  keep "$2"
   as_user ln -sfn "$dotfiles/$1" "$2"
 }
 
@@ -63,7 +73,26 @@ if [ -n "${INSTRUCTIONS:-}" ] && [ -f "$dotfiles/$INSTRUCTIONS" ]; then
   # The owner's instructions take the place of devbox's defaults for every agent.
   link "$INSTRUCTIONS" "$home/.codex/AGENTS.md"
   link "$INSTRUCTIONS" "$home/.config/opencode/AGENTS.md"
+  # What devbox wrote there itself is nothing to keep, and a link is replaced, not written through.
+  claude=$home/.claude/CLAUDE.md
+  as_user mkdir -p "$home/.claude"
+  if [ -L "$claude" ]; then
+    as_user rm "$claude"
+  elif ! grep -qsE '^@~/(dotfiles/|\.config/devbox/AGENTS\.md$)' "$claude"; then
+    keep "$claude"
+  fi
   as_user sh -c "printf '%s\n' '@~/dotfiles/$INSTRUCTIONS' '@~/dotfiles/${CONTEXT_DIR:-context}/summary.md' > '$home/.claude/CLAUDE.md'"
+fi
+
+if [ -n "${SKILLS:-}" ]; then
+  # `devbox sync` does the same in the VM when the dotfiles change (devbox_core::dotfiles).
+  for dir in "$home/.claude/skills" "$home/.codex/skills"; do
+    as_user mkdir -p "$dir"
+    for skill in "$dotfiles/$SKILLS"/*/; do
+      link=$dir/$(basename "$skill")
+      [ ! -d "$skill" ] || [ -e "$link" ] || [ -L "$link" ] || as_user ln -s "${skill%/}" "$link"
+    done
+  done
 fi
 
 if [ -n "${REX_ACTIONS:-}" ] && [ -f "$dotfiles/$REX_ACTIONS" ]; then

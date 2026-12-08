@@ -361,12 +361,15 @@ pub struct DotfilesCodeServer {
     pub extensions: Option<String>,
 }
 
-/// Agent instructions.
+/// Agent instructions and skills.
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
 pub struct DotfilesAgents {
     /// Instructions every agent reads.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub instructions: Option<String>,
+    /// Directory whose folders are agent skills, linked to where agents look for them.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub skills: Option<String>,
 }
 
 /// Generated developer context.
@@ -617,7 +620,10 @@ const DOTFILES: Kind = Kind::Table(&[
     ),
     Field::or(
         "agents",
-        Kind::Table(&[Field::optional("instructions", string(&RELPATH))]),
+        Kind::Table(&[
+            Field::optional("instructions", string(&RELPATH)),
+            Field::optional("skills", string(&RELPATH)),
+        ]),
         D::Table,
     ),
     Field::or(
