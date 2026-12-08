@@ -370,7 +370,7 @@ fn host_checks(
                 "The host config is valid",
                 Err((
                     error.to_string(),
-                    "fix what it names in the file, or run `devbox up` to write it again",
+                    "run `devbox up`: it asks for the settings again and writes the config anew",
                 )),
             );
             None
@@ -394,7 +394,7 @@ fn host_checks(
         "The secrets are valid and private",
         existing_secrets(system, paths).is_some() && private,
         paths.secrets().display().to_string(),
-        "run `devbox up` to write them again; the file must be mode 0600",
+        "run `devbox up` if they are missing; if others can read them, `devbox password wake` writes them again, private to the gateway",
     );
     let config = config?;
     let instance = instance_checks(&incus, &config, checks);

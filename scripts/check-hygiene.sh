@@ -74,6 +74,13 @@ elif [[ ${HYGIENE_DENYLIST_REQUIRED:-} == 1 ]]; then
 else
   echo "HYGIENE_DENYLIST is not set: personal identifiers are not looked for in this run"
 fi
+# 7. nobody is sent to a file: what devbox prints and its guides name a command or a flag, never
+#    a config file to change by hand (ARCHITECTURE.md § Setup, Questions)
+said=$(echo "$files" | grep -E '^(crates/.*\.rs|internal/.*\.go|cmd/.*\.go|install\.sh|README\.md|docs/.*\.md)$' | grep -vE "$self|_test\.go$" || true)
+to_a_file='\b(edit|change|set|fix|correct|adjust)\b[^.,;:]{0,40} in (the |your )?(file\b|`?/etc/devbox|`?(devbox|gateway|secrets|ntfy)\.toml)|(edit|fix|correct) (the|your|that|this) (file|config)\b|edit (one|it|them) by hand'
+hits=$(echo "$said" | xargs -r grep -nEi "$to_a_file" 2>/dev/null | grep -vE ':[0-9]+:\s*(//|#)' || true)
+[[ -n $hits ]] && problem "wording that sends a person to a file (name the command or flag that sets it):"$'\n'"$hits"
+
 allowed='^(README\.md|CLAUDE\.md|ARCHITECTURE\.md|LICENSE|cmd|internal|crates|web|docs|tests|scripts|\.github|go\.mod|go\.sum|Cargo\.toml|Cargo\.lock|rust-toolchain\.toml|rustfmt\.toml|clippy\.toml|deny\.toml|\.golangci\.yml|budgets\.toml|\.gitignore|\.gitattributes|\.editorconfig|\.node-version|\.githooks|install\.sh)$'
 hits=$(echo "$files" | cut -d/ -f1 | sort -u | grep -vE "$allowed" || true)
 [[ -n $hits ]] && problem "unexpected top-level paths:"$'\n'"$hits"
