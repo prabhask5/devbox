@@ -2,7 +2,6 @@
 //! and `doctor`, the host commands as a person runs them ([`commands`]) and the terminal they are
 //! shown on ([`ui`]), built to be embedded by other Rust programs.
 
-pub mod ask;
 pub mod base64;
 pub mod commands;
 pub mod config;

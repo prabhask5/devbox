@@ -300,9 +300,6 @@ struct UpArgs {
     /// SSH public keys for a new VM's user [default: the keys you log in with]
     #[arg(long, value_name = "FILE")]
     ssh_keys: Option<PathBuf>,
-    /// The port SSH to the VM is reached on [default: the one set, 2222 at first]
-    #[arg(long, value_name = "PORT")]
-    ssh_port: Option<u16>,
     /// A file with the password that wakes the VM
     #[arg(long, value_name = "FILE")]
     wake_password_file: Option<PathBuf>,
@@ -962,7 +959,6 @@ fn up_options(system: &dyn System, args: &UpArgs) -> UpOptions {
         new_github_token: None,
         no_install: args.no_install,
         keep_asleep: args.keep_asleep,
-        ssh_port: args.ssh_port,
         ssh_keys: args.ssh_keys.clone(),
         binaries: args.binaries.clone(),
         release: args.release.clone(),
