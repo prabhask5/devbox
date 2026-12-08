@@ -179,6 +179,18 @@
       "id": "dotfiles",
       "result": "ok",
       "title": "The dotfiles are committed and pushed"
+    },
+    {
+      "detail": "0 commit(s) behind",
+      "id": "dotfiles-current",
+      "result": "ok",
+      "title": "The dotfiles in the VM are the newest"
+    },
+    {
+      "detail": "from the dotfiles",
+      "id": "agent-rules",
+      "result": "ok",
+      "title": "Claude Code reads your agent instructions"
     }
   ],
   "ok": true,

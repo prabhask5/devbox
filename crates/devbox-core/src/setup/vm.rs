@@ -372,20 +372,26 @@ pub(crate) fn latest_release(system: &dyn System, repo: &str) -> Result<String, 
     }
 }
 
+/// What the script that updates the dotfiles prints when it could not.
+const NOT_UPDATED: &str = "devbox-dotfiles-not-updated";
+
 /// Clones the owner's dotfiles into the VM (a checkout that is there is fast-forwarded when that
-/// loses nothing, and otherwise left as it is), reads their manifest and applies it.
+/// loses nothing, and otherwise left as it is), reads their manifest and applies it. `Some` is
+/// what the owner should know: that what was applied is not the newest.
 pub(crate) fn dotfiles(
     system: &dyn System,
     paths: &Paths,
     incus: &Incus,
     desired: &Desired,
     url: &str,
-) -> Result<(), SetupError> {
+) -> Result<Option<String>, SetupError> {
     let inside = Inside { incus, instance: &desired.instance };
     inside.ready(system)?;
     let user = inside.find_user(&desired.user)?;
+    // Not `git pull`: with the owner's `pull.rebase` it refuses over any uncommitted change, also
+    // one that is not in the way.
     let clone = format!(
-        "if [ -d dotfiles/.git ]; then git -C dotfiles pull --quiet --ff-only || true; else git clone --quiet {} dotfiles; fi",
+        "if [ -d dotfiles/.git ]; then git -C dotfiles fetch --quiet && git -C dotfiles merge --quiet --ff-only '@{{u}}' >&2 || echo {NOT_UPDATED}; else git clone --quiet {} dotfiles; fi",
         quoted(url)
     );
     let cloned = inside.user(&user, &clone, Duration::from_secs(600))?;
@@ -395,6 +401,12 @@ pub(crate) fn dotfiles(
             tail(&cloned)
         ));
     }
+    let stale = cloned.stdout.lines().any(|line| line == NOT_UPDATED).then(|| {
+        format!(
+            "the dotfiles in the VM could not be updated, so what was there is applied: {}. In the VM: `git -C ~/dotfiles status`",
+            cloned.stderr.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(300).collect::<String>()
+        )
+    });
     let manifest_path = format!("{}/dotfiles/devbox.toml", user.home);
     let text = incus.pull_file(&desired.instance, &manifest_path)?.map_or_else(
         || "version = 1\n".to_owned(),
@@ -406,7 +418,7 @@ pub(crate) fn dotfiles(
     };
     let optional = |value: &Option<String>| quoted(value.as_deref().unwrap_or_default());
     let env = format!(
-        "PACKAGES={}\nINSTALL={}\nBASHRC={}\nGITCONFIG={}\nSETTINGS={}\nKEYBINDINGS={}\nEXTENSIONS={}\nINSTRUCTIONS={}\nCONTEXT_DIR={}\nREX_ACTIONS={}\n",
+        "PACKAGES={}\nINSTALL={}\nBASHRC={}\nGITCONFIG={}\nSETTINGS={}\nKEYBINDINGS={}\nEXTENSIONS={}\nINSTRUCTIONS={}\nSKILLS={}\nCONTEXT_DIR={}\nREX_ACTIONS={}\n",
         quoted(&manifest.vm.packages.join(" ")),
         optional(&manifest.vm.install),
         optional(&manifest.shell.bashrc),
@@ -415,6 +427,7 @@ pub(crate) fn dotfiles(
         optional(&manifest.code_server.keybindings),
         optional(&manifest.code_server.extensions),
         optional(&manifest.agents.instructions),
+        optional(&manifest.agents.skills),
         quoted(manifest.context.dir.as_deref().unwrap_or("context")),
         optional(&manifest.rex.actions),
     );
@@ -428,7 +441,8 @@ pub(crate) fn dotfiles(
             tail(&applied)
         ));
     }
-    remember(system, paths, |record| record["dotfiles"] = json!(url))
+    remember(system, paths, |record| record["dotfiles"] = json!(url))?;
+    Ok(stale)
 }
 
 /// The script that lets one key in for a user, replacing an older line of the gateway's, and

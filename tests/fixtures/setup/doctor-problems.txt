@@ -39,5 +39,9 @@
   ✓ The developer context has been written — 2026-09-21T12:00:00Z
   ✗ The dotfiles are committed and pushed — 2 uncommitted file(s), 1 unpushed commit(s)
       fix: in the VM: commit and push in ~/dotfiles, so a rebuilt devbox starts from the same setup
+  ✗ The dotfiles in the VM are the newest — 3 commit(s) behind
+      fix: in the VM: `devbox sync`, which says why when it cannot update ~/dotfiles
+  ✗ Claude Code reads your agent instructions — ~/.claude/CLAUDE.md does not name them
+      fix: run `devbox up --dotfiles <url>`
 
-11 checks failed.
+13 checks failed.

@@ -28,5 +28,7 @@
   ✓ The repositories have been synced — 2026-09-21T14:00:00Z
   ✓ The developer context has been written — 2026-09-21T12:00:00Z
   ✓ The dotfiles are committed and pushed — 0 uncommitted file(s), 0 unpushed commit(s)
+  ✓ The dotfiles in the VM are the newest — 0 commit(s) behind
+  ✓ Claude Code reads your agent instructions — from the dotfiles
 
 Everything checks out.

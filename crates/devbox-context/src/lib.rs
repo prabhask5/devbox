@@ -162,6 +162,10 @@ fn commit(system: &dyn System, dotfiles: &Path, dir: &Path) -> Committed {
         return Committed::Kept("the branch has no upstream".to_owned());
     };
     if waiting.is_empty() {
+        // The dotfiles are read live, so they are kept current also when there is nothing to
+        // push. A fast-forward that a local change is in the way of changes nothing.
+        let _ = run(60, &["fetch", "--quiet"]);
+        let _ = run(60, &["merge", "--ff-only", "--quiet", "@{u}"]);
         return Committed::Unchanged;
     }
     if waiting.lines().any(|subject| subject != COMMIT_MESSAGE) {

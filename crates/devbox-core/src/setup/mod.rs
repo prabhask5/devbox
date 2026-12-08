@@ -642,7 +642,8 @@ fn apply(
                 }
                 Action::Release(tag) => vm::record_release(system, paths, tag),
                 Action::GatewayRelease(tag) => vm::record_gateway_release(system, paths, tag),
-                Action::Dotfiles(url) => vm::dotfiles(system, paths, &incus, &plan.desired, url),
+                Action::Dotfiles(url) => vm::dotfiles(system, paths, &incus, &plan.desired, url)
+                    .map(|note| note.iter().for_each(|note| progress(note))),
                 // when it fails, what came before is in place all the same: `up` reports it
                 // after the embedder's part
                 Action::Verify(url) => {

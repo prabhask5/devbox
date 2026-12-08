@@ -562,6 +562,33 @@ fn what_others_pushed_to_the_dotfiles_is_taken_in_before_pushing() {
 }
 
 #[test]
+fn the_dotfiles_are_kept_current_when_there_is_nothing_to_push() {
+    let home = home();
+    let dir = dotfiles(&home);
+    let (_, out, _) = home.s.devbox(&["context", "--no-ai", "--commit"]);
+    assert_eq!(out, "context updated and pushed\n");
+    let _ = home.s.git(&home.s.seed("dotfiles"), &["pull", "--quiet"]);
+    home.s.push_upstream("dotfiles", "main", "agents/AGENTS.md", "a new rule\n");
+
+    let (_, out, _) = home.s.devbox(&["context", "--no-ai", "--commit"]);
+    assert_eq!(out, "context unchanged\n");
+    assert_eq!(std::fs::read_to_string(dir.join("agents/AGENTS.md")).unwrap(), "a new rule\n");
+}
+
+/// `~/.gitconfig` of a devbox only includes the dotfiles' gitconfig.
+#[test]
+fn the_owner_is_known_from_a_gitconfig_that_is_included() {
+    let home = home();
+    let own = home.s.home().join(".gitconfig");
+    std::fs::rename(&own, home.s.home().join("included")).unwrap();
+    std::fs::write(&own, "[include]\n\tpath = included\n").unwrap();
+    let (code, _, err) = home.s.devbox(&["context", "--no-ai"]);
+    assert_eq!((code, err.as_str()), (ExitCode::SUCCESS, ""));
+    let me = std::fs::read_to_string(context_dir(&home).join("me.md")).unwrap();
+    assert!(me.contains("- Git identity: ") && !me.contains("- Git identity:  <>"), "{me}");
+}
+
+#[test]
 fn a_context_another_machine_pushed_gives_way_to_the_one_just_written() {
     let home = home();
     let dir = dotfiles(&home);

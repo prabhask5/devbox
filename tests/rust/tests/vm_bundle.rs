@@ -448,7 +448,7 @@ fn the_example_dotfiles_are_applied_as_their_manifest_says() {
     )
     .unwrap();
     assert_eq!(manifest.warnings, [] as [&str; 0]);
-    vm.write("bundle/dotfiles.env", "PACKAGES='fd-find htop'\nINSTALL='install.sh'\nBASHRC='bashrc'\nGITCONFIG='gitconfig'\nSETTINGS='code-server/settings.json'\nKEYBINDINGS='code-server/keybindings.json'\nEXTENSIONS='code-server/extensions.txt'\nINSTRUCTIONS='agents/AGENTS.md'\nCONTEXT_DIR='context'\nREX_ACTIONS='rex/actions.lua'\n");
+    vm.write("bundle/dotfiles.env", "PACKAGES='fd-find htop'\nINSTALL='install.sh'\nBASHRC='bashrc'\nGITCONFIG='gitconfig'\nSETTINGS='code-server/settings.json'\nKEYBINDINGS='code-server/keybindings.json'\nEXTENSIONS='code-server/extensions.txt'\nINSTRUCTIONS='agents/AGENTS.md'\nSKILLS='agents/skills'\nCONTEXT_DIR='context'\nREX_ACTIONS='rex/actions.lua'\n");
     std::fs::write(vm.home(".bashrc"), "# the distribution's own\n").unwrap();
     // Commands of the owner's: one that is new, one the system has, one somebody put there.
     for name in ["mine", "systems", "theirs"] {
@@ -464,6 +464,9 @@ fn the_example_dotfiles_are_applied_as_their_manifest_says() {
     }
     vm.write("root/usr/bin/systems", "the system's\n");
     vm.write("root/usr/local/bin/theirs", "somebody's\n");
+    // Instructions and a skill the owner wrote in the VM.
+    vm.write("home/.claude/CLAUDE.md", "my own\n");
+    vm.write("home/.codex/skills/example/SKILL.md", "mine\n");
 
     for run in 1..=2 {
         let (ok, out) = vm.run("dotfiles.sh");
@@ -490,6 +493,14 @@ fn the_example_dotfiles_are_applied_as_their_manifest_says() {
             vm.read(".claude/CLAUDE.md"),
             "@~/dotfiles/agents/AGENTS.md\n@~/dotfiles/context/summary.md\n"
         );
+        // What the owner had there is kept, and a second run does not write over it.
+        assert_eq!(vm.read(".local/state/devbox/before-dotfiles/.claude/CLAUDE.md"), "my own\n");
+        // Skills are linked, and one of the owner's under the same name stays.
+        assert_eq!(
+            std::fs::read_link(vm.home(".claude/skills/example")).unwrap(),
+            dotfiles.join("agents/skills/example")
+        );
+        assert_eq!(vm.read(".codex/skills/example/SKILL.md"), "mine\n");
         // Sourced and included once, however often it is applied.
         assert_eq!(
             vm.read(".bashrc"),

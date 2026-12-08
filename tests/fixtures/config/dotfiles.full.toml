@@ -15,6 +15,7 @@ extensions = "code-server/extensions.txt"     # one Open VSX id per line
 
 [agents]
 instructions = "agents/AGENTS.md"
+skills = "agents/skills"                      # each folder is linked to where agents look for skills
 
 [context]
 dir = "context"                               # devbox context writes here and commits it
