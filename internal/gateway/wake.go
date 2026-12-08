@@ -31,17 +31,10 @@ type wakeRun struct {
 	eta         WakeEstimate
 	log         []string
 	sync        *SyncState
+	known       bool // Incus said what kind of wake it is, which the estimate depends on
 	fellBack    bool // the restore failed and the VM was booted fresh instead
 	announced   bool // its notification went to the owner's phone
 	cleared     bool // and was taken back, because Rex answered
-}
-
-// phaseNow is the step running now, or "".
-func (w *wakeRun) phaseNow() WakePhaseID {
-	if w.current == nil {
-		return ""
-	}
-	return *w.current
 }
 
 func (w *wakeRun) finished(id WakePhaseID) bool {
@@ -105,10 +98,6 @@ func (g *Gateway) runWake(reason string, maintaining <-chan struct{}) {
 		g.wake, g.phase = w, PhaseWaking
 		g.transitions++
 		w.eta = estimate(g.history, w.kind)
-		if s := g.settings(); s != nil && (g.announceNext || s.host.Ntfy.Wake == config.NotifyAll) {
-			g.announceLocked(s, w)
-		}
-		g.announceNext = false
 	})
 
 	err := g.wakeSteps(ctx, w, note, maintaining)
@@ -123,6 +112,12 @@ func (g *Gateway) runWake(reason string, maintaining <-chan struct{}) {
 		g.transitions++
 		if err != nil {
 			w.err = err.Error()
+			// The phone that waits for a wake that failed before its notification hears why.
+			s := g.settings()
+			w.announced = w.announced || g.announceNext || !w.known && s != nil && s.host.Ntfy.Wake == config.NotifyAll
+		}
+		g.announceNext = false
+		if err != nil {
 			return
 		}
 		w.done = true
@@ -204,7 +199,11 @@ func (g *Gateway) wakeSteps(ctx context.Context, w *wakeRun, note func(string), 
 		default:
 			w.kind = WakeCold
 		}
-		w.eta = estimate(g.history, w.kind)
+		w.eta, w.known = estimate(g.history, w.kind), true
+		if g.announceNext || s.host.Ntfy.Wake == config.NotifyAll {
+			g.announceLocked(s, w)
+		}
+		g.announceNext = false
 	})
 	note(map[WakeKind]string{
 		WakeRestore: "Restoring the VM from its saved memory",

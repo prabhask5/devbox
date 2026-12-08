@@ -1,13 +1,21 @@
 //! `devbox busy`: whether anything runs in the VM that should keep it awake. The gateway asks
 //! every minute while the VM is up (ARCHITECTURE.md § Gateway, § In the VM).
 //!
-//! A terminal is busy when the program in its foreground is not a shell waiting for a command
-//! and not one of the ignored programs (pagers, monitors). Agents count even while they wait for
-//! an answer: a running agent keeps the VM awake. Every pseudo-terminal counts the same, Rex's,
-//! an SSH session's or code-server's, and nothing here asks Rex. Also busy: a program of
-//! `idle.always_busy` running anywhere, and a load above `idle.load` percent of the CPUs.
+//! What counts is a **program**: something started from a terminal, with everything it started.
+//!
+//! - In a Rex terminal, every program counts, in front, in the background or detached. Rex keeps
+//!   each terminal's processes in a cgroup of its own (`rex.service/terminal-<id>`), which a
+//!   process cannot leave by starting a new session, so nothing gets away. Nothing here asks Rex.
+//! - In any other pseudo-terminal (an SSH session's, code-server's), the program in front counts.
+//! - A shell waiting for a command does not count, nor do the ignored programs (pagers,
+//!   monitors), the helpers tools leave behind (`ssh-agent`), or a program stopped with ctrl-z.
+//!   Agents count even while they wait for an answer.
+//!
+//! Also busy: a program of `idle.always_busy` running anywhere, and a load above `idle.load`
+//! percent of the CPUs. A machine that cannot be looked at is an error, never idle.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::io;
 use std::path::{Path, PathBuf};
 
 use devbox_core::config::DotfilesIdle;
@@ -17,10 +25,22 @@ use serde_json::{Value, json};
 /// The version of `devbox busy --json`.
 pub const VERSION: i64 = 1;
 
+/// The agents, by the names of their commands.
+const AGENTS: [&str; 3] = ["claude", "codex", "opencode"];
+
+/// Programs that run another program's file, whose name says more than theirs. Node names its
+/// main thread, and so itself, `MainThread`.
+const INTERPRETERS: [&str; 9] =
+    ["node", "bun", "deno", "python", "python3", "ruby", "bash", "sh", "npm"];
+
+/// Small services that tools start in a terminal and leave running: they hold keys and wait.
+const HELPERS: [&str; 6] =
+    ["ssh-agent", "gpg-agent", "keyboxd", "scdaemon", "dirmngr", "git-credential-"];
+
 /// Why the VM is busy.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Reason {
-    /// `terminal`, `process` or `load`.
+    /// `terminal`, `background` (started from a terminal, without one now), `process` or `load`.
     pub kind: &'static str,
     /// The terminal, like `pts/3`.
     pub tty: Option<String>,
@@ -30,6 +50,58 @@ pub struct Reason {
     pub comm: String,
 }
 
+/// A program that keeps the VM awake: one process and everything it started.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Program {
+    /// Its first process and when that started, which no other program ever has.
+    pub id: String,
+    /// What it is called.
+    pub name: String,
+    /// `terminal`, `background` or `process`, as in [`Reason`].
+    pub kind: &'static str,
+    /// Its first process.
+    pub pid: u32,
+    /// The terminal it has, like `pts/3`.
+    pub tty: Option<String>,
+    /// The terminal it was started from: the same for all of one terminal's programs.
+    pub terminal: String,
+    /// The directory it runs in, the home as `~`.
+    pub dir: String,
+    /// How long it has run, not counting sleeps of the VM.
+    pub age_secs: u64,
+    /// The memory of all its processes.
+    pub rss_kb: u64,
+    /// How many processes it is.
+    pub processes: usize,
+    /// Whether it is an agent, or has one in it.
+    pub agent: bool,
+    /// Whether an agent runs in the same terminal, which may be using it.
+    pub beside_agent: bool,
+    /// For an agent: how long it has shown nothing, as one that waits for its owner.
+    pub quiet_secs: Option<u64>,
+    /// Whether the owner said to keep it, and wants no alerts about it.
+    pub kept: bool,
+    /// Its processes, each with when it started.
+    pub members: Vec<(u32, u64)>,
+}
+
+impl Program {
+    fn json(&self) -> Value {
+        json!({
+            "age_secs": self.age_secs, "agent": self.agent, "beside_agent": self.beside_agent,
+            "dir": self.dir, "id": self.id, "kept": self.kept, "name": self.name, "pid": self.pid,
+            "processes": self.processes, "quiet_secs": self.quiet_secs, "rss_kb": self.rss_kb,
+            "terminal": self.terminal,
+        })
+    }
+
+    /// Whether "stop everything except agents" means it.
+    #[must_use]
+    pub const fn leftover(&self) -> bool {
+        !self.agent && !self.beside_agent
+    }
+}
+
 /// What `devbox busy` found.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Busy {
@@ -37,13 +109,15 @@ pub struct Busy {
     pub busy: bool,
     /// What does.
     pub reasons: Vec<Reason>,
+    /// The programs among the reasons, which can be stopped.
+    pub programs: Vec<Program>,
     /// Seconds since the VM was last seen busy, by the VM's uptime: never the wall clock, which
     /// is behind after a restore.
     pub idle_secs: u64,
 }
 
 impl Busy {
-    /// `devbox busy --json`.
+    /// `devbox busy --json`, without the owner's alert settings.
     #[must_use]
     pub fn json(&self) -> Value {
         let reasons: Vec<Value> = self
@@ -51,7 +125,11 @@ impl Busy {
             .iter()
             .map(|r| json!({"comm": r.comm, "kind": r.kind, "pid": r.pid, "tty": r.tty}))
             .collect();
-        json!({"busy": self.busy, "idle_secs": self.idle_secs, "reasons": reasons, "v": VERSION})
+        let programs: Vec<Value> = self.programs.iter().map(Program::json).collect();
+        json!({
+            "busy": self.busy, "idle_secs": self.idle_secs, "programs": programs,
+            "reasons": reasons, "v": VERSION,
+        })
     }
 
     /// `devbox busy`.
@@ -64,6 +142,9 @@ impl Busy {
         for reason in &self.reasons {
             let line = match (reason.kind, &reason.tty, reason.pid) {
                 ("load", _, _) => format!("busy: {}\n", reason.comm),
+                ("background", _, Some(pid)) => {
+                    format!("busy: {} in the background (pid {pid})\n", reason.comm)
+                }
                 (_, Some(tty), Some(pid)) => {
                     format!("busy: {} on {tty} (pid {pid})\n", reason.comm)
                 }
@@ -76,7 +157,9 @@ impl Busy {
     }
 }
 
-fn duration(secs: u64) -> String {
+/// A time as people say it: `40s`, `12m 3s`, `2h 5m`.
+#[must_use]
+pub fn duration(secs: u64) -> String {
     match secs {
         0..60 => format!("{secs}s"),
         60..3600 => format!("{}m {}s", secs / 60, secs % 60),
@@ -84,13 +167,22 @@ fn duration(secs: u64) -> String {
     }
 }
 
-/// One process, from `/proc/<pid>/stat`.
+/// One process, from `/proc/<pid>/stat` and, for Rex's, `/proc/<pid>/cgroup`.
+#[derive(Clone, Debug)]
 struct Process {
     pid: u32,
     comm: String,
+    state: char,
+    ppid: u32,
     pgrp: u32,
+    session: u32,
     tty_nr: u32,
     tpgid: i64,
+    cpu_ticks: u64,
+    start: u64,
+    rss_pages: u64,
+    /// The Rex terminal it belongs to (`terminal-<id>`).
+    rex: Option<String>,
 }
 
 fn parse_stat(text: &str) -> Option<Process> {
@@ -99,13 +191,22 @@ fn parse_stat(text: &str) -> Option<Process> {
     let pid = text[..open].trim().parse().ok()?;
     let comm = text.get(open + 1..close)?.to_owned();
     let fields: Vec<&str> = text.get(close + 1..)?.split_whitespace().collect();
-    // state ppid pgrp session tty_nr tpgid
+    // state ppid pgrp session tty_nr tpgid flags minflt cminflt majflt cmajflt utime stime cutime
+    // cstime priority nice num_threads itrealvalue starttime vsize rss
+    let number = |at: usize| fields.get(at).and_then(|f| f.parse::<u64>().ok()).unwrap_or(0);
     Some(Process {
         pid,
         comm,
+        state: fields.first()?.chars().next()?,
+        ppid: fields.get(1)?.parse().ok()?,
         pgrp: fields.get(2)?.parse().ok()?,
+        session: fields.get(3)?.parse().ok()?,
         tty_nr: fields.get(4)?.parse().ok()?,
         tpgid: fields.get(5)?.parse().ok()?,
+        cpu_ticks: number(11) + number(12),
+        start: number(19),
+        rss_pages: number(21),
+        rex: None,
     })
 }
 
@@ -116,15 +217,60 @@ fn pts_name(tty_nr: u32) -> Option<String> {
     (136..=143).contains(&major).then(|| format!("pts/{}", (major - 136) * 256 + minor))
 }
 
-/// The processes of the machine; one that ends while it is read is left out.
-fn processes(system: &dyn System, proc: &Path) -> Vec<Process> {
-    let Ok(entries) = system.read_dir(proc) else { return Vec::new() };
-    entries
-        .iter()
-        .filter(|name| !name.is_empty() && name.bytes().all(|b| b.is_ascii_digit()))
-        .filter_map(|name| system.read(&proc.join(name).join("stat")).ok())
-        .filter_map(|data| parse_stat(&String::from_utf8_lossy(&data)))
-        .collect()
+/// The Rex terminal in a process's `/proc/<pid>/cgroup`.
+fn rex_terminal(cgroup: &str) -> Option<String> {
+    let after = cgroup.split("/rex.service/").nth(1)?;
+    let name = after.split(['/', '\n']).next()?;
+    name.starts_with("terminal-").then(|| name.to_owned())
+}
+
+/// Reads a file of `/proc/<pid>`: `None` when the process ended meanwhile, an error when the
+/// machine would not say (out of memory, for one), which must not look like a process less.
+fn of_process(system: &dyn System, path: &Path) -> io::Result<Option<Vec<u8>>> {
+    const NO_SUCH_PROCESS: i32 = 3;
+    match system.read(path) {
+        Ok(data) => Ok(Some(data)),
+        Err(error)
+            if error.kind() == io::ErrorKind::NotFound
+                || error.raw_os_error() == Some(NO_SUCH_PROCESS) =>
+        {
+            Ok(None)
+        }
+        Err(error) => Err(error),
+    }
+}
+
+/// The processes of the machine by their id; one that ends while it is read is left out, and so
+/// are those that ended and the kernel's own.
+fn processes(system: &dyn System, proc: &Path) -> io::Result<BTreeMap<u32, Process>> {
+    let mut all = BTreeMap::new();
+    for name in system.read_dir(proc)? {
+        if name.is_empty() || !name.bytes().all(|b| b.is_ascii_digit()) {
+            continue;
+        }
+        let dir = proc.join(&name);
+        let Some(stat) = of_process(system, &dir.join("stat"))? else { continue };
+        let Some(mut process) = parse_stat(&String::from_utf8_lossy(&stat)) else { continue };
+        if matches!(process.state, 'Z' | 'X') || process.pgrp == 0 {
+            continue;
+        }
+        if let Some(cgroup) = of_process(system, &dir.join("cgroup"))? {
+            process.rex = rex_terminal(&String::from_utf8_lossy(&cgroup));
+        }
+        all.insert(process.pid, process);
+    }
+    if all.is_empty() {
+        return Err(io::Error::other(format!("no processes in {}", proc.display())));
+    }
+    Ok(all)
+}
+
+fn base(comm: &str) -> &str {
+    comm.trim_start_matches('-')
+}
+
+fn file_name(path: &str) -> &str {
+    path.rsplit('/').next().unwrap_or(path)
 }
 
 fn first_number(system: &dyn System, path: &Path) -> Option<f64> {
@@ -144,55 +290,396 @@ pub struct Options {
     pub proc: PathBuf,
     /// Where the last time the VM was busy is kept.
     pub state_dir: PathBuf,
+    /// The user's home, shown as `~`.
+    pub home: String,
     /// The rules.
     pub idle: DotfilesIdle,
 }
 
-/// Looks at the machine.
-#[must_use]
-pub fn check(system: &dyn System, options: &Options) -> Busy {
-    let rules = &options.idle;
-    let base = |comm: &str| comm.trim_start_matches('-').to_owned();
-    let listed = |list: &[String], comm: &str| list.iter().any(|name| *name == base(comm));
-    let all = processes(system, &options.proc);
-    let mut reasons = Vec::new();
+/// The machine at one moment.
+struct Machine<'a> {
+    system: &'a dyn System,
+    options: &'a Options,
+    all: BTreeMap<u32, Process>,
+    uptime: f64,
+}
 
-    // Every pseudo-terminal with a foreground process group: the program at its head.
-    let mut terminals: BTreeMap<u32, (String, i64)> = BTreeMap::new();
-    for process in &all {
-        if process.tty_nr != 0
-            && process.tpgid > 0
-            && let Some(name) = pts_name(process.tty_nr)
+/// One program being put together: the processes nothing else of it started, and all of it.
+struct Group {
+    kind: &'static str,
+    terminal: String,
+    roots: Vec<u32>,
+    members: BTreeSet<u32>,
+}
+
+impl Machine<'_> {
+    fn arguments(&self, pid: u32) -> Vec<String> {
+        let path = self.options.proc.join(pid.to_string()).join("cmdline");
+        let data = self.system.read(&path).unwrap_or_default();
+        let text = String::from_utf8_lossy(&data);
+        text.split('\0').filter(|part| !part.is_empty()).map(str::to_owned).collect()
+    }
+
+    fn listed(list: &[String], comm: &str) -> bool {
+        list.iter().any(|name| name == base(comm))
+    }
+
+    /// Whether `pid` is `ancestor` or was started by it.
+    fn within(&self, pid: u32, ancestor: u32) -> bool {
+        let mut at = pid;
+        // As deep as there are processes at most, whatever the table says.
+        for _ in 0..=self.all.len() {
+            if at == ancestor {
+                return true;
+            }
+            match self.all.get(&at) {
+                Some(process) if process.ppid != at => at = process.ppid,
+                _ => return false,
+            }
+        }
+        false
+    }
+
+    /// Whether a process is a shell that only waits for commands: on a terminal, given none to
+    /// run, and in front or with what is in front started from it. A loop put in the background
+    /// is a shell too, and is neither.
+    fn prompt(&self, process: &Process) -> bool {
+        if process.tty_nr == 0 || !Self::listed(&self.options.idle.shells, &process.comm) {
+            return false;
+        }
+        let in_front = u32::try_from(process.tpgid).unwrap_or(0);
+        if process.pid != process.session
+            && process.pgrp != in_front
+            && !self.within(in_front, process.pid)
         {
-            terminals.entry(process.tty_nr).or_insert((name, process.tpgid));
+            return false;
+        }
+        let mut arguments = self.arguments(process.pid).into_iter().skip(1);
+        while let Some(argument) = arguments.next() {
+            match argument.as_str() {
+                "--rcfile" | "--init-file" | "-o" | "+o" | "-O" | "+O" => {
+                    arguments.next();
+                }
+                long if long.starts_with("--") => {}
+                // -c, also as in -lc: a command to run.
+                short if short.starts_with('-') => {
+                    if short.contains('c') {
+                        return false;
+                    }
+                }
+                _ => return false, // a script
+            }
+        }
+        true
+    }
+
+    /// The agent a process is, if it is one.
+    fn agent(&self, process: &Process) -> Option<&'static str> {
+        let known = |name: &str| {
+            let name = name.trim_end_matches(".mjs").trim_end_matches(".js");
+            AGENTS.into_iter().find(|agent| *agent == name)
+        };
+        if let Some(agent) = known(base(&process.comm)) {
+            return Some(agent);
+        }
+        let arguments = self.arguments(process.pid);
+        let program = file_name(arguments.first()?);
+        known(program).or_else(|| {
+            INTERPRETERS.contains(&program).then(|| known(file_name(arguments.get(1)?))).flatten()
+        })
+    }
+
+    /// What people call a process: `vite` run by Node is `node vite`.
+    fn name(&self, process: &Process) -> String {
+        let comm = base(&process.comm);
+        if comm != "MainThread" && !INTERPRETERS.contains(&comm) {
+            return comm.to_owned();
+        }
+        let arguments = self.arguments(process.pid);
+        let program = arguments.first().map_or(comm, |first| file_name(first));
+        match arguments.get(1).filter(|second| !second.starts_with('-')) {
+            Some(second) => format!("{program} {}", file_name(second)),
+            None => program.to_owned(),
         }
     }
-    for (name, tpgid) in terminals.values() {
-        let foreground = all
+
+    /// Everything the processes `roots` started, with them.
+    fn tree(&self, roots: &[u32]) -> BTreeSet<u32> {
+        self.all.keys().copied().filter(|pid| roots.iter().any(|r| self.within(*pid, *r))).collect()
+    }
+
+    /// The programs of every Rex terminal.
+    fn in_rex(&self) -> Vec<Group> {
+        let mut terminals: BTreeMap<&str, Vec<&Process>> = BTreeMap::new();
+        for process in self.all.values() {
+            if let Some(terminal) = &process.rex {
+                terminals.entry(terminal).or_default().push(process);
+            }
+        }
+        let mut groups = Vec::new();
+        for (terminal, processes) in terminals {
+            let working: BTreeMap<u32, &Process> = processes
+                .iter()
+                .filter(|process| !self.prompt(process))
+                .map(|process| (process.pid, *process))
+                .collect();
+            let name = processes
+                .iter()
+                .find_map(|process| pts_name(process.tty_nr))
+                .unwrap_or_else(|| terminal.to_owned());
+            // What a shell ran is one job, which may be a pipeline: one process group.
+            let mut jobs: BTreeMap<u32, Group> = BTreeMap::new();
+            for (pid, process) in &working {
+                let mut root = *process;
+                while let Some(parent) = working.get(&root.ppid) {
+                    root = parent;
+                }
+                let group = jobs.entry(root.pgrp).or_insert_with(|| Group {
+                    kind: "background",
+                    terminal: name.clone(),
+                    roots: Vec::new(),
+                    members: BTreeSet::new(),
+                });
+                group.members.insert(*pid);
+                if root.pid == *pid {
+                    group.roots.push(*pid);
+                    if pts_name(process.tty_nr).is_some() {
+                        group.kind = "terminal";
+                    }
+                }
+            }
+            groups.extend(jobs.into_values());
+        }
+        groups
+    }
+
+    /// The program in front of every other pseudo-terminal.
+    fn in_front(&self) -> Vec<Group> {
+        let rex: BTreeSet<u32> =
+            self.all.values().filter(|p| p.rex.is_some()).map(|p| p.tty_nr).collect();
+        let mut terminals: BTreeMap<u32, (String, u32)> = BTreeMap::new();
+        for process in self.all.values() {
+            if process.tty_nr != 0
+                && !rex.contains(&process.tty_nr)
+                && let Some(name) = pts_name(process.tty_nr)
+                && let Some(front) = u32::try_from(process.tpgid).ok().filter(|group| *group > 0)
+            {
+                terminals.entry(process.tty_nr).or_insert((name, front));
+            }
+        }
+        let mut groups = Vec::new();
+        for (terminal, front) in terminals.into_values() {
+            let first = self
+                .all
+                .get(&front)
+                .or_else(|| self.all.values().find(|process| process.pgrp == front));
+            let Some(first) = first.filter(|first| !self.prompt(first)) else { continue };
+            let roots = vec![first.pid];
+            let mut members = self.tree(&roots);
+            members.extend(self.all.values().filter(|p| p.pgrp == front).map(|p| p.pid));
+            groups.push(Group { kind: "terminal", terminal, roots, members });
+        }
+        groups
+    }
+
+    /// Whether a program is one that does not count.
+    fn ignored(&self, group: &Group, myself: Option<u32>) -> bool {
+        let stopped = |pid: &u32| self.all.get(pid).is_none_or(|process| process.state == 'T');
+        if group.members.iter().all(stopped) {
+            return true;
+        }
+        group.roots.iter().all(|pid| {
+            let Some(process) = self.all.get(pid) else { return true };
+            myself == Some(*pid)
+                || Self::listed(&self.options.idle.ignore, &process.comm)
+                || (process.tty_nr == 0
+                    && HELPERS.iter().any(|helper| process.comm.starts_with(helper)))
+        })
+    }
+
+    fn program(&self, group: &Group) -> Option<Program> {
+        let members: Vec<&Process> = group.members.iter().filter_map(|p| self.all.get(p)).collect();
+        // The head of the job when it is there still, and the oldest of it otherwise.
+        let first = group
+            .roots
             .iter()
-            .find(|p| i64::from(p.pid) == *tpgid)
-            .or_else(|| all.iter().find(|p| i64::from(p.pgrp) == *tpgid));
-        let Some(program) = foreground else { continue };
-        if listed(&rules.shells, &program.comm) || listed(&rules.ignore, &program.comm) {
-            continue;
+            .filter_map(|pid| self.all.get(pid))
+            .min_by_key(|process| (process.pid != process.pgrp, process.pid))?;
+        let agent = members.iter().find_map(|process| self.agent(process));
+        let dir = self
+            .system
+            .read_link(&self.options.proc.join(first.pid.to_string()).join("cwd"))
+            .map_or_default(|path| self.shown(&path));
+        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+        let uptime = self.uptime as u64;
+        Some(Program {
+            id: format!("{}-{}", first.pid, first.start),
+            name: agent.map_or_else(|| self.name(first), str::to_owned),
+            kind: group.kind,
+            pid: first.pid,
+            tty: pts_name(first.tty_nr),
+            terminal: group.terminal.clone(),
+            dir,
+            // Ticks of 1/100 s, and pages of 4 KiB: the VM's kernel on both architectures.
+            age_secs: uptime.saturating_sub(first.start / 100),
+            rss_kb: members.iter().map(|process| process.rss_pages * 4).sum(),
+            processes: members.len(),
+            agent: agent.is_some(),
+            beside_agent: false,
+            quiet_secs: None,
+            kept: false,
+            members: members.iter().map(|process| (process.pid, process.start)).collect(),
+        })
+    }
+
+    fn shown(&self, path: &Path) -> String {
+        let path = path.to_string_lossy();
+        match path.strip_prefix(self.options.home.as_str()) {
+            Some(rest)
+                if !self.options.home.is_empty() && (rest.is_empty() || rest.starts_with('/')) =>
+            {
+                format!("~{rest}")
+            }
+            _ => path.into_owned(),
         }
-        reasons.push(Reason {
-            kind: "terminal",
-            tty: Some(name.clone()),
+    }
+
+    /// A number that stays the same while an agent does nothing: when its terminal last showed
+    /// something (an agent at work draws all the time), or, without one, the CPU it used, in
+    /// steps of five seconds.
+    fn pulse(&self, program: &Program) -> u64 {
+        let shown = program
+            .tty
+            .as_ref()
+            .and_then(|tty| self.system.metadata(&Path::new("/dev").join(tty)).ok())
+            .and_then(|found| found.mtime.duration_since(std::time::UNIX_EPOCH).ok())
+            .map(|since| since.as_secs());
+        shown.unwrap_or_else(|| {
+            let used: u64 = program
+                .members
+                .iter()
+                .filter_map(|(pid, _)| self.all.get(pid))
+                .map(|process| process.cpu_ticks)
+                .sum();
+            used / 500
+        })
+    }
+
+    /// Fills in how long each agent has been quiet, from what was seen before. Counted by the
+    /// VM's uptime: the clock jumps when the VM wakes.
+    fn listen(&self, programs: &mut [Program]) {
+        let path = self.options.state_dir.join("agents-quiet.json");
+        let before: HashMap<String, (u64, u64)> = self
+            .system
+            .read(&path)
+            .ok()
+            .and_then(|data| serde_json::from_slice(&data).ok())
+            .unwrap_or_default();
+        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+        let now = self.uptime as u64;
+        let mut seen = BTreeMap::new();
+        for program in programs.iter_mut().filter(|program| program.agent) {
+            let pulse = self.pulse(program);
+            let since = before
+                .get(&program.id)
+                .filter(|(was, at)| *was == pulse && *at <= now)
+                .map_or(now, |(_, at)| *at);
+            program.quiet_secs = Some(now - since);
+            seen.insert(program.id.clone(), (pulse, since));
+        }
+        if (!seen.is_empty() || !before.is_empty())
+            && let Ok(data) = serde_json::to_vec(&seen)
+        {
+            let _ = self.system.create_dir_all(&self.options.state_dir, 0o755);
+            let _ = self.system.write(&path, &data, 0o644);
+        }
+    }
+}
+
+fn look<'a>(system: &'a dyn System, options: &'a Options) -> io::Result<Machine<'a>> {
+    let all = processes(system, &options.proc)?;
+    let uptime = first_number(system, &options.proc.join("uptime")).unwrap_or(0.0).max(0.0);
+    Ok(Machine { system, options, all, uptime })
+}
+
+fn kept_file(options: &Options) -> PathBuf {
+    options.state_dir.join("awake-kept.json")
+}
+
+/// The programs the owner said to keep.
+fn kept(system: &dyn System, options: &Options) -> BTreeSet<String> {
+    let data = system.read(&kept_file(options)).unwrap_or_default();
+    serde_json::from_slice(&data).unwrap_or_default()
+}
+
+/// Says that the owner wants no alerts about a program (`keep`), or wants them again. Programs
+/// that ended are forgotten.
+///
+/// # Errors
+///
+/// When the machine cannot be looked at, or the choice cannot be written.
+pub fn keep(system: &dyn System, options: &Options, id: &str, keep: bool) -> io::Result<bool> {
+    let programs = check(system, options)?.programs;
+    let mut ids = kept(system, options);
+    ids.retain(|id| programs.iter().any(|program| program.id == *id));
+    let there = programs.iter().any(|program| program.id == id);
+    if keep && there {
+        ids.insert(id.to_owned());
+    } else {
+        ids.remove(id);
+    }
+    system.create_dir_all(&options.state_dir, 0o755)?;
+    system.write(&kept_file(options), &serde_json::to_vec(&ids)?, 0o644)?;
+    Ok(there)
+}
+
+/// Looks at the machine.
+///
+/// # Errors
+///
+/// When it cannot be looked at: whoever asks must not take that for idle.
+pub fn check(system: &dyn System, options: &Options) -> io::Result<Busy> {
+    let rules = &options.idle;
+    let machine = look(system, options)?;
+    // `devbox status` typed in a terminal is not what keeps the VM awake.
+    let myself = system
+        .read_link(&options.proc.join("self"))
+        .ok()
+        .and_then(|link| link.to_str().and_then(|pid| pid.parse().ok()));
+    let mut groups = machine.in_rex();
+    groups.extend(machine.in_front());
+    groups.retain(|group| !machine.ignored(group, myself));
+    for process in machine.all.values() {
+        if Machine::listed(&rules.always_busy, &process.comm)
+            && !groups.iter().any(|group| group.members.contains(&process.pid))
+        {
+            let roots = vec![process.pid];
+            let members = machine.tree(&roots);
+            groups.push(Group { kind: "process", terminal: String::new(), roots, members });
+        }
+    }
+    let mut programs: Vec<Program> =
+        groups.iter().filter_map(|group| machine.program(group)).collect();
+    let with_agents: BTreeSet<String> =
+        programs.iter().filter(|p| p.agent).map(|p| p.terminal.clone()).collect();
+    let keep = kept(system, options);
+    for program in &mut programs {
+        program.beside_agent = !program.agent
+            && !program.terminal.is_empty()
+            && with_agents.contains(&program.terminal);
+        program.kept = keep.contains(&program.id);
+    }
+    machine.listen(&mut programs);
+
+    let mut reasons: Vec<Reason> = programs
+        .iter()
+        .map(|program| Reason {
+            kind: program.kind,
+            tty: program.tty.clone().filter(|_| program.kind == "terminal"),
             pid: Some(program.pid),
-            comm: base(&program.comm),
-        });
-    }
-    for process in &all {
-        if listed(&rules.always_busy, &process.comm) {
-            reasons.push(Reason {
-                kind: "process",
-                tty: None,
-                pid: Some(process.pid),
-                comm: base(&process.comm),
-            });
-        }
-    }
+            comm: program.name.clone(),
+        })
+        .collect();
     if rules.load > 0
         && let Some(load) = first_number(system, &options.proc.join("loadavg"))
     {
@@ -211,7 +698,7 @@ pub fn check(system: &dyn System, options: &Options) -> Busy {
     }
 
     let busy = !reasons.is_empty();
-    let uptime = first_number(system, &options.proc.join("uptime")).unwrap_or(0.0).max(0.0);
+    let uptime = machine.uptime;
     let state = options.state_dir.join("busy-since-boot");
     let idle_secs = if busy {
         let _ = system.create_dir_all(&options.state_dir, 0o755);
@@ -224,5 +711,69 @@ pub fn check(system: &dyn System, options: &Options) -> Busy {
         let idle = (uptime - last).max(0.0) as u64;
         idle
     };
-    Busy { busy, reasons, idle_secs }
+    Ok(Busy { busy, reasons, programs, idle_secs })
+}
+
+/// How readily the kernel ends what an agent or a person started, when the VM is out of memory:
+/// before the agents and Rex, which a user service leaves at 100.
+const END_FIRST: i32 = 500;
+
+/// Tells the kernel to end the agents last when the VM runs out of memory: everything else that
+/// was started from a terminal is put before them, and what that starts inherits it. (Only root
+/// may put a process behind others, and then all an agent starts would be, too.)
+pub fn shield_agents(system: &dyn System, options: &Options, found: &Busy) {
+    let Ok(machine) = look(system, options) else { return };
+    for (pid, _) in found.programs.iter().flat_map(|program| &program.members) {
+        let Some(process) = machine.all.get(pid) else { continue };
+        let path = options.proc.join(pid.to_string()).join("oom_score_adj");
+        let now = first_number(system, &path);
+        if now.is_some_and(|now| now < f64::from(END_FIRST)) && machine.agent(process).is_none() {
+            let _ = system.append(&path, END_FIRST.to_string().as_bytes(), 0o644);
+        }
+    }
+}
+
+/// Ends a program: asks all its processes to end, and ends those that have not after five
+/// seconds. Returns whether none is left.
+///
+/// # Errors
+///
+/// When the machine cannot be looked at.
+pub fn stop(system: &dyn System, options: &Options, program: &Program) -> io::Result<bool> {
+    use std::time::Duration;
+    let signal = |name: &str, pids: &BTreeSet<u32>| {
+        let mut arguments = vec![format!("-{name}")];
+        arguments.extend(pids.iter().map(u32::to_string));
+        // One that ended meanwhile makes it fail, which is no news.
+        let _ = system.run(&devbox_core::system::Command::new("kill", arguments));
+    };
+    let mut known: BTreeSet<(u32, u64)> = program.members.iter().copied().collect();
+    // Those still there, by when they started too: an id is used again. What they started since
+    // belongs to them.
+    let mut left = || -> io::Result<BTreeSet<u32>> {
+        let machine = look(system, options)?;
+        let alive: Vec<u32> = known
+            .iter()
+            .filter(|(pid, start)| machine.all.get(pid).is_some_and(|p| p.start == *start))
+            .map(|(pid, _)| *pid)
+            .collect();
+        let tree = machine.tree(&alive);
+        known.extend(tree.iter().filter_map(|pid| machine.all.get(pid).map(|p| (*pid, p.start))));
+        Ok(tree)
+    };
+    for (name, tries) in [("TERM", 25), ("KILL", 10)] {
+        let pids = left()?;
+        if pids.is_empty() {
+            return Ok(true);
+        }
+        signal(name, &pids);
+        signal("CONT", &pids); // one that is stopped takes no signal until it goes on
+        for _ in 0..tries {
+            system.sleep(Duration::from_millis(200));
+            if left()?.is_empty() {
+                return Ok(true);
+            }
+        }
+    }
+    Ok(false)
 }

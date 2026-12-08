@@ -24,6 +24,7 @@ devbox sync [--repo <name>] [--list]      every repository current, never losing
 devbox context                            the developer context for agents (context.md)
 devbox status                             versions, the last sync and maintenance, what keeps it awake
 devbox busy                               whether anything runs that should keep the VM awake
+devbox awake                              what keeps it awake; `stop <id>`, `stop --leftovers` and `keep <id>`
 devbox wake [--now <unix seconds>]        after a wake: set the clock, then sync
 devbox maintain [--force]                 upgrade packages, Rex, code-server and agents, if due (updates.md)
 devbox alerts [test]                      push agent alerts to your phone (phone.md)
@@ -31,7 +32,7 @@ devbox alerts [test]                      push agent alerts to your phone (phone
 
 `status`, `doctor`, `ssh keys`, `ssh status`, `ntfy`, `update`, `sync`, `busy`, `wake` and `maintain` take `--json`. That output is stable: other tools read it, the gateway among them.
 
-`devbox busy --json` is one line: `{"busy": true, "idle_secs": 0, "reasons": [{"comm": "claude", "kind": "terminal", "pid": 4242, "tty": "pts/3"}], "v": 1}`. A reason's `kind` is `terminal`, `process` or `load`. `idle_secs` counts from the last time it was busy, by the VM's uptime.
+`devbox busy --json` is one line: `{"busy": true, "idle_secs": 0, "reasons": [{"comm": "claude", "kind": "terminal", "pid": 4242, "tty": "pts/3"}], "v": 1}`. A reason's `kind` is `terminal`, `background`, `process` or `load`. `idle_secs` counts from the last time it was busy, by the VM's uptime. `programs` has what can be stopped, each with its `id`, `name`, `dir`, `terminal`, `age_secs`, `rss_kb` and whether it is an `agent`, and `alerts` the times of your dotfiles' `[alerts]`. When it cannot tell what runs it prints nothing and exits with 2.
 
 `devbox wake --json` prints a `clock` line (`drift_ms`, `fixed`, and `error` when it could not be set), then the lines of `devbox sync --json` (or a `joined` line and the results of the sync that was already running), then a `result` line with `ok` and `took_ms`. `tests/fixtures/contracts/` has examples of both.
 
@@ -219,7 +220,7 @@ A key devbox does not know is a warning, not an error, so a file written by a ne
 | Path | What |
 |---|---|
 | `~/.local/lib/devbox/releases/<version>/`, `current` | `devbox`; earlier versions are kept for going back |
-| `~/.local/state/devbox/` | `sync.log`, `last-sync.json`, `sync.lock` while a sync runs, `maintain.json`, `busy-since-boot` |
+| `~/.local/state/devbox/` | `sync.log`, `last-sync.json`, `sync.lock` while a sync runs, `maintain.json`, `busy-since-boot`, `agents-quiet.json`, `awake-kept.json` |
 | `~/.config/systemd/user/devbox-context.*` | the context service and its timer |
 | `~/.config/systemd/user/devbox-alerts.service` | the alerts service ([phone.md](phone.md)) |
 | `~/.config/devbox/ntfy.toml` | where pushes go; mode 0600 |
@@ -236,9 +237,10 @@ A key devbox does not know is a warning, not an error, so a file written by a ne
 |---|---|---|
 | `DEVBOX_CODE_DIR` | `devbox sync`, `devbox context` | instead of `~/code` |
 | `DEVBOX_STATE_DIR` | the same | instead of `~/.local/state/devbox` |
-| `DEVBOX_DOTFILES` | `devbox context`, `busy`, `maintain`, `alerts` | instead of `~/dotfiles` |
+| `DEVBOX_DOTFILES` | `devbox context`, `busy`, `awake`, `maintain`, `alerts` | instead of `~/dotfiles` |
 | `DEVBOX_NTFY` | `devbox alerts` | instead of `~/.config/devbox/ntfy.toml` |
-| `DEVBOX_PROC` | `devbox busy` | instead of `/proc` |
+| `DEVBOX_PROC` | `devbox busy`, `awake` | instead of `/proc` |
 | `GITHUB_TOKEN`, `GH_TOKEN` | `devbox sync`, `devbox context`, `devbox up` | else `/etc/devbox/github-token` (on the host), else what `gh auth token` prints |
 | `DEVBOX_VERSION`, `DEVBOX_INSTALL_DIR`, `DEVBOX_LIB_DIR` | `install.sh` | a release other than the latest (a tag such as `v2.0.0`); where the `devbox` link goes instead of `/usr/local/bin`; where releases go instead of `/usr/local/lib/devbox` |
+| `DEVBOX_UPDATE_WAIT` | `devbox update` | when set, wait until nothing runs in the VM (`devbox-update.service` sets it) |
 | `DEVBOX_RELEASES_URL` | `devbox update` | where releases are downloaded from instead of GitHub |

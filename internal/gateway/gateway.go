@@ -36,6 +36,7 @@ type Timings struct {
 	OverIdleBy    time.Duration // staying awake this long past the idle limit is a problem
 	RexTimeout    time.Duration // for the Rex server in the VM to answer during a wake
 	BusyPoll      time.Duration // between asking the VM whether it is busy, while it runs
+	BusyFailedFor time.Duration // a VM that has not said this long whether it is busy is a problem
 	PushTimeout   time.Duration // for one push to ntfy
 	// the VM up this long has not had its maintenance, which runs only before a sleep
 	MaintainMaxWait time.Duration
@@ -63,6 +64,7 @@ func DefaultTimings() Timings {
 		OverIdleBy:      10 * time.Minute,
 		RexTimeout:      60 * time.Second,
 		BusyPoll:        time.Minute,
+		BusyFailedFor:   15 * time.Minute,
 		PushTimeout:     15 * time.Second,
 		MaintainMaxWait: 7 * 24 * time.Hour,
 		SSHPending:      128,
@@ -133,16 +135,12 @@ type Gateway struct {
 	stopDone  chan struct{} // closed when the stop in progress ends
 	// closed when the maintenance before a sleep ends; set while it runs
 	maintainDone chan struct{}
-	announceNext bool          // the wake that has not begun yet is to be announced on the phone
-	rexHold      chan struct{} // closed when the wake running now has Rex up: what held channels wait for
-	// What `devbox busy` last said, by the gateway's clock: when it was asked, and the last
-	// moment the VM was busy (never the VM's own clock, which is behind after a restore).
-	busyAskedAt   time.Time
-	vmActiveAt    time.Time
-	vmBusyReasons []string
-	maintenance   *maintenanceRun // the last one before a sleep
-	upSince       time.Time
-	codeOKAt      time.Time
+	announceNext bool            // the wake that has not begun yet is to be announced on the phone
+	rexHold      chan struct{}   // closed when the wake running now has Rex up: what held channels wait for
+	vmBusy       busyWatch       // what `devbox busy` says
+	maintenance  *maintenanceRun // the last one before a sleep
+	upSince      time.Time
+	codeOKAt     time.Time
 	// Counts wakes and stops as they begin and end, so a poll can tell that the answer it got
 	// from Incus is from before one of them.
 	transitions uint64

@@ -104,6 +104,9 @@ func (g *Gateway) health() Health {
 			if now.Sub(g.codeOKAt) > stale {
 				add("VM is up but code-server is not responding")
 			}
+			if b := g.vmBusy; !b.failedAt.IsZero() && now.Sub(b.failedAt) >= g.t.BusyFailedFor {
+				add("VM does not say whether anything runs, so it stays awake: " + b.err.Error())
+			}
 			if s.host.Sleep.Mode != config.SleepOff && g.idle != nil && g.idle.IdleMs > int((s.idle+g.t.OverIdleBy).Milliseconds()) {
 				add("VM stayed awake long past the idle limit")
 			}

@@ -76,3 +76,41 @@ rex.action{
     terminal(home, devbox .. " status")
   end,
 }
+
+rex.action{
+  name = "devbox_awake",
+  title = "What keeps devbox awake…",
+  category = "devbox",
+  description = "Stop a program that was left running, or keep it without alerts",
+  keywords = "awake sleep stop kill process server",
+  run = function(ctx, args)
+    local listed = rex.exec({ devbox, "awake", "--lines" })
+    if not listed or not listed.ok then
+      return { error = "devbox awake failed: " .. ((listed and listed.stderr) or "") }
+    end
+    local ids, items = {}, {}
+    for _, line in ipairs(lines(listed.stdout)) do
+      local id, label = line:match("^(%S+)\t(.*)$")
+      if id then
+        -- Two programs can read the same: the number tells them apart.
+        label = (#items + 1) .. ". " .. label
+        ids[label], items[#items + 1] = id, label
+      end
+    end
+    if #items == 0 then
+      return { error = "nothing keeps devbox awake" }
+    end
+    local program = rex.ui.pick{ title = "Keeping devbox awake", items = items }
+    if not program then
+      return
+    end
+    local stop, keep = "Stop it, and what it started", "Keep it, without alerts"
+    local choice = rex.ui.pick{ title = program, items = { stop, keep } }
+    -- In a window of its own: an action may run for 30 s, and the answer is worth seeing.
+    if choice == stop then
+      terminal(home, devbox .. " awake stop " .. ids[program])
+    elseif choice == keep then
+      terminal(home, devbox .. " awake keep " .. ids[program])
+    end
+  end,
+}

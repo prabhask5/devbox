@@ -22,7 +22,7 @@ fn fetch(system: &dyn System, url: &str) -> Option<Value> {
 
 /// Like `fetch`, for the gateway on this host: a local listener accepts or refuses at once, so an
 /// address that does not answer within a moment is not this host's, and `status` does not wait on it.
-fn fetch_local(system: &dyn System, url: &str) -> Option<Value> {
+pub(super) fn fetch_local(system: &dyn System, url: &str) -> Option<Value> {
     let curl = Command::new(
         "curl",
         ["--silent", "--show-error", "--connect-timeout", "0.05", "--max-time", "2", url],
@@ -34,7 +34,7 @@ fn fetch_local(system: &dyn System, url: &str) -> Option<Value> {
 
 /// The gateway's HTTP address on this host, from its listen address: `:8080` and `0.0.0.0:8080`
 /// are reached on the loopback.
-fn local(listen: &str) -> Option<String> {
+pub(super) fn local(listen: &str) -> Option<String> {
     let (host, port) = listen.rsplit_once(':')?;
     if port.is_empty() {
         return None;
@@ -121,6 +121,7 @@ pub fn status(system: &dyn System, options: &StatusOptions) -> Result<StatusRepo
             "problems": health.as_ref().map_or(json!([]), |health| health["problems"].clone()),
             "phase": gateway["phase"],
             "lastStop": gateway["lastStop"],
+            "idle": gateway["idle"],
             "ssh": gateway["ssh"],
         },
         "routing": {"provider": config["routing"]["provider"], "file": if routed { json!(routing_file) } else { Value::Null }},
@@ -186,6 +187,9 @@ pub(crate) fn render_status(status: &Value) -> String {
         text(&status["sleep"]["idle"]),
         text(&status["sleep"]["mode"])
     );
+    if let Some(awake) = awake(&gateway["idle"], status["sleep"]["mode"] == json!("off")) {
+        let _ = writeln!(out, "  Awake       {awake}");
+    }
     if let Some(at) = gateway["lastStop"]["at"].as_i64() {
         let _ = writeln!(
             out,
@@ -198,6 +202,27 @@ pub(crate) fn render_status(status: &Value) -> String {
         let _ = writeln!(out, "  Dotfiles    {dotfiles}");
     }
     out
+}
+
+/// Why a VM that is up is not asleep, from the gateway's idle accounting; `None` when it is not up.
+fn awake(idle: &Value, never: bool) -> Option<String> {
+    let limit = idle["limitMs"].as_u64()?;
+    if let Some(silent) = idle["checkFailedMs"].as_u64().filter(|ms| *ms > 0) {
+        return Some(format!(
+            "✗ the VM has not said for {} min whether anything runs; it stays awake until it does",
+            silent / 60_000
+        ));
+    }
+    let running: Vec<&str> =
+        idle["vmBusy"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
+    if !running.is_empty() {
+        return Some(format!("running: {}", running.join(", ")));
+    }
+    if never {
+        return Some("nothing runs; sleeping is turned off".to_owned());
+    }
+    let left = limit.saturating_sub(idle["idleMs"].as_u64().unwrap_or(0));
+    Some(format!("nothing runs; sleeps in about {} min", left.div_ceil(60_000)))
 }
 
 struct Checks(Vec<Value>);
@@ -850,4 +875,35 @@ pub(crate) fn render_doctor(report: &Value) -> String {
         }
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{awake, json};
+
+    #[test]
+    fn a_vm_that_is_up_says_why() {
+        let idle = |more: serde_json::Value| {
+            let mut idle = json!({"gatewayIdleMs": 0, "idleMs": 0, "limitMs": 900_000});
+            for (key, value) in more.as_object().into_iter().flatten() {
+                idle[key] = value.clone();
+            }
+            idle
+        };
+        for (status, never, expected) in [
+            (json!(null), false, None),
+            (idle(json!({"vmBusy": ["claude on pts/3"]})), true, Some("running: claude on pts/3")),
+            (idle(json!({"idleMs": 270_000})), false, Some("nothing runs; sleeps in about 11 min")),
+            (idle(json!({"idleMs": 270_000})), true, Some("nothing runs; sleeping is turned off")),
+            (
+                idle(json!({"checkFailedMs": 1_200_000, "vmBusy": ["claude on pts/3"]})),
+                false,
+                Some(
+                    "✗ the VM has not said for 20 min whether anything runs; it stays awake until it does",
+                ),
+            ),
+        ] {
+            assert_eq!(awake(&status, never).as_deref(), expected, "{status}");
+        }
+    }
 }

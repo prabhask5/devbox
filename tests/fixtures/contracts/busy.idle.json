@@ -1,1 +1,1 @@
-{"busy":false,"idle_secs":3600,"reasons":[],"v":1}
+{"alerts":{"after_secs":7200,"again_secs":21600},"busy":false,"idle_secs":3600,"programs":[],"reasons":[],"v":1}

@@ -20,6 +20,7 @@ Rex gives with *Copy Public Key*, and send. The link works once, for ten minutes
 |---|---|
 | **New agent in repo…** | Pick one of your repositories, then `claude`, `codex` or `opencode`: a new window opens in that repository and starts the agent. When the agent ends, the shell is still there. |
 | **Sync now** | `devbox sync` in a new window ([sync.md](sync.md)). |
+| **What keeps devbox awake…** | Pick one of the programs that keep the VM awake, then stop it or keep it without alerts ([sleep-and-wake.md](sleep-and-wake.md)). |
 | **Devbox status** | `devbox status` in a new window: the versions of Rex and code-server, the last sync, the last maintenance, and what keeps the VM awake. |
 
 Your own Rex Lua (actions, key bindings) goes in your dotfiles, named in `devbox.toml` (`[rex] actions = "rex/actions.lua"`); it is linked to `~/.config/rex/dotfiles.lua` and loaded after devbox's ([dotfiles.md](dotfiles.md)).
@@ -42,7 +43,7 @@ Your own Rex Lua (actions, key bindings) goes in your dotfiles, named in `devbox
 
 ## While the VM wakes
 
-Opening the Rex app while the VM sleeps wakes it. The app shows *Reconnecting* and gets back in by itself, about ten seconds later; meanwhile your phone gets one notification, *Waking devbox — Ready in ~N s*. As soon as Rex answers the gateway takes it back and sends *devbox is ready — Woke in N s*, so you know to come back to it. A wake that fails says so instead ([sleep-and-wake.md](sleep-and-wake.md)). The gateway sends it from the host with the same settings, in `/etc/devbox/ntfy.toml`.
+Opening the Rex app while the VM sleeps wakes it. The app shows *Reconnecting* and gets back in by itself when the VM is up; meanwhile your phone gets one notification, *Waking devbox — Ready in ~N s*. As soon as Rex answers the gateway takes it back and sends *devbox is ready — Woke in N s*, so you know to come back to it. A wake that fails says so instead ([sleep-and-wake.md](sleep-and-wake.md)). The gateway sends it from the host with the same settings, in `/etc/devbox/ntfy.toml`.
 
 ## Alerts
 
@@ -55,6 +56,13 @@ Opening the Rex app while the VM sleeps wakes it. The app shows *Reconnecting* a
 | A program in a terminal asks for a notification (OSC 9, 99, 777) | its own title and text | default |
 
 Each push says which session (its label) and which directory. The same program is pushed about at most once per `alerts.cooldown` (2 minutes); both are set in your dotfiles' `[alerts]`. A push that fails is written to the service's log (`journalctl --user -u devbox-alerts`) and stops nothing. The service runs whenever the VM does, and the VM does not sleep while an agent runs ([sleep-and-wake.md](sleep-and-wake.md)), so an alert is never missed for sleeping.
+
+The gateway sends two more from the host, about the VM itself ([sleep-and-wake.md](sleep-and-wake.md)). A tap opens the page with the programs and their **Stop** buttons:
+
+| When | Title | Priority |
+|---|---|---|
+| Programs without an agent at work have kept the VM awake for `alerts.awake` (2 h), again after `alerts.awake_again` (6 h) | "devbox is still awake: 2 programs are running", and which | default |
+| The VM has not said for 15 minutes whether anything runs | "devbox can't tell if anything is running" | high |
 
 The service reads `~/.config/devbox/ntfy.toml` (mode 0600), which `devbox up` copies into the VM when it brings one:
 

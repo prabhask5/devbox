@@ -100,13 +100,9 @@ func TestAnAgentRunningInTheVMKeepsItAwake(t *testing.T) {
 		t.Errorf("nobody used the editor, so the gateway saw no activity: %+v", idle)
 	}
 
-	// The agent finishes. Its last busy moment is when the VM last said so, by the gateway's
-	// clock: the idle period starts there.
-	ended := h.clock.Now()
-	h.devbox("busy", func() (string, uint32) {
-		idle := int(h.clock.Now().Sub(ended).Seconds())
-		return fmt.Sprintf(`{"busy":false,"idle_secs":%d,"reasons":[],"v":1}`+"\n", idle), 0
-	})
+	// The agent finishes. The idle period starts with the first check that finds nothing.
+	h.devbox("busy", func() (string, uint32) { return readContract(h.t, "busy.idle.json"), 0 })
+	eventually(t, "a check that finds nothing", func() bool { return len(h.status().Idle.VMBusy) == 0 })
 	h.clock.Advance(14 * time.Minute)
 	never(t, "sleeping before the VM was idle for sleep.idle", h.asleep)
 	h.clock.Advance(time.Minute)
@@ -115,14 +111,304 @@ func TestAnAgentRunningInTheVMKeepsItAwake(t *testing.T) {
 	}
 }
 
-func TestAVMThatDoesNotAnswerCountsAsIdle(t *testing.T) {
+// runs is a VM whose `devbox busy` the test decides: the answer, or an exit code.
+type runs struct {
+	mu     sync.Mutex
+	out    string
+	code   uint32
+	asks   int
+	actual []string // what `devbox awake` was asked
+}
+
+func (r *runs) set(out string, code uint32) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.out, r.code = out, code
+}
+
+func (h *harness) runs(out string) *runs {
+	r := &runs{out: out}
+	synced := readContract(h.t, "wake.synced.jsonl")
+	h.program(".local/bin/devbox", func(args []string) (string, uint32) {
+		r.mu.Lock()
+		defer r.mu.Unlock()
+		switch args[0] {
+		case "busy":
+			r.asks++
+			return r.out, r.code
+		case "awake":
+			r.actual = append(r.actual, strings.Join(args[1:], " "))
+			return "", 0
+		case "wake":
+			return synced, 0
+		}
+		return `{"due":false,"last":0,"ran":false,"v":1}` + "\n", 0
+	})
+	return r
+}
+
+// checked waits until the VM was asked again, and once more, so that the answer was used.
+func (h *harness) checked(r *runs) {
+	h.t.Helper()
+	count := func() int {
+		r.mu.Lock()
+		defer r.mu.Unlock()
+		return r.asks
+	}
+	before := count()
+	eventually(h.t, "two more checks", func() bool { return count() >= before+2 })
+}
+
+// The VM of the owner ran out of memory under a test run for half a minute (2026-12-08). One
+// check got no answer, the gateway took that for idle, and put the VM to sleep under the agent.
+func TestAVMThatDoesNotAnswerStaysAwake(t *testing.T) {
 	h := start(t, withFakeClock(), withConfig("[sleep]\nidle = \"15m\"\nmin_up = \"0s\""))
-	h.devbox("busy", func() (string, uint32) { return "", 127 })
+	r := h.runs(readContract(t, "busy.busy.json"))
 	h.awake()
-	h.clock.Advance(16 * time.Minute)
-	h.stopRecorded()
-	if idle := h.status().Idle; idle != nil {
-		t.Errorf("idle after the sleep: %+v", idle)
+	h.advance(157 * time.Minute) // the owner is away; the agent works
+	h.checked(r)
+
+	for _, silence := range []struct {
+		out  string
+		code uint32
+	}{{"", 127}, {"", 0}, {"not JSON\n", 0}, {`{"busy":false,"idle_secs":9999,"reasons":[],"v":2}` + "\n", 0}} {
+		r.set(silence.out, silence.code)
+		h.checked(r)
+		h.advance(time.Hour)
+		never(t, "sleeping without an answer", h.asleep)
+	}
+	if idle := h.status().Idle; idle.IdleMs != 0 || idle.VMIdleMs != nil || idle.CheckFailedMs < int((3*time.Hour).Milliseconds()) {
+		t.Errorf("idle while the VM does not answer: %+v", idle)
+	}
+	want := "VM does not say whether anything runs, so it stays awake: devbox busy: version 2 is not supported"
+	if problems := h.health().Problems; !slices.Contains(problems, want) {
+		t.Errorf("health: %q", problems)
+	}
+	if n := strings.Count(h.logs.String(), "did not say whether anything runs"); n != 1 {
+		t.Errorf("the silence is in the log %d times", n)
+	}
+
+	// It answers: nothing runs. A whole idle period of such answers comes first, whatever the VM
+	// thinks (idle_secs is an hour).
+	r.set(readContract(t, "busy.idle.json"), 0)
+	h.checked(r)
+	h.advance(14 * time.Minute)
+	never(t, "sleeping before a whole idle period of answers", h.asleep)
+	r.set("", 1) // one is missed, and the count starts again
+	h.checked(r)
+	r.set(readContract(t, "busy.idle.json"), 0)
+	h.checked(r)
+	h.advance(14 * time.Minute)
+	never(t, "sleeping after a missed check", h.asleep)
+	h.advance(time.Minute)
+	if reason := h.stopRecorded().Reason; reason != "idle 15m" {
+		t.Errorf("reason: %s", reason)
+	}
+}
+
+func TestWhatBeginsDuringTheMaintenanceCallsTheSleepOff(t *testing.T) {
+	for name, then := range map[string]struct {
+		out, why string
+		code     uint32
+	}{
+		"an agent":  {readContract(t, "busy.busy.json"), `why="running: claude on pts/3"`, 0},
+		"no answer": {"", `why="the VM does not say whether anything runs"`, 1},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := start(t, withFakeClock(), withConfig("[sleep]\nidle = \"15m\"\nmin_up = \"0s\""))
+			var mu sync.Mutex
+			maintained := false
+			h.program(".local/bin/devbox", func(args []string) (string, uint32) {
+				mu.Lock()
+				defer mu.Unlock()
+				if args[0] == "maintain" {
+					maintained = true
+					return `{"ok":true,"ran":true,"rolled_back":[],"v":1}` + "\n", 0
+				}
+				if maintained {
+					return then.out, then.code
+				}
+				return readContract(t, "busy.idle.json"), 0
+			})
+			h.awake()
+			h.clock.Advance(15 * time.Minute)
+			eventually(t, "the sleep to be called off", func() bool {
+				return strings.Contains(h.logs.String(), `msg="sleep: called off" `+then.why) && h.status().Phase == gateway.PhaseIdle
+			})
+			never(t, "a stop", func() bool { return len(h.incus.StateChanges()) > 0 })
+		})
+	}
+}
+
+// program is one program of `devbox busy --json`.
+func programJSON(id, name, terminal string, more string) string {
+	return fmt.Sprintf(`{"age_secs":7500,"agent":false,"beside_agent":false,"dir":"~/code/feed","id":%q,"kept":false,"name":%q,"pid":1,"processes":2,"quiet_secs":null,"rss_kb":430080,"terminal":%q%s}`, id, name, terminal, more)
+}
+
+func busyWith(programs ...string) string {
+	return `{"alerts":{"after_secs":7200,"again_secs":21600},"busy":true,"idle_secs":0,"programs":[` + strings.Join(programs, ",") + `],"reasons":[{"comm":"x","kind":"background","pid":1,"tty":null}],"v":1}` + "\n"
+}
+
+func TestThePhoneHearsThatLeftoversKeepTheVMAwake(t *testing.T) {
+	n := newNtfy(t)
+	h := start(t, withFakeClock(), withNtfy(n))
+	agent := func(quiet int) string {
+		return programJSON("9-9", "claude", "pts/7", fmt.Sprintf(`,"agent":true,"quiet_secs":%d`, quiet))
+	}
+	vite, postgres := programJSON("1-1", "node vite", "pts/2", ""), programJSON("2-2", "postgres", "pts/2", "")
+	r := h.runs(busyWith(vite, postgres, agent(5)))
+	h.awake()
+	pass := func(d time.Duration) {
+		t.Helper()
+		h.checked(r)
+		h.advance(d)
+		h.checked(r)
+	}
+
+	pass(10 * time.Hour) // an agent at work, however long, is no reason
+	if got := n.got(); len(got) != 0 {
+		t.Fatalf("while an agent works: %v", got)
+	}
+	r.set(busyWith(vite, postgres), 0)
+	pass(119 * time.Minute)
+	never(t, "an alert before two hours", func() bool { return len(n.got()) > 0 })
+	pass(time.Minute)
+	eventually(t, "the alert", func() bool { return len(n.got()) == 1 })
+	want := "POST /" + ntfyTopic + " | Authorization: Bearer FAKE-ntfy-token | Title: devbox is still awake: 2 programs are running | Priority: 3 | Tags: bulb | Click: https://" + codeHost + "/__devbox/awake | " +
+		"node vite (~/code/feed), running for 2 h 5 min\npostgres (~/code/feed), running for 2 h 5 min\nTap to stop."
+	if got := n.got()[0]; got != want {
+		t.Errorf("alert:\n got %s\nwant %s", got, want)
+	}
+	pass(359 * time.Minute)
+	never(t, "another within six hours", func() bool { return len(n.got()) > 1 })
+	pass(time.Minute)
+	eventually(t, "another after six hours", func() bool { return len(n.got()) == 2 })
+
+	// Kept programs are no news; an agent that waits for its owner is.
+	kept := strings.Replace(vite, `"kept":false`, `"kept":true`, 1)
+	r.set(busyWith(kept), 0)
+	pass(24 * time.Hour)
+	never(t, "an alert about a kept program", func() bool { return len(n.got()) > 2 })
+	r.set(busyWith(kept, agent(7300)), 0)
+	pass(2 * time.Hour)
+	eventually(t, "the alert about the waiting agent", func() bool { return len(n.got()) == 3 })
+	if got := n.got()[2]; !strings.Contains(got, "1 program is running") || !strings.Contains(got, "claude (~/code/feed), waiting for you for 2 h 1 min\n") || strings.Contains(got, "vite") {
+		t.Errorf("alert: %s", got)
+	}
+	// Turned off in the dotfiles.
+	r.set(strings.Replace(busyWith(vite), `"after_secs":7200`, `"after_secs":0`, 1), 0)
+	pass(24 * time.Hour)
+	never(t, "an alert that is turned off", func() bool { return len(n.got()) > 3 })
+	never(t, "sleeping meanwhile", h.asleep)
+}
+
+func TestThePhoneHearsThatTheVMDoesNotSayWhatRuns(t *testing.T) {
+	n := newNtfy(t)
+	h := start(t, withFakeClock(), withNtfy(n))
+	r := h.runs(readContract(t, "busy.busy.json"))
+	h.awake()
+	r.set("", 1)
+	h.checked(r)
+	h.advance(14 * time.Minute)
+	h.checked(r)
+	never(t, "an alert at once", func() bool { return len(n.got()) > 0 })
+	h.advance(time.Minute)
+	eventually(t, "the alert", func() bool {
+		got := n.got()
+		return len(got) == 1 && strings.Contains(got[0], "Title: devbox can't tell if anything is running | Priority: 4")
+	})
+	h.advance(time.Hour)
+	never(t, "another", func() bool { return len(n.got()) > 1 })
+}
+
+func TestTheAwakePageStopsAndKeepsPrograms(t *testing.T) {
+	h := start(t, withFakeClock())
+	r := h.runs(busyWith(
+		programJSON("1-10", "node <vite>", "pts/2", ""),
+		programJSON("2-20", "claude", "pts/5", `,"agent":true,"quiet_secs":7300`),
+		programJSON("3-30", "redis", "pts/5", `,"beside_agent":true,"kept":true`),
+	))
+	h.awake()
+	const path = "/__devbox/awake"
+	noFollow := func(form string, options ...requestOption) response {
+		options = append([]requestOption{header("Content-Type", "application/x-www-form-urlencoded"), header("Origin", "https://"+codeHost), header("X-Forwarded-Proto", "https")}, options...)
+		return h.do("POST", codeHost, path, form, options...)
+	}
+	asked := func() []string {
+		r.mu.Lock()
+		defer r.mu.Unlock()
+		return append([]string{}, r.actual...)
+	}
+
+	// Without the wake cookie: the password first, and nothing of what runs.
+	for _, resp := range []response{h.get(codeHost, path), noFollow("action=leftovers")} {
+		if resp.code != 401 || strings.Contains(resp.body, "redis") || !strings.Contains(resp.body, `"next":"/__devbox/awake"`) {
+			t.Errorf("without a cookie: HTTP %d\n%s", resp.code, resp.body[:min(len(resp.body), 300)])
+		}
+	}
+	in := cookie(h.login())
+	shown := h.get(codeHost, path, in)
+	for _, want := range []string{
+		"<h1>3 programs keep devbox awake</h1>", "Terminal 2", "node &lt;vite&gt;", "~/code/feed · 2 h 5 min · 420 MB",
+		"Agent, quiet for 2 h 1 min", "An agent in this terminal may be using it. No alerts about it", "Alert me again",
+		"Stop everything except agents", "devbox sleeps 15 minutes after the last of these ends",
+	} {
+		if !strings.Contains(shown.body, want) {
+			t.Errorf("the page has no %q:\n%s", want, shown.body)
+		}
+	}
+	if csp := shown.header.Get("Content-Security-Policy"); !strings.Contains(csp, "default-src 'none'") || shown.header.Get("X-Frame-Options") != "DENY" {
+		t.Errorf("headers: %v", shown.header)
+	}
+
+	// A leftover is stopped at once; an agent, and what is beside one, after a question.
+	if resp := noFollow("action=stop&id=1-10", in); resp.code != 303 || resp.header.Get("Location") != path {
+		t.Errorf("stop: HTTP %d %v", resp.code, resp.header)
+	}
+	for id, why := range map[string]string{"2-20": "what it is doing ends with it", "3-30": "may be using it"} {
+		if resp := noFollow("action=stop&id="+id, in); resp.code != 200 || !strings.Contains(resp.body, why) {
+			t.Errorf("stop %s: HTTP %d\n%s", id, resp.code, resp.body)
+		}
+	}
+	noFollow("action=stop&sure=yes&id=2-20", in)
+	noFollow("action=keep&id=1-10", in)
+	noFollow("action=unkeep&id=3-30", in)
+	noFollow("action=leftovers", in)
+	want := []string{"stop 1-10", "stop 2-20", "keep 1-10", "keep 3-30 --undo", "stop --leftovers"}
+	if got := asked(); !slices.Equal(got, want) {
+		t.Errorf("asked of the VM:\n got %q\nwant %q", got, want)
+	}
+
+	// Nothing but an id gets into the VM's command line, and nothing from another site does.
+	for _, id := range []string{"", "1", "1-10;reboot", "1-10%0Areboot", "--leftovers", "$(id)-1"} {
+		if resp := noFollow("action=stop&sure=yes&id="+id, in); resp.code != 400 {
+			t.Errorf("id %q: HTTP %d", id, resp.code)
+		}
+	}
+	if resp := noFollow("action=leftovers", in, header("Origin", "https://evil.example")); resp.code != 403 {
+		t.Errorf("from another site: HTTP %d", resp.code)
+	}
+	if got := asked(); len(got) != len(want) {
+		t.Errorf("asked of the VM: %q", got[len(want):])
+	}
+
+	r.set(readContract(t, "busy.idle.json"), 0)
+	h.checked(r)
+	if body := h.get(codeHost, path, in).body; !strings.Contains(body, "Nothing is running. devbox sleeps in 15 min if it stays that way.") {
+		t.Errorf("idle:\n%s", body)
+	}
+	r.set("", 1)
+	if body := h.get(codeHost, path, in).body; !strings.Contains(body, "The VM does not say what runs, so it stays awake") {
+		t.Errorf("no answer:\n%s", body)
+	}
+	// Asleep: it says so, and wakes nothing.
+	<-h.gw.Sleep("requested", false)
+	h.clock.Advance(2 * time.Hour)
+	if body := h.get(codeHost, path, in).body; !strings.Contains(body, "devbox fell asleep 2 h ago (requested)") {
+		t.Errorf("asleep:\n%s", body)
+	}
+	if !h.asleep() {
+		t.Error("looking at the page woke the VM")
 	}
 }
 
@@ -261,7 +547,7 @@ func newNtfy(t *testing.T) *ntfyServer {
 	n.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body, _ := io.ReadAll(r.Body)
 		line := r.Method + " " + r.URL.Path
-		for _, name := range []string{"Authorization", "Title", "Priority", "Tags", "X-Sequence-Id"} {
+		for _, name := range []string{"Authorization", "Title", "Priority", "Tags", "X-Sequence-Id", "Click"} {
 			if value := r.Header.Get(name); value != "" {
 				line += " | " + name + ": " + value
 			}
@@ -334,6 +620,61 @@ func TestAWakeTheRexAppStartsIsAnnouncedOnThePhoneAndSaysWhenItIsReady(t *testin
 	if strings.Contains(h.logs.String(), ntfyTopic) {
 		t.Error("the topic, which is the secret, is in the log")
 	}
+}
+
+// The notification is sent once, so it waits until Incus has said what kind of wake it is: the
+// estimate of a VM that runs already is half a second.
+func TestTheNotificationSaysHowLongThisKindOfWakeTakes(t *testing.T) {
+	history := `[{"kind":"restore","at":1,"total":40000,"phases":{"start":37000,"rex":200,"code":10,"sync":2200}}]`
+	ready := func(t *testing.T, n *ntfyServer) string {
+		eventually(t, "the notification", func() bool { return len(n.got()) >= 1 })
+		return n.got()[0]
+	}
+	t.Run("from the Rex app", func(t *testing.T) {
+		n := newNtfy(t)
+		h := start(t, stoppedVM(true), withNtfy(n), withHistory(history))
+		h.slowStart()
+		h.rexApp()
+		if got := ready(t, n); !strings.HasSuffix(got, "| Ready in ~37 s") {
+			t.Errorf("notification: %s", got)
+		}
+	})
+	t.Run("every wake, asked for while the VM goes to sleep", func(t *testing.T) {
+		n := newNtfy(t)
+		h := start(t, withConfig("[ntfy]\nwake = \"all\""), withNtfy(n), withHistory(history))
+		h.awake()
+		h.incus.SetDelays(300*time.Millisecond, 200*time.Millisecond)
+		h.gw.Sleep("test", false)
+		<-h.gw.RequestWake("page load")
+		if got := ready(t, n); !strings.HasSuffix(got, "| Ready in ~37 s") {
+			t.Errorf("notification: %s", got)
+		}
+	})
+	t.Run("a start that takes longer than usual takes nothing from what follows", func(t *testing.T) {
+		n := newNtfy(t)
+		h := start(t, stoppedVM(true), withFakeClock(), withNtfy(n),
+			withHistory(`[{"kind":"restore","at":1,"total":20000,"phases":{"start":5000,"rex":9000,"code":10,"sync":2200}}]`))
+		h.incus.SetDelays(1500*time.Millisecond, 0)
+		h.gw.RequestWake("page load")
+		eventually(t, "the start to begin", func() bool { w := h.status().Wake; return w != nil && w.Phases.Start != nil })
+		h.clock.Advance(time.Minute)
+		h.rexApp()
+		if got := ready(t, n); !strings.HasSuffix(got, "| Ready in ~9 s") {
+			t.Errorf("notification: %s", got)
+		}
+	})
+}
+
+func TestAWakeThatFailsBeforeItsNotificationSaysWhy(t *testing.T) {
+	n := newNtfy(t)
+	h := start(t, stoppedVM(true), withConfig("[ntfy]\nwake = \"all\""), withNtfy(n))
+	eventually(t, "the first poll", func() bool { return h.status().VM == gateway.VMStopped })
+	h.incus.Pause()
+	<-h.gw.RequestWake("test")
+	eventually(t, "the failure on the phone", func() bool {
+		got := n.got()
+		return len(got) == 1 && strings.Contains(got[0], "Title: devbox didn't wake") && strings.Contains(got[0], "can't reach Incus")
+	})
 }
 
 func TestOnlyTheWakesTheSettingsSayAreAnnounced(t *testing.T) {

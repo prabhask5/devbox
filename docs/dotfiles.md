@@ -59,6 +59,8 @@ load = 80                         # 1-minute load in percent of the CPUs above w
 [alerts]                          # pushes to your phone (phone.md)
 min_work = "60s"                  # a task this long is worth a push when it ends
 cooldown = "2m"                   # at most one push about the same program this often
+awake = "2h"                      # leftovers that keep the VM awake this long are worth a push; 0s: never
+awake_again = "6h"                # and at most one such push this often
 
 [maintain]                        # the VM's upgrades (updates.md)
 every = "24h"

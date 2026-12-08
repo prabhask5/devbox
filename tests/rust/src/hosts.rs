@@ -206,7 +206,7 @@ pub fn host() -> FakeSystem {
         } else if url.ends_with("/__devbox/health") {
             printed(HEALTH_OK)
         } else if url.ends_with("/__devbox/status") {
-            printed(r#"{"v":1,"version":"3f9c2d1","phase":"idle","vm":"running","lastStop":{"at":1789990000000,"reason":"idle","mode":"stateful","ms":4200},"ssh":{"banned":1,"bans":2,"failures":14}}"#)
+            printed(r#"{"v":1,"version":"3f9c2d1","phase":"idle","vm":"running","idle":{"gatewayIdleMs":240000,"idleMs":0,"limitMs":900000,"vmBusy":["claude on pts/3","node vite"],"vmIdleMs":0},"lastStop":{"at":1789990000000,"reason":"idle","mode":"stateful","ms":4200},"ssh":{"banned":1,"bans":2,"failures":14}}"#)
         } else if url == "-" {
             // A push to ntfy, whose request is on standard input.
             let config = String::from_utf8_lossy(command.stdin.as_deref().unwrap_or_default()).into_owned();

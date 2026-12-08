@@ -1,9 +1,12 @@
 //! `devbox busy` on a machine made of a fake `/proc`: which terminals and programs keep the VM
 //! awake, and what the gateway reads (`--json`, held to `tests/fixtures/contracts/`).
 
+use std::path::Path;
 use std::process::ExitCode;
+use std::time::{Duration, UNIX_EPOCH};
 
 use devbox_core::fake::FakeSystem;
+use devbox_core::system::{Output, System};
 use serde_json::Value;
 
 const HOME: &str = "/home/dev";
@@ -31,6 +34,62 @@ fn process(system: &FakeSystem, pid: u32, comm: &str, pgrp: u32, tty_nr: u32, tp
         &format!("/proc/{pid}/stat"),
         format!("{pid} ({comm}) S 1 {pgrp} {pgrp} {tty_nr} {tpgid} 4194560 100 0 0 0 1 2 0 0 20 0 1 0 100 1000 100\n"),
     );
+}
+
+/// A process in a Rex terminal: its parent, its group and session, and the terminal it has.
+#[allow(clippy::too_many_arguments)]
+fn in_rex(
+    system: &FakeSystem,
+    terminal: &str,
+    pid: u32,
+    argv: &[&str],
+    comm: &str,
+    parent: u32,
+    (pgrp, session): (u32, u32),
+    (tty_nr, tpgid): (u32, i64),
+) {
+    system.put(
+        &format!("/proc/{pid}/stat"),
+        format!("{pid} ({comm}) S {parent} {pgrp} {session} {tty_nr} {tpgid} 4194560 100 0 0 0 1 2 0 0 20 0 1 0 {} 1000 25600\n", pid * 10),
+    );
+    system.put(
+        &format!("/proc/{pid}/cgroup"),
+        format!(
+            "0::/user.slice/user-1000.slice/user@1000.service/app.slice/rex.service/{terminal}\n"
+        ),
+    );
+    system.put(&format!("/proc/{pid}/cmdline"), argv.join("\0") + "\0");
+    system.put(&format!("/proc/{pid}/oom_score_adj"), "100\n");
+    system
+        .symlink(Path::new("/home/dev/code/feed"), Path::new(&format!("/proc/{pid}/cwd")))
+        .unwrap();
+}
+
+/// A Rex terminal whose shell waits, on `pts/<n>`.
+fn rex_shell(system: &FakeSystem, n: u32, pid: u32, front: u32) {
+    in_rex(
+        system,
+        &format!("terminal-{n}"),
+        pid,
+        &["-bash"],
+        "bash",
+        900,
+        (pid, pid),
+        (pts(n), i64::from(front)),
+    );
+}
+
+fn ended(system: &FakeSystem, pid: u32) {
+    system.remove_file(Path::new(&format!("/proc/{pid}/stat"))).unwrap();
+}
+
+fn names(found: &Value) -> Vec<String> {
+    found["programs"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|p| p["name"].as_str().unwrap().to_owned())
+        .collect()
 }
 
 /// A terminal with a login shell, and `foreground` running in front of it (or the shell).
@@ -182,4 +241,324 @@ fn the_output_the_gateway_reads_is_the_shared_fixture() {
     let system = vm();
     terminal(&system, 0, 1000, None);
     assert_eq!(busy(&system, true), devbox_tests::read("tests/fixtures/contracts/busy.idle.json"));
+}
+
+#[test]
+fn everything_a_rex_terminal_started_counts_in_front_or_not() {
+    let shell = || {
+        let system = vm();
+        rex_shell(&system, 2, 1000, 1000);
+        system
+    };
+    assert_eq!(json(&shell())["busy"], false, "a shell that waits for a command");
+
+    // `vite &`: not in front.
+    let system = shell();
+    in_rex(
+        &system,
+        "terminal-2",
+        1100,
+        &["node", "/x/bin/vite", "--host"],
+        "MainThread",
+        1000,
+        (1100, 1000),
+        (pts(2), 1000),
+    );
+    assert_eq!(names(&json(&system)), ["node vite"]);
+
+    // Detached, its parent gone, without a terminal: what an agent's tools or `setsid` leave.
+    let system = shell();
+    in_rex(&system, "terminal-2", 1200, &["./server"], "server", 1, (1200, 1200), (0, -1));
+    let found = json(&system);
+    assert_eq!(names(&found), ["server"]);
+    assert_eq!(
+        found["reasons"],
+        serde_json::json!([{"comm": "server", "kind": "background", "pid": 1200, "tty": null}])
+    );
+    assert_eq!(busy(&system, false), "busy: server in the background (pid 1200)\n");
+
+    // A shell that has something to run is a program, and so is a loop put in the background.
+    for argv in [&["bash", "build.sh"][..], &["bash", "-lc", "make"]] {
+        let system = vm();
+        rex_shell(&system, 2, 1000, 1300);
+        in_rex(&system, "terminal-2", 1300, argv, "bash", 1000, (1300, 1000), (pts(2), 1300));
+        assert_eq!(json(&system)["busy"], true, "{argv:?}");
+    }
+    let system = shell();
+    in_rex(&system, "terminal-2", 1400, &["-bash"], "bash", 1000, (1400, 1000), (pts(2), 1000));
+    assert_eq!(json(&system)["busy"], true, "(while true; do …; done) &");
+
+    // A shell in a shell waits as well; the options of a shell are not a command.
+    let system = vm();
+    rex_shell(&system, 2, 1000, 1500);
+    in_rex(
+        &system,
+        "terminal-2",
+        1500,
+        &["bash", "--init-file", "/x/integration.sh", "-i"],
+        "bash",
+        1000,
+        (1500, 1000),
+        (pts(2), 1500),
+    );
+    assert_eq!(json(&system)["busy"], false);
+}
+
+#[test]
+fn what_waits_or_holds_keys_in_a_rex_terminal_does_not_count() {
+    let system = vm();
+    // `watch` runs its command again and again: that is still only watch.
+    rex_shell(&system, 2, 1000, 1100);
+    in_rex(
+        &system,
+        "terminal-2",
+        1100,
+        &["watch", "df"],
+        "watch",
+        1000,
+        (1100, 1000),
+        (pts(2), 1100),
+    );
+    in_rex(
+        &system,
+        "terminal-2",
+        1101,
+        &["sh", "-c", "df"],
+        "sh",
+        1100,
+        (1100, 1000),
+        (pts(2), 1100),
+    );
+    in_rex(&system, "terminal-2", 1200, &["ssh-agent"], "ssh-agent", 1, (1200, 1200), (0, -1));
+    assert_eq!(json(&system)["busy"], false, "{}", json(&system));
+    // Stopped with ctrl-z: it does nothing, and is there after a sleep.
+    in_rex(&system, "terminal-2", 1300, &["vim"], "vim", 1000, (1300, 1000), (pts(2), 1100));
+    let stat = system.text("/proc/1300/stat").unwrap().replace(") S ", ") T ");
+    system.put("/proc/1300/stat", stat);
+    assert_eq!(json(&system)["busy"], false);
+    // The Rex server, which is not in a terminal, and a process that ended and was not collected.
+    system
+        .put("/proc/900/cgroup", "0::/user.slice/user@1000.service/app.slice/rex.service/server\n");
+    in_rex(&system, "terminal-2", 1400, &["cargo"], "cargo", 1000, (1400, 1000), (pts(2), 1100));
+    let stat = system.text("/proc/1400/stat").unwrap().replace(") S ", ") Z ");
+    system.put("/proc/1400/stat", stat);
+    assert_eq!(json(&system)["busy"], false);
+}
+
+/// Claude with a command it runs, a dev server beside it, and a database in another terminal.
+fn work() -> FakeSystem {
+    let system = vm();
+    rex_shell(&system, 2, 1000, 1100);
+    in_rex(&system, "terminal-2", 1100, &["claude"], "claude", 1000, (1100, 1000), (pts(2), 1100));
+    in_rex(
+        &system,
+        "terminal-2",
+        1110,
+        &["bash", "-c", "cargo test"],
+        "bash",
+        1100,
+        (1110, 1110),
+        (0, -1),
+    );
+    in_rex(&system, "terminal-2", 1111, &["cargo", "test"], "cargo", 1110, (1110, 1110), (0, -1));
+    in_rex(
+        &system,
+        "terminal-2",
+        1200,
+        &["node", "vite"],
+        "node",
+        1000,
+        (1200, 1000),
+        (pts(2), 1100),
+    );
+    rex_shell(&system, 5, 2000, 2000);
+    in_rex(
+        &system,
+        "terminal-5",
+        2100,
+        &["postgres"],
+        "postgres",
+        2000,
+        (2100, 2000),
+        (pts(5), 2000),
+    );
+    in_rex(
+        &system,
+        "terminal-5",
+        2101,
+        &["postgres: writer"],
+        "postgres",
+        2100,
+        (2101, 2101),
+        (0, -1),
+    );
+    system
+}
+
+#[test]
+fn a_program_is_one_entry_with_all_it_started_and_knows_whether_an_agent_is_near() {
+    let system = work();
+    let found = json(&system);
+    assert_eq!(names(&found), ["claude", "node vite", "postgres"]);
+    let programs = found["programs"].as_array().unwrap();
+    assert_eq!(
+        programs[0],
+        serde_json::json!({
+            "age_secs": 3490, "agent": true, "beside_agent": false, "dir": "~/code/feed",
+            "id": "1100-11000", "kept": false, "name": "claude", "pid": 1100, "processes": 3,
+            "quiet_secs": 0, "rss_kb": 3 * 25600 * 4, "terminal": "pts/2",
+        })
+    );
+    let near: Vec<_> =
+        programs.iter().map(|p| (p["agent"] == true, p["beside_agent"] == true)).collect();
+    assert_eq!(near, [(true, false), (false, true), (false, false)]);
+    assert_eq!(programs[2]["processes"], 2);
+    assert_eq!(found["alerts"], serde_json::json!({"after_secs": 7200, "again_secs": 21600}));
+}
+
+#[test]
+fn agents_are_known_however_they_were_installed() {
+    for (argv, comm, agent) in [
+        (&["claude"][..], "claude", true),
+        (&["node", "/home/dev/.local/bin/codex"], "MainThread", true),
+        (&["node", "/x/opencode.js"], "node", true),
+        (&["/home/dev/.local/share/claude/versions/claude"], "2.1.332", true),
+        (&["vim", "claude"], "vim", false),
+    ] {
+        let system = vm();
+        rex_shell(&system, 2, 1000, 1100);
+        in_rex(&system, "terminal-2", 1100, argv, comm, 1000, (1100, 1000), (pts(2), 1100));
+        assert_eq!(json(&system)["programs"][0]["agent"], agent, "{argv:?}");
+    }
+}
+
+#[test]
+fn an_agent_is_quiet_for_as_long_as_its_terminal_shows_nothing_new() {
+    let system = work();
+    system.put("/dev/pts/2", "");
+    let quiet = |uptime: u64, clock: u64| {
+        system.put("/proc/uptime", format!("{uptime}.00 1.00\n"));
+        system.set_now(UNIX_EPOCH + Duration::from_secs(clock)); // when the terminal last changed
+        json(&system)["programs"][0]["quiet_secs"].as_u64().unwrap()
+    };
+    assert_eq!(quiet(3600, 1_000_000), 0);
+    assert_eq!(quiet(3660, 1_000_060), 0, "it draws");
+    assert_eq!(quiet(4260, 1_000_060), 600);
+    assert_eq!(quiet(4320, 1_090_000), 0, "it draws again, at whatever time the clock says");
+}
+
+#[test]
+fn the_kernel_is_told_to_end_agents_last() {
+    let system = work();
+    busy(&system, true);
+    let score = |pid: u32| system.text(&format!("/proc/{pid}/oom_score_adj")).unwrap();
+    for pid in [1110, 1111, 1200, 2100, 2101] {
+        assert!(score(pid).ends_with("500"), "{pid}: {}", score(pid));
+    }
+    for pid in [1000, 1100, 2000] {
+        assert_eq!(score(pid), "100\n", "agents and shells stay: {pid}");
+    }
+}
+
+#[test]
+fn a_machine_that_cannot_be_looked_at_is_an_error_and_never_idle() {
+    let system = FakeSystem::new();
+    system.set_env("HOME", HOME);
+    let (mut out, mut err) = (Vec::new(), Vec::new());
+    let code = devbox_cli::run_on(&system, ["devbox", "busy", "--json"], &mut out, &mut err);
+    assert_eq!(code, ExitCode::from(2));
+    assert_eq!(String::from_utf8(out).unwrap(), "");
+    assert!(String::from_utf8(err).unwrap().starts_with("devbox: can't tell what runs: "));
+}
+
+/// Runs `devbox awake …`; returns whether it succeeded and what it printed.
+fn awake(system: &FakeSystem, args: &[&str]) -> (bool, String) {
+    let (mut out, mut err) = (Vec::new(), Vec::new());
+    let args: Vec<&str> = ["devbox", "awake"].iter().chain(args).copied().collect();
+    let code = devbox_cli::run_on(system, args, &mut out, &mut err);
+    out.extend(err);
+    (code == ExitCode::SUCCESS, String::from_utf8(out).unwrap())
+}
+
+/// A `kill` that writes down what it was asked and ends nothing; the test ends processes.
+fn kills(system: &FakeSystem) {
+    system.program("kill", |_| Some(Output { code: Some(0), ..Output::default() }));
+}
+
+fn killed(system: &FakeSystem) -> Vec<String> {
+    system.ran().iter().filter(|c| c.program == "kill").map(|c| c.args.join(" ")).collect()
+}
+
+#[test]
+fn awake_shows_every_program_with_its_terminal() {
+    assert_eq!(
+        awake(&work(), &[]).1,
+        "\
+pts/2
+  1100-11000       claude · 58m 10s · 300 MB · agent
+                   ~/code/feed
+  1200-12000       node vite · 58m 0s · 100 MB · an agent may be using it
+                   ~/code/feed
+pts/5
+  2100-21000       postgres · 56m 30s · 200 MB
+                   ~/code/feed
+
+End one: devbox awake stop <id>. All but agents: devbox awake stop --leftovers
+"
+    );
+    assert_eq!(
+        awake(&work(), &["--lines"]).1.lines().next().unwrap(),
+        "1100-11000\tclaude · 58m 10s · 300 MB · agent · ~/code/feed"
+    );
+    assert_eq!(awake(&vm(), &[]).1, "Nothing keeps the VM awake: idle for 1h 0m\n");
+}
+
+#[test]
+fn stopping_one_ends_all_it_started_and_nothing_else() {
+    let system = work();
+    kills(&system);
+    // It does not end when asked, so it is ended.
+    let (ok, out) = awake(&system, &["stop", "2100-21000"]);
+    assert!(!ok && out == "devbox: postgres did not end\n", "{out}");
+    assert_eq!(
+        killed(&system),
+        ["-TERM 2100 2101", "-CONT 2100 2101", "-KILL 2100 2101", "-CONT 2100 2101"]
+    );
+    ended(&system, 2100);
+    ended(&system, 2101);
+    assert_eq!(
+        awake(&system, &["stop", "2100-21000"]),
+        (true, "2100-21000 has ended already\n".to_owned())
+    );
+    // The id was used again by another program: that one is left alone.
+    in_rex(&system, "terminal-5", 2100, &["make"], "make", 2000, (2100, 2000), (pts(5), 2100));
+    let stat = system.text("/proc/2100/stat").unwrap().replace(" 21000 ", " 99999 ");
+    system.put("/proc/2100/stat", stat);
+    assert_eq!(awake(&system, &["stop", "2100-21000"]).1, "2100-21000 has ended already\n");
+    assert_eq!(killed(&system).len(), 4);
+}
+
+#[test]
+fn stopping_the_leftovers_leaves_agents_and_what_is_beside_them() {
+    let system = work();
+    kills(&system);
+    awake(&system, &["stop", "--leftovers"]);
+    assert!(killed(&system).iter().all(|k| k.ends_with(" 2100 2101")), "{:?}", killed(&system));
+    ended(&system, 2100);
+    ended(&system, 2101);
+    assert_eq!(awake(&system, &["stop", "--leftovers"]), (true, "nothing to stop\n".to_owned()));
+}
+
+#[test]
+fn keeping_a_program_is_remembered_until_it_ends() {
+    let system = work();
+    let kept = |system: &FakeSystem| -> Vec<bool> {
+        json(system)["programs"].as_array().unwrap().iter().map(|p| p["kept"] == true).collect()
+    };
+    assert!(awake(&system, &["keep", "2100-21000"]).0);
+    assert_eq!(kept(&system), [false, false, true]);
+    assert_eq!(json(&system)["busy"], true, "it still keeps the VM awake");
+    awake(&system, &["keep", "2100-21000", "--undo"]);
+    assert_eq!(kept(&system), [false, false, false]);
+    assert_eq!(awake(&system, &["keep", "1-1"]).1, "1-1 has ended already\n");
 }
