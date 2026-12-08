@@ -463,7 +463,7 @@ pub(crate) fn trust(
     let host_key: Vec<&str> = ran.stdout.split_whitespace().take(2).collect();
     if ran.code != 0 || host_key.len() != 2 || !host_key[0].starts_with("ssh-") {
         return fail(format!(
-            "the gateway's SSH key could not be put into the VM, or the VM has no SSH host key to read:\n{}\nIs an SSH server installed in the VM? `devbox up` installs one into a VM it creates; in a VM you brought, install openssh-server and run this again.",
+            "the gateway's SSH key could not be put into the VM, or the VM has no SSH host key to read:\n{}\nIs an SSH server installed in the VM? `devbox up` installs one into a VM it creates; otherwise install openssh-server in it and run this again.",
             tail(&ran)
         ));
     }

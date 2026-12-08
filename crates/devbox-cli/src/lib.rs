@@ -42,15 +42,15 @@ struct Cli {
 enum Command {
     /// Set up or rebuild everything on this host
     Up(Box<UpArgs>),
-    /// Undo routing, firewall and config changes, restoring what was there
+    /// Remove what `devbox up` made on this host; the VM is kept
     Down {
-        /// Also delete the VM, if `devbox up` created it
+        /// Also delete the VM, after its name is typed
         #[arg(long)]
         destroy: bool,
-        /// Show what would be undone and change nothing
+        /// Show what would be removed and change nothing
         #[arg(long)]
         dry_run: bool,
-        /// Do not ask before undoing
+        /// Do not ask before removing (the VM's name is still asked for with --destroy)
         #[arg(long)]
         yes: bool,
     },
@@ -243,9 +243,6 @@ struct UpArgs {
     /// The Incus instance [default: devbox]
     #[arg(long, value_name = "NAME")]
     instance: Option<String>,
-    /// Use an instance that exists already; its disk and data are kept
-    #[arg(long)]
-    adopt: bool,
     /// vCPUs of a new VM [default: 3]
     #[arg(long)]
     cpu: Option<u32>,
@@ -319,12 +316,6 @@ struct UpArgs {
     /// Stop when devbox is not installed on this host, instead of installing a release
     #[arg(long)]
     no_install: bool,
-    /// Do not snapshot an existing VM before changing it
-    #[arg(long)]
-    no_snapshot: bool,
-    /// Leave an adopted VM's scheduled Incus snapshots as they are
-    #[arg(long)]
-    keep_snapshot_schedule: bool,
     /// Show what would change and change nothing
     #[arg(long)]
     dry_run: bool,
@@ -343,8 +334,6 @@ enum RoutingKind {
 
 #[derive(Clone, Copy, ValueEnum)]
 enum FirewallKind {
-    /// An iptables-restore rules file applied by host-firewall.service
-    HostFirewall,
     Ufw,
     Nftables,
     Moi,
@@ -936,7 +925,6 @@ fn up_options(system: &dyn System, args: &UpArgs) -> UpOptions {
         code_host: args.code_host.clone(),
         ssh_host: args.ssh_host.clone(),
         instance: args.instance.clone(),
-        adopt: args.adopt,
         cpu: args.cpu,
         memory: args.memory.clone(),
         disk: args.disk.clone(),
@@ -952,7 +940,6 @@ fn up_options(system: &dyn System, args: &UpArgs) -> UpOptions {
         traefik_file: args.traefik_file.clone(),
         firewall: args.firewall.map(|firewall| {
             match firewall {
-                FirewallKind::HostFirewall => "host-firewall",
                 FirewallKind::Ufw => "ufw",
                 FirewallKind::Nftables => "nftables",
                 FirewallKind::Moi => "moi",
@@ -971,8 +958,6 @@ fn up_options(system: &dyn System, args: &UpArgs) -> UpOptions {
         github_token: args.github_token_from.is_some(),
         new_github_token: None,
         no_install: args.no_install,
-        no_snapshot: args.no_snapshot,
-        keep_snapshot_schedule: args.keep_snapshot_schedule,
         keep_asleep: args.keep_asleep,
         ssh_keys: args.ssh_keys.clone(),
         binaries: args.binaries.clone(),
@@ -1005,7 +990,7 @@ fn up(
     ended(done, stderr)
 }
 
-/// `devbox down`: everything `up` changed on the host, back as it was.
+/// `devbox down`: what `up` made on the host is removed.
 fn down(
     system: &dyn System,
     (destroy, dry_run, yes): (bool, bool, bool),

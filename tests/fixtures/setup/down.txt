@@ -1,0 +1,15 @@
+ran systemctl disable --now devbox-gateway.service devbox-update.timer
+removed /etc/systemd/system/devbox-gateway.service
+removed /etc/systemd/system/devbox-update.service
+removed /etc/systemd/system/devbox-update.timer
+ran systemctl daemon-reload
+removed /etc/dokploy/traefik/dynamic/devbox.yml
+the firewall is yours: stop allowing tcp 2222 from anywhere, tcp 172.18.0.1:8080 from 172.18.0.0/16
+took the gateway's SSH key out of devbox
+kept the instance devbox: a later `devbox up` uses it again (delete it with `devbox down --destroy`)
+ran userdel devbox-gateway
+removed /etc/devbox/secrets.toml
+removed /etc/devbox/devbox.toml
+removed /etc/devbox/gateway.toml
+removed /etc/devbox/ntfy.toml
+removed /var/lib/devbox/provisioned.json

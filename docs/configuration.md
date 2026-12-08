@@ -14,7 +14,7 @@ devbox ssh keys [add|remove] | status     the SSH keys let in, and the SSH host 
 devbox ntfy [show|test|rotate]            where pushes to your phone go: how to subscribe, a test push, a new topic (phone.md)
 devbox password wake                      change the wake password
 devbox update [--release <tag>] [--dry-run] [--yes]   install the newest release, and go back if it fails (updates.md)
-devbox down [--destroy] [--dry-run]       put back what `up` replaced; the VM is kept unless --destroy
+devbox down [--destroy] [--dry-run]       remove what `up` made; the VM is kept unless --destroy
 ```
 
 In the VM:
@@ -37,21 +37,21 @@ devbox alerts [test]                      push agent alerts to your phone (phone
 
 ### `devbox up`
 
-`up` shows a plan, asks, and applies it step by step. Each step looks at what is there, says what it will change, changes it and checks it. Whatever it replaces is copied to `/var/lib/devbox/backup/<timestamp>/` first. Running it again with the same options changes nothing.
+`up` shows a plan, asks, and applies it step by step. Each step looks at what is there, says what it will change, changes it and checks it. Running it again with the same options changes nothing.
 
 | Step | What happens |
 |---|---|
-| Preflight | root; Incus 6.0 or newer reachable; Traefik's dynamic directory (Dokploy's is found) and its Docker network (found from Traefik's container); the firewall manager; the gateway's ports free; a release installed; devbox v1's gateway no longer running (see below) |
+| Preflight | root; Incus 6.0 or newer reachable; Traefik's dynamic directory (Dokploy's is found) and its Docker network (found from Traefik's container); the firewall manager; the gateway's ports free; a release installed |
 | Gateway user and keys | makes the system user `devbox-gateway` (in `incus-admin`) and its SSH keys |
 | Secrets | asks for the wake password (or reads `--wake-password-file`), stores its argon2id hash, and generates the cookie secret. Secrets that exist are kept |
-| VM | creates the Incus instance, or adopts yours with `--adopt` ([adopting-an-existing-vm.md](adopting-an-existing-vm.md)); turns on stateful stop, reserves disk for the memory, turns autostart off, gives it a fixed address on the bridge |
-| Provisioning | installs into the VM: base packages, code-server, the agents you selected, the same `devbox` as the host's release, the context timer, Rex, the alerts service; authorizes the gateway's SSH key. What devbox v1 ran in the VM (its hub, tmux and update units, its agent hooks) is turned off and kept in `~/.local/state/devbox/v1/` |
+| VM | creates the Incus instance with stateful stop, disk reserved for the memory, autostart off and a fixed address on the bridge; one that is devbox's already keeps its disk and gets only those settings (see [The instance](#the-instance)) |
+| Provisioning | installs into the VM: base packages, code-server, the agents you selected, the same `devbox` as the host's release, the context timer, Rex, the alerts service; authorizes the gateway's SSH key |
 | Dotfiles | with `--dotfiles`: clones the repository and applies it ([dotfiles.md](dotfiles.md)) |
 | ntfy | writes `/etc/devbox/ntfy.toml` (a new unguessable topic on ntfy.sh unless `--ntfy-url`/`--ntfy-topic` say otherwise) and copies it into the VM |
 | Host config | writes `/etc/devbox/devbox.toml`, and from it `/etc/devbox/gateway.toml`, which the gateway picks up without a restart |
 | Gateway service | installs `devbox-gateway.service` and `devbox-update.timer`, turns them on, and restarts the gateway when the release changed |
 | Routing | writes a Traefik dynamic file that routes the editor's host name to the gateway, with the TLS settings of an existing router for the same host. `--routing none` prints what to route instead |
-| Firewall | lets the internet reach the gateway's SSH port (2222) and Traefik's network reach its HTTP port, and nothing else, through your firewall manager (`--firewall host-firewall\|ufw\|nftables\|moi\|none`; found out when not given). `none` changes nothing and says what to allow |
+| Firewall | lets the internet reach the gateway's SSH port (2222) and Traefik's network reach its HTTP port, and nothing else, through your firewall manager (`--firewall ufw\|nftables\|moi\|none`; found out when not given). `none` changes nothing and says what to allow |
 | Verify | asks `https://<code host>/__devbox/health` through the public path. A problem of the gateway's (its config, Incus, the VM's SSH keys) fails it; what the VM went through (a failed wake, sleep or maintenance, a long time awake) is shown and does not. When it fails, the steps before it are in place, `moi devbox` still makes its DNS record and monitor, and a host behind Cloudflare Access is named as such |
 
 Options:
@@ -61,7 +61,6 @@ Options:
 | `--domain` | required the first time | |
 | `--code-host`, `--ssh-host` | `code.`, `devbox.` + domain | |
 | `--instance` | `devbox` | the Incus instance |
-| `--adopt` | | use an existing instance; never recreate it |
 | `--cpu`, `--memory`, `--disk` | `3`, `5GiB`, `60GiB` | |
 | `--image` | `images:ubuntu/26.04/cloud` | |
 | `--user` | the user who ran `sudo` | the VM's user |
@@ -78,19 +77,19 @@ Options:
 | `--ntfy-url`, `--ntfy-topic`, `--ntfy-token-file` | `https://ntfy.sh`, a new topic | where pushes to your phone go ([phone.md](phone.md)) |
 | `--release <tag>`, `--binaries <dir>` | | which build goes into the VM. Without either, the VM gets the release the host runs ([updates.md](updates.md)). On a host with no release, `--release` is also the one installed there (else the newest final release) |
 | `--no-install` | | on a host with no release, stop instead of installing one as install.sh does |
-| `--no-snapshot` | | do not snapshot an existing VM before changing it |
-| `--keep-snapshot-schedule` | | leave an existing VM's `snapshots.schedule` as it is |
-| `--dry-run`, `--yes` | | show the plan only; do not ask |
+| `--dry-run`, `--yes` | | show the plan only; do not ask before applying (the question about an instance that is not devbox's is still asked, below) |
 
 What decides how the VM is built (user, CPU, memory, disk, image, agents, dotfiles) is saved in the `[provision]` section of the host config. An option you do not give keeps what is saved, so `sudo devbox up` with no options rebuilds the same VM.
 
-### Coming from devbox v1
+### The instance
 
-`devbox up` converts a v1 host in place: the config, secrets, wake history and VM are kept and used. v1's gateway ran as a Dokploy app (the Docker container `devbox-gateway`); while it runs, preflight stops and says to delete that app in Dokploy first, since the new gateway takes over its route and port. v1's keys in `devbox.toml` that v2 no longer has (`hosts.agents`, `vm.hub_port`, `[deploy]`) are dropped.
+An instance is devbox's when `/etc/devbox/devbox.toml` names it (`instance = "…"`), however it was first made, or when devbox created it (it carries the Incus setting `user.devbox`). `up` uses that one: its disk and everything on it stay, and only what sleeping needs is set.
+
+An instance that has devbox's name and is neither is never used and never deleted. `up` shows it in the plan and asks one question; when you agree, it stops that instance, renames it to `<name>-old` and creates its own, at the next address if the old one holds the usual one. `--yes` does not answer that question: run `up` on a terminal, or pass `--instance <other name>`. To have devbox use a VM you built yourself, name it in a `devbox.toml` (with `version`, `domain` and `[vm] address`) before the first `up`.
 
 ### `devbox down`
 
-Restores every file `up` replaced and removes the ones it created, takes back the firewall rule, puts the instance's Incus configuration back and removes the gateway's key from the VM. The VM stays, as a plain Incus VM, unless you pass `--destroy`. The gateway's SSH keys (in its state directory) and the keys it lets in (`/etc/devbox/authorized_keys`) stay, so a later `up` brings SSH back unchanged. `--dry-run` lists all of it and changes nothing.
+Removes what `up` made: the gateway's service and the daily update with their units, the route, the firewall rule, the gateway's key in the VM, the gateway's user, and devbox's config and secrets in `/etc/devbox`. Nothing is put back as it was before devbox. The VM stays, and stays devbox's, so a later `up` uses it again; `--destroy` deletes it after you type its name, which `--yes` does not do for you. The gateway's SSH keys (in its state directory), the keys it lets in (`/etc/devbox/authorized_keys`) and the installed releases stay, so a later `up` brings SSH back unchanged. `--dry-run` lists all of it and changes nothing.
 
 ### `devbox doctor`
 
@@ -106,7 +105,6 @@ Checks, each with what to do when it fails: Incus reachable; config and secrets 
 | `/etc/devbox/authorized_keys` | the keys the gateway's SSH server lets in, written by `devbox ssh keys` ([ssh.md](ssh.md)). Root's, mode 0640, readable by the gateway's group |
 | `/etc/devbox/ntfy.toml` | where pushes to your phone go ([phone.md](phone.md)), optional. Mode 0600: on a public ntfy server the topic is the secret |
 | `/var/lib/devbox/gateway/` | the gateway's state: wake history, the last stop, traffic of the last hour, and `ssh/` (its own SSH keys and when each of yours was last used) |
-| `/var/lib/devbox/backup/<timestamp>/` | what `up` replaced, for `down` |
 | `/var/lib/devbox/provisioned.json` | what `up` installed into the VM, so an unchanged run installs nothing |
 | `/var/lib/devbox/update.json` | the last `devbox update`: when, from and to which release, and how it went |
 | `/usr/local/lib/devbox/releases/<tag>/`, `current` | `devbox` and `devbox-gateway` of the release in use and the one before; `/usr/local/bin/devbox` runs `current/devbox` |
@@ -149,7 +147,7 @@ service_url = "http://172.18.0.1:8080"   # the gateway, on Traefik's Docker netw
 network = "dokploy-network"         # that network
 
 [firewall]
-manager = "host-firewall"           # what `devbox up` put the rule in force with
+manager = "ufw"                     # what `devbox up` put the rule in force with: ufw, nftables, moi or none
 
 [monitor]
 updates_url = "https://kuma.example.com/api/push/FAKE"   # optional: where `devbox update` reports

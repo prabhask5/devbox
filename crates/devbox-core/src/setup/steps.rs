@@ -22,8 +22,8 @@ use crate::incus::{Devices, Instance};
 const DOKPLOY_TRAEFIK: &str = "/etc/dokploy/traefik/dynamic";
 const DEFAULT_REPO: &str = "prabhask5/devbox";
 const AGENTS: [&str; 3] = ["claude", "codex", "opencode"];
-/// How the snapshot `up` takes before changing an existing VM is named, before its time.
-pub(crate) const PRE_UP: &str = "devbox-before-up-";
+/// The Incus setting that marks an instance devbox created.
+pub(crate) const OURS: &str = "user.devbox";
 /// What the plan says when there is no GitHub token.
 const NO_TOKEN: &str = "no GitHub token on this host: your repositories are not cloned or kept current. Run devbox up on a terminal to be asked for one, or sign in with `gh auth login`";
 
@@ -35,6 +35,8 @@ struct Host {
     routing: Routing,
     routing_file: PathBuf,
     instance: Option<Instance>,
+    /// An instance with devbox's name that is not devbox's: it is set aside, never used.
+    foreign: Option<Instance>,
     /// The devices a new instance gets from the default profile.
     profile: Devices,
     existing: Option<Value>,
@@ -96,9 +98,7 @@ fn firewall_manager(c: &Context, existing: Option<&Value>) -> Result<Arc<dyn Man
     match &c.options.firewall {
         None => Ok(kept.unwrap_or_else(|| firewall::detect(c.system))),
         Some(name) => firewall::named(name).ok_or_else(|| {
-            format!(
-                "--firewall {name}: the managers are host-firewall, ufw, nftables, moi and none."
-            )
+            format!("--firewall {name}: the managers are ufw, nftables, moi and none.")
         }),
     }
 }
@@ -167,8 +167,7 @@ fn traefik_network(
     }
 }
 
-/// What stands in the way of the gateway: it is not installed, v1's still runs, or its ports
-/// are taken.
+/// What stands in the way of the gateway: it is not installed, or its ports are taken.
 fn gateway_problems(c: &Context, existing: Option<&Value>) -> Vec<String> {
     let mut problems = Vec::new();
     let gateway_binary = c.paths.current().join("devbox-gateway");
@@ -178,17 +177,6 @@ fn gateway_problems(c: &Context, existing: Option<&Value>) -> Vec<String> {
             gateway_binary.display(),
             c.paths.lib.display()
         ));
-    }
-    // devbox v1's gateway ran as a Dokploy app, container devbox-gateway, and served the routes
-    // and port this one takes over. Dokploy's app is Dokploy's to delete.
-    let v1 = run(
-        c.system,
-        "docker",
-        &["ps", "--filter", "name=^devbox-gateway$", "--format", "{{.Names}}"],
-    )
-    .is_some_and(|names| names.lines().any(|name| name.trim() == "devbox-gateway"));
-    if v1 {
-        problems.push("devbox v1's gateway still runs (the Docker container devbox-gateway, a Dokploy app), and serves what this gateway takes over: delete that app in Dokploy (open its project, then the app, then Delete), then run `devbox up` again. Its config and wake history in /etc/devbox and /var/lib/devbox/gateway are kept and used.".to_owned());
     }
     let listen_of = |key: &str, usual: &str| {
         existing.and_then(|config| config["gateway"][key].as_str()).unwrap_or(usual).to_owned()
@@ -278,11 +266,22 @@ fn preflight(c: &Context) -> Result<(Step, Host), SetupError> {
             existing.as_ref().and_then(|config| config["instance"].as_str().map(str::to_owned))
         })
         .unwrap_or_else(|| "devbox".to_owned());
+    // An instance is devbox's when the config names it or devbox created it.
+    let found = c.incus.instance(&name)?;
+    let ours = |found: &Instance| {
+        found.config.contains_key(OURS)
+            || existing.as_ref().is_some_and(|config| config["instance"] == json!(name))
+    };
+    let (instance, foreign) = match found {
+        Some(found) if ours(&found) => (Some(found), None),
+        other => (None, other),
+    };
     let host = Host {
         firewall: manager,
         routing,
         routing_file: file,
-        instance: c.incus.instance(&name)?,
+        instance,
+        foreign,
         profile: c.incus.profile_devices("default")?.unwrap_or_default(),
         existing,
         remembered: remembered(c.system, c.paths),
@@ -344,14 +343,22 @@ fn address(c: &Context, host: &Host, instance: &str) -> Result<String, SetupErro
         }),
         None => None,
     };
-    on_bridge.map_or_else(
-        || {
-            fail(format!(
-                "the address of the VM cannot be worked out: the instance {instance} has no network device on a bridge Incus manages. Give it one (`incus config device add {instance} eth0 nic network=incusbr0`) and run devbox up again."
-            ))
-        },
-        Ok,
-    )
+    let Some(address) = on_bridge else {
+        return fail(format!(
+            "the address of the VM cannot be worked out: the instance {instance} has no network device on a bridge Incus manages. Give it one (`incus config device add {instance} eth0 nic network=incusbr0`) and run devbox up again."
+        ));
+    };
+    // The instance that is set aside keeps its fixed address: the new one takes the next.
+    let taken = host
+        .foreign
+        .as_ref()
+        .and_then(|old| device_of(&old.expanded_devices, is_nic)?.1.get("ipv4.address").cloned());
+    match address.parse::<std::net::Ipv4Addr>() {
+        Ok(parsed) if taken.as_deref() == Some(address.as_str()) => {
+            Ok(std::net::Ipv4Addr::from(u32::from(parsed).wrapping_add(1)).to_string())
+        }
+        _ => Ok(address),
+    }
 }
 
 /// The `[provision]` section: how the VM is built, so that it can be built again without
@@ -629,7 +636,7 @@ fn create(c: &Context, host: &Host, desired: &Desired, step: &mut Step) -> Resul
         "config": {
             "limits.cpu": cpu.to_string(), "limits.memory": memory,
             "migration.stateful": "true", "boot.autostart": "false",
-            "cloud-init.user-data": cloud_init,
+            "cloud-init.user-data": cloud_init, OURS: "true",
         },
         "devices": {root_name: root, nic_name: nic},
     });
@@ -645,26 +652,36 @@ fn create(c: &Context, host: &Host, desired: &Desired, step: &mut Step) -> Resul
     Ok(())
 }
 
+/// The name an instance that is not devbox's is kept under.
+fn aside(name: &str) -> String {
+    format!("{name}-old")
+}
+
 /// Step 3: the instance. A new one is created as devbox wants it; one that is there keeps its
-/// disk and everything in it, and gets only what sleeping needs. Returns whether it is new.
+/// disk and everything in it, and gets only what sleeping needs. One with devbox's name that is
+/// not devbox's is stopped and renamed first, never deleted. Returns whether it is new.
 fn instance(c: &Context, host: &Host, desired: &Desired) -> Result<(Step, bool), SetupError> {
     let mut step = Step::new(4, "Incus instance");
     let name = &desired.instance;
     let Some(found) = &host.instance else {
-        if c.options.adopt {
-            return fail(format!(
-                "there is no instance {name} to adopt. Without --adopt, devbox up creates it."
-            ));
+        if let Some(old) = &host.foreign {
+            let kept = aside(name);
+            if c.incus.instance(&kept)?.is_some() {
+                return fail(format!(
+                    "an instance named {name} exists that devbox did not create, and so does {kept}: rename or delete one of them (`incus rename {name} <other name>`), or pass --instance <other name>."
+                ));
+            }
+            let stopped = if old.status == "Running" { "stopped and " } else { "" };
+            step.act(
+                format!(
+                    "~ {name} exists and is not devbox's: it is {stopped}kept as {kept}, with its disk and everything on it, and never deleted"
+                ),
+                Action::SetAside(kept),
+            );
         }
         create(c, host, desired, &mut step)?;
         return Ok((step, true));
     };
-    let ours = host.existing.as_ref().is_some_and(|config| config["instance"] == json!(name));
-    if !ours && !c.options.adopt {
-        return fail(format!(
-            "an instance named {name} exists already. Pass --adopt to use it — its disk and everything on it are kept, only its Incus settings for sleeping change — or --instance <other name> to create a new one."
-        ));
-    }
     if found.kind != "virtual-machine" {
         return fail(format!(
             "{name} is a container: devbox saves and restores memory, which Incus does for virtual machines only."
@@ -722,10 +739,6 @@ fn instance(c: &Context, host: &Host, desired: &Desired) -> Result<(Step, bool),
     step.say(format!("{name} is kept, with its disk and everything on it; {how}:"));
     for change in changes {
         step.say(change);
-    }
-    // The schedule the Snapshots step stops stays stopped when the rest is written.
-    if stops_schedule(c, host).is_some() {
-        config.insert("snapshots.schedule".to_owned(), String::new());
     }
     step.actions.push(Action::Configure { config, devices });
     Ok((step, false))
@@ -1005,13 +1018,9 @@ fn write_if_changed(c: &Context, step: &mut Step, path: &Path, content: &str, wh
         step.say(format!("up to date: {}", path.display()));
         return false;
     }
-    let (sign, saved) = if existing.is_some() {
-        ("~ replace", " (what is there is saved for `devbox down`)")
-    } else {
-        ("+ write", "")
-    };
+    let sign = if existing.is_some() { "~ replace" } else { "+ write" };
     step.act(
-        format!("{sign} {}: {what}{saved}", path.display()),
+        format!("{sign} {}: {what}", path.display()),
         Action::Write {
             path: path.to_owned(),
             content: content.as_bytes().to_vec(),
@@ -1087,21 +1096,17 @@ fn gateway_user(c: &Context, host: &Host) -> Step {
     } else {
         step.act(
             format!("+ create the system user {GATEWAY_USER}, which the gateway runs as"),
-            Action::Run {
-                command: words(&[
-                    "useradd",
-                    "--system",
-                    "--user-group",
-                    "--no-create-home",
-                    "--home-dir",
-                    "/nonexistent",
-                    "--shell",
-                    "/usr/sbin/nologin",
-                    GATEWAY_USER,
-                ]),
-                undo: Some(words(&["userdel", GATEWAY_USER])),
-                reload: None,
-            },
+            Action::Run(words(&[
+                "useradd",
+                "--system",
+                "--user-group",
+                "--no-create-home",
+                "--home-dir",
+                "/nonexistent",
+                "--shell",
+                "/usr/sbin/nologin",
+                GATEWAY_USER,
+            ])),
         );
     }
     let dir = c.paths.gateway_ssh();
@@ -1227,10 +1232,7 @@ fn gateway_service(c: &Context, host: &Host, desired: &Desired, gateway_toml: &s
     }
     if units_changed {
         let reload = words(&["systemctl", "daemon-reload"]);
-        step.act(
-            "+ systemctl daemon-reload".to_owned(),
-            Action::Run { command: reload.clone(), undo: None, reload: Some(reload) },
-        );
+        step.act("+ systemctl daemon-reload".to_owned(), Action::Run(reload));
     }
     let units = ["devbox-gateway.service", "devbox-update.timer"];
     let enabled =
@@ -1255,11 +1257,9 @@ fn gateway_service(c: &Context, host: &Host, desired: &Desired, gateway_toml: &s
     if !enabled || !active {
         let mut command = words(&["systemctl", "enable", "--now"]);
         command.extend(words(&units));
-        let mut undo = words(&["systemctl", "disable", "--now"]);
-        undo.extend(words(&units));
         step.act(
             "+ start the gateway, and the daily update, now and with the host".to_owned(),
-            Action::Run { command, undo: Some(undo), reload: None },
+            Action::Run(command),
         );
         record(&mut step);
     } else if units_changed || moved || release_moved {
@@ -1271,14 +1271,7 @@ fn gateway_service(c: &Context, host: &Host, desired: &Desired, gateway_toml: &s
         } else {
             "~ restart the gateway: its unit or where it listens changed".to_owned()
         };
-        step.act(
-            why,
-            Action::Run {
-                command: words(&["systemctl", "restart", units[0]]),
-                undo: None,
-                reload: None,
-            },
-        );
+        step.act(why, Action::Run(words(&["systemctl", "restart", units[0]])));
         record(&mut step);
     } else {
         step.say("up to date: the gateway runs, and updates daily");
@@ -1312,55 +1305,6 @@ fn outside(desired: &Desired) -> Step {
     step
 }
 
-/// The snapshot an earlier `up` took and that is kept: its name and when it was taken (Unix ms).
-pub(crate) fn pending_snapshot(
-    system: &dyn crate::system::System,
-    paths: &super::Paths,
-    instance: &str,
-) -> Option<(String, i64)> {
-    let record: Value = serde_json::from_str(&read(system, &paths.pre_up_snapshot())?).ok()?;
-    if record["instance"] != json!(instance) {
-        return None;
-    }
-    Some((record["snapshot"].as_str()?.to_owned(), record["at"].as_i64()?))
-}
-
-/// Whether the gateway has woken the VM (or found it running for someone) since `at`, Unix ms:
-/// a wake in its history after then.
-fn woken_since(c: &Context, at: i64) -> bool {
-    let history = c.paths.state.join("gateway/history.json");
-    let Some(wakes) =
-        read(c.system, &history).and_then(|text| serde_json::from_str::<Value>(&text).ok())
-    else {
-        return false;
-    };
-    wakes
-        .as_array()
-        .into_iter()
-        .flatten()
-        .any(|wake| wake["at"].as_i64().is_some_and(|when| when > at))
-}
-
-/// The `snapshots.schedule` of an existing instance that `up` stops; `None` with
-/// `--keep-snapshot-schedule` or without one.
-fn stops_schedule(c: &Context, host: &Host) -> Option<String> {
-    if c.options.keep_snapshot_schedule {
-        return None;
-    }
-    let found = host.instance.as_ref()?;
-    found
-        .expanded_config
-        .get("snapshots.schedule")
-        .filter(|value| !value.trim().is_empty())
-        .cloned()
-}
-
-/// Bytes as GiB with one decimal.
-fn gib_text(bytes: u64) -> String {
-    let tenths = bytes.saturating_mul(10) / (1 << 30);
-    format!("{}.{} GiB", tenths / 10, tenths % 10)
-}
-
 /// The release step, first of all: devbox installed on a host that has none.
 fn release_step(c: &Context, host: &Host) -> Option<Step> {
     let tag = host.install.as_ref()?;
@@ -1374,68 +1318,6 @@ fn release_step(c: &Context, host: &Host) -> Option<Step> {
         Action::InstallRelease(tag.clone()),
     );
     Some(step)
-}
-
-/// The snapshots step, before anything changes an existing VM: a snapshot to go back to, and
-/// the adopted instance's scheduled snapshots stopped.
-fn snapshots_step(
-    c: &Context,
-    host: &Host,
-    desired: &Desired,
-    changes_vm: bool,
-) -> Result<Step, SetupError> {
-    let mut step = Step::new(0, "Snapshots");
-    let name = &desired.instance;
-    if host.instance.is_none() {
-        return Ok(step);
-    }
-    let schedule = stops_schedule(c, host);
-    if (changes_vm || schedule.is_some()) && !c.options.no_snapshot {
-        match pending_snapshot(c.system, c.paths, name) {
-            Some((snapshot, at)) if !woken_since(c, at) => step.say(format!(
-                "kept: {snapshot}, taken before an earlier devbox up, is the way back until the VM has woken once"
-            )),
-            _ => {
-                let at = c.system.now().duration_since(std::time::UNIX_EPOCH).map_or(0, |since| i64::try_from(since.as_secs()).unwrap_or(0));
-                let t = crate::time::civil(at);
-                let snapshot = format!(
-                    "{PRE_UP}{:04}{:02}{:02}-{:02}{:02}{:02}",
-                    t.year, t.month, t.day, t.hour, t.minute, t.second
-                );
-                step.act(
-                    format!(
-                        "+ snapshot {name} as {snapshot} before changing it: `incus snapshot restore {name} {snapshot}` puts it back. It is deleted when a later devbox up or update succeeds after the VM has woken"
-                    ),
-                    Action::Snapshot(snapshot),
-                );
-            }
-        }
-    }
-    if let Some(schedule) = schedule {
-        let existing: Vec<crate::incus::Snapshot> = c
-            .incus
-            .snapshots(name)?
-            .into_iter()
-            .filter(|snapshot| !snapshot.name.starts_with(PRE_UP))
-            .collect();
-        let bytes = existing.iter().filter_map(|snapshot| snapshot.size).sum();
-        step.act(
-            format!(
-                "~ stop the schedule {schedule}; {} existing scheduled snapshots ({}) kept",
-                existing.len(),
-                gib_text(bytes)
-            ),
-            Action::StopSchedule,
-        );
-        if !existing.is_empty() {
-            let names: Vec<&str> = existing.iter().map(|snapshot| snapshot.name.as_str()).collect();
-            step.say(format!(
-                "  to free their space: for s in {}; do incus snapshot delete {name} \"$s\"; done",
-                names.join(" ")
-            ));
-        }
-    }
-    Ok(step)
 }
 
 /// Works out the whole plan.
@@ -1500,28 +1382,9 @@ pub(crate) fn plan(c: &Context) -> Result<Plan, SetupError> {
         format!("ask {health} through the public path, as a browser would"),
         Action::Verify(health),
     );
-    // The snapshot taken before this run is not needed once the VM has woken after it and
-    // this run, which ends here, succeeded.
-    if let Some((snapshot, _)) = pending_snapshot(c.system, c.paths, &desired.instance)
-        .filter(|(_, at)| host.instance.is_some() && woken_since(c, *at))
-    {
-        verify.act(
-            format!("- delete the snapshot {snapshot}, taken before an earlier devbox up: the VM has woken since"),
-            Action::DeleteSnapshot(snapshot),
-        );
-    }
-    let changes_vm = [&instance, &provision, &dotfiles].iter().any(|step| {
-        step.actions.iter().any(|action| {
-            matches!(action, Action::Configure { .. } | Action::Provision(_) | Action::Dotfiles(_))
-        })
-    });
-    let snapshots = snapshots_step(c, &host, &desired, changes_vm)?;
     let repo_sync = !provision.lines.iter().any(|line| line == NO_TOKEN);
     let mut steps = vec![preflight];
     steps.extend(release_step(c, &host));
-    if !snapshots.lines.is_empty() {
-        steps.push(snapshots);
-    }
     steps.extend([
         user, secrets, instance, provision, dotfiles, config, service, routing, firewall, outside,
         monitor, verify,
@@ -1529,5 +1392,6 @@ pub(crate) fn plan(c: &Context) -> Result<Plan, SetupError> {
     for (number, step) in (1..).zip(steps.iter_mut()) {
         step.number = number;
     }
-    Ok(Plan { steps, needs_wake_password, desired, repo_sync })
+    let set_aside = host.foreign.is_some().then(|| aside(&desired.instance));
+    Ok(Plan { steps, needs_wake_password, set_aside, desired, repo_sync })
 }

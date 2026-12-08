@@ -1,8 +1,8 @@
 //! Setting a host up for devbox, and undoing it: `devbox up` and `devbox down`.
 //!
 //! `up` is a plan — what is there, what will change — and then its application, step by step.
-//! The plan holds the very actions that are applied, so what is shown is what is done. Whatever
-//! an action replaces is saved first; `down` puts it back.
+//! The plan holds the very actions that are applied, so what is shown is what is done. `down`
+//! removes what `up` makes.
 
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
@@ -16,9 +16,9 @@ use serde_json::Value;
 use crate::firewall::{self, Manager, Rule};
 use crate::incus::{Devices, Incus};
 use crate::system::{Command, System};
-use crate::{config, password, time};
+use crate::{config, password};
 
-mod backup;
+mod down;
 pub mod files;
 pub mod host;
 mod inspect;
@@ -30,7 +30,7 @@ mod traefik;
 pub mod update;
 mod vm;
 
-pub use backup::{DownOptions, DownReport, down};
+pub use down::{DownOptions, DownReport, down, instance_name};
 pub use inspect::{DoctorReport, StatusOptions, StatusReport, doctor, status};
 pub(crate) use inspect::{render_doctor, render_status};
 pub use rotate::{PasswordKind, PasswordOptions, PasswordReport, password};
@@ -144,12 +144,6 @@ impl Paths {
         self.etc.join("github-token")
     }
 
-    /// The snapshot `up` took of the VM before changing it, until it is no longer needed.
-    #[must_use]
-    pub fn pre_up_snapshot(&self) -> PathBuf {
-        self.state.join("pre-up-snapshot.json")
-    }
-
     /// The release in use: a link to `releases/<tag>`.
     #[must_use]
     pub fn current(&self) -> PathBuf {
@@ -186,8 +180,6 @@ pub struct UpOptions {
     pub ssh_host: Option<String>,
     /// The Incus instance.
     pub instance: Option<String>,
-    /// Use an instance that exists already; it is never recreated.
-    pub adopt: bool,
     /// vCPUs of a new instance.
     pub cpu: Option<u32>,
     /// Memory of a new instance.
@@ -208,8 +200,7 @@ pub struct UpOptions {
     pub routing: Option<Routing>,
     /// The Traefik dynamic file to write.
     pub traefik_file: Option<PathBuf>,
-    /// The built-in firewall manager to use (`host-firewall`, `ufw`, `nftables`, `moi`,
-    /// `none`); `None` finds out which.
+    /// The built-in firewall manager to use (`ufw`, `nftables`, `moi`, `none`); `None` finds out which.
     pub firewall: Option<String>,
     /// The embedder's own firewall manager, used instead of a built-in one.
     pub firewall_manager: Option<Arc<dyn Manager>>,
@@ -236,10 +227,6 @@ pub struct UpOptions {
     pub new_github_token: Option<SecretString>,
     /// Do not install a release when the gateway is not installed: stop and say so instead.
     pub no_install: bool,
-    /// Do not snapshot an existing instance before changing it.
-    pub no_snapshot: bool,
-    /// Leave an adopted instance's `snapshots.schedule` as it is.
-    pub keep_snapshot_schedule: bool,
     /// Leave a VM that sleeps asleep when all it lacks is the host's new release: the gateway
     /// brings that in at its next wake. `devbox update` asks for this.
     pub keep_asleep: bool,
@@ -259,6 +246,12 @@ pub struct UpOptions {
 pub trait Confirm {
     /// Whether to apply `plan`.
     fn confirm(&mut self, plan: &Plan) -> bool;
+
+    /// Whether the instance `name`, which is not devbox's, may be stopped and renamed to `kept`
+    /// so that devbox creates its own. Nobody asked is a no.
+    fn set_aside(&mut self, _name: &str, _kept: &str) -> bool {
+        false
+    }
 
     /// Told each step as it starts being applied.
     fn progress(&mut self, _step: &str) {}
@@ -298,15 +291,15 @@ fn fail<T>(message: impl Into<String>) -> Result<T, SetupError> {
 /// One thing `up` does to the machine.
 #[derive(Clone, Debug)]
 pub(crate) enum Action {
-    /// Write a file, saving what was there; with `gateway`, owned by the gateway's user, which
+    /// Write a file; with `gateway`, owned by the gateway's user, which
     /// reads only files of its own.
     Write { path: PathBuf, content: Vec<u8>, mode: u32, gateway: bool },
     /// Make files that are there the gateway's user's (a directory with everything in it).
     Own(Vec<PathBuf>),
     /// Make an ed25519 key with `ssh-keygen`, in OpenSSH's format, which the gateway reads.
     Keygen { path: PathBuf, comment: String },
-    /// Run a command; `undo` takes it back in `down`, `reload` is run there once files are back.
-    Run { command: Vec<String>, undo: Option<Vec<String>>, reload: Option<Vec<String>> },
+    /// Run a command.
+    Run(Vec<String>),
     /// Put the ntfy settings into the VM, for `devbox alerts`.
     VmNtfy(Vec<u8>),
     /// Ask the gateway on this host whether it is healthy, once it has started.
@@ -318,6 +311,8 @@ pub(crate) enum Action {
     Seed(Vec<String>),
     /// Have the firewall manager put the rule in force.
     Firewall(Rule),
+    /// Stop the instance that has devbox's name and is not devbox's, and rename it to this.
+    SetAside(String),
     /// Create the instance.
     Create(Value),
     /// Set the instance's own configuration and devices.
@@ -334,12 +329,6 @@ pub(crate) enum Action {
     Verify(String),
     /// Install a release on the host, which has none.
     InstallRelease(String),
-    /// Snapshot the instance before changing it, and remember the snapshot.
-    Snapshot(String),
-    /// Stop the instance's scheduled snapshots (its configuration is saved for `down` first).
-    StopSchedule,
-    /// Delete the snapshot an earlier run took, and forget it.
-    DeleteSnapshot(String),
 }
 
 /// A step of the plan.
@@ -395,6 +384,9 @@ pub struct Plan {
     pub steps: Vec<Step>,
     /// Whether applying needs the wake password, which was not given.
     pub needs_wake_password: bool,
+    /// The name an instance that has devbox's name, and is not devbox's, is kept under.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub set_aside: Option<String>,
     #[serde(skip)]
     pub(crate) desired: Desired,
     /// Whether the VM has a GitHub token to clone and sync the owner's repositories with.
@@ -547,6 +539,14 @@ pub fn up(
         report.outcome = Outcome::Unchanged;
         return Ok(report);
     }
+    if let Some(kept) = &report.plan.set_aside {
+        let name = &report.plan.desired.instance;
+        if !confirm.set_aside(name, kept) {
+            return fail(format!(
+                "an instance named {name} exists that devbox did not create. Run devbox up on a terminal and agree, and it is stopped and kept as {kept} while devbox creates its own; or pass --instance <other name>. Nothing was changed."
+            ));
+        }
+    }
     if !confirm.confirm(&report.plan) {
         report.outcome = Outcome::Declined;
         return Ok(report);
@@ -557,8 +557,7 @@ pub fn up(
     Ok(report)
 }
 
-/// Does what the plan says, step by step, telling `progress` each step as it starts. Whatever
-/// is replaced is saved under the state directory's `backup/`, for `down`.
+/// Does what the plan says, step by step, telling `progress` each step as it starts.
 fn apply(
     system: &dyn System,
     paths: &Paths,
@@ -566,12 +565,7 @@ fn apply(
     progress: &mut dyn FnMut(&str),
 ) -> Result<Option<String>, SetupError> {
     let mut unverified = None;
-    let now = system
-        .now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |since| i64::try_from(since.as_secs()).unwrap_or(0));
     let incus = Incus::new(system, &paths.incus_socket);
-    let mut saved = backup::Backup::open(system, paths, now);
     let instance = plan.desired.instance.as_str();
     for step in &plan.steps {
         if step.actions.is_empty() {
@@ -581,7 +575,6 @@ fn apply(
         for action in &step.actions {
             let done = match action {
                 Action::Write { path, content, mode, gateway } => {
-                    saved.file(path);
                     // The VM's SSH host key is known once the VM has been asked for it, which
                     // is after the plan was made: the configs that are written have it.
                     let content = if *path == paths.config() || *path == paths.gateway_config() {
@@ -595,16 +588,7 @@ fn apply(
                 }
                 Action::Own(paths) => own(system, paths),
                 Action::Keygen { path, comment } => keygen(system, path, comment),
-                Action::Run { command, undo, reload } => {
-                    if let Some(undo) = undo {
-                        saved.undo(undo);
-                    }
-                    if let Some(reload) = reload {
-                        saved.restore(firewall::Restore::Reload(reload.clone()));
-                    }
-                    saved.store()?;
-                    run_checked(system, command)
-                }
+                Action::Run(command) => run_checked(system, command),
                 Action::VmNtfy(content) => vm::ntfy(
                     system,
                     paths,
@@ -620,22 +604,12 @@ fn apply(
                 Action::Trust { from } => vm::trust(system, paths, &incus, &plan.desired, from),
                 Action::Seed(lines) => vm::seed(system, paths, lines),
                 Action::Firewall(rule) => {
-                    let manager = &plan.desired.firewall;
-                    // Remembered before it is done: `down` asks the manager to take it back.
-                    saved.firewall(manager.describe(), rule);
-                    saved.store()?;
-                    manager.ensure(system, rule).map_err(SetupError::from).map(|change| {
-                        for restore in change.restore {
-                            saved.restore(restore);
-                        }
-                    })
+                    plan.desired.firewall.ensure(system, rule).map_err(SetupError::from).map(|_| ())
                 }
-                Action::Create(definition) => {
-                    saved.created(instance);
-                    incus.create(definition).map_err(SetupError::from)
-                }
+                Action::SetAside(kept) => set_aside(&incus, instance, kept),
+                Action::Create(definition) => incus.create(definition).map_err(SetupError::from),
                 Action::Configure { config, devices } => {
-                    configure(&incus, &mut saved, instance, config, devices)
+                    configure(&incus, instance, config, devices)
                 }
                 Action::Provision(provision) => {
                     vm::provision(system, paths, &incus, &plan.desired, provision)
@@ -653,16 +627,9 @@ fn apply(
                     Ok(())
                 }
                 Action::InstallRelease(tag) => update::install(system, paths, tag).map(|_| ()),
-                Action::Snapshot(snapshot) => take_snapshot(system, paths, &incus, instance, snapshot),
-                Action::StopSchedule => stop_schedule(&incus, &mut saved, instance),
-                Action::DeleteSnapshot(snapshot) => {
-                    forget_snapshot(system, paths, &incus, instance, snapshot)
-                }
             };
-            // What was saved so far is on disk before anything can go wrong with the next action.
-            saved.store()?;
             done?;
-            // nothing after a failed check runs: the snapshot taken before this run stays the way back
+            // nothing after a failed check runs
             if unverified.is_some() {
                 return Ok(unverified);
             }
@@ -787,7 +754,6 @@ pub(crate) fn firewall_rule(config: &Value, network: Option<&Network>) -> Rule {
 /// what changes (saving memory on stop, the size reserved for it) is read when it starts.
 fn configure(
     incus: &Incus,
-    saved: &mut backup::Backup,
     name: &str,
     config: &BTreeMap<String, String>,
     devices: &Devices,
@@ -795,7 +761,6 @@ fn configure(
     let Some(current) = incus.instance(name)? else {
         return fail(format!("there is no instance {name}"));
     };
-    saved.instance(name, &current);
     let running = current.status == "Running";
     if running {
         incus.change_state(name, "stop", false, std::time::Duration::from_secs(180))?;
@@ -807,52 +772,16 @@ fn configure(
     Ok(())
 }
 
-/// Snapshots the instance before `up` changes it, and remembers the snapshot.
-fn take_snapshot(
-    system: &dyn System,
-    paths: &Paths,
-    incus: &Incus,
-    instance: &str,
-    snapshot: &str,
-) -> Result<(), SetupError> {
-    incus.create_snapshot(instance, snapshot)?;
-    let at = system
-        .now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |since| i64::try_from(since.as_millis()).unwrap_or(0));
-    let record = serde_json::json!({"v": 1, "instance": instance, "snapshot": snapshot, "at": at});
-    write(system, &paths.pre_up_snapshot(), format!("{record}\n").as_bytes(), 0o644)
-}
-
-/// Deletes a snapshot an earlier `up` took, and forgets it if it is the one remembered.
-fn forget_snapshot(
-    system: &dyn System,
-    paths: &Paths,
-    incus: &Incus,
-    instance: &str,
-    snapshot: &str,
-) -> Result<(), SetupError> {
-    incus.delete_snapshot(instance, snapshot)?;
-    let ours =
-        steps::pending_snapshot(system, paths, instance).is_some_and(|(kept, _)| kept == snapshot);
-    if ours {
-        let path = paths.pre_up_snapshot();
-        system
-            .remove_file(&path)
-            .map_err(|err| SetupError(format!("{}: {err}", path.display())))?;
-    }
-    Ok(())
-}
-
-/// Stops an instance's scheduled snapshots, without a restart; what it was is saved for `down`.
-fn stop_schedule(incus: &Incus, saved: &mut backup::Backup, name: &str) -> Result<(), SetupError> {
+/// Stops the instance that has devbox's name and is not devbox's, and renames it: it is kept,
+/// with everything on it.
+fn set_aside(incus: &Incus, name: &str, kept: &str) -> Result<(), SetupError> {
     let Some(current) = incus.instance(name)? else {
         return fail(format!("there is no instance {name}"));
     };
-    saved.instance(name, &current);
-    let mut config = current.config.clone();
-    config.insert("snapshots.schedule".to_owned(), String::new());
-    incus.configure(name, &config, &current.devices)?;
+    if current.status == "Running" {
+        incus.change_state(name, "stop", false, std::time::Duration::from_secs(180))?;
+    }
+    incus.rename(name, kept)?;
     Ok(())
 }
 
@@ -997,9 +926,4 @@ pub(crate) fn now(system: &dyn System) -> i64 {
         .now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |since| i64::try_from(since.as_secs()).unwrap_or(0))
-}
-
-/// The time as a name for a backup directory: `20260921T141320Z`.
-pub(crate) fn stamp(now: i64) -> String {
-    time::rfc3339(now).replace(['-', ':'], "")
 }

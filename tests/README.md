@@ -38,7 +38,7 @@ A fake is only worth something if it answers like the real thing, so each is hel
 - **Incus** (`fakes/incus`): the part of Incus's REST API devbox uses, on a unix socket, with delays and failures a test can switch on (a start that fails, a restore that fails, a socket that is gone) and a log of what it was asked. `fixtures/incus/` holds what a real Incus 6.0 answered in the nightly run; the fake is tested to answer with the same shapes. Like Incus, it restores saved memory only when a start asks for it.
 - **The VM's services** (`fakes/sshd`, `fakes/wsecho` and the test harnesses): stand-ins for code-server and for sshd (a real SSH server with a shell, exec, sftp, forwards and agent forwarding).
 
-- **The host** (`rust/src/hosts.rs`): a `FakeSystem` that answers as a server with Incus, Dokploy's Traefik and Docker network, an installed release, `systemctl` that remembers what is on, and the outside view (`api.ipify.org`, `ssh-keyscan`) for `doctor`. `fixtures/hosts/` holds real hosts' files, anonymized, and a v1 host's config.
+- **The host** (`rust/src/hosts.rs`): a `FakeSystem` that answers as a server with Incus, Dokploy's Traefik and Docker network, an installed release, `systemctl` that remembers what is on, and the outside view (`api.ipify.org`, `ssh-keyscan`) for `doctor`. `fixtures/hosts/` holds what an earlier release left on that host, which the tests of an unattended update start from.
 
 ## Real programs (`container/`)
 

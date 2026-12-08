@@ -4,14 +4,14 @@ Context for anyone, person or AI, who works on this code. What devbox does for i
 
 ## 1. What it is
 
-**devbox** turns one Linux server with Incus into a personal, always-reachable development machine: a VM that sleeps when idle (memory saved to disk, Incus stateful stop) and wakes when its owner arrives; code-server in the browser; `ssh devbox` from any Mac with plain OpenSSH; the owner's agents in the Rex iPhone app over SSH, with ntfy alerts; every GitHub repository kept current; a generated description of the owner's work for agents to read; and one command, `devbox up`, that installs, adopts or undoes all of it. `moi devbox` embeds the same Rust library.
+**devbox** turns one Linux server with Incus into a personal, always-reachable development machine: a VM that sleeps when idle (memory saved to disk, Incus stateful stop) and wakes when its owner arrives; code-server in the browser; `ssh devbox` from any Mac with plain OpenSSH; the owner's agents in the Rex iPhone app over SSH, with ntfy alerts; every GitHub repository kept current; a generated description of the owner's work for agents to read; and one command, `devbox up`, that installs all of it; `devbox down` removes it. `moi devbox` embeds the same Rust library.
 
 The pillars, used to break ties:
 
 1. **Never lose work.** Sync never destroys local changes; sleep never discards running state; updates go back on failure. When in doubt, leave things exactly as they were and tell the owner.
 2. **Fast.** The gateway adds microseconds to a request; `devbox busy` answers in under 20 ms. Idle cost is near zero. `budgets.toml` is enforced in CI.
 3. **Correct by test, not by hope.** Every behaviour has a test against a faithful fake. A feature without its tests is not done.
-4. **Adopt, never sever.** Existing VMs, Traefik routes and firewall rules are adopted in place. Setup is idempotent and reversible; `devbox down` restores what was there.
+4. **One way to run a server.** moi sets up its own tools, proves them, then removes what is not moi's, the system's or a workload's, and only what the owner approved. For devbox that means: `up` makes its own gateway, route, firewall rule and VM, and is idempotent; `down` removes what `up` makes and puts nothing back; a VM is devbox's when `devbox.toml` names it or devbox created it, and one that is neither is set aside after a question, never used and never deleted.
 5. **One owner, secure by default.** Every public surface requires a credential; the SSH port faces the internet and is hardened for it; secrets never leave their files.
 
 Not in scope: several users, several VMs per host (instance names are configurable everywhere so this can come), Kubernetes, other hypervisors, Windows or macOS as the server, devbox's own phone app (Rex is the app), hosting a model.
@@ -99,7 +99,7 @@ Recorded with the evidence and the version it was checked against. Re-check when
 
 **ufw** (from its manual, not yet checked on the server): `ufw show added` lists rules in the words that added them, and `ufw delete <the same words>` removes one, which is how `up` and `down` find and take back devbox's rules.
 
-**Incus** 6.0: recorded answers in `tests/fixtures/incus/`. The state file of a stateful stop is not in the instance's `config/`, and Incus removes it after a restore. If Incus restarts, its socket is replaced. A VM started from its saved memory by `incus start` keeps the clock it went to sleep with until the guest's NTP corrects it (6.0.5, 2026-12-07: apt refused lists as not valid yet), so `up` sets it before installing. Writing a file into a directory that is not there answers 404: Incus makes no parent directories (6.0.5, seen on a real `devbox up`, 2026-12-07). Snapshots (from Incus's REST API definition, not yet checked on the server): `POST /1.0/instances/<name>/snapshots` with `name` and `stateful: false` takes one as an operation, `GET …/snapshots?recursion=1` lists them with `created_at` and `size` in bytes (−1 when the pool cannot say), `DELETE …/snapshots/<snapshot>` deletes one; `snapshots.schedule` is changed without a restart.
+**Incus** 6.0: recorded answers in `tests/fixtures/incus/`. The state file of a stateful stop is not in the instance's `config/`, and Incus removes it after a restore. If Incus restarts, its socket is replaced. A VM started from its saved memory by `incus start` keeps the clock it went to sleep with until the guest's NTP corrects it (6.0.5, 2026-12-07: apt refused lists as not valid yet), so `up` sets it before installing. Writing a file into a directory that is not there answers 404: Incus makes no parent directories (6.0.5, seen on a real `devbox up`, 2026-12-07). Renaming (from Incus's REST API definition, not yet checked on the server): `POST /1.0/instances/<name>` with the new `name` renames a stopped instance as an operation, and refuses a running one; keys under `user.` in an instance's config are the owner's to use and are changed without a restart.
 
 ## 6. Dependencies, and why each
 

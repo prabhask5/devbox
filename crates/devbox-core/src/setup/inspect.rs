@@ -305,27 +305,6 @@ fn instance_checks(incus: &Incus, config: &Value, checks: &mut Checks) -> Option
                 format!("size.state = {reserved} for {memory} of memory"),
                 "run `devbox up`",
             );
-            // For information: snapshots take room in the pool, and devbox needs none of them.
-            if let Ok(snapshots) = incus.snapshots(name) {
-                let bytes: u64 = snapshots.iter().filter_map(|snapshot| snapshot.size).sum();
-                let tenths = bytes.saturating_mul(10) / (1 << 30);
-                let schedule = setting("snapshots.schedule");
-                let schedule = if schedule.trim().is_empty() || schedule == "(unset)" {
-                    "none scheduled".to_owned()
-                } else {
-                    format!("scheduled {schedule}")
-                };
-                checks.add(
-                    "snapshots",
-                    "Its snapshots",
-                    Ok(format!(
-                        "{} ({}.{} GiB), {schedule}",
-                        snapshots.len(),
-                        tenths / 10,
-                        tenths % 10
-                    )),
-                );
-            }
         }
     }
     instance

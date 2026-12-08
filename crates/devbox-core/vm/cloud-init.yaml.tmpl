@@ -1,7 +1,6 @@
 #cloud-config
 # First boot of a devbox VM: the user `devbox up` was told to create, with the SSH keys it was
-# given. Everything else is installed by `vm/install.sh`, so it is the same for a new VM and
-# an adopted one.
+# given. Everything else is installed by `vm/install.sh`.
 users:
   - name: {{user}}
     groups: [sudo]

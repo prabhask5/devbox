@@ -188,11 +188,7 @@ impl Manager for Recording {
 
     fn check(&self, _: &dyn System, rule: &Rule) -> Result<Change, firewall::Error> {
         let changed = self.in_force.lock().unwrap().as_ref() != Some(rule);
-        Ok(Change {
-            changed,
-            summary: format!("the rule for {}", rule.what()),
-            restore: Vec::new(),
-        })
+        Ok(Change { changed, summary: format!("the rule for {}", rule.what()) })
     }
 
     fn ensure(&self, system: &dyn System, rule: &Rule) -> Result<Change, firewall::Error> {
@@ -205,16 +201,14 @@ impl Manager for Recording {
     fn remove(&self, _: &dyn System, rule: &Rule) -> Result<Change, firewall::Error> {
         self.said("remove", rule);
         let changed = self.in_force.lock().unwrap().take().is_some();
-        Ok(Change { changed, summary: "taken out of force".to_owned(), restore: Vec::new() })
+        Ok(Change { changed, summary: "taken out of force".to_owned() })
     }
 }
 
 #[test]
 fn the_embedders_firewall_manager_is_the_only_thing_that_touches_the_firewall() {
-    // A host with a firewall devbox would manage itself, and moi installed on it.
+    // A host with moi installed on it, whose firewall devbox would otherwise ask moi about.
     let system = dokploy();
-    let rules = "*filter\n:DOCKER-USER - [0:0]\n-A DOCKER-USER -j DROP\nCOMMIT\n";
-    system.put("/etc/host-firewall/rules4.txt", rules);
     system.put("/etc/moi/moi.toml", "");
     let manager = Arc::new(Recording::default());
     let options = UpOptions { firewall_manager: Some(manager.clone()), ..fresh() };
@@ -232,11 +226,8 @@ fn the_embedders_firewall_manager_is_the_only_thing_that_touches_the_firewall() 
         *manager.calls.lock().unwrap(),
         ["ensure tcp 2222 from anywhere, tcp 172.18.0.1:8080 from 172.18.0.0/16"]
     );
-    assert_eq!(system.text("/etc/host-firewall/rules4.txt").unwrap(), rules);
     let touched = |program: &str| system.ran().iter().any(|command| command.program == program);
-    let applied =
-        system.ran().iter().any(|command| command.args.iter().any(|arg| arg == "host-firewall"));
-    assert!(!touched("moi") && !touched("ufw") && !touched("nft") && !applied);
+    assert!(!touched("moi") && !touched("ufw") && !touched("nft"));
 
     // Again: the manager says the rule is in force, and is asked for nothing.
     let report = setup::up(&system, &options, &mut Yes).unwrap();
@@ -274,7 +265,7 @@ fn the_embedders_firewall_manager_is_the_only_thing_that_touches_the_firewall() 
         manager.calls.lock().unwrap().last().unwrap(),
         "remove tcp 2222 from anywhere, tcp 172.18.0.1:8080 from 172.18.0.0/16"
     );
-    assert_eq!(system.text("/etc/host-firewall/rules4.txt").unwrap(), rules);
+    assert!(!touched("moi") && !touched("ufw") && !touched("nft"));
     assert!(system.text("/etc/devbox/devbox.toml").is_none());
 }
 
@@ -322,7 +313,7 @@ fn on_a_host_that_moi_manages_devbox_says_so_once_and_asks_moi_for_the_rule() {
     let (_, out, _) = devbox(&system, &["up", "--yes"]);
     assert!(out.contains("\nEverything is already up to date.\n"), "{out}");
 
-    // Down puts moi's file back, byte for byte, and has moi apply it.
+    // Down takes devbox's rule out of moi's file, leaves the rest, and has moi apply it.
     let apply_runs = |system: &FakeSystem| {
         system.ran().iter().filter(|command| command.args == ["firewall", "apply"]).count()
     };
@@ -330,10 +321,7 @@ fn on_a_host_that_moi_manages_devbox_says_so_once_and_asks_moi_for_the_rule() {
     let (code, out, _) = devbox(&system, &["down", "--yes"]);
     assert_eq!(code, ExitCode::SUCCESS, "{out}");
     assert!(out.starts_with(&format!("{notice}\n\n")), "{out}");
-    assert!(
-        out.contains("restored /etc/moi/fw/v4.rules\n") && out.contains("ran moi firewall apply\n"),
-        "{out}"
-    );
+    assert!(out.contains("moi: no rules of devbox's\n"), "{out}");
     assert_eq!(system.text("/etc/moi/fw/v4.rules").unwrap(), before);
     assert_eq!(apply_runs(&system), count + 1);
 }

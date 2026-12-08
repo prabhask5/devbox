@@ -2,8 +2,8 @@
 //! its HTTP port from Traefik's network — and the managers that put that in force, each in its
 //! own format.
 //!
-//! A [`Manager`] is what `up` and `down` talk to. The built-in ones edit a rules file applied by
-//! `host-firewall.service`, run `ufw`, load an nftables table, or ask moi on a host moi manages.
+//! A [`Manager`] is what `up` and `down` talk to. The built-in ones run `ufw`, load an nftables
+//! table, or ask moi on a host moi manages.
 //! An embedder that owns the firewall itself (moi, under `moi devbox`) passes its own manager,
 //! and devbox then touches nothing of the firewall.
 
@@ -70,24 +70,6 @@ impl Rule {
     }
 }
 
-/// How to take back what a manager did, for `devbox down`.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Restore {
-    /// A file the manager replaced: what it held before (`None`: it was not there) and its mode.
-    File {
-        /// The file.
-        path: PathBuf,
-        /// What it held before.
-        previous: Option<Vec<u8>>,
-        /// The mode it had.
-        mode: u32,
-    },
-    /// A command that undoes a command the manager ran.
-    Command(Vec<String>),
-    /// A command that puts restored files in force.
-    Reload(Vec<String>),
-}
-
 /// What a manager did, or would do.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Change {
@@ -95,9 +77,6 @@ pub struct Change {
     pub changed: bool,
     /// One line for the plan.
     pub summary: String,
-    /// How to take it back. Empty for a manager that takes the rule back itself, through
-    /// [`Manager::remove`].
-    pub restore: Vec<Restore>,
 }
 
 /// Why a manager could not do its work.
@@ -165,96 +144,13 @@ fn words(line: &[&str]) -> Vec<String> {
     line.iter().map(|word| (*word).to_owned()).collect()
 }
 
-/// Replaces a file (or removes it, for `None`) and says how to put back what was there.
-fn replace(system: &dyn System, path: &Path, content: Option<&str>) -> Result<Restore, Error> {
+/// Replaces a file, or removes it for `None`.
+fn replace(system: &dyn System, path: &Path, content: Option<&str>) -> Result<(), Error> {
     let failed = |source| Error::Io { path: path.to_owned(), source };
-    let previous = system.read(path).ok();
     let mode = system.metadata(path).map_or(0o644, |meta| meta.mode);
     match content {
-        Some(content) => system.write(path, content.as_bytes(), mode).map_err(failed)?,
-        None => system.remove_file(path).map_err(failed)?,
-    }
-    Ok(Restore::File { path: path.to_owned(), previous, mode })
-}
-
-/// An iptables-restore rules file applied by `host-firewall.service`.
-#[derive(Clone, Debug)]
-pub struct HostFirewall {
-    /// The rules file.
-    pub rules: PathBuf,
-}
-
-impl Default for HostFirewall {
-    fn default() -> Self {
-        Self { rules: PathBuf::from("/etc/host-firewall/rules4.txt") }
-    }
-}
-
-impl HostFirewall {
-    const RELOAD: [&'static str; 3] = ["systemctl", "restart", "host-firewall"];
-
-    fn put(
-        &self,
-        system: &dyn System,
-        wanted: &str,
-        summary: String,
-        apply: bool,
-    ) -> Result<Change, Error> {
-        let existing =
-            system.read(&self.rules).map(|bytes| String::from_utf8_lossy(&bytes).into_owned());
-        if existing.as_deref().ok() == Some(wanted) {
-            return Ok(Change { changed: false, summary, restore: Vec::new() });
-        }
-        let mut restore = Vec::new();
-        if apply {
-            restore.push(replace(system, &self.rules, Some(wanted))?);
-            run(system, &words(&Self::RELOAD))?;
-            restore.push(Restore::Reload(words(&Self::RELOAD)));
-        }
-        Ok(Change { changed: true, summary, restore })
-    }
-
-    fn wanted(&self, system: &dyn System, allow: &[Allow]) -> String {
-        let existing = system.read(&self.rules).unwrap_or_default();
-        files::iptables_rules(&String::from_utf8_lossy(&existing), allow)
-    }
-
-    fn summary(&self, rule: &Rule) -> String {
-        format!(
-            "allow {} in {}, applied with `systemctl restart host-firewall`",
-            rule.what(),
-            self.rules.display()
-        )
-    }
-}
-
-impl Manager for HostFirewall {
-    fn describe(&self) -> &'static str {
-        "host-firewall"
-    }
-
-    fn check(&self, system: &dyn System, rule: &Rule) -> Result<Change, Error> {
-        self.put(system, &self.wanted(system, &rule.allow), self.summary(rule), false)
-    }
-
-    fn ensure(&self, system: &dyn System, rule: &Rule) -> Result<Change, Error> {
-        self.put(system, &self.wanted(system, &rule.allow), self.summary(rule), true)
-    }
-
-    fn remove(&self, system: &dyn System, _: &Rule) -> Result<Change, Error> {
-        if system.read(&self.rules).unwrap_or_default().is_empty() {
-            return Ok(Change {
-                changed: false,
-                summary: "no rules of devbox's".to_owned(),
-                restore: Vec::new(),
-            });
-        }
-        self.put(
-            system,
-            &self.wanted(system, &[]),
-            format!("no rules of devbox's in {}", self.rules.display()),
-            true,
-        )
+        Some(content) => system.write(path, content.as_bytes(), mode).map_err(failed),
+        None => system.remove_file(path).map_err(failed),
     }
 }
 
@@ -274,17 +170,8 @@ impl Ufw {
 
     /// The arguments that delete a rule ufw printed back.
     fn delete(args: &[String]) -> Vec<String> {
-        let mut line = vec!["ufw".to_owned()];
-        match args.split_first() {
-            Some((route, rest)) if route == "route" => {
-                line.extend(["route".to_owned(), "delete".to_owned()]);
-                line.extend(rest.iter().cloned());
-            }
-            _ => {
-                line.push("delete".to_owned());
-                line.extend(args.iter().cloned());
-            }
-        }
+        let mut line = vec!["ufw".to_owned(), "delete".to_owned()];
+        line.extend(args.iter().cloned());
         line
     }
 
@@ -300,29 +187,19 @@ impl Ufw {
             (false, 0) => format!("allow {}", rule.what()),
             (false, n) => format!("allow {}, in place of {n} rule(s) of devbox's", rule.what()),
         };
-        let mut change = Change {
-            changed: !stale.is_empty() || !missing.is_empty(),
-            summary,
-            restore: Vec::new(),
-        };
+        let change = Change { changed: !stale.is_empty() || !missing.is_empty(), summary };
         if !apply {
             return Ok(change);
         }
-        // A rule of devbox's that is not wanted now goes; `down` puts it back.
+        // A rule of devbox's that is not wanted now goes.
         for args in stale {
             run(system, &Self::delete(args))?;
-            let mut again = vec!["ufw".to_owned()];
-            again.extend(args.iter().cloned());
-            change.restore.push(Restore::Command(again));
         }
         for args in missing {
             let mut add = vec!["ufw".to_owned()];
             add.extend(args.iter().cloned());
             run(system, &add)?;
-            change.restore.push(Restore::Command(Self::delete(args)));
         }
-        // Taken back in the opposite order: the new rules go before the old ones return.
-        change.restore.reverse();
         Ok(change)
     }
 }
@@ -366,15 +243,13 @@ impl Nftables {
         let summary =
             format!("allow {} in {}, loaded with `nft -f`", rule.what(), self.file.display());
         if system.read(&self.file).ok().as_deref() == Some(wanted.as_bytes()) {
-            return Ok(Change { changed: false, summary, restore: Vec::new() });
+            return Ok(Change { changed: false, summary });
         }
-        let mut restore = Vec::new();
         if apply {
-            restore.push(replace(system, &self.file, Some(&wanted))?);
+            replace(system, &self.file, Some(&wanted))?;
             run(system, &words(&["nft", "-f", &self.file.to_string_lossy()]))?;
-            restore.push(Restore::Command(words(&Self::DELETE)));
         }
-        Ok(Change { changed: true, summary, restore })
+        Ok(Change { changed: true, summary })
     }
 }
 
@@ -394,11 +269,11 @@ impl Manager for Nftables {
     fn remove(&self, system: &dyn System, _: &Rule) -> Result<Change, Error> {
         let summary = "no table of devbox's".to_owned();
         if !system.exists(&self.file) {
-            return Ok(Change { changed: false, summary, restore: Vec::new() });
+            return Ok(Change { changed: false, summary });
         }
-        let restore = vec![replace(system, &self.file, None)?];
+        replace(system, &self.file, None)?;
         run(system, &words(&Self::DELETE))?;
-        Ok(Change { changed: true, summary, restore })
+        Ok(Change { changed: true, summary })
     }
 }
 
@@ -465,12 +340,11 @@ impl Moi {
                 .is_ok_and(|output| output.success())
         };
         if in_file && in_force() {
-            return Ok(Change { changed: false, summary, restore: Vec::new() });
+            return Ok(Change { changed: false, summary });
         }
-        let mut restore = Vec::new();
         if apply {
             if !in_file {
-                restore.push(replace(system, &file, Some(&wanted))?);
+                replace(system, &file, Some(&wanted))?;
             }
             run(system, &words(&Self::APPLY)).map_err(|error| match error {
                 Error::Command { line, why } => Error::Command {
@@ -482,9 +356,8 @@ impl Moi {
                 },
                 failed @ Error::Io { .. } => failed,
             })?;
-            restore.push(Restore::Reload(words(&Self::APPLY)));
         }
-        Ok(Change { changed: true, summary, restore })
+        Ok(Change { changed: true, summary })
     }
 }
 
@@ -530,7 +403,7 @@ impl Manager for Manual {
 
     fn check(&self, _: &dyn System, rule: &Rule) -> Result<Change, Error> {
         let summary = format!("left to you: allow {}", rule.what());
-        Ok(Change { changed: false, summary, restore: Vec::new() })
+        Ok(Change { changed: false, summary })
     }
 
     fn ensure(&self, system: &dyn System, rule: &Rule) -> Result<Change, Error> {
@@ -548,11 +421,10 @@ pub fn moi_installed(system: &dyn System) -> bool {
     system.exists(Path::new(MOI_CONFIG))
 }
 
-/// The built-in manager called `name`: `host-firewall`, `ufw`, `nftables`, `moi` or `none`.
+/// The built-in manager called `name`: `ufw`, `nftables`, `moi` or `none`.
 #[must_use]
 pub fn named(name: &str) -> Option<Arc<dyn Manager>> {
     Some(match name {
-        "host-firewall" => Arc::new(HostFirewall::default()),
         "ufw" => Arc::new(Ufw),
         "nftables" => Arc::new(Nftables::default()),
         "moi" => Arc::new(Moi::default()),
@@ -561,8 +433,8 @@ pub fn named(name: &str) -> Option<Arc<dyn Manager>> {
     })
 }
 
-/// Finds out what manages this host's firewall: moi when it is installed, else a rules file of
-/// `host-firewall.service`, an active ufw, nftables — or nothing devbox knows.
+/// Finds out what manages this host's firewall: moi when it is installed, else an active ufw,
+/// nftables — or nothing devbox knows.
 #[must_use]
 pub fn detect(system: &dyn System) -> Arc<dyn Manager> {
     let answers = |program: &str, args: &[&str]| {
@@ -574,8 +446,6 @@ pub fn detect(system: &dyn System) -> Arc<dyn Manager> {
     };
     let name = if moi_installed(system) {
         "moi"
-    } else if system.exists(&HostFirewall::default().rules) {
-        "host-firewall"
     } else if answers("ufw", &["status"]).is_some_and(|status| status.starts_with("Status: active"))
     {
         "ufw"

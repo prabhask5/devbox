@@ -160,9 +160,6 @@ pub fn step_story(title: &str) -> (&'static str, u64) {
     match title {
         "Preflight" => ("Checking that this host has what devbox needs", 3),
         "Release" => ("Downloading devbox's release and installing it on this host", 30),
-        "Snapshots" => {
-            ("Taking a snapshot of the VM first, so that it can be put back as it was", 20)
-        }
         "Gateway user and keys" => ("Making the gateway's own user and its SSH keys", 3),
         "Secrets" => ("Storing the wake password and tokens, readable by root only", 2),
         "Incus instance" => (
@@ -288,6 +285,8 @@ fn github_token_needed(system: &dyn System, program: &str) -> Option<String> {
 /// it does and about how long it takes.
 struct Applying<'a> {
     out: &'a mut dyn Write,
+    /// The owner agreed that the instance that is not devbox's is set aside.
+    set_aside: bool,
     started: bool,
     /// The number of the last step, for `[3/13]`.
     steps: usize,
@@ -306,6 +305,10 @@ impl Applying<'_> {
 impl Confirm for Applying<'_> {
     fn confirm(&mut self, _: &Plan) -> bool {
         true
+    }
+
+    fn set_aside(&mut self, _: &str, _: &str) -> bool {
+        self.set_aside
     }
 
     fn progress(&mut self, step: &str) {
@@ -397,6 +400,26 @@ pub fn up(
     if let Some(why) = shown.stop {
         return Err(Failed::of("up", format!("{why}\nNothing was changed.")));
     }
+    // The one question about an instance that has devbox's name and is not devbox's. `--yes`
+    // does not answer it: a running machine of the owner's is stopped.
+    let mut set_aside = false;
+    if let Some(kept) = &planned.plan.set_aside {
+        let name = &planned.plan.desired.instance;
+        let question = format!(
+            "An instance named {name} exists, and devbox did not create it. Stop it, keep it as {kept} and create a new {name}? [y/N] "
+        );
+        set_aside = !flags.yes && front.agreed(&question);
+        if !set_aside {
+            return Err(Failed::of(
+                "up",
+                format!(
+                    "the instance {name} is not devbox's, and stays as it is. Run {} up on a terminal and agree, or pass --instance <other name>.
+Nothing was changed.",
+                    front.program
+                ),
+            ));
+        }
+    }
     let needs_wake = planned.plan.needs_wake_password;
     let changes = planned.changes > 0 || needs_wake || shown.changes > 0;
     if changes && !flags.yes && !front.agreed("Apply? [y/N] ") {
@@ -413,7 +436,7 @@ pub fn up(
     extras.prepare(&mut options, true, out);
     options.dry_run = false;
     let steps = planned.plan.steps.iter().map(|step| usize::from(step.number)).max().unwrap_or(0);
-    let mut applying = Applying { out, started: false, steps, task: None };
+    let mut applying = Applying { out, set_aside, started: false, steps, task: None };
     let applied = setup::up(system, &options, &mut applying);
     applying.end(applied.as_ref().map_or(true, |report| report.unverified.is_some()));
     let started = applying.started;
@@ -483,8 +506,8 @@ fn welcome(front: &Front<'_>, paths: &Paths, yes: bool, out: &mut dyn Write) {
 
 // -------------------------------------------------------------------------- down and update
 
-/// `down`: everything `up` changed on the host, back as it was (after a question, unless `yes`
-/// or a dry run).
+/// `down`: what `up` made on the host is removed (after a question, unless `yes` or a dry run).
+/// With `destroy` the VM is deleted too, once its name was typed: `yes` does not answer that.
 ///
 /// # Errors
 ///
@@ -495,14 +518,28 @@ pub fn down(
     yes: bool,
     out: &mut dyn Write,
 ) -> Result<Done, Failed> {
-    let question = "Undo what `devbox up` changed on this host (routing, firewall, config, Incus settings)? [y/N] ";
+    let question = "Remove what `devbox up` made on this host (the gateway, routing, the firewall rule, config)? [y/N] ";
     if !yes && !options.dry_run && !front.agreed(question) {
         let _ = writeln!(out, "Nothing was changed.");
         return Ok(Done::NOTHING);
     }
+    let mut options = options.clone();
+    if options.destroy
+        && !options.dry_run
+        && let Some(name) = setup::instance_name(front.system, &options.paths)
+    {
+        let question = format!(
+            "--destroy deletes the VM {name} with everything on it. Type its name to delete it: "
+        );
+        if (front.ask)(&question, false).is_none_or(|typed| typed.trim() != name) {
+            let _ = writeln!(out, "The name was not typed: the VM {name} is kept.");
+            options.destroy = false;
+        }
+    }
+    let options = &options;
     let task = ui::current()
-        .task(if options.dry_run { "Working out what to undo" } else { "Undoing what devbox up changed" })
-        .explain("Routing, firewall rules, config and Incus settings go back to what was saved before `up`")
+        .task(if options.dry_run { "Working out what to remove" } else { "Removing what devbox up made" })
+        .explain("The gateway and its units, the route, the firewall rule and devbox's config are removed")
         .expect(Duration::from_secs(if options.destroy { 30 } else { 10 }));
     let undone = setup::down(front.system, options);
     task.end(undone.is_ok(), "stopped");

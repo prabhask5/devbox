@@ -1,0 +1,50 @@
+{
+  "/etc/devbox/authorized_keys": [
+    416,
+    "ssh-ed25519 FAKEkeyFAKEkeyFAKEkey devbox up paired 2026-09-21\n"
+  ],
+  "/etc/devbox/devbox.toml": [
+    420,
+    "# Written by `devbox up`. The gateway picks up changes to this file by itself;\n# run `devbox up` again after changing what it set up (hosts, the VM's address, routing).\ndomain = \"example.com\"\ninstance = \"devbox\"\nversion = 1\n\n[firewall]\nmanager = \"none\"\n\n[gateway]\nlisten = \"172.18.0.1:8080\"\nssh_listen = \":2222\"\nsync_wait = \"90s\"\n\n[hosts]\ncode = \"code.example.com\"\nssh = \"devbox.example.com\"\n\n[monitor]\n\n[provision]\nagents = [\"claude\",\"opencode\"]\ncpu = 3\ndisk = \"60GiB\"\nimage = \"images:ubuntu/26.04/cloud\"\nmemory = \"5GiB\"\nuser = \"dev\"\n\n[routing]\nentrypoint = \"websecure\"\nfile = \"/etc/dokploy/traefik/dynamic/devbox.yml\"\nnetwork = \"dokploy-network\"\nprovider = \"traefik-file\"\nservice_url = \"http://172.18.0.1:8080\"\n\n[sleep]\nactivity_bytes_per_min = 4096\nidle = \"15m\"\nmin_up = \"5m\"\nmode = \"stateful\"\n\n[vm]\naddress = \"10.77.0.10\"\ncode_port = 8080\ndevbox = \"/usr/local/lib/devbox/releases/v2.0.0/devbox\"\nssh_host_key = \"ssh-ed25519 AAAAFAKEVMHOSTKEY\"\nssh_port = 22\n"
+  ],
+  "/etc/devbox/gateway.toml": [
+    420,
+    "# Written by `devbox up` from devbox.toml. The gateway picks up changes to this file by\n# itself, except to the listen addresses, which take a restart of devbox-gateway.service.\ninstance = \"devbox\"\nuser = \"dev\"\nversion = 1\n\n[http]\nhost = \"code.example.com\"\nlisten = \"172.18.0.1:8080\"\n\n[ntfy]\nwake = \"rex\"\n\n[sleep]\nactivity_bytes_per_min = 4096\nidle = \"15m\"\nmin_up = \"5m\"\nmode = \"stateful\"\n\n[ssh]\nlisten = \":2222\"\nwake_timeout = \"180s\"\n\n[vm]\naddress = \"10.77.0.10\"\ncode_port = 8080\ndevbox = \"/usr/local/lib/devbox/releases/v2.0.0/devbox\"\nssh_host_key = \"ssh-ed25519 AAAAFAKEVMHOSTKEY\"\nssh_port = 22\n\n[wake]\nsync_wait = \"90s\"\n"
+  ],
+  "/etc/devbox/ntfy.toml": [
+    384,
+    "# Written by `devbox up`: where pushes to your phone go. `devbox ntfy show` says how to\n# subscribe. On a public server the topic is the secret: keep this file private.\nversion = 1\nurl = \"https://ntfy.sh\"\ntopic = \"devbox-56789ABCDEFGHIJKLMNOPQ\"\n"
+  ],
+  "/etc/devbox/secrets.toml": [
+    384,
+    "# Written by `devbox up`. Rotate the password with `devbox password`.\nversion = 1\nwake_password_hash = '$argon2id$v=19$m=65536,t=3,p=1$cXJzdHV2d3h5ent8fX5/gA$lQUgRYd/yV/PljPix4WA+CiJUkxPpwkJ1Z5rUlnjiWM'\ncookie_secret = \"5152535455565758595a5b5c5d5e5f606162636465666768696a6b6c6d6e6f70\"\n"
+  ],
+  "/var/lib/devbox/backup/20260921T141320Z/manifest.json": [
+    384,
+    "{\n  \"files\": [\n    {\n      \"existed\": false,\n      \"path\": \"/etc/devbox/secrets.toml\"\n    },\n    {\n      \"existed\": false,\n      \"path\": \"/etc/devbox/devbox.toml\"\n    },\n    {\n      \"existed\": false,\n      \"path\": \"/etc/devbox/gateway.toml\"\n    },\n    {\n      \"existed\": false,\n      \"path\": \"/etc/devbox/ntfy.toml\"\n    },\n    {\n      \"existed\": false,\n      \"path\": \"/etc/systemd/system/devbox-gateway.service\"\n    },\n    {\n      \"existed\": false,\n      \"path\": \"/etc/systemd/system/devbox-update.service\"\n    },\n    {\n      \"existed\": false,\n      \"path\": \"/etc/systemd/system/devbox-update.timer\"\n    },\n    {\n      \"existed\": false,\n      \"path\": \"/etc/dokploy/traefik/dynamic/devbox.yml\"\n    }\n  ],\n  \"firewall\": null,\n  \"instance\": {\n    \"created\": true,\n    \"name\": \"devbox\"\n  },\n  \"reload\": [\n    [\n      \"systemctl\",\n      \"daemon-reload\"\n    ]\n  ],\n  \"undo\": [\n    [\n      \"userdel\",\n      \"devbox-gateway\"\n    ],\n    [\n      \"systemctl\",\n      \"disable\",\n      \"--now\",\n      \"devbox-gateway.service\",\n      \"devbox-update.timer\"\n    ]\n  ],\n  \"v\": 1\n}\n"
+  ],
+  "/var/lib/devbox/gateway/ssh/host_ed25519_key": [
+    384,
+    "FAKE private key\n"
+  ],
+  "/var/lib/devbox/gateway/ssh/host_ed25519_key.pub": [
+    420,
+    "ssh-ed25519 AAAAFAKEGATEWAYHOSTKEY devbox-gateway host key\n"
+  ],
+  "/var/lib/devbox/gateway/ssh/upstream_ed25519_key": [
+    384,
+    "FAKE private key\n"
+  ],
+  "/var/lib/devbox/gateway/ssh/upstream_ed25519_key.pub": [
+    420,
+    "ssh-ed25519 AAAAFAKEGATEWAYUPSTREAMKEY devbox-gateway\n"
+  ],
+  "/var/lib/devbox/pre-up-snapshot.json": [
+    420,
+    "{\"at\":1790000000000,\"instance\":\"devbox\",\"snapshot\":\"devbox-before-up-20260921-141320\",\"v\":1}\n"
+  ],
+  "/var/lib/devbox/provisioned.json": [
+    420,
+    "{\n  \"agents\": [\n    \"claude\",\n    \"opencode\"\n  ],\n  \"asked\": \"Host { dir: \\\"/usr/local/lib/devbox/current\\\", tag: \\\"v2.0.0\\\" }\",\n  \"gateway_release\": \"v2.0.0\",\n  \"host_release\": \"v2.0.0\",\n  \"instance\": \"devbox\",\n  \"ntfy\": \"03e3bef6931118ea\",\n  \"release\": \"v2.0.0\",\n  \"ssh\": {\n    \"from\": \"10.77.0.1\",\n    \"host_key\": \"ssh-ed25519 AAAAFAKEVMHOSTKEY\",\n    \"seeded\": true,\n    \"upstream\": \"ssh-ed25519 AAAAFAKEGATEWAYUPSTREAMKEY\"\n  },\n  \"stamp\": \"f6790d77c1cb48f5\",\n  \"user\": \"dev\"\n}\n"
+  ]
+}

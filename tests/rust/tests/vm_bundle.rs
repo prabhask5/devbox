@@ -27,7 +27,7 @@ impl Vm {
         // stand-ins still in front. What root keeps in its temporary directories is root's
         // alone: the user cannot open a file there, and a command that names one fails as it
         // does in a real VM.
-        vm.stub("sudo", "for arg in \"$@\"; do case \"$arg\" in \"$TMPDIR\"/*) echo \"$arg: Permission denied\" >&2; exit 1 ;; esac; done\nshift 3\n[ \"$1\" = env ] && shift\nwhile case \"$1\" in *=*) true ;; *) false ;; esac; do\n  case \"$1\" in PATH=*) export PATH=\"$STUBS:${1#PATH=}:$REAL_PATH\" ;; *) export \"$1\" ;; esac\n  shift\ndone\nexport HOME=\"$FAKE_HOME\"\nexec \"$@\"");
+        vm.stub("sudo", "for arg in \"$@\"; do case \"$arg\" in \"$TMPDIR\"/*) echo \"$arg: Permission denied\" >&2; exit 1 ;; esac; done\nshift 3\n[ \"$1\" = env ] && shift\nwhile case \"$1\" in *=*) true ;; *) false ;; esac; do\n  case \"$1\" in PATH=*) path=$(printf %s \"${1#PATH=}\" | sed 's#:/usr/local/bin:#:#'); export PATH=\"$STUBS:$path:$REAL_PATH\" ;; *) export \"$1\" ;; esac\n  shift\ndone\nexport HOME=\"$FAKE_HOME\"\nexec \"$@\"");
         vm.stub("getent", "echo \"dev:x:1000:1000::$FAKE_HOME:/bin/bash\"");
         vm.stub("id", "echo 1000");
         vm.stub("dpkg", "echo amd64");
@@ -81,7 +81,18 @@ impl Vm {
 
     /// Runs a script of the bundle as root would; returns whether it succeeded and what it printed.
     fn run(&self, script: &str) -> (bool, String) {
-        let real_path = std::env::var("PATH").unwrap();
+        // The machine's own programs, but not its agents: where the tests run in a devbox VM they
+        // are installed, in the user's directory and linked into /usr/local/bin, and the
+        // installer would find them and install none.
+        let agent_in = |dir: &str| {
+            ["claude", "codex", "opencode"].iter().any(|agent| Path::new(dir).join(agent).exists())
+        };
+        let real_path = std::env::var("PATH")
+            .unwrap()
+            .split(':')
+            .filter(|dir| !agent_in(dir))
+            .collect::<Vec<_>>()
+            .join(":");
         let output = Command::new("bash")
             .arg(self.path("bundle").join(script))
             .env("PATH", format!("{}:{real_path}", self.path("stubs").display()))
@@ -256,7 +267,6 @@ fn the_installer_puts_everything_in_its_place_and_can_be_run_again() {
     ] {
         assert!(calls.contains(call), "{call}\n{calls}");
     }
-    assert!(!calls.contains("devbox-hub"), "{calls}");
     assert!(
         calls.contains("@openai/codex") && !calls.contains("opencode-ai"),
         "only the agents that were asked for"
@@ -581,94 +591,4 @@ fn the_release_is_downloaded_checked_and_unpacked_when_the_host_brought_no_binar
     other.stub("sha256sum", "if [ -x /usr/bin/sha256sum ]; then exec /usr/bin/sha256sum \"$@\"; else exec shasum -a 256 \"$@\"; fi");
     let (ok, out) = other.run("install.sh");
     assert!(!ok && !other.home(".local/lib/devbox/releases/v1.2.3/devbox").exists(), "{out}");
-}
-
-/// A VM that ran devbox v1: its hub, tmux and update units, and its hooks in the agents'
-/// settings next to the owner's own (as v1's `devbox-hub hooks install` merged them).
-fn with_v1(vm: &Vm) {
-    for unit in [
-        "devbox-hub.service",
-        "devbox-tmux.service",
-        "devbox-update.service",
-        "devbox-update.timer",
-    ] {
-        vm.write(
-            &format!("home/.config/systemd/user/{unit}"),
-            &format!("[Unit]\nDescription=v1 {unit}\n"),
-        );
-    }
-    let hub = |event: &str| {
-        format!(
-            r#"{{"matcher": "", "hooks": [{{"type": "command", "command": "/home/dev/.local/lib/devbox/current/devbox-hub event claude {event}", "timeout": 5}}]}}"#
-        )
-    };
-    vm.write(
-        "home/.claude/settings.json",
-        &format!(
-            r#"{{"model": "opus", "hooks": {{"PreToolUse": [{{"matcher": "Bash", "hooks": [{{"type": "command", "command": "~/bin/audit-bash.sh"}}]}}, {}], "Stop": [{{"matcher": "", "hooks": [{{"type": "command", "command": "/old/path/devbox-hub event claude Stop", "timeout": 5}}, {{"type": "command", "command": "say done"}}]}}], "Notification": [{}]}}}}"#,
-            hub("PreToolUse"),
-            hub("Notification")
-        ),
-    );
-    vm.write("home/.codex/hooks.json", &format!(r#"{{"hooks": {{"Stop": [{}]}}}}"#, hub("Stop")));
-    vm.write(
-        "home/.config/opencode/plugins/devbox.js",
-        "// relay to /home/dev/.local/lib/devbox/current/devbox-hub\n",
-    );
-}
-
-#[test]
-fn what_v1_ran_in_the_vm_is_turned_off_and_kept_and_the_owners_own_settings_stay() {
-    let vm = provisioned();
-    with_v1(&vm);
-    let before = vm.read(".claude/settings.json");
-    let (ok, out) = vm.run("install.sh");
-    assert!(ok, "{out}");
-
-    // The hub and the update timer stop; tmux, where agents may still run, is only disabled.
-    let calls = vm.calls();
-    for unit in ["devbox-hub.service", "devbox-update.timer", "devbox-update.service"] {
-        assert!(calls.contains(&format!("systemctl --user disable --now {unit}\n")), "{calls}");
-    }
-    assert!(calls.contains("systemctl --user disable devbox-tmux.service\n"), "{calls}");
-    assert!(!calls.contains("disable --now devbox-tmux.service"), "{calls}");
-    let v1 = ".local/state/devbox/v1";
-    for unit in [
-        "devbox-hub.service",
-        "devbox-tmux.service",
-        "devbox-update.service",
-        "devbox-update.timer",
-    ] {
-        assert!(
-            !vm.home(&format!(".config/systemd/user/{unit}")).exists(),
-            "{unit} is still a unit"
-        );
-        assert_eq!(vm.read(&format!("{v1}/{unit}")), format!("[Unit]\nDescription=v1 {unit}\n"));
-    }
-
-    // The hub's hooks are out; the owner's hooks and settings are as they were, and Remote Control is on.
-    let settings: serde_json::Value =
-        serde_json::from_str(&vm.read(".claude/settings.json")).unwrap();
-    assert_eq!(
-        settings,
-        serde_json::json!({
-            "model": "opus",
-            "remoteControlAtStartup": true,
-            "hooks": {
-                "PreToolUse": [{"matcher": "Bash", "hooks": [{"type": "command", "command": "~/bin/audit-bash.sh"}]}],
-                "Stop": [{"matcher": "", "hooks": [{"type": "command", "command": "say done"}]}]
-            }
-        })
-    );
-    assert_eq!(vm.read(&format!("{v1}/claude-settings.json")), before);
-    let codex: serde_json::Value = serde_json::from_str(&vm.read(".codex/hooks.json")).unwrap();
-    assert_eq!(codex, serde_json::json!({}));
-    assert!(!vm.home(".config/opencode/plugins/devbox.js").exists());
-    assert!(vm.home(&format!("{v1}/opencode-devbox.js")).exists());
-    assert!(out.contains("v1: devbox-hub.service is off, kept in "), "{out}");
-
-    // Again: nothing more to do, and the backups are the originals still.
-    let (ok, out) = vm.run("install.sh");
-    assert!(ok && !out.contains("v1: "), "{out}");
-    assert_eq!(vm.read(&format!("{v1}/claude-settings.json")), before);
 }
