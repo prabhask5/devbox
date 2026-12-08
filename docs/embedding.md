@@ -4,7 +4,7 @@ Everything the `devbox` command does on a host is a Rust library, published as t
 
 | Crate | What |
 |---|---|
-| `devbox-core` | `up`, `down`, `status`, `doctor`, `password`, `ssh keys`, `ssh status`; the same commands as a person runs them (`commands`) and the terminal they are shown on (`ui`); the config files; the Incus client |
+| `devbox-core` | `up`, `down`, `status`, `doctor`, `password`, `ssh keys`, `ssh status`; the same commands as a person runs them (`commands`), the questions they ask (`ask`) and the terminal they are shown on (`ui`); the config files; the Incus client |
 | `devbox-sync` | the repo sync ([sync.md](sync.md)) |
 | `devbox-context` | the developer context ([context.md](context.md)) |
 
@@ -14,7 +14,7 @@ Everything the `devbox` command does on a host is a Rust library, published as t
 
 ```rust
 up(sys, &UpOptions, &mut dyn Confirm) -> Result<UpReport>
-down(sys, &DownOptions) -> Result<DownReport>          // with dry_run: the plan of a down
+down(sys, &DownOptions) -> Result<DownReport>          // with dry_run: what would be removed, and what stays
 status(sys, &StatusOptions) -> Result<StatusReport>
 doctor(sys, &StatusOptions) -> DoctorReport            // a check that fails is a result, not an error
 password(sys, &PasswordOptions) -> Result<PasswordReport>
@@ -22,7 +22,7 @@ password(sys, &PasswordOptions) -> Result<PasswordReport>
 
 Reports are plain data (`serde::Serialize`). `render::human(&report)` and `render::json(&report)` make the text the `devbox` command prints, so an embedder's output is byte-identical; `render::plan` and `render::outcome` are the two halves of an `up` for a caller that shows the plan before applying it. Neither the library nor the renderers print, read standard input, parse arguments or exit.
 
-**Nothing in `setup` prompts.** Passwords are fields of `UpOptions` (`None` keeps the stored hash, or fails with "needs a password" when there is none). Agreement to a plan goes through the `Confirm` trait (`confirm(&mut self, &Plan) -> bool`, and `progress(&mut self, step)` as each step starts); `setup::Yes` agrees to everything, and a plan that changes nothing is not put to it. When `/etc/devbox` already holds config and secrets, `up` needs no input at all and rebuilds the VM from the `[provision]` section. That is how a restored server gets its devbox back.
+**Nothing in `setup` prompts.** Passwords are fields of `UpOptions` (`None` keeps the stored hash, or fails with "needs a password" when there is none). Agreement to a plan goes through the `Confirm` trait (`confirm(&mut self, &Plan) -> bool`, and `progress(&mut self, step)` as each step starts); `setup::Yes` agrees to everything, and a plan that changes nothing is not put to it. When `/etc/devbox` already holds config and secrets, `up` needs no input at all and rebuilds the VM from the `[provision]` section. That is how a restored server gets its devbox back. `down` removes what `up` made and keeps the VM; `DownOptions::delete_vm` deletes it too, and `DownReport::vm` names it, so that your command can ask its owner first. An instance with devbox's name that devbox did not make stops `up`; `UpOptions::set_aside` is the owner's agreement to have it renamed `<name>-old`, which only an answer at a terminal should set.
 
 **The commands as a person runs them** are in `devbox_core::commands`, so an embedder offers exactly what `devbox` offers, questions, live progress and text included:
 
@@ -32,7 +32,9 @@ down(&Front, &DownOptions, yes, out)     update(&Front, &UpdateOptions, (yes, js
 status / doctor / ntfy / ssh_keys / ssh_connect / ssh_status / password
 ```
 
-`Front` is the `System`, the command as your owner types it (`"moi devbox"`, in every "run …" the commands print) and a function that asks a question (`ask_on_terminal` is devbox's). `UpExtras` is your part around `up`: `prepare` (options before the plan and after agreement), `plan` (change the shown plan, add your own changes, or a reason not to apply) and `applied` (after devbox's part); `NoExtras` adds nothing. `Done { code, changed }` says whether the host changed. To look like `devbox` on a terminal, install `devbox_core::ui` once at your real entry: `ui::install(Ui::new(Style::detect("<your program>", …), Box::new(stderr)))`; `<YOUR PROGRAM>_PLAIN=1` then turns it off. Without that nothing is drawn, so tests stay plain.
+`Front` is the `System`, the command as your owner types it (`"moi devbox"`, in every "run …" the commands print) and a function that asks a question (`ask_on_terminal` is devbox's). `commands::up` asks for the settings no option gave (domain, user, dotfiles, the size of a new VM) and whether to set a foreign instance aside, and `commands::down` asks about the VM by name, all through that function; with `yes` or a dry run nothing is asked. `UpExtras` is your part around `up`: `prepare` (options before the plan and after agreement), `plan` (change the shown plan, add your own changes, or a reason not to apply) and `applied` (after devbox's part); `NoExtras` adds nothing. `Done { code, changed }` says whether the host changed. To look like `devbox` on a terminal, install `devbox_core::ui` once at your real entry: `ui::install(Ui::new(Style::detect("<your program>", …), Box::new(stderr)))`; `<YOUR PROGRAM>_PLAIN=1` then turns it off. Without that nothing is drawn, so tests stay plain.
+
+**Questions of your own** can be put the same way. `devbox_core::ask` has the helpers `up` uses: a `Question` (what it is, where its value is found, what it is now, what is off when skipped, a check), `ask::one` (asked until the answer works; Enter keeps the value or skips), `ask::each` (one after the other with "2 of 4", and `back`) and `ask::review` (one line with what is set; a name changes that one). They touch no terminal: each takes the function that puts a question (`ask::Put`, the shape of `Front::ask`).
 
 **All access to the machine goes through one trait**, `devbox_core::system::System`:
 
@@ -47,7 +49,7 @@ status / doctor / ntfy / ssh_keys / ssh_connect / ssh_status / password
 
 **Incus is spoken over a connection you provide**: a small blocking HTTP/1.1 client on `System::connect_unix`. There is no HTTP crate, no TLS stack and no async runtime in the dependency tree; GitHub is asked through `curl` and git through `git`, both run through `System`.
 
-**The firewall is a trait.** `devbox_core::firewall::Manager` has `check` (changes nothing; it is what the plan shows), `ensure`, `remove` and `describe`. The built-in managers cover a rules file for `iptables-restore`, ufw and nftables. Pass your own in `UpOptions::firewall_manager` and `DownOptions::firewall_manager`, and devbox runs no firewall command and edits no firewall file.
+**The firewall is a trait.** `devbox_core::firewall::Manager` has `check` (changes nothing; it is what the plan shows), `ensure`, `remove` and `describe`. The built-in managers are ufw, nftables, `moi` (moi's rules file, applied by moi) and `none`. Pass your own in `UpOptions::firewall_manager` and `DownOptions::firewall_manager`, and devbox runs no firewall command and edits no firewall file.
 
 **Errors** are `thiserror` enums, `Send + Sync + 'static`, and every message a person may see says what to do next. No `anyhow`, no panics on bad input.
 
@@ -58,6 +60,26 @@ Besides the standard library: `serde`, `serde_json`, `toml`, `thiserror` and `ar
 ## Versions
 
 The crates are versioned on their own, apart from devbox's releases. While they are `0.x`, a minor version may break the API: pin `devbox-core = "0.<minor>"`. Breaking changes are named in the release notes.
+
+**0.7.0** (devbox sets up its own things and asks for what it needs):
+
+| Removed | Instead |
+|---|---|
+| `UpOptions::adopt` | an instance is devbox's when `devbox.toml` names it or it carries `user.devbox`; one that is not stops `up`, or is set aside with `UpOptions::set_aside` |
+| `UpOptions::no_snapshot`, `keep_snapshot_schedule` | the snapshot before a change is always taken; Incus's snapshot schedule is not touched |
+| `DownOptions::destroy` | `DownOptions::delete_vm` |
+| `firewall::Restore`, `Change::restore` | `Change { changed, summary }`: `down` removes the rule and restores nothing |
+| `firewall::HostFirewall`, and `"host-firewall"` in `firewall::named` | `ufw`, `nftables`, `moi`, `none`, or your own `Manager` |
+| `setup::files::OLD_RULE_COMMENT` | rules are devbox's by `RULE_COMMENT` only |
+
+| Added | |
+|---|---|
+| `devbox_core::ask` | `Put`, `Question`, `Answer`, `one`, `each`, `review` |
+| `UpOptions::set_aside`, `ssh_port`, `http_port` | |
+| `DownOptions::delete_vm`; `DownReport::kept`, `DownReport::vm` | |
+| `Incus::rename` | |
+
+`commands::up` and `commands::down` ask more than they did (above); their signatures are unchanged.
 
 ## What else a tool on the same server can rely on
 
