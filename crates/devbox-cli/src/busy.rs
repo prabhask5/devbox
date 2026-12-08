@@ -509,8 +509,7 @@ impl Machine<'_> {
         let dir = self
             .system
             .read_link(&self.options.proc.join(first.pid.to_string()).join("cwd"))
-            .map(|path| self.shown(&path))
-            .unwrap_or_default();
+            .map_or_default(|path| self.shown(&path));
         #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
         let uptime = self.uptime as u64;
         Some(Program {
