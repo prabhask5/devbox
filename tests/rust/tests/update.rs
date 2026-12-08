@@ -166,7 +166,7 @@ fn the_timers_update_waits_until_nothing_runs_in_the_vm() {
     let began = system.monotonic();
     let report = update::update(&system, &options()).unwrap();
     assert_eq!(report.outcome, UpdateOutcome::Updated, "{:?}", report.done);
-    let waited = (system.monotonic() - began).as_secs() / 60;
+    let waited = system.monotonic().saturating_sub(began).as_secs() / 60;
     assert_eq!(waited, 135, "looks every minute, and goes on at the first quiet one");
     assert_eq!(current(&system), "releases/v2.1.0");
     // The monitor hears at once, so a long wait is not a missing report.
@@ -194,7 +194,7 @@ fn what_begins_during_the_download_is_waited_for_too() {
     let began = system.monotonic();
     let report = update::update(&system, &options()).unwrap();
     assert_eq!(report.outcome, UpdateOutcome::Updated);
-    assert!(system.monotonic().checked_sub(began).unwrap().as_secs() >= 29 * 60);
+    assert!(system.monotonic().saturating_sub(began).as_secs() >= 29 * 60);
     assert_eq!(ran(&system, "/usr/local/lib/devbox/current/devbox").len(), 1);
 }
 
@@ -207,7 +207,7 @@ fn a_vm_at_work_all_day_is_left_alone_and_the_next_run_tries_again() {
     let began = system.monotonic();
     let report = update::update(&system, &options()).unwrap();
     assert_eq!((report.outcome, report.ok()), (UpdateOutcome::Waiting, true));
-    assert_eq!((system.monotonic() - began).as_secs(), 20 * 3600);
+    assert_eq!(system.monotonic().saturating_sub(began).as_secs(), 20 * 3600);
     assert_eq!(current(&system), "releases/v2.0.0");
     assert_eq!(
         devbox_core::render::human(&report),
@@ -226,7 +226,7 @@ fn a_sleeping_vm_and_a_person_who_asks_are_not_waited_for() {
         if !person {
             system.set_env("DEVBOX_UPDATE_WAIT", "1");
             system.incus(|incus| {
-                incus.instances.get_mut("devbox").unwrap().status = "Stopped".to_owned()
+                incus.instances.get_mut("devbox").unwrap().status = "Stopped".to_owned();
             });
         }
         let began = system.monotonic();
