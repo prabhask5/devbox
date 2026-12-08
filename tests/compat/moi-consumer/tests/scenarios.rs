@@ -195,7 +195,7 @@ fn moi_drives_up_status_doctor_and_down_through_its_own_host() {
     assert_eq!(render::json(&doctor), golden("doctor-healthy.json"));
     assert_eq!(render::human(&doctor), golden("doctor-healthy.txt"));
 
-    // The plan of a down: what would be undone, with nothing undone.
+    // The plan of a down: what would be removed, with nothing removed.
     let before = moi.machine.files();
     let down =
         setup::down(&system, &DownOptions { dry_run: true, ..DownOptions::default() }).unwrap();
@@ -203,18 +203,20 @@ fn moi_drives_up_status_doctor_and_down_through_its_own_host() {
         down.done,
         [
             "run systemctl disable --now devbox-gateway.service devbox-update.timer",
+            "remove /etc/systemd/system/devbox-gateway.service",
+            "remove /etc/systemd/system/devbox-update.service",
+            "remove /etc/systemd/system/devbox-update.timer",
+            "run systemctl daemon-reload",
+            "remove /etc/dokploy/traefik/dynamic/devbox.yml",
+            "the firewall is yours: stop allowing tcp 2222 from anywhere, tcp 172.18.0.1:8080 from 172.18.0.0/16",
+            "take the gateway's SSH key out of devbox",
+            "kept the instance devbox: a later `devbox up` uses it again (delete it with `devbox down --destroy`)",
             "run userdel devbox-gateway",
             "remove /etc/devbox/secrets.toml",
             "remove /etc/devbox/devbox.toml",
             "remove /etc/devbox/gateway.toml",
             "remove /etc/devbox/ntfy.toml",
-            "remove /etc/systemd/system/devbox-gateway.service",
-            "remove /etc/systemd/system/devbox-update.service",
-            "remove /etc/systemd/system/devbox-update.timer",
-            "remove /etc/dokploy/traefik/dynamic/devbox.yml",
-            "run systemctl daemon-reload",
-            "take the gateway's SSH key out of devbox",
-            "kept the instance devbox, which `devbox up` created (delete it with `devbox down --destroy`)",
+            "remove /var/lib/devbox/provisioned.json",
         ]
     );
     assert_eq!(moi.machine.files(), before);
