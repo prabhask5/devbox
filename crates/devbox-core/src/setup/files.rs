@@ -10,9 +10,6 @@ use crate::firewall::Allow;
 
 /// The comment that marks devbox's firewall rules, in every manager's format.
 pub const RULE_COMMENT: &str = "devbox: gateway";
-/// The comment of the rule an earlier devbox had (containers to the VM), taken out wherever
-/// devbox writes its rules now.
-pub const OLD_RULE_COMMENT: &str = "devbox: proxies to VM";
 
 /// A config as TOML: the top-level values, then one table per object. `config` is the resolved
 /// file as JSON, so every setting is written out and nothing depends on a default.
@@ -151,13 +148,15 @@ pub fn existing_router(yaml: &str, host: &str) -> Option<RouterSettings> {
     Some(settings)
 }
 
+/// How the routing file `up` writes begins, which is how one devbox wrote is known.
+pub(crate) const ROUTES_MARK: &str = "# Written by `devbox up`";
+
 /// The Traefik dynamic file that routes the editor's host to the gateway. SSH does not go
 /// through Traefik: it reaches the gateway's own port.
 #[must_use]
 pub fn traefik_routes(code_host: &str, service_url: &str, settings: &RouterSettings) -> String {
     let mut out =
-        "# Written by `devbox up`: the editor, through the devbox gateway.\nhttp:\n  routers:\n"
-            .to_owned();
+        format!("{ROUTES_MARK}: the editor, through the devbox gateway.\nhttp:\n  routers:\n");
     let _ = writeln!(out, "    devbox-code:\n      rule: Host(`{code_host}`)\n      entryPoints:");
     for entry_point in &settings.entry_points {
         let _ = writeln!(out, "        - {entry_point}");
@@ -181,10 +180,10 @@ pub fn traefik_routes(code_host: &str, service_url: &str, settings: &RouterSetti
     out
 }
 
-/// Whether a line of a rules file is devbox's, now or from before.
+/// Whether a line of a rules file is devbox's.
 #[must_use]
 pub fn is_ours(line: &str) -> bool {
-    line.contains(RULE_COMMENT) || line.contains(OLD_RULE_COMMENT)
+    line.contains(RULE_COMMENT)
 }
 
 /// One of devbox's rules in iptables-restore's format.
@@ -409,10 +408,10 @@ mod tests {
         }
     }
 
-    const RULES: &str = "*nat\n:POSTROUTING ACCEPT [0:0]\nCOMMIT\n*filter\n:INPUT DROP [0:0]\n:DOCKER-USER - [0:0]\n-A INPUT -i lo -j ACCEPT\n-A INPUT -p tcp --dport 22 -j ACCEPT\n-A DOCKER-USER -s 172.16.0.0/12 -d 10.77.0.10/32 -p tcp -m multiport --dports 22,8080 -m comment --comment \"devbox: proxies to VM\" -j ACCEPT\n-A DOCKER-USER -i incusbr0 -j ACCEPT\nCOMMIT\n";
+    const RULES: &str = "*nat\n:POSTROUTING ACCEPT [0:0]\nCOMMIT\n*filter\n:INPUT DROP [0:0]\n:DOCKER-USER - [0:0]\n-A INPUT -i lo -j ACCEPT\n-A INPUT -p tcp --dport 22 -j ACCEPT\n-A DOCKER-USER -i incusbr0 -j ACCEPT\nCOMMIT\n";
 
     #[test]
-    fn the_rules_go_first_in_input_and_the_old_rule_goes() {
+    fn the_rules_go_first_in_input_and_nothing_else_changes() {
         let written = iptables_rules(RULES, &[ssh(), http()]);
         assert_eq!(
             written,
@@ -425,10 +424,7 @@ mod tests {
         assert!(moved.contains("--dport 2200 ") && !moved.contains("--dport 2222 "), "{moved}");
         assert!(!moved.contains("--dport 8080 -m comment"), "{moved}");
         // None at all: what is left is what was there, without devbox's.
-        assert_eq!(
-            iptables_rules(&written, &[]),
-            RULES.replace("-A DOCKER-USER -s 172.16.0.0/12 -d 10.77.0.10/32 -p tcp -m multiport --dports 22,8080 -m comment --comment \"devbox: proxies to VM\" -j ACCEPT\n", "")
-        );
+        assert_eq!(iptables_rules(&written, &[]), RULES);
     }
 
     #[test]
@@ -453,10 +449,6 @@ mod tests {
         ];
         assert_eq!(ufw_parse(shown[0]).unwrap(), ufw_args(&ssh()));
         assert_eq!(ufw_parse(shown[1]).unwrap(), ufw_args(&http()));
-        assert_eq!(
-            ufw_parse("ufw route allow from 172.16.0.0/12 to 10.77.0.10 port 22,8080 proto tcp comment 'devbox: proxies to VM'").unwrap()[..3],
-            ["route", "allow", "from"]
-        );
         assert_eq!(ufw_parse("Added user rules (see 'ufw status' for running firewall):"), None);
     }
 

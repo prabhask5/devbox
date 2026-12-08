@@ -4,12 +4,13 @@
 use std::cell::RefCell;
 use std::io::Write;
 use std::process::ExitCode;
+use std::rc::Rc;
 
 use devbox_core::commands::{self, Front, NoExtras, Shown, UpExtras, UpFlags};
 use devbox_core::fake::FakeSystem;
-use devbox_core::setup::{self, SecretString, UpOptions, UpReport, Yes};
+use devbox_core::setup::{self, DownOptions, SecretString, UpOptions, UpReport, Yes};
 use devbox_core::system::Output;
-use devbox_tests::hosts::dokploy;
+use devbox_tests::hosts::{dokploy, stranger};
 
 fn fresh() -> UpOptions {
     UpOptions {
@@ -48,6 +49,12 @@ impl Person {
         self.asked.borrow_mut().push(question.to_owned());
         self.answers.borrow_mut().pop().map(str::to_owned)
     }
+}
+
+/// Someone who agrees to what is asked with [y/N] and takes what is proposed everywhere else.
+#[allow(clippy::unnecessary_wraps)] // the shape `Front::ask` takes
+fn agreeing(question: &str, _secret: bool) -> Option<String> {
+    Some(if question.ends_with("[y/N] ") { "y" } else { "" }.to_owned())
 }
 
 /// An embedder's part around `up`, as moi's DNS record and monitor are: it records what it was
@@ -104,7 +111,7 @@ fn devbox_up_is_the_shared_flow_with_nothing_added() {
 fn an_embedder_adds_to_the_plan_and_runs_its_part_after_devboxs() {
     let system = dokploy();
     setup::up(&system, &fresh(), &mut Yes).unwrap();
-    let ask = |_: &str, _: bool| Some("y".to_owned());
+    let ask = agreeing;
     let front = Front { system: &system, program: "moi devbox", ask: &ask };
 
     // devbox has nothing to change; the embedder's one change is still asked about and applied.
@@ -124,7 +131,7 @@ fn an_embedder_adds_to_the_plan_and_runs_its_part_after_devboxs() {
 fn an_embedders_reason_not_to_apply_is_shown_and_stops_up_before_anything_changes() {
     let system = dokploy();
     let before = system.files();
-    let ask = |_: &str, _: bool| Some("y".to_owned());
+    let ask = agreeing;
     let front = Front { system: &system, program: "moi devbox", ask: &ask };
     let mut embedder =
         Embedder { stop: Some("no token for the DNS record".to_owned()), ..Embedder::default() };
@@ -143,8 +150,9 @@ fn an_embedders_reason_not_to_apply_is_shown_and_stops_up_before_anything_change
 #[test]
 fn what_a_command_tells_the_owner_to_run_is_typed_as_the_program_is() {
     let system = dokploy();
-    // No GitHub token: Enter; apply: y; the test push did not arrive: n; no Rex key: Enter.
-    let person = Person::answering(&["", "y", "n", ""]);
+    // The user, the dotfiles and the size as proposed: Enter; no GitHub token: Enter; apply: y;
+    // the test push did not arrive: n; no Rex key: Enter.
+    let person = Person::answering(&["", "", "", "", "y", "n", ""]);
     let ask = |question: &str, secret: bool| person.ask(question, secret);
     let front = Front { system: &system, program: "moi devbox", ask: &ask };
     let mut out = Vec::new();
@@ -182,7 +190,7 @@ fn behind_access(system: &FakeSystem) {
 fn a_public_path_that_does_not_answer_yet_still_lets_the_embedder_do_its_part() {
     let system = dokploy();
     behind_access(&system);
-    let ask = |_: &str, _: bool| Some("y".to_owned());
+    let ask = agreeing;
     let front = Front { system: &system, program: "moi devbox", ask: &ask };
     let mut embedder = Embedder::default();
     let mut out = Vec::new();
@@ -209,4 +217,191 @@ fn a_public_path_that_does_not_answer_yet_still_lets_the_embedder_do_its_part() 
         report.contains("https://code.example.com/__devbox/health is behind Cloudflare Access: its sign-in page answers"),
         "{report}"
     );
+}
+
+/// A terminal as its owner sees it: what a command prints and what it asks, in order, with
+/// each answer where it was typed. The answers come from a list.
+#[derive(Clone, Default)]
+struct Screen {
+    shown: Rc<RefCell<Vec<u8>>>,
+    answers: Rc<RefCell<Vec<&'static str>>>,
+}
+
+impl Write for Screen {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        self.shown.borrow_mut().extend_from_slice(bytes);
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+impl Screen {
+    fn answering(answers: &[&'static str]) -> Self {
+        Self {
+            shown: Rc::default(),
+            answers: Rc::new(RefCell::new(answers.iter().rev().copied().collect())),
+        }
+    }
+
+    /// Puts a question and types the next answer; a secret is not echoed.
+    fn ask(&self, question: &str, secret: bool) -> Option<String> {
+        let answer = self.answers.borrow_mut().pop()?;
+        let typed = if secret { "" } else { answer };
+        self.shown.borrow_mut().extend_from_slice(format!("{question}{typed}\n").as_bytes());
+        Some(answer.to_owned())
+    }
+
+    /// What is on the screen, which is the golden file `name`; every answer was used.
+    fn is(&self, name: &str) -> String {
+        let actual = String::from_utf8(self.shown.borrow().clone()).unwrap();
+        let path = format!("tests/fixtures/commands/{name}");
+        if std::env::var_os("UPDATE_GOLDEN").is_some() {
+            std::fs::write(devbox_tests::repo(&path), &actual).unwrap();
+        }
+        assert_eq!(actual, devbox_tests::read(&path), "{path}");
+        assert!(self.answers.borrow().is_empty(), "not asked: {:?}", self.answers.borrow());
+        actual
+    }
+}
+
+fn up_on(system: &FakeSystem, screen: &Screen, options: UpOptions) -> commands::Done {
+    let ask = |question: &str, secret: bool| screen.ask(question, secret);
+    let front = Front { system, program: "devbox", ask: &ask };
+    let mut out = screen.clone();
+    commands::up(&front, options, &UpFlags::default(), &mut NoExtras, &mut out).unwrap()
+}
+
+/// ARCHITECTURE.md § Setup, questions: the first `up` at a terminal asks for each setting no
+/// flag gave, one after the other and before the plan. An answer that does not work is asked
+/// for again with the reason, and `back` returns to the question before.
+#[test]
+fn the_first_up_asks_for_every_setting_before_the_plan() {
+    let system = dokploy();
+    let before = system.files();
+    let screen = Screen::answering(&[
+        "nope",                        // the domain: not one
+        "Example.com",                 // the domain
+        "",                            // the user: the one who ran sudo
+        "back",                        // at the dotfiles: the user again
+        "root",                        // refused
+        "dev",                         // the user
+        "dotfiles",                    // not a URL
+        "git@github.com:dev/dotfiles", // the dotfiles
+        "2 4",                         // the size: no disk
+        "2 4 40",                      // the size
+        "",                            // no GitHub token
+        "n",                           // the plan is not applied
+    ]);
+    let done = up_on(&system, &screen, UpOptions::default());
+    assert_eq!(done, commands::Done { code: 0, changed: false });
+    let said = screen.is("up-first-run.txt");
+    // Every setting was asked before the plan, and the plan is made of the answers.
+    let plan = said.split_once("\n 1. Preflight\n").unwrap().1;
+    assert!(!plan.contains(" of 4 · "), "{plan}");
+    for line in [
+        "+ create devbox: images:ubuntu/26.04/cloud, 2 CPU, 4GiB memory, 40GiB disk,",
+        "+ clone git@github.com:dev/dotfiles into ~/dotfiles",
+        "+ write /etc/devbox/devbox.toml: code.example.com → devbox",
+    ] {
+        assert!(plan.contains(line), "{line}\n{plan}");
+    }
+    assert!(said.ends_with("Nothing was changed.\n"), "{said}");
+    assert_eq!(system.files(), before);
+
+    // A setting a flag gave is not asked for; the others keep their places.
+    let screen = Screen::answering(&["", "", "", "", "n"]);
+    up_on(&system, &screen, fresh());
+    let said = String::from_utf8(screen.shown.borrow().clone()).unwrap();
+    assert!(
+        said.starts_with("\n1 of 3 · The user in the VM\n") && !said.contains("The domain"),
+        "{said}"
+    );
+}
+
+/// On a host that is set up, `up` shows what is set on one line: a name changes that one,
+/// Enter goes on. With `--yes` and for a dry run nothing is asked.
+#[test]
+fn a_later_up_shows_what_is_set_and_changes_what_is_named() {
+    let system = dokploy();
+    setup::up(&system, &fresh(), &mut Yes).unwrap();
+    let before = system.files();
+    let screen = Screen::answering(&[
+        "colour",                      // not a setting
+        "dotfiles",                    // the one to change
+        "git@github.com:dev/dotfiles", // its new value
+        "",                            // go on
+        "",                            // no GitHub token
+        "n",                           // the plan is not applied
+    ]);
+    up_on(&system, &screen, UpOptions::default());
+    let said = screen.is("up-later-run.txt");
+    assert!(said.contains("+ clone git@github.com:dev/dotfiles into ~/dotfiles"), "{said}");
+    assert_eq!(system.files(), before);
+
+    // Enter alone: nothing is changed, and nothing is left to apply.
+    let screen = Screen::answering(&["", ""]);
+    let done = up_on(&system, &screen, UpOptions::default());
+    assert_eq!(done, commands::Done { code: 0, changed: false });
+    assert!(screen.answers.borrow().is_empty());
+
+    // --yes and --dry-run ask nothing at all.
+    for flags in [
+        UpFlags { yes: true, ..UpFlags::default() },
+        UpFlags { dry_run: true, ..UpFlags::default() },
+    ] {
+        let person = Person::answering(&[]);
+        let ask = |question: &str, secret: bool| person.ask(question, secret);
+        let front = Front { system: &system, program: "devbox", ask: &ask };
+        commands::up(&front, UpOptions::default(), &flags, &mut NoExtras, &mut Vec::new()).unwrap();
+        assert!(person.asked.borrow().is_empty(), "{:?}", person.asked.borrow());
+    }
+}
+
+/// An instance devbox did not make is asked about first, with what setting it aside means.
+#[test]
+fn an_instance_in_the_way_is_asked_about_before_anything_else() {
+    let system = stranger();
+    let screen = Screen::answering(&["y", "", "", "", "", "n"]);
+    up_on(&system, &screen, fresh());
+    let said = screen.is("up-set-aside.txt");
+    assert!(
+        said.starts_with(
+            "\nAn instance named devbox is on this host, and devbox did not make it.\n"
+        ),
+        "{said}"
+    );
+    assert!(
+        said.contains(
+            "    - set aside devbox, which devbox did not make: shut down and renamed devbox-old"
+        ),
+        "{said}"
+    );
+    assert!(system.incus(|incus| incus.requests.iter().all(|request| request.starts_with("GET "))));
+}
+
+/// `down` as its owner sees it: the list, the question about the VM (asked again when what was
+/// typed is not its name), then the last question.
+#[test]
+fn down_shows_its_list_and_asks_about_the_vm_by_name() {
+    let system = dokploy();
+    setup::up(&system, &fresh(), &mut Yes).unwrap();
+    let screen = Screen::answering(&["devbx", "", "y"]);
+    let ask = |question: &str, secret: bool| screen.ask(question, secret);
+    let front = Front { system: &system, program: "devbox", ask: &ask };
+    let mut out = screen.clone();
+    let done = commands::down(&front, &DownOptions::default(), false, &mut out).unwrap();
+    assert_eq!(done, commands::Done { code: 0, changed: true });
+    screen.is("down.txt");
+    assert!(system.incus(|incus| incus.instances.contains_key("devbox")));
+
+    // An embedder that asked for itself passes the answer, and is asked nothing more with `yes`.
+    setup::up(&system, &fresh(), &mut Yes).unwrap();
+    let nobody = |_: &str, _: bool| -> Option<String> { panic!("nothing is asked") };
+    let front = Front { system: &system, program: "moi devbox", ask: &nobody };
+    let options = DownOptions { delete_vm: true, ..DownOptions::default() };
+    commands::down(&front, &options, true, &mut Vec::new()).unwrap();
+    assert!(system.incus(|incus| incus.instances.is_empty()));
 }

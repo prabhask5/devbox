@@ -1,7 +1,9 @@
 //! Configuration, the Incus client, the plan/apply engine behind `devbox up`, `down`, `status`
-//! and `doctor`, the host commands as a person runs them ([`commands`]) and the terminal they are
-//! shown on ([`ui`]), built to be embedded by other Rust programs.
+//! and `doctor`, the host commands as a person runs them ([`commands`]), the questions they ask
+//! ([`ask`]) and the terminal they are shown on ([`ui`]), built to be embedded by other Rust
+//! programs.
 
+pub mod ask;
 pub mod base64;
 pub mod commands;
 pub mod config;

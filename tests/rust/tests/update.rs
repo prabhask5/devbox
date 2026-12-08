@@ -10,7 +10,7 @@ use devbox_core::fake::FakeSystem;
 use devbox_core::setup::update::{self, UpdateOptions, UpdateOutcome};
 use devbox_core::setup::{self, UpOptions, Yes};
 use devbox_core::system::{Output, System};
-use devbox_tests::hosts::{dokploy, failed, printed, publish};
+use devbox_tests::hosts::{dokploy, failed, printed, publish, v2_12_0};
 
 const RELEASES: &str = "https://github.com/prabhask5/devbox/releases/download";
 const KUMA: &str = "https://status.example.com/api/push/FAKEpushTOKEN?status=up&msg=OK&ping=";
@@ -272,4 +272,95 @@ fn the_command_asks_first_and_says_how_it_went() {
         (Some("updated"), Some("v2.1.0"))
     );
     assert_eq!(current(&system), "releases/v2.1.0");
+}
+
+/// What the daily update runs once this release is installed on a host that v2.12.0 set up,
+/// where that release had taken over a VM it did not create: `devbox up --yes --keep-asleep`,
+/// with nobody there. Nothing is asked; the VM is neither set aside nor changed; the old
+/// release's `backup/` directory and what moi 0.3.10 and v2.12.0 read stay as they are, so that
+/// the release before can be put back.
+#[test]
+fn the_unattended_up_after_an_update_leaves_a_v2_12_0_host_as_that_release_reads_it() {
+    let up = |system: &FakeSystem| {
+        let (mut out, mut err) = (Vec::new(), Vec::new());
+        let code = devbox_cli::run_on(
+            system,
+            ["devbox", "up", "--yes", "--keep-asleep"],
+            &mut out,
+            &mut err,
+        );
+        (code, String::from_utf8(out).unwrap(), String::from_utf8(err).unwrap())
+    };
+    let vm = |system: &FakeSystem| {
+        system.incus(|incus| {
+            let vm = &incus.instances["devbox"];
+            (vm.config.clone(), vm.devices.clone(), vm.snapshots.clone())
+        })
+    };
+    let unasked = |system: &FakeSystem| {
+        assert!(
+            !system
+                .ran()
+                .iter()
+                .any(|command| command.args.iter().any(|arg| arg.contains("/dev/tty"))),
+            "something was asked"
+        );
+    };
+
+    // As the update leaves it: a newer release is the current one, and its `up` runs.
+    let system = v2_12_0();
+    let (files, instance) = (system.files(), vm(&system));
+    system
+        .symlink(Path::new("releases/v2.13.0"), Path::new("/usr/local/lib/devbox/current"))
+        .unwrap();
+    let (code, out, err) = up(&system);
+    assert_eq!((code, err.as_str()), (ExitCode::SUCCESS, ""), "{out}");
+    unasked(&system);
+    // The VM: not renamed, not recreated, no setting changed and no snapshot more. (It was
+    // woken for the install, as after every release that changes what is installed in it; the
+    // gateway puts it to sleep again.)
+    assert_eq!(vm(&system), instance);
+    assert_eq!(system.incus(|incus| incus.instances.len()), 1);
+    let after = system.files();
+    for (path, was) in &files {
+        let Some(now) = after.get(path) else { panic!("{path} is gone") };
+        // What the old release wrote and this one no longer does, and what moi reads.
+        let kept = path.starts_with("/var/lib/devbox/backup/")
+            || path.starts_with("/var/lib/devbox/gateway/")
+            || path.starts_with("/etc/moi/")
+            || [
+                "/etc/devbox/secrets.toml",
+                "/etc/devbox/ntfy.toml",
+                "/etc/devbox/authorized_keys",
+                "/etc/dokploy/traefik/dynamic/devbox.yml",
+                "/var/lib/devbox/pre-up-snapshot.json",
+            ]
+            .contains(&path.as_str());
+        if kept {
+            assert_eq!(now, was, "{path}");
+        }
+    }
+    // The configs: the keys v2.12.0 wrote, and no other; only the release's path in the VM moved.
+    let lines = |text: &str| -> Vec<String> {
+        text.lines().filter(|line| !line.starts_with("devbox = ")).map(str::to_owned).collect()
+    };
+    for config in ["/etc/devbox/devbox.toml", "/etc/devbox/gateway.toml"] {
+        assert_eq!(lines(&after[config].1), lines(&files[config].1), "{config}");
+    }
+    let record: serde_json::Value =
+        serde_json::from_str(&after["/var/lib/devbox/provisioned.json"].1).unwrap();
+    let was: serde_json::Value =
+        serde_json::from_str(&files["/var/lib/devbox/provisioned.json"].1).unwrap();
+    let keys =
+        |value: &serde_json::Value| value.as_object().unwrap().keys().cloned().collect::<Vec<_>>();
+    assert_eq!(keys(&record), keys(&was), "the record has the fields v2.12.0 reads, and no other");
+
+    // And `down` of this release finds everything, and leaves the `backup/` directory alone.
+    let (mut out, mut err) = (Vec::new(), Vec::new());
+    let code = devbox_cli::run_on(&system, ["devbox", "down", "--yes"], &mut out, &mut err);
+    assert_eq!((code, String::from_utf8(err).unwrap().as_str()), (ExitCode::SUCCESS, ""));
+    for (path, was) in files.iter().filter(|(path, _)| path.starts_with("/var/lib/devbox/backup/"))
+    {
+        assert_eq!(system.files().get(path), Some(was), "{path}");
+    }
 }

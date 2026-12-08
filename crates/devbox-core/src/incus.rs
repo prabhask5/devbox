@@ -379,6 +379,20 @@ impl<'a> Incus<'a> {
         self.finished(&answer, Duration::from_secs(300)).map(|_| ())
     }
 
+    /// Renames an instance, which must be stopped; its disk, snapshots and settings go along.
+    ///
+    /// # Errors
+    ///
+    /// When Incus cannot be reached, refuses (the instance runs, or `to` is taken), or the
+    /// rename fails.
+    pub fn rename(&self, name: &str, to: &str) -> Result<(), Error> {
+        let path = format!("/1.0/instances/{name}");
+        let body = json!({"name": to});
+        let answer =
+            self.call("POST", &path, Some(&body), Duration::from_secs(60))?.unwrap_or(Value::Null);
+        self.finished(&answer, Duration::from_secs(300)).map(|_| ())
+    }
+
     /// Runs a program inside an instance to its end and returns its exit code and output.
     ///
     /// # Errors

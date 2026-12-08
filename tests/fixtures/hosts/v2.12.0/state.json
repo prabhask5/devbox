@@ -1,0 +1,187 @@
+{
+  "files": {
+    "/etc/devbox/authorized_keys": {
+      "mode": "640",
+      "owner": [
+        0,
+        0
+      ],
+      "text": "ssh-ed25519 FAKEkeyFAKEkeyFAKEkey devbox up paired 2026-09-21\n"
+    },
+    "/etc/devbox/devbox.toml": {
+      "mode": "644",
+      "owner": [
+        0,
+        0
+      ],
+      "text": "# Written by `devbox up`. The gateway picks up changes to this file by itself;\n# run `devbox up` again after changing what it set up (hosts, the VM's address, routing).\ndomain = \"example.com\"\ninstance = \"devbox\"\nversion = 1\n\n[firewall]\nmanager = \"moi\"\n\n[gateway]\nlisten = \"172.18.0.1:8080\"\nssh_listen = \":2222\"\nsync_wait = \"90s\"\n\n[hosts]\ncode = \"code.example.com\"\nssh = \"devbox.example.com\"\n\n[monitor]\n\n[provision]\nagents = [\"claude\",\"codex\",\"opencode\"]\ncpu = 3\ndisk = \"60GiB\"\ndotfiles = \"git@github.com:dev/dotfiles\"\nimage = \"images:ubuntu/26.04/cloud\"\nmemory = \"5GiB\"\nuser = \"dev\"\n\n[routing]\nentrypoint = \"websecure\"\nfile = \"/etc/dokploy/traefik/dynamic/devbox.yml\"\nnetwork = \"dokploy-network\"\nprovider = \"traefik-file\"\nservice_url = \"http://172.18.0.1:8080\"\n\n[sleep]\nactivity_bytes_per_min = 4096\nidle = \"15m\"\nmin_up = \"5m\"\nmode = \"stateful\"\n\n[vm]\naddress = \"10.77.0.10\"\ncode_port = 8080\ndevbox = \"/usr/local/lib/devbox/releases/v2.12.0/devbox\"\nssh_host_key = \"ssh-ed25519 AAAAFAKEVMHOSTKEY\"\nssh_port = 22\n"
+    },
+    "/etc/devbox/gateway.toml": {
+      "mode": "644",
+      "owner": [
+        0,
+        0
+      ],
+      "text": "# Written by `devbox up` from devbox.toml. The gateway picks up changes to this file by\n# itself, except to the listen addresses, which take a restart of devbox-gateway.service.\ninstance = \"devbox\"\nuser = \"dev\"\nversion = 1\n\n[http]\nhost = \"code.example.com\"\nlisten = \"172.18.0.1:8080\"\n\n[ntfy]\nwake = \"rex\"\n\n[sleep]\nactivity_bytes_per_min = 4096\nidle = \"15m\"\nmin_up = \"5m\"\nmode = \"stateful\"\n\n[ssh]\nlisten = \":2222\"\nwake_timeout = \"180s\"\n\n[vm]\naddress = \"10.77.0.10\"\ncode_port = 8080\ndevbox = \"/usr/local/lib/devbox/releases/v2.12.0/devbox\"\nssh_host_key = \"ssh-ed25519 AAAAFAKEVMHOSTKEY\"\nssh_port = 22\n\n[wake]\nsync_wait = \"90s\"\n"
+    },
+    "/etc/devbox/ntfy.toml": {
+      "mode": "600",
+      "owner": [
+        998,
+        997
+      ],
+      "text": "# Written by `devbox up`: where pushes to your phone go. `devbox ntfy show` says how to\n# subscribe. On a public server the topic is the secret: keep this file private.\nversion = 1\nurl = \"https://ntfy.sh\"\ntopic = \"devbox-56789ABCDEFGHIJKLMNOPQ\"\n"
+    },
+    "/etc/devbox/secrets.toml": {
+      "mode": "600",
+      "owner": [
+        998,
+        997
+      ],
+      "text": "# Written by `devbox up`. Rotate the password with `devbox password`.\nversion = 1\nwake_password_hash = '$argon2id$v=19$m=65536,t=3,p=1$cXJzdHV2d3h5ent8fX5/gA$lQUgRYd/yV/PljPix4WA+CiJUkxPpwkJ1Z5rUlnjiWM'\ncookie_secret = \"5152535455565758595a5b5c5d5e5f606162636465666768696a6b6c6d6e6f70\"\n"
+    },
+    "/etc/dokploy/traefik/dynamic/devbox.yml": {
+      "mode": "644",
+      "owner": [
+        0,
+        0
+      ],
+      "text": "# Written by `devbox up`: the editor, through the devbox gateway.\nhttp:\n  routers:\n    devbox-code:\n      rule: Host(`code.example.com`)\n      entryPoints:\n        - websecure\n      service: devbox-gateway\n      tls: {}\n  services:\n    devbox-gateway:\n      loadBalancer:\n        servers:\n          - url: http://172.18.0.1:8080\n"
+    },
+    "/etc/moi/firewall/rules4.txt": {
+      "mode": "644",
+      "owner": [
+        0,
+        0
+      ],
+      "text": "-A INPUT -p tcp -m tcp --dport 2222 -m comment --comment \"devbox: gateway\" -j ACCEPT\n-A INPUT -s 172.18.0.0/16 -d 172.18.0.1/32 -p tcp -m tcp --dport 8080 -m comment --comment \"devbox: gateway\" -j ACCEPT\n"
+    },
+    "/etc/moi/moi.toml": {
+      "mode": "644",
+      "owner": [
+        0,
+        0
+      ],
+      "text": ""
+    },
+    "/etc/systemd/system/devbox-gateway.service": {
+      "mode": "644",
+      "owner": [
+        0,
+        0
+      ],
+      "text": "# The gateway: the only way into the devbox VM. Installed by `devbox up`.\n[Unit]\nDescription=devbox gateway\nDocumentation=https://github.com/prabhask5/devbox/blob/main/ARCHITECTURE.md\n# Its HTTP listener is on the gateway address of Traefik's Docker network, which exists once\n# Docker is up; Incus may start after it, which the gateway reports until it can reach it.\nAfter=network-online.target docker.service incus.service\nWants=network-online.target\n\n[Service]\nType=simple\nExecStart=/usr/local/lib/devbox/current/devbox-gateway --config-dir /etc/devbox --state-dir /var/lib/devbox/gateway\nRestart=always\nRestartSec=2\n\n# Its own user. The Incus socket is root:incus-admin 0660, so the group is all it needs of root.\nUser=devbox-gateway\nGroup=devbox-gateway\nSupplementaryGroups=incus-admin\nStateDirectory=devbox/gateway\nStateDirectoryMode=0700\nUMask=0077\n\n# Hardened: it faces the internet on the SSH port.\nNoNewPrivileges=yes\nCapabilityBoundingSet=\nAmbientCapabilities=\nProtectSystem=strict\nProtectHome=yes\nPrivateTmp=yes\nPrivateDevices=yes\nProtectKernelTunables=yes\nProtectKernelModules=yes\nProtectKernelLogs=yes\nProtectControlGroups=yes\nProtectClock=yes\nProtectHostname=yes\nProtectProc=invisible\nRestrictNamespaces=yes\nRestrictRealtime=yes\nRestrictSUIDSGID=yes\nLockPersonality=yes\nMemoryDenyWriteExecute=yes\nRemoveIPC=yes\nSystemCallArchitectures=native\nSystemCallFilter=@system-service\nSystemCallFilter=~@privileged @resources\nRestrictAddressFamilies=AF_UNIX AF_INET AF_INET6\n# What it writes. It reads /etc/devbox (gateway.toml, secrets.toml, ntfy.toml) and connects to\n# the Incus socket, which a read-only /var allows: connecting is not writing the file.\nReadWritePaths=/var/lib/devbox/gateway\n\n[Install]\nWantedBy=multi-user.target\n"
+    },
+    "/etc/systemd/system/devbox-update.service": {
+      "mode": "644",
+      "owner": [
+        0,
+        0
+      ],
+      "text": "# Updates devbox and its gateway to the latest release, and goes back to the one before if the\n# gateway is not healthy after it. Run daily by devbox-update.timer. Installed by `devbox up`.\n[Unit]\nDescription=devbox update\nDocumentation=https://github.com/prabhask5/devbox/blob/main/docs/updates.md\nAfter=network-online.target\nWants=network-online.target\n\n[Service]\nType=oneshot\nExecStart=/usr/local/bin/devbox update --yes\n"
+    },
+    "/etc/systemd/system/devbox-update.timer": {
+      "mode": "644",
+      "owner": [
+        0,
+        0
+      ],
+      "text": "# Runs devbox-update.service once a day, at a quiet hour. Installed by `devbox up`.\n[Unit]\nDescription=devbox update, daily\n\n[Timer]\nOnCalendar=*-*-* 04:00:00\nRandomizedDelaySec=1h\nPersistent=true\n\n[Install]\nWantedBy=timers.target\n"
+    },
+    "/var/lib/devbox/backup/20260921T141320Z/files/etc/dokploy/traefik/dynamic/devbox.yml": {
+      "mode": "600",
+      "owner": [
+        0,
+        0
+      ],
+      "text": "http:\n  routers:\n    code:\n      rule: Host(`code.example.com`)\n      entryPoints:\n        - websecure\n      service: code\n      tls: {}\n  services:\n    code:\n      loadBalancer:\n        servers:\n          - url: http://10.77.0.10:8080\n"
+    },
+    "/var/lib/devbox/backup/20260921T141320Z/manifest.json": {
+      "mode": "600",
+      "owner": [
+        0,
+        0
+      ],
+      "text": "{\n  \"files\": [\n    {\n      \"existed\": false,\n      \"path\": \"/etc/devbox/secrets.toml\"\n    },\n    {\n      \"existed\": false,\n      \"path\": \"/etc/devbox/devbox.toml\"\n    },\n    {\n      \"existed\": false,\n      \"path\": \"/etc/devbox/gateway.toml\"\n    },\n    {\n      \"existed\": false,\n      \"path\": \"/etc/devbox/ntfy.toml\"\n    },\n    {\n      \"existed\": false,\n      \"path\": \"/etc/systemd/system/devbox-gateway.service\"\n    },\n    {\n      \"existed\": false,\n      \"path\": \"/etc/systemd/system/devbox-update.service\"\n    },\n    {\n      \"existed\": false,\n      \"path\": \"/etc/systemd/system/devbox-update.timer\"\n    },\n    {\n      \"existed\": true,\n      \"mode\": 420,\n      \"path\": \"/etc/dokploy/traefik/dynamic/devbox.yml\"\n    },\n    {\n      \"existed\": false,\n      \"path\": \"/etc/moi/firewall/rules4.txt\"\n    }\n  ],\n  \"firewall\": {\n    \"manager\": \"moi\",\n    \"rule\": {\n      \"allow\": [\n        {\n          \"address\": null,\n          \"port\": 2222,\n          \"source\": null\n        },\n        {\n          \"address\": \"172.18.0.1\",\n          \"port\": 8080,\n          \"source\": \"172.18.0.0/16\"\n        }\n      ]\n    }\n  },\n  \"instance\": {\n    \"config\": {\n      \"boot.autostart\": \"true\",\n      \"limits.cpu\": \"3\",\n      \"limits.memory\": \"5GiB\",\n      \"snapshots.expiry\": \"7d\",\n      \"snapshots.schedule\": \"@daily\"\n    },\n    \"created\": false,\n    \"devices\": {\n      \"eth0\": {\n        \"ipv4.address\": \"10.77.0.10\",\n        \"name\": \"eth0\",\n        \"network\": \"incusbr0\",\n        \"type\": \"nic\"\n      },\n      \"root\": {\n        \"path\": \"/\",\n        \"pool\": \"default\",\n        \"size\": \"60GiB\",\n        \"type\": \"disk\"\n      }\n    },\n    \"name\": \"devbox\"\n  },\n  \"reload\": [\n    [\n      \"systemctl\",\n      \"daemon-reload\"\n    ],\n    [\n      \"moi\",\n      \"firewall\",\n      \"apply\"\n    ]\n  ],\n  \"undo\": [\n    [\n      \"userdel\",\n      \"devbox-gateway\"\n    ],\n    [\n      \"systemctl\",\n      \"disable\",\n      \"--now\",\n      \"devbox-gateway.service\",\n      \"devbox-update.timer\"\n    ]\n  ],\n  \"v\": 1\n}\n"
+    },
+    "/var/lib/devbox/gateway/ssh/host_ed25519_key": {
+      "mode": "600",
+      "owner": [
+        998,
+        997
+      ],
+      "text": "FAKE private key\n"
+    },
+    "/var/lib/devbox/gateway/ssh/host_ed25519_key.pub": {
+      "mode": "644",
+      "owner": [
+        998,
+        997
+      ],
+      "text": "ssh-ed25519 AAAAFAKEGATEWAYHOSTKEY devbox-gateway host key\n"
+    },
+    "/var/lib/devbox/gateway/ssh/upstream_ed25519_key": {
+      "mode": "600",
+      "owner": [
+        998,
+        997
+      ],
+      "text": "FAKE private key\n"
+    },
+    "/var/lib/devbox/gateway/ssh/upstream_ed25519_key.pub": {
+      "mode": "644",
+      "owner": [
+        998,
+        997
+      ],
+      "text": "ssh-ed25519 AAAAFAKEGATEWAYUPSTREAMKEY devbox-gateway\n"
+    },
+    "/var/lib/devbox/pre-up-snapshot.json": {
+      "mode": "644",
+      "owner": [
+        0,
+        0
+      ],
+      "text": "{\"at\":1790000000000,\"instance\":\"devbox\",\"snapshot\":\"devbox-before-up-20260921-141320\",\"v\":1}\n"
+    },
+    "/var/lib/devbox/provisioned.json": {
+      "mode": "644",
+      "owner": [
+        0,
+        0
+      ],
+      "text": "{\n  \"agents\": [\n    \"claude\",\n    \"codex\",\n    \"opencode\"\n  ],\n  \"asked\": \"Host { dir: \\\"/usr/local/lib/devbox/current\\\", tag: \\\"v2.12.0\\\" }\",\n  \"dotfiles\": \"git@github.com:dev/dotfiles\",\n  \"gateway_release\": \"v2.12.0\",\n  \"host_release\": \"v2.12.0\",\n  \"instance\": \"devbox\",\n  \"ntfy\": \"03e3bef6931118ea\",\n  \"release\": \"v2.12.0\",\n  \"ssh\": {\n    \"from\": \"10.77.0.1\",\n    \"host_key\": \"ssh-ed25519 AAAAFAKEVMHOSTKEY\",\n    \"seeded\": true,\n    \"upstream\": \"ssh-ed25519 AAAAFAKEGATEWAYUPSTREAMKEY\"\n  },\n  \"stamp\": \"385bc64c8ff3a8aa\",\n  \"user\": \"dev\"\n}\n"
+    }
+  },
+  "instance": {
+    "config": {
+      "boot.autostart": "false",
+      "limits.cpu": "3",
+      "limits.memory": "5GiB",
+      "migration.stateful": "true",
+      "snapshots.expiry": "7d",
+      "snapshots.schedule": ""
+    },
+    "devices": {
+      "eth0": {
+        "ipv4.address": "10.77.0.10",
+        "name": "eth0",
+        "network": "incusbr0",
+        "type": "nic"
+      },
+      "root": {
+        "path": "/",
+        "pool": "default",
+        "size": "60GiB",
+        "size.state": "6GiB",
+        "type": "disk"
+      }
+    },
+    "snapshots": {
+      "devbox-before-up-20260921-141320": [
+        "2026-09-21T14:13:20Z",
+        1048576
+      ]
+    }
+  }
+}

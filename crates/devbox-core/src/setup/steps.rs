@@ -34,7 +34,10 @@ struct Host {
     firewall: Arc<dyn Manager>,
     routing: Routing,
     routing_file: PathBuf,
+    /// devbox's instance, when it is there.
     instance: Option<Instance>,
+    /// An instance with that name which devbox did not make, to be set aside first.
+    aside: Option<(Stranger, Instance)>,
     /// The devices a new instance gets from the default profile.
     profile: Devices,
     existing: Option<Value>,
@@ -96,9 +99,7 @@ fn firewall_manager(c: &Context, existing: Option<&Value>) -> Result<Arc<dyn Man
     match &c.options.firewall {
         None => Ok(kept.unwrap_or_else(|| firewall::detect(c.system))),
         Some(name) => firewall::named(name).ok_or_else(|| {
-            format!(
-                "--firewall {name}: the managers are host-firewall, ufw, nftables, moi and none."
-            )
+            format!("--firewall {name}: the managers are ufw, nftables, moi and none.")
         }),
     }
 }
@@ -167,8 +168,7 @@ fn traefik_network(
     }
 }
 
-/// What stands in the way of the gateway: it is not installed, v1's still runs, or its ports
-/// are taken.
+/// What stands in the way of the gateway: it is not installed, or its ports are taken.
 fn gateway_problems(c: &Context, existing: Option<&Value>) -> Vec<String> {
     let mut problems = Vec::new();
     let gateway_binary = c.paths.current().join("devbox-gateway");
@@ -179,27 +179,23 @@ fn gateway_problems(c: &Context, existing: Option<&Value>) -> Vec<String> {
             c.paths.lib.display()
         ));
     }
-    // devbox v1's gateway ran as a Dokploy app, container devbox-gateway, and served the routes
-    // and port this one takes over. Dokploy's app is Dokploy's to delete.
-    let v1 = run(
-        c.system,
-        "docker",
-        &["ps", "--filter", "name=^devbox-gateway$", "--format", "{{.Names}}"],
-    )
-    .is_some_and(|names| names.lines().any(|name| name.trim() == "devbox-gateway"));
-    if v1 {
-        problems.push("devbox v1's gateway still runs (the Docker container devbox-gateway, a Dokploy app), and serves what this gateway takes over: delete that app in Dokploy (open its project, then the app, then Delete), then run `devbox up` again. Its config and wake history in /etc/devbox and /var/lib/devbox/gateway are kept and used.".to_owned());
-    }
-    let listen_of = |key: &str, usual: &str| {
-        existing.and_then(|config| config["gateway"][key].as_str()).unwrap_or(usual).to_owned()
+    let port_of = |given: Option<u16>, key: &str, usual: u16| {
+        given.or_else(|| {
+            let listen = existing.and_then(|config| config["gateway"][key].as_str());
+            listen.map_or(Some(usual), |listen| {
+                listen.rsplit_once(':').and_then(|(_, port)| port.parse().ok())
+            })
+        })
     };
-    let ports: Vec<u16> = [listen_of("ssh_listen", ":2222"), listen_of("listen", ":8080")]
-        .iter()
-        .filter_map(|listen| listen.rsplit_once(':').and_then(|(_, port)| port.parse().ok()))
-        .collect();
-    problems.extend(taken(c, &ports).into_iter().map(|taken| {
-        format!("{taken}: the gateway listens there. Stop what listens, or change [gateway] in /etc/devbox/devbox.toml.")
-    }));
+    for (port, flag) in [
+        (port_of(c.options.ssh_port, "ssh_listen", 2222), "--ssh-port"),
+        (port_of(c.options.http_port, "listen", 8080), "--http-port"),
+    ] {
+        let Some(port) = port else { continue };
+        problems.extend(taken(c, &[port]).into_iter().map(|taken| {
+            format!("{taken}: the gateway listens there. Stop what listens, or give the gateway another port with {flag} <port>.")
+        }));
+    }
     problems
 }
 
@@ -278,11 +274,19 @@ fn preflight(c: &Context) -> Result<(Step, Host), SetupError> {
             existing.as_ref().and_then(|config| config["instance"].as_str().map(str::to_owned))
         })
         .unwrap_or_else(|| "devbox".to_owned());
+    // An instance devbox did not make is never used: it is set aside when the owner agreed.
+    let found = c.incus.instance(&name)?;
+    let (instance, aside) = match stranger(c, existing.as_ref(), &name, found.as_ref())? {
+        Some(stranger) if !c.options.set_aside => return fail(stranger.refusal()),
+        Some(stranger) => (None, found.map(|found| (stranger, found))),
+        None => (found, None),
+    };
     let host = Host {
         firewall: manager,
         routing,
         routing_file: file,
-        instance: c.incus.instance(&name)?,
+        instance,
+        aside,
         profile: c.incus.profile_devices("default")?.unwrap_or_default(),
         existing,
         remembered: remembered(c.system, c.paths),
@@ -304,6 +308,105 @@ fn preflight(c: &Context) -> Result<(Step, Host), SetupError> {
         step.say(format!("Traefik network: {} ({why})", network.name));
     }
     Ok((step, host))
+}
+
+/// An instance with the name devbox wants, which devbox did not make.
+#[derive(Clone, Debug)]
+pub(crate) struct Stranger {
+    /// Its name.
+    pub name: String,
+    /// The name it gets when it is set aside.
+    pub aside: String,
+}
+
+impl Stranger {
+    /// What `up` says when it stops at it.
+    pub(crate) fn refusal(&self) -> String {
+        let Self { name, aside } = self;
+        format!(
+            "an instance named {name} is on this host, and devbox did not make it. On a terminal, `devbox up` asks whether to set it aside (stopped and renamed {aside}, never deleted); or run `devbox up --instance <other name>` to create devbox's own beside it. Nothing was changed."
+        )
+    }
+}
+
+/// Whether `found`, the instance called `name`, is one devbox did not make: neither named in
+/// `devbox.toml` nor marked as devbox's.
+fn stranger(
+    c: &Context,
+    existing: Option<&Value>,
+    name: &str,
+    found: Option<&Instance>,
+) -> Result<Option<Stranger>, SetupError> {
+    let Some(found) = found else { return Ok(None) };
+    let ours = existing.is_some_and(|config| config["instance"] == json!(name))
+        || found.config.contains_key(super::MARK);
+    if ours {
+        return Ok(None);
+    }
+    let aside = format!("{name}-old");
+    if c.incus.instance(&aside)?.is_some() {
+        return fail(format!(
+            "an instance named {name} is on this host, and devbox did not make it; it cannot be set aside as {aside}, because an instance of that name is there too. Rename or delete one of them with `incus`, or run `devbox up --instance <other name>`. Nothing was changed."
+        ));
+    }
+    Ok(Some(Stranger { name: name.to_owned(), aside }))
+}
+
+/// What `up` finds on a host before it plans, for the questions it asks first.
+#[derive(Clone, Debug)]
+pub(crate) struct Found {
+    /// Whether this host has no valid `devbox.toml` yet.
+    pub first: bool,
+    /// The domain that is set.
+    pub domain: Option<String>,
+    /// The user in the VM: the one set, else the one who ran sudo.
+    pub user: Option<String>,
+    /// The dotfiles repository that is set.
+    pub dotfiles: Option<String>,
+    /// When `up` will create a VM: the vCPUs, memory and disk it would get.
+    pub new_vm: Option<(u64, String, String)>,
+    /// An instance in the way of devbox's.
+    pub stranger: Option<Stranger>,
+}
+
+/// Looks at what is set and what is there, without the preflight's checks.
+pub(crate) fn found(c: &Context) -> Result<Found, SetupError> {
+    let existing = existing_config(c.system, c.paths);
+    let record = remembered(c.system, c.paths);
+    let settings = existing.as_ref().unwrap_or(&Value::Null);
+    let name = c
+        .options
+        .instance
+        .clone()
+        .or_else(|| settings["instance"].as_str().map(str::to_owned))
+        .unwrap_or_else(|| "devbox".to_owned());
+    let instance = c.incus.instance(&name)?;
+    let stranger = stranger(c, existing.as_ref(), &name, instance.as_ref())?;
+    let usual = config::host(
+        "devbox.toml",
+        "version = 1\ndomain = \"example.com\"\n[vm]\naddress = \"10.0.0.10\"\n",
+    )
+    .ok()
+    .and_then(|parsed| serde_json::to_value(parsed.value).ok())
+    .unwrap_or(Value::Null);
+    let built = |key: &str| {
+        let set = &settings["provision"][key];
+        if set.is_null() { usual["provision"][key].clone() } else { set.clone() }
+    };
+    let size = |key: &str| built(key).as_str().unwrap_or_default().to_owned();
+    let invoking = c.system.env("SUDO_USER").filter(|user| !user.is_empty() && user != "root");
+    Ok(Found {
+        first: existing.is_none(),
+        domain: settings["domain"].as_str().map(str::to_owned),
+        user: super::vm_user(settings, &record).or(invoking),
+        dotfiles: settings["provision"]["dotfiles"]
+            .as_str()
+            .or(record["dotfiles"].as_str())
+            .map(str::to_owned),
+        new_vm: (instance.is_none() || stranger.is_some())
+            .then(|| (built("cpu").as_u64().unwrap_or(1), size("memory"), size("disk"))),
+        stranger,
+    })
 }
 
 fn device_of(devices: &Devices, wanted: fn(&Device) -> bool) -> Option<(&String, &Device)> {
@@ -486,6 +589,12 @@ fn desired(c: &Context, host: &Host) -> Result<Desired, SetupError> {
     if let Some(idle) = &c.options.idle {
         settings["sleep"]["idle"] = json!(idle);
     }
+    if let Some(port) = c.options.ssh_port {
+        settings["gateway"]["ssh_listen"] = json!(format!(":{port}"));
+    }
+    if let Some(port) = c.options.http_port {
+        settings["gateway"]["listen"] = json!(format!(":{port}"));
+    }
     gateway_settings(c, host, &mut settings);
     built(c, host, &user, &mut settings["provision"])?;
     let resolved = match config::host("devbox.toml", &files::host_config(&settings)) {
@@ -629,7 +738,7 @@ fn create(c: &Context, host: &Host, desired: &Desired, step: &mut Step) -> Resul
         "config": {
             "limits.cpu": cpu.to_string(), "limits.memory": memory,
             "migration.stateful": "true", "boot.autostart": "false",
-            "cloud-init.user-data": cloud_init,
+            "cloud-init.user-data": cloud_init, super::MARK: "true",
         },
         "devices": {root_name: root, nic_name: nic},
     });
@@ -645,26 +754,35 @@ fn create(c: &Context, host: &Host, desired: &Desired, step: &mut Step) -> Resul
     Ok(())
 }
 
-/// Step 3: the instance. A new one is created as devbox wants it; one that is there keeps its
-/// disk and everything in it, and gets only what sleeping needs. Returns whether it is new.
+/// Step 3: the instance. A new one is created as devbox wants it, after an instance devbox did
+/// not make is set aside; devbox's own keeps its disk and everything in it, and gets only what
+/// sleeping needs. Returns whether it is new.
 fn instance(c: &Context, host: &Host, desired: &Desired) -> Result<(Step, bool), SetupError> {
     let mut step = Step::new(4, "Incus instance");
     let name = &desired.instance;
     let Some(found) = &host.instance else {
-        if c.options.adopt {
-            return fail(format!(
-                "there is no instance {name} to adopt. Without --adopt, devbox up creates it."
-            ));
+        if let Some((stranger, instance)) = &host.aside {
+            // Two instances cannot have one fixed address: the one set aside gives it up.
+            let free = device_of(&instance.devices, is_nic)
+                .filter(|(_, nic)| nic.get("ipv4.address") == Some(&desired.address))
+                .map(|(device, _)| device.clone());
+            step.act(
+                format!(
+                    "- set aside {name}, which devbox did not make: {}renamed {}{}. Nothing in it is deleted",
+                    if instance.status == "Running" { "shut down and " } else { "" },
+                    stranger.aside,
+                    if free.is_some() {
+                        format!(", and its fixed address {} given up", desired.address)
+                    } else {
+                        String::new()
+                    }
+                ),
+                Action::SetAside { to: stranger.aside.clone(), free },
+            );
         }
         create(c, host, desired, &mut step)?;
         return Ok((step, true));
     };
-    let ours = host.existing.as_ref().is_some_and(|config| config["instance"] == json!(name));
-    if !ours && !c.options.adopt {
-        return fail(format!(
-            "an instance named {name} exists already. Pass --adopt to use it — its disk and everything on it are kept, only its Incus settings for sleeping change — or --instance <other name> to create a new one."
-        ));
-    }
     if found.kind != "virtual-machine" {
         return fail(format!(
             "{name} is a container: devbox saves and restores memory, which Incus does for virtual machines only."
@@ -722,10 +840,6 @@ fn instance(c: &Context, host: &Host, desired: &Desired) -> Result<(Step, bool),
     step.say(format!("{name} is kept, with its disk and everything on it; {how}:"));
     for change in changes {
         step.say(change);
-    }
-    // The schedule the Snapshots step stops stays stopped when the rest is written.
-    if stops_schedule(c, host).is_some() {
-        config.insert("snapshots.schedule".to_owned(), String::new());
     }
     step.actions.push(Action::Configure { config, devices });
     Ok((step, false))
@@ -1005,13 +1119,9 @@ fn write_if_changed(c: &Context, step: &mut Step, path: &Path, content: &str, wh
         step.say(format!("up to date: {}", path.display()));
         return false;
     }
-    let (sign, saved) = if existing.is_some() {
-        ("~ replace", " (what is there is saved for `devbox down`)")
-    } else {
-        ("+ write", "")
-    };
+    let sign = if existing.is_some() { "~ replace" } else { "+ write" };
     step.act(
-        format!("{sign} {}: {what}{saved}", path.display()),
+        format!("{sign} {}: {what}", path.display()),
         Action::Write {
             path: path.to_owned(),
             content: content.as_bytes().to_vec(),
@@ -1023,12 +1133,21 @@ fn write_if_changed(c: &Context, step: &mut Step, path: &Path, content: &str, wh
 }
 
 /// The routes from the public hosts to the gateway.
-fn routing(c: &Context, host: &Host, desired: &Desired) -> Step {
+fn routing(c: &Context, host: &Host, desired: &Desired) -> Result<Step, SetupError> {
     let mut step = Step::new(9, "Routing");
     let service_url = desired.config["routing"]["service_url"].as_str().unwrap_or_default();
     if host.routing == Routing::None {
         step.say(format!("left to you: route https://{} to {service_url}", desired.code_host));
-        return step;
+        return Ok(step);
+    }
+    // A file that is there and that devbox did not write is somebody's: it is not replaced.
+    let file = &host.routing_file;
+    if read(c.system, file).is_some_and(|text| !text.starts_with(files::ROUTES_MARK)) {
+        return fail(format!(
+            "{} is there, and devbox did not write it. Move it away (a router in it for {} must go, or Traefik has two), or have devbox write its routes elsewhere with `devbox up --traefik-file <file>`. Nothing was changed.",
+            file.display(),
+            desired.code_host
+        ));
     }
     // A router that serves one of the hosts today says how TLS is done here: the new routes do
     // it the same way.
@@ -1058,7 +1177,7 @@ fn routing(c: &Context, host: &Host, desired: &Desired) -> Step {
     let content = files::traefik_routes(&desired.code_host, service_url, &settings);
     let what = format!("{} → {service_url}", desired.code_host);
     write_if_changed(c, &mut step, &host.routing_file, &content, &what);
-    step
+    Ok(step)
 }
 
 /// The firewall lets in the gateway's SSH port from anywhere and its HTTP port from Traefik's
@@ -1087,21 +1206,17 @@ fn gateway_user(c: &Context, host: &Host) -> Step {
     } else {
         step.act(
             format!("+ create the system user {GATEWAY_USER}, which the gateway runs as"),
-            Action::Run {
-                command: words(&[
-                    "useradd",
-                    "--system",
-                    "--user-group",
-                    "--no-create-home",
-                    "--home-dir",
-                    "/nonexistent",
-                    "--shell",
-                    "/usr/sbin/nologin",
-                    GATEWAY_USER,
-                ]),
-                undo: Some(words(&["userdel", GATEWAY_USER])),
-                reload: None,
-            },
+            Action::Run(words(&[
+                "useradd",
+                "--system",
+                "--user-group",
+                "--no-create-home",
+                "--home-dir",
+                "/nonexistent",
+                "--shell",
+                "/usr/sbin/nologin",
+                GATEWAY_USER,
+            ])),
         );
     }
     let dir = c.paths.gateway_ssh();
@@ -1226,10 +1341,9 @@ fn gateway_service(c: &Context, host: &Host, desired: &Desired, gateway_toml: &s
         );
     }
     if units_changed {
-        let reload = words(&["systemctl", "daemon-reload"]);
         step.act(
             "+ systemctl daemon-reload".to_owned(),
-            Action::Run { command: reload.clone(), undo: None, reload: Some(reload) },
+            Action::Run(words(&["systemctl", "daemon-reload"])),
         );
     }
     let units = ["devbox-gateway.service", "devbox-update.timer"];
@@ -1255,11 +1369,9 @@ fn gateway_service(c: &Context, host: &Host, desired: &Desired, gateway_toml: &s
     if !enabled || !active {
         let mut command = words(&["systemctl", "enable", "--now"]);
         command.extend(words(&units));
-        let mut undo = words(&["systemctl", "disable", "--now"]);
-        undo.extend(words(&units));
         step.act(
             "+ start the gateway, and the daily update, now and with the host".to_owned(),
-            Action::Run { command, undo: Some(undo), reload: None },
+            Action::Run(command),
         );
         record(&mut step);
     } else if units_changed || moved || release_moved {
@@ -1271,14 +1383,7 @@ fn gateway_service(c: &Context, host: &Host, desired: &Desired, gateway_toml: &s
         } else {
             "~ restart the gateway: its unit or where it listens changed".to_owned()
         };
-        step.act(
-            why,
-            Action::Run {
-                command: words(&["systemctl", "restart", units[0]]),
-                undo: None,
-                reload: None,
-            },
-        );
+        step.act(why, Action::Run(words(&["systemctl", "restart", units[0]])));
         record(&mut step);
     } else {
         step.say("up to date: the gateway runs, and updates daily");
@@ -1298,7 +1403,7 @@ fn outside(desired: &Desired) -> Step {
         .as_str()
         .and_then(|listen| listen.rsplit_once(':').map(|(_, port)| port.to_owned()));
     let Some(port) = port else {
-        step.say("SSH is turned off ([gateway] ssh_listen = \"\"): nothing to forward");
+        step.say("SSH is turned off on this host: nothing to forward. `devbox up --ssh-port 2222` turns it on");
         return step;
     };
     step.say(format!(
@@ -1341,26 +1446,6 @@ fn woken_since(c: &Context, at: i64) -> bool {
         .any(|wake| wake["at"].as_i64().is_some_and(|when| when > at))
 }
 
-/// The `snapshots.schedule` of an existing instance that `up` stops; `None` with
-/// `--keep-snapshot-schedule` or without one.
-fn stops_schedule(c: &Context, host: &Host) -> Option<String> {
-    if c.options.keep_snapshot_schedule {
-        return None;
-    }
-    let found = host.instance.as_ref()?;
-    found
-        .expanded_config
-        .get("snapshots.schedule")
-        .filter(|value| !value.trim().is_empty())
-        .cloned()
-}
-
-/// Bytes as GiB with one decimal.
-fn gib_text(bytes: u64) -> String {
-    let tenths = bytes.saturating_mul(10) / (1 << 30);
-    format!("{}.{} GiB", tenths / 10, tenths % 10)
-}
-
 /// The release step, first of all: devbox installed on a host that has none.
 fn release_step(c: &Context, host: &Host) -> Option<Step> {
     let tag = host.install.as_ref()?;
@@ -1376,66 +1461,33 @@ fn release_step(c: &Context, host: &Host) -> Option<Step> {
     Some(step)
 }
 
-/// The snapshots step, before anything changes an existing VM: a snapshot to go back to, and
-/// the adopted instance's scheduled snapshots stopped.
-fn snapshots_step(
-    c: &Context,
-    host: &Host,
-    desired: &Desired,
-    changes_vm: bool,
-) -> Result<Step, SetupError> {
+/// The snapshots step, before anything changes a VM that is there: a snapshot to go back to.
+/// It protects work in the VM that is not pushed yet.
+fn snapshots_step(c: &Context, host: &Host, desired: &Desired, changes_vm: bool) -> Step {
     let mut step = Step::new(0, "Snapshots");
     let name = &desired.instance;
-    if host.instance.is_none() {
-        return Ok(step);
+    if host.instance.is_none() || !changes_vm {
+        return step;
     }
-    let schedule = stops_schedule(c, host);
-    if (changes_vm || schedule.is_some()) && !c.options.no_snapshot {
-        match pending_snapshot(c.system, c.paths, name) {
-            Some((snapshot, at)) if !woken_since(c, at) => step.say(format!(
-                "kept: {snapshot}, taken before an earlier devbox up, is the way back until the VM has woken once"
-            )),
-            _ => {
-                let at = c.system.now().duration_since(std::time::UNIX_EPOCH).map_or(0, |since| i64::try_from(since.as_secs()).unwrap_or(0));
-                let t = crate::time::civil(at);
-                let snapshot = format!(
-                    "{PRE_UP}{:04}{:02}{:02}-{:02}{:02}{:02}",
-                    t.year, t.month, t.day, t.hour, t.minute, t.second
-                );
-                step.act(
-                    format!(
-                        "+ snapshot {name} as {snapshot} before changing it: `incus snapshot restore {name} {snapshot}` puts it back. It is deleted when a later devbox up or update succeeds after the VM has woken"
-                    ),
-                    Action::Snapshot(snapshot),
-                );
-            }
+    match pending_snapshot(c.system, c.paths, name) {
+        Some((snapshot, at)) if !woken_since(c, at) => step.say(format!(
+            "kept: {snapshot}, taken before an earlier devbox up, is the way back until the VM has woken once"
+        )),
+        _ => {
+            let t = crate::time::civil(super::now(c.system));
+            let snapshot = format!(
+                "{PRE_UP}{:04}{:02}{:02}-{:02}{:02}{:02}",
+                t.year, t.month, t.day, t.hour, t.minute, t.second
+            );
+            step.act(
+                format!(
+                    "+ snapshot {name} as {snapshot} before changing it: `incus snapshot restore {name} {snapshot}` puts it back. It is deleted when a later devbox up or update succeeds after the VM has woken"
+                ),
+                Action::Snapshot(snapshot),
+            );
         }
     }
-    if let Some(schedule) = schedule {
-        let existing: Vec<crate::incus::Snapshot> = c
-            .incus
-            .snapshots(name)?
-            .into_iter()
-            .filter(|snapshot| !snapshot.name.starts_with(PRE_UP))
-            .collect();
-        let bytes = existing.iter().filter_map(|snapshot| snapshot.size).sum();
-        step.act(
-            format!(
-                "~ stop the schedule {schedule}; {} existing scheduled snapshots ({}) kept",
-                existing.len(),
-                gib_text(bytes)
-            ),
-            Action::StopSchedule,
-        );
-        if !existing.is_empty() {
-            let names: Vec<&str> = existing.iter().map(|snapshot| snapshot.name.as_str()).collect();
-            step.say(format!(
-                "  to free their space: for s in {}; do incus snapshot delete {name} \"$s\"; done",
-                names.join(" ")
-            ));
-        }
-    }
-    Ok(step)
+    step
 }
 
 /// Works out the whole plan.
@@ -1479,7 +1531,7 @@ pub(crate) fn plan(c: &Context) -> Result<Plan, SetupError> {
     seed(c, &host, &mut config);
     ntfy(c, &host, &desired, &mut config)?;
     let service = gateway_service(c, &host, &desired, &gateway);
-    let routing = routing(c, &host, &desired);
+    let routing = routing(c, &host, &desired)?;
     let firewall = firewall(c, &host, &desired)?;
     let outside = outside(&desired);
 
@@ -1515,7 +1567,7 @@ pub(crate) fn plan(c: &Context) -> Result<Plan, SetupError> {
             matches!(action, Action::Configure { .. } | Action::Provision(_) | Action::Dotfiles(_))
         })
     });
-    let snapshots = snapshots_step(c, &host, &desired, changes_vm)?;
+    let snapshots = snapshots_step(c, &host, &desired, changes_vm);
     let repo_sync = !provision.lines.iter().any(|line| line == NO_TOKEN);
     let mut steps = vec![preflight];
     steps.extend(release_step(c, &host));

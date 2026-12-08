@@ -1,0 +1,20 @@
+moi manages this server; `moi devbox up` does the same and keeps moi's records current
+
+Taken down:
+  stopped the gateway and the daily update
+  removed /etc/systemd/system/devbox-gateway.service
+  removed /etc/systemd/system/devbox-update.service
+  removed /etc/systemd/system/devbox-update.timer
+  removed /etc/dokploy/traefik/dynamic/devbox.yml: the route to the gateway
+  moi: devbox's rules taken out
+  devbox is not running: the gateway's SSH key stays in it, where it lets nobody in without the gateway
+  removed /etc/devbox/devbox.toml
+  removed /etc/devbox/gateway.toml
+  removed the user devbox-gateway
+Kept:
+  the VM devbox, with everything on it: a later `devbox up` uses it again
+  its snapshot devbox-before-up-20260921-141320, taken before `devbox up` changed it: `incus snapshot restore devbox devbox-before-up-20260921-141320` puts that back
+  /var/lib/devbox/gateway: the gateway's SSH keys, which your computers pin, and its wake history
+  /etc/devbox/authorized_keys: the keys that are let in over SSH
+  /etc/devbox/secrets.toml: the wake password's hash
+  /etc/devbox/ntfy.toml: where pushes to your phone go

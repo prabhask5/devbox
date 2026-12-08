@@ -119,7 +119,8 @@ pub struct FakeIncus {
     pub pool_bytes: (u64, u64),
     /// What programs run inside instances answer; without one, every program succeeds silently.
     pub inside: Option<InsideProgram>,
-    /// Actions (`start`, `stop`, `create`, `exec`, `configure`) that fail, with the error.
+    /// Actions (`start`, `stop`, `create`, `exec`, `configure`, `rename`) that fail, with the
+    /// error.
     pub failures: BTreeMap<String, String>,
     /// Every request: method and path.
     pub requests: Vec<String>,
@@ -377,6 +378,25 @@ impl FakeIncus {
                                 .to_string()
                                 .into_bytes(),
                         );
+                    }
+                    // As Incus does: a running instance is not renamed, nor onto a name taken.
+                    ("POST", []) => {
+                        let to = body["name"].as_str().unwrap_or_default().to_owned();
+                        let refused = if instance.status == "Running" {
+                            Some(error(400, "Renaming of running instance not allowed"))
+                        } else if self.instances.contains_key(&to) {
+                            Some(error(409, "Instance already exists"))
+                        } else {
+                            None
+                        };
+                        let answer = refused.unwrap_or_else(|| {
+                            if !self.failures.contains_key("rename") {
+                                self.instances.remove(&name);
+                                self.instances.insert(to, instance);
+                            }
+                            self.operation("rename", "Renaming instance", &Value::Null)
+                        });
+                        return (answer.0, answer.1.to_string().into_bytes());
                     }
                     ("POST", ["exec"]) => {
                         let command: Vec<String> = body["command"]

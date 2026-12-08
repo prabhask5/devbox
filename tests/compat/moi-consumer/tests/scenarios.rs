@@ -195,28 +195,13 @@ fn moi_drives_up_status_doctor_and_down_through_its_own_host() {
     assert_eq!(render::json(&doctor), golden("doctor-healthy.json"));
     assert_eq!(render::human(&doctor), golden("doctor-healthy.txt"));
 
-    // The plan of a down: what would be undone, with nothing undone.
+    // The plan of a down: what would be removed and what stays, with nothing removed. The VM
+    // is named, for the question moi's own command asks about it.
     let before = moi.machine.files();
     let down =
         setup::down(&system, &DownOptions { dry_run: true, ..DownOptions::default() }).unwrap();
-    assert_eq!(
-        down.done,
-        [
-            "run systemctl disable --now devbox-gateway.service devbox-update.timer",
-            "run userdel devbox-gateway",
-            "remove /etc/devbox/secrets.toml",
-            "remove /etc/devbox/devbox.toml",
-            "remove /etc/devbox/gateway.toml",
-            "remove /etc/devbox/ntfy.toml",
-            "remove /etc/systemd/system/devbox-gateway.service",
-            "remove /etc/systemd/system/devbox-update.service",
-            "remove /etc/systemd/system/devbox-update.timer",
-            "remove /etc/dokploy/traefik/dynamic/devbox.yml",
-            "run systemctl daemon-reload",
-            "take the gateway's SSH key out of devbox",
-            "kept the instance devbox, which `devbox up` created (delete it with `devbox down --destroy`)",
-        ]
-    );
+    assert_eq!(render::human(&down), golden("down-dry-run.txt"));
+    assert_eq!((down.vm.as_deref(), down.kept.len()), (Some("devbox"), 5));
     assert_eq!(moi.machine.files(), before);
 }
 
@@ -285,4 +270,45 @@ fn moi_runs_devboxs_own_commands_and_terminal_with_its_questions_and_its_part() 
     let env = |name: &str| (name == "MOI_PLAIN").then(|| "1".to_owned());
     assert_eq!(Style::detect("moi", &env, true, true, None), Style::PLAIN);
     assert!(ui::VARIABLES.contains(&"NO_COLOR"));
+}
+
+/// The questions moi's `init` asks are devbox's (`devbox_core::ask`), put through moi's own
+/// prompt: a wrong answer is asked for again with why, Enter keeps what is proposed.
+#[test]
+fn moi_asks_its_questions_with_devboxs_helpers() {
+    use devbox_core::ask::{self, Answer, Question};
+    let typed = std::cell::RefCell::new(vec!["", "8080", "no"]);
+    let seen = std::cell::RefCell::new(Vec::new());
+    let put = |question: &str, _secret: bool| {
+        seen.borrow_mut().push(question.to_owned());
+        typed.borrow_mut().pop().map(str::to_owned)
+    };
+    let check = |given: &str| {
+        given
+            .parse::<u16>()
+            .map(|port| port.to_string())
+            .map_err(|_| format!("{given} is not a port"))
+    };
+    let port = Question {
+        name: "port",
+        title: "The port",
+        what: "Where the dashboard listens.",
+        found: "any port nothing else has.",
+        value: Some("3000"),
+        skipped: None,
+        secret: false,
+        check: &check,
+    };
+    assert_eq!(ask::one(&put, &port, None), Answer::Value("8080".to_owned()));
+    assert_eq!(
+        *seen.borrow(),
+        [
+            "\nThe port\n  Where the dashboard listens.\n  Where it comes from: any port nothing else has.\n  Now: 3000. Enter keeps it.\nThe port: ",
+            "  ✗ no is not a port\nThe port: "
+        ]
+    );
+    assert_eq!(ask::each(&put, &[port]), Some(vec![Some("3000".to_owned())]));
+    // Nobody there: no answer, and nothing made up.
+    assert_eq!(ask::one(&put, &port, None), Answer::Nobody);
+    assert_eq!(ask::review(&put, &[port]), [None]);
 }
