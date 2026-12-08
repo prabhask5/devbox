@@ -22,7 +22,7 @@ fn fetch(system: &dyn System, url: &str) -> Option<Value> {
 
 /// Like `fetch`, for the gateway on this host: a local listener accepts or refuses at once, so an
 /// address that does not answer within a moment is not this host's, and `status` does not wait on it.
-fn fetch_local(system: &dyn System, url: &str) -> Option<Value> {
+pub(super) fn fetch_local(system: &dyn System, url: &str) -> Option<Value> {
     let curl = Command::new(
         "curl",
         ["--silent", "--show-error", "--connect-timeout", "0.05", "--max-time", "2", url],
@@ -34,7 +34,7 @@ fn fetch_local(system: &dyn System, url: &str) -> Option<Value> {
 
 /// The gateway's HTTP address on this host, from its listen address: `:8080` and `0.0.0.0:8080`
 /// are reached on the loopback.
-fn local(listen: &str) -> Option<String> {
+pub(super) fn local(listen: &str) -> Option<String> {
     let (host, port) = listen.rsplit_once(':')?;
     if port.is_empty() {
         return None;

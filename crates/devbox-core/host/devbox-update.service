@@ -8,4 +8,7 @@ Wants=network-online.target
 
 [Service]
 Type=oneshot
+# Setting a release up changes things in a running VM, so it waits until nothing runs there. (Not an
+# option of the command: a release that does not know it would refuse to run, and never update.)
+Environment=DEVBOX_UPDATE_WAIT=1
 ExecStart=/usr/local/bin/devbox update --yes

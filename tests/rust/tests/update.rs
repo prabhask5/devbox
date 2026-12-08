@@ -126,6 +126,116 @@ fn the_newest_release_is_checked_installed_beside_the_old_one_and_set_up() {
     );
 }
 
+/// The gateway's status, one answer after another, each for as long as it is asked; the last stays.
+fn gateway_says(system: &FakeSystem, answers: &[(usize, &'static str)]) {
+    let answers: Vec<&'static str> =
+        answers.iter().flat_map(|(times, answer)| std::iter::repeat_n(*answer, *times)).collect();
+    let asked = Mutex::new(0);
+    system.program("curl", move |command| {
+        if !command.args.last()?.ends_with("/__devbox/status") {
+            return None;
+        }
+        let mut asked = asked.lock().unwrap();
+        let answer = answers[(*asked).min(answers.len() - 1)];
+        *asked += 1;
+        if answer.is_empty() { failed(7, "connection refused") } else { printed(answer) }
+    });
+}
+
+const AT_WORK: &str = r#"{"phase":"idle","idle":{"idleMs":0,"limitMs":900000,"vmBusy":["claude on pts/3"],"vmIdleMs":0}}"#;
+const SILENT: &str =
+    r#"{"phase":"idle","idle":{"checkFailedMs":60000,"idleMs":0,"limitMs":900000}}"#;
+const JUST_ENDED: &str =
+    r#"{"phase":"idle","idle":{"idleMs":60000,"limitMs":900000,"vmIdleMs":60000}}"#;
+const MAINTAINING: &str =
+    r#"{"phase":"maintaining","idle":{"idleMs":900000,"limitMs":900000,"vmIdleMs":900000}}"#;
+const QUIET: &str =
+    r#"{"phase":"idle","idle":{"idleMs":300000,"limitMs":900000,"vmIdleMs":300000}}"#;
+
+#[test]
+fn the_timers_update_waits_until_nothing_runs_in_the_vm() {
+    let (system, kuma) = host(|_| printed("Everything is set up.\n"));
+    publish(&system, "v2.1.0", false);
+    system.set_env("DEVBOX_UPDATE_WAIT", "1");
+    // Busy for two hours, then nobody answers, then it ended a moment ago, then the sleep begins
+    // and is called off.
+    gateway_says(
+        &system,
+        &[(120, AT_WORK), (5, ""), (5, SILENT), (4, JUST_ENDED), (2, MAINTAINING), (1, QUIET)],
+    );
+    let began = system.monotonic();
+    let report = update::update(&system, &options()).unwrap();
+    assert_eq!(report.outcome, UpdateOutcome::Updated, "{:?}", report.done);
+    let waited = (system.monotonic() - began).as_secs() / 60;
+    assert_eq!(waited, 135, "looks every minute, and goes on at the first quiet one");
+    assert_eq!(current(&system), "releases/v2.1.0");
+    // The monitor hears at once, so a long wait is not a missing report.
+    let told: Vec<String> = kuma
+        .lock()
+        .unwrap()
+        .iter()
+        .map(|url| url.split("msg=").nth(1).unwrap().to_owned())
+        .collect();
+    assert_eq!(
+        told,
+        [
+            "devbox%20v2.1.0%20waits%20until%20nothing%20runs%20in%20the%20VM%3B%20v2.0.0%20is%20in%20use",
+            "devbox%20updated%20from%20v2.0.0%20to%20v2.1.0"
+        ]
+    );
+}
+
+#[test]
+fn what_begins_during_the_download_is_waited_for_too() {
+    let (system, _) = host(|_| printed("Everything is set up.\n"));
+    publish(&system, "v2.1.0", false);
+    system.set_env("DEVBOX_UPDATE_WAIT", "1");
+    gateway_says(&system, &[(1, QUIET), (30, AT_WORK), (1, QUIET)]);
+    let began = system.monotonic();
+    let report = update::update(&system, &options()).unwrap();
+    assert_eq!(report.outcome, UpdateOutcome::Updated);
+    assert!(system.monotonic().checked_sub(began).unwrap().as_secs() >= 29 * 60);
+    assert_eq!(ran(&system, "/usr/local/lib/devbox/current/devbox").len(), 1);
+}
+
+#[test]
+fn a_vm_at_work_all_day_is_left_alone_and_the_next_run_tries_again() {
+    let (system, _) = host(|_| panic!("devbox up ran under an agent"));
+    publish(&system, "v2.1.0", false);
+    system.set_env("DEVBOX_UPDATE_WAIT", "1");
+    gateway_says(&system, &[(1, AT_WORK)]);
+    let began = system.monotonic();
+    let report = update::update(&system, &options()).unwrap();
+    assert_eq!((report.outcome, report.ok()), (UpdateOutcome::Waiting, true));
+    assert_eq!((system.monotonic() - began).as_secs(), 20 * 3600);
+    assert_eq!(current(&system), "releases/v2.0.0");
+    assert_eq!(
+        devbox_core::render::human(&report),
+        "not now: running: claude on pts/3\ndevbox v2.1.0 waits until nothing runs in the VM; v2.0.0 is in use.\n"
+    );
+    let last = update::last(&system, &setup::Paths::default()).unwrap();
+    assert_eq!((last["ok"].as_bool(), last["release"].as_str()), (Some(true), Some("v2.0.0")));
+}
+
+#[test]
+fn a_sleeping_vm_and_a_person_who_asks_are_not_waited_for() {
+    for person in [false, true] {
+        let (system, _) = host(|_| printed("Everything is set up.\n"));
+        publish(&system, "v2.1.0", false);
+        gateway_says(&system, &[(1, AT_WORK)]);
+        if !person {
+            system.set_env("DEVBOX_UPDATE_WAIT", "1");
+            system.incus(|incus| {
+                incus.instances.get_mut("devbox").unwrap().status = "Stopped".to_owned()
+            });
+        }
+        let began = system.monotonic();
+        let report = update::update(&system, &options()).unwrap();
+        assert_eq!(report.outcome, UpdateOutcome::Updated);
+        assert_eq!(system.monotonic(), began);
+    }
+}
+
 #[test]
 fn a_download_that_is_not_what_was_released_changes_nothing() {
     let (system, kuma) = host(|_| printed(""));

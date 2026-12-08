@@ -66,6 +66,7 @@ fn the_update_runs_daily_at_a_quiet_hour() {
     let names: Vec<&str> = UNITS.iter().map(|(name, _)| *name).collect();
     assert_eq!(names, ["devbox-gateway.service", "devbox-update.service", "devbox-update.timer"]);
     assert_eq!(value_in(UPDATE_SERVICE, "ExecStart"), ["/usr/local/bin/devbox update --yes"]);
+    assert_eq!(value_in(UPDATE_SERVICE, "Environment"), ["DEVBOX_UPDATE_WAIT=1"]);
     assert_eq!(value_in(UPDATE_SERVICE, "Type"), ["oneshot"]);
     assert_eq!(value_in(UPDATE_TIMER, "OnCalendar"), ["*-*-* 04:00:00"]);
     assert_eq!(value_in(UPDATE_TIMER, "RandomizedDelaySec"), ["1h"]);

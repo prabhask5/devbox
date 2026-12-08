@@ -7,7 +7,7 @@ What updates by itself today:
 | Your repositories and dotfiles | `devbox sync`, which never loses work ([sync.md](sync.md)) | when you run it in the VM |
 | Agent context | `devbox-context.timer` ([context.md](context.md)) | daily |
 | Claude Code | updates itself | whenever it runs |
-| devbox and its gateway, on the host and in the VM | `devbox update`, from `devbox-update.timer` | daily, between 04:00 and 05:00 |
+| devbox and its gateway, on the host and in the VM | `devbox update`, from `devbox-update.timer` | daily, from between 04:00 and 05:00, as soon as nothing runs in the VM |
 | The VM's packages, code-server, agents | `devbox maintain` | before an idle sleep, at most daily |
 
 ## devbox itself
@@ -21,7 +21,7 @@ What updates by itself today:
 
 Only the release in use and the one before it are kept. `--release v2.3.0` installs that release instead of the newest (also to go back to it by hand), `--dry-run` shows what would change, `--json` prints the result. Without `--yes` it asks first.
 
-`devbox-update.timer`, which `devbox up` installs and turns on, runs `devbox update --yes` once a day. The last result, with when and from which release to which, is kept in `/var/lib/devbox/update.json` and shown by `devbox status`. With `--kuma-updates-url <push url>` given to `devbox up` (an Uptime Kuma push monitor), every update reports up or down there, so a failed update reaches you like any other alert. The gateway reports each maintenance that ran there too (below), so the monitor goes down for whichever of the two failed last.
+`devbox-update.timer`, which `devbox up` installs and turns on, runs `devbox update --yes` once a day. Setting a release up changes things in a running VM, so this run waits until the VM sleeps, or until nothing has run in it for five minutes and you are away: an agent at work is never updated under. It looks every minute for up to 20 hours, then leaves it to the next day; `devbox status` says that it waits. A VM that does not say what runs is waited for too. `sudo devbox update` by hand does not wait. The last result, with when and from which release to which, is kept in `/var/lib/devbox/update.json` and shown by `devbox status`. With `--kuma-updates-url <push url>` given to `devbox up` (an Uptime Kuma push monitor), every update reports up or down there, so a failed update reaches you like any other alert. The gateway reports each maintenance that ran there too (below), so the monitor goes down for whichever of the two failed last.
 
 Releases are cut on their own: every merge to `main` that changes what is shipped (the programs, the VM's installer, the boot screen) is released as the next `v2.N.0`, so the timer has it the next morning.
 

@@ -242,4 +242,5 @@ A key devbox does not know is a warning, not an error, so a file written by a ne
 | `DEVBOX_PROC` | `devbox busy`, `awake` | instead of `/proc` |
 | `GITHUB_TOKEN`, `GH_TOKEN` | `devbox sync`, `devbox context`, `devbox up` | else `/etc/devbox/github-token` (on the host), else what `gh auth token` prints |
 | `DEVBOX_VERSION`, `DEVBOX_INSTALL_DIR`, `DEVBOX_LIB_DIR` | `install.sh` | a release other than the latest (a tag such as `v2.0.0`); where the `devbox` link goes instead of `/usr/local/bin`; where releases go instead of `/usr/local/lib/devbox` |
+| `DEVBOX_UPDATE_WAIT` | `devbox update` | when set, wait until nothing runs in the VM (`devbox-update.service` sets it) |
 | `DEVBOX_RELEASES_URL` | `devbox update` | where releases are downloaded from instead of GitHub |

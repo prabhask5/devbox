@@ -11,7 +11,9 @@ use std::time::{Duration, UNIX_EPOCH};
 use serde::Serialize;
 use serde_json::{Value, json};
 
+use super::inspect::{fetch_local, local};
 use super::{Paths, SetupError, existing_config, fail, read, vm};
+use crate::incus::Incus;
 use crate::system::{Command, System};
 
 /// The repository releases come from.
@@ -19,6 +21,17 @@ pub const REPOSITORY: &str = "prabhask5/devbox";
 
 /// How many releases are kept: the one in use and the one before, to go back to.
 const KEEP: usize = 2;
+
+/// Set by the timer's unit: the update waits until nothing runs in the VM. One a person asks for
+/// does not.
+const WAIT: &str = "DEVBOX_UPDATE_WAIT";
+
+/// How long nothing must have run, and the owner been away, for a running VM to be updated.
+const QUIET: Duration = Duration::from_secs(5 * 60);
+
+/// How often a waiting update looks again, and for how long: until before the timer's next run.
+const LOOK_EVERY: Duration = Duration::from_secs(60);
+const WAIT_AT_MOST: Duration = Duration::from_secs(20 * 3600);
 
 /// What `devbox update` was asked.
 #[derive(Clone, Debug, Default)]
@@ -40,6 +53,8 @@ pub enum UpdateOutcome {
     UpToDate,
     /// Nothing was done: what would be.
     Planned,
+    /// Something ran in the VM all the time, so nothing was changed: the next run tries again.
+    Waiting,
     /// The new release is in use.
     Updated,
     /// The new release failed its setup, and the one before is in use again.
@@ -91,21 +106,75 @@ fn tag_ok(tag: &str) -> bool {
 /// When the release cannot be found, downloaded or checked (nothing is changed then), or when
 /// a roll-back fails too.
 pub fn update(system: &dyn System, options: &UpdateOptions) -> Result<UpdateReport, SetupError> {
-    let outcome = run(system, options);
-    if !options.dry_run {
-        let (status, message) = match &outcome {
-            Ok(report) if report.ok() => ("up", summary(report)),
-            Ok(report) => ("down", summary(report)),
-            Err(error) => ("down", error.to_string()),
-        };
-        keep(system, &options.paths, status, &message, outcome.as_ref().ok());
-        if let Some(url) = existing_config(system, &options.paths)
-            .and_then(|config| config["monitor"]["updates_url"].as_str().map(str::to_owned))
-        {
-            push(system, &url, status, &message);
-        }
+    let mut outcome = run(system, options);
+    tell(system, options, &outcome);
+    if !matches!(&outcome, Ok(report) if report.outcome == UpdateOutcome::Waiting) {
+        return outcome;
     }
+    let began = system.monotonic();
+    while matches!(&outcome, Ok(report) if report.outcome == UpdateOutcome::Waiting) {
+        // Only this host is asked again and again; GitHub once there is a chance.
+        while in_the_way(system, &options.paths).is_some() {
+            if system.monotonic().saturating_sub(began) >= WAIT_AT_MOST {
+                return outcome;
+            }
+            system.sleep(LOOK_EVERY);
+        }
+        outcome = run(system, options);
+    }
+    tell(system, options, &outcome);
     outcome
+}
+
+/// Keeps the result for `devbox status`, and tells the monitor.
+fn tell(system: &dyn System, options: &UpdateOptions, outcome: &Result<UpdateReport, SetupError>) {
+    if options.dry_run {
+        return;
+    }
+    let (status, message) = match outcome {
+        Ok(report) if report.ok() => ("up", summary(report)),
+        Ok(report) => ("down", summary(report)),
+        Err(error) => ("down", error.to_string()),
+    };
+    keep(system, &options.paths, status, &message, outcome.as_ref().ok());
+    if let Some(url) = existing_config(system, &options.paths)
+        .and_then(|config| config["monitor"]["updates_url"].as_str().map(str::to_owned))
+    {
+        push(system, &url, status, &message);
+    }
+}
+
+/// Why this is no moment to change things in the VM; `None` when it is asleep, or when nothing has
+/// run in it for a while and its owner is away. Whoever does not answer is in the way: a VM that
+/// cannot be asked may be at work.
+fn in_the_way(system: &dyn System, paths: &Paths) -> Option<String> {
+    let config = existing_config(system, paths)?;
+    let name = config["instance"].as_str().unwrap_or_default();
+    match Incus::new(system, &paths.incus_socket).instance(name) {
+        Ok(None) => return None,
+        Ok(Some(found)) if found.status == "Stopped" => return None,
+        Ok(Some(_)) => {}
+        Err(_) => return Some("Incus does not say how the VM is".to_owned()),
+    }
+    let Some(gateway) = local(config["gateway"]["listen"].as_str().unwrap_or_default())
+        .and_then(|base| fetch_local(system, &format!("{base}/__devbox/status")))
+    else {
+        return Some("the gateway does not say what runs in the VM".to_owned());
+    };
+    let idle = &gateway["idle"];
+    let running: Vec<&str> =
+        idle["vmBusy"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
+    if gateway["phase"] != json!("idle") {
+        Some("the VM is waking up or going to sleep".to_owned())
+    } else if !running.is_empty() {
+        Some(format!("running: {}", running.join(", ")))
+    } else if !idle["vmIdleMs"].is_u64() {
+        Some("the VM does not say whether anything runs".to_owned())
+    } else if idle["idleMs"].as_u64().is_none_or(|ms| u128::from(ms) < QUIET.as_millis()) {
+        Some("the VM was in use a moment ago".to_owned())
+    } else {
+        None
+    }
 }
 
 fn summary(report: &UpdateReport) -> String {
@@ -113,6 +182,9 @@ fn summary(report: &UpdateReport) -> String {
     match report.outcome {
         UpdateOutcome::UpToDate => format!("devbox {} is the newest", report.to),
         UpdateOutcome::Planned => format!("devbox {from} would be updated to {}", report.to),
+        UpdateOutcome::Waiting => {
+            format!("devbox {} waits until nothing runs in the VM; {from} is in use", report.to)
+        }
         UpdateOutcome::Updated => format!("devbox updated from {from} to {}", report.to),
         UpdateOutcome::RolledBack => {
             format!("devbox {} failed its setup; back on {from}", report.to)
@@ -155,7 +227,25 @@ fn run(system: &dyn System, options: &UpdateOptions) -> Result<UpdateReport, Set
         return Ok(report);
     }
 
+    // Asked before the download, which a busy VM makes pointless, and after it: something may
+    // have begun meanwhile.
+    let wait = system.env(WAIT).is_some_and(|value| !value.is_empty());
+    let waits = |report: &mut UpdateReport| match wait.then(|| in_the_way(system, paths)).flatten()
+    {
+        None => false,
+        Some(why) => {
+            report.outcome = UpdateOutcome::Waiting;
+            report.done.push(format!("not now: {why}"));
+            true
+        }
+    };
+    if waits(&mut report) {
+        return Ok(report);
+    }
     download(system, &to, &release, &mut report.done)?;
+    if waits(&mut report) {
+        return Ok(report);
+    }
     switch(system, paths, &to)?;
     report.done.push(format!("{} is now current", release.display()));
     let set_up = up(system, paths);
@@ -406,7 +496,7 @@ fn keep(
         "at": at,
         "ok": status == "up",
         "message": message,
-        "release": report.map(|report| if report.outcome == UpdateOutcome::RolledBack { report.from.clone() } else { Some(report.to.clone()) }),
+        "release": report.map(|report| if matches!(report.outcome, UpdateOutcome::RolledBack | UpdateOutcome::Waiting) { report.from.clone() } else { Some(report.to.clone()) }),
     });
     let text = serde_json::to_string_pretty(&record).unwrap_or_default() + "\n";
     let _ = system.write(&paths.state.join("update.json"), text.as_bytes(), 0o644);
