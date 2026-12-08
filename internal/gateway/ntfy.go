@@ -67,10 +67,9 @@ type pushing struct {
 	clear bool
 }
 
-// sendPush publishes p, or clears its sequence id, in the background. A push that fails is
-// logged; nothing waits for it.
-func (g *Gateway) sendPush(n *config.Ntfy, p push, clear bool) {
-	g.sendPushes(n, pushing{p, clear})
+// sendPush publishes p in the background. A push that fails is logged; nothing waits for it.
+func (g *Gateway) sendPush(n *config.Ntfy, p push) {
+	g.sendPushes(n, pushing{push: p})
 }
 
 // sendPushes sends the messages one after another, in that order, in the background. One that
@@ -174,7 +173,7 @@ func (g *Gateway) announceLocked(s *settings, w *wakeRun) {
 	g.sendPush(s.ntfy, push{
 		title: "Waking devbox", body: fmt.Sprintf("Ready in ~%d s", seconds),
 		priority: 3, tags: []string{"hourglass"}, sequence: "devbox-wake-" + w.id,
-	}, false)
+	})
 }
 
 // phaseEstimate is the expected duration of one phase, in ms.
@@ -217,5 +216,5 @@ func (g *Gateway) wakeAnnounced(w *wakeRun, failure string) {
 	}
 	g.sendPush(s.ntfy, push{
 		title: "devbox didn't wake", body: failure, priority: 4, tags: []string{"warning"}, sequence: sequence,
-	}, false)
+	})
 }

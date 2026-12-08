@@ -178,7 +178,7 @@ func (g *Gateway) alertAwake(s *settings, now time.Time, gatewayIdle time.Durati
 			g.sendPush(s.ntfy, push{
 				title: "devbox can't tell if anything is running", body: "It stays awake until it can. The VM may be out of memory or stuck.",
 				priority: 4, tags: []string{"warning"}, click: page,
-			}, false)
+			})
 		}
 		return // leftSince stays: what ran still runs, as far as anyone knows
 	}
@@ -222,7 +222,7 @@ func (g *Gateway) alertAwake(s *settings, now time.Time, gatewayIdle time.Durati
 	g.sendPush(s.ntfy, push{
 		title: "devbox is still awake: " + what + " running", body: strings.Join(lines, "\n") + "\nTap to stop.",
 		priority: 3, tags: []string{"bulb"}, click: page,
-	}, false)
+	})
 }
 
 // summary is the program in one line of an alert.
