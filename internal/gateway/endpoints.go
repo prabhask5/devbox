@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
@@ -80,13 +81,24 @@ func (g *Gateway) serveDevbox(w http.ResponseWriter, r *http.Request) {
 
 	switch r.URL.Path {
 	case "/__devbox/health":
-		route(http.MethodGet, false, false, func() {
+		// Monitors and dashboards ask with HEAD first: it gets the status code and headers of a
+		// GET, and no body (which net/http leaves out by itself).
+		method := http.MethodGet
+		if r.Method == http.MethodHead {
+			method = http.MethodHead
+		}
+		route(method, false, false, func() {
 			health := g.health()
 			code := http.StatusOK
 			if health.Status != HealthOK {
 				code = http.StatusServiceUnavailable
 			}
-			writeJSON(w, code, health)
+			body, _ := json.Marshal(health) //nolint:errchkjson // strings and numbers
+			w.Header().Set("Content-Length", strconv.Itoa(len(body)+1))
+			w.Header().Set("Content-Type", "application/json")
+			w.Header().Set("Cache-Control", "no-store")
+			w.WriteHeader(code)
+			_, _ = w.Write(append(body, '\n'))
 		})
 	case "/__devbox/status":
 		route(http.MethodGet, false, false, func() {

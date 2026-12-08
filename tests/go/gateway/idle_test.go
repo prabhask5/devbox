@@ -2,6 +2,7 @@ package gateway_test
 
 import (
 	"encoding/json"
+	"net/http"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -185,6 +186,9 @@ func TestProxiedRequestsCountAsActivityExceptStreamsAndHealthChecks(t *testing.T
 		if resp := h.get(request[0], request[1]); resp.code != 200 {
 			t.Fatalf("%s%s: HTTP %d", request[0], request[1], resp.code)
 		}
+	}
+	if resp := h.do(http.MethodHead, codeHost, "/__devbox/health", ""); resp.code != 200 {
+		t.Fatalf("HEAD /__devbox/health: HTTP %d", resp.code)
 	}
 	if got := idleMs(); got != 10*60000 {
 		t.Errorf("after streams and health checks the gateway has been idle %d ms, want 10 minutes", got)

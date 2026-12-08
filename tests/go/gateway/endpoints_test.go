@@ -106,6 +106,43 @@ func TestStatusAndHealthMatchTheirContracts(t *testing.T) {
 	}
 }
 
+// A dashboard's status marker asks with HEAD before it asks with GET: the answer has the
+// status code and headers of the GET and no body, and like the GET it neither wakes the VM nor
+// counts as someone using it.
+func TestHealthAnswersHeadAsItAnswersGetWithoutABody(t *testing.T) {
+	h := start(t, stoppedVM(true), withFakeClock())
+	eventually(t, "the first poll", func() bool { return h.status().VM == gateway.VMStopped })
+
+	get := h.get(codeHost, "/__devbox/health")
+	head := h.do(http.MethodHead, codeHost, "/__devbox/health", "")
+	if head.code != get.code || head.code != 200 || head.body != "" {
+		t.Errorf("HEAD asleep: HTTP %d with body %q; GET: HTTP %d", head.code, head.body, get.code)
+	}
+	for _, name := range []string{"Content-Type", "Cache-Control", "Content-Length"} {
+		if head.header.Get(name) == "" || head.header.Get(name) != get.header.Get(name) {
+			t.Errorf("%s: HEAD %q, GET %q", name, head.header.Get(name), get.header.Get(name))
+		}
+	}
+	if status := h.status(); status.VM != gateway.VMStopped || status.Wake != nil || len(h.incus.StateChanges()) != 0 {
+		t.Errorf("a HEAD of the health woke the VM: %+v", status)
+	}
+	// No other method is answered, and no other endpoint answers HEAD.
+	if resp := h.do(http.MethodPost, codeHost, "/__devbox/health", ""); resp.code != 405 || resp.header.Get("Allow") != "GET" {
+		t.Errorf("POST: HTTP %d, Allow %q", resp.code, resp.header.Get("Allow"))
+	}
+	if resp := h.do(http.MethodHead, codeHost, "/__devbox/status", ""); resp.code != 405 {
+		t.Errorf("HEAD /__devbox/status: HTTP %d", resp.code)
+	}
+
+	// With a problem, the HEAD says so by its code, as the GET does.
+	h.incus.Fail(incusfake.FailStart, "Failed to start device")
+	<-h.gw.RequestWake("test")
+	eventually(t, "the failed wake", func() bool { return h.health().Status != gateway.HealthOK })
+	if get, head := h.get(codeHost, "/__devbox/health"), h.do(http.MethodHead, codeHost, "/__devbox/health", ""); get.code != 503 || head.code != 503 || head.body != "" {
+		t.Errorf("with a problem: GET %d, HEAD %d %q", get.code, head.code, head.body)
+	}
+}
+
 func TestHealthReportsEveryProblem(t *testing.T) {
 	problems := func(h *harness) []string {
 		h.t.Helper()
