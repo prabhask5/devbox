@@ -6,7 +6,7 @@ devbox on this server: domain example.com · user dev · dotfiles none
 
 Dotfiles
   The git URL of your dotfiles repository (https://github.com/you/dotfiles), which brings
-  your shell, editor and agent setup into the VM. A private one needs the GitHub token asked for later.
+  your shell, editor and agent setup into the VM. A private one is cloned with the token for GitHub that a later question asks for.
   Enter skips this: the VM gets a plain shell, and you can give them on a later run.
   > ⏎
 

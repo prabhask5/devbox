@@ -184,16 +184,14 @@ fn a_host_that_is_not_ready_is_told_everything_at_once() {
 #[test]
 fn what_is_missing_or_in_the_way_is_said_with_what_to_do() {
     let ask = |system: &FakeSystem, args: &[&str]| devbox(system, args).2;
-    assert!(
-        ask(&dokploy(), &["up", "--dry-run"])
-            .starts_with("which domain? Pass --domain example.com")
-    );
+    assert!(ask(&dokploy(), &["up", "--dry-run"]).starts_with(
+        "which domain? Run devbox up at a terminal and it asks, or pass --domain example.com"
+    ));
     let nobody = dokploy();
     nobody.set_env("SUDO_USER", "");
-    assert!(
-        ask(&nobody, &["up", "--domain", "example.com", "--dry-run"])
-            .starts_with("which user in the VM? Pass --user <name>")
-    );
+    assert!(ask(&nobody, &["up", "--domain", "example.com", "--dry-run"]).starts_with(
+        "which user in the VM? Run devbox up at a terminal and it asks, or pass --user <name>"
+    ));
     assert!(
         ask(&dokploy(), &["up", "--domain", "not a domain", "--dry-run"])
             .contains("do not make a valid configuration")

@@ -20,8 +20,8 @@ fn fresh() -> UpOptions {
 }
 
 /// Someone who keeps every setting as proposed (Enter) and says yes to everything else.
-fn yes(question: &str, _: bool) -> Option<String> {
-    Some(if question.ends_with("  > ") { String::new() } else { "y".to_owned() })
+fn yes(question: &str) -> String {
+    if question.ends_with("  > ") { String::new() } else { "y".to_owned() }
 }
 
 fn devbox(system: &FakeSystem, args: &[&str]) -> (ExitCode, String, String) {
@@ -109,7 +109,7 @@ fn devbox_up_is_the_shared_flow_with_nothing_added() {
 fn an_embedder_adds_to_the_plan_and_runs_its_part_after_devboxs() {
     let system = dokploy();
     setup::up(&system, &fresh(), &mut Yes).unwrap();
-    let ask = yes;
+    let ask = |question: &str, _: bool| Some(yes(question));
     let front = Front { system: &system, program: "moi devbox", ask: &ask };
 
     // devbox has nothing to change; the embedder's one change is still asked about and applied.
@@ -129,7 +129,7 @@ fn an_embedder_adds_to_the_plan_and_runs_its_part_after_devboxs() {
 fn an_embedders_reason_not_to_apply_is_shown_and_stops_up_before_anything_changes() {
     let system = dokploy();
     let before = system.files();
-    let ask = yes;
+    let ask = |question: &str, _: bool| Some(yes(question));
     let front = Front { system: &system, program: "moi devbox", ask: &ask };
     let mut embedder =
         Embedder { stop: Some("no token for the DNS record".to_owned()), ..Embedder::default() };
@@ -188,7 +188,7 @@ fn behind_access(system: &FakeSystem) {
 fn a_public_path_that_does_not_answer_yet_still_lets_the_embedder_do_its_part() {
     let system = dokploy();
     behind_access(&system);
-    let ask = yes;
+    let ask = |question: &str, _: bool| Some(yes(question));
     let front = Front { system: &system, program: "moi devbox", ask: &ask };
     let mut embedder = Embedder::default();
     let mut out = Vec::new();

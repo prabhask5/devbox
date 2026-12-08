@@ -555,7 +555,7 @@ fn choose_one(
         },
         2 => Question {
             title: "Dotfiles",
-            about: "The git URL of your dotfiles repository (https://github.com/you/dotfiles), which brings\nyour shell, editor and agent setup into the VM. A private one needs the GitHub token asked for later.",
+            about: "The git URL of your dotfiles repository (https://github.com/you/dotfiles), which brings\nyour shell, editor and agent setup into the VM. A private one is cloned with the token for GitHub that a later question asks for.",
             current: now.dotfiles.as_deref(),
             skipped: Some("the VM gets a plain shell, and you can give them on a later run"),
             ..Question::default()
