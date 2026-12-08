@@ -216,8 +216,7 @@ fn a_public_path_that_does_not_answer_yet_still_lets_the_embedder_do_its_part() 
 /// The questions a person saw, as one text: compared with `tests/fixtures/commands/<name>`
 /// (`UPDATE_GOLDEN=1` rewrites it).
 fn transcript(name: &str, person: &Person) {
-    let actual: String =
-        person.asked.borrow().iter().map(|question| format!("{question}⏎\n")).collect();
+    let actual = person.asked.borrow().join("⏎\n") + "⏎\n";
     let path =
         std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../fixtures/commands").join(name);
     if std::env::var_os("UPDATE_GOLDEN").is_some() {
