@@ -18,7 +18,7 @@ Not in scope: several users, several VMs per host (instance names are configurab
 
 ## 2. How the work goes
 
-One focused branch and one pull request per change, green on `ci / required`, squash-merged. Every merge that changes shipped code becomes a release that hosts install the next morning (§ 7), so `main` is always releasable. Nothing in development touches a real server, and moi (`../moi`) is only read, for the `devbox-core` API it uses; a change moi needs is its own pull request there, after devbox's crates are published.
+Every merge that changes shipped code becomes a release that hosts install the next morning (§ 7), so `main` is always releasable. Nothing in development touches a real server, and moi (`../moi`) is only read, for the `devbox-core` API it uses; a change moi needs is its own pull request there, after devbox's crates are published.
 
 The user-facing docs (`README.md`, `docs/`) describe what the tree does now, and `scripts/check-hygiene.sh` refuses milestone names and provisional wording in them. What is not built yet is an issue, not a paragraph.
 
@@ -48,20 +48,15 @@ One Go module, one Cargo workspace, one pnpm workspace under `web/`. Toolchains 
 ## 4. Working on it
 
 ```bash
-scripts/ci.sh              # everything CI runs; `scripts/ci.sh static go` for some stages
-go test ./...              # Go
-cargo test --workspace     # Rust
-pnpm -C web test           # TypeScript; scripts/e2e.sh for the browser scenarios
-scripts/ci.sh container    # the gateway in front of the real sshd and Rex, in Docker
 scripts/build-boot.sh      # after changing web/gateway-ui: rebuilds the committed boot screen
+UPDATE_GOLDEN=1 cargo test -p devbox-tests --test <file> <test> -- --exact   # rewrites the golden files that test compares with; review the diff
 ```
 
 How a change goes:
 
 1. Read the section of ARCHITECTURE.md for what you touch. Decide what the behaviour should be before writing code; design to the measured facts in its § Outside programs, as measured.
 2. Write the test first, in `tests/`, against the fakes. Then make it pass.
-3. `scripts/ci.sh` green.
-4. Update `README.md`, `docs/` and ARCHITECTURE.md for what changed, and this file for what the next developer must know.
+3. Update `README.md`, `docs/` and ARCHITECTURE.md for what changed, and this file for what the next developer must know.
 
 Rules:
 

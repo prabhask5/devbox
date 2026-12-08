@@ -45,4 +45,4 @@ Releases are the `[[release]]` channels of `tests/ci.toml` (`v*`, `crates-v*`), 
 
 ## Making a change
 
-Follow CLAUDE.md §4: read the section of ARCHITECTURE.md for the part you touch, write the test first against the fakes, `scripts/ci.sh` green, update the docs. One focused pull request, squash-merged when `ci / required` is green.
+Follow CLAUDE.md §4: read the section of ARCHITECTURE.md for the part you touch, write the test first against the fakes, update the docs. The pull request runs every stage; `scripts/ci.sh <stage>` is what each of them runs.

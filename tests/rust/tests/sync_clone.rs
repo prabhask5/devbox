@@ -272,3 +272,44 @@ fn syncing_one_repository_touches_no_other_and_clones_nothing() {
     assert_eq!(out, "");
     assert_eq!(s.scrub(&err), "devbox sync: no repository named nope in <sandbox>/home/code\n");
 }
+
+/// Agents and shells read `~/dotfiles` live, so a sync brings it up to date like a repository, with
+/// uncommitted changes kept, and links the skills that came with it.
+#[test]
+fn the_dotfiles_are_synced_too_and_their_new_skills_linked() {
+    let s = Sandbox::new();
+    let _ = s.repository("app");
+    s.upstream("dotfiles");
+    let dotfiles = s.home().join("dotfiles");
+    s.git(&s.home(), &["clone", "--quiet", &s.remote("dotfiles").to_string_lossy(), "dotfiles"]);
+    let manifest = "version = 1\n[agents]\nskills = \"agents/skills\"\n";
+    s.push_upstream("dotfiles", "main", "devbox.toml", manifest);
+    s.push_upstream("dotfiles", "main", "agents/skills/one/SKILL.md", "one\n");
+    s.push_upstream("dotfiles", "main", "agents/skills/two/SKILL.md", "two\n");
+    s.write(&dotfiles, "bashrc", "not committed\n");
+    s.write(&s.home(), ".claude/skills/two/SKILL.md", "the owner's own\n");
+
+    assert_eq!(
+        summary(&s.sync()),
+        [("app", SyncStatus::Current), ("~/dotfiles", SyncStatus::Updated)]
+    );
+    assert_eq!(std::fs::read_to_string(dotfiles.join("bashrc")).unwrap(), "not committed\n");
+    let skills = s.home().join(".claude/skills");
+    assert_eq!(std::fs::read_link(skills.join("one")).unwrap(), dotfiles.join("agents/skills/one"));
+    let theirs = std::fs::read_to_string(skills.join("two/SKILL.md")).unwrap();
+    assert_eq!(theirs, "the owner's own\n");
+    assert!(s.home().join(".codex/skills/two").is_symlink());
+
+    // A skill that is gone from the dotfiles is gone for the agents; the others stay.
+    let seed = s.seed("dotfiles");
+    s.git(&seed, &["rm", "--quiet", "-r", "agents/skills/one"]);
+    s.git(&seed, &["commit", "--quiet", "-m", "no more one"]);
+    s.git(&seed, &["push", "--quiet", "origin", "main"]);
+    let _ = s.sync();
+    assert!(!skills.join("one").is_symlink() && skills.join("two/SKILL.md").exists());
+
+    // One repository asked for is that one only.
+    s.push_upstream("dotfiles", "main", "late.txt", "x\n");
+    assert_eq!(s.devbox(&["sync", "--repo", "app"]).0, ExitCode::SUCCESS);
+    assert!(!dotfiles.join("late.txt").exists());
+}

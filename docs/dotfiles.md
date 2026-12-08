@@ -9,11 +9,13 @@ sudo devbox up --domain example.com --dotfiles git@github.com:you/dotfiles
 ## What devbox does with your dotfiles
 
 1. Clones the repo to `~/dotfiles` in the VM (with the VM user's GitHub credentials). A checkout that is there is fast-forwarded when that loses nothing, and otherwise left as it is.
-2. Reads `devbox.toml` at its root (optional) and applies it: installs extra packages, links your shell and git config, your code-server settings and extensions, your agent instructions and your Rex actions. The VM's own commands (`devbox busy`, `alerts`, `maintain`) read their settings from it too.
+2. Reads `devbox.toml` at its root (optional) and applies it: installs extra packages, links your shell and git config, your code-server settings and extensions, your agent instructions and skills, and your Rex actions. The VM's own commands (`devbox busy`, `alerts`, `maintain`) read their settings from it too.
 3. Runs your `install` script (if you have one). Every command in `~/.local/bin` is then linked into `/usr/local/bin`, so that it is found from every shell, `ssh devbox '<command>'` included; a name the system has already, or that you put there yourself, is left alone.
 
-   Steps 1 to 3 happen on the first `devbox up`, whenever a later one installs more into the VM than a new devbox, and whenever you name the repository: after changing a package, an extension or `install.sh`, run `sudo devbox up --dotfiles <url>`. The daily update never runs them, so a broken script cannot take an update back.
+   Steps 1 to 3 happen on the first `devbox up`, whenever a later one installs more into the VM than a new devbox, and whenever you name the repository: after changing a package, an extension or `install.sh`, run `sudo devbox up --dotfiles <url>`. The daily update never runs them, so a broken script cannot take an update back. Files that were in the place of your instructions or settings are kept in `~/.local/state/devbox/before-dotfiles/`.
 4. Writes your generated **developer context** into the folder you choose (default `context/`) every few hours and commits + pushes only that folder.
+
+5. Keeps `~/dotfiles` current: every `devbox sync` (so every wake) and every run of the context job brings in what you pushed, the way [sync](sync.md) does, with your uncommitted changes kept. Linked and imported files (shell, editor, agent instructions) are live at once, and new skills are linked. `devbox doctor` says when the checkout is behind or Claude Code does not read your instructions.
 
 devbox never touches anything else in the repo.
 
@@ -35,6 +37,7 @@ extensions = "code-server/extensions.txt"   # one Open VSX extension id per line
 
 [agents]
 instructions = "agents/AGENTS.md" # what every coding agent should know about you and your machine
+skills = "agents/skills"          # each folder is linked into ~/.claude/skills and ~/.codex/skills
 
 [context]
 dir = "context"                   # devbox writes and commits your developer context here

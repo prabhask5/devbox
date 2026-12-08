@@ -268,7 +268,13 @@ as timeout 20 docker info >/dev/null 2>&1 && echo "docker=yes" || echo "docker=n
 [ -x "$h/.local/bin/playwright-cli" ] && echo "browser=yes" || echo "browser=no"
 echo "sync=$(grep -s -- '--- sync done' "$h/.local/state/devbox/sync.log" | tail -n 1 | cut -d' ' -f1)"
 echo "context=$(cat "$h/.local/state/devbox/context-last-run" 2>/dev/null)"
-if [ -d "$h/dotfiles/.git" ]; then echo "dotfiles=$(as git -C "$h/dotfiles" status --porcelain | wc -l | tr -d ' ') $(as git -C "$h/dotfiles" rev-list --count '@{u}..HEAD' 2>/dev/null || echo 0)"; fi
+if [ -d "$h/dotfiles/.git" ]; then
+  echo "dotfiles=$(as git -C "$h/dotfiles" status --porcelain | wc -l | tr -d ' ') $(as git -C "$h/dotfiles" rev-list --count '@{u}..HEAD' 2>/dev/null || echo 0)"
+  as env GIT_TERMINAL_PROMPT=0 timeout 20 git -C "$h/dotfiles" fetch --quiet >/dev/null 2>&1
+  echo "dotfiles_behind=$(as git -C "$h/dotfiles" rev-list --count 'HEAD..@{u}' 2>/dev/null || echo 0)"
+  rules=$(sed -n 's/^ *instructions *= *"\([^"]*\)".*/\1/p' "$h/dotfiles/devbox.toml" 2>/dev/null | head -n 1)
+  if [ -n "$rules" ]; then [ -s "$h/dotfiles/$rules" ] && grep -qsxF "@~/dotfiles/$rules" "$h/.claude/CLAUDE.md" && echo "agent_rules=yes" || echo "agent_rules=no"; fi
+fi
 "#;
 
 /// The instance: that it is there, and that it is set up to sleep.
@@ -763,6 +769,30 @@ fn vm_checks(
     match value("dotfiles").split_once(' ') {
         Some((changed, unpushed)) => checks.check("dotfiles", "The dotfiles are committed and pushed", changed == "0" && unpushed == "0", format!("{changed} uncommitted file(s), {unpushed} unpushed commit(s)"), "in the VM: commit and push in ~/dotfiles, so a rebuilt devbox starts from the same setup"),
         None => checks.skip("dotfiles", "The dotfiles are committed and pushed", "there are no dotfiles in the VM"),
+    }
+    let behind = value("dotfiles_behind");
+    if !behind.is_empty() {
+        checks.check(
+            "dotfiles-current",
+            "The dotfiles in the VM are the newest",
+            behind == "0",
+            format!("{behind} commit(s) behind"),
+            "in the VM: `devbox sync`, which says why when it cannot update ~/dotfiles",
+        );
+    }
+    let rules = value("agent_rules");
+    if !rules.is_empty() {
+        checks.check(
+            "agent-rules",
+            "Claude Code reads your agent instructions",
+            rules == "yes",
+            if rules == "yes" {
+                "from the dotfiles"
+            } else {
+                "~/.claude/CLAUDE.md does not name them"
+            },
+            "run `devbox up --dotfiles <url>`",
+        );
     }
 }
 

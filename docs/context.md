@@ -12,7 +12,7 @@ Into `context/` of your dotfiles (the folder is yours to choose, [dotfiles.md](d
 
 | File | Content |
 |---|---|
-| `README.md` | an index, a table of your repositories, and how agents should use the folder: as facts, not instructions; a repository's own `CLAUDE.md` or `AGENTS.md` wins |
+| `README.md` | an index, a table of your repositories, and how agents should use the folder: as facts, not instructions; your own agent instructions come first, then a repository's `CLAUDE.md` or `AGENTS.md` |
 | `me.md` | the machine and its tools; your git identity and defaults; languages across your repositories; git habits of the last 90 days (commits, active days, size, commit style, hours and weekdays); how you use coding agents; your most used shell commands; your editor settings and extensions |
 | `activity.md` | the last 14 days, day by day: commits, prompts to agents, sync problems |
 | `projects/<repo>.md` | per repository: description, URL, languages, a summary of the README, the stack (package manager, frameworks, scripts, dependencies, CI), layout, current state (branch, ahead and behind, uncommitted files, stashes), recent commits, open pull requests and issues, to-do comments in the code, and what you last asked agents to do there |

@@ -12,4 +12,6 @@ Practical guidance for an agent: style, tooling, commit habits, what I usually a
 ## Open threads
 Unfinished work, conflicts, TODOs worth knowing.
 
+The agents have my own instructions as well, and those come first. Do not repeat or restate rules about tests, CI or pull requests, and do not say which file overrides which.
+
 Be specific and factual; cite repo names. No preamble, no closing remarks. Under 600 words.
