@@ -140,11 +140,12 @@ type Wake struct {
 
 // Idle is the idle accounting of the last poll while the VM runs, in ms.
 type Idle struct {
+	CheckFailedMs int      `json:"checkFailedMs,omitempty"` // how long `devbox busy` has not answered; the VM stays awake meanwhile
 	GatewayIdleMs int      `json:"gatewayIdleMs"`
 	IdleMs        int      `json:"idleMs"`
 	LimitMs       int      `json:"limitMs"`
 	VMBusy        []string `json:"vmBusy,omitempty"`   // what `devbox busy` last said keeps the VM awake
-	VMIdleMs      *int     `json:"vmIdleMs,omitempty"` // idle time by `devbox busy`; absent when the VM did not answer
+	VMIdleMs      *int     `json:"vmIdleMs,omitempty"` // how long every `devbox busy` has found nothing running; absent when the VM did not answer
 }
 
 // LastStop is the last time the VM was put to sleep.

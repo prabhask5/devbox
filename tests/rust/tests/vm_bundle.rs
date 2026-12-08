@@ -55,6 +55,12 @@ impl Vm {
             "echo \"code-server $*\" >> \"$CALLS\"\n[ \"$2\" != not.on-open-vsx ]",
         );
         vm.stub("claude", "true");
+        // Swap: none yet, and a disk with 50 GiB free.
+        vm.stub("swapon", "[ \"$1\" = --show ] || echo \"swapon $*\" >> \"$CALLS\"");
+        vm.stub("df", "printf 'Avail\\n52428800\\n'");
+        vm.stub("fallocate", "echo \"fallocate $*\" >> \"$CALLS\"\n: > \"$3\"");
+        vm.stub("mkswap", "echo \"mkswap $*\" >> \"$CALLS\"");
+        vm.stub("sysctl", "echo \"sysctl $*\" >> \"$CALLS\"");
         vm
     }
 
@@ -270,6 +276,33 @@ fn the_installer_puts_everything_in_its_place_and_can_be_run_again() {
     assert_eq!(vm.read(".claude/CLAUDE.md"), "my own\n");
     assert_eq!(vm.read(".config/rex/init.lua"), "require(\"devbox\")\n", "loaded once");
     assert_eq!(vm.read(".config/code-server/config.yaml"), config);
+}
+
+/// Swap is made once, and a VM that has some, has no room or cannot have any is left as it is.
+#[test]
+fn the_vm_gets_swap_once_where_it_can() {
+    let made = |vm: &Vm| vm.calls().matches("swapon ").count();
+    let fstab = |vm: &Vm| std::fs::read_to_string(vm.path("root/etc/fstab")).unwrap_or_default();
+    let vm = provisioned();
+    for _ in 0..2 {
+        let (ok, out) = vm.run("install.sh");
+        assert!(ok, "{out}");
+        assert_eq!(made(&vm), 1, "{}", vm.calls());
+        assert_eq!(fstab(&vm), "/swapfile none swap sw 0 0\n");
+        assert_eq!(mode(&vm.path("root/swapfile")), 0o600);
+    }
+
+    for (what, stub, body) in [
+        ("swap that is there", "swapon", "[ \"$1\" != --show ] || echo /dev/zram0"),
+        ("a small disk", "df", "printf 'Avail\\n1048576\\n'"),
+        ("a file system without swap files", "swapon", "[ \"$1\" = --show ]"),
+    ] {
+        let vm = provisioned();
+        vm.stub(stub, body);
+        let (ok, out) = vm.run("install.sh");
+        assert!(ok, "{what}: {out}");
+        assert!(!vm.path("root/swapfile").exists() && fstab(&vm).is_empty(), "{what}");
+    }
 }
 
 /// What an agent needs to take a task to a pull request, on a VM with nothing of the owner's: gh

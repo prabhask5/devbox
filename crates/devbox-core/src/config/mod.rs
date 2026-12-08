@@ -416,6 +416,11 @@ pub struct DotfilesAlerts {
     pub min_work: String,
     /// The shortest time between two pushes about the same program.
     pub cooldown: String,
+    /// How long programs without an agent at work may keep the VM awake before a push says so;
+    /// `0s` for never.
+    pub awake: String,
+    /// The shortest time between two such pushes.
+    pub awake_again: String,
 }
 
 /// Upgrades of the VM.
@@ -662,6 +667,8 @@ const DOTFILES: Kind = Kind::Table(&[
         Kind::Table(&[
             Field::or("min_work", string(&DURATION), D::Str("60s")),
             Field::or("cooldown", string(&DURATION), D::Str("2m")),
+            Field::or("awake", string(&DURATION), D::Str("2h")),
+            Field::or("awake_again", string(&DURATION), D::Str("6h")),
         ]),
         D::Table,
     ),

@@ -1,1 +1,1 @@
-{"busy":true,"idle_secs":0,"reasons":[{"comm":"claude","kind":"terminal","pid":4242,"tty":"pts/3"}],"v":1}
+{"alerts":{"after_secs":7200,"again_secs":21600},"busy":true,"idle_secs":0,"programs":[{"age_secs":3599,"agent":true,"beside_agent":false,"dir":"","id":"4242-100","kept":false,"name":"claude","pid":4242,"processes":1,"quiet_secs":0,"rss_kb":400,"terminal":"pts/3"}],"reasons":[{"comm":"claude","kind":"terminal","pid":4242,"tty":"pts/3"}],"v":1}

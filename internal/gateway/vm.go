@@ -24,6 +24,7 @@ const (
 	// run over SSH starts: a non-login shell does not have ~/.local/bin on its PATH.
 	vmDevbox   = ".local/bin/devbox"
 	vmBusy     = vmDevbox + " busy --json"
+	vmAwake    = vmDevbox + " awake "
 	vmMaintain = vmDevbox + " maintain --json"
 	vmRex      = "rex server status"
 )
@@ -145,16 +146,47 @@ func (l *limitedWriter) Write(p []byte) (int, error) {
 
 // BusyReport is one line of `devbox busy --json`.
 type BusyReport struct {
+	Alerts   *AwakeAlerts `json:"alerts"` // nil from a devbox older than this gateway
 	Busy     bool         `json:"busy"`
 	IdleSecs int64        `json:"idle_secs"`
+	Programs []Program    `json:"programs"` // nil from a devbox older than this gateway
 	Reasons  []BusyReason `json:"reasons"`
 	V        int          `json:"v"`
+}
+
+// AwakeAlerts says when the owner wants to hear that leftovers keep the VM awake: after how
+// long (0: never), and how often again.
+type AwakeAlerts struct {
+	AfterSecs int64 `json:"after_secs"`
+	AgainSecs int64 `json:"again_secs"`
+}
+
+// Program is something that keeps the VM awake and can be stopped: a program started from a
+// terminal, with everything it started.
+type Program struct {
+	AgeSecs     int64  `json:"age_secs"`
+	Agent       bool   `json:"agent"`
+	BesideAgent bool   `json:"beside_agent"` // an agent runs in the same terminal
+	Dir         string `json:"dir"`
+	ID          string `json:"id"` // "<pid>-<start>": never another program's
+	Kept        bool   `json:"kept"`
+	Name        string `json:"name"`
+	PID         int    `json:"pid"`
+	Processes   int    `json:"processes"`
+	QuietSecs   *int64 `json:"quiet_secs"` // for an agent: how long it has shown nothing
+	RSSKB       int64  `json:"rss_kb"`
+	Terminal    string `json:"terminal"`
+}
+
+// working reports whether the program is an agent that is not waiting for its owner.
+func (p Program) working(quiet time.Duration) bool {
+	return p.Agent && (p.QuietSecs == nil || time.Duration(*p.QuietSecs)*time.Second < quiet)
 }
 
 // BusyReason is something that keeps the VM awake.
 type BusyReason struct {
 	Comm string  `json:"comm"`
-	Kind string  `json:"kind"` // terminal, process or load
+	Kind string  `json:"kind"` // terminal, background, process or load
 	PID  *int    `json:"pid"`
 	TTY  *string `json:"tty"`
 }

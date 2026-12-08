@@ -136,8 +136,8 @@ func measure(out, binary string) error {
 	return file.Close()
 }
 
-// fakeProc writes a /proc of 400 processes: services without a terminal, and 12 terminals with
-// a shell in front, except one with an agent.
+// fakeProc writes a /proc of 400 processes: services without a terminal, and 12 Rex terminals
+// with a shell in front, except one with an agent that started 50 of them.
 func fakeProc(proc string) error {
 	write := func(path, text string) error {
 		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
@@ -162,7 +162,19 @@ func fakeProc(proc string) error {
 		if pid == 312 {
 			comm = "claude"
 		}
-		stat := fmt.Sprintf("%d (%s) S 1 %d %d %d %d 4194560 100 0 0 0 1 2 0 0 20 0 1 0 100 1000 100\n", pid, comm, pid, pid, tty, tpgid)
+		parent, cgroup := 1, "/system.slice/worker.service"
+		if pid > 300 && pid <= 312 {
+			cgroup = fmt.Sprintf("/user.slice/user-1000.slice/user@1000.service/app.slice/rex.service/terminal-%d", pid)
+		}
+		if pid > 350 {
+			parent, cgroup = 312, "/user.slice/user-1000.slice/user@1000.service/app.slice/rex.service/terminal-312"
+		}
+		for name, text := range map[string]string{"cgroup": "0::" + cgroup + "\n", "cmdline": comm + "\x00", "oom_score_adj": "500\n"} {
+			if err := write(filepath.Join(proc, strconv.Itoa(pid), name), text); err != nil {
+				return err
+			}
+		}
+		stat := fmt.Sprintf("%d (%s) S %d %d %d %d %d 4194560 100 0 0 0 1 2 0 0 20 0 1 0 100 1000 100\n", pid, comm, parent, pid, pid, tty, tpgid)
 		if err := write(filepath.Join(proc, strconv.Itoa(pid), "stat"), stat); err != nil {
 			return err
 		}

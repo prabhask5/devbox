@@ -32,7 +32,7 @@ Rex iPhone app ───┴─ devbox.<domain> ── SSH ─▶  wake · boot  
 ```
 
 - **devbox-gateway** (Go) is the only way in: it proxies the editor, answers SSH itself and relays it to the VM, wakes the VM when you arrive and puts it to sleep when nobody uses it.
-- **devbox** (Rust) is the command: `devbox up` and friends on the host; `devbox sync`, `context`, `busy`, `wake`, `maintain` and `alerts` in the VM. Its libraries are on crates.io, and [moi](https://github.com/prabhask5/moi) embeds them.
+- **devbox** (Rust) is the command: `devbox up` and friends on the host; `devbox sync`, `context`, `busy`, `awake`, `wake`, `maintain` and `alerts` in the VM. Its libraries are on crates.io, and [moi](https://github.com/prabhask5/moi) embeds them.
 
 ## Requirements
 

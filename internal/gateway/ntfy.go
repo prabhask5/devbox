@@ -25,6 +25,7 @@ type push struct {
 	priority int // 3 default, 4 high
 	tags     []string
 	sequence string
+	click    string // what a tap on it opens
 }
 
 // ntfyRequest builds the request that publishes p, or clears its sequence id when clear is set.
@@ -53,6 +54,9 @@ func ntfyRequest(ctx context.Context, n *config.Ntfy, p push, clear bool) (*http
 	}
 	if p.sequence != "" {
 		req.Header.Set("X-Sequence-ID", p.sequence)
+	}
+	if p.click != "" {
+		req.Header.Set("Click", p.click)
 	}
 	return req, nil
 }
@@ -136,8 +140,10 @@ func (g *Gateway) announceWake(fromApp bool) {
 		return // no wake running or waiting
 	}
 	w := g.wake
-	if w == nil || g.phase != PhaseWaking || w.done || w.err != "" {
-		g.announceNext = true // the wake waits for a stop or maintenance and has not begun
+	if w == nil || g.phase != PhaseWaking || w.done || w.err != "" || !w.known {
+		// The wake waits for a stop or maintenance and has not begun, or Incus has not said yet
+		// whether the VM is restored or booted, and so how long it takes.
+		g.announceNext = true
 		return
 	}
 	g.announceLocked(s, w)
@@ -145,7 +151,7 @@ func (g *Gateway) announceWake(fromApp bool) {
 
 // announceLocked sends the wake's notification. The caller holds mu.
 func (g *Gateway) announceLocked(s *settings, w *wakeRun) {
-	if w.announced || w.finished(StepRex) {
+	if s.ntfy == nil || w.announced || w.finished(StepRex) {
 		return
 	}
 	w.announced = true
@@ -154,12 +160,15 @@ func (g *Gateway) announceLocked(s *settings, w *wakeRun) {
 		if id == StepCode || id == StepSync {
 			break // the Rex app waits for Rex, not for code-server or the sync
 		}
-		if !w.finished(id) {
-			left += time.Duration(phaseEstimate(w.eta.Phases, id)) * time.Millisecond
+		if w.finished(id) {
+			continue
 		}
-	}
-	if timing := w.phases[w.phaseNow()]; timing != nil && timing.End == nil {
-		left -= g.now().Sub(time.UnixMilli(int64(timing.Start)))
+		expected := time.Duration(phaseEstimate(w.eta.Phases, id)) * time.Millisecond
+		if timing := w.phases[id]; timing != nil {
+			// One that takes longer than expected takes nothing from those after it.
+			expected = max(0, expected-g.now().Sub(time.UnixMilli(int64(timing.Start))))
+		}
+		left += expected
 	}
 	seconds := max(1, int((left+time.Second/2)/time.Second))
 	g.sendPush(s.ntfy, push{

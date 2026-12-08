@@ -8,4 +8,5 @@ devbox — example.com
   SSH         devbox.example.com (14 failed logins, 2 addresses banned in 24 h; 1 banned now)
   Routing     /etc/dokploy/traefik/dynamic/devbox.yml
   Sleeps      after 15m idle (stateful)
+  Awake       running: claude on pts/3, node vite
   Last sleep  2026-09-21T11:26:40Z (idle)

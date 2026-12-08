@@ -1,6 +1,8 @@
 {
   "agents": {},
   "alerts": {
+    "awake": "2h",
+    "awake_again": "6h",
     "cooldown": "2m",
     "min_work": "60s"
   },

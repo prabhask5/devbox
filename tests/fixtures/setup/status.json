@@ -3,6 +3,16 @@
   "dotfiles": null,
   "gateway": {
     "health": "ok",
+    "idle": {
+      "gatewayIdleMs": 240000,
+      "idleMs": 0,
+      "limitMs": 900000,
+      "vmBusy": [
+        "claude on pts/3",
+        "node vite"
+      ],
+      "vmIdleMs": 0
+    },
     "lastStop": {
       "at": 1789990000000,
       "mode": "stateful",

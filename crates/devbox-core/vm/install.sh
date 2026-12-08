@@ -78,6 +78,25 @@ done
 # Node for the agents that come from npm and for the browsers' libraries. One that is there is kept.
 command -v npm >/dev/null || apt-get install -y -qq nodejs npm >/dev/null
 
+step "swap"
+# Room for a test run that needs more memory than the VM has: without it the kernel ends a program,
+# and an agent may be the one. Swap that is there, of any kind, is kept; a disk without room for it, or
+# a file system that cannot hold a swap file, goes without.
+swap=${DEVBOX_ROOT:-}/swapfile
+if [ -z "$(swapon --show --noheadings)" ] && [ ! -e "$swap" ]; then
+  free=$(df --output=avail -k "${DEVBOX_ROOT:-/}" | tail -n 1)
+  if [ "$free" -gt $((12 * 1024 * 1024)) ] && fallocate -l 4G "$swap" && chmod 600 "$swap" && mkswap "$swap" >/dev/null && swapon "$swap"; then
+    echo '/swapfile none swap sw 0 0' >>"${DEVBOX_ROOT:-}/etc/fstab"
+    # Only when memory is short, not to make room for more cache.
+    mkdir -p "${DEVBOX_ROOT:-}/etc/sysctl.d"
+    echo 'vm.swappiness = 10' >"${DEVBOX_ROOT:-}/etc/sysctl.d/60-devbox.conf"
+    sysctl -q -w vm.swappiness=10 || true
+  else
+    rm -f "$swap"
+    echo "no swap file could be made: the VM has its memory only"
+  fi
+fi
+
 step "docker"
 # A Docker that is there, from wherever, is kept.
 docker=

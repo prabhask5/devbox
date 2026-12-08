@@ -41,15 +41,32 @@ sleep.mode is not "off"
 
 - code-server traffic from you: proxied requests, and bytes you send above `sleep.activity_bytes_per_min` (4096) a minute, which the keep-alives of an idle tab stay below. Requests a browser makes by itself (`/healthz`, a service worker, a web manifest) don't count;
 - an SSH terminal (`ssh devbox`) with your input;
-- **what runs in the VM**: every minute the gateway asks `devbox busy`, which looks at every terminal, Rex's included. A program in front of a terminal that is not a shell keeps the VM awake: an agent, even while it waits for your answer, a build, a test run. Pagers and monitors (`less`, `htop`, …) don't. Your dotfiles' `[idle]` says what counts ([dotfiles.md](dotfiles.md)). A VM that does not answer counts as idle.
+- **what runs in the VM**: every minute the gateway asks `devbox busy`.
+  - In a Rex terminal, everything you or an agent started counts for as long as it runs: in front, in the background, or detached from the terminal.
+  - In any other terminal (`ssh devbox`, the editor's), the program in front counts.
+  - An agent counts even while it waits for your answer. A shell waiting for a command, pagers and monitors (`less`, `htop`, …), a program stopped with ctrl-z, and key agents (`ssh-agent`) don't. Your dotfiles' `[idle]` says what counts ([dotfiles.md](dotfiles.md)).
+
+**A VM that does not answer stays awake.** It may be too busy to: only `sleep.idle` of checks that were all answered, and all found nothing, puts it to sleep. After 15 minutes without an answer the health says so, and your phone gets a push.
 
 The Rex app's own connection is not activity: an app left open does not keep the VM awake, the agents it runs do.
 
-**Before an idle sleep** the gateway runs `devbox maintain` in the VM, which upgrades what is due ([updates.md](updates.md)): nobody is using the VM, so nobody waits. If you arrive meanwhile, the boot screen shows the `maintenance` phase, the wake waits for it to finish, and the sleep is called off.
+**Before an idle sleep** the gateway runs `devbox maintain` in the VM, which upgrades what is due ([updates.md](updates.md)): nobody is using the VM, so nobody waits. If you arrive meanwhile, the boot screen shows the `maintenance` phase, the wake waits for it to finish, and the sleep is called off. Then it asks `devbox busy` one last time: if something runs by now, or there is no answer, the sleep is called off too.
 
 Sleeping then stops the VM with its memory saved to disk (`mode = "stateful"`). If that fails, the VM is shut down cleanly instead, and the next wake is a fresh boot. Every relayed connection is closed.
 
 **Tuning.** `https://<code host>/__devbox/history` (signed in) shows the last 30 wakes and the bytes per minute of the last hour next to the threshold. `mode = "off"` never sleeps; `mode = "shutdown"` shuts down instead of saving memory. A signed-in browser can put it to sleep at once with `POST /__devbox/sleep`.
+
+## What keeps it awake
+
+A dev server you forgot keeps the VM awake like anything else. `https://<code host>/__devbox/awake` (signed in) shows every program that does, by terminal, with its directory, how long it has run and its memory:
+
+- **Stop** ends the program and everything it started: it is asked to end, and ended after five seconds. For an agent, and for what runs in a terminal with one, the page asks first.
+- **Keep** stops the alerts about it. It still keeps the VM awake.
+- **Stop everything except agents** ends the programs in terminals without an agent.
+
+When nothing runs, the page says when the VM sleeps. In the VM, `devbox awake` does the same, and so does **What keeps devbox awake…** in Rex ([phone.md](phone.md)); on the host, `devbox status` has a line for it.
+
+When no agent is at work, you are away, and such programs have kept the VM awake for two hours, your phone gets a push that names them and opens the page; at most one every six hours. An agent that has shown nothing new for `sleep.idle` counts as waiting for you, for this alert only. Your dotfiles' `[alerts]` sets the times.
 
 ## Health
 
@@ -67,6 +84,7 @@ Sleeping then stops the VM with its memory saved to disk (`mode = "stateful"`). 
 | `VM is in state "<status>"` | the instance is neither running nor stopped |
 | `last wake failed: <error>` | a wake failed in the last 30 minutes and none has worked since |
 | `last sleep failed: <error>` | a stop failed in the last hour and none has worked since |
+| `VM does not say whether anything runs, so it stays awake: <error>` | `devbox busy` has not answered for 15 minutes |
 | `VM is up but code-server is not responding` | for more than a minute, on a VM up at least 3 minutes |
 | `the VM rejected the gateway's SSH key` | in the last 30 minutes, and no login has worked since |
 | `the VM's SSH host key changed` | it is not the one `devbox up` recorded |
@@ -89,6 +107,7 @@ They are never passed on to the VM.
 | `POST /__devbox/login` | the wake password | sets the wake cookie and starts a wake. Six attempts a minute per address; after 50 wrong passwords in an hour, none for 30 minutes |
 | `POST /__devbox/wake`, `/sleep` | the wake cookie | JSON requests only |
 | `POST /__devbox/skip` | nothing | stop showing the boot screen for this wake |
+| `GET`, `POST /__devbox/awake` | the wake cookie | the page above, and its buttons |
 | `GET /__devbox/history` | the wake cookie | wakes and traffic, for tuning |
 
 The wake cookie only lets a browser wake the VM; code-server still asks for its own password.

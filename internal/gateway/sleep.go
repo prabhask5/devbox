@@ -18,7 +18,8 @@ import (
 //
 // With maintain, `devbox maintain` runs in the VM first (it does nothing unless it is due): the
 // VM is idle, so nobody waits for it. A wake asked for while it runs waits for it, never
-// interrupts it, and calls the sleep off.
+// interrupts it, and calls the sleep off. Then the VM is asked once more whether anything runs:
+// what began since, or no answer, calls the sleep off too.
 func (g *Gateway) Sleep(reason string, maintain bool) <-chan struct{} {
 	g.mu.Lock()
 	defer g.mu.Unlock()
@@ -42,8 +43,8 @@ func (g *Gateway) Sleep(reason string, maintain bool) <-chan struct{} {
 	go func() {
 		defer g.operations.Done()
 		ctx := context.Background()
-		if maintain && !g.maintainFirst(ctx, done) {
-			return // the owner arrived
+		if maintain && (!g.maintainFirst(ctx, done) || !g.stillIdle(ctx, done)) {
+			return // the owner arrived, or something runs
 		}
 		started := g.now()
 		timeout := int(g.t.StopTimeout.Seconds())
@@ -74,7 +75,7 @@ func (g *Gateway) Sleep(reason string, maintain bool) <-chan struct{} {
 		} else {
 			g.vm, g.vmStatus = VMStopped, "Stopped"
 			g.upSince, g.codeOKAt = time.Time{}, time.Time{}
-			g.idle, g.stopErr = nil, ""
+			g.idle, g.stopErr, g.vmBusy = nil, "", busyWatch{}
 			g.lastStop = &LastStop{At: int(g.now().UnixMilli()), Reason: reason, Mode: mode, Ms: int(g.now().Sub(started).Milliseconds())}
 			g.writeState(lastStopFile, g.lastStop)
 			if g.wake != nil && (g.wake.done || g.wake.err != "") {
@@ -263,7 +264,7 @@ func (g *Gateway) poll(ctx context.Context) {
 		if !running {
 			g.upSince, g.codeOKAt = time.Time{}, time.Time{}
 			g.idle = nil
-			g.busyAskedAt, g.vmActiveAt, g.vmBusyReasons = time.Time{}, time.Time{}, nil
+			g.vmBusy = busyWatch{}
 		}
 	})
 	if busy || !running {
@@ -277,13 +278,18 @@ func (g *Gateway) poll(ctx context.Context) {
 	idle := gatewayIdle
 	report := &Idle{IdleMs: int(idle.Milliseconds()), GatewayIdleMs: int(gatewayIdle.Milliseconds()), LimitMs: int(s.idle.Milliseconds())}
 	g.mu.Lock()
-	if !g.vmActiveAt.IsZero() {
-		// The VM answered: what runs in it counts too. A VM that does not answer counts as idle.
-		vmIdle := max(0, now.Sub(g.vmActiveAt))
-		idle = min(idle, vmIdle)
+	// Only a VM that has said every time, for as long as sleep.idle, that nothing runs may sleep.
+	// One that does not answer may be too busy to: it counts as busy.
+	vmIdle := g.vmBusy.idleFor(now)
+	idle = min(idle, vmIdle)
+	report.IdleMs, report.VMBusy = int(idle.Milliseconds()), g.vmBusy.reasons()
+	if g.vmBusy.failedAt.IsZero() {
 		ms := int(vmIdle.Milliseconds())
-		report.VMIdleMs, report.VMBusy, report.IdleMs = &ms, g.vmBusyReasons, int(idle.Milliseconds())
+		report.VMIdleMs = &ms
+	} else {
+		report.CheckFailedMs = int(now.Sub(g.vmBusy.failedAt).Milliseconds())
 	}
+	g.alertAwake(s, now, gatewayIdle)
 	g.mu.Unlock()
 
 	sleep := false
@@ -299,38 +305,5 @@ func (g *Gateway) poll(ctx context.Context) {
 	})
 	if sleep {
 		g.Sleep(fmt.Sprintf("idle %dm", int(idle.Round(time.Minute).Minutes())), true)
-	}
-}
-
-// askBusy asks the VM whether anything in it is running, at most every BusyPoll. The answer is
-// kept by the gateway's clock: the VM gives seconds since it was last busy, by its uptime.
-func (g *Gateway) askBusy(ctx context.Context) {
-	g.mu.Lock()
-	due := g.busyAskedAt.IsZero() || g.now().Sub(g.busyAskedAt) >= g.t.BusyPoll
-	if due {
-		g.busyAskedAt = g.now()
-	}
-	g.mu.Unlock()
-	if !due {
-		return
-	}
-	probe, cancel := context.WithTimeout(ctx, 4*g.t.ProbeTimeout)
-	defer cancel()
-	var report *BusyReport
-	err := g.runInVM(probe, vmBusy, func(data []byte) {
-		if parsed, err := ParseBusy(data); err == nil {
-			report = parsed
-		}
-	})
-	g.mu.Lock()
-	defer g.mu.Unlock()
-	if err != nil || report == nil {
-		g.vmActiveAt, g.vmBusyReasons = time.Time{}, nil
-		return
-	}
-	g.vmActiveAt = g.now().Add(-time.Duration(report.IdleSecs) * time.Second)
-	g.vmBusyReasons = nil
-	for _, reason := range report.Reasons {
-		g.vmBusyReasons = append(g.vmBusyReasons, reason.String())
 	}
 }

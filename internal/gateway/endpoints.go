@@ -79,6 +79,8 @@ func (g *Gateway) serveDevbox(w http.ResponseWriter, r *http.Request) {
 	}
 
 	switch r.URL.Path {
+	case awakePath:
+		g.serveAwake(w, r, s)
 	case "/__devbox/health":
 		route(http.MethodGet, false, false, func() {
 			health := g.health()

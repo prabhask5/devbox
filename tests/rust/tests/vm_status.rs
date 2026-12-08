@@ -14,6 +14,10 @@ fn vm() -> FakeSystem {
     // What makes it the VM: devbox's root helper, and no host config.
     system.put("/usr/local/sbin/devbox-root", "#!/bin/sh\n");
     system.put("/proc/uptime", "120.00 200.00\n");
+    system.put(
+        "/proc/1/stat",
+        "1 (systemd) S 0 1 1 0 -1 4194560 100 0 0 0 1 2 0 0 20 0 1 0 1 1000 100\n",
+    );
     system.program("dpkg-query", |c: &Command| {
         let version = match c.args[2].as_str() {
             "rex" => "1.0.1",

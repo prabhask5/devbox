@@ -36,6 +36,8 @@ load = 50                                     # 1-minute load in percent of the 
 [alerts]
 min_work = "2m"                               # a task this long is worth a push when it ends
 cooldown = "5m"
+awake = "3h"                                  # leftovers that keep the VM awake this long are worth a push
+awake_again = "12h"                           # and at most one such push this often
 
 [maintain]
 every = "48h"

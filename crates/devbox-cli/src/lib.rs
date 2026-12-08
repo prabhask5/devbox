@@ -9,6 +9,7 @@ use std::process::ExitCode;
 use std::path::PathBuf;
 
 pub mod alerts;
+pub mod awake;
 pub mod busy;
 pub mod elevate;
 pub mod maintain;
@@ -119,6 +120,14 @@ enum Command {
         /// Print it as JSON
         #[arg(long)]
         json: bool,
+    },
+    /// In the VM: what keeps it awake, and how to end it
+    Awake {
+        #[command(subcommand)]
+        action: Option<awake::Action>,
+        /// Print one line for each program, for a picker
+        #[arg(long, hide = true)]
+        lines: bool,
     },
     /// In the VM, after it wakes: set the clock, then sync the repositories
     Wake {
@@ -390,12 +399,17 @@ impl Command {
                 ("Waking up", Some("Fixing the clock after sleep, then syncing your repositories"))
             }
             Self::Maintain { .. } => ("Maintaining the VM", None),
+            Self::Awake { action: Some(awake::Action::Stop { .. }), .. } => (
+                "Stopping",
+                Some("Asking the program to end, and ending it after five seconds if it has not"),
+            ),
             // `ssh` reads keys from the terminal and has a task of its own where it waits.
             Self::Ssh { .. }
             | Self::Password { .. }
             | Self::Sync { .. }
             | Self::Context { .. }
             | Self::Busy { .. }
+            | Self::Awake { action: None | Some(awake::Action::Keep { .. }), .. }
             | Self::Alerts { .. } => return None,
         })
     }
@@ -645,14 +659,13 @@ fn vm_status(
         .read(&state_dir.join("maintain.json"))
         .ok()
         .and_then(|data| serde_json::from_slice(&data).ok());
-    let found = busy::check(
-        system,
-        &busy::Options {
-            proc: PathBuf::from("/proc"),
-            state_dir: state_dir.clone(),
-            idle: manifest(system, stderr).idle,
-        },
-    );
+    let found = match busy::check(system, &busy_options(system, manifest(system, stderr).idle)) {
+        Ok(found) => found,
+        Err(error) => {
+            let _ = writeln!(stderr, "devbox: can't tell what runs: {error}");
+            return ExitCode::from(EXIT_FAILED);
+        }
+    };
     let at = |secs: u64| rfc3339(i64::try_from(secs).unwrap_or(0));
     let count = |status: SyncStatus| results.iter().filter(|r| r.status == status).count();
     if json {
@@ -725,6 +738,15 @@ fn proc_dir(system: &dyn System) -> PathBuf {
         .map_or_else(|| PathBuf::from("/proc"), PathBuf::from)
 }
 
+fn busy_options(system: &dyn System, idle: devbox_core::config::DotfilesIdle) -> busy::Options {
+    busy::Options {
+        proc: proc_dir(system),
+        state_dir: devbox_sync::Options::from_env(system).state_dir,
+        home: system.env("HOME").unwrap_or_default().trim_end_matches('/').to_owned(),
+        idle,
+    }
+}
+
 /// `devbox busy`.
 fn busy(
     system: &dyn System,
@@ -732,14 +754,26 @@ fn busy(
     stdout: &mut dyn Write,
     stderr: &mut dyn Write,
 ) -> ExitCode {
-    let options = busy::Options {
-        proc: proc_dir(system),
-        state_dir: devbox_sync::Options::from_env(system).state_dir,
-        idle: manifest(system, stderr).idle,
+    let manifest = manifest(system, stderr);
+    let options = busy_options(system, manifest.idle);
+    let found = match busy::check(system, &options) {
+        Ok(found) => found,
+        Err(error) => {
+            // Not an answer: the gateway must not take it for an idle VM.
+            let _ = writeln!(stderr, "devbox: can't tell what runs: {error}");
+            return ExitCode::from(EXIT_FAILED);
+        }
     };
-    let found = busy::check(system, &options);
+    busy::shield_agents(system, &options, &found);
     let _ = if json {
-        writeln!(stdout, "{}", found.json())
+        let mut answer = found.json();
+        let secs = |value: &str| devbox_core::config::duration(value).unwrap_or_default().as_secs();
+        // The gateway sends the alerts; the owner's dotfiles, which only the VM has, say when.
+        answer["alerts"] = serde_json::json!({
+            "after_secs": secs(&manifest.alerts.awake),
+            "again_secs": secs(&manifest.alerts.awake_again),
+        });
+        writeln!(stdout, "{answer}")
     } else {
         write!(stdout, "{}", found.human())
     };
@@ -1232,6 +1266,10 @@ fn dispatch(
         Command::Sync { json, repo, .. } => sync(system, json, repo, stdout, stderr),
         Command::Status { json } if in_vm(system) => vm_status(system, json, stdout, stderr),
         Command::Busy { json } => busy(system, json, stdout, stderr),
+        Command::Awake { action, lines } => {
+            let options = busy_options(system, manifest(system, stderr).idle);
+            awake::run(system, &options, action.as_ref(), lines, stdout, stderr)
+        }
         Command::Wake { json, now } => wake(system, json, now, stdout, stderr),
         Command::Maintain { json, force } => maintain(system, json, force, stdout, stderr),
         Command::Alerts { command } => alerts(system, command.is_some(), stdout, stderr),
