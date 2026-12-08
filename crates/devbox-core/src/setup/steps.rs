@@ -181,12 +181,16 @@ fn gateway_problems(c: &Context, existing: Option<&Value>) -> Vec<String> {
     let listen_of = |key: &str, usual: &str| {
         existing.and_then(|config| config["gateway"][key].as_str()).unwrap_or(usual).to_owned()
     };
-    let ports: Vec<u16> = [listen_of("ssh_listen", ":2222"), listen_of("listen", ":8080")]
+    let ssh = c
+        .options
+        .ssh_port
+        .map_or_else(|| listen_of("ssh_listen", ":2222"), |port| format!(":{port}"));
+    let ports: Vec<u16> = [ssh, listen_of("listen", ":8080")]
         .iter()
         .filter_map(|listen| listen.rsplit_once(':').and_then(|(_, port)| port.parse().ok()))
         .collect();
     problems.extend(taken(c, &ports).into_iter().map(|taken| {
-        format!("{taken}: the gateway listens there. Stop what listens, or change [gateway] in /etc/devbox/devbox.toml.")
+        format!("{taken}: the gateway listens there. Stop what listens; for SSH, `devbox up --ssh-port <port>` uses another port.")
     }));
     problems
 }
@@ -397,6 +401,9 @@ fn built(c: &Context, host: &Host, user: &str, provision: &mut Value) -> Result<
 /// How the host reaches the gateway, and what reports on it: routing, the firewall manager,
 /// where the gateway listens (on Traefik's network) and the updates monitor.
 fn gateway_settings(c: &Context, host: &Host, settings: &mut Value) {
+    if let Some(port) = c.options.ssh_port {
+        settings["gateway"]["ssh_listen"] = json!(format!(":{port}"));
+    }
     if host.routing == Routing::TraefikFile {
         settings["routing"]["provider"] = json!("traefik-file");
         settings["routing"]["file"] = json!(host.routing_file);
@@ -421,6 +428,44 @@ fn gateway_settings(c: &Context, host: &Host, settings: &mut Value) {
     }
 }
 
+/// The settings a person chooses, as `up` takes them with no option given: what the host's
+/// config and the record of the VM say, else the default.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Settings {
+    /// `devbox.toml` is there: this host was set up before.
+    pub set_up: bool,
+    /// The domain the hosts are under.
+    pub domain: Option<String>,
+    /// The user in the VM: the one set up before, else the one who ran `sudo`.
+    pub user: Option<String>,
+    /// The owner's dotfiles repository.
+    pub dotfiles: Option<String>,
+    /// vCPUs, memory and root disk of a new VM.
+    pub size: (u64, String, String),
+}
+
+/// What is chosen on this host now ([`Settings`]). Reads two files and changes nothing.
+#[must_use]
+pub fn settings(system: &dyn crate::system::System, paths: &super::Paths) -> Settings {
+    let existing = existing_config(system, paths);
+    let record = remembered(system, paths);
+    let config = existing.as_ref().unwrap_or(&Value::Null);
+    let text = |value: &Value| value.as_str().map(str::to_owned);
+    let built = &config["provision"];
+    Settings {
+        set_up: existing.is_some(),
+        domain: text(&config["domain"]),
+        user: super::vm_user(config, &record)
+            .or_else(|| system.env("SUDO_USER").filter(|user| !user.is_empty() && user != "root")),
+        dotfiles: text(&built["dotfiles"]).or_else(|| text(&record["dotfiles"])),
+        size: (
+            built["cpu"].as_u64().unwrap_or(3),
+            text(&built["memory"]).unwrap_or_else(|| "5GiB".to_owned()),
+            text(&built["disk"]).unwrap_or_else(|| "60GiB".to_owned()),
+        ),
+    }
+}
+
 /// What the host is to be like: the options, where given; else what is there; else the default.
 fn desired(c: &Context, host: &Host) -> Result<Desired, SetupError> {
     let was = |keys: &[&str]| -> Option<String> {
@@ -432,7 +477,7 @@ fn desired(c: &Context, host: &Host) -> Result<Desired, SetupError> {
     };
     let Some(domain) = c.options.domain.clone().or_else(|| was(&["domain"])) else {
         return fail(
-            "which domain? Pass --domain example.com: the editor will be at code.example.com and SSH at devbox.example.com.",
+            "which domain? Run devbox up at a terminal and it asks, or pass --domain example.com: the editor will be at code.example.com and SSH at devbox.example.com.",
         );
     };
     let same_domain = was(&["domain"]).as_deref() == Some(domain.as_str());
@@ -454,7 +499,7 @@ fn desired(c: &Context, host: &Host) -> Result<Desired, SetupError> {
         super::vm_user(host.existing.as_ref().unwrap_or(&Value::Null), &host.remembered);
     let Some(user) = c.options.user.clone().or(remembered).or(invoking) else {
         return fail(
-            "which user in the VM? Pass --user <name>: the user your repositories and agent sessions belong to.",
+            "which user in the VM? Run devbox up at a terminal and it asks, or pass --user <name>: the user your repositories and agent sessions belong to.",
         );
     };
 

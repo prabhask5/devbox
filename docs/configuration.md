@@ -1,6 +1,6 @@
 # Commands and configuration
 
-`devbox up` writes every file described here; you rarely edit one by hand. This page says what the commands do and what the files mean.
+`devbox up` writes every file described here, and nothing ever requires editing one: run `sudo devbox up` at a terminal and it asks for what it needs (domain, user, dotfiles, VM size) and, on a later run, offers to change them. Flags do the same for scripts. A hand edit stays valid. This page says what the commands do and what the files mean.
 
 The gateway runs on the host as `devbox-gateway.service` (its unit is `crates/devbox-core/host/devbox-gateway.service`: its own user in the `incus-admin` group, hardened). `devbox up` installs the unit, makes the user, writes the config and starts it. The binary is `/usr/local/lib/devbox/current/devbox-gateway`, from the release `install.sh` or `devbox update` installed ([updates.md](updates.md)).
 
@@ -51,7 +51,7 @@ devbox alerts [test]                      push agent alerts to your phone (phone
 | Host config | writes `/etc/devbox/devbox.toml`, and from it `/etc/devbox/gateway.toml`, which the gateway picks up without a restart |
 | Gateway service | installs `devbox-gateway.service` and `devbox-update.timer`, turns them on, and restarts the gateway when the release changed |
 | Routing | writes a Traefik dynamic file that routes the editor's host name to the gateway, with the TLS settings of an existing router for the same host. `--routing none` prints what to route instead |
-| Firewall | lets the internet reach the gateway's SSH port (2222) and Traefik's network reach its HTTP port, and nothing else, through your firewall manager (`--firewall ufw\|nftables\|moi\|none`; found out when not given). `none` changes nothing and says what to allow |
+| Firewall | lets the internet reach the gateway's SSH port (2222; `--ssh-port` chooses another) and Traefik's network reach its HTTP port, and nothing else, through your firewall manager (`--firewall ufw\|nftables\|moi\|none`; found out when not given). `none` changes nothing and says what to allow |
 | Verify | asks `https://<code host>/__devbox/health` through the public path. A problem of the gateway's (its config, Incus, the VM's SSH keys) fails it; what the VM went through (a failed wake, sleep or maintenance, a long time awake) is shown and does not. When it fails, the steps before it are in place, `moi devbox` still makes its DNS record and monitor, and a host behind Cloudflare Access is named as such |
 
 Options:
