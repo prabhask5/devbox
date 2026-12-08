@@ -118,7 +118,7 @@ func (g *Gateway) servePair(w http.ResponseWriter, r *http.Request, token string
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Referrer-Policy", "same-origin")
 	w.Header().Set("X-Frame-Options", "DENY")
-	w.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'")
+	w.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; img-src data:; form-action 'self'; frame-ancestors 'none'")
 	answer := func(code int, page pairPage) {
 		if asJSON {
 			if page.Error != "" {
@@ -210,9 +210,13 @@ type pairPage struct {
 	Fingerprint string
 }
 
+// favicon is the tab icon of devbox's own pages (the boot screen has the same in web/gateway-ui/index.html):
+// a prompt on the boot screen's background, inline, so a sleeping VM is not asked for it.
+const favicon = `<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%230b0d10'/%3E%3Cpath d='M9 11l5 5-5 5M16 22h7' fill='none' stroke='%237cc4ff' stroke-width='2.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">`
+
 func (p pairPage) render() string {
 	var b strings.Builder
-	b.WriteString(`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="referrer" content="same-origin"><title>devbox: pair</title><style>` +
+	b.WriteString(`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="referrer" content="same-origin"><title>devbox: pair</title>` + favicon + `<style>` +
 		`body{font:16px/1.5 -apple-system,system-ui,sans-serif;margin:0;padding:24px;background:#0b0d10;color:#e6e8eb}main{max-width:32rem;margin:0 auto}` +
 		`h1{font-size:1.25rem;margin:0 0 12px}textarea{box-sizing:border-box;width:100%;min-height:8rem;font:14px ui-monospace,monospace;padding:8px;border-radius:8px;border:1px solid #3a3f46;background:#14171b;color:inherit}` +
 		`button{margin-top:12px;font:inherit;padding:10px 16px;border:0;border-radius:8px;background:#e6e8eb;color:#0b0d10}.error{color:#ff8a80}code{word-break:break-all}` +

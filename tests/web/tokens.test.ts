@@ -60,3 +60,15 @@ test("the built boot screen carries the tokens and uses no colour outside them",
     expect(literal.length === 9 || allowed.has(literal), literal).toBe(true);
   }
 });
+
+test("the boot screen and the pairing page carry the same tab icon, in the tokens' colours", () => {
+  const page = readFileSync(new URL("internal/gateway/boot.gen.html", root), "utf8");
+  const pair = readFileSync(new URL("internal/gateway/pair.go", root), "utf8");
+  const href = /<link\s+rel="icon"\s+type="image\/svg\+xml"\s+href="([^"]+)"/.exec(page)?.[1] ?? "";
+  expect(href, "the boot screen has a tab icon").not.toBe("");
+  // inline, so that a sleeping VM is never asked for it
+  expect(href.startsWith("data:image/svg+xml,")).toBe(true);
+  expect(pair).toContain(`href="${href}"`);
+  const colours = [...decodeURIComponent(href).matchAll(/#[0-9a-f]{6}/gi)].map((m) => m[0]);
+  expect(colours).toEqual([tokens.color.bg, tokens.color.accent]);
+});
