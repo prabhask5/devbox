@@ -1,7 +1,7 @@
 # SSH
 
 The gateway answers SSH itself, on a TCP port of the host (`ssh.listen` in `gateway.toml`,
-`:2222` by default), and relays every authenticated connection to the VM's sshd. Connecting to a
+`:2222` by default; `sudo devbox up --ssh-port <port>` changes it), and relays every authenticated connection to the VM's sshd. Connecting to a
 sleeping devbox wakes it. Plain OpenSSH is the client: no ProxyCommand, nothing to install. The
 Rex iPhone app connects the same way ([phone.md](phone.md)).
 

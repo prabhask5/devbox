@@ -25,6 +25,11 @@ hits=$(echo "$src" | grep -E '\.(ts|tsx)$' | grep -v '^tests/' | xargs -r grep -
 hits=$(echo "$src" | grep -E '\.go$' | grep -v '^tests/' | xargs -r grep -nE '\bfmt\.Print(ln|f)?\(.*(DEBUG|XXX)' || true)
 [[ -n $hits ]] && problem "Go debug prints:"$'\n'"$hits"
 
+# 1b. nobody ever has to edit a file (CLAUDE.md § 4): user-facing text names the command, not the file to change
+facing=$(echo "$files" | grep -E '^(crates/[^/]+/src/.*\.rs|internal/.*\.go|cmd/.*\.go|README\.md|docs/.*\.md|install\.sh)$' | grep -v '^docs/embedding\.md$' || true)
+hits=$(echo "$facing" | xargs -r grep -nE '"[^"]*\b(edit|change|set|add|put|uncomment)\b[^"]{0,60}\b(in|to|into)\b[^"]{0,30}(/etc/devbox|devbox\.toml|gateway\.toml|secrets\.toml|ntfy\.toml)|\b(edit|open)\b[^.|]{0,40}(devbox\.toml|gateway\.toml|secrets\.toml|ntfy\.toml)[^.|]{0,40}\b(and|to)\b (set|change|add)' || true)
+[[ -n $hits ]] && problem "text that sends a person to edit a file (name the command or flag instead):"$'\n'"$hits"
+
 # 2. stray files and committed build outputs
 hits=$(echo "$files" | grep -vE '^tests/fixtures/' | grep -E '(\.orig|\.rej|\.bak|\.swp|~|\.tmp|\.log|\.DS_Store|Thumbs\.db)$|(^|/)(scratch|tmp|spike|notes-wip)/' || true)
 [[ -n $hits ]] && problem "stray files:"$'\n'"$hits"

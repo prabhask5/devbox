@@ -19,6 +19,11 @@ fn fresh() -> UpOptions {
     }
 }
 
+/// Someone who keeps every setting as proposed (Enter) and says yes to everything else.
+fn yes(question: &str) -> String {
+    if question.ends_with("  > ") { String::new() } else { "y".to_owned() }
+}
+
 fn devbox(system: &FakeSystem, args: &[&str]) -> (ExitCode, String, String) {
     let (mut out, mut err) = (Vec::new(), Vec::new());
     let code = devbox_cli::run_on(
@@ -104,7 +109,7 @@ fn devbox_up_is_the_shared_flow_with_nothing_added() {
 fn an_embedder_adds_to_the_plan_and_runs_its_part_after_devboxs() {
     let system = dokploy();
     setup::up(&system, &fresh(), &mut Yes).unwrap();
-    let ask = |_: &str, _: bool| Some("y".to_owned());
+    let ask = |question: &str, _: bool| Some(yes(question));
     let front = Front { system: &system, program: "moi devbox", ask: &ask };
 
     // devbox has nothing to change; the embedder's one change is still asked about and applied.
@@ -124,7 +129,7 @@ fn an_embedder_adds_to_the_plan_and_runs_its_part_after_devboxs() {
 fn an_embedders_reason_not_to_apply_is_shown_and_stops_up_before_anything_changes() {
     let system = dokploy();
     let before = system.files();
-    let ask = |_: &str, _: bool| Some("y".to_owned());
+    let ask = |question: &str, _: bool| Some(yes(question));
     let front = Front { system: &system, program: "moi devbox", ask: &ask };
     let mut embedder =
         Embedder { stop: Some("no token for the DNS record".to_owned()), ..Embedder::default() };
@@ -143,8 +148,9 @@ fn an_embedders_reason_not_to_apply_is_shown_and_stops_up_before_anything_change
 #[test]
 fn what_a_command_tells_the_owner_to_run_is_typed_as_the_program_is() {
     let system = dokploy();
-    // No GitHub token: Enter; apply: y; the test push did not arrive: n; no Rex key: Enter.
-    let person = Person::answering(&["", "y", "n", ""]);
+    // The user, dotfiles and size as proposed: Enter. No GitHub token: Enter; apply: y; the test
+    // push did not arrive: n; no Rex key: Enter.
+    let person = Person::answering(&["", "", "", "", "y", "n", ""]);
     let ask = |question: &str, secret: bool| person.ask(question, secret);
     let front = Front { system: &system, program: "moi devbox", ask: &ask };
     let mut out = Vec::new();
@@ -182,7 +188,7 @@ fn behind_access(system: &FakeSystem) {
 fn a_public_path_that_does_not_answer_yet_still_lets_the_embedder_do_its_part() {
     let system = dokploy();
     behind_access(&system);
-    let ask = |_: &str, _: bool| Some("y".to_owned());
+    let ask = |question: &str, _: bool| Some(yes(question));
     let front = Front { system: &system, program: "moi devbox", ask: &ask };
     let mut embedder = Embedder::default();
     let mut out = Vec::new();
@@ -208,5 +214,121 @@ fn a_public_path_that_does_not_answer_yet_still_lets_the_embedder_do_its_part() 
     assert!(
         report.contains("https://code.example.com/__devbox/health is behind Cloudflare Access: its sign-in page answers"),
         "{report}"
+    );
+}
+
+// ---------------------------------------------------------------- what up asks for
+
+/// The questions a person saw, as one text: compared with `tests/fixtures/commands/<name>`
+/// (`UPDATE_GOLDEN=1` rewrites it).
+fn transcript(name: &str, person: &Person) {
+    let actual = person.asked.borrow().join("⏎\n") + "⏎\n";
+    let path =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../fixtures/commands").join(name);
+    if std::env::var_os("UPDATE_GOLDEN").is_some() {
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, &actual).unwrap();
+    }
+    let expected = std::fs::read_to_string(&path).unwrap_or_default();
+    assert_eq!(actual, expected, "{} (UPDATE_GOLDEN=1 rewrites it)", path.display());
+}
+
+#[test]
+fn a_first_up_asks_for_what_no_option_gives_tries_each_answer_and_can_go_back() {
+    let system = dokploy();
+    let person = Person::answering(&[
+        "",                     // a domain is needed
+        "https://example.com/", // not a domain: asked again, with the reason
+        "example.com",          //
+        "back",                 // from the user, to the domain again
+        "example.org",          //
+        "Dev User",             // not a user name
+        "dev",                  //
+        "",                     // no dotfiles
+        "two 8GiB 100GiB",      // not a size
+        "4 8GiB 100GiB",        //
+        "",                     // no GitHub token now
+        "n",                    // the plan: not applied
+    ]);
+    let ask = |question: &str, secret: bool| person.ask(question, secret);
+    let front = Front { system: &system, program: "devbox", ask: &ask };
+    let before = system.files();
+    let options = UpOptions { domain: None, ..fresh() };
+    let mut out = Vec::new();
+    let done = commands::up(&front, options, &UpFlags::default(), &mut NoExtras, &mut out).unwrap();
+    assert_eq!(done, commands::Done { code: 0, changed: false });
+    let said = String::from_utf8(out).unwrap();
+    // The plan is made of the answers.
+    assert!(said.contains("code.example.org") && said.contains("devbox.example.org"), "{said}");
+    assert!(said.contains("4 vCPUs") || said.contains("cpu 4") || said.contains("4 CPU"), "{said}");
+    assert!(said.ends_with("Nothing was changed.\n"), "{said}");
+    assert_eq!(system.files(), before, "questions change nothing");
+    assert!(person.answers.borrow().is_empty(), "every answer was asked for");
+    transcript("up-first.txt", &person);
+}
+
+#[test]
+fn a_later_up_shows_what_is_set_and_changes_the_one_that_is_named() {
+    let system = dokploy();
+    setup::up(&system, &fresh(), &mut Yes).unwrap();
+    let person = Person::answering(&[
+        "editor",                          // not one of the names
+        "dotfiles",                        //
+        "https://github.com/dev/dotfiles", //
+        "",                                // nothing else: go on
+        "",                                // no GitHub token now
+        "n",                               // the plan: not applied
+    ]);
+    let ask = |question: &str, secret: bool| person.ask(question, secret);
+    let front = Front { system: &system, program: "devbox", ask: &ask };
+    let mut out = Vec::new();
+    commands::up(&front, UpOptions::default(), &UpFlags::default(), &mut NoExtras, &mut out)
+        .unwrap();
+    let said = String::from_utf8(out).unwrap();
+    assert!(said.contains("https://github.com/dev/dotfiles"), "{said}");
+    assert!(person.answers.borrow().is_empty(), "every answer was asked for");
+    transcript("up-later.txt", &person);
+
+    // Enter at once keeps everything: the plan has nothing to change and nothing more is asked.
+    let person = Person::answering(&["", ""]);
+    let ask = |question: &str, secret: bool| person.ask(question, secret);
+    let front = Front { system: &system, program: "devbox", ask: &ask };
+    let mut out = Vec::new();
+    commands::up(&front, UpOptions::default(), &UpFlags::default(), &mut NoExtras, &mut out)
+        .unwrap();
+    let asked = person.asked.borrow();
+    assert!(asked.len() == 2 && asked[1].contains("GitHub token"), "{asked:?}");
+}
+
+#[test]
+fn up_with_yes_or_a_dry_run_or_an_option_asks_for_no_setting() {
+    let system = dokploy();
+    setup::up(&system, &fresh(), &mut Yes).unwrap();
+    for (flags, options) in [
+        (
+            UpFlags { yes: true, ..UpFlags::default() },
+            UpOptions { keep_asleep: true, ..UpOptions::default() },
+        ),
+        (UpFlags { dry_run: true, ..UpFlags::default() }, UpOptions::default()),
+    ] {
+        let person = Person::answering(&[]);
+        let ask = |question: &str, secret: bool| person.ask(question, secret);
+        let front = Front { system: &system, program: "devbox", ask: &ask };
+        commands::up(&front, options, &flags, &mut NoExtras, &mut Vec::new()).unwrap();
+        assert!(person.asked.borrow().is_empty(), "{:?}", person.asked.borrow());
+    }
+    // An option names the setting: the others are not offered either.
+    let person = Person::answering(&[]);
+    let ask = |question: &str, secret: bool| person.ask(question, secret);
+    let front = Front { system: &system, program: "devbox", ask: &ask };
+    let options = UpOptions {
+        dotfiles: Some("https://github.com/dev/dotfiles".to_owned()),
+        ..UpOptions::default()
+    };
+    commands::up(&front, options, &UpFlags::default(), &mut NoExtras, &mut Vec::new()).unwrap();
+    assert!(
+        !person.asked.borrow().iter().any(|question| question.contains("To change one")),
+        "{:?}",
+        person.asked.borrow()
     );
 }

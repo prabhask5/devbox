@@ -184,16 +184,14 @@ fn a_host_that_is_not_ready_is_told_everything_at_once() {
 #[test]
 fn what_is_missing_or_in_the_way_is_said_with_what_to_do() {
     let ask = |system: &FakeSystem, args: &[&str]| devbox(system, args).2;
-    assert!(
-        ask(&dokploy(), &["up", "--dry-run"])
-            .starts_with("which domain? Pass --domain example.com")
-    );
+    assert!(ask(&dokploy(), &["up", "--dry-run"]).starts_with(
+        "which domain? Run devbox up at a terminal and it asks, or pass --domain example.com"
+    ));
     let nobody = dokploy();
     nobody.set_env("SUDO_USER", "");
-    assert!(
-        ask(&nobody, &["up", "--domain", "example.com", "--dry-run"])
-            .starts_with("which user in the VM? Pass --user <name>")
-    );
+    assert!(ask(&nobody, &["up", "--domain", "example.com", "--dry-run"]).starts_with(
+        "which user in the VM? Run devbox up at a terminal and it asks, or pass --user <name>"
+    ));
     assert!(
         ask(&dokploy(), &["up", "--domain", "not a domain", "--dry-run"])
             .contains("do not make a valid configuration")
@@ -1513,4 +1511,22 @@ fn a_github_token_that_is_not_enough_is_asked_for_again() {
     ] {
         assert_eq!(run(fine), (None, "FAKEoldTOKEN".to_owned()), "{fine:?}");
     }
+}
+
+#[test]
+fn a_taken_ssh_port_names_the_option_that_uses_another_and_the_option_does() {
+    let system = dokploy();
+    system.prints("ss", "LISTEN 0 128 0.0.0.0:2222 0.0.0.0:* users:((\"sshd\",pid=1,fd=3))\n");
+    let (code, out, err) = devbox(&system, &["up", "--domain", "example.com", "--dry-run"]);
+    let refused = format!("{out}{err}");
+    assert_ne!(code, ExitCode::SUCCESS, "{refused}");
+    assert!(
+        refused.contains("port 2222 is taken (0.0.0.0:2222, by sshd): the gateway listens there. Stop what listens; for SSH, `devbox up --ssh-port <port>` uses another port."),
+        "{refused}"
+    );
+    assert!(!refused.contains("devbox.toml"), "no step sends the owner to a file: {refused}");
+    let (code, plan, err) =
+        devbox(&system, &["up", "--domain", "example.com", "--ssh-port", "2200", "--dry-run"]);
+    assert_eq!((code, err.as_str()), (ExitCode::SUCCESS, ""), "{plan}");
+    assert!(plan.contains("tcp 2200 from anywhere") && !plan.contains("tcp 2222"), "{plan}");
 }

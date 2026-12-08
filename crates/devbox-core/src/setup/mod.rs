@@ -34,6 +34,7 @@ pub use down::{DownOptions, DownReport, down, instance_name};
 pub use inspect::{DoctorReport, StatusOptions, StatusReport, doctor, status};
 pub(crate) use inspect::{render_doctor, render_status};
 pub use rotate::{PasswordKind, PasswordOptions, PasswordReport, password};
+pub use steps::{Settings, settings};
 
 /// A password on its way to being hashed: never printed, logged or serialized.
 pub type SecretString = crate::secret::Secret;
@@ -230,6 +231,8 @@ pub struct UpOptions {
     /// Leave a VM that sleeps asleep when all it lacks is the host's new release: the gateway
     /// brings that in at its next wake. `devbox update` asks for this.
     pub keep_asleep: bool,
+    /// The port the gateway's SSH server listens on; `None` keeps what is set (2222 at first).
+    pub ssh_port: Option<u16>,
     /// A file of SSH public keys for a new VM's user; else the invoking user's `authorized_keys`.
     pub ssh_keys: Option<PathBuf>,
     /// A directory with `devbox` built for the VM, instead of a release.
