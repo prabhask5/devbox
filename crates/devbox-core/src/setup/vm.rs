@@ -511,6 +511,161 @@ pub(crate) fn ntfy(
     })
 }
 
+/// What the metrics script printed, as `name=value` lines.
+fn said<'a>(output: &'a ExecOutput, name: &str) -> &'a str {
+    output
+        .stdout
+        .lines()
+        .find_map(|line| line.strip_prefix(name)?.strip_prefix('='))
+        .map_or("", str::trim)
+}
+
+/// What has the agent's port in the VM, from the script's `<unit or -> <program> <pid>`, and
+/// what to do about it.
+pub(crate) fn metrics_taken(taken: &str) -> String {
+    let mut words = taken.split_whitespace();
+    let (unit, program, pid) = (
+        words.next().unwrap_or("-"),
+        words.next().unwrap_or("a program"),
+        words.next().unwrap_or("?"),
+    );
+    let port = crate::metrics::PORT;
+    if unit == "-" {
+        format!(
+            "port {port} in the VM is taken by {program} (pid {pid}), which no systemd unit started. Stop it in the VM"
+        )
+    } else {
+        format!(
+            "port {port} in the VM is taken by {unit} ({program}, pid {pid}), which devbox did not install and leaves alone. Remove it in the VM: `sudo systemctl disable --now {unit}`, and a timer that updates it if it has one (`systemctl list-timers`)"
+        )
+    }
+}
+
+/// Runs the metrics script in the VM as root.
+fn metrics_script(inside: &Inside, args: &[&str], limit: Duration) -> Result<ExecOutput, SetupError> {
+    let mut command = vec!["sh", "-c", crate::metrics::SCRIPT, "sh"];
+    command.extend_from_slice(args);
+    inside.root(&command, limit)
+}
+
+/// Installs the metrics agent in the VM for the hub's `key`: its user, the key, the unit and the
+/// pinned version, started and asked for its version. `Some` is what kept it from being
+/// installed, which the owner should know and which does not stop `up`: something else on its
+/// port (nothing is changed then), a download that failed (`devbox maintain` tries again), an
+/// agent that does not answer.
+pub(crate) fn metrics_on(
+    system: &dyn System,
+    paths: &Paths,
+    incus: &Incus,
+    desired: &Desired,
+    key: &str,
+) -> Result<Option<String>, SetupError> {
+    use crate::metrics::{PORT, VERSION, checksum};
+    let inside = Inside { incus, instance: &desired.instance };
+    inside.ready(system)?;
+    let (kind, blob) = key.split_once(' ').unwrap_or((key, ""));
+    let (amd64, arm64) = (checksum("amd64").unwrap_or_default(), checksum("arm64").unwrap_or_default());
+    let ran = metrics_script(
+        &inside,
+        &["on", kind, blob, VERSION, amd64, arm64, crate::metrics::UNIT],
+        Duration::from_secs(600),
+    )?;
+    let again = "run `devbox up` again";
+    let (state, why) = match ran.code {
+        0 => ("installed", None),
+        3 => (
+            "blocked",
+            Some(format!(
+                "metrics: no agent was installed: {}. Then {again}.",
+                metrics_taken(said(&ran, "taken"))
+            )),
+        ),
+        4 => (
+            "pending",
+            Some(format!(
+                "metrics: Beszel's agent {VERSION} could not be downloaded ({}); everything else of it is in place, and `devbox maintain` in the VM tries again",
+                last_line(&ran.stderr)
+            )),
+        ),
+        5 => (
+            "pending",
+            Some(format!(
+                "metrics: the agent is installed and does not answer on port {PORT} in the VM. There: `journalctl -u devbox-metrics`"
+            )),
+        ),
+        code => {
+            return fail(format!(
+                "the metrics agent could not be set up in the VM (exit code {code}):\n{}\n`devbox up --no-metrics` goes on without it.",
+                tail(&ran)
+            ));
+        }
+    };
+    remember(system, paths, |record| {
+        record["metrics"] = json!({
+            "key": key,
+            "stamp": crate::metrics::stamp(key),
+            "state": state,
+            "version": Some(said(&ran, "version")).filter(|version| !version.is_empty()),
+            "why": why.as_deref().map(|why| why.trim_start_matches("metrics: ")),
+        });
+    })?;
+    Ok(why)
+}
+
+fn last_line(text: &str) -> &str {
+    text.lines().rev().map(str::trim).find(|line| !line.is_empty()).unwrap_or("no reason was given")
+}
+
+/// Removes the metrics agent from the VM: the service, its user, the binary and its state.
+pub(crate) fn metrics_off(
+    system: &dyn System,
+    paths: &Paths,
+    incus: &Incus,
+    desired: &Desired,
+) -> Result<(), SetupError> {
+    let inside = Inside { incus, instance: &desired.instance };
+    inside.ready(system)?;
+    let ran = metrics_script(&inside, &["off"], Duration::from_secs(120))?;
+    if ran.code != 0 {
+        return fail(format!(
+            "the metrics agent could not be removed from the VM (exit code {}):\n{}",
+            ran.code,
+            tail(&ran)
+        ));
+    }
+    remember(system, paths, |record| {
+        if let Some(record) = record.as_object_mut() {
+            record.remove("metrics");
+        }
+    })
+}
+
+/// Removes the metrics agent from a VM that runs, for `down`; `false` when it does not run, and
+/// is not woken for it.
+pub(crate) fn metrics_gone(incus: &Incus, instance: &str) -> Result<bool, SetupError> {
+    if incus.instance(instance)?.is_none_or(|found| found.status != "Running") {
+        return Ok(false);
+    }
+    let ran = metrics_script(&Inside { incus, instance }, &["off"], Duration::from_secs(120))?;
+    if ran.code != 0 {
+        return fail(format!("the metrics agent could not be removed from {instance}:\n{}", tail(&ran)));
+    }
+    Ok(true)
+}
+
+/// How the metrics agent is in a VM that runs: the script's `name=value` lines, or `None` when
+/// no program can be run in the VM right now.
+pub(crate) fn metrics_state(incus: &Incus, instance: &str) -> Option<BTreeMap<String, String>> {
+    let ran = metrics_script(&Inside { incus, instance }, &["state"], Duration::from_secs(30)).ok()?;
+    (ran.code == 0).then(|| {
+        ran.stdout
+            .lines()
+            .filter_map(|line| line.split_once('='))
+            .map(|(name, value)| (name.to_owned(), value.trim().to_owned()))
+            .collect()
+    })
+}
+
 /// Takes the gateway's key out of the VM again; `false` when the VM is not running to be asked.
 pub(crate) fn distrust(incus: &Incus, instance: &str, user: &str) -> Result<bool, SetupError> {
     if incus.instance(instance)?.is_none_or(|found| found.status != "Running") {

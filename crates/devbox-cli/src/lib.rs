@@ -322,6 +322,13 @@ struct UpArgs {
     /// Stop when devbox is not installed on this host, instead of installing a release
     #[arg(long)]
     no_install: bool,
+    /// Install the metrics agent (Beszel's) in the VM for a hub: the hub's public key, one
+    /// `ssh-ed25519 …` line
+    #[arg(long, value_name = "PUBLIC KEY", conflicts_with = "no_metrics")]
+    metrics_key: Option<String>,
+    /// Remove the metrics agent from the VM
+    #[arg(long)]
+    no_metrics: bool,
     /// The port the gateway's SSH server listens on [default: 2222]
     #[arg(long, value_name = "PORT")]
     ssh_port: Option<u16>,
@@ -1002,6 +1009,11 @@ fn up_options(system: &dyn System, args: &UpArgs) -> UpOptions {
         ssh_keys: args.ssh_keys.clone(),
         binaries: args.binaries.clone(),
         release: args.release.clone(),
+        metrics: match (&args.metrics_key, args.no_metrics) {
+            (Some(key), _) => devbox_core::metrics::Setting::On(key.clone()),
+            (None, true) => devbox_core::metrics::Setting::Off,
+            (None, false) => devbox_core::metrics::Setting::Keep,
+        },
         dry_run: true,
     }
 }

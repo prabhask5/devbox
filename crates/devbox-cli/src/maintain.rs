@@ -2,9 +2,10 @@
 //! once per `maintain.every` (ARCHITECTURE.md § Automatic updates).
 //!
 //! It upgrades the system's packages (which covers Rex, from its own repository), installs a
-//! newer code-server keeping the one it replaces, and updates the agents installed with npm. Then
-//! it restarts what changed and checks code-server and the Rex server; whichever fails its check
-//! goes back to the version it had. What needs root goes through one program,
+//! newer code-server keeping the one it replaces, updates the agents installed with npm, and
+//! brings the metrics agent, where there is one, to the version this devbox pins. Then it
+//! restarts what changed and checks code-server, the Rex server and the metrics agent; whichever
+//! fails its check goes back to the version it had. What needs root goes through one program,
 //! `/usr/local/sbin/devbox-root`, which the user may run as root and which does a few fixed
 //! things only. The result is kept in `maintain.json` in the state directory.
 
@@ -12,6 +13,7 @@ use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, UNIX_EPOCH};
 
+use devbox_core::metrics;
 use devbox_core::system::{Command, Output, System};
 use serde_json::{Map, Value, json};
 
@@ -176,16 +178,41 @@ fn package_version(system: &dyn System, package: &str) -> Option<String> {
     (!version.is_empty()).then_some(version)
 }
 
-/// `4.104.1` < `4.105.0`: compares the numbers of a version; anything else counts as zero.
-fn newer(candidate: &str, installed: &str) -> bool {
-    let numbers = |v: &str| -> Vec<u64> {
-        v.trim_start_matches('v')
-            .split(|c: char| !c.is_ascii_digit())
-            .take_while(|part| !part.is_empty())
-            .map(|part| part.parse().unwrap_or(0))
-            .collect()
+use devbox_core::metrics::newer;
+
+/// The version of the metrics agent that is in use in this VM: where `current` points.
+fn metrics_version(system: &dyn System) -> Option<String> {
+    let current = Path::new(metrics::LIB).join("current");
+    let version = system.read_link(&current).ok()?.file_name()?.to_string_lossy().into_owned();
+    system.exists(&current.join("beszel-agent")).then_some(version)
+}
+
+/// The line the metrics agent greets a connection with, which names its version and needs no key.
+fn metrics_banner(system: &dyn System) -> Option<String> {
+    let script = r#"exec 3<>"/dev/tcp/127.0.0.1/$1" && IFS= read -r -t 4 line <&3 && printf '%s' "$line""#;
+    let port = metrics::PORT.to_string();
+    run(system, "bash", &["-c", script, "bash", &port], Duration::from_secs(8))
+        .ok()
+        .map(|output| output.text().trim().to_owned())
+}
+
+/// Brings the metrics agent to the pinned version when it has none or an older one. The pin and
+/// its checksum come from this program; `devbox-root` makes the address from them and refuses a
+/// file that is not the pinned one.
+fn upgrade_metrics(
+    system: &dyn System,
+    installed: Option<&str>,
+    arch: &str,
+) -> Result<String, String> {
+    let pinned = metrics::VERSION;
+    if let Some(installed) = installed.filter(|installed| !newer(pinned, installed)) {
+        return Ok(format!("{installed} is the pinned version"));
+    }
+    let Some(checksum) = metrics::checksum(arch) else {
+        return Err(format!("Beszel's agent is not pinned for {arch}"));
     };
-    numbers(candidate) > numbers(installed)
+    root(system, &["metrics-install", pinned, arch, checksum], Duration::from_secs(600))?;
+    Ok(format!("{} → {pinned}", installed.unwrap_or("none")))
 }
 
 fn latest_code_server(system: &dyn System) -> Result<String, String> {
@@ -354,6 +381,9 @@ pub fn maintain(system: &dyn System, options: &Options) -> Report {
     let rex_before = package_version(system, "rex");
     let code_before = package_version(system, "code-server");
     let npm_before = npm_packages(system, &options.home);
+    // Only in a VM that has the metrics agent's unit: `devbox up --metrics-key` put it there.
+    let metrics_on = system.exists(Path::new(metrics::UNIT_PATH));
+    let metrics_before = metrics_version(system).filter(|_| metrics_on);
 
     // 1. The system's packages, Rex among them.
     let upgraded =
@@ -379,7 +409,13 @@ pub fn maintain(system: &dyn System, options: &Options) -> Report {
         step(&mut report, "npm agents", updated);
     }
 
-    // 4. Restart what changed, check it, and put back what fails.
+    // 4. The metrics agent, to the version this devbox pins.
+    if metrics_on {
+        let outcome = upgrade_metrics(system, metrics_before.as_deref(), &arch);
+        step(&mut report, "metrics agent", outcome);
+    }
+
+    // 5. Restart what changed, check it, and put back what fails.
     let rex_after = package_version(system, "rex");
     let code_after = package_version(system, "code-server");
     let port = code_server_port(system, &options.home);
@@ -421,6 +457,31 @@ pub fn maintain(system: &dyn System, options: &Options) -> Report {
                 .and_then(|_| restart_rex())
         };
         verify(system, &mut report, "rex", rex_before.as_deref(), &restart_rex, &rex_ok, &put_back);
+    }
+
+    if metrics_on && metrics_version(system) != metrics_before {
+        let restart = || root(system, &["metrics-restart"], Duration::from_secs(60));
+        let answers = || {
+            metrics_banner(system).is_some_and(|banner| {
+                metrics::banner_version(&banner) == metrics_version(system).as_deref()
+            })
+        };
+        let put_back = |previous: &str| {
+            root(system, &["metrics-use", previous], Duration::from_secs(60))
+                .and_then(|_| restart())
+        };
+        verify(
+            system,
+            &mut report,
+            "metrics agent",
+            metrics_before.as_deref(),
+            &restart,
+            &answers,
+            &put_back,
+        );
+    }
+    if metrics_on {
+        report.versions.push(("beszel-agent".to_owned(), metrics_before, metrics_version(system)));
     }
 
     report.versions.push((

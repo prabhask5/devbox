@@ -252,6 +252,9 @@ pub struct UpOptions {
     /// The release to install, instead of the newest final one: on the host when it has none,
     /// and in the VM.
     pub release: Option<String>,
+    /// The metrics agent in the VM: as it is (the default, so an unattended `up` keeps what is
+    /// there), installed for a hub's public key, or removed.
+    pub metrics: crate::metrics::Setting,
     /// Only plan: nothing is changed, and nobody is asked anything.
     pub dry_run: bool,
 }
@@ -335,6 +338,8 @@ pub(crate) enum Action {
     GatewayRelease(String),
     /// Clone and apply the dotfiles in the VM.
     Dotfiles(String),
+    /// Install the metrics agent in the VM for this key (`Some`), or remove it (`None`).
+    Metrics(Option<String>),
     /// Ask the gateway, through the public host, whether everything works.
     Verify(String),
     /// Install a release on the host, which has none.
@@ -470,6 +475,32 @@ pub(crate) fn notices(system: &dyn System, embedded: bool) -> Vec<String> {
     }
 }
 
+/// What is said when a hub's key is given on a host whose installed release does not know the
+/// metrics agent: that release writes `devbox.toml` without the key the next time it runs `up`
+/// (after an update that is taken back, say), and its `devbox maintain` does not look after the
+/// agent. An embedder (moi) may be ahead of the release on the host.
+fn metrics_notice(system: &dyn System, options: &UpOptions) -> Option<String> {
+    if !matches!(options.metrics, crate::metrics::Setting::On(_)) {
+        return None;
+    }
+    let installed = options.paths.current().join("devbox");
+    if !system.exists(&installed) {
+        return None;
+    }
+    let help = run(system, &installed.to_string_lossy(), &["up", "--help"])?;
+    if help.contains("--metrics-key") {
+        return None;
+    }
+    let tag = system
+        .read_link(&options.paths.current())
+        .ok()
+        .and_then(|target| target.file_name().map(|name| name.to_string_lossy().into_owned()))
+        .unwrap_or_else(|| "installed on this host".to_owned());
+    Some(format!(
+        "the devbox release {tag} on this host does not know the metrics agent yet: it would leave the key out of devbox.toml when it next sets this host up, and it does not keep the agent current. Run `devbox update` first."
+    ))
+}
+
 /// What a plan is made from.
 pub(crate) struct Context<'a> {
     pub system: &'a dyn System,
@@ -542,9 +573,11 @@ pub fn up(
     confirm: &mut dyn Confirm,
 ) -> Result<UpReport, SetupError> {
     let plan = plan(system, options)?;
+    let mut notices = notices(system, options.firewall_manager.is_some());
+    notices.extend(metrics_notice(system, options));
     let mut report = UpReport {
         v: 1,
-        notices: notices(system, options.firewall_manager.is_some()),
+        notices,
         changes: plan.changes(),
         outcome: Outcome::Planned,
         code_host: plan.desired.code_host.clone(),
@@ -638,6 +671,13 @@ fn apply(
                 Action::GatewayRelease(tag) => vm::record_gateway_release(system, paths, tag),
                 Action::Dotfiles(url) => vm::dotfiles(system, paths, &incus, &plan.desired, url)
                     .map(|note| note.iter().for_each(|note| progress(note))),
+                // what keeps it from being installed (a taken port, no download) is said, and
+                // does not stop the rest
+                Action::Metrics(Some(key)) => {
+                    vm::metrics_on(system, paths, &incus, &plan.desired, key)
+                        .map(|note| note.iter().for_each(|note| progress(&format!("    {note}"))))
+                }
+                Action::Metrics(None) => vm::metrics_off(system, paths, &incus, &plan.desired),
                 // when it fails, what came before is in place all the same: `up` reports it
                 // after the embedder's part
                 Action::Verify(url) => {

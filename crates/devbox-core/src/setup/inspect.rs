@@ -110,7 +110,13 @@ pub fn status(system: &dyn System, options: &StatusOptions) -> Result<StatusRepo
     let record = remembered(system, paths);
     let user = super::vm_user(&config, &record);
     let dotfiles = config["provision"]["dotfiles"].as_str().or(record["dotfiles"].as_str());
-    Ok(StatusReport(json!({
+    let running = matches!(&instance, Ok(Some(found)) if found.status == "Running");
+    let metrics = config["metrics"]["key"].is_string().then(|| {
+        let live = running
+            .then(|| super::vm::metrics_state(&Incus::new(system, &paths.incus_socket), name));
+        metrics_status(&record["metrics"], live.as_ref())
+    });
+    let mut report = json!({
         "v": 1,
         "domain": config["domain"],
         "hosts": config["hosts"],
@@ -129,7 +135,71 @@ pub fn status(system: &dyn System, options: &StatusOptions) -> Result<StatusRepo
         "dotfiles": dotfiles,
         "release": super::update::installed(system, paths),
         "update": super::update::last(system, paths),
-    })))
+    });
+    // Only on a host with a hub's key: without one the report is what it always was.
+    if let Some(metrics) = metrics {
+        report["metrics"] = metrics;
+    }
+    Ok(StatusReport(report))
+}
+
+/// The metrics agent for `status`: asked in a VM that runs (`live`: `None` inside when it could
+/// not be asked), and what `up` last recorded for one that sleeps, which is not woken.
+fn metrics_status(record: &Value, live: Option<&Option<Live>>) -> Value {
+    let recorded = || record["why"].as_str().map(str::to_owned);
+    let (state, version, problem) = match live {
+        None => ("asleep", record["version"].as_str().map(str::to_owned), recorded()),
+        Some(None) => ("unknown", record["version"].as_str().map(str::to_owned), None),
+        Some(Some(live)) => {
+            let value = |name: &str| live.get(name).map_or("", String::as_str);
+            let version = Some(value("version")).filter(|v| !v.is_empty()).map(str::to_owned);
+            let taken = Some(value("taken"))
+                .filter(|taken| !taken.is_empty())
+                .map(super::vm::metrics_taken);
+            if value("unit") != "yes" {
+                ("missing", None, taken.or_else(recorded))
+            } else if value("active") != "active" {
+                ("stopped", version, taken.or_else(recorded))
+            } else if crate::metrics::banner_version(value("banner")).is_none() {
+                let problem = format!("it runs and does not answer on port {}", crate::metrics::PORT);
+                ("silent", version, Some(taken.unwrap_or(problem)))
+            } else {
+                ("running", version, None)
+            }
+        }
+    };
+    json!({
+        "port": crate::metrics::PORT,
+        "pinned": crate::metrics::VERSION,
+        "state": state,
+        "version": version,
+        "problem": problem,
+    })
+}
+
+type Live = std::collections::BTreeMap<String, String>;
+
+/// The metrics line of `status`.
+fn render_metrics(metrics: &Value) -> String {
+    let port = metrics["port"].as_u64().unwrap_or_default();
+    let agent = metrics["version"]
+        .as_str()
+        .map_or_else(|| "Beszel's agent".to_owned(), |version| format!("Beszel's agent {version}"));
+    let mut line = match metrics["state"].as_str().unwrap_or_default() {
+        "running" => format!("{agent}, running on port {port}"),
+        "stopped" => format!("✗ {agent}, not running"),
+        "silent" => format!("✗ {agent}"),
+        "missing" => "✗ not installed in the VM".to_owned(),
+        "asleep" if metrics["version"].is_string() => {
+            format!("{agent} when `devbox up` last looked; the VM sleeps")
+        }
+        "asleep" => "✗ not installed; the VM sleeps".to_owned(),
+        _ => format!("{agent}; the VM cannot be asked right now"),
+    };
+    if let Some(problem) = metrics["problem"].as_str() {
+        let _ = write!(line, "\n              ✗ {problem}");
+    }
+    line
 }
 
 /// A status as the one screen people read.
@@ -200,6 +270,9 @@ pub(crate) fn render_status(status: &Value) -> String {
     }
     if let Some(dotfiles) = status["dotfiles"].as_str() {
         let _ = writeln!(out, "  Dotfiles    {dotfiles}");
+    }
+    if status["metrics"].is_object() {
+        let _ = writeln!(out, "  Metrics     {}", render_metrics(&status["metrics"]));
     }
     out
 }
@@ -780,6 +853,9 @@ fn vm_checks(
             "in the VM: `devbox sync`, which says why when it cannot update ~/dotfiles",
         );
     }
+    if config["metrics"]["key"].is_string() {
+        metrics_check(&Incus::new(system, &paths.incus_socket), name, checks);
+    }
     let rules = value("agent_rules");
     if !rules.is_empty() {
         checks.check(
@@ -794,6 +870,46 @@ fn vm_checks(
             "run `devbox up --dotfiles <url>`",
         );
     }
+}
+
+/// The metrics agent, on a host with a hub's key: it runs, and answers with the pinned version.
+fn metrics_check(incus: &Incus, name: &str, checks: &mut Checks) {
+    use crate::metrics::{PORT, VERSION, banner_version};
+    let title = format!("The metrics agent runs and answers as version {VERSION}");
+    let Some(live) = super::vm::metrics_state(incus, name) else {
+        checks.skip("metrics", &title, "no program can be run in the VM right now");
+        return;
+    };
+    let value = |name: &str| live.get(name).map_or("", String::as_str);
+    let again = "run `devbox up --metrics-key <the hub's public key>` again: it installs the agent";
+    let result = if !value("taken").is_empty() {
+        Err((super::vm::metrics_taken(value("taken")), again))
+    } else if value("unit") != "yes" {
+        Err(("it is not installed in the VM".to_owned(), "run `devbox up --no-metrics`, then `devbox up --metrics-key <the hub's public key>`: it installs the agent anew"))
+    } else if value("version").is_empty() {
+        Err((
+            "the agent has not been downloaded yet".to_owned(),
+            "in the VM: `devbox maintain --force` downloads it again and says why when it cannot",
+        ))
+    } else if value("active") != "active" {
+        Err((
+            format!("devbox-metrics.service is {}", value("active")),
+            "in the VM: `journalctl -u devbox-metrics` says why",
+        ))
+    } else {
+        match banner_version(value("banner")) {
+            Some(VERSION) => Ok(format!("devbox-metrics.service, on port {PORT}")),
+            Some(other) => Err((
+                format!("it answers as version {other}"),
+                "it is brought to this release's version when the VM next sleeps; at once, in the VM: `devbox maintain --force`",
+            )),
+            None => Err((
+                format!("it runs and does not answer on port {PORT}"),
+                "in the VM: `journalctl -u devbox-metrics` says why",
+            )),
+        }
+    };
+    checks.add("metrics", &title, result);
 }
 
 /// Whether the firewall lets in what the gateway needs, as far as the host's manager can tell.
