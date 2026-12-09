@@ -319,6 +319,22 @@ pub fn state_size(memory: &str) -> Option<String> {
     Some(format!("{}GiB", mib.div_ceil(1024) + 1))
 }
 
+/// The `size.state` a VM's root disk needs: room for its memory ([`state_size`]), and on a btrfs
+/// pool at least twice the disk. Incus limits the VM to `size` plus `size.state` there, and btrfs
+/// counts a block that was written again twice for a while, so a smaller limit is reached by a
+/// disk that is not full: its writes fail and the VM's file system turns read-only.
+///
+/// `disk` is the root disk's `size`; without one Incus makes a VM's disk 10GiB.
+#[must_use]
+pub fn reserved_size(memory: &str, disk: Option<&str>, driver: Option<&str>) -> Option<String> {
+    let state = state_size(memory)?;
+    if driver != Some("btrfs") {
+        return Some(state);
+    }
+    let twice = gib(disk.unwrap_or("10GiB")).map_or(0, |disk| disk.saturating_mul(2));
+    Some(if gib(&state)? >= twice { state } else { format!("{twice}GiB") })
+}
+
 /// A size in GiB as a number, for comparing; `None` when it is not in GiB or MiB.
 #[must_use]
 pub fn gib(size: &str) -> Option<u64> {
@@ -457,6 +473,13 @@ mod tests {
         assert_eq!(state_size("5GiB").as_deref(), Some("6GiB"));
         assert_eq!(state_size("4096MiB").as_deref(), Some("5GiB"));
         assert_eq!(state_size("lots"), None);
+        let reserved = |memory, disk, driver| reserved_size(memory, disk, driver);
+        assert_eq!(reserved("5GiB", Some("60GiB"), Some("zfs")).as_deref(), Some("6GiB"));
+        assert_eq!(reserved("5GiB", Some("60GiB"), None).as_deref(), Some("6GiB"));
+        assert_eq!(reserved("5GiB", Some("60GiB"), Some("btrfs")).as_deref(), Some("120GiB"));
+        assert_eq!(reserved("5GiB", None, Some("btrfs")).as_deref(), Some("20GiB"));
+        assert_eq!(reserved("64GiB", Some("20GiB"), Some("btrfs")).as_deref(), Some("65GiB"));
+        assert_eq!(reserved("lots", Some("60GiB"), Some("btrfs")), None);
         assert_eq!((gib("6GiB"), gib("5000MiB"), gib("x")), (Some(6), Some(5), None));
         assert_eq!(vm_address("10.77.0.1/24").as_deref(), Some("10.77.0.10"));
         assert_eq!(vm_address("none"), None);
