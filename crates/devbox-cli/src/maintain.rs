@@ -182,9 +182,8 @@ use devbox_core::metrics::newer;
 
 /// The version of the metrics agent that is in use in this VM: where `current` points.
 fn metrics_version(system: &dyn System) -> Option<String> {
-    let current = Path::new(metrics::LIB).join("current");
-    let version = system.read_link(&current).ok()?.file_name()?.to_string_lossy().into_owned();
-    system.exists(&current.join("beszel-agent")).then_some(version)
+    let current = system.read_link(&Path::new(metrics::LIB).join("current")).ok()?;
+    Some(current.file_name()?.to_string_lossy().into_owned())
 }
 
 /// The line the metrics agent greets a connection with, which names its version and needs no key.
@@ -410,8 +409,13 @@ pub fn maintain(system: &dyn System, options: &Options) -> Report {
     }
 
     // 4. The metrics agent, to the version this devbox pins.
+    let mut metrics_after = metrics_before.clone();
     if metrics_on {
         let outcome = upgrade_metrics(system, metrics_before.as_deref(), &arch);
+        let stays = metrics_before.as_deref().is_some_and(|before| !newer(metrics::VERSION, before));
+        if outcome.is_ok() && !stays {
+            metrics_after = Some(metrics::VERSION.to_owned());
+        }
         step(&mut report, "metrics agent", outcome);
     }
 
@@ -459,14 +463,18 @@ pub fn maintain(system: &dyn System, options: &Options) -> Report {
         verify(system, &mut report, "rex", rex_before.as_deref(), &restart_rex, &rex_ok, &put_back);
     }
 
-    if metrics_on && metrics_version(system) != metrics_before {
+    if metrics_on && metrics_after != metrics_before {
+        // What answers must be the version that is now in use: the new one, or the one put back.
+        let rolled_back = std::cell::Cell::new(false);
         let restart = || root(system, &["metrics-restart"], Duration::from_secs(60));
         let answers = || {
-            metrics_banner(system).is_some_and(|banner| {
-                metrics::banner_version(&banner) == metrics_version(system).as_deref()
-            })
+            let expected =
+                if rolled_back.get() { metrics_before.as_deref() } else { metrics_after.as_deref() };
+            metrics_banner(system)
+                .is_some_and(|banner| metrics::banner_version(&banner) == expected)
         };
         let put_back = |previous: &str| {
+            rolled_back.set(true);
             root(system, &["metrics-use", previous], Duration::from_secs(60))
                 .and_then(|_| restart())
         };
@@ -479,9 +487,12 @@ pub fn maintain(system: &dyn System, options: &Options) -> Report {
             &answers,
             &put_back,
         );
+        if rolled_back.get() {
+            metrics_after.clone_from(&metrics_before);
+        }
     }
     if metrics_on {
-        report.versions.push(("beszel-agent".to_owned(), metrics_before, metrics_version(system)));
+        report.versions.push(("beszel-agent".to_owned(), metrics_before, metrics_after));
     }
 
     report.versions.push((
