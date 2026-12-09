@@ -59,7 +59,7 @@ The first time, they come one after the other ("2 of 4"). Each says what it is, 
 | Gateway user and keys | makes the system user `devbox-gateway` (in `incus-admin`) and its SSH keys |
 | Secrets | asks for the wake password (or reads `--wake-password-file`), stores its argon2id hash, and generates the cookie secret. Secrets that exist are kept |
 | Snapshots | before changing a VM of devbox's that is there, takes the Incus snapshot `devbox-before-up-<time>`; a later `up` or update that succeeds after the VM has woken deletes it |
-| VM | creates the Incus instance with stateful stop on, disk reserved for the memory, autostart off and a fixed address on the bridge; a VM of devbox's that is there keeps its disk and gets only those settings |
+| VM | creates the Incus instance with stateful stop on, disk reserved for the memory (on a btrfs pool a limit of twice the disk, so that its writes do not fail), autostart off and a fixed address on the bridge; a VM of devbox's that is there keeps its disk and gets only those settings |
 | Provisioning | installs into the VM: base packages, code-server, the agents you selected, the same `devbox` as the host's release, the context timer, Rex, the alerts service; authorizes the gateway's SSH key. |
 | Dotfiles | with `--dotfiles`: clones the repository and applies it ([dotfiles.md](dotfiles.md)) |
 | ntfy | writes `/etc/devbox/ntfy.toml` (a new unguessable topic on ntfy.sh unless `--ntfy-url`/`--ntfy-topic` say otherwise) and copies it into the VM |

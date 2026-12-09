@@ -645,6 +645,11 @@ fn shown(device: &Device, key: &str) -> String {
     device.get(key).cloned().unwrap_or_else(|| "(unset)".to_owned())
 }
 
+/// The pool a root disk is in.
+fn pool_of(root: &Device) -> &str {
+    root.get("pool").map_or("default", String::as_str)
+}
+
 /// Refuses when the pool has no room for the saved memory.
 fn check_space(c: &Context, pool: &str, state: &str) -> Result<(), SetupError> {
     let (Some(free), Some(needed)) = (c.incus.pool_free(pool)?, files::gib(state)) else {
@@ -708,7 +713,10 @@ fn create(c: &Context, host: &Host, desired: &Desired, step: &mut Step) -> Resul
             "the default Incus profile has no root disk or no network device: run `incus admin init` first.",
         );
     };
-    check_space(c, root.get("pool").map_or("default", String::as_str), &state)?;
+    check_space(c, pool_of(root), &state)?;
+    let driver = c.incus.pool_driver(pool_of(root))?;
+    let reserved = files::reserved_size(&memory, Some(&disk), driver.as_deref())
+        .unwrap_or_else(|| state.clone());
     let Some((remote, alias)) = image.split_once(':') else {
         return fail(format!(
             "--image {image} must be <remote>:<alias>, like images:ubuntu/26.04/cloud."
@@ -726,7 +734,7 @@ fn create(c: &Context, host: &Host, desired: &Desired, step: &mut Step) -> Resul
         .replace("{{ssh_keys}}", &key_lines.join("\n"));
     let (mut root, mut nic) = (root.clone(), nic.clone());
     root.insert("size".to_owned(), disk.clone());
-    root.insert("size.state".to_owned(), state.clone());
+    root.insert("size.state".to_owned(), reserved);
     nic.insert("ipv4.address".to_owned(), desired.address.clone());
     let bridge = nic.get("network").cloned().unwrap_or_else(|| "the bridge".to_owned());
     let definition = json!({
@@ -790,7 +798,7 @@ fn instance(c: &Context, host: &Host, desired: &Desired) -> Result<(Step, bool),
     }
     let memory =
         found.expanded_config.get("limits.memory").cloned().unwrap_or_else(|| "1GiB".to_owned());
-    let needed = files::state_size(&memory).unwrap_or_else(|| "2GiB".to_owned());
+    let state = files::state_size(&memory).unwrap_or_else(|| "2GiB".to_owned());
     let (mut config, mut devices) = (found.config.clone(), found.devices.clone());
     let mut changes = Vec::new();
     for (key, value) in [("migration.stateful", "true"), ("boot.autostart", "false")] {
@@ -800,17 +808,30 @@ fn instance(c: &Context, host: &Host, desired: &Desired) -> Result<(Step, bool),
             config.insert(key.to_owned(), value.to_owned());
         }
     }
-    if let Some((root_name, root)) = device_of(&found.expanded_devices, is_root)
-        && root.get("size.state").and_then(|size| files::gib(size)) < files::gib(&needed)
-    {
-        check_space(c, root.get("pool").map_or("default", String::as_str), &needed)?;
-        changes.push(format!(
-            "~ root disk size.state: {} → {needed} (room for {memory} of memory)",
-            shown(root, "size.state")
-        ));
-        // A device that comes from a profile is overridden by a device of the instance's own.
-        let own = devices.entry(root_name.clone()).or_insert_with(|| root.clone());
-        own.insert("size.state".to_owned(), needed.clone());
+    if let Some((root_name, root)) = device_of(&found.expanded_devices, is_root) {
+        let driver = c.incus.pool_driver(pool_of(root))?;
+        let disk = root.get("size").map(String::as_str);
+        let needed =
+            files::reserved_size(&memory, disk, driver.as_deref()).unwrap_or_else(|| state.clone());
+        let current = root.get("size.state").and_then(|size| files::gib(size));
+        if current < files::gib(&needed) {
+            // The rest of a larger reserve is a limit, not space that is taken.
+            if current < files::gib(&state) {
+                check_space(c, pool_of(root), &state)?;
+            }
+            let why = if needed == state {
+                format!("room for {memory} of memory")
+            } else {
+                "twice the disk, which btrfs needs so that its writes do not fail".to_owned()
+            };
+            changes.push(format!(
+                "~ root disk size.state: {} → {needed} ({why})",
+                shown(root, "size.state")
+            ));
+            // A device that comes from a profile is overridden by a device of the instance's own.
+            let own = devices.entry(root_name.clone()).or_insert_with(|| root.clone());
+            own.insert("size.state".to_owned(), needed);
+        }
     }
     if let Some((nic_name, nic)) = device_of(&found.expanded_devices, is_nic)
         && nic.get("ipv4.address") != Some(&desired.address)
