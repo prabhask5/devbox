@@ -124,6 +124,13 @@ func (g *Gateway) serveDevbox(w http.ResponseWriter, r *http.Request) {
 				writeJSON(w, http.StatusConflict, map[string]string{"error": "the VM is not running and idle"})
 				return
 			}
+			g.mu.Lock()
+			blocked, why := g.pool.blocked(), g.pool.problem()
+			g.mu.Unlock()
+			if blocked {
+				writeJSON(w, http.StatusConflict, map[string]string{"error": why})
+				return
+			}
 			g.Sleep("requested", false)
 			accepted()
 		})

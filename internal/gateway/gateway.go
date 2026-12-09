@@ -38,6 +38,7 @@ type Timings struct {
 	BusyPoll      time.Duration // between asking the VM whether it is busy, while it runs
 	BusyFailedFor time.Duration // a VM that has not said this long whether it is busy is a problem
 	PushTimeout   time.Duration // for one push to ntfy
+	PoolPoll      time.Duration // between looks at how full the VM's storage pool is
 	// the VM up this long has not had its maintenance, which runs only before a sleep
 	MaintainMaxWait time.Duration
 	SSHPending      int           // SSH connections that may be in the middle of logging in at once
@@ -66,6 +67,7 @@ func DefaultTimings() Timings {
 		BusyPoll:        time.Minute,
 		BusyFailedFor:   15 * time.Minute,
 		PushTimeout:     15 * time.Second,
+		PoolPoll:        5 * time.Minute,
 		MaintainMaxWait: 7 * 24 * time.Hour,
 		SSHPending:      128,
 		SSHHandshake:    10 * time.Second,
@@ -84,6 +86,7 @@ type Options struct {
 	SSH  net.Listener // serves the SSH proxy; nil turns it off
 
 	FS      sys.FS
+	Disks   sys.Disks // the host's file systems, for the storage pool; nil is the real host
 	Clock   sys.Clock
 	Timings Timings
 	Log     *slog.Logger
@@ -95,6 +98,7 @@ type Gateway struct {
 	t     Timings
 	clock sys.Clock
 	fs    sys.FS
+	disks sys.Disks
 	log   *slog.Logger
 	sshd  atomic.Pointer[sshServer] // set by Run; nil when its keys could not be read or made
 
@@ -139,6 +143,7 @@ type Gateway struct {
 	rexHold      chan struct{}   // closed when the wake running now has Rex up: what held channels wait for
 	vmBusy       busyWatch       // what `devbox busy` says
 	maintenance  *maintenanceRun // the last one before a sleep
+	pool         poolWatch       // how full the storage pool under the VM is
 	upSince      time.Time
 	codeOKAt     time.Time
 	// Counts wakes and stops as they begin and end, so a poll can tell that the answer it got
@@ -176,6 +181,9 @@ func New(opt Options) *Gateway {
 		subs:      map[chan struct{}]struct{}{},
 		login:     httpx.NewLoginLimiter(),
 		pairLimit: httpx.NewLoginLimiter(),
+	}
+	if g.disks = opt.Disks; g.disks == nil {
+		g.disks = sys.OSDisks()
 	}
 	g.probes = &http.Client{
 		Timeout: g.t.ProbeTimeout,

@@ -169,6 +169,7 @@ type Status struct {
 	Idle       *Idle     `json:"idle,omitempty"`
 	LastStop   *LastStop `json:"lastStop,omitempty"`
 	Phase      Phase     `json:"phase"`
+	Pool       *Pool     `json:"pool,omitempty"` // the storage pool under the VM, once Incus has been asked
 	ServerNow  int       `json:"serverNow"`
 	SSH        *SSHStats `json:"ssh,omitempty"`
 	Typical    Typical   `json:"typical"`
@@ -176,6 +177,24 @@ type Status struct {
 	Version    string    `json:"version"`
 	VM         VMState   `json:"vm"`
 	Wake       *Wake     `json:"wake,omitempty"`
+}
+
+// Pool is how full the storage pool under the VM is, in bytes, as Incus and the file system
+// say. Known is "yes", "at-most" (no more than FreeBytes can be written, maybe less: btrfs
+// whose own count cannot be read) or "no" (nothing is known, and the sizes are 0).
+type Pool struct {
+	Cap        string `json:"cap,omitempty"` // what holds FreeBytes below the pool's own count: "metadata" (btrfs has no room for it) or "file" (the disk under the pool's file)
+	CheckedAt  int    `json:"checkedAt"`
+	Driver     string `json:"driver,omitempty"`
+	Error      string `json:"error,omitempty"` // why Incus could not be asked
+	FreeBytes  int    `json:"freeBytes"`
+	Known      string `json:"known"`
+	Low        bool   `json:"low"` // nearly full: the health problem
+	Name       string `json:"name"`
+	SleepBytes int    `json:"sleepBytes"` // what the next sleep writes: the VM's memory, or 0 when it is saved already or not saved at all
+	SleepFits  bool   `json:"sleepFits"`  // false: the VM is not put to sleep
+	TotalBytes int    `json:"totalBytes"`
+	UsedBytes  int    `json:"usedBytes"`
 }
 
 // SSHStats is what the SSH server turned away: connections that did not log in and addresses

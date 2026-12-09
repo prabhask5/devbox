@@ -2,6 +2,8 @@ package sys
 
 import (
 	"io/fs"
+	"slices"
+	"strings"
 	"sync"
 	"time"
 )
@@ -92,3 +94,91 @@ func (i memInfo) Mode() fs.FileMode  { return i.file.perm }
 func (i memInfo) ModTime() time.Time { return i.file.mod }
 func (i memInfo) IsDir() bool        { return false }
 func (i memInfo) Sys() any           { return nil }
+
+// FakeDisks is a [Disks] that holds what a test puts into it. A path that was not put there
+// does not exist.
+type FakeDisks struct {
+	mu    sync.Mutex
+	files map[string]string
+	free  map[string]uint64
+	sizes map[string][2]uint64
+}
+
+// NewFakeDisks returns a host with nothing on it.
+func NewFakeDisks() *FakeDisks {
+	return &FakeDisks{files: map[string]string{}, free: map[string]uint64{}, sizes: map[string][2]uint64{}}
+}
+
+// SetFile puts a file of /proc or /sys there.
+func (d *FakeDisks) SetFile(name, content string) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.files[name] = content
+}
+
+// SetFree says how much is free in the file system that holds exactly path.
+func (d *FakeDisks) SetFree(path string, free uint64) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.free[path] = free
+}
+
+// SetSize puts a file with a size there, of which onDisk bytes are written out.
+func (d *FakeDisks) SetSize(path string, size, onDisk uint64) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.sizes[path] = [2]uint64{size, onDisk}
+}
+
+// ReadFile implements [Disks].
+func (d *FakeDisks) ReadFile(name string) ([]byte, error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	content, ok := d.files[name]
+	if !ok {
+		return nil, &fs.PathError{Op: "open", Path: name, Err: fs.ErrNotExist}
+	}
+	return []byte(content), nil
+}
+
+// ReadDir implements [Disks]: the next path segment of every file put below name.
+func (d *FakeDisks) ReadDir(name string) ([]string, error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	seen := map[string]bool{}
+	names := []string{}
+	for file := range d.files {
+		rest, ok := strings.CutPrefix(file, strings.TrimSuffix(name, "/")+"/")
+		if first, _, _ := strings.Cut(rest, "/"); ok && !seen[first] {
+			seen[first] = true
+			names = append(names, first)
+		}
+	}
+	if len(names) == 0 {
+		return nil, &fs.PathError{Op: "open", Path: name, Err: fs.ErrNotExist}
+	}
+	slices.Sort(names)
+	return names, nil
+}
+
+// Free implements [Disks].
+func (d *FakeDisks) Free(path string) (uint64, error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	free, ok := d.free[path]
+	if !ok {
+		return 0, &fs.PathError{Op: "statfs", Path: path, Err: fs.ErrPermission}
+	}
+	return free, nil
+}
+
+// File implements [Disks].
+func (d *FakeDisks) File(path string) (size, onDisk uint64, err error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	sizes, ok := d.sizes[path]
+	if !ok {
+		return 0, 0, &fs.PathError{Op: "stat", Path: path, Err: fs.ErrPermission}
+	}
+	return sizes[0], sizes[1], nil
+}

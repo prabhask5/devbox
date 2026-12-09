@@ -45,6 +45,7 @@ type Server struct {
 	mu         sync.Mutex
 	listening  bool
 	instances  map[string]*instance
+	pools      map[string]*pool
 	operations map[string]*operation
 	requests   []Request
 	failures   map[Failure]string
@@ -53,9 +54,17 @@ type Server struct {
 	onChange   func(name, action string, stateful bool) error
 }
 
+// pool is a storage pool: what GET /1.0/storage-pools/<name> and its resources answer.
+type pool struct {
+	driver, source string
+	total, used    uint64
+	silent         bool // resources fails, as for a pool whose driver cannot say
+}
+
 type instance struct {
 	status   string
 	stateful bool
+	pool     string // the pool of its root disk; "" for an instance without one
 	// discarded counts the starts that threw saved memory away.
 	discarded int
 }
@@ -74,6 +83,7 @@ func Start(socketPath string) (*Server, error) {
 	s := &Server{
 		socket:     socketPath,
 		instances:  map[string]*instance{},
+		pools:      map[string]*pool{},
 		operations: map[string]*operation{},
 		failures:   map[Failure]string{},
 	}
@@ -117,7 +127,32 @@ func (s *Server) Resume() error {
 func (s *Server) SetInstance(name, status string, stateful bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.instances[name] = &instance{status: status, stateful: stateful}
+	next := &instance{status: status, stateful: stateful}
+	if old := s.instances[name]; old != nil {
+		next.pool = old.pool
+	}
+	s.instances[name] = next
+}
+
+// SetPool creates or replaces a storage pool with total bytes of which used are in use, and
+// puts the root disk of every instance in it. driver is Incus's ("btrfs", "zfs", "lvm",
+// "dir"); source is the pool's config.source, the path of its file for a pool in a file.
+func (s *Server) SetPool(name, driver, source string, total, used uint64) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.pools[name] = &pool{driver: driver, source: source, total: total, used: used}
+	for _, i := range s.instances {
+		i.pool = name
+	}
+}
+
+// SilencePool makes the pool's resources fail, as Incus does for a pool it cannot measure.
+func (s *Server) SilencePool(name string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if p := s.pools[name]; p != nil {
+		p.silent = true
+	}
 }
 
 // Discarded returns how many times the saved memory of an instance was thrown away by a start
@@ -197,6 +232,8 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 		s.getState(w, parts[2])
 	case len(parts) == 4 && parts[1] == "instances" && parts[3] == "state" && r.Method == http.MethodPut:
 		s.putState(w, parts[2], body)
+	case len(parts) >= 3 && len(parts) <= 4 && parts[1] == "storage-pools" && r.Method == http.MethodGet:
+		s.getPool(w, parts[2], len(parts) == 4 && parts[3] == "resources", len(parts) == 4)
 	case len(parts) == 4 && parts[1] == "operations" && parts[3] == "wait" && r.Method == http.MethodGet:
 		s.waitOperation(r.Context(), w, parts[2], r.URL.Query().Get("timeout"))
 	default:
@@ -209,10 +246,14 @@ func (s *Server) getInstance(w http.ResponseWriter, name string) {
 	i := s.instances[name]
 	var metadata map[string]any
 	if i != nil {
+		devices := map[string]any{}
+		if i.pool != "" {
+			devices["root"] = map[string]any{"path": "/", "pool": i.pool, "type": "disk"}
+		}
 		metadata = map[string]any{
 			"architecture": "x86_64", "config": map[string]any{"limits.cpu": "3", "limits.memory": "8GiB"},
 			"created_at": "2026-01-02T03:04:05.000000000Z", "description": "", "devices": map[string]any{}, "ephemeral": false,
-			"expanded_config": map[string]any{"limits.cpu": "3", "limits.memory": "8GiB"}, "expanded_devices": map[string]any{},
+			"expanded_config": map[string]any{"limits.cpu": "3", "limits.memory": "8GiB"}, "expanded_devices": devices,
 			"last_used_at": "2026-01-02T03:04:05.000000000Z", "location": "none", "name": name, "profiles": []string{"default"},
 			"project": "default", "stateful": i.stateful, "status": i.status, "status_code": statusCodes[i.status], "type": "virtual-machine",
 		}
@@ -223,6 +264,38 @@ func (s *Server) getInstance(w http.ResponseWriter, name string) {
 		return
 	}
 	respondSync(w, metadata)
+}
+
+// getPool answers for a pool and for its resources, in the shapes of
+// tests/fixtures/incus/pool.json and pool-resources.json.
+func (s *Server) getPool(w http.ResponseWriter, name string, resources, deeper bool) {
+	s.mu.Lock()
+	p := s.pools[name]
+	var found pool
+	if p != nil {
+		found = *p
+	}
+	s.mu.Unlock()
+	switch {
+	case p == nil || deeper && !resources:
+		respondError(w, http.StatusNotFound, "Storage pool not found")
+	case resources && found.silent:
+		respondError(w, http.StatusInternalServerError, "Failed to get the storage pool's resources: not supported")
+	case resources:
+		respondSync(w, map[string]any{
+			"space":  map[string]any{"used": found.used, "total": found.total},
+			"inodes": map[string]any{"used": 0, "total": 0},
+		})
+	default:
+		config := map[string]any{}
+		if found.source != "" {
+			config["source"] = found.source
+		}
+		respondSync(w, map[string]any{
+			"config": config, "description": "", "name": name, "driver": found.driver,
+			"used_by": []string{}, "status": "Created", "locations": []string{"none"},
+		})
+	}
 }
 
 func (s *Server) getState(w http.ResponseWriter, name string) {

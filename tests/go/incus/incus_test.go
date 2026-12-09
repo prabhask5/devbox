@@ -137,6 +137,68 @@ func TestFakeAnswersLikeIncus(t *testing.T) {
 	}
 }
 
+// The pool's answers follow Incus's API definition and its source (stable-6.0: `space.used`
+// and `space.total` in bytes, `inodes` beside them), not a recording.
+func TestFakeAnswersForAPoolLikeIncus(t *testing.T) {
+	fake := incusfake.StartT(t)
+	fake.SetInstance("devbox", "Stopped", true)
+	fake.SetPool("default", "btrfs", "/var/lib/incus/disks/default.img", 100<<30, 40<<30)
+	for path, name := range map[string]string{"/1.0/storage-pools/default": "pool.json", "/1.0/storage-pools/default/resources": "pool-resources.json"} {
+		code, body := raw(t, fake, "GET", path, "")
+		var problems []string
+		sameShape(name, fixture(t, name), body, &problems)
+		if code != 200 || len(problems) > 0 {
+			t.Errorf("%s: HTTP %d, shape differences: %v", name, code, problems)
+		}
+	}
+	if code, _ := raw(t, fake, "GET", "/1.0/storage-pools/other", ""); code != 404 {
+		t.Errorf("a pool that is not there: HTTP %d", code)
+	}
+	_, body := raw(t, fake, "GET", "/1.0/instances/devbox", "")
+	root := body["metadata"].(map[string]any)["expanded_devices"].(map[string]any)["root"]
+	if !reflect.DeepEqual(root, map[string]any{"path": "/", "pool": "default", "type": "disk"}) {
+		t.Errorf("the root disk: %v", root)
+	}
+}
+
+func TestClientReadsThePool(t *testing.T) {
+	fake, client := setup(t, "Running", false)
+	if got, err := client.Get(ctx); err != nil || got.Pool != "" {
+		t.Fatalf("an instance without a root disk of its own: %+v, %v", got, err)
+	}
+	fake.SetPool("default", "btrfs", "/var/lib/incus/disks/default.img", 100<<30, 40<<30)
+	got, err := client.Get(ctx)
+	if err != nil || got != (incus.Instance{Status: "Running", Pool: "default", Memory: 8 << 30}) {
+		t.Fatalf("Get: %+v, %v", got, err)
+	}
+	pool, err := client.Pool(ctx, got.Pool)
+	want := incus.Pool{Driver: "btrfs", Source: "/var/lib/incus/disks/default.img", Total: 100 << 30, Used: 40 << 30}
+	if err != nil || pool != want {
+		t.Errorf("Pool: %+v, %v", pool, err)
+	}
+	fake.SilencePool("default")
+	if _, err := client.Pool(ctx, "default"); !incus.IsKind(err, incus.API) {
+		t.Errorf("a pool that cannot be measured: %v", err)
+	}
+	if _, err := client.Pool(ctx, "../instances/other"); !incus.IsKind(err, incus.Forbidden) {
+		t.Errorf("a pool name that is a path: %v", err)
+	}
+	for _, r := range fake.Requests() {
+		if !incus.Allowed("devbox", r.Method, r.Path) {
+			t.Errorf("the client sent %s %s, which is not on its allowlist", r.Method, r.Path)
+		}
+	}
+	sizes := map[string]uint64{
+		"8GiB": 8 << 30, "4096MiB": 4096 << 20, "2GB": 2e9, "1073741824": 1 << 30, " 512 MiB ": 512 << 20, "1TiB": 1 << 40,
+		"": 0, "50%": 0, "GiB": 0, "8 gigs": 0, "-1GiB": 0, "99999999999999999999GiB": 0, "9999999999TiB": 0,
+	}
+	for text, want := range sizes {
+		if got := incus.Bytes(text); got != want {
+			t.Errorf("Bytes(%q) = %d, want %d", text, got, want)
+		}
+	}
+}
+
 func TestFakeOperationsTakeTheirTimeAndCanBeWaitedFor(t *testing.T) {
 	fake := incusfake.StartT(t)
 	fake.SetInstance("devbox", "Stopped", false)
@@ -164,7 +226,7 @@ func TestFakeOperationsTakeTheirTimeAndCanBeWaitedFor(t *testing.T) {
 
 func TestClientReadsStartsAndStops(t *testing.T) {
 	fake, client := setup(t, "Stopped", true)
-	if got, err := client.Get(ctx); err != nil || got != (incus.Instance{Status: "Stopped", Stateful: true}) {
+	if got, err := client.Get(ctx); err != nil || got != (incus.Instance{Status: "Stopped", Stateful: true, Memory: 8 << 30}) {
 		t.Fatalf("Get: %+v, %v", got, err)
 	}
 	if err := client.Start(ctx, true); err != nil {
@@ -173,13 +235,13 @@ func TestClientReadsStartsAndStops(t *testing.T) {
 	if fake.Discarded("devbox") != 0 {
 		t.Error("a start that asks for the saved memory threw it away")
 	}
-	if got, _ := client.Get(ctx); got != (incus.Instance{Status: "Running"}) {
+	if got, _ := client.Get(ctx); got != (incus.Instance{Status: "Running", Memory: 8 << 30}) {
 		t.Errorf("after start: %+v", got)
 	}
 	if err := client.Stop(ctx, true, 120); err != nil {
 		t.Fatal(err)
 	}
-	if got, _ := client.Get(ctx); got != (incus.Instance{Status: "Stopped", Stateful: true}) {
+	if got, _ := client.Get(ctx); got != (incus.Instance{Status: "Stopped", Stateful: true, Memory: 8 << 30}) {
 		t.Errorf("after stateful stop: %+v", got)
 	}
 	if err := client.Start(ctx, false); err != nil {
@@ -259,6 +321,7 @@ func TestAllowlist(t *testing.T) {
 	allowed := [][2]string{
 		{"GET", "/1.0/instances/devbox"}, {"GET", "/1.0/instances/devbox/state"},
 		{"PUT", "/1.0/instances/devbox/state"}, {"GET", op + "/wait"},
+		{"GET", "/1.0/storage-pools/default"}, {"GET", "/1.0/storage-pools/default/resources"}, {"GET", "/1.0/storage-pools/fast-nvme.2/resources"},
 	}
 	for _, c := range allowed {
 		if !incus.Allowed("devbox", c[0], c[1]) {
@@ -273,7 +336,10 @@ func TestAllowlist(t *testing.T) {
 		{"POST", "/1.0/instances/devbox/snapshots"}, {"GET", "/1.0/instances/devbox/state/../../other"},
 		{"GET", "/1.0/instances/devbox/../other"}, {"GET", "/1.0/instances/devbox/"}, {"GET", op}, {"DELETE", op},
 		{"GET", op + "/wait/../../../instances/other"}, {"GET", "/1.0/operations/not-a-uuid/wait"}, {"POST", op + "/wait"},
-		{"GET", "/1.0/images"}, {"GET", "/1.0/storage-pools"}, {"GET", "/1.0/certificates"}, {"POST", "/1.0/certificates"},
+		{"GET", "/1.0/images"}, {"GET", "/1.0/storage-pools"}, {"GET", "/1.0/storage-pools/"},
+		{"GET", "/1.0/storage-pools/default/volumes"}, {"GET", "/1.0/storage-pools/default/resources/x"}, {"GET", "/1.0/storage-pools/../instances"},
+		{"GET", "/1.0/storage-pools/a%2Fb"}, {"PUT", "/1.0/storage-pools/default"}, {"PATCH", "/1.0/storage-pools/default"},
+		{"DELETE", "/1.0/storage-pools/default"}, {"POST", "/1.0/storage-pools"}, {"POST", "/1.0/storage-pools/default/volumes"}, {"GET", "/1.0/certificates"}, {"POST", "/1.0/certificates"},
 		{"GET", "/1.0/networks"}, {"PUT", "/1.0/profiles/default"}, {"GET", "/1.0/events"},
 	}
 	for _, c := range refused {

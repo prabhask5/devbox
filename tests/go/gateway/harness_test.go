@@ -210,6 +210,7 @@ type harness struct {
 	vm    *fakeVM
 	gw    *gateway.Gateway
 	clock *sys.FakeClock // nil when the gateway runs on the real clock
+	disks *sys.FakeDisks // the host's /proc, /sys and disks, as far as a test put them there
 	// vmDevbox is vm.devbox of the gateway's config: the host release's devbox for the VM.
 	vmDevbox string
 	// vmForgetsGateway leaves the gateway's key out of the VM, as before `devbox up` put it there.
@@ -264,6 +265,7 @@ func testTimings() gateway.Timings {
 	t.EventsPing = 30 * time.Millisecond
 	t.RexTimeout = 400 * time.Millisecond
 	t.BusyPoll = 0 // every poll
+	t.PoolPoll = 0 // every poll
 	return t
 }
 
@@ -313,7 +315,7 @@ func start(t testing.TB, options ...option) *harness {
 	for _, option := range options {
 		option(&s)
 	}
-	h := &harness{t: t, incus: incusfake.StartT(t), configDir: t.TempDir(), stateDir: t.TempDir(), logs: &syncBuffer{}}
+	h := &harness{t: t, incus: incusfake.StartT(t), configDir: t.TempDir(), stateDir: t.TempDir(), logs: &syncBuffer{}, disks: sys.NewFakeDisks()}
 	h.incus.SetInstance("devbox", s.vmStatus, s.stateful)
 	h.vm = newFakeVM(t, h.incus)
 	h.vm.codeUp.Store(!s.codeDown)
@@ -364,7 +366,7 @@ func (h *harness) run(clock sys.Clock, timings gateway.Timings) {
 	}
 	h.gw = gateway.New(gateway.Options{
 		ConfigDir: h.configDir, StateDir: h.stateDir, IncusSocket: h.incus.Socket(), Version: "test-commit",
-		HTTP: httpListener, SSH: sshListener, FS: sys.OS(), Clock: clock, Timings: timings,
+		HTTP: httpListener, SSH: sshListener, FS: sys.OS(), Disks: h.disks, Clock: clock, Timings: timings,
 		Log: slog.New(slog.NewTextHandler(h.logs, nil)),
 	})
 	ctx, cancel := context.WithCancel(context.Background())

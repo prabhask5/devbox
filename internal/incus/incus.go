@@ -13,6 +13,8 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"strconv"
+	"strings"
 	"time"
 )
 
@@ -45,6 +47,18 @@ func IsKind(err error, kind Kind) bool {
 type Instance struct {
 	Status   string // "Running", "Stopped", or another Incus status
 	Stateful bool   // the instance has saved memory: starting it restores
+	Pool     string // the storage pool its root disk is in; "" when Incus names none
+	Memory   uint64 // its memory limit in bytes, which a sleep saves at most; 0 when it is not a size
+}
+
+// Pool is a storage pool as Incus describes it. What Space means depends on Driver: btrfs and
+// dir answer with the file system's free blocks, zfs with the dataset's used and available,
+// lvm with the thin pool's data (internal/pool makes one measure of them).
+type Pool struct {
+	Driver string // btrfs, zfs, lvm, dir, …
+	Source string // config.source: for a pool in a file, the file's path
+	Total  uint64 // bytes; 0 when Incus does not say
+	Used   uint64
 }
 
 // Client talks to one Incus instance.
@@ -71,15 +85,20 @@ func New(socketPath, instance string) *Client {
 	}
 }
 
-var operationWait = regexp.MustCompile(`^/1\.0/operations/[0-9a-f-]{36}/wait$`)
+var (
+	operationWait = regexp.MustCompile(`^/1\.0/operations/[0-9a-f-]{36}/wait$`)
+	// A storage pool and how full it is, by a name that is one plain path segment.
+	poolRead = regexp.MustCompile(`^/1\.0/storage-pools/[A-Za-z0-9][A-Za-z0-9._-]*(/resources)?$`)
+)
 
 // Allowed reports whether the client may send method to path for the named instance: reading
-// the instance and its state, changing its state, and waiting for an operation.
+// the instance and its state, changing its state, waiting for an operation, and reading a
+// storage pool and how full it is.
 func Allowed(instance, method, path string) bool {
 	base := "/1.0/instances/" + url.PathEscape(instance)
 	switch method {
 	case http.MethodGet:
-		return path == base || path == base+"/state" || operationWait.MatchString(path)
+		return path == base || path == base+"/state" || operationWait.MatchString(path) || poolRead.MatchString(path)
 	case http.MethodPut:
 		return path == base+"/state"
 	}
@@ -90,7 +109,13 @@ func Allowed(instance, method, path string) bool {
 func (c *Client) Get(ctx context.Context) (Instance, error) {
 	base := "/1.0/instances/" + url.PathEscape(c.instance)
 	var instance struct {
-		Stateful bool `json:"stateful"`
+		Stateful bool              `json:"stateful"`
+		Config   map[string]string `json:"expanded_config"`
+		Devices  map[string]struct {
+			Path string `json:"path"`
+			Pool string `json:"pool"`
+			Type string `json:"type"`
+		} `json:"expanded_devices"`
 	}
 	var state struct {
 		Status string `json:"status"`
@@ -101,7 +126,58 @@ func (c *Client) Get(ctx context.Context) (Instance, error) {
 	if err := c.call(ctx, http.MethodGet, base+"/state", "", nil, 30*time.Second, &state); err != nil {
 		return Instance{}, err
 	}
-	return Instance{Status: state.Status, Stateful: instance.Stateful}, nil
+	found := Instance{Status: state.Status, Stateful: instance.Stateful, Memory: Bytes(instance.Config["limits.memory"])}
+	for _, device := range instance.Devices {
+		if device.Type == "disk" && device.Path == "/" {
+			found.Pool = device.Pool
+		}
+	}
+	return found, nil
+}
+
+// Pool returns the named storage pool's driver, its source and its space.
+func (c *Client) Pool(ctx context.Context, name string) (Pool, error) {
+	base := "/1.0/storage-pools/" + name
+	var pool struct {
+		Driver string            `json:"driver"`
+		Config map[string]string `json:"config"`
+	}
+	var resources struct {
+		Space struct {
+			Total uint64 `json:"total"`
+			Used  uint64 `json:"used"`
+		} `json:"space"`
+	}
+	if err := c.call(ctx, http.MethodGet, base, "", nil, 30*time.Second, &pool); err != nil {
+		return Pool{}, err
+	}
+	if err := c.call(ctx, http.MethodGet, base+"/resources", "", nil, 30*time.Second, &resources); err != nil {
+		return Pool{}, err
+	}
+	return Pool{Driver: pool.Driver, Source: pool.Config["source"], Total: resources.Space.Total, Used: resources.Space.Used}, nil
+}
+
+// Bytes reads a size as Incus writes one ("8GiB", "4096MiB", "2GB", "1073741824"). It is 0 for
+// what is not a size, such as a percentage of the host's memory.
+func Bytes(size string) uint64 {
+	size = strings.TrimSpace(size)
+	digits := 0
+	for digits < len(size) && size[digits] >= '0' && size[digits] <= '9' {
+		digits++
+	}
+	number, err := strconv.ParseUint(size[:digits], 10, 64)
+	if err != nil {
+		return 0
+	}
+	units := map[string]uint64{
+		"": 1, "B": 1, "kB": 1e3, "MB": 1e6, "GB": 1e9, "TB": 1e12,
+		"KiB": 1 << 10, "MiB": 1 << 20, "GiB": 1 << 30, "TiB": 1 << 40,
+	}
+	unit, ok := units[strings.TrimSpace(size[digits:])]
+	if !ok || number > (1<<63)/unit {
+		return 0
+	}
+	return number * unit
 }
 
 // Start starts the instance and waits for it. With restore, an instance with saved memory
