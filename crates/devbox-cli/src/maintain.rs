@@ -182,13 +182,67 @@ use devbox_core::metrics::newer;
 
 /// The version of the metrics agent that is in use in this VM: where `current` points.
 fn metrics_version(system: &dyn System) -> Option<String> {
-    let current = system.read_link(&Path::new(metrics::LIB).join("current")).ok()?;
-    Some(current.file_name()?.to_string_lossy().into_owned())
+    let current = format!("{}/current", metrics::LIB);
+    let target = run(system, "readlink", &[&current], Duration::from_secs(5)).ok()?;
+    let target = target.text();
+    let version = target.trim().rsplit('/').next().unwrap_or_default();
+    (!version.is_empty()).then(|| version.to_owned())
+}
+
+/// The metrics agent of this VM.
+struct MetricsAgent {
+    /// Whether the VM has its unit, which `devbox up --metrics-key` puts there. Without it
+    /// nothing is looked at, done or reported.
+    there: bool,
+    /// The version in use when the maintenance began, if one was installed yet.
+    before: Option<String>,
+}
+
+impl MetricsAgent {
+    fn find(system: &dyn System) -> Self {
+        let there = system.exists(Path::new(metrics::UNIT_PATH));
+        Self { there, before: there.then(|| metrics_version(system)).flatten() }
+    }
+
+    /// Brings it to the version this devbox pins.
+    fn upgrade(&self, system: &dyn System, report: &mut Report, arch: &str) {
+        if !self.there {
+            return;
+        }
+        let outcome = upgrade_metrics(system, self.before.as_deref(), arch);
+        step(report, "metrics agent", outcome);
+    }
+
+    /// Restarts an agent whose version changed and asks it for that version; one that does not
+    /// answer goes back to the version before. Then its versions are put in the report.
+    fn check(&self, system: &dyn System, report: &mut Report) {
+        if !self.there {
+            return;
+        }
+        let before = self.before.as_deref();
+        if metrics_version(system).as_deref() != before {
+            let restart = || root(system, &["metrics-restart"], Duration::from_secs(60));
+            // What answers must be the version that is in use: the new one, or the one put back.
+            let answers = || {
+                metrics_banner(system).is_some_and(|banner| {
+                    metrics::banner_version(&banner) == metrics_version(system).as_deref()
+                })
+            };
+            let put_back = |previous: &str| {
+                root(system, &["metrics-use", previous], Duration::from_secs(60))
+                    .and_then(|_| restart())
+            };
+            verify(system, report, "metrics agent", before, &restart, &answers, &put_back);
+        }
+        let after = metrics_version(system);
+        report.versions.push(("beszel-agent".to_owned(), self.before.clone(), after));
+    }
 }
 
 /// The line the metrics agent greets a connection with, which names its version and needs no key.
 fn metrics_banner(system: &dyn System) -> Option<String> {
-    let script = r#"exec 3<>"/dev/tcp/127.0.0.1/$1" && IFS= read -r -t 4 line <&3 && printf '%s' "$line""#;
+    let script =
+        r#"exec 3<>"/dev/tcp/127.0.0.1/$1" && IFS= read -r -t 4 line <&3 && printf '%s' "$line""#;
     let port = metrics::PORT.to_string();
     run(system, "bash", &["-c", script, "bash", &port], Duration::from_secs(8))
         .ok()
@@ -380,9 +434,7 @@ pub fn maintain(system: &dyn System, options: &Options) -> Report {
     let rex_before = package_version(system, "rex");
     let code_before = package_version(system, "code-server");
     let npm_before = npm_packages(system, &options.home);
-    // Only in a VM that has the metrics agent's unit: `devbox up --metrics-key` put it there.
-    let metrics_on = system.exists(Path::new(metrics::UNIT_PATH));
-    let metrics_before = metrics_version(system).filter(|_| metrics_on);
+    let metrics = MetricsAgent::find(system);
 
     // 1. The system's packages, Rex among them.
     let upgraded =
@@ -409,15 +461,7 @@ pub fn maintain(system: &dyn System, options: &Options) -> Report {
     }
 
     // 4. The metrics agent, to the version this devbox pins.
-    let mut metrics_after = metrics_before.clone();
-    if metrics_on {
-        let outcome = upgrade_metrics(system, metrics_before.as_deref(), &arch);
-        let stays = metrics_before.as_deref().is_some_and(|before| !newer(metrics::VERSION, before));
-        if outcome.is_ok() && !stays {
-            metrics_after = Some(metrics::VERSION.to_owned());
-        }
-        step(&mut report, "metrics agent", outcome);
-    }
+    metrics.upgrade(system, &mut report, &arch);
 
     // 5. Restart what changed, check it, and put back what fails.
     let rex_after = package_version(system, "rex");
@@ -463,37 +507,7 @@ pub fn maintain(system: &dyn System, options: &Options) -> Report {
         verify(system, &mut report, "rex", rex_before.as_deref(), &restart_rex, &rex_ok, &put_back);
     }
 
-    if metrics_on && metrics_after != metrics_before {
-        // What answers must be the version that is now in use: the new one, or the one put back.
-        let rolled_back = std::cell::Cell::new(false);
-        let restart = || root(system, &["metrics-restart"], Duration::from_secs(60));
-        let answers = || {
-            let expected =
-                if rolled_back.get() { metrics_before.as_deref() } else { metrics_after.as_deref() };
-            metrics_banner(system)
-                .is_some_and(|banner| metrics::banner_version(&banner) == expected)
-        };
-        let put_back = |previous: &str| {
-            rolled_back.set(true);
-            root(system, &["metrics-use", previous], Duration::from_secs(60))
-                .and_then(|_| restart())
-        };
-        verify(
-            system,
-            &mut report,
-            "metrics agent",
-            metrics_before.as_deref(),
-            &restart,
-            &answers,
-            &put_back,
-        );
-        if rolled_back.get() {
-            metrics_after.clone_from(&metrics_before);
-        }
-    }
-    if metrics_on {
-        report.versions.push(("beszel-agent".to_owned(), metrics_before, metrics_after));
-    }
+    metrics.check(system, &mut report);
 
     report.versions.push((
         "code-server".to_owned(),

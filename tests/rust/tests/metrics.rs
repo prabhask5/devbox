@@ -78,7 +78,10 @@ fn a_hubs_key_installs_the_agent_and_no_key_leaves_it_as_it_is() {
     assert_eq!(metrics::configured(&system, &Paths::default()).as_deref(), Some(HUB_KEY));
     assert_eq!(vm.lock().unwrap().key.as_deref(), Some(HUB_KEY));
     assert_eq!(
-        (record(&system)["metrics"]["state"].clone(), record(&system)["metrics"]["version"].clone()),
+        (
+            record(&system)["metrics"]["state"].clone(),
+            record(&system)["metrics"]["version"].clone()
+        ),
         (json!("installed"), json!(metrics::VERSION))
     );
 
@@ -128,7 +131,8 @@ fn without_a_hubs_key_nothing_is_installed_said_or_asked_in_the_vm() {
     for (path, (_, text)) in system.files() {
         assert!(!text.contains("metrics"), "{path}");
     }
-    for command in [&["status"][..], &["status", "--json"], &["doctor", "--json"], &["down", "--yes"]]
+    for command in
+        [&["status"][..], &["status", "--json"], &["doctor", "--json"], &["down", "--yes"]]
     {
         let (_, out, _) = devbox(&system, command);
         assert!(!out.contains("etrics"), "{command:?}: {out}");
@@ -141,9 +145,15 @@ fn a_key_that_is_not_one_ed25519_public_key_is_refused_with_the_reason() {
     let system = dokploy();
     let vm = agent(&system, Agent::default());
     for (key, said) in [
-        ("ssh-rsa AAAAB3NzaC1yc2EFAKE hub", "--metrics-key: a ssh-rsa key was given: Beszel's hub has an ed25519 key"),
+        (
+            "ssh-rsa AAAAB3NzaC1yc2EFAKE hub",
+            "--metrics-key: a ssh-rsa key was given: Beszel's hub has an ed25519 key",
+        ),
         ("SHA256:FAKEfingerprint", "--metrics-key: that is a key's fingerprint"),
-        ("ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAcH\" X=\"1", "--metrics-key: the key after ssh-ed25519 is not an ed25519 public key"),
+        (
+            "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAcH\" X=\"1",
+            "--metrics-key: the key after ssh-ed25519 is not an ed25519 public key",
+        ),
     ] {
         let mut args = FRESH.to_vec();
         args.extend(["--metrics-key", key]);
@@ -161,7 +171,10 @@ fn a_key_that_is_not_one_ed25519_public_key_is_refused_with_the_reason() {
         "version = 1\ndomain = \"example.com\"\n[vm]\naddress = \"10.77.0.10\"\n[metrics]\nkey = \"{HUB_KEY} hub\"\n"
     );
     let error = devbox_core::config::host("devbox.toml", &config).unwrap_err().to_string();
-    assert_eq!(error, "devbox.toml: metrics.key: expected one ed25519 public key, as `ssh-ed25519 <key>` without a comment; set it with `devbox up --metrics-key`");
+    assert_eq!(
+        error,
+        "devbox.toml: metrics.key: expected one ed25519 public key, as `ssh-ed25519 <key>` without a comment; set it with `devbox up --metrics-key`"
+    );
 }
 
 #[test]
@@ -217,7 +230,10 @@ fn a_download_that_fails_does_not_fail_up() {
     assert!(out.contains("\nDone.\n"), "{out}");
     assert_eq!(vm.lock().unwrap().key.as_deref(), Some(HUB_KEY), "the unit is there for maintain");
     assert_eq!(
-        (record(&system)["metrics"]["state"].clone(), record(&system)["metrics"]["version"].clone()),
+        (
+            record(&system)["metrics"]["state"].clone(),
+            record(&system)["metrics"]["version"].clone()
+        ),
         (json!("pending"), Value::Null)
     );
     let (code, out, _) = devbox(&system, &["doctor", "--json"]);
@@ -229,7 +245,9 @@ fn a_download_that_fails_does_not_fail_up() {
         (
             Some("fail"),
             Some("the agent has not been downloaded yet"),
-            Some("in the VM: `devbox maintain --force` downloads it again and says why when it cannot")
+            Some(
+                "in the VM: `devbox maintain --force` downloads it again and says why when it cannot"
+            )
         )
     );
 }
@@ -248,7 +266,11 @@ fn status_and_doctor_tell_how_the_agent_is() {
     let (system, vm, _) = host(Agent::default());
     let version = metrics::VERSION;
     let status = ok(&system, &["status"]);
-    assert!(status.ends_with(&format!("  Metrics     Beszel's agent {version}, running on port 45876\n")), "{status}");
+    assert!(
+        status
+            .ends_with(&format!("  Metrics     Beszel's agent {version}, running on port 45876\n")),
+        "{status}"
+    );
     let report: Value = serde_json::from_str(&ok(&system, &["status", "--json"])).unwrap();
     assert_eq!(
         report["metrics"],
@@ -291,7 +313,12 @@ fn status_and_doctor_tell_how_the_agent_is() {
         json!({"pinned": version, "port": 45876, "problem": null, "state": "asleep", "version": version})
     );
     let status = ok(&system, &["status"]);
-    assert!(status.contains(&format!("  Metrics     Beszel's agent {version} when `devbox up` last looked; the VM sleeps\n")), "{status}");
+    assert!(
+        status.contains(&format!(
+            "  Metrics     Beszel's agent {version} when `devbox up` last looked; the VM sleeps\n"
+        )),
+        "{status}"
+    );
     let (_, out, _) = devbox(&system, &["doctor", "--json"]);
     assert_eq!(check(&serde_json::from_str(&out).unwrap()), None);
     assert_eq!((calls(&vm).len(), state(&system).as_str()), (asked, "Stopped"));
@@ -304,8 +331,16 @@ fn down_removes_the_agent_from_a_vm_that_runs_and_leaves_a_sleeping_one_asleep()
     assert!(listed.contains("  remove the metrics agent from devbox\n"), "{listed}");
     assert_eq!(calls(&vm), ["on"]);
     let out = ok(&system, &["down", "--yes"]);
-    assert!(out.contains("  removed the metrics agent from devbox: its service, its user and its state\n"), "{out}");
-    assert_eq!((calls(&vm), vm.lock().unwrap().key.clone()), (vec!["on".to_owned(), "off".to_owned()], None));
+    assert!(
+        out.contains(
+            "  removed the metrics agent from devbox: its service, its user and its state\n"
+        ),
+        "{out}"
+    );
+    assert_eq!(
+        (calls(&vm), vm.lock().unwrap().key.clone()),
+        (vec!["on".to_owned(), "off".to_owned()], None)
+    );
 
     let (system, vm, _) = host(Agent::default());
     sleep(&system);

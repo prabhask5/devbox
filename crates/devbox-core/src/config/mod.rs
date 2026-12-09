@@ -710,7 +710,8 @@ pub fn host(name: &str, text: &str) -> Result<Parsed<HostConfig>, ConfigError> {
     parse(name, text, &HOST, |file| {
         let domain = file.get("domain").and_then(Value::as_str).unwrap_or_default().to_owned();
         // It ends up in a unit's environment in the VM: one checked key, and nothing around it.
-        let key = file.get("metrics").and_then(|metrics| metrics.get("key")).and_then(Value::as_str);
+        let key =
+            file.get("metrics").and_then(|metrics| metrics.get("key")).and_then(Value::as_str);
         if let Some(key) = key
             && crate::metrics::public_key(key).as_deref() != Ok(key)
         {

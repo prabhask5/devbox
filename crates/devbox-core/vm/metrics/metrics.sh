@@ -29,7 +29,7 @@ listener() {
 }
 # The systemd unit a process belongs to, from its cgroup.
 unit_of() {
-  sed -n 's|.*/\([^/]*\.service\).*|\1|p' "/proc/$1/cgroup" 2>/dev/null | head -n 1
+  sed -n 's|.*/\([^/]*\.service\).*|\1|p' "$root/proc/$1/cgroup" 2>/dev/null | head -n 1
 }
 # Something on the port that is not devbox's agent: "<unit or -> <program> <pid>".
 stranger() {

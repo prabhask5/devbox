@@ -1073,9 +1073,7 @@ fn metrics(c: &Context, host: &Host, desired: &Desired, same_vm: bool, step: &mu
         // Removed from a VM that has one, or may have: it was set, or `up` remembers it.
         let was_set =
             host.existing.as_ref().is_some_and(|config| !config["metrics"]["key"].is_null());
-        if c.options.metrics == Setting::Off
-            && (was_set || !host.remembered["metrics"].is_null())
-        {
+        if c.options.metrics == Setting::Off && (was_set || !host.remembered["metrics"].is_null()) {
             step.act(
                 format!("- metrics: remove the agent from {name}, with its service, its user and its state"),
                 Action::Metrics(None),

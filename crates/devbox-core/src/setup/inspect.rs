@@ -161,7 +161,8 @@ fn metrics_status(record: &Value, live: Option<&Option<Live>>) -> Value {
             } else if value("active") != "active" {
                 ("stopped", version, taken.or_else(recorded))
             } else if crate::metrics::banner_version(value("banner")).is_none() {
-                let problem = format!("it runs and does not answer on port {}", crate::metrics::PORT);
+                let problem =
+                    format!("it runs and does not answer on port {}", crate::metrics::PORT);
                 ("silent", version, Some(taken.unwrap_or(problem)))
             } else {
                 ("running", version, None)
@@ -885,7 +886,10 @@ fn metrics_check(incus: &Incus, name: &str, checks: &mut Checks) {
     let result = if !value("taken").is_empty() {
         Err((super::vm::metrics_taken(value("taken")), again))
     } else if value("unit") != "yes" {
-        Err(("it is not installed in the VM".to_owned(), "run `devbox up --no-metrics`, then `devbox up --metrics-key <the hub's public key>`: it installs the agent anew"))
+        Err((
+            "it is not installed in the VM".to_owned(),
+            "run `devbox up --no-metrics`, then `devbox up --metrics-key <the hub's public key>`: it installs the agent anew",
+        ))
     } else if value("version").is_empty() {
         Err((
             "the agent has not been downloaded yet".to_owned(),

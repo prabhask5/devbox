@@ -474,3 +474,61 @@ fn the_unattended_up_after_an_update_leaves_a_v2_12_0_host_as_that_release_reads
         assert_eq!(system.files().get(path), Some(was), "{path}");
     }
 }
+
+/// The same unattended run on the owner's server, whose VM has a Beszel agent the owner set up
+/// by hand, on the port devbox's would take, and whose `devbox.toml` has no metrics setting:
+/// the metrics agent is not mentioned, nothing in the VM is asked about it, and the files know
+/// nothing of it. When moi then gives its hub's key, the other agent is named and left alone,
+/// and that `up` and the unattended ones after it still succeed.
+#[test]
+fn the_unattended_up_leaves_an_agent_the_owner_installed_alone() {
+    use devbox_tests::hosts::{Agent, HUB_KEY, agent};
+    let up = |system: &FakeSystem, args: &[&str]| {
+        let (mut out, mut err) = (Vec::new(), Vec::new());
+        let all = ["devbox", "up", "--yes"].iter().chain(args).copied();
+        let code = devbox_cli::run_on(system, all, &mut out, &mut err);
+        let out = String::from_utf8(out).unwrap();
+        assert_eq!(
+            (code, String::from_utf8(err).unwrap().as_str()),
+            (ExitCode::SUCCESS, ""),
+            "{out}"
+        );
+        out
+    };
+    let system = v2_12_0();
+    let hand_made =
+        Agent { taken: Some("beszel-agent.service beszel-agent 812"), ..Agent::default() };
+    let vm = agent(&system, hand_made);
+    system
+        .symlink(Path::new("releases/v2.15.0"), Path::new("/usr/local/lib/devbox/current"))
+        .unwrap();
+    let out = up(&system, &["--keep-asleep"]);
+    assert!(!out.contains("etrics") && !out.contains("eszel"), "{out}");
+    assert_eq!(vm.lock().unwrap().calls, Vec::<String>::new(), "the VM was asked about an agent");
+    for (path, (_, text)) in system.files() {
+        assert!(!text.contains("metrics"), "{path}");
+    }
+    // The run after it has nothing to do, and does not wake the VM.
+    system.incus(|incus| {
+        "Stopped".clone_into(&mut incus.instances.get_mut("devbox").unwrap().status);
+    });
+    let out = up(&system, &["--keep-asleep"]);
+    assert!(out.contains("\nEverything is already up to date.\n"), "{out}");
+    assert_eq!(system.incus(|incus| incus.instances["devbox"].status.clone()), "Stopped");
+
+    // moi's `up` with the hub's key.
+    let out = up(&system, &["--metrics-key", HUB_KEY]);
+    assert!(out.contains("    metrics: no agent was installed: port 45876 in the VM is taken by beszel-agent.service (beszel-agent, pid 812), which devbox did not install and leaves alone."), "{out}");
+    assert!(out.contains("\nDone.\n"), "{out}");
+    let seen = vm.lock().unwrap().clone();
+    assert_eq!((seen.calls, seen.key), (vec!["on".to_owned()], None));
+    // And the mornings after: nothing is asked, the sleeping VM is not woken to look again.
+    system.incus(|incus| {
+        "Stopped".clone_into(&mut incus.instances.get_mut("devbox").unwrap().status);
+    });
+    let out = up(&system, &["--keep-asleep"]);
+    assert!(out.contains("\nEverything is already up to date.\n"), "{out}");
+    assert_eq!(system.incus(|incus| incus.instances["devbox"].status.clone()), "Stopped");
+    assert_eq!(vm.lock().unwrap().calls.len(), 1);
+    assert!(!system.ran().iter().any(|c| c.args.iter().any(|arg| arg.contains("/dev/tty"))));
+}

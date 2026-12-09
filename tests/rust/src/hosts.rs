@@ -310,7 +310,9 @@ pub fn agent(system: &FakeSystem, agent: Agent) -> Arc<Mutex<Agent>> {
                 (agent.key, agent.version, agent.active) = (None, None, false);
                 (0, "removed=yes\n".to_owned(), String::new())
             }
-            "state" if agent.key.is_none() => (0, format!("unit=no\ntaken={taken}\n"), String::new()),
+            "state" if agent.key.is_none() => {
+                (0, format!("unit=no\ntaken={taken}\n"), String::new())
+            }
             "state" => {
                 let version = agent.version.clone().unwrap_or_default();
                 let active = if agent.active { "active" } else { "inactive" };

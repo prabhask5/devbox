@@ -67,7 +67,10 @@ pub fn checksum(arch: &str) -> Option<&'static str> {
 pub fn public_key(given: &str) -> Result<String, String> {
     let given = given.trim();
     if given.is_empty() {
-        return Err("no key was given: it is the hub's public key, one line that starts with ssh-ed25519".to_owned());
+        return Err(
+            "no key was given: it is the hub's public key, one line that starts with ssh-ed25519"
+                .to_owned(),
+        );
     }
     if given.lines().count() > 1 {
         let private = given.contains("PRIVATE KEY");
@@ -97,7 +100,8 @@ pub fn public_key(given: &str) -> Result<String, String> {
     let mut wire = vec![0, 0, 0, 11];
     wire.extend_from_slice(b"ssh-ed25519");
     wire.extend_from_slice(&[0, 0, 0, 32]);
-    let plain = !key.is_empty() && key.bytes().all(|c| c.is_ascii_alphanumeric() || b"+/=".contains(&c));
+    let plain =
+        !key.is_empty() && key.bytes().all(|c| c.is_ascii_alphanumeric() || b"+/=".contains(&c));
     match crate::base64::decode(key).filter(|_| plain) {
         Some(bytes) if bytes.len() == wire.len() + 32 && bytes.starts_with(&wire) => {
             Ok(format!("ssh-ed25519 {}", crate::base64::encode(&bytes)))
@@ -154,7 +158,8 @@ mod tests {
     use super::*;
 
     // FAKE: 32 bytes of 0x07 as an ed25519 public key.
-    const KEY: &str = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcH";
+    const KEY: &str =
+        "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcH";
 
     #[test]
     fn a_public_key_is_kept_without_its_comment_and_anything_else_is_refused_with_the_reason() {
@@ -162,7 +167,10 @@ mod tests {
         assert_eq!(public_key(KEY).as_deref(), Ok(KEY));
         for (given, said) in [
             ("", "no key was given"),
-            ("-----BEGIN OPENSSH PRIVATE KEY-----\nFAKE\n-----END OPENSSH PRIVATE KEY-----", "that is a private key"),
+            (
+                "-----BEGIN OPENSSH PRIVATE KEY-----\nFAKE\n-----END OPENSSH PRIVATE KEY-----",
+                "that is a private key",
+            ),
             (&format!("{KEY}\n{KEY}"), "more than one line"),
             ("SHA256:FAKEfingerprint", "a key's fingerprint"),
             ("ssh-rsa AAAAB3NzaC1yc2EFAKE", "a ssh-rsa key was given"),
@@ -181,7 +189,9 @@ mod tests {
         assert_eq!(banner_version("SSH-2.0-beszel_0.21.2\r\n"), Some("0.21.2"));
         assert_eq!(banner_version("SSH-2.0-OpenSSH_10.2"), None);
         assert_eq!(banner_version(""), None);
-        assert!(newer("0.21.2", "0.21.1") && newer("0.22.0", "0.21.9") && !newer("0.21.2", "0.21.2"));
+        assert!(
+            newer("0.21.2", "0.21.1") && newer("0.22.0", "0.21.9") && !newer("0.21.2", "0.21.2")
+        );
     }
 
     #[test]

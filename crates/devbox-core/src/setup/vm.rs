@@ -542,7 +542,11 @@ pub(crate) fn metrics_taken(taken: &str) -> String {
 }
 
 /// Runs the metrics script in the VM as root.
-fn metrics_script(inside: &Inside, args: &[&str], limit: Duration) -> Result<ExecOutput, SetupError> {
+fn metrics_script(
+    inside: &Inside,
+    args: &[&str],
+    limit: Duration,
+) -> Result<ExecOutput, SetupError> {
     let mut command = vec!["sh", "-c", crate::metrics::SCRIPT, "sh"];
     command.extend_from_slice(args);
     inside.root(&command, limit)
@@ -564,7 +568,8 @@ pub(crate) fn metrics_on(
     let inside = Inside { incus, instance: &desired.instance };
     inside.ready(system)?;
     let (kind, blob) = key.split_once(' ').unwrap_or((key, ""));
-    let (amd64, arm64) = (checksum("amd64").unwrap_or_default(), checksum("arm64").unwrap_or_default());
+    let (amd64, arm64) =
+        (checksum("amd64").unwrap_or_default(), checksum("arm64").unwrap_or_default());
     let ran = metrics_script(
         &inside,
         &["on", kind, blob, VERSION, amd64, arm64, crate::metrics::UNIT],
@@ -648,7 +653,10 @@ pub(crate) fn metrics_gone(incus: &Incus, instance: &str) -> Result<bool, SetupE
     }
     let ran = metrics_script(&Inside { incus, instance }, &["off"], Duration::from_secs(120))?;
     if ran.code != 0 {
-        return fail(format!("the metrics agent could not be removed from {instance}:\n{}", tail(&ran)));
+        return fail(format!(
+            "the metrics agent could not be removed from {instance}:\n{}",
+            tail(&ran)
+        ));
     }
     Ok(true)
 }
@@ -656,7 +664,8 @@ pub(crate) fn metrics_gone(incus: &Incus, instance: &str) -> Result<bool, SetupE
 /// How the metrics agent is in a VM that runs: the script's `name=value` lines, or `None` when
 /// no program can be run in the VM right now.
 pub(crate) fn metrics_state(incus: &Incus, instance: &str) -> Option<BTreeMap<String, String>> {
-    let ran = metrics_script(&Inside { incus, instance }, &["state"], Duration::from_secs(30)).ok()?;
+    let ran =
+        metrics_script(&Inside { incus, instance }, &["state"], Duration::from_secs(30)).ok()?;
     (ran.code == 0).then(|| {
         ran.stdout
             .lines()
