@@ -1,0 +1,434 @@
+{
+ "about": "How full a storage pool is, as the gateway (internal/pool) and the CLI (devbox_core::pool) both work it out: each runs every case. Sizes in bytes.",
+ "cases": [
+  {
+   "name": "plenty",
+   "input": {
+    "driver": "zfs",
+    "total": 107374182400,
+    "used": 42949672960,
+    "need": 8589934592,
+    "was_low": false
+   },
+   "expect": {
+    "free": 64424509440,
+    "known": "yes",
+    "cap": "",
+    "low": false,
+    "fits": true
+   }
+  },
+  {
+   "name": "nearly full",
+   "input": {
+    "driver": "zfs",
+    "total": 107374182400,
+    "used": 91268055040,
+    "need": 8589934592,
+    "was_low": false
+   },
+   "expect": {
+    "free": 16106127360,
+    "known": "yes",
+    "cap": "",
+    "low": true,
+    "fits": true
+   }
+  },
+  {
+   "name": "full",
+   "input": {
+    "driver": "zfs",
+    "total": 107374182400,
+    "used": 106300440576,
+    "need": 8589934592,
+    "was_low": false
+   },
+   "expect": {
+    "free": 1073741824,
+    "known": "yes",
+    "cap": "",
+    "low": true,
+    "fits": false
+   }
+  },
+  {
+   "name": "unknown: Incus gives no size",
+   "input": {
+    "driver": "zfs",
+    "total": 0,
+    "used": 0,
+    "need": 8589934592,
+    "was_low": false
+   },
+   "expect": {
+    "free": 0,
+    "known": "no",
+    "cap": "",
+    "low": false,
+    "fits": true
+   }
+  },
+  {
+   "name": "at the limit that starts the alarm",
+   "input": {
+    "driver": "zfs",
+    "total": 107374182400,
+    "used": 88046829568,
+    "need": 8589934592,
+    "was_low": false
+   },
+   "expect": {
+    "free": 19327352832,
+    "known": "yes",
+    "cap": "",
+    "low": false,
+    "fits": true
+   }
+  },
+  {
+   "name": "one byte under it",
+   "input": {
+    "driver": "zfs",
+    "total": 107374182400,
+    "used": 88046829569,
+    "need": 8589934592,
+    "was_low": false
+   },
+   "expect": {
+    "free": 19327352831,
+    "known": "yes",
+    "cap": "",
+    "low": true,
+    "fits": true
+   }
+  },
+  {
+   "name": "between the limits, alarm on: it stays on",
+   "input": {
+    "driver": "zfs",
+    "total": 107374182400,
+    "used": 85899345920,
+    "need": 8589934592,
+    "was_low": true
+   },
+   "expect": {
+    "free": 21474836480,
+    "known": "yes",
+    "cap": "",
+    "low": true,
+    "fits": true
+   }
+  },
+  {
+   "name": "between the limits, alarm off: it stays off",
+   "input": {
+    "driver": "zfs",
+    "total": 107374182400,
+    "used": 85899345920,
+    "need": 8589934592,
+    "was_low": false
+   },
+   "expect": {
+    "free": 21474836480,
+    "known": "yes",
+    "cap": "",
+    "low": false,
+    "fits": true
+   }
+  },
+  {
+   "name": "at the limit that ends the alarm",
+   "input": {
+    "driver": "zfs",
+    "total": 107374182400,
+    "used": 82678120448,
+    "need": 8589934592,
+    "was_low": true
+   },
+   "expect": {
+    "free": 24696061952,
+    "known": "yes",
+    "cap": "",
+    "low": false,
+    "fits": true
+   }
+  },
+  {
+   "name": "one byte under the end",
+   "input": {
+    "driver": "zfs",
+    "total": 107374182400,
+    "used": 82678120449,
+    "need": 8589934592,
+    "was_low": true
+   },
+   "expect": {
+    "free": 24696061951,
+    "known": "yes",
+    "cap": "",
+    "low": true,
+    "fits": true
+   }
+  },
+  {
+   "name": "a sleep fits exactly",
+   "input": {
+    "driver": "zfs",
+    "total": 107374182400,
+    "used": 98784247808,
+    "need": 8589934592,
+    "was_low": false
+   },
+   "expect": {
+    "free": 8589934592,
+    "known": "yes",
+    "cap": "",
+    "low": true,
+    "fits": true
+   }
+  },
+  {
+   "name": "a sleep is one byte short",
+   "input": {
+    "driver": "zfs",
+    "total": 107374182400,
+    "used": 98784247809,
+    "need": 8589934592,
+    "was_low": false
+   },
+   "expect": {
+    "free": 8589934591,
+    "known": "yes",
+    "cap": "",
+    "low": true,
+    "fits": false
+   }
+  },
+  {
+   "name": "memory already saved: only the day of building counts",
+   "input": {
+    "driver": "zfs",
+    "total": 107374182400,
+    "used": 97710505984,
+    "need": 0,
+    "was_low": false
+   },
+   "expect": {
+    "free": 9663676416,
+    "known": "yes",
+    "cap": "",
+    "low": true,
+    "fits": true
+   }
+  },
+  {
+   "name": "a small pool keeps a tenth",
+   "input": {
+    "driver": "zfs",
+    "total": 32212254720,
+    "used": 24696061952,
+    "need": 4294967296,
+    "was_low": false
+   },
+   "expect": {
+    "free": 7516192768,
+    "known": "yes",
+    "cap": "",
+    "low": false,
+    "fits": true
+   }
+  },
+  {
+   "name": "a small pool under its tenth",
+   "input": {
+    "driver": "zfs",
+    "total": 32212254720,
+    "used": 25769803776,
+    "need": 4294967296,
+    "was_low": false
+   },
+   "expect": {
+    "free": 6442450944,
+    "known": "yes",
+    "cap": "",
+    "low": true,
+    "fits": true
+   }
+  },
+  {
+   "name": "btrfs, by its own count",
+   "input": {
+    "driver": "btrfs",
+    "total": 107374182400,
+    "used": 42949672960,
+    "need": 8589934592,
+    "was_low": false,
+    "btrfs": {
+     "data_total": 48318382080,
+     "data_used": 40802189312,
+     "data_disk": 48318382080,
+     "meta_total": 2147483648,
+     "meta_used": 1073741824,
+     "meta_disk": 4294967296,
+     "system_disk": 16777216,
+     "reserve": 536870912
+    }
+   },
+   "expect": {
+    "free": 62260248576,
+    "known": "yes",
+    "cap": "",
+    "low": false,
+    "fits": true
+   }
+  },
+  {
+   "name": "btrfs out of metadata with data chunks half empty, as measured",
+   "input": {
+    "driver": "btrfs",
+    "total": 2147483648,
+    "used": 1165688832,
+    "need": 1073741824,
+    "was_low": false,
+    "btrfs": {
+     "data_total": 1906573312,
+     "data_used": 956301312,
+     "data_disk": 1906573312,
+     "meta_total": 111542272,
+     "meta_used": 101793792,
+     "meta_disk": 223084544,
+     "system_disk": 16777216,
+     "reserve": 5767168
+    }
+   },
+   "expect": {
+    "free": 0,
+    "known": "yes",
+    "cap": "metadata",
+    "low": true,
+    "fits": false
+   }
+  },
+  {
+   "name": "btrfs whose own count cannot be read",
+   "input": {
+    "driver": "btrfs",
+    "total": 107374182400,
+    "used": 42949672960,
+    "need": 8589934592,
+    "was_low": false
+   },
+   "expect": {
+    "free": 64424509440,
+    "known": "at-most",
+    "cap": "",
+    "low": false,
+    "fits": true
+   }
+  },
+  {
+   "name": "btrfs whose own count cannot be read, and even Incus's is low",
+   "input": {
+    "driver": "btrfs",
+    "total": 107374182400,
+    "used": 102005473280,
+    "need": 8589934592,
+    "was_low": false
+   },
+   "expect": {
+    "free": 5368709120,
+    "known": "at-most",
+    "cap": "",
+    "low": true,
+    "fits": false
+   }
+  },
+  {
+   "name": "a pool in a file on a disk with less room than the pool",
+   "input": {
+    "driver": "zfs",
+    "total": 107374182400,
+    "used": 42949672960,
+    "need": 8589934592,
+    "was_low": false,
+    "file": {
+     "host_free": 5368709120
+    }
+   },
+   "expect": {
+    "free": 5368709120,
+    "known": "yes",
+    "cap": "file",
+    "low": true,
+    "fits": false
+   }
+  },
+  {
+   "name": "a pool in a file that is all on disk already",
+   "input": {
+    "driver": "zfs",
+    "total": 107374182400,
+    "used": 42949672960,
+    "need": 8589934592,
+    "was_low": false,
+    "file": {
+     "host_free": 1073741824,
+     "size": 107374182400,
+     "on_disk": 107374182400
+    }
+   },
+   "expect": {
+    "free": 64424509440,
+    "known": "yes",
+    "cap": "",
+    "low": false,
+    "fits": true
+   }
+  },
+  {
+   "name": "a pool in a sparse file on a roomy disk",
+   "input": {
+    "driver": "zfs",
+    "total": 107374182400,
+    "used": 42949672960,
+    "need": 8589934592,
+    "was_low": false,
+    "file": {
+     "host_free": 214748364800,
+     "size": 107374182400,
+     "on_disk": 32212254720
+    }
+   },
+   "expect": {
+    "free": 64424509440,
+    "known": "yes",
+    "cap": "",
+    "low": false,
+    "fits": true
+   }
+  },
+  {
+   "name": "a pool in a sparse file that cannot grow to its size",
+   "input": {
+    "driver": "zfs",
+    "total": 107374182400,
+    "used": 42949672960,
+    "need": 0,
+    "was_low": false,
+    "file": {
+     "host_free": 21474836480,
+     "size": 107374182400,
+     "on_disk": 53687091200
+    }
+   },
+   "expect": {
+    "free": 21474836480,
+    "known": "yes",
+    "cap": "file",
+    "low": false,
+    "fits": true
+   }
+  }
+ ]
+}

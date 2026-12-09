@@ -88,6 +88,18 @@ impl Instance {
     }
 }
 
+/// A storage pool, as Incus describes it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Pool {
+    /// `btrfs`, `zfs`, `lvm`, `dir`, …
+    pub driver: String,
+    /// Its `source`: for a pool in a file, the file's path.
+    pub source: Option<String>,
+    /// Its size and what is in use, in bytes, as its driver counts them ([`crate::pool`]);
+    /// `None` when Incus does not say.
+    pub space: Option<(u64, u64)>,
+}
+
 /// A snapshot of an instance, as Incus lists it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Snapshot {
@@ -137,6 +149,11 @@ impl<'a> Incus<'a> {
     #[must_use]
     pub fn new(system: &'a dyn System, socket: &'a Path) -> Self {
         Self { system, socket }
+    }
+
+    /// The machine it is asked on.
+    pub(crate) fn system(&self) -> &'a dyn System {
+        self.system
     }
 
     fn unreachable(&self, reason: &dyn std::fmt::Display) -> Error {
@@ -501,6 +518,58 @@ impl<'a> Incus<'a> {
         let path = format!("/1.0/storage-pools/{pool}");
         let answer = self.call("GET", &path, None, Duration::from_secs(10))?;
         Ok(answer.and_then(|answer| answer["metadata"]["driver"].as_str().map(str::to_owned)))
+    }
+
+    /// A storage pool with how full it is; `None` when there is no such pool.
+    ///
+    /// # Errors
+    ///
+    /// When Incus cannot be reached or refuses.
+    pub fn pool(&self, pool: &str) -> Result<Option<Pool>, Error> {
+        let path = format!("/1.0/storage-pools/{pool}");
+        let Some(answer) = self.call("GET", &path, None, Duration::from_secs(10))? else {
+            return Ok(None);
+        };
+        let resources = self
+            .call("GET", &format!("{path}/resources"), None, Duration::from_secs(10))
+            .ok()
+            .flatten();
+        let space = resources.and_then(|answer| {
+            let space = &answer["metadata"]["space"];
+            Some((space["total"].as_u64()?, space["used"].as_u64().unwrap_or(0)))
+        });
+        let metadata = &answer["metadata"];
+        Ok(Some(Pool {
+            driver: metadata["driver"].as_str().unwrap_or_default().to_owned(),
+            source: metadata["config"]["source"].as_str().map(str::to_owned),
+            space,
+        }))
+    }
+
+    /// The names of the instances of the default project with the disk space each one's root
+    /// disk uses, in bytes (`None` when Incus does not say), and the pool it is in.
+    ///
+    /// # Errors
+    ///
+    /// When Incus cannot be reached or refuses.
+    pub fn disk_usage(&self) -> Result<Vec<(String, String, Option<u64>)>, Error> {
+        let answer = self
+            .call("GET", "/1.0/instances?recursion=2", None, Duration::from_secs(60))?
+            .unwrap_or(Value::Null);
+        Ok(answer["metadata"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(|instance| {
+                let pool = devices(&instance["expanded_devices"])
+                    .values()
+                    .find(|device| device.get("path").is_some_and(|path| path == "/"))
+                    .and_then(|root| root.get("pool").cloned())
+                    .unwrap_or_else(|| "default".to_owned());
+                let usage = instance["state"]["disk"]["root"]["usage"].as_u64();
+                (instance["name"].as_str().unwrap_or_default().to_owned(), pool, usage)
+            })
+            .collect())
     }
 
     /// The instance's snapshots, oldest first.

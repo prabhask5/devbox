@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"syscall"
 	"time"
 )
 
@@ -62,4 +63,56 @@ func (osFS) WriteFile(name string, data []byte, perm fs.FileMode) error {
 		return err
 	}
 	return os.Rename(tmp.Name(), name)
+}
+
+// Disks looks at the file systems of the host, for what Incus does not say about a storage
+// pool. Nothing here writes.
+type Disks interface {
+	// ReadFile reads a small file of /proc or /sys.
+	ReadFile(name string) ([]byte, error)
+	// ReadDir lists the names in a directory.
+	ReadDir(name string) ([]string, error)
+	// Free returns the bytes free in the file system that holds path, as root may use them.
+	Free(path string) (uint64, error)
+	// File returns the size of the file at path and how much of it is written to disk; a
+	// sparse file has less on disk than its size.
+	File(path string) (size, onDisk uint64, err error)
+}
+
+// OSDisks is the real host.
+func OSDisks() Disks { return osDisks{} }
+
+type osDisks struct{}
+
+func (osDisks) ReadFile(name string) ([]byte, error) {
+	return os.ReadFile(name) //nolint:gosec // reading the file the caller names is this type's job
+}
+
+func (osDisks) ReadDir(name string) ([]string, error) {
+	entries, err := os.ReadDir(name)
+	names := make([]string, 0, len(entries))
+	for _, entry := range entries {
+		names = append(names, entry.Name())
+	}
+	return names, err
+}
+
+func (osDisks) Free(path string) (uint64, error) {
+	var st syscall.Statfs_t
+	if err := syscall.Statfs(path, &st); err != nil {
+		return 0, err
+	}
+	return st.Bfree * uint64(st.Bsize), nil //nolint:gosec // a block size is positive; its type differs by platform
+}
+
+func (osDisks) File(path string) (size, onDisk uint64, err error) {
+	info, err := os.Stat(path)
+	if err != nil {
+		return 0, 0, err
+	}
+	st, ok := info.Sys().(*syscall.Stat_t)
+	if !ok || !info.Mode().IsRegular() {
+		return 0, 0, fs.ErrInvalid
+	}
+	return uint64(info.Size()), uint64(st.Blocks) * 512, nil //nolint:gosec // sizes are not negative
 }

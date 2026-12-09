@@ -32,6 +32,19 @@
     "code": "code.example.com",
     "ssh": "devbox.example.com"
   },
+  "pool": {
+    "cap": null,
+    "driver": "zfs",
+    "error": null,
+    "freeBytes": 64424509440,
+    "known": "yes",
+    "low": false,
+    "name": "default",
+    "sleepBytes": 5368709120,
+    "sleepFits": true,
+    "totalBytes": 107374182400,
+    "usedBytes": 42949672960
+  },
   "release": "v2.0.0",
   "routing": {
     "file": "/etc/dokploy/traefik/dynamic/devbox.yml",

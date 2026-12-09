@@ -61,6 +61,16 @@ Besides the standard library: `serde`, `serde_json`, `toml`, `thiserror` and `ar
 
 The crates are versioned on their own, apart from devbox's releases. While they are `0.x`, a minor version may break the API: pin `devbox-core = "0.<minor>"`. Breaking changes are named in the release notes.
 
+**0.9.0** (the storage pool under the VM). Nothing was removed or changed; a struct literal of `FakeInstance` or `FakeIncus` needs the new fields.
+
+| Added | |
+|---|---|
+| `devbox_core::pool` | the module: how full the storage pool under the VM is. `look(sys, &Incus, &Instance, saves_memory) -> Pool` (`name`, `driver`, `source`, `space`, `sleep`, `error`; `low()`, `summary()`, `report()`), `measure(&Input) -> Space` (`total`, `used`, `free`, `known`: `Yes`, `AtMost`, `No`; `cap`; `build()`, `low(need, was_low)`, `fits(need)`), `bytes(size)`, `gib(bytes)` |
+| `Incus::pool(name) -> Option<incus::Pool>`, `Incus::disk_usage()` | a pool's driver, `source` and space; the instances with their pool and the bytes their root disks use |
+| `FakeIncus::pool_source`, `pool_silent`; `FakeInstance::disk_used` | the fake's pool in a file, a pool that cannot be measured, an instance's disk use |
+
+`status --json` always has `pool` (`name`, `driver`, `known`, `totalBytes`, `usedBytes`, `freeBytes`, `cap`, `low`, `sleepBytes`, `sleepFits`, `error`; `null` without an instance), and `status` one more line, `Storage`. `doctor` has the check `pool-space` only for a pool that is nearly full or could not be measured: a host with room prints what it did. `up` fails in its plan, with nothing changed, when it would snapshot a VM and the pool has no room.
+
 **0.8.0** (the metrics agent in the VM). Nothing was removed or changed; a struct literal of `UpOptions` or `HostConfig` without `..Default::default()` needs the new field.
 
 | Added | |

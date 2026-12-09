@@ -86,7 +86,12 @@ pub fn status(system: &dyn System, options: &StatusOptions) -> Result<StatusRepo
     let Some(config) = existing_config(system, paths) else { return not_set_up(paths) };
     let name = config["instance"].as_str().unwrap_or_default();
     let code_host = config["hosts"]["code"].as_str().unwrap_or_default();
-    let instance = Incus::new(system, &paths.incus_socket).instance(name);
+    let incus = Incus::new(system, &paths.incus_socket);
+    let instance = incus.instance(name);
+    // Asked of Incus and the host only: a sleeping VM is not woken for it.
+    let pool = instance.as_ref().ok().and_then(Option::as_ref).map(|found| {
+        crate::pool::look(system, &incus, found, config["sleep"]["mode"] == json!("stateful"))
+    });
     let vm = match &instance {
         Ok(Some(found)) => {
             json!({"name": name, "state": found.status.to_lowercase(), "memorySaved": found.stateful})
@@ -135,6 +140,7 @@ pub fn status(system: &dyn System, options: &StatusOptions) -> Result<StatusRepo
         "dotfiles": dotfiles,
         "release": super::update::installed(system, paths),
         "update": super::update::last(system, paths),
+        "pool": pool.as_ref().map(crate::pool::Pool::report),
     });
     // Only on a host with a hub's key: without one the report is what it always was.
     if let Some(metrics) = metrics {
@@ -203,6 +209,56 @@ fn render_metrics(metrics: &Value) -> String {
     line
 }
 
+/// The storage line of `status`: used and total of the pool under the VM, or that it is not
+/// known. Never "fine" for what could not be measured.
+fn render_pool(pool: &Value) -> String {
+    let size = |key: &str| crate::pool::gib(pool[key].as_u64().unwrap_or(0));
+    let place = match (pool["name"].as_str(), pool["driver"].as_str()) {
+        (Some(name), Some(driver)) => format!("pool {name}, {driver}"),
+        (Some(name), None) => format!("pool {name}"),
+        _ => return "unknown: Incus did not say which pool the VM is in".to_owned(),
+    };
+    let mut line = match pool["known"].as_str() {
+        Some("yes") => {
+            format!(
+                "{} used of {}, {} free",
+                size("usedBytes"),
+                size("totalBytes"),
+                size("freeBytes")
+            )
+        }
+        Some("at-most") => format!(
+            "{} used of {}, at most {} free",
+            size("usedBytes"),
+            size("totalBytes"),
+            size("freeBytes")
+        ),
+        _ => {
+            let why = pool["error"].as_str().unwrap_or("Incus does not say how full it is");
+            return format!("unknown ({place}): {why}");
+        }
+    };
+    match pool["cap"].as_str() {
+        Some("metadata") => line.push_str(": btrfs has no room left for metadata"),
+        Some("file") => line.push_str(": the disk under the pool's file has no more"),
+        _ => {}
+    }
+    let _ = write!(line, " ({place})");
+    if pool["known"] == json!("at-most") {
+        line.push_str("; how much of that btrfs can still write is unknown");
+    }
+    if pool["sleepFits"] == json!(false) {
+        let _ = write!(
+            line,
+            "\n              ✗ the VM is not put to sleep: its memory ({}) does not fit. `devbox doctor` says what helps",
+            size("sleepBytes")
+        );
+    } else if pool["low"] == json!(true) {
+        line.push_str("\n              ✗ nearly full: `devbox doctor` says what helps");
+    }
+    line
+}
+
 /// A status as the one screen people read.
 pub(crate) fn render_status(status: &Value) -> String {
     let text = |value: &Value| value.as_str().unwrap_or("?").to_owned();
@@ -220,6 +276,7 @@ pub(crate) fn render_status(status: &Value) -> String {
     }
     let mut out = format!("devbox — {}\n\n", text(&status["domain"]));
     let _ = writeln!(out, "  VM          {}: {state}, {}", text(&vm["name"]), text(&vm["address"]));
+    let _ = writeln!(out, "  Storage     {}", render_pool(&status["pool"]));
     let version = gateway["version"].as_str().unwrap_or("unknown");
     let _ = writeln!(out, "  Gateway     version {version}");
     let mut release =
@@ -443,9 +500,97 @@ fn instance_checks(incus: &Incus, config: &Value, checks: &mut Checks) -> Option
                     )),
                 );
             }
+            pool_check(incus, config, name, found, checks);
         }
     }
     instance
+}
+
+/// The storage pool under the VM. A pool with room adds no line: a host without a problem
+/// prints what it always did. One that is nearly full fails, with what uses it and how this
+/// kind of pool is enlarged; one that cannot be measured says so.
+fn pool_check(incus: &Incus, config: &Value, name: &str, found: &Instance, checks: &mut Checks) {
+    const TITLE: &str = "The storage pool has room";
+    let saves_memory = config["sleep"]["mode"] == json!("stateful");
+    let pool = crate::pool::look(incus.system(), incus, found, saves_memory);
+    let gib = crate::pool::gib;
+    if pool.low() {
+        let mut detail = format!(
+            "{}; nearly full: the VM's next sleep saves {} of memory and a day of building may write {}",
+            pool.summary(),
+            gib(pool.sleep),
+            gib(pool.space.build())
+        );
+        if !pool.space.fits(pool.sleep) {
+            detail.push_str("\nthe VM is not put to sleep while its memory does not fit");
+        }
+        let fix = pool_help(incus, name, &pool);
+        checks.add("pool-space", TITLE, Err((detail, &fix)));
+    } else if pool.space.known == crate::pool::Known::No {
+        checks.skip("pool-space", TITLE, &pool.summary());
+    } else if pool.space.known == crate::pool::Known::AtMost {
+        checks.add("pool-space", TITLE, Ok(pool.summary()));
+    }
+}
+
+/// What helps with a pool that is nearly full: its largest snapshots and instances, and how
+/// this kind of pool is enlarged.
+fn pool_help(incus: &Incus, name: &str, pool: &crate::pool::Pool) -> String {
+    use crate::pool::{Cap, gib};
+    let largest = |mut sized: Vec<(String, u64)>| {
+        sized.retain(|(_, bytes)| *bytes > 0);
+        sized.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
+        let named: Vec<String> =
+            sized.iter().take(3).map(|(name, bytes)| format!("{name} {}", gib(*bytes))).collect();
+        (!named.is_empty()).then(|| named.join(", "))
+    };
+    let mut lines = Vec::new();
+    let snapshots = incus.snapshots(name).unwrap_or_default();
+    let sized = snapshots.into_iter().filter_map(|s| Some((s.name, s.size?))).collect();
+    match largest(sized) {
+        Some(list) => lines.push(format!(
+            "the largest snapshots of {name}: {list}; `incus snapshot delete {name} <snapshot>` deletes one"
+        )),
+        None => lines.push(format!(
+            "`incus snapshot list {name}` lists its snapshots, and `incus snapshot delete {name} <snapshot>` deletes one"
+        )),
+    }
+    let instances = incus.disk_usage().unwrap_or_default();
+    let sized = instances
+        .into_iter()
+        .filter(|(_, in_pool, _)| *in_pool == pool.name)
+        .filter_map(|(instance, _, bytes)| Some((instance, bytes?)))
+        .collect();
+    if let Some(list) = largest(sized) {
+        lines.push(format!("the largest instances in the pool: {list}"));
+    }
+    let mount = format!("/var/lib/incus/storage-pools/{}", pool.name);
+    if pool.space.cap == Some(Cap::Metadata) {
+        lines.push(format!(
+            "btrfs has room in its data chunks and none for metadata: `btrfs balance start -dusage=50 {mount}` gives unused chunks back"
+        ));
+    }
+    let in_file = pool.source.as_deref().filter(|source| {
+        source.starts_with('/') && !source.starts_with("/dev/") && pool.driver != "dir"
+    });
+    let larger = (pool.space.total / crate::pool::GIB).saturating_add(20);
+    lines.push(match (in_file, pool.driver.as_str()) {
+        (Some(file), _) if pool.space.cap == Some(Cap::File) => format!(
+            "the pool is the file {file}, and the disk that file is on is what is full: make room on the host's disk"
+        ),
+        (Some(file), _) => format!(
+            "to enlarge it: the pool is the file {file}, and `incus storage set {} size={larger}GiB` grows it, if the disk that file is on has the room",
+            pool.name
+        ),
+        (None, "btrfs") => format!(
+            "to enlarge it: `btrfs device add <device> {mount}` adds a disk, or enlarge its partition and run `btrfs filesystem resize max {mount}`"
+        ),
+        (None, "zfs") => "to enlarge it: `zpool add <zpool> <device>` adds a disk to its zpool, or enlarge the disk and run `zpool online -e <zpool> <device>`".to_owned(),
+        (None, "lvm") => "to enlarge it: `vgextend <volume group> <device>` adds a disk, then `lvextend -l +100%FREE <volume group>/<thin pool>`".to_owned(),
+        (None, "dir") => "it is a directory on the host's disk: make room there, or enlarge that disk".to_owned(),
+        (None, driver) => format!("enlarge it as its driver ({driver}) allows"),
+    });
+    lines.join("\n")
 }
 
 fn host_checks(
@@ -996,7 +1141,7 @@ pub(crate) fn render_doctor(report: &Value) -> String {
         );
         if text("result") == "fail" {
             failed += 1;
-            let _ = writeln!(out, "      fix: {}", text("fix"));
+            let _ = writeln!(out, "      fix: {}", text("fix").replace('\n', "\n           "));
         }
     }
     match failed {

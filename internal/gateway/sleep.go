@@ -16,6 +16,9 @@ import (
 // running is joined; a wake in progress, or pending, wins and nothing is stopped. With
 // sleep.mode "stateful" the VM's memory is saved; if that fails it is shut down cleanly instead.
 //
+// A stop that saves the memory is not tried when the storage pool has no room for it: the VM
+// stays on, and health says why.
+//
 // With maintain, `devbox maintain` runs in the VM first (it does nothing unless it is due): the
 // VM is idle, so nobody waits for it. A wake asked for while it runs waits for it, never
 // interrupts it, and calls the sleep off. Then the VM is asked once more whether anything runs:
@@ -45,6 +48,9 @@ func (g *Gateway) Sleep(reason string, maintain bool) <-chan struct{} {
 		ctx := context.Background()
 		if maintain && (!g.maintainFirst(ctx, done) || !g.stillIdle(ctx, done)) {
 			return // the owner arrived, or something runs
+		}
+		if !g.roomToSleep(ctx, client, s, done) {
+			return // the pool has no room for the VM's memory
 		}
 		started := g.now()
 		timeout := int(g.t.StopTimeout.Seconds())
@@ -267,6 +273,9 @@ func (g *Gateway) poll(ctx context.Context) {
 			g.vmBusy = busyWatch{}
 		}
 	})
+	if !busy {
+		g.watchPool(ctx, client, s, instance)
+	}
 	if busy || !running {
 		return
 	}
@@ -301,7 +310,9 @@ func (g *Gateway) poll(ctx context.Context) {
 			g.codeOKAt = now
 		}
 		g.idle = report
-		sleep = s.host.Sleep.Mode != config.SleepOff && idle >= s.idle && now.Sub(g.upSince) >= s.minUp
+		// A sleep that would not fit in the storage pool is not tried: the pool is looked at
+		// again every Timings.PoolPoll, and the VM sleeps once there is room.
+		sleep = s.host.Sleep.Mode != config.SleepOff && idle >= s.idle && now.Sub(g.upSince) >= s.minUp && !g.pool.blocked()
 	})
 	if sleep {
 		g.Sleep(fmt.Sprintf("idle %dm", int(idle.Round(time.Minute).Minutes())), true)

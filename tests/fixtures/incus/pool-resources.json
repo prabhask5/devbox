@@ -1,0 +1,18 @@
+{
+  "type": "sync",
+  "status": "Success",
+  "status_code": 200,
+  "operation": "",
+  "error_code": 0,
+  "error": "",
+  "metadata": {
+    "space": {
+      "used": 42949672960,
+      "total": 107374182400
+    },
+    "inodes": {
+      "used": 0,
+      "total": 0
+    }
+  }
+}

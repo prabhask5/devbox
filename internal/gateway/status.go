@@ -20,6 +20,7 @@ func (g *Gateway) status() Status {
 		Phase:      g.phase,
 		Idle:       g.idle,
 		LastStop:   g.lastStop,
+		Pool:       g.pool.report(),
 		Typical: Typical{
 			Restore: estimate(g.history, WakeRestore),
 			Cold:    estimate(g.history, WakeCold),
@@ -94,6 +95,9 @@ func (g *Gateway) health() Health {
 		}
 		if g.vm == VMRunning && !g.upSince.IsZero() && now.Sub(g.upSince) >= g.t.MaintainMaxWait {
 			add("VM has not slept in " + waited(g.t.MaintainMaxWait) + ", so its maintenance has not run")
+		}
+		if g.pool.low {
+			add(g.pool.problem())
 		}
 		if sshd := g.sshd.Load(); sshd != nil {
 			for _, problem := range sshd.problems(now, g.t.WakeFailedFor) {

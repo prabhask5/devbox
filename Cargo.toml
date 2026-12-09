@@ -12,9 +12,9 @@ repository = "https://github.com/prabhask5/devbox"
 [workspace.dependencies]
 clap = { version = "4.6", default-features = false, features = ["std", "derive", "help", "usage", "error-context", "suggestions"] }
 devbox-cli = { path = "crates/devbox-cli" }
-devbox-context = { path = "crates/devbox-context", version = "0.8.0" }
-devbox-core = { path = "crates/devbox-core", version = "0.8.0" }
-devbox-sync = { path = "crates/devbox-sync", version = "0.8.0" }
+devbox-context = { path = "crates/devbox-context", version = "0.9.0" }
+devbox-core = { path = "crates/devbox-core", version = "0.9.0" }
+devbox-sync = { path = "crates/devbox-sync", version = "0.9.0" }
 argon2 = { version = "0.6", default-features = false, features = ["alloc"] }
 proptest = { version = "1.12", default-features = false, features = ["std"] }
 serde = { version = "1", features = ["derive"] }

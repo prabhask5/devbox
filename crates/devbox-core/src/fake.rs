@@ -52,6 +52,8 @@ pub struct FakeInstance {
     pub lost_memory: bool,
     /// Its snapshots: name, and when it was taken (RFC 3339) and its size in bytes.
     pub snapshots: BTreeMap<String, (String, u64)>,
+    /// The bytes its root disk uses in the pool; `None` when Incus does not say.
+    pub disk_used: Option<u64>,
 }
 
 impl FakeInstance {
@@ -69,7 +71,15 @@ impl FakeInstance {
             created_from: Value::Null,
             lost_memory: false,
             snapshots: BTreeMap::new(),
+            disk_used: None,
         }
+    }
+
+    /// Says how many bytes its root disk uses in the pool.
+    #[must_use]
+    pub fn disk_used(mut self, bytes: u64) -> Self {
+        self.disk_used = Some(bytes);
+        self
     }
 
     /// Sets a configuration key.
@@ -119,6 +129,10 @@ pub struct FakeIncus {
     pub pool_bytes: (u64, u64),
     /// The storage pool's driver.
     pub pool_driver: String,
+    /// The storage pool's `source`: the path of its file, for a pool in a file.
+    pub pool_source: Option<String>,
+    /// The pool's resources cannot be asked for, as for a driver that cannot say.
+    pub pool_silent: bool,
     /// What programs run inside instances answer; without one, every program succeeds silently.
     pub inside: Option<InsideProgram>,
     /// Actions (`start`, `stop`, `create`, `exec`, `configure`, `rename`) that fail, with the
@@ -173,6 +187,8 @@ impl FakeIncus {
             networks,
             pool_bytes: (100 << 30, 60 << 30),
             pool_driver: "zfs".to_owned(),
+            pool_source: None,
+            pool_silent: false,
             inside: None,
             failures: BTreeMap::new(),
             requests: Vec::new(),
@@ -268,11 +284,32 @@ impl FakeIncus {
                 ok(json!({"name": "default", "devices": self.profile_devices}))
             }
             ("GET", ["1.0", "storage-pools", name]) => {
-                ok(json!({"name": name, "driver": self.pool_driver, "status": "Created"}))
+                let mut config = json!({});
+                if let Some(source) = &self.pool_source {
+                    config["source"] = json!(source);
+                }
+                ok(json!({"name": name, "driver": self.pool_driver, "status": "Created", "config": config}))
             }
-            ("GET", ["1.0", "storage-pools", _, "resources"]) => ok(
-                json!({"space": {"total": self.pool_bytes.0, "used": self.pool_bytes.0 - self.pool_bytes.1}}),
-            ),
+            ("GET", ["1.0", "storage-pools", _, "resources"]) if self.pool_silent => {
+                error(500, "Failed to get the storage pool's resources: not supported")
+            }
+            ("GET", ["1.0", "storage-pools", _, "resources"]) => ok(json!({
+                "space": {"total": self.pool_bytes.0, "used": self.pool_bytes.0 - self.pool_bytes.1},
+                "inodes": {"total": 0, "used": 0},
+            })),
+            ("GET", ["1.0", "instances"]) => ok(Value::Array(
+                self.instances
+                    .iter()
+                    .map(|(name, instance)| {
+                        let mut described = self.describe(name, instance);
+                        described["state"] = json!({
+                            "status": instance.status,
+                            "disk": {"root": {"usage": instance.disk_used.unwrap_or(0), "total": 0}},
+                        });
+                        described
+                    })
+                    .collect(),
+            )),
             ("GET", ["1.0", "operations", id, "wait"]) => match self.operations.get(*id) {
                 Some(operation) => ok(operation.clone()),
                 None => error(404, "Operation not found"),
