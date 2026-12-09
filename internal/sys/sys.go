@@ -102,7 +102,7 @@ func (osDisks) Free(path string) (uint64, error) {
 	if err := syscall.Statfs(path, &st); err != nil {
 		return 0, err
 	}
-	return st.Bfree * uint64(st.Bsize), nil //nolint:gosec,unconvert // a block size is positive; its type differs by platform
+	return st.Bfree * uint64(st.Bsize), nil //nolint:gosec // a block size is positive; its type differs by platform
 }
 
 func (osDisks) File(path string) (size, onDisk uint64, err error) {

@@ -746,8 +746,8 @@ fn on_btrfs_twice_the_disk_is_reserved() {
     assert_eq!((code, err.as_str()), (ExitCode::SUCCESS, ""), "{out}");
     assert_eq!(reserved(&system), "120GiB");
 
-    // One an earlier release made: doctor says so, and up raises it, also when the pool has less
-    // free than the memory takes, which is reserved already.
+    // One an earlier release made: doctor says so, and up raises it, also when the pool has far
+    // less free than the limit, which takes no space.
     system.incus(|incus| {
         let vm = incus.instances.get_mut("devbox").unwrap();
         vm.devices.get_mut("root").unwrap().insert("size.state".to_owned(), "6GiB".to_owned());
@@ -755,6 +755,15 @@ fn on_btrfs_twice_the_disk_is_reserved() {
     });
     let (_, out, _) = devbox(&system, &["doctor"]);
     assert!(out.contains("✗ There is room on disk for its memory — size.state = 6GiB for 5GiB of memory and a 60GiB disk on btrfs, which needs 120GiB"), "{out}");
+    // With less free than the memory takes, the memory's room is not what stops up (it is
+    // reserved already): the snapshot before the change is, since the pool is nearly full
+    // (tests/rust/tests/pool.rs). Until that was checked, this up went on with 3 GiB left.
+    let (code, _, err) = devbox(&system, &["up", "--yes"]);
+    assert_eq!(code, ExitCode::from(devbox_cli::EXIT_FAILED));
+    assert!(err.starts_with("the storage pool has no room for the snapshot"), "{err}");
+    assert!(!err.contains("saving the VM's memory on sleep needs"), "{err}");
+    assert_eq!(reserved(&system), "6GiB");
+    system.incus(|incus| incus.pool_bytes = (100 << 30, 20 << 30));
     let (code, out, err) = devbox(&system, &["up", "--yes"]);
     assert_eq!((code, err.as_str()), (ExitCode::SUCCESS, ""), "{out}");
     assert!(out.contains("    ~ root disk size.state: 6GiB → 120GiB (twice the disk, which btrfs needs so that its writes do not fail)"), "{out}");
