@@ -12,6 +12,7 @@ pub mod fake;
 pub mod firewall;
 pub mod github;
 pub mod incus;
+pub mod metrics;
 pub mod ntfy;
 pub mod password;
 pub mod render;

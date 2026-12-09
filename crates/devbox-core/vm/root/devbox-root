@@ -4,11 +4,17 @@
 set -eu
 cache=/var/cache/devbox
 usage() {
-  echo "usage: devbox-root upgrade | code-server-fetch <version> <arch> | code-server-install <version> <arch> | code-server-restart | rex-install <version>" >&2
+  echo "usage: devbox-root upgrade | code-server-fetch <version> <arch> | code-server-install <version> <arch> | code-server-restart | rex-install <version> | metrics-install <version> <arch> <sha256> | metrics-use <version> | metrics-restart" >&2
   exit 2
 }
 version() { case "${1:-}" in '' | -* | *[!0-9A-Za-z.~+-]*) echo "devbox-root: not a version: ${1:-}" >&2; exit 2 ;; esac; }
 arch() { case "${1:-}" in amd64 | arm64) ;; *) echo "devbox-root: not an architecture: ${1:-}" >&2; exit 2 ;; esac; }
+# The metrics agent (Beszel's, devbox-metrics.service): each version in a directory of its own,
+# root's, and `current` a link to the one in use. `DEVBOX_ROOT` is put in front, for the tests.
+metrics=${DEVBOX_ROOT:-}/usr/local/lib/devbox-metrics
+# A version that is a name inside that directory and a part of the download's address.
+release() { version "${1:-}"; case "$1" in [0-9]*) ;; *) echo "devbox-root: not a version: $1" >&2; exit 2 ;; esac; }
+sha256() { case "${1:-}" in *[!0-9a-f]*) ;; ????????????????????????????????????????????????????????????????) return 0 ;; esac; echo "devbox-root: not a SHA-256: ${1:-}" >&2; exit 2; }
 export DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=l
 case "${1:-}" in
   upgrade)
@@ -35,6 +41,39 @@ case "${1:-}" in
   rex-install)
     version "${2:-}"
     apt-get install -y -qq --allow-downgrades "rex=$2"
+    ;;
+  metrics-install)
+    # The address is made here, from the version and the architecture; what comes from it is
+    # unpacked only when it is the file the caller's checksum names.
+    release "${2:-}"; arch "${3:-}"; sha256 "${4:-}"
+    if [ ! -x "$metrics/$2/beszel-agent" ]; then
+      tmp=$(mktemp -d)
+      trap 'rm -rf "$tmp"' EXIT
+      curl -fsSL --retry 3 --max-time 300 -o "$tmp/agent.tar.gz" "https://github.com/henrygd/beszel/releases/download/v$2/beszel-agent_linux_$3.tar.gz"
+      if ! echo "$4  $tmp/agent.tar.gz" | sha256sum --check --quiet >/dev/null 2>&1; then
+        echo "devbox-root: beszel-agent $2 for $3 is not the file that was pinned (its SHA-256 is $(sha256sum "$tmp/agent.tar.gz" | cut -d' ' -f1), not $4); nothing was installed" >&2
+        exit 1
+      fi
+      tar -xzf "$tmp/agent.tar.gz" -C "$tmp" --no-same-owner beszel-agent
+      mkdir -p "$metrics/$2"
+      install -m 755 "$tmp/beszel-agent" "$metrics/$2/beszel-agent.new"
+      mv -f "$metrics/$2/beszel-agent.new" "$metrics/$2/beszel-agent"
+    fi
+    before=$(readlink "$metrics/current" 2>/dev/null || true)
+    ln -sfn "$2" "$metrics/current"
+    # The one before stays, to go back to; older ones go.
+    for dir in "$metrics"/*/; do
+      name=$(basename "$dir")
+      [ "$name" = "$2" ] || [ "$name" = "$before" ] || [ "$name" = current ] || rm -rf "$dir"
+    done
+    ;;
+  metrics-use)
+    release "${2:-}"
+    [ -x "$metrics/$2/beszel-agent" ] || { echo "devbox-root: beszel-agent $2 is not installed" >&2; exit 1; }
+    ln -sfn "$2" "$metrics/current"
+    ;;
+  metrics-restart)
+    systemctl restart devbox-metrics.service
     ;;
   *) usage ;;
 esac

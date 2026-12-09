@@ -88,6 +88,8 @@ Options:
 | `--ssh-keys <file>` | your `authorized_keys` | keys for the VM, and the first keys let through the gateway's SSH server |
 | `--github-token-from gh\|env` | | fail unless the host has a GitHub token. Without it, a token that is found (`GITHUB_TOKEN`, `GH_TOKEN`, `/etc/devbox/github-token`, `gh auth token`) signs `gh` in inside the VM, for repo sync and updates, and none is said in the plan and the summary. On a terminal without `--yes`, `up` asks for one when none is found, when GitHub no longer accepts the one there is, and when a classic token lacks a scope agents need for pull requests (`repo`, `workflow`, `read:org`), and keeps it in `/etc/devbox/github-token` (mode 0600) |
 | `--kuma-monitor <name>` | | prints how to point that Uptime Kuma monitor at the health URL |
+| `--metrics-key <public key>` | | installs the metrics agent in the VM for a Beszel hub: the hub's public key, one `ssh-ed25519 …` line (below) |
+| `--no-metrics` | | removes the metrics agent from the VM |
 | `--kuma-updates-url <url>` | | an Uptime Kuma push monitor every `devbox update` reports to |
 | `--traefik-network <name>` | the one from the last run, else found | the Docker network Traefik is on; the gateway listens on this host's address there. Found from Traefik's container (Dokploy's `dokploy-traefik`, else one running a `traefik` image, else one that mounts the routing file's directory): its `bridge` network, or among several, the one shared with the most containers Traefik routes to. An overlay network, such as Dokploy's `dokploy-network` under Docker Swarm, gives the host no address and is never chosen |
 | `--ntfy-url`, `--ntfy-topic`, `--ntfy-token-file` | `https://ntfy.sh`, a new topic | where pushes to your phone go ([phone.md](phone.md)) |
@@ -96,6 +98,15 @@ Options:
 | `--dry-run`, `--yes` | | show the plan only; ask nothing and apply |
 
 What decides how the VM is built (user, CPU, memory, disk, image, agents, dotfiles) is saved in the `[provision]` section of the host config. An option you do not give keeps what is saved, so `sudo devbox up` with no options rebuilds the same VM.
+
+**The metrics agent.** A [Beszel](https://beszel.dev) hub that you run elsewhere can show the VM's CPU, memory, disk, containers and services. `devbox up --metrics-key '<the hub's public key>'` installs Beszel's agent in the VM as `devbox-metrics.service`, listening on port 45876 of the VM's address for that hub and nobody else; the hub, and the way from it to that port, are yours to set up. Without the option devbox installs nothing and says nothing about it. Once given, the key is kept, so later runs and a rebuilt VM have the agent again; the same option with another key changes it, and `--no-metrics` takes the agent out of the VM with its service, its user and its state.
+
+- The key must be one ed25519 public key; anything else is refused with the reason, and a comment after the key is dropped.
+- The agent runs as its own user `devbox-metrics`, which has no login and is in the groups `docker` and `systemd-journal`, to see containers and services. A member of `docker` can become root in the VM ([security.md](security.md)).
+- The agent's version is the one this release of devbox names, checked by its SHA-256. `devbox maintain` brings a VM to it ([updates.md](updates.md)); the agent never updates itself.
+- If something else already listens on port 45876 in the VM (an agent installed by hand, say), `up` names it and how to remove it, installs nothing, leaves it alone, and goes on with everything else. Run `devbox up` again once the port is free.
+- If the agent cannot be downloaded, `up` says so and goes on; `devbox maintain` in the VM tries again.
+- The hub's questions do not keep the VM awake. While the VM sleeps the agent does not answer, and answers again after the wake.
 
 ### `devbox down`
 
@@ -106,17 +117,17 @@ Removes what `up` made on the host, and puts nothing back. It shows the list fir
 | the gateway's service and the daily update's timer | the VM, unless you ask (below) |
 | the Traefik file `up` wrote | `/var/lib/devbox/gateway/`: the gateway's SSH keys, which your computers pin, and the wake history |
 | the firewall rule, through the manager that put it in force | `/etc/devbox/authorized_keys`: the keys let in over SSH |
-| the gateway's key in the VM | `/etc/devbox/secrets.toml`: the wake password's hash |
+| the gateway's key in the VM, and the metrics agent if it has one | `/etc/devbox/secrets.toml`: the wake password's hash |
 | `/etc/devbox/devbox.toml` and `gateway.toml` | `/etc/devbox/ntfy.toml`, and a GitHub token you gave |
 | the user `devbox-gateway` | the installed release |
 
 What is kept is what a later `devbox up` needs to bring SSH and the editor back as they were: the same host key, the same computers let in, the same password.
 
-Then it asks: "Also delete the VM `devbox` with everything on it? Type its name, or Enter to keep it." Only the name deletes it. `--yes` and a run without a terminal keep the VM; `--dry-run` shows the list and asks nothing. A VM that is kept is an ordinary Incus VM, and a later `devbox up` uses it again.
+Then it asks: "Also delete the VM `devbox` with everything on it? Type its name, or Enter to keep it." Only the name deletes it. `--yes` and a run without a terminal keep the VM; `--dry-run` shows the list and asks nothing. A VM that is kept is an ordinary Incus VM, and a later `devbox up` uses it again. A VM that sleeps is not woken by `down`: a metrics agent stays in it, and the list says so. There it answers nobody without the hub's private key.
 
 ### `devbox doctor`
 
-Checks, each with what to do when it fails: Incus reachable; config and secrets valid and private; the instance exists, can be stopped with its memory saved and has room for it; the firewall rule is in force; the route for the editor exists and its name resolves; the VM accepts the gateway's key and its host key is the recorded one; health is ok through the public host; from the internet's side, the SSH host's DNS record is this host's public address and port 22 there answers with the gateway's host key (skipped, and said so, when this host cannot reach its own public address); and in the VM: code-server and the context timer run, each agent is installed, the last sync and context run, and your dotfiles are clean and pushed.
+Checks, each with what to do when it fails: Incus reachable; config and secrets valid and private; the instance exists, can be stopped with its memory saved and has room for it; the firewall rule is in force; the route for the editor exists and its name resolves; the VM accepts the gateway's key and its host key is the recorded one; health is ok through the public host; from the internet's side, the SSH host's DNS record is this host's public address and port 22 there answers with the gateway's host key (skipped, and said so, when this host cannot reach its own public address); and in the VM: code-server and the context timer run, each agent is installed, the last sync and context run, and your dotfiles are clean and pushed; with a metrics agent, that it runs and answers as the version this release names.
 
 ## Files on the host
 
@@ -183,6 +194,9 @@ disk = "60GiB"
 image = "images:ubuntu/26.04/cloud"
 agents = ["claude", "codex", "opencode"]
 dotfiles = "git@github.com:you/dotfiles"   # optional
+
+[metrics]                           # only after `devbox up --metrics-key`
+key = "ssh-ed25519 AAAA…"           # the Beszel hub's public key, which the agent in the VM lets in
 ```
 
 ### `/etc/devbox/gateway.toml`
@@ -245,7 +259,8 @@ A key devbox does not know is a warning, not an error, so a file written by a ne
 | `~/.config/systemd/user/devbox-alerts.service` | the alerts service ([phone.md](phone.md)) |
 | `~/.config/devbox/ntfy.toml` | where pushes go; mode 0600 |
 | `~/.config/rex/devbox.lua`, `init.lua` | devbox's Rex actions, and the file that loads them and yours |
-| `/usr/local/sbin/devbox-set-clock`, `/usr/local/sbin/devbox-root` | what the user may run as root (`/etc/sudoers.d/devbox`): setting the clock, and the upgrades of `devbox maintain` |
+| `/usr/local/sbin/devbox-set-clock`, `/usr/local/sbin/devbox-root` | what the user may run as root (`/etc/sudoers.d/devbox`): setting the clock, and the upgrades of `devbox maintain`, the metrics agent's among them |
+| `/etc/systemd/system/devbox-metrics.service`, `/etc/devbox/metrics.env`, `/usr/local/lib/devbox-metrics/`, `/var/lib/devbox-metrics/` | the metrics agent, with `devbox up --metrics-key`: its unit, the hub's key, the agent's versions (`current` is the one in use, the one before is kept) and its state |
 | `/var/cache/devbox/` | code-server packages, the installed one kept to go back to |
 | `/var/lib/devbox/apt-timers` | which of the system's upgrade timers were on before devbox turned them off |
 | `~/code/<repo>` | your repositories |

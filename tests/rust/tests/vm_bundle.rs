@@ -644,3 +644,217 @@ fn the_release_is_downloaded_checked_and_unpacked_when_the_host_brought_no_binar
     let (ok, out) = other.run("install.sh");
     assert!(!ok && !other.home(".local/lib/devbox/releases/v1.2.3/devbox").exists(), "{out}");
 }
+
+const HUB_KEY: &str = "AAAAC3NzaC1lZDI1NTE5AAAAIAcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcH";
+
+/// A VM for the metrics agent: `devbox-root` in its place, Beszel's release as a file that
+/// `curl` copies, and stand-ins for what asks the system. Returns the archive's SHA-256.
+fn metrics_vm() -> (Vm, String) {
+    let vm = Vm::new();
+    // As install.sh leaves it: root's, and a program.
+    let root = vm.path("root/usr/local/sbin/devbox-root");
+    std::fs::copy(vm.path("bundle/root/devbox-root"), &root).unwrap();
+    assert!(Command::new("chmod").arg("755").arg(&root).status().unwrap().success());
+    vm.write("release/beszel-agent", "#!/bin/sh\necho agent\n");
+    vm.write("release/beszel-agent-launcher.sh", "#!/bin/sh\necho not wanted\n");
+    let tar = Command::new("tar")
+        .args([
+            "-czf",
+            "beszel-agent_linux_amd64.tar.gz",
+            "beszel-agent",
+            "beszel-agent-launcher.sh",
+        ])
+        .current_dir(vm.path("release"))
+        .status();
+    assert!(tar.unwrap().success());
+    let sum = Command::new("sha256sum")
+        .arg(vm.path("release/beszel-agent_linux_amd64.tar.gz"))
+        .output()
+        .unwrap();
+    let sum = String::from_utf8(sum.stdout).unwrap()[..64].to_owned();
+    // curl … -o <file> <url>: that release's file, and nothing else.
+    vm.stub("curl", &format!("for last; do :; done\necho \"curl $last\" >> \"$CALLS\"\nwhile [ \"$1\" != -o ]; do shift; done\ncase \"$last\" in https://github.com/henrygd/beszel/releases/download/v0.21.2/beszel-agent_linux_amd64.tar.gz) cp \"{}/beszel-agent_linux_amd64.tar.gz\" \"$2\" ;; *) echo 'curl: (22) The requested URL returned error: 404' >&2; exit 22 ;; esac", vm.path("release").display()));
+    // The user is there once it was added; nothing listens; the agent answers when it runs.
+    vm.stub(
+        "id",
+        "[ \"$2\" != devbox-metrics ] || [ -e \"$DEVBOX_ROOT/user\" ] || exit 1\necho 1000",
+    );
+    vm.stub("useradd", "echo \"useradd $*\" >> \"$CALLS\"\n: > \"$DEVBOX_ROOT/user\"");
+    vm.stub("userdel", "echo \"userdel $*\" >> \"$CALLS\"\nrm -f \"$DEVBOX_ROOT/user\"");
+    vm.stub("ss", "cat \"$DEVBOX_ROOT/listening\" 2>/dev/null");
+    vm.stub("timeout", "[ ! -e \"$DEVBOX_ROOT/silent\" ] && [ -x \"$DEVBOX_ROOT/usr/local/lib/devbox-metrics/current/beszel-agent\" ] && printf 'SSH-2.0-beszel_%s\\r\\n' \"$(basename \"$(readlink \"$DEVBOX_ROOT/usr/local/lib/devbox-metrics/current\")\")\"");
+    vm.stub("sleep", "true");
+    vm.stub(
+        "systemctl",
+        "echo \"systemctl $*\" >> \"$CALLS\"\n[ \"$1\" != is-active ] || echo active",
+    );
+    (vm, sum)
+}
+
+fn metrics_on<'a>(sum: &'a str, version: &'a str) -> [&'a str; 7] {
+    ["on", "ssh-ed25519", HUB_KEY, version, sum, sum, "[Unit]\nDescription=the unit"]
+}
+
+#[test]
+fn the_metrics_agent_is_installed_from_the_pinned_file_and_removed_again() {
+    let (vm, sum) = metrics_vm();
+    let lib = vm.path("root/usr/local/lib/devbox-metrics");
+    let (ok, out) = vm.run_with("metrics/metrics.sh", &metrics_on(&sum, "0.21.2"));
+    assert!(ok, "{out}");
+    assert_eq!(out, "version=0.21.2\nbanner=SSH-2.0-beszel_0.21.2\n");
+    assert_eq!(std::fs::read_link(lib.join("current")).unwrap(), Path::new("0.21.2"));
+    assert_eq!(mode(&lib.join("0.21.2/beszel-agent")), 0o755);
+    assert!(!lib.join("0.21.2/beszel-agent-launcher.sh").exists(), "only the agent is unpacked");
+    let env = std::fs::read_to_string(vm.path("root/etc/devbox/metrics.env")).unwrap();
+    assert_eq!(env, format!("KEY=\"ssh-ed25519 {HUB_KEY}\"\n"));
+    let unit = vm.path("root/etc/systemd/system/devbox-metrics.service");
+    assert_eq!(std::fs::read_to_string(&unit).unwrap(), "[Unit]\nDescription=the unit\n");
+    assert_eq!((mode(&unit), mode(&vm.path("root/etc/devbox/metrics.env"))), (0o644, 0o644));
+    let calls = vm.calls();
+    for call in [
+        "useradd --system --user-group --no-create-home --home-dir /nonexistent --shell /usr/sbin/nologin devbox-metrics\n",
+        "usermod -aG docker,systemd-journal devbox-metrics\n",
+        "systemctl daemon-reload\nsystemctl enable devbox-metrics.service\n",
+        "curl https://github.com/henrygd/beszel/releases/download/v0.21.2/beszel-agent_linux_amd64.tar.gz\nsystemctl restart devbox-metrics.service\n",
+    ] {
+        assert!(calls.contains(call), "{call}: {calls}");
+    }
+    let (ok, out) = vm.run_with("metrics/metrics.sh", &["state"]);
+    assert!(ok, "{out}");
+    assert_eq!(
+        out,
+        "unit=yes\nactive=active\nversion=0.21.2\nbanner=SSH-2.0-beszel_0.21.2\ntaken=\n"
+    );
+
+    // Again, with another key: the key changes, and nothing is downloaded or added twice.
+    let other = HUB_KEY.replace("BwcH", "CAgI");
+    let mut again = metrics_on(&sum, "0.21.2");
+    again[2] = &other;
+    let (ok, out) = vm.run_with("metrics/metrics.sh", &again);
+    assert!(ok, "{out}");
+    let env = std::fs::read_to_string(vm.path("root/etc/devbox/metrics.env")).unwrap();
+    assert_eq!(env, format!("KEY=\"ssh-ed25519 {other}\"\n"));
+    let calls = vm.calls();
+    assert_eq!((calls.matches("curl ").count(), calls.matches("useradd ").count()), (1, 1));
+
+    // What is not a key, a version or a checksum gets nowhere.
+    for (bad, said) in [
+        (["on", "ssh-rsa", HUB_KEY, "0.21.2", &sum, &sum, "u"], "not an ed25519 key"),
+        (["on", "ssh-ed25519", "AAAA\"\nX=1", "0.21.2", &sum, &sum, "u"], "not a key"),
+    ] {
+        let (ok, out) = vm.run_with("metrics/metrics.sh", &bad);
+        assert!(!ok && out.contains(said), "{out}");
+    }
+    for bad in [
+        ["metrics-install", "../../etc", "amd64", &sum],
+        ["metrics-install", "latest", "amd64", &sum],
+        ["metrics-install", "0.21.2", "amd64/../x", &sum],
+        ["metrics-install", "0.21.2", "amd64", "abc"],
+    ] {
+        let (ok, out) = vm.run_with("root/devbox-root", &bad);
+        assert!(!ok && out.contains("devbox-root: not a"), "{bad:?}: {out}");
+    }
+    assert_eq!(std::fs::read_to_string(vm.path("root/etc/devbox/metrics.env")).unwrap(), env);
+
+    // Off: the service, the files, the state and the user.
+    std::fs::create_dir_all(vm.path("root/var/lib/devbox-metrics")).unwrap();
+    let (ok, out) = vm.run_with("metrics/metrics.sh", &["off"]);
+    assert!(ok && out == "removed=yes\n", "{out}");
+    for gone in [
+        "usr/local/lib/devbox-metrics",
+        "var/lib/devbox-metrics",
+        "etc/devbox/metrics.env",
+        "etc/systemd/system/devbox-metrics.service",
+        "user",
+    ] {
+        assert!(!vm.path("root").join(gone).exists(), "{gone} is still there");
+    }
+    let calls = vm.calls();
+    assert!(calls.contains("systemctl disable --now devbox-metrics.service\n"), "{calls}");
+    assert!(calls.ends_with("userdel devbox-metrics\n"), "{calls}");
+    let (_, out) = vm.run_with("metrics/metrics.sh", &["state"]);
+    assert_eq!(out, "unit=no\ntaken=\n");
+    // And off where there is nothing is no failure.
+    assert!(vm.run_with("metrics/metrics.sh", &["off"]).0);
+}
+
+#[test]
+fn a_file_that_is_not_the_pinned_one_is_not_unpacked() {
+    let (vm, sum) = metrics_vm();
+    let lib = vm.path("root/usr/local/lib/devbox-metrics");
+    let wrong = "0".repeat(64);
+    let (ok, out) =
+        vm.run_with("root/devbox-root", &["metrics-install", "0.21.2", "amd64", &wrong]);
+    assert!(!ok, "{out}");
+    assert!(
+        out.contains("is not the file that was pinned") && out.contains("nothing was installed"),
+        "{out}"
+    );
+    assert!(!lib.join("0.21.2").exists() && !lib.join("current").exists());
+    assert_eq!(std::fs::read_dir(vm.path("tmp")).unwrap().count(), 0, "the download is gone");
+
+    // `on` with it: everything but the agent is in place, which is said with exit code 4.
+    let args = metrics_on(&wrong, "0.21.2");
+    let output = |args: &[&str]| vm.run_with("metrics/metrics.sh", args);
+    let (ok, out) = output(&args);
+    assert!(!ok && out.starts_with("version=\n"), "{out}");
+    assert!(vm.path("root/etc/systemd/system/devbox-metrics.service").exists());
+    assert!(!vm.calls().contains("systemctl restart"), "nothing to start");
+    // No download at all (a version GitHub does not have) goes the same way.
+    let (ok, out) = output(&metrics_on(&sum, "0.21.3"));
+    assert!(!ok && out.contains("version=\n") && out.contains("curl: (22)"), "{out}");
+    // Once the right file is there, the same call finishes the installation.
+    let (ok, out) = output(&metrics_on(&sum, "0.21.2"));
+    assert!(ok, "{out}");
+}
+
+#[test]
+fn versions_of_the_agent_are_kept_one_back_and_gone_back_to() {
+    let (vm, sum) = metrics_vm();
+    let lib = vm.path("root/usr/local/lib/devbox-metrics");
+    for old in ["0.19.0", "0.20.0"] {
+        vm.write(&format!("root/usr/local/lib/devbox-metrics/{old}/beszel-agent"), "#!/bin/sh\n");
+        let made =
+            Command::new("chmod").arg("755").arg(lib.join(old).join("beszel-agent")).status();
+        assert!(made.unwrap().success());
+    }
+    assert!(vm.run_with("root/devbox-root", &["metrics-use", "0.20.0"]).0);
+    let (ok, out) = vm.run_with("root/devbox-root", &["metrics-install", "0.21.2", "amd64", &sum]);
+    assert!(ok, "{out}");
+    assert_eq!(std::fs::read_link(lib.join("current")).unwrap(), Path::new("0.21.2"));
+    assert!(lib.join("0.20.0/beszel-agent").exists() && !lib.join("0.19.0").exists());
+    let (ok, out) = vm.run_with("root/devbox-root", &["metrics-use", "0.20.0"]);
+    assert!(ok, "{out}");
+    assert_eq!(std::fs::read_link(lib.join("current")).unwrap(), Path::new("0.20.0"));
+    let (ok, out) = vm.run_with("root/devbox-root", &["metrics-use", "0.19.0"]);
+    assert!(!ok && out.contains("beszel-agent 0.19.0 is not installed"), "{out}");
+    assert!(vm.run_with("root/devbox-root", &["metrics-restart"]).0);
+    assert!(vm.calls().ends_with("systemctl restart devbox-metrics.service\n"));
+}
+
+#[test]
+fn an_agent_somebody_else_installed_on_the_port_is_named_and_nothing_is_changed() {
+    let (vm, sum) = metrics_vm();
+    vm.write("root/listening", "LISTEN 0      4096               *:45876            *:*    users:((\"beszel-agent\",pid=812,fd=7))\n");
+    vm.write("root/proc/812/cgroup", "0::/system.slice/beszel-agent.service\n");
+    let (ok, out) = vm.run_with("metrics/metrics.sh", &metrics_on(&sum, "0.21.2"));
+    assert!(!ok, "{out}");
+    assert_eq!(out, "taken=beszel-agent.service beszel-agent 812\n");
+    assert_eq!(vm.calls(), "", "nothing was run");
+    assert!(!vm.path("root/etc/devbox").exists() && !vm.path("root/etc/systemd").exists());
+    let (_, out) = vm.run_with("metrics/metrics.sh", &["state"]);
+    assert_eq!(out, "unit=no\ntaken=beszel-agent.service beszel-agent 812\n");
+
+    // A program no unit started; and devbox's own agent, which is nobody else.
+    vm.write("root/proc/812/cgroup", "0::/user.slice/user-1000.slice/session-3.scope\n");
+    let (_, out) = vm.run_with("metrics/metrics.sh", &["state"]);
+    assert_eq!(out, "unit=no\ntaken=- beszel-agent 812\n");
+    vm.write("root/proc/812/cgroup", "0::/system.slice/devbox-metrics.service\n");
+    let (ok, out) = vm.run_with("metrics/metrics.sh", &metrics_on(&sum, "0.21.2"));
+    assert!(ok, "{out}");
+
+    // An agent that starts and says nothing: exit code 5.
+    vm.write("root/silent", "");
+    let (ok, out) = vm.run_with("metrics/metrics.sh", &metrics_on(&sum, "0.21.2"));
+    assert!(!ok && out == "version=0.21.2\nbanner=\n", "{out}");
+}

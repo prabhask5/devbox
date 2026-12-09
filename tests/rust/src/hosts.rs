@@ -226,25 +226,111 @@ pub fn host() -> FakeSystem {
         "ssh-ed25519 FAKEkeyFAKEkeyFAKEkey dev@laptop\n# a comment\n",
     );
     system.put("/run/secrets/wake", "FAKE-wake-password\n");
-    system.incus(|incus| {
-        incus.inside = Some(Box::new(|command: &[String]| {
-            let script = command.get(2).map_or_default(String::as_str);
-            if script.starts_with("id -u 'dev'") {
-                (0, "1000\n1000\n/home/dev\n".to_owned(), String::new())
-            } else if script.starts_with("id -u") {
-                (1, String::new(), "id: no such user\n".to_owned())
-            } else if script.contains("ssh_host_ed25519_key.pub")
-                && !script.contains("code_server=")
-            {
-                (0, "ssh-ed25519 AAAAFAKEVMHOSTKEY root@devbox\n".to_owned(), String::new())
-            } else if script.contains("echo \"code_server=") {
-                (0, VM_FINE.to_owned(), String::new())
-            } else {
-                (0, "done\n".to_owned(), String::new())
-            }
-        }));
-    });
+    system.incus(|incus| incus.inside = Some(Box::new(inside)));
     system
+}
+
+/// What programs run inside the VM of [`host`] answer.
+fn inside(command: &[String]) -> (i64, String, String) {
+    let script = command.get(2).map_or_default(String::as_str);
+    if script.starts_with("id -u 'dev'") {
+        (0, "1000\n1000\n/home/dev\n".to_owned(), String::new())
+    } else if script.starts_with("id -u") {
+        (1, String::new(), "id: no such user\n".to_owned())
+    } else if script.contains("ssh_host_ed25519_key.pub") && !script.contains("code_server=") {
+        (0, "ssh-ed25519 AAAAFAKEVMHOSTKEY root@devbox\n".to_owned(), String::new())
+    } else if script.contains("echo \"code_server=") {
+        (0, VM_FINE.to_owned(), String::new())
+    } else {
+        (0, "done\n".to_owned(), String::new())
+    }
+}
+
+/// A hub's public key: 32 bytes of 7 as an ed25519 key, and another of 8.
+pub const HUB_KEY: &str =
+    "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcH";
+/// See [`HUB_KEY`].
+pub const OTHER_HUB_KEY: &str =
+    "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgI";
+
+/// The metrics agent in the pretend VM: what is there, and how the next install goes.
+#[derive(Clone, Debug, Default)]
+pub struct Agent {
+    /// What else has the agent's port, as the script says it: `<unit> <program> <pid>`.
+    pub taken: Option<&'static str>,
+    /// GitHub cannot be reached.
+    pub no_download: bool,
+    /// The agent starts and does not answer.
+    pub silent: bool,
+    /// devbox's unit is there, with this key in its environment.
+    pub key: Option<String>,
+    /// The version that is installed.
+    pub version: Option<String>,
+    /// Whether the service runs.
+    pub active: bool,
+    /// How the script was called: `on`, `off`, `state`.
+    pub calls: Vec<String>,
+}
+
+/// Gives the VM of `system` a stand-in for `vm/metrics/metrics.sh`, which answers as the script
+/// does; everything else in the VM answers as before.
+pub fn agent(system: &FakeSystem, agent: Agent) -> Arc<Mutex<Agent>> {
+    let agent = Arc::new(Mutex::new(agent));
+    let state = Arc::clone(&agent);
+    let program = move |command: &[String]| {
+        let script = command.get(2).map_or_default(String::as_str);
+        if !script.starts_with("#!/bin/sh\n# devbox's metrics agent in the VM") {
+            return inside(command);
+        }
+        let mut agent = state.lock().unwrap();
+        let verb = command.get(4).map_or_default(String::as_str).to_owned();
+        agent.calls.push(verb.clone());
+        let taken = agent.taken.unwrap_or_default();
+        match verb.as_str() {
+            "on" if agent.taken.is_some() => (3, format!("taken={taken}\n"), String::new()),
+            "on" => {
+                assert_eq!(command.len(), 11, "on <kind> <key> <version> <sha> <sha> <unit>");
+                assert!(command[10].starts_with("# devbox's metrics agent"), "the unit");
+                agent.key = Some(format!("{} {}", command[5], command[6]));
+                if agent.no_download && agent.version.is_none() {
+                    let why = "curl: (6) Could not resolve host: github.com\n";
+                    return (4, "version=\n".to_owned(), why.to_owned());
+                }
+                agent.version.get_or_insert_with(|| command[7].clone());
+                let version = agent.version.clone().unwrap_or_default();
+                agent.active = true;
+                if agent.silent {
+                    (5, format!("version={version}\nbanner=\n"), String::new())
+                } else {
+                    let said = format!("version={version}\nbanner=SSH-2.0-beszel_{version}\n");
+                    (0, said, String::new())
+                }
+            }
+            "off" => {
+                (agent.key, agent.version, agent.active) = (None, None, false);
+                (0, "removed=yes\n".to_owned(), String::new())
+            }
+            "state" if agent.key.is_none() => {
+                (0, format!("unit=no\ntaken={taken}\n"), String::new())
+            }
+            "state" => {
+                let version = agent.version.clone().unwrap_or_default();
+                let active = if agent.active { "active" } else { "inactive" };
+                let banner = if agent.active && !agent.silent {
+                    format!("SSH-2.0-beszel_{version}")
+                } else {
+                    String::new()
+                };
+                let said = format!(
+                    "unit=yes\nactive={active}\nversion={version}\nbanner={banner}\ntaken={taken}\n"
+                );
+                (0, said, String::new())
+            }
+            other => (2, String::new(), format!("usage: metrics … (got {other})\n")),
+        }
+    };
+    system.incus(|incus| incus.inside = Some(Box::new(program)));
+    agent
 }
 
 /// The same server with Dokploy: its Traefik watches a directory of dynamic configuration.

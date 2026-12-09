@@ -61,6 +61,23 @@ Besides the standard library: `serde`, `serde_json`, `toml`, `thiserror` and `ar
 
 The crates are versioned on their own, apart from devbox's releases. While they are `0.x`, a minor version may break the API: pin `devbox-core = "0.<minor>"`. Breaking changes are named in the release notes.
 
+**0.8.0** (the metrics agent in the VM). Nothing was removed or changed; a struct literal of `UpOptions` or `HostConfig` without `..Default::default()` needs the new field.
+
+| Added | |
+|---|---|
+| `devbox_core::metrics` | the module: Beszel's agent in the VM, as `devbox-metrics.service` |
+| `metrics::Setting` | `Keep` (the default: as it is), `On(String)` (the hub's public key), `Off` (remove it) |
+| `UpOptions::metrics` | a `Setting`; `devbox up`'s `--metrics-key` and `--no-metrics` |
+| `metrics::PORT` | `45876`, the agent's TCP port on the VM's address |
+| `metrics::VERSION`, `metrics::CHECKSUMS`, `metrics::checksum(arch)` | the pinned version of Beszel's agent, and the SHA-256 of its archive for `amd64` and `arm64` |
+| `metrics::SERVICE`, `metrics::UNIT_PATH`, `metrics::LIB`, `metrics::UNIT` | the unit's name, its file in the VM, the directory of the agent's versions there, and the unit's text |
+| `metrics::configured(sys, &Paths) -> Option<String>` | the hub's key this host is set up with, or `None`: whether metrics are on |
+| `metrics::public_key(text) -> Result<String, String>` | the check `up` makes: one ed25519 public key, returned without its comment, or what is wrong |
+| `metrics::banner_version(line)`, `metrics::newer(a, b)` | the version in the agent's greeting `SSH-2.0-beszel_<version>`; whether one version is newer than another |
+| `config::Metrics`, `HostConfig::metrics` | `[metrics] key` of `devbox.toml`; `None`, and not written, without a key |
+
+`status --json` has `metrics` (`port`, `pinned`, `version`, `state`, `problem`) and `doctor --json` the check `metrics` on a host with a key, and neither without one. A release of devbox from before 0.8.0 leaves `[metrics]` out when it writes `devbox.toml`: `metrics::configured` is then `None`, `up` with `Setting::On` on a host whose installed release is that old says so in `UpReport::notices` and names `devbox update`, and the next `up` from 0.8.0 on writes the key again.
+
 **0.7.0** (devbox sets up its own things and asks for what it needs):
 
 | Removed | Instead |
@@ -87,5 +104,6 @@ Without embedding anything:
 
 - `https://<code host>/__devbox/health` and `/__devbox/status` ([sleep-and-wake.md](sleep-and-wake.md)); the health strings do not change.
 - `devbox status --json` and `devbox doctor --json`.
+- With a metrics agent (`devbox up --metrics-key`): Beszel's agent on TCP 45876 of the VM's address (`vm.address` in `devbox.toml`), which lets in the hub whose public key is `metrics.key` there. It does not answer while the VM sleeps.
 - The config files ([configuration.md](configuration.md)), with their types in `devbox_core::config`.
 - For backups: `/etc/devbox/` and `/var/lib/devbox/gateway/` are what identifies a devbox (config, secrets, the SSH host key and the keys let in). The VM's disk can be rebuilt with `devbox up`; what is in it is yours to back up.

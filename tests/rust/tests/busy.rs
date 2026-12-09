@@ -185,6 +185,41 @@ fn rexs_connections_and_programs_without_a_terminal_do_not_count() {
     assert_eq!(json(&system)["busy"], false);
 }
 
+/// The hub asks the metrics agent every minute, over the agent's own SSH server. The agent is a
+/// system service: it and what it starts have no terminal and are in no Rex terminal's cgroup,
+/// so a VM that is only watched is idle, and sleeps.
+#[test]
+fn the_metrics_agent_being_asked_by_its_hub_keeps_nothing_awake() {
+    let system = vm();
+    let service = "0::/system.slice/devbox-metrics.service\n";
+    // The agent with a connection of the hub's open, and a program it runs for an answer.
+    for (pid, comm, argv) in [
+        (700, "beszel-agent", &["/usr/local/lib/devbox-metrics/current/beszel-agent"][..]),
+        (7001, "systemctl", &["systemctl", "list-units", "--type=service"][..]),
+    ] {
+        system.put(
+            &format!("/proc/{pid}/stat"),
+            format!("{pid} ({comm}) R {} 700 700 0 -1 4194560 100 0 0 0 9000 4000 0 0 20 0 9 0 100 1000 100\n", if pid == 700 { 1 } else { 700 }),
+        );
+        system.put(&format!("/proc/{pid}/cgroup"), service);
+        system.put(&format!("/proc/{pid}/cmdline"), argv.join("\0") + "\0");
+    }
+    let found = json(&system);
+    assert_eq!(
+        (found["busy"].clone(), found["reasons"].clone(), found["programs"].clone()),
+        (false.into(), serde_json::json!([]), serde_json::json!([])),
+        "{found}"
+    );
+    // Beside a waiting shell of the owner's it changes nothing either, and what does keep the
+    // VM awake is still the only thing named.
+    rex_shell(&system, 1, 1000, 1000);
+    assert_eq!(json(&system)["busy"], false);
+    terminal(&system, 3, 1500, Some((1501, "cargo")));
+    let found = json(&system);
+    assert_eq!(found["busy"], true);
+    assert_eq!(names(&found), ["cargo"], "{found}");
+}
+
 #[test]
 fn the_dotfiles_decide_what_counts() {
     let system = vm();

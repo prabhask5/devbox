@@ -517,6 +517,41 @@ fn gateway_settings(c: &Context, host: &Host, settings: &mut Value) {
     }
 }
 
+/// The `[metrics]` section: the hub's key as the options say, else as it is. A key that
+/// `devbox.toml` lacks and `up` remembers installing an agent for in this VM is written again:
+/// a release from before the metrics agent leaves it out when it writes the file.
+fn metrics_setting(
+    c: &Context,
+    host: &Host,
+    instance: &str,
+    user: &str,
+    settings: &mut Value,
+) -> Result<(), SetupError> {
+    use crate::metrics::{Setting, public_key};
+    match &c.options.metrics {
+        Setting::On(given) => match public_key(given) {
+            Ok(key) => settings["metrics"] = json!({"key": key}),
+            Err(why) => return fail(format!("--metrics-key: {why}.")),
+        },
+        Setting::Off => {
+            if let Some(settings) = settings.as_object_mut() {
+                settings.remove("metrics");
+            }
+        }
+        Setting::Keep => {
+            let record = &host.remembered;
+            let same_vm = record["instance"] == json!(instance) && record["user"] == json!(user);
+            let remembered = record["metrics"]["key"].as_str().filter(|_| same_vm);
+            if let Some(key) = remembered.filter(|key| public_key(key).as_deref() == Ok(*key))
+                && settings["metrics"]["key"].is_null()
+            {
+                settings["metrics"] = json!({"key": key});
+            }
+        }
+    }
+    Ok(())
+}
+
 /// What the host is to be like: the options, where given; else what is there; else the default.
 fn desired(c: &Context, host: &Host) -> Result<Desired, SetupError> {
     let was = |keys: &[&str]| -> Option<String> {
@@ -597,6 +632,7 @@ fn desired(c: &Context, host: &Host) -> Result<Desired, SetupError> {
     }
     gateway_settings(c, host, &mut settings);
     built(c, host, &user, &mut settings["provision"])?;
+    metrics_setting(c, host, &instance, &user, &mut settings)?;
     let resolved = match config::host("devbox.toml", &files::host_config(&settings)) {
         Ok(parsed) => serde_json::to_value(parsed.value).unwrap_or(Value::Null),
         Err(error) => {
@@ -1026,6 +1062,7 @@ fn inside(
     if github_token_missing {
         step.say(NO_TOKEN);
     }
+    metrics(c, host, desired, same_vm, &mut step);
 
     let mut dotfiles = Step::new(6, "Dotfiles");
     match dotfiles_url {
@@ -1045,6 +1082,46 @@ fn inside(
         ),
     }
     Ok((step, dotfiles, vm_devbox))
+}
+
+/// The rest of step 5: the metrics agent, when a hub's key is set (ARCHITECTURE.md § In the VM).
+/// Without a key and without an agent to remove, nothing is said.
+fn metrics(c: &Context, host: &Host, desired: &Desired, same_vm: bool, step: &mut Step) {
+    use crate::metrics::{PORT, Setting, VERSION, short, stamp};
+    let name = &desired.instance;
+    let record = if same_vm { &host.remembered["metrics"] } else { &Value::Null };
+    let Some(key) = desired.config["metrics"]["key"].as_str() else {
+        // Removed from a VM that has one, or may have: it was set, or `up` remembers it.
+        let was_set =
+            host.existing.as_ref().is_some_and(|config| !config["metrics"]["key"].is_null());
+        if c.options.metrics == Setting::Off && (was_set || !host.remembered["metrics"].is_null()) {
+            step.act(
+                format!("- metrics: remove the agent from {name}, with its service, its user and its state"),
+                Action::Metrics(None),
+            );
+        }
+        return;
+    };
+    let asleep = host.instance.as_ref().is_some_and(|found| found.status != "Running");
+    let same = record["stamp"] == json!(stamp(key));
+    let about = format!("for the hub's key {}", short(key));
+    if same && record["state"] == json!("installed") {
+        step.say(format!("up to date: the metrics agent in {name}, on port {PORT}, {about}"));
+    } else if same && c.options.keep_asleep && asleep {
+        // What kept it from being installed is looked at again when somebody is there, or the
+        // VM is up anyway: not by waking it every morning.
+        step.say(format!(
+            "metrics: the agent is not installed yet ({}); {name} sleeps and is not woken for another try",
+            record["why"].as_str().unwrap_or("the last try failed")
+        ));
+    } else {
+        step.act(
+            format!(
+                "+ metrics: Beszel's agent {VERSION} in {name} as devbox-metrics.service, on port {PORT}, {about}"
+            ),
+            Action::Metrics(Some(key.to_owned())),
+        );
+    }
 }
 
 /// The address the gateway's connections to the VM come from: the host's own on the VM's bridge.

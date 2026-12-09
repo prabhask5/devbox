@@ -153,6 +153,22 @@ pub fn down(system: &dyn System, options: &DownOptions) -> Result<DownReport, Se
         }
     }
 
+    // The metrics agent, when this host has one: out of a VM that runs. One that sleeps is not
+    // woken for it.
+    let metrics = !settings["metrics"]["key"].is_null() || !record["metrics"].is_null();
+    if let (Some((name, instance)), true, false) = (&found, metrics, deleted) {
+        let running = instance.status == "Running";
+        if running && !pass.real {
+            pass.done.push(format!("remove the metrics agent from {name}"));
+        } else if running && vm::metrics_gone(&incus, name)? {
+            pass.done.push(format!(
+                "removed the metrics agent from {name}: its service, its user and its state"
+            ));
+        } else {
+            pass.done.push(format!("{name} is not running: the metrics agent stays in it, where it answers nobody without the hub's private key"));
+        }
+    }
+
     // Before the config goes, which is what says that the VM is devbox's.
     if let Some((name, instance)) = ours {
         the_vm(&mut pass, &incus, paths, name, instance, deleted)?;

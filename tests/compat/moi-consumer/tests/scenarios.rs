@@ -205,6 +205,46 @@ fn moi_drives_up_status_doctor_and_down_through_its_own_host() {
     assert_eq!(moi.machine.files(), before);
 }
 
+/// moi's hub watches the VM through the metrics agent devbox installs: moi gives the hub's
+/// public key, and reads where the agent listens, which version is pinned and whether it is on.
+#[test]
+fn moi_turns_the_metrics_agent_on_for_its_hub_and_off_again() {
+    use devbox_core::metrics::{self, Setting};
+    const HUB: &str =
+        "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcH";
+    let moi = server();
+    let system = OnMoi(&moi);
+    let paths = setup::Paths::default();
+    let options = UpOptions {
+        domain: Some("example.com".to_owned()),
+        wake_password: Some(SecretString::new("FAKE-wake-password")),
+        ..UpOptions::default()
+    };
+    assert_eq!(options.metrics, Setting::Keep, "as it is, unless moi says otherwise");
+    setup::up(&system, &options, &mut Yes).unwrap();
+    assert_eq!(metrics::configured(&system, &paths), None);
+
+    let on = UpOptions { metrics: Setting::On(format!("{HUB} moi-hub")), ..UpOptions::default() };
+    assert_eq!(setup::up(&system, &on, &mut Yes).unwrap().outcome, Outcome::Applied);
+    assert_eq!(metrics::configured(&system, &paths).as_deref(), Some(HUB));
+    assert_eq!(metrics::public_key(&format!("{HUB} moi-hub")).as_deref(), Ok(HUB));
+    // What moi's hub and firewall need: the port in the VM, and the version it will meet.
+    assert_eq!((metrics::PORT, metrics::SERVICE), (45876, "devbox-metrics.service"));
+    assert!(metrics::checksum("amd64").is_some() && metrics::checksum("arm64").is_some());
+    assert!(!metrics::newer(metrics::VERSION, metrics::VERSION));
+    let version = format!("SSH-2.0-beszel_{}", metrics::VERSION);
+    assert_eq!(metrics::banner_version(&version), Some(metrics::VERSION));
+    let status = setup::status(&system, &StatusOptions::default()).unwrap();
+    assert!(render::json(&status).contains("\"metrics\""), "{}", render::json(&status));
+
+    // The restore's call keeps it; moi's own takes it away.
+    let again = setup::up(&system, &UpOptions::default(), &mut Yes).unwrap();
+    assert_eq!(again.outcome, Outcome::Unchanged);
+    let off = UpOptions { metrics: Setting::Off, ..UpOptions::default() };
+    assert_eq!(setup::up(&system, &off, &mut Yes).unwrap().outcome, Outcome::Applied);
+    assert_eq!(metrics::configured(&system, &paths), None);
+}
+
 #[test]
 fn the_other_library_crates_take_the_same_host() {
     let moi = server();

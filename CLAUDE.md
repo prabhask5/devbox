@@ -38,7 +38,7 @@ Five shapes cross Go and Rust: `gateway.toml`, `devbox busy --json`, `devbox wak
 cmd/devbox-gateway/   the gateway's main
 internal/             gateway, incus, config, sys, httpx, password, secret (the SSH relay moves to sshrelay)
 crates/               devbox-cli (the `devbox` binary), devbox-core, devbox-sync, devbox-context
-crates/devbox-core/vm/   what is installed into the VM, embedded in the CLI: installer, units, cloud-init
+crates/devbox-core/vm/   what is installed into the VM, embedded in the CLI: installer, units, cloud-init; vm/metrics is the metrics agent's, outside the bundle
 web/gateway-ui/       the boot screen
 install.sh            installs the devbox command on a host from a release
 docs/  tests/  scripts/
@@ -83,6 +83,8 @@ Rules:
 Recorded with the evidence and the version it was checked against. Re-check when the program changes; a wrong assumption here is a bug no test of ours catches.
 
 **Rex** (1.0.1, iOS app 1.0.0, measured 2026-12-03; the client and server checked in `tests/container` 2026-12-04): everything is in ARCHITECTURE.md § Outside programs, as measured. The parts the design leans on: the app uses one SSH connection with two non-pty `exec` channels running `rex __internal dial-stdio`, no forwarding; it closes the connection within about 10 s of being backgrounded and reconnects within 1 s of being foregrounded, never in the background; during a held wake it shows "Reconnecting" and waits at least 60 s; Rex terminals are real ptys under `rex server run`, whose `tpgid` names the foreground program. From its docs (not yet checked against the app): config in `~/.config/rex/init.lua` (Lua 5.1, `rex config reload`), actions with `rex.action{…}`, events wrapped as `session_event` > `block_event`; the fields of a program status `record` are undocumented, and there is no `rex://` deep link. Checked on the owner's VM (2026-12-07): an action's `keywords` is one string of words, and a table makes `rex config reload` refuse the whole file, so none of its actions load. Seen there too (2026-12-08): each terminal's processes are in a cgroup of their own, `rex.service/terminal-<id>`, detached ones included, and the server in `rex.service/server`; `devbox busy` leans on it.
+
+**Beszel** agent (0.21.2, 2026-12-09, in a container with systemd; not in a VM): one static binary from GitHub's releases of `henrygd/beszel`; an SSH server on port 45876 that lets in the hub's key from `KEY`; it greets a connection with `SSH-2.0-beszel_<version>` before any key, which is the check devbox uses (not `beszel-agent health`, and `beszel-agent update` is never run). It runs under `devbox-metrics.service`'s protections and without Docker. The rest is in ARCHITECTURE.md § Outside programs. **To raise the pin**: change `VERSION` and both `CHECKSUMS` in `crates/devbox-core/src/metrics.rs` (the SHA-256 of each `beszel-agent_linux_<arch>.tar.gz`, computed from the downloaded file and compared with the release's checksums file), run the new agent once as the Beszel paragraph there describes, and update both paragraphs' version and date. Nothing else: the pin is in no file the provisioning fingerprint covers, so no VM is woken for it, and `devbox maintain` brings the new version.
 
 **ntfy** (iOS, 2026-12-03): publishing again with the same `X-Sequence-ID` leaves two notifications instead of replacing the first. So the "devbox is ready" message has a sequence ID of its own, and the waking one is cleared just before it.
 

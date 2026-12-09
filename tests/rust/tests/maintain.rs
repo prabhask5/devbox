@@ -27,6 +27,10 @@ struct Vm {
     npm: BTreeMap<&'static str, String>,
     npm_upgrade: BTreeMap<&'static str, String>,
     root_calls: Vec<String>,
+    /// The metrics agent: the version `current` points to, when its unit is there.
+    metrics: Option<String>,
+    /// The download of the metrics agent fails.
+    metrics_offline: bool,
 }
 
 #[allow(clippy::unnecessary_wraps)] // what a program handler returns
@@ -70,13 +74,20 @@ fn machine(vm: Vm) -> (FakeSystem, Arc<Mutex<Vm>>) {
                 }
                 ok("")
             }
-            "code-server-fetch" | "code-server-restart" => ok(""),
+            "code-server-fetch" | "code-server-restart" | "metrics-restart" => ok(""),
             "code-server-install" => {
                 vm.installed.insert("code-server", c.args[3].clone());
                 ok("")
             }
             "rex-install" => {
                 vm.installed.insert("rex", c.args[3].clone());
+                ok("")
+            }
+            "metrics-install" if vm.metrics_offline => {
+                failed("devbox-root: curl: (6) Could not resolve host: github.com")
+            }
+            "metrics-install" | "metrics-use" => {
+                vm.metrics = Some(c.args[3].clone());
                 ok("")
             }
             other => panic!("devbox-root {other}"),
@@ -97,6 +108,7 @@ fn machine(vm: Vm) -> (FakeSystem, Arc<Mutex<Vm>>) {
             ok("{\"status\":\"alive\"}")
         }
     });
+    metrics_agent(&system, &vm);
     let state = Arc::clone(&vm);
     system.program("rex", move |c: &Command| {
         let vm = state.lock().unwrap();
@@ -122,6 +134,27 @@ fn machine(vm: Vm) -> (FakeSystem, Arc<Mutex<Vm>>) {
         ok(&serde_json::json!({"dependencies": deps}).to_string())
     });
     (system, vm)
+}
+
+/// The metrics agent of the pretend VM: where `current` points, and what it answers.
+fn metrics_agent(system: &FakeSystem, vm: &Arc<Mutex<Vm>>) {
+    let state = Arc::clone(vm);
+    system.program("readlink", move |c: &Command| {
+        assert_eq!(c.args, ["/usr/local/lib/devbox-metrics/current"]);
+        let vm = state.lock().unwrap();
+        vm.metrics.as_ref().filter(|v| !v.is_empty()).map_or_else(|| failed(""), |v| ok(v))
+    });
+    let state = Arc::clone(vm);
+    system.program("bash", move |c: &Command| {
+        assert_eq!(c.args.last().map(String::as_str), Some("45876"), "the agent's banner");
+        let vm = state.lock().unwrap();
+        let running = vm.metrics.clone().unwrap_or_default();
+        if vm.broken.contains(&running) {
+            failed("")
+        } else {
+            ok(&format!("SSH-2.0-beszel_{running}\r"))
+        }
+    });
 }
 
 fn installed(rex: &str, code_server: &str) -> Vm {
@@ -270,4 +303,101 @@ fn nothing_newer_means_nothing_is_restarted() {
     assert_eq!(names, ["packages", "code-server"]);
     assert_eq!(state.lock().unwrap().root_calls, ["upgrade"]);
     assert!(!system.ran().iter().any(|c| c.program == "rex"));
+}
+
+const UNIT: &str = "/etc/systemd/system/devbox-metrics.service";
+
+/// A VM with the metrics agent's unit, and this version of the agent ("" for none yet).
+fn with_agent(version: &str) -> (FakeSystem, Arc<Mutex<Vm>>) {
+    let mut vm = installed("1.0.1", "4.104.1");
+    vm.metrics = Some(version.to_owned());
+    let (system, state) = machine(vm);
+    system.put(UNIT, devbox_core::metrics::UNIT);
+    (system, state)
+}
+
+#[test]
+fn the_metrics_agent_is_brought_to_the_pinned_version() {
+    let pinned = devbox_core::metrics::VERSION;
+    let sha = devbox_core::metrics::checksum("amd64").unwrap();
+    for before in ["0.20.0", ""] {
+        let (system, state) = with_agent(before);
+        let (code, report) = maintain(&system, &[]);
+        assert_eq!(code, ExitCode::SUCCESS, "{report:#}");
+        let was = if before.is_empty() { Value::Null } else { before.into() };
+        assert_eq!(
+            report["versions"]["beszel-agent"],
+            serde_json::json!({"after": pinned, "before": was})
+        );
+        // The version and its checksum are this program's; devbox-root makes the address.
+        assert_eq!(
+            state.lock().unwrap().root_calls,
+            [
+                "upgrade".to_owned(),
+                format!("metrics-install {pinned} amd64 {sha}"),
+                "metrics-restart".to_owned()
+            ]
+        );
+        let steps = report["steps"].as_array().unwrap();
+        assert!(
+            steps.iter().any(|s| s["name"] == "metrics agent check" && s["detail"] == "answers"),
+            "{report:#}"
+        );
+    }
+
+    // At the pin, or past it: nothing is fetched and nothing restarted.
+    for at in [pinned, "99.0.0"] {
+        let (system, state) = with_agent(at);
+        let (_, report) = maintain(&system, &[]);
+        assert_eq!(
+            report["versions"]["beszel-agent"],
+            serde_json::json!({"after": at, "before": at})
+        );
+        assert_eq!(state.lock().unwrap().root_calls, ["upgrade"]);
+    }
+
+    // A VM without the agent's unit hears nothing of it.
+    let (system, state) = machine(installed("1.0.1", "4.104.1"));
+    let (_, report) = maintain(&system, &[]);
+    assert!(!report.to_string().contains("etrics") && !report.to_string().contains("beszel"));
+    assert_eq!(state.lock().unwrap().root_calls, ["upgrade"]);
+    assert!(!system.ran().iter().any(|c| c.program == "readlink" || c.program == "bash"));
+}
+
+#[test]
+fn a_metrics_agent_that_does_not_answer_after_the_update_is_put_back() {
+    let pinned = devbox_core::metrics::VERSION;
+    let (system, state) = with_agent("0.20.0");
+    state.lock().unwrap().broken = vec![pinned.to_owned()];
+    let (code, report) = maintain(&system, &[]);
+    assert_eq!(code, ExitCode::from(1));
+    assert_eq!(report["rolled_back"], serde_json::json!(["metrics agent"]));
+    assert_eq!(
+        report["versions"]["beszel-agent"],
+        serde_json::json!({"after": "0.20.0", "before": "0.20.0"})
+    );
+    let calls = state.lock().unwrap().root_calls.clone();
+    assert!(
+        calls.ends_with(&["metrics-use 0.20.0".to_owned(), "metrics-restart".to_owned()]),
+        "{calls:?}"
+    );
+    let steps = report["steps"].as_array().unwrap();
+    let check = steps.iter().find(|s| s["name"] == "metrics agent check").unwrap();
+    assert_eq!(check["detail"], "the new version did not answer; back to 0.20.0");
+}
+
+#[test]
+fn a_metrics_agent_that_cannot_be_downloaded_is_said_and_tried_again_next_time() {
+    let (system, state) = with_agent("");
+    state.lock().unwrap().metrics_offline = true;
+    let (code, report) = maintain(&system, &[]);
+    assert_eq!(code, ExitCode::from(1));
+    let steps = report["steps"].as_array().unwrap();
+    let step = steps.iter().find(|s| s["name"] == "metrics agent").unwrap();
+    assert!(step["detail"].as_str().unwrap().contains("Could not resolve host"), "{step}");
+    assert_eq!(report["rolled_back"], serde_json::json!([]));
+    state.lock().unwrap().metrics_offline = false;
+    let (code, report) = maintain(&system, &["--force"]);
+    assert_eq!(code, ExitCode::SUCCESS, "{report:#}");
+    assert_eq!(report["versions"]["beszel-agent"]["after"], devbox_core::metrics::VERSION);
 }

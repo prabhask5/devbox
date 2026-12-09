@@ -1,0 +1,57 @@
+# devbox's metrics agent: Beszel's agent (beszel.dev), which a hub on the server asks for the
+# VM's numbers. It is an SSH server that lets in one key, the hub's, and calls nobody itself.
+# Installed by `devbox up --metrics-key`, removed by `devbox up --no-metrics` and `devbox down`.
+[Unit]
+Description=devbox metrics agent (Beszel)
+Documentation=https://beszel.dev
+After=network.target
+# No binary, nothing to start: a download that failed is tried again by `devbox maintain`.
+ConditionPathExists=/usr/local/lib/devbox-metrics/current/beszel-agent
+# Started again however often it ends: when the VM runs out of memory the kernel ends it early.
+StartLimitIntervalSec=0
+
+[Service]
+User=devbox-metrics
+Group=devbox-metrics
+# KEY, the hub's public key: written by `devbox up`, which checked it.
+EnvironmentFile=/etc/devbox/metrics.env
+Environment=LISTEN=45876
+Environment=DATA_DIR=/var/lib/devbox-metrics
+# A virtual disk has no health to read: empty turns that off.
+Environment=SMART_DEVICES=
+# `devbox maintain` looks after the packages.
+Environment=PACKAGE_UPDATES_INTERVAL=0
+ExecStart=/usr/local/lib/devbox-metrics/current/beszel-agent
+Restart=always
+RestartSec=5
+StateDirectory=devbox-metrics
+StateDirectoryMode=0700
+UMask=0077
+
+# It reads the machine and writes its own state, nothing else. Docker's socket and the journal
+# come from its groups.
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+ProtectSystem=strict
+ProtectHome=read-only
+PrivateTmp=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectKernelLogs=yes
+ProtectKernelModules=yes
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+KeyringMode=private
+RemoveIPC=yes
+
+[Install]
+WantedBy=multi-user.target

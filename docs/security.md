@@ -9,6 +9,7 @@ devbox puts a machine with your code, your credentials and your agents on the in
 | Gateway, HTTP (`code.<domain>`) | the internet, through your Traefik; the listener itself only from Traefik's network | Health, status and the event stream are open and hold no secrets. Waking needs the wake password. Everything passed on to the VM needs code-server's own password |
 | Gateway, SSH (port 2222 on the host) | the internet, through your router's forward | SSH public-key authentication against `/etc/devbox/authorized_keys`, with deadlines, rate limits and bans before it; only an authenticated connection wakes or reaches the VM ([ssh.md](ssh.md)) |
 | VM: code-server, sshd | the gateway only; the host firewall allows nothing else in | code-server's password; for sshd, the gateway's key, accepted only from the host's bridge address |
+| VM: the metrics agent (port 45876), only with `devbox up --metrics-key` | whatever on the host can reach the VM's address; devbox opens nothing for it | Beszel's agent is an SSH server that lets in one key, the hub's, whose public half you gave; to anybody else it says its version and nothing more. Its user is in the `docker` group, and so as good as root **in the VM**, as your own user is; the program, its unit and the key are root's files, which that user cannot change |
 | Incus socket | the gateway | It is as good as root on the host, so the gateway's Incus client refuses every call but the few it needs: read the instance, read and change its state, wait for an operation |
 
 `devbox up` never loosens a firewall rule that is there, and `devbox doctor` warns when the VM can reach the host's private networks.
@@ -39,6 +40,7 @@ Secrets are never in logs, `--json` output, status endpoints, the generated cont
 - Dependencies are few, pinned by lockfile, and checked on every pull request for known vulnerabilities (`govulncheck`, `cargo deny`, `pnpm audit`) and for licenses.
 - GitHub Actions are pinned by commit.
 - Every file of a release has a checksum and a build provenance attestation. `install.sh` checks the checksum.
+- The metrics agent is Beszel's release at a version pinned in `devbox`, with the SHA-256 of its archive for each architecture: a download that is not that file is not unpacked, and the agent never updates itself.
 
 ## Agents
 

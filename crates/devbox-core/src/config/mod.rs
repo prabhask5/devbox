@@ -69,6 +69,17 @@ pub struct HostConfig {
     pub provision: Provision,
     /// Where devbox reports what it does by itself.
     pub monitor: Monitor,
+    /// The metrics agent in the VM; absent when there is none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub metrics: Option<Metrics>,
+}
+
+/// The metrics agent in the VM (Beszel's, `devbox-metrics.service`), set with
+/// `devbox up --metrics-key`.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+pub struct Metrics {
+    /// The hub's public key, which the agent lets in: `ssh-ed25519 <key>`, without a comment.
+    pub key: String,
 }
 
 /// Where devbox reports what it does by itself.
@@ -524,6 +535,7 @@ const HOST: Kind = Kind::Table(&[
         D::Table,
     ),
     Field::or("monitor", Kind::Table(&[Field::optional("updates_url", string(&URL))]), D::Table),
+    Field::optional("metrics", Kind::Table(&[Field::required("key", string(&NONEMPTY))])),
 ]);
 
 const GATEWAY: Kind = Kind::Table(&[
@@ -697,6 +709,17 @@ const DOTFILES: Kind = Kind::Table(&[
 pub fn host(name: &str, text: &str) -> Result<Parsed<HostConfig>, ConfigError> {
     parse(name, text, &HOST, |file| {
         let domain = file.get("domain").and_then(Value::as_str).unwrap_or_default().to_owned();
+        // It ends up in a unit's environment in the VM: one checked key, and nothing around it.
+        let key =
+            file.get("metrics").and_then(|metrics| metrics.get("key")).and_then(Value::as_str);
+        if let Some(key) = key
+            && crate::metrics::public_key(key).as_deref() != Ok(key)
+        {
+            return vec![Problem {
+                path: "metrics.key".to_owned(),
+                message: "expected one ed25519 public key, as `ssh-ed25519 <key>` without a comment; set it with `devbox up --metrics-key`".to_owned(),
+            }];
+        }
         let Some(Value::Object(hosts)) = file.get_mut("hosts") else { return Vec::new() };
         for (app, label) in [("code", "code"), ("ssh", "devbox")] {
             hosts.entry(app).or_insert_with(|| Value::String(format!("{label}.{domain}")));
