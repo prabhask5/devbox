@@ -1,48 +1,15 @@
 //! `devbox up` and `devbox down` on a machine that exists only in memory: what is planned
 //! (golden files in `tests/fixtures/setup/`, rewritten with `UPDATE_GOLDEN=1`), what is done to
-//! Incus and to the host's files, that doing it twice changes nothing, and that `down` puts
-//! everything back.
+//! Incus and to the host's files, that doing it twice changes nothing, and that `down` removes
+//! what `up` made and nothing else.
 
 use std::collections::BTreeMap;
 use std::process::ExitCode;
 
 use devbox_core::fake::{FakeInstance, FakeSystem};
 use devbox_core::system::{Output, System};
-use devbox_tests::hosts::{VM_FINE, dokploy, host};
+use devbox_tests::hosts::{VM_FINE, dokploy, hand_made, host, stranger, v2_12_0};
 use serde_json::{Value, json};
-
-/// The anonymized adoption host: a hand-built VM that is running, starts with the host and
-/// takes daily snapshots, a Traefik route straight to it, and firewall rules for two ports.
-fn adoption() -> FakeSystem {
-    let system = dokploy();
-    let fixture = |name: &str| devbox_tests::read(&format!("tests/fixtures/hosts/adoption/{name}"));
-    system.put("/etc/dokploy/traefik/dynamic/devbox.yml", fixture("devbox.yml"));
-    system.put("/etc/host-firewall/rules4.txt", fixture("rules4.txt"));
-    system.incus(|incus| {
-        let vm = FakeInstance::stopped()
-            .running()
-            .config("limits.cpu", "3")
-            .config("limits.memory", "5GiB")
-            .config("boot.autostart", "true")
-            .config("snapshots.schedule", "@daily")
-            .config("snapshots.expiry", "7d")
-            .device(
-                "eth0",
-                &[
-                    ("ipv4.address", "10.77.0.10"),
-                    ("name", "eth0"),
-                    ("network", "incusbr0"),
-                    ("type", "nic"),
-                ],
-            )
-            .device(
-                "root",
-                &[("path", "/"), ("pool", "default"), ("size", "60GiB"), ("type", "disk")],
-            );
-        incus.instances.insert("devbox".to_owned(), vm);
-    });
-    system
-}
 
 fn devbox(system: &FakeSystem, args: &[&str]) -> (ExitCode, String, String) {
     let (mut out, mut err) = (Vec::new(), Vec::new());
@@ -80,29 +47,11 @@ fn plan(system: &FakeSystem, name: &str, args: &[&str]) -> String {
 }
 
 const FRESH: [&str; 4] = ["--domain", "example.com", "--wake-password-file", "/run/secrets/wake"];
-const ADOPT: [&str; 4] = ["--adopt", "--domain", "example.com", "--kuma-monitor"];
 
 #[test]
 fn the_plan_for_a_fresh_host_with_dokploy() {
     let out = plan(&dokploy(), "plan-fresh.txt", &["--domain", "example.com"]);
     assert!(out.contains(" 4. Incus instance\n    + create devbox: images:ubuntu/26.04/cloud, 3 CPU, 5GiB memory, 60GiB disk, 10.77.0.10 on incusbr0"), "{out}");
-}
-
-#[test]
-fn the_plan_for_adopting_a_host_that_runs_a_vm_already() {
-    let mut args = ADOPT.to_vec();
-    args.extend(["Devbox", "--dotfiles", "git@github.com:dev/dotfiles"]);
-    let out = plan(&adoption(), "plan-adoption.txt", &args);
-    for line in [
-        "    devbox is kept, with its disk and everything on it; it is shut down for the change and started again:",
-        "    ~ migration.stateful: (unset) → true",
-        "    ~ boot.autostart: true → false",
-        "    ~ root disk size.state: (unset) → 6GiB (room for 5GiB of memory)",
-        "    ~ replace /etc/dokploy/traefik/dynamic/devbox.yml: code.example.com → http://172.18.0.1:8080 (what is there is saved for `devbox down`)",
-        "    + host-firewall: allow tcp 2222 from anywhere, tcp 172.18.0.1:8080 from 172.18.0.0/16 in /etc/host-firewall/rules4.txt, applied with `systemctl restart host-firewall`",
-    ] {
-        assert!(out.contains(line), "{line}\n{out}");
-    }
 }
 
 #[test]
@@ -145,10 +94,10 @@ fn plans_for_other_ways_to_route_and_to_firewall() {
     );
 
     let ufw = dokploy();
-    // ufw with the rule an earlier devbox had: it is replaced.
+    // ufw with a rule of devbox's for a port the gateway no longer has: it is replaced.
     ufw.program("ufw", |command| match command.args.first().map(String::as_str) {
         Some("status") => devbox_tests::hosts::printed("Status: active\n"),
-        Some("show") => devbox_tests::hosts::printed("Added user rules (see 'ufw status' for running firewall):\nufw route allow from 172.16.0.0/12 to 10.77.0.10 port 22,8080 proto tcp comment 'devbox: proxies to VM'\nufw allow 22/tcp\n"),
+        Some("show") => devbox_tests::hosts::printed("Added user rules (see 'ufw status' for running firewall):\nufw allow 2022/tcp comment 'devbox: gateway'\nufw allow 22/tcp\n"),
         _ => None,
     });
     plan(&ufw, "plan-firewall-ufw.txt", &["--domain", "example.com"]);
@@ -163,17 +112,10 @@ fn plans_for_other_ways_to_route_and_to_firewall() {
     moi.prints("moi", "moi 0.4.0\n");
     plan(&moi, "plan-firewall-moi.txt", &["--domain", "example.com"]);
 
-    let host_firewall = dokploy();
-    host_firewall.put(
-        "/etc/host-firewall/rules4.txt",
-        "*filter\n:DOCKER-USER - [0:0]\n-A DOCKER-USER -i incusbr0 -d 10.0.0.0/8 -j DROP\nCOMMIT\n",
-    );
-    plan(&host_firewall, "plan-firewall-host-firewall.txt", &["--domain", "example.com"]);
-
     let out = plan(
-        &adoption(),
+        &dokploy(),
         "plan-firewall-none.txt",
-        &["--adopt", "--domain", "example.com", "--firewall", "none"],
+        &["--domain", "example.com", "--firewall", "none"],
     );
     assert!(
         out.contains(
@@ -214,14 +156,29 @@ fn what_is_missing_or_in_the_way_is_said_with_what_to_do() {
         ask(&nobody, &["up", "--domain", "example.com", "--dry-run"])
             .starts_with("which user in the VM? Pass --user <name>")
     );
-    assert_eq!(
-        ask(&adoption(), &["up", "--domain", "example.com", "--dry-run"]),
-        "an instance named devbox exists already. Pass --adopt to use it — its disk and everything on it are kept, only its Incus settings for sleeping change — or --instance <other name> to create a new one.\n"
+    // A Traefik file where devbox writes its own, which devbox did not write, is not replaced.
+    let routed = dokploy();
+    routed.put(
+        "/etc/dokploy/traefik/dynamic/devbox.yml",
+        "http:\n  routers:\n    code:\n      rule: Host(`code.example.com`)\n",
     );
     assert_eq!(
-        ask(&dokploy(), &["up", "--domain", "example.com", "--adopt", "--dry-run"]),
-        "there is no instance devbox to adopt. Without --adopt, devbox up creates it.\n"
+        ask(&routed, &["up", "--domain", "example.com", "--dry-run"]),
+        "/etc/dokploy/traefik/dynamic/devbox.yml is there, and devbox did not write it. Move it away (a router in it for code.example.com must go, or Traefik has two), or have devbox write its routes elsewhere with `devbox up --traefik-file <file>`. Nothing was changed.\n"
     );
+    // A port of the gateway's that something else has is said with the flag that moves it.
+    let taken = dokploy();
+    taken.program("ss", |_| {
+        devbox_tests::hosts::printed(
+            "LISTEN 0 128 0.0.0.0:2222 0.0.0.0:* users:((\"sshd\",pid=1,fd=3))\n",
+        )
+    });
+    let (_, out, err) = devbox(&taken, &["up", "--domain", "example.com", "--dry-run"]);
+    assert!(err.contains("give the gateway another port with --ssh-port <port>"), "{err}");
+    let (code, out2, err) =
+        devbox(&taken, &["up", "--domain", "example.com", "--ssh-port", "2022", "--dry-run"]);
+    assert_eq!((code, err.as_str()), (ExitCode::SUCCESS, ""), "{out}{out2}");
+    assert!(out2.contains("tcp 2022 from anywhere"), "{out2}");
     assert!(
         ask(&dokploy(), &["up", "--domain", "not a domain", "--dry-run"])
             .contains("do not make a valid configuration")
@@ -306,7 +263,9 @@ fn a_fresh_host_is_set_up_and_a_second_run_changes_nothing() {
             ("boot.autostart", "false"),
             ("limits.cpu", "3"),
             ("limits.memory", "5GiB"),
-            ("migration.stateful", "true")
+            ("migration.stateful", "true"),
+            // the mark that says devbox made it
+            ("user.devbox", "true"),
         ])
     );
     assert_eq!(
@@ -414,26 +373,58 @@ fn a_fresh_host_is_set_up_and_a_second_run_changes_nothing() {
     assert_eq!((code, err.as_str()), (ExitCode::SUCCESS, ""));
     golden("plan-rerun.txt", &out);
     assert!(out.contains("\nEverything is already up to date.\n"), "{out}");
-    assert_eq!((system.files(), instance(&system, "devbox")), (before.0, before.1));
+    assert_eq!((system.files(), instance(&system, "devbox")), (before.0.clone(), before.1));
     // And without any option at all: what was set up is what is kept.
     let (_, out, _) = devbox(&system, &["up", "--yes"]);
     assert!(out.contains("\nEverything is already up to date.\n"), "{out}");
 
-    // Down: devbox's files are gone, the VM stays unless asked.
+    // Down: what `up` made is gone; the VM stays, and so does what brings SSH back as it was.
     let (code, out, err) = devbox(&system, &["down", "--yes"]);
     assert_eq!((code, err.as_str()), (ExitCode::SUCCESS, ""));
+    golden("down.txt", &out);
+    let left: Vec<String> = system
+        .files()
+        .into_keys()
+        .filter(|path| path.starts_with("/etc/") || path.starts_with("/var/lib/devbox/"))
+        .collect();
     assert_eq!(
-        out,
-        "ran systemctl disable --now devbox-gateway.service devbox-update.timer\nran userdel devbox-gateway\nremoved /etc/devbox/secrets.toml\nremoved /etc/devbox/devbox.toml\nremoved /etc/devbox/gateway.toml\nremoved /etc/devbox/ntfy.toml\nremoved /etc/systemd/system/devbox-gateway.service\nremoved /etc/systemd/system/devbox-update.service\nremoved /etc/systemd/system/devbox-update.timer\nremoved /etc/dokploy/traefik/dynamic/devbox.yml\nran systemctl daemon-reload\ntook the gateway's SSH key out of devbox\nkept the instance devbox, which `devbox up` created (delete it with `devbox down --destroy`)\n"
+        left,
+        [
+            "/etc/devbox/authorized_keys",
+            "/etc/devbox/ntfy.toml",
+            "/etc/devbox/secrets.toml",
+            "/etc/dokploy/traefik/dynamic/dokploy.yml",
+            "/var/lib/devbox/gateway/ssh/host_ed25519_key",
+            "/var/lib/devbox/gateway/ssh/host_ed25519_key.pub",
+            "/var/lib/devbox/gateway/ssh/upstream_ed25519_key",
+            "/var/lib/devbox/gateway/ssh/upstream_ed25519_key.pub",
+        ]
     );
-    let left: Vec<String> =
-        system.files().into_keys().filter(|path| path.starts_with("/etc/")).collect();
-    // The computers that may log in stay, so that a later `up` brings SSH back as it was.
-    assert_eq!(left, ["/etc/devbox/authorized_keys", "/etc/dokploy/traefik/dynamic/dokploy.yml"]);
+    assert!(system.incus(|incus| incus.instances.contains_key("devbox")));
     assert_eq!(
         devbox(&system, &["down", "--yes"]).1,
-        "nothing to undo: `devbox up` has not changed this host\n"
+        "nothing to remove: devbox is not set up on this host\n"
     );
+
+    // Up again: the VM is devbox's still and is used as it is; the computers' keys, the
+    // gateway's host key and the wake password are what they were.
+    let created = |system: &FakeSystem| {
+        system.incus(|incus| {
+            incus.requests.iter().filter(|request| *request == "POST /1.0/instances").count()
+        })
+    };
+    assert_eq!(created(&system), 1);
+    let (code, out, err) = devbox(&system, &["up", "--domain", "example.com", "--yes"]);
+    assert_eq!((code, err.as_str()), (ExitCode::SUCCESS, ""), "{out}");
+    assert_eq!(created(&system), 1);
+    for (path, was) in &before.0 {
+        let kept = path.starts_with("/var/lib/devbox/gateway/ssh/")
+            || ["/etc/devbox/authorized_keys", "/etc/devbox/secrets.toml", "/etc/devbox/ntfy.toml"]
+                .contains(&path.as_str());
+        if kept {
+            assert_eq!(system.files().get(path), Some(was), "{path}");
+        }
+    }
 }
 
 /// SSH works after one `up`: the key it makes is in the VM, and both configs have the VM's host key.
@@ -456,18 +447,16 @@ fn assert_ssh_is_set_up(system: &FakeSystem) {
 
 #[test]
 fn one_up_makes_the_gateways_keys_and_puts_them_to_use() {
-    for (system, options) in [(dokploy(), vec![]), (adoption(), vec!["--adopt"])] {
-        assert_eq!(system.text("/var/lib/devbox/gateway/ssh/upstream_ed25519_key"), None);
-        let mut args = vec!["up"];
-        args.extend(FRESH);
-        args.extend(options);
-        args.push("--yes");
-        let (code, out, err) = devbox(&system, &args);
-        assert_eq!((code, err.as_str()), (ExitCode::SUCCESS, ""), "{out}");
-        assert_ssh_is_set_up(&system);
-        let (_, out, _) = devbox(&system, &args);
-        assert!(out.contains("\nEverything is already up to date.\n"), "{out}");
-    }
+    let system = dokploy();
+    assert_eq!(system.text("/var/lib/devbox/gateway/ssh/upstream_ed25519_key"), None);
+    let mut args = vec!["up"];
+    args.extend(FRESH);
+    args.push("--yes");
+    let (code, out, err) = devbox(&system, &args);
+    assert_eq!((code, err.as_str()), (ExitCode::SUCCESS, ""), "{out}");
+    assert_ssh_is_set_up(&system);
+    let (_, out, _) = devbox(&system, &args);
+    assert!(out.contains("\nEverything is already up to date.\n"), "{out}");
 }
 
 #[test]
@@ -499,31 +488,219 @@ fn one_up_finishes_ssh_where_an_earlier_one_left_it_half_done() {
     assert!(out.contains("\nEverything is already up to date.\n"), "{out}");
 }
 
-#[test]
-fn down_can_delete_the_vm_that_up_created() {
+/// A host that `up` has set up, by `devbox up … --yes`.
+fn up_ran() -> FakeSystem {
     let system = dokploy();
     let mut args = vec!["up"];
     args.extend(FRESH);
     args.push("--yes");
     assert_eq!(devbox(&system, &args).0, ExitCode::SUCCESS);
-    let (_, out, _) = devbox(&system, &["down", "--destroy", "--yes"]);
-    assert!(out.ends_with("deleted the instance devbox\n"), "{out}");
-    assert!(system.incus(|incus| incus.instances.is_empty()));
+    system
 }
 
+/// The questions put on the terminal so far that contain `key`.
+fn asked(system: &FakeSystem, key: &str) -> usize {
+    system
+        .ran()
+        .iter()
+        .filter(|command| {
+            command.args.iter().any(|arg| arg.contains("/dev/tty"))
+                && command.args.last().is_some_and(|question| question.contains(key))
+        })
+        .count()
+}
+
+/// ARCHITECTURE.md § Setup, what `down` removes: the list is shown, then the VM is asked about
+/// by name. Its name deletes it; Enter, `--yes` and no terminal keep it.
 #[test]
-fn adopting_changes_only_what_sleeping_needs_and_down_puts_every_byte_back() {
-    let system = adoption();
-    let before_files = system.files();
-    let before_instance = instance(&system, "devbox");
+fn down_deletes_the_vm_only_when_its_name_is_typed() {
+    // A dry run shows the list and what stays, asks nothing and changes nothing.
+    let system = up_ran();
+    terminal(&system, &[("Also delete the VM", "devbox"), ("Take devbox down", "y")]);
+    let before = (system.files(), instance(&system, "devbox"));
+    let (code, out, err) = devbox(&system, &["down", "--dry-run"]);
+    assert_eq!((code, err.as_str()), (ExitCode::SUCCESS, ""));
+    golden("down-dry-run.txt", &out);
+    assert_eq!((system.files(), instance(&system, "devbox")), before);
+    assert_eq!(asked(&system, ""), 0);
+
+    // Its name typed: it is deleted with the rest.
+    let (code, out, err) = devbox(&system, &["down"]);
+    assert_eq!((code, err.as_str()), (ExitCode::SUCCESS, ""));
+    assert!(out.starts_with("`devbox down` would:\n"), "{out}");
+    assert!(
+        out.contains("\nTaken down:\n")
+            && out.contains("\n  deleted the VM devbox, with everything on it\n"),
+        "{out}"
+    );
+    assert!(system.incus(|incus| incus.instances.is_empty()));
+    assert_eq!(
+        (
+            asked(
+                &system,
+                "Also delete the VM devbox with everything on it? Type its name, or Enter to keep it: "
+            ),
+            asked(&system, "Take devbox down, and delete the VM devbox? [y/N] ")
+        ),
+        (1, 1)
+    );
+
+    // Enter: it is kept, and what is in it too.
+    let kept = up_ran();
+    terminal(&kept, &[("Take devbox down", "y")]);
+    let (_, out, _) = devbox(&kept, &["down"]);
+    assert!(
+        out.contains("\nKept:\n")
+            && out.contains(
+                "  the VM devbox, with everything on it: a later `devbox up` uses it again\n"
+            ),
+        "{out}"
+    );
+    assert!(!out.contains("deleted"), "{out}");
+    assert_eq!(asked(&kept, "Take devbox down, and keep the VM devbox? [y/N] "), 1);
+    assert_eq!(kept.incus(|incus| incus.instances["devbox"].status.clone()), "Running");
+
+    // Something else typed: asked again with why, and after a few times it is kept.
+    let wrong = up_ran();
+    terminal(&wrong, &[("delete the VM", "devbx"), ("Take devbox down", "y")]);
+    let (code, _, _) = devbox(&wrong, &["down"]);
+    assert_eq!(code, ExitCode::SUCCESS);
+    assert_eq!((asked(&wrong, "delete the VM"), asked(&wrong, "✗ devbx is not its name")), (3, 2));
+    assert!(wrong.incus(|incus| incus.instances.contains_key("devbox")));
+
+    // The last question declined: nothing is changed, whatever was typed before.
+    let declined = up_ran();
+    terminal(&declined, &[("Also delete the VM", "devbox"), ("Take devbox down", "n")]);
+    let before = declined.files();
+    let (code, out, _) = devbox(&declined, &["down"]);
+    assert_eq!(code, ExitCode::SUCCESS);
+    assert!(out.ends_with("Nothing was changed.\n"), "{out}");
+    assert_eq!(declined.files(), before);
+    assert!(declined.incus(|incus| incus.instances.contains_key("devbox")));
+
+    // No terminal: nothing is answered, so nothing is changed; with --yes the VM is kept.
+    let alone = up_ran();
+    let (_, out, _) = devbox(&alone, &["down"]);
+    assert!(out.ends_with("Nothing was changed.\n"), "{out}");
+    let (_, out, _) = devbox(&alone, &["down", "--yes"]);
+    assert!(out.starts_with("Taken down:\n"), "{out}");
+    assert!(alone.incus(|incus| incus.instances.contains_key("devbox")));
+}
+
+/// ARCHITECTURE.md § Setup: an instance with the name devbox wants, which devbox did not make,
+/// is never changed without the owner saying so on a terminal, and never deleted.
+#[test]
+fn an_instance_devbox_did_not_make_is_set_aside_only_when_the_owner_says_so() {
+    let refusal = "an instance named devbox is on this host, and devbox did not make it. On a terminal, `devbox up` asks whether to set it aside (stopped and renamed devbox-old, never deleted); or run `devbox up --instance <other name>` to create devbox's own beside it. Nothing was changed.\n";
     let mut args = vec!["up"];
-    args.extend(ADOPT);
-    args.extend(["Devbox", "--wake-password-file", "/run/secrets/wake", "--yes"]);
+    args.extend(FRESH);
+    let untouched = |system: &FakeSystem| {
+        let asked = system.incus(|incus| incus.requests.clone());
+        assert!(asked.iter().all(|request| request.starts_with("GET ")), "{asked:?}");
+        assert_eq!(system.files(), stranger().files());
+    };
+
+    // --yes does not answer it, a dry run does not, no terminal does not, and neither does "n".
+    for (more, answers) in [
+        (&["--yes"][..], None),
+        (&["--dry-run"][..], None),
+        (&[][..], None),
+        (&[][..], Some(&[("Set devbox aside?", "n")][..])),
+        (&["--yes"][..], Some(&[("Set devbox aside?", "y")][..])),
+    ] {
+        let system = stranger();
+        if let Some(answers) = answers {
+            terminal(&system, answers);
+        }
+        let mut all = args.clone();
+        all.extend(more);
+        let (code, out, err) = devbox(&system, &all);
+        assert_eq!(
+            (code, out.as_str(), err.as_str()),
+            (ExitCode::from(2), "", refusal),
+            "{more:?}"
+        );
+        untouched(&system);
+        assert_eq!(asked(&system, "Set devbox aside?"), usize::from(more.is_empty()));
+    }
+
+    // Another name: devbox's own is created beside it, and it is as it was.
+    let beside = stranger();
+    let mut other = args.clone();
+    other.extend(["--instance", "devbox2", "--yes"]);
+    let (code, out, err) = devbox(&beside, &other);
+    assert_eq!((code, err.as_str()), (ExitCode::SUCCESS, ""), "{out}");
+    assert_eq!(instance(&beside, "devbox"), instance(&stranger(), "devbox"));
+    assert_eq!(beside.incus(|incus| incus.instances["devbox"].status.clone()), "Running");
+    assert!(beside.incus(|incus| incus.instances.contains_key("devbox2")));
+
+    // Agreed to on the terminal: it is shut down, gives up the address devbox wants, and is
+    // renamed; devbox's own is created under the name.
+    let system = stranger();
+    terminal(&system, &[("Set devbox aside?", "y"), ("Apply?", "y")]);
     let (code, out, err) = devbox(&system, &args);
     assert_eq!((code, err.as_str()), (ExitCode::SUCCESS, ""), "{out}");
+    assert!(out.contains(" 4. Incus instance\n    - set aside devbox, which devbox did not make: shut down and renamed devbox-old, and its fixed address 10.77.0.10 given up. Nothing in it is deleted\n    + create devbox: images:ubuntu/26.04/cloud, 3 CPU, 5GiB memory, 60GiB disk, 10.77.0.10 on incusbr0"), "{out}");
+    let (config, devices) = instance(&system, "devbox-old");
+    let (was, mut had) = instance(&stranger(), "devbox");
+    had["eth0"].as_object_mut().unwrap().remove("ipv4.address");
+    assert_eq!((config, devices), (was, had), "only the address is taken from it");
+    assert_eq!(system.incus(|incus| incus.instances["devbox-old"].status.clone()), "Stopped");
+    assert_eq!(system.incus(|incus| incus.instances["devbox-old"].snapshots.len()), 0);
+    let (config, devices) = instance(&system, "devbox");
+    assert_eq!(config["user.devbox"], "true");
+    assert_eq!(devices["eth0"]["ipv4.address"], "10.77.0.10");
+    assert!(
+        !system.incus(|incus| incus.requests.iter().any(|request| request.starts_with("DELETE ")))
+    );
+    // Again: both are there, and nothing is asked or changed.
+    let (_, out, _) = devbox(&system, &["up", "--yes"]);
+    assert!(out.contains("\nEverything is already up to date.\n"), "{out}");
+    // Down, with the VM deleted: the one set aside is not devbox's, and stays.
+    terminal(&system, &[("Also delete the VM", "devbox"), ("Take devbox down", "y")]);
+    assert_eq!(devbox(&system, &["down"]).0, ExitCode::SUCCESS);
+    assert_eq!(
+        system.incus(|incus| incus.instances.keys().cloned().collect::<Vec<_>>()),
+        ["devbox-old"]
+    );
 
-    // Incus: what was there stays (limits, the address), three settings are what sleeping
-    // needs, and the daily snapshots stop (ARCHITECTURE.md § Setup, snapshots).
+    // The name it would get is taken: up stops and says so, asking nothing.
+    let twice = stranger();
+    twice.incus(|incus| {
+        incus.instances.insert("devbox-old".to_owned(), hand_made());
+    });
+    terminal(&twice, &[("Set devbox aside?", "y"), ("Apply?", "y")]);
+    let (code, _, err) = devbox(&twice, &args);
+    assert_eq!(code, ExitCode::from(2));
+    assert_eq!(
+        err,
+        "an instance named devbox is on this host, and devbox did not make it; it cannot be set aside as devbox-old, because an instance of that name is there too. Rename or delete one of them with `incus`, or run `devbox up --instance <other name>`. Nothing was changed.\n"
+    );
+    assert_eq!(asked(&twice, "aside?"), 0);
+}
+
+/// A VM that is devbox's, however it was first made, keeps its disk and what is on it: it gets
+/// only what sleeping needs, and `down` leaves those settings as they are.
+#[test]
+fn devboxs_own_vm_gets_only_what_sleeping_needs() {
+    let system = dokploy();
+    system.incus(|incus| {
+        incus.instances.insert("devbox".to_owned(), hand_made().config("user.devbox", "true"));
+    });
+    let before = instance(&system, "devbox");
+    let mut args = vec!["up"];
+    args.extend(FRESH);
+    args.push("--yes");
+    let (code, out, err) = devbox(&system, &args);
+    assert_eq!((code, err.as_str()), (ExitCode::SUCCESS, ""), "{out}");
+    for line in [
+        "    devbox is kept, with its disk and everything on it; it is shut down for the change and started again:",
+        "    ~ migration.stateful: (unset) → true",
+        "    ~ boot.autostart: true → false",
+        "    ~ root disk size.state: (unset) → 6GiB (room for 5GiB of memory)",
+    ] {
+        assert!(out.contains(line), "{line}\n{out}");
+    }
     let (config, devices) = instance(&system, "devbox");
     assert_eq!(
         config,
@@ -532,88 +709,79 @@ fn adopting_changes_only_what_sleeping_needs_and_down_puts_every_byte_back() {
             ("limits.cpu".to_owned(), "3".to_owned()),
             ("limits.memory".to_owned(), "5GiB".to_owned()),
             ("migration.stateful".to_owned(), "true".to_owned()),
-            ("snapshots.expiry".to_owned(), "7d".to_owned()),
-            ("snapshots.schedule".to_owned(), String::new()),
+            ("user.devbox".to_owned(), "true".to_owned()),
         ])
     );
     assert_eq!(
         devices["root"],
         json!({"path": "/", "pool": "default", "size": "60GiB", "size.state": "6GiB", "type": "disk"})
     );
-    assert_eq!(devices["eth0"], before_instance.1["eth0"]);
-    // Its snapshots stopped while it ran; then, as it was running, it was shut down for the
-    // change and is running again.
+    assert_eq!(devices["eth0"], before.1["eth0"]);
     let asked = system.incus(|incus| incus.requests.clone());
-    let changes: Vec<&String> =
-        asked.iter().filter(|request| request.starts_with("PUT ")).collect();
-    assert_eq!(
-        changes,
-        [
-            "PUT /1.0/instances/devbox",
-            "PUT /1.0/instances/devbox/state",
-            "PUT /1.0/instances/devbox",
-            "PUT /1.0/instances/devbox/state"
-        ]
-    );
     assert!(
-        !asked
-            .iter()
-            .any(|request| request.starts_with("POST /1.0/instances")
-                && !request.contains("/devbox/")),
+        !asked.iter().any(|request| request == "POST /1.0/instances"),
         "the instance was not recreated"
     );
     assert_eq!(system.incus(|incus| incus.instances["devbox"].status.clone()), "Running");
 
-    // The host: the route goes to the gateway and keeps its TLS setting. The firewall lets in
-    // the gateway's ports, first in INPUT; the rule an earlier devbox had for containers to
-    // reach the VM is gone, and nothing else changes.
-    let files = system.files();
-    golden("adoption-devbox.yml", &files["/etc/dokploy/traefik/dynamic/devbox.yml"].1);
-    golden("adoption-rules4.txt", &files["/etc/host-firewall/rules4.txt"].1);
-    // What was replaced is saved, with a manifest that says what was there.
-    let manifest: Value =
-        serde_json::from_str(&files["/var/lib/devbox/backup/20260921T141320Z/manifest.json"].1)
-            .unwrap();
-    assert_eq!(manifest["instance"]["config"]["boot.autostart"], "true");
-    assert_eq!(
-        files["/var/lib/devbox/backup/20260921T141320Z/files/etc/dokploy/traefik/dynamic/devbox.yml"].1,
-        before_files["/etc/dokploy/traefik/dynamic/devbox.yml"].1
-    );
+    // Down adds nothing and puts nothing back.
+    assert_eq!(devbox(&system, &["down", "--yes"]).0, ExitCode::SUCCESS);
+    assert_eq!(instance(&system, "devbox").0, config);
+}
 
-    // A second run changes nothing and saves nothing more.
-    let (_, out, _) = devbox(&system, &args);
-    assert!(out.contains("\nEverything is already up to date.\n"), "{out}");
-    assert_eq!(system.files().len(), files.len());
-
-    // Down: every file the host had is byte for byte what it was, with its mode; what devbox
-    // made is gone; Incus has its configuration back.
-    let ran_before = system.ran().len();
+/// A host as release v2.12.0 left it, where that release took over a VM it had not made: `down`
+/// works from `devbox.toml` and the places devbox uses. It removes what `up` makes, leaves the
+/// old release's `backup/` directory alone, and marks the VM it keeps so that a later `up` uses it.
+#[test]
+fn down_on_a_host_an_older_release_set_up() {
+    let system = v2_12_0();
+    let before = system.files();
     let (code, out, err) = devbox(&system, &["down", "--yes"]);
     assert_eq!((code, err.as_str()), (ExitCode::SUCCESS, ""));
-    golden("adoption-down.txt", &out);
-    let after: BTreeMap<String, (u32, String)> = system
-        .files()
-        .into_iter()
-        .filter(|(path, _)| {
-            // What is kept on purpose: the gateway's state and the computers that may log in.
-            !path.starts_with("/var/lib/devbox/backup/")
-                && !path.starts_with("/var/lib/devbox/gateway/")
-                && path != "/etc/devbox/authorized_keys"
-        })
-        .collect();
-    let before: BTreeMap<String, (u32, String)> = before_files
-        .clone()
-        .into_iter()
-        .filter(|(path, _)| !path.starts_with("/var/lib/devbox/gateway/"))
-        .collect();
-    assert_eq!(after, before);
-    assert_eq!(instance(&system, "devbox"), before_instance);
-    let ran: Vec<String> = system.ran()[ran_before..]
-        .iter()
-        .map(|command| format!("{} {}", command.program, command.args.join(" ")))
-        .collect();
-    assert!(ran.contains(&"systemctl restart host-firewall".to_owned()), "{ran:?}");
-    assert_eq!(system.incus(|incus| incus.instances["devbox"].status.clone()), "Running");
+    golden("down-v2.12.0.txt", &out);
+    let after = system.files();
+    for (path, was) in &before {
+        if path.starts_with("/var/lib/devbox/backup/")
+            || path.starts_with("/var/lib/devbox/gateway/")
+        {
+            assert_eq!(after.get(path), Some(was), "{path}");
+        }
+    }
+    // moi's rules file has devbox's rules no longer, and nothing else of it changed.
+    let rules = &after["/etc/moi/firewall/rules4.txt"].1;
+    assert!(!rules.contains("devbox"), "{rules}");
+    assert_eq!(
+        before["/etc/moi/firewall/rules4.txt"]
+            .1
+            .lines()
+            .filter(|line| !line.contains("devbox: gateway"))
+            .collect::<Vec<_>>(),
+        rules.lines().collect::<Vec<_>>()
+    );
+    for gone in [
+        "/etc/devbox/devbox.toml",
+        "/etc/devbox/gateway.toml",
+        "/etc/dokploy/traefik/dynamic/devbox.yml",
+        "/etc/systemd/system/devbox-gateway.service",
+        "/var/lib/devbox/provisioned.json",
+    ] {
+        assert!(!after.contains_key(gone), "{gone}");
+    }
+    let (config, _) = instance(&system, "devbox");
+    assert_eq!(config["user.devbox"], "true");
+    assert_eq!(
+        system.incus(|incus| incus.instances["devbox"].snapshots.len()),
+        1,
+        "its snapshot stays"
+    );
+
+    // Up again, with nothing but the domain: the VM is used, not refused and not recreated.
+    let (code, out, err) = devbox(&system, &["up", "--domain", "example.com", "--yes"]);
+    assert_eq!((code, err.as_str()), (ExitCode::SUCCESS, ""), "{out}");
+    assert!(
+        !system
+            .incus(|incus| incus.requests.iter().any(|request| request == "POST /1.0/instances"))
+    );
 }
 
 #[test]
@@ -650,10 +818,12 @@ fn a_step_that_fails_says_why_and_the_next_run_goes_on() {
         err,
         "\ndevbox up stopped: installing into the VM failed (exit code 100). The end of what it printed:\n== packages\nE: Unable to locate package ripgrep\nFix what it complains about and run `devbox up` again; what is installed already is not installed twice.\n"
     );
-    // What was done stays done and is saved for `down`; the next run starts where this one stopped.
+    // What was done stays done, and the VM that was created is devbox's: the next run, with
+    // nothing said about it, starts where this one stopped.
     assert!(system.files().contains_key("/etc/devbox/secrets.toml"));
-    let (_, plan, _) = devbox(&system, &["up", "--domain", "example.com", "--adopt", "--dry-run"]);
-    assert!(plan.contains(" 3. Gateway user and keys\n    up to date: the user devbox-gateway\n 4. Secrets\n    up to date: /etc/devbox/secrets.toml\n 5. Incus instance\n    up to date: devbox (running, 5GiB memory, 10.77.0.10)\n 6. Provision the VM\n    + install as dev in devbox"), "{plan}");
+    assert!(!system.files().contains_key("/etc/devbox/devbox.toml"));
+    let (_, plan, err) = devbox(&system, &["up", "--domain", "example.com", "--dry-run"]);
+    assert!(plan.contains(" 3. Gateway user and keys\n    up to date: the user devbox-gateway\n 4. Secrets\n    up to date: /etc/devbox/secrets.toml\n 5. Incus instance\n    up to date: devbox (running, 5GiB memory, 10.77.0.10)\n 6. Provision the VM\n    + install as dev in devbox"), "{plan}{err}");
 
     // The public path that does not answer is the last thing that can go wrong.
     let unreachable = dokploy();
@@ -758,9 +928,7 @@ fn dotfiles_are_cloned_read_and_applied() {
         );
     });
     system.put("/var/lib/devbox/provisioned.json", "{}");
-    let mut again = args.clone();
-    again.push("--adopt");
-    let (code, out, err) = devbox(&system, &again);
+    let (code, out, err) = devbox(&system, &args);
     assert_eq!(code, ExitCode::SUCCESS, "{out}{err}");
     let env = system.incus(|incus| {
         String::from_utf8(
@@ -1036,52 +1204,6 @@ fn the_wake_password_is_rotated_and_everybody_is_signed_out() {
         devbox(&dokploy(), &["password", "wake", "--password-file", "/run/secrets/wake"]).2,
         "devbox password: /etc/devbox/secrets.toml is missing: run `devbox up` first.\n"
     );
-}
-
-/// ARCHITECTURE.md § Setup: a host that ran devbox v1, its gateway a Dokploy app. `up` stops while that
-/// app runs, saying what to do; once it is gone, it converts what v1 left in place: v1's config
-/// is read (keys v2 has no use for are dropped), the gateway's wake history is kept and becomes
-/// the new gateway's, and the route goes to the new gateway.
-#[test]
-fn a_v1_host_is_converted_in_place_once_its_dokploy_gateway_is_gone() {
-    let system = adoption();
-    system
-        .put("/etc/devbox/devbox.toml", devbox_tests::read("tests/fixtures/hosts/v1/devbox.toml"));
-    let history = r#"[{"kind":"restore","at":1789990000000,"ms":9400}]"#;
-    system.put("/var/lib/devbox/gateway/history.json", history);
-    system.set_owner_of("/var/lib/devbox/gateway/history.json", (65532, 65532));
-    let running = std::sync::Arc::new(std::sync::Mutex::new(true));
-    let container = std::sync::Arc::clone(&running);
-    system.program("docker", move |command| {
-        // v1's check alone: `docker ps --filter name=^devbox-gateway$`.
-        (command.args.get(1).map(String::as_str) == Some("--filter")).then(|| {
-            let names = if *container.lock().unwrap() { "devbox-gateway\n" } else { "" };
-            devbox_tests::hosts::printed(names)
-        })?
-    });
-    let args = ["up", "--wake-password-file", "/run/secrets/wake", "--yes"];
-
-    let before = system.files();
-    let (code, out, err) = devbox(&system, &args);
-    assert_eq!(code, ExitCode::from(devbox_cli::EXIT_FAILED), "{out}");
-    assert!(
-        err.contains("  ✗ devbox v1's gateway still runs (the Docker container devbox-gateway, a Dokploy app), and serves what this gateway takes over: delete that app in Dokploy"),
-        "{err}"
-    );
-    assert_eq!(system.files(), before, "nothing changes while v1's gateway runs");
-
-    *running.lock().unwrap() = false;
-    let (code, out, err) = devbox(&system, &args);
-    assert_eq!((code, err.as_str()), (ExitCode::SUCCESS, ""), "{out}");
-    let config = system.text("/etc/devbox/devbox.toml").unwrap();
-    for gone in ["agents.example.com", "hub_port", "[deploy]", "devbox-gateway:8080"] {
-        assert!(!config.contains(gone), "{gone} is still in:\n{config}");
-    }
-    assert!(config.contains("service_url = \"http://172.18.0.1:8080\"\n"), "{config}");
-    assert_eq!(system.text("/var/lib/devbox/gateway/history.json").unwrap(), history);
-    assert_eq!(system.owner("/var/lib/devbox/gateway/history.json"), Some((998, 997)));
-    let route = system.text("/etc/dokploy/traefik/dynamic/devbox.yml").unwrap();
-    assert!(route.contains("http://172.18.0.1:8080"), "{route}");
 }
 
 /// What `devbox doctor` sees of the way in from the internet: whether the SSH host's record is
@@ -1489,10 +1611,13 @@ fn a_github_token_that_is_not_enough_is_asked_for_again() {
 /// when that run fails.
 #[test]
 fn an_existing_vm_is_snapshotted_before_it_is_changed() {
-    let system = adoption();
+    let system = dokploy();
+    system.incus(|incus| {
+        incus.instances.insert("devbox".to_owned(), hand_made().config("user.devbox", "true"));
+    });
     let mut args = vec!["up"];
-    args.extend(ADOPT);
-    args.extend(["Devbox", "--wake-password-file", "/run/secrets/wake", "--yes"]);
+    args.extend(FRESH);
+    args.push("--yes");
     let (code, out, err) = devbox(&system, &args);
     assert_eq!((code, err.as_str()), (ExitCode::SUCCESS, ""), "{out}");
     let snapshot = "devbox-before-up-20260921-141320";
@@ -1548,74 +1673,7 @@ fn an_existing_vm_is_snapshotted_before_it_is_changed() {
     assert_eq!(snapshots(&system), Vec::<String>::new());
     assert!(!system.files().contains_key("/var/lib/devbox/pre-up-snapshot.json"));
 
-    // --no-snapshot takes none.
-    let unsnapped = adoption();
-    let mut args = vec!["up"];
-    args.extend(ADOPT);
-    args.extend(["Devbox", "--wake-password-file", "/run/secrets/wake", "--no-snapshot", "--yes"]);
-    let (code, _, _) = devbox(&unsnapped, &args);
-    assert_eq!(code, ExitCode::SUCCESS);
-    assert_eq!(snapshots(&unsnapped), Vec::<String>::new());
-}
-
-/// ARCHITECTURE.md § Setup, snapshots: an adopted VM's scheduled snapshots stop once the plan
-/// is agreed to; those there are kept, with the command that deletes them.
-#[test]
-fn an_adopted_vms_snapshot_schedule_stops_when_agreed_to() {
-    let scheduled = || {
-        let system = adoption();
-        system.incus(|incus| {
-            let vm = incus.instances.get_mut("devbox").unwrap();
-            for (name, day) in [("snap0", 19), ("snap1", 20)] {
-                vm.snapshots.insert(name.to_owned(), (format!("2026-09-{day}T00:00:00Z"), 3 << 29));
-            }
-        });
-        system
-    };
-    let schedule = |system: &FakeSystem| {
-        system.incus(|incus| incus.instances["devbox"].config["snapshots.schedule"].clone())
-    };
-    let mut args = vec!["up"];
-    args.extend(ADOPT);
-    args.extend(["Devbox", "--wake-password-file", "/run/secrets/wake"]);
-
-    // Declined: nothing changes.
-    let declined = scheduled();
-    terminal(&declined, &[("Apply?", "n")]);
-    let (code, out, _) = devbox(&declined, &args);
-    assert_eq!(code, ExitCode::SUCCESS);
-    for line in [
-        "    ~ stop the schedule @daily; 2 existing scheduled snapshots (3.0 GiB) kept\n",
-        "      to free their space: for s in snap0 snap1; do incus snapshot delete devbox \"$s\"; done\n",
-        "Nothing was changed.\n",
-    ] {
-        assert!(out.contains(line), "{line}\n{out}");
-    }
-    assert_eq!(schedule(&declined), "@daily");
-
-    // Agreed to: the schedule stops, and the snapshots that are there stay.
-    let agreed = scheduled();
-    let mut yes = args.clone();
-    yes.push("--yes");
-    let (code, out, err) = devbox(&agreed, &yes);
-    assert_eq!((code, err.as_str()), (ExitCode::SUCCESS, ""), "{out}");
-    assert_eq!(schedule(&agreed), "");
-    let names = agreed
-        .incus(|incus| incus.instances["devbox"].snapshots.keys().cloned().collect::<Vec<_>>());
-    assert_eq!(names, ["devbox-before-up-20260921-141320", "snap0", "snap1"]);
-    // doctor says what there is.
-    let (_, out, _) = devbox(&agreed, &["doctor"]);
-    assert!(out.contains("  ✓ Its snapshots — 3 (3.0 GiB), none scheduled\n"), "{out}");
-    // down puts the schedule back.
-    assert_eq!(devbox(&agreed, &["down", "--yes"]).0, ExitCode::SUCCESS);
-    assert_eq!(schedule(&agreed), "@daily");
-
-    // --keep-snapshot-schedule leaves it alone.
-    let kept = scheduled();
-    let mut keep = yes.clone();
-    keep.push("--keep-snapshot-schedule");
-    let (code, out, _) = devbox(&kept, &keep);
-    assert_eq!(code, ExitCode::SUCCESS);
-    assert!(!out.contains("stop the schedule"), "{out}");
-    assert_eq!(schedule(&kept), "@daily");
+    // A VM that `up` creates is not snapshotted: there is nothing in it to go back to.
+    let fresh = up_ran();
+    assert_eq!(snapshots(&fresh), Vec::<String>::new());
 }

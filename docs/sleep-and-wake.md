@@ -70,7 +70,7 @@ When no agent is at work, you are away, and such programs have kept the VM awake
 
 ## Health
 
-`https://<code host>/__devbox/health` answers 200 with `"status": "ok"`, or 503 with `"status": "problem"` and one line per problem. It is computed from what the gateway knows and never touches the VM. **Asleep is healthy.**
+`https://<code host>/__devbox/health` answers 200 with `"status": "ok"`, or 503 with `"status": "problem"` and one line per problem. It is computed from what the gateway knows and never touches the VM. **Asleep is healthy.** A `HEAD` request gets the same status code and headers without the body, for dashboards that ask that way; like the `GET` it neither wakes the VM nor counts as someone using it.
 
 ```json
 {"v": 1, "status": "problem", "problems": ["Incus API unreachable: …"], "vm": "stopped", "phase": "idle", "checkedAt": 1767225600000}
@@ -101,7 +101,7 @@ They are never passed on to the VM.
 
 | Endpoint | Needs | |
 |---|---|---|
-| `GET /__devbox/health` | nothing | above |
+| `GET`, `HEAD /__devbox/health` | nothing | above |
 | `GET /__devbox/status` | nothing | VM state, wake progress, idle time, typical wake time, last stop, the gateway's version. No secrets |
 | `GET /__devbox/events` | nothing | the status as a stream of server-sent events, on every change |
 | `POST /__devbox/login` | the wake password | sets the wake cookie and starts a wake. Six attempts a minute per address; after 50 wrong passwords in an hour, none for 30 minutes |

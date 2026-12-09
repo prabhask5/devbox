@@ -622,7 +622,9 @@ pub fn pair(system: &dyn System, options: &SshOptions, name: &str) -> Result<Pai
     }
     let code = config["hosts"]["code"].as_str().unwrap_or_default();
     if code.is_empty() {
-        return fail("the editor has no host in devbox.toml ([hosts] code): run `devbox up`.");
+        return fail(
+            "the editor has no host name yet: run `devbox up`, which asks for the domain.",
+        );
     }
     let bytes = system
         .random_bytes(24)

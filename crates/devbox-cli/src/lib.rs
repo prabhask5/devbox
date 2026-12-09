@@ -43,15 +43,12 @@ struct Cli {
 enum Command {
     /// Set up or rebuild everything on this host
     Up(Box<UpArgs>),
-    /// Undo routing, firewall and config changes, restoring what was there
+    /// Remove what `devbox up` set up on this host; the VM stays unless you ask for it to go
     Down {
-        /// Also delete the VM, if `devbox up` created it
-        #[arg(long)]
-        destroy: bool,
-        /// Show what would be undone and change nothing
+        /// Show what would be removed and change nothing
         #[arg(long)]
         dry_run: bool,
-        /// Do not ask before undoing
+        /// Do not ask: remove it, and keep the VM
         #[arg(long)]
         yes: bool,
     },
@@ -252,9 +249,6 @@ struct UpArgs {
     /// The Incus instance [default: devbox]
     #[arg(long, value_name = "NAME")]
     instance: Option<String>,
-    /// Use an instance that exists already; its disk and data are kept
-    #[arg(long)]
-    adopt: bool,
     /// vCPUs of a new VM [default: 3]
     #[arg(long)]
     cpu: Option<u32>,
@@ -328,16 +322,16 @@ struct UpArgs {
     /// Stop when devbox is not installed on this host, instead of installing a release
     #[arg(long)]
     no_install: bool,
-    /// Do not snapshot an existing VM before changing it
-    #[arg(long)]
-    no_snapshot: bool,
-    /// Leave an adopted VM's scheduled Incus snapshots as they are
-    #[arg(long)]
-    keep_snapshot_schedule: bool,
+    /// The port the gateway's SSH server listens on [default: 2222]
+    #[arg(long, value_name = "PORT")]
+    ssh_port: Option<u16>,
+    /// The port the gateway's HTTP listener takes [default: 8080]
+    #[arg(long, value_name = "PORT")]
+    http_port: Option<u16>,
     /// Show what would change and change nothing
     #[arg(long)]
     dry_run: bool,
-    /// Do not ask before applying
+    /// Ask nothing: apply the plan with what the flags and the last run say
     #[arg(long)]
     yes: bool,
 }
@@ -352,8 +346,6 @@ enum RoutingKind {
 
 #[derive(Clone, Copy, ValueEnum)]
 enum FirewallKind {
-    /// An iptables-restore rules file applied by host-firewall.service
-    HostFirewall,
     Ufw,
     Nftables,
     Moi,
@@ -970,7 +962,7 @@ fn up_options(system: &dyn System, args: &UpArgs) -> UpOptions {
         code_host: args.code_host.clone(),
         ssh_host: args.ssh_host.clone(),
         instance: args.instance.clone(),
-        adopt: args.adopt,
+        set_aside: false,
         cpu: args.cpu,
         memory: args.memory.clone(),
         disk: args.disk.clone(),
@@ -986,7 +978,6 @@ fn up_options(system: &dyn System, args: &UpArgs) -> UpOptions {
         traefik_file: args.traefik_file.clone(),
         firewall: args.firewall.map(|firewall| {
             match firewall {
-                FirewallKind::HostFirewall => "host-firewall",
                 FirewallKind::Ufw => "ufw",
                 FirewallKind::Nftables => "nftables",
                 FirewallKind::Moi => "moi",
@@ -1005,8 +996,8 @@ fn up_options(system: &dyn System, args: &UpArgs) -> UpOptions {
         github_token: args.github_token_from.is_some(),
         new_github_token: None,
         no_install: args.no_install,
-        no_snapshot: args.no_snapshot,
-        keep_snapshot_schedule: args.keep_snapshot_schedule,
+        ssh_port: args.ssh_port,
+        http_port: args.http_port,
         keep_asleep: args.keep_asleep,
         ssh_keys: args.ssh_keys.clone(),
         binaries: args.binaries.clone(),
@@ -1039,16 +1030,20 @@ fn up(
     ended(done, stderr)
 }
 
-/// `devbox down`: everything `up` changed on the host, back as it was.
+/// `devbox down`: what `up` made on the host is removed.
 fn down(
     system: &dyn System,
-    (destroy, dry_run, yes): (bool, bool, bool),
+    (dry_run, yes): (bool, bool),
     stdout: &mut dyn Write,
     stderr: &mut dyn Write,
 ) -> ExitCode {
     let ask = |question: &str, secret: bool| commands::ask_on_terminal(system, question, secret);
-    let options =
-        DownOptions { paths: Paths::from_env(system), destroy, dry_run, firewall_manager: None };
+    let options = DownOptions {
+        paths: Paths::from_env(system),
+        delete_vm: false,
+        dry_run,
+        firewall_manager: None,
+    };
     ended(commands::down(&front(system, &ask), &options, yes, stdout), stderr)
 }
 
@@ -1256,9 +1251,7 @@ fn dispatch(
 ) -> ExitCode {
     match cli.command {
         Command::Up(args) => up(system, &args, stdout, stderr),
-        Command::Down { destroy, dry_run, yes } => {
-            down(system, (destroy, dry_run, yes), stdout, stderr)
-        }
+        Command::Down { dry_run, yes } => down(system, (dry_run, yes), stdout, stderr),
         Command::Update { release, dry_run, yes, json } => {
             update(system, release, (dry_run, yes, json), stdout, stderr)
         }

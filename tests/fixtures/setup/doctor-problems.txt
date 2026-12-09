@@ -1,7 +1,7 @@
   ✓ Incus answers — Incus 6.0.5
   ✓ The host config is valid — /etc/devbox/devbox.toml
   ✗ The secrets are valid and private — /etc/devbox/secrets.toml
-      fix: run `devbox up` to write them again; the file must be mode 0600
+      fix: run `devbox up` if they are missing; if others can read them, `devbox password wake` writes them again, private to the gateway
   ✓ The VM exists — devbox, running
   ✓ Its memory is saved when it sleeps — migration.stateful = true
   ✗ It does not start with the host — boot.autostart = true

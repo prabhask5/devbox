@@ -1,0 +1,17 @@
+Taken down:
+  stopped the gateway and the daily update
+  removed /etc/systemd/system/devbox-gateway.service
+  removed /etc/systemd/system/devbox-update.service
+  removed /etc/systemd/system/devbox-update.timer
+  removed /etc/dokploy/traefik/dynamic/devbox.yml: the route to the gateway
+  left to you: stop allowing tcp 2222 from anywhere, tcp 172.18.0.1:8080 from 172.18.0.0/16
+  took the gateway's SSH key out of devbox
+  removed /etc/devbox/devbox.toml
+  removed /etc/devbox/gateway.toml
+  removed the user devbox-gateway
+Kept:
+  the VM devbox, with everything on it: a later `devbox up` uses it again
+  /var/lib/devbox/gateway: the gateway's SSH keys, which your computers pin, and its wake history
+  /etc/devbox/authorized_keys: the keys that are let in over SSH
+  /etc/devbox/secrets.toml: the wake password's hash
+  /etc/devbox/ntfy.toml: where pushes to your phone go

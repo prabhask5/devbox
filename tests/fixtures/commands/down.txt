@@ -1,0 +1,39 @@
+`devbox down` would:
+  stop the gateway and the daily update
+  remove /etc/systemd/system/devbox-gateway.service
+  remove /etc/systemd/system/devbox-update.service
+  remove /etc/systemd/system/devbox-update.timer
+  remove /etc/dokploy/traefik/dynamic/devbox.yml: the route to the gateway
+  left to you: stop allowing tcp 2222 from anywhere, tcp 172.18.0.1:8080 from 172.18.0.0/16
+  take the gateway's SSH key out of devbox
+  remove /etc/devbox/devbox.toml
+  remove /etc/devbox/gateway.toml
+  remove the user devbox-gateway
+and would keep:
+  the VM devbox, with everything on it: a later `devbox up` uses it again
+  /var/lib/devbox/gateway: the gateway's SSH keys, which your computers pin, and its wake history
+  /etc/devbox/authorized_keys: the keys that are let in over SSH
+  /etc/devbox/secrets.toml: the wake password's hash
+  /etc/devbox/ntfy.toml: where pushes to your phone go
+
+Also delete the VM devbox with everything on it? Type its name, or Enter to keep it: devbx
+  ✗ devbx is not its name
+Type devbox to delete the VM, or Enter to keep it: 
+Take devbox down, and keep the VM devbox? [y/N] y
+Taken down:
+  stopped the gateway and the daily update
+  removed /etc/systemd/system/devbox-gateway.service
+  removed /etc/systemd/system/devbox-update.service
+  removed /etc/systemd/system/devbox-update.timer
+  removed /etc/dokploy/traefik/dynamic/devbox.yml: the route to the gateway
+  left to you: stop allowing tcp 2222 from anywhere, tcp 172.18.0.1:8080 from 172.18.0.0/16
+  took the gateway's SSH key out of devbox
+  removed /etc/devbox/devbox.toml
+  removed /etc/devbox/gateway.toml
+  removed the user devbox-gateway
+Kept:
+  the VM devbox, with everything on it: a later `devbox up` uses it again
+  /var/lib/devbox/gateway: the gateway's SSH keys, which your computers pin, and its wake history
+  /etc/devbox/authorized_keys: the keys that are let in over SSH
+  /etc/devbox/secrets.toml: the wake password's hash
+  /etc/devbox/ntfy.toml: where pushes to your phone go

@@ -7,7 +7,7 @@ use std::fmt::Write as _;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 
-use devbox_core::fake::FakeSystem;
+use devbox_core::fake::{FakeInstance, FakeSystem};
 use devbox_core::system::{Output, System};
 
 /// What the gateway's health endpoint answers when all is well.
@@ -28,8 +28,8 @@ pub fn failed(code: i32, stderr: &str) -> Option<Output> {
 }
 
 /// `useradd`, `userdel` and `id` for the gateway's user, which is there once it is made.
-fn users(system: &FakeSystem) {
-    let made = Arc::new(Mutex::new(false));
+fn users(system: &FakeSystem, there: bool) {
+    let made = Arc::new(Mutex::new(there));
     for (program, there) in [("useradd", true), ("userdel", false)] {
         let made = Arc::clone(&made);
         system.program(program, move |_| {
@@ -47,8 +47,9 @@ fn users(system: &FakeSystem) {
 }
 
 /// `systemctl`, which remembers what is enabled and running.
-fn systemd(system: &FakeSystem) {
-    let on = Arc::new(Mutex::new(BTreeSet::<String>::new()));
+fn systemd(system: &FakeSystem, running: &[&str]) {
+    let on =
+        Arc::new(Mutex::new(running.iter().map(|&unit| unit.to_owned()).collect::<BTreeSet<_>>()));
     system.program("systemctl", move |command| {
         let args = &command.args;
         let units = args.iter().skip(1).filter(|arg| !arg.starts_with('-'));
@@ -160,8 +161,8 @@ pub fn docker(system: &FakeSystem, host: &str) {
 pub fn host() -> FakeSystem {
     let system = FakeSystem::new();
     system.set_env("SUDO_USER", "dev");
-    users(&system);
-    systemd(&system);
+    users(&system, false);
+    systemd(&system, &[]);
     system.prints("chown", "");
     // Docker, with Dokploy's Traefik on its bridge network.
     docker(&system, "dokploy");
@@ -250,5 +251,84 @@ pub fn host() -> FakeSystem {
 pub fn dokploy() -> FakeSystem {
     let system = host();
     system.put("/etc/dokploy/traefik/dynamic/dokploy.yml", "http: {}\n");
+    system
+}
+
+/// A VM somebody made by hand, as the host's owner had one before devbox: running, started with
+/// the host, at the address devbox would give its own.
+pub fn hand_made() -> FakeInstance {
+    FakeInstance::stopped()
+        .running()
+        .config("limits.cpu", "3")
+        .config("limits.memory", "5GiB")
+        .config("boot.autostart", "true")
+        .device(
+            "eth0",
+            &[
+                ("ipv4.address", "10.77.0.10"),
+                ("name", "eth0"),
+                ("network", "incusbr0"),
+                ("type", "nic"),
+            ],
+        )
+        .device("root", &[("path", "/"), ("pool", "default"), ("size", "60GiB"), ("type", "disk")])
+}
+
+/// Dokploy's server with an instance called devbox on it that devbox did not make.
+pub fn stranger() -> FakeSystem {
+    let system = dokploy();
+    system.incus(|incus| {
+        incus.instances.insert("devbox".to_owned(), hand_made());
+    });
+    system
+}
+
+/// The server as release v2.12.0 left it (`tests/fixtures/hosts/v2.12.0/`): set up, with a VM
+/// that release took over rather than created, its `backup/` directory and the note of the
+/// snapshot it took. moi manages the firewall. The VM is asleep, as it is when the daily update
+/// runs.
+pub fn v2_12_0() -> FakeSystem {
+    let system = dokploy();
+    users(&system, true);
+    systemd(&system, &["devbox-gateway.service", "devbox-update.timer"]);
+    system.program("moi", |command| match command.args.as_slice() {
+        [firewall, status] if firewall == "firewall" && status == "status" => {
+            printed("v4: in sync\n")
+        }
+        [firewall, apply] if firewall == "firewall" && apply == "apply" => printed("applied\n"),
+        _ => None,
+    });
+    let state: serde_json::Value =
+        serde_json::from_str(&crate::read("tests/fixtures/hosts/v2.12.0/state.json")).unwrap();
+    for (path, file) in state["files"].as_object().unwrap() {
+        system.put(path, file["text"].as_str().unwrap());
+        system.set_mode_of(path, u32::from_str_radix(file["mode"].as_str().unwrap(), 8).unwrap());
+        let id = |at: usize| u32::try_from(file["owner"][at].as_u64().unwrap()).unwrap();
+        system.set_owner_of(path, (id(0), id(1)));
+    }
+    // The gateway's directories are its own, as `up` made them (the recording holds files only).
+    for dir in ["/var/lib/devbox/gateway", "/var/lib/devbox/gateway/ssh"] {
+        system.set_owner(Path::new(dir), 998, 997).unwrap();
+    }
+    system
+        .symlink(Path::new("releases/v2.12.0"), Path::new("/usr/local/lib/devbox/current"))
+        .unwrap();
+    let text = |value: &serde_json::Value| value.as_str().unwrap().to_owned();
+    let mut vm = FakeInstance::stopped();
+    vm.stateful = true;
+    let recorded = &state["instance"];
+    for (key, value) in recorded["config"].as_object().unwrap() {
+        vm.config.insert(key.clone(), text(value));
+    }
+    for (name, device) in recorded["devices"].as_object().unwrap() {
+        let device = device.as_object().unwrap();
+        vm.devices.insert(name.clone(), device.iter().map(|(k, v)| (k.clone(), text(v))).collect());
+    }
+    for (name, snapshot) in recorded["snapshots"].as_object().unwrap() {
+        vm.snapshots.insert(name.clone(), (text(&snapshot[0]), snapshot[1].as_u64().unwrap()));
+    }
+    system.incus(|incus| {
+        incus.instances.insert("devbox".to_owned(), vm);
+    });
     system
 }

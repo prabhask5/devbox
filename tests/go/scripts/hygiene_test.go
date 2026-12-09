@@ -90,6 +90,8 @@ func TestHygieneRejectsEachViolation(t *testing.T) {
 		{name: "open question", violation: file{path: "docs/a.md", content: "An open question remains.\n"}, want: "provisional wording"},
 		{name: "TBD", violation: file{path: "docs/a.md", content: "Port: TBD\n"}, want: "provisional wording"},
 		{name: "unchecked box", violation: file{path: "docs/a.md", content: "- [x] done\n- [ ] not done\n"}, want: "unchecked boxes in docs"},
+		{name: "a message that sends a person to a file", violation: file{path: "crates/a/src/lib.rs", content: "const FIX: &str = \"set ssh_listen in /etc/devbox/devbox.toml\";\n"}, want: "wording that sends a person to a file"},
+		{name: "a guide that sends a person to a file", violation: file{path: "docs/a.md", content: "To move the port, edit the file and restart.\n"}, want: "wording that sends a person to a file"},
 		{name: "personal identifier", violation: file{path: "docs/a.md", content: "Ask JDoe about it.\n"}, want: "personal identifier found"},
 		{name: "unexpected top-level path", violation: file{path: "notes.md", content: "x\n"}, want: "unexpected top-level paths:\nnotes.md"},
 	}

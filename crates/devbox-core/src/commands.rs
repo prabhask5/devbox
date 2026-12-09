@@ -14,7 +14,6 @@ use std::io::Write;
 use std::path::PathBuf;
 use std::time::Duration;
 
-use crate::render;
 use crate::setup::phone::NtfyOptions;
 use crate::setup::ssh::SshOptions;
 use crate::setup::update::{UpdateOptions, UpdateOutcome};
@@ -24,6 +23,7 @@ use crate::setup::{
 };
 use crate::system::System;
 use crate::ui::{self, Tone};
+use crate::{ask, render};
 
 /// Who a command talks to: the machine, the way its commands are typed, and the person.
 pub struct Front<'a> {
@@ -263,7 +263,7 @@ fn github_token_question(program: &str, shortcoming: Option<&str>) -> String {
         ),
     };
     format!(
-        "\
+        "
 {why}
 Make one at {}
 with the scopes repo, workflow (to push changes to GitHub Actions) and read:org (which gh needs);
@@ -281,6 +281,181 @@ fn github_token_needed(system: &dyn System, program: &str) -> Option<String> {
         Some(token) => crate::github::shortcoming(system, &token)
             .map(|why| github_token_question(program, Some(&why))),
     }
+}
+
+/// A domain name as `devbox.toml` takes it.
+fn check_domain(given: &str) -> Result<String, String> {
+    let domain = given.to_ascii_lowercase();
+    let minimal = format!("version = 1\ndomain = \"{domain}\"\n[vm]\naddress = \"10.0.0.10\"\n");
+    match crate::config::host("devbox.toml", &minimal) {
+        Ok(_) if domain.contains('.') => Ok(domain),
+        _ => Err(format!("{given} is not a domain name, such as example.com")),
+    }
+}
+
+/// A user name as Linux takes it.
+fn check_user(given: &str) -> Result<String, String> {
+    let first = given.chars().next().is_some_and(|c| c.is_ascii_lowercase() || c == '_');
+    let rest =
+        given.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || "_-".contains(c));
+    if given == "root" {
+        Err("root cannot be the user: your repositories and agents need a user of their own"
+            .to_owned())
+    } else if first && rest && given.len() <= 32 {
+        Ok(given.to_owned())
+    } else {
+        Err(format!(
+            "{given} is not a user name: lower-case letters, digits, - and _, starting with a letter"
+        ))
+    }
+}
+
+/// A git URL that `git clone` in the VM can take.
+fn check_dotfiles(given: &str) -> Result<String, String> {
+    let plain = !given.chars().any(|c| c.is_whitespace() || "'\"\\".contains(c));
+    let ssh = given.split_once('@').is_some_and(|(_, rest)| rest.contains(':'));
+    if plain && (given.contains("://") || ssh) {
+        Ok(given.to_owned())
+    } else {
+        Err(format!(
+            "{given} is not a git URL, such as git@github.com:you/dotfiles or https://github.com/you/dotfiles"
+        ))
+    }
+}
+
+/// The size of a new VM, as `3 5GiB 60GiB`: vCPUs, memory, disk. A bare number is GiB.
+fn check_size(given: &str) -> Result<String, String> {
+    let wrong =
+        || format!("{given} is not a size: give vCPUs, memory and disk, such as 3 5GiB 60GiB");
+    let parts: Vec<&str> = given.split([' ', ',']).filter(|part| !part.is_empty()).collect();
+    let [cpu, memory, disk] = parts.as_slice() else { return Err(wrong()) };
+    let cpu = cpu.parse::<u32>().ok().filter(|cpu| *cpu > 0).ok_or_else(wrong)?;
+    let gib = |size: &str| {
+        if size.bytes().all(|byte| byte.is_ascii_digit()) {
+            format!("{size}GiB")
+        } else {
+            size.to_owned()
+        }
+    };
+    let (memory, disk) = (gib(memory), gib(disk));
+    if setup::files::state_size(&memory).is_none() || setup::files::gib(&disk).is_none() {
+        return Err(wrong());
+    }
+    Ok(format!("{cpu} {memory} {disk}"))
+}
+
+/// Asks whether an instance devbox did not make may be set aside; anything but yes stops `up`.
+fn set_aside(front: &Front<'_>, name: &str, aside: &str, refusal: &str) -> Result<(), Failed> {
+    let question = format!(
+        "\nAn instance named {name} is on this host, and devbox did not make it.\n  devbox can set it aside: it is shut down and renamed {aside}, and devbox creates its own {name}.\n  Nothing in it is deleted; `incus start {aside}` starts it again.\nSet {name} aside? [y/N] "
+    );
+    if front.agreed(&question) { Ok(()) } else { Err(Failed::new(refusal.to_owned())) }
+}
+
+/// What `up` asks before it plans, at a terminal, where no flag says it: whether to set aside
+/// an instance devbox did not make, then the domain, the user in the VM, the dotfiles and the
+/// size of a new VM. On a first `up` one question after the other; later, one line with what is
+/// set. The answers go into `options`, so the plan shows them.
+fn settle(front: &Front<'_>, options: &mut UpOptions) -> Result<(), Failed> {
+    // A host that is not ready is told so by the plan, with everything at once.
+    let Ok(found) = setup::found(front.system, options) else { return Ok(()) };
+    if let Some(stranger) = &found.stranger {
+        set_aside(front, &stranger.name, &stranger.aside, &stranger.refusal())?;
+        options.set_aside = true;
+    }
+    let size = found.new_vm.as_ref().map(|(cpu, memory, disk)| format!("{cpu} {memory} {disk}"));
+    let program = front.program;
+    let dotfiles_off = format!(
+        "the VM gets no shell, editor or agent setup of yours. `{program} up --dotfiles <git url>` adds it later."
+    );
+    let all = [
+        (
+            options.domain.is_none(),
+            ask::Question {
+                name: "domain",
+                title: "The domain",
+                what: "The editor will be at code.<domain> and SSH at devbox.<domain>.",
+                found: "a domain of yours whose DNS you can change, such as example.com.",
+                value: found.domain.as_deref(),
+                skipped: None,
+                secret: false,
+                check: &check_domain,
+            },
+        ),
+        (
+            options.user.is_none(),
+            ask::Question {
+                name: "user",
+                title: "The user in the VM",
+                what: "Your repositories, your shell and your agents' sessions belong to this user.",
+                found: "the name you log in with on this host is the usual choice; a new VM gets the user made.",
+                value: found.user.as_deref(),
+                skipped: None,
+                secret: false,
+                check: &check_user,
+            },
+        ),
+        (
+            options.dotfiles.is_none(),
+            ask::Question {
+                name: "dotfiles",
+                title: "Your dotfiles repository",
+                what: "A git repository with your shell, editor and agent setup, cloned into the VM and applied.",
+                found: "its clone URL on GitHub, such as git@github.com:you/dotfiles.",
+                value: found.dotfiles.as_deref(),
+                skipped: Some(&dotfiles_off),
+                secret: false,
+                check: &check_dotfiles,
+            },
+        ),
+        (
+            size.is_some()
+                && options.cpu.is_none()
+                && options.memory.is_none()
+                && options.disk.is_none(),
+            ask::Question {
+                name: "size",
+                title: "The size of the new VM",
+                what: "vCPUs, memory and disk, in that order. The memory is taken from this host while the VM is awake; the disk only as it fills.",
+                found: "`nproc`, `free -h` and `df -h` show what this host has.",
+                value: size.as_deref(),
+                skipped: None,
+                secret: false,
+                check: &check_size,
+            },
+        ),
+    ];
+    let asked: Vec<ask::Question> =
+        all.iter().filter(|(ask, _)| *ask).map(|(_, question)| *question).collect();
+    if asked.is_empty() {
+        return Ok(());
+    }
+    let answers = if found.first {
+        let Some(answers) = ask::each(front.ask, &asked) else { return Ok(()) };
+        answers
+    } else {
+        ask::review(front.ask, &asked)
+    };
+    // On a later run only what was changed is passed on: naming the dotfiles applies them again.
+    for (question, answer) in asked.iter().zip(answers) {
+        let Some(answer) =
+            answer.filter(|answer| found.first || Some(answer.as_str()) != question.value)
+        else {
+            continue;
+        };
+        match question.name {
+            "domain" => options.domain = Some(answer),
+            "user" => options.user = Some(answer),
+            "dotfiles" => options.dotfiles = Some(answer),
+            _ => {
+                let mut parts = answer.split(' ').map(str::to_owned);
+                options.cpu = parts.next().and_then(|cpu| cpu.parse().ok());
+                options.memory = parts.next();
+                options.disk = parts.next();
+            }
+        }
+    }
+    Ok(())
 }
 
 /// The answer to "apply this plan?" when it was given before `up` was called, and the steps
@@ -343,8 +518,9 @@ impl Confirm for Applying<'_> {
     }
 }
 
-/// `up`: the plan, a question, and its application; on a first `up`, the phone's test push and
-/// the Rex app's key.
+/// `up`: its questions, the plan, "Apply?", and the plan's application; on a first `up`, the
+/// phone's test push and the Rex app's key. With `--yes`, `--dry-run` or nobody at a terminal,
+/// nothing is asked.
 ///
 /// # Errors
 ///
@@ -369,26 +545,26 @@ pub fn up(
     options.ntfy_token = token.or(options.ntfy_token);
     extras.prepare(&mut options, false, out);
     let first = !system.exists(&options.paths.ntfy());
-    // First the plan, which asks for nothing and changes nothing.
+    // Everything is asked before the plan, so that the plan shows the answers.
+    if !flags.dry_run && !flags.yes {
+        settle(front, &mut options)?;
+        // Without a GitHub token the VM syncs no repositories, and with a weak one agents cannot
+        // open every pull request: one is asked for.
+        if let Some(question) = github_token_needed(system, front.program)
+            && let Some(token) = (front.ask)(&question, true)
+                .map(|token| token.trim().to_owned())
+                .filter(|token| !token.is_empty())
+        {
+            options.new_github_token = Some(SecretString::new(token));
+        }
+    }
+    // Then the plan, which changes nothing.
     let looking = ui::current().task("Looking at this host").explain(
         "Reading Incus, Traefik, the firewall and GitHub's releases to work out what to change; nothing is changed yet",
     );
     let planned = setup::up(system, &options, &mut Yes);
     looking.end(planned.is_ok(), "");
-    let mut planned = planned.map_err(|error| Failed::new(error.to_string()))?;
-    // Without a GitHub token the VM syncs no repositories, and with a weak one agents cannot open
-    // every pull request: one is asked for, and the plan made again with it.
-    if !flags.dry_run
-        && !flags.yes
-        && let Some(question) = github_token_needed(system, front.program)
-        && let Some(token) = (front.ask)(&question, true)
-            .map(|token| token.trim().to_owned())
-            .filter(|token| !token.is_empty())
-    {
-        options.new_github_token = Some(SecretString::new(token));
-        planned = setup::up(system, &options, &mut Yes)
-            .map_err(|error| Failed::new(error.to_string()))?;
-    }
+    let planned = planned.map_err(|error| Failed::new(error.to_string()))?;
     let shown = extras.plan(&planned, render::human(&planned)).map_err(Failed::new)?;
     let _ = write!(out, "{}", ui::current().highlight(&shown.text));
     if flags.dry_run {
@@ -483,8 +659,10 @@ fn welcome(front: &Front<'_>, paths: &Paths, yes: bool, out: &mut dyn Write) {
 
 // -------------------------------------------------------------------------- down and update
 
-/// `down`: everything `up` changed on the host, back as it was (after a question, unless `yes`
-/// or a dry run).
+/// `down`: what `up` made on the host is removed. On a terminal the list is shown first, then
+/// the owner is asked whether the VM goes too (by typing its name) and whether to go on. With
+/// `yes` nothing is asked and the VM is kept, unless `options.delete_vm` says otherwise; a dry
+/// run shows the list and asks nothing.
 ///
 /// # Errors
 ///
@@ -495,20 +673,58 @@ pub fn down(
     yes: bool,
     out: &mut dyn Write,
 ) -> Result<Done, Failed> {
-    let question = "Undo what `devbox up` changed on this host (routing, firewall, config, Incus settings)? [y/N] ";
-    if !yes && !options.dry_run && !front.agreed(question) {
-        let _ = writeln!(out, "Nothing was changed.");
-        return Ok(Done::NOTHING);
+    let failed = |error: setup::SetupError| Failed::new(format!("devbox down stopped: {error}"));
+    let mut options = options.clone();
+    if options.dry_run || !yes {
+        let listing = ui::current().task("Working out what to remove");
+        let listed = setup::down(front.system, &DownOptions { dry_run: true, ..options.clone() });
+        listing.end(listed.is_ok(), "stopped");
+        let listed = listed.map_err(failed)?;
+        let _ = write!(out, "{}", human(&listed));
+        if options.dry_run || listed.done.is_empty() {
+            return Ok(Done::NOTHING);
+        }
+        let mut also = String::new();
+        if let Some(name) = listed.vm.as_deref().filter(|_| !options.delete_vm) {
+            let mut question = format!(
+                "\nAlso delete the VM {name} with everything on it? Type its name, or Enter to keep it: "
+            );
+            // Asked again when what was typed is neither: a few times, then the VM is kept.
+            for _ in 0..3 {
+                let answer = (front.ask)(&question, false).unwrap_or_default();
+                match answer.trim() {
+                    "" => break,
+                    typed if typed == name => {
+                        options.delete_vm = true;
+                        break;
+                    }
+                    typed => {
+                        question = format!(
+                            "  ✗ {typed} is not its name\nType {name} to delete the VM, or Enter to keep it: "
+                        );
+                    }
+                }
+            }
+            also = if options.delete_vm {
+                format!(", and delete the VM {name}")
+            } else {
+                format!(", and keep the VM {name}")
+            };
+        }
+        if !front.agreed(&format!("Take devbox down{also}? [y/N] ")) {
+            let _ = writeln!(out, "Nothing was changed.");
+            return Ok(Done::NOTHING);
+        }
     }
     let task = ui::current()
-        .task(if options.dry_run { "Working out what to undo" } else { "Undoing what devbox up changed" })
-        .explain("Routing, firewall rules, config and Incus settings go back to what was saved before `up`")
-        .expect(Duration::from_secs(if options.destroy { 30 } else { 10 }));
-    let undone = setup::down(front.system, options);
-    task.end(undone.is_ok(), "stopped");
-    let report = undone.map_err(|error| Failed::new(format!("devbox down stopped: {error}")))?;
+        .task("Taking devbox down")
+        .explain("Stopping the gateway, then removing its units, the route, the firewall rule and the config `up` wrote")
+        .expect(Duration::from_secs(if options.delete_vm { 30 } else { 10 }));
+    let removed = setup::down(front.system, &options);
+    task.end(removed.is_ok(), "stopped");
+    let report = removed.map_err(failed)?;
     let _ = write!(out, "{}", human(&report));
-    Ok(Done { code: 0, changed: !options.dry_run })
+    Ok(Done { code: 0, changed: !report.done.is_empty() })
 }
 
 /// `update`: the newest release (or `options.release`), checked, installed and set up by its own

@@ -1,5 +1,38 @@
+
+An instance named devbox is on this host, and devbox did not make it.
+  devbox can set it aside: it is shut down and renamed devbox-old, and devbox creates its own devbox.
+  Nothing in it is deleted; `incus start devbox-old` starts it again.
+Set devbox aside? [y/N] y
+
+1 of 3 · The user in the VM
+  Your repositories, your shell and your agents' sessions belong to this user.
+  Where it comes from: the name you log in with on this host is the usual choice; a new VM gets the user made.
+  Now: dev. Enter keeps it.
+The user in the VM: 
+
+2 of 3 · Your dotfiles repository
+  A git repository with your shell, editor and agent setup, cloned into the VM and applied.
+  Where it comes from: its clone URL on GitHub, such as git@github.com:you/dotfiles.
+  Enter skips it: the VM gets no shell, editor or agent setup of yours. `devbox up --dotfiles <git url>` adds it later.
+  `back` returns to the question before.
+Your dotfiles repository: 
+
+3 of 3 · The size of the new VM
+  vCPUs, memory and disk, in that order. The memory is taken from this host while the VM is awake; the disk only as it fills.
+  Where it comes from: `nproc`, `free -h` and `df -h` show what this host has.
+  Now: 3 5GiB 60GiB. Enter keeps it.
+  `back` returns to the question before.
+The size of the new VM: 
+
+There is no GitHub token on this host, so the VM would not clone or sync your repositories,
+and agents could not open pull requests.
+Make one at https://github.com/settings/tokens/new?scopes=repo,workflow,read:org&description=devbox
+with the scopes repo, workflow (to push changes to GitHub Actions) and read:org (which gh needs);
+or run `gh auth login --scopes workflow` and then devbox up again.
+It is kept in /etc/devbox/github-token (mode 0600).
+GitHub token (not shown; Enter to go on without): 
  1. Preflight
-    ok: root, Incus 6.0.5, routes in /etc/dokploy/traefik/dynamic/devbox.yml, firewall: host-firewall
+    ok: root, Incus 6.0.5, routes in /etc/dokploy/traefik/dynamic/devbox.yml, firewall: none
     Traefik network: dokploy-network (bridge, 172.18.0.1; detected from dokploy-traefik)
  2. Gateway user and keys
     + create the system user devbox-gateway, which the gateway runs as
@@ -8,6 +41,7 @@
  3. Secrets
     + write /etc/devbox/secrets.toml: wake password hash, cookie secret (mode 0600)
  4. Incus instance
+    - set aside devbox, which devbox did not make: shut down and renamed devbox-old, and its fixed address 10.77.0.10 given up. Nothing in it is deleted
     + create devbox: images:ubuntu/26.04/cloud, 3 CPU, 5GiB memory, 60GiB disk, 10.77.0.10 on incusbr0, memory saved on sleep (6GiB of disk), not started with the host, user dev with 1 SSH key(s)
  5. Provision the VM
     + install as dev in devbox: base packages, Docker, code-server on :8080, claude, codex, opencode, devbox (v2.0.0, as on this host) and its timer, agent instructions
@@ -31,7 +65,7 @@
  9. Routing
     + write /etc/dokploy/traefik/dynamic/devbox.yml: code.example.com → http://172.18.0.1:8080
 10. Firewall
-    + host-firewall: allow tcp 2222 from anywhere, tcp 172.18.0.1:8080 from 172.18.0.0/16 in /etc/host-firewall/rules4.txt, applied with `systemctl restart host-firewall`
+    left to you: allow tcp 2222 from anywhere, tcp 172.18.0.1:8080 from 172.18.0.0/16
 11. From the internet
     left to you: on your router, forward TCP port 22 to this host's port 2222
     left to you: a DNS record devbox.example.com for your public address, DNS only (not proxied); if that address changes, keep the record current with DDNS
@@ -42,4 +76,6 @@
 13. Verify
     ask https://code.example.com/__devbox/health through the public path, as a browser would
 
-18 changes.
+19 changes.
+Apply? [y/N] n
+Nothing was changed.

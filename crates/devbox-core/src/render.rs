@@ -89,11 +89,24 @@ impl Report for UpReport {
 impl Report for DownReport {
     fn human(&self) -> String {
         let mut out = noticed(&self.notices);
-        if self.dry_run {
-            out.push_str("`devbox down` would:\n");
+        if self.done.is_empty() {
+            out.push_str("nothing to remove: devbox is not set up on this host\n");
+            return out;
         }
+        let (did, keeps) = if self.dry_run {
+            ("`devbox down` would:\n", "and would keep:\n")
+        } else {
+            ("Taken down:\n", "Kept:\n")
+        };
+        out.push_str(did);
         for line in &self.done {
-            let _ = writeln!(out, "{}{line}", if self.dry_run { "  " } else { "" });
+            let _ = writeln!(out, "  {line}");
+        }
+        if !self.kept.is_empty() {
+            out.push_str(keeps);
+        }
+        for line in &self.kept {
+            let _ = writeln!(out, "  {line}");
         }
         out
     }
