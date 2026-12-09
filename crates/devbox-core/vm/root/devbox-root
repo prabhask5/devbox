@@ -13,7 +13,9 @@ export DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=l
 case "${1:-}" in
   upgrade)
     apt-get update -qq
-    apt-get -y -qq -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold upgrade
+    # A new kernel is a package of its own: without --with-new-pkgs it is held back every time.
+    # Still `upgrade` and not `dist-upgrade`, which may remove packages.
+    apt-get -y -qq -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold --with-new-pkgs upgrade
     ;;
   code-server-fetch)
     version "${2:-}"; arch "${3:-}"

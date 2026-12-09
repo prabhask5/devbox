@@ -87,9 +87,14 @@ impl Vm {
 
     /// Runs a script of the bundle as root would; returns whether it succeeded and what it printed.
     fn run(&self, script: &str) -> (bool, String) {
+        self.run_with(script, &[])
+    }
+
+    fn run_with(&self, script: &str, args: &[&str]) -> (bool, String) {
         let real_path = std::env::var("PATH").unwrap();
         let output = Command::new("bash")
             .arg(self.path("bundle").join(script))
+            .args(args)
             .env("PATH", format!("{}:{real_path}", self.path("stubs").display()))
             .env("REAL_PATH", &real_path)
             .env("STUBS", self.path("stubs"))
@@ -161,6 +166,19 @@ fn rex_takes_every_keywords_of_devbox_s_actions() {
             "keywords must be a string: {line}"
         );
     }
+}
+
+#[test]
+fn the_upgrade_brings_packages_that_need_a_new_one_and_removes_none() {
+    let vm = provisioned();
+    let (ok, out) = vm.run_with("root/devbox-root", &["upgrade"]);
+    assert!(ok, "{out}");
+    let calls = vm.calls();
+    let upgrade = calls.lines().last().unwrap();
+    assert!(calls.starts_with("apt-get update"), "{calls}");
+    // A kernel update is a new package, which a plain `upgrade` holds back for ever.
+    assert!(upgrade.ends_with(" --with-new-pkgs upgrade"), "{calls}");
+    assert!(!calls.contains("dist-upgrade") && !calls.contains("autoremove"), "{calls}");
 }
 
 #[test]

@@ -29,7 +29,7 @@ Releases are cut on their own: every merge to `main` that changes what is shippe
 
 `devbox maintain` in the VM upgrades everything that does not update itself:
 
-1. the system's packages (`apt-get upgrade`), which covers Rex from its own repository;
+1. the system's packages (`apt-get upgrade`, with the new packages an update needs, such as a kernel; nothing is removed), which covers Rex from its own repository. A new kernel is used from the next restart of the VM: waking from sleep goes on with the one that was running;
 2. code-server, when its latest release on GitHub is newer: the installed package is kept in `/var/cache/devbox/` first;
 3. agents installed with npm (`codex`, `opencode`).
 
