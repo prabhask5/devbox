@@ -54,6 +54,8 @@ The Rex app's own connection is not activity: an app left open does not keep the
 
 Sleeping then stops the VM with its memory saved to disk (`mode = "stateful"`). If that fails, the VM is shut down cleanly instead, and the next wake is a fresh boot. Every relayed connection is closed.
 
+**A sleep that would not fit is not tried.** Saving the memory needs that much room in the Incus storage pool the VM is on. When the pool has less, the VM stays awake rather than be shut down with everything that runs in it; the health says why (below), `devbox status` shows it, and `devbox doctor` says what uses the pool and how to enlarge it. The gateway looks at the pool every five minutes and again just before the stop, and the VM sleeps by itself once there is room. It asks Incus and the host only, never the VM.
+
 **Tuning.** `https://<code host>/__devbox/history` (signed in) shows the last 30 wakes and the bytes per minute of the last hour next to the threshold. `mode = "off"` never sleeps; `mode = "shutdown"` shuts down instead of saving memory. A signed-in browser can put it to sleep at once with `POST /__devbox/sleep`.
 
 ## What keeps it awake
@@ -92,6 +94,11 @@ When no agent is at work, you are away, and such programs have kept the VM awake
 | `last maintenance put back <what> after a failed upgrade` | an upgrade did not pass its check and the previous version is back, in the last hour |
 | `VM has not slept in 7 days, so its maintenance has not run` | the VM has been kept awake that long |
 | `VM stayed awake long past the idle limit` | idle for more than `sleep.idle` + 10 minutes |
+| `storage pool is nearly full: <pool> has <n> GiB free of <n> GiB` | the pool the VM is on has less free than the VM's memory (what the next sleep saves) and a day of heavy building (10 GiB, or a tenth of a pool under 100 GiB); it ends when half a day more is free again. Also while the VM sleeps |
+
+The last one says more when it applies: `at most <n> GiB` on a btrfs pool whose own count the gateway could not read, `(btrfs has no room left for metadata)`, `(the disk under the pool's file has no more)` for a pool in a file on a full disk, and `, and saving the VM's memory needs <n> GiB, so it stays awake` when a sleep does not fit. A pool that cannot be measured is not a problem here: `devbox status` shows it as unknown.
+
+**How full a pool is** is not what `df` says on btrfs: it can refuse every write while nearly half of it looks free, because it has no room left for metadata. So on btrfs devbox goes by the file system's own count of what is unallocated and what its data and metadata chunks still hold; on ZFS, LVM and plain directories by what Incus reports. A pool that is a file (Incus's default) is also no roomier than the disk the file is on.
 
 These strings do not change between versions. Point an HTTP monitor (Uptime Kuma) at the URL and have it expect status 200.
 
@@ -102,10 +109,10 @@ They are never passed on to the VM.
 | Endpoint | Needs | |
 |---|---|---|
 | `GET`, `HEAD /__devbox/health` | nothing | above |
-| `GET /__devbox/status` | nothing | VM state, wake progress, idle time, typical wake time, last stop, the gateway's version. No secrets |
+| `GET /__devbox/status` | nothing | VM state, wake progress, idle time, typical wake time, last stop, how full the storage pool is, the gateway's version. No secrets |
 | `GET /__devbox/events` | nothing | the status as a stream of server-sent events, on every change |
 | `POST /__devbox/login` | the wake password | sets the wake cookie and starts a wake. Six attempts a minute per address; after 50 wrong passwords in an hour, none for 30 minutes |
-| `POST /__devbox/wake`, `/sleep` | the wake cookie | JSON requests only |
+| `POST /__devbox/wake`, `/sleep` | the wake cookie | JSON requests only. `/sleep` answers 409 with the reason when the VM's memory does not fit in the storage pool |
 | `POST /__devbox/skip` | nothing | stop showing the boot screen for this wake |
 | `GET`, `POST /__devbox/awake` | the wake cookie | the page above, and its buttons |
 | `GET /__devbox/history` | the wake cookie | wakes and traffic, for tuning |
