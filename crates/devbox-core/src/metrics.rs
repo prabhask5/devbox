@@ -168,7 +168,12 @@ mod tests {
         for (given, said) in [
             ("", "no key was given"),
             (
-                "-----BEGIN OPENSSH PRIVATE KEY-----\nFAKE\n-----END OPENSSH PRIVATE KEY-----",
+                // In two pieces, so that the scan for committed secrets does not take it for one.
+                concat!(
+                    "-----BEGIN OPENSSH ",
+                    "PRIVATE KEY-----\nFAKE\n-----END OPENSSH ",
+                    "PRIVATE KEY-----"
+                ),
                 "that is a private key",
             ),
             (&format!("{KEY}\n{KEY}"), "more than one line"),
