@@ -686,9 +686,14 @@ fn pool_of(root: &Device) -> &str {
     root.get("pool").map_or("default", String::as_str)
 }
 
-/// Refuses when the pool has no room for the saved memory.
+/// Refuses when the pool has no room for the saved memory. A pool Incus cannot measure is not
+/// refused: what is not known is not called full.
 fn check_space(c: &Context, pool: &str, state: &str) -> Result<(), SetupError> {
-    let (Some(free), Some(needed)) = (c.incus.pool_free(pool)?, files::gib(state)) else {
+    let free = match c.incus.pool_free(pool) {
+        Err(crate::incus::Error::Refused(_)) => None,
+        other => other?,
+    };
+    let (Some(free), Some(needed)) = (free, files::gib(state)) else {
         return Ok(());
     };
     if free >> 30 < needed {
@@ -1588,6 +1593,48 @@ fn snapshots_step(c: &Context, host: &Host, desired: &Desired, changes_vm: bool)
     step
 }
 
+/// Refuses when the pool has no room for the snapshot `up` takes before it changes the VM, so
+/// that `up` stops with nothing changed, asked at a terminal or not. A snapshot takes nothing
+/// when it is taken on a pool that copies on write, and then keeps the old copy of everything
+/// the VM rewrites, which is the day of building [`crate::pool::Space::low`] keeps free; in a
+/// `dir` pool it is a whole copy of the disk. What is not known is not refused.
+fn room_for_snapshot(
+    c: &Context,
+    desired: &Desired,
+    found: &crate::incus::Instance,
+) -> Result<(), SetupError> {
+    let saves_memory = desired.config["sleep"]["mode"] == json!("stateful");
+    let pool = crate::pool::look(c.system, &c.incus, found, saves_memory);
+    let copy = (pool.driver == "dir").then(|| {
+        let root = found
+            .expanded_devices
+            .values()
+            .find(|device| device.get("path").is_some_and(|path| path == "/"));
+        root.and_then(|root| root.get("size"))
+            .and_then(|size| crate::pool::bytes(size))
+            .unwrap_or(10 << 30)
+    });
+    let short = match copy {
+        Some(copy) => !pool.space.fits(pool.sleep.saturating_add(copy)),
+        None => pool.low(),
+    };
+    if !short {
+        return Ok(());
+    }
+    let name = &desired.instance;
+    let needs = match copy {
+        Some(copy) => format!(
+            "in a dir pool it is a whole copy of the VM's disk ({})",
+            crate::pool::gib(copy)
+        ),
+        None => "while it is there, everything the VM rewrites is kept twice".to_owned(),
+    };
+    fail(format!(
+        "the storage pool has no room for the snapshot devbox up takes of {name} before it changes it: {}. Nothing was changed. The snapshot is the way back, so devbox up does not go on without it; {needs}, and a pool that fills up stops every write in the VM. `devbox doctor` shows what uses the pool and how it is enlarged; then run devbox up again.",
+        pool.summary()
+    ))
+}
+
 /// Works out the whole plan.
 pub(crate) fn plan(c: &Context) -> Result<Plan, SetupError> {
     let (preflight, host) = preflight(c)?;
@@ -1666,6 +1713,9 @@ pub(crate) fn plan(c: &Context) -> Result<Plan, SetupError> {
         })
     });
     let snapshots = snapshots_step(c, &host, &desired, changes_vm);
+    if let (Some(found), true) = (&host.instance, !snapshots.actions.is_empty()) {
+        room_for_snapshot(c, &desired, found)?;
+    }
     let repo_sync = !provision.lines.iter().any(|line| line == NO_TOKEN);
     let mut steps = vec![preflight];
     steps.extend(release_step(c, &host));

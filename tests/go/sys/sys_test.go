@@ -73,3 +73,50 @@ func TestClocks(t *testing.T) {
 		t.Errorf("advanced %v", got)
 	}
 }
+
+// TestDisks holds the fake host to what the real one answers for the same questions: a file's
+// size and what of it is on disk, the room in the file system under a path, a directory's names,
+// and an error for what is not there.
+func TestDisks(t *testing.T) {
+	dir := t.TempDir()
+	file := filepath.Join(dir, "pool.img")
+	if err := os.WriteFile(file, make([]byte, 64<<10), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	fake := sys.NewFakeDisks()
+	fake.SetFile(file, "")
+	fake.SetSize(file, 64<<10, 64<<10)
+	fake.SetFree(dir, 1<<30)
+	for name, disks := range map[string]sys.Disks{"os": sys.OSDisks(), "fake": fake} {
+		t.Run(name, func(t *testing.T) {
+			if size, onDisk, err := disks.File(file); err != nil || size != 64<<10 || onDisk > 1<<20 {
+				t.Errorf("File: %d %d %v", size, onDisk, err)
+			}
+			if free, err := disks.Free(dir); err != nil || free == 0 {
+				t.Errorf("Free: %d %v", free, err)
+			}
+			if names, err := disks.ReadDir(dir); err != nil || len(names) != 1 || names[0] != "pool.img" {
+				t.Errorf("ReadDir: %v %v", names, err)
+			}
+			if data, err := disks.ReadFile(file); err != nil || (name == "os" && len(data) != 64<<10) {
+				t.Errorf("ReadFile: %d bytes, %v", len(data), err)
+			}
+			missing := filepath.Join(dir, "missing")
+			if _, err := disks.ReadFile(missing); err == nil {
+				t.Error("ReadFile of what is not there")
+			}
+			if _, err := disks.ReadDir(missing); err == nil {
+				t.Error("ReadDir of what is not there")
+			}
+			if _, err := disks.Free(missing); err == nil {
+				t.Error("Free of what is not there")
+			}
+			if _, _, err := disks.File(missing); err == nil {
+				t.Error("File of what is not there")
+			}
+			if _, _, err := disks.File(dir); err == nil && name == "os" {
+				t.Error("File of a directory")
+			}
+		})
+	}
+}
