@@ -492,6 +492,17 @@ impl<'a> Incus<'a> {
         }))
     }
 
+    /// A storage pool's driver (`btrfs`, `zfs`, `dir`, …); `None` when there is no such pool.
+    ///
+    /// # Errors
+    ///
+    /// When Incus cannot be reached or refuses.
+    pub fn pool_driver(&self, pool: &str) -> Result<Option<String>, Error> {
+        let path = format!("/1.0/storage-pools/{pool}");
+        let answer = self.call("GET", &path, None, Duration::from_secs(10))?;
+        Ok(answer.and_then(|answer| answer["metadata"]["driver"].as_str().map(str::to_owned)))
+    }
+
     /// The instance's snapshots, oldest first.
     ///
     /// # Errors

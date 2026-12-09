@@ -729,6 +729,47 @@ fn devboxs_own_vm_gets_only_what_sleeping_needs() {
     assert_eq!(instance(&system, "devbox").0, config);
 }
 
+/// On btrfs a VM's limit is its disk plus `size.state`, and rewritten blocks count twice: with room
+/// for the memory only, a disk that was not full reached it and turned read-only under three
+/// agents (2026-12-08).
+#[test]
+fn on_btrfs_twice_the_disk_is_reserved() {
+    let mut args = vec!["up"];
+    args.extend(FRESH);
+    args.push("--yes");
+    let reserved = |system: &FakeSystem| instance(system, "devbox").1["root"]["size.state"].clone();
+
+    // A new VM. The pool need not have that much free: it is a limit, not space that is taken.
+    let system = dokploy();
+    system.incus(|incus| incus.pool_driver = "btrfs".to_owned());
+    let (code, out, err) = devbox(&system, &args);
+    assert_eq!((code, err.as_str()), (ExitCode::SUCCESS, ""), "{out}");
+    assert_eq!(reserved(&system), "120GiB");
+
+    // One an earlier release made: doctor says so, and up raises it, also when the pool has less
+    // free than the memory takes, which is reserved already.
+    system.incus(|incus| {
+        let vm = incus.instances.get_mut("devbox").unwrap();
+        vm.devices.get_mut("root").unwrap().insert("size.state".to_owned(), "6GiB".to_owned());
+        incus.pool_bytes = (100 << 30, 3 << 30);
+    });
+    let (_, out, _) = devbox(&system, &["doctor"]);
+    assert!(out.contains("✗ There is room on disk for its memory — size.state = 6GiB for 5GiB of memory and a 60GiB disk on btrfs, which needs 120GiB"), "{out}");
+    let (code, out, err) = devbox(&system, &["up", "--yes"]);
+    assert_eq!((code, err.as_str()), (ExitCode::SUCCESS, ""), "{out}");
+    assert!(out.contains("    ~ root disk size.state: 6GiB → 120GiB (twice the disk, which btrfs needs so that its writes do not fail)"), "{out}");
+    assert_eq!(reserved(&system), "120GiB");
+
+    // More than that is the owner's choice, and stays.
+    system.incus(|incus| {
+        let vm = incus.instances.get_mut("devbox").unwrap();
+        vm.devices.get_mut("root").unwrap().insert("size.state".to_owned(), "200GiB".to_owned());
+    });
+    let (code, out, _) = devbox(&system, &["up", "--yes"]);
+    assert_eq!(code, ExitCode::SUCCESS, "{out}");
+    assert_eq!(reserved(&system), "200GiB");
+}
+
 /// A host as release v2.12.0 left it, where that release took over a VM it had not made: `down`
 /// works from `devbox.toml` and the places devbox uses. It removes what `up` makes, leaves the
 /// old release's `backup/` directory alone, and marks the VM it keeps so that a later `up` uses it.

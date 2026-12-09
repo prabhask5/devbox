@@ -117,6 +117,8 @@ pub struct FakeIncus {
     pub networks: BTreeMap<String, BTreeMap<String, String>>,
     /// The storage pool's size and what is free of it, in bytes.
     pub pool_bytes: (u64, u64),
+    /// The storage pool's driver.
+    pub pool_driver: String,
     /// What programs run inside instances answer; without one, every program succeeds silently.
     pub inside: Option<InsideProgram>,
     /// Actions (`start`, `stop`, `create`, `exec`, `configure`, `rename`) that fail, with the
@@ -170,6 +172,7 @@ impl FakeIncus {
             ]),
             networks,
             pool_bytes: (100 << 30, 60 << 30),
+            pool_driver: "zfs".to_owned(),
             inside: None,
             failures: BTreeMap::new(),
             requests: Vec::new(),
@@ -263,6 +266,9 @@ impl FakeIncus {
             },
             ("GET", ["1.0", "profiles", "default"]) => {
                 ok(json!({"name": "default", "devices": self.profile_devices}))
+            }
+            ("GET", ["1.0", "storage-pools", name]) => {
+                ok(json!({"name": name, "driver": self.pool_driver, "status": "Created"}))
             }
             ("GET", ["1.0", "storage-pools", _, "resources"]) => ok(
                 json!({"space": {"total": self.pool_bytes.0, "used": self.pool_bytes.0 - self.pool_bytes.1}}),

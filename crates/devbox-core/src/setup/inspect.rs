@@ -401,13 +401,25 @@ fn instance_checks(incus: &Incus, config: &Value, checks: &mut Checks) -> Option
                 .and_then(|root| root.get("size.state"))
                 .cloned()
                 .unwrap_or_else(|| "(unset)".to_owned());
-            let enough = files::gib(&reserved)
-                >= files::state_size(&memory).and_then(|size| files::gib(&size));
+            let pool = root.and_then(|root| root.get("pool")).map_or("default", String::as_str);
+            let driver = incus.pool_driver(pool).ok().flatten();
+            let disk = root.and_then(|root| root.get("size")).map(String::as_str);
+            let state = files::state_size(&memory);
+            let needed = files::reserved_size(&memory, disk, driver.as_deref());
+            let enough = files::gib(&reserved) >= needed.as_deref().and_then(files::gib);
+            let mut detail = format!("size.state = {reserved} for {memory} of memory");
+            if let Some(needed) = needed.filter(|needed| state.as_ref() != Some(needed)) {
+                let _ = write!(
+                    detail,
+                    " and a {} disk on btrfs, which needs {needed}: with less, the VM's disk can turn read-only before it is full",
+                    disk.unwrap_or("10GiB")
+                );
+            }
             checks.check(
                 "state-size",
                 "There is room on disk for its memory",
                 enough,
-                format!("size.state = {reserved} for {memory} of memory"),
+                detail,
                 "run `devbox up`",
             );
             // For information: snapshots take room in the pool, and devbox needs none of them.
