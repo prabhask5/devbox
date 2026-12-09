@@ -8,7 +8,7 @@ What updates by itself today:
 | Agent context | `devbox-context.timer` ([context.md](context.md)) | daily |
 | Claude Code | updates itself | whenever it runs |
 | devbox and its gateway, on the host and in the VM | `devbox update`, from `devbox-update.timer` | daily, from between 04:00 and 05:00, as soon as nothing runs in the VM |
-| The VM's packages, code-server, agents | `devbox maintain` | before an idle sleep, at most daily |
+| The VM's packages, code-server, agents, the metrics agent | `devbox maintain` | before an idle sleep, at most daily |
 
 ## devbox itself
 
@@ -31,9 +31,10 @@ Releases are cut on their own: every merge to `main` that changes what is shippe
 
 1. the system's packages (`apt-get upgrade`, with the new packages an update needs, such as a kernel; nothing is removed), which covers Rex from its own repository. A new kernel is used from the next restart of the VM: waking from sleep goes on with the one that was running;
 2. code-server, when its latest release on GitHub is newer: the installed package is kept in `/var/cache/devbox/` first;
-3. agents installed with npm (`codex`, `opencode`).
+3. agents installed with npm (`codex`, `opencode`);
+4. the metrics agent, in a VM that has one (`devbox up --metrics-key`): to the version of Beszel's agent that this release of devbox names, when the VM has an older one or the download failed during `up`. The file is checked against the SHA-256 that devbox holds for it, and the version before is kept.
 
-Then it restarts what changed and checks it: code-server must answer `/healthz` and `rex server status` must work within 30 seconds. What fails goes back to the version it had. The result, with the versions before and after, is kept in `~/.local/state/devbox/maintain.json` and shown by `devbox status`; `--json` prints it. With an updates monitor (`--kuma-updates-url`), the gateway pushes each maintenance that ran to it: up when all went well, down with what was put back or why it failed.
+Then it restarts what changed and checks it: code-server must answer `/healthz`, `rex server status` must work and the metrics agent must answer as its new version, within 30 seconds. What fails goes back to the version it had. The result, with the versions before and after, is kept in `~/.local/state/devbox/maintain.json` and shown by `devbox status`; `--json` prints it. With an updates monitor (`--kuma-updates-url`), the gateway pushes each maintenance that ran to it: up when all went well, down with what was put back or why it failed.
 
 The gateway runs it just before every idle sleep, when nobody is using the VM ([sleep-and-wake.md](sleep-and-wake.md)); it runs at most once per `maintain.every` (24 h, from your dotfiles' `[maintain]`), and `--force` runs it anyway. A VM kept awake for days by long agent runs is not maintained until it sleeps: after 7 days the gateway's health says so. The system's own upgrade timers are turned off, so that nothing upgrades under running work. What needs root goes through `/usr/local/sbin/devbox-root`, which does these few things and nothing else.
 

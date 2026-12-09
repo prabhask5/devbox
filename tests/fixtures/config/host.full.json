@@ -11,6 +11,9 @@
     "ssh": "devbox.example.com"
   },
   "instance": "devbox",
+  "metrics": {
+    "key": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcH"
+  },
   "monitor": {},
   "provision": {
     "agents": [
