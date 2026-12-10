@@ -118,6 +118,23 @@ fn done(system: &dyn System, repo: &Path, tree: &Linked) -> Option<String> {
     merged.then(|| "merged on GitHub".to_owned())
 }
 
+/// Why the work of the linked worktree at `dir` is done, as `devbox clean --worktrees` decides it
+/// (its branch merged, or a pull request merged by squash, and nothing in it that is only there);
+/// `None` for a main checkout and for a worktree with work of its own. A sync asks it of a
+/// worktree it would otherwise report as a conflict.
+#[must_use]
+pub fn worktree_done(system: &dyn System, dir: &Path) -> Option<String> {
+    // A linked worktree's `.git` is a file that says where its repository is.
+    let dot_git = dir.join(".git");
+    if !system.exists(&dot_git) || crate::system::is_dir(system, &dot_git) {
+        return None;
+    }
+    let common = git(system, dir, &["rev-parse", "--path-format=absolute", "--git-common-dir"])?;
+    let repo = Path::new(common.trim()).parent()?.to_path_buf();
+    let branch = git(system, dir, &["symbolic-ref", "--quiet", "--short", "HEAD"])?;
+    done(system, &repo, &Linked { path: dir.to_path_buf(), branch: branch.trim().to_owned() })
+}
+
 /// The worktrees under `code` (each repository's linked worktrees) whose work is done.
 #[must_use]
 pub fn ready_worktrees(system: &dyn System, code: &Path) -> Vec<Worktree> {

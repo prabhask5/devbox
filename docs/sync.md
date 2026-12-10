@@ -34,6 +34,8 @@ After every wake, and every hour the VM is awake (a timer that does not count th
    | your commits or your uncommitted changes conflict with upstream | everything is put back: `conflict`, "left exactly as it was" |
    | a merge, rebase, cherry-pick or revert is in progress; detached HEAD; no upstream | not touched: `skipped` |
    | the repository is not on GitHub any more ("Repository not found": deleted, or out of your key's reach) | not touched: `skipped` |
+   | a worktree of a session whose pull request was merged on GitHub (a squash merge included) | not touched: `skipped`, "merged on GitHub, ready to go: `devbox clean --worktrees`" |
+   | the branch is gone from GitHub (its pull request merged, or the branch deleted) | not touched: `skipped`, with the command that goes back to the default branch. `~/dotfiles` is moved there by sync itself when nothing is uncommitted and all of the branch's work is on it ([dotfiles.md](dotfiles.md)) |
    | the fetch failed otherwise | not touched: `error` |
 
    Other local branches that are strictly behind their upstream are fast-forwarded too, without checking them out.

@@ -64,11 +64,16 @@ pub fn outcome(report: &UpReport) -> String {
         report.code_host, report.ssh_host
     );
     if !report.plan.repo_sync {
-        reach.push_str("  Repos    not cloned or synced: there is no GitHub token. Run devbox up on a terminal to give one\n");
+        reach.push_str("  Repos    not cloned or synced: there is no GitHub token. `sudo devbox up` on a terminal asks for one\n");
     }
     reach.push_str(
         "\n  A computer   sudo devbox ssh connect      one block to paste there: then `ssh devbox`\n  The phone    sudo devbox ssh keys pair    a QR code to scan: Rex's key goes in by itself\n",
     );
+    reach.push_str(&rex_entries(
+        &report.plan.desired.config,
+        &report.ssh_host,
+        &report.plan.desired.user,
+    ));
     match report.outcome {
         Outcome::Planned => String::new(),
         Outcome::Unchanged => format!("\n{reach}"),
@@ -78,6 +83,26 @@ pub fn outcome(report: &UpReport) -> String {
         }
         Outcome::Applied => format!("\nDone.\n\n{reach}"),
     }
+}
+
+/// What to type into the Rex app to add the devbox, and the server itself while the host shell
+/// is on: every value, as the app's "add a server" screen asks for them. Nothing while the
+/// gateway's SSH server is off. The port is 22, which the router forwards to the gateway.
+#[must_use]
+pub fn rex_entries(config: &serde_json::Value, ssh_host: &str, user: &str) -> String {
+    if !config["gateway"]["ssh_listen"].is_string() {
+        return String::new();
+    }
+    let entry = |user: &str| format!("    Host  {ssh_host}    Port  22    User  {user}\n");
+    let mut out = format!("\n  The VM, in the Rex app: add a server\n{}", entry(user));
+    if config["host_shell"].is_object() {
+        let _ = write!(
+            out,
+            "  The server itself, in the Rex app: add a server\n{}",
+            entry(crate::setup::host_shell::SSH_USER)
+        );
+    }
+    out
 }
 
 impl Report for UpReport {

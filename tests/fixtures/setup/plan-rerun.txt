@@ -12,7 +12,7 @@
     up to date: the VM lets the gateway's SSH key in, from 10.77.0.1 only
     no GitHub token on this host: your repositories are not cloned or kept current. Run devbox up on a terminal to be asked for one, or sign in with `gh auth login`
  6. Dotfiles
-    none given: pass --dotfiles <git url> to bring your shell, editor and agent setup
+    none given: `devbox up --dotfiles` followed by your dotfiles repository's clone URL (GitHub's Code button shows it) brings your shell, editor and agent setup
  7. Host config
     up to date: /etc/devbox/devbox.toml
     up to date: /etc/devbox/gateway.toml
@@ -28,8 +28,8 @@
 10. Firewall
     left to you: allow tcp 2222 from anywhere, tcp 172.18.0.1:8080 from 172.18.0.0/16
 11. From the internet
-    left to you: on your router, forward TCP port 22 to this host's port 2222
-    left to you: a DNS record devbox.example.com for your public address, DNS only (not proxied); if that address changes, keep the record current with DDNS
+    left to you: on your router's port forwarding page, forward TCP port 22 (external) to 192.168.1.20 port 2222 (this server, where the gateway listens)
+    left to you: at your DNS provider: an A record for devbox.example.com with the address 203.0.113.7, DNS only (not proxied); if that address changes, a DDNS updater keeps the record current
     then `devbox doctor` checks both from outside, and `devbox ssh status` shows the host key your computers pin
 12. Monitors
     the health URL for a monitor is https://code.example.com/__devbox/health
@@ -43,7 +43,10 @@ Your devbox
 
   Editor   https://code.example.com
   SSH      devbox.example.com
-  Repos    not cloned or synced: there is no GitHub token. Run devbox up on a terminal to give one
+  Repos    not cloned or synced: there is no GitHub token. `sudo devbox up` on a terminal asks for one
 
   A computer   sudo devbox ssh connect      one block to paste there: then `ssh devbox`
   The phone    sudo devbox ssh keys pair    a QR code to scan: Rex's key goes in by itself
+
+  The VM, in the Rex app: add a server
+    Host  devbox.example.com    Port  22    User  dev

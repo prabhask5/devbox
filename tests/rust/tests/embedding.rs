@@ -596,7 +596,7 @@ fn the_owners_keys_are_let_in_once_and_keys_are_listed_added_and_removed() {
     let (_, out, _) = ssh(&["keys"]);
     assert_eq!(
         out,
-        "No key is let in to devbox.example.com yet. Add one with `devbox ssh keys add <public key>`.\n"
+        "No key is let in to devbox.example.com yet. On the server, `devbox ssh keys pair` lets the phone's Rex in with a QR code, and `devbox ssh connect` prints what a computer needs.\n"
     );
 }
 

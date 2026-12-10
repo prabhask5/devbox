@@ -3,6 +3,7 @@
 use std::fmt::Write as _;
 use std::path::Path;
 
+use crate::agents::Applied as Done;
 use crate::system::{Command, FileKind, System, is_dir};
 
 /// Where agents look for skills, in the owner's home.
@@ -40,8 +41,33 @@ pub fn link_skills(system: &dyn System, home: &Path, dotfiles: &Path, skills: &s
 /// Where the result of the last check of the dotfiles is, one problem a line (`devbox doctor`).
 pub const CHECK_STATE: &str = ".local/state/devbox/dotfiles-check";
 
+/// What of the dotfiles waits for `devbox up` on the server, one line each (`devbox doctor` and
+/// `devbox status` read it): packages to install, an install script that changed. Absent when
+/// nothing waits.
+pub const WAITING: &str = ".local/state/devbox/dotfiles-waiting";
+
+/// The SHA-256 of the install script as `devbox up` last ran it (`dotfiles.sh` writes it).
+pub const INSTALL_RECORD: &str = ".local/state/devbox/dotfiles-install";
+
 const CONTEXT_BEGIN: &str = "# >>> devbox: the context, committed to its own branch";
 const CONTEXT_END: &str = "# <<< devbox context";
+
+/// Where the context is written while it is committed to a branch of its own (`[context]
+/// branch`), in the owner's home: a folder of devbox's that holds `<dir>/`, outside the dotfiles'
+/// checkout, so that the branch checked out there never shows it.
+pub const CONTEXT_BRANCH_HOME: &str = ".local/share/devbox/context-branch";
+
+/// The folder the context is written to, from the owner's home: `dotfiles/<dir>`, or, with a
+/// branch of its own, `<dir>` in [`CONTEXT_BRANCH_HOME`].
+#[must_use]
+pub fn context_home(context: &crate::config::DotfilesContext) -> String {
+    let dir = context.dir.as_deref().unwrap_or("context");
+    if context.branch.is_some() {
+        format!("{CONTEXT_BRANCH_HOME}/{dir}")
+    } else {
+        format!("dotfiles/{dir}")
+    }
+}
 
 /// Everything [`apply`] needs to know.
 pub struct Apply<'a> {
@@ -84,7 +110,8 @@ pub fn apply(system: &dyn System, apply: &Apply<'_>) -> Applied {
         }
     }
     tools::apply(system, apply.home, &manifest.vm, &manifest.agents.claude, &mut done);
-    let context = manifest.context.dir.clone().unwrap_or_else(|| "context".to_owned());
+    links(system, apply.home, apply.dotfiles, manifest, &mut done);
+    let context = context_home(&manifest.context);
     let setup = agents::Setup {
         home: apply.home,
         dotfiles: apply.dotfiles,
@@ -102,8 +129,9 @@ pub fn apply(system: &dyn System, apply: &Apply<'_>) -> Applied {
     kits::write_state(system, apply.home, &kits);
     let git = apply.dotfiles.join(".git");
     if system.exists(&git) {
-        let ignored = manifest.context.branch.as_ref().map(|_| format!("/{context}/"));
-        let _ = exclude_context(system, &git, ignored.as_deref());
+        // The context is no longer written into the checkout: a block an earlier release put
+        // into `.git/info/exclude` for it goes, and git hides nothing of the owner's.
+        let _ = exclude_context(system, &git);
     }
     let problems = if system.exists(&apply.dotfiles.join("devbox.toml")) {
         check(system, &Check { dir: apply.dotfiles, deep: false, kits: false, scratch: None })
@@ -111,6 +139,14 @@ pub fn apply(system: &dyn System, apply: &Apply<'_>) -> Applied {
     } else {
         Vec::new()
     };
+    let waits = waiting(system, apply.home, apply.dotfiles, manifest);
+    let path = apply.home.join(WAITING);
+    if waits.is_empty() {
+        let _ = system.remove_file(&path);
+    } else {
+        let _ = system.create_dir_all(&apply.home.join(".local/state/devbox"), 0o755);
+        let _ = system.write(&path, (waits.join("\n") + "\n").as_bytes(), 0o644);
+    }
     let path = apply.home.join(CHECK_STATE);
     if problems.is_empty() {
         let _ = system.remove_file(&path);
@@ -121,9 +157,206 @@ pub fn apply(system: &dyn System, apply: &Apply<'_>) -> Applied {
     Applied { agents: done, kits, problems }
 }
 
-/// Keeps the context folder out of what git shows of the dotfiles' own branch while it is
-/// committed to a branch of its own (`ignored`); takes the block out again without one.
-fn exclude_context(system: &dyn System, git: &Path, ignored: Option<&str>) -> std::io::Result<()> {
+/// Links a file of the dotfiles to where a program reads it, as `dotfiles.sh` does, so that an
+/// edit in either place is the same file. A file of the owner's that was there is kept first
+/// (`~/.local/state/devbox/before-dotfiles`); a folder there is left alone, and said.
+fn link_file(system: &dyn System, home: &Path, from: &Path, to: &Path, done: &mut Done) {
+    if !system.exists(from) || system.read_link(to).is_ok_and(|target| target == from) {
+        return;
+    }
+    if is_dir(system, to) && system.read_link(to).is_err() {
+        done.notes.push(format!(
+            "{} is a folder: {} is not linked there",
+            to.display(),
+            from.display()
+        ));
+        return;
+    }
+    if system.read_link(to).is_err() {
+        crate::agents::keep(system, home, to, done);
+    }
+    if let Some(parent) = to.parent() {
+        let _ = system.create_dir_all(parent, 0o755);
+    }
+    let _ = system.remove_file(to);
+    match system.symlink(from, to) {
+        Ok(()) => done.changed.push(format!("linked {} to {}", to.display(), from.display())),
+        Err(error) => done.notes.push(format!("{} could not be linked: {error}", to.display())),
+    }
+}
+
+/// A line in a file, added at its end when it is not there yet. Whether it was added.
+fn line_in(system: &dyn System, path: &Path, line: &str, done: &mut Done) -> bool {
+    let now =
+        system.read(path).map(|b| String::from_utf8_lossy(&b).into_owned()).unwrap_or_default();
+    if now.lines().any(|l| l == line) {
+        return false;
+    }
+    let mut text = now;
+    if !text.is_empty() && !text.ends_with('\n') {
+        text.push('\n');
+    }
+    text.push_str(line);
+    text.push('\n');
+    if let Some(parent) = path.parent() {
+        let _ = system.create_dir_all(parent, 0o755);
+    }
+    match system.write(path, text.as_bytes(), 0o644) {
+        Ok(()) => {
+            done.changed.push(format!("{} reads the dotfiles: {line}", path.display()));
+            true
+        }
+        Err(error) => {
+            done.notes.push(format!("{} could not be written: {error}", path.display()));
+            false
+        }
+    }
+}
+
+/// What the manifest links into place, as `devbox up` does it (`dotfiles.sh`), so that a change
+/// merged in the dotfiles takes effect at the next sync: the shell's file, the gitconfig, the
+/// editor's settings, keybindings and extensions, and Rex's actions. Idempotent and best effort.
+fn links(
+    system: &dyn System,
+    home: &Path,
+    dotfiles: &Path,
+    manifest: &crate::config::DotfilesManifest,
+    done: &mut Done,
+) {
+    let named = |rel: &Option<String>| {
+        rel.as_ref().map(|rel| dotfiles.join(rel)).filter(|path| system.exists(path))
+    };
+    if let Some(rel) =
+        manifest.shell.bashrc.as_ref().filter(|_| named(&manifest.shell.bashrc).is_some())
+    {
+        let bashrc = home.join(".bashrc");
+        let text = system
+            .read(&bashrc)
+            .map(|b| String::from_utf8_lossy(&b).into_owned())
+            .unwrap_or_default();
+        if !text.contains(&format!("dotfiles/{rel}")) {
+            line_in(
+                system,
+                &bashrc,
+                &format!("[ -f ~/dotfiles/{rel} ] && . ~/dotfiles/{rel}"),
+                done,
+            );
+        }
+    }
+    if let Some(gitconfig) = named(&manifest.shell.gitconfig) {
+        let path = gitconfig.to_string_lossy().into_owned();
+        let included = system
+            .run(&Command::new("git", ["config", "--global", "--get-all", "include.path"]))
+            .is_ok_and(|out| out.text().lines().any(|line| line == path));
+        let added = !included
+            && system
+                .run(&Command::new("git", ["config", "--global", "--add", "include.path", &path]))
+                .is_ok_and(|out| out.success());
+        if added {
+            done.changed.push(format!("~/.gitconfig includes {path}"));
+        }
+    }
+    let user = home.join(".local/share/code-server/User");
+    if let Some(settings) = named(&manifest.code_server.settings) {
+        link_file(system, home, &settings, &user.join("settings.json"), done);
+    }
+    if let Some(keybindings) = named(&manifest.code_server.keybindings) {
+        link_file(system, home, &keybindings, &user.join("keybindings.json"), done);
+    }
+    if let Some(list) = named(&manifest.code_server.extensions) {
+        extensions(system, &list, done);
+    }
+    if let Some(actions) = named(&manifest.rex.actions) {
+        let rex = home.join(".config/rex");
+        let before = done.changed.len();
+        link_file(system, home, &actions, &rex.join("dotfiles.lua"), done);
+        line_in(system, &rex.join("init.lua"), "require(\"dotfiles\")", done);
+        if done.changed.len() > before {
+            let _ = system.run(
+                &Command::new("rex", ["config", "reload"])
+                    .timeout(std::time::Duration::from_secs(20)),
+            );
+        }
+    }
+}
+
+/// The editor's extensions the dotfiles list that are not installed yet, installed.
+fn extensions(system: &dyn System, list: &Path, done: &mut Done) {
+    let seconds = std::time::Duration::from_secs;
+    let Some(installed) = system
+        .run(&Command::new("code-server", ["--list-extensions"]).timeout(seconds(60)))
+        .ok()
+        .filter(crate::system::Output::success)
+        .map(|out| out.text().lines().map(str::to_ascii_lowercase).collect::<Vec<_>>())
+    else {
+        return;
+    };
+    let wanted =
+        system.read(list).map(|b| String::from_utf8_lossy(&b).into_owned()).unwrap_or_default();
+    for extension in wanted.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#'))
+    {
+        if installed.contains(&extension.to_ascii_lowercase()) {
+            continue;
+        }
+        let ran = system.run(
+            &Command::new("code-server", ["--install-extension", extension]).timeout(seconds(300)),
+        );
+        if ran.is_ok_and(|out| out.success()) {
+            done.changed.push(format!("installed the editor's extension {extension}"));
+        } else {
+            done.notes
+                .push(format!("the editor's extension {extension} is not on Open VSX: skipped"));
+        }
+    }
+}
+
+/// What of the dotfiles only `devbox up` on the server can apply, and that it has not: packages
+/// that are not installed (apt needs root, which the VM's user is not given for this), and an
+/// install script that changed since `up` last ran it (it may install anything). Nothing is said
+/// of a script `up` never recorded: whether it changed is not known.
+fn waiting(
+    system: &dyn System,
+    home: &Path,
+    dotfiles: &Path,
+    manifest: &crate::config::DotfilesManifest,
+) -> Vec<String> {
+    let mut waits = Vec::new();
+    if !manifest.vm.packages.is_empty() {
+        let mut args = vec!["-W".to_owned(), "-f=${Package} ${db:Status-Status}\n".to_owned()];
+        args.extend(manifest.vm.packages.iter().cloned());
+        if let Ok(out) = system.run(&Command::new("dpkg-query", args)) {
+            let installed: Vec<String> = out
+                .text()
+                .lines()
+                .filter_map(|line| line.split_once(' '))
+                .filter(|(_, status)| *status == "installed")
+                .map(|(name, _)| name.split(':').next().unwrap_or(name).to_owned())
+                .collect();
+            let missing: Vec<&str> = manifest
+                .vm
+                .packages
+                .iter()
+                .filter(|p| !installed.contains(p))
+                .map(String::as_str)
+                .collect();
+            if !missing.is_empty() {
+                waits.push(format!("packages to install: {}", missing.join(", ")));
+            }
+        }
+    }
+    if let Some(install) = &manifest.vm.install
+        && let Ok(script) = system.read(&dotfiles.join(install))
+        && let Ok(recorded) = system.read(&home.join(INSTALL_RECORD))
+        && String::from_utf8_lossy(&recorded).trim() != crate::sha256::hex(&script)
+    {
+        waits.push(format!("{install} changed since devbox up last ran it"));
+    }
+    waits
+}
+
+/// Takes out of `.git/info/exclude` the block that kept the context folder out of what git showed,
+/// which a release before put there while the context was written into the checkout.
+fn exclude_context(system: &dyn System, git: &Path) -> std::io::Result<()> {
     let path = git.join("info/exclude");
     let now =
         system.read(&path).map(|b| String::from_utf8_lossy(&b).into_owned()).unwrap_or_default();
@@ -138,9 +371,6 @@ fn exclude_context(system: &dyn System, git: &Path, ignored: Option<&str>) -> st
             kept.push_str(line);
             kept.push('\n');
         }
-    }
-    if let Some(ignored) = ignored {
-        let _ = writeln!(kept, "{CONTEXT_BEGIN}\n{ignored}\n{CONTEXT_END}");
     }
     if kept == now {
         return Ok(());

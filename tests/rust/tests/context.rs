@@ -31,7 +31,7 @@ fn commit(s: &mut Sandbox, dir: &Path, date: &str, subject: &str) {
 fn home() -> Home {
     let secret = secrets();
     let mut s = Sandbox::new();
-    s.only_tools(&["git", "curl", "date", "sh", "cat"]);
+    s.only_tools(&["git", "curl", "date", "sh", "cat", "rmdir"]);
     s.set_env("TZ", "UTC");
     s.program("node", "echo v24.1.0");
     s.program("pnpm", "echo 12.23.0");
@@ -593,17 +593,28 @@ fn with_a_branch_of_its_own_the_context_is_committed_there_and_main_is_left_alon
     let main = home.s.git(&dir, &["rev-parse", "HEAD"]);
     let on_main = pushed(&home);
     home.s.repository("extra");
+    // What an earlier release left in the checkout, writing the context there and committing it
+    // elsewhere: a file over one of main's, and a new one. `doctor` counted them as uncommitted.
+    home.s.write(&dir, "context/me.md", "an older context\n");
+    home.s.write(&dir, "context/projects/extra.md", "# extra\n");
+    home.s.write(&dir, "context/notes-of-mine.txt", "the owner's own\n");
 
     let (code, out, err) = home.s.devbox(&["context", "--no-ai", "--commit"]);
+    assert_eq!(code, ExitCode::SUCCESS, "{out}{err}");
+    assert_eq!(out, "context updated and pushed\n");
     assert_eq!(
-        (code, out.as_str(), err.as_str()),
-        (ExitCode::SUCCESS, "context updated and pushed\n", "")
+        err,
+        "devbox context: took out of ~/dotfiles the context an earlier run wrote there and never committed: context/projects/extra.md, context/me.md\n"
     );
-    // main, its index and its upstream are as they were.
+    // main, its index, its working tree and its upstream are as they were, but for what is not
+    // the context's.
     assert_eq!(home.s.git(&dir, &["rev-parse", "HEAD"]), main);
     assert_eq!(home.s.git(&dir, &["symbolic-ref", "--short", "HEAD"]), "main");
-    assert_eq!(home.s.git(&dir, &["diff", "--cached", "--name-only"]), "");
+    assert_eq!(home.s.git(&dir, &["status", "--porcelain"]), "?? context/notes-of-mine.txt");
     assert_eq!(pushed(&home), on_main);
+    // The context is in devbox's folder, which Claude Code reads it from.
+    let written = home.s.home().join(".local/share/devbox/context-branch/context");
+    assert!(written.join("projects/extra.md").is_file());
     // The branch holds the context alone, starting from its history on main.
     let remote = home.s.remote("dotfiles");
     let files = home.s.git(&remote, &["ls-tree", "-r", "--name-only", "context"]);
@@ -616,13 +627,14 @@ fn with_a_branch_of_its_own_the_context_is_committed_there_and_main_is_left_alon
     assert_eq!(home.s.git(&remote, &["rev-parse", "context~1"]), main, "it starts from main");
 
     // Nothing new: nothing committed; something new: one commit more, on the branch.
-    let (_, out, _) = home.s.devbox(&["context", "--no-ai", "--commit"]);
-    assert_eq!(out, "context unchanged\n");
+    let (_, out, err) = home.s.devbox(&["context", "--no-ai", "--commit"]);
+    assert_eq!((out.as_str(), err.as_str()), ("context unchanged\n", ""));
     home.s.repository("another");
     let (_, out, _) = home.s.devbox(&["context", "--no-ai", "--commit"]);
     assert_eq!(out, "context updated and pushed\n");
     assert_eq!(home.s.git(&remote, &["rev-list", "--count", &format!("{main}..context")]), "2");
     assert_eq!(pushed(&home), on_main);
+    assert_eq!(home.s.git(&dir, &["status", "--porcelain"]), "?? context/notes-of-mine.txt");
 }
 
 /// `~/.gitconfig` of a devbox only includes the dotfiles' gitconfig.

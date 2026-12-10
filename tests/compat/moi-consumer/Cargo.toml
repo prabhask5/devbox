@@ -12,9 +12,9 @@ publish = false
 [workspace]
 
 [dependencies]
-devbox-context = { path = "../../../crates/devbox-context", version = "0.9.9" }
-devbox-core = { path = "../../../crates/devbox-core", version = "0.9.9" }
-devbox-sync = { path = "../../../crates/devbox-sync", version = "0.9.9" }
+devbox-context = { path = "../../../crates/devbox-context", version = "0.9.10" }
+devbox-core = { path = "../../../crates/devbox-core", version = "0.9.10" }
+devbox-sync = { path = "../../../crates/devbox-sync", version = "0.9.10" }
 
 # moi's own direct dependencies, at moi's versions and with moi's features (Cargo.toml of
 # github.com/prabhask5/moi, refreshed when it changes). They are resolved, so that the policy

@@ -97,6 +97,13 @@ fn host_shell_lets_the_gateway_in_writes_its_own_keys_and_twice_changes_nothing(
     let before = system.files();
     let out = ok(&system, &["up", "--yes", "--host-shell", "--host-shell-key", PHONE]);
     assert!(out.contains("Host shell"), "{out}");
+    // The end of `up` says what to type into the Rex app, for the VM and for the server itself.
+    assert!(
+        out.contains("\n  The VM, in the Rex app: add a server\n    Host  devbox.example.com    Port  22    User  dev\n  The server itself, in the Rex app: add a server\n    Host  devbox.example.com    Port  22    User  host\n"),
+        "{out}"
+    );
+    let status = ok(&system, &["ssh", "status"]);
+    assert!(status.contains("  The server itself, in the Rex app: add a server\n    Host  devbox.example.com    Port  22    User  host\n"), "{status}");
     assert!(
         out.contains("+ install Rex for dev, from Rex's apt repository as the VM gets it"),
         "{out}"
@@ -202,7 +209,7 @@ fn the_host_shell_needs_a_key_of_its_own_and_takes_no_fingerprint() {
     let (code, out, err) = devbox(&system, &["up", "--yes", "--host-shell"]);
     assert_ne!(code, ExitCode::SUCCESS, "{out}");
     assert!(
-        err.contains("the host shell needs a key that may use it: pass --host-shell-key"),
+        err.contains("the host shell needs a key that may use it: in the Rex app, add a server with Host devbox.example.com, Port 22, User host, and copy its public key; then run `devbox up --host-shell` on a terminal and paste it when asked, or pass it with --host-shell-key"),
         "{err}"
     );
     assert!(!system.text(GATEWAY_TOML).unwrap().contains("host_shell"));

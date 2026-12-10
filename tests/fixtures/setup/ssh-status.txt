@@ -1,6 +1,9 @@
 SSH — devbox.example.com
 
-  Host key     SHA256:FAKEGATEWAYHOSTKEY
+  Host key     SHA256:FAKEGATEWAYHOSTKEY (what Rex and ssh are asked to trust the first time)
   VM           lets the gateway's key in
                its host key is recorded for the gateway
   Keys         1 (`devbox ssh keys`)
+
+  The VM, in the Rex app: add a server
+    Host  devbox.example.com    Port  22    User  dev

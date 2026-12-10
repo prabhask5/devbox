@@ -84,7 +84,12 @@ fi
 if [ -n "${INSTALL:-}" ] && [ -f "$dotfiles/$INSTALL" ]; then
   echo "== $INSTALL"
   (cd "$dotfiles" && as_user bash "$dotfiles/$INSTALL")
+  # The script as it ran: devbox sync says when it changes, since only `devbox up` runs it.
+  as_user mkdir -p "$home/.local/state/devbox"
+  sha256sum <"$dotfiles/$INSTALL" | cut -d' ' -f1 | as_user tee "$home/.local/state/devbox/dotfiles-install" >/dev/null
 fi
+# Everything the dotfiles ask for is applied now: nothing waits for `devbox up`.
+rm -f "$home/.local/state/devbox/dotfiles-waiting"
 # The commands the owner's setup put into ~/.local/bin, all of them, without naming any.
 for command in "$home"/.local/bin/*; do
   pin "${command##*/}"

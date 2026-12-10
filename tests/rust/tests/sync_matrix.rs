@@ -212,10 +212,12 @@ fn a_branch_whose_upstream_was_deleted_is_skipped() {
     s.git(&s.remote("app"), &["branch", "-D", "feature"]);
     let before = s.snapshot(&dir);
     let result = s.sync_one("app");
-    assert_eq!(
-        (result.status, result.detail.as_str()),
-        (SyncStatus::Skipped, "the upstream of branch feature is gone")
+    // A checkout in ~/code may have someone working in it: it stays, and the words say what to do.
+    let said = format!(
+        "the branch feature is gone from GitHub (its pull request was merged, or the branch deleted): left on feature. When its work is done, in the VM: `git -C {} switch main`",
+        dir.display()
     );
+    assert_eq!((result.status, result.detail.as_str()), (SyncStatus::Skipped, said.as_str()));
     assert_eq!(s.snapshot(&dir), before);
 }
 

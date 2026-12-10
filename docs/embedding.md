@@ -61,6 +61,22 @@ Besides the standard library: `serde`, `serde_json`, `toml`, `thiserror` and `ar
 
 The crates are versioned on their own, apart from devbox's releases. While they are `0.x`, a minor version may break the API: pin `devbox-core = "0.<minor>"`. Breaking changes are named in the release notes.
 
+**0.9.10** (nothing the owner has to work out alone). Nothing was removed or changed; a struct literal of `SshStatusReport` needs the new fields.
+
+| Added | |
+|---|---|
+| `commands::doctor_fix(&Front, out)` | `devbox doctor --fix`: the checks, then what devbox can fix (at once what is safe, after a question the rest, `up` through `commands::up`), then the checks again. `commands::doctor` ends with how many it would fix |
+| `setup::run_fix(sys, &StatusOptions, &check)` | runs one check's fix, on the server or in the VM |
+| `render::rex_entries(config, ssh_host, user)` | what to type into the Rex app for the VM, and for the server while the host shell is on, as the end of `up` and `ssh status` show it |
+| `SshStatusReport::user`, `host_shell`, `rex` | the VM's user, whether the host shell is on, and the Rex entries for people (not in `--json`) |
+| `agents::merge_agent_hooks(sys, path, wanted, &Merge) -> Merged` | `merge_hooks` with kits' hooks taking the place of an older install script's entry, and entries whose file is gone counted as absent (`Merged::replaced`, `broken`). `merge_hooks` is unchanged |
+| `agents::remove_broken_hooks(sys, home)`, `agents::BROKEN_HOOKS` | takes out the owner's hook entries whose file is gone; where the VM lists them |
+| `dotfiles::WAITING`, `INSTALL_RECORD`, `CONTEXT_BRANCH_HOME`, `context_home` | what of the dotfiles waits for `up`; the `install` script's hash as `up` last ran it; where the context on its own branch is written |
+| `sessions::worktree_done(sys, dir)` | why a worktree is ready to go, as `devbox clean --worktrees` decides |
+| `devbox_sync::pull_dotfiles(sys, &Options)` | updates `~/dotfiles` as sync does, moving it off a branch that is gone when nothing is lost |
+
+`doctor --json`: a check whose fix devbox can run has `run` (`where`: `server`, `vm` or `vm-root`; `command`; `safe`), and two warnings are new, `dotfiles-waiting` and `agent-hooks`. `status --json` has `dotfilesWaiting` and `brokenHooks`, only when there are some. `ssh status --json` has `user` and `hostShell`. With `[context] branch`, the context is written in `~/.local/share/devbox/context-branch/` and no longer in the dotfiles' checkout.
+
 **0.9.9** (what every agent gets, sessions that leave nothing behind, agent kits and the declarative dotfiles). Nothing was removed or changed; a struct literal of `UpOptions`, `HostConfig`, `GatewayConfig`, `DownReport`, `config::Provision`, `DotfilesAgents`, `DotfilesVm`, `DotfilesContext` or `DotfilesManifest` without `..Default::default()` needs the new fields.
 
 | Added | |

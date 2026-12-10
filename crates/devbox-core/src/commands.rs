@@ -366,7 +366,7 @@ fn settle(front: &Front<'_>, options: &mut UpOptions) -> Result<(), Failed> {
     let size = found.new_vm.as_ref().map(|(cpu, memory, disk)| format!("{cpu} {memory} {disk}"));
     let program = front.program;
     let dotfiles_off = format!(
-        "the VM gets no shell, editor or agent setup of yours. `{program} up --dotfiles <git url>` adds it later."
+        "the VM gets no shell, editor or agent setup of yours. `{program} up --dotfiles` followed by your dotfiles repository's clone URL (GitHub's Code button shows it) adds it later."
     );
     let all = [
         (
@@ -374,7 +374,7 @@ fn settle(front: &Front<'_>, options: &mut UpOptions) -> Result<(), Failed> {
             ask::Question {
                 name: "domain",
                 title: "The domain",
-                what: "The editor will be at code.<domain> and SSH at devbox.<domain>.",
+                what: "With the domain example.com, the editor is at code.example.com and SSH at devbox.example.com.",
                 found: "a domain of yours whose DNS you can change, such as example.com.",
                 value: found.domain.as_deref(),
                 skipped: None,
@@ -629,7 +629,21 @@ fn host_shell_questions(front: &Front<'_>, options: &mut UpOptions) {
             if !listed.is_empty() {
                 return;
             }
-            let mut question = "\nThe public key that may reach this server as host@ (in the Rex app: add the server with user host, then its settings, Copy Public Key). It may reach the host only, not the VM. Or Enter to stop: ".to_owned();
+            let host = options
+                .ssh_host
+                .clone()
+                .or_else(|| {
+                    setup::existing_config(system, &options.paths)
+                        .and_then(|config| config["hosts"]["ssh"].as_str().map(str::to_owned))
+                })
+                .or_else(|| options.domain.as_ref().map(|domain| format!("devbox.{domain}")));
+            let entry = host.map_or_else(
+                || "add a server with your devbox's SSH host, Port 22, User host".to_owned(),
+                |host| format!("add a server with Host {host}, Port 22, User host"),
+            );
+            let mut question = format!(
+                "\nThe public key that may reach this server as host@. In the Rex app, {entry}, and copy its public key. It may reach the server only, not the VM. Paste it here, or Enter to stop: "
+            );
             // A question that gets a wrong answer five times is given up as unanswered.
             for _ in 0..5 {
                 let Some(answer) = (front.ask)(&question, false)
@@ -865,15 +879,166 @@ pub fn status(front: &Front<'_>, json: bool, out: &mut dyn Write) -> Result<Done
     Ok(Done::NOTHING)
 }
 
-/// `doctor`: every check, with what to do about a failed one ([`EXIT_UNHEALTHY`] then).
+/// The checks of a doctor's report that failed or warn and that devbox can fix itself.
+fn fixable(report: &setup::DoctorReport) -> Vec<serde_json::Value> {
+    report.0["checks"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|c| matches!(c["result"].as_str(), Some("fail" | "warn")) && c["run"].is_object())
+        .cloned()
+        .collect()
+}
+
+/// `doctor`: every check, with what to do about a failed one ([`EXIT_UNHEALTHY`] then), and how
+/// many of them `doctor --fix` would fix.
 ///
 /// # Errors
 ///
 /// None today; the signature matches the other commands.
 pub fn doctor(front: &Front<'_>, json: bool, out: &mut dyn Write) -> Result<Done, Failed> {
-    let report = setup::doctor(front.system, &StatusOptions { paths: paths(front) });
+    Ok(checked(front, (json, false), out))
+}
+
+/// `doctor --fix`: every check, then devbox fixes what it can: at once what loses nothing and
+/// needs no decision, and the rest after a question each (`devbox up` shows its plan and asks
+/// itself); then it checks again and shows that.
+///
+/// # Errors
+///
+/// None today; the signature matches the other commands.
+pub fn doctor_fix(front: &Front<'_>, out: &mut dyn Write) -> Result<Done, Failed> {
+    Ok(checked(front, (false, true), out))
+}
+
+fn checked(front: &Front<'_>, (json, fix): (bool, bool), out: &mut dyn Write) -> Done {
+    let options = StatusOptions { paths: paths(front) };
+    let report = setup::doctor(front.system, &options);
     let _ = write!(out, "{}", shown(&report, json));
-    Ok(Done { code: if report.ok() { 0 } else { EXIT_UNHEALTHY }, changed: false })
+    let can = fixable(&report);
+    let program = front.program;
+    if !fix {
+        if !json && !can.is_empty() {
+            let these = if can.len() == 1 {
+                "1 of these".to_owned()
+            } else {
+                format!("{} of these", can.len())
+            };
+            let _ = writeln!(
+                out,
+                "`{program} doctor --fix` would fix {these}: it does what loses nothing at once, and asks before the rest."
+            );
+        }
+        return Done { code: if report.ok() { 0 } else { EXIT_UNHEALTHY }, changed: false };
+    }
+    if can.is_empty() {
+        let _ = writeln!(
+            out,
+            "\nNothing here is for devbox to fix by itself: each fix above says what to do."
+        );
+        return Done { code: if report.ok() { 0 } else { EXIT_UNHEALTHY }, changed: false };
+    }
+    let changed = fix_them(front, &options, &can, out);
+    let _ = writeln!(out, "\nChecking again:");
+    let after = setup::doctor(front.system, &options);
+    let _ = write!(out, "{}", human(&after));
+    Done { code: if after.ok() { 0 } else { EXIT_UNHEALTHY }, changed }
+}
+
+/// Runs the fixes of `can`: at once those that lose nothing, after a question each the others,
+/// and `devbox up` last, through its own flow. Whether anything changed.
+fn fix_them(
+    front: &Front<'_>,
+    options: &StatusOptions,
+    can: &[serde_json::Value],
+    out: &mut dyn Write,
+) -> bool {
+    let program = front.program;
+    let mut changed = false;
+    let mut ran: Vec<String> = Vec::new();
+    let place = |check: &serde_json::Value| match check["run"]["where"].as_str() {
+        Some("server") => "on the server",
+        _ => "in the VM",
+    };
+    let run = |check: &serde_json::Value, out: &mut dyn Write| -> bool {
+        let command = check["run"]["command"].as_str().unwrap_or_default();
+        let title = check["title"].as_str().unwrap_or_default();
+        let task = ui::current().task(&format!("{title}: {command}"));
+        let result = setup::run_fix(front.system, options, check);
+        task.end(result.is_ok(), "failed");
+        let _ = match &result {
+            Ok(said) if said.is_empty() => writeln!(out, "  ✓ {} `{command}`", place(check)),
+            Ok(said) => writeln!(out, "  ✓ {} `{command}`: {said}", place(check)),
+            Err(why) => writeln!(out, "  ✗ {} `{command}` failed: {why}", place(check)),
+        };
+        result.is_ok()
+    };
+    let is_up = |check: &serde_json::Value| {
+        check["run"]["command"]
+            .as_str()
+            .is_some_and(|c| c == "devbox up" || c.starts_with("devbox up "))
+    };
+    let safe: Vec<&serde_json::Value> =
+        can.iter().filter(|c| c["run"]["safe"] == true && !is_up(c)).collect();
+    if !safe.is_empty() {
+        let _ = writeln!(out, "\nFixing what loses nothing:");
+        for check in safe {
+            let command = check["run"]["command"].as_str().unwrap_or_default().to_owned();
+            if ran.contains(&command) {
+                continue;
+            }
+            changed |= run(check, out);
+            ran.push(command);
+        }
+    }
+    for check in can.iter().filter(|c| c["run"]["safe"] != true && !is_up(c)) {
+        let command = check["run"]["command"].as_str().unwrap_or_default().to_owned();
+        if ran.contains(&command) {
+            continue;
+        }
+        ran.push(command.clone());
+        let question = format!(
+            "\n{}: {}\n  {}\nRun `{command}` {} now? [y/N] ",
+            check["title"].as_str().unwrap_or_default(),
+            check["detail"].as_str().unwrap_or_default().replace('\n', "\n  "),
+            check["fix"].as_str().unwrap_or_default(),
+            place(check),
+        );
+        if front.agreed(&question) {
+            changed |= run(check, out);
+        }
+    }
+    for check in can.iter().filter(|c| is_up(c)) {
+        let command = check["run"]["command"].as_str().unwrap_or_default().to_owned();
+        if ran.contains(&command) {
+            continue;
+        }
+        ran.push(command.clone());
+        let _ = writeln!(
+            out,
+            "\n{}: on the server, `{program}{}` fixes it; it shows what it would change and asks first.",
+            check["title"].as_str().unwrap_or_default(),
+            command.trim_start_matches("devbox")
+        );
+        let mut up_options =
+            setup::UpOptions { paths: options.paths.clone(), ..setup::UpOptions::default() };
+        let mut words = command.split_whitespace().skip(2);
+        while let Some(word) = words.next() {
+            match word {
+                "--dotfiles" => up_options.dotfiles = words.next().map(str::to_owned),
+                "--host-shell" => up_options.host_shell = Some(true),
+                "--host-user" => up_options.host_user = words.next().map(str::to_owned),
+                _ => {}
+            }
+        }
+        match up(front, up_options, &UpFlags::default(), &mut NoExtras, out) {
+            Ok(done) => changed |= done.changed,
+            Err(failed) => {
+                let _ = writeln!(out, "{failed}");
+            }
+        }
+    }
+    changed
 }
 
 /// What `ntfy` is asked to do.
@@ -996,7 +1161,7 @@ pub fn ssh_host_keys(
                 render::json(&report)
             } else if report.keys.is_empty() {
                 format!(
-                    "No key may reach this server as {user}@{} yet. Add one with `{program} ssh keys --host add <public key>`.\n",
+                    "No key may reach this server as {user}@{0} yet. In the Rex app, add a server with Host {0}, Port 22, User {user}, and copy its public key; then on the server, `{program} up --host-shell` asks for it.\n",
                     report.host
                 )
             } else {
@@ -1023,7 +1188,8 @@ pub fn ssh_host_keys(
             return Err(Failed::of(
                 "ssh",
                 format!(
-                    "pairing lets a phone into the VM; for this server, add the Rex app's key with `{program} ssh keys --host add '<public key>'`"
+                    "pairing lets a phone into the VM. For this server: in the Rex app, add a server with Host {}, Port 22, User {user}, and copy its public key; then `{program} ssh keys --host add` followed by that key in single quotes lets it in",
+                    ssh::status(system, &options).map(|report| report.host).unwrap_or_default()
                 ),
             ));
         }

@@ -198,9 +198,9 @@ fn a_nearly_full_pool_fails_doctor_with_what_uses_it_and_how_it_is_enlarged() {
     );
     assert_eq!(
         check["fix"],
-        "the largest snapshots of devbox: before-upgrade 6.0 GiB, snap1 2.0 GiB, snap0 1.0 GiB; `incus snapshot delete devbox <snapshot>` deletes one\n\
+        "the largest snapshots of devbox: before-upgrade 6.0 GiB, snap1 2.0 GiB, snap0 1.0 GiB; on the server, `incus snapshot delete devbox before-upgrade` deletes the largest (devbox needs none of them)\n\
          the largest instances in the pool: devbox 39.0 GiB, scratch 12.0 GiB\n\
-         to enlarge it: the pool is the file /var/lib/incus/disks/default.img, and `incus storage set default size=120GiB` grows it, if the disk that file is on has the room"
+         to enlarge it: the pool is the file /var/lib/incus/disks/default.img, and on the server `incus storage set default size=120GiB` grows it, if the disk that file is on has the room"
     );
     let (code, out, _) = devbox(&system, &["doctor"]);
     assert_eq!(code, ExitCode::from(1), "{out}");
@@ -288,11 +288,11 @@ fn btrfs_is_measured_by_its_own_count() {
     assert_eq!(pool["freeBytes"], 0);
     let fix = doctor_check(&system).unwrap()["fix"].as_str().unwrap().to_owned();
     assert!(
-        fix.contains("btrfs has room in its data chunks and none for metadata: `btrfs balance start -dusage=50 /var/lib/incus/storage-pools/default` gives unused chunks back"),
+        fix.contains("btrfs has room in its data chunks and none for metadata: on the server, `btrfs balance start -dusage=50 /var/lib/incus/storage-pools/default` gives unused chunks back"),
         "{fix}"
     );
     assert!(
-        fix.ends_with("to enlarge it: `btrfs device add <device> /var/lib/incus/storage-pools/default` adds a disk, or enlarge its partition and run `btrfs filesystem resize max /var/lib/incus/storage-pools/default`"),
+        fix.ends_with("to enlarge it, with a new disk in the server (`lsblk` lists the disks; say it is /dev/sdb): `btrfs device add /dev/sdb /var/lib/incus/storage-pools/default`; or, after enlarging the pool's partition, `btrfs filesystem resize max /var/lib/incus/storage-pools/default`"),
         "{fix}"
     );
 

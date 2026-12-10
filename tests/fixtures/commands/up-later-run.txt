@@ -9,7 +9,7 @@ Enter goes on; a name (domain, user, dotfiles) changes that one: dotfiles
 Your dotfiles repository
   A git repository with your shell, editor and agent setup, cloned into the VM and applied.
   Where it comes from: its clone URL on GitHub, such as git@github.com:you/dotfiles.
-  Enter skips it: the VM gets no shell, editor or agent setup of yours. `devbox up --dotfiles <git url>` adds it later.
+  Enter skips it: the VM gets no shell, editor or agent setup of yours. `devbox up --dotfiles` followed by your dotfiles repository's clone URL (GitHub's Code button shows it) adds it later.
 Your dotfiles repository: git@github.com:dev/dotfiles
 
 Set: domain example.com · user dev · dotfiles git@github.com:dev/dotfiles
@@ -54,8 +54,8 @@ GitHub token (not shown; Enter to go on without):
 11. Firewall
     left to you: allow tcp 2222 from anywhere, tcp 172.18.0.1:8080 from 172.18.0.0/16
 12. From the internet
-    left to you: on your router, forward TCP port 22 to this host's port 2222
-    left to you: a DNS record devbox.example.com for your public address, DNS only (not proxied); if that address changes, keep the record current with DDNS
+    left to you: on your router's port forwarding page, forward TCP port 22 (external) to 192.168.1.20 port 2222 (this server, where the gateway listens)
+    left to you: at your DNS provider: an A record for devbox.example.com with the address 203.0.113.7, DNS only (not proxied); if that address changes, a DDNS updater keeps the record current
     then `devbox doctor` checks both from outside, and `devbox ssh status` shows the host key your computers pin
 13. Monitors
     the health URL for a monitor is https://code.example.com/__devbox/health

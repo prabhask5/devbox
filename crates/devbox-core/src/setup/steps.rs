@@ -193,7 +193,7 @@ fn gateway_problems(c: &Context, existing: Option<&Value>) -> Vec<String> {
     ] {
         let Some(port) = port else { continue };
         problems.extend(taken(c, &[port]).into_iter().map(|taken| {
-            format!("{taken}: the gateway listens there. Stop what listens, or give the gateway another port with {flag} <port>.")
+            format!("{taken}: the gateway listens there. Stop what listens, or give the gateway another port: `devbox up {flag} {}` (any free port works).", port + 1)
         }));
     }
     problems
@@ -324,7 +324,7 @@ impl Stranger {
     pub(crate) fn refusal(&self) -> String {
         let Self { name, aside } = self;
         format!(
-            "an instance named {name} is on this host, and devbox did not make it. On a terminal, `devbox up` asks whether to set it aside (stopped and renamed {aside}, never deleted); or run `devbox up --instance <other name>` to create devbox's own beside it. Nothing was changed."
+            "an instance named {name} is on this host, and devbox did not make it. On a terminal, `devbox up` asks whether to set it aside (stopped and renamed {aside}, never deleted); or run `devbox up --instance devbox-vm` to create devbox's own beside it, under that name. Nothing was changed."
         )
     }
 }
@@ -346,7 +346,7 @@ fn stranger(
     let aside = format!("{name}-old");
     if c.incus.instance(&aside)?.is_some() {
         return fail(format!(
-            "an instance named {name} is on this host, and devbox did not make it; it cannot be set aside as {aside}, because an instance of that name is there too. Rename or delete one of them with `incus`, or run `devbox up --instance <other name>`. Nothing was changed."
+            "an instance named {name} is on this host, and devbox did not make it; it cannot be set aside as {aside}, because an instance of that name is there too. Rename one of them with `incus rename {aside} {aside}-1` (on the server, while it is stopped), or run `devbox up --instance devbox-vm` to create devbox's own beside them. Nothing was changed."
         ));
     }
     Ok(Some(Stranger { name: name.to_owned(), aside }))
@@ -594,7 +594,7 @@ fn desired(c: &Context, host: &Host) -> Result<Desired, SetupError> {
         super::vm_user(host.existing.as_ref().unwrap_or(&Value::Null), &host.remembered);
     let Some(user) = c.options.user.clone().or(remembered).or(invoking) else {
         return fail(
-            "which user in the VM? Pass --user <name>: the user your repositories and agent sessions belong to.",
+            "which user in the VM? Run `devbox up` on a terminal and it asks, or pass --user followed by a name in lower case, such as --user dev: the user your repositories and agent sessions belong to.",
         );
     };
 
@@ -1084,7 +1084,7 @@ fn inside(
     let mut dotfiles = Step::new(6, "Dotfiles");
     match dotfiles_url {
         None => dotfiles.say(
-            "none given: pass --dotfiles <git url> to bring your shell, editor and agent setup",
+            "none given: `devbox up --dotfiles` followed by your dotfiles repository's clone URL (GitHub's Code button shows it) brings your shell, editor and agent setup",
         ),
         Some(url) if same_vm && host.remembered["dotfiles"] == json!(url) && !dotfiles_again => {
             dotfiles.say(format!(
@@ -1512,7 +1512,7 @@ fn gateway_service(c: &Context, host: &Host, desired: &Desired, gateway_toml: &s
 }
 
 /// What devbox cannot do itself: the router and DNS. `devbox doctor` checks both from outside.
-fn outside(desired: &Desired) -> Step {
+fn outside(system: &dyn crate::system::System, desired: &Desired) -> Step {
     let mut step = Step::new(11, "From the internet");
     let port = desired.config["gateway"]["ssh_listen"]
         .as_str()
@@ -1521,12 +1521,12 @@ fn outside(desired: &Desired) -> Step {
         step.say("SSH is turned off on this host: nothing to forward. `devbox up --ssh-port 2222` turns it on");
         return step;
     };
+    let lan = super::inspect::lan_address(system);
+    let public = super::inspect::public_address(system);
+    step.say(format!("left to you: {}", super::inspect::forward_words(lan.as_deref(), &port)));
     step.say(format!(
-        "left to you: on your router, forward TCP port 22 to this host's port {port}"
-    ));
-    step.say(format!(
-        "left to you: a DNS record {} for your public address, DNS only (not proxied); if that address changes, keep the record current with DDNS",
-        desired.ssh_host
+        "left to you: {}",
+        super::inspect::record_words(&desired.ssh_host, public.as_deref())
     ));
     step.say("then `devbox doctor` checks both from outside, and `devbox ssh status` shows the host key your computers pin");
     step
@@ -1691,7 +1691,7 @@ pub(crate) fn plan(c: &Context) -> Result<Plan, SetupError> {
     let service = gateway_service(c, &host, &desired, &gateway);
     let routing = routing(c, &host, &desired)?;
     let firewall = firewall(c, &host, &desired)?;
-    let outside = outside(&desired);
+    let outside = outside(c.system, &desired);
 
     let health = format!("https://{}/__devbox/health", desired.code_host);
     let mut monitor = Step::new(12, "Monitors");

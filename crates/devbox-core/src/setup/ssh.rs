@@ -76,6 +76,15 @@ pub struct SshStatusReport {
     pub vm_host_key_recorded: bool,
     /// How many keys are let in.
     pub paired: usize,
+    /// The user in the VM, which the Rex app and `ssh` log in as.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub user: Option<String>,
+    /// Whether the host shell is on: the Rex app reaches the server itself as `host`.
+    #[serde(rename = "hostShell")]
+    pub host_shell: bool,
+    /// What to type into the Rex app, for people: [`crate::render::rex_entries`].
+    #[serde(skip)]
+    pub rex: String,
 }
 
 struct Line {
@@ -168,7 +177,7 @@ fn listed(system: &dyn System, paths: &Paths, lines: &[Line]) -> Vec<SshKey> {
 fn ssh_host(system: &dyn System, paths: &Paths) -> Result<(Value, String), SetupError> {
     let Some(config) = existing_config(system, paths) else {
         return fail(format!(
-            "this host is not set up: {} is missing or not valid. Run `devbox up --domain <your domain>`.",
+            "this host is not set up: {} is missing or not valid. On the server, `devbox up` sets it up, asking for the domain and the rest.",
             paths.config().display()
         ));
     };
@@ -451,6 +460,11 @@ pub fn status(system: &dyn System, options: &SshOptions) -> Result<SshStatusRepo
         .map(|(_, fingerprint, _)| fingerprint);
     let record = super::vm::remembered(system, paths);
     let upstream = public("upstream_ed25519_key.pub");
+    let user = super::vm_user(&config, &record);
+    let rex = user
+        .as_deref()
+        .map(|user| crate::render::rex_entries(&config, &host, user))
+        .unwrap_or_default();
     Ok(SshStatusReport {
         v: 1,
         host,
@@ -459,6 +473,9 @@ pub fn status(system: &dyn System, options: &SshOptions) -> Result<SshStatusRepo
             && record["ssh"]["upstream"].as_str() == upstream.as_deref(),
         vm_host_key_recorded: config["vm"]["ssh_host_key"].is_string(),
         paired: lines(system, &paths.authorized_keys()).len(),
+        user,
+        host_shell: config["host_shell"].is_object(),
+        rex,
     })
 }
 
@@ -466,7 +483,7 @@ pub fn status(system: &dyn System, options: &SshOptions) -> Result<SshStatusRepo
 pub(crate) fn render_keys(report: &SshKeysReport) -> String {
     if report.keys.is_empty() {
         return format!(
-            "No key is let in to {} yet. Add one with `devbox ssh keys add <public key>`.\n",
+            "No key is let in to {} yet. On the server, `devbox ssh keys pair` lets the phone's Rex in with a QR code, and `devbox ssh connect` prints what a computer needs.\n",
             report.host
         );
     }
@@ -515,13 +532,13 @@ pub(crate) fn render_change(report: &SshKeyChange) -> String {
 /// The status as a few lines.
 pub(crate) fn render_status(report: &SshStatusReport) -> String {
     let yes = |ok: bool, good: &str, bad: &str| if ok { good.to_owned() } else { bad.to_owned() };
-    format!(
+    let mut out = format!(
         "SSH — {}\n\n  Host key     {}\n  VM           {}\n               {}\n  Keys         {} (`devbox ssh keys`)\n",
         report.host,
-        report
-            .host_key
-            .as_deref()
-            .unwrap_or("the gateway has made none yet: start it from this version"),
+        report.host_key.as_deref().map_or_else(
+            || "the gateway has made none yet: on the server, `devbox up` starts it".to_owned(),
+            |key| format!("{key} (what Rex and ssh are asked to trust the first time)")
+        ),
         yes(
             report.vm_accepts_gateway,
             "lets the gateway's key in",
@@ -533,7 +550,9 @@ pub(crate) fn render_status(report: &SshStatusReport) -> String {
             "its host key is not recorded: run `devbox up`"
         ),
         report.paired
-    )
+    );
+    out.push_str(&report.rex);
+    out
 }
 
 /// What `devbox ssh connect` prints: one block for a computer's shell that pins the gateway's
