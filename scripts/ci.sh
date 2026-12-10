@@ -22,6 +22,7 @@ static() {
   step "tests live in tests/";   scripts/check-tests-location.sh
   step "no secrets in the repo"; scripts/check-secrets.sh
   step "repo hygiene";           scripts/check-hygiene.sh
+  step "nothing personal";       python3 scripts/check-personal.py
   step "docs links";             python3 scripts/check-links.py
   step "boot screen is current"; web_install; scripts/build-boot.sh --check
   step "gofmt";         unformatted=$(gofmt -l .); [[ -z $unformatted ]] || { echo "$unformatted"; return 1; }

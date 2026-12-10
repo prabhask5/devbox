@@ -146,6 +146,21 @@ pub fn status(system: &dyn System, options: &StatusOptions) -> Result<StatusRepo
     if let Some(metrics) = metrics {
         report["metrics"] = metrics;
     }
+    // The dotfiles' agent kits, as the VM last applied them; only in a VM that runs and has
+    // kits, so that the report is otherwise what it always was.
+    let kits = user
+        .as_deref()
+        .filter(|_| running)
+        .and_then(|user| {
+            incus.pull_file(name, &format!("/home/{user}/{}", crate::kits::STATE)).ok()
+        })
+        .flatten()
+        .and_then(|data| serde_json::from_slice::<Value>(&data).ok())
+        .and_then(|state| state["kits"].as_array().cloned())
+        .filter(|kits| !kits.is_empty());
+    if let Some(kits) = kits {
+        report["kits"] = Value::Array(kits);
+    }
     Ok(StatusReport(report))
 }
 
@@ -332,6 +347,10 @@ pub(crate) fn render_status(status: &Value) -> String {
     if status["metrics"].is_object() {
         let _ = writeln!(out, "  Metrics     {}", render_metrics(&status["metrics"]));
     }
+    for (i, kit) in status["kits"].as_array().into_iter().flatten().enumerate() {
+        let label = if i == 0 { "Kits" } else { "" };
+        let _ = writeln!(out, "  {label:<12}{}", crate::kits::line(kit));
+    }
     out
 }
 
@@ -406,6 +425,9 @@ if [ -d "$h/dotfiles/.git" ]; then
   rules=$(sed -n 's/^ *instructions *= *"\([^"]*\)".*/\1/p' "$h/dotfiles/devbox.toml" 2>/dev/null | head -n 1)
   if [ -n "$rules" ]; then [ -s "$h/dotfiles/$rules" ] && grep -qsxF "@~/dotfiles/$rules" "$h/.claude/CLAUDE.md" && echo "agent_rules=yes" || echo "agent_rules=no"; fi
 fi
+[ -s "$h/.local/state/devbox/kits.json" ] && echo "kits=$(head -c 65536 "$h/.local/state/devbox/kits.json" | tr -d '\n')"
+[ -s "$h/.local/state/devbox/dotfiles-check" ] && echo "dotfiles_check=$(head -n 20 "$h/.local/state/devbox/dotfiles-check" | tr '\n' '\037')"
+true
 "#;
 
 /// The instance: that it is there, and that it is set up to sleep.
@@ -1014,6 +1036,16 @@ fn vm_checks(
     if config["metrics"]["key"].is_string() {
         metrics_check(&Incus::new(system, &paths.incus_socket), name, checks);
     }
+    kit_checks(value("kits"), checks);
+    let problems: Vec<&str> =
+        value("dotfiles_check").split('\u{1f}').filter(|p| !p.trim().is_empty()).collect();
+    if !problems.is_empty() {
+        checks.add(
+            "dotfiles-check",
+            "The dotfiles are as devbox reads them",
+            Err((problems.join("\n"), "in the VM: `devbox dotfiles check` says each problem; fix them in the dotfiles and push")),
+        );
+    }
     let rules = value("agent_rules");
     if !rules.is_empty() {
         checks.check(
@@ -1027,6 +1059,31 @@ fn vm_checks(
             },
             "run `devbox up --dotfiles <url>`",
         );
+    }
+}
+
+/// The dotfiles' agent kits as the VM last applied them: one check each, only with kits. A kit
+/// that could not be fetched keeps its last copy, which is a warning and never a failure.
+fn kit_checks(state: &str, checks: &mut Checks) {
+    let Ok(state) = serde_json::from_str::<Value>(state) else { return };
+    for kit in state["kits"].as_array().into_iter().flatten() {
+        let name = kit["name"].as_str().unwrap_or_default();
+        let title = format!("The agent kit {name} is fetched and loaded");
+        let line = crate::kits::line(kit);
+        match kit["problem"].as_str() {
+            None => checks.add("kit", &title, Ok(line)),
+            Some(_) => checks.0.push(json!({
+                "id": "kit",
+                "title": title,
+                "result": "warn",
+                "detail": line,
+                "fix": if kit["version"].is_string() {
+                    "nothing at once: its last good copy is used; in the VM, `devbox sync` fetches it again"
+                } else {
+                    "in the VM: `devbox dotfiles check` says why it cannot be fetched; fix [kits] in the dotfiles' devbox.toml"
+                },
+            })),
+        }
     }
 }
 
@@ -1126,11 +1183,13 @@ pub fn doctor(system: &dyn System, options: &StatusOptions) -> DoctorReport {
 pub(crate) fn render_doctor(report: &Value) -> String {
     let mut out = String::new();
     let mut failed = 0;
+    let mut warned = 0;
     for check in report["checks"].as_array().into_iter().flatten() {
         let text = |key: &str| check[key].as_str().unwrap_or_default();
         let mark = match text("result") {
             "ok" => '✓',
             "fail" => '✗',
+            "warn" => '!',
             _ => '·',
         };
         let _ = writeln!(
@@ -1141,15 +1200,26 @@ pub(crate) fn render_doctor(report: &Value) -> String {
         );
         if text("result") == "fail" {
             failed += 1;
+        }
+        if text("result") == "warn" {
+            warned += 1;
+        }
+        if matches!(text("result"), "fail" | "warn") {
             let _ = writeln!(out, "      fix: {}", text("fix").replace('\n', "\n           "));
         }
     }
-    match failed {
-        0 => out.push_str("\nEverything checks out.\n"),
-        1 => out.push_str("\n1 check failed.\n"),
-        n => {
-            let _ = writeln!(out, "\n{n} checks failed.");
+    match (failed, warned) {
+        (0, 0) => out.push_str("\nEverything checks out.\n"),
+        (0, 1) => out.push_str("\nEverything checks out, with 1 warning.\n"),
+        (0, n) => {
+            let _ = writeln!(out, "\nEverything checks out, with {n} warnings.");
         }
+        (failed, _) => match failed {
+            1 => out.push_str("\n1 check failed.\n"),
+            n => {
+                let _ = writeln!(out, "\n{n} checks failed.");
+            }
+        },
     }
     out
 }

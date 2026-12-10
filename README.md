@@ -20,6 +20,7 @@ devbox turns one Linux server with [Incus](https://linuxcontainers.org/incus/) i
 - **Sessions that leave nothing behind.** What a Rex terminal made (temporary files, containers, volumes, images) is removed once it is closed and nothing of it runs; caches stay under limits; what grows anywhere else is listed and never deleted. Your uncommitted and unpushed work is never touched.
 - **`qa` and the skills agents test with**, and instructions that tell them what this machine has, before your own.
 - **Every repository current on every wake**, and every hour it is awake. All your GitHub repositories are cloned and kept up to date. Local work is never lost: when an update would conflict, the repository is left exactly as it was and you are told.
+- **Agent kits and a declarative setup**: shared agent instructions, skills and hooks from a kit's repository, in layers under your own; tools through mise and rustup, and Claude Code settings, named in your dotfiles; `devbox dotfiles check` says what is wrong with them ([dotfiles](docs/dotfiles.md)).
 - **Context for your agents**: how you work and what you are working on, refreshed from your repositories and written into your dotfiles, which every agent reads.
 - **Updates on their own**, while the VM is idle, with a health check and a way back.
 - **One command, and no file to edit.** `devbox up` asks for what it needs (your domain, your user, your dotfiles), creates the VM and installs everything; `devbox down` removes what it made, and keeps the VM unless you say otherwise.

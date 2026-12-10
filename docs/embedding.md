@@ -61,7 +61,7 @@ Besides the standard library: `serde`, `serde_json`, `toml`, `thiserror` and `ar
 
 The crates are versioned on their own, apart from devbox's releases. While they are `0.x`, a minor version may break the API: pin `devbox-core = "0.<minor>"`. Breaking changes are named in the release notes.
 
-**0.9.9** (what every agent gets, and sessions that leave nothing behind). Nothing was removed or changed; a struct literal of `UpOptions`, `config::Provision`, `DotfilesAgents` or `DotfilesManifest` without `..Default::default()` needs the new fields.
+**0.9.9** (what every agent gets, sessions that leave nothing behind, agent kits and the declarative dotfiles). Nothing was removed or changed; a struct literal of `UpOptions`, `config::Provision`, `DotfilesAgents`, `DotfilesVm`, `DotfilesContext` or `DotfilesManifest` without `..Default::default()` needs the new fields.
 
 | Added | |
 |---|---|
@@ -71,8 +71,17 @@ The crates are versioned on their own, apart from devbox's releases. While they 
 | `config::Provision::cleanup` | `Option<bool>`: `[provision] cleanup`, written only as `false` |
 | `config::DotfilesAgents::skip`, `hooks`; `config::DotfilesHook` | `[agents] skip` and `[[agents.hooks]]` (`event`, `matcher`, `run`, `timeout`) |
 | `config::DotfilesClean`, `DotfilesManifest::clean` | `[clean]`: the limits, `var_tmp_days`, `drift_gib`, `keep` |
+| `devbox_core::kits` | the module: agent kits. `Source` (`parse`, `url`), `github(sys)`, `parse(text) -> Format` (`version`, `instructions`, `skills`, `hooks: Vec<KitHook>`, `warnings`), `update(sys, home, &[DotfilesKit], fetch) -> Vec<Kit>` (`name`, `source`, `dir`, `commit`, `format`, `problem`, `added`; `version()`, `command(&KitHook)`, `skills(sys)`), `installed`, `probe(sys, scratch, source)`, `Added` (`summary()`), `skill_name`, `read_state`, `report`, `write_state`, `line`; `HOME`, `STATE`, `MANIFEST`, `FORMAT_VERSION`, `GITHUB` |
+| `devbox_core::tools` | the module: `[vm] mise`, `[vm] rust` and `[agents.claude.settings]`. `apply(sys, home, &DotfilesVm, &DotfilesClaude, &mut agents::Applied)`; `STATE`, `MISE_INSTALLER`, `RUSTUP_INSTALLER`, `MISE_SHIMS` |
+| `dotfiles::apply(sys, &Apply) -> Applied`, `Apply { home, dotfiles, manifest, fetch }`, `Applied { agents, kits, problems }` | everything the dotfiles say, in order: the kits, the tools, the agents, the context's branch, then a quick check. `devbox sync` and `devbox agents` run it in place of `agents::apply` |
+| `dotfiles::check(sys, &Check) -> Checked`, `Check { dir, deep, kits, scratch }`, `Checked { problems, checked }`, `CHECK_STATE` | `devbox dotfiles check` |
+| `agents::Setup::kits`, `agents::Applied::kits` | the kits' layer of instructions, skills and hooks, and what each added |
+| `config::DotfilesKit`, `DotfilesManifest::kits` | `[kits]`, in the order of the file |
+| `config::DotfilesVm::mise`, `rust`; `config::DotfilesRust` | `[vm] mise` and `[vm] rust = { targets }` |
+| `config::DotfilesAgents::claude`; `config::DotfilesClaude` | `[agents.claude.settings]` |
+| `config::DotfilesContext::branch` | `[context] branch` |
 
-`devbox_core::dotfiles::link_skills` stays, and devbox no longer calls it: `agents::apply` links the dotfiles' skills with devbox's. `status` and `doctor` on the host print what they did. In the VM, `devbox status` adds lines and `--json` keys (`cleanup`, `worktrees`, `sync.error`, `sync.ok_at`) only when there is something to say, and `devbox busy --json` adds `problems` only when there are some, so a VM with nothing to clean prints the same bytes.
+`devbox_core::dotfiles::link_skills` stays, and devbox no longer calls it: `agents::apply` links the dotfiles' skills with devbox's. `status` and `doctor` on the host print what they did, and add only when there is something to say: `status --json`'s `kits`, and doctor's checks `kit` (one per kit, whose `result` may be the new `warn`, which fails nothing) and `dotfiles-check`. In the VM, `devbox status` adds lines and `--json` keys (`cleanup`, `worktrees`, `sync.error`, `sync.ok_at`, `kits`, `dotfiles.problems`) only when there is something to say, and `devbox busy --json` adds `problems` only when there are some, so a VM with nothing to clean prints the same bytes.
 
 **0.9.0** (the storage pool under the VM). Nothing was removed or changed; a struct literal of `FakeInstance` or `FakeIncus` needs the new fields.
 

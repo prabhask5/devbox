@@ -3,6 +3,8 @@ version = 1
 [vm]
 packages = ["ripgrep", "fd-find", "htop"]     # apt packages on top of devbox's base set
 install = "install.sh"                        # run as the VM user after devbox's provisioning; must be idempotent
+mise = ["node@lts", "pnpm@latest", "go@latest", "uv@latest"]   # mise use -g, for the VM user
+rust = { targets = ["wasm32-unknown-unknown"] }                 # rustup, with these targets
 
 [shell]
 bashrc = "bashrc"                             # sourced from ~/.bashrc
@@ -24,10 +26,15 @@ matcher = "Bash"
 run = "agents/hooks/tests-stay-in-ci.py"
 timeout = 10
 
+[agents.claude.settings]                      # merged into ~/.claude/settings.json; a key set there stays
+remoteControlAtStartup = true
+permissions = { defaultMode = "acceptEdits" }
+
 [context]
 dir = "context"                               # devbox context writes here and commits it
 ai = true                                     # AI-written summary.md
 commit = true
+branch = "context"                            # committed to this branch of the dotfiles, not main
 
 [sync]
 owner = "you"                                  # whose repos to clone (default: the authenticated gh user)
@@ -59,3 +66,7 @@ keep = ["~/notes"]                            # what grows here is the owner's, 
 
 [rex]
 actions = "rex/actions.lua"                   # your own Lua for Rex, loaded after devbox's
+
+[kits]                                        # agent kits, later ones winning: not in alphabetical order
+standards = "github:someone/standards"        # follows the default branch
+other = "github:someone-else/kit@v1"          # pinned to a tag

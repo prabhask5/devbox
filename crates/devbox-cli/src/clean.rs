@@ -204,7 +204,8 @@ pub fn hook(system: &dyn System, agent: &str, end: bool, input: &[u8]) -> ExitCo
     ExitCode::SUCCESS
 }
 
-/// `devbox agents`: what devbox gives every agent, brought up to date.
+/// `devbox agents`: the kits fetched, the manifest's tools and settings, and what devbox gives
+/// every agent, brought up to date (`devbox_core::dotfiles::apply`).
 pub fn agents(
     system: &dyn System,
     manifest: &DotfilesManifest,
@@ -215,16 +216,21 @@ pub fn agents(
         .env("DEVBOX_DOTFILES")
         .filter(|d| !d.is_empty())
         .map_or_else(|| home.join("dotfiles"), PathBuf::from);
-    let context = manifest.context.dir.clone().unwrap_or_else(|| "context".to_owned());
-    let setup = devbox_core::agents::Setup {
-        home: &home,
-        dotfiles: &dotfiles,
-        agents: &manifest.agents,
-        context_dir: &context,
-    };
-    let applied = devbox_core::agents::apply(system, &setup);
-    for line in applied.changed.iter().chain(&applied.notes) {
+    let apply =
+        devbox_core::dotfiles::Apply { home: &home, dotfiles: &dotfiles, manifest, fetch: true };
+    let applied = devbox_core::dotfiles::apply(system, &apply);
+    for line in applied.agents.changed.iter().chain(&applied.agents.notes) {
         let _ = writeln!(stdout, "   {line}");
+    }
+    for kit in &applied.kits {
+        let _ =
+            writeln!(stdout, "   kit {}", devbox_core::kits::line(&devbox_core::kits::report(kit)));
+    }
+    if !applied.problems.is_empty() {
+        let _ = writeln!(stdout, "   the dotfiles have problems (devbox dotfiles check):");
+        for problem in &applied.problems {
+            let _ = writeln!(stdout, "     ✗ {problem}");
+        }
     }
     ExitCode::SUCCESS
 }

@@ -180,9 +180,15 @@ enum Command {
         #[command(subcommand)]
         command: SessionCommand,
     },
-    /// In the VM: write the machine instructions, `qa`, the skills and the hooks for every agent
+    /// In the VM: fetch the kits, install the manifest's tools, and write the machine
+    /// instructions, `qa`, the skills and the hooks for every agent
     #[command(hide = true)]
     Agents,
+    /// Your dotfiles as devbox reads them
+    Dotfiles {
+        #[command(subcommand)]
+        command: DotfilesCommand,
+    },
     /// In the VM: the Docker socket of each terminal (devbox-docker-proxy.service runs this)
     #[command(hide = true)]
     DockerProxy,
@@ -431,6 +437,25 @@ enum PasswordKind {
     Wake,
 }
 
+#[derive(Subcommand)]
+enum DotfilesCommand {
+    /// Check dotfiles: the manifest, the paths it names, the files' syntax, credentials, the
+    /// kits; exits 1 when something is wrong, so it can be a pre-push hook
+    Check {
+        /// The dotfiles; the current directory when it has a devbox.toml, else ~/dotfiles
+        dir: Option<PathBuf>,
+        /// Also run the install script twice in a throwaway home (slow: it really installs)
+        #[arg(long)]
+        deep: bool,
+        /// Do not fetch the kits to check them
+        #[arg(long)]
+        offline: bool,
+        /// Print the result as JSON
+        #[arg(long)]
+        json: bool,
+    },
+}
+
 impl Command {
     /// The command as one activity on a terminal: what it is doing and why it takes a while,
     /// shown when it runs for more than a moment. `None` for a command that is quick, that
@@ -457,6 +482,12 @@ impl Command {
                 ("Waking up", Some("Fixing the clock after sleep, then syncing your repositories"))
             }
             Self::Maintain { .. } => ("Maintaining the VM", None),
+            Self::Dotfiles {
+                command: DotfilesCommand::Check { json: false, offline, deep, .. },
+            } if !offline || *deep => (
+                "Checking the dotfiles",
+                Some("Fetching each kit, and with --deep running the install script twice"),
+            ),
             Self::Clean { json: false, keep: None, dry_run: true, .. } => (
                 "Looking at what closed terminals left",
                 Some("Measuring what sessions hold and what grew; a large directory takes a while"),
@@ -478,6 +509,7 @@ impl Command {
             | Self::Clean { .. }
             | Self::Session { .. }
             | Self::Agents
+            | Self::Dotfiles { .. }
             | Self::DockerProxy
             | Self::Awake { action: None | Some(awake::Action::Keep { .. }), .. }
             | Self::Alerts { .. } => return None,
@@ -711,6 +743,7 @@ fn in_vm(system: &dyn System) -> bool {
 }
 
 /// `devbox status` in the VM: versions, the last sync and maintenance, what keeps it awake.
+#[allow(clippy::too_many_lines)] // one screen, line by line
 fn vm_status(
     system: &dyn System,
     json: bool,
@@ -749,6 +782,7 @@ fn vm_status(
     let (sync_tried, sync_ok_at, sync_error) = wake::last_outcome(system, &state_dir);
     let cleanup = devbox_core::sessions::last_report(system, &home(system));
     let ready = devbox_core::sessions::ready_worktrees(system, &home(system).join("code"));
+    let (kits, dotfiles_problems) = dotfiles_state(system);
     if json {
         let mut value = serde_json::json!({
             "busy": found.json(),
@@ -768,6 +802,7 @@ fn vm_status(
             "rex_server": rex_answers,
         });
         add_cleanup(&mut value, (sync_error.as_deref(), sync_ok_at), cleanup.as_ref(), &ready);
+        add_dotfiles(&mut value, &kits, &dotfiles_problems);
         let _ = writeln!(stdout, "{value}");
         return ExitCode::SUCCESS;
     }
@@ -815,8 +850,49 @@ fn vm_status(
     for line in cleanup_lines(cleanup.as_ref(), &ready) {
         let _ = writeln!(text, "  {line}");
     }
+    text.push_str(&dotfiles_lines(&kits, &dotfiles_problems));
     let _ = write!(stdout, "{text}");
     ExitCode::SUCCESS
+}
+
+/// The kits as the last apply left them, and the problems the last check of the dotfiles found.
+fn dotfiles_state(system: &dyn System) -> (Vec<Value>, Vec<String>) {
+    let home = home(system);
+    let problems = system
+        .read(&home.join(devbox_core::dotfiles::CHECK_STATE))
+        .ok()
+        .map_or_else(Vec::new, |b| {
+            String::from_utf8_lossy(&b).lines().map(str::to_owned).collect()
+        });
+    (devbox_core::kits::read_state(system, &home), problems)
+}
+
+/// What `status --json` in the VM has of the kits and the dotfiles' problems: only with kits or
+/// problems, so that a VM without them prints what it always did.
+fn add_dotfiles(value: &mut Value, kits: &[Value], problems: &[String]) {
+    if !kits.is_empty() {
+        value["kits"] = Value::Array(kits.to_vec());
+    }
+    if !problems.is_empty() {
+        value["dotfiles"] = serde_json::json!({"problems": problems});
+    }
+}
+
+/// The lines `status` has for the kits and the dotfiles' problems, only for what there is.
+fn dotfiles_lines(kits: &[Value], problems: &[String]) -> String {
+    let mut text = String::new();
+    for (i, kit) in kits.iter().enumerate() {
+        let label = if i == 0 { "kits" } else { "" };
+        let _ = writeln!(text, "  {label:<14}{}", devbox_core::kits::line(kit));
+    }
+    if let Some(first) = problems.first() {
+        let more = match problems.len() {
+            1 => String::new(),
+            n => format!(" (and {} more)", n - 1),
+        };
+        let _ = writeln!(text, "  dotfiles      ✗ {first}{more}: devbox dotfiles check");
+    }
+    text
 }
 
 /// The last sync's line when it failed: when it was tried, why, and the last success.
@@ -1330,6 +1406,52 @@ fn inspect(
     ended(done, stderr)
 }
 
+/// `devbox dotfiles check`: 0 when the dotfiles check out, 1 when something is wrong.
+fn dotfiles_check(
+    system: &dyn System,
+    dir: Option<PathBuf>,
+    (deep, offline, json): (bool, bool, bool),
+    stdout: &mut dyn Write,
+) -> ExitCode {
+    let dir = dir.unwrap_or_else(|| {
+        let here = system.env("PWD").filter(|d| !d.is_empty()).map(PathBuf::from);
+        match here {
+            Some(here) if system.exists(&here.join("devbox.toml")) => here,
+            _ => home(system).join("dotfiles"),
+        }
+    });
+    let checked = devbox_core::dotfiles::check(
+        system,
+        &devbox_core::dotfiles::Check { dir: &dir, deep, kits: !offline, scratch: None },
+    );
+    if json {
+        let value = serde_json::json!({
+            "v": 1,
+            "ok": checked.problems.is_empty(),
+            "problems": checked.problems,
+            "checked": checked.checked,
+        });
+        let _ = writeln!(stdout, "{value}");
+    } else {
+        let mut text = String::new();
+        for line in &checked.checked {
+            let _ = writeln!(text, "  ✓ {line}");
+        }
+        for line in &checked.problems {
+            let _ = writeln!(text, "  ✗ {line}");
+        }
+        match checked.problems.len() {
+            0 => text.push_str("\nThe dotfiles check out.\n"),
+            1 => text.push_str("\n1 problem.\n"),
+            n => {
+                let _ = writeln!(text, "\n{n} problems.");
+            }
+        }
+        let _ = write!(stdout, "{text}");
+    }
+    if checked.problems.is_empty() { ExitCode::SUCCESS } else { ExitCode::from(1) }
+}
+
 /// `devbox context`: the facts about how the owner works, written where agents read them.
 fn context(
     system: &dyn System,
@@ -1507,6 +1629,9 @@ fn dispatch(
         Command::Agents => {
             let manifest = manifest(system, stderr);
             clean::agents(system, &manifest, stdout)
+        }
+        Command::Dotfiles { command: DotfilesCommand::Check { dir, deep, offline, json } } => {
+            dotfiles_check(system, dir, (deep, offline, json), stdout)
         }
         Command::DockerProxy => {
             let runtime =

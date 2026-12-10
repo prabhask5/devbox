@@ -13,9 +13,9 @@ sudo devbox up --domain example.com --dotfiles git@github.com:you/dotfiles
 3. Runs your `install` script (if you have one). Every command in `~/.local/bin` is then linked into `/usr/local/bin`, so that it is found from every shell, `ssh devbox '<command>'` included; a name the system has already, or that you put there yourself, is left alone.
 
    Steps 1 to 3 happen on the first `devbox up`, whenever a later one installs more into the VM than a new devbox, and whenever you name the repository: after changing a package, an extension or `install.sh`, run `sudo devbox up --dotfiles <url>`. The daily update never runs them, so a broken script cannot take an update back. Files that were in the place of your instructions or settings are kept in `~/.local/state/devbox/before-dotfiles/`.
-4. Writes your generated **developer context** into the folder you choose (default `context/`) every few hours and commits + pushes only that folder.
+4. Writes your generated **developer context** into the folder you choose (default `context/`) every few hours and commits + pushes only that folder, to the branch checked out or to a branch of its own (`[context] branch`, below).
 
-5. Keeps `~/dotfiles` current: every `devbox sync` (so every wake, and every hour the VM is awake) and every run of the context job brings in what you pushed, the way [sync](sync.md) does, with your uncommitted changes kept. Linked and imported files (shell, editor, agent instructions) are live at once, and new skills and hooks are put in place. `devbox doctor` says when the checkout is behind or Claude Code does not read your instructions.
+5. Keeps `~/dotfiles` current: every `devbox sync` (so every wake, and every hour the VM is awake) and every run of the context job brings in what you pushed, the way [sync](sync.md) does, with your uncommitted changes kept. Linked and imported files (shell, editor, agent instructions) are live at once; the kits are fetched again, the tools of `[vm] mise` and `rust` and `[agents.claude.settings]` are applied, and new skills and hooks are put in place. Each time, `devbox dotfiles check` runs on the checkout; `devbox status` and `devbox doctor` show what it found, and doctor says when the checkout is behind or Claude Code does not read your instructions.
 
 devbox never touches anything else in the repo.
 
@@ -44,6 +44,121 @@ timeout = 10                      # seconds; 60 if not given
 
 devbox keeps the entries you put in an agent's settings yourself, adds each hook once (one already registered by an older script of yours is not added again), and takes out only what it added when you remove it from `devbox.toml`. Codex asks you to trust a new hook in its `/hooks` before it runs it.
 
+## The recommended shape
+
+Five files are enough for most people, and everything else comes from devbox and from kits:
+
+```
+devbox.toml                 what follows, and [kits]
+bashrc                      your aliases and prompt
+gitconfig                   your name, email and git habits
+agents/AGENTS.md            what every agent should know about you
+code-server/settings.json   your editor
+```
+
+```toml
+version = 1
+
+[shell]
+bashrc = "bashrc"
+gitconfig = "gitconfig"
+
+[code_server]
+settings = "code-server/settings.json"
+
+[agents]
+instructions = "agents/AGENTS.md"
+
+[vm]
+mise = ["node@lts", "pnpm@latest", "go@latest", "uv@latest"]
+rust = { targets = ["wasm32-unknown-unknown"] }
+
+[agents.claude.settings]
+remoteControlAtStartup = true
+
+[context]
+branch = "context"
+
+[kits]
+standards = "github:you/standards"
+```
+
+No install script: `[vm] mise` and `rust` install what one usually did, and do it once. No skills or hooks of your own to copy between repositories: a kit holds them. The context on a branch of its own keeps `main` for what you wrote.
+
+## Agent kits
+
+A kit is a public git repository with agent instructions, skills and hooks that several people, or several of your machines, share. `[kits]` names them:
+
+```toml
+[kits]
+standards = "github:someone/standards"      # follows its default branch
+other = "github:someone/kit@v1"             # pinned to the tag v1
+```
+
+The name (lowercase letters, digits and dashes) is yours; the source is `github:<owner>/<repository>`, with `@<tag>` to pin it. At its root a kit has `agent-kit.toml`:
+
+```toml
+version = 1
+instructions = "agents/RULES.md"            # a file every agent reads
+skills = "agents/skills"                    # a folder of skills, one folder each with a SKILL.md
+
+[[hooks]]
+agent = "claude"                            # version 1 has hooks for Claude Code
+event = "PreToolUse"
+matcher = "Bash"
+command = "python3 {kit}/agents/hooks/check.py"   # {kit} is where the kit is
+timeout = 10
+```
+
+Every path stays inside the kit; a version other than 1 is refused, and a key devbox does not know is left out with a warning.
+
+- **Fetching.** Each kit is kept whole in `~/.local/share/devbox/kits/<name>`, and fetched again at every sync of the dotfiles. A pinned kit stays at its tag. Fetching runs nothing of the kit and sets no git config. A kit that cannot be fetched, or whose new version is not one devbox loads, keeps its last good copy: `devbox doctor` warns, and nothing fails.
+- **Instructions** are read in layers, later ones winning where they differ: devbox's machine instructions, each kit's in the order of `[kits]`, then your `[agents] instructions`, then a repository's own `CLAUDE.md` or `AGENTS.md`. Claude Code imports them in that order, Codex's one file holds them in that order, opencode's `instructions` lists them in that order.
+- **Skills** go by the same layers: a kit's skill takes the place of devbox's of the same name, a later kit's the place of an earlier one's, and yours the place of all. `[agents] skip` leaves out any of devbox's or a kit's by name.
+- **Hooks** are merged into Claude Code's settings like `[[agents.hooks]]`, marked as the kit's. They go when the kit drops them or leaves `[kits]`; your own entries stay. A hook you register yourself for the same event and the same program is not added a second time.
+- `devbox status` and `devbox doctor` list the kits, the commit or tag each is at, and what each added. Removing a kit from `[kits]` removes its folder and all it added.
+
+## Tools and settings, declared
+
+```toml
+[vm]
+mise = ["node@lts", "pnpm@latest"]          # mise for you, and `mise use -g` for each
+rust = { targets = ["wasm32-unknown-unknown"] }   # rustup with these targets; `rust = {}` for Rust alone
+
+[agents.claude.settings]                    # keys merged into ~/.claude/settings.json
+remoteControlAtStartup = true
+```
+
+mise's shims are linked into `~/.local/bin`, so that shells, services and `ssh devbox '<command>'` find them. Each key does its work once: a tool already in place is not installed again, and an install script that still does the same is not undone. A key of `[agents.claude.settings]` that Claude Code or you set to something else in `settings.json` is kept; one devbox set is taken out again when you remove it from `devbox.toml`.
+
+## Checking your dotfiles
+
+```bash
+devbox dotfiles check [<dir>] [--deep] [--offline] [--json]
+```
+
+It checks that every path in `devbox.toml` is there, that each file parses (TOML, JSON as code-server reads it, bash, git config, the extensions list, each skill's front matter), that every key is one devbox knows, that nothing looks like a credential, and that each kit can be fetched and is version 1 (not with `--offline`). With `--deep` it also runs your `install` script twice in a throwaway home and says what the second run changed. Each problem is one line; it exits 1 when there is one, so it can be your dotfiles' pre-push hook:
+
+```bash
+#!/bin/sh
+exec devbox dotfiles check --offline
+```
+
+Without `<dir>`, it checks the current directory when it has a `devbox.toml`, and `~/dotfiles` otherwise.
+
+## The context on its own branch
+
+```toml
+[context]
+branch = "context"
+```
+
+`devbox context --commit` then commits the context folder to that branch, and leaves the branch checked out, its index and your files as they are. The first run starts the branch from the history the context has so far; the folder is kept out of `git status` on the branch you work on. Without `branch`, the context is committed where it always was.
+
+## `core.hooksPath`
+
+A git setting for every repository, such as `core.hooksPath = .githooks`, stays in your `gitconfig`: devbox includes it from `~/.gitconfig` and changes nothing in your git configuration, and a kit cannot set it (fetching one sets no git config at all).
+
 ## Minimal setup
 
 A dotfiles repo with nothing in it works: devbox uses its defaults, and your context goes into its `context/` folder. (Without a dotfiles repo at all, the context stays in the VM.) To get the benefits, add a `devbox.toml`:
@@ -67,10 +182,13 @@ skills = "agents/skills"          # each folder is linked into ~/.claude/skills 
 [context]
 dir = "context"                   # devbox writes and commits your developer context here
 ai = true                         # also write an AI-written summary (uses your Claude Code login)
+branch = "context"                # commit it to this branch, not the one checked out
 
 [vm]
 packages = ["ripgrep", "fd-find"] # apt packages beyond devbox's base set
-install = "install.sh"            # your own setup (language toolchains, etc.); must be safe to re-run
+mise = ["node@lts"]               # tools through mise, for you
+rust = { targets = [] }           # rustup, with these targets
+install = "install.sh"            # what is left to set up; must be safe to re-run
 
 [sync]
 exclude = ["old-*"]               # repos devbox should not clone/sync
@@ -104,6 +222,9 @@ keep = ["~/notes"]                # paths whose growth is yours, not drift
 
 [rex]
 actions = "rex/actions.lua"       # your own Lua for Rex, loaded after devbox's actions
+
+[kits]                            # agent kits, later ones winning
+standards = "github:someone/standards"
 ```
 
 Every key is optional. Paths are relative to the repo root.
@@ -113,9 +234,9 @@ Every key is optional. Paths are relative to the repo root.
 If your repo already has a bootstrap script that installs everything:
 
 - Delete the parts devbox now does itself: installing code-server, gh, coding agents, cloning your repos, systemd units for anything devbox-related, and everything in "What devbox gives every agent itself" above.
-- Move what remains (language toolchains, personal CLIs) into `install.sh`, keeping it idempotent.
+- Move language toolchains into `[vm] mise` and `rust`, settings of Claude Code into `[agents.claude.settings]`, shared agent rules, skills and hooks into a kit, and what remains (personal CLIs) into `install.sh`, keeping it idempotent.
 - Point `devbox.toml` at your existing config files.
-- Add `context/` (empty) and an `agents/AGENTS.md`.
+- Add an `agents/AGENTS.md`, and run `devbox dotfiles check --deep`.
 
 ## Rules of thumb
 

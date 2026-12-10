@@ -114,14 +114,99 @@ fn read(system: &dyn System, path: &Path) -> Option<String> {
 }
 
 fn git(system: &dyn System, dir: &Path, limit: u64, args: &[&str]) -> Option<String> {
-    let command = Command::new("git", args.iter().copied())
+    git_with(system, dir, limit, args, &[])
+}
+
+fn git_with(
+    system: &dyn System,
+    dir: &Path,
+    limit: u64,
+    args: &[&str],
+    env: &[(&str, &str)],
+) -> Option<String> {
+    let mut command = Command::new("git", args.iter().copied())
         .in_dir(dir)
         .env("GIT_TERMINAL_PROMPT", "0")
         .env("GIT_SSH_COMMAND", "ssh -o BatchMode=yes -o ConnectTimeout=15")
         .env("LC_ALL", "C")
         .timeout(Duration::from_secs(limit));
+    for (name, value) in env {
+        command = command.env(name, value);
+    }
     let output = system.run(&command).ok()?;
     output.success().then(|| output.text())
+}
+
+/// Commits the context directory to a branch of its own, `branch`, and pushes it, without
+/// touching the branch that is checked out, its index or its working tree: the commit is made
+/// from a separate index and holds the context directory alone. The first time, the branch
+/// starts from what is checked out, so the context's history so far is its history; after that
+/// it follows what is upstream, and a commit from another machine gives way to the files just
+/// written, which are the newest.
+fn commit_to_branch(system: &dyn System, dotfiles: &Path, dir: &Path, branch: &str) -> Committed {
+    let Ok(inside) = dir.strip_prefix(dotfiles) else { return Committed::NoRepository };
+    if !system.exists(&dotfiles.join(".git")) {
+        return Committed::NoRepository;
+    }
+    let path = inside.to_string_lossy();
+    let run = |limit: u64, args: &[&str]| git(system, dotfiles, limit, args);
+    let local = format!("refs/heads/{branch}");
+    let remote = format!("refs/remotes/origin/{branch}");
+    // A branch that is not upstream yet is not an error.
+    let _ = run(60, &["fetch", "--quiet", "origin", &format!("+{local}:{remote}")]);
+    let commit_of =
+        |name: &str| run(20, &["rev-parse", "--verify", "--quiet", &format!("{name}^{{commit}}")]);
+    let (mine, upstream) = (commit_of(&local), commit_of(&remote));
+    let parent = match (&mine, &upstream) {
+        (Some(mine), Some(upstream)) => {
+            let ahead = run(20, &["merge-base", "--is-ancestor", upstream, mine]).is_some();
+            if ahead { mine.clone() } else { upstream.clone() }
+        }
+        (Some(mine), None) => mine.clone(),
+        (None, Some(upstream)) => upstream.clone(),
+        (None, None) => match commit_of("HEAD") {
+            Some(head) => head,
+            None => {
+                return Committed::Kept(
+                    "the dotfiles have no commit to start the branch from".to_owned(),
+                );
+            }
+        },
+    };
+    let Some(git_dir) = run(20, &["rev-parse", "--absolute-git-dir"]) else {
+        return Committed::NoRepository;
+    };
+    let index = Path::new(&git_dir).join("devbox-context.index");
+    let index_text = index.to_string_lossy().into_owned();
+    let with_index = |args: &[&str]| {
+        git_with(system, dotfiles, 60, args, &[("GIT_INDEX_FILE", index_text.as_str())])
+    };
+    let tree = with_index(&["read-tree", "--empty"])
+        .and_then(|_| with_index(&["add", "--all", "--force", "--", &path]))
+        .and_then(|_| with_index(&["write-tree"]));
+    let _ = system.remove_file(&index);
+    let Some(tree) = tree else {
+        return Committed::Kept("git could not make the commit".to_owned());
+    };
+    let parent_tree = run(20, &["rev-parse", &format!("{parent}^{{tree}}")]);
+    let tip = if parent_tree.as_deref() == Some(tree.as_str()) {
+        parent
+    } else {
+        match run(20, &["commit-tree", &tree, "-p", &parent, "-m", COMMIT_MESSAGE]) {
+            Some(commit) => commit,
+            None => return Committed::Kept("git could not commit".to_owned()),
+        }
+    };
+    if mine.as_deref() != Some(tip.as_str()) && run(20, &["update-ref", &local, &tip]).is_none() {
+        return Committed::Kept(format!("the branch {branch} could not be moved"));
+    }
+    if upstream.as_deref() == Some(tip.as_str()) {
+        return Committed::Unchanged;
+    }
+    match run(60, &["push", "--quiet", "origin", &format!("{local}:{local}")]) {
+        Some(_) => Committed::Pushed,
+        None => Committed::Kept("the push failed".to_owned()),
+    }
 }
 
 /// The owner's Claude Code, headless, on the facts. `None` when it is not installed, fails, or
@@ -183,6 +268,19 @@ fn commit(system: &dyn System, dotfiles: &Path, dir: &Path) -> Committed {
     match run(60, &["push", "--quiet"]) {
         Some(_) => Committed::Pushed,
         None => Committed::Kept("the push failed".to_owned()),
+    }
+}
+
+/// Commits the context where the manifest says: a branch of its own, or the branch checked out.
+fn commit_where(
+    system: &dyn System,
+    dotfiles: &Path,
+    dir: &Path,
+    manifest: &DotfilesManifest,
+) -> Committed {
+    match &manifest.context.branch {
+        Some(branch) => commit_to_branch(system, dotfiles, dir, branch),
+        None => commit(system, dotfiles, dir),
     }
 }
 
@@ -296,7 +394,7 @@ pub fn run(system: &dyn System, options: &Options) -> Result<Outcome, Error> {
         .map_err(io(&marker))?;
 
     if options.commit && manifest.context.commit {
-        outcome.committed = commit(system, &options.dotfiles, &dir);
+        outcome.committed = commit_where(system, &options.dotfiles, &dir, &manifest);
     }
     Ok(outcome)
 }

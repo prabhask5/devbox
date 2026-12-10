@@ -1,5 +1,13 @@
 {
   "agents": {
+    "claude": {
+      "settings": {
+        "permissions": {
+          "defaultMode": "acceptEdits"
+        },
+        "remoteControlAtStartup": true
+      }
+    },
     "hooks": [
       {
         "event": "PreToolUse",
@@ -35,6 +43,7 @@
   },
   "context": {
     "ai": true,
+    "branch": "context",
     "commit": true,
     "dir": "context"
   },
@@ -55,6 +64,16 @@
       "fish"
     ]
   },
+  "kits": [
+    {
+      "name": "standards",
+      "source": "github:someone/standards"
+    },
+    {
+      "name": "other",
+      "source": "github:someone-else/kit@v1"
+    }
+  ],
   "maintain": {
     "every": "48h",
     "max_wait": "336h"
@@ -77,10 +96,21 @@
   "version": 1,
   "vm": {
     "install": "install.sh",
+    "mise": [
+      "node@lts",
+      "pnpm@latest",
+      "go@latest",
+      "uv@latest"
+    ],
     "packages": [
       "ripgrep",
       "fd-find",
       "htop"
-    ]
+    ],
+    "rust": {
+      "targets": [
+        "wasm32-unknown-unknown"
+      ]
+    }
   }
 }

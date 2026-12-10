@@ -1,11 +1,15 @@
+devbox.toml: agents.claude.settings: expected a table
 devbox.toml: agents.instructions: expected a path inside the repository, like dir/file
 devbox.toml: agents.skills: expected a path inside the repository, like dir/file
 devbox.toml: alerts.min_work: expected a duration like 15m or 90s
 devbox.toml: code_server.extensions: expected a string
 devbox.toml: context.ai: expected true or false
+devbox.toml: context.branch: expected a branch name, like context
 devbox.toml: context.dir: expected a path inside the repository, like dir/file
 devbox.toml: idle.load: expected an integer between 0 and 10000
 devbox.toml: idle.shells: expected a list
+devbox.toml: kits.Standards: expected a name of lowercase letters, digits and dashes
+devbox.toml: kits.plain: expected github:<owner>/<repository>, or github:<owner>/<repository>@<tag> to pin it
 devbox.toml: maintain.every: expected a string
 devbox.toml: rex.actions: expected a path inside the repository, like dir/file
 devbox.toml: shell.bashrc: expected a path inside the repository, like dir/file
@@ -13,5 +17,7 @@ devbox.toml: sync.archived: expected true or false
 devbox.toml: sync.exclude: expected a list
 devbox.toml: sync.owner: must not be empty
 devbox.toml: vm.install: expected a path inside the repository, like dir/file
+devbox.toml: vm.mise[0]: expected one word, like node@lts or wasm32-unknown-unknown
 devbox.toml: vm.packages[1]: must not be empty
 devbox.toml: vm.packages[2]: expected a string
+devbox.toml: vm.rust.targets: expected a list

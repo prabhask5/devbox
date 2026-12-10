@@ -51,8 +51,13 @@ impl Home {
         let system = Host::new();
         let home = self.dir.path();
         let dotfiles = home.join("dotfiles");
-        let setup =
-            Setup { home, dotfiles: &dotfiles, agents: &manifest.agents, context_dir: "context" };
+        let setup = Setup {
+            home,
+            dotfiles: &dotfiles,
+            agents: &manifest.agents,
+            context_dir: "context",
+            kits: &[],
+        };
         agents::apply(&system, &setup)
     }
 

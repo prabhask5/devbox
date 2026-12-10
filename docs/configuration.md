@@ -29,6 +29,7 @@ devbox wake [--now <unix seconds>]        after a wake: set the clock, then sync
 devbox maintain [--force]                 upgrade packages, Rex, code-server and agents, if due (updates.md)
 devbox clean [--dry-run] [--worktrees] [--keep <path>]   remove what closed terminals made, keep caches under their limits (sleep-and-wake.md)
 devbox alerts [test]                      push agent alerts to your phone (phone.md)
+devbox dotfiles check [<dir>] [--deep] [--offline] [--json]   what is wrong with your dotfiles, one line each; exits 1 if anything (dotfiles.md)
 ```
 
 `status`, `doctor`, `ssh keys`, `ssh status`, `ntfy`, `update`, `sync`, `busy`, `wake` and `maintain` take `--json`. That output is stable: other tools read it, the gateway among them.
@@ -129,7 +130,7 @@ Then it asks: "Also delete the VM `devbox` with everything on it? Type its name,
 
 ### `devbox doctor`
 
-Checks, each with what to do when it fails: Incus reachable; config and secrets valid and private; the instance exists, can be stopped with its memory saved and has room for it; the firewall rule is in force; the route for the editor exists and its name resolves; the VM accepts the gateway's key and its host key is the recorded one; health is ok through the public host; from the internet's side, the SSH host's DNS record is this host's public address and port 22 there answers with the gateway's host key (skipped, and said so, when this host cannot reach its own public address); and in the VM: code-server and the context timer run, each agent is installed, the last sync and context run, and your dotfiles are clean and pushed; with a metrics agent, that it runs and answers as the version this release names.
+Checks, each with what to do when it fails: Incus reachable; config and secrets valid and private; the instance exists, can be stopped with its memory saved and has room for it; the firewall rule is in force; the route for the editor exists and its name resolves; the VM accepts the gateway's key and its host key is the recorded one; health is ok through the public host; from the internet's side, the SSH host's DNS record is this host's public address and port 22 there answers with the gateway's host key (skipped, and said so, when this host cannot reach its own public address); and in the VM: code-server and the context timer run, each agent is installed, the last sync and context run, and your dotfiles are clean and pushed, and the last check of them found nothing; each agent kit is fetched (a kit that is not is a warning, which fails nothing); with a metrics agent, that it runs and answers as the version this release names.
 
 ## Files on the host
 
@@ -257,12 +258,12 @@ A key devbox does not know is a warning, not an error, so a file written by a ne
 | Path | What |
 |---|---|
 | `~/.local/lib/devbox/releases/<version>/`, `current` | `devbox`; earlier versions are kept for going back |
-| `~/.local/state/devbox/` | `sync.log`, `last-sync.json`, `sync.lock` while a sync runs, `maintain.json`, `busy-since-boot`, `agents-quiet.json`, `awake-kept.json` |
+| `~/.local/state/devbox/` | `sync.log`, `last-sync.json`, `sync.lock` while a sync runs, `maintain.json`, `busy-since-boot`, `agents-quiet.json`, `awake-kept.json`, `kits.json` and `tools.json` (what the kits and `[vm] mise`/`rust` added), `dotfiles-check` (the problems the last check found) |
 | `~/.config/systemd/user/devbox-context.*` | the context service and its timer |
 | `~/.config/systemd/user/devbox-alerts.service` | the alerts service ([phone.md](phone.md)) |
 | `~/.config/systemd/user/devbox-sync.*`, `devbox-clean.*`, `devbox-docker-proxy.service` | the hourly sync, the cleanup of sessions, and each terminal's Docker socket |
 | `~/.local/state/devbox/sessions/` | a record and a directory per terminal ([sleep-and-wake.md](sleep-and-wake.md#what-a-session-leaves)); `clean.json`, `clean.log`, `drift.json` beside it |
-| `~/.config/devbox/AGENTS.md`, `~/.local/share/devbox/` | the machine instructions every agent reads, `qa` and devbox's skills ([dotfiles.md](dotfiles.md)) |
+| `~/.config/devbox/AGENTS.md`, `~/.local/share/devbox/` | the machine instructions every agent reads, `qa` and devbox's skills, and the agent kits in `kits/<name>` ([dotfiles.md](dotfiles.md)) |
 | `~/.config/devbox/cleanup`, `keep` | cleanup switched off by `up --cleanup off`; paths `devbox clean --keep` marked as yours |
 | `~/.config/devbox/ntfy.toml` | where pushes go; mode 0600 |
 | `~/.config/rex/devbox.lua`, `init.lua` | devbox's Rex actions, and the file that loads them and yours |
@@ -286,3 +287,4 @@ A key devbox does not know is a warning, not an error, so a file written by a ne
 | `DEVBOX_VERSION`, `DEVBOX_INSTALL_DIR`, `DEVBOX_LIB_DIR` | `install.sh` | a release other than the latest (a tag such as `v2.0.0`); where the `devbox` link goes instead of `/usr/local/bin`; where releases go instead of `/usr/local/lib/devbox` |
 | `DEVBOX_UPDATE_WAIT` | `devbox update` | when set, wait until nothing runs in the VM (`devbox-update.service` sets it) |
 | `DEVBOX_RELEASES_URL` | `devbox update` | where releases are downloaded from instead of GitHub |
+| `DEVBOX_GITHUB_GIT` | `devbox sync`, `devbox agents`, `devbox dotfiles check` | where `github:` kits are fetched from instead of `https://github.com/` |

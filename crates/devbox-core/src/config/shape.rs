@@ -47,6 +47,11 @@ pub(crate) enum Kind {
     Int { min: Option<i64>, max: Option<i64> },
     /// `true` or `false`.
     Bool,
+    /// A table whose keys have `key`'s format and whose values are all of one kind; every key is
+    /// known.
+    Map { key: &'static Format, value: &'static Kind },
+    /// A table of anything: its contents are someone else's to check, and every key is known.
+    AnyTable,
 }
 
 /// What a key that is not there becomes.
@@ -119,6 +124,21 @@ pub(crate) const TOPIC: Format = Format {
 };
 pub(crate) const NONEMPTY: Format =
     Format { valid: |s| !s.is_empty(), message: "must not be empty" };
+pub(crate) const KIT_SOURCE: Format = Format {
+    valid: |s| crate::kits::Source::parse(s).is_ok(),
+    message: "expected github:<owner>/<repository>, or github:<owner>/<repository>@<tag> to pin it",
+};
+pub(crate) const TOOL: Format =
+    Format { valid: word, message: "expected one word, like node@lts or wasm32-unknown-unknown" };
+pub(crate) const BRANCH: Format = Format {
+    valid: |s| {
+        word(s)
+            && !s.contains("..")
+            && !s.ends_with('/')
+            && !s.to_ascii_lowercase().ends_with(".lock")
+    },
+    message: "expected a branch name, like context",
+};
 
 /// Every format by the name the shared fixture `tests/fixtures/schema/formats.json` gives it.
 pub(crate) const FORMATS: [(&str, &Format); 12] = [
@@ -218,7 +238,20 @@ fn check_at(kind: &Kind, value: &Value, path: &str, problems: &mut Vec<Problem>)
             }
         }
         Kind::Bool if !value.is_boolean() => fail("expected true or false".to_owned()),
-        Kind::Bool => {}
+        Kind::AnyTable if !value.is_object() => fail("expected a table".to_owned()),
+        Kind::Bool | Kind::AnyTable => {}
+        Kind::Map { key, value: kind } => {
+            let Some(object) = value.as_object() else {
+                return fail("expected a table".to_owned());
+            };
+            for (name, child) in object {
+                let at = join(path, name);
+                if !(key.valid)(name) {
+                    problems.push(Problem { path: at.clone(), message: key.message.to_owned() });
+                }
+                check_at(kind, child, &at, problems);
+            }
+        }
     }
 }
 
@@ -329,6 +362,12 @@ fn listen(s: &str) -> bool {
         && port.bytes().all(|c| c.is_ascii_digit())
         && port.parse::<u32>().is_ok_and(|n| (1..=65535).contains(&n));
     port_ok && (host.is_empty() || hostname(host) || ipv4(host))
+}
+
+/// A word a command line can take as it is: letters, digits and `@._:/+-`, not starting with `-`.
+fn word(s: &str) -> bool {
+    s.bytes().next().is_some_and(|c| c.is_ascii_alphanumeric())
+        && s.bytes().all(|c| c.is_ascii_alphanumeric() || b"@._:/+-".contains(&c))
 }
 
 fn relpath(s: &str) -> bool {

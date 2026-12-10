@@ -16,8 +16,8 @@ use crate::secret::Secret;
 mod shape;
 
 use shape::{
-    ABSPATH, DURATION, Default as D, Field, HOSTNAME, IPV4, Kind, LISTEN, LISTEN_OPTIONAL, NAME,
-    NONEMPTY, PHC, PORT, Problem, RELPATH, TOPIC, URL,
+    ABSPATH, BRANCH, DURATION, Default as D, Field, HOSTNAME, IPV4, KIT_SOURCE, Kind, LISTEN,
+    LISTEN_OPTIONAL, NAME, NONEMPTY, PHC, PORT, Problem, RELPATH, TOOL, TOPIC, URL,
 };
 
 /// The version of the host config, the host secrets and the dotfiles manifest this build reads.
@@ -341,6 +341,18 @@ pub struct DotfilesManifest {
     pub rex: DotfilesRex,
     /// Limits for what sessions share, and drift (`devbox clean`).
     pub clean: DotfilesClean,
+    /// Agent kits (`[kits]`), in the order the file names them: later ones win where two differ.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub kits: Vec<DotfilesKit>,
+}
+
+/// One agent kit of `[kits]`: a repository with an `agent-kit.toml` (`devbox_core::kits`).
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+pub struct DotfilesKit {
+    /// Its name in `[kits]`, also the name of its directory.
+    pub name: String,
+    /// Where it comes from: `github:<owner>/<repository>`, with `@<tag>` to pin it.
+    pub source: String,
 }
 
 /// Additions to the VM.
@@ -351,6 +363,20 @@ pub struct DotfilesVm {
     /// Script run as the VM user after provisioning; must be idempotent.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub install: Option<String>,
+    /// Tools mise installs for the user, each `mise use -g <tool>` (`node@lts`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub mise: Vec<String>,
+    /// Rust through rustup for the user; `None` without it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rust: Option<DotfilesRust>,
+}
+
+/// `[vm] rust`: Rust through rustup, with these targets beside the host's.
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq, Eq)]
+pub struct DotfilesRust {
+    /// Targets `rustup target add` installs, such as `wasm32-unknown-unknown`.
+    #[serde(default)]
+    pub targets: Vec<String>,
 }
 
 /// Shell and git configuration.
@@ -394,6 +420,26 @@ pub struct DotfilesAgents {
     /// The owner's own hooks, registered in each agent's settings next to devbox's.
     #[serde(default)]
     pub hooks: Vec<DotfilesHook>,
+    /// Claude Code's own settings (`[agents.claude]`).
+    #[serde(default, skip_serializing_if = "DotfilesClaude::is_empty")]
+    pub claude: DotfilesClaude,
+}
+
+/// `[agents.claude]`: what devbox puts into Claude Code's settings.
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+pub struct DotfilesClaude {
+    /// Keys merged into `~/.claude/settings.json`; one already set there to something else is
+    /// kept.
+    #[serde(default, skip_serializing_if = "Map::is_empty")]
+    pub settings: Map<String, Value>,
+}
+
+impl DotfilesClaude {
+    /// Whether it asks for nothing.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.settings.is_empty()
+    }
 }
 
 /// One hook of the owner's (`[[agents.hooks]]`).
@@ -455,6 +501,9 @@ pub struct DotfilesContext {
     pub ai: bool,
     /// Commit the context directory after each run.
     pub commit: bool,
+    /// The branch of the dotfiles the context is committed to; absent: the branch checked out.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub branch: Option<String>,
 }
 
 /// Which repositories are cloned and synced.
@@ -678,6 +727,11 @@ const DOTFILES: Kind = Kind::Table(&[
         Kind::Table(&[
             Field::or("packages", Kind::List(&string(&NONEMPTY)), D::List(&[])),
             Field::optional("install", string(&RELPATH)),
+            Field::optional("mise", Kind::List(&string(&TOOL))),
+            Field::optional(
+                "rust",
+                Kind::Table(&[Field::or("targets", Kind::List(&string(&TOOL)), D::List(&[]))]),
+            ),
         ]),
         D::Table,
     ),
@@ -714,6 +768,7 @@ const DOTFILES: Kind = Kind::Table(&[
                 ])),
                 D::List(&[]),
             ),
+            Field::optional("claude", Kind::Table(&[Field::optional("settings", Kind::AnyTable)])),
         ]),
         D::Table,
     ),
@@ -723,6 +778,7 @@ const DOTFILES: Kind = Kind::Table(&[
             Field::optional("dir", string(&RELPATH)),
             Field::or("ai", Kind::Bool, D::Bool(true)),
             Field::or("commit", Kind::Bool, D::Bool(true)),
+            Field::optional("branch", string(&BRANCH)),
         ]),
         D::Table,
     ),
@@ -773,6 +829,7 @@ const DOTFILES: Kind = Kind::Table(&[
         D::Table,
     ),
     Field::or("rex", Kind::Table(&[Field::optional("actions", string(&RELPATH))]), D::Table),
+    Field::optional("kits", Kind::Map { key: &NAME, value: &string(&KIT_SOURCE) }),
     Field::or(
         "clean",
         Kind::Table(&[
@@ -856,7 +913,35 @@ pub fn ntfy(name: &str, text: &str) -> Result<Parsed<NtfySettings>, ConfigError>
 ///
 /// [`ConfigError::Invalid`] with every problem in the file.
 pub fn dotfiles_manifest(name: &str, text: &str) -> Result<Parsed<DotfilesManifest>, ConfigError> {
-    parse(name, text, &DOTFILES, |_| Vec::new())
+    let order = kit_order(text);
+    parse(name, text, &DOTFILES, |file| {
+        // `[kits]` is a table, and its order matters (later kits win): it becomes a list in the
+        // order of the file.
+        if let Some(Value::Object(kits)) = file.remove("kits") {
+            let mut kits: Vec<(String, Value)> = kits.into_iter().collect();
+            kits.sort_by_key(|(kit, _)| order.iter().position(|o| o == kit).unwrap_or(usize::MAX));
+            let list = kits
+                .into_iter()
+                .map(|(kit, source)| serde_json::json!({"name": kit, "source": source}))
+                .collect();
+            file.insert("kits".to_owned(), Value::Array(list));
+        }
+        Vec::new()
+    })
+}
+
+/// The names of `[kits]` in the order the file has them; empty when it cannot tell.
+fn kit_order(text: &str) -> Vec<String> {
+    #[derive(Deserialize)]
+    struct Kits {
+        #[serde(default)]
+        kits: std::collections::BTreeMap<String, toml::Spanned<toml::Value>>,
+    }
+    let Ok(file) = toml::from_str::<Kits>(text) else { return Vec::new() };
+    let mut kits: Vec<(usize, String)> =
+        file.kits.into_iter().map(|(kit, at)| (at.span().start, kit)).collect();
+    kits.sort();
+    kits.into_iter().map(|(_, kit)| kit).collect()
 }
 
 /// Whether `value` has the named string format (`hostname`, `devbox-duration`, …); `None` for a

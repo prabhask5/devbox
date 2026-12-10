@@ -92,8 +92,8 @@ test("syncing: repo progress, the current repo and Open now", () => {
     "active",
   ]);
   expect(text("li .t")).toEqual(["2.5s", "0.0s", "2.4s", "0.6s / ~1.4s"]);
-  expect(text("li small").at(-1)).toBe("0 of 3 repos · stellar");
-  expect(text(".chip")).toEqual(["stellar…"]);
+  expect(text("li small").at(-1)).toBe("0 of 3 repos · lantern");
+  expect(text(".chip")).toEqual(["lantern…"]);
   screen.getByText("Open now").click();
   expect(onSkip).toHaveBeenCalledOnce();
 });

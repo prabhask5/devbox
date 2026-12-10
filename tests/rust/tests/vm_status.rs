@@ -81,3 +81,27 @@ fn a_sync_that_failed_is_shown_with_the_last_one_that_succeeded() {
     assert_eq!(json["sync"]["error"], "example: could not fetch", "{json}");
     assert_eq!(json["sync"]["ok_at"], 1_789_990_000, "{json}");
 }
+
+#[test]
+fn kits_and_problems_of_the_dotfiles_are_shown_only_when_there_are_some() {
+    let system = vm();
+    system.put(
+        &format!("{STATE}/kits.json"),
+        r#"{"kits":[{"name":"standards","source":"github:someone/standards","version":"0123456789ab","problem":null,"summary":"instructions, 1 skill (repo-standards), 1 hook"},{"name":"other","source":"github:someone/other@v1","version":null,"problem":"it has not been fetched yet","summary":"nothing"}]}"#,
+    );
+    system.put(
+        &format!("{STATE}/dotfiles-check"),
+        "bashrc: bash cannot read it\ngitconfig: git cannot read it\n",
+    );
+    let out = status(&system);
+    assert!(
+        out.ends_with("  kits          standards 0123456789ab (github:someone/standards): instructions, 1 skill (repo-standards), 1 hook\n                other not fetched (github:someone/other@v1): nothing; it has not been fetched yet\n  dotfiles      ✗ bashrc: bash cannot read it (and 1 more): devbox dotfiles check\n"),
+        "{out}"
+    );
+    let (mut json, mut err) = (Vec::new(), Vec::new());
+    let code = devbox_cli::run_on(&system, ["devbox", "status", "--json"], &mut json, &mut err);
+    assert_eq!(code, ExitCode::SUCCESS);
+    let json: serde_json::Value = serde_json::from_slice(&json).unwrap();
+    assert_eq!(json["kits"][1]["problem"], "it has not been fetched yet");
+    assert_eq!(json["dotfiles"]["problems"][1], "gitconfig: git cannot read it");
+}

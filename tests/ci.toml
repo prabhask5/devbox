@@ -15,9 +15,10 @@ name = "static"
 retry = 0
 setup = ["go", "rust", "node", "pnpm"]
 tools = ["cargo-deny@0.22.1", "cargo-machete@0.10.1"]
-# Personal identifiers that must not be in the repository. A run without the secret (a pull
-# request from a fork) is checked for everything else; a release needs it.
-secrets = ["HYGIENE_DENYLIST"]
+# Personal identifiers, and the owner's names, projects and servers (scripts/check-personal.py),
+# that must not be in the repository. A run without the secrets (a pull request from a fork) is
+# checked for everything else; a release needs HYGIENE_DENYLIST.
+secrets = ["HYGIENE_DENYLIST", "PERSONAL_DENYLIST"]
 run = "scripts/ci.sh static"
 
 [[stage]]
@@ -145,9 +146,10 @@ on = ["release"]
 retry = 0
 fetch-depth = 0
 setup = ["go"]
-secrets = ["HYGIENE_DENYLIST"]
+secrets = ["HYGIENE_DENYLIST", "PERSONAL_DENYLIST"]
 run = [
   'if [[ $GITHUB_REF_NAME != *-* ]]; then export HYGIENE_DENYLIST_REQUIRED=1; fi; scripts/check-hygiene.sh',
+  "python3 scripts/check-personal.py",
   "go run github.com/zricethezav/gitleaks/v8@v8.30.1 git --config .github/gitleaks.toml --redact --verbose .",
 ]
 
