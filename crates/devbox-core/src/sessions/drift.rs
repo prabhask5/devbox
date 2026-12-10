@@ -160,7 +160,7 @@ fn sizes(system: &dyn System, options: &CleanOptions, skip: &[PathBuf]) -> BTree
             found.insert(path.display().to_string(), du(system, &path));
         }
     }
-    found.insert("/tmp".to_owned(), du(system, Path::new("/tmp")));
+    found.insert(options.tmp.display().to_string(), du(system, &options.tmp));
     found
 }
 
@@ -253,12 +253,39 @@ fn lists(system: &dyn System, home: &Path) -> BTreeMap<String, Vec<String>> {
     found
 }
 
+/// What the lists hold now that they did not at the baseline, and the owner does not keep.
+fn new_in_lists(
+    system: &dyn System,
+    before: &BTreeMap<String, Vec<String>>,
+    now: &BTreeMap<String, Vec<String>>,
+    kept: &dyn Fn(&str) -> bool,
+) -> Vec<DriftItem> {
+    let mut items = Vec::new();
+    for (kind, names) in now {
+        let before = before.get(kind).cloned().unwrap_or_default();
+        for name in names.iter().filter(|n| !before.contains(n) && !kept(n)) {
+            let grown = if kind == "npm -g" || kind == "pip --user" {
+                du(system, Path::new(name))
+            } else {
+                0
+            };
+            items.push(DriftItem {
+                kind: kind.clone(),
+                name: name.clone(),
+                grown,
+                largest: String::new(),
+            });
+        }
+    }
+    items
+}
+
 /// Measures drift, keeping the baseline in `~/.local/state/devbox/drift.json` (not in a dry run).
 pub(super) fn measure(system: &dyn System, options: &CleanOptions, report: &CleanReport) -> Drift {
     let path = baseline_path(&options.home);
     let old: Option<Baseline> =
         system.read(&path).ok().and_then(|d| serde_json::from_slice(&d).ok());
-    let disk = crate::agents::disk_of(system, Path::new("/"));
+    let disk = crate::agents::disk_of(system, &options.home);
     let used = disk.map_or(0, |(total, free)| total.saturating_sub(free));
     let now = report.at;
     let keep = kept(system, options);
@@ -286,32 +313,17 @@ pub(super) fn measure(system: &dyn System, options: &CleanOptions, report: &Clea
         drift.sizes_measured = true;
         return drift;
     };
-    let mut items: Vec<DriftItem> = Vec::new();
-    for (kind, names) in &lists_now {
-        let before = base.lists.get(kind).cloned().unwrap_or_default();
-        for name in names {
-            if !before.contains(name) && !kept_item(name) {
-                let grown = if kind == "npm -g" || kind == "pip --user" {
-                    du(system, Path::new(name))
-                } else {
-                    0
-                };
-                items.push(DriftItem {
-                    kind: kind.clone(),
-                    name: name.clone(),
-                    grown,
-                    largest: String::new(),
-                });
-            }
-        }
-    }
+    let mut items = new_in_lists(system, &base.lists, &lists_now, &kept_item);
     // Something that went is no longer drift, so the list now is the next baseline's, for what
     // was there before; what is new stays new until it goes or is kept.
     for (kind, names) in lists_now {
         let before = base.lists.entry(kind).or_default();
         before.retain(|n| names.contains(n));
     }
+    // Sizes are measured again after a session's cleanup, when the disk grew, once a day, and
+    // while something has drifted; otherwise the lists alone are cheap.
     let rescan = used > base.used + RESCAN
+        || report.sessions.iter().any(|s| s.state == "cleaned")
         || now >= base.measured_at + 24 * 3600
         || base.items.iter().any(|i| i.kind == "path");
     if rescan {
@@ -344,7 +356,7 @@ pub(super) fn measure(system: &dyn System, options: &CleanOptions, report: &Clea
             let entry = base.sizes.entry(name).or_insert(size);
             *entry = (*entry).min(size);
         }
-        base.sizes.retain(|name, _| system.exists(Path::new(name)) || name == "/tmp");
+        base.sizes.retain(|name, _| system.exists(Path::new(name)));
         base.used = used;
         base.measured_at = now;
         drift.sizes_measured = true;
@@ -352,6 +364,12 @@ pub(super) fn measure(system: &dyn System, options: &CleanOptions, report: &Clea
         items
             .extend(base.items.iter().filter(|i| i.kind == "path" && !kept_item(&i.name)).cloned());
     }
+    // A directory that holds a global install is named by the install, not twice.
+    let installed: Vec<String> =
+        items.iter().filter(|i| i.kind != "path").map(|i| i.name.clone()).collect();
+    items.retain(|i| {
+        i.kind != "path" || !installed.iter().any(|n| Path::new(n).starts_with(&i.name))
+    });
     drift.grown = items.iter().map(|i| i.grown).sum();
     drift.items = items;
     base.items.clone_from(&drift.items);

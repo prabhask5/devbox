@@ -61,6 +61,8 @@ pub fn options(
             .filter(|p| !p.is_empty())
             .map_or_else(|| PathBuf::from("/sys/fs/cgroup"), PathBuf::from),
         uid: uid(system),
+        tmp: PathBuf::from("/tmp"),
+        var_tmp: PathBuf::from("/var/tmp"),
         dry_run,
         auto,
         tight,

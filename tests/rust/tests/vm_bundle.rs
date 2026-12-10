@@ -217,19 +217,8 @@ fn the_installer_puts_everything_in_its_place_and_can_be_run_again() {
         .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
         .collect();
     units.sort();
-    assert_eq!(
-        units,
-        [
-            "devbox-alerts.service",
-            "devbox-clean.service",
-            "devbox-clean.timer",
-            "devbox-context.service",
-            "devbox-context.timer",
-            "devbox-docker-proxy.service",
-            "devbox-sync.service",
-            "devbox-sync.timer",
-        ]
-    );
+    let want = "devbox-alerts.service devbox-clean.service devbox-clean.timer devbox-context.service devbox-context.timer devbox-docker-proxy.service devbox-sync.service devbox-sync.timer";
+    assert_eq!(units.join(" "), want);
     // The ntfy settings, the user's alone, and not left in the bundle.
     assert_eq!(mode(&vm.home(".config/devbox/ntfy.toml")), 0o600);
     assert!(!vm.path("bundle/ntfy.toml").exists());

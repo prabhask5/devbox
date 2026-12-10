@@ -1,0 +1,614 @@
+//! Sessions leave nothing behind (`devbox_core::sessions`): a Rex terminal's session is recorded
+//! when its shell starts, and what it made is removed once its terminal is gone and nothing of it
+//! runs; what it did not make is never removed, and work is never lost. Each test takes a
+//! picture of the home and the temporary directories before a session and after its cleanup,
+//! and every difference must be removed, under a limit, in the drift list, or devbox's own record.
+//!
+//! The machine is the sandbox's: real files and real git in a temporary directory, with `docker`,
+//! `rex`, `crontab`, `npm`, `pnpm`, `journalctl`, `systemctl` and `sudo` as stand-ins that write
+//! down how they were called and answer what the test says.
+
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use devbox_core::config::{DotfilesClean, dotfiles_manifest};
+use devbox_core::sessions::{self, CleanOptions, CleanReport, HookInput, State, Terminals};
+use devbox_tests::sandbox::Sandbox;
+
+const ONE: &str = "01a26005-0000-7000-8000-000000000001";
+const TWO: &str = "01a26005-0000-7000-8000-000000000002";
+const MIB: usize = 1 << 20;
+
+struct Vm {
+    sandbox: Sandbox,
+    open: Vec<String>,
+}
+
+impl Vm {
+    fn new() -> Self {
+        let mut sandbox = Sandbox::new();
+        sandbox.only_tools(&["git", "du", "df", "rm", "cat", "mkdir", "sh", "grep", "printf"]);
+        // Nothing of the machine running the test: its runtime directory, a session of its own.
+        let run = sandbox.root().join("run");
+        sandbox.set_env("XDG_RUNTIME_DIR", &run.display().to_string());
+        for unset in ["DEVBOX_SESSION", "CLAUDE_ENV_FILE", "DEVBOX_PROC"] {
+            sandbox.set_env(unset, "");
+        }
+        let vm = Self { sandbox, open: Vec::new() };
+        for dir in ["rootfs/tmp", "rootfs/var/tmp", "rootfs/proc/self", "answers"] {
+            std::fs::create_dir_all(vm.root(dir)).unwrap();
+        }
+        // Each stand-in writes its call down and prints the answer the test gave for exactly
+        // these arguments, if any; Rex answers with the terminals the test has open.
+        let answers = vm.root("answers");
+        let calls = vm.root("calls");
+        for name in ["docker", "crontab", "npm", "pnpm", "journalctl", "systemctl", "sudo", "rex"] {
+            vm.sandbox.program(
+                name,
+                &format!(
+                    "printf '%s\\n' \"{name} $*\" >> '{calls}'\nf='{answers}/{name}'\n[ -f \"$f\" ] || exit 0\nwhile IFS='|' read -r args out; do\n  [ \"$args\" = \"$*\" ] && {{ cat \"{answers}/$out\"; exit 0; }}\ndone < \"$f\"\nexit 0",
+                    calls = calls.display(),
+                    answers = answers.display(),
+                ),
+            );
+        }
+        vm.rex();
+        vm
+    }
+
+    fn root(&self, relative: &str) -> PathBuf {
+        self.sandbox.root().join(relative)
+    }
+
+    fn home(&self, relative: &str) -> PathBuf {
+        self.sandbox.home().join(relative)
+    }
+
+    /// Makes a stand-in print `output` when called with exactly `args`.
+    fn answer(&self, program: &str, args: &str, output: &str) {
+        use std::io::Write;
+        let n = std::fs::read_dir(self.root("answers")).unwrap().count();
+        let file = format!("out-{n}");
+        std::fs::write(self.root("answers").join(&file), output).unwrap();
+        let mut list = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(self.root("answers").join(program))
+            .unwrap();
+        writeln!(list, "{args}|{file}").unwrap();
+    }
+
+    fn rex(&self) {
+        let blocks: Vec<String> =
+            self.open.iter().map(|id| format!("{{\"block_id\":\"block:{id}\"}}")).collect();
+        let text = format!("{{\"blocks\":[{}]}}\n", blocks.join(","));
+        std::fs::write(self.root("answers/rex-blocks"), text).unwrap();
+        std::fs::write(self.root("answers/rex"), "block ls --json|rex-blocks\n").unwrap();
+    }
+
+    fn cgroup(id: &str) -> String {
+        format!("/user.slice/user-1000.slice/user@1000.service/app.slice/rex.service/terminal-{id}")
+    }
+
+    fn populated(&self, id: &str, running: bool) {
+        let events =
+            self.root("rootfs/sys/fs/cgroup").join(&Self::cgroup(id)[1..]).join("cgroup.events");
+        std::fs::create_dir_all(events.parent().unwrap()).unwrap();
+        std::fs::write(events, format!("populated {}\nfrozen 0\n", u8::from(running))).unwrap();
+    }
+
+    /// A terminal opens and its shell reads `~/.bashrc` (`devbox session env`): its variables.
+    fn open_terminal(&mut self, id: &str, cwd: &Path) -> BTreeMap<String, String> {
+        std::fs::write(self.root("rootfs/proc/self/cgroup"), format!("0::{}\n", Self::cgroup(id)))
+            .unwrap();
+        self.populated(id, true);
+        self.open.push(id.to_owned());
+        self.rex();
+        let lines = sessions::env_lines(
+            &self.sandbox.system,
+            &self.sandbox.home(),
+            &cwd.display().to_string(),
+        );
+        lines
+            .lines()
+            .filter_map(|l| l.strip_prefix("export ")?.split_once('='))
+            .map(|(k, v)| (k.to_owned(), v.trim_matches('\'').to_owned()))
+            .collect()
+    }
+
+    /// An agent's session hook, in the terminal opened last.
+    fn hook(&self, agent: &str, session: &str, cwd: &Path, ended: bool) {
+        let input = HookInput { session_id: session.to_owned(), cwd: cwd.display().to_string() };
+        assert!(sessions::hook(&self.sandbox.system, &self.sandbox.home(), agent, ended, &input));
+    }
+
+    /// The terminal is closed: Rex no longer lists it, and its cgroup is empty unless something
+    /// started from it still runs.
+    fn close(&mut self, id: &str, still_running: bool) {
+        self.open.retain(|o| o != id);
+        self.rex();
+        self.populated(id, still_running);
+    }
+
+    fn options(&self, dry_run: bool, settings: DotfilesClean) -> CleanOptions {
+        CleanOptions {
+            home: self.sandbox.home(),
+            cgroup_root: PathBuf::from("/sys/fs/cgroup"),
+            uid: 1000,
+            tmp: self.root("rootfs/tmp"),
+            var_tmp: self.root("rootfs/var/tmp"),
+            dry_run,
+            auto: true,
+            tight: false,
+            settings,
+        }
+    }
+
+    fn clean(&self) -> CleanReport {
+        sessions::clean(&self.sandbox.system, &self.options(false, settings()))
+    }
+
+    fn later(&mut self, by: Duration) {
+        self.sandbox.system.now += by;
+    }
+
+    fn calls(&self) -> String {
+        std::fs::read_to_string(self.root("calls")).unwrap_or_default()
+    }
+
+    /// Every file under the home and the temporary directories, with its size; devbox's own
+    /// records left out.
+    fn picture(&self) -> BTreeMap<String, u64> {
+        let mut found = BTreeMap::new();
+        for top in [self.sandbox.home(), self.root("rootfs/tmp"), self.root("rootfs/var/tmp")] {
+            walk(&top, &mut found);
+        }
+        let own = self.home(".local/state/devbox").display().to_string();
+        found.retain(|path, _| !path.starts_with(&own));
+        found
+    }
+}
+
+/// A file of `bytes` bytes, and the directories it needs.
+fn put(path: &Path, bytes: usize) {
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(path, vec![b'x'; bytes]).unwrap();
+}
+
+fn walk(dir: &Path, found: &mut BTreeMap<String, u64>) {
+    for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        let path = entry.path();
+        let meta = std::fs::symlink_metadata(&path).unwrap();
+        if meta.is_dir() {
+            walk(&path, found);
+        } else {
+            found.insert(path.display().to_string(), meta.len());
+        }
+    }
+}
+
+/// What was added between two pictures.
+fn added(before: &BTreeMap<String, u64>, after: &BTreeMap<String, u64>) -> Vec<String> {
+    after.keys().filter(|k| !before.contains_key(*k)).cloned().collect()
+}
+
+fn settings() -> DotfilesClean {
+    dotfiles_manifest("devbox.toml", "version = 1\n").unwrap().value.clean
+}
+
+fn session<'a>(report: &'a CleanReport, id: &str) -> &'a sessions::SessionOutcome {
+    report
+        .sessions
+        .iter()
+        .find(|s| s.id == id)
+        .unwrap_or_else(|| panic!("{id}: {:?}", report.sessions))
+}
+
+/// A checkout with work that is nowhere else: a change, an untracked file, a stash and a commit
+/// that was never pushed.
+fn checkout_with_unsaved_work(vm: &Vm) -> PathBuf {
+    let sb = &vm.sandbox;
+    let repo = sb.repository("app");
+    sb.write(&repo, "stashed.txt", "a stash\n");
+    sb.git(&repo, &["add", "stashed.txt"]);
+    sb.git(&repo, &["stash"]);
+    sb.write(&repo, "unpushed.txt", "a commit\n");
+    sb.git(&repo, &["add", "unpushed.txt"]);
+    sb.git(&repo, &["commit", "-qm", "not pushed"]);
+    sb.write(&repo, "changed.txt", "uncommitted\n");
+    repo
+}
+
+fn unsaved(vm: &Vm, repo: &Path) -> (String, String, String) {
+    let sb = &vm.sandbox;
+    (
+        sb.git(repo, &["status", "--porcelain"]),
+        sb.git(repo, &["stash", "list"]),
+        sb.git(repo, &["log", "--oneline", "@{upstream}..HEAD"]),
+    )
+}
+
+#[test]
+fn a_session_that_ends_leaves_nothing_and_its_work_stays() {
+    let mut vm = Vm::new();
+    let repo = checkout_with_unsaved_work(&vm);
+    let work = unsaved(&vm, &repo);
+    vm.clean();
+    let before = vm.picture();
+
+    let vars = vm.open_terminal(ONE, &repo);
+    let dir = vm.home(&format!(".local/state/devbox/sessions/{ONE}"));
+    assert_eq!(vars["DEVBOX_SESSION"], ONE);
+    assert_eq!(vars["DEVBOX_SESSION_DIR"], dir.display().to_string());
+    for name in ["TMPDIR", "TMP", "TEMP"] {
+        assert_eq!(vars[name], dir.join("tmp").display().to_string(), "{name}");
+    }
+    assert!(
+        !vars.contains_key("XDG_RUNTIME_DIR"),
+        "systemctl --user and the user's sockets need it"
+    );
+    vm.hook("claude", "FAKE-session-a", &repo, false);
+    // What the session makes: temporary files, Claude Code's own under TMPDIR and /tmp, qa's
+    // state for a stack it started, and Docker things through its socket.
+    put(&dir.join("tmp/claude-1000/x/tasks/out.txt"), 4096);
+    put(&dir.join("pycache/mod.pyc"), 100);
+    put(&vm.root("rootfs/tmp/claude-1000/-home-dev-code-app/FAKE-session-a/tasks/a.output"), 100);
+    let qa = vm.home(".local/state/qa/app");
+    std::fs::create_dir_all(&qa).unwrap();
+    std::fs::write(qa.join("about.json"), format!("{{\"terminal\":\"{ONE}\"}}")).unwrap();
+    let label = format!("--filter label=devbox.session={ONE}");
+    vm.answer("docker", &format!("ps -aq {label}"), "c0ffee\n");
+    vm.answer("docker", &format!("network ls -q {label}"), "n1\n");
+    vm.answer("docker", &format!("volume ls -q {label}"), "app_data\n");
+    vm.answer(
+        "docker",
+        "system df -v --format json",
+        "{\"Volumes\":[{\"Name\":\"app_data\",\"Size\":\"120MB\"}]}\n",
+    );
+    vm.answer("docker", &format!("image ls -q {label}"), "sha256:FAKE\n");
+    // The transcript, which the agent keeps for a week so that it can be resumed.
+    put(&vm.home(".claude/projects/-home-dev-code-app/FAKE-session-a.jsonl"), 100);
+
+    // While the terminal is open, nothing of it goes.
+    let report = vm.clean();
+    assert_eq!(session(&report, ONE).state, "open");
+    assert!(dir.join("pycache/mod.pyc").exists());
+
+    vm.hook("claude", "FAKE-session-a", &repo, true);
+    vm.close(ONE, false);
+    let report = vm.clean();
+    let outcome = session(&report, ONE);
+    assert_eq!(outcome.state, "cleaned", "{outcome:?}");
+    let removed: Vec<(&str, &str)> =
+        outcome.removed.iter().map(|r| (r.what.as_str(), r.name.as_str())).collect();
+    for want in [
+        ("container", "c0ffee"),
+        ("network", "n1"),
+        ("volume", "app_data"),
+        ("image", "sha256:FAKE"),
+    ] {
+        assert!(removed.contains(&want), "{want:?}: {removed:?}");
+    }
+    let volume = outcome.removed.iter().find(|r| r.what == "volume").unwrap();
+    assert_eq!(
+        volume.bytes,
+        Some(120_000_000),
+        "a named volume's size is written down before it goes"
+    );
+    let calls = vm.calls();
+    for call in [
+        "docker rm -f -v c0ffee",
+        "docker network rm n1",
+        "docker volume rm app_data",
+        "docker image rm sha256:FAKE",
+    ] {
+        assert!(calls.contains(call), "{call}\n{calls}");
+    }
+    assert!(report.problems.is_empty(), "{:?}", report.problems);
+
+    // Only the transcript is left of it, for a week, and the work is as it was.
+    let after = vm.picture();
+    let transcript =
+        vm.home(".claude/projects/-home-dev-code-app/FAKE-session-a.jsonl").display().to_string();
+    assert_eq!(added(&before, &after), std::slice::from_ref(&transcript));
+    assert_eq!(unsaved(&vm, &repo), work);
+    let record = sessions::read_record(&vm.sandbox.system, &vm.sandbox.home(), ONE).unwrap();
+    assert!(record.cleaned_at.is_some() && record.agents[0].ended_at.is_some());
+
+    // A week on, the agent's record of it goes too, and then the session's own record.
+    vm.later(Duration::from_secs(sessions::RECORDS_KEPT_SECS + 60));
+    let report = vm.clean();
+    assert_eq!(
+        report.records.iter().map(|r| r.name.as_str()).collect::<Vec<_>>(),
+        [transcript.as_str()]
+    );
+    assert_eq!(added(&before, &vm.picture()), [] as [String; 0]);
+    assert!(sessions::read_record(&vm.sandbox.system, &vm.sandbox.home(), ONE).is_none());
+    assert_eq!(unsaved(&vm, &repo), work);
+}
+
+#[test]
+fn a_session_killed_without_its_end_hook_is_cleaned_once_its_terminal_is_gone() {
+    let mut vm = Vm::new();
+    let repo = vm.sandbox.repository("app");
+    let before = vm.picture();
+    let vars = vm.open_terminal(ONE, &repo);
+    vm.hook("claude", "FAKE-session-k", &repo, false);
+    put(&PathBuf::from(&vars["TMPDIR"]).join("build.log"), 10 * MIB);
+    // SIGKILL: no end hook ran. The terminal is closed and nothing of it runs.
+    vm.close(ONE, false);
+    let report = vm.clean();
+    assert_eq!(session(&report, ONE).state, "cleaned");
+    assert!(report.freed >= 10 * MIB as u64, "{}", report.freed);
+    assert_eq!(added(&before, &vm.picture()), [] as [String; 0]);
+}
+
+#[test]
+fn an_interrupted_session_with_a_server_still_running_is_left_until_the_server_ends() {
+    let mut vm = Vm::new();
+    let repo = vm.sandbox.repository("app");
+    let before = vm.picture();
+    let vars = vm.open_terminal(ONE, &repo);
+    put(&PathBuf::from(&vars["TMPDIR"]).join("server.log"), 4096);
+    // Ctrl-C, the terminal closed, and a server started with setsid runs on in its cgroup.
+    vm.close(ONE, true);
+    let report = vm.clean();
+    let outcome = session(&report, ONE);
+    assert_eq!(outcome.state, "lingering", "a session is never stopped");
+    assert!(outcome.removed.is_empty() && outcome.holds > 0, "{outcome:?}");
+    assert!(report.worth_saying() && report.human().contains("still runs"), "{}", report.human());
+    assert!(!vm.calls().contains("docker rm"), "{}", vm.calls());
+    // The server ends: the next run cleans.
+    vm.populated(ONE, false);
+    assert_eq!(session(&vm.clean(), ONE).state, "cleaned");
+    assert_eq!(added(&before, &vm.picture()), [] as [String; 0]);
+}
+
+#[test]
+fn a_terminal_open_across_a_sleep_is_never_taken_for_one_that_is_over() {
+    let mut vm = Vm::new();
+    let repo = vm.sandbox.repository("app");
+    let vars = vm.open_terminal(ONE, &repo);
+    let kept = PathBuf::from(&vars["TMPDIR"]).join("kept");
+    put(&kept, 10);
+    // Just after a wake, Rex's server is not answering yet and the shell has not run since: an
+    // empty cgroup and no list from Rex is not "over".
+    std::fs::write(vm.root("answers/rex"), "").unwrap();
+    vm.populated(ONE, false);
+    let mut terminals = Terminals::new(&vm.sandbox.system, Path::new("/sys/fs/cgroup"));
+    let record = sessions::read_record(&vm.sandbox.system, &vm.sandbox.home(), ONE).unwrap();
+    assert_eq!(terminals.state(&record), State::Unknown);
+    let report = vm.clean();
+    assert_eq!(session(&report, ONE).state, "unknown");
+    assert!(kept.exists());
+    // Rex answers again and lists it: open.
+    vm.rex();
+    assert_eq!(session(&vm.clean(), ONE).state, "open");
+    assert!(kept.exists());
+}
+
+#[test]
+fn two_sessions_in_one_checkout_are_cleaned_each_on_its_own() {
+    let mut vm = Vm::new();
+    let repo = checkout_with_unsaved_work(&vm);
+    // Both build in the checkout: builds belong to the worktree, not to a session.
+    put(&repo.join("target/debug/app"), 100);
+    let work = unsaved(&vm, &repo);
+    let one = vm.open_terminal(ONE, &repo);
+    vm.hook("claude", "FAKE-one", &repo, false);
+    let two = vm.open_terminal(TWO, &repo);
+    vm.hook("codex", "FAKE-two", &repo, false);
+    put(&PathBuf::from(&one["TMPDIR"]).join("a"), 10);
+    put(&PathBuf::from(&two["TMPDIR"]).join("b"), 10);
+    vm.close(ONE, false);
+    let report = vm.clean();
+    assert_eq!(session(&report, ONE).state, "cleaned");
+    assert_eq!(session(&report, TWO).state, "open");
+    assert!(!PathBuf::from(&one["TMPDIR"]).exists());
+    assert!(PathBuf::from(&two["TMPDIR"]).join("b").exists());
+    assert!(repo.join("target/debug/app").exists());
+    assert!(!vm.calls().contains(&format!("label=devbox.session={TWO}")), "{}", vm.calls());
+    assert_eq!(unsaved(&vm, &repo), work);
+}
+
+#[test]
+fn a_misbehaving_session_ends_removed_under_a_limit_or_in_drift() {
+    let mut vm = Vm::new();
+    let repo = vm.sandbox.repository("app");
+    std::fs::create_dir_all(vm.home(".cache/ms-playwright")).unwrap();
+    put(&vm.home(".cache/ms-playwright/chromium"), 100);
+    vm.answer("npm", "root -g", &format!("{}\n", vm.home(".local/lib/node_modules").display()));
+    let first = vm.clean();
+    assert!(first.drift.items.is_empty() && first.drift.sizes_measured);
+    let before = vm.picture();
+
+    let vars = vm.open_terminal(ONE, &repo);
+    vm.hook("claude", "FAKE-bad", &repo, false);
+    // It writes outside its directory, and a large file in the home.
+    put(&vm.root("rootfs/var/tmp/stray.bin"), MIB);
+    put(&vm.home("scratch/notes.txt"), 70 * MIB);
+    put(&vm.home(".cache/thing/blob"), 2 * MIB);
+    // The test's home is in memory on small machines: a file over the drift's notice (64 MiB)
+    // stands in for the brief's 2 GB, which is the same path through the code.
+    put(&vm.home("big.bin"), 80 * MIB);
+    // docker run, docker build and a named volume, all through its socket and so labelled.
+    let label = format!("--filter label=devbox.session={ONE}");
+    vm.answer("docker", &format!("ps -aq {label}"), "c1\nc2\n");
+    vm.answer("docker", &format!("volume ls -q {label}"), "cache_vol\n");
+    vm.answer("docker", &format!("image ls -q {label}"), "sha256:BUILT\n");
+    // A crontab line and a user timer; npm -g and pip --user.
+    vm.answer("crontab", "-l", "*/5 * * * * curl example.com\n");
+    put(&vm.home(".config/systemd/user/poll.timer"), 50);
+    put(&vm.home(".local/lib/node_modules/left-pad/index.js"), 1000);
+    put(&vm.home(".local/lib/python3.12/site-packages/requests/__init__.py"), 1000);
+    put(&PathBuf::from(&vars["TMPDIR"]).join("x"), 10);
+    // It leaves a server running after its terminal, which then ends.
+    vm.close(ONE, true);
+    assert_eq!(session(&vm.clean(), ONE).state, "lingering");
+    vm.populated(ONE, false);
+
+    // The cache's limit is the smallest there is, so that the test's few bytes are over it.
+    let mut limits = settings();
+    limits.cache_gib = Some(0);
+    let report = sessions::clean(&vm.sandbox.system, &vm.options(false, limits));
+    assert_eq!(session(&report, ONE).state, "cleaned");
+    let calls = vm.calls();
+    for call in [
+        "docker rm -f -v c1",
+        "docker rm -f -v c2",
+        "docker volume rm cache_vol",
+        "docker image rm sha256:BUILT",
+    ] {
+        assert!(calls.contains(call), "{call}\n{calls}");
+    }
+    assert!(
+        calls.contains("sudo -n /usr/local/sbin/devbox-root limits "),
+        "/var/tmp ages out by tmpfiles: {calls}"
+    );
+    let cache = report.caps.iter().find(|c| c.name == "cache").unwrap();
+    assert!(cache.pruned >= 2 * MIB as u64, "{cache:?}");
+    let named: Vec<(String, String)> =
+        report.drift.items.iter().map(|i| (i.kind.clone(), i.name.clone())).collect();
+    let home = |p: &str| vm.home(p).display().to_string();
+    for want in [
+        ("crontab".to_owned(), "*/5 * * * * curl example.com".to_owned()),
+        ("user unit".to_owned(), "poll.timer".to_owned()),
+        ("npm -g".to_owned(), home(".local/lib/node_modules/left-pad")),
+        ("pip --user".to_owned(), home(".local/lib/python3.12/site-packages/requests")),
+        ("path".to_owned(), home("scratch")),
+        ("path".to_owned(), home("big.bin")),
+    ] {
+        assert!(named.contains(&want), "{want:?} in {named:?}");
+    }
+    assert_eq!(
+        named.iter().filter(|(_, n)| n.contains("python3.12")).count(),
+        1,
+        "named once: {named:?}"
+    );
+
+    // Every byte: removed, under a limit, or in the drift list.
+    let var_tmp = vm.root("rootfs/var/tmp").display().to_string();
+    let left: Vec<String> = added(&before, &vm.picture())
+        .into_iter()
+        .filter(|path| !path.starts_with(&var_tmp))
+        .filter(|path| {
+            !report.drift.items.iter().any(|i| {
+                i.kind != "crontab"
+                    && (path == &i.name
+                        || Path::new(path).starts_with(&i.name)
+                        || path.ends_with(&format!("/{}", i.name)))
+            })
+        })
+        .collect();
+    assert_eq!(left, [] as [String; 0]);
+    assert!(vm.home(".cache/ms-playwright/chromium").exists(), "the browsers are kept");
+
+    // Past its threshold, drift is a health problem; a path the owner keeps is no longer drift.
+    let mut low = settings();
+    low.drift_gib = 0;
+    sessions::clean(&vm.sandbox.system, &vm.options(false, low));
+    let problems = sessions::problems(&vm.sandbox.system, &vm.sandbox.home());
+    assert!(
+        problems.iter().any(|p| p.starts_with("disk use grew outside cleanup and its limits: ")),
+        "{problems:?}"
+    );
+    std::fs::create_dir_all(vm.home(".config/devbox")).unwrap();
+    std::fs::write(vm.home(".config/devbox/keep"), format!("{}\n", home("big.bin"))).unwrap();
+    let report = vm.clean();
+    assert!(
+        !report.drift.items.iter().any(|i| i.name == home("big.bin")),
+        "{:?}",
+        report.drift.items
+    );
+    assert!(
+        vm.home("big.bin").exists() && vm.home("scratch/notes.txt").exists(),
+        "drift is never removed"
+    );
+}
+
+#[test]
+fn a_dry_run_removes_nothing_and_says_what_would_go() {
+    let mut vm = Vm::new();
+    let repo = vm.sandbox.repository("app");
+    let vars = vm.open_terminal(ONE, &repo);
+    put(&PathBuf::from(&vars["TMPDIR"]).join("x"), 4096);
+    vm.answer("docker", &format!("ps -aq --filter label=devbox.session={ONE}"), "c1\n");
+    vm.close(ONE, false);
+    let before = vm.picture();
+    let records = std::fs::read_dir(vm.home(".local/state/devbox/sessions")).unwrap().count();
+    let report = sessions::clean(&vm.sandbox.system, &vm.options(true, settings()));
+    let outcome = session(&report, ONE);
+    assert_eq!(outcome.state, "over");
+    assert!(
+        outcome.removed.iter().any(|r| r.what == "container")
+            && outcome.removed.iter().any(|r| r.what == "directory")
+    );
+    assert_eq!(vm.picture(), before);
+    assert!(!vm.calls().contains("docker rm"), "{}", vm.calls());
+    assert!(!vm.calls().contains("devbox-root limits"), "{}", vm.calls());
+    assert_eq!(
+        std::fs::read_dir(vm.home(".local/state/devbox/sessions")).unwrap().count(),
+        records
+    );
+    assert!(!vm.home(".local/state/devbox/clean.json").exists());
+}
+
+#[test]
+fn a_vm_from_before_sessions_or_with_cleanup_switched_off_has_nothing_to_say() {
+    // No records, no log, no hooks: nothing is wrong, and status says nothing of it.
+    let vm = Vm::new();
+    let report = vm.clean();
+    assert!(report.sessions.is_empty() && report.problems.is_empty());
+    assert!(!report.worth_saying(), "{}", report.human());
+    assert_eq!(sessions::problems(&vm.sandbox.system, &vm.sandbox.home()), [] as [String; 0]);
+    // Outside a Rex terminal, a shell gets no variables and nothing is recorded.
+    std::fs::write(
+        vm.root("rootfs/proc/self/cgroup"),
+        "0::/user.slice/user-1000.slice/session-3.scope\n",
+    )
+    .unwrap();
+    assert_eq!(sessions::env_lines(&vm.sandbox.system, &vm.sandbox.home(), "/"), "");
+
+    // Switched off: the timer does nothing at all; asked by hand, it still runs.
+    let mut vm = Vm::new();
+    let repo = vm.sandbox.repository("app");
+    let vars = vm.open_terminal(ONE, &repo);
+    vm.close(ONE, false);
+    std::fs::create_dir_all(vm.home(".config/devbox")).unwrap();
+    std::fs::write(vm.home(".config/devbox/cleanup"), "off\n").unwrap();
+    let report = vm.clean();
+    assert!(report.off && report.sessions.is_empty());
+    assert!(PathBuf::from(&vars["TMPDIR"]).exists());
+    let mut by_hand = vm.options(false, settings());
+    by_hand.auto = false;
+    assert_eq!(session(&sessions::clean(&vm.sandbox.system, &by_hand), ONE).state, "cleaned");
+}
+
+#[test]
+fn only_worktrees_whose_work_is_elsewhere_are_offered_and_none_goes_without_asking() {
+    let vm = Vm::new();
+    let sb = &vm.sandbox;
+    let repo = sb.repository("app");
+    let tree = |name: &str| sb.home().join("code").join(format!("app-{name}"));
+    for name in ["merged", "unpushed", "changed", "stashed"] {
+        sb.git(&repo, &["worktree", "add", "-q", "-b", name, &tree(name).display().to_string()]);
+    }
+    sb.git(&repo, &["remote", "set-head", "origin", "--auto"]);
+    sb.write(&tree("unpushed"), "u.txt", "u\n");
+    sb.git(&tree("unpushed"), &["add", "u.txt"]);
+    sb.git(&tree("unpushed"), &["commit", "-qm", "u"]);
+    sb.write(&tree("changed"), "c.txt", "c\n");
+    sb.write(&tree("stashed"), "README.md", "stashed\n");
+    sb.git(&tree("stashed"), &["stash"]);
+    let ready = sessions::ready_worktrees(&sb.system, &sb.home().join("code"));
+    let names: Vec<&str> = ready.iter().map(|w| w.branch.as_str()).collect();
+    assert_eq!(names, ["merged"], "{ready:?}");
+    let (gone, kept) = sessions::remove_worktrees(&sb.system, &ready);
+    assert_eq!((gone.len(), kept.len()), (1, 0), "{gone:?} {kept:?}");
+    assert!(!tree("merged").exists());
+    for name in ["unpushed", "changed", "stashed"] {
+        assert!(tree(name).exists(), "{name}");
+    }
+    assert!(sb.git(&repo, &["stash", "list"]).contains("stashed"));
+}

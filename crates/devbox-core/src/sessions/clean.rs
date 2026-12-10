@@ -54,6 +54,10 @@ pub struct CleanOptions {
     pub cgroup_root: PathBuf,
     /// The owner's user id (Claude Code's temporary directory is `claude-<uid>`).
     pub uid: u32,
+    /// The system's temporary directory: `/tmp`.
+    pub tmp: PathBuf,
+    /// The system's temporary directory that outlives a reboot: `/var/tmp`.
+    pub var_tmp: PathBuf,
     /// Say what would go, and remove nothing.
     pub dry_run: bool,
     /// Run by the timer or a wake: does nothing when the owner switched cleanup off.
@@ -176,7 +180,7 @@ impl CleanReport {
                 "lingering" => {
                     let _ = writeln!(
                         out,
-                        "terminal {short}{place}: closed, but something started from it still runs (devbox awake); holds {}",
+                        "terminal {short}{place}: closed, but something started from it still runs (devbox awake names it); holds {}",
                         gib(session.holds)
                     );
                 }
@@ -460,6 +464,13 @@ fn clean_session(
     };
     let mut failed = Vec::new();
     docker(system, options, &record.id, &mut outcome, &mut failed);
+    // The terminal's Docker socket: devbox's proxy stops listening on it once the file is gone.
+    if let Some(runtime) = system.env("XDG_RUNTIME_DIR").filter(|r| !r.is_empty()) {
+        let socket = Path::new(&runtime).join(format!("devbox/docker/{}.sock", record.id));
+        if !options.dry_run && system.exists(&socket) {
+            let _ = system.remove_file(&socket);
+        }
+    }
     // What `qa` left of this terminal: its keeper is gone with the terminal.
     let qa_state = options.home.join(".local/state/qa");
     for name in system.read_dir(&qa_state).unwrap_or_default() {
@@ -479,7 +490,7 @@ fn clean_session(
         }
     }
     // Claude Code's temporary files of the session's agents, where they are not in its directory.
-    let claude_tmp = PathBuf::from(format!("/tmp/claude-{}", options.uid));
+    let claude_tmp = options.tmp.join(format!("claude-{}", options.uid));
     for project in system.read_dir(&claude_tmp).unwrap_or_default() {
         for agent in &record.agents {
             let dir = claude_tmp.join(&project).join(&agent.id);
@@ -764,7 +775,7 @@ fn caps(
 ) -> Vec<Cap> {
     let s = &options.settings;
     let (disk, free) =
-        crate::agents::disk_of(system, Path::new("/")).unwrap_or((64 * GIB, 64 * GIB));
+        crate::agents::disk_of(system, &options.home).unwrap_or((64 * GIB, 64 * GIB));
     // Space is tight when it is said so (the gateway, for the pool) or the VM's own disk has less
     // than a tenth free: every limit is halved.
     let tight = options.tight || free < disk / 10;
@@ -903,8 +914,8 @@ fn held_by_systemd(system: &dyn System, options: &CleanOptions, disk: u64) -> Ve
     });
     caps.push(Cap {
         name: "var-tmp".into(),
-        path: "/var/tmp".into(),
-        used: Some(du(system, Path::new("/var/tmp"))),
+        path: options.var_tmp.display().to_string(),
+        used: Some(du(system, &options.var_tmp)),
         limit: days,
         pruned: 0,
         skipped: None,
