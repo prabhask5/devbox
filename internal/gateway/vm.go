@@ -26,7 +26,10 @@ const (
 	vmBusy     = vmDevbox + " busy --json"
 	vmAwake    = vmDevbox + " awake "
 	vmMaintain = vmDevbox + " maintain --json"
-	vmRex      = "rex server status"
+	// vmTighten asks the VM to hold what its sessions share to half its limits: the pool is
+	// nearly full. Its output is for the log only.
+	vmTighten = vmDevbox + " clean --auto --tight"
+	vmRex     = "rex server status"
 )
 
 // vmReleases is where the VM keeps its releases of devbox, relative to the user's home;

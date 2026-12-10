@@ -25,7 +25,9 @@ type poolWatch struct {
 	space  pool.Space
 	need   uint64 // what the next sleep writes
 	low    bool   // nearly full, a health problem
-	err    string // why it could not be measured
+	// tightAt is when the VM was last asked to prune to half its limits.
+	tightAt time.Time
+	err     string // why it could not be measured
 }
 
 // blocked reports whether a sleep would not fit: the VM stays awake rather than lose its
@@ -106,6 +108,7 @@ func (g *Gateway) measurePool(ctx context.Context, client *incus.Client, s *sett
 		need = memory
 	}
 	fits := true
+	tighten := false
 	g.update(func() {
 		p := &g.pool
 		wasLow, wasBlocked := p.low, p.blocked()
@@ -123,8 +126,27 @@ func (g *Gateway) measurePool(ctx context.Context, client *incus.Client, s *sett
 		case !fits && !wasBlocked:
 			g.log.Warn("pool: a sleep does not fit", "problem", p.problem())
 		}
+		// A pool that is nearly full while the VM runs: it prunes its caches to half their
+		// limits, at most every six hours. A sleeping VM is not woken for it.
+		if p.low && g.vm == VMRunning && g.now().Sub(p.tightAt) >= 6*time.Hour {
+			p.tightAt, tighten = g.now(), true
+		}
 	})
+	if tighten {
+		go g.tighten()
+	}
 	return fits
+}
+
+// tighten runs `devbox clean --tight` in the VM, for a pool that is nearly full.
+func (g *Gateway) tighten() {
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Minute)
+	defer cancel()
+	if err := g.runInVM(ctx, vmTighten, func([]byte) {}); err != nil {
+		g.log.Warn("pool: the VM could not prune its caches", "err", err)
+		return
+	}
+	g.log.Info("pool: the VM pruned its caches to half their limits")
 }
 
 // roomToSleep measures the pool just before a stop that saves the VM's memory. When the memory

@@ -834,3 +834,17 @@ func TestAMaintenanceThatWasNotDueIsNotReported(t *testing.T) {
 	h.stopRecorded()
 	never(t, "a push for a maintenance that did nothing", func() bool { return len(got()) > 0 })
 }
+
+func TestWhatTheVMSaysOfItselfIsAHealthProblemWhileItRuns(t *testing.T) {
+	h := start(t)
+	const sync = "no sync has succeeded in 25 h while the VM was awake: example: fetch failed"
+	const clean = "session cleanup failed: terminal 01a26005: a directory could not be removed"
+	idle := readContract(t, "busy.idle.json")
+	withProblems := strings.Replace(idle, `"programs"`, `"problems":["`+sync+`","`+clean+`"],"programs"`, 1)
+	h.devbox("busy", func() (string, uint32) { return withProblems, 0 })
+	h.awake()
+	h.problems("the VM's own problems", sync, clean)
+	// They are said again with every answer, and go with the answer that has none.
+	h.devbox("busy", func() (string, uint32) { return idle, 0 })
+	h.problems("an answer without problems")
+}

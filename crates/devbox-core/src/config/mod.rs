@@ -209,6 +209,10 @@ pub struct Provision {
     /// The owner's dotfiles repository.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub dotfiles: Option<String>,
+    /// `false` when the owner switched the automatic session cleanup off; absent (on) otherwise,
+    /// so that a release from before it reads the file without an unknown key.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cleanup: Option<bool>,
 }
 
 /// The gateway's config, `/etc/devbox/gateway.toml`: written by `devbox up`, read by the gateway
@@ -589,6 +593,7 @@ const HOST: Kind = Kind::Table(&[
                 D::List(&["claude", "codex", "opencode"]),
             ),
             Field::optional("dotfiles", string(&NONEMPTY)),
+            Field::optional("cleanup", Kind::Bool),
         ]),
         D::Table,
     ),

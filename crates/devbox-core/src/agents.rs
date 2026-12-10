@@ -616,22 +616,7 @@ pub fn merge_hooks(
             path.display()
         ));
     }
-    // What devbox added before and is no longer wanted.
-    if let Some(events) = hooks.as_object_mut() {
-        for groups in events.values_mut() {
-            let Some(list) = groups.as_array_mut() else { continue };
-            for group in list.iter_mut() {
-                if let Some(inner) = group.get_mut("hooks").and_then(Value::as_array_mut) {
-                    inner.retain(|h| {
-                        let command = h["command"].as_str().unwrap_or_default();
-                        !before.iter().any(|b| b == command) || wanted_commands.contains(&command)
-                    });
-                }
-            }
-            list.retain(|g| g["hooks"].as_array().is_none_or(|a| !a.is_empty()));
-        }
-        events.retain(|_, groups| groups.as_array().is_none_or(|a| !a.is_empty()));
-    }
+    drop_unwanted(&mut hooks, before, &wanted_commands);
     let mut added = Vec::new();
     for hook in wanted {
         let program = program_of(&hook.command);
@@ -780,4 +765,23 @@ pub fn exclude_in(system: &dyn System, git_dir: &Path, done: &mut Applied) -> st
     system.write(&path, text.as_bytes(), 0o644)?;
     done.changed.push(format!("{} ignores what devbox's tools leave", path.display()));
     Ok(())
+}
+
+/// Takes out of `hooks` the commands devbox added before (`before`) that are no longer wanted.
+fn drop_unwanted(hooks: &mut Value, before: &[String], wanted_commands: &[&str]) {
+    if let Some(events) = hooks.as_object_mut() {
+        for groups in events.values_mut() {
+            let Some(list) = groups.as_array_mut() else { continue };
+            for group in list.iter_mut() {
+                if let Some(inner) = group.get_mut("hooks").and_then(Value::as_array_mut) {
+                    inner.retain(|h| {
+                        let command = h["command"].as_str().unwrap_or_default();
+                        !before.iter().any(|b| b == command) || wanted_commands.contains(&command)
+                    });
+                }
+            }
+            list.retain(|g| g["hooks"].as_array().is_none_or(|a| !a.is_empty()));
+        }
+        events.retain(|_, groups| groups.as_array().is_none_or(|a| !a.is_empty()));
+    }
 }

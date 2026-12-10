@@ -221,3 +221,23 @@ func TestAPoolInAFileIsNoRoomierThanTheDiskUnderIt(t *testing.T) {
 	h.disks.SetFree("/var/lib/incus/disks", 5*gib)
 	h.problems("a file that cannot grow")
 }
+
+func TestANearlyFullPoolAsksTheRunningVMToPruneItsCachesOnce(t *testing.T) {
+	h := start(t)
+	h.awake()
+	h.incus.SetPool("default", "zfs", "", 100*gib, 85*gib)
+	h.pool("nearly full", func(p gateway.Pool) bool { return p.Low })
+	tightened := func() int {
+		n := 0
+		for _, command := range h.vm.Commands() {
+			if strings.Contains(command, "devbox clean --auto --tight") {
+				n++
+			}
+		}
+		return n
+	}
+	eventually(t, "the VM asked to prune", func() bool { return tightened() == 1 })
+	h.incus.SetPool("default", "zfs", "", 100*gib, 86*gib)
+	h.pool("measured again", func(p gateway.Pool) bool { return p.FreeBytes == int(14*gib) })
+	never(t, "a second ask within six hours", func() bool { return tightened() > 1 })
+}

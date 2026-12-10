@@ -104,19 +104,19 @@ func (g *Gateway) health() Health {
 				add(problem)
 			}
 		}
+		// What the VM says about itself, from its last answer: only while it runs, since a
+		// sleeping VM does not sync or clean, and asleep is healthy.
+		if b := g.vmBusy; g.vm == VMRunning && b.last != nil {
+			for _, problem := range b.last.Problems {
+				add(problem)
+			}
+		}
 		if g.vm == VMRunning && g.phase == PhaseIdle && !g.upSince.IsZero() && now.Sub(g.upSince) >= g.t.SettleFor {
 			if now.Sub(g.codeOKAt) > stale {
 				add("VM is up but code-server is not responding")
 			}
 			if b := g.vmBusy; !b.failedAt.IsZero() && now.Sub(b.failedAt) >= g.t.BusyFailedFor {
 				add("VM does not say whether anything runs, so it stays awake: " + b.err.Error())
-			}
-			// What the VM says about itself, from its last answer: only while it runs, since a
-			// sleeping VM does not sync or clean and asleep is healthy.
-			if b := g.vmBusy; b.last != nil {
-				for _, problem := range b.last.Problems {
-					add(problem)
-				}
 			}
 			if s.host.Sleep.Mode != config.SleepOff && g.idle != nil && g.idle.IdleMs > int((s.idle+g.t.OverIdleBy).Milliseconds()) {
 				add("VM stayed awake long past the idle limit")

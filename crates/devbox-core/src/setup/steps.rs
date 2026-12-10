@@ -483,6 +483,15 @@ fn built(c: &Context, host: &Host, user: &str, provision: &mut Value) -> Result<
             .collect();
         provision["agents"] = json!(kept);
     }
+    match c.options.cleanup {
+        Some(false) => provision["cleanup"] = json!(false),
+        Some(true) => {
+            if let Some(map) = provision.as_object_mut() {
+                map.remove("cleanup");
+            }
+        }
+        None => {}
+    }
     let remembered_dotfiles = host.remembered["dotfiles"].as_str().map(str::to_owned);
     if let Some(dotfiles) = c.options.dotfiles.clone().or(remembered_dotfiles) {
         provision["dotfiles"] = json!(dotfiles);
@@ -1014,7 +1023,8 @@ fn inside(
     let repo = DEFAULT_REPO.to_owned();
     let github_token = github_token(c, &mut step)?;
     let github_token_missing = github_token.is_none();
-    let stamp = Provision::fingerprint(desired, &agents, github_token.as_deref());
+    let cleanup = desired.config["provision"]["cleanup"] != json!(false);
+    let stamp = Provision::fingerprint(desired, &agents, github_token.as_deref(), cleanup);
     let dotfiles_url = desired.config["provision"]["dotfiles"].as_str().map(str::to_owned);
     // The dotfiles are applied again when they are named, and when the VM gets more than a new
     // devbox. Not by the unattended update, which a failing install hook would take back.
@@ -1053,6 +1063,7 @@ fn inside(
         );
         let provision = Provision {
             agents,
+            cleanup,
             host_release: host.release.clone(),
             release,
             asked: asked.map(|asked| format!("{asked:?}")),

@@ -54,6 +54,8 @@ pub(crate) enum Release {
 #[derive(Clone, Debug)]
 pub(crate) struct Provision {
     pub agents: Vec<String>,
+    /// Whether the automatic session cleanup is on.
+    pub cleanup: bool,
     /// The release installed on the host when the VM was provisioned.
     pub host_release: Option<String>,
     pub release: Release,
@@ -69,10 +71,17 @@ pub(crate) struct Provision {
 impl Provision {
     /// The fingerprint of what would be installed: the bundle, what the options say, and which
     /// GitHub token (by its SHA-256), so that a new one reaches the VM.
-    pub fn fingerprint(desired: &Desired, agents: &[String], token: Option<&str>) -> String {
+    pub fn fingerprint(
+        desired: &Desired,
+        agents: &[String],
+        token: Option<&str>,
+        cleanup: bool,
+    ) -> String {
         let token = token.map(|token| crate::sha256::hex(token.as_bytes())).unwrap_or_default();
+        // Cleanup that is on adds nothing: a host that never switched it off keeps its stamp.
+        let off = if cleanup { "" } else { " cleanup-off" };
         let settings =
-            format!("{} {} {} {token}", desired.user, desired.ports[0], agents.join(","));
+            format!("{} {} {} {token}{off}", desired.user, desired.ports[0], agents.join(","));
         let mut parts: Vec<&[u8]> = FILES.iter().map(|(_, content)| content.as_bytes()).collect();
         parts.push(settings.as_bytes());
         files::fingerprint(&parts)
@@ -272,7 +281,7 @@ pub(crate) fn provision(
         quoted(&provision.agents.join(" ")),
         quoted(&release),
         quoted(&provision.repo)
-    );
+    ) + if provision.cleanup { "" } else { "CLEANUP=off\n" };
 
     // Incus makes no directories for a file: every one the bundle has is made first.
     let directories: BTreeSet<String> = FILES

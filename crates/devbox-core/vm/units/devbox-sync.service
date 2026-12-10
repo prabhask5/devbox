@@ -1,0 +1,8 @@
+[Unit]
+Description=devbox: bring every repository up to date
+
+[Service]
+Type=oneshot
+ExecStart=%h/.local/bin/devbox sync
+Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
+Nice=10

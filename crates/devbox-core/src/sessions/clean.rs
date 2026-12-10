@@ -840,8 +840,15 @@ fn caps(
             busy.as_deref(),
         ));
     }
-    // The journal and /var/tmp are held by systemd (journald's SystemMaxUse, systemd-tmpfiles by
-    // age), set as root when they differ from what is wanted.
+    caps.extend(held_by_systemd(system, options, disk));
+    caps
+}
+
+/// The journal and `/var/tmp`, whose limits systemd keeps (journald's `SystemMaxUse`, and
+/// `systemd-tmpfiles` by age), set as root when they differ from what is wanted.
+fn held_by_systemd(system: &dyn System, options: &CleanOptions, disk: u64) -> Vec<Cap> {
+    let s = &options.settings;
+    let mut caps = Vec::new();
     let journal_limit = s
         .journal_mib
         .and_then(|m| u64::try_from(m).ok())

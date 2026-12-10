@@ -1,0 +1,10 @@
+[Unit]
+Description=devbox: sync the repositories every hour the VM is awake
+
+# Monotonic, so the hours the VM sleeps (its memory saved) do not count; the wake syncs anyway.
+[Timer]
+OnBootSec=1h
+OnUnitActiveSec=1h
+
+[Install]
+WantedBy=timers.target

@@ -1,0 +1,9 @@
+[Unit]
+Description=devbox: remove what closed terminals left, and hold shared caches to their limits
+
+[Service]
+Type=oneshot
+ExecStart=%h/.local/bin/devbox clean --auto
+Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
+Nice=10
+IOSchedulingClass=idle
