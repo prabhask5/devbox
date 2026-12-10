@@ -165,7 +165,11 @@ fn link_file(system: &dyn System, home: &Path, from: &Path, to: &Path, done: &mu
         return;
     }
     if is_dir(system, to) && system.read_link(to).is_err() {
-        done.notes.push(format!("{} is a folder: {} is not linked there", to.display(), from.display()));
+        done.notes.push(format!(
+            "{} is a folder: {} is not linked there",
+            to.display(),
+            from.display()
+        ));
         return;
     }
     if system.read_link(to).is_err() {
@@ -183,7 +187,8 @@ fn link_file(system: &dyn System, home: &Path, from: &Path, to: &Path, done: &mu
 
 /// A line in a file, added at its end when it is not there yet. Whether it was added.
 fn line_in(system: &dyn System, path: &Path, line: &str, done: &mut Done) -> bool {
-    let now = system.read(path).map(|b| String::from_utf8_lossy(&b).into_owned()).unwrap_or_default();
+    let now =
+        system.read(path).map(|b| String::from_utf8_lossy(&b).into_owned()).unwrap_or_default();
     if now.lines().any(|l| l == line) {
         return false;
     }
@@ -221,19 +226,28 @@ fn links(
     let named = |rel: &Option<String>| {
         rel.as_ref().map(|rel| dotfiles.join(rel)).filter(|path| system.exists(path))
     };
-    if let Some(rel) = manifest.shell.bashrc.as_ref().filter(|_| named(&manifest.shell.bashrc).is_some()) {
+    if let Some(rel) =
+        manifest.shell.bashrc.as_ref().filter(|_| named(&manifest.shell.bashrc).is_some())
+    {
         let bashrc = home.join(".bashrc");
-        let text = system.read(&bashrc).map(|b| String::from_utf8_lossy(&b).into_owned()).unwrap_or_default();
+        let text = system
+            .read(&bashrc)
+            .map(|b| String::from_utf8_lossy(&b).into_owned())
+            .unwrap_or_default();
         if !text.contains(&format!("dotfiles/{rel}")) {
-            line_in(system, &bashrc, &format!("[ -f ~/dotfiles/{rel} ] && . ~/dotfiles/{rel}"), done);
+            line_in(
+                system,
+                &bashrc,
+                &format!("[ -f ~/dotfiles/{rel} ] && . ~/dotfiles/{rel}"),
+                done,
+            );
         }
     }
     if let Some(gitconfig) = named(&manifest.shell.gitconfig) {
         let path = gitconfig.to_string_lossy().into_owned();
         let included = system
             .run(&Command::new("git", ["config", "--global", "--get-all", "include.path"]))
-            .map(|out| out.text().lines().any(|line| line == path))
-            .unwrap_or(false);
+            .is_ok_and(|out| out.text().lines().any(|line| line == path));
         let added = !included
             && system
                 .run(&Command::new("git", ["config", "--global", "--add", "include.path", &path]))
@@ -258,7 +272,10 @@ fn links(
         link_file(system, home, &actions, &rex.join("dotfiles.lua"), done);
         line_in(system, &rex.join("init.lua"), "require(\"dotfiles\")", done);
         if done.changed.len() > before {
-            let _ = system.run(&Command::new("rex", ["config", "reload"]).timeout(std::time::Duration::from_secs(20)));
+            let _ = system.run(
+                &Command::new("rex", ["config", "reload"])
+                    .timeout(std::time::Duration::from_secs(20)),
+            );
         }
     }
 }
@@ -274,8 +291,10 @@ fn extensions(system: &dyn System, list: &Path, done: &mut Done) {
     else {
         return;
     };
-    let wanted = system.read(list).map(|b| String::from_utf8_lossy(&b).into_owned()).unwrap_or_default();
-    for extension in wanted.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#')) {
+    let wanted =
+        system.read(list).map(|b| String::from_utf8_lossy(&b).into_owned()).unwrap_or_default();
+    for extension in wanted.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#'))
+    {
         if installed.contains(&extension.to_ascii_lowercase()) {
             continue;
         }
@@ -285,7 +304,8 @@ fn extensions(system: &dyn System, list: &Path, done: &mut Done) {
         if ran.is_ok_and(|out| out.success()) {
             done.changed.push(format!("installed the editor's extension {extension}"));
         } else {
-            done.notes.push(format!("the editor's extension {extension} is not on Open VSX: skipped"));
+            done.notes
+                .push(format!("the editor's extension {extension} is not on Open VSX: skipped"));
         }
     }
 }

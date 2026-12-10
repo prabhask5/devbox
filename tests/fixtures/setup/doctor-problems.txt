@@ -1,21 +1,21 @@
   ✓ Incus answers — Incus 6.0.5
   ✓ The host config is valid — /etc/devbox/devbox.toml
   ✗ The secrets are valid and private — /etc/devbox/secrets.toml
-      fix: run `devbox up` if they are missing; if others can read them, `devbox password wake` writes them again, private to the gateway
+      fix: on the server: `chmod 600 /etc/devbox/secrets.toml` makes it private to the gateway again
   ✓ The VM exists — devbox, running
   ✓ Its memory is saved when it sleeps — migration.stateful = true
   ✗ It does not start with the host — boot.autostart = true
-      fix: run `devbox up`: a VM that starts by itself is awake with nobody using it
+      fix: on the server: `devbox up` turns it off: a VM that starts by itself is awake with nobody using it
   ✓ There is room on disk for its memory — size.state = 6GiB for 5GiB of memory
   ✓ Its snapshots — 0 (0.0 GiB), none scheduled
   · The firewall lets in the gateway's SSH port, and Traefik to the gateway — no firewall manager is used here: the rule is left to you
   ✓ The editor's host is routed to the gateway — /etc/dokploy/traefik/dynamic/devbox.yml
   ✓ code.example.com resolves — 203.0.113.7
   ✗ devbox.example.com resolves — no address
-      fix: add a DNS record for the host that points at this server, like the one for the editor
+      fix: at your DNS provider: an A record for devbox.example.com with the address 203.0.113.7, DNS only (not proxied); if that address changes, a DDNS updater keeps the record current
   ✓ The gateway is healthy, asked through the public host — ok
   ✗ devbox.example.com points at this server's public address — it has no address
-      fix: add the DNS record, DNS only (not proxied), for this server's public address
+      fix: at your DNS provider: an A record for devbox.example.com with the address 203.0.113.7, DNS only (not proxied); if that address changes, a DDNS updater keeps the record current
   ✓ devbox.example.com port 22 is the gateway, from the internet — 203.0.113.7:22 answers with the gateway's host key
   ✓ code-server runs — active
   ✗ The developer context is refreshed on a timer — inactive
@@ -26,22 +26,23 @@
   ✓ codex is installed — yes
   ✓ opencode is installed — yes
   ✗ Agents can push and open pull requests on GitHub — gh is not signed in
-      fix: run `devbox up` on a terminal: it asks for a token when the host has none; or in the VM: `gh auth login --scopes workflow`
+      fix: on the server: `devbox up` asks for a token when the server has none, and gives it to the VM
   ✗ Commits have an author — git has no user.email
-      fix: in the VM: `git config --global user.email <address>`, or put it in your dotfiles' gitconfig
+      fix: sign gh in first (the check above); then `devbox doctor --fix` gives your commits the address GitHub keeps for them
   ✗ Docker runs, without sudo — no
-      fix: run `devbox up` again; in the VM: `sudo systemctl status docker`
+      fix: in the VM: `sudo systemctl restart docker` starts it again (containers that run stop for a moment); `sudo systemctl status docker` says why it stopped
   ✗ Agents can open and look at web pages — playwright-cli is not installed
-      fix: in the VM: `sudo bash /var/lib/devbox-install/install.sh` shows why it fails
+      fix: in the VM: `sudo bash /var/lib/devbox-install/install.sh` installs it again and shows why when it fails (a few minutes)
   ✓ The VM lets the gateway's SSH key in — from the bridge only
   ✓ The VM's SSH host key is the one the gateway connects to — recorded in the host config
   ✓ The repositories have been synced — 2026-09-21T14:00:00Z
   ✓ The developer context has been written — 2026-09-21T12:00:00Z
   ✗ The dotfiles are committed and pushed — 2 uncommitted file(s), 1 unpushed commit(s)
-      fix: in the VM: commit and push in ~/dotfiles, so a rebuilt devbox starts from the same setup
+      fix: in the VM: `git -C ~/dotfiles status` lists what is not committed and `git -C ~/dotfiles log @{u}..` what is not pushed; commit and push them, so that a rebuilt devbox starts from the same setup
   ✗ The dotfiles in the VM are the newest — 3 commit(s) behind
-      fix: in the VM: `devbox sync`, which says why when it cannot update ~/dotfiles
+      fix: in the VM: `devbox sync` updates ~/dotfiles, and says why when it cannot
   ✗ Claude Code reads your agent instructions — ~/.claude/CLAUDE.md does not name them
-      fix: run `devbox up --dotfiles <url>`
+      fix: in the VM: `devbox agents` writes ~/.claude/CLAUDE.md with them
 
 13 checks failed.
+`devbox doctor --fix` would fix 8 of these: it does what loses nothing at once, and asks before the rest.

@@ -175,12 +175,12 @@ pub(crate) fn setting(
         .or(invoking)
     else {
         return fail(
-            "which user on this host may the host shell log in as? Pass --host-user <name>: your own user on the server, whose sudo asks for your password.",
+            "which user on this host may the host shell log in as? Pass --host-user followed by the user you log in to the server with (`whoami` shows it when you are logged in as yourself); its sudo asks for your password.",
         );
     };
     if user == "root" {
         return fail(
-            "the host shell logs in as your own user on the server, never as root: pass --host-user <name>. sudo there asks for your password as it does now.",
+            "the host shell logs in as your own user on the server, never as root: pass --host-user followed by the user you log in to the server with (`whoami` shows it when you are logged in as yourself). sudo there asks for your password as it does now.",
         );
     }
     if vm_user == SSH_USER {
@@ -189,7 +189,9 @@ pub(crate) fn setting(
         ));
     }
     if account(c.system, &user).is_none() {
-        return fail(format!("there is no user {user} on this host: pass --host-user <name>."));
+        return fail(format!(
+            "there is no user {user} on this host: pass --host-user followed by the user you log in to the server with (`whoami` shows it when you are logged in as yourself)."
+        ));
     }
     let Some(host_key) = read(c.system, Path::new(SSHD_HOST_KEY))
         .map(|line| super::steps::key_of(&line))
@@ -221,7 +223,7 @@ pub(crate) fn step(
 ) -> Result<Option<Step>, SetupError> {
     let mut step = Step::new(0, "Host shell");
     match desired["host_shell"]["user"].as_str() {
-        Some(user) => on(c, user, &mut step)?,
+        Some(user) => on(c, user, desired["hosts"]["ssh"].as_str().unwrap_or_default(), &mut step)?,
         None => off(c, existing, &mut step),
     }
     Ok((!step.lines.is_empty()).then_some(step))
@@ -229,11 +231,13 @@ pub(crate) fn step(
 
 /// The host shell on: the gateway's key for it, the keys that may use it, the block in the
 /// owner's `authorized_keys`, Rex's server for them.
-fn on(c: &Context, user: &str, step: &mut Step) -> Result<(), SetupError> {
+fn on(c: &Context, user: &str, ssh_host: &str, step: &mut Step) -> Result<(), SetupError> {
     let paths = c.paths;
     {
         let Some(account) = account(c.system, user) else {
-            return fail(format!("there is no user {user} on this host: pass --host-user <name>."));
+            return fail(format!(
+                "there is no user {user} on this host: pass --host-user followed by the user you log in to the server with (`whoami` shows it when you are logged in as yourself)."
+            ));
         };
         let key = paths.host_shell_key();
         if !c.system.exists(&key) {
@@ -274,11 +278,11 @@ fn on(c: &Context, user: &str, step: &mut Step) -> Result<(), SetupError> {
         }
         if count == 0 {
             if c.options.host_shell == Some(true) {
-                return fail(
-                    "the host shell needs a key that may use it: pass --host-shell-key '<public key>' (in the Rex app: the server's key, Copy Public Key), or run devbox up on a terminal to be asked for it.",
-                );
+                return fail(format!(
+                    "the host shell needs a key that may use it: in the Rex app, add a server with Host {ssh_host}, Port 22, User {SSH_USER}, and copy its public key; then run `devbox up --host-shell` on a terminal and paste it when asked, or pass it with --host-shell-key '…' in single quotes."
+                ));
             }
-            step.say("no key may use the host shell yet: devbox up --host-shell-key '<public key>' adds one");
+            step.say(format!("no key may use the host shell yet: in the Rex app, add a server with Host {ssh_host}, Port 22, User {SSH_USER}, copy its public key, and paste it when `devbox up --host-shell` on a terminal asks"));
         }
         let file = account.authorized_keys();
         if authorized(c.system, paths, &account) {

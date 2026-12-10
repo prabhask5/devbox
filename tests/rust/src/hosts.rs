@@ -219,6 +219,8 @@ pub fn host() -> FakeSystem {
             None
         }
     });
+    // Its route to the internet leaves from its address on the home network.
+    system.prints("ip", "1.1.1.1 via 192.168.1.1 dev eth0 src 192.168.1.20 uid 0\n    cache\n");
     // From the internet, port 22 of the public address is the gateway (the router forwards it).
     system.prints("ssh-keyscan", "203.0.113.7 ssh-ed25519 AAAAFAKEGATEWAYHOSTKEY\n");
     system.put(

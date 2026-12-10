@@ -46,7 +46,7 @@ pub(super) fn local(listen: &str) -> Option<String> {
 
 fn not_set_up<T>(paths: &Paths) -> Result<T, SetupError> {
     fail(format!(
-        "this host is not set up: {} is missing or not valid. Run `devbox up --domain <your domain>`; `devbox doctor` says what is wrong with a file that is there.",
+        "this host is not set up: {} is missing or not valid. On the server, `devbox up` sets it up, asking for the domain and the rest; `devbox doctor` says what is wrong with a file that is there.",
         paths.config().display()
     ))
 }
@@ -167,6 +167,30 @@ pub fn status(system: &dyn System, options: &StatusOptions) -> Result<StatusRepo
     if let Some(kits) = kits {
         report["kits"] = Value::Array(kits);
     }
+    // What of the dotfiles waits for `up`, and hook entries that run a file that is gone, as the
+    // VM last wrote them: only when there are some.
+    let lines_of = |file: &str| -> Vec<Value> {
+        user.as_deref()
+            .filter(|_| running)
+            .and_then(|user| incus.pull_file(name, &format!("/home/{user}/{file}")).ok())
+            .flatten()
+            .map(|data| {
+                String::from_utf8_lossy(&data)
+                    .lines()
+                    .filter(|line| !line.trim().is_empty())
+                    .map(|line| json!(line))
+                    .collect()
+            })
+            .unwrap_or_default()
+    };
+    let waiting = lines_of(crate::dotfiles::WAITING);
+    if !waiting.is_empty() {
+        report["dotfilesWaiting"] = Value::Array(waiting);
+    }
+    let broken = lines_of(crate::agents::BROKEN_HOOKS);
+    if !broken.is_empty() {
+        report["brokenHooks"] = Value::Array(broken);
+    }
     Ok(StatusReport(report))
 }
 
@@ -280,6 +304,36 @@ fn render_pool(pool: &Value) -> String {
     line
 }
 
+/// The dotfiles in `status`, with what of them waits for the server, and hook entries that run a
+/// file that is gone.
+fn dotfiles_lines(status: &Value, out: &mut String) {
+    let strings = |key: &str| -> Vec<&str> {
+        status[key].as_array().into_iter().flatten().filter_map(Value::as_str).collect()
+    };
+    if let Some(dotfiles) = status["dotfiles"].as_str() {
+        let _ = writeln!(out, "  Dotfiles    {dotfiles}");
+        let waiting = strings("dotfilesWaiting");
+        if !waiting.is_empty() {
+            let _ = writeln!(
+                out,
+                "              ✗ waits for the server: {}; `devbox up --dotfiles {dotfiles}` applies it",
+                waiting.join("; ")
+            );
+        }
+    }
+    let broken = strings("brokenHooks");
+    for (i, line) in broken.iter().enumerate() {
+        let label = if i == 0 { "Hooks" } else { "" };
+        let _ = writeln!(out, "  {label:<12}✗ {line}");
+    }
+    if !broken.is_empty() {
+        let _ = writeln!(
+            out,
+            "              in the VM, `devbox agents --remove-broken-hooks` takes them out (`devbox doctor --fix` asks first)"
+        );
+    }
+}
+
 /// A status as the one screen people read.
 pub(crate) fn render_status(status: &Value) -> String {
     let text = |value: &Value| value.as_str().unwrap_or("?").to_owned();
@@ -347,9 +401,7 @@ pub(crate) fn render_status(status: &Value) -> String {
             text(&gateway["lastStop"]["reason"])
         );
     }
-    if let Some(dotfiles) = status["dotfiles"].as_str() {
-        let _ = writeln!(out, "  Dotfiles    {dotfiles}");
-    }
+    dotfiles_lines(status, &mut out);
     if status["metrics"].is_object() {
         let _ = writeln!(out, "  Metrics     {}", render_metrics(&status["metrics"]));
     }
@@ -383,7 +435,7 @@ fn render_host_shell(shell: &Value, ssh_host: &Value) -> String {
         text(&shell["user"])
     );
     if keys.is_empty() {
-        line.push_str("; no key may use it: `devbox ssh keys --host add <public key>`");
+        line.push_str("; no key may use it: on the server, `devbox up --host-shell` asks for the Rex app's key");
     } else {
         let _ = write!(line, "; keys: {}", keys.join(", "));
     }
@@ -414,16 +466,96 @@ fn awake(idle: &Value, never: bool) -> Option<String> {
     Some(format!("nothing runs; sleeps in about {} min", left.div_ceil(60_000)))
 }
 
+/// What fixes a failed check: words for people, naming where and what to type with every value
+/// filled in, and, when devbox can do it itself, the command `devbox doctor --fix` runs.
+#[derive(Clone, Debug)]
+struct Fix {
+    text: String,
+    run: Option<Run>,
+}
+
+/// A command that fixes a check: where it runs, what it is, and whether it loses nothing and
+/// needs no decision (`safe`), so that `devbox doctor --fix` runs it without asking.
+#[derive(Clone, Debug)]
+struct Run {
+    place: Place,
+    command: String,
+    safe: bool,
+}
+
+/// Where a fix runs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Place {
+    /// On the server, as root.
+    Server,
+    /// In the VM, as the owner's user there.
+    Vm,
+    /// In the VM, as root (the command as shown starts with `sudo`).
+    VmRoot,
+}
+
+impl Place {
+    const fn name(self) -> &'static str {
+        match self {
+            Self::Server => "server",
+            Self::Vm => "vm",
+            Self::VmRoot => "vm-root",
+        }
+    }
+}
+
+impl Fix {
+    /// Words only: what a person does, which devbox cannot.
+    fn say(text: impl Into<String>) -> Self {
+        Self { text: text.into(), run: None }
+    }
+
+    /// `command`, to be typed `where`, said as "on the server: `…`" or "in the VM: `…`", with
+    /// `more` after it; devbox can run it itself.
+    fn run(place: Place, command: impl Into<String>, safe: bool, more: &str) -> Self {
+        let command = command.into();
+        let at = if place == Place::Server { "on the server" } else { "in the VM" };
+        let text = if more.is_empty() {
+            format!("{at}: `{command}`")
+        } else {
+            format!("{at}: `{command}` {more}")
+        };
+        Self { text, run: Some(Run { place, command, safe }) }
+    }
+
+    /// `devbox up` on the server, with `args`: what it changes is shown and asked about first.
+    fn up(args: &str, more: &str) -> Self {
+        let command =
+            if args.is_empty() { "devbox up".to_owned() } else { format!("devbox up {args}") };
+        Self::run(Place::Server, command, false, more)
+    }
+}
+
+impl From<&str> for Fix {
+    fn from(text: &str) -> Self {
+        Self::say(text)
+    }
+}
+
+impl From<String> for Fix {
+    fn from(text: String) -> Self {
+        Self::say(text)
+    }
+}
+
 struct Checks(Vec<Value>);
 
 impl Checks {
-    fn add(&mut self, id: &str, title: &str, result: Result<String, (String, &str)>) {
+    fn add(&mut self, id: &str, title: &str, result: Result<String, (String, Fix)>) {
         self.0.push(match result {
             Ok(detail) => json!({"id": id, "title": title, "result": "ok", "detail": detail}),
-            Err((detail, fix)) => {
-                json!({"id": id, "title": title, "result": "fail", "detail": detail, "fix": fix})
-            }
+            Err((detail, fix)) => failed(id, title, "fail", &detail, &fix),
         });
+    }
+
+    /// A problem that fails nothing: the warning `!`.
+    fn warn(&mut self, id: &str, title: &str, detail: &str, fix: &Fix) {
+        self.0.push(failed(id, title, "warn", detail, fix));
     }
 
     fn skip(&mut self, id: &str, title: &str, why: &str) {
@@ -436,11 +568,21 @@ impl Checks {
         title: &str,
         ok: bool,
         detail: impl Into<String>,
-        fix: &'static str,
+        fix: impl Into<Fix>,
     ) {
         let detail = detail.into();
-        self.add(id, title, if ok { Ok(detail) } else { Err((detail, fix)) });
+        self.add(id, title, if ok { Ok(detail) } else { Err((detail, fix.into())) });
     }
+}
+
+/// A check that failed or warns, with its fix; `run` only when devbox can run it.
+fn failed(id: &str, title: &str, result: &str, detail: &str, fix: &Fix) -> Value {
+    let mut check =
+        json!({"id": id, "title": title, "result": result, "detail": detail, "fix": fix.text});
+    if let Some(run) = &fix.run {
+        check["run"] = json!({"where": run.place.name(), "command": run.command, "safe": run.safe});
+    }
+    check
 }
 
 const VM_CHECKS: &str = r#"u="$1"; h=$(getent passwd "$u" | cut -d: -f6); uid=$(id -u "$u")
@@ -466,6 +608,8 @@ if [ -d "$h/dotfiles/.git" ]; then
 fi
 [ -s "$h/.local/state/devbox/kits.json" ] && echo "kits=$(head -c 65536 "$h/.local/state/devbox/kits.json" | tr -d '\n')"
 [ -s "$h/.local/state/devbox/dotfiles-check" ] && echo "dotfiles_check=$(head -n 20 "$h/.local/state/devbox/dotfiles-check" | tr '\n' '\037')"
+[ -s "$h/.local/state/devbox/dotfiles-waiting" ] && echo "dotfiles_waiting=$(head -n 20 "$h/.local/state/devbox/dotfiles-waiting" | tr '\n' '\037')"
+[ -s "$h/.local/state/devbox/broken-hooks" ] && echo "broken_hooks=$(head -n 20 "$h/.local/state/devbox/broken-hooks" | tr '\n' '\037')"
 true
 "#;
 
@@ -479,7 +623,7 @@ fn instance_checks(incus: &Incus, config: &Value, checks: &mut Checks) -> Option
             "The VM exists",
             false,
             format!("there is no instance {name}"),
-            "run `devbox up`",
+            Fix::up("", "creates it"),
         ),
         Some(found) => {
             checks.check(
@@ -487,7 +631,7 @@ fn instance_checks(incus: &Incus, config: &Value, checks: &mut Checks) -> Option
                 "The VM exists",
                 found.kind == "virtual-machine",
                 format!("{name}, {}", found.status.to_lowercase()),
-                "devbox needs a virtual machine, not a container",
+                format!("devbox needs a virtual machine, not a container: on the server, `devbox up --instance {name}-vm` creates one of devbox's beside it"),
             );
             let setting = |key: &str| {
                 found.expanded_config.get(key).map_or("(unset)", String::as_str).to_owned()
@@ -497,14 +641,17 @@ fn instance_checks(incus: &Incus, config: &Value, checks: &mut Checks) -> Option
                 "Its memory is saved when it sleeps",
                 setting("migration.stateful") == "true",
                 format!("migration.stateful = {}", setting("migration.stateful")),
-                "run `devbox up`",
+                Fix::up("", "sets it; it asks before it restarts the VM"),
             );
             checks.check(
                 "autostart",
                 "It does not start with the host",
                 setting("boot.autostart") == "false",
                 format!("boot.autostart = {}", setting("boot.autostart")),
-                "run `devbox up`: a VM that starts by itself is awake with nobody using it",
+                Fix::up(
+                    "",
+                    "turns it off: a VM that starts by itself is awake with nobody using it",
+                ),
             );
             let memory = found
                 .expanded_config
@@ -538,7 +685,7 @@ fn instance_checks(incus: &Incus, config: &Value, checks: &mut Checks) -> Option
                 "There is room on disk for its memory",
                 enough,
                 detail,
-                "run `devbox up`",
+                Fix::up("", "reserves it; it asks before it restarts the VM"),
             );
             // For information: snapshots take room in the pool, and devbox needs none of them.
             if let Ok(snapshots) = incus.snapshots(name) {
@@ -586,7 +733,7 @@ fn pool_check(incus: &Incus, config: &Value, name: &str, found: &Instance, check
             detail.push_str("\nthe VM is not put to sleep while its memory does not fit");
         }
         let fix = pool_help(incus, name, &pool);
-        checks.add("pool-space", TITLE, Err((detail, &fix)));
+        checks.add("pool-space", TITLE, Err((detail, fix)));
     } else if pool.space.known == crate::pool::Known::No {
         checks.skip("pool-space", TITLE, &pool.summary());
     } else if pool.space.known == crate::pool::Known::AtMost {
@@ -596,7 +743,7 @@ fn pool_check(incus: &Incus, config: &Value, name: &str, found: &Instance, check
 
 /// What helps with a pool that is nearly full: its largest snapshots and instances, and how
 /// this kind of pool is enlarged.
-fn pool_help(incus: &Incus, name: &str, pool: &crate::pool::Pool) -> String {
+fn pool_help(incus: &Incus, name: &str, pool: &crate::pool::Pool) -> Fix {
     use crate::pool::{Cap, gib};
     let largest = |mut sized: Vec<(String, u64)>| {
         sized.retain(|(_, bytes)| *bytes > 0);
@@ -606,14 +753,14 @@ fn pool_help(incus: &Incus, name: &str, pool: &crate::pool::Pool) -> String {
         (!named.is_empty()).then(|| named.join(", "))
     };
     let mut lines = Vec::new();
-    let snapshots = incus.snapshots(name).unwrap_or_default();
-    let sized = snapshots.into_iter().filter_map(|s| Some((s.name, s.size?))).collect();
-    match largest(sized) {
-        Some(list) => lines.push(format!(
-            "the largest snapshots of {name}: {list}; `incus snapshot delete {name} <snapshot>` deletes one"
+    let sized = sized_list(&snapshots_of(incus, name));
+    let biggest = sized_snapshots(&sized);
+    match (largest(sized), biggest) {
+        (Some(list), Some(first)) => lines.push(format!(
+            "the largest snapshots of {name}: {list}; on the server, `incus snapshot delete {name} {first}` deletes the largest (devbox needs none of them)"
         )),
-        None => lines.push(format!(
-            "`incus snapshot list {name}` lists its snapshots, and `incus snapshot delete {name} <snapshot>` deletes one"
+        _ => lines.push(format!(
+            "on the server, `incus snapshot list {name}` lists its snapshots, if it has any; devbox needs none of them"
         )),
     }
     let instances = incus.disk_usage().unwrap_or_default();
@@ -626,9 +773,10 @@ fn pool_help(incus: &Incus, name: &str, pool: &crate::pool::Pool) -> String {
         lines.push(format!("the largest instances in the pool: {list}"));
     }
     let mount = format!("/var/lib/incus/storage-pools/{}", pool.name);
+    let balance = format!("btrfs balance start -dusage=50 {mount}");
     if pool.space.cap == Some(Cap::Metadata) {
         lines.push(format!(
-            "btrfs has room in its data chunks and none for metadata: `btrfs balance start -dusage=50 {mount}` gives unused chunks back"
+            "btrfs has room in its data chunks and none for metadata: on the server, `{balance}` gives unused chunks back (it reads and writes for a while; nothing is lost)"
         ));
     }
     let in_file = pool.source.as_deref().filter(|source| {
@@ -640,18 +788,49 @@ fn pool_help(incus: &Incus, name: &str, pool: &crate::pool::Pool) -> String {
             "the pool is the file {file}, and the disk that file is on is what is full: make room on the host's disk"
         ),
         (Some(file), _) => format!(
-            "to enlarge it: the pool is the file {file}, and `incus storage set {} size={larger}GiB` grows it, if the disk that file is on has the room",
+            "to enlarge it: the pool is the file {file}, and on the server `incus storage set {} size={larger}GiB` grows it, if the disk that file is on has the room",
             pool.name
         ),
         (None, "btrfs") => format!(
-            "to enlarge it: `btrfs device add <device> {mount}` adds a disk, or enlarge its partition and run `btrfs filesystem resize max {mount}`"
+            "to enlarge it, with a new disk in the server (`lsblk` lists the disks; say it is /dev/sdb): `btrfs device add /dev/sdb {mount}`; or, after enlarging the pool's partition, `btrfs filesystem resize max {mount}`"
         ),
-        (None, "zfs") => "to enlarge it: `zpool add <zpool> <device>` adds a disk to its zpool, or enlarge the disk and run `zpool online -e <zpool> <device>`".to_owned(),
-        (None, "lvm") => "to enlarge it: `vgextend <volume group> <device>` adds a disk, then `lvextend -l +100%FREE <volume group>/<thin pool>`".to_owned(),
-        (None, "dir") => "it is a directory on the host's disk: make room there, or enlarge that disk".to_owned(),
+        (None, "zfs") => format!(
+            "to enlarge it, with a new disk in the server (`lsblk` lists the disks; say it is /dev/sdb): `zpool add {0} /dev/sdb`, where {0} is the zpool `zpool list` names",
+            pool.source.as_deref().unwrap_or(&pool.name)
+        ),
+        (None, "lvm") => format!(
+            "to enlarge it, with a new disk in the server (`lsblk` lists the disks; say it is /dev/sdb): `vgextend {0} /dev/sdb`, then `lvextend -l +100%FREE {0}/IncusThinPool`, where {0} is the volume group `vgs` names",
+            pool.source.as_deref().unwrap_or(&pool.name)
+        ),
+        (None, "dir") => "it is a directory on the server's disk: make room there (`du -xh / --max-depth=2 | sort -h | tail` shows what takes it), or enlarge that disk".to_owned(),
         (None, driver) => format!("enlarge it as its driver ({driver}) allows"),
     });
-    lines.join("\n")
+    let text = lines.join("\n");
+    // Giving unused chunks back loses nothing, and takes a while: devbox asks first.
+    if pool.space.cap == Some(Cap::Metadata) {
+        let mut fix = Fix::run(Place::Server, balance, false, "");
+        fix.text = text;
+        fix
+    } else {
+        Fix::say(text)
+    }
+}
+
+fn snapshots_of(incus: &Incus, name: &str) -> Vec<crate::incus::Snapshot> {
+    incus.snapshots(name).unwrap_or_default()
+}
+
+fn sized_list(snapshots: &[crate::incus::Snapshot]) -> Vec<(String, u64)> {
+    snapshots.iter().filter_map(|s| Some((s.name.clone(), s.size?))).collect()
+}
+
+/// The name of the largest snapshot, when sizes are known.
+fn sized_snapshots(sized: &[(String, u64)]) -> Option<String> {
+    sized
+        .iter()
+        .filter(|(_, bytes)| *bytes > 0)
+        .max_by_key(|(_, bytes)| *bytes)
+        .map(|(name, _)| name.clone())
 }
 
 fn host_checks(
@@ -667,7 +846,7 @@ fn host_checks(
             "Incus answers",
             Err((
                 error.to_string(),
-                "start Incus (`systemctl start incus`) and check that this user may use its socket",
+                Fix::run(Place::Server, "systemctl start incus", true, "starts it"),
             )),
         ),
     }
@@ -687,7 +866,7 @@ fn host_checks(
                 "The host config is valid",
                 Err((
                     error.to_string(),
-                    "run `devbox up`: it asks for the settings again and writes the config anew",
+                    Fix::up("", "asks for the settings again and writes the config anew"),
                 )),
             );
             None
@@ -698,7 +877,7 @@ fn host_checks(
                 "The host config is valid",
                 Err((
                     format!("{} is missing", paths.config().display()),
-                    "run `devbox up --domain <your domain>`",
+                    Fix::up("", "sets this host up, asking for the domain and the rest"),
                 )),
             );
             None
@@ -706,19 +885,26 @@ fn host_checks(
     };
     let private =
         system.metadata(&paths.secrets()).is_ok_and(|meta| meta.mode.trailing_zeros() >= 6);
-    checks.check(
-        "secrets",
-        "The secrets are valid and private",
-        existing_secrets(system, paths).is_some() && private,
-        paths.secrets().display().to_string(),
-        "run `devbox up` if they are missing; if others can read them, `devbox password wake` writes them again, private to the gateway",
-    );
+    let valid = existing_secrets(system, paths).is_some();
+    let secrets = paths.secrets().display().to_string();
+    let fix = if valid {
+        // Only the gateway, which owns the file, reads it.
+        Fix::run(
+            Place::Server,
+            format!("chmod 600 {secrets}"),
+            true,
+            "makes it private to the gateway again",
+        )
+    } else {
+        Fix::up("", "writes them; it asks for the wake password")
+    };
+    checks.check("secrets", "The secrets are valid and private", valid && private, secrets, fix);
     let config = config?;
     let instance = instance_checks(&incus, &config, checks);
     Some((config, instance))
 }
 
-fn public_checks(system: &dyn System, config: &Value, checks: &mut Checks) {
+fn public_checks(system: &dyn System, config: &Value, public: Option<&str>, checks: &mut Checks) {
     let (code, ssh) = (
         config["hosts"]["code"].as_str().unwrap_or_default(),
         config["hosts"]["ssh"].as_str().unwrap_or_default(),
@@ -731,7 +917,7 @@ fn public_checks(system: &dyn System, config: &Value, checks: &mut Checks) {
             "The editor's host is routed to the gateway",
             files::existing_router(&routes, code).is_some(),
             file,
-            "run `devbox up`",
+            Fix::up("", "writes the route"),
         );
     } else {
         checks.skip(
@@ -750,7 +936,7 @@ fn public_checks(system: &dyn System, config: &Value, checks: &mut Checks) {
                 || "no address".to_owned(),
                 |answer| answer.split_whitespace().next().unwrap_or_default().to_owned(),
             ),
-            "add a DNS record for the host that points at this server, like the one for the editor",
+            record_fix(host, public),
         );
     }
     match fetch(system, &format!("https://{code}/__devbox/health")) {
@@ -769,7 +955,7 @@ fn public_checks(system: &dyn System, config: &Value, checks: &mut Checks) {
             checks.add(
                 "health",
                 "The gateway is healthy, asked through the public host",
-                Err((problems.join("; "), "each problem names its part")),
+                Err((problems.join("; "), Fix::say("each problem names its part; `devbox status` on the server shows them too"))),
             );
         }
         None if super::behind_access(system, &format!("https://{code}/__devbox/health")) => checks.add(
@@ -777,7 +963,7 @@ fn public_checks(system: &dyn System, config: &Value, checks: &mut Checks) {
             "The gateway is healthy, asked through the public host",
             Err((
                 format!("https://{code}/__devbox/health is behind Cloudflare Access: its sign-in page answers"),
-                "in Cloudflare Zero Trust, add an Access application for the host's /__devbox/health with a Bypass policy (Everyone); the editor stays behind Access",
+                Fix::say(format!("in Cloudflare Zero Trust, Access, Applications: add a self-hosted application for {code} with the path __devbox/health, and give it a policy with the action Bypass for Everyone; the editor stays behind Access")),
             )),
         ),
         None => checks.add(
@@ -785,14 +971,60 @@ fn public_checks(system: &dyn System, config: &Value, checks: &mut Checks) {
             "The gateway is healthy, asked through the public host",
             Err((
                 format!("https://{code}/__devbox/health does not answer"),
-                "check DNS, Traefik's route and that Traefik reaches the gateway",
+                Fix::say(format!(
+                    "the checks above say whether {code} resolves and is routed; on the server, `curl {}/__devbox/health` answers when the gateway runs, and then Traefik does not reach it",
+                    local(config["gateway"]["listen"].as_str().unwrap_or_default()).unwrap_or_else(|| "http://127.0.0.1:8080".to_owned())
+                )),
             )),
         ),
     }
 }
 
+/// What to add at the DNS provider for `host`, with the address when it is known.
+fn record_fix(host: &str, public: Option<&str>) -> Fix {
+    Fix::say(record_words(host, public))
+}
+
+/// What to add at the DNS provider for `host`, in words.
+pub(super) fn record_words(host: &str, public: Option<&str>) -> String {
+    match public {
+        Some(address) => format!(
+            "at your DNS provider: an A record for {host} with the address {address}, DNS only (not proxied); if that address changes, a DDNS updater keeps the record current"
+        ),
+        None => format!(
+            "at your DNS provider: an A record for {host} with this server's public address (https://api.ipify.org, opened on the server's network, shows it), DNS only (not proxied)"
+        ),
+    }
+}
+
+/// This server's address on its own network, where the router forwards to: the source address of
+/// its route to the internet.
+pub(super) fn lan_address(system: &dyn System) -> Option<String> {
+    let route =
+        Command::new("ip", ["-4", "route", "get", "1.1.1.1"]).timeout(Duration::from_secs(5));
+    let output = system.run(&route).ok().filter(crate::system::Output::success)?;
+    let text = output.text();
+    let mut words = text.split_whitespace();
+    words.find(|word| *word == "src")?;
+    let address = words.next()?.to_owned();
+    address.parse::<std::net::Ipv4Addr>().is_ok().then_some(address)
+}
+
+/// What the router is told to forward, with this server's address on its network when it is
+/// known.
+pub(super) fn forward_words(lan: Option<&str>, port: &str) -> String {
+    match lan {
+        Some(address) => format!(
+            "on your router's port forwarding page, forward TCP port 22 (external) to {address} port {port} (this server, where the gateway listens)"
+        ),
+        None => format!(
+            "on your router's port forwarding page, forward TCP port 22 (external) to this server's port {port} (`hostname -I` on the server shows its address)"
+        ),
+    }
+}
+
 /// This server's address on the internet, as a service out there sees it.
-fn public_address(system: &dyn System) -> Option<String> {
+pub(super) fn public_address(system: &dyn System) -> Option<String> {
     let curl =
         Command::new("curl", ["--silent", "--fail", "--max-time", "10", "https://api.ipify.org"])
             .timeout(Duration::from_secs(15));
@@ -804,11 +1036,17 @@ fn public_address(system: &dyn System) -> Option<String> {
 /// What only the internet sees (ARCHITECTURE.md § Setup): the SSH host's record points at this
 /// server's public address, and port 22 there is the gateway (the router forwards it to port
 /// 2222), which answers with the host key the owner's computers pin.
-fn outside_checks(system: &dyn System, paths: &Paths, config: &Value, checks: &mut Checks) {
+fn outside_checks(
+    system: &dyn System,
+    paths: &Paths,
+    config: &Value,
+    public: Option<&str>,
+    checks: &mut Checks,
+) {
     let host = config["hosts"]["ssh"].as_str().unwrap_or_default();
     let title_dns = format!("{host} points at this server's public address");
     let title_ssh = format!("{host} port 22 is the gateway, from the internet");
-    let Some(public) = public_address(system) else {
+    let Some(public) = public.map(str::to_owned) else {
         let why = "this server's public address could not be found (https://api.ipify.org does not answer)";
         checks.skip("dns-public", &title_dns, why);
         checks.skip("ssh-public", &title_ssh, why);
@@ -831,16 +1069,13 @@ fn outside_checks(system: &dyn System, paths: &Paths, config: &Value, checks: &m
             &title_dns,
             Err((
                 format!("it points at {address}; this server's public address is {public}"),
-                "point the record at the public address, DNS only (not proxied), and keep it current with DDNS",
+                Fix::say(format!("at your DNS provider: change the A record for {host} to {public}, DNS only (not proxied); if that address changes, a DDNS updater keeps the record current")),
             )),
         ),
         None => checks.add(
             "dns-public",
             &title_dns,
-            Err((
-                "it has no address".to_owned(),
-                "add the DNS record, DNS only (not proxied), for this server's public address",
-            )),
+            Err(("it has no address".to_owned(), record_fix(host, Some(&public)))),
         ),
     }
     let ours = read(system, &paths.gateway_ssh().join("host_ed25519_key.pub"))
@@ -866,15 +1101,26 @@ fn outside_checks(system: &dyn System, paths: &Paths, config: &Value, checks: &m
             &title_ssh,
             Err((
                 format!("{public}:22 answers with another host key than the gateway's"),
-                "forward TCP port 22 on the router to this host's port 2222 (the gateway), not to port 22",
+                Fix::say(format!(
+                    "{}, not to port 22",
+                    forward_words(lan_address(system).as_deref(), &gateway_port(config))
+                )),
             )),
         ),
         (None, _) => checks.skip(
             "ssh-public",
             &title_ssh,
-            &format!("{public}:22 does not answer from this server, which is what a router that does not let a host reach its own public address does; check from elsewhere: `ssh devbox` from your computer, off this network"),
+            &format!("{public}:22 does not answer from this server, which is what a router that does not let a host reach its own public address does; check from elsewhere: `ssh-keyscan -p 22 {host}` on a computer off this network (a phone's hotspot) prints the gateway's key"),
         ),
     }
+}
+
+/// The gateway's SSH port on this server, from its listen address.
+fn gateway_port(config: &Value) -> String {
+    config["gateway"]["ssh_listen"]
+        .as_str()
+        .and_then(|listen| listen.rsplit_once(':').map(|(_, port)| port.to_owned()))
+        .unwrap_or_else(|| "2222".to_owned())
 }
 
 /// SSH, as seen from inside the VM: it lets the gateway's own key in, and is the VM the
@@ -901,7 +1147,7 @@ fn ssh_checks(
         } else {
             "the VM has another key than the gateway's"
         },
-        "run `devbox up`: it puts the gateway's key into the VM",
+        Fix::up("", "puts the gateway's key into the VM"),
     );
     let recorded = config["vm"]["ssh_host_key"].as_str().unwrap_or_default();
     checks.check(
@@ -909,7 +1155,7 @@ fn ssh_checks(
         "The VM's SSH host key is the one the gateway connects to",
         !recorded.is_empty() && host_key == recorded,
         if recorded.is_empty() { "none is recorded" } else if host_key == recorded { "recorded in the host config" } else { "the VM has another host key than the recorded one" },
-        "run `devbox up` if the VM was rebuilt: it records the VM's host key again; if it was not, find out why the key changed",
+        Fix::up("", "records the VM's host key again, which is right when the VM was rebuilt; if it was not, find out first why its key changed (`journalctl -u ssh` in the VM)"),
     );
 }
 
@@ -933,7 +1179,7 @@ fn agent_checks<'a>(
             &format!("{agent} is installed"),
             value(&format!("agent_{agent}")) == "yes",
             value(&format!("agent_{agent}")),
-            "run `devbox up` again",
+            Fix::up("", "installs it again"),
         );
         if agent == "claude" && value("agent_claude") == "yes" {
             let signed_in = value("login_claude") == "yes";
@@ -957,11 +1203,11 @@ fn agent_checks<'a>(
             (true, None) => Ok("gh is signed in".to_owned()),
             (true, Some(why)) => Err((
                 format!("the host's GitHub token is not enough: {why}"),
-                "run `devbox up` on a terminal: it asks for a new token and gives it to the VM",
+                Fix::up("", "asks for a new token and gives it to the VM"),
             )),
             (false, _) => Err((
                 "gh is not signed in".to_owned(),
-                "run `devbox up` on a terminal: it asks for a token when the host has none; or in the VM: `gh auth login --scopes workflow`",
+                Fix::up("", "asks for a token when the server has none, and gives it to the VM"),
             )),
         },
     );
@@ -970,14 +1216,23 @@ fn agent_checks<'a>(
         "Commits have an author",
         value("git_author") == "yes",
         if value("git_author") == "yes" { "set" } else { "git has no user.email" },
-        "in the VM: `git config --global user.email <address>`, or put it in your dotfiles' gitconfig",
+        if signed_in {
+            Fix::run(
+                Place::Vm,
+                r#"git config --global user.email "$(gh api user --jq '"\(.id)+\(.login)@users.noreply.github.com"')""#,
+                true,
+                "gives your commits the address GitHub keeps for them, as `devbox up` does; a user.email in your dotfiles' gitconfig wins over it",
+            )
+        } else {
+            Fix::say("sign gh in first (the check above); then `devbox doctor --fix` gives your commits the address GitHub keeps for them")
+        },
     );
     checks.check(
         "docker",
         "Docker runs, without sudo",
         value("docker") == "yes",
         value("docker"),
-        "run `devbox up` again; in the VM: `sudo systemctl status docker`",
+        Fix::run(Place::VmRoot, "sudo systemctl restart docker", false, "starts it again (containers that run stop for a moment); `sudo systemctl status docker` says why it stopped"),
     );
     checks.check(
         "browser",
@@ -988,7 +1243,12 @@ fn agent_checks<'a>(
         } else {
             "playwright-cli is not installed"
         },
-        "in the VM: `sudo bash /var/lib/devbox-install/install.sh` shows why it fails",
+        Fix::run(
+            Place::VmRoot,
+            "sudo bash /var/lib/devbox-install/install.sh",
+            false,
+            "installs it again and shows why when it fails (a few minutes)",
+        ),
     );
 }
 
@@ -999,18 +1259,6 @@ fn vm_checks(
     instance: Option<&Instance>,
     checks: &mut Checks,
 ) {
-    const TITLES: [(&str, &str, &str); 2] = [
-        (
-            "code_server",
-            "code-server runs",
-            "in the VM: `sudo systemctl status code-server@<user>`; `devbox up` installs it again",
-        ),
-        (
-            "context_timer",
-            "The developer context is refreshed on a timer",
-            "in the VM: `systemctl --user enable --now devbox-context.timer`",
-        ),
-    ];
     let record = remembered(system, paths);
     let user = super::vm_user(config, &record);
     let (name, user) = (config["instance"].as_str().unwrap_or_default(), user.as_deref());
@@ -1039,9 +1287,27 @@ fn vm_checks(
     let found: std::collections::BTreeMap<&str, &str> =
         ran.stdout.lines().filter_map(|line| line.split_once('=')).collect();
     let value = |key: &str| found.get(key).copied().unwrap_or_default();
-    for (key, title, fix) in TITLES {
-        checks.check(&key.replace('_', "-"), title, value(key) == "active", value(key), fix);
-    }
+    checks.check(
+        "code-server",
+        "code-server runs",
+        value("code_server") == "active",
+        value("code_server"),
+        Fix::run(
+            Place::VmRoot,
+            format!("sudo systemctl restart code-server@{user}"),
+            true,
+            &format!(
+                "starts it again; `sudo systemctl status code-server@{user}` says why it stopped"
+            ),
+        ),
+    );
+    checks.check(
+        "context-timer",
+        "The developer context is refreshed on a timer",
+        value("context_timer") == "active",
+        value("context_timer"),
+        Fix::run(Place::Vm, "systemctl --user enable --now devbox-context.timer", true, ""),
+    );
     agent_checks(system, config, &value, checks);
     ssh_checks(system, paths, config, (value("gateway_key"), value("host_key")), checks);
     checks.check(
@@ -1049,17 +1315,17 @@ fn vm_checks(
         "The repositories have been synced",
         !value("sync").is_empty(),
         if value("sync").is_empty() { "never" } else { value("sync") },
-        "in the VM: `devbox sync`",
+        Fix::run(Place::Vm, "devbox sync", true, "updates them and keeps every local change"),
     );
     checks.check(
         "context",
         "The developer context has been written",
         !value("context").is_empty(),
         if value("context").is_empty() { "never" } else { value("context") },
-        "in the VM: `devbox context`",
+        Fix::run(Place::Vm, "devbox context", true, "writes it"),
     );
     match value("dotfiles").split_once(' ') {
-        Some((changed, unpushed)) => checks.check("dotfiles", "The dotfiles are committed and pushed", changed == "0" && unpushed == "0", format!("{changed} uncommitted file(s), {unpushed} unpushed commit(s)"), "in the VM: commit and push in ~/dotfiles, so a rebuilt devbox starts from the same setup"),
+        Some((changed, unpushed)) => checks.check("dotfiles", "The dotfiles are committed and pushed", changed == "0" && unpushed == "0", format!("{changed} uncommitted file(s), {unpushed} unpushed commit(s)"), "in the VM: `git -C ~/dotfiles status` lists what is not committed and `git -C ~/dotfiles log @{u}..` what is not pushed; commit and push them, so that a rebuilt devbox starts from the same setup"),
         None => checks.skip("dotfiles", "The dotfiles are committed and pushed", "there are no dotfiles in the VM"),
     }
     let behind = value("dotfiles_behind");
@@ -1069,20 +1335,38 @@ fn vm_checks(
             "The dotfiles in the VM are the newest",
             behind == "0",
             format!("{behind} commit(s) behind"),
-            "in the VM: `devbox sync`, which says why when it cannot update ~/dotfiles",
+            Fix::run(
+                Place::Vm,
+                "devbox sync",
+                true,
+                "updates ~/dotfiles, and says why when it cannot",
+            ),
         );
     }
-    if config["metrics"]["key"].is_string() {
-        metrics_check(&Incus::new(system, &paths.incus_socket), name, checks);
+    if let Some(key) = config["metrics"]["key"].as_str() {
+        metrics_check(&Incus::new(system, &paths.incus_socket), name, key, checks);
     }
     kit_checks(value("kits"), checks);
+    dotfiles_checks(config, &record, &found, checks);
+}
+
+/// The dotfiles and agents as the VM's checks found them: problems in the dotfiles, whether
+/// Claude Code reads the owner's instructions, what waits for `devbox up` on the server, and hook
+/// entries that run a file that is gone (warnings).
+fn dotfiles_checks(
+    config: &Value,
+    record: &Value,
+    found: &std::collections::BTreeMap<&str, &str>,
+    checks: &mut Checks,
+) {
+    let value = |key: &str| found.get(key).copied().unwrap_or_default();
     let problems: Vec<&str> =
         value("dotfiles_check").split('\u{1f}').filter(|p| !p.trim().is_empty()).collect();
     if !problems.is_empty() {
         checks.add(
             "dotfiles-check",
             "The dotfiles are as devbox reads them",
-            Err((problems.join("\n"), "in the VM: `devbox dotfiles check` says each problem; fix them in the dotfiles and push")),
+            Err((problems.join("\n"), Fix::say("in the VM: `devbox dotfiles check` names each problem with its file; fix them in ~/dotfiles, commit and push"))),
         );
     }
     let rules = value("agent_rules");
@@ -1096,7 +1380,42 @@ fn vm_checks(
             } else {
                 "~/.claude/CLAUDE.md does not name them"
             },
-            "run `devbox up --dotfiles <url>`",
+            Fix::run(Place::Vm, "devbox agents", true, "writes ~/.claude/CLAUDE.md with them"),
+        );
+    }
+    let waiting: Vec<&str> =
+        value("dotfiles_waiting").split('\u{1f}').filter(|p| !p.trim().is_empty()).collect();
+    if !waiting.is_empty() {
+        let url = config["provision"]["dotfiles"].as_str().or(record["dotfiles"].as_str());
+        let fix = match url {
+            Some(url) => Fix::up(
+                &format!("--dotfiles {url}"),
+                "applies them; the rest of the dotfiles is applied by every sync",
+            ),
+            None => Fix::say(
+                "on the server: `devbox up` with --dotfiles and your dotfiles' clone URL applies them",
+            ),
+        };
+        checks.warn(
+            "dotfiles-waiting",
+            "What the dotfiles ask for is applied",
+            &format!("waits for devbox up on the server: {}", waiting.join("; ")),
+            &fix,
+        );
+    }
+    let broken: Vec<&str> =
+        value("broken_hooks").split('\u{1f}').filter(|p| !p.trim().is_empty()).collect();
+    if !broken.is_empty() {
+        checks.warn(
+            "agent-hooks",
+            "Every agent hook runs a file that is there",
+            &broken.join("\n"),
+            &Fix::run(
+                Place::Vm,
+                "devbox agents --remove-broken-hooks",
+                false,
+                "takes them out (they are your entries, so devbox asks first); or put the files back. An agent fails on such a hook at every turn",
+            ),
         );
     }
 }
@@ -1111,23 +1430,24 @@ fn kit_checks(state: &str, checks: &mut Checks) {
         let line = crate::kits::line(kit);
         match kit["problem"].as_str() {
             None => checks.add("kit", &title, Ok(line)),
-            Some(_) => checks.0.push(json!({
-                "id": "kit",
-                "title": title,
-                "result": "warn",
-                "detail": line,
-                "fix": if kit["version"].is_string() {
-                    "nothing at once: its last good copy is used; in the VM, `devbox sync` fetches it again"
-                } else {
-                    "in the VM: `devbox dotfiles check` says why it cannot be fetched; fix [kits] in the dotfiles' devbox.toml"
-                },
-            })),
+            Some(_) if kit["version"].is_string() => checks.warn(
+                "kit",
+                &title,
+                &line,
+                &Fix::run(Place::Vm, "devbox sync", true, "fetches it again; until then its last good copy is used"),
+            ),
+            Some(_) => checks.warn(
+                "kit",
+                &title,
+                &line,
+                &Fix::say("in the VM: `devbox dotfiles check` says why it cannot be fetched; fix its line under [kits] in ~/dotfiles/devbox.toml, commit and push"),
+            ),
         }
     }
 }
 
 /// The metrics agent, on a host with a hub's key: it runs, and answers with the pinned version.
-fn metrics_check(incus: &Incus, name: &str, checks: &mut Checks) {
+fn metrics_check(incus: &Incus, name: &str, key: &str, checks: &mut Checks) {
     use crate::metrics::{PORT, VERSION, banner_version};
     let title = format!("The metrics agent runs and answers as version {VERSION}");
     let Some(live) = super::vm::metrics_state(incus, name) else {
@@ -1135,34 +1455,50 @@ fn metrics_check(incus: &Incus, name: &str, checks: &mut Checks) {
         return;
     };
     let value = |name: &str| live.get(name).map_or("", String::as_str);
-    let again = "run `devbox up --metrics-key <the hub's public key>` again: it installs the agent";
+    let again = || {
+        Fix::say(format!(
+            "on the server: `devbox up --metrics-key '{key}'` installs the agent again"
+        ))
+    };
     let result = if !value("taken").is_empty() {
-        Err((super::vm::metrics_taken(value("taken")), again))
+        Err((super::vm::metrics_taken(value("taken")), again()))
     } else if value("unit") != "yes" {
         Err((
             "it is not installed in the VM".to_owned(),
-            "run `devbox up --no-metrics`, then `devbox up --metrics-key <the hub's public key>`: it installs the agent anew",
+            Fix::say(format!(
+                "on the server: `devbox up --no-metrics`, then `devbox up --metrics-key '{key}'`: it installs the agent anew"
+            )),
         ))
     } else if value("version").is_empty() {
         Err((
             "the agent has not been downloaded yet".to_owned(),
-            "in the VM: `devbox maintain --force` downloads it again and says why when it cannot",
+            Fix::run(
+                Place::Vm,
+                "devbox maintain --force",
+                true,
+                "downloads it again and says why when it cannot",
+            ),
         ))
     } else if value("active") != "active" {
         Err((
             format!("devbox-metrics.service is {}", value("active")),
-            "in the VM: `journalctl -u devbox-metrics` says why",
+            Fix::say("in the VM: `journalctl -u devbox-metrics` says why"),
         ))
     } else {
         match banner_version(value("banner")) {
             Some(VERSION) => Ok(format!("devbox-metrics.service, on port {PORT}")),
             Some(other) => Err((
                 format!("it answers as version {other}"),
-                "it is brought to this release's version when the VM next sleeps; at once, in the VM: `devbox maintain --force`",
+                Fix::run(
+                    Place::Vm,
+                    "devbox maintain --force",
+                    true,
+                    "brings it to this release's version at once; otherwise that happens when the VM next sleeps",
+                ),
             )),
             None => Err((
                 format!("it runs and does not answer on port {PORT}"),
-                "in the VM: `journalctl -u devbox-metrics` says why",
+                Fix::say("in the VM: `journalctl -u devbox-metrics` says why"),
             )),
         }
     };
@@ -1197,7 +1533,7 @@ fn firewall_check(system: &dyn System, config: &Value, checks: &mut Checks) {
             title,
             !change.changed,
             format!("{}: {}", manager.describe(), change.summary),
-            "run `devbox up`: it puts the rule in force",
+            Fix::up("", "puts the rule in force"),
         ),
         Err(error) => checks.skip("firewall", title, &error.to_string()),
     }
@@ -1223,9 +1559,30 @@ fn host_shell_checks(system: &dyn System, paths: &Paths, config: &Value, checks:
         })
     });
     match answered {
-        Some(key) if key == pinned => checks.add("host-shell-sshd", &title, Ok(format!("{address} answers"))),
-        Some(_) => checks.add("host-shell-sshd", &title, Err((format!("{address} answers with another host key"), "run `devbox up`: it records this host's key again"))),
-        None => checks.add("host-shell-sshd", &title, Err((format!("nothing answers SSH on {address}"), "start OpenSSH's server on this host (`systemctl enable --now ssh`), listening on 127.0.0.1:22"))),
+        Some(key) if key == pinned => {
+            checks.add("host-shell-sshd", &title, Ok(format!("{address} answers")));
+        }
+        Some(_) => checks.add(
+            "host-shell-sshd",
+            &title,
+            Err((
+                format!("{address} answers with another host key"),
+                Fix::up("--host-shell", "records this server's key again"),
+            )),
+        ),
+        None => checks.add(
+            "host-shell-sshd",
+            &title,
+            Err((
+                format!("nothing answers SSH on {address}"),
+                Fix::run(
+                    Place::Server,
+                    "systemctl enable --now ssh",
+                    false,
+                    &format!("starts OpenSSH's server, which the host shell reaches on {address}"),
+                ),
+            )),
+        ),
     }
     let Some(account) = account(system, user) else {
         checks.add(
@@ -1233,7 +1590,10 @@ fn host_shell_checks(system: &dyn System, paths: &Paths, config: &Value, checks:
             &format!("The user {user} is on this host"),
             Err((
                 "there is no such user".to_owned(),
-                "run `devbox up --host-shell --host-user <your user>`",
+                match system.env("SUDO_USER").filter(|u| !u.is_empty() && u != "root") {
+                    Some(you) => Fix::up(&format!("--host-shell --host-user {you}"), "logs in as you, the user who ran it"),
+                    None => Fix::say("on the server: `devbox up --host-shell --host-user` followed by the user you log in to the server with (`whoami` shows it), never root"),
+                },
             )),
         );
         return;
@@ -1251,7 +1611,7 @@ fn host_shell_checks(system: &dyn System, paths: &Paths, config: &Value, checks:
                 file.display()
             )
         },
-        "run `devbox up --host-shell`: it puts the block back",
+        Fix::up("--host-shell", "puts the block back"),
     );
     checks.check(
         "host-shell-rex",
@@ -1262,7 +1622,7 @@ fn host_shell_checks(system: &dyn System, paths: &Paths, config: &Value, checks:
         } else {
             "Rex or its server for this user is not there"
         },
-        "run `devbox up --host-shell`: it installs Rex and starts the server",
+        Fix::up("--host-shell", "installs Rex and starts its server"),
     );
     let keys = super::ssh::host_keys_listed(system, paths);
     checks.check(
@@ -1270,7 +1630,7 @@ fn host_shell_checks(system: &dyn System, paths: &Paths, config: &Value, checks:
         &format!("A key may reach this host as {SSH_USER}@"),
         !keys.is_empty(),
         format!("{} key(s) in {}", keys.len(), paths.host_authorized_keys().display()),
-        "add the Rex app's key: `devbox ssh keys --host add '<public key>'`",
+        Fix::up("--host-shell", &format!("asks for the Rex app's key: in the Rex app, add a server with Host {}, Port 22, User {}, and copy its public key", config["hosts"]["ssh"].as_str().unwrap_or_default(), super::host_shell::SSH_USER)),
     );
 }
 
@@ -1281,8 +1641,9 @@ pub fn doctor(system: &dyn System, options: &StatusOptions) -> DoctorReport {
     let mut checks = Checks(Vec::new());
     if let Some((config, instance)) = host_checks(system, paths, &mut checks) {
         firewall_check(system, &config, &mut checks);
-        public_checks(system, &config, &mut checks);
-        outside_checks(system, paths, &config, &mut checks);
+        let public = public_address(system);
+        public_checks(system, &config, public.as_deref(), &mut checks);
+        outside_checks(system, paths, &config, public.as_deref(), &mut checks);
         if config["host_shell"].is_object() {
             host_shell_checks(system, paths, &config, &mut checks);
         }
@@ -1291,6 +1652,65 @@ pub fn doctor(system: &dyn System, options: &StatusOptions) -> DoctorReport {
     let ok = !checks.0.iter().any(|check| check["result"] == json!("fail"));
     DoctorReport(json!({"v": 1, "ok": ok, "checks": checks.0}))
 }
+
+/// Runs the fix of one check of a [`DoctorReport`], when it has one devbox runs itself (`run`) and
+/// it is not `devbox up` (which [`crate::commands::doctor`] runs through its own flow): on the
+/// server as root, or in the VM as the owner's user or as root. `Ok` is the end of what it
+/// printed; `Err` says why it did not work.
+///
+/// # Errors
+///
+/// When it cannot be run, or fails.
+pub fn run_fix(
+    system: &dyn System,
+    options: &StatusOptions,
+    check: &Value,
+) -> Result<String, String> {
+    let run = &check["run"];
+    let command = run["command"].as_str().ok_or("this check has nothing devbox runs")?;
+    let tail = |stdout: &str, stderr: &str| {
+        let text = format!("{stdout}{stderr}");
+        text.lines().rfind(|l| !l.trim().is_empty()).unwrap_or_default().trim().to_owned()
+    };
+    match run["where"].as_str() {
+        Some("server") => {
+            let ran = system
+                .run(&Command::new("sh", ["-c", command]).timeout(Duration::from_secs(1800)))
+                .map_err(|e| format!("it could not be run: {e}"))?;
+            let said = tail(&String::from_utf8_lossy(&ran.stdout), &ran.error_text());
+            if ran.success() { Ok(said) } else { Err(said) }
+        }
+        Some(place @ ("vm" | "vm-root")) => {
+            let paths = &options.paths;
+            let config = existing_config(system, paths).ok_or("this host is not set up")?;
+            let record = remembered(system, paths);
+            let user = super::vm_user(&config, &record).ok_or("the VM has no user of devbox's")?;
+            let name = config["instance"].as_str().unwrap_or_default();
+            let words = if place == "vm" {
+                ["sh", "-c", AS_USER, "sh", user.as_str(), command].map(str::to_owned).to_vec()
+            } else {
+                let root = command.strip_prefix("sudo ").unwrap_or(command);
+                ["sh", "-c", root].map(str::to_owned).to_vec()
+            };
+            let exec = Exec {
+                command: words,
+                timeout: Some(Duration::from_secs(1800)),
+                ..Exec::default()
+            };
+            let ran = Incus::new(system, &paths.incus_socket)
+                .exec(name, &exec)
+                .map_err(|e| format!("nothing can be run in the VM right now: {e}"))?;
+            let said = tail(&ran.stdout, &ran.stderr);
+            if ran.code == 0 { Ok(said) } else { Err(said) }
+        }
+        _ => Err("this check has nothing devbox runs".to_owned()),
+    }
+}
+
+/// Runs a command (`$2`) in the VM as its user (`$1`), with their home, runtime directory and the
+/// PATH their shells have.
+const AS_USER: &str = r#"u="$1"; h=$(getent passwd "$u" | cut -d: -f6); uid=$(id -u "$u")
+cd "$h" && exec sudo -u "$u" -H env "XDG_RUNTIME_DIR=/run/user/$uid" "PATH=$h/.local/bin:$h/.cargo/bin:/usr/local/bin:/usr/bin:/bin" sh -c "$2""#;
 
 /// The checks as a list people read: what passed, what failed and how to fix it.
 pub(crate) fn render_doctor(report: &Value) -> String {

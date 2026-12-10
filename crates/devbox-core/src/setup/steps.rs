@@ -1512,7 +1512,7 @@ fn gateway_service(c: &Context, host: &Host, desired: &Desired, gateway_toml: &s
 }
 
 /// What devbox cannot do itself: the router and DNS. `devbox doctor` checks both from outside.
-fn outside(desired: &Desired) -> Step {
+fn outside(system: &dyn crate::system::System, desired: &Desired) -> Step {
     let mut step = Step::new(11, "From the internet");
     let port = desired.config["gateway"]["ssh_listen"]
         .as_str()
@@ -1521,12 +1521,12 @@ fn outside(desired: &Desired) -> Step {
         step.say("SSH is turned off on this host: nothing to forward. `devbox up --ssh-port 2222` turns it on");
         return step;
     };
+    let lan = super::inspect::lan_address(system);
+    let public = super::inspect::public_address(system);
+    step.say(format!("left to you: {}", super::inspect::forward_words(lan.as_deref(), &port)));
     step.say(format!(
-        "left to you: on your router, forward TCP port 22 to this host's port {port}"
-    ));
-    step.say(format!(
-        "left to you: a DNS record {} for your public address, DNS only (not proxied); if that address changes, keep the record current with DDNS",
-        desired.ssh_host
+        "left to you: {}",
+        super::inspect::record_words(&desired.ssh_host, public.as_deref())
     ));
     step.say("then `devbox doctor` checks both from outside, and `devbox ssh status` shows the host key your computers pin");
     step
@@ -1691,7 +1691,7 @@ pub(crate) fn plan(c: &Context) -> Result<Plan, SetupError> {
     let service = gateway_service(c, &host, &desired, &gateway);
     let routing = routing(c, &host, &desired)?;
     let firewall = firewall(c, &host, &desired)?;
-    let outside = outside(&desired);
+    let outside = outside(c.system, &desired);
 
     let health = format!("https://{}/__devbox/health", desired.code_host);
     let mut monitor = Step::new(12, "Monitors");

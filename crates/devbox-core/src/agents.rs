@@ -618,30 +618,14 @@ fn qa(system: &dyn System, home: &Path, off: bool, done: &mut Applied) {
 /// line, for `devbox doctor` and `devbox status`: devbox does not remove what it did not add.
 pub const BROKEN_HOOKS: &str = ".local/state/devbox/broken-hooks";
 
-/// The hooks devbox registers: its own for each agent with hooks, and the owner's
-/// `[agents] hooks`, merged into each agent's settings next to what is there.
-fn hooks(system: &dyn System, setup: &Setup<'_>, done: &mut Applied) {
-    let theirs: Vec<Hook> = setup
-        .agents
-        .hooks
-        .iter()
-        .map(|h: &DotfilesHook| Hook {
-            event: h.event.clone(),
-            matcher: h.matcher.clone().unwrap_or_default(),
-            command: format!("'{}'", setup.dotfiles.join(&h.run).display()),
-            timeout: u64::try_from(h.timeout).unwrap_or(60),
-        })
-        .collect();
-    // A hook of the dotfiles whose program is not there is not registered: an agent would fail on
-    // it at every turn. (`devbox dotfiles check` names it as a problem.)
-    let (theirs, missing): (Vec<Hook>, Vec<Hook>) =
-        theirs.into_iter().partition(|hook| missing_file(system, setup.home, &hook.command).is_none());
-    for hook in missing {
-        done.notes.push(format!(
-            "the dotfiles' hook {} is not there: it is not registered",
-            hook.command
-        ));
-    }
+/// The kits' hooks, with the index of the kit each comes from: those whose file is there, and
+/// that no later kit and none of the dotfiles' (`theirs`) registers too.
+fn kit_hooks(
+    system: &dyn System,
+    setup: &Setup<'_>,
+    theirs: &[Hook],
+    done: &mut Applied,
+) -> Vec<(usize, Hook)> {
     // The kits' hooks, for Claude Code (the one agent version 1 of the format knows). One that
     // the owner's dotfiles register too, or a later kit, is left to them: it runs once.
     let same = |a: &Hook, b: &Hook| {
@@ -680,6 +664,35 @@ fn hooks(system: &dyn System, setup: &Setup<'_>, done: &mut Applied) {
             }
         }
     }
+    from_kits
+}
+
+/// The hooks devbox registers: its own for each agent with hooks, and the owner's
+/// `[agents] hooks`, merged into each agent's settings next to what is there.
+fn hooks(system: &dyn System, setup: &Setup<'_>, done: &mut Applied) {
+    let theirs: Vec<Hook> = setup
+        .agents
+        .hooks
+        .iter()
+        .map(|h: &DotfilesHook| Hook {
+            event: h.event.clone(),
+            matcher: h.matcher.clone().unwrap_or_default(),
+            command: format!("'{}'", setup.dotfiles.join(&h.run).display()),
+            timeout: u64::try_from(h.timeout).unwrap_or(60),
+        })
+        .collect();
+    // A hook of the dotfiles whose program is not there is not registered: an agent would fail on
+    // it at every turn. (`devbox dotfiles check` names it as a problem.)
+    let (theirs, missing): (Vec<Hook>, Vec<Hook>) = theirs
+        .into_iter()
+        .partition(|hook| missing_file(system, setup.home, &hook.command).is_none());
+    for hook in missing {
+        done.notes.push(format!(
+            "the dotfiles' hook {} is not there: it is not registered",
+            hook.command
+        ));
+    }
+    let from_kits = kit_hooks(system, setup, &theirs, done);
     let kit_commands: Vec<String> = from_kits.iter().map(|(_, h)| h.command.clone()).collect();
     let record_path = setup.home.join(".local/state/devbox/agent-hooks.json");
     let mut record: Value = system
@@ -772,6 +785,59 @@ pub struct Merged {
     pub broken: Vec<String>,
 }
 
+/// The owner's hook entries (`event`, `matcher`, `command`) whose program or script is gone,
+/// said for people.
+fn broken_of(
+    path: &Path,
+    owners: &[(String, String, String)],
+    gone: &dyn Fn(&str) -> Option<PathBuf>,
+) -> Vec<String> {
+    let mut broken = Vec::new();
+    for (event, matcher, command) in owners {
+        if let Some(file) = gone(command) {
+            let on =
+                if matcher.is_empty() { event.clone() } else { format!("{event} ({matcher})") };
+            broken.push(format!(
+                "{}: the {on} hook {command} runs {}, which is not there",
+                path.display(),
+                file.display()
+            ));
+        }
+    }
+    broken
+}
+
+/// An agent's settings file as JSON: `{}` when it is not there or empty.
+fn settings_of(path: &Path, data: Option<&[u8]>) -> Result<Value, String> {
+    match data {
+        Some(data) if !data.iter().all(u8::is_ascii_whitespace) => {
+            match serde_json::from_slice(data) {
+                Ok(value @ Value::Object(_)) => Ok(value),
+                _ => Err(format!(
+                    "{} is not a JSON object: devbox's hooks are not in it",
+                    path.display()
+                )),
+            }
+        }
+        _ => Ok(json!({})),
+    }
+}
+
+/// Adds `hook` to the `hooks` object of an agent's settings, in a group of its own.
+fn add_hook(hooks: &mut Value, hook: &Hook) {
+    let entry = json!({"type": "command", "command": hook.command, "timeout": hook.timeout});
+    let mut group = json!({"hooks": [entry]});
+    if !hook.matcher.is_empty() {
+        group["matcher"] = json!(hook.matcher);
+    }
+    let list = hooks
+        .as_object_mut()
+        .map(|events| events.entry(hook.event.clone()).or_insert_with(|| json!([])));
+    if let Some(Value::Array(list)) = list {
+        list.push(group);
+    }
+}
+
 /// Merges `wanted` into the hooks of the settings at `path` (Claude Code's and Codex's have the
 /// same shape: event, then `matcher` and `hooks`). An entry devbox added before
 /// (`merge.before`) that is no longer wanted goes (the caller does not want a hook whose program
@@ -793,20 +859,7 @@ pub fn merge_hooks(
 ) -> Result<Merged, String> {
     let before = merge.before;
     let original = system.read(path).ok();
-    let mut settings: Value = match &original {
-        Some(data) if !data.iter().all(u8::is_ascii_whitespace) => {
-            match serde_json::from_slice(data) {
-                Ok(value @ Value::Object(_)) => value,
-                _ => {
-                    return Err(format!(
-                        "{} is not a JSON object: devbox's hooks are not in it",
-                        path.display()
-                    ));
-                }
-            }
-        }
-        _ => json!({}),
-    };
+    let mut settings = settings_of(path, original.as_deref())?;
     let wanted_commands: Vec<&str> = wanted.iter().map(|h| h.command.as_str()).collect();
     let mut hooks = settings.get("hooks").cloned().unwrap_or_else(|| json!({}));
     if !hooks.is_object() {
@@ -840,7 +893,11 @@ pub fn merge_hooks(
     for hook in wanted.iter().filter(|h| merge.kits.contains(&h.command)) {
         let name = base_name(&hook.command);
         for (event, _, command) in theirs(&hooks) {
-            if event == hook.event && !name.is_empty() && base_name(&command) == name && from_dotfiles(&command) {
+            if event == hook.event
+                && !name.is_empty()
+                && base_name(&command) == name
+                && from_dotfiles(&command)
+            {
                 remove_command(&mut hooks, &event, &command);
                 merged.replaced.push(format!(
                     "{}: the {event} hook {command} (from an older install script of the dotfiles) is now the kit's {}",
@@ -852,16 +909,7 @@ pub fn merge_hooks(
     }
     let owners = theirs(&hooks);
     let gone = |command: &str| missing_file(system, merge.home, command);
-    for (event, matcher, command) in &owners {
-        if let Some(file) = gone(command) {
-            let on = if matcher.is_empty() { event.clone() } else { format!("{event} ({matcher})") };
-            merged.broken.push(format!(
-                "{}: the {on} hook {command} runs {}, which is not there",
-                path.display(),
-                file.display()
-            ));
-        }
-    }
+    merged.broken = broken_of(path, &owners, &gone);
     // The owner's entries that work: one that runs the same program is the same hook.
     let working: Vec<&(String, String, String)> =
         owners.iter().filter(|(_, _, command)| gone(command).is_none()).collect();
@@ -873,9 +921,8 @@ pub fn merge_hooks(
         let same_name = working.iter().any(|(event, _, command)| {
             *event == hook.event && !name.is_empty() && base_name(command) == name
         });
-        let same_program = working
-            .iter()
-            .any(|(_, _, command)| !program.is_empty() && command.contains(&program));
+        let same_program =
+            working.iter().any(|(_, _, command)| !program.is_empty() && command.contains(&program));
         let ours_there = hooks[&hook.event].as_array().is_some_and(|groups| {
             groups.iter().any(|g| {
                 g["hooks"]
@@ -890,17 +937,7 @@ pub fn merge_hooks(
         if same_name || same_program {
             continue;
         }
-        let entry = json!({"type": "command", "command": hook.command, "timeout": hook.timeout});
-        let mut group = json!({"hooks": [entry]});
-        if !hook.matcher.is_empty() {
-            group["matcher"] = json!(hook.matcher);
-        }
-        let list = hooks
-            .as_object_mut()
-            .map(|events| events.entry(hook.event.clone()).or_insert_with(|| json!([])));
-        if let Some(Value::Array(list)) = list {
-            list.push(group);
-        }
+        add_hook(&mut hooks, hook);
         merged.added.push(hook.command.clone());
     }
     if hooks.as_object().is_some_and(serde_json::Map::is_empty) {
@@ -984,7 +1021,8 @@ fn program_of_script(command: &str, home: &Path) -> Option<PathBuf> {
 /// program found on the `PATH`, which cannot be told).
 fn missing_file(system: &dyn System, home: &Path, command: &str) -> Option<PathBuf> {
     let words: Vec<&str> = command.split_whitespace().collect();
-    let first = words.iter().find(|w| w.trim_matches(['\'', '"']).rsplit('/').next() != Some("env"))?;
+    let first =
+        words.iter().find(|w| w.trim_matches(['\'', '"']).rsplit('/').next() != Some("env"))?;
     let program = as_path(first, home);
     let script = program_of_script(command, home);
     [program, script].into_iter().flatten().find(|file| !system.exists(file))

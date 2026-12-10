@@ -424,7 +424,10 @@ pub(crate) fn dotfiles(
         // What `devbox dotfiles pull` says is one line, `~/dotfiles <status>: <why>`, and the why
         // names what to do.
         let said = cloned.stderr.split_whitespace().collect::<Vec<_>>().join(" ");
-        let why = said.split_once(": ").filter(|(head, _)| head.starts_with("~/dotfiles ")).map_or(said.as_str(), |(_, why)| why);
+        let why = said
+            .split_once(": ")
+            .filter(|(head, _)| head.starts_with("~/dotfiles "))
+            .map_or(said.as_str(), |(_, why)| why);
         format!(
             "the dotfiles in the VM could not be updated, so what was there is applied: {}",
             why.chars().take(600).collect::<String>()

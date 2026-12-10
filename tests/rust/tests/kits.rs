@@ -455,7 +455,7 @@ fn an_old_install_sh_hook_gives_way_to_the_kits_and_a_missing_file_never_blocks_
 
     // Before the kit, it is the owner's and it works: it stays.
     k.apply(&k.manifest("version = 1\n"));
-    assert_eq!(k.hooks("PreToolUse"), [old.clone()]);
+    assert_eq!(k.hooks("PreToolUse"), std::slice::from_ref(&old));
 
     // The kit comes: its hook takes the place of the old entry, and that is said.
     let with_kit = "version = 1\n[kits]\nstandards = \"github:someone/standards\"\n";
@@ -513,7 +513,10 @@ fn an_owners_hook_whose_file_is_gone_is_reported_and_removed_only_when_asked() {
     assert_eq!(code, std::process::ExitCode::SUCCESS, "{out}{err}");
     assert_eq!(
         out,
-        format!("{}/.claude/settings.json: removed the PreToolUse hook {gone}\n", k.home().display())
+        format!(
+            "{}/.claude/settings.json: removed the PreToolUse hook {gone}\n",
+            k.home().display()
+        )
     );
     assert_eq!(k.hooks("PreToolUse"), [kit_hook(&dir)]);
     assert_eq!(k.hooks("Stop"), [stop]);

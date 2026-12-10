@@ -240,7 +240,7 @@ fn a_fresh_host_is_set_up_and_a_second_run_changes_nothing() {
     args.push("--yes");
     let (code, out, err) = devbox(&system, &args);
     assert_eq!((code, err.as_str()), (ExitCode::SUCCESS, ""), "{out}");
-    assert!(out.contains("\nDone.\n\nYour devbox\n\n  Editor   https://code.example.com\n  SSH      devbox.example.com\n  Repos    not cloned or synced: there is no GitHub token. Run devbox up on a terminal to give one\n\n  A computer   sudo devbox ssh connect      one block to paste there: then `ssh devbox`\n  The phone    sudo devbox ssh keys pair    a QR code to scan: Rex's key goes in by itself\n\nsent a test push to https://ntfy.sh\n\nPushes to your phone go through ntfy. In the ntfy app, subscribe to:\n\n  https://ntfy.sh/devbox-"), "{out}");
+    assert!(out.contains("\nDone.\n\nYour devbox\n\n  Editor   https://code.example.com\n  SSH      devbox.example.com\n  Repos    not cloned or synced: there is no GitHub token. `sudo devbox up` on a terminal asks for one\n\n  A computer   sudo devbox ssh connect      one block to paste there: then `ssh devbox`\n  The phone    sudo devbox ssh keys pair    a QR code to scan: Rex's key goes in by itself\n\n  The VM, in the Rex app: add a server\n    Host  devbox.example.com    Port  22    User  dev\n\nsent a test push to https://ntfy.sh\n\nPushes to your phone go through ntfy. In the ntfy app, subscribe to:\n\n  https://ntfy.sh/devbox-"), "{out}");
 
     // The instance, exactly as asked of Incus.
     let created = system.incus(|incus| incus.instances["devbox"].created_from.clone());
@@ -1137,8 +1137,8 @@ fn doctor_and_status_list_the_kits_and_a_kit_that_cannot_be_fetched_is_a_warning
     let (code, out, _) = devbox(&system, &["doctor"]);
     assert_eq!(code, ExitCode::SUCCESS, "a kit's warning fails nothing: {out}");
     assert!(out.contains("  ✓ The agent kit standards is fetched and loaded — standards 0123456789ab (github:someone/standards): instructions, 1 skill (repo-standards), 1 hook\n"), "{out}");
-    assert!(out.contains("  ! The agent kit other is fetched and loaded — other v1 (github:someone/other@v1): nothing; it could not be fetched from https://github.com/someone/other.git: repository not found\n      fix: nothing at once: its last good copy is used; in the VM, `devbox sync` fetches it again\n"), "{out}");
-    assert!(out.ends_with("\nEverything checks out, with 1 warning.\n"), "{out}");
+    assert!(out.contains("  ! The agent kit other is fetched and loaded — other v1 (github:someone/other@v1): nothing; it could not be fetched from https://github.com/someone/other.git: repository not found\n      fix: in the VM: `devbox sync` fetches it again; until then its last good copy is used\n"), "{out}");
+    assert!(out.ends_with("\nEverything checks out, with 1 warning.\n`devbox doctor --fix` would fix 1 of these: it does what loses nothing at once, and asks before the rest.\n"), "{out}");
 
     // Problems in the dotfiles fail the check, with each one.
     let problems =
@@ -1179,6 +1179,47 @@ fn doctor_and_status_list_the_kits_and_a_kit_that_cannot_be_fetched_is_a_warning
     });
     let (_, out, _) = devbox(&system, &["status"]);
     assert!(out.contains("  Kits        standards 0123456789ab (github:someone/standards): instructions, 1 skill (repo-standards), 1 hook\n              other v1 (github:someone/other@v1): nothing; it could not be fetched"), "{out}");
+}
+
+#[test]
+fn what_waits_for_up_and_hooks_that_run_nothing_are_said_with_the_command() {
+    let system = set_up();
+    let url = "git@github.com:dev/dotfiles.git";
+    let config = system.text("/etc/devbox/devbox.toml").unwrap();
+    let config = if config.contains("[provision]\n") {
+        config.replace("[provision]\n", &format!("[provision]\ndotfiles = \"{url}\"\n"))
+    } else {
+        format!("{config}\n[provision]\ndotfiles = \"{url}\"\n")
+    };
+    system.put("/etc/devbox/devbox.toml", &config);
+    let waiting = "packages to install: ripgrep, fd-find";
+    let broken = "~/.claude/settings.json: the Stop hook ~/dotfiles/hooks/stop.sh runs /home/dev/dotfiles/hooks/stop.sh, which is not there";
+    system.incus(|incus| {
+        let vm = incus.instances.get_mut("devbox").unwrap();
+        for (file, text) in [("dotfiles-waiting", waiting), ("broken-hooks", broken)] {
+            vm.files.insert(
+                format!("/home/dev/.local/state/devbox/{file}"),
+                devbox_core::fake::PushedFile {
+                    data: format!("{text}\n").into_bytes(),
+                    mode: 0o644,
+                    owner: (1000, 1000),
+                },
+            );
+        }
+        incus.inside = Some(Box::new(move |_: &[String]| {
+            let report =
+                format!("{VM_FINE}dotfiles_waiting={waiting}\u{1f}\nbroken_hooks={broken}\u{1f}\n");
+            (0, report, String::new())
+        }));
+    });
+
+    let (_, out, _) = devbox(&system, &["status"]);
+    assert!(out.contains(&format!("  Dotfiles    {url}\n              ✗ waits for the server: {waiting}; `devbox up --dotfiles {url}` applies it\n")), "{out}");
+    assert!(out.contains(&format!("  Hooks       ✗ {broken}\n              in the VM, `devbox agents --remove-broken-hooks` takes them out")), "{out}");
+
+    let (_, out, _) = devbox(&system, &["doctor"]);
+    assert!(out.contains(&format!("  ! What the dotfiles ask for is applied — waits for devbox up on the server: {waiting}\n      fix: on the server: `devbox up --dotfiles {url}` applies them")), "{out}");
+    assert!(out.contains(&format!("  ! Every agent hook runs a file that is there — {broken}\n      fix: in the VM: `devbox agents --remove-broken-hooks` takes them out")), "{out}");
 }
 
 #[test]
@@ -1269,7 +1310,68 @@ fn doctor_checks_every_part_and_says_how_to_fix_what_fails() {
     // Nothing set up at all: the two things to start with.
     let (code, out, _) = devbox(&dokploy(), &["doctor"]);
     assert_eq!(code, ExitCode::from(1));
-    assert!(out.contains("  ✗ The host config is valid — /etc/devbox/devbox.toml is missing\n      fix: run `devbox up --domain <your domain>`\n"), "{out}");
+    assert!(out.contains("  ✗ The host config is valid — /etc/devbox/devbox.toml is missing\n      fix: on the server: `devbox up` sets this host up, asking for the domain and the rest\n"), "{out}");
+}
+
+#[test]
+fn doctor_fix_runs_what_loses_nothing_and_asks_before_the_rest() {
+    use devbox_core::commands::{self, Front};
+    use std::sync::{Arc, Mutex};
+    let system = set_up();
+    // Three problems: a timer that is off (turning it on loses nothing), Docker that is down
+    // (restarting it stops what runs, so it is asked about) and a VM that starts with the host
+    // (`devbox up` fixes it, and asks itself).
+    let ran = Arc::new(Mutex::new(Vec::<String>::new()));
+    let seen = Arc::clone(&ran);
+    system.incus(move |incus| {
+        let vm = incus.instances.get_mut("devbox").unwrap();
+        vm.config.insert("boot.autostart".to_owned(), "true".to_owned());
+        incus.inside = Some(Box::new(move |command: &[String]| {
+            seen.lock().unwrap().push(command.join(" "));
+            let report = VM_FINE
+                .replace("docker=yes", "docker=no")
+                .replace("context_timer=active", "context_timer=inactive");
+            (0, report, String::new())
+        }));
+    });
+    let plain = devbox(&system, &["doctor"]).1;
+    assert!(
+        plain.ends_with("\n`devbox doctor --fix` would fix 3 of these: it does what loses nothing at once, and asks before the rest.\n"),
+        "{plain}"
+    );
+    ran.lock().unwrap().clear();
+
+    // Nobody says yes.
+    let asked = std::cell::RefCell::new(Vec::<String>::new());
+    let ask = |question: &str, _: bool| {
+        asked.borrow_mut().push(question.to_owned());
+        Some(String::new())
+    };
+    let front = Front { system: &system, program: "devbox", ask: &ask };
+    let mut out = Vec::new();
+    commands::doctor_fix(&front, &mut out).unwrap();
+    let out = String::from_utf8(out).unwrap();
+    let ran = ran.lock().unwrap().join("\n");
+
+    // The timer was turned on, as the owner's user, without a question.
+    assert!(out.contains("Fixing what loses nothing:\n  ✓ in the VM `systemctl --user enable --now devbox-context.timer`"), "{out}");
+    assert!(ran.contains("systemctl --user enable --now devbox-context.timer"), "{ran}");
+    // Docker was asked about, and not restarted.
+    let questions = asked.borrow().join("");
+    assert!(
+        questions.contains("Run `sudo systemctl restart docker` in the VM now? [y/N] "),
+        "{questions}"
+    );
+    assert!(!ran.contains("restart docker"), "{ran}");
+    // `devbox up` showed its plan and asked; nothing of the instance changed.
+    assert!(
+        out.contains(
+            "on the server, `devbox up` fixes it; it shows what it would change and asks first."
+        ),
+        "{out}"
+    );
+    assert!(system.incus(|incus| incus.instances["devbox"].config["boot.autostart"] == "true"));
+    assert!(out.contains("\nChecking again:\n"), "{out}");
 }
 
 #[test]
@@ -1664,7 +1766,7 @@ fn without_a_github_token_up_asks_for_one() {
     assert_eq!((code, err.as_str()), (ExitCode::SUCCESS, ""), "{out}");
     assert_eq!(asked(&skipped), 1);
     assert!(!skipped.files().contains_key("/etc/devbox/github-token"));
-    assert!(out.contains("\n  Repos    not cloned or synced: there is no GitHub token. Run devbox up on a terminal to give one\n"), "{out}");
+    assert!(out.contains("\n  Repos    not cloned or synced: there is no GitHub token. `sudo devbox up` on a terminal asks for one\n"), "{out}");
 }
 
 /// A token that is not enough for pull requests is asked for again, with why; the new one is

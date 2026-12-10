@@ -4,5 +4,7 @@
   "hostKey": "SHA256:FAKEGATEWAYHOSTKEY",
   "vmAcceptsGateway": true,
   "vmHostKeyRecorded": true,
-  "paired": 1
+  "paired": 1,
+  "user": "dev",
+  "hostShell": false
 }

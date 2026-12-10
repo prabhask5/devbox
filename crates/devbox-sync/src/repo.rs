@@ -266,8 +266,13 @@ fn assess(
     // A worktree whose pull request was merged has nothing left to bring in: it is to be
     // removed, not updated (rebasing a branch merged by squash only conflicts).
     let finished = || {
-        devbox_core::sessions::worktree_done(git.system, git.dir)
-            .map(|why| result(name, SyncStatus::Skipped, format!("{why}, ready to go: `devbox clean --worktrees`")))
+        devbox_core::sessions::worktree_done(git.system, git.dir).map(|why| {
+            result(
+                name,
+                SyncStatus::Skipped,
+                format!("{why}, ready to go: `devbox clean --worktrees`"),
+            )
+        })
     };
     if (current.gone || current.ahead > 0 && current.behind > 0)
         && let Some(done) = finished()
@@ -412,7 +417,8 @@ fn gone_branch(git: Git, now: i64) -> Option<String> {
 /// The remote's default branch, as `origin/HEAD` names it; else `main` or `master` when the
 /// remote has one.
 fn default_branch(git: Git) -> Option<String> {
-    if let Some(head) = git.text(&["symbolic-ref", "--quiet", "--short", "refs/remotes/origin/HEAD"])
+    if let Some(head) =
+        git.text(&["symbolic-ref", "--quiet", "--short", "refs/remotes/origin/HEAD"])
     {
         return head.strip_prefix("origin/").map(str::to_owned);
     }
@@ -486,7 +492,9 @@ pub(crate) fn update_dotfiles(
     match leave_gone(git, &branch, name, context) {
         Ok(default) => {
             let mut done = update(system, dir, name, None, now);
-            let moved = format!("switched from {branch}, which is gone from GitHub and whose work is on {default}, to {default} ({branch} is kept)");
+            let moved = format!(
+                "switched from {branch}, which is gone from GitHub and whose work is on {default}, to {default} ({branch} is kept)"
+            );
             done.detail = format!("{moved}; {}", done.detail);
             if done.status == SyncStatus::Current {
                 done.status = SyncStatus::Updated;
@@ -510,14 +518,18 @@ fn gone(error: &str) -> bool {
 
 /// For each checkout, the index of the first checkout of the same repository (itself for most):
 /// worktrees of one repository share its objects and refs, and are fetched once.
-pub(crate) fn shared_repositories(system: &dyn System, targets: &[(String, PathBuf)]) -> Vec<usize> {
+pub(crate) fn shared_repositories(
+    system: &dyn System,
+    targets: &[(String, PathBuf)],
+) -> Vec<usize> {
     let mut seen: Vec<(String, usize)> = Vec::new();
     targets
         .iter()
         .enumerate()
         .map(|(index, (_, dir))| {
             let git = Git { system, dir };
-            let Some(common) = git.text(&["rev-parse", "--path-format=absolute", "--git-common-dir"])
+            let Some(common) =
+                git.text(&["rev-parse", "--path-format=absolute", "--git-common-dir"])
             else {
                 return index;
             };

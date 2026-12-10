@@ -247,6 +247,41 @@ fn missing(system: &dyn System, options: &Options, have: &[String]) -> Missing {
     found
 }
 
+/// Fetches every repository of `targets` in parallel, and says, for each, why its fetch failed.
+/// A worktree shares its repository with the main checkout: the repository is fetched once, for
+/// both, since two fetches of one repository at the same time make one of them fail.
+fn fetch_all(system: &dyn System, targets: &[(String, PathBuf)]) -> Vec<Option<String>> {
+    let shared = repo::shared_repositories(system, targets);
+    let fetch_errors: Mutex<Vec<Option<String>>> = Mutex::new(vec![None; targets.len()]);
+    let next = AtomicUsize::new(0);
+    std::thread::scope(|scope| {
+        for _ in 0..FETCHES.min(targets.len()) {
+            scope.spawn(|| {
+                loop {
+                    let index = next.fetch_add(1, Ordering::Relaxed);
+                    let Some((_, dir)) = targets.get(index) else { break };
+                    if shared[index] != index {
+                        continue;
+                    }
+                    let error = repo::fetch(system, dir);
+                    if let Ok(mut errors) = fetch_errors.lock() {
+                        errors[index] = error;
+                    }
+                }
+            });
+        }
+    });
+    let mut fetch_errors =
+        fetch_errors.into_inner().unwrap_or_else(std::sync::PoisonError::into_inner);
+    for (index, first) in shared.iter().enumerate() {
+        if *first != index {
+            let error = fetch_errors[*first].clone();
+            fetch_errors[index] = error;
+        }
+    }
+    fetch_errors
+}
+
 /// Syncs the code directory: clones what is missing, fetches everything, and updates every
 /// repository, and the dotfiles in `~/dotfiles`, or leaves it exactly as it was. `report` is told each step as it happens; the
 /// results are also appended to `sync.log` in the state directory.
@@ -322,35 +357,7 @@ pub fn sync(
     // Fetching is the slow part and independent per repository, so it runs in parallel; the
     // updates after it are local and quick, and run one by one.
     report(&Event::Begin("fetching".to_owned()));
-    // A worktree shares its repository with the main checkout: the repository is fetched once,
-    // for both. Two fetches of one repository at the same time make one of them fail.
-    let shared = repo::shared_repositories(system, &targets);
-    let fetch_errors: Mutex<Vec<Option<String>>> = Mutex::new(vec![None; targets.len()]);
-    let next = AtomicUsize::new(0);
-    std::thread::scope(|scope| {
-        for _ in 0..FETCHES.min(targets.len()) {
-            scope.spawn(|| {
-                loop {
-                    let index = next.fetch_add(1, Ordering::Relaxed);
-                    let Some((_, dir)) = targets.get(index) else { break };
-                    if shared[index] != index {
-                        continue;
-                    }
-                    let error = repo::fetch(system, dir);
-                    if let Ok(mut errors) = fetch_errors.lock() {
-                        errors[index] = error;
-                    }
-                }
-            });
-        }
-    });
-    let mut fetch_errors =
-        fetch_errors.into_inner().unwrap_or_else(std::sync::PoisonError::into_inner);
-    for (index, first) in shared.iter().enumerate() {
-        if *first != index {
-            fetch_errors[index] = fetch_errors[*first].clone();
-        }
-    }
+    let fetch_errors = fetch_all(system, &targets);
 
     for remote in &found.remotes {
         report(&Event::Begin(remote.name.clone()));

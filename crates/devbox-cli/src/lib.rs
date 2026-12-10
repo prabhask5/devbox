@@ -80,6 +80,10 @@ enum Command {
         /// Print the checks as JSON
         #[arg(long)]
         json: bool,
+        /// Then fix what devbox can: at once what loses nothing and needs no decision, and the
+        /// rest after a question each; then check again
+        #[arg(long, conflicts_with = "json")]
+        fix: bool,
     },
     /// The keys that may log in over SSH, and how SSH stands
     Ssh {
@@ -1397,7 +1401,8 @@ fn inspect(
     let front = front(system, &ask);
     let done = match command {
         Command::Status { json } => commands::status(&front, *json, stdout),
-        Command::Doctor { json } => commands::doctor(&front, *json, stdout),
+        Command::Doctor { json, fix: false } => commands::doctor(&front, *json, stdout),
+        Command::Doctor { fix: true, .. } => commands::doctor_fix(&front, stdout),
         Command::Ssh { command } => match command {
             SshCommand::Keys { action, host, json } => {
                 let keys = match action {
@@ -1685,7 +1690,8 @@ fn dispatch(
             let options = devbox_sync::Options::from_env(system);
             match devbox_sync::pull_dotfiles(system, &options) {
                 None => {
-                    let _ = writeln!(stderr, "devbox dotfiles pull: there is no ~/dotfiles checkout");
+                    let _ =
+                        writeln!(stderr, "devbox dotfiles pull: there is no ~/dotfiles checkout");
                     ExitCode::from(EXIT_FAILED)
                 }
                 Some(done) => {

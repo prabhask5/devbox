@@ -32,7 +32,7 @@ pub mod update;
 mod vm;
 
 pub use down::{DownOptions, DownReport, down};
-pub use inspect::{DoctorReport, StatusOptions, StatusReport, doctor, status};
+pub use inspect::{DoctorReport, StatusOptions, StatusReport, doctor, run_fix, status};
 pub(crate) use inspect::{render_doctor, render_status};
 pub use rotate::{PasswordKind, PasswordOptions, PasswordReport, password};
 

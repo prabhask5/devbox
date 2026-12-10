@@ -237,12 +237,9 @@ fn context_file(name: &str) -> bool {
 /// files the context writes; untracked ones are removed, and tracked ones of the context's own
 /// history that it wrote over are put back as committed.
 fn remove_leftovers(system: &dyn System, dotfiles: &Path, context: &str) -> Vec<String> {
-    let Some(untracked) = git(
-        system,
-        dotfiles,
-        20,
-        &["ls-files", "--others", "--full-name", "-z", "--", context],
-    ) else {
+    let Some(untracked) =
+        git(system, dotfiles, 20, &["ls-files", "--others", "--full-name", "-z", "--", context])
+    else {
         return Vec::new();
     };
     let mut removed = Vec::new();
@@ -257,8 +254,9 @@ fn remove_leftovers(system: &dyn System, dotfiles: &Path, context: &str) -> Vec<
     // doing, and stays.
     let changed = git(system, dotfiles, 20, &["diff", "--name-only", "-z", "--", context])
         .unwrap_or_default();
-    let staged = git(system, dotfiles, 20, &["diff", "--cached", "--name-only", "-z", "--", context])
-        .unwrap_or_default();
+    let staged =
+        git(system, dotfiles, 20, &["diff", "--cached", "--name-only", "-z", "--", context])
+            .unwrap_or_default();
     for file in changed.split('\0').filter(|f| !f.is_empty()) {
         let Some(name) = file.strip_prefix(&format!("{context}/")) else { continue };
         let last = git(system, dotfiles, 20, &["log", "-1", "--format=%s", "--", file]);
@@ -356,17 +354,11 @@ fn commit_where(
     }
 }
 
-/// Refreshes the developer context.
-///
-/// # Errors
-///
-/// When a context file cannot be written. Sources that cannot be read (GitHub offline,
-/// no transcripts) are not errors: the context is written from what there is.
-pub fn run(system: &dyn System, options: &Options) -> Result<Outcome, Error> {
-    let io = |path: &Path| {
-        let path = path.to_owned();
-        move |source| Error::Io { path, source }
-    };
+/// The dotfiles' manifest, or the defaults when it cannot be read, which is a warning.
+fn manifest(
+    system: &dyn System,
+    options: &Options,
+) -> Result<(DotfilesManifest, Vec<String>), Error> {
     let mut warnings = Vec::new();
     let manifest_text = read(system, &options.dotfiles.join("devbox.toml"));
     let parse =
@@ -385,6 +377,21 @@ pub fn run(system: &dyn System, options: &Options) -> Result<Outcome, Error> {
         let path = options.dotfiles.join("devbox.toml");
         return Err(Error::Io { path, source: std::io::Error::other("no usable manifest") });
     };
+    Ok((manifest, warnings))
+}
+
+/// Refreshes the developer context.
+///
+/// # Errors
+///
+/// When a context file cannot be written. Sources that cannot be read (GitHub offline,
+/// no transcripts) are not errors: the context is written from what there is.
+pub fn run(system: &dyn System, options: &Options) -> Result<Outcome, Error> {
+    let io = |path: &Path| {
+        let path = path.to_owned();
+        move |source| Error::Io { path, source }
+    };
+    let (manifest, mut warnings) = manifest(system, options)?;
     let name = manifest.context.dir.as_deref().unwrap_or("context");
     let own_branch =
         manifest.context.branch.is_some() && system.exists(&options.dotfiles.join(".git"));

@@ -56,7 +56,10 @@ fn a_dotfiles_checkout_on_a_merged_and_deleted_branch_goes_back_to_main() {
         result.detail
     );
     assert_eq!(s.git(&dotfiles, &["symbolic-ref", "--short", "HEAD"]), "main");
-    assert_eq!(s.git(&dotfiles, &["rev-parse", "HEAD"]), s.git(&dotfiles, &["rev-parse", "origin/main"]));
+    assert_eq!(
+        s.git(&dotfiles, &["rev-parse", "HEAD"]),
+        s.git(&dotfiles, &["rev-parse", "origin/main"])
+    );
     assert_eq!(std::fs::read_to_string(dotfiles.join("later.txt")).unwrap(), "after the merge\n");
     // The branch is kept: nothing of it is lost.
     assert!(s.try_git(&dotfiles, &["rev-parse", "--verify", "--quiet", "refs/heads/fix"]).0);
@@ -122,7 +125,10 @@ fn a_squash_merged_worktree_is_ready_to_go_not_a_conflict() {
     let s = Sandbox::new();
     let app = s.repository("app");
     let tree = s.repo("app-feature");
-    s.git(&app, &["worktree", "add", "--quiet", "-b", "feature", &tree.to_string_lossy(), "origin/main"]);
+    s.git(
+        &app,
+        &["worktree", "add", "--quiet", "-b", "feature", &tree.to_string_lossy(), "origin/main"],
+    );
     for (from, to) in [("one", "uno"), ("uno", "eins")] {
         let now = std::fs::read_to_string(tree.join("src/lib.rs")).unwrap();
         s.write(&tree, "src/lib.rs", now.replacen(from, to, 1));
@@ -185,15 +191,30 @@ fn a_merged_dotfiles_change_is_applied_by_sync_and_what_needs_the_server_is_said
     }
     assert_eq!(dotfiles_result(&s).status, SyncStatus::Updated);
 
-    assert!(std::fs::read_to_string(home.join(".bashrc")).unwrap().contains("[ -f ~/dotfiles/bashrc ] && . ~/dotfiles/bashrc\n"));
+    assert!(
+        std::fs::read_to_string(home.join(".bashrc"))
+            .unwrap()
+            .contains("[ -f ~/dotfiles/bashrc ] && . ~/dotfiles/bashrc\n")
+    );
     let included = s.git(&home, &["config", "--global", "--get-all", "include.path"]);
     assert_eq!(included, dotfiles.join("gitconfig").to_string_lossy());
     let settings = home.join(".local/share/code-server/User/settings.json");
     assert_eq!(std::fs::read_link(&settings).unwrap(), dotfiles.join("code-server/settings.json"));
-    let kept = home.join(".local/state/devbox/before-dotfiles/.local/share/code-server/User/settings.json");
-    assert_eq!(std::fs::read_to_string(kept).unwrap(), "{\"mine\": true}\n", "the owner's file is kept");
-    assert_eq!(std::fs::read_link(home.join(".config/rex/dotfiles.lua")).unwrap(), dotfiles.join("rex.lua"));
-    assert_eq!(std::fs::read_to_string(home.join(".config/rex/init.lua")).unwrap(), "require(\"dotfiles\")\n");
+    let kept = home
+        .join(".local/state/devbox/before-dotfiles/.local/share/code-server/User/settings.json");
+    assert_eq!(
+        std::fs::read_to_string(kept).unwrap(),
+        "{\"mine\": true}\n",
+        "the owner's file is kept"
+    );
+    assert_eq!(
+        std::fs::read_link(home.join(".config/rex/dotfiles.lua")).unwrap(),
+        dotfiles.join("rex.lua")
+    );
+    assert_eq!(
+        std::fs::read_to_string(home.join(".config/rex/init.lua")).unwrap(),
+        "require(\"dotfiles\")\n"
+    );
     assert_eq!(
         std::fs::read_to_string(home.join(devbox_core::dotfiles::WAITING)).unwrap(),
         "packages to install: ripgrep\ninstall.sh changed since devbox up last ran it\n"
@@ -201,10 +222,20 @@ fn a_merged_dotfiles_change_is_applied_by_sync_and_what_needs_the_server_is_said
 
     // Again: nothing more is added, and once `up` applied it, nothing waits.
     let _ = s.sync();
-    assert_eq!(std::fs::read_to_string(home.join(".bashrc")).unwrap().matches("dotfiles/bashrc").count(), 2);
-    assert_eq!(s.git(&home, &["config", "--global", "--get-all", "include.path"]).lines().count(), 1);
+    assert_eq!(
+        std::fs::read_to_string(home.join(".bashrc")).unwrap().matches("dotfiles/bashrc").count(),
+        2
+    );
+    assert_eq!(
+        s.git(&home, &["config", "--global", "--get-all", "include.path"]).lines().count(),
+        1
+    );
     s.program("dpkg-query", "printf 'htop installed\\nripgrep installed\\n'");
-    s.write(&home, ".local/state/devbox/dotfiles-install", devbox_core::sha256::hex(b"echo second\n"));
+    s.write(
+        &home,
+        ".local/state/devbox/dotfiles-install",
+        devbox_core::sha256::hex(b"echo second\n"),
+    );
     let _ = s.sync();
     assert!(!home.join(devbox_core::dotfiles::WAITING).exists());
 }
