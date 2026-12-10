@@ -51,6 +51,10 @@ pub struct DownReport {
     /// devbox's VM, when it is there: the one `delete_vm` deletes.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub vm: Option<String>,
+    /// The user on the host whose Rex server the host shell installed, when it is there: it
+    /// stays unless the owner asks ([`super::host_shell::stop_rex`]).
+    #[serde(rename = "hostRex", skip_serializing_if = "Option::is_none")]
+    pub host_rex: Option<String>,
 }
 
 /// One pass over what `up` makes: looked at, and removed unless this is a dry run.
@@ -169,6 +173,8 @@ pub fn down(system: &dyn System, options: &DownOptions) -> Result<DownReport, Se
         }
     }
 
+    let host_rex = host_shell(&mut pass, paths, settings)?;
+
     // Before the config goes, which is what says that the VM is devbox's.
     if let Some((name, instance)) = ours {
         the_vm(&mut pass, &incus, paths, name, instance, deleted)?;
@@ -210,7 +216,53 @@ pub fn down(system: &dyn System, options: &DownOptions) -> Result<DownReport, Se
         vm: ours.filter(|_| !pass.done.is_empty()).map(|(name, _)| (*name).to_owned()),
         kept: if pass.done.is_empty() { Vec::new() } else { pass.kept },
         done: pass.done,
+        host_rex,
     })
+}
+
+/// The host shell: devbox's block out of the owner's `authorized_keys` and the gateway's key
+/// for the host's sshd deleted. Rex's server for the owner stays; its user is returned, for the
+/// question whether to stop it too.
+fn host_shell(
+    pass: &mut Pass,
+    paths: &Paths,
+    settings: &Value,
+) -> Result<Option<String>, SetupError> {
+    use super::host_shell::{account, has_block, rex_installed, unauthorize};
+    let account =
+        settings["host_shell"]["user"].as_str().and_then(|user| account(pass.system, user));
+    let mut rex = None;
+    if let Some(account) = &account {
+        if has_block(pass.system, account) {
+            if pass.real {
+                unauthorize(pass.system, &account.name)?;
+            }
+            pass.did(
+                "took",
+                "take",
+                &format!(
+                    "the gateway's key out of {}: devbox's block, nothing else",
+                    account.authorized_keys().display()
+                ),
+            );
+        }
+        if rex_installed(pass.system, account) {
+            pass.kept.push(format!(
+                "Rex's server for {} on this host, with their sessions",
+                account.name
+            ));
+            rex = Some(account.name.clone());
+        }
+    }
+    let key = paths.host_shell_key();
+    pass.remove(&key, ": the gateway's key for this host's sshd")?;
+    if pass.real {
+        let _ = pass.system.remove_file(&key.with_extension("pub"));
+    }
+    if account.is_some() {
+        pass.keep(&paths.host_authorized_keys(), "the keys that may reach the host's shell");
+    }
+    Ok(rex)
 }
 
 /// The gateway and the daily update: stopped, and their units gone.

@@ -1,0 +1,3 @@
+gateway.toml: host_shell.address: expected a listen address like :8080
+gateway.toml: host_shell.ssh_host_key: required
+gateway.toml: host_shell.user: required

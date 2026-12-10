@@ -12,6 +12,26 @@ In Rex, add the host as `ssh://<you>@devbox.<domain>` (port 22, or the one your 
 On the server, `sudo devbox ssh keys pair` shows a QR code: scan it with the phone, paste the key
 Rex gives with *Copy Public Key*, and send. The link works once, for ten minutes ([ssh.md](ssh.md)).
 
+## The server's own shell
+
+The same app can open a terminal on the server itself, not the VM, for looking after the host from your phone. It is off until you turn it on:
+
+```
+sudo devbox up --host-shell --host-shell-key 'ssh-ed25519 AAAA… rex@phone'
+```
+
+At a terminal, without `--host-shell-key`, `up` asks for the key. Only the keys you give here may reach the host: a key that is let into the VM is not, and none of these reaches the VM. `up` installs Rex's server for your user on the host, from Rex's package repository as the VM gets it. The terminal is your user on the host, the one who ran `sudo devbox up` (`--host-user <name>` for another, never root); `sudo` there still asks your password.
+
+In the Rex app, add a second server:
+
+1. **Add server**, with the user `host`, the same address as your devbox (`devbox.<domain>`) and the same port (22, or the one your router forwards): `ssh://host@devbox.<domain>`.
+2. Rex shows the key it uses for it: *Copy Public Key*, then on the server `sudo devbox ssh keys --host add '<the key>' --name phone` (or give it to `up` as above). The app's key for your devbox can be the same one; it still has to be added here.
+3. Connect. Your sessions there live in Rex's server on the host and outlast the app, as on the VM.
+
+Opening it never wakes the VM, and what you do there does not keep the VM awake. Port forwards are refused. `sudo devbox ssh keys --host` lists the keys that may use it, `… --host remove <name>` takes one away and closes its open sessions. `sudo devbox status` shows whether it is on and for which keys, and `sudo devbox doctor` checks the host's sshd, the gateway's key and Rex's server.
+
+To turn it off, `sudo devbox up --no-host-shell`: the gateway's key leaves your `~/.ssh/authorized_keys`, which is then exactly as it was before. It asks whether to stop Rex's server too; Enter keeps it. `devbox down` turns it off the same way. What it means for security is in [security.md](security.md).
+
 ## In the Rex app
 
 `devbox up` installs Rex in the VM from its own package repository and starts your personal Rex server (`rex server install`), so your sessions live on the VM and outlast the app. It also puts devbox's actions in `~/.config/rex/devbox.lua`, loaded from `~/.config/rex/init.lua`. In the app's command palette:

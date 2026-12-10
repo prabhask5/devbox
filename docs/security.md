@@ -8,6 +8,7 @@ devbox puts a machine with your code, your credentials and your agents on the in
 |---|---|---|
 | Gateway, HTTP (`code.<domain>`) | the internet, through your Traefik; the listener itself only from Traefik's network | Health, status and the event stream are open and hold no secrets. Waking needs the wake password. Everything passed on to the VM needs code-server's own password |
 | Gateway, SSH (port 2222 on the host) | the internet, through your router's forward | SSH public-key authentication against `/etc/devbox/authorized_keys`, with deadlines, rate limits and bans before it; only an authenticated connection wakes or reaches the VM ([ssh.md](ssh.md)) |
+| The host's own sshd, through the gateway, only with `devbox up --host-shell` | the gateway's SSH server, for the user name `host` | SSH public-key authentication against `/etc/devbox/host_authorized_keys`, a list apart from the VM's, with the same limits before it; then the gateway's own key, which the owner's host user accepts from the host itself only, without forwarding ([below](#the-servers-own-shell)) |
 | VM: code-server, sshd | the gateway only; the host firewall allows nothing else in | code-server's password; for sshd, the gateway's key, accepted only from the host's bridge address |
 | VM: the metrics agent (port 45876), only with `devbox up --metrics-key` | whatever on the host can reach the VM's address; devbox opens nothing for it | Beszel's agent is an SSH server that lets in one key, the hub's, whose public half you gave; to anybody else it says its version and nothing more. Its user is in the `docker` group, and so as good as root **in the VM**, as your own user is; the program, its unit and the key are root's files, which that user cannot change |
 | Incus socket | the gateway | It is as good as root on the host, so the gateway's Incus client refuses every call but the few it needs: read the instance, read and change its state, wait for an operation |
@@ -42,6 +43,18 @@ Secrets are never in logs, `--json` output, status endpoints, the generated cont
 - Every file of a release has a checksum and a build provenance attestation. `install.sh` checks the checksum.
 - The metrics agent is Beszel's release at a version pinned in `devbox`, with the SHA-256 of its archive for each architecture: a download that is not that file is not unpacked, and the agent never updates itself.
 
+## The server's own shell
+
+`devbox up --host-shell` (off by default) gives whoever holds a key of `devbox ssh keys --host` a second way into the server, as your user there, that does not go through Cloudflare Access and its email PIN. What stays as it was:
+
+- The gateway's SSH server already faces the internet; no new code runs before a key is accepted.
+- The host is reached by key only, never by password, and `sudo` on it still asks your password.
+- A key that is let into the VM cannot reach the host, and the other way round.
+- Access and `ssh.<domain>` stay as the way in when everything else fails.
+- Each host session is logged when it starts and ends, with the key's fingerprint and the address; removing a key closes its sessions.
+
+The gateway's own user can then log in to your host account (from the host only). `devbox up --no-host-shell` takes that back and leaves your `authorized_keys` as it was.
+
 ## Agents
 
 What runs in the VM as you can do what you can: agents read your code, use your GitHub token (`repo`, `workflow`, `read:org`) and, through Docker, are as good as root **in the VM**. The boundary is the VM, not the user in it. To give agents less, give devbox a [fine-grained token](https://github.com/settings/personal-access-tokens) for the repositories they may touch (contents, pull requests and workflows: read and write), and protect your default branches with a ruleset.
@@ -50,6 +63,6 @@ A Mac you connect ([mac.md](mac.md)) is open to agents as the user who connected
 
 ## What devbox does not protect against
 
-- Whoever holds an authorized key is your VM's user: they can do anything you can.
+- Whoever holds an authorized key is your VM's user: they can do anything you can. With the host shell, whoever holds a key of the host's list is your user on the server.
 - The VM's user can do anything in the VM, and so can the agents you run there. devbox does not sandbox agents.
 - Root on the host controls everything; so does whoever controls your DNS, your router or your Traefik.

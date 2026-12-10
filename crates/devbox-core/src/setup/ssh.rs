@@ -88,9 +88,26 @@ fn io(path: &Path) -> impl Fn(std::io::Error) -> SetupError + '_ {
     move |err| SetupError(format!("{}: {err}", path.display()))
 }
 
-/// The lines of the gateway's `authorized_keys` that are keys.
-fn lines(system: &dyn System, paths: &Paths) -> Vec<Line> {
-    let text = read(system, &paths.authorized_keys()).unwrap_or_default();
+/// Which of the two lists of keys: those that may reach the VM (`authorized_keys`), or those
+/// that may reach the host's shell (`host_authorized_keys`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum List {
+    Vm,
+    Host,
+}
+
+impl List {
+    fn path(self, paths: &Paths) -> std::path::PathBuf {
+        match self {
+            Self::Vm => paths.authorized_keys(),
+            Self::Host => paths.host_authorized_keys(),
+        }
+    }
+}
+
+/// The lines of a list of keys that are keys.
+fn lines(system: &dyn System, path: &Path) -> Vec<Line> {
+    let text = read(system, path).unwrap_or_default();
     let mut found = Vec::new();
     for line in
         text.lines().map(str::trim).filter(|line| !line.is_empty() && !line.starts_with('#'))
@@ -166,8 +183,23 @@ fn ssh_host(system: &dyn System, paths: &Paths) -> Result<(Value, String), Setup
 /// When the host is not set up.
 pub fn keys(system: &dyn System, options: &SshOptions) -> Result<SshKeysReport, SetupError> {
     let (_, host) = ssh_host(system, &options.paths)?;
-    let lines = lines(system, &options.paths);
+    let lines = lines(system, &options.paths.authorized_keys());
     Ok(SshKeysReport { v: 1, host, keys: listed(system, &options.paths, &lines) })
+}
+
+/// `devbox ssh keys --host`: the keys that may reach the host's shell, as `host@<SSH host>`.
+///
+/// # Errors
+///
+/// When the host is not set up.
+pub fn host_keys(system: &dyn System, options: &SshOptions) -> Result<SshKeysReport, SetupError> {
+    let (_, host) = ssh_host(system, &options.paths)?;
+    Ok(SshKeysReport { v: 1, host, keys: host_keys_listed(system, &options.paths) })
+}
+
+/// The keys that may reach the host's shell.
+pub(crate) fn host_keys_listed(system: &dyn System, paths: &Paths) -> Vec<SshKey> {
+    listed(system, paths, &lines(system, &paths.host_authorized_keys()))
 }
 
 /// The group the gateway runs in, which may read the key file: its id, when it exists.
@@ -190,7 +222,11 @@ pub(crate) fn write_authorized_keys(
 
 /// Writes a file of the config directory that the gateway reads and must not write: root's,
 /// readable by the gateway's group.
-fn write_for_gateway(system: &dyn System, path: &Path, text: &str) -> Result<(), SetupError> {
+pub(crate) fn write_for_gateway(
+    system: &dyn System,
+    path: &Path,
+    text: &str,
+) -> Result<(), SetupError> {
     let path = path.to_path_buf();
     // Whoever owned it keeps it; a new one is root's, readable by the gateway's group. Nobody
     // else may write it: the gateway lets nobody in from a file others could change.
@@ -206,8 +242,8 @@ fn write_for_gateway(system: &dyn System, path: &Path, text: &str) -> Result<(),
     Ok(())
 }
 
-/// Writes the key file.
-fn store(system: &dyn System, paths: &Paths, lines: &[Line]) -> Result<(), SetupError> {
+/// Writes a list of keys.
+fn store(system: &dyn System, path: &Path, lines: &[Line]) -> Result<(), SetupError> {
     let mut text = String::new();
     for line in lines {
         text.push_str(&line.key);
@@ -221,7 +257,7 @@ fn store(system: &dyn System, paths: &Paths, lines: &[Line]) -> Result<(), Setup
         }
         text.push('\n');
     }
-    write_authorized_keys(system, paths, &text)
+    write_for_gateway(system, path, &text)
 }
 
 /// `devbox ssh keys add`: lets a key in without pairing. `key` is a public key line or a file
@@ -237,7 +273,27 @@ pub fn add_key(
     key: &str,
     name: Option<&str>,
 ) -> Result<SshKeyChange, SetupError> {
-    let paths = &options.paths;
+    add_to(system, &options.paths, List::Vm, key, name)
+}
+
+/// `devbox ssh keys --host add`: lets a key reach the host's shell, and nothing else; a key of
+/// the VM's list is not let in to the host for being there, nor the other way round.
+///
+/// # Errors
+///
+/// As [`add_key`].
+pub fn add_host_key(
+    system: &dyn System,
+    options: &SshOptions,
+    key: &str,
+    name: Option<&str>,
+) -> Result<SshKeyChange, SetupError> {
+    add_to(system, &options.paths, List::Host, key, name)
+}
+
+/// One public key given as a line, or a file that holds one (`-`: standard input), checked:
+/// the key (`<kind> <blob>`) and its comment. The reason is for a person.
+pub(crate) fn accepted(system: &dyn System, key: &str) -> Result<(String, String), String> {
     let text = if key == "-" {
         // A key pasted into a terminal, or piped in.
         read(system, Path::new("/dev/stdin")).unwrap_or_default()
@@ -254,13 +310,13 @@ pub fn add_key(
     // A fingerprint names a key but is not one: it cannot be checked against what a computer
     // proves when it logs in.
     if given.iter().any(|line| line.starts_with("SHA256:") || line.starts_with("MD5:")) {
-        return fail(
-            "that is a key's fingerprint, not the key: give the public key itself (the line in ~/.ssh/id_ed25519.pub on that computer).",
+        return Err(
+            "that is a key's fingerprint, not the key: give the public key itself (the line in ~/.ssh/id_ed25519.pub on that computer).".to_owned(),
         );
     }
     let [line] = given.as_slice() else {
-        return fail(
-            "give one public key: a line like `ssh-ed25519 AAAA… name`, or a file that holds one (~/.ssh/id_ed25519.pub).",
+        return Err(
+            "give one public key: a line like `ssh-ed25519 AAAA… name`, or a file that holds one (~/.ssh/id_ed25519.pub).".to_owned(),
         );
     };
     let mut words = line.splitn(3, ' ');
@@ -280,21 +336,34 @@ pub fn add_key(
     let key = format!("{kind} {blob}");
     let described = if accepted && !blob.is_empty() { describe(system, &key) } else { None };
     let Some((bits, _, _)) = described else {
-        return fail(
-            "that is not a public key devbox accepts: ssh-ed25519, ecdsa-sha2-nistp256/384/521 or ssh-rsa, on one line and without options in front.",
+        return Err(
+            "that is not a public key devbox accepts: ssh-ed25519, ecdsa-sha2-nistp256/384/521 or ssh-rsa, on one line and without options in front.".to_owned(),
         );
     };
     if kind == "ssh-rsa" && bits < 3072 {
-        return fail(format!(
+        return Err(format!(
             "an RSA key of {bits} bits is too short: at least 3072, or better an ed25519 key (`ssh-keygen -t ed25519`)."
         ));
     }
-    let name = name.map_or(comment, str::trim);
+    let name = if comment.is_empty() { "key" } else { comment };
+    Ok((key, name.to_owned()))
+}
+
+fn add_to(
+    system: &dyn System,
+    paths: &Paths,
+    list: List,
+    key: &str,
+    name: Option<&str>,
+) -> Result<SshKeyChange, SetupError> {
+    let (key, comment) = accepted(system, key).map_err(SetupError)?;
+    let name = name.map_or(comment.as_str(), str::trim);
     let name = if name.is_empty() { "key" } else { name };
     if name.chars().count() > 64 || name.chars().any(char::is_control) {
         return fail("the name must be at most 64 printable characters on one line.");
     }
-    let mut all = lines(system, paths);
+    let path = list.path(paths);
+    let mut all = lines(system, &path);
     let today = time::date(super::now(system), 0);
     let change = if let Some(existing) = all.iter_mut().find(|line| line.key == key) {
         name.clone_into(&mut existing.name);
@@ -303,7 +372,7 @@ pub fn add_key(
         all.push(Line { key: key.clone(), name: name.to_owned(), paired: Some(today) });
         "added"
     };
-    store(system, paths, &all)?;
+    store(system, &path, &all)?;
     let changed: Vec<Line> = all.into_iter().filter(|line| line.key == key).collect();
     Ok(SshKeyChange { v: 1, change: change.to_owned(), keys: listed(system, paths, &changed) })
 }
@@ -319,8 +388,31 @@ pub fn remove_key(
     options: &SshOptions,
     which: &str,
 ) -> Result<SshKeyChange, SetupError> {
-    let paths = &options.paths;
-    let all = lines(system, paths);
+    remove_from(system, &options.paths, List::Vm, which)
+}
+
+/// `devbox ssh keys --host remove`: takes a key away from the host's shell. The gateway closes
+/// the host sessions that came in with it within two seconds.
+///
+/// # Errors
+///
+/// As [`remove_key`].
+pub fn remove_host_key(
+    system: &dyn System,
+    options: &SshOptions,
+    which: &str,
+) -> Result<SshKeyChange, SetupError> {
+    remove_from(system, &options.paths, List::Host, which)
+}
+
+fn remove_from(
+    system: &dyn System,
+    paths: &Paths,
+    list: List,
+    which: &str,
+) -> Result<SshKeyChange, SetupError> {
+    let path = list.path(paths);
+    let all = lines(system, &path);
     let described = listed(system, paths, &all);
     let (mut kept, mut removed) = (Vec::new(), Vec::new());
     for (line, key) in all.into_iter().zip(described) {
@@ -332,10 +424,11 @@ pub fn remove_key(
     }
     if removed.is_empty() {
         return fail(format!(
-            "no key is named {which} or has that fingerprint: `devbox ssh keys` lists them."
+            "no key is named {which} or has that fingerprint: `devbox ssh keys{}` lists them.",
+            if list == List::Host { " --host" } else { "" }
         ));
     }
-    store(system, paths, &kept)?;
+    store(system, &path, &kept)?;
     Ok(SshKeyChange { v: 1, change: "removed".to_owned(), keys: removed })
 }
 
@@ -365,7 +458,7 @@ pub fn status(system: &dyn System, options: &SshOptions) -> Result<SshStatusRepo
         vm_accepts_gateway: upstream.is_some()
             && record["ssh"]["upstream"].as_str() == upstream.as_deref(),
         vm_host_key_recorded: config["vm"]["ssh_host_key"].is_string(),
-        paired: lines(system, paths).len(),
+        paired: lines(system, &paths.authorized_keys()).len(),
     })
 }
 

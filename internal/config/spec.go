@@ -309,6 +309,11 @@ var gatewaySpec = &field{kind: table, required: []string{"version", "user", "vm"
 	"monitor": {kind: table, def: map[string]any{}, fields: map[string]*field{
 		"updates_url": str(urlFormat, nil),
 	}},
+	"host_shell": {kind: table, required: []string{"user", "ssh_host_key"}, fields: map[string]*field{
+		"user":         str(nameFormat, nil),
+		"address":      str(listenFormat, "127.0.0.1:22"),
+		"ssh_host_key": str(nonEmptyFormat, nil),
+	}},
 }}
 
 // secretsSpec describes /etc/devbox/secrets.toml.

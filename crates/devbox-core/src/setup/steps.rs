@@ -642,6 +642,7 @@ fn desired(c: &Context, host: &Host) -> Result<Desired, SetupError> {
     gateway_settings(c, host, &mut settings);
     built(c, host, &user, &mut settings["provision"])?;
     metrics_setting(c, host, &instance, &user, &mut settings)?;
+    super::host_shell::setting(c, host.existing.as_ref(), &user, &mut settings)?;
     let resolved = match config::host("devbox.toml", &files::host_config(&settings)) {
         Ok(parsed) => serde_json::to_value(parsed.value).unwrap_or(Value::Null),
         Err(error) => {
@@ -1686,6 +1687,7 @@ pub(crate) fn plan(c: &Context) -> Result<Plan, SetupError> {
     }
     seed(c, &host, &mut config);
     ntfy(c, &host, &desired, &mut config)?;
+    let shell = super::host_shell::step(c, host.existing.as_ref(), &desired.config)?;
     let service = gateway_service(c, &host, &desired, &gateway);
     let routing = routing(c, &host, &desired)?;
     let firewall = firewall(c, &host, &desired)?;
@@ -1733,10 +1735,9 @@ pub(crate) fn plan(c: &Context) -> Result<Plan, SetupError> {
     if !snapshots.lines.is_empty() {
         steps.push(snapshots);
     }
-    steps.extend([
-        user, secrets, instance, provision, dotfiles, config, service, routing, firewall, outside,
-        monitor, verify,
-    ]);
+    steps.extend([user, secrets, instance, provision, dotfiles, config]);
+    steps.extend(shell);
+    steps.extend([service, routing, firewall, outside, monitor, verify]);
     for (number, step) in (1..).zip(steps.iter_mut()) {
         step.number = number;
     }

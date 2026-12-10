@@ -548,6 +548,7 @@ pub fn up(
     // Everything is asked before the plan, so that the plan shows the answers.
     if !flags.dry_run && !flags.yes {
         settle(front, &mut options)?;
+        host_shell_questions(front, &mut options);
         // Without a GitHub token the VM syncs no repositories, and with a weak one agents cannot
         // open every pull request: one is asked for.
         if let Some(question) = github_token_needed(system, front.program)
@@ -616,6 +617,54 @@ pub fn up(
     Ok(Done { code: 0, changed: report.changes > 0 || theirs })
 }
 
+/// What the host shell needs from a person: turned on without a key that may use it, the key
+/// (the Rex app's); turned off, whether the owner's Rex server on the host goes too (kept unless
+/// they say so).
+fn host_shell_questions(front: &Front<'_>, options: &mut UpOptions) {
+    use setup::host_shell::{account, rex_installed};
+    let system = front.system;
+    match options.host_shell {
+        Some(true) if options.host_shell_keys.is_empty() => {
+            let listed = setup::ssh::host_keys_listed(system, &options.paths);
+            if !listed.is_empty() {
+                return;
+            }
+            let mut question = "\nThe public key that may reach this server as host@ (in the Rex app: add the server with user host, then its settings, Copy Public Key). It may reach the host only, not the VM. Or Enter to stop: ".to_owned();
+            // A question that gets a wrong answer five times is given up as unanswered.
+            for _ in 0..5 {
+                let Some(answer) = (front.ask)(&question, false)
+                    .map(|answer| answer.trim().to_owned())
+                    .filter(|answer| !answer.is_empty())
+                else {
+                    return;
+                };
+                match setup::ssh::accepted(system, &answer) {
+                    Ok(_) => {
+                        options.host_shell_keys.push(answer);
+                        return;
+                    }
+                    Err(why) => question = format!("  ✗ {why}\nThe public key, or Enter to stop: "),
+                }
+            }
+        }
+        Some(false) => {
+            let config = setup::existing_config(system, &options.paths).unwrap_or_default();
+            let Some(account) =
+                config["host_shell"]["user"].as_str().and_then(|user| account(system, user))
+            else {
+                return;
+            };
+            if rex_installed(system, &account) {
+                options.remove_host_rex = front.agreed(&format!(
+                    "\nAlso stop Rex's server for {} on this server? Its sessions there end; Enter keeps it. [y/N] ",
+                    account.name
+                ));
+            }
+        }
+        _ => {}
+    }
+}
+
 /// The end of a first `up`: the phone subscribes to the pushes, a test push checks it, and the
 /// Rex app's key is let in.
 fn welcome(front: &Front<'_>, paths: &Paths, yes: bool, out: &mut dyn Write) {
@@ -675,6 +724,8 @@ pub fn down(
 ) -> Result<Done, Failed> {
     let failed = |error: setup::SetupError| Failed::new(format!("devbox down stopped: {error}"));
     let mut options = options.clone();
+    // The owner's Rex server on the host stays unless they say otherwise.
+    let mut stop_rex: Option<String> = None;
     if options.dry_run || !yes {
         let listing = ui::current().task("Working out what to remove");
         let listed = setup::down(front.system, &DownOptions { dry_run: true, ..options.clone() });
@@ -711,6 +762,13 @@ pub fn down(
                 format!(", and keep the VM {name}")
             };
         }
+        if let Some(user) = &listed.host_rex {
+            stop_rex = front
+                .agreed(&format!(
+                    "\nAlso stop Rex's server for {user} on this server? Its sessions there end; Enter keeps it. [y/N] "
+                ))
+                .then(|| user.clone());
+        }
         if !front.agreed(&format!("Take devbox down{also}? [y/N] ")) {
             let _ = writeln!(out, "Nothing was changed.");
             return Ok(Done::NOTHING);
@@ -724,6 +782,15 @@ pub fn down(
     task.end(removed.is_ok(), "stopped");
     let report = removed.map_err(failed)?;
     let _ = write!(out, "{}", human(&report));
+    if let Some(user) = stop_rex {
+        let _ = match setup::host_shell::stop_rex(front.system, &user) {
+            Ok(()) => writeln!(
+                out,
+                "Stopped Rex's server for {user} on this server; Rex itself stays installed."
+            ),
+            Err(error) => writeln!(out, "{error}"),
+        };
+    }
     Ok(Done { code: 0, changed: !report.done.is_empty() })
 }
 
@@ -898,6 +965,67 @@ pub fn ssh_keys(
             let paired = ssh::pair_wait(system, &options, &link);
             waiting.end(paired.is_ok(), "no key came");
             (shown(&paired.map_err(failed)?, json), true)
+        }
+    };
+    let _ = write!(out, "{text}");
+    Ok(Done { code: 0, changed })
+}
+
+/// `ssh keys --host [add|remove]`: the keys that may reach the host's own shell, as
+/// `host@<SSH host>`: a list of its own, apart from the VM's. Pairing is the VM's alone.
+///
+/// # Errors
+///
+/// Why it failed, as it is printed.
+pub fn ssh_host_keys(
+    front: &Front<'_>,
+    keys: Keys<'_>,
+    json: bool,
+    out: &mut dyn Write,
+) -> Result<Done, Failed> {
+    use setup::ssh;
+    let options = SshOptions { paths: paths(front) };
+    let system = front.system;
+    let failed = |error: setup::SetupError| Failed::of("ssh", error);
+    let user = setup::host_shell::SSH_USER;
+    let program = front.program;
+    let (text, changed) = match keys {
+        Keys::List => {
+            let report = ssh::host_keys(system, &options).map_err(failed)?;
+            let text = if json {
+                render::json(&report)
+            } else if report.keys.is_empty() {
+                format!(
+                    "No key may reach this server as {user}@{} yet. Add one with `{program} ssh keys --host add <public key>`.\n",
+                    report.host
+                )
+            } else {
+                human(&report)
+            };
+            (text, false)
+        }
+        Keys::Add { key, name } => {
+            let change = ssh::add_host_key(system, &options, key, name).map_err(failed)?;
+            let host = setup::existing_config(system, &options.paths)
+                .and_then(|config| config["hosts"]["ssh"].as_str().map(str::to_owned))
+                .unwrap_or_default();
+            let text = shown(&change, json).replace(
+                "It can log in now: ssh devbox",
+                &format!("It can reach this server as {user}@{host} once the host shell is on (`{program} up --host-shell`)"),
+            );
+            (text, true)
+        }
+        Keys::Remove(which) => {
+            let text = shown(&ssh::remove_host_key(system, &options, which).map_err(failed)?, json);
+            (text, true)
+        }
+        Keys::Pair(_) => {
+            return Err(Failed::of(
+                "ssh",
+                format!(
+                    "pairing lets a phone into the VM; for this server, add the Rex app's key with `{program} ssh keys --host add '<public key>'`"
+                ),
+            ));
         }
     };
     let _ = write!(out, "{text}");

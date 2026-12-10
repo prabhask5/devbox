@@ -61,7 +61,7 @@ Besides the standard library: `serde`, `serde_json`, `toml`, `thiserror` and `ar
 
 The crates are versioned on their own, apart from devbox's releases. While they are `0.x`, a minor version may break the API: pin `devbox-core = "0.<minor>"`. Breaking changes are named in the release notes.
 
-**0.9.9** (what every agent gets, sessions that leave nothing behind, agent kits and the declarative dotfiles). Nothing was removed or changed; a struct literal of `UpOptions`, `config::Provision`, `DotfilesAgents`, `DotfilesVm`, `DotfilesContext` or `DotfilesManifest` without `..Default::default()` needs the new fields.
+**0.9.9** (what every agent gets, sessions that leave nothing behind, agent kits and the declarative dotfiles). Nothing was removed or changed; a struct literal of `UpOptions`, `HostConfig`, `GatewayConfig`, `DownReport`, `config::Provision`, `DotfilesAgents`, `DotfilesVm`, `DotfilesContext` or `DotfilesManifest` without `..Default::default()` needs the new fields.
 
 | Added | |
 |---|---|
@@ -80,8 +80,14 @@ The crates are versioned on their own, apart from devbox's releases. While they 
 | `config::DotfilesVm::mise`, `rust`; `config::DotfilesRust` | `[vm] mise` and `[vm] rust = { targets }` |
 | `config::DotfilesAgents::claude`; `config::DotfilesClaude` | `[agents.claude.settings]` |
 | `config::DotfilesContext::branch` | `[context] branch` |
+| `UpOptions::host_shell`, `host_shell_keys`, `host_user`, `remove_host_rex` | `devbox up --host-shell` / `--no-host-shell` (`None` keeps what the host has), `--host-shell-key`, `--host-user`; whether turning it off stops Rex's server on the host too |
+| `devbox_core::setup::host_shell` | the module: the server's own shell through the gateway. `with_block(text, key)`, `without_block(text)` (devbox's block in the owner's `authorized_keys`), `stop_rex(sys, user)`, `SSH_USER` |
+| `Paths::host_authorized_keys()`, `Paths::host_shell_key()` | `/etc/devbox/host_authorized_keys`; the gateway's key for the host's sshd |
+| `ssh::host_keys`, `ssh::add_host_key`, `ssh::remove_host_key`; `commands::ssh_host_keys` | `devbox ssh keys --host`: the keys that may reach the host, apart from the VM's |
+| `config::HostShell`, `HostConfig::host_shell`, `GatewayConfig::host_shell` | `[host_shell]` (`user`, `address`, `ssh_host_key`) of `devbox.toml` and `gateway.toml`; `None`, and not written, while it is off |
+| `DownReport::host_rex` | the host user whose Rex server `down` left running, for the question after the list |
 
-`devbox_core::dotfiles::link_skills` stays, and devbox no longer calls it: `agents::apply` links the dotfiles' skills with devbox's. `status` and `doctor` on the host print what they did, and add only when there is something to say: `status --json`'s `kits`, and doctor's checks `kit` (one per kit, whose `result` may be the new `warn`, which fails nothing) and `dotfiles-check`. In the VM, `devbox status` adds lines and `--json` keys (`cleanup`, `worktrees`, `sync.error`, `sync.ok_at`, `kits`, `dotfiles.problems`) only when there is something to say, and `devbox busy --json` adds `problems` only when there are some, so a VM with nothing to clean prints the same bytes.
+`devbox_core::dotfiles::link_skills` stays, and devbox no longer calls it: `agents::apply` links the dotfiles' skills with devbox's. `status` and `doctor` on the host print what they did, and add only when there is something to say: `status --json`'s `kits`, and doctor's checks `kit` (one per kit, whose `result` may be the new `warn`, which fails nothing) and `dotfiles-check`. In the VM, `devbox status` adds lines and `--json` keys (`cleanup`, `worktrees`, `sync.error`, `sync.ok_at`, `kits`, `dotfiles.problems`) only when there is something to say, and `devbox busy --json` adds `problems` only when there are some, so a VM with nothing to clean prints the same bytes. With the host shell off, which is the default, `status --json`, `doctor --json`, `down --json` and `/__devbox/status` are as they were; on, they add `hostShell`, the checks `host-shell-*`, `hostRex` and `hostShell` (`open`).
 
 **0.9.0** (the storage pool under the VM). Nothing was removed or changed; a struct literal of `FakeInstance` or `FakeIncus` needs the new fields.
 

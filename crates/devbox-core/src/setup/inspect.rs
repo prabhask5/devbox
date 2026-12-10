@@ -146,6 +146,12 @@ pub fn status(system: &dyn System, options: &StatusOptions) -> Result<StatusRepo
     if let Some(metrics) = metrics {
         report["metrics"] = metrics;
     }
+    // Only while the host shell is on, for the same reason.
+    if config["host_shell"].is_object() {
+        let mut shell = super::host_shell::status(system, paths, &config);
+        shell["open"] = gateway["hostShell"]["open"].clone();
+        report["hostShell"] = shell;
+    }
     // The dotfiles' agent kits, as the VM last applied them; only in a VM that runs and has
     // kits, so that the report is otherwise what it always was.
     let kits = user
@@ -347,11 +353,44 @@ pub(crate) fn render_status(status: &Value) -> String {
     if status["metrics"].is_object() {
         let _ = writeln!(out, "  Metrics     {}", render_metrics(&status["metrics"]));
     }
+    if status["hostShell"]["on"] == true {
+        let _ = writeln!(
+            out,
+            "  Host shell  {}",
+            render_host_shell(&status["hostShell"], &status["hosts"]["ssh"])
+        );
+    }
     for (i, kit) in status["kits"].as_array().into_iter().flatten().enumerate() {
         let label = if i == 0 { "Kits" } else { "" };
         let _ = writeln!(out, "  {label:<12}{}", crate::kits::line(kit));
     }
     out
+}
+
+/// The host shell's line of `status`: how to reach it, as whom, and the keys that may.
+fn render_host_shell(shell: &Value, ssh_host: &Value) -> String {
+    let text = |value: &Value| value.as_str().unwrap_or("?").to_owned();
+    let keys: Vec<String> = shell["keys"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|key| format!("{} ({})", text(&key["name"]), text(&key["fingerprint"])))
+        .collect();
+    let mut line = format!(
+        "on: ssh {}@{}, as {} on this host",
+        super::host_shell::SSH_USER,
+        text(ssh_host),
+        text(&shell["user"])
+    );
+    if keys.is_empty() {
+        line.push_str("; no key may use it: `devbox ssh keys --host add <public key>`");
+    } else {
+        let _ = write!(line, "; keys: {}", keys.join(", "));
+    }
+    if let Some(open) = shell["open"].as_u64().filter(|open| *open > 0) {
+        let _ = write!(line, "; {open} open");
+    }
+    line
 }
 
 /// Why a VM that is up is not asleep, from the gateway's idle accounting; `None` when it is not up.
@@ -1164,6 +1203,77 @@ fn firewall_check(system: &dyn System, config: &Value, checks: &mut Checks) {
     }
 }
 
+/// The host shell, while it is on: the host's sshd answers as recorded, it lets the gateway's
+/// key in, Rex's server is there for the owner, and some key may use it.
+fn host_shell_checks(system: &dyn System, paths: &Paths, config: &Value, checks: &mut Checks) {
+    use super::host_shell::{SSH_USER, account, authorized, rex_installed};
+    let shell = &config["host_shell"];
+    let user = shell["user"].as_str().unwrap_or_default();
+    let address = shell["address"].as_str().unwrap_or(super::host_shell::ADDRESS);
+    let (host, port) = address.rsplit_once(':').unwrap_or((address, "22"));
+    let title =
+        format!("This host's sshd answers on {address} with the host key devbox up recorded");
+    let pinned = shell["ssh_host_key"].as_str().unwrap_or_default();
+    let scan = Command::new("ssh-keyscan", ["-T", "5", "-t", "ed25519", "-p", port, host])
+        .timeout(Duration::from_secs(10));
+    let answered = system.run(&scan).ok().and_then(|output| {
+        output.text().lines().find_map(|line| {
+            let key = line.split_whitespace().skip(1).take(2).collect::<Vec<_>>().join(" ");
+            key.starts_with("ssh-ed25519 ").then_some(key)
+        })
+    });
+    match answered {
+        Some(key) if key == pinned => checks.add("host-shell-sshd", &title, Ok(format!("{address} answers"))),
+        Some(_) => checks.add("host-shell-sshd", &title, Err((format!("{address} answers with another host key"), "run `devbox up`: it records this host's key again"))),
+        None => checks.add("host-shell-sshd", &title, Err((format!("nothing answers SSH on {address}"), "start OpenSSH's server on this host (`systemctl enable --now ssh`), listening on 127.0.0.1:22"))),
+    }
+    let Some(account) = account(system, user) else {
+        checks.add(
+            "host-shell-user",
+            &format!("The user {user} is on this host"),
+            Err((
+                "there is no such user".to_owned(),
+                "run `devbox up --host-shell --host-user <your user>`",
+            )),
+        );
+        return;
+    };
+    let file = account.authorized_keys();
+    checks.check(
+        "host-shell-key",
+        &format!("The gateway's key may log in as {user} on this host"),
+        authorized(system, paths, &account),
+        if authorized(system, paths, &account) {
+            format!("devbox's block in {}", file.display())
+        } else {
+            format!(
+                "devbox's block is not at the top of {}, or not for the gateway's key",
+                file.display()
+            )
+        },
+        "run `devbox up --host-shell`: it puts the block back",
+    );
+    checks.check(
+        "host-shell-rex",
+        &format!("Rex's server is installed for {user}"),
+        rex_installed(system, &account),
+        if rex_installed(system, &account) {
+            "it starts with the host"
+        } else {
+            "Rex or its server for this user is not there"
+        },
+        "run `devbox up --host-shell`: it installs Rex and starts the server",
+    );
+    let keys = super::ssh::host_keys_listed(system, paths);
+    checks.check(
+        "host-shell-keys",
+        &format!("A key may reach this host as {SSH_USER}@"),
+        !keys.is_empty(),
+        format!("{} key(s) in {}", keys.len(), paths.host_authorized_keys().display()),
+        "add the Rex app's key: `devbox ssh keys --host add '<public key>'`",
+    );
+}
+
 /// `devbox doctor`: every check, with the fix for each one that fails.
 #[must_use]
 pub fn doctor(system: &dyn System, options: &StatusOptions) -> DoctorReport {
@@ -1173,6 +1283,9 @@ pub fn doctor(system: &dyn System, options: &StatusOptions) -> DoctorReport {
         firewall_check(system, &config, &mut checks);
         public_checks(system, &config, &mut checks);
         outside_checks(system, paths, &config, &mut checks);
+        if config["host_shell"].is_object() {
+            host_shell_checks(system, paths, &config, &mut checks);
+        }
         vm_checks(system, paths, &config, instance.as_ref(), &mut checks);
     }
     let ok = !checks.0.iter().any(|check| check["result"] == json!("fail"));

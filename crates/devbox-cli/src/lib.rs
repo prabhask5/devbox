@@ -247,6 +247,9 @@ enum SshCommand {
     Keys {
         #[command(subcommand)]
         action: Option<KeysAction>,
+        /// The keys that may reach this server's own shell as host@, a list apart from the VM's
+        #[arg(long, global = true)]
+        host: bool,
         /// Print it as JSON
         #[arg(long)]
         json: bool,
@@ -391,6 +394,20 @@ struct UpArgs {
     /// Remove the metrics agent from the VM
     #[arg(long)]
     no_metrics: bool,
+    /// Let the Rex app and `ssh host@<SSH host>` into this server's own shell, through the
+    /// gateway, as your user here [default: as it is; off at first]
+    #[arg(long, conflicts_with = "no_host_shell")]
+    host_shell: bool,
+    /// Turn the host shell off: the gateway's key leaves your `authorized_keys`
+    #[arg(long)]
+    no_host_shell: bool,
+    /// A public key that may reach this server's shell (repeat for more); a list apart from the
+    /// VM's keys
+    #[arg(long, value_name = "PUBLIC KEY")]
+    host_shell_key: Vec<String>,
+    /// Your user on this server, whom the host shell logs in as [default: the user who ran sudo]
+    #[arg(long, value_name = "NAME")]
+    host_user: Option<String>,
     /// Remove what closed terminals in the VM left, automatically [default: as it is; on for a new VM]
     #[arg(long, value_name = "ON|OFF")]
     cleanup: Option<OnOff>,
@@ -1282,6 +1299,14 @@ fn up_options(system: &dyn System, args: &UpArgs) -> UpOptions {
         binaries: args.binaries.clone(),
         release: args.release.clone(),
         cleanup: args.cleanup.map(|c| c == OnOff::On),
+        host_shell: match (args.host_shell, args.no_host_shell) {
+            (true, _) => Some(true),
+            (_, true) => Some(false),
+            _ => None,
+        },
+        host_shell_keys: args.host_shell_key.clone(),
+        host_user: args.host_user.clone(),
+        remove_host_rex: false,
         metrics: match (&args.metrics_key, args.no_metrics) {
             (Some(key), _) => devbox_core::metrics::Setting::On(key.clone()),
             (None, true) => devbox_core::metrics::Setting::Off,
@@ -1365,7 +1390,7 @@ fn inspect(
         Command::Status { json } => commands::status(&front, *json, stdout),
         Command::Doctor { json } => commands::doctor(&front, *json, stdout),
         Command::Ssh { command } => match command {
-            SshCommand::Keys { action, json } => {
+            SshCommand::Keys { action, host, json } => {
                 let keys = match action {
                     None => Keys::List,
                     Some(KeysAction::Add { key, name }) => {
@@ -1380,7 +1405,11 @@ fn inspect(
                     Some(KeysAction::Pair { name }) => Keys::Pair(name),
                     Some(KeysAction::Remove { which }) => Keys::Remove(which),
                 };
-                commands::ssh_keys(&front, keys, *json, stdout)
+                if *host {
+                    commands::ssh_host_keys(&front, keys, *json, stdout)
+                } else {
+                    commands::ssh_keys(&front, keys, *json, stdout)
+                }
             }
             SshCommand::Connect { name, port, json } => {
                 commands::ssh_connect(&front, (name, *port), *json, stdout)

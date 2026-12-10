@@ -37,6 +37,7 @@ type sshServer struct {
 
 	mu       sync.Mutex
 	sessions map[*sshSession]string // open sessions and the key each came in with
+	hosts    map[*hostSession]bool  // open sessions of the host's shell
 	health   struct {
 		rejectedAt     time.Time // the VM last refused the gateway's key
 		hostKeyChanged bool
@@ -46,18 +47,19 @@ type sshServer struct {
 const sshRedraw = 100 * time.Millisecond // between frames of the wake on a terminal
 
 func newSSHServer(g *Gateway) (*sshServer, error) {
-	keys, err := loadSSHKeys(filepath.Join(g.opt.StateDir, "ssh"), filepath.Join(g.opt.ConfigDir, sshAuthorizedFile))
+	keys, err := loadSSHKeys(filepath.Join(g.opt.StateDir, "ssh"), filepath.Join(g.opt.ConfigDir, sshAuthorizedFile), filepath.Join(g.opt.ConfigDir, hostAuthorizedFile))
 	if err != nil {
 		return nil, err
 	}
-	server := &sshServer{g: g, keys: keys, guard: newSSHGuard(), sessions: map[*sshSession]string{}}
+	server := &sshServer{g: g, keys: keys, guard: newSSHGuard(), sessions: map[*sshSession]string{}, hosts: map[*hostSession]bool{}}
 	server.reloadKeys()
 	return server, nil
 }
 
-// reloadKeys reads authorized_keys again when it changed, and ends the sessions of keys that
-// are no longer in it.
+// reloadKeys reads authorized_keys and host_authorized_keys again when they changed, and ends
+// the sessions of keys that are no longer in them.
 func (s *sshServer) reloadKeys() {
+	s.reloadHostKeys()
 	warnings, changed := s.keys.reload()
 	for _, warning := range warnings {
 		s.g.log.Warn(warning)
@@ -95,6 +97,9 @@ func (s *sshServer) config(conn net.Conn, tried *bool) *ssh.ServerConfig {
 		},
 		PublicKeyCallback: func(meta ssh.ConnMetadata, key ssh.PublicKey) (*ssh.Permissions, error) {
 			settings := s.g.settings()
+			if settings != nil && meta.User() == hostShellUser && settings.host.HostShell != nil {
+				return s.hostShellKey(key)
+			}
 			if settings == nil || meta.User() != settings.host.User {
 				return nil, errors.New("not the devbox user")
 			}
@@ -151,7 +156,7 @@ func (s *sshServer) serve(ctx context.Context, conn net.Conn, source string) {
 	}
 	_ = conn.SetDeadline(time.Time{})
 	s.mu.Lock()
-	full := len(s.sessions) >= sshSessionsMax
+	full := len(s.sessions)+len(s.hosts) >= sshSessionsMax
 	s.mu.Unlock()
 	if full {
 		s.g.log.Warn("ssh: turned away a connection that logged in", "from", source, "reason", fmt.Sprintf("%d are open already", sshSessionsMax))
@@ -159,6 +164,10 @@ func (s *sshServer) serve(ctx context.Context, conn net.Conn, source string) {
 		return
 	}
 	fingerprint := client.Permissions.Extensions["fingerprint"]
+	if client.Permissions.Extensions["to"] == "host" {
+		s.serveHost(ctx, client, channels, requests, source)
+		return
+	}
 	s.g.log.Info("ssh: logged in", "from", source, "key", fingerprint, "name", s.keys.name(fingerprint))
 
 	// From here on the connection is the owner's: it may wake the VM, and ends when the VM is
@@ -606,7 +615,7 @@ func (s *sshSession) clientChannel(asked ssh.NewChannel) {
 			_ = opened.Close()
 			return
 		}
-		s.pipe(channel, requests, opened, openedRequests, activityOf(asked.ChannelType()), false)
+		pipe(s.g, channel, requests, opened, openedRequests, activityOf(asked.ChannelType()), false)
 		return
 	}
 
@@ -699,7 +708,7 @@ func (s *sshSession) clientChannel(asked ssh.NewChannel) {
 			return
 		}
 	}
-	s.pipe(channel, requests, opened, openedRequests, activityOf(asked.ChannelType()), waiting.hasPty())
+	pipe(s.g, channel, requests, opened, openedRequests, activityOf(asked.ChannelType()), waiting.hasPty())
 }
 
 // upstreamChannel relays a channel the VM opens: a forwarded connection, the agent.
@@ -715,7 +724,7 @@ func (s *sshSession) upstreamChannel(asked ssh.NewChannel) {
 		return
 	}
 	// What the VM sends the client is not the client's input: nothing to count.
-	s.pipe(opened, openedRequests, channel, requests, notActivity, false)
+	pipe(s.g, opened, openedRequests, channel, requests, notActivity, false)
 }
 
 // reject refuses a channel with the reason the other side gave.
@@ -783,14 +792,14 @@ func activityOf(channelType string) activity {
 	return notActivity
 }
 
-// pipe copies a channel between the client's side and the VM's side until both directions
-// are over: data, standard error, requests, the end of input and the close.
-func (s *sshSession) pipe(client ssh.Channel, clientRequests <-chan *ssh.Request, vm ssh.Channel, vmRequests <-chan *ssh.Request, kind activity, pty bool) {
+// pipe copies a channel between the client's side and the VM's side (or the host's) until both
+// directions are over: data, standard error, requests, the end of input and the close.
+func pipe(g *Gateway, client ssh.Channel, clientRequests <-chan *ssh.Request, vm ssh.Channel, vmRequests <-chan *ssh.Request, kind activity, pty bool) {
 	terminal := &atomic.Bool{}
 	terminal.Store(pty)
 	var toVM io.Writer = vm
 	if kind != notActivity {
-		toVM = counted{to: vm, g: s.g, kind: kind, terminal: terminal}
+		toVM = counted{to: vm, g: g, kind: kind, terminal: terminal}
 	}
 	// The VM answers a request before it sends what follows from it (the exit status of a
 	// command that is over at once, the close): the client must get them in that order too.

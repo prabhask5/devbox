@@ -1,0 +1,8 @@
+version = 1
+user = "dev"
+[vm]
+address = "10.77.0.10"
+ssh_host_key = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKE"
+[host_shell]
+user = "owner"                      # the owner's user on the host; its sshd is 127.0.0.1:22
+ssh_host_key = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHOSTFAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKE"

@@ -29,6 +29,7 @@ func (g *Gateway) status() Status {
 	if sshd := g.sshd.Load(); sshd != nil {
 		stats := sshd.guard.stats(g.now())
 		status.SSH = &stats
+		status.HostShell = sshd.hostShellStats()
 	}
 	if w := g.wake; w != nil {
 		// The wake keeps writing to its timings; hand out copies made under the lock.
