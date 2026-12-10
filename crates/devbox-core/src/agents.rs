@@ -127,7 +127,8 @@ pub struct Setup<'a> {
     pub dotfiles: &'a Path,
     /// The manifest's `[agents]`; the defaults without dotfiles.
     pub agents: &'a DotfilesAgents,
-    /// The manifest's `[context] dir`.
+    /// Where the context is, from the home: `dotfiles/<dir>`, or devbox's folder while it has a
+    /// branch of its own ([`crate::dotfiles::context_home`]).
     pub context_dir: &'a str,
     /// The agent kits, in the order of `[kits]`: each layer after devbox's and before the
     /// owner's.
@@ -284,7 +285,7 @@ fn claude_instructions(
     }
     if let (Some(rel), Some(_)) = (&setup.agents.instructions, owner) {
         lines.push(format!("@~/dotfiles/{rel}"));
-        lines.push(format!("@~/dotfiles/{}/summary.md", setup.context_dir));
+        lines.push(format!("@~/{}/summary.md", setup.context_dir));
     }
     if lines.is_empty() {
         return;
@@ -296,6 +297,7 @@ fn claude_instructions(
             l.trim().is_empty()
                 || l.starts_with("@~/dotfiles/")
                 || l.starts_with(&format!("@~/{}/", kits::HOME))
+                || l.starts_with(&format!("@~/{}/", crate::dotfiles::CONTEXT_BRANCH_HOME))
                 || l == format!("@~/{INSTRUCTIONS_HOME}")
         })
     };

@@ -55,7 +55,7 @@ impl Home {
             home,
             dotfiles: &dotfiles,
             agents: &manifest.agents,
-            context_dir: "context",
+            context_dir: "dotfiles/context",
             kits: &[],
         };
         agents::apply(&system, &setup)

@@ -43,6 +43,23 @@ pub const CHECK_STATE: &str = ".local/state/devbox/dotfiles-check";
 const CONTEXT_BEGIN: &str = "# >>> devbox: the context, committed to its own branch";
 const CONTEXT_END: &str = "# <<< devbox context";
 
+/// Where the context is written while it is committed to a branch of its own (`[context]
+/// branch`), in the owner's home: a folder of devbox's that holds `<dir>/`, outside the dotfiles'
+/// checkout, so that the branch checked out there never shows it.
+pub const CONTEXT_BRANCH_HOME: &str = ".local/share/devbox/context-branch";
+
+/// The folder the context is written to, from the owner's home: `dotfiles/<dir>`, or, with a
+/// branch of its own, `<dir>` in [`CONTEXT_BRANCH_HOME`].
+#[must_use]
+pub fn context_home(context: &crate::config::DotfilesContext) -> String {
+    let dir = context.dir.as_deref().unwrap_or("context");
+    if context.branch.is_some() {
+        format!("{CONTEXT_BRANCH_HOME}/{dir}")
+    } else {
+        format!("dotfiles/{dir}")
+    }
+}
+
 /// Everything [`apply`] needs to know.
 pub struct Apply<'a> {
     /// The owner's home.
@@ -84,7 +101,7 @@ pub fn apply(system: &dyn System, apply: &Apply<'_>) -> Applied {
         }
     }
     tools::apply(system, apply.home, &manifest.vm, &manifest.agents.claude, &mut done);
-    let context = manifest.context.dir.clone().unwrap_or_else(|| "context".to_owned());
+    let context = context_home(&manifest.context);
     let setup = agents::Setup {
         home: apply.home,
         dotfiles: apply.dotfiles,
@@ -102,8 +119,9 @@ pub fn apply(system: &dyn System, apply: &Apply<'_>) -> Applied {
     kits::write_state(system, apply.home, &kits);
     let git = apply.dotfiles.join(".git");
     if system.exists(&git) {
-        let ignored = manifest.context.branch.as_ref().map(|_| format!("/{context}/"));
-        let _ = exclude_context(system, &git, ignored.as_deref());
+        // The context is no longer written into the checkout: a block an earlier release put
+        // into `.git/info/exclude` for it goes, and git hides nothing of the owner's.
+        let _ = exclude_context(system, &git);
     }
     let problems = if system.exists(&apply.dotfiles.join("devbox.toml")) {
         check(system, &Check { dir: apply.dotfiles, deep: false, kits: false, scratch: None })
@@ -121,9 +139,9 @@ pub fn apply(system: &dyn System, apply: &Apply<'_>) -> Applied {
     Applied { agents: done, kits, problems }
 }
 
-/// Keeps the context folder out of what git shows of the dotfiles' own branch while it is
-/// committed to a branch of its own (`ignored`); takes the block out again without one.
-fn exclude_context(system: &dyn System, git: &Path, ignored: Option<&str>) -> std::io::Result<()> {
+/// Takes out of `.git/info/exclude` the block that kept the context folder out of what git showed,
+/// which a release before put there while the context was written into the checkout.
+fn exclude_context(system: &dyn System, git: &Path) -> std::io::Result<()> {
     let path = git.join("info/exclude");
     let now =
         system.read(&path).map(|b| String::from_utf8_lossy(&b).into_owned()).unwrap_or_default();
@@ -138,9 +156,6 @@ fn exclude_context(system: &dyn System, git: &Path, ignored: Option<&str>) -> st
             kept.push_str(line);
             kept.push('\n');
         }
-    }
-    if let Some(ignored) = ignored {
-        let _ = writeln!(kept, "{CONTEXT_BEGIN}\n{ignored}\n{CONTEXT_END}");
     }
     if kept == now {
         return Ok(());
