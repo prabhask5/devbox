@@ -812,7 +812,7 @@ fn vm_status(
     let (sync_tried, sync_ok_at, sync_error) = wake::last_outcome(system, &state_dir);
     let cleanup = devbox_core::sessions::last_report(system, &home(system));
     let ready = devbox_core::sessions::ready_worktrees(system, &home(system).join("code"));
-    let (kits, dotfiles_problems) = dotfiles_state(system);
+    let dotfiles = dotfiles_state(system);
     if json {
         let mut value = serde_json::json!({
             "busy": found.json(),
@@ -832,7 +832,7 @@ fn vm_status(
             "rex_server": rex_answers,
         });
         add_cleanup(&mut value, (sync_error.as_deref(), sync_ok_at), cleanup.as_ref(), &ready);
-        add_dotfiles(&mut value, &kits, &dotfiles_problems);
+        add_dotfiles(&mut value, &dotfiles);
         let _ = writeln!(stdout, "{value}");
         return ExitCode::SUCCESS;
     }
@@ -880,36 +880,48 @@ fn vm_status(
     for line in cleanup_lines(cleanup.as_ref(), &ready) {
         let _ = writeln!(text, "  {line}");
     }
-    text.push_str(&dotfiles_lines(&kits, &dotfiles_problems));
+    text.push_str(&dotfiles_lines(&dotfiles));
     let _ = write!(stdout, "{text}");
     ExitCode::SUCCESS
 }
 
-/// The kits as the last apply left them, and the problems the last check of the dotfiles found.
-fn dotfiles_state(system: &dyn System) -> (Vec<Value>, Vec<String>) {
+/// What `status` in the VM says of the dotfiles: the kits as the last apply left them, the
+/// problems the last check found, and what a sync kept from `~/dotfiles` in the last 30 days.
+struct DotfilesState {
+    kits: Vec<Value>,
+    problems: Vec<String>,
+    kept: Vec<String>,
+}
+
+fn dotfiles_state(system: &dyn System) -> DotfilesState {
     let home = home(system);
-    let problems = system
-        .read(&home.join(devbox_core::dotfiles::CHECK_STATE))
-        .ok()
-        .map_or_else(Vec::new, |b| {
-            String::from_utf8_lossy(&b).lines().map(str::to_owned).collect()
-        });
-    (devbox_core::kits::read_state(system, &home), problems)
+    let read = |path: &str| {
+        system.read(&home.join(path)).map(|b| String::from_utf8_lossy(&b).into_owned())
+    };
+    let problems = read(devbox_core::dotfiles::CHECK_STATE)
+        .map_or_else(|_| Vec::new(), |text| text.lines().map(str::to_owned).collect());
+    let kept = read(devbox_core::dotfiles::KEPT)
+        .map_or_else(|_| Vec::new(), |text| devbox_core::dotfiles::kept_lines(&text));
+    DotfilesState { kits: devbox_core::kits::read_state(system, &home), problems, kept }
 }
 
-/// What `status --json` in the VM has of the kits and the dotfiles' problems: only with kits or
-/// problems, so that a VM without them prints what it always did.
-fn add_dotfiles(value: &mut Value, kits: &[Value], problems: &[String]) {
-    if !kits.is_empty() {
-        value["kits"] = Value::Array(kits.to_vec());
+/// What `status --json` in the VM has of the kits and the dotfiles: only with kits, problems or
+/// something kept, so that a VM without them prints what it always did.
+fn add_dotfiles(value: &mut Value, state: &DotfilesState) {
+    if !state.kits.is_empty() {
+        value["kits"] = Value::Array(state.kits.clone());
     }
-    if !problems.is_empty() {
-        value["dotfiles"] = serde_json::json!({"problems": problems});
+    if !state.problems.is_empty() {
+        value["dotfiles"]["problems"] = serde_json::json!(state.problems);
+    }
+    if !state.kept.is_empty() {
+        value["dotfiles"]["kept"] = serde_json::json!(state.kept);
     }
 }
 
-/// The lines `status` has for the kits and the dotfiles' problems, only for what there is.
-fn dotfiles_lines(kits: &[Value], problems: &[String]) -> String {
+/// The lines `status` has for the kits and the dotfiles, only for what there is.
+fn dotfiles_lines(state: &DotfilesState) -> String {
+    let (kits, problems) = (&state.kits, &state.problems);
     let mut text = String::new();
     for (i, kit) in kits.iter().enumerate() {
         let label = if i == 0 { "kits" } else { "" };
@@ -921,6 +933,10 @@ fn dotfiles_lines(kits: &[Value], problems: &[String]) -> String {
             n => format!(" (and {} more)", n - 1),
         };
         let _ = writeln!(text, "  dotfiles      ✗ {first}{more}: devbox dotfiles check");
+    }
+    for (i, line) in state.kept.iter().enumerate() {
+        let label = if problems.is_empty() && i == 0 { "dotfiles" } else { "" };
+        let _ = writeln!(text, "  {label:<14}{line}");
     }
     text
 }
@@ -1505,6 +1521,10 @@ fn context(
     use devbox_context::Committed;
     let mut options = devbox_context::Options::from_env(system);
     (options.commit, options.ai, options.print) = (commit, !no_ai, print);
+    // A sync makes `~/dotfiles` the default branch and nothing else: it waits while the context
+    // may be written into it and committed, and this waits while a sync works on it.
+    let state_dir = devbox_sync::Options::from_env(system).state_dir;
+    let _lock = (commit && !print).then(|| devbox_sync::DotfilesLock::take(system, &state_dir));
     let task = ui::current()
         .task("Writing the context")
         .explain("Reading your repositories and, unless --no-ai, asking for a summary of how you work; that can take a minute")

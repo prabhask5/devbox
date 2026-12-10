@@ -167,31 +167,46 @@ pub fn status(system: &dyn System, options: &StatusOptions) -> Result<StatusRepo
     if let Some(kits) = kits {
         report["kits"] = Value::Array(kits);
     }
-    // What of the dotfiles waits for `up`, and hook entries that run a file that is gone, as the
-    // VM last wrote them: only when there are some.
+    vm_files(&mut report, user.as_deref().filter(|_| running).map(|user| (&incus, name, user)));
+    Ok(StatusReport(report))
+}
+
+/// What of the dotfiles waits for `up`, what a sync kept from `~/dotfiles`, and hook entries
+/// that run a file that is gone, as the VM last wrote them: only when there are some, and only of
+/// a VM that runs (`vm`: Incus, the instance, the user).
+fn vm_files(report: &mut Value, vm: Option<(&Incus, &str, &str)>) {
     let lines_of = |file: &str| -> Vec<Value> {
-        user.as_deref()
-            .filter(|_| running)
-            .and_then(|user| incus.pull_file(name, &format!("/home/{user}/{file}")).ok())
-            .flatten()
-            .map(|data| {
-                String::from_utf8_lossy(&data)
-                    .lines()
-                    .filter(|line| !line.trim().is_empty())
-                    .map(|line| json!(line))
-                    .collect()
-            })
-            .unwrap_or_default()
+        vm.and_then(|(incus, name, user)| {
+            incus.pull_file(name, &format!("/home/{user}/{file}")).ok()
+        })
+        .flatten()
+        .map(|data| {
+            String::from_utf8_lossy(&data)
+                .lines()
+                .filter(|line| !line.trim().is_empty())
+                .map(|line| json!(line))
+                .collect()
+        })
+        .unwrap_or_default()
     };
     let waiting = lines_of(crate::dotfiles::WAITING);
     if !waiting.is_empty() {
         report["dotfilesWaiting"] = Value::Array(waiting);
     }
+    // What a sync kept from `~/dotfiles` before it made it the default branch again.
+    let kept: Vec<Value> = lines_of(crate::dotfiles::KEPT)
+        .iter()
+        .filter_map(Value::as_str)
+        .flat_map(crate::dotfiles::kept_lines)
+        .map(Value::from)
+        .collect();
+    if !kept.is_empty() {
+        report["dotfilesKept"] = Value::Array(kept);
+    }
     let broken = lines_of(crate::agents::BROKEN_HOOKS);
     if !broken.is_empty() {
         report["brokenHooks"] = Value::Array(broken);
     }
-    Ok(StatusReport(report))
 }
 
 /// The metrics agent for `status`: asked in a VM that runs (`live`: `None` inside when it could
@@ -319,6 +334,9 @@ fn dotfiles_lines(status: &Value, out: &mut String) {
                 "              ✗ waits for the server: {}; `devbox up --dotfiles {dotfiles}` applies it",
                 waiting.join("; ")
             );
+        }
+        for line in strings("dotfilesKept") {
+            let _ = writeln!(out, "              {line}");
         }
     }
     let broken = strings("brokenHooks");
@@ -600,9 +618,12 @@ as timeout 20 docker info >/dev/null 2>&1 && echo "docker=yes" || echo "docker=n
 echo "sync=$(grep -s -- '--- sync done' "$h/.local/state/devbox/sync.log" | tail -n 1 | cut -d' ' -f1)"
 echo "context=$(cat "$h/.local/state/devbox/context-last-run" 2>/dev/null)"
 if [ -d "$h/dotfiles/.git" ]; then
-  echo "dotfiles=$(as git -C "$h/dotfiles" status --porcelain | wc -l | tr -d ' ') $(as git -C "$h/dotfiles" rev-list --count '@{u}..HEAD' 2>/dev/null || echo 0)"
   as env GIT_TERMINAL_PROMPT=0 timeout 20 git -C "$h/dotfiles" fetch --quiet >/dev/null 2>&1
-  echo "dotfiles_behind=$(as git -C "$h/dotfiles" rev-list --count 'HEAD..@{u}' 2>/dev/null || echo 0)"
+  d=$(as git -C "$h/dotfiles" symbolic-ref --quiet --short refs/remotes/origin/HEAD 2>/dev/null | sed 's#^origin/##')
+  b=$(as git -C "$h/dotfiles" symbolic-ref --quiet --short HEAD 2>/dev/null)
+  ab=$(as git -C "$h/dotfiles" rev-list --left-right --count "HEAD...refs/remotes/origin/${d:-main}" 2>/dev/null | tr '\t' ' ')
+  n=$(as git -C "$h/dotfiles" status --porcelain --ignored --untracked-files=all 2>/dev/null | grep -v -e __pycache__ -e '\.pyc$' -e node_modules/.cache -e .pytest_cache -e .mypy_cache -e .ruff_cache | wc -l | tr -d ' ')
+  echo "dotfiles_mirror=${d:-?} ${b:-?} ${ab:-? ?} $n"
   rules=$(sed -n 's/^ *instructions *= *"\([^"]*\)".*/\1/p' "$h/dotfiles/devbox.toml" 2>/dev/null | head -n 1)
   if [ -n "$rules" ]; then [ -s "$h/dotfiles/$rules" ] && grep -qsxF "@~/dotfiles/$rules" "$h/.claude/CLAUDE.md" && echo "agent_rules=yes" || echo "agent_rules=no"; fi
 fi
@@ -1324,30 +1345,58 @@ fn vm_checks(
         if value("context").is_empty() { "never" } else { value("context") },
         Fix::run(Place::Vm, "devbox context", true, "writes it"),
     );
-    match value("dotfiles").split_once(' ') {
-        Some((changed, unpushed)) => checks.check("dotfiles", "The dotfiles are committed and pushed", changed == "0" && unpushed == "0", format!("{changed} uncommitted file(s), {unpushed} unpushed commit(s)"), "in the VM: `git -C ~/dotfiles status` lists what is not committed and `git -C ~/dotfiles log @{u}..` what is not pushed; commit and push them, so that a rebuilt devbox starts from the same setup"),
-        None => checks.skip("dotfiles", "The dotfiles are committed and pushed", "there are no dotfiles in the VM"),
-    }
-    let behind = value("dotfiles_behind");
-    if !behind.is_empty() {
-        checks.check(
-            "dotfiles-current",
-            "The dotfiles in the VM are the newest",
-            behind == "0",
-            format!("{behind} commit(s) behind"),
-            Fix::run(
-                Place::Vm,
-                "devbox sync",
-                true,
-                "updates ~/dotfiles, and says why when it cannot",
-            ),
+    let title = "~/dotfiles is the dotfiles repository's default branch";
+    if value("dotfiles_mirror").is_empty() {
+        checks.skip("dotfiles", title, "there are no dotfiles in the VM");
+    } else {
+        let (ok, detail) = mirror_state(value("dotfiles_mirror"));
+        let fix = Fix::run(
+            Place::Vm,
+            "devbox sync",
+            true,
+            "makes it the default branch as on GitHub; what is not on GitHub is kept first, and `devbox status` names where",
         );
+        checks.check("dotfiles", title, ok, detail, fix);
     }
     if let Some(key) = config["metrics"]["key"].as_str() {
         metrics_check(&Incus::new(system, &paths.incus_socket), name, key, checks);
     }
     kit_checks(value("kits"), checks);
     dotfiles_checks(config, &record, &found, checks);
+}
+
+/// Whether `~/dotfiles` is its repository's default branch as on GitHub, from the VM's
+/// `<default> <branch> <ahead> <behind> <files>`, and what it is otherwise.
+fn mirror_state(found: &str) -> (bool, String) {
+    let fields: Vec<&str> = found.split_whitespace().collect();
+    let [default, branch, ahead, behind, files] = fields[..] else {
+        return (false, format!("could not be read: {found}"));
+    };
+    if default == "?" {
+        return (false, "GitHub names no default branch for it".to_owned());
+    }
+    let mut off = Vec::new();
+    if branch != default {
+        off.push(if branch == "?" {
+            format!("not on a branch, not {default}")
+        } else {
+            format!("on {branch}, not {default}")
+        });
+    }
+    for (n, what) in [
+        (ahead, "commit(s) GitHub does not have"),
+        (files, "file(s) git does not have"),
+        (behind, "commit(s) behind GitHub"),
+    ] {
+        if n != "0" {
+            off.push(format!("{n} {what}"));
+        }
+    }
+    if off.is_empty() {
+        (true, format!("on {default}, as on GitHub"))
+    } else {
+        (false, off.join("; "))
+    }
 }
 
 /// The dotfiles and agents as the VM's checks found them: problems in the dotfiles, whether
@@ -1366,7 +1415,7 @@ fn dotfiles_checks(
         checks.add(
             "dotfiles-check",
             "The dotfiles are as devbox reads them",
-            Err((problems.join("\n"), Fix::say("in the VM: `devbox dotfiles check` names each problem with its file; fix them in ~/dotfiles, commit and push"))),
+            Err((problems.join("\n"), Fix::say("in the VM: `devbox dotfiles check` names each problem with its file; fix them in your dotfiles' clone in ~/code and merge the pull request: the next sync brings them into ~/dotfiles"))),
         );
     }
     let rules = value("agent_rules");
@@ -1440,7 +1489,7 @@ fn kit_checks(state: &str, checks: &mut Checks) {
                 "kit",
                 &title,
                 &line,
-                &Fix::say("in the VM: `devbox dotfiles check` says why it cannot be fetched; fix its line under [kits] in ~/dotfiles/devbox.toml, commit and push"),
+                &Fix::say("in the VM: `devbox dotfiles check` says why it cannot be fetched; fix its line under [kits] of devbox.toml in your dotfiles' clone in ~/code and merge the pull request: the next sync brings it into ~/dotfiles"),
             ),
         }
     }

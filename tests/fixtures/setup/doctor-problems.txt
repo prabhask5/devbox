@@ -37,12 +37,10 @@
   ✓ The VM's SSH host key is the one the gateway connects to — recorded in the host config
   ✓ The repositories have been synced — 2026-09-21T14:00:00Z
   ✓ The developer context has been written — 2026-09-21T12:00:00Z
-  ✗ The dotfiles are committed and pushed — 2 uncommitted file(s), 1 unpushed commit(s)
-      fix: in the VM: `git -C ~/dotfiles status` lists what is not committed and `git -C ~/dotfiles log @{u}..` what is not pushed; commit and push them, so that a rebuilt devbox starts from the same setup
-  ✗ The dotfiles in the VM are the newest — 3 commit(s) behind
-      fix: in the VM: `devbox sync` updates ~/dotfiles, and says why when it cannot
+  ✗ ~/dotfiles is the dotfiles repository's default branch — on fix, not main; 1 commit(s) GitHub does not have; 2 file(s) git does not have; 3 commit(s) behind GitHub
+      fix: in the VM: `devbox sync` makes it the default branch as on GitHub; what is not on GitHub is kept first, and `devbox status` names where
   ✗ Claude Code reads your agent instructions — ~/.claude/CLAUDE.md does not name them
       fix: in the VM: `devbox agents` writes ~/.claude/CLAUDE.md with them
 
-13 checks failed.
+12 checks failed.
 `devbox doctor --fix` would fix 8 of these: it does what loses nothing at once, and asks before the rest.

@@ -13,7 +13,7 @@ devbox sync [--json] [--repo <name>]
 - updated, with every local change still there (commits, staged and unstaged changes, untracked files); or
 - **exactly as it was before**, byte for byte (HEAD, index, working tree, untracked files, stashes), and reported.
 
-Ignored files are never touched. This is tested with a matrix of situations in real git and with randomly generated working trees and upstream changes.
+Ignored files are never touched. `~/dotfiles` is the one exception: it is devbox's copy of your dotfiles' default branch, and a sync makes it exactly that, after keeping what was not on GitHub ([dotfiles.md](dotfiles.md#dotfiles-is-a-copy-not-a-place-to-work)). This is tested with a matrix of situations in real git and with randomly generated working trees and upstream changes.
 
 ## When it runs
 
@@ -21,7 +21,7 @@ After every wake, and every hour the VM is awake (a timer that does not count th
 
 ## What it does
 
-1. **Finds the repositories**: every directory of `~/code` with a `.git`, and your dotfiles in `~/dotfiles`, which your shell and agents read from there. With a GitHub token (`GITHUB_TOKEN`, `GH_TOKEN`, or `gh` signed in, which `devbox up` does in the VM with the host's token; on a terminal it asks for one when the host has none), it lists the repositories you own and clones the missing ones, over SSH, or over HTTPS with the token when SSH does not work. Without a token nothing is cloned, which is not an error. Something already in `~/code` under a repository's name is left alone.
+1. **Finds the repositories**: every directory of `~/code` with a `.git`, and your dotfiles in `~/dotfiles`, which your shell and agents read from there and which a sync keeps exactly the default branch as on GitHub ([dotfiles.md](dotfiles.md#dotfiles-is-a-copy-not-a-place-to-work)). With a GitHub token (`GITHUB_TOKEN`, `GH_TOKEN`, or `gh` signed in, which `devbox up` does in the VM with the host's token; on a terminal it asks for one when the host has none), it lists the repositories you own and clones the missing ones, over SSH, or over HTTPS with the token when SSH does not work. Your dotfiles repository is cloned there as well, even when `[sync]` leaves it out, so that there is a checkout to change it in. Without a token nothing is cloned, which is not an error. Something already in `~/code` under a repository's name is left alone.
 2. **Fetches** all of them, six at a time, 60 seconds each at most.
 3. **Updates** each one:
 
@@ -35,7 +35,7 @@ After every wake, and every hour the VM is awake (a timer that does not count th
    | a merge, rebase, cherry-pick or revert is in progress; detached HEAD; no upstream | not touched: `skipped` |
    | the repository is not on GitHub any more ("Repository not found": deleted, or out of your key's reach) | not touched: `skipped` |
    | a worktree of a session whose pull request was merged on GitHub (a squash merge included) | not touched: `skipped`, "merged on GitHub, ready to go: `devbox clean --worktrees`" |
-   | the branch is gone from GitHub (its pull request merged, or the branch deleted) | not touched: `skipped`, with the command that goes back to the default branch. `~/dotfiles` is moved there by sync itself when nothing is uncommitted and all of the branch's work is on it ([dotfiles.md](dotfiles.md)) |
+   | the branch is gone from GitHub (its pull request merged, or the branch deleted) | not touched: `skipped`, with the command that goes back to the default branch |
    | the fetch failed otherwise | not touched: `error` |
 
    Other local branches that are strictly behind their upstream are fast-forwarded too, without checking them out.
@@ -45,6 +45,8 @@ Before it sets uncommitted changes aside, sync saves them as git objects and kee
 It uses your `git`, so your hooks, credential helpers and config apply. A repository with nothing to pull costs one fetch and one query.
 
 Two things git does not see as content can change: an empty untracked directory may be gone, and an empty new file takes the content of a file upstream added under the same name.
+
+None of this table is for `~/dotfiles`: it becomes the default branch as on GitHub, with what is not on GitHub kept first in a backup ref and an archive and named in one line.
 
 ## What you see
 

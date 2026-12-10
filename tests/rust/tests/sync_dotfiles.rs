@@ -1,7 +1,8 @@
 //! What a sync does for the dotfiles that it does not do for other repositories: `~/dotfiles` is
-//! read live by agents and shells, so a checkout left on a branch that is gone from GitHub is
-//! moved back to the default branch when that loses nothing, and the manifest's links are applied
-//! without `devbox up`.
+//! devbox's copy of the dotfiles repository's default branch, which agents and shells read live.
+//! After a sync it is exactly that branch as on GitHub, and nothing else; what was there and is
+//! not on GitHub is kept first, in a backup ref and an archive, and said in one line. The
+//! manifest's links are applied without `devbox up`.
 
 use devbox_sync::SyncStatus;
 use devbox_tests::sandbox::Sandbox;
@@ -35,86 +36,276 @@ fn dotfiles_result(s: &Sandbox) -> devbox_sync::RepoResult {
     s.sync().into_iter().find(|r| r.name == "~/dotfiles").expect("a result for ~/dotfiles")
 }
 
+/// Where a sync in the sandbox keeps archives, and the one it makes (the sandbox's clock).
+const ARCHIVE: &str = ".local/state/devbox/dotfiles-kept/1790000000.tar.gz";
+const BACKUP: &str = "refs/devbox-sync/backup-1790000000";
+
+/// The files in the archive the sync made, sorted; empty when it made none.
+fn archived(s: &Sandbox) -> Vec<String> {
+    let archive = s.home().join(ARCHIVE);
+    if !archive.exists() {
+        return Vec::new();
+    }
+    let out = std::process::Command::new("tar")
+        .args(["-tzf", &archive.to_string_lossy()])
+        .output()
+        .expect("tar runs");
+    let mut files: Vec<String> = String::from_utf8_lossy(&out.stdout)
+        .lines()
+        .filter(|line| !line.ends_with('/'))
+        .map(str::to_owned)
+        .collect();
+    files.sort();
+    files
+}
+
+/// One file of the archive the sync made.
+fn archived_file(s: &Sandbox, file: &str) -> String {
+    let out = std::process::Command::new("tar")
+        .args(["-xzOf", &s.home().join(ARCHIVE).to_string_lossy(), file])
+        .output()
+        .expect("tar runs");
+    String::from_utf8_lossy(&out.stdout).into_owned()
+}
+
+/// `~/dotfiles` is exactly the default branch as on GitHub: on `main`, at `origin/main`,
+/// tracking it, with no other branch and no file git does not have.
+fn assert_mirror(s: &Sandbox, dotfiles: &std::path::Path) {
+    assert_eq!(s.git(dotfiles, &["symbolic-ref", "--short", "HEAD"]), "main");
+    assert_eq!(
+        s.git(dotfiles, &["rev-parse", "HEAD"]),
+        s.git(&s.remote("dotfiles"), &["rev-parse", "main"])
+    );
+    assert_eq!(s.git(dotfiles, &["rev-parse", "--abbrev-ref", "main@{u}"]), "origin/main");
+    assert_eq!(
+        s.git(dotfiles, &["status", "--porcelain", "--ignored", "--untracked-files=all"]),
+        ""
+    );
+    assert_eq!(
+        s.git(dotfiles, &["for-each-ref", "--format=%(refname)", "refs/heads"]),
+        "refs/heads/main"
+    );
+}
+
+/// The lines `status` shows of what was kept.
+fn kept_lines(s: &Sandbox) -> Vec<String> {
+    let text =
+        std::fs::read_to_string(s.home().join(".local/state/devbox").join(devbox_sync::KEPT))
+            .unwrap_or_default();
+    devbox_core::dotfiles::kept_lines(&text)
+}
+
 /// The day the owner hit: a session left `~/dotfiles` on `fix`, whose pull request was merged by
-/// squash and deleted. The context committed itself there too. The sync switches to `main`, says
-/// so, keeps `fix`, and the files are main's.
+/// squash and deleted, and the context committed itself there too. The sync makes it `main` as on
+/// GitHub, and the commits of `fix` that GitHub does not have are under a backup ref.
 #[test]
-fn a_dotfiles_checkout_on_a_merged_and_deleted_branch_goes_back_to_main() {
+fn a_checkout_on_another_branch_becomes_the_default_branch_and_keeps_its_commits() {
     let (s, dotfiles) = with_dotfiles();
     branch_with(&s, &dotfiles, "fix", "bashrc", "alias ll='ls -l'\n");
     s.write(&dotfiles, "context/me.md", "# me\n");
     s.git(&dotfiles, &["add", "context"]);
     s.git(&dotfiles, &["commit", "--quiet", "-m", "context: auto-update"]);
+    let fix = s.git(&dotfiles, &["rev-parse", "HEAD"]);
     squash_merged(&s, "fix", "bashrc", "alias ll='ls -l'\n");
     s.push_upstream("dotfiles", "main", "later.txt", "after the merge\n");
 
     let result = dotfiles_result(&s);
     assert_eq!(result.status, SyncStatus::Updated, "{}", result.detail);
-    assert!(
-        result.detail.starts_with("switched from fix, which is gone from GitHub and whose work is on main, to main (fix is kept); pulled"),
-        "{}",
-        result.detail
-    );
-    assert_eq!(s.git(&dotfiles, &["symbolic-ref", "--short", "HEAD"]), "main");
     assert_eq!(
-        s.git(&dotfiles, &["rev-parse", "HEAD"]),
-        s.git(&dotfiles, &["rev-parse", "origin/main"])
+        result.detail,
+        format!(
+            "switched from fix to main as on GitHub; kept 2 local commits in {BACKUP} (`git -C ~/dotfiles log -p {BACKUP}`)"
+        )
     );
+    assert_mirror(&s, &dotfiles);
     assert_eq!(std::fs::read_to_string(dotfiles.join("later.txt")).unwrap(), "after the merge\n");
-    // The branch is kept: nothing of it is lost.
-    assert!(s.try_git(&dotfiles, &["rev-parse", "--verify", "--quiet", "refs/heads/fix"]).0);
+    // Every commit that was not on GitHub is in the backup.
+    assert_eq!(s.git(&dotfiles, &["rev-parse", BACKUP]), fix);
+    assert_eq!(kept_lines(&s).len(), 1);
+    assert!(kept_lines(&s)[0].contains("kept 2 local commits in"), "{:?}", kept_lines(&s));
+    assert_eq!(archived(&s), Vec::<String>::new());
 }
 
-/// Work on the gone branch that is not on main (here a commit never merged) keeps the checkout
-/// where it is, exactly as it was, and the words say what is in the way and what to type.
+/// Commits on `main` that were never pushed go to the backup ref; the checkout is GitHub's.
 #[test]
-fn a_gone_branch_with_work_that_is_nowhere_else_stays_and_says_what_to_do() {
+fn local_commits_are_kept_in_a_backup_ref() {
     let (s, dotfiles) = with_dotfiles();
-    branch_with(&s, &dotfiles, "fix", "bashrc", "alias ll='ls -l'\n");
-    squash_merged(&s, "fix", "bashrc", "alias ll='ls -l'\n");
     s.write(&dotfiles, "gitconfig", "[user]\n\tname = Dev\n");
     s.git(&dotfiles, &["add", "gitconfig"]);
     s.git(&dotfiles, &["commit", "--quiet", "-m", "not pushed"]);
-    let before = s.snapshot(&dotfiles);
+    let mine = s.git(&dotfiles, &["rev-parse", "HEAD"]);
+    s.push_upstream("dotfiles", "main", "later.txt", "x\n");
 
     let result = dotfiles_result(&s);
-    assert_eq!(result.status, SyncStatus::Skipped);
-    assert_eq!(
-        result.detail,
-        "~/dotfiles is on the branch fix, which is gone from GitHub (its pull request was merged, or the branch deleted), and it has work that is not on main, so it stays on fix. In the VM: `git -C ~/dotfiles log origin/main..fix` shows it; push it to a new branch with `git -C ~/dotfiles push -u origin fix` and open a pull request, or, if it is not wanted, `git -C ~/dotfiles switch main`"
-    );
-    assert_eq!(s.snapshot(&dotfiles), before);
+    assert_eq!(result.status, SyncStatus::Updated, "{}", result.detail);
+    assert!(result.detail.starts_with("now exactly main as on GitHub; kept 1 local commit in"));
+    assert_mirror(&s, &dotfiles);
+    assert!(!dotfiles.join("gitconfig").exists());
+    assert_eq!(s.git(&dotfiles, &["rev-parse", BACKUP]), mine);
 }
 
-/// Uncommitted changes are the owner's to place: the checkout stays, and the words say how to
-/// carry them over.
+/// Uncommitted changes, staged or not, and untracked files: the changes are a commit under the
+/// backup ref, and the files, as they were, in the archive.
 #[test]
-fn a_gone_branch_with_uncommitted_changes_stays() {
+fn uncommitted_and_untracked_files_are_kept_in_the_ref_and_the_archive() {
     let (s, dotfiles) = with_dotfiles();
-    branch_with(&s, &dotfiles, "fix", "bashrc", "alias ll='ls -l'\n");
-    squash_merged(&s, "fix", "bashrc", "alias ll='ls -l'\n");
-    s.write(&dotfiles, "bashrc", "alias ll='ls -la'\n");
-    let before = s.snapshot(&dotfiles);
+    s.write(&dotfiles, "README.md", "changed, not staged\n");
+    s.write(&dotfiles, "staged.txt", "staged\n");
+    s.git(&dotfiles, &["add", "staged.txt"]);
+    s.write(&dotfiles, "notes/todo.md", "untracked\n");
 
     let result = dotfiles_result(&s);
-    assert_eq!(result.status, SyncStatus::Skipped);
+    assert_eq!(result.status, SyncStatus::Updated, "{}", result.detail);
     assert_eq!(
         result.detail,
-        "~/dotfiles is on the branch fix, which is gone from GitHub (its pull request was merged, or the branch deleted), and it has changes that are not committed, so it stays on fix. In the VM: `git -C ~/dotfiles status` lists them; `git -C ~/dotfiles stash` puts them away, the next `devbox sync` moves it to main, and `git -C ~/dotfiles stash pop` brings them back there"
+        format!(
+            "now exactly main as on GitHub; kept the uncommitted changes in {BACKUP} (`git -C ~/dotfiles log -p {BACKUP}`), and 3 files not on GitHub in ~/{ARCHIVE} (`tar -tzvf ~/{ARCHIVE}`)"
+        )
     );
-    assert_eq!(s.snapshot(&dotfiles), before);
+    assert_mirror(&s, &dotfiles);
+    assert_eq!(archived(&s), ["README.md", "notes/todo.md", "staged.txt"]);
+    assert_eq!(archived_file(&s, "README.md"), "changed, not staged\n");
+    assert_eq!(archived_file(&s, "notes/todo.md"), "untracked\n");
+    // The staged change is in the commit of the uncommitted changes.
+    assert_eq!(s.git(&dotfiles, &["show", &format!("{BACKUP}^2:staged.txt")]), "staged");
+    assert_eq!(s.git(&dotfiles, &["show", &format!("{BACKUP}:README.md")]), "changed, not staged");
+    let lines = kept_lines(&s);
+    assert_eq!(lines.len(), 1);
+    assert!(lines[0].starts_with("~/dotfiles, "), "{lines:?}");
 }
 
-/// `devbox dotfiles pull`, which `devbox up` runs in the VM, does the same alone.
+/// Ignored files that are not caches are kept too; caches next to them are not.
 #[test]
-fn devbox_dotfiles_pull_moves_off_a_gone_branch_too() {
+fn ignored_files_are_kept_and_caches_beside_them_are_not() {
+    let (s, dotfiles) = with_dotfiles();
+    s.push_upstream("dotfiles", "main", ".gitignore", "*.local\n__pycache__/\n");
+    s.git(&dotfiles, &["pull", "--quiet"]);
+    s.write(&dotfiles, "secrets.local", "mine\n");
+    s.write(&dotfiles, "hooks/__pycache__/check.cpython-312.pyc", "cache");
+
+    let result = dotfiles_result(&s);
+    assert_eq!(result.status, SyncStatus::Updated, "{}", result.detail);
+    assert_mirror(&s, &dotfiles);
+    assert_eq!(archived(&s), ["secrets.local"]);
+}
+
+/// The owner's real VM: `agents/` and `tests/` were removed from `main` (with the `.gitignore` that
+/// hid their `__pycache__`), and stayed as untracked folders holding only caches. They go, without
+/// a line, and the sync says what it says for a checkout with nothing to do.
+#[test]
+fn folders_of_only_caches_go_without_a_line() {
+    let (s, dotfiles) = with_dotfiles();
+    for file in
+        ["agents/__pycache__/rules.cpython-312.pyc", "tests/__pycache__/test_x.cpython-312.pyc"]
+    {
+        s.write(&dotfiles, file, "cache");
+    }
+    s.write(&dotfiles, "web/node_modules/.cache/x", "cache");
+    let before_head = s.git(&dotfiles, &["rev-parse", "HEAD"]);
+
+    let result = dotfiles_result(&s);
+    assert_eq!(
+        (result.status, result.detail.as_str()),
+        (SyncStatus::Current, "up to date on main")
+    );
+    assert_mirror(&s, &dotfiles);
+    assert!(!dotfiles.join("agents").exists() && !dotfiles.join("tests").exists());
+    assert_eq!(s.git(&dotfiles, &["rev-parse", "HEAD"]), before_head);
+    assert!(!s.home().join(".local/state/devbox/dotfiles-kept").exists());
+    assert_eq!(kept_lines(&s), Vec::<String>::new());
+}
+
+/// The context an earlier release wrote into the checkout and never committed is not on GitHub:
+/// it is in the archive, like any other file.
+#[test]
+fn the_contexts_old_files_are_kept_in_the_archive() {
+    let (s, dotfiles) = with_dotfiles();
+    s.write(&dotfiles, "context/summary.md", "# Summary\n");
+    s.write(&dotfiles, "context/projects/app.md", "# app\n");
+
+    let result = dotfiles_result(&s);
+    assert_eq!(result.status, SyncStatus::Updated, "{}", result.detail);
+    assert!(result.detail.contains("kept 2 files not on GitHub in"), "{}", result.detail);
+    assert_mirror(&s, &dotfiles);
+    assert_eq!(archived(&s), ["context/projects/app.md", "context/summary.md"]);
+}
+
+/// A sync with nothing to do changes nothing, makes nothing, and says what it always said.
+#[test]
+fn a_sync_with_nothing_to_do_changes_nothing() {
+    let (s, dotfiles) = with_dotfiles();
+    let before = s.snapshot(&dotfiles);
+    let refs = s.git(&dotfiles, &["for-each-ref"]);
+
+    let result = dotfiles_result(&s);
+    assert_eq!(
+        (result.status, result.detail.as_str()),
+        (SyncStatus::Current, "up to date on main")
+    );
+    assert_eq!(s.snapshot(&dotfiles), before);
+    assert_eq!(s.git(&dotfiles, &["for-each-ref"]), refs);
+    assert!(!s.home().join(".local/state/devbox/dotfiles-kept").exists());
+    assert!(!s.home().join(".local/state/devbox").join(devbox_sync::KEPT).exists());
+
+    // Behind, and nothing else: pulled, in the words of any repository.
+    s.push_upstream("dotfiles", "main", "later.txt", "x\n");
+    let result = dotfiles_result(&s);
+    assert_eq!((result.status, result.detail.as_str()), (SyncStatus::Updated, "pulled 1 commit"));
+    assert_mirror(&s, &dotfiles);
+}
+
+/// The unattended morning update installs a release on a VM an older one set up, and `devbox up`
+/// runs `devbox dotfiles pull` there. The checkout as the older release left it — a gone branch
+/// it kept after moving off it, a backup ref of its own older than 30 days, the context's old
+/// files, caches — ends as the default branch, with one line, and the next sync has nothing to do.
+#[test]
+fn a_checkout_an_older_release_left_ends_the_same_at_the_morning_update() {
     let (s, dotfiles) = with_dotfiles();
     branch_with(&s, &dotfiles, "fix", "bashrc", "alias ll='ls -l'\n");
+    let fix = s.git(&dotfiles, &["rev-parse", "HEAD"]);
     squash_merged(&s, "fix", "bashrc", "alias ll='ls -l'\n");
+    s.git(&dotfiles, &["fetch", "--quiet", "--prune"]);
+    s.git(&dotfiles, &["switch", "--quiet", "main"]);
+    s.git(&dotfiles, &["merge", "--quiet", "--ff-only", "origin/main"]);
+    let old = "refs/devbox-sync/backup-1700000000";
+    s.git(&dotfiles, &["update-ref", old, "HEAD"]);
+    s.write(&dotfiles, "context/summary.md", "# Summary\n");
+    s.write(&dotfiles, "agents/__pycache__/x.pyc", "cache");
+
     let (code, out, err) = s.devbox(&["dotfiles", "pull"]);
     assert_eq!(code, std::process::ExitCode::SUCCESS, "{out}{err}");
-    assert!(out.starts_with("~/dotfiles updated: switched from fix"), "{out}");
-    assert_eq!(s.git(&dotfiles, &["symbolic-ref", "--short", "HEAD"]), "main");
+    assert_eq!(out.lines().count(), 1, "{out}");
+    assert!(
+        out.starts_with(
+            "~/dotfiles updated: now exactly main as on GitHub; kept 1 commit of the branch fix in "
+        ),
+        "{out}"
+    );
+    assert_mirror(&s, &dotfiles);
+    assert_eq!(s.git(&dotfiles, &["rev-parse", &format!("{BACKUP}-fix")]), fix);
+    assert!(!s.try_git(&dotfiles, &["rev-parse", "--verify", "--quiet", old]).0, "expired");
+    assert_eq!(archived(&s), ["context/summary.md"]);
+
+    let result = dotfiles_result(&s);
+    assert_eq!(
+        (result.status, result.detail.as_str()),
+        (SyncStatus::Current, "up to date on main")
+    );
+}
+
+/// A fetch that fails leaves the checkout exactly as it was: what GitHub has is not known.
+#[test]
+fn a_failed_fetch_leaves_it_as_it_is() {
+    let (s, dotfiles) = with_dotfiles();
+    s.write(&dotfiles, "notes.md", "mine\n");
+    s.git(&dotfiles, &["remote", "set-url", "origin", &s.root().join("nowhere").to_string_lossy()]);
+    let before = s.snapshot(&dotfiles);
+
+    let result = dotfiles_result(&s);
+    assert_eq!(result.status, SyncStatus::Error, "{}", result.detail);
+    assert!(result.detail.ends_with("; left as it is"), "{}", result.detail);
+    assert_eq!(s.snapshot(&dotfiles), before);
+    assert_eq!(archived(&s), Vec::<String>::new());
 }
 
 /// A worktree whose pull request was merged by squash, with its branch tracking `origin/main`:

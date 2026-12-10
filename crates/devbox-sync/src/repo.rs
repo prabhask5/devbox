@@ -407,13 +407,6 @@ pub(crate) fn update(
     result(name, SyncStatus::Updated, detail + &extra)
 }
 
-/// The branch checked out, when its upstream is gone from the remote: its pull request was
-/// merged and the branch deleted on GitHub, most often.
-fn gone_branch(git: Git, now: i64) -> Option<String> {
-    let (branches, _) = refs(git, now)?;
-    branches.into_iter().find(|branch| branch.head && branch.gone).map(|branch| branch.name)
-}
-
 /// The remote's default branch, as `origin/HEAD` names it; else `main` or `master` when the
 /// remote has one.
 fn default_branch(git: Git) -> Option<String> {
@@ -427,90 +420,11 @@ fn default_branch(git: Git) -> Option<String> {
     })
 }
 
-/// Moves a checkout off a branch whose upstream is gone, onto the default branch, when that
-/// loses nothing: nothing uncommitted, and everything the branch holds already on the default
-/// branch, by content, so that a pull request merged by squash counts, except the context
-/// folder, which only devbox writes. `Ok` is the default branch it is on now; `Err` says in plain
-/// words what is in the way and what to do, with the commands written out. The branch itself is
-/// kept.
-fn leave_gone(git: Git, branch: &str, shown: &str, context: &str) -> Result<String, String> {
-    let at = format!("git -C {shown}");
-    let gone = format!(
-        "{shown} is on the branch {branch}, which is gone from GitHub (its pull request was merged, or the branch deleted)"
-    );
-    let Some(default) = default_branch(git) else {
-        return Err(format!(
-            "{gone}, and the remote names no default branch to go back to. In the VM: `{at} remote set-head origin --auto`, then `devbox sync`"
-        ));
-    };
-    let remote = format!("origin/{default}");
-    let uncommitted = git
-        .text(&["status", "--porcelain", "--untracked-files=normal"])
-        .is_none_or(|status| !status.is_empty());
-    if uncommitted {
-        return Err(format!(
-            "{gone}, and it has changes that are not committed, so it stays on {branch}. In the VM: `{at} status` lists them; `{at} stash` puts them away, the next `devbox sync` moves it to {default}, and `{at} stash pop` brings them back there"
-        ));
-    }
-    // Merging the branch into the default branch would change nothing outside the context: what
-    // it holds is there already.
-    let merged = git.text(&["merge-tree", "--write-tree", &remote, "HEAD"]);
-    let nothing_new = merged.is_some_and(|tree| {
-        let tree = tree.lines().next().unwrap_or_default().to_owned();
-        git.ok(&["diff", "--quiet", &tree, &remote, "--", ".", &format!(":(exclude){context}")])
-    });
-    if !nothing_new {
-        return Err(format!(
-            "{gone}, and it has work that is not on {default}, so it stays on {branch}. In the VM: `{at} log {remote}..{branch}` shows it; push it to a new branch with `{at} push -u origin {branch}` and open a pull request, or, if it is not wanted, `{at} switch {default}`"
-        ));
-    }
-    if !git.ok(&["switch", "--quiet", &default]) {
-        return Err(format!(
-            "{gone}; switching to {default} failed. In the VM: `{at} switch {default}` says why"
-        ));
-    }
-    Ok(default)
-}
-
-/// [`update`] for the dotfiles checkout, which devbox reads live: on a branch whose upstream is
-/// gone and whose work is all on the default branch, it is moved to the default branch first,
-/// and then brought up to date. The branch stays, so nothing is lost.
-pub(crate) fn update_dotfiles(
-    system: &dyn System,
-    dir: &Path,
-    name: &str,
-    fetch_error: Option<&str>,
-    (now, context): (i64, &str),
-) -> RepoResult {
-    let git = Git { system, dir };
-    let git_dir = dir.join(".git");
-    let Some(branch) =
-        gone_branch(git, now).filter(|_| fetch_error.is_none() && !busy(system, &git_dir))
-    else {
-        return update(system, dir, name, fetch_error, now);
-    };
-    match leave_gone(git, &branch, name, context) {
-        Ok(default) => {
-            let mut done = update(system, dir, name, None, now);
-            let moved = format!(
-                "switched from {branch}, which is gone from GitHub and whose work is on {default}, to {default} ({branch} is kept)"
-            );
-            done.detail = format!("{moved}; {}", done.detail);
-            if done.status == SyncStatus::Current {
-                done.status = SyncStatus::Updated;
-            }
-            done
-        }
-        Err(why) => result(name, SyncStatus::Skipped, why),
-    }
-}
-
-/// Fetches everything for one repository; `Some` is why it failed.
 /// Whether a fetch failed because the remote repository does not exist: GitHub says "ERROR:
 /// Repository not found." over SSH and "repository '…' not found" over HTTPS, for one that was
 /// deleted and for one the key cannot see alike. The local copy is the owner's work either way,
 /// so it is not a sync failure: nothing is touched and nothing alerts.
-fn gone(error: &str) -> bool {
+pub(crate) fn gone(error: &str) -> bool {
     let error = error.to_ascii_lowercase();
     error.contains("repository not found")
         || (error.contains("repository '") && error.contains("' not found"))
@@ -542,6 +456,7 @@ pub(crate) fn shared_repositories(
         .collect()
 }
 
+/// Fetches everything for one repository; `Some` is why it failed.
 pub(crate) fn fetch(system: &dyn System, dir: &Path) -> Option<String> {
     const LIMIT: std::time::Duration = std::time::Duration::from_secs(60);
     match (Git { system, dir }).run_within(LIMIT, &["fetch", "--all", "--prune", "--quiet"]) {

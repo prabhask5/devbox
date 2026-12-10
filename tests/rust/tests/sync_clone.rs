@@ -273,8 +273,8 @@ fn syncing_one_repository_touches_no_other_and_clones_nothing() {
     assert_eq!(s.scrub(&err), "devbox sync: no repository named nope in <sandbox>/home/code\n");
 }
 
-/// Agents and shells read `~/dotfiles` live, so a sync brings it up to date like a repository, with
-/// uncommitted changes kept, and links the skills that came with it.
+/// Agents and shells read `~/dotfiles` live, so a sync makes it the default branch as on GitHub,
+/// with a file that was not there kept in an archive, and links the skills that came with it.
 #[test]
 fn the_dotfiles_are_synced_too_and_their_new_skills_linked() {
     let s = Sandbox::new();
@@ -293,7 +293,8 @@ fn the_dotfiles_are_synced_too_and_their_new_skills_linked() {
         summary(&s.sync()),
         [("app", SyncStatus::Current), ("~/dotfiles", SyncStatus::Updated)]
     );
-    assert_eq!(std::fs::read_to_string(dotfiles.join("bashrc")).unwrap(), "not committed\n");
+    assert!(!dotfiles.join("bashrc").exists());
+    assert!(s.home().join(".local/state/devbox/dotfiles-kept/1790000000.tar.gz").exists());
     let skills = s.home().join(".claude/skills");
     assert_eq!(std::fs::read_link(skills.join("one")).unwrap(), dotfiles.join("agents/skills/one"));
     let theirs = std::fs::read_to_string(skills.join("two/SKILL.md")).unwrap();
