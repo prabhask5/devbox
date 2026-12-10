@@ -16,7 +16,7 @@ fn help_lists_every_command_on_stdout() {
     assert_eq!(err, "");
     for command in [
         "up", "down", "status", "doctor", "password", "ssh", "sync", "context", "busy", "wake",
-        "maintain", "alerts",
+        "maintain", "alerts", "clean",
     ] {
         assert!(
             out.lines().any(|l| l.trim_start().starts_with(command)),

@@ -134,18 +134,24 @@ budgets() {
 }
 
 # The gateway against the real OpenSSH server and the real Rex, in containers (tests/container).
+# What devbox gives every agent in the VM: qa, and the skills with their scripts.
+agents() {
+  step "shellcheck";  shellcheck crates/devbox-core/vm/agents/skills/qa-mobile/scripts/android.sh tests/agents/live/*.sh
+  step "qa and the skills"; python3 -m unittest discover -s tests/agents -v
+}
+
 container() {
   step "the gateway in front of real sshd and Rex"
   DEVBOX_CONTAINER_TESTS=1 go test -count=1 -v ./tests/container
 }
 
 stages=("$@")
-[[ ${#stages[@]} -gt 0 ]] || stages=(static go rust compat web e2e container build budgets)
+[[ ${#stages[@]} -gt 0 ]] || stages=(static go rust compat web e2e agents container build budgets)
 for stage in "${stages[@]}"; do
   case $stage in
-    static|rust|compat|web|e2e|container|build|budgets) "$stage" ;;
+    static|rust|compat|web|e2e|agents|container|build|budgets) "$stage" ;;
     go) go_ ;;
-    *) echo "unknown stage: $stage (static go rust compat web e2e container build budgets)"; exit 2 ;;
+    *) echo "unknown stage: $stage (static go rust compat web e2e agents container build budgets)"; exit 2 ;;
   esac
 done
 printf '\n\033[1;32mall green\033[0m\n'

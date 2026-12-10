@@ -61,6 +61,28 @@ upload = [
 ]
 covers = ["tests/e2e/**/*.spec.ts"]
 
+# qa and the skills devbox puts in the VM (crates/devbox-core/vm/agents).
+[[stage]]
+name = "agents"
+setup = ["python", "node"]
+apt = ["shellcheck"]
+run = "scripts/ci.sh agents"
+covers = ["tests/agents/test_*.py"]
+
+# The skills with the real browsers and the real Android emulator: on a release, and on a pull
+# request that changes what they use.
+[[stage]]
+name = "agents-live"
+on = ["release"]
+paths = ["crates/devbox-core/vm/agents/**", "tests/agents/live/**"]
+timeout = 30
+retry = 0   # what passes only the second time would fail an agent the first
+matrix = { what = ["web", "android"] }
+before = ["sudo chmod 666 /dev/kvm"]
+run = 'LIVE_OUT="$PWD/live-{matrix.what}" bash tests/agents/live/{matrix.what}.sh'
+upload = { name = "live-{matrix.what}", path = "live-{matrix.what}/", when = "always" }
+covers = ["tests/agents/live/*.sh"]
+
 # The gateway in front of the real OpenSSH server and the real Rex, in Docker (tests/container).
 [[stage]]
 name = "container"
