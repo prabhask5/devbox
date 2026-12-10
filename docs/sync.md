@@ -15,6 +15,10 @@ devbox sync [--json] [--repo <name>]
 
 Ignored files are never touched. This is tested with a matrix of situations in real git and with randomly generated working trees and upstream changes.
 
+## When it runs
+
+After every wake, and every hour the VM is awake (a timer that does not count the time asleep). The two never run at once: one waits for the other. `devbox status` in the VM shows the last sync, and when it failed, why and when the last one succeeded; 24 hours awake without a sync in which no repository failed is a [health problem](sleep-and-wake.md#health).
+
 ## What it does
 
 1. **Finds the repositories**: every directory of `~/code` with a `.git`, and your dotfiles in `~/dotfiles`, which your shell and agents read from there. With a GitHub token (`GITHUB_TOKEN`, `GH_TOKEN`, or `gh` signed in, which `devbox up` does in the VM with the host's token; on a terminal it asks for one when the host has none), it lists the repositories you own and clones the missing ones, over SSH, or over HTTPS with the token when SSH does not work. Without a token nothing is cloned, which is not an error. Something already in `~/code` under a repository's name is left alone.

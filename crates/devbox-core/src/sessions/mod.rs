@@ -17,7 +17,10 @@ mod clean;
 mod drift;
 mod worktrees;
 
-pub use clean::{Cap, CleanOptions, CleanReport, SessionOutcome, clean, last_report, problems};
+pub use clean::{
+    Cap, CleanOptions, CleanReport, Removed, SessionOutcome, agent_files, clean, last_report,
+    problems, switched_off,
+};
 pub use drift::{Drift, DriftItem};
 pub use worktrees::{Worktree, ready_worktrees, remove_worktrees};
 

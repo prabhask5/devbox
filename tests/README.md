@@ -9,6 +9,7 @@ tests/
   web/              Vitest suites for the boot screen
   e2e/              Playwright scenarios, the full-stack harness, the visual baselines
   container/        the gateway in front of the real OpenSSH server and the real Rex, in Docker
+  agents/           qa and the skills devbox puts in the VM (Python); live/ runs them with real browsers and the Android emulator
   compat/           a consumer crate outside the workspace: the library crates as an embedder sees them
   perf/             the measurements behind budgets.toml
   fakes/            fake Incus and VM services
@@ -29,7 +30,7 @@ tests/
 
 Browsers, once: `pnpm -C web --filter devbox-e2e exec playwright install chromium webkit`.
 
-The stages of `scripts/ci.sh` are the stages of CI (`tests/ci.toml`, run by the shared pipeline): `static` (formatters, linters, unused code and dependencies, vulnerability checks, the committed boot screen up to date, repository hygiene, links in the docs), `go`, `rust`, `compat`, `web`, `e2e`, `container`, `build`, `budgets`, and nightly `fuzz`. Every test file must be matched by a stage's `covers` in `tests/ci.toml`, or CI fails. A pull request merges when `ci / required` is green, which is all of them.
+The stages of `scripts/ci.sh` are the stages of CI (`tests/ci.toml`, run by the shared pipeline): `static` (formatters, linters, unused code and dependencies, vulnerability checks, the committed boot screen up to date, repository hygiene, links in the docs), `go`, `rust`, `compat`, `web`, `e2e`, `agents`, `container`, `build`, `budgets`, nightly `fuzz`, and `agents-live` on a release or a change to what it runs. Every test file must be matched by a stage's `covers` in `tests/ci.toml`, or CI fails. A pull request merges when `ci / required` is green, which is all of them.
 
 ## The fakes
 
