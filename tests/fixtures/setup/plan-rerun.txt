@@ -12,7 +12,7 @@
     up to date: the VM lets the gateway's SSH key in, from 10.77.0.1 only
     no GitHub token on this host: your repositories are not cloned or kept current. Run devbox up on a terminal to be asked for one, or sign in with `gh auth login`
  6. Dotfiles
-    none given: pass --dotfiles <git url> to bring your shell, editor and agent setup
+    none given: `devbox up --dotfiles` followed by your dotfiles repository's clone URL (GitHub's Code button shows it) brings your shell, editor and agent setup
  7. Host config
     up to date: /etc/devbox/devbox.toml
     up to date: /etc/devbox/gateway.toml

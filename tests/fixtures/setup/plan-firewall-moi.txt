@@ -16,7 +16,7 @@ moi manages this server; `moi devbox up` does the same and keeps moi's records c
     + let the gateway's SSH key into the VM, from 10.77.0.1 only, and record the VM's SSH host key
     no GitHub token on this host: your repositories are not cloned or kept current. Run devbox up on a terminal to be asked for one, or sign in with `gh auth login`
  6. Dotfiles
-    none given: pass --dotfiles <git url> to bring your shell, editor and agent setup
+    none given: `devbox up --dotfiles` followed by your dotfiles repository's clone URL (GitHub's Code button shows it) brings your shell, editor and agent setup
  7. Host config
     + write /etc/devbox/devbox.toml: code.example.com → devbox (10.77.0.10)
     + write /etc/devbox/gateway.toml: what the gateway reads of it

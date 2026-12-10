@@ -616,7 +616,7 @@ pub fn up(
     }
     if report.plan.needs_wake_password {
         return fail(
-            "devbox up needs a password to wake the VM with: this host has none stored. Pass --wake-password-file <file>, or run without --yes to be asked for it.",
+            "devbox up needs a password to wake the VM with: this host has none stored. Run `devbox up` without --yes on a terminal and it asks for one; or put one in a file only root can read and pass that file with --wake-password-file.",
         );
     }
     if report.changes == 0 {

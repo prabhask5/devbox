@@ -152,10 +152,9 @@ fn what_is_missing_or_in_the_way_is_said_with_what_to_do() {
     );
     let nobody = dokploy();
     nobody.set_env("SUDO_USER", "");
-    assert!(
-        ask(&nobody, &["up", "--domain", "example.com", "--dry-run"])
-            .starts_with("which user in the VM? Pass --user <name>")
-    );
+    assert!(ask(&nobody, &["up", "--domain", "example.com", "--dry-run"]).starts_with(
+        "which user in the VM? Run `devbox up` on a terminal and it asks, or pass --user"
+    ));
     // A Traefik file where devbox writes its own, which devbox did not write, is not replaced.
     let routed = dokploy();
     routed.put(
@@ -174,7 +173,7 @@ fn what_is_missing_or_in_the_way_is_said_with_what_to_do() {
         )
     });
     let (_, out, err) = devbox(&taken, &["up", "--domain", "example.com", "--dry-run"]);
-    assert!(err.contains("give the gateway another port with --ssh-port <port>"), "{err}");
+    assert!(err.contains("give the gateway another port: `devbox up --ssh-port 2223`"), "{err}");
     let (code, out2, err) =
         devbox(&taken, &["up", "--domain", "example.com", "--ssh-port", "2022", "--dry-run"]);
     assert_eq!((code, err.as_str()), (ExitCode::SUCCESS, ""), "{out}{out2}");
@@ -203,7 +202,7 @@ fn what_is_missing_or_in_the_way_is_said_with_what_to_do() {
         (code, err.as_str()),
         (
             ExitCode::from(2),
-            "devbox up needs a password to wake the VM with: this host has none stored. Pass --wake-password-file <file>, or run without --yes to be asked for it.\n"
+            "devbox up needs a password to wake the VM with: this host has none stored. Run `devbox up` without --yes on a terminal and it asks for one; or put one in a file only root can read and pass that file with --wake-password-file.\n"
         )
     );
     let empty = dokploy();
@@ -595,7 +594,7 @@ fn down_deletes_the_vm_only_when_its_name_is_typed() {
 /// is never changed without the owner saying so on a terminal, and never deleted.
 #[test]
 fn an_instance_devbox_did_not_make_is_set_aside_only_when_the_owner_says_so() {
-    let refusal = "an instance named devbox is on this host, and devbox did not make it. On a terminal, `devbox up` asks whether to set it aside (stopped and renamed devbox-old, never deleted); or run `devbox up --instance <other name>` to create devbox's own beside it. Nothing was changed.\n";
+    let refusal = "an instance named devbox is on this host, and devbox did not make it. On a terminal, `devbox up` asks whether to set it aside (stopped and renamed devbox-old, never deleted); or run `devbox up --instance devbox-vm` to create devbox's own beside it, under that name. Nothing was changed.\n";
     let mut args = vec!["up"];
     args.extend(FRESH);
     let untouched = |system: &FakeSystem| {
@@ -678,7 +677,7 @@ fn an_instance_devbox_did_not_make_is_set_aside_only_when_the_owner_says_so() {
     assert_eq!(code, ExitCode::from(2));
     assert_eq!(
         err,
-        "an instance named devbox is on this host, and devbox did not make it; it cannot be set aside as devbox-old, because an instance of that name is there too. Rename or delete one of them with `incus`, or run `devbox up --instance <other name>`. Nothing was changed.\n"
+        "an instance named devbox is on this host, and devbox did not make it; it cannot be set aside as devbox-old, because an instance of that name is there too. Rename one of them with `incus rename devbox-old devbox-old-1` (on the server, while it is stopped), or run `devbox up --instance devbox-vm` to create devbox's own beside them. Nothing was changed.\n"
     );
     assert_eq!(asked(&twice, "aside?"), 0);
 }
