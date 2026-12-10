@@ -107,6 +107,24 @@ pub fn decide(
     Ok(Decision::Sudo(Run::new(sudo, run_args).env(ELEVATED, "1")))
 }
 
+/// `command` (sudo, from [`decide`]) with the terminal's width now, `width`, passed along as
+/// `COLUMNS`: the devbox that sudo starts asks its own terminal at every redraw, and this is what
+/// it falls back on when it cannot (a sudo that gives it no terminal), in place of 80.
+#[must_use]
+pub fn with_width(mut command: Run, width: Option<usize>) -> Run {
+    let Some(width) = width else { return command };
+    if let Some(first) = command.args.first_mut()
+        && let Some(names) = first.strip_prefix("--preserve-env=")
+    {
+        let mut names: Vec<&str> = names.split(',').chain(["COLUMNS"]).collect();
+        names.sort_unstable();
+        names.dedup();
+        *first = format!("--preserve-env={}", names.join(","));
+    }
+    command.env.retain(|(name, _)| name != "COLUMNS");
+    command.env("COLUMNS", &width.to_string())
+}
+
 /// Runs `command` attached to this terminal and returns its exit code. The one place the CLI
 /// starts a process outside [`System`]: `System::run` captures output, and sudo needs the terminal
 /// to ask for the password. Only [`crate::run`], the real machine's entry, gets here.

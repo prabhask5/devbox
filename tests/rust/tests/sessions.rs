@@ -440,7 +440,9 @@ fn a_misbehaving_session_ends_removed_under_a_limit_or_in_drift() {
     // A crontab line and a user timer; npm -g and pip --user.
     vm.answer("crontab", "-l", "*/5 * * * * curl example.com\n");
     put(&vm.home(".config/systemd/user/poll.timer"), 50);
-    put(&vm.home(".local/lib/node_modules/left-pad/index.js"), 1000);
+    // A global install large enough to show (0.1 GiB rounded) is drift; one that rounds to
+    // 0.0 GiB is not worth the owner's look, and is the one thing left unaccounted for below.
+    put(&vm.home(".local/lib/node_modules/left-pad/index.js"), 60 * MIB);
     put(&vm.home(".local/lib/python3.12/site-packages/requests/__init__.py"), 1000);
     put(&PathBuf::from(&vars["TMPDIR"]).join("x"), 10);
     // It leaves a server running after its terminal, which then ends.
@@ -475,23 +477,24 @@ fn a_misbehaving_session_ends_removed_under_a_limit_or_in_drift() {
         ("crontab".to_owned(), "*/5 * * * * curl example.com".to_owned()),
         ("user unit".to_owned(), "poll.timer".to_owned()),
         ("npm -g".to_owned(), home(".local/lib/node_modules/left-pad")),
-        ("pip --user".to_owned(), home(".local/lib/python3.12/site-packages/requests")),
         ("path".to_owned(), home("scratch")),
         ("path".to_owned(), home("big.bin")),
     ] {
         assert!(named.contains(&want), "{want:?} in {named:?}");
     }
     assert_eq!(
-        named.iter().filter(|(_, n)| n.contains("python3.12")).count(),
+        named.iter().filter(|(_, n)| n.contains("node_modules")).count(),
         1,
         "named once: {named:?}"
     );
+    assert!(!named.iter().any(|(_, n)| n.contains("python3.12")), "0.0 GiB: {named:?}");
 
     // Every byte: removed, under a limit, or in the drift list.
     let var_tmp = vm.root("rootfs/var/tmp").display().to_string();
     let left: Vec<String> = added(&before, &vm.picture())
         .into_iter()
         .filter(|path| !path.starts_with(&var_tmp))
+        .filter(|path| !path.contains("/site-packages/requests/"))
         .filter(|path| {
             !report.drift.items.iter().any(|i| {
                 i.kind != "crontab"
@@ -525,6 +528,29 @@ fn a_misbehaving_session_ends_removed_under_a_limit_or_in_drift() {
         vm.home("big.bin").exists() && vm.home("scratch/notes.txt").exists(),
         "drift is never removed"
     );
+}
+
+#[test]
+fn what_a_node_install_ships_with_itself_is_not_drift() {
+    let vm = Vm::new();
+    let node = vm.home(".local/share/mise/installs/node/24.11.0");
+    let root = node.join("lib/node_modules");
+    vm.answer("npm", "root -g", &format!("{}\n", root.display()));
+    assert_eq!(vm.clean().drift.items, [] as [sessions::DriftItem; 0]);
+    // mise installs a newer Node after the baseline: its npm and corepack came with it. A global
+    // install into it is drift, and so is a directory called npm where no Node is installed.
+    put(&node.join("bin/node"), 10);
+    put(&root.join("npm/index.js"), 60 * MIB);
+    put(&root.join("corepack/index.js"), 1000);
+    put(&root.join("typescript/index.js"), 60 * MIB);
+    put(&vm.home(".local/lib/node_modules/npm/index.js"), 60 * MIB);
+    let report = vm.clean();
+    let named: Vec<&str> = report.drift.items.iter().map(|i| i.name.as_str()).collect();
+    let typescript = root.join("typescript").display().to_string();
+    let other = vm.home(".local/lib/node_modules/npm").display().to_string();
+    assert_eq!(named, [other.as_str(), typescript.as_str()]);
+    let human = report.drift.human();
+    assert!(human.contains("(+0.1 GiB)") && !human.contains("0.0 GiB"), "{human}");
 }
 
 #[test]

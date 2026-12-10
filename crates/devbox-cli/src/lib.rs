@@ -457,6 +457,10 @@ impl Command {
                 ("Waking up", Some("Fixing the clock after sleep, then syncing your repositories"))
             }
             Self::Maintain { .. } => ("Maintaining the VM", None),
+            Self::Clean { json: false, keep: None, dry_run: true, .. } => (
+                "Looking at what closed terminals left",
+                Some("Measuring what sessions hold and what grew; a large directory takes a while"),
+            ),
             Self::Clean { json: false, keep: None, .. } => (
                 "Cleaning up after closed terminals",
                 Some("Measuring what sessions hold and what grew; a large directory takes a while"),
@@ -1388,9 +1392,12 @@ where
         &|name| std::env::var(name).ok(),
         std::io::stdout().is_terminal(),
         std::io::stderr().is_terminal(),
-        None,
+        terminal_width(),
     );
-    ui::install(ui::Ui::new(style, Box::new(std::io::stderr())));
+    let live = ui::Ui::new(style, Box::new(std::io::stderr()));
+    // Asked at every redraw: a window resized or a phone turned mid-run is drawn at its width.
+    live.measure(terminal_width);
+    ui::install(live);
     let terminal = ui::current();
     let (stdout, stderr) = (&mut terminal.out(stdout), &mut terminal.out(stderr));
     let host = Host::new();
@@ -1399,18 +1406,30 @@ where
         std::env::vars_os().filter_map(|(name, _)| name.into_string().ok()).collect();
     match elevate::decide(&host, &args, &exe, &env) {
         Ok(elevate::Decision::Run) => run_on(&host, args, stdout, stderr),
-        Ok(elevate::Decision::Sudo(command)) => match elevate::sudo(&command) {
-            Ok(code) => ExitCode::from(code),
-            Err(error) => {
-                let _ = writeln!(stderr, "devbox: cannot start sudo: {error}");
-                ExitCode::from(EXIT_FAILED)
+        Ok(elevate::Decision::Sudo(command)) => {
+            match elevate::sudo(&elevate::with_width(command, terminal_width())) {
+                Ok(code) => ExitCode::from(code),
+                Err(error) => {
+                    let _ = writeln!(stderr, "devbox: cannot start sudo: {error}");
+                    ExitCode::from(EXIT_FAILED)
+                }
             }
-        },
+        }
         Err(message) => {
             let _ = writeln!(stderr, "devbox: {message}");
             ExitCode::from(EXIT_FAILED)
         }
     }
+}
+
+/// The columns of the terminal on stderr, asked of the terminal itself (`$COLUMNS` is not
+/// exported by shells, so it is only what [`ui::Style::detect`] falls back on). `None` when
+/// stderr is not a terminal or it says 0.
+fn terminal_width() -> Option<usize> {
+    rustix::termios::tcgetwinsize(std::io::stderr())
+        .ok()
+        .map(|size| usize::from(size.ws_col))
+        .filter(|width| *width > 0)
 }
 
 /// Runs `devbox` with `args` (the first is the program name) on `system`, writing to `stdout`
@@ -1506,5 +1525,23 @@ fn dispatch(
             context(system, (commit, no_ai, print), stdout, stderr)
         }
         other => inspect(system, &other, stdout, stderr),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use clap::Parser;
+
+    use super::Cli;
+
+    fn title(args: &[&str]) -> Option<&'static str> {
+        let cli = Cli::try_parse_from(std::iter::once("devbox").chain(args.iter().copied()));
+        cli.ok().and_then(|cli| cli.command.activity()).map(|(title, _)| title)
+    }
+
+    #[test]
+    fn a_dry_run_of_clean_says_it_is_looking_not_cleaning() {
+        assert_eq!(title(&["clean", "--dry-run"]), Some("Looking at what closed terminals left"));
+        assert_eq!(title(&["clean"]), Some("Cleaning up after closed terminals"));
     }
 }

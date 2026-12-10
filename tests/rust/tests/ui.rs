@@ -272,3 +272,232 @@ proptest! {
         }
     }
 }
+
+/// A terminal `width` columns wide, as far as the live region uses one: printable characters
+/// with autowrap (a line exactly as wide waits at its end, as VT terminals do), `\r`, `\n` (as
+/// `\r\n`),
+/// erase line (`ESC[2K`), cursor up (`ESC[<n>A`); colours are ignored. Resizing keeps each row's
+/// text and cuts it, as xterm does.
+struct Vt {
+    width: usize,
+    rows: Vec<Vec<char>>,
+    row: usize,
+    col: usize,
+    pending_wrap: bool,
+}
+
+impl Vt {
+    fn new(width: usize) -> Self {
+        Self { width, rows: vec![Vec::new()], row: 0, col: 0, pending_wrap: false }
+    }
+
+    fn resize(&mut self, width: usize) {
+        self.width = width;
+        for row in &mut self.rows {
+            row.truncate(width);
+        }
+        self.col = self.col.min(width - 1);
+        self.pending_wrap = false;
+    }
+
+    fn down(&mut self) {
+        self.row += 1;
+        if self.row == self.rows.len() {
+            self.rows.push(Vec::new());
+        }
+    }
+
+    fn feed(&mut self, bytes: &str) {
+        let mut chars = bytes.chars();
+        while let Some(c) = chars.next() {
+            match c {
+                '\r' => {
+                    self.col = 0;
+                    self.pending_wrap = false;
+                }
+                // The terminal's driver sends `\n` as `\r\n` (ONLCR, on by default).
+                '\n' => {
+                    self.down();
+                    self.col = 0;
+                    self.pending_wrap = false;
+                }
+                '\x1b' => {
+                    assert_eq!(chars.next(), Some('['), "only CSI is drawn");
+                    let mut params = String::new();
+                    let end = chars.by_ref().find(|c| {
+                        let done = c.is_ascii_alphabetic();
+                        if !done {
+                            params.push(*c);
+                        }
+                        done
+                    });
+                    match (end, params.as_str()) {
+                        (Some('K'), "2") => self.rows[self.row].clear(),
+                        (Some('A'), n) => {
+                            let n: usize = if n.is_empty() { 1 } else { n.parse().unwrap() };
+                            self.row = self.row.saturating_sub(n);
+                            self.pending_wrap = false;
+                        }
+                        (Some('m'), _) => {}
+                        other => panic!("unexpected escape {other:?}"),
+                    }
+                }
+                c => {
+                    if self.pending_wrap {
+                        self.down();
+                        self.col = 0;
+                        self.pending_wrap = false;
+                    }
+                    let row = &mut self.rows[self.row];
+                    if row.len() <= self.col {
+                        row.resize(self.col + 1, ' ');
+                    }
+                    row[self.col] = c;
+                    if self.col + 1 == self.width {
+                        self.pending_wrap = true;
+                    } else {
+                        self.col += 1;
+                    }
+                }
+            }
+        }
+    }
+
+    /// The rows that are not blank.
+    fn shown(&self) -> Vec<String> {
+        self.rows
+            .iter()
+            .map(|row| row.iter().collect::<String>().trim_end().to_owned())
+            .filter(|row| !row.is_empty())
+            .collect()
+    }
+}
+
+/// A screen the region is drawn on and a terminal that shows what was sent to it so far.
+struct Phone {
+    screen: Screen,
+    sent: usize,
+    vt: Vt,
+    width: Arc<Mutex<usize>>,
+}
+
+impl Phone {
+    fn new(width: usize) -> (Self, Ui) {
+        let screen = Screen::default();
+        let ui = Ui::manual(LIVE, Box::new(screen.clone()));
+        let shared = Arc::new(Mutex::new(width));
+        let asked = Arc::clone(&shared);
+        ui.measure(move || Some(*asked.lock().unwrap()));
+        (Self { screen, sent: 0, vt: Vt::new(width), width: shared }, ui)
+    }
+
+    fn show(&mut self) -> Vec<String> {
+        let text = self.screen.text();
+        self.vt.feed(&text[self.sent..]);
+        self.sent = text.len();
+        self.vt.shown()
+    }
+
+    fn turn(&mut self, width: usize) {
+        self.show();
+        *self.width.lock().unwrap() = width;
+        self.vt.resize(width);
+    }
+}
+
+fn busy(ui: &Ui) -> ui::Task {
+    let task = ui
+        .task("Cleaning up after the closed terminals of three sessions")
+        .explain("Measuring what sessions hold and what grew; a large directory takes a while")
+        .expect(Duration::from_secs(60))
+        .step(2, 5);
+    task.say("measuring /home/dev/code/notes-app/node_modules and its neighbours");
+    task
+}
+
+#[test]
+fn the_live_region_at_38_and_80_columns_leaves_nothing_once_erased() {
+    for width in [38, 80] {
+        let (mut phone, ui) = Phone::new(width);
+        let task = busy(&ui);
+        for _ in 0..12 {
+            ui.redraw();
+        }
+        let shown = phone.show();
+        assert_eq!(shown.len(), 3, "the title, the detail and the explanation: {shown:#?}");
+        assert!(shown.iter().all(|row| row.chars().count() < width), "{shown:#?}");
+        drop(task);
+        assert_eq!(phone.show(), [] as [String; 0], "at {width} columns");
+    }
+}
+
+#[test]
+fn a_width_change_between_two_draws_leaves_nothing() {
+    for (from, to) in [(80, 38), (38, 80), (100, 24), (24, 60)] {
+        let (mut phone, ui) = Phone::new(from);
+        let task = busy(&ui);
+        ui.redraw();
+        phone.turn(to);
+        ui.redraw();
+        ui.redraw();
+        let shown = phone.show();
+        assert!(shown.iter().all(|row| row.chars().count() < to), "{from}→{to}: {shown:#?}");
+        task.done(None);
+        // Only the permanent line is left, which may wrap like any other line printed.
+        let shown = phone.show().concat();
+        assert!(shown.starts_with("✓ Cleaning") && shown.ends_with("0s"), "{from}→{to}: {shown}");
+        assert!(!shown.contains('↳') && !shown.contains("Measuring"), "{from}→{to}: {shown}");
+    }
+}
+
+#[test]
+fn below_thirty_columns_the_region_is_the_title_and_the_time() {
+    let (mut phone, ui) = Phone::new(24);
+    let _task = busy(&ui);
+    ui.redraw();
+    let shown = phone.show();
+    assert_eq!(shown.len(), 1, "{shown:#?}");
+    assert!(shown[0].starts_with("⠋ [2/5] Cleaning") && shown[0].ends_with("0s"), "{shown:?}");
+}
+
+#[test]
+fn a_line_exactly_as_wide_as_the_terminal_takes_one_row_and_a_wider_one_more() {
+    let line = "x".repeat(38);
+    assert_eq!(ui::rows(&line, 38), 1);
+    assert_eq!(ui::rows(&format!("\x1b[1m{line}\x1b[0m"), 38), 1, "colour takes no room");
+    assert_eq!(ui::rows(&format!("{line}y"), 38), 2);
+    assert_eq!(ui::rows("", 38), 1);
+    assert_eq!(ui::rows(&"漢".repeat(19), 38), 1, "wide characters take two columns");
+    assert_eq!(ui::rows(&"漢".repeat(20), 38), 2);
+    // On a terminal: a line that fills it exactly, then the next, are two rows, and erasing
+    // them leaves nothing.
+    let mut vt = Vt::new(38);
+    vt.feed(&format!("{line}\nnext"));
+    assert_eq!(vt.shown(), [line.clone(), "next".to_owned()]);
+    vt.feed("\r\x1b[2K\x1b[1A\x1b[2K");
+    assert_eq!(vt.shown(), [] as [String; 0]);
+}
+
+#[test]
+fn a_title_of_wide_characters_is_cut_by_the_columns_it_takes() {
+    let (mut phone, ui) = Phone::new(38);
+    let task = ui.task(&"同步".repeat(30));
+    ui.redraw();
+    let shown = phone.show();
+    assert_eq!(shown.len(), 1, "it does not wrap: {shown:#?}");
+    drop(task);
+    assert_eq!(phone.show(), [] as [String; 0]);
+}
+
+#[test]
+fn without_an_answer_from_the_terminal_the_style_s_width_is_used() {
+    let screen = Screen::default();
+    let ui = Ui::manual(LIVE, Box::new(screen.clone()));
+    ui.measure(|| None);
+    let _task = busy(&ui);
+    ui.redraw();
+    let text = strip(&screen.text());
+    let last_draw = text.rsplit('\r').next().unwrap();
+    let widest = last_draw.lines().map(|l| l.chars().count()).max().unwrap();
+    assert!((81..100).contains(&widest), "LIVE is 100 wide: {widest}");
+}
