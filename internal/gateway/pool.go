@@ -133,14 +133,15 @@ func (g *Gateway) measurePool(ctx context.Context, client *incus.Client, s *sett
 		}
 	})
 	if tighten {
-		go g.tighten()
+		// The prune outlives this measure, whose context ends with it.
+		go g.tighten(context.WithoutCancel(ctx))
 	}
 	return fits
 }
 
 // tighten runs `devbox clean --tight` in the VM, for a pool that is nearly full.
-func (g *Gateway) tighten() {
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Minute)
+func (g *Gateway) tighten(parent context.Context) {
+	ctx, cancel := context.WithTimeout(parent, 15*time.Minute)
 	defer cancel()
 	if err := g.runInVM(ctx, vmTighten, func([]byte) {}); err != nil {
 		g.log.Warn("pool: the VM could not prune its caches", "err", err)
