@@ -575,6 +575,56 @@ fn the_dotfiles_are_kept_current_when_there_is_nothing_to_push() {
     assert_eq!(std::fs::read_to_string(dir.join("agents/AGENTS.md")).unwrap(), "a new rule\n");
 }
 
+#[test]
+fn with_a_branch_of_its_own_the_context_is_committed_there_and_main_is_left_alone() {
+    let home = home();
+    let dir = dotfiles(&home);
+    // The context's history so far is on main.
+    let (_, out, _) = home.s.devbox(&["context", "--no-ai", "--commit"]);
+    assert_eq!(out, "context updated and pushed\n");
+    // The owner gives it a branch of its own.
+    home.s.write(
+        &dir,
+        "devbox.toml",
+        "version = 1\n\n[context]\ndir = \"context\"\nbranch = \"context\"\n",
+    );
+    home.s.git(&dir, &["commit", "--quiet", "-am", "dotfiles: the context on its own branch"]);
+    home.s.git(&dir, &["push", "--quiet"]);
+    let main = home.s.git(&dir, &["rev-parse", "HEAD"]);
+    let on_main = pushed(&home);
+    home.s.repository("extra");
+
+    let (code, out, err) = home.s.devbox(&["context", "--no-ai", "--commit"]);
+    assert_eq!(
+        (code, out.as_str(), err.as_str()),
+        (ExitCode::SUCCESS, "context updated and pushed\n", "")
+    );
+    // main, its index and its upstream are as they were.
+    assert_eq!(home.s.git(&dir, &["rev-parse", "HEAD"]), main);
+    assert_eq!(home.s.git(&dir, &["symbolic-ref", "--short", "HEAD"]), "main");
+    assert_eq!(home.s.git(&dir, &["diff", "--cached", "--name-only"]), "");
+    assert_eq!(pushed(&home), on_main);
+    // The branch holds the context alone, starting from its history on main.
+    let remote = home.s.remote("dotfiles");
+    let files = home.s.git(&remote, &["ls-tree", "-r", "--name-only", "context"]);
+    assert!(files.lines().all(|f| f.starts_with("context/")), "{files}");
+    assert!(files.lines().any(|f| f == "context/projects/extra.md"), "{files}");
+    assert_eq!(
+        home.s.git(&remote, &["log", "--format=%s", "context", "--", "context"]),
+        "context: auto-update\ncontext: auto-update"
+    );
+    assert_eq!(home.s.git(&remote, &["rev-parse", "context~1"]), main, "it starts from main");
+
+    // Nothing new: nothing committed; something new: one commit more, on the branch.
+    let (_, out, _) = home.s.devbox(&["context", "--no-ai", "--commit"]);
+    assert_eq!(out, "context unchanged\n");
+    home.s.repository("another");
+    let (_, out, _) = home.s.devbox(&["context", "--no-ai", "--commit"]);
+    assert_eq!(out, "context updated and pushed\n");
+    assert_eq!(home.s.git(&remote, &["rev-list", "--count", &format!("{main}..context")]), "2");
+    assert_eq!(pushed(&home), on_main);
+}
+
 /// `~/.gitconfig` of a devbox only includes the dotfiles' gitconfig.
 #[test]
 fn the_owner_is_known_from_a_gitconfig_that_is_included() {

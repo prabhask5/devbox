@@ -327,16 +327,16 @@ pub fn sync(
         finish(repo::update(system, dir, name, fetch_error.as_deref(), now()), report)?;
     }
     if with_dotfiles && let Some(manifest) = manifest(system, &dotfiles) {
-        // What the agents read and run comes from the dotfiles as they are now: the owner's
-        // instructions, skills and hooks with devbox's own (devbox_core::agents).
-        let context = manifest.context.dir.clone().unwrap_or_else(|| "context".to_owned());
-        let setup = devbox_core::agents::Setup {
+        // What the agents read and run comes from the dotfiles as they are now: the kits, fetched
+        // again, the tools and settings the manifest asks for, and the owner's instructions,
+        // skills and hooks with devbox's own (devbox_core::dotfiles::apply).
+        let apply = devbox_core::dotfiles::Apply {
             home: &options.home,
             dotfiles: &dotfiles,
-            agents: &manifest.agents,
-            context_dir: &context,
+            manifest: &manifest,
+            fetch: true,
         };
-        let _ = devbox_core::agents::apply(system, &setup);
+        let _ = devbox_core::dotfiles::apply(system, &apply);
     }
     report(&Event::Done);
     log("--- sync done")?;

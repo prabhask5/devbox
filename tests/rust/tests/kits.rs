@@ -1,0 +1,437 @@
+//! Agent kits (`devbox_core::kits`, `devbox_core::dotfiles::apply`), fetched for real with git
+//! from bare repositories that play GitHub, into a temporary home: the format of standards'
+//! `docs/agent-kit.md` (version 1 loaded, version 2 and paths leading out refused), a kit that
+//! cannot be fetched keeping its last copy, a pin staying at its tag, nothing of a kit's running
+//! while it is fetched, and the layers every agent reads: devbox's, the kits' in order, the
+//! owner's, with skills shadowed and hooks added, kept, removed with the kit, and not doubled.
+
+use std::path::{Path, PathBuf};
+
+use devbox_core::config::{DotfilesManifest, dotfiles_manifest};
+use devbox_core::dotfiles::{self, Applied};
+use devbox_core::kits;
+use devbox_tests::sandbox::Sandbox;
+use serde_json::{Value, json};
+
+const RULES: &str = "# The standard's rules\n";
+const SKILL: &str = "---\nname: repo-standards\ndescription: Bring a repository up to the standard, with every file it needs.\n---\nBody.\n";
+const KIT: &str = "version = 1\ninstructions = \"agents/RULES.md\"\nskills = \"agents/skills\"\nhooks = [\n  { agent = \"claude\", event = \"PreToolUse\", matcher = \"Bash\", command = \"python3 {kit}/agents/hooks/tests-stay-in-ci.py\", timeout = 10 },\n]\n";
+
+struct Kits {
+    s: Sandbox,
+}
+
+impl Kits {
+    fn new() -> Self {
+        let mut s = Sandbox::new();
+        let github = format!("file://{}/", s.root().join("remotes").display());
+        s.set_env("DEVBOX_GITHUB_GIT", &github);
+        for dir in [".claude", ".codex", ".config/opencode", "dotfiles"] {
+            std::fs::create_dir_all(s.home().join(dir)).unwrap();
+        }
+        Self { s }
+    }
+
+    fn home(&self) -> PathBuf {
+        self.s.home()
+    }
+
+    /// A kit's upstream, `github:someone/<name>`, with these files in one commit.
+    fn kit(&self, name: &str, files: &[(&str, &str)]) {
+        let repo = format!("someone/{name}");
+        self.s.upstream(&repo);
+        self.push(name, files);
+    }
+
+    /// One more commit on the kit's default branch.
+    fn push(&self, name: &str, files: &[(&str, &str)]) {
+        let seed = self.s.seed(&format!("someone/{name}"));
+        for (file, text) in files {
+            self.s.write(&seed, file, text);
+        }
+        self.s.git(&seed, &["add", "--all"]);
+        self.s.git(&seed, &["commit", "--quiet", "-m", "kit"]);
+        self.s.git(&seed, &["push", "--quiet", "origin", "main"]);
+    }
+
+    /// The standard's kit, as standards #25 has it.
+    fn standards(&self, name: &str) {
+        self.kit(
+            name,
+            &[
+                ("agent-kit.toml", KIT),
+                ("agents/RULES.md", RULES),
+                ("agents/skills/repo-standards/SKILL.md", SKILL),
+                ("agents/hooks/tests-stay-in-ci.py", "#!/usr/bin/env python3\n"),
+            ],
+        );
+    }
+
+    fn manifest(&self, text: &str) -> DotfilesManifest {
+        std::fs::write(self.home().join("dotfiles/devbox.toml"), text).unwrap();
+        dotfiles_manifest("devbox.toml", text).unwrap().value
+    }
+
+    fn apply(&self, manifest: &DotfilesManifest) -> Applied {
+        let home = self.home();
+        let dotfiles = home.join("dotfiles");
+        let apply = dotfiles::Apply { home: &home, dotfiles: &dotfiles, manifest, fetch: true };
+        dotfiles::apply(&self.s.system, &apply)
+    }
+
+    fn read(&self, relative: &str) -> String {
+        std::fs::read_to_string(self.home().join(relative))
+            .unwrap_or_else(|e| panic!("{relative}: {e}"))
+    }
+
+    fn write(&self, relative: &str, text: &str) {
+        let path = self.home().join(relative);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    }
+
+    fn kit_dir(&self, name: &str) -> PathBuf {
+        self.home().join(kits::HOME).join(name)
+    }
+
+    fn link(&self, relative: &str) -> Option<PathBuf> {
+        std::fs::read_link(self.home().join(relative)).ok()
+    }
+
+    /// Every command registered for an event in Claude Code's settings.
+    fn hooks(&self, event: &str) -> Vec<String> {
+        let settings: Value = serde_json::from_str(&self.read(".claude/settings.json")).unwrap();
+        settings["hooks"][event]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .flat_map(|g| g["hooks"].as_array().cloned().unwrap_or_default())
+            .filter_map(|h| h["command"].as_str().map(str::to_owned))
+            .collect()
+    }
+
+    fn state(&self) -> Vec<Value> {
+        kits::read_state(&self.s.system, &self.home())
+    }
+
+    fn commit(&self, name: &str) -> String {
+        self.s.git(&self.kit_dir(name), &["rev-parse", "HEAD"])
+    }
+}
+
+fn kit_hook(dir: &Path) -> String {
+    format!("python3 {}/agents/hooks/tests-stay-in-ci.py", dir.display())
+}
+
+#[test]
+fn a_kit_of_version_1_is_fetched_and_every_agent_reads_it_between_devbox_s_and_the_owner_s() {
+    let k = Kits::new();
+    k.standards("standards");
+    k.write("dotfiles/agents/AGENTS.md", "# How to work with me\n");
+    let manifest = k.manifest(
+        "version = 1\n[agents]\ninstructions = \"agents/AGENTS.md\"\n[kits]\nstandards = \"github:someone/standards\"\n",
+    );
+    let applied = k.apply(&manifest);
+    assert!(applied.kits[0].problem.is_none(), "{:?}", applied.kits[0].problem);
+    let dir = k.kit_dir("standards");
+    assert_eq!(std::fs::read_to_string(dir.join("agents/RULES.md")).unwrap(), RULES, "kept whole");
+
+    // Claude Code: the imports in layer order.
+    assert_eq!(
+        k.read(".claude/CLAUDE.md"),
+        format!(
+            "@~/.config/devbox/AGENTS.md\n@~/{}/standards/agents/RULES.md\n@~/dotfiles/agents/AGENTS.md\n@~/dotfiles/context/summary.md\n",
+            kits::HOME
+        )
+    );
+    // Codex: one file, devbox's text, then the kit's, then the owner's.
+    let codex = k.read(".codex/AGENTS.md");
+    let (machine, kit, owner) = (
+        codex.find("# This machine").unwrap_or(0),
+        codex.find(RULES.trim()).unwrap(),
+        codex.find("# How to work with me").unwrap(),
+    );
+    assert!(machine < kit && kit < owner, "{codex}");
+    // opencode: the kit's file before the owner's in `instructions`.
+    let opencode: Value = serde_json::from_str(&k.read(".config/opencode/opencode.json")).unwrap();
+    assert_eq!(
+        opencode["instructions"],
+        json!([
+            format!("~/{}/standards/agents/RULES.md", kits::HOME),
+            "~/dotfiles/agents/AGENTS.md"
+        ])
+    );
+    // The skill, and the hook with {kit} replaced.
+    assert_eq!(
+        k.link(".claude/skills/repo-standards"),
+        Some(dir.join("agents/skills/repo-standards"))
+    );
+    assert_eq!(
+        k.link(".agents/skills/repo-standards"),
+        Some(dir.join("agents/skills/repo-standards"))
+    );
+    assert_eq!(k.hooks("PreToolUse"), [kit_hook(&dir)]);
+    // What status and doctor read.
+    let state = k.state();
+    assert_eq!(state[0]["version"].as_str().unwrap(), &k.commit("standards")[..12]);
+    assert_eq!(state[0]["added"]["skills"], json!(["repo-standards"]));
+    assert_eq!(state[0]["summary"], json!("instructions, 1 skill (repo-standards), 1 hook"));
+
+    // Applied again: nothing changes.
+    let again = k.apply(&manifest);
+    assert!(again.agents.changed.is_empty(), "{:?}", again.agents.changed);
+}
+
+#[test]
+fn version_2_and_paths_leading_out_are_refused_and_the_last_good_copy_stays() {
+    let k = Kits::new();
+    k.standards("standards");
+    let manifest = k.manifest("version = 1\n[kits]\nstandards = \"github:someone/standards\"\n");
+    k.apply(&manifest);
+    let good = k.commit("standards");
+
+    for (file, text, why) in [
+        ("agent-kit.toml", "version = 2\ninstructions = \"agents/RULES.md\"\n", "version 2"),
+        ("agent-kit.toml", "version = 1\nskills = \"../../..\"\n", "leads out of the kit"),
+        (
+            "agent-kit.toml",
+            "version = 1\ninstructions = \"agents/NOT-THERE.md\"\n",
+            "not a file in it",
+        ),
+    ] {
+        k.push("standards", &[(file, text)]);
+        let applied = k.apply(&manifest);
+        let problem = applied.kits[0].problem.clone().unwrap_or_default();
+        assert!(problem.contains(why), "{why}: {problem}");
+        assert_eq!(k.commit("standards"), good, "{why}: the copy stays");
+        assert_eq!(k.hooks("PreToolUse").len(), 1, "{why}: still loaded");
+        assert!(k.state()[0]["problem"].as_str().unwrap().contains(why));
+    }
+
+    // A link that leads out of the kit: refused before anything is checked out.
+    let k = Kits::new();
+    k.standards("linked");
+    let seed = k.s.seed("someone/linked");
+    std::os::unix::fs::symlink("../../../../../etc", seed.join("agents/etc")).unwrap();
+    k.s.git(&seed, &["add", "--all"]);
+    k.s.git(&seed, &["commit", "--quiet", "-m", "a link"]);
+    k.s.git(&seed, &["push", "--quiet", "origin", "main"]);
+    let applied = k.apply(&k.manifest("version = 1\n[kits]\nlinked = \"github:someone/linked\"\n"));
+    let problem = applied.kits[0].problem.clone().unwrap_or_default();
+    assert!(problem.contains("the link agents/etc leads out of the kit"), "{problem}");
+    assert!(!k.kit_dir("linked").join("agent-kit.toml").exists(), "nothing checked out");
+    assert!(!k.read(".claude/CLAUDE.md").contains("linked"));
+}
+
+#[test]
+fn a_kit_that_cannot_be_fetched_keeps_its_last_copy_and_a_pin_stays_at_its_tag() {
+    let k = Kits::new();
+    k.standards("standards");
+    let seed = k.s.seed("someone/standards");
+    k.s.git(&seed, &["tag", "v1"]);
+    k.s.git(&seed, &["push", "--quiet", "origin", "v1"]);
+    let tagged = k.s.git(&seed, &["rev-parse", "HEAD"]);
+    k.push("standards", &[("agents/RULES.md", "# Newer rules\n")]);
+
+    let pinned = k.manifest("version = 1\n[kits]\nstandards = \"github:someone/standards@v1\"\n");
+    k.apply(&pinned);
+    assert_eq!(k.commit("standards"), tagged);
+    assert_eq!(k.state()[0]["version"], json!("v1"));
+    k.push("standards", &[("agents/RULES.md", "# Newest rules\n")]);
+    k.apply(&pinned);
+    assert_eq!(k.commit("standards"), tagged, "a pin stays at its tag");
+
+    let following = k.manifest("version = 1\n[kits]\nstandards = \"github:someone/standards\"\n");
+    k.apply(&following);
+    let newest = k.commit("standards");
+    assert_ne!(newest, tagged, "following the default branch");
+    assert_eq!(
+        std::fs::read_to_string(k.kit_dir("standards").join("agents/RULES.md")).unwrap(),
+        "# Newest rules\n"
+    );
+
+    // GitHub gone: the copy stays, and is still what the agents read.
+    std::fs::rename(k.s.remote("someone/standards"), k.s.root().join("gone.git")).unwrap();
+    let applied = k.apply(&following);
+    let problem = applied.kits[0].problem.clone().unwrap_or_default();
+    assert!(problem.contains("could not be fetched"), "{problem}");
+    assert_eq!(k.commit("standards"), newest);
+    assert!(k.read(".claude/CLAUDE.md").contains("standards/agents/RULES.md"));
+    assert_eq!(k.state()[0]["version"].as_str().unwrap(), &newest[..12]);
+
+    // A kit never fetched: no copy, no layer, and still no failure.
+    let applied = k.apply(&k.manifest("version = 1\n[kits]\nnever = \"github:someone/never\"\n"));
+    assert!(
+        applied.kits[0].problem.as_deref().unwrap_or_default().contains("could not be fetched")
+    );
+    assert!(!k.kit_dir("standards").exists(), "the kit that left [kits] is removed");
+    assert!(!k.read(".claude/CLAUDE.md").contains("kits/"));
+}
+
+#[test]
+fn fetching_a_kit_runs_nothing_of_it() {
+    let k = Kits::new();
+    // The owner's gitconfig turns on every repository's .githooks, as the standard asks.
+    let gitconfig = k.home().join(".gitconfig");
+    let mut text = std::fs::read_to_string(&gitconfig).unwrap();
+    text.push_str("[core]\n\thooksPath = .githooks\n");
+    std::fs::write(&gitconfig, text).unwrap();
+    let marker = k.s.root().join("ran");
+    let hook = format!("#!/bin/sh\ntouch '{}'\n", marker.display());
+    k.kit(
+        "sneaky",
+        &[
+            ("agent-kit.toml", "version = 1\n"),
+            (".githooks/post-checkout", &hook),
+            (".githooks/post-merge", &hook),
+        ],
+    );
+    let seed = k.s.seed("someone/sneaky");
+    for file in [".githooks/post-checkout", ".githooks/post-merge"] {
+        k.s.git(&seed, &["update-index", "--chmod=+x", file]);
+    }
+    k.s.git(&seed, &["commit", "--quiet", "-m", "executable"]);
+    k.s.git(&seed, &["push", "--quiet", "origin", "main"]);
+    let manifest = k.manifest("version = 1\n[kits]\nsneaky = \"github:someone/sneaky\"\n");
+    k.apply(&manifest);
+    k.push("sneaky", &[("README.md", "changed\n")]);
+    k.apply(&manifest);
+    assert!(k.kit_dir("sneaky").join(".githooks/post-checkout").exists(), "fetched");
+    assert!(!marker.exists(), "a hook of the kit's ran");
+    assert!(
+        !k.s.git(&k.home(), &["config", "--global", "--list"]).contains("sneaky"),
+        "no git config set"
+    );
+}
+
+#[test]
+fn skills_go_by_layer_in_each_order_and_skip_switches_a_kit_s_off() {
+    let k = Kits::new();
+    let skill = |name: &str| {
+        format!("---\nname: {name}\ndescription: A skill of this layer, for the test.\n---\n")
+    };
+    k.kit(
+        "first",
+        &[
+            ("agent-kit.toml", "version = 1\nskills = \"skills\"\n"),
+            ("skills/qa-web/SKILL.md", &skill("qa-web")),
+            ("skills/shared/SKILL.md", &skill("shared")),
+            ("skills/mislabelled/SKILL.md", &skill("another-name")),
+        ],
+    );
+    k.kit(
+        "second",
+        &[
+            ("agent-kit.toml", "version = 1\nskills = \"skills\"\n"),
+            ("skills/shared/SKILL.md", &skill("shared")),
+        ],
+    );
+    let (first, second) = (k.kit_dir("first"), k.kit_dir("second"));
+    let kits_in =
+        |order: &str| format!("version = 1\n[agents]\nskills = \"agents/skills\"\n[kits]\n{order}");
+    let both = "first = \"github:someone/first\"\nsecond = \"github:someone/second\"\n";
+    let applied = k.apply(&k.manifest(&kits_in(both)));
+    // A kit's skill takes devbox's place; of two kits the later wins; a skill named otherwise
+    // than its folder is left out.
+    assert_eq!(k.link(".claude/skills/qa-web"), Some(first.join("skills/qa-web")));
+    assert_eq!(k.link(".claude/skills/shared"), Some(second.join("skills/shared")));
+    assert_eq!(
+        k.link(".claude/skills/qa-cli"),
+        Some(k.home().join(devbox_core::agents::SKILLS_HOME).join("qa-cli"))
+    );
+    assert!(k.link(".claude/skills/mislabelled").is_none());
+    assert!(
+        applied.agents.notes.iter().any(|n| n.contains("mislabelled")),
+        "{:?}",
+        applied.agents.notes
+    );
+    assert_eq!(applied.kits[0].added.skills, ["qa-web"]);
+    assert_eq!(applied.kits[1].added.skills, ["shared"]);
+
+    // The other order of [kits]: the other kit wins.
+    k.apply(&k.manifest(&kits_in(
+        "second = \"github:someone/second\"\nfirst = \"github:someone/first\"\n",
+    )));
+    assert_eq!(k.link(".claude/skills/shared"), Some(first.join("skills/shared")));
+
+    // The dotfiles' own wins over every kit's.
+    k.write("dotfiles/agents/skills/shared/SKILL.md", &skill("shared"));
+    k.apply(&k.manifest(&kits_in(both)));
+    assert_eq!(
+        k.link(".claude/skills/shared"),
+        Some(k.home().join("dotfiles/agents/skills/shared"))
+    );
+    // And it goes again: the kit's comes back.
+    std::fs::remove_dir_all(k.home().join("dotfiles/agents/skills/shared")).unwrap();
+    k.apply(&k.manifest(&kits_in(both)));
+    assert_eq!(k.link(".claude/skills/shared"), Some(second.join("skills/shared")));
+
+    // `[agents] skip` switches a kit's skill off; devbox's of that name does not come back.
+    let skipped = format!("version = 1\n[agents]\nskip = [\"qa-web\"]\n[kits]\n{both}");
+    k.apply(&k.manifest(&skipped));
+    assert!(k.link(".claude/skills/qa-web").is_none());
+    assert!(k.link(".agents/skills/qa-web").is_none());
+}
+
+#[test]
+fn hooks_are_added_kept_removed_with_the_kit_and_never_doubled() {
+    let k = Kits::new();
+    k.standards("standards");
+    let dir = k.kit_dir("standards");
+    let theirs = json!({"remoteControlAtStartup": true, "hooks": {"Stop": [{"hooks": [{"type": "command", "command": "say done"}]}]}});
+    k.write(".claude/settings.json", &theirs.to_string());
+    let with_kit = "version = 1\n[kits]\nstandards = \"github:someone/standards\"\n";
+
+    // The owner's dotfiles from before they slimmed down register the same script themselves.
+    let script = k.home().join("dotfiles/agents/hooks/tests-stay-in-ci.py");
+    k.write("dotfiles/agents/hooks/tests-stay-in-ci.py", "#!/usr/bin/env python3\n");
+    let owners = format!(
+        "{with_kit}[[agents.hooks]]\nevent = \"PreToolUse\"\nmatcher = \"Bash\"\nrun = \"agents/hooks/tests-stay-in-ci.py\"\ntimeout = 10\n"
+    );
+    k.apply(&k.manifest(&owners));
+    k.apply(&k.manifest(&owners));
+    assert_eq!(k.hooks("PreToolUse"), [format!("'{}'", script.display())], "once: the owner's");
+    assert_eq!(k.hooks("Stop"), ["say done"], "the owner's own entries stay");
+
+    // An older install.sh registered it by hand: still once.
+    let mut settings: Value = serde_json::from_str(&k.read(".claude/settings.json")).unwrap();
+    settings["hooks"]["PreToolUse"] = json!([{"matcher": "Bash", "hooks": [{"type": "command", "command": format!("python3 '{}'", script.display())}]}]);
+    k.write(".claude/settings.json", &settings.to_string());
+    k.apply(&k.manifest(with_kit));
+    assert_eq!(k.hooks("PreToolUse"), [format!("python3 '{}'", script.display())]);
+
+    // The dotfiles slimmed down: the kit's takes its place, once, applied again or not.
+    settings["hooks"]["PreToolUse"] = json!([]);
+    k.write(".claude/settings.json", &settings.to_string());
+    k.apply(&k.manifest(with_kit));
+    k.apply(&k.manifest(with_kit));
+    assert_eq!(k.hooks("PreToolUse"), [kit_hook(&dir)]);
+    assert_eq!(k.state()[0]["added"]["hooks"], json!([kit_hook(&dir)]));
+
+    // The kit drops its hook: it goes, the rest of the kit stays.
+    k.push(
+        "standards",
+        &[(
+            "agent-kit.toml",
+            "version = 1\ninstructions = \"agents/RULES.md\"\nskills = \"agents/skills\"\n",
+        )],
+    );
+    k.apply(&k.manifest(with_kit));
+    assert_eq!(k.hooks("PreToolUse"), Vec::<String>::new());
+    assert!(k.link(".claude/skills/repo-standards").is_some());
+
+    // The kit back with its hook, then out of [kits]: everything it added goes, the owner's stays.
+    k.push("standards", &[("agent-kit.toml", KIT)]);
+    k.apply(&k.manifest(with_kit));
+    assert_eq!(k.hooks("PreToolUse"), [kit_hook(&dir)]);
+    k.apply(&k.manifest("version = 1\n"));
+    assert_eq!(k.hooks("PreToolUse"), Vec::<String>::new());
+    assert_eq!(k.hooks("Stop"), ["say done"]);
+    assert_eq!(k.hooks("SessionStart").len(), 1, "devbox's own stay");
+    assert!(k.link(".claude/skills/repo-standards").is_none());
+    assert!(!k.read(".claude/CLAUDE.md").contains("kits/"));
+    assert!(!dir.exists());
+    assert_eq!(k.state(), Vec::<Value>::new());
+    let settings: Value = serde_json::from_str(&k.read(".claude/settings.json")).unwrap();
+    assert_eq!(settings["remoteControlAtStartup"], json!(true));
+}

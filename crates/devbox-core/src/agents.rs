@@ -9,11 +9,13 @@
 //! hooks next to devbox's. What is there and is not devbox's (a `qa` of their own, a hook they
 //! registered themselves, a `CLAUDE.md` they wrote) is left as it is.
 
+use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
 use serde_json::{Value, json};
 
 use crate::config::{DotfilesAgents, DotfilesHook};
+use crate::kits::{self, Kit};
 use crate::system::{Command, FileKind, System, is_dir};
 
 /// The skills devbox ships: each a folder of files, written to [`SKILLS_HOME`] and linked to
@@ -65,6 +67,8 @@ const OLD_SKILL_DIR: &str = ".codex/skills";
 const EXCLUDE_BEGIN: &str = "# >>> devbox: what devbox's tools and agents leave";
 const EXCLUDE_END: &str = "# <<< devbox";
 /// The first line of the Codex instructions devbox writes: how a file of devbox's is told apart.
+/// How much of `~/.codex/AGENTS.md` Codex reads.
+const CODEX_LIMIT: usize = 32 * 1024;
 const CODEX_MARK: &str = "<!-- devbox: machine instructions, then the owner's. Written by devbox; edit the owner's file in the dotfiles. -->";
 
 /// What one hook runs, as an agent's settings hold it.
@@ -111,6 +115,8 @@ pub struct Applied {
     pub changed: Vec<String>,
     /// What was left as it is and why, when the owner may want to know.
     pub notes: Vec<String>,
+    /// What each kit of [`Setup::kits`] added, in their order.
+    pub kits: Vec<kits::Added>,
 }
 
 /// Everything [`apply`] needs to know.
@@ -123,12 +129,34 @@ pub struct Setup<'a> {
     pub agents: &'a DotfilesAgents,
     /// The manifest's `[context] dir`.
     pub context_dir: &'a str,
+    /// The agent kits, in the order of `[kits]`: each layer after devbox's and before the
+    /// owner's.
+    pub kits: &'a [Kit],
+}
+
+/// A kit's instructions that are there: (kit, the path from the home, the file).
+fn kit_instructions(system: &dyn System, setup: &Setup<'_>) -> Vec<(usize, String, PathBuf)> {
+    setup
+        .kits
+        .iter()
+        .enumerate()
+        .filter_map(|(i, kit)| {
+            let rel = kit.format.as_ref()?.instructions.as_ref()?;
+            let file = kit.dir.join(rel);
+            let from_home = file.strip_prefix(setup.home).ok()?.to_string_lossy().into_owned();
+            system.exists(&file).then_some((i, from_home, file))
+        })
+        .collect()
 }
 
 /// Brings everything devbox gives agents up to date. Idempotent and best effort: what cannot be
 /// done is said in [`Applied::notes`] and tried again the next time.
 pub fn apply(system: &dyn System, setup: &Setup<'_>) -> Applied {
-    let mut done = Applied::default();
+    let mut done =
+        Applied { kits: vec![kits::Added::default(); setup.kits.len()], ..Applied::default() };
+    for (i, _, _) in kit_instructions(system, setup) {
+        done.kits[i].instructions = true;
+    }
     let skip = |name: &str| setup.agents.skip.iter().any(|s| s == name);
     let devbox_text = render(system);
     let devbox_file = setup.home.join(INSTRUCTIONS_HOME);
@@ -251,6 +279,9 @@ fn claude_instructions(
     if !off {
         lines.push(format!("@~/{INSTRUCTIONS_HOME}"));
     }
+    for (_, from_home, _) in kit_instructions(system, setup) {
+        lines.push(format!("@~/{from_home}"));
+    }
     if let (Some(rel), Some(_)) = (&setup.agents.instructions, owner) {
         lines.push(format!("@~/dotfiles/{rel}"));
         lines.push(format!("@~/dotfiles/{}/summary.md", setup.context_dir));
@@ -264,6 +295,7 @@ fn claude_instructions(
         text.lines().all(|l| {
             l.trim().is_empty()
                 || l.starts_with("@~/dotfiles/")
+                || l.starts_with(&format!("@~/{}/", kits::HOME))
                 || l == format!("@~/{INSTRUCTIONS_HOME}")
         })
     };
@@ -307,6 +339,30 @@ fn codex_instructions(
     let mut text = String::new();
     if !off {
         text.push_str(devbox_text);
+    }
+    for (i, _, file) in kit_instructions(system, setup) {
+        let kit = &setup.kits[i];
+        let theirs = system
+            .read(&file)
+            .map(|b| String::from_utf8_lossy(&b).into_owned())
+            .unwrap_or_default();
+        if !text.is_empty() {
+            text.push_str("\n\n");
+        }
+        let _ = write!(
+            text,
+            "# The agent kit {} ({}): these win over the ones above where they differ\n\n",
+            kit.name, kit.source
+        );
+        text.push_str(&theirs);
+    }
+    if text.len() > CODEX_LIMIT {
+        done.notes.push(format!(
+            "{}: devbox's and the kits' instructions are {} KiB, more than the {} KiB Codex reads",
+            path.display(),
+            text.len() / 1024,
+            CODEX_LIMIT / 1024
+        ));
     }
     if let Some(owner) = owner {
         let theirs = system
@@ -368,12 +424,23 @@ fn opencode_instructions(
         }
     }
     let config = dir.join("opencode.json");
-    let wanted = owner.map(|_| {
-        format!("~/dotfiles/{}", setup.agents.instructions.as_deref().unwrap_or_default())
-    });
+    let mut wanted: Vec<String> = kit_instructions(system, setup)
+        .into_iter()
+        .map(|(_, from_home, _)| format!("~/{from_home}"))
+        .collect();
+    if owner.is_some() {
+        wanted.push(format!(
+            "~/dotfiles/{}",
+            setup.agents.instructions.as_deref().unwrap_or_default()
+        ));
+    }
     let record = setup.home.join(".local/state/devbox/opencode-instructions");
-    let before = system.read(&record).map(|b| String::from_utf8_lossy(&b).trim().to_owned()).ok();
-    if wanted.is_none() && before.is_none() {
+    let before: Vec<String> = system
+        .read(&record)
+        .map(|b| String::from_utf8_lossy(&b).lines().map(str::to_owned).collect())
+        .unwrap_or_default();
+    let before: Vec<String> = before.into_iter().filter(|l| !l.trim().is_empty()).collect();
+    if wanted.is_empty() && before.is_empty() {
         return;
     }
     let mut settings: Value = match system.read(&config) {
@@ -389,27 +456,19 @@ fn opencode_instructions(
         }
         Err(_) => json!({"$schema": "https://opencode.ai/config.json"}),
     };
+    // The owner's own entries stay where they are; devbox's come after them, in layer order.
     let list = settings["instructions"].as_array().cloned().unwrap_or_default();
-    let mut list: Vec<Value> = list
-        .into_iter()
-        .filter(|v| before.as_deref() != v.as_str() || wanted.as_deref() == v.as_str())
-        .collect();
-    if let Some(wanted) = &wanted
-        && !list.iter().any(|v| v.as_str() == Some(wanted))
-    {
-        list.push(json!(wanted));
-    }
+    let ours = |v: &Value| v.as_str().is_some_and(|v| before.iter().chain(&wanted).any(|w| w == v));
+    let mut list: Vec<Value> = list.into_iter().filter(|v| !ours(v)).collect();
+    list.extend(wanted.iter().map(|w| json!(w)));
     settings["instructions"] = Value::Array(list);
     let text = serde_json::to_string_pretty(&settings).unwrap_or_default() + "\n";
     let _ = system.create_dir_all(&dir, 0o755);
     write_if_changed(system, &config, text.as_bytes(), 0o644, done);
-    match wanted {
-        Some(wanted) => {
-            let _ = system.write(&record, wanted.as_bytes(), 0o644);
-        }
-        None => {
-            let _ = system.remove_file(&record);
-        }
+    if wanted.is_empty() {
+        let _ = system.remove_file(&record);
+    } else {
+        let _ = system.write(&record, (wanted.join("\n") + "\n").as_bytes(), 0o644);
     }
 }
 
@@ -444,15 +503,41 @@ fn skills(system: &dyn System, setup: &Setup<'_>, done: &mut Applied) {
             .filter(|n| is_dir(system, &dir.join(n)))
             .collect()
     });
-    let mut wanted: Vec<(String, PathBuf)> =
-        theirs.iter().filter_map(|n| Some((n.clone(), theirs_dir.as_ref()?.join(n)))).collect();
-    for (name, _) in SKILLS {
-        if !theirs.iter().any(|t| t == name) && !setup.agents.skip.iter().any(|s| s == name) {
-            wanted.push(((*name).to_owned(), own.join(name)));
+    // Layer by layer, a later one taking the place of an earlier one's skill of the same name:
+    // devbox's, each kit's in the order of `[kits]`, the dotfiles'. `[agents] skip` leaves out
+    // devbox's and the kits'.
+    let skipped = |name: &str| setup.agents.skip.iter().any(|s| s == name);
+    // (name, where it is, the kit it comes from)
+    let mut wanted: Vec<(String, PathBuf, Option<usize>)> = SKILLS
+        .iter()
+        .filter(|(name, _)| !skipped(name))
+        .map(|(name, _)| ((*name).to_owned(), own.join(name), None))
+        .collect();
+    let mut layer = |name: String, path: PathBuf, kit: Option<usize>| {
+        wanted.retain(|(n, _, _)| *n != name);
+        wanted.push((name, path, kit));
+    };
+    for (i, kit) in setup.kits.iter().enumerate() {
+        let (found, left_out) = kit.skills(system);
+        done.notes.extend(left_out);
+        for (name, path) in found.into_iter().filter(|(name, _)| !skipped(name)) {
+            layer(name, path, Some(i));
         }
     }
+    for name in &theirs {
+        if let Some(dir) = &theirs_dir {
+            layer(name.clone(), dir.join(name), None);
+        }
+    }
+    for (name, _, kit) in &wanted {
+        if let Some(i) = kit {
+            done.kits[*i].skills.push(name.clone());
+        }
+    }
+    let kits_home = setup.home.join(kits::HOME);
     let ours = |target: &Path| {
         target.parent() == Some(own.as_path())
+            || target.starts_with(&kits_home)
             || theirs_dir.as_ref().is_some_and(|d| target.parent() == Some(d.as_path()))
     };
     // A link of devbox's in the place Codex no longer prefers goes, so it is not offered twice.
@@ -466,7 +551,7 @@ fn skills(system: &dyn System, setup: &Setup<'_>, done: &mut Applied) {
         for name in system.read_dir(&dir).unwrap_or_default() {
             let link = dir.join(&name);
             let Ok(target) = system.read_link(&link) else { continue };
-            let want = wanted.iter().find(|(n, _)| *n == name).map(|(_, t)| t);
+            let want = wanted.iter().find(|(n, _, _)| *n == name).map(|(_, t, _)| t);
             if ours(&target) && want != Some(&target) {
                 let _ = system.remove_file(&link);
             }
@@ -474,7 +559,7 @@ fn skills(system: &dyn System, setup: &Setup<'_>, done: &mut Applied) {
         if wanted.is_empty() || system.create_dir_all(&dir, 0o755).is_err() {
             continue;
         }
-        for (name, target) in &wanted {
+        for (name, target, _) in &wanted {
             let link = dir.join(name);
             if system.read_link(&link).is_err()
                 && !system.exists(&link)
@@ -541,6 +626,35 @@ fn hooks(system: &dyn System, setup: &Setup<'_>, done: &mut Applied) {
             timeout: u64::try_from(h.timeout).unwrap_or(60),
         })
         .collect();
+    // The kits' hooks, for Claude Code (the one agent version 1 of the format knows). One that
+    // the owner's dotfiles register too, or a later kit, is left to them: it runs once.
+    let same = |a: &Hook, b: &Hook| {
+        a.event == b.event
+            && !base_name(&a.command).is_empty()
+            && base_name(&a.command) == base_name(&b.command)
+    };
+    let mut from_kits: Vec<(usize, Hook)> = Vec::new();
+    for (i, kit) in setup.kits.iter().enumerate() {
+        for hook in kit.format.iter().flat_map(|f| &f.hooks) {
+            if hook.agent != "claude" {
+                done.notes.push(format!(
+                    "the kit {}: a hook for {} is left out: devbox sets up kits' hooks for claude",
+                    kit.name, hook.agent
+                ));
+                continue;
+            }
+            let hook = Hook {
+                event: hook.event.clone(),
+                matcher: hook.matcher.clone().unwrap_or_default(),
+                command: kit.command(hook),
+                timeout: hook.timeout.unwrap_or(60),
+            };
+            from_kits.retain(|(_, earlier)| !same(earlier, &hook));
+            if !theirs.iter().any(|t| same(t, &hook)) {
+                from_kits.push((i, hook));
+            }
+        }
+    }
     let record_path = setup.home.join(".local/state/devbox/agent-hooks.json");
     let mut record: Value = system
         .read(&record_path)
@@ -556,6 +670,9 @@ fn hooks(system: &dyn System, setup: &Setup<'_>, done: &mut Applied) {
             continue;
         }
         let mut wanted = if skip_own { Vec::new() } else { own_hooks(setup.home, agent) };
+        if agent == "claude" {
+            wanted.extend(from_kits.iter().map(|(_, h)| h.clone()));
+        }
         wanted.extend(theirs.iter().cloned());
         let before: Vec<String> = record[agent]
             .as_array()
@@ -567,6 +684,13 @@ fn hooks(system: &dyn System, setup: &Setup<'_>, done: &mut Applied) {
                     done.changed.push(format!("registered devbox's hooks in {}", dir.display()));
                     if agent == "codex" {
                         done.notes.push("Codex runs a new hook only once it is trusted: open /hooks in Codex once".to_owned());
+                    }
+                }
+                if agent == "claude" {
+                    for (i, hook) in &from_kits {
+                        if added.contains(&hook.command) {
+                            done.kits[*i].hooks.push(hook.command.clone());
+                        }
                     }
                 }
                 record[agent] = json!(added);
@@ -620,20 +744,34 @@ pub fn merge_hooks(
     let mut added = Vec::new();
     for hook in wanted {
         let program = program_of(&hook.command);
-        let present = hooks.as_object().is_some_and(|events| {
-            events.values().filter_map(Value::as_array).flatten().any(|g| {
-                g["hooks"].as_array().is_some_and(|inner| {
-                    inner.iter().any(|h| {
-                        let command = h["command"].as_str().unwrap_or_default();
-                        command == hook.command
-                            || (!program.is_empty()
-                                && command.contains(&program)
-                                && !before.iter().any(|b| b == command)
-                                && !wanted_commands.contains(&command))
-                    })
-                })
+        let name = base_name(&hook.command);
+        // A program of the same name that someone else registered for the same event is the
+        // same hook in another place (the owner's copy of a kit's script): it is not run twice.
+        let same_name = hooks[&hook.event].as_array().is_some_and(|groups| {
+            groups.iter().filter_map(|g| g["hooks"].as_array()).flatten().any(|h| {
+                let command = h["command"].as_str().unwrap_or_default();
+                !name.is_empty()
+                    && base_name(command) == name
+                    && command != hook.command
+                    && !before.iter().any(|b| b == command)
+                    && !wanted_commands.contains(&command)
             })
         });
+        let present = same_name
+            || hooks.as_object().is_some_and(|events| {
+                events.values().filter_map(Value::as_array).flatten().any(|g| {
+                    g["hooks"].as_array().is_some_and(|inner| {
+                        inner.iter().any(|h| {
+                            let command = h["command"].as_str().unwrap_or_default();
+                            command == hook.command
+                                || (!program.is_empty()
+                                    && command.contains(&program)
+                                    && !before.iter().any(|b| b == command)
+                                    && !wanted_commands.contains(&command))
+                        })
+                    })
+                })
+            });
         let ours_there = hooks[&hook.event].as_array().is_some_and(|groups| {
             groups.iter().any(|g| {
                 g["hooks"]
@@ -681,6 +819,12 @@ pub fn merge_hooks(
     }
     system.write(path, text.as_bytes(), 0o600).map_err(|e| format!("{}: {e}", path.display()))?;
     Ok((true, added))
+}
+
+/// The file name of the program a hook command runs.
+fn base_name(command: &str) -> String {
+    let program = program_of(command);
+    program.rsplit('/').next().unwrap_or_default().to_owned()
 }
 
 /// The program a hook command runs: its first path-like word, without quotes.

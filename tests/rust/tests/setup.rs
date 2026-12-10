@@ -1127,6 +1127,60 @@ fn status_on_a_host_that_is_set_up() {
 }
 
 #[test]
+fn doctor_and_status_list_the_kits_and_a_kit_that_cannot_be_fetched_is_a_warning() {
+    let kits = r#"{"kits":[{"name":"standards","source":"github:someone/standards","version":"0123456789ab","commit":"0123456789abcdef","problem":null,"added":{"instructions":true,"skills":["repo-standards"],"hooks":["python3 /home/dev/x.py"]},"summary":"instructions, 1 skill (repo-standards), 1 hook"},{"name":"other","source":"github:someone/other@v1","version":"v1","commit":"fedcba9876543210","problem":"it could not be fetched from https://github.com/someone/other.git: repository not found","added":{"instructions":false,"skills":[],"hooks":[]},"summary":"nothing"}]}"#;
+    let system = set_up();
+    let inside =
+        |extra: String| move |_: &[String]| (0, format!("{VM_FINE}{extra}"), String::new());
+    system.incus(|incus| incus.inside = Some(Box::new(inside(format!("kits={kits}\n")))));
+    let (code, out, _) = devbox(&system, &["doctor"]);
+    assert_eq!(code, ExitCode::SUCCESS, "a kit's warning fails nothing: {out}");
+    assert!(out.contains("  ✓ The agent kit standards is fetched and loaded — standards 0123456789ab (github:someone/standards): instructions, 1 skill (repo-standards), 1 hook\n"), "{out}");
+    assert!(out.contains("  ! The agent kit other is fetched and loaded — other v1 (github:someone/other@v1): nothing; it could not be fetched from https://github.com/someone/other.git: repository not found\n      fix: nothing at once: its last good copy is used; in the VM, `devbox sync` fetches it again\n"), "{out}");
+    assert!(out.ends_with("\nEverything checks out, with 1 warning.\n"), "{out}");
+
+    // Problems in the dotfiles fail the check, with each one.
+    let problems =
+        "devbox.toml: vm.packagez: unknown key, ignored\u{1f}bashrc: bash cannot read it\u{1f}";
+    system.incus(|incus| {
+        incus.inside = Some(Box::new(inside(format!("dotfiles_check={problems}\n"))));
+    });
+    let (code, json, _) = devbox(&system, &["doctor", "--json"]);
+    assert_eq!(code, ExitCode::from(1));
+    let report: Value = serde_json::from_str(&json).unwrap();
+    let check =
+        report["checks"].as_array().unwrap().iter().find(|c| c["id"] == "dotfiles-check").unwrap();
+    assert_eq!(check["result"], "fail");
+    assert_eq!(
+        check["detail"],
+        "devbox.toml: vm.packagez: unknown key, ignored\nbashrc: bash cannot read it"
+    );
+    assert!(
+        !report["checks"].as_array().unwrap().iter().any(|c| c["id"] == "kit"),
+        "no kits, no check"
+    );
+
+    // status, from the VM's state file, only in a VM that has one.
+    let (_, json, _) = devbox(&system, &["status", "--json"]);
+    let report: Value = serde_json::from_str(&json).unwrap();
+    assert!(report.get("kits").is_none(), "{json}");
+    let user = report["vm"]["user"].as_str().unwrap().to_owned();
+    system.incus(|incus| {
+        let vm = incus.instances.get_mut("devbox").unwrap();
+        vm.files.insert(
+            format!("/home/{user}/.local/state/devbox/kits.json"),
+            devbox_core::fake::PushedFile {
+                data: kits.as_bytes().to_vec(),
+                mode: 0o644,
+                owner: (1000, 1000),
+            },
+        );
+    });
+    let (_, out, _) = devbox(&system, &["status"]);
+    assert!(out.contains("  Kits        standards 0123456789ab (github:someone/standards): instructions, 1 skill (repo-standards), 1 hook\n              other v1 (github:someone/other@v1): nothing; it could not be fetched"), "{out}");
+}
+
+#[test]
 fn doctor_checks_every_part_and_says_how_to_fix_what_fails() {
     let system = set_up();
     let (code, out, err) = devbox(&system, &["doctor"]);

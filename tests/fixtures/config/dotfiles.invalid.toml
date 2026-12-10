@@ -2,6 +2,8 @@ version = 1
 [vm]
 packages = ["ripgrep", "", 7]
 install = "/usr/local/bin/install.sh"
+mise = ["-rf", "node@lts"]
+rust = { targets = "wasm32" }
 [shell]
 bashrc = "../bashrc"
 [code_server]
@@ -9,9 +11,11 @@ extensions = ["a.b"]
 [agents]
 instructions = ""
 skills = "/skills"
+claude = { settings = "yes" }
 [context]
 dir = "context/"
 ai = "yes"
+branch = "../main"
 [sync]
 owner = ""
 exclude = "old-*"
@@ -25,3 +29,6 @@ min_work = "soon"
 every = 24
 [rex]
 actions = "/etc/rex.lua"
+[kits]
+Standards = "github:someone/standards"
+plain = "someone/kit"
