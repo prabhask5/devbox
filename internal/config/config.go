@@ -38,6 +38,16 @@ type Gateway struct {
 	Wake     Wake    `json:"wake"`
 	Ntfy     Notify  `json:"ntfy"`
 	Monitor  Monitor `json:"monitor"`
+	// HostShell lets the SSH user `host` into the host itself; absent, the host shell is off.
+	HostShell *HostShell `json:"host_shell,omitempty"`
+}
+
+// HostShell is how the gateway reaches the host's own sshd for the SSH user `host`: as the
+// owner's user on the host, with a key of the gateway's own that only that user lets in.
+type HostShell struct {
+	User       string `json:"user"`         // the owner's user on the host
+	Address    string `json:"address"`      // the host's sshd, 127.0.0.1:22
+	SSHHostKey string `json:"ssh_host_key"` // recorded by `devbox up`; the only key accepted
 }
 
 // Monitor is where the gateway reports the VM's maintenance: an Uptime Kuma push monitor, the

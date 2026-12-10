@@ -19,6 +19,7 @@ devbox ssh keys pair [--name phone]              let the phone in: a QR code of 
 devbox ssh keys                                  the keys let in
 devbox ssh keys add <line, file or ->            let a key in: a public key line, a file that holds one, or - for standard input
 devbox ssh keys remove <name|fp>                 take a key away, by its name or its fingerprint
+devbox ssh keys --host [add|remove]              the keys that may reach the server's own shell (phone.md)
 devbox ssh status                                the SSH host, the gateway's host key, whether the VM lets the gateway in
 ```
 
@@ -71,6 +72,10 @@ ends. The link works once and for ten minutes; it takes only a public key of a k
 accepts. Every use is in the gateway's log. Without `qrencode` on the server, the link is printed
 alone.
 
+### The server's own shell
+
+With `devbox up --host-shell`, the user name `host` (`ssh host@devbox.<domain>`) reaches a shell on the server itself instead of the VM, for the keys in `devbox ssh keys --host` only. It is meant for the Rex app ([phone.md](phone.md#the-servers-own-shell)), and plain OpenSSH works the same way, without port forwards. It never wakes the VM.
+
 ## Waking
 
 Connecting to a devbox that is awake adds nothing. Connecting to one that sleeps wakes it:
@@ -120,5 +125,6 @@ The gateway answers SSH itself. It is not a tunnel to the VM's sshd.
   rebuilt VM does not change it.
 - The gateway sees what goes through a session, because it terminates SSH. That adds no trust: it
   already controls the VM through Incus.
+- **`host@`, with the host shell on**, goes to the host's own sshd on `127.0.0.1:22` instead of the VM, as your host user, with a key of the gateway's that `up` put in that user's `authorized_keys` (accepted from the host itself only) and the host's sshd host key that `up` recorded. Only the keys of `devbox ssh keys --host` are let in as `host`; session channels pass (shells, `exec`), forwards and agent forwarding do not. Every such session is in the gateway's log twice: when it starts and when it ends, with the key's fingerprint and the address.
 - Authorized keys are in OpenSSH's format, one per line. Lines with options (`command=`, `from=`)
   are refused. If the file can be written by anyone but root, nobody gets in.

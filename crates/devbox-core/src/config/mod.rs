@@ -72,6 +72,24 @@ pub struct HostConfig {
     /// The metrics agent in the VM; absent when there is none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub metrics: Option<Metrics>,
+    /// The host's own shell through the gateway, for the SSH user `host`; absent while it is
+    /// off (`devbox up --host-shell`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub host_shell: Option<HostShell>,
+}
+
+/// The host's own shell through the gateway's SSH server (`devbox up --host-shell`): a client
+/// that logs in as `host`, with a key of `/etc/devbox/host_authorized_keys`, is relayed to the
+/// host's sshd as the owner's user there.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+pub struct HostShell {
+    /// The owner's user on the host.
+    pub user: String,
+    /// The host's sshd, `127.0.0.1:22`.
+    pub address: String,
+    /// The host's SSH host key, as one `ssh-ed25519 AAAA…` line, recorded by `devbox up`; the
+    /// gateway accepts no other.
+    pub ssh_host_key: String,
 }
 
 /// The metrics agent in the VM (Beszel's, `devbox-metrics.service`), set with
@@ -239,6 +257,9 @@ pub struct GatewayConfig {
     pub ntfy: GatewayNtfy,
     /// Where the gateway reports the VM's maintenance: the same push monitor as `devbox update`.
     pub monitor: Monitor,
+    /// The host's own shell, for the SSH user `host`; absent while it is off.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub host_shell: Option<HostShell>,
 }
 
 /// The gateway's HTTP listener.
@@ -648,6 +669,13 @@ const HOST: Kind = Kind::Table(&[
     ),
     Field::or("monitor", Kind::Table(&[Field::optional("updates_url", string(&URL))]), D::Table),
     Field::optional("metrics", Kind::Table(&[Field::required("key", string(&NONEMPTY))])),
+    Field::optional("host_shell", HOST_SHELL),
+]);
+
+const HOST_SHELL: Kind = Kind::Table(&[
+    Field::required("user", string(&NAME)),
+    Field::or("address", string(&LISTEN), D::Str("127.0.0.1:22")),
+    Field::required("ssh_host_key", string(&NONEMPTY)),
 ]);
 
 const GATEWAY: Kind = Kind::Table(&[
@@ -705,6 +733,7 @@ const GATEWAY: Kind = Kind::Table(&[
         D::Table,
     ),
     Field::or("monitor", Kind::Table(&[Field::optional("updates_url", string(&URL))]), D::Table),
+    Field::optional("host_shell", HOST_SHELL),
 ]);
 
 const SECRETS: Kind = Kind::Table(&[

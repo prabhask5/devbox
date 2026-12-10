@@ -164,19 +164,20 @@ type Typical struct {
 
 // Status is /__devbox/status.
 type Status struct {
-	Authed     *bool     `json:"authed,omitempty"` // only on /__devbox/status
-	Configured bool      `json:"configured"`
-	Idle       *Idle     `json:"idle,omitempty"`
-	LastStop   *LastStop `json:"lastStop,omitempty"`
-	Phase      Phase     `json:"phase"`
-	Pool       *Pool     `json:"pool,omitempty"` // the storage pool under the VM, once Incus has been asked
-	ServerNow  int       `json:"serverNow"`
-	SSH        *SSHStats `json:"ssh,omitempty"`
-	Typical    Typical   `json:"typical"`
-	V          int       `json:"v"`
-	Version    string    `json:"version"`
-	VM         VMState   `json:"vm"`
-	Wake       *Wake     `json:"wake,omitempty"`
+	Authed     *bool           `json:"authed,omitempty"` // only on /__devbox/status
+	Configured bool            `json:"configured"`
+	Idle       *Idle           `json:"idle,omitempty"`
+	LastStop   *LastStop       `json:"lastStop,omitempty"`
+	Phase      Phase           `json:"phase"`
+	Pool       *Pool           `json:"pool,omitempty"` // the storage pool under the VM, once Incus has been asked
+	ServerNow  int             `json:"serverNow"`
+	SSH        *SSHStats       `json:"ssh,omitempty"`
+	HostShell  *HostShellStats `json:"hostShell,omitempty"` // only while the host shell is on
+	Typical    Typical         `json:"typical"`
+	V          int             `json:"v"`
+	Version    string          `json:"version"`
+	VM         VMState         `json:"vm"`
+	Wake       *Wake           `json:"wake,omitempty"`
 }
 
 // Pool is how full the storage pool under the VM is, in bytes, as Incus and the file system
@@ -203,6 +204,11 @@ type SSHStats struct {
 	Banned   int `json:"banned"`
 	Bans     int `json:"bans"`
 	Failures int `json:"failures"`
+}
+
+// HostShellStats is the host's shell, while it is on: how many sessions of it are open.
+type HostShellStats struct {
+	Open int `json:"open"`
 }
 
 // Health is /__devbox/health: "ok", or "problem" with one stable sentence per problem.

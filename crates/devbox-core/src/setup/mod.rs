@@ -21,6 +21,7 @@ use crate::{config, password};
 mod down;
 pub mod files;
 pub mod host;
+pub mod host_shell;
 mod inspect;
 pub mod phone;
 mod rotate;
@@ -258,6 +259,18 @@ pub struct UpOptions {
     /// The automatic cleanup after closed terminals in the VM: `None` as it is (the default, so an
     /// unattended `up` keeps what was chosen), `Some(false)` off, `Some(true)` on.
     pub cleanup: Option<bool>,
+    /// The host's own shell through the gateway, for the SSH user `host`: `None` as it is (the
+    /// default, so an unattended `up` keeps what was chosen), `Some(true)` on, `Some(false)` off.
+    pub host_shell: Option<bool>,
+    /// Public keys to let reach the host's shell, besides those that may already; never the
+    /// VM's keys, which are a list of their own.
+    pub host_shell_keys: Vec<String>,
+    /// The owner's user on the host, whom the host shell logs in as; else the one it was, else
+    /// the user who ran `sudo`.
+    pub host_user: Option<String>,
+    /// When the host shell is turned off, also stop the owner's Rex server on the host (what the
+    /// owner answered when asked; kept otherwise).
+    pub remove_host_rex: bool,
     /// Only plan: nothing is changed, and nobody is asked anything.
     pub dry_run: bool,
 }
@@ -343,6 +356,16 @@ pub(crate) enum Action {
     Dotfiles(String),
     /// Install the metrics agent in the VM for this key (`Some`), or remove it (`None`).
     Metrics(Option<String>),
+    /// Write the keys that may reach the host's shell, readable by the gateway's group.
+    HostKeys(String),
+    /// Put devbox's block with the gateway's key into this host user's `authorized_keys`.
+    HostAuthorize(String),
+    /// Take devbox's block out of this host user's `authorized_keys`.
+    HostUnauthorize(String),
+    /// Install Rex and start the user's Rex server on the host (`on`), or stop it.
+    HostRex { user: String, on: bool },
+    /// Delete files of devbox's own.
+    Remove(Vec<PathBuf>),
     /// Ask the gateway, through the public host, whether everything works.
     Verify(String),
     /// Install a release on the host, which has none.
@@ -681,6 +704,20 @@ fn apply(
                         .map(|note| note.iter().for_each(|note| progress(&format!("    {note}"))))
                 }
                 Action::Metrics(None) => vm::metrics_off(system, paths, &incus, &plan.desired),
+                Action::HostKeys(text) => {
+                    ssh::write_for_gateway(system, &paths.host_authorized_keys(), text)
+                }
+                Action::HostAuthorize(user) => host_shell::authorize(system, paths, user),
+                Action::HostUnauthorize(user) => host_shell::unauthorize(system, user),
+                Action::HostRex { user, on } => host_shell::rex(system, user, *on),
+                Action::Remove(files) => files
+                    .iter()
+                    .filter(|path| system.exists(path))
+                    .try_for_each(|path| {
+                        system
+                            .remove_file(path)
+                            .map_err(|err| SetupError(format!("{}: {err}", path.display())))
+                    }),
                 // when it fails, what came before is in place all the same: `up` reports it
                 // after the embedder's part
                 Action::Verify(url) => {

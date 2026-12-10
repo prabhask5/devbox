@@ -1,0 +1,6 @@
+version = 1
+user = "dev"
+[vm]
+address = "10.77.0.10"
+[host_shell]
+address = "localhost"

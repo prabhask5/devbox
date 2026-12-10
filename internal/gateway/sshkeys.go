@@ -26,6 +26,8 @@ const (
 	sshUpstreamKeyFile = "upstream_ed25519_key"
 	sshAuthorizedFile  = "authorized_keys"
 	sshKeysUsedFile    = "keys-used.json"
+	hostShellKeyFile   = "host_shell_ed25519_key" // made by `devbox up --host-shell`, never by the gateway
+	hostAuthorizedFile = "host_authorized_keys"
 )
 
 // keysUsed is keys-used.json: when each key last logged in.
@@ -39,26 +41,38 @@ type keyUse struct {
 	At          int    `json:"at"`          // Unix ms
 }
 
-// sshKeys is what the SSH server knows keys by: its own two, and the ones it lets in.
+// sshKeys is what the SSH server knows keys by: its own two, the ones it lets into the VM, and
+// the ones it lets into the host's shell, a list of its own.
 type sshKeys struct {
-	dir        string     // ssh/ in the state directory
-	authorized string     // the path of authorized_keys
-	host       ssh.Signer // what clients pin
-	upstream   ssh.Signer // what the gateway logs in to the VM with
+	dir       string     // ssh/ in the state directory
+	host      ssh.Signer // what clients pin
+	upstream  ssh.Signer // what the gateway logs in to the VM with
+	*keyList             // authorized_keys: who may reach the VM
+	hostShell *keyList   // host_authorized_keys: who may reach the host
 
-	mu        sync.Mutex
-	stamp     string            // size, time and mode of authorized_keys when it was last read
-	allowedBy map[string]string // fingerprint → device name
-	used      map[string]int64  // fingerprint → last use, Unix ms
+	mu   sync.Mutex
+	used map[string]int64 // fingerprint → last use, Unix ms
 }
 
+// keyList is one file of keys the SSH server lets in, read again whenever it changes.
+type keyList struct {
+	path string
+
+	mu        sync.Mutex
+	stamp     string            // size, time and mode of the file when it was last read
+	allowedBy map[string]string // fingerprint → device name
+}
+
+func newKeyList(path string) *keyList { return &keyList{path: path, allowedBy: map[string]string{}} }
+
 // loadSSHKeys reads the keys in dir, creating the two key pairs when they are missing, and
-// lets in the keys of authorizedKeys. The private keys never leave the directory.
-func loadSSHKeys(dir, authorizedKeys string) (*sshKeys, error) {
+// lets in the keys of authorizedKeys, and those of hostAuthorized into the host's shell. The
+// private keys never leave the directory.
+func loadSSHKeys(dir, authorizedKeys, hostAuthorized string) (*sshKeys, error) {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return nil, err
 	}
-	keys := &sshKeys{dir: dir, authorized: authorizedKeys, allowedBy: map[string]string{}, used: map[string]int64{}}
+	keys := &sshKeys{dir: dir, keyList: newKeyList(authorizedKeys), hostShell: newKeyList(hostAuthorized), used: map[string]int64{}}
 	var err error
 	if keys.host, err = loadOrCreateKey(filepath.Join(dir, sshHostKeyFile), "devbox-gateway host key"); err != nil {
 		return nil, err
@@ -123,10 +137,11 @@ func loadOrCreateKey(path, comment string) (ssh.Signer, error) {
 	return signer, nil
 }
 
-// reload reads authorized_keys again if it changed, and returns the warnings about lines it
-// does not accept. changed is false when the file is as it was.
-func (k *sshKeys) reload() (warnings []string, changed bool) {
-	path := k.authorized
+// reload reads the file again if it changed, and returns the warnings about lines it does not
+// accept. changed is false when the file is as it was.
+func (k *keyList) reload() (warnings []string, changed bool) {
+	path := k.path
+	file := filepath.Base(path)
 	info, err := os.Stat(path)
 	stamp := "missing"
 	if err == nil {
@@ -159,13 +174,13 @@ func (k *sshKeys) reload() (warnings []string, changed bool) {
 		key, comment, options, _, err := ssh.ParseAuthorizedKey([]byte(line))
 		switch {
 		case err != nil:
-			warnings = append(warnings, fmt.Sprintf("authorized_keys line %d is not a public key: ignored", number+1))
+			warnings = append(warnings, fmt.Sprintf("%s line %d is not a public key: ignored", file, number+1))
 		case !strongKey(key):
-			warnings = append(warnings, fmt.Sprintf("authorized_keys line %d is a %s key, which is too weak or not supported: the key is refused", number+1, key.Type()))
+			warnings = append(warnings, fmt.Sprintf("%s line %d is a %s key, which is too weak or not supported: the key is refused", file, number+1, key.Type()))
 		case len(options) > 0:
 			// devbox does not interpret command=, from= and the like, and a key that is meant
 			// to be restricted must not get in unrestricted.
-			warnings = append(warnings, fmt.Sprintf("authorized_keys line %d has options, which devbox does not apply: the key is refused", number+1))
+			warnings = append(warnings, fmt.Sprintf("%s line %d has options, which devbox does not apply: the key is refused", file, number+1))
 		default:
 			name, _, _ := strings.Cut(comment, " paired ")
 			authorized[ssh.FingerprintSHA256(key)] = name
@@ -176,7 +191,7 @@ func (k *sshKeys) reload() (warnings []string, changed bool) {
 }
 
 // allowed reports whether a key may log in.
-func (k *sshKeys) allowed(key ssh.PublicKey) bool {
+func (k *keyList) allowed(key ssh.PublicKey) bool {
 	k.mu.Lock()
 	defer k.mu.Unlock()
 	_, ok := k.allowedBy[ssh.FingerprintSHA256(key)]
@@ -184,14 +199,14 @@ func (k *sshKeys) allowed(key ssh.PublicKey) bool {
 }
 
 // name is the device name a key was paired under.
-func (k *sshKeys) name(fingerprint string) string {
+func (k *keyList) name(fingerprint string) string {
 	k.mu.Lock()
 	defer k.mu.Unlock()
 	return k.allowedBy[fingerprint]
 }
 
 // allowedFingerprint is allowed for a key that is known by its fingerprint.
-func (k *sshKeys) allowedFingerprint(fingerprint string) bool {
+func (k *keyList) allowedFingerprint(fingerprint string) bool {
 	k.mu.Lock()
 	defer k.mu.Unlock()
 	_, ok := k.allowedBy[fingerprint]

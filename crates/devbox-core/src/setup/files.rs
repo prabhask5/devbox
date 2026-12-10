@@ -59,6 +59,10 @@ pub fn gateway_config(config: &Value) -> String {
     if let Some(url) = config["monitor"]["updates_url"].as_str() {
         gateway["monitor"] = serde_json::json!({"updates_url": url});
     }
+    // The host's own shell, for the SSH user `host`: absent while it is off.
+    if config["host_shell"].is_object() {
+        gateway["host_shell"] = config["host_shell"].clone();
+    }
     host_config(&gateway).replacen(
         "# Written by `devbox up`. The gateway picks up changes to this file by itself;\n# run `devbox up` again after changing what it set up (hosts, the VM's address, routing).\n",
         "# Written by `devbox up` from devbox.toml. The gateway picks up changes to this file by\n# itself, except to the listen addresses, which take a restart of devbox-gateway.service.\n",

@@ -92,6 +92,9 @@ Options:
 | `--kuma-monitor <name>` | | prints how to point that Uptime Kuma monitor at the health URL |
 | `--metrics-key <public key>` | | installs the metrics agent in the VM for a Beszel hub: the hub's public key, one `ssh-ed25519 …` line (below) |
 | `--no-metrics` | | removes the metrics agent from the VM |
+| `--host-shell`, `--no-host-shell` | off; kept until changed | the server's own shell in the Rex app, as `host@devbox.<domain>` ([phone.md](phone.md#the-servers-own-shell)) |
+| `--host-shell-key <public key>` | | a key that may reach the host's shell (more than once for several); asked for at a terminal when none is there |
+| `--host-user <name>` | the user who ran `sudo` | your user on the host, whom the host shell logs in as; never root |
 | `--cleanup on\|off` | `on` | whether closed terminals' things are removed and caches pruned by a timer in the VM; kept until changed ([sleep-and-wake.md](sleep-and-wake.md#what-a-session-leaves)) |
 | `--kuma-updates-url <url>` | | an Uptime Kuma push monitor every `devbox update` reports to |
 | `--traefik-network <name>` | the one from the last run, else found | the Docker network Traefik is on; the gateway listens on this host's address there. Found from Traefik's container (Dokploy's `dokploy-traefik`, else one running a `traefik` image, else one that mounts the routing file's directory): its `bridge` network, or among several, the one shared with the most containers Traefik routes to. An overlay network, such as Dokploy's `dokploy-network` under Docker Swarm, gives the host no address and is never chosen |
@@ -123,6 +126,7 @@ Removes what `up` made on the host, and puts nothing back. It shows the list fir
 | the gateway's key in the VM, and the metrics agent if it has one | `/etc/devbox/secrets.toml`: the wake password's hash |
 | `/etc/devbox/devbox.toml` and `gateway.toml` | `/etc/devbox/ntfy.toml`, and a GitHub token you gave |
 | the user `devbox-gateway` | the installed release |
+| with the host shell, the gateway's key in your `~/.ssh/authorized_keys` and its key file | `/etc/devbox/host_authorized_keys`; Rex's server on the host, unless you say otherwise when asked |
 
 What is kept is what a later `devbox up` needs to bring SSH and the editor back as they were: the same host key, the same computers let in, the same password.
 
@@ -130,7 +134,7 @@ Then it asks: "Also delete the VM `devbox` with everything on it? Type its name,
 
 ### `devbox doctor`
 
-Checks, each with what to do when it fails: Incus reachable; config and secrets valid and private; the instance exists, can be stopped with its memory saved and has room for it; the firewall rule is in force; the route for the editor exists and its name resolves; the VM accepts the gateway's key and its host key is the recorded one; health is ok through the public host; from the internet's side, the SSH host's DNS record is this host's public address and port 22 there answers with the gateway's host key (skipped, and said so, when this host cannot reach its own public address); and in the VM: code-server and the context timer run, each agent is installed, the last sync and context run, and your dotfiles are clean and pushed, and the last check of them found nothing; each agent kit is fetched (a kit that is not is a warning, which fails nothing); with a metrics agent, that it runs and answers as the version this release names.
+Checks, each with what to do when it fails: Incus reachable; config and secrets valid and private; the instance exists, can be stopped with its memory saved and has room for it; the firewall rule is in force; the route for the editor exists and its name resolves; the VM accepts the gateway's key and its host key is the recorded one; health is ok through the public host; from the internet's side, the SSH host's DNS record is this host's public address and port 22 there answers with the gateway's host key (skipped, and said so, when this host cannot reach its own public address); and in the VM: code-server and the context timer run, each agent is installed, the last sync and context run, and your dotfiles are clean and pushed, and the last check of them found nothing; each agent kit is fetched (a kit that is not is a warning, which fails nothing); with a metrics agent, that it runs and answers as the version this release names; with the host shell, that the host's sshd answers on 127.0.0.1:22 with the host key `up` recorded, that your host user has the gateway's key, that Rex's server is installed for them and that a key may use it.
 
 ## Files on the host
 
@@ -140,6 +144,7 @@ Checks, each with what to do when it fails: Incus reachable; config and secrets 
 | `/etc/devbox/gateway.toml` | what the gateway reads, written by `up` from `devbox.toml`, below |
 | `/etc/devbox/secrets.toml` | the wake password's hash and the cookie secret. Mode 0600. The gateway refuses a secrets file others can read |
 | `/etc/devbox/authorized_keys` | the keys the gateway's SSH server lets in, written by `devbox ssh keys` ([ssh.md](ssh.md)). Root's, mode 0640, readable by the gateway's group |
+| `/etc/devbox/host_authorized_keys` | with the host shell: the keys that may reach the host as `host@`, written by `devbox ssh keys --host`. Root's, mode 0640, as the VM's list |
 | `/etc/devbox/ntfy.toml` | where pushes to your phone go ([phone.md](phone.md)), optional. Mode 0600: on a public ntfy server the topic is the secret |
 | `/var/lib/devbox/gateway/` | the gateway's state: wake history, the last stop, traffic of the last hour, and `ssh/` (its own SSH keys and when each of yours was last used) |
 | `/var/lib/devbox/provisioned.json` | what `up` installed into the VM, so an unchanged run installs nothing |
@@ -201,6 +206,11 @@ cleanup = false                     # only after `devbox up --cleanup off`
 
 [metrics]                           # only after `devbox up --metrics-key`
 key = "ssh-ed25519 AAAA…"           # the Beszel hub's public key, which the agent in the VM lets in
+
+[host_shell]                        # only after `devbox up --host-shell`
+user = "you"                        # your user on the host, whom the host shell logs in as
+address = "127.0.0.1:22"            # the host's own sshd
+ssh_host_key = "ssh-ed25519 AAAA…"  # its host key, recorded by `up`: the gateway accepts no other
 ```
 
 ### `/etc/devbox/gateway.toml`
@@ -236,6 +246,8 @@ sync_wait = "90s"                   # how long a wake waits for the repo sync; t
 
 [ntfy]
 wake = "rex"                        # which wakes are announced on your phone: rex | all | off
+
+[host_shell]                        # only with the host shell, as in devbox.toml
 
 [monitor]                           # optional, from devbox.toml's [monitor]
 updates_url = "https://kuma.example.com/api/push/FAKE"   # where the VM's maintenance is reported
