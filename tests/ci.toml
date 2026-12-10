@@ -137,7 +137,7 @@ needs = ["build"]
 setup = ["go"]
 download = ["bin-amd64", "bin-arm64"]
 run = [
-  "mkdir -p bin && mv devbox-linux-* devbox-gateway-linux-* bin/ 2>/dev/null || true",
+  "mkdir bin && mv devbox-linux-* devbox-gateway-linux-* bin/",
   'scripts/package-release.sh "$GITHUB_REF_NAME" bin dist',
 ]
 upload = { name = "release", path = "dist/" }
