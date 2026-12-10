@@ -1,0 +1,10 @@
+[Unit]
+Description=devbox: the Docker socket of each terminal, which labels what it makes
+
+[Service]
+ExecStart=%h/.local/bin/devbox docker-proxy
+Restart=always
+RestartSec=2
+
+[Install]
+WantedBy=default.target

@@ -335,7 +335,6 @@ fn a_fresh_host_is_set_up_and_a_second_run_changes_nothing() {
         let pushed: Vec<(&str, u32)> = vm.files.iter().map(|(path, file)| (path.as_str(), file.mode)).collect();
         assert_eq!(pushed, [
             ("/home/dev/.config/devbox/ntfy.toml", 0o600),
-            ("/var/lib/devbox-install/agents/AGENTS.md", 0o644),
             ("/var/lib/devbox-install/bin/devbox", 0o755),
             ("/var/lib/devbox-install/code-server/settings.json", 0o644),
             ("/var/lib/devbox-install/dotfiles.sh", 0o644),
@@ -347,8 +346,13 @@ fn a_fresh_host_is_set_up_and_a_second_run_changes_nothing() {
             ("/var/lib/devbox-install/rex/devbox.lua", 0o644),
             ("/var/lib/devbox-install/root/devbox-root", 0o644),
             ("/var/lib/devbox-install/units/devbox-alerts.service", 0o644),
+            ("/var/lib/devbox-install/units/devbox-clean.service", 0o644),
+            ("/var/lib/devbox-install/units/devbox-clean.timer", 0o644),
             ("/var/lib/devbox-install/units/devbox-context.service", 0o644),
             ("/var/lib/devbox-install/units/devbox-context.timer", 0o644),
+            ("/var/lib/devbox-install/units/devbox-docker-proxy.service", 0o644),
+            ("/var/lib/devbox-install/units/devbox-sync.service", 0o644),
+            ("/var/lib/devbox-install/units/devbox-sync.timer", 0o644),
         ]);
         let text = |path: &str| String::from_utf8(vm.files[&format!("/var/lib/devbox-install/{path}")].data.clone()).unwrap();
         assert_eq!(text("env"), "DEVBOX_USER='dev'\nCODE_PORT=8080\nAGENTS='claude codex opencode'\nRELEASE='v2.0.0'\nREPO='prabhask5/devbox'\n");
@@ -1726,4 +1730,34 @@ fn an_existing_vm_is_snapshotted_before_it_is_changed() {
     // A VM that `up` creates is not snapshotted: there is nothing in it to go back to.
     let fresh = up_ran();
     assert_eq!(snapshots(&fresh), Vec::<String>::new());
+}
+
+#[test]
+fn cleanup_switched_off_is_kept_by_the_unattended_update_until_it_is_switched_on() {
+    let system = dokploy();
+    let env = |system: &FakeSystem| {
+        system.incus(|incus| {
+            String::from_utf8(
+                incus.instances["devbox"].files["/var/lib/devbox-install/env"].data.clone(),
+            )
+            .unwrap()
+        })
+    };
+    let config = |system: &FakeSystem| system.text("/etc/devbox/devbox.toml").unwrap();
+    let mut args = vec!["up"];
+    args.extend(FRESH);
+    args.extend(["--yes", "--cleanup", "off"]);
+    let (code, out, err) = devbox(&system, &args);
+    assert_eq!((code, err.as_str()), (ExitCode::SUCCESS, ""), "{out}");
+    assert!(env(&system).ends_with("\nCLEANUP=off\n"), "{}", env(&system));
+    assert!(config(&system).contains("cleanup = false"), "{}", config(&system));
+    // The daily update asks nothing and changes nothing of it.
+    let (code, out, err) = devbox(&system, &["up", "--yes", "--keep-asleep"]);
+    assert_eq!((code, err.as_str()), (ExitCode::SUCCESS, ""), "{out}");
+    assert!(config(&system).contains("cleanup = false"));
+    // On again: the key goes, so a host that never switched it off has a file without it.
+    let (code, out, err) = devbox(&system, &["up", "--yes", "--cleanup", "on"]);
+    assert_eq!((code, err.as_str()), (ExitCode::SUCCESS, ""), "{out}");
+    assert!(!config(&system).contains("cleanup"), "{}", config(&system));
+    assert!(!env(&system).contains("CLEANUP"), "{}", env(&system));
 }

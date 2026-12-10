@@ -1,13 +1,32 @@
 {
   "agents": {
+    "hooks": [
+      {
+        "event": "PreToolUse",
+        "matcher": "Bash",
+        "run": "agents/hooks/tests-stay-in-ci.py",
+        "timeout": 10
+      }
+    ],
     "instructions": "agents/AGENTS.md",
-    "skills": "agents/skills"
+    "skills": "agents/skills",
+    "skip": [
+      "qa-mobile"
+    ]
   },
   "alerts": {
     "awake": "3h",
     "awake_again": "12h",
     "cooldown": "5m",
     "min_work": "2m"
+  },
+  "clean": {
+    "docker_gib": 20,
+    "drift_gib": 4,
+    "keep": [
+      "~/notes"
+    ],
+    "var_tmp_days": 3
   },
   "code_server": {
     "extensions": "code-server/extensions.txt",

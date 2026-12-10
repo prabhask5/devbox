@@ -298,7 +298,7 @@ fn the_dotfiles_are_synced_too_and_their_new_skills_linked() {
     assert_eq!(std::fs::read_link(skills.join("one")).unwrap(), dotfiles.join("agents/skills/one"));
     let theirs = std::fs::read_to_string(skills.join("two/SKILL.md")).unwrap();
     assert_eq!(theirs, "the owner's own\n");
-    assert!(s.home().join(".codex/skills/two").is_symlink());
+    assert!(s.home().join(".agents/skills/two").is_symlink());
 
     // A skill that is gone from the dotfiles is gone for the agents; the others stay.
     let seed = s.seed("dotfiles");

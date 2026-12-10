@@ -26,7 +26,10 @@ const (
 	vmBusy     = vmDevbox + " busy --json"
 	vmAwake    = vmDevbox + " awake "
 	vmMaintain = vmDevbox + " maintain --json"
-	vmRex      = "rex server status"
+	// vmTighten asks the VM to hold what its sessions share to half its limits: the pool is
+	// nearly full. Its output is for the log only.
+	vmTighten = vmDevbox + " clean --auto --tight"
+	vmRex     = "rex server status"
 )
 
 // vmReleases is where the VM keeps its releases of devbox, relative to the user's home;
@@ -150,6 +153,9 @@ type BusyReport struct {
 	Busy     bool         `json:"busy"`
 	IdleSecs int64        `json:"idle_secs"`
 	Programs []Program    `json:"programs"` // nil from a devbox older than this gateway
+	// Problems the VM reports about itself while it runs: a session cleanup that failed, disk use
+	// that grew outside it, repositories that have not synced for a day. Health while it runs.
+	Problems []string     `json:"problems,omitempty"`
 	Reasons  []BusyReason `json:"reasons"`
 	V        int          `json:"v"`
 }

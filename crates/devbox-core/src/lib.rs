@@ -3,6 +3,7 @@
 //! ([`ask`]) and the terminal they are shown on ([`ui`]), built to be embedded by other Rust
 //! programs.
 
+pub mod agents;
 pub mod ask;
 pub mod base64;
 pub mod commands;
@@ -18,6 +19,7 @@ pub mod password;
 pub mod pool;
 pub mod render;
 pub mod secret;
+pub mod sessions;
 pub mod setup;
 pub mod sha256;
 pub mod system;

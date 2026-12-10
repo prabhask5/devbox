@@ -27,6 +27,7 @@ devbox busy                               whether anything runs that should keep
 devbox awake                              what keeps it awake; `stop <id>`, `stop --leftovers` and `keep <id>`
 devbox wake [--now <unix seconds>]        after a wake: set the clock, then sync
 devbox maintain [--force]                 upgrade packages, Rex, code-server and agents, if due (updates.md)
+devbox clean [--dry-run] [--worktrees] [--keep <path>]   remove what closed terminals made, keep caches under their limits (sleep-and-wake.md)
 devbox alerts [test]                      push agent alerts to your phone (phone.md)
 ```
 
@@ -90,6 +91,7 @@ Options:
 | `--kuma-monitor <name>` | | prints how to point that Uptime Kuma monitor at the health URL |
 | `--metrics-key <public key>` | | installs the metrics agent in the VM for a Beszel hub: the hub's public key, one `ssh-ed25519 …` line (below) |
 | `--no-metrics` | | removes the metrics agent from the VM |
+| `--cleanup on\|off` | `on` | whether closed terminals' things are removed and caches pruned by a timer in the VM; kept until changed ([sleep-and-wake.md](sleep-and-wake.md#what-a-session-leaves)) |
 | `--kuma-updates-url <url>` | | an Uptime Kuma push monitor every `devbox update` reports to |
 | `--traefik-network <name>` | the one from the last run, else found | the Docker network Traefik is on; the gateway listens on this host's address there. Found from Traefik's container (Dokploy's `dokploy-traefik`, else one running a `traefik` image, else one that mounts the routing file's directory): its `bridge` network, or among several, the one shared with the most containers Traefik routes to. An overlay network, such as Dokploy's `dokploy-network` under Docker Swarm, gives the host no address and is never chosen |
 | `--ntfy-url`, `--ntfy-topic`, `--ntfy-token-file` | `https://ntfy.sh`, a new topic | where pushes to your phone go ([phone.md](phone.md)) |
@@ -194,6 +196,7 @@ disk = "60GiB"
 image = "images:ubuntu/26.04/cloud"
 agents = ["claude", "codex", "opencode"]
 dotfiles = "git@github.com:you/dotfiles"   # optional
+cleanup = false                     # only after `devbox up --cleanup off`
 
 [metrics]                           # only after `devbox up --metrics-key`
 key = "ssh-ed25519 AAAA…"           # the Beszel hub's public key, which the agent in the VM lets in
@@ -257,6 +260,10 @@ A key devbox does not know is a warning, not an error, so a file written by a ne
 | `~/.local/state/devbox/` | `sync.log`, `last-sync.json`, `sync.lock` while a sync runs, `maintain.json`, `busy-since-boot`, `agents-quiet.json`, `awake-kept.json` |
 | `~/.config/systemd/user/devbox-context.*` | the context service and its timer |
 | `~/.config/systemd/user/devbox-alerts.service` | the alerts service ([phone.md](phone.md)) |
+| `~/.config/systemd/user/devbox-sync.*`, `devbox-clean.*`, `devbox-docker-proxy.service` | the hourly sync, the cleanup of sessions, and each terminal's Docker socket |
+| `~/.local/state/devbox/sessions/` | a record and a directory per terminal ([sleep-and-wake.md](sleep-and-wake.md#what-a-session-leaves)); `clean.json`, `clean.log`, `drift.json` beside it |
+| `~/.config/devbox/AGENTS.md`, `~/.local/share/devbox/` | the machine instructions every agent reads, `qa` and devbox's skills ([dotfiles.md](dotfiles.md)) |
+| `~/.config/devbox/cleanup`, `keep` | cleanup switched off by `up --cleanup off`; paths `devbox clean --keep` marked as yours |
 | `~/.config/devbox/ntfy.toml` | where pushes go; mode 0600 |
 | `~/.config/rex/devbox.lua`, `init.lua` | devbox's Rex actions, and the file that loads them and yours |
 | `/usr/local/sbin/devbox-set-clock`, `/usr/local/sbin/devbox-root` | what the user may run as root (`/etc/sudoers.d/devbox`): setting the clock, and the upgrades of `devbox maintain`, the metrics agent's among them |

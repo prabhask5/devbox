@@ -1,0 +1,788 @@
+//! What devbox gives every coding agent in the VM, with or without the owner's dotfiles: the
+//! machine instructions (written from the VM's real memory and disk, and read before the owner's
+//! own), the `qa` command and the skills that use it, the session hooks, the `PATH` the user's
+//! services start with, and the paths every repository ignores (ARCHITECTURE.md § In the VM,
+//! Agents).
+//!
+//! The owner's dotfiles add to it and win: a skill of theirs with a name of devbox's takes its
+//! place, `[agents] skip` switches parts of devbox's off, and `[agents] hooks` registers their own
+//! hooks next to devbox's. What is there and is not devbox's (a `qa` of their own, a hook they
+//! registered themselves, a `CLAUDE.md` they wrote) is left as it is.
+
+use std::path::{Path, PathBuf};
+
+use serde_json::{Value, json};
+
+use crate::config::{DotfilesAgents, DotfilesHook};
+use crate::system::{Command, FileKind, System, is_dir};
+
+/// The skills devbox ships: each a folder of files, written to [`SKILLS_HOME`] and linked to
+/// where agents look for skills.
+pub const SKILLS: &[(&str, &[(&str, &str)])] = &[
+    ("dev-stack", &[("SKILL.md", include_str!("../vm/agents/skills/dev-stack/SKILL.md"))]),
+    ("qa-backend", &[("SKILL.md", include_str!("../vm/agents/skills/qa-backend/SKILL.md"))]),
+    ("qa-cli", &[("SKILL.md", include_str!("../vm/agents/skills/qa-cli/SKILL.md"))]),
+    (
+        "qa-mobile",
+        &[
+            ("SKILL.md", include_str!("../vm/agents/skills/qa-mobile/SKILL.md")),
+            (
+                "scripts/android.sh",
+                include_str!("../vm/agents/skills/qa-mobile/scripts/android.sh"),
+            ),
+        ],
+    ),
+    (
+        "qa-web",
+        &[
+            ("SKILL.md", include_str!("../vm/agents/skills/qa-web/SKILL.md")),
+            ("scripts/sweep.mjs", include_str!("../vm/agents/skills/qa-web/scripts/sweep.mjs")),
+        ],
+    ),
+];
+
+/// `qa`: starts what an agent runs for a test and makes sure it ends (`vm/agents/qa`).
+pub const QA: &str = include_str!("../vm/agents/qa");
+
+/// The machine instructions, with `{memory}`, `{disk}` and `{free}` to fill in.
+pub const INSTRUCTIONS: &str = include_str!("../vm/agents/AGENTS.md");
+
+/// Where devbox's skills are written, in the owner's home.
+pub const SKILLS_HOME: &str = ".local/share/devbox/skills";
+/// Where devbox's `qa` is written, in the owner's home; `~/.local/bin/qa` links to it.
+pub const QA_HOME: &str = ".local/share/devbox/bin/qa";
+/// The machine instructions, in the owner's home.
+pub const INSTRUCTIONS_HOME: &str = ".config/devbox/AGENTS.md";
+/// The paths devbox's tools and agents leave in a repository, ignored in every one.
+pub const IGNORED: [&str; 3] = [".qa/", ".playwright-cli/", ".claude/worktrees/"];
+
+/// Where agents look for skills: Claude Code (and opencode) in the first, Codex (and opencode) in
+/// the second. `~/.codex/skills` is Codex's older place, which it still reads: devbox's links
+/// there are taken away so that a skill is not offered twice.
+const SKILL_DIRS: [&str; 2] = [".claude/skills", ".agents/skills"];
+const OLD_SKILL_DIR: &str = ".codex/skills";
+
+const EXCLUDE_BEGIN: &str = "# >>> devbox: what devbox's tools and agents leave";
+const EXCLUDE_END: &str = "# <<< devbox";
+/// The first line of the Codex instructions devbox writes: how a file of devbox's is told apart.
+const CODEX_MARK: &str = "<!-- devbox: machine instructions, then the owner's. Written by devbox; edit the owner's file in the dotfiles. -->";
+
+/// What one hook runs, as an agent's settings hold it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Hook {
+    /// The agent's event: `SessionStart`, `PreToolUse`, …
+    pub event: String,
+    /// The agent's matcher, empty for every case.
+    pub matcher: String,
+    /// The shell command.
+    pub command: String,
+    /// Seconds the agent gives it.
+    pub timeout: u64,
+}
+
+/// devbox's own hooks, for the agents with hooks: they hand each session to devbox, which keeps
+/// a record of it and cleans up after its terminal (ARCHITECTURE.md § Sessions).
+#[must_use]
+pub fn own_hooks(home: &Path, agent: &str) -> Vec<Hook> {
+    let devbox = home.join(".local/bin/devbox");
+    let run = |what: &str| format!("'{}' session hook {agent} {what}", devbox.display());
+    vec![
+        Hook {
+            event: "SessionStart".into(),
+            matcher: String::new(),
+            command: run("start"),
+            timeout: 10,
+        },
+        // Claude Code gives every SessionEnd hook together 1.5 s unless one asks for more; the
+        // hook only writes down that the agent ended and leaves the work to the sweeper.
+        Hook {
+            event: "SessionEnd".into(),
+            matcher: String::new(),
+            command: run("end"),
+            timeout: 5,
+        },
+    ]
+}
+
+/// What [`apply`] did, one line each, for people.
+#[derive(Debug, Default)]
+pub struct Applied {
+    /// What changed.
+    pub changed: Vec<String>,
+    /// What was left as it is and why, when the owner may want to know.
+    pub notes: Vec<String>,
+}
+
+/// Everything [`apply`] needs to know.
+pub struct Setup<'a> {
+    /// The owner's home.
+    pub home: &'a Path,
+    /// The dotfiles checkout (`~/dotfiles`), whether or not there is one.
+    pub dotfiles: &'a Path,
+    /// The manifest's `[agents]`; the defaults without dotfiles.
+    pub agents: &'a DotfilesAgents,
+    /// The manifest's `[context] dir`.
+    pub context_dir: &'a str,
+}
+
+/// Brings everything devbox gives agents up to date. Idempotent and best effort: what cannot be
+/// done is said in [`Applied::notes`] and tried again the next time.
+pub fn apply(system: &dyn System, setup: &Setup<'_>) -> Applied {
+    let mut done = Applied::default();
+    let skip = |name: &str| setup.agents.skip.iter().any(|s| s == name);
+    let devbox_text = render(system);
+    let devbox_file = setup.home.join(INSTRUCTIONS_HOME);
+    if !skip("instructions") {
+        write_if_changed(system, &devbox_file, devbox_text.as_bytes(), 0o644, &mut done);
+    }
+    let owner = setup
+        .agents
+        .instructions
+        .as_ref()
+        .map(|rel| setup.dotfiles.join(rel))
+        .filter(|path| system.exists(path));
+    claude_instructions(system, setup, owner.as_deref(), skip("instructions"), &mut done);
+    codex_instructions(
+        system,
+        setup,
+        owner.as_deref(),
+        &devbox_text,
+        skip("instructions"),
+        &mut done,
+    );
+    opencode_instructions(system, setup, owner.as_deref(), skip("instructions"), &mut done);
+    skills(system, setup, &mut done);
+    qa(system, setup.home, skip("qa"), &mut done);
+    hooks(system, setup, &mut done);
+    path_for_services(system, setup.home, &mut done);
+    ignore_everywhere(system, setup.home, &mut done);
+    done
+}
+
+/// The machine instructions, with this VM's memory and disk.
+#[must_use]
+pub fn render(system: &dyn System) -> String {
+    let memory = system
+        .read(Path::new("/proc/meminfo"))
+        .ok()
+        .and_then(|text| {
+            let text = String::from_utf8_lossy(&text).into_owned();
+            let line = text.lines().find(|l| l.starts_with("MemTotal:"))?.to_owned();
+            line.split_whitespace().nth(1)?.parse::<u64>().ok()
+        })
+        .map(|kib| kib * 1024);
+    let (disk, free) =
+        disk_of(system, Path::new("/")).map_or((None, None), |(t, f)| (Some(t), Some(f)));
+    let gib =
+        |bytes: Option<u64>| bytes.map_or_else(|| "an unknown amount".to_owned(), crate::pool::gib);
+    INSTRUCTIONS
+        .replace("{memory}", &gib(memory))
+        .replace("{disk}", &gib(disk))
+        .replace("{free}", &gib(free))
+}
+
+/// The size and free bytes of the file system at `path`, from `df`.
+#[must_use]
+pub fn disk_of(system: &dyn System, path: &Path) -> Option<(u64, u64)> {
+    let path = path.to_string_lossy().into_owned();
+    let out = system
+        .run(&Command::new("df", ["-B1", "--output=size,avail", path.as_str()]))
+        .ok()
+        .filter(crate::system::Output::success)?;
+    let text = out.text();
+    let mut numbers = text.lines().nth(1)?.split_whitespace().map(|n| n.parse::<u64>().ok());
+    Some((numbers.next()??, numbers.next()??))
+}
+
+fn write_if_changed(
+    system: &dyn System,
+    path: &Path,
+    data: &[u8],
+    mode: u32,
+    done: &mut Applied,
+) -> bool {
+    if system.read(path).is_ok_and(|now| now == data) {
+        return false;
+    }
+    if let Some(parent) = path.parent() {
+        let _ = system.create_dir_all(parent, 0o755);
+    }
+    match system.write(path, data, mode) {
+        Ok(()) => {
+            done.changed.push(format!("wrote {}", path.display()));
+            true
+        }
+        Err(error) => {
+            done.notes.push(format!("{} could not be written: {error}", path.display()));
+            false
+        }
+    }
+}
+
+/// Keeps a file of the owner's that devbox takes the place of, as `dotfiles.sh` does: the first
+/// one kept is the original and is never written over.
+fn keep(system: &dyn System, home: &Path, path: &Path, done: &mut Applied) {
+    let Ok(relative) = path.strip_prefix(home) else { return };
+    let kept = home.join(".local/state/devbox/before-dotfiles").join(relative);
+    if system.exists(&kept) {
+        return;
+    }
+    if let Ok(data) = system.read(path) {
+        if let Some(parent) = kept.parent() {
+            let _ = system.create_dir_all(parent, 0o755);
+        }
+        if system.write(&kept, &data, 0o644).is_ok() {
+            done.notes.push(format!("{} was there: kept as {}", path.display(), kept.display()));
+        }
+    }
+}
+
+/// `~/.claude/CLAUDE.md`: imports devbox's machine instructions first, then the owner's and their
+/// context. Claude Code reads the imports in order, and the later text is what it reads last.
+fn claude_instructions(
+    system: &dyn System,
+    setup: &Setup<'_>,
+    owner: Option<&Path>,
+    off: bool,
+    done: &mut Applied,
+) {
+    let path = setup.home.join(".claude/CLAUDE.md");
+    let mut lines = Vec::new();
+    if !off {
+        lines.push(format!("@~/{INSTRUCTIONS_HOME}"));
+    }
+    if let (Some(rel), Some(_)) = (&setup.agents.instructions, owner) {
+        lines.push(format!("@~/dotfiles/{rel}"));
+        lines.push(format!("@~/dotfiles/{}/summary.md", setup.context_dir));
+    }
+    if lines.is_empty() {
+        return;
+    }
+    let text = lines.join("\n") + "\n";
+    let now = system.read(&path).map(|b| String::from_utf8_lossy(&b).into_owned());
+    let devbox_made = |text: &str| {
+        text.lines().all(|l| {
+            l.trim().is_empty()
+                || l.starts_with("@~/dotfiles/")
+                || l == format!("@~/{INSTRUCTIONS_HOME}")
+        })
+    };
+    let link = system.read_link(&path).is_ok();
+    match now {
+        Ok(now) if !link && !devbox_made(&now) => {
+            if owner.is_none() {
+                done.notes.push(format!(
+                    "{} is yours, so Claude Code does not read devbox's machine instructions; add the line @~/{INSTRUCTIONS_HOME} at its top",
+                    path.display()
+                ));
+                return;
+            }
+            keep(system, setup.home, &path, done);
+        }
+        _ => {}
+    }
+    if link {
+        let _ = system.remove_file(&path);
+    }
+    write_if_changed(system, &path, text.as_bytes(), 0o644, done);
+}
+
+/// `~/.codex/AGENTS.md`: Codex reads one file at this level, so devbox writes one with its part
+/// first and the owner's after it, and writes it again whenever the dotfiles change.
+fn codex_instructions(
+    system: &dyn System,
+    setup: &Setup<'_>,
+    owner: Option<&Path>,
+    devbox_text: &str,
+    off: bool,
+    done: &mut Applied,
+) {
+    let path = setup.home.join(".codex/AGENTS.md");
+    let target = system.read_link(&path).ok();
+    let ours_link = target
+        .as_ref()
+        .is_some_and(|t| t.starts_with(setup.dotfiles) || t == &setup.home.join(INSTRUCTIONS_HOME));
+    let now = system.read(&path).map(|b| String::from_utf8_lossy(&b).into_owned());
+    let ours_file = now.as_ref().is_ok_and(|t| t.starts_with(CODEX_MARK));
+    let mut text = String::new();
+    if !off {
+        text.push_str(devbox_text);
+    }
+    if let Some(owner) = owner {
+        let theirs = system
+            .read(owner)
+            .map(|b| String::from_utf8_lossy(&b).into_owned())
+            .unwrap_or_default();
+        if !text.is_empty() {
+            text.push_str("\n\n# The owner's instructions (these win where they differ)\n\n");
+        }
+        text.push_str(&theirs);
+    }
+    if text.is_empty() {
+        return;
+    }
+    let text = format!("{CODEX_MARK}\n{text}");
+    if target.is_none() && now.is_ok() && !ours_file {
+        if owner.is_none() {
+            done.notes.push(format!(
+                "{} is yours, so Codex does not read devbox's machine instructions",
+                path.display()
+            ));
+            return;
+        }
+        keep(system, setup.home, &path, done);
+    }
+    if target.is_some() {
+        if !ours_link && owner.is_none() {
+            return;
+        }
+        let _ = system.remove_file(&path);
+    }
+    write_if_changed(system, &path, text.as_bytes(), 0o644, done);
+}
+
+/// opencode reads `~/.config/opencode/AGENTS.md` first and the files of `instructions` in its
+/// config after it: devbox's there, the owner's in the list.
+fn opencode_instructions(
+    system: &dyn System,
+    setup: &Setup<'_>,
+    owner: Option<&Path>,
+    off: bool,
+    done: &mut Applied,
+) {
+    let dir = setup.home.join(".config/opencode");
+    let path = dir.join("AGENTS.md");
+    let devbox = setup.home.join(INSTRUCTIONS_HOME);
+    let target = system.read_link(&path).ok();
+    let replaceable = match &target {
+        Some(t) => t.starts_with(setup.dotfiles) || t == &devbox,
+        None => !system.exists(&path),
+    };
+    if !off && replaceable && target.as_ref() != Some(&devbox) {
+        let _ = system.create_dir_all(&dir, 0o755);
+        if target.is_some() {
+            let _ = system.remove_file(&path);
+        }
+        if system.symlink(&devbox, &path).is_ok() {
+            done.changed.push(format!("linked {}", path.display()));
+        }
+    }
+    let config = dir.join("opencode.json");
+    let wanted = owner.map(|_| {
+        format!("~/dotfiles/{}", setup.agents.instructions.as_deref().unwrap_or_default())
+    });
+    let record = setup.home.join(".local/state/devbox/opencode-instructions");
+    let before = system.read(&record).map(|b| String::from_utf8_lossy(&b).trim().to_owned()).ok();
+    if wanted.is_none() && before.is_none() {
+        return;
+    }
+    let mut settings: Value = match system.read(&config) {
+        Ok(data) => {
+            let Ok(value @ Value::Object(_)) = serde_json::from_slice(&data) else {
+                done.notes.push(format!(
+                    "{} is not a JSON object: the owner's instructions are not added to it",
+                    config.display()
+                ));
+                return;
+            };
+            value
+        }
+        Err(_) => json!({"$schema": "https://opencode.ai/config.json"}),
+    };
+    let list = settings["instructions"].as_array().cloned().unwrap_or_default();
+    let mut list: Vec<Value> = list
+        .into_iter()
+        .filter(|v| before.as_deref() != v.as_str() || wanted.as_deref() == v.as_str())
+        .collect();
+    if let Some(wanted) = &wanted
+        && !list.iter().any(|v| v.as_str() == Some(wanted))
+    {
+        list.push(json!(wanted));
+    }
+    settings["instructions"] = Value::Array(list);
+    let text = serde_json::to_string_pretty(&settings).unwrap_or_default() + "\n";
+    let _ = system.create_dir_all(&dir, 0o755);
+    write_if_changed(system, &config, text.as_bytes(), 0o644, done);
+    match wanted {
+        Some(wanted) => {
+            let _ = system.write(&record, wanted.as_bytes(), 0o644);
+        }
+        None => {
+            let _ = system.remove_file(&record);
+        }
+    }
+}
+
+/// Writes devbox's skills and links every skill where agents look: the dotfiles' first, then
+/// devbox's under the names the dotfiles do not have and `[agents] skip` does not name.
+fn skills(system: &dyn System, setup: &Setup<'_>, done: &mut Applied) {
+    let own = setup.home.join(SKILLS_HOME);
+    for (name, files) in SKILLS {
+        for (file, text) in *files {
+            let mode = if Path::new(file).extension().is_some_and(|e| e.eq_ignore_ascii_case("sh"))
+            {
+                0o755
+            } else {
+                0o644
+            };
+            let path = own.join(name).join(file);
+            if system.read(&path).is_ok_and(|now| now == text.as_bytes()) {
+                continue;
+            }
+            if let Some(parent) = path.parent() {
+                let _ = system.create_dir_all(parent, 0o755);
+            }
+            let _ = system.write(&path, text.as_bytes(), mode);
+        }
+    }
+    let theirs_dir = setup.agents.skills.as_ref().map(|rel| setup.dotfiles.join(rel));
+    let theirs: Vec<String> = theirs_dir.as_ref().map_or_else(Vec::new, |dir| {
+        system
+            .read_dir(dir)
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|n| is_dir(system, &dir.join(n)))
+            .collect()
+    });
+    let mut wanted: Vec<(String, PathBuf)> =
+        theirs.iter().filter_map(|n| Some((n.clone(), theirs_dir.as_ref()?.join(n)))).collect();
+    for (name, _) in SKILLS {
+        if !theirs.iter().any(|t| t == name) && !setup.agents.skip.iter().any(|s| s == name) {
+            wanted.push(((*name).to_owned(), own.join(name)));
+        }
+    }
+    let ours = |target: &Path| {
+        target.parent() == Some(own.as_path())
+            || theirs_dir.as_ref().is_some_and(|d| target.parent() == Some(d.as_path()))
+    };
+    // A link of devbox's in the place Codex no longer prefers goes, so it is not offered twice.
+    let old = setup.home.join(OLD_SKILL_DIR);
+    for name in system.read_dir(&old).unwrap_or_default() {
+        if system.read_link(&old.join(&name)).is_ok_and(|t| ours(&t)) {
+            let _ = system.remove_file(&old.join(&name));
+        }
+    }
+    for dir in SKILL_DIRS.map(|d| setup.home.join(d)) {
+        for name in system.read_dir(&dir).unwrap_or_default() {
+            let link = dir.join(&name);
+            let Ok(target) = system.read_link(&link) else { continue };
+            let want = wanted.iter().find(|(n, _)| *n == name).map(|(_, t)| t);
+            if ours(&target) && want != Some(&target) {
+                let _ = system.remove_file(&link);
+            }
+        }
+        if wanted.is_empty() || system.create_dir_all(&dir, 0o755).is_err() {
+            continue;
+        }
+        for (name, target) in &wanted {
+            let link = dir.join(name);
+            if system.read_link(&link).is_err()
+                && !system.exists(&link)
+                && system.symlink(target, &link).is_ok()
+            {
+                done.changed.push(format!("linked the skill {name} into {}", dir.display()));
+            }
+        }
+    }
+}
+
+/// `qa` in `~/.local/bin`, unless the owner has one of their own there. A link that is left
+/// dangling into the dotfiles (theirs, from before devbox shipped `qa`) is devbox's to replace.
+fn qa(system: &dyn System, home: &Path, off: bool, done: &mut Applied) {
+    let own = home.join(QA_HOME);
+    let link = home.join(".local/bin/qa");
+    let target = system.read_link(&link).ok();
+    let devbox_link = target.as_ref() == Some(&own);
+    if off {
+        if devbox_link {
+            let _ = system.remove_file(&link);
+        }
+        return;
+    }
+    if let Some(parent) = own.parent() {
+        let _ = system.create_dir_all(parent, 0o755);
+    }
+    if !system.read(&own).is_ok_and(|now| now == QA.as_bytes()) {
+        let _ = system.write(&own, QA.as_bytes(), 0o755);
+    }
+    let dangling_into_dotfiles = target
+        .as_ref()
+        .is_some_and(|t| t.starts_with(home.join("dotfiles")) && system.metadata(&link).is_err());
+    if devbox_link {
+        return;
+    }
+    if target.is_none() && system.exists(&link) || target.is_some() && !dangling_into_dotfiles {
+        done.notes.push(format!(
+            "{} is not devbox's: it stays, and is the qa agents use",
+            link.display()
+        ));
+        return;
+    }
+    if target.is_some() {
+        let _ = system.remove_file(&link);
+    }
+    let _ = system.create_dir_all(&home.join(".local/bin"), 0o755);
+    if system.symlink(&own, &link).is_ok() {
+        done.changed.push(format!("linked {}", link.display()));
+    }
+}
+
+/// The hooks devbox registers: its own for each agent with hooks, and the owner's
+/// `[agents] hooks`, merged into each agent's settings next to what is there.
+fn hooks(system: &dyn System, setup: &Setup<'_>, done: &mut Applied) {
+    let theirs: Vec<Hook> = setup
+        .agents
+        .hooks
+        .iter()
+        .map(|h: &DotfilesHook| Hook {
+            event: h.event.clone(),
+            matcher: h.matcher.clone().unwrap_or_default(),
+            command: format!("'{}'", setup.dotfiles.join(&h.run).display()),
+            timeout: u64::try_from(h.timeout).unwrap_or(60),
+        })
+        .collect();
+    let record_path = setup.home.join(".local/state/devbox/agent-hooks.json");
+    let mut record: Value = system
+        .read(&record_path)
+        .ok()
+        .and_then(|d| serde_json::from_slice(&d).ok())
+        .unwrap_or_else(|| json!({}));
+    let skip_own = setup.agents.skip.iter().any(|s| s == "sessions");
+    for (agent, file) in [("claude", ".claude/settings.json"), ("codex", ".codex/hooks.json")] {
+        let dir = setup.home.join(file);
+        let Some(parent) = dir.parent() else { continue };
+        // An agent that is not here gets nothing: no folder of its own is made for it.
+        if !is_dir(system, parent) {
+            continue;
+        }
+        let mut wanted = if skip_own { Vec::new() } else { own_hooks(setup.home, agent) };
+        wanted.extend(theirs.iter().cloned());
+        let before: Vec<String> = record[agent]
+            .as_array()
+            .map(|a| a.iter().filter_map(|v| v.as_str().map(str::to_owned)).collect())
+            .unwrap_or_default();
+        match merge_hooks(system, &dir, &wanted, &before) {
+            Ok((changed, added)) => {
+                if changed {
+                    done.changed.push(format!("registered devbox's hooks in {}", dir.display()));
+                    if agent == "codex" {
+                        done.notes.push("Codex runs a new hook only once it is trusted: open /hooks in Codex once".to_owned());
+                    }
+                }
+                record[agent] = json!(added);
+            }
+            Err(why) => done.notes.push(why),
+        }
+    }
+    let _ = system.create_dir_all(&setup.home.join(".local/state/devbox"), 0o755);
+    let _ = system.write(&record_path, (record.to_string() + "\n").as_bytes(), 0o644);
+}
+
+/// Merges `wanted` into the hooks of the settings at `path` (Claude Code's and Codex's have the
+/// same shape: event, then `matcher` and `hooks`). An entry devbox added before (`before`, its
+/// commands) that is no longer wanted goes; the owner's entries stay. A wanted hook whose
+/// program is registered already, in any form, is not added again: the owner's registration
+/// wins. Returns whether the file changed and the commands devbox has in it now.
+///
+/// # Errors
+///
+/// A file that is there and is not a JSON object, which is left as it is.
+pub fn merge_hooks(
+    system: &dyn System,
+    path: &Path,
+    wanted: &[Hook],
+    before: &[String],
+) -> Result<(bool, Vec<String>), String> {
+    let original = system.read(path).ok();
+    let mut settings: Value = match &original {
+        Some(data) if !data.iter().all(u8::is_ascii_whitespace) => {
+            match serde_json::from_slice(data) {
+                Ok(value @ Value::Object(_)) => value,
+                _ => {
+                    return Err(format!(
+                        "{} is not a JSON object: devbox's hooks are not in it",
+                        path.display()
+                    ));
+                }
+            }
+        }
+        _ => json!({}),
+    };
+    let wanted_commands: Vec<&str> = wanted.iter().map(|h| h.command.as_str()).collect();
+    let mut hooks = settings.get("hooks").cloned().unwrap_or_else(|| json!({}));
+    if !hooks.is_object() {
+        return Err(format!(
+            "{}: `hooks` is not an object: devbox's hooks are not in it",
+            path.display()
+        ));
+    }
+    drop_unwanted(&mut hooks, before, &wanted_commands);
+    let mut added = Vec::new();
+    for hook in wanted {
+        let program = program_of(&hook.command);
+        let present = hooks.as_object().is_some_and(|events| {
+            events.values().filter_map(Value::as_array).flatten().any(|g| {
+                g["hooks"].as_array().is_some_and(|inner| {
+                    inner.iter().any(|h| {
+                        let command = h["command"].as_str().unwrap_or_default();
+                        command == hook.command
+                            || (!program.is_empty()
+                                && command.contains(&program)
+                                && !before.iter().any(|b| b == command)
+                                && !wanted_commands.contains(&command))
+                    })
+                })
+            })
+        });
+        let ours_there = hooks[&hook.event].as_array().is_some_and(|groups| {
+            groups.iter().any(|g| {
+                g["hooks"]
+                    .as_array()
+                    .is_some_and(|i| i.iter().any(|h| h["command"] == json!(hook.command)))
+            })
+        });
+        if ours_there {
+            added.push(hook.command.clone());
+            continue;
+        }
+        if present {
+            continue;
+        }
+        let entry = json!({"type": "command", "command": hook.command, "timeout": hook.timeout});
+        let mut group = json!({"hooks": [entry]});
+        if !hook.matcher.is_empty() {
+            group["matcher"] = json!(hook.matcher);
+        }
+        let list = hooks
+            .as_object_mut()
+            .map(|events| events.entry(hook.event.clone()).or_insert_with(|| json!([])));
+        if let Some(Value::Array(list)) = list {
+            list.push(group);
+        }
+        added.push(hook.command.clone());
+    }
+    if hooks.as_object().is_some_and(serde_json::Map::is_empty) {
+        if let Some(map) = settings.as_object_mut() {
+            map.remove("hooks");
+        }
+    } else {
+        settings["hooks"] = hooks;
+    }
+    let text = serde_json::to_string_pretty(&settings).unwrap_or_default() + "\n";
+    let unchanged = match &original {
+        Some(data) => serde_json::from_slice::<Value>(data).ok() == Some(settings.clone()),
+        None => settings == json!({}),
+    };
+    if unchanged {
+        return Ok((false, added));
+    }
+    if let Some(parent) = path.parent() {
+        let _ = system.create_dir_all(parent, 0o755);
+    }
+    system.write(path, text.as_bytes(), 0o600).map_err(|e| format!("{}: {e}", path.display()))?;
+    Ok((true, added))
+}
+
+/// The program a hook command runs: its first path-like word, without quotes.
+fn program_of(command: &str) -> String {
+    command
+        .split_whitespace()
+        .map(|w| w.trim_matches(['\'', '"']))
+        .find(|w| w.contains('/'))
+        .unwrap_or_default()
+        .to_owned()
+}
+
+/// The `PATH` that Rex and devbox's own services start with: `bashrc` is for interactive shells,
+/// and an agent started by a service must find the same tools.
+fn path_for_services(system: &dyn System, home: &Path, done: &mut Applied) {
+    let text = "# Written by devbox: the user's tools for programs that systemd starts (Rex, devbox's timers).\n\
+                PATH=${HOME}/.local/bin:${HOME}/.cargo/bin:${HOME}/.local/share/mise/shims:${PATH:-/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin}\n";
+    write_if_changed(
+        system,
+        &home.join(".config/environment.d/10-devbox-path.conf"),
+        text.as_bytes(),
+        0o644,
+        done,
+    );
+}
+
+/// The block devbox keeps in a repository's `.git/info/exclude`.
+#[must_use]
+pub fn exclude_block() -> String {
+    let mut text = format!("{EXCLUDE_BEGIN}\n");
+    for path in IGNORED {
+        text.push_str(path);
+        text.push('\n');
+    }
+    text.push_str(EXCLUDE_END);
+    text.push('\n');
+    text
+}
+
+/// `.git/info/exclude` of every repository in `~/code`: git reads it besides `.gitignore` and the
+/// owner's `core.excludesFile`, which stays theirs. Worktrees share their repository's.
+fn ignore_everywhere(system: &dyn System, home: &Path, done: &mut Applied) {
+    let code = home.join("code");
+    for name in system.read_dir(&code).unwrap_or_default() {
+        let git = code.join(&name).join(".git");
+        if system.metadata(&git).is_ok_and(|m| m.kind == FileKind::Dir) {
+            let _ = exclude_in(system, &git, done);
+        }
+    }
+}
+
+/// Puts devbox's block into the exclude file of the git directory `git_dir`; what else is in it
+/// stays.
+///
+/// # Errors
+///
+/// When the file cannot be written.
+pub fn exclude_in(system: &dyn System, git_dir: &Path, done: &mut Applied) -> std::io::Result<()> {
+    let path = git_dir.join("info/exclude");
+    let now =
+        system.read(&path).map(|b| String::from_utf8_lossy(&b).into_owned()).unwrap_or_default();
+    let block = exclude_block();
+    let mut kept = String::new();
+    let mut inside = false;
+    for line in now.lines() {
+        if line == EXCLUDE_BEGIN {
+            inside = true;
+        } else if inside && line == EXCLUDE_END {
+            inside = false;
+        } else if !inside {
+            kept.push_str(line);
+            kept.push('\n');
+        }
+    }
+    if !kept.is_empty() && !kept.ends_with("\n\n") {
+        kept.push('\n');
+    }
+    let text = kept.trim_start_matches('\n').to_owned() + &block;
+    if text == now {
+        return Ok(());
+    }
+    system.create_dir_all(&git_dir.join("info"), 0o755)?;
+    system.write(&path, text.as_bytes(), 0o644)?;
+    done.changed.push(format!("{} ignores what devbox's tools leave", path.display()));
+    Ok(())
+}
+
+/// Takes out of `hooks` the commands devbox added before (`before`) that are no longer wanted.
+fn drop_unwanted(hooks: &mut Value, before: &[String], wanted_commands: &[&str]) {
+    if let Some(events) = hooks.as_object_mut() {
+        for groups in events.values_mut() {
+            let Some(list) = groups.as_array_mut() else { continue };
+            for group in list.iter_mut() {
+                if let Some(inner) = group.get_mut("hooks").and_then(Value::as_array_mut) {
+                    inner.retain(|h| {
+                        let command = h["command"].as_str().unwrap_or_default();
+                        !before.iter().any(|b| b == command) || wanted_commands.contains(&command)
+                    });
+                }
+            }
+            list.retain(|g| g["hooks"].as_array().is_none_or(|a| !a.is_empty()));
+        }
+        events.retain(|_, groups| groups.as_array().is_none_or(|a| !a.is_empty()));
+    }
+}

@@ -174,12 +174,15 @@ fn rules(system: &dyn System, options: &Options) -> Result<DotfilesSync, String>
     }
 }
 
-/// Where the dotfiles, as they are now, keep the agents' skills.
-fn skills(system: &dyn System, dotfiles: &std::path::Path) -> Option<String> {
-    let text = system.read(&dotfiles.join("devbox.toml")).ok()?;
-    let manifest =
-        config::dotfiles_manifest("devbox.toml", &String::from_utf8_lossy(&text)).ok()?;
-    manifest.value.agents.skills
+/// The dotfiles' manifest as it is now; the defaults when there is none or it cannot be read.
+fn manifest(system: &dyn System, dotfiles: &std::path::Path) -> Option<config::DotfilesManifest> {
+    let text = system
+        .read(&dotfiles.join("devbox.toml"))
+        .map_or_else(|_| "version = 1\n".to_owned(), |b| String::from_utf8_lossy(&b).into_owned());
+    config::dotfiles_manifest("devbox.toml", &text)
+        .or_else(|_| config::dotfiles_manifest("devbox.toml", "version = 1\n"))
+        .map(|parsed| parsed.value)
+        .ok()
 }
 
 /// Looks on GitHub for repositories that are not in the code directory. Without a token there
@@ -323,8 +326,17 @@ pub fn sync(
         report(&Event::Begin(name.clone()));
         finish(repo::update(system, dir, name, fetch_error.as_deref(), now()), report)?;
     }
-    if with_dotfiles && let Some(skills) = skills(system, &dotfiles) {
-        devbox_core::dotfiles::link_skills(system, &options.home, &dotfiles, &skills);
+    if with_dotfiles && let Some(manifest) = manifest(system, &dotfiles) {
+        // What the agents read and run comes from the dotfiles as they are now: the owner's
+        // instructions, skills and hooks with devbox's own (devbox_core::agents).
+        let context = manifest.context.dir.clone().unwrap_or_else(|| "context".to_owned());
+        let setup = devbox_core::agents::Setup {
+            home: &options.home,
+            dotfiles: &dotfiles,
+            agents: &manifest.agents,
+            context_dir: &context,
+        };
+        let _ = devbox_core::agents::apply(system, &setup);
     }
     report(&Event::Done);
     log("--- sync done")?;

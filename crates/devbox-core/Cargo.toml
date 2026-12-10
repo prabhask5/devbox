@@ -1,7 +1,7 @@
 [package]
 name = "devbox-core"
 description = "Configuration, Incus client and the plan/apply engine behind the devbox CLI"
-version = "0.9.0"
+version = "0.9.9"
 edition.workspace = true
 # At most moi's, which embeds this crate.
 rust-version = "1.88"

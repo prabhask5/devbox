@@ -104,6 +104,13 @@ func (g *Gateway) health() Health {
 				add(problem)
 			}
 		}
+		// What the VM says about itself, from its last answer: only while it runs, since a
+		// sleeping VM does not sync or clean, and asleep is healthy.
+		if b := g.vmBusy; g.vm == VMRunning && b.last != nil {
+			for _, problem := range b.last.Problems {
+				add(problem)
+			}
+		}
 		if g.vm == VMRunning && g.phase == PhaseIdle && !g.upSince.IsZero() && now.Sub(g.upSince) >= g.t.SettleFor {
 			if now.Sub(g.codeOKAt) > stale {
 				add("VM is up but code-server is not responding")

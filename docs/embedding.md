@@ -61,6 +61,19 @@ Besides the standard library: `serde`, `serde_json`, `toml`, `thiserror` and `ar
 
 The crates are versioned on their own, apart from devbox's releases. While they are `0.x`, a minor version may break the API: pin `devbox-core = "0.<minor>"`. Breaking changes are named in the release notes.
 
+**0.9.9** (what every agent gets, and sessions that leave nothing behind). Nothing was removed or changed; a struct literal of `UpOptions`, `config::Provision`, `DotfilesAgents` or `DotfilesManifest` without `..Default::default()` needs the new fields.
+
+| Added | |
+|---|---|
+| `devbox_core::agents` | the module: the machine instructions, `qa`, the skills, the hooks, the services' PATH and what every repository ignores, for every agent in the VM. `apply(sys, &Setup) -> Applied` (`changed`, `notes`), `Setup { home, dotfiles, agents, context_dir }`, `render(sys)`, `own_hooks(home, agent)`, `exclude_block()`, `exclude_in(sys, git_dir, &mut Applied)`; `SKILLS`, `QA`, `INSTRUCTIONS`, `SKILLS_HOME`, `QA_HOME`, `INSTRUCTIONS_HOME`, `IGNORED` |
+| `devbox_core::sessions` | the module: a record per Rex terminal and the cleanup once it is over. `start`, `env_lines`, `variables`, `hook`, `HookInput`, `Terminals` with `State` (`Open`, `Lingering`, `Over`, `Unknown`), `Record`, `AgentRecord`, `read_record`, `write_record`, `records`; `clean(sys, &CleanOptions) -> CleanReport` (`sessions`, `records`, `caps`, `drift`, `freed`, `problems`; `human()`, `worth_saying()`), `last_report`, `problems`, `switched_off`, `agent_files`, `Removed`, `SessionOutcome`, `Cap`; `ready_worktrees`, `remove_worktrees`, `Worktree`; `Drift`, `DriftItem`; `STATE`, `LABEL`, `RECORDS_KEPT_SECS` |
+| `UpOptions::cleanup` | `Option<bool>`: `devbox up --cleanup on\|off`; `None` keeps what the host has |
+| `config::Provision::cleanup` | `Option<bool>`: `[provision] cleanup`, written only as `false` |
+| `config::DotfilesAgents::skip`, `hooks`; `config::DotfilesHook` | `[agents] skip` and `[[agents.hooks]]` (`event`, `matcher`, `run`, `timeout`) |
+| `config::DotfilesClean`, `DotfilesManifest::clean` | `[clean]`: the limits, `var_tmp_days`, `drift_gib`, `keep` |
+
+`devbox_core::dotfiles::link_skills` stays, and devbox no longer calls it: `agents::apply` links the dotfiles' skills with devbox's. `status` and `doctor` on the host print what they did. In the VM, `devbox status` adds lines and `--json` keys (`cleanup`, `worktrees`, `sync.error`, `sync.ok_at`) only when there is something to say, and `devbox busy --json` adds `problems` only when there are some, so a VM with nothing to clean prints the same bytes.
+
 **0.9.0** (the storage pool under the VM). Nothing was removed or changed; a struct literal of `FakeInstance` or `FakeIncus` needs the new fields.
 
 | Added | |

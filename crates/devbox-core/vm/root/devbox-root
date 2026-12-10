@@ -4,7 +4,7 @@
 set -eu
 cache=/var/cache/devbox
 usage() {
-  echo "usage: devbox-root upgrade | code-server-fetch <version> <arch> | code-server-install <version> <arch> | code-server-restart | rex-install <version> | metrics-install <version> <arch> <sha256> | metrics-use <version> | metrics-restart" >&2
+  echo "usage: devbox-root upgrade | code-server-fetch <version> <arch> | code-server-install <version> <arch> | code-server-restart | rex-install <version> | metrics-install <version> <arch> <sha256> | metrics-use <version> | metrics-restart | session-remove <terminal id> | limits <journal MiB> <var-tmp days>" >&2
   exit 2
 }
 version() { case "${1:-}" in '' | -* | *[!0-9A-Za-z.~+-]*) echo "devbox-root: not a version: ${1:-}" >&2; exit 2 ;; esac; }
@@ -16,7 +16,30 @@ metrics=${DEVBOX_ROOT:-}/usr/local/lib/devbox-metrics
 release() { version "${1:-}"; case "$1" in [0-9]*) ;; *) echo "devbox-root: not a version: $1" >&2; exit 2 ;; esac; }
 sha256() { case "${1:-}" in *[!0-9a-f]*) ;; ????????????????????????????????????????????????????????????????) return 0 ;; esac; echo "devbox-root: not a SHA-256: ${1:-}" >&2; exit 2; }
 export DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=l
+number() { case "${1:-}" in '' | *[!0-9]*) echo "devbox-root: not a number: ${1:-}" >&2; exit 2 ;; esac; }
 case "${1:-}" in
+  session-remove)
+    # A closed terminal's own directory, with what a container wrote into it as root. The path is
+    # made here from the user's home and an id that is checked to be one, never taken whole.
+    case "${2:-}" in
+      ????????-????-????-????-????????????) ;;
+      *) echo "devbox-root: not a terminal id: ${2:-}" >&2; exit 2 ;;
+    esac
+    case "$2" in *[!0-9a-f-]*) echo "devbox-root: not a terminal id: $2" >&2; exit 2 ;; esac
+    home=$(getent passwd "${SUDO_USER:?run it with sudo}" | cut -d: -f6)
+    dir=${DEVBOX_ROOT:-}$home/.local/state/devbox/sessions/$2
+    [ ! -L "$dir" ] || { echo "devbox-root: $dir is a link" >&2; exit 2; }
+    rm -rf --one-file-system -- "$dir"
+    ;;
+  limits)
+    # How much the journal may hold, and how long a file stays in /var/tmp unused.
+    number "${2:-}"; number "${3:-}"
+    mkdir -p "${DEVBOX_ROOT:-}/etc/systemd/journald.conf.d" "${DEVBOX_ROOT:-}/etc/tmpfiles.d"
+    printf '[Journal]\nSystemMaxUse=%sM\n' "$2" >"${DEVBOX_ROOT:-}/etc/systemd/journald.conf.d/60-devbox.conf"
+    # The earliest file by name wins for a path, so this one comes before the system's tmp.conf.
+    printf '# devbox: files in /var/tmp go after %s days unused\nd /var/tmp 1777 root root %sd\n' "$3" "$3" >"${DEVBOX_ROOT:-}/etc/tmpfiles.d/devbox.conf"
+    systemctl restart systemd-journald 2>/dev/null || true
+    ;;
   upgrade)
     apt-get update -qq
     # A new kernel is a package of its own: without --with-new-pkgs it is held back every time.

@@ -1,10 +1,18 @@
 {
-  "agents": {},
+  "agents": {
+    "hooks": [],
+    "skip": []
+  },
   "alerts": {
     "awake": "2h",
     "awake_again": "6h",
     "cooldown": "2m",
     "min_work": "60s"
+  },
+  "clean": {
+    "drift_gib": 2,
+    "keep": [],
+    "var_tmp_days": 7
   },
   "code_server": {},
   "context": {

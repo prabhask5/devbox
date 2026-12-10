@@ -16,6 +16,13 @@ extensions = "code-server/extensions.txt"     # one Open VSX id per line
 [agents]
 instructions = "agents/AGENTS.md"
 skills = "agents/skills"                      # each folder is linked to where agents look for skills
+skip = ["qa-mobile"]                          # devbox's own skills, or qa, that are not wanted
+
+[[agents.hooks]]                              # merged into each agent's settings
+event = "PreToolUse"
+matcher = "Bash"
+run = "agents/hooks/tests-stay-in-ci.py"
+timeout = 10
 
 [context]
 dir = "context"                               # devbox context writes here and commits it
@@ -43,6 +50,12 @@ awake_again = "12h"                           # and at most one such push this o
 [maintain]
 every = "48h"
 max_wait = "336h"
+
+[clean]
+docker_gib = 20                               # limits; the defaults are a share of the VM's disk
+var_tmp_days = 3
+drift_gib = 4
+keep = ["~/notes"]                            # what grows here is the owner's, not drift
 
 [rex]
 actions = "rex/actions.lua"                   # your own Lua for Rex, loaded after devbox's

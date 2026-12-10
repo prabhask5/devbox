@@ -255,6 +255,9 @@ pub struct UpOptions {
     /// The metrics agent in the VM: as it is (the default, so an unattended `up` keeps what is
     /// there), installed for a hub's public key, or removed.
     pub metrics: crate::metrics::Setting,
+    /// The automatic cleanup after closed terminals in the VM: `None` as it is (the default, so an
+    /// unattended `up` keeps what was chosen), `Some(false)` off, `Some(true)` on.
+    pub cleanup: Option<bool>,
     /// Only plan: nothing is changed, and nobody is asked anything.
     pub dry_run: bool,
 }

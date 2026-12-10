@@ -11,6 +11,8 @@ use std::path::PathBuf;
 pub mod alerts;
 pub mod awake;
 pub mod busy;
+pub mod clean;
+pub mod docker_proxy;
 pub mod elevate;
 pub mod maintain;
 pub mod wake;
@@ -149,6 +151,41 @@ enum Command {
         #[command(subcommand)]
         command: Option<AlertsCommand>,
     },
+    /// In the VM: remove what closed terminals left, hold shared caches to their limits, and
+    /// show what grew outside them
+    Clean {
+        /// Show what would go and why, and remove nothing
+        #[arg(long)]
+        dry_run: bool,
+        /// The worktrees whose branch is merged or gone and that hold nothing unsaved: list them,
+        /// and remove them after one question
+        #[arg(long)]
+        worktrees: bool,
+        /// Mark a path as yours: it is never drift
+        #[arg(long, value_name = "PATH", conflicts_with_all = ["dry_run", "worktrees"])]
+        keep: Option<String>,
+        /// Print the report as JSON
+        #[arg(long)]
+        json: bool,
+        /// Run as the timer does: nothing when cleanup is switched off
+        #[arg(long, hide = true)]
+        auto: bool,
+        /// Space is tight: halve every limit (the gateway, when the storage pool is nearly full)
+        #[arg(long, hide = true)]
+        tight: bool,
+    },
+    /// In the VM: what a terminal's shell and its agents' hooks call
+    #[command(hide = true)]
+    Session {
+        #[command(subcommand)]
+        command: SessionCommand,
+    },
+    /// In the VM: write the machine instructions, `qa`, the skills and the hooks for every agent
+    #[command(hide = true)]
+    Agents,
+    /// In the VM: the Docker socket of each terminal (devbox-docker-proxy.service runs this)
+    #[command(hide = true)]
+    DockerProxy,
     /// Refresh the developer context for AI agents
     Context {
         /// Commit the context to the dotfiles repository and push it
@@ -160,6 +197,25 @@ enum Command {
         /// Print the files instead of writing them
         #[arg(long)]
         print: bool,
+    },
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, ValueEnum)]
+enum OnOff {
+    On,
+    Off,
+}
+
+#[derive(Subcommand)]
+enum SessionCommand {
+    /// The variables of this terminal, for the shell to evaluate
+    Env,
+    /// An agent's session hook: its JSON on standard input
+    Hook {
+        /// The agent: claude or codex
+        agent: String,
+        /// start or end
+        event: String,
     },
 }
 
@@ -329,6 +385,9 @@ struct UpArgs {
     /// Remove the metrics agent from the VM
     #[arg(long)]
     no_metrics: bool,
+    /// Remove what closed terminals in the VM left, automatically [default: as it is; on for a new VM]
+    #[arg(long, value_name = "ON|OFF")]
+    cleanup: Option<OnOff>,
     /// The port the gateway's SSH server listens on [default: 2222]
     #[arg(long, value_name = "PORT")]
     ssh_port: Option<u16>,
@@ -398,6 +457,10 @@ impl Command {
                 ("Waking up", Some("Fixing the clock after sleep, then syncing your repositories"))
             }
             Self::Maintain { .. } => ("Maintaining the VM", None),
+            Self::Clean { json: false, keep: None, .. } => (
+                "Cleaning up after closed terminals",
+                Some("Measuring what sessions hold and what grew; a large directory takes a while"),
+            ),
             Self::Awake { action: Some(awake::Action::Stop { .. }), .. } => (
                 "Stopping",
                 Some("Asking the program to end, and ending it after five seconds if it has not"),
@@ -408,6 +471,10 @@ impl Command {
             | Self::Sync { .. }
             | Self::Context { .. }
             | Self::Busy { .. }
+            | Self::Clean { .. }
+            | Self::Session { .. }
+            | Self::Agents
+            | Self::DockerProxy
             | Self::Awake { action: None | Some(awake::Action::Keep { .. }), .. }
             | Self::Alerts { .. } => return None,
         })
@@ -529,7 +596,15 @@ fn locked_sync(
     report: &mut dyn FnMut(&Event),
 ) -> Result<Vec<devbox_sync::RepoResult>, devbox_sync::Error> {
     let _lock = wake::SyncLock::take(system, &options.state_dir);
-    let results = devbox_sync::sync(system, options, report)?;
+    let results = match devbox_sync::sync(system, options, report) {
+        Ok(results) => results,
+        Err(error) => {
+            if options.only.is_none() {
+                wake::save_failure(system, &options.state_dir, &error.to_string());
+            }
+            return Err(error);
+        }
+    };
     if options.only.is_none() {
         wake::save_results(system, &options.state_dir, &results);
     }
@@ -667,8 +742,11 @@ fn vm_status(
     };
     let at = |secs: u64| rfc3339(i64::try_from(secs).unwrap_or(0));
     let count = |status: SyncStatus| results.iter().filter(|r| r.status == status).count();
+    let (sync_tried, sync_ok_at, sync_error) = wake::last_outcome(system, &state_dir);
+    let cleanup = devbox_core::sessions::last_report(system, &home(system));
+    let ready = devbox_core::sessions::ready_worktrees(system, &home(system).join("code"));
     if json {
-        let value = serde_json::json!({
+        let mut value = serde_json::json!({
             "busy": found.json(),
             "maintain": maintenance,
             "sync": {
@@ -685,6 +763,7 @@ fn vm_status(
             },
             "rex_server": rex_answers,
         });
+        add_cleanup(&mut value, (sync_error.as_deref(), sync_ok_at), cleanup.as_ref(), &ready);
         let _ = writeln!(stdout, "{value}");
         return ExitCode::SUCCESS;
     }
@@ -712,6 +791,10 @@ fn vm_status(
             line
         }
     };
+    let sync_line = match (sync_error.as_deref(), sync_tried) {
+        (Some(error), Some(tried)) => with_failure(at(tried), Some(error), sync_ok_at.map(at)),
+        _ => sync_line,
+    };
     let _ = writeln!(text, "  last sync     {sync_line}");
     let maintained = maintenance.as_ref().and_then(|m| {
         let finished = m.get("finished_at")?.as_u64()?;
@@ -725,8 +808,102 @@ fn vm_status(
         found.human().trim_end().to_owned()
     };
     let _ = writeln!(text, "  activity      {awake}");
+    for line in cleanup_lines(cleanup.as_ref(), &ready) {
+        let _ = writeln!(text, "  {line}");
+    }
     let _ = write!(stdout, "{text}");
     ExitCode::SUCCESS
+}
+
+/// The last sync's line when it failed: when it was tried, why, and the last success.
+fn with_failure(line: String, error: Option<&str>, last_ok: Option<String>) -> String {
+    match error {
+        None => line,
+        Some(error) => format!(
+            "{line} · failed: {} (last success {})",
+            error.lines().next().unwrap_or_default(),
+            last_ok.unwrap_or_else(|| "never".to_owned())
+        ),
+    }
+}
+
+/// What `status --json` in the VM has of the sync's failure and the cleanup: only what there is,
+/// so that a VM without any of it prints what it always did.
+fn add_cleanup(
+    value: &mut Value,
+    sync: (Option<&str>, Option<u64>),
+    cleanup: Option<&Value>,
+    ready: &[devbox_core::sessions::Worktree],
+) {
+    if let Some(error) = sync.0 {
+        value["sync"]["error"] = Value::from(error);
+        value["sync"]["ok_at"] = serde_json::json!(sync.1);
+    }
+    if let Some(cleanup) = cleanup {
+        value["cleanup"] = cleanup.clone();
+    }
+    if !ready.is_empty() {
+        value["worktrees"] = serde_json::json!(ready);
+    }
+}
+
+/// The lines `status` has for the cleanup in the VM, only for what is worth saying.
+fn cleanup_lines(report: Option<&Value>, ready: &[devbox_core::sessions::Worktree]) -> Vec<String> {
+    use devbox_core::pool::gib;
+    let mut lines = Vec::new();
+    if let Some(report) = report {
+        let sessions = report["sessions"].as_array().cloned().unwrap_or_default();
+        let open: Vec<&Value> = sessions.iter().filter(|s| s["state"] != "cleaned").collect();
+        let holds: u64 = open.iter().filter_map(|s| s["holds"].as_u64()).sum();
+        let freed = report["freed"].as_u64().unwrap_or(0);
+        if holds > 0 || freed > 0 {
+            let mut line = format!("sessions      {} open, holding {}", open.len(), gib(holds));
+            if freed > 0 {
+                let when = devbox_core::time::rfc3339(
+                    i64::try_from(report["at"].as_u64().unwrap_or(0)).unwrap_or(0),
+                );
+                let _ = write!(line, "; freed {} at {when}", gib(freed));
+            }
+            lines.push(line);
+        }
+        for cap in report["caps"].as_array().into_iter().flatten() {
+            let (Some(used), Some(limit)) = (cap["used"].as_u64(), cap["limit"].as_u64()) else {
+                continue;
+            };
+            if cap["name"] != "var-tmp" && used > limit {
+                let why = cap["skipped"]
+                    .as_str()
+                    .map_or_else(String::new, |w| format!(", not pruned: {w}"));
+                lines.push(format!(
+                    "limit         {} holds {} of {}{why}",
+                    cap["name"].as_str().unwrap_or_default(),
+                    gib(used),
+                    gib(limit)
+                ));
+            }
+        }
+        let drift = report["drift"]["items"].as_array().map_or(0, Vec::len);
+        if drift > 0 {
+            lines.push(format!(
+                "drift         {drift} {}, +{}: devbox clean --dry-run lists them",
+                if drift == 1 { "place" } else { "places" },
+                gib(report["drift"]["grown"].as_u64().unwrap_or(0))
+            ));
+        }
+        for problem in report["problems"].as_array().into_iter().flatten().filter_map(Value::as_str)
+        {
+            lines.push(format!("cleanup       {problem}"));
+        }
+    }
+    if !ready.is_empty() {
+        let bytes: u64 = ready.iter().map(|w| w.bytes).sum();
+        lines.push(format!(
+            "worktrees     {} ready to go, {}: devbox clean --worktrees",
+            ready.len(),
+            gib(bytes)
+        ));
+    }
+    lines
 }
 
 /// `/proc`, or `DEVBOX_PROC` (for measuring on a machine that is not a VM).
@@ -772,6 +949,13 @@ fn busy(
             "after_secs": secs(&manifest.alerts.awake),
             "again_secs": secs(&manifest.alerts.awake_again),
         });
+        // What the VM has to say about itself, for the gateway's health; absent when nothing.
+        let mut problems = devbox_core::sessions::problems(system, &home(system));
+        problems
+            .extend(wake::sync_problem(system, &devbox_sync::Options::from_env(system).state_dir));
+        if !problems.is_empty() {
+            answer["problems"] = serde_json::json!(problems);
+        }
         writeln!(stdout, "{answer}")
     } else {
         write!(stdout, "{}", found.human())
@@ -826,6 +1010,14 @@ fn wake(
     };
     let took_ms =
         u64::try_from(system.monotonic().saturating_sub(started).as_millis()).unwrap_or(u64::MAX);
+    // A VM that slept past a terminal's end cleans up after it now; the sweeper runs on its own.
+    let _ = system.run(
+        &devbox_core::system::Command::new(
+            "systemctl",
+            ["--user", "start", "--no-block", "devbox-clean.service"],
+        )
+        .timeout(Duration::from_secs(5)),
+    );
     let error = outcome.err().map(|error| error.to_string());
     if json {
         let mut line = serde_json::json!({"ok": error.is_none(), "took_ms": took_ms, "type": "result", "v": wake::VERSION});
@@ -1009,6 +1201,7 @@ fn up_options(system: &dyn System, args: &UpArgs) -> UpOptions {
         ssh_keys: args.ssh_keys.clone(),
         binaries: args.binaries.clone(),
         release: args.release.clone(),
+        cleanup: args.cleanup.map(|c| c == OnOff::On),
         metrics: match (&args.metrics_key, args.no_metrics) {
             (Some(key), _) => devbox_core::metrics::Setting::On(key.clone()),
             (None, true) => devbox_core::metrics::Setting::Off,
@@ -1278,6 +1471,37 @@ fn dispatch(
         Command::Wake { json, now } => wake(system, json, now, stdout, stderr),
         Command::Maintain { json, force } => maintain(system, json, force, stdout, stderr),
         Command::Alerts { command } => alerts(system, command.is_some(), stdout, stderr),
+        Command::Clean { dry_run, worktrees, keep, json, auto, tight } => {
+            let manifest = manifest(system, stderr);
+            let asked = clean::Asked { dry_run, worktrees, auto, tight, json, keep };
+            clean::run(system, &manifest, &asked, stdout, stderr)
+        }
+        Command::Session { command: SessionCommand::Env } => clean::env(system, stdout),
+        Command::Session { command: SessionCommand::Hook { agent, event } } => {
+            use std::io::{IsTerminal, Read};
+            let mut input = Vec::new();
+            if !std::io::stdin().is_terminal() {
+                let _ = std::io::stdin().take(1 << 20).read_to_end(&mut input);
+            }
+            clean::hook(system, &agent, event == "end", &input)
+        }
+        Command::Agents => {
+            let manifest = manifest(system, stderr);
+            clean::agents(system, &manifest, stdout)
+        }
+        Command::DockerProxy => {
+            let runtime =
+                system.env("XDG_RUNTIME_DIR").unwrap_or_else(|| "/run/user/1000".to_owned());
+            let paths =
+                docker_proxy::Paths::from_env(&runtime, system.env("DEVBOX_DOCKER_UPSTREAM"));
+            match docker_proxy::serve(&paths) {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(error) => {
+                    let _ = writeln!(stderr, "devbox docker-proxy: {error}");
+                    ExitCode::from(EXIT_FAILED)
+                }
+            }
+        }
         Command::Context { commit, no_ai, print } => {
             context(system, (commit, no_ai, print), stdout, stderr)
         }

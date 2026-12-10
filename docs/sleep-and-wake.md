@@ -94,13 +94,31 @@ When no agent is at work, you are away, and such programs have kept the VM awake
 | `last maintenance put back <what> after a failed upgrade` | an upgrade did not pass its check and the previous version is back, in the last hour |
 | `VM has not slept in 7 days, so its maintenance has not run` | the VM has been kept awake that long |
 | `VM stayed awake long past the idle limit` | idle for more than `sleep.idle` + 10 minutes |
+| `no sync has succeeded in <n> h while the VM was awake[: <error>]` | the VM has been awake 24 hours since the last sync in which no repository failed; only the time awake counts, from the VM itself |
+| `session cleanup failed: <what>` | removing what a closed terminal made did not work; from the VM, while it runs ([below](#what-a-session-leaves)) |
+| `disk use grew outside cleanup and its limits: <size> in <n> places (devbox status in the VM lists them)` | what grew that no session's cleanup or limit covers is past `[clean] drift_gib`; from the VM, while it runs |
 | `storage pool is nearly full: <pool> has <n> GiB free of <n> GiB` | the pool the VM is on has less free than the VM's memory (what the next sleep saves) and a day of heavy building (10 GiB, or a tenth of a pool under 100 GiB); it ends when half a day more is free again. Also while the VM sleeps |
 
 The last one says more when it applies: `at most <n> GiB` on a btrfs pool whose own count the gateway could not read, `(btrfs has no room left for metadata)`, `(the disk under the pool's file has no more)` for a pool in a file on a full disk, and `, and saving the VM's memory needs <n> GiB, so it stays awake` when a sleep does not fit. A pool that cannot be measured is not a problem here: `devbox status` shows it as unknown.
 
 **How full a pool is** is not what `df` says on btrfs: it can refuse every write while nearly half of it looks free, because it has no room left for metadata. So on btrfs devbox goes by the file system's own count of what is unallocated and what its data and metadata chunks still hold; on ZFS, LVM and plain directories by what Incus reports. A pool that is a file (Incus's default) is also no roomier than the disk the file is on.
 
+When the pool is nearly full and the VM runs, the gateway also asks it to prune its caches to half their limits (`devbox clean --auto --tight`), at most every 6 hours.
+
 These strings do not change between versions. Point an HTTP monitor (Uptime Kuma) at the URL and have it expect status 200.
+
+## What a session leaves
+
+Each Rex terminal is a session. What it makes is removed once the terminal is closed and nothing started from it still runs; devbox never stops or closes a session itself, so a server left running keeps its terminal's things until it ends.
+
+- **Removed**: its temporary files (every shell in a terminal has `TMPDIR` and `DEVBOX_SESSION_DIR` in `~/.local/state/devbox/sessions/<terminal>/`), what `qa` started there, and the containers, networks, volumes and images it made through Docker (each terminal's `DOCKER_HOST` labels what is created). A named volume's size is written down before it goes.
+- **Kept for a week**: the agents' transcripts and per-session records, so a session can be resumed.
+- **Kept under a limit**: Docker's images and build cache, cargo's downloads, `~/.cache`, pnpm's store, npm's cache, the journal and `/var/tmp`, each pruned oldest first and never while a build runs. The limits are shares of the disk unless your dotfiles' `[clean]` says otherwise ([dotfiles.md](dotfiles.md)).
+- **Kept with the worktree**: builds (`target/`, `node_modules/`). A worktree whose branch is merged and that holds nothing unsaved is listed by `devbox status`; `devbox clean --worktrees` removes those after asking.
+- **Never removed**: anything without a record of which session made it. What grows outside cleanup and the limits (a file in your home, `/tmp`, a crontab line, a user timer, `npm -g`, `pip --user`, Docker used without the terminal's socket) is **drift**: `devbox status` in the VM lists it with paths and sizes, and past a threshold it is a health problem. `devbox clean --keep <path>` says a path's growth is yours.
+- Uncommitted changes, unpushed commits and stashes are never touched.
+
+`devbox clean --dry-run` says what would go now. `devbox clean` runs it (a timer does every 10 minutes, and after each agent's session and each wake). To switch the automatic cleanup off: `sudo devbox up --cleanup off`; `--cleanup on` switches it back. The daily update keeps either.
 
 ## The gateway's own endpoints
 

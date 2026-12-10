@@ -9,7 +9,7 @@
 set -euo pipefail
 bundle=$(cd "$(dirname "$0")" && pwd)
 # shellcheck source=/dev/null
-. "$bundle/env"   # DEVBOX_USER CODE_PORT AGENTS RELEASE REPO
+. "$bundle/env"   # DEVBOX_USER CODE_PORT AGENTS RELEASE REPO [CLEANUP]
 cd /   # a directory the user can be in, too
 
 home=$(getent passwd "$DEVBOX_USER" | cut -d: -f6)
@@ -198,13 +198,14 @@ give -m 755 "$bundle/mac/mac" "$home/.local/bin/mac"
 pin mac
 give -m 644 "$bundle/mac/bridge" "$home/.local/lib/devbox/mac-bridge"
 
-step "agent instructions"
-give -m 644 "$bundle/agents/AGENTS.md" "$home/.config/devbox/AGENTS.md"
+step "agents"
+# The machine instructions (from this VM's memory and disk), `qa` and the skills that use it,
+# devbox's session hooks, the PATH of the user's services, and what every repository ignores:
+# devbox writes them itself, with or without dotfiles (devbox_core::agents). The dotfiles run it
+# again after they are applied, and every sync of them does.
 as_user mkdir -p "$home/.claude" "$home/.codex" "$home/.config/opencode"
-[ -e "$home/.claude/CLAUDE.md" ] || as_user sh -c "printf '@~/.config/devbox/AGENTS.md\n' > '$home/.claude/CLAUDE.md'"
-for link in "$home/.codex/AGENTS.md" "$home/.config/opencode/AGENTS.md"; do
-  [ -e "$link" ] || as_user ln -s "$home/.config/devbox/AGENTS.md" "$link"
-done
+as_user "$home/.local/bin/devbox" agents || echo "the agents' files could not all be written: devbox sync tries again"
+pin qa
 
 step "clock"
 # After a restore the VM's clock is behind; devbox sets it, and may do exactly that as root:
@@ -289,6 +290,16 @@ grep -qxF 'require("devbox")' "$home/.config/rex/init.lua" 2>/dev/null ||
 as_user rex config reload >/dev/null 2>&1 || true
 
 as_user systemctl --user enable --now devbox-context.timer >/dev/null 2>&1
+# Sessions that leave nothing behind: the sweeper, the Docker socket of each terminal, and the
+# repositories synced every hour the VM is awake (a VM kept awake by sessions would otherwise sync
+# only when it wakes).
+as_user systemctl --user enable --now devbox-clean.timer devbox-sync.timer devbox-docker-proxy.service >/dev/null 2>&1 || true
+as_user systemctl --user restart devbox-docker-proxy.service >/dev/null 2>&1 || true
+if [ "${CLEANUP:-on}" = off ]; then
+  as_user sh -c 'printf "off\n" > "$1"' sh "$home/.config/devbox/cleanup"
+else
+  as_user rm -f "$home/.config/devbox/cleanup"
+fi
 if [ -f "$bundle/ntfy.toml" ]; then
   give -m 600 "$bundle/ntfy.toml" "$home/.config/devbox/ntfy.toml"
   rm -f "$bundle/ntfy.toml"
@@ -314,6 +325,11 @@ fi
 start='case $- in *i*) [ "$PWD" = "$HOME" ] && [ -d "$HOME/code" ] && cd "$HOME/code" ;; esac # devbox: start in ~/code'
 grep -qF '# devbox: start in ~/code' "$home/.bashrc" 2>/dev/null \
   || as_user sh -c 'printf "%s\n" "$1" >> "$2"' sh "$start" "$home/.bashrc"
+# Each Rex terminal is a session: its record, its own directory for scratch and temporary files,
+# and its own Docker socket (devbox session env prints nothing outside a Rex terminal).
+session='case $- in *i*) [ -x "$HOME/.local/bin/devbox" ] && eval "$("$HOME/.local/bin/devbox" session env 2>/dev/null)" ;; esac # devbox: session'
+grep -qF '# devbox: session' "$home/.bashrc" 2>/dev/null \
+  || as_user sh -c 'printf "%s\n" "$1" >> "$2"' sh "$session" "$home/.bashrc"
 # The developer context once now, so that agents have it before the timer first fires.
 as_user systemctl --user start devbox-context.service >/dev/null 2>&1 || true
 echo "done"

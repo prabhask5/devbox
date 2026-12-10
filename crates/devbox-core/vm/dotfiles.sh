@@ -7,7 +7,7 @@ bundle=$(cd "$(dirname "$0")" && pwd)
 # shellcheck source=/dev/null
 . "$bundle/env"            # DEVBOX_USER
 # shellcheck source=/dev/null
-. "$bundle/dotfiles.env"   # PACKAGES INSTALL BASHRC GITCONFIG SETTINGS KEYBINDINGS EXTENSIONS INSTRUCTIONS SKILLS CONTEXT_DIR REX_ACTIONS
+. "$bundle/dotfiles.env"   # PACKAGES INSTALL BASHRC GITCONFIG SETTINGS KEYBINDINGS EXTENSIONS CONTEXT_DIR REX_ACTIONS (and INSTRUCTIONS SKILLS, which devbox agents reads from the manifest)
 
 home=$(getent passwd "$DEVBOX_USER" | cut -d: -f6)
 uid=$(id -u "$DEVBOX_USER")
@@ -69,31 +69,9 @@ if [ -n "${EXTENSIONS:-}" ] && [ -f "$dotfiles/$EXTENSIONS" ]; then
     as_user code-server --install-extension "$extension" >/dev/null 2>&1 || echo "   $extension is not on Open VSX; skipped"
   done <"$dotfiles/$EXTENSIONS"
 fi
-if [ -n "${INSTRUCTIONS:-}" ] && [ -f "$dotfiles/$INSTRUCTIONS" ]; then
-  # The owner's instructions take the place of devbox's defaults for every agent.
-  link "$INSTRUCTIONS" "$home/.codex/AGENTS.md"
-  link "$INSTRUCTIONS" "$home/.config/opencode/AGENTS.md"
-  # What devbox wrote there itself is nothing to keep, and a link is replaced, not written through.
-  claude=$home/.claude/CLAUDE.md
-  as_user mkdir -p "$home/.claude"
-  if [ -L "$claude" ]; then
-    as_user rm "$claude"
-  elif ! grep -qsE '^@~/(dotfiles/|\.config/devbox/AGENTS\.md$)' "$claude"; then
-    keep "$claude"
-  fi
-  as_user sh -c "printf '%s\n' '@~/dotfiles/$INSTRUCTIONS' '@~/dotfiles/${CONTEXT_DIR:-context}/summary.md' > '$home/.claude/CLAUDE.md'"
-fi
-
-if [ -n "${SKILLS:-}" ]; then
-  # `devbox sync` does the same in the VM when the dotfiles change (devbox_core::dotfiles).
-  for dir in "$home/.claude/skills" "$home/.codex/skills"; do
-    as_user mkdir -p "$dir"
-    for skill in "$dotfiles/$SKILLS"/*/; do
-      link=$dir/$(basename "$skill")
-      [ ! -d "$skill" ] || [ -e "$link" ] || [ -L "$link" ] || as_user ln -s "${skill%/}" "$link"
-    done
-  done
-fi
+# The instructions, the skills and the hooks of the dotfiles, with devbox's own: devbox_core::agents,
+# which every sync of the dotfiles runs again.
+as_user "$home/.local/bin/devbox" agents || echo "   the agents' files could not all be written: devbox sync tries again"
 
 if [ -n "${REX_ACTIONS:-}" ] && [ -f "$dotfiles/$REX_ACTIONS" ]; then
   # Your own Lua for Rex, loaded after devbox's actions.

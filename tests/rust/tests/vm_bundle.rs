@@ -144,7 +144,8 @@ fn mode(path: &Path) -> u32 {
 fn provisioned() -> Vm {
     let vm = Vm::new();
     vm.write("bundle/env", "DEVBOX_USER='dev'\nCODE_PORT=8080\nAGENTS='claude codex'\nRELEASE='local-abc'\nREPO='example/devbox'\n");
-    vm.write("bundle/bin/devbox", "#!/bin/sh\n");
+    // What `devbox agents` writes is held by tests/rust/tests/agents.rs: here, that it is run.
+    vm.write("bundle/bin/devbox", "#!/bin/sh\necho \"devbox $*\" >> \"$CALLS\"\n");
     vm.write("bundle/github-token", "FAKE-github-token\n");
     vm.write("bundle/ntfy.toml", "version = 1\ntopic = \"devbox-FAKEtopicFAKEtopic12\"\n");
     vm
@@ -216,7 +217,8 @@ fn the_installer_puts_everything_in_its_place_and_can_be_run_again() {
         .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
         .collect();
     units.sort();
-    assert_eq!(units, ["devbox-alerts.service", "devbox-context.service", "devbox-context.timer"]);
+    let want = "devbox-alerts.service devbox-clean.service devbox-clean.timer devbox-context.service devbox-context.timer devbox-docker-proxy.service devbox-sync.service devbox-sync.timer";
+    assert_eq!(units.join(" "), want);
     // The ntfy settings, the user's alone, and not left in the bundle.
     assert_eq!(mode(&vm.home(".config/devbox/ntfy.toml")), 0o600);
     assert!(!vm.path("bundle/ntfy.toml").exists());
@@ -225,11 +227,8 @@ fn the_installer_puts_everything_in_its_place_and_can_be_run_again() {
     // Rex: devbox's actions, loaded from the init file once.
     assert!(vm.read(".config/rex/devbox.lua").contains("rex.action"));
     assert_eq!(vm.read(".config/rex/init.lua"), "require(\"devbox\")\n");
-    assert_eq!(vm.read(".claude/CLAUDE.md"), "@~/.config/devbox/AGENTS.md\n");
-    assert_eq!(
-        std::fs::read_link(vm.home(".codex/AGENTS.md")).unwrap(),
-        vm.home(".config/devbox/AGENTS.md")
-    );
+    // Each Rex terminal is a session: its line in ~/.bashrc, once.
+    assert_eq!(vm.read(".bashrc").matches("# devbox: session").count(), 1);
     let sudoers = std::fs::read_to_string(vm.path("root/etc/sudoers.d/devbox")).unwrap();
     assert_eq!(
         sudoers,
@@ -274,6 +273,8 @@ fn the_installer_puts_everything_in_its_place_and_can_be_run_again() {
         "gh auth setup-git",
         "loginctl enable-linger dev",
         "systemctl --user enable --now devbox-context.timer",
+        "systemctl --user enable --now devbox-clean.timer devbox-sync.timer devbox-docker-proxy.service",
+        "devbox agents",
         "systemctl --user enable devbox-alerts.service",
         "systemctl disable --now apt-daily.timer apt-daily-upgrade.timer",
         "rex server install",
@@ -286,12 +287,15 @@ fn the_installer_puts_everything_in_its_place_and_can_be_run_again() {
         "only the agents that were asked for"
     );
 
-    // A second provisioning: the owner has their own Claude instructions, and code-server
-    // keeps its password.
-    std::fs::write(vm.home(".claude/CLAUDE.md"), "my own\n").unwrap();
+    // Cleanup is on unless the owner switched it off.
+    assert!(!vm.home(".config/devbox/cleanup").exists());
+    // A second provisioning: code-server keeps its password, and the session line is not added
+    // again. Cleanup switched off is written down for the timer.
+    vm.write("bundle/env", "DEVBOX_USER='dev'\nCODE_PORT=8080\nAGENTS='claude codex'\nRELEASE='local-abc'\nREPO='example/devbox'\nCLEANUP=off\n");
     let (ok, out) = vm.run("install.sh");
     assert!(ok, "{out}");
-    assert_eq!(vm.read(".claude/CLAUDE.md"), "my own\n");
+    assert_eq!(vm.read(".config/devbox/cleanup"), "off\n");
+    assert_eq!(vm.read(".bashrc").matches("# devbox: session").count(), 1);
     assert_eq!(vm.read(".config/rex/init.lua"), "require(\"devbox\")\n", "loaded once");
     assert_eq!(vm.read(".config/code-server/config.yaml"), config);
 }
@@ -515,9 +519,15 @@ fn the_example_dotfiles_are_applied_as_their_manifest_says() {
     }
     vm.write("root/usr/bin/systems", "the system's\n");
     vm.write("root/usr/local/bin/theirs", "somebody's\n");
-    // Instructions and a skill the owner wrote in the VM.
-    vm.write("home/.claude/CLAUDE.md", "my own\n");
-    vm.write("home/.codex/skills/example/SKILL.md", "mine\n");
+    vm.write("home/.local/bin/devbox", "#!/bin/sh\necho \"devbox $*\" >> \"$CALLS\"\n");
+    assert!(
+        Command::new("chmod")
+            .arg("755")
+            .arg(vm.home(".local/bin/devbox"))
+            .status()
+            .unwrap()
+            .success()
+    );
 
     for run in 1..=2 {
         let (ok, out) = vm.run("dotfiles.sh");
@@ -536,22 +546,13 @@ fn the_example_dotfiles_are_applied_as_their_manifest_says() {
             std::fs::read_link(vm.home(".local/share/code-server/User/keybindings.json")).unwrap(),
             dotfiles.join("code-server/keybindings.json")
         );
+        // Instructions, skills and hooks: devbox agents, held by tests/rust/tests/agents.rs.
         assert_eq!(
-            std::fs::read_link(vm.home(".codex/AGENTS.md")).unwrap(),
-            dotfiles.join("agents/AGENTS.md")
+            vm.calls().matches("devbox agents").count(),
+            run + 1,
+            "install.sh, then each run: {}",
+            vm.calls()
         );
-        assert_eq!(
-            vm.read(".claude/CLAUDE.md"),
-            "@~/dotfiles/agents/AGENTS.md\n@~/dotfiles/context/summary.md\n"
-        );
-        // What the owner had there is kept, and a second run does not write over it.
-        assert_eq!(vm.read(".local/state/devbox/before-dotfiles/.claude/CLAUDE.md"), "my own\n");
-        // Skills are linked, and one of the owner's under the same name stays.
-        assert_eq!(
-            std::fs::read_link(vm.home(".claude/skills/example")).unwrap(),
-            dotfiles.join("agents/skills/example")
-        );
-        assert_eq!(vm.read(".codex/skills/example/SKILL.md"), "mine\n");
         // Sourced and included once, however often it is applied.
         assert_eq!(
             vm.read(".bashrc"),
