@@ -149,3 +149,62 @@ fn a_squash_merged_worktree_is_ready_to_go_not_a_conflict() {
     assert_eq!(result.status, SyncStatus::Conflict, "{}", result.detail);
     assert_eq!(s.snapshot(&tree), before);
 }
+
+/// A dotfiles change merged on GitHub takes effect at the next sync, without `devbox up`: the
+/// shell's file, the gitconfig, the editor's settings and Rex's actions are linked. What only
+/// `devbox up` can do (packages, the install script) is written down for `doctor` and `status`.
+#[test]
+fn a_merged_dotfiles_change_is_applied_by_sync_and_what_needs_the_server_is_said() {
+    let (mut s, dotfiles) = with_dotfiles();
+    s.program("dpkg-query", "echo 'htop installed'; exit 1");
+    s.program("rex", "exit 0");
+    let home = s.home();
+    // What `devbox up` applied before: the install script as it ran, and a settings file of the
+    // owner's own in the editor's place.
+    s.write(&dotfiles, "install.sh", "echo first\n");
+    s.git(&dotfiles, &["add", "."]);
+    s.git(&dotfiles, &["commit", "--quiet", "-m", "install"]);
+    s.git(&dotfiles, &["push", "--quiet"]);
+    s.git(&s.seed("dotfiles"), &["pull", "--quiet"]);
+    let ran = devbox_core::sha256::hex(b"echo first\n");
+    s.write(&home, ".local/state/devbox/dotfiles-install", format!("{ran}\n"));
+    s.write(&home, ".local/share/code-server/User/settings.json", "{\"mine\": true}\n");
+    s.set_env("GIT_CONFIG_GLOBAL", &home.join(".gitconfig").to_string_lossy());
+
+    // The change, merged elsewhere.
+    let manifest = "version = 1\n[vm]\npackages = [\"htop\", \"ripgrep\"]\ninstall = \"install.sh\"\n[shell]\nbashrc = \"bashrc\"\ngitconfig = \"gitconfig\"\n[code_server]\nsettings = \"code-server/settings.json\"\n[rex]\nactions = \"rex.lua\"\n";
+    for (file, text) in [
+        ("devbox.toml", manifest),
+        ("bashrc", "alias ll='ls -l'\n"),
+        ("gitconfig", "[alias]\n\tst = status\n"),
+        ("code-server/settings.json", "{}\n"),
+        ("rex.lua", "-- mine\n"),
+        ("install.sh", "echo second\n"),
+    ] {
+        s.push_upstream("dotfiles", "main", file, text);
+    }
+    assert_eq!(dotfiles_result(&s).status, SyncStatus::Updated);
+
+    assert!(std::fs::read_to_string(home.join(".bashrc")).unwrap().contains("[ -f ~/dotfiles/bashrc ] && . ~/dotfiles/bashrc\n"));
+    let included = s.git(&home, &["config", "--global", "--get-all", "include.path"]);
+    assert_eq!(included, dotfiles.join("gitconfig").to_string_lossy());
+    let settings = home.join(".local/share/code-server/User/settings.json");
+    assert_eq!(std::fs::read_link(&settings).unwrap(), dotfiles.join("code-server/settings.json"));
+    let kept = home.join(".local/state/devbox/before-dotfiles/.local/share/code-server/User/settings.json");
+    assert_eq!(std::fs::read_to_string(kept).unwrap(), "{\"mine\": true}\n", "the owner's file is kept");
+    assert_eq!(std::fs::read_link(home.join(".config/rex/dotfiles.lua")).unwrap(), dotfiles.join("rex.lua"));
+    assert_eq!(std::fs::read_to_string(home.join(".config/rex/init.lua")).unwrap(), "require(\"dotfiles\")\n");
+    assert_eq!(
+        std::fs::read_to_string(home.join(devbox_core::dotfiles::WAITING)).unwrap(),
+        "packages to install: ripgrep\ninstall.sh changed since devbox up last ran it\n"
+    );
+
+    // Again: nothing more is added, and once `up` applied it, nothing waits.
+    let _ = s.sync();
+    assert_eq!(std::fs::read_to_string(home.join(".bashrc")).unwrap().matches("dotfiles/bashrc").count(), 2);
+    assert_eq!(s.git(&home, &["config", "--global", "--get-all", "include.path"]).lines().count(), 1);
+    s.program("dpkg-query", "printf 'htop installed\\nripgrep installed\\n'");
+    s.write(&home, ".local/state/devbox/dotfiles-install", devbox_core::sha256::hex(b"echo second\n"));
+    let _ = s.sync();
+    assert!(!home.join(devbox_core::dotfiles::WAITING).exists());
+}

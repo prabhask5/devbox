@@ -250,7 +250,7 @@ fn write_if_changed(
 
 /// Keeps a file of the owner's that devbox takes the place of, as `dotfiles.sh` does: the first
 /// one kept is the original and is never written over.
-fn keep(system: &dyn System, home: &Path, path: &Path, done: &mut Applied) {
+pub(crate) fn keep(system: &dyn System, home: &Path, path: &Path, done: &mut Applied) {
     let Ok(relative) = path.strip_prefix(home) else { return };
     let kept = home.join(".local/state/devbox/before-dotfiles").join(relative);
     if system.exists(&kept) {
