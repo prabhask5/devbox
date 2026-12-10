@@ -124,6 +124,8 @@ fn server() -> FixtureHost {
         }
     });
     // From the internet, port 22 of the public address is the gateway (the router forwards it).
+    // Its route to the internet leaves from its address on the home network.
+    machine.prints("ip", "1.1.1.1 via 192.168.1.1 dev eth0 src 192.168.1.20 uid 0\n    cache\n");
     machine.prints("ssh-keyscan", "203.0.113.7 ssh-ed25519 AAAAFAKEGATEWAYHOSTKEY\n");
     machine.put(
         "/home/dev/.ssh/authorized_keys",

@@ -1069,7 +1069,7 @@ fn status_on_a_host_that_is_set_up() {
     assert_eq!((code, out.as_str()), (ExitCode::from(2), ""));
     assert_eq!(
         err,
-        "devbox status: this host is not set up: /etc/devbox/devbox.toml is missing or not valid. Run `devbox up --domain <your domain>`; `devbox doctor` says what is wrong with a file that is there.\n"
+        "devbox status: this host is not set up: /etc/devbox/devbox.toml is missing or not valid. On the server, `devbox up` sets it up, asking for the domain and the rest; `devbox doctor` says what is wrong with a file that is there.\n"
     );
 
     let system = set_up();
