@@ -75,7 +75,8 @@ fn a_sync_that_failed_is_shown_with_the_last_one_that_succeeded() {
         "{out}"
     );
     let (mut json, mut err) = (Vec::new(), Vec::new());
-    devbox_cli::run_on(&system, ["devbox", "status", "--json"], &mut json, &mut err);
+    let code = devbox_cli::run_on(&system, ["devbox", "status", "--json"], &mut json, &mut err);
+    assert_eq!(code, ExitCode::SUCCESS);
     let json: serde_json::Value = serde_json::from_slice(&json).unwrap();
     assert_eq!(json["sync"]["error"], "example: could not fetch", "{json}");
     assert_eq!(json["sync"]["ok_at"], 1_789_990_000, "{json}");

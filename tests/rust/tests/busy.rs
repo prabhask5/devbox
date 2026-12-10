@@ -600,8 +600,8 @@ fn keeping_a_program_is_remembered_until_it_ends() {
 
 /// A VM awake for 25 hours of this boot, whose last sync that succeeded was in its first hour.
 fn without_a_sync_for_a_day(system: &FakeSystem, boot: &str) {
-    system.put("/proc/uptime", &format!("{}.00 1.00\n", 25 * 3600));
-    system.put("/proc/sys/kernel/random/boot_id", &format!("{boot}\n"));
+    system.put("/proc/uptime", format!("{}.00 1.00\n", 25 * 3600));
+    system.put("/proc/sys/kernel/random/boot_id", format!("{boot}\n"));
     system.put(
         &format!("{HOME}/.local/state/devbox/last-sync.json"),
         r#"{"error":"example: could not fetch","finished_at":1790000000,"ok_at":1789990000,"ok_awake":3000,"ok_boot":"FAKE-boot-1","repos":[],"tried_at":1790090000,"v":1}"#,
@@ -624,7 +624,7 @@ fn a_day_awake_without_a_sync_that_succeeded_is_a_problem_the_gateway_is_told() 
     system.put("/proc/uptime", "7200.00 1.00\n");
     assert!(json(&system).get("problems").is_none(), "an answer without problems has no key");
     // A VM from before the hourly sync wrote down its outcomes: nothing to count from yet.
-    system.put("/proc/uptime", &format!("{}.00 1.00\n", 30 * 3600));
+    system.put("/proc/uptime", format!("{}.00 1.00\n", 30 * 3600));
     system.put(
         &format!("{HOME}/.local/state/devbox/last-sync.json"),
         r#"{"finished_at":1790000000,"repos":[],"v":1}"#,
