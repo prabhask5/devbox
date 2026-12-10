@@ -68,6 +68,28 @@ pub(crate) fn list(
     Ok(found)
 }
 
+/// The GitHub repository a checkout's `origin` is, with both ways to clone it; `None` for one
+/// that is not on GitHub.
+pub(crate) fn of_checkout(system: &dyn System, dir: &Path) -> Option<Remote> {
+    if !system.exists(&dir.join(".git")) {
+        return None;
+    }
+    let url = git::Git { system, dir }.text(&["remote", "get-url", "origin"])?;
+    let path = ["git@github.com:", "ssh://git@github.com/", "https://github.com/"]
+        .iter()
+        .find_map(|prefix| url.strip_prefix(prefix))?;
+    let path = path.trim_end_matches('/');
+    let path = path.strip_suffix(".git").unwrap_or(path);
+    let (owner, name) = path.split_once('/')?;
+    let safe =
+        |part: &str| !part.is_empty() && !part.starts_with('.') && !part.contains(['/', '\\', ' ']);
+    (safe(owner) && safe(name)).then(|| Remote {
+        name: name.to_owned(),
+        ssh_url: format!("git@github.com:{owner}/{name}.git"),
+        https_url: format!("https://github.com/{owner}/{name}.git"),
+    })
+}
+
 /// Makes sure SSH knows GitHub's host key, so the first clone does not stop to ask.
 fn know_github(system: &dyn System, home: &Path) {
     let known_hosts = home.join(".ssh/known_hosts");

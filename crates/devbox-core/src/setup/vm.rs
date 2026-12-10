@@ -404,11 +404,10 @@ pub(crate) fn dotfiles(
     let inside = Inside { incus, instance: &desired.instance };
     inside.ready(system)?;
     let user = inside.find_user(&desired.user)?;
-    // A checkout that is there is brought up to date as a sync does (`devbox dotfiles pull`, the
-    // release just installed in the VM): every local change kept, and moved off a branch that is
-    // gone from GitHub when its work is on the default branch. Not `git pull`, which with the
-    // owner's `pull.rebase` refuses over any uncommitted change, and fails on a gone branch with
-    // git's own words.
+    // A checkout that is there is made the default branch as on GitHub, as a sync does (`devbox
+    // dotfiles pull`, the release just installed in the VM): what is not on GitHub kept first in
+    // a backup ref and an archive. Not `git pull`, which with the owner's `pull.rebase` refuses
+    // over any uncommitted change, and fails on a gone branch with git's own words.
     let clone = format!(
         "if [ -d dotfiles/.git ]; then \"$HOME/.local/bin/devbox\" dotfiles pull >&2 || echo {NOT_UPDATED}; else git clone --quiet {} dotfiles; fi",
         quoted(url)

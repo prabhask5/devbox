@@ -17,7 +17,10 @@ use devbox_core::time::rfc3339;
 
 mod git;
 mod github;
+mod mirror;
 mod repo;
+
+pub use mirror::{ARCHIVES, DotfilesLock, KEPT};
 mod text;
 
 /// Repositories fetched at the same time.
@@ -185,15 +188,10 @@ fn manifest(system: &dyn System, dotfiles: &std::path::Path) -> Option<config::D
         .ok()
 }
 
-/// The folder of the dotfiles the context is written to, which only devbox writes.
-fn context_dir(manifest: Option<&config::DotfilesManifest>) -> String {
-    manifest.and_then(|m| m.context.dir.clone()).unwrap_or_else(|| "context".to_owned())
-}
-
-/// Brings `~/dotfiles` up to date alone, as a sync does (`devbox dotfiles pull`, which `devbox up`
-/// runs in the VM before it applies them): fetched, moved off a branch that is gone from GitHub
-/// when its work is all on the default branch, and fast-forwarded or rebased with every local
-/// change kept. Nothing else of a sync happens. `None` without a checkout.
+/// Makes `~/dotfiles` the default branch of its repository on GitHub alone, as a sync does
+/// (`devbox dotfiles pull`, which `devbox up` runs in the VM before it applies them): fetched,
+/// and what is not on GitHub kept in a backup ref and an archive before the checkout becomes the
+/// default branch and nothing else. Nothing else of a sync happens. `None` without a checkout.
 #[must_use]
 pub fn pull_dotfiles(system: &dyn System, options: &Options) -> Option<RepoResult> {
     let dotfiles = options.home.join("dotfiles");
@@ -203,13 +201,13 @@ pub fn pull_dotfiles(system: &dyn System, options: &Options) -> Option<RepoResul
     let since = system.now().duration_since(UNIX_EPOCH).map_or(0, |since| since.as_secs());
     let now = i64::try_from(since).unwrap_or(0);
     let fetch_error = repo::fetch(system, &dotfiles);
-    let context = context_dir(manifest(system, &dotfiles).as_ref());
-    Some(repo::update_dotfiles(
+    let _lock = DotfilesLock::take(system, &options.state_dir);
+    Some(mirror::dotfiles(
         system,
         &dotfiles,
         "~/dotfiles",
         fetch_error.as_deref(),
-        (now, &context),
+        (now, &options.state_dir),
     ))
 }
 
@@ -242,6 +240,18 @@ fn missing(system: &dyn System, options: &Options, have: &[String]) -> Missing {
         Err(why) => {
             found.problem = problem("github", format!("couldn't list your repositories: {why}"));
         }
+    }
+    // Agents change the dotfiles in a clone of their own under the code directory, through a
+    // pull request, never in `~/dotfiles`: the dotfiles' repository is cloned there even when the
+    // rules leave it out or someone else owns it.
+    if found.problem.is_none()
+        && let Some(remote) = github::of_checkout(system, &options.home.join("dotfiles"))
+        && !have
+            .iter()
+            .chain(found.remotes.iter().map(|r| &r.name))
+            .any(|name| name.eq_ignore_ascii_case(&remote.name))
+    {
+        found.remotes.push(remote);
     }
     found.token = token;
     found
@@ -369,11 +379,12 @@ pub fn sync(
             };
         finish(RepoResult { name: remote.name.clone(), status, detail }, report)?;
     }
-    let context = context_dir(manifest(system, &dotfiles).as_ref());
     for ((name, dir), fetch_error) in targets.iter().zip(&fetch_errors) {
         report(&Event::Begin(name.clone()));
         let done = if *dir == dotfiles {
-            repo::update_dotfiles(system, dir, name, fetch_error.as_deref(), (now(), &context))
+            let at = (now(), options.state_dir.as_path());
+            let _lock = DotfilesLock::take(system, &options.state_dir);
+            mirror::dotfiles(system, dir, name, fetch_error.as_deref(), at)
         } else {
             repo::update(system, dir, name, fetch_error.as_deref(), now())
         };

@@ -46,6 +46,20 @@ pub const CHECK_STATE: &str = ".local/state/devbox/dotfiles-check";
 /// nothing waits.
 pub const WAITING: &str = ".local/state/devbox/dotfiles-waiting";
 
+/// What a sync kept from `~/dotfiles` before it made it the default branch again, in the last 30
+/// days: one line each, `<unix time>\t<what, where, and the command that shows it>`. `devbox
+/// status` shows the lines ([`kept_lines`]). Absent when nothing was kept.
+pub const KEPT: &str = ".local/state/devbox/dotfiles-kept.txt";
+
+/// The lines of [`KEPT`] for people, oldest first.
+#[must_use]
+pub fn kept_lines(text: &str) -> Vec<String> {
+    text.lines()
+        .filter_map(|line| line.split_once('\t').map(|(_, said)| said.trim().to_owned()))
+        .filter(|line| !line.is_empty())
+        .collect()
+}
+
 /// The SHA-256 of the install script as `devbox up` last ran it (`dotfiles.sh` writes it).
 pub const INSTALL_RECORD: &str = ".local/state/devbox/dotfiles-install";
 
