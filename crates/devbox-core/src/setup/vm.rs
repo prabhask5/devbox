@@ -404,10 +404,13 @@ pub(crate) fn dotfiles(
     let inside = Inside { incus, instance: &desired.instance };
     inside.ready(system)?;
     let user = inside.find_user(&desired.user)?;
-    // Not `git pull`: with the owner's `pull.rebase` it refuses over any uncommitted change, also
-    // one that is not in the way.
+    // A checkout that is there is brought up to date as a sync does (`devbox dotfiles pull`, the
+    // release just installed in the VM): every local change kept, and moved off a branch that is
+    // gone from GitHub when its work is on the default branch. Not `git pull`, which with the
+    // owner's `pull.rebase` refuses over any uncommitted change, and fails on a gone branch with
+    // git's own words.
     let clone = format!(
-        "if [ -d dotfiles/.git ]; then git -C dotfiles fetch --quiet && git -C dotfiles merge --quiet --ff-only '@{{u}}' >&2 || echo {NOT_UPDATED}; else git clone --quiet {} dotfiles; fi",
+        "if [ -d dotfiles/.git ]; then \"$HOME/.local/bin/devbox\" dotfiles pull >&2 || echo {NOT_UPDATED}; else git clone --quiet {} dotfiles; fi",
         quoted(url)
     );
     let cloned = inside.user(&user, &clone, Duration::from_secs(600))?;
@@ -418,9 +421,13 @@ pub(crate) fn dotfiles(
         ));
     }
     let stale = cloned.stdout.lines().any(|line| line == NOT_UPDATED).then(|| {
+        // What `devbox dotfiles pull` says is one line, `~/dotfiles <status>: <why>`, and the why
+        // names what to do.
+        let said = cloned.stderr.split_whitespace().collect::<Vec<_>>().join(" ");
+        let why = said.split_once(": ").filter(|(head, _)| head.starts_with("~/dotfiles ")).map_or(said.as_str(), |(_, why)| why);
         format!(
-            "the dotfiles in the VM could not be updated, so what was there is applied: {}. In the VM: `git -C ~/dotfiles status`",
-            cloned.stderr.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(300).collect::<String>()
+            "the dotfiles in the VM could not be updated, so what was there is applied: {}",
+            why.chars().take(600).collect::<String>()
         )
     });
     let manifest_path = format!("{}/dotfiles/devbox.toml", user.home);

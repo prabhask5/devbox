@@ -612,6 +612,10 @@ fn qa(system: &dyn System, home: &Path, off: bool, done: &mut Applied) {
     }
 }
 
+/// Where the hook entries of the owner's whose program or script is gone are written, one a
+/// line, for `devbox doctor` and `devbox status`: devbox does not remove what it did not add.
+pub const BROKEN_HOOKS: &str = ".local/state/devbox/broken-hooks";
+
 /// The hooks devbox registers: its own for each agent with hooks, and the owner's
 /// `[agents] hooks`, merged into each agent's settings next to what is there.
 fn hooks(system: &dyn System, setup: &Setup<'_>, done: &mut Applied) {
@@ -626,6 +630,16 @@ fn hooks(system: &dyn System, setup: &Setup<'_>, done: &mut Applied) {
             timeout: u64::try_from(h.timeout).unwrap_or(60),
         })
         .collect();
+    // A hook of the dotfiles whose program is not there is not registered: an agent would fail on
+    // it at every turn. (`devbox dotfiles check` names it as a problem.)
+    let (theirs, missing): (Vec<Hook>, Vec<Hook>) =
+        theirs.into_iter().partition(|hook| missing_file(system, setup.home, &hook.command).is_none());
+    for hook in missing {
+        done.notes.push(format!(
+            "the dotfiles' hook {} is not there: it is not registered",
+            hook.command
+        ));
+    }
     // The kits' hooks, for Claude Code (the one agent version 1 of the format knows). One that
     // the owner's dotfiles register too, or a later kit, is left to them: it runs once.
     let same = |a: &Hook, b: &Hook| {
@@ -649,12 +663,22 @@ fn hooks(system: &dyn System, setup: &Setup<'_>, done: &mut Applied) {
                 command: kit.command(hook),
                 timeout: hook.timeout.unwrap_or(60),
             };
+            if let Some(file) = missing_file(system, setup.home, &hook.command) {
+                done.notes.push(format!(
+                    "the kit {}: its hook {} runs {}, which is not there: it is not registered",
+                    kit.name,
+                    hook.command,
+                    file.display()
+                ));
+                continue;
+            }
             from_kits.retain(|(_, earlier)| !same(earlier, &hook));
             if !theirs.iter().any(|t| same(t, &hook)) {
                 from_kits.push((i, hook));
             }
         }
     }
+    let kit_commands: Vec<String> = from_kits.iter().map(|(_, h)| h.command.clone()).collect();
     let record_path = setup.home.join(".local/state/devbox/agent-hooks.json");
     let mut record: Value = system
         .read(&record_path)
@@ -662,6 +686,7 @@ fn hooks(system: &dyn System, setup: &Setup<'_>, done: &mut Applied) {
         .and_then(|d| serde_json::from_slice(&d).ok())
         .unwrap_or_else(|| json!({}));
     let skip_own = setup.agents.skip.iter().any(|s| s == "sessions");
+    let mut broken = Vec::new();
     for (agent, file) in [("claude", ".claude/settings.json"), ("codex", ".codex/hooks.json")] {
         let dir = setup.home.join(file);
         let Some(parent) = dir.parent() else { continue };
@@ -678,35 +703,82 @@ fn hooks(system: &dyn System, setup: &Setup<'_>, done: &mut Applied) {
             .as_array()
             .map(|a| a.iter().filter_map(|v| v.as_str().map(str::to_owned)).collect())
             .unwrap_or_default();
-        match merge_hooks(system, &dir, &wanted, &before) {
-            Ok((changed, added)) => {
-                if changed {
+        let merge = Merge {
+            home: setup.home,
+            dotfiles: setup.dotfiles,
+            before: &before,
+            kits: if agent == "claude" { &kit_commands } else { &[] },
+        };
+        match merge_hooks(system, &dir, &wanted, &merge) {
+            Ok(merged) => {
+                if merged.changed {
                     done.changed.push(format!("registered devbox's hooks in {}", dir.display()));
                     if agent == "codex" {
                         done.notes.push("Codex runs a new hook only once it is trusted: open /hooks in Codex once".to_owned());
                     }
                 }
+                done.changed.extend(merged.replaced);
                 if agent == "claude" {
                     for (i, hook) in &from_kits {
-                        if added.contains(&hook.command) {
+                        if merged.added.contains(&hook.command) {
                             done.kits[*i].hooks.push(hook.command.clone());
                         }
                     }
                 }
-                record[agent] = json!(added);
+                broken.extend(merged.broken);
+                record[agent] = json!(merged.added);
             }
             Err(why) => done.notes.push(why),
         }
     }
     let _ = system.create_dir_all(&setup.home.join(".local/state/devbox"), 0o755);
     let _ = system.write(&record_path, (record.to_string() + "\n").as_bytes(), 0o644);
+    let broken_path = setup.home.join(BROKEN_HOOKS);
+    if broken.is_empty() {
+        let _ = system.remove_file(&broken_path);
+    } else {
+        done.notes.extend(broken.iter().cloned());
+        let _ = system.write(&broken_path, (broken.join("\n") + "\n").as_bytes(), 0o644);
+    }
+}
+
+/// What [`merge_hooks`] needs besides the hooks: whose entries are whose, and where files are.
+#[derive(Debug, Clone, Copy)]
+pub struct Merge<'a> {
+    /// The owner's home: `~` and `$HOME` in a command.
+    pub home: &'a Path,
+    /// The dotfiles checkout: an entry of the owner's that runs a script from there with the
+    /// name of a kit's hook is that hook, registered by an older install script.
+    pub dotfiles: &'a Path,
+    /// The commands devbox added before.
+    pub before: &'a [String],
+    /// The commands of the wanted hooks that are kits'.
+    pub kits: &'a [String],
+}
+
+/// What [`merge_hooks`] did.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Merged {
+    /// Whether the file changed.
+    pub changed: bool,
+    /// The commands devbox has in it now.
+    pub added: Vec<String>,
+    /// Entries of the owner's that a kit's hook took the place of, one line each, for people.
+    pub replaced: Vec<String>,
+    /// Entries of the owner's whose program or script is gone, with the file they are in: left
+    /// as they are, and said.
+    pub broken: Vec<String>,
 }
 
 /// Merges `wanted` into the hooks of the settings at `path` (Claude Code's and Codex's have the
-/// same shape: event, then `matcher` and `hooks`). An entry devbox added before (`before`, its
-/// commands) that is no longer wanted goes; the owner's entries stay. A wanted hook whose
-/// program is registered already, in any form, is not added again: the owner's registration
-/// wins. Returns whether the file changed and the commands devbox has in it now.
+/// same shape: event, then `matcher` and `hooks`). An entry devbox added before
+/// (`merge.before`) that is no longer wanted goes (the caller does not want a hook whose program
+/// or script is gone). The owner's entries stay, with two exceptions that count as
+/// absent: one whose program or script is gone (it is reported in [`Merged::broken`], since an
+/// agent fails on it at every turn), and one that runs, from the dotfiles, a script with the name
+/// of a kit's hook for the same event: an older install script's registration of what the kit
+/// now brings, which the kit's takes the place of ([`Merged::replaced`]). Any other entry of the
+/// owner's that runs the same program wins, and the wanted hook is not added.
 ///
 /// # Errors
 ///
@@ -715,8 +787,9 @@ pub fn merge_hooks(
     system: &dyn System,
     path: &Path,
     wanted: &[Hook],
-    before: &[String],
-) -> Result<(bool, Vec<String>), String> {
+    merge: &Merge<'_>,
+) -> Result<Merged, String> {
+    let before = merge.before;
     let original = system.read(path).ok();
     let mut settings: Value = match &original {
         Some(data) if !data.iter().all(u8::is_ascii_whitespace) => {
@@ -741,37 +814,66 @@ pub fn merge_hooks(
         ));
     }
     drop_unwanted(&mut hooks, before, &wanted_commands);
-    let mut added = Vec::new();
+    let mut merged = Merged::default();
+    // The owner's entries (neither devbox's before nor wanted now), with what each runs.
+    let theirs = |hooks: &Value| -> Vec<(String, String, String)> {
+        let mut found = Vec::new();
+        for (event, groups) in hooks.as_object().into_iter().flatten() {
+            for group in groups.as_array().into_iter().flatten() {
+                let matcher = group["matcher"].as_str().unwrap_or_default().to_owned();
+                for h in group["hooks"].as_array().into_iter().flatten() {
+                    let command = h["command"].as_str().unwrap_or_default();
+                    if !before.iter().any(|b| b == command) && !wanted_commands.contains(&command) {
+                        found.push((event.clone(), matcher.clone(), command.to_owned()));
+                    }
+                }
+            }
+        }
+        found
+    };
+    // An older install script's entry for a script a kit now brings: the kit's takes its place.
+    let from_dotfiles = |command: &str| {
+        program_of_script(command, merge.home).is_some_and(|file| file.starts_with(merge.dotfiles))
+    };
+    for hook in wanted.iter().filter(|h| merge.kits.contains(&h.command)) {
+        let name = base_name(&hook.command);
+        for (event, _, command) in theirs(&hooks) {
+            if event == hook.event && !name.is_empty() && base_name(&command) == name && from_dotfiles(&command) {
+                remove_command(&mut hooks, &event, &command);
+                merged.replaced.push(format!(
+                    "{}: the {event} hook {command} (from an older install script of the dotfiles) is now the kit's {}",
+                    path.display(),
+                    hook.command
+                ));
+            }
+        }
+    }
+    let owners = theirs(&hooks);
+    let gone = |command: &str| missing_file(system, merge.home, command);
+    for (event, matcher, command) in &owners {
+        if let Some(file) = gone(command) {
+            let on = if matcher.is_empty() { event.clone() } else { format!("{event} ({matcher})") };
+            merged.broken.push(format!(
+                "{}: the {on} hook {command} runs {}, which is not there",
+                path.display(),
+                file.display()
+            ));
+        }
+    }
+    // The owner's entries that work: one that runs the same program is the same hook.
+    let working: Vec<&(String, String, String)> =
+        owners.iter().filter(|(_, _, command)| gone(command).is_none()).collect();
     for hook in wanted {
         let program = program_of(&hook.command);
         let name = base_name(&hook.command);
         // A program of the same name that someone else registered for the same event is the
         // same hook in another place (the owner's copy of a kit's script): it is not run twice.
-        let same_name = hooks[&hook.event].as_array().is_some_and(|groups| {
-            groups.iter().filter_map(|g| g["hooks"].as_array()).flatten().any(|h| {
-                let command = h["command"].as_str().unwrap_or_default();
-                !name.is_empty()
-                    && base_name(command) == name
-                    && command != hook.command
-                    && !before.iter().any(|b| b == command)
-                    && !wanted_commands.contains(&command)
-            })
+        let same_name = working.iter().any(|(event, _, command)| {
+            *event == hook.event && !name.is_empty() && base_name(command) == name
         });
-        let present = same_name
-            || hooks.as_object().is_some_and(|events| {
-                events.values().filter_map(Value::as_array).flatten().any(|g| {
-                    g["hooks"].as_array().is_some_and(|inner| {
-                        inner.iter().any(|h| {
-                            let command = h["command"].as_str().unwrap_or_default();
-                            command == hook.command
-                                || (!program.is_empty()
-                                    && command.contains(&program)
-                                    && !before.iter().any(|b| b == command)
-                                    && !wanted_commands.contains(&command))
-                        })
-                    })
-                })
-            });
+        let same_program = working
+            .iter()
+            .any(|(_, _, command)| !program.is_empty() && command.contains(&program));
         let ours_there = hooks[&hook.event].as_array().is_some_and(|groups| {
             groups.iter().any(|g| {
                 g["hooks"]
@@ -780,10 +882,10 @@ pub fn merge_hooks(
             })
         });
         if ours_there {
-            added.push(hook.command.clone());
+            merged.added.push(hook.command.clone());
             continue;
         }
-        if present {
+        if same_name || same_program {
             continue;
         }
         let entry = json!({"type": "command", "command": hook.command, "timeout": hook.timeout});
@@ -797,7 +899,7 @@ pub fn merge_hooks(
         if let Some(Value::Array(list)) = list {
             list.push(group);
         }
-        added.push(hook.command.clone());
+        merged.added.push(hook.command.clone());
     }
     if hooks.as_object().is_some_and(serde_json::Map::is_empty) {
         if let Some(map) = settings.as_object_mut() {
@@ -812,13 +914,137 @@ pub fn merge_hooks(
         None => settings == json!({}),
     };
     if unchanged {
-        return Ok((false, added));
+        return Ok(merged);
     }
     if let Some(parent) = path.parent() {
         let _ = system.create_dir_all(parent, 0o755);
     }
     system.write(path, text.as_bytes(), 0o600).map_err(|e| format!("{}: {e}", path.display()))?;
-    Ok((true, added))
+    merged.changed = true;
+    Ok(merged)
+}
+
+/// Takes one command out of an event's hooks, and the groups and events it leaves empty.
+fn remove_command(hooks: &mut Value, event: &str, command: &str) {
+    if let Some(list) = hooks.get_mut(event).and_then(Value::as_array_mut) {
+        for group in list.iter_mut() {
+            if let Some(inner) = group.get_mut("hooks").and_then(Value::as_array_mut) {
+                inner.retain(|h| h["command"] != json!(command));
+            }
+        }
+        list.retain(|g| g["hooks"].as_array().is_none_or(|a| !a.is_empty()));
+    }
+    if let Some(events) = hooks.as_object_mut() {
+        events.retain(|_, groups| groups.as_array().is_none_or(|a| !a.is_empty()));
+    }
+}
+
+/// The interpreters a hook command may start with, whose first path is the script they run.
+const INTERPRETERS: [&str; 10] =
+    ["python", "python3", "bash", "sh", "zsh", "node", "ruby", "perl", "deno", "bun"];
+
+/// A word of a command as the shell would see it, quotes taken off, with `~` and `$HOME` as the
+/// home; `None` when it is not a path from the root.
+fn as_path(word: &str, home: &Path) -> Option<PathBuf> {
+    let word = word.trim_matches(['\'', '"']);
+    let rest = word
+        .strip_prefix("~/")
+        .or_else(|| word.strip_prefix("$HOME/"))
+        .or_else(|| word.strip_prefix("${HOME}/"));
+    match rest {
+        Some(rest) => Some(home.join(rest)),
+        None if word.starts_with('/') => Some(PathBuf::from(word)),
+        None => None,
+    }
+}
+
+/// The script a hook command runs, when it says: its program given by path, or the first path
+/// after an interpreter (`python3 '/home/dev/dotfiles/hook.py'`).
+fn program_of_script(command: &str, home: &Path) -> Option<PathBuf> {
+    let words: Vec<&str> = command.split_whitespace().collect();
+    let mut rest = words.as_slice();
+    // `env` and `/usr/bin/env` start what follows.
+    while let [first, more @ ..] = rest
+        && first.trim_matches(['\'', '"']).rsplit('/').next() == Some("env")
+    {
+        rest = more;
+    }
+    let (first, more) = rest.split_first()?;
+    let name = first.trim_matches(['\'', '"']).rsplit('/').next().unwrap_or_default();
+    if INTERPRETERS.contains(&name) {
+        return more.iter().filter(|w| !w.starts_with('-')).find_map(|w| as_path(w, home));
+    }
+    as_path(first, home)
+}
+
+/// The file a hook command runs that is not there: its program given by path, or the script an
+/// interpreter runs. `None` when everything it names is there, or it names nothing by path (a
+/// program found on the `PATH`, which cannot be told).
+fn missing_file(system: &dyn System, home: &Path, command: &str) -> Option<PathBuf> {
+    let words: Vec<&str> = command.split_whitespace().collect();
+    let first = words.iter().find(|w| w.trim_matches(['\'', '"']).rsplit('/').next() != Some("env"))?;
+    let program = as_path(first, home);
+    let script = program_of_script(command, home);
+    [program, script].into_iter().flatten().find(|file| !system.exists(file))
+}
+
+/// Takes out of the agents' settings the owner's hook entries whose program or script is gone
+/// ([`Merged::broken`]): what `devbox agents --remove-broken-hooks` does when the owner asks
+/// (`devbox doctor --fix` asks). Returns the lines of what went.
+pub fn remove_broken_hooks(system: &dyn System, home: &Path) -> Vec<String> {
+    let mut removed = Vec::new();
+    // devbox's own entries are looked after by `devbox agents`, not here.
+    let record: Value = system
+        .read(&home.join(".local/state/devbox/agent-hooks.json"))
+        .ok()
+        .and_then(|d| serde_json::from_slice(&d).ok())
+        .unwrap_or_else(|| json!({}));
+    for (agent, file) in [("claude", ".claude/settings.json"), ("codex", ".codex/hooks.json")] {
+        let ours = |command: &str| {
+            record[agent].as_array().is_some_and(|added| added.iter().any(|c| c == command))
+        };
+        let path = home.join(file);
+        let Some(mut settings) = system
+            .read(&path)
+            .ok()
+            .and_then(|data| serde_json::from_slice::<Value>(&data).ok())
+            .filter(Value::is_object)
+        else {
+            continue;
+        };
+        let Some(hooks) = settings.get_mut("hooks").filter(|h| h.is_object()) else { continue };
+        let mut gone = Vec::new();
+        for (event, groups) in hooks.as_object().into_iter().flatten() {
+            for group in groups.as_array().into_iter().flatten() {
+                for h in group["hooks"].as_array().into_iter().flatten() {
+                    let command = h["command"].as_str().unwrap_or_default();
+                    if !ours(command) && missing_file(system, home, command).is_some() {
+                        gone.push((event.clone(), command.to_owned()));
+                    }
+                }
+            }
+        }
+        if gone.is_empty() {
+            continue;
+        }
+        for (event, command) in &gone {
+            remove_command(hooks, event, command);
+            removed.push(format!("{}: removed the {event} hook {command}", path.display()));
+        }
+        if hooks.as_object().is_some_and(serde_json::Map::is_empty)
+            && let Some(map) = settings.as_object_mut()
+        {
+            map.remove("hooks");
+        }
+        let text = serde_json::to_string_pretty(&settings).unwrap_or_default() + "\n";
+        if system.write(&path, text.as_bytes(), 0o600).is_err() {
+            removed.retain(|line| !line.starts_with(&path.display().to_string()));
+        }
+    }
+    if !removed.is_empty() {
+        let _ = system.remove_file(&home.join(BROKEN_HOOKS));
+    }
+    removed
 }
 
 /// The file name of the program a hook command runs.

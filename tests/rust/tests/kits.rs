@@ -393,12 +393,12 @@ fn hooks_are_added_kept_removed_with_the_kit_and_never_doubled() {
     assert_eq!(k.hooks("PreToolUse"), [format!("'{}'", script.display())], "once: the owner's");
     assert_eq!(k.hooks("Stop"), ["say done"], "the owner's own entries stay");
 
-    // An older install.sh registered it by hand: still once.
+    // An older install.sh registered it by hand: the kit's takes its place, once.
     let mut settings: Value = serde_json::from_str(&k.read(".claude/settings.json")).unwrap();
     settings["hooks"]["PreToolUse"] = json!([{"matcher": "Bash", "hooks": [{"type": "command", "command": format!("python3 '{}'", script.display())}]}]);
     k.write(".claude/settings.json", &settings.to_string());
     k.apply(&k.manifest(with_kit));
-    assert_eq!(k.hooks("PreToolUse"), [format!("python3 '{}'", script.display())]);
+    assert_eq!(k.hooks("PreToolUse"), [kit_hook(&dir)]);
 
     // The dotfiles slimmed down: the kit's takes its place, once, applied again or not.
     settings["hooks"]["PreToolUse"] = json!([]);
@@ -434,4 +434,88 @@ fn hooks_are_added_kept_removed_with_the_kit_and_never_doubled() {
     assert_eq!(k.state(), Vec::<Value>::new());
     let settings: Value = serde_json::from_str(&k.read(".claude/settings.json")).unwrap();
     assert_eq!(settings["remoteControlAtStartup"], json!(true));
+}
+
+/// The day the owner hit: the dotfiles' old install.sh had registered
+/// `python3 '~/dotfiles/agents/hooks/tests-stay-in-ci.py'` by hand. devbox took it for the
+/// owner's own and kept it, so the kit's hook was never added; when the dotfiles removed the
+/// file, `python3` on a missing file exited 2 and Claude Code refused every Bash command. Now the
+/// kit's takes its place as soon as the kit comes, and a hook whose file is gone is never kept
+/// as devbox's.
+#[test]
+fn an_old_install_sh_hook_gives_way_to_the_kits_and_a_missing_file_never_blocks_agents() {
+    let k = Kits::new();
+    k.standards("standards");
+    let dir = k.kit_dir("standards");
+    let script = k.home().join("dotfiles/agents/hooks/tests-stay-in-ci.py");
+    k.write("dotfiles/agents/hooks/tests-stay-in-ci.py", "#!/usr/bin/env python3\n");
+    let old = format!("python3 '{}'", script.display());
+    let by_hand = json!({"hooks": {"PreToolUse": [{"matcher": "Bash", "hooks": [{"type": "command", "command": old}]}]}});
+    k.write(".claude/settings.json", &by_hand.to_string());
+
+    // Before the kit, it is the owner's and it works: it stays.
+    k.apply(&k.manifest("version = 1\n"));
+    assert_eq!(k.hooks("PreToolUse"), [old.clone()]);
+
+    // The kit comes: its hook takes the place of the old entry, and that is said.
+    let with_kit = "version = 1\n[kits]\nstandards = \"github:someone/standards\"\n";
+    let applied = k.apply(&k.manifest(with_kit));
+    assert_eq!(k.hooks("PreToolUse"), [kit_hook(&dir)]);
+    let said = applied.agents.changed.iter().find(|l| l.contains("is now the kit's"));
+    assert!(said.is_some_and(|l| l.contains(&old)), "{:?}", applied.agents.changed);
+
+    // The dotfiles remove their copy: nothing refers to it, and nothing is broken.
+    std::fs::remove_file(&script).unwrap();
+    k.apply(&k.manifest(with_kit));
+    assert_eq!(k.hooks("PreToolUse"), [kit_hook(&dir)]);
+    assert!(!k.home().join(devbox_core::agents::BROKEN_HOOKS).exists());
+
+    // The other order: the file gone first, then the kit. The entry is no hook at all, so the kit's
+    // comes in its place too.
+    k.write(".claude/settings.json", &by_hand.to_string());
+    k.apply(&k.manifest(with_kit));
+    assert_eq!(k.hooks("PreToolUse"), [kit_hook(&dir)]);
+}
+
+/// An entry of the owner's own, outside the dotfiles, whose script is gone: devbox did not add it
+/// and does not take it out by itself; it counts as absent, is said with the exact entry for
+/// `devbox doctor` and `devbox status`, and goes when the owner asks.
+#[test]
+fn an_owners_hook_whose_file_is_gone_is_reported_and_removed_only_when_asked() {
+    let k = Kits::new();
+    k.standards("standards");
+    let dir = k.kit_dir("standards");
+    let gone = format!("python3 '{}/bin/tests-stay-in-ci.py'", k.home().display());
+    let stop = format!("{}/bin/notify.sh", k.home().display());
+    k.write("bin/notify.sh", "#!/bin/sh\n");
+    let settings = json!({"hooks": {
+        "PreToolUse": [{"matcher": "Bash", "hooks": [{"type": "command", "command": gone}]}],
+        "Stop": [{"hooks": [{"type": "command", "command": stop}]}],
+    }});
+    k.write(".claude/settings.json", &settings.to_string());
+    let with_kit = "version = 1\n[kits]\nstandards = \"github:someone/standards\"\n";
+    k.apply(&k.manifest(with_kit));
+
+    // The broken entry stays (it is the owner's), and does not keep the kit's out.
+    assert_eq!(k.hooks("PreToolUse"), [gone.clone(), kit_hook(&dir)]);
+    let broken = k.read(devbox_core::agents::BROKEN_HOOKS);
+    assert_eq!(
+        broken,
+        format!(
+            "{}/.claude/settings.json: the PreToolUse (Bash) hook {gone} runs {}/bin/tests-stay-in-ci.py, which is not there\n",
+            k.home().display(),
+            k.home().display()
+        )
+    );
+
+    // Asked to, devbox takes out the broken entry only.
+    let (code, out, err) = k.s.devbox(&["agents", "--remove-broken-hooks"]);
+    assert_eq!(code, std::process::ExitCode::SUCCESS, "{out}{err}");
+    assert_eq!(
+        out,
+        format!("{}/.claude/settings.json: removed the PreToolUse hook {gone}\n", k.home().display())
+    );
+    assert_eq!(k.hooks("PreToolUse"), [kit_hook(&dir)]);
+    assert_eq!(k.hooks("Stop"), [stop]);
+    assert!(!k.home().join(devbox_core::agents::BROKEN_HOOKS).exists());
 }

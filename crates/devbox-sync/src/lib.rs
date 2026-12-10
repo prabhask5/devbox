@@ -185,6 +185,34 @@ fn manifest(system: &dyn System, dotfiles: &std::path::Path) -> Option<config::D
         .ok()
 }
 
+/// The folder of the dotfiles the context is written to, which only devbox writes.
+fn context_dir(manifest: Option<&config::DotfilesManifest>) -> String {
+    manifest.and_then(|m| m.context.dir.clone()).unwrap_or_else(|| "context".to_owned())
+}
+
+/// Brings `~/dotfiles` up to date alone, as a sync does (`devbox dotfiles pull`, which `devbox up`
+/// runs in the VM before it applies them): fetched, moved off a branch that is gone from GitHub
+/// when its work is all on the default branch, and fast-forwarded or rebased with every local
+/// change kept. Nothing else of a sync happens. `None` without a checkout.
+#[must_use]
+pub fn pull_dotfiles(system: &dyn System, options: &Options) -> Option<RepoResult> {
+    let dotfiles = options.home.join("dotfiles");
+    if !system.exists(&dotfiles.join(".git")) {
+        return None;
+    }
+    let since = system.now().duration_since(UNIX_EPOCH).map_or(0, |since| since.as_secs());
+    let now = i64::try_from(since).unwrap_or(0);
+    let fetch_error = repo::fetch(system, &dotfiles);
+    let context = context_dir(manifest(system, &dotfiles).as_ref());
+    Some(repo::update_dotfiles(
+        system,
+        &dotfiles,
+        "~/dotfiles",
+        fetch_error.as_deref(),
+        (now, &context),
+    ))
+}
+
 /// Looks on GitHub for repositories that are not in the code directory. Without a token there
 /// is nothing to look with, which is not a problem; a manifest that cannot be read or a GitHub
 /// that does not answer is one, and nothing is cloned then.
@@ -294,6 +322,9 @@ pub fn sync(
     // Fetching is the slow part and independent per repository, so it runs in parallel; the
     // updates after it are local and quick, and run one by one.
     report(&Event::Begin("fetching".to_owned()));
+    // A worktree shares its repository with the main checkout: the repository is fetched once,
+    // for both. Two fetches of one repository at the same time make one of them fail.
+    let shared = repo::shared_repositories(system, &targets);
     let fetch_errors: Mutex<Vec<Option<String>>> = Mutex::new(vec![None; targets.len()]);
     let next = AtomicUsize::new(0);
     std::thread::scope(|scope| {
@@ -302,6 +333,9 @@ pub fn sync(
                 loop {
                     let index = next.fetch_add(1, Ordering::Relaxed);
                     let Some((_, dir)) = targets.get(index) else { break };
+                    if shared[index] != index {
+                        continue;
+                    }
                     let error = repo::fetch(system, dir);
                     if let Ok(mut errors) = fetch_errors.lock() {
                         errors[index] = error;
@@ -310,7 +344,13 @@ pub fn sync(
             });
         }
     });
-    let fetch_errors = fetch_errors.into_inner().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let mut fetch_errors =
+        fetch_errors.into_inner().unwrap_or_else(std::sync::PoisonError::into_inner);
+    for (index, first) in shared.iter().enumerate() {
+        if *first != index {
+            fetch_errors[index] = fetch_errors[*first].clone();
+        }
+    }
 
     for remote in &found.remotes {
         report(&Event::Begin(remote.name.clone()));
@@ -322,9 +362,15 @@ pub fn sync(
             };
         finish(RepoResult { name: remote.name.clone(), status, detail }, report)?;
     }
+    let context = context_dir(manifest(system, &dotfiles).as_ref());
     for ((name, dir), fetch_error) in targets.iter().zip(&fetch_errors) {
         report(&Event::Begin(name.clone()));
-        finish(repo::update(system, dir, name, fetch_error.as_deref(), now()), report)?;
+        let done = if *dir == dotfiles {
+            repo::update_dotfiles(system, dir, name, fetch_error.as_deref(), (now(), &context))
+        } else {
+            repo::update(system, dir, name, fetch_error.as_deref(), now())
+        };
+        finish(done, report)?;
     }
     if with_dotfiles && let Some(manifest) = manifest(system, &dotfiles) {
         // What the agents read and run comes from the dotfiles as they are now: the kits, fetched

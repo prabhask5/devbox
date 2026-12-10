@@ -22,7 +22,7 @@ pub use clean::{
     problems, switched_off,
 };
 pub use drift::{Drift, DriftItem};
-pub use worktrees::{Worktree, ready_worktrees, remove_worktrees};
+pub use worktrees::{Worktree, ready_worktrees, remove_worktrees, worktree_done};
 
 use std::path::{Path, PathBuf};
 

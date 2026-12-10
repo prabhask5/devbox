@@ -953,7 +953,7 @@ fn dotfiles_are_cloned_read_and_applied() {
         assert_eq!(text("/var/lib/devbox-install/dotfiles.env"), "PACKAGES=''\nINSTALL=''\nBASHRC=''\nGITCONFIG=''\nSETTINGS=''\nKEYBINDINGS=''\nEXTENSIONS=''\nINSTRUCTIONS=''\nSKILLS=''\nCONTEXT_DIR='context'\nREX_ACTIONS=''\n");
         // As the user: the clone, and the directory for the ntfy settings.
         let as_user: Vec<&str> = vm.executed.iter().filter(|(_, user)| *user == Some(1000)).map(|(command, _)| command[2].as_str()).collect();
-        assert_eq!(as_user, ["if [ -d dotfiles/.git ]; then git -C dotfiles fetch --quiet && git -C dotfiles merge --quiet --ff-only '@{u}' >&2 || echo devbox-dotfiles-not-updated; else git clone --quiet 'git@github.com:dev/dotfiles' dotfiles; fi", "mkdir -p \"$HOME/.config/devbox\""]);
+        assert_eq!(as_user, ["if [ -d dotfiles/.git ]; then \"$HOME/.local/bin/devbox\" dotfiles pull >&2 || echo devbox-dotfiles-not-updated; else git clone --quiet 'git@github.com:dev/dotfiles' dotfiles; fi", "mkdir -p \"$HOME/.config/devbox\""]);
         let applied = vm.executed.iter().position(|(command, _)| command == &["bash", "/var/lib/devbox-install/dotfiles.sh"]);
         let cloned = vm.executed.iter().position(|(_, user)| *user == Some(1000));
         assert!(applied > cloned, "{:?}", vm.executed);
@@ -1008,7 +1008,7 @@ fn dotfiles_that_could_not_be_updated_are_applied_and_the_owner_is_told() {
             } else if script.contains("ssh_host_ed25519_key.pub") {
                 (0, "ssh-ed25519 AAAAFAKEVMHOSTKEY root@devbox\n".to_owned(), String::new())
             } else if script.contains("dotfiles/.git") {
-                let why = "fatal: Not possible to fast-forward,\n aborting.\n";
+                let why = "~/dotfiles skipped: the dotfiles are on the branch fix,\n which is gone; in the VM: `git -C ~/dotfiles status`";
                 (0, "devbox-dotfiles-not-updated\n".to_owned(), why.to_owned())
             } else {
                 (0, String::new(), String::new())
@@ -1018,7 +1018,8 @@ fn dotfiles_that_could_not_be_updated_are_applied_and_the_owner_is_told() {
     let args = ["up", "--dotfiles", "git@github.com:dev/dotfiles", "--yes"];
     let (code, out, err) = devbox(&system, &args);
     assert_eq!(code, ExitCode::SUCCESS, "{out}{err}");
-    let said = "the dotfiles in the VM could not be updated, so what was there is applied: fatal: Not possible to fast-forward, aborting.";
+    // What `devbox dotfiles pull` said, without its prefix: it names what to do.
+    let said = "the dotfiles in the VM could not be updated, so what was there is applied: the dotfiles are on the branch fix, which is gone; in the VM: `git -C ~/dotfiles status`";
     assert!(format!("{out}{err}").contains(said), "{out}{err}");
     system.incus(|incus| {
         let applied = ["bash", "/var/lib/devbox-install/dotfiles.sh"];

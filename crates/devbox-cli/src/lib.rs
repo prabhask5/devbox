@@ -183,7 +183,12 @@ enum Command {
     /// In the VM: fetch the kits, install the manifest's tools, and write the machine
     /// instructions, `qa`, the skills and the hooks for every agent
     #[command(hide = true)]
-    Agents,
+    Agents {
+        /// Only take out of the agents' settings the hook entries whose program or script is
+        /// gone, which agents fail on at every turn; nothing else is done
+        #[arg(long)]
+        remove_broken_hooks: bool,
+    },
     /// Your dotfiles as devbox reads them
     Dotfiles {
         #[command(subcommand)]
@@ -471,6 +476,10 @@ enum DotfilesCommand {
         #[arg(long)]
         json: bool,
     },
+    /// Bring ~/dotfiles up to date alone, as a sync does; `devbox up` runs it before it applies
+    /// them. Exits 1 when they could not be updated, and says why
+    #[command(hide = true)]
+    Pull,
 }
 
 impl Command {
@@ -525,7 +534,7 @@ impl Command {
             | Self::Busy { .. }
             | Self::Clean { .. }
             | Self::Session { .. }
-            | Self::Agents
+            | Self::Agents { .. }
             | Self::Dotfiles { .. }
             | Self::DockerProxy
             | Self::Awake { action: None | Some(awake::Action::Keep { .. }), .. }
@@ -1655,12 +1664,39 @@ fn dispatch(
             }
             clean::hook(system, &agent, event == "end", &input)
         }
-        Command::Agents => {
+        Command::Agents { remove_broken_hooks: true } => {
+            let removed = devbox_core::agents::remove_broken_hooks(system, &home(system));
+            if removed.is_empty() {
+                let _ = writeln!(stdout, "No hook entry runs a file that is gone.");
+            }
+            for line in removed {
+                let _ = writeln!(stdout, "{line}");
+            }
+            ExitCode::SUCCESS
+        }
+        Command::Agents { remove_broken_hooks: false } => {
             let manifest = manifest(system, stderr);
             clean::agents(system, &manifest, stdout)
         }
         Command::Dotfiles { command: DotfilesCommand::Check { dir, deep, offline, json } } => {
             dotfiles_check(system, dir, (deep, offline, json), stdout)
+        }
+        Command::Dotfiles { command: DotfilesCommand::Pull } => {
+            let options = devbox_sync::Options::from_env(system);
+            match devbox_sync::pull_dotfiles(system, &options) {
+                None => {
+                    let _ = writeln!(stderr, "devbox dotfiles pull: there is no ~/dotfiles checkout");
+                    ExitCode::from(EXIT_FAILED)
+                }
+                Some(done) => {
+                    let _ = writeln!(stdout, "{} {}: {}", done.name, done.status, done.detail);
+                    let fine = matches!(
+                        done.status,
+                        devbox_sync::SyncStatus::Current | devbox_sync::SyncStatus::Updated
+                    );
+                    if fine { ExitCode::SUCCESS } else { ExitCode::from(EXIT_FAILED) }
+                }
+            }
         }
         Command::DockerProxy => {
             let runtime =
