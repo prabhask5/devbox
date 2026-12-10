@@ -628,7 +628,8 @@ pub fn merge_hooks(
                         command == hook.command
                             || (!program.is_empty()
                                 && command.contains(&program)
-                                && !before.iter().any(|b| b == command))
+                                && !before.iter().any(|b| b == command)
+                                && !wanted_commands.contains(&command))
                     })
                 })
             })
