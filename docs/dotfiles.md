@@ -8,14 +8,31 @@ sudo devbox up --domain example.com --dotfiles git@github.com:you/dotfiles
 
 ## What devbox does with your dotfiles
 
-1. Clones the repo to `~/dotfiles` in the VM (with the VM user's GitHub credentials). A checkout that is there is fast-forwarded when that loses nothing, and otherwise left as it is.
+1. Clones the repo to `~/dotfiles` in the VM (with the VM user's GitHub credentials). A checkout that is there is made the default branch as on GitHub, as every sync does (step 5).
 2. Reads `devbox.toml` at its root (optional) and applies it: installs extra packages, links your shell and git config, your code-server settings and extensions, your agent instructions and skills, and your Rex actions. The VM's own commands (`devbox busy`, `alerts`, `maintain`) read their settings from it too.
 3. Runs your `install` script (if you have one). Every command in `~/.local/bin` is then linked into `/usr/local/bin`, so that it is found from every shell, `ssh devbox '<command>'` included; a name the system has already, or that you put there yourself, is left alone.
 
    Steps 1 to 3 happen on the first `devbox up`, whenever a later one installs more into the VM than a new devbox, and whenever you name the repository with `--dotfiles`. Everything of step 2 but the packages is applied by every sync as well (step 5). Packages and your `install` script need the server: when a sync finds a package that is not installed or an `install` script that changed since `up` last ran it, `devbox status` and `devbox doctor` say so with the command, your URL included (`sudo devbox up --dotfiles git@github.com:you/dotfiles.git`), and `devbox doctor --fix` runs it. The daily update never runs them, so a broken script cannot take an update back. Files that were in the place of your instructions or settings are kept in `~/.local/state/devbox/before-dotfiles/`.
 4. Writes your generated **developer context** into the folder you choose (default `context/`) every few hours and commits + pushes only that folder, to the branch checked out or to a branch of its own (`[context] branch`, below).
 
-5. Keeps `~/dotfiles` current: every `devbox sync` (so every wake, and every hour the VM is awake) and every run of the context job brings in what you pushed, the way [sync](sync.md) does, with your uncommitted changes kept. Linked and imported files (shell, editor, agent instructions) are live at once; new links of `[links]` are made, new code-server extensions installed, the kits fetched again, the tools of `[vm] mise` and `rust` and `[agents.claude.settings]` applied, and new skills and hooks put in place. A checkout on a branch whose pull request was merged and whose branch GitHub deleted is moved back to the default branch, when nothing is uncommitted and everything on the branch is on the default branch (a squash merge counts) or is devbox's context; otherwise it stays, and sync says what is in the way and the commands that deal with it. Each time, `devbox dotfiles check` runs on the checkout; `devbox status` and `devbox doctor` show what it found, and doctor says when the checkout is behind or Claude Code does not read your instructions.
+5. Keeps `~/dotfiles` exactly your repository's default branch on GitHub: every `devbox sync` (so every wake, and every hour the VM is awake) and every `devbox up` makes it so, and the context job brings in what you pushed. Linked and imported files (shell, editor, agent instructions) are live at once; new links of `[links]` are made, new code-server extensions installed, the kits fetched again, the tools of `[vm] mise` and `rust` and `[agents.claude.settings]` applied, and new skills and hooks put in place. Each time, `devbox dotfiles check` runs on the checkout; `devbox status` and `devbox doctor` show what it found, and doctor says when Claude Code does not read your instructions.
+
+## `~/dotfiles` is a copy, not a place to work
+
+You change your dotfiles on GitHub, through pull requests: in a clone under `~/code` (sync clones your dotfiles repository there too), on a branch, like any other repository. `~/dotfiles` is devbox's copy of the default branch, and nothing else: after every sync and every `up` it is that branch, checked out, at the commit GitHub has, with no other branch, no local commit and no file git does not have, ignored ones included. The machine instructions tell every agent so.
+
+If something else is there (an agent switched branches, committed, or left files), devbox keeps it before it changes anything:
+
+- commits that are not on GitHub, and uncommitted changes, under `refs/devbox-sync/backup-<time>` in `~/dotfiles` (another branch's under `refs/devbox-sync/backup-<time>-<branch>`);
+- changed, untracked and ignored files in `~/.local/state/devbox/dotfiles-kept/<time>.tar.gz`.
+
+It says so in one line, with the command that shows each, in `devbox sync`, in `devbox status` and in `~/.local/state/devbox/sync.log`, for example:
+
+```
+  ↓ ~/dotfiles                     switched from fix to main as on GitHub; kept 2 local commits in refs/devbox-sync/backup-1765335600 (`git -C ~/dotfiles log -p refs/devbox-sync/backup-1765335600`)
+```
+
+What was kept stays 30 days. Caches (`__pycache__`, `.pyc` files, `node_modules/.cache` and the like) are not kept and not mentioned: they go. When GitHub cannot be reached, `~/dotfiles` is left as it is until the next sync. `devbox doctor` checks that `~/dotfiles` is the default branch, and when it is not, `devbox doctor --fix` runs the sync that makes it so.
 
 devbox never touches anything else in the repo.
 
@@ -242,4 +259,4 @@ If your repo already has a bootstrap script that installs everything:
 
 - **Keep it private.** It will contain your developer context (what you work on, recent prompts to agents — secrets are redacted, but treat it as personal).
 - **No secrets in hand-written files.** devbox redacts what it generates; files you write are your responsibility.
-- **Edit in either place.** Linked files are symlinks, so editing `~/.bashrc`'s sourced file in the VM edits the repo checkout; commit and push as usual. (Claude Code's `settings.json` is merged, not linked, because Claude rewrites it.)
+- **Change them through a pull request.** Linked files are symlinks into `~/dotfiles`, which the next sync makes the default branch again: work in the clone under `~/code`, push, and merge. (Claude Code's `settings.json` is merged, not linked, because Claude rewrites it.)
