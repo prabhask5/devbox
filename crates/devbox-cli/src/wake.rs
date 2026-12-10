@@ -231,11 +231,15 @@ fn record_outcome(
 }
 
 /// How long the VM has been awake without a sync that succeeded. After a reboot only the awake
-/// time since it counts, so this is never more than the truth.
+/// time since it counts, so this is never more than the truth; before any sync was tried, it is
+/// not known.
 #[must_use]
 pub fn awake_without_sync(system: &dyn System, state_dir: &Path) -> Option<u64> {
     let (now, boot) = awake(system)?;
     let last = last_sync(system, state_dir);
+    // Nothing written by this release yet (a VM from before it, or one that never synced): the
+    // hourly sync writes it within the hour, and only then is there something to count from.
+    last["tried_at"].as_u64()?;
     match (last["ok_awake"].as_u64(), last["ok_boot"].as_str()) {
         (Some(then), Some(at)) if at == boot => Some(now.saturating_sub(then)),
         _ => Some(now),

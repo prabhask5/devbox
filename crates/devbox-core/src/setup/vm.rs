@@ -16,19 +16,26 @@ use crate::system::System;
 const BUNDLE: &str = "/var/lib/devbox-install";
 
 /// The files of the bundle that are the same for every VM: path in the bundle and content.
-const FILES: [(&str, &str); 13] = [
+const FILES: [(&str, &str); 17] = [
     ("install.sh", include_str!("../../vm/install.sh")),
     ("packages.txt", include_str!("../../vm/packages.txt")),
     ("dotfiles.sh", include_str!("../../vm/dotfiles.sh")),
     ("units/devbox-context.service", include_str!("../../vm/units/devbox-context.service")),
     ("units/devbox-context.timer", include_str!("../../vm/units/devbox-context.timer")),
     ("units/devbox-alerts.service", include_str!("../../vm/units/devbox-alerts.service")),
+    ("units/devbox-clean.service", include_str!("../../vm/units/devbox-clean.service")),
+    ("units/devbox-clean.timer", include_str!("../../vm/units/devbox-clean.timer")),
+    ("units/devbox-sync.service", include_str!("../../vm/units/devbox-sync.service")),
+    ("units/devbox-sync.timer", include_str!("../../vm/units/devbox-sync.timer")),
+    (
+        "units/devbox-docker-proxy.service",
+        include_str!("../../vm/units/devbox-docker-proxy.service"),
+    ),
     ("root/devbox-root", include_str!("../../vm/root/devbox-root")),
     ("rex/devbox.lua", include_str!("../../vm/rex/devbox.lua")),
     ("mac/mac", include_str!("../../vm/mac/mac")),
     ("mac/bridge", include_str!("../../vm/mac/bridge")),
     ("code-server/settings.json", include_str!("../../vm/code-server/settings.json")),
-    ("agents/AGENTS.md", include_str!("../../vm/agents/AGENTS.md")),
     ("cloud-init.yaml.tmpl", CLOUD_INIT),
 ];
 

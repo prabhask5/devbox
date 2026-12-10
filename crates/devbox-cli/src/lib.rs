@@ -742,7 +742,7 @@ fn vm_status(
     };
     let at = |secs: u64| rfc3339(i64::try_from(secs).unwrap_or(0));
     let count = |status: SyncStatus| results.iter().filter(|r| r.status == status).count();
-    let (_, sync_ok_at, sync_error) = wake::last_outcome(system, &state_dir);
+    let (sync_tried, sync_ok_at, sync_error) = wake::last_outcome(system, &state_dir);
     let cleanup = devbox_core::sessions::last_report(system, &home(system));
     let ready = devbox_core::sessions::ready_worktrees(system, &home(system).join("code"));
     if json {
@@ -791,7 +791,10 @@ fn vm_status(
             line
         }
     };
-    let sync_line = with_failure(sync_line, sync_error.as_deref(), sync_ok_at.map(at));
+    let sync_line = match (sync_error.as_deref(), sync_tried) {
+        (Some(error), Some(tried)) => with_failure(at(tried), Some(error), sync_ok_at.map(at)),
+        _ => sync_line,
+    };
     let _ = writeln!(text, "  last sync     {sync_line}");
     let maintained = maintenance.as_ref().and_then(|m| {
         let finished = m.get("finished_at")?.as_u64()?;
@@ -812,7 +815,7 @@ fn vm_status(
     ExitCode::SUCCESS
 }
 
-/// The last sync's line, with its failure and the last success when it failed.
+/// The last sync's line when it failed: when it was tried, why, and the last success.
 fn with_failure(line: String, error: Option<&str>, last_ok: Option<String>) -> String {
     match error {
         None => line,

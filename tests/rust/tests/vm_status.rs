@@ -61,3 +61,22 @@ fn the_last_sync_and_maintenance_are_shown() {
     assert!(out.contains("  last sync     2026-09-21T14:13:20Z · 2 repos, 1 conflict\n"), "{out}");
     assert!(out.contains("  maintenance   2026-09-21T15:13:20Z · had problems\n"), "{out}");
 }
+
+#[test]
+fn a_sync_that_failed_is_shown_with_the_last_one_that_succeeded() {
+    let system = vm();
+    system.put(
+        &format!("{STATE}/last-sync.json"),
+        r#"{"error":"example: could not fetch","finished_at":1790000000,"ok_at":1789990000,"repos":[{"detail":"","name":"a","status":"current"}],"tried_at":1790003600,"v":1}"#,
+    );
+    let out = status(&system);
+    assert!(
+        out.contains("  last sync     2026-09-21T15:13:20Z · failed: example: could not fetch (last success 2026-09-21T11:26:40Z)\n"),
+        "{out}"
+    );
+    let (mut json, mut err) = (Vec::new(), Vec::new());
+    devbox_cli::run_on(&system, ["devbox", "status", "--json"], &mut json, &mut err);
+    let json: serde_json::Value = serde_json::from_slice(&json).unwrap();
+    assert_eq!(json["sync"]["error"], "example: could not fetch", "{json}");
+    assert_eq!(json["sync"]["ok_at"], 1_789_990_000, "{json}");
+}
