@@ -9,7 +9,8 @@
 //!
 //! The pieces, in the order a command meets them:
 //!
-//! - [`Style`]: what this terminal can show, decided once by [`Style::detect`].
+//! - [`Style`]: what this terminal can show, decided once by [`Style::detect`]; the width is
+//!   asked again at every redraw when the program gives [`Ui::measure`] a way to ask.
 //! - [`Ui`]: one per process ([`install`] at the real entry, [`current`] everywhere else).
 //!   Tests and library calls that never install one get [`Style::PLAIN`], which draws nothing.
 //! - [`Ui::command`]: the whole command as one activity with an explanation; it appears only if
@@ -48,7 +49,8 @@ pub struct Style {
     pub live: bool,
     /// Braille spinners and box-drawing bars; plain ASCII otherwise.
     pub unicode: bool,
-    /// Columns the live region may use; its lines are cut to fit, so they never wrap.
+    /// Columns the live region may use; its lines are cut to fit, so they never wrap. With
+    /// [`Ui::measure`] this is only what is used when the terminal cannot be asked.
     pub width: usize,
 }
 
@@ -234,20 +236,84 @@ fn bar(style: Style, fraction: f64) -> String {
     )
 }
 
-/// Cuts `text` to `width` characters, ending it with `…` when something was cut.
+/// Below this many columns the live region is one line: the title and the time.
+pub const NARROW: usize = 30;
+
+/// The columns a character takes on a terminal: two for the wide ones (CJK, most emoji), one
+/// for the rest. An approximation of `wcwidth` that is right for what devbox prints.
+fn char_columns(c: char) -> usize {
+    let wide = matches!(
+        u32::from(c),
+        0x1100..=0x115F
+            | 0x2E80..=0x303E
+            | 0x3041..=0x33FF
+            | 0x3400..=0x4DBF
+            | 0x4E00..=0x9FFF
+            | 0xA000..=0xA4CF
+            | 0xAC00..=0xD7A3
+            | 0xF900..=0xFAFF
+            | 0xFE30..=0xFE4F
+            | 0xFF00..=0xFF60
+            | 0xFFE0..=0xFFE6
+            | 0x1F300..=0x1F64F
+            | 0x1F900..=0x1F9FF
+            | 0x20000..=0x3FFFD
+    );
+    if wide { 2 } else { 1 }
+}
+
+/// The columns `text` takes on a terminal, its ANSI escapes left out.
+#[must_use]
+pub fn columns(text: &str) -> usize {
+    let mut total = 0;
+    let mut chars = text.chars();
+    while let Some(c) = chars.next() {
+        if c == '\x1b' {
+            // CSI: ESC [ parameters, then a final letter.
+            for c in chars.by_ref() {
+                if c.is_ascii_alphabetic() {
+                    break;
+                }
+            }
+        } else if !c.is_control() {
+            total += char_columns(c);
+        }
+    }
+    total
+}
+
+/// The rows a line of `text` takes on a terminal `width` columns wide: one, or more when it
+/// wraps. A line exactly as wide as the terminal takes one row: the cursor waits at its end.
+#[must_use]
+pub fn rows(text: &str, width: usize) -> usize {
+    columns(text).div_ceil(width.max(1)).max(1)
+}
+
+/// Cuts `text` to `width` columns, ending it with `…` when something was cut.
 fn fit(text: &str, width: usize) -> String {
-    if text.chars().count() <= width {
+    if columns(text) <= width {
         return text.to_owned();
     }
-    let mut cut: String = text.chars().take(width.saturating_sub(1)).collect();
+    let mut cut = String::new();
+    let mut used = 0;
+    for c in text.chars() {
+        let wide = char_columns(c);
+        if used + wide + 1 > width {
+            break;
+        }
+        used += wide;
+        cut.push(c);
+    }
     cut.push('…');
     cut
 }
 
 /// The lines the live region shows for `status` after `elapsed`: the spinner, the title, the
 /// bar and the times; then the latest detail; then the explanation. Each fits `style.width`.
+/// Below [`NARROW`] columns, only the title and the time.
 #[must_use]
 pub fn status_lines(style: Style, status: &Status, elapsed: Duration) -> Vec<String> {
+    let narrow = style.width < NARROW;
     let width = style.width.saturating_sub(1);
     let frames: &[&str] = if style.unicode { &SPINNER } else { &SPINNER_ASCII };
     let tick = usize::try_from(elapsed.as_millis() / TICK.as_millis()).unwrap_or(0);
@@ -272,7 +338,9 @@ pub fn status_lines(style: Style, status: &Status, elapsed: Duration) -> Vec<Str
     // the line is cut as a whole.
     let elapsed_only = duration(elapsed);
     let fixed = |times: &str| 2 + step.chars().count() + 2 + times.chars().count();
-    let (show_bar, times) = if fraction.is_some() && width >= fixed(&times) + 8 + BAR + 2 {
+    let (show_bar, times) = if narrow {
+        (false, elapsed_only)
+    } else if fraction.is_some() && width >= fixed(&times) + 8 + BAR + 2 {
         (true, times)
     } else if width >= fixed(&times) + 8 {
         (false, times)
@@ -295,6 +363,9 @@ pub fn status_lines(style: Style, status: &Status, elapsed: Duration) -> Vec<Str
     }
     first.push_str(&paint(style, Tone::Dim, &times));
     let mut lines = vec![first];
+    if narrow {
+        return lines;
+    }
     let arrow = if style.unicode { "↳" } else { ">" };
     if let Some(detail) = status.detail.as_deref().filter(|detail| !detail.is_empty()) {
         lines.push(format!(
@@ -317,12 +388,18 @@ struct Live {
     started: Instant,
 }
 
+/// Asks the terminal how many columns it has; `None` when it cannot say.
+type Measure = Box<dyn Fn() -> Option<usize> + Send>;
+
 struct Inner {
     sink: Box<dyn Write + Send>,
     command: Option<Live>,
     task: Option<Live>,
-    /// Lines of the region on the screen now; the cursor is at the end of the last one.
+    /// Rows of the region on the screen now, counted at the width it was drawn with (a line
+    /// that wrapped counts every row it took); the cursor is at the end of the last one.
     drawn: usize,
+    /// Asked for the width at every redraw; without it, the style's width.
+    measure: Option<Measure>,
     /// Asked to stay off the screen: a question is on it, or a line is half written.
     hold: u32,
     held_since: Option<Instant>,
@@ -358,13 +435,20 @@ impl Inner {
         status_lines(style, &shown.status, now.duration_since(shown.started))
     }
 
+    /// `style` with the terminal's width now, when it can be asked.
+    fn measured(&self, style: Style) -> Style {
+        let width = self.measure.as_ref().and_then(|measure| measure()).filter(|width| *width > 0);
+        Style { width: width.unwrap_or(style.width), ..style }
+    }
+
     fn draw(&mut self, style: Style, now: Instant) {
+        let style = self.measured(style);
         let lines = self.lines(style, now);
         self.clear();
         if !lines.is_empty() {
             let _ = self.sink.write_all(lines.join("\n").as_bytes());
             let _ = self.sink.flush();
-            self.drawn = lines.len();
+            self.drawn = lines.iter().map(|line| rows(line, style.width)).sum();
         }
     }
 
@@ -415,6 +499,7 @@ impl Ui {
             command: None,
             task: None,
             drawn: 0,
+            measure: None,
             hold: 0,
             held_since: None,
             ticking: false,
@@ -424,6 +509,13 @@ impl Ui {
 
     fn lock(&self) -> MutexGuard<'_, Inner> {
         self.shared.inner.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Asks `columns` for the terminal's width at every redraw, so that a window resized or a
+    /// phone turned while a command runs is drawn at its new width. When it answers `None` (or
+    /// 0), the style's width is used.
+    pub fn measure(&self, columns: impl Fn() -> Option<usize> + Send + 'static) {
+        self.lock().measure = Some(Box::new(columns));
     }
 
     /// What this terminal shows.

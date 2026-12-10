@@ -123,3 +123,28 @@ fn sudo_that_does_not_make_root_is_not_tried_again() {
     let error = decide(&system, &["up"], &[]).expect_err("an error");
     assert!(error.starts_with("needs root: sudo ran devbox, but not as root"), "{error}");
 }
+
+#[test]
+fn through_sudo_the_width_is_still_the_terminal_s() {
+    let command = sudo(decide(&host(1000, true), &["up"], &["NO_COLOR"]));
+    let command = elevate::with_width(command, Some(38));
+    assert_eq!(command.args[0], "--preserve-env=COLUMNS,DEVBOX_ELEVATED,NO_COLOR");
+    assert!(command.env.contains(&("COLUMNS".to_owned(), "38".to_owned())), "{:?}", command.env);
+    // A stale COLUMNS of the user's gives way to the width the terminal says now.
+    let command = sudo(decide(&host(1000, true), &["up"], &["COLUMNS"]));
+    let command = elevate::with_width(command, Some(38));
+    assert_eq!(command.args[0], "--preserve-env=COLUMNS,DEVBOX_ELEVATED");
+    assert_eq!(command.env.iter().filter(|(name, _)| name == "COLUMNS").count(), 1);
+    // And the devbox sudo starts falls back on it when it cannot ask the terminal itself.
+    let style = devbox_core::ui::Style::detect(
+        "devbox",
+        &|name| (name == "COLUMNS").then(|| "38".to_owned()),
+        true,
+        true,
+        None,
+    );
+    assert_eq!(style.width, 38);
+    // Without a terminal to ask, nothing is added.
+    let plain = sudo(decide(&host(1000, true), &["up"], &[]));
+    assert_eq!(elevate::with_width(plain, None).env.len(), 1);
+}
