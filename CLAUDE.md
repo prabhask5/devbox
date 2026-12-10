@@ -119,6 +119,7 @@ A new dependency needs a reason of this kind, written here.
 | Go | `github.com/BurntSushi/toml` | config files |
 | Rust | `clap`, `serde`, `serde_json`, `toml`, `thiserror` | CLI, config, JSON output; the same majors as moi |
 | Rust | `argon2` | password hashing |
+| Rust | `rustix` (CLI only, `termios`) | the terminal's width (`tcgetwinsize`) without `unsafe`; the same crate moi uses for it, and the libraries stay without it |
 | Rust | nothing for HTTP or git | Incus over its socket with the standard library; GitHub through `curl`; git through `git`. Keeps TLS and an async runtime out of the binary and out of moi |
 | Rust (dev) | `proptest` | property tests on the stable toolchain |
 | Web | `preact`, `vite`, `typescript`, `vitest`, `@playwright/test` | the boot screen and its tests |

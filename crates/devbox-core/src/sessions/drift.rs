@@ -21,6 +21,8 @@ use crate::system::System;
 const RESCAN: u64 = 256 << 20;
 /// Growth of one path that counts as drift.
 const NOTICED: u64 = 64 << 20;
+/// What a Node install ships with itself in its `lib/node_modules`: Node's, not a global install.
+const WITH_NODE: [&str; 2] = ["npm", "corepack"];
 
 /// One thing that grew.
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
@@ -193,7 +195,17 @@ fn lists(system: &dyn System, home: &Path) -> BTreeMap<String, Vec<String>> {
     let npm_root = run_text(system, "npm", &["root", "-g"], 20).map(|t| PathBuf::from(t.trim()));
     let mut npm = Vec::new();
     for root in npm_root.into_iter().chain([home.join(".local/lib/node_modules")]) {
+        // `<prefix>/lib/node_modules` beside `<prefix>/bin/node` is a Node install's own (mise's,
+        // say), whose npm and corepack came with it.
+        let node_install = root.ends_with("lib/node_modules")
+            && root
+                .parent()
+                .and_then(Path::parent)
+                .is_some_and(|prefix| system.exists(&prefix.join("bin/node")));
         for name in system.read_dir(&root).unwrap_or_default() {
+            if node_install && WITH_NODE.contains(&name.as_str()) {
+                continue;
+            }
             if name.starts_with('@') {
                 npm.extend(
                     system
@@ -264,11 +276,12 @@ fn new_in_lists(
     for (kind, names) in now {
         let before = before.get(kind).cloned().unwrap_or_default();
         for name in names.iter().filter(|n| !before.contains(n) && !kept(n)) {
-            let grown = if kind == "npm -g" || kind == "pip --user" {
-                du(system, Path::new(name))
-            } else {
-                0
-            };
+            let sized = kind == "npm -g" || kind == "pip --user";
+            let grown = if sized { du(system, Path::new(name)) } else { 0 };
+            // An install too small to show as more than 0.0 GiB is not worth the owner's look.
+            if sized && crate::pool::gib(grown) == crate::pool::gib(0) {
+                continue;
+            }
             items.push(DriftItem {
                 kind: kind.clone(),
                 name: name.clone(),

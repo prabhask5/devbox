@@ -22,4 +22,5 @@ clap.workspace = true
 devbox-context.workspace = true
 devbox-core.workspace = true
 devbox-sync.workspace = true
+rustix.workspace = true
 serde_json.workspace = true
