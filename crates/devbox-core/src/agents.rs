@@ -724,7 +724,7 @@ fn hooks(system: &dyn System, setup: &Setup<'_>, done: &mut Applied) {
             before: &before,
             kits: if agent == "claude" { &kit_commands } else { &[] },
         };
-        match merge_hooks(system, &dir, &wanted, &merge) {
+        match merge_agent_hooks(system, &dir, &wanted, &merge) {
             Ok(merged) => {
                 if merged.changed {
                     done.changed.push(format!("registered devbox's hooks in {}", dir.display()));
@@ -757,7 +757,7 @@ fn hooks(system: &dyn System, setup: &Setup<'_>, done: &mut Applied) {
     }
 }
 
-/// What [`merge_hooks`] needs besides the hooks: whose entries are whose, and where files are.
+/// What [`merge_agent_hooks`] needs besides the hooks: whose entries are whose, and where files are.
 #[derive(Debug, Clone, Copy)]
 pub struct Merge<'a> {
     /// The owner's home: `~` and `$HOME` in a command.
@@ -771,7 +771,7 @@ pub struct Merge<'a> {
     pub kits: &'a [String],
 }
 
-/// What [`merge_hooks`] did.
+/// What [`merge_agent_hooks`] did.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Merged {
     /// Whether the file changed.
@@ -838,6 +838,25 @@ fn add_hook(hooks: &mut Value, hook: &Hook) {
     }
 }
 
+/// [`merge_agent_hooks`] as it was before kits' hooks could replace the owner's: the home is the
+/// folder above the agent's (`~/.claude/settings.json` is in `~`), and no entry is a kit's.
+/// Whether the file changed, and the commands devbox's entries now run.
+///
+/// # Errors
+///
+/// A file that is there and is not a JSON object, which is left as it is.
+pub fn merge_hooks(
+    system: &dyn System,
+    path: &Path,
+    wanted: &[Hook],
+    before: &[String],
+) -> Result<(bool, Vec<String>), String> {
+    let home = path.parent().and_then(Path::parent).unwrap_or_else(|| Path::new("/"));
+    let dotfiles = home.join("dotfiles");
+    let merge = Merge { home, dotfiles: &dotfiles, before, kits: &[] };
+    merge_agent_hooks(system, path, wanted, &merge).map(|merged| (merged.changed, merged.added))
+}
+
 /// Merges `wanted` into the hooks of the settings at `path` (Claude Code's and Codex's have the
 /// same shape: event, then `matcher` and `hooks`). An entry devbox added before
 /// (`merge.before`) that is no longer wanted goes (the caller does not want a hook whose program
@@ -851,7 +870,7 @@ fn add_hook(hooks: &mut Value, hook: &Hook) {
 /// # Errors
 ///
 /// A file that is there and is not a JSON object, which is left as it is.
-pub fn merge_hooks(
+pub fn merge_agent_hooks(
     system: &dyn System,
     path: &Path,
     wanted: &[Hook],
