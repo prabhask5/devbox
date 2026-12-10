@@ -335,6 +335,8 @@ pub struct DotfilesManifest {
     pub maintain: DotfilesMaintain,
     /// The Rex server's configuration.
     pub rex: DotfilesRex,
+    /// Limits for what sessions share, and drift (`devbox clean`).
+    pub clean: DotfilesClean,
 }
 
 /// Additions to the VM.
@@ -381,6 +383,62 @@ pub struct DotfilesAgents {
     /// Directory whose folders are agent skills, linked to where agents look for them.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub skills: Option<String>,
+    /// Parts of what devbox gives agents to leave out: the name of one of its skills, `qa`,
+    /// `instructions` (the machine instructions) or `sessions` (its session hooks).
+    #[serde(default)]
+    pub skip: Vec<String>,
+    /// The owner's own hooks, registered in each agent's settings next to devbox's.
+    #[serde(default)]
+    pub hooks: Vec<DotfilesHook>,
+}
+
+/// One hook of the owner's (`[[agents.hooks]]`).
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct DotfilesHook {
+    /// The agent's event, such as `PreToolUse` or `SessionStart`.
+    pub event: String,
+    /// What the event must match (for `PreToolUse`, the tool), absent for everything.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub matcher: Option<String>,
+    /// The program to run, in the dotfiles; it must be executable.
+    pub run: String,
+    /// Seconds the agent gives it.
+    #[serde(default = "hook_timeout")]
+    pub timeout: i64,
+}
+
+const fn hook_timeout() -> i64 {
+    60
+}
+
+/// How much what sessions share may hold, and what counts as drift (`devbox clean`). A size
+/// that is not given is worked out from the VM's disk.
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+pub struct DotfilesClean {
+    /// Docker's images and build cache, in GiB.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub docker_gib: Option<i64>,
+    /// `~/.cargo/registry` and `~/.cargo/git`, in GiB.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cargo_gib: Option<i64>,
+    /// `~/.cache`, in GiB.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cache_gib: Option<i64>,
+    /// pnpm's store, in GiB.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pnpm_gib: Option<i64>,
+    /// npm's cache (`~/.npm`), in GiB.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub npm_gib: Option<i64>,
+    /// The system journal, in MiB.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub journal_mib: Option<i64>,
+    /// Days a file in `/var/tmp` is kept after it was last used.
+    pub var_tmp_days: i64,
+    /// How much may grow outside cleanup and the limits before it is a health problem, in GiB.
+    pub drift_gib: i64,
+    /// Paths the owner keeps on purpose: never drift.
+    pub keep: Vec<String>,
 }
 
 /// Generated developer context.
@@ -640,6 +698,17 @@ const DOTFILES: Kind = Kind::Table(&[
         Kind::Table(&[
             Field::optional("instructions", string(&RELPATH)),
             Field::optional("skills", string(&RELPATH)),
+            Field::or("skip", Kind::List(&string(&NONEMPTY)), D::List(&[])),
+            Field::or(
+                "hooks",
+                Kind::List(&Kind::Table(&[
+                    Field::required("event", string(&NONEMPTY)),
+                    Field::optional("matcher", string(&NONEMPTY)),
+                    Field::required("run", string(&RELPATH)),
+                    Field::optional("timeout", Kind::Int { min: Some(1), max: Some(600) }),
+                ])),
+                D::List(&[]),
+            ),
         ]),
         D::Table,
     ),
@@ -699,6 +768,21 @@ const DOTFILES: Kind = Kind::Table(&[
         D::Table,
     ),
     Field::or("rex", Kind::Table(&[Field::optional("actions", string(&RELPATH))]), D::Table),
+    Field::or(
+        "clean",
+        Kind::Table(&[
+            Field::optional("docker_gib", Kind::Int { min: Some(1), max: Some(100_000) }),
+            Field::optional("cargo_gib", Kind::Int { min: Some(1), max: Some(100_000) }),
+            Field::optional("cache_gib", Kind::Int { min: Some(1), max: Some(100_000) }),
+            Field::optional("pnpm_gib", Kind::Int { min: Some(1), max: Some(100_000) }),
+            Field::optional("npm_gib", Kind::Int { min: Some(1), max: Some(100_000) }),
+            Field::optional("journal_mib", Kind::Int { min: Some(16), max: Some(100_000) }),
+            Field::or("var_tmp_days", Kind::Int { min: Some(1), max: Some(3650) }, D::Int(7)),
+            Field::or("drift_gib", Kind::Int { min: Some(1), max: Some(100_000) }, D::Int(2)),
+            Field::or("keep", Kind::List(&string(&NONEMPTY)), D::List(&[])),
+        ]),
+        D::Table,
+    ),
 ]);
 
 /// Parses the host config, `/etc/devbox/devbox.toml`. `name` is how messages refer to the file.

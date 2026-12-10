@@ -1,0 +1,228 @@
+//! In the VM: `devbox clean`, `devbox session`, `devbox agents` (ARCHITECTURE.md § Sessions).
+
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::process::ExitCode;
+
+use devbox_core::config::DotfilesManifest;
+use devbox_core::sessions::{self, CleanOptions};
+use devbox_core::system::System;
+
+/// What `devbox clean` was asked.
+#[allow(clippy::struct_excessive_bools)]
+pub struct Asked {
+    /// Say what would go; remove nothing.
+    pub dry_run: bool,
+    /// The worktrees that are ready to go.
+    pub worktrees: bool,
+    /// Run by the timer: nothing when switched off.
+    pub auto: bool,
+    /// Space is tight: halve the limits.
+    pub tight: bool,
+    /// Print JSON.
+    pub json: bool,
+    /// A path to mark as the owner's.
+    pub keep: Option<String>,
+}
+
+fn home(system: &dyn System) -> PathBuf {
+    PathBuf::from(system.env("HOME").filter(|h| !h.is_empty()).unwrap_or_else(|| "/".to_owned()))
+}
+
+/// The user's id, from `/proc/self/status`.
+fn uid(system: &dyn System) -> u32 {
+    system
+        .read(Path::new("/proc/self/status"))
+        .ok()
+        .and_then(|d| {
+            let text = String::from_utf8_lossy(&d).into_owned();
+            text.lines().find_map(|l| {
+                l.strip_prefix("Uid:")
+                    .and_then(|r| r.split_whitespace().next())
+                    .and_then(|u| u.parse().ok())
+            })
+        })
+        .unwrap_or(1000)
+}
+
+/// The options of a run, from the environment and the dotfiles.
+#[must_use]
+pub fn options(
+    system: &dyn System,
+    manifest: &DotfilesManifest,
+    dry_run: bool,
+    auto: bool,
+    tight: bool,
+) -> CleanOptions {
+    CleanOptions {
+        home: home(system),
+        cgroup_root: system
+            .env("DEVBOX_CGROUP_ROOT")
+            .filter(|p| !p.is_empty())
+            .map_or_else(|| PathBuf::from("/sys/fs/cgroup"), PathBuf::from),
+        uid: uid(system),
+        dry_run,
+        auto,
+        tight,
+        settings: manifest.clean.clone(),
+    }
+}
+
+/// `devbox clean`.
+pub fn run(
+    system: &dyn System,
+    manifest: &DotfilesManifest,
+    asked: &Asked,
+    stdout: &mut dyn Write,
+    stderr: &mut dyn Write,
+) -> ExitCode {
+    let home = home(system);
+    if let Some(path) = &asked.keep {
+        let path = path.replacen('~', &home.display().to_string(), 1);
+        let path = if Path::new(&path).is_absolute() {
+            path
+        } else {
+            system
+                .env("PWD")
+                .map_or(path.clone(), |pwd| Path::new(&pwd).join(&path).display().to_string())
+        };
+        let _ = system.create_dir_all(&home.join(".config/devbox"), 0o755);
+        if system
+            .append(&home.join(".config/devbox/keep"), format!("{path}\n").as_bytes(), 0o644)
+            .is_err()
+        {
+            let _ = writeln!(stderr, "devbox clean: ~/.config/devbox/keep could not be written");
+            return ExitCode::from(crate::EXIT_FAILED);
+        }
+        let _ = writeln!(stdout, "{path} is yours: it is never drift");
+        return ExitCode::SUCCESS;
+    }
+    if asked.worktrees {
+        return worktrees(system, &home, asked, stdout, stderr);
+    }
+    let report =
+        sessions::clean(system, &options(system, manifest, asked.dry_run, asked.auto, asked.tight));
+    if asked.json {
+        let _ = writeln!(stdout, "{}", serde_json::to_string(&report).unwrap_or_default());
+    } else {
+        let text = report.human();
+        let _ = write!(
+            stdout,
+            "{}",
+            if text.is_empty() { "nothing to clean\n".to_owned() } else { text }
+        );
+        if asked.dry_run {
+            for tree in sessions::ready_worktrees(system, &home.join("code")) {
+                let _ = writeln!(
+                    stdout,
+                    "worktree {} ({}, {}): ready to go, devbox clean --worktrees",
+                    tree.path,
+                    tree.why,
+                    devbox_core::pool::gib(tree.bytes)
+                );
+            }
+        }
+    }
+    if report.problems.is_empty() { ExitCode::SUCCESS } else { ExitCode::from(1) }
+}
+
+/// `devbox clean --worktrees`: the worktrees whose work is done, removed after one question.
+fn worktrees(
+    system: &dyn System,
+    home: &Path,
+    asked: &Asked,
+    stdout: &mut dyn Write,
+    stderr: &mut dyn Write,
+) -> ExitCode {
+    let ready = sessions::ready_worktrees(system, &home.join("code"));
+    if asked.json {
+        let _ = writeln!(stdout, "{}", serde_json::json!({"worktrees": ready, "v": 1}));
+    }
+    if ready.is_empty() {
+        if !asked.json {
+            let _ = writeln!(stdout, "no worktree is ready to go");
+        }
+        return ExitCode::SUCCESS;
+    }
+    if !asked.json {
+        for tree in &ready {
+            let _ = writeln!(
+                stdout,
+                "{}  {} ({}), {}",
+                tree.path,
+                tree.branch,
+                tree.why,
+                devbox_core::pool::gib(tree.bytes)
+            );
+        }
+    }
+    if asked.dry_run || asked.json {
+        return ExitCode::SUCCESS;
+    }
+    if !std::io::IsTerminal::is_terminal(&std::io::stdin()) {
+        let _ = writeln!(
+            stderr,
+            "devbox clean --worktrees asks before it removes anything, and there is no terminal to ask on"
+        );
+        return ExitCode::from(crate::EXIT_FAILED);
+    }
+    let _ = write!(
+        stderr,
+        "Remove these {} worktrees and their branches? Their work is merged; nothing in them is only there. [y/N] ",
+        ready.len()
+    );
+    let _ = stderr.flush();
+    let mut answer = String::new();
+    let _ = std::io::stdin().read_line(&mut answer);
+    if !matches!(answer.trim(), "y" | "Y" | "yes") {
+        let _ = writeln!(stdout, "nothing removed");
+        return ExitCode::SUCCESS;
+    }
+    let (gone, kept) = sessions::remove_worktrees(system, &ready);
+    for path in gone {
+        let _ = writeln!(stdout, "removed {path}");
+    }
+    for why in &kept {
+        let _ = writeln!(stdout, "kept {why}");
+    }
+    ExitCode::SUCCESS
+}
+
+/// `devbox session env`: the shell's variables, from `~/.bashrc`.
+pub fn env(system: &dyn System, stdout: &mut dyn Write) -> ExitCode {
+    let cwd = system.env("PWD").unwrap_or_default();
+    let _ = write!(stdout, "{}", sessions::env_lines(system, &home(system), &cwd));
+    ExitCode::SUCCESS
+}
+
+/// `devbox session hook <agent> start|end`, with the agent's JSON on standard input. It never
+/// fails the agent: whatever goes wrong, it exits 0 and says nothing.
+pub fn hook(system: &dyn System, agent: &str, end: bool, input: &[u8]) -> ExitCode {
+    let _ = sessions::hook(system, &home(system), agent, end, &sessions::HookInput::parse(input));
+    ExitCode::SUCCESS
+}
+
+/// `devbox agents`: what devbox gives every agent, brought up to date.
+pub fn agents(
+    system: &dyn System,
+    manifest: &DotfilesManifest,
+    stdout: &mut dyn Write,
+) -> ExitCode {
+    let home = home(system);
+    let dotfiles = system
+        .env("DEVBOX_DOTFILES")
+        .filter(|d| !d.is_empty())
+        .map_or_else(|| home.join("dotfiles"), PathBuf::from);
+    let context = manifest.context.dir.clone().unwrap_or_else(|| "context".to_owned());
+    let setup = devbox_core::agents::Setup {
+        home: &home,
+        dotfiles: &dotfiles,
+        agents: &manifest.agents,
+        context_dir: &context,
+    };
+    let applied = devbox_core::agents::apply(system, &setup);
+    for line in applied.changed.iter().chain(&applied.notes) {
+        let _ = writeln!(stdout, "   {line}");
+    }
+    ExitCode::SUCCESS
+}

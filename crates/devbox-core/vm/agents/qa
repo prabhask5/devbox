@@ -1,0 +1,287 @@
+#!/usr/bin/env python3
+"""Runs what a test environment needs, and makes sure it goes away again.
+
+  qa start <name> [--url U] [--stop CMD] [--for 2h] [--needs MB] -- <command...>
+  qa status            what runs, from every repository, with its memory
+  qa logs <name>       the end of its output
+  qa stop <name>       one thing of this repository
+  qa clean [--all]     everything this repository started, its browsers, .qa/ and .playwright-cli/
+
+`start` refuses when less than --needs MB of memory is free, runs the command in the background in
+the current directory and returns when it is ready: when --url answers or, with --stop, when the
+command has ended well (`docker compose up -d`). --stop is the command that undoes it. Whatever
+happens, it is stopped after --for (default 2h), with everything it started.
+
+devbox installs this command in every devbox VM. Each thing records the Rex terminal it was started
+from ($DEVBOX_SESSION), so that devbox's cleanup of that terminal also takes away what is left of it.
+"""
+
+import argparse
+import hashlib
+import json
+import os
+import re
+import shutil
+import signal
+import subprocess
+import sys
+import time
+import urllib.error
+import urllib.request
+from pathlib import Path
+
+STATE = Path(os.environ.get("XDG_STATE_HOME", Path.home() / ".local/state")) / "qa"
+
+
+def fail(why):
+    print(f"qa: {why}", file=sys.stderr)
+    sys.exit(1)
+
+
+def root():
+    """The repository (or worktree) this is run in: what one run of work owns."""
+    found = subprocess.run(["git", "rev-parse", "--show-toplevel"], capture_output=True, text=True)
+    return found.stdout.strip() if found.returncode == 0 else os.getcwd()
+
+
+def place(name, owner):
+    return STATE / f"{hashlib.sha256(owner.encode()).hexdigest()[:10]}-{name}"
+
+
+def read(thing):
+    try:
+        return json.loads((thing / "about.json").read_text())
+    except (OSError, ValueError):
+        return None
+
+
+def write(thing, about):
+    (thing / "about.new").write_text(json.dumps(about))
+    (thing / "about.new").rename(thing / "about.json")
+
+
+def processes():
+    """Every process that still runs: pid -> (process group, session, resident MB, start)."""
+    out = subprocess.run(["ps", "-eo", "pid=,pgid=,sid=,rss=,stat=,lstart="], capture_output=True, text=True).stdout
+    rows = (line.split(None, 5) for line in out.splitlines())
+    return {int(r[0]): (int(r[1]), int(r[2]), int(r[3]) // 1024, r[5].strip()) for r in rows if len(r) == 6 and r[4][0] != "Z"}
+
+
+def alive(about):
+    """Its keeper still runs, and is not another process that got its number since."""
+    now = processes().get(about.get("keeper"))
+    return bool(now) and now[3] == about.get("started")
+
+
+def things():
+    return [(t, about) for t in sorted(STATE.glob("*")) if (about := read(t))]
+
+
+def end_group(session):
+    """Ends a command and all it started: asked first, then not."""
+    for sign, patience in ((signal.SIGTERM, 10), (signal.SIGKILL, 2)):
+        until = time.monotonic() + patience
+        while True:
+            left = {p[0] for p in processes().values() if p[1] == session}
+            if not left:
+                return
+            if sign:
+                for group in left:
+                    try:
+                        os.killpg(group, sign)
+                    except (ProcessLookupError, PermissionError):
+                        pass
+                sign = None
+            if time.monotonic() > until:
+                break
+            time.sleep(0.2)
+
+
+def undo(thing, about):
+    """Stops the command, then runs --stop; the same for one that outlived its keeper."""
+    if about.get("session"):
+        end_group(about["session"])
+    if about["stop"] and Path(about["dir"]).is_dir():
+        with open(thing / "log", "a") as log:
+            subprocess.run(about["stop"], shell=True, cwd=about["dir"], stdout=log, stderr=log, timeout=180)
+
+
+def keep(thing):
+    """The keeper: runs the command and stays until it is told to stop or the time is up."""
+    about, stopping = read(thing), []
+    signal.signal(signal.SIGTERM, lambda *_: stopping.append(True))
+    # Wall-clock time, so that a VM that slept past the limit cleans up when it wakes.
+    until = time.time() + about["seconds"]
+    with open(thing / "log", "a") as log:
+        command = subprocess.Popen(
+            about["command"], cwd=about["dir"], stdin=subprocess.DEVNULL, stdout=log, stderr=log, start_new_session=True
+        )
+    about |= {"keeper": os.getpid(), "started": processes()[os.getpid()][3], "session": command.pid}
+    write(thing, about)
+    while not stopping and time.time() < until:
+        code = command.poll()
+        if code is not None and "code" not in about:
+            about["code"] = code
+            write(thing, about)
+        if code is not None and (code or not about["stop"]):
+            break  # it failed, or it was a server and is gone
+        time.sleep(0.2)
+    try:
+        undo(thing, about)
+    finally:
+        if about.get("code") and not stopping:
+            # Its output says why it failed; `start`, or the next one, takes it away.
+            write(thing, about | {"failed": True})
+        else:
+            shutil.rmtree(thing, ignore_errors=True)
+
+
+def seconds(text):
+    found = re.fullmatch(r"(\d+)([smh])", text)
+    if not found:
+        raise argparse.ArgumentTypeError("a time like 90s, 30m or 2h")
+    return int(found[1]) * {"s": 1, "m": 60, "h": 3600}[found[2]]
+
+
+def free_mb():
+    try:
+        found = re.search(r"MemAvailable:\s+(\d+)", Path("/proc/meminfo").read_text())
+        return int(found[1]) // 1024
+    except (OSError, TypeError):
+        return None
+
+
+def tail(thing, lines=40):
+    try:
+        return "\n".join((thing / "log").read_text(errors="replace").splitlines()[-lines:])
+    except OSError:
+        return ""
+
+
+def answers(url):
+    try:
+        urllib.request.urlopen(url, timeout=5).close()
+    except urllib.error.HTTPError as error:
+        return error.code < 500  # it is up, and wants a sign-in or another path
+    except (OSError, ValueError):
+        return False
+    return True
+
+
+def stop(thing, about):
+    if alive(about):
+        os.kill(about["keeper"], signal.SIGTERM)
+        until = time.monotonic() + 200
+        while thing.exists() and alive(about) and time.monotonic() < until:
+            time.sleep(0.1)
+    elif not about.get("failed"):
+        undo(thing, about)  # its keeper was killed, or the VM started anew
+    shutil.rmtree(thing, ignore_errors=True)
+
+
+def start(args):
+    if not re.fullmatch(r"[a-z0-9][a-z0-9-]*", args.name):
+        fail("a name is lowercase letters, digits and dashes")
+    command = args.command
+    if not command:
+        fail("no command: qa start <name> … -- <command>")
+    owner = root()
+    thing = place(args.name, owner)
+    old = read(thing)
+    if old and alive(old):
+        fail(f"{args.name} runs already: qa stop {args.name}")
+    if old:
+        stop(thing, old)
+    if args.url and answers(args.url):
+        fail(f"something else answers at {args.url} already: use another port, or stop it if it is yours (qa status)")
+    free = free_mb()
+    if free is not None and free < args.needs:
+        status(None)
+        fail(f"{args.name} needs {args.needs} MB and {free} MB is free: stop what is not needed any more")
+    thing.mkdir(parents=True)
+    about = {"name": args.name, "owner": owner, "dir": os.getcwd(), "command": command, "stop": args.stop, "seconds": args.for_}
+    if os.environ.get("DEVBOX_SESSION"):
+        about["terminal"] = os.environ["DEVBOX_SESSION"]
+    write(thing, about)
+    subprocess.Popen(
+        [sys.executable, __file__, "keep", str(thing)],
+        stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True,
+    )
+    began = time.monotonic()
+    while time.monotonic() - began < args.wait:
+        about = read(thing)
+        if about is None or about.get("failed"):
+            output = tail(thing)
+            shutil.rmtree(thing, ignore_errors=True)
+            fail(f"{args.name} ended instead of starting\n{output}".rstrip())
+        done = about.get("code") == 0 if args.stop else "session" in about and time.monotonic() - began > 1
+        if done and (not args.url or answers(args.url)):
+            print(f"{args.name} is up; qa clean stops it, or it stops by itself in {args.for_ // 60} min")
+            return
+        time.sleep(0.2)
+    output = tail(thing)
+    stop(thing, read(thing) or {"stop": args.stop, "dir": os.getcwd()})
+    fail(f"{args.name} was not ready after {args.wait} s and was stopped\n{output}")
+
+
+def status(_):
+    here, table = root(), processes()
+    for thing, about in things():
+        if not alive(about):
+            print(f"{about['name']}: left over in {about['dir']} (qa clean{'' if about['owner'] == here else ' --all'})")
+            continue
+        used = sum(p[2] for p in table.values() if p[1] == about.get("session"))
+        print(f"{about['name']}: {used} MB, {'here' if about['owner'] == here else about['owner']}: {' '.join(about['command'])}")
+    free = free_mb()
+    disk = shutil.disk_usage("/").free // 10**9
+    print(f"free: {'?' if free is None else free} MB of memory, {disk} GB of disk")
+
+
+def mine(name):
+    thing = place(name, root())
+    return thing, read(thing) or fail(f"there is no {name} here (qa status)")
+
+
+def clean(args):
+    here = root()
+    for thing, about in things():
+        if args.all or about["owner"] == here:
+            stop(thing, about)
+            print(f"stopped {about['name']}")
+    if shutil.which("playwright-cli"):
+        subprocess.run(["playwright-cli", "close-all"], cwd=here, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    for folder in (".qa", ".playwright-cli"):
+        shutil.rmtree(Path(here) / folder, ignore_errors=True)
+    status(None)
+
+
+def main():
+    if sys.argv[1:2] == ["keep"]:
+        return keep(Path(sys.argv[2]))
+    parser = argparse.ArgumentParser(prog="qa", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    commands = parser.add_subparsers(required=True, metavar="command")
+    one = commands.add_parser("start")
+    one.add_argument("name")
+    one.add_argument("--url")
+    one.add_argument("--stop", default="")
+    one.add_argument("--for", dest="for_", type=seconds, default="2h")
+    one.add_argument("--needs", type=int, default=400, metavar="MB")
+    one.add_argument("--wait", type=int, default=180, metavar="SECONDS")
+    one.set_defaults(run=start)
+    commands.add_parser("status").set_defaults(run=status)
+    for name, run in (("logs", lambda a: print(tail(mine(a.name)[0], 100))), ("stop", lambda a: stop(*mine(a.name)))):
+        one = commands.add_parser(name)
+        one.add_argument("name")
+        one.set_defaults(run=run)
+    one = commands.add_parser("clean")
+    one.add_argument("--all", action="store_true")
+    one.set_defaults(run=clean)
+    # argparse would give a command's own options to us, and ours to it.
+    given = sys.argv[1:]
+    cut = given.index("--") if "--" in given else len(given)
+    args = parser.parse_args(given[:cut])
+    args.command = given[cut + 1 :]
+    args.run(args)
+
+
+main()

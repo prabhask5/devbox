@@ -11,6 +11,8 @@ use std::path::PathBuf;
 pub mod alerts;
 pub mod awake;
 pub mod busy;
+pub mod clean;
+pub mod docker_proxy;
 pub mod elevate;
 pub mod maintain;
 pub mod wake;
@@ -149,6 +151,41 @@ enum Command {
         #[command(subcommand)]
         command: Option<AlertsCommand>,
     },
+    /// In the VM: remove what closed terminals left, hold shared caches to their limits, and
+    /// show what grew outside them
+    Clean {
+        /// Show what would go and why, and remove nothing
+        #[arg(long)]
+        dry_run: bool,
+        /// The worktrees whose branch is merged or gone and that hold nothing unsaved: list them,
+        /// and remove them after one question
+        #[arg(long)]
+        worktrees: bool,
+        /// Mark a path as yours: it is never drift
+        #[arg(long, value_name = "PATH", conflicts_with_all = ["dry_run", "worktrees"])]
+        keep: Option<String>,
+        /// Print the report as JSON
+        #[arg(long)]
+        json: bool,
+        /// Run as the timer does: nothing when cleanup is switched off
+        #[arg(long, hide = true)]
+        auto: bool,
+        /// Space is tight: halve every limit (the gateway, when the storage pool is nearly full)
+        #[arg(long, hide = true)]
+        tight: bool,
+    },
+    /// In the VM: what a terminal's shell and its agents' hooks call
+    #[command(hide = true)]
+    Session {
+        #[command(subcommand)]
+        command: SessionCommand,
+    },
+    /// In the VM: write the machine instructions, `qa`, the skills and the hooks for every agent
+    #[command(hide = true)]
+    Agents,
+    /// In the VM: the Docker socket of each terminal (devbox-docker-proxy.service runs this)
+    #[command(hide = true)]
+    DockerProxy,
     /// Refresh the developer context for AI agents
     Context {
         /// Commit the context to the dotfiles repository and push it
@@ -160,6 +197,19 @@ enum Command {
         /// Print the files instead of writing them
         #[arg(long)]
         print: bool,
+    },
+}
+
+#[derive(Subcommand)]
+enum SessionCommand {
+    /// The variables of this terminal, for the shell to evaluate
+    Env,
+    /// An agent's session hook: its JSON on standard input
+    Hook {
+        /// The agent: claude or codex
+        agent: String,
+        /// start or end
+        event: String,
     },
 }
 
@@ -398,6 +448,10 @@ impl Command {
                 ("Waking up", Some("Fixing the clock after sleep, then syncing your repositories"))
             }
             Self::Maintain { .. } => ("Maintaining the VM", None),
+            Self::Clean { json: false, keep: None, .. } => (
+                "Cleaning up after closed terminals",
+                Some("Measuring what sessions hold and what grew; a large directory takes a while"),
+            ),
             Self::Awake { action: Some(awake::Action::Stop { .. }), .. } => (
                 "Stopping",
                 Some("Asking the program to end, and ending it after five seconds if it has not"),
@@ -408,6 +462,10 @@ impl Command {
             | Self::Sync { .. }
             | Self::Context { .. }
             | Self::Busy { .. }
+            | Self::Clean { .. }
+            | Self::Session { .. }
+            | Self::Agents
+            | Self::DockerProxy
             | Self::Awake { action: None | Some(awake::Action::Keep { .. }), .. }
             | Self::Alerts { .. } => return None,
         })
@@ -529,7 +587,15 @@ fn locked_sync(
     report: &mut dyn FnMut(&Event),
 ) -> Result<Vec<devbox_sync::RepoResult>, devbox_sync::Error> {
     let _lock = wake::SyncLock::take(system, &options.state_dir);
-    let results = devbox_sync::sync(system, options, report)?;
+    let results = match devbox_sync::sync(system, options, report) {
+        Ok(results) => results,
+        Err(error) => {
+            if options.only.is_none() {
+                wake::save_failure(system, &options.state_dir, &error.to_string());
+            }
+            return Err(error);
+        }
+    };
     if options.only.is_none() {
         wake::save_results(system, &options.state_dir, &results);
     }
@@ -772,6 +838,13 @@ fn busy(
             "after_secs": secs(&manifest.alerts.awake),
             "again_secs": secs(&manifest.alerts.awake_again),
         });
+        // What the VM has to say about itself, for the gateway's health; absent when nothing.
+        let mut problems = devbox_core::sessions::problems(system, &home(system));
+        problems
+            .extend(wake::sync_problem(system, &devbox_sync::Options::from_env(system).state_dir));
+        if !problems.is_empty() {
+            answer["problems"] = serde_json::json!(problems);
+        }
         writeln!(stdout, "{answer}")
     } else {
         write!(stdout, "{}", found.human())
@@ -1278,6 +1351,37 @@ fn dispatch(
         Command::Wake { json, now } => wake(system, json, now, stdout, stderr),
         Command::Maintain { json, force } => maintain(system, json, force, stdout, stderr),
         Command::Alerts { command } => alerts(system, command.is_some(), stdout, stderr),
+        Command::Clean { dry_run, worktrees, keep, json, auto, tight } => {
+            let manifest = manifest(system, stderr);
+            let asked = clean::Asked { dry_run, worktrees, auto, tight, json, keep };
+            clean::run(system, &manifest, &asked, stdout, stderr)
+        }
+        Command::Session { command: SessionCommand::Env } => clean::env(system, stdout),
+        Command::Session { command: SessionCommand::Hook { agent, event } } => {
+            use std::io::{IsTerminal, Read};
+            let mut input = Vec::new();
+            if !std::io::stdin().is_terminal() {
+                let _ = std::io::stdin().take(1 << 20).read_to_end(&mut input);
+            }
+            clean::hook(system, &agent, event == "end", &input)
+        }
+        Command::Agents => {
+            let manifest = manifest(system, stderr);
+            clean::agents(system, &manifest, stdout)
+        }
+        Command::DockerProxy => {
+            let runtime =
+                system.env("XDG_RUNTIME_DIR").unwrap_or_else(|| "/run/user/1000".to_owned());
+            let paths =
+                docker_proxy::Paths::from_env(&runtime, system.env("DEVBOX_DOCKER_UPSTREAM"));
+            match docker_proxy::serve(&paths) {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(error) => {
+                    let _ = writeln!(stderr, "devbox docker-proxy: {error}");
+                    ExitCode::from(EXIT_FAILED)
+                }
+            }
+        }
         Command::Context { commit, no_ai, print } => {
             context(system, (commit, no_ai, print), stdout, stderr)
         }

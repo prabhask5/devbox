@@ -150,6 +150,9 @@ type BusyReport struct {
 	Busy     bool         `json:"busy"`
 	IdleSecs int64        `json:"idle_secs"`
 	Programs []Program    `json:"programs"` // nil from a devbox older than this gateway
+	// Problems the VM reports about itself while it runs: a session cleanup that failed, disk use
+	// that grew outside it, repositories that have not synced for a day. Health while it runs.
+	Problems []string     `json:"problems,omitempty"`
 	Reasons  []BusyReason `json:"reasons"`
 	V        int          `json:"v"`
 }

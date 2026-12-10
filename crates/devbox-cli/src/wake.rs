@@ -139,15 +139,140 @@ impl Drop for SyncLock<'_> {
     }
 }
 
-/// Keeps the results of a sync, for a `devbox wake` that waited for it.
+/// How long the VM has been awake since it booted, by `/proc/uptime` (a VM restored from its
+/// saved memory does not count the time it slept), and which boot that is.
+pub fn awake(system: &dyn System) -> Option<(u64, String)> {
+    let proc =
+        system.env("DEVBOX_PROC").filter(|p| !p.is_empty()).unwrap_or_else(|| "/proc".to_owned());
+    let proc = Path::new(&proc);
+    let uptime = String::from_utf8_lossy(&system.read(&proc.join("uptime")).ok()?).into_owned();
+    let secs = uptime.split_whitespace().next()?.split('.').next()?.parse().ok()?;
+    let boot = system
+        .read(&proc.join("sys/kernel/random/boot_id"))
+        .map_or_else(|_| String::new(), |b| String::from_utf8_lossy(&b).trim().to_owned());
+    Some((secs, boot))
+}
+
+fn last_sync(system: &dyn System, state_dir: &Path) -> Value {
+    system
+        .read(&state_dir.join("last-sync.json"))
+        .ok()
+        .and_then(|d| serde_json::from_slice(&d).ok())
+        .unwrap_or(Value::Null)
+}
+
+/// Keeps the results of a sync, for a `devbox wake` that waited for it and for `status`. A sync
+/// in which no repository failed is a success, and when it was is kept in awake time as well
+/// (`ok_awake`, `ok_boot`), so that a day without one is counted only while the VM is awake.
 pub fn save_results(system: &dyn System, state_dir: &Path, results: &[RepoResult]) {
     let finished_at = system.now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs());
     let repos: Vec<Value> = results
         .iter()
         .map(|r| json!({"detail": r.detail, "name": r.name, "status": r.status.as_str()}))
         .collect();
-    let data = json!({"finished_at": finished_at, "repos": repos, "v": VERSION}).to_string() + "\n";
-    let _ = system.write(&state_dir.join("last-sync.json"), data.as_bytes(), 0o644);
+    let failed = results.iter().find(|r| r.status == SyncStatus::Error);
+    let mut data = json!({"finished_at": finished_at, "repos": repos, "v": VERSION});
+    record_outcome(
+        system,
+        state_dir,
+        &mut data,
+        failed.map(|r| format!("{}: {}", r.name, r.detail)),
+        finished_at,
+    );
+    let _ = system.write(
+        &state_dir.join("last-sync.json"),
+        (data.to_string() + "\n").as_bytes(),
+        0o644,
+    );
+}
+
+/// Writes down a sync that could not run at all; the results of the last one stay.
+pub fn save_failure(system: &dyn System, state_dir: &Path, error: &str) {
+    let now = system.now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs());
+    let mut data = last_sync(system, state_dir);
+    if !data.is_object() {
+        data = json!({"repos": [], "v": VERSION});
+    }
+    record_outcome(system, state_dir, &mut data, Some(error.to_owned()), now);
+    let _ = system.create_dir_all(state_dir, 0o755);
+    let _ = system.write(
+        &state_dir.join("last-sync.json"),
+        (data.to_string() + "\n").as_bytes(),
+        0o644,
+    );
+}
+
+fn record_outcome(
+    system: &dyn System,
+    state_dir: &Path,
+    data: &mut Value,
+    error: Option<String>,
+    at: u64,
+) {
+    let before = last_sync(system, state_dir);
+    data["tried_at"] = json!(at);
+    match error {
+        None => {
+            data["ok_at"] = json!(at);
+            if let Some((secs, boot)) = awake(system) {
+                data["ok_awake"] = json!(secs);
+                data["ok_boot"] = json!(boot);
+            }
+        }
+        Some(error) => {
+            data["error"] = json!(error);
+            for key in ["ok_at", "ok_awake", "ok_boot"] {
+                if !before[key].is_null() {
+                    data[key] = before[key].clone();
+                }
+            }
+        }
+    }
+}
+
+/// How long the VM has been awake without a sync that succeeded. After a reboot only the awake
+/// time since it counts, so this is never more than the truth.
+#[must_use]
+pub fn awake_without_sync(system: &dyn System, state_dir: &Path) -> Option<u64> {
+    let (now, boot) = awake(system)?;
+    let last = last_sync(system, state_dir);
+    match (last["ok_awake"].as_u64(), last["ok_boot"].as_str()) {
+        (Some(then), Some(at)) if at == boot => Some(now.saturating_sub(then)),
+        _ => Some(now),
+    }
+}
+
+/// The health problem of a VM that has been awake for a day without a sync that succeeded.
+/// Its beginning is an interface: monitors match on it.
+#[must_use]
+pub fn sync_problem(system: &dyn System, state_dir: &Path) -> Option<String> {
+    let awake = awake_without_sync(system, state_dir)?;
+    if awake < 24 * 3600 {
+        return None;
+    }
+    let last = last_sync(system, state_dir);
+    let why = last["error"]
+        .as_str()
+        .filter(|_| last["tried_at"] != last["ok_at"])
+        .map(|e| format!(": {}", first_line(e, "")));
+    Some(format!(
+        "no sync has succeeded in {} h while the VM was awake{}",
+        awake / 3600,
+        why.unwrap_or_default()
+    ))
+}
+
+/// The last sync's outcome, for `status`: when it was tried, whether it succeeded, and the error.
+#[must_use]
+pub fn last_outcome(
+    system: &dyn System,
+    state_dir: &Path,
+) -> (Option<u64>, Option<u64>, Option<String>) {
+    let last = last_sync(system, state_dir);
+    let tried = last["tried_at"].as_u64().or_else(|| last["finished_at"].as_u64());
+    let ok = last["ok_at"].as_u64();
+    let error = last["error"].as_str().filter(|_| tried != ok).map(str::to_owned);
+    (tried, ok, error)
 }
 
 /// When the last sync ended, Unix seconds.
