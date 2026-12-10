@@ -16,6 +16,7 @@ This is a development VM that sleeps when idle (its memory is saved to disk) and
 - **Docker** only through the `DOCKER_HOST` this terminal was given: devbox marks what is made through it as this terminal's and removes it at the end. Docker runs without `sudo`, with Compose and Buildx.
 - **Nothing system-wide** unless you are asked: no `npm i -g`, `pip install --user`, `cargo install`, crontab lines or user services for the task at hand. Install into the project, or run with `npx`, `uvx`, `pipx run`.
 - Repositories are in `~/code`, one directory each, kept current by `devbox sync`. A sync that meets a conflict leaves the repository exactly as it was.
+- **`~/dotfiles` is devbox's copy** of the owner's dotfiles repository's default branch, which shells and agents read live. Never edit it, commit in it or switch its branch: every sync makes it that branch again, and what was not on GitHub is put aside, not used. To change the dotfiles, work in their clone in `~/code` (sync clones it there), on a branch, through a pull request; the change reaches `~/dotfiles` at the first sync after it is merged.
 
 ## Working here
 

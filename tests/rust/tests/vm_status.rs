@@ -105,3 +105,21 @@ fn kits_and_problems_of_the_dotfiles_are_shown_only_when_there_are_some() {
     assert_eq!(json["kits"][1]["problem"], "it has not been fetched yet");
     assert_eq!(json["dotfiles"]["problems"][1], "gitconfig: git cannot read it");
 }
+
+/// What a sync kept from `~/dotfiles` before making it the default branch again is named, with
+/// the command that shows it, for the 30 days it is kept; without it nothing changes.
+#[test]
+fn what_a_sync_kept_from_the_dotfiles_is_named_with_its_command() {
+    let system = vm();
+    let before = status(&system);
+    assert!(!before.contains("dotfiles"), "{before}");
+    let line = "~/dotfiles, 2026-12-10T03:00:00Z: kept 1 local commit in refs/devbox-sync/backup-1790000000 (`git -C ~/dotfiles log -p refs/devbox-sync/backup-1790000000`)";
+    system.put(&format!("{STATE}/dotfiles-kept.txt"), format!("1790000000\t{line}\n"));
+    let out = status(&system);
+    assert!(out.ends_with(&format!("  dotfiles      {line}\n")), "{out}");
+    let (mut json, mut err) = (Vec::new(), Vec::new());
+    let code = devbox_cli::run_on(&system, ["devbox", "status", "--json"], &mut json, &mut err);
+    assert_eq!(code, ExitCode::SUCCESS);
+    let json: serde_json::Value = serde_json::from_slice(&json).unwrap();
+    assert_eq!(json["dotfiles"]["kept"][0], line);
+}

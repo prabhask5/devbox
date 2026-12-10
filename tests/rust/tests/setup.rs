@@ -1193,9 +1193,15 @@ fn what_waits_for_up_and_hooks_that_run_nothing_are_said_with_the_command() {
     system.put("/etc/devbox/devbox.toml", &config);
     let waiting = "packages to install: ripgrep, fd-find";
     let broken = "~/.claude/settings.json: the Stop hook ~/dotfiles/hooks/stop.sh runs /home/dev/dotfiles/hooks/stop.sh, which is not there";
+    let kept = "~/dotfiles, 2026-09-21T13:20:00Z: kept 2 files not on GitHub in ~/.local/state/devbox/dotfiles-kept/1790000000.tar.gz (`tar -tzvf ~/.local/state/devbox/dotfiles-kept/1790000000.tar.gz`)";
     system.incus(|incus| {
         let vm = incus.instances.get_mut("devbox").unwrap();
-        for (file, text) in [("dotfiles-waiting", waiting), ("broken-hooks", broken)] {
+        let kept_record = format!("1790000000\t{kept}");
+        for (file, text) in [
+            ("dotfiles-waiting", waiting),
+            ("broken-hooks", broken),
+            ("dotfiles-kept.txt", kept_record.as_str()),
+        ] {
             vm.files.insert(
                 format!("/home/dev/.local/state/devbox/{file}"),
                 devbox_core::fake::PushedFile {
@@ -1213,7 +1219,7 @@ fn what_waits_for_up_and_hooks_that_run_nothing_are_said_with_the_command() {
     });
 
     let (_, out, _) = devbox(&system, &["status"]);
-    assert!(out.contains(&format!("  Dotfiles    {url}\n              ✗ waits for the server: {waiting}; `devbox up --dotfiles {url}` applies it\n")), "{out}");
+    assert!(out.contains(&format!("  Dotfiles    {url}\n              ✗ waits for the server: {waiting}; `devbox up --dotfiles {url}` applies it\n              {kept}\n")), "{out}");
     assert!(out.contains(&format!("  Hooks       ✗ {broken}\n              in the VM, `devbox agents --remove-broken-hooks` takes them out")), "{out}");
 
     let (_, out, _) = devbox(&system, &["doctor"]);
@@ -1232,15 +1238,14 @@ fn doctor_checks_every_part_and_says_how_to_fix_what_fails() {
     golden("doctor-healthy.json", &out);
 
     // Things go wrong: the VM starts with the host again, the SSH host has no DNS record,
-    // the dotfiles have work that is not pushed, the context timer is off, and agents have
+    // ~/dotfiles is on another branch with files and a commit GitHub does not have, the context timer is off, and agents have
     // neither their sign-ins, an author nor Docker.
     system.incus(|incus| {
         let vm = incus.instances.get_mut("devbox").unwrap();
         vm.config.insert("boot.autostart".to_owned(), "true".to_owned());
         incus.inside = Some(Box::new(|_: &[String]| {
             let report = VM_FINE
-                .replace("dotfiles=0 0", "dotfiles=2 1")
-                .replace("dotfiles_behind=0", "dotfiles_behind=3")
+                .replace("dotfiles_mirror=main main 0 0 0", "dotfiles_mirror=main fix 1 3 2")
                 .replace("agent_rules=yes", "agent_rules=no")
                 .replace("login_claude=yes", "login_claude=no")
                 .replace("github=yes", "github=no")
@@ -1292,7 +1297,6 @@ fn doctor_checks_every_part_and_says_how_to_fix_what_fails() {
             "docker",
             "browser",
             "dotfiles",
-            "dotfiles-current",
             "agent-rules"
         ]
     );

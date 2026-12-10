@@ -175,16 +175,10 @@
       "title": "The developer context has been written"
     },
     {
-      "detail": "0 uncommitted file(s), 0 unpushed commit(s)",
+      "detail": "on main, as on GitHub",
       "id": "dotfiles",
       "result": "ok",
-      "title": "The dotfiles are committed and pushed"
-    },
-    {
-      "detail": "0 commit(s) behind",
-      "id": "dotfiles-current",
-      "result": "ok",
-      "title": "The dotfiles in the VM are the newest"
+      "title": "~/dotfiles is the dotfiles repository's default branch"
     },
     {
       "detail": "from the dotfiles",
