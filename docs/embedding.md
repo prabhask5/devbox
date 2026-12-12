@@ -76,8 +76,9 @@ The crates are versioned on their own, apart from devbox's releases. While they 
 | `ssh::Ban` (`address`, `until`, `after`, `house`; `sentence()`), `ssh::bans(sys, &Paths)`, `ssh::unban(sys, &SshOptions, address) -> UnbanReport` | the gateway's bans; lifting one through `ssh-unban.json` |
 | `Paths::ssh_host_file()`, `Paths::ssh_unban()`; `files::ssh_host(config)` | `/etc/devbox/ssh-host.json` (written by `up`, removed by `down`) and `/etc/devbox/ssh-unban.json` |
 | `FakeSystem::meanwhile(f)` | what another process does while a command on the fake machine sleeps |
+| `sessions::npm_leftovers(sys, modules)`, `CleanReport::npm_leftovers` | npm's staging directories left by an install that stopped partway, which the cleanup removes (`clean --json` has `npm_leftovers` only when it removed some) |
 
-`status --json` has `gateway.ssh.bannedAddresses` from a gateway of this release; `status` adds a line per banned address. `doctor` adds the check `ssh-bans` and one `ssh-key-<fingerprint>` per key while the gateway's SSH server is on. `up` writes `ssh-host.json` (one more line in its plan on a host that has none). `/__devbox/status`'s `ssh` has `bannedAddresses`.
+Agents that went missing: `up`'s plan puts back the agents that do not run in a running VM (`+ agents: put back …`), `doctor`'s `agent-<name>` checks that each runs, and `doctor_fix` names `moi devbox …` under moi and says a check a fix did not fix. A struct literal of `CleanReport` needs `npm_leftovers`. `status --json` has `gateway.ssh.bannedAddresses` from a gateway of this release; `status` adds a line per banned address. `doctor` adds the check `ssh-bans` and one `ssh-key-<fingerprint>` per key while the gateway's SSH server is on. `up` writes `ssh-host.json` (one more line in its plan on a host that has none). `/__devbox/status`'s `ssh` has `bannedAddresses`.
 
 **0.9.10** (nothing the owner has to work out alone). Nothing was removed or changed; a struct literal of `SshStatusReport` needs the new fields.
 
