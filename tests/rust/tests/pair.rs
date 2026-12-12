@@ -152,6 +152,22 @@ fn an_entry_the_gateway_refuses_is_said_so() {
     assert_eq!(code, ExitCode::SUCCESS, "{out}");
     assert!(out.contains("✓ Rex can reach: the devbox (dev@)\n"), "{out}");
     assert!(out.contains("✗ The gateway does not let this key reach this server (host@): `devbox doctor` says why\n"), "{out}");
+
+    // `doctor` asks the gateway about each key, for each entry it may use, and says which fail.
+    let asked = gateway(&system, PHONE_KEY, &["dev"]);
+    let (_, json, _) = devbox(&system, &["doctor", "--json"]);
+    let report: serde_json::Value = serde_json::from_str(&json).unwrap();
+    let check = report["checks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|check| {
+            check["title"] == "The key phone may reach the devbox (dev@), this server (host@)"
+        })
+        .unwrap_or_else(|| panic!("no check of the phone's key in:\n{json}"));
+    assert_eq!(check["result"], "fail", "{check}");
+    assert_eq!(check["detail"], "the gateway does not let it reach this server (host@)", "{check}");
+    assert!(asked.lock().unwrap().contains(&format!("host {PHONE_KEY}")));
 }
 
 /// Without anyone to ask, and with the host shell off: the devbox only, from a phone. `ssh keys

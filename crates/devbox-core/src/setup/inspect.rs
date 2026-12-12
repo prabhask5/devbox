@@ -1699,12 +1699,9 @@ fn host_shell_checks(system: &dyn System, paths: &Paths, config: &Value, checks:
 /// No address is banned from the gateway's SSH server; the house's own address never should be.
 fn ban_checks(system: &dyn System, config: &Value, checks: &mut Checks) {
     let title = "No address is banned from the gateway's SSH server";
+    // A gateway that is not running, or from before bans were reported, says nothing here: the
+    // gateway's own checks say so.
     let Some(bans) = gateway_status(system, config).as_ref().and_then(super::ssh::bans_in) else {
-        checks.skip(
-            "ssh-bans",
-            title,
-            "the gateway does not say: it is not running, or older than this devbox",
-        );
         return;
     };
     if bans.is_empty() {
@@ -1748,6 +1745,7 @@ fn key_checks(system: &dyn System, paths: &Paths, checks: &mut Checks) {
         let id = format!("ssh-key-{}", key.fingerprint.trim_start_matches("SHA256:"));
         let mut refused = Vec::new();
         let mut unknown = None;
+        let mut tested = 0;
         for entry in &entries {
             let Some(public) = ssh::public_key(system, paths, entry.list, &key.fingerprint) else {
                 continue;
@@ -1755,11 +1753,17 @@ fn key_checks(system: &dyn System, paths: &Paths, checks: &mut Checks) {
             if entry.list == KeyList::Host && !place.host_shell {
                 continue;
             }
+            tested += 1;
             match probe(system, paths, &entry.user, &public) {
                 Probe::Accepted => {}
                 Probe::Refused => refused.push(format!("{} ({}@)", entry.label, entry.user)),
                 Probe::Unknown { why } => unknown = Some(why),
             }
+        }
+        // Only what was asked of the gateway is said: a key whose line cannot be read again
+        // was not tested, and is no line of its own.
+        if tested == 0 {
+            continue;
         }
         match (refused.is_empty(), unknown) {
             (false, _) => checks.add(
