@@ -47,8 +47,16 @@ impl System for Machine {
         let args: Vec<&str> = command.args.iter().map(String::as_str).collect();
         Ok(match (command.program.as_str(), args.as_slice()) {
             ("gh", _) => return Err(io::Error::new(io::ErrorKind::NotFound, "no gh here")),
-            ("curl", _) => ok(r#"[{"name": "site", "owner": {"login": "dev"}, "archived": false,
-                     "ssh_url": "git@github.com:dev/site.git", "clone_url": "https://github.com/dev/site.git"}]"#),
+            // GitHub as curl shows it: what is left of the allowance, then the list, with its
+            // status line and headers when asked with `--include`.
+            ("curl", [.., url]) if url.ends_with("/rate_limit") => ok(
+                r#"{"resources": {"core": {"limit": 5000, "remaining": 4990, "reset": 1790024700}}}"#,
+            ),
+            ("curl", [.., "--include", _, _, _, _, _]) => ok(concat!(
+                "HTTP/2 200\r\netag: \"FAKE\"\r\n\r\n",
+                r#"[{"name": "site", "owner": {"login": "dev"}, "archived": false,
+                     "ssh_url": "git@github.com:dev/site.git", "clone_url": "https://github.com/dev/site.git"}]"#
+            )),
             ("ssh-keyscan", _) => ok(HOST_KEY),
             ("git", ["clone", "--quiet", url, _]) if url.starts_with("git@") && !self.ssh_works => {
                 failed(
@@ -167,16 +175,26 @@ fn git_can_never_stop_to_ask_and_the_token_is_never_on_a_command_line() {
             assert!(!arg.contains(TOKEN), "{} {:?}", command.program, command.args);
         }
     }
-    // curl reads it from its standard input, with a deadline.
-    let curl = &m.ran("curl")[0];
+    // curl reads it from its standard input, with a deadline: for what is left of the
+    // allowance, then for the list.
+    let curls = m.ran("curl");
+    let urls: Vec<&str> = curls.iter().map(|c| c.args.last().unwrap().as_str()).collect();
     assert_eq!(
-        curl.args.last().unwrap(),
-        "https://api.github.com/user/repos?affiliation=owner&per_page=100&page=1"
+        urls,
+        [
+            "https://api.github.com/rate_limit",
+            "https://api.github.com/user/repos?affiliation=owner&per_page=100&page=1"
+        ]
     );
-    assert!(curl.args.windows(2).any(|pair| pair == ["--config", "-"]));
-    let config = String::from_utf8(curl.stdin.clone().unwrap()).unwrap();
-    assert!(config.contains(&format!("header = \"Authorization: Bearer {TOKEN}\"")), "{config}");
-    assert!(curl.timeout.is_some());
+    for curl in &curls {
+        assert!(curl.args.windows(2).any(|pair| pair == ["--config", "-"]));
+        let config = String::from_utf8(curl.stdin.clone().unwrap()).unwrap();
+        assert!(
+            config.contains(&format!("header = \"Authorization: Bearer {TOKEN}\"")),
+            "{config}"
+        );
+        assert!(curl.timeout.is_some());
+    }
 
     // SSH failed, so HTTPS was tried, with the token in that one git's environment only.
     let clones = m.ran("git");
