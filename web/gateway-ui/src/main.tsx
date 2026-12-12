@@ -33,6 +33,9 @@ function skip() {
   });
 }
 
+// Asks for a wake: the Wake it and Try again buttons. A reload would not do for Try again, since
+// the gateway takes a reload no person made (no Sec-Fetch-User, as WebKit sends none) for the
+// browser's own and does not wake for it.
 function wake() {
   void fetch("/__devbox/wake", {
     method: "POST",
@@ -54,9 +57,7 @@ function draw() {
       onSkip={skip}
       onWake={wake}
       followed={followed}
-      onRetry={() => {
-        location.reload();
-      }}
+      onRetry={wake}
     />,
     root,
   );
