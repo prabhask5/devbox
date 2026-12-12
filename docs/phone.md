@@ -15,8 +15,7 @@ In Rex, add a server with the values the end of `sudo devbox up` and `sudo devbo
     Host  devbox.example.com    Port  22    User  dev
 ```
 
-On the server, `sudo devbox ssh keys pair` shows a QR code: scan it with the phone, paste the key
-Rex gives with *Copy Public Key*, and send. The link works once, for ten minutes ([ssh.md](ssh.md)). Rex has no link or QR code for adding a server, so that entry is typed.
+On the server, `sudo devbox pair` asks what the phone should reach and shows a QR code: scan it with the phone, paste the key Rex gives with *Copy Public Key*, and send. The link works once, for ten minutes; the page then shows each server to add, with copy buttons ([rex.md](rex.md)). Rex has no link or QR code for adding a server, so that entry is typed.
 
 ## The server's own shell
 

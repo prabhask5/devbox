@@ -61,6 +61,24 @@ Besides the standard library: `serde`, `serde_json`, `toml`, `thiserror` and `ar
 
 The crates are versioned on their own, apart from devbox's releases. While they are `0.x`, a minor version may break the API: pin `devbox-core = "0.<minor>"`. Breaking changes are named in the release notes.
 
+**0.9.11** (`devbox pair`, and a ban that never locks the house out). `commands::Keys::Remove` changed from `Remove(which)` to `Remove { which, from }` (`from: None` asks when the key is in both lists, and takes it from both without a terminal); a struct literal of `SshKey` needs `reaches`. Nothing else was removed or changed.
+
+| Added | |
+|---|---|
+| `commands::pair(&Front, &PairAsk, &mut dyn UpExtras, json, out)`, `PairAsk { to, device, name }`, `PairReport`, `PairedEntry` | `devbox pair`: the two questions (what to reach, which device), the host shell turned on through `commands::up` (with the embedder's extras) when it is off and asked for, the QR code or the computer's block, the key into every list chosen, each entry tested through the gateway, and the wait for the first login. `ssh keys pair` runs it |
+| `commands::ssh_unban(&Front, address, json, out)`, `commands::ssh_bans(&Front) -> Option<Vec<Ban>>` | `devbox ssh unban`; the addresses banned now, `None` when the gateway cannot be asked |
+| `devbox_core::setup::pair` | the module: `Reach` (`Devbox`, `Server`, `Both`; `parse`, `word`, `lists`, `of`), `Device` (`Phone`, `Computer`), `Place` and `place(sys, &Paths)`, `Entry` and `entries(&Place, Reach)`, `named`, `open` (the link with its entries), `let_in`, `Probe` (`Accepted`, `Refused`, `Unknown { why }`) and `probe(sys, &Paths, user, key)`, `first_login`, `FIRST_LOGIN_WITHIN`, `computer_block(url, &[Entry], host_key)`, `tested` |
+| `ssh::KeyList` (`Vm`, `Host`; `ALL`, `path`, `reaches`), `SshKey::reaches` | the two lists of keys; where a key may go (`devbox`, `server`) |
+| `ssh::keys` lists every key | both lists, each key once, the VM's first; `--json` has `reaches` for each |
+| `ssh::lists_with`, `ssh::remove_from_lists`, `ssh::public_key`, `ssh::reaches`, `ssh::last_used` | the lists that have a key; removal from the lists chosen; a key's line by its fingerprint; where it may go; when it last logged in |
+| `ssh::pair_with(sys, &SshOptions, name, device, entries)`, `ssh::pair_key` | `pair` with the device and the entries the page shows; the wait for the key, without letting it in |
+| `ssh::gateway_host_key(sys, &Paths)` | the gateway's SSH host key, `type base64` |
+| `ssh::Ban` (`address`, `until`, `after`, `house`; `sentence()`), `ssh::bans(sys, &Paths)`, `ssh::unban(sys, &SshOptions, address) -> UnbanReport` | the gateway's bans; lifting one through `ssh-unban.json` |
+| `Paths::ssh_host_file()`, `Paths::ssh_unban()`; `files::ssh_host(config)` | `/etc/devbox/ssh-host.json` (written by `up`, removed by `down`) and `/etc/devbox/ssh-unban.json` |
+| `FakeSystem::meanwhile(f)` | what another process does while a command on the fake machine sleeps |
+
+`status --json` has `gateway.ssh.bannedAddresses` from a gateway of this release; `status` adds a line per banned address. `doctor` adds the check `ssh-bans` and one `ssh-key-<fingerprint>` per key while the gateway's SSH server is on. `up` writes `ssh-host.json` (one more line in its plan on a host that has none). `/__devbox/status`'s `ssh` has `bannedAddresses`.
+
 **0.9.10** (nothing the owner has to work out alone). Nothing was removed or changed; a struct literal of `SshStatusReport` needs the new fields.
 
 | Added | |
