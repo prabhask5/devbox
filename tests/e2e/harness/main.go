@@ -350,7 +350,7 @@ func run(ctx context.Context, controlAddr, codeAddr string) error {
 		}
 		_, _ = io.WriteString(w, "ok")
 	})
-	// POST /pair?token=<t>&name=<n>: what `devbox ssh keys pair` writes for the gateway, a link
+	// POST /pair?token=<t>&name=<n>: what `devbox pair` writes for the gateway, a link
 	// that works for ten minutes. GET /pair-received: what the gateway kept of the key it got.
 	control.HandleFunc("POST /pair", func(w http.ResponseWriter, r *http.Request) {
 		sum := sha256.Sum256([]byte(r.URL.Query().Get("token")))

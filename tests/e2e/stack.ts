@@ -31,7 +31,7 @@ export async function incus(request: APIRequestContext): Promise<IncusState> {
   return (await (await request.get(`${CONTROL}/incus`)).json()) as IncusState;
 }
 
-/** Plays `devbox ssh keys pair`: a pairing link with this token, for a key named `name`. */
+/** Plays `devbox pair`: a pairing link with this token, for a key named `name`. */
 export async function pair(request: APIRequestContext, token: string, name: string): Promise<void> {
   const response = await request.post(`${CONTROL}/pair`, { params: { token, name } });
   if (!response.ok()) throw new Error(`pair: ${await response.text()}`);

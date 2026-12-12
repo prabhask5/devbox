@@ -1,3 +1,4 @@
-NAME               TYPE     FINGERPRINT                                         PAIRED      LAST USED
-Ada's MacBook Pro  ED25519  SHA256:laptopFAKEFAKEFAKE                           2026-09-22  2026-09-21T15:13:20Z
-build server       RSA      SHA256:serverFAKEFAKE                               2026-09-23  never
+NAME               TYPE     FINGERPRINT                                         REACHES  PAIRED      LAST USED
+Ada's MacBook Pro  ED25519  SHA256:laptopFAKEFAKEFAKE                           devbox   2026-09-22  2026-09-21T15:13:20Z
+build server       RSA      SHA256:serverFAKEFAKE                               devbox   2026-09-23  never
+REACHES: devbox is the VM, server this server's own shell (host@).

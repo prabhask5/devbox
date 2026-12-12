@@ -42,6 +42,7 @@ GitHub token (not shown; Enter to go on without):
  8. Host config
     ~ replace /etc/devbox/devbox.toml: code.example.com → devbox (10.77.0.10)
     up to date: /etc/devbox/gateway.toml
+    up to date: /etc/devbox/ssh-host.json
     up to date: /etc/devbox/ntfy.toml (pushes to your phone through https://ntfy.sh)
  9. Gateway
     up to date: /etc/systemd/system/devbox-gateway.service

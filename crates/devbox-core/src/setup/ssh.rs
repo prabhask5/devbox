@@ -534,7 +534,7 @@ pub fn remove_from_lists(
     }
     if removed.is_empty() {
         return fail(format!(
-            "no key is named {which} or has that fingerprint there: `devbox ssh keys` lists them."
+            "no key is named {which} or has that fingerprint: `devbox ssh keys` lists them."
         ));
     }
     Ok(SshKeyChange { v: 1, change: "removed".to_owned(), keys: removed })

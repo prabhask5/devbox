@@ -16,6 +16,7 @@
  7. Host config
     up to date: /etc/devbox/devbox.toml
     up to date: /etc/devbox/gateway.toml
+    up to date: /etc/devbox/ssh-host.json
     up to date: /etc/devbox/ntfy.toml (pushes to your phone through https://ntfy.sh)
  8. Gateway
     up to date: /etc/systemd/system/devbox-gateway.service
@@ -45,8 +46,7 @@ Your devbox
   SSH      devbox.example.com
   Repos    not cloned or synced: there is no GitHub token. `sudo devbox up` on a terminal asks for one
 
-  A computer   sudo devbox ssh connect      one block to paste there: then `ssh devbox`
-  The phone    sudo devbox ssh keys pair    a QR code to scan: Rex's key goes in by itself
+  A phone or a computer   sudo devbox pair   a QR code to scan, or one block to paste: its key goes in by itself
 
   The VM, in the Rex app: add a server
     Host  devbox.example.com    Port  22    User  dev
