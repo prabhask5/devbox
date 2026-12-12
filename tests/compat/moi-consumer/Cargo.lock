@@ -357,6 +357,7 @@ name = "devbox-sync"
 version = "0.9.11"
 dependencies = [
  "devbox-core",
+ "serde_json",
  "thiserror",
 ]
 
