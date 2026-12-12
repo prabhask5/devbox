@@ -139,6 +139,9 @@ pub struct CleanReport {
     pub freed: u64,
     /// What failed. A skipped item is not here.
     pub problems: Vec<String>,
+    /// npm's staging directories, left by a global install that stopped partway, removed.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub npm_leftovers: Vec<Removed>,
 }
 
 impl CleanReport {
@@ -146,6 +149,7 @@ impl CleanReport {
     #[must_use]
     pub fn worth_saying(&self) -> bool {
         self.freed > 0
+            || !self.npm_leftovers.is_empty()
             || !self.problems.is_empty()
             || !self.drift.items.is_empty()
             || self.sessions.iter().any(|s| s.state != "cleaned" && s.holds > 0)
@@ -204,7 +208,7 @@ impl CleanReport {
                 let _ = writeln!(out, "terminal {short}: kept {kept}");
             }
         }
-        for removed in &self.records {
+        for removed in self.records.iter().chain(&self.npm_leftovers) {
             let _ = writeln!(out, "{verb} {} {}", removed.what, removed.name);
         }
         for cap in &self.caps {
@@ -317,6 +321,54 @@ pub(super) fn entries(
     (total, found)
 }
 
+/// npm's staging directories in the agents' prefix: `.<name>-XXXXXXXX`, at the top of
+/// `lib/node_modules` or in a scope (`@openai/.codex-TQiprg2w`). npm makes one for each package
+/// it installs and renames it into place; one that is left is from an install that stopped
+/// partway, and is never a package.
+#[must_use]
+pub fn npm_leftovers(system: &dyn System, modules: &Path) -> Vec<PathBuf> {
+    let leftover = |name: &str| {
+        name.strip_prefix('.').and_then(|rest| rest.rsplit_once('-')).is_some_and(|(name, tag)| {
+            !name.is_empty() && tag.len() == 8 && tag.bytes().all(|b| b.is_ascii_alphanumeric())
+        })
+    };
+    let mut found = Vec::new();
+    for name in system.read_dir(modules).unwrap_or_default() {
+        if leftover(&name) {
+            found.push(modules.join(&name));
+        } else if name.starts_with('@') {
+            let scope = modules.join(&name);
+            found.extend(
+                system
+                    .read_dir(&scope)
+                    .unwrap_or_default()
+                    .into_iter()
+                    .filter(|n| leftover(n))
+                    .map(|n| scope.join(n)),
+            );
+        }
+    }
+    found
+}
+
+/// Removes npm's leftovers in `~/.local/lib/node_modules`, unless an installer runs now (it may
+/// be making one) or this is a dry run, which lists them.
+fn remove_npm_leftovers(system: &dyn System, options: &CleanOptions) -> Vec<Removed> {
+    let found = npm_leftovers(system, &options.home.join(".local/lib/node_modules"));
+    if found.is_empty() || builder_running(system).is_some() {
+        return Vec::new();
+    }
+    found
+        .into_iter()
+        .filter(|path| options.dry_run || remove(system, path))
+        .map(|path| Removed {
+            what: "npm leftover".to_owned(),
+            name: path.display().to_string(),
+            bytes: None,
+        })
+        .collect()
+}
+
 pub(super) fn remove(system: &dyn System, path: &Path) -> bool {
     let path = path.to_string_lossy().into_owned();
     system
@@ -411,6 +463,7 @@ pub fn clean(system: &dyn System, options: &CleanOptions) -> CleanReport {
     expire_records(system, options, &all, &mut report);
     report.caps = caps(system, options, &open_ids, &mut report.problems);
     report.freed += report.caps.iter().map(|c| c.pruned).sum::<u64>();
+    report.npm_leftovers = remove_npm_leftovers(system, options);
     report.drift = super::drift::measure(system, options, &report);
     if !options.dry_run {
         let text = serde_json::to_string(&report).unwrap_or_default() + "\n";
