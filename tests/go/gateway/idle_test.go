@@ -265,7 +265,8 @@ func TestWebSocketTrafficCountsAsActivityOnlyAboveTheThreshold(t *testing.T) {
 func TestRequestBodiesCountTowardsTheThreshold(t *testing.T) {
 	h := start(t, withFakeClock())
 	h.awake()
-	h.do("POST", codeHost, "/upload", strings.Repeat("x", 30000))
+	// Signed in: what someone not signed in sends is never the owner's activity.
+	h.do("POST", codeHost, "/upload", strings.Repeat("x", 30000), cookie(signedCookie(t, h.clock.Now().Add(time.Hour))))
 	var tuning struct{ BytesPerMinute []struct{ Bytes int64 } }
 	eventually(t, "the upload in the traffic log", func() bool {
 		h.get(codeHost, "/__devbox/history", cookie(signedCookie(t, h.clock.Now().Add(time.Hour)))).json(t, &tuning)

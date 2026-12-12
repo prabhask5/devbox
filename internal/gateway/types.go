@@ -189,7 +189,7 @@ type Status struct {
 	ServerNow  int             `json:"serverNow"`
 	SleepAsked *SleepAnswer    `json:"sleepAsked,omitempty"` // what became of the last sleep `devbox sleep` asked for
 	SSH        *SSHStats       `json:"ssh,omitempty"`
-	State      string          `json:"state"`               // asleep, stopped, waking or awake: the same word everywhere
+	State      string          `json:"state,omitempty"`     // asleep, stopped, waking or awake: the same word everywhere
 	HostShell  *HostShellStats `json:"hostShell,omitempty"` // only while the host shell is on
 	Typical    Typical         `json:"typical"`
 	V          int             `json:"v"`
