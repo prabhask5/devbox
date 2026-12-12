@@ -241,10 +241,14 @@ fn ssh_keys_host_manages_the_hosts_list_apart_from_the_vms() {
     assert_eq!(system.text("/etc/devbox/authorized_keys"), vm_keys);
     let listed = ok(&system, &["ssh", "keys", "--host"]);
     assert!(listed.contains("phone") && listed.contains("SHA256:PHONEKEY"), "{listed}");
-    assert!(!ok(&system, &["ssh", "keys"]).contains("PHONEKEY"));
+    // `ssh keys` lists every key, with where each may go: this one, the server only.
+    let all = ok(&system, &["ssh", "keys"]);
+    let line =
+        all.lines().find(|line| line.contains("PHONEKEY")).unwrap_or_else(|| panic!("{all}"));
+    assert!(line.contains(" server "), "{line}");
     let (code, _, err) = devbox(&system, &["ssh", "keys", "--host", "pair"]);
     assert_ne!(code, ExitCode::SUCCESS);
-    assert!(err.contains("ssh keys --host add"), "{err}");
+    assert!(err.contains("`devbox up --host-shell` turns it on"), "{err}");
     ok(&system, &["ssh", "keys", "--host", "remove", "phone"]);
     assert!(
         ok(&system, &["ssh", "keys", "--host"]).contains("No key may reach this server as host@")
