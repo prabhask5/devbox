@@ -12,7 +12,7 @@ devbox turns one Linux server with [Incus](https://linuxcontainers.org/incus/) i
 
 ## What you get
 
-- **A VM that sleeps when idle and wakes when you arrive.** After 15 quiet minutes the VM is stopped with its memory saved. Opening the editor, `ssh devbox`, or the Rex app wakes it in about ten seconds, and everything is where it was. A running agent or command keeps it awake; an open app with nothing running does not.
+- **A VM that sleeps when idle and wakes when you arrive.** After 15 quiet minutes the VM is stopped with its memory saved. Opening the editor, `ssh devbox`, or the Rex app wakes it in about ten seconds, and everything is where it was. An agent at work or a running command keeps it awake; an agent waiting for your answer, or an open app with nothing running, does not. `devbox sleep` puts it to sleep now, and `devbox status --why` says why it slept or woke.
 - **VS Code in the browser** at `code.<your-domain>` ([code-server](https://github.com/coder/code-server)), with a boot screen and an ETA while the VM wakes.
 - **Your agents on your phone.** The Rex iPhone app connects over SSH to `devbox.<your-domain>`; its terminals persist on the VM. A notification ([ntfy](https://ntfy.sh)) says when opening the app woke the VM, when an agent needs you, and when a long task finishes. The app's command palette gets devbox actions: a new agent in a repository, a repository in the Claude app, sync now, status.
 - **Agents that finish the job.** Claude Code, Codex and opencode are installed, `git` and `gh` are signed in to GitHub, and Docker, browsers they can see pages in and the usual build tools are there, so an agent can take a task from your phone to an open pull request. `devbox doctor` says what is missing. The Claude app and claude.ai/code reach the VM too, through Claude Code's Remote Control.
@@ -36,7 +36,7 @@ Rex iPhone app ───┴─ devbox.<domain> ── SSH ─▶  wake · boot  
 ```
 
 - **devbox-gateway** (Go) is the only way in: it proxies the editor, answers SSH itself and relays it to the VM, wakes the VM when you arrive and puts it to sleep when nobody uses it.
-- **devbox** (Rust) is the command: `devbox up` and friends on the host; `devbox sync`, `context`, `busy`, `awake`, `wake`, `maintain` and `alerts` in the VM. Its libraries are on crates.io, and [moi](https://github.com/prabhask5/moi) embeds them.
+- **devbox** (Rust) is the command: `devbox up` and friends on the host; `devbox sync`, `context`, `busy`, `awake`, `wake`, `maintain` and `alerts` in the VM; `devbox sleep` and `devbox status` on either. Its libraries are on crates.io, and [moi](https://github.com/prabhask5/moi) embeds them.
 
 ## Requirements
 

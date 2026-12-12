@@ -215,6 +215,8 @@ shells = ["bash", "zsh", "fish", "sh", "dash"]  # in front of a terminal: waitin
 ignore = ["less", "man", "more", "top", "htop", "btop", "watch"]  # in front: not work either
 always_busy = []                  # programs that keep the VM awake wherever they run
 load = 80                         # 1-minute load in percent of the CPUs above which it is busy; 0: never
+agents_waiting = "sleep"          # an agent waiting for your answer: "sleep" lets the VM sleep, "awake" keeps it awake
+leftovers = "24h"                 # a closed Rex terminal's programs stop this long after it closed; "0": never
 
 [alerts]                          # pushes to your phone (phone.md)
 min_work = "60s"                  # a task this long is worth a push when it ends
