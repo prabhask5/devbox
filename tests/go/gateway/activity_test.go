@@ -369,3 +369,42 @@ func TestAnOlderDevboxInTheVMIsAskedAsBefore(t *testing.T) {
 		t.Errorf("asked: %s", joined)
 	}
 }
+
+func TestTheAwakePageSaysWhatEachAgentDoesAndWhyTheCountdownRestarted(t *testing.T) {
+	h := start(t, withFakeClock())
+	waiting := programJSON("9-9", "claude", "pts/2", `,"agent":true,"quiet_secs":1200,"state":"waiting","keeps_awake":false`)
+	working := programJSON("8-8", "codex", "pts/4", `,"agent":true,"quiet_secs":3,"state":"working","doing":"cargo test","keeps_awake":true`)
+	r := h.runs(busyWith(waiting, working))
+	h.awake()
+	h.checked(r)
+	owner := cookie(signedCookie(t, h.clock.Now().Add(24*time.Hour)))
+	page := h.get(codeHost, "/__devbox/awake", owner).body
+	for _, want := range []string{
+		"<title>1 program keeps devbox awake</title>",
+		"Agent waiting for you for 20 min; it does not keep devbox awake",
+		"Agent at work: running cargo test",
+		"The countdown restarted at 05:06 UTC: in the VM: x.",
+		"<li>05:06 keeps the VM awake: x</li>",
+	} {
+		if !strings.Contains(page, want) {
+			t.Errorf("the page has no %q:\n%s", want, page)
+		}
+	}
+}
+
+func TestWhoWokeTheVMAndWhatRunsIsTheOwnersAlone(t *testing.T) {
+	h := start(t, stoppedVM(true))
+	<-h.gw.RequestWake("ssh", "Rex (iPhone) reconnected")
+	h.wakeDone()
+	viaProxy := header("X-Forwarded-For", "198.51.100.7")
+	for _, path := range []string{"/__devbox/status"} {
+		body := h.get(codeHost, path, viaProxy).body
+		if strings.Contains(body, "iPhone") || strings.Contains(body, "lastActivity") || strings.Contains(body, `"cause"`) {
+			t.Errorf("someone not logged in sees: %s", body)
+		}
+		owner := cookie(signedCookie(t, time.Now().Add(24*time.Hour)))
+		if body := h.get(codeHost, path, viaProxy, owner).body; !strings.Contains(body, `"cause":"Rex (iPhone) reconnected"`) {
+			t.Errorf("the owner does not see who woke it: %s", body)
+		}
+	}
+}

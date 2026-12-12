@@ -2,6 +2,8 @@
 import { cleanup, render, screen } from "@testing-library/preact";
 import { afterEach, expect, test, vi } from "vitest";
 import { App, followup } from "@devbox/gateway-ui/App.tsx";
+import type { Boot } from "@devbox/gateway-ui/App.tsx";
+import type { GatewayStatus } from "@devbox/gateway-ui/status.ts";
 import { fixture } from "./fixtures.ts";
 
 afterEach(cleanup);
@@ -258,4 +260,90 @@ test("maintenance before a sleep, with nobody waiting yet", () => {
     />,
   );
   expect(screen.getByRole("heading").textContent).toBe("Finishing maintenance…");
+});
+
+/** The status once its wake is over, the VM running or stopped since. */
+function ended(status: GatewayStatus, vm: "running" | "stopped"): GatewayStatus {
+  if (!status.wake) throw new Error("a status with a wake");
+  return { ...status, phase: "idle", vm, wake: { ...status.wake, done: true } };
+}
+
+/** The waking fixture as a page without the cookie, or one that asks, sees it. */
+function asOther(
+  boot: Partial<Boot>,
+  change: (status: GatewayStatus) => GatewayStatus = (status) => status,
+  followed = false,
+) {
+  const waking = fixture("waking");
+  if (!waking.status?.wake) throw new Error("the waking fixture has a wake");
+  const shown = { ...waking.boot, ...boot };
+  const status = change({ ...waking.status, wake: { ...waking.status.wake, reason: "ssh" } });
+  const onWake = vi.fn();
+  render(
+    <App
+      boot={shown}
+      status={status}
+      now={waking.now ?? 0}
+      next="/"
+      onSkip={() => undefined}
+      onRetry={() => undefined}
+      onWake={onWake}
+      followed={followed}
+    />,
+  );
+  return { then: followup(shown, status, followed), onWake };
+}
+
+test("without the cookie, a wake started elsewhere shows live, without the form", () => {
+  const { then } = asOther({ needsAuth: true });
+  expect(screen.getByRole("heading").textContent).toBe(
+    "Waking: started from Rex or SSH at 08:53 UTC",
+  );
+  expect(text(".sub")).toEqual(["It opens by itself when it is ready."]);
+  expect(screen.getByRole("progressbar")).not.toBeNull();
+  expect(text("li .lbl").length).toBe(4);
+  expect(text(".meta span")).toEqual(["1.9s", "about 1.5s left"]);
+  expect(document.querySelector("form")).toBeNull();
+  expect(then).toBe("none");
+});
+
+test("without the cookie, the wake it followed opens the editor when it is done", () => {
+  const done = (status: GatewayStatus) => ended(status, "running");
+  const { then } = asOther({ needsAuth: true }, done, true);
+  expect(screen.getByRole("heading").textContent).toBe("Ready");
+  expect(then).toBe("open");
+  cleanup();
+  // A wake that ended before the page was there is not followed: the form, and it stays.
+  const before = asOther({ needsAuth: true }, done, false);
+  expect(screen.getByRole("heading").textContent).toBe("Devbox is asleep");
+  expect(document.querySelector("form")).not.toBeNull();
+  expect(before.then).toBe("none");
+});
+
+test("without the cookie, the form comes back when the VM goes to sleep", () => {
+  const { then } = asOther({ needsAuth: true }, (status) => ({
+    ...status,
+    phase: "stopping",
+    vm: "running",
+  }));
+  expect(document.querySelector("form")).not.toBeNull();
+  expect(screen.queryByRole("progressbar")).toBeNull();
+  expect(then).toBe("none");
+});
+
+test("a page nobody may have been looking at asks before it wakes the VM", () => {
+  const asleep = (status: GatewayStatus) => ended(status, "stopped");
+  const { then, onWake } = asOther({ askWake: true }, asleep);
+  expect(screen.getByRole("heading").textContent).toBe("Devbox is asleep");
+  expect(screen.queryByRole("progressbar")).toBeNull();
+  expect(then).toBe("none");
+  screen.getByText("Wake it").click();
+  expect(onWake).toHaveBeenCalledOnce();
+  cleanup();
+  // Once a wake runs, it shows like any other.
+  asOther({ askWake: true });
+  expect(screen.getByRole("heading").textContent).toBe(
+    "Waking: started from Rex or SSH at 08:53 UTC",
+  );
+  expect(screen.queryByText("Wake it")).toBeNull();
 });

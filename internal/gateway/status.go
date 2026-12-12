@@ -2,6 +2,8 @@ package gateway
 
 import (
 	"fmt"
+	"net"
+	"net/http"
 	"time"
 
 	"github.com/prabhask5/devbox/internal/config"
@@ -198,4 +200,32 @@ func (g *Gateway) idleNow() *Idle {
 		}
 	}
 	return &idle
+}
+
+// forAnyone is the status as anyone may see it, logged in or not: without what names a device,
+// a key, a request or what runs in the VM, which only the owner, on a page or on this host, sees.
+func (s Status) forAnyone() Status {
+	if s.Wake != nil {
+		wake := *s.Wake
+		wake.Cause = ""
+		s.Wake = &wake
+	}
+	if s.Idle != nil {
+		idle := *s.Idle
+		idle.LastActivity, idle.Agents = nil, nil
+		s.Idle = &idle
+	}
+	s.SleepAsked = nil
+	return s
+}
+
+// fromThisHost reports whether the request came from this host itself, not through the proxy in
+// front of the gateway: `devbox status` asks on the loopback.
+func fromThisHost(r *http.Request) bool {
+	host, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err != nil || r.Header.Get("X-Forwarded-For") != "" {
+		return false
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
 }

@@ -287,12 +287,18 @@ func (g *Gateway) poll(ctx context.Context) {
 		g.vmStatus = instance.Status
 		switch {
 		case running:
-			if g.vm != VMRunning {
+			switch at := g.now().UTC().Format("15:04"); {
+			case g.phase == PhaseWaking:
+				// The gateway's own wake, seen before it recorded the VM as running.
+			case g.vm == VMStopped:
 				// Started outside the gateway (`incus start`, a backup): a full idle period.
-				at := g.now().UTC().Format("15:04")
 				g.markActivity(ActivityWake, "the VM was started outside the gateway")
 				g.decide(DecisionStarted, "the VM was started outside the gateway (found running at "+at+" UTC): it gets a whole idle period")
 				g.wokeBy = "started outside the gateway at " + at + " UTC"
+			case g.vm != VMRunning:
+				// The gateway's first look since it started.
+				g.markActivity(ActivityWake, "the gateway started and found the VM awake")
+				g.decide(DecisionStarted, "the gateway started and found the VM awake: it gets a whole idle period")
 			}
 			g.setRunning()
 		case instance.Status == "Stopped":

@@ -1,6 +1,6 @@
 import { render } from "preact";
 import type { GatewayStatus } from "./status.ts";
-import { App, followup } from "./App.tsx";
+import { App, followup, shownWake } from "./App.tsx";
 import type { Boot } from "./App.tsx";
 import "./styles.css";
 
@@ -12,6 +12,8 @@ document.title = "Code · devbox";
 let status: GatewayStatus | undefined;
 let clockOffset = 0; // the gateway's clock minus this device's
 let leaving = false;
+// A wake this page saw under way: one without the cookie, or one that asks, follows only that.
+let followed = false;
 
 function reloadIn(ms: number) {
   if (leaving) return;
@@ -31,8 +33,18 @@ function skip() {
   });
 }
 
+function wake() {
+  void fetch("/__devbox/wake", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: "{}",
+  });
+}
+
 function draw() {
   if (!root) return;
+  const live = shownWake(boot, status, followed);
+  if (live && !live.done) followed = true;
   render(
     <App
       boot={boot}
@@ -40,13 +52,15 @@ function draw() {
       now={Date.now() + clockOffset}
       next={next}
       onSkip={skip}
+      onWake={wake}
+      followed={followed}
       onRetry={() => {
         location.reload();
       }}
     />,
     root,
   );
-  const then = followup(boot, status);
+  const then = followup(boot, status, followed);
   if (then === "open") reloadIn(350);
   if (then === "reconnect") reloadIn(3000);
 }
@@ -65,7 +79,8 @@ function connect() {
 }
 
 draw();
-if (!boot.needsAuth && !boot.unconfigured) {
+// A page without the cookie follows too: a wake started anywhere shows on it, live.
+if (!boot.unconfigured) {
   connect();
   setInterval(draw, 250);
 }

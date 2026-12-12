@@ -6,6 +6,7 @@ package main
 import (
 	"context"
 	"crypto/ecdsa"
+	"crypto/ed25519"
 	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/sha256"
@@ -35,6 +36,7 @@ import (
 	"time"
 
 	"golang.org/x/crypto/argon2"
+	"golang.org/x/crypto/ssh"
 
 	"github.com/prabhask5/devbox/internal/gateway"
 	"github.com/prabhask5/devbox/internal/sys"
@@ -89,6 +91,20 @@ func (v *vm) codeServer() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, `{"status":"alive"}`) })
 	mux.HandleFunc("GET /ws", wsecho.ServeEcho)
+	// code-server's service worker, at its path and with its scope (the whole origin), and a
+	// page that registers it as code-server's does. Browsers fetch it again by themselves.
+	mux.HandleFunc("GET /_static/out/browser/serviceWorker.js", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/javascript")
+		w.Header().Set("Service-Worker-Allowed", "/")
+		_, _ = io.WriteString(w, "self.addEventListener('install', () => self.skipWaiting());\n"+
+			"self.addEventListener('activate', (event) => event.waitUntil(self.clients.claim()));\n"+
+			"self.addEventListener('fetch', (event) => event.respondWith(fetch(event.request)));\n")
+	})
+	mux.HandleFunc("GET /with-worker", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		_, _ = io.WriteString(w, `<!doctype html><title>code-server</title><h1>code-server</h1><p id="worker">registering</p>`+
+			`<script>navigator.serviceWorker.register("/_static/out/browser/serviceWorker.js", {scope: "/"}).then(() => navigator.serviceWorker.ready).then(() => { document.getElementById("worker").textContent = "ready"; })</script>`)
+	})
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		fmt.Fprintf(w, `<!doctype html><title>code-server</title><h1>code-server</h1><p id="url">%s</p><p id="host">%s</p>`,
@@ -217,7 +233,7 @@ func run(ctx context.Context, controlAddr, codeAddr string) error {
 	timings.Shutdown = 2 * time.Second
 
 	// startGateway runs a fresh gateway with empty state and returns how to stop it.
-	var gatewayAddr atomic.Pointer[string]
+	var gatewayAddr, sshAddr atomic.Pointer[string]
 	generation := 0
 	startGateway := func() (stop func(), err error) {
 		generation++
@@ -260,8 +276,9 @@ func run(ctx context.Context, controlAddr, codeAddr string) error {
 				return nil, fmt.Errorf("the gateway made no SSH key in %s", upstream)
 			}
 		}
-		address := httpListener.Addr().String()
+		address, sshAddress := httpListener.Addr().String(), sshProxy.Addr().String()
 		gatewayAddr.Store(&address)
+		sshAddr.Store(&sshAddress)
 		return func() {
 			cancel()
 			<-done
@@ -373,6 +390,37 @@ func run(ctx context.Context, controlAddr, codeAddr string) error {
 			return
 		}
 		_, _ = w.Write(data)
+	})
+	// POST /ssh-wake: a paired device logs in over the gateway's SSH and runs a command, as Rex
+	// does when it is opened: that wakes the VM. It answers at once; the login waits for the wake.
+	control.HandleFunc("POST /ssh-wake", func(w http.ResponseWriter, _ *http.Request) {
+		public, private, err := ed25519.GenerateKey(rand.Reader)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+		signer, _ := ssh.NewSignerFromKey(private)
+		line, _ := ssh.NewPublicKey(public)
+		keys := strings.TrimSpace(string(ssh.MarshalAuthorizedKey(line))) + " phone\n"
+		if err := os.WriteFile(filepath.Join(dir, "etc", "authorized_keys"), []byte(keys), 0o644); err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+		go func() {
+			config := &ssh.ClientConfig{User: "dev", Auth: []ssh.AuthMethod{ssh.PublicKeys(signer)}, HostKeyCallback: ssh.InsecureIgnoreHostKey(), Timeout: 10 * time.Second} //nolint:gosec // a test's own gateway
+			for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); time.Sleep(50 * time.Millisecond) {
+				client, err := ssh.Dial("tcp", *sshAddr.Load(), config)
+				if err != nil {
+					continue // the key is read within a poll
+				}
+				if session, err := client.NewSession(); err == nil {
+					_ = session.Run("true")
+				}
+				_ = client.Close()
+				return
+			}
+		}()
+		_, _ = io.WriteString(w, "ok")
 	})
 	control.HandleFunc("GET /incus", func(w http.ResponseWriter, _ *http.Request) {
 		status, stateful := incus.Instance("devbox")

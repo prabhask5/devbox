@@ -109,10 +109,13 @@ func (g *Gateway) serveDevbox(w http.ResponseWriter, r *http.Request) {
 			status := g.status()
 			authed := g.authed(r, s)
 			status.Authed = &authed
+			if !authed && !fromThisHost(r) {
+				status = status.forAnyone()
+			}
 			writeJSON(w, http.StatusOK, status)
 		})
 	case "/__devbox/events":
-		route(http.MethodGet, false, false, func() { g.serveEvents(w, r) })
+		route(http.MethodGet, false, false, func() { g.serveEvents(w, r, g.authed(r, s) || fromThisHost(r)) })
 	case "/__devbox/login":
 		route(http.MethodPost, false, false, func() { g.serveLogin(w, r, s) })
 	case "/__devbox/wake":
@@ -219,7 +222,7 @@ func (g *Gateway) serveLogin(w http.ResponseWriter, r *http.Request, s *settings
 }
 
 // serveEvents streams the gateway status: once at the start, then whenever it changes.
-func (g *Gateway) serveEvents(w http.ResponseWriter, r *http.Request) {
+func (g *Gateway) serveEvents(w http.ResponseWriter, r *http.Request, trusted bool) {
 	changes := make(chan struct{}, 1)
 	g.mu.Lock()
 	g.subs[changes] = struct{}{}
@@ -241,7 +244,11 @@ func (g *Gateway) serveEvents(w http.ResponseWriter, r *http.Request) {
 		return flusher.Flush() == nil
 	}
 	event := func() bool {
-		data, _ := json.Marshal(g.status()) //nolint:errchkjson // plain struct
+		status := g.status()
+		if !trusted {
+			status = status.forAnyone()
+		}
+		data, _ := json.Marshal(status) //nolint:errchkjson // plain struct
 		return send("data: " + string(data) + "\n\n")
 	}
 	if !event() {
