@@ -1,0 +1,436 @@
+//! `devbox pair`: one command lets a device in, everywhere it should go; `devbox ssh keys` says
+//! where each key may go and `remove` asks which lists to take it from; `devbox ssh unban` lifts
+//! the gateway's ban of an address. The gateway is stood in for: what it writes appears while the
+//! command waits ([`FakeSystem::meanwhile`]), and `devbox-gateway probe-key` answers as the
+//! contract fixtures do.
+
+use std::process::{Command, ExitCode};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, UNIX_EPOCH};
+
+use devbox_core::fake::FakeSystem;
+use devbox_core::setup::pair::{self, Entry, Reach};
+use devbox_core::setup::ssh::KeyList;
+use devbox_core::system::System;
+use devbox_tests::hosts::{dokploy, printed};
+use devbox_tests::sandbox::TempDir;
+
+const GATEWAY: &str = "/usr/local/lib/devbox/current/devbox-gateway";
+const PHONE_KEY: &str = "ssh-ed25519 AAAAphoneFAKEFAKE";
+const HOST_SHELL: &str = "\n[host_shell]\naddress = \"127.0.0.1:22\"\nssh_host_key = \"ssh-ed25519 AAAAFAKESSHDKEY\"\nuser = \"dev\"\n";
+
+/// A host that `devbox up` set up, with the host shell on when `host_shell`.
+fn set_up(host_shell: bool) -> FakeSystem {
+    let system = dokploy();
+    system.set_now(UNIX_EPOCH + Duration::from_secs(1_790_000_000));
+    let mut config = devbox_tests::read("tests/fixtures/setup/devbox.toml");
+    if host_shell {
+        config.push_str(HOST_SHELL);
+    }
+    system.put("/etc/devbox/devbox.toml", config);
+    system.put("/etc/hostname", "homeserver\n");
+    system.put(
+        "/var/lib/devbox/gateway/ssh/host_ed25519_key.pub",
+        "ssh-ed25519 AAAAFAKEGATEWAYHOSTKEY devbox-gateway host key\n",
+    );
+    system.prints("getent", "devbox-gateway:x:997:\n");
+    system.prints("qrencode", "█▀▀▀█ FAKE QR\n");
+    system
+}
+
+/// The gateway, as far as pairing goes: the device sends `key` once the link is open, the
+/// gateway lets in the users in `accepts`, and the device logs in once its key is let in.
+fn gateway(
+    system: &FakeSystem,
+    key: &'static str,
+    accepts: &'static [&'static str],
+) -> Arc<Mutex<Vec<String>>> {
+    let asked = Arc::new(Mutex::new(Vec::new()));
+    let seen = Arc::clone(&asked);
+    system.program(GATEWAY, move |command| {
+        let after = |flag: &str| command.args.iter().skip_while(|arg| *arg != flag).nth(1).cloned();
+        let user = after("--user")?;
+        seen.lock().unwrap().push(format!("{user} {}", after("--key")?));
+        let fixture = if accepts.contains(&user.as_str()) {
+            "probe.accepted.json"
+        } else {
+            "probe.refused.json"
+        };
+        let answer = devbox_tests::read(&format!("tests/fixtures/contracts/{fixture}"))
+            .replace("\"user\":\"host\"", &format!("\"user\":\"{user}\""))
+            .replace("\"user\":\"dev\"", &format!("\"user\":\"{user}\""));
+        printed(&answer)
+    });
+    system.meanwhile(move |system| {
+        // The page posts the key once pair.json is there (the gateway writes what it brought).
+        if let Some(request) = system.text("/etc/devbox/pair.json")
+            && system.text("/var/lib/devbox/gateway/pair-received.json").is_none()
+        {
+            let request: serde_json::Value = serde_json::from_str(&request).unwrap();
+            let received = serde_json::json!({"v": 1, "tokenSha256": request["tokenSha256"], "key": key, "fingerprint": "SHA256:phoneFAKEFAKE", "at": 0});
+            system.put("/var/lib/devbox/gateway/pair-received.json", format!("{received}\n"));
+        }
+        // Then the device logs in, a minute after its key is in.
+        let lists = [system.text("/etc/devbox/authorized_keys"), system.text("/etc/devbox/host_authorized_keys")];
+        let now = system.now().duration_since(UNIX_EPOCH).unwrap().as_millis();
+        if lists.iter().flatten().any(|list| list.contains(key)) && system.text("/var/lib/devbox/gateway/ssh/keys-used.json").is_none() {
+            let at = now + 60_000;
+            system.put(
+                "/var/lib/devbox/gateway/ssh/keys-used.json",
+                format!("{{\"v\":1,\"keys\":[{{\"fingerprint\":\"SHA256:phoneFAKEFAKE\",\"at\":{at}}}]}}\n"),
+            );
+        }
+    });
+    asked
+}
+
+fn devbox(system: &FakeSystem, args: &[&str]) -> (ExitCode, String, String) {
+    let (mut out, mut err) = (Vec::new(), Vec::new());
+    let code = devbox_cli::run_on(
+        system,
+        std::iter::once("devbox").chain(args.iter().copied()),
+        &mut out,
+        &mut err,
+    );
+    (code, String::from_utf8(out).unwrap(), String::from_utf8(err).unwrap())
+}
+
+/// Pairing "both": the key lands in both lists in one step, each entry is tested through the
+/// gateway as the user Rex logs in as, and the first login is waited for.
+#[test]
+fn pairing_both_lets_the_key_into_both_lists_and_tests_each_entry() {
+    let system = set_up(true);
+    let asked = gateway(&system, PHONE_KEY, &["dev", "host"]);
+    let (code, out, err) =
+        devbox(&system, &["pair", "--to", "both", "--device", "phone", "--name", "phone"]);
+    assert_eq!((code, err.as_str()), (ExitCode::SUCCESS, ""), "{out}");
+
+    assert!(
+        system
+            .text("/etc/devbox/authorized_keys")
+            .unwrap()
+            .contains("ssh-ed25519 AAAAphoneFAKEFAKE phone paired 2026-09-21\n")
+    );
+    assert!(
+        system
+            .text("/etc/devbox/host_authorized_keys")
+            .unwrap()
+            .contains("ssh-ed25519 AAAAphoneFAKEFAKE phone paired 2026-09-21\n")
+    );
+    assert_eq!(*asked.lock().unwrap(), [format!("dev {PHONE_KEY}"), format!("host {PHONE_KEY}")]);
+    for said in [
+        "In Rex:\nSettings → Keys → the key → Copy Public Key; paste it on the page and send.",
+        "Let in: phone (ED25519 SHA256:phoneFAKEFAKE), to the devbox (dev@), this server (host@).",
+        "✓ Rex can reach: the devbox (dev@), this server (host@)\n",
+        "  the devbox    Host devbox.example.com   Port 22   User dev\n",
+        "  this server   Host devbox.example.com   Port 22   User host\n",
+        "✓ phone logged in at 14:14 UTC. It is paired.\n",
+    ] {
+        assert!(out.contains(said), "{said:?} is not in:\n{out}");
+    }
+    // What the page shows once the key is in: both entries, as the gateway's contract has them.
+    assert!(system.text("/etc/devbox/pair.json").is_none(), "the link is spent");
+
+    // `devbox ssh keys` lists it once, with where it may go.
+    let (_, keys, _) = devbox(&system, &["ssh", "keys"]);
+    assert!(keys.contains("REACHES"), "{keys}");
+    let line = keys.lines().find(|line| line.starts_with("phone")).unwrap();
+    assert!(line.contains(" both "), "{line}");
+    let (_, json, _) = devbox(&system, &["ssh", "keys", "--json"]);
+    let listed: serde_json::Value = serde_json::from_str(&json).unwrap();
+    let phone =
+        listed["keys"].as_array().unwrap().iter().find(|key| key["name"] == "phone").unwrap();
+    assert_eq!(phone["reaches"], serde_json::json!(["devbox", "server"]));
+}
+
+/// A key the gateway does not let in where it should is said so, with the command that says why.
+#[test]
+fn an_entry_the_gateway_refuses_is_said_so() {
+    let system = set_up(true);
+    gateway(&system, PHONE_KEY, &["dev"]);
+    let (code, out, _) = devbox(&system, &["pair", "--to", "both", "--device", "phone"]);
+    assert_eq!(code, ExitCode::SUCCESS, "{out}");
+    assert!(out.contains("✓ Rex can reach: the devbox (dev@)\n"), "{out}");
+    assert!(out.contains("✗ The gateway does not let this key reach this server (host@): `devbox doctor` says why\n"), "{out}");
+}
+
+/// Without anyone to ask, and with the host shell off: the devbox only, from a phone. `ssh keys
+/// pair` is another name for it.
+#[test]
+fn nobody_to_ask_pairs_a_phone_with_the_devbox() {
+    let system = set_up(false);
+    gateway(&system, PHONE_KEY, &["dev"]);
+    let (code, out, _) = devbox(&system, &["ssh", "keys", "pair"]);
+    assert_eq!(code, ExitCode::SUCCESS, "{out}");
+    assert!(system.text("/etc/devbox/authorized_keys").unwrap().contains(PHONE_KEY));
+    assert!(system.text("/etc/devbox/host_authorized_keys").is_none());
+    let request = system.ran().iter().any(|command| command.program == GATEWAY);
+    assert!(request, "the entry was not tested");
+    assert!(out.contains("✓ Rex can reach: the devbox (dev@)\n"), "{out}");
+}
+
+/// The questions say what each answer means, the server by its name and the user it logs in as.
+#[test]
+fn the_questions_say_what_each_answer_reaches() {
+    let system = set_up(true);
+    gateway(&system, PHONE_KEY, &["dev", "host"]);
+    let asked = Arc::new(Mutex::new(Vec::new()));
+    let put = {
+        let asked = Arc::clone(&asked);
+        move |question: &str, _: bool| {
+            asked.lock().unwrap().push(question.to_owned());
+            Some(String::new())
+        }
+    };
+    let front = devbox_core::commands::Front { system: &system, program: "devbox", ask: &put };
+    let mut out = Vec::new();
+    devbox_core::commands::pair(
+        &front,
+        &devbox_core::commands::PairAsk::default(),
+        &mut devbox_core::commands::NoExtras,
+        false,
+        &mut out,
+    )
+    .unwrap();
+    let asked = asked.lock().unwrap().join("");
+    assert!(asked.contains("What should this device reach?"), "{asked}");
+    assert!(asked.contains("server: a shell on homeserver itself, as dev"), "{asked}");
+    assert!(asked.contains("Which device?"), "{asked}");
+    // Enter took the defaults: both, from a phone.
+    assert!(system.text("/etc/devbox/host_authorized_keys").unwrap().contains(PHONE_KEY));
+}
+
+/// A key in both lists: `remove` asks which to take it from, and without a terminal takes it from
+/// both; `--from` says.
+#[test]
+fn removing_a_key_in_both_lists_asks_where_from() {
+    let system = set_up(true);
+    for list in ["/etc/devbox/authorized_keys", "/etc/devbox/host_authorized_keys"] {
+        system.put(list, "ssh-ed25519 AAAAphoneFAKEFAKE phone paired 2026-09-21\n");
+    }
+    let (code, out, _) = devbox(&system, &["ssh", "keys", "remove", "phone", "--from", "server"]);
+    assert_eq!(code, ExitCode::SUCCESS, "{out}");
+    assert_eq!(
+        out,
+        "Removed phone (ED25519 SHA256:phoneFAKEFAKE) from this server. Connections that came in with it are closed within two seconds.\n"
+    );
+    assert!(system.text("/etc/devbox/authorized_keys").unwrap().contains(PHONE_KEY));
+    assert!(!system.text("/etc/devbox/host_authorized_keys").unwrap().contains(PHONE_KEY));
+
+    system.put(
+        "/etc/devbox/host_authorized_keys",
+        "ssh-ed25519 AAAAphoneFAKEFAKE phone paired 2026-09-21\n",
+    );
+    let (code, out, _) = devbox(&system, &["ssh", "keys", "remove", "phone"]);
+    assert_eq!(code, ExitCode::SUCCESS, "{out}");
+    assert!(out.contains("from the devbox and this server"), "{out}");
+    let asked = system.ran().iter().any(|command| {
+        command.args.iter().any(|arg| arg.contains("Take it away from: devbox, server or both?"))
+    });
+    assert!(asked, "nobody was asked");
+}
+
+/// `devbox ssh unban` writes the request the gateway reads, and says the ban is lifted once the
+/// gateway no longer lists it; `status` and `doctor` show a ban, and say when it is the house's.
+#[test]
+fn a_ban_is_shown_and_lifted() {
+    let system = set_up(false);
+    let lifted = Arc::new(Mutex::new(false));
+    let status = |banned: bool| {
+        let bans = if banned {
+            r#"[{"address":"203.0.113.7","until":1790000580000,"after":"5 logins that failed: not a key of the host shell","house":true}]"#
+        } else {
+            "[]"
+        };
+        format!(
+            r#"{{"v":1,"version":"3f9c2d1","phase":"idle","vm":"running","ssh":{{"banned":{},"bannedAddresses":{bans},"bans":1,"failures":5}}}}"#,
+            u8::from(banned)
+        )
+    };
+    {
+        let lifted = Arc::clone(&lifted);
+        system.program("curl", move |command| {
+            let url = command.args.last().map_or("", String::as_str);
+            url.ends_with("/__devbox/status")
+                .then(|| printed(&status(!*lifted.lock().unwrap())))
+                .flatten()
+        });
+    }
+    let (_, out, _) = devbox(&system, &["status"]);
+    assert!(out.contains("banned: 203.0.113.7 until 14:23 UTC, after 5 logins that failed: not a key of the host shell (the house's own address: every device at home is shut out) — `devbox ssh unban 203.0.113.7` lifts it"), "{out}");
+
+    {
+        let lifted = Arc::clone(&lifted);
+        system.meanwhile(move |system| {
+            if system.text("/etc/devbox/ssh-unban.json").is_some() {
+                *lifted.lock().unwrap() = true;
+            }
+        });
+    }
+    let (code, out, err) = devbox(&system, &["ssh", "unban", "203.0.113.7"]);
+    assert_eq!((code, err.as_str()), (ExitCode::SUCCESS, ""), "{out}");
+    assert!(out.starts_with("Lifted the ban on 203.0.113.7 until 14:23 UTC"), "{out}");
+    let request: serde_json::Value =
+        serde_json::from_str(&system.text("/etc/devbox/ssh-unban.json").unwrap()).unwrap();
+    let contract: serde_json::Value =
+        serde_json::from_str(&devbox_tests::read("tests/fixtures/contracts/ssh-unban.json"))
+            .unwrap();
+    let keys = |value: &serde_json::Value| {
+        value["unban"][0].as_object().unwrap().keys().cloned().collect::<Vec<_>>()
+    };
+    assert_eq!(keys(&request), keys(&contract));
+    assert_eq!(request["unban"][0]["address"], "203.0.113.7");
+    assert_eq!(
+        system.owner("/etc/devbox/ssh-unban.json"),
+        Some((0, 997)),
+        "root's, readable by the gateway"
+    );
+
+    let (code, _, err) = devbox(&system, &["ssh", "unban", "not-an-address"]);
+    assert_ne!(code, ExitCode::SUCCESS);
+    assert!(err.contains("not-an-address is not an IP address"), "{err}");
+}
+
+/// What `devbox up` writes for the gateway's SSH server has the shape of the contract.
+#[test]
+fn the_ssh_host_file_matches_its_contract() {
+    let config: serde_json::Value = serde_json::json!({"hosts": {"ssh": "devbox.example.com"}});
+    let written: serde_json::Value =
+        serde_json::from_str(&devbox_core::setup::files::ssh_host(&config)).unwrap();
+    let contract: serde_json::Value =
+        serde_json::from_str(&devbox_tests::read("tests/fixtures/contracts/ssh-host.json"))
+            .unwrap();
+    assert_eq!(written, contract);
+}
+
+/// The block a computer pastes, run by the real `sh` in a temporary home: with a key in the
+/// agent it sends that key over the link, writes a `Host` for each entry with the key pinned and
+/// the gateway's host key, logs in once with each, and says what to type into Rex. Pasted again,
+/// the config has the block once.
+#[test]
+fn the_computer_block_sends_the_agents_key_and_writes_both_hosts() {
+    let (home, bin) = (TempDir::new(), TempDir::new());
+    let log = bin.path().join("log");
+    let fake = |name: &str, body: &str| {
+        let path = bin.path().join(name);
+        std::fs::write(&path, format!("#!/bin/sh\n{body}\n")).unwrap();
+        Command::new("chmod").arg("755").arg(&path).status().unwrap();
+    };
+    fake("ssh-add", "echo 'ssh-rsa AAAArsaFAKE old'; echo 'ssh-ed25519 AAAAagentFAKE me@mac'");
+    fake("curl", &format!("for a; do printf '%s\\n' \"$a\"; done >> {}", log.display()));
+    fake("ssh", &format!("echo \"ssh $*\" >> {}", log.display()));
+    fake("ssh-keygen", "exit 1");
+    let place = pair::Place {
+        host: "devbox.example.com".to_owned(),
+        vm_user: "dev".to_owned(),
+        host_user: "dev".to_owned(),
+        host_shell: true,
+        server: "homeserver".to_owned(),
+    };
+    let entries: Vec<Entry> = pair::entries(&place, Reach::Both);
+    assert_eq!(
+        entries.iter().map(|entry| entry.list).collect::<Vec<_>>(),
+        [KeyList::Vm, KeyList::Host]
+    );
+    let block = pair::computer_block(
+        "https://code.example.com/__devbox/pair/FAKEtoken",
+        &entries,
+        "ssh-ed25519 AAAAFAKEGATEWAYHOSTKEY",
+    );
+    let paste = || {
+        let output = Command::new("sh")
+            .args(["-c", &block])
+            .env_clear()
+            .env("HOME", home.path())
+            .env("PATH", format!("{}:/usr/bin:/bin", bin.path().display()))
+            .output()
+            .unwrap();
+        (
+            output.status.success(),
+            String::from_utf8(output.stdout).unwrap(),
+            String::from_utf8(output.stderr).unwrap(),
+        )
+    };
+    let (ok, said, err) = paste();
+    assert!(ok, "{said}{err}");
+    assert!(said.contains("Sent this computer's key: ssh-ed25519 AAAAagentFAKE\n"), "{said}");
+    assert!(said.contains("  the devbox: Host devbox.example.com  Port 22  User dev"), "{said}");
+    assert!(said.contains("  this server: Host devbox.example.com  Port 22  User host"), "{said}");
+    let logged = std::fs::read_to_string(&log).unwrap();
+    assert!(logged.contains("{\"key\":\"ssh-ed25519 AAAAagentFAKE\"}\nhttps://code.example.com/__devbox/pair/FAKEtoken\n"), "{logged}");
+    assert!(
+        logged
+            .contains("ssh -o BatchMode=yes devbox true\nssh -o BatchMode=yes devbox-host true\n"),
+        "{logged}"
+    );
+    let ssh = home.path().join(".ssh");
+    assert_eq!(
+        std::fs::read_to_string(ssh.join("devbox_agent_key.pub")).unwrap(),
+        "ssh-ed25519 AAAAagentFAKE me@mac\n"
+    );
+    assert_eq!(
+        std::fs::read_to_string(ssh.join("known_hosts_devbox")).unwrap(),
+        "devbox.example.com ssh-ed25519 AAAAFAKEGATEWAYHOSTKEY\n"
+    );
+    let config = std::fs::read_to_string(ssh.join("config")).unwrap();
+    assert!(config.contains(&format!("Host devbox-host\n  HostName devbox.example.com\n  Port 22\n  User host\n  IdentityFile {}/devbox_agent_key.pub\n  IdentitiesOnly yes\n", ssh.display())), "{config}");
+
+    // The real ssh reads what it wrote.
+    let read =
+        Command::new("ssh").args(["-G", "-F"]).arg(ssh.join("config")).arg("devbox-host").output();
+    if let Ok(read) = read {
+        let settings = String::from_utf8_lossy(&read.stdout);
+        assert!(
+            settings.contains("user host\n") && settings.contains("hostname devbox.example.com\n"),
+            "{settings}"
+        );
+    }
+
+    let (ok, _, _) = paste();
+    assert!(ok);
+    let again = std::fs::read_to_string(ssh.join("config")).unwrap();
+    assert_eq!(again.matches("# >>> devbox pair").count(), 1, "{again}");
+}
+
+/// A computer without a key in its agent and without one on disk gets one made.
+#[test]
+fn the_computer_block_makes_a_key_when_there_is_none() {
+    let (home, bin) = (TempDir::new(), TempDir::new());
+    let fake = |name: &str, body: &str| {
+        let path = bin.path().join(name);
+        std::fs::write(&path, format!("#!/bin/sh\n{body}\n")).unwrap();
+        Command::new("chmod").arg("755").arg(&path).status().unwrap();
+    };
+    fake("ssh-add", "echo 'The agent has no identities.'; exit 1");
+    fake("curl", "exit 0");
+    fake("ssh", "exit 0");
+    fake(
+        "ssh-keygen",
+        "f=; while [ $# -gt 0 ]; do [ \"$1\" = -f ] && f=$2; shift; done; echo private > \"$f\"; echo 'ssh-ed25519 AAAAmadeFAKE me@mac' > \"$f.pub\"",
+    );
+    let place = pair::Place {
+        host: "devbox.example.com".to_owned(),
+        vm_user: "dev".to_owned(),
+        host_user: String::new(),
+        host_shell: false,
+        server: "homeserver".to_owned(),
+    };
+    let block = pair::computer_block(
+        "https://code.example.com/__devbox/pair/FAKEtoken",
+        &pair::entries(&place, Reach::Devbox),
+        "ssh-ed25519 AAAAFAKEGATEWAYHOSTKEY",
+    );
+    let output = Command::new("sh")
+        .args(["-c", &block])
+        .env_clear()
+        .env("HOME", home.path())
+        .env("PATH", format!("{}:/usr/bin:/bin", bin.path().display()))
+        .output()
+        .unwrap();
+    let said = String::from_utf8(output.stdout).unwrap();
+    assert!(output.status.success(), "{said}{}", String::from_utf8_lossy(&output.stderr));
+    assert!(said.contains("Sent this computer's key: ssh-ed25519 AAAAmadeFAKE\n"), "{said}");
+    let config = std::fs::read_to_string(home.path().join(".ssh/config")).unwrap();
+    assert!(config.contains("IdentityFile ") && config.contains("/.ssh/id_ed25519\n"), "{config}");
+    assert!(!config.contains("Host devbox-host"), "{config}");
+}

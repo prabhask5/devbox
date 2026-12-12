@@ -34,6 +34,15 @@ pub fn host_config(config: &Value) -> String {
     out
 }
 
+/// `ssh-host.json`, from the resolved host config: the SSH host's public name, which the
+/// gateway's SSH server puts in what it tells a refused client, and resolves to the house's own
+/// address (never banned). A file of its own, so that `gateway.toml` keeps the keys an older
+/// release reads.
+#[must_use]
+pub fn ssh_host(config: &Value) -> String {
+    format!("{}\n", serde_json::json!({"v": 1, "host": config["hosts"]["ssh"]}))
+}
+
 /// The gateway's config (`gateway.toml`), from the resolved host config: the part of it the
 /// gateway reads, every setting written out.
 #[must_use]

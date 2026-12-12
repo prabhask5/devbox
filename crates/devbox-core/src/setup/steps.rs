@@ -1663,6 +1663,7 @@ pub(crate) fn plan(c: &Context) -> Result<Plan, SetupError> {
     let content = files::host_config(&desired.config);
     let what = format!("{} → {} ({})", desired.code_host, desired.instance, desired.address);
     let gateway = files::gateway_config(&desired.config);
+    let ssh_host = files::ssh_host(&desired.config);
     // The VM's host key is asked for while the plan is applied, and both files record it: they are
     // written then even when nothing else in them changes.
     let records_host_key =
@@ -1670,6 +1671,7 @@ pub(crate) fn plan(c: &Context) -> Result<Plan, SetupError> {
     for (path, content, what) in [
         (c.paths.config(), &content, what.as_str()),
         (c.paths.gateway_config(), &gateway, "what the gateway reads of it"),
+        (c.paths.ssh_host_file(), &ssh_host, "the SSH host's name, for the gateway's SSH server"),
     ] {
         if records_host_key && read(c.system, &path).as_deref() == Some(content.as_str()) {
             config.act(

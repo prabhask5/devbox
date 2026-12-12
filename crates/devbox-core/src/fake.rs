@@ -663,7 +663,12 @@ struct State {
     ran: Vec<Command>,
     incus: FakeIncus,
     counter: u8,
+    /// What else happens on the machine while a command waits ([`FakeSystem::meanwhile`]).
+    meanwhile: Vec<Meanwhile>,
 }
+
+/// Something that happens on the fake machine while a command sleeps.
+type Meanwhile = Arc<dyn Fn(&FakeSystem) + Send + Sync>;
 
 impl State {
     /// What `ssh-keygen -t <kind> -C <comment> -f <file>` leaves behind: both halves of a key
@@ -713,6 +718,7 @@ impl FakeSystem {
                 ran: Vec::new(),
                 incus: FakeIncus::new(),
                 counter: 0,
+                meanwhile: Vec::new(),
             })),
         }
     }
@@ -761,6 +767,12 @@ impl FakeSystem {
         handler: impl Fn(&Command) -> Option<Output> + Send + 'static,
     ) {
         self.state().programs.insert(0, (name.to_owned(), Box::new(handler)));
+    }
+
+    /// What another process does while a command on this machine sleeps (the gateway writing a
+    /// file the command waits for): `happen` is called after each sleep, with the machine.
+    pub fn meanwhile(&self, happen: impl Fn(&Self) + Send + Sync + 'static) {
+        self.state().meanwhile.push(Arc::new(happen));
     }
 
     /// Installs a program that always succeeds, printing `stdout`.
@@ -980,9 +992,17 @@ impl System for FakeSystem {
         self.state().now.duration_since(SystemTime::UNIX_EPOCH).unwrap_or_default()
     }
 
-    /// Nobody waits on the fake machine: its clock moves on instead.
+    /// Nobody waits on the fake machine: its clock moves on instead, and what happens
+    /// meanwhile ([`FakeSystem::meanwhile`]) happens.
     fn sleep(&self, duration: Duration) {
-        self.state().now += duration;
+        let meanwhile = {
+            let mut state = self.state();
+            state.now += duration;
+            state.meanwhile.clone()
+        };
+        for happen in meanwhile {
+            happen(self);
+        }
     }
 
     /// Bytes that count up from 1: the same "secrets" on every run.

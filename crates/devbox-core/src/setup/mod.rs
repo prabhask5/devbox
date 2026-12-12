@@ -23,6 +23,7 @@ pub mod files;
 pub mod host;
 pub mod host_shell;
 mod inspect;
+pub mod pair;
 pub mod phone;
 mod rotate;
 pub mod ssh;
@@ -125,6 +126,19 @@ impl Paths {
     #[must_use]
     pub fn pair(&self) -> PathBuf {
         self.etc.join("pair.json")
+    }
+
+    /// The SSH host's public name, for the gateway's SSH server: in what a refused client is
+    /// told, and resolved to the house's own address, which is never banned. Written by `devbox up`.
+    #[must_use]
+    pub fn ssh_host_file(&self) -> PathBuf {
+        self.etc.join("ssh-host.json")
+    }
+
+    /// The addresses whose SSH ban is lifted: written by `devbox ssh unban`, read by the gateway.
+    #[must_use]
+    pub fn ssh_unban(&self) -> PathBuf {
+        self.etc.join("ssh-unban.json")
     }
 
     /// The key a pairing link brought: written by the gateway, read by `devbox ssh keys pair`.

@@ -44,6 +44,14 @@ pub(super) fn local(listen: &str) -> Option<String> {
     Some(format!("http://{host}:{port}"))
 }
 
+/// The gateway's `/__devbox/status`, asked where it listens on this host, else publicly.
+pub(super) fn gateway_status(system: &dyn System, config: &Value) -> Option<Value> {
+    let code_host = config["hosts"]["code"].as_str().unwrap_or_default();
+    local(config["gateway"]["listen"].as_str().unwrap_or_default())
+        .and_then(|base| fetch_local(system, &format!("{base}/__devbox/status")))
+        .or_else(|| fetch(system, &format!("https://{code_host}/__devbox/status")))
+}
+
 fn not_set_up<T>(paths: &Paths) -> Result<T, SetupError> {
     fail(format!(
         "this host is not set up: {} is missing or not valid. On the server, `devbox up` sets it up, asking for the domain and the rest; `devbox doctor` says what is wrong with a file that is there.",
@@ -105,10 +113,7 @@ pub fn status(system: &dyn System, options: &StatusOptions) -> Result<StatusRepo
     // The gateway's own state is asked where it listens, on this host: the public path may have
     // something in front of it (Cloudflare Access) that lets only the health through. Health
     // itself is asked publicly, because that is what it reports on.
-    let gateway = local(config["gateway"]["listen"].as_str().unwrap_or_default())
-        .and_then(|base| fetch_local(system, &format!("{base}/__devbox/status")))
-        .or_else(|| fetch(system, &format!("https://{code_host}/__devbox/status")))
-        .unwrap_or(Value::Null);
+    let gateway = gateway_status(system, &config).unwrap_or(Value::Null);
     let routing_file = config["routing"]["file"].as_str().unwrap_or_default();
     let routed = config["routing"]["provider"] != json!("traefik-file")
         || system.exists(Path::new(routing_file));
@@ -396,6 +401,14 @@ pub(crate) fn render_status(status: &Value) -> String {
         }
     }
     let _ = writeln!(out, "  SSH         {ssh}");
+    for ban in super::ssh::bans_in(gateway).unwrap_or_default() {
+        let _ = writeln!(
+            out,
+            "              banned: {} — `devbox ssh unban {}` lifts it",
+            ban.sentence(),
+            ban.address
+        );
+    }
     let routing = match status["routing"]["file"].as_str() {
         Some(file) if !file.is_empty() => file.to_owned(),
         _ if status["routing"]["provider"] == json!("none") => "left to you".to_owned(),
@@ -1683,6 +1696,86 @@ fn host_shell_checks(system: &dyn System, paths: &Paths, config: &Value, checks:
     );
 }
 
+/// No address is banned from the gateway's SSH server; the house's own address never should be.
+fn ban_checks(system: &dyn System, config: &Value, checks: &mut Checks) {
+    let title = "No address is banned from the gateway's SSH server";
+    let Some(bans) = gateway_status(system, config).as_ref().and_then(super::ssh::bans_in) else {
+        checks.skip(
+            "ssh-bans",
+            title,
+            "the gateway does not say: it is not running, or older than this devbox",
+        );
+        return;
+    };
+    if bans.is_empty() {
+        checks.add("ssh-bans", title, Ok("none".to_owned()));
+    }
+    for ban in bans {
+        let fix = Fix::run(
+            Place::Server,
+            format!("devbox ssh unban {}", ban.address),
+            ban.house,
+            "lets it connect again; a ban ends by itself after 15 minutes",
+        );
+        if ban.house {
+            checks.add("ssh-bans", title, Err((format!("banned: {}", ban.sentence()), fix)));
+        } else {
+            checks.warn("ssh-bans", title, &format!("banned: {}", ban.sentence()), &fix);
+        }
+    }
+}
+
+/// Each key that is let in: where it may go, and whether the gateway lets it in there, asked the
+/// way a device asks before it logs in.
+fn key_checks(system: &dyn System, paths: &Paths, checks: &mut Checks) {
+    use super::pair::{Probe, entries, named, place, probe};
+    use super::ssh::{self, KeyList, SshOptions};
+    let (Ok(place), Ok(report)) =
+        (place(system, paths), ssh::keys(system, &SshOptions { paths: paths.clone() }))
+    else {
+        return;
+    };
+    for key in &report.keys {
+        let reach = key.reaches.iter().filter_map(|word| match word.as_str() {
+            "devbox" => Some(KeyList::Vm),
+            "server" => Some(KeyList::Host),
+            _ => None,
+        });
+        let lists: Vec<KeyList> = reach.collect();
+        let Some(reach) = super::pair::Reach::of(&lists) else { continue };
+        let entries = entries(&place, reach);
+        let title = format!("The key {} may reach {}", key.name, named(&entries));
+        let id = format!("ssh-key-{}", key.fingerprint.trim_start_matches("SHA256:"));
+        let mut refused = Vec::new();
+        let mut unknown = None;
+        for entry in &entries {
+            let Some(public) = ssh::public_key(system, paths, entry.list, &key.fingerprint) else {
+                continue;
+            };
+            if entry.list == KeyList::Host && !place.host_shell {
+                continue;
+            }
+            match probe(system, paths, &entry.user, &public) {
+                Probe::Accepted => {}
+                Probe::Refused => refused.push(format!("{} ({}@)", entry.label, entry.user)),
+                Probe::Unknown { why } => unknown = Some(why),
+            }
+        }
+        match (refused.is_empty(), unknown) {
+            (false, _) => checks.add(
+                &id,
+                &title,
+                Err((
+                    format!("the gateway does not let it reach {}", refused.join(", ")),
+                    Fix::say("on the server: `devbox pair` lets the device in again, or `journalctl -u devbox-gateway` says why it refused"),
+                )),
+            ),
+            (true, Some(why)) => checks.skip(&id, &title, &format!("not tested: {why}")),
+            (true, None) => checks.add(&id, &title, Ok("a login through the gateway works".to_owned())),
+        }
+    }
+}
+
 /// `devbox doctor`: every check, with the fix for each one that fails.
 #[must_use]
 pub fn doctor(system: &dyn System, options: &StatusOptions) -> DoctorReport {
@@ -1695,6 +1788,10 @@ pub fn doctor(system: &dyn System, options: &StatusOptions) -> DoctorReport {
         outside_checks(system, paths, &config, public.as_deref(), &mut checks);
         if config["host_shell"].is_object() {
             host_shell_checks(system, paths, &config, &mut checks);
+        }
+        if config["gateway"]["ssh_listen"].is_string() {
+            ban_checks(system, &config, &mut checks);
+            key_checks(system, paths, &mut checks);
         }
         vm_checks(system, paths, &config, instance.as_ref(), &mut checks);
     }

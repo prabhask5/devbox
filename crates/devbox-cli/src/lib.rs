@@ -19,7 +19,7 @@ pub mod wake;
 
 use clap::{Args, Parser, Subcommand, ValueEnum};
 use devbox_core::commands::{self, Front, Keys};
-use devbox_core::setup::{self, DownOptions, Paths, Routing, SecretString, UpOptions};
+use devbox_core::setup::{self, DownOptions, Paths, Routing, SecretString, UpOptions, pair};
 use devbox_core::system::{Host, System};
 use devbox_core::ui;
 use devbox_sync::{Event, SyncStatus};
@@ -84,6 +84,21 @@ enum Command {
         /// rest after a question each; then check again
         #[arg(long, conflicts_with = "json")]
         fix: bool,
+    },
+    /// Let a phone or a computer in: to the devbox, to this server's shell, or both
+    Pair {
+        /// What the device may reach: devbox, server or both [asked]
+        #[arg(long, value_name = "WHERE", value_parser = parse_reach)]
+        to: Option<pair::Reach>,
+        /// Which kind of device: phone (or tablet) or computer [asked]
+        #[arg(long, value_parser = parse_device)]
+        device: Option<pair::Device>,
+        /// The name its key gets [default: phone or computer]
+        #[arg(long)]
+        name: Option<String>,
+        /// Print the link and the result as JSON
+        #[arg(long)]
+        json: bool,
     },
     /// The keys that may log in over SSH, and how SSH stands
     Ssh {
@@ -282,6 +297,22 @@ enum SshCommand {
         #[arg(long)]
         json: bool,
     },
+    /// Lift the gateway's SSH ban of an address (`devbox status` lists the banned ones)
+    Unban {
+        /// The address, like 203.0.113.7
+        address: String,
+        /// Print the result as JSON
+        #[arg(long)]
+        json: bool,
+    },
+}
+
+fn parse_reach(given: &str) -> Result<pair::Reach, String> {
+    pair::Reach::parse(given)
+}
+
+fn parse_device(given: &str) -> Result<pair::Device, String> {
+    pair::Device::parse(given)
 }
 
 #[derive(Subcommand)]
@@ -295,16 +326,19 @@ enum KeysAction {
         #[arg(long)]
         name: Option<String>,
     },
-    /// Let the phone in: a QR code of a one-time link where it pastes its public key
+    /// Let a device in: the same as `devbox pair`
     Pair {
-        /// The name the key gets
-        #[arg(long, default_value = "phone")]
-        name: String,
+        /// The name the key gets [default: phone or computer]
+        #[arg(long)]
+        name: Option<String>,
     },
     /// Take a key away, by its name or its fingerprint
     Remove {
         /// The name or the fingerprint
         which: String,
+        /// Where to take it away from: devbox, server or both [asked when it is in both]
+        #[arg(long, value_name = "WHERE", value_parser = parse_reach)]
+        from: Option<pair::Reach>,
     },
 }
 
@@ -532,6 +566,7 @@ impl Command {
             ),
             // `ssh` reads keys from the terminal and has a task of its own where it waits.
             Self::Ssh { .. }
+            | Self::Pair { .. }
             | Self::Password { .. }
             | Self::Sync { .. }
             | Self::Context { .. }
@@ -1432,8 +1467,8 @@ fn inspect(
                         }
                         Keys::Add { key, name: name.as_deref() }
                     }
-                    Some(KeysAction::Pair { name }) => Keys::Pair(name),
-                    Some(KeysAction::Remove { which }) => Keys::Remove(which),
+                    Some(KeysAction::Pair { name }) => Keys::Pair(name.as_deref().unwrap_or("")),
+                    Some(KeysAction::Remove { which, from }) => Keys::Remove { which, from: *from },
                 };
                 if *host {
                     commands::ssh_host_keys(&front, keys, *json, stdout)
@@ -1445,7 +1480,14 @@ fn inspect(
                 commands::ssh_connect(&front, (name, *port), *json, stdout)
             }
             SshCommand::Status { json } => commands::ssh_status(&front, *json, stdout),
+            SshCommand::Unban { address, json } => {
+                commands::ssh_unban(&front, address, *json, stdout)
+            }
         },
+        Command::Pair { to, device, name, json } => {
+            let asked = commands::PairAsk { to: *to, device: *device, name: name.as_deref() };
+            commands::pair(&front, &asked, &mut commands::NoExtras, *json, stdout)
+        }
         Command::Ntfy { command, json } => {
             let what = match command {
                 NtfyCommand::Show => commands::Ntfy::Show,

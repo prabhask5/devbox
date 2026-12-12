@@ -14,6 +14,7 @@ use std::io::Write;
 use std::path::PathBuf;
 use std::time::Duration;
 
+use crate::setup::pair::{Device, Entry, Probe, Reach};
 use crate::setup::phone::NtfyOptions;
 use crate::setup::ssh::SshOptions;
 use crate::setup::update::{UpdateOptions, UpdateOutcome};
@@ -1090,14 +1091,21 @@ pub enum Keys<'a> {
         /// The name it is let in under.
         name: Option<&'a str>,
     },
-    /// A name or a fingerprint.
-    Remove(&'a str),
-    /// The phone, by a one-time link: the name its key gets.
+    /// A name or a fingerprint, and the lists to take it from: `None` asks, when it is in both,
+    /// and takes it from every list without a terminal.
+    Remove {
+        /// The name or the fingerprint.
+        which: &'a str,
+        /// The lists to take it from.
+        from: Option<Reach>,
+    },
+    /// `devbox pair` under its older name: the name the key gets.
     Pair(&'a str),
 }
 
-/// `ssh keys [add|remove|pair]`: the computers that may log in to the VM through the gateway's
-/// SSH server. `pair` shows the link at once, then waits for the phone.
+/// `ssh keys [add|remove|pair]`: the keys that may log in through the gateway's SSH server. The
+/// list is every key, with where each may go; `add` lets a key into the VM; `remove` asks which
+/// lists to take it from when it is in both; `pair` is [`pair`].
 ///
 /// # Errors
 ///
@@ -1117,19 +1125,29 @@ pub fn ssh_keys(
         Keys::Add { key, name } => {
             (shown(&ssh::add_key(system, &options, key, name).map_err(failed)?, json), true)
         }
-        Keys::Remove(which) => {
-            (shown(&ssh::remove_key(system, &options, which).map_err(failed)?, json), true)
+        Keys::Remove { which, from } => {
+            let having = ssh::lists_with(system, &options.paths, which);
+            let from = match from {
+                Some(from) => from,
+                None if having.len() > 1 => {
+                    let question = format!(
+                        "\n{which} may reach the devbox and this server. Take it away from: devbox, server or both? [both] "
+                    );
+                    match (front.ask)(&question, false).map(|answer| answer.trim().to_owned()) {
+                        Some(answer) if !answer.is_empty() => {
+                            Reach::parse(&answer).map_err(|why| Failed::of("ssh", why))?
+                        }
+                        _ => Reach::Both,
+                    }
+                }
+                None => Reach::Both,
+            };
+            let change = ssh::remove_from_lists(system, &options, which, &from.lists());
+            (shown(&change.map_err(failed)?, json), true)
         }
         Keys::Pair(name) => {
-            let link = ssh::pair(system, &options, name).map_err(failed)?;
-            let _ = write!(out, "{}", shown(&link, json));
-            let _ = out.flush();
-            let waiting = ui::current()
-                .task("Waiting for the phone")
-                .explain("Scan the code or open the link on the phone; this ends by itself once Rex's key arrives");
-            let paired = ssh::pair_wait(system, &options, &link);
-            waiting.end(paired.is_ok(), "no key came");
-            (shown(&paired.map_err(failed)?, json), true)
+            let asked = PairAsk { name: Some(name), ..PairAsk::default() };
+            return pair(front, &asked, &mut NoExtras, json, out);
         }
     };
     let _ = write!(out, "{text}");
@@ -1180,22 +1198,341 @@ pub fn ssh_host_keys(
             );
             (text, true)
         }
-        Keys::Remove(which) => {
+        Keys::Remove { which, .. } => {
             let text = shown(&ssh::remove_host_key(system, &options, which).map_err(failed)?, json);
             (text, true)
         }
-        Keys::Pair(_) => {
-            return Err(Failed::of(
-                "ssh",
-                format!(
-                    "pairing lets a phone into the VM. For this server: in the Rex app, add a server with Host {}, Port 22, User {user}, and copy its public key; then `{program} ssh keys --host add` followed by that key in single quotes lets it in",
-                    ssh::status(system, &options).map(|report| report.host).unwrap_or_default()
-                ),
-            ));
+        Keys::Pair(name) => {
+            let asked = PairAsk { name: Some(name), to: Some(Reach::Server), ..PairAsk::default() };
+            return pair(front, &asked, &mut NoExtras, json, out);
         }
     };
     let _ = write!(out, "{text}");
     Ok(Done { code: 0, changed })
+}
+
+// ---------------------------------------------------------------------------------------- pair
+
+/// What `pair` was told on its command line; what is `None` is asked for.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct PairAsk<'a> {
+    /// What the device may reach (`--to`).
+    pub to: Option<Reach>,
+    /// Which kind of device (`--device`).
+    pub device: Option<Device>,
+    /// The name its key gets (`--name`): the kind of device when not given.
+    pub name: Option<&'a str>,
+}
+
+/// What `pair` did, for `--json`.
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct PairReport {
+    /// The version of this report's shape.
+    pub v: u32,
+    /// The key, with where it may go now.
+    pub key: setup::ssh::SshKey,
+    /// Each entry the device adds, and what the gateway said when asked whether it lets the key
+    /// in there.
+    pub entries: Vec<PairedEntry>,
+    /// When the device first logged in (Unix ms); `None` when it did not within five minutes.
+    #[serde(rename = "firstLogin")]
+    pub first_login: Option<i64>,
+}
+
+/// One entry of [`PairReport`].
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct PairedEntry {
+    /// The entry.
+    #[serde(flatten)]
+    pub entry: Entry,
+    /// What the gateway said.
+    pub probe: Probe,
+}
+
+impl render::Report for PairReport {
+    fn human(&self) -> String {
+        String::new()
+    }
+}
+
+/// `pair` (and `ssh keys pair`): lets a device in, everywhere it should go, in one command. It
+/// asks what the device should reach (the devbox, this server, or both; turning the host shell
+/// on through [`up`] after a question when it is off) and which kind of device it is; shows a
+/// QR code for a phone or one block for a computer; lets the key that comes into every list
+/// chosen; tests each entry through the gateway as the device will reach it; and waits up to
+/// five minutes for the device's first login.
+///
+/// # Errors
+///
+/// Why it failed, as it is printed.
+#[allow(clippy::too_many_lines)] // one flow, in the order the owner sees it
+pub fn pair(
+    front: &Front<'_>,
+    asked: &PairAsk<'_>,
+    extras: &mut dyn UpExtras,
+    json: bool,
+    out: &mut dyn Write,
+) -> Result<Done, Failed> {
+    use setup::pair as p;
+    let system = front.system;
+    let program = front.program;
+    let paths = paths(front);
+    let options = SshOptions { paths: paths.clone() };
+    let failed = |error: setup::SetupError| Failed::of("pair", error);
+    let mut place = p::place(system, &paths).map_err(failed)?;
+
+    // The questions, for what the command line did not say.
+    let reach_what = format!(
+        "devbox: {vm}@ in the VM, where your code and agents are · server: a shell on {server} itself, as {host}{off} · both: the two",
+        vm = place.vm_user,
+        server = place.server,
+        host = if place.host_user.is_empty() { "your user" } else { &place.host_user },
+        off = if place.host_shell { "" } else { " (off now: it is turned on after a question)" },
+    );
+    let reach_check = |given: &str| Reach::parse(given).map(|reach| reach.word().to_owned());
+    let device_check = |given: &str| Device::parse(given).map(|device| device.word().to_owned());
+    let mut questions = Vec::new();
+    if asked.to.is_none() {
+        questions.push(ask::Question {
+            name: "reach",
+            title: "What should this device reach?",
+            what: &reach_what,
+            found: "your choice: devbox, server or both",
+            value: Some("both"),
+            skipped: None,
+            secret: false,
+            check: &reach_check,
+        });
+    }
+    if asked.device.is_none() {
+        questions.push(ask::Question {
+            name: "device",
+            title: "Which device?",
+            what: "phone: a phone or tablet with Rex, which scans a QR code · computer: Rex on a Mac, Terminal or VS Code, which pastes one block",
+            found: "your choice: phone or computer",
+            value: Some("phone"),
+            skipped: None,
+            secret: false,
+            check: &device_check,
+        });
+    }
+    let answers =
+        if questions.is_empty() { Some(Vec::new()) } else { ask::each(front.ask, &questions) };
+    let mut answers = answers.unwrap_or_default().into_iter().flatten();
+    // Nobody to ask: the devbox, and this server too when its shell is on; a phone.
+    let mut reach = asked
+        .to
+        .or_else(|| answers.next().and_then(|answer| Reach::parse(&answer).ok()))
+        .unwrap_or(if place.host_shell { Reach::Both } else { Reach::Devbox });
+    let device = asked
+        .device
+        .or_else(|| answers.next().and_then(|answer| Device::parse(&answer).ok()))
+        .unwrap_or(Device::Phone);
+
+    // The host shell, when this server is to be reached and it is off.
+    let mut turn_on = false;
+    if reach != Reach::Devbox && !place.host_shell {
+        let question = format!(
+            "\nThis server's shell is off. Turn it on, so that this device reaches a shell on {} as {}? `{program} up --host-shell` shows what it changes first. [Y/n] ",
+            place.server,
+            if place.host_user.is_empty() { "your user" } else { &place.host_user },
+        );
+        turn_on = matches!(
+            (front.ask)(&question, false)
+                .map(|answer| answer.trim().to_ascii_lowercase())
+                .as_deref(),
+            Some("" | "y" | "yes")
+        );
+        if !turn_on {
+            if reach == Reach::Server {
+                return Err(Failed::of(
+                    "pair",
+                    format!(
+                        "this server's shell is off, so there is nothing to reach. `{program} up --host-shell` turns it on."
+                    ),
+                ));
+            }
+            let _ =
+                writeln!(out, "This server's shell stays off: the device reaches the devbox only.");
+            reach = Reach::Devbox;
+        }
+    }
+
+    let name = asked.name.map(str::trim).filter(|name| !name.is_empty()).unwrap_or(device.word());
+    let mut entries = p::entries(&place, reach);
+    let link = p::open(system, &paths, name, device, &entries).map_err(failed)?;
+    if json {
+        let _ = writeln!(out, "{}", render::json(&link).trim_end());
+    } else {
+        match device {
+            Device::Phone => {
+                let _ = write!(out, "{}", human(&link));
+            }
+            Device::Computer => {
+                let host_key = setup::ssh::gateway_host_key(system, &paths).map_err(failed)?;
+                let _ = write!(
+                    out,
+                    "Paste this into a terminal on the computer (it works once, for 10 minutes). It sends the\n\
+                     computer's key, the SSH agent's or ~/.ssh/id_ed25519's, and writes ssh's settings for {}:\n\n{}\n",
+                    p::named(&entries),
+                    p::computer_block(&link.url, &entries, &host_key)
+                );
+            }
+        }
+    }
+    let _ = out.flush();
+
+    let waiting = ui::current().task(&format!("Waiting for the {}'s key", device.word())).explain(
+        match device {
+            Device::Phone => "Scan the code or open the link on the phone; this ends by itself once Rex's key arrives",
+            Device::Computer => "Paste the block into the computer's terminal; this ends by itself once its key arrives",
+        },
+    );
+    let key = setup::ssh::pair_key(system, &options, &link);
+    waiting.end(key.is_ok(), "no key came");
+    let key = key.map_err(failed)?;
+    let since = setup::now(system).saturating_mul(1000);
+
+    // The host shell first, which lets the key reach it as it turns it on.
+    if turn_on {
+        let options = setup::UpOptions {
+            paths: paths.clone(),
+            host_shell: Some(true),
+            host_shell_keys: vec![key.clone()],
+            ..setup::UpOptions::default()
+        };
+        up(front, options, &UpFlags::default(), extras, out)?;
+        place = p::place(system, &paths).map_err(failed)?;
+        if !place.host_shell {
+            let _ = writeln!(
+                out,
+                "This server's shell is still off: the device reaches the devbox only."
+            );
+            entries.retain(|entry| entry.list != setup::ssh::KeyList::Host);
+            if entries.is_empty() {
+                return Err(Failed::of("pair", "nothing was let in: this server's shell is off."));
+            }
+        }
+    }
+    let added = p::let_in(system, &paths, &key, name, &entries).map_err(failed)?;
+    if !json {
+        let _ = writeln!(
+            out,
+            "\nLet in: {} ({} {}), to {}.",
+            added.name,
+            added.kind,
+            added.fingerprint,
+            p::named(&entries)
+        );
+    }
+
+    // Each entry, as the device will reach it.
+    let testing = ui::current()
+        .task("Testing each entry through the gateway")
+        .explain("Asking the gateway's SSH server whether it lets this key in as each user, as Rex asks before it logs in");
+    let results: Vec<(Entry, Probe)> = entries
+        .iter()
+        .map(|entry| {
+            // The gateway reads the key lists again every two seconds.
+            let mut result = p::probe(system, &paths, &entry.user, &key);
+            for _ in 0..3 {
+                if result != Probe::Refused {
+                    break;
+                }
+                system.sleep(Duration::from_secs(1));
+                result = p::probe(system, &paths, &entry.user, &key);
+            }
+            (entry.clone(), result)
+        })
+        .collect();
+    testing.end(results.iter().all(|(_, probe)| *probe != Probe::Refused), "");
+    if !json {
+        let _ = write!(out, "{}", ui::current().highlight(&p::tested(&results, program)));
+        if device == Device::Phone {
+            let _ = writeln!(
+                out,
+                "In Rex, add a server for each (the page on the phone shows the same):"
+            );
+            for entry in &entries {
+                let _ = writeln!(
+                    out,
+                    "  {:<12}  Host {}   Port {}   User {}",
+                    entry.label, entry.host, entry.port, entry.user
+                );
+            }
+        }
+    }
+    let _ = out.flush();
+
+    // The first login, which says the device has it all.
+    let first = ui::current()
+        .task(&format!("Waiting for the {}'s first login", device.word()))
+        .explain("Connect from it now; this ends by itself, or after five minutes")
+        .expect(p::FIRST_LOGIN_WITHIN);
+    let first_login =
+        p::first_login(system, &paths, &added.fingerprint, since, p::FIRST_LOGIN_WITHIN);
+    first.end(first_login.is_some(), "no login yet");
+    let report = PairReport {
+        v: 1,
+        key: setup::ssh::SshKey { last_used: first_login.or(added.last_used), ..added },
+        entries: results.into_iter().map(|(entry, probe)| PairedEntry { entry, probe }).collect(),
+        first_login,
+    };
+    if json {
+        let _ = write!(out, "{}", render::json(&report));
+    } else {
+        match first_login {
+            Some(at) => {
+                let at = crate::time::civil(at / 1000);
+                let _ = writeln!(
+                    out,
+                    "✓ {} logged in at {:02}:{:02} UTC. It is paired.",
+                    report.key.name, at.hour, at.minute
+                );
+            }
+            None => {
+                let _ = writeln!(
+                    out,
+                    "No login from it in five minutes. Its key is let in all the same: add the entries above in Rex.\n`{program} ssh keys` shows when it first logs in."
+                );
+            }
+        }
+    }
+    Ok(Done::CHANGED)
+}
+
+/// `ssh unban <address>`: lifts the gateway's SSH ban of an address.
+///
+/// # Errors
+///
+/// Why it failed, as it is printed.
+pub fn ssh_unban(
+    front: &Front<'_>,
+    address: &str,
+    json: bool,
+    out: &mut dyn Write,
+) -> Result<Done, Failed> {
+    let options = SshOptions { paths: paths(front) };
+    let lifting = ui::current()
+        .task("Lifting the ban")
+        .explain("The gateway reads the request within two seconds; then it is asked whether the ban is gone");
+    let report = setup::ssh::unban(front.system, &options, address);
+    lifting.end(report.as_ref().is_ok_and(|report| report.lifted), "");
+    let report = report.map_err(|e| Failed::of("ssh", e))?;
+    let text = if json {
+        render::json(&report)
+    } else {
+        ui::current().highlight(&setup::ssh::render_unban(&report, front.program))
+    };
+    let _ = write!(out, "{text}");
+    Ok(Done { code: 0, changed: report.was.is_some() })
+}
+
+/// The addresses the gateway's SSH server has banned now, each with when its ban ends and why;
+/// `None` when the gateway cannot be asked.
+#[must_use]
+pub fn ssh_bans(front: &Front<'_>) -> Option<Vec<setup::ssh::Ban>> {
+    setup::ssh::bans(front.system, &paths(front))
 }
 
 /// `ssh connect`: the block to paste on a computer. It changes nothing here.

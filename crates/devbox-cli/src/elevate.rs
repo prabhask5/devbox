@@ -46,6 +46,7 @@ fn needs_root(system: &dyn System, command: &Command) -> bool {
                 | Command::Status { .. }
                 | Command::Doctor { .. }
                 | Command::Ssh { .. }
+                | Command::Pair { .. }
                 | Command::Ntfy { .. }
                 | Command::Password { .. }
         )
