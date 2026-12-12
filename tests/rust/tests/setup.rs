@@ -1097,7 +1097,12 @@ fn status_on_a_host_that_is_set_up() {
         })
     });
     let (_, out, _) = devbox(&system, &["status"]);
-    assert!(out.contains("  VM          devbox: asleep since 11:26 UTC, its memory saved, 10.77.0.10\n"), "{out}");
+    assert!(
+        out.contains(
+            "  VM          devbox: asleep since 11:26 UTC, its memory saved, 10.77.0.10\n"
+        ),
+        "{out}"
+    );
     assert!(out.contains("  Health      problem\n              ✗ the last wake failed: incus: Failed to start device \"eth0\"\n"), "{out}");
 
     // Behind Cloudflare Access, the public status is a sign-in page: the gateway is asked where
