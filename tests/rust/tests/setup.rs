@@ -334,6 +334,7 @@ fn a_fresh_host_is_set_up_and_a_second_run_changes_nothing() {
         let pushed: Vec<(&str, u32)> = vm.files.iter().map(|(path, file)| (path.as_str(), file.mode)).collect();
         assert_eq!(pushed, [
             ("/home/dev/.config/devbox/ntfy.toml", 0o600),
+            ("/var/lib/devbox-install/agents.sh", 0o644),
             ("/var/lib/devbox-install/bin/devbox", 0o755),
             ("/var/lib/devbox-install/code-server/settings.json", 0o644),
             ("/var/lib/devbox-install/dotfiles.sh", 0o644),
