@@ -4,8 +4,9 @@ use std::path::Path;
 use std::time::Duration;
 
 use devbox_core::config::DotfilesSync;
-use devbox_core::github::get;
+use devbox_core::github::{Fresh, RateLimit, get_if_changed};
 use devbox_core::system::{Command, System};
+use serde_json::{Value, json};
 
 use crate::git;
 use crate::text::{glob, one_line};
@@ -21,13 +22,78 @@ pub(crate) struct Remote {
 const PER_PAGE: usize = 100;
 const MAX_PAGES: usize = 50;
 
-/// The repositories the manifest's rules select, in the order GitHub lists them.
+/// Where the answers GitHub gave are kept, with their `ETag`s, to ask again with
+/// `If-None-Match`: an answer that did not change (304) is not counted against the token's
+/// allowance, which agents polling CI share.
+pub(crate) const CACHE: &str = "github-answers.json";
+
+/// Asks GitHub for `path` unless it is the same as last time; keeps of a changed answer only what
+/// `keep` takes. The allowance its headers named is put in `rate`.
+struct Asker<'a> {
+    system: &'a dyn System,
+    api: &'a str,
+    token: &'a str,
+    cache: Value,
+    rate: Option<RateLimit>,
+}
+
+impl Asker<'_> {
+    fn get(&mut self, path: &str, keep: &dyn Fn(&Value) -> Value) -> Result<Value, String> {
+        let known = &self.cache[path];
+        let etag = known["etag"].as_str().filter(|_| !known["body"].is_null());
+        let (fresh, rate) = get_if_changed(self.system, self.api, self.token, path, etag)?;
+        self.rate = rate.or(self.rate);
+        match fresh {
+            Fresh::Same => Ok(self.cache[path]["body"].clone()),
+            Fresh::Changed(value, etag) => {
+                let kept = keep(&value);
+                if let (Some(etag), Some(cache)) = (etag, self.cache.as_object_mut()) {
+                    cache.insert(path.to_owned(), json!({"etag": etag, "body": kept}));
+                }
+                Ok(kept)
+            }
+        }
+    }
+}
+
+/// What a listing found: the repositories the rules select, in the order GitHub lists them, and
+/// the allowance GitHub said was left.
+pub(crate) struct Listed {
+    pub remotes: Vec<Remote>,
+    pub rate: Option<RateLimit>,
+}
+
+/// The repositories the manifest's rules select, asking GitHub only for what changed since the
+/// answers kept in `state_dir`.
 pub(crate) fn list(
     system: &dyn System,
-    api: &str,
-    token: &str,
+    (api, token): (&str, &str),
     rules: &DotfilesSync,
-) -> Result<Vec<Remote>, String> {
+    state_dir: &Path,
+) -> Result<Listed, String> {
+    let cache_path = state_dir.join(CACHE);
+    let cache = system
+        .read(&cache_path)
+        .ok()
+        .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
+        .filter(Value::is_object)
+        .unwrap_or_else(|| json!({}));
+    let mut asker = Asker { system, api, token, cache, rate: None };
+    let remotes = list_with(&mut asker, rules)?;
+    let text = serde_json::to_string(&asker.cache).unwrap_or_default() + "\n";
+    let _ = system.write(&cache_path, text.as_bytes(), 0o600);
+    Ok(Listed { remotes, rate: asker.rate })
+}
+
+/// What of a repository the listing reads.
+fn repo_fields(repo: &Value) -> Value {
+    json!({
+        "name": repo["name"], "owner": {"login": repo["owner"]["login"]},
+        "archived": repo["archived"], "ssh_url": repo["ssh_url"], "clone_url": repo["clone_url"],
+    })
+}
+
+fn list_with(asker: &mut Asker<'_>, rules: &DotfilesSync) -> Result<Vec<Remote>, String> {
     // Without rules about owners, "what I own" is exactly the list. With them, organization
     // repositories are listed too and the owners decide.
     let everything_owned = rules.owner.is_none() && rules.include_orgs.is_empty();
@@ -36,9 +102,10 @@ pub(crate) fn list(
     if !everything_owned {
         let primary = match &rules.owner {
             Some(owner) => owner.clone(),
-            None => {
-                get(system, api, token, "/user")?["login"].as_str().unwrap_or_default().to_owned()
-            }
+            None => asker.get("/user", &|user| json!({"login": user["login"]}))?["login"]
+                .as_str()
+                .unwrap_or_default()
+                .to_owned(),
         };
         owners.push(primary.to_lowercase());
     }
@@ -46,7 +113,9 @@ pub(crate) fn list(
     let mut found: Vec<Remote> = Vec::new();
     for page in 1..=MAX_PAGES {
         let path = format!("/user/repos?affiliation={affiliation}&per_page={PER_PAGE}&page={page}");
-        let listing = get(system, api, token, &path)?;
+        let listing = asker.get(&path, &|page| {
+            page.as_array().map_or(Value::Null, |repos| repos.iter().map(repo_fields).collect())
+        })?;
         let repos = listing.as_array().ok_or("GitHub's answer is not a list of repositories")?;
         for repo in repos {
             let text = |key: &str| repo[key].as_str().unwrap_or_default().to_owned();

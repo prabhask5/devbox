@@ -651,23 +651,23 @@ fn print_event(event: &Event, json: bool, code_dir: &str, stdout: &mut dyn Write
 /// synced, the time left at the rate so far. Nothing when the terminal shows nothing live.
 struct SyncBar {
     task: Option<ui::Task>,
-    done: u64,
-    total: u64,
+    tally: devbox_sync::Tally,
 }
 
 impl SyncBar {
     fn new() -> Self {
-        Self { task: None, done: 0, total: 0 }
+        Self { task: None, tally: devbox_sync::Tally::default() }
     }
 
     fn see(&mut self, event: &Event) {
+        let counted = self.tally.see(event);
+        let (done, total) = (as_u64(self.tally.done), as_u64(self.tally.total));
         match event {
-            Event::Start { local, new } => {
-                self.total = u64::try_from(local + new).unwrap_or(u64::MAX);
+            Event::Start { .. } => {
                 let task = ui::current().task("Syncing repositories").explain(
                     "Fetching every repository and fast-forwarding the clean ones; local changes are never touched",
                 );
-                task.count(0, self.total);
+                task.count(0, total);
                 self.task = Some(task);
             }
             Event::Begin(name) => {
@@ -676,18 +676,21 @@ impl SyncBar {
                 }
             }
             Event::Repo(_) => {
-                self.done += 1;
-                if let Some(task) = &self.task {
-                    task.count(self.done, self.total);
+                if let (true, Some(task)) = (counted, &self.task) {
+                    task.count(done, total);
                 }
             }
             Event::Done => {
                 if let Some(task) = self.task.take() {
-                    task.done(Some(&format!("{} of {}", self.done, self.total)));
+                    task.done(Some(&format!("{done} of {total}")));
                 }
             }
         }
     }
+}
+
+fn as_u64(n: usize) -> u64 {
+    u64::try_from(n).unwrap_or(u64::MAX)
 }
 
 /// Runs a sync while holding the lock, keeping its results for a `devbox wake` that waits.
@@ -848,6 +851,14 @@ fn vm_status(
     let cleanup = devbox_core::sessions::last_report(system, &home(system));
     let ready = devbox_core::sessions::ready_worktrees(system, &home(system).join("code"));
     let dotfiles = dotfiles_state(system);
+    // GitHub's allowance, as the last sync saw it, only while less than a tenth is left and
+    // until it is whole again: agents polling CI use it up, and then a sync cannot look.
+    let now = system
+        .now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| i64::try_from(d.as_secs()).unwrap_or(0));
+    let low =
+        devbox_sync::rate_limit(system, &state_dir).filter(|rate| rate.low() && rate.reset > now);
     if json {
         let mut value = serde_json::json!({
             "busy": found.json(),
@@ -868,6 +879,9 @@ fn vm_status(
         });
         add_cleanup(&mut value, (sync_error.as_deref(), sync_ok_at), cleanup.as_ref(), &ready);
         add_dotfiles(&mut value, &dotfiles);
+        if let Some(rate) = low {
+            value["github"] = serde_json::json!({"limit": rate.limit, "remaining": rate.remaining, "reset": rate.reset});
+        }
         let _ = writeln!(stdout, "{value}");
         return ExitCode::SUCCESS;
     }
@@ -900,6 +914,9 @@ fn vm_status(
         _ => sync_line,
     };
     let _ = writeln!(text, "  last sync     {sync_line}");
+    if let Some(rate) = low {
+        let _ = writeln!(text, "  GitHub API    {}", rate.sentence());
+    }
     let maintained = maintenance.as_ref().and_then(|m| {
         let finished = m.get("finished_at")?.as_u64()?;
         let ok = m.get("ok").and_then(Value::as_bool).unwrap_or(false);

@@ -1,6 +1,7 @@
 //! Asking the GitHub API, with `curl` run through [`System`]: no TLS is linked into devbox, and
 //! the token never appears on a command line.
 
+use std::fmt::Write as _;
 use std::time::Duration;
 
 use crate::system::{Command, System};
@@ -104,4 +105,157 @@ pub fn get(
         return Err(line.chars().take(200).collect());
     }
     serde_json::from_slice(&output.stdout).map_err(|_| "GitHub's answer is not JSON".to_owned())
+}
+
+/// How much of GitHub's API allowance is left for the hour (the `core` limit).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct RateLimit {
+    /// Requests allowed in the hour.
+    pub limit: u64,
+    /// Requests left.
+    pub remaining: u64,
+    /// When the allowance is whole again, Unix seconds.
+    pub reset: i64,
+}
+
+impl RateLimit {
+    /// "GitHub's API limit is used up until 21:05 UTC (0 of 5000 left)", or how much is left.
+    #[must_use]
+    pub fn sentence(&self) -> String {
+        let at = crate::time::hh_mm(self.reset);
+        if self.remaining == 0 {
+            format!("GitHub's API limit is used up until {at} UTC (0 of {} left)", self.limit)
+        } else {
+            format!(
+                "GitHub's API allows {} more requests until {at} UTC ({} of {} left)",
+                self.remaining, self.remaining, self.limit
+            )
+        }
+    }
+
+    /// Whether less than a tenth of the allowance is left.
+    #[must_use]
+    pub fn low(&self) -> bool {
+        self.remaining.saturating_mul(10) < self.limit
+    }
+}
+
+/// What is left of the token's allowance, from `/rate_limit`, which GitHub does not count against
+/// it. `None` when GitHub cannot be asked.
+pub fn rate_limit(system: &dyn System, api: &str, token: &str) -> Option<RateLimit> {
+    let answer = get(system, api, token, "/rate_limit").ok()?;
+    let core = &answer["resources"]["core"];
+    Some(RateLimit {
+        limit: core["limit"].as_u64()?,
+        remaining: core["remaining"].as_u64()?,
+        reset: core["reset"].as_i64()?,
+    })
+}
+
+/// The answer to a conditional GET.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Fresh {
+    /// GitHub's answer, with the `ETag` to ask with next time.
+    Changed(serde_json::Value, Option<String>),
+    /// Nothing changed since the `ETag` given (304), which GitHub does not count.
+    Same,
+}
+
+/// One GET of `path` with `If-None-Match: etag` when there is one: what came, and what the
+/// answer's headers say of the allowance.
+///
+/// # Errors
+///
+/// One line saying why there is no answer, as [`get`]; for a refusal, GitHub's status and
+/// message.
+pub fn get_if_changed(
+    system: &dyn System,
+    api: &str,
+    token: &str,
+    path: &str,
+    etag: Option<&str>,
+) -> Result<(Fresh, Option<RateLimit>), String> {
+    let mut config = format!(
+        "header = \"Authorization: Bearer {token}\"\nheader = \"Accept: application/vnd.github+json\"\nheader = \"X-GitHub-Api-Version: 2022-11-28\"\nuser-agent = \"devbox\"\n"
+    );
+    // An ETag is quoted (`"abc"` or `W/"abc"`): its quotes are escaped for curl's config.
+    if let Some(etag) = etag.filter(|etag| !etag.contains(['\\', '\n', '\r'])) {
+        let _ = writeln!(config, "header = \"If-None-Match: {}\"", etag.replace('"', "\\\""));
+    }
+    let url = format!("{}{path}", api.trim_end_matches('/'));
+    let curl = Command::new(
+        "curl",
+        ["--silent", "--show-error", "--include", "--max-time", "30", "--config", "-", &url],
+    )
+    .stdin(config)
+    .timeout(Duration::from_secs(40));
+    let output = system.run(&curl).map_err(|error| format!("couldn't run curl: {error}"))?;
+    if !output.success() {
+        let line = output.error_text().split_whitespace().collect::<Vec<_>>().join(" ");
+        return Err(line.chars().take(200).collect());
+    }
+    let (status, headers, body) = split_answer(&output.stdout);
+    let header = |name: &str| {
+        headers.iter().find(|(key, _)| key.eq_ignore_ascii_case(name)).map(|(_, v)| v.clone())
+    };
+    let number = |name: &str| header(name).and_then(|v| v.parse::<i64>().ok());
+    let rate = match (
+        number("x-ratelimit-limit"),
+        number("x-ratelimit-remaining"),
+        number("x-ratelimit-reset"),
+    ) {
+        (Some(limit), Some(remaining), Some(reset)) => Some(RateLimit {
+            limit: u64::try_from(limit).unwrap_or(0),
+            remaining: u64::try_from(remaining).unwrap_or(0),
+            reset,
+        }),
+        _ => None,
+    };
+    match status {
+        304 => Ok((Fresh::Same, rate)),
+        200..=299 => {
+            let value = serde_json::from_slice(body)
+                .map_err(|_| "GitHub's answer is not JSON".to_owned())?;
+            Ok((Fresh::Changed(value, header("etag")), rate))
+        }
+        other => {
+            let message = serde_json::from_slice::<serde_json::Value>(body)
+                .ok()
+                .and_then(|v| v["message"].as_str().map(str::to_owned))
+                .unwrap_or_default();
+            Err(format!("GitHub answered {other} {message}").trim_end().chars().take(200).collect())
+        }
+    }
+}
+
+/// An answer of `curl --include`: the last status line's code (a proxy's answer may come
+/// first), its headers, and the body.
+fn split_answer(raw: &[u8]) -> (u16, Vec<(String, String)>, &[u8]) {
+    let mut rest = raw;
+    let mut status = 0;
+    let mut headers = Vec::new();
+    while rest.starts_with(b"HTTP/") {
+        let end = rest
+            .windows(4)
+            .position(|w| w == b"\r\n\r\n")
+            .map(|i| (i, 4))
+            .or_else(|| rest.windows(2).position(|w| w == b"\n\n").map(|i| (i, 2)));
+        let (head, after) = match end {
+            Some((at, len)) => (&rest[..at], &rest[at + len..]),
+            None => (rest, &rest[rest.len()..]),
+        };
+        let text = String::from_utf8_lossy(head);
+        let mut lines = text.lines();
+        status = lines
+            .next()
+            .and_then(|line| line.split_whitespace().nth(1))
+            .and_then(|code| code.parse().ok())
+            .unwrap_or(0);
+        headers = lines
+            .filter_map(|line| line.split_once(':'))
+            .map(|(key, value)| (key.trim().to_owned(), value.trim().to_owned()))
+            .collect();
+        rest = after;
+    }
+    (status, headers, rest)
 }
