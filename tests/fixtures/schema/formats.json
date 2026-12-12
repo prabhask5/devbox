@@ -199,5 +199,22 @@
       "ä",
       "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
     ]
+  },
+  "devbox-duration-or-zero": {
+    "valid": [
+      "0",
+      "24h",
+      "90m",
+      "1h30m",
+      "30s"
+    ],
+    "invalid": [
+      "",
+      "00",
+      "-1",
+      "24",
+      "1d",
+      "never"
+    ]
   }
 }

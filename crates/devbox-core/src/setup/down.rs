@@ -183,6 +183,8 @@ pub fn down(system: &dyn System, options: &DownOptions) -> Result<DownReport, Se
         (paths.config(), ""),
         (paths.gateway_config(), ""),
         (paths.pair(), ": a pairing link that was open"),
+        (paths.ssh_host_file(), ""),
+        (paths.ssh_unban(), ": the SSH bans lifted by hand"),
     ] {
         pass.remove(&path, what)?;
     }

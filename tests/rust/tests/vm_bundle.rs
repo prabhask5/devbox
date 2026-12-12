@@ -47,14 +47,19 @@ impl Vm {
         ] {
             vm.stub(logged, &format!("echo \"{logged} $*\" >> \"$CALLS\"\n[ \"{logged} $1\" != 'gh auth' ] || cat > /dev/null"));
         }
-        // npm install --prefix <dir> …: a playwright-cli that writes down what it is asked.
-        vm.stub("npm", "echo \"npm $*\" >> \"$CALLS\"\nwhile [ $# -gt 0 ]; do [ \"$1\" = --prefix ] && dir=$2; shift; done\ncase \"$dir\" in */devbox/browser) ;; *) exit 0 ;; esac\nmkdir -p \"$dir/node_modules/.bin\"\nprintf '#!/bin/sh\\necho \"playwright-cli $* on ${PLAYWRIGHT_MCP_BROWSER:-unset}\" >> \"$CALLS\"\\n' > \"$dir/node_modules/.bin/playwright-cli\"\nchmod 755 \"$dir/node_modules/.bin/playwright-cli\"");
+        // npm install --prefix <dir> …: a playwright-cli that writes down what it is asked, and
+        // an agent's program that answers --version.
+        vm.stub("npm", "echo \"npm $*\" >> \"$CALLS\"\nbin=\nwhile [ $# -gt 0 ]; do case \"$1\" in --prefix) dir=$2 ;; @openai/codex*) bin=codex ;; opencode-ai*) bin=opencode ;; esac; shift; done\nif [ -n \"$bin\" ]; then mkdir -p \"$dir/bin\"; printf '#!/bin/sh\\necho \"%s 1.0.0\"\\n' \"$bin\" > \"$dir/bin/$bin\"; chmod 755 \"$dir/bin/$bin\"; exit 0; fi\ncase \"$dir\" in */devbox/browser) ;; *) exit 0 ;; esac\nmkdir -p \"$dir/node_modules/.bin\"\nprintf '#!/bin/sh\\necho \"playwright-cli $* on ${PLAYWRIGHT_MCP_BROWSER:-unset}\" >> \"$CALLS\"\\n' > \"$dir/node_modules/.bin/playwright-cli\"\nchmod 755 \"$dir/node_modules/.bin/playwright-cli\"");
         // An extension that is not on Open VSX cannot be installed, which must not stop anything.
         vm.stub(
             "code-server",
             "echo \"code-server $*\" >> \"$CALLS\"\n[ \"$2\" != not.on-open-vsx ]",
         );
         vm.stub("claude", "true");
+        // codex and opencode are what npm installed in the home, never this machine's own.
+        for agent in ["codex", "opencode"] {
+            vm.stub(agent, &format!("[ -x \"$FAKE_HOME/.local/bin/{agent}\" ] || exit 127\nexec \"$FAKE_HOME/.local/bin/{agent}\" \"$@\""));
+        }
         // Swap: none yet, and a disk with 50 GiB free.
         vm.stub("swapon", "[ \"$1\" = --show ] || echo \"swapon $*\" >> \"$CALLS\"");
         vm.stub("df", "printf 'Avail\\n52428800\\n'");
@@ -268,7 +273,7 @@ fn the_installer_puts_everything_in_its_place_and_can_be_run_again() {
         "usermod -aG kvm dev",
         "npx --yes playwright@latest install-deps chromium webkit firefox",
         "systemctl enable --now code-server@dev",
-        "npm install --global --silent --prefix",
+        "npm install --global --silent --no-fund --no-audit --prefix",
         "gh auth login --with-token",
         "gh auth setup-git",
         "loginctl enable-linger dev",
@@ -858,4 +863,40 @@ fn an_agent_somebody_else_installed_on_the_port_is_named_and_nothing_is_changed(
     vm.write("root/silent", "");
     let (ok, out) = vm.run_with("metrics/metrics.sh", &metrics_on(&sum, "0.21.2"));
     assert!(!ok && out == "version=0.21.2\nbanner=\n", "{out}");
+}
+
+/// An agent that does not run is put back, with only the install scripts it needs allowed;
+/// one that runs is left alone; and npm's leftovers from an install that stopped partway go.
+#[test]
+fn agents_that_do_not_run_are_put_back_with_only_their_own_scripts_allowed() {
+    let vm = Vm::new();
+    vm.write("home/.local/lib/node_modules/@openai/.codex-TQiprg2w/package.json", "{}\n");
+    vm.write("home/.local/lib/node_modules/.opencode-ai-AbCd1234/package.json", "{}\n");
+    vm.write("home/.local/lib/node_modules/opencode-ai/package.json", "{}\n");
+    let (ok, said) = vm.run_with("agents.sh", &["dev", "claude", "codex", "opencode"]);
+    assert!(ok, "{said}");
+    let calls = vm.calls();
+    let installs: Vec<&str> =
+        calls.lines().filter(|line| line.starts_with("npm install")).collect();
+    assert_eq!(
+        installs,
+        [
+            "npm install --global --silent --no-fund --no-audit --prefix ".to_owned()
+                + &vm.home(".local").display().to_string()
+                + " @openai/codex",
+            "npm install --global --silent --no-fund --no-audit --prefix ".to_owned()
+                + &vm.home(".local").display().to_string()
+                + " --allow-scripts=opencode-ai opencode-ai",
+        ],
+        "{calls}"
+    );
+    assert!(!vm.home(".local/lib/node_modules/@openai/.codex-TQiprg2w").exists());
+    assert!(!vm.home(".local/lib/node_modules/.opencode-ai-AbCd1234").exists());
+    assert!(vm.home(".local/lib/node_modules/opencode-ai/package.json").exists());
+
+    // Run again, everything runs: nothing is installed.
+    std::fs::remove_file(vm.path("calls")).unwrap();
+    let (ok, said) = vm.run_with("agents.sh", &["dev", "claude", "codex", "opencode"]);
+    assert!(ok, "{said}");
+    assert!(!vm.calls().contains("npm install"), "{}", vm.calls());
 }

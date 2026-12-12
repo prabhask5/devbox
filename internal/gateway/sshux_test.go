@@ -181,3 +181,17 @@ func TestWhatATerminalCanShowIsReadFromWhatTheClientSent(t *testing.T) {
 		}
 	}
 }
+
+// Only a connection from the internet proves the router forwards the port: not the loopback, a
+// private or link-local address, or one a provider shares among homes (CGNAT).
+func TestOnlyAPublicAddressIsFromTheInternet(t *testing.T) {
+	for addr, want := range map[string]bool{
+		"203.0.113.7": true, "2001:db8::1": true,
+		"127.0.0.1": false, "::1": false, "192.168.1.20": false, "10.0.0.5": false, "172.18.0.1": false,
+		"169.254.1.1": false, "fe80::1": false, "100.64.0.1": false, "100.127.255.254": false, "not an address": false,
+	} {
+		if got := fromInternet(addr); got != want {
+			t.Errorf("fromInternet(%q) = %v, want %v", addr, got, want)
+		}
+	}
+}

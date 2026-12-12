@@ -22,6 +22,7 @@ After every wake, and every hour the VM is awake (a timer that does not count th
 ## What it does
 
 1. **Finds the repositories**: every directory of `~/code` with a `.git`, and your dotfiles in `~/dotfiles`, which your shell and agents read from there and which a sync keeps exactly the default branch as on GitHub ([dotfiles.md](dotfiles.md#dotfiles-is-a-copy-not-a-place-to-work)). With a GitHub token (`GITHUB_TOKEN`, `GH_TOKEN`, or `gh` signed in, which `devbox up` does in the VM with the host's token; on a terminal it asks for one when the host has none), it lists the repositories you own and clones the missing ones, over SSH, or over HTTPS with the token when SSH does not work. Your dotfiles repository is cloned there as well, even when `[sync]` leaves it out, so that there is a checkout to change it in. Without a token nothing is cloned, which is not an error. Something already in `~/code` under a repository's name is left alone.
+   GitHub allows a token 5000 API requests an hour, and agents that watch CI share them. A sync asks first what is left, which GitHub does not count; with fewer than 200 left it does not ask for the list, and says until when (`not looked at: GitHub's API allows 150 more requests until 21:05 UTC`); with none left it says `couldn't check: GitHub's API limit is used up until 21:05 UTC (0 of 5000 left)`. Either way no repository is called gone for it, and the repositories are still fetched and updated, which is git and not the API. A list that did not change since the last sync costs nothing: it is asked for with the `ETag` GitHub gave last time, and GitHub does not count its "not modified". `devbox status` in the VM shows what is left while it is under a tenth.
 2. **Fetches** all of them, six at a time, 60 seconds each at most.
 3. **Updates** each one:
 
@@ -33,7 +34,8 @@ After every wake, and every hour the VM is awake (a timer that does not count th
    | behind, with uncommitted changes | they are set aside, the branch is updated, and they are put back, staged changes still staged: `updated` |
    | your commits or your uncommitted changes conflict with upstream | everything is put back: `conflict`, "left exactly as it was" |
    | a merge, rebase, cherry-pick or revert is in progress; detached HEAD; no upstream | not touched: `skipped` |
-   | the repository is not on GitHub any more ("Repository not found": deleted, or out of your key's reach) | not touched: `skipped` |
+   | the repository is not on GitHub any more ("Repository not found", and GitHub's list of your repositories does not name it: deleted, or out of your key's reach) | not touched: `skipped` |
+   | "Repository not found", but GitHub's list could not be had (its API limit used up, for one) | not touched: `skipped`, "whether it is still on GitHub is not known", with why |
    | a worktree of a session whose pull request was merged on GitHub (a squash merge included) | not touched: `skipped`, "merged on GitHub, ready to go: `devbox clean --worktrees`" |
    | the branch is gone from GitHub (its pull request merged, or the branch deleted) | not touched: `skipped`, with the command that goes back to the default branch |
    | the fetch failed otherwise | not touched: `error` |

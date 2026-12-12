@@ -33,7 +33,7 @@ Releases are cut on their own: every merge to `main` that changes what is shippe
 
 1. the system's packages (`apt-get upgrade`, with the new packages an update needs, such as a kernel; nothing is removed), which covers Rex from its own repository. A new kernel is used from the next restart of the VM: waking from sleep goes on with the one that was running;
 2. code-server, when its latest release on GitHub is newer: the installed package is kept in `/var/cache/devbox/` first;
-3. agents installed with npm (`codex`, `opencode`);
+3. the agents installed with npm (`codex`, `opencode`), each without ever leaving it missing: the new version is installed apart, must run (`codex --version`), and only then takes the old one's place. One that cannot be upgraded keeps the version it had, and says so in the result and on your phone, once a day at most: "codex 0.51.0 couldn't be upgraded (npm: …); 0.50.0 stays";
 4. the metrics agent, in a VM that has one (`devbox up --metrics-key`): to the version of Beszel's agent that this release of devbox names, when the VM has an older one or the download failed during `up`. The file is checked against the SHA-256 that devbox holds for it, and the version before is kept.
 
 Then it restarts what changed and checks it: code-server must answer `/healthz`, `rex server status` must work and the metrics agent must answer as its new version, within 30 seconds. What fails goes back to the version it had. The result, with the versions before and after, is kept in `~/.local/state/devbox/maintain.json` and shown by `devbox status`; `--json` prints it. With an updates monitor (`--kuma-updates-url`), the gateway pushes each maintenance that ran to it: up when all went well, down with what was put back or why it failed.

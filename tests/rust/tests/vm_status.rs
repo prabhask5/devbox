@@ -123,3 +123,40 @@ fn what_a_sync_kept_from_the_dotfiles_is_named_with_its_command() {
     let json: serde_json::Value = serde_json::from_slice(&json).unwrap();
     assert_eq!(json["dotfiles"]["kept"][0], line);
 }
+
+/// GitHub's allowance is shown only while less than a tenth of it is left and until it is whole
+/// again: agents polling CI used it up on the owner's VM, and then a sync could not look.
+#[test]
+fn githubs_allowance_is_shown_when_little_of_it_is_left() {
+    let system = vm();
+    let rate = |remaining: u64, reset: i64| {
+        system.put(
+            &format!("{STATE}/github-rate.json"),
+            format!(r#"{{"limit":5000,"remaining":{remaining},"reset":{reset}}}"#),
+        );
+    };
+    let now: i64 = 1_790_000_000;
+    system.set_now(std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_790_000_000));
+    let reset = now + 1800;
+    let at = devbox_core::time::hh_mm(reset);
+
+    rate(4000, reset);
+    assert!(!status(&system).contains("GitHub"), "plenty left");
+    rate(0, now - 60);
+    assert!(!status(&system).contains("GitHub"), "whole again since");
+
+    rate(0, reset);
+    let out = status(&system);
+    let line =
+        format!("  GitHub API    GitHub's API limit is used up until {at} UTC (0 of 5000 left)\n");
+    assert!(out.contains(&line), "{out}");
+    rate(320, reset);
+    let out = status(&system);
+    assert!(out.contains("(320 of 5000 left)\n"), "{out}");
+
+    let (mut json, mut err) = (Vec::new(), Vec::new());
+    let code = devbox_cli::run_on(&system, ["devbox", "status", "--json"], &mut json, &mut err);
+    assert_eq!(code, ExitCode::SUCCESS);
+    let json: serde_json::Value = serde_json::from_slice(&json).unwrap();
+    assert_eq!(json["github"]["remaining"], 320, "{json}");
+}

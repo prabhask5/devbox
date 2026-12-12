@@ -45,6 +45,8 @@ export interface GatewayStatus {
   /** Whether this request carries a valid wake cookie. Only on /__devbox/status. */
   authed?: boolean;
   vm: VmState;
+  /** The VM's state in the word every place uses; absent from a gateway before it. */
+  state?: "asleep" | "stopped" | "waking" | "awake";
   phase: GatewayPhase;
   idle?: GatewayIdle;
   lastStop?: LastStop;
@@ -70,8 +72,10 @@ export interface Wake {
   /** Identifies this wake, e.g. for the skip cookie. */
   id: string;
   kind: WakeKind;
-  /** What asked for the wake. */
+  /** What asked for the wake: `ssh`, `login`, `app`, `page load <host>`. */
   reason: string;
+  /** Who or what began it, like `Rex (iPhone) reconnected`; only for the owner. */
+  cause?: string;
   /** When the wake was requested (Unix time, ms). */
   requestedAt: number;
   current?: WakePhaseId;

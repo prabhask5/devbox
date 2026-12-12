@@ -239,7 +239,7 @@ fn a_fresh_host_is_set_up_and_a_second_run_changes_nothing() {
     args.push("--yes");
     let (code, out, err) = devbox(&system, &args);
     assert_eq!((code, err.as_str()), (ExitCode::SUCCESS, ""), "{out}");
-    assert!(out.contains("\nDone.\n\nYour devbox\n\n  Editor   https://code.example.com\n  SSH      devbox.example.com\n  Repos    not cloned or synced: there is no GitHub token. `sudo devbox up` on a terminal asks for one\n\n  A computer   sudo devbox ssh connect      one block to paste there: then `ssh devbox`\n  The phone    sudo devbox ssh keys pair    a QR code to scan: Rex's key goes in by itself\n\n  The VM, in the Rex app: add a server\n    Host  devbox.example.com    Port  22    User  dev\n\nsent a test push to https://ntfy.sh\n\nPushes to your phone go through ntfy. In the ntfy app, subscribe to:\n\n  https://ntfy.sh/devbox-"), "{out}");
+    assert!(out.contains("\nDone.\n\nYour devbox\n\n  Editor   https://code.example.com\n  SSH      devbox.example.com\n  Repos    not cloned or synced: there is no GitHub token. `sudo devbox up` on a terminal asks for one\n\n  A phone or a computer   sudo devbox pair   a QR code to scan, or one block to paste: its key goes in by itself\n\n  The VM, in the Rex app: add a server\n    Host  devbox.example.com    Port  22    User  dev\n\nsent a test push to https://ntfy.sh\n\nPushes to your phone go through ntfy. In the ntfy app, subscribe to:\n\n  https://ntfy.sh/devbox-"), "{out}");
 
     // The instance, exactly as asked of Incus.
     let created = system.incus(|incus| incus.instances["devbox"].created_from.clone());
@@ -334,6 +334,7 @@ fn a_fresh_host_is_set_up_and_a_second_run_changes_nothing() {
         let pushed: Vec<(&str, u32)> = vm.files.iter().map(|(path, file)| (path.as_str(), file.mode)).collect();
         assert_eq!(pushed, [
             ("/home/dev/.config/devbox/ntfy.toml", 0o600),
+            ("/var/lib/devbox-install/agents.sh", 0o644),
             ("/var/lib/devbox-install/bin/devbox", 0o755),
             ("/var/lib/devbox-install/code-server/settings.json", 0o644),
             ("/var/lib/devbox-install/dotfiles.sh", 0o644),
@@ -1096,7 +1097,12 @@ fn status_on_a_host_that_is_set_up() {
         })
     });
     let (_, out, _) = devbox(&system, &["status"]);
-    assert!(out.contains("  VM          devbox: asleep, its memory saved, 10.77.0.10\n"), "{out}");
+    assert!(
+        out.contains(
+            "  VM          devbox: asleep since 11:26 UTC, its memory saved, 10.77.0.10\n"
+        ),
+        "{out}"
+    );
     assert!(out.contains("  Health      problem\n              ✗ the last wake failed: incus: Failed to start device \"eth0\"\n"), "{out}");
 
     // Behind Cloudflare Access, the public status is a sign-in page: the gateway is asked where
@@ -1375,6 +1381,69 @@ fn doctor_fix_runs_what_loses_nothing_and_asks_before_the_rest() {
     );
     assert!(system.incus(|incus| incus.instances["devbox"].config["boot.autostart"] == "true"));
     assert!(out.contains("\nChecking again:\n"), "{out}");
+}
+
+/// An agent that went missing in the VM (an upgrade that failed partway, on the owner's VM):
+/// `doctor` says so, `doctor --fix` runs `up`, whose plan puts back that agent and nothing
+/// else, and the check passes after.
+#[test]
+fn an_agent_gone_from_the_vm_is_put_back_by_doctor_fix() {
+    use devbox_core::commands::{self, Front};
+    use std::sync::{Arc, Mutex};
+    let system = set_up();
+    let codex = Arc::new(Mutex::new(false));
+    let ran = Arc::new(Mutex::new(Vec::<String>::new()));
+    let (there, seen) = (Arc::clone(&codex), Arc::clone(&ran));
+    system.incus(move |incus| {
+        incus.inside = Some(Box::new(move |command: &[String]| {
+            let script = command.get(2).map_or_default(String::as_str);
+            seen.lock().unwrap().push(command.join(" "));
+            let present = *there.lock().unwrap();
+            if script.contains("# Puts back each agent") {
+                *there.lock().unwrap() = true;
+                return (0, String::new(), String::new());
+            }
+            if script.contains("echo \"there $a\"") {
+                return (
+                    0,
+                    if present { String::new() } else { "missing codex\n".to_owned() },
+                    String::new(),
+                );
+            }
+            if script.contains("echo \"code_server=") && !present {
+                return (0, VM_FINE.replace("agent_codex=yes", "agent_codex=no"), String::new());
+            }
+            devbox_tests::hosts::inside(command)
+        }));
+    });
+    let (code, plain, _) = devbox(&system, &["doctor"]);
+    assert_ne!(code, ExitCode::SUCCESS);
+    assert!(plain.contains("✗ codex is installed — no\n      fix: on the server: `devbox up` puts it back, and only it\n"), "{plain}");
+
+    let (_, planned, _) = devbox(&system, &["up", "--dry-run"]);
+    assert!(planned.contains("    + agents: put back codex (missing in the VM)\n"), "{planned}");
+    assert!(!planned.contains("up to date: installed as dev in devbox"), "{planned}");
+
+    // An owner who says yes to each yes-or-no question, and gives nothing else.
+    let yes = |question: &str, _: bool| {
+        Some(if question.contains("[y/N]") { "y" } else { "" }.to_owned())
+    };
+    let front = Front { system: &system, program: "moi devbox", ask: &yes };
+    let mut out = Vec::new();
+    commands::doctor_fix(&front, &mut out).unwrap();
+    let out = String::from_utf8(out).unwrap();
+    // Under moi, what it says to run is moi's.
+    assert!(out.contains("fix: on the server: `moi devbox up` puts it back, and only it"), "{out}");
+    assert!(out.contains("on the server, `moi devbox up` fixes it"), "{out}");
+    let ran = ran.lock().unwrap().join("\n");
+    assert!(ran.contains("agents.sh dev codex"), "only codex is put back:\n{out}");
+    assert!(
+        !ran.contains("bash /var/lib/devbox-install/install.sh"),
+        "nothing else is installed again"
+    );
+    let again = out.split("\nChecking again:\n").nth(1).unwrap();
+    assert!(again.contains("✓ codex is installed — yes"), "{out}");
+    assert!(!out.contains("still fails"), "{out}");
 }
 
 #[test]

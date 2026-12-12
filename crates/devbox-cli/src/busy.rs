@@ -9,7 +9,12 @@
 //! - In any other pseudo-terminal (an SSH session's, code-server's), the program in front counts.
 //! - A shell waiting for a command does not count, nor do the ignored programs (pagers,
 //!   monitors), the helpers tools leave behind (`ssh-agent`), or a program stopped with ctrl-z.
-//!   Agents count even while they wait for an answer.
+//! - An agent (Claude Code, Codex, `OpenCode`) counts while it is at work: while its terminal
+//!   shows something new, or what it runs through its pipes (a tool, a command, a test; its MCP
+//!   servers) uses the CPU. One that has done none of that for `sleep.idle` waits for its owner,
+//!   and does not count: a sleep saves the VM's memory, so it carries on after the wake where it
+//!   was (`[idle] agents_waiting = "awake"` makes it count, as before). What it started that does
+//!   not talk to it through those pipes (a dev server, a watcher) counts as itself.
 //!
 //! Also busy: a program of `idle.always_busy` running anywhere, and a load above `idle.load`
 //! percent of the CPUs. A machine that cannot be looked at is an error, never idle.
@@ -37,6 +42,30 @@ const INTERPRETERS: [&str; 9] =
 const HELPERS: [&str; 6] =
     ["ssh-agent", "gpg-agent", "keyboxd", "scdaemon", "dirmngr", "git-credential-"];
 
+/// How long an agent must have done nothing before it waits for its owner, when the gateway has
+/// not said: `sleep.idle`'s default.
+pub const SLEEP_IDLE_SECS: u64 = 15 * 60;
+
+/// What an agent is doing.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AgentState {
+    /// It draws, or what it runs uses the CPU.
+    Working,
+    /// It has done nothing for `sleep.idle`: it waits for its owner.
+    Waiting,
+}
+
+impl AgentState {
+    /// `working` or `waiting`, as `--json` says it.
+    #[must_use]
+    pub const fn word(self) -> &'static str {
+        match self {
+            Self::Working => "working",
+            Self::Waiting => "waiting",
+        }
+    }
+}
+
 /// Why the VM is busy.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Reason {
@@ -52,6 +81,7 @@ pub struct Reason {
 
 /// A program that keeps the VM awake: one process and everything it started.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[allow(clippy::struct_excessive_bools)] // each is its own fact of `--json`
 pub struct Program {
     /// Its first process and when that started, which no other program ever has.
     pub id: String,
@@ -83,16 +113,54 @@ pub struct Program {
     pub kept: bool,
     /// Its processes, each with when it started.
     pub members: Vec<(u32, u64)>,
+    /// For an agent: at work, or waiting for its owner.
+    pub state: Option<AgentState>,
+    /// For an agent at work: what it runs now, like `cargo test`.
+    pub doing: Option<String>,
+    /// For an agent: what it started that runs on by itself (a dev server, a watcher), by
+    /// process and name.
+    pub started: Vec<(u32, String)>,
+    /// Whether it keeps the VM awake: everything but an agent waiting for its owner with nothing
+    /// of its own running.
+    pub keeps_awake: bool,
 }
 
 impl Program {
     fn json(&self) -> Value {
-        json!({
+        let mut value = json!({
             "age_secs": self.age_secs, "agent": self.agent, "beside_agent": self.beside_agent,
-            "dir": self.dir, "id": self.id, "kept": self.kept, "name": self.name, "pid": self.pid,
-            "processes": self.processes, "quiet_secs": self.quiet_secs, "rss_kb": self.rss_kb,
-            "terminal": self.terminal,
-        })
+            "dir": self.dir, "id": self.id, "kept": self.kept, "keeps_awake": self.keeps_awake,
+            "name": self.name, "pid": self.pid, "processes": self.processes,
+            "quiet_secs": self.quiet_secs, "rss_kb": self.rss_kb, "terminal": self.terminal,
+        });
+        if let Some(state) = self.state {
+            value["state"] = json!(state.word());
+        }
+        if let Some(doing) = &self.doing {
+            value["doing"] = json!(doing);
+        }
+        if !self.started.is_empty() {
+            let names: Vec<&str> = self.started.iter().map(|(_, name)| name.as_str()).collect();
+            value["started"] = json!(names);
+        }
+        value
+    }
+
+    /// What an agent is doing, as people read it: `at work: running cargo test`, `waiting for
+    /// you since 20:41 UTC`. `None` for what is not an agent. `now` is the wall clock in seconds.
+    #[must_use]
+    pub fn agent_line(&self, now: u64) -> Option<String> {
+        match self.state? {
+            AgentState::Working => Some(match &self.doing {
+                Some(doing) => format!("at work: running {doing}"),
+                None => "at work".to_owned(),
+            }),
+            AgentState::Waiting => {
+                let since = now.saturating_sub(self.quiet_secs.unwrap_or(0));
+                let at = devbox_core::time::hh_mm(i64::try_from(since).unwrap_or(0));
+                Some(format!("waiting for you since {at} UTC"))
+            }
+        }
     }
 
     /// Whether "stop everything except agents" means it.
@@ -132,7 +200,24 @@ impl Busy {
         })
     }
 
-    /// `devbox busy`.
+    /// `devbox busy`: what keeps the VM awake, then each agent and what it is doing. `now` is
+    /// the wall clock in seconds.
+    #[must_use]
+    pub fn human_at(&self, now: u64) -> String {
+        let mut text = self.human();
+        for program in &self.programs {
+            let Some(line) = program.agent_line(now) else { continue };
+            let tty = program.tty.as_deref().unwrap_or(&program.terminal);
+            let keeps = if program.keeps_awake { "" } else { "; it does not keep the VM awake" };
+            writeln_string(
+                &mut text,
+                &format!("agent: {} on {tty} (pid {}), {line}{keeps}", program.name, program.pid),
+            );
+        }
+        text
+    }
+
+    /// `devbox busy`, without the agents.
     #[must_use]
     pub fn human(&self) -> String {
         if !self.busy {
@@ -155,6 +240,11 @@ impl Busy {
         }
         text
     }
+}
+
+fn writeln_string(text: &mut String, line: &str) {
+    text.push_str(line);
+    text.push('\n');
 }
 
 /// A time as people say it: `40s`, `12m 3s`, `2h 5m`.
@@ -294,6 +384,9 @@ pub struct Options {
     pub home: String,
     /// The rules.
     pub idle: DotfilesIdle,
+    /// How long an agent must have done nothing before it waits for its owner: the gateway's
+    /// `sleep.idle`, which it passes with `--idle-secs`.
+    pub sleep_idle_secs: u64,
 }
 
 /// The machine at one moment.
@@ -529,6 +622,10 @@ impl Machine<'_> {
             quiet_secs: None,
             kept: false,
             members: members.iter().map(|process| (process.pid, process.start)).collect(),
+            state: None,
+            doing: None,
+            started: Vec::new(),
+            keeps_awake: true,
         })
     }
 
@@ -544,29 +641,87 @@ impl Machine<'_> {
         }
     }
 
+    /// The pipes and sockets a process holds, as `/proc/<pid>/fd` names them (`pipe:[123]`).
+    fn channels(&self, pid: u32) -> BTreeSet<String> {
+        let dir = self.options.proc.join(pid.to_string()).join("fd");
+        let Ok(names) = self.system.read_dir(&dir) else { return BTreeSet::new() };
+        names
+            .iter()
+            .filter_map(|name| self.system.read_link(&dir.join(name)).ok())
+            .map(|target| target.to_string_lossy().into_owned())
+            .filter(|target| target.starts_with("pipe:") || target.starts_with("socket:"))
+            .collect()
+    }
+
+    /// The agent of a program and what of it talks to the agent and what runs by itself: the
+    /// agent's own process (the first of the program that is one), what writes into the agent's
+    /// pipes (its tools, commands and MCP servers, which are its work), and the first process of
+    /// each thing it started that does not (a dev server, a watcher), which counts as itself.
+    fn agent_parts(&self, program: &Program) -> Option<AgentParts> {
+        let members: Vec<&Process> =
+            program.members.iter().filter_map(|(pid, _)| self.all.get(pid)).collect();
+        let agent = members
+            .iter()
+            .filter(|process| self.agent(process).is_some())
+            .min_by_key(|process| (process.start, process.pid))?;
+        let channels = self.channels(agent.pid);
+        let talks = |pid: u32| {
+            let output = self.options.proc.join(pid.to_string()).join("fd/1");
+            self.system
+                .read_link(&output)
+                .is_ok_and(|target| channels.contains(target.to_string_lossy().as_ref()))
+        };
+        let mut piped = Vec::new();
+        let mut on_its_own: Vec<u32> = Vec::new();
+        for process in &members {
+            if process.pid == agent.pid || self.agent(process).is_some() {
+                continue;
+            }
+            if talks(process.pid) {
+                piped.push(process.pid);
+            } else if process.state != 'T' {
+                on_its_own.push(process.pid);
+            }
+        }
+        // Each thing it started once, by its first process: not what that one started.
+        let started = on_its_own
+            .iter()
+            .copied()
+            .filter(|pid| {
+                self.all.get(pid).is_none_or(|process| !on_its_own.contains(&process.ppid))
+            })
+            .collect();
+        Some(AgentParts { agent: agent.pid, piped, started })
+    }
+
     /// A number that stays the same while an agent does nothing: when its terminal last showed
-    /// something (an agent at work draws all the time), or, without one, the CPU it used, in
-    /// steps of five seconds.
-    fn pulse(&self, program: &Program) -> u64 {
+    /// something (an agent at work draws all the time; without a terminal, the CPU it used, in
+    /// steps of five seconds), what it runs through its pipes, and the CPU they used.
+    fn pulse(&self, program: &Program, parts: &AgentParts) -> u64 {
+        let cpu = |pids: &mut dyn Iterator<Item = u32>| -> u64 {
+            pids.filter_map(|pid| self.all.get(&pid)).map(|process| process.cpu_ticks).sum()
+        };
         let shown = program
             .tty
             .as_ref()
             .and_then(|tty| self.system.metadata(&Path::new("/dev").join(tty)).ok())
             .and_then(|found| found.mtime.duration_since(std::time::UNIX_EPOCH).ok())
             .map(|since| since.as_secs());
-        shown.unwrap_or_else(|| {
-            let used: u64 = program
-                .members
-                .iter()
-                .filter_map(|(pid, _)| self.all.get(pid))
-                .map(|process| process.cpu_ticks)
-                .sum();
-            used / 500
-        })
+        let own = shown.unwrap_or_else(|| cpu(&mut std::iter::once(parts.agent)) / 500);
+        let tools = cpu(&mut parts.piped.iter().copied()) / 500;
+        let mut hash = 0xcbf2_9ce4_8422_2325_u64;
+        for number in [own, tools].into_iter().chain(parts.piped.iter().map(|pid| u64::from(*pid)))
+        {
+            for byte in number.to_le_bytes() {
+                hash = (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3);
+            }
+        }
+        hash
     }
 
-    /// Fills in how long each agent has been quiet, from what was seen before. Counted by the
-    /// VM's uptime: the clock jumps when the VM wakes.
+    /// Fills in how long each agent has been quiet, from what was seen before, and so whether it
+    /// is at work or waits for its owner. Counted by the VM's uptime: the clock jumps when the
+    /// VM wakes.
     fn listen(&self, programs: &mut [Program]) {
         let path = self.options.state_dir.join("agents-quiet.json");
         let before: HashMap<String, (u64, u64)> = self
@@ -577,15 +732,42 @@ impl Machine<'_> {
             .unwrap_or_default();
         #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
         let now = self.uptime as u64;
+        let limit = self.options.sleep_idle_secs.max(1);
+        let waiting_counts = self.options.idle.waiting_agents_keep_awake();
         let mut seen = BTreeMap::new();
         for program in programs.iter_mut().filter(|program| program.agent) {
-            let pulse = self.pulse(program);
+            let Some(parts) = self.agent_parts(program) else { continue };
+            let pulse = self.pulse(program, &parts);
             let since = before
                 .get(&program.id)
                 .filter(|(was, at)| *was == pulse && *at <= now)
                 .map_or(now, |(_, at)| *at);
-            program.quiet_secs = Some(now - since);
+            let quiet = now - since;
+            program.quiet_secs = Some(quiet);
             seen.insert(program.id.clone(), (pulse, since));
+            if quiet >= limit {
+                // While it waits, what it started that runs on is what keeps the VM awake.
+                program.started = parts
+                    .started
+                    .iter()
+                    .filter_map(|pid| {
+                        self.all.get(pid).map(|process| (*pid, self.command(process)))
+                    })
+                    .collect();
+                program.state = Some(AgentState::Waiting);
+                program.keeps_awake = waiting_counts || !program.started.is_empty();
+            } else {
+                program.state = Some(AgentState::Working);
+                // What it runs now: the newest of its tools that began since it last went quiet
+                // for long, not an MCP server it has had all along.
+                program.doing = parts
+                    .piped
+                    .iter()
+                    .filter_map(|pid| self.all.get(pid))
+                    .filter(|process| now.saturating_sub(process.start / 100) < limit)
+                    .max_by_key(|process| (process.start, process.pid))
+                    .map(|process| self.command(process));
+            }
         }
         if (!seen.is_empty() || !before.is_empty())
             && let Ok(data) = serde_json::to_vec(&seen)
@@ -594,6 +776,75 @@ impl Machine<'_> {
             let _ = self.system.write(&path, &data, 0o644);
         }
     }
+
+    /// A process's command as people typed it, short: `cargo test`, not `bash -c cargo test`.
+    fn command(&self, process: &Process) -> String {
+        let arguments = self.arguments(process.pid);
+        let words: Vec<&str> =
+            if let Some(at) = arguments.iter().position(|a| a == "-c" || a == "-lc") {
+                arguments[at + 1..].iter().map(String::as_str).collect()
+            } else {
+                let mut words: Vec<&str> = arguments.iter().map(String::as_str).collect();
+                if let Some(first) = words.first_mut() {
+                    *first = file_name(first);
+                }
+                words
+            };
+        let text = words.join(" ");
+        let text = if text.trim().is_empty() { self.name(process) } else { text };
+        let short: String = text.chars().take(60).collect();
+        if short.len() < text.len() { format!("{short}…") } else { short }
+    }
+
+    /// The processes that used the most CPU since the last look, each with its share of one CPU:
+    /// what the load is. Kept in `cpu-seen.json` between looks, by the VM's uptime.
+    fn heaviest(&self) -> Vec<(String, u64)> {
+        let path = self.options.state_dir.join("cpu-seen.json");
+        let before: (f64, HashMap<String, u64>) = self
+            .system
+            .read(&path)
+            .ok()
+            .and_then(|data| serde_json::from_slice(&data).ok())
+            .unwrap_or_default();
+        let key = |process: &Process| format!("{}-{}", process.pid, process.start);
+        let now: HashMap<String, u64> =
+            self.all.values().map(|process| (key(process), process.cpu_ticks)).collect();
+        if let Ok(data) = serde_json::to_vec(&(self.uptime, &now)) {
+            let _ = self.system.create_dir_all(&self.options.state_dir, 0o755);
+            let _ = self.system.write(&path, &data, 0o644);
+        }
+        let span = self.uptime - before.0;
+        let mut used: Vec<(String, u64)> = self
+            .all
+            .values()
+            .filter_map(|process| {
+                let ticks = if span > 0.0 && span < 3600.0 {
+                    // Since the last look; a process that began since counts from its start.
+                    let was = before.1.get(&key(process)).copied().unwrap_or(0);
+                    process.cpu_ticks.saturating_sub(was)
+                } else {
+                    0
+                };
+                #[allow(
+                    clippy::cast_precision_loss,
+                    clippy::cast_possible_truncation,
+                    clippy::cast_sign_loss
+                )]
+                let percent = (ticks as f64 / span.max(1.0)).round() as u64;
+                (percent >= 5).then(|| (self.name(process), percent))
+            })
+            .collect();
+        used.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+        used.truncate(3);
+        used
+    }
+}
+
+/// An agent's program, taken apart: see [`Machine::agent_parts`].
+struct AgentParts {
+    agent: u32,
+    piped: Vec<u32>,
+    started: Vec<u32>,
 }
 
 fn look<'a>(system: &'a dyn System, options: &'a Options) -> io::Result<Machine<'a>> {
@@ -671,15 +922,30 @@ pub fn check(system: &dyn System, options: &Options) -> io::Result<Busy> {
     }
     machine.listen(&mut programs);
 
-    let mut reasons: Vec<Reason> = programs
-        .iter()
-        .map(|program| Reason {
+    let mut reasons: Vec<Reason> = Vec::new();
+    for program in programs.iter().filter(|program| program.keeps_awake) {
+        let waiting =
+            program.state == Some(AgentState::Waiting) && !rules.waiting_agents_keep_awake();
+        if waiting {
+            // The agent waits: what it started keeps the VM awake, each as itself.
+            for (pid, name) in &program.started {
+                reasons.push(Reason {
+                    kind: "background",
+                    tty: None,
+                    pid: Some(*pid),
+                    comm: format!("{name} (started by {})", program.name),
+                });
+            }
+            continue;
+        }
+        reasons.push(Reason {
             kind: program.kind,
             tty: program.tty.clone().filter(|_| program.kind == "terminal"),
             pid: Some(program.pid),
             comm: program.name.clone(),
-        })
-        .collect();
+        });
+    }
+    let heaviest = machine.heaviest();
     if rules.load > 0
         && let Some(load) = first_number(system, &options.proc.join("loadavg"))
     {
@@ -688,12 +954,14 @@ pub fn check(system: &dyn System, options: &Options) -> io::Result<Busy> {
         let percent = load * 100.0 / cpus as f64;
         #[allow(clippy::cast_precision_loss)]
         if percent > rules.load as f64 {
-            reasons.push(Reason {
-                kind: "load",
-                tty: None,
-                pid: None,
-                comm: format!("load {load:.2} on {cpus} CPUs"),
-            });
+            // What makes the load, by name: rust-analyzer indexing, a container, a sync.
+            let mut comm = format!("load {load:.2} on {cpus} CPUs");
+            if !heaviest.is_empty() {
+                let named: Vec<String> =
+                    heaviest.iter().map(|(name, percent)| format!("{name} {percent}%")).collect();
+                comm = format!("{comm}: {}", named.join(", "));
+            }
+            reasons.push(Reason { kind: "load", tty: None, pid: None, comm });
         }
     }
 

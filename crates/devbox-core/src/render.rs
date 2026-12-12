@@ -67,7 +67,7 @@ pub fn outcome(report: &UpReport) -> String {
         reach.push_str("  Repos    not cloned or synced: there is no GitHub token. `sudo devbox up` on a terminal asks for one\n");
     }
     reach.push_str(
-        "\n  A computer   sudo devbox ssh connect      one block to paste there: then `ssh devbox`\n  The phone    sudo devbox ssh keys pair    a QR code to scan: Rex's key goes in by itself\n",
+        "\n  A phone or a computer   sudo devbox pair   a QR code to scan, or one block to paste: its key goes in by itself\n",
     );
     reach.push_str(&rex_entries(
         &report.plan.desired.config,
@@ -179,6 +179,12 @@ impl Report for SshStatusReport {
 impl Report for SshConnectReport {
     fn human(&self) -> String {
         crate::setup::ssh::render_connect(self)
+    }
+}
+
+impl Report for crate::setup::ssh::UnbanReport {
+    fn human(&self) -> String {
+        crate::setup::ssh::render_unban(self, "devbox")
     }
 }
 

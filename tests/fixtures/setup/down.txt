@@ -8,6 +8,7 @@ Taken down:
   took the gateway's SSH key out of devbox
   removed /etc/devbox/devbox.toml
   removed /etc/devbox/gateway.toml
+  removed /etc/devbox/ssh-host.json
   removed the user devbox-gateway
 Kept:
   the VM devbox, with everything on it: a later `devbox up` uses it again

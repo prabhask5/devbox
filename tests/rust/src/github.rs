@@ -21,7 +21,15 @@ pub struct Request {
     pub target: String,
     /// The `Authorization` header.
     pub authorization: String,
+    /// The `If-None-Match` header; empty without one.
+    pub if_none_match: String,
 }
+
+/// The allowance of the fake's token: GitHub's 5000 an hour, every answer counted but a 304 and
+/// `/rate_limit`; at 0, every other request is refused with 403 as GitHub refuses it.
+pub const LIMIT: u64 = 5000;
+/// When the fake's allowance is whole again: 2026-09-21T21:05:00Z.
+pub const RESET: i64 = 1_790_024_700;
 
 /// A repository as GitHub's API describes it; the URLs may be anything git can clone from.
 #[must_use]
@@ -37,6 +45,7 @@ pub struct FakeGitHub {
     /// What to give `devbox sync` as `DEVBOX_GITHUB_API`.
     pub url: String,
     requests: Arc<Mutex<Vec<Request>>>,
+    remaining: Arc<Mutex<u64>>,
     stop: Arc<AtomicBool>,
     address: std::net::SocketAddr,
 }
@@ -69,37 +78,67 @@ fn answer(login: &str, repos: &[Value], issues: &Value, request: &Request) -> (u
     }
 }
 
+fn fnv(bytes: &[u8]) -> u64 {
+    bytes.iter().fold(0xcbf2_9ce4_8422_2325, |hash, byte| {
+        (hash ^ u64::from(*byte)).wrapping_mul(0x0100_0000_01b3)
+    })
+}
+
 fn serve(
     mut stream: TcpStream,
-    login: &str,
-    repos: &[Value],
-    issues: &Value,
+    (login, repos, issues): (&str, &[Value], &Value),
     requests: &Mutex<Vec<Request>>,
+    remaining: &Mutex<u64>,
 ) {
     let Ok(read_half) = stream.try_clone() else { return };
     let mut lines = BufReader::new(read_half).lines();
     let Some(Ok(first)) = lines.next() else { return };
     let target = first.split(' ').nth(1).unwrap_or_default().to_owned();
-    let mut authorization = String::new();
+    let (mut authorization, mut if_none_match) = (String::new(), String::new());
     for line in lines.map_while(Result::ok) {
         if line.is_empty() {
             break;
         }
-        if let Some((name, value)) = line.split_once(": ")
-            && name.eq_ignore_ascii_case("authorization")
-        {
-            value.clone_into(&mut authorization);
+        if let Some((name, value)) = line.split_once(": ") {
+            if name.eq_ignore_ascii_case("authorization") {
+                value.clone_into(&mut authorization);
+            } else if name.eq_ignore_ascii_case("if-none-match") {
+                value.clone_into(&mut if_none_match);
+            }
         }
     }
-    let request = Request { target, authorization };
-    let (status, body) = answer(login, repos, issues, &request);
+    let request = Request { target, authorization, if_none_match };
+    let mut left = remaining.lock().map_or(0, |left| *left);
+    let (status, body, etag) = if request.target.contains(".git/info/refs") {
+        // git over HTTPS asking for a repository the fake does not have: GitHub's "not found",
+        // which git reports as "repository '…' not found". Not an API request.
+        (404, json!({"message": "Not Found"}), String::new())
+    } else if request.target == "/rate_limit" {
+        let core = json!({"limit": LIMIT, "remaining": left, "reset": RESET, "used": LIMIT - left});
+        (200, json!({"resources": {"core": core}, "rate": core}), String::new())
+    } else if left == 0 {
+        (403, json!({"message": "API rate limit exceeded for user ID 1."}), String::new())
+    } else {
+        let (status, body) = answer(login, repos, issues, &request);
+        let etag = format!("\"{:016x}\"", fnv(body.to_string().as_bytes()));
+        if status == 200 && request.if_none_match == etag {
+            (304, Value::Null, etag)
+        } else {
+            left -= 1;
+            (status, body, etag)
+        }
+    };
+    if let Ok(mut stored) = remaining.lock() {
+        *stored = left;
+    }
     if let Ok(mut seen) = requests.lock() {
         seen.push(request);
     }
-    let body = body.to_string();
+    let body = if status == 304 { String::new() } else { body.to_string() };
+    let etag = if etag.is_empty() { String::new() } else { format!("ETag: {etag}\r\n") };
     let _ = write!(
         stream,
-        "HTTP/1.1 {status} X\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+        "HTTP/1.1 {status} X\r\nContent-Type: application/json\r\n{etag}X-RateLimit-Limit: {LIMIT}\r\nX-RateLimit-Remaining: {left}\r\nX-RateLimit-Reset: {RESET}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
         body.len()
     );
 }
@@ -118,17 +157,32 @@ impl FakeGitHub {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap_or_else(|err| panic!("{err}"));
         let address = listener.local_addr().unwrap_or_else(|err| panic!("{err}"));
         let requests = Arc::new(Mutex::new(Vec::new()));
+        let remaining = Arc::new(Mutex::new(LIMIT));
         let stop = Arc::new(AtomicBool::new(false));
         let (login, seen, stopping) = (login.to_owned(), Arc::clone(&requests), Arc::clone(&stop));
+        let left = Arc::clone(&remaining);
         std::thread::spawn(move || {
             for stream in listener.incoming().flatten() {
                 if stopping.load(Ordering::Relaxed) {
                     break;
                 }
-                serve(stream, &login, &repos, &issues, &seen);
+                serve(stream, (&login, &repos, &issues), &seen, &left);
             }
         });
-        Self { url: format!("http://{address}"), requests, stop, address }
+        Self { url: format!("http://{address}"), requests, remaining, stop, address }
+    }
+
+    /// Sets how many requests the token has left this hour.
+    pub fn set_remaining(&self, left: u64) {
+        if let Ok(mut remaining) = self.remaining.lock() {
+            *remaining = left;
+        }
+    }
+
+    /// How many requests the token has left this hour.
+    #[must_use]
+    pub fn remaining(&self) -> u64 {
+        self.remaining.lock().map_or(0, |left| *left)
     }
 
     /// Everything asked so far, in order.

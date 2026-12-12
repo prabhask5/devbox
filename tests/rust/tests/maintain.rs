@@ -95,6 +95,9 @@ fn machine(vm: Vm) -> (FakeSystem, Arc<Mutex<Vm>>) {
     });
     let state = Arc::clone(&vm);
     system.program("curl", move |c: &Command| {
+        if c.args.iter().any(|a| a == "--config") {
+            return None; // a push to the phone, which a test stands in for
+        }
         let vm = state.lock().unwrap();
         let url = c.args.last().unwrap();
         if url.contains("api.github.com/repos/coder/code-server") {
@@ -118,14 +121,10 @@ fn machine(vm: Vm) -> (FakeSystem, Arc<Mutex<Vm>>) {
             _ => ok(""),
         }
     });
+    npm_agents(&system, &vm);
     let state = Arc::clone(&vm);
-    system.program("npm", move |c: &Command| {
-        let mut vm = state.lock().unwrap();
-        if c.args[0] == "update" {
-            let upgrade = std::mem::take(&mut vm.npm_upgrade);
-            vm.npm.extend(upgrade);
-            return ok("");
-        }
+    system.program("npm", move |_: &Command| {
+        let vm = state.lock().unwrap();
         let deps: serde_json::Map<String, Value> = vm
             .npm
             .iter()
@@ -134,6 +133,30 @@ fn machine(vm: Vm) -> (FakeSystem, Arc<Mutex<Vm>>) {
         ok(&serde_json::json!({"dependencies": deps}).to_string())
     });
     (system, vm)
+}
+
+/// The staged upgrade of one agent (`upgrade-agent.sh`, which a test of its own runs for real):
+/// what it would print.
+fn npm_agents(system: &FakeSystem, vm: &Arc<Mutex<Vm>>) {
+    let state = Arc::clone(vm);
+    system.program("bash", move |c: &Command| {
+        if c.args.get(2).map(String::as_str) != Some("upgrade-agent.sh") {
+            return None;
+        }
+        let mut vm = state.lock().unwrap();
+        let package = vm.npm.keys().copied().find(|name| *name == c.args[4])?;
+        let installed = vm.npm[package].clone();
+        match vm.npm_upgrade.remove(package) {
+            Some(new) if vm.broken.contains(&new) => {
+                ok(&format!("kept {installed} {new} npm: ERR! code EINTEGRITY\n"))
+            }
+            Some(new) => {
+                vm.npm.insert(package, new.clone());
+                ok(&format!("upgraded {installed} {new}\n"))
+            }
+            None => ok(&format!("latest {installed}\n")),
+        }
+    });
 }
 
 /// The metrics agent of the pretend VM: where `current` points, and what it answers.
@@ -146,6 +169,9 @@ fn metrics_agent(system: &FakeSystem, vm: &Arc<Mutex<Vm>>) {
     });
     let state = Arc::clone(vm);
     system.program("bash", move |c: &Command| {
+        if c.args.get(2).map(String::as_str) == Some("upgrade-agent.sh") {
+            return None;
+        }
         assert_eq!(c.args.last().map(String::as_str), Some("45876"), "the agent's banner");
         let vm = state.lock().unwrap();
         let running = vm.metrics.clone().unwrap_or_default();
@@ -288,9 +314,157 @@ fn agents_installed_with_npm_are_updated() {
         report["versions"]["opencode-ai"],
         serde_json::json!({"after": "1.2.0", "before": "1.2.0"})
     );
-    let npm: Vec<String> =
-        system.ran().iter().filter(|c| c.program == "npm").map(|c| c.args.join(" ")).collect();
-    assert!(npm.contains(&"update --global --prefix /home/dev/.local".to_owned()), "{npm:?}");
+    // Each through its staging prefix, with only the install scripts it needs allowed.
+    let upgrades: Vec<Vec<String>> = system
+        .ran()
+        .iter()
+        .filter(|c| c.program == "bash" && c.args.get(2).is_some_and(|a| a == "upgrade-agent.sh"))
+        .map(|c| c.args[3..].to_vec())
+        .collect();
+    assert_eq!(
+        upgrades,
+        [
+            [
+                "/home/dev/.local",
+                "@openai/codex",
+                "codex",
+                "",
+                "/home/dev/.local/lib/devbox/npm-staging/codex"
+            ],
+            [
+                "/home/dev/.local",
+                "opencode-ai",
+                "opencode",
+                "opencode-ai",
+                "/home/dev/.local/lib/devbox/npm-staging/opencode"
+            ],
+        ]
+    );
+    assert!(!system.ran().iter().any(|c| c.program == "npm" && c.args[0] != "ls"));
+}
+
+/// An agent that cannot be upgraded stays as it was, is a step that failed, and is said on the
+/// phone once a day.
+#[test]
+fn an_agent_that_cannot_be_upgraded_stays_and_is_said_once_a_day() {
+    let mut vm = installed("1.0.1", "4.104.1");
+    vm.npm = BTreeMap::from([("@openai/codex", "0.50.0".to_owned())]);
+    vm.npm_upgrade = BTreeMap::from([("@openai/codex", "0.51.0".to_owned())]);
+    vm.broken = vec!["0.51.0".to_owned()];
+    let (system, state) = machine(vm);
+    system.put(
+        &format!("{HOME}/.config/devbox/ntfy.toml"),
+        "version = 1\ntopic = \"devbox-FAKEtopicFAKEtopic12\"\n",
+    );
+    let pushed = Arc::new(Mutex::new(Vec::new()));
+    let seen = Arc::clone(&pushed);
+    system.program("curl", move |c: &Command| {
+        let config = String::from_utf8(c.stdin.clone()?).unwrap();
+        seen.lock().unwrap().push(config);
+        ok("")
+    });
+    let (_, report) = maintain(&system, &[]);
+    let step = report["steps"].as_array().unwrap().iter().find(|s| s["name"] == "codex").unwrap();
+    assert_eq!(step["ok"], false);
+    assert_eq!(
+        step["detail"],
+        "codex 0.51.0 couldn't be upgraded (npm: ERR! code EINTEGRITY); 0.50.0 stays"
+    );
+    assert_eq!(pushed.lock().unwrap().len(), 1, "said on the phone");
+
+    // The next run within the day says it again in its result, but not on the phone.
+    state.lock().unwrap().npm_upgrade = BTreeMap::from([("@openai/codex", "0.51.0".to_owned())]);
+    let (_, report) = maintain(&system, &["--force"]);
+    assert!(
+        report["steps"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|s| s["name"] == "codex" && s["ok"] == false)
+    );
+    assert_eq!(pushed.lock().unwrap().len(), 1, "once a day");
+}
+
+/// `upgrade-agent.sh` itself, against an npm that stops partway as it did on the owner's VM:
+/// the old version stays and runs, and npm's staging directories are gone; then one that works
+/// takes its place.
+#[test]
+fn a_failed_npm_upgrade_keeps_the_old_version_and_removes_the_staging_directory() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = devbox_tests::sandbox::TempDir::new();
+    let root = dir.path();
+    let prefix = root.join("prefix");
+    let modules = prefix.join("lib/node_modules");
+    let write = |path: &std::path::Path, text: &str, mode: u32| {
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).unwrap();
+    };
+    // codex 0.50.0, as npm installs it, and a leftover of an earlier install that stopped.
+    write(
+        &modules.join("@openai/codex/package.json"),
+        "{\n  \"name\": \"@openai/codex\",\n  \"version\": \"0.50.0\"\n}\n",
+        0o644,
+    );
+    write(&modules.join("@openai/codex/bin/codex.js"), "#!/bin/sh\necho codex-cli 0.50.0\n", 0o755);
+    std::fs::create_dir_all(prefix.join("bin")).unwrap();
+    std::os::unix::fs::symlink(
+        "../lib/node_modules/@openai/codex/bin/codex.js",
+        prefix.join("bin/codex"),
+    )
+    .unwrap();
+    write(&modules.join("@openai/.codex-TQiprg2w/package.json"), "{}\n", 0o644);
+    // npm: 0.51.0 is the latest; installing it stops partway, as an interrupted install does,
+    // unless NPM_WORKS is set.
+    let stubs = root.join("stubs");
+    write(
+        &stubs.join("npm"),
+        r#"#!/bin/sh
+[ "$1" = view ] && { echo 0.51.0; exit 0; }
+while [ $# -gt 0 ]; do [ "$1" = --prefix ] && p=$2; shift; done
+m=$p/lib/node_modules/@openai
+mkdir -p "$m/.codex-AbCd1234"
+[ -n "$NPM_WORKS" ] || { echo "npm error code ECONNRESET" >&2; exit 1; }
+rm -rf "$m/.codex-AbCd1234"; mkdir -p "$m/codex/bin" "$p/bin"
+printf '{
+  "version": "0.51.0"
+}
+' > "$m/codex/package.json"
+printf '#!/bin/sh
+echo codex-cli 0.51.0
+' > "$m/codex/bin/codex.js"; chmod 755 "$m/codex/bin/codex.js"
+ln -sfn ../lib/node_modules/@openai/codex/bin/codex.js "$p/bin/codex"
+"#,
+        0o755,
+    );
+    let staging = prefix.join("lib/devbox/npm-staging/codex");
+    let upgrade = |works: bool| {
+        let output = std::process::Command::new("bash")
+            .args(["-c", devbox_cli::maintain::UPGRADE_AGENT, "upgrade-agent.sh"])
+            .arg(&prefix)
+            .args(["@openai/codex", "codex", ""])
+            .arg(&staging)
+            .env("PATH", format!("{}:{}", stubs.display(), std::env::var("PATH").unwrap()))
+            .env("NPM_WORKS", if works { "1" } else { "" })
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+        String::from_utf8_lossy(&output.stdout).trim().to_owned()
+    };
+    let runs = || {
+        let output = std::process::Command::new(prefix.join("bin/codex")).output().unwrap();
+        String::from_utf8_lossy(&output.stdout).trim().to_owned()
+    };
+
+    assert_eq!(upgrade(false), "kept 0.50.0 0.51.0 npm: npm error code ECONNRESET");
+    assert_eq!(runs(), "codex-cli 0.50.0");
+    assert!(!modules.join("@openai/.codex-TQiprg2w").exists(), "npm's leftover is gone");
+    assert!(!staging.exists(), "the staging prefix is gone");
+
+    assert_eq!(upgrade(true), "upgraded 0.50.0 0.51.0");
+    assert_eq!(runs(), "codex-cli 0.51.0");
+    assert!(!staging.exists() && !staging.with_extension("old").exists());
+    assert_eq!(upgrade(true), "latest 0.51.0");
 }
 
 #[test]

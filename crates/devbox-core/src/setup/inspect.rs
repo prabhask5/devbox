@@ -44,6 +44,14 @@ pub(super) fn local(listen: &str) -> Option<String> {
     Some(format!("http://{host}:{port}"))
 }
 
+/// The gateway's `/__devbox/status`, asked where it listens on this host, else publicly.
+pub(super) fn gateway_status(system: &dyn System, config: &Value) -> Option<Value> {
+    let code_host = config["hosts"]["code"].as_str().unwrap_or_default();
+    local(config["gateway"]["listen"].as_str().unwrap_or_default())
+        .and_then(|base| fetch_local(system, &format!("{base}/__devbox/status")))
+        .or_else(|| fetch(system, &format!("https://{code_host}/__devbox/status")))
+}
+
 fn not_set_up<T>(paths: &Paths) -> Result<T, SetupError> {
     fail(format!(
         "this host is not set up: {} is missing or not valid. On the server, `devbox up` sets it up, asking for the domain and the rest; `devbox doctor` says what is wrong with a file that is there.",
@@ -105,10 +113,7 @@ pub fn status(system: &dyn System, options: &StatusOptions) -> Result<StatusRepo
     // The gateway's own state is asked where it listens, on this host: the public path may have
     // something in front of it (Cloudflare Access) that lets only the health through. Health
     // itself is asked publicly, because that is what it reports on.
-    let gateway = local(config["gateway"]["listen"].as_str().unwrap_or_default())
-        .and_then(|base| fetch_local(system, &format!("{base}/__devbox/status")))
-        .or_else(|| fetch(system, &format!("https://{code_host}/__devbox/status")))
-        .unwrap_or(Value::Null);
+    let gateway = gateway_status(system, &config).unwrap_or(Value::Null);
     let routing_file = config["routing"]["file"].as_str().unwrap_or_default();
     let routed = config["routing"]["provider"] != json!("traefik-file")
         || system.exists(Path::new(routing_file));
@@ -142,6 +147,10 @@ pub fn status(system: &dyn System, options: &StatusOptions) -> Result<StatusRepo
         "update": super::update::last(system, paths),
         "pool": pool.as_ref().map(crate::pool::Pool::report),
     });
+    // The VM's state in the word every place uses, from a gateway that says it.
+    if gateway["state"].is_string() {
+        report["gateway"]["state"] = gateway["state"].clone();
+    }
     // Only on a host with a hub's key: without one the report is what it always was.
     if let Some(metrics) = metrics {
         report["metrics"] = metrics;
@@ -356,13 +365,17 @@ fn dotfiles_lines(status: &Value, out: &mut String) {
 pub(crate) fn render_status(status: &Value) -> String {
     let text = |value: &Value| value.as_str().unwrap_or("?").to_owned();
     let vm = &status["vm"];
+    let gateway = &status["gateway"];
+    let since = gateway["lastStop"]["at"].as_i64().map_or(String::new(), |at| {
+        let by = if gateway["lastStop"]["by"] == "you" { ", put to sleep by you" } else { "" };
+        format!(" since {} UTC{by}", time::hh_mm(at / 1000))
+    });
     let state = match (vm["state"].as_str().unwrap_or("unknown"), vm["memorySaved"] == true) {
-        ("stopped", true) => "asleep, its memory saved".to_owned(),
+        ("stopped", true) => format!("asleep{since}, its memory saved"),
         ("stopped", false) => "stopped (it will boot fresh)".to_owned(),
         ("missing", _) => "missing: there is no such instance".to_owned(),
         (state, _) => state.to_owned(),
     };
-    let gateway = &status["gateway"];
     let mut health = text(&gateway["health"]);
     for problem in gateway["problems"].as_array().into_iter().flatten().filter_map(Value::as_str) {
         let _ = write!(health, "\n              ✗ {problem}");
@@ -396,6 +409,21 @@ pub(crate) fn render_status(status: &Value) -> String {
         }
     }
     let _ = writeln!(out, "  SSH         {ssh}");
+    if let Some(at) = crate::router::reached(gateway) {
+        let _ = writeln!(
+            out,
+            "              reached from the internet at {} UTC",
+            time::hh_mm(at / 1000)
+        );
+    }
+    for ban in super::ssh::bans_in(gateway).unwrap_or_default() {
+        let _ = writeln!(
+            out,
+            "              banned: {} — `devbox ssh unban {}` lifts it",
+            ban.sentence(),
+            ban.address
+        );
+    }
     let routing = match status["routing"]["file"].as_str() {
         Some(file) if !file.is_empty() => file.to_owned(),
         _ if status["routing"]["provider"] == json!("none") => "left to you".to_owned(),
@@ -411,6 +439,7 @@ pub(crate) fn render_status(status: &Value) -> String {
     if let Some(awake) = awake(&gateway["idle"], status["sleep"]["mode"] == json!("off")) {
         let _ = writeln!(out, "  Awake       {awake}");
     }
+    leftover_lines(gateway, &mut out);
     if let Some(at) = gateway["lastStop"]["at"].as_i64() {
         let _ = writeln!(
             out,
@@ -474,14 +503,65 @@ fn awake(idle: &Value, never: bool) -> Option<String> {
     }
     let running: Vec<&str> =
         idle["vmBusy"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
+    // Agents waiting for their owner, from a gateway that tells them apart.
+    let waiting: Vec<String> = idle["agents"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|agent| agent["state"] == "waiting")
+        .map(|agent| {
+            let since = agent["waitingSince"]
+                .as_i64()
+                .map_or(String::new(), |at| format!(" since {} UTC", time::hh_mm(at / 1000)));
+            format!("{} on {}{since}", text_of(&agent["name"]), text_of(&agent["terminal"]))
+        })
+        .collect();
+    let waiting = if waiting.is_empty() {
+        String::new()
+    } else {
+        format!("; waiting for you, which does not keep it awake: {}", waiting.join(", "))
+    };
     if !running.is_empty() {
-        return Some(format!("running: {}", running.join(", ")));
+        return Some(format!("running: {}{waiting}", running.join(", ")));
     }
     if never {
-        return Some("nothing runs; sleeping is turned off".to_owned());
+        return Some(format!("nothing runs; sleeping is turned off{waiting}"));
     }
     let left = limit.saturating_sub(idle["idleMs"].as_u64().unwrap_or(0));
-    Some(format!("nothing runs; sleeps in about {} min", left.div_ceil(60_000)))
+    let Some(at) = idle["sleepsAt"].as_i64() else {
+        return Some(format!("nothing runs; sleeps in about {} min", left.div_ceil(60_000)));
+    };
+    // A gateway that says when, and what last restarted its countdown.
+    let mut line = format!(
+        "nothing: it sleeps at {} UTC, in {} min",
+        time::hh_mm(at / 1000),
+        left.div_ceil(60_000)
+    );
+    let last = &idle["lastActivity"];
+    if let (Some(at), Some(detail)) = (last["at"].as_i64(), last["detail"].as_str()) {
+        let _ = write!(line, "; last activity {} UTC, {detail}", time::hh_mm(at / 1000));
+    }
+    line.push_str(&waiting);
+    Some(line)
+}
+
+/// A closed terminal's programs that stop at a time, before they do: a line each in `status`.
+fn leftover_lines(gateway: &Value, out: &mut String) {
+    for left in gateway["idle"]["leftovers"].as_array().into_iter().flatten() {
+        let at = |key: &str| time::hh_mm(left[key].as_i64().unwrap_or_default());
+        let _ = writeln!(
+            out,
+            "  Leftover    {} (from a Rex terminal closed at {} UTC) stops at {} UTC; in the VM, `devbox awake keep {}` keeps it",
+            text_of(&left["name"]),
+            at("closed_at"),
+            at("stops_at"),
+            text_of(&left["id"])
+        );
+    }
+}
+
+fn text_of(value: &Value) -> &str {
+    value.as_str().unwrap_or("?")
 }
 
 /// What fixes a failed check: words for people, naming where and what to type with every value
@@ -609,7 +689,11 @@ echo "code_server=$(systemctl is-active "code-server@$u" 2>/dev/null)"
 echo "context_timer=$(as systemctl --user is-active devbox-context.timer 2>/dev/null)"
 echo "gateway_key=$(grep -s ' devbox-gateway$' "$h/.ssh/authorized_keys" | tail -n 1 | sed 's/^[^ ]* //; s/ devbox-gateway$//')"
 echo "host_key=$(cut -d' ' -f1,2 /etc/ssh/ssh_host_ed25519_key.pub 2>/dev/null)"
-for a in claude codex opencode; do as sh -c "command -v $a" >/dev/null 2>&1 && echo "agent_$a=yes" || echo "agent_$a=no"; done
+for a in claude codex opencode; do
+  if as timeout 20 sh -c "$a --version" >/dev/null 2>&1; then echo "agent_$a=yes"
+  elif as sh -c "command -v $a" >/dev/null 2>&1; then echo "agent_$a=there, but \`$a --version\` does not run"
+  else echo "agent_$a=no"; fi
+done
 as timeout 20 claude auth status >/dev/null 2>&1 && echo "login_claude=yes" || echo "login_claude=no"
 as timeout 20 gh auth status >/dev/null 2>&1 && echo "github=yes" || echo "github=no"
 as git -C "$h" config user.email >/dev/null 2>&1 && echo "git_author=yes" || echo "git_author=no"
@@ -1031,17 +1115,9 @@ pub(super) fn lan_address(system: &dyn System) -> Option<String> {
     address.parse::<std::net::Ipv4Addr>().is_ok().then_some(address)
 }
 
-/// What the router is told to forward, with this server's address on its network when it is
-/// known.
+/// What the router is told to forward (`crate::router`).
 pub(super) fn forward_words(lan: Option<&str>, port: &str) -> String {
-    match lan {
-        Some(address) => format!(
-            "on your router's port forwarding page, forward TCP port 22 (external) to {address} port {port} (this server, where the gateway listens)"
-        ),
-        None => format!(
-            "on your router's port forwarding page, forward TCP port 22 (external) to this server's port {port} (`hostname -I` on the server shows its address)"
-        ),
-    }
+    crate::router::forward(lan, port)
 }
 
 /// This server's address on the internet, as a service out there sees it.
@@ -1128,11 +1204,19 @@ fn outside_checks(
                 )),
             )),
         ),
-        (None, _) => checks.skip(
-            "ssh-public",
-            &title_ssh,
-            &format!("{public}:22 does not answer from this server, which is what a router that does not let a host reach its own public address does; check from elsewhere: `ssh-keyscan -p 22 {host}` on a computer off this network (a phone's hotspot) prints the gateway's key"),
-        ),
+        (None, _) => match gateway_status(system, config).as_ref().and_then(crate::router::reached) {
+            // A connection from the internet reached the gateway: the router forwards the port.
+            Some(at) => checks.add(
+                "ssh-public",
+                &title_ssh,
+                Ok(format!("a connection from the internet reached the gateway at {} UTC; {public}:22 does not answer from this server, which is what a router that does not let a host reach its own public address does", time::hh_mm(at / 1000))),
+            ),
+            None => checks.skip(
+                "ssh-public",
+                &title_ssh,
+                &format!("{public}:22 does not answer from this server, which is what a router that does not let a host reach its own public address does, and no connection from the internet has reached the gateway since it started; check from elsewhere: `ssh-keyscan -p 22 {host}` on a computer off this network (a phone's hotspot) prints the gateway's key. {}", capital(&crate::router::shared_address(Some(&public)))),
+            ),
+        },
     }
 }
 
@@ -1200,7 +1284,7 @@ fn agent_checks<'a>(
             &format!("{agent} is installed"),
             value(&format!("agent_{agent}")) == "yes",
             value(&format!("agent_{agent}")),
-            Fix::up("", "installs it again"),
+            Fix::up("", "puts it back, and only it"),
         );
         if agent == "claude" && value("agent_claude") == "yes" {
             let signed_in = value("login_claude") == "yes";
@@ -1683,6 +1767,90 @@ fn host_shell_checks(system: &dyn System, paths: &Paths, config: &Value, checks:
     );
 }
 
+/// No address is banned from the gateway's SSH server; the house's own address never should be.
+fn ban_checks(system: &dyn System, config: &Value, checks: &mut Checks) {
+    let title = "No address is banned from the gateway's SSH server";
+    // A gateway that is not running, or from before bans were reported, says nothing here: the
+    // gateway's own checks say so.
+    let Some(bans) = gateway_status(system, config).as_ref().and_then(super::ssh::bans_in) else {
+        return;
+    };
+    if bans.is_empty() {
+        checks.add("ssh-bans", title, Ok("none".to_owned()));
+    }
+    for ban in bans {
+        let fix = Fix::run(
+            Place::Server,
+            format!("devbox ssh unban {}", ban.address),
+            ban.house,
+            "lets it connect again; a ban ends by itself after 15 minutes",
+        );
+        if ban.house {
+            checks.add("ssh-bans", title, Err((format!("banned: {}", ban.sentence()), fix)));
+        } else {
+            checks.warn("ssh-bans", title, &format!("banned: {}", ban.sentence()), &fix);
+        }
+    }
+}
+
+/// Each key that is let in: where it may go, and whether the gateway lets it in there, asked the
+/// way a device asks before it logs in.
+fn key_checks(system: &dyn System, paths: &Paths, checks: &mut Checks) {
+    use super::pair::{Probe, entries, named, place, probe};
+    use super::ssh::{self, KeyList, SshOptions};
+    let (Ok(place), Ok(report)) =
+        (place(system, paths), ssh::keys(system, &SshOptions { paths: paths.clone() }))
+    else {
+        return;
+    };
+    for key in &report.keys {
+        let reach = key.reaches.iter().filter_map(|word| match word.as_str() {
+            "devbox" => Some(KeyList::Vm),
+            "server" => Some(KeyList::Host),
+            _ => None,
+        });
+        let lists: Vec<KeyList> = reach.collect();
+        let Some(reach) = super::pair::Reach::of(&lists) else { continue };
+        let entries = entries(&place, reach);
+        let title = format!("The key {} may reach {}", key.name, named(&entries));
+        let id = format!("ssh-key-{}", key.fingerprint.trim_start_matches("SHA256:"));
+        let mut refused = Vec::new();
+        let mut unknown = None;
+        let mut tested = 0;
+        for entry in &entries {
+            let Some(public) = ssh::public_key(system, paths, entry.list, &key.fingerprint) else {
+                continue;
+            };
+            if entry.list == KeyList::Host && !place.host_shell {
+                continue;
+            }
+            tested += 1;
+            match probe(system, paths, &entry.user, &public) {
+                Probe::Accepted => {}
+                Probe::Refused => refused.push(format!("{} ({}@)", entry.label, entry.user)),
+                Probe::Unknown { why } => unknown = Some(why),
+            }
+        }
+        // Only what was asked of the gateway is said: a key whose line cannot be read again
+        // was not tested, and is no line of its own.
+        if tested == 0 {
+            continue;
+        }
+        match (refused.is_empty(), unknown) {
+            (false, _) => checks.add(
+                &id,
+                &title,
+                Err((
+                    format!("the gateway does not let it reach {}", refused.join(", ")),
+                    Fix::say("on the server: `devbox pair` lets the device in again, or `journalctl -u devbox-gateway` says why it refused"),
+                )),
+            ),
+            (true, Some(why)) => checks.skip(&id, &title, &format!("not tested: {why}")),
+            (true, None) => checks.add(&id, &title, Ok("a login through the gateway works".to_owned())),
+        }
+    }
+}
+
 /// `devbox doctor`: every check, with the fix for each one that fails.
 #[must_use]
 pub fn doctor(system: &dyn System, options: &StatusOptions) -> DoctorReport {
@@ -1695,6 +1863,10 @@ pub fn doctor(system: &dyn System, options: &StatusOptions) -> DoctorReport {
         outside_checks(system, paths, &config, public.as_deref(), &mut checks);
         if config["host_shell"].is_object() {
             host_shell_checks(system, paths, &config, &mut checks);
+        }
+        if config["gateway"]["ssh_listen"].is_string() {
+            ban_checks(system, &config, &mut checks);
+            key_checks(system, paths, &mut checks);
         }
         vm_checks(system, paths, &config, instance.as_ref(), &mut checks);
     }
@@ -1806,6 +1978,12 @@ pub(crate) fn render_doctor(report: &Value) -> String {
     out
 }
 
+/// `text` with its first letter capital, to begin a sentence.
+fn capital(text: &str) -> String {
+    let mut chars = text.chars();
+    chars.next().map_or_else(String::new, |first| first.to_uppercase().chain(chars).collect())
+}
+
 #[cfg(test)]
 mod tests {
     use super::{awake, json};
@@ -1824,6 +2002,18 @@ mod tests {
             (idle(json!({"vmBusy": ["claude on pts/3"]})), true, Some("running: claude on pts/3")),
             (idle(json!({"idleMs": 270_000})), false, Some("nothing runs; sleeps in about 11 min")),
             (idle(json!({"idleMs": 270_000})), true, Some("nothing runs; sleeping is turned off")),
+            (
+                idle(json!({
+                    "idleMs": 120_000,
+                    "sleepsAt": 1_790_001_000_000_i64,
+                    "lastActivity": {"at": 1_790_000_100_000_i64, "kind": "ssh-vm", "detail": "typing in a terminal of the VM (laptop)"},
+                    "agents": [{"name": "claude", "terminal": "pts/2", "state": "waiting", "waitingSince": 1_789_999_000_000_i64, "keepsAwake": false}],
+                })),
+                false,
+                Some(
+                    "nothing: it sleeps at 14:30 UTC, in 13 min; last activity 14:15 UTC, typing in a terminal of the VM (laptop); waiting for you, which does not keep it awake: claude on pts/2 since 13:56 UTC",
+                ),
+            ),
             (
                 idle(json!({"checkFailedMs": 1_200_000, "vmBusy": ["claude on pts/3"]})),
                 false,

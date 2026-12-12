@@ -212,6 +212,7 @@ fn lists(system: &dyn System, home: &Path) -> BTreeMap<String, Vec<String>> {
                         .read_dir(&root.join(&name))
                         .unwrap_or_default()
                         .into_iter()
+                        .filter(|n| !n.starts_with('.'))
                         .map(|n| root.join(&name).join(n).display().to_string()),
                 );
             } else if !name.starts_with('.') {

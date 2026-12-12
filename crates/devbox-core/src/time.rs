@@ -46,6 +46,13 @@ pub fn civil(secs: i64) -> Civil {
     }
 }
 
+/// `HH:MM` of `secs` seconds since the Unix epoch, in UTC.
+#[must_use]
+pub fn hh_mm(secs: i64) -> String {
+    let at = civil(secs);
+    format!("{:02}:{:02}", at.hour, at.minute)
+}
+
 /// Seconds since the Unix epoch of a calendar date and time in UTC.
 #[must_use]
 pub fn unix(year: i64, month: u32, day: u32, hour: u32, minute: u32, second: u32) -> i64 {

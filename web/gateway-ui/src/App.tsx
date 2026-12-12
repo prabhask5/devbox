@@ -12,6 +12,8 @@ export interface Boot {
   next?: string;
   upstreamDown?: boolean;
   unconfigured?: boolean;
+  /** A page load nobody may be looking at (a restored tab): the VM is woken only by a click. */
+  askWake?: boolean;
 }
 
 export interface AppProps {
@@ -24,6 +26,13 @@ export interface AppProps {
   next: string;
   onSkip: () => void;
   onRetry: () => void;
+  /** Wakes the VM, from the button a page that asks shows. */
+  onWake?: () => void;
+  /**
+   * The page saw this wake under way. A page without the cookie, or one that asks, follows only
+   * such a wake: the status keeps the last wake after it ended.
+   */
+  followed?: boolean;
 }
 
 type Dot = "" | "live" | "ok" | "bad";
@@ -37,7 +46,39 @@ interface Headline {
 /** What the page should do by itself once it shows a state. */
 export type Followup = "none" | "open" | "reconnect";
 
-function headline(boot: Boot, status: GatewayStatus | undefined): Headline {
+/** Where a wake came from, in words; no device or address, which only the owner sees. */
+function startedFrom(reason: string): string {
+  if (reason === "ssh") return "Rex or SSH";
+  if (reason === "login") return "the wake password";
+  if (reason === "app" || reason.startsWith("page load")) return "the editor";
+  return "elsewhere";
+}
+
+/** Hours and minutes in UTC, as the rest of devbox says times. */
+function clock(ms: number): string {
+  const at = new Date(ms);
+  const two = (n: number) => String(n).padStart(2, "0");
+  return `${two(at.getUTCHours())}:${two(at.getUTCMinutes())} UTC`;
+}
+
+/**
+ * The wake the page shows. A page without the cookie, or one that asks before waking, shows a
+ * wake under way, started anywhere, and then the one it followed; a page signed in shows the last.
+ */
+export function shownWake(
+  boot: Boot,
+  status: GatewayStatus | undefined,
+  followed = false,
+): Wake | undefined {
+  if (boot.unconfigured || !status) return undefined;
+  const wake = status.wake;
+  if (!boot.needsAuth && !boot.askWake) return wake;
+  if (!wake) return undefined;
+  const underWay = status.phase === "waking" && !wake.done && wake.error === undefined;
+  return underWay || followed ? wake : undefined;
+}
+
+function headline(boot: Boot, status: GatewayStatus | undefined, followed: boolean): Headline {
   if (boot.unconfigured) {
     return {
       dot: "",
@@ -45,15 +86,30 @@ function headline(boot: Boot, status: GatewayStatus | undefined): Headline {
       sub: "Run devbox up on the host to finish setting it up.",
     };
   }
-  if (boot.needsAuth) {
+  const live = shownWake(boot, status, followed);
+  if ((boot.needsAuth || boot.askWake) && live && !live.done && live.error === undefined) {
+    return {
+      dot: "live",
+      title: `Waking: started from ${startedFrom(live.reason)} at ${clock(live.requestedAt)}`,
+      sub: "It opens by itself when it is ready.",
+    };
+  }
+  if (boot.needsAuth && !live) {
     return {
       dot: "",
       title: "Devbox is asleep",
       sub: "Enter your wake password to start it. This device will be remembered.",
     };
   }
+  if (boot.askWake && !live) {
+    return {
+      dot: "",
+      title: "Devbox is asleep",
+      sub: "This page was opened without you looking at it, so it did not wake the devbox.",
+    };
+  }
   if (!status) return { dot: "", title: "Connecting…", sub: "" };
-  const wake = status.wake;
+  const wake = live;
   if (boot.upstreamDown && (!wake || wake.done)) {
     return {
       dot: "live",
@@ -106,9 +162,16 @@ function headline(boot: Boot, status: GatewayStatus | undefined): Headline {
 }
 
 /** What the page does next in the state it shows: reload into the app, retry, or wait. */
-export function followup(boot: Boot, status: GatewayStatus | undefined): Followup {
-  if (boot.unconfigured || boot.needsAuth || !status) return "none";
-  const wake = status.wake;
+export function followup(
+  boot: Boot,
+  status: GatewayStatus | undefined,
+  followed = false,
+): Followup {
+  if (boot.unconfigured || !status) return "none";
+  const wake = shownWake(boot, status, followed);
+  if (boot.needsAuth || boot.askWake) {
+    return wake?.done && status.phase !== "stopping" && status.vm === "running" ? "open" : "none";
+  }
   if (boot.upstreamDown && (!wake || wake.done)) return "reconnect";
   if (status.phase !== "stopping" && wake?.done) return "open";
   return "none";
@@ -200,7 +263,7 @@ function Repos({ sync }: { sync: SyncState | undefined }) {
   );
 }
 
-function WakeProgress({ wake, now, onSkip, onRetry }: { wake: Wake } & AppProps) {
+function WakeProgress({ wake, now, onSkip, onRetry, boot }: { wake: Wake } & AppProps) {
   const { percent, elapsedMs, remainingMs, overrun } = progress(wake, now);
   let left = "";
   if (wake.done) left = "done";
@@ -226,7 +289,7 @@ function WakeProgress({ wake, now, onSkip, onRetry }: { wake: Wake } & AppProps)
       <Phases wake={wake} now={now} />
       <Repos sync={wake.sync} />
       <div class="row">
-        {wake.current === "sync" && !wake.done && (
+        {wake.current === "sync" && !wake.done && !boot.needsAuth && (
           <button type="button" class="ghost" onClick={onSkip}>
             Open now
           </button>
@@ -248,8 +311,9 @@ function WakeProgress({ wake, now, onSkip, onRetry }: { wake: Wake } & AppProps)
 /** The boot screen: one page for every state between "asleep" and "ready". */
 export function App(props: AppProps) {
   const { boot, status, next } = props;
-  const { dot, title, sub } = headline(boot, status);
-  const wake = boot.unconfigured || boot.needsAuth ? undefined : status?.wake;
+  const followed = props.followed ?? false;
+  const { dot, title, sub } = headline(boot, status, followed);
+  const wake = shownWake(boot, status, followed);
   const lastStop = status?.lastStop;
   return (
     <>
@@ -261,7 +325,16 @@ export function App(props: AppProps) {
         <h1>{title}</h1>
         <p class="sub">{sub}</p>
       </div>
-      {boot.needsAuth && !boot.unconfigured && (
+      {boot.askWake && !boot.unconfigured && !wake && (
+        <section>
+          <div class="row">
+            <button type="button" onClick={props.onWake}>
+              Wake it
+            </button>
+          </div>
+        </section>
+      )}
+      {boot.needsAuth && !boot.unconfigured && !wake && (
         <section>
           <form class="auth" method="post" action="/__devbox/login">
             <input

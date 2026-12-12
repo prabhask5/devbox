@@ -8,6 +8,7 @@
   take the gateway's SSH key out of devbox
   remove /etc/devbox/devbox.toml
   remove /etc/devbox/gateway.toml
+  remove /etc/devbox/ssh-host.json
   remove the user devbox-gateway
 and would keep:
   the VM devbox, with everything on it: a later `devbox up` uses it again
@@ -30,6 +31,7 @@ Taken down:
   took the gateway's SSH key out of devbox
   removed /etc/devbox/devbox.toml
   removed /etc/devbox/gateway.toml
+  removed /etc/devbox/ssh-host.json
   removed the user devbox-gateway
 Kept:
   the VM devbox, with everything on it: a later `devbox up` uses it again

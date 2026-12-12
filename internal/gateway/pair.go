@@ -3,6 +3,7 @@ package gateway
 import (
 	"crypto/sha256"
 	"crypto/subtle"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -12,6 +13,7 @@ import (
 	"net/http"
 	"net/url"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 
@@ -32,12 +34,22 @@ const (
 	pairBodyLimit    = 16 << 10
 )
 
-// PairRequest is pair.json, as `devbox ssh keys pair` writes it in the config directory.
+// PairRequest is pair.json, as `devbox pair` writes it in the config directory.
 type PairRequest struct {
-	V           int    `json:"v"`
-	TokenSHA256 string `json:"tokenSha256"` // hex
-	Name        string `json:"name"`
-	Expires     int64  `json:"expires"` // Unix ms
+	V           int         `json:"v"`
+	TokenSHA256 string      `json:"tokenSha256"` // hex
+	Name        string      `json:"name"`
+	Expires     int64       `json:"expires"` // Unix ms
+	Device      string      `json:"device"`  // "phone" (Rex on a phone or tablet) or "computer"
+	Entries     []PairEntry `json:"entries"` // what the device adds once its key is in: the page shows each
+}
+
+// PairEntry is one server the paired device adds in the Rex app (or in ~/.ssh/config).
+type PairEntry struct {
+	Label string `json:"label"` // "The devbox", "This server"
+	Host  string `json:"host"`
+	Port  int    `json:"port"`
+	User  string `json:"user"`
 }
 
 // PairReceived is pair-received.json in the state directory: the key a pairing link brought.
@@ -59,7 +71,7 @@ var pairing sync.Mutex
 
 // errPairInvalid is one answer for a token that is wrong, spent or expired, and for no
 // pairing at all: which of them it is would tell a guesser something.
-var errPairInvalid error = refusal("This pairing link is not valid: it is wrong, it was used, or it expired. Run devbox ssh keys pair on the server for a new one.")
+var errPairInvalid error = refusal("This pairing link is not valid: it is wrong, it was used, or it expired. Run devbox pair on the server for a new one.")
 
 // pairToken checks token against pair.json, and returns the request it opens.
 func (g *Gateway) pairToken(token string) (PairRequest, string, error) {
@@ -91,7 +103,7 @@ func (g *Gateway) pairToken(token string) (PairRequest, string, error) {
 func pairKey(line string) (ssh.PublicKey, error) {
 	line = strings.TrimSpace(line)
 	if line == "" || strings.ContainsAny(line, "\r\n") {
-		return nil, refusal("Paste one public key, on one line: the one Rex shows with Copy Public Key.")
+		return nil, refusal("Paste one public key, on one line: the one Rex copies with Copy Public Key.")
 	}
 	if strings.HasPrefix(line, "SHA256:") || strings.HasPrefix(line, "MD5:") {
 		return nil, refusal("That is a key's fingerprint, not the key: paste the public key itself.")
@@ -118,13 +130,13 @@ func (g *Gateway) servePair(w http.ResponseWriter, r *http.Request, token string
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Referrer-Policy", "same-origin")
 	w.Header().Set("X-Frame-Options", "DENY")
-	w.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; img-src data:; form-action 'self'; frame-ancestors 'none'")
+	w.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; img-src data:; script-src '"+pairScriptHash+"'; form-action 'self'; frame-ancestors 'none'")
 	answer := func(code int, page pairPage) {
 		if asJSON {
 			if page.Error != "" {
 				writeJSON(w, code, map[string]string{"error": page.Error})
 			} else {
-				writeJSON(w, code, map[string]any{"ok": page.Done, "name": page.Name, "fingerprint": page.Fingerprint})
+				writeJSON(w, code, map[string]any{"ok": page.Done, "name": page.Name, "fingerprint": page.Fingerprint, "entries": page.Entries})
 			}
 			return
 		}
@@ -151,7 +163,7 @@ func (g *Gateway) servePair(w http.ResponseWriter, r *http.Request, token string
 		answer(http.StatusNotFound, pairPage{Error: err.Error()})
 		return
 	}
-	page := pairPage{Name: request.Name}
+	page := pairPage{Name: request.Name, Device: request.Device, Entries: request.Entries}
 	if r.Method == http.MethodGet {
 		g.log.Info("pair: page opened", "name", request.Name, "from", from)
 		answer(http.StatusOK, page)
@@ -201,9 +213,11 @@ func (g *Gateway) servePair(w http.ResponseWriter, r *http.Request, token string
 	answer(http.StatusOK, page)
 }
 
-// pairPage is the page a phone sees.
+// pairPage is the page a device sees.
 type pairPage struct {
 	Name        string
+	Device      string // "phone", "computer"
+	Entries     []PairEntry
 	Key         string // what was sent, shown again with its error
 	Error       string
 	Done        bool
@@ -214,24 +228,53 @@ type pairPage struct {
 // a prompt on the boot screen's background, inline, so a sleeping VM is not asked for it.
 const favicon = `<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%230b0d10'/%3E%3Cpath d='M9 11l5 5-5 5M16 22h7' fill='none' stroke='%237cc4ff' stroke-width='2.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">`
 
+// pairScript makes each copy button copy its value. The page's Content-Security-Policy lets this
+// script run, by its hash, and no other.
+const pairScript = `document.querySelectorAll("button[data-copy]").forEach(function(b){b.addEventListener("click",function(){navigator.clipboard.writeText(b.getAttribute("data-copy")).then(function(){b.textContent="Copied"})})})`
+
+var pairScriptHash = func() string {
+	sum := sha256.Sum256([]byte(pairScript))
+	return "sha256-" + base64.StdEncoding.EncodeToString(sum[:])
+}()
+
 func (p pairPage) render() string {
 	var b strings.Builder
 	b.WriteString(`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="referrer" content="same-origin"><title>devbox: pair</title>` + favicon + `<style>` +
 		`body{font:16px/1.5 -apple-system,system-ui,sans-serif;margin:0;padding:24px;background:#0b0d10;color:#e6e8eb}main{max-width:32rem;margin:0 auto}` +
-		`h1{font-size:1.25rem;margin:0 0 12px}textarea{box-sizing:border-box;width:100%;min-height:8rem;font:14px ui-monospace,monospace;padding:8px;border-radius:8px;border:1px solid #3a3f46;background:#14171b;color:inherit}` +
+		`h1{font-size:1.25rem;margin:0 0 12px}h2{font-size:1rem;margin:20px 0 6px}textarea{box-sizing:border-box;width:100%;min-height:8rem;font:14px ui-monospace,monospace;padding:8px;border-radius:8px;border:1px solid #3a3f46;background:#14171b;color:inherit}` +
 		`button{margin-top:12px;font:inherit;padding:10px 16px;border:0;border-radius:8px;background:#e6e8eb;color:#0b0d10}.error{color:#ff8a80}code{word-break:break-all}` +
+		`dl{display:grid;grid-template-columns:auto 1fr auto;gap:6px 12px;align-items:center;margin:0}dt{color:#9aa0a6}dd{margin:0;font:15px ui-monospace,monospace;word-break:break-all}dl button{margin:0;padding:4px 10px;font-size:14px}` +
 		`</style></head><body><main>`)
 	switch {
 	case p.Done:
-		b.WriteString(`<h1>Key received</h1><p>The server adds it as <b>` + html.EscapeString(p.Name) + `</b> (<code>` + html.EscapeString(p.Fingerprint) + `</code>). You can close this page and connect from Rex.</p>`)
+		b.WriteString(`<h1>Key received</h1><p>The server lets it in as <b>` + html.EscapeString(p.Name) + `</b> (<code>` + html.EscapeString(p.Fingerprint) + `</code>).</p>`)
+		if len(p.Entries) > 0 {
+			b.WriteString(`<p>In Rex, add a server for each of these, with this key:</p>`)
+			for _, entry := range p.Entries {
+				port := strconv.Itoa(entry.Port)
+				b.WriteString(`<h2>` + html.EscapeString(entry.Label) + `</h2><dl>`)
+				for _, field := range [][2]string{{"Host", entry.Host}, {"Port", port}, {"User", entry.User}} {
+					value := html.EscapeString(field[1])
+					b.WriteString(`<dt>` + field[0] + `</dt><dd>` + value + `</dd><dd><button type="button" data-copy="` + value + `">Copy</button></dd>`)
+				}
+				b.WriteString(`</dl>`)
+			}
+			b.WriteString(`<script>` + pairScript + `</script>`)
+		} else {
+			b.WriteString(`<p>You can close this page and connect from Rex.</p>`)
+		}
 	case p.Name == "":
 		b.WriteString(`<h1>Pairing</h1><p class="error">` + html.EscapeString(p.Error) + `</p>`)
 	default:
-		b.WriteString(`<h1>Let this phone in</h1><p>In Rex, tap <b>Copy Public Key</b> and paste the key here. It is let in as <b>` + html.EscapeString(p.Name) + `</b>. This link works once.</p>`)
+		if p.Device == "computer" {
+			b.WriteString(`<h1>Let this computer in</h1><p>Paste the computer's public key: a line of <code>ssh-add -L</code>, or <code>~/.ssh/id_ed25519.pub</code>. It is let in as <b>` + html.EscapeString(p.Name) + `</b>. This link works once.</p>`)
+		} else {
+			b.WriteString(`<h1>Let this device in</h1><p>In Rex: <b>Settings</b> → <b>Keys</b> → the key → <b>Copy Public Key</b>. Paste it here and send. It is let in as <b>` + html.EscapeString(p.Name) + `</b>. This link works once.</p>`)
+		}
 		if p.Error != "" {
 			b.WriteString(`<p class="error">` + html.EscapeString(p.Error) + `</p>`)
 		}
-		b.WriteString(`<form method="post"><textarea name="key" autocapitalize="off" autocomplete="off" autocorrect="off" spellcheck="false" placeholder="ssh-ed25519 AAAA…" required>` + html.EscapeString(p.Key) + `</textarea><button type="submit">Let it in</button></form>`)
+		b.WriteString(`<form method="post"><textarea name="key" autocapitalize="off" autocomplete="off" autocorrect="off" spellcheck="false" placeholder="ssh-ed25519 AAAA…" required>` + html.EscapeString(p.Key) + `</textarea><button type="submit">Send</button></form>`)
 	}
 	b.WriteString(`</main></body></html>` + "\n")
 	return b.String()

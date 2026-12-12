@@ -23,6 +23,7 @@ type wakeRun struct {
 	id          string
 	kind        WakeKind
 	reason      string
+	cause       string // what began it, for people
 	requestedAt time.Time
 	current     *WakePhaseID
 	phases      map[WakePhaseID]*PhaseTiming
@@ -53,7 +54,10 @@ var closedChan = func() chan struct{} {
 // when the gateway is not configured). A wake requested while the VM is being stopped waits
 // for the stop, then starts. One requested during the maintenance before a sleep calls the
 // sleep off and waits for the maintenance, which is never interrupted.
-func (g *Gateway) RequestWake(reason string) <-chan struct{} {
+//
+// cause says for people what began it ("Rex (iPhone) reconnected"): the history, the journal,
+// the awake page and the boot screen show it.
+func (g *Gateway) RequestWake(reason, cause string) <-chan struct{} {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	if g.wakeDone != nil {
@@ -74,7 +78,7 @@ func (g *Gateway) RequestWake(reason string) <-chan struct{} {
 		if stopping != nil {
 			<-stopping
 		}
-		g.runWake(reason, maintaining) // which lets go of wakeDone as it publishes the wake's end
+		g.runWake(reason, cause, maintaining) // which lets go of wakeDone as it publishes the wake's end
 		close(done)
 	}()
 	return done
@@ -83,17 +87,19 @@ func (g *Gateway) RequestWake(reason string) <-chan struct{} {
 // errSkipped ends a phase the wake goes on without.
 var errSkipped = errors.New("skipped")
 
-func (g *Gateway) runWake(reason string, maintaining <-chan struct{}) {
+func (g *Gateway) runWake(reason, cause string, maintaining <-chan struct{}) {
 	ctx := context.Background()
 	id := make([]byte, 8)
 	_, _ = rand.Read(id)
-	w := &wakeRun{id: hex.EncodeToString(id), reason: reason, requestedAt: g.now(), phases: map[WakePhaseID]*PhaseTiming{}, kind: WakeAttach}
+	w := &wakeRun{id: hex.EncodeToString(id), reason: reason, cause: cause, requestedAt: g.now(), phases: map[WakePhaseID]*PhaseTiming{}, kind: WakeAttach}
 	note := func(line string) {
 		g.log.Info("wake: " + line)
 		g.update(func() { w.log = append(w.log, line) })
 	}
-	g.markActivity()
+	g.markActivity(ActivityWake, "a wake: "+cause)
 	g.update(func() {
+		g.decide(DecisionWake, "waking: "+cause)
+		g.wokeBy = cause
 		g.rexHold = make(chan struct{})
 		g.wake, g.phase = w, PhaseWaking
 		g.transitions++
@@ -102,7 +108,7 @@ func (g *Gateway) runWake(reason string, maintaining <-chan struct{}) {
 
 	err := g.wakeSteps(ctx, w, note, maintaining)
 	g.releaseHeld() // a wake that failed before Rex lets them go too, to be told so by the VM
-	g.markActivity()
+	g.markActivity(ActivityWake, "a wake: "+cause)
 	g.update(func() {
 		w.current = nil
 		g.phase = PhaseIdle
@@ -110,6 +116,11 @@ func (g *Gateway) runWake(reason string, maintaining <-chan struct{}) {
 		// sleep asked for while a wake still holds this is dropped.
 		g.wakeDone = nil
 		g.transitions++
+		if err != nil {
+			g.decide(DecisionWake, "the wake failed: "+err.Error())
+		} else {
+			g.decide(DecisionWake, "awake: "+cause)
+		}
 		if err != nil {
 			w.err = err.Error()
 			// The phone that waits for a wake that failed before its notification hears why.

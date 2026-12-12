@@ -257,6 +257,16 @@ func TestThePhoneHearsThatLeftoversKeepTheVMAwake(t *testing.T) {
 	}
 	vite, postgres := programJSON("1-1", "node vite", "pts/2", ""), programJSON("2-2", "postgres", "pts/2", "")
 	r := h.runs(busyWith(vite, postgres, agent(5)))
+	// The alerts about leftovers, not the day's safety net (TestTheSafetyNetTellsThePhoneOnceADayWhenNobodyIsThere).
+	still := func() []string {
+		var alerts []string
+		for _, push := range n.got() {
+			if strings.Contains(push, "Title: devbox is still awake") {
+				alerts = append(alerts, push)
+			}
+		}
+		return alerts
+	}
 	h.awake()
 	pass := func(d time.Duration) {
 		t.Helper()
@@ -266,39 +276,39 @@ func TestThePhoneHearsThatLeftoversKeepTheVMAwake(t *testing.T) {
 	}
 
 	pass(10 * time.Hour) // an agent at work, however long, is no reason
-	if got := n.got(); len(got) != 0 {
+	if got := still(); len(got) != 0 {
 		t.Fatalf("while an agent works: %v", got)
 	}
 	r.set(busyWith(vite, postgres), 0)
 	pass(119 * time.Minute)
-	never(t, "an alert before two hours", func() bool { return len(n.got()) > 0 })
+	never(t, "an alert before two hours", func() bool { return len(still()) > 0 })
 	pass(time.Minute)
-	eventually(t, "the alert", func() bool { return len(n.got()) == 1 })
+	eventually(t, "the alert", func() bool { return len(still()) == 1 })
 	want := "POST /" + ntfyTopic + " | Authorization: Bearer FAKE-ntfy-token | Title: devbox is still awake: 2 programs are running | Priority: 3 | Tags: bulb | Click: https://" + codeHost + "/__devbox/awake | " +
 		"node vite (~/code/feed), running for 2 h 5 min\npostgres (~/code/feed), running for 2 h 5 min\nTap to stop."
-	if got := n.got()[0]; got != want {
+	if got := still()[0]; got != want {
 		t.Errorf("alert:\n got %s\nwant %s", got, want)
 	}
 	pass(359 * time.Minute)
-	never(t, "another within six hours", func() bool { return len(n.got()) > 1 })
+	never(t, "another within six hours", func() bool { return len(still()) > 1 })
 	pass(time.Minute)
-	eventually(t, "another after six hours", func() bool { return len(n.got()) == 2 })
+	eventually(t, "another after six hours", func() bool { return len(still()) == 2 })
 
 	// Kept programs are no news; an agent that waits for its owner is.
 	kept := strings.Replace(vite, `"kept":false`, `"kept":true`, 1)
 	r.set(busyWith(kept), 0)
 	pass(24 * time.Hour)
-	never(t, "an alert about a kept program", func() bool { return len(n.got()) > 2 })
+	never(t, "an alert about a kept program", func() bool { return len(still()) > 2 })
 	r.set(busyWith(kept, agent(7300)), 0)
 	pass(2 * time.Hour)
-	eventually(t, "the alert about the waiting agent", func() bool { return len(n.got()) == 3 })
-	if got := n.got()[2]; !strings.Contains(got, "1 program is running") || !strings.Contains(got, "claude (~/code/feed), waiting for you for 2 h 1 min\n") || strings.Contains(got, "vite") {
+	eventually(t, "the alert about the waiting agent", func() bool { return len(still()) == 3 })
+	if got := still()[2]; !strings.Contains(got, "1 program is running") || !strings.Contains(got, "claude (~/code/feed), waiting for you for 2 h 1 min\n") || strings.Contains(got, "vite") {
 		t.Errorf("alert: %s", got)
 	}
 	// Turned off in the dotfiles.
 	r.set(strings.Replace(busyWith(vite), `"after_secs":7200`, `"after_secs":0`, 1), 0)
 	pass(24 * time.Hour)
-	never(t, "an alert that is turned off", func() bool { return len(n.got()) > 3 })
+	never(t, "an alert that is turned off", func() bool { return len(still()) > 3 })
 	never(t, "sleeping meanwhile", h.asleep)
 }
 
@@ -432,7 +442,7 @@ func TestMaintenanceRunsBeforeAnIdleSleepAndNotBeforeOneAskedFor(t *testing.T) {
 	h.vm.mu.Lock()
 	h.vm.commands = nil
 	h.vm.mu.Unlock()
-	<-h.gw.RequestWake("test")
+	<-h.gw.RequestWake("test", "a test")
 	<-h.gw.Sleep("requested", false)
 	if slices.Contains(h.vm.Commands(), "devbox maintain --json") {
 		t.Errorf("maintenance before a sleep asked for: %v", h.vm.Commands())
@@ -471,7 +481,7 @@ func TestTheOwnerArrivingDuringMaintenanceWaitsForItAndCallsTheSleepOff(t *testi
 		t.Fatalf("phase during maintenance: %s", phase)
 	}
 
-	woken := h.gw.RequestWake("page load")
+	woken := h.gw.RequestWake("page load", "a test")
 	eventually(t, "the wake to wait for the maintenance", func() bool {
 		w := h.status().Wake
 		return w != nil && w.Current != nil && *w.Current == "maintenance"
@@ -509,7 +519,7 @@ func TestAWakeGoesOnWithoutASyncThatTakesLongerThanSyncWaitButNeverStopsIt(t *te
 		<-release
 		return readContract(h.t, "wake.joined.jsonl"), 0
 	})
-	<-h.gw.RequestWake("test")
+	<-h.gw.RequestWake("test", "a test")
 	wake := h.wakeDone()
 	if !wake.Done || wake.Phases.Sync == nil || wake.Phases.Sync.Skipped == nil || wake.Sync == nil || wake.Sync.State != "running" {
 		t.Fatalf("wake: done %v, sync phase %+v, sync %+v", wake.Done, wake.Phases.Sync, wake.Sync)
@@ -524,7 +534,7 @@ func TestAWakeGoesOnWithoutASyncThatTakesLongerThanSyncWaitButNeverStopsIt(t *te
 func TestAWakeGoesOnWhenRexDoesNotAnswer(t *testing.T) {
 	h := start(t, stoppedVM(true))
 	h.program("rex", func([]string) (string, uint32) { return "", 1 })
-	<-h.gw.RequestWake("test")
+	<-h.gw.RequestWake("test", "a test")
 	wake := h.wakeDone()
 	if !wake.Done || wake.Phases.Rex == nil || wake.Phases.Rex.Skipped == nil || !*wake.Phases.Rex.Skipped {
 		t.Errorf("wake: %+v", wake)
@@ -645,7 +655,7 @@ func TestTheNotificationSaysHowLongThisKindOfWakeTakes(t *testing.T) {
 		h.awake()
 		h.incus.SetDelays(300*time.Millisecond, 200*time.Millisecond)
 		h.gw.Sleep("test", false)
-		<-h.gw.RequestWake("page load")
+		<-h.gw.RequestWake("page load", "a test")
 		if got := ready(t, n); !strings.HasSuffix(got, "| Ready in ~37 s") {
 			t.Errorf("notification: %s", got)
 		}
@@ -655,7 +665,7 @@ func TestTheNotificationSaysHowLongThisKindOfWakeTakes(t *testing.T) {
 		h := start(t, stoppedVM(true), withFakeClock(), withNtfy(n),
 			withHistory(`[{"kind":"restore","at":1,"total":20000,"phases":{"start":5000,"rex":9000,"code":10,"sync":2200}}]`))
 		h.incus.SetDelays(1500*time.Millisecond, 0)
-		h.gw.RequestWake("page load")
+		h.gw.RequestWake("page load", "a test")
 		eventually(t, "the start to begin", func() bool { w := h.status().Wake; return w != nil && w.Phases.Start != nil })
 		h.clock.Advance(time.Minute)
 		h.rexApp()
@@ -670,7 +680,7 @@ func TestAWakeThatFailsBeforeItsNotificationSaysWhy(t *testing.T) {
 	h := start(t, stoppedVM(true), withConfig("[ntfy]\nwake = \"all\""), withNtfy(n))
 	eventually(t, "the first poll", func() bool { return h.status().VM == gateway.VMStopped })
 	h.incus.Pause()
-	<-h.gw.RequestWake("test")
+	<-h.gw.RequestWake("test", "a test")
 	eventually(t, "the failure on the phone", func() bool {
 		got := n.got()
 		return len(got) == 1 && strings.Contains(got[0], "Title: devbox didn't wake") && strings.Contains(got[0], "can't reach Incus")
@@ -690,7 +700,7 @@ func TestOnlyTheWakesTheSettingsSayAreAnnounced(t *testing.T) {
 		n := newNtfy(t)
 		h := start(t, stoppedVM(true), withConfig("[ntfy]\nwake = \"all\""), withNtfy(n))
 		h.slowStart()
-		<-h.gw.RequestWake("page load")
+		<-h.gw.RequestWake("page load", "a test")
 		eventually(t, "the notification", func() bool {
 			got := n.got()
 			return len(got) >= 1 && strings.Contains(got[0], "Title: Waking devbox")

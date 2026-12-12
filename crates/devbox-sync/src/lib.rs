@@ -135,6 +135,39 @@ pub enum Event {
     Done,
 }
 
+/// How far a sync is, from its events: repositories done of the total. Only the repositories
+/// count: what GitHub said of its list is a result too, and counted it made "20 of 19".
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Tally {
+    /// Repositories done.
+    pub done: usize,
+    /// Repositories this sync works on, `~/dotfiles` included.
+    pub total: usize,
+    current: Option<String>,
+}
+
+impl Tally {
+    /// Takes in one event; true when the count changed.
+    pub fn see(&mut self, event: &Event) -> bool {
+        match event {
+            Event::Start { local, new } => {
+                *self = Self { done: 0, total: local + new, current: None };
+                true
+            }
+            Event::Begin(name) => {
+                self.current = Some(name.clone());
+                false
+            }
+            Event::Repo(result) if self.current.as_ref() == Some(&result.name) => {
+                self.current = None;
+                self.done += 1;
+                true
+            }
+            Event::Repo(_) | Event::Done => false,
+        }
+    }
+}
+
 /// Why a sync could not run at all.
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
@@ -162,6 +195,38 @@ struct Missing {
     remotes: Vec<github::Remote>,
     token: String,
     problem: Option<RepoResult>,
+    /// Every repository the listing named, before those already here are left out.
+    listed: Vec<String>,
+    /// Why GitHub's list could not be had: then no repository is called gone.
+    unchecked: Option<String>,
+}
+
+/// Below this many requests left, a sync does not ask GitHub for the list: what is left is for
+/// the owner's and agents' own work.
+pub const KEEP_REQUESTS: u64 = 200;
+
+/// Where the allowance GitHub last said was left is kept, for `devbox status`.
+pub const RATE_FILE: &str = "github-rate.json";
+
+/// The allowance GitHub last said was left, as a sync kept it; `None` before the first.
+#[must_use]
+pub fn rate_limit(
+    system: &dyn System,
+    state_dir: &std::path::Path,
+) -> Option<devbox_core::github::RateLimit> {
+    let bytes = system.read(&state_dir.join(RATE_FILE)).ok()?;
+    serde_json::from_slice(&bytes).ok()
+}
+
+fn keep_rate(
+    system: &dyn System,
+    state_dir: &std::path::Path,
+    rate: Option<devbox_core::github::RateLimit>,
+) {
+    if let Some(rate) = rate {
+        let text = serde_json::to_string(&rate).unwrap_or_default() + "\n";
+        let _ = system.write(&state_dir.join(RATE_FILE), text.as_bytes(), 0o644);
+    }
 }
 
 /// The `[sync]` rules of the dotfiles manifest; the defaults without one.
@@ -215,8 +280,15 @@ pub fn pull_dotfiles(system: &dyn System, options: &Options) -> Option<RepoResul
 /// is nothing to look with, which is not a problem; a manifest that cannot be read or a GitHub
 /// that does not answer is one, and nothing is cloned then.
 fn missing(system: &dyn System, options: &Options, have: &[String]) -> Missing {
-    let mut found = Missing { remotes: Vec::new(), token: String::new(), problem: None };
+    let mut found = Missing {
+        remotes: Vec::new(),
+        token: String::new(),
+        problem: None,
+        listed: Vec::new(),
+        unchecked: None,
+    };
     let Some(token) = devbox_core::github::token(system) else { return found };
+    let api = options.github_api.as_str();
     let problem = |name: &str, detail: String| {
         Some(RepoResult { name: name.to_owned(), status: SyncStatus::Error, detail })
     };
@@ -227,9 +299,29 @@ fn missing(system: &dyn System, options: &Options, have: &[String]) -> Missing {
             return found;
         }
     };
-    match github::list(system, &options.github_api, &token, &rules) {
+    // What is left of the allowance, which asking does not use: agents polling CI share it.
+    let left = devbox_core::github::rate_limit(system, api, &token);
+    keep_rate(system, &options.state_dir, left);
+    if let Some(left) = left.filter(|left| left.remaining < KEEP_REQUESTS) {
+        let (detail, why) = if left.remaining == 0 {
+            let why = format!("couldn't check: {}", left.sentence());
+            (why.clone(), why)
+        } else {
+            let why = left.sentence();
+            (format!("not looked at: {why}; new repositories are looked for again after that"), why)
+        };
+        found.problem =
+            Some(RepoResult { name: "github".to_owned(), status: SyncStatus::Skipped, detail });
+        found.unchecked = Some(why);
+        found.token = token;
+        return found;
+    }
+    match github::list(system, (api, &token), &rules, &options.state_dir) {
         Ok(listed) => {
+            keep_rate(system, &options.state_dir, listed.rate);
+            found.listed = listed.remotes.iter().map(|remote| remote.name.clone()).collect();
             found.remotes = listed
+                .remotes
                 .into_iter()
                 .filter(|remote| {
                     // Anything already there with that name stays as it is, a repository or not.
@@ -238,7 +330,15 @@ fn missing(system: &dyn System, options: &Options, have: &[String]) -> Missing {
                 .collect();
         }
         Err(why) => {
-            found.problem = problem("github", format!("couldn't list your repositories: {why}"));
+            // A refusal is said with its reason: an allowance used up is not a missing key.
+            let left = devbox_core::github::rate_limit(system, api, &token);
+            keep_rate(system, &options.state_dir, left);
+            let why = match left {
+                Some(left) if left.remaining == 0 => format!("couldn't check: {}", left.sentence()),
+                _ => format!("couldn't list your repositories: {why}"),
+            };
+            found.problem = problem("github", why.clone());
+            found.unchecked = Some(why);
         }
     }
     // Agents change the dotfiles in a clone of their own under the code directory, through a
@@ -292,6 +392,29 @@ fn fetch_all(system: &dyn System, targets: &[(String, PathBuf)]) -> Vec<Option<S
     fetch_errors
 }
 
+/// A repository whose fetch said "not found", when that is not to be believed: "Not found" is
+/// GitHub's answer for a repository it will not show this key too, so it is gone only when
+/// GitHub's own list could be had and does not name it.
+fn doubted(found: &Missing, name: &str, fetch_error: Option<&str>) -> Option<RepoResult> {
+    let error = fetch_error.filter(|error| repo::gone(error))?;
+    let listed = name.trim_start_matches("~/");
+    let on_github = found.listed.iter().any(|known| known.eq_ignore_ascii_case(listed));
+    let (status, detail) = match (&found.unchecked, on_github) {
+        (Some(why), _) => (
+            SyncStatus::Skipped,
+            format!(
+                "not fetched, and whether it is still on GitHub is not known ({why}): left as it is"
+            ),
+        ),
+        (None, true) => (
+            SyncStatus::Error,
+            format!("GitHub lists it, but fetching it said it is not there: {error}"),
+        ),
+        (None, false) => return None,
+    };
+    Some(RepoResult { name: name.to_owned(), status, detail })
+}
+
 /// Syncs the code directory: clones what is missing, fetches everything, and updates every
 /// repository, and the dotfiles in `~/dotfiles`, or leaves it exactly as it was. `report` is told each step as it happens; the
 /// results are also appended to `sync.log` in the state directory.
@@ -337,7 +460,13 @@ pub fn sync(
             });
         }
         repos.retain(|name| name == only);
-        Missing { remotes: Vec::new(), token: String::new(), problem: None }
+        Missing {
+            remotes: Vec::new(),
+            token: String::new(),
+            problem: None,
+            listed: Vec::new(),
+            unchecked: None,
+        }
     } else {
         missing(system, options, &have)
     };
@@ -360,7 +489,7 @@ pub fn sync(
         results.push(result);
         logged
     };
-    if let Some(problem) = found.problem {
+    if let Some(problem) = found.problem.clone() {
         finish(problem, report)?;
     }
 
@@ -381,6 +510,10 @@ pub fn sync(
     }
     for ((name, dir), fetch_error) in targets.iter().zip(&fetch_errors) {
         report(&Event::Begin(name.clone()));
+        if let Some(doubt) = doubted(&found, name, fetch_error.as_deref()) {
+            finish(doubt, report)?;
+            continue;
+        }
         let done = if *dir == dotfiles {
             let at = (now(), options.state_dir.as_path());
             let _lock = DotfilesLock::take(system, &options.state_dir);

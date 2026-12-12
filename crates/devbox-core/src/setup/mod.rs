@@ -23,8 +23,10 @@ pub mod files;
 pub mod host;
 pub mod host_shell;
 mod inspect;
+pub mod pair;
 pub mod phone;
 mod rotate;
+pub mod sleep;
 pub mod ssh;
 mod steps;
 mod traefik;
@@ -125,6 +127,19 @@ impl Paths {
     #[must_use]
     pub fn pair(&self) -> PathBuf {
         self.etc.join("pair.json")
+    }
+
+    /// The SSH host's public name, for the gateway's SSH server: in what a refused client is
+    /// told, and resolved to the house's own address, which is never banned. Written by `devbox up`.
+    #[must_use]
+    pub fn ssh_host_file(&self) -> PathBuf {
+        self.etc.join("ssh-host.json")
+    }
+
+    /// The addresses whose SSH ban is lifted: written by `devbox ssh unban`, read by the gateway.
+    #[must_use]
+    pub fn ssh_unban(&self) -> PathBuf {
+        self.etc.join("ssh-unban.json")
     }
 
     /// The key a pairing link brought: written by the gateway, read by `devbox ssh keys pair`.
@@ -348,6 +363,8 @@ pub(crate) enum Action {
     Configure { config: BTreeMap<String, String>, devices: Devices },
     /// Install everything into the VM.
     Provision(Box<vm::Provision>),
+    /// Put back the agents that do not run in the VM, and nothing else.
+    Agents(Vec<String>),
     /// Record that the VM has (or gets at its next wake) the host's release, without waking it.
     Release(String),
     /// Record the release the gateway was (re)started with.
@@ -692,6 +709,9 @@ fn apply(
                 }
                 Action::Provision(provision) => {
                     vm::provision(system, paths, &incus, &plan.desired, provision)
+                }
+                Action::Agents(agents) => {
+                    vm::put_back_agents(system, &incus, &plan.desired, agents)
                 }
                 Action::Release(tag) => vm::record_release(system, paths, tag),
                 Action::GatewayRelease(tag) => vm::record_gateway_release(system, paths, tag),

@@ -2,7 +2,8 @@
 //! once per `maintain.every` (ARCHITECTURE.md § Automatic updates).
 //!
 //! It upgrades the system's packages (which covers Rex, from its own repository), installs a
-//! newer code-server keeping the one it replaces, updates the agents installed with npm, and
+//! newer code-server keeping the one it replaces, upgrades each agent installed with npm through a
+//! staging prefix (never leaving it missing), and
 //! brings the metrics agent, where there is one, to the version this devbox pins. Then it
 //! restarts what changed and checks code-server, the Rex server and the metrics agent; whichever
 //! fails its check goes back to the version it had. What needs root goes through one program,
@@ -314,6 +315,83 @@ fn healthy(system: &dyn System, check: &dyn Fn() -> bool) -> bool {
     }
 }
 
+/// An agent installed with npm: its package, its program, and the install scripts npm must be
+/// allowed to run for it (npm holds back every other).
+pub struct NpmAgent {
+    /// npm's name for it.
+    pub package: &'static str,
+    /// The program it installs.
+    pub program: &'static str,
+    /// `--allow-scripts`, when it needs any.
+    pub allow_scripts: Option<&'static str>,
+}
+
+/// The agents devbox installs with npm (`vm/agents.sh` installs them the same way).
+pub const NPM_AGENTS: [NpmAgent; 2] = [
+    NpmAgent { package: "@openai/codex", program: "codex", allow_scripts: None },
+    NpmAgent { package: "opencode-ai", program: "opencode", allow_scripts: Some("opencode-ai") },
+];
+
+/// The staged upgrade of one agent (`upgrade-agent.sh`).
+pub const UPGRADE_AGENT: &str = include_str!("upgrade-agent.sh");
+
+/// Upgrades one agent with [`UPGRADE_AGENT`]; one that could not be upgraded keeps its version,
+/// is a step that failed, and is pushed to the phone at most once a day.
+fn upgrade_agent(system: &dyn System, options: &Options, agent: &NpmAgent, report: &mut Report) {
+    let prefix = options.home.join(".local").display().to_string();
+    let staging = options.home.join(".local/lib/devbox/npm-staging").join(agent.program);
+    let staging = staging.display().to_string();
+    let args = [
+        "-c",
+        UPGRADE_AGENT,
+        "upgrade-agent.sh",
+        &prefix,
+        agent.package,
+        agent.program,
+        agent.allow_scripts.unwrap_or(""),
+        &staging,
+    ];
+    let said = run(system, "bash", &args, Duration::from_mins(15))
+        .map(|output| output.text().lines().last().unwrap_or_default().to_owned());
+    let name = agent.program;
+    let outcome = match said {
+        Err(why) => Err(format!("couldn't be upgraded: {why}")),
+        Ok(line) => {
+            let words: Vec<&str> = line.splitn(4, ' ').collect();
+            match words.as_slice() {
+                ["latest", version] => Ok(format!("{version} is the latest")),
+                ["upgraded", from, to] => Ok(format!("{from} → {to}")),
+                ["kept", from, to, why] => {
+                    let said = format!("{name} {to} couldn't be upgraded ({why}); {from} stays");
+                    tell_once_a_day(system, options, name, &said);
+                    Err(said)
+                }
+                _ => Err(format!("couldn't be upgraded: it said {line:?}")),
+            }
+        }
+    };
+    step(report, name, outcome);
+}
+
+/// Pushes `said` to the phone, at most once a day for `name`, when ntfy is set up in the VM.
+fn tell_once_a_day(system: &dyn System, options: &Options, name: &str, said: &str) {
+    let marker = options.state_dir.join(format!("maintain-told-{name}"));
+    let now = unix_now(system);
+    let told = system
+        .read(&marker)
+        .ok()
+        .and_then(|text| String::from_utf8_lossy(&text).trim().parse::<u64>().ok());
+    if told.is_some_and(|at| now.saturating_sub(at) < 24 * 60 * 60) {
+        return;
+    }
+    let Ok(settings) = crate::ntfy_settings(system) else { return };
+    let message = devbox_core::ntfy::Message::new(format!("devbox: {name} was not upgraded"), said);
+    if devbox_core::ntfy::publish(system, &settings, &message).is_ok() {
+        let _ = system.create_dir_all(&options.state_dir, 0o755);
+        let _ = system.write(&marker, format!("{now}\n").as_bytes(), 0o644);
+    }
+}
+
 /// The npm packages installed in the user's prefix, with their versions.
 fn npm_packages(system: &dyn System, home: &Path) -> Option<Vec<(String, String)>> {
     let prefix = home.join(".local").display().to_string();
@@ -447,17 +525,15 @@ pub fn maintain(system: &dyn System, options: &Options) -> Report {
     let code_outcome = upgrade_code_server(system, code_before.as_deref(), &arch);
     step(&mut report, "code-server", code_outcome);
 
-    // 3. Agents installed with npm.
-    if npm_before.as_ref().is_some_and(|packages| !packages.is_empty()) {
-        let prefix = options.home.join(".local").display().to_string();
-        let updated = run(
-            system,
-            "npm",
-            &["update", "--global", "--prefix", &prefix],
-            Duration::from_secs(600),
-        )
-        .map(|_| "updated".to_owned());
-        step(&mut report, "npm agents", updated);
+    // 3. Agents installed with npm, each through a staging prefix: one that cannot be upgraded
+    // stays as it was, and is said, on the phone too once a day.
+    for agent in &NPM_AGENTS {
+        if npm_before
+            .as_ref()
+            .is_some_and(|packages| packages.iter().any(|(name, _)| name == agent.package))
+        {
+            upgrade_agent(system, options, agent, &mut report);
+        }
     }
 
     // 4. The metrics agent, to the version this devbox pins.

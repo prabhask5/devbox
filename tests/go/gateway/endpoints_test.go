@@ -76,7 +76,8 @@ func TestStatusAndHealthMatchTheirContracts(t *testing.T) {
 	eventually(t, "the first poll", func() bool { return h.status().VM == gateway.VMStopped })
 
 	health := h.get(codeHost, "/__devbox/health")
-	want := `{"checkedAt":1772600767000,"phase":"idle","problems":[],"status":"ok","v":1,"vm":"stopped"}` + "\n"
+	// state is new beside vm, which older readers keep reading.
+	want := `{"checkedAt":1772600767000,"phase":"idle","problems":[],"state":"asleep","status":"ok","v":1,"vm":"stopped"}` + "\n"
 	if health.code != 200 || health.body != want || health.header.Get("Content-Type") != "application/json" || health.header.Get("Cache-Control") != "no-store" {
 		t.Errorf("health asleep: HTTP %d %v\n got %s\nwant %s", health.code, health.header, health.body, want)
 	}
@@ -90,7 +91,7 @@ func TestStatusAndHealthMatchTheirContracts(t *testing.T) {
 		t.Errorf("status asleep: %s", status.body)
 	}
 
-	<-h.gw.RequestWake("test")
+	<-h.gw.RequestWake("test", "a test")
 	h.wakeDone()
 	h.awake()
 	status = h.get(codeHost, "/__devbox/status")
@@ -136,7 +137,7 @@ func TestHealthAnswersHeadAsItAnswersGetWithoutABody(t *testing.T) {
 
 	// With a problem, the HEAD says so by its code, as the GET does.
 	h.incus.Fail(incusfake.FailStart, "Failed to start device")
-	<-h.gw.RequestWake("test")
+	<-h.gw.RequestWake("test", "a test")
 	eventually(t, "the failed wake", func() bool { return h.health().Status != gateway.HealthOK })
 	if get, head := h.get(codeHost, "/__devbox/health"), h.do(http.MethodHead, codeHost, "/__devbox/health", ""); get.code != 503 || head.code != 503 || head.body != "" {
 		t.Errorf("with a problem: GET %d, HEAD %d %q", get.code, head.code, head.body)
@@ -260,7 +261,7 @@ func TestEventStream(t *testing.T) {
 	}
 	// The start takes long enough to be seen as the current phase, however busy the machine.
 	h.incus.SetDelays(200*time.Millisecond, 0)
-	h.gw.RequestWake("test")
+	h.gw.RequestWake("test", "a test")
 	seen := map[gateway.WakePhaseID]bool{}
 	for {
 		event, open := next()
@@ -306,7 +307,7 @@ func TestEventStream(t *testing.T) {
 
 func TestStateSurvivesARestart(t *testing.T) {
 	h := start(t, stoppedVM(true))
-	<-h.gw.RequestWake("test")
+	<-h.gw.RequestWake("test", "a test")
 	h.wakeDone()
 	<-h.gw.Sleep("before the restart", false)
 	before := h.status()

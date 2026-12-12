@@ -10,10 +10,12 @@
 //! Spec: ARCHITECTURE.md § Setup (The commands, shared).
 
 use std::fmt;
+use std::fmt::Write as _;
 use std::io::Write;
 use std::path::PathBuf;
 use std::time::Duration;
 
+use crate::setup::pair::{Device, Entry, Probe, Reach};
 use crate::setup::phone::NtfyOptions;
 use crate::setup::ssh::SshOptions;
 use crate::setup::update::{UpdateOptions, UpdateOutcome};
@@ -879,6 +881,192 @@ pub fn status(front: &Front<'_>, json: bool, out: &mut dyn Write) -> Result<Done
     Ok(Done::NOTHING)
 }
 
+/// `status --why`: what the gateway decided about sleep and waking in the last day, with the
+/// reason for each.
+///
+/// # Errors
+///
+/// None today; the signature matches the other commands.
+pub fn status_why(front: &Front<'_>, json: bool, out: &mut dyn Write) -> Result<Done, Failed> {
+    let why = setup::sleep::why(front.system, &paths(front));
+    let text = if json {
+        format!("{why:#}\n")
+    } else {
+        ui::current().highlight(&setup::sleep::render_why(&why))
+    };
+    let _ = write!(out, "{text}");
+    Ok(Done::NOTHING)
+}
+
+/// What `sleep` was asked: `yes` sleeps whatever runs without a question, `if_idle` only when
+/// nothing would stop an idle sleep.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct SleepAsked {
+    /// Do not ask: sleep whatever runs.
+    pub yes: bool,
+    /// Sleep only when nothing would stop an idle sleep.
+    pub if_idle: bool,
+}
+
+/// Exit code of `sleep` when the VM did not go to sleep: the owner said not now, `--if-idle`
+/// found something, or the gateway refused or called it off.
+pub const EXIT_NOT_ASLEEP: u8 = 1;
+
+/// `sleep`: puts the VM to sleep now, through the gateway, which runs the maintenance when it is
+/// due, saves the memory and records the stop as the owner's. What would be frozen (agents at
+/// work, programs in Rex terminals) is listed first, and asked about.
+///
+/// # Errors
+///
+/// When the host is not set up, or the gateway cannot be asked.
+pub fn sleep(front: &Front<'_>, asked: SleepAsked, out: &mut dyn Write) -> Result<Done, Failed> {
+    let paths = paths(front);
+    let found = setup::sleep::look(front.system, &paths).map_err(|e| Failed::of("sleep", e))?;
+    let say = |out: &mut dyn Write, text: &str| {
+        let _ = write!(out, "{}", ui::current().highlight(text));
+    };
+    if !found.running {
+        let text = match &found.asleep {
+            Some((at, by)) if *at > 0 => format!(
+                "The VM is asleep already, since {} UTC{}.\n",
+                crate::time::hh_mm(*at),
+                if by == "you" { ", put to sleep by you" } else { "" }
+            ),
+            _ => "The VM is not running: there is nothing to put to sleep.\n".to_owned(),
+        };
+        say(out, &text);
+        return Ok(Done::NOTHING);
+    }
+    if let Some(why) = &found.cannot {
+        say(
+            out,
+            &format!(
+                "✗ The VM cannot sleep now: {why}. Nothing was changed; `{} status` shows the pool.\n",
+                front.program
+            ),
+        );
+        return Ok(Done { code: EXIT_NOT_ASLEEP, changed: false });
+    }
+    let mut listed = String::new();
+    for waiting in &found.waiting {
+        let _ = writeln!(listed, "  {waiting}: it does not stop a sleep");
+    }
+    if !found.stoppers.is_empty() {
+        for stopper in &found.stoppers {
+            let _ = writeln!(listed, "  {stopper}");
+        }
+        if asked.if_idle {
+            say(
+                out,
+                &format!(
+                    "Not asleep: this keeps the VM awake, and --if-idle sleeps only when nothing does.\n{listed}"
+                ),
+            );
+            return Ok(Done { code: EXIT_NOT_ASLEEP, changed: false });
+        }
+        if !asked.yes && !sleep_anyway(front.ask, &listed) {
+            say(out, "Not now: nothing was changed.\n");
+            return Ok(Done { code: EXIT_NOT_ASLEEP, changed: false });
+        }
+    } else if !listed.is_empty() {
+        say(out, &listed);
+    }
+    let before = setup::sleep::free(front.system, &paths);
+    let at = setup::sleep::ask(front.system, &paths, asked.if_idle)
+        .map_err(|e| Failed::of("sleep", e))?;
+    let (task, answer) = wait_for_sleep(front, &paths, at, (before, found.memory));
+    match answer {
+        Some(setup::sleep::Answer::Asleep) => {
+            task.done(None);
+            let now = setup::sleep::now_secs(front.system);
+            say(
+                out,
+                &format!(
+                    "✓ asleep at {} UTC; the editor or Rex wakes it\n",
+                    crate::time::hh_mm(now)
+                ),
+            );
+            Ok(Done::CHANGED)
+        }
+        Some(setup::sleep::Answer::Not(why)) => {
+            task.fail(&why);
+            say(out, &format!("✗ The VM did not go to sleep: {why}.\n"));
+            Ok(Done { code: EXIT_NOT_ASLEEP, changed: false })
+        }
+        _ => {
+            task.fail("the gateway has not said");
+            Err(Failed::of(
+                "sleep",
+                format!(
+                    "the gateway has not said whether the VM went to sleep: `{} status` says how it stands",
+                    front.program
+                ),
+            ))
+        }
+    }
+}
+
+/// Waits for the gateway's answer to the sleep asked at `at`, showing what is written of the
+/// VM's `memory` as the pool's free space (`free` before) falls.
+fn wait_for_sleep(
+    front: &Front<'_>,
+    paths: &Paths,
+    at: i64,
+    (before, memory): (Option<u64>, u64),
+) -> (ui::Task, Option<setup::sleep::Answer>) {
+    let why = if memory > 0 {
+        format!(
+            "The gateway runs the maintenance first when it is due, then saves the VM's memory ({}) to disk",
+            crate::pool::gib(memory)
+        )
+    } else {
+        "The gateway runs the maintenance first when it is due, then stops the VM".to_owned()
+    };
+    let task = ui::current().task("Putting the VM to sleep").explain(&why);
+    for _ in 0..setup::sleep::ANSWER_WAIT_SECS {
+        front.system.sleep(Duration::from_secs(1));
+        match setup::sleep::answer(front.system, paths, at) {
+            Some(setup::sleep::Answer::Sleeping) | None => {
+                let written = before.and_then(|b| setup::sleep::written(front.system, paths, b));
+                if let Some(written) = written.filter(|w| *w > 0 && memory > 0) {
+                    task.say(&format!(
+                        "{} written of {}",
+                        crate::pool::gib(written),
+                        crate::pool::gib(memory)
+                    ));
+                }
+            }
+            Some(done) => return (task, Some(done)),
+        }
+    }
+    (task, None)
+}
+
+/// Asks whether to sleep although what is `listed` runs: "not now" unless the owner says to,
+/// and when nobody is there to answer. `devbox sleep` in the VM asks it too.
+#[must_use]
+pub fn sleep_anyway(put: ask::Put, listed: &str) -> bool {
+    let what = format!(
+        "This runs in the VM and keeps it awake:\n{listed}  sleep: sleep anyway; they are frozen and carry on when it wakes · not now: leave it awake"
+    );
+    let check = |given: &str| match given.trim().to_lowercase().as_str() {
+        "sleep" | "sleep anyway" | "s" | "y" | "yes" => Ok("sleep".to_owned()),
+        "not now" | "n" | "no" => Ok("not now".to_owned()),
+        _ => Err("answer sleep or not now".to_owned()),
+    };
+    let question = ask::Question {
+        name: "sleep",
+        title: "Sleep anyway?",
+        what: &what,
+        found: "your choice: sleep or not now",
+        value: Some("not now"),
+        skipped: None,
+        secret: false,
+        check: &check,
+    };
+    matches!(ui::current().pause(|| ask::one(put, &question, None)), ask::Answer::Value(answer) if answer == "sleep")
+}
+
 /// The checks of a doctor's report that failed or warn and that devbox can fix itself.
 fn fixable(report: &setup::DoctorReport) -> Vec<serde_json::Value> {
     report.0["checks"]
@@ -911,10 +1099,30 @@ pub fn doctor_fix(front: &Front<'_>, out: &mut dyn Write) -> Result<Done, Failed
     Ok(checked(front, (false, true), out))
 }
 
+/// A doctor's report with its fixes in the words of the command the owner types (`moi devbox
+/// up` under moi); what `--fix` runs (`run.command`) stays devbox's own.
+fn retyped_text(text: &str, program: &str) -> String {
+    text.replace("`devbox ", &format!("`{program} "))
+}
+
+fn retyped(report: &setup::DoctorReport, program: &str) -> setup::DoctorReport {
+    let mut value = report.0.clone();
+    if program != "devbox"
+        && let Some(checks) = value["checks"].as_array_mut()
+    {
+        for check in checks {
+            if let Some(fix) = check["fix"].as_str() {
+                check["fix"] = serde_json::json!(retyped_text(fix, program));
+            }
+        }
+    }
+    setup::DoctorReport(value)
+}
+
 fn checked(front: &Front<'_>, (json, fix): (bool, bool), out: &mut dyn Write) -> Done {
     let options = StatusOptions { paths: paths(front) };
     let report = setup::doctor(front.system, &options);
-    let _ = write!(out, "{}", shown(&report, json));
+    let _ = write!(out, "{}", shown(&retyped(&report, front.program), json));
     let can = fixable(&report);
     let program = front.program;
     if !fix {
@@ -938,21 +1146,45 @@ fn checked(front: &Front<'_>, (json, fix): (bool, bool), out: &mut dyn Write) ->
         );
         return Done { code: if report.ok() { 0 } else { EXIT_UNHEALTHY }, changed: false };
     }
-    let changed = fix_them(front, &options, &can, out);
+    let (changed, executed) = fix_them(front, &options, &can, out);
     let _ = writeln!(out, "\nChecking again:");
     let after = setup::doctor(front.system, &options);
-    let _ = write!(out, "{}", human(&after));
+    let _ = write!(out, "{}", human(&retyped(&after, program)));
+    // A fix that ran and did not fix is said, never left for the owner to notice.
+    for before in can.iter().filter(|c| executed.iter().any(|e| c["run"]["command"] == e.as_str()))
+    {
+        let still = after.0["checks"].as_array().into_iter().flatten().find(|check| {
+            check["id"] == before["id"] && matches!(check["result"].as_str(), Some("fail" | "warn"))
+        });
+        if let Some(still) = still {
+            let command = before["run"]["command"].as_str().unwrap_or_default();
+            let _ = writeln!(
+                out,
+                "✗ {} still fails after `{program}{}`: {}",
+                still["title"].as_str().unwrap_or_default(),
+                command.strip_prefix("devbox").unwrap_or(command),
+                still["detail"].as_str().unwrap_or_default()
+            );
+        }
+    }
     Done { code: if after.ok() { 0 } else { EXIT_UNHEALTHY }, changed }
 }
 
 /// Runs the fixes of `can`: at once those that lose nothing, after a question each the others,
-/// and `devbox up` last, through its own flow. Whether anything changed.
+/// and `devbox up` last, through its own flow. Whether anything changed, and the commands that
+/// ran.
 fn fix_them(
     front: &Front<'_>,
     options: &StatusOptions,
     can: &[serde_json::Value],
     out: &mut dyn Write,
-) -> bool {
+) -> (bool, Vec<String>) {
+    let mut executed: Vec<String> = Vec::new();
+    // A command as the owner types it: `moi devbox …` under moi.
+    let typed = |command: &str| match command.strip_prefix("devbox ") {
+        Some(rest) => format!("{} {rest}", front.program),
+        None => command.to_owned(),
+    };
     let program = front.program;
     let mut changed = false;
     let mut ran: Vec<String> = Vec::new();
@@ -961,7 +1193,7 @@ fn fix_them(
         _ => "in the VM",
     };
     let run = |check: &serde_json::Value, out: &mut dyn Write| -> bool {
-        let command = check["run"]["command"].as_str().unwrap_or_default();
+        let command = typed(check["run"]["command"].as_str().unwrap_or_default());
         let title = check["title"].as_str().unwrap_or_default();
         let task = ui::current().task(&format!("{title}: {command}"));
         let result = setup::run_fix(front.system, options, check);
@@ -988,6 +1220,7 @@ fn fix_them(
                 continue;
             }
             changed |= run(check, out);
+            executed.push(command.clone());
             ran.push(command);
         }
     }
@@ -998,14 +1231,16 @@ fn fix_them(
         }
         ran.push(command.clone());
         let question = format!(
-            "\n{}: {}\n  {}\nRun `{command}` {} now? [y/N] ",
+            "\n{}: {}\n  {}\nRun `{}` {} now? [y/N] ",
             check["title"].as_str().unwrap_or_default(),
             check["detail"].as_str().unwrap_or_default().replace('\n', "\n  "),
-            check["fix"].as_str().unwrap_or_default(),
+            retyped_text(check["fix"].as_str().unwrap_or_default(), program),
+            typed(&command),
             place(check),
         );
         if front.agreed(&question) {
             changed |= run(check, out);
+            executed.push(command);
         }
     }
     for check in can.iter().filter(|c| is_up(c)) {
@@ -1031,14 +1266,21 @@ fn fix_them(
                 _ => {}
             }
         }
+        // `up` ran when it changed something or failed: a plan the owner said no to did not.
         match up(front, up_options, &UpFlags::default(), &mut NoExtras, out) {
-            Ok(done) => changed |= done.changed,
+            Ok(done) => {
+                changed |= done.changed;
+                if done.changed {
+                    executed.push(command);
+                }
+            }
             Err(failed) => {
                 let _ = writeln!(out, "{failed}");
+                executed.push(command);
             }
         }
     }
-    changed
+    (changed, executed)
 }
 
 /// What `ntfy` is asked to do.
@@ -1090,14 +1332,21 @@ pub enum Keys<'a> {
         /// The name it is let in under.
         name: Option<&'a str>,
     },
-    /// A name or a fingerprint.
-    Remove(&'a str),
-    /// The phone, by a one-time link: the name its key gets.
+    /// A name or a fingerprint, and the lists to take it from: `None` asks, when it is in both,
+    /// and takes it from every list without a terminal.
+    Remove {
+        /// The name or the fingerprint.
+        which: &'a str,
+        /// The lists to take it from.
+        from: Option<Reach>,
+    },
+    /// `devbox pair` under its older name: the name the key gets.
     Pair(&'a str),
 }
 
-/// `ssh keys [add|remove|pair]`: the computers that may log in to the VM through the gateway's
-/// SSH server. `pair` shows the link at once, then waits for the phone.
+/// `ssh keys [add|remove|pair]`: the keys that may log in through the gateway's SSH server. The
+/// list is every key, with where each may go; `add` lets a key into the VM; `remove` asks which
+/// lists to take it from when it is in both; `pair` is [`pair`].
 ///
 /// # Errors
 ///
@@ -1117,19 +1366,29 @@ pub fn ssh_keys(
         Keys::Add { key, name } => {
             (shown(&ssh::add_key(system, &options, key, name).map_err(failed)?, json), true)
         }
-        Keys::Remove(which) => {
-            (shown(&ssh::remove_key(system, &options, which).map_err(failed)?, json), true)
+        Keys::Remove { which, from } => {
+            let having = ssh::lists_with(system, &options.paths, which);
+            let from = match from {
+                Some(from) => from,
+                None if having.len() > 1 => {
+                    let question = format!(
+                        "\n{which} may reach the devbox and this server. Take it away from: devbox, server or both? [both] "
+                    );
+                    match (front.ask)(&question, false).map(|answer| answer.trim().to_owned()) {
+                        Some(answer) if !answer.is_empty() => {
+                            Reach::parse(&answer).map_err(|why| Failed::of("ssh", why))?
+                        }
+                        _ => Reach::Both,
+                    }
+                }
+                None => Reach::Both,
+            };
+            let change = ssh::remove_from_lists(system, &options, which, &from.lists());
+            (shown(&change.map_err(failed)?, json), true)
         }
         Keys::Pair(name) => {
-            let link = ssh::pair(system, &options, name).map_err(failed)?;
-            let _ = write!(out, "{}", shown(&link, json));
-            let _ = out.flush();
-            let waiting = ui::current()
-                .task("Waiting for the phone")
-                .explain("Scan the code or open the link on the phone; this ends by itself once Rex's key arrives");
-            let paired = ssh::pair_wait(system, &options, &link);
-            waiting.end(paired.is_ok(), "no key came");
-            (shown(&paired.map_err(failed)?, json), true)
+            let asked = PairAsk { name: Some(name), ..PairAsk::default() };
+            return pair(front, &asked, &mut NoExtras, json, out);
         }
     };
     let _ = write!(out, "{text}");
@@ -1180,22 +1439,341 @@ pub fn ssh_host_keys(
             );
             (text, true)
         }
-        Keys::Remove(which) => {
+        Keys::Remove { which, .. } => {
             let text = shown(&ssh::remove_host_key(system, &options, which).map_err(failed)?, json);
             (text, true)
         }
-        Keys::Pair(_) => {
-            return Err(Failed::of(
-                "ssh",
-                format!(
-                    "pairing lets a phone into the VM. For this server: in the Rex app, add a server with Host {}, Port 22, User {user}, and copy its public key; then `{program} ssh keys --host add` followed by that key in single quotes lets it in",
-                    ssh::status(system, &options).map(|report| report.host).unwrap_or_default()
-                ),
-            ));
+        Keys::Pair(name) => {
+            let asked = PairAsk { name: Some(name), to: Some(Reach::Server), ..PairAsk::default() };
+            return pair(front, &asked, &mut NoExtras, json, out);
         }
     };
     let _ = write!(out, "{text}");
     Ok(Done { code: 0, changed })
+}
+
+// ---------------------------------------------------------------------------------------- pair
+
+/// What `pair` was told on its command line; what is `None` is asked for.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct PairAsk<'a> {
+    /// What the device may reach (`--to`).
+    pub to: Option<Reach>,
+    /// Which kind of device (`--device`).
+    pub device: Option<Device>,
+    /// The name its key gets (`--name`): the kind of device when not given.
+    pub name: Option<&'a str>,
+}
+
+/// What `pair` did, for `--json`.
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct PairReport {
+    /// The version of this report's shape.
+    pub v: u32,
+    /// The key, with where it may go now.
+    pub key: setup::ssh::SshKey,
+    /// Each entry the device adds, and what the gateway said when asked whether it lets the key
+    /// in there.
+    pub entries: Vec<PairedEntry>,
+    /// When the device first logged in (Unix ms); `None` when it did not within five minutes.
+    #[serde(rename = "firstLogin")]
+    pub first_login: Option<i64>,
+}
+
+/// One entry of [`PairReport`].
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct PairedEntry {
+    /// The entry.
+    #[serde(flatten)]
+    pub entry: Entry,
+    /// What the gateway said.
+    pub probe: Probe,
+}
+
+impl render::Report for PairReport {
+    fn human(&self) -> String {
+        String::new()
+    }
+}
+
+/// `pair` (and `ssh keys pair`): lets a device in, everywhere it should go, in one command. It
+/// asks what the device should reach (the devbox, this server, or both; turning the host shell
+/// on through [`up`] after a question when it is off) and which kind of device it is; shows a
+/// QR code for a phone or one block for a computer; lets the key that comes into every list
+/// chosen; tests each entry through the gateway as the device will reach it; and waits up to
+/// five minutes for the device's first login.
+///
+/// # Errors
+///
+/// Why it failed, as it is printed.
+#[allow(clippy::too_many_lines)] // one flow, in the order the owner sees it
+pub fn pair(
+    front: &Front<'_>,
+    asked: &PairAsk<'_>,
+    extras: &mut dyn UpExtras,
+    json: bool,
+    out: &mut dyn Write,
+) -> Result<Done, Failed> {
+    use setup::pair as p;
+    let system = front.system;
+    let program = front.program;
+    let paths = paths(front);
+    let options = SshOptions { paths: paths.clone() };
+    let failed = |error: setup::SetupError| Failed::of("pair", error);
+    let mut place = p::place(system, &paths).map_err(failed)?;
+
+    // The questions, for what the command line did not say.
+    let reach_what = format!(
+        "devbox: {vm}@ in the VM, where your code and agents are · server: a shell on {server} itself, as {host}{off} · both: the two",
+        vm = place.vm_user,
+        server = place.server,
+        host = if place.host_user.is_empty() { "your user" } else { &place.host_user },
+        off = if place.host_shell { "" } else { " (off now: it is turned on after a question)" },
+    );
+    let reach_check = |given: &str| Reach::parse(given).map(|reach| reach.word().to_owned());
+    let device_check = |given: &str| Device::parse(given).map(|device| device.word().to_owned());
+    let mut questions = Vec::new();
+    if asked.to.is_none() {
+        questions.push(ask::Question {
+            name: "reach",
+            title: "What should this device reach?",
+            what: &reach_what,
+            found: "your choice: devbox, server or both",
+            value: Some("both"),
+            skipped: None,
+            secret: false,
+            check: &reach_check,
+        });
+    }
+    if asked.device.is_none() {
+        questions.push(ask::Question {
+            name: "device",
+            title: "Which device?",
+            what: "phone: a phone or tablet with Rex, which scans a QR code · computer: Rex on a Mac, Terminal or VS Code, which pastes one block",
+            found: "your choice: phone or computer",
+            value: Some("phone"),
+            skipped: None,
+            secret: false,
+            check: &device_check,
+        });
+    }
+    let answers =
+        if questions.is_empty() { Some(Vec::new()) } else { ask::each(front.ask, &questions) };
+    let mut answers = answers.unwrap_or_default().into_iter().flatten();
+    // Nobody to ask: the devbox, and this server too when its shell is on; a phone.
+    let mut reach = asked
+        .to
+        .or_else(|| answers.next().and_then(|answer| Reach::parse(&answer).ok()))
+        .unwrap_or(if place.host_shell { Reach::Both } else { Reach::Devbox });
+    let device = asked
+        .device
+        .or_else(|| answers.next().and_then(|answer| Device::parse(&answer).ok()))
+        .unwrap_or(Device::Phone);
+
+    // The host shell, when this server is to be reached and it is off.
+    let mut turn_on = false;
+    if reach != Reach::Devbox && !place.host_shell {
+        let question = format!(
+            "\nThis server's shell is off. Turn it on, so that this device reaches a shell on {} as {}? `{program} up --host-shell` shows what it changes first. [Y/n] ",
+            place.server,
+            if place.host_user.is_empty() { "your user" } else { &place.host_user },
+        );
+        turn_on = matches!(
+            (front.ask)(&question, false)
+                .map(|answer| answer.trim().to_ascii_lowercase())
+                .as_deref(),
+            Some("" | "y" | "yes")
+        );
+        if !turn_on {
+            if reach == Reach::Server {
+                return Err(Failed::of(
+                    "pair",
+                    format!(
+                        "this server's shell is off, so there is nothing to reach. `{program} up --host-shell` turns it on."
+                    ),
+                ));
+            }
+            let _ =
+                writeln!(out, "This server's shell stays off: the device reaches the devbox only.");
+            reach = Reach::Devbox;
+        }
+    }
+
+    let name = asked.name.map(str::trim).filter(|name| !name.is_empty()).unwrap_or(device.word());
+    let mut entries = p::entries(&place, reach);
+    let link = p::open(system, &paths, name, device, &entries).map_err(failed)?;
+    if json {
+        let _ = writeln!(out, "{}", render::json(&link).trim_end());
+    } else {
+        match device {
+            Device::Phone => {
+                let _ = write!(out, "{}", human(&link));
+            }
+            Device::Computer => {
+                let host_key = setup::ssh::gateway_host_key(system, &paths).map_err(failed)?;
+                let _ = write!(
+                    out,
+                    "Paste this into a terminal on the computer (it works once, for 10 minutes). It sends the\n\
+                     computer's key, the SSH agent's or ~/.ssh/id_ed25519's, and writes ssh's settings for {}:\n\n{}\n",
+                    p::named(&entries),
+                    p::computer_block(&link.url, &entries, &host_key)
+                );
+            }
+        }
+    }
+    let _ = out.flush();
+
+    let waiting = ui::current().task(&format!("Waiting for the {}'s key", device.word())).explain(
+        match device {
+            Device::Phone => "Scan the code or open the link on the phone; this ends by itself once Rex's key arrives",
+            Device::Computer => "Paste the block into the computer's terminal; this ends by itself once its key arrives",
+        },
+    );
+    let key = setup::ssh::pair_key(system, &options, &link);
+    waiting.end(key.is_ok(), "no key came");
+    let key = key.map_err(failed)?;
+    let since = setup::now(system).saturating_mul(1000);
+
+    // The host shell first, which lets the key reach it as it turns it on.
+    if turn_on {
+        let options = setup::UpOptions {
+            paths: paths.clone(),
+            host_shell: Some(true),
+            host_shell_keys: vec![key.clone()],
+            ..setup::UpOptions::default()
+        };
+        up(front, options, &UpFlags::default(), extras, out)?;
+        place = p::place(system, &paths).map_err(failed)?;
+        if !place.host_shell {
+            let _ = writeln!(
+                out,
+                "This server's shell is still off: the device reaches the devbox only."
+            );
+            entries.retain(|entry| entry.list != setup::ssh::KeyList::Host);
+            if entries.is_empty() {
+                return Err(Failed::of("pair", "nothing was let in: this server's shell is off."));
+            }
+        }
+    }
+    let added = p::let_in(system, &paths, &key, name, &entries).map_err(failed)?;
+    if !json {
+        let _ = writeln!(
+            out,
+            "\nLet in: {} ({} {}), to {}.",
+            added.name,
+            added.kind,
+            added.fingerprint,
+            p::named(&entries)
+        );
+    }
+
+    // Each entry, as the device will reach it.
+    let testing = ui::current()
+        .task("Testing each entry through the gateway")
+        .explain("Asking the gateway's SSH server whether it lets this key in as each user, as Rex asks before it logs in");
+    let results: Vec<(Entry, Probe)> = entries
+        .iter()
+        .map(|entry| {
+            // The gateway reads the key lists again every two seconds.
+            let mut result = p::probe(system, &paths, &entry.user, &key);
+            for _ in 0..3 {
+                if result != Probe::Refused {
+                    break;
+                }
+                system.sleep(Duration::from_secs(1));
+                result = p::probe(system, &paths, &entry.user, &key);
+            }
+            (entry.clone(), result)
+        })
+        .collect();
+    testing.end(results.iter().all(|(_, probe)| *probe != Probe::Refused), "");
+    if !json {
+        let _ = write!(out, "{}", ui::current().highlight(&p::tested(&results, program)));
+        if device == Device::Phone {
+            let _ = writeln!(
+                out,
+                "In Rex, add a server for each (the page on the phone shows the same):"
+            );
+            for entry in &entries {
+                let _ = writeln!(
+                    out,
+                    "  {:<12}  Host {}   Port {}   User {}",
+                    entry.label, entry.host, entry.port, entry.user
+                );
+            }
+        }
+    }
+    let _ = out.flush();
+
+    // The first login, which says the device has it all.
+    let first = ui::current()
+        .task(&format!("Waiting for the {}'s first login", device.word()))
+        .explain("Connect from it now; this ends by itself, or after five minutes")
+        .expect(p::FIRST_LOGIN_WITHIN);
+    let first_login =
+        p::first_login(system, &paths, &added.fingerprint, since, p::FIRST_LOGIN_WITHIN);
+    first.end(first_login.is_some(), "no login yet");
+    let report = PairReport {
+        v: 1,
+        key: setup::ssh::SshKey { last_used: first_login.or(added.last_used), ..added },
+        entries: results.into_iter().map(|(entry, probe)| PairedEntry { entry, probe }).collect(),
+        first_login,
+    };
+    if json {
+        let _ = write!(out, "{}", render::json(&report));
+    } else {
+        match first_login {
+            Some(at) => {
+                let at = crate::time::civil(at / 1000);
+                let _ = writeln!(
+                    out,
+                    "✓ {} logged in at {:02}:{:02} UTC. It is paired.",
+                    report.key.name, at.hour, at.minute
+                );
+            }
+            None => {
+                let _ = writeln!(
+                    out,
+                    "No login from it in five minutes. Its key is let in all the same: add the entries above in Rex.\n`{program} ssh keys` shows when it first logs in."
+                );
+            }
+        }
+    }
+    Ok(Done::CHANGED)
+}
+
+/// `ssh unban <address>`: lifts the gateway's SSH ban of an address.
+///
+/// # Errors
+///
+/// Why it failed, as it is printed.
+pub fn ssh_unban(
+    front: &Front<'_>,
+    address: &str,
+    json: bool,
+    out: &mut dyn Write,
+) -> Result<Done, Failed> {
+    let options = SshOptions { paths: paths(front) };
+    let lifting = ui::current()
+        .task("Lifting the ban")
+        .explain("The gateway reads the request within two seconds; then it is asked whether the ban is gone");
+    let report = setup::ssh::unban(front.system, &options, address);
+    lifting.end(report.as_ref().is_ok_and(|report| report.lifted), "");
+    let report = report.map_err(|e| Failed::of("ssh", e))?;
+    let text = if json {
+        render::json(&report)
+    } else {
+        ui::current().highlight(&setup::ssh::render_unban(&report, front.program))
+    };
+    let _ = write!(out, "{text}");
+    Ok(Done { code: 0, changed: report.was.is_some() })
+}
+
+/// The addresses the gateway's SSH server has banned now, each with when its ban ends and why;
+/// `None` when the gateway cannot be asked.
+#[must_use]
+pub fn ssh_bans(front: &Front<'_>) -> Option<Vec<setup::ssh::Ban>> {
+    setup::ssh::bans(front.system, &paths(front))
 }
 
 /// `ssh connect`: the block to paste on a computer. It changes nothing here.

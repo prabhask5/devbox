@@ -128,15 +128,26 @@ func (g *Gateway) awakeNow(ctx context.Context, s *settings, problem string) str
 	g.mu.Unlock()
 	if vm != VMRunning || phase != PhaseIdle {
 		b.WriteString(awakeNotUp(vm, phase, lastStop, now))
+		b.WriteString(g.awakeWhy())
 		return awakeFrame("devbox is not up", b.String())
 	}
 	report, err := g.askVM(ctx)
 	if err != nil {
 		b.WriteString(`<p class="error">The VM does not say what runs, so it stays awake: ` + html.EscapeString(err.Error()) + `</p>` + awakeAgain)
+		b.WriteString(g.awakeWhy())
 		return awakeFrame("devbox is awake", b.String())
 	}
 	if !report.Busy {
-		b.WriteString(`<p>Nothing is running. ` + html.EscapeString(g.sleepsIn(s)) + `</p>` + awakeAgain)
+		lead := "Nothing is running. "
+		if len(report.Programs) > 0 {
+			lead = "Nothing keeps devbox awake. "
+		}
+		b.WriteString(`<p>` + lead + html.EscapeString(g.sleepsIn(s)) + `</p>`)
+		// Agents waiting for their owner run on and keep nothing awake.
+		for _, program := range report.Programs {
+			b.WriteString(program.card())
+		}
+		b.WriteString(awakeAgain + g.awakeWhy())
 		return awakeFrame("devbox is idle", b.String())
 	}
 	if len(report.Programs) == 0 {
@@ -146,6 +157,7 @@ func (g *Gateway) awakeNow(ctx context.Context, s *settings, problem string) str
 			reasons = append(reasons, html.EscapeString(reason.String()))
 		}
 		b.WriteString(`<p>Busy with ` + strings.Join(reasons, ", ") + `.</p>` + awakeAgain)
+		b.WriteString(g.awakeWhy())
 		return awakeFrame("devbox is awake", b.String())
 	}
 	leftovers := 0
@@ -169,9 +181,16 @@ func (g *Gateway) awakeNow(ctx context.Context, s *settings, problem string) str
 			`<p class="dim">What runs in a terminal with an agent is left alone too.</p>`)
 	}
 	b.WriteString(`<p class="dim">devbox sleeps ` + html.EscapeString(waited(s.idle)) + ` after the last of these ends.</p>` + awakeAgain)
+	b.WriteString(g.awakeWhy())
+	keeping := 0
+	for _, program := range report.Programs {
+		if program.keepsAwake() {
+			keeping++
+		}
+	}
 	title := "1 program keeps devbox awake"
-	if n := len(report.Programs); n > 1 {
-		title = fmt.Sprintf("%d programs keep devbox awake", n)
+	if keeping != 1 {
+		title = fmt.Sprintf("%d programs keep devbox awake", keeping)
 	}
 	return awakeFrame(title, b.String())
 }
@@ -221,7 +240,16 @@ func (p Program) card() string {
 	}
 	note := ""
 	switch {
-	case p.Agent && p.QuietSecs != nil && *p.QuietSecs >= 60:
+	case p.Agent && p.State == "waiting":
+		note = "Agent waiting for you for " + ago(max(0, ptrOr(p.QuietSecs)))
+		if p.keepsAwake() {
+			note += "; what it started keeps devbox awake: " + strings.Join(p.Started, ", ")
+		} else {
+			note += "; it does not keep devbox awake"
+		}
+	case p.Agent && p.State == "working" && p.Doing != "":
+		note = "Agent at work: running " + p.Doing
+	case p.Agent && p.QuietSecs != nil && *p.QuietSecs >= 60 && p.State == "":
 		note = "Agent, quiet for " + ago(*p.QuietSecs)
 	case p.Agent:
 		note = "Agent at work"
@@ -250,6 +278,33 @@ func awakeSure(p Program) string {
 	}
 	return awakeFrame("Stop "+p.Name+"?", `<p>`+html.EscapeString(why)+`</p><form method="post"><input type="hidden" name="action" value="stop"><input type="hidden" name="sure" value="yes"><input type="hidden" name="id" value="`+html.EscapeString(p.ID)+
 		`"><button class="stop">Stop it</button></form><p><a href="`+awakePath+`">Leave it running</a></p>`)
+}
+
+func ptrOr(n *int64) int64 {
+	if n == nil {
+		return 0
+	}
+	return *n
+}
+
+// awakeWhy is what last restarted the countdown and what the gateway decided in the last day.
+func (g *Gateway) awakeWhy() string {
+	g.mu.Lock()
+	cause, decisions := g.lastCause(), g.recentDecisions()
+	g.mu.Unlock()
+	var b strings.Builder
+	if cause != nil {
+		b.WriteString(`<p class="dim">The countdown restarted at ` + time.UnixMilli(int64(cause.At)).UTC().Format("15:04") + ` UTC: ` + html.EscapeString(cause.Detail) + `.</p>`)
+	}
+	if len(decisions) > 0 {
+		b.WriteString(`<details><summary>Sleep and waking, the last 24 hours (UTC)</summary><ol class="dim">`)
+		for i := len(decisions) - 1; i >= 0; i-- {
+			d := decisions[i]
+			b.WriteString(`<li>` + time.UnixMilli(int64(d.At)).UTC().Format("15:04") + ` ` + html.EscapeString(d.Text) + `</li>`)
+		}
+		b.WriteString(`</ol></details>`)
+	}
+	return b.String()
 }
 
 func memory(kb int64) string {

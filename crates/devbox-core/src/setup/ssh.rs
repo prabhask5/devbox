@@ -34,6 +34,8 @@ pub struct SshKey {
     /// When it last logged in (Unix time, ms); `None` when it never did.
     #[serde(rename = "lastUsed")]
     pub last_used: Option<i64>,
+    /// Where it may go: `devbox` (the VM), `server` (this server's shell, as `host@`), or both.
+    pub reaches: Vec<String>,
 }
 
 /// The keys that are let in.
@@ -99,20 +101,39 @@ fn io(path: &Path) -> impl Fn(std::io::Error) -> SetupError + '_ {
 
 /// Which of the two lists of keys: those that may reach the VM (`authorized_keys`), or those
 /// that may reach the host's shell (`host_authorized_keys`).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum List {
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum KeyList {
+    /// The VM's: `authorized_keys`.
     Vm,
+    /// The host shell's: `host_authorized_keys`.
     Host,
 }
 
-impl List {
-    fn path(self, paths: &Paths) -> std::path::PathBuf {
+impl KeyList {
+    /// Both, the VM's first.
+    pub const ALL: [Self; 2] = [Self::Vm, Self::Host];
+
+    /// The file.
+    #[must_use]
+    pub fn path(self, paths: &Paths) -> std::path::PathBuf {
         match self {
             Self::Vm => paths.authorized_keys(),
             Self::Host => paths.host_authorized_keys(),
         }
     }
+
+    /// What a key in it reaches, in one word: `devbox` or `server`.
+    #[must_use]
+    pub const fn reaches(self) -> &'static str {
+        match self {
+            Self::Vm => "devbox",
+            Self::Host => "server",
+        }
+    }
 }
+
+use KeyList as List;
 
 /// The lines of a list of keys that are keys.
 fn lines(system: &dyn System, path: &Path) -> Vec<Line> {
@@ -150,8 +171,56 @@ fn last_uses(system: &dyn System, paths: &Paths) -> Value {
         .unwrap_or(Value::Null)
 }
 
+/// When the key with `fingerprint` last logged in (Unix ms), to the VM or the server, as the
+/// gateway records it.
+#[must_use]
+pub fn last_used(system: &dyn System, paths: &Paths, fingerprint: &str) -> Option<i64> {
+    last_uses(system, paths)["keys"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .find(|entry| entry["fingerprint"] == fingerprint)
+        .and_then(|entry| entry["at"].as_i64())
+}
+
+/// The public key (`type base64`) with `fingerprint` in `list`.
+#[must_use]
+pub fn public_key(
+    system: &dyn System,
+    paths: &Paths,
+    list: KeyList,
+    fingerprint: &str,
+) -> Option<String> {
+    lines(system, &list.path(paths))
+        .into_iter()
+        .map(|line| line.key)
+        .find(|key| describe(system, key).is_some_and(|(_, found, _)| found == fingerprint))
+}
+
+/// Where the key with `fingerprint` may go: the [`KeyList::reaches`] of each list that has it.
+#[must_use]
+pub fn reaches(system: &dyn System, paths: &Paths, fingerprint: &str) -> Vec<String> {
+    KeyList::ALL
+        .into_iter()
+        .filter(|list| {
+            lines(system, &list.path(paths)).iter().any(|line| {
+                describe(system, &line.key).is_some_and(|(_, found, _)| found == fingerprint)
+            })
+        })
+        .map(|list| list.reaches().to_owned())
+        .collect()
+}
+
 fn listed(system: &dyn System, paths: &Paths, lines: &[Line]) -> Vec<SshKey> {
     let used = last_uses(system, paths);
+    let in_lists: Vec<(List, Vec<String>)> = KeyList::ALL
+        .into_iter()
+        .map(|list| {
+            let keys =
+                self::lines(system, &list.path(paths)).into_iter().map(|line| line.key).collect();
+            (list, keys)
+        })
+        .collect();
     lines
         .iter()
         .map(|line| {
@@ -163,12 +232,18 @@ fn listed(system: &dyn System, paths: &Paths, lines: &[Line]) -> Vec<SshKey> {
                 .flatten()
                 .find(|entry| entry["fingerprint"] == fingerprint.as_str())
                 .and_then(|entry| entry["at"].as_i64());
+            let reaches = in_lists
+                .iter()
+                .filter(|(_, keys)| keys.contains(&line.key))
+                .map(|(list, _)| list.reaches().to_owned())
+                .collect();
             SshKey {
                 name: line.name.clone(),
                 kind,
                 fingerprint,
                 paired: line.paired.clone(),
                 last_used,
+                reaches,
             }
         })
         .collect()
@@ -185,15 +260,21 @@ fn ssh_host(system: &dyn System, paths: &Paths) -> Result<(Value, String), Setup
     Ok((config, host))
 }
 
-/// `devbox ssh keys`: the keys that are let in.
+/// `devbox ssh keys`: every key that is let in, to the devbox, to this server's shell or to both
+/// (each key once, with where it may go), the VM's list first.
 ///
 /// # Errors
 ///
 /// When the host is not set up.
 pub fn keys(system: &dyn System, options: &SshOptions) -> Result<SshKeysReport, SetupError> {
     let (_, host) = ssh_host(system, &options.paths)?;
-    let lines = lines(system, &options.paths.authorized_keys());
-    Ok(SshKeysReport { v: 1, host, keys: listed(system, &options.paths, &lines) })
+    let mut all = lines(system, &options.paths.authorized_keys());
+    for line in lines(system, &options.paths.host_authorized_keys()) {
+        if !all.iter().any(|seen| seen.key == line.key) {
+            all.push(line);
+        }
+    }
+    Ok(SshKeysReport { v: 1, host, keys: listed(system, &options.paths, &all) })
 }
 
 /// `devbox ssh keys --host`: the keys that may reach the host's shell, as `host@<SSH host>`.
@@ -414,6 +495,51 @@ pub fn remove_host_key(
     remove_from(system, &options.paths, List::Host, which)
 }
 
+/// The lists that have a key of this name or fingerprint.
+#[must_use]
+pub fn lists_with(system: &dyn System, paths: &Paths, which: &str) -> Vec<KeyList> {
+    KeyList::ALL
+        .into_iter()
+        .filter(|list| {
+            let all = lines(system, &list.path(paths));
+            listed(system, paths, &all)
+                .iter()
+                .any(|key| key.name == which || key.fingerprint == which)
+        })
+        .collect()
+}
+
+/// `devbox ssh keys remove --from`: takes a key away from each of `from` that has it, by its
+/// name or fingerprint. The gateway closes what came in with it within two seconds.
+///
+/// # Errors
+///
+/// When none of them has such a key, or a file cannot be written.
+pub fn remove_from_lists(
+    system: &dyn System,
+    options: &SshOptions,
+    which: &str,
+    from: &[KeyList],
+) -> Result<SshKeyChange, SetupError> {
+    let having = lists_with(system, &options.paths, which);
+    let mut removed: Vec<SshKey> = Vec::new();
+    for list in from.iter().filter(|list| having.contains(list)) {
+        for mut key in remove_from(system, &options.paths, *list, which)?.keys {
+            key.reaches = vec![list.reaches().to_owned()];
+            match removed.iter_mut().find(|seen| seen.fingerprint == key.fingerprint) {
+                Some(seen) => seen.reaches.extend(key.reaches),
+                None => removed.push(key),
+            }
+        }
+    }
+    if removed.is_empty() {
+        return fail(format!(
+            "no key is named {which} or has that fingerprint: `devbox ssh keys` lists them."
+        ));
+    }
+    Ok(SshKeyChange { v: 1, change: "removed".to_owned(), keys: removed })
+}
+
 fn remove_from(
     system: &dyn System,
     paths: &Paths,
@@ -426,7 +552,7 @@ fn remove_from(
     let (mut kept, mut removed) = (Vec::new(), Vec::new());
     for (line, key) in all.into_iter().zip(described) {
         if key.name == which || key.fingerprint == which {
-            removed.push(key);
+            removed.push(SshKey { reaches: vec![list.reaches().to_owned()], ..key });
         } else {
             kept.push(line);
         }
@@ -479,30 +605,166 @@ pub fn status(system: &dyn System, options: &SshOptions) -> Result<SshStatusRepo
     })
 }
 
+/// An address the gateway's SSH server has banned now.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, serde::Deserialize)]
+pub struct Ban {
+    /// The address.
+    pub address: String,
+    /// When the ban ends (Unix ms).
+    pub until: i64,
+    /// What its connections did: "5 logins that failed: not a key of the host shell".
+    pub after: String,
+    /// It is the house's own address, where the SSH host's name points.
+    pub house: bool,
+}
+
+impl Ban {
+    /// "203.0.113.7 until 18:38 UTC, after 5 logins that failed: not a key of the host shell",
+    /// and that it is the house's when it is.
+    #[must_use]
+    pub fn sentence(&self) -> String {
+        let at = time::civil(self.until / 1000);
+        let mut text = format!(
+            "{} until {:02}:{:02} UTC, after {}",
+            self.address, at.hour, at.minute, self.after
+        );
+        if self.house {
+            text.push_str(" (the house's own address: every device at home is shut out)");
+        }
+        text
+    }
+}
+
+/// The addresses the gateway's SSH server has banned now; `None` when the gateway cannot be
+/// asked.
+#[must_use]
+pub fn bans(system: &dyn System, paths: &Paths) -> Option<Vec<Ban>> {
+    let config = existing_config(system, paths)?;
+    bans_in(&super::inspect::gateway_status(system, &config)?)
+}
+
+/// The bans in a `/__devbox/status`: `None` when it says nothing of them (an older gateway).
+pub(crate) fn bans_in(status: &Value) -> Option<Vec<Ban>> {
+    serde_json::from_value(status["ssh"]["bannedAddresses"].clone()).ok()
+}
+
+/// What `devbox ssh unban` did.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct UnbanReport {
+    /// The version of this report's shape.
+    pub v: u32,
+    /// The address.
+    pub address: String,
+    /// Its ban, as it was; `None` when it was not banned (or the gateway could not say).
+    pub was: Option<Ban>,
+    /// The gateway lifted it, and said so.
+    pub lifted: bool,
+}
+
+/// How long `devbox ssh unban` waits for the gateway to say the ban is gone: it reads its files
+/// every two seconds.
+const UNBAN_WAIT_SECS: u64 = 6;
+
+/// `devbox ssh unban <address>`: lifts the gateway's SSH ban of an address. It writes
+/// `ssh-unban.json`, which the gateway reads within two seconds, and asks it until the ban is
+/// gone. A ban that comes after this stands.
+///
+/// # Errors
+///
+/// When `address` is not an IP address, the host is not set up, or the file cannot be written.
+pub fn unban(
+    system: &dyn System,
+    options: &SshOptions,
+    address: &str,
+) -> Result<UnbanReport, SetupError> {
+    let paths = &options.paths;
+    let Ok(ip) = address.trim().parse::<std::net::IpAddr>() else {
+        return fail(format!(
+            "{address} is not an IP address: `devbox status` lists the banned ones, like 203.0.113.7."
+        ));
+    };
+    let address = ip.to_string();
+    ssh_host(system, paths)?;
+    let banned = |system: &dyn System| {
+        bans(system, paths).map(|bans| bans.into_iter().find(|ban| ban.address == address))
+    };
+    let was = banned(system).flatten();
+    let now = super::now(system).saturating_mul(1000);
+    // What was asked before stays for a day, so that two unbans in a row both count.
+    let mut asked: Vec<Value> = read(system, &paths.ssh_unban())
+        .and_then(|text| serde_json::from_str::<Value>(&text).ok())
+        .and_then(|file| file["unban"].as_array().cloned())
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|entry| entry["address"] != address.as_str())
+        .filter(|entry| entry["at"].as_i64().is_some_and(|at| now - at < 24 * 3600 * 1000))
+        .collect();
+    asked.push(serde_json::json!({"address": address, "at": now}));
+    let file = serde_json::json!({"v": 1, "unban": asked});
+    write_for_gateway(system, &paths.ssh_unban(), &format!("{file}\n"))?;
+    let mut lifted = was.is_none();
+    if was.is_some() {
+        for _ in 0..UNBAN_WAIT_SECS {
+            system.sleep(std::time::Duration::from_secs(1));
+            if banned(system).is_some_and(|ban| ban.is_none()) {
+                lifted = true;
+                break;
+            }
+        }
+    }
+    Ok(UnbanReport { v: 1, address, was, lifted })
+}
+
+/// What `devbox ssh unban` did, in a sentence.
+pub(crate) fn render_unban(report: &UnbanReport, program: &str) -> String {
+    match (&report.was, report.lifted) {
+        (None, _) => format!("{} is not banned: nothing to lift.\n", report.address),
+        (Some(ban), true) => {
+            format!("Lifted the ban on {}. It may connect again.\n", ban.sentence())
+        }
+        (Some(ban), false) => format!(
+            "Asked the gateway to lift the ban on {}; it has not said it did. Is it running? `{program} status` says.\n",
+            ban.sentence()
+        ),
+    }
+}
+
+/// Where a key may go, in one word: `devbox`, `server` or `both`.
+fn reach_word(reaches: &[String]) -> &'static str {
+    match (reaches.iter().any(|r| r == "devbox"), reaches.iter().any(|r| r == "server")) {
+        (true, true) => "both",
+        (true, false) => "devbox",
+        (false, true) => "server",
+        (false, false) => "-",
+    }
+}
+
 /// The keys as a table.
 pub(crate) fn render_keys(report: &SshKeysReport) -> String {
     if report.keys.is_empty() {
         return format!(
-            "No key is let in to {} yet. On the server, `devbox ssh keys pair` lets the phone's Rex in with a QR code, and `devbox ssh connect` prints what a computer needs.\n",
+            "No key is let in to {} yet. On the server, `devbox pair` lets a phone or a computer in, with one question for each.\n",
             report.host
         );
     }
     let width = report.keys.iter().map(|key| key.name.chars().count()).max().unwrap_or(0).max(4);
     let mut out = format!(
-        "{:<width$}  {:<7}  {:<50}  {:<10}  LAST USED\n",
-        "NAME", "TYPE", "FINGERPRINT", "PAIRED"
+        "{:<width$}  {:<7}  {:<50}  {:<7}  {:<10}  LAST USED\n",
+        "NAME", "TYPE", "FINGERPRINT", "REACHES", "PAIRED"
     );
     for key in &report.keys {
         let used = key.last_used.map_or_else(|| "never".to_owned(), |at| time::rfc3339(at / 1000));
         let _ = writeln!(
             out,
-            "{:<width$}  {:<7}  {:<50}  {:<10}  {used}",
+            "{:<width$}  {:<7}  {:<50}  {:<7}  {:<10}  {used}",
             key.name,
             key.kind,
             key.fingerprint,
+            reach_word(&key.reaches),
             key.paired.as_deref().unwrap_or("-")
         );
     }
+    out.push_str("REACHES: devbox is the VM, server this server's own shell (host@).\n");
     out
 }
 
@@ -519,10 +781,17 @@ pub(crate) fn render_change(report: &SshKeyChange) -> String {
                 "That key was there already; it is now named {} ({}).\n",
                 key.name, key.fingerprint
             ),
-            _ => format!(
-                "Removed {} ({} {}). Connections that came in with it are closed within two seconds.\n",
-                key.name, key.kind, key.fingerprint
-            ),
+            _ => {
+                let from = match reach_word(&key.reaches) {
+                    "both" => " from the devbox and this server",
+                    "server" => " from this server",
+                    _ => "",
+                };
+                format!(
+                    "Removed {} ({} {}){from}. Connections that came in with it are closed within two seconds.\n",
+                    key.name, key.kind, key.fingerprint
+                )
+            }
         };
         out.push_str(&line);
     }
@@ -664,6 +933,18 @@ pub fn connect(
             ));
         }
     }
+    let host_key = gateway_host_key(system, paths)?;
+    let port = port.unwrap_or(22);
+    let script = connect_block(&name, &host, port, &user, &host_key);
+    Ok(SshConnectReport { v: 1, name, host, port, user, host_key, script })
+}
+
+/// The gateway's SSH host key, `type base64`: what a device pins.
+///
+/// # Errors
+///
+/// When the gateway has made none yet.
+pub fn gateway_host_key(system: &dyn System, paths: &Paths) -> Result<String, SetupError> {
     let file = paths.gateway_ssh().join("host_ed25519_key.pub");
     let host_key = read(system, &file)
         .map(|line| line.split_whitespace().take(2).collect::<Vec<_>>().join(" "))
@@ -678,9 +959,7 @@ pub fn connect(
             file.display()
         ));
     };
-    let port = port.unwrap_or(22);
-    let script = connect_block(&name, &host, port, &user, &host_key);
-    Ok(SshConnectReport { v: 1, name, host, port, user, host_key, script })
+    Ok(host_key)
 }
 
 /// The block and what it does.
@@ -726,6 +1005,22 @@ pub struct PairLink {
 /// When the host is not set up, the machine gives no random bytes, or the file cannot be
 /// written.
 pub fn pair(system: &dyn System, options: &SshOptions, name: &str) -> Result<PairLink, SetupError> {
+    pair_with(system, options, name, "phone", &[])
+}
+
+/// [`pair`], for a `device` (`phone` or `computer`), with the `entries` the page shows once the
+/// key is in (`{label, host, port, user}` each): what `devbox pair` opens.
+///
+/// # Errors
+///
+/// As [`pair`].
+pub fn pair_with(
+    system: &dyn System,
+    options: &SshOptions,
+    name: &str,
+    device: &str,
+    entries: &[Value],
+) -> Result<PairLink, SetupError> {
     let paths = &options.paths;
     let (config, _) = ssh_host(system, paths)?;
     let name = name.trim();
@@ -747,7 +1042,7 @@ pub fn pair(system: &dyn System, options: &SshOptions, name: &str) -> Result<Pai
     }
     let token_sha256 = crate::sha256::hex(token.as_bytes());
     let expires = super::now(system).saturating_add(PAIR_FOR_SECS).saturating_mul(1000);
-    let request = serde_json::json!({ "v": 1, "tokenSha256": token_sha256, "name": name, "expires": expires });
+    let request = serde_json::json!({ "v": 1, "tokenSha256": token_sha256, "name": name, "expires": expires, "device": device, "entries": entries });
     let _ = system.remove_file(&paths.pair_received());
     write_for_gateway(system, &paths.pair(), &format!("{request}\n"))?;
     let url = format!("https://{code}/__devbox/pair/{token}");
@@ -770,6 +1065,21 @@ pub fn pair_wait(
     options: &SshOptions,
     link: &PairLink,
 ) -> Result<SshKeyChange, SetupError> {
+    let key = pair_key(system, options, link)?;
+    add_key(system, options, &key, Some(&link.name))
+}
+
+/// Waits for the key the device sends through `link`, and returns it (`type base64`) without
+/// letting it in anywhere. The link is spent either way.
+///
+/// # Errors
+///
+/// When the link expires first.
+pub fn pair_key(
+    system: &dyn System,
+    options: &SshOptions,
+    link: &PairLink,
+) -> Result<String, SetupError> {
     let paths = &options.paths;
     let finish = || {
         let _ = system.remove_file(&paths.pair());
@@ -781,13 +1091,11 @@ pub fn pair_wait(
             .filter(|value| value["tokenSha256"] == link.token_sha256.as_str());
         if let Some(key) = received.as_ref().and_then(|value| value["key"].as_str()) {
             finish();
-            return add_key(system, options, key, Some(&link.name));
+            return Ok(key.to_owned());
         }
         if super::now(system).saturating_mul(1000) >= link.expires {
             finish();
-            return fail(
-                "the pairing link expired before a key came: run `devbox ssh keys pair` again.",
-            );
+            return fail("the pairing link expired before a key came: run `devbox pair` again.");
         }
         system.sleep(std::time::Duration::from_secs(1));
     }
@@ -796,8 +1104,9 @@ pub fn pair_wait(
 /// The link, the QR code and what to do with them.
 pub(crate) fn render_pair(link: &PairLink) -> String {
     let mut out = format!(
-        "On the phone, open this link (it works once, for 10 minutes), paste Rex's public key\n\
-         (Copy Public Key in Rex) and send it. It is let in as {}.\n\n  {}\n\n",
+        "On the phone or tablet, open this link (it works once, for 10 minutes). In Rex:\n\
+         Settings → Keys → the key → Copy Public Key; paste it on the page and send.\n\
+         It is let in as {}.\n\n  {}\n\n",
         link.name, link.url
     );
     match &link.qr {
@@ -806,9 +1115,6 @@ pub(crate) fn render_pair(link: &PairLink) -> String {
         }
         None => out.push_str("(With qrencode installed, a QR code to scan is shown here.)\n\n"),
     }
-    out.push_str(
-        "Waiting for the key… (Ctrl-C stops; the link then stops working when it expires)\n",
-    );
     out
 }
 

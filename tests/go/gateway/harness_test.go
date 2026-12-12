@@ -8,12 +8,14 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -60,6 +62,10 @@ type fakeVM struct {
 	sshd *sshd.Server // a real SSH server; with Up off its port accepts and sends no banner
 
 	codeUp atomic.Bool
+	// codeLogin makes code-server ask for its own session, as the real one does: without the
+	// cookie codeSession, a page is redirected to its login, anything else gets 401, and its
+	// login page, static files and health are served to anybody.
+	codeLogin atomic.Bool
 
 	mu          sync.Mutex
 	requests    []string // "METHOD host path" of every proxied request seen by a service
@@ -150,9 +156,28 @@ func newFakeVM(t testing.TB, incus *incusfake.Server) *fakeVM {
 		fmt.Fprint(w, "slow answer")
 	})
 	code.HandleFunc("GET /ws", wsecho.ServeEcho)
+	// code-server's service worker, which browsers fetch again by themselves.
+	code.HandleFunc("GET /_static/out/browser/serviceWorker.js", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/javascript")
+		fmt.Fprint(w, "self.addEventListener('fetch', () => {})")
+	})
 	code.HandleFunc("/__devbox/health", func(w http.ResponseWriter, _ *http.Request) { fmt.Fprint(w, "the upstream must never see this") })
 	vm.codeHandler = code
-	vm.code = httptest.NewServer(vm.guard(&vm.codeUp, "code", code))
+	code.HandleFunc("GET /login", func(w http.ResponseWriter, _ *http.Request) { fmt.Fprint(w, "<html>code-server's login</html>") })
+	loggedIn := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if vm.codeLogin.Load() && !publicOfCodeServer(r.URL.Path) {
+			if c, err := r.Cookie("code-server-session"); err != nil || c.Value != codeSession {
+				if r.Method == http.MethodGet && r.Header.Get("Upgrade") == "" {
+					http.Redirect(w, r, "./login?to="+url.QueryEscape(r.URL.Path), http.StatusFound)
+					return
+				}
+				http.Error(w, "Unauthorized", http.StatusUnauthorized)
+				return
+			}
+		}
+		code.ServeHTTP(w, r)
+	})
+	vm.code = httptest.NewServer(vm.guard(&vm.codeUp, "code", loggedIn))
 
 	vm.sshd = sshd.Start(t, vmUser)
 	vm.sshd.SetRunning(vm.running)
@@ -215,6 +240,7 @@ type harness struct {
 	vmDevbox string
 	// vmForgetsGateway leaves the gateway's key out of the VM, as before `devbox up` put it there.
 	vmForgetsGateway bool
+	resolve          func(context.Context, string) ([]string, error)
 
 	configDir, stateDir string
 	base                string // http://127.0.0.1:<port>
@@ -233,8 +259,10 @@ type setup struct {
 	timings    func(*gateway.Timings)
 	history    string // content of history.json before the gateway starts
 	codeDown   bool   // code-server does not answer until the test says so
+	codeLogin  bool   // code-server asks for its own session (fakeVM.codeLogin)
 	ntfy       string // content of ntfy.toml; "" for none
 	vmDevbox   string // vm.devbox of gateway.toml; "" for none
+	resolve    func(context.Context, string) ([]string, error)
 }
 
 type option func(*setup)
@@ -243,6 +271,7 @@ func stoppedVM(stateful bool) option {
 	return func(s *setup) { s.vmStatus, s.stateful = "Stopped", stateful }
 }
 func withConfig(toml string) option               { return func(s *setup) { s.config += toml + "\n" } }
+func withCodeServerLogin() option                 { return func(s *setup) { s.codeLogin = true } }
 func withCodeDown() option                        { return func(s *setup) { s.codeDown = true } }
 func withFakeClock() option                       { return func(s *setup) { s.fakeClock = true } }
 func unconfigured() option                        { return func(s *setup) { s.configured = false } }
@@ -250,6 +279,18 @@ func withHistory(json string) option              { return func(s *setup) { s.hi
 func withTimings(f func(*gateway.Timings)) option { return func(s *setup) { s.timings = f } }
 func withNtfyFile(toml string) option             { return func(s *setup) { s.ntfy = toml } }
 func withVMDevbox(path string) option             { return func(s *setup) { s.vmDevbox = path } }
+
+// withHouse has the SSH host's name, devbox.example.com, resolve to addrs: the house's own.
+func withHouse(addrs ...string) option {
+	return func(s *setup) {
+		s.resolve = func(_ context.Context, host string) ([]string, error) {
+			if host != "devbox.example.com" {
+				return nil, errors.New("no such host")
+			}
+			return addrs, nil
+		}
+	}
+}
 
 func testTimings() gateway.Timings {
 	t := gateway.DefaultTimings()
@@ -291,11 +332,35 @@ func (b *syncBuffer) holdAt(text string) (reached <-chan struct{}, release func(
 	return hold.reached, sync.OnceFunc(func() { close(hold.released) })
 }
 
-func (b *syncBuffer) Write(p []byte) (int, error) {
-	if hold := b.hold.Load(); hold != nil && bytes.Contains(p, []byte(hold.text)) && b.hold.CompareAndSwap(hold, nil) {
+// wait holds the gateway where it logs a line whose message contains the hold's text.
+func (b *syncBuffer) wait(message string) {
+	if hold := b.hold.Load(); hold != nil && strings.Contains(message, hold.text) && b.hold.CompareAndSwap(hold, nil) {
 		close(hold.reached)
 		<-hold.released
 	}
+}
+
+// holdingHandler waits at a held line before the text handler takes its lock, so that a held
+// line stops only the goroutine that logs it, as a slow line would not stop the others either.
+type holdingHandler struct {
+	slog.Handler
+	logs *syncBuffer
+}
+
+func (h holdingHandler) Handle(ctx context.Context, r slog.Record) error {
+	h.logs.wait(r.Message)
+	return h.Handler.Handle(ctx, r)
+}
+
+func (h holdingHandler) WithAttrs(attrs []slog.Attr) slog.Handler {
+	return holdingHandler{h.Handler.WithAttrs(attrs), h.logs}
+}
+
+func (h holdingHandler) WithGroup(name string) slog.Handler {
+	return holdingHandler{h.Handler.WithGroup(name), h.logs}
+}
+
+func (b *syncBuffer) Write(p []byte) (int, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	return b.buf.Write(p)
@@ -319,7 +384,15 @@ func start(t testing.TB, options ...option) *harness {
 	h.incus.SetInstance("devbox", s.vmStatus, s.stateful)
 	h.vm = newFakeVM(t, h.incus)
 	h.vm.codeUp.Store(!s.codeDown)
+	h.vm.codeLogin.Store(s.codeLogin)
 	h.vmDevbox = s.vmDevbox
+	h.resolve = s.resolve
+	if h.resolve == nil {
+		// Nothing the tests look up is on the internet.
+		h.resolve = func(context.Context, string) ([]string, error) { return nil, errors.New("no network in tests") }
+	}
+	// What `devbox up` writes for the SSH server: the SSH host's public name.
+	h.writeFile(filepath.Join(h.configDir, "ssh-host.json"), `{"v":1,"host":"devbox.example.com"}`+"\n", 0o644)
 	if s.configured {
 		h.writeConfig(s.config)
 		h.writeSecrets(cheapHash, 0o600)
@@ -367,7 +440,7 @@ func (h *harness) run(clock sys.Clock, timings gateway.Timings) {
 	h.gw = gateway.New(gateway.Options{
 		ConfigDir: h.configDir, StateDir: h.stateDir, IncusSocket: h.incus.Socket(), Version: "test-commit",
 		HTTP: httpListener, SSH: sshListener, FS: sys.OS(), Disks: h.disks, Clock: clock, Timings: timings,
-		Log: slog.New(slog.NewTextHandler(h.logs, nil)),
+		Log: slog.New(holdingHandler{slog.NewTextHandler(h.logs, nil), h.logs}), Resolve: h.resolve,
 	})
 	ctx, cancel := context.WithCancel(context.Background())
 	h.stop, h.stopped = cancel, make(chan error, 1)
@@ -611,14 +684,18 @@ type socket struct {
 }
 
 // dialWS opens a WebSocket to host through the gateway. It returns the HTTP status when the
-// gateway refuses the upgrade.
-func (h *harness) dialWS(host, path string) (*socket, int) {
+// gateway refuses the upgrade. headers are more header lines, like "Cookie: devbox_wake=…".
+func (h *harness) dialWS(host, path string, headers ...string) (*socket, int) {
 	h.t.Helper()
 	conn, err := net.Dial("tcp", strings.TrimPrefix(h.base, "http://"))
 	if err != nil {
 		h.t.Fatal(err)
 	}
-	fmt.Fprint(conn, wsecho.Handshake(host, path))
+	handshake := wsecho.Handshake(host, path)
+	if len(headers) > 0 {
+		handshake = strings.TrimSuffix(handshake, "\r\n") + strings.Join(headers, "\r\n") + "\r\n\r\n"
+	}
+	fmt.Fprint(conn, handshake)
 	reader := bufio.NewReader(conn)
 	resp, err := http.ReadResponse(reader, nil)
 	if err != nil {
@@ -694,4 +771,12 @@ func (h *harness) now() time.Time {
 		return h.clock.Now()
 	}
 	return time.Now()
+}
+
+// codeSession is code-server's own session cookie in the fake, once logged in to it.
+const codeSession = "FAKE-code-server-session"
+
+// publicOfCodeServer is what code-server serves to anybody.
+func publicOfCodeServer(path string) bool {
+	return path == "/login" || path == "/healthz" || strings.HasPrefix(path, "/_static/")
 }

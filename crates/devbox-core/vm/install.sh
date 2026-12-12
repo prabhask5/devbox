@@ -162,16 +162,8 @@ systemctl enable --now "code-server@$DEVBOX_USER" >/dev/null 2>&1
 systemctl restart "code-server@$DEVBOX_USER"
 
 step "agents: ${AGENTS:-none}"
-for agent in $AGENTS; do
-  case $agent in
-    claude)
-      as_user sh -c 'command -v claude >/dev/null' || as_user bash -c 'curl -fsSL https://claude.ai/install.sh | bash' >/dev/null ;;
-    codex | opencode)
-      package=@openai/codex; [ "$agent" = opencode ] && package=opencode-ai
-      as_user sh -c "command -v $agent >/dev/null" || as_user npm install --global --silent --prefix "$home/.local" "$package" ;;
-    *) echo "unknown agent: $agent" >&2; exit 1 ;;
-  esac
-done
+# shellcheck disable=SC2086 # a list of agents
+bash "$bundle/agents.sh" "$DEVBOX_USER" $AGENTS
 
 step "devbox $RELEASE"
 releases=$home/.local/lib/devbox/releases

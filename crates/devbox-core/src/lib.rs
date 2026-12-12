@@ -19,6 +19,7 @@ pub mod ntfy;
 pub mod password;
 pub mod pool;
 pub mod render;
+pub mod router;
 pub mod secret;
 pub mod sessions;
 pub mod setup;

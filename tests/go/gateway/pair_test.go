@@ -56,6 +56,11 @@ func goldenPage(t testing.TB, name, got string) {
 func TestPairFilesMatchTheirContracts(t *testing.T) {
 	matchesContract[gateway.PairRequest](t, readContract(t, "pair.request.json"))
 	matchesContract[gateway.PairReceived](t, readContract(t, "pair.received.json"))
+	matchesContract[gateway.SSHHostFile](t, readContract(t, "ssh-host.json"))
+	matchesContract[gateway.SSHUnbanFile](t, readContract(t, "ssh-unban.json"))
+	for _, name := range []string{"probe.accepted.json", "probe.refused.json", "probe.unreachable.json"} {
+		matchesContract[gateway.ProbeResult](t, readContract(t, name))
+	}
 }
 
 func TestPairingLetsOnePhoneHandItsKeyOnce(t *testing.T) {
@@ -72,7 +77,7 @@ func TestPairingLetsOnePhoneHandItsKeyOnce(t *testing.T) {
 	}
 	goldenPage(t, "invalid.html", invalid.body)
 
-	// `devbox ssh keys pair` wrote pair.json; the clock is where the fixture's expiry is ten
+	// `devbox pair` wrote pair.json; the clock is where the fixture's expiry is ten
 	// minutes ahead.
 	request := readContract(t, "pair.request.json")
 	h.writeFile(filepath.Join(h.configDir, "pair.json"), request, 0o644)
@@ -181,7 +186,7 @@ func TestAPairingLinkExpiresAndIsRateLimited(t *testing.T) {
 
 	// Ten minutes after it was made, the link is no more.
 	h.clock.Advance(10 * time.Minute)
-	if resp := h.do(http.MethodPost, codeHost, link, `{"key": "`+pairedKey+`"}`, jsonBody); resp.code != http.StatusNotFound || resp.body != "{\"error\":\"This pairing link is not valid: it is wrong, it was used, or it expired. Run devbox ssh keys pair on the server for a new one.\"}\n" {
+	if resp := h.do(http.MethodPost, codeHost, link, `{"key": "`+pairedKey+`"}`, jsonBody); resp.code != http.StatusNotFound || resp.body != "{\"error\":\"This pairing link is not valid: it is wrong, it was used, or it expired. Run devbox pair on the server for a new one.\"}\n" {
 		t.Errorf("an expired link: %d %s", resp.code, resp.body)
 	}
 	if !strings.Contains(h.logs.String(), "pair: too many attempts") {

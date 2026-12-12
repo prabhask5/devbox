@@ -1,6 +1,15 @@
 import { expect, test } from "@playwright/test";
 import type { Page } from "@playwright/test";
-import { CODE, WAKE_PASSWORD, incus, reset, set } from "./stack.ts";
+import {
+  CODE,
+  WAKE_PASSWORD,
+  gatewayStatus,
+  incus,
+  ownerStatus,
+  reset,
+  set,
+  sshWake,
+} from "./stack.ts";
 
 test.beforeEach(async ({ request }) => {
   await reset(request);
@@ -85,4 +94,93 @@ test("the sign-in form works from the keyboard alone", async ({ page }) => {
   await expect(page.getByRole("heading")).toHaveText("Waking your devbox");
   const live = page.locator("[aria-live=polite]");
   await expect(live.getByRole("heading")).toBeVisible(); // state changes are announced
+});
+
+// A wake started anywhere shows on a page without the cookie, live, and opens the editor.
+test("a page without the cookie follows a wake started over SSH into the editor", async ({
+  page,
+  request,
+}) => {
+  await page.goto(`${CODE}/workspace`);
+  await expect(page.getByRole("heading")).toHaveText("Devbox is asleep");
+  await expect(page.getByLabel("Wake password")).toBeVisible();
+
+  await sshWake(request);
+  // Within a second of the wake, give or take the login reaching the gateway.
+  await expect(page.getByRole("heading")).toHaveText(
+    /^Waking: started from Rex or SSH at \d\d:\d\d UTC$/,
+    { timeout: 2_000 },
+  );
+  await expect(page.getByLabel("Wake password")).toHaveCount(0);
+  await expect(page.getByRole("progressbar")).toBeVisible();
+  await expect(page.getByRole("heading")).toHaveText("code-server", { timeout: 20_000 });
+  await expect(page.locator("#url")).toHaveText("/workspace");
+});
+
+// Without the wake password, logged in to code-server only: typing in the editor is someone using
+// the devbox, and the countdown restarts.
+test("someone who followed a wake into the editor and logged in to code-server alone keeps it awake by typing", async ({
+  page,
+  request,
+}) => {
+  await set(request, { codeLogin: "on" });
+  await page.goto(`${CODE}/workspace`);
+  await sshWake(request);
+  await expect(page.getByRole("heading")).toHaveText("code-server's login", { timeout: 20_000 });
+  await page.getByLabel("Password").fill("FAKE-code-server-password");
+  await page.getByRole("button", { name: "Submit" }).click();
+  await expect(page.getByRole("heading")).toHaveText("code-server");
+  await expect(page.locator("#url")).toHaveText("/workspace");
+  await expect(page.locator("#socket")).toHaveText("open");
+
+  const before = (await ownerStatus(request)).idle?.lastActivity?.at ?? 0;
+  await page.getByLabel("Editor").fill("x".repeat(5000));
+  await expect
+    .poll(async () => (await ownerStatus(request)).idle?.lastActivity, { timeout: 10_000 })
+    .toMatchObject({ kind: "editor", detail: expect.stringMatching(/ bytes in a minute$/) });
+  expect((await ownerStatus(request)).idle?.lastActivity?.at).toBeGreaterThan(before);
+});
+
+test("a page loaded while the VM is awake opens the editor without the form", async ({
+  page,
+  request,
+}) => {
+  await sshWake(request);
+  await expect
+    .poll(async () => (await gatewayStatus(request)).state, { timeout: 20_000 })
+    .toBe("awake");
+  await expect.poll(async () => (await gatewayStatus(request)).phase).toBe("idle");
+  await page.goto(`${CODE}/workspace`);
+  await expect(page.getByRole("heading")).toHaveText("code-server");
+  await expect(page.getByLabel("Wake password")).toHaveCount(0);
+});
+
+// The awake page, loaded again and again after code-server's service worker is registered, is
+// not activity: the countdown keeps growing. (In production every 30 s for 15 minutes; here
+// every half second, as the same requests.)
+test("the awake page and the service worker never restart the countdown", async ({
+  page,
+  request,
+}) => {
+  await page.goto(`${CODE}/with-worker`);
+  await page.getByLabel("Wake password").fill(WAKE_PASSWORD);
+  await page.getByRole("button", { name: "Wake" }).click();
+  await expect(page.locator("#worker")).toHaveText("ready", { timeout: 20_000 });
+  await expect.poll(async () => (await gatewayStatus(request)).phase).toBe("idle");
+  const idle = async () =>
+    (
+      (await (await page.request.get(`${CODE}/__devbox/status`)).json()) as {
+        idle: { gatewayIdleMs: number };
+      }
+    ).idle.gatewayIdleMs;
+  // Settled: what the sign-in itself did is behind.
+  await page.waitForTimeout(500);
+  let before = await idle();
+  for (let round = 0; round < 8; round++) {
+    await page.goto(`${CODE}/__devbox/awake`);
+    await page.waitForTimeout(500);
+    const now = await idle();
+    expect(now, `round ${String(round)}`).toBeGreaterThan(before);
+    before = now;
+  }
 });

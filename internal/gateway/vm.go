@@ -157,7 +157,12 @@ type BusyReport struct {
 	// that grew outside it, repositories that have not synced for a day. Health while it runs.
 	Problems []string     `json:"problems,omitempty"`
 	Reasons  []BusyReason `json:"reasons"`
-	V        int          `json:"v"`
+	// A closed terminal's programs that stop at a time, and those stopped in the last day.
+	Leftovers        []Leftover `json:"leftovers,omitempty"`
+	LeftoversStopped []Leftover `json:"leftovers_stopped,omitempty"`
+	// A sleep `devbox sleep` in the VM asked for; absent when none.
+	SleepRequest *SleepRequest `json:"sleep_request,omitempty"`
+	V            int           `json:"v"`
 }
 
 // AwakeAlerts says when the owner wants to hear that leftovers keep the VM awake: after how
@@ -170,23 +175,36 @@ type AwakeAlerts struct {
 // Program is something that keeps the VM awake and can be stopped: a program started from a
 // terminal, with everything it started.
 type Program struct {
-	AgeSecs     int64  `json:"age_secs"`
-	Agent       bool   `json:"agent"`
-	BesideAgent bool   `json:"beside_agent"` // an agent runs in the same terminal
-	Dir         string `json:"dir"`
-	ID          string `json:"id"` // "<pid>-<start>": never another program's
-	Kept        bool   `json:"kept"`
-	Name        string `json:"name"`
-	PID         int    `json:"pid"`
-	Processes   int    `json:"processes"`
-	QuietSecs   *int64 `json:"quiet_secs"` // for an agent: how long it has shown nothing
-	RSSKB       int64  `json:"rss_kb"`
-	Terminal    string `json:"terminal"`
+	AgeSecs     int64    `json:"age_secs"`
+	Agent       bool     `json:"agent"`
+	BesideAgent bool     `json:"beside_agent"` // an agent runs in the same terminal
+	Dir         string   `json:"dir"`
+	Doing       string   `json:"doing"` // for an agent at work: what it runs, like "cargo test"
+	ID          string   `json:"id"`    // "<pid>-<start>": never another program's
+	Kept        bool     `json:"kept"`
+	KeepsAwake  *bool    `json:"keeps_awake"` // nil from a devbox older than this gateway: it does
+	Name        string   `json:"name"`
+	PID         int      `json:"pid"`
+	Processes   int      `json:"processes"`
+	QuietSecs   *int64   `json:"quiet_secs"` // for an agent: how long it has shown nothing
+	RSSKB       int64    `json:"rss_kb"`
+	Started     []string `json:"started"` // for an agent waiting: what it started that runs on
+	State       string   `json:"state"`   // for an agent: "working" or "waiting"; "" from an older devbox
+	Terminal    string   `json:"terminal"`
 }
 
 // working reports whether the program is an agent that is not waiting for its owner.
 func (p Program) working(quiet time.Duration) bool {
+	if p.State != "" {
+		return p.Agent && p.State == "working"
+	}
 	return p.Agent && (p.QuietSecs == nil || time.Duration(*p.QuietSecs)*time.Second < quiet)
+}
+
+// keepsAwake reports whether the program keeps the VM awake: all do but an agent waiting for
+// its owner with nothing of its own running.
+func (p Program) keepsAwake() bool {
+	return p.KeepsAwake == nil || *p.KeepsAwake
 }
 
 // BusyReason is something that keeps the VM awake.

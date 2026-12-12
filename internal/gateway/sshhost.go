@@ -37,7 +37,7 @@ func (s *sshServer) hostShellKey(key ssh.PublicKey) (*ssh.Permissions, error) {
 		// A key that was added a moment ago logs in at once, not at the next look at the file.
 		s.reloadHostKeys()
 		if !s.keys.hostShell.allowed(key) {
-			return nil, errors.New("not a key of the host shell")
+			return nil, errors.New(refusedNotHostKey)
 		}
 	}
 	return &ssh.Permissions{Extensions: map[string]string{"fingerprint": ssh.FingerprintSHA256(key), "to": "host"}}, nil
@@ -170,7 +170,8 @@ func (s *sshServer) hostChannel(upstream ssh.Conn, asked ssh.NewChannel) {
 		_ = opened.Close()
 		return
 	}
-	pipe(s.g, channel, hostRequests(requests), opened, openedRequests, notActivity, false)
+	// The server's own shell is never the VM's activity: typing in it restarts nothing.
+	pipe(s.g, channel, hostRequests(requests), opened, openedRequests, notActivity, false, "")
 }
 
 // hostRequests passes a session's requests on, except the agent's (auth-agent-req@openssh.com),

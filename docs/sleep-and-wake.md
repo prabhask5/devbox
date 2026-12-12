@@ -39,12 +39,26 @@ sleep.mode is not "off"
 
 **Activity** is any of:
 
-- code-server traffic from you: proxied requests, and bytes you send above `sleep.activity_bytes_per_min` (4096) a minute, which the keep-alives of an idle tab stay below. Requests a browser makes by itself (`/healthz`, a service worker, a web manifest) don't count;
+- code-server traffic from you, logged in to the gateway (the wake password) or to the editor (code-server's own password): proxied requests, and bytes you send above `sleep.activity_bytes_per_min` (4096) a minute, which the keep-alives of an idle tab stay below. Without the wake password, a request counts once code-server has answered it as it answers you: not with its login page, `401` or an error, and its WebSocket from the moment it is let in. Its login page, static files and health, which it serves to anybody, never count;
 - an SSH terminal (`ssh devbox`) with your input;
+- a wake: `/__devbox/wake`, signing in at `/login`, an SSH login that wakes the VM.
 - **what runs in the VM**: every minute the gateway asks `devbox busy`.
   - In a Rex terminal, everything you or an agent started counts for as long as it runs: in front, in the background, or detached from the terminal.
   - In any other terminal (`ssh devbox`, the editor's), the program in front counts.
-  - An agent counts even while it waits for your answer. A shell waiting for a command, pagers and monitors (`less`, `htop`, …), a program stopped with ctrl-z, and key agents (`ssh-agent`) don't. Your dotfiles' `[idle]` says what counts ([dotfiles.md](dotfiles.md)).
+  - **An agent at work** keeps the VM awake: its terminal draws, a program it started runs (a build, the tests), or what it runs through its pipes uses the CPU, as when it waits on its model. **An agent waiting for your answer** doesn't: one that has done none of that for `sleep.idle` is frozen with the VM and carries on where it was when it wakes. What an agent started counts as the agent: a dev server it left running in the background keeps the VM awake like the agent at work would, and is "waiting" with it. Your dotfiles' `[idle] agents_waiting = "awake"` keeps the VM awake for a waiting agent too.
+  - A shell waiting for a command, pagers and monitors (`less`, `htop`, …), a program stopped with ctrl-z, and key agents (`ssh-agent`) don't count. Your dotfiles' `[idle]` says what counts ([dotfiles.md](dotfiles.md)).
+
+**What never counts**: requests a browser makes by itself (`/healthz`, a service worker, a shared worker, a web manifest, a fetch without your click), whatever its path; the gateway's own pages and endpoints (`/__devbox/status`, `/__devbox/awake`, `/__devbox/events`, `/__devbox/history`, the boot screen), except a wake and signing in; requests of someone logged in to neither the gateway nor the editor; an SSH connection that never logs in; the server's own shell (`host@`); and the Rex app being open.
+
+**Every restart of the countdown says why**: the journal has `idle countdown restarted: <cause>` (at most one line a minute for each cause), `/__devbox/status` has it as `idle.lastActivity` (`at`, `kind`, `detail`), the awake page says "the countdown restarted at 21:33: …", and `devbox status` too. Every decision about sleep and wake (to sleep, a sleep called off and why, a wake and what started it, a VM started outside the gateway) goes to the journal and to a history of the last 24 hours, which `devbox status --why` prints.
+
+**Every wake says what woke it.** A page load wakes the VM only when you opened it; a page the browser reloaded by itself shows a **Wake it** button instead. Rex reconnecting is "Rex (<device>) reconnected". A VM started outside the gateway (`incus start`) is logged as such and gets a full idle period. A wake started anywhere shows live on the editor's page and the awake page, even without the password, and the editor opens by itself once it is up; such a page shows no more than `/__devbox/events` does (no device and no address).
+
+**One word for it, everywhere.** `devbox status`, the health, `/__devbox/status` and the awake page say the same: `asleep` (stopped with its memory saved), `stopped` (shut down, or never started), `waking`, or `awake`. The health and `/__devbox/status` keep `vm: "stopped"|"running"` beside the new `state`.
+
+**`devbox sleep`** puts the VM to sleep now, on the host or in the VM (`moi devbox sleep` too). It runs `devbox maintain` first when it is due, saves the memory, and the stop is recorded as yours: `devbox status` then says "asleep since 21:40, put to sleep by you". When an agent is at work, or a program runs in a Rex terminal, it lists them and asks: *Sleep anyway: they are frozen and carry on when it wakes*, or *Not now*, the default. Waiting agents are listed and don't stop it. `--yes` sleeps without asking; `--if-idle` sleeps only when nothing keeps the VM awake. In the VM it says first that this terminal freezes too, and that Rex reconnects after the wake. When the storage pool has no room for the memory it says so, with the space free and needed, and changes nothing. While it runs it shows the GiB written, then `✓ asleep at 21:40; the editor or Rex wakes it`.
+
+**Nobody there for six hours.** When the VM has been awake six hours with nobody connected, your phone gets one push a day that names what keeps it awake and opens the awake page.
 
 **A VM that does not answer stays awake.** It may be too busy to: only `sleep.idle` of checks that were all answered, and all found nothing, puts it to sleep. After 15 minutes without an answer the health says so, and your phone gets a push.
 
@@ -109,7 +123,9 @@ These strings do not change between versions. Point an HTTP monitor (Uptime Kuma
 
 ## What a session leaves
 
-Each Rex terminal is a session. What it makes is removed once the terminal is closed and nothing started from it still runs; devbox never stops or closes a session itself, so a server left running keeps its terminal's things until it ends.
+Each Rex terminal is a session. What it makes is removed once the terminal is closed and nothing started from it still runs.
+
+**A closed terminal's leftovers stop after a day.** A program still running from a Rex terminal that was closed 24 hours ago (a dev server, `qa`, a container's process) is stopped, and then `devbox clean` removes what the terminal made. Never an agent at work, nor anything in its terminal, nor a program kept with `devbox awake keep <id>`. An hour before, your phone hears it: *qa-session (from a Rex terminal closed yesterday at 21:40 UTC) stops at 21:40 UTC. Keep it: `devbox awake keep 3000-30000`*. `devbox clean` and `devbox status` show what stops when, and the stop is in `devbox status --why`. Your dotfiles' `[idle] leftovers` sets the time; `"0"` never stops anything.
 
 - **Removed**: its temporary files (every shell in a terminal has `TMPDIR` and `DEVBOX_SESSION_DIR` in `~/.local/state/devbox/sessions/<terminal>/`), what `qa` started there, and the containers, networks, volumes and images it made through Docker (each terminal's `DOCKER_HOST` labels what is created). A named volume's size is written down before it goes.
 - **Kept for a week**: the agents' transcripts and per-session records, so a session can be resumed.

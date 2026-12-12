@@ -1036,7 +1036,19 @@ fn inside(
         && host.remembered["stamp"] == json!(stamp)
         && matches!(release, Release::Host { .. });
     if same_vm && same_build && host.remembered["stamp"] == json!(stamp) {
-        step.say(format!("up to date: installed as {} in {}", desired.user, desired.instance));
+        // Up to date only when every agent there should be runs: an upgrade that failed
+        // partway leaves none (npm removes the old one first), which nothing else here sees.
+        let gone =
+            super::vm::agents_not_running(&c.incus, &desired.instance, &desired.user, &agents)
+                .unwrap_or_default();
+        if gone.is_empty() {
+            step.say(format!("up to date: installed as {} in {}", desired.user, desired.instance));
+        } else {
+            step.act(
+                agents_line(&gone),
+                Action::Agents(gone.into_iter().map(|(agent, _)| agent).collect()),
+            );
+        }
     } else if c.options.keep_asleep && asleep && only_the_release {
         let tag = host.release.clone().unwrap_or_default();
         step.act(
@@ -1099,6 +1111,28 @@ fn inside(
         ),
     }
     Ok((step, dotfiles, vm_devbox))
+}
+
+/// What the plan says of agents that do not run: `+ agents: put back codex and opencode
+/// (missing in the VM)`, and those that are there but do not run.
+fn agents_line(gone: &[(String, bool)]) -> String {
+    let words = |there: bool| {
+        let names: Vec<&str> =
+            gone.iter().filter(|(_, is)| *is == there).map(|(agent, _)| agent.as_str()).collect();
+        match names.as_slice() {
+            [] => None,
+            [one] => Some((*one).to_owned()),
+            [rest @ .., last] => Some(format!("{} and {last}", rest.join(", "))),
+        }
+    };
+    let mut parts = Vec::new();
+    if let Some(missing) = words(false) {
+        parts.push(format!("put back {missing} (missing in the VM)"));
+    }
+    if let Some(broken) = words(true) {
+        parts.push(format!("install {broken} again (there, but `--version` does not run)"));
+    }
+    format!("+ agents: {}", parts.join("; "))
 }
 
 /// The rest of step 5: the metrics agent, when a hub's key is set (ARCHITECTURE.md § In the VM).
@@ -1523,12 +1557,14 @@ fn outside(system: &dyn crate::system::System, desired: &Desired) -> Step {
     };
     let lan = super::inspect::lan_address(system);
     let public = super::inspect::public_address(system);
-    step.say(format!("left to you: {}", super::inspect::forward_words(lan.as_deref(), &port)));
+    step.say(format!("left to you: {}", crate::router::reserve(lan.as_deref())));
+    step.say(format!("left to you: {}", crate::router::forward(lan.as_deref(), &port)));
     step.say(format!(
         "left to you: {}",
         super::inspect::record_words(&desired.ssh_host, public.as_deref())
     ));
-    step.say("then `devbox doctor` checks both from outside, and `devbox ssh status` shows the host key your computers pin");
+    step.say(crate::router::shared_address(public.as_deref()));
+    step.say("the port counts as open once a connection from the internet reaches the gateway, which `devbox status` shows; `devbox doctor` checks both from outside, and `devbox ssh status` shows the host key your computers pin");
     step
 }
 
@@ -1663,6 +1699,7 @@ pub(crate) fn plan(c: &Context) -> Result<Plan, SetupError> {
     let content = files::host_config(&desired.config);
     let what = format!("{} → {} ({})", desired.code_host, desired.instance, desired.address);
     let gateway = files::gateway_config(&desired.config);
+    let ssh_host = files::ssh_host(&desired.config);
     // The VM's host key is asked for while the plan is applied, and both files record it: they are
     // written then even when nothing else in them changes.
     let records_host_key =
@@ -1670,6 +1707,7 @@ pub(crate) fn plan(c: &Context) -> Result<Plan, SetupError> {
     for (path, content, what) in [
         (c.paths.config(), &content, what.as_str()),
         (c.paths.gateway_config(), &gateway, "what the gateway reads of it"),
+        (c.paths.ssh_host_file(), &ssh_host, "the SSH host's name, for the gateway's SSH server"),
     ] {
         if records_host_key && read(c.system, &path).as_deref() == Some(content.as_str()) {
             config.act(

@@ -135,7 +135,7 @@ func TestAFailedStatefulStopFallsBackToACleanShutdown(t *testing.T) {
 		t.Errorf("health: %+v", health)
 	}
 	// The next wake is a cold boot: there is no saved state.
-	<-h.gw.RequestWake("test")
+	<-h.gw.RequestWake("test", "a test")
 	if wake := h.wakeDone(); wake.Kind != gateway.WakeCold {
 		t.Errorf("wake after a clean shutdown: %s", wake.Kind)
 	}
@@ -165,6 +165,8 @@ func TestAFailedStopIsAHealthProblemForAnHour(t *testing.T) {
 func TestProxiedRequestsCountAsActivityExceptStreamsAndHealthChecks(t *testing.T) {
 	h := start(t, withFakeClock())
 	h.awake()
+	// Only someone logged in uses the devbox.
+	owner := cookie(signedCookie(t, h.clock.Now().Add(24*time.Hour)))
 	idleMs := func() int {
 		h.t.Helper()
 		before := h.status().ServerNow
@@ -194,14 +196,14 @@ func TestProxiedRequestsCountAsActivityExceptStreamsAndHealthChecks(t *testing.T
 		t.Errorf("after streams and health checks the gateway has been idle %d ms, want 10 minutes", got)
 	}
 
-	if resp := h.get(codeHost, "/headers"); resp.code != 200 {
+	if resp := h.get(codeHost, "/headers", owner); resp.code != 200 {
 		t.Fatal(resp.code)
 	}
 	if got := idleMs(); got != 0 {
 		t.Errorf("after an API request the gateway has been idle %d ms, want 0", got)
 	}
 	h.clock.Advance(5 * time.Minute)
-	if resp := h.get(codeHost, "/", page); resp.code != 200 {
+	if resp := h.get(codeHost, "/", page, owner); resp.code != 200 {
 		t.Fatal(resp.code)
 	}
 	if got := idleMs(); got != 0 {
@@ -212,7 +214,7 @@ func TestProxiedRequestsCountAsActivityExceptStreamsAndHealthChecks(t *testing.T
 func TestWebSocketTrafficCountsAsActivityOnlyAboveTheThreshold(t *testing.T) {
 	h := start(t, withFakeClock(), withConfig("[sleep]\nactivity_bytes_per_min = 4096"))
 	h.awake()
-	socket, code := h.dialWS(codeHost, "/ws")
+	socket, code := h.dialWS(codeHost, "/ws", "Cookie: "+signedCookie(t, h.clock.Now().Add(24*time.Hour)))
 	if code != 101 {
 		t.Fatal(code)
 	}
@@ -263,7 +265,8 @@ func TestWebSocketTrafficCountsAsActivityOnlyAboveTheThreshold(t *testing.T) {
 func TestRequestBodiesCountTowardsTheThreshold(t *testing.T) {
 	h := start(t, withFakeClock())
 	h.awake()
-	h.do("POST", codeHost, "/upload", strings.Repeat("x", 30000))
+	// Signed in: what someone not signed in sends is never the owner's activity.
+	h.do("POST", codeHost, "/upload", strings.Repeat("x", 30000), cookie(signedCookie(t, h.clock.Now().Add(time.Hour))))
 	var tuning struct{ BytesPerMinute []struct{ Bytes int64 } }
 	eventually(t, "the upload in the traffic log", func() bool {
 		h.get(codeHost, "/__devbox/history", cookie(signedCookie(t, h.clock.Now().Add(time.Hour)))).json(t, &tuning)

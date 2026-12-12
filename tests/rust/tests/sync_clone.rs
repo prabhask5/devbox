@@ -65,7 +65,11 @@ fn missing_repositories_are_cloned_and_existing_ones_synced() {
     assert!(!s.repo("team-tool").exists(), "repositories of others are left out");
 
     // One listing, asked the way the owner's own token allows, and nothing else.
-    assert_eq!(github.targets(), ["/user/repos?affiliation=owner&per_page=100&page=1"]);
+    // What is left of the allowance first, which costs nothing, then the list.
+    assert_eq!(
+        github.targets(),
+        ["/rate_limit", "/user/repos?affiliation=owner&per_page=100&page=1"]
+    );
     assert_eq!(github.requests()[0].authorization, format!("Bearer {TOKEN}"));
 
     // The next sync has nothing to clone.
@@ -107,7 +111,11 @@ fn the_dotfiles_manifest_says_which_repositories_are_wanted() {
     // Who "the owner" is had to be asked, because the manifest does not say.
     assert_eq!(
         github.targets(),
-        ["/user", "/user/repos?affiliation=owner,organization_member&per_page=100&page=1"]
+        [
+            "/rate_limit",
+            "/user",
+            "/user/repos?affiliation=owner,organization_member&per_page=100&page=1"
+        ]
     );
 
     // With an owner named, nobody needs to be asked, and only that owner's repositories count.
@@ -121,7 +129,7 @@ fn the_dotfiles_manifest_says_which_repositories_are_wanted() {
     assert_eq!(summary(&other.sync()), [("team-tool", SyncStatus::Cloned)]);
     assert_eq!(
         github.targets(),
-        ["/user/repos?affiliation=owner,organization_member&per_page=100&page=1"]
+        ["/rate_limit", "/user/repos?affiliation=owner,organization_member&per_page=100&page=1"]
     );
 }
 
@@ -135,8 +143,8 @@ fn every_page_of_the_listing_is_read() {
     signed_in(&mut s, &github);
     s.write(&s.home(), "dotfiles/devbox.toml", "version = 1\n[sync]\nexclude = [\"bulk-*\"]\n");
     assert_eq!(summary(&s.sync()), [("last", SyncStatus::Cloned)]);
-    assert_eq!(github.targets().len(), 3);
-    assert!(github.targets()[2].ends_with("&page=3"));
+    assert_eq!(github.targets().len(), 4, "the allowance and three pages");
+    assert!(github.targets()[3].ends_with("&page=3"));
 }
 
 #[test]
@@ -313,4 +321,103 @@ fn the_dotfiles_are_synced_too_and_their_new_skills_linked() {
     s.push_upstream("dotfiles", "main", "late.txt", "x\n");
     assert_eq!(s.devbox(&["sync", "--repo", "app"]).0, ExitCode::SUCCESS);
     assert!(!dotfiles.join("late.txt").exists());
+}
+
+/// GitHub's allowance used up (agents polling CI did it on the owner's VM): the list cannot be
+/// had, and no repository is called gone for it; with little left, the list is not asked for;
+/// with the allowance back, a repository GitHub does not list and will not give is gone.
+#[test]
+fn when_githubs_allowance_is_used_up_no_repository_is_called_gone() {
+    let mut s = Sandbox::new();
+    let _ = s.repository("app");
+    let _ = s.repository("old");
+    let app = s.remote("app").to_string_lossy().into_owned();
+    let github = FakeGitHub::start("dev", vec![repo("dev", "app", &app, &app)]);
+    signed_in(&mut s, &github);
+    let status = std::process::Command::new("git")
+        .arg("-C")
+        .arg(s.repo("old"))
+        .args(["remote", "set-url", "origin", &format!("{}/dev/old.git", github.url)])
+        .status()
+        .unwrap();
+    assert!(status.success());
+
+    github.set_remaining(0);
+    let results = s.sync();
+    let github_said = results.iter().find(|r| r.name == "github").unwrap();
+    assert_eq!(github_said.status, SyncStatus::Skipped);
+    assert_eq!(
+        github_said.detail,
+        "couldn't check: GitHub's API limit is used up until 21:05 UTC (0 of 5000 left)"
+    );
+    let old = results.iter().find(|r| r.name == "old").unwrap();
+    assert_eq!(old.status, SyncStatus::Skipped, "{}", old.detail);
+    assert!(old.detail.contains("whether it is still on GitHub is not known (couldn't check: GitHub's API limit is used up until 21:05 UTC"), "{}", old.detail);
+    assert!(results.iter().all(|r| !r.detail.contains("not on GitHub any more")), "{results:?}");
+
+    // Less than 200 left: the list is not asked for, which costs nothing.
+    github.set_remaining(150);
+    let before = github.targets().len();
+    let results = s.sync();
+    let github_said = results.iter().find(|r| r.name == "github").unwrap();
+    assert_eq!(github_said.status, SyncStatus::Skipped);
+    assert!(github_said.detail.starts_with("not looked at: GitHub's API allows 150 more requests until 21:05 UTC (150 of 5000 left)"), "{}", github_said.detail);
+    let asked: Vec<String> = github.targets()[before..].to_vec();
+    assert!(asked.iter().all(|t| t == "/rate_limit" || t.contains(".git/")), "{asked:?}");
+    assert_eq!(github.remaining(), 150);
+
+    // The allowance is back: GitHub lists app, not old, and will not give old: it is gone.
+    github.set_remaining(5000);
+    let old = s.sync().into_iter().find(|r| r.name == "old").unwrap();
+    assert!(old.detail.starts_with("not on GitHub any more"), "{}", old.detail);
+}
+
+/// A listing that did not change since the last sync is asked for with its `ETag`, and GitHub's
+/// 304 does not count against the allowance.
+#[test]
+fn an_unchanged_listing_costs_nothing() {
+    let mut s = Sandbox::new();
+    let _ = s.repository("app");
+    let app = s.remote("app").to_string_lossy().into_owned();
+    let github =
+        FakeGitHub::start("dev", vec![repo("dev", "app", &app, &app), hosted(&s, "dev", "site")]);
+    signed_in(&mut s, &github);
+    let _ = s.sync();
+    let spent = 5000 - github.remaining();
+    assert!(spent >= 1, "the first listing is counted");
+    let _ = s.sync();
+    assert_eq!(5000 - github.remaining(), spent, "the second costs nothing");
+    let last =
+        github.requests().into_iter().rfind(|r| r.target.starts_with("/user/repos")).unwrap();
+    assert!(last.if_none_match.starts_with('"'), "{last:?}");
+    assert!(s.repo("site").exists());
+}
+
+/// The count the progress bar shows: every repository, `~/dotfiles` included, and nothing
+/// else. What GitHub said of its list is a result, and counted it made "20 of 19".
+#[test]
+fn the_count_is_of_the_repositories_and_the_dotfiles_and_nothing_else() {
+    let mut s = Sandbox::new();
+    let _ = s.repository("app");
+    s.upstream("dotfiles");
+    s.git(&s.home(), &["clone", "--quiet", &s.remote("dotfiles").to_string_lossy(), "dotfiles"]);
+    let github = FakeGitHub::start("dev", vec![hosted(&s, "dev", "site")]);
+    signed_in(&mut s, &github);
+    github.set_remaining(0);
+
+    let (results, events) = s.sync_events(&s.options());
+    let mut tally = devbox_sync::Tally::default();
+    for event in &events {
+        let _ = tally.see(event);
+    }
+    assert_eq!(summary(&results).len(), 3, "{results:?}");
+    assert_eq!((tally.done, tally.total), (2, 2), "{events:?}");
+
+    github.set_remaining(5000);
+    let (_, events) = s.sync_events(&s.options());
+    let mut tally = devbox_sync::Tally::default();
+    for event in &events {
+        let _ = tally.see(event);
+    }
+    assert_eq!((tally.done, tally.total), (3, 3), "app, ~/dotfiles and the new site: {events:?}");
 }

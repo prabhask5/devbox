@@ -317,7 +317,7 @@ fn a_pairing_link_expires_and_ignores_what_another_link_brought() {
     let error = ssh::pair_wait(&system, &options, &second).unwrap_err();
     assert_eq!(
         error.to_string(),
-        "the pairing link expired before a key came: run `devbox ssh keys pair` again."
+        "the pairing link expired before a key came: run `devbox pair` again."
     );
     assert!(
         !system.text("/etc/devbox/authorized_keys").unwrap_or_default().contains("AAAAoldFAKE")
@@ -334,6 +334,6 @@ fn a_pairing_link_expires_and_ignores_what_another_link_brought() {
     assert!(out.contains("█▀▀▀█ FAKE QR"), "{out}");
     assert_eq!(
         err,
-        "devbox ssh: the pairing link expired before a key came: run `devbox ssh keys pair` again.\n"
+        "devbox pair: the pairing link expired before a key came: run `devbox pair` again.\n"
     );
 }

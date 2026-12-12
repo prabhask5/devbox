@@ -97,6 +97,9 @@ pub(crate) const IPV4: Format =
     Format { valid: ipv4, message: "expected an IPv4 address like 10.0.0.2" };
 pub(crate) const DURATION: Format =
     Format { valid: duration, message: "expected a duration like 15m or 90s" };
+/// A duration, or `0` for never.
+pub(crate) const DURATION_OR_ZERO: Format =
+    Format { valid: duration_or_zero, message: "expected a duration like 24h, or 0 for never" };
 pub(crate) const LISTEN: Format =
     Format { valid: listen, message: "expected a listen address like :8080" };
 pub(crate) const LISTEN_OPTIONAL: Format = Format {
@@ -141,10 +144,11 @@ pub(crate) const BRANCH: Format = Format {
 };
 
 /// Every format by the name the shared fixture `tests/fixtures/schema/formats.json` gives it.
-pub(crate) const FORMATS: [(&str, &Format); 12] = [
+pub(crate) const FORMATS: [(&str, &Format); 13] = [
     ("hostname", &HOSTNAME),
     ("ipv4", &IPV4),
     ("devbox-duration", &DURATION),
+    ("devbox-duration-or-zero", &DURATION_OR_ZERO),
     ("devbox-listen", &LISTEN),
     ("devbox-listen-optional", &LISTEN_OPTIONAL),
     ("devbox-name", &NAME),
@@ -331,6 +335,10 @@ fn hostname(s: &str) -> bool {
 
 fn ipv4(s: &str) -> bool {
     s.parse::<Ipv4Addr>().is_ok()
+}
+
+fn duration_or_zero(s: &str) -> bool {
+    s == "0" || duration(s)
 }
 
 fn duration(s: &str) -> bool {

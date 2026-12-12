@@ -601,6 +601,12 @@ func TestATerminalIsActivityAndTheRexAppIsNotAndSleepEndsBoth(t *testing.T) {
 		idle := h.status().Idle
 		return idle != nil && idle.GatewayIdleMs < int(time.Minute.Milliseconds())
 	})
+	if cause := h.status().Idle.LastActivity; cause == nil || cause.Kind != gateway.ActivitySSHVM || !strings.HasPrefix(cause.Detail, "typing in a terminal of the VM (") {
+		t.Errorf("the countdown's cause: %+v", cause)
+	}
+	if !strings.Contains(h.logs.String(), "idle countdown restarted: typing in a terminal of the VM") {
+		t.Errorf("the journal does not say why the countdown restarted")
+	}
 
 	// Putting the VM to sleep ends the connection.
 	gone := make(chan error, 1)

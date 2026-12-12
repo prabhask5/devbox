@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"flag"
 	"fmt"
+	"io"
 	"log/slog"
 	"net"
 	"net/http"
@@ -16,6 +17,8 @@ import (
 	"runtime/debug"
 	"syscall"
 	"time"
+
+	"golang.org/x/crypto/ssh"
 
 	"github.com/prabhask5/devbox/internal/config"
 	"github.com/prabhask5/devbox/internal/gateway"
@@ -33,6 +36,9 @@ func main() {
 }
 
 func run(args []string) int {
+	if len(args) > 0 && args[0] == "probe-key" {
+		return probeKey(args[1:], os.Stdout)
+	}
 	check := len(args) > 0 && args[0] == "healthcheck"
 	if check {
 		args = args[1:]
@@ -44,7 +50,7 @@ func run(args []string) int {
 	listen := flags.String("listen", "", "HTTP listen address (default: http.listen from the config, or 127.0.0.1:8080)")
 	sshListen := flags.String("ssh-listen", "", `SSH proxy listen address (default: ssh.listen from the config, or :2222); "off" turns it off`)
 	flags.Usage = func() {
-		fmt.Fprintln(flags.Output(), "usage: devbox-gateway [healthcheck] [flags]\n\nWithout a command it serves; healthcheck asks a running gateway whether it answers.")
+		fmt.Fprintln(flags.Output(), "usage: devbox-gateway [healthcheck] [flags]\n       devbox-gateway probe-key --user USER --key 'TYPE BASE64' [flags]\n\nWithout a command it serves; healthcheck asks a running gateway whether it answers;\nprobe-key asks its SSH server whether it would let a public key in as USER.")
 		flags.PrintDefaults()
 	}
 	if err := flags.Parse(args); err != nil || flags.NArg() > 0 {
@@ -150,4 +156,67 @@ func healthcheck(addr string) int {
 	}
 	fmt.Println(health.Status)
 	return 0
+}
+
+// probeKey asks the gateway's SSH server on this host whether it would let a public key in as a
+// user, the way a client asks before it signs, and prints a gateway.ProbeResult. It exits 0
+// when the server answered, whatever it answered.
+func probeKey(args []string, out io.Writer) int {
+	flags := flag.NewFlagSet("devbox-gateway probe-key", flag.ContinueOnError)
+	configDir := flags.String("config-dir", "/etc/devbox", "directory holding gateway.toml")
+	stateDir := flags.String("state-dir", "/var/lib/devbox/gateway", "the gateway's state directory, with its SSH host key")
+	user := flags.String("user", "", "the user to log in as")
+	key := flags.String("key", "", "the public key, as a line of authorized_keys")
+	address := flags.String("address", "", "where the SSH server listens (default: ssh.listen from the config, on this host)")
+	if err := flags.Parse(args); err != nil || flags.NArg() > 0 || *user == "" || *key == "" {
+		if err == nil {
+			flags.Usage()
+		}
+		return exitUsage
+	}
+	result := gateway.ProbeResult{V: 1, User: *user}
+	answer := func(code int) int {
+		data, _ := json.Marshal(result) //nolint:errchkjson // strings and a bool
+		_, _ = fmt.Fprintf(out, "%s\n", data)
+		return code
+	}
+	public, _, _, _, err := ssh.ParseAuthorizedKey([]byte(*key))
+	if err != nil {
+		result.Error = "that is not a public key"
+		return answer(1)
+	}
+	pinned, err := os.ReadFile(filepath.Join(*stateDir, "ssh", "host_ed25519_key.pub"))
+	if err != nil {
+		result.Error = "the gateway's SSH host key cannot be read: " + err.Error()
+		return answer(1)
+	}
+	hostKey, _, _, _, err := ssh.ParseAuthorizedKey(pinned)
+	if err != nil {
+		result.Error = "the gateway's SSH host key is not a key"
+		return answer(1)
+	}
+	target := *address
+	if target == "" {
+		target = ":2222"
+		if data, err := os.ReadFile(filepath.Join(*configDir, "gateway.toml")); err == nil {
+			if host, _, err := config.GatewayFile("gateway.toml", data); err == nil {
+				target = host.SSH.Listen
+			}
+		}
+		if target == "" {
+			result.Error = "the gateway's SSH server is off"
+			return answer(1)
+		}
+		if host, port, err := net.SplitHostPort(target); err == nil && (host == "" || host == "0.0.0.0" || host == "::") {
+			target = net.JoinHostPort("127.0.0.1", port)
+		}
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	result.Accepted, err = gateway.ProbeKey(ctx, target, hostKey, public, *user, 10*time.Second)
+	if err != nil {
+		result.Error = err.Error()
+		return answer(1)
+	}
+	return answer(0)
 }

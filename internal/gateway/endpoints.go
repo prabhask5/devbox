@@ -4,6 +4,7 @@ import (
 	"context"
 	_ "embed"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/url"
@@ -20,6 +21,7 @@ type bootData struct {
 	Host         string `json:"host"`
 	App          string `json:"app"` // always "code": the editor is the only app behind the gateway
 	NeedsAuth    bool   `json:"needsAuth"`
+	AskWake      bool   `json:"askWake,omitempty"` // logged in, but the page may be in the background: a button wakes the VM
 	Error        string `json:"error,omitempty"`
 	Next         string `json:"next,omitempty"` // after a failed sign-in: the page still to return to
 	UpstreamDown bool   `json:"upstreamDown,omitempty"`
@@ -107,15 +109,18 @@ func (g *Gateway) serveDevbox(w http.ResponseWriter, r *http.Request) {
 			status := g.status()
 			authed := g.authed(r, s)
 			status.Authed = &authed
+			if !authed && !fromThisHost(r) {
+				status = status.forAnyone()
+			}
 			writeJSON(w, http.StatusOK, status)
 		})
 	case "/__devbox/events":
-		route(http.MethodGet, false, false, func() { g.serveEvents(w, r) })
+		route(http.MethodGet, false, false, func() { g.serveEvents(w, r, g.authed(r, s) || fromThisHost(r)) })
 	case "/__devbox/login":
 		route(http.MethodPost, false, false, func() { g.serveLogin(w, r, s) })
 	case "/__devbox/wake":
 		route(http.MethodPost, true, true, func() {
-			g.RequestWake("app")
+			g.RequestWake("app", "the boot screen's button")
 			accepted()
 		})
 	case "/__devbox/sleep":
@@ -131,7 +136,7 @@ func (g *Gateway) serveDevbox(w http.ResponseWriter, r *http.Request) {
 				writeJSON(w, http.StatusConflict, map[string]string{"error": why})
 				return
 			}
-			g.Sleep("requested", false)
+			g.sleep("requested", "you", false, true)
 			accepted()
 		})
 	case "/__devbox/skip":
@@ -146,9 +151,11 @@ func (g *Gateway) serveDevbox(w http.ResponseWriter, r *http.Request) {
 			g.mu.Lock()
 			history := append([]wakeRecord{}, g.history[max(0, len(g.history)-30):]...)
 			traffic := append([]trafficMinute{}, g.traffic...)
+			decisions := g.recentDecisions()
 			g.mu.Unlock()
 			writeJSON(w, http.StatusOK, map[string]any{
 				"history": history, "bytesPerMinute": traffic, "threshold": s.host.Sleep.ActivityBytesPerMin,
+				"decisions": decisions,
 			})
 		})
 	default:
@@ -206,7 +213,7 @@ func (g *Gateway) serveLogin(w http.ResponseWriter, r *http.Request, s *settings
 		return
 	}
 	httpx.SetCookie(w, wakeCookie, httpx.Sign(s.secrets.CookieSecret.Expose(), g.now().Add(wakeCookieFor), ""), wakeCookieFor)
-	g.RequestWake("login")
+	g.RequestWake("login", "the wake password")
 	if asJSON {
 		writeJSON(w, http.StatusAccepted, map[string]bool{"ok": true})
 		return
@@ -215,7 +222,7 @@ func (g *Gateway) serveLogin(w http.ResponseWriter, r *http.Request, s *settings
 }
 
 // serveEvents streams the gateway status: once at the start, then whenever it changes.
-func (g *Gateway) serveEvents(w http.ResponseWriter, r *http.Request) {
+func (g *Gateway) serveEvents(w http.ResponseWriter, r *http.Request, trusted bool) {
 	changes := make(chan struct{}, 1)
 	g.mu.Lock()
 	g.subs[changes] = struct{}{}
@@ -237,7 +244,11 @@ func (g *Gateway) serveEvents(w http.ResponseWriter, r *http.Request) {
 		return flusher.Flush() == nil
 	}
 	event := func() bool {
-		data, _ := json.Marshal(g.status()) //nolint:errchkjson // plain struct
+		status := g.status()
+		if !trusted {
+			status = status.forAnyone()
+		}
+		data, _ := json.Marshal(status) //nolint:errchkjson // plain struct
 		return send("data: " + string(data) + "\n\n")
 	}
 	if !event() {
@@ -276,7 +287,7 @@ func (g *Gateway) minuteLoop(ctx context.Context) {
 		}
 		bytes := g.minuteBytes.Swap(0)
 		if s := g.settings(); s != nil && bytes > 0 && bytes >= int64(s.host.Sleep.ActivityBytesPerMin) {
-			g.markActivity()
+			g.markActivity(ActivityEditor, fmt.Sprintf("the editor or a forwarded port: %d bytes in a minute", bytes))
 		}
 		g.login.Prune(g.now())
 		g.pairLimit.Prune(g.now())

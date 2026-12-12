@@ -14,12 +14,13 @@ are kept in `/etc/devbox/authorized_keys`, which belongs to root and which the g
 Then, on the server:
 
 ```
-devbox ssh connect [--name devbox] [--port 22]   one block to paste on a computer
-devbox ssh keys pair [--name phone]              let the phone in: a QR code of a one-time link
-devbox ssh keys                                  the keys let in
-devbox ssh keys add <line, file or ->            let a key in: a public key line, a file that holds one, or - for standard input
-devbox ssh keys remove <name|fp>                 take a key away, by its name or its fingerprint
+devbox pair                                      let a phone or a computer in, to the devbox, the server or both (rex.md)
+devbox ssh connect [--name devbox] [--port 22]   one block to paste on a computer whose key is let in already
+devbox ssh keys                                  every key, with where it may go and when it was last used
+devbox ssh keys add <line, file or ->            let a key into the VM: a public key line, a file that holds one, or - for standard input
+devbox ssh keys remove <name|fp> [--from W]      take a key away, by its name or its fingerprint; asks where from when it may go to both
 devbox ssh keys --host [add|remove]              the keys that may reach the server's own shell (phone.md)
+devbox ssh unban <address>                       lift the gateway's ban of an address
 devbox ssh status                                the SSH host, the gateway's host key, whether the VM lets the gateway in
 ```
 
@@ -60,17 +61,18 @@ Pasting it again changes nothing. The port is 22, the one your router forwards t
 `--port 443` for a router that forwards another. `--name` makes another block, for another alias.
 To undo, delete the block and `~/.ssh/known_hosts_devbox`.
 
-A computer whose key is not let in yet: on the server, `sudo devbox ssh keys add -`, paste the line
-of that computer's `~/.ssh/id_ed25519.pub`, then Enter and Ctrl-D.
+A computer whose key is not let in yet: `sudo devbox pair`, then answer `computer`. Its block sends
+the computer's key itself and writes `Host devbox` and `Host devbox-host` ([rex.md](rex.md#from-a-mac)).
 
 ### The phone
 
-`sudo devbox ssh keys pair` shows a QR code of a link on your editor's host,
+`sudo devbox pair` shows a QR code of a link on your editor's host,
 `https://code.<domain>/__devbox/pair/<token>`. Scan it with the phone, paste the key Rex gives with
-*Copy Public Key*, and send. The key is let in as `phone` (`--name` for another) and the command
-ends. The link works once and for ten minutes; it takes only a public key of a kind the gateway
-accepts. Every use is in the gateway's log. Without `qrencode` on the server, the link is printed
-alone.
+*Copy Public Key*, and send. The key is let in as `phone` (`--name` for another) everywhere you
+chose, each entry is tested through the gateway, and the command waits for the phone's first login
+([rex.md](rex.md)). The link works once and for ten minutes; it takes only a public key of a kind
+the gateway accepts. Every use is in the gateway's log. Without `qrencode` on the server, the link
+is printed alone.
 
 ### The server's own shell
 
@@ -111,12 +113,22 @@ The gateway answers SSH itself. It is not a tunnel to the VM's sshd.
   banner names neither the VM nor any version.
 - **Before logging in, a connection costs little.** It has 10 seconds to finish the key exchange
   and 20 seconds between attempts to log in, and 6 attempts. An address may open 10 connections a
-  minute, with 4 of them logging in at once, and 128 may be logging in in all. An address whose
-  connections offer a key (or a password) and are refused 5 times in 10 minutes is banned for 15
-  minutes, your keys included; logging in from it before that forgives what it got wrong. A
-  connection that only looks at the host key and hangs up (`ssh-keyscan`, `devbox doctor`, the Rex
-  app checking a new host) is not held against it. At most 32 connections are logged in
-  at once. Every failure and ban is logged, and `devbox status` shows the counts of the last day.
+  minute, with 4 of them logging in at once, and 128 may be logging in in all. At most 32
+  connections are logged in at once.
+- **A key the gateway does not know is not an attack.** Clients offer every key of their agent, one
+  after another, and the Rex app retries by itself, so a refused key is told why in one line (an
+  SSH banner: `This key may not reach dev@devbox.<domain> (not a key of the VM). On the server:
+  devbox pair`) and counts only towards a far limit. An address is banned for 15 minutes, your
+  keys included, after 5 connections in 10 minutes that offer no key (a scanner that wants a
+  password) or do not try to log in at all (a scan), or after more than 20 that did not log in.
+  Never banned: your home's own address, where the SSH host's name points (the gateway looks it up
+  every five minutes), and an address a key logged in from in the last day. A login forgives what
+  the address got wrong before. Asking whether a key would be let in, without the proof (`devbox
+  pair` and `devbox doctor` do), is neither a login nor a failure.
+- **A ban is visible and can be lifted.** Every failure and ban is in the gateway's log;
+  `devbox status` shows the counts of the last day and each address banned now, with when its ban
+  ends and why, and `devbox doctor` warns about it (fails, for your home's address). The ban goes
+  to your phone through ntfy, once a day for each address. `devbox ssh unban <address>` lifts it.
 - Then the gateway opens **its own SSH connection to the VM**, as your user, with a key the VM
   accepts only from the gateway's address, and checks the VM's host key against the one
   `devbox up` recorded. Every channel and request is relayed between the two connections: shells,

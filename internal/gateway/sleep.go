@@ -24,6 +24,12 @@ import (
 // interrupts it, and calls the sleep off. Then the VM is asked once more whether anything runs:
 // what began since, or no answer, calls the sleep off too.
 func (g *Gateway) Sleep(reason string, maintain bool) <-chan struct{} {
+	return g.sleep(reason, "", maintain, false)
+}
+
+// sleep is Sleep, with who asked for it ("you" for `devbox sleep`, "" for the gateway itself),
+// and force to sleep whatever runs in the VM: the owner was told what, and said so.
+func (g *Gateway) sleep(reason, by string, maintain, force bool) <-chan struct{} {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	if g.stopDone != nil {
@@ -31,8 +37,13 @@ func (g *Gateway) Sleep(reason string, maintain bool) <-chan struct{} {
 	}
 	s := g.settings()
 	if s == nil || g.wakeDone != nil {
+		if g.wakeDone != nil {
+			g.decide(DecisionCalledOff, "a sleep ("+reason+") was not begun: a wake is under way")
+			g.answerAsk("called-off", "a wake is under way")
+		}
 		return closedChan
 	}
+	g.decide(DecisionSleep, "going to sleep: "+reason)
 	done := make(chan struct{})
 	g.stopDone = done
 	g.phase = PhaseStopping
@@ -46,7 +57,7 @@ func (g *Gateway) Sleep(reason string, maintain bool) <-chan struct{} {
 	go func() {
 		defer g.operations.Done()
 		ctx := context.Background()
-		if maintain && (!g.maintainFirst(ctx, done) || !g.stillIdle(ctx, done)) {
+		if maintain && (!g.maintainFirst(ctx, done) || !g.stillIdle(ctx, done, by != "", force)) {
 			return // the owner arrived, or something runs
 		}
 		if !g.roomToSleep(ctx, client, s, done) {
@@ -78,11 +89,17 @@ func (g *Gateway) Sleep(reason string, maintain bool) <-chan struct{} {
 		if err != nil {
 			g.stopErr, g.stopErrAt = err.Error(), g.now()
 			g.log.Warn("sleep: stop failed", "error", err)
+			g.decide(DecisionRefused, "the sleep failed: "+err.Error())
+			g.answerAsk("refused", "Incus could not stop the VM: "+err.Error())
 		} else {
 			g.vm, g.vmStatus = VMStopped, "Stopped"
+			g.vmStateful = mode == string(config.SleepStateful)
 			g.upSince, g.codeOKAt = time.Time{}, time.Time{}
 			g.idle, g.stopErr, g.vmBusy = nil, "", busyWatch{}
-			g.lastStop = &LastStop{At: int(g.now().UnixMilli()), Reason: reason, Mode: mode, Ms: int(g.now().Sub(started).Milliseconds())}
+			g.found, g.refused, g.sleptBy = "", "", reason
+			g.lastStop = &LastStop{At: int(g.now().UnixMilli()), By: by, Reason: reason, Mode: mode, Ms: int(g.now().Sub(started).Milliseconds())}
+			g.decide(DecisionSlept, "asleep ("+mode+"): "+reason)
+			g.answerAsk("asleep", "")
 			g.writeState(lastStopFile, g.lastStop)
 			if g.wake != nil && (g.wake.done || g.wake.err != "") {
 				g.wake = nil
@@ -115,6 +132,16 @@ func (g *Gateway) maintainFirst(ctx context.Context, done chan struct{}) bool {
 	g.reportMaintenance(err, report)
 	g.mu.Lock()
 	defer g.mu.Unlock()
+	switch {
+	case err != nil:
+		g.decide(DecisionMaintain, "the maintenance before the sleep did not run: "+err.Error())
+	case !report.Ran:
+		g.decide(DecisionMaintain, "the maintenance before the sleep is not due")
+	case len(report.RolledBack) > 0:
+		g.decide(DecisionMaintain, "maintenance before the sleep: put back "+strings.Join(report.RolledBack, " and ")+" after a failed upgrade")
+	default:
+		g.decide(DecisionMaintain, "maintenance before the sleep: done")
+	}
 	close(g.maintainDone)
 	g.maintainDone = nil
 	g.maintenance = &maintenanceRun{at: g.now(), err: err, report: report}
@@ -124,6 +151,8 @@ func (g *Gateway) maintainFirst(ctx context.Context, done chan struct{}) bool {
 		return true
 	}
 	g.log.Info("sleep: called off, the owner arrived during the maintenance")
+	g.decide(DecisionCalledOff, "sleep called off: a wake was asked for during the maintenance")
+	g.answerAsk("called-off", "a wake was asked for during the maintenance")
 	g.stopDone = nil
 	g.transitions++
 	g.publishLocked()
@@ -258,8 +287,18 @@ func (g *Gateway) poll(ctx context.Context) {
 		g.vmStatus = instance.Status
 		switch {
 		case running:
-			if g.vm != VMRunning {
-				g.markActivity() // started by hand: give it a full idle period
+			switch at := g.now().UTC().Format("15:04"); {
+			case g.phase == PhaseWaking:
+				// The gateway's own wake, seen before it recorded the VM as running.
+			case g.vm == VMStopped:
+				// Started outside the gateway (`incus start`, a backup): a full idle period.
+				g.markActivity(ActivityWake, "the VM was started outside the gateway")
+				g.decide(DecisionStarted, "the VM was started outside the gateway (found running at "+at+" UTC): it gets a whole idle period")
+				g.wokeBy = "started outside the gateway at " + at + " UTC"
+			case g.vm != VMRunning:
+				// The gateway's first look since it started.
+				g.markActivity(ActivityWake, "the gateway started and found the VM awake")
+				g.decide(DecisionStarted, "the gateway started and found the VM awake: it gets a whole idle period")
 			}
 			g.setRunning()
 		case instance.Status == "Stopped":
@@ -267,6 +306,7 @@ func (g *Gateway) poll(ctx context.Context) {
 		default:
 			g.vm = VMError
 		}
+		g.vmStateful = instance.Stateful
 		if !running {
 			g.upSince, g.codeOKAt = time.Time{}, time.Time{}
 			g.idle = nil
@@ -281,6 +321,7 @@ func (g *Gateway) poll(ctx context.Context) {
 	}
 
 	codeOK := g.codeHealthy(ctx, s)
+	g.noticePresence(g.now())
 	g.askBusy(ctx)
 	now := g.now()
 	gatewayIdle := now.Sub(time.UnixMilli(g.lastActivity.Load()))
@@ -299,6 +340,7 @@ func (g *Gateway) poll(ctx context.Context) {
 		report.CheckFailedMs = int(now.Sub(g.vmBusy.failedAt).Milliseconds())
 	}
 	g.alertAwake(s, now, gatewayIdle)
+	g.safetyNet(s, now)
 	g.mu.Unlock()
 
 	sleep := false
@@ -312,9 +354,32 @@ func (g *Gateway) poll(ctx context.Context) {
 		g.idle = report
 		// A sleep that would not fit in the storage pool is not tried: the pool is looked at
 		// again every Timings.PoolPoll, and the VM sleeps once there is room.
-		sleep = s.host.Sleep.Mode != config.SleepOff && idle >= s.idle && now.Sub(g.upSince) >= s.minUp && !g.pool.blocked()
+		due := s.host.Sleep.Mode != config.SleepOff && idle >= s.idle && now.Sub(g.upSince) >= s.minUp
+		sleep = due && !g.pool.blocked()
+		if refused := ""; due && !sleep {
+			refused = g.pool.problem()
+			if refused != g.refused {
+				g.decide(DecisionRefused, "a sleep is due and is not tried: "+refused)
+			}
+			g.refused = refused
+		} else {
+			g.refused = ""
+		}
 	})
 	if sleep {
 		g.Sleep(fmt.Sprintf("idle %dm", int(idle.Round(time.Minute).Minutes())), true)
+	}
+}
+
+// noticePresence remembers when somebody was last connected: a session of the VM over the
+// gateway's SSH, an editor's WebSocket, traffic of the editor in the last minute.
+func (g *Gateway) noticePresence(now time.Time) {
+	g.connMu.Lock()
+	connected := len(g.conns) > 0
+	g.connMu.Unlock()
+	if connected || g.minuteBytes.Load() > 0 {
+		g.mu.Lock()
+		g.presenceAt = now
+		g.mu.Unlock()
 	}
 }

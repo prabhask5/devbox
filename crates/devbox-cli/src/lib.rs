@@ -14,12 +14,14 @@ pub mod busy;
 pub mod clean;
 pub mod docker_proxy;
 pub mod elevate;
+pub mod leftovers;
 pub mod maintain;
+pub mod sleep;
 pub mod wake;
 
 use clap::{Args, Parser, Subcommand, ValueEnum};
 use devbox_core::commands::{self, Front, Keys};
-use devbox_core::setup::{self, DownOptions, Paths, Routing, SecretString, UpOptions};
+use devbox_core::setup::{self, DownOptions, Paths, Routing, SecretString, UpOptions, pair};
 use devbox_core::system::{Host, System};
 use devbox_core::ui;
 use devbox_sync::{Event, SyncStatus};
@@ -74,6 +76,19 @@ enum Command {
         /// Print it as JSON
         #[arg(long)]
         json: bool,
+        /// Show instead what the gateway decided about sleep and waking in the last 24 hours,
+        /// with the reason for each
+        #[arg(long)]
+        why: bool,
+    },
+    /// Put the VM to sleep now, its memory saved; the editor or Rex wakes it
+    Sleep {
+        /// Do not ask when an agent is at work or a program runs: sleep anyway
+        #[arg(long, conflicts_with = "if_idle")]
+        yes: bool,
+        /// Sleep only when nothing would stop an idle sleep
+        #[arg(long)]
+        if_idle: bool,
     },
     /// Run every check and print the fix for each failure
     Doctor {
@@ -84,6 +99,21 @@ enum Command {
         /// rest after a question each; then check again
         #[arg(long, conflicts_with = "json")]
         fix: bool,
+    },
+    /// Let a phone or a computer in: to the devbox, to this server's shell, or both
+    Pair {
+        /// What the device may reach: devbox, server or both [asked]
+        #[arg(long, value_name = "WHERE", value_parser = parse_reach)]
+        to: Option<pair::Reach>,
+        /// Which kind of device: phone (or tablet) or computer [asked]
+        #[arg(long, value_parser = parse_device)]
+        device: Option<pair::Device>,
+        /// The name its key gets [default: phone or computer]
+        #[arg(long)]
+        name: Option<String>,
+        /// Print the link and the result as JSON
+        #[arg(long)]
+        json: bool,
     },
     /// The keys that may log in over SSH, and how SSH stands
     Ssh {
@@ -123,6 +153,10 @@ enum Command {
         /// Print it as JSON
         #[arg(long)]
         json: bool,
+        /// How long an agent must have done nothing to wait for you: the gateway's sleep.idle,
+        /// which it passes, and which the VM's other commands then use
+        #[arg(long, value_name = "SECONDS", hide = true)]
+        idle_secs: Option<u64>,
     },
     /// In the VM: what keeps it awake, and how to end it
     Awake {
@@ -282,6 +316,22 @@ enum SshCommand {
         #[arg(long)]
         json: bool,
     },
+    /// Lift the gateway's SSH ban of an address (`devbox status` lists the banned ones)
+    Unban {
+        /// The address, like 203.0.113.7
+        address: String,
+        /// Print the result as JSON
+        #[arg(long)]
+        json: bool,
+    },
+}
+
+fn parse_reach(given: &str) -> Result<pair::Reach, String> {
+    pair::Reach::parse(given)
+}
+
+fn parse_device(given: &str) -> Result<pair::Device, String> {
+    pair::Device::parse(given)
 }
 
 #[derive(Subcommand)]
@@ -295,16 +345,19 @@ enum KeysAction {
         #[arg(long)]
         name: Option<String>,
     },
-    /// Let the phone in: a QR code of a one-time link where it pastes its public key
+    /// Let a device in: the same as `devbox pair`
     Pair {
-        /// The name the key gets
-        #[arg(long, default_value = "phone")]
-        name: String,
+        /// The name the key gets [default: phone or computer]
+        #[arg(long)]
+        name: Option<String>,
     },
     /// Take a key away, by its name or its fingerprint
     Remove {
         /// The name or the fingerprint
         which: String,
+        /// Where to take it away from: devbox, server or both [asked when it is in both]
+        #[arg(long, value_name = "WHERE", value_parser = parse_reach)]
+        from: Option<pair::Reach>,
     },
 }
 
@@ -530,8 +583,11 @@ impl Command {
                 "Stopping",
                 Some("Asking the program to end, and ending it after five seconds if it has not"),
             ),
-            // `ssh` reads keys from the terminal and has a task of its own where it waits.
+            // `ssh` reads keys from the terminal and has a task of its own where it waits; so does
+            // `sleep`, after its question.
             Self::Ssh { .. }
+            | Self::Sleep { .. }
+            | Self::Pair { .. }
             | Self::Password { .. }
             | Self::Sync { .. }
             | Self::Context { .. }
@@ -616,23 +672,23 @@ fn print_event(event: &Event, json: bool, code_dir: &str, stdout: &mut dyn Write
 /// synced, the time left at the rate so far. Nothing when the terminal shows nothing live.
 struct SyncBar {
     task: Option<ui::Task>,
-    done: u64,
-    total: u64,
+    tally: devbox_sync::Tally,
 }
 
 impl SyncBar {
     fn new() -> Self {
-        Self { task: None, done: 0, total: 0 }
+        Self { task: None, tally: devbox_sync::Tally::default() }
     }
 
     fn see(&mut self, event: &Event) {
+        let counted = self.tally.see(event);
+        let (done, total) = (as_u64(self.tally.done), as_u64(self.tally.total));
         match event {
-            Event::Start { local, new } => {
-                self.total = u64::try_from(local + new).unwrap_or(u64::MAX);
+            Event::Start { .. } => {
                 let task = ui::current().task("Syncing repositories").explain(
                     "Fetching every repository and fast-forwarding the clean ones; local changes are never touched",
                 );
-                task.count(0, self.total);
+                task.count(0, total);
                 self.task = Some(task);
             }
             Event::Begin(name) => {
@@ -641,18 +697,21 @@ impl SyncBar {
                 }
             }
             Event::Repo(_) => {
-                self.done += 1;
-                if let Some(task) = &self.task {
-                    task.count(self.done, self.total);
+                if let (true, Some(task)) = (counted, &self.task) {
+                    task.count(done, total);
                 }
             }
             Event::Done => {
                 if let Some(task) = self.task.take() {
-                    task.done(Some(&format!("{} of {}", self.done, self.total)));
+                    task.done(Some(&format!("{done} of {total}")));
                 }
             }
         }
     }
+}
+
+fn as_u64(n: usize) -> u64 {
+    u64::try_from(n).unwrap_or(u64::MAX)
 }
 
 /// Runs a sync while holding the lock, keeping its results for a `devbox wake` that waits.
@@ -800,19 +859,30 @@ fn vm_status(
         .read(&state_dir.join("maintain.json"))
         .ok()
         .and_then(|data| serde_json::from_slice(&data).ok());
-    let found = match busy::check(system, &busy_options(system, manifest(system, stderr).idle)) {
+    let idle = manifest(system, stderr).idle;
+    let found = match busy::check(system, &busy_options(system, idle.clone())) {
         Ok(found) => found,
         Err(error) => {
             let _ = writeln!(stderr, "devbox: can't tell what runs: {error}");
             return ExitCode::from(EXIT_FAILED);
         }
     };
+    // A closed terminal's programs that stop at a time: shown before they do.
+    let stopping = leftovers::due(system, &home(system), &found, idle.leftovers_for());
     let at = |secs: u64| rfc3339(i64::try_from(secs).unwrap_or(0));
     let count = |status: SyncStatus| results.iter().filter(|r| r.status == status).count();
     let (sync_tried, sync_ok_at, sync_error) = wake::last_outcome(system, &state_dir);
     let cleanup = devbox_core::sessions::last_report(system, &home(system));
     let ready = devbox_core::sessions::ready_worktrees(system, &home(system).join("code"));
     let dotfiles = dotfiles_state(system);
+    // GitHub's allowance, as the last sync saw it, only while less than a tenth is left and
+    // until it is whole again: agents polling CI use it up, and then a sync cannot look.
+    let now = system
+        .now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| i64::try_from(d.as_secs()).unwrap_or(0));
+    let low =
+        devbox_sync::rate_limit(system, &state_dir).filter(|rate| rate.low() && rate.reset > now);
     if json {
         let mut value = serde_json::json!({
             "busy": found.json(),
@@ -832,7 +902,11 @@ fn vm_status(
             "rex_server": rex_answers,
         });
         add_cleanup(&mut value, (sync_error.as_deref(), sync_ok_at), cleanup.as_ref(), &ready);
+        leftovers::into_json(&mut value, &stopping, Vec::new());
         add_dotfiles(&mut value, &dotfiles);
+        if let Some(rate) = low {
+            value["github"] = serde_json::json!({"limit": rate.limit, "remaining": rate.remaining, "reset": rate.reset});
+        }
         let _ = writeln!(stdout, "{value}");
         return ExitCode::SUCCESS;
     }
@@ -865,6 +939,9 @@ fn vm_status(
         _ => sync_line,
     };
     let _ = writeln!(text, "  last sync     {sync_line}");
+    if let Some(rate) = low {
+        let _ = writeln!(text, "  GitHub API    {}", rate.sentence());
+    }
     let maintained = maintenance.as_ref().and_then(|m| {
         let finished = m.get("finished_at")?.as_u64()?;
         let ok = m.get("ok").and_then(Value::as_bool).unwrap_or(false);
@@ -877,6 +954,9 @@ fn vm_status(
         found.human().trim_end().to_owned()
     };
     let _ = writeln!(text, "  activity      {awake}");
+    for line in leftovers::human(&stopping).lines() {
+        let _ = writeln!(text, "  leftover      {line}");
+    }
     for line in cleanup_lines(cleanup.as_ref(), &ready) {
         let _ = writeln!(text, "  {line}");
     }
@@ -1041,23 +1121,49 @@ fn proc_dir(system: &dyn System) -> PathBuf {
 }
 
 fn busy_options(system: &dyn System, idle: devbox_core::config::DotfilesIdle) -> busy::Options {
+    let state_dir = devbox_sync::Options::from_env(system).state_dir;
+    // The gateway's sleep.idle, as it last passed it to `devbox busy`.
+    let sleep_idle_secs = system
+        .read(&state_dir.join(SLEEP_IDLE_FILE))
+        .ok()
+        .and_then(|data| String::from_utf8_lossy(&data).trim().parse().ok())
+        .filter(|secs| *secs > 0)
+        .unwrap_or(busy::SLEEP_IDLE_SECS);
     busy::Options {
         proc: proc_dir(system),
-        state_dir: devbox_sync::Options::from_env(system).state_dir,
+        state_dir,
         home: system.env("HOME").unwrap_or_default().trim_end_matches('/').to_owned(),
         idle,
+        sleep_idle_secs,
     }
 }
+
+/// Where the VM keeps the gateway's `sleep.idle`, in seconds, as `devbox busy --idle-secs`
+/// last said it.
+const SLEEP_IDLE_FILE: &str = "sleep-idle-secs";
 
 /// `devbox busy`.
 fn busy(
     system: &dyn System,
-    json: bool,
+    (json, idle_secs): (bool, Option<u64>),
     stdout: &mut dyn Write,
     stderr: &mut dyn Write,
 ) -> ExitCode {
     let manifest = manifest(system, stderr);
-    let options = busy_options(system, manifest.idle);
+    let mut options = busy_options(system, manifest.idle.clone());
+    if let Some(secs) = idle_secs.filter(|secs| *secs > 0) {
+        options.sleep_idle_secs = secs;
+        if system.read(&options.state_dir.join(SLEEP_IDLE_FILE)).ok()
+            != Some(format!("{secs}\n").into_bytes())
+        {
+            let _ = system.create_dir_all(&options.state_dir, 0o755);
+            let _ = system.write(
+                &options.state_dir.join(SLEEP_IDLE_FILE),
+                format!("{secs}\n").as_bytes(),
+                0o644,
+            );
+        }
+    }
     let found = match busy::check(system, &options) {
         Ok(found) => found,
         Err(error) => {
@@ -1082,9 +1188,19 @@ fn busy(
         if !problems.is_empty() {
             answer["problems"] = serde_json::json!(problems);
         }
+        // A closed terminal's leftovers: what stops when, for the push an hour before, and what
+        // was stopped, for the gateway's history.
+        let due = leftovers::due(system, &home(system), &found, manifest.idle.leftovers_for());
+        let stopped = leftovers::recently_stopped(system, &options.state_dir, unix_now(system));
+        leftovers::into_json(&mut answer, &due, stopped);
+        // A sleep `devbox sleep` asked for here: the gateway reads it from this answer.
+        let now_ms = i64::try_from(unix_now(system)).unwrap_or(0).saturating_mul(1000);
+        if let Some(request) = sleep::request(system, &options.state_dir, now_ms) {
+            answer["sleep_request"] = request;
+        }
         writeln!(stdout, "{answer}")
     } else {
-        write!(stdout, "{}", found.human())
+        write!(stdout, "{}", found.human_at(unix_now(system)))
     };
     ExitCode::SUCCESS
 }
@@ -1195,7 +1311,9 @@ fn maintain(
 }
 
 /// The ntfy settings in the VM.
-fn ntfy_settings(system: &dyn System) -> Result<devbox_core::config::NtfySettings, String> {
+pub(crate) fn ntfy_settings(
+    system: &dyn System,
+) -> Result<devbox_core::config::NtfySettings, String> {
     let path = system
         .env("DEVBOX_NTFY")
         .filter(|p| !p.is_empty())
@@ -1416,7 +1534,11 @@ fn inspect(
     let ask = |question: &str, secret: bool| commands::ask_on_terminal(system, question, secret);
     let front = front(system, &ask);
     let done = match command {
-        Command::Status { json } => commands::status(&front, *json, stdout),
+        Command::Status { json, why: false } => commands::status(&front, *json, stdout),
+        Command::Status { json, why: true } => commands::status_why(&front, *json, stdout),
+        Command::Sleep { yes, if_idle } => {
+            commands::sleep(&front, commands::SleepAsked { yes: *yes, if_idle: *if_idle }, stdout)
+        }
         Command::Doctor { json, fix: false } => commands::doctor(&front, *json, stdout),
         Command::Doctor { fix: true, .. } => commands::doctor_fix(&front, stdout),
         Command::Ssh { command } => match command {
@@ -1432,8 +1554,8 @@ fn inspect(
                         }
                         Keys::Add { key, name: name.as_deref() }
                     }
-                    Some(KeysAction::Pair { name }) => Keys::Pair(name),
-                    Some(KeysAction::Remove { which }) => Keys::Remove(which),
+                    Some(KeysAction::Pair { name }) => Keys::Pair(name.as_deref().unwrap_or("")),
+                    Some(KeysAction::Remove { which, from }) => Keys::Remove { which, from: *from },
                 };
                 if *host {
                     commands::ssh_host_keys(&front, keys, *json, stdout)
@@ -1445,7 +1567,14 @@ fn inspect(
                 commands::ssh_connect(&front, (name, *port), *json, stdout)
             }
             SshCommand::Status { json } => commands::ssh_status(&front, *json, stdout),
+            SshCommand::Unban { address, json } => {
+                commands::ssh_unban(&front, address, *json, stdout)
+            }
         },
+        Command::Pair { to, device, name, json } => {
+            let asked = commands::PairAsk { to: *to, device: *device, name: name.as_deref() };
+            commands::pair(&front, &asked, &mut commands::NoExtras, *json, stdout)
+        }
         Command::Ntfy { command, json } => {
             let what = match command {
                 NtfyCommand::Show => commands::Ntfy::Show,
@@ -1666,8 +1795,15 @@ fn dispatch(
         }
         Command::Sync { list: true, json, .. } => list_repos(system, json, stdout, stderr),
         Command::Sync { json, repo, .. } => sync(system, json, repo, stdout, stderr),
-        Command::Status { json } if in_vm(system) => vm_status(system, json, stdout, stderr),
-        Command::Busy { json } => busy(system, json, stdout, stderr),
+        Command::Status { json, .. } if in_vm(system) => vm_status(system, json, stdout, stderr),
+        Command::Sleep { yes, if_idle } if in_vm(system) => {
+            let options = busy_options(system, manifest(system, stderr).idle);
+            let ask =
+                |question: &str, secret: bool| commands::ask_on_terminal(system, question, secret);
+            let now = unix_now(system);
+            sleep::run(system, &options, (yes, if_idle), now, &ask, stdout, stderr)
+        }
+        Command::Busy { json, idle_secs } => busy(system, (json, idle_secs), stdout, stderr),
         Command::Awake { action, lines } => {
             let options = busy_options(system, manifest(system, stderr).idle);
             awake::run(system, &options, action.as_ref(), lines, stdout, stderr)
@@ -1742,6 +1878,11 @@ fn dispatch(
         }
         other => inspect(system, &other, stdout, stderr),
     }
+}
+
+/// The wall clock in seconds.
+fn unix_now(system: &dyn System) -> u64 {
+    system.now().duration_since(std::time::UNIX_EPOCH).map_or(0, |since| since.as_secs())
 }
 
 #[cfg(test)]

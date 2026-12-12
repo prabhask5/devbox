@@ -1,0 +1,250 @@
+//! `devbox sleep` on the host, and `devbox status --why`: putting the VM to sleep now through the
+//! gateway, which records the stop as the owner's, and what the gateway decided about sleep and
+//! waking in the last day.
+//!
+//! The request goes to the gateway as a file it reads every two seconds (`sleep-request.json`,
+//! like `ssh-unban.json`), and the answer comes back in its `/__devbox/status` as `sleepAsked`.
+//! The VM is never stopped here: only the gateway stops it, so that its maintenance, its records
+//! and its wake work as for an idle sleep.
+
+use std::fmt::Write as _;
+
+use serde_json::{Value, json};
+
+use super::inspect::gateway_status;
+use super::{Paths, SetupError, existing_config, fail};
+use crate::incus::Incus;
+use crate::system::System;
+use crate::time;
+
+/// The file the gateway reads a sleep request from, in the config directory.
+pub const REQUEST_FILE: &str = "sleep-request.json";
+
+/// How long `devbox sleep` waits for the gateway to say what became of the request: the
+/// maintenance before a sleep and saving a large memory both take minutes.
+pub const ANSWER_WAIT_SECS: u64 = 20 * 60;
+
+/// The VM as `devbox sleep` finds it before asking for anything.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Found {
+    /// Whether the VM runs.
+    pub running: bool,
+    /// When it was put to sleep, and by whom ("you" or ""), when it is asleep.
+    pub asleep: Option<(i64, String)>,
+    /// What keeps it awake and would be frozen: agents at work, programs in Rex terminals.
+    pub stoppers: Vec<String>,
+    /// Agents waiting for their owner: listed, and no reason not to sleep.
+    pub waiting: Vec<String>,
+    /// Why the VM cannot sleep at all (its memory does not fit in the pool), with free and
+    /// needed space.
+    pub cannot: Option<String>,
+    /// How much memory a sleep writes, in bytes; 0 when it is not saved.
+    pub memory: u64,
+}
+
+/// Looks at the VM, the pool and the gateway. Changes nothing.
+///
+/// # Errors
+///
+/// When the host is not set up, Incus cannot be asked, or the gateway does not answer.
+pub fn look(system: &dyn System, paths: &Paths) -> Result<Found, SetupError> {
+    let Some(config) = existing_config(system, paths) else {
+        return fail(format!(
+            "this host is not set up: {} is missing or not valid. On the server, `devbox up` sets it up.",
+            paths.config().display()
+        ));
+    };
+    let name = config["instance"].as_str().unwrap_or_default();
+    let incus = Incus::new(system, &paths.incus_socket);
+    let instance = match incus.instance(name) {
+        Ok(Some(instance)) => instance,
+        Ok(None) => return fail(format!("there is no VM {name}: `devbox up` makes it")),
+        Err(error) => return fail(format!("Incus could not be asked about the VM: {error}")),
+    };
+    let saves = config["sleep"]["mode"] == json!("stateful");
+    let pool = crate::pool::look(system, &incus, &instance, saves);
+    let gateway = gateway_status(system, &config);
+    let running = instance.status == "Running";
+    let last = gateway.as_ref().map_or(Value::Null, |g| g["lastStop"].clone());
+    let asleep = (!running).then(|| {
+        (
+            last["at"].as_i64().unwrap_or_default() / 1000,
+            last["by"].as_str().unwrap_or_default().to_owned(),
+        )
+    });
+    if running && gateway.is_none() {
+        return fail(
+            "the gateway does not answer, and only it puts the VM to sleep: `devbox status` says how it is",
+        );
+    }
+    let idle = gateway.as_ref().map_or(Value::Null, |g| g["idle"].clone());
+    let (stoppers, waiting) = what_runs(&idle);
+    let cannot = (running && !pool.space.fits(pool.sleep)).then(|| {
+        format!(
+            "saving its memory needs {} and the storage pool {} has {} free",
+            crate::pool::gib(pool.sleep),
+            pool.name,
+            crate::pool::gib(pool.space.free)
+        )
+    });
+    Ok(Found { running, asleep, stoppers, waiting, cannot, memory: pool.sleep })
+}
+
+/// What keeps the VM awake (it would be frozen) and the agents that wait, from the gateway's
+/// idle accounting.
+fn what_runs(idle: &Value) -> (Vec<String>, Vec<String>) {
+    let mut stoppers: Vec<String> = idle["vmBusy"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .map(str::to_owned)
+        .collect();
+    if idle["checkFailedMs"].as_u64().is_some_and(|ms| ms > 0) {
+        stoppers.push("whatever runs in the VM: it has not said lately".to_owned());
+    }
+    let waiting = idle["agents"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|agent| agent["state"] == "waiting")
+        .map(|agent| {
+            let mut line = format!(
+                "{} on {}, waiting for you",
+                agent["name"].as_str().unwrap_or("an agent"),
+                agent["terminal"].as_str().unwrap_or("?")
+            );
+            if let Some(since) = agent["waitingSince"].as_i64() {
+                let _ = write!(line, " since {} UTC", time::hh_mm(since / 1000));
+            }
+            line
+        })
+        .collect();
+    (stoppers, waiting)
+}
+
+/// Asks the gateway for a sleep: `if_idle` only when nothing would stop an idle sleep; else
+/// whatever runs, which the owner was shown. Returns the request's time, Unix ms.
+///
+/// # Errors
+///
+/// When the request cannot be written.
+pub fn ask(system: &dyn System, paths: &Paths, if_idle: bool) -> Result<i64, SetupError> {
+    let at = super::now(system).saturating_mul(1000);
+    let request = json!({"v": 1, "at": at, "force": !if_idle, "if_idle": if_idle});
+    super::ssh::write_for_gateway(system, &paths.etc.join(REQUEST_FILE), &format!("{request}\n"))?;
+    Ok(at)
+}
+
+/// What became of a request, as the gateway says it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Answer {
+    /// Still under way.
+    Sleeping,
+    /// Asleep.
+    Asleep,
+    /// Not done, and why: refused (the pool, a wake under way) or called off.
+    Not(String),
+}
+
+/// The gateway's answer to the request made at `at`; `None` while it has not read it.
+#[must_use]
+pub fn answer(system: &dyn System, paths: &Paths, at: i64) -> Option<Answer> {
+    let config = existing_config(system, paths)?;
+    let status = gateway_status(system, &config)?;
+    let asked = &status["sleepAsked"];
+    if asked["at"].as_i64() != Some(at) {
+        return None;
+    }
+    let why = asked["why"].as_str().unwrap_or_default().to_owned();
+    Some(match asked["state"].as_str() {
+        Some("asleep") => Answer::Asleep,
+        Some("refused" | "called-off") => Answer::Not(why),
+        _ => Answer::Sleeping,
+    })
+}
+
+/// How much the pool's free space has fallen since `before`, in bytes: what the sleep wrote.
+#[must_use]
+pub fn written(system: &dyn System, paths: &Paths, before: u64) -> Option<u64> {
+    let config = existing_config(system, paths)?;
+    let incus = Incus::new(system, &paths.incus_socket);
+    let instance = incus.instance(config["instance"].as_str()?).ok()??;
+    let pool = crate::pool::look(system, &incus, &instance, false);
+    Some(before.saturating_sub(pool.space.free))
+}
+
+/// Seconds since the Unix epoch, by the host's clock.
+#[must_use]
+pub fn now_secs(system: &dyn System) -> i64 {
+    super::now(system)
+}
+
+/// The pool's free space now, in bytes; `None` when it is not known.
+#[must_use]
+pub fn free(system: &dyn System, paths: &Paths) -> Option<u64> {
+    let config = existing_config(system, paths)?;
+    let incus = Incus::new(system, &paths.incus_socket);
+    let instance = incus.instance(config["instance"].as_str()?).ok()??;
+    let pool = crate::pool::look(system, &incus, &instance, false);
+    (pool.space.known != crate::pool::Known::No).then_some(pool.space.free)
+}
+
+/// What the gateway decided about sleep and waking in the last day, oldest first, from its
+/// `decisions.json`: `{"v": 1, "decisions": [{"at", "kind", "text"}]}`.
+#[must_use]
+pub fn why(system: &dyn System, paths: &Paths) -> Value {
+    let now = super::now(system).saturating_mul(1000);
+    let decisions: Vec<Value> = system
+        .read(&paths.state.join("gateway/decisions.json"))
+        .ok()
+        .and_then(|data| serde_json::from_slice::<Value>(&data).ok())
+        .and_then(|file| file["decisions"].as_array().cloned())
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|d| d["at"].as_i64().is_some_and(|at| now - at < 24 * 3600 * 1000))
+        .collect();
+    json!({"v": 1, "decisions": decisions})
+}
+
+/// The history as people read it: one line a decision, its time in UTC.
+#[must_use]
+pub fn render_why(why: &Value) -> String {
+    let decisions = why["decisions"].as_array().cloned().unwrap_or_default();
+    if decisions.is_empty() {
+        return "The gateway decided nothing about sleep or waking in the last 24 hours.\n"
+            .to_owned();
+    }
+    let mut out =
+        "What the gateway decided about sleep and waking, the last 24 hours (UTC):\n".to_owned();
+    for decision in decisions {
+        let at = decision["at"].as_i64().unwrap_or_default() / 1000;
+        let _ = writeln!(
+            out,
+            "  {}  {:<10} {}",
+            time::hh_mm(at),
+            decision["kind"].as_str().unwrap_or("?"),
+            decision["text"].as_str().unwrap_or_default()
+        );
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{json, what_runs};
+
+    #[test]
+    fn what_runs_tells_what_would_be_frozen_from_who_waits() {
+        let idle = json!({
+            "vmBusy": ["node vite (started by claude)"],
+            "agents": [
+                {"name": "claude", "terminal": "pts/2", "state": "waiting", "waitingSince": 1_790_000_460_000_i64, "keepsAwake": true},
+                {"name": "codex", "terminal": "pts/4", "state": "working", "keepsAwake": true}
+            ]
+        });
+        let (stoppers, waiting) = what_runs(&idle);
+        assert_eq!(stoppers, ["node vite (started by claude)"]);
+        assert_eq!(waiting, ["claude on pts/2, waiting for you since 14:21 UTC"]);
+    }
+}

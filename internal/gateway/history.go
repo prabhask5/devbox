@@ -93,6 +93,7 @@ func (g *Gateway) loadState() {
 	g.readState(historyFile, &g.history)
 	g.readState(lastStopFile, &g.lastStop)
 	g.readState(trafficFile, &g.traffic)
+	g.readState(decisionsFile, &g.decisions)
 }
 
 func (g *Gateway) readState(name string, into any) {

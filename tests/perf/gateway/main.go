@@ -85,7 +85,7 @@ func measure(out, binary string, idleFor time.Duration) error {
 	for range runs {
 		<-env.gateway.Sleep("perf", false)
 		began := time.Now()
-		<-env.gateway.RequestWake("perf")
+		<-env.gateway.RequestWake("perf", "the benchmark")
 		wake = append(wake, ms(time.Since(began)))
 	}
 	results["wake_overhead_ms"] = median(wake)

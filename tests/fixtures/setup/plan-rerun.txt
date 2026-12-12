@@ -16,6 +16,7 @@
  7. Host config
     up to date: /etc/devbox/devbox.toml
     up to date: /etc/devbox/gateway.toml
+    up to date: /etc/devbox/ssh-host.json
     up to date: /etc/devbox/ntfy.toml (pushes to your phone through https://ntfy.sh)
  8. Gateway
     up to date: /etc/systemd/system/devbox-gateway.service
@@ -28,9 +29,11 @@
 10. Firewall
     left to you: allow tcp 2222 from anywhere, tcp 172.18.0.1:8080 from 172.18.0.0/16
 11. From the internet
+    left to you: on your router's DHCP page ("address reservation", "static lease" or "DHCP binding"), reserve 192.168.1.20 for this server, so that the forwarding still leads to it after the router or the server restarts
     left to you: on your router's port forwarding page, forward TCP port 22 (external) to 192.168.1.20 port 2222 (this server, where the gateway listens)
     left to you: at your DNS provider: an A record for devbox.example.com with the address 203.0.113.7, DNS only (not proxied); if that address changes, a DDNS updater keeps the record current
-    then `devbox doctor` checks both from outside, and `devbox ssh status` shows the host key your computers pin
+    if the internet address on your router's status page is not 203.0.113.7, or is between 100.64.0.0 and 100.127.255.255, your provider shares one address among several homes (CGNAT) and no forwarding reaches this server: ask them for a public IPv4 address
+    the port counts as open once a connection from the internet reaches the gateway, which `devbox status` shows; `devbox doctor` checks both from outside, and `devbox ssh status` shows the host key your computers pin
 12. Monitors
     the health URL for a monitor is https://code.example.com/__devbox/health
     left to you: an Uptime Kuma push monitor "Devbox updates" (heartbeat interval 26 h); pass its URL with --kuma-updates-url, and every update reports to it
@@ -45,8 +48,7 @@ Your devbox
   SSH      devbox.example.com
   Repos    not cloned or synced: there is no GitHub token. `sudo devbox up` on a terminal asks for one
 
-  A computer   sudo devbox ssh connect      one block to paste there: then `ssh devbox`
-  The phone    sudo devbox ssh keys pair    a QR code to scan: Rex's key goes in by itself
+  A phone or a computer   sudo devbox pair   a QR code to scan, or one block to paste: its key goes in by itself
 
   The VM, in the Rex app: add a server
     Host  devbox.example.com    Port  22    User  dev

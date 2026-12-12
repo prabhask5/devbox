@@ -553,6 +553,44 @@ fn what_a_node_install_ships_with_itself_is_not_drift() {
     assert!(human.contains("(+0.1 GiB)") && !human.contains("0.0 GiB"), "{human}");
 }
 
+/// What npm leaves of a global install that stopped partway (an agent's upgrade, on the owner's
+/// VM) is removed by cleanup, and is not drift; the packages next to it stay.
+#[test]
+fn npms_leftovers_are_removed_and_not_drift() {
+    let vm = Vm::new();
+    let modules = vm.home(".local/lib/node_modules");
+    vm.answer("npm", "root -g", &format!("{}\n", modules.display()));
+    put(&modules.join("@openai/codex/package.json"), 1000);
+    put(&modules.join("opencode-ai/package.json"), 1000);
+    put(&modules.join("@openai/.codex-TQiprg2w/package.json"), 1000);
+    put(&modules.join(".opencode-ai-AbCd1234/package.json"), 1000);
+    let report = vm.clean();
+    let removed: Vec<&str> = report.npm_leftovers.iter().map(|r| r.name.as_str()).collect();
+    let (scoped, top) = (
+        modules.join("@openai/.codex-TQiprg2w").display().to_string(),
+        modules.join(".opencode-ai-AbCd1234").display().to_string(),
+    );
+    assert_eq!(removed, [top.as_str(), scoped.as_str()]);
+    assert!(
+        !modules.join("@openai/.codex-TQiprg2w").exists()
+            && !modules.join(".opencode-ai-AbCd1234").exists()
+    );
+    assert!(
+        modules.join("@openai/codex/package.json").exists()
+            && modules.join("opencode-ai/package.json").exists()
+    );
+    assert!(
+        report.drift.items.iter().all(|item| !item.name.contains("/.")),
+        "{:?}",
+        report.drift.items
+    );
+    assert!(
+        report.human().contains(&format!("removed npm leftover {scoped}")),
+        "{}",
+        report.human()
+    );
+}
+
 #[test]
 fn a_dry_run_removes_nothing_and_says_what_would_go() {
     let mut vm = Vm::new();
