@@ -10,6 +10,7 @@
 //! Spec: ARCHITECTURE.md § Setup (The commands, shared).
 
 use std::fmt;
+use std::fmt::Write as _;
 use std::io::Write;
 use std::path::PathBuf;
 use std::time::Duration;
@@ -878,6 +879,192 @@ pub fn status(front: &Front<'_>, json: bool, out: &mut dyn Write) -> Result<Done
     let report = setup::status(front.system, &options).map_err(|e| Failed::of("status", e))?;
     let _ = write!(out, "{}", shown(&report, json));
     Ok(Done::NOTHING)
+}
+
+/// `status --why`: what the gateway decided about sleep and waking in the last day, with the
+/// reason for each.
+///
+/// # Errors
+///
+/// None today; the signature matches the other commands.
+pub fn status_why(front: &Front<'_>, json: bool, out: &mut dyn Write) -> Result<Done, Failed> {
+    let why = setup::sleep::why(front.system, &paths(front));
+    let text = if json {
+        format!("{why:#}\n")
+    } else {
+        ui::current().highlight(&setup::sleep::render_why(&why))
+    };
+    let _ = write!(out, "{text}");
+    Ok(Done::NOTHING)
+}
+
+/// What `sleep` was asked: `yes` sleeps whatever runs without a question, `if_idle` only when
+/// nothing would stop an idle sleep.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct SleepAsked {
+    /// Do not ask: sleep whatever runs.
+    pub yes: bool,
+    /// Sleep only when nothing would stop an idle sleep.
+    pub if_idle: bool,
+}
+
+/// Exit code of `sleep` when the VM did not go to sleep: the owner said not now, `--if-idle`
+/// found something, or the gateway refused or called it off.
+pub const EXIT_NOT_ASLEEP: u8 = 1;
+
+/// `sleep`: puts the VM to sleep now, through the gateway, which runs the maintenance when it is
+/// due, saves the memory and records the stop as the owner's. What would be frozen (agents at
+/// work, programs in Rex terminals) is listed first, and asked about.
+///
+/// # Errors
+///
+/// When the host is not set up, or the gateway cannot be asked.
+pub fn sleep(front: &Front<'_>, asked: SleepAsked, out: &mut dyn Write) -> Result<Done, Failed> {
+    let paths = paths(front);
+    let found = setup::sleep::look(front.system, &paths).map_err(|e| Failed::of("sleep", e))?;
+    let say = |out: &mut dyn Write, text: &str| {
+        let _ = write!(out, "{}", ui::current().highlight(text));
+    };
+    if !found.running {
+        let text = match &found.asleep {
+            Some((at, by)) if *at > 0 => format!(
+                "The VM is asleep already, since {} UTC{}.\n",
+                crate::time::hh_mm(*at),
+                if by == "you" { ", put to sleep by you" } else { "" }
+            ),
+            _ => "The VM is not running: there is nothing to put to sleep.\n".to_owned(),
+        };
+        say(out, &text);
+        return Ok(Done::NOTHING);
+    }
+    if let Some(why) = &found.cannot {
+        say(
+            out,
+            &format!(
+                "✗ The VM cannot sleep now: {why}. Nothing was changed; `{} status` shows the pool.\n",
+                front.program
+            ),
+        );
+        return Ok(Done { code: EXIT_NOT_ASLEEP, changed: false });
+    }
+    let mut listed = String::new();
+    for waiting in &found.waiting {
+        let _ = writeln!(listed, "  {waiting}: it does not stop a sleep");
+    }
+    if !found.stoppers.is_empty() {
+        for stopper in &found.stoppers {
+            let _ = writeln!(listed, "  {stopper}");
+        }
+        if asked.if_idle {
+            say(
+                out,
+                &format!(
+                    "Not asleep: this keeps the VM awake, and --if-idle sleeps only when nothing does.\n{listed}"
+                ),
+            );
+            return Ok(Done { code: EXIT_NOT_ASLEEP, changed: false });
+        }
+        if !asked.yes && !sleep_anyway(front.ask, &listed) {
+            say(out, "Not now: nothing was changed.\n");
+            return Ok(Done { code: EXIT_NOT_ASLEEP, changed: false });
+        }
+    } else if !listed.is_empty() {
+        say(out, &listed);
+    }
+    let before = setup::sleep::free(front.system, &paths);
+    let at = setup::sleep::ask(front.system, &paths, asked.if_idle)
+        .map_err(|e| Failed::of("sleep", e))?;
+    let (task, answer) = wait_for_sleep(front, &paths, at, (before, found.memory));
+    match answer {
+        Some(setup::sleep::Answer::Asleep) => {
+            task.done(None);
+            let now = setup::sleep::now_secs(front.system);
+            say(
+                out,
+                &format!(
+                    "✓ asleep at {} UTC; the editor or Rex wakes it\n",
+                    crate::time::hh_mm(now)
+                ),
+            );
+            Ok(Done::CHANGED)
+        }
+        Some(setup::sleep::Answer::Not(why)) => {
+            task.fail(&why);
+            say(out, &format!("✗ The VM did not go to sleep: {why}.\n"));
+            Ok(Done { code: EXIT_NOT_ASLEEP, changed: false })
+        }
+        _ => {
+            task.fail("the gateway has not said");
+            Err(Failed::of(
+                "sleep",
+                format!(
+                    "the gateway has not said whether the VM went to sleep: `{} status` says how it stands",
+                    front.program
+                ),
+            ))
+        }
+    }
+}
+
+/// Waits for the gateway's answer to the sleep asked at `at`, showing what is written of the
+/// VM's `memory` as the pool's free space (`free` before) falls.
+fn wait_for_sleep(
+    front: &Front<'_>,
+    paths: &Paths,
+    at: i64,
+    (before, memory): (Option<u64>, u64),
+) -> (ui::Task, Option<setup::sleep::Answer>) {
+    let why = if memory > 0 {
+        format!(
+            "The gateway runs the maintenance first when it is due, then saves the VM's memory ({}) to disk",
+            crate::pool::gib(memory)
+        )
+    } else {
+        "The gateway runs the maintenance first when it is due, then stops the VM".to_owned()
+    };
+    let task = ui::current().task("Putting the VM to sleep").explain(&why);
+    for _ in 0..setup::sleep::ANSWER_WAIT_SECS {
+        front.system.sleep(Duration::from_secs(1));
+        match setup::sleep::answer(front.system, paths, at) {
+            Some(setup::sleep::Answer::Sleeping) | None => {
+                let written = before.and_then(|b| setup::sleep::written(front.system, paths, b));
+                if let Some(written) = written.filter(|w| *w > 0 && memory > 0) {
+                    task.say(&format!(
+                        "{} written of {}",
+                        crate::pool::gib(written),
+                        crate::pool::gib(memory)
+                    ));
+                }
+            }
+            Some(done) => return (task, Some(done)),
+        }
+    }
+    (task, None)
+}
+
+/// Asks whether to sleep although what is `listed` runs: "not now" unless the owner says to,
+/// and when nobody is there to answer. `devbox sleep` in the VM asks it too.
+#[must_use]
+pub fn sleep_anyway(put: ask::Put, listed: &str) -> bool {
+    let what = format!(
+        "This runs in the VM and keeps it awake:\n{listed}  sleep: sleep anyway; they are frozen and carry on when it wakes · not now: leave it awake"
+    );
+    let check = |given: &str| match given.trim().to_lowercase().as_str() {
+        "sleep" | "sleep anyway" | "s" | "y" | "yes" => Ok("sleep".to_owned()),
+        "not now" | "n" | "no" => Ok("not now".to_owned()),
+        _ => Err("answer sleep or not now".to_owned()),
+    };
+    let question = ask::Question {
+        name: "sleep",
+        title: "Sleep anyway?",
+        what: &what,
+        found: "your choice: sleep or not now",
+        value: Some("not now"),
+        skipped: None,
+        secret: false,
+        check: &check,
+    };
+    matches!(ui::current().pause(|| ask::one(put, &question, None)), ask::Answer::Value(answer) if answer == "sleep")
 }
 
 /// The checks of a doctor's report that failed or warn and that devbox can fix itself.

@@ -587,9 +587,28 @@ func (d *wakeDisplay) failed(reason string) {
 	_ = d.channel.Close()
 }
 
+// who is the name the session's key was paired under, or its fingerprint.
+func (s *sshSession) who() string {
+	if name := s.server.keys.name(s.fingerprint); name != "" {
+		return name
+	}
+	return s.fingerprint
+}
+
+// wakeCause is what the history and the awake page say began a wake from this login: the
+// Rex app reconnecting, by itself in the background too, or another SSH client, with the name
+// its key was paired under.
+func (s *sshSession) wakeCause() string {
+	name := s.who()
+	if strings.Contains(strings.ToLower(string(s.client.ClientVersion())), "rex") {
+		return "Rex (" + name + ") reconnected"
+	}
+	return "an SSH login (" + name + ")"
+}
+
 // wait wakes the VM and waits until its SSH server answers, drawing the wake for the client.
 func (s *sshSession) wait(ctx context.Context) error {
-	s.g.RequestWake("ssh")
+	s.g.RequestWake("ssh", s.wakeCause())
 	started := s.g.now()
 	timeout := 180 * time.Second
 	if settings := s.g.settings(); settings != nil && settings.wakeTimeout > 0 {
@@ -741,7 +760,7 @@ func (s *sshSession) clientChannel(asked ssh.NewChannel) {
 			_ = opened.Close()
 			return
 		}
-		pipe(s.g, channel, requests, opened, openedRequests, activityOf(asked.ChannelType()), false)
+		pipe(s.g, channel, requests, opened, openedRequests, activityOf(asked.ChannelType()), false, s.who())
 		return
 	}
 
@@ -834,7 +853,7 @@ func (s *sshSession) clientChannel(asked ssh.NewChannel) {
 			return
 		}
 	}
-	pipe(s.g, channel, requests, opened, openedRequests, activityOf(asked.ChannelType()), waiting.hasPty())
+	pipe(s.g, channel, requests, opened, openedRequests, activityOf(asked.ChannelType()), waiting.hasPty(), s.who())
 }
 
 // upstreamChannel relays a channel the VM opens: a forwarded connection, the agent.
@@ -850,7 +869,7 @@ func (s *sshSession) upstreamChannel(asked ssh.NewChannel) {
 		return
 	}
 	// What the VM sends the client is not the client's input: nothing to count.
-	pipe(s.g, opened, openedRequests, channel, requests, notActivity, false)
+	pipe(s.g, opened, openedRequests, channel, requests, notActivity, false, "")
 }
 
 // reject refuses a channel with the reason the other side gave.
@@ -894,6 +913,7 @@ type counted struct {
 	g        *Gateway
 	kind     activity
 	terminal *atomic.Bool // for terminalInput: the session asked for a pty
+	who      string       // whose session, for the cause of the countdown's restart
 }
 
 func (c counted) Write(p []byte) (int, error) {
@@ -902,7 +922,7 @@ func (c counted) Write(p []byte) (int, error) {
 	case c.kind == bulkInput:
 		c.g.minuteBytes.Add(int64(n))
 	case c.kind == terminalInput && c.terminal.Load() && n > 0:
-		c.g.markActivity()
+		c.g.markActivity(ActivitySSHVM, "typing in a terminal of the VM ("+c.who+")")
 	}
 	return n, err
 }
@@ -920,12 +940,14 @@ func activityOf(channelType string) activity {
 
 // pipe copies a channel between the client's side and the VM's side (or the host's) until both
 // directions are over: data, standard error, requests, the end of input and the close.
-func pipe(g *Gateway, client ssh.Channel, clientRequests <-chan *ssh.Request, vm ssh.Channel, vmRequests <-chan *ssh.Request, kind activity, pty bool) {
+//
+// who names whose session it is, for the cause of the idle countdown's restart.
+func pipe(g *Gateway, client ssh.Channel, clientRequests <-chan *ssh.Request, vm ssh.Channel, vmRequests <-chan *ssh.Request, kind activity, pty bool, who string) {
 	terminal := &atomic.Bool{}
 	terminal.Store(pty)
 	var toVM io.Writer = vm
 	if kind != notActivity {
-		toVM = counted{to: vm, g: g, kind: kind, terminal: terminal}
+		toVM = counted{to: vm, g: g, kind: kind, terminal: terminal, who: who}
 	}
 	// The VM answers a request before it sends what follows from it (the exit status of a
 	// command that is over at once, the close): the client must get them in that order too.

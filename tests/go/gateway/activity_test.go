@@ -1,0 +1,371 @@
+package gateway_test
+
+import (
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"golang.org/x/crypto/ssh"
+
+	"github.com/prabhask5/devbox/internal/gateway"
+)
+
+// ARCHITECTURE.md § Gateway, Why it is awake: what restarts the idle countdown, what never does,
+// and what the gateway says about each restart and each decision about sleep and waking.
+
+// gatewayIdle is the gateway's own idle time, as /__devbox/status says it now.
+func (h *harness) gatewayIdle() int {
+	h.t.Helper()
+	status := h.status()
+	if status.Idle == nil {
+		h.t.Fatal("no idle report")
+	}
+	return status.Idle.GatewayIdleMs
+}
+
+// settled waits for the requests just made to have been counted, if they count: two polls.
+func settled() { time.Sleep(60 * time.Millisecond) }
+
+func TestWhatABrowserFetchesByItselfNeverCountsWhateverItsPath(t *testing.T) {
+	h := start(t, withFakeClock())
+	h.awake()
+	owner := cookie(signedCookie(t, h.clock.Now().Add(24*time.Hour)))
+	const worker = "/_static/out/browser/serviceWorker.js"
+	h.clock.Advance(5 * time.Minute)
+	for _, by := range []requestOption{
+		header("Service-Worker", "script"),
+		header("Sec-Fetch-Dest", "serviceworker"),
+		header("Sec-Fetch-Dest", "sharedworker"),
+		header("Sec-Fetch-Dest", "manifest"),
+		header("Sec-Fetch-Dest", "empty"),
+	} {
+		if resp := h.get(codeHost, worker, owner, by); resp.code != 200 {
+			t.Fatalf("HTTP %d", resp.code)
+		}
+	}
+	settled()
+	if got := h.gatewayIdle(); got != 5*60000 {
+		t.Errorf("what the browser fetched by itself restarted the countdown: idle %d ms", got)
+	}
+	// The same path, asked for by a person, counts.
+	h.get(codeHost, worker, owner)
+	settled()
+	if got := h.gatewayIdle(); got != 0 {
+		t.Errorf("a request of the owner did not count: idle %d ms", got)
+	}
+	cause := h.status().Idle.LastActivity
+	if cause == nil || cause.Kind != gateway.ActivityEditor || cause.Detail != "editor: GET "+worker {
+		t.Errorf("the cause: %+v", cause)
+	}
+	if !strings.Contains(h.logs.String(), "idle countdown restarted: editor: GET "+worker) {
+		t.Errorf("the journal does not say why the countdown restarted:\n%s", h.logs)
+	}
+}
+
+func TestRequestsOfSomeoneNotLoggedInAreNeverActivity(t *testing.T) {
+	h := start(t, withFakeClock(), withConfig("[sleep]\nidle = \"15m\"\nmin_up = \"0s\""))
+	h.awake()
+	// An internet scanner, a crawler, a link preview: every 30 s for 15 minutes.
+	for step := 1; step <= 29; step++ {
+		h.clock.Advance(30 * time.Second)
+		h.get(codeHost, "/", page)
+		h.get(codeHost, "/stable-FAKE/static/x.js")
+		if step%10 == 0 {
+			settled()
+			if got := h.gatewayIdle(); got != step*30000 {
+				t.Fatalf("after %d anonymous requests the gateway has been idle %d ms", step, got)
+			}
+		}
+	}
+	h.clock.Advance(30 * time.Second)
+	eventually(t, "the VM to sleep on time", h.asleep)
+}
+
+func TestTheGatewaysOwnPagesAreNeverActivity(t *testing.T) {
+	h := start(t, withFakeClock())
+	h.awake()
+	owner := cookie(signedCookie(t, h.clock.Now().Add(24*time.Hour)))
+	h.advance(7 * time.Minute)
+	for _, path := range []string{"/__devbox/awake", "/__devbox/status", "/__devbox/health", "/__devbox/history"} {
+		if resp := h.get(codeHost, path, owner, page); resp.code != 200 {
+			t.Fatalf("%s: HTTP %d", path, resp.code)
+		}
+	}
+	settled()
+	if got := h.gatewayIdle(); got != 7*60000 {
+		t.Errorf("the gateway's own pages restarted the countdown: idle %d ms", got)
+	}
+}
+
+func TestTheStatusSaysTheCountdownAsOfNowNotAsOfTheLastPoll(t *testing.T) {
+	h := start(t, withFakeClock(), withTimings(func(t *gateway.Timings) { t.Poll = time.Hour }))
+	h.awake()
+	h.clock.Advance(4 * time.Minute)
+	idle := h.status().Idle
+	if idle.GatewayIdleMs != 4*60000 || idle.IdleMs != 4*60000 {
+		t.Errorf("between polls: %+v", idle)
+	}
+	if idle.SleepsAt == nil || *idle.SleepsAt != int(h.clock.Now().Add(11*time.Minute).UnixMilli()) {
+		t.Errorf("when it sleeps: %v", idle.SleepsAt)
+	}
+}
+
+func TestAPageLoadNobodyMayBeLookingAtDoesNotWakeTheVM(t *testing.T) {
+	h := start(t, stoppedVM(true))
+	owner := cookie(signedCookie(t, time.Now().Add(24*time.Hour)))
+	// A browser restoring its tabs, a phone reloading one in the background: a navigation the
+	// user did not begin.
+	resp := h.get(codeHost, "/", page, owner, header("Sec-Fetch-Mode", "navigate"), header("Sec-Fetch-Dest", "document"))
+	boot := resp.boot(t)
+	if boot["askWake"] != true || boot["needsAuth"] != false {
+		t.Errorf("the boot screen: %v", boot)
+	}
+	never(t, "a wake for a page nobody may be looking at", func() bool { return h.status().Phase == gateway.PhaseWaking })
+	// The owner opens it: a wake, and what began it is on record.
+	h.get(codeHost, "/", page, owner, header("Sec-Fetch-Mode", "navigate"), header("Sec-Fetch-User", "?1"))
+	wake := h.wakeDone()
+	if wake.Cause != "the editor ("+codeHost+")" || wake.Reason != "page load "+codeHost {
+		t.Errorf("the wake: cause %q, reason %q", wake.Cause, wake.Reason)
+	}
+}
+
+// decisionsOf is /__devbox/history's decisions.
+func (h *harness) decisions() []gateway.Decision {
+	h.t.Helper()
+	resp := h.get(codeHost, "/__devbox/history", cookie(signedCookie(h.t, h.now().Add(24*time.Hour))))
+	var history struct {
+		Decisions []gateway.Decision `json:"decisions"`
+	}
+	resp.json(h.t, &history)
+	return history.Decisions
+}
+
+func hasDecision(decisions []gateway.Decision, kind, text string) bool {
+	for _, decision := range decisions {
+		if decision.Kind == kind && strings.Contains(decision.Text, text) {
+			return true
+		}
+	}
+	return false
+}
+
+func TestEverySleepAndWakeDecisionIsInTheJournalAndTheHistory(t *testing.T) {
+	h := start(t, withFakeClock(), withConfig("[sleep]\nidle = \"15m\"\nmin_up = \"0s\""))
+	h.awake()
+	h.clock.Advance(15 * time.Minute)
+	h.stopRecorded()
+	<-h.gw.RequestWake("ssh", "Rex (iPhone) reconnected")
+	h.wakeDone()
+
+	want := []struct{ kind, text string }{
+		{gateway.DecisionCheck, "nothing keeps the VM awake"},
+		{gateway.DecisionSleep, "going to sleep: idle 15m"},
+		{gateway.DecisionMaintain, "the maintenance before the sleep is not due"},
+		{gateway.DecisionSlept, "asleep (stateful): idle 15m"},
+		{gateway.DecisionWake, "waking: Rex (iPhone) reconnected"},
+		{gateway.DecisionWake, "awake: Rex (iPhone) reconnected"},
+	}
+	decisions := h.decisions()
+	journal := h.logs.String()
+	for _, w := range want {
+		if !hasDecision(decisions, w.kind, w.text) {
+			t.Errorf("no %s decision %q in %+v", w.kind, w.text, decisions)
+		}
+		if !strings.Contains(journal, "decision: "+w.text) {
+			t.Errorf("no journal line for %q", w.text)
+		}
+	}
+	// Kept across a restart of the gateway.
+	data, err := os.ReadFile(filepath.Join(h.stateDir, "decisions.json"))
+	if err != nil || !strings.Contains(string(data), "Rex (iPhone) reconnected") {
+		t.Errorf("decisions.json: %s %v", data, err)
+	}
+}
+
+func TestEveryPlaceSaysAsleepAfterASleepAndAwakeAfterAStartByHand(t *testing.T) {
+	h := start(t, withFakeClock())
+	h.awake()
+	if status, health := h.status(), h.health(); status.State != gateway.StateAwake || health.State != gateway.StateAwake {
+		t.Errorf("awake: %s and %s", status.State, health.State)
+	}
+	<-h.gw.Sleep("test", false)
+	if status, health := h.status(), h.health(); status.State != gateway.StateAsleep || health.State != gateway.StateAsleep {
+		t.Errorf("after a sleep: %s and %s", status.State, health.State)
+	}
+	// `incus start` by hand.
+	h.incus.SetInstance("devbox", "Running", false)
+	h.advance(time.Second)
+	eventually(t, "the gateway to see it awake", func() bool {
+		return h.status().State == gateway.StateAwake && h.health().State == gateway.StateAwake
+	})
+	if !strings.Contains(h.logs.String(), "the VM was started outside the gateway") {
+		t.Errorf("the journal does not say the VM was started outside the gateway:\n%s", h.logs)
+	}
+	if !hasDecision(h.decisions(), gateway.DecisionStarted, "started outside the gateway") {
+		t.Errorf("decisions: %+v", h.decisions())
+	}
+}
+
+func TestDevboxSleepOnTheHostPutsTheVMToSleepAsYours(t *testing.T) {
+	h := start(t, withFakeClock())
+	h.awake()
+	request := gateway.SleepRequest{V: 1, At: h.clock.Now().UnixMilli(), Force: true}
+	data, _ := json.Marshal(request)
+	h.writeFile(filepath.Join(h.configDir, gateway.SleepRequestFile), string(data), 0o644)
+	stop := h.stopRecorded()
+	if stop.By != "you" || stop.Reason != "put to sleep by you" {
+		t.Errorf("the stop: %+v", stop)
+	}
+	if asked := h.status().SleepAsked; asked == nil || asked.State != "asleep" || asked.At != request.At {
+		t.Errorf("the answer: %+v", asked)
+	}
+	// Asked again, asleep already: refused, with why, and nothing changes.
+	request.At += 1000
+	data, _ = json.Marshal(request)
+	h.writeFile(filepath.Join(h.configDir, gateway.SleepRequestFile), string(data), 0o644)
+	eventually(t, "the second request to be answered", func() bool {
+		asked := h.status().SleepAsked
+		return asked != nil && asked.At == request.At && asked.State == "refused" && asked.Why == "the VM is not awake"
+	})
+}
+
+func TestTheFixtureOfASleepRequestIsReadAsTheCLIWritesIt(t *testing.T) {
+	var request gateway.SleepRequest
+	if err := json.Unmarshal([]byte(readContract(t, "sleep-request.json")), &request); err != nil {
+		t.Fatal(err)
+	}
+	if request.V != 1 || request.At != 1790000000000 || !request.Force || request.IfIdle {
+		t.Errorf("sleep-request.json: %+v", request)
+	}
+}
+
+func TestRefusedSSHConnectionsAreNeverActivity(t *testing.T) {
+	h := start(t, withFakeClock())
+	h.awake()
+	h.clock.Advance(10 * time.Minute)
+	stranger, _ := newKey(t)
+	for range 100 {
+		// Once: the harness's h.ssh retries a refusal for two seconds.
+		if client, err := ssh.Dial("tcp", h.sshAddr, h.clientConfig("dev", stranger)); err == nil {
+			_ = client.Close()
+			t.Fatal("a key nobody paired logged in")
+		}
+	}
+	settled()
+	if got := h.gatewayIdle(); got != 10*60000 {
+		t.Errorf("refused connections restarted the countdown: idle %d ms", got)
+	}
+}
+
+func TestTheSafetyNetTellsThePhoneOnceADayWhenNobodyIsThere(t *testing.T) {
+	n := newNtfy(t)
+	h := start(t, withFakeClock(), withNtfy(n))
+	r := h.runs(readContract(t, "busy.busy.json"))
+	h.awake()
+	safety := func() []string {
+		var said []string
+		for _, push := range n.got() {
+			if strings.Contains(push, "with nobody connected") {
+				said = append(said, push)
+			}
+		}
+		return said
+	}
+	h.checked(r)
+	h.advance(5*time.Hour + 59*time.Minute)
+	h.checked(r)
+	if got := safety(); len(got) != 0 {
+		t.Fatalf("before six hours: %v", got)
+	}
+	h.advance(time.Minute)
+	h.checked(r)
+	eventually(t, "the push", func() bool { return len(safety()) == 1 })
+	if got := safety()[0]; !strings.Contains(got, "Click: https://"+codeHost+"/__devbox/awake") || !strings.Contains(got, "claude on pts/3") {
+		t.Errorf("the push: %s", got)
+	}
+	h.advance(23 * time.Hour)
+	h.checked(r)
+	never(t, "a second push the same day", func() bool { return len(safety()) > 1 })
+	h.advance(time.Hour)
+	h.checked(r)
+	eventually(t, "the next day's push", func() bool { return len(safety()) == 2 })
+}
+
+func TestAWakeOverSSHSaysWhoseConnectionWokeIt(t *testing.T) {
+	for _, c := range []struct{ client, cause string }{
+		{"SSH-2.0-rex_1.0.1", "Rex (laptop) reconnected"},
+		{"SSH-2.0-OpenSSH_9.6", "an SSH login (laptop)"},
+	} {
+		t.Run(c.client, func(t *testing.T) {
+			h := start(t, stoppedVM(true))
+			config := h.clientConfig(vmUser, h.pair())
+			config.ClientVersion = c.client
+			var client *ssh.Client
+			eventually(t, "a login", func() bool {
+				var err error
+				client, err = ssh.Dial("tcp", h.sshAddr, config)
+				return err == nil
+			})
+			defer client.Close()
+			session, err := client.NewSession()
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer session.Close()
+			_ = session.Start("true")
+			if wake := h.wakeDone(); wake.Cause != c.cause || wake.Reason != "ssh" {
+				t.Errorf("the wake: cause %q, reason %q", wake.Cause, wake.Reason)
+			}
+			if !hasDecision(h.decisions(), gateway.DecisionWake, "waking: "+c.cause) {
+				t.Errorf("decisions: %+v", h.decisions())
+			}
+		})
+	}
+}
+
+func TestDevboxSleepInTheVMReachesTheGatewayThroughBusy(t *testing.T) {
+	h := start(t, withFakeClock())
+	// Something runs, which the owner was shown and said to sleep anyway.
+	busy := strings.Replace(busyWith(programJSON("1-1", "node vite", "pts/2", "")), `"v":1}`,
+		`"sleep_request":{"at":`+strconv.FormatInt(h.clock.Now().UnixMilli(), 10)+`,"force":true,"if_idle":false,"v":1},"v":1}`, 1)
+	h.runs(busy)
+	h.awake()
+	stop := h.stopRecorded()
+	if stop.By != "you" || stop.Reason != "put to sleep by you" {
+		t.Errorf("the stop: %+v", stop)
+	}
+}
+
+func TestAnOlderDevboxInTheVMIsAskedAsBefore(t *testing.T) {
+	h := start(t, withFakeClock(), withConfig("[sleep]\nidle = \"15m\"\nmin_up = \"0s\""))
+	var asked []string
+	var mu sync.Mutex
+	h.program(".local/bin/devbox", func(args []string) (string, uint32) {
+		mu.Lock()
+		defer mu.Unlock()
+		asked = append(asked, strings.Join(args, " "))
+		if args[0] != "busy" {
+			return "", 0
+		}
+		for _, arg := range args {
+			if arg == "--idle-secs" {
+				return "error: unexpected argument '--idle-secs' found\n", 2 // clap's usage error
+			}
+		}
+		return readContract(t, "busy.busy.json"), 0
+	})
+	h.awake()
+	h.clock.Advance(16 * time.Minute)
+	never(t, "sleeping while an agent runs", h.asleep)
+	mu.Lock()
+	defer mu.Unlock()
+	joined := strings.Join(asked, "\n")
+	if !strings.Contains(joined, "busy --json --idle-secs 900") || !strings.Contains(joined, "busy --json\n") {
+		t.Errorf("asked: %s", joined)
+	}
+}

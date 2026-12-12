@@ -15,6 +15,7 @@ pub mod clean;
 pub mod docker_proxy;
 pub mod elevate;
 pub mod maintain;
+pub mod sleep;
 pub mod wake;
 
 use clap::{Args, Parser, Subcommand, ValueEnum};
@@ -74,6 +75,19 @@ enum Command {
         /// Print it as JSON
         #[arg(long)]
         json: bool,
+        /// Show instead what the gateway decided about sleep and waking in the last 24 hours,
+        /// with the reason for each
+        #[arg(long)]
+        why: bool,
+    },
+    /// Put the VM to sleep now, its memory saved; the editor or Rex wakes it
+    Sleep {
+        /// Do not ask when an agent is at work or a program runs: sleep anyway
+        #[arg(long, conflicts_with = "if_idle")]
+        yes: bool,
+        /// Sleep only when nothing would stop an idle sleep
+        #[arg(long)]
+        if_idle: bool,
     },
     /// Run every check and print the fix for each failure
     Doctor {
@@ -568,8 +582,10 @@ impl Command {
                 "Stopping",
                 Some("Asking the program to end, and ending it after five seconds if it has not"),
             ),
-            // `ssh` reads keys from the terminal and has a task of its own where it waits.
+            // `ssh` reads keys from the terminal and has a task of its own where it waits; so does
+            // `sleep`, after its question.
             Self::Ssh { .. }
+            | Self::Sleep { .. }
             | Self::Pair { .. }
             | Self::Password { .. }
             | Self::Sync { .. }
@@ -1164,6 +1180,11 @@ fn busy(
         if !problems.is_empty() {
             answer["problems"] = serde_json::json!(problems);
         }
+        // A sleep `devbox sleep` asked for here: the gateway reads it from this answer.
+        let now_ms = i64::try_from(unix_now(system)).unwrap_or(0).saturating_mul(1000);
+        if let Some(request) = sleep::request(system, &options.state_dir, now_ms) {
+            answer["sleep_request"] = request;
+        }
         writeln!(stdout, "{answer}")
     } else {
         write!(stdout, "{}", found.human_at(unix_now(system)))
@@ -1500,7 +1521,11 @@ fn inspect(
     let ask = |question: &str, secret: bool| commands::ask_on_terminal(system, question, secret);
     let front = front(system, &ask);
     let done = match command {
-        Command::Status { json } => commands::status(&front, *json, stdout),
+        Command::Status { json, why: false } => commands::status(&front, *json, stdout),
+        Command::Status { json, why: true } => commands::status_why(&front, *json, stdout),
+        Command::Sleep { yes, if_idle } => {
+            commands::sleep(&front, commands::SleepAsked { yes: *yes, if_idle: *if_idle }, stdout)
+        }
         Command::Doctor { json, fix: false } => commands::doctor(&front, *json, stdout),
         Command::Doctor { fix: true, .. } => commands::doctor_fix(&front, stdout),
         Command::Ssh { command } => match command {
@@ -1757,7 +1782,14 @@ fn dispatch(
         }
         Command::Sync { list: true, json, .. } => list_repos(system, json, stdout, stderr),
         Command::Sync { json, repo, .. } => sync(system, json, repo, stdout, stderr),
-        Command::Status { json } if in_vm(system) => vm_status(system, json, stdout, stderr),
+        Command::Status { json, .. } if in_vm(system) => vm_status(system, json, stdout, stderr),
+        Command::Sleep { yes, if_idle } if in_vm(system) => {
+            let options = busy_options(system, manifest(system, stderr).idle);
+            let ask =
+                |question: &str, secret: bool| commands::ask_on_terminal(system, question, secret);
+            let now = unix_now(system);
+            sleep::run(system, &options, (yes, if_idle), now, &ask, stdout, stderr)
+        }
         Command::Busy { json, idle_secs } => busy(system, (json, idle_secs), stdout, stderr),
         Command::Awake { action, lines } => {
             let options = busy_options(system, manifest(system, stderr).idle);

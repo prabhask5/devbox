@@ -170,7 +170,8 @@ func (s *sshServer) hostChannel(upstream ssh.Conn, asked ssh.NewChannel) {
 		_ = opened.Close()
 		return
 	}
-	pipe(s.g, channel, hostRequests(requests), opened, openedRequests, notActivity, false)
+	// The server's own shell is never the VM's activity: typing in it restarts nothing.
+	pipe(s.g, channel, hostRequests(requests), opened, openedRequests, notActivity, false, "")
 }
 
 // hostRequests passes a session's requests on, except the agent's (auth-agent-req@openssh.com),

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -56,13 +57,24 @@ func (g *Gateway) askVM(ctx context.Context) (*BusyReport, error) {
 	defer cancel()
 	var report *BusyReport
 	var unread error
-	err := g.runInVM(probe, vmBusy, func(data []byte) {
+	read := func(data []byte) {
 		if parsed, err := ParseBusy(data); err == nil {
 			report = parsed
 		} else {
 			unread = err
 		}
-	})
+	}
+	command := vmBusy
+	if s := g.settings(); s != nil && s.idle > 0 {
+		command += " --idle-secs " + strconv.Itoa(int(s.idle.Seconds()))
+	}
+	err := g.runInVM(probe, command, read)
+	var refused *vmError
+	if errors.As(err, &refused) && refused.code == 2 && command != vmBusy {
+		// A devbox in the VM older than this gateway does not know --idle-secs (until the next
+		// wake brings this release): ask it as it was asked before.
+		err = g.runInVM(probe, vmBusy, read)
+	}
 	switch {
 	case errors.Is(err, context.DeadlineExceeded):
 		return nil, fmt.Errorf("no answer in %s", waited(4*g.t.ProbeTimeout))
@@ -116,6 +128,20 @@ func (g *Gateway) checkBusy(ctx context.Context) bool {
 		g.log.Info("sleep: the VM says again what runs", "after", g.now().Sub(b.failedAt).Round(time.Second).String())
 	}
 	b.last, b.err, b.failedAt = report, nil, time.Time{}
+	found := "nothing keeps the VM awake"
+	if report.Busy {
+		found = "keeps the VM awake: " + strings.Join(b.reasons(), ", ")
+		g.noteActivity(g.now(), ActivityVMProgram, "in the VM: "+strings.Join(b.reasons(), ", "))
+	}
+	if found != g.found {
+		g.decide(DecisionCheck, found)
+		g.found = found
+	}
+	if report.SleepRequest != nil {
+		request := *report.SleepRequest
+		request.V = 1
+		go g.askedToSleep(request)
+	}
 	if report.Busy {
 		b.idleSince = time.Time{}
 		return false
@@ -128,8 +154,10 @@ func (g *Gateway) checkBusy(ctx context.Context) bool {
 
 // stillIdle asks the VM one last time before an idle sleep stops it. When something runs, when
 // it does not answer, or when the owner was active meanwhile, it ends the sleep and returns false.
-func (g *Gateway) stillIdle(ctx context.Context, done chan struct{}) bool {
-	idle := g.checkBusy(ctx)
+// A sleep the owner asked for is not called off by their own activity (typing `devbox sleep`
+// is some), and one forced is called off only by a wake.
+func (g *Gateway) stillIdle(ctx context.Context, done chan struct{}, asked, force bool) bool {
+	idle := force || g.checkBusy(ctx)
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	s := g.settings()
@@ -141,12 +169,17 @@ func (g *Gateway) stillIdle(ctx context.Context, done chan struct{}) bool {
 		why = "running: " + strings.Join(g.vmBusy.reasons(), ", ")
 	case g.wakeDone != nil:
 		why = "the owner arrived"
-	case s != nil && g.now().Sub(time.UnixMilli(g.lastActivity.Load())) < s.idle:
+	case !asked && s != nil && g.now().Sub(time.UnixMilli(g.lastActivity.Load())) < s.idle:
 		why = "the owner is active"
+		if cause := g.lastCause(); cause != nil {
+			why += " (" + cause.Detail + ")"
+		}
 	default:
 		return true
 	}
 	g.log.Info("sleep: called off", "why", why)
+	g.decide(DecisionCalledOff, "sleep called off: "+why)
+	g.answerAsk("called-off", why)
 	g.phase, g.stopDone = PhaseIdle, nil
 	g.transitions++
 	g.publishLocked()
@@ -190,7 +223,7 @@ func (g *Gateway) alertAwake(s *settings, now time.Time, gatewayIdle time.Durati
 	if b.last != nil {
 		for _, program := range b.last.Programs {
 			working = working || program.working(s.idle)
-			if !program.Kept {
+			if !program.Kept && program.keepsAwake() {
 				left = append(left, program)
 			}
 		}
@@ -225,14 +258,56 @@ func (g *Gateway) alertAwake(s *settings, now time.Time, gatewayIdle time.Durati
 	})
 }
 
+// safetyNet tells the phone, at most once a day, when the VM has been awake for 6 hours with
+// nobody connected (no session of the VM, no editor): whatever keeps it awake that devbox cannot
+// tell from work. The caller holds mu.
+func (g *Gateway) safetyNet(s *settings, now time.Time) {
+	if s.ntfy == nil || g.phase != PhaseIdle || g.vm != VMRunning || g.upSince.IsZero() {
+		return
+	}
+	since := g.presenceAt
+	if since.Before(g.upSince) {
+		since = g.upSince
+	}
+	if now.Sub(since) < safetyAfter || !g.safetyTold.IsZero() && now.Sub(g.safetyTold) < safetyAgain {
+		return
+	}
+	g.safetyTold = now
+	what := "nothing devbox can name"
+	if reasons := g.vmBusy.reasons(); len(reasons) > 0 {
+		what = strings.Join(reasons, ", ")
+	} else if cause := g.lastCause(); cause != nil {
+		what = cause.Detail
+	}
+	page := ""
+	if host := s.host.HTTP.Host; host != nil {
+		page = "https://" + *host + awakePath
+	}
+	g.decide(DecisionCheck, "awake "+ago(int64(now.Sub(since).Seconds()))+" with nobody connected; the phone was told: "+what)
+	g.sendPush(s.ntfy, push{
+		title:    "devbox has been awake " + waited(now.Sub(since)) + " with nobody connected",
+		body:     "What keeps it awake: " + what + "\nTap to see it and stop it.",
+		priority: 3, tags: []string{"zzz"}, click: page,
+	})
+}
+
+// The safety net: awake this long with nobody connected is said, at most this often.
+const (
+	safetyAfter = 6 * time.Hour
+	safetyAgain = 24 * time.Hour
+)
+
 // summary is the program in one line of an alert.
 func (p Program) summary() string {
 	line := p.Name
 	if p.Dir != "" {
 		line += " (" + p.Dir + ")"
 	}
-	if p.Agent && p.QuietSecs != nil {
+	if p.Agent && p.QuietSecs != nil && p.State != "working" {
 		return line + ", waiting for you for " + ago(*p.QuietSecs)
+	}
+	if p.Agent && p.Doing != "" {
+		return line + ", at work: running " + p.Doing
 	}
 	return line + ", running for " + ago(p.AgeSecs)
 }

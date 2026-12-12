@@ -125,6 +125,7 @@ func (s *SyncState) snapshot() *SyncState {
 
 // Wake is one wake, in progress or finished.
 type Wake struct {
+	Cause       string       `json:"cause,omitempty"` // what began it, for people: "Rex (iPhone) reconnected", "the editor (code.example.com)"
 	Current     *WakePhaseID `json:"current,omitempty"`
 	Done        bool         `json:"done"`
 	Error       *string      `json:"error,omitempty"`
@@ -138,20 +139,34 @@ type Wake struct {
 	Sync        *SyncState   `json:"sync,omitempty"`
 }
 
-// Idle is the idle accounting of the last poll while the VM runs, in ms.
+// Idle is the idle accounting while the VM runs, in ms, as of when it is asked.
 type Idle struct {
-	CheckFailedMs int      `json:"checkFailedMs,omitempty"` // how long `devbox busy` has not answered; the VM stays awake meanwhile
-	GatewayIdleMs int      `json:"gatewayIdleMs"`
-	IdleMs        int      `json:"idleMs"`
-	LimitMs       int      `json:"limitMs"`
-	VMBusy        []string `json:"vmBusy,omitempty"`   // what `devbox busy` last said keeps the VM awake
-	VMIdleMs      *int     `json:"vmIdleMs,omitempty"` // how long every `devbox busy` has found nothing running; absent when the VM did not answer
+	Agents        []AgentNow     `json:"agents,omitempty"`        // each agent in the VM, at work or waiting, as `devbox busy` last said
+	CheckFailedMs int            `json:"checkFailedMs,omitempty"` // how long `devbox busy` has not answered; the VM stays awake meanwhile
+	GatewayIdleMs int            `json:"gatewayIdleMs"`
+	IdleMs        int            `json:"idleMs"`
+	LastActivity  *ActivityCause `json:"lastActivity,omitempty"` // what last restarted the countdown
+	LimitMs       int            `json:"limitMs"`
+	SleepsAt      *int           `json:"sleepsAt,omitempty"` // when it sleeps if nothing changes, Unix ms; absent when it does not
+	VMBusy        []string       `json:"vmBusy,omitempty"`   // what `devbox busy` last said keeps the VM awake
+	VMIdleMs      *int           `json:"vmIdleMs,omitempty"` // how long every `devbox busy` has found nothing running; absent when the VM did not answer
+}
+
+// AgentNow is one agent in the VM, as `devbox busy` last said.
+type AgentNow struct {
+	Doing        string `json:"doing,omitempty"` // what it runs, when at work: "cargo test"
+	KeepsAwake   bool   `json:"keepsAwake"`
+	Name         string `json:"name"`
+	State        string `json:"state"`                  // "working" or "waiting"
+	Terminal     string `json:"terminal"`               // "pts/2"
+	WaitingSince *int   `json:"waitingSince,omitempty"` // Unix ms, by the gateway's clock, when waiting
 }
 
 // LastStop is the last time the VM was put to sleep.
 type LastStop struct {
-	At     int    `json:"at"`   // Unix ms
-	Mode   string `json:"mode"` // stateful, shutdown, or shutdown (stateful failed)
+	At     int    `json:"at"`           // Unix ms
+	By     string `json:"by,omitempty"` // "you" when `devbox sleep` asked for it
+	Mode   string `json:"mode"`         // stateful, shutdown, or shutdown (stateful failed)
 	Ms     int    `json:"ms"`
 	Reason string `json:"reason"`
 }
@@ -171,7 +186,9 @@ type Status struct {
 	Phase      Phase           `json:"phase"`
 	Pool       *Pool           `json:"pool,omitempty"` // the storage pool under the VM, once Incus has been asked
 	ServerNow  int             `json:"serverNow"`
+	SleepAsked *SleepAnswer    `json:"sleepAsked,omitempty"` // what became of the last sleep `devbox sleep` asked for
 	SSH        *SSHStats       `json:"ssh,omitempty"`
+	State      string          `json:"state"`               // asleep, stopped, waking or awake: the same word everywhere
 	HostShell  *HostShellStats `json:"hostShell,omitempty"` // only while the host shell is on
 	Typical    Typical         `json:"typical"`
 	V          int             `json:"v"`
@@ -218,10 +235,19 @@ type Health struct {
 	CheckedAt int      `json:"checkedAt"`
 	Phase     Phase    `json:"phase"`
 	Problems  []string `json:"problems"`
+	State     string   `json:"state"` // asleep, stopped, waking or awake, as /__devbox/status says
 	Status    string   `json:"status"`
 	V         int      `json:"v"`
 	VM        VMState  `json:"vm"`
 }
+
+// The words of Status.State and Health.State.
+const (
+	StateAsleep  = "asleep"  // stopped with its memory saved
+	StateStopped = "stopped" // stopped: it boots fresh
+	StateWaking  = "waking"
+	StateAwake   = "awake"
+)
 
 // The values of Health.Status.
 const (

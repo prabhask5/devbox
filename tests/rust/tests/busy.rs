@@ -770,3 +770,49 @@ fn a_day_awake_without_a_sync_that_succeeded_is_a_problem_the_gateway_is_told() 
     );
     assert!(json(&system).get("problems").is_none());
 }
+
+/// `devbox sleep` in the VM: it says first that this terminal freezes too, stops for what keeps
+/// the VM awake (`--if-idle`; nobody to answer is "not now"), and with `--yes` hands the request
+/// to the gateway in `devbox busy --json`, which it reads every minute.
+#[test]
+fn devbox_sleep_in_the_vm_asks_the_gateway_through_busy() {
+    let system = vm();
+    // What `devbox up` installs in the VM, which tells the VM from the host.
+    system.put("/usr/local/sbin/devbox-root", "#!/bin/sh\n");
+    agent(&system, &[], &[(1160, &["node", "vite"])]);
+    let _ = busy_at(&system, 3600);
+    system.put("/proc/uptime", format!("{}.00 1.00\n", 3600 + 900));
+    let sleep = |args: &[&str]| {
+        let (mut out, mut err) = (Vec::new(), Vec::new());
+        let code = devbox_cli::run_on(
+            &system,
+            ["devbox", "sleep"].into_iter().chain(args.iter().copied()),
+            &mut out,
+            &mut err,
+        );
+        (code, String::from_utf8(out).unwrap(), String::from_utf8(err).unwrap())
+    };
+    let freezes = "This terminal freezes too; Rex reconnects after the wake.\n";
+    let (code, out, err) = sleep(&["--if-idle"]);
+    assert_eq!((code, err.as_str()), (ExitCode::from(1), ""), "{out}");
+    assert!(out.starts_with(freezes), "{out}");
+    assert!(out.contains("--if-idle sleeps only when nothing does.\n"), "{out}");
+    assert!(out.contains("  node vite (started by claude)\n"), "{out}");
+    let (code, out, _) = sleep(&[]);
+    assert_eq!(code, ExitCode::from(1), "nobody to answer is not now: {out}");
+    assert!(out.ends_with("Not now: nothing was changed.\n"), "{out}");
+    assert!(busy_at(&system, 3600 + 900).get("sleep_request").is_none());
+
+    let (code, out, err) = sleep(&["--yes"]);
+    assert_eq!((code, err.as_str()), (ExitCode::SUCCESS, ""), "{out}");
+    assert!(out.starts_with(freezes), "{out}");
+    assert!(out.ends_with("Asked the gateway: the VM goes to sleep within a minute, when it next asks what runs.\n"), "{out}");
+    let found = busy_at(&system, 3600 + 900);
+    let request = &found["sleep_request"];
+    assert_eq!(request["v"], 1, "{found}");
+    assert_eq!(request["force"], true);
+    assert_eq!(request["if_idle"], false);
+    // A request is for now: after five minutes the gateway is not handed it.
+    system.set_now(system.now() + std::time::Duration::from_secs(301));
+    assert!(busy_at(&system, 3600 + 1201).get("sleep_request").is_none());
+}

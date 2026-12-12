@@ -29,7 +29,7 @@ func TestUnconfiguredModeThenSetup(t *testing.T) {
 	if resp := h.do("POST", codeHost, "/__devbox/wake", "{}", jsonBody, cookie(signedCookie(t, h.now().AddDate(0, 0, 1)))); resp.code != 401 {
 		t.Errorf("wake: HTTP %d", resp.code)
 	}
-	<-h.gw.RequestWake("test")
+	<-h.gw.RequestWake("test", "a test")
 	if status := h.status(); status.Wake != nil || status.Phase != gateway.PhaseIdle {
 		t.Errorf("a wake request without a config did something: %+v", status)
 	}

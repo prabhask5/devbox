@@ -147,6 +147,10 @@ pub fn status(system: &dyn System, options: &StatusOptions) -> Result<StatusRepo
         "update": super::update::last(system, paths),
         "pool": pool.as_ref().map(crate::pool::Pool::report),
     });
+    // The VM's state in the word every place uses, from a gateway that says it.
+    if gateway["state"].is_string() {
+        report["gateway"]["state"] = gateway["state"].clone();
+    }
     // Only on a host with a hub's key: without one the report is what it always was.
     if let Some(metrics) = metrics {
         report["metrics"] = metrics;
@@ -361,13 +365,17 @@ fn dotfiles_lines(status: &Value, out: &mut String) {
 pub(crate) fn render_status(status: &Value) -> String {
     let text = |value: &Value| value.as_str().unwrap_or("?").to_owned();
     let vm = &status["vm"];
+    let gateway = &status["gateway"];
+    let since = gateway["lastStop"]["at"].as_i64().map_or(String::new(), |at| {
+        let by = if gateway["lastStop"]["by"] == "you" { ", put to sleep by you" } else { "" };
+        format!(" since {} UTC{by}", time::hh_mm(at / 1000))
+    });
     let state = match (vm["state"].as_str().unwrap_or("unknown"), vm["memorySaved"] == true) {
-        ("stopped", true) => "asleep, its memory saved".to_owned(),
+        ("stopped", true) => format!("asleep{since}, its memory saved"),
         ("stopped", false) => "stopped (it will boot fresh)".to_owned(),
         ("missing", _) => "missing: there is no such instance".to_owned(),
         (state, _) => state.to_owned(),
     };
-    let gateway = &status["gateway"];
     let mut health = text(&gateway["health"]);
     for problem in gateway["problems"].as_array().into_iter().flatten().filter_map(Value::as_str) {
         let _ = write!(health, "\n              ✗ {problem}");
@@ -487,14 +495,50 @@ fn awake(idle: &Value, never: bool) -> Option<String> {
     }
     let running: Vec<&str> =
         idle["vmBusy"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
+    // Agents waiting for their owner, from a gateway that tells them apart.
+    let waiting: Vec<String> = idle["agents"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|agent| agent["state"] == "waiting")
+        .map(|agent| {
+            let since = agent["waitingSince"]
+                .as_i64()
+                .map_or(String::new(), |at| format!(" since {} UTC", time::hh_mm(at / 1000)));
+            format!("{} on {}{since}", text_of(&agent["name"]), text_of(&agent["terminal"]))
+        })
+        .collect();
+    let waiting = if waiting.is_empty() {
+        String::new()
+    } else {
+        format!("; waiting for you, which does not keep it awake: {}", waiting.join(", "))
+    };
     if !running.is_empty() {
-        return Some(format!("running: {}", running.join(", ")));
+        return Some(format!("running: {}{waiting}", running.join(", ")));
     }
     if never {
-        return Some("nothing runs; sleeping is turned off".to_owned());
+        return Some(format!("nothing runs; sleeping is turned off{waiting}"));
     }
     let left = limit.saturating_sub(idle["idleMs"].as_u64().unwrap_or(0));
-    Some(format!("nothing runs; sleeps in about {} min", left.div_ceil(60_000)))
+    let Some(at) = idle["sleepsAt"].as_i64() else {
+        return Some(format!("nothing runs; sleeps in about {} min", left.div_ceil(60_000)));
+    };
+    // A gateway that says when, and what last restarted its countdown.
+    let mut line = format!(
+        "nothing: it sleeps at {} UTC, in {} min",
+        time::hh_mm(at / 1000),
+        left.div_ceil(60_000)
+    );
+    let last = &idle["lastActivity"];
+    if let (Some(at), Some(detail)) = (last["at"].as_i64(), last["detail"].as_str()) {
+        let _ = write!(line, "; last activity {} UTC, {detail}", time::hh_mm(at / 1000));
+    }
+    line.push_str(&waiting);
+    Some(line)
+}
+
+fn text_of(value: &Value) -> &str {
+    value.as_str().unwrap_or("?")
 }
 
 /// What fixes a failed check: words for people, naming where and what to type with every value
@@ -1929,6 +1973,18 @@ mod tests {
             (idle(json!({"vmBusy": ["claude on pts/3"]})), true, Some("running: claude on pts/3")),
             (idle(json!({"idleMs": 270_000})), false, Some("nothing runs; sleeps in about 11 min")),
             (idle(json!({"idleMs": 270_000})), true, Some("nothing runs; sleeping is turned off")),
+            (
+                idle(json!({
+                    "idleMs": 120_000,
+                    "sleepsAt": 1_790_001_000_000_i64,
+                    "lastActivity": {"at": 1_790_000_100_000_i64, "kind": "ssh-vm", "detail": "typing in a terminal of the VM (laptop)"},
+                    "agents": [{"name": "claude", "terminal": "pts/2", "state": "waiting", "waitingSince": 1_789_999_000_000_i64, "keepsAwake": false}],
+                })),
+                false,
+                Some(
+                    "nothing: it sleeps at 14:30 UTC, in 13 min; last activity 14:15 UTC, typing in a terminal of the VM (laptop); waiting for you, which does not keep it awake: claude on pts/2 since 13:56 UTC",
+                ),
+            ),
             (
                 idle(json!({"checkFailedMs": 1_200_000, "vmBusy": ["claude on pts/3"]})),
                 false,

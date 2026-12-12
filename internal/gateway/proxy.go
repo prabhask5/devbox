@@ -89,10 +89,36 @@ func isPage(r *http.Request) bool {
 }
 
 // countsAsActivity reports whether a proxied request shows the owner is using the devbox.
-// Health checks and what a browser fetches by itself (a service worker, a web manifest) do
-// not, so an open tab cannot keep the VM awake.
-func countsAsActivity(path string) bool {
-	return path != "/healthz" && path != "/sw.js" && !strings.HasPrefix(path, "/manifest")
+// Health checks do not, nor does what a browser asks for by itself, whatever its path: a service
+// worker and its update checks (code-server's is /_static/out/browser/serviceWorker.js, which a
+// browser fetches again whenever any page of the address is opened, the awake page included),
+// a shared worker, a web manifest, and a fetch no person started. Only the request's own headers
+// say so, and a browser sets them itself.
+func countsAsActivity(r *http.Request) bool {
+	return r.URL.Path != "/healthz" && !byItself(r)
+}
+
+// byItself reports whether a browser made a request without anybody asking for it.
+func byItself(r *http.Request) bool {
+	if r.Header.Get("Service-Worker") == "script" {
+		return true
+	}
+	switch r.Header.Get("Sec-Fetch-Dest") {
+	case "serviceworker", "sharedworker", "manifest":
+		return true
+	case "empty":
+		// A fetch from a script; one a click started carries the user's activation.
+		return r.Header.Get("Sec-Fetch-User") != "?1"
+	}
+	return false
+}
+
+// inFront reports whether a page load comes from a person: one the browser marks as begun by
+// its user (typed, clicked, reloaded by hand), or one without the browser's fetch metadata at all
+// (an older browser, a tool). A browser restoring its tabs, or a phone reloading a tab in the
+// background, sends neither.
+func inFront(r *http.Request) bool {
+	return r.Header.Get("Sec-Fetch-User") == "?1" || r.Header.Get("Sec-Fetch-Mode") == ""
 }
 
 func (g *Gateway) serveHTTP(w http.ResponseWriter, r *http.Request) {
@@ -122,12 +148,19 @@ func (g *Gateway) serveHTTP(w http.ResponseWriter, r *http.Request) {
 			ready = v.codeReady
 		}
 	}
+	authed := g.authed(r, s)
 	if isPage(r) && (!ready || v.phase == PhaseWaking && !g.skips(r, v.wakeID)) {
-		authed := g.authed(r, s)
-		if authed {
-			g.RequestWake("page load " + httpx.RequestHost(r))
+		// A wake already under way is shown to anyone, live: the password starts a wake, and
+		// the boot screen follows one that runs without it.
+		data := bootData{NeedsAuth: !authed}
+		switch {
+		case authed && v.phase != PhaseWaking && !inFront(r):
+			// Nobody may be looking: a restored tab, a reload in the background.
+			data.AskWake = true
+		case authed:
+			g.RequestWake("page load "+httpx.RequestHost(r), "the editor ("+httpx.RequestHost(r)+")")
 		}
-		g.serveBoot(w, r, bootData{NeedsAuth: !authed}, http.StatusOK)
+		g.serveBoot(w, r, data, http.StatusOK)
 		return
 	}
 	if !ready {
@@ -135,14 +168,17 @@ func (g *Gateway) serveHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if countsAsActivity(r.URL.Path) {
-		g.markActivity()
+	// Only someone logged in uses the devbox: an internet scanner, a crawler or a link preview
+	// of the address is not activity.
+	counts := authed && countsAsActivity(r)
+	if counts {
+		g.markActivity(ActivityEditor, "editor: "+r.Method+" "+pathShown(r.URL.Path))
 		if r.ContentLength != 0 {
 			r.Body = &countedBody{r.Body, g}
 		}
 	}
 	if r.Header.Get("Upgrade") != "" {
-		w = &upgradeWriter{ResponseWriter: w, g: g, websocket: strings.EqualFold(r.Header.Get("Upgrade"), "websocket")}
+		w = &upgradeWriter{ResponseWriter: w, g: g, websocket: strings.EqualFold(r.Header.Get("Upgrade"), "websocket"), counts: authed}
 	}
 	ctx, cancel := context.WithCancel(r.Context())
 	g.connMu.Lock()
@@ -206,6 +242,7 @@ type upgradeWriter struct {
 	http.ResponseWriter
 	g         *Gateway
 	websocket bool
+	counts    bool // its bytes count as activity: the client is logged in
 }
 
 // Unwrap lets http.ResponseController reach the real writer for everything but Hijack.
@@ -217,7 +254,9 @@ func (u *upgradeWriter) Hijack() (net.Conn, *bufio.ReadWriter, error) {
 	if err != nil {
 		return nil, nil, err
 	}
-	return u.g.track(conn, u.websocket), buffered, nil
+	tracked := u.g.track(conn, u.websocket)
+	tracked.counts = u.counts
+	return tracked, buffered, nil
 }
 
 // trackedConn is a client connection the gateway copies bytes over itself: an upgraded
@@ -227,6 +266,7 @@ type trackedConn struct {
 	net.Conn
 	g         *Gateway
 	websocket bool
+	counts    bool // what the client sends counts as activity
 
 	writing sync.Mutex
 	frames  frameTracker
@@ -242,7 +282,9 @@ func (g *Gateway) track(conn net.Conn, websocket bool) *trackedConn {
 
 func (c *trackedConn) Read(p []byte) (int, error) {
 	n, err := c.Conn.Read(p)
-	c.g.minuteBytes.Add(int64(n))
+	if c.counts {
+		c.g.minuteBytes.Add(int64(n))
+	}
 	return n, err
 }
 

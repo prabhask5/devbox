@@ -151,6 +151,11 @@ func newFakeVM(t testing.TB, incus *incusfake.Server) *fakeVM {
 		fmt.Fprint(w, "slow answer")
 	})
 	code.HandleFunc("GET /ws", wsecho.ServeEcho)
+	// code-server's service worker, which browsers fetch again by themselves.
+	code.HandleFunc("GET /_static/out/browser/serviceWorker.js", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/javascript")
+		fmt.Fprint(w, "self.addEventListener('fetch', () => {})")
+	})
 	code.HandleFunc("/__devbox/health", func(w http.ResponseWriter, _ *http.Request) { fmt.Fprint(w, "the upstream must never see this") })
 	vm.codeHandler = code
 	vm.code = httptest.NewServer(vm.guard(&vm.codeUp, "code", code))
@@ -633,14 +638,18 @@ type socket struct {
 }
 
 // dialWS opens a WebSocket to host through the gateway. It returns the HTTP status when the
-// gateway refuses the upgrade.
-func (h *harness) dialWS(host, path string) (*socket, int) {
+// gateway refuses the upgrade. headers are more header lines, like "Cookie: devbox_wake=…".
+func (h *harness) dialWS(host, path string, headers ...string) (*socket, int) {
 	h.t.Helper()
 	conn, err := net.Dial("tcp", strings.TrimPrefix(h.base, "http://"))
 	if err != nil {
 		h.t.Fatal(err)
 	}
-	fmt.Fprint(conn, wsecho.Handshake(host, path))
+	handshake := wsecho.Handshake(host, path)
+	if len(headers) > 0 {
+		handshake = strings.TrimSuffix(handshake, "\r\n") + strings.Join(headers, "\r\n") + "\r\n\r\n"
+	}
+	fmt.Fprint(conn, handshake)
 	reader := bufio.NewReader(conn)
 	resp, err := http.ReadResponse(reader, nil)
 	if err != nil {

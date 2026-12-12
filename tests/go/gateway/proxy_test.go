@@ -217,7 +217,7 @@ func TestDuringAWakePagesWaitButAssetsFlow(t *testing.T) {
 
 func TestBeforeCodeServerIsUpDuringAWakeRequestsGet503(t *testing.T) {
 	h := start(t, stoppedVM(false), withCodeDown(), withTimings(func(t *gatewayTimings) { t.CodeTimeout = 3 * time.Second }))
-	h.gw.RequestWake("test")
+	h.gw.RequestWake("test", "a test")
 	eventually(t, "the code phase", func() bool {
 		w := h.status().Wake
 		return w != nil && w.Current != nil && *w.Current == gateway.StepCode

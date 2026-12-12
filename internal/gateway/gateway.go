@@ -109,7 +109,8 @@ type Gateway struct {
 	loaded       atomic.Pointer[loaded]
 	view         atomic.Pointer[view]
 	lastActivity atomic.Int64 // Unix time in ms
-	minuteBytes  atomic.Int64 // client bytes in the current activity bucket
+	minuteBytes  atomic.Int64 // client bytes in the current activity bucket, from someone logged in
+	activity     activityLog  // what last restarted the idle countdown
 
 	proxy     *http.Server
 	transport *http.Transport // the connection pool to the VM
@@ -161,6 +162,15 @@ type Gateway struct {
 	history     []wakeRecord
 	traffic     []trafficMinute
 	subs        map[chan struct{}]struct{}
+	decisions   []Decision // what was decided about sleep and waking, the last 24 hours
+	vmStateful  bool       // Incus says the stopped VM has its memory saved
+	wokeBy      string     // what began the wake the VM is up from, or how it came up
+	sleptBy     string     // who put it to sleep: "you", or why it slept
+	found       string     // what the last idle check found keeps the VM awake, as the history says it
+	refused     string     // why a sleep that was due was last not tried
+	presenceAt  time.Time  // when somebody was last connected: a session of the VM, an editor
+	safetyTold  time.Time  // when the phone was last told the VM stays awake with nobody there
+	sleepAsked  *sleepAsk  // a sleep `devbox sleep` asked for, until it is done
 }
 
 // view is the part of the state the proxy needs for every request.
@@ -307,6 +317,7 @@ func (g *Gateway) configLoop(ctx context.Context) {
 			return
 		case <-ticker.C:
 			g.reload()
+			g.readSleepRequest()
 			if sshd := g.sshd.Load(); sshd != nil {
 				sshd.reloadKeys()
 				sshd.refreshTrust(ctx)
@@ -359,9 +370,6 @@ func (g *Gateway) incusClient(s *settings) *incus.Client {
 }
 
 func (g *Gateway) now() time.Time { return g.clock.Now() }
-
-// markActivity records that the owner is using the devbox right now.
-func (g *Gateway) markActivity() { g.lastActivity.Store(g.now().UnixMilli()) }
 
 // requestPoll makes the poll loop run now.
 func (g *Gateway) requestPoll() {

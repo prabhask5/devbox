@@ -55,7 +55,7 @@ func TestWakeRestoresAStatefulVM(t *testing.T) {
 		t.Fatalf("before the wake: %s", status.VM)
 	}
 
-	<-h.gw.RequestWake("test")
+	<-h.gw.RequestWake("test", "a test")
 	wake := h.wakeDone()
 	if !wake.Done || wake.Error != nil || wake.Kind != gateway.WakeRestore || wake.Reason != "test" || wake.Current != nil {
 		t.Fatalf("wake: %+v", wake)
@@ -106,7 +106,7 @@ func TestWakeRestoresAStatefulVM(t *testing.T) {
 	}
 
 	// A second request while awake is a no-op.
-	<-h.gw.RequestWake("again")
+	<-h.gw.RequestWake("again", "a test")
 	if got := len(h.incus.StateChanges()); got != 1 {
 		t.Errorf("%d state changes after a wake request while awake", got)
 	}
@@ -114,7 +114,7 @@ func TestWakeRestoresAStatefulVM(t *testing.T) {
 
 func TestWakeBootsAStoppedVMCold(t *testing.T) {
 	h := start(t, stoppedVM(false))
-	<-h.gw.RequestWake("test")
+	<-h.gw.RequestWake("test", "a test")
 	wake := h.wakeDone()
 	if !wake.Done || wake.Kind != gateway.WakeCold {
 		t.Fatalf("wake: %+v", wake)
@@ -131,7 +131,7 @@ func TestWakeAttachesToARunningVM(t *testing.T) {
 	// The VM runs but the editor does not answer yet, so the gateway cannot take the devbox
 	// for awake before the wake is asked for, however quick its first look at the VM is.
 	h := start(t, withCodeDown(), withTimings(func(t *gateway.Timings) { t.Poll = time.Hour }))
-	asked := h.gw.RequestWake("test")
+	asked := h.gw.RequestWake("test", "a test")
 	h.vm.codeUp.Store(true)
 	<-asked
 	wake := h.wakeDone()
@@ -152,7 +152,7 @@ func TestWakeAttachesToARunningVM(t *testing.T) {
 func TestWakeFallsBackToAColdBootWhenTheRestoreFails(t *testing.T) {
 	h := start(t, stoppedVM(true))
 	h.incus.Fail(incusfake.FailRestore, "Failed to restore instance state")
-	<-h.gw.RequestWake("test")
+	<-h.gw.RequestWake("test", "a test")
 	wake := h.wakeDone()
 	if !wake.Done || wake.Error != nil || wake.Kind != gateway.WakeCold {
 		t.Fatalf("wake: %+v", wake)
@@ -174,7 +174,7 @@ func TestWakeFallsBackToAColdBootWhenTheRestoreFails(t *testing.T) {
 func TestWakeFailureIsReportedAndHealthShowsItForHalfAnHour(t *testing.T) {
 	h := start(t, stoppedVM(false), withFakeClock())
 	h.incus.Fail(incusfake.FailStart, "Failed to start device \"eth0\"")
-	<-h.gw.RequestWake("test")
+	<-h.gw.RequestWake("test", "a test")
 	wake := h.wakeDone()
 	const want = `incus: Failed to start device "eth0"`
 	if wake.Done || wake.Error == nil || *wake.Error != want || wake.Current != nil {
@@ -198,7 +198,7 @@ func TestWakeFailureIsReportedAndHealthShowsItForHalfAnHour(t *testing.T) {
 
 	// The next wake works and replaces the failed one.
 	h.incus.Fail(incusfake.FailStart, "")
-	<-h.gw.RequestWake("retry")
+	<-h.gw.RequestWake("retry", "a test")
 	if wake := h.wakeDone(); !wake.Done || wake.Reason != "retry" {
 		t.Errorf("retry: %+v", wake)
 	}
@@ -208,7 +208,7 @@ func TestWakeFailsWhenIncusIsDown(t *testing.T) {
 	h := start(t, stoppedVM(true))
 	eventually(t, "the first poll", func() bool { return h.status().VM == gateway.VMStopped })
 	h.incus.Pause()
-	<-h.gw.RequestWake("test")
+	<-h.gw.RequestWake("test", "a test")
 	wake := h.wakeDone()
 	if wake.Error == nil || !strings.HasPrefix(*wake.Error, "can't reach Incus: incus: ") || strings.Contains(*wake.Error, h.incus.Socket()) {
 		t.Fatalf("wake: %+v", wake.Error)
@@ -218,7 +218,7 @@ func TestWakeFailsWhenIncusIsDown(t *testing.T) {
 func TestWakeFailsWhenCodeServerDoesNotComeUp(t *testing.T) {
 	h := start(t, stoppedVM(false))
 	h.vm.codeUp.Store(false)
-	<-h.gw.RequestWake("test")
+	<-h.gw.RequestWake("test", "a test")
 	wake := h.wakeDone()
 	if wake.Error == nil || *wake.Error != "code-server did not come up within 400ms" {
 		t.Fatalf("wake error: %v", wake.Error)
@@ -259,7 +259,7 @@ func TestETAIsTheMedianOfTheLastTenWakesOfTheSameKind(t *testing.T) {
 	if typical.Cold != (gateway.WakeEstimate{Phases: gateway.PhaseDurations{Start: 5000, Rex: 2000, Code: 4000, Sync: 10000}, Samples: 10}) {
 		t.Errorf("cold: %+v", typical.Cold)
 	}
-	done := h.gw.RequestWake("test")
+	done := h.gw.RequestWake("test", "a test")
 	eventually(t, "the wake's own estimate", func() bool {
 		w := h.status().Wake
 		return w != nil && w.Kind == gateway.WakeRestore && w.ETA == typical.Restore
@@ -273,7 +273,7 @@ func TestETAIsTheMedianOfTheLastTenWakesOfTheSameKind(t *testing.T) {
 func TestHistoryKeepsTheLastHundredWakes(t *testing.T) {
 	record := `{"kind": "cold", "at": 1, "total": 1, "phases": {"start": 1}}`
 	h := start(t, stoppedVM(false), withHistory("["+strings.Repeat(record+",", 99)+record+"]"))
-	<-h.gw.RequestWake("test")
+	<-h.gw.RequestWake("test", "a test")
 	h.wakeDone()
 	records := history(t, h)
 	if len(records) != 100 || records[99]["at"] == float64(1) || records[0]["at"] != float64(1) {
@@ -313,7 +313,7 @@ func TestAWakeDuringAStopWaitsThenStarts(t *testing.T) {
 	h.incus.SetDelays(0, 200*time.Millisecond)
 	stopped := h.gw.Sleep("test", false)
 	eventually(t, "the stop to begin", func() bool { return h.status().Phase == gateway.PhaseStopping })
-	woken := h.gw.RequestWake("test")
+	woken := h.gw.RequestWake("test", "a test")
 	select {
 	case <-woken:
 		t.Fatal("the wake finished while the VM was still stopping")
@@ -329,7 +329,7 @@ func TestAWakeDuringAStopWaitsThenStarts(t *testing.T) {
 	// A stop requested while a wake runs does nothing: the wake wins.
 	h.incus.SetDelays(200*time.Millisecond, 0)
 	<-h.gw.Sleep("test", false)
-	woken = h.gw.RequestWake("test")
+	woken = h.gw.RequestWake("test", "a test")
 	eventually(t, "the wake to begin", func() bool { return h.status().Phase == gateway.PhaseWaking })
 	<-h.gw.Sleep("must be ignored", false)
 	<-woken
@@ -358,7 +358,7 @@ func TestAVMThatSleptThroughAnUpdateGetsTheReleaseAtItsNextWake(t *testing.T) {
 		found.Store(err == nil)
 		return synced, 0
 	})
-	<-h.gw.RequestWake("test")
+	<-h.gw.RequestWake("test", "a test")
 	if wake := h.wakeDone(); !wake.Done || !slices.Contains(wake.Log, "Bringing the VM devbox v2.1.0") {
 		t.Fatalf("wake: %+v", wake)
 	}
@@ -394,7 +394,7 @@ func TestAVMThatHasTheReleaseIsNotSentItAgain(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "devbox"), []byte("installed by up\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	<-h.gw.RequestWake("test")
+	<-h.gw.RequestWake("test", "a test")
 	if wake := h.wakeDone(); !wake.Done || slices.Contains(wake.Log, "Bringing the VM devbox v2.1.0") {
 		t.Fatalf("wake: %+v", wake)
 	}

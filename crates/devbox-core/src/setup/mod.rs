@@ -26,6 +26,7 @@ mod inspect;
 pub mod pair;
 pub mod phone;
 mod rotate;
+pub mod sleep;
 pub mod ssh;
 mod steps;
 mod traefik;

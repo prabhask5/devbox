@@ -17,14 +17,18 @@ func (g *Gateway) status() Status {
 		ServerNow:  int(g.now().UnixMilli()),
 		Configured: g.settings() != nil,
 		VM:         g.vm,
+		State:      g.stateWord(),
 		Phase:      g.phase,
-		Idle:       g.idle,
+		Idle:       g.idleNow(),
 		LastStop:   g.lastStop,
 		Pool:       g.pool.report(),
 		Typical: Typical{
 			Restore: estimate(g.history, WakeRestore),
 			Cold:    estimate(g.history, WakeCold),
 		},
+	}
+	if ask := g.sleepAsked; ask != nil {
+		status.SleepAsked = &SleepAnswer{At: ask.at, State: ask.state, Why: ask.why}
 	}
 	if sshd := g.sshd.Load(); sshd != nil {
 		stats := sshd.guard.stats(g.now(), sshd.trust.isHouse)
@@ -42,7 +46,7 @@ func (g *Gateway) status() Status {
 			return &snapshot
 		}
 		wake := &Wake{
-			ID: w.id, Kind: w.kind, Reason: w.reason, RequestedAt: int(w.requestedAt.UnixMilli()),
+			ID: w.id, Kind: w.kind, Reason: w.reason, Cause: w.cause, RequestedAt: int(w.requestedAt.UnixMilli()),
 			Current: w.current, Done: w.done, ETA: w.eta, Sync: w.sync.snapshot(),
 			Phases: WakePhases{
 				Maintenance: timing(StepMaintenance), Start: timing(StepStart), Rex: timing(StepRex),
@@ -127,10 +131,71 @@ func (g *Gateway) health() Health {
 
 	health := Health{
 		V: HealthVersion, Status: HealthOK, Problems: problems,
-		VM: g.vm, Phase: g.phase, CheckedAt: int(now.UnixMilli()),
+		VM: g.vm, State: g.stateWord(), Phase: g.phase, CheckedAt: int(now.UnixMilli()),
 	}
 	if len(problems) > 0 {
 		health.Status = HealthProblem
 	}
 	return health
+}
+
+// stateWord is the VM's state in the one word every place uses: asleep (stopped with its memory
+// saved), stopped, waking or awake. The caller holds mu.
+func (g *Gateway) stateWord() string {
+	switch {
+	case g.phase == PhaseWaking:
+		return StateWaking
+	case g.vm == VMRunning:
+		return StateAwake
+	case g.vm == VMStopped && g.vmStateful:
+		return StateAsleep
+	case g.vm == VMStopped:
+		return StateStopped
+	}
+	return string(g.vm)
+}
+
+// idleNow is the idle accounting of the last poll, brought to this moment: the countdown is
+// asked for between polls. The caller holds mu.
+func (g *Gateway) idleNow() *Idle {
+	if g.idle == nil {
+		return nil
+	}
+	now := g.now()
+	idle := *g.idle
+	gatewayIdle := now.Sub(time.UnixMilli(g.lastActivity.Load()))
+	idle.GatewayIdleMs = int(gatewayIdle.Milliseconds())
+	total := gatewayIdle
+	if g.vmBusy.failedAt.IsZero() {
+		vmIdle := g.vmBusy.idleFor(now)
+		ms := int(vmIdle.Milliseconds())
+		idle.VMIdleMs = &ms
+		total = min(total, vmIdle)
+	} else {
+		total = 0
+	}
+	idle.IdleMs = int(total.Milliseconds())
+	idle.LastActivity = g.lastCause()
+	if s := g.settings(); s != nil && s.host.Sleep.Mode != config.SleepOff && len(idle.VMBusy) == 0 && idle.CheckFailedMs == 0 {
+		left := max(s.idle-total, s.minUp-now.Sub(g.upSince), 0)
+		at := int(now.Add(left).UnixMilli())
+		idle.SleepsAt = &at
+	}
+	if last := g.vmBusy.last; last != nil {
+		for _, program := range last.Programs {
+			if !program.Agent {
+				continue
+			}
+			agent := AgentNow{Name: program.Name, Terminal: program.Terminal, State: program.State, Doing: program.Doing, KeepsAwake: program.keepsAwake()}
+			if agent.State == "" {
+				agent.State = "working"
+			}
+			if agent.State == "waiting" && program.QuietSecs != nil {
+				since := int(g.vmBusy.askedAt.Add(-time.Duration(*program.QuietSecs) * time.Second).UnixMilli())
+				agent.WaitingSince = &since
+			}
+			idle.Agents = append(idle.Agents, agent)
+		}
+	}
+	return &idle
 }
