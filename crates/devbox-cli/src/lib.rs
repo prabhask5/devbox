@@ -1230,7 +1230,9 @@ fn maintain(
 }
 
 /// The ntfy settings in the VM.
-fn ntfy_settings(system: &dyn System) -> Result<devbox_core::config::NtfySettings, String> {
+pub(crate) fn ntfy_settings(
+    system: &dyn System,
+) -> Result<devbox_core::config::NtfySettings, String> {
     let path = system
         .env("DEVBOX_NTFY")
         .filter(|p| !p.is_empty())
