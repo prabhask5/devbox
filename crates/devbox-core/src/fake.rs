@@ -859,7 +859,8 @@ impl System for FakeSystem {
     fn read_dir(&self, path: &Path) -> io::Result<Vec<String>> {
         let state = self.state();
         let mut names = BTreeSet::new();
-        for candidate in state.files.keys().chain(&state.dirs) {
+        // Links are entries of their directory too, as on a real file system.
+        for candidate in state.files.keys().chain(&state.dirs).chain(state.links.keys()) {
             if let Ok(rest) = candidate.strip_prefix(path)
                 && let Some(first) = rest.components().next()
             {

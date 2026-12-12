@@ -138,6 +138,10 @@ enum Command {
         /// Print it as JSON
         #[arg(long)]
         json: bool,
+        /// How long an agent must have done nothing to wait for you: the gateway's sleep.idle,
+        /// which it passes, and which the VM's other commands then use
+        #[arg(long, value_name = "SECONDS", hide = true)]
+        idle_secs: Option<u64>,
     },
     /// In the VM: what keeps it awake, and how to end it
     Awake {
@@ -1093,23 +1097,49 @@ fn proc_dir(system: &dyn System) -> PathBuf {
 }
 
 fn busy_options(system: &dyn System, idle: devbox_core::config::DotfilesIdle) -> busy::Options {
+    let state_dir = devbox_sync::Options::from_env(system).state_dir;
+    // The gateway's sleep.idle, as it last passed it to `devbox busy`.
+    let sleep_idle_secs = system
+        .read(&state_dir.join(SLEEP_IDLE_FILE))
+        .ok()
+        .and_then(|data| String::from_utf8_lossy(&data).trim().parse().ok())
+        .filter(|secs| *secs > 0)
+        .unwrap_or(busy::SLEEP_IDLE_SECS);
     busy::Options {
         proc: proc_dir(system),
-        state_dir: devbox_sync::Options::from_env(system).state_dir,
+        state_dir,
         home: system.env("HOME").unwrap_or_default().trim_end_matches('/').to_owned(),
         idle,
+        sleep_idle_secs,
     }
 }
+
+/// Where the VM keeps the gateway's `sleep.idle`, in seconds, as `devbox busy --idle-secs`
+/// last said it.
+const SLEEP_IDLE_FILE: &str = "sleep-idle-secs";
 
 /// `devbox busy`.
 fn busy(
     system: &dyn System,
-    json: bool,
+    (json, idle_secs): (bool, Option<u64>),
     stdout: &mut dyn Write,
     stderr: &mut dyn Write,
 ) -> ExitCode {
     let manifest = manifest(system, stderr);
-    let options = busy_options(system, manifest.idle);
+    let mut options = busy_options(system, manifest.idle);
+    if let Some(secs) = idle_secs.filter(|secs| *secs > 0) {
+        options.sleep_idle_secs = secs;
+        if system.read(&options.state_dir.join(SLEEP_IDLE_FILE)).ok()
+            != Some(format!("{secs}\n").into_bytes())
+        {
+            let _ = system.create_dir_all(&options.state_dir, 0o755);
+            let _ = system.write(
+                &options.state_dir.join(SLEEP_IDLE_FILE),
+                format!("{secs}\n").as_bytes(),
+                0o644,
+            );
+        }
+    }
     let found = match busy::check(system, &options) {
         Ok(found) => found,
         Err(error) => {
@@ -1136,7 +1166,7 @@ fn busy(
         }
         writeln!(stdout, "{answer}")
     } else {
-        write!(stdout, "{}", found.human())
+        write!(stdout, "{}", found.human_at(unix_now(system)))
     };
     ExitCode::SUCCESS
 }
@@ -1728,7 +1758,7 @@ fn dispatch(
         Command::Sync { list: true, json, .. } => list_repos(system, json, stdout, stderr),
         Command::Sync { json, repo, .. } => sync(system, json, repo, stdout, stderr),
         Command::Status { json } if in_vm(system) => vm_status(system, json, stdout, stderr),
-        Command::Busy { json } => busy(system, json, stdout, stderr),
+        Command::Busy { json, idle_secs } => busy(system, (json, idle_secs), stdout, stderr),
         Command::Awake { action, lines } => {
             let options = busy_options(system, manifest(system, stderr).idle);
             awake::run(system, &options, action.as_ref(), lines, stdout, stderr)
@@ -1803,6 +1833,11 @@ fn dispatch(
         }
         other => inspect(system, &other, stdout, stderr),
     }
+}
+
+/// The wall clock in seconds.
+fn unix_now(system: &dyn System) -> u64 {
+    system.now().duration_since(std::time::UNIX_EPOCH).map_or(0, |since| since.as_secs())
 }
 
 #[cfg(test)]

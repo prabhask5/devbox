@@ -128,7 +128,7 @@ fn shells_waiting_for_a_command_are_idle() {
 }
 
 #[test]
-fn an_agent_keeps_the_vm_awake_even_while_it_waits_for_an_answer() {
+fn an_agent_that_has_just_been_seen_is_at_work() {
     let system = vm();
     terminal(&system, 0, 1000, None);
     terminal(&system, 3, 1200, Some((4242, "claude")));
@@ -139,7 +139,145 @@ fn an_agent_keeps_the_vm_awake_even_while_it_waits_for_an_answer() {
         serde_json::json!([{"comm": "claude", "kind": "terminal", "pid": 4242, "tty": "pts/3"}])
     );
     assert_eq!(found["idle_secs"], 0);
-    assert_eq!(busy(&system, false), "busy: claude on pts/3 (pid 4242)\n");
+    assert_eq!(found["programs"][0]["state"], "working");
+    assert_eq!(
+        busy(&system, false),
+        "busy: claude on pts/3 (pid 4242)\nagent: claude on pts/3 (pid 4242), at work\n"
+    );
+}
+
+/// Claude Code in Rex terminal 2 at uptime `uptime`, its terminal last drawn at the clock's
+/// 1 000 000 s; `tools` are what it runs through its pipes, `(pid, argv, cpu ticks)`, and
+/// `started` what it started that writes elsewhere.
+fn agent(system: &FakeSystem, tools: &[(u32, &[&str], u64)], started: &[(u32, &[&str])]) {
+    rex_shell(system, 2, 1000, 1100);
+    in_rex(system, "terminal-2", 1100, &["claude"], "claude", 1000, (1100, 1000), (pts(2), 1100));
+    let fd = |pid: u32, n: u32, target: &str| {
+        let link = format!("/proc/{pid}/fd/{n}");
+        let _ = system.remove_file(Path::new(&link));
+        system.symlink(Path::new(target), Path::new(&link)).unwrap();
+    };
+    fd(1100, 0, "/dev/pts/2");
+    for (n, (pid, argv, ticks)) in tools.iter().enumerate() {
+        let pipe = format!("pipe:[{}]", 7000 + n);
+        fd(1100, 20 + u32::try_from(n).unwrap(), &pipe);
+        in_rex(system, "terminal-2", *pid, argv, argv[0], 1100, (1100, 1000), (0, -1));
+        // Its CPU, in ticks: what changes while it works.
+        let stat = system.text(&format!("/proc/{pid}/stat")).unwrap();
+        let fields: Vec<&str> = stat.split(' ').collect();
+        let mut fields: Vec<String> = fields.iter().map(|f| (*f).to_owned()).collect();
+        fields[13] = ticks.to_string();
+        system.put(&format!("/proc/{pid}/stat"), fields.join(" "));
+        fd(*pid, 1, &pipe);
+    }
+    for (pid, argv) in started {
+        in_rex(system, "terminal-2", *pid, argv, argv[0], 1100, (1100, 1000), (0, -1));
+        fd(*pid, 1, "/home/dev/code/feed/.vite.log");
+    }
+    system.set_now(UNIX_EPOCH + Duration::from_secs(1_000_000));
+    system.put("/dev/pts/2", "");
+}
+
+/// `devbox busy --json` with the gateway's sleep.idle, at an uptime.
+fn busy_at(system: &FakeSystem, uptime: u64) -> Value {
+    system.put("/proc/uptime", format!("{uptime}.00 1.00\n"));
+    let (mut out, mut err) = (Vec::new(), Vec::new());
+    let args = ["devbox", "busy", "--json", "--idle-secs", "900"];
+    let code = devbox_cli::run_on(system, args, &mut out, &mut err);
+    assert_eq!(code, ExitCode::SUCCESS, "{}", String::from_utf8_lossy(&err));
+    serde_json::from_slice(&out).unwrap()
+}
+
+#[test]
+fn an_agent_silent_for_the_idle_period_with_nothing_running_waits_and_keeps_nothing_awake() {
+    let system = vm();
+    // Its MCP server talks to it through a pipe and does nothing.
+    agent(&system, &[(1150, &["node", "mcp-server"], 3)], &[]);
+    assert_eq!(busy_at(&system, 3600)["busy"], true, "just seen: at work");
+    let found = busy_at(&system, 3600 + 899);
+    assert_eq!(found["programs"][0]["state"], "working");
+    let found = busy_at(&system, 3600 + 900);
+    assert_eq!(found["busy"], false, "{found}");
+    assert_eq!(found["reasons"], serde_json::json!([]));
+    let claude = &found["programs"][0];
+    assert_eq!((&claude["state"], &claude["keeps_awake"]), (&"waiting".into(), &false.into()));
+    // `devbox busy` says it, with when it began to wait. (The fake's terminal shows something
+    // new whenever its clock moves, so the clock stays.)
+    let said = busy(&system, false);
+    assert!(said.contains("agent: claude on pts/2 (pid 1100), waiting for you since"), "{said}");
+    assert!(said.ends_with("UTC; it does not keep the VM awake\n"), "{said}");
+}
+
+#[test]
+fn an_agent_whose_child_process_works_is_at_work() {
+    let system = vm();
+    agent(&system, &[(1150, &["bash", "-c", "cargo test"], 100)], &[]);
+    let _ = busy_at(&system, 3600);
+    // The terminal shows nothing new, but the test it runs uses the CPU.
+    let mut fields: Vec<String> =
+        system.text("/proc/1150/stat").unwrap().split(' ').map(str::to_owned).collect();
+    fields[13] = "900".to_owned();
+    system.put("/proc/1150/stat", fields.join(" "));
+    let found = busy_at(&system, 3600 + 900);
+    assert_eq!(found["busy"], true, "{found}");
+    let claude = &found["programs"][0];
+    assert_eq!(claude["state"], "working", "{claude}");
+    assert_eq!(found["reasons"][0]["comm"], "claude");
+    assert_eq!(claude.get("doing"), None, "begun long ago: not what it does now");
+    // A tool it began within the idle period is what it does now.
+    let mut fields: Vec<String> =
+        system.text("/proc/1150/stat").unwrap().split(' ').map(str::to_owned).collect();
+    fields[13] = "1700".to_owned();
+    fields[21] = ((3600 + 850) * 100).to_string();
+    system.put("/proc/1150/stat", fields.join(" "));
+    let found = busy_at(&system, 3600 + 950);
+    assert_eq!(found["programs"][0]["doing"], "cargo test", "{found}");
+}
+
+#[test]
+fn a_waiting_agents_dev_server_keeps_the_vm_awake_as_itself() {
+    let system = vm();
+    agent(&system, &[], &[(1160, &["node", "vite"])]);
+    let _ = busy_at(&system, 3600);
+    let found = busy_at(&system, 3600 + 900);
+    assert_eq!(found["busy"], true, "{found}");
+    assert_eq!(
+        found["reasons"],
+        serde_json::json!([{"comm": "node vite (started by claude)", "kind": "background", "pid": 1160, "tty": null}])
+    );
+    let claude = &found["programs"][0];
+    assert_eq!(claude["state"], "waiting");
+    assert_eq!(claude["started"], serde_json::json!(["node vite"]));
+    assert_eq!(claude["keeps_awake"], true);
+}
+
+#[test]
+fn the_dotfiles_can_have_waiting_agents_keep_the_vm_awake() {
+    let system = vm();
+    system.put(
+        &format!("{HOME}/dotfiles/devbox.toml"),
+        "version = 1\n[idle]\nagents_waiting = \"awake\"\n",
+    );
+    agent(&system, &[], &[]);
+    let _ = busy_at(&system, 3600);
+    let found = busy_at(&system, 3600 + 3600);
+    assert_eq!(found["programs"][0]["state"], "waiting");
+    assert_eq!(found["busy"], true, "the rule before 0.9.11: {found}");
+    assert_eq!(found["reasons"][0]["comm"], "claude");
+}
+
+#[test]
+fn the_gateways_idle_period_is_kept_for_the_vms_other_commands() {
+    let system = vm();
+    agent(&system, &[], &[]);
+    let _ = busy_at(&system, 3600);
+    // `devbox busy` without the gateway, an hour later, knows the 900 s the gateway said.
+    system.put("/proc/uptime", "3600.00 1.00\n");
+    let found = json(&system);
+    assert_eq!(found["programs"][0]["state"], "working");
+    system.put("/proc/uptime", "4600.00 1.00\n");
+    let found = json(&system);
+    assert_eq!(found["programs"][0]["state"], "waiting", "{found}");
 }
 
 #[test]
@@ -440,8 +578,9 @@ fn a_program_is_one_entry_with_all_it_started_and_knows_whether_an_agent_is_near
         programs[0],
         serde_json::json!({
             "age_secs": 3490, "agent": true, "beside_agent": false, "dir": "~/code/feed",
-            "id": "1100-11000", "kept": false, "name": "claude", "pid": 1100, "processes": 3,
-            "quiet_secs": 0, "rss_kb": 3 * 25600 * 4, "terminal": "pts/2",
+            "id": "1100-11000", "keeps_awake": true, "kept": false, "name": "claude", "pid": 1100,
+            "processes": 3, "quiet_secs": 0, "rss_kb": 3 * 25600 * 4, "state": "working",
+            "terminal": "pts/2",
         })
     );
     let near: Vec<_> =
@@ -530,7 +669,7 @@ fn awake_shows_every_program_with_its_terminal() {
         awake(&work(), &[]).1,
         "\
 pts/2
-  1100-11000       claude · 58m 10s · 300 MB · agent
+  1100-11000       claude · 58m 10s · 300 MB · agent at work
                    ~/code/feed
   1200-12000       node vite · 58m 0s · 100 MB · an agent may be using it
                    ~/code/feed
@@ -543,7 +682,7 @@ End one: devbox awake stop <id>. All but agents: devbox awake stop --leftovers
     );
     assert_eq!(
         awake(&work(), &["--lines"]).1.lines().next().unwrap(),
-        "1100-11000\tclaude · 58m 10s · 300 MB · agent · ~/code/feed"
+        "1100-11000\tclaude · 58m 10s · 300 MB · agent at work · ~/code/feed"
     );
     assert_eq!(awake(&vm(), &[]).1, "Nothing keeps the VM awake: idle for 1h 0m\n");
 }

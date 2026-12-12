@@ -16,8 +16,8 @@ use crate::secret::Secret;
 mod shape;
 
 use shape::{
-    ABSPATH, BRANCH, DURATION, Default as D, Field, HOSTNAME, IPV4, KIT_SOURCE, Kind, LISTEN,
-    LISTEN_OPTIONAL, NAME, NONEMPTY, PHC, PORT, Problem, RELPATH, TOOL, TOPIC, URL,
+    ABSPATH, BRANCH, DURATION, DURATION_OR_ZERO, Default as D, Field, HOSTNAME, IPV4, KIT_SOURCE,
+    Kind, LISTEN, LISTEN_OPTIONAL, NAME, NONEMPTY, PHC, PORT, Problem, RELPATH, TOOL, TOPIC, URL,
 };
 
 /// The version of the host config, the host secrets and the dotfiles manifest this build reads.
@@ -553,6 +553,40 @@ pub struct DotfilesIdle {
     pub always_busy: Vec<String>,
     /// The one-minute load, in percent of the CPUs, above which the VM is busy. 0: never.
     pub load: i64,
+    /// What an agent waiting for its owner does to the VM: `sleep` (it does not keep the VM
+    /// awake: a sleep pauses it) or `awake` (it keeps the VM awake, as before 0.9.11).
+    #[serde(default = "agents_waiting_default")]
+    pub agents_waiting: String,
+    /// How long what a closed Rex terminal left running may run on before it is stopped; `0`
+    /// for never.
+    #[serde(default = "leftovers_default")]
+    pub leftovers: String,
+}
+
+fn agents_waiting_default() -> String {
+    "sleep".to_owned()
+}
+
+fn leftovers_default() -> String {
+    "24h".to_owned()
+}
+
+impl DotfilesIdle {
+    /// Whether an agent waiting for its owner keeps the VM awake.
+    #[must_use]
+    pub fn waiting_agents_keep_awake(&self) -> bool {
+        self.agents_waiting == "awake"
+    }
+
+    /// How long a closed terminal's leftovers run on; `None` for never.
+    #[must_use]
+    pub fn leftovers_for(&self) -> Option<Duration> {
+        if self.leftovers == "0" {
+            None
+        } else {
+            duration(&self.leftovers).filter(|d| !d.is_zero())
+        }
+    }
 }
 
 /// Agent alerts to the phone.
@@ -836,6 +870,8 @@ const DOTFILES: Kind = Kind::Table(&[
             ),
             Field::or("always_busy", Kind::List(&string(&NONEMPTY)), D::List(&[])),
             Field::or("load", Kind::Int { min: Some(0), max: Some(10_000) }, D::Int(80)),
+            Field::or("agents_waiting", Kind::Enum(&["sleep", "awake"]), D::Str("sleep")),
+            Field::or("leftovers", string(&DURATION_OR_ZERO), D::Str("24h")),
         ]),
         D::Table,
     ),

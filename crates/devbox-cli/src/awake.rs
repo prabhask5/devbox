@@ -43,12 +43,19 @@ fn memory(kb: u64) -> String {
     }
 }
 
-fn notes(program: &Program) -> String {
+fn notes(program: &Program, now: u64) -> String {
     let mut notes = Vec::new();
-    match program.quiet_secs {
-        Some(quiet) if quiet >= 15 * 60 => notes.push(format!("quiet for {}", duration(quiet))),
-        _ if program.agent => notes.push("agent".to_owned()),
-        _ => {}
+    match program.agent_line(now) {
+        Some(line) => notes.push(format!("agent {line}")),
+        None if program.agent => notes.push("agent".to_owned()),
+        None => {}
+    }
+    if !program.started.is_empty() {
+        let names: Vec<&str> = program.started.iter().map(|(_, name)| name.as_str()).collect();
+        notes.push(format!("{} still runs", names.join(" and ")));
+    }
+    if !program.keeps_awake {
+        notes.push("does not keep the VM awake".to_owned());
     }
     if program.beside_agent {
         notes.push("an agent may be using it".to_owned());
@@ -59,17 +66,17 @@ fn notes(program: &Program) -> String {
     notes.join(", ")
 }
 
-fn line(program: &Program) -> String {
+fn line(program: &Program, now: u64) -> String {
     let mut line =
         format!("{} · {} · {}", program.name, duration(program.age_secs), memory(program.rss_kb));
-    let notes = notes(program);
+    let notes = notes(program, now);
     if !notes.is_empty() {
         let _ = write!(line, " · {notes}");
     }
     line
 }
 
-fn human(found: &Busy) -> String {
+fn human(found: &Busy, now: u64) -> String {
     if found.programs.is_empty() {
         return match found.reasons.first() {
             Some(reason) => format!("Nothing to stop; busy with {}\n", reason.comm),
@@ -82,7 +89,7 @@ fn human(found: &Busy) -> String {
     for terminal in terminals {
         let _ = writeln!(out, "{}", if terminal.is_empty() { "elsewhere" } else { terminal });
         for program in found.programs.iter().filter(|p| p.terminal == terminal) {
-            let _ = writeln!(out, "  {:<16} {}", program.id, line(program));
+            let _ = writeln!(out, "  {:<16} {}", program.id, line(program, now));
             if !program.dir.is_empty() {
                 let _ = writeln!(out, "  {:<16} {}", "", program.dir);
             }
@@ -95,9 +102,9 @@ fn human(found: &Busy) -> String {
 }
 
 /// One line for each program, for Rex's picker: the id, a tab, and what people read.
-fn picker(found: &Busy) -> String {
+fn picker(found: &Busy, now: u64) -> String {
     found.programs.iter().fold(String::new(), |mut out, program| {
-        let _ = writeln!(out, "{}\t{} · {}", program.id, line(program), program.dir);
+        let _ = writeln!(out, "{}\t{} · {}", program.id, line(program, now), program.dir);
         out
     })
 }
@@ -120,7 +127,11 @@ pub fn run(
     };
     match action {
         None => {
-            let text = if lines { picker(&found) } else { human(&found) };
+            let now = system
+                .now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |since| since.as_secs());
+            let text = if lines { picker(&found, now) } else { human(&found, now) };
             let _ = write!(stdout, "{text}");
             ExitCode::SUCCESS
         }
