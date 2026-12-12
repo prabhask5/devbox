@@ -113,7 +113,9 @@ func (s *sshServer) config(conn net.Conn, tried *loginAttempt) *ssh.ServerConfig
 				tried.asked = "a keyboard-interactive login"
 			}
 		},
-		PublicKeyCallback: func(meta ssh.ConnMetadata, key ssh.PublicKey) (*ssh.Permissions, error) {
+		// tried records what was offered, for the ban only: which key logs in is decided by the
+		// Permissions returned for it, never by what an earlier key set.
+		PublicKeyCallback: func(meta ssh.ConnMetadata, key ssh.PublicKey) (*ssh.Permissions, error) { //nolint:gosec // G408: see above
 			permissions, err := s.publicKey(meta.User(), key)
 			if err == nil {
 				tried.accepted = true

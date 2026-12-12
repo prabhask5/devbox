@@ -185,7 +185,7 @@ func probeKey(args []string, out io.Writer) int {
 		result.Error = "that is not a public key"
 		return answer(1)
 	}
-	pinned, err := os.ReadFile(filepath.Join(*stateDir, "ssh", "host_ed25519_key.pub")) //nolint:gosec // the gateway's own state
+	pinned, err := os.ReadFile(filepath.Join(*stateDir, "ssh", "host_ed25519_key.pub"))
 	if err != nil {
 		result.Error = "the gateway's SSH host key cannot be read: " + err.Error()
 		return answer(1)
@@ -198,7 +198,7 @@ func probeKey(args []string, out io.Writer) int {
 	target := *address
 	if target == "" {
 		target = ":2222"
-		if data, err := os.ReadFile(filepath.Join(*configDir, "gateway.toml")); err == nil { //nolint:gosec // devbox's own config
+		if data, err := os.ReadFile(filepath.Join(*configDir, "gateway.toml")); err == nil {
 			if host, _, err := config.GatewayFile("gateway.toml", data); err == nil {
 				target = host.SSH.Listen
 			}
