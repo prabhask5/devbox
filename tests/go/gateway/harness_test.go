@@ -311,11 +311,35 @@ func (b *syncBuffer) holdAt(text string) (reached <-chan struct{}, release func(
 	return hold.reached, sync.OnceFunc(func() { close(hold.released) })
 }
 
-func (b *syncBuffer) Write(p []byte) (int, error) {
-	if hold := b.hold.Load(); hold != nil && bytes.Contains(p, []byte(hold.text)) && b.hold.CompareAndSwap(hold, nil) {
+// wait holds the gateway where it logs a line whose message contains the hold's text.
+func (b *syncBuffer) wait(message string) {
+	if hold := b.hold.Load(); hold != nil && strings.Contains(message, hold.text) && b.hold.CompareAndSwap(hold, nil) {
 		close(hold.reached)
 		<-hold.released
 	}
+}
+
+// holdingHandler waits at a held line before the text handler takes its lock, so that a held
+// line stops only the goroutine that logs it, as a slow line would not stop the others either.
+type holdingHandler struct {
+	slog.Handler
+	logs *syncBuffer
+}
+
+func (h holdingHandler) Handle(ctx context.Context, r slog.Record) error {
+	h.logs.wait(r.Message)
+	return h.Handler.Handle(ctx, r)
+}
+
+func (h holdingHandler) WithAttrs(attrs []slog.Attr) slog.Handler {
+	return holdingHandler{h.Handler.WithAttrs(attrs), h.logs}
+}
+
+func (h holdingHandler) WithGroup(name string) slog.Handler {
+	return holdingHandler{h.Handler.WithGroup(name), h.logs}
+}
+
+func (b *syncBuffer) Write(p []byte) (int, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	return b.buf.Write(p)
@@ -394,7 +418,7 @@ func (h *harness) run(clock sys.Clock, timings gateway.Timings) {
 	h.gw = gateway.New(gateway.Options{
 		ConfigDir: h.configDir, StateDir: h.stateDir, IncusSocket: h.incus.Socket(), Version: "test-commit",
 		HTTP: httpListener, SSH: sshListener, FS: sys.OS(), Disks: h.disks, Clock: clock, Timings: timings,
-		Log: slog.New(slog.NewTextHandler(h.logs, nil)), Resolve: h.resolve,
+		Log: slog.New(holdingHandler{slog.NewTextHandler(h.logs, nil), h.logs}), Resolve: h.resolve,
 	})
 	ctx, cancel := context.WithCancel(context.Background())
 	h.stop, h.stopped = cancel, make(chan error, 1)
