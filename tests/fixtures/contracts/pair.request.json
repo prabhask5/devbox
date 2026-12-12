@@ -1,1 +1,1 @@
-{"v":1,"tokenSha256":"c9abc2db0e06a6d3231f703c00ff593d02cf167dfbc91928cc254d789cfdfdf8","name":"phone","expires":1772601367000}
+{"v":1,"tokenSha256":"c9abc2db0e06a6d3231f703c00ff593d02cf167dfbc91928cc254d789cfdfdf8","name":"phone","expires":1772601367000,"device":"phone","entries":[{"label":"The devbox","host":"devbox.example.com","port":22,"user":"dev"},{"label":"This server","host":"devbox.example.com","port":22,"user":"host"}]}
