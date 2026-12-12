@@ -39,6 +39,7 @@ import (
 	"golang.org/x/crypto/ssh"
 
 	"github.com/prabhask5/devbox/internal/gateway"
+	"github.com/prabhask5/devbox/internal/httpx"
 	"github.com/prabhask5/devbox/internal/sys"
 	incusfake "github.com/prabhask5/devbox/tests/fakes/incus"
 	"github.com/prabhask5/devbox/tests/fakes/sshd"
@@ -71,6 +72,24 @@ type vm struct {
 
 	mu     sync.Mutex
 	codeUp bool
+	// codeLogin makes code-server ask for its own session, as the real one does: a page without
+	// it is sent to its login, anything else gets 401.
+	codeLogin bool
+}
+
+// codeSession is code-server's session cookie in the fake.
+const codeSession = "FAKE-code-server-session"
+
+// loggedIn reports whether code-server lets r in: always, unless it asks for its login.
+func (v *vm) loggedIn(r *http.Request) bool {
+	v.mu.Lock()
+	asks := v.codeLogin
+	v.mu.Unlock()
+	if !asks || r.URL.Path == "/login" || r.URL.Path == "/healthz" || strings.HasPrefix(r.URL.Path, "/_static/") {
+		return true
+	}
+	c, err := r.Cookie("code-server-session")
+	return err == nil && c.Value == codeSession
 }
 
 func (v *vm) up(service *bool) bool {
@@ -105,14 +124,41 @@ func (v *vm) codeServer() http.Handler {
 		_, _ = io.WriteString(w, `<!doctype html><title>code-server</title><h1>code-server</h1><p id="worker">registering</p>`+
 			`<script>navigator.serviceWorker.register("/_static/out/browser/serviceWorker.js", {scope: "/"}).then(() => navigator.serviceWorker.ready).then(() => { document.getElementById("worker").textContent = "ready"; })</script>`)
 	})
+	// code-server's own login, when it asks for one: any password lets in.
+	mux.HandleFunc("GET /login", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		fmt.Fprintf(w, `<!doctype html><title>code-server</title><h1>code-server's login</h1><form method="post"><input type="hidden" name="to" value="%s"><label>Password <input name="password" type="password"></label><button>Submit</button></form>`,
+			strings.ReplaceAll(r.URL.Query().Get("to"), `"`, ""))
+	})
+	mux.HandleFunc("POST /login", func(w http.ResponseWriter, r *http.Request) {
+		http.SetCookie(w, &http.Cookie{Name: "code-server-session", Value: codeSession, Path: "/", HttpOnly: true, Secure: true})
+		to := r.FormValue("to")
+		if !strings.HasPrefix(to, "/") || strings.HasPrefix(to, "//") {
+			to = "/"
+		}
+		http.Redirect(w, r, to, http.StatusFound)
+	})
+	// The editor: what is typed goes to code-server over its WebSocket, as in VS Code.
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		fmt.Fprintf(w, `<!doctype html><title>code-server</title><h1>code-server</h1><p id="url">%s</p><p id="host">%s</p>`,
+		fmt.Fprintf(w, `<!doctype html><title>code-server</title><h1>code-server</h1><p id="url">%s</p><p id="host">%s</p>`+
+			`<label>Editor <textarea id="editor"></textarea></label><p id="socket">connecting</p>`+
+			`<script>const socket = new WebSocket((location.protocol === "https:" ? "wss://" : "ws://") + location.host + "/ws");`+
+			`socket.onopen = () => { document.getElementById("socket").textContent = "open"; };`+
+			`document.getElementById("editor").addEventListener("input", (event) => socket.send(event.target.value));</script>`,
 			r.URL.RequestURI(), r.Header.Get("X-Forwarded-Host"))
 	})
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if !v.up(&v.codeUp) {
 			refuse(w)
+			return
+		}
+		if !v.loggedIn(r) {
+			if r.Method == http.MethodGet && r.Header.Get("Upgrade") == "" {
+				http.Redirect(w, r, "/login?to="+url.QueryEscape(r.URL.RequestURI()), http.StatusFound)
+				return
+			}
+			http.Error(w, "Unauthorized", http.StatusUnauthorized)
 			return
 		}
 		mux.ServeHTTP(w, r)
@@ -231,6 +277,7 @@ func run(ctx context.Context, controlAddr, codeAddr string) error {
 	timings.CodeTimeout = 3 * time.Second
 	timings.SettleFor = 500 * time.Millisecond
 	timings.Shutdown = 2 * time.Second
+	timings.Minute = 2 * time.Second // what is typed shows as activity within a test
 
 	// startGateway runs a fresh gateway with empty state and returns how to stop it.
 	var gatewayAddr, sshAddr atomic.Pointer[string]
@@ -304,6 +351,7 @@ func run(ctx context.Context, controlAddr, codeAddr string) error {
 		incus.ForgetRequests()
 		machine.mu.Lock()
 		machine.codeUp = true
+		machine.codeLogin = false
 		machine.mu.Unlock()
 		var err error
 		stopGateway, err = startGateway()
@@ -342,6 +390,9 @@ func run(ctx context.Context, controlAddr, codeAddr string) error {
 		machine.mu.Lock()
 		if value := query.Get("code"); value != "" {
 			machine.codeUp = value == "up"
+		}
+		if value := query.Get("codeLogin"); value != "" {
+			machine.codeLogin = value == "on"
 		}
 		machine.mu.Unlock()
 		switch query.Get("incus") {
@@ -421,6 +472,21 @@ func run(ctx context.Context, controlAddr, codeAddr string) error {
 			}
 		}()
 		_, _ = io.WriteString(w, "ok")
+	})
+	// GET /owner-status: /__devbox/status as the owner sees it, with a wake cookie the harness
+	// signs; a page's own cookies are left alone.
+	control.HandleFunc("GET /owner-status", func(w http.ResponseWriter, _ *http.Request) {
+		request, _ := http.NewRequest(http.MethodGet, "http://"+*gatewayAddr.Load()+"/__devbox/status", nil)
+		request.Host = codeHost
+		request.AddCookie(&http.Cookie{Name: "devbox_wake", Value: httpx.Sign("FAKE-cookie-secret", time.Now().Add(time.Hour), "")})
+		answer, err := http.DefaultClient.Do(request)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusBadGateway)
+			return
+		}
+		defer answer.Body.Close()
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.Copy(w, answer.Body)
 	})
 	control.HandleFunc("GET /incus", func(w http.ResponseWriter, _ *http.Request) {
 		status, stateful := incus.Instance("devbox")

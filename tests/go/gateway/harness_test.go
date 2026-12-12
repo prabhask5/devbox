@@ -15,6 +15,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -61,6 +62,10 @@ type fakeVM struct {
 	sshd *sshd.Server // a real SSH server; with Up off its port accepts and sends no banner
 
 	codeUp atomic.Bool
+	// codeLogin makes code-server ask for its own session, as the real one does: without the
+	// cookie codeSession, a page is redirected to its login, anything else gets 401, and its
+	// login page, static files and health are served to anybody.
+	codeLogin atomic.Bool
 
 	mu          sync.Mutex
 	requests    []string // "METHOD host path" of every proxied request seen by a service
@@ -158,7 +163,21 @@ func newFakeVM(t testing.TB, incus *incusfake.Server) *fakeVM {
 	})
 	code.HandleFunc("/__devbox/health", func(w http.ResponseWriter, _ *http.Request) { fmt.Fprint(w, "the upstream must never see this") })
 	vm.codeHandler = code
-	vm.code = httptest.NewServer(vm.guard(&vm.codeUp, "code", code))
+	code.HandleFunc("GET /login", func(w http.ResponseWriter, _ *http.Request) { fmt.Fprint(w, "<html>code-server's login</html>") })
+	loggedIn := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if vm.codeLogin.Load() && !publicOfCodeServer(r.URL.Path) {
+			if c, err := r.Cookie("code-server-session"); err != nil || c.Value != codeSession {
+				if r.Method == http.MethodGet && r.Header.Get("Upgrade") == "" {
+					http.Redirect(w, r, "./login?to="+url.QueryEscape(r.URL.Path), http.StatusFound)
+					return
+				}
+				http.Error(w, "Unauthorized", http.StatusUnauthorized)
+				return
+			}
+		}
+		code.ServeHTTP(w, r)
+	})
+	vm.code = httptest.NewServer(vm.guard(&vm.codeUp, "code", loggedIn))
 
 	vm.sshd = sshd.Start(t, vmUser)
 	vm.sshd.SetRunning(vm.running)
@@ -240,6 +259,7 @@ type setup struct {
 	timings    func(*gateway.Timings)
 	history    string // content of history.json before the gateway starts
 	codeDown   bool   // code-server does not answer until the test says so
+	codeLogin  bool   // code-server asks for its own session (fakeVM.codeLogin)
 	ntfy       string // content of ntfy.toml; "" for none
 	vmDevbox   string // vm.devbox of gateway.toml; "" for none
 	resolve    func(context.Context, string) ([]string, error)
@@ -251,6 +271,7 @@ func stoppedVM(stateful bool) option {
 	return func(s *setup) { s.vmStatus, s.stateful = "Stopped", stateful }
 }
 func withConfig(toml string) option               { return func(s *setup) { s.config += toml + "\n" } }
+func withCodeServerLogin() option                 { return func(s *setup) { s.codeLogin = true } }
 func withCodeDown() option                        { return func(s *setup) { s.codeDown = true } }
 func withFakeClock() option                       { return func(s *setup) { s.fakeClock = true } }
 func unconfigured() option                        { return func(s *setup) { s.configured = false } }
@@ -363,6 +384,7 @@ func start(t testing.TB, options ...option) *harness {
 	h.incus.SetInstance("devbox", s.vmStatus, s.stateful)
 	h.vm = newFakeVM(t, h.incus)
 	h.vm.codeUp.Store(!s.codeDown)
+	h.vm.codeLogin.Store(s.codeLogin)
 	h.vmDevbox = s.vmDevbox
 	h.resolve = s.resolve
 	if h.resolve == nil {
@@ -749,4 +771,12 @@ func (h *harness) now() time.Time {
 		return h.clock.Now()
 	}
 	return time.Now()
+}
+
+// codeSession is code-server's own session cookie in the fake, once logged in to it.
+const codeSession = "FAKE-code-server-session"
+
+// publicOfCodeServer is what code-server serves to anybody.
+func publicOfCodeServer(path string) bool {
+	return path == "/login" || path == "/healthz" || strings.HasPrefix(path, "/_static/")
 }

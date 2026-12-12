@@ -39,7 +39,7 @@ sleep.mode is not "off"
 
 **Activity** is any of:
 
-- code-server traffic from you, signed in: proxied requests, and bytes you send above `sleep.activity_bytes_per_min` (4096) a minute, which the keep-alives of an idle tab stay below;
+- code-server traffic from you, logged in to the gateway (the wake password) or to the editor (code-server's own password): proxied requests, and bytes you send above `sleep.activity_bytes_per_min` (4096) a minute, which the keep-alives of an idle tab stay below. Without the wake password, a request counts once code-server has answered it as it answers you: not with its login page, `401` or an error, and its WebSocket from the moment it is let in. Its login page, static files and health, which it serves to anybody, never count;
 - an SSH terminal (`ssh devbox`) with your input;
 - a wake: `/__devbox/wake`, signing in at `/login`, an SSH login that wakes the VM.
 - **what runs in the VM**: every minute the gateway asks `devbox busy`.
@@ -48,7 +48,7 @@ sleep.mode is not "off"
   - **An agent at work** keeps the VM awake: its terminal draws, a program it started runs (a build, the tests), or what it runs through its pipes uses the CPU, as when it waits on its model. **An agent waiting for your answer** doesn't: one that has done none of that for `sleep.idle` is frozen with the VM and carries on where it was when it wakes. What an agent started counts as the agent: a dev server it left running in the background keeps the VM awake like the agent at work would, and is "waiting" with it. Your dotfiles' `[idle] agents_waiting = "awake"` keeps the VM awake for a waiting agent too.
   - A shell waiting for a command, pagers and monitors (`less`, `htop`, …), a program stopped with ctrl-z, and key agents (`ssh-agent`) don't count. Your dotfiles' `[idle]` says what counts ([dotfiles.md](dotfiles.md)).
 
-**What never counts**: requests a browser makes by itself (`/healthz`, a service worker, a shared worker, a web manifest, a fetch without your click), whatever its path; the gateway's own pages and endpoints (`/__devbox/status`, `/__devbox/awake`, `/__devbox/events`, `/__devbox/history`, the boot screen), except a wake and signing in; requests of someone not signed in; an SSH connection that never logs in; the server's own shell (`host@`); and the Rex app being open.
+**What never counts**: requests a browser makes by itself (`/healthz`, a service worker, a shared worker, a web manifest, a fetch without your click), whatever its path; the gateway's own pages and endpoints (`/__devbox/status`, `/__devbox/awake`, `/__devbox/events`, `/__devbox/history`, the boot screen), except a wake and signing in; requests of someone logged in to neither the gateway nor the editor; an SSH connection that never logs in; the server's own shell (`host@`); and the Rex app being open.
 
 **Every restart of the countdown says why**: the journal has `idle countdown restarted: <cause>` (at most one line a minute for each cause), `/__devbox/status` has it as `idle.lastActivity` (`at`, `kind`, `detail`), the awake page says "the countdown restarted at 21:33: …", and `devbox status` too. Every decision about sleep and wake (to sleep, a sleep called off and why, a wake and what started it, a VM started outside the gateway) goes to the journal and to a history of the last 24 hours, which `devbox status --why` prints.
 

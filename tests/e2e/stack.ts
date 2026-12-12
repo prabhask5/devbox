@@ -61,3 +61,12 @@ export async function gatewayStatus(
     state?: string;
   };
 }
+
+/** `/__devbox/status` as the owner sees it, read by the harness with a wake cookie of its own. */
+export async function ownerStatus(
+  request: APIRequestContext,
+): Promise<{ idle?: { lastActivity?: { at: number; kind: string; detail: string } } }> {
+  return (await (await request.get(`${CONTROL}/owner-status`)).json()) as {
+    idle?: { lastActivity?: { at: number; kind: string; detail: string } };
+  };
+}

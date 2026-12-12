@@ -12,6 +12,7 @@ import (
 	"net/url"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/prabhask5/devbox/internal/httpx"
@@ -168,17 +169,30 @@ func (g *Gateway) serveHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Only someone logged in uses the devbox: an internet scanner, a crawler or a link preview
-	// of the address is not activity.
-	counts := authed && countsAsActivity(r)
-	if counts {
-		g.markActivity(ActivityEditor, "editor: "+r.Method+" "+pathShown(r.URL.Path))
-		if r.ContentLength != 0 {
-			r.Body = &countedBody{r.Body, g}
+	// Only someone logged in uses the devbox, to the gateway (the wake cookie) or to code-server
+	// (it answered as it does only to its own session): an internet scanner, a crawler or a link
+	// preview of the address is not activity. Without the cookie, it is known once code-server
+	// has answered.
+	if countsAsActivity(r) {
+		what := "editor: " + r.Method + " " + pathShown(r.URL.Path)
+		switch {
+		case authed:
+			g.markActivity(ActivityEditor, what)
+			if r.ContentLength != 0 {
+				r.Body = &countedBody{ReadCloser: r.Body, g: g}
+			}
+		case !publicOfCodeServer(r.URL.Path) && r.Header.Get("Upgrade") == "":
+			answer := &codeAnswer{ResponseWriter: w, g: g, what: what}
+			if r.ContentLength != 0 {
+				r.Body = &countedBody{ReadCloser: r.Body, g: g, answer: answer}
+			}
+			w = answer
 		}
 	}
 	if r.Header.Get("Upgrade") != "" {
-		w = &upgradeWriter{ResponseWriter: w, g: g, websocket: strings.EqualFold(r.Header.Get("Upgrade"), "websocket"), counts: authed}
+		// The reverse proxy takes the connection over only when code-server answered 101, which
+		// it does only to someone logged in to it, or with the wake cookie.
+		w = &upgradeWriter{ResponseWriter: w, g: g, websocket: strings.EqualFold(r.Header.Get("Upgrade"), "websocket"), counts: countsAsActivity(r), authed: authed, what: "editor: WebSocket " + pathShown(r.URL.Path)}
 	}
 	ctx, cancel := context.WithCancel(r.Context())
 	g.connMu.Lock()
@@ -224,16 +238,91 @@ func writeJSON(w http.ResponseWriter, code int, value any) {
 	_ = json.NewEncoder(w).Encode(value)
 }
 
-// countedBody counts the bytes of a request body as client activity.
+// countedBody counts the bytes of a request body as client activity. With an answer still to
+// come from code-server, they are kept until it says whether its sender was logged in.
 type countedBody struct {
 	io.ReadCloser
-	g *Gateway
+	g      *Gateway
+	answer *codeAnswer
 }
 
 func (b *countedBody) Read(p []byte) (int, error) {
 	n, err := b.ReadCloser.Read(p)
+	if b.answer != nil && !b.answer.accepted.Load() {
+		b.answer.pending.Add(int64(n))
+		if b.answer.accepted.Load() { // accepted meanwhile: these bytes count too
+			b.g.minuteBytes.Add(b.answer.pending.Swap(0))
+		}
+		return n, err
+	}
 	b.g.minuteBytes.Add(int64(n))
 	return n, err
+}
+
+// publicOfCodeServer reports whether code-server serves path to anybody, logged in or not: its
+// login and logout, its static files and manifest, its health. An answer there says nothing of
+// who asked.
+func publicOfCodeServer(path string) bool {
+	switch path {
+	case "/login", "/logout", "/healthz", "/manifest.json", "/robots.txt", "/favicon.ico":
+		return true
+	}
+	return strings.HasPrefix(path, "/_static/") || strings.HasPrefix(path, "/login/")
+}
+
+// codeAnswer watches code-server's answer to a request without the wake cookie: one it answers
+// as to its own session (not a redirect to its login page, not 401, not an error) is the owner's
+// use of the editor.
+type codeAnswer struct {
+	http.ResponseWriter
+	g        *Gateway
+	what     string
+	answered bool
+	accepted atomic.Bool
+	pending  atomic.Int64 // body bytes read before the answer
+}
+
+// Unwrap lets http.ResponseController reach the real writer.
+func (a *codeAnswer) Unwrap() http.ResponseWriter { return a.ResponseWriter }
+
+// WriteHeader implements [http.ResponseWriter].
+func (a *codeAnswer) WriteHeader(code int) {
+	a.see(code)
+	a.ResponseWriter.WriteHeader(code)
+}
+
+func (a *codeAnswer) Write(p []byte) (int, error) {
+	a.see(http.StatusOK)
+	return a.ResponseWriter.Write(p)
+}
+
+func (a *codeAnswer) see(code int) {
+	if a.answered {
+		return
+	}
+	a.answered = true
+	if !codeServersOwn(code, a.Header().Get("Location")) {
+		return
+	}
+	a.accepted.Store(true)
+	a.g.markActivity(ActivityEditor, a.what)
+	a.g.minuteBytes.Add(a.pending.Swap(0))
+}
+
+// codeServersOwn reports whether code-server answered as it does to someone logged in to it:
+// not with its login page (a redirect there, or 401) and not with an error.
+func codeServersOwn(code int, location string) bool {
+	switch {
+	case code == http.StatusUnauthorized, code >= 400:
+		return false
+	case code >= 300 && code < 400:
+		target := location
+		if i := strings.IndexAny(target, "?#"); i >= 0 {
+			target = target[:i]
+		}
+		return !strings.HasSuffix(target, "/login") && target != "login" && !strings.HasSuffix(target, "/login/")
+	}
+	return true
 }
 
 // upgradeWriter hands the reverse proxy a tracked connection when it takes over the client
@@ -242,7 +331,9 @@ type upgradeWriter struct {
 	http.ResponseWriter
 	g         *Gateway
 	websocket bool
-	counts    bool // its bytes count as activity: the client is logged in
+	counts    bool // its bytes count as activity once code-server answered 101
+	authed    bool // the wake cookie: marked when the request came
+	what      string
 }
 
 // Unwrap lets http.ResponseController reach the real writer for everything but Hijack.
@@ -255,7 +346,11 @@ func (u *upgradeWriter) Hijack() (net.Conn, *bufio.ReadWriter, error) {
 		return nil, nil, err
 	}
 	tracked := u.g.track(conn, u.websocket)
+	// Hijacked only after code-server answered 101: it let the client in.
 	tracked.counts = u.counts
+	if u.counts && !u.authed {
+		u.g.markActivity(ActivityEditor, u.what)
+	}
 	return tracked, buffered, nil
 }
 

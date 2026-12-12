@@ -2,6 +2,7 @@ package gateway_test
 
 import (
 	"encoding/json"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -68,7 +69,7 @@ func TestWhatABrowserFetchesByItselfNeverCountsWhateverItsPath(t *testing.T) {
 }
 
 func TestRequestsOfSomeoneNotLoggedInAreNeverActivity(t *testing.T) {
-	h := start(t, withFakeClock(), withConfig("[sleep]\nidle = \"15m\"\nmin_up = \"0s\""))
+	h := start(t, withFakeClock(), withCodeServerLogin(), withConfig("[sleep]\nidle = \"15m\"\nmin_up = \"0s\""))
 	h.awake()
 	// An internet scanner, a crawler, a link preview: every 30 s for 15 minutes.
 	for step := 1; step <= 29; step++ {
@@ -440,5 +441,93 @@ func TestThePhoneHearsOnceAnHourBeforeAClosedTerminalsProgramStops(t *testing.T)
 	h.checked(r)
 	if !hasDecision(h.decisions(), gateway.DecisionStopped, "stopped node qa-session, left running by a Rex terminal closed at 05:36 UTC") {
 		t.Errorf("decisions: %+v", h.decisions())
+	}
+}
+
+// Someone logged in to code-server and not to the gateway (a browser that followed a wake into
+// the editor without the wake password) is using the editor: what code-server answers as to its
+// own session counts, its WebSocket from the 101 on.
+func TestSomeoneLoggedInToCodeServerAloneIsUsingTheEditor(t *testing.T) {
+	h := start(t, withFakeClock(), withCodeServerLogin(), withConfig("[sleep]\nactivity_bytes_per_min = 4096"))
+	h.awake()
+	session := cookie("code-server-session=" + codeSession)
+
+	h.advance(5 * time.Minute)
+	if resp := h.get(codeHost, "/", page, session); resp.code != 200 {
+		t.Fatalf("code-server's page: HTTP %d", resp.code)
+	}
+	settled()
+	if got := h.gatewayIdle(); got != 0 {
+		t.Errorf("a page code-server served to its session did not count: idle %d ms", got)
+	}
+	if last := h.status().Idle.LastActivity; last == nil || last.Kind != gateway.ActivityEditor || last.Detail != "editor: GET /" {
+		t.Errorf("last activity: %+v", last)
+	}
+
+	h.advance(5 * time.Minute)
+	h.do("POST", codeHost, "/upload", strings.Repeat("x", 30000), session)
+	settled()
+	if got := h.gatewayIdle(); got != 0 {
+		t.Errorf("an upload to code-server's session did not count: idle %d ms", got)
+	}
+	var tuning struct{ BytesPerMinute []struct{ Bytes int64 } }
+	eventually(t, "the upload in the traffic log", func() bool {
+		h.get(codeHost, "/__devbox/history", cookie(signedCookie(t, h.clock.Now().Add(time.Hour)))).json(t, &tuning)
+		for _, minute := range tuning.BytesPerMinute {
+			if minute.Bytes >= 30000 {
+				return true
+			}
+		}
+		return false
+	})
+
+	socket, code := h.dialWS(codeHost, "/ws", "Cookie: code-server-session="+codeSession)
+	if code != 101 {
+		t.Fatalf("code-server's WebSocket: %d", code)
+	}
+	h.advance(5 * time.Minute)
+	socket.echo(t, strings.Repeat("x", 5000)) // typing and pasting
+	eventually(t, "the WebSocket's input to count", func() bool { return h.gatewayIdle() == 0 })
+
+	// The wake cookie counts as before, whatever code-server answers.
+	h.advance(5 * time.Minute)
+	if resp := h.get(codeHost, "/", page, cookie(signedCookie(t, h.clock.Now().Add(time.Hour)))); resp.code != http.StatusFound {
+		t.Fatalf("without code-server's session: HTTP %d", resp.code)
+	}
+	settled()
+	if got := h.gatewayIdle(); got != 0 {
+		t.Errorf("a request with the wake cookie did not count: idle %d ms", got)
+	}
+}
+
+// Without either login, code-server sends a page to its login and refuses the rest: none of it,
+// nor its login page and static files, which it serves to anybody, is someone using the editor.
+func TestCodeServersLoginAndRefusalsAreNotUse(t *testing.T) {
+	h := start(t, withFakeClock(), withCodeServerLogin(), withConfig("[sleep]\nactivity_bytes_per_min = 4096"))
+	h.awake()
+	h.advance(5 * time.Minute)
+	if resp := h.get(codeHost, "/", page); resp.code != http.StatusFound || !strings.Contains(resp.header.Get("Location"), "login") {
+		t.Fatalf("without a session: HTTP %d to %q", resp.code, resp.header.Get("Location"))
+	}
+	if resp := h.get(codeHost, "/login", page); resp.code != 200 {
+		t.Fatalf("code-server's login page: HTTP %d", resp.code)
+	}
+	h.get(codeHost, "/_static/out/browser/serviceWorker.js")
+	if resp := h.do("POST", codeHost, "/upload", strings.Repeat("x", 30000)); resp.code != http.StatusUnauthorized {
+		t.Fatalf("an upload without a session: HTTP %d", resp.code)
+	}
+	if _, code := h.dialWS(codeHost, "/ws", "Cookie: code-server-session=FAKE-not-it"); code == 101 {
+		t.Fatal("code-server let a WebSocket in without its session")
+	}
+	settled()
+	if got := h.gatewayIdle(); got != 5*60000 {
+		t.Errorf("requests code-server did not let in restarted the countdown: idle %d ms", got)
+	}
+	var tuning struct{ BytesPerMinute []struct{ Bytes int64 } }
+	h.get(codeHost, "/__devbox/history", cookie(signedCookie(t, h.clock.Now().Add(time.Hour)))).json(t, &tuning)
+	for _, minute := range tuning.BytesPerMinute {
+		if minute.Bytes >= 30000 {
+			t.Errorf("a refused upload's bytes were counted: %+v", tuning.BytesPerMinute)
+		}
 	}
 }
