@@ -409,6 +409,13 @@ pub(crate) fn render_status(status: &Value) -> String {
         }
     }
     let _ = writeln!(out, "  SSH         {ssh}");
+    if let Some(at) = crate::router::reached(gateway) {
+        let _ = writeln!(
+            out,
+            "              reached from the internet at {} UTC",
+            time::hh_mm(at / 1000)
+        );
+    }
     for ban in super::ssh::bans_in(gateway).unwrap_or_default() {
         let _ = writeln!(
             out,
@@ -1108,17 +1115,9 @@ pub(super) fn lan_address(system: &dyn System) -> Option<String> {
     address.parse::<std::net::Ipv4Addr>().is_ok().then_some(address)
 }
 
-/// What the router is told to forward, with this server's address on its network when it is
-/// known.
+/// What the router is told to forward (`crate::router`).
 pub(super) fn forward_words(lan: Option<&str>, port: &str) -> String {
-    match lan {
-        Some(address) => format!(
-            "on your router's port forwarding page, forward TCP port 22 (external) to {address} port {port} (this server, where the gateway listens)"
-        ),
-        None => format!(
-            "on your router's port forwarding page, forward TCP port 22 (external) to this server's port {port} (`hostname -I` on the server shows its address)"
-        ),
-    }
+    crate::router::forward(lan, port)
 }
 
 /// This server's address on the internet, as a service out there sees it.
@@ -1205,11 +1204,19 @@ fn outside_checks(
                 )),
             )),
         ),
-        (None, _) => checks.skip(
-            "ssh-public",
-            &title_ssh,
-            &format!("{public}:22 does not answer from this server, which is what a router that does not let a host reach its own public address does; check from elsewhere: `ssh-keyscan -p 22 {host}` on a computer off this network (a phone's hotspot) prints the gateway's key"),
-        ),
+        (None, _) => match gateway_status(system, config).as_ref().and_then(crate::router::reached) {
+            // A connection from the internet reached the gateway: the router forwards the port.
+            Some(at) => checks.add(
+                "ssh-public",
+                &title_ssh,
+                Ok(format!("a connection from the internet reached the gateway at {} UTC; {public}:22 does not answer from this server, which is what a router that does not let a host reach its own public address does", time::hh_mm(at / 1000))),
+            ),
+            None => checks.skip(
+                "ssh-public",
+                &title_ssh,
+                &format!("{public}:22 does not answer from this server, which is what a router that does not let a host reach its own public address does, and no connection from the internet has reached the gateway since it started; check from elsewhere: `ssh-keyscan -p 22 {host}` on a computer off this network (a phone's hotspot) prints the gateway's key. {}", capital(&crate::router::shared_address(Some(&public)))),
+            ),
+        },
     }
 }
 
@@ -1969,6 +1976,12 @@ pub(crate) fn render_doctor(report: &Value) -> String {
         },
     }
     out
+}
+
+/// `text` with its first letter capital, to begin a sentence.
+fn capital(text: &str) -> String {
+    let mut chars = text.chars();
+    chars.next().map_or_else(String::new, |first| first.to_uppercase().chain(chars).collect())
 }
 
 #[cfg(test)]

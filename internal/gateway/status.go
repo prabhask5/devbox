@@ -34,6 +34,7 @@ func (g *Gateway) status() Status {
 	}
 	if sshd := g.sshd.Load(); sshd != nil {
 		stats := sshd.guard.stats(g.now(), sshd.trust.isHouse)
+		stats.ReachedFromOutside = sshd.outsideAt.Load()
 		status.SSH = &stats
 		status.HostShell = sshd.hostShellStats()
 	}

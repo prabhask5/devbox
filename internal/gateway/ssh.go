@@ -35,6 +35,9 @@ type sshServer struct {
 
 	guard *sshGuard // what is allowed before a connection has logged in
 	trust sshTrust  // the SSH host's name, the house's addresses, the unbans asked for
+	// When a connection last came from the internet (a public address, not the house's): the
+	// proof that the router's forwarding works, which no rule on the router is. Unix ms.
+	outsideAt atomic.Int64
 
 	mu       sync.Mutex
 	sessions map[*sshSession]string // open sessions and the key each came in with
@@ -194,6 +197,9 @@ func (s *sshServer) serve(ctx context.Context, conn net.Conn, source string) {
 	defer conn.Close() //nolint:errcheck // closing a finished connection
 	// Connections that have not logged in yet are few per address and bounded in all, and
 	// have seconds to do it: nobody ties the gateway up by connecting and saying nothing.
+	if fromInternet(source) && !s.trust.isHouse(source) {
+		s.outsideAt.Store(s.g.now().UnixMilli())
+	}
 	switch s.guard.admit(source, s.g.now(), s.g.t.SSHPending) {
 	case guardAdmit:
 	case guardBanned:
@@ -1112,4 +1118,15 @@ func hostOf(host *string) string {
 		return ""
 	}
 	return *host
+}
+
+// fromInternet reports whether addr is a public address: not the loopback, not a private or
+// link-local one, and not one a provider shares among homes (100.64.0.0/10, CGNAT).
+func fromInternet(addr string) bool {
+	ip := net.ParseIP(addr)
+	if ip == nil || !ip.IsGlobalUnicast() || ip.IsPrivate() {
+		return false
+	}
+	_, shared, _ := net.ParseCIDR("100.64.0.0/10")
+	return !shared.Contains(ip)
 }

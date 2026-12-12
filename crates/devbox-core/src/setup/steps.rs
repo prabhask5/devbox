@@ -1557,12 +1557,14 @@ fn outside(system: &dyn crate::system::System, desired: &Desired) -> Step {
     };
     let lan = super::inspect::lan_address(system);
     let public = super::inspect::public_address(system);
-    step.say(format!("left to you: {}", super::inspect::forward_words(lan.as_deref(), &port)));
+    step.say(format!("left to you: {}", crate::router::reserve(lan.as_deref())));
+    step.say(format!("left to you: {}", crate::router::forward(lan.as_deref(), &port)));
     step.say(format!(
         "left to you: {}",
         super::inspect::record_words(&desired.ssh_host, public.as_deref())
     ));
-    step.say("then `devbox doctor` checks both from outside, and `devbox ssh status` shows the host key your computers pin");
+    step.say(crate::router::shared_address(public.as_deref()));
+    step.say("the port counts as open once a connection from the internet reaches the gateway, which `devbox status` shows; `devbox doctor` checks both from outside, and `devbox ssh status` shows the host key your computers pin");
     step
 }
 

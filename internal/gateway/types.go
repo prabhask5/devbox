@@ -224,6 +224,9 @@ type SSHStats struct {
 	BannedAddresses []SSHBan `json:"bannedAddresses"`
 	Bans            int      `json:"bans"`
 	Failures        int      `json:"failures"`
+	// When a connection last came from the internet, Unix ms; absent when none has since the
+	// gateway started. The proof that the router's forwarding works.
+	ReachedFromOutside int64 `json:"reachedFromOutside,omitempty"`
 }
 
 // HostShellStats is the host's shell, while it is on: how many sessions of it are open.
