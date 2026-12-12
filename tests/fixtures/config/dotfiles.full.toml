@@ -47,6 +47,8 @@ shells = ["bash", "zsh", "fish"]              # a terminal with one of these in 
 ignore = ["less", "man", "top", "htop"]       # programs that do not keep the VM awake
 always_busy = ["rsync"]                       # programs that keep it awake wherever they run
 load = 50                                     # 1-minute load in percent of the CPUs; 0: never
+agents_waiting = "awake"                      # an agent waiting for you keeps the VM awake
+leftovers = "12h"                             # a closed terminal's programs stop this long after
 
 [alerts]
 min_work = "2m"                               # a task this long is worth a push when it ends

@@ -48,6 +48,7 @@
     "dir": "context"
   },
   "idle": {
+    "agents_waiting": "awake",
     "always_busy": [
       "rsync"
     ],
@@ -57,6 +58,7 @@
       "top",
       "htop"
     ],
+    "leftovers": "12h",
     "load": 50,
     "shells": [
       "bash",

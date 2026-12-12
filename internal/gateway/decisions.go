@@ -126,13 +126,6 @@ func (g *Gateway) decide(kind, text string) {
 	g.writeState(decisionsFile, g.decisions)
 }
 
-// decideUnlocked is decide for a caller that does not hold mu.
-func (g *Gateway) decideUnlocked(kind, text string) {
-	g.mu.Lock()
-	defer g.mu.Unlock()
-	g.decide(kind, text)
-}
-
 // recentDecisions is the history of the last 24 hours, oldest first. The caller holds mu.
 func (g *Gateway) recentDecisions() []Decision {
 	now := g.now()

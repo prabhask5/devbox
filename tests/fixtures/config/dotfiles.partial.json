@@ -20,6 +20,7 @@
     "commit": true
   },
   "idle": {
+    "agents_waiting": "sleep",
     "always_busy": [],
     "ignore": [
       "less",
@@ -30,6 +31,7 @@
       "btop",
       "watch"
     ],
+    "leftovers": "24h",
     "load": 80,
     "shells": [
       "bash",

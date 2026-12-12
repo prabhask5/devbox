@@ -407,7 +407,7 @@ func run(ctx context.Context, controlAddr, codeAddr string) error {
 			return
 		}
 		go func() {
-			config := &ssh.ClientConfig{User: "dev", Auth: []ssh.AuthMethod{ssh.PublicKeys(signer)}, HostKeyCallback: ssh.InsecureIgnoreHostKey(), Timeout: 10 * time.Second} //nolint:gosec // a test's own gateway
+			config := &ssh.ClientConfig{User: "dev", Auth: []ssh.AuthMethod{ssh.PublicKeys(signer)}, HostKeyCallback: ssh.InsecureIgnoreHostKey(), Timeout: 10 * time.Second}
 			for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); time.Sleep(50 * time.Millisecond) {
 				client, err := ssh.Dial("tcp", *sshAddr.Load(), config)
 				if err != nil {
