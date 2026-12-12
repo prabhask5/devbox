@@ -14,6 +14,7 @@ pub mod busy;
 pub mod clean;
 pub mod docker_proxy;
 pub mod elevate;
+pub mod leftovers;
 pub mod maintain;
 pub mod sleep;
 pub mod wake;
@@ -858,13 +859,16 @@ fn vm_status(
         .read(&state_dir.join("maintain.json"))
         .ok()
         .and_then(|data| serde_json::from_slice(&data).ok());
-    let found = match busy::check(system, &busy_options(system, manifest(system, stderr).idle)) {
+    let idle = manifest(system, stderr).idle;
+    let found = match busy::check(system, &busy_options(system, idle.clone())) {
         Ok(found) => found,
         Err(error) => {
             let _ = writeln!(stderr, "devbox: can't tell what runs: {error}");
             return ExitCode::from(EXIT_FAILED);
         }
     };
+    // A closed terminal's programs that stop at a time: shown before they do.
+    let stopping = leftovers::due(system, &home(system), &found, idle.leftovers_for());
     let at = |secs: u64| rfc3339(i64::try_from(secs).unwrap_or(0));
     let count = |status: SyncStatus| results.iter().filter(|r| r.status == status).count();
     let (sync_tried, sync_ok_at, sync_error) = wake::last_outcome(system, &state_dir);
@@ -898,6 +902,7 @@ fn vm_status(
             "rex_server": rex_answers,
         });
         add_cleanup(&mut value, (sync_error.as_deref(), sync_ok_at), cleanup.as_ref(), &ready);
+        leftovers::into_json(&mut value, &stopping, Vec::new());
         add_dotfiles(&mut value, &dotfiles);
         if let Some(rate) = low {
             value["github"] = serde_json::json!({"limit": rate.limit, "remaining": rate.remaining, "reset": rate.reset});
@@ -949,6 +954,9 @@ fn vm_status(
         found.human().trim_end().to_owned()
     };
     let _ = writeln!(text, "  activity      {awake}");
+    for line in leftovers::human(&stopping).lines() {
+        let _ = writeln!(text, "  leftover      {line}");
+    }
     for line in cleanup_lines(cleanup.as_ref(), &ready) {
         let _ = writeln!(text, "  {line}");
     }
@@ -1142,7 +1150,7 @@ fn busy(
     stderr: &mut dyn Write,
 ) -> ExitCode {
     let manifest = manifest(system, stderr);
-    let mut options = busy_options(system, manifest.idle);
+    let mut options = busy_options(system, manifest.idle.clone());
     if let Some(secs) = idle_secs.filter(|secs| *secs > 0) {
         options.sleep_idle_secs = secs;
         if system.read(&options.state_dir.join(SLEEP_IDLE_FILE)).ok()
@@ -1180,6 +1188,11 @@ fn busy(
         if !problems.is_empty() {
             answer["problems"] = serde_json::json!(problems);
         }
+        // A closed terminal's leftovers: what stops when, for the push an hour before, and what
+        // was stopped, for the gateway's history.
+        let due = leftovers::due(system, &home(system), &found, manifest.idle.leftovers_for());
+        let stopped = leftovers::recently_stopped(system, &options.state_dir, unix_now(system));
+        leftovers::into_json(&mut answer, &due, stopped);
         // A sleep `devbox sleep` asked for here: the gateway reads it from this answer.
         let now_ms = i64::try_from(unix_now(system)).unwrap_or(0).saturating_mul(1000);
         if let Some(request) = sleep::request(system, &options.state_dir, now_ms) {

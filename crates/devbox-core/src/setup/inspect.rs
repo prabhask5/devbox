@@ -432,6 +432,7 @@ pub(crate) fn render_status(status: &Value) -> String {
     if let Some(awake) = awake(&gateway["idle"], status["sleep"]["mode"] == json!("off")) {
         let _ = writeln!(out, "  Awake       {awake}");
     }
+    leftover_lines(gateway, &mut out);
     if let Some(at) = gateway["lastStop"]["at"].as_i64() {
         let _ = writeln!(
             out,
@@ -535,6 +536,21 @@ fn awake(idle: &Value, never: bool) -> Option<String> {
     }
     line.push_str(&waiting);
     Some(line)
+}
+
+/// A closed terminal's programs that stop at a time, before they do: a line each in `status`.
+fn leftover_lines(gateway: &Value, out: &mut String) {
+    for left in gateway["idle"]["leftovers"].as_array().into_iter().flatten() {
+        let at = |key: &str| time::hh_mm(left[key].as_i64().unwrap_or_default());
+        let _ = writeln!(
+            out,
+            "  Leftover    {} (from a Rex terminal closed at {} UTC) stops at {} UTC; in the VM, `devbox awake keep {}` keeps it",
+            text_of(&left["name"]),
+            at("closed_at"),
+            at("stops_at"),
+            text_of(&left["id"])
+        );
+    }
 }
 
 fn text_of(value: &Value) -> &str {

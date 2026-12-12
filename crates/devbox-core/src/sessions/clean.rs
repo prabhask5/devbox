@@ -444,6 +444,12 @@ pub fn clean(system: &dyn System, options: &CleanOptions) -> CleanReport {
         if state != State::Over {
             open_ids.push(record.id.clone());
         }
+        if state == State::Lingering && record.closed_at.is_none() && !options.dry_run {
+            // When its leftovers' time starts: the first look that found the terminal closed.
+            let mut closed = record.clone();
+            closed.closed_at = Some(report.at);
+            let _ = write_record(system, &options.home, &closed);
+        }
         let outcome = match state {
             State::Over => clean_session(system, options, record, &mut report),
             other => SessionOutcome {

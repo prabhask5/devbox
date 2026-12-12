@@ -137,6 +137,7 @@ func (g *Gateway) checkBusy(ctx context.Context) bool {
 		g.decide(DecisionCheck, found)
 		g.found = found
 	}
+	g.leftovers(report)
 	if report.SleepRequest != nil {
 		request := *report.SleepRequest
 		request.V = 1
@@ -323,4 +324,56 @@ func ago(secs int64) string {
 		return fmt.Sprintf("%d h", secs/3600)
 	}
 	return fmt.Sprintf("%d h %d min", secs/3600, secs%3600/60)
+}
+
+// Leftover is a program of a closed Rex terminal that stops at StopsAt, or was stopped at
+// StoppedAt (Unix seconds), as `devbox busy --json` says.
+type Leftover struct {
+	ClosedAt  int64  `json:"closed_at"`
+	ID        string `json:"id"`
+	Name      string `json:"name"`
+	StoppedAt int64  `json:"stopped_at"`
+	StopsAt   int64  `json:"stops_at"`
+}
+
+// leftoverWarning is how long before a closed terminal's leftover stops the phone hears it.
+const leftoverWarning = time.Hour
+
+// leftovers tells the phone, once, an hour before a closed terminal's leftover stops, and
+// records what was stopped. The caller holds mu.
+func (g *Gateway) leftovers(report *BusyReport) {
+	if g.leftoversTold == nil {
+		g.leftoversTold = map[string]bool{}
+	}
+	now := g.now()
+	at := func(secs int64) string { return time.Unix(secs, 0).UTC().Format("15:04") + " UTC" }
+	for _, left := range report.Leftovers {
+		stops := time.Unix(left.StopsAt, 0)
+		key := "warn " + left.ID
+		if g.leftoversTold[key] || stops.Sub(now) > leftoverWarning || !stops.After(now) {
+			continue
+		}
+		g.leftoversTold[key] = true
+		closed := "at " + at(left.ClosedAt)
+		if time.Unix(left.ClosedAt, 0).UTC().YearDay() != stops.UTC().YearDay() {
+			closed = "yesterday at " + at(left.ClosedAt)
+		}
+		text := left.Name + " (from a Rex terminal closed " + closed + ") stops at " + at(left.StopsAt) + ". Keep it: `devbox awake keep " + left.ID + "`"
+		g.decide(DecisionCheck, "the phone was told: "+text)
+		if s := g.settings(); s != nil && s.ntfy != nil {
+			page := ""
+			if host := s.host.HTTP.Host; host != nil {
+				page = "https://" + *host + awakePath
+			}
+			g.sendPush(s.ntfy, push{title: "A closed terminal's program stops in an hour", body: text, priority: 3, tags: []string{"hourglass"}, click: page})
+		}
+	}
+	for _, left := range report.LeftoversStopped {
+		key := "stopped " + left.ID
+		if g.leftoversTold[key] {
+			continue
+		}
+		g.leftoversTold[key] = true
+		g.decide(DecisionStopped, "stopped "+left.Name+", left running by a Rex terminal closed at "+at(left.ClosedAt)+"; devbox clean removes what it made")
+	}
 }

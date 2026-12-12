@@ -171,6 +171,8 @@ type Gateway struct {
 	presenceAt  time.Time  // when somebody was last connected: a session of the VM, an editor
 	safetyTold  time.Time  // when the phone was last told the VM stays awake with nobody there
 	sleepAsked  *sleepAsk  // a sleep `devbox sleep` asked for, until it is done
+	// What was said of a closed terminal's leftovers: "warn <id>" and "stopped <id>".
+	leftoversTold map[string]bool
 }
 
 // view is the part of the state the proxy needs for every request.

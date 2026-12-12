@@ -146,6 +146,7 @@ type Idle struct {
 	GatewayIdleMs int            `json:"gatewayIdleMs"`
 	IdleMs        int            `json:"idleMs"`
 	LastActivity  *ActivityCause `json:"lastActivity,omitempty"` // what last restarted the countdown
+	Leftovers     []Leftover     `json:"leftovers,omitempty"`    // a closed terminal's programs that stop at a time
 	LimitMs       int            `json:"limitMs"`
 	SleepsAt      *int           `json:"sleepsAt,omitempty"` // when it sleeps if nothing changes, Unix ms; absent when it does not
 	VMBusy        []string       `json:"vmBusy,omitempty"`   // what `devbox busy` last said keeps the VM awake

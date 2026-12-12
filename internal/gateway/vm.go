@@ -157,6 +157,9 @@ type BusyReport struct {
 	// that grew outside it, repositories that have not synced for a day. Health while it runs.
 	Problems []string     `json:"problems,omitempty"`
 	Reasons  []BusyReason `json:"reasons"`
+	// A closed terminal's programs that stop at a time, and those stopped in the last day.
+	Leftovers        []Leftover `json:"leftovers,omitempty"`
+	LeftoversStopped []Leftover `json:"leftovers_stopped,omitempty"`
 	// A sleep `devbox sleep` in the VM asked for; absent when none.
 	SleepRequest *SleepRequest `json:"sleep_request,omitempty"`
 	V            int           `json:"v"`

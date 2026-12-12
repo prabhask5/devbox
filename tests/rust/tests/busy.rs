@@ -816,3 +816,101 @@ fn devbox_sleep_in_the_vm_asks_the_gateway_through_busy() {
     system.set_now(system.now() + std::time::Duration::from_secs(301));
     assert!(busy_at(&system, 3600 + 1201).get("sleep_request").is_none());
 }
+
+const CLOSED: &str = "01a26005-0000-7000-8000-00000000c105";
+
+/// A Rex terminal closed at `closed_at` (as `devbox clean` recorded it) with `node qa-session`
+/// still running from it; `with_agent` puts an agent at work in it too.
+fn closed_terminal(system: &FakeSystem, closed_at: u64, with_agent: bool) {
+    system.put("/usr/local/sbin/devbox-root", "#!/bin/sh\n");
+    let terminal = format!("terminal-{CLOSED}");
+    in_rex(system, &terminal, 3000, &["node", "qa-session"], "node", 1, (3000, 3000), (0, -1));
+    if with_agent {
+        in_rex(system, &terminal, 3100, &["claude"], "claude", 1, (3100, 3100), (0, -1));
+    }
+    let record = serde_json::json!({
+        "id": CLOSED,
+        "cgroup": format!("/user.slice/user-1000.slice/user@1000.service/app.slice/rex.service/{terminal}"),
+        "started_at": closed_at - 3600, "agents": [], "closed_at": closed_at, "freed": 0,
+    });
+    system
+        .put(&format!("{HOME}/.local/state/devbox/sessions/{CLOSED}.json"), format!("{record}\n"));
+}
+
+fn clean(system: &FakeSystem) -> String {
+    let (mut out, mut err) = (Vec::new(), Vec::new());
+    let code = devbox_cli::run_on(system, ["devbox", "clean"], &mut out, &mut err);
+    assert_eq!(code, ExitCode::SUCCESS, "{}", String::from_utf8_lossy(&err));
+    String::from_utf8(out).unwrap()
+}
+
+/// A closed terminal's program stops 24 hours after the terminal closed: shown in advance by
+/// `devbox clean`, told to the gateway (which tells the phone an hour before), then stopped, and
+/// told again for the gateway's history.
+#[test]
+fn a_closed_terminals_leftover_stops_after_a_day() {
+    let system = vm();
+    kills(&system);
+    let now = 1_000_000;
+    system.set_now(UNIX_EPOCH + Duration::from_secs(now));
+    closed_terminal(&system, now - 23 * 3600, false);
+    let found = json(&system);
+    assert_eq!(
+        found["leftovers"],
+        serde_json::json!([{"id": "3000-30000", "name": "node qa-session", "closed_at": now - 23 * 3600, "stops_at": now + 3600}]),
+        "{found}"
+    );
+    let out = clean(&system);
+    assert!(
+        out.contains("node qa-session (from a Rex terminal closed at 14:46 UTC) stops at 14:46 UTC; `devbox awake keep 3000-30000` keeps it\n"),
+        "{out}"
+    );
+    assert!(killed(&system).is_empty(), "nothing is stopped before its time");
+
+    system.set_now(UNIX_EPOCH + Duration::from_secs(now + 3600));
+    let out = clean(&system);
+    assert!(
+        out.contains("stopped node qa-session (from a Rex terminal closed at 14:46 UTC)"),
+        "{out}"
+    );
+    assert_eq!(killed(&system)[0], "-TERM 3000");
+    let found = json(&system);
+    assert_eq!(found["leftovers_stopped"][0]["name"], "node qa-session", "{found}");
+}
+
+/// Kept with `devbox awake keep`, or beside an agent at work, a closed terminal's program stays.
+#[test]
+fn a_kept_leftover_and_one_beside_an_agent_at_work_stay() {
+    let system = vm();
+    kills(&system);
+    let now = 1_000_000;
+    system.set_now(UNIX_EPOCH + Duration::from_secs(now));
+    closed_terminal(&system, now - 48 * 3600, false);
+    let (mut out, mut err) = (Vec::new(), Vec::new());
+    let code =
+        devbox_cli::run_on(&system, ["devbox", "awake", "keep", "3000-30000"], &mut out, &mut err);
+    assert_eq!(code, ExitCode::SUCCESS, "{}", String::from_utf8_lossy(&err));
+    let _ = clean(&system);
+    assert!(killed(&system).is_empty(), "a kept program stays: {:?}", killed(&system));
+    assert!(json(&system).get("leftovers").is_none());
+
+    let system = vm();
+    kills(&system);
+    system.set_now(UNIX_EPOCH + Duration::from_secs(now));
+    closed_terminal(&system, now - 48 * 3600, true);
+    let _ = clean(&system);
+    assert!(
+        killed(&system).is_empty(),
+        "an agent at work stays, and all beside it: {:?}",
+        killed(&system)
+    );
+
+    // "0" in the dotfiles: never.
+    let system = vm();
+    kills(&system);
+    system.set_now(UNIX_EPOCH + Duration::from_secs(now));
+    closed_terminal(&system, now - 48 * 3600, false);
+    system.put(&format!("{HOME}/dotfiles/devbox.toml"), "version = 1\n[idle]\nleftovers = \"0\"\n");
+    let _ = clean(&system);
+    assert!(killed(&system).is_empty(), "{:?}", killed(&system));
+}

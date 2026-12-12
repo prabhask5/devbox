@@ -70,6 +70,10 @@ pub struct Record {
     /// The agents that ran in it.
     #[serde(default)]
     pub agents: Vec<AgentRecord>,
+    /// When devbox first found its terminal closed with something still running from it
+    /// (lingering), in Unix seconds: what its leftovers' time is counted from.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub closed_at: Option<u64>,
     /// When devbox found it over, in Unix seconds.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub over_at: Option<u64>,
@@ -223,6 +227,7 @@ pub fn start(system: &dyn System, home: &Path, cwd: &str) -> Option<Record> {
                 started_at: now_secs(system),
                 checkout: checkout_of(system, cwd),
                 agents: Vec::new(),
+                closed_at: None,
                 over_at: None,
                 cleaned_at: None,
                 freed: 0,

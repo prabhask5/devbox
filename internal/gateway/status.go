@@ -184,6 +184,7 @@ func (g *Gateway) idleNow() *Idle {
 		idle.SleepsAt = &at
 	}
 	if last := g.vmBusy.last; last != nil {
+		idle.Leftovers = last.Leftovers
 		for _, program := range last.Programs {
 			if !program.Agent {
 				continue
@@ -212,7 +213,7 @@ func (s Status) forAnyone() Status {
 	}
 	if s.Idle != nil {
 		idle := *s.Idle
-		idle.LastActivity, idle.Agents = nil, nil
+		idle.LastActivity, idle.Agents, idle.Leftovers = nil, nil, nil
 		s.Idle = &idle
 	}
 	s.SleepAsked = nil

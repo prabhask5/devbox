@@ -1,5 +1,6 @@
 //! In the VM: `devbox clean`, `devbox session`, `devbox agents` (ARCHITECTURE.md § Sessions).
 
+use std::fmt::Write as _;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -104,10 +105,16 @@ pub fn run(
     }
     let report =
         sessions::clean(system, &options(system, manifest, asked.dry_run, asked.auto, asked.tight));
+    // A closed terminal's leftovers: what is due stops now, and what is not yet is shown.
+    let (stopping, stopped) = leftovers(system, manifest, &home, asked.dry_run);
     if asked.json {
         let _ = writeln!(stdout, "{}", serde_json::to_string(&report).unwrap_or_default());
     } else {
-        let text = report.human();
+        let mut text = report.human();
+        for item in &stopped {
+            let _ = writeln!(text, "stopped {}", item.line());
+        }
+        text.push_str(&crate::leftovers::human(&stopping));
         let _ = write!(
             stdout,
             "{}",
@@ -126,6 +133,31 @@ pub fn run(
         }
     }
     if report.problems.is_empty() { ExitCode::SUCCESS } else { ExitCode::from(1) }
+}
+
+/// Stops the leftovers of closed terminals that are due (not on a dry run); returns what is still
+/// to stop and what was stopped.
+fn leftovers(
+    system: &dyn System,
+    manifest: &DotfilesManifest,
+    home: &Path,
+    dry_run: bool,
+) -> (Vec<crate::leftovers::Due>, Vec<crate::leftovers::Due>) {
+    let after = manifest.idle.leftovers_for();
+    if after.is_none() {
+        return (Vec::new(), Vec::new());
+    }
+    let options = crate::busy_options(system, manifest.idle.clone());
+    let Ok(found) = crate::busy::check(system, &options) else { return (Vec::new(), Vec::new()) };
+    let due = crate::leftovers::due(system, home, &found, after);
+    let now = crate::unix_now(system);
+    let stopped = if dry_run {
+        Vec::new()
+    } else {
+        crate::leftovers::stop_due(system, &options, &found, &due, now)
+    };
+    let left = due.into_iter().filter(|d| !stopped.contains(d)).collect();
+    (left, stopped)
 }
 
 /// `devbox clean --worktrees`: the worktrees whose work is done, removed after one question.

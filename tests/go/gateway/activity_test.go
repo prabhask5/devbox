@@ -408,3 +408,37 @@ func TestWhoWokeTheVMAndWhatRunsIsTheOwnersAlone(t *testing.T) {
 		}
 	}
 }
+
+func TestThePhoneHearsOnceAnHourBeforeAClosedTerminalsProgramStops(t *testing.T) {
+	n := newNtfy(t)
+	h := start(t, withFakeClock(), withNtfy(n))
+	now := h.clock.Now().Unix()
+	closedAt := now - 23*3600 - 30*60
+	leftover := func(stopsAt int64, stopped string) string {
+		item := `{"id":"3000-30000","name":"node qa-session","closed_at":` + strconv.FormatInt(closedAt, 10) + `,"stops_at":` + strconv.FormatInt(stopsAt, 10) + `}`
+		return strings.Replace(busyWith(programJSON("3000-30000", "node qa-session", "terminal-x", "")), `"v":1}`, `"leftovers":[`+item+`]`+stopped+`,"v":1}`, 1)
+	}
+	r := h.runs(leftover(now+30*60, ""))
+	h.awake()
+	h.checked(r)
+	h.checked(r)
+	told := func() []string {
+		var said []string
+		for _, push := range n.got() {
+			if strings.Contains(push, "stops in an hour") {
+				said = append(said, push)
+			}
+		}
+		return said
+	}
+	eventually(t, "the push", func() bool { return len(told()) == 1 })
+	if got := told()[0]; !strings.Contains(got, "node qa-session (from a Rex terminal closed yesterday at 05:36 UTC) stops at 05:36 UTC. Keep it: `devbox awake keep 3000-30000`") {
+		t.Errorf("the push: %s", got)
+	}
+	never(t, "a second push", func() bool { return len(told()) > 1 })
+	r.set(strings.Replace(busyWith(), `"v":1}`, `"leftovers_stopped":[{"id":"3000-30000","name":"node qa-session","closed_at":`+strconv.FormatInt(closedAt, 10)+`,"stopped_at":`+strconv.FormatInt(now, 10)+`}],"v":1}`, 1), 0)
+	h.checked(r)
+	if !hasDecision(h.decisions(), gateway.DecisionStopped, "stopped node qa-session, left running by a Rex terminal closed at 05:36 UTC") {
+		t.Errorf("decisions: %+v", h.decisions())
+	}
+}
