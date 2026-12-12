@@ -90,6 +90,9 @@ type Options struct {
 	Clock   sys.Clock
 	Timings Timings
 	Log     *slog.Logger
+	// Resolve looks a host name up, for the house's own address (sshtrust.go); nil is the
+	// system's resolver.
+	Resolve func(ctx context.Context, host string) ([]string, error)
 }
 
 // Gateway is one running gateway.
@@ -214,6 +217,7 @@ func (g *Gateway) Run(ctx context.Context) error {
 		g.log.Error("the SSH server is off: its keys cannot be read or made", "error", err)
 	} else {
 		g.sshd.Store(sshd)
+		sshd.refreshTrust(ctx)
 	}
 	loops := []func(context.Context){g.pollLoop, g.configLoop, g.minuteLoop}
 	if g.opt.SSH != nil {
@@ -305,6 +309,7 @@ func (g *Gateway) configLoop(ctx context.Context) {
 			g.reload()
 			if sshd := g.sshd.Load(); sshd != nil {
 				sshd.reloadKeys()
+				sshd.refreshTrust(ctx)
 			}
 		}
 	}

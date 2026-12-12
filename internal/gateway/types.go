@@ -199,11 +199,13 @@ type Pool struct {
 }
 
 // SSHStats is what the SSH server turned away: connections that did not log in and addresses
-// banned for it, in the last 24 hours, and the addresses banned now.
+// banned for it, in the last 24 hours, and the addresses banned now, each with when its ban ends
+// and why it came.
 type SSHStats struct {
-	Banned   int `json:"banned"`
-	Bans     int `json:"bans"`
-	Failures int `json:"failures"`
+	Banned          int      `json:"banned"`
+	BannedAddresses []SSHBan `json:"bannedAddresses"`
+	Bans            int      `json:"bans"`
+	Failures        int      `json:"failures"`
 }
 
 // HostShellStats is the host's shell, while it is on: how many sessions of it are open.

@@ -8,6 +8,7 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -215,6 +216,7 @@ type harness struct {
 	vmDevbox string
 	// vmForgetsGateway leaves the gateway's key out of the VM, as before `devbox up` put it there.
 	vmForgetsGateway bool
+	resolve          func(context.Context, string) ([]string, error)
 
 	configDir, stateDir string
 	base                string // http://127.0.0.1:<port>
@@ -235,6 +237,7 @@ type setup struct {
 	codeDown   bool   // code-server does not answer until the test says so
 	ntfy       string // content of ntfy.toml; "" for none
 	vmDevbox   string // vm.devbox of gateway.toml; "" for none
+	resolve    func(context.Context, string) ([]string, error)
 }
 
 type option func(*setup)
@@ -250,6 +253,18 @@ func withHistory(json string) option              { return func(s *setup) { s.hi
 func withTimings(f func(*gateway.Timings)) option { return func(s *setup) { s.timings = f } }
 func withNtfyFile(toml string) option             { return func(s *setup) { s.ntfy = toml } }
 func withVMDevbox(path string) option             { return func(s *setup) { s.vmDevbox = path } }
+
+// withHouse has the SSH host's name, devbox.example.com, resolve to addrs: the house's own.
+func withHouse(addrs ...string) option {
+	return func(s *setup) {
+		s.resolve = func(_ context.Context, host string) ([]string, error) {
+			if host != "devbox.example.com" {
+				return nil, errors.New("no such host")
+			}
+			return addrs, nil
+		}
+	}
+}
 
 func testTimings() gateway.Timings {
 	t := gateway.DefaultTimings()
@@ -320,6 +335,13 @@ func start(t testing.TB, options ...option) *harness {
 	h.vm = newFakeVM(t, h.incus)
 	h.vm.codeUp.Store(!s.codeDown)
 	h.vmDevbox = s.vmDevbox
+	h.resolve = s.resolve
+	if h.resolve == nil {
+		// Nothing the tests look up is on the internet.
+		h.resolve = func(context.Context, string) ([]string, error) { return nil, errors.New("no network in tests") }
+	}
+	// What `devbox up` writes for the SSH server: the SSH host's public name.
+	h.writeFile(filepath.Join(h.configDir, "ssh-host.json"), `{"v":1,"host":"devbox.example.com"}`+"\n", 0o644)
 	if s.configured {
 		h.writeConfig(s.config)
 		h.writeSecrets(cheapHash, 0o600)
@@ -367,7 +389,7 @@ func (h *harness) run(clock sys.Clock, timings gateway.Timings) {
 	h.gw = gateway.New(gateway.Options{
 		ConfigDir: h.configDir, StateDir: h.stateDir, IncusSocket: h.incus.Socket(), Version: "test-commit",
 		HTTP: httpListener, SSH: sshListener, FS: sys.OS(), Disks: h.disks, Clock: clock, Timings: timings,
-		Log: slog.New(slog.NewTextHandler(h.logs, nil)),
+		Log: slog.New(slog.NewTextHandler(h.logs, nil)), Resolve: h.resolve,
 	})
 	ctx, cancel := context.WithCancel(context.Background())
 	h.stop, h.stopped = cancel, make(chan error, 1)

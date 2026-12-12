@@ -27,7 +27,7 @@ func (g *Gateway) status() Status {
 		},
 	}
 	if sshd := g.sshd.Load(); sshd != nil {
-		stats := sshd.guard.stats(g.now())
+		stats := sshd.guard.stats(g.now(), sshd.trust.isHouse)
 		status.SSH = &stats
 		status.HostShell = sshd.hostShellStats()
 	}

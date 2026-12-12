@@ -1,10 +1,14 @@
 package gateway_test
 
 import (
+	"context"
 	"crypto/ed25519"
 	"crypto/rand"
+	"fmt"
 	"io"
 	"net"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -14,45 +18,79 @@ import (
 	"github.com/prabhask5/devbox/internal/gateway"
 )
 
-// ARCHITECTURE.md § The gateway's SSH server: the SSH port faces the internet. An address whose connections keep failing to
-// log in is banned for a while, even with a good key; what it did is logged and counted; a
-// login from it before the ban forgives what it got wrong.
-func TestAnAddressThatKeepsFailingIsBannedForAWhile(t *testing.T) {
+// passwordTry is one connection that wants to log in with a password, as a scanner does. The
+// gateway offers only keys, so it gets no further than asking; it does not get in.
+func (h *harness) passwordTry(user string) {
+	h.t.Helper()
+	config := &ssh.ClientConfig{User: user, Auth: []ssh.AuthMethod{ssh.Password("hunter2")}, HostKeyCallback: ssh.InsecureIgnoreHostKey(), Timeout: 5 * time.Second}
+	if client, err := ssh.Dial("tcp", h.sshAddr, config); err == nil {
+		_ = client.Close()
+		h.t.Fatal("a password got in")
+	}
+}
+
+// keyTry is one connection that offers keys, as an SSH agent does, one after another; it reports
+// whether one got in, and the banner the client was sent.
+func (h *harness) keyTry(user string, signers ...ssh.Signer) (bool, string) {
+	h.t.Helper()
+	config := h.clientConfig(user, signers[0])
+	config.Auth = []ssh.AuthMethod{ssh.PublicKeys(signers...)}
+	var banner strings.Builder
+	config.BannerCallback = func(message string) error {
+		banner.WriteString(message)
+		return nil
+	}
+	client, err := ssh.Dial("tcp", h.sshAddr, config)
+	if err == nil {
+		_ = client.Close()
+	}
+	return err == nil, banner.String()
+}
+
+// hostShellUser is the SSH user that asks for the host instead of the VM.
+const hostShellUser = "host"
+
+// failuresAre waits until the gateway has counted n connections that did not log in: it counts
+// one once it has seen it end, a moment after the client did.
+func (h *harness) failuresAre(n int) {
+	h.t.Helper()
+	eventually(h.t, fmt.Sprintf("%d failures counted", n), func() bool { return h.status().SSH.Failures == n })
+}
+
+func stranger(t testing.TB) ssh.Signer {
+	t.Helper()
+	_, private, _ := ed25519.GenerateKey(rand.Reader)
+	signer, err := ssh.NewSignerFromKey(private)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return signer
+}
+
+// ARCHITECTURE.md § The gateway's SSH server: the SSH port faces the internet. An address that
+// wants passwords is banned for a while after five connections, even with a good key; what
+// it did is logged and counted; the ban ends by itself.
+func TestAnAddressThatAsksForPasswordsIsBannedForAWhile(t *testing.T) {
 	h := start(t, withFakeClock())
 	owner := h.pair()
-	_, private, _ := ed25519.GenerateKey(rand.Reader)
-	stranger, _ := ssh.NewSignerFromKey(private)
-	fail := func(times int) {
-		t.Helper()
-		for range times {
-			h.clock.Advance(7 * time.Second)                                                             // under the limit of connections a minute
-			if client, err := ssh.Dial("tcp", h.sshAddr, h.clientConfig(vmUser, stranger)); err == nil { // once
-				_ = client.Close()
-				t.Fatal("a key that is not paired got in")
-			}
-		}
+	for range 5 {
+		h.clock.Advance(7 * time.Second) // under the limit of connections a minute
+		h.passwordTry(vmUser)
 	}
-
-	// Four failures, then the owner: forgiven.
-	fail(4)
-	_ = h.mustSSH(owner).Close()
-	fail(4)
-	_ = h.mustSSH(owner).Close()
-	if stats := h.status().SSH; stats == nil || stats.Failures != 8 || stats.Bans != 0 || stats.Banned != 0 {
-		t.Fatalf("after eight failures with logins between: %+v", stats)
-	}
-
-	// Five in a row: banned, the owner's key too.
-	fail(5)
-	if client, err := ssh.Dial("tcp", h.sshAddr, h.clientConfig(vmUser, owner)); err == nil {
-		_ = client.Close()
+	h.failuresAre(5)
+	if in, _ := h.keyTry(vmUser, owner); in {
 		t.Fatal("a banned address got in")
 	}
-	if !strings.Contains(h.logs.String(), `msg="ssh: banned an address" from=127.0.0.1 for=15m0s`) {
+	if !strings.Contains(h.logs.String(), `msg="ssh: banned an address" from=127.0.0.1 for=15m0s after="5 connections that offered no key"`) {
 		t.Errorf("the ban is not in the log:\n%s", h.logs.String())
 	}
-	if stats := h.status().SSH; stats.Failures != 13 || stats.Bans != 1 || stats.Banned != 1 {
-		t.Errorf("while banned: %+v", stats)
+	stats := h.status().SSH
+	if stats.Failures != 5 || stats.Bans != 1 || stats.Banned != 1 || len(stats.BannedAddresses) != 1 {
+		t.Fatalf("while banned: %+v", stats)
+	}
+	if ban := stats.BannedAddresses[0]; ban.Address != "127.0.0.1" || ban.After != "5 connections that offered no key" || ban.House ||
+		ban.Until != h.clock.Now().Add(15*time.Minute).UnixMilli() {
+		t.Errorf("the ban: %+v", ban)
 	}
 	if got := kinds(h.incus.StateChanges()); len(got) != 0 {
 		t.Errorf("a refused connection changed the VM: %v", got)
@@ -61,7 +99,7 @@ func TestAnAddressThatKeepsFailingIsBannedForAWhile(t *testing.T) {
 	// Fifteen minutes later it may try again.
 	h.clock.Advance(15 * time.Minute)
 	_ = h.mustSSH(owner).Close()
-	if stats := h.status().SSH; stats.Banned != 0 || stats.Bans != 1 {
+	if stats := h.status().SSH; stats.Banned != 0 || stats.Bans != 1 || len(stats.BannedAddresses) != 0 {
 		t.Errorf("after the ban: %+v", stats)
 	}
 	// A day later the counts are gone.
@@ -71,36 +109,231 @@ func TestAnAddressThatKeepsFailingIsBannedForAWhile(t *testing.T) {
 	}
 }
 
-// A connection that only looks at the host key and hangs up offers nothing to log in with:
-// ssh-keyscan, `devbox doctor`, an app checking the host before it trusts it. However many of
-// them come from an address, it is not banned for them; the owner's key still gets in.
-func TestLookingAtTheHostKeyIsNeverHeldAgainstAnAddress(t *testing.T) {
+// A connection that looks at the host key and hangs up without trying to log in is a scan:
+// five of them ban an address that no key logged in from. ssh-keyscan, `devbox doctor` and an
+// app checking the host before it trusts it come from the house, or from where a key logged in.
+func TestLookingAtTheHostKeyIsAScanUnlessAKeyLoggedInFromThere(t *testing.T) {
+	look := func(h *harness, times int) {
+		t.Helper()
+		for range times {
+			h.clock.Advance(7 * time.Second) // under the limit of connections a minute
+			conn, err := net.Dial("tcp", h.sshAddr)
+			if err != nil {
+				t.Fatal(err)
+			}
+			seen := make(chan struct{})
+			config := &ssh.ClientConfig{
+				User: vmUser,
+				HostKeyCallback: func(string, net.Addr, ssh.PublicKey) error {
+					close(seen)
+					return io.EOF // hang up with the key, as ssh-keyscan does
+				},
+			}
+			_, _, _, _ = ssh.NewClientConn(conn, h.sshAddr, config)
+			_ = conn.Close()
+			<-seen
+		}
+		// The gateway counts a connection once it has seen it end.
+		eventually(t, "the looks counted", func() bool { return h.status().SSH.Failures >= times || h.status().SSH.Banned > 0 })
+	}
+
+	t.Run("from where a key logged in", func(t *testing.T) {
+		h := start(t, withFakeClock())
+		owner := h.pair()
+		_ = h.mustSSH(owner).Close()
+		look(h, 12)
+		_ = h.mustSSH(owner).Close()
+		if strings.Contains(h.logs.String(), "ssh: banned an address") {
+			t.Errorf("looking at the host key got a trusted address banned:\n%s", h.logs.String())
+		}
+	})
+	t.Run("from anywhere else", func(t *testing.T) {
+		h := start(t, withFakeClock())
+		look(h, 5)
+		if stats := h.status().SSH; stats.Banned != 1 || stats.BannedAddresses[0].After != "5 connections that did not try to log in" {
+			t.Errorf("five scans: %+v", stats)
+		}
+	})
+}
+
+// Clients offer every key of their agent, one after another: an agent with three keys the
+// gateway does not know and then the paired one logs in, with nothing held against it.
+func TestAnAgentThatOffersUnknownKeysFirstLogsIn(t *testing.T) {
 	h := start(t, withFakeClock())
 	owner := h.pair()
-	for range 12 {
+	for range 6 {
+		h.clock.Advance(7 * time.Second)
+		if in, _ := h.keyTry(vmUser, stranger(t), stranger(t), stranger(t), owner); !in {
+			t.Fatal("the paired key after three unknown ones did not get in")
+		}
+	}
+	if stats := h.status().SSH; stats.Failures != 0 || stats.Bans != 0 || stats.Banned != 0 {
+		t.Errorf("a login with unknown keys first was counted: %+v", stats)
+	}
+}
+
+// A device whose key is not let in retries by itself (the Rex app ten times): that is not an
+// attack, and the device is told why in a banner. Only far more failures than any device
+// retries ban the address.
+func TestARefusedKeyIsToldWhyAndRetryingIsNotAnAttack(t *testing.T) {
+	h := start(t, withFakeClock())
+	device := stranger(t)
+	tries := 0
+	try := func(user string, signers ...ssh.Signer) string {
+		t.Helper()
 		h.clock.Advance(7 * time.Second) // under the limit of connections a minute
-		conn, err := net.Dial("tcp", h.sshAddr)
+		_, banner := h.keyTry(user, signers...)
+		tries++
+		h.failuresAre(tries)
+		return banner
+	}
+	eventually(t, "the SSH host's name read", func() bool {
+		return strings.Contains(try(vmUser, device), "devbox.example.com")
+	})
+	if banner, want := try(vmUser, device), "This key may not reach dev@devbox.example.com (not a key of the VM). On the server: devbox pair\n"; banner != want {
+		t.Errorf("the banner:\n got %q\nwant %q", banner, want)
+	}
+	// Once a connection: the second unknown key is not told again.
+	if banner := try(vmUser, device, stranger(t)); strings.Count(banner, "This key") != 1 {
+		t.Errorf("two banners in one connection: %q", banner)
+	}
+	if banner := try(hostShellUser, device); banner != "This key may not reach host@devbox.example.com (the host shell is off). On the server: devbox pair\n" {
+		t.Errorf("the host shell's banner: %q", banner)
+	}
+	if banner := try("root", device); !strings.Contains(banner, "(not the devbox user, which is dev@ (and host@ for the server itself))") {
+		t.Errorf("another user's banner: %q", banner)
+	}
+	// Up to twenty in ten minutes: not banned.
+	for tries < 20 {
+		try(vmUser, device)
+	}
+	if stats := h.status().SSH; stats.Banned != 0 {
+		t.Fatalf("twenty refusals banned the address: %+v", stats)
+	}
+	try(vmUser, device)
+	stats := h.status().SSH
+	if stats.Banned != 1 || stats.BannedAddresses[0].After != "21 logins that failed: not a key of the VM" {
+		t.Errorf("the 21st: %+v", stats)
+	}
+}
+
+// The house's own address, where the SSH host's name points, is never banned: every device in
+// the house comes from it. A key that logged in in the last day keeps its address from a ban too.
+func TestTheHouseAndAnAddressAKeyLoggedInFromAreNeverBanned(t *testing.T) {
+	t.Run("the house", func(t *testing.T) {
+		h := start(t, withFakeClock(), withHouse("127.0.0.1", "2001:db8::7"))
+		for range 8 {
+			h.clock.Advance(7 * time.Second)
+			h.passwordTry(vmUser)
+		}
+		h.failuresAre(8)
+		if stats := h.status().SSH; stats.Banned != 0 || stats.Failures != 8 {
+			t.Errorf("the house's address: %+v", stats)
+		}
+		if !strings.Contains(h.logs.String(), `msg="ssh: did not ban the house's own address" from=127.0.0.1`) {
+			t.Errorf("the log does not say why:\n%s", h.logs.String())
+		}
+	})
+	t.Run("a key logged in a day ago", func(t *testing.T) {
+		h := start(t, withFakeClock())
+		_ = h.mustSSH(h.pair()).Close()
+		h.clock.Advance(23 * time.Hour)
+		for range 8 {
+			h.clock.Advance(7 * time.Second)
+			h.passwordTry(vmUser)
+		}
+		if stats := h.status().SSH; stats.Banned != 0 {
+			t.Errorf("an address a key logged in from: %+v", stats)
+		}
+		h.failuresAre(8)
+		h.clock.Advance(time.Hour)
+		for range 5 {
+			h.clock.Advance(7 * time.Second)
+			h.passwordTry(vmUser)
+		}
+		h.failuresAre(13)
+		if stats := h.status().SSH; stats.Banned != 1 {
+			t.Errorf("a day and more later: %+v", stats)
+		}
+	})
+}
+
+// `devbox ssh unban` writes ssh-unban.json; the gateway lifts the ban at its next look at the
+// config files. A ban that came after the request stands. The ban went to the owner's phone,
+// once a day for the address.
+func TestABanIsPushedAndLiftedWhenAsked(t *testing.T) {
+	n := newNtfy(t)
+	h := start(t, withFakeClock(), withNtfy(n))
+	ban := func() {
+		t.Helper()
+		for range 5 {
+			h.clock.Advance(7 * time.Second)
+			h.passwordTry(vmUser)
+		}
+		eventually(t, "the ban", func() bool { return h.status().SSH.Banned == 1 })
+	}
+	ban()
+	eventually(t, "the push", func() bool { return len(n.got()) == 1 })
+	if got := n.got()[0]; !strings.Contains(got, "Title: SSH: banned 127.0.0.1") || !strings.Contains(got, "after 5 connections that offered no key. If it is yours, on the server: devbox ssh unban 127.0.0.1") {
+		t.Errorf("the push: %s", got)
+	}
+	unban := func(at time.Time) {
+		h.writeFile(filepath.Join(h.configDir, "ssh-unban.json"), fmt.Sprintf(`{"v":1,"unban":[{"address":"127.0.0.1","at":%d}]}`, at.UnixMilli()), 0o644)
+	}
+	unban(h.clock.Now())
+	eventually(t, "the ban lifted", func() bool { return h.status().SSH.Banned == 0 })
+	if !strings.Contains(h.logs.String(), `msg="ssh: lifted a ban" from=127.0.0.1`) {
+		t.Errorf("the log:\n%s", h.logs.String())
+	}
+	// Banned again: an older request does not lift it, and the phone is not told twice a day.
+	asked := h.clock.Now()
+	ban()
+	unban(asked)
+	h.clock.Advance(time.Second)
+	time.Sleep(100 * time.Millisecond) // several of the gateway's looks at its files
+	if h.status().SSH.Banned != 1 {
+		t.Error("a request from before the ban lifted it")
+	}
+	if len(n.got()) != 1 {
+		t.Errorf("pushed again: %v", n.got())
+	}
+}
+
+// What `devbox pair` and `doctor` ask: whether the gateway would let a public key in as a user,
+// without the private key. Asking is neither a login nor a failure.
+func TestTheGatewayIsAskedWhetherItWouldLetAKeyIn(t *testing.T) {
+	h := start(t, withFakeClock())
+	owner := h.pair()
+	other := stranger(t)
+	data, err := os.ReadFile(h.sshFile("host_ed25519_key.pub"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	hostKey, _, _, _, _ := ssh.ParseAuthorizedKey(data)
+	ask := func(key ssh.PublicKey, user string) bool {
+		t.Helper()
+		accepted, err := gateway.ProbeKey(context.Background(), h.sshAddr, hostKey, key, user, 5*time.Second)
 		if err != nil {
 			t.Fatal(err)
 		}
-		seen := make(chan struct{})
-		config := &ssh.ClientConfig{
-			User: vmUser,
-			HostKeyCallback: func(string, net.Addr, ssh.PublicKey) error {
-				close(seen)
-				return io.EOF // hang up with the key, as ssh-keyscan does
-			},
-		}
-		_, _, _, _ = ssh.NewClientConn(conn, h.sshAddr, config)
-		_ = conn.Close()
-		<-seen
+		return accepted
 	}
-	_ = h.mustSSH(owner).Close()
-	if strings.Contains(h.logs.String(), "ssh: banned an address") {
-		t.Errorf("looking at the host key got an address banned:\n%s", h.logs.String())
+	eventually(t, "the paired key", func() bool { return ask(owner.PublicKey(), vmUser) })
+	if ask(other.PublicKey(), vmUser) || ask(owner.PublicKey(), hostShellUser) || ask(owner.PublicKey(), "root") {
+		t.Error("a key was taken where it may not go")
 	}
-	if stats := h.status().SSH; stats == nil || stats.Failures != 0 || stats.Bans != 0 {
-		t.Errorf("looking at the host key was counted: %+v", stats)
+	for range 12 {
+		h.clock.Advance(7 * time.Second)
+		ask(owner.PublicKey(), vmUser)
+	}
+	if stats := h.status().SSH; stats.Banned != 0 {
+		t.Errorf("asking got the address banned: %+v", stats)
+	}
+	if strings.Contains(h.logs.String(), `msg="ssh: logged in"`) {
+		t.Error("asking was a login")
+	}
+	if _, err := gateway.ProbeKey(context.Background(), h.sshAddr, other.PublicKey(), owner.PublicKey(), vmUser, 5*time.Second); err == nil {
+		t.Error("a gateway with another host key was asked")
 	}
 }
 

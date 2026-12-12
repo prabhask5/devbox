@@ -1,21 +1,33 @@
 package gateway
 
 import (
+	"sort"
+	"strconv"
 	"sync"
 	"time"
 )
 
 // The SSH server faces the internet (ARCHITECTURE.md § The gateway's SSH server). Before a connection has logged in it
 // costs the gateway little and learns nothing: each address may try a few times a minute and
-// have a few connections in the middle of logging in; an address that keeps failing is banned
-// for a while; and the server takes only so many connections at once.
+// have a few connections in the middle of logging in; an address that behaves like an attacker
+// is banned for a while; and the server takes only so many connections at once.
+//
+// A key the gateway does not know is not an attack: clients offer every key of their agent, one
+// after another, and the Rex app retries by itself. What counts towards a ban is what the
+// owner's devices never do: asking for a password or keyboard-interactive login instead of
+// offering a key, or connecting without trying to log in at all (a scan); and failing far more
+// often than any device retries. Never banned: the house's own public address (where the SSH
+// host's name points, which a DDNS updater keeps current), and an address a valid key logged in
+// from in the last day.
 const (
 	sshAttemptsPerMin = 10 // connections an address may open in a minute
 	sshPendingPerAddr = 4  // of them in the middle of logging in at once
-	sshBanAfter       = 5  // connections that did not log in, within sshBanWindow
+	sshBanAfter       = 5  // connections that asked for a password or did not try, within sshBanWindow
+	sshBanAfterFailed = 20 // connections that did not log in, past which an address is banned
 	sshBanWindow      = 10 * time.Minute
 	sshBanFor         = 15 * time.Minute
-	sshSessionsMax    = 32 // logged-in connections at once: the Rex app holds one
+	sshTrustedFor     = 24 * time.Hour // after a login from an address
+	sshSessionsMax    = 32             // logged-in connections at once: the Rex app holds one
 	sshStatsFor       = 24 * time.Hour
 	sshAddrsKept      = 4096 // addresses remembered; past it the oldest are forgotten
 )
@@ -31,11 +43,15 @@ type sshGuard struct {
 }
 
 type sshAddr struct {
-	opened  []time.Time // connections in the last minute
-	failed  []time.Time // that did not log in, in the last sshBanWindow
-	pending int
-	banned  time.Time // until
-	seen    time.Time
+	opened     []time.Time // connections in the last minute
+	failed     []time.Time // that did not log in, in the last sshBanWindow
+	suspicious []time.Time // that asked for a password or did not try, in the last sshBanWindow
+	pending    int
+	bannedAt   time.Time
+	banned     time.Time // until
+	banWhy     string    // what the connections that got it banned did
+	loggedIn   time.Time // the last login of a valid key from it
+	seen       time.Time
 }
 
 // guardVerdict is why a connection is turned away before its handshake.
@@ -47,6 +63,15 @@ const (
 	guardTooFast
 	guardTooMany
 )
+
+// attempt is how a connection that did not log in ended.
+type attempt struct {
+	// suspicious: it asked for a password or keyboard-interactive login without offering a key,
+	// or did not try to log in at all.
+	suspicious bool
+	// reason is what the log says of it: "not a key of the host shell", "asked for a password".
+	reason string
+}
 
 func newSSHGuard() *sshGuard { return &sshGuard{addrs: map[string]*sshAddr{}} }
 
@@ -71,44 +96,103 @@ func (g *sshGuard) admit(addr string, now time.Time, pendingMax int) guardVerdic
 	return guardAdmit
 }
 
-// done ends an admitted connection's time before login. failed is a connection that offered
-// something to log in with and was refused. It reports whether the address is now banned, which
-// happens when it failed sshBanAfter times within sshBanWindow.
-func (g *sshGuard) done(addr string, now time.Time, loggedIn, failed bool) (banned bool) {
+// loggedIn ends an admitted connection that logged in with a valid key: what this address got
+// wrong before does not count against it, and for a day it is not banned.
+func (g *sshGuard) loggedIn(addr string, now time.Time) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	a := g.addr(addr, now)
 	a.pending--
 	g.pending--
-	if loggedIn {
-		// The owner: what this address got wrong before does not count against it.
-		a.failed, a.opened = nil, a.opened[:max(0, len(a.opened)-1)]
-		return false
-	}
-	if !failed {
-		return false
-	}
+	a.failed, a.suspicious, a.opened = nil, nil, a.opened[:max(0, len(a.opened)-1)]
+	a.loggedIn = now
+}
+
+// left ends an admitted connection that neither logged in nor failed: it only asked whether a
+// key may log in, and it may.
+func (g *sshGuard) left(addr string, now time.Time) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	a := g.addr(addr, now)
+	a.pending--
+	g.pending--
+	a.opened = a.opened[:max(0, len(a.opened)-1)]
+}
+
+// failed ends an admitted connection that did not log in. It reports what the address did that
+// would get it banned, when it did: then the caller decides, with ban, since an address of the
+// house is never banned.
+func (g *sshGuard) failed(addr string, now time.Time, what attempt) (banFor string) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	a := g.addr(addr, now)
+	a.pending--
+	g.pending--
 	g.failures = append(within(g.failures, now, sshStatsFor), now)
 	a.failed = append(within(a.failed, now, sshBanWindow), now)
-	if len(a.failed) < sshBanAfter {
+	a.suspicious = within(a.suspicious, now, sshBanWindow)
+	if what.suspicious {
+		a.suspicious = append(a.suspicious, now)
+	}
+	if !a.loggedIn.IsZero() && now.Sub(a.loggedIn) < sshTrustedFor {
+		return ""
+	}
+	switch {
+	case len(a.suspicious) >= sshBanAfter:
+		return plural(len(a.suspicious), "connection") + " that " + what.reason
+	case len(a.failed) > sshBanAfterFailed:
+		return plural(len(a.failed), "login") + " that failed: " + what.reason
+	}
+	return ""
+}
+
+// ban bans addr for sshBanFor, after what it did (as failed said it).
+func (g *sshGuard) ban(addr string, now time.Time, after string) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	a := g.addr(addr, now)
+	a.failed, a.suspicious = nil, nil
+	a.bannedAt, a.banned, a.banWhy = now, now.Add(sshBanFor), after
+	g.bans = append(within(g.bans, now, sshStatsFor), now)
+}
+
+// unban lifts the ban of addr when it began at or before asked. It reports whether there was
+// one.
+func (g *sshGuard) unban(addr string, now, asked time.Time) bool {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	a := g.addrs[addr]
+	if a == nil || !now.Before(a.banned) || a.bannedAt.After(asked) {
 		return false
 	}
-	a.failed, a.banned = nil, now.Add(sshBanFor)
-	g.bans = append(within(g.bans, now, sshStatsFor), now)
+	a.banned, a.failed, a.suspicious = time.Time{}, nil, nil
 	return true
 }
 
-// stats are the counts of the last 24 hours, and the addresses banned now.
-func (g *sshGuard) stats(now time.Time) SSHStats {
+// SSHBan is an address banned now, for /__devbox/status.
+type SSHBan struct {
+	Address string `json:"address"`
+	Until   int64  `json:"until"` // Unix ms
+	After   string `json:"after"` // what its connections did: "5 logins that failed: not a key of the host shell"
+	House   bool   `json:"house"` // it is where the SSH host's name points: the house's own address
+}
+
+// stats are the counts of the last 24 hours, and the addresses banned now; house tells whether
+// an address is the house's.
+func (g *sshGuard) stats(now time.Time, house func(string) bool) SSHStats {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	g.failures, g.bans = within(g.failures, now, sshStatsFor), within(g.bans, now, sshStatsFor)
-	stats := SSHStats{Failures: len(g.failures), Bans: len(g.bans)}
-	for _, a := range g.addrs {
+	stats := SSHStats{Failures: len(g.failures), Bans: len(g.bans), BannedAddresses: []SSHBan{}}
+	for addr, a := range g.addrs {
 		if now.Before(a.banned) {
 			stats.Banned++
+			stats.BannedAddresses = append(stats.BannedAddresses, SSHBan{Address: addr, Until: a.banned.UnixMilli(), After: a.banWhy, House: house(addr)})
 		}
 	}
+	sort.Slice(stats.BannedAddresses, func(i, j int) bool {
+		return stats.BannedAddresses[i].Address < stats.BannedAddresses[j].Address
+	})
 	return stats
 }
 
@@ -126,12 +210,13 @@ func (g *sshGuard) addr(addr string, now time.Time) *sshAddr {
 	return a
 }
 
-// forget drops the addresses that are neither banned nor connected nor recent, and, if that
-// is not enough, the ones seen least recently that are not connected.
+// forget drops the addresses that are neither banned nor connected nor recent nor trusted, and,
+// if that is not enough, the ones seen least recently that are not connected.
 func (g *sshGuard) forget(now time.Time) {
 	var oldest string
 	for addr, a := range g.addrs {
-		if a.pending == 0 && !now.Before(a.banned) && now.Sub(a.seen) > sshBanWindow {
+		trusted := !a.loggedIn.IsZero() && now.Sub(a.loggedIn) < sshTrustedFor
+		if a.pending == 0 && !now.Before(a.banned) && !trusted && now.Sub(a.seen) > sshBanWindow {
 			delete(g.addrs, addr)
 		}
 	}
@@ -158,4 +243,12 @@ func within(times []time.Time, now time.Time, d time.Duration) []time.Time {
 		}
 	}
 	return kept
+}
+
+// plural is "1 login", "5 logins".
+func plural(n int, word string) string {
+	if n == 1 {
+		return "1 " + word
+	}
+	return strconv.Itoa(n) + " " + word + "s"
 }

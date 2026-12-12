@@ -34,6 +34,7 @@ type sshServer struct {
 	keys *sshKeys
 
 	guard *sshGuard // what is allowed before a connection has logged in
+	trust sshTrust  // the SSH host's name, the house's addresses, the unbans asked for
 
 	mu       sync.Mutex
 	sessions map[*sshSession]string // open sessions and the key each came in with
@@ -42,6 +43,7 @@ type sshServer struct {
 		rejectedAt     time.Time // the VM last refused the gateway's key
 		hostKeyChanged bool
 	}
+	notified map[string]time.Time // addresses whose ban was pushed to the owner, and when
 }
 
 const sshRedraw = 100 * time.Millisecond // between frames of the wake on a terminal
@@ -51,7 +53,7 @@ func newSSHServer(g *Gateway) (*sshServer, error) {
 	if err != nil {
 		return nil, err
 	}
-	server := &sshServer{g: g, keys: keys, guard: newSSHGuard(), sessions: map[*sshSession]string{}, hosts: map[*hostSession]bool{}}
+	server := &sshServer{g: g, keys: keys, guard: newSSHGuard(), sessions: map[*sshSession]string{}, hosts: map[*hostSession]bool{}, notified: map[string]time.Time{}}
 	server.reloadKeys()
 	return server, nil
 }
@@ -81,9 +83,19 @@ func (s *sshServer) reloadKeys() {
 	}
 }
 
-// config is the server's side of one connection, conn. tried is set once the connection
-// offers something to log in with (a key, a password): only such a connection can be guessing.
-func (s *sshServer) config(conn net.Conn, tried *bool) *ssh.ServerConfig {
+// loginAttempt is what one connection tried before it logged in, or did not.
+type loginAttempt struct {
+	asking   bool   // it asked to log in at all (OpenSSH first asks which ways there are)
+	offered  bool   // a key
+	asked    string // "a password" or "a keyboard-interactive login", asked for instead of a key
+	accepted bool   // a key that may log in, which the client then did not prove it holds
+	refusal  string // why the first key was refused, as the log says it; the client is told it once
+}
+
+// config is the server's side of one connection, conn. tried records what the connection
+// offered to log in with: only a connection that asks for a password, or offers nothing at all,
+// can be guessing.
+func (s *sshServer) config(conn net.Conn, tried *loginAttempt) *ssh.ServerConfig {
 	config := &ssh.ServerConfig{
 		MaxAuthTries:  6,
 		ServerVersion: "SSH-2.0-devbox", // says nothing of the VM, its system or versions
@@ -91,27 +103,30 @@ func (s *sshServer) config(conn net.Conn, tried *bool) *ssh.ServerConfig {
 		// done: from then on, each attempt has its own while.
 		AuthLogCallback: func(_ ssh.ConnMetadata, method string, _ error) {
 			_ = conn.SetDeadline(time.Now().Add(s.g.t.SSHAuthIdle))
-			if method != "none" {
-				*tried = true
+			tried.asking = true
+			switch method {
+			case "publickey":
+				tried.offered = true
+			case "password":
+				tried.asked = "a password"
+			case "keyboard-interactive":
+				tried.asked = "a keyboard-interactive login"
 			}
 		},
 		PublicKeyCallback: func(meta ssh.ConnMetadata, key ssh.PublicKey) (*ssh.Permissions, error) {
-			settings := s.g.settings()
-			if settings != nil && meta.User() == hostShellUser && settings.host.HostShell != nil {
-				return s.hostShellKey(key)
+			permissions, err := s.publicKey(meta.User(), key)
+			if err == nil {
+				tried.accepted = true
+				return permissions, nil
 			}
-			if settings == nil || meta.User() != settings.host.User {
-				return nil, errors.New("not the devbox user")
+			if tried.refusal != "" {
+				return nil, err
 			}
-			if !s.keys.allowed(key) {
-				// A computer that was paired a moment ago logs in at once, not at the next
-				// look at the file.
-				s.reloadKeys()
-				if !s.keys.allowed(key) {
-					return nil, errors.New("not a paired key")
-				}
-			}
-			return &ssh.Permissions{Extensions: map[string]string{"fingerprint": ssh.FingerprintSHA256(key)}}, nil
+			// The first key refused tells the client why, once: OpenSSH shows it, and so does
+			// the Rex app when it shows banners. Clients offer every key they have, so a later
+			// key may still log in.
+			tried.refusal = err.Error()
+			return nil, &ssh.BannerError{Err: err, Message: s.refusedBanner(meta.User(), err.Error())}
 		},
 	}
 	// Signatures with SHA-2 only: no ssh-rsa (SHA-1), no DSA.
@@ -122,6 +137,54 @@ func (s *sshServer) config(conn net.Conn, tried *bool) *ssh.ServerConfig {
 	config.Ciphers = []string{ssh.CipherChaCha20Poly1305, ssh.CipherAES256GCM, ssh.CipherAES128GCM}
 	config.AddHostKey(s.keys.host)
 	return config
+}
+
+// The reasons a key is refused, as the log and the client's banner say them.
+const (
+	refusedNotVMKey     = "not a key of the VM"
+	refusedNotHostKey   = "not a key of the host shell"
+	refusedHostShellOff = "the host shell is off"
+	refusedNotUser      = "not the devbox user"
+)
+
+// publicKey decides on a key offered for user.
+func (s *sshServer) publicKey(user string, key ssh.PublicKey) (*ssh.Permissions, error) {
+	settings := s.g.settings()
+	if settings != nil && user == hostShellUser {
+		if settings.host.HostShell == nil {
+			return nil, errors.New(refusedHostShellOff)
+		}
+		return s.hostShellKey(key)
+	}
+	if settings == nil || user != settings.host.User {
+		return nil, errors.New(refusedNotUser)
+	}
+	if !s.keys.allowed(key) {
+		// A computer that was paired a moment ago logs in at once, not at the next
+		// look at the file.
+		s.reloadKeys()
+		if !s.keys.allowed(key) {
+			return nil, errors.New(refusedNotVMKey)
+		}
+	}
+	return &ssh.Permissions{Extensions: map[string]string{"fingerprint": ssh.FingerprintSHA256(key)}}, nil
+}
+
+// refusedBanner is the one line a client is sent when its key is refused: where it may not go,
+// why, and the command that lets a device in.
+func (s *sshServer) refusedBanner(user, reason string) string {
+	where := user + "@"
+	if host := s.trust.hostName(); host != "" {
+		where += host
+	} else {
+		where += " this server"
+	}
+	if reason == refusedNotUser {
+		if settings := s.g.settings(); settings != nil {
+			reason += ", which is " + settings.host.User + "@ (and host@ for the server itself)"
+		}
+	}
+	return "This key may not reach " + where + " (" + reason + "). On the server: devbox pair\n"
 }
 
 // serve handles one connection from its first byte to its end.
@@ -141,19 +204,14 @@ func (s *sshServer) serve(ctx context.Context, conn net.Conn, source string) {
 		return
 	}
 	_ = conn.SetDeadline(time.Now().Add(s.g.t.SSHHandshake))
-	// A connection that hangs up without offering a key learns the host key, which is public:
-	// ssh-keyscan, `devbox doctor`, an app checking the host before it trusts it. It is not
-	// counted towards a ban, so the owner's own checks never lock the owner out.
-	tried := false
+	var tried loginAttempt
 	client, channels, requests, err := ssh.NewServerConn(conn, s.config(conn, &tried))
-	if s.guard.done(source, s.g.now(), err == nil, err != nil && tried) {
-		s.g.log.Warn("ssh: banned an address", "from", source, "for", sshBanFor.String(), "after", fmt.Sprintf("%d connections that did not log in", sshBanAfter))
-	}
 	if err != nil {
 		// Not SSH, not authenticated, or too slow: nothing was woken and nothing reached.
-		s.g.log.Warn("ssh: a connection did not log in", "from", source, "error", err)
+		s.notLoggedIn(ctx, source, &tried, err)
 		return
 	}
+	s.guard.loggedIn(source, s.g.now())
 	_ = conn.SetDeadline(time.Time{})
 	s.mu.Lock()
 	full := len(s.sessions)+len(s.hosts) >= sshSessionsMax
@@ -165,6 +223,8 @@ func (s *sshServer) serve(ctx context.Context, conn net.Conn, source string) {
 	}
 	fingerprint := client.Permissions.Extensions["fingerprint"]
 	if client.Permissions.Extensions["to"] == "host" {
+		// When a key was last used is the same record for both lists: `devbox pair` waits on it.
+		s.keys.markUsed(fingerprint, s.g.now())
 		s.serveHost(ctx, client, channels, requests, source)
 		return
 	}
@@ -193,6 +253,70 @@ func (s *sshServer) serve(ctx context.Context, conn net.Conn, source string) {
 		s.mu.Unlock()
 	}()
 	session.run(ctx, channels, requests)
+}
+
+// notLoggedIn ends a connection that did not log in: it is logged and counted, and its address
+// banned when what it and those before it did looks like an attack, unless it is the house's.
+func (s *sshServer) notLoggedIn(ctx context.Context, source string, tried *loginAttempt, err error) {
+	now := s.g.now()
+	what := attempt{reason: tried.refusal}
+	switch {
+	case tried.accepted:
+		// A key that may log in, without the proof that the client holds it: `devbox pair` and
+		// `doctor` asking whether the gateway would let a key in. Nothing was guessed.
+		s.guard.left(source, now)
+		s.g.log.Info("ssh: a key that may log in was asked about", "from", source)
+		return
+	case tried.offered && what.reason == "":
+		what.reason = "its key was not accepted"
+	case !tried.offered && tried.asked != "":
+		what.suspicious, what.reason = true, "asked for "+tried.asked
+	case !tried.offered && tried.asking:
+		// A client without a key, or one that wants a password, which the gateway does not
+		// offer: what a scanner that guesses passwords does.
+		what.suspicious, what.reason = true, "offered no key"
+	case !tried.offered:
+		what.suspicious, what.reason = true, "did not try to log in"
+	}
+	s.g.log.Warn("ssh: a connection did not log in", "from", source, "reason", what.reason, "error", err)
+	after := s.guard.failed(source, now, what)
+	if after == "" {
+		return
+	}
+	if s.houseNow(ctx, source) {
+		s.g.log.Warn("ssh: did not ban the house's own address", "from", source, "after", after)
+		return
+	}
+	s.guard.ban(source, now, after)
+	s.g.log.Warn("ssh: banned an address", "from", source, "for", sshBanFor.String(), "after", after)
+	s.pushBan(source, now, after)
+}
+
+// pushBan tells the owner's phone about a ban, once a day for each address.
+func (s *sshServer) pushBan(source string, now time.Time, after string) {
+	settings := s.g.settings()
+	if settings == nil || settings.ntfy == nil {
+		return
+	}
+	s.mu.Lock()
+	last, told := s.notified[source]
+	if told && now.Sub(last) < 24*time.Hour {
+		s.mu.Unlock()
+		return
+	}
+	for addr, at := range s.notified {
+		if now.Sub(at) >= 24*time.Hour {
+			delete(s.notified, addr)
+		}
+	}
+	s.notified[source] = now
+	s.mu.Unlock()
+	s.g.sendPush(settings.ntfy, push{
+		title:    "SSH: banned " + source,
+		body:     fmt.Sprintf("%s may not connect until %s, after %s. If it is yours, on the server: devbox ssh unban %s", source, now.Add(sshBanFor).Local().Format("15:04"), after, source),
+		priority: 3,
+		tags:     []string{"no_entry"},
+	})
 }
 
 // problems are the SSH server's health problems, for /__devbox/health.
