@@ -622,7 +622,11 @@ echo "code_server=$(systemctl is-active "code-server@$u" 2>/dev/null)"
 echo "context_timer=$(as systemctl --user is-active devbox-context.timer 2>/dev/null)"
 echo "gateway_key=$(grep -s ' devbox-gateway$' "$h/.ssh/authorized_keys" | tail -n 1 | sed 's/^[^ ]* //; s/ devbox-gateway$//')"
 echo "host_key=$(cut -d' ' -f1,2 /etc/ssh/ssh_host_ed25519_key.pub 2>/dev/null)"
-for a in claude codex opencode; do as sh -c "command -v $a" >/dev/null 2>&1 && echo "agent_$a=yes" || echo "agent_$a=no"; done
+for a in claude codex opencode; do
+  if as timeout 20 sh -c "$a --version" >/dev/null 2>&1; then echo "agent_$a=yes"
+  elif as sh -c "command -v $a" >/dev/null 2>&1; then echo "agent_$a=there, but \`$a --version\` does not run"
+  else echo "agent_$a=no"; fi
+done
 as timeout 20 claude auth status >/dev/null 2>&1 && echo "login_claude=yes" || echo "login_claude=no"
 as timeout 20 gh auth status >/dev/null 2>&1 && echo "github=yes" || echo "github=no"
 as git -C "$h" config user.email >/dev/null 2>&1 && echo "git_author=yes" || echo "git_author=no"
@@ -1213,7 +1217,7 @@ fn agent_checks<'a>(
             &format!("{agent} is installed"),
             value(&format!("agent_{agent}")) == "yes",
             value(&format!("agent_{agent}")),
-            Fix::up("", "installs it again"),
+            Fix::up("", "puts it back, and only it"),
         );
         if agent == "claude" && value("agent_claude") == "yes" {
             let signed_in = value("login_claude") == "yes";

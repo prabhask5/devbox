@@ -16,8 +16,9 @@ use crate::system::System;
 const BUNDLE: &str = "/var/lib/devbox-install";
 
 /// The files of the bundle that are the same for every VM: path in the bundle and content.
-const FILES: [(&str, &str); 17] = [
+const FILES: [(&str, &str); 18] = [
     ("install.sh", include_str!("../../vm/install.sh")),
+    ("agents.sh", AGENTS_SCRIPT),
     ("packages.txt", include_str!("../../vm/packages.txt")),
     ("dotfiles.sh", include_str!("../../vm/dotfiles.sh")),
     ("units/devbox-context.service", include_str!("../../vm/units/devbox-context.service")),
@@ -38,6 +39,10 @@ const FILES: [(&str, &str); 17] = [
     ("code-server/settings.json", include_str!("../../vm/code-server/settings.json")),
     ("cloud-init.yaml.tmpl", CLOUD_INIT),
 ];
+
+/// Puts back the agents that do not run (`vm/agents.sh`): part of the bundle, and run on its own
+/// when only agents are missing.
+pub(crate) const AGENTS_SCRIPT: &str = include_str!("../../vm/agents.sh");
 
 /// The first-boot configuration of a new VM, with `{{user}}` and `{{ssh_keys}}` to fill in.
 pub(crate) const CLOUD_INIT: &str = include_str!("../../vm/cloud-init.yaml.tmpl");
@@ -684,6 +689,57 @@ pub(crate) fn metrics_gone(incus: &Incus, instance: &str) -> Result<bool, SetupE
         ));
     }
     Ok(true)
+}
+
+/// Which of `agents` do not run as `user` in a VM that runs: each with whether its program is
+/// there at all. `None` when no program can be run in the VM right now.
+pub(crate) fn agents_not_running(
+    incus: &Incus,
+    instance: &str,
+    user: &str,
+    agents: &[String],
+) -> Option<Vec<(String, bool)>> {
+    const SCRIPT: &str = r#"u=$1; shift; h=$(getent passwd "$u" | cut -d: -f6)
+as() { sudo -u "$u" -H env "PATH=$h/.local/bin:/usr/local/bin:/usr/bin:/bin" "$@"; }
+for a; do as timeout 20 sh -c "$a --version" >/dev/null 2>&1 && continue
+  as sh -c "command -v $a" >/dev/null 2>&1 && echo "there $a" || echo "missing $a"; done"#;
+    if agents.is_empty() || incus.instance(instance).ok()??.status != "Running" {
+        return Some(Vec::new());
+    }
+    let mut command = vec!["sh", "-c", SCRIPT, "agents", user];
+    command.extend(agents.iter().map(String::as_str));
+    let ran = Inside { incus, instance }.root(&command, Duration::from_secs(120)).ok()?;
+    (ran.code == 0).then(|| {
+        ran.stdout
+            .lines()
+            .filter_map(|line| line.split_once(' '))
+            .filter(|(_, agent)| agents.iter().any(|wanted| wanted == agent))
+            .map(|(state, agent)| (agent.to_owned(), state == "there"))
+            .collect()
+    })
+}
+
+/// Puts back the agents that do not run, and only them (`vm/agents.sh`); then each must run.
+pub(crate) fn put_back_agents(
+    system: &dyn System,
+    incus: &Incus,
+    desired: &Desired,
+    agents: &[String],
+) -> Result<(), SetupError> {
+    let inside = Inside { incus, instance: &desired.instance };
+    inside.ready(system)?;
+    let mut command = vec!["bash", "-c", AGENTS_SCRIPT, "agents.sh", desired.user.as_str()];
+    command.extend(agents.iter().map(String::as_str));
+    let ran = inside.root(&command, Duration::from_secs(1200))?;
+    if ran.code != 0 {
+        return fail(format!(
+            "putting back {} failed (exit code {}). The end of what it printed:\n{}\nRun `devbox up` again once that is fixed.",
+            agents.join(" and "),
+            ran.code,
+            tail(&ran)
+        ));
+    }
+    Ok(())
 }
 
 /// How the metrics agent is in a VM that runs: the script's `name=value` lines, or `None` when

@@ -362,6 +362,8 @@ pub(crate) enum Action {
     Configure { config: BTreeMap<String, String>, devices: Devices },
     /// Install everything into the VM.
     Provision(Box<vm::Provision>),
+    /// Put back the agents that do not run in the VM, and nothing else.
+    Agents(Vec<String>),
     /// Record that the VM has (or gets at its next wake) the host's release, without waking it.
     Release(String),
     /// Record the release the gateway was (re)started with.
@@ -706,6 +708,9 @@ fn apply(
                 }
                 Action::Provision(provision) => {
                     vm::provision(system, paths, &incus, &plan.desired, provision)
+                }
+                Action::Agents(agents) => {
+                    vm::put_back_agents(system, &incus, &plan.desired, agents)
                 }
                 Action::Release(tag) => vm::record_release(system, paths, tag),
                 Action::GatewayRelease(tag) => vm::record_gateway_release(system, paths, tag),

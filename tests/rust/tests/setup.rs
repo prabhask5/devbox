@@ -1377,6 +1377,69 @@ fn doctor_fix_runs_what_loses_nothing_and_asks_before_the_rest() {
     assert!(out.contains("\nChecking again:\n"), "{out}");
 }
 
+/// An agent that went missing in the VM (an upgrade that failed partway, on the owner's VM):
+/// `doctor` says so, `doctor --fix` runs `up`, whose plan puts back that agent and nothing
+/// else, and the check passes after.
+#[test]
+fn an_agent_gone_from_the_vm_is_put_back_by_doctor_fix() {
+    use devbox_core::commands::{self, Front};
+    use std::sync::{Arc, Mutex};
+    let system = set_up();
+    let codex = Arc::new(Mutex::new(false));
+    let ran = Arc::new(Mutex::new(Vec::<String>::new()));
+    let (there, seen) = (Arc::clone(&codex), Arc::clone(&ran));
+    system.incus(move |incus| {
+        incus.inside = Some(Box::new(move |command: &[String]| {
+            let script = command.get(2).map_or_default(String::as_str);
+            seen.lock().unwrap().push(command.join(" "));
+            let present = *there.lock().unwrap();
+            if script.contains("# Puts back each agent") {
+                *there.lock().unwrap() = true;
+                return (0, String::new(), String::new());
+            }
+            if script.contains("echo \"there $a\"") {
+                return (
+                    0,
+                    if present { String::new() } else { "missing codex\n".to_owned() },
+                    String::new(),
+                );
+            }
+            if script.contains("echo \"code_server=") && !present {
+                return (0, VM_FINE.replace("agent_codex=yes", "agent_codex=no"), String::new());
+            }
+            devbox_tests::hosts::inside(command)
+        }));
+    });
+    let (code, plain, _) = devbox(&system, &["doctor"]);
+    assert_ne!(code, ExitCode::SUCCESS);
+    assert!(plain.contains("✗ codex is installed — no\n      fix: on the server: `devbox up` puts it back, and only it\n"), "{plain}");
+
+    let (_, planned, _) = devbox(&system, &["up", "--dry-run"]);
+    assert!(planned.contains("    + agents: put back codex (missing in the VM)\n"), "{planned}");
+    assert!(!planned.contains("up to date: installed as dev in devbox"), "{planned}");
+
+    // An owner who says yes to each yes-or-no question, and gives nothing else.
+    let yes = |question: &str, _: bool| {
+        Some(if question.contains("[y/N]") { "y" } else { "" }.to_owned())
+    };
+    let front = Front { system: &system, program: "moi devbox", ask: &yes };
+    let mut out = Vec::new();
+    commands::doctor_fix(&front, &mut out).unwrap();
+    let out = String::from_utf8(out).unwrap();
+    // Under moi, what it says to run is moi's.
+    assert!(out.contains("fix: on the server: `moi devbox up` puts it back, and only it"), "{out}");
+    assert!(out.contains("on the server, `moi devbox up` fixes it"), "{out}");
+    let ran = ran.lock().unwrap().join("\n");
+    assert!(ran.contains("agents.sh dev codex"), "only codex is put back:\n{out}");
+    assert!(
+        !ran.contains("bash /var/lib/devbox-install/install.sh"),
+        "nothing else is installed again"
+    );
+    let again = out.split("\nChecking again:\n").nth(1).unwrap();
+    assert!(again.contains("✓ codex is installed — yes"), "{out}");
+    assert!(!out.contains("still fails"), "{out}");
+}
+
 #[test]
 fn the_wake_password_is_rotated_and_everybody_is_signed_out() {
     let system = set_up();

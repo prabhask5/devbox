@@ -912,10 +912,30 @@ pub fn doctor_fix(front: &Front<'_>, out: &mut dyn Write) -> Result<Done, Failed
     Ok(checked(front, (false, true), out))
 }
 
+/// A doctor's report with its fixes in the words of the command the owner types (`moi devbox
+/// up` under moi); what `--fix` runs (`run.command`) stays devbox's own.
+fn retyped_text(text: &str, program: &str) -> String {
+    text.replace("`devbox ", &format!("`{program} "))
+}
+
+fn retyped(report: &setup::DoctorReport, program: &str) -> setup::DoctorReport {
+    let mut value = report.0.clone();
+    if program != "devbox"
+        && let Some(checks) = value["checks"].as_array_mut()
+    {
+        for check in checks {
+            if let Some(fix) = check["fix"].as_str() {
+                check["fix"] = serde_json::json!(retyped_text(fix, program));
+            }
+        }
+    }
+    setup::DoctorReport(value)
+}
+
 fn checked(front: &Front<'_>, (json, fix): (bool, bool), out: &mut dyn Write) -> Done {
     let options = StatusOptions { paths: paths(front) };
     let report = setup::doctor(front.system, &options);
-    let _ = write!(out, "{}", shown(&report, json));
+    let _ = write!(out, "{}", shown(&retyped(&report, front.program), json));
     let can = fixable(&report);
     let program = front.program;
     if !fix {
@@ -939,21 +959,45 @@ fn checked(front: &Front<'_>, (json, fix): (bool, bool), out: &mut dyn Write) ->
         );
         return Done { code: if report.ok() { 0 } else { EXIT_UNHEALTHY }, changed: false };
     }
-    let changed = fix_them(front, &options, &can, out);
+    let (changed, executed) = fix_them(front, &options, &can, out);
     let _ = writeln!(out, "\nChecking again:");
     let after = setup::doctor(front.system, &options);
-    let _ = write!(out, "{}", human(&after));
+    let _ = write!(out, "{}", human(&retyped(&after, program)));
+    // A fix that ran and did not fix is said, never left for the owner to notice.
+    for before in can.iter().filter(|c| executed.iter().any(|e| c["run"]["command"] == e.as_str()))
+    {
+        let still = after.0["checks"].as_array().into_iter().flatten().find(|check| {
+            check["id"] == before["id"] && matches!(check["result"].as_str(), Some("fail" | "warn"))
+        });
+        if let Some(still) = still {
+            let command = before["run"]["command"].as_str().unwrap_or_default();
+            let _ = writeln!(
+                out,
+                "✗ {} still fails after `{program}{}`: {}",
+                still["title"].as_str().unwrap_or_default(),
+                command.strip_prefix("devbox").unwrap_or(command),
+                still["detail"].as_str().unwrap_or_default()
+            );
+        }
+    }
     Done { code: if after.ok() { 0 } else { EXIT_UNHEALTHY }, changed }
 }
 
 /// Runs the fixes of `can`: at once those that lose nothing, after a question each the others,
-/// and `devbox up` last, through its own flow. Whether anything changed.
+/// and `devbox up` last, through its own flow. Whether anything changed, and the commands that
+/// ran.
 fn fix_them(
     front: &Front<'_>,
     options: &StatusOptions,
     can: &[serde_json::Value],
     out: &mut dyn Write,
-) -> bool {
+) -> (bool, Vec<String>) {
+    let mut executed: Vec<String> = Vec::new();
+    // A command as the owner types it: `moi devbox …` under moi.
+    let typed = |command: &str| match command.strip_prefix("devbox ") {
+        Some(rest) => format!("{} {rest}", front.program),
+        None => command.to_owned(),
+    };
     let program = front.program;
     let mut changed = false;
     let mut ran: Vec<String> = Vec::new();
@@ -962,7 +1006,7 @@ fn fix_them(
         _ => "in the VM",
     };
     let run = |check: &serde_json::Value, out: &mut dyn Write| -> bool {
-        let command = check["run"]["command"].as_str().unwrap_or_default();
+        let command = typed(check["run"]["command"].as_str().unwrap_or_default());
         let title = check["title"].as_str().unwrap_or_default();
         let task = ui::current().task(&format!("{title}: {command}"));
         let result = setup::run_fix(front.system, options, check);
@@ -989,6 +1033,7 @@ fn fix_them(
                 continue;
             }
             changed |= run(check, out);
+            executed.push(command.clone());
             ran.push(command);
         }
     }
@@ -999,14 +1044,16 @@ fn fix_them(
         }
         ran.push(command.clone());
         let question = format!(
-            "\n{}: {}\n  {}\nRun `{command}` {} now? [y/N] ",
+            "\n{}: {}\n  {}\nRun `{}` {} now? [y/N] ",
             check["title"].as_str().unwrap_or_default(),
             check["detail"].as_str().unwrap_or_default().replace('\n', "\n  "),
-            check["fix"].as_str().unwrap_or_default(),
+            retyped_text(check["fix"].as_str().unwrap_or_default(), program),
+            typed(&command),
             place(check),
         );
         if front.agreed(&question) {
             changed |= run(check, out);
+            executed.push(command);
         }
     }
     for check in can.iter().filter(|c| is_up(c)) {
@@ -1032,14 +1079,21 @@ fn fix_them(
                 _ => {}
             }
         }
+        // `up` ran when it changed something or failed: a plan the owner said no to did not.
         match up(front, up_options, &UpFlags::default(), &mut NoExtras, out) {
-            Ok(done) => changed |= done.changed,
+            Ok(done) => {
+                changed |= done.changed;
+                if done.changed {
+                    executed.push(command);
+                }
+            }
             Err(failed) => {
                 let _ = writeln!(out, "{failed}");
+                executed.push(command);
             }
         }
     }
-    changed
+    (changed, executed)
 }
 
 /// What `ntfy` is asked to do.

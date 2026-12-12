@@ -233,7 +233,10 @@ pub fn host() -> FakeSystem {
 }
 
 /// What programs run inside the VM of [`host`] answer.
-fn inside(command: &[String]) -> (i64, String, String) {
+/// What the VM answers when a test says nothing else: the user's ids, its host key, every
+/// check fine.
+#[must_use]
+pub fn inside(command: &[String]) -> (i64, String, String) {
     let script = command.get(2).map_or_default(String::as_str);
     if script.starts_with("id -u 'dev'") {
         (0, "1000\n1000\n/home/dev\n".to_owned(), String::new())

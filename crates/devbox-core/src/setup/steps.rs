@@ -1036,7 +1036,19 @@ fn inside(
         && host.remembered["stamp"] == json!(stamp)
         && matches!(release, Release::Host { .. });
     if same_vm && same_build && host.remembered["stamp"] == json!(stamp) {
-        step.say(format!("up to date: installed as {} in {}", desired.user, desired.instance));
+        // Up to date only when every agent there should be runs: an upgrade that failed
+        // partway leaves none (npm removes the old one first), which nothing else here sees.
+        let gone =
+            super::vm::agents_not_running(&c.incus, &desired.instance, &desired.user, &agents)
+                .unwrap_or_default();
+        if gone.is_empty() {
+            step.say(format!("up to date: installed as {} in {}", desired.user, desired.instance));
+        } else {
+            step.act(
+                agents_line(&gone),
+                Action::Agents(gone.into_iter().map(|(agent, _)| agent).collect()),
+            );
+        }
     } else if c.options.keep_asleep && asleep && only_the_release {
         let tag = host.release.clone().unwrap_or_default();
         step.act(
@@ -1099,6 +1111,28 @@ fn inside(
         ),
     }
     Ok((step, dotfiles, vm_devbox))
+}
+
+/// What the plan says of agents that do not run: `+ agents: put back codex and opencode
+/// (missing in the VM)`, and those that are there but do not run.
+fn agents_line(gone: &[(String, bool)]) -> String {
+    let words = |there: bool| {
+        let names: Vec<&str> =
+            gone.iter().filter(|(_, is)| *is == there).map(|(agent, _)| agent.as_str()).collect();
+        match names.as_slice() {
+            [] => None,
+            [one] => Some((*one).to_owned()),
+            [rest @ .., last] => Some(format!("{} and {last}", rest.join(", "))),
+        }
+    };
+    let mut parts = Vec::new();
+    if let Some(missing) = words(false) {
+        parts.push(format!("put back {missing} (missing in the VM)"));
+    }
+    if let Some(broken) = words(true) {
+        parts.push(format!("install {broken} again (there, but `--version` does not run)"));
+    }
+    format!("+ agents: {}", parts.join("; "))
 }
 
 /// The rest of step 5: the metrics agent, when a hub's key is set (ARCHITECTURE.md § In the VM).
