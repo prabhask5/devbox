@@ -468,13 +468,7 @@ pub(crate) fn render_status(status: &Value) -> String {
         _ => "the routing file is missing: run `devbox up`".to_owned(),
     };
     let _ = writeln!(out, "  Routing     {routing}");
-    let _ = writeln!(
-        out,
-        "  Sleeps      after {} idle ({}){}",
-        text(&status["sleep"]["idle"]),
-        text(&status["sleep"]["mode"]),
-        sleeps_today(&status["sleeps"])
-    );
+    let _ = writeln!(out, "  Sleeps      {}", sleeps_line(status));
     if let Some(awake) = status["awake"]["text"].as_str() {
         let _ = writeln!(out, "  Awake       {awake}");
     }
@@ -601,6 +595,16 @@ pub(super) fn awake(idle: &Value, never: bool) -> Option<String> {
     }
     line.push_str(&waiting);
     Some(line)
+}
+
+/// `status`'s Sleeps line: after how long, how, and the last day's sleeps.
+fn sleeps_line(status: &Value) -> String {
+    format!(
+        "after {} idle ({}){}",
+        text_of(&status["sleep"]["idle"]),
+        text_of(&status["sleep"]["mode"]),
+        sleeps_today(&status["sleeps"])
+    )
 }
 
 /// The VM's sleeps of the last day, as `status` adds them to its Sleeps line: how many, about how
