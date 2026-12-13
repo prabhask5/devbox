@@ -561,6 +561,24 @@ fn metrics_setting(
     Ok(())
 }
 
+/// `sleep.idle` from `--idle`; and in place of the defaults before 0.9.12, which every earlier
+/// `up` wrote down whether or not anyone chose them, the new ones, shown in the plan (`--idle 15m`
+/// keeps the old).
+fn sleep_settings(c: &Context, settings: &mut Value) {
+    if let Some(idle) = &c.options.idle {
+        settings["sleep"]["idle"] = json!(idle);
+    } else if settings["sleep"]["idle"] == json!(OLD_IDLE)
+        && settings["sleep"]["min_up"] == json!(OLD_MIN_UP)
+    {
+        settings["sleep"]["idle"] = json!(config::SLEEP_IDLE);
+        settings["sleep"]["min_up"] = json!(config::SLEEP_MIN_UP);
+    }
+}
+
+/// `sleep.idle` and `sleep.min_up` as every `up` before 0.9.12 wrote them by default.
+const OLD_IDLE: &str = "15m";
+const OLD_MIN_UP: &str = "5m";
+
 /// What the host is to be like: the options, where given; else what is there; else the default.
 fn desired(c: &Context, host: &Host) -> Result<Desired, SetupError> {
     let was = |keys: &[&str]| -> Option<String> {
@@ -630,9 +648,7 @@ fn desired(c: &Context, host: &Host) -> Result<Desired, SetupError> {
         settings["vm"]["ssh_host_key"] = json!(key);
     }
     settings["vm"]["address"] = json!(address);
-    if let Some(idle) = &c.options.idle {
-        settings["sleep"]["idle"] = json!(idle);
-    }
+    sleep_settings(c, &mut settings);
     if let Some(port) = c.options.ssh_port {
         settings["gateway"]["ssh_listen"] = json!(format!(":{port}"));
     }

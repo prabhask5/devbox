@@ -450,12 +450,22 @@ fn the_unattended_up_after_an_update_leaves_a_v2_12_0_host_as_that_release_reads
             assert_eq!(now, was, "{path}");
         }
     }
-    // The configs: the keys v2.12.0 wrote, and no other; only the release's path in the VM moved.
+    // The configs: the keys v2.12.0 wrote, and no other; only the release's path in the VM moved,
+    // and the sleep's times, which were the old defaults that every `up` wrote down: the new
+    // ones take their place (5 minutes idle, 10 awake after a wake).
     let lines = |text: &str| -> Vec<String> {
-        text.lines().filter(|line| !line.starts_with("devbox = ")).map(str::to_owned).collect()
+        text.lines()
+            .filter(|line| !line.starts_with("devbox = "))
+            .map(|line| match line {
+                "idle = \"15m\"" => "idle = \"5m\"".to_owned(),
+                "min_up = \"5m\"" => "min_up = \"10m\"".to_owned(),
+                other => other.to_owned(),
+            })
+            .collect()
     };
     for config in ["/etc/devbox/devbox.toml", "/etc/devbox/gateway.toml"] {
         assert_eq!(lines(&after[config].1), lines(&files[config].1), "{config}");
+        assert!(after[config].1.contains("\nidle = \"5m\"\nmin_up = \"10m\"\n"), "{config}");
     }
     let record: serde_json::Value =
         serde_json::from_str(&after["/var/lib/devbox/provisioned.json"].1).unwrap();

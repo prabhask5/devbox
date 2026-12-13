@@ -541,6 +541,12 @@ pub struct DotfilesSync {
     pub archived: bool,
 }
 
+/// How long nothing may keep the VM awake before it sleeps, by default.
+pub const SLEEP_IDLE: &str = "5m";
+/// How long the VM stays awake after a wake at least, by default, unless the owner puts it to
+/// sleep: so that it does not go up and down, each sleep writing its memory to the disk.
+pub const SLEEP_MIN_UP: &str = "10m";
+
 /// What keeps the VM awake: a terminal whose foreground program is not a shell and not ignored,
 /// a program that is always busy, or the load.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
@@ -651,8 +657,8 @@ const HOST: Kind = Kind::Table(&[
     Field::or(
         "sleep",
         Kind::Table(&[
-            Field::or("idle", string(&DURATION), D::Str("15m")),
-            Field::or("min_up", string(&DURATION), D::Str("5m")),
+            Field::or("idle", string(&DURATION), D::Str(SLEEP_IDLE)),
+            Field::or("min_up", string(&DURATION), D::Str(SLEEP_MIN_UP)),
             Field::or("mode", Kind::Enum(&["stateful", "shutdown", "off"]), D::Str("stateful")),
             Field::or(
                 "activity_bytes_per_min",
@@ -745,8 +751,8 @@ const GATEWAY: Kind = Kind::Table(&[
     Field::or(
         "sleep",
         Kind::Table(&[
-            Field::or("idle", string(&DURATION), D::Str("15m")),
-            Field::or("min_up", string(&DURATION), D::Str("5m")),
+            Field::or("idle", string(&DURATION), D::Str(SLEEP_IDLE)),
+            Field::or("min_up", string(&DURATION), D::Str(SLEEP_MIN_UP)),
             Field::or("mode", Kind::Enum(&["stateful", "shutdown", "off"]), D::Str("stateful")),
             Field::or(
                 "activity_bytes_per_min",
