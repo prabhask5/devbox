@@ -957,6 +957,9 @@ fn vm_status(
     for line in leftovers::human(&stopping).lines() {
         let _ = writeln!(text, "  leftover      {line}");
     }
+    for line in leftovers::staying(system, &home(system), &found, idle.leftovers_for()) {
+        let _ = writeln!(text, "  leftover      {line}");
+    }
     for line in cleanup_lines(cleanup.as_ref(), &ready) {
         let _ = writeln!(text, "  {line}");
     }

@@ -122,6 +122,8 @@ pub struct Program {
     pub tty: Option<String>,
     /// The terminal it was started from: the same for all of one terminal's programs.
     pub terminal: String,
+    /// The Rex terminal it is in (`terminal-<id>`, its cgroup), whatever terminal it has now.
+    pub rex: Option<String>,
     /// The directory it runs in, the home as `~`.
     pub dir: String,
     /// How long it has run, not counting sleeps of the VM.
@@ -500,6 +502,7 @@ struct Machine<'a> {
 struct Group {
     kind: &'static str,
     terminal: String,
+    rex: Option<String>,
     roots: Vec<u32>,
     members: BTreeSet<u32>,
 }
@@ -629,6 +632,7 @@ impl Machine<'_> {
                 let group = jobs.entry(root.pgrp).or_insert_with(|| Group {
                     kind: "background",
                     terminal: name.clone(),
+                    rex: Some(terminal.to_owned()),
                     roots: Vec::new(),
                     members: BTreeSet::new(),
                 });
@@ -669,7 +673,7 @@ impl Machine<'_> {
             let roots = vec![first.pid];
             let mut members = self.tree(&roots);
             members.extend(self.all.values().filter(|p| p.pgrp == front).map(|p| p.pid));
-            groups.push(Group { kind: "terminal", terminal, roots, members });
+            groups.push(Group { kind: "terminal", terminal, rex: None, roots, members });
         }
         groups
     }
@@ -711,6 +715,7 @@ impl Machine<'_> {
             pid: first.pid,
             tty: pts_name(first.tty_nr),
             terminal: group.terminal.clone(),
+            rex: group.rex.clone(),
             dir,
             // Ticks of 1/100 s, and pages of 4 KiB: the VM's kernel on both architectures.
             age_secs: uptime.saturating_sub(first.start / 100),
@@ -1142,7 +1147,13 @@ pub fn check(system: &dyn System, options: &Options) -> io::Result<Busy> {
         {
             let roots = vec![process.pid];
             let members = machine.tree(&roots);
-            groups.push(Group { kind: "process", terminal: String::new(), roots, members });
+            groups.push(Group {
+                kind: "process",
+                terminal: String::new(),
+                rex: None,
+                roots,
+                members,
+            });
         }
     }
     let mut programs: Vec<Program> =

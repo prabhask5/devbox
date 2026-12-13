@@ -1053,20 +1053,25 @@ fn a_kept_leftover_and_one_beside_an_agent_at_work_stay() {
     let code =
         devbox_cli::run_on(&system, ["devbox", "awake", "keep", "3000-30000"], &mut out, &mut err);
     assert_eq!(code, ExitCode::SUCCESS, "{}", String::from_utf8_lossy(&err));
-    let _ = clean(&system);
+    let out = clean(&system);
     assert!(killed(&system).is_empty(), "a kept program stays: {:?}", killed(&system));
     assert!(json(&system).get("leftovers").is_none());
+    assert!(
+        out.contains("node qa-session (from a Rex terminal closed at 13:46 UTC) does not stop: you kept it (`devbox awake keep 3000-30000`)\n"),
+        "{out}"
+    );
 
     let system = vm();
     kills(&system);
     system.set_now(UNIX_EPOCH + Duration::from_secs(now));
     closed_terminal(&system, now - 48 * 3600, true);
-    let _ = clean(&system);
+    let out = clean(&system);
     assert!(
         killed(&system).is_empty(),
         "an agent at work stays, and all beside it: {:?}",
         killed(&system)
     );
+    assert!(out.contains("node qa-session (from a Rex terminal closed at 13:46 UTC) does not stop: claude works beside it\n"), "{out}");
 
     // "0" in the dotfiles: never.
     let system = vm();
@@ -1076,4 +1081,40 @@ fn a_kept_leftover_and_one_beside_an_agent_at_work_stay() {
     system.put(&format!("{HOME}/dotfiles/devbox.toml"), "version = 1\n[idle]\nleftovers = \"0\"\n");
     let _ = clean(&system);
     assert!(killed(&system).is_empty(), "{:?}", killed(&system));
+}
+
+/// A program of a closed terminal is that terminal's by its Rex cgroup, also while it still holds
+/// the terminal's device: `devbox clean` and `devbox status` in the VM say when it stops. (On a
+/// real server neither said, though both were to show it in advance.)
+#[test]
+fn a_leftover_that_still_holds_its_terminal_is_shown_with_when_it_stops() {
+    let system = vm();
+    kills(&system);
+    let now = 1_000_000;
+    system.set_now(UNIX_EPOCH + Duration::from_secs(now));
+    closed_terminal(&system, now - 3600, false);
+    // It still has the closed terminal's pts/7, in a group of its own in the background.
+    let terminal = format!("terminal-{CLOSED}");
+    in_rex(
+        &system,
+        &terminal,
+        3000,
+        &["node", "qa-session"],
+        "node",
+        1,
+        (3000, 3000),
+        (pts(7), 2999),
+    );
+    let out = clean(&system);
+    assert!(
+        out.contains(
+            "node qa-session (from a Rex terminal closed at 12:46 UTC) stops at 12:46 UTC"
+        ),
+        "{out}"
+    );
+    let (mut out, mut err) = (Vec::new(), Vec::new());
+    let code = devbox_cli::run_on(&system, ["devbox", "status"], &mut out, &mut err);
+    assert_eq!(code, ExitCode::SUCCESS, "{}", String::from_utf8_lossy(&err));
+    let out = String::from_utf8(out).unwrap();
+    assert!(out.contains("  leftover      node qa-session (from a Rex terminal closed at 12:46 UTC) stops at 12:46 UTC"), "{out}");
 }

@@ -65,11 +65,7 @@ pub fn due(
 ) -> Vec<Due> {
     let Some(after) = after else { return Vec::new() };
     let mut due = Vec::new();
-    for record in sessions::records(system, home) {
-        let (Some(closed_at), None) = (record.closed_at, record.cleaned_at) else { continue };
-        let terminal = format!("terminal-{}", record.id);
-        let programs: Vec<&Program> =
-            found.programs.iter().filter(|p| p.terminal == terminal).collect();
+    for (closed_at, programs) in closed_terminals(system, home, found) {
         // An agent at work, and whatever runs beside it, stays.
         if programs.iter().any(|p| p.agent && p.state != Some(AgentState::Waiting)) {
             continue;
@@ -84,6 +80,66 @@ pub fn due(
         }
     }
     due
+}
+
+/// The programs of each closed terminal that still runs something, with when it closed. A program
+/// is its terminal's by its Rex cgroup, whatever terminal device it holds now.
+fn closed_terminals<'a>(
+    system: &dyn System,
+    home: &Path,
+    found: &'a busy::Busy,
+) -> Vec<(u64, Vec<&'a Program>)> {
+    let mut closed = Vec::new();
+    for record in sessions::records(system, home) {
+        let (Some(closed_at), None) = (record.closed_at, record.cleaned_at) else { continue };
+        let terminal = format!("terminal-{}", record.id);
+        let programs: Vec<&Program> =
+            found.programs.iter().filter(|p| p.rex.as_deref() == Some(terminal.as_str())).collect();
+        if !programs.is_empty() {
+            closed.push((closed_at, programs));
+        }
+    }
+    closed
+}
+
+/// What of a closed terminal runs on and does not stop, each in a line with why: `node vite
+/// (from a Rex terminal closed at 21:40 UTC) does not stop: claude works beside it`.
+#[must_use]
+pub fn staying(
+    system: &dyn System,
+    home: &Path,
+    found: &busy::Busy,
+    after: Option<Duration>,
+) -> Vec<String> {
+    let at = |secs: u64| devbox_core::time::hh_mm(i64::try_from(secs).unwrap_or(0));
+    let mut lines = Vec::new();
+    for (closed_at, programs) in closed_terminals(system, home, found) {
+        let working = programs
+            .iter()
+            .find(|p| p.agent && p.state != Some(AgentState::Waiting))
+            .map(|p| p.name.clone());
+        for program in &programs {
+            let why = if program.kept {
+                format!("you kept it (`devbox awake keep {}`)", program.id)
+            } else if after.is_none() {
+                "the dotfiles' [idle] leftovers is 0: leftovers never stop".to_owned()
+            } else if let Some(agent) = &working {
+                if program.agent {
+                    "it is an agent at work".to_owned()
+                } else {
+                    format!("{agent} works beside it")
+                }
+            } else {
+                continue;
+            };
+            lines.push(format!(
+                "{} (from a Rex terminal closed at {} UTC) does not stop: {why}",
+                program.name,
+                at(closed_at)
+            ));
+        }
+    }
+    lines
 }
 
 /// Stops what is due by `now`; returns what it stopped.
