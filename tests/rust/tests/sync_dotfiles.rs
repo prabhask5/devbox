@@ -310,9 +310,9 @@ fn a_failed_fetch_leaves_it_as_it_is() {
 
 /// A worktree whose pull request was merged by squash, with its branch tracking `origin/main`:
 /// rebasing its commits onto main only conflicts, and the owner saw "conflict" for days. It is
-/// done, and the sync says so in the words of `devbox clean --worktrees`, which removes it.
+/// done, and the sync removes it, as `devbox clean --worktrees` would have after a question.
 #[test]
-fn a_squash_merged_worktree_is_ready_to_go_not_a_conflict() {
+fn a_squash_merged_worktree_is_removed_not_a_conflict() {
     let s = Sandbox::new();
     let app = s.repository("app");
     let tree = s.repo("app-feature");
@@ -333,20 +333,25 @@ fn a_squash_merged_worktree_is_ready_to_go_not_a_conflict() {
     s.program("gh", &format!("[ \"$1 $2\" = \"pr list\" ] && echo {head}"));
     let before = s.snapshot(&tree);
 
-    let result = s.sync_one("app-feature");
-    assert_eq!(
-        (result.status, result.detail.as_str()),
-        (SyncStatus::Skipped, "merged on GitHub, ready to go: `devbox clean --worktrees`")
-    );
-    assert_eq!(s.snapshot(&tree), before);
-
     // Without the merged pull request it is the conflict it is, left exactly as it was.
     s.program("gh", "exit 1");
     let result = s.sync_one("app-feature");
     assert_eq!(result.status, SyncStatus::Conflict, "{}", result.detail);
     assert_eq!(s.snapshot(&tree), before);
-}
 
+    // With it, its work is done and nothing in it is only there: the sync removes it and its
+    // branch, and says how to put it back.
+    s.program("gh", &format!("[ \"$1 $2\" = \"pr list\" ] && echo {head}"));
+    let result = s.sync_one("app-feature");
+    let said = format!(
+        "merged on GitHub: removed this worktree and its branch feature. `git -C {} worktree add {} -b feature {head}` puts it back",
+        app.display(),
+        tree.display()
+    );
+    assert_eq!((result.status, result.detail.as_str()), (SyncStatus::Updated, said.as_str()));
+    assert!(!tree.exists());
+    assert_eq!(s.git(&app, &["branch", "--list", "feature"]), "");
+}
 /// A dotfiles change merged on GitHub takes effect at the next sync, without `devbox up`: the
 /// shell's file, the gitconfig, the editor's settings and Rex's actions are linked. What only
 /// `devbox up` can do (packages, the install script) is written down for `doctor` and `status`.

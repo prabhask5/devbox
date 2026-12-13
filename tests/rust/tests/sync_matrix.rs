@@ -212,13 +212,36 @@ fn a_branch_whose_upstream_was_deleted_is_skipped() {
     s.git(&s.remote("app"), &["branch", "-D", "feature"]);
     let before = s.snapshot(&dir);
     let result = s.sync_one("app");
-    // A checkout in ~/code may have someone working in it: it stays, and the words say what to do.
+    // Its work is in no other branch: it stays, with its commits.
+    let said = "the branch feature is gone from GitHub and its work is not in the default branch: left on feature, with its commits";
+    assert_eq!((result.status, result.detail), (SyncStatus::Skipped, said.to_owned()));
+    assert_eq!(s.snapshot(&dir), before);
+}
+
+/// A checkout whose branch was merged and deleted on GitHub goes back to the default branch, as a
+/// change it says with its undo; the branch stays. On a real VM sync said for days what to type.
+#[test]
+fn a_branch_merged_and_deleted_on_github_goes_back_to_the_default_branch() {
+    let s = Sandbox::new();
+    let dir = s.repository("app");
+    s.git(&dir, &["checkout", "--quiet", "-b", "feature"]);
+    s.write(&dir, "feature.txt", "x\n");
+    s.git(&dir, &["add", "feature.txt"]);
+    s.git(&dir, &["commit", "--quiet", "-m", "feature"]);
+    s.git(&dir, &["push", "--quiet", "-u", "origin", "feature"]);
+    // Merged on GitHub (a merge that keeps the commit), and the branch deleted.
+    let remote = s.remote("app");
+    s.git(&remote, &["update-ref", "refs/heads/main", "refs/heads/feature"]);
+    s.git(&remote, &["branch", "-D", "feature"]);
+    s.program("gh", "exit 1");
+    let result = s.sync_one("app");
     let said = format!(
-        "the branch feature is gone from GitHub (its pull request was merged, or the branch deleted): left on feature. When its work is done, in the VM: `git -C {} switch main`",
+        "the branch feature is merged and gone from GitHub: switched to main. `git -C {} switch feature` goes back; the branch stays",
         dir.display()
     );
-    assert_eq!((result.status, result.detail.as_str()), (SyncStatus::Skipped, said.as_str()));
-    assert_eq!(s.snapshot(&dir), before);
+    assert_eq!((result.status, result.detail), (SyncStatus::Updated, said));
+    assert_eq!(s.git(&dir, &["branch", "--show-current"]), "main");
+    assert_eq!(s.git(&dir, &["branch", "--list", "feature"]), "  feature");
 }
 
 #[test]

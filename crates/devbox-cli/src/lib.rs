@@ -748,11 +748,64 @@ fn sync(
         print_event(event, json, &code_dir, stdout);
     };
     match locked_sync(system, &options, &mut report) {
-        Ok(_) => ExitCode::SUCCESS,
+        Ok(results) => {
+            if !json && std::io::IsTerminal::is_terminal(&std::io::stdin()) {
+                let ask = |question: &str, secret: bool| {
+                    commands::ask_on_terminal(system, question, secret)
+                };
+                archive_gone(system, &options.code_dir, &results, &ask, stdout);
+            }
+            ExitCode::SUCCESS
+        }
         Err(error) => {
             let _ = writeln!(stderr, "devbox sync: {error}");
             ExitCode::from(EXIT_FAILED)
         }
+    }
+}
+
+/// After a sync at a terminal: each repository GitHub no longer has is offered to be archived,
+/// moved out of the code directory into `~/archive`, whole, where it stays the owner's. Public for
+/// its test: `devbox sync` asks only with a terminal on its standard input, which a test has not.
+#[doc(hidden)]
+pub fn archive_gone(
+    system: &dyn System,
+    code_dir: &std::path::Path,
+    results: &[devbox_sync::RepoResult],
+    ask: devbox_core::ask::Put,
+    out: &mut dyn Write,
+) {
+    let archive = home(system).join("archive");
+    for gone in results.iter().filter(|result| result.detail == devbox_sync::GONE) {
+        let name = gone.name.trim_start_matches("~/");
+        let (from, to) = (code_dir.join(name), archive.join(name));
+        if system.exists(&to) {
+            continue;
+        }
+        let question = devbox_core::ask::YesNo {
+            subject: &format!("{name} is not on GitHub any more"),
+            now: Some(&format!("{} is the only copy, and every sync says so", from.display())),
+            yes: Some(&format!("it is moved, whole, to {}; sync leaves it there", to.display())),
+            no: "it stays, and is said again at the next sync",
+            undo: Some(&format!("`mv {} {}` puts it back", to.display(), from.display())),
+            prompt: &format!("Archive {name}?"),
+            enter: false,
+        };
+        if !question.put(ask) {
+            continue;
+        }
+        let moved = system.create_dir_all(&archive, 0o755).is_ok()
+            && system
+                .run(&devbox_core::system::Command::new(
+                    "mv",
+                    [from.display().to_string(), to.display().to_string()],
+                ))
+                .is_ok_and(|output| output.success());
+        let _ = if moved {
+            writeln!(out, "  ✓ moved {name} to {}", to.display())
+        } else {
+            writeln!(out, "  ✗ could not move {name} to {}: it stays where it is", to.display())
+        };
     }
 }
 

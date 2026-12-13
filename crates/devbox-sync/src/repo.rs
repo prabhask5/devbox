@@ -11,6 +11,11 @@ use crate::text::{count, one_line};
 use crate::{RepoResult, SyncStatus};
 use devbox_core::time::rfc3339;
 
+/// What a sync says of a repository GitHub no longer has: which case it is, as far as GitHub says,
+/// and that `devbox sync` at a terminal offers to archive the copy (it begins the same way since
+/// the first release, and monitors and the CLI's question match its beginning).
+pub const GONE: &str = "not on GitHub any more: deleted, or moved where this key cannot see it (GitHub's list of your repositories does not name it). The copy here is the only one: left as it is, and `devbox sync` at a terminal offers to archive it";
+
 /// How long a safety ref to a stash is kept.
 const BACKUP_SECONDS: i64 = 30 * 86400;
 const BACKUP_PREFIX: &str = "refs/devbox-sync/backup-";
@@ -222,8 +227,7 @@ fn assess(
     }
     if let Some(error) = fetch_error {
         if gone(error) {
-            let detail =
-                "not on GitHub any more (deleted, or out of this key's reach): left as it is";
+            let detail = GONE;
             return Err(result(name, SyncStatus::Skipped, detail));
         }
         return Err(result(name, SyncStatus::Error, format!("fetch failed: {error}")));
@@ -263,32 +267,15 @@ fn assess(
     if current.upstream.is_empty() {
         return skipped(format!("branch {} has no upstream", current.name));
     }
-    // A worktree whose pull request was merged has nothing left to bring in: it is to be
-    // removed, not updated (rebasing a branch merged by squash only conflicts).
-    let finished = || {
-        devbox_core::sessions::worktree_done(git.system, git.dir).map(|why| {
-            result(
-                name,
-                SyncStatus::Skipped,
-                format!("{why}, ready to go: `devbox clean --worktrees`"),
-            )
-        })
-    };
+    // A worktree whose pull request was merged has nothing left to bring in: it is removed, not
+    // updated (rebasing a branch merged by squash only conflicts), once no program works in it.
     if (current.gone || current.ahead > 0 && current.behind > 0)
-        && let Some(done) = finished()
+        && let Some(done) = finished_worktree(git, name, current)
     {
         return Err(done);
     }
     if current.gone {
-        let at = format!("git -C {}", git.dir.display());
-        let back = default_branch(git).map_or_else(
-            || format!("`{at} switch` to the branch you work on"),
-            |default| format!("`{at} switch {default}`"),
-        );
-        return skipped(format!(
-            "the branch {0} is gone from GitHub (its pull request was merged, or the branch deleted): left on {0}. When its work is done, in the VM: {back}",
-            current.name
-        ));
+        return Err(gone_branch(git, name, current));
     }
     if current.behind == 0 {
         let detail = if current.ahead > 0 {
@@ -304,6 +291,82 @@ fn assess(
         behind: current.behind,
         extra,
     })
+}
+
+/// A linked worktree whose work is merged: removed with its branch, when no program works in it,
+/// and how to put it back; `None` for a main checkout or a worktree with work of its own.
+fn finished_worktree(git: Git, name: &str, current: &Branch) -> Option<RepoResult> {
+    let why = devbox_core::sessions::worktree_done(git.system, git.dir)?;
+    let path = git.dir.display().to_string();
+    if devbox_core::sessions::in_use(git.system, git.dir) {
+        return Some(result(
+            name,
+            SyncStatus::Skipped,
+            format!("{why}; a program works in it, so it is removed at a sync after that stops"),
+        ));
+    }
+    let common = git.text(&["rev-parse", "--path-format=absolute", "--git-common-dir"])?;
+    let repo = Path::new(common.trim()).parent()?.display().to_string();
+    let tree = devbox_core::sessions::Worktree {
+        path: path.clone(),
+        repo: repo.clone(),
+        branch: current.name.clone(),
+        why: why.clone(),
+        bytes: 0,
+    };
+    let (gone, kept) = devbox_core::sessions::remove_worktrees(git.system, &[tree]);
+    Some(if gone.is_empty() {
+        result(name, SyncStatus::Skipped, format!("{why}, but it stays: {}", kept.join("; ")))
+    } else {
+        result(
+            name,
+            SyncStatus::Updated,
+            format!(
+                "{why}: removed this worktree and its branch {0}. `git -C {repo} worktree add {path} -b {0} {1}` puts it back",
+                current.name, current.commit
+            ),
+        )
+    })
+}
+
+/// A main checkout whose branch GitHub deleted: when its work is merged and nothing in it is only
+/// here, it goes back to the default branch (the branch stays, so it can be switched back to);
+/// otherwise it is left as it is.
+fn gone_branch(git: Git, name: &str, current: &Branch) -> RepoResult {
+    let branch = &current.name;
+    let left = || {
+        result(
+            name,
+            SyncStatus::Skipped,
+            format!(
+                "the branch {branch} is gone from GitHub and its work is not in the default branch: left on {branch}, with its commits"
+            ),
+        )
+    };
+    let Some(default) = default_branch(git) else { return left() };
+    let Some(why) = devbox_core::sessions::branch_done(git.system, git.dir, git.dir, branch) else {
+        return left();
+    };
+    if !git.ok(&["switch", "--quiet", &default]) {
+        return left();
+    }
+    let behind = git
+        .text(&["rev-list", "--count", "HEAD..@{u}"])
+        .and_then(|n| n.trim().parse::<u64>().ok())
+        .unwrap_or(0);
+    let pulled = if behind > 0 && git.ok(&["merge", "--ff-only", "--quiet", "@{u}"]) {
+        format!(", and pulled {}", count(behind, "commit"))
+    } else {
+        String::new()
+    };
+    result(
+        name,
+        SyncStatus::Updated,
+        format!(
+            "the branch {branch} is {why} and gone from GitHub: switched to {default}{pulled}. `git -C {} switch {branch}` goes back; the branch stays",
+            git.dir.display()
+        ),
+    )
 }
 
 /// A stash of the uncommitted changes and the ref that keeps it alive.
