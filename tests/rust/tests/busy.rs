@@ -969,7 +969,7 @@ fn devbox_sleep_in_the_vm_asks_the_gateway_through_busy() {
     let (code, out, err) = sleep(&["--yes"]);
     assert_eq!((code, err.as_str()), (ExitCode::SUCCESS, ""), "{out}");
     assert!(out.starts_with(freezes), "{out}");
-    assert!(out.ends_with("Asked the gateway: the VM goes to sleep within a minute, when it next asks what runs.\n"), "{out}");
+    assert!(out.ends_with("Asked the gateway: it asks the VM what runs every 15 seconds, and the sleep begins then.\n"), "{out}");
     let found = busy_at(&system, 3600 + 900);
     let request = &found["sleep_request"];
     assert_eq!(request["v"], 1, "{found}");

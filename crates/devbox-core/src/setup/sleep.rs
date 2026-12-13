@@ -11,7 +11,7 @@ use std::fmt::Write as _;
 
 use serde_json::{Value, json};
 
-use super::inspect::gateway_status;
+use super::inspect::{gateway_status, gateway_status_fresh};
 use super::{Paths, SetupError, existing_config, fail};
 use crate::incus::Incus;
 use crate::system::System;
@@ -63,8 +63,14 @@ pub fn look(system: &dyn System, paths: &Paths) -> Result<Found, SetupError> {
     };
     let saves = config["sleep"]["mode"] == json!("stateful");
     let pool = crate::pool::look(system, &incus, &instance, saves);
-    let gateway = gateway_status(system, &config);
     let running = instance.status == "Running";
+    // What runs now, not at the gateway's last check: right after a program ends or its terminal
+    // closes, the last check still names it.
+    let gateway = if running {
+        gateway_status_fresh(system, &config)
+    } else {
+        gateway_status(system, &config)
+    };
     let last = gateway.as_ref().map_or(Value::Null, |g| g["lastStop"].clone());
     let asleep = (!running).then(|| {
         (

@@ -100,7 +100,7 @@ pub fn run(
     }
     let _ = writeln!(
         stdout,
-        "Asked the gateway: the VM goes to sleep within a minute, when it next asks what runs."
+        "Asked the gateway: it asks the VM what runs every 15 seconds, and the sleep begins then."
     );
     ExitCode::SUCCESS
 }

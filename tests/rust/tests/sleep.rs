@@ -33,14 +33,27 @@ fn gateway(
     idle: Value,
     refuse: Option<&'static str>,
 ) -> Arc<Mutex<Vec<Value>>> {
+    gateway_now(system, idle, None, refuse)
+}
+
+/// [`gateway`], whose idle accounting is `stale` at its last check and `fresh` when it is asked to
+/// look again (`?fresh=1`), as right after a program ended.
+fn gateway_now(
+    system: &FakeSystem,
+    stale: Value,
+    fresh: Option<Value>,
+    refuse: Option<&'static str>,
+) -> Arc<Mutex<Vec<Value>>> {
     let read = Arc::new(Mutex::new(Vec::<Value>::new()));
     {
         let read = Arc::clone(&read);
         system.program("curl", move |command| {
             let url = command.args.last().map_or("", String::as_str);
-            if !url.ends_with("/__devbox/status") {
-                return None;
-            }
+            let idle = match (&fresh, url) {
+                (Some(fresh), url) if url.ends_with("/__devbox/status?fresh=1") => fresh.clone(),
+                (_, url) if url.ends_with("/__devbox/status") => stale.clone(),
+                _ => return None,
+            };
             let mut status = json!({"v": 1, "version": "3f9c2d1", "phase": "idle", "vm": "running", "state": "awake", "idle": idle});
             if let Some(request) = read.lock().unwrap().last() {
                 status["sleepAsked"] = match refuse {
@@ -151,6 +164,27 @@ fn only_waiting_agents_sleep_without_a_question() {
     assert!(
         status.contains("devbox: asleep since 14:13 UTC, put to sleep by you, its memory saved"),
         "{status}"
+    );
+}
+
+/// Seen on a real server: right after Ctrl-C on `sleep 900` and closing its terminal, `sleep
+/// --if-idle` refused five times, naming `sleep on pts/0` from the gateway's last check, a minute
+/// old. It acts on what runs now.
+#[test]
+fn sleep_asks_what_runs_now_not_what_ran_at_the_last_check() {
+    let system = set_up();
+    let read = gateway_now(
+        &system,
+        idle_with(&["sleep on pts/0"], &json!([])),
+        Some(idle_with(&[], &json!([]))),
+        None,
+    );
+    let (code, out, asked) = sleep(&system, SleepAsked { if_idle: true, yes: false }, "");
+    assert_eq!((code, asked.as_str()), (0, ""), "{out}");
+    assert!(out.contains("✓ asleep at"), "{out}");
+    assert_eq!(read.lock().unwrap().len(), 1);
+    assert!(
+        system.ran().iter().any(|c| c.args.last().is_some_and(|url| url.ends_with("?fresh=1")))
     );
 }
 

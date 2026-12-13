@@ -116,6 +116,20 @@ func (g *Gateway) askBusy(ctx context.Context) {
 	}
 }
 
+// checkNow asks the VM what runs now, when it is awake and nothing else is under way, so that
+// the status that follows is not a minute old.
+func (g *Gateway) checkNow(ctx context.Context) {
+	g.mu.Lock()
+	awake := g.vm == VMRunning && g.phase == PhaseIdle
+	if awake {
+		g.vmBusy.askedAt = g.now()
+	}
+	g.mu.Unlock()
+	if awake {
+		g.checkBusy(ctx)
+	}
+}
+
 // checkBusy asks the VM and remembers the answer. It returns whether it is idle for certain.
 func (g *Gateway) checkBusy(ctx context.Context) bool {
 	g.mu.Lock()

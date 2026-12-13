@@ -106,8 +106,13 @@ func (g *Gateway) serveDevbox(w http.ResponseWriter, r *http.Request) {
 		})
 	case "/__devbox/status":
 		route(http.MethodGet, false, false, func() {
-			status := g.status()
 			authed := g.authed(r, s)
+			// `devbox sleep` acts on what runs now, not on the last check: `?fresh=1` asks the VM
+			// first, for the owner and for this host.
+			if r.URL.Query().Get("fresh") == "1" && (authed || fromThisHost(r)) {
+				g.checkNow(r.Context())
+			}
+			status := g.status()
 			status.Authed = &authed
 			if !authed && !fromThisHost(r) {
 				status = status.forAnyone()

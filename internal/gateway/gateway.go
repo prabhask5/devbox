@@ -64,7 +64,7 @@ func DefaultTimings() Timings {
 		SettleFor:       3 * time.Minute,
 		OverIdleBy:      10 * time.Minute,
 		RexTimeout:      60 * time.Second,
-		BusyPoll:        time.Minute,
+		BusyPoll:        15 * time.Second,
 		BusyFailedFor:   15 * time.Minute,
 		PushTimeout:     15 * time.Second,
 		PoolPoll:        5 * time.Minute,

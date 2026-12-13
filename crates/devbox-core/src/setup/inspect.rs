@@ -44,6 +44,25 @@ pub(super) fn local(listen: &str) -> Option<String> {
     Some(format!("http://{host}:{port}"))
 }
 
+/// The gateway's `/__devbox/status` after it asked the VM what runs now (`?fresh=1`), for a
+/// command that acts on it: its last check can be a minute old. Asked where it listens on this
+/// host; else as [`gateway_status`].
+pub(super) fn gateway_status_fresh(system: &dyn System, config: &Value) -> Option<Value> {
+    local(config["gateway"]["listen"].as_str().unwrap_or_default())
+        .and_then(|base| {
+            let url = format!("{base}/__devbox/status?fresh=1");
+            // The gateway waits for the VM's answer: seconds, more when it is loaded.
+            let curl = Command::new(
+                "curl",
+                ["--silent", "--show-error", "--connect-timeout", "0.05", "--max-time", "20", &url],
+            )
+            .timeout(Duration::from_secs(25));
+            let output = system.run(&curl).ok()?;
+            serde_json::from_slice(&output.stdout).ok()
+        })
+        .or_else(|| gateway_status(system, config))
+}
+
 /// The gateway's `/__devbox/status`, asked where it listens on this host, else publicly.
 pub(super) fn gateway_status(system: &dyn System, config: &Value) -> Option<Value> {
     let code_host = config["hosts"]["code"].as_str().unwrap_or_default();
