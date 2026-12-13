@@ -119,7 +119,7 @@ fn pairing_both_lets_the_key_into_both_lists_and_tests_each_entry() {
     );
     assert_eq!(*asked.lock().unwrap(), [format!("dev {PHONE_KEY}"), format!("host {PHONE_KEY}")]);
     for said in [
-        "In Rex:\nSettings → Keys → the key → Copy Public Key; paste it on the page and send.",
+        "  2. In Rex: Settings → Keys → the key → Copy Public Key.\n  3. Paste it on the page and send.\n",
         "Let in: phone (ED25519 SHA256:phoneFAKEFAKE), to the devbox (dev@), this server (host@).",
         "✓ Rex can reach: the devbox (dev@), this server (host@)\n",
         "  the devbox    Host devbox.example.com   Port 22   User dev\n",

@@ -773,7 +773,14 @@ fn up_here(
     let planned = setup::up(system, &options, &mut Yes);
     looking.end(planned.is_ok(), "");
     let planned = planned.map_err(|error| Failed::new(error.to_string()))?;
-    let shown = extras.plan(&planned, render::human(&planned)).map_err(Failed::new)?;
+    // devbox's owner gets the router as numbered steps; an embedder gets the plan's lines, which
+    // it reads (moi puts its own step in place of the router's line).
+    let text = if front.program == "devbox" {
+        render::up_steps(&planned)
+    } else {
+        render::human(&planned)
+    };
+    let shown = extras.plan(&planned, text).map_err(Failed::new)?;
     let _ = write!(out, "{}", ui::current().highlight(&shown.text));
     if flags.dry_run {
         return Ok(Done::NOTHING);
@@ -2002,11 +2009,19 @@ fn pair_here(
             }
             Device::Computer => {
                 let host_key = setup::ssh::gateway_host_key(system, &paths).map_err(failed)?;
+                let steps = talk::Steps::new(
+                    "On the computer: let its key in",
+                    "the block says Done, and devbox says here what it let in.",
+                    format!("the block says why; it works once, for 10 minutes: `{program} pair` makes another."),
+                )
+                .step(format!(
+                    "Open a terminal and paste the block below. It sends the computer's key, the SSH agent's or ~/.ssh/id_ed25519's, and writes ssh's settings for {}.",
+                    p::named(&entries)
+                ));
                 let _ = write!(
                     out,
-                    "Paste this into a terminal on the computer (it works once, for 10 minutes). It sends the\n\
-                     computer's key, the SSH agent's or ~/.ssh/id_ed25519's, and writes ssh's settings for {}:\n\n{}\n",
-                    p::named(&entries),
+                    "{}\n{}\n",
+                    steps.render(talk::width()).trim_start_matches('\n'),
                     p::computer_block(&link.url, &entries, &host_key)
                 );
             }

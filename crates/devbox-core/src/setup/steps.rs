@@ -1610,6 +1610,7 @@ fn outside(c: &Context, desired: &Desired) -> Step {
         ),
     });
     step.say(crate::router::shared_address(public.as_deref()));
+    step.owner = Some(crate::router::steps(lan.as_deref(), &port, public.as_deref()));
     step.say("the port counts as open once a connection from the internet reaches the gateway, which `devbox status` shows; `devbox doctor` checks both from outside, and `devbox ssh status` shows the host key your computers pin");
     step
 }

@@ -407,11 +407,15 @@ pub struct Step {
     pub lines: Vec<String>,
     #[serde(skip)]
     pub(crate) actions: Vec<Action>,
+    /// What the owner does elsewhere for this step, as numbered steps: shown in place of its
+    /// lines that say the same ([`crate::render::up_steps`]).
+    #[serde(skip)]
+    pub(crate) owner: Option<crate::talk::Steps>,
 }
 
 impl Step {
     fn new(number: u8, title: &'static str) -> Self {
-        Self { number, title, lines: Vec::new(), actions: Vec::new() }
+        Self { number, title, lines: Vec::new(), actions: Vec::new(), owner: None }
     }
 
     fn say(&mut self, line: impl Into<String>) {
