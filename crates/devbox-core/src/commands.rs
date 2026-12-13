@@ -1751,20 +1751,23 @@ pub enum Keys<'a> {
 
 /// The change a key's report says: let in, renamed, or taken away.
 fn key_changes(front: &Front<'_>, report: &setup::ssh::SshKeyChange, why: &str) {
-    let undo = |verb: &str| format!("`{} ssh keys {verb}`", front.program);
+    let program = front.program;
     for key in &report.keys {
         let what = format!("SSH key {} ({})", key.name, key.fingerprint);
         let reaches = key.reaches.join(" and ");
         let change = match report.change.as_str() {
             "added" => talk::Change::new(talk::Place::Server, what, why)
                 .after(format!("let in, reaching {reaches}"))
-                .undo(undo("remove")),
+                .undo(format!("`{program} ssh keys remove {}`", key.fingerprint)),
             "renamed" => talk::Change::new(talk::Place::Server, what, why)
                 .before("let in under another name")
                 .after(format!("named {}", key.name)),
             "there" => continue,
             _ => {
-                talk::Change::new(talk::Place::Server, what, why).before("let in").undo(undo("add"))
+                // The key itself is not kept: the device lets itself in again by pairing.
+                talk::Change::new(talk::Place::Server, what, why)
+                    .before("let in")
+                    .undo(format!("`{program} pair` lets that device in again"))
             }
         };
         talk::changed(front.terminal, change);

@@ -209,7 +209,13 @@ fn moi_drives_up_status_doctor_and_down_through_its_own_host() {
     let before = moi.machine.files();
     let down =
         setup::down(&system, &DownOptions { dry_run: true, ..DownOptions::default() }).unwrap();
-    assert_eq!(render::human(&down), golden("down-dry-run.txt"));
+    // devbox's own command keeps its log of changes, which down keeps too; moi keeps its
+    // changes in its own database, so here there is none.
+    let without_devboxs_log = golden("down-dry-run.txt").replace(
+        "  /var/lib/devbox/changes.jsonl: every change devbox made here, which `devbox log` shows\n",
+        "",
+    );
+    assert_eq!(render::human(&down), without_devboxs_log);
     assert_eq!((down.vm.as_deref(), down.kept.len()), (Some("devbox"), 5));
     assert_eq!(moi.machine.files(), before);
 }

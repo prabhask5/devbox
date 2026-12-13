@@ -237,7 +237,15 @@ fn a_key_is_added_from_standard_input() {
         err,
         "Reading the public key from standard input: paste it, then Enter and Ctrl-D.\n"
     );
-    assert_eq!(out, "Added ipad (ED25519 SHA256:ipadFAKEFAKE). It can log in now: ssh devbox\n");
+    assert_eq!(
+        out,
+        "Added ipad (ED25519 SHA256:ipadFAKEFAKE). It can log in now: ssh devbox\n\n\
+         What changed in this run (1 change):\n  This server\n    \
+         - SSH key ipad (SHA256:ipadFAKEFAKE): none → let in, reaching devbox;\n      \
+         because you added it with `devbox ssh keys add`; undo: `devbox ssh\n      \
+         keys remove SHA256:ipadFAKEFAKE`\n\
+         Every change is kept: `devbox log` shows them again, with what made each.\n"
+    );
     assert!(
         system
             .text("/etc/devbox/authorized_keys")
@@ -328,7 +336,8 @@ fn a_pairing_link_expires_and_ignores_what_another_link_brought() {
     let (code, out, err) = devbox(&system, &["ssh", "keys", "pair", "--name", "Ada's iPhone"]);
     assert_ne!(code, ExitCode::SUCCESS);
     assert!(
-        out.contains("It is let in as Ada's iPhone, or keeps its name if it is let in already.\n\n  https://code.example.com/__devbox/pair/"),
+        out.contains("  1. Open this link (it works once, for 10 minutes):\n     https://code.example.com/__devbox/pair/")
+            && out.replace(char::is_whitespace, "").contains("devboxletsitinasAda'siPhone,oritkeepsitsnameifitisletinalready"),
         "{out}"
     );
     assert!(out.contains("█▀▀▀█ FAKE QR"), "{out}");
