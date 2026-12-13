@@ -1418,7 +1418,12 @@ fn an_agent_gone_from_the_vm_is_put_back_by_doctor_fix() {
     });
     let (code, plain, _) = devbox(&system, &["doctor"]);
     assert_ne!(code, ExitCode::SUCCESS);
-    assert!(plain.contains("✗ codex is installed — no\n      fix: on the server: `devbox up` puts it back, and only it\n"), "{plain}");
+    assert!(
+        plain.contains(
+            "✗ codex runs — no\n      fix: on the server: `devbox up` puts it back, and only it\n"
+        ),
+        "{plain}"
+    );
 
     let (_, planned, _) = devbox(&system, &["up", "--dry-run"]);
     assert!(planned.contains("    + agents: put back codex (missing in the VM)\n"), "{planned}");
@@ -1430,8 +1435,34 @@ fn an_agent_gone_from_the_vm_is_put_back_by_doctor_fix() {
     };
     let front = Front { system: &system, program: "moi devbox", ask: &yes };
     let mut out = Vec::new();
-    commands::doctor_fix(&front, &mut out).unwrap();
+    // Under moi the `up` it runs is moi's, with moi's own steps: on a real server it ran devbox's
+    // alone, whose plan told the owner to make by hand the DNS record and the route moi keeps.
+    struct Moi(usize);
+    impl commands::UpExtras for Moi {
+        fn plan(
+            &mut self,
+            _: &devbox_core::setup::UpReport,
+            text: String,
+        ) -> Result<commands::Shown, String> {
+            Ok(commands::Shown {
+                text: format!("{text}    moi: the route and the DNS record are moi's\n"),
+                ..commands::Shown::default()
+            })
+        }
+        fn applied(
+            &mut self,
+            _: &devbox_core::setup::UpReport,
+            _: &mut dyn std::io::Write,
+        ) -> Result<bool, String> {
+            self.0 += 1;
+            Ok(false)
+        }
+    }
+    let mut moi = Moi(0);
+    commands::doctor_fix_with(&front, &mut moi, &mut out).unwrap();
     let out = String::from_utf8(out).unwrap();
+    assert!(out.contains("    moi: the route and the DNS record are moi's\n"), "{out}");
+    assert_eq!(moi.0, 1, "moi's part of up ran");
     // Under moi, what it says to run is moi's.
     assert!(out.contains("fix: on the server: `moi devbox up` puts it back, and only it"), "{out}");
     assert!(out.contains("on the server, `moi devbox up` fixes it"), "{out}");
@@ -1442,7 +1473,7 @@ fn an_agent_gone_from_the_vm_is_put_back_by_doctor_fix() {
         "nothing else is installed again"
     );
     let again = out.split("\nChecking again:\n").nth(1).unwrap();
-    assert!(again.contains("✓ codex is installed — yes"), "{out}");
+    assert!(again.contains("✓ codex runs — yes, codex-cli 0.174.0"), "{out}");
     assert!(!out.contains("still fails"), "{out}");
 }
 

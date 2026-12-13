@@ -1103,7 +1103,7 @@ fn fixable(report: &setup::DoctorReport) -> Vec<serde_json::Value> {
 ///
 /// None today; the signature matches the other commands.
 pub fn doctor(front: &Front<'_>, json: bool, out: &mut dyn Write) -> Result<Done, Failed> {
-    Ok(checked(front, (json, false), out))
+    Ok(checked(front, (json, false), &mut NoExtras, out))
 }
 
 /// `doctor --fix`: every check, then devbox fixes what it can: at once what loses nothing and
@@ -1114,9 +1114,23 @@ pub fn doctor(front: &Front<'_>, json: bool, out: &mut dyn Write) -> Result<Done
 ///
 /// None today; the signature matches the other commands.
 pub fn doctor_fix(front: &Front<'_>, out: &mut dyn Write) -> Result<Done, Failed> {
-    Ok(checked(front, (false, true), out))
+    doctor_fix_with(front, &mut NoExtras, out)
 }
 
+/// `doctor --fix` for an embedder: the `up` it runs for a fix is the embedder's, with its
+/// [`UpExtras`] (moi's routing, DNS and records), the same `up` its own command runs; every line
+/// it prints is that one's.
+///
+/// # Errors
+///
+/// None today; the signature matches the other commands.
+pub fn doctor_fix_with(
+    front: &Front<'_>,
+    extras: &mut dyn UpExtras,
+    out: &mut dyn Write,
+) -> Result<Done, Failed> {
+    Ok(checked(front, (false, true), extras, out))
+}
 /// A doctor's report with its fixes in the words of the command the owner types (`moi devbox
 /// up` under moi); what `--fix` runs (`run.command`) stays devbox's own.
 fn retyped_text(text: &str, program: &str) -> String {
@@ -1137,7 +1151,12 @@ fn retyped(report: &setup::DoctorReport, program: &str) -> setup::DoctorReport {
     setup::DoctorReport(value)
 }
 
-fn checked(front: &Front<'_>, (json, fix): (bool, bool), out: &mut dyn Write) -> Done {
+fn checked(
+    front: &Front<'_>,
+    (json, fix): (bool, bool),
+    extras: &mut dyn UpExtras,
+    out: &mut dyn Write,
+) -> Done {
     let options = StatusOptions { paths: paths(front) };
     let report = setup::doctor(front.system, &options);
     let _ = write!(out, "{}", shown(&retyped(&report, front.program), json));
@@ -1164,7 +1183,7 @@ fn checked(front: &Front<'_>, (json, fix): (bool, bool), out: &mut dyn Write) ->
         );
         return Done { code: if report.ok() { 0 } else { EXIT_UNHEALTHY }, changed: false };
     }
-    let (changed, executed) = fix_them(front, &options, &can, out);
+    let (changed, executed) = fix_them(front, &options, &can, extras, out);
     let _ = writeln!(out, "\nChecking again:");
     let after = setup::doctor(front.system, &options);
     let _ = write!(out, "{}", human(&retyped(&after, program)));
@@ -1195,6 +1214,7 @@ fn fix_them(
     front: &Front<'_>,
     options: &StatusOptions,
     can: &[serde_json::Value],
+    extras: &mut dyn UpExtras,
     out: &mut dyn Write,
 ) -> (bool, Vec<String>) {
     let mut executed: Vec<String> = Vec::new();
@@ -1285,7 +1305,7 @@ fn fix_them(
             }
         }
         // `up` ran when it changed something or failed: a plan the owner said no to did not.
-        match up(front, up_options, &UpFlags::default(), &mut NoExtras, out) {
+        match up(front, up_options, &UpFlags::default(), extras, out) {
             Ok(done) => {
                 changed |= done.changed;
                 if done.changed {
@@ -1375,6 +1395,21 @@ pub fn ssh_keys(
     json: bool,
     out: &mut dyn Write,
 ) -> Result<Done, Failed> {
+    ssh_keys_with(front, keys, &mut NoExtras, json, out)
+}
+
+/// [`ssh_keys`] for an embedder: pairing goes through its [`UpExtras`], as its `pair` does.
+///
+/// # Errors
+///
+/// Why it failed, as it is printed.
+pub fn ssh_keys_with(
+    front: &Front<'_>,
+    keys: Keys<'_>,
+    extras: &mut dyn UpExtras,
+    json: bool,
+    out: &mut dyn Write,
+) -> Result<Done, Failed> {
     use setup::ssh;
     let options = SshOptions { paths: paths(front) };
     let system = front.system;
@@ -1406,7 +1441,7 @@ pub fn ssh_keys(
         }
         Keys::Pair(name) => {
             let asked = PairAsk { name: Some(name), ..PairAsk::default() };
-            return pair(front, &asked, &mut NoExtras, json, out);
+            return pair(front, &asked, extras, json, out);
         }
     };
     let _ = write!(out, "{text}");
@@ -1422,6 +1457,21 @@ pub fn ssh_keys(
 pub fn ssh_host_keys(
     front: &Front<'_>,
     keys: Keys<'_>,
+    json: bool,
+    out: &mut dyn Write,
+) -> Result<Done, Failed> {
+    ssh_host_keys_with(front, keys, &mut NoExtras, json, out)
+}
+
+/// [`ssh_host_keys`] for an embedder: pairing goes through its [`UpExtras`], as its `pair` does.
+///
+/// # Errors
+///
+/// Why it failed, as it is printed.
+pub fn ssh_host_keys_with(
+    front: &Front<'_>,
+    keys: Keys<'_>,
+    extras: &mut dyn UpExtras,
     json: bool,
     out: &mut dyn Write,
 ) -> Result<Done, Failed> {
@@ -1463,7 +1513,7 @@ pub fn ssh_host_keys(
         }
         Keys::Pair(name) => {
             let asked = PairAsk { name: Some(name), to: Some(Reach::Server), ..PairAsk::default() };
-            return pair(front, &asked, &mut NoExtras, json, out);
+            return pair(front, &asked, extras, json, out);
         }
     };
     let _ = write!(out, "{text}");
