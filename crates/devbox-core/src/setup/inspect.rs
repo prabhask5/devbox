@@ -147,6 +147,16 @@ pub fn status(system: &dyn System, options: &StatusOptions) -> Result<StatusRepo
         "update": super::update::last(system, paths),
         "pool": pool.as_ref().map(crate::pool::Pool::report),
     });
+    // What keeps the VM awake, or when it sleeps: the line `status` prints, and its facts.
+    if let Some(text) = awake(&gateway["idle"], config["sleep"]["mode"] == json!("off")) {
+        report["awake"] = json!({
+            "text": text,
+            "sleepsAt": gateway["idle"]["sleepsAt"],
+            "lastActivity": gateway["idle"]["lastActivity"],
+            "running": gateway["idle"]["vmBusy"].as_array().cloned().unwrap_or_default(),
+            "agents": gateway["idle"]["agents"].as_array().cloned().unwrap_or_default(),
+        });
+    }
     // The VM's state in the word every place uses, from a gateway that says it.
     if gateway["state"].is_string() {
         report["gateway"]["state"] = gateway["state"].clone();
@@ -436,7 +446,7 @@ pub(crate) fn render_status(status: &Value) -> String {
         text(&status["sleep"]["idle"]),
         text(&status["sleep"]["mode"])
     );
-    if let Some(awake) = awake(&gateway["idle"], status["sleep"]["mode"] == json!("off")) {
+    if let Some(awake) = status["awake"]["text"].as_str() {
         let _ = writeln!(out, "  Awake       {awake}");
     }
     leftover_lines(gateway, &mut out);
@@ -493,7 +503,7 @@ fn render_host_shell(shell: &Value, ssh_host: &Value) -> String {
 }
 
 /// Why a VM that is up is not asleep, from the gateway's idle accounting; `None` when it is not up.
-fn awake(idle: &Value, never: bool) -> Option<String> {
+pub(super) fn awake(idle: &Value, never: bool) -> Option<String> {
     let limit = idle["limitMs"].as_u64()?;
     if let Some(silent) = idle["checkFailedMs"].as_u64().filter(|ms| *ms > 0) {
         return Some(format!(
@@ -522,7 +532,26 @@ fn awake(idle: &Value, never: bool) -> Option<String> {
         format!("; waiting for you, which does not keep it awake: {}", waiting.join(", "))
     };
     if !running.is_empty() {
-        return Some(format!("running: {}{waiting}", running.join(", ")));
+        // An agent at work says why: what its hooks said, what it printed, what it runs.
+        let running: Vec<String> = running
+            .iter()
+            .map(|entry| {
+                let why = idle["agents"].as_array().into_iter().flatten().find_map(|agent| {
+                    let named =
+                        format!("{} on {}", text_of(&agent["name"]), text_of(&agent["terminal"]));
+                    (named == *entry && agent["state"] != "waiting")
+                        .then(|| agent["why"].as_str())
+                        .flatten()
+                });
+                why.map_or_else(|| (*entry).to_owned(), |why| format!("{entry} ({why})"))
+            })
+            .collect();
+        let after = if never {
+            String::new()
+        } else {
+            format!("; it sleeps {} min after that stops", limit.div_ceil(60_000))
+        };
+        return Some(format!("running: {}{after}{waiting}", running.join(", ")));
     }
     if never {
         return Some(format!("nothing runs; sleeping is turned off{waiting}"));

@@ -161,6 +161,7 @@ type AgentNow struct {
 	State        string `json:"state"`                  // "working" or "waiting"
 	Terminal     string `json:"terminal"`               // "pts/2"
 	WaitingSince *int   `json:"waitingSince,omitempty"` // Unix ms, by the gateway's clock, when waiting
+	Why          string `json:"why,omitempty"`          // the evidence: "its terminal printed 3.1 KB in the last 2 min"
 }
 
 // LastStop is the last time the VM was put to sleep.

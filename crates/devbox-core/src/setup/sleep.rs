@@ -191,40 +191,78 @@ pub fn free(system: &dyn System, paths: &Paths) -> Option<u64> {
 }
 
 /// What the gateway decided about sleep and waking in the last day, oldest first, from its
-/// `decisions.json`: `{"v": 1, "decisions": [{"at", "kind", "text"}]}`.
+/// `decisions.json` (a list of `{"at", "kind", "text"}`, with `count` and `until` for a check that
+/// found the same again; `tests/fixtures/contracts/decisions.json` holds the shape), and what keeps
+/// the VM awake now, from the gateway: `{"v": 1, "now": "…", "decisions": […]}`.
 #[must_use]
 pub fn why(system: &dyn System, paths: &Paths) -> Value {
     let now = super::now(system).saturating_mul(1000);
-    let decisions: Vec<Value> = system
+    let file: Value = system
         .read(&paths.state.join("gateway/decisions.json"))
         .ok()
-        .and_then(|data| serde_json::from_slice::<Value>(&data).ok())
-        .and_then(|file| file["decisions"].as_array().cloned())
+        .and_then(|data| serde_json::from_slice(&data).ok())
+        .unwrap_or(Value::Null);
+    let decisions: Vec<Value> = file
+        .as_array()
+        .cloned()
         .unwrap_or_default()
         .into_iter()
-        .filter(|d| d["at"].as_i64().is_some_and(|at| now - at < 24 * 3600 * 1000))
+        .filter(|d| {
+            let last = d["until"].as_i64().or_else(|| d["at"].as_i64());
+            last.is_some_and(|at| now - at < 24 * 3600 * 1000)
+        })
         .collect();
-    json!({"v": 1, "decisions": decisions})
+    let mut why = json!({"v": 1, "decisions": decisions});
+    if let Some(config) = existing_config(system, paths) {
+        let gateway = gateway_status(system, &config);
+        why["now"] = json!(now_line(gateway.as_ref(), config["sleep"]["mode"] == json!("off")));
+    }
+    why
 }
 
-/// The history as people read it: one line a decision, its time in UTC.
+/// What keeps the VM awake now, or that it sleeps, in a line: the same as `status`'s.
+fn now_line(gateway: Option<&Value>, never: bool) -> String {
+    let Some(gateway) = gateway else {
+        return "the gateway does not answer: `devbox status` says how it is".to_owned();
+    };
+    let since = gateway["lastStop"]["at"]
+        .as_i64()
+        .map_or(String::new(), |at| format!(" since {} UTC", time::hh_mm(at / 1000)));
+    match gateway["state"].as_str().unwrap_or_default() {
+        "asleep" => format!("asleep{since}, its memory saved"),
+        "stopped" => format!("stopped{since}"),
+        "waking" => "waking".to_owned(),
+        _ => super::inspect::awake(&gateway["idle"], never)
+            .map_or_else(|| "awake".to_owned(), |line| format!("awake, {line}")),
+    }
+}
+
+/// The history as people read it: what keeps the VM awake now, then one line a decision, its time
+/// in UTC.
 #[must_use]
 pub fn render_why(why: &Value) -> String {
+    let mut out = String::new();
+    if let Some(now) = why["now"].as_str() {
+        let _ = writeln!(out, "Now: {now}\n");
+    }
     let decisions = why["decisions"].as_array().cloned().unwrap_or_default();
     if decisions.is_empty() {
-        return "The gateway decided nothing about sleep or waking in the last 24 hours.\n"
-            .to_owned();
+        out.push_str("The gateway decided nothing about sleep or waking in the last 24 hours.\n");
+        return out;
     }
-    let mut out =
-        "What the gateway decided about sleep and waking, the last 24 hours (UTC):\n".to_owned();
+    out.push_str("What the gateway decided about sleep and waking, the last 24 hours (UTC):\n");
     for decision in decisions {
         let at = decision["at"].as_i64().unwrap_or_default() / 1000;
+        let mut text = decision["text"].as_str().unwrap_or_default().to_owned();
+        if let (Some(count), Some(until)) = (decision["count"].as_u64(), decision["until"].as_i64())
+        {
+            let _ = write!(text, " — found {count} times, until {} UTC", time::hh_mm(until / 1000));
+        }
         let _ = writeln!(
             out,
-            "  {}  {:<10} {}",
+            "  {}  {:<10} {text}",
             time::hh_mm(at),
             decision["kind"].as_str().unwrap_or("?"),
-            decision["text"].as_str().unwrap_or_default()
         );
     }
     out

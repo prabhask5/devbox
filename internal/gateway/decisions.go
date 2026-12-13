@@ -41,17 +41,22 @@ const (
 	DecisionStopped   = "stopped"    // a program a closed terminal left was stopped
 )
 
-// Decision is one entry of the history.
+// Decision is one entry of the history. An idle check that finds what the one before found is
+// not an entry of its own: the entry counts it, and says until when.
 type Decision struct {
-	At   int    `json:"at"` // Unix ms
-	Kind string `json:"kind"`
-	Text string `json:"text"`
+	At    int    `json:"at"`              // Unix ms
+	Count int    `json:"count,omitempty"` // how many checks found the same, when more than one
+	Kind  string `json:"kind"`
+	Text  string `json:"text"`
+	Until int    `json:"until,omitempty"` // Unix ms: the last check that found the same
 }
 
 const (
 	decisionsFile = "decisions.json"
 	decisionsKept = 24 * time.Hour
 	decisionsMax  = 500
+	// A check that found the same again is written to the file once in this many.
+	decisionsWriteEvery = 20
 	// A cause of the countdown's restart is written to the journal at most this often.
 	activityLogEvery = time.Minute
 )
@@ -124,6 +129,21 @@ func (g *Gateway) decide(kind, text string) {
 		g.decisions = g.decisions[len(g.decisions)-decisionsMax:]
 	}
 	g.writeState(decisionsFile, g.decisions)
+}
+
+// sameAgain counts one more check that found what the last entry of kind says, when it is the
+// last entry. The file is written for it every [decisionsWriteEvery] checks. The caller holds mu.
+func (g *Gateway) sameAgain(kind string) {
+	n := len(g.decisions)
+	if n == 0 || g.decisions[n-1].Kind != kind {
+		return
+	}
+	last := &g.decisions[n-1]
+	last.Count = max(last.Count, 1) + 1
+	last.Until = int(g.now().UnixMilli())
+	if last.Count%decisionsWriteEvery == 0 {
+		g.writeState(decisionsFile, g.decisions)
+	}
 }
 
 // recentDecisions is the history of the last 24 hours, oldest first. The caller holds mu.

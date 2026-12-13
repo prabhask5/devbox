@@ -531,3 +531,52 @@ func TestCodeServersLoginAndRefusalsAreNotUse(t *testing.T) {
 		}
 	}
 }
+
+// `devbox status --why` reads decisions.json on the host: the file has the shape of the shared
+// fixture, which the Rust tests read too. On a real server the two disagreed, and `--why` said
+// the gateway had decided nothing in a day it had decided all day.
+func TestTheHistoryFileHasTheShapeTheCLIReads(t *testing.T) {
+	fixture := readContract(t, "decisions.json")
+	var decisions []gateway.Decision
+	if err := json.Unmarshal([]byte(fixture), &decisions); err != nil {
+		t.Fatal(err)
+	}
+	data, err := json.MarshalIndent(decisions, "", " ")
+	if err != nil || string(data)+"\n" != fixture {
+		t.Errorf("the gateway writes\n%s\nthe fixture is\n%s", data, fixture)
+	}
+
+	h := start(t, withFakeClock())
+	r := h.runs(readContract(t, "busy.busy.json"))
+	h.awake()
+	h.checked(r)
+	written, err := os.ReadFile(filepath.Join(h.stateDir, "decisions.json"))
+	if err != nil || !strings.HasPrefix(string(written), "[\n {\n  \"at\": ") {
+		t.Errorf("decisions.json: %s %v", written, err)
+	}
+}
+
+// An idle check that finds what the one before found is one entry that counts, not an entry
+// each, nor none; it says why the agent is at work.
+func TestAnIdleCheckThatFindsTheSameAgainIsCountedAndSaysWhy(t *testing.T) {
+	h := start(t, withFakeClock())
+	r := h.runs(readContract(t, "busy.busy.json"))
+	h.awake()
+	for range 3 {
+		h.checked(r)
+		h.advance(time.Minute)
+	}
+	h.checked(r)
+	var checks []gateway.Decision
+	for _, decision := range h.decisions() {
+		if decision.Kind == gateway.DecisionCheck {
+			checks = append(checks, decision)
+		}
+	}
+	if len(checks) != 1 {
+		t.Fatalf("checks: %+v", checks)
+	}
+	if got := checks[0]; got.Count < 3 || got.Until <= got.At || got.Text != "keeps the VM awake: claude on pts/3 (claude: just seen)" {
+		t.Errorf("the check: %+v", got)
+	}
+}

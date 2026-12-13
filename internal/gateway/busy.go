@@ -51,6 +51,21 @@ func (b *busyWatch) reasons() []string {
 	return reasons
 }
 
+// evidence is why each agent that keeps the VM awake is at work, as `devbox busy` saw it:
+// "claude: its terminal printed 3.1 KB in the last 2 min".
+func (b *busyWatch) evidence() string {
+	if b.last == nil {
+		return ""
+	}
+	var parts []string
+	for _, program := range b.last.Programs {
+		if program.Agent && program.Why != "" && program.keepsAwake() && program.State != "waiting" {
+			parts = append(parts, program.Name+": "+program.Why)
+		}
+	}
+	return strings.Join(parts, "; ")
+}
+
 // askVM runs `devbox busy` in the VM.
 func (g *Gateway) askVM(ctx context.Context) (*BusyReport, error) {
 	probe, cancel := context.WithTimeout(ctx, 4*g.t.ProbeTimeout)
@@ -134,8 +149,14 @@ func (g *Gateway) checkBusy(ctx context.Context) bool {
 		g.noteActivity(g.now(), ActivityVMProgram, "in the VM: "+strings.Join(b.reasons(), ", "))
 	}
 	if found != g.found {
-		g.decide(DecisionCheck, found)
+		text := found
+		if evidence := b.evidence(); evidence != "" {
+			text += " (" + evidence + ")"
+		}
+		g.decide(DecisionCheck, text)
 		g.found = found
+	} else {
+		g.sameAgain(DecisionCheck)
 	}
 	g.leftovers(report)
 	if report.SleepRequest != nil {

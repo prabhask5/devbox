@@ -205,27 +205,41 @@ fn devbox(system: &FakeSystem, args: &[&str]) -> (ExitCode, String, String) {
     (code, String::from_utf8(out).unwrap(), String::from_utf8(err).unwrap())
 }
 
-/// `status --why` prints what the gateway decided in the last day, oldest first, and leaves out
-/// what is older.
+/// `status --why` begins with what keeps the VM awake now, then what the gateway decided in the
+/// last day, oldest first, read from the file the gateway writes: its shape is the shared fixture,
+/// which the gateway's tests hold too. (On a real server `--why` read another shape, and said the
+/// gateway had decided nothing in a day it had decided all day.)
 #[test]
-fn status_why_prints_the_days_decisions() {
+fn status_why_says_what_keeps_the_vm_awake_now_and_the_days_decisions() {
     let system = set_up();
-    let ms = |secs: u64| (NOW - secs) * 1000;
-    let decisions = json!({"v": 1, "decisions": [
-        {"at": ms(90_000), "kind": "sleep", "text": "going to sleep: idle 15m"},
-        {"at": ms(3_600), "kind": "check", "text": "keeps the VM awake: claude on pts/3"},
-        {"at": ms(1_200), "kind": "sleep", "text": "going to sleep: idle 15m"},
-        {"at": ms(1_190), "kind": "slept", "text": "asleep (stateful): idle 15m"},
-        {"at": ms(60), "kind": "wake", "text": "waking: Rex (iPhone) reconnected"},
-    ]});
-    system.put("/var/lib/devbox/gateway/decisions.json", format!("{decisions}\n"));
+    let agents = json!([{"name": "claude", "terminal": "pts/0", "state": "working", "keepsAwake": true, "why": "its terminal printed 3.1 KB in the last 2 min"}]);
+    let _read = gateway(&system, idle_with(&["claude on pts/0"], &agents), None);
+    // The fixture's decisions are of 1 790 000 000 to 1 790 000 915 s: the clock is just after.
+    system.set_now(UNIX_EPOCH + Duration::from_secs(NOW + 1000));
+    system.put(
+        "/var/lib/devbox/gateway/decisions.json",
+        devbox_tests::read("tests/fixtures/contracts/decisions.json"),
+    );
     let (code, out, err) = devbox(&system, &["status", "--why"]);
     assert_eq!((code, err.as_str()), (ExitCode::SUCCESS, ""));
     assert_eq!(
         out,
-        "What the gateway decided about sleep and waking, the last 24 hours (UTC):\n  13:13  check      keeps the VM awake: claude on pts/3\n  13:53  sleep      going to sleep: idle 15m\n  13:53  slept      asleep (stateful): idle 15m\n  14:12  wake       waking: Rex (iPhone) reconnected\n"
+        "Now: awake, running: claude on pts/0 (its terminal printed 3.1 KB in the last 2 min); it sleeps 15 min after that stops\n\n\
+         What the gateway decided about sleep and waking, the last 24 hours (UTC):\n\
+         \x20 14:13  started    the gateway started and found the VM awake\n\
+         \x20 14:13  check      keeps the VM awake: claude on pts/0 (claude: its terminal printed 3.1 KB in the last 2 min) — found 40 times, until 14:23 UTC\n\
+         \x20 14:23  check      nothing keeps the VM awake\n\
+         \x20 14:28  sleep      idle for 5m0s: going to sleep\n"
     );
     let (_, json, _) = devbox(&system, &["status", "--why", "--json"]);
     let json: Value = serde_json::from_str(&json).unwrap();
     assert_eq!(json["decisions"].as_array().unwrap().len(), 4);
+    assert_eq!(json["decisions"][1]["count"], 40);
+    assert!(json["now"].as_str().unwrap().starts_with("awake, running: claude on pts/0"));
+
+    // A day later only what is younger than a day is left.
+    system.set_now(UNIX_EPOCH + Duration::from_secs(NOW + 700 + 24 * 3600));
+    let (_, json, _) = devbox(&system, &["status", "--why", "--json"]);
+    let json: Value = serde_json::from_str(&json).unwrap();
+    assert_eq!(json["decisions"].as_array().unwrap().len(), 1, "{json}");
 }

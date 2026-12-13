@@ -190,7 +190,7 @@ func (g *Gateway) idleNow() *Idle {
 			if !program.Agent {
 				continue
 			}
-			agent := AgentNow{Name: program.Name, Terminal: program.Terminal, State: program.State, Doing: program.Doing, KeepsAwake: program.keepsAwake()}
+			agent := AgentNow{Name: program.Name, Terminal: program.Terminal, State: program.State, Doing: program.Doing, KeepsAwake: program.keepsAwake(), Why: program.Why}
 			if agent.State == "" {
 				agent.State = "working"
 			}
