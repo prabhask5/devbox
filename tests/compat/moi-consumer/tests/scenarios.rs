@@ -290,7 +290,7 @@ fn moi_runs_devboxs_own_commands_and_terminal_with_its_questions_and_its_part() 
     let ask = |question: &str, _secret: bool| {
         host.ask(question, std::time::Duration::from_secs(600)).ok().flatten()
     };
-    let front = Front { system: &system, program: "moi devbox", ask: &ask };
+    let front = Front { system: &system, program: "moi devbox", terminal: &devbox_core::talk::Answers::new(&ask) };
     let options = UpOptions {
         domain: Some("example.com".to_owned()),
         wake_password: Some(SecretString::new("FAKE-wake-password")),
@@ -314,11 +314,13 @@ fn moi_runs_devboxs_own_commands_and_terminal_with_its_questions_and_its_part() 
     assert!(ui::VARIABLES.contains(&"NO_COLOR"));
 }
 
-/// The questions moi's `init` asks are devbox's (`devbox_core::ask`), put through moi's own
-/// prompt: a wrong answer is asked for again with why, Enter keeps what is proposed.
+/// The questions moi's `init` asks are devbox's (`devbox_core::ask`), put as `talk::Question`s
+/// to moi's own terminal: a wrong answer is asked for again with why, Enter keeps what is
+/// proposed.
 #[test]
 fn moi_asks_its_questions_with_devboxs_helpers() {
     use devbox_core::ask::{self, Answer, Question};
+    use devbox_core::talk::Answers;
     let typed = std::cell::RefCell::new(vec!["", "8080", "no"]);
     let seen = std::cell::RefCell::new(Vec::new());
     let put = |question: &str, _secret: bool| {
@@ -341,16 +343,17 @@ fn moi_asks_its_questions_with_devboxs_helpers() {
         secret: false,
         check: &check,
     };
-    assert_eq!(ask::one(&put, &port, None), Answer::Value("8080".to_owned()));
+    let terminal = Answers::new(&put);
+    assert_eq!(ask::one(&terminal, &port, None), Answer::Value("8080".to_owned()));
     assert_eq!(
         *seen.borrow(),
         [
-            "\nThe port\n  Where the dashboard listens.\n  Where it comes from: any port nothing else has.\n  Now: 3000. Enter keeps it.\nThe port: ",
-            "  ✗ no is not a port\nThe port: "
+            "\nThe port\n  Now:      3000\n  Typed:    Where the dashboard listens. Where it comes from: any port\n            nothing else has.\n  If empty: it stays 3000.\nThe port: ",
+            "\nThe port\n  Now:      That one does not work: no is not a port.\n  Typed:    Where the dashboard listens. Where it comes from: any port\n            nothing else has.\n  If empty: it stays 3000.\nThe port: "
         ]
     );
-    assert_eq!(ask::each(&put, &[port]), Some(vec![Some("3000".to_owned())]));
+    assert_eq!(ask::each(&terminal, &[port]), Some(vec![Some("3000".to_owned())]));
     // Nobody there: no answer, and nothing made up.
-    assert_eq!(ask::one(&put, &port, None), Answer::Nobody);
-    assert_eq!(ask::review(&put, &[port]), [None]);
+    assert_eq!(ask::one(&terminal, &port, None), Answer::Nobody);
+    assert_eq!(ask::review(&terminal, &[port]), [None]);
 }

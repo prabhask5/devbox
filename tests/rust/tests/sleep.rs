@@ -103,7 +103,8 @@ fn sleep(system: &FakeSystem, asked: SleepAsked, answer: &'static str) -> (u8, S
             Some(answer.to_owned())
         }
     };
-    let front = Front { system, program: "devbox", ask: &put };
+    let front =
+        Front { system, program: "devbox", terminal: &devbox_core::talk::Answers::new(&put) };
     let mut out = Vec::new();
     let done = commands::sleep(&front, asked, &mut out).unwrap();
     let asked = questions.lock().unwrap().clone();
@@ -119,9 +120,11 @@ fn an_agent_at_work_is_asked_about_and_not_now_changes_nothing() {
     let (code, out, asked) = sleep(&system, SleepAsked::default(), "");
     assert_eq!(code, commands::EXIT_NOT_ASLEEP, "{out}");
     assert!(asked.contains("Sleep anyway?"), "{asked}");
-    assert!(asked.contains("  claude on pts/3\n"), "{asked}");
-    assert!(asked.contains("sleep: sleep anyway; they are frozen and carry on when it wakes · not now: leave it awake"), "{asked}");
-    assert!(asked.contains("Now: not now. Enter keeps it."), "{asked}");
+    assert!(asked.contains("  Now:      claude on pts/3\n"), "{asked}");
+    assert!(
+        asked.contains("  1. Sleep anyway\n  2. Not now (Enter)\nSleep anyway? [2] "),
+        "{asked}"
+    );
     assert_eq!(out, "Not now: nothing was changed.\n");
     assert!(read.lock().unwrap().is_empty());
     assert!(system.text("/etc/devbox/sleep-request.json").is_none());

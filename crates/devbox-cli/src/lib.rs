@@ -18,6 +18,7 @@ pub mod leftovers;
 pub mod maintain;
 pub mod nudge;
 pub mod sleep;
+pub mod terminal;
 pub mod wake;
 
 use clap::{Args, Parser, Subcommand, ValueEnum};
@@ -766,10 +767,8 @@ fn sync(
     match locked_sync(system, &options, &mut report) {
         Ok(results) => {
             if !json && std::io::IsTerminal::is_terminal(&std::io::stdin()) {
-                let ask = |question: &str, secret: bool| {
-                    commands::ask_on_terminal(system, question, secret)
-                };
-                archive_gone(system, &options.code_dir, &results, &ask, stdout);
+                let owner = terminal::Owner::new(system);
+                archive_gone(system, &options.code_dir, &results, &owner, stdout);
             }
             ExitCode::SUCCESS
         }
@@ -788,7 +787,7 @@ pub fn archive_gone(
     system: &dyn System,
     code_dir: &std::path::Path,
     results: &[devbox_sync::RepoResult],
-    ask: devbox_core::ask::Put,
+    terminal: &dyn devbox_core::talk::Terminal,
     out: &mut dyn Write,
 ) {
     let archive = home(system).join("archive");
@@ -801,16 +800,15 @@ pub fn archive_gone(
         let now_said = format!("{} is the only copy, and every sync says so", from.display());
         let yes_said = format!("it is moved, whole, to {}; sync leaves it there", to.display());
         let undo_said = format!("`mv {} {}` puts it back", to.display(), from.display());
-        let question = devbox_core::ask::YesNo {
-            subject: &format!("{name} is not on GitHub any more"),
-            now: Some(&now_said),
-            yes: Some(&yes_said),
-            no: "it stays, and is said again at the next sync",
-            undo: Some(&undo_said),
-            prompt: &format!("Archive {name}?"),
-            enter: false,
-        };
-        if !question.put(ask) {
+        let question = devbox_core::talk::Question::yes_no(
+            format!("{name} is not on GitHub any more"),
+            format!("Archive {name}?"),
+            "it stays, and is said again at the next sync.",
+        )
+        .now(now_said + ".")
+        .yes(yes_said + ".")
+        .undo(undo_said + ".");
+        if devbox_core::talk::ask_yes_no(terminal, &question, false) != Some(true) {
             continue;
         }
         let moved = system.create_dir_all(&archive, 0o755).is_ok()
@@ -1485,8 +1483,8 @@ fn alerts(
 /// The terminal is the one the command was started from, whatever its input and output are.
 /// What the shared host commands ([`commands`]) need of `devbox`: this machine, and questions
 /// put on its terminal.
-fn front<'a>(system: &'a dyn System, ask: &'a dyn Fn(&str, bool) -> Option<String>) -> Front<'a> {
-    Front { system, program: "devbox", ask }
+fn front<'a>(system: &'a dyn System, terminal: &'a dyn devbox_core::talk::Terminal) -> Front<'a> {
+    Front { system, program: "devbox", terminal }
 }
 
 /// Prints how a shared host command ended, and gives its exit code.
@@ -1574,7 +1572,7 @@ fn up(
     stdout: &mut dyn Write,
     stderr: &mut dyn Write,
 ) -> ExitCode {
-    let ask = |question: &str, secret: bool| commands::ask_on_terminal(system, question, secret);
+    let owner = terminal::Owner::new(system);
     let flags = commands::UpFlags {
         wake_password_file: args.wake_password_file.clone(),
         ntfy_token_file: args.ntfy_token_file.clone(),
@@ -1582,7 +1580,7 @@ fn up(
         yes: args.yes,
     };
     let done = commands::up(
-        &front(system, &ask),
+        &front(system, &owner),
         up_options(system, args),
         &flags,
         &mut commands::NoExtras,
@@ -1598,14 +1596,14 @@ fn down(
     stdout: &mut dyn Write,
     stderr: &mut dyn Write,
 ) -> ExitCode {
-    let ask = |question: &str, secret: bool| commands::ask_on_terminal(system, question, secret);
+    let owner = terminal::Owner::new(system);
     let options = DownOptions {
         paths: Paths::from_env(system),
         delete_vm: false,
         dry_run,
         firewall_manager: None,
     };
-    ended(commands::down(&front(system, &ask), &options, yes, stdout), stderr)
+    ended(commands::down(&front(system, &owner), &options, yes, stdout), stderr)
 }
 
 fn update(
@@ -1615,9 +1613,9 @@ fn update(
     stdout: &mut dyn Write,
     stderr: &mut dyn Write,
 ) -> ExitCode {
-    let ask = |question: &str, secret: bool| commands::ask_on_terminal(system, question, secret);
+    let owner = terminal::Owner::new(system);
     let options = setup::update::UpdateOptions { paths: Paths::from_env(system), release, dry_run };
-    match commands::update(&front(system, &ask), &options, (yes, json), stdout) {
+    match commands::update(&front(system, &owner), &options, (yes, json), stdout) {
         // `devbox update` has always exited 2 when it went back to the release before.
         Ok(done) if done.code != 0 => ExitCode::from(EXIT_FAILED),
         done => ended(done, stderr),
@@ -1635,8 +1633,8 @@ fn inspect(
     stdout: &mut dyn Write,
     stderr: &mut dyn Write,
 ) -> ExitCode {
-    let ask = |question: &str, secret: bool| commands::ask_on_terminal(system, question, secret);
-    let front = front(system, &ask);
+    let owner = terminal::Owner::new(system);
+    let front = front(system, &owner);
     let done = match command {
         Command::Status { json, why: false } => commands::status(&front, *json, stdout),
         Command::Status { json, why: true } => commands::status_why(&front, *json, stdout),
@@ -1816,6 +1814,11 @@ where
     // Asked at every redraw: a window resized or a phone turned mid-run is drawn at its width.
     live.measure(terminal_width);
     ui::install(live);
+    terminal::arrows(
+        std::io::stdin().is_terminal()
+            && std::io::stderr().is_terminal()
+            && std::env::var("TERM").is_ok_and(|term| !term.is_empty() && term != "dumb"),
+    );
     let terminal = ui::current();
     let (stdout, stderr) = (&mut terminal.out(stdout), &mut terminal.out(stderr));
     let host = Host::new();
@@ -1947,10 +1950,9 @@ fn dispatch(
         Command::Status { json, .. } if in_vm(system) => vm_status(system, json, stdout, stderr),
         Command::Sleep { yes, if_idle } if in_vm(system) => {
             let options = busy_options(system, manifest(system, stderr).idle);
-            let ask =
-                |question: &str, secret: bool| commands::ask_on_terminal(system, question, secret);
+            let owner = terminal::Owner::new(system);
             let now = unix_now(system);
-            sleep::run(system, &options, (yes, if_idle), now, &ask, stdout, stderr)
+            sleep::run(system, &options, (yes, if_idle), now, &owner, stdout, stderr)
         }
         Command::Busy { json, idle_secs } => busy(system, (json, idle_secs), stdout, stderr),
         Command::Awake { action, lines } => {

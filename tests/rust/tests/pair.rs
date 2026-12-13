@@ -198,7 +198,11 @@ fn the_questions_say_what_each_answer_reaches() {
             Some(String::new())
         }
     };
-    let front = devbox_core::commands::Front { system: &system, program: "devbox", ask: &put };
+    let front = devbox_core::commands::Front {
+        system: &system,
+        program: "devbox",
+        terminal: &devbox_core::talk::Answers::new(&put),
+    };
     let mut out = Vec::new();
     devbox_core::commands::pair(
         &front,
@@ -210,7 +214,12 @@ fn the_questions_say_what_each_answer_reaches() {
     .unwrap();
     let asked = asked.lock().unwrap().join("");
     assert!(asked.contains("What should this device reach?"), "{asked}");
-    assert!(asked.contains("server: a shell on homeserver itself, as dev"), "{asked}");
+    let flat = asked.split_whitespace().collect::<Vec<_>>().join(" ");
+    assert!(flat.contains("server: a shell on homeserver itself, as dev"), "{asked}");
+    assert!(
+        asked.contains("  1. Devbox\n  2. Server\n  3. Both (Enter)\nIt reaches: [3] "),
+        "{asked}"
+    );
     assert!(asked.contains("Which device?"), "{asked}");
     // Enter took the defaults: both, from a phone.
     assert!(system.text("/etc/devbox/host_authorized_keys").unwrap().contains(PHONE_KEY));
@@ -241,7 +250,9 @@ fn removing_a_key_in_both_lists_asks_where_from() {
     assert_eq!(code, ExitCode::SUCCESS, "{out}");
     assert!(out.contains("from the devbox and this server"), "{out}");
     let asked = system.ran().iter().any(|command| {
-        command.args.iter().any(|arg| arg.contains("Take it away from: devbox, server or both?"))
+        command.args.iter().any(|arg| {
+            arg.contains("  1. Devbox\n  2. Server\n  3. Both (Enter)\nTake it away from: [3] ")
+        })
     });
     assert!(asked, "nobody was asked");
 }

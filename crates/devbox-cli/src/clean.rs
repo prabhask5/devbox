@@ -208,20 +208,16 @@ fn worktrees(
         );
         return ExitCode::from(crate::EXIT_FAILED);
     }
-    let question = devbox_core::ask::YesNo {
-        subject: &format!("The {} worktrees above", ready.len()),
-        now: Some("their work is merged: nothing in them is only there"),
-        yes: Some("they are removed, with their branches"),
-        no: "nothing changes",
-        undo: Some("their commits are on the default branch: `git worktree add` makes one again"),
-        prompt: "Remove them?",
-        enter: false,
-    };
-    let _ = write!(stderr, "{}", question.text());
-    let _ = stderr.flush();
-    let mut answer = String::new();
-    let _ = std::io::stdin().read_line(&mut answer);
-    if !matches!(answer.trim(), "y" | "Y" | "yes") {
+    let question = devbox_core::talk::Question::yes_no(
+        format!("The {} worktrees above", ready.len()),
+        "Remove them?",
+        "nothing changes.",
+    )
+    .now("their work is merged: nothing in them is only there.")
+    .yes("they are removed, with their branches.")
+    .undo("their commits are on the default branch: `git worktree add` makes one again.");
+    let owner = crate::terminal::Owner::new(system);
+    if devbox_core::talk::ask_yes_no(&owner, &question, false) != Some(true) {
         let _ = writeln!(stdout, "nothing removed");
         return ExitCode::SUCCESS;
     }

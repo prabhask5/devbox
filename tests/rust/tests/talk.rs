@@ -176,11 +176,11 @@ fn a_secret_says_it_is_not_shown_and_nothing_else_does() {
 
 #[test]
 fn a_step_header_fills_the_width_and_wraps_its_title_on_a_phone() {
-    let _look = talk::look_as(talk::Look { width: 100, color: false });
+    let wide_look = talk::look_as(talk::Look { width: 100, color: false });
     let wide = talk::step_header(3, 9, "Backups off this server (R2)");
     assert_eq!(wide, format!("\n── 3 of 9 · Backups off this server (R2) {}\n", "─".repeat(59)));
     assert_eq!(wide.lines().nth(1).unwrap().chars().count(), 100);
-    drop(_look);
+    drop(wide_look);
     let _look = talk::look_as(talk::Look { width: 40, color: false });
     let narrow = talk::step_header(3, 9, "Backups off this server (R2)");
     assert_eq!(narrow, format!("\n── 3 of 9 {}\nBackups off this server (R2)\n", "─".repeat(30)));
@@ -228,5 +228,95 @@ fn a_choice_is_typed_as_a_number_or_a_name_where_the_arrows_cannot_be_used() {
     assert!(
         asked.contains("  1. Email\n  2. Phone\n  3. Both\n  4. Not now (Enter)\nWhere? [4] "),
         "{asked}"
+    );
+}
+
+/// The Rust source of devbox's crates: (path from the repository, text).
+fn source_files() -> Vec<(String, String)> {
+    fn walk(dir: &std::path::Path, found: &mut Vec<std::path::PathBuf>) {
+        for entry in std::fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                walk(&path, found);
+            } else if path.extension().is_some_and(|e| e == "rs") {
+                found.push(path);
+            }
+        }
+    }
+    let root = devbox_tests::repo("");
+    let mut found = Vec::new();
+    for krate in ["devbox-cli", "devbox-core", "devbox-sync", "devbox-context"] {
+        walk(&root.join("crates").join(krate).join("src"), &mut found);
+    }
+    found
+        .into_iter()
+        .map(|path| {
+            let text = std::fs::read_to_string(&path).unwrap();
+            (path.strip_prefix(&root).unwrap().display().to_string(), text)
+        })
+        .collect()
+}
+
+/// Where a question may meet the terminal itself: the types, and devbox's own terminal, which
+/// asks through `commands::ask_on_terminal` (that function is let through where it is defined).
+const ALLOWED: [&str; 2] = ["crates/devbox-core/src/talk.rs", "crates/devbox-cli/src/terminal.rs"];
+
+/// Every place in `files` that asks the owner something without a [`Question`]: a `[y/N]` of
+/// its own, a call that puts a line to the terminal, or a line read from it.
+fn bypasses(files: &[(String, String)]) -> Vec<String> {
+    let raw =
+        ["[y/N]", "[Y/n]", ".ask(", ".ask_secret(", "ask_on_terminal(", "read_line(&mut answer"];
+    let mut faults = Vec::new();
+    for (path, text) in files {
+        if ALLOWED.contains(&path.as_str()) {
+            continue;
+        }
+        let mut in_tests = false;
+        for (n, line) in text.lines().enumerate() {
+            in_tests |= line.trim() == "#[cfg(test)]";
+            let code = line.split("//").next().unwrap_or_default();
+            // where devbox's terminal asks: the function itself, nothing else in its file
+            if code.contains("pub fn ask_on_terminal(") || in_tests {
+                continue;
+            }
+            if let Some(call) = raw.iter().find(|call| code.contains(*call)) {
+                faults.push(format!(
+                    "{path}:{}: asks without a talk::Question ({call}): {}",
+                    n + 1,
+                    line.trim()
+                ));
+            }
+        }
+    }
+    faults
+}
+
+/// Every question devbox puts to the owner is a `talk::Question`, put by `talk`: a `[y/N]`, a
+/// prompt or a line read from the terminal anywhere else fails this test.
+#[test]
+fn every_question_devbox_asks_goes_through_talk() {
+    let faults = bypasses(&source_files());
+    assert!(faults.is_empty(), "questions that bypass talk::Question:\n{}", faults.join("\n"));
+}
+
+#[test]
+fn a_question_that_bypasses_talk_is_found() {
+    let mut files = source_files();
+    files.push((
+        "crates/devbox-core/src/sneaky.rs".to_owned(),
+        "fn sneaky(front: &Front) {\n    print!(\"Delete everything? [y/N] \");\n}\n".to_owned(),
+    ));
+    files.push((
+        "crates/devbox-cli/src/helper.rs".to_owned(),
+        "fn helper(system: &dyn System) {\n    let _ = commands::ask_on_terminal(system, \"Sure? \", false);\n}\n".to_owned(),
+    ));
+    let faults = bypasses(&files);
+    assert!(
+        faults.iter().any(|f| f.starts_with("crates/devbox-core/src/sneaky.rs:2:")),
+        "{faults:?}"
+    );
+    assert!(
+        faults.iter().any(|f| f.starts_with("crates/devbox-cli/src/helper.rs:2:")),
+        "{faults:?}"
     );
 }

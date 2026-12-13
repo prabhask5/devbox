@@ -25,7 +25,7 @@ use crate::setup::{
 };
 use crate::system::System;
 use crate::ui::{self, Tone};
-use crate::{ask, render};
+use crate::{ask, render, talk};
 
 /// Who a command talks to: the machine, the way its commands are typed, and the person.
 pub struct Front<'a> {
@@ -34,9 +34,10 @@ pub struct Front<'a> {
     /// The command as the owner types it, in what a command tells them to run: `devbox`, or
     /// `moi devbox`.
     pub program: &'a str,
-    /// Puts a question to the owner (`secret`: without echo) and returns the answer; `None` when
-    /// nobody is there to answer. It pauses the live region ([`ui::Ui::pause`]) while it asks.
-    pub ask: &'a dyn Fn(&str, bool) -> Option<String>,
+    /// Whoever answers the questions ([`talk::Question`]) and keeps the changes ([`talk::Change`])
+    /// of the command: devbox's own terminal, which pauses the live region ([`ui::Ui::pause`])
+    /// while it asks, or the embedder's (moi's host).
+    pub terminal: &'a dyn talk::Terminal,
 }
 
 impl fmt::Debug for Front<'_> {
@@ -65,14 +66,26 @@ impl Front<'_> {
         if !may_ask {
             return Ok(None);
         }
-        let first =
-            (self.ask)(&format!("{what} (not shown as you type): "), true).ok_or_else(|| {
-                format!("{what} is needed and there is no terminal to ask on: pass it in a file")
-            })?;
+        let question = talk::Question::secret(
+            what,
+            "It:",
+            "nothing is set, and the command stops.",
+        )
+        .yes("it is kept as a hash only root can read; it is asked a second time, to check it.")
+        .undo(format!("`{} password` sets another.", self.program));
+        let first = talk::ask_line(self.terminal, &question).ok_or_else(|| {
+            format!("{what} is needed and there is no terminal to ask on: pass it in a file")
+        })?;
         if first.is_empty() {
             return Err(format!("{what} must not be empty"));
         }
-        if (self.ask)(&format!("{what}, again: "), true).as_deref() != Some(first.as_str()) {
+        let again = talk::Question::secret(
+            format!("{what}, again"),
+            "Again:",
+            "nothing is set, and the command stops.",
+        )
+        .yes("when it is the same, it is the one kept.");
+        if talk::ask_line(self.terminal, &again).as_deref() != Some(first.as_str()) {
             return Err("the two do not match".to_owned());
         }
         Ok(Some(SecretString::new(first)))
@@ -385,31 +398,32 @@ pub struct NoExtras;
 impl UpExtras for NoExtras {}
 
 /// What is asked when there is no GitHub token, or (`shortcoming`) one that is not enough.
-fn github_token_question(program: &str, shortcoming: Option<&str>) -> String {
-    let (why, without) = match shortcoming {
+fn github_token_question(program: &str, shortcoming: Option<&str>) -> talk::Question {
+    let (now, without) = match shortcoming {
         None => (
-            "There is no GitHub token on this host, so the VM would not clone or sync your repositories,\nand agents could not open pull requests.".to_owned(),
-            "go on without",
+            "there is no GitHub token on this host, so the VM would not clone or sync your repositories, and agents could not open pull requests.".to_owned(),
+            "devbox goes on without one: the VM clones and syncs nothing.",
         ),
         Some(why) => (
-            format!("The GitHub token on this host is not enough for agents to push and open pull requests:\n{why}."),
-            "keep the one there is",
+            format!("the GitHub token on this host is not enough for agents to push and open pull requests: {why}."),
+            "the one there is stays.",
         ),
     };
-    format!(
-        "
-{why}
-Make one at {}
-with the scopes repo, workflow (to push changes to GitHub Actions) and read:org (which gh needs);
-or run `gh auth login --scopes workflow` and then {program} up again.
-It is kept in /etc/devbox/github-token (mode 0600).
-GitHub token (not shown; Enter to {without}): ",
-        crate::github::NEW_TOKEN
+    let steps = talk::Steps::new(
+        "At GitHub: make a token for devbox",
+        "devbox asks GitHub what the token may do before it keeps it.",
+        format!("devbox says what it lacks; or run `gh auth login --scopes workflow` and then `{program} up` again."),
     )
+    .at("Open this page, which fills in the scopes:", crate::github::NEW_TOKEN)
+    .step("Keep the scopes repo, workflow (to push changes to GitHub Actions) and read:org (which gh needs), then click Generate token and copy it.");
+    talk::Question::secret("A GitHub token for the VM", "GitHub token:", without)
+        .after_steps(steps)
+        .now(now)
+        .yes("it is kept in /etc/devbox/github-token (mode 0600), and the VM clones and syncs your repositories with it.")
 }
 
 /// The question about the GitHub token, when there is something to ask.
-fn github_token_needed(system: &dyn System, program: &str) -> Option<String> {
+fn github_token_needed(system: &dyn System, program: &str) -> Option<talk::Question> {
     match crate::github::token(system) {
         None => Some(github_token_question(program, None)),
         Some(token) => crate::github::shortcoming(system, &token)
@@ -497,16 +511,15 @@ fn say_set(program: &str, asked: &[ask::Question], out: &mut dyn Write) {
 
 /// Asks whether to stop the owner's Rex server on the host as well, when the host shell goes.
 fn ask_stop_rex(front: &Front<'_>, user: &str) -> bool {
-    ask::YesNo {
-        subject: &format!("Rex's server for {user} runs on this server"),
-        now: Some("its sessions there go on while it runs"),
-        yes: Some("it is stopped, and its sessions there end"),
-        no: "it keeps running",
-        undo: Some("`rex server install` starts it again"),
-        prompt: "Also stop Rex's server?",
-        enter: false,
-    }
-    .put(front.ask)
+    let question = talk::Question::yes_no(
+        format!("Rex's server for {user} runs on this server"),
+        "Also stop Rex's server?",
+        "it keeps running.",
+    )
+    .now("its sessions there go on while it runs.")
+    .yes("it is stopped, and its sessions there end.")
+    .undo("`rex server install` starts it again.");
+    talk::ask_yes_no(front.terminal, &question, false) == Some(true)
 }
 
 /// Asks whether an instance devbox did not make may be set aside; anything but yes stops `up`.
@@ -516,16 +529,19 @@ fn set_aside(front: &Front<'_>, name: &str, aside: &str, refusal: &str) -> Resul
         "it is shut down and renamed {aside}, and devbox creates its own {name}; nothing in it is deleted"
     );
     let undo_said = format!("`incus start {aside}` starts it again");
-    let question = ask::YesNo {
-        subject: &format!("An instance named {name} is on this host, and devbox did not make it"),
-        now: Some(&now_said),
-        yes: Some(&yes_said),
-        no: "nothing changes, and up stops",
-        undo: Some(&undo_said),
-        prompt: &format!("Set {name} aside?"),
-        enter: false,
-    };
-    if question.put(front.ask) { Ok(()) } else { Err(Failed::new(refusal.to_owned())) }
+    let question = talk::Question::yes_no(
+        format!("An instance named {name} is on this host, and devbox did not make it"),
+        format!("Set {name} aside?"),
+        "nothing changes, and up stops.",
+    )
+    .now(now_said + ".")
+    .yes(yes_said + ".")
+    .undo(undo_said + ".");
+    if talk::ask_yes_no(front.terminal, &question, false) == Some(true) {
+        Ok(())
+    } else {
+        Err(Failed::new(refusal.to_owned()))
+    }
 }
 
 /// What `up` asks before it plans, at a terminal, where no flag says it: whether to set aside
@@ -614,7 +630,7 @@ fn settle(front: &Front<'_>, options: &mut UpOptions, out: &mut dyn Write) -> Re
     if asked.is_empty() {
         return Ok(());
     }
-    let Some(answers) = ask::each(front.ask, &asked) else { return Ok(()) };
+    let Some(answers) = ask::each(front.terminal, &asked) else { return Ok(()) };
     // On a later run only what was changed is passed on: naming the dotfiles applies them again.
     for (question, answer) in asked.iter().zip(answers) {
         let Some(answer) =
@@ -744,9 +760,8 @@ fn up_here(
         // Without a GitHub token the VM syncs no repositories, and with a weak one agents cannot
         // open every pull request: one is asked for.
         if let Some(question) = github_token_needed(system, front.program)
-            && let Some(token) = (front.ask)(&question, true)
-                .map(|token| token.trim().to_owned())
-                .filter(|token| !token.is_empty())
+            && let Some(token) =
+                talk::ask_line(front.terminal, &question).filter(|token| !token.is_empty())
         {
             options.new_github_token = Some(SecretString::new(token));
         }
@@ -770,16 +785,10 @@ fn up_here(
     let changes = planned.changes > 0 || needs_wake || shown.changes > 0;
     let undo_said =
         format!("`{} down` takes away what devbox added; nothing of yours goes", front.program);
-    let apply = ask::YesNo {
-        subject: "The plan above",
-        now: None,
-        yes: Some("each change in it is made, and shown as it is done"),
-        no: "nothing changes",
-        undo: Some(&undo_said),
-        prompt: "Apply?",
-        enter: false,
-    };
-    if changes && !flags.yes && !apply.put(front.ask) {
+    let apply = talk::Question::yes_no("The plan above", "Apply?", "nothing changes.")
+        .yes("each change in it is made, shown as it is done, and summed up at the end.")
+        .undo(undo_said + ".");
+    if changes && !flags.yes && talk::ask_yes_no(front.terminal, &apply, false) != Some(true) {
         let _ = writeln!(out, "Nothing was changed.");
         return Ok(Done::NOTHING);
     }
@@ -848,14 +857,27 @@ fn host_shell_questions(front: &Front<'_>, options: &mut UpOptions) {
                 || "add a server with your devbox's SSH host, Port 22, User host".to_owned(),
                 |host| format!("add a server with Host {host}, Port 22, User host"),
             );
-            let mut question = format!(
-                "\nThe public key that may reach this server as host@. In the Rex app, {entry}, and copy its public key. It may reach the server only, not the VM. Paste it here, or Enter to stop: "
-            );
+            let steps = talk::Steps::new(
+                "In the Rex app: the key that reaches this server",
+                "devbox checks that it is a public key before it lets it in.",
+                "devbox says what is wrong with it, and asks again.",
+            )
+            .step(format!(
+                "{entry}, and copy its public key (the host's settings, Copy Public Key)."
+            ));
+            let question = talk::Question::text(
+                "The public key that may reach this server as host@",
+                "Public key:",
+                "no key is let in, and the host shell stays as it is.",
+            )
+            .after_steps(steps)
+            .yes("it may reach the server only, not the VM.")
+            .undo(format!("`{} ssh keys remove` takes it away.", front.program));
+            let mut asked = question.clone();
             // A question that gets a wrong answer five times is given up as unanswered.
             for _ in 0..5 {
-                let Some(answer) = (front.ask)(&question, false)
-                    .map(|answer| answer.trim().to_owned())
-                    .filter(|answer| !answer.is_empty())
+                let Some(answer) =
+                    talk::ask_line(front.terminal, &asked).filter(|answer| !answer.is_empty())
                 else {
                     return;
                 };
@@ -864,7 +886,9 @@ fn host_shell_questions(front: &Front<'_>, options: &mut UpOptions) {
                         options.host_shell_keys.push(answer);
                         return;
                     }
-                    Err(why) => question = format!("  ✗ {why}\nThe public key, or Enter to stop: "),
+                    Err(why) => {
+                        asked = question.clone().now(format!("That one does not work: {why}."));
+                    }
                 }
             }
         }
@@ -903,26 +927,27 @@ fn welcome(front: &Front<'_>, paths: &Paths, yes: bool, out: &mut dyn Write) {
     if yes {
         return;
     }
-    let got = ask::YesNo {
-        subject: "The test push",
-        now: Some("sent to the address above"),
-        yes: Some("setup goes on"),
-        no: "devbox says what to check on the phone",
-        undo: None,
-        prompt: "Did your phone get it?",
-        enter: true,
-    };
-    if !got.put(front.ask) {
+    let got = talk::Question::yes_no(
+        "The test push",
+        "Did your phone get it?",
+        "devbox says what to check on the phone.",
+    )
+    .now("sent to the address above.")
+    .yes("setup goes on.");
+    if talk::ask_yes_no(front.terminal, &got, true) != Some(true) {
         let _ = writeln!(
             out,
             "Check that the ntfy app is subscribed to the address above (on that server), and that notifications are allowed for it in the phone's settings. Then `{program} ntfy test` sends another."
         );
     }
-    let key = (front.ask)(
-        "\nThe Rex app's public key, to let it in (in Rex: the host's settings, Copy Public Key), or Enter to skip: ",
-        false,
-    );
-    if let Some(key) = key.map(|key| key.trim().to_owned()).filter(|key| !key.is_empty()) {
+    let question = talk::Question::text(
+        "The Rex app's public key",
+        "Public key:",
+        format!("no key is let in now; `{program} pair` lets one in later."),
+    )
+    .yes("it is let in through the gateway, so that Rex reaches the devbox (in Rex: the host's settings, Copy Public Key).")
+    .undo(format!("`{program} ssh keys remove rex` takes it away."));
+    if let Some(key) = talk::ask_line(front.terminal, &question).filter(|key| !key.is_empty()) {
         let ssh = SshOptions { paths: paths.clone() };
         let said = match setup::ssh::add_key(front.system, &ssh, &key, Some("rex")) {
             Ok(change) => human(&change),
@@ -972,22 +997,25 @@ fn down_here(
         }
         let mut also = String::new();
         if let Some(name) = listed.vm.as_deref().filter(|_| !options.delete_vm) {
-            let mut question = format!(
-                "\nAlso delete the VM {name} with everything on it? Type its name, or Enter to keep it: "
-            );
+            let question = talk::Question::text(
+                format!("The VM {name}, with everything on it"),
+                format!("Type {name} to delete it:"),
+                "it is kept, stopped, with everything on it.",
+            )
+            .now("your repositories, your agents' sessions and whatever else is in it are in it, and nowhere else unless pushed.")
+            .yes("the VM and its snapshots are deleted, for good.")
+            .undo("none: a deleted VM cannot be brought back.");
+            let mut asked = question.clone();
             // Asked again when what was typed is neither: a few times, then the VM is kept.
             for _ in 0..3 {
-                let answer = (front.ask)(&question, false).unwrap_or_default();
-                match answer.trim() {
+                match talk::ask_line(front.terminal, &asked).unwrap_or_default().as_str() {
                     "" => break,
                     typed if typed == name => {
                         options.delete_vm = true;
                         break;
                     }
                     typed => {
-                        question = format!(
-                            "  ✗ {typed} is not its name\nType {name} to delete the VM, or Enter to keep it: "
-                        );
+                        asked = question.clone().now(format!("{typed} is not its name."));
                     }
                 }
             }
@@ -1002,16 +1030,12 @@ fn down_here(
         }
         let yes_said = format!("devbox removes it{also}");
         let undo_said = format!("`{} up` sets it up again", front.program);
-        let down = ask::YesNo {
-            subject: "Taking devbox down",
-            now: Some("what is listed above is devbox's on this server"),
-            yes: Some(&yes_said),
-            no: "nothing changes",
-            undo: Some(&undo_said),
-            prompt: "Take devbox down?",
-            enter: false,
-        };
-        if !down.put(front.ask) {
+        let down =
+            talk::Question::yes_no("Taking devbox down", "Take devbox down?", "nothing changes.")
+                .now("what is listed above is devbox's on this server.")
+                .yes(yes_said + ".")
+                .undo(undo_said + ".");
+        if talk::ask_yes_no(front.terminal, &down, false) != Some(true) {
             let _ = writeln!(out, "Nothing was changed.");
             return Ok(Done::NOTHING);
         }
@@ -1088,16 +1112,17 @@ fn update_here(
         } else {
             format!("{from} is installed")
         };
-        let update = ask::YesNo {
-            subject: &format!("devbox {}", report.to),
-            now: Some(&now_said),
-            yes: Some(&yes_said),
-            no: "nothing changes",
-            undo: (!from.is_empty()).then_some(back.as_str()),
-            prompt: "Update devbox?",
-            enter: false,
-        };
-        if !update.put(front.ask) {
+        let mut update = talk::Question::yes_no(
+            format!("devbox {}", report.to),
+            "Update devbox?",
+            "nothing changes.",
+        )
+        .now(now_said + ".")
+        .yes(yes_said + ".");
+        if !from.is_empty() {
+            update = update.undo(format!("{back}."));
+        }
+        if talk::ask_yes_no(front.terminal, &update, false) != Some(true) {
             let _ = writeln!(out, "Nothing was changed.");
             return Ok(Done::NOTHING);
         }
@@ -1232,7 +1257,7 @@ fn sleep_here(front: &Front<'_>, asked: SleepAsked, out: &mut dyn Write) -> Resu
             );
             return Ok(Done { code: EXIT_NOT_ASLEEP, changed: false });
         }
-        if !asked.yes && !sleep_anyway(front.ask, &listed) {
+        if !asked.yes && !sleep_anyway(front.terminal, &listed) {
             say(out, "Not now: nothing was changed.\n");
             return Ok(Done { code: EXIT_NOT_ASLEEP, changed: false });
         }
@@ -1307,26 +1332,16 @@ fn wait_for_sleep(
 /// Asks whether to sleep although what is `listed` runs: "not now" unless the owner says to,
 /// and when nobody is there to answer. `devbox sleep` in the VM asks it too.
 #[must_use]
-pub fn sleep_anyway(put: ask::Put, listed: &str) -> bool {
-    let what = format!(
-        "This runs in the VM and keeps it awake:\n{listed}  sleep: sleep anyway; they are frozen and carry on when it wakes · not now: leave it awake"
-    );
-    let check = |given: &str| match given.trim().to_lowercase().as_str() {
-        "sleep" | "sleep anyway" | "s" | "y" | "yes" => Ok("sleep".to_owned()),
-        "not now" | "n" | "no" => Ok("not now".to_owned()),
-        _ => Err("answer sleep or not now".to_owned()),
-    };
-    let question = ask::Question {
-        name: "sleep",
-        title: "Sleep anyway?",
-        what: &what,
-        found: "your choice: sleep or not now",
-        value: Some("not now"),
-        skipped: None,
-        secret: false,
-        check: &check,
-    };
-    matches!(ui::current().pause(|| ask::one(put, &question, None)), ask::Answer::Value(answer) if answer == "sleep")
+pub fn sleep_anyway(terminal: &dyn talk::Terminal, listed: &str) -> bool {
+    let question = talk::Question::yes_no(
+        "This runs in the VM and keeps it awake",
+        "Sleep anyway?",
+        "Not now: it stays awake, and nothing changes.",
+    )
+    .now(listed.trim_end().replace("\n  ", "; ").trim_start().to_owned())
+    .yes("Sleep anyway: they are frozen with the VM and carry on when it wakes.");
+    let options = ["Sleep anyway", "Not now"];
+    ui::current().pause(|| talk::ask_choice(terminal, &question, &options, 1)) == Some(0)
 }
 
 /// The checks of a doctor's report that failed or warn and that devbox can fix itself.
@@ -1471,18 +1486,16 @@ fn checked(
 /// Asks whether to run a fix that needs a decision: the check, what it found, what the fix does.
 fn ask_to_fix(front: &Front<'_>, check: &serde_json::Value, command: &str, place: &str) -> bool {
     let fix = retyped_text(check["fix"].as_str().unwrap_or_default(), front.program);
-    let detail = check["detail"].as_str().unwrap_or_default().replace('\n', "\n            ");
+    let detail = check["detail"].as_str().unwrap_or_default().replace('\n', " ");
     let yes_said = format!("`{command}` runs {place}: {fix}");
-    ask::YesNo {
-        subject: check["title"].as_str().unwrap_or_default(),
-        now: Some(&detail),
-        yes: Some(&yes_said),
-        no: "nothing changes, and the check still fails",
-        undo: None,
-        prompt: "Run it now?",
-        enter: false,
-    }
-    .put(front.ask)
+    let question = talk::Question::yes_no(
+        check["title"].as_str().unwrap_or_default(),
+        "Run it now?",
+        "nothing changes, and the check still fails.",
+    )
+    .now(detail)
+    .yes(yes_said);
+    talk::ask_yes_no(front.terminal, &question, false) == Some(true)
 }
 
 fn fix_them(
@@ -1710,13 +1723,17 @@ fn ssh_keys_with_here(
             let from = match from {
                 Some(from) => from,
                 None if having.len() > 1 => {
-                    let question = format!(
-                        "\n{which} may reach the devbox and this server. Take it away from: devbox, server or both? [both] "
-                    );
-                    match (front.ask)(&question, false).map(|answer| answer.trim().to_owned()) {
-                        Some(answer) if !answer.is_empty() => {
-                            Reach::parse(&answer).map_err(|why| Failed::of("ssh", why))?
-                        }
+                    let question = talk::Question::yes_no(
+                        format!("{which} may reach the devbox and this server"),
+                        "Take it away from:",
+                        "Both: it reaches neither.",
+                    )
+                    .yes("Devbox or Server: it reaches only the other.")
+                    .undo(format!("`{} ssh keys add` lets it in again.", front.program));
+                    let options = ["Devbox", "Server", "Both"];
+                    match talk::ask_choice(front.terminal, &question, &options, 2) {
+                        Some(0) => Reach::Devbox,
+                        Some(1) => Reach::Server,
                         _ => Reach::Both,
                     }
                 }
@@ -1904,45 +1921,35 @@ fn pair_here(
         host = if place.host_user.is_empty() { "your user" } else { &place.host_user },
         off = if place.host_shell { "" } else { " (off now: it is turned on after a question)" },
     );
-    let reach_check = |given: &str| Reach::parse(given).map(|reach| reach.word().to_owned());
-    let device_check = |given: &str| Device::parse(given).map(|device| device.word().to_owned());
-    let mut questions = Vec::new();
-    if asked.to.is_none() {
-        questions.push(ask::Question {
-            name: "reach",
-            title: "What should this device reach?",
-            what: &reach_what,
-            found: "your choice: devbox, server or both",
-            value: Some("both"),
-            skipped: None,
-            secret: false,
-            check: &reach_check,
-        });
-    }
-    if asked.device.is_none() {
-        questions.push(ask::Question {
-            name: "device",
-            title: "Which device?",
-            what: "phone: a phone or tablet with Rex, which scans a QR code · computer: Rex on a Mac, Terminal or VS Code, which pastes one block",
-            found: "your choice: phone or computer",
-            value: Some("phone"),
-            skipped: None,
-            secret: false,
-            check: &device_check,
-        });
-    }
-    let answers =
-        if questions.is_empty() { Some(Vec::new()) } else { ask::each(front.ask, &questions) };
-    let mut answers = answers.unwrap_or_default().into_iter().flatten();
     // Nobody to ask: the devbox, and this server too when its shell is on; a phone.
-    let mut reach = asked
-        .to
-        .or_else(|| answers.next().and_then(|answer| Reach::parse(&answer).ok()))
-        .unwrap_or(if place.host_shell { Reach::Both } else { Reach::Devbox });
-    let device = asked
-        .device
-        .or_else(|| answers.next().and_then(|answer| Device::parse(&answer).ok()))
-        .unwrap_or(Device::Phone);
+    let reach_options = ["Devbox", "Server", "Both"];
+    let reach_asked = asked.to.is_none().then(|| {
+        let question = talk::Question::yes_no(
+            "What should this device reach?",
+            "It reaches:",
+            "Both: the two.",
+        )
+        .yes(reach_what.clone());
+        talk::ask_choice(front.terminal, &question, &reach_options, 2)
+            .and_then(|at| Reach::parse(&reach_options[at].to_lowercase()).ok())
+    });
+    let device_options = ["Phone", "Computer"];
+    let device_asked = asked.device.is_none().then(|| {
+        let question = talk::Question::yes_no(
+            "Which device?",
+            "It is a:",
+            "Phone: a phone or tablet with Rex, which scans a QR code.",
+        )
+        .yes("Computer: Rex on a Mac, Terminal or VS Code, which pastes one block.");
+        talk::ask_choice(front.terminal, &question, &device_options, 0)
+            .and_then(|at| Device::parse(&device_options[at].to_lowercase()).ok())
+    });
+    let mut reach = asked.to.or(reach_asked.flatten()).unwrap_or(if place.host_shell {
+        Reach::Both
+    } else {
+        Reach::Devbox
+    });
+    let device = asked.device.or(device_asked.flatten()).unwrap_or(Device::Phone);
 
     // The host shell, when this server is to be reached and it is off.
     let mut turn_on = false;
@@ -1953,20 +1960,19 @@ fn pair_here(
             "`{program} up --host-shell` turns it on, showing what it changes first, and this device reaches it"
         );
         let undo_said = format!("`{program} up --no-host-shell` turns it off");
-        let question = ask::YesNo {
-            subject: "This server's shell is off",
-            now: Some(&now_said),
-            yes: Some(&yes_said),
-            no: if reach == Reach::Server {
-                "nothing changes, and pairing stops"
+        let question = talk::Question::yes_no(
+            "This server's shell is off",
+            "Turn it on?",
+            if reach == Reach::Server {
+                "nothing changes, and pairing stops."
             } else {
-                "the device reaches the devbox only"
+                "the device reaches the devbox only."
             },
-            undo: Some(&undo_said),
-            prompt: "Turn it on?",
-            enter: true,
-        };
-        turn_on = question.put(front.ask);
+        )
+        .now(now_said + ".")
+        .yes(yes_said + ".")
+        .undo(undo_said + ".");
+        turn_on = talk::ask_yes_no(front.terminal, &question, true) == Some(true);
         if !turn_on {
             if reach == Reach::Server {
                 return Err(Failed::of(

@@ -42,7 +42,7 @@ pub fn run(
     options: &busy::Options,
     (yes, if_idle): (bool, bool),
     now: u64,
-    put: devbox_core::ask::Put,
+    terminal: &dyn devbox_core::talk::Terminal,
     stdout: &mut dyn Write,
     stderr: &mut dyn Write,
 ) -> ExitCode {
@@ -87,7 +87,7 @@ pub fn run(
             );
             return ExitCode::from(NOT_ASLEEP);
         }
-        if !yes && !devbox_core::commands::sleep_anyway(put, &listed) {
+        if !yes && !devbox_core::commands::sleep_anyway(terminal, &listed) {
             let _ = writeln!(stdout, "Not now: nothing was changed.");
             return ExitCode::from(NOT_ASLEEP);
         }

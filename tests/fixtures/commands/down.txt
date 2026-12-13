@@ -17,15 +17,26 @@ and would keep:
   /etc/devbox/secrets.toml: the wake password's hash
   /etc/devbox/ntfy.toml: where pushes to your phone go
 
-Also delete the VM devbox with everything on it? Type its name, or Enter to keep it: devbx
-  ✗ devbx is not its name
-Type devbox to delete the VM, or Enter to keep it: 
+The VM devbox, with everything on it
+  Now:      your repositories, your agents' sessions and whatever else is in
+            it are in it, and nowhere else unless pushed.
+  Typed:    the VM and its snapshots are deleted, for good.
+  If empty: it is kept, stopped, with everything on it.
+  Undo:     none: a deleted VM cannot be brought back.
+Type devbox to delete it: devbx
+
+The VM devbox, with everything on it
+  Now:      devbx is not its name.
+  Typed:    the VM and its snapshots are deleted, for good.
+  If empty: it is kept, stopped, with everything on it.
+  Undo:     none: a deleted VM cannot be brought back.
+Type devbox to delete it: 
 
 Taking devbox down
-  Now:      what is listed above is devbox's on this server
-  If yes:   devbox removes it, and keeps the VM devbox
-  If no:    nothing changes
-  Undo:     `devbox up` sets it up again
+  Now:      what is listed above is devbox's on this server.
+  If yes:   devbox removes it, and keeps the VM devbox.
+  If no:    nothing changes.
+  Undo:     `devbox up` sets it up again.
 Take devbox down? [y/N] y
 Taken down:
   stopped the gateway and the daily update

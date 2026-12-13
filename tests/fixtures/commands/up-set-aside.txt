@@ -1,38 +1,58 @@
 
 An instance named devbox is on this host, and devbox did not make it
-  Now:      devbox is someone else's: devbox does not change it without asking
-  If yes:   it is shut down and renamed devbox-old, and devbox creates its own devbox; nothing in it is deleted
-  If no:    nothing changes, and up stops
-  Undo:     `incus start devbox-old` starts it again
+  Now:      devbox is someone else's: devbox does not change it without
+            asking.
+  If yes:   it is shut down and renamed devbox-old, and devbox creates its
+            own devbox; nothing in it is deleted.
+  If no:    nothing changes, and up stops.
+  Undo:     `incus start devbox-old` starts it again.
 Set devbox aside? [y/N] y
 
 1 of 3 · The user in the VM
-  Your repositories, your shell and your agents' sessions belong to this user.
-  Where it comes from: the name you log in with on this host is the usual choice; a new VM gets the user made.
-  Now: dev. Enter keeps it.
+  Now:      dev
+  Typed:    Your repositories, your shell and your agents' sessions belong
+            to this user. Where it comes from: the name you log in with on
+            this host is the usual choice; a new VM gets the user made.
+  If empty: it stays dev.
 The user in the VM: 
 
 2 of 3 · Your dotfiles repository
-  A git repository with your shell, editor and agent setup, cloned into the VM and applied.
-  Where it comes from: its clone URL on GitHub, such as git@github.com:you/dotfiles.
-  Enter skips it: the VM gets no shell, editor or agent setup of yours. `devbox up --dotfiles` followed by your dotfiles repository's clone URL (GitHub's Code button shows it) adds it later.
-  `back` returns to the question before.
+  Typed:    A git repository with your shell, editor and agent setup, cloned
+            into the VM and applied. Where it comes from: its clone URL on
+            GitHub, such as git@github.com:you/dotfiles.
+  If empty: the VM gets no shell, editor or agent setup of yours. `devbox up
+            --dotfiles` followed by your dotfiles repository's clone URL
+            (GitHub's Code button shows it) adds it later. `back` returns to
+            the question before.
 Your dotfiles repository: 
 
 3 of 3 · The size of the new VM
-  vCPUs, memory and disk, in that order. The memory is taken from this host while the VM is awake; the disk only as it fills.
-  Where it comes from: `nproc`, `free -h` and `df -h` show what this host has.
-  Now: 3 5GiB 60GiB. Enter keeps it.
-  `back` returns to the question before.
+  Now:      3 5GiB 60GiB
+  Typed:    vCPUs, memory and disk, in that order. The memory is taken from
+            this host while the VM is awake; the disk only as it fills.
+            Where it comes from: `nproc`, `free -h` and `df -h` show what
+            this host has.
+  If empty: it stays 3 5GiB 60GiB. `back` returns to the question before.
 The size of the new VM: 
 
-There is no GitHub token on this host, so the VM would not clone or sync your repositories,
-and agents could not open pull requests.
-Make one at https://github.com/settings/tokens/new?scopes=repo,workflow,read:org&description=devbox
-with the scopes repo, workflow (to push changes to GitHub Actions) and read:org (which gh needs);
-or run `gh auth login --scopes workflow` and then devbox up again.
-It is kept in /etc/devbox/github-token (mode 0600).
-GitHub token (not shown; Enter to go on without): 
+A GitHub token for the VM
+
+At GitHub: make a token for devbox
+  1. Open this page, which fills in the scopes:
+     https://github.com/settings/tokens/new?scopes=repo,workflow,read:org&description=devbox
+  2. Keep the scopes repo, workflow (to push changes to GitHub Actions) and
+     read:org (which gh needs), then click Generate token and copy it.
+  Then:       devbox asks GitHub what the token may do before it keeps it.
+  If not:     devbox says what it lacks; or run `gh auth login --scopes
+              workflow` and then `devbox up` again.
+
+  Now:      there is no GitHub token on this host, so the VM would not clone
+            or sync your repositories, and agents could not open pull
+            requests.
+  Typed:    it is kept in /etc/devbox/github-token (mode 0600), and the VM
+            clones and syncs your repositories with it.
+  If empty: devbox goes on without one: the VM clones and syncs nothing.
+GitHub token: (not shown as you type) 
  1. Preflight
     ok: root, Incus 6.0.5, routes in /etc/dokploy/traefik/dynamic/devbox.yml, firewall: none
     Traefik network: dokploy-network (bridge, 172.18.0.1; detected from dokploy-traefik)
@@ -84,8 +104,10 @@ GitHub token (not shown; Enter to go on without):
 20 changes.
 
 The plan above
-  If yes:   each change in it is made, and shown as it is done
-  If no:    nothing changes
-  Undo:     `devbox down` takes away what devbox added; nothing of yours goes
+  If yes:   each change in it is made, shown as it is done, and summed up at
+            the end.
+  If no:    nothing changes.
+  Undo:     `devbox down` takes away what devbox added; nothing of yours
+            goes.
 Apply? [y/N] n
 Nothing was changed.

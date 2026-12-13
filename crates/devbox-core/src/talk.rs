@@ -22,10 +22,10 @@ use std::time::Duration;
 use serde::{Deserialize, Serialize};
 
 /// Whoever answers the questions, and where the changes of the running command are kept: moi's
-/// `Host` (which has this as a supertrait), devbox's terminal ([`crate::commands::OnTerminal`]),
-/// or answers given in advance ([`Answers`]). These are the methods of moi's `Host` that this
-/// module uses, with the same names, documentation and defaults.
-pub trait Terminal: Send + Sync {
+/// `Host` (which has this as a supertrait), devbox's own terminal, or answers given in advance
+/// ([`Answers`]). These are the methods of moi's `Host` that this module uses, with the same
+/// names, documentation and defaults.
+pub trait Terminal {
     /// Ask whoever is at the terminal a question and wait for a line, at most `timeout`. `None` when
     /// nobody answers in time or there is no terminal to ask on.
     ///
@@ -82,14 +82,14 @@ pub trait Terminal: Send + Sync {
 /// answer: for tests, and for an embedder that asks its own way. Its changes are kept in its
 /// own [`Record`].
 pub struct Answers<'a> {
-    answer: &'a (dyn Fn(&str, bool) -> Option<String> + Send + Sync),
+    answer: &'a dyn Fn(&str, bool) -> Option<String>,
     record: Record,
 }
 
 impl<'a> Answers<'a> {
     /// Answers from `answer`, which returns `None` when nobody is there.
     #[must_use]
-    pub fn new(answer: &'a (dyn Fn(&str, bool) -> Option<String> + Send + Sync)) -> Self {
+    pub fn new(answer: &'a dyn Fn(&str, bool) -> Option<String>) -> Self {
         Self { answer, record: Record::default() }
     }
 }

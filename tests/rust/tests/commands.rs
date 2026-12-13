@@ -95,7 +95,11 @@ fn devbox_up_is_the_shared_flow_with_nothing_added() {
     let system = dokploy();
     let person = Person::answering(&[]);
     let ask = |question: &str, secret: bool| person.ask(question, secret);
-    let front = Front { system: &system, program: "devbox", ask: &ask };
+    let front = Front {
+        system: &system,
+        program: "devbox",
+        terminal: &devbox_core::talk::Answers::new(&ask),
+    };
     let flags = UpFlags { dry_run: true, ..UpFlags::default() };
     let mut out = Vec::new();
     // As `devbox up --dry-run --domain example.com` is given: no wake password yet.
@@ -112,7 +116,11 @@ fn an_embedder_adds_to_the_plan_and_runs_its_part_after_devboxs() {
     let system = dokploy();
     setup::up(&system, &fresh(), &mut Yes).unwrap();
     let ask = agreeing;
-    let front = Front { system: &system, program: "moi devbox", ask: &ask };
+    let front = Front {
+        system: &system,
+        program: "moi devbox",
+        terminal: &devbox_core::talk::Answers::new(&ask),
+    };
 
     // devbox has nothing to change; the embedder's one change is still asked about and applied.
     let mut embedder = Embedder { changes: 1, ..Embedder::default() };
@@ -132,7 +140,11 @@ fn an_embedders_reason_not_to_apply_is_shown_and_stops_up_before_anything_change
     let system = dokploy();
     let before = system.files();
     let ask = agreeing;
-    let front = Front { system: &system, program: "moi devbox", ask: &ask };
+    let front = Front {
+        system: &system,
+        program: "moi devbox",
+        terminal: &devbox_core::talk::Answers::new(&ask),
+    };
     let mut embedder =
         Embedder { stop: Some("no token for the DNS record".to_owned()), ..Embedder::default() };
 
@@ -154,12 +166,17 @@ fn what_a_command_tells_the_owner_to_run_is_typed_as_the_program_is() {
     // the test push did not arrive: n; no Rex key: Enter.
     let person = Person::answering(&["", "", "", "", "y", "n", ""]);
     let ask = |question: &str, secret: bool| person.ask(question, secret);
-    let front = Front { system: &system, program: "moi devbox", ask: &ask };
+    let front = Front {
+        system: &system,
+        program: "moi devbox",
+        terminal: &devbox_core::talk::Answers::new(&ask),
+    };
     let mut out = Vec::new();
     commands::up(&front, fresh(), &UpFlags::default(), &mut NoExtras, &mut out).unwrap();
     let said = String::from_utf8(out).unwrap();
     let asked = person.asked.borrow().join("\n");
-    assert!(asked.contains("and then moi devbox up again."), "{asked}");
+    let flat = asked.split_whitespace().collect::<Vec<_>>().join(" ");
+    assert!(flat.contains("and then `moi devbox up` again."), "{asked}");
     assert!(said.contains("Then `moi devbox ntfy test` sends another."), "{said}");
     // The questions went to the embedder, never to a terminal of devbox's own.
     assert!(!system.ran().iter().any(|command| command.program == "sh"
@@ -191,7 +208,11 @@ fn a_public_path_that_does_not_answer_yet_still_lets_the_embedder_do_its_part() 
     let system = dokploy();
     behind_access(&system);
     let ask = agreeing;
-    let front = Front { system: &system, program: "moi devbox", ask: &ask };
+    let front = Front {
+        system: &system,
+        program: "moi devbox",
+        terminal: &devbox_core::talk::Answers::new(&ask),
+    };
     let mut embedder = Embedder::default();
     let mut out = Vec::new();
     let failed =
@@ -269,7 +290,8 @@ impl Screen {
 
 fn up_on(system: &FakeSystem, screen: &Screen, options: UpOptions) -> commands::Done {
     let ask = |question: &str, secret: bool| screen.ask(question, secret);
-    let front = Front { system, program: "devbox", ask: &ask };
+    let front =
+        Front { system, program: "devbox", terminal: &devbox_core::talk::Answers::new(&ask) };
     let mut out = screen.clone();
     commands::up(&front, options, &UpFlags::default(), &mut NoExtras, &mut out).unwrap()
 }
@@ -357,7 +379,11 @@ fn a_later_up_says_what_is_set_and_asks_only_for_what_is_missing() {
     ] {
         let person = Person::answering(&[]);
         let ask = |question: &str, secret: bool| person.ask(question, secret);
-        let front = Front { system: &system, program: "devbox", ask: &ask };
+        let front = Front {
+            system: &system,
+            program: "devbox",
+            terminal: &devbox_core::talk::Answers::new(&ask),
+        };
         commands::up(&front, UpOptions::default(), &flags, &mut NoExtras, &mut Vec::new()).unwrap();
         assert!(person.asked.borrow().is_empty(), "{:?}", person.asked.borrow());
     }
@@ -393,7 +419,11 @@ fn down_shows_its_list_and_asks_about_the_vm_by_name() {
     setup::up(&system, &fresh(), &mut Yes).unwrap();
     let screen = Screen::answering(&["devbx", "", "y"]);
     let ask = |question: &str, secret: bool| screen.ask(question, secret);
-    let front = Front { system: &system, program: "devbox", ask: &ask };
+    let front = Front {
+        system: &system,
+        program: "devbox",
+        terminal: &devbox_core::talk::Answers::new(&ask),
+    };
     let mut out = screen.clone();
     let done = commands::down(&front, &DownOptions::default(), false, &mut out).unwrap();
     assert_eq!(done, commands::Done { code: 0, changed: true });
@@ -403,7 +433,11 @@ fn down_shows_its_list_and_asks_about_the_vm_by_name() {
     // An embedder that asked for itself passes the answer, and is asked nothing more with `yes`.
     setup::up(&system, &fresh(), &mut Yes).unwrap();
     let nobody = |_: &str, _: bool| -> Option<String> { panic!("nothing is asked") };
-    let front = Front { system: &system, program: "moi devbox", ask: &nobody };
+    let front = Front {
+        system: &system,
+        program: "moi devbox",
+        terminal: &devbox_core::talk::Answers::new(&nobody),
+    };
     let options = DownOptions { delete_vm: true, ..DownOptions::default() };
     commands::down(&front, &options, true, &mut Vec::new()).unwrap();
     assert!(system.incus(|incus| incus.instances.is_empty()));
@@ -417,7 +451,11 @@ fn an_embedders_owner_is_told_the_commands_as_they_type_them_in_what_is_printed_
     let system = dokploy();
     system.put("/etc/devbox/devbox.toml", devbox_tests::read("tests/fixtures/setup/devbox.toml"));
     system.prints("getent", "devbox-gateway:x:997:\n");
-    let front = Front { system: &system, program: "moi devbox", ask: &agreeing };
+    let front = Front {
+        system: &system,
+        program: "moi devbox",
+        terminal: &devbox_core::talk::Answers::new(&agreeing),
+    };
 
     let mut out = Vec::new();
     commands::ssh_keys(&front, commands::Keys::List, false, &mut out).unwrap();

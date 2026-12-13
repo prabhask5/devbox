@@ -520,7 +520,7 @@ fn asked(system: &FakeSystem, key: &str) -> usize {
 fn down_deletes_the_vm_only_when_its_name_is_typed() {
     // A dry run shows the list and what stays, asks nothing and changes nothing.
     let system = up_ran();
-    terminal(&system, &[("Also delete the VM", "devbox"), ("Take devbox down", "y")]);
+    terminal(&system, &[("Type devbox to delete it", "devbox"), ("Take devbox down", "y")]);
     let before = (system.files(), instance(&system, "devbox"));
     let (code, out, err) = devbox(&system, &["down", "--dry-run"]);
     assert_eq!((code, err.as_str()), (ExitCode::SUCCESS, ""));
@@ -540,11 +540,8 @@ fn down_deletes_the_vm_only_when_its_name_is_typed() {
     assert!(system.incus(|incus| incus.instances.is_empty()));
     assert_eq!(
         (
-            asked(
-                &system,
-                "Also delete the VM devbox with everything on it? Type its name, or Enter to keep it: "
-            ),
-            asked(&system, "  If yes:   devbox removes it, and deletes the VM devbox\n")
+            asked(&system, "Type devbox to delete it: "),
+            asked(&system, "  If yes:   devbox removes it, and deletes the VM devbox.\n")
         ),
         (1, 1)
     );
@@ -561,20 +558,23 @@ fn down_deletes_the_vm_only_when_its_name_is_typed() {
         "{out}"
     );
     assert!(!out.contains("deleted"), "{out}");
-    assert_eq!(asked(&kept, "  If yes:   devbox removes it, and keeps the VM devbox\n"), 1);
+    assert_eq!(asked(&kept, "  If yes:   devbox removes it, and keeps the VM devbox.\n"), 1);
     assert_eq!(kept.incus(|incus| incus.instances["devbox"].status.clone()), "Running");
 
     // Something else typed: asked again with why, and after a few times it is kept.
     let wrong = up_ran();
-    terminal(&wrong, &[("delete the VM", "devbx"), ("Take devbox down", "y")]);
+    terminal(&wrong, &[("to delete it", "devbx"), ("Take devbox down", "y")]);
     let (code, _, _) = devbox(&wrong, &["down"]);
     assert_eq!(code, ExitCode::SUCCESS);
-    assert_eq!((asked(&wrong, "delete the VM"), asked(&wrong, "✗ devbx is not its name")), (3, 2));
+    assert_eq!(
+        (asked(&wrong, "to delete it"), asked(&wrong, "Now:      devbx is not its name.")),
+        (3, 2)
+    );
     assert!(wrong.incus(|incus| incus.instances.contains_key("devbox")));
 
     // The last question declined: nothing is changed, whatever was typed before.
     let declined = up_ran();
-    terminal(&declined, &[("Also delete the VM", "devbox"), ("Take devbox down", "n")]);
+    terminal(&declined, &[("Type devbox to delete it", "devbox"), ("Take devbox down", "n")]);
     let before = declined.files();
     let (code, out, _) = devbox(&declined, &["down"]);
     assert_eq!(code, ExitCode::SUCCESS);
@@ -661,7 +661,7 @@ fn an_instance_devbox_did_not_make_is_set_aside_only_when_the_owner_says_so() {
     let (_, out, _) = devbox(&system, &["up", "--yes"]);
     assert!(out.contains("\nEverything is already up to date.\n"), "{out}");
     // Down, with the VM deleted: the one set aside is not devbox's, and stays.
-    terminal(&system, &[("Also delete the VM", "devbox"), ("Take devbox down", "y")]);
+    terminal(&system, &[("Type devbox to delete it", "devbox"), ("Take devbox down", "y")]);
     assert_eq!(devbox(&system, &["down"]).0, ExitCode::SUCCESS);
     assert_eq!(
         system.incus(|incus| incus.instances.keys().cloned().collect::<Vec<_>>()),
@@ -1356,7 +1356,11 @@ fn doctor_fix_runs_what_loses_nothing_and_asks_before_the_rest() {
         asked.borrow_mut().push(question.to_owned());
         Some(String::new())
     };
-    let front = Front { system: &system, program: "devbox", ask: &ask };
+    let front = Front {
+        system: &system,
+        program: "devbox",
+        terminal: &devbox_core::talk::Answers::new(&ask),
+    };
     let mut out = Vec::new();
     commands::doctor_fix(&front, &mut out).unwrap();
     let out = String::from_utf8(out).unwrap();
@@ -1458,7 +1462,11 @@ fn an_agent_gone_from_the_vm_is_put_back_by_doctor_fix() {
     let yes = |question: &str, _: bool| {
         Some(if question.contains("[y/N]") { "y" } else { "" }.to_owned())
     };
-    let front = Front { system: &system, program: "moi devbox", ask: &yes };
+    let front = Front {
+        system: &system,
+        program: "moi devbox",
+        terminal: &devbox_core::talk::Answers::new(&yes),
+    };
     let mut out = Vec::new();
     // Under moi the `up` it runs is moi's, with moi's own steps: on a real server it ran devbox's
     // alone, whose plan told the owner to make by hand the DNS record and the route moi keeps.
@@ -1911,7 +1919,9 @@ fn a_github_token_that_is_not_enough_is_asked_for_again() {
         ("HTTP/2 401 \r\n\r\n", "GitHub does not accept it: it has expired or was revoked."),
     ] {
         let (question, given) = run(answer);
-        assert!(question.is_some_and(|question| question.contains(why)), "{why}");
+        let flat =
+            question.map(|question| question.split_whitespace().collect::<Vec<_>>().join(" "));
+        assert!(flat.is_some_and(|question| question.contains(why)), "{why}");
         assert_eq!(given, "FAKEnewTOKEN");
     }
     for fine in [

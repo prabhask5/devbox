@@ -445,16 +445,16 @@ fn a_repository_github_no_longer_has_is_offered_to_be_archived() {
         &system,
         std::path::Path::new("/home/dev/code"),
         std::slice::from_ref(&gone),
-        &no,
+        &devbox_core::talk::Answers::new(&no),
         &mut out,
     );
     let question = asked.borrow().clone();
     for line in [
         "old is not on GitHub any more\n",
-        "  Now:      /home/dev/code/old is the only copy, and every sync says so\n",
-        "  If yes:   it is moved, whole, to /home/dev/archive/old; sync leaves it there\n",
-        "  If no:    it stays, and is said again at the next sync\n",
-        "  Undo:     `mv /home/dev/archive/old /home/dev/code/old` puts it back\n",
+        "  Now:      /home/dev/code/old is the only copy, and every sync says so.\n",
+        "  If yes:   it is moved, whole, to /home/dev/archive/old; sync leaves it\n            there.\n",
+        "  If no:    it stays, and is said again at the next sync.\n",
+        "  Undo:     `mv /home/dev/archive/old /home/dev/code/old` puts it back.\n",
         "Archive old? [y/N] ",
     ] {
         assert!(question.contains(line), "{line:?} is not in:\n{question}");
@@ -467,7 +467,7 @@ fn a_repository_github_no_longer_has_is_offered_to_be_archived() {
         &system,
         std::path::Path::new("/home/dev/code"),
         &[gone],
-        &yes,
+        &devbox_core::talk::Answers::new(&yes),
         &mut out,
     );
     let mv = system.ran().into_iter().find(|command| command.program == "mv").unwrap();
