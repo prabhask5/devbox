@@ -906,7 +906,12 @@ fn vm_status(
         .read(&state_dir.join("maintain.json"))
         .ok()
         .and_then(|data| serde_json::from_slice(&data).ok());
-    let idle = manifest(system, stderr).idle;
+    let manifested = manifest(system, stderr);
+    let (idle, every) = (
+        manifested.idle,
+        devbox_core::config::duration(&manifested.maintain.every)
+            .unwrap_or(std::time::Duration::from_hours(24)),
+    );
     let found = match busy::check(system, &busy_options(system, idle.clone())) {
         Ok(found) => found,
         Err(error) => {
@@ -989,11 +994,7 @@ fn vm_status(
     if let Some(rate) = low {
         let _ = writeln!(text, "  GitHub API    {}", rate.sentence());
     }
-    let maintained = maintenance.as_ref().and_then(|m| {
-        let finished = m.get("finished_at")?.as_u64()?;
-        let ok = m.get("ok").and_then(Value::as_bool).unwrap_or(false);
-        Some(format!("{} · {}", at(finished), if ok { "ok" } else { "had problems" }))
-    });
+    let maintained = maintenance.as_ref().and_then(|m| maintenance_line(m, every, &at));
     let _ = writeln!(text, "  maintenance   {}", maintained.unwrap_or_else(|| "never".to_owned()));
     let awake = if found.busy {
         found.human().lines().map(|l| l.trim_start_matches("busy: ")).collect::<Vec<_>>().join("; ")
@@ -1013,6 +1014,34 @@ fn vm_status(
     text.push_str(&dotfiles_lines(&dotfiles));
     let _ = write!(stdout, "{text}");
     ExitCode::SUCCESS
+}
+
+/// `status`'s maintenance line: when it last ran, and what failed in it, by name, with when it is
+/// tried again (the next maintenance is due `every` after the last; a sleep runs it when it is).
+fn maintenance_line(m: &Value, every: Duration, at: &dyn Fn(u64) -> String) -> Option<String> {
+    let finished = m.get("finished_at")?.as_u64()?;
+    if m.get("ok").and_then(Value::as_bool).unwrap_or(false) {
+        return Some(format!("{} · ok", at(finished)));
+    }
+    let failed: Vec<String> = m["steps"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|step| step["ok"] == Value::Bool(false))
+        .map(|step| {
+            format!(
+                "{} failed: {}",
+                step["name"].as_str().unwrap_or("a step"),
+                step["detail"].as_str().unwrap_or_default()
+            )
+        })
+        .collect();
+    let what = if failed.is_empty() { "a step failed".to_owned() } else { failed.join("; ") };
+    Some(format!(
+        "{} · {what}. Tried again from {}, at the next maintenance",
+        at(finished),
+        at(finished + every.as_secs())
+    ))
 }
 
 /// What `status` in the VM says of the dotfiles: the kits as the last apply left them, the
@@ -1064,9 +1093,14 @@ fn dotfiles_lines(state: &DotfilesState) -> String {
         };
         let _ = writeln!(text, "  dotfiles      ✗ {first}{more}: devbox dotfiles check");
     }
-    for (i, line) in state.kept.iter().enumerate() {
-        let label = if problems.is_empty() && i == 0 { "dotfiles" } else { "" };
-        let _ = writeln!(text, "  {label:<14}{line}");
+    // The latest of what syncs kept, and how many there are: each is one more of the same.
+    if let Some(latest) = state.kept.last() {
+        let label = if problems.is_empty() { "dotfiles" } else { "" };
+        let more = match state.kept.len() {
+            1 => String::new(),
+            n => format!(" ({} more in the last 30 days)", n - 1),
+        };
+        let _ = writeln!(text, "  {label:<14}{latest}{more}");
     }
     text
 }
