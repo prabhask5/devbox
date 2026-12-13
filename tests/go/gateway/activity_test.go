@@ -448,7 +448,7 @@ func TestThePhoneHearsOnceAnHourBeforeAClosedTerminalsProgramStops(t *testing.T)
 // the editor without the wake password) is using the editor: what code-server answers as to its
 // own session counts, its WebSocket from the 101 on.
 func TestSomeoneLoggedInToCodeServerAloneIsUsingTheEditor(t *testing.T) {
-	h := start(t, withFakeClock(), withCodeServerLogin(), withConfig("[sleep]\nactivity_bytes_per_min = 4096"))
+	h := start(t, withFakeClock(), withCodeServerLogin(), withConfig("[sleep]\nidle = \"15m\"\nmin_up = \"5m\"\nactivity_bytes_per_min = 4096"))
 	h.awake()
 	session := cookie("code-server-session=" + codeSession)
 
@@ -503,7 +503,7 @@ func TestSomeoneLoggedInToCodeServerAloneIsUsingTheEditor(t *testing.T) {
 // Without either login, code-server sends a page to its login and refuses the rest: none of it,
 // nor its login page and static files, which it serves to anybody, is someone using the editor.
 func TestCodeServersLoginAndRefusalsAreNotUse(t *testing.T) {
-	h := start(t, withFakeClock(), withCodeServerLogin(), withConfig("[sleep]\nactivity_bytes_per_min = 4096"))
+	h := start(t, withFakeClock(), withCodeServerLogin(), withConfig("[sleep]\nidle = \"15m\"\nmin_up = \"5m\"\nactivity_bytes_per_min = 4096"))
 	h.awake()
 	h.advance(5 * time.Minute)
 	if resp := h.get(codeHost, "/", page); resp.code != http.StatusFound || !strings.Contains(resp.header.Get("Location"), "login") {

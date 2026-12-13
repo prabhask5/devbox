@@ -159,7 +159,7 @@ func TestThePoolIsMeasuredJustBeforeTheStop(t *testing.T) {
 }
 
 func TestAShutdownNeedsNoRoom(t *testing.T) {
-	h := start(t, withFakeClock(), withConfig("[sleep]\nmode = \"shutdown\""))
+	h := start(t, withFakeClock(), withConfig("[sleep]\nidle = \"15m\"\nmin_up = \"5m\"\nmode = \"shutdown\""))
 	h.awake()
 	h.incus.SetPool("default", "zfs", "", 100*gib, 95*gib)
 	h.problems("only the day of building is missing", "storage pool is nearly full: default has 5.0 GiB free of 100.0 GiB")
