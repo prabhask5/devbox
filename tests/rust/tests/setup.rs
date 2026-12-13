@@ -2052,10 +2052,48 @@ fn under_an_embedder_status_and_doctor_say_the_route_is_its_own() {
     assert!(out.contains("the route is moi's, which checks it"), "{out}");
     assert!(!out.contains("routing is left to you"), "{out}");
 
-    // devbox's own up on that host, as the daily update runs it: the host stays moi's.
+    // devbox's own up on that host, as the daily update runs it: the host stays moi's. Nothing
+    // in its plan is left to the owner for the route or the DNS record (the router is still the
+    // owner's own), and nothing changes in
+    // Traefik's dynamic folder or at Cloudflare (devbox has no way to Cloudflare at all).
+    let dynamic = std::path::Path::new("/etc/dokploy/traefik/dynamic");
+    let folder = |system: &FakeSystem| -> Vec<(String, Option<String>)> {
+        let names = devbox_core::system::System::read_dir(system, dynamic).unwrap_or_default();
+        names
+            .into_iter()
+            .map(|name| {
+                let text = system.text(&dynamic.join(&name).display().to_string());
+                (name, text)
+            })
+            .collect()
+    };
+    let before = folder(&system);
+    let ran_before = system.ran().len();
     let (code, out, err) = devbox(&system, &["up", "--yes", "--keep-asleep"]);
     assert_eq!(code, ExitCode::SUCCESS, "{out}{err}");
     assert!(out.contains("moi's route: https://code.example.com to "), "{out}");
+    assert!(out.contains("routing by moi"), "{out}");
+    assert!(
+        out.contains("moi's: the DNS record of devbox.example.com, which `moi devbox up` sets and moi keeps current"),
+        "{out}"
+    );
+    for line in out.lines().filter(|line| line.contains("left to you")) {
+        let about = line.to_lowercase();
+        assert!(
+            !about.contains("route ")
+                && !about.contains("routing")
+                && !about.contains("dns")
+                && !about.contains("record"),
+            "left to the owner under moi: {line}"
+        );
+    }
+    assert_eq!(folder(&system), before, "Traefik's dynamic folder");
+    let cloudflare: Vec<String> = system.ran()[ran_before..]
+        .iter()
+        .map(|c| format!("{} {}", c.program, c.args.join(" ")))
+        .filter(|c| c.to_lowercase().contains("cloudflare"))
+        .collect();
+    assert!(cloudflare.is_empty(), "{cloudflare:?}");
     assert_eq!(
         system.text("/etc/devbox/ssh-host.json").unwrap(),
         devbox_tests::read("tests/fixtures/contracts/ssh-host.embedded.json")

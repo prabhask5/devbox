@@ -296,9 +296,10 @@ fn preflight(c: &Context) -> Result<(Step, Host), SetupError> {
         install,
     };
     let mut step = Step::new(1, "Preflight");
-    let routes = match routing {
-        Routing::TraefikFile => format!("routes in {}", host.routing_file.display()),
-        Routing::None => "routing left to you".to_owned(),
+    let routes = match (routing, embedder(c)) {
+        (Routing::TraefikFile, _) => format!("routes in {}", host.routing_file.display()),
+        (Routing::None, Some(by)) => format!("routing by {by}"),
+        (Routing::None, None) => "routing left to you".to_owned(),
     };
     step.say(format!(
         "ok: root, Incus {incus_version}, {routes}, firewall: {}",
@@ -1307,15 +1308,20 @@ fn command(c: &Context) -> Option<String> {
     })
 }
 
+/// The program that embeds devbox on this host (`moi`), from [`command`]; `None` for devbox.
+fn embedder(c: &Context) -> Option<String> {
+    command(c)
+        .and_then(|command| command.split_whitespace().next().map(str::to_owned))
+        .filter(|by| by != "devbox")
+}
+
 /// The routes from the public hosts to the gateway.
 fn routing(c: &Context, host: &Host, desired: &Desired) -> Result<Step, SetupError> {
     let mut step = Step::new(9, "Routing");
     let service_url = desired.config["routing"]["service_url"].as_str().unwrap_or_default();
     if host.routing == Routing::None {
         // Under a program that embeds devbox (moi), the route is that program's.
-        let command = command(c);
-        let by = command.as_deref().and_then(|command| command.split_whitespace().next());
-        step.say(match by.filter(|by| *by != "devbox") {
+        step.say(match embedder(c) {
             Some(by) => format!("{by}'s route: https://{} to {service_url}", desired.code_host),
             None => format!("left to you: route https://{} to {service_url}", desired.code_host),
         });
@@ -1578,7 +1584,8 @@ fn gateway_service(c: &Context, host: &Host, desired: &Desired, gateway_toml: &s
 }
 
 /// What devbox cannot do itself: the router and DNS. `devbox doctor` checks both from outside.
-fn outside(system: &dyn crate::system::System, desired: &Desired) -> Step {
+fn outside(c: &Context, desired: &Desired) -> Step {
+    let system = c.system;
     let mut step = Step::new(11, "From the internet");
     let port = desired.config["gateway"]["ssh_listen"]
         .as_str()
@@ -1591,10 +1598,17 @@ fn outside(system: &dyn crate::system::System, desired: &Desired) -> Step {
     let public = super::inspect::public_address(system);
     step.say(format!("left to you: {}", crate::router::reserve(lan.as_deref())));
     step.say(format!("left to you: {}", crate::router::forward(lan.as_deref(), &port)));
-    step.say(format!(
-        "left to you: {}",
-        super::inspect::record_words(&desired.ssh_host, public.as_deref())
-    ));
+    // Under a program that embeds devbox (moi), the record is that program's to keep.
+    step.say(match (embedder(c), command(c)) {
+        (Some(by), Some(command)) => format!(
+            "{by}'s: the DNS record of {}, which `{command} up` sets and {by} keeps current",
+            desired.ssh_host
+        ),
+        _ => format!(
+            "left to you: {}",
+            super::inspect::record_words(&desired.ssh_host, public.as_deref())
+        ),
+    });
     step.say(crate::router::shared_address(public.as_deref()));
     step.say("the port counts as open once a connection from the internet reaches the gateway, which `devbox status` shows; `devbox doctor` checks both from outside, and `devbox ssh status` shows the host key your computers pin");
     step
@@ -1761,7 +1775,7 @@ pub(crate) fn plan(c: &Context) -> Result<Plan, SetupError> {
     let service = gateway_service(c, &host, &desired, &gateway);
     let routing = routing(c, &host, &desired)?;
     let firewall = firewall(c, &host, &desired)?;
-    let outside = outside(c.system, &desired);
+    let outside = outside(c, &desired);
 
     let health = format!("https://{}/__devbox/health", desired.code_host);
     let mut monitor = Step::new(12, "Monitors");

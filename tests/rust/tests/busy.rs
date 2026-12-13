@@ -1044,12 +1044,7 @@ fn a_poke_in_the_vm_answers_the_gateways_wait_at_once() {
     agent(&system, &[], &[(1160, &["node", "vite"])]);
     let before = system.text(&format!("{HOME}/.local/state/devbox/nudge"));
     let (_, listed) = run(&["devbox", "awake", "--lines"]);
-    let id = listed
-        .lines()
-        .next()
-        .and_then(|l| l.split('\t').next())
-        .expect(&listed)
-        .to_owned();
+    let id = listed.lines().next().and_then(|l| l.split('\t').next()).expect(&listed).to_owned();
     let (code, out) = run(&["devbox", "awake", "keep", &id]);
     assert_eq!(code, ExitCode::SUCCESS, "{out}");
     assert_ne!(
