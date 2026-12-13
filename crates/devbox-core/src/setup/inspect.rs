@@ -777,7 +777,7 @@ echo "context_timer=$(as systemctl --user is-active devbox-context.timer 2>/dev/
 echo "gateway_key=$(grep -s ' devbox-gateway$' "$h/.ssh/authorized_keys" | tail -n 1 | sed 's/^[^ ]* //; s/ devbox-gateway$//')"
 echo "host_key=$(cut -d' ' -f1,2 /etc/ssh/ssh_host_ed25519_key.pub 2>/dev/null)"
 for a in claude codex opencode; do
-  if as timeout 20 sh -c "$a --version" >/dev/null 2>&1; then echo "agent_$a=yes"
+  if v=$(as timeout 20 sh -c "$a --version" 2>/dev/null); then echo "agent_$a=yes"; echo "version_$a=$(printf '%s\n' "$v" | head -n 1)"
   elif as sh -c "command -v $a" >/dev/null 2>&1; then echo "agent_$a=there, but \`$a --version\` does not run"
   else echo "agent_$a=no"; fi
 done
@@ -1366,11 +1366,18 @@ fn agent_checks<'a>(
         .filter_map(Value::as_str)
         .collect();
     for agent in installed {
+        // It runs: `<agent> --version` answered, with the version it said.
+        let runs = value(&format!("agent_{agent}")) == "yes";
+        let version = value(&format!("version_{agent}"));
+        let found = match (runs, version.is_empty()) {
+            (true, false) => format!("yes, {version}"),
+            _ => value(&format!("agent_{agent}")).to_owned(),
+        };
         checks.check(
             &format!("agent-{agent}"),
-            &format!("{agent} is installed"),
-            value(&format!("agent_{agent}")) == "yes",
-            value(&format!("agent_{agent}")),
+            &format!("{agent} runs"),
+            runs,
+            &found,
             Fix::up("", "puts it back, and only it"),
         );
         if agent == "claude" && value("agent_claude") == "yes" {

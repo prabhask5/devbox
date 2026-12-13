@@ -20,11 +20,11 @@
   ✓ code-server runs — active
   ✗ The developer context is refreshed on a timer — inactive
       fix: in the VM: `systemctl --user enable --now devbox-context.timer`
-  ✓ claude is installed — yes
+  ✓ claude runs — yes, 2.1.332 (Claude Code)
   ✗ claude is signed in — no
       fix: in the VM: `claude auth login`, which shows a link to open on any device
-  ✓ codex is installed — yes
-  ✓ opencode is installed — yes
+  ✓ codex runs — yes, codex-cli 0.174.0
+  ✓ opencode runs — yes, 1.4.2
   ✗ Agents can push and open pull requests on GitHub — gh is not signed in
       fix: on the server: `devbox up` asks for a token when the server has none, and gives it to the VM
   ✗ Commits have an author — git has no user.email
