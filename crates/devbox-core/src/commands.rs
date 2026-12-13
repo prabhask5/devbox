@@ -971,19 +971,20 @@ pub fn sleep(front: &Front<'_>, asked: SleepAsked, out: &mut dyn Write) -> Resul
     } else if !listed.is_empty() {
         say(out, &listed);
     }
-    let before = setup::sleep::free(front.system, &paths);
     let at = setup::sleep::ask(front.system, &paths, asked.if_idle)
         .map_err(|e| Failed::of("sleep", e))?;
-    let (task, answer) = wait_for_sleep(front, &paths, at, (before, found.memory));
+    let (task, answer) = wait_for_sleep(front, &paths, at, found.memory);
     match answer {
         Some(setup::sleep::Answer::Asleep) => {
             task.done(None);
-            let now = setup::sleep::now_secs(front.system);
+            let when = setup::sleep::asleep_at(front.system, &paths)
+                .filter(|stop| *stop * 1000 >= at)
+                .unwrap_or_else(|| setup::sleep::now_secs(front.system));
             say(
                 out,
                 &format!(
                     "✓ asleep at {} UTC; the editor or Rex wakes it\n",
-                    crate::time::hh_mm(now)
+                    crate::time::hh_mm_ss(when)
                 ),
             );
             Ok(Done::CHANGED)
@@ -998,7 +999,8 @@ pub fn sleep(front: &Front<'_>, asked: SleepAsked, out: &mut dyn Write) -> Resul
             Err(Failed::of(
                 "sleep",
                 format!(
-                    "the gateway has not said whether the VM went to sleep: `{} status` says how it stands",
+                    "waited {} min for the gateway to say the VM is asleep, or for Incus to say it stopped, and neither did: `{} status` says how it stands",
+                    setup::sleep::ANSWER_WAIT_SECS / 60,
                     front.program
                 ),
             ))
@@ -1006,17 +1008,18 @@ pub fn sleep(front: &Front<'_>, asked: SleepAsked, out: &mut dyn Write) -> Resul
     }
 }
 
-/// Waits for the gateway's answer to the sleep asked at `at`, showing what is written of the
-/// VM's `memory` as the pool's free space (`free` before) falls.
+/// Waits for the gateway's answer to the sleep asked at `at`, or for the VM to be asleep, at most
+/// [`setup::sleep::ANSWER_WAIT_SECS`]. What a save has written is not known from outside (the pool's
+/// free space is not it), so the line shows the time only.
 fn wait_for_sleep(
     front: &Front<'_>,
     paths: &Paths,
     at: i64,
-    (before, memory): (Option<u64>, u64),
+    memory: u64,
 ) -> (ui::Task, Option<setup::sleep::Answer>) {
     let why = if memory > 0 {
         format!(
-            "The gateway runs the maintenance first when it is due, then saves the VM's memory ({}) to disk",
+            "The gateway runs the maintenance first when it is due, then saves the VM's memory (up to {}) to disk",
             crate::pool::gib(memory)
         )
     } else {
@@ -1026,16 +1029,7 @@ fn wait_for_sleep(
     for _ in 0..setup::sleep::ANSWER_WAIT_SECS {
         front.system.sleep(Duration::from_secs(1));
         match setup::sleep::answer(front.system, paths, at) {
-            Some(setup::sleep::Answer::Sleeping) | None => {
-                let written = before.and_then(|b| setup::sleep::written(front.system, paths, b));
-                if let Some(written) = written.filter(|w| *w > 0 && memory > 0) {
-                    task.say(&format!(
-                        "{} written of {}",
-                        crate::pool::gib(written),
-                        crate::pool::gib(memory)
-                    ));
-                }
-            }
+            Some(setup::sleep::Answer::Sleeping) | None => {}
             Some(done) => return (task, Some(done)),
         }
     }

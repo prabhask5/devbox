@@ -153,47 +153,52 @@ pub enum Answer {
     Not(String),
 }
 
-/// The gateway's answer to the request made at `at`; `None` while it has not read it.
+/// The gateway's answer to the request made at `at`; `None` while it has not read it. A VM the
+/// gateway or Incus says is asleep since the request is asleep, whatever else the gateway says:
+/// the command ends the moment it is.
 #[must_use]
 pub fn answer(system: &dyn System, paths: &Paths, at: i64) -> Option<Answer> {
     let config = existing_config(system, paths)?;
-    let status = gateway_status(system, &config)?;
-    let asked = &status["sleepAsked"];
-    if asked["at"].as_i64() != Some(at) {
-        return None;
+    let status = gateway_status(system, &config);
+    let stopped_since = |status: &Value| {
+        status["state"] == "asleep"
+            && status["lastStop"]["at"].as_i64().is_some_and(|stop| stop >= at)
+    };
+    if let Some(status) = &status {
+        let asked = &status["sleepAsked"];
+        if asked["at"].as_i64() == Some(at) {
+            let why = asked["why"].as_str().unwrap_or_default().to_owned();
+            match asked["state"].as_str() {
+                Some("asleep") => return Some(Answer::Asleep),
+                Some("refused" | "called-off") => return Some(Answer::Not(why)),
+                _ => {}
+            }
+        }
+        if stopped_since(status) {
+            return Some(Answer::Asleep);
+        }
     }
-    let why = asked["why"].as_str().unwrap_or_default().to_owned();
-    Some(match asked["state"].as_str() {
-        Some("asleep") => Answer::Asleep,
-        Some("refused" | "called-off") => Answer::Not(why),
-        _ => Answer::Sleeping,
-    })
-}
-
-/// How much the pool's free space has fallen since `before`, in bytes: what the sleep wrote.
-#[must_use]
-pub fn written(system: &dyn System, paths: &Paths, before: u64) -> Option<u64> {
-    let config = existing_config(system, paths)?;
     let incus = Incus::new(system, &paths.incus_socket);
     let instance = incus.instance(config["instance"].as_str()?).ok()??;
-    let pool = crate::pool::look(system, &incus, &instance, false);
-    Some(before.saturating_sub(pool.space.free))
+    if instance.status == "Stopped" && instance.stateful {
+        return Some(Answer::Asleep);
+    }
+    let asked = status.as_ref().map(|s| &s["sleepAsked"]);
+    asked.filter(|asked| asked["at"].as_i64() == Some(at)).map(|_| Answer::Sleeping)
+}
+
+/// When the VM went to sleep, by the gateway's record, Unix seconds; `None` when it does not say.
+#[must_use]
+pub fn asleep_at(system: &dyn System, paths: &Paths) -> Option<i64> {
+    let config = existing_config(system, paths)?;
+    let status = gateway_status(system, &config)?;
+    status["lastStop"]["at"].as_i64().map(|ms| ms / 1000)
 }
 
 /// Seconds since the Unix epoch, by the host's clock.
 #[must_use]
 pub fn now_secs(system: &dyn System) -> i64 {
     super::now(system)
-}
-
-/// The pool's free space now, in bytes; `None` when it is not known.
-#[must_use]
-pub fn free(system: &dyn System, paths: &Paths) -> Option<u64> {
-    let config = existing_config(system, paths)?;
-    let incus = Incus::new(system, &paths.incus_socket);
-    let instance = incus.instance(config["instance"].as_str()?).ok()??;
-    let pool = crate::pool::look(system, &incus, &instance, false);
-    (pool.space.known != crate::pool::Known::No).then_some(pool.space.free)
 }
 
 /// What the gateway decided about sleep and waking in the last day, oldest first, from its

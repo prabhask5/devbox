@@ -129,7 +129,7 @@ fn an_agent_at_work_is_asked_about_and_not_now_changes_nothing() {
     // Answered "sleep": asked for, and asleep.
     let (code, out, _) = sleep(&system, SleepAsked::default(), "sleep");
     assert_eq!(code, 0, "{out}");
-    assert_eq!(out, "✓ asleep at 14:13 UTC; the editor or Rex wakes it\n");
+    assert_eq!(out, "✓ asleep at 14:13:20 UTC; the editor or Rex wakes it\n");
     let request = read.lock().unwrap()[0].clone();
     let contract: Value =
         serde_json::from_str(&devbox_tests::read("tests/fixtures/contracts/sleep-request.json"))
@@ -155,7 +155,7 @@ fn only_waiting_agents_sleep_without_a_question() {
     assert_eq!((code, asked.as_str()), (0, ""), "{out}");
     assert_eq!(
         out,
-        "  claude on pts/2, waiting for you since 14:03 UTC: it does not stop a sleep\n✓ asleep at 14:13 UTC; the editor or Rex wakes it\n"
+        "  claude on pts/2, waiting for you since 14:03 UTC: it does not stop a sleep\n✓ asleep at 14:13:20 UTC; the editor or Rex wakes it\n"
     );
     assert_eq!(read.lock().unwrap().len(), 1);
 
@@ -186,6 +186,34 @@ fn sleep_asks_what_runs_now_not_what_ran_at_the_last_check() {
     assert!(
         system.ran().iter().any(|c| c.args.last().is_some_and(|url| url.ends_with("?fresh=1")))
     );
+}
+
+/// Seen on a real server: `sleep` showed "Putting the VM to sleep 4m 40s" long after the gateway
+/// had put it to sleep in 77 s, because it never got the gateway's answer. It ends as soon as the
+/// VM is asleep, by the gateway's word or Incus's.
+#[test]
+fn sleep_ends_when_the_vm_is_asleep_even_without_the_gateways_answer() {
+    let system = set_up();
+    system.program("curl", |command| {
+        let url = command.args.last().map_or("", String::as_str);
+        url.contains("/__devbox/status").then(|| {
+            // A gateway that says nothing of the request, as one that took this host for anyone.
+            let status = json!({"v": 1, "phase": "idle", "vm": "running", "state": "awake", "idle": idle_with(&[], &json!([]))});
+            printed(&status.to_string())
+        })?
+    });
+    system.meanwhile(|system| {
+        if system.text("/etc/devbox/sleep-request.json").is_some() {
+            system.incus(|incus| {
+                let vm = incus.instances.get_mut("devbox").unwrap();
+                vm.status = "Stopped".to_owned();
+                vm.stateful = true;
+            });
+        }
+    });
+    let (code, out, _) = sleep(&system, SleepAsked { if_idle: true, yes: false }, "");
+    assert_eq!(code, 0, "{out}");
+    assert_eq!(out, "✓ asleep at 14:13:21 UTC; the editor or Rex wakes it\n");
 }
 
 /// `--if-idle` stops for a dev server, and asks nothing.
