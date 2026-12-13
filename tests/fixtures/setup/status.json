@@ -64,6 +64,10 @@
     "idle": "5m",
     "mode": "stateful"
   },
+  "sleeps": {
+    "bytesWritten": 0,
+    "day": 0
+  },
   "update": null,
   "v": 1,
   "vm": {

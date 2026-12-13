@@ -305,3 +305,24 @@ fn status_why_says_what_keeps_the_vm_awake_now_and_the_days_decisions() {
     let json: Value = serde_json::from_str(&json).unwrap();
     assert_eq!(json["decisions"].as_array().unwrap().len(), 1, "{json}");
 }
+
+/// Each sleep writes the VM's memory to the disk: `status` says how often it slept in the last day
+/// and about how much that wrote, and warns past 100 GiB a day.
+#[test]
+fn status_counts_the_days_sleeps_and_what_they_wrote() {
+    let system = set_up();
+    let _read = gateway(&system, idle_with(&[], &json!([])), None);
+    let slept: Vec<Value> = (0..30_u64)
+        .map(|n| json!({"at": (NOW - 3000 - n * 600) * 1000, "kind": "slept", "text": "asleep (stateful): idle 5m"}))
+        .rev()
+        .collect();
+    system.put("/var/lib/devbox/gateway/decisions.json", serde_json::to_string(&slept).unwrap());
+    let (_, out, _) = devbox(&system, &["status"]);
+    let line = out.lines().find(|l| l.starts_with("  Sleeps ")).unwrap();
+    assert!(line.contains("; 30 in the last day, about "), "{line}");
+    assert!(line.ends_with("a longer `--idle` writes less"), "{line}");
+    let (_, json, _) = devbox(&system, &["status", "--json"]);
+    let json: Value = serde_json::from_str(&json).unwrap();
+    assert_eq!(json["sleeps"]["day"], 30);
+    assert!(json["sleeps"]["bytesWritten"].as_u64().unwrap() > 100 << 30, "{json}");
+}

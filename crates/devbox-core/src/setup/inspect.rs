@@ -166,6 +166,15 @@ pub fn status(system: &dyn System, options: &StatusOptions) -> Result<StatusRepo
         "update": super::update::last(system, paths),
         "pool": pool.as_ref().map(crate::pool::Pool::report),
     });
+    // How often the VM slept in the last day, and about how much that wrote: each sleep writes its
+    // memory to the disk, an SSD on most servers.
+    let slept = super::sleep::slept_in_a_day(system, paths);
+    let per_sleep = if config["sleep"]["mode"] == json!("stateful") {
+        pool.as_ref().map_or(0, |pool| pool.sleep)
+    } else {
+        0
+    };
+    report["sleeps"] = json!({"day": slept, "bytesWritten": slept * per_sleep});
     // What keeps the VM awake, or when it sleeps: the line `status` prints, and its facts.
     if let Some(text) = awake(&gateway["idle"], config["sleep"]["mode"] == json!("off")) {
         report["awake"] = json!({
@@ -461,9 +470,10 @@ pub(crate) fn render_status(status: &Value) -> String {
     let _ = writeln!(out, "  Routing     {routing}");
     let _ = writeln!(
         out,
-        "  Sleeps      after {} idle ({})",
+        "  Sleeps      after {} idle ({}){}",
         text(&status["sleep"]["idle"]),
-        text(&status["sleep"]["mode"])
+        text(&status["sleep"]["mode"]),
+        sleeps_today(&status["sleeps"])
     );
     if let Some(awake) = status["awake"]["text"].as_str() {
         let _ = writeln!(out, "  Awake       {awake}");
@@ -592,6 +602,31 @@ pub(super) fn awake(idle: &Value, never: bool) -> Option<String> {
     line.push_str(&waiting);
     Some(line)
 }
+
+/// The VM's sleeps of the last day, as `status` adds them to its Sleeps line: how many, about how
+/// much they wrote, and a warning past [`SLEEP_WRITES_WARN`].
+fn sleeps_today(sleeps: &Value) -> String {
+    let day = sleeps["day"].as_u64().unwrap_or(0);
+    if day == 0 {
+        return String::new();
+    }
+    let bytes = sleeps["bytesWritten"].as_u64().unwrap_or(0);
+    let mut line = format!("; {day} in the last day");
+    if bytes > 0 {
+        let _ = write!(line, ", about {} written", crate::pool::gib(bytes));
+    }
+    if bytes > SLEEP_WRITES_WARN {
+        let _ = write!(
+            line,
+            " — ⚠ more than {} a day: each sleep writes the VM's memory to the disk; a longer `--idle` writes less",
+            crate::pool::gib(SLEEP_WRITES_WARN)
+        );
+    }
+    line
+}
+
+/// What the sleeps of a day may write before `status` warns: an SSD wears with what is written.
+pub const SLEEP_WRITES_WARN: u64 = 100 * 1024 * 1024 * 1024;
 
 /// A closed terminal's programs that stop at a time, before they do: a line each in `status`.
 fn leftover_lines(gateway: &Value, out: &mut String) {

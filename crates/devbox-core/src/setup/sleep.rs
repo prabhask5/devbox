@@ -201,20 +201,15 @@ pub fn now_secs(system: &dyn System) -> i64 {
     super::now(system)
 }
 
-/// What the gateway decided about sleep and waking in the last day, oldest first, from its
-/// `decisions.json` (a list of `{"at", "kind", "text"}`, with `count` and `until` for a check that
-/// found the same again; `tests/fixtures/contracts/decisions.json` holds the shape), and what keeps
-/// the VM awake now, from the gateway: `{"v": 1, "now": "…", "decisions": […]}`.
-#[must_use]
-pub fn why(system: &dyn System, paths: &Paths) -> Value {
+/// The gateway's decisions of the last day, oldest first, from its `decisions.json`.
+fn decisions_of_a_day(system: &dyn System, paths: &Paths) -> Vec<Value> {
     let now = super::now(system).saturating_mul(1000);
     let file: Value = system
         .read(&paths.state.join("gateway/decisions.json"))
         .ok()
         .and_then(|data| serde_json::from_slice(&data).ok())
         .unwrap_or(Value::Null);
-    let decisions: Vec<Value> = file
-        .as_array()
+    file.as_array()
         .cloned()
         .unwrap_or_default()
         .into_iter()
@@ -222,13 +217,29 @@ pub fn why(system: &dyn System, paths: &Paths) -> Value {
             let last = d["until"].as_i64().or_else(|| d["at"].as_i64());
             last.is_some_and(|at| now - at < 24 * 3600 * 1000)
         })
-        .collect();
+        .collect()
+}
+
+/// What the gateway decided about sleep and waking in the last day, oldest first, from its
+/// `decisions.json` (a list of `{"at", "kind", "text"}`, with `count` and `until` for a check that
+/// found the same again; `tests/fixtures/contracts/decisions.json` holds the shape), and what keeps
+/// the VM awake now, from the gateway: `{"v": 1, "now": "…", "decisions": […]}`.
+#[must_use]
+pub fn why(system: &dyn System, paths: &Paths) -> Value {
+    let decisions = decisions_of_a_day(system, paths);
     let mut why = json!({"v": 1, "decisions": decisions});
     if let Some(config) = existing_config(system, paths) {
         let gateway = gateway_status(system, &config);
         why["now"] = json!(now_line(gateway.as_ref(), config["sleep"]["mode"] == json!("off")));
     }
     why
+}
+
+/// How many times the VM went to sleep in the last day, from the gateway's history.
+#[must_use]
+pub fn slept_in_a_day(system: &dyn System, paths: &Paths) -> u64 {
+    let decisions = decisions_of_a_day(system, paths);
+    decisions.iter().filter(|d| d["kind"] == "slept").count() as u64
 }
 
 /// What keeps the VM awake now, or that it sleeps, in a line: the same as `status`'s.
