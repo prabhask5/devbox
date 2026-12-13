@@ -346,6 +346,23 @@ fn check_size(given: &str) -> Result<String, String> {
     Ok(format!("{cpu} {memory} {disk}"))
 }
 
+/// The line a later `up` says in place of asking again: what is set, and the flags that change it.
+fn say_set(program: &str, asked: &[ask::Question], out: &mut dyn Write) {
+    let set: Vec<&ask::Question> = asked.iter().filter(|q| q.name != "size").collect();
+    if set.is_empty() {
+        return;
+    }
+    let values: Vec<String> =
+        set.iter().map(|q| format!("{} {}", q.name, q.value.unwrap_or("none"))).collect();
+    let flags: Vec<String> = set.iter().map(|q| format!("--{}", q.name)).collect();
+    let _ = writeln!(
+        out,
+        "Set: {}. `{program} up` with {} changes one.",
+        values.join(" · "),
+        flags.join(", ")
+    );
+}
+
 /// Asks whether an instance devbox did not make may be set aside; anything but yes stops `up`.
 fn set_aside(front: &Front<'_>, name: &str, aside: &str, refusal: &str) -> Result<(), Failed> {
     let question = format!(
@@ -430,31 +447,11 @@ fn settle(front: &Front<'_>, options: &mut UpOptions, out: &mut dyn Write) -> Re
     ];
     let asked: Vec<ask::Question> =
         all.iter().filter(|(ask, _)| *ask).map(|(_, question)| *question).collect();
-    if asked.is_empty() {
-        return Ok(());
-    }
     let asked: Vec<ask::Question> = if found.first {
         asked
     } else {
         // What is set is said, not asked again: a flag changes it.
-        let set: Vec<String> = asked
-            .iter()
-            .filter(|question| question.name != "size")
-            .map(|question| format!("{} {}", question.name, question.value.unwrap_or("none")))
-            .collect();
-        if !set.is_empty() {
-            let flags: Vec<String> = asked
-                .iter()
-                .filter(|question| question.name != "size")
-                .map(|question| format!("--{}", question.name))
-                .collect();
-            let _ = writeln!(
-                out,
-                "Set: {}. `{program} up` with {} changes one.",
-                set.join(" · "),
-                flags.join(", ")
-            );
-        }
+        say_set(program, &asked, out);
         asked.into_iter().filter(|question| question.name == "size").collect()
     };
     if asked.is_empty() {
