@@ -320,6 +320,52 @@ fn a_ban_is_shown_and_lifted() {
     assert!(err.contains("not-an-address is not an IP address"), "{err}");
 }
 
+/// A stranger's ban (a scanner on the internet) is the guard working: `status` counts it, says none
+/// of them was ever yours and lists no command for it, and `doctor` says it is fine. A ban of an
+/// address that could be yours is listed with the command that lifts it, and is a warning.
+#[test]
+fn a_strangers_ban_is_counted_and_fine_and_one_that_could_be_yours_is_a_warning() {
+    let system = set_up(false);
+    let yours = Arc::new(Mutex::new(false));
+    {
+        let yours = Arc::clone(&yours);
+        system.program("curl", move |command| {
+            let url = command.args.last().map_or("", String::as_str);
+            let mine = *yours.lock().unwrap();
+            let status = format!(
+                r#"{{"v":1,"version":"3f9c2d1","phase":"idle","vm":"running","ssh":{{"banned":1,"bannedAddresses":[{{"address":"198.51.100.4","until":1790000580000,"after":"5 connections that offered no key","house":false,"yours":{mine}}}],"bans":12,"failures":60,"yoursBans":{}}}}}"#,
+                u8::from(mine)
+            );
+            url.ends_with("/__devbox/status").then(|| printed(&status)).flatten()
+        });
+    }
+    let (_, out, _) = devbox(&system, &["status"]);
+    assert!(
+        out.contains(
+            "(60 failed logins, 12 addresses banned in 24 h, none of them ever yours; 1 banned now)"
+        ),
+        "{out}"
+    );
+    assert!(!out.contains("198.51.100.4"), "a stranger is not listed: {out}");
+    let (_, out, _) = devbox(&system, &["doctor"]);
+    let line =
+        out.lines().find(|l| l.contains("No address is banned")).unwrap_or_default().to_owned();
+    assert!(
+        line.contains("1 address, never yours: a scanner on the internet") && !line.contains('⚠'),
+        "{out}"
+    );
+
+    *yours.lock().unwrap() = true;
+    let (_, out, _) = devbox(&system, &["status"]);
+    assert!(
+        out.contains("12 addresses banned in 24 h, 1 of them maybe yours; 1 banned now"),
+        "{out}"
+    );
+    assert!(out.contains("banned: 198.51.100.4 until 14:23 UTC, after 5 connections that offered no key — `devbox ssh unban 198.51.100.4` lifts it"), "{out}");
+    let (_, out, _) = devbox(&system, &["doctor"]);
+    assert!(out.contains("banned: 198.51.100.4 until 14:23 UTC"), "{out}");
+}
+
 /// What `devbox up` writes for the gateway's SSH server has the shape of the contract; under a
 /// program that embeds devbox, with the command its owner types.
 #[test]

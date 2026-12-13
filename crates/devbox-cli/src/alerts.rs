@@ -73,7 +73,8 @@ struct Event<'a> {
 }
 
 fn text<'a>(value: &'a Value, key: &str) -> Option<&'a str> {
-    value.get(key).and_then(Value::as_str).filter(|s| !s.is_empty())
+    // Blank is missing: a title of spaces made a push with neither title nor text (2026-12-12).
+    value.get(key).and_then(Value::as_str).filter(|s| !s.trim().is_empty())
 }
 
 fn unwrap(value: &Value) -> Option<Event<'_>> {
@@ -214,10 +215,13 @@ impl Watcher {
                 let place = self.place(&event);
                 let body = [body, place.as_str()]
                     .iter()
-                    .filter(|s| !s.is_empty())
+                    .filter(|s| !s.trim().is_empty())
                     .copied()
                     .collect::<Vec<_>>()
                     .join("\n");
+                // A notice with only a title still says where it came from.
+                let body =
+                    if body.is_empty() { "from a terminal of the VM".to_owned() } else { body };
                 vec![Message::new(one_line(title, 120), body)]
             }
             "program_status_changed" => self.status(&event, now).into_iter().collect(),

@@ -73,18 +73,28 @@ pub enum NtfyError {
     /// The server did not take it.
     #[error("ntfy did not take the push: {0}")]
     Refused(String),
+    /// A push without a title or a text, which would reach the phone as a blank notice: refused,
+    /// naming the code that built it.
+    #[error("refused a push without a title or a text, from {0}")]
+    Blank(String),
 }
 
 /// Sends a push.
 ///
 /// # Errors
 ///
-/// When the server cannot be reached or refuses it.
+/// When the server cannot be reached or refuses it, or the message has no title or no text
+/// ([`NtfyError::Blank`], which names the caller).
+#[track_caller]
 pub fn publish(
     system: &dyn System,
     settings: &NtfySettings,
     message: &Message,
 ) -> Result<(), NtfyError> {
+    if message.title.trim().is_empty() || message.body.trim().is_empty() {
+        let from = std::panic::Location::caller();
+        return Err(NtfyError::Blank(format!("{}:{}", from.file(), from.line())));
+    }
     let mut config = request(settings, "POST", &topic_url(settings, ""));
     let mut header = |name: &str, value: &str| {
         let _ =

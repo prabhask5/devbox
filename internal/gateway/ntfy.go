@@ -6,6 +6,8 @@ import (
 	"io"
 	"mime"
 	"net/http"
+	"path"
+	"runtime"
 	"strings"
 	"time"
 
@@ -73,8 +75,21 @@ func (g *Gateway) sendPush(n *config.Ntfy, p push) {
 }
 
 // sendPushes sends the messages one after another, in that order, in the background. One that
-// fails is logged and the next goes anyway.
+// fails is logged and the next goes anyway. A push without a title or a text is refused: it would
+// reach the phone as a blank notice (seen 2026-12-12); the log names the code that tried.
 func (g *Gateway) sendPushes(n *config.Ntfy, messages ...pushing) {
+	kept := messages[:0]
+	for _, m := range messages {
+		if !m.clear && (strings.TrimSpace(m.title) == "" || strings.TrimSpace(m.body) == "") {
+			g.log.Warn("ntfy: refused a push without a title or a text", "title", m.title, "from", pushedFrom())
+			continue
+		}
+		kept = append(kept, m)
+	}
+	messages = kept
+	if len(messages) == 0 {
+		return
+	}
 	g.operations.Add(1)
 	go func() {
 		defer g.operations.Done()
@@ -82,6 +97,23 @@ func (g *Gateway) sendPushes(n *config.Ntfy, messages ...pushing) {
 			g.deliver(n, m.push, m.clear)
 		}
 	}()
+}
+
+// pushedFrom is the function, file and line that asked for a push: the first caller that is not
+// sendPush or sendPushes.
+func pushedFrom() string {
+	pc := make([]uintptr, 8)
+	frames := runtime.CallersFrames(pc[:runtime.Callers(2, pc)])
+	for {
+		frame, more := frames.Next()
+		name := path.Base(frame.Function)
+		if !strings.HasSuffix(name, ".sendPush") && !strings.HasSuffix(name, ".sendPushes") {
+			return fmt.Sprintf("%s (%s:%d)", name, path.Base(frame.File), frame.Line)
+		}
+		if !more {
+			return "unknown"
+		}
+	}
 }
 
 func (g *Gateway) deliver(n *config.Ntfy, p push, clear bool) {

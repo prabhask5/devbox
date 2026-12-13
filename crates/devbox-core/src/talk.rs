@@ -693,6 +693,12 @@ impl Steps {
     /// Another way to the same end.
     #[must_use]
     pub fn instead(mut self, other: Steps) -> Self {
+        // each way ends in its own words: the first way's check is not the other's
+        debug_assert!(
+            other.check != self.check && other.fails != self.fails,
+            "the other way of \"{}\" shares its Then or If not word for word",
+            self.title
+        );
         self.instead = Some(Box::new(other));
         self
     }
@@ -832,6 +838,10 @@ pub struct Change {
     pub undo: Option<String>,
     /// The command or the daemon's job that made it; filled in by the [`Record`].
     pub by: String,
+    /// The run it belongs to, which stores it: the outermost command or job on the thread. Not
+    /// stored: a kept change says only who made it.
+    #[serde(skip)]
+    pub run: String,
 }
 
 impl Change {
@@ -846,6 +856,7 @@ impl Change {
             copy: None,
             undo: None,
             by: String::new(),
+            run: String::new(),
         }
     }
 
@@ -981,8 +992,14 @@ impl Drop for ByGuard {
 /// Who made a change on a thread that runs no command or job of its own.
 const UNNAMED: &str = "moi";
 
-fn current_by() -> String {
-    BY.with(|b| b.borrow().first().cloned()).unwrap_or_else(|| UNNAMED.to_string())
+/// The run a change belongs to (the outermost label on the thread) and who made it (the innermost).
+fn current_by() -> (String, String) {
+    BY.with(|b| {
+        let b = b.borrow();
+        let run = b.first().cloned().unwrap_or_else(|| UNNAMED.to_string());
+        let by = b.last().cloned().unwrap_or_else(|| UNNAMED.to_string());
+        (run, by)
+    })
 }
 
 /// The changes of the running command or job, kept by its `Host` until they are shown and stored.
@@ -995,11 +1012,16 @@ pub struct Record {
 pub static NOWHERE: LazyLock<Record> = LazyLock::new(Record::default);
 
 impl Record {
+    /// Keep `change` without showing it: it was shown already, as an embedder's record keeps what
+    /// devbox's own record showed as it happened.
+    pub fn keep(&self, mut change: Change) {
+        fill(&mut change);
+        self.changes.lock().unwrap_or_else(std::sync::PoisonError::into_inner).push(change);
+    }
+
     /// Keep `change`, and show it on the terminal as it happens.
     pub fn add(&self, mut change: Change) {
-        if change.by.is_empty() {
-            change.by = current_by();
-        }
+        fill(&mut change);
         crate::ui::current().note(crate::ui::Tone::Info, &change.line());
         self.changes.lock().unwrap_or_else(std::sync::PoisonError::into_inner).push(change);
     }
@@ -1030,18 +1052,29 @@ impl Record {
         std::mem::take(&mut *self.changes.lock().unwrap_or_else(std::sync::PoisonError::into_inner))
     }
 
-    /// The changes of the command or job `by`, and those of threads that run none, which are then no
-    /// longer kept (a daemon's jobs run at once on their own threads).
+    /// The changes of the run `by` (what a command or job inside it made too), and those of threads
+    /// that run none, which are then no longer kept (a daemon's jobs run at once on their own threads).
     pub fn take_by(&self, by: &str) -> Vec<Change> {
         let mut all = self.changes.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         // what a thread without a command or job of its own changed is the running one's
         let (mut mine, rest): (Vec<Change>, Vec<Change>) =
-            std::mem::take(&mut *all).into_iter().partition(|c| c.by == by || c.by == UNNAMED);
+            std::mem::take(&mut *all).into_iter().partition(|c| c.run == by || c.run == UNNAMED);
         *all = rest;
-        for change in &mut mine {
+        for change in mine.iter_mut().filter(|c| c.by == UNNAMED) {
             by.clone_into(&mut change.by);
         }
         mine
+    }
+}
+
+/// The run and who made it, where the change does not say them already.
+fn fill(change: &mut Change) {
+    let (run, by) = current_by();
+    if change.run.is_empty() {
+        change.run = run;
+    }
+    if change.by.is_empty() {
+        change.by = by;
     }
 }
 

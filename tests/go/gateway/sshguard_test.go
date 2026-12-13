@@ -263,24 +263,73 @@ func TestTheHouseAndAnAddressAKeyLoggedInFromAreNeverBanned(t *testing.T) {
 	})
 }
 
-// `devbox ssh unban` writes ssh-unban.json; the gateway lifts the ban at its next look at the
-// config files. A ban that came after the request stands. The ban went to the owner's phone,
-// once a day for the address.
-func TestABanIsPushedAndLiftedWhenAsked(t *testing.T) {
-	n := newNtfy(t)
-	h := start(t, withFakeClock(), withNtfy(n))
-	ban := func() {
-		t.Helper()
-		for range 5 {
-			h.clock.Advance(7 * time.Second)
-			h.passwordTry(vmUser)
-		}
-		eventually(t, "the ban", func() bool { return h.status().SSH.Banned == 1 })
+// probe asks the gateway whether it would let key in, as `devbox pair` and `doctor` do: the
+// address offers a key that is let in, without logging in.
+func (h *harness) probe(key ssh.PublicKey) {
+	h.t.Helper()
+	data, err := os.ReadFile(h.sshFile("host_ed25519_key.pub"))
+	if err != nil {
+		h.t.Fatal(err)
 	}
-	ban()
+	hostKey, _, _, _, _ := ssh.ParseAuthorizedKey(data)
+	eventually(h.t, "the key let in", func() bool {
+		accepted, err := gateway.ProbeKey(context.Background(), h.sshAddr, hostKey, key, vmUser, 5*time.Second)
+		return err == nil && accepted
+	})
+}
+
+// banFrom has this address banned: five connections that ask for a password.
+func (h *harness) banFrom() {
+	h.t.Helper()
+	for range 5 {
+		h.clock.Advance(7 * time.Second)
+		h.passwordTry(vmUser)
+	}
+	eventually(h.t, "the ban", func() bool { return h.status().SSH.Banned == 1 })
+}
+
+// A ban goes to the owner's phone only when the address could be theirs; with the port open to
+// the internet, scanners are banned several times a day, and a push that is almost always a
+// stranger teaches the owner to ignore pushes. A stranger's is counted.
+func TestAStrangersBanIsCountedAndNotPushed(t *testing.T) {
+	n := newNtfy(t)
+	h := start(t, withFakeClock(), withNtfy(n), withHouse("192.0.2.1"))
+	h.banFrom()
+	stats := h.status().SSH
+	if stats.Bans != 1 || stats.YoursBans != 0 || len(stats.BannedAddresses) != 1 || stats.BannedAddresses[0].Yours {
+		t.Errorf("a stranger's ban: %+v", stats)
+	}
+	h.clock.Advance(time.Second)
+	time.Sleep(100 * time.Millisecond) // a push would have gone by now
+	if got := n.got(); len(got) != 0 {
+		t.Errorf("a stranger's ban was pushed: %v", got)
+	}
+	if !strings.Contains(h.logs.String(), `msg="ssh: banned an address" from=127.0.0.1 for=15m0s after="5 connections that offered no key" yours=false`) {
+		t.Errorf("the log:\n%s", h.logs.String())
+	}
+}
+
+// An address that offered a key that is let in could be the owner's (a Mac whose agent is not
+// loaded, say): its ban is pushed, with the command as the owner types it, read from
+// ssh-host.json. `devbox ssh unban` writes ssh-unban.json; the gateway lifts the ban at its next
+// look at the config files. A ban that came after the request stands. The phone is told once a
+// day for the address.
+func TestABanOfAnAddressThatCouldBeYoursIsPushedAndLiftedWhenAsked(t *testing.T) {
+	n := newNtfy(t)
+	h := start(t, withFakeClock(), withNtfy(n), withHouse("192.0.2.1"))
+	h.writeFile(filepath.Join(h.configDir, "ssh-host.json"), readContract(t, "ssh-host.embedded.json"), 0o644)
+	h.probe(h.pair().PublicKey())
+	h.banFrom()
 	eventually(t, "the push", func() bool { return len(n.got()) == 1 })
-	if got := n.got()[0]; !strings.Contains(got, "Title: SSH: banned 127.0.0.1") || !strings.Contains(got, "after 5 connections that offered no key. If it is yours, on the server: devbox ssh unban 127.0.0.1") {
+	if got := n.got()[0]; !strings.Contains(got, "Title: SSH: banned 127.0.0.1") ||
+		!strings.Contains(got, "after 5 connections that offered no key. A key that is let in came from it before. If it is yours, on the server: moi devbox ssh unban 127.0.0.1") {
 		t.Errorf("the push: %s", got)
+	}
+	if strings.Contains(n.got()[0], ": devbox ssh") {
+		t.Errorf("a bare devbox command under moi: %s", n.got()[0])
+	}
+	if stats := h.status().SSH; stats.YoursBans != 1 || !stats.BannedAddresses[0].Yours {
+		t.Errorf("the ban: %+v", stats)
 	}
 	unban := func(at time.Time) {
 		h.writeFile(filepath.Join(h.configDir, "ssh-unban.json"), fmt.Sprintf(`{"v":1,"unban":[{"address":"127.0.0.1","at":%d}]}`, at.UnixMilli()), 0o644)
@@ -292,7 +341,7 @@ func TestABanIsPushedAndLiftedWhenAsked(t *testing.T) {
 	}
 	// Banned again: an older request does not lift it, and the phone is not told twice a day.
 	asked := h.clock.Now()
-	ban()
+	h.banFrom()
 	unban(asked)
 	h.clock.Advance(time.Second)
 	time.Sleep(100 * time.Millisecond) // several of the gateway's looks at its files
@@ -301,6 +350,24 @@ func TestABanIsPushedAndLiftedWhenAsked(t *testing.T) {
 	}
 	if len(n.got()) != 1 {
 		t.Errorf("pushed again: %v", n.got())
+	}
+}
+
+// An address a key logged in from is not banned at all, so nothing is pushed or counted.
+func TestAnAddressAKeyLoggedInFromIsNeitherBannedNorPushed(t *testing.T) {
+	n := newNtfy(t)
+	h := start(t, withFakeClock(), withNtfy(n), withHouse("192.0.2.1"))
+	_ = h.mustSSH(h.pair()).Close()
+	for range 5 {
+		h.clock.Advance(7 * time.Second)
+		h.passwordTry(vmUser)
+	}
+	h.failuresAre(5)
+	if stats := h.status().SSH; stats.Banned != 0 || stats.Bans != 0 {
+		t.Errorf("an address a key logged in from: %+v", stats)
+	}
+	if got := n.got(); len(got) != 0 {
+		t.Errorf("pushed: %v", got)
 	}
 }
 

@@ -94,6 +94,10 @@ The gateway sends two more from the host, about the VM itself ([sleep-and-wake.m
 | Programs without an agent at work have kept the VM awake for `alerts.awake` (2 h), again after `alerts.awake_again` (6 h) | "devbox is still awake: 2 programs are running", and which | default |
 | The VM has not said for 15 minutes whether anything runs | "devbox can't tell if anything is running" | high |
 
+And one about SSH: when the gateway bans an address that could be yours (a key that is let in came from it, or it is on your home network or your tailnet), "SSH: banned …", with the command that lets it in again. Scanners on the internet are banned several times a day; those are not pushed: `devbox status` counts them ("12 addresses banned in 24 h, none of them ever yours").
+
+Every push has a title and a text: a push that would have neither is not sent, and the log says what tried.
+
 The service reads `~/.config/devbox/ntfy.toml` (mode 0600), which `devbox up` copies into the VM when it brings one:
 
 ```toml

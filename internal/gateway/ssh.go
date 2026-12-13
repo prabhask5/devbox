@@ -295,12 +295,18 @@ func (s *sshServer) notLoggedIn(ctx context.Context, source string, tried *login
 		s.g.log.Warn("ssh: did not ban the house's own address", "from", source, "after", after)
 		return
 	}
-	s.guard.ban(source, now, after)
-	s.g.log.Warn("ssh: banned an address", "from", source, "for", sshBanFor.String(), "after", after)
+	yours := s.guard.ban(source, now, after, s.trust.inRange(source))
+	if !yours {
+		// A stranger: counted for the status, not pushed (sshguard.go).
+		s.g.log.Info("ssh: banned an address", "from", source, "for", sshBanFor.String(), "after", after, "yours", false)
+		return
+	}
+	s.g.log.Warn("ssh: banned an address", "from", source, "for", sshBanFor.String(), "after", after, "yours", true)
 	s.pushBan(source, now, after)
 }
 
-// pushBan tells the owner's phone about a ban, once a day for each address.
+// pushBan tells the owner's phone about a ban of an address that could be theirs, once a day for
+// each address, naming the command as the owner types it (`moi devbox` under moi).
 func (s *sshServer) pushBan(source string, now time.Time, after string) {
 	settings := s.g.settings()
 	if settings == nil || settings.ntfy == nil {
@@ -321,7 +327,7 @@ func (s *sshServer) pushBan(source string, now time.Time, after string) {
 	s.mu.Unlock()
 	s.g.sendPush(settings.ntfy, push{
 		title:    "SSH: banned " + source,
-		body:     fmt.Sprintf("%s may not connect until %s, after %s. If it is yours, on the server: devbox ssh unban %s", source, now.Add(sshBanFor).Local().Format("15:04"), after, source),
+		body:     fmt.Sprintf("%s may not connect until %s, after %s. A key that is let in came from it before. If it is yours, on the server: %s ssh unban %s", source, now.Add(sshBanFor).Local().Format("15:04"), after, s.g.command(), source),
 		priority: 3,
 		tags:     []string{"no_entry"},
 	})

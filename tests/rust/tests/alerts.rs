@@ -208,6 +208,62 @@ fn a_refused_push_says_why() {
     );
 }
 
+/// A notice of a terminal with no session to name it by, as Rex sends one.
+fn notice(title: &str, body: &str) -> String {
+    serde_json::json!({"type": "session_event", "payload": {"event": {"type": "block_event", "payload": {
+        "name": "desktop_notification", "payload": {"title": title, "body": body}}}}})
+    .to_string()
+}
+
+/// Every push devbox builds has a title and a text: a blank one reached the phone with only its
+/// time (2026-12-12), from a notice whose title was only spaces and whose session had no name.
+#[test]
+fn every_push_has_a_title_and_a_text_even_from_an_empty_notice() {
+    let mut watcher = Watcher::new(rules());
+    let mut pushed = Vec::new();
+    for (title, body) in [("", ""), ("   ", "\n"), ("Build finished", ""), ("", "make: done")] {
+        pushed.extend(watcher.feed(&notice(title, body), Duration::from_secs(0)));
+    }
+    // a session named by spaces, and an agent's states without a message
+    let named = r#"{"type":"session_created","payload":{"session":{"session_id":"session:01FAKEblank","label":"  "}}}"#;
+    pushed.extend(watcher.feed(named, Duration::from_secs(1)));
+    for (state, at) in [("working", 2), ("blocked", 3), ("working", 4), ("done", 400)] {
+        let line = serde_json::json!({"type": "session_event", "payload": {"session_id": "session:01FAKEblank", "event": {
+            "type": "block_event", "payload": {"block_id": "block:01FAKEblank", "name": "program_status_changed",
+            "payload": {"id": "", "record": {"state": state, "app": "", "msg": "  "}}}}}})
+        .to_string();
+        pushed.extend(watcher.feed(&line, Duration::from_secs(at)));
+    }
+    assert_eq!(pushed.len(), 6, "{pushed:?}");
+    for message in &pushed {
+        assert!(
+            !message.title.trim().is_empty() && !message.body.trim().is_empty(),
+            "a blank push: {message:?}"
+        );
+    }
+    assert_eq!(
+        (pushed[0].title.as_str(), pushed[0].body.as_str()),
+        ("Notification", "from a terminal of the VM")
+    );
+}
+
+/// The sender refuses a push without a title or a text, sends nothing, and says who built it.
+#[test]
+fn a_blank_push_is_refused_and_nothing_is_sent() {
+    let (system, calls) = curl(0);
+    for (title, body) in [("", "Ready in ~10 s"), ("devbox is ready", ""), (" ", "\n")] {
+        let error = ntfy::publish(&system, &settings(), &Message::new(title, body)).unwrap_err();
+        let said = error.to_string();
+        assert!(
+            said.starts_with(
+                "refused a push without a title or a text, from tests/rust/tests/alerts.rs:"
+            ),
+            "{said}"
+        );
+    }
+    assert!(calls.lock().unwrap().is_empty(), "nothing goes to ntfy");
+}
+
 #[test]
 fn following_pushes_as_events_come_and_opens_them_again_when_they_end() {
     let (system, calls) = curl(0);
