@@ -321,31 +321,34 @@ fn the_first_up_asks_for_every_setting_before_the_plan() {
     );
 }
 
-/// On a host that is set up, `up` shows what is set on one line: a name changes that one,
-/// Enter goes on. With `--yes` and for a dry run nothing is asked.
+/// On a host that is set up, `up` says what is set on one line and asks nothing about it: a flag
+/// changes one. (On a real server it asked "Set: … Enter goes on" at every run, with nothing to
+/// change.)
 #[test]
-fn a_later_up_shows_what_is_set_and_changes_what_is_named() {
+fn a_later_up_says_what_is_set_and_asks_only_for_what_is_missing() {
     let system = dokploy();
     setup::up(&system, &fresh(), &mut Yes).unwrap();
     let before = system.files();
-    let screen = Screen::answering(&[
-        "colour",                      // not a setting
-        "dotfiles",                    // the one to change
-        "git@github.com:dev/dotfiles", // its new value
-        "",                            // go on
-        "",                            // no GitHub token
-        "n",                           // the plan is not applied
-    ]);
+    // Only the GitHub token, which is missing, is asked; there is nothing to apply.
+    let screen = Screen::answering(&[""]);
     up_on(&system, &screen, UpOptions::default());
     let said = screen.is("up-later-run.txt");
-    assert!(said.contains("+ clone git@github.com:dev/dotfiles into ~/dotfiles"), "{said}");
+    assert!(
+        said.starts_with("Set: domain example.com · user dev · dotfiles none. `devbox up` with --domain, --user, --dotfiles changes one.\n"),
+        "{said}"
+    );
     assert_eq!(system.files(), before);
 
-    // Enter alone: nothing is changed, and nothing is left to apply.
-    let screen = Screen::answering(&["", ""]);
-    let done = up_on(&system, &screen, UpOptions::default());
-    assert_eq!(done, commands::Done { code: 0, changed: false });
-    assert!(screen.answers.borrow().is_empty());
+    // A flag changes one, and the plan shows it.
+    let screen = Screen::answering(&["", "n"]);
+    let options = UpOptions {
+        dotfiles: Some("git@github.com:dev/dotfiles".to_owned()),
+        ..UpOptions::default()
+    };
+    up_on(&system, &screen, options);
+    let said = String::from_utf8(screen.shown.borrow().clone()).unwrap();
+    assert!(said.contains("+ clone git@github.com:dev/dotfiles into ~/dotfiles"), "{said}");
+    assert_eq!(system.files(), before);
 
     // --yes and --dry-run ask nothing at all.
     for flags in [

@@ -239,7 +239,7 @@ fn a_fresh_host_is_set_up_and_a_second_run_changes_nothing() {
     args.push("--yes");
     let (code, out, err) = devbox(&system, &args);
     assert_eq!((code, err.as_str()), (ExitCode::SUCCESS, ""), "{out}");
-    assert!(out.contains("\nDone.\n\nYour devbox\n\n  Editor   https://code.example.com\n  SSH      devbox.example.com\n  Repos    not cloned or synced: there is no GitHub token. `sudo devbox up` on a terminal asks for one\n\n  A phone or a computer   sudo devbox pair   a QR code to scan, or one block to paste: its key goes in by itself\n\n  The VM, in the Rex app: add a server\n    Host  devbox.example.com    Port  22    User  dev\n\nsent a test push to https://ntfy.sh\n\nPushes to your phone go through ntfy. In the ntfy app, subscribe to:\n\n  https://ntfy.sh/devbox-"), "{out}");
+    assert!(out.contains("\nDone.\n\nYour devbox\n\n  Editor   https://code.example.com\n  SSH      devbox.example.com\n  Repos    not cloned or synced: there is no GitHub token. `devbox up` on a terminal asks for one\n\n  A phone or a computer   `devbox pair`   a QR code to scan, or one block to paste: its key goes in by itself\n\n  The VM, in the Rex app: add a server\n    Host  devbox.example.com    Port  22    User  dev\n\nsent a test push to https://ntfy.sh\n\nPushes to your phone go through ntfy. In the ntfy app, subscribe to:\n\n  https://ntfy.sh/devbox-"), "{out}");
 
     // The instance, exactly as asked of Incus.
     let created = system.incus(|incus| incus.instances["devbox"].created_from.clone());
@@ -1838,7 +1838,7 @@ fn without_a_github_token_up_asks_for_one() {
     assert_eq!((code, err.as_str()), (ExitCode::SUCCESS, ""), "{out}");
     assert_eq!(asked(&skipped), 1);
     assert!(!skipped.files().contains_key("/etc/devbox/github-token"));
-    assert!(out.contains("\n  Repos    not cloned or synced: there is no GitHub token. `sudo devbox up` on a terminal asks for one\n"), "{out}");
+    assert!(out.contains("\n  Repos    not cloned or synced: there is no GitHub token. `devbox up` on a terminal asks for one\n"), "{out}");
 }
 
 /// A token that is not enough for pull requests is asked for again, with why; the new one is

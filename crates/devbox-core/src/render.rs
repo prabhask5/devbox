@@ -56,7 +56,8 @@ pub fn plan(plan: &Plan) -> String {
 }
 
 /// What is said of an `up` after its plan: that it was done and how to reach the devbox, or
-/// that nothing was changed.
+/// that nothing was changed. Commands are in backquotes and without `sudo` (devbox raises itself),
+/// so that an embedder writes them as its owner types them ([`retyped`]).
 #[must_use]
 pub fn outcome(report: &UpReport) -> String {
     let mut reach = format!(
@@ -64,10 +65,10 @@ pub fn outcome(report: &UpReport) -> String {
         report.code_host, report.ssh_host
     );
     if !report.plan.repo_sync {
-        reach.push_str("  Repos    not cloned or synced: there is no GitHub token. `sudo devbox up` on a terminal asks for one\n");
+        reach.push_str("  Repos    not cloned or synced: there is no GitHub token. `devbox up` on a terminal asks for one\n");
     }
     reach.push_str(
-        "\n  A phone or a computer   sudo devbox pair   a QR code to scan, or one block to paste: its key goes in by itself\n",
+        "\n  A phone or a computer   `devbox pair`   a QR code to scan, or one block to paste: its key goes in by itself\n",
     );
     reach.push_str(&rex_entries(
         &report.plan.desired.config,
@@ -83,6 +84,16 @@ pub fn outcome(report: &UpReport) -> String {
         }
         Outcome::Applied => format!("\nDone.\n\n{reach}"),
     }
+}
+
+/// `text` with each command in backquotes as the owner types it: `` `devbox pair` `` becomes
+/// `` `moi devbox pair` `` when `program` is `moi devbox`.
+#[must_use]
+pub fn retyped(text: &str, program: &str) -> String {
+    if program == "devbox" {
+        return text.to_owned();
+    }
+    text.replace("`devbox ", &format!("`{program} "))
 }
 
 /// What to type into the Rex app to add the devbox, and the server itself while the host shell

@@ -356,9 +356,10 @@ fn set_aside(front: &Front<'_>, name: &str, aside: &str, refusal: &str) -> Resul
 
 /// What `up` asks before it plans, at a terminal, where no flag says it: whether to set aside
 /// an instance devbox did not make, then the domain, the user in the VM, the dotfiles and the
-/// size of a new VM. On a first `up` one question after the other; later, one line with what is
-/// set. The answers go into `options`, so the plan shows them.
-fn settle(front: &Front<'_>, options: &mut UpOptions) -> Result<(), Failed> {
+/// size of a new VM. On a first `up` one question after the other; later only what is missing (the
+/// size, when the VM is), after one line that says what is set and the flag that changes each. The
+/// answers go into `options`, so the plan shows them.
+fn settle(front: &Front<'_>, options: &mut UpOptions, out: &mut dyn Write) -> Result<(), Failed> {
     // A host that is not ready is told so by the plan, with everything at once.
     let Ok(found) = setup::found(front.system, options) else { return Ok(()) };
     if let Some(stranger) = &found.stranger {
@@ -432,12 +433,34 @@ fn settle(front: &Front<'_>, options: &mut UpOptions) -> Result<(), Failed> {
     if asked.is_empty() {
         return Ok(());
     }
-    let answers = if found.first {
-        let Some(answers) = ask::each(front.ask, &asked) else { return Ok(()) };
-        answers
+    let asked: Vec<ask::Question> = if found.first {
+        asked
     } else {
-        ask::review(front.ask, &asked)
+        // What is set is said, not asked again: a flag changes it.
+        let set: Vec<String> = asked
+            .iter()
+            .filter(|question| question.name != "size")
+            .map(|question| format!("{} {}", question.name, question.value.unwrap_or("none")))
+            .collect();
+        if !set.is_empty() {
+            let flags: Vec<String> = asked
+                .iter()
+                .filter(|question| question.name != "size")
+                .map(|question| format!("--{}", question.name))
+                .collect();
+            let _ = writeln!(
+                out,
+                "Set: {}. `{program} up` with {} changes one.",
+                set.join(" · "),
+                flags.join(", ")
+            );
+        }
+        asked.into_iter().filter(|question| question.name == "size").collect()
     };
+    if asked.is_empty() {
+        return Ok(());
+    }
+    let Some(answers) = ask::each(front.ask, &asked) else { return Ok(()) };
     // On a later run only what was changed is passed on: naming the dotfiles applies them again.
     for (question, answer) in asked.iter().zip(answers) {
         let Some(answer) =
@@ -549,7 +572,7 @@ pub fn up(
     let first = !system.exists(&options.paths.ntfy());
     // Everything is asked before the plan, so that the plan shows the answers.
     if !flags.dry_run && !flags.yes {
-        settle(front, &mut options)?;
+        settle(front, &mut options, out)?;
         host_shell_questions(front, &mut options);
         // Without a GitHub token the VM syncs no repositories, and with a weak one agents cannot
         // open every pull request: one is asked for.
@@ -606,7 +629,11 @@ pub fn up(
         }
         Err(error) => return Err(Failed::new(error.to_string())),
     };
-    let _ = write!(out, "{}", ui::current().highlight(&render::outcome(&report)));
+    let _ = write!(
+        out,
+        "{}",
+        ui::current().highlight(&render::retyped(&render::outcome(&report), front.program))
+    );
     // everything is in place even when the public path does not answer yet: the embedder's part
     // (a DNS record, a monitor) is done first, then the failure is reported
     let theirs = extras.applied(&report, out).map_err(|why| Failed::of("up", why))?;
@@ -1096,7 +1123,7 @@ pub fn doctor_fix(front: &Front<'_>, out: &mut dyn Write) -> Result<Done, Failed
 /// A doctor's report with its fixes in the words of the command the owner types (`moi devbox
 /// up` under moi); what `--fix` runs (`run.command`) stays devbox's own.
 fn retyped_text(text: &str, program: &str) -> String {
-    text.replace("`devbox ", &format!("`{program} "))
+    render::retyped(text, program)
 }
 
 fn retyped(report: &setup::DoctorReport, program: &str) -> setup::DoctorReport {
