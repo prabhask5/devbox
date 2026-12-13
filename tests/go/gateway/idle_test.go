@@ -227,6 +227,13 @@ func TestWebSocketTrafficCountsAsActivityOnlyAboveTheThreshold(t *testing.T) {
 		time.Sleep(50 * time.Millisecond) // more than one activity bucket apart
 	}
 	eventually(t, "the idle report", func() bool { return gatewayIdle() == 14*60000 })
+	// A tab opening its socket again (after a wake, on a phone back in signal) is not activity.
+	again, code := h.dialWS(codeHost, "/ws", "Cookie: "+signedCookie(t, h.clock.Now().Add(24*time.Hour)))
+	if code != 101 {
+		t.Fatal(code)
+	}
+	again.echo(t, "ping")
+	never(t, "a socket opened again to count as activity", func() bool { return gatewayIdle() != 14*60000 })
 
 	// Typing and pasting: more than the threshold within a minute is.
 	socket.echo(t, strings.Repeat("x", 5000))

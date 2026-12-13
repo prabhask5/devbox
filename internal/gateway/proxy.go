@@ -176,6 +176,9 @@ func (g *Gateway) serveHTTP(w http.ResponseWriter, r *http.Request) {
 	if countsAsActivity(r) {
 		what := "editor: " + r.Method + " " + pathShown(r.URL.Path)
 		switch {
+		case authed && r.Header.Get("Upgrade") != "":
+			// A tab opening its socket again (after a wake, a lost network) is not someone at
+			// work: what is typed over it is, counted by its frames.
 		case authed:
 			g.markActivity(ActivityEditor, what)
 			if r.ContentLength != 0 {
@@ -347,10 +350,8 @@ func (u *upgradeWriter) Hijack() (net.Conn, *bufio.ReadWriter, error) {
 	}
 	tracked := u.g.track(conn, u.websocket)
 	// Hijacked only after code-server answered 101: it let the client in.
+	// Its opening is not activity, as a reconnecting tab's is not; what is typed over it is.
 	tracked.counts = u.counts
-	if u.counts && !u.authed {
-		u.g.markActivity(ActivityEditor, u.what)
-	}
 	return tracked, buffered, nil
 }
 
