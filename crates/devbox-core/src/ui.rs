@@ -535,6 +535,14 @@ impl Ui {
         self.shared.style
     }
 
+    /// [`Ui::style`] with the terminal's width asked now, through [`Ui::measure`]: a phone turned
+    /// or a window resized is drawn at its new width.
+    #[must_use]
+    pub fn measured(&self) -> Style {
+        let style = self.shared.style;
+        self.lock().measured(style)
+    }
+
     /// Whether the live region is drawn. When it is not, a command prints its plain lines.
     #[must_use]
     pub fn live(&self) -> bool {

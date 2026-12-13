@@ -25,6 +25,7 @@ pub mod sessions;
 pub mod setup;
 pub mod sha256;
 pub mod system;
+pub mod talk;
 pub mod time;
 pub mod tools;
 pub mod ui;
