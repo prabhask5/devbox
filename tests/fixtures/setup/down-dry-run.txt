@@ -16,3 +16,4 @@ and would keep:
   /etc/devbox/authorized_keys: the keys that are let in over SSH
   /etc/devbox/secrets.toml: the wake password's hash
   /etc/devbox/ntfy.toml: where pushes to your phone go
+  /var/lib/devbox/changes.jsonl: every change devbox made here, which `devbox log` shows
