@@ -483,6 +483,7 @@ fn golden(name: &str, actual: &str) {
 }
 
 #[test]
+#[allow(clippy::too_many_lines)] // one list of keys, followed through every change to it
 fn the_owners_keys_are_let_in_once_and_keys_are_listed_added_and_removed() {
     let system = dokploy();
     system.set_now(std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_790_000_000));
