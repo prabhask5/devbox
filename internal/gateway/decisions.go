@@ -199,8 +199,9 @@ type SleepAnswer struct {
 	Why   string `json:"why,omitempty"`
 }
 
-// askedToSleep puts the VM to sleep as `devbox sleep` asked, once per request.
-func (g *Gateway) askedToSleep(request SleepRequest) {
+// askedToSleep puts the VM to sleep as `devbox sleep` asked, once per request. A request from
+// the VM (fromVM) is answered there, before the VM freezes: `devbox sleep` waits for it.
+func (g *Gateway) askedToSleep(request SleepRequest, fromVM bool) {
 	g.mu.Lock()
 	if g.sleepAsked != nil && g.sleepAsked.at == request.At {
 		g.mu.Unlock()
@@ -213,6 +214,9 @@ func (g *Gateway) askedToSleep(request SleepRequest) {
 		g.decide(DecisionRefused, "you asked for a sleep, and it was not tried: "+why)
 		g.publishLocked()
 		g.mu.Unlock()
+		if fromVM {
+			g.answerVM(request.At, "Not asleep: the gateway did not try, because "+why+".", false)
+		}
 	}
 	switch {
 	case g.vm != VMRunning:
@@ -227,7 +231,11 @@ func (g *Gateway) askedToSleep(request SleepRequest) {
 	}
 	ask.state = "sleeping"
 	g.publishLocked()
+	began := g.now()
 	g.mu.Unlock()
+	if fromVM {
+		g.answerVM(request.At, "The gateway began the sleep at "+began.UTC().Format("15:04:05")+" UTC: its maintenance first when it is due, then this terminal freezes.", true)
+	}
 	// Without --if-idle, `devbox sleep` has listed what runs and the owner said to sleep: force.
 	g.sleep("put to sleep by you", "you", true, request.Force || !request.IfIdle)
 }
@@ -253,5 +261,5 @@ func (g *Gateway) readSleepRequest() {
 	if g.now().Sub(time.UnixMilli(request.At)) > 5*time.Minute {
 		return
 	}
-	g.askedToSleep(request)
+	g.askedToSleep(request, false)
 }

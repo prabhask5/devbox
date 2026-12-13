@@ -936,7 +936,8 @@ fn a_day_awake_without_a_sync_that_succeeded_is_a_problem_the_gateway_is_told() 
 
 /// `devbox sleep` in the VM: it says first that this terminal freezes too, stops for what keeps
 /// the VM awake (`--if-idle`; nobody to answer is "not now"), and with `--yes` hands the request
-/// to the gateway in `devbox busy --json`, which it reads every minute.
+/// to the gateway in `devbox busy --json`, pokes the gateway (`devbox nudge`), and prints its
+/// answer; a gateway that does not answer in 10 s reads it at its next look.
 #[test]
 fn devbox_sleep_in_the_vm_asks_the_gateway_through_busy() {
     let system = vm();
@@ -966,18 +967,96 @@ fn devbox_sleep_in_the_vm_asks_the_gateway_through_busy() {
     assert!(out.ends_with("Not now: nothing was changed.\n"), "{out}");
     assert!(busy_at(&system, 3600 + 900).get("sleep_request").is_none());
 
+    let state = format!("{HOME}/.local/state/devbox");
     let (code, out, err) = sleep(&["--yes"]);
     assert_eq!((code, err.as_str()), (ExitCode::SUCCESS, ""), "{out}");
     assert!(out.starts_with(freezes), "{out}");
-    assert!(out.ends_with("Asked the gateway: it asks the VM what runs every 15 seconds, and the sleep begins then.\n"), "{out}");
+    assert!(out.ends_with("Asked the gateway, which has not answered in 10 s: it reads the request when it next asks the VM what runs, within 15 seconds, and the sleep begins then.\n"), "{out}");
+    assert!(system.text(&format!("{state}/nudge")).is_some(), "the gateway is poked");
     let found = busy_at(&system, 3600 + 900);
     let request = &found["sleep_request"];
     assert_eq!(request["v"], 1, "{found}");
     assert_eq!(request["force"], true);
     assert_eq!(request["if_idle"], false);
+    // The gateway, poked, answers the request it read: what it says is printed at once.
+    let gateway_state = state.clone();
+    system.meanwhile(move |system| {
+        let Some(request) = system.text(&format!("{gateway_state}/sleep-request.json")) else { return };
+        let at = serde_json::from_str::<serde_json::Value>(&request).unwrap()["at"].clone();
+        let answer = serde_json::json!({"at": at, "text": "The gateway began the sleep at 21:40:12 UTC: its maintenance first when it is due, then this terminal freezes.", "began": true});
+        system.put(&format!("{gateway_state}/gateway-answer.json"), format!("{answer}\n"));
+    });
+    let began = system.monotonic();
+    let (code, out, _) = sleep(&["--yes"]);
+    assert_eq!(code, ExitCode::SUCCESS, "{out}");
+    assert!(out.ends_with("\nThe gateway began the sleep at 21:40:12 UTC: its maintenance first when it is due, then this terminal freezes.\n"), "{out}");
+    assert!(
+        system.monotonic().saturating_sub(began) < std::time::Duration::from_secs(1),
+        "answered at once"
+    );
+
     // A request is for now: after five minutes the gateway is not handed it.
     system.set_now(system.now() + std::time::Duration::from_secs(301));
     assert!(busy_at(&system, 3600 + 1201).get("sleep_request").is_none());
+}
+
+/// `devbox nudge --wait` answers within a tenth of a second of a poke, one made between two waits
+/// too (`--after`), and says `quiet` when none came in time; what asks the gateway for something
+/// in the VM pokes it (`devbox awake keep`, here).
+#[test]
+fn a_poke_in_the_vm_answers_the_gateways_wait_at_once() {
+    let system = vm();
+    let run = |args: &[&str]| {
+        let (mut out, mut err) = (Vec::new(), Vec::new());
+        let code = devbox_cli::run_on(&system, args.iter().copied(), &mut out, &mut err);
+        (code, String::from_utf8(out).unwrap() + &String::from_utf8(err).unwrap())
+    };
+    let (code, out) = run(&["devbox", "nudge", "--wait", "2"]);
+    assert_eq!((code, out.as_str()), (ExitCode::SUCCESS, "quiet\n"));
+
+    let poked = std::sync::atomic::AtomicBool::new(false);
+    let poked = std::sync::Arc::new(poked);
+    let once = poked.clone();
+    system.meanwhile(move |system| {
+        if !once.swap(true, std::sync::atomic::Ordering::SeqCst) {
+            let _ =
+                devbox_cli::run_on(system, ["devbox", "nudge"], &mut Vec::new(), &mut Vec::new());
+        }
+    });
+    let began = system.monotonic();
+    let (code, out) = run(&["devbox", "nudge", "--wait", "300"]);
+    assert_eq!(code, ExitCode::SUCCESS, "{out}");
+    let stamp =
+        out.strip_prefix("nudged ").and_then(|s| s.strip_suffix('\n')).expect(&out).to_owned();
+    assert!(
+        system.monotonic().saturating_sub(began) <= std::time::Duration::from_millis(200),
+        "at once"
+    );
+
+    // Poked again before the gateway waits again: the next wait, after what it was told, answers at once.
+    let _ = run(&["devbox", "nudge"]);
+    let began = system.monotonic();
+    let (_, out) = run(&["devbox", "nudge", "--wait", "300", "--after", &stamp]);
+    assert!(out.starts_with("nudged ") && out != format!("nudged {stamp}\n"), "{out}");
+    assert_eq!(system.monotonic(), began, "without waiting");
+
+    // `devbox awake keep` pokes it.
+    agent(&system, &[], &[(1160, &["node", "vite"])]);
+    let before = system.text(&format!("{HOME}/.local/state/devbox/nudge"));
+    let (_, listed) = run(&["devbox", "awake", "--lines"]);
+    let id = listed
+        .lines()
+        .next()
+        .and_then(|l| l.split('\t').next())
+        .expect(&listed)
+        .to_owned();
+    let (code, out) = run(&["devbox", "awake", "keep", &id]);
+    assert_eq!(code, ExitCode::SUCCESS, "{out}");
+    assert_ne!(
+        system.text(&format!("{HOME}/.local/state/devbox/nudge")),
+        before,
+        "awake keep pokes the gateway"
+    );
 }
 
 const CLOSED: &str = "01a26005-0000-7000-8000-00000000c105";

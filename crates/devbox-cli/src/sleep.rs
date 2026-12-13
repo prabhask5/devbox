@@ -1,6 +1,8 @@
-//! `devbox sleep` in the VM: the gateway is asked through `devbox busy --json`, which it reads
-//! every minute (`sleep_request`), since nothing in the VM can reach it otherwise. What would be
-//! frozen is listed and asked about first, as on the host (`devbox_core::commands::sleep`).
+//! `devbox sleep` in the VM: the request is written where `devbox busy --json` hands it to the
+//! gateway (`sleep_request`), and the gateway is poked ([`crate::nudge`]), so that it asks
+//! `devbox busy` at once and answers within seconds; the answer is printed. A gateway older than
+//! the poke reads the request at its next look, within 15 seconds. What would be frozen is listed
+//! and asked about first, as on the host (`devbox_core::commands::sleep`).
 
 use std::fmt::Write as _;
 use std::io::Write;
@@ -20,6 +22,9 @@ const FRESH_MS: i64 = 5 * 60 * 1000;
 
 /// Exit code when the VM is not put to sleep: not now, or `--if-idle` found something.
 const NOT_ASLEEP: u8 = 1;
+
+/// How long `devbox sleep` waits for the gateway's answer.
+const ANSWER_WAIT: std::time::Duration = std::time::Duration::from_secs(10);
 
 /// The request to hand to the gateway in `devbox busy --json`, while it is fresh.
 #[must_use]
@@ -98,9 +103,22 @@ pub fn run(
         let _ = writeln!(stderr, "devbox: the request could not be written: {error}");
         return ExitCode::from(crate::EXIT_FAILED);
     }
+    crate::nudge::poke(system, &options.state_dir);
+    let began = system.monotonic();
+    loop {
+        if let Some((text, asleep)) = crate::nudge::answered(system, &options.state_dir, at) {
+            let _ = writeln!(stdout, "{text}");
+            return if asleep { ExitCode::SUCCESS } else { ExitCode::from(NOT_ASLEEP) };
+        }
+        if system.monotonic().saturating_sub(began) >= ANSWER_WAIT {
+            break;
+        }
+        system.sleep(std::time::Duration::from_millis(100));
+    }
     let _ = writeln!(
         stdout,
-        "Asked the gateway: it asks the VM what runs every 15 seconds, and the sleep begins then."
+        "Asked the gateway, which has not answered in {} s: it reads the request when it next asks the VM what runs, within 15 seconds, and the sleep begins then.",
+        ANSWER_WAIT.as_secs()
     );
     ExitCode::SUCCESS
 }

@@ -16,6 +16,7 @@ pub mod docker_proxy;
 pub mod elevate;
 pub mod leftovers;
 pub mod maintain;
+pub mod nudge;
 pub mod sleep;
 pub mod wake;
 
@@ -217,6 +218,20 @@ enum Command {
     Session {
         #[command(subcommand)]
         command: SessionCommand,
+    },
+    /// In the VM: how the VM reaches the gateway at once. The gateway keeps `--wait` waiting;
+    /// what asks it for something pokes it
+    #[command(hide = true)]
+    Nudge {
+        /// Wait this many seconds at most for a poke
+        #[arg(long, value_name = "SECONDS")]
+        wait: Option<u64>,
+        /// The poke the gateway was told last: one since answers at once
+        #[arg(long, value_name = "STAMP", requires = "wait")]
+        after: Option<String>,
+        /// Keep the gateway's answer to a sleep the VM asked for, given on stdin
+        #[arg(long, conflicts_with = "wait")]
+        answer: bool,
     },
     /// In the VM: fetch the kits, install the manifest's tools, and write the machine
     /// instructions, `qa`, the skills and the hooks for every agent
@@ -588,6 +603,7 @@ impl Command {
             | Self::Busy { .. }
             | Self::Clean { .. }
             | Self::Session { .. }
+            | Self::Nudge { .. }
             | Self::Agents { .. }
             | Self::Dotfiles { .. }
             | Self::DockerProxy
@@ -1877,7 +1893,9 @@ fn session_hook(system: &dyn System, agent: &str, event: &str) -> ExitCode {
         let state =
             if event == "working" { busy::AgentState::Working } else { busy::AgentState::Waiting };
         let options = busy_options(system, manifest(system, &mut std::io::sink()).idle);
-        let _ = busy::say(system, &options, state);
+        if busy::say(system, &options, state).unwrap_or(false) {
+            nudge::poke(system, &options.state_dir);
+        }
         return ExitCode::SUCCESS;
     }
     let mut input = Vec::new();
@@ -1885,6 +1903,31 @@ fn session_hook(system: &dyn System, agent: &str, event: &str) -> ExitCode {
         let _ = std::io::stdin().take(1 << 20).read_to_end(&mut input);
     }
     clean::hook(system, agent, event == "end", &input)
+}
+
+/// `devbox nudge`: a poke, a wait for one (`--wait`), or the gateway's answer (`--answer`).
+fn nudge_command(
+    system: &dyn System,
+    (wait, after, answer): (Option<u64>, Option<&str>, bool),
+    stdout: &mut dyn Write,
+    stderr: &mut dyn Write,
+) -> ExitCode {
+    let state_dir = devbox_sync::Options::from_env(system).state_dir;
+    match (wait, answer) {
+        (Some(seconds), _) => {
+            nudge::wait(system, &state_dir, std::time::Duration::from_secs(seconds), after, stdout)
+        }
+        (None, true) => {
+            use std::io::Read;
+            let mut input = Vec::new();
+            let _ = std::io::stdin().take(64 << 10).read_to_end(&mut input);
+            nudge::answer(system, &state_dir, &input, stderr)
+        }
+        (None, false) => {
+            nudge::poke(system, &state_dir);
+            ExitCode::SUCCESS
+        }
+    }
 }
 
 fn dispatch(
@@ -1921,6 +1964,9 @@ fn dispatch(
             let manifest = manifest(system, stderr);
             let asked = clean::Asked { dry_run, worktrees, auto, tight, json, keep };
             clean::run(system, &manifest, &asked, stdout, stderr)
+        }
+        Command::Nudge { wait, after, answer } => {
+            nudge_command(system, (wait, after.as_deref(), answer), stdout, stderr)
         }
         Command::Session { command: SessionCommand::Env } => clean::env(system, stdout),
         Command::Session { command: SessionCommand::Hook { agent, event } } => {

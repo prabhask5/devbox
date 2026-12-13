@@ -36,6 +36,7 @@ type Timings struct {
 	OverIdleBy    time.Duration // staying awake this long past the idle limit is a problem
 	RexTimeout    time.Duration // for the Rex server in the VM to answer during a wake
 	BusyPoll      time.Duration // between asking the VM whether it is busy, while it runs
+	NudgeWait     time.Duration // the longest `devbox nudge --wait` waits in the VM for a poke
 	BusyFailedFor time.Duration // a VM that has not said this long whether it is busy is a problem
 	PushTimeout   time.Duration // for one push to ntfy
 	PoolPoll      time.Duration // between looks at how full the VM's storage pool is
@@ -65,6 +66,7 @@ func DefaultTimings() Timings {
 		OverIdleBy:      10 * time.Minute,
 		RexTimeout:      60 * time.Second,
 		BusyPoll:        15 * time.Second,
+		NudgeWait:       5 * time.Minute,
 		BusyFailedFor:   15 * time.Minute,
 		PushTimeout:     15 * time.Second,
 		PoolPoll:        5 * time.Minute,
@@ -231,7 +233,7 @@ func (g *Gateway) Run(ctx context.Context) error {
 		g.sshd.Store(sshd)
 		sshd.refreshTrust(ctx)
 	}
-	loops := []func(context.Context){g.pollLoop, g.configLoop, g.minuteLoop}
+	loops := []func(context.Context){g.pollLoop, g.configLoop, g.minuteLoop, g.heedLoop}
 	if g.opt.SSH != nil {
 		loops = append(loops, g.sshLoop)
 	}

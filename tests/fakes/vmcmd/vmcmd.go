@@ -43,6 +43,12 @@ func Install(s *sshd.Server, ran func(string)) error {
 		return 0
 	})
 	s.Program(".local/bin/devbox", func(args []string, _ io.Reader, stdout, stderr io.Writer) uint32 {
+		if args[0] == "nudge" {
+			// As a devbox older than the poke answers: the gateway then asks no more until the
+			// next wake. A test of the poke installs its own (see TestASleepAskedInTheVM…).
+			_, _ = io.WriteString(stderr, "devbox: unknown command nudge\n")
+			return 2
+		}
 		record("devbox " + strings.Join(args, " "))
 		switch args[0] {
 		case "busy":

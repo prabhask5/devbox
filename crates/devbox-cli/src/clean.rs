@@ -107,6 +107,9 @@ pub fn run(
         sessions::clean(system, &options(system, manifest, asked.dry_run, asked.auto, asked.tight));
     // A closed terminal's leftovers: what is due stops now, and what is not yet is shown.
     let (stopping, stopped, staying) = leftovers(system, manifest, &home, asked.dry_run);
+    if !stopped.is_empty() {
+        crate::nudge::poke(system, &devbox_sync::Options::from_env(system).state_dir);
+    }
     if asked.json {
         let _ = writeln!(stdout, "{}", serde_json::to_string(&report).unwrap_or_default());
     } else {

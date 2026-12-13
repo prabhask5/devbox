@@ -137,6 +137,7 @@ pub fn run(
         }
         Some(Action::Keep { id, undo }) => match busy::keep(system, options, id, !undo) {
             Ok(true) => {
+                crate::nudge::poke(system, &options.state_dir);
                 let what = if *undo {
                     "Alerts about it are on again"
                 } else {
@@ -179,6 +180,9 @@ pub fn run(
             }
             if *leftovers && stopped == 0 && code == ExitCode::SUCCESS {
                 let _ = writeln!(stdout, "nothing to stop");
+            }
+            if stopped > 0 {
+                crate::nudge::poke(system, &options.state_dir);
             }
             code
         }
