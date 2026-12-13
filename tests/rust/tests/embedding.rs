@@ -357,7 +357,7 @@ fn what_the_cli_prints_is_what_the_renderers_return_byte_for_byte() {
 
     let dry = UpOptions { dry_run: true, ..UpOptions::default() };
     let plan = setup::up(&system, &dry, &mut Yes).unwrap();
-    assert_eq!(devbox(&system, &["up", "--dry-run"]).1, render::human(&plan));
+    assert_eq!(devbox(&system, &["up", "--dry-run"]).1, render::up_steps(&plan));
 
     // Passwords are changed through the same kind of function.
     let options = PasswordOptions {
@@ -523,12 +523,19 @@ fn the_owners_keys_are_let_in_once_and_keys_are_listed_added_and_removed() {
     system.put("/home/dev/desk.pub", "ssh-ed25519 AAAAdeskFAKEFAKE dev@desk\n");
     let (code, out, _) = ssh(&["keys", "add", "/home/dev/desk.pub"]);
     assert_eq!(code, ExitCode::SUCCESS, "{out}");
-    assert_eq!(
-        out,
-        "Added dev@desk (ED25519 SHA256:deskFAKEFAKE). It can log in now: ssh devbox\n"
+    assert!(
+        out.starts_with(
+            "Added dev@desk (ED25519 SHA256:deskFAKEFAKE). It can log in now: ssh devbox\n\nWhat changed in this run (1 change):\n"
+        ),
+        "{out}"
     );
     let (_, out, _) = ssh(&["keys", "add", "ssh-ed25519 AAAAdeskFAKEFAKE", "--name", "desk"]);
-    assert_eq!(out, "That key was there already; it is now named desk (SHA256:deskFAKEFAKE).\n");
+    assert!(
+        out.starts_with(
+            "That key was there already; it is now named desk (SHA256:deskFAKEFAKE).\n\nWhat changed in this run (1 change):\n"
+        ),
+        "{out}"
+    );
     assert!(
         system
             .text(keys)
@@ -562,9 +569,11 @@ fn the_owners_keys_are_let_in_once_and_keys_are_listed_added_and_removed() {
 
     // Removed by name or by fingerprint.
     let (_, out, _) = ssh(&["keys", "remove", "Ada's MacBook Pro"]);
-    assert_eq!(
-        out,
-        "Removed Ada's MacBook Pro (ED25519 SHA256:laptopFAKEFAKEFAKE). Connections that came in with it are closed within two seconds.\n"
+    assert!(
+        out.starts_with(
+            "Removed Ada's MacBook Pro (ED25519 SHA256:laptopFAKEFAKEFAKE). Connections that came in with it are closed within two seconds.\n\nWhat changed in this run (1 change):\n"
+        ),
+        "{out}"
     );
     let (code, _, _) = ssh(&["keys", "remove", "SHA256:serverFAKEFAKE"]);
     assert_eq!(code, ExitCode::SUCCESS);

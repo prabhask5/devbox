@@ -172,7 +172,14 @@ fn moi_drives_up_status_doctor_and_down_through_its_own_host() {
     let dry = UpOptions { dry_run: true, wake_password: None, ..options.clone() };
     let planned = setup::up(&system, &dry, &mut Yes).unwrap();
     assert_eq!(planned.outcome, Outcome::Planned);
-    assert_eq!(render::human(&planned), golden("plan-fresh.txt"));
+    // devbox draws the router as numbered steps; moi gets the plan's lines, which it reads by
+    // `router::FORWARD_BEGINS` to put its own UPnP step in their place.
+    assert_eq!(render::up_steps(&planned), golden("plan-fresh.txt"));
+    let lines = render::human(&planned);
+    assert!(
+        lines.contains(&format!("left to you: {}", devbox_core::router::FORWARD_BEGINS)),
+        "{lines}"
+    );
     assert_eq!(moi.machine.files(), before);
 
     // For real, through moi's host: files with their modes and owners, the VM in Incus.

@@ -818,7 +818,7 @@ impl Place {
 pub struct Change {
     /// Where it happened.
     pub place: Place,
-    /// The thing changed, by its own name: "DNS record *.example.com", "monitor cestmoi: dozzle".
+    /// The thing changed, by its own name: "DNS record *.example.com", "monitor atlas: dozzle".
     pub what: String,
     /// How it was; `None` when it did not exist.
     pub before: Option<String>,
