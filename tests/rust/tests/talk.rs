@@ -141,6 +141,63 @@ fn a_change_says_what_before_after_and_why_and_the_summary_groups_by_place() {
 }
 
 #[test]
+#[should_panic(expected = "shares its Then or If not word for word")]
+fn the_other_way_ends_in_its_own_words() {
+    let first = Steps::new(
+        "Give the token one more permission",
+        "moi tries it again.",
+        "moi says what it lacks.",
+    );
+    let _ = first.instead(Steps::new(
+        "Make a new token",
+        "moi tries it again.",
+        "moi says what it lacks.",
+    ));
+}
+
+#[test]
+fn a_change_belongs_to_the_outer_run_and_was_made_by_the_inner_command() {
+    let record = talk::Record::default();
+    let _run = talk::by("moi devbox up");
+    {
+        let _inner = talk::by("devbox's step: the DNS record");
+        record.keep(
+            Change::new(Place::Server, "unit devbox-gateway.service", "devbox runs its gateway")
+                .after("running"),
+        );
+    }
+    record.add(
+        Change::new(Place::Server, "file /etc/devbox/devbox.toml", "you set it up")
+            .after("written"),
+    );
+    // a change made somewhere else, with who made it said already, keeps its words
+    let mut said = Change::new(Place::Server, "devbox's release", "the timer updated it");
+    said.by = "devbox update".to_owned();
+    record.keep(said);
+    // another run's change is not this run's
+    let mut other = Change::new(Place::Server, "unit other.service", "another job");
+    "the daemon's job daily".clone_into(&mut other.run);
+    record.keep(other);
+    let mine = record.take_by("moi devbox up");
+    let by: Vec<(&str, &str)> = mine.iter().map(|c| (c.run.as_str(), c.by.as_str())).collect();
+    assert_eq!(
+        by,
+        [
+            ("moi devbox up", "devbox's step: the DNS record"),
+            ("moi devbox up", "moi devbox up"),
+            ("moi devbox up", "devbox update"),
+        ]
+    );
+    assert_eq!(record.take().len(), 1, "the other run's change stays kept for its own run");
+    // only who made it is stored
+    let stored = serde_json::to_string(&mine[0]).unwrap();
+    assert!(
+        stored.contains("\"by\":\"devbox's step: the DNS record\"") && !stored.contains("\"run\""),
+        "{stored}"
+    );
+}
+
+#[test]
 fn an_address_in_a_step_stands_on_its_own_line_unbroken() {
     let long = "https://dash.cloudflare.com/profile/api-tokens?permissionGroupKeys=%5B%7B%22key%22%3A%22dns%22%7D%5D";
     let steps =
