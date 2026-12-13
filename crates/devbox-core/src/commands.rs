@@ -46,10 +46,6 @@ impl fmt::Debug for Front<'_> {
 }
 
 impl Front<'_> {
-    fn agreed(&self, question: &str) -> bool {
-        matches!((self.ask)(question, false).unwrap_or_default().trim(), "y" | "Y" | "yes")
-    }
-
     /// A secret from a file (its first line), or asked for twice when `may_ask`.
     fn secret(
         &self,
@@ -197,6 +193,86 @@ impl Write for Typed<'_> {
         self.pass(self.line.len())?;
         self.out.flush()
     }
+}
+
+/// One of devbox's host commands, as an embedder lists it under its own name (`moi devbox …`):
+/// the same help and the same live title as `devbox` gives it, from here alone.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct HostCommand {
+    /// Its name: `up`, `ssh`.
+    pub name: &'static str,
+    /// Its help, one line.
+    pub about: &'static str,
+    /// What it shows while it runs, and why it takes a while ([`ui::Ui::command`]); `None` for a
+    /// command that is quick or keeps the terminal for itself (it asks, or waits on a task of its own).
+    pub activity: Option<(&'static str, Option<&'static str>)>,
+}
+
+/// devbox's host commands, in the order its help lists them. `devbox`'s own help and live titles
+/// are these (`tests/rust/tests/commands.rs` holds it); an embedder lists and shows the same.
+pub const HOST_COMMANDS: &[HostCommand] = &[
+    HostCommand {
+        name: "up",
+        about: "Set up or rebuild everything on this host",
+        activity: Some(("Setting up devbox", None)),
+    },
+    HostCommand {
+        name: "down",
+        about: "Remove what `devbox up` set up on this host; the VM stays unless you ask for it to go",
+        activity: Some(("Taking devbox down", None)),
+    },
+    HostCommand {
+        name: "update",
+        about: "Install the newest release of devbox, set it up, and go back if that fails",
+        activity: Some(("Updating devbox", None)),
+    },
+    HostCommand {
+        name: "status",
+        about: "Show the VM, gateway, routing and health on one screen",
+        activity: Some((
+            "Asking the gateway and Incus how things are",
+            Some("Reading the VM's state, the gateway's health and the release"),
+        )),
+    },
+    HostCommand {
+        name: "sleep",
+        about: "Put the VM to sleep now, its memory saved; the editor or Rex wakes it",
+        activity: None,
+    },
+    HostCommand {
+        name: "doctor",
+        about: "Run every check and print the fix for each failure",
+        activity: Some((
+            "Checking everything devbox depends on",
+            Some("Incus, the VM, the gateway, routing, the firewall and the SSH port, one by one"),
+        )),
+    },
+    HostCommand {
+        name: "pair",
+        about: "Let a phone or a computer in: to the devbox, to this server's shell, or both",
+        activity: None,
+    },
+    HostCommand {
+        name: "ssh",
+        about: "The keys that may log in over SSH, and how SSH stands",
+        activity: None,
+    },
+    HostCommand {
+        name: "ntfy",
+        about: "Where pushes to your phone go: how to subscribe, a test push, a new topic",
+        activity: Some(("Working on phone notifications", None)),
+    },
+    HostCommand {
+        name: "password",
+        about: "Rotate the password that wakes the VM",
+        activity: None,
+    },
+];
+
+/// The host command of that name ([`HOST_COMMANDS`]).
+#[must_use]
+pub fn host_command(name: &str) -> Option<&'static HostCommand> {
+    HOST_COMMANDS.iter().find(|command| command.name == name)
 }
 
 /// A report for people, coloured on a terminal ([`ui::Ui::highlight`]); the same text otherwise.
@@ -419,12 +495,34 @@ fn say_set(program: &str, asked: &[ask::Question], out: &mut dyn Write) {
     );
 }
 
+/// Asks whether to stop the owner's Rex server on the host as well, when the host shell goes.
+fn ask_stop_rex(front: &Front<'_>, user: &str) -> bool {
+    ask::YesNo {
+        subject: &format!("Rex's server for {user} runs on this server"),
+        now: Some("its sessions there go on while it runs"),
+        yes: Some("it is stopped, and its sessions there end"),
+        no: "it keeps running",
+        undo: Some("`rex server install` starts it again"),
+        prompt: "Also stop Rex's server?",
+        enter: false,
+    }
+    .put(front.ask)
+}
+
 /// Asks whether an instance devbox did not make may be set aside; anything but yes stops `up`.
 fn set_aside(front: &Front<'_>, name: &str, aside: &str, refusal: &str) -> Result<(), Failed> {
-    let question = format!(
-        "\nAn instance named {name} is on this host, and devbox did not make it.\n  devbox can set it aside: it is shut down and renamed {aside}, and devbox creates its own {name}.\n  Nothing in it is deleted; `incus start {aside}` starts it again.\nSet {name} aside? [y/N] "
-    );
-    if front.agreed(&question) { Ok(()) } else { Err(Failed::new(refusal.to_owned())) }
+    let question = ask::YesNo {
+        subject: &format!("An instance named {name} is on this host, and devbox did not make it"),
+        now: Some(&format!("{name} is someone else's: devbox does not change it without asking")),
+        yes: Some(&format!(
+            "it is shut down and renamed {aside}, and devbox creates its own {name}; nothing in it is deleted"
+        )),
+        no: "nothing changes, and up stops",
+        undo: Some(&format!("`incus start {aside}` starts it again")),
+        prompt: &format!("Set {name} aside?"),
+        enter: false,
+    };
+    if question.put(front.ask) { Ok(()) } else { Err(Failed::new(refusal.to_owned())) }
 }
 
 /// What `up` asks before it plans, at a terminal, where no flag says it: whether to set aside
@@ -667,7 +765,19 @@ fn up_here(
     }
     let needs_wake = planned.plan.needs_wake_password;
     let changes = planned.changes > 0 || needs_wake || shown.changes > 0;
-    if changes && !flags.yes && !front.agreed("Apply? [y/N] ") {
+    let apply = ask::YesNo {
+        subject: "The plan above",
+        now: None,
+        yes: Some("each change in it is made, and shown as it is done"),
+        no: "nothing changes",
+        undo: Some(&format!(
+            "`{} down` takes away what devbox added; nothing of yours goes",
+            front.program
+        )),
+        prompt: "Apply?",
+        enter: false,
+    };
+    if changes && !flags.yes && !apply.put(front.ask) {
         let _ = writeln!(out, "Nothing was changed.");
         return Ok(Done::NOTHING);
     }
@@ -764,10 +874,7 @@ fn host_shell_questions(front: &Front<'_>, options: &mut UpOptions) {
                 return;
             };
             if rex_installed(system, &account) {
-                options.remove_host_rex = front.agreed(&format!(
-                    "\nAlso stop Rex's server for {} on this server? Its sessions there end; Enter keeps it. [y/N] ",
-                    account.name
-                ));
+                options.remove_host_rex = ask_stop_rex(front, &account.name);
             }
         }
         _ => {}
@@ -794,8 +901,16 @@ fn welcome(front: &Front<'_>, paths: &Paths, yes: bool, out: &mut dyn Write) {
     if yes {
         return;
     }
-    let got = (front.ask)("Did your phone get the test push? [Y/n] ", false);
-    if got.as_deref().is_some_and(|answer| matches!(answer.trim(), "n" | "N" | "no")) {
+    let got = ask::YesNo {
+        subject: "The test push",
+        now: Some("sent to the address above"),
+        yes: Some("setup goes on"),
+        no: "devbox says what to check on the phone",
+        undo: None,
+        prompt: "Did your phone get it?",
+        enter: true,
+    };
+    if !got.put(front.ask) {
         let _ = writeln!(
             out,
             "Check that the ntfy app is subscribed to the address above (on that server), and that notifications are allowed for it in the phone's settings. Then `{program} ntfy test` sends another."
@@ -875,19 +990,24 @@ fn down_here(
                 }
             }
             also = if options.delete_vm {
-                format!(", and delete the VM {name}")
+                format!(", and deletes the VM {name}")
             } else {
-                format!(", and keep the VM {name}")
+                format!(", and keeps the VM {name}")
             };
         }
         if let Some(user) = &listed.host_rex {
-            stop_rex = front
-                .agreed(&format!(
-                    "\nAlso stop Rex's server for {user} on this server? Its sessions there end; Enter keeps it. [y/N] "
-                ))
-                .then(|| user.clone());
+            stop_rex = ask_stop_rex(front, user).then(|| user.clone());
         }
-        if !front.agreed(&format!("Take devbox down{also}? [y/N] ")) {
+        let down = ask::YesNo {
+            subject: "Taking devbox down",
+            now: Some("what is listed above is devbox's on this server"),
+            yes: Some(&format!("devbox removes it{also}")),
+            no: "nothing changes",
+            undo: Some(&format!("`{} up` sets it up again", front.program)),
+            prompt: "Take devbox down?",
+            enter: false,
+        };
+        if !down.put(front.ask) {
             let _ = writeln!(out, "Nothing was changed.");
             return Ok(Done::NOTHING);
         }
@@ -953,7 +1073,25 @@ fn update_here(
             human(&report)
                 .replace("Nothing was changed: run it without --dry-run to update.\n", "")
         );
-        if !front.agreed("Update devbox? [y/N] ") {
+        let from = report.from.clone().unwrap_or_default();
+        let back = format!("`{} update --release {from}` goes back", front.program);
+        let update = ask::YesNo {
+            subject: &format!("devbox {}", report.to),
+            now: Some(&if from.is_empty() {
+                "no release of devbox is installed".to_owned()
+            } else {
+                format!("{from} is installed")
+            }),
+            yes: Some(&format!(
+                "{} is installed and set up; if that fails, the one before comes back",
+                report.to
+            )),
+            no: "nothing changes",
+            undo: (!from.is_empty()).then_some(back.as_str()),
+            prompt: "Update devbox?",
+            enter: false,
+        };
+        if !update.put(front.ask) {
             let _ = writeln!(out, "Nothing was changed.");
             return Ok(Done::NOTHING);
         }
@@ -1324,6 +1462,22 @@ fn checked(
 /// Runs the fixes of `can`: at once those that lose nothing, after a question each the others,
 /// and `devbox up` last, through its own flow. Whether anything changed, and the commands that
 /// ran.
+/// Asks whether to run a fix that needs a decision: the check, what it found, what the fix does.
+fn ask_to_fix(front: &Front<'_>, check: &serde_json::Value, command: &str, place: &str) -> bool {
+    let fix = retyped_text(check["fix"].as_str().unwrap_or_default(), front.program);
+    let detail = check["detail"].as_str().unwrap_or_default().replace('\n', "\n            ");
+    ask::YesNo {
+        subject: check["title"].as_str().unwrap_or_default(),
+        now: Some(&detail),
+        yes: Some(&format!("`{command}` runs {place}: {fix}")),
+        no: "nothing changes, and the check still fails",
+        undo: None,
+        prompt: "Run it now?",
+        enter: false,
+    }
+    .put(front.ask)
+}
+
 fn fix_them(
     front: &Front<'_>,
     options: &StatusOptions,
@@ -1382,15 +1536,7 @@ fn fix_them(
             continue;
         }
         ran.push(command.clone());
-        let question = format!(
-            "\n{}: {}\n  {}\nRun `{}` {} now? [y/N] ",
-            check["title"].as_str().unwrap_or_default(),
-            check["detail"].as_str().unwrap_or_default().replace('\n', "\n  "),
-            retyped_text(check["fix"].as_str().unwrap_or_default(), program),
-            typed(&command),
-            place(check),
-        );
-        if front.agreed(&question) {
+        if ask_to_fix(front, check, &typed(&command), place(check)) {
             changed |= run(check, out);
             executed.push(command);
         }
@@ -1794,17 +1940,23 @@ fn pair_here(
     // The host shell, when this server is to be reached and it is off.
     let mut turn_on = false;
     if reach != Reach::Devbox && !place.host_shell {
-        let question = format!(
-            "\nThis server's shell is off. Turn it on, so that this device reaches a shell on {} as {}? `{program} up --host-shell` shows what it changes first. [Y/n] ",
-            place.server,
-            if place.host_user.is_empty() { "your user" } else { &place.host_user },
-        );
-        turn_on = matches!(
-            (front.ask)(&question, false)
-                .map(|answer| answer.trim().to_ascii_lowercase())
-                .as_deref(),
-            Some("" | "y" | "yes")
-        );
+        let user = if place.host_user.is_empty() { "your user" } else { &place.host_user };
+        let question = ask::YesNo {
+            subject: "This server's shell is off",
+            now: Some(&format!("no device reaches a shell on {} as {user}", place.server)),
+            yes: Some(&format!(
+                "`{program} up --host-shell` turns it on, showing what it changes first, and this device reaches it"
+            )),
+            no: if reach == Reach::Server {
+                "nothing changes, and pairing stops"
+            } else {
+                "the device reaches the devbox only"
+            },
+            undo: Some(&format!("`{program} up --no-host-shell` turns it off")),
+            prompt: "Turn it on?",
+            enter: true,
+        };
+        turn_on = question.put(front.ask);
         if !turn_on {
             if reach == Reach::Server {
                 return Err(Failed::of(

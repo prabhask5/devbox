@@ -544,7 +544,7 @@ fn down_deletes_the_vm_only_when_its_name_is_typed() {
                 &system,
                 "Also delete the VM devbox with everything on it? Type its name, or Enter to keep it: "
             ),
-            asked(&system, "Take devbox down, and delete the VM devbox? [y/N] ")
+            asked(&system, "  If yes:   devbox removes it, and deletes the VM devbox\n")
         ),
         (1, 1)
     );
@@ -561,7 +561,7 @@ fn down_deletes_the_vm_only_when_its_name_is_typed() {
         "{out}"
     );
     assert!(!out.contains("deleted"), "{out}");
-    assert_eq!(asked(&kept, "Take devbox down, and keep the VM devbox? [y/N] "), 1);
+    assert_eq!(asked(&kept, "  If yes:   devbox removes it, and keeps the VM devbox\n"), 1);
     assert_eq!(kept.incus(|incus| incus.instances["devbox"].status.clone()), "Running");
 
     // Something else typed: asked again with why, and after a few times it is kept.
@@ -1368,7 +1368,8 @@ fn doctor_fix_runs_what_loses_nothing_and_asks_before_the_rest() {
     // Docker was asked about, and not restarted.
     let questions = asked.borrow().join("");
     assert!(
-        questions.contains("Run `sudo systemctl restart docker` in the VM now? [y/N] "),
+        questions.contains("  If yes:   `sudo systemctl restart docker` runs in the VM: ")
+            && questions.contains("\nRun it now? [y/N] "),
         "{questions}"
     );
     assert!(!ran.contains("restart docker"), "{ran}");

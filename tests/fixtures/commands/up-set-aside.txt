@@ -1,7 +1,9 @@
 
-An instance named devbox is on this host, and devbox did not make it.
-  devbox can set it aside: it is shut down and renamed devbox-old, and devbox creates its own devbox.
-  Nothing in it is deleted; `incus start devbox-old` starts it again.
+An instance named devbox is on this host, and devbox did not make it
+  Now:      devbox is someone else's: devbox does not change it without asking
+  If yes:   it is shut down and renamed devbox-old, and devbox creates its own devbox; nothing in it is deleted
+  If no:    nothing changes, and up stops
+  Undo:     `incus start devbox-old` starts it again
 Set devbox aside? [y/N] y
 
 1 of 3 · The user in the VM
@@ -80,5 +82,10 @@ GitHub token (not shown; Enter to go on without):
     ask https://code.example.com/__devbox/health through the public path, as a browser would
 
 20 changes.
+
+The plan above
+  If yes:   each change in it is made, and shown as it is done
+  If no:    nothing changes
+  Undo:     `devbox down` takes away what devbox added; nothing of yours goes
 Apply? [y/N] n
 Nothing was changed.

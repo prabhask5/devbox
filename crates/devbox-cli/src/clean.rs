@@ -205,11 +205,16 @@ fn worktrees(
         );
         return ExitCode::from(crate::EXIT_FAILED);
     }
-    let _ = write!(
-        stderr,
-        "Remove these {} worktrees and their branches? Their work is merged; nothing in them is only there. [y/N] ",
-        ready.len()
-    );
+    let question = devbox_core::ask::YesNo {
+        subject: &format!("The {} worktrees above", ready.len()),
+        now: Some("their work is merged: nothing in them is only there"),
+        yes: Some("they are removed, with their branches"),
+        no: "nothing changes",
+        undo: Some("their commits are on the default branch: `git worktree add` makes one again"),
+        prompt: "Remove them?",
+        enter: false,
+    };
+    let _ = write!(stderr, "{}", question.text());
     let _ = stderr.flush();
     let mut answer = String::new();
     let _ = std::io::stdin().read_line(&mut answer);

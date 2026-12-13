@@ -102,5 +102,10 @@ GitHub token (not shown; Enter to go on without):
     ask https://code.example.com/__devbox/health through the public path, as a browser would
 
 19 changes.
+
+The plan above
+  If yes:   each change in it is made, and shown as it is done
+  If no:    nothing changes
+  Undo:     `devbox down` takes away what devbox added; nothing of yours goes
 Apply? [y/N] n
 Nothing was changed.

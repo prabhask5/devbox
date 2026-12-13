@@ -14,6 +14,69 @@ use std::fmt::Write as _;
 /// there to answer.
 pub type Put<'a> = &'a dyn Fn(&str, bool) -> Option<String>;
 
+/// A yes-or-no question, laid out as every question of devbox and moi is:
+///
+/// ```text
+/// An instance named devbox is on this host, and devbox did not make it
+///   Now:      devbox, running, made by someone else
+///   If yes:   it is shut down and renamed devbox-old, and devbox creates its own devbox
+///   If no:    nothing changes, and up stops
+///   Undo:     `incus start devbox-old` starts it again; nothing in it is deleted
+/// Set devbox aside? [y/N]
+/// ```
+///
+/// `Now` says what is there; `If no` is always there; `Undo` names the command.
+#[derive(Clone, Copy, Debug)]
+pub struct YesNo<'a> {
+    /// What it is about: its first line.
+    pub subject: &'a str,
+    /// What is there now.
+    pub now: Option<&'a str>,
+    /// What yes does.
+    pub yes: Option<&'a str>,
+    /// What no does.
+    pub no: &'a str,
+    /// How to undo what yes did.
+    pub undo: Option<&'a str>,
+    /// The question itself: its last line.
+    pub prompt: &'a str,
+    /// What Enter alone answers.
+    pub enter: bool,
+}
+
+impl YesNo<'_> {
+    /// The question as it is put, its hint (`[y/N]`, `[Y/n]`) after it.
+    #[must_use]
+    pub fn text(&self) -> String {
+        let mut text = format!("\n{}\n", self.subject);
+        let mut row = |label: &str, value: &str| {
+            let _ = writeln!(text, "  {label:<10}{value}");
+        };
+        if let Some(now) = self.now {
+            row("Now:", now);
+        }
+        if let Some(yes) = self.yes {
+            row("If yes:", yes);
+        }
+        row("If no:", self.no);
+        if let Some(undo) = self.undo {
+            row("Undo:", undo);
+        }
+        let _ = write!(text, "{} {} ", self.prompt, if self.enter { "[Y/n]" } else { "[y/N]" });
+        text
+    }
+
+    /// Puts it; `true` for yes (or Enter, when Enter is yes), `false` for anything else or nobody.
+    #[must_use]
+    pub fn put(&self, put: Put) -> bool {
+        match put(&self.text(), false).map(|answer| answer.trim().to_ascii_lowercase()).as_deref() {
+            Some("y" | "yes") => true,
+            Some("") => self.enter,
+            _ => false,
+        }
+    }
+}
+
 /// How often a question is put before it is given up as if nobody were there: whatever answers
 /// the same wrong thing every time is not a person.
 const TRIES: usize = 5;

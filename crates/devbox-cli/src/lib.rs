@@ -544,21 +544,15 @@ impl Command {
     /// shown when it runs for more than a moment. `None` for a command that is quick, that
     /// keeps the terminal for itself, or whose output a program reads line by line.
     fn activity(&self) -> Option<(&'static str, Option<&'static str>)> {
+        // The host commands' are the ones an embedder shows too.
+        let host = |name: &str| commands::host_command(name).and_then(|command| command.activity);
         Some(match self {
-            Self::Up(_) => ("Setting up devbox", None),
-            Self::Down { .. } => ("Taking devbox down", None),
-            Self::Update { .. } => ("Updating devbox", None),
-            Self::Status { .. } => (
-                "Asking the gateway and Incus how things are",
-                Some("Reading the VM's state, the gateway's health and the release"),
-            ),
-            Self::Doctor { .. } => (
-                "Checking everything devbox depends on",
-                Some(
-                    "Incus, the VM, the gateway, routing, the firewall and the SSH port, one by one",
-                ),
-            ),
-            Self::Ntfy { .. } => ("Working on phone notifications", None),
+            Self::Up(_) => return host("up"),
+            Self::Down { .. } => return host("down"),
+            Self::Update { .. } => return host("update"),
+            Self::Status { .. } => return host("status"),
+            Self::Doctor { .. } => return host("doctor"),
+            Self::Ntfy { .. } => return host("ntfy"),
             Self::Sync { list: false, .. } => ("Syncing repositories", None),
             Self::Context { print: false, .. } => ("Writing the context", None),
             Self::Wake { .. } => {

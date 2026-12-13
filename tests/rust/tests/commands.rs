@@ -372,7 +372,7 @@ fn an_instance_in_the_way_is_asked_about_before_anything_else() {
     let said = screen.is("up-set-aside.txt");
     assert!(
         said.starts_with(
-            "\nAn instance named devbox is on this host, and devbox did not make it.\n"
+            "\nAn instance named devbox is on this host, and devbox did not make it\n  Now:      "
         ),
         "{said}"
     );
@@ -435,4 +435,19 @@ fn an_embedders_owner_is_told_the_commands_as_they_type_them_in_what_is_printed_
     .unwrap_err()
     .to_string();
     assert!(failed.contains("`moi devbox ssh keys` lists them"), "{failed}");
+}
+
+/// devbox's host commands are listed once, for devbox and every embedder: `devbox --help` gives
+/// each the help `commands::HOST_COMMANDS` has, so that `moi devbox --help` can say the same.
+#[test]
+fn the_host_commands_an_embedder_lists_are_devboxs_own() {
+    let system = dokploy();
+    let (_, help, _) = devbox(&system, &["--help"]);
+    for command in commands::HOST_COMMANDS {
+        let line = help
+            .lines()
+            .find(|line| line.split_whitespace().next() == Some(command.name))
+            .unwrap_or_else(|| panic!("{} is not in:\n{help}", command.name));
+        assert_eq!(line.trim_start()[command.name.len()..].trim(), command.about, "{help}");
+    }
 }
