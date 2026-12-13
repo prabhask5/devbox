@@ -98,7 +98,8 @@ impl Kits {
         std::fs::read_link(self.home().join(relative)).ok()
     }
 
-    /// Every command registered for an event in Claude Code's settings.
+    /// Every command registered for an event in Claude Code's settings, but devbox's own
+    /// `session hook … working` and `… waiting`, held by `agents.rs`.
     fn hooks(&self, event: &str) -> Vec<String> {
         let settings: Value = serde_json::from_str(&self.read(".claude/settings.json")).unwrap();
         settings["hooks"][event]
@@ -107,6 +108,7 @@ impl Kits {
             .flatten()
             .flat_map(|g| g["hooks"].as_array().cloned().unwrap_or_default())
             .filter_map(|h| h["command"].as_str().map(str::to_owned))
+            .filter(|command| !command.ends_with(" working") && !command.ends_with(" waiting"))
             .collect()
     }
 

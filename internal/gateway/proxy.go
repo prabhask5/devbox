@@ -474,7 +474,7 @@ func (f *frameTracker) advance(p []byte) {
 			n := min(uint64(len(p)), f.payload)
 			f.payload -= n
 			if f.counts {
-				f.counted += int64(n)
+				f.counted += int64(len(p[:n])) // n is at most len(p), an int
 			}
 			p = p[n:]
 			continue
