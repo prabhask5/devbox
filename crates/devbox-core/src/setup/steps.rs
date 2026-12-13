@@ -1297,13 +1297,24 @@ fn write_if_changed(c: &Context, step: &mut Step, path: &Path, content: &str, wh
     true
 }
 
+/// How the owner types devbox's commands: what this `up` was told, else what an embedder's `up`
+/// recorded before. The daily update and `devbox up` on a host moi set up keep it: the host is
+/// still the embedder's.
+fn command(c: &Context) -> Option<String> {
+    c.options.command.clone().or_else(|| {
+        let file: Value = serde_json::from_str(&read(c.system, &c.paths.ssh_host_file())?).ok()?;
+        file["command"].as_str().map(str::to_owned)
+    })
+}
+
 /// The routes from the public hosts to the gateway.
 fn routing(c: &Context, host: &Host, desired: &Desired) -> Result<Step, SetupError> {
     let mut step = Step::new(9, "Routing");
     let service_url = desired.config["routing"]["service_url"].as_str().unwrap_or_default();
     if host.routing == Routing::None {
         // Under a program that embeds devbox (moi), the route is that program's.
-        let by = c.options.command.as_deref().and_then(|command| command.split_whitespace().next());
+        let command = command(c);
+        let by = command.as_deref().and_then(|command| command.split_whitespace().next());
         step.say(match by.filter(|by| *by != "devbox") {
             Some(by) => format!("{by}'s route: https://{} to {service_url}", desired.code_host),
             None => format!("left to you: route https://{} to {service_url}", desired.code_host),
@@ -1720,7 +1731,7 @@ pub(crate) fn plan(c: &Context) -> Result<Plan, SetupError> {
     let content = files::host_config(&desired.config);
     let what = format!("{} → {} ({})", desired.code_host, desired.instance, desired.address);
     let gateway = files::gateway_config(&desired.config);
-    let ssh_host = files::ssh_host(&desired.config, c.options.command.as_deref());
+    let ssh_host = files::ssh_host(&desired.config, command(c).as_deref());
     // The VM's host key is asked for while the plan is applied, and both files record it: they are
     // written then even when nothing else in them changes.
     let records_host_key =

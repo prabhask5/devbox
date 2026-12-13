@@ -2051,4 +2051,13 @@ fn under_an_embedder_status_and_doctor_say_the_route_is_its_own() {
     let (_, out, _) = devbox(&system, &["doctor"]);
     assert!(out.contains("the route is moi's, which checks it"), "{out}");
     assert!(!out.contains("routing is left to you"), "{out}");
+
+    // devbox's own up on that host, as the daily update runs it: the host stays moi's.
+    let (code, out, err) = devbox(&system, &["up", "--yes", "--keep-asleep"]);
+    assert_eq!(code, ExitCode::SUCCESS, "{out}{err}");
+    assert!(out.contains("moi's route: https://code.example.com to "), "{out}");
+    assert_eq!(
+        system.text("/etc/devbox/ssh-host.json").unwrap(),
+        devbox_tests::read("tests/fixtures/contracts/ssh-host.embedded.json")
+    );
 }
