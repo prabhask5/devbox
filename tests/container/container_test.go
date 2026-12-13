@@ -293,6 +293,9 @@ func (e *env) status() gateway.Status {
 // sleep puts the VM to sleep and waits until its container is paused.
 func (e *env) sleep() {
 	e.t.Helper()
+	// A wake still finishing calls a sleep off (a command goes through once Rex answers, before
+	// the wake's last phases): wait for it first, as a person would.
+	waitFor(e.t, "the wake to finish", 30*time.Second, func() bool { return e.status().Phase != gateway.PhaseWaking })
 	<-e.gw.Sleep("test", false)
 	waitFor(e.t, "the VM to sleep", 30*time.Second, func() bool {
 		status, _ := e.incus.Instance("devbox")
