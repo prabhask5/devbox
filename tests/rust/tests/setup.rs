@@ -2024,3 +2024,30 @@ fn cleanup_switched_off_is_kept_by_the_unattended_update_until_it_is_switched_on
     assert!(!config(&system).contains("cleanup"), "{}", config(&system));
     assert!(!env(&system).contains("CLEANUP"), "{}", env(&system));
 }
+
+/// On a host whose route a program that embeds devbox keeps (moi), `status` and `doctor` say the
+/// route is that program's, and name no routing file: on a real server under moi, `status` named
+/// the old routing file devbox wrote before, and `doctor` said routing was left to the owner.
+#[test]
+fn under_an_embedder_status_and_doctor_say_the_route_is_its_own() {
+    let system = set_up();
+    let config = system.text("/etc/devbox/devbox.toml").unwrap();
+    // moi's up: no routing of devbox's; the old file's path is still in the config.
+    system.put(
+        "/etc/devbox/devbox.toml",
+        config.replace("provider = \"traefik-file\"", "provider = \"none\""),
+    );
+    system.put(
+        "/etc/devbox/ssh-host.json",
+        devbox_tests::read("tests/fixtures/contracts/ssh-host.embedded.json"),
+    );
+    let (_, out, _) = devbox(&system, &["status"]);
+    assert!(out.contains("\n  Routing     moi's route\n"), "{out}");
+    assert!(!out.contains("devbox.yml"), "{out}");
+    let (_, json, _) = devbox(&system, &["status", "--json"]);
+    let json: serde_json::Value = serde_json::from_str(&json).unwrap();
+    assert_eq!(json["routing"], serde_json::json!({"provider": "none", "file": null, "by": "moi"}));
+    let (_, out, _) = devbox(&system, &["doctor"]);
+    assert!(out.contains("the route is moi's, which checks it"), "{out}");
+    assert!(!out.contains("routing is left to you"), "{out}");
+}

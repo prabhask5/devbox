@@ -1302,7 +1302,12 @@ fn routing(c: &Context, host: &Host, desired: &Desired) -> Result<Step, SetupErr
     let mut step = Step::new(9, "Routing");
     let service_url = desired.config["routing"]["service_url"].as_str().unwrap_or_default();
     if host.routing == Routing::None {
-        step.say(format!("left to you: route https://{} to {service_url}", desired.code_host));
+        // Under a program that embeds devbox (moi), the route is that program's.
+        let by = c.options.command.as_deref().and_then(|command| command.split_whitespace().next());
+        step.say(match by.filter(|by| *by != "devbox") {
+            Some(by) => format!("{by}'s route: https://{} to {service_url}", desired.code_host),
+            None => format!("left to you: route https://{} to {service_url}", desired.code_host),
+        });
         return Ok(step);
     }
     // A file that is there and that devbox did not write is somebody's: it is not replaced.

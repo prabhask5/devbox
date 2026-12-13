@@ -133,9 +133,11 @@ pub fn status(system: &dyn System, options: &StatusOptions) -> Result<StatusRepo
     // something in front of it (Cloudflare Access) that lets only the health through. Health
     // itself is asked publicly, because that is what it reports on.
     let gateway = gateway_status(system, &config).unwrap_or(Value::Null);
+    // The routing file only when devbox routes with one: a host that routes otherwise (moi's own
+    // route) may still have the old file's path in its config, which is no longer its route.
     let routing_file = config["routing"]["file"].as_str().unwrap_or_default();
-    let routed = config["routing"]["provider"] != json!("traefik-file")
-        || system.exists(Path::new(routing_file));
+    let file_routes = config["routing"]["provider"] == json!("traefik-file")
+        && system.exists(Path::new(routing_file));
     let record = remembered(system, paths);
     let user = super::vm_user(&config, &record);
     let dotfiles = config["provision"]["dotfiles"].as_str().or(record["dotfiles"].as_str());
@@ -159,7 +161,7 @@ pub fn status(system: &dyn System, options: &StatusOptions) -> Result<StatusRepo
             "idle": gateway["idle"],
             "ssh": gateway["ssh"],
         },
-        "routing": {"provider": config["routing"]["provider"], "file": if routed { json!(routing_file) } else { Value::Null }},
+        "routing": routing_of(&config, file_routes.then_some(routing_file), super::files::embedder(system, paths).as_deref()),
         "sleep": {"idle": config["sleep"]["idle"], "mode": config["sleep"]["mode"]},
         "dotfiles": dotfiles,
         "release": super::update::installed(system, paths),
@@ -254,6 +256,18 @@ fn vm_files(report: &mut Value, vm: Option<(&Incus, &str, &str)>) {
     if !broken.is_empty() {
         report["brokenHooks"] = Value::Array(broken);
     }
+}
+
+/// `status`'s routing: how the editor's host reaches the gateway; `file` when devbox's routing file
+/// is that, `by` when a program that embeds devbox keeps the route (`moi`).
+fn routing_of(config: &Value, file: Option<&str>, embedder: Option<&str>) -> Value {
+    let mut routing = json!({"provider": config["routing"]["provider"], "file": file});
+    if config["routing"]["provider"] == json!("none")
+        && let Some(by) = embedder
+    {
+        routing["by"] = json!(by);
+    }
+    routing
 }
 
 /// The metrics agent for `status`: asked in a VM that runs (`live`: `None` inside when it could
@@ -462,8 +476,9 @@ pub(crate) fn render_status(status: &Value) -> String {
             ban.address
         );
     }
-    let routing = match status["routing"]["file"].as_str() {
-        Some(file) if !file.is_empty() => file.to_owned(),
+    let routing = match (status["routing"]["file"].as_str(), status["routing"]["by"].as_str()) {
+        (Some(file), _) if !file.is_empty() => file.to_owned(),
+        (_, Some(by)) => format!("{by}'s route"),
         _ if status["routing"]["provider"] == json!("none") => "left to you".to_owned(),
         _ => "the routing file is missing: run `devbox up`".to_owned(),
     };
@@ -1096,7 +1111,12 @@ fn host_checks(
     Some((config, instance))
 }
 
-fn public_checks(system: &dyn System, config: &Value, public: Option<&str>, checks: &mut Checks) {
+fn public_checks(
+    system: &dyn System,
+    (config, paths): (&Value, &Paths),
+    public: Option<&str>,
+    checks: &mut Checks,
+) {
     let (code, ssh) = (
         config["hosts"]["code"].as_str().unwrap_or_default(),
         config["hosts"]["ssh"].as_str().unwrap_or_default(),
@@ -1112,10 +1132,14 @@ fn public_checks(system: &dyn System, config: &Value, public: Option<&str>, chec
             Fix::up("", "writes the route"),
         );
     } else {
+        let by = super::files::embedder(system, paths);
         checks.skip(
             "routing",
             "The editor's host is routed to the gateway",
-            "routing is left to you",
+            &by.map_or_else(
+                || "routing is left to you".to_owned(),
+                |by| format!("the route is {by}'s, which checks it"),
+            ),
         );
     }
     for (id, host) in [("dns-code", code), ("dns-ssh", ssh)] {
@@ -1953,7 +1977,7 @@ pub fn doctor(system: &dyn System, options: &StatusOptions) -> DoctorReport {
     if let Some((config, instance)) = host_checks(system, paths, &mut checks) {
         firewall_check(system, &config, &mut checks);
         let public = public_address(system);
-        public_checks(system, &config, public.as_deref(), &mut checks);
+        public_checks(system, (&config, paths), public.as_deref(), &mut checks);
         outside_checks(system, paths, &config, public.as_deref(), &mut checks);
         if config["host_shell"].is_object() {
             host_shell_checks(system, paths, &config, &mut checks);

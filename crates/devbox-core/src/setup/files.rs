@@ -6,7 +6,9 @@ use std::fmt::Write as _;
 
 use serde_json::Value;
 
+use super::Paths;
 use crate::firewall::Allow;
+use crate::system::System;
 
 /// The comment that marks devbox's firewall rules, in every manager's format.
 pub const RULE_COMMENT: &str = "devbox: gateway";
@@ -46,6 +48,15 @@ pub fn ssh_host(config: &Value, command: Option<&str>) -> String {
         file["command"] = Value::from(command);
     }
     format!("{file}\n")
+}
+
+/// The program that embeds devbox on this host, as `up` recorded it in `ssh-host.json`
+/// (`moi devbox` → `moi`); `None` for devbox itself.
+#[must_use]
+pub fn embedder(system: &dyn System, paths: &Paths) -> Option<String> {
+    let file: Value = serde_json::from_str(&super::read(system, &paths.ssh_host_file())?).ok()?;
+    let command = file["command"].as_str()?;
+    command.split_whitespace().next().filter(|first| *first != "devbox").map(str::to_owned)
 }
 
 /// The gateway's config (`gateway.toml`), from the resolved host config: the part of it the
