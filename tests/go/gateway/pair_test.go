@@ -57,6 +57,7 @@ func TestPairFilesMatchTheirContracts(t *testing.T) {
 	matchesContract[gateway.PairRequest](t, readContract(t, "pair.request.json"))
 	matchesContract[gateway.PairReceived](t, readContract(t, "pair.received.json"))
 	matchesContract[gateway.SSHHostFile](t, readContract(t, "ssh-host.json"))
+	matchesContract[gateway.SSHHostFile](t, readContract(t, "ssh-host.embedded.json"))
 	matchesContract[gateway.SSHUnbanFile](t, readContract(t, "ssh-unban.json"))
 	for _, name := range []string{"probe.accepted.json", "probe.refused.json", "probe.unreachable.json"} {
 		matchesContract[gateway.ProbeResult](t, readContract(t, name))

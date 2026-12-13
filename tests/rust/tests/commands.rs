@@ -408,3 +408,31 @@ fn down_shows_its_list_and_asks_about_the_vm_by_name() {
     commands::down(&front, &options, true, &mut Vec::new()).unwrap();
     assert!(system.incus(|incus| incus.instances.is_empty()));
 }
+
+/// Under an embedder, every command a command prints or fails with is the one its owner types,
+/// wherever in the library the text was made: on a real server `moi devbox pair` printed
+/// `devbox pair` from the key list and from an error of `setup`.
+#[test]
+fn an_embedders_owner_is_told_the_commands_as_they_type_them_in_what_is_printed_and_in_errors() {
+    let system = dokploy();
+    system.put("/etc/devbox/devbox.toml", devbox_tests::read("tests/fixtures/setup/devbox.toml"));
+    system.prints("getent", "devbox-gateway:x:997:\n");
+    let front = Front { system: &system, program: "moi devbox", ask: &agreeing };
+
+    let mut out = Vec::new();
+    commands::ssh_keys(&front, commands::Keys::List, false, &mut out).unwrap();
+    let out = String::from_utf8(out).unwrap();
+    assert!(out.contains("`moi devbox pair` lets a phone or a computer in"), "{out}");
+    assert!(!out.contains("`devbox "), "{out}");
+
+    let mut out = Vec::new();
+    let failed = commands::ssh_keys(
+        &front,
+        commands::Keys::Remove { which: "atlas-phone", from: None },
+        false,
+        &mut out,
+    )
+    .unwrap_err()
+    .to_string();
+    assert!(failed.contains("`moi devbox ssh keys` lists them"), "{failed}");
+}

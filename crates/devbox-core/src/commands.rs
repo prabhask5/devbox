@@ -135,6 +135,14 @@ impl Failed {
     }
 }
 
+impl Failed {
+    /// The message with each command in backquotes as the owner types it ([`render::retyped`]).
+    #[must_use]
+    pub fn retyped(self, program: &str) -> Self {
+        Self { message: render::retyped(&self.message, program), ..self }
+    }
+}
+
 impl fmt::Display for Failed {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(&self.message)
@@ -142,6 +150,54 @@ impl fmt::Display for Failed {
 }
 
 impl std::error::Error for Failed {}
+
+/// Runs a command with what it writes and what it fails with as the owner types it: under an
+/// embedder, `` `devbox pair` `` is `` `moi devbox pair` ``, wherever deep in the library the text
+/// was made (an error of `setup`, a banner, a step). Line by line, so a live command shows what it
+/// says as it says it.
+fn typed<T>(
+    front: &Front<'_>,
+    out: &mut dyn Write,
+    command: impl FnOnce(&mut dyn Write) -> Result<T, Failed>,
+) -> Result<T, Failed> {
+    if front.program == "devbox" {
+        return command(out);
+    }
+    let mut typed = Typed { out, program: front.program, line: Vec::new() };
+    let result = command(&mut typed);
+    let _ = typed.flush();
+    result.map_err(|failed| failed.retyped(front.program))
+}
+
+/// A writer that retypes each line it is given ([`typed`]).
+struct Typed<'a> {
+    out: &'a mut dyn Write,
+    program: &'a str,
+    line: Vec<u8>,
+}
+
+impl Typed<'_> {
+    fn pass(&mut self, upto: usize) -> std::io::Result<()> {
+        let line: Vec<u8> = self.line.drain(..upto).collect();
+        let text = String::from_utf8_lossy(&line);
+        self.out.write_all(render::retyped(&text, self.program).as_bytes())
+    }
+}
+
+impl Write for Typed<'_> {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        self.line.extend_from_slice(bytes);
+        if let Some(end) = self.line.iter().rposition(|byte| *byte == b'\n') {
+            self.pass(end + 1)?;
+        }
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        self.pass(self.line.len())?;
+        self.out.flush()
+    }
+}
 
 /// A report for people, coloured on a terminal ([`ui::Ui::highlight`]); the same text otherwise.
 #[must_use]
@@ -549,11 +605,24 @@ impl Confirm for Applying<'_> {
 /// Why it stopped, as it is printed.
 pub fn up(
     front: &Front<'_>,
+    options: UpOptions,
+    flags: &UpFlags,
+    extras: &mut dyn UpExtras,
+    out: &mut dyn Write,
+) -> Result<Done, Failed> {
+    typed(front, out, |out| up_here(front, options, flags, extras, out))
+}
+
+fn up_here(
+    front: &Front<'_>,
     mut options: UpOptions,
     flags: &UpFlags,
     extras: &mut dyn UpExtras,
     out: &mut dyn Write,
 ) -> Result<Done, Failed> {
+    if front.program != "devbox" {
+        options.command = Some(front.program.to_owned());
+    }
     let system = front.system;
     options.dry_run = true;
     // A file given wins over what the options already hold.
@@ -762,6 +831,15 @@ pub fn down(
     yes: bool,
     out: &mut dyn Write,
 ) -> Result<Done, Failed> {
+    typed(front, out, |out| down_here(front, options, yes, out))
+}
+
+fn down_here(
+    front: &Front<'_>,
+    options: &DownOptions,
+    yes: bool,
+    out: &mut dyn Write,
+) -> Result<Done, Failed> {
     let failed = |error: setup::SetupError| Failed::new(format!("devbox down stopped: {error}"));
     let mut options = options.clone();
     // The owner's Rex server on the host stays unless they say otherwise.
@@ -847,6 +925,15 @@ pub fn update(
     (yes, json): (bool, bool),
     out: &mut dyn Write,
 ) -> Result<Done, Failed> {
+    typed(front, out, |out| update_here(front, options, (yes, json), out))
+}
+
+fn update_here(
+    front: &Front<'_>,
+    options: &UpdateOptions,
+    (yes, json): (bool, bool),
+    out: &mut dyn Write,
+) -> Result<Done, Failed> {
     let system = front.system;
     if !yes && !options.dry_run {
         let plan = UpdateOptions { dry_run: true, ..options.clone() };
@@ -899,6 +986,10 @@ fn paths(front: &Front<'_>) -> Paths {
 ///
 /// Why it could not be told, as it is printed.
 pub fn status(front: &Front<'_>, json: bool, out: &mut dyn Write) -> Result<Done, Failed> {
+    typed(front, out, |out| status_here(front, json, out))
+}
+
+fn status_here(front: &Front<'_>, json: bool, out: &mut dyn Write) -> Result<Done, Failed> {
     let options = StatusOptions { paths: paths(front) };
     let report = setup::status(front.system, &options).map_err(|e| Failed::of("status", e))?;
     let _ = write!(out, "{}", shown(&report, json));
@@ -912,6 +1003,11 @@ pub fn status(front: &Front<'_>, json: bool, out: &mut dyn Write) -> Result<Done
 ///
 /// None today; the signature matches the other commands.
 pub fn status_why(front: &Front<'_>, json: bool, out: &mut dyn Write) -> Result<Done, Failed> {
+    typed(front, out, |out| status_why_here(front, json, out))
+}
+
+#[allow(clippy::unnecessary_wraps)] // the shape `typed` takes
+fn status_why_here(front: &Front<'_>, json: bool, out: &mut dyn Write) -> Result<Done, Failed> {
     let why = setup::sleep::why(front.system, &paths(front));
     let text = if json {
         format!("{why:#}\n")
@@ -944,6 +1040,10 @@ pub const EXIT_NOT_ASLEEP: u8 = 1;
 ///
 /// When the host is not set up, or the gateway cannot be asked.
 pub fn sleep(front: &Front<'_>, asked: SleepAsked, out: &mut dyn Write) -> Result<Done, Failed> {
+    typed(front, out, |out| sleep_here(front, asked, out))
+}
+
+fn sleep_here(front: &Front<'_>, asked: SleepAsked, out: &mut dyn Write) -> Result<Done, Failed> {
     let paths = paths(front);
     let found = setup::sleep::look(front.system, &paths).map_err(|e| Failed::of("sleep", e))?;
     let say = |out: &mut dyn Write, text: &str| {
@@ -1103,6 +1203,11 @@ fn fixable(report: &setup::DoctorReport) -> Vec<serde_json::Value> {
 ///
 /// None today; the signature matches the other commands.
 pub fn doctor(front: &Front<'_>, json: bool, out: &mut dyn Write) -> Result<Done, Failed> {
+    typed(front, out, |out| doctor_here(front, json, out))
+}
+
+#[allow(clippy::unnecessary_wraps)] // the shape `typed` takes
+fn doctor_here(front: &Front<'_>, json: bool, out: &mut dyn Write) -> Result<Done, Failed> {
     Ok(checked(front, (json, false), &mut NoExtras, out))
 }
 
@@ -1125,6 +1230,15 @@ pub fn doctor_fix(front: &Front<'_>, out: &mut dyn Write) -> Result<Done, Failed
 ///
 /// None today; the signature matches the other commands.
 pub fn doctor_fix_with(
+    front: &Front<'_>,
+    extras: &mut dyn UpExtras,
+    out: &mut dyn Write,
+) -> Result<Done, Failed> {
+    typed(front, out, |out| doctor_fix_with_here(front, extras, out))
+}
+
+#[allow(clippy::unnecessary_wraps)] // the shape `typed` takes
+fn doctor_fix_with_here(
     front: &Front<'_>,
     extras: &mut dyn UpExtras,
     out: &mut dyn Write,
@@ -1343,6 +1457,15 @@ pub fn ntfy(
     json: bool,
     out: &mut dyn Write,
 ) -> Result<Done, Failed> {
+    typed(front, out, |out| ntfy_here(front, what, json, out))
+}
+
+fn ntfy_here(
+    front: &Front<'_>,
+    what: Ntfy,
+    json: bool,
+    out: &mut dyn Write,
+) -> Result<Done, Failed> {
     let options = NtfyOptions { paths: paths(front) };
     let report = match what {
         Ntfy::Show => setup::phone::show(front.system, &options),
@@ -1410,6 +1533,16 @@ pub fn ssh_keys_with(
     json: bool,
     out: &mut dyn Write,
 ) -> Result<Done, Failed> {
+    typed(front, out, |out| ssh_keys_with_here(front, keys, extras, json, out))
+}
+
+fn ssh_keys_with_here(
+    front: &Front<'_>,
+    keys: Keys<'_>,
+    extras: &mut dyn UpExtras,
+    json: bool,
+    out: &mut dyn Write,
+) -> Result<Done, Failed> {
     use setup::ssh;
     let options = SshOptions { paths: paths(front) };
     let system = front.system;
@@ -1469,6 +1602,16 @@ pub fn ssh_host_keys(
 ///
 /// Why it failed, as it is printed.
 pub fn ssh_host_keys_with(
+    front: &Front<'_>,
+    keys: Keys<'_>,
+    extras: &mut dyn UpExtras,
+    json: bool,
+    out: &mut dyn Write,
+) -> Result<Done, Failed> {
+    typed(front, out, |out| ssh_host_keys_with_here(front, keys, extras, json, out))
+}
+
+fn ssh_host_keys_with_here(
     front: &Front<'_>,
     keys: Keys<'_>,
     extras: &mut dyn UpExtras,
@@ -1574,8 +1717,18 @@ impl render::Report for PairReport {
 /// # Errors
 ///
 /// Why it failed, as it is printed.
-#[allow(clippy::too_many_lines)] // one flow, in the order the owner sees it
 pub fn pair(
+    front: &Front<'_>,
+    asked: &PairAsk<'_>,
+    extras: &mut dyn UpExtras,
+    json: bool,
+    out: &mut dyn Write,
+) -> Result<Done, Failed> {
+    typed(front, out, |out| pair_here(front, asked, extras, json, out))
+}
+
+#[allow(clippy::too_many_lines)] // one flow, in the order the owner sees it
+fn pair_here(
     front: &Front<'_>,
     asked: &PairAsk<'_>,
     extras: &mut dyn UpExtras,
@@ -1667,7 +1820,9 @@ pub fn pair(
         }
     }
 
-    let name = asked.name.map(str::trim).filter(|name| !name.is_empty()).unwrap_or(device.word());
+    // A name the person gave renames a key that is let in already; pair's default never does.
+    let given = asked.name.map(str::trim).filter(|name| !name.is_empty());
+    let (name, named) = (given.unwrap_or(device.word()), given.is_some());
     let mut entries = p::entries(&place, reach);
     let link = p::open(system, &paths, name, device, &entries).map_err(failed)?;
     if json {
@@ -1723,16 +1878,43 @@ pub fn pair(
             }
         }
     }
-    let added = p::let_in(system, &paths, &key, name, &entries).map_err(failed)?;
+    let let_in = p::let_in(system, &paths, &key, (name, named), &entries).map_err(failed)?;
+    let added = let_in.key;
     if !json {
-        let _ = writeln!(
-            out,
-            "\nLet in: {} ({} {}), to {}.",
-            added.name,
-            added.kind,
-            added.fingerprint,
-            p::named(&entries)
-        );
+        // A key that was let in already keeps its name: pair says where it reaches now.
+        let said = match let_in.known_as.first() {
+            Some((_, was)) if *was == added.name || !named => format!(
+                "\nThis {}'s key is already let in as {was} ({} {}), to {}; now to {}.",
+                device.word(),
+                added.kind,
+                added.fingerprint,
+                let_in
+                    .known_as
+                    .iter()
+                    .map(|(list, _)| match list {
+                        setup::ssh::KeyList::Vm => "the devbox",
+                        setup::ssh::KeyList::Host => "this server",
+                    })
+                    .collect::<Vec<_>>()
+                    .join(" and "),
+                p::named(&entries)
+            ),
+            Some((_, was)) => format!(
+                "\nLet in: {} ({} {}), to {}; it was named {was}.",
+                added.name,
+                added.kind,
+                added.fingerprint,
+                p::named(&entries)
+            ),
+            None => format!(
+                "\nLet in: {} ({} {}), to {}.",
+                added.name,
+                added.kind,
+                added.fingerprint,
+                p::named(&entries)
+            ),
+        };
+        let _ = writeln!(out, "{said}");
     }
 
     // Each entry, as the device will reach it.
@@ -1821,6 +2003,15 @@ pub fn ssh_unban(
     json: bool,
     out: &mut dyn Write,
 ) -> Result<Done, Failed> {
+    typed(front, out, |out| ssh_unban_here(front, address, json, out))
+}
+
+fn ssh_unban_here(
+    front: &Front<'_>,
+    address: &str,
+    json: bool,
+    out: &mut dyn Write,
+) -> Result<Done, Failed> {
     let options = SshOptions { paths: paths(front) };
     let lifting = ui::current()
         .task("Lifting the ban")
@@ -1855,11 +2046,13 @@ pub fn ssh_connect(
     json: bool,
     out: &mut dyn Write,
 ) -> Result<Done, Failed> {
-    let options = SshOptions { paths: paths(front) };
-    let report = setup::ssh::connect(front.system, &options, Some(name), Some(port))
-        .map_err(|e| Failed::of("ssh", e))?;
-    let _ = write!(out, "{}", shown(&report, json));
-    Ok(Done::NOTHING)
+    typed(front, out, |out| {
+        let options = SshOptions { paths: paths(front) };
+        let report = setup::ssh::connect(front.system, &options, Some(name), Some(port))
+            .map_err(|e| Failed::of("ssh", e))?;
+        let _ = write!(out, "{}", shown(&report, json));
+        Ok(Done::NOTHING)
+    })
 }
 
 /// `ssh status`.
@@ -1868,6 +2061,10 @@ pub fn ssh_connect(
 ///
 /// Why it failed, as it is printed.
 pub fn ssh_status(front: &Front<'_>, json: bool, out: &mut dyn Write) -> Result<Done, Failed> {
+    typed(front, out, |out| ssh_status_here(front, json, out))
+}
+
+fn ssh_status_here(front: &Front<'_>, json: bool, out: &mut dyn Write) -> Result<Done, Failed> {
     let options = SshOptions { paths: paths(front) };
     let report = setup::ssh::status(front.system, &options).map_err(|e| Failed::of("ssh", e))?;
     let _ = write!(out, "{}", shown(&report, json));
@@ -1880,6 +2077,15 @@ pub fn ssh_status(front: &Front<'_>, json: bool, out: &mut dyn Write) -> Result<
 ///
 /// Why it failed, as it is printed.
 pub fn password(
+    front: &Front<'_>,
+    kind: PasswordKind,
+    file: Option<&PathBuf>,
+    out: &mut dyn Write,
+) -> Result<Done, Failed> {
+    typed(front, out, |out| password_here(front, kind, file, out))
+}
+
+fn password_here(
     front: &Front<'_>,
     kind: PasswordKind,
     file: Option<&PathBuf>,

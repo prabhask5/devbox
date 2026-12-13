@@ -135,6 +135,35 @@ impl KeyList {
 
 use KeyList as List;
 
+/// The lists that let `key` in (a public key line, or `<kind> <blob>`), and its name in each.
+pub(crate) fn known_as(system: &dyn System, paths: &Paths, key: &str) -> Vec<(KeyList, String)> {
+    let key = key.split_whitespace().take(2).collect::<Vec<_>>().join(" ");
+    KeyList::ALL
+        .into_iter()
+        .filter_map(|list| {
+            lines(system, &list.path(paths))
+                .into_iter()
+                .find(|line| line.key == key)
+                .map(|line| (list, line.name))
+        })
+        .collect()
+}
+
+/// What a list other than `besides` calls `key` (`<kind> <blob>`): one key has one name.
+pub(crate) fn name_elsewhere(
+    system: &dyn System,
+    paths: &Paths,
+    key: &str,
+    besides: KeyList,
+) -> Option<String> {
+    KeyList::ALL
+        .into_iter()
+        .filter(|other| *other != besides)
+        .flat_map(|other| lines(system, &other.path(paths)))
+        .find(|line| line.key == key && !line.name.is_empty())
+        .map(|line| line.name)
+}
+
 /// The lines of a list of keys that are keys.
 fn lines(system: &dyn System, path: &Path) -> Vec<Line> {
     let text = read(system, path).unwrap_or_default();
@@ -363,7 +392,7 @@ pub fn add_key(
     key: &str,
     name: Option<&str>,
 ) -> Result<SshKeyChange, SetupError> {
-    add_to(system, &options.paths, List::Vm, key, name)
+    add_to(system, &options.paths, List::Vm, key, name, name.is_some())
 }
 
 /// `devbox ssh keys --host add`: lets a key reach the host's shell, and nothing else; a key of
@@ -378,7 +407,25 @@ pub fn add_host_key(
     key: &str,
     name: Option<&str>,
 ) -> Result<SshKeyChange, SetupError> {
-    add_to(system, &options.paths, List::Host, key, name)
+    add_to(system, &options.paths, List::Host, key, name, name.is_some())
+}
+
+/// Lets a key in to the VM's list (`host`: the host shell's) under `name`; a key that is there
+/// already keeps its name unless `rename`, which only a name the person gave asks for. On a real
+/// server pairing again from the same computer renamed its key to pair's default without a word.
+///
+/// # Errors
+///
+/// As [`add_key`].
+pub fn let_key_in(
+    system: &dyn System,
+    options: &SshOptions,
+    list: KeyList,
+    key: &str,
+    name: &str,
+    rename: bool,
+) -> Result<SshKeyChange, SetupError> {
+    add_to(system, &options.paths, list, key, Some(name), rename)
 }
 
 /// One public key given as a line, or a file that holds one (`-`: standard input), checked:
@@ -445,6 +492,7 @@ fn add_to(
     list: List,
     key: &str,
     name: Option<&str>,
+    rename: bool,
 ) -> Result<SshKeyChange, SetupError> {
     let (key, comment) = accepted(system, key).map_err(SetupError)?;
     let name = name.map_or(comment.as_str(), str::trim);
@@ -455,9 +503,19 @@ fn add_to(
     let path = list.path(paths);
     let mut all = lines(system, &path);
     let today = time::date(super::now(system), 0);
+    // One key has one name: what another list calls it, unless the person named it.
+    let known = name_elsewhere(system, paths, &key, list);
+    let name = match &known {
+        Some(known) if !rename => known.as_str(),
+        _ => name,
+    };
     let change = if let Some(existing) = all.iter_mut().find(|line| line.key == key) {
-        name.clone_into(&mut existing.name);
-        "renamed"
+        if rename && existing.name != name {
+            name.clone_into(&mut existing.name);
+            "renamed"
+        } else {
+            "there"
+        }
     } else {
         all.push(Line { key: key.clone(), name: name.to_owned(), paired: Some(today) });
         "added"
@@ -781,6 +839,10 @@ pub(crate) fn render_change(report: &SshKeyChange) -> String {
                 "That key was there already; it is now named {} ({}).\n",
                 key.name, key.fingerprint
             ),
+            "there" => format!(
+                "That key was there already, as {} ({}); its name stays.\n",
+                key.name, key.fingerprint
+            ),
             _ => {
                 let from = match reach_word(&key.reaches) {
                     "both" => " from the devbox and this server",
@@ -902,7 +964,7 @@ pub fn connect_block(name: &str, host: &str, port: u16, user: &str, host_key: &s
          \x20 echo ok\n\
          else\n\
          \x20 printf 'ssh {name} did not work: %s\\n' \"$said\" >&2\n\
-         \x20 case $said in *'Permission denied'*) echo 'This computer'\"'\"'s key is not let in yet: on the server, run devbox ssh keys add - and paste the line of ~/.ssh/id_ed25519.pub.' >&2 ;; esac\n\
+         \x20 case $said in *'Permission denied'*) echo 'This computer'\"'\"'s key is not let in yet: on the server, run `devbox ssh keys add -` and paste the line of ~/.ssh/id_ed25519.pub.' >&2 ;; esac\n\
          \x20 exit 1\n\
          fi\n\
          DEVBOX\n"
@@ -1106,7 +1168,7 @@ pub(crate) fn render_pair(link: &PairLink) -> String {
     let mut out = format!(
         "On the phone or tablet, open this link (it works once, for 10 minutes). In Rex:\n\
          Settings → Keys → the key → Copy Public Key; paste it on the page and send.\n\
-         It is let in as {}.\n\n  {}\n\n",
+         It is let in as {}, or keeps its name if it is let in already.\n\n  {}\n\n",
         link.name, link.url
     );
     match &link.qr {

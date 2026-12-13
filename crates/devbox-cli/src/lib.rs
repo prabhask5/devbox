@@ -1463,6 +1463,7 @@ fn up_options(system: &dyn System, args: &UpArgs) -> UpOptions {
             (None, false) => devbox_core::metrics::Setting::Keep,
         },
         dry_run: true,
+        command: None,
     }
 }
 

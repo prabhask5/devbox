@@ -216,7 +216,7 @@ fn a_computer_whose_key_is_not_let_in_is_told_what_to_do() {
         ),
         "{err}"
     );
-    assert!(err.contains("on the server, run devbox ssh keys add -"), "{err}");
+    assert!(err.contains("on the server, run `devbox ssh keys add -` and paste"), "{err}");
     // The configuration is written all the same.
     assert!(computer.file("config").unwrap().contains("Host devbox\n"));
 
@@ -328,7 +328,7 @@ fn a_pairing_link_expires_and_ignores_what_another_link_brought() {
     let (code, out, err) = devbox(&system, &["ssh", "keys", "pair", "--name", "Ada's iPhone"]);
     assert_ne!(code, ExitCode::SUCCESS);
     assert!(
-        out.contains("It is let in as Ada's iPhone.\n\n  https://code.example.com/__devbox/pair/"),
+        out.contains("It is let in as Ada's iPhone, or keeps its name if it is let in already.\n\n  https://code.example.com/__devbox/pair/"),
         "{out}"
     );
     assert!(out.contains("█▀▀▀█ FAKE QR"), "{out}");

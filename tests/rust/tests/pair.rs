@@ -307,16 +307,24 @@ fn a_ban_is_shown_and_lifted() {
     assert!(err.contains("not-an-address is not an IP address"), "{err}");
 }
 
-/// What `devbox up` writes for the gateway's SSH server has the shape of the contract.
+/// What `devbox up` writes for the gateway's SSH server has the shape of the contract; under a
+/// program that embeds devbox, with the command its owner types.
 #[test]
 fn the_ssh_host_file_matches_its_contract() {
     let config: serde_json::Value = serde_json::json!({"hosts": {"ssh": "devbox.example.com"}});
-    let written: serde_json::Value =
-        serde_json::from_str(&devbox_core::setup::files::ssh_host(&config)).unwrap();
-    let contract: serde_json::Value =
-        serde_json::from_str(&devbox_tests::read("tests/fixtures/contracts/ssh-host.json"))
-            .unwrap();
-    assert_eq!(written, contract);
+    for (command, fixture) in [
+        (None, "ssh-host.json"),
+        (Some("devbox"), "ssh-host.json"),
+        (Some("moi devbox"), "ssh-host.embedded.json"),
+    ] {
+        let written: serde_json::Value =
+            serde_json::from_str(&devbox_core::setup::files::ssh_host(&config, command)).unwrap();
+        let contract: serde_json::Value = serde_json::from_str(&devbox_tests::read(&format!(
+            "tests/fixtures/contracts/{fixture}"
+        )))
+        .unwrap();
+        assert_eq!(written, contract, "{fixture}");
+    }
 }
 
 /// The block a computer pastes, run by the real `sh` in a temporary home: with a key in the
@@ -449,4 +457,45 @@ fn the_computer_block_makes_a_key_when_there_is_none() {
     let config = std::fs::read_to_string(home.path().join(".ssh/config")).unwrap();
     assert!(config.contains("IdentityFile ") && config.contains("/.ssh/id_ed25519\n"), "{config}");
     assert!(!config.contains("Host devbox-host"), "{config}");
+}
+
+/// Pairing a device whose key is let in already keeps the key's name, and only changes where it
+/// reaches: on a real server pairing the phone for this server renamed its key from the name the
+/// owner gave it to pair's default, and the host shell's list then called it another name again.
+#[test]
+fn pairing_a_key_that_is_let_in_already_keeps_its_name_and_adds_where_it_reaches() {
+    let system = set_up(true);
+    system.put(
+        "/etc/devbox/authorized_keys",
+        "ssh-ed25519 AAAAphoneFAKEFAKE atlas-phone paired 2026-09-01\n",
+    );
+    gateway(&system, PHONE_KEY, &["dev", "host"]);
+    let (code, out, err) = devbox(&system, &["pair", "--to", "server", "--device", "phone"]);
+    assert_eq!((code, err.as_str()), (ExitCode::SUCCESS, ""), "{out}");
+    assert!(
+        out.contains("This phone's key is already let in as atlas-phone (ED25519 SHA256:phoneFAKEFAKE), to the devbox; now to this server (host@)."),
+        "{out}"
+    );
+    assert_eq!(
+        system.text("/etc/devbox/authorized_keys").unwrap(),
+        "ssh-ed25519 AAAAphoneFAKEFAKE atlas-phone paired 2026-09-01\n",
+        "the devbox's list is not touched"
+    );
+    assert!(
+        system
+            .text("/etc/devbox/host_authorized_keys")
+            .unwrap()
+            .contains("ssh-ed25519 AAAAphoneFAKEFAKE atlas-phone paired 2026-09-21\n"),
+        "one key, one name"
+    );
+
+    // A name the person gives renames it, and says so.
+    system.remove_file(std::path::Path::new("/var/lib/devbox/gateway/ssh/keys-used.json")).unwrap();
+    let (code, out, _) =
+        devbox(&system, &["pair", "--to", "devbox", "--device", "phone", "--name", "atlas-ipad"]);
+    assert_eq!(code, ExitCode::SUCCESS, "{out}");
+    assert!(
+        out.contains("Let in: atlas-ipad (ED25519 SHA256:phoneFAKEFAKE), to the devbox (dev@); it was named atlas-phone."),
+        "{out}"
+    );
 }

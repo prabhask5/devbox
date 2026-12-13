@@ -37,10 +37,15 @@ pub fn host_config(config: &Value) -> String {
 /// `ssh-host.json`, from the resolved host config: the SSH host's public name, which the
 /// gateway's SSH server puts in what it tells a refused client, and resolves to the house's own
 /// address (never banned). A file of its own, so that `gateway.toml` keeps the keys an older
-/// release reads.
+/// release reads. Under a program that embeds devbox, also how its owner types devbox's commands
+/// (`command`), which the gateway names in what it tells a person; absent, it says `devbox`.
 #[must_use]
-pub fn ssh_host(config: &Value) -> String {
-    format!("{}\n", serde_json::json!({"v": 1, "host": config["hosts"]["ssh"]}))
+pub fn ssh_host(config: &Value, command: Option<&str>) -> String {
+    let mut file = serde_json::json!({"v": 1, "host": config["hosts"]["ssh"]});
+    if let Some(command) = command.filter(|command| *command != "devbox") {
+        file["command"] = Value::from(command);
+    }
+    format!("{file}\n")
 }
 
 /// The gateway's config (`gateway.toml`), from the resolved host config: the part of it the

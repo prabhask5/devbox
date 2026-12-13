@@ -189,7 +189,7 @@ func (s *sshServer) refusedBanner(user, reason string) string {
 			reason += ", which is " + settings.host.User + "@ (and host@ for the server itself)"
 		}
 	}
-	return "This key may not reach " + where + " (" + reason + "). On the server: devbox pair\n"
+	return "This key may not reach " + where + " (" + reason + "). On the server: " + s.g.command() + " pair\n"
 }
 
 // serve handles one connection from its first byte to its end.

@@ -288,6 +288,9 @@ pub struct UpOptions {
     pub remove_host_rex: bool,
     /// Only plan: nothing is changed, and nobody is asked anything.
     pub dry_run: bool,
+    /// How the owner types devbox's commands, when a program embeds it (`moi devbox`): what the
+    /// gateway tells a person names it. `commands::up` sets it from its `Front`.
+    pub command: Option<String>,
 }
 
 /// Whoever is asked before a plan is applied. The library never prompts: the `devbox` binary
