@@ -2,8 +2,9 @@
 //! bar, the time taken and the time left, and a plain-words line about what is going on.
 //!
 //! The rule everything here keeps: **what a command prints for programs and logs does not
-//! change.** The live region is drawn on stderr, only when stderr is a terminal; colour is
-//! added to stdout only when stdout is a terminal. Piped, redirected, under CI, with
+//! change.** The live region is drawn on stderr, only when stderr is a terminal, and with
+//! stdout on a pipe only until stdout gets its first byte; colour is added to stdout only when
+//! stdout is a terminal. Piped, redirected, under CI, with
 //! `NO_COLOR`, `TERM=dumb` or `<PROGRAM>_PLAIN=1`, a command prints exactly what it printed
 //! before this module existed, so golden tests and `--json` are untouched.
 //!
@@ -42,6 +43,7 @@ use std::time::{Duration, Instant};
 
 /// What the terminal can show.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[allow(clippy::struct_excessive_bools)] // four independent facts about one terminal
 pub struct Style {
     /// ANSI colour in what is printed on stdout and in the live region.
     pub color: bool,
@@ -52,11 +54,16 @@ pub struct Style {
     /// Columns the live region may use; its lines are cut to fit, so they never wrap. With
     /// [`Ui::measure`] this is only what is used when the terminal cannot be asked.
     pub width: usize,
+    /// Stdout goes to a pipe or a file while the region is drawn on a terminal: once something
+    /// was printed on stdout, the region stays off, because what reads the pipe prints it on the
+    /// same terminal later, into whatever line the region holds then.
+    pub stdout_piped: bool,
 }
 
 impl Style {
     /// No colour and nothing live: exactly the plain output.
-    pub const PLAIN: Self = Self { color: false, live: false, unicode: true, width: 80 };
+    pub const PLAIN: Self =
+        Self { color: false, live: false, unicode: true, width: 80, stdout_piped: false };
 
     /// What `program`'s terminal can show, from the environment (`env` reads a variable) and
     /// whether stdout and stderr are terminals. `width` is the terminal's, when known.
@@ -87,6 +94,7 @@ impl Style {
             live: stderr_tty && !set("CI"),
             unicode: term != "linux",
             width: columns.unwrap_or(80).max(20),
+            stdout_piped: !stdout_tty,
         }
     }
 }
@@ -402,6 +410,8 @@ struct Inner {
     measure: Option<Measure>,
     /// Asked to stay off the screen: a question is on it, or a line is half written.
     hold: u32,
+    /// Something was printed on a piped stdout: the region stays off for good ([`Style::stdout_piped`]).
+    piped_out: bool,
     held_since: Option<Instant>,
     /// Whether a ticker thread is running.
     ticking: bool,
@@ -424,7 +434,7 @@ impl Inner {
     }
 
     fn lines(&self, style: Style, now: Instant) -> Vec<String> {
-        if self.hold > 0 {
+        if self.hold > 0 || self.piped_out {
             return Vec::new();
         }
         let shown = match (&self.task, &self.command) {
@@ -501,6 +511,7 @@ impl Ui {
             drawn: 0,
             measure: None,
             hold: 0,
+            piped_out: false,
             held_since: None,
             ticking: false,
         };
@@ -869,7 +880,10 @@ impl Write for Out<'_> {
         let ui = self.ui;
         let mut inner = ui.lock();
         let was_held = inner.held_since.is_some();
+        // Cleared before anything reaches stdout; on a pipe, for good: what reads it prints on
+        // the region's terminal whenever it likes.
         inner.clear();
+        inner.piped_out |= ui.shared.style.stdout_piped;
         self.send(buf)?;
         self.inner.flush()?;
         // A line left open is a question, or a line still being written: the region stays off
