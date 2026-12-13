@@ -223,6 +223,62 @@ fn what_is_missing_or_in_the_way_is_said_with_what_to_do() {
     );
 }
 
+/// Every change `up` makes is shown as it is made, summed up at the end of the run, and kept:
+/// `devbox log` shows each again with what made it and why, and `--json` gives them to scripts
+/// and to moi (`devbox_core::kept`).
+#[test]
+fn up_sums_up_what_it_changed_and_devbox_log_keeps_it() {
+    let system = dokploy();
+    let mut args = vec!["up"];
+    args.extend(FRESH);
+    args.push("--yes");
+    let (code, out, err) = devbox(&system, &args);
+    assert_eq!((code, err.as_str()), (ExitCode::SUCCESS, ""), "{out}");
+    let kept =
+        devbox_core::kept::read(&system, std::path::Path::new("/var/lib/devbox/changes.jsonl"));
+    let summary = format!("\nWhat changed in this run ({} changes):\n  This server\n", kept.len());
+    assert!(kept.len() > 10, "{kept:?}");
+    assert!(out.contains(&summary), "{out}");
+    assert!(
+        out.ends_with(
+            "Every change is kept: `devbox log` shows them again, with what made each.\n"
+        ),
+        "{out}"
+    );
+    assert!(
+        out.contains("  The devbox VM\n    - create devbox: images:ubuntu/26.04/cloud,"),
+        "{out}"
+    );
+    assert!(kept.iter().all(|kept| kept.change.by == "devbox up"), "{kept:?}");
+    let user = kept
+        .iter()
+        .find(|kept| kept.change.what.starts_with("create the system user devbox-gateway"))
+        .unwrap();
+    assert_eq!(user.change.transition(), "none → done");
+    assert_eq!(user.change.why, "step 2 of the plan, Gateway user and keys");
+
+    let (code, log, _) = devbox(&system, &["log", "gateway user"]);
+    assert_eq!(code, ExitCode::SUCCESS);
+    assert!(
+        log.contains(" devbox up changed create the system user devbox-gateway, which the gateway runs as (This server)\n  none → done\n  because step 2 of the plan, Gateway user and keys\n"),
+        "{log}"
+    );
+    assert!(!log.contains("create devbox:"), "only what says the word: {log}");
+    let (_, json, _) = devbox(&system, &["log", "--json"]);
+    let json: Value = serde_json::from_str(&json).unwrap();
+    assert_eq!(json.as_array().map(Vec::len), Some(kept.len()));
+    assert_eq!(json[0]["by"], "devbox up");
+
+    // Nothing to change: nothing summed up, nothing more kept.
+    let (_, again, _) = devbox(&system, &args);
+    assert!(!again.contains("What changed in this run"), "{again}");
+    assert_eq!(
+        devbox_core::kept::read(&system, std::path::Path::new("/var/lib/devbox/changes.jsonl"))
+            .len(),
+        kept.len()
+    );
+}
+
 fn instance(system: &FakeSystem, name: &str) -> (BTreeMap<String, String>, Value) {
     system.incus(|incus| {
         let instance = &incus.instances[name];
@@ -398,6 +454,7 @@ fn a_fresh_host_is_set_up_and_a_second_run_changes_nothing() {
             "/etc/devbox/ntfy.toml",
             "/etc/devbox/secrets.toml",
             "/etc/dokploy/traefik/dynamic/dokploy.yml",
+            "/var/lib/devbox/changes.jsonl",
             "/var/lib/devbox/gateway/ssh/host_ed25519_key",
             "/var/lib/devbox/gateway/ssh/host_ed25519_key.pub",
             "/var/lib/devbox/gateway/ssh/upstream_ed25519_key",
@@ -862,12 +919,14 @@ fn a_step_that_fails_says_why_and_the_next_run_goes_on() {
     args.push("--yes");
     let (code, out, err) = devbox(&system, &args);
     assert_eq!(code, ExitCode::from(2));
+    // What was done before the step that failed is said, summed up and kept all the same.
     assert!(
-        out.ends_with(
-            " 2. Gateway user and keys\n 3. Secrets\n 4. Incus instance\n 5. Provision the VM\n"
+        out.contains(
+            " 2. Gateway user and keys\n 3. Secrets\n 4. Incus instance\n 5. Provision the VM\n\nWhat changed in this run ("
         ),
         "{out}"
     );
+    assert!(out.contains("    - create the system user devbox-gateway"), "{out}");
     assert_eq!(
         err,
         "\ndevbox up stopped: installing into the VM failed (exit code 100). The end of what it printed:\n== packages\nE: Unable to locate package ripgrep\nFix what it complains about and run `devbox up` again; what is installed already is not installed twice.\n"
@@ -1507,7 +1566,12 @@ fn the_wake_password_is_rotated_and_everybody_is_signed_out() {
     assert_eq!((code, err.as_str()), (ExitCode::SUCCESS, ""));
     assert_eq!(
         out,
-        "The password that wakes the VM is changed. Every device that was signed in has to sign in again.\n"
+        "The password that wakes the VM is changed. Every device that was signed in has to sign in again.\n\n\
+         What changed in this run (1 change):\n  This server\n    \
+         - the wake password's hash in /etc/devbox/secrets.toml: the old password\n      \
+         → the new password (not shown); because you set a new one with `devbox\n      \
+         password wake`\n\
+         Every change is kept: `devbox log` shows them again, with what made each.\n"
     );
     let after = secrets(&system);
     assert!(

@@ -13,6 +13,7 @@ pub mod fake;
 pub mod firewall;
 pub mod github;
 pub mod incus;
+pub mod kept;
 pub mod kits;
 pub mod metrics;
 pub mod ntfy;

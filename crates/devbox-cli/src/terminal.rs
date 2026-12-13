@@ -74,6 +74,31 @@ impl talk::Terminal for Owner<'_> {
     }
 }
 
+/// The end of a command that changed something: what changed, summed up ([`talk::summary`]) on
+/// `stdout` unless it is `json`, and kept in `file` for `devbox log` ([`devbox_core::kept`]).
+pub fn finish(
+    owner: &Owner<'_>,
+    file: &std::path::Path,
+    json: bool,
+    stdout: &mut dyn std::io::Write,
+    stderr: &mut dyn std::io::Write,
+) {
+    let changes = owner.record.take();
+    if changes.is_empty() {
+        return;
+    }
+    if !json {
+        let _ = write!(stdout, "\n{}", talk::summary(&changes, talk::width()));
+    }
+    if let Err(error) = devbox_core::kept::keep(owner.system, file, &changes) {
+        let _ = writeln!(
+            stderr,
+            "devbox: these changes could not be kept in {}, so `devbox log` will not show them: {error}",
+            file.display()
+        );
+    }
+}
+
 /// The list that is chosen from with the arrow keys ([`talk::Terminal::choose`]): drawn on
 /// stderr, the terminal in raw mode only while it is shown, and put back however it ends. moi's
 /// code, as it is in moi's real host.

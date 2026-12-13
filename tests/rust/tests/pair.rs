@@ -235,9 +235,11 @@ fn removing_a_key_in_both_lists_asks_where_from() {
     }
     let (code, out, _) = devbox(&system, &["ssh", "keys", "remove", "phone", "--from", "server"]);
     assert_eq!(code, ExitCode::SUCCESS, "{out}");
-    assert_eq!(
-        out,
-        "Removed phone (ED25519 SHA256:phoneFAKEFAKE) from this server. Connections that came in with it are closed within two seconds.\n"
+    assert!(
+        out.starts_with(
+            "Removed phone (ED25519 SHA256:phoneFAKEFAKE) from this server. Connections that came in with it are closed within two seconds.\n\nWhat changed in this run (1 change):\n  This server\n    - SSH key phone (SHA256:phoneFAKEFAKE): let in → gone; because you\n"
+        ),
+        "{out}"
     );
     assert!(system.text("/etc/devbox/authorized_keys").unwrap().contains(PHONE_KEY));
     assert!(!system.text("/etc/devbox/host_authorized_keys").unwrap().contains(PHONE_KEY));

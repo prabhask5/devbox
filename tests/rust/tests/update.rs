@@ -382,6 +382,21 @@ fn the_command_asks_first_and_says_how_it_went() {
         (Some("updated"), Some("v2.1.0"))
     );
     assert_eq!(current(&system), "releases/v2.1.0");
+
+    // The update is kept where moi reads it, which says "devbox updated from v2.0.0 to v2.1.0".
+    let kept = devbox_core::kept::read(&system, Path::new("/var/lib/devbox/changes.jsonl"));
+    let updates = devbox_core::kept::updates(&kept);
+    assert_eq!(updates.len(), 1, "{kept:?}");
+    assert_eq!(
+        (updates[0].from.as_str(), updates[0].to.as_str(), updates[0].by.as_str()),
+        ("v2.0.0", "v2.1.0", "devbox update")
+    );
+    assert_eq!(updates[0].time, "2026-09-21T14:13:20Z");
+    let (_, log, _) = devbox(&["log", "release"]);
+    assert!(
+        log.contains(" devbox update changed devbox's release (This server)\n  v2.0.0 → v2.1.0\n  because you asked for it with `devbox update`\n  undo: `devbox update --release v2.0.0`\n"),
+        "{log}"
+    );
 }
 
 /// What the daily update runs once this release is installed on a host that v2.12.0 set up,

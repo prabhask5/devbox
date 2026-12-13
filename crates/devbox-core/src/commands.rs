@@ -662,6 +662,8 @@ struct Applying<'a> {
     /// The number of the last step, for `[3/13]`.
     steps: usize,
     task: Option<ui::Task>,
+    /// Where each change is told, shown and kept.
+    terminal: &'a dyn talk::Terminal,
 }
 
 impl Applying<'_> {
@@ -676,6 +678,10 @@ impl Applying<'_> {
 impl Confirm for Applying<'_> {
     fn confirm(&mut self, _: &Plan) -> bool {
         true
+    }
+
+    fn changed(&mut self, change: talk::Change) {
+        talk::changed(self.terminal, change);
     }
 
     fn progress(&mut self, step: &str) {
@@ -809,7 +815,8 @@ fn up_here(
     extras.prepare(&mut options, true, out);
     options.dry_run = false;
     let steps = planned.plan.steps.iter().map(|step| usize::from(step.number)).max().unwrap_or(0);
-    let mut applying = Applying { out, started: false, steps, task: None };
+    let mut applying =
+        Applying { out, started: false, steps, task: None, terminal: front.terminal };
     let applied = setup::up(system, &options, &mut applying);
     applying.end(applied.as_ref().map_or(true, |report| report.unverified.is_some()));
     let started = applying.started;
@@ -1055,16 +1062,56 @@ fn down_here(
     task.end(removed.is_ok(), "stopped");
     let report = removed.map_err(failed)?;
     let _ = write!(out, "{}", human(&report));
+    down_changes(front, &report.done);
     if let Some(user) = stop_rex {
         let _ = match setup::host_shell::stop_rex(front.system, &user) {
-            Ok(()) => writeln!(
-                out,
-                "Stopped Rex's server for {user} on this server; Rex itself stays installed."
-            ),
+            Ok(()) => {
+                talk::changed(
+                    front.terminal,
+                    talk::Change::new(
+                        talk::Place::Server,
+                        format!("Rex's server for {user}"),
+                        "you said yes to stopping it",
+                    )
+                    .before("running")
+                    .after("stopped")
+                    .undo("`rex server install`"),
+                );
+                writeln!(
+                    out,
+                    "Stopped Rex's server for {user} on this server; Rex itself stays installed."
+                )
+            }
             Err(error) => writeln!(out, "{error}"),
         };
     }
     Ok(Done { code: 0, changed: !report.done.is_empty() })
+}
+
+/// The changes `down` made, from the lines that say what it took away.
+fn down_changes(front: &Front<'_>, done: &[String]) {
+    let undo = format!("`{} up`", front.program);
+    for line in done.iter().filter(|line| !line.starts_with("left to you")) {
+        let place = if line.contains("the VM") { talk::Place::Devbox } else { talk::Place::Server };
+        // what the line names, as it was and is now
+        let (what, before, after) = if let Some(what) = line.strip_prefix("stopped ") {
+            (what.to_owned(), "running", Some("stopped"))
+        } else if let Some((what, from)) =
+            line.strip_prefix("took ").and_then(|rest| rest.split_once(" out of "))
+        {
+            (format!("{what} in {from}"), "there", None)
+        } else {
+            let what = line.strip_prefix("removed ").or_else(|| line.strip_prefix("deleted "));
+            (what.unwrap_or(line).to_owned(), "there", None)
+        };
+        let mut change = talk::Change::new(place, what, "you took devbox down")
+            .before(before)
+            .undo(undo.clone());
+        if let Some(after) = after {
+            change = change.after(after);
+        }
+        talk::changed(front.terminal, change);
+    }
 }
 
 /// `update`: the newest release (or `options.release`), checked, installed and set up by its own
@@ -1145,6 +1192,18 @@ fn update_here(
         Err(_) => task.fail("stopped"),
     }
     let report = updated.map_err(|error| Failed::of("update", error))?;
+    if report.outcome == UpdateOutcome::Updated {
+        // The timer's service sets what only it sets.
+        let why = if front.system.env("DEVBOX_UPDATE_WAIT").is_some() {
+            "devbox's daily update found a newer release".to_owned()
+        } else {
+            format!("you asked for it with `{} update`", front.program)
+        };
+        talk::changed(
+            front.terminal,
+            crate::kept::update(report.from.as_deref(), &report.to, &why, front.program),
+        );
+    }
     let _ = write!(out, "{}", shown(&report, json));
     let changed = matches!(report.outcome, UpdateOutcome::Updated | UpdateOutcome::RolledBack);
     Ok(Done { code: if report.ok() { 0 } else { EXIT_UNHEALTHY }, changed })
@@ -1649,6 +1708,18 @@ fn ntfy_here(
         Ntfy::Rotate => setup::phone::rotate(front.system, &options),
     }
     .map_err(|e| Failed::of("ntfy", e))?;
+    if what == Ntfy::Rotate {
+        talk::changed(
+            front.terminal,
+            talk::Change::new(
+                talk::Place::Server,
+                format!("the ntfy topic in {}", options.paths.ntfy().display()),
+                format!("you asked for a new one with `{} ntfy rotate`", front.program),
+            )
+            .before("the old topic")
+            .after("a new unguessable topic (not shown here)"),
+        );
+    }
     let _ = write!(out, "{}", shown(&report, json));
     Ok(Done { code: 0, changed: what == Ntfy::Rotate })
 }
@@ -1676,6 +1747,28 @@ pub enum Keys<'a> {
     },
     /// `devbox pair` under its older name: the name the key gets.
     Pair(&'a str),
+}
+
+/// The change a key's report says: let in, renamed, or taken away.
+fn key_changes(front: &Front<'_>, report: &setup::ssh::SshKeyChange, why: &str) {
+    let undo = |verb: &str| format!("`{} ssh keys {verb}`", front.program);
+    for key in &report.keys {
+        let what = format!("SSH key {} ({})", key.name, key.fingerprint);
+        let reaches = key.reaches.join(" and ");
+        let change = match report.change.as_str() {
+            "added" => talk::Change::new(talk::Place::Server, what, why)
+                .after(format!("let in, reaching {reaches}"))
+                .undo(undo("remove")),
+            "renamed" => talk::Change::new(talk::Place::Server, what, why)
+                .before("let in under another name")
+                .after(format!("named {}", key.name)),
+            "there" => continue,
+            _ => {
+                talk::Change::new(talk::Place::Server, what, why).before("let in").undo(undo("add"))
+            }
+        };
+        talk::changed(front.terminal, change);
+    }
 }
 
 /// `ssh keys [add|remove|pair]`: the keys that may log in through the gateway's SSH server. The
@@ -1723,7 +1816,13 @@ fn ssh_keys_with_here(
     let (text, changed) = match keys {
         Keys::List => (shown(&ssh::keys(system, &options).map_err(failed)?, json), false),
         Keys::Add { key, name } => {
-            (shown(&ssh::add_key(system, &options, key, name).map_err(failed)?, json), true)
+            let change = ssh::add_key(system, &options, key, name).map_err(failed)?;
+            key_changes(
+                front,
+                &change,
+                &format!("you added it with `{} ssh keys add`", front.program),
+            );
+            (shown(&change, json), true)
         }
         Keys::Remove { which, from } => {
             let having = ssh::lists_with(system, &options.paths, which);
@@ -1746,8 +1845,14 @@ fn ssh_keys_with_here(
                 }
                 None => Reach::Both,
             };
-            let change = ssh::remove_from_lists(system, &options, which, &from.lists());
-            (shown(&change.map_err(failed)?, json), true)
+            let change =
+                ssh::remove_from_lists(system, &options, which, &from.lists()).map_err(failed)?;
+            key_changes(
+                front,
+                &change,
+                &format!("you removed it with `{} ssh keys remove`", front.program),
+            );
+            (shown(&change, json), true)
         }
         Keys::Pair(name) => {
             let asked = PairAsk { name: Some(name), ..PairAsk::default() };
@@ -2063,6 +2168,16 @@ fn pair_here(
     }
     let let_in = p::let_in(system, &paths, &key, (name, named), &entries).map_err(failed)?;
     let added = let_in.key;
+    talk::changed(
+        front.terminal,
+        talk::Change::new(
+            talk::Place::Server,
+            format!("SSH key {} ({})", added.name, added.fingerprint),
+            format!("the {} sent it through `{program} pair`'s link", device.word()),
+        )
+        .after(format!("let in, reaching {}", added.reaches.join(" and ")))
+        .undo(format!("`{program} ssh keys remove {}`", added.name)),
+    );
     if !json {
         // A key that was let in already keeps its name: pair says where it reaches now.
         let said = match let_in.known_as.first() {
@@ -2202,6 +2317,17 @@ fn ssh_unban_here(
     let report = setup::ssh::unban(front.system, &options, address);
     lifting.end(report.as_ref().is_ok_and(|report| report.lifted), "");
     let report = report.map_err(|e| Failed::of("ssh", e))?;
+    if report.was.is_some() {
+        talk::changed(
+            front.terminal,
+            talk::Change::new(
+                talk::Place::Server,
+                format!("the gateway's ban of {address}"),
+                format!("you lifted it with `{} ssh unban`", front.program),
+            )
+            .before("banned"),
+        );
+    }
     let text = if json {
         render::json(&report)
     } else {
@@ -2283,6 +2409,16 @@ fn password_here(
         .unwrap_or_else(|| SecretString::new(""));
     let options = PasswordOptions { paths: paths(front), kind, new };
     let report = setup::password(front.system, &options).map_err(|e| Failed::of("password", e))?;
+    talk::changed(
+        front.terminal,
+        talk::Change::new(
+            talk::Place::Server,
+            format!("the wake password's hash in {}", options.paths.secrets().display()),
+            format!("you set a new one with `{} password wake`", front.program),
+        )
+        .before("the old password")
+        .after("the new password (not shown)"),
+    );
     let _ = write!(out, "{}", human(&report));
     Ok(Done::CHANGED)
 }

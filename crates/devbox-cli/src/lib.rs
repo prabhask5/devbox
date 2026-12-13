@@ -23,6 +23,7 @@ pub mod wake;
 
 use clap::{Args, Parser, Subcommand, ValueEnum};
 use devbox_core::commands::{self, Front, Keys};
+use devbox_core::kept;
 use devbox_core::setup::{self, DownOptions, Paths, Routing, SecretString, UpOptions, pair};
 use devbox_core::system::{Host, System};
 use devbox_core::ui;
@@ -190,6 +191,14 @@ enum Command {
     Alerts {
         #[command(subcommand)]
         command: Option<AlertsCommand>,
+    },
+    /// Show every change devbox made on this host (or in this VM), with what made it and why
+    Log {
+        /// Only the changes that say this word
+        word: Option<String>,
+        /// Print them as JSON
+        #[arg(long)]
+        json: bool,
     },
     /// In the VM: remove what closed terminals left, hold shared caches to their limits, and
     /// show what grew outside them
@@ -556,6 +565,30 @@ enum DotfilesCommand {
 }
 
 impl Command {
+    /// The command as it was typed, without its values: `devbox up`, `devbox ssh keys add`.
+    fn typed(&self) -> String {
+        let words = match self {
+            Self::Up(_) => "up",
+            Self::Down { .. } => "down",
+            Self::Update { .. } => "update",
+            Self::Sync { .. } => "sync",
+            Self::Pair { .. } => "pair",
+            Self::Password { .. } => "password",
+            Self::Ntfy { command: NtfyCommand::Rotate, .. } => "ntfy rotate",
+            Self::Ssh {
+                command: SshCommand::Keys { action: Some(KeysAction::Add { .. }), .. },
+            } => "ssh keys add",
+            Self::Ssh {
+                command: SshCommand::Keys { action: Some(KeysAction::Remove { .. }), .. },
+            } => "ssh keys remove",
+            Self::Ssh { command: SshCommand::Unban { .. } } => "ssh unban",
+            Self::Doctor { fix: true, .. } => "doctor --fix",
+            Self::Sleep { .. } => "sleep",
+            _ => "",
+        };
+        if words.is_empty() { "devbox".to_owned() } else { format!("devbox {words}") }
+    }
+
     /// The command as one activity on a terminal: what it is doing and why it takes a while,
     /// shown when it runs for more than a moment. `None` for a command that is quick, that
     /// keeps the terminal for itself, or whose output a program reads line by line.
@@ -603,6 +636,7 @@ impl Command {
             | Self::Context { .. }
             | Self::Busy { .. }
             | Self::Clean { .. }
+            | Self::Log { .. }
             | Self::Session { .. }
             | Self::Nudge { .. }
             | Self::Agents { .. }
@@ -769,6 +803,8 @@ fn sync(
             if !json && std::io::IsTerminal::is_terminal(&std::io::stdin()) {
                 let owner = terminal::Owner::new(system);
                 archive_gone(system, &options.code_dir, &results, &owner, stdout);
+                let file = options.state_dir.join(kept::FILE);
+                terminal::finish(&owner, &file, false, stdout, &mut std::io::sink());
             }
             ExitCode::SUCCESS
         }
@@ -818,6 +854,19 @@ pub fn archive_gone(
                     [from.display().to_string(), to.display().to_string()],
                 ))
                 .is_ok_and(|output| output.success());
+        if moved {
+            devbox_core::talk::changed(
+                terminal,
+                devbox_core::talk::Change::new(
+                    devbox_core::talk::Place::Devbox,
+                    format!("~/code/{name}"),
+                    "GitHub no longer has it, and you said yes to archiving it",
+                )
+                .before(from.display().to_string())
+                .after(to.display().to_string())
+                .undo(format!("`mv {} {}`", to.display(), from.display())),
+            );
+        }
         let _ = if moved {
             writeln!(out, "  ✓ moved {name} to {}", to.display())
         } else {
@@ -1586,7 +1635,25 @@ fn up(
         &mut commands::NoExtras,
         stdout,
     );
+    terminal::finish(&owner, &kept::file(&Paths::from_env(system)), false, stdout, stderr);
     ended(done, stderr)
+}
+
+/// `devbox log`: the changes kept on this host, or in this VM when there are none here.
+fn log(system: &dyn System, word: Option<&str>, json: bool, stdout: &mut dyn Write) -> ExitCode {
+    let host = kept::file(&Paths::from_env(system));
+    let file = if system.exists(&host) {
+        host
+    } else {
+        devbox_sync::Options::from_env(system).state_dir.join(kept::FILE)
+    };
+    let changes = kept::read(system, &file);
+    let _ = if json {
+        writeln!(stdout, "{}", serde_json::to_string_pretty(&changes).unwrap_or_default())
+    } else {
+        write!(stdout, "{}", kept::render(&changes, word))
+    };
+    ExitCode::SUCCESS
 }
 
 /// `devbox down`: what `up` made on the host is removed.
@@ -1603,7 +1670,9 @@ fn down(
         dry_run,
         firewall_manager: None,
     };
-    ended(commands::down(&front(system, &owner), &options, yes, stdout), stderr)
+    let done = commands::down(&front(system, &owner), &options, yes, stdout);
+    terminal::finish(&owner, &kept::file(&options.paths), false, stdout, stderr);
+    ended(done, stderr)
 }
 
 fn update(
@@ -1615,7 +1684,9 @@ fn update(
 ) -> ExitCode {
     let owner = terminal::Owner::new(system);
     let options = setup::update::UpdateOptions { paths: Paths::from_env(system), release, dry_run };
-    match commands::update(&front(system, &owner), &options, (yes, json), stdout) {
+    let done = commands::update(&front(system, &owner), &options, (yes, json), stdout);
+    terminal::finish(&owner, &kept::file(&options.paths), json, stdout, stderr);
+    match done {
         // `devbox update` has always exited 2 when it went back to the release before.
         Ok(done) if done.code != 0 => ExitCode::from(EXIT_FAILED),
         done => ended(done, stderr),
@@ -1693,6 +1764,20 @@ fn inspect(
         }
         _ => Ok(commands::Done { code: 0, changed: false }),
     };
+    let json = matches!(
+        command,
+        Command::Status { json: true, .. }
+            | Command::Doctor { json: true, .. }
+            | Command::Pair { json: true, .. }
+            | Command::Ntfy { json: true, .. }
+            | Command::Ssh {
+                command: SshCommand::Keys { json: true, .. }
+                    | SshCommand::Connect { json: true, .. }
+                    | SshCommand::Status { json: true }
+                    | SshCommand::Unban { json: true, .. }
+            }
+    );
+    terminal::finish(&owner, &kept::file(&Paths::from_env(system)), json, stdout, stderr);
     ended(done, stderr)
 }
 
@@ -1881,6 +1966,9 @@ where
     };
     let activity =
         cli.command.activity().map(|(title, explain)| ui::current().command(title, explain));
+    // The changes this command makes are its own, and `devbox log` shows them again.
+    devbox_core::talk::log_with("devbox log");
+    let _by = devbox_core::talk::by(cli.command.typed());
     let code = dispatch(system, cli, stdout, stderr);
     if let Some(activity) = activity {
         activity.finish(code == ExitCode::SUCCESS);
@@ -1941,6 +2029,7 @@ fn dispatch(
 ) -> ExitCode {
     match cli.command {
         Command::Up(args) => up(system, &args, stdout, stderr),
+        Command::Log { word, json } => log(system, word.as_deref(), json, stdout),
         Command::Down { dry_run, yes } => down(system, (dry_run, yes), stdout, stderr),
         Command::Update { release, dry_run, yes, json } => {
             update(system, release, (dry_run, yes, json), stdout, stderr)

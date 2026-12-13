@@ -927,10 +927,14 @@ fn instance(c: &Context, host: &Host, desired: &Desired) -> Result<(Step, bool),
         "it is stopped, and stays stopped"
     };
     step.say(format!("{name} is kept, with its disk and everything on it; {how}:"));
-    for change in changes {
-        step.say(change);
+    for change in &changes {
+        step.say(change.clone());
     }
-    step.actions.push(Action::Configure { config, devices });
+    let said = format!(
+        "~ {name}'s settings: {}",
+        changes.iter().map(|change| change.trim_start_matches("~ ")).collect::<Vec<_>>().join("; ")
+    );
+    step.also(said, Action::Configure { config, devices });
     Ok((step, false))
 }
 
@@ -1550,7 +1554,7 @@ fn gateway_service(c: &Context, host: &Host, desired: &Desired, gateway_toml: &s
         host.release.is_some() && host.remembered["gateway_release"] != json!(host.release);
     let record = |step: &mut Step| {
         if let Some(tag) = host.release.clone().filter(|_| release_moved) {
-            step.actions.push(Action::GatewayRelease(tag));
+            step.also("record the gateway's release", Action::GatewayRelease(tag));
         }
     };
     if !enabled || !active {
