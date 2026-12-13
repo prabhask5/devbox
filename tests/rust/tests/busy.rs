@@ -832,7 +832,7 @@ fn awake_shows_every_program_with_its_terminal() {
         awake(&work(), &[]).1,
         "\
 pts/2
-  1100-11000       claude · 58m 10s · 300 MB · agent at work
+  1100-11000       claude · 58m 10s · 300 MB · agent at work (just seen)
                    ~/code/feed
   1200-12000       node vite · 58m 0s · 100 MB · an agent may be using it
                    ~/code/feed
@@ -845,7 +845,7 @@ End one: devbox awake stop <id>. All but agents: devbox awake stop --leftovers
     );
     assert_eq!(
         awake(&work(), &["--lines"]).1.lines().next().unwrap(),
-        "1100-11000\tclaude · 58m 10s · 300 MB · agent at work · ~/code/feed"
+        "1100-11000\tclaude · 58m 10s · 300 MB · agent at work (just seen) · ~/code/feed"
     );
     assert_eq!(awake(&vm(), &[]).1, "Nothing keeps the VM awake: idle for 1h 0m\n");
 }

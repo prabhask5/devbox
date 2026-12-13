@@ -511,14 +511,17 @@ fn ask_stop_rex(front: &Front<'_>, user: &str) -> bool {
 
 /// Asks whether an instance devbox did not make may be set aside; anything but yes stops `up`.
 fn set_aside(front: &Front<'_>, name: &str, aside: &str, refusal: &str) -> Result<(), Failed> {
+    let now_said = format!("{name} is someone else's: devbox does not change it without asking");
+    let yes_said = format!(
+        "it is shut down and renamed {aside}, and devbox creates its own {name}; nothing in it is deleted"
+    );
+    let undo_said = format!("`incus start {aside}` starts it again");
     let question = ask::YesNo {
         subject: &format!("An instance named {name} is on this host, and devbox did not make it"),
-        now: Some(&format!("{name} is someone else's: devbox does not change it without asking")),
-        yes: Some(&format!(
-            "it is shut down and renamed {aside}, and devbox creates its own {name}; nothing in it is deleted"
-        )),
+        now: Some(&now_said),
+        yes: Some(&yes_said),
         no: "nothing changes, and up stops",
-        undo: Some(&format!("`incus start {aside}` starts it again")),
+        undo: Some(&undo_said),
         prompt: &format!("Set {name} aside?"),
         enter: false,
     };
@@ -765,15 +768,14 @@ fn up_here(
     }
     let needs_wake = planned.plan.needs_wake_password;
     let changes = planned.changes > 0 || needs_wake || shown.changes > 0;
+    let undo_said =
+        format!("`{} down` takes away what devbox added; nothing of yours goes", front.program);
     let apply = ask::YesNo {
         subject: "The plan above",
         now: None,
         yes: Some("each change in it is made, and shown as it is done"),
         no: "nothing changes",
-        undo: Some(&format!(
-            "`{} down` takes away what devbox added; nothing of yours goes",
-            front.program
-        )),
+        undo: Some(&undo_said),
         prompt: "Apply?",
         enter: false,
     };
@@ -998,12 +1000,14 @@ fn down_here(
         if let Some(user) = &listed.host_rex {
             stop_rex = ask_stop_rex(front, user).then(|| user.clone());
         }
+        let yes_said = format!("devbox removes it{also}");
+        let undo_said = format!("`{} up` sets it up again", front.program);
         let down = ask::YesNo {
             subject: "Taking devbox down",
             now: Some("what is listed above is devbox's on this server"),
-            yes: Some(&format!("devbox removes it{also}")),
+            yes: Some(&yes_said),
             no: "nothing changes",
-            undo: Some(&format!("`{} up` sets it up again", front.program)),
+            undo: Some(&undo_said),
             prompt: "Take devbox down?",
             enter: false,
         };
@@ -1075,6 +1079,10 @@ fn update_here(
         );
         let from = report.from.clone().unwrap_or_default();
         let back = format!("`{} update --release {from}` goes back", front.program);
+        let yes_said = format!(
+            "{} is installed and set up; if that fails, the one before comes back",
+            report.to
+        );
         let update = ask::YesNo {
             subject: &format!("devbox {}", report.to),
             now: Some(&if from.is_empty() {
@@ -1082,10 +1090,7 @@ fn update_here(
             } else {
                 format!("{from} is installed")
             }),
-            yes: Some(&format!(
-                "{} is installed and set up; if that fails, the one before comes back",
-                report.to
-            )),
+            yes: Some(&yes_said),
             no: "nothing changes",
             undo: (!from.is_empty()).then_some(back.as_str()),
             prompt: "Update devbox?",
@@ -1466,10 +1471,11 @@ fn checked(
 fn ask_to_fix(front: &Front<'_>, check: &serde_json::Value, command: &str, place: &str) -> bool {
     let fix = retyped_text(check["fix"].as_str().unwrap_or_default(), front.program);
     let detail = check["detail"].as_str().unwrap_or_default().replace('\n', "\n            ");
+    let yes_said = format!("`{command}` runs {place}: {fix}");
     ask::YesNo {
         subject: check["title"].as_str().unwrap_or_default(),
         now: Some(&detail),
-        yes: Some(&format!("`{command}` runs {place}: {fix}")),
+        yes: Some(&yes_said),
         no: "nothing changes, and the check still fails",
         undo: None,
         prompt: "Run it now?",
@@ -1941,18 +1947,21 @@ fn pair_here(
     let mut turn_on = false;
     if reach != Reach::Devbox && !place.host_shell {
         let user = if place.host_user.is_empty() { "your user" } else { &place.host_user };
+        let now_said = format!("no device reaches a shell on {} as {user}", place.server);
+        let yes_said = format!(
+            "`{program} up --host-shell` turns it on, showing what it changes first, and this device reaches it"
+        );
+        let undo_said = format!("`{program} up --no-host-shell` turns it off");
         let question = ask::YesNo {
             subject: "This server's shell is off",
-            now: Some(&format!("no device reaches a shell on {} as {user}", place.server)),
-            yes: Some(&format!(
-                "`{program} up --host-shell` turns it on, showing what it changes first, and this device reaches it"
-            )),
+            now: Some(&now_said),
+            yes: Some(&yes_said),
             no: if reach == Reach::Server {
                 "nothing changes, and pairing stops"
             } else {
                 "the device reaches the devbox only"
             },
-            undo: Some(&format!("`{program} up --no-host-shell` turns it off")),
+            undo: Some(&undo_said),
             prompt: "Turn it on?",
             enter: true,
         };

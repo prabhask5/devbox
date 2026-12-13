@@ -782,12 +782,15 @@ pub fn archive_gone(
         if system.exists(&to) {
             continue;
         }
+        let now_said = format!("{} is the only copy, and every sync says so", from.display());
+        let yes_said = format!("it is moved, whole, to {}; sync leaves it there", to.display());
+        let undo_said = format!("`mv {} {}` puts it back", to.display(), from.display());
         let question = devbox_core::ask::YesNo {
             subject: &format!("{name} is not on GitHub any more"),
-            now: Some(&format!("{} is the only copy, and every sync says so", from.display())),
-            yes: Some(&format!("it is moved, whole, to {}; sync leaves it there", to.display())),
+            now: Some(&now_said),
+            yes: Some(&yes_said),
             no: "it stays, and is said again at the next sync",
-            undo: Some(&format!("`mv {} {}` puts it back", to.display(), from.display())),
+            undo: Some(&undo_said),
             prompt: &format!("Archive {name}?"),
             enter: false,
         };
