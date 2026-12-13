@@ -13,7 +13,7 @@ import (
 // shown neither the agents nor the leftovers, nor what last restarted the countdown.
 func TestARequestFromThisHostIsKnownOnTheBridgeAsOnTheLoopback(t *testing.T) {
 	request := func(remote, local, forwarded string) *http.Request {
-		r := httptest.NewRequest(http.MethodGet, "/__devbox/status", nil)
+		r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/__devbox/status", nil)
 		r.RemoteAddr = remote
 		if local != "" {
 			addr, err := net.ResolveTCPAddr("tcp", local)

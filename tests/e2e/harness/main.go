@@ -442,8 +442,9 @@ func run(ctx context.Context, controlAddr, codeAddr string) error {
 		}
 		_, _ = w.Write(data)
 	})
-	// POST /ssh-wake: a paired device logs in over the gateway's SSH and runs a command, as Rex
-	// does when it is opened: that wakes the VM. It answers at once; the login waits for the wake.
+	// POST /ssh-wake: a paired device logs in over the gateway's SSH to a terminal, is told the
+	// devbox is asleep, and presses Enter: that wakes the VM. It answers at once; the login waits
+	// for the wake.
 	control.HandleFunc("POST /ssh-wake", func(w http.ResponseWriter, _ *http.Request) {
 		public, private, err := ed25519.GenerateKey(rand.Reader)
 		if err != nil {
@@ -465,7 +466,7 @@ func run(ctx context.Context, controlAddr, codeAddr string) error {
 					continue // the key is read within a poll
 				}
 				if session, err := client.NewSession(); err == nil {
-					_ = session.Run("true")
+					pressEnter(session)
 				}
 				_ = client.Close()
 				return
@@ -505,4 +506,26 @@ func run(ctx context.Context, controlAddr, codeAddr string) error {
 	resetting.Lock()
 	stopGateway()
 	return nil
+}
+
+// pressEnter runs a command in a terminal, and presses Enter once the gateway says the devbox is
+// asleep, as its owner does to wake it.
+func pressEnter(session *ssh.Session) {
+	stdout, _ := session.StdoutPipe()
+	stdin, _ := session.StdinPipe()
+	if session.RequestPty("xterm-256color", 24, 80, ssh.TerminalModes{}) != nil || session.Start("true") != nil {
+		return
+	}
+	seen := make([]byte, 0, 256)
+	buf := make([]byte, 256)
+	for !strings.Contains(string(seen), "Press Enter") {
+		n, err := stdout.Read(buf)
+		if err != nil {
+			return
+		}
+		seen = append(seen, buf[:n]...)
+	}
+	_, _ = io.WriteString(stdin, "\r")
+	go func() { _, _ = io.Copy(io.Discard, stdout) }()
+	_ = session.Wait()
 }

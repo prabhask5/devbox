@@ -609,7 +609,8 @@ func TestATerminalIsActivityAndTheRexAppIsNotAndSleepEndsBoth(t *testing.T) {
 	_, _ = typed.Write([]byte("l"))
 	eventually(t, "the keystroke to count", func() bool {
 		idle := h.status().Idle
-		return idle != nil && idle.GatewayIdleMs < int(time.Minute.Milliseconds())
+		return idle != nil && idle.GatewayIdleMs < int(time.Minute.Milliseconds()) &&
+			idle.LastActivity != nil && idle.LastActivity.Kind == gateway.ActivitySSHVM
 	})
 	if cause := h.status().Idle.LastActivity; cause == nil || cause.Kind != gateway.ActivitySSHVM || !strings.HasPrefix(cause.Detail, "typing in a terminal of the VM (") {
 		t.Errorf("the countdown's cause: %+v", cause)

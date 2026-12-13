@@ -500,7 +500,10 @@ func (s *sshSession) asleep() bool {
 // itself) gets no byte, and waits until the devbox wakes for another reason, or it leaves.
 func (s *sshSession) held(ctx context.Context) error {
 	first := s.started(ctx)
-	s.g.decide(DecisionHeld, "a reconnect from "+s.who()+" was held: the devbox stays asleep")
+	said := "a reconnect from " + s.who() + " was held: the devbox stays asleep"
+	s.g.mu.Lock()
+	s.g.decide(DecisionHeld, said)
+	s.g.mu.Unlock()
 	var pressed chan struct{}
 	if first != nil && first.hasPty() {
 		_, _ = io.WriteString(first.channel, sshAsleep)

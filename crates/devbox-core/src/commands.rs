@@ -1083,13 +1083,14 @@ fn update_here(
             "{} is installed and set up; if that fails, the one before comes back",
             report.to
         );
+        let now_said = if from.is_empty() {
+            "no release of devbox is installed".to_owned()
+        } else {
+            format!("{from} is installed")
+        };
         let update = ask::YesNo {
             subject: &format!("devbox {}", report.to),
-            now: Some(&if from.is_empty() {
-                "no release of devbox is installed".to_owned()
-            } else {
-                format!("{from} is installed")
-            }),
+            now: Some(&now_said),
             yes: Some(&yes_said),
             no: "nothing changes",
             undo: (!from.is_empty()).then_some(back.as_str()),
