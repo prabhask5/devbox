@@ -1383,6 +1383,30 @@ fn doctor_fix_runs_what_loses_nothing_and_asks_before_the_rest() {
     assert!(out.contains("\nChecking again:\n"), "{out}");
 }
 
+/// An embedder's part of `up`, as moi's route and DNS record are: it adds a line to the plan and
+/// counts that it ran.
+struct Moi(usize);
+impl devbox_core::commands::UpExtras for Moi {
+    fn plan(
+        &mut self,
+        _: &devbox_core::setup::UpReport,
+        text: String,
+    ) -> Result<devbox_core::commands::Shown, String> {
+        Ok(devbox_core::commands::Shown {
+            text: format!("{text}    moi: the route and the DNS record are moi's\n"),
+            ..devbox_core::commands::Shown::default()
+        })
+    }
+    fn applied(
+        &mut self,
+        _: &devbox_core::setup::UpReport,
+        _: &mut dyn std::io::Write,
+    ) -> Result<bool, String> {
+        self.0 += 1;
+        Ok(false)
+    }
+}
+
 /// An agent that went missing in the VM (an upgrade that failed partway, on the owner's VM):
 /// `doctor` says so, `doctor --fix` runs `up`, whose plan puts back that agent and nothing
 /// else, and the check passes after.
@@ -1437,27 +1461,6 @@ fn an_agent_gone_from_the_vm_is_put_back_by_doctor_fix() {
     let mut out = Vec::new();
     // Under moi the `up` it runs is moi's, with moi's own steps: on a real server it ran devbox's
     // alone, whose plan told the owner to make by hand the DNS record and the route moi keeps.
-    struct Moi(usize);
-    impl commands::UpExtras for Moi {
-        fn plan(
-            &mut self,
-            _: &devbox_core::setup::UpReport,
-            text: String,
-        ) -> Result<commands::Shown, String> {
-            Ok(commands::Shown {
-                text: format!("{text}    moi: the route and the DNS record are moi's\n"),
-                ..commands::Shown::default()
-            })
-        }
-        fn applied(
-            &mut self,
-            _: &devbox_core::setup::UpReport,
-            _: &mut dyn std::io::Write,
-        ) -> Result<bool, String> {
-            self.0 += 1;
-            Ok(false)
-        }
-    }
     let mut moi = Moi(0);
     commands::doctor_fix_with(&front, &mut moi, &mut out).unwrap();
     let out = String::from_utf8(out).unwrap();
