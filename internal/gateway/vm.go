@@ -191,6 +191,7 @@ type Program struct {
 	Started     []string `json:"started"` // for an agent waiting: what it started that runs on
 	State       string   `json:"state"`   // for an agent: "working" or "waiting"; "" from an older devbox
 	Terminal    string   `json:"terminal"`
+	Why         string   `json:"why"` // for an agent: why it is at work or waits, as `devbox busy` saw it
 }
 
 // working reports whether the program is an agent that is not waiting for its owner.

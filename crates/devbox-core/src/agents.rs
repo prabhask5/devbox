@@ -85,27 +85,99 @@ pub struct Hook {
 }
 
 /// devbox's own hooks, for the agents with hooks: they hand each session to devbox, which keeps
-/// a record of it and cleans up after its terminal (ARCHITECTURE.md § Sessions).
+/// a record of it and cleans up after its terminal (ARCHITECTURE.md § Sessions), and they say
+/// when the agent works and when it waits for its owner, which is what keeps the VM awake or not
+/// (ARCHITECTURE.md § In the VM).
 #[must_use]
 pub fn own_hooks(home: &Path, agent: &str) -> Vec<Hook> {
     let devbox = home.join(".local/bin/devbox");
     let run = |what: &str| format!("'{}' session hook {agent} {what}", devbox.display());
-    vec![
-        Hook {
-            event: "SessionStart".into(),
-            matcher: String::new(),
-            command: run("start"),
-            timeout: 10,
-        },
+    let hook = |event: &str, matcher: &str, what: &str, timeout: u64| Hook {
+        event: event.into(),
+        matcher: matcher.into(),
+        command: run(what),
+        timeout,
+    };
+    let mut hooks = vec![
+        hook("SessionStart", "", "start", 10),
         // Claude Code gives every SessionEnd hook together 1.5 s unless one asks for more; the
         // hook only writes down that the agent ended and leaves the work to the sweeper.
-        Hook {
-            event: "SessionEnd".into(),
-            matcher: String::new(),
-            command: run("end"),
-            timeout: 5,
-        },
-    ]
+        hook("SessionEnd", "", "end", 5),
+        // What it does: a prompt or a tool's end starts work, the end of a turn waits.
+        hook("UserPromptSubmit", "", "working", 5),
+        hook("PostToolUse", "", "working", 5),
+        hook("Stop", "", "waiting", 5),
+    ];
+    match agent {
+        // It waits for its owner to allow a tool, or to answer.
+        "claude" => {
+            hooks.push(hook(
+                "Notification",
+                "permission_prompt|idle_prompt|elicitation_dialog",
+                "waiting",
+                5,
+            ));
+        }
+        "codex" => hooks.push(hook("PermissionRequest", "", "waiting", 5)),
+        _ => {}
+    }
+    hooks
+}
+
+/// The first line of the plugin devbox gives `OpenCode`: how its file is told apart.
+const OPENCODE_PLUGIN_MARK: &str =
+    "// devbox: tells devbox when OpenCode works and when it waits for you. Written by devbox.";
+
+/// Where `OpenCode` loads the plugins of every project from, under the home.
+pub const OPENCODE_PLUGIN: &str = ".config/opencode/plugins/devbox.js";
+
+/// The plugin for `OpenCode`, which has no hooks: on its events it runs devbox as the hooks of the
+/// others do.
+#[must_use]
+pub fn opencode_plugin(home: &Path) -> String {
+    let devbox = home.join(".local/bin/devbox");
+    format!(
+        "{OPENCODE_PLUGIN_MARK}\n\
+         const devbox = {devbox:?};\n\
+         const say = async ($, what) => {{\n\
+         \x20 try {{ await $`${{devbox}} session hook opencode ${{what}}`.quiet().nothrow(); }} catch {{}}\n\
+         }};\n\
+         export const DevboxAwake = async ({{ $ }}) => ({{\n\
+         \x20 \"chat.message\": async () => say($, \"working\"),\n\
+         \x20 event: async ({{ event }}) => {{\n\
+         \x20   if (event.type === \"session.idle\") return say($, \"waiting\");\n\
+         \x20   if (event.type === \"permission.updated\") return say($, \"waiting\");\n\
+         \x20   if (event.type === \"session.status\") {{\n\
+         \x20     const status = event.properties?.status?.type;\n\
+         \x20     if (status === \"busy\") return say($, \"working\");\n\
+         \x20     if (status === \"idle\") return say($, \"waiting\");\n\
+         \x20   }}\n\
+         \x20 }},\n\
+         }});\n",
+        devbox = devbox.display().to_string()
+    )
+}
+
+/// Writes the plugin of [`opencode_plugin`] where `OpenCode` is set up; a file of the owner's of
+/// the same name is kept first.
+fn opencode_hooks(system: &dyn System, home: &Path, skip: bool, done: &mut Applied) {
+    let path = home.join(OPENCODE_PLUGIN);
+    let ours = |data: &[u8]| data.starts_with(OPENCODE_PLUGIN_MARK.as_bytes());
+    let there = system.read(&path).ok();
+    if skip {
+        if there.as_deref().is_some_and(ours) && system.remove_file(&path).is_ok() {
+            done.changed.push(format!("removed {}", path.display()));
+        }
+        return;
+    }
+    // An agent that is not here gets nothing.
+    if !is_dir(system, &home.join(".config/opencode")) {
+        return;
+    }
+    if there.as_deref().is_some_and(|data| !ours(data)) {
+        keep(system, home, &path, done);
+    }
+    write_if_changed(system, &path, opencode_plugin(home).as_bytes(), 0o644, done);
 }
 
 /// What [`apply`] did, one line each, for people.
@@ -183,6 +255,12 @@ pub fn apply(system: &dyn System, setup: &Setup<'_>) -> Applied {
     skills(system, setup, &mut done);
     qa(system, setup.home, skip("qa"), &mut done);
     hooks(system, setup, &mut done);
+    opencode_hooks(
+        system,
+        setup.home,
+        setup.agents.skip.iter().any(|s| s == "sessions"),
+        &mut done,
+    );
     path_for_services(system, setup.home, &mut done);
     ignore_everywhere(system, setup.home, &mut done);
     done

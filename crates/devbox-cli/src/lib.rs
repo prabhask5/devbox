@@ -259,11 +259,11 @@ enum OnOff {
 enum SessionCommand {
     /// The variables of this terminal, for the shell to evaluate
     Env,
-    /// An agent's session hook: its JSON on standard input
+    /// An agent's hook: its JSON on standard input
     Hook {
-        /// The agent: claude or codex
+        /// The agent: claude, codex or opencode
         agent: String,
-        /// start or end
+        /// start or end (its session), working or waiting (what it says it does)
         event: String,
     },
 }
@@ -1781,6 +1781,24 @@ where
     code
 }
 
+/// `devbox session hook <agent> <event>`: an agent's session starting or ending, or the agent
+/// saying it works or waits. Quick and quiet: the agent waits for its hook.
+fn session_hook(system: &dyn System, agent: &str, event: &str) -> ExitCode {
+    use std::io::{IsTerminal, Read};
+    if event == "working" || event == "waiting" {
+        let state =
+            if event == "working" { busy::AgentState::Working } else { busy::AgentState::Waiting };
+        let options = busy_options(system, manifest(system, &mut std::io::sink()).idle);
+        let _ = busy::say(system, &options, state);
+        return ExitCode::SUCCESS;
+    }
+    let mut input = Vec::new();
+    if !std::io::stdin().is_terminal() {
+        let _ = std::io::stdin().take(1 << 20).read_to_end(&mut input);
+    }
+    clean::hook(system, agent, event == "end", &input)
+}
+
 fn dispatch(
     system: &dyn System,
     cli: Cli,
@@ -1818,12 +1836,7 @@ fn dispatch(
         }
         Command::Session { command: SessionCommand::Env } => clean::env(system, stdout),
         Command::Session { command: SessionCommand::Hook { agent, event } } => {
-            use std::io::{IsTerminal, Read};
-            let mut input = Vec::new();
-            if !std::io::stdin().is_terminal() {
-                let _ = std::io::stdin().take(1 << 20).read_to_end(&mut input);
-            }
-            clean::hook(system, &agent, event == "end", &input)
+            session_hook(system, &agent, &event)
         }
         Command::Agents { remove_broken_hooks: true } => {
             let removed = devbox_core::agents::remove_broken_hooks(system, &home(system));
