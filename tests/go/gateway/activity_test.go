@@ -313,12 +313,7 @@ func TestAWakeOverSSHSaysWhoseConnectionWokeIt(t *testing.T) {
 				return err == nil
 			})
 			defer client.Close()
-			session, err := client.NewSession()
-			if err != nil {
-				t.Fatal(err)
-			}
-			defer session.Close()
-			_ = session.Start("true")
+			wakeByKey(t, client)
 			if wake := h.wakeDone(); wake.Cause != c.cause || wake.Reason != "ssh" {
 				t.Errorf("the wake: cause %q, reason %q", wake.Cause, wake.Reason)
 			}

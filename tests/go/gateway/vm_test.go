@@ -593,14 +593,36 @@ func withNtfy(n *ntfyServer) option {
 // app's channel to be held.
 func (h *harness) slowStart() { h.incus.SetDelays(300*time.Millisecond, 0) }
 
-// rexApp connects as the Rex app does: an exec channel without a terminal.
+// rexApp connects as the Rex app does: an exec channel without a terminal. On a sleeping
+// devbox that is held, and does not wake it: then someone at a terminal on the same key wakes it
+// with Enter, which is the wake these tests are about.
 func (h *harness) rexApp() {
 	h.t.Helper()
-	client := h.mustSSH(h.pair())
-	if _, _, status := run(h.t, client, "true"); status != 0 {
+	signer := h.pair()
+	client := h.mustSSH(signer)
+	done := make(chan int, 1)
+	go func() {
+		_, _, status := run(h.t, client, "true")
+		done <- status
+	}()
+	var status int
+	select {
+	case status = <-done:
+	case <-time.After(heldFor):
+		// Held only while the devbox sleeps; during a wake it waits for it, and goes on.
+		if h.status().Phase != gateway.PhaseWaking {
+			wakeByKey(h.t, h.mustSSH(signer))
+		}
+		status = <-done
+	}
+	if status != 0 {
 		h.t.Fatalf("exit status %d", status)
 	}
 }
+
+// heldFor is how long a login that goes straight through takes at most: one that takes longer
+// is held at a sleeping devbox.
+const heldFor = 700 * time.Millisecond
 
 func TestAWakeTheRexAppStartsIsAnnouncedOnThePhoneAndSaysWhenItIsReady(t *testing.T) {
 	n := newNtfy(t)
@@ -728,12 +750,14 @@ func TestAFailedWakeThatWasAnnouncedSaysWhy(t *testing.T) {
 	h := start(t, stoppedVM(true), withNtfy(n))
 	h.slowStart()
 	h.incus.Fail(incusfake.FailStart, "Failed to start device \"eth0\"")
-	client := h.mustSSH(h.pair())
+	signer := h.pair()
+	client := h.mustSSH(signer)
 	session, err := client.NewSession()
 	if err != nil {
 		t.Fatal(err)
 	}
 	_ = session.Start("true")
+	wakeByKey(t, h.mustSSH(signer))
 	wake := h.wakeDone()
 	if wake.Error == nil {
 		t.Fatalf("wake: %+v", wake)

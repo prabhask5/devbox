@@ -273,25 +273,37 @@ func TestOpenSSHIsShownTheWakeOfASleepingDevbox(t *testing.T) {
 		eventually(t, "the VM to be asleep", func() bool { status, _ := h.incus.Instance("devbox"); return status == "Stopped" })
 	}
 
-	// Without a terminal: the command waits, and gets nothing but what the VM sends
-	// (ARCHITECTURE.md § The gateway's SSH server: the Rex app speaks its own protocol on such a channel).
+	// Without a terminal: the command does not wake the devbox, waits, and gets nothing but what
+	// the VM sends (ARCHITECTURE.md § The gateway's SSH server: the Rex app speaks its own
+	// protocol on such a channel).
 	put()
-	stdout, stderr, code := o.run("", "ssh", "devbox", "echo from the VM")
-	if stdout != "from the VM\n" || code != 0 || stderr != "" {
-		t.Errorf("exec on a sleeping devbox: stdout %q, stderr %q, exit %d", stdout, stderr, code)
+	stopped := len(h.incus.StateChanges())
+	type ran struct {
+		stdout, stderr string
+		code           int
 	}
-	// On a terminal: the screen, then the shell.
-	put()
+	held := make(chan ran, 1)
+	go func() {
+		stdout, stderr, code := o.run("", "ssh", "devbox", "echo from the VM")
+		held <- ran{stdout, stderr, code}
+	}()
+	never(t, "a command without a terminal to wake the devbox", func() bool { return len(h.incus.StateChanges()) != stopped })
+	// On a terminal: the gateway says the devbox sleeps, Enter wakes it, then the screen and the
+	// shell; the held command goes on with the wake.
 	cmd := exec.Command("ssh", "-F", o.config, "-tt", "devbox")
 	cmd.Env = append(os.Environ(), "TERM=xterm-256color", "LANG=en_US.UTF-8", "LC_ALL=en_US.UTF-8", "SSH_AUTH_SOCK=")
-	cmd.Stdin = strings.NewReader("exit\n")
+	cmd.Stdin = strings.NewReader("\rexit\n")
 	out, _ := cmd.CombinedOutput()
 	screen := string(out)
 	before, _, found := strings.Cut(screen, "Welcome to the fake VM")
-	if !found || !strings.HasPrefix(before, "devbox is asleep") || !strings.Contains(before, "VM ") || !regexp.MustCompile(`Ready in \d+\.\ds \(restored\)\.`).MatchString(before) {
+	if !found || !strings.HasPrefix(before, "devbox is asleep. Press Enter to wake it, or close this.") || !strings.Contains(before, "VM ") || !regexp.MustCompile(`Ready in \d+\.\ds \(restored\)\.`).MatchString(before) {
 		t.Errorf("a terminal on a sleeping devbox:\n%q", screen)
 	}
-	if got := kinds(h.incus.StateChanges()); len(got) < 4 || got[len(got)-1] != "start stateful=true" {
+	if r := <-held; r.stdout != "from the VM\n" || r.code != 0 || r.stderr != "" {
+		t.Errorf("exec on a sleeping devbox: stdout %q, stderr %q, exit %d", r.stdout, r.stderr, r.code)
+	}
+	// One sleep, and one wake: the terminal's, which the held command shared.
+	if got := kinds(h.incus.StateChanges()); len(got) != 2 || got[len(got)-1] != "start stateful=true" {
 		t.Errorf("state changes: %v", got)
 	}
 }
