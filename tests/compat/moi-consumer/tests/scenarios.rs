@@ -290,7 +290,11 @@ fn moi_runs_devboxs_own_commands_and_terminal_with_its_questions_and_its_part() 
     let ask = |question: &str, _secret: bool| {
         host.ask(question, std::time::Duration::from_secs(600)).ok().flatten()
     };
-    let front = Front { system: &system, program: "moi devbox", terminal: &devbox_core::talk::Answers::new(&ask) };
+    let front = Front {
+        system: &system,
+        program: "moi devbox",
+        terminal: &devbox_core::talk::Answers::new(&ask),
+    };
     let options = UpOptions {
         domain: Some("example.com".to_owned()),
         wake_password: Some(SecretString::new("FAKE-wake-password")),
@@ -356,4 +360,65 @@ fn moi_asks_its_questions_with_devboxs_helpers() {
     // Nobody there: no answer, and nothing made up.
     assert_eq!(ask::one(&terminal, &port, None), Answer::Nobody);
     assert_eq!(ask::review(&terminal, &[port]), [None]);
+}
+
+/// moi's `talk` is devbox's, re-exported (`pub use devbox_core::talk;`): its host is a
+/// `talk::Terminal`, and the names, the builders and the output it uses are as they were in moi.
+#[test]
+fn moi_talks_through_devboxs_talk_by_a_re_export() {
+    mod talk {
+        pub use devbox_core::talk::*;
+    }
+    use talk::{Change, Place, Question, Record, Steps, Terminal};
+
+    /// moi's host, as far as talking goes.
+    #[derive(Default)]
+    struct Host {
+        typed: std::sync::Mutex<Vec<String>>,
+        record: Record,
+    }
+    impl Terminal for Host {
+        fn ask(&self, prompt: &str, _: std::time::Duration) -> std::io::Result<Option<String>> {
+            self.typed.lock().unwrap().push(prompt.to_owned());
+            Ok(Some("y".to_owned()))
+        }
+        fn at_terminal(&self) -> bool {
+            true
+        }
+        fn ask_secret(
+            &self,
+            prompt: &str,
+            timeout: std::time::Duration,
+        ) -> std::io::Result<Option<String>> {
+            self.ask(prompt, timeout)
+        }
+        fn changes(&self) -> &Record {
+            &self.record
+        }
+    }
+
+    let host = Host::default();
+    let question =
+        Question::yes_no("The catch-all record *.example.com", "Change it?", "nothing changes.")
+            .now("it goes to your home address.")
+            .undo("`moi init domain` puts it back.")
+            .after_steps(
+                Steps::new("At Cloudflare: nothing", "moi looks.", "moi says.").step("Nothing."),
+            );
+    assert_eq!(talk::ask_yes_no(&host, &question, false), Some(true));
+    assert!(host.typed.lock().unwrap()[0].ends_with("Change it? [y/N] "));
+    let _by = talk::by("moi init");
+    talk::changed(
+        &host,
+        Change::new(Place::Cloudflare, "DNS record *.example.com", "you said yes")
+            .after("the tunnel"),
+    );
+    let changes = host.changes().take();
+    assert_eq!(changes[0].by, "moi init");
+    let summary = talk::summary(&changes, talk::width());
+    assert!(
+        summary
+            .ends_with("Every change is kept: `moi log` shows them again, with what made each.\n"),
+        "{summary}"
+    );
 }
