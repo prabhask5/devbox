@@ -61,6 +61,23 @@ Besides the standard library: `serde`, `serde_json`, `toml`, `thiserror` and `ar
 
 The crates are versioned on their own, apart from devbox's releases. While they are `0.x`, a minor version may break the API: pin `devbox-core = "0.<minor>"`. Breaking changes are named in the release notes.
 
+**0.9.12** (QA pass 2: agents that wait let the VM sleep, only a person wakes it, the owner's command in everything printed). Changed: `files::ssh_host(config, command)` takes the embedder's command (`None` for devbox); `pair::let_in` takes `(name, rename)` and returns `LetIn`; `ui::Style` has `stdout_piped`, so a struct literal of it needs one (`Style::PLAIN` has it false); `UpOptions` has `command` (`..Default::default()` keeps it `None`, and `up` fills it from `Front::program`). Removed: `sleep::written` and `sleep::free` (the sleep's writes are counted by the gateway, `sleep::slept_in_a_day`).
+
+| Added | |
+|---|---|
+| `ask::YesNo { subject, now, yes, no, undo, prompt, enter }`, `text()`, `put(put) -> bool` | every yes-or-no question, laid out with Now, If yes, If no and Undo |
+| `commands::HostCommand`, `HOST_COMMANDS`, `host_command(name)` | the host commands with their help and live title, for an embedder to list the same |
+| `commands::doctor_fix_with`, `ssh_keys_with`, `ssh_host_keys_with` (each with `&mut dyn UpExtras`) | a fix or a key change that runs `up` runs the embedder's |
+| `commands::Failed::retyped(program)`, `render::retyped(text, program)` | `` `devbox …` `` as the owner types it; every public command of `commands` now writes this way |
+| `files::embedder(sys, &Paths)` | the embedder that set the host up (`ssh-host.json`'s command), `None` for devbox |
+| `ssh::let_key_in(sys, &SshOptions, list, key, name, rename)` | letting a key in that keeps the name of one let in already |
+| `sessions::branch_done`, `sessions::in_use` | a branch whose work is merged and holds nothing unsaved; a directory a process works in |
+| `devbox_sync::GONE` | what a sync says of a repository GitHub no longer has |
+| `config::SLEEP_IDLE`, `config::SLEEP_MIN_UP` | the sleep's defaults, 5m and 10m |
+| `inspect::SLEEP_WRITES_WARN` | 100 GiB written by sleeps in a day, past which `status` warns |
+| `sleep::asleep_at`, `sleep::slept_in_a_day`, `time::hh_mm_ss` | when the VM went to sleep; the sleeps of the last day; a time of day |
+| `agents::OPENCODE_PLUGIN`, `agents::opencode_plugin(home)` | the OpenCode plugin that tells devbox when OpenCode works or waits |
+
 **0.9.11** (`devbox pair`, and a ban that never locks the house out). `commands::Keys::Remove` changed from `Remove(which)` to `Remove { which, from }` (`from: None` asks when the key is in both lists, and takes it from both without a terminal); a struct literal of `SshKey` needs `reaches`. Nothing else was removed or changed.
 
 | Added | |
