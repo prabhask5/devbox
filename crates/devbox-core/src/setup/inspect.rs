@@ -414,6 +414,32 @@ fn dotfiles_lines(status: &Value, out: &mut String) {
 }
 
 /// A status as the one screen people read.
+/// The SSH host, with what its SSH server turned away in the last day (it faces the internet), and
+/// how many of the day's bans could be the owner's.
+fn ssh_line(host: String, gateway: &Value) -> String {
+    let mut ssh = host;
+    let refused = &gateway["ssh"];
+    if let (Some(failures), Some(bans)) = (refused["failures"].as_u64(), refused["bans"].as_u64()) {
+        let _ = write!(ssh, " ({failures} failed logins, {bans} addresses banned in 24 h");
+        // Of them, those that could be the owner's; the rest are scanners on the internet.
+        match refused["yoursBans"].as_u64() {
+            Some(_) if bans == 0 => {}
+            Some(0) => ssh.push_str(", none of them ever yours"),
+            Some(yours) => {
+                let _ = write!(ssh, ", {yours} of them maybe yours");
+            }
+            None => {}
+        }
+        match refused["banned"].as_u64() {
+            Some(now) if now > 0 => {
+                let _ = write!(ssh, "; {now} banned now)");
+            }
+            _ => ssh.push(')'),
+        }
+    }
+    ssh
+}
+
 pub(crate) fn render_status(status: &Value) -> String {
     let text = |value: &Value| value.as_str().unwrap_or("?").to_owned();
     let vm = &status["vm"];
@@ -448,18 +474,7 @@ pub(crate) fn render_status(status: &Value) -> String {
     let _ = writeln!(out, "  Release     {release}");
     let _ = writeln!(out, "  Health      {health}");
     let _ = writeln!(out, "  Editor      https://{}", text(&status["hosts"]["code"]));
-    let mut ssh = text(&status["hosts"]["ssh"]);
-    // What its SSH server turned away in the last day: it faces the internet.
-    let refused = &gateway["ssh"];
-    if let (Some(failures), Some(bans)) = (refused["failures"].as_u64(), refused["bans"].as_u64()) {
-        let _ = write!(ssh, " ({failures} failed logins, {bans} addresses banned in 24 h");
-        match refused["banned"].as_u64() {
-            Some(now) if now > 0 => {
-                let _ = write!(ssh, "; {now} banned now)");
-            }
-            _ => ssh.push(')'),
-        }
-    }
+    let ssh = ssh_line(text(&status["hosts"]["ssh"]), gateway);
     let _ = writeln!(out, "  SSH         {ssh}");
     if let Some(at) = crate::router::reached(gateway) {
         let _ = writeln!(
@@ -468,7 +483,8 @@ pub(crate) fn render_status(status: &Value) -> String {
             time::hh_mm(at / 1000)
         );
     }
-    for ban in super::ssh::bans_in(gateway).unwrap_or_default() {
+    for ban in super::ssh::bans_in(gateway).unwrap_or_default().into_iter().filter(|ban| ban.yours)
+    {
         let _ = writeln!(
             out,
             "              banned: {} — `devbox ssh unban {}` lifts it",
@@ -1885,7 +1901,8 @@ fn host_shell_checks(system: &dyn System, paths: &Paths, config: &Value, checks:
     );
 }
 
-/// No address is banned from the gateway's SSH server; the house's own address never should be.
+/// No address that could be the owner's is banned from the gateway's SSH server; the house's own
+/// address never should be. A stranger's ban is fine.
 fn ban_checks(system: &dyn System, config: &Value, checks: &mut Checks) {
     let title = "No address is banned from the gateway's SSH server";
     // A gateway that is not running, or from before bans were reported, says nothing here: the
@@ -1893,8 +1910,16 @@ fn ban_checks(system: &dyn System, config: &Value, checks: &mut Checks) {
     let Some(bans) = gateway_status(system, config).as_ref().and_then(super::ssh::bans_in) else {
         return;
     };
+    // A stranger's ban is the guard working: fine, and said as such.
+    let (bans, strangers): (Vec<_>, Vec<_>) =
+        bans.into_iter().partition(|ban| ban.yours || ban.house);
     if bans.is_empty() {
-        checks.add("ssh-bans", title, Ok("none".to_owned()));
+        let said = match strangers.len() {
+            0 => "none".to_owned(),
+            1 => "1 address, never yours: a scanner on the internet".to_owned(),
+            n => format!("{n} addresses, none of them ever yours: scanners on the internet"),
+        };
+        checks.add("ssh-bans", title, Ok(said));
     }
     for ban in bans {
         let fix = Fix::run(

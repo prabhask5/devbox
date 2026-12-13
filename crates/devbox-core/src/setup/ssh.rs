@@ -674,6 +674,15 @@ pub struct Ban {
     pub after: String,
     /// It is the house's own address, where the SSH host's name points.
     pub house: bool,
+    /// It could be the owner's: a key that is let in came from it, or it is in the house's range.
+    /// A ban that is not is a stranger's, a scanner on the internet, and nothing to do. A gateway
+    /// from before it says nothing, which is taken as could be.
+    #[serde(default = "could_be")]
+    pub yours: bool,
+}
+
+const fn could_be() -> bool {
+    true
 }
 
 impl Ban {

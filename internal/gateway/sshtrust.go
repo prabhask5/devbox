@@ -77,6 +77,33 @@ func (t *sshTrust) hostName() string {
 	return t.host
 }
 
+// inRange reports whether addr is in the house's range, where a device of the owner's may be: an
+// address that is not from the internet (the home network, a tailnet, a provider's shared range),
+// but not the loopback, which is a program on the host itself; or one in the same /56 as an IPv6
+// address of the house, the prefix a provider delegates to a home. An IPv4 address of the house is
+// one address, the house itself (never banned), and its neighbours are other customers.
+func (t *sshTrust) inRange(addr string) bool {
+	ip := net.ParseIP(addr)
+	if ip == nil || ip.IsLoopback() {
+		return false
+	}
+	if !fromInternet(addr) {
+		return true
+	}
+	if ip.To4() != nil {
+		return false
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	prefix := net.CIDRMask(56, 128)
+	for house := range t.house {
+		if h := net.ParseIP(house); h != nil && h.To4() == nil && h.Mask(prefix).Equal(ip.Mask(prefix)) {
+			return true
+		}
+	}
+	return false
+}
+
 // isHouse reports whether addr is one the SSH host's name resolved to, as last looked up.
 func (t *sshTrust) isHouse(addr string) bool {
 	t.mu.Lock()

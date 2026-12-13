@@ -33,7 +33,7 @@ func (g *Gateway) status() Status {
 		status.SleepAsked = &SleepAnswer{At: ask.at, State: ask.state, Why: ask.why}
 	}
 	if sshd := g.sshd.Load(); sshd != nil {
-		stats := sshd.guard.stats(g.now(), sshd.trust.isHouse)
+		stats := sshd.guard.stats(g.now(), sshd.trust.isHouse, sshd.trust.inRange)
 		stats.ReachedFromOutside = sshd.outsideAt.Load()
 		status.SSH = &stats
 		status.HostShell = sshd.hostShellStats()
