@@ -142,7 +142,7 @@ fn an_agent_that_has_just_been_seen_is_at_work() {
     assert_eq!(found["programs"][0]["state"], "working");
     assert_eq!(
         busy(&system, false),
-        "busy: claude on pts/3 (pid 4242)\nagent: claude on pts/3 (pid 4242), at work\n"
+        "busy: claude on pts/3 (pid 4242)\nagent: claude on pts/3 (pid 4242), at work (just seen)\n"
     );
 }
 
@@ -580,7 +580,7 @@ fn a_program_is_one_entry_with_all_it_started_and_knows_whether_an_agent_is_near
             "age_secs": 3490, "agent": true, "beside_agent": false, "dir": "~/code/feed",
             "id": "1100-11000", "keeps_awake": true, "kept": false, "name": "claude", "pid": 1100,
             "processes": 3, "quiet_secs": 0, "rss_kb": 3 * 25600 * 4, "state": "working",
-            "terminal": "pts/2",
+            "terminal": "pts/2", "why": "just seen",
         })
     );
     let near: Vec<_> =
@@ -606,19 +606,182 @@ fn agents_are_known_however_they_were_installed() {
     }
 }
 
+/// What a process has written, as `/proc/<pid>/io` says it.
+fn wrote(system: &FakeSystem, pid: u32, bytes: u64) {
+    system.put(
+        &format!("/proc/{pid}/io"),
+        format!("rchar: 1000\nwchar: {bytes}\nsyscr: 10\nsyscw: 10\n"),
+    );
+}
+
 #[test]
-fn an_agent_is_quiet_for_as_long_as_its_terminal_shows_nothing_new() {
+fn an_agent_is_quiet_for_as_long_as_it_writes_nothing_much() {
     let system = work();
-    system.put("/dev/pts/2", "");
-    let quiet = |uptime: u64, clock: u64| {
+    wrote(&system, 1100, 50_000);
+    let quiet = |uptime: u64, bytes: u64| {
+        wrote(&system, 1100, bytes);
         system.put("/proc/uptime", format!("{uptime}.00 1.00\n"));
-        system.set_now(UNIX_EPOCH + Duration::from_secs(clock)); // when the terminal last changed
         json(&system)["programs"][0]["quiet_secs"].as_u64().unwrap()
     };
-    assert_eq!(quiet(3600, 1_000_000), 0);
-    assert_eq!(quiet(3660, 1_000_060), 0, "it draws");
-    assert_eq!(quiet(4260, 1_000_060), 600);
-    assert_eq!(quiet(4320, 1_090_000), 0, "it draws again, at whatever time the clock says");
+    assert_eq!(quiet(3600, 50_000), 0);
+    assert_eq!(quiet(3630, 52_000), 30, "one write, however large, is a redraw");
+    assert_eq!(quiet(3660, 54_000), 0, "it writes over two looks: at work");
+    assert_eq!(quiet(4260, 54_000), 600);
+    // The terminal changing is no longer a sign: the fake's terminal changes with the clock.
+    system.set_now(UNIX_EPOCH + Duration::from_secs(2_000_000));
+    assert_eq!(quiet(4320, 54_000), 660);
+}
+
+/// Seen on a real VM: an idle Claude Code at its prompt redrew its screen every 9 to 30 minutes,
+/// which kept the VM awake all day. A redraw now and then is not work.
+#[test]
+fn an_idle_agent_that_redraws_now_and_then_waits_and_the_vm_sleeps() {
+    let system = vm();
+    agent(&system, &[(1150, &["node", "mcp-server"], 3)], &[]);
+    wrote(&system, 1100, 10_000);
+    let _ = busy_at(&system, 3600);
+    // A redraw of 6 KB after 9 minutes, its status line now and then: never twice in two minutes.
+    let mut bytes = 10_000;
+    for (at, more) in [(540, 6000), (600, 0), (700, 300), (840, 0)] {
+        bytes += more;
+        wrote(&system, 1100, bytes);
+        let found = busy_at(&system, 3600 + at);
+        assert_eq!(found["programs"][0]["state"], "working", "at {at}: {found}");
+    }
+    wrote(&system, 1100, bytes + 200);
+    let found = busy_at(&system, 3600 + 900);
+    assert_eq!(found["busy"], false, "{found}");
+    let claude = &found["programs"][0];
+    assert_eq!(claude["state"], "waiting");
+    assert_eq!(claude["why"], "it has done nothing for 15m 0s");
+}
+
+#[test]
+fn an_agent_that_writes_on_is_at_work_and_says_how_much() {
+    let system = vm();
+    agent(&system, &[], &[]);
+    wrote(&system, 1100, 0);
+    let _ = busy_at(&system, 3600);
+    for (at, bytes) in [(1000, 1500), (1015, 3000), (1030, 4600)] {
+        wrote(&system, 1100, bytes);
+        let _ = busy_at(&system, 3600 + at);
+    }
+    let found = busy_at(&system, 3600 + 1030);
+    let claude = &found["programs"][0];
+    assert_eq!(claude["state"], "working", "{found}");
+    assert_eq!(claude["why"], "its terminal printed 4.6 KB in the last 2 min");
+    let said = busy(&system, false);
+    assert!(
+        said.contains("agent: claude on pts/2 (pid 1100), at work (its terminal printed"),
+        "{said}"
+    );
+}
+
+#[test]
+fn an_agent_that_uses_the_cpu_is_at_work() {
+    let system = vm();
+    agent(&system, &[], &[]);
+    let ticks = |n: u64| {
+        let mut fields: Vec<String> =
+            system.text("/proc/1100/stat").unwrap().split(' ').map(str::to_owned).collect();
+        fields[13] = n.to_string();
+        system.put("/proc/1100/stat", fields.join(" "));
+    };
+    ticks(0);
+    let _ = busy_at(&system, 3600);
+    // Under 10% of a CPU: an idle agent's timers.
+    ticks(60);
+    assert_eq!(busy_at(&system, 3660)["programs"][0]["quiet_secs"], 60);
+    ticks(1060);
+    let found = busy_at(&system, 3720);
+    assert_eq!(found["programs"][0]["quiet_secs"], 0, "{found}");
+    assert_eq!(found["programs"][0]["why"], "it used 16% of a CPU");
+}
+
+/// What the agent's hooks said: `devbox session hook claude <what>`, run through a shell by the
+/// agent of terminal 2 (pid 1100).
+fn hook(system: &FakeSystem, what: &str) {
+    in_rex(system, "terminal-2", 1170, &["sh", "-c", "devbox"], "sh", 1100, (1100, 1000), (0, -1));
+    in_rex(system, "terminal-2", 1180, &["devbox"], "devbox", 1170, (1100, 1000), (0, -1));
+    let _ = system.remove_file(Path::new("/proc/self"));
+    system.symlink(Path::new("1180"), Path::new("/proc/self")).unwrap();
+    let (mut out, mut err) = (Vec::new(), Vec::new());
+    let code = devbox_cli::run_on(
+        system,
+        ["devbox", "session", "hook", "claude", what],
+        &mut out,
+        &mut err,
+    );
+    assert_eq!(code, ExitCode::SUCCESS, "{}", String::from_utf8_lossy(&err));
+    assert_eq!((out.len(), err.len()), (0, 0), "a hook says nothing");
+    // The hook has ended.
+    for pid in [1170, 1180] {
+        ended(system, pid);
+    }
+    let _ = system.remove_file(Path::new("/proc/self"));
+}
+
+#[test]
+fn an_agent_that_says_it_waits_waits_at_once_whatever_it_draws() {
+    let system = vm();
+    agent(&system, &[(1150, &["node", "mcp-server"], 3)], &[]);
+    wrote(&system, 1100, 0);
+    let _ = busy_at(&system, 3600);
+    system.put("/proc/uptime", "3700.00 1.00\n");
+    hook(&system, "waiting");
+    // It redraws its prompt, as Claude Code does, over every look.
+    for (at, bytes) in [(3730, 9000), (3760, 18_000)] {
+        wrote(&system, 1100, bytes);
+        let found = busy_at(&system, at);
+        assert_eq!(found["busy"], false, "{found}");
+        let claude = &found["programs"][0];
+        assert_eq!(claude["state"], "waiting");
+        assert_eq!(claude["why"], "Claude Code says it waits for you");
+        assert_eq!(claude["quiet_secs"], at - 3700);
+    }
+    // What it runs through its pipes begins: at work again, whatever it said.
+    in_rex(&system, "terminal-2", 1190, &["cargo", "build"], "cargo", 1100, (1100, 1000), (0, -1));
+    let mut fields: Vec<String> =
+        system.text("/proc/1190/stat").unwrap().split(' ').map(str::to_owned).collect();
+    fields[21] = (3770 * 100).to_string();
+    system.put("/proc/1190/stat", fields.join(" "));
+    system.symlink(Path::new("pipe:[7000]"), Path::new("/proc/1190/fd/1")).unwrap();
+    let found = busy_at(&system, 3790);
+    let claude = &found["programs"][0];
+    assert_eq!(claude["state"], "working", "{found}");
+    assert_eq!(claude["why"], "a tool runs: cargo build");
+    assert_eq!(found["busy"], true);
+}
+
+#[test]
+fn an_agent_that_says_it_works_is_at_work_until_it_has_done_nothing_for_the_idle_period() {
+    let system = vm();
+    agent(&system, &[], &[]);
+    wrote(&system, 1100, 0);
+    system.put("/proc/uptime", "3000.00 1.00\n");
+    let _ = busy_at(&system, 3000);
+    system.put("/proc/uptime", "3600.00 1.00\n");
+    hook(&system, "working");
+    let found = busy_at(&system, 3600 + 60);
+    let claude = &found["programs"][0];
+    assert_eq!(claude["state"], "working", "{found}");
+    assert_eq!(claude["why"], "Claude Code says it is working, since 1m 0s ago");
+    // A turn the owner interrupted ends without the hook that says it waits: what it does decides.
+    let found = busy_at(&system, 3600 + 900);
+    assert_eq!(found["programs"][0]["state"], "waiting", "{found}");
+    assert_eq!(found["busy"], false);
+}
+
+#[test]
+fn what_the_hooks_said_of_an_agent_that_ended_goes() {
+    let system = vm();
+    agent(&system, &[], &[]);
+    hook(&system, "waiting");
+    let said = format!("{HOME}/.local/state/devbox/agents-said");
+    assert_eq!(system.read_dir(Path::new(&said)).unwrap(), ["1100-11000"]);
+    ended(&system, 1100);
+    let _ = json(&system);
+    assert_eq!(system.read_dir(Path::new(&said)).unwrap(), Vec::<String>::new());
 }
 
 #[test]
@@ -669,7 +832,7 @@ fn awake_shows_every_program_with_its_terminal() {
         awake(&work(), &[]).1,
         "\
 pts/2
-  1100-11000       claude · 58m 10s · 300 MB · agent at work
+  1100-11000       claude · 58m 10s · 300 MB · agent at work (just seen)
                    ~/code/feed
   1200-12000       node vite · 58m 0s · 100 MB · an agent may be using it
                    ~/code/feed
@@ -682,7 +845,7 @@ End one: devbox awake stop <id>. All but agents: devbox awake stop --leftovers
     );
     assert_eq!(
         awake(&work(), &["--lines"]).1.lines().next().unwrap(),
-        "1100-11000\tclaude · 58m 10s · 300 MB · agent at work · ~/code/feed"
+        "1100-11000\tclaude · 58m 10s · 300 MB · agent at work (just seen) · ~/code/feed"
     );
     assert_eq!(awake(&vm(), &[]).1, "Nothing keeps the VM awake: idle for 1h 0m\n");
 }
@@ -773,7 +936,8 @@ fn a_day_awake_without_a_sync_that_succeeded_is_a_problem_the_gateway_is_told() 
 
 /// `devbox sleep` in the VM: it says first that this terminal freezes too, stops for what keeps
 /// the VM awake (`--if-idle`; nobody to answer is "not now"), and with `--yes` hands the request
-/// to the gateway in `devbox busy --json`, which it reads every minute.
+/// to the gateway in `devbox busy --json`, pokes the gateway (`devbox nudge`), and prints its
+/// answer; a gateway that does not answer in 10 s reads it at its next look.
 #[test]
 fn devbox_sleep_in_the_vm_asks_the_gateway_through_busy() {
     let system = vm();
@@ -803,18 +967,91 @@ fn devbox_sleep_in_the_vm_asks_the_gateway_through_busy() {
     assert!(out.ends_with("Not now: nothing was changed.\n"), "{out}");
     assert!(busy_at(&system, 3600 + 900).get("sleep_request").is_none());
 
+    let state = format!("{HOME}/.local/state/devbox");
     let (code, out, err) = sleep(&["--yes"]);
     assert_eq!((code, err.as_str()), (ExitCode::SUCCESS, ""), "{out}");
     assert!(out.starts_with(freezes), "{out}");
-    assert!(out.ends_with("Asked the gateway: the VM goes to sleep within a minute, when it next asks what runs.\n"), "{out}");
+    assert!(out.ends_with("Asked the gateway, which has not answered in 10 s: it reads the request when it next asks the VM what runs, within 15 seconds, and the sleep begins then.\n"), "{out}");
+    assert!(system.text(&format!("{state}/nudge")).is_some(), "the gateway is poked");
     let found = busy_at(&system, 3600 + 900);
     let request = &found["sleep_request"];
     assert_eq!(request["v"], 1, "{found}");
     assert_eq!(request["force"], true);
     assert_eq!(request["if_idle"], false);
+    // The gateway, poked, answers the request it read: what it says is printed at once.
+    let gateway_state = state.clone();
+    system.meanwhile(move |system| {
+        let Some(request) = system.text(&format!("{gateway_state}/sleep-request.json")) else { return };
+        let at = serde_json::from_str::<serde_json::Value>(&request).unwrap()["at"].clone();
+        let answer = serde_json::json!({"at": at, "text": "The gateway began the sleep at 21:40:12 UTC: its maintenance first when it is due, then this terminal freezes.", "began": true});
+        system.put(&format!("{gateway_state}/gateway-answer.json"), format!("{answer}\n"));
+    });
+    let began = system.monotonic();
+    let (code, out, _) = sleep(&["--yes"]);
+    assert_eq!(code, ExitCode::SUCCESS, "{out}");
+    assert!(out.ends_with("\nThe gateway began the sleep at 21:40:12 UTC: its maintenance first when it is due, then this terminal freezes.\n"), "{out}");
+    assert!(
+        system.monotonic().saturating_sub(began) < std::time::Duration::from_secs(1),
+        "answered at once"
+    );
+
     // A request is for now: after five minutes the gateway is not handed it.
     system.set_now(system.now() + std::time::Duration::from_secs(301));
     assert!(busy_at(&system, 3600 + 1201).get("sleep_request").is_none());
+}
+
+/// `devbox nudge --wait` answers within a tenth of a second of a poke, one made between two waits
+/// too (`--after`), and says `quiet` when none came in time; what asks the gateway for something
+/// in the VM pokes it (`devbox awake keep`, here).
+#[test]
+fn a_poke_in_the_vm_answers_the_gateways_wait_at_once() {
+    let system = vm();
+    let run = |args: &[&str]| {
+        let (mut out, mut err) = (Vec::new(), Vec::new());
+        let code = devbox_cli::run_on(&system, args.iter().copied(), &mut out, &mut err);
+        (code, String::from_utf8(out).unwrap() + &String::from_utf8(err).unwrap())
+    };
+    let (code, out) = run(&["devbox", "nudge", "--wait", "2"]);
+    assert_eq!((code, out.as_str()), (ExitCode::SUCCESS, "quiet\n"));
+
+    let poked = std::sync::atomic::AtomicBool::new(false);
+    let poked = std::sync::Arc::new(poked);
+    let once = poked.clone();
+    system.meanwhile(move |system| {
+        if !once.swap(true, std::sync::atomic::Ordering::SeqCst) {
+            let _ =
+                devbox_cli::run_on(system, ["devbox", "nudge"], &mut Vec::new(), &mut Vec::new());
+        }
+    });
+    let began = system.monotonic();
+    let (code, out) = run(&["devbox", "nudge", "--wait", "300"]);
+    assert_eq!(code, ExitCode::SUCCESS, "{out}");
+    let stamp =
+        out.strip_prefix("nudged ").and_then(|s| s.strip_suffix('\n')).expect(&out).to_owned();
+    assert!(
+        system.monotonic().saturating_sub(began) <= std::time::Duration::from_millis(200),
+        "at once"
+    );
+
+    // Poked again before the gateway waits again: the next wait, after what it was told, answers at once.
+    let _ = run(&["devbox", "nudge"]);
+    let began = system.monotonic();
+    let (_, out) = run(&["devbox", "nudge", "--wait", "300", "--after", &stamp]);
+    assert!(out.starts_with("nudged ") && out != format!("nudged {stamp}\n"), "{out}");
+    assert_eq!(system.monotonic(), began, "without waiting");
+
+    // `devbox awake keep` pokes it.
+    agent(&system, &[], &[(1160, &["node", "vite"])]);
+    let before = system.text(&format!("{HOME}/.local/state/devbox/nudge"));
+    let (_, listed) = run(&["devbox", "awake", "--lines"]);
+    let id = listed.lines().next().and_then(|l| l.split('\t').next()).expect(&listed).to_owned();
+    let (code, out) = run(&["devbox", "awake", "keep", &id]);
+    assert_eq!(code, ExitCode::SUCCESS, "{out}");
+    assert_ne!(
+        system.text(&format!("{HOME}/.local/state/devbox/nudge")),
+        before,
+        "awake keep pokes the gateway"
+    );
 }
 
 const CLOSED: &str = "01a26005-0000-7000-8000-00000000c105";
@@ -890,20 +1127,25 @@ fn a_kept_leftover_and_one_beside_an_agent_at_work_stay() {
     let code =
         devbox_cli::run_on(&system, ["devbox", "awake", "keep", "3000-30000"], &mut out, &mut err);
     assert_eq!(code, ExitCode::SUCCESS, "{}", String::from_utf8_lossy(&err));
-    let _ = clean(&system);
+    let out = clean(&system);
     assert!(killed(&system).is_empty(), "a kept program stays: {:?}", killed(&system));
     assert!(json(&system).get("leftovers").is_none());
+    assert!(
+        out.contains("node qa-session (from a Rex terminal closed at 13:46 UTC) does not stop: you kept it (`devbox awake keep 3000-30000`)\n"),
+        "{out}"
+    );
 
     let system = vm();
     kills(&system);
     system.set_now(UNIX_EPOCH + Duration::from_secs(now));
     closed_terminal(&system, now - 48 * 3600, true);
-    let _ = clean(&system);
+    let out = clean(&system);
     assert!(
         killed(&system).is_empty(),
         "an agent at work stays, and all beside it: {:?}",
         killed(&system)
     );
+    assert!(out.contains("node qa-session (from a Rex terminal closed at 13:46 UTC) does not stop: claude works beside it\n"), "{out}");
 
     // "0" in the dotfiles: never.
     let system = vm();
@@ -913,4 +1155,40 @@ fn a_kept_leftover_and_one_beside_an_agent_at_work_stay() {
     system.put(&format!("{HOME}/dotfiles/devbox.toml"), "version = 1\n[idle]\nleftovers = \"0\"\n");
     let _ = clean(&system);
     assert!(killed(&system).is_empty(), "{:?}", killed(&system));
+}
+
+/// A program of a closed terminal is that terminal's by its Rex cgroup, also while it still holds
+/// the terminal's device: `devbox clean` and `devbox status` in the VM say when it stops. (On a
+/// real server neither said, though both were to show it in advance.)
+#[test]
+fn a_leftover_that_still_holds_its_terminal_is_shown_with_when_it_stops() {
+    let system = vm();
+    kills(&system);
+    let now = 1_000_000;
+    system.set_now(UNIX_EPOCH + Duration::from_secs(now));
+    closed_terminal(&system, now - 3600, false);
+    // It still has the closed terminal's pts/7, in a group of its own in the background.
+    let terminal = format!("terminal-{CLOSED}");
+    in_rex(
+        &system,
+        &terminal,
+        3000,
+        &["node", "qa-session"],
+        "node",
+        1,
+        (3000, 3000),
+        (pts(7), 2999),
+    );
+    let out = clean(&system);
+    assert!(
+        out.contains(
+            "node qa-session (from a Rex terminal closed at 12:46 UTC) stops at 12:46 UTC"
+        ),
+        "{out}"
+    );
+    let (mut out, mut err) = (Vec::new(), Vec::new());
+    let code = devbox_cli::run_on(&system, ["devbox", "status"], &mut out, &mut err);
+    assert_eq!(code, ExitCode::SUCCESS, "{}", String::from_utf8_lossy(&err));
+    let out = String::from_utf8(out).unwrap();
+    assert!(out.contains("  leftover      node qa-session (from a Rex terminal closed at 12:46 UTC) stops at 12:46 UTC"), "{out}");
 }

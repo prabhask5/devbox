@@ -2,6 +2,7 @@ package gateway_test
 
 import (
 	"bufio"
+	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
@@ -12,6 +13,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -46,6 +48,8 @@ func (h *harness) devbox(command string, run func() (string, uint32)) {
 			return busy, 0
 		case "wake":
 			return synced, 0
+		case "nudge":
+			return "", 2 // as the stand-in of tests/fakes/vmcmd
 		}
 		return `{"due":false,"last":0,"ran":false,"v":1}` + "\n", 0
 	})
@@ -593,14 +597,36 @@ func withNtfy(n *ntfyServer) option {
 // app's channel to be held.
 func (h *harness) slowStart() { h.incus.SetDelays(300*time.Millisecond, 0) }
 
-// rexApp connects as the Rex app does: an exec channel without a terminal.
+// rexApp connects as the Rex app does: an exec channel without a terminal. On a sleeping
+// devbox that is held, and does not wake it: then someone at a terminal on the same key wakes it
+// with Enter, which is the wake these tests are about.
 func (h *harness) rexApp() {
 	h.t.Helper()
-	client := h.mustSSH(h.pair())
-	if _, _, status := run(h.t, client, "true"); status != 0 {
+	signer := h.pair()
+	client := h.mustSSH(signer)
+	done := make(chan int, 1)
+	go func() {
+		_, _, status := run(h.t, client, "true")
+		done <- status
+	}()
+	var status int
+	select {
+	case status = <-done:
+	case <-time.After(heldFor):
+		// Held only while the devbox sleeps; during a wake it waits for it, and goes on.
+		if h.status().Phase != gateway.PhaseWaking {
+			wakeByKey(h.t, h.mustSSH(signer))
+		}
+		status = <-done
+	}
+	if status != 0 {
 		h.t.Fatalf("exit status %d", status)
 	}
 }
+
+// heldFor is how long a login that goes straight through takes at most: one that takes longer
+// is held at a sleeping devbox.
+const heldFor = 700 * time.Millisecond
 
 func TestAWakeTheRexAppStartsIsAnnouncedOnThePhoneAndSaysWhenItIsReady(t *testing.T) {
 	n := newNtfy(t)
@@ -728,12 +754,14 @@ func TestAFailedWakeThatWasAnnouncedSaysWhy(t *testing.T) {
 	h := start(t, stoppedVM(true), withNtfy(n))
 	h.slowStart()
 	h.incus.Fail(incusfake.FailStart, "Failed to start device \"eth0\"")
-	client := h.mustSSH(h.pair())
+	signer := h.pair()
+	client := h.mustSSH(signer)
 	session, err := client.NewSession()
 	if err != nil {
 		t.Fatal(err)
 	}
 	_ = session.Start("true")
+	wakeByKey(t, h.mustSSH(signer))
 	wake := h.wakeDone()
 	if wake.Error == nil {
 		t.Fatalf("wake: %+v", wake)
@@ -857,4 +885,63 @@ func TestWhatTheVMSaysOfItselfIsAHealthProblemWhileItRuns(t *testing.T) {
 	// They are said again with every answer, and go with the answer that has none.
 	h.devbox("busy", func() (string, uint32) { return idle, 0 })
 	h.problems("an answer without problems")
+}
+
+// `devbox sleep` in the VM pokes the gateway through the `devbox nudge --wait` it keeps waiting
+// there: the gateway asks the VM afresh at once, begins the sleep within seconds, not at its next
+// look, and tells the VM it did (crates/devbox-cli/src/nudge.rs). The look every BusyPoll is an
+// hour here, so nothing else explains a sleep.
+func TestASleepAskedInTheVMBeginsWithinSecondsAndTheVMIsTold(t *testing.T) {
+	h := start(t, withTimings(func(t *gateway.Timings) { t.Poll = 100 * time.Millisecond; t.BusyPoll = time.Hour }))
+	idle := readContract(t, "busy.idle.json")
+	poked := make(chan struct{})
+	var asked atomic.Int64 // the request's time, once `devbox sleep` has written it
+	var answer syncBuffer
+	h.vm.sshd.Program(".local/bin/devbox", func(args []string, stdin io.Reader, stdout, _ io.Writer) uint32 {
+		switch {
+		case args[0] == "busy":
+			at := asked.Load()
+			if at == 0 {
+				_, _ = io.WriteString(stdout, idle)
+				return 0
+			}
+			var report map[string]any
+			_ = json.Unmarshal([]byte(idle), &report)
+			report["sleep_request"] = map[string]any{"v": 1, "at": at, "force": true, "if_idle": false}
+			_ = json.NewEncoder(stdout).Encode(report)
+		case args[0] == "nudge" && slices.Contains(args, "--answer"):
+			_, _ = io.Copy(&answer, stdin)
+		case args[0] == "nudge":
+			select {
+			case <-poked:
+				_, _ = io.WriteString(stdout, "nudged 1\n")
+			case <-time.After(5 * time.Second):
+				_, _ = io.WriteString(stdout, "quiet\n")
+			}
+		case args[0] == "maintain":
+			_, _ = io.WriteString(stdout, `{"due":false,"last":0,"ran":false,"v":1}`+"\n")
+		}
+		return 0
+	})
+	h.awake()
+	time.Sleep(300 * time.Millisecond) // the gateway's first look is done, and its wait in the VM begun
+
+	at := time.Now()
+	asked.Store(at.UnixMilli())
+	close(poked)
+	eventually(t, "the sleep to begin", func() bool {
+		return strings.Contains(h.logs.String(), "decision: going to sleep: put to sleep by you")
+	})
+	if took := time.Since(at); took > 3*time.Second {
+		t.Errorf("from the request in the VM to the sleep took %s, want under 3 s", took)
+	}
+	eventually(t, "the VM to be told", func() bool { return strings.Contains(answer.String(), "The gateway began the sleep at") })
+	var told struct {
+		At    int64 `json:"at"`
+		Began bool  `json:"began"`
+	}
+	if err := json.Unmarshal([]byte(answer.String()), &told); err != nil || told.At != at.UnixMilli() || !told.Began {
+		t.Errorf("the answer to the VM: %s (%v)", answer.String(), err)
+	}
+	eventually(t, "the VM to be asleep", h.asleep)
 }

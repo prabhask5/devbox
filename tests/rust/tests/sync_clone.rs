@@ -421,3 +421,56 @@ fn the_count_is_of_the_repositories_and_the_dotfiles_and_nothing_else() {
     }
     assert_eq!((tally.done, tally.total), (3, 3), "app, ~/dotfiles and the new site: {events:?}");
 }
+
+/// After a sync at a terminal, a repository GitHub no longer has is offered to be archived: moved,
+/// whole, out of the code directory, with how to put it back. No is the default.
+#[test]
+fn a_repository_github_no_longer_has_is_offered_to_be_archived() {
+    let system = devbox_core::fake::FakeSystem::new();
+    system.set_env("HOME", "/home/dev");
+    system.put("/home/dev/code/old/.git/HEAD", "ref: refs/heads/main\n");
+    system.prints("mv", "");
+    let gone = devbox_sync::RepoResult {
+        name: "old".to_owned(),
+        status: SyncStatus::Skipped,
+        detail: devbox_sync::GONE.to_owned(),
+    };
+    let asked = std::cell::RefCell::new(String::new());
+    let no = |question: &str, _: bool| {
+        asked.borrow_mut().push_str(question);
+        Some(String::new())
+    };
+    let mut out = Vec::new();
+    devbox_cli::archive_gone(
+        &system,
+        std::path::Path::new("/home/dev/code"),
+        std::slice::from_ref(&gone),
+        &devbox_core::talk::Answers::new(&no),
+        &mut out,
+    );
+    let question = asked.borrow().clone();
+    for line in [
+        "old is not on GitHub any more\n",
+        "  Now:      /home/dev/code/old is the only copy, and every sync says so.\n",
+        "  If yes:   it is moved, whole, to /home/dev/archive/old; sync leaves it\n            there.\n",
+        "  If no:    it stays, and is said again at the next sync.\n",
+        "  Undo:     `mv /home/dev/archive/old /home/dev/code/old` puts it back.\n",
+        "Archive old? [y/N] ",
+    ] {
+        assert!(question.contains(line), "{line:?} is not in:\n{question}");
+    }
+    assert!(!system.ran().iter().any(|command| command.program == "mv"), "Enter keeps it");
+
+    let yes = |_: &str, _: bool| Some("y".to_owned());
+    let mut out = Vec::new();
+    devbox_cli::archive_gone(
+        &system,
+        std::path::Path::new("/home/dev/code"),
+        &[gone],
+        &devbox_core::talk::Answers::new(&yes),
+        &mut out,
+    );
+    let mv = system.ran().into_iter().find(|command| command.program == "mv").unwrap();
+    assert_eq!(mv.args, ["/home/dev/code/old", "/home/dev/archive/old"]);
+    assert_eq!(String::from_utf8(out).unwrap(), "  ✓ moved old to /home/dev/archive/old\n");
+}

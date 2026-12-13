@@ -33,14 +33,27 @@ fn gateway(
     idle: Value,
     refuse: Option<&'static str>,
 ) -> Arc<Mutex<Vec<Value>>> {
+    gateway_now(system, idle, None, refuse)
+}
+
+/// [`gateway`], whose idle accounting is `stale` at its last check and `fresh` when it is asked to
+/// look again (`?fresh=1`), as right after a program ended.
+fn gateway_now(
+    system: &FakeSystem,
+    stale: Value,
+    fresh: Option<Value>,
+    refuse: Option<&'static str>,
+) -> Arc<Mutex<Vec<Value>>> {
     let read = Arc::new(Mutex::new(Vec::<Value>::new()));
     {
         let read = Arc::clone(&read);
         system.program("curl", move |command| {
             let url = command.args.last().map_or("", String::as_str);
-            if !url.ends_with("/__devbox/status") {
-                return None;
-            }
+            let idle = match (&fresh, url) {
+                (Some(fresh), url) if url.ends_with("/__devbox/status?fresh=1") => fresh.clone(),
+                (_, url) if url.ends_with("/__devbox/status") => stale.clone(),
+                _ => return None,
+            };
             let mut status = json!({"v": 1, "version": "3f9c2d1", "phase": "idle", "vm": "running", "state": "awake", "idle": idle});
             if let Some(request) = read.lock().unwrap().last() {
                 status["sleepAsked"] = match refuse {
@@ -90,7 +103,8 @@ fn sleep(system: &FakeSystem, asked: SleepAsked, answer: &'static str) -> (u8, S
             Some(answer.to_owned())
         }
     };
-    let front = Front { system, program: "devbox", ask: &put };
+    let front =
+        Front { system, program: "devbox", terminal: &devbox_core::talk::Answers::new(&put) };
     let mut out = Vec::new();
     let done = commands::sleep(&front, asked, &mut out).unwrap();
     let asked = questions.lock().unwrap().clone();
@@ -106,9 +120,11 @@ fn an_agent_at_work_is_asked_about_and_not_now_changes_nothing() {
     let (code, out, asked) = sleep(&system, SleepAsked::default(), "");
     assert_eq!(code, commands::EXIT_NOT_ASLEEP, "{out}");
     assert!(asked.contains("Sleep anyway?"), "{asked}");
-    assert!(asked.contains("  claude on pts/3\n"), "{asked}");
-    assert!(asked.contains("sleep: sleep anyway; they are frozen and carry on when it wakes · not now: leave it awake"), "{asked}");
-    assert!(asked.contains("Now: not now. Enter keeps it."), "{asked}");
+    assert!(asked.contains("  Now:      claude on pts/3\n"), "{asked}");
+    assert!(
+        asked.contains("  1. Sleep anyway\n  2. Not now (Enter)\nSleep anyway? [2] "),
+        "{asked}"
+    );
     assert_eq!(out, "Not now: nothing was changed.\n");
     assert!(read.lock().unwrap().is_empty());
     assert!(system.text("/etc/devbox/sleep-request.json").is_none());
@@ -116,7 +132,7 @@ fn an_agent_at_work_is_asked_about_and_not_now_changes_nothing() {
     // Answered "sleep": asked for, and asleep.
     let (code, out, _) = sleep(&system, SleepAsked::default(), "sleep");
     assert_eq!(code, 0, "{out}");
-    assert_eq!(out, "✓ asleep at 14:13 UTC; the editor or Rex wakes it\n");
+    assert_eq!(out, "✓ asleep at 14:13:20 UTC; the editor or Rex wakes it\n");
     let request = read.lock().unwrap()[0].clone();
     let contract: Value =
         serde_json::from_str(&devbox_tests::read("tests/fixtures/contracts/sleep-request.json"))
@@ -142,7 +158,7 @@ fn only_waiting_agents_sleep_without_a_question() {
     assert_eq!((code, asked.as_str()), (0, ""), "{out}");
     assert_eq!(
         out,
-        "  claude on pts/2, waiting for you since 14:03 UTC: it does not stop a sleep\n✓ asleep at 14:13 UTC; the editor or Rex wakes it\n"
+        "  claude on pts/2, waiting for you since 14:03 UTC: it does not stop a sleep\n✓ asleep at 14:13:20 UTC; the editor or Rex wakes it\n"
     );
     assert_eq!(read.lock().unwrap().len(), 1);
 
@@ -152,6 +168,55 @@ fn only_waiting_agents_sleep_without_a_question() {
         status.contains("devbox: asleep since 14:13 UTC, put to sleep by you, its memory saved"),
         "{status}"
     );
+}
+
+/// Seen on a real server: right after Ctrl-C on `sleep 900` and closing its terminal, `sleep
+/// --if-idle` refused five times, naming `sleep on pts/0` from the gateway's last check, a minute
+/// old. It acts on what runs now.
+#[test]
+fn sleep_asks_what_runs_now_not_what_ran_at_the_last_check() {
+    let system = set_up();
+    let read = gateway_now(
+        &system,
+        idle_with(&["sleep on pts/0"], &json!([])),
+        Some(idle_with(&[], &json!([]))),
+        None,
+    );
+    let (code, out, asked) = sleep(&system, SleepAsked { if_idle: true, yes: false }, "");
+    assert_eq!((code, asked.as_str()), (0, ""), "{out}");
+    assert!(out.contains("✓ asleep at"), "{out}");
+    assert_eq!(read.lock().unwrap().len(), 1);
+    assert!(
+        system.ran().iter().any(|c| c.args.last().is_some_and(|url| url.ends_with("?fresh=1")))
+    );
+}
+
+/// Seen on a real server: `sleep` showed "Putting the VM to sleep 4m 40s" long after the gateway
+/// had put it to sleep in 77 s, because it never got the gateway's answer. It ends as soon as the
+/// VM is asleep, by the gateway's word or Incus's.
+#[test]
+fn sleep_ends_when_the_vm_is_asleep_even_without_the_gateways_answer() {
+    let system = set_up();
+    system.program("curl", |command| {
+        let url = command.args.last().map_or("", String::as_str);
+        url.contains("/__devbox/status").then(|| {
+            // A gateway that says nothing of the request, as one that took this host for anyone.
+            let status = json!({"v": 1, "phase": "idle", "vm": "running", "state": "awake", "idle": idle_with(&[], &json!([]))});
+            printed(&status.to_string())
+        })?
+    });
+    system.meanwhile(|system| {
+        if system.text("/etc/devbox/sleep-request.json").is_some() {
+            system.incus(|incus| {
+                let vm = incus.instances.get_mut("devbox").unwrap();
+                vm.status = "Stopped".to_owned();
+                vm.stateful = true;
+            });
+        }
+    });
+    let (code, out, _) = sleep(&system, SleepAsked { if_idle: true, yes: false }, "");
+    assert_eq!(code, 0, "{out}");
+    assert_eq!(out, "✓ asleep at 14:13:21 UTC; the editor or Rex wakes it\n");
 }
 
 /// `--if-idle` stops for a dev server, and asks nothing.
@@ -205,27 +270,62 @@ fn devbox(system: &FakeSystem, args: &[&str]) -> (ExitCode, String, String) {
     (code, String::from_utf8(out).unwrap(), String::from_utf8(err).unwrap())
 }
 
-/// `status --why` prints what the gateway decided in the last day, oldest first, and leaves out
-/// what is older.
+/// `status --why` begins with what keeps the VM awake now, then what the gateway decided in the
+/// last day, oldest first, read from the file the gateway writes: its shape is the shared fixture,
+/// which the gateway's tests hold too. (On a real server `--why` read another shape, and said the
+/// gateway had decided nothing in a day it had decided all day.)
 #[test]
-fn status_why_prints_the_days_decisions() {
+fn status_why_says_what_keeps_the_vm_awake_now_and_the_days_decisions() {
     let system = set_up();
-    let ms = |secs: u64| (NOW - secs) * 1000;
-    let decisions = json!({"v": 1, "decisions": [
-        {"at": ms(90_000), "kind": "sleep", "text": "going to sleep: idle 15m"},
-        {"at": ms(3_600), "kind": "check", "text": "keeps the VM awake: claude on pts/3"},
-        {"at": ms(1_200), "kind": "sleep", "text": "going to sleep: idle 15m"},
-        {"at": ms(1_190), "kind": "slept", "text": "asleep (stateful): idle 15m"},
-        {"at": ms(60), "kind": "wake", "text": "waking: Rex (iPhone) reconnected"},
-    ]});
-    system.put("/var/lib/devbox/gateway/decisions.json", format!("{decisions}\n"));
+    let agents = json!([{"name": "claude", "terminal": "pts/0", "state": "working", "keepsAwake": true, "why": "its terminal printed 3.1 KB in the last 2 min"}]);
+    let _read = gateway(&system, idle_with(&["claude on pts/0"], &agents), None);
+    // The fixture's decisions are of 1 790 000 000 to 1 790 000 915 s: the clock is just after.
+    system.set_now(UNIX_EPOCH + Duration::from_secs(NOW + 1000));
+    system.put(
+        "/var/lib/devbox/gateway/decisions.json",
+        devbox_tests::read("tests/fixtures/contracts/decisions.json"),
+    );
     let (code, out, err) = devbox(&system, &["status", "--why"]);
     assert_eq!((code, err.as_str()), (ExitCode::SUCCESS, ""));
     assert_eq!(
         out,
-        "What the gateway decided about sleep and waking, the last 24 hours (UTC):\n  13:13  check      keeps the VM awake: claude on pts/3\n  13:53  sleep      going to sleep: idle 15m\n  13:53  slept      asleep (stateful): idle 15m\n  14:12  wake       waking: Rex (iPhone) reconnected\n"
+        "Now: awake, running: claude on pts/0 (its terminal printed 3.1 KB in the last 2 min); it sleeps 15 min after that stops\n\n\
+         What the gateway decided about sleep and waking, the last 24 hours (UTC):\n\
+         \x20 14:13  started    the gateway started and found the VM awake\n\
+         \x20 14:13  check      keeps the VM awake: claude on pts/0 (claude: its terminal printed 3.1 KB in the last 2 min) — found 40 times, until 14:23 UTC\n\
+         \x20 14:23  check      nothing keeps the VM awake\n\
+         \x20 14:28  sleep      idle for 5m0s: going to sleep\n"
     );
     let (_, json, _) = devbox(&system, &["status", "--why", "--json"]);
     let json: Value = serde_json::from_str(&json).unwrap();
     assert_eq!(json["decisions"].as_array().unwrap().len(), 4);
+    assert_eq!(json["decisions"][1]["count"], 40);
+    assert!(json["now"].as_str().unwrap().starts_with("awake, running: claude on pts/0"));
+
+    // A day later only what is younger than a day is left.
+    system.set_now(UNIX_EPOCH + Duration::from_secs(NOW + 700 + 24 * 3600));
+    let (_, json, _) = devbox(&system, &["status", "--why", "--json"]);
+    let json: Value = serde_json::from_str(&json).unwrap();
+    assert_eq!(json["decisions"].as_array().unwrap().len(), 1, "{json}");
+}
+
+/// Each sleep writes the VM's memory to the disk: `status` says how often it slept in the last day
+/// and about how much that wrote, and warns past 100 GiB a day.
+#[test]
+fn status_counts_the_days_sleeps_and_what_they_wrote() {
+    let system = set_up();
+    let _read = gateway(&system, idle_with(&[], &json!([])), None);
+    let slept: Vec<Value> = (0..30_u64)
+        .map(|n| json!({"at": (NOW - 3000 - n * 600) * 1000, "kind": "slept", "text": "asleep (stateful): idle 5m"}))
+        .rev()
+        .collect();
+    system.put("/var/lib/devbox/gateway/decisions.json", serde_json::to_string(&slept).unwrap());
+    let (_, out, _) = devbox(&system, &["status"]);
+    let line = out.lines().find(|l| l.starts_with("  Sleeps ")).unwrap();
+    assert!(line.contains("; 30 in the last day, about "), "{line}");
+    assert!(line.ends_with("a longer `--idle` writes less"), "{line}");
+    let (_, json, _) = devbox(&system, &["status", "--json"]);
+    let json: Value = serde_json::from_str(&json).unwrap();
+    assert_eq!(json["sleeps"]["day"], 30);
+    assert!(json["sleeps"]["bytesWritten"].as_u64().unwrap() > 100 << 30, "{json}");
 }

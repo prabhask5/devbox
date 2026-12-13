@@ -242,8 +242,9 @@ pub fn open(
     ssh::pair_with(system, &SshOptions { paths: paths.clone() }, name, device.word(), &shown)
 }
 
-/// Lets `key` in to every list of `entries`, under `name`. A list that has it already keeps it
-/// and renames it.
+/// Lets `key` in to every list of `entries`, under `name`. A list that has it already keeps it,
+/// under the name it has there unless `rename` (a name the person gave). Returns the key as the
+/// lists have it, and the names it had before in the lists that had it.
 ///
 /// # Errors
 ///
@@ -252,21 +253,29 @@ pub fn let_in(
     system: &dyn System,
     paths: &Paths,
     key: &str,
-    name: &str,
+    (name, rename): (&str, bool),
     entries: &[Entry],
-) -> Result<SshKey, SetupError> {
+) -> Result<LetIn, SetupError> {
     let options = SshOptions { paths: paths.clone() };
     let mut added = None;
+    // Where it was let in before, and as what: any list, not only those it is let in to now.
+    let known_as = ssh::known_as(system, paths, key);
     for entry in entries {
-        let change = match entry.list {
-            KeyList::Vm => ssh::add_key(system, &options, key, Some(name))?,
-            KeyList::Host => ssh::add_host_key(system, &options, key, Some(name))?,
-        };
+        let change = ssh::let_key_in(system, &options, entry.list, key, name, rename)?;
         added = added.or_else(|| change.keys.into_iter().next());
     }
     let Some(mut added) = added else { return fail("nothing was chosen for the key to reach.") };
     added.reaches = ssh::reaches(system, paths, &added.fingerprint);
-    Ok(added)
+    Ok(LetIn { key: added, known_as })
+}
+
+/// What [`let_in`] did.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LetIn {
+    /// The key, as the first list has it, and everywhere it reaches now.
+    pub key: SshKey,
+    /// The lists that had it already, and its name in each.
+    pub known_as: Vec<(KeyList, String)>,
 }
 
 /// What the gateway said when asked whether it would let a key in.
@@ -373,7 +382,7 @@ pub fn computer_block(url: &str, entries: &[Entry], host_key: &str) -> String {
     for entry in entries {
         let _ = writeln!(
             tries,
-            "n=0; until ssh -o BatchMode=yes {alias} true </dev/null 2>/dev/null; do n=$((n+1)); if [ $n -ge 10 ]; then echo 'ssh {alias} does not log in yet: on the server, devbox pair says why.' >&2; break; fi; sleep 2; done",
+            "n=0; until ssh -o BatchMode=yes {alias} true </dev/null 2>/dev/null; do n=$((n+1)); if [ $n -ge 10 ]; then echo 'ssh {alias} does not log in yet: on the server, `devbox pair` says why.' >&2; break; fi; sleep 2; done",
             alias = entry.alias,
         );
         let _ = writeln!(

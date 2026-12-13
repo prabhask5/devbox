@@ -29,7 +29,8 @@ impl Write for Screen {
     }
 }
 
-const LIVE: Style = Style { color: true, live: true, unicode: true, width: 100 };
+const LIVE: Style =
+    Style { color: true, live: true, unicode: true, width: 100, stdout_piped: false };
 
 /// `text` without its ANSI escapes.
 fn strip(text: &str) -> String {
@@ -56,7 +57,10 @@ fn env(vars: &'static [(&'static str, &'static str)]) -> impl Fn(&str) -> Option
 #[test]
 fn a_terminal_gets_colour_and_the_live_region_and_a_pipe_gets_neither() {
     let style = Style::detect("devbox", &env(&[("TERM", "xterm-256color")]), true, true, Some(120));
-    assert_eq!(style, Style { color: true, live: true, unicode: true, width: 120 });
+    assert_eq!(
+        style,
+        Style { color: true, live: true, unicode: true, width: 120, stdout_piped: false }
+    );
     let piped = Style::detect("devbox", &env(&[]), false, false, None);
     assert!(!piped.color && !piped.live);
 }
@@ -500,4 +504,34 @@ fn without_an_answer_from_the_terminal_the_style_s_width_is_used() {
     let last_draw = text.rsplit('\r').next().unwrap();
     let widest = last_draw.lines().map(|l| l.chars().count()).max().unwrap();
     assert!((81..100).contains(&widest), "LIVE is 100 wide: {widest}");
+}
+
+/// With stdout on a pipe (`devbox status | less`) and the region on the terminal, what reads the
+/// pipe prints on that terminal whenever it likes: the region is cleared before stdout gets a byte
+/// and is not drawn again, so no spinner runs into what is printed. Seen on a real server, where
+/// `status | cat` showed the spinner's leftovers in the middle of the report.
+#[test]
+fn with_stdout_on_a_pipe_the_region_is_gone_before_stdout_gets_a_byte_and_stays_gone() {
+    let style = Style { stdout_piped: true, ..LIVE };
+    assert!(Style::detect("devbox", &|_| None, false, true, Some(80)).stdout_piped);
+    assert!(!Style::detect("devbox", &|_| None, true, true, Some(80)).stdout_piped);
+    let screen = Screen::default();
+    let ui = Ui::manual(style, Box::new(screen.clone()));
+    let task = ui.task("Asking the gateway");
+    ui.redraw();
+    assert!(strip(&screen.text()).contains("Asking the gateway"));
+    let mut stdout = Vec::new();
+    writeln!(ui.out(&mut stdout), "Devbox").unwrap();
+    let cleared = screen.text();
+    assert!(cleared.ends_with("\r\x1b[2K"), "cleared before stdout: {cleared:?}");
+    ui.redraw();
+    task.say("still asking");
+    ui.redraw();
+    assert_eq!(screen.text(), cleared, "nothing drawn after stdout got a line");
+    task.done(None);
+    assert!(
+        strip(&screen.text()[cleared.len()..]).contains("✓ Asking the gateway"),
+        "the permanent line still comes"
+    );
+    assert_eq!(stdout, b"Devbox\n");
 }

@@ -11,7 +11,7 @@ use std::fmt::Write as _;
 
 use serde_json::{Value, json};
 
-use super::inspect::gateway_status;
+use super::inspect::{gateway_status, gateway_status_fresh};
 use super::{Paths, SetupError, existing_config, fail};
 use crate::incus::Incus;
 use crate::system::System;
@@ -63,8 +63,14 @@ pub fn look(system: &dyn System, paths: &Paths) -> Result<Found, SetupError> {
     };
     let saves = config["sleep"]["mode"] == json!("stateful");
     let pool = crate::pool::look(system, &incus, &instance, saves);
-    let gateway = gateway_status(system, &config);
     let running = instance.status == "Running";
+    // What runs now, not at the gateway's last check: right after a program ends or its terminal
+    // closes, the last check still names it.
+    let gateway = if running {
+        gateway_status_fresh(system, &config)
+    } else {
+        gateway_status(system, &config)
+    };
     let last = gateway.as_ref().map_or(Value::Null, |g| g["lastStop"].clone());
     let asleep = (!running).then(|| {
         (
@@ -147,31 +153,46 @@ pub enum Answer {
     Not(String),
 }
 
-/// The gateway's answer to the request made at `at`; `None` while it has not read it.
+/// The gateway's answer to the request made at `at`; `None` while it has not read it. A VM the
+/// gateway or Incus says is asleep since the request is asleep, whatever else the gateway says:
+/// the command ends the moment it is.
 #[must_use]
 pub fn answer(system: &dyn System, paths: &Paths, at: i64) -> Option<Answer> {
     let config = existing_config(system, paths)?;
-    let status = gateway_status(system, &config)?;
-    let asked = &status["sleepAsked"];
-    if asked["at"].as_i64() != Some(at) {
-        return None;
+    let status = gateway_status(system, &config);
+    let stopped_since = |status: &Value| {
+        status["state"] == "asleep"
+            && status["lastStop"]["at"].as_i64().is_some_and(|stop| stop >= at)
+    };
+    if let Some(status) = &status {
+        let asked = &status["sleepAsked"];
+        if asked["at"].as_i64() == Some(at) {
+            let why = asked["why"].as_str().unwrap_or_default().to_owned();
+            match asked["state"].as_str() {
+                Some("asleep") => return Some(Answer::Asleep),
+                Some("refused" | "called-off") => return Some(Answer::Not(why)),
+                _ => {}
+            }
+        }
+        if stopped_since(status) {
+            return Some(Answer::Asleep);
+        }
     }
-    let why = asked["why"].as_str().unwrap_or_default().to_owned();
-    Some(match asked["state"].as_str() {
-        Some("asleep") => Answer::Asleep,
-        Some("refused" | "called-off") => Answer::Not(why),
-        _ => Answer::Sleeping,
-    })
-}
-
-/// How much the pool's free space has fallen since `before`, in bytes: what the sleep wrote.
-#[must_use]
-pub fn written(system: &dyn System, paths: &Paths, before: u64) -> Option<u64> {
-    let config = existing_config(system, paths)?;
     let incus = Incus::new(system, &paths.incus_socket);
     let instance = incus.instance(config["instance"].as_str()?).ok()??;
-    let pool = crate::pool::look(system, &incus, &instance, false);
-    Some(before.saturating_sub(pool.space.free))
+    if instance.status == "Stopped" && instance.stateful {
+        return Some(Answer::Asleep);
+    }
+    let asked = status.as_ref().map(|s| &s["sleepAsked"]);
+    asked.filter(|asked| asked["at"].as_i64() == Some(at)).map(|_| Answer::Sleeping)
+}
+
+/// When the VM went to sleep, by the gateway's record, Unix seconds; `None` when it does not say.
+#[must_use]
+pub fn asleep_at(system: &dyn System, paths: &Paths) -> Option<i64> {
+    let config = existing_config(system, paths)?;
+    let status = gateway_status(system, &config)?;
+    status["lastStop"]["at"].as_i64().map(|ms| ms / 1000)
 }
 
 /// Seconds since the Unix epoch, by the host's clock.
@@ -180,51 +201,90 @@ pub fn now_secs(system: &dyn System) -> i64 {
     super::now(system)
 }
 
-/// The pool's free space now, in bytes; `None` when it is not known.
-#[must_use]
-pub fn free(system: &dyn System, paths: &Paths) -> Option<u64> {
-    let config = existing_config(system, paths)?;
-    let incus = Incus::new(system, &paths.incus_socket);
-    let instance = incus.instance(config["instance"].as_str()?).ok()??;
-    let pool = crate::pool::look(system, &incus, &instance, false);
-    (pool.space.known != crate::pool::Known::No).then_some(pool.space.free)
+/// The gateway's decisions of the last day, oldest first, from its `decisions.json`.
+fn decisions_of_a_day(system: &dyn System, paths: &Paths) -> Vec<Value> {
+    let now = super::now(system).saturating_mul(1000);
+    let file: Value = system
+        .read(&paths.state.join("gateway/decisions.json"))
+        .ok()
+        .and_then(|data| serde_json::from_slice(&data).ok())
+        .unwrap_or(Value::Null);
+    file.as_array()
+        .cloned()
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|d| {
+            let last = d["until"].as_i64().or_else(|| d["at"].as_i64());
+            last.is_some_and(|at| now - at < 24 * 3600 * 1000)
+        })
+        .collect()
 }
 
 /// What the gateway decided about sleep and waking in the last day, oldest first, from its
-/// `decisions.json`: `{"v": 1, "decisions": [{"at", "kind", "text"}]}`.
+/// `decisions.json` (a list of `{"at", "kind", "text"}`, with `count` and `until` for a check that
+/// found the same again; `tests/fixtures/contracts/decisions.json` holds the shape), and what keeps
+/// the VM awake now, from the gateway: `{"v": 1, "now": "…", "decisions": […]}`.
 #[must_use]
 pub fn why(system: &dyn System, paths: &Paths) -> Value {
-    let now = super::now(system).saturating_mul(1000);
-    let decisions: Vec<Value> = system
-        .read(&paths.state.join("gateway/decisions.json"))
-        .ok()
-        .and_then(|data| serde_json::from_slice::<Value>(&data).ok())
-        .and_then(|file| file["decisions"].as_array().cloned())
-        .unwrap_or_default()
-        .into_iter()
-        .filter(|d| d["at"].as_i64().is_some_and(|at| now - at < 24 * 3600 * 1000))
-        .collect();
-    json!({"v": 1, "decisions": decisions})
+    let decisions = decisions_of_a_day(system, paths);
+    let mut why = json!({"v": 1, "decisions": decisions});
+    if let Some(config) = existing_config(system, paths) {
+        let gateway = gateway_status(system, &config);
+        why["now"] = json!(now_line(gateway.as_ref(), config["sleep"]["mode"] == json!("off")));
+    }
+    why
 }
 
-/// The history as people read it: one line a decision, its time in UTC.
+/// How many times the VM went to sleep in the last day, from the gateway's history.
+#[must_use]
+pub fn slept_in_a_day(system: &dyn System, paths: &Paths) -> u64 {
+    let decisions = decisions_of_a_day(system, paths);
+    decisions.iter().filter(|d| d["kind"] == "slept").count() as u64
+}
+
+/// What keeps the VM awake now, or that it sleeps, in a line: the same as `status`'s.
+fn now_line(gateway: Option<&Value>, never: bool) -> String {
+    let Some(gateway) = gateway else {
+        return "the gateway does not answer: `devbox status` says how it is".to_owned();
+    };
+    let since = gateway["lastStop"]["at"]
+        .as_i64()
+        .map_or(String::new(), |at| format!(" since {} UTC", time::hh_mm(at / 1000)));
+    match gateway["state"].as_str().unwrap_or_default() {
+        "asleep" => format!("asleep{since}, its memory saved"),
+        "stopped" => format!("stopped{since}"),
+        "waking" => "waking".to_owned(),
+        _ => super::inspect::awake(&gateway["idle"], never)
+            .map_or_else(|| "awake".to_owned(), |line| format!("awake, {line}")),
+    }
+}
+
+/// The history as people read it: what keeps the VM awake now, then one line a decision, its time
+/// in UTC.
 #[must_use]
 pub fn render_why(why: &Value) -> String {
+    let mut out = String::new();
+    if let Some(now) = why["now"].as_str() {
+        let _ = writeln!(out, "Now: {now}\n");
+    }
     let decisions = why["decisions"].as_array().cloned().unwrap_or_default();
     if decisions.is_empty() {
-        return "The gateway decided nothing about sleep or waking in the last 24 hours.\n"
-            .to_owned();
+        out.push_str("The gateway decided nothing about sleep or waking in the last 24 hours.\n");
+        return out;
     }
-    let mut out =
-        "What the gateway decided about sleep and waking, the last 24 hours (UTC):\n".to_owned();
+    out.push_str("What the gateway decided about sleep and waking, the last 24 hours (UTC):\n");
     for decision in decisions {
         let at = decision["at"].as_i64().unwrap_or_default() / 1000;
+        let mut text = decision["text"].as_str().unwrap_or_default().to_owned();
+        if let (Some(count), Some(until)) = (decision["count"].as_u64(), decision["until"].as_i64())
+        {
+            let _ = write!(text, " — found {count} times, until {} UTC", time::hh_mm(until / 1000));
+        }
         let _ = writeln!(
             out,
-            "  {}  {:<10} {}",
+            "  {}  {:<10} {text}",
             time::hh_mm(at),
             decision["kind"].as_str().unwrap_or("?"),
-            decision["text"].as_str().unwrap_or_default()
         );
     }
     out

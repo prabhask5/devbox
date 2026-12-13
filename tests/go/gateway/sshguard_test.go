@@ -203,6 +203,11 @@ func TestARefusedKeyIsToldWhyAndRetryingIsNotAnAttack(t *testing.T) {
 	if banner := try("root", device); !strings.Contains(banner, "(not the devbox user, which is dev@ (and host@ for the server itself))") {
 		t.Errorf("another user's banner: %q", banner)
 	}
+	// Under a program that embeds devbox, the command named is the one its owner types.
+	h.writeFile(filepath.Join(h.configDir, "ssh-host.json"), readContract(t, "ssh-host.embedded.json"), 0o644)
+	if banner := try(vmUser, device); !strings.HasSuffix(banner, "On the server: moi devbox pair\n") {
+		t.Errorf("the banner under an embedder: %q", banner)
+	}
 	// Up to twenty in ten minutes: not banned.
 	for tries < 20 {
 		try(vmUser, device)

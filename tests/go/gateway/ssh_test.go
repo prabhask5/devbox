@@ -25,6 +25,7 @@ import (
 	"golang.org/x/crypto/ssh/agent"
 
 	"github.com/prabhask5/devbox/internal/gateway"
+	"github.com/prabhask5/devbox/tests/fakes/sshd"
 )
 
 // newKey makes a client key and its authorized_keys line.
@@ -205,8 +206,9 @@ func TestOnlyAPairedKeyOfTheVMUserGetsInAndNothingElseWakesTheVM(t *testing.T) {
 		t.Error("a connection that did not authenticate reached the VM")
 	}
 
-	// The paired key gets in, and that is what wakes the VM.
+	// The paired key gets in, and a key pressed in its terminal is what wakes the VM.
 	client := h.mustSSH(paired)
+	wakeByKey(t, client)
 	if out, _, status := run(t, client, "echo in"); out != "in\n" || status != 0 {
 		t.Errorf("echo: %q, exit %d", out, status)
 	}
@@ -234,7 +236,8 @@ func TestOnlyAPairedKeyOfTheVMUserGetsInAndNothingElseWakesTheVM(t *testing.T) {
 func TestAWaitingCommandGetsNothingButWhatTheVMSendsAndRunsWhenTheVMAnswers(t *testing.T) {
 	h := start(t, stoppedVM(true))
 	h.vm.sshd.Up.Store(false) // the VM comes up before its SSH server does
-	client := h.mustSSH(h.pair())
+	signer := h.pair()
+	client := h.mustSSH(signer)
 
 	session, err := client.NewSession()
 	if err != nil {
@@ -247,7 +250,14 @@ func TestAWaitingCommandGetsNothingButWhatTheVMSendsAndRunsWhenTheVMAnswers(t *t
 	if err := session.Start(`printf '%s' "$DEVBOX_TEST"; exit 4`); err != nil {
 		t.Fatal(err)
 	}
-	// Opened and asked for, with nothing behind it yet, and nothing said on it.
+	// Opened and asked for, with nothing behind it yet, and nothing said on it: a login without a
+	// terminal does not wake the devbox (a client reconnecting by itself), and is held.
+	never(t, "a login without a terminal to wake the devbox", func() bool { return h.status().Wake != nil })
+	if !hasDecision(h.decisions(), gateway.DecisionHeld, "a reconnect from laptop was held: the devbox stays asleep") {
+		t.Errorf("decisions: %+v", h.decisions())
+	}
+	// Someone at a terminal wakes it with a key; the held command goes on with the wake.
+	wakeByKey(t, h.mustSSH(signer))
 	eventually(t, "the wake", func() bool { return h.status().Wake != nil })
 	never(t, "a byte on a channel without a terminal before the VM sends one", func() bool { return out.String()+errOut.String() != "" })
 	if h.vm.sshd.Connections() != 0 {
@@ -267,7 +277,8 @@ func TestAWaitingCommandGetsNothingButWhatTheVMSendsAndRunsWhenTheVMAnswers(t *t
 	if got := kinds(h.incus.StateChanges()); len(got) != 1 || got[0] != "start stateful=true" {
 		t.Errorf("state changes: %v", got)
 	}
-	if sessions := h.vm.sshd.Sessions(); len(sessions) != 1 || sessions[0].Env["DEVBOX_TEST"] == "" {
+	// The command, and the terminal that woke the devbox.
+	if sessions := h.vm.sshd.Sessions(); len(sessions) != 2 || !slices.ContainsFunc(sessions, func(s sshd.Session) bool { return s.Env["DEVBOX_TEST"] != "" }) {
 		t.Errorf("what reached the VM: %+v", sessions)
 	}
 
@@ -326,22 +337,17 @@ func TestTheRexAppsChannelsAreHeldUntilRexAnswersAndReleasedTogether(t *testing.
 		go dial(client)
 		go dial(client)
 	}
+	// The Rex app reconnecting does not wake the devbox: its channels are held, without a byte.
+	never(t, "the Rex app's reconnect to wake the devbox", func() bool { return h.status().Wake != nil })
+
+	// A terminal wakes it with a key, and goes as soon as the VM's SSH server answers.
+	_, screen, typed := wakeByKey(t, h.mustSSH(signer))
 	eventually(t, "the wake to wait for Rex", func() bool {
 		w := h.status().Wake
 		return w != nil && w.Current != nil && *w.Current == gateway.StepRex
 	})
-
-	// A terminal goes as soon as the VM's SSH server answers.
-	terminal, err := h.mustSSH(signer).NewSession()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := terminal.RequestPty("xterm-256color", 24, 80, ssh.TerminalModes{}); err != nil {
-		t.Fatal(err)
-	}
-	if out, err := terminal.Output("echo terminal"); err != nil || !strings.Contains(string(out), "terminal") {
-		t.Fatalf("a terminal during the wait for Rex: %q, %v", out, err)
-	}
+	eventually(t, "the terminal's shell during the wait for Rex", func() bool { return strings.Contains(screen.String(), "Welcome to the fake VM") })
+	_, _ = io.WriteString(typed, "exit\n")
 	never(t, "a held channel to reach the VM before Rex answers", func() bool { return dials() > 0 })
 
 	rexUp.Store(true)
@@ -388,8 +394,12 @@ func TestATerminalIsShownTheWakeAndThenTheShell(t *testing.T) {
 	if err := session.Shell(); err != nil {
 		t.Fatal(err)
 	}
+	// It is told the devbox sleeps, and nothing wakes it until a key is pressed.
+	eventually(t, "the gateway to say the devbox is asleep", func() bool { return screen.String() == asleepSaid })
+	never(t, "a terminal to wake the devbox before a key", func() bool { return h.status().Wake != nil })
+	fmt.Fprint(stdin, "\r")
 	eventually(t, "the shell of the VM", func() bool { return strings.Contains(screen.String(), "Welcome to the fake VM") })
-	text := screen.String()
+	text := strings.TrimPrefix(screen.String(), asleepSaid)
 	before, _, _ := strings.Cut(text, "Welcome to the fake VM")
 	if !strings.HasPrefix(before, "devbox is asleep — waking it up (about ") || !strings.Contains(before, "\x1b[38;5;114m✓\x1b[0m VM ") ||
 		!strings.Contains(before, " SSH ") || !regexp.MustCompile(`  Ready in \d+\.\ds \(restored\)\.\r\n\r\n$`).MatchString(before) {
@@ -599,7 +609,8 @@ func TestATerminalIsActivityAndTheRexAppIsNotAndSleepEndsBoth(t *testing.T) {
 	_, _ = typed.Write([]byte("l"))
 	eventually(t, "the keystroke to count", func() bool {
 		idle := h.status().Idle
-		return idle != nil && idle.GatewayIdleMs < int(time.Minute.Milliseconds())
+		return idle != nil && idle.GatewayIdleMs < int(time.Minute.Milliseconds()) &&
+			idle.LastActivity != nil && idle.LastActivity.Kind == gateway.ActivitySSHVM
 	})
 	if cause := h.status().Idle.LastActivity; cause == nil || cause.Kind != gateway.ActivitySSHVM || !strings.HasPrefix(cause.Detail, "typing in a terminal of the VM (") {
 		t.Errorf("the countdown's cause: %+v", cause)
@@ -771,4 +782,30 @@ func (h *harness) hostKeyLine() string {
 	}
 	fields := strings.Fields(string(data))
 	return fields[0] + " " + fields[1]
+}
+
+// asleepSaid is what a terminal that logs in to the sleeping devbox is told.
+const asleepSaid = "devbox is asleep. Press Enter to wake it, or close this.\r\n"
+
+// wakeByKey opens a terminal on client while the devbox sleeps, waits until the gateway says it
+// is asleep, and presses Enter, which wakes it. It returns the session, its screen and its input.
+func wakeByKey(t testing.TB, client *ssh.Client) (*ssh.Session, *syncBuffer, io.Writer) {
+	t.Helper()
+	session, err := client.NewSession()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = session.Close() })
+	screen := &syncBuffer{}
+	session.Stdout = screen
+	stdin, _ := session.StdinPipe()
+	if err := session.RequestPty("xterm-256color", 40, 120, ssh.TerminalModes{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := session.Shell(); err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, "the gateway to say the devbox is asleep", func() bool { return strings.HasPrefix(screen.String(), asleepSaid) })
+	_, _ = io.WriteString(stdin, "\r")
+	return session, screen, stdin
 }

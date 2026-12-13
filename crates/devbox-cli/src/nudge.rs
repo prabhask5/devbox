@@ -1,0 +1,117 @@
+//! `devbox nudge`: how the VM reaches the gateway at once. Nothing in the VM can reach the
+//! gateway itself (it listens on the host, and a listener for the VM would need a credential of
+//! its own), so the gateway keeps `devbox nudge --wait` waiting in the VM over the SSH it already
+//! has, and whatever in the VM asks it for something pokes it ([`poke`]): `devbox sleep`,
+//! `devbox awake keep` and `stop`, an agent's hook saying it works or waits, `devbox clean`. The
+//! waiting command answers within a tenth of a second, and the gateway asks `devbox busy` afresh
+//! at once (ARCHITECTURE.md § Gateway).
+//!
+//! What the gateway then does with a sleep the VM asked for comes back the same way:
+//! `devbox nudge --answer` writes it where `devbox sleep` waits for it ([`answered`]).
+
+use std::io::Write;
+use std::path::Path;
+use std::process::ExitCode;
+use std::time::Duration;
+
+use devbox_core::system::System;
+use serde_json::{Value, json};
+
+/// The poke, in the VM's state directory: a stamp that changes at every poke.
+pub const FILE: &str = "nudge";
+/// What the gateway answered to the last sleep the VM asked for.
+pub const ANSWER_FILE: &str = "gateway-answer.json";
+/// How often the waiting command looks at the poke.
+const LOOK: Duration = Duration::from_millis(100);
+
+fn stamp(system: &dyn System, state_dir: &Path) -> Option<String> {
+    system
+        .read(&state_dir.join(FILE))
+        .ok()
+        .map(|data| String::from_utf8_lossy(&data).trim().to_owned())
+        .filter(|stamp| !stamp.is_empty())
+}
+
+/// Tells the gateway that something in the VM asked it for something. A poke that cannot be
+/// written leaves the gateway's look every 15 seconds, which still comes.
+pub fn poke(system: &dyn System, state_dir: &Path) {
+    let now =
+        system.now().duration_since(std::time::UNIX_EPOCH).map_or(0, |since| since.as_millis());
+    let mut stamp = format!("{now}.{}", system.monotonic().as_nanos());
+    // Never the stamp before, even within one tick of the clock: the wait looks for a change.
+    if let Some(before) = self::stamp(system, state_dir).filter(|before| before.starts_with(&stamp))
+    {
+        let count = before.rsplit_once('+').and_then(|(_, n)| n.parse::<u64>().ok()).unwrap_or(0);
+        stamp = format!("{stamp}+{}", count + 1);
+    }
+    let _ = system.create_dir_all(state_dir, 0o755);
+    let _ = system.write(&state_dir.join(FILE), format!("{stamp}\n").as_bytes(), 0o644);
+}
+
+/// `devbox nudge --wait <seconds> [--after <stamp>]`: prints `nudged <stamp>` as soon as the
+/// poke differs from `after` (from what it was when this began, without `after`), or `quiet`
+/// after `limit`. The gateway passes the stamp it was last told, so a poke between two waits is
+/// not missed.
+pub fn wait(
+    system: &dyn System,
+    state_dir: &Path,
+    limit: Duration,
+    after: Option<&str>,
+    stdout: &mut dyn Write,
+) -> ExitCode {
+    let seen = after.map(str::to_owned).or_else(|| stamp(system, state_dir));
+    let began = system.monotonic();
+    loop {
+        let now = stamp(system, state_dir);
+        if now.is_some() && now != seen {
+            let _ = writeln!(stdout, "nudged {}", now.unwrap_or_default());
+            return ExitCode::SUCCESS;
+        }
+        if system.monotonic().saturating_sub(began) >= limit {
+            let _ = writeln!(stdout, "quiet");
+            return ExitCode::SUCCESS;
+        }
+        system.sleep(LOOK);
+    }
+}
+
+/// `devbox nudge --answer`, with `{"at": <the request's>, "text": "…", "began": bool}` on
+/// stdin: what the gateway did with a sleep the VM asked for.
+pub fn answer(
+    system: &dyn System,
+    state_dir: &Path,
+    input: &[u8],
+    stderr: &mut dyn Write,
+) -> ExitCode {
+    let Ok(answer) = serde_json::from_slice::<Value>(input) else {
+        let _ = writeln!(stderr, "devbox nudge --answer: not the gateway's answer");
+        return ExitCode::from(crate::EXIT_FAILED);
+    };
+    let kept = json!({
+        "at": answer["at"].as_i64().unwrap_or(0),
+        "text": answer["text"].as_str().unwrap_or_default(),
+        "began": answer["began"].as_bool().unwrap_or(false),
+    });
+    let _ = system.create_dir_all(state_dir, 0o755);
+    match system.write(&state_dir.join(ANSWER_FILE), format!("{kept}\n").as_bytes(), 0o644) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(error) => {
+            let _ = writeln!(stderr, "devbox nudge --answer: {error}");
+            ExitCode::from(crate::EXIT_FAILED)
+        }
+    }
+}
+
+/// The gateway's answer to the request made at `at` (Unix ms): what it said, and whether the
+/// sleep began.
+#[must_use]
+pub fn answered(system: &dyn System, state_dir: &Path, at: i64) -> Option<(String, bool)> {
+    let data = system.read(&state_dir.join(ANSWER_FILE)).ok()?;
+    let answer: Value = serde_json::from_slice(&data).ok()?;
+    (answer["at"].as_i64() == Some(at)).then(|| {
+        (
+            answer["text"].as_str().unwrap_or_default().to_owned(),
+            answer["began"].as_bool().unwrap_or(false),
+        )
+    })
+}

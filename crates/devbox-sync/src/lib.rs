@@ -21,6 +21,7 @@ mod mirror;
 mod repo;
 
 pub use mirror::{ARCHIVES, DotfilesLock, KEPT};
+pub use repo::GONE;
 mod text;
 
 /// Repositories fetched at the same time.

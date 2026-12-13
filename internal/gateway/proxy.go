@@ -176,6 +176,9 @@ func (g *Gateway) serveHTTP(w http.ResponseWriter, r *http.Request) {
 	if countsAsActivity(r) {
 		what := "editor: " + r.Method + " " + pathShown(r.URL.Path)
 		switch {
+		case authed && r.Header.Get("Upgrade") != "":
+			// A tab opening its socket again (after a wake, a lost network) is not someone at
+			// work: what is typed over it is, counted by its frames.
 		case authed:
 			g.markActivity(ActivityEditor, what)
 			if r.ContentLength != 0 {
@@ -347,10 +350,8 @@ func (u *upgradeWriter) Hijack() (net.Conn, *bufio.ReadWriter, error) {
 	}
 	tracked := u.g.track(conn, u.websocket)
 	// Hijacked only after code-server answered 101: it let the client in.
+	// Its opening is not activity, as a reconnecting tab's is not; what is typed over it is.
 	tracked.counts = u.counts
-	if u.counts && !u.authed {
-		u.g.markActivity(ActivityEditor, u.what)
-	}
 	return tracked, buffered, nil
 }
 
@@ -364,7 +365,8 @@ type trackedConn struct {
 	counts    bool // what the client sends counts as activity
 
 	writing sync.Mutex
-	frames  frameTracker
+	frames  frameTracker // what the gateway writes to the client
+	read    frameTracker // what the client sends, for a WebSocket: only its typing counts
 }
 
 func (g *Gateway) track(conn net.Conn, websocket bool) *trackedConn {
@@ -378,7 +380,15 @@ func (g *Gateway) track(conn net.Conn, websocket bool) *trackedConn {
 func (c *trackedConn) Read(p []byte) (int, error) {
 	n, err := c.Conn.Read(p)
 	if c.counts {
-		c.g.minuteBytes.Add(int64(n))
+		bytes := int64(n)
+		if c.websocket {
+			// An open tab talks by itself: VS Code's remote protocol sends a keep-alive every
+			// 5 s and acknowledges what it gets, each a frame of 13 bytes. A person typing, or
+			// asking for something, sends messages with something in them.
+			c.read.advance(p[:n])
+			bytes = c.read.takeCounted()
+		}
+		c.g.minuteBytes.Add(bytes)
 	}
 	return n, err
 }
@@ -438,6 +448,22 @@ type frameTracker struct {
 	have    int    // header bytes seen of the frame being read
 	need    int    // header bytes this frame has; known after the first two
 	payload uint64 // payload bytes still to come
+
+	counts  bool  // the frame being read is a data frame larger than [talkFrameMax]
+	counted int64 // payload bytes of such frames since takeCounted
+}
+
+// talkFrameMax is the largest WebSocket frame payload a tab sends by itself: VS Code's
+// keep-alives and acknowledgements are 13 bytes, its protocol's header alone. A message larger
+// than this carries something: a key typed, a file saved, a command.
+const talkFrameMax = 32
+
+// takeCounted is the payload bytes of data frames larger than [talkFrameMax] since it was last
+// asked, and forgets them.
+func (f *frameTracker) takeCounted() int64 {
+	n := f.counted
+	f.counted = 0
+	return n
 }
 
 func (f *frameTracker) betweenFrames() bool { return f.have == 0 && f.payload == 0 }
@@ -447,6 +473,9 @@ func (f *frameTracker) advance(p []byte) {
 		if f.payload > 0 {
 			n := min(uint64(len(p)), f.payload)
 			f.payload -= n
+			if f.counts {
+				f.counted += int64(len(p[:n])) // n is at most len(p), an int
+			}
 			p = p[n:]
 			continue
 		}
@@ -477,6 +506,8 @@ func (f *frameTracker) advance(p []byte) {
 			default:
 				f.payload = uint64(length)
 			}
+			// Continuation (0), text (1) and binary (2) frames carry data; the rest are control.
+			f.counts = f.header[0]&0x0f <= 2 && f.payload > talkFrameMax
 			f.have = 0
 		}
 	}

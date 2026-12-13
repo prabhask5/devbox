@@ -382,6 +382,21 @@ fn the_command_asks_first_and_says_how_it_went() {
         (Some("updated"), Some("v2.1.0"))
     );
     assert_eq!(current(&system), "releases/v2.1.0");
+
+    // The update is kept where moi reads it, which says "devbox updated from v2.0.0 to v2.1.0".
+    let kept = devbox_core::kept::read(&system, Path::new("/var/lib/devbox/changes.jsonl"));
+    let updates = devbox_core::kept::updates(&kept);
+    assert_eq!(updates.len(), 1, "{kept:?}");
+    assert_eq!(
+        (updates[0].from.as_str(), updates[0].to.as_str(), updates[0].by.as_str()),
+        ("v2.0.0", "v2.1.0", "devbox update")
+    );
+    assert_eq!(updates[0].time, "2026-09-21T14:13:20Z");
+    let (_, log, _) = devbox(&["log", "release"]);
+    assert!(
+        log.contains(" devbox update changed devbox's release (This server)\n  v2.0.0 → v2.1.0\n  because you asked for it with `devbox update`\n  undo: `devbox update --release v2.0.0`\n"),
+        "{log}"
+    );
 }
 
 /// What the daily update runs once this release is installed on a host that v2.12.0 set up,
@@ -450,12 +465,22 @@ fn the_unattended_up_after_an_update_leaves_a_v2_12_0_host_as_that_release_reads
             assert_eq!(now, was, "{path}");
         }
     }
-    // The configs: the keys v2.12.0 wrote, and no other; only the release's path in the VM moved.
+    // The configs: the keys v2.12.0 wrote, and no other; only the release's path in the VM moved,
+    // and the sleep's times, which were the old defaults that every `up` wrote down: the new
+    // ones take their place (5 minutes idle, 10 awake after a wake).
     let lines = |text: &str| -> Vec<String> {
-        text.lines().filter(|line| !line.starts_with("devbox = ")).map(str::to_owned).collect()
+        text.lines()
+            .filter(|line| !line.starts_with("devbox = "))
+            .map(|line| match line {
+                "idle = \"15m\"" => "idle = \"5m\"".to_owned(),
+                "min_up = \"5m\"" => "min_up = \"10m\"".to_owned(),
+                other => other.to_owned(),
+            })
+            .collect()
     };
     for config in ["/etc/devbox/devbox.toml", "/etc/devbox/gateway.toml"] {
         assert_eq!(lines(&after[config].1), lines(&files[config].1), "{config}");
+        assert!(after[config].1.contains("\nidle = \"5m\"\nmin_up = \"10m\"\n"), "{config}");
     }
     let record: serde_json::Value =
         serde_json::from_str(&after["/var/lib/devbox/provisioned.json"].1).unwrap();

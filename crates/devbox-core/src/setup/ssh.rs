@@ -135,6 +135,35 @@ impl KeyList {
 
 use KeyList as List;
 
+/// The lists that let `key` in (a public key line, or `<kind> <blob>`), and its name in each.
+pub(crate) fn known_as(system: &dyn System, paths: &Paths, key: &str) -> Vec<(KeyList, String)> {
+    let key = key.split_whitespace().take(2).collect::<Vec<_>>().join(" ");
+    KeyList::ALL
+        .into_iter()
+        .filter_map(|list| {
+            lines(system, &list.path(paths))
+                .into_iter()
+                .find(|line| line.key == key)
+                .map(|line| (list, line.name))
+        })
+        .collect()
+}
+
+/// What a list other than `besides` calls `key` (`<kind> <blob>`): one key has one name.
+pub(crate) fn name_elsewhere(
+    system: &dyn System,
+    paths: &Paths,
+    key: &str,
+    besides: KeyList,
+) -> Option<String> {
+    KeyList::ALL
+        .into_iter()
+        .filter(|other| *other != besides)
+        .flat_map(|other| lines(system, &other.path(paths)))
+        .find(|line| line.key == key && !line.name.is_empty())
+        .map(|line| line.name)
+}
+
 /// The lines of a list of keys that are keys.
 fn lines(system: &dyn System, path: &Path) -> Vec<Line> {
     let text = read(system, path).unwrap_or_default();
@@ -363,7 +392,7 @@ pub fn add_key(
     key: &str,
     name: Option<&str>,
 ) -> Result<SshKeyChange, SetupError> {
-    add_to(system, &options.paths, List::Vm, key, name)
+    add_to(system, &options.paths, List::Vm, key, name, name.is_some())
 }
 
 /// `devbox ssh keys --host add`: lets a key reach the host's shell, and nothing else; a key of
@@ -378,7 +407,25 @@ pub fn add_host_key(
     key: &str,
     name: Option<&str>,
 ) -> Result<SshKeyChange, SetupError> {
-    add_to(system, &options.paths, List::Host, key, name)
+    add_to(system, &options.paths, List::Host, key, name, name.is_some())
+}
+
+/// Lets a key in to the VM's list (`host`: the host shell's) under `name`; a key that is there
+/// already keeps its name unless `rename`, which only a name the person gave asks for. On a real
+/// server pairing again from the same computer renamed its key to pair's default without a word.
+///
+/// # Errors
+///
+/// As [`add_key`].
+pub fn let_key_in(
+    system: &dyn System,
+    options: &SshOptions,
+    list: KeyList,
+    key: &str,
+    name: &str,
+    rename: bool,
+) -> Result<SshKeyChange, SetupError> {
+    add_to(system, &options.paths, list, key, Some(name), rename)
 }
 
 /// One public key given as a line, or a file that holds one (`-`: standard input), checked:
@@ -445,6 +492,7 @@ fn add_to(
     list: List,
     key: &str,
     name: Option<&str>,
+    rename: bool,
 ) -> Result<SshKeyChange, SetupError> {
     let (key, comment) = accepted(system, key).map_err(SetupError)?;
     let name = name.map_or(comment.as_str(), str::trim);
@@ -455,9 +503,19 @@ fn add_to(
     let path = list.path(paths);
     let mut all = lines(system, &path);
     let today = time::date(super::now(system), 0);
+    // One key has one name: what another list calls it, unless the person named it.
+    let known = name_elsewhere(system, paths, &key, list);
+    let name = match &known {
+        Some(known) if !rename => known.as_str(),
+        _ => name,
+    };
     let change = if let Some(existing) = all.iter_mut().find(|line| line.key == key) {
-        name.clone_into(&mut existing.name);
-        "renamed"
+        if rename && existing.name != name {
+            name.clone_into(&mut existing.name);
+            "renamed"
+        } else {
+            "there"
+        }
     } else {
         all.push(Line { key: key.clone(), name: name.to_owned(), paired: Some(today) });
         "added"
@@ -781,6 +839,10 @@ pub(crate) fn render_change(report: &SshKeyChange) -> String {
                 "That key was there already; it is now named {} ({}).\n",
                 key.name, key.fingerprint
             ),
+            "there" => format!(
+                "That key was there already, as {} ({}); its name stays.\n",
+                key.name, key.fingerprint
+            ),
             _ => {
                 let from = match reach_word(&key.reaches) {
                     "both" => " from the devbox and this server",
@@ -902,7 +964,7 @@ pub fn connect_block(name: &str, host: &str, port: u16, user: &str, host_key: &s
          \x20 echo ok\n\
          else\n\
          \x20 printf 'ssh {name} did not work: %s\\n' \"$said\" >&2\n\
-         \x20 case $said in *'Permission denied'*) echo 'This computer'\"'\"'s key is not let in yet: on the server, run devbox ssh keys add - and paste the line of ~/.ssh/id_ed25519.pub.' >&2 ;; esac\n\
+         \x20 case $said in *'Permission denied'*) echo 'This computer'\"'\"'s key is not let in yet: on the server, run `devbox ssh keys add -` and paste the line of ~/.ssh/id_ed25519.pub.' >&2 ;; esac\n\
          \x20 exit 1\n\
          fi\n\
          DEVBOX\n"
@@ -964,16 +1026,20 @@ pub fn gateway_host_key(system: &dyn System, paths: &Paths) -> Result<String, Se
 
 /// The block and what it does.
 pub(crate) fn render_connect(report: &SshConnectReport) -> String {
-    let known = format!("~/.ssh/known_hosts_{}", report.name);
-    format!(
-        "Paste this into a terminal on each Mac or Linux computer that should reach the devbox with `ssh {name}`:\n\n{script}\n\
-         It pins the gateway's host key in {known}, puts a `Host {name}` block at the top of ~/.ssh/config\n\
-         (copied to ~/.ssh/config.before-devbox first) and tries it. Pasting it again changes nothing.\n\
-         Undo: delete the block between `# >>> devbox {name}` and `# <<< devbox {name}`, and {known}.\n\
-         A computer whose key is not let in yet: `devbox ssh keys add -` here, then paste its ~/.ssh/id_ed25519.pub.\n",
-        name = report.name,
-        script = report.script,
+    let name = &report.name;
+    let known = format!("~/.ssh/known_hosts_{name}");
+    let steps = crate::talk::Steps::new(
+        format!("On each Mac or Linux computer that should reach the devbox with `ssh {name}`"),
+        format!("the block tries `ssh {name}` and prints ok."),
+        "it says why. A computer whose key is not let in yet: `devbox ssh keys add -` on the server, then paste its ~/.ssh/id_ed25519.pub.",
     )
+    .step(format!(
+        "Open a terminal and paste the block below. It pins the gateway's host key in {known}, puts a `Host {name}` block at the top of ~/.ssh/config (copied to ~/.ssh/config.before-devbox first) and tries it. Pasting it again changes nothing."
+    ))
+    .step(format!(
+        "To undo it: delete the block between `# >>> devbox {name}` and `# <<< devbox {name}` in ~/.ssh/config, and {known}."
+    ));
+    format!("{}\n{}", steps.render(crate::talk::width()).trim_start_matches('\n'), report.script)
 }
 
 /// How long a pairing link works.
@@ -1103,15 +1169,23 @@ pub fn pair_key(
 
 /// The link, the QR code and what to do with them.
 pub(crate) fn render_pair(link: &PairLink) -> String {
-    let mut out = format!(
-        "On the phone or tablet, open this link (it works once, for 10 minutes). In Rex:\n\
-         Settings → Keys → the key → Copy Public Key; paste it on the page and send.\n\
-         It is let in as {}.\n\n  {}\n\n",
-        link.name, link.url
-    );
+    let steps = crate::talk::Steps::new(
+        "On the phone or tablet: let Rex's key in",
+        format!(
+            "devbox lets it in as {}, or it keeps its name if it is let in already, and says so here.",
+            link.name
+        ),
+        "the link works once, for 10 minutes: `devbox pair` makes another.",
+    )
+    .at("Open this link (it works once, for 10 minutes):", link.url.clone())
+    .step("In Rex: Settings → Keys → the key → Copy Public Key.")
+    .step("Paste it on the page and send.");
+    let mut out = steps.render(crate::talk::width()).trim_start_matches('\n').to_owned();
+    out.push('\n');
     match &link.qr {
         Some(qr) => {
-            let _ = writeln!(out, "or scan this with the phone's camera:\n\n{qr}");
+            let _ =
+                writeln!(out, "Or scan this with the phone's camera, in place of step 1:\n\n{qr}");
         }
         None => out.push_str("(With qrencode installed, a QR code to scan is shown here.)\n\n"),
     }

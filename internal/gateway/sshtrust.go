@@ -14,7 +14,9 @@ import (
 //
 //   - ssh-host.json, written by `devbox up`: the SSH host's public name. It is in what a refused
 //     client is told, and the addresses it resolves to are the house's own, which are never
-//     banned: the name points at the house, kept current by a DDNS updater.
+//     banned: the name points at the house, kept current by a DDNS updater. Under a program that
+//     embeds devbox it also has the command its owner types (`moi devbox`), which what the gateway
+//     tells a person names.
 //   - ssh-unban.json, written by `devbox ssh unban`: addresses whose ban is lifted, each with
 //     when that was asked. A ban that began after it stands.
 const (
@@ -28,6 +30,21 @@ const (
 type SSHHostFile struct {
 	V    int    `json:"v"`
 	Host string `json:"host"`
+	// Command is how the owner types devbox's commands; absent: `devbox`.
+	Command string `json:"command,omitempty"`
+}
+
+// command is how the owner types devbox's commands, for what the gateway tells a person: `devbox`,
+// or what ssh-host.json says (`moi devbox`). Read when it is said, which is seldom.
+func (g *Gateway) command() string {
+	var file SSHHostFile
+	if data, err := g.fs.ReadFile(filepath.Join(g.opt.ConfigDir, sshHostFile)); err == nil {
+		_ = json.Unmarshal(data, &file)
+	}
+	if file.Command == "" {
+		return "devbox"
+	}
+	return file.Command
 }
 
 // SSHUnbanFile is ssh-unban.json.

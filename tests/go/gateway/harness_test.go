@@ -482,7 +482,7 @@ ssh_port = %s
 ssh_host_key = %q
 %s[http]
 host = "code.example.com"
-%s%s`, vmUser, port(h.t, h.vm.code.URL), port(h.t, h.vm.sshd.Addr()), h.vm.sshd.HostKey(), vmDevboxLine(h.vmDevbox), sshDefaults(extra), extra)
+%s%s%s`, vmUser, port(h.t, h.vm.code.URL), port(h.t, h.vm.sshd.Addr()), h.vm.sshd.HostKey(), vmDevboxLine(h.vmDevbox), sshDefaults(extra), sleepDefaults(extra), extra)
 	h.writeFile(filepath.Join(h.configDir, "gateway.toml"), config, 0o644)
 }
 
@@ -500,6 +500,15 @@ func sshDefaults(extra string) string {
 		return ""
 	}
 	return "[ssh]\nwake_timeout = \"3s\"\n"
+}
+
+// sleepDefaults is the [sleep] table of a test's config, unless the test writes its own: the
+// times the tests were written for (the defaults are 5m and 10m since 0.9.12).
+func sleepDefaults(extra string) string {
+	if strings.Contains(extra, "[sleep]") {
+		return ""
+	}
+	return "[sleep]\nidle = \"15m\"\nmin_up = \"5m\"\n"
 }
 
 func (h *harness) writeSecrets(hash string, mode os.FileMode) {

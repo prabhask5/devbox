@@ -1,4 +1,14 @@
-Paste this into a terminal on each Mac or Linux computer that should reach the devbox with `ssh devbox`:
+On each Mac or Linux computer that should reach the devbox with `ssh devbox`
+  1. Open a terminal and paste the block below. It pins the gateway's host
+     key in ~/.ssh/known_hosts_devbox, puts a `Host devbox` block at the top
+     of ~/.ssh/config (copied to ~/.ssh/config.before-devbox first) and
+     tries it. Pasting it again changes nothing.
+  2. To undo it: delete the block between `# >>> devbox devbox` and `# <<<
+     devbox devbox` in ~/.ssh/config, and ~/.ssh/known_hosts_devbox.
+  Then:       the block tries `ssh devbox` and prints ok.
+  If not:     it says why. A computer whose key is not let in yet: `devbox
+              ssh keys add -` on the server, then paste its
+              ~/.ssh/id_ed25519.pub.
 
 sh <<'DEVBOX'
 set -e
@@ -31,12 +41,7 @@ if said=$(ssh -o BatchMode=yes devbox true 2>&1 </dev/null); then
   echo ok
 else
   printf 'ssh devbox did not work: %s\n' "$said" >&2
-  case $said in *'Permission denied'*) echo 'This computer'"'"'s key is not let in yet: on the server, run devbox ssh keys add - and paste the line of ~/.ssh/id_ed25519.pub.' >&2 ;; esac
+  case $said in *'Permission denied'*) echo 'This computer'"'"'s key is not let in yet: on the server, run `devbox ssh keys add -` and paste the line of ~/.ssh/id_ed25519.pub.' >&2 ;; esac
   exit 1
 fi
 DEVBOX
-
-It pins the gateway's host key in ~/.ssh/known_hosts_devbox, puts a `Host devbox` block at the top of ~/.ssh/config
-(copied to ~/.ssh/config.before-devbox first) and tries it. Pasting it again changes nothing.
-Undo: delete the block between `# >>> devbox devbox` and `# <<< devbox devbox`, and ~/.ssh/known_hosts_devbox.
-A computer whose key is not let in yet: `devbox ssh keys add -` here, then paste its ~/.ssh/id_ed25519.pub.

@@ -295,8 +295,8 @@ var gatewaySpec = &field{kind: table, required: []string{"version", "user", "vm"
 		"wake_timeout": str(durationFormat, "180s"),
 	}},
 	"sleep": {kind: table, def: map[string]any{}, fields: map[string]*field{
-		"idle":                   str(durationFormat, "15m"),
-		"min_up":                 str(durationFormat, "5m"),
+		"idle":                   str(durationFormat, "5m"),
+		"min_up":                 str(durationFormat, "10m"),
 		"mode":                   {kind: text, enum: []string{"stateful", "shutdown", "off"}, def: "stateful"},
 		"activity_bytes_per_min": {kind: integer, min: bound(0), def: int64(4096)},
 	}},

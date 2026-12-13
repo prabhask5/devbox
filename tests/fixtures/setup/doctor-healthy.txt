@@ -15,10 +15,10 @@
   ✓ devbox.example.com port 22 is the gateway, from the internet — 203.0.113.7:22 answers with the gateway's host key
   ✓ code-server runs — active
   ✓ The developer context is refreshed on a timer — active
-  ✓ claude is installed — yes
+  ✓ claude runs — yes, 2.1.332 (Claude Code)
   ✓ claude is signed in — yes
-  ✓ codex is installed — yes
-  ✓ opencode is installed — yes
+  ✓ codex runs — yes, codex-cli 0.174.0
+  ✓ opencode runs — yes, 1.4.2
   ✓ Agents can push and open pull requests on GitHub — gh is signed in
   ✓ Commits have an author — set
   ✓ Docker runs, without sudo — yes

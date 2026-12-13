@@ -16,8 +16,8 @@
     "wake_timeout": "180s"
   },
   "sleep": {
-    "idle": "15m",
-    "min_up": "5m",
+    "idle": "5m",
+    "min_up": "10m",
     "mode": "stateful",
     "activity_bytes_per_min": 4096
   },

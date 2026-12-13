@@ -190,7 +190,7 @@ func (g *Gateway) idleNow() *Idle {
 			if !program.Agent {
 				continue
 			}
-			agent := AgentNow{Name: program.Name, Terminal: program.Terminal, State: program.State, Doing: program.Doing, KeepsAwake: program.keepsAwake()}
+			agent := AgentNow{Name: program.Name, Terminal: program.Terminal, State: program.State, Doing: program.Doing, KeepsAwake: program.keepsAwake(), Why: program.Why}
 			if agent.State == "" {
 				agent.State = "working"
 			}
@@ -222,12 +222,26 @@ func (s Status) forAnyone() Status {
 }
 
 // fromThisHost reports whether the request came from this host itself, not through the proxy in
-// front of the gateway: `devbox status` asks on the loopback.
+// front of the gateway: `devbox status` asks where the gateway listens, which is the loopback, or
+// on a Dokploy host the Docker bridge's address (172.18.0.1), from which this host connects to
+// itself with that same address. Traefik's container connects from an address of its own, and says
+// whom it forwards.
 func fromThisHost(r *http.Request) bool {
 	host, _, err := net.SplitHostPort(r.RemoteAddr)
 	if err != nil || r.Header.Get("X-Forwarded-For") != "" {
 		return false
 	}
 	ip := net.ParseIP(host)
-	return ip != nil && ip.IsLoopback()
+	if ip == nil {
+		return false
+	}
+	if ip.IsLoopback() {
+		return true
+	}
+	local, ok := r.Context().Value(http.LocalAddrContextKey).(net.Addr)
+	if !ok {
+		return false
+	}
+	at, _, err := net.SplitHostPort(local.String())
+	return err == nil && net.ParseIP(at).Equal(ip)
 }

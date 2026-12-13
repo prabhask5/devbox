@@ -1,6 +1,7 @@
 //! Worktrees whose work is done: their branch merged or gone, and nothing in them that is not
 //! somewhere else. They are listed with their size; `devbox clean --worktrees` removes them after
-//! one question. This release never removes one on its own, and never one with unsaved work.
+//! one question, and a sync removes one it meets once no program works in it. Never one with
+//! unsaved work.
 
 use std::path::{Path, PathBuf};
 
@@ -133,6 +134,25 @@ pub fn worktree_done(system: &dyn System, dir: &Path) -> Option<String> {
     let repo = Path::new(common.trim()).parent()?.to_path_buf();
     let branch = git(system, dir, &["symbolic-ref", "--quiet", "--short", "HEAD"])?;
     done(system, &repo, &Linked { path: dir.to_path_buf(), branch: branch.trim().to_owned() })
+}
+
+/// Why the work of `branch`, checked out in `dir` of the repository `repo`, is done: merged, or
+/// its pull request merged by squash, and nothing in `dir` that is only there. A sync asks it of
+/// a main checkout whose branch GitHub deleted.
+#[must_use]
+pub fn branch_done(system: &dyn System, repo: &Path, dir: &Path, branch: &str) -> Option<String> {
+    done(system, repo, &Linked { path: dir.to_path_buf(), branch: branch.to_owned() })
+}
+
+/// Whether a program works in `dir`: a process whose working directory is in it.
+#[must_use]
+pub fn in_use(system: &dyn System, dir: &Path) -> bool {
+    system.read_dir(Path::new("/proc")).unwrap_or_default().iter().any(|pid| {
+        pid.bytes().all(|byte| byte.is_ascii_digit())
+            && system
+                .read_link(&Path::new("/proc").join(pid).join("cwd"))
+                .is_ok_and(|cwd| cwd.starts_with(dir))
+    })
 }
 
 /// The worktrees under `code` (each repository's linked worktrees) whose work is done.

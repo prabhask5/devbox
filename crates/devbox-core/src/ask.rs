@@ -3,16 +3,13 @@
 //! it is skipped. An answer is checked at once and asked for again, with the reason, when it
 //! does not work; `back` returns to the question before.
 //!
-//! Nothing here touches a terminal: a question is put through the function the caller gives
-//! ([`Put`]), which `devbox` backs with `commands::ask_on_terminal` and an embedder with its own.
+//! Each is put as a [`talk::Question`], to the [`talk::Terminal`] the caller gives: devbox's own
+//! terminal, or an embedder's (moi's host). What is typed is shown again only as `set` for a
+//! secret.
 //!
 //! Spec: ARCHITECTURE.md § Setup (Questions).
 
-use std::fmt::Write as _;
-
-/// Puts a question (`true`: without echo) and returns the line answered; `None` when nobody is
-/// there to answer.
-pub type Put<'a> = &'a dyn Fn(&str, bool) -> Option<String>;
+use crate::talk::{self, Terminal};
 
 /// How often a question is put before it is given up as if nobody were there: whatever answers
 /// the same wrong thing every time is not a person.
@@ -58,39 +55,46 @@ pub enum Answer {
     Nobody,
 }
 
-/// A question as it is put: what it is, where its value comes from, what Enter does.
-fn text(question: &Question, place: Option<(usize, usize)>) -> String {
-    let mut text = match place {
-        Some((at, of)) => format!("\n{at} of {of} · {}\n", question.title),
-        None => format!("\n{}\n", question.title),
+/// A question as it is put: what it is and where its value comes from, what it is now, and what
+/// Enter does.
+fn put(question: &Question, place: Option<(usize, usize)>) -> talk::Question {
+    let subject = match place {
+        Some((at, of)) => format!("{at} of {of} · {}", question.title),
+        None => question.title.to_owned(),
     };
-    let _ = writeln!(text, "  {}", question.what);
-    let _ = writeln!(text, "  Where it comes from: {}", question.found);
-    match (question.value, question.skipped) {
-        (Some(_), _) if question.secret => text.push_str("  Now: set. Enter keeps it.\n"),
-        (Some(value), _) => {
-            let _ = writeln!(text, "  Now: {value}. Enter keeps it.");
-        }
-        (None, Some(off)) => {
-            let _ = writeln!(text, "  Enter skips it: {off}");
-        }
-        (None, None) => {}
-    }
+    let mut empty = match (question.value, question.skipped) {
+        (Some(_), _) if question.secret => "it stays as it is.".to_owned(),
+        (Some(value), _) => format!("it stays {value}."),
+        (None, Some(off)) => off.to_owned(),
+        (None, None) => "it is asked again: it needs an answer.".to_owned(),
+    };
     if place.is_some_and(|(at, _)| at > 1) {
-        text.push_str("  `back` returns to the question before.\n");
+        empty.push_str(" `back` returns to the question before.");
     }
-    text
+    let prompt = format!("{}:", question.title);
+    let mut put = if question.secret {
+        talk::Question::secret(subject, prompt, empty)
+    } else {
+        talk::Question::text(subject, prompt, empty)
+    };
+    put = put.yes(format!("{} Where it comes from: {}", question.what, question.found));
+    match question.value {
+        Some(_) if question.secret => put.now("set"),
+        Some(value) => put.now(value),
+        None => put,
+    }
 }
 
-/// Asks one question until its answer works, a few times at most. `place` is where it stands among the questions
-/// asked (`(2, 4)` is shown as "2 of 4"); from the second on, `back` is an answer.
+/// Asks one question until its answer works, a few times at most. `place` is where it stands
+/// among the questions asked (`(2, 4)` is shown as "2 of 4"); from the second on, `back` is an
+/// answer. After a wrong answer the question is put again, saying why that one did not work, as
+/// moi's are.
 #[must_use]
-pub fn one(put: Put, question: &Question, place: Option<(usize, usize)>) -> Answer {
-    let mut prompt = format!("{}{}: ", text(question, place), question.title);
+pub fn one(terminal: &dyn Terminal, question: &Question, place: Option<(usize, usize)>) -> Answer {
+    let mut asked = put(question, place);
     for _ in 0..TRIES {
-        let Some(line) = put(&prompt, question.secret) else { return Answer::Nobody };
-        let line = line.trim();
-        let wrong = match (line, question.value, question.skipped) {
+        let Some(line) = talk::ask_line(terminal, &asked) else { return Answer::Nobody };
+        let wrong = match (line.as_str(), question.value, question.skipped) {
             ("back", _, _) if place.is_some_and(|(at, _)| at > 1) => return Answer::Back,
             ("", Some(value), _) => return Answer::Value(value.to_owned()),
             ("", None, Some(_)) => return Answer::Skipped,
@@ -100,7 +104,7 @@ pub fn one(put: Put, question: &Question, place: Option<(usize, usize)>) -> Answ
                 Err(why) => why,
             },
         };
-        prompt = format!("  ✗ {wrong}\n{}: ", question.title);
+        asked = put(question, place).now(format!("That one does not work: {wrong}."));
     }
     Answer::Nobody
 }
@@ -109,14 +113,14 @@ pub fn one(put: Put, question: &Question, place: Option<(usize, usize)>) -> Answ
 /// questions' order (`None`: skipped); `None` when nobody is there to answer. After `back`,
 /// the question before proposes what was answered to it.
 #[must_use]
-pub fn each(put: Put, questions: &[Question]) -> Option<Vec<Option<String>>> {
+pub fn each(terminal: &dyn Terminal, questions: &[Question]) -> Option<Vec<Option<String>>> {
     let mut answers: Vec<Option<String>> = vec![None; questions.len()];
     let mut at = 0;
     while let Some(question) = questions.get(at) {
         let mut question = *question;
         let given = answers.get(at).cloned().flatten();
         question.value = given.as_deref().or(question.value);
-        match one(put, &question, Some((at + 1, questions.len()))) {
+        match one(terminal, &question, Some((at + 1, questions.len()))) {
             Answer::Nobody => return None,
             Answer::Back => at = at.saturating_sub(1),
             answer => {
@@ -136,7 +140,7 @@ pub fn each(put: Put, questions: &[Question]) -> Option<Vec<Option<String>>> {
 /// Shows what is set on one line and asks which to change: a question's name asks that one,
 /// Enter goes on. Returns, in the questions' order, the new value of each that was changed.
 #[must_use]
-pub fn review(put: Put, questions: &[Question]) -> Vec<Option<String>> {
+pub fn review(terminal: &dyn Terminal, questions: &[Question]) -> Vec<Option<String>> {
     let mut changed: Vec<Option<String>> = vec![None; questions.len()];
     let mut wrong = String::new();
     for _ in 0..TRIES * questions.len().max(1) {
@@ -153,19 +157,25 @@ pub fn review(put: Put, questions: &[Question]) -> Vec<Option<String>> {
             })
             .collect();
         let names: Vec<&str> = questions.iter().map(|question| question.name).collect();
-        let prompt = format!(
-            "{wrong}\nSet: {}\nEnter goes on; a name ({}) changes that one: ",
-            set.join(" · "),
-            names.join(", ")
-        );
-        let Some(line) = put(&prompt, false) else { return changed };
-        let line = line.trim();
+        let subject = if wrong.is_empty() {
+            "What is set".to_owned()
+        } else {
+            format!("What is set ({wrong})")
+        };
+        let asked = talk::Question::text(
+            subject,
+            "Change one?",
+            "everything stays as it is, and this goes on.",
+        )
+        .now(set.join(" · "))
+        .yes(format!("a name ({}) asks that one again.", names.join(", ")));
+        let Some(line) = talk::ask_line(terminal, &asked) else { return changed };
         if line.is_empty() {
             return changed;
         }
         wrong.clear();
         let Some(at) = names.iter().position(|name| *name == line) else {
-            wrong = format!("  ✗ {line} is not one of them\n");
+            wrong = format!("✗ {line} is not one of them");
             continue;
         };
         let (Some(question), Some(slot)) = (questions.get(at), changed.get_mut(at)) else {
@@ -174,7 +184,7 @@ pub fn review(put: Put, questions: &[Question]) -> Vec<Option<String>> {
         let mut question = *question;
         let given = slot.clone();
         question.value = given.as_deref().or(question.value);
-        match one(put, &question, None) {
+        match one(terminal, &question, None) {
             Answer::Value(value) if Some(value.as_str()) != question.value => *slot = Some(value),
             Answer::Nobody => return changed,
             _ => {}

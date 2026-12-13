@@ -160,7 +160,7 @@ func (g *Gateway) servePair(w http.ResponseWriter, r *http.Request, token string
 	if err != nil {
 		g.pairLimit.Failed(g.now())
 		g.log.Warn("pair: refused a link that is not valid", "from", from, "method", r.Method)
-		answer(http.StatusNotFound, pairPage{Error: err.Error()})
+		answer(http.StatusNotFound, pairPage{Error: strings.Replace(err.Error(), "Run devbox pair", "Run "+g.command()+" pair", 1)})
 		return
 	}
 	page := pairPage{Name: request.Name, Device: request.Device, Entries: request.Entries}

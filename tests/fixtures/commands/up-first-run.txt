@@ -1,59 +1,114 @@
 
 1 of 4 · The domain
-  With the domain example.com, the editor is at code.example.com and SSH at devbox.example.com.
-  Where it comes from: a domain of yours whose DNS you can change, such as example.com.
+  Typed:    With the domain example.com, the editor is at code.example.com
+            and SSH at devbox.example.com. Where it comes from: a domain of
+            yours whose DNS you can change, such as example.com.
+  If empty: it is asked again: it needs an answer.
 The domain: nope
-  ✗ nope is not a domain name, such as example.com
+
+1 of 4 · The domain
+  Now:      That one does not work: nope is not a domain name, such as
+            example.com.
+  Typed:    With the domain example.com, the editor is at code.example.com
+            and SSH at devbox.example.com. Where it comes from: a domain of
+            yours whose DNS you can change, such as example.com.
+  If empty: it is asked again: it needs an answer.
 The domain: Example.com
 
 2 of 4 · The user in the VM
-  Your repositories, your shell and your agents' sessions belong to this user.
-  Where it comes from: the name you log in with on this host is the usual choice; a new VM gets the user made.
-  Now: dev. Enter keeps it.
-  `back` returns to the question before.
+  Now:      dev
+  Typed:    Your repositories, your shell and your agents' sessions belong
+            to this user. Where it comes from: the name you log in with on
+            this host is the usual choice; a new VM gets the user made.
+  If empty: it stays dev. `back` returns to the question before.
 The user in the VM: 
 
 3 of 4 · Your dotfiles repository
-  A git repository with your shell, editor and agent setup, cloned into the VM and applied.
-  Where it comes from: its clone URL on GitHub, such as git@github.com:you/dotfiles.
-  Enter skips it: the VM gets no shell, editor or agent setup of yours. `devbox up --dotfiles` followed by your dotfiles repository's clone URL (GitHub's Code button shows it) adds it later.
-  `back` returns to the question before.
+  Typed:    A git repository with your shell, editor and agent setup, cloned
+            into the VM and applied. Where it comes from: its clone URL on
+            GitHub, such as git@github.com:you/dotfiles.
+  If empty: the VM gets no shell, editor or agent setup of yours. `devbox up
+            --dotfiles` followed by your dotfiles repository's clone URL
+            (GitHub's Code button shows it) adds it later. `back` returns to
+            the question before.
 Your dotfiles repository: back
 
 2 of 4 · The user in the VM
-  Your repositories, your shell and your agents' sessions belong to this user.
-  Where it comes from: the name you log in with on this host is the usual choice; a new VM gets the user made.
-  Now: dev. Enter keeps it.
-  `back` returns to the question before.
+  Now:      dev
+  Typed:    Your repositories, your shell and your agents' sessions belong
+            to this user. Where it comes from: the name you log in with on
+            this host is the usual choice; a new VM gets the user made.
+  If empty: it stays dev. `back` returns to the question before.
 The user in the VM: root
-  ✗ root cannot be the user: your repositories and agents need a user of their own
+
+2 of 4 · The user in the VM
+  Now:      That one does not work: root cannot be the user: your
+            repositories and agents need a user of their own.
+  Typed:    Your repositories, your shell and your agents' sessions belong
+            to this user. Where it comes from: the name you log in with on
+            this host is the usual choice; a new VM gets the user made.
+  If empty: it stays dev. `back` returns to the question before.
 The user in the VM: dev
 
 3 of 4 · Your dotfiles repository
-  A git repository with your shell, editor and agent setup, cloned into the VM and applied.
-  Where it comes from: its clone URL on GitHub, such as git@github.com:you/dotfiles.
-  Enter skips it: the VM gets no shell, editor or agent setup of yours. `devbox up --dotfiles` followed by your dotfiles repository's clone URL (GitHub's Code button shows it) adds it later.
-  `back` returns to the question before.
+  Typed:    A git repository with your shell, editor and agent setup, cloned
+            into the VM and applied. Where it comes from: its clone URL on
+            GitHub, such as git@github.com:you/dotfiles.
+  If empty: the VM gets no shell, editor or agent setup of yours. `devbox up
+            --dotfiles` followed by your dotfiles repository's clone URL
+            (GitHub's Code button shows it) adds it later. `back` returns to
+            the question before.
 Your dotfiles repository: dotfiles
-  ✗ dotfiles is not a git URL, such as git@github.com:you/dotfiles or https://github.com/you/dotfiles
+
+3 of 4 · Your dotfiles repository
+  Now:      That one does not work: dotfiles is not a git URL, such as
+            git@github.com:you/dotfiles or https://github.com/you/dotfiles.
+  Typed:    A git repository with your shell, editor and agent setup, cloned
+            into the VM and applied. Where it comes from: its clone URL on
+            GitHub, such as git@github.com:you/dotfiles.
+  If empty: the VM gets no shell, editor or agent setup of yours. `devbox up
+            --dotfiles` followed by your dotfiles repository's clone URL
+            (GitHub's Code button shows it) adds it later. `back` returns to
+            the question before.
 Your dotfiles repository: git@github.com:dev/dotfiles
 
 4 of 4 · The size of the new VM
-  vCPUs, memory and disk, in that order. The memory is taken from this host while the VM is awake; the disk only as it fills.
-  Where it comes from: `nproc`, `free -h` and `df -h` show what this host has.
-  Now: 3 5GiB 60GiB. Enter keeps it.
-  `back` returns to the question before.
+  Now:      3 5GiB 60GiB
+  Typed:    vCPUs, memory and disk, in that order. The memory is taken from
+            this host while the VM is awake; the disk only as it fills.
+            Where it comes from: `nproc`, `free -h` and `df -h` show what
+            this host has.
+  If empty: it stays 3 5GiB 60GiB. `back` returns to the question before.
 The size of the new VM: 2 4
-  ✗ 2 4 is not a size: give vCPUs, memory and disk, such as 3 5GiB 60GiB
+
+4 of 4 · The size of the new VM
+  Now:      That one does not work: 2 4 is not a size: give vCPUs, memory
+            and disk, such as 3 5GiB 60GiB.
+  Typed:    vCPUs, memory and disk, in that order. The memory is taken from
+            this host while the VM is awake; the disk only as it fills.
+            Where it comes from: `nproc`, `free -h` and `df -h` show what
+            this host has.
+  If empty: it stays 3 5GiB 60GiB. `back` returns to the question before.
 The size of the new VM: 2 4 40
 
-There is no GitHub token on this host, so the VM would not clone or sync your repositories,
-and agents could not open pull requests.
-Make one at https://github.com/settings/tokens/new?scopes=repo,workflow,read:org&description=devbox
-with the scopes repo, workflow (to push changes to GitHub Actions) and read:org (which gh needs);
-or run `gh auth login --scopes workflow` and then devbox up again.
-It is kept in /etc/devbox/github-token (mode 0600).
-GitHub token (not shown; Enter to go on without): 
+A GitHub token for the VM
+
+At GitHub: make a token for devbox
+  1. Open this page, which fills in the scopes:
+     https://github.com/settings/tokens/new?scopes=repo,workflow,read:org&description=devbox
+  2. Keep the scopes repo, workflow (to push changes to GitHub Actions) and
+     read:org (which gh needs), then click Generate token and copy it.
+  Then:       devbox asks GitHub what the token may do before it keeps it.
+  If not:     devbox says what it lacks; or run `gh auth login --scopes
+              workflow` and then `devbox up` again.
+
+  Now:      there is no GitHub token on this host, so the VM would not clone
+            or sync your repositories, and agents could not open pull
+            requests.
+  Typed:    it is kept in /etc/devbox/github-token (mode 0600), and the VM
+            clones and syncs your repositories with it.
+  If empty: devbox goes on without one: the VM clones and syncs nothing.
+GitHub token: (not shown as you type) 
  1. Preflight
     ok: root, Incus 6.0.5, routes in /etc/dokploy/traefik/dynamic/devbox.yml, firewall: none
     Traefik network: dokploy-network (bridge, 172.18.0.1; detected from dokploy-traefik)
@@ -90,10 +145,23 @@ GitHub token (not shown; Enter to go on without):
 10. Firewall
     left to you: allow tcp 2222 from anywhere, tcp 172.18.0.1:8080 from 172.18.0.0/16
 11. From the internet
-    left to you: on your router's DHCP page ("address reservation", "static lease" or "DHCP binding"), reserve 192.168.1.20 for this server, so that the forwarding still leads to it after the router or the server restarts
-    left to you: on your router's port forwarding page, forward TCP port 22 (external) to 192.168.1.20 port 2222 (this server, where the gateway listens)
+    On your router: let SSH from the internet reach this server
+      1. On your router's DHCP page ("address reservation", "static lease"
+         or "DHCP binding"), reserve 192.168.1.20 for this server, so that
+         the forwarding still leads to it after the router or the server
+         restarts
+      2. On your router's port forwarding page, forward TCP port 22
+         (external) to 192.168.1.20 port 2222 (this server, where the
+         gateway listens)
+      Then:       the port counts as open once a connection from the
+                  internet reaches the gateway: `devbox status` shows it,
+                  and `devbox doctor` checks it from outside.
+      If not:     If the internet address on your router's status page is
+                  not 203.0.113.7, or is between 100.64.0.0 and
+                  100.127.255.255, your provider shares one address among
+                  several homes (CGNAT) and no forwarding reaches this
+                  server: ask them for a public IPv4 address
     left to you: at your DNS provider: an A record for devbox.example.com with the address 203.0.113.7, DNS only (not proxied); if that address changes, a DDNS updater keeps the record current
-    if the internet address on your router's status page is not 203.0.113.7, or is between 100.64.0.0 and 100.127.255.255, your provider shares one address among several homes (CGNAT) and no forwarding reaches this server: ask them for a public IPv4 address
     the port counts as open once a connection from the internet reaches the gateway, which `devbox status` shows; `devbox doctor` checks both from outside, and `devbox ssh status` shows the host key your computers pin
 12. Monitors
     the health URL for a monitor is https://code.example.com/__devbox/health
@@ -102,5 +170,12 @@ GitHub token (not shown; Enter to go on without):
     ask https://code.example.com/__devbox/health through the public path, as a browser would
 
 19 changes.
+
+The plan above
+  If yes:   each change in it is made, shown as it is done, and summed up at
+            the end.
+  If no:    nothing changes.
+  Undo:     `devbox down` takes away what devbox added; nothing of yours
+            goes.
 Apply? [y/N] n
 Nothing was changed.

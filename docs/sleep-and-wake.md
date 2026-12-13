@@ -4,12 +4,12 @@ The gateway decides when the VM sleeps and wakes. This page says by what rules, 
 
 ## Waking
 
-Only something that carries one of your credentials wakes a sleeping devbox:
+Only you, on purpose, wake a sleeping devbox:
 
-- **a page load** of the editor from a browser that has entered the wake password (it keeps a cookie for a year);
-- **an SSH connection** with an authorized key ([ssh.md](ssh.md)).
+- **a page load** of the editor that you opened, from a browser that has entered the wake password (it keeps a cookie for a year);
+- **a key pressed in a terminal**: `ssh devbox` to a sleeping devbox says *devbox is asleep. Press Enter to wake it, or close this.* and wakes it with Enter ([ssh.md](ssh.md)).
 
-Background requests of an open tab never wake it; they get 503 with the status as JSON. Health checks never wake it.
+A connection that comes back by itself does not wake it. The Rex app reconnecting when it comes to the front, a client that reconnects after a lost network, VS Code's remote: anything without a terminal is held, without a byte said on it, and goes on as soon as the devbox wakes for another reason; `devbox status --why` records each as *a reconnect from <key> was held: the devbox stays asleep*. Background requests of an open tab never wake it; they get 503 with the status as JSON. Health checks never wake it.
 
 A wake runs in phases, shown on the boot screen and, for `ssh devbox`, in the terminal:
 
@@ -25,38 +25,42 @@ A wake runs in phases, shown on the boot screen and, for `ssh devbox`, in the te
 
 A hundred page loads at once start the VM once. A wake asked for while the VM is going to sleep waits and then starts it.
 
-**On your phone.** The Rex app cannot show the boot screen, so a wake it starts is announced through ntfy, if `/etc/devbox/ntfy.toml` is there ([phone.md](phone.md)): one notification, *Waking devbox — Ready in ~N s*, which the gateway takes back (ntfy's clear) as soon as Rex answers, followed by *devbox is ready — Woke in N s*; meanwhile the app shows *Reconnecting* and gets back in by itself. A wake that fails before then says *devbox didn't wake* and why. `ntfy.wake` in `gateway.toml` says which wakes are announced: `rex` (those the Rex app starts, the default), `all`, or `off`. A push that fails is logged and delays nothing.
+**On your phone.** The Rex app cannot show the boot screen, so a wake it waits for is announced through ntfy, if `/etc/devbox/ntfy.toml` is there ([phone.md](phone.md)): one notification, *Waking devbox — Ready in ~N s*, which the gateway takes back (ntfy's clear) as soon as Rex answers, followed by *devbox is ready — Woke in N s*; meanwhile the app shows *Reconnecting* and gets back in by itself. A wake that fails before then says *devbox didn't wake* and why. `ntfy.wake` in `gateway.toml` says which wakes are announced: `rex` (those the Rex app waits for, the default), `all`, or `off`. A push that fails is logged and delays nothing.
 
 ## Sleeping
 
 While the VM runs, the gateway puts it to sleep when all of this holds:
 
 ```
-no activity for sleep.idle                (default 15m)
-the VM has been up for sleep.min_up       (default 5m)
+no activity for sleep.idle                (default 5m)
+the VM has been up for sleep.min_up       (default 10m)
 sleep.mode is not "off"
 ```
 
+Only three things keep it awake: **an agent at work**, **a program running in a terminal**, and **you typing**. An editor tab left open, its keep-alives and its reconnects, the server's own shell, and connections that come back by themselves don't. A host whose settings were the old defaults (15m and 5m) gets the new ones at its next `devbox up`; a value you chose stays.
+
 **Activity** is any of:
 
-- code-server traffic from you, logged in to the gateway (the wake password) or to the editor (code-server's own password): proxied requests, and bytes you send above `sleep.activity_bytes_per_min` (4096) a minute, which the keep-alives of an idle tab stay below. Without the wake password, a request counts once code-server has answered it as it answers you: not with its login page, `401` or an error, and its WebSocket from the moment it is let in. Its login page, static files and health, which it serves to anybody, never count;
+- what you type in the editor, logged in to the gateway (the wake password) or to the editor (code-server's own password): page loads you make, and what you send over its socket above `sleep.activity_bytes_per_min` (4096) a minute. Only messages of more than 32 bytes count toward it: the editor's own keep-alives and acknowledgements (13 bytes each, however many) never do, and neither does a tab opening its socket again. Without the wake password, a request counts once code-server has answered it as it answers you: not with its login page, `401` or an error. Its login page, static files and health, which it serves to anybody, never count;
 - an SSH terminal (`ssh devbox`) with your input;
-- a wake: `/__devbox/wake`, signing in at `/login`, an SSH login that wakes the VM.
-- **what runs in the VM**: every minute the gateway asks `devbox busy`.
+- a wake: `/__devbox/wake`, signing in at `/login`, a key pressed to wake it.
+- **what runs in the VM**: every 15 seconds the gateway asks `devbox busy`.
   - In a Rex terminal, everything you or an agent started counts for as long as it runs: in front, in the background, or detached from the terminal.
   - In any other terminal (`ssh devbox`, the editor's), the program in front counts.
-  - **An agent at work** keeps the VM awake: its terminal draws, a program it started runs (a build, the tests), or what it runs through its pipes uses the CPU, as when it waits on its model. **An agent waiting for your answer** doesn't: one that has done none of that for `sleep.idle` is frozen with the VM and carries on where it was when it wakes. What an agent started counts as the agent: a dev server it left running in the background keeps the VM awake like the agent at work would, and is "waiting" with it. Your dotfiles' `[idle] agents_waiting = "awake"` keeps the VM awake for a waiting agent too.
+  - **An agent at work** keeps the VM awake; **an agent waiting for your answer** doesn't, and is frozen with the VM and carries on where it was when it wakes. Which one it is comes first from the agent itself: devbox gives Claude Code, Codex and OpenCode hooks that say when they start working (your prompt, a tool) and when they wait (they finished, or ask for a permission); an agent that says it waits waits at once, whatever its terminal redraws. Without a hook's word, the evidence is what it does: a program it started runs (a build, the tests), what it runs through its pipes uses the CPU, its terminal prints more than 2 KB in two minutes (an idle agent's redraws of its prompt print less), or it uses more than a tenth of a CPU itself. One that has done none of that for `sleep.idle` waits. `devbox status`, the awake page and `devbox status --why` say which evidence it was: *at work (its terminal printed 4.6 KB in the last 2 min)*, *waiting (Claude Code says it waits for you)*. What an agent started counts as the agent: a dev server it left running in the background keeps the VM awake like the agent at work would, and is "waiting" with it. Your dotfiles' `[idle] agents_waiting = "awake"` keeps the VM awake for a waiting agent too.
   - A shell waiting for a command, pagers and monitors (`less`, `htop`, …), a program stopped with ctrl-z, and key agents (`ssh-agent`) don't count. Your dotfiles' `[idle]` says what counts ([dotfiles.md](dotfiles.md)).
 
 **What never counts**: requests a browser makes by itself (`/healthz`, a service worker, a shared worker, a web manifest, a fetch without your click), whatever its path; the gateway's own pages and endpoints (`/__devbox/status`, `/__devbox/awake`, `/__devbox/events`, `/__devbox/history`, the boot screen), except a wake and signing in; requests of someone logged in to neither the gateway nor the editor; an SSH connection that never logs in; the server's own shell (`host@`); and the Rex app being open.
 
-**Every restart of the countdown says why**: the journal has `idle countdown restarted: <cause>` (at most one line a minute for each cause), `/__devbox/status` has it as `idle.lastActivity` (`at`, `kind`, `detail`), the awake page says "the countdown restarted at 21:33: …", and `devbox status` too. Every decision about sleep and wake (to sleep, a sleep called off and why, a wake and what started it, a VM started outside the gateway) goes to the journal and to a history of the last 24 hours, which `devbox status --why` prints.
+**Every restart of the countdown says why**: the journal has `idle countdown restarted: <cause>` (at most one line a minute for each cause), `/__devbox/status` has it as `idle.lastActivity` (`at`, `kind`, `detail`), the awake page says "the countdown restarted at 21:33: …", and `devbox status` too: its Awake line names what keeps the VM awake with the evidence, and when it sleeps after that stops (`--json`: `awake.sleepsAt`, `awake.lastActivity`). Every decision about sleep and wake (to sleep, a sleep called off and why, a wake and what started it, a reconnect that was held, a VM started outside the gateway) goes to the journal and to a history of the last 24 hours. `devbox status --why` prints it, starting with what holds now; a check that finds the same again is one line that says how many times, and until when.
 
-**Every wake says what woke it.** A page load wakes the VM only when you opened it; a page the browser reloaded by itself shows a **Wake it** button instead. Rex reconnecting is "Rex (<device>) reconnected". A VM started outside the gateway (`incus start`) is logged as such and gets a full idle period. A wake started anywhere shows live on the editor's page and the awake page, even without the password, and the editor opens by itself once it is up; such a page shows no more than `/__devbox/events` does (no device and no address).
+**Every wake says what woke it.** A page load wakes the VM only when you opened it; a page the browser reloaded by itself shows a **Wake it** button instead. A key pressed in a terminal is "an SSH login (<device>)". A VM started outside the gateway (`incus start`) is logged as such and gets a full idle period. A wake started anywhere shows live on the editor's page and the awake page, even without the password, and the editor opens by itself once it is up; such a page shows no more than `/__devbox/events` does (no device and no address).
 
 **One word for it, everywhere.** `devbox status`, the health, `/__devbox/status` and the awake page say the same: `asleep` (stopped with its memory saved), `stopped` (shut down, or never started), `waking`, or `awake`. The health and `/__devbox/status` keep `vm: "stopped"|"running"` beside the new `state`.
 
-**`devbox sleep`** puts the VM to sleep now, on the host or in the VM (`moi devbox sleep` too). It runs `devbox maintain` first when it is due, saves the memory, and the stop is recorded as yours: `devbox status` then says "asleep since 21:40, put to sleep by you". When an agent is at work, or a program runs in a Rex terminal, it lists them and asks: *Sleep anyway: they are frozen and carry on when it wakes*, or *Not now*, the default. Waiting agents are listed and don't stop it. `--yes` sleeps without asking; `--if-idle` sleeps only when nothing keeps the VM awake. In the VM it says first that this terminal freezes too, and that Rex reconnects after the wake. When the storage pool has no room for the memory it says so, with the space free and needed, and changes nothing. While it runs it shows the GiB written, then `✓ asleep at 21:40; the editor or Rex wakes it`.
+**`devbox sleep`** puts the VM to sleep now, on the host or in the VM (`moi devbox sleep` too). It asks the VM what runs at that moment, not what the last check found; runs `devbox maintain` first when it is due, saves the memory, and the stop is recorded as yours: `devbox status` then says "asleep since 21:40, put to sleep by you". When an agent is at work, or a program runs in a Rex terminal, it lists them and asks: *Sleep anyway: they are frozen and carry on when it wakes*, or *Not now*, the default. Waiting agents are listed and don't stop it. `--yes` sleeps without asking; `--if-idle` sleeps only when nothing keeps the VM awake. In the VM it says first that this terminal freezes too, and that Rex reconnects after the wake. In the VM the request reaches the gateway at once, and the command prints its answer: *The gateway began the sleep at 21:40:12 UTC*, then the terminal freezes a moment later (after the maintenance, when it is due). When the storage pool has no room for the memory it says so, with the space free and needed, and changes nothing. It waits for the gateway to say the VM is asleep, or for Incus to say it is stopped with its memory saved, up to a limit it shows, then `✓ asleep at 21:40:12 UTC`; if neither comes, it says how long it waited and what it waited for.
+
+**What sleeping writes.** Each sleep writes the VM's memory to the storage pool. `devbox status` has a Sleeps line with the day's count and about how much they wrote (`--json`: `sleeps.day`, `sleeps.bytesWritten`); past 100 GiB a day it warns, since an SSD wears with what is written, and a longer `--idle` writes less.
 
 **Nobody there for six hours.** When the VM has been awake six hours with nobody connected, your phone gets one push a day that names what keeps it awake and opens the awake page.
 

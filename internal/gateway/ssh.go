@@ -189,7 +189,7 @@ func (s *sshServer) refusedBanner(user, reason string) string {
 			reason += ", which is " + settings.host.User + "@ (and host@ for the server itself)"
 		}
 	}
-	return "This key may not reach " + where + " (" + reason + "). On the server: devbox pair\n"
+	return "This key may not reach " + where + " (" + reason + "). On the server: " + s.g.command() + " pair\n"
 }
 
 // serve handles one connection from its first byte to its end.
@@ -458,6 +458,11 @@ func (s *sshSession) vmAnswers(ctx context.Context) bool {
 // connect waits for the VM, waking it if it sleeps and showing that to the client, and logs
 // in to it.
 func (s *sshSession) connect(ctx context.Context) (ssh.Conn, <-chan ssh.NewChannel, <-chan *ssh.Request, error) {
+	if !s.vmAnswers(ctx) && s.asleep() {
+		if err := s.held(ctx); err != nil {
+			return nil, nil, nil, err
+		}
+	}
 	if !s.vmAnswers(ctx) {
 		if err := s.wait(ctx); err != nil {
 			return nil, nil, nil, err
@@ -475,6 +480,87 @@ func (s *sshSession) connect(ctx context.Context) (ssh.Conn, <-chan ssh.NewChann
 		return nil, nil, nil, err
 	}
 	return upstream, channels, requests, nil
+}
+
+// sshAsleep is what a terminal that logs in to the sleeping devbox is told: it wakes it with a key.
+const sshAsleep = "devbox is asleep. Press Enter to wake it, or close this.\r\n"
+
+// heldLook is how long a login is given to open its session and say whether it has a terminal.
+const heldLook = 2 * time.Second
+
+// asleep reports whether the VM sleeps, or is going to sleep, and nothing is waking it.
+func (s *sshSession) asleep() bool {
+	v := s.g.view.Load()
+	return (!v.running || v.phase == PhaseStopping) && v.phase != PhaseWaking
+}
+
+// held keeps a login to the sleeping devbox from waking it: only someone at a terminal does,
+// with a key (ARCHITECTURE.md § The gateway's SSH server). A session with a terminal is told so
+// and wakes it with a key. Anything else (the Rex app back in front, a client that reconnects by
+// itself) gets no byte, and waits until the devbox wakes for another reason, or it leaves.
+func (s *sshSession) held(ctx context.Context) error {
+	first := s.started(ctx)
+	said := "a reconnect from " + s.who() + " was held: the devbox stays asleep"
+	s.g.mu.Lock()
+	s.g.decide(DecisionHeld, said)
+	s.g.mu.Unlock()
+	var pressed chan struct{}
+	if first != nil && first.hasPty() {
+		_, _ = io.WriteString(first.channel, sshAsleep)
+		pressed = make(chan struct{})
+		go func() {
+			key := make([]byte, 1)
+			if n, _ := first.channel.Read(key); n > 0 {
+				close(pressed)
+			}
+		}()
+	}
+	for {
+		if !s.asleep() {
+			// Woken for another reason while it waited: a program like the Rex app, which cannot
+			// show the wake, has the owner's phone told, as when its own login woke it.
+			if first != nil && !first.hasPty() {
+				s.g.announceWake(true)
+			}
+			return nil
+		}
+		select {
+		case <-pressed:
+			return nil
+		case <-s.gone:
+			return errors.New("the client left")
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(s.g.t.Probe * 4):
+		}
+	}
+}
+
+// started waits, a moment at most, for the client's first session to say what it wants, and
+// returns it; nil when it opened none (a forward alone).
+func (s *sshSession) started(ctx context.Context) *waitingChannel {
+	deadline := time.Now().Add(heldLook)
+	for time.Now().Before(deadline) {
+		s.mu.Lock()
+		first := s.first
+		s.mu.Unlock()
+		if first != nil {
+			first.mu.Lock()
+			started := first.started
+			first.mu.Unlock()
+			if started {
+				return first
+			}
+		}
+		select {
+		case <-ctx.Done():
+			return nil
+		case <-s.gone:
+			return nil
+		case <-time.After(20 * time.Millisecond):
+		}
+	}
+	return nil
 }
 
 // dial opens the gateway's own SSH connection to the VM for this session.

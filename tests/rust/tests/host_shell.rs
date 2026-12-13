@@ -313,7 +313,7 @@ fn ok_or_unhealthy(system: &FakeSystem, args: &[&str]) -> String {
 
 /// Answers what is asked: the host shell's key (a fingerprint first, which is refused, then the
 /// key), yes to every [y/N], Enter to everything else. What was asked is kept.
-#[allow(clippy::unnecessary_wraps)] // the shape `Front::ask` takes
+#[allow(clippy::unnecessary_wraps)] // the shape `talk::Answers` takes
 fn person(asked: &std::cell::RefCell<Vec<String>>, question: &str) -> Option<String> {
     asked.borrow_mut().push(question.to_owned());
     let tries = asked.borrow().iter().filter(|q| q.contains("public key")).count();
@@ -335,11 +335,19 @@ fn at_a_terminal_up_asks_for_the_key_and_down_asks_about_rex() {
     let system = host();
     let asked = std::cell::RefCell::new(Vec::new());
     let ask = |question: &str, _: bool| person(&asked, question);
-    let front = Front { system: &system, program: "devbox", ask: &ask };
+    let front = Front {
+        system: &system,
+        program: "devbox",
+        terminal: &devbox_core::talk::Answers::new(&ask),
+    };
     let options = UpOptions { host_shell: Some(true), ..UpOptions::default() };
     commands::up(&front, options, &UpFlags::default(), &mut NoExtras, &mut Vec::new()).unwrap();
     let questions = asked.borrow().join("");
-    assert!(questions.contains("✗ that is a key's fingerprint, not the key"), "{questions}");
+    let flat = questions.split_whitespace().collect::<Vec<_>>().join(" ");
+    assert!(
+        flat.contains("That one does not work: that is a key's fingerprint, not the key"),
+        "{questions}"
+    );
     assert!(system.text(LIST).unwrap().contains("AAAAPHONEKEY"));
     assert!(system.text(OWNERS).unwrap().starts_with("# >>> devbox host shell"));
 
@@ -349,7 +357,11 @@ fn at_a_terminal_up_asks_for_the_key_and_down_asks_about_rex() {
     let mut out = Vec::new();
     commands::down(&front, &DownOptions::default(), false, &mut out).unwrap();
     let questions = asked.borrow().join("");
-    assert!(questions.contains("Also stop Rex's server for dev on this server?"), "{questions}");
+    assert!(
+        questions.contains("Rex's server for dev runs on this server\n")
+            && questions.contains("Also stop Rex's server? [y/N] "),
+        "{questions}"
+    );
     assert_eq!(rex_calls(&system), ["on dev", "off dev"]);
     assert!(
         String::from_utf8(out).unwrap().contains("Stopped Rex's server for dev on this server")
@@ -368,12 +380,16 @@ fn no_host_shell_at_a_terminal_asks_about_rex_and_keeps_it_on_enter() {
     let ask = |question: &str, _: bool| {
         asked.borrow_mut().push(question.to_owned());
         // Enter at Rex's question, yes to applying the plan.
-        Some(if question.starts_with("Apply?") { "y" } else { "" }.to_owned())
+        Some(if question.ends_with("Apply? [y/N] ") { "y" } else { "" }.to_owned())
     };
-    let front = Front { system: &system, program: "devbox", ask: &ask };
+    let front = Front {
+        system: &system,
+        program: "devbox",
+        terminal: &devbox_core::talk::Answers::new(&ask),
+    };
     let options = UpOptions { host_shell: Some(false), ..UpOptions::default() };
     commands::up(&front, options, &UpFlags::default(), &mut NoExtras, &mut Vec::new()).unwrap();
-    assert!(asked.borrow().iter().any(|q| q.contains("Also stop Rex's server for dev")));
+    assert!(asked.borrow().iter().any(|q| q.contains("Rex's server for dev runs on this server")));
     assert_eq!(rex_calls(&system), ["on dev"]);
     assert_eq!(system.text(OWNERS).as_deref(), Some(BEFORE));
 }

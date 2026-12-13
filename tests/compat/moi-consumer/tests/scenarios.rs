@@ -19,7 +19,7 @@ use moi_consumer::{FixtureHost, OnMoi};
 
 const HEALTH_OK: &str = r#"{"v":1,"status":"ok","problems":[],"vm":"running","phase":"idle","checkedAt":1790000000000}"#;
 const GATEWAY_STATUS: &str = r#"{"v":1,"version":"3f9c2d1","phase":"idle","vm":"running","idle":{"gatewayIdleMs":240000,"idleMs":0,"limitMs":900000,"vmBusy":["claude on pts/3","node vite"],"vmIdleMs":0},"lastStop":{"at":1789990000000,"reason":"idle","mode":"stateful","ms":4200},"ssh":{"banned":1,"bans":2,"failures":14}}"#;
-const VM_FINE: &str = "code_server=active\ncontext_timer=active\ngateway_key=ssh-ed25519 AAAAFAKEGATEWAYUPSTREAMKEY\nhost_key=ssh-ed25519 AAAAFAKEVMHOSTKEY\nagent_claude=yes\nagent_codex=yes\nagent_opencode=yes\nlogin_claude=yes\ngithub=yes\ngit_author=yes\ndocker=yes\nbrowser=yes\nsync=2026-09-21T14:00:00Z\ncontext=2026-09-21T12:00:00Z\ndotfiles_mirror=main main 0 0 0\nagent_rules=yes\n";
+const VM_FINE: &str = "code_server=active\ncontext_timer=active\ngateway_key=ssh-ed25519 AAAAFAKEGATEWAYUPSTREAMKEY\nhost_key=ssh-ed25519 AAAAFAKEVMHOSTKEY\nagent_claude=yes\nversion_claude=2.1.332 (Claude Code)\nagent_codex=yes\nversion_codex=codex-cli 0.174.0\nagent_opencode=yes\nversion_opencode=1.4.2\nlogin_claude=yes\ngithub=yes\ngit_author=yes\ndocker=yes\nbrowser=yes\nsync=2026-09-21T14:00:00Z\ncontext=2026-09-21T12:00:00Z\ndotfiles_mirror=main main 0 0 0\nagent_rules=yes\n";
 
 fn printed(text: &str) -> Option<Output> {
     Some(Output { code: Some(0), stdout: text.as_bytes().to_vec(), ..Output::default() })
@@ -172,7 +172,14 @@ fn moi_drives_up_status_doctor_and_down_through_its_own_host() {
     let dry = UpOptions { dry_run: true, wake_password: None, ..options.clone() };
     let planned = setup::up(&system, &dry, &mut Yes).unwrap();
     assert_eq!(planned.outcome, Outcome::Planned);
-    assert_eq!(render::human(&planned), golden("plan-fresh.txt"));
+    // devbox draws the router as numbered steps; moi gets the plan's lines, which it reads by
+    // `router::FORWARD_BEGINS` to put its own UPnP step in their place.
+    assert_eq!(render::up_steps(&planned), golden("plan-fresh.txt"));
+    let lines = render::human(&planned);
+    assert!(
+        lines.contains(&format!("left to you: {}", devbox_core::router::FORWARD_BEGINS)),
+        "{lines}"
+    );
     assert_eq!(moi.machine.files(), before);
 
     // For real, through moi's host: files with their modes and owners, the VM in Incus.
@@ -202,7 +209,13 @@ fn moi_drives_up_status_doctor_and_down_through_its_own_host() {
     let before = moi.machine.files();
     let down =
         setup::down(&system, &DownOptions { dry_run: true, ..DownOptions::default() }).unwrap();
-    assert_eq!(render::human(&down), golden("down-dry-run.txt"));
+    // devbox's own command keeps its log of changes, which down keeps too; moi keeps its
+    // changes in its own database, so here there is none.
+    let without_devboxs_log = golden("down-dry-run.txt").replace(
+        "  /var/lib/devbox/changes.jsonl: every change devbox made here, which `devbox log` shows\n",
+        "",
+    );
+    assert_eq!(render::human(&down), without_devboxs_log);
     assert_eq!((down.vm.as_deref(), down.kept.len()), (Some("devbox"), 5));
     assert_eq!(moi.machine.files(), before);
 }
@@ -290,7 +303,11 @@ fn moi_runs_devboxs_own_commands_and_terminal_with_its_questions_and_its_part() 
     let ask = |question: &str, _secret: bool| {
         host.ask(question, std::time::Duration::from_secs(600)).ok().flatten()
     };
-    let front = Front { system: &system, program: "moi devbox", ask: &ask };
+    let front = Front {
+        system: &system,
+        program: "moi devbox",
+        terminal: &devbox_core::talk::Answers::new(&ask),
+    };
     let options = UpOptions {
         domain: Some("example.com".to_owned()),
         wake_password: Some(SecretString::new("FAKE-wake-password")),
@@ -314,11 +331,13 @@ fn moi_runs_devboxs_own_commands_and_terminal_with_its_questions_and_its_part() 
     assert!(ui::VARIABLES.contains(&"NO_COLOR"));
 }
 
-/// The questions moi's `init` asks are devbox's (`devbox_core::ask`), put through moi's own
-/// prompt: a wrong answer is asked for again with why, Enter keeps what is proposed.
+/// The questions moi's `init` asks are devbox's (`devbox_core::ask`), put as `talk::Question`s
+/// to moi's own terminal: a wrong answer is asked for again with why, Enter keeps what is
+/// proposed.
 #[test]
 fn moi_asks_its_questions_with_devboxs_helpers() {
     use devbox_core::ask::{self, Answer, Question};
+    use devbox_core::talk::Answers;
     let typed = std::cell::RefCell::new(vec!["", "8080", "no"]);
     let seen = std::cell::RefCell::new(Vec::new());
     let put = |question: &str, _secret: bool| {
@@ -341,16 +360,78 @@ fn moi_asks_its_questions_with_devboxs_helpers() {
         secret: false,
         check: &check,
     };
-    assert_eq!(ask::one(&put, &port, None), Answer::Value("8080".to_owned()));
+    let terminal = Answers::new(&put);
+    assert_eq!(ask::one(&terminal, &port, None), Answer::Value("8080".to_owned()));
     assert_eq!(
         *seen.borrow(),
         [
-            "\nThe port\n  Where the dashboard listens.\n  Where it comes from: any port nothing else has.\n  Now: 3000. Enter keeps it.\nThe port: ",
-            "  ✗ no is not a port\nThe port: "
+            "\nThe port\n  Now:      3000\n  Typed:    Where the dashboard listens. Where it comes from: any port\n            nothing else has.\n  If empty: it stays 3000.\nThe port: ",
+            "\nThe port\n  Now:      That one does not work: no is not a port.\n  Typed:    Where the dashboard listens. Where it comes from: any port\n            nothing else has.\n  If empty: it stays 3000.\nThe port: "
         ]
     );
-    assert_eq!(ask::each(&put, &[port]), Some(vec![Some("3000".to_owned())]));
+    assert_eq!(ask::each(&terminal, &[port]), Some(vec![Some("3000".to_owned())]));
     // Nobody there: no answer, and nothing made up.
-    assert_eq!(ask::one(&put, &port, None), Answer::Nobody);
-    assert_eq!(ask::review(&put, &[port]), [None]);
+    assert_eq!(ask::one(&terminal, &port, None), Answer::Nobody);
+    assert_eq!(ask::review(&terminal, &[port]), [None]);
+}
+
+/// moi's `talk` is devbox's, re-exported (`pub use devbox_core::talk;`): its host is a
+/// `talk::Terminal`, and the names, the builders and the output it uses are as they were in moi.
+#[test]
+fn moi_talks_through_devboxs_talk_by_a_re_export() {
+    mod talk {
+        pub use devbox_core::talk::*;
+    }
+    use talk::{Change, Place, Question, Record, Steps, Terminal};
+
+    /// moi's host, as far as talking goes.
+    #[derive(Default)]
+    struct Host {
+        typed: std::sync::Mutex<Vec<String>>,
+        record: Record,
+    }
+    impl Terminal for Host {
+        fn ask(&self, prompt: &str, _: std::time::Duration) -> std::io::Result<Option<String>> {
+            self.typed.lock().unwrap().push(prompt.to_owned());
+            Ok(Some("y".to_owned()))
+        }
+        fn at_terminal(&self) -> bool {
+            true
+        }
+        fn ask_secret(
+            &self,
+            prompt: &str,
+            timeout: std::time::Duration,
+        ) -> std::io::Result<Option<String>> {
+            self.ask(prompt, timeout)
+        }
+        fn changes(&self) -> &Record {
+            &self.record
+        }
+    }
+
+    let host = Host::default();
+    let question =
+        Question::yes_no("The catch-all record *.example.com", "Change it?", "nothing changes.")
+            .now("it goes to your home address.")
+            .undo("`moi init domain` puts it back.")
+            .after_steps(
+                Steps::new("At Cloudflare: nothing", "moi looks.", "moi says.").step("Nothing."),
+            );
+    assert_eq!(talk::ask_yes_no(&host, &question, false), Some(true));
+    assert!(host.typed.lock().unwrap()[0].ends_with("Change it? [y/N] "));
+    let _by = talk::by("moi init");
+    talk::changed(
+        &host,
+        Change::new(Place::Cloudflare, "DNS record *.example.com", "you said yes")
+            .after("the tunnel"),
+    );
+    let changes = host.changes().take();
+    assert_eq!(changes[0].by, "moi init");
+    let summary = talk::summary(&changes, talk::width());
+    assert!(
+        summary
+            .ends_with("Every change is kept: `moi log` shows them again, with what made each.\n"),
+        "{summary}"
+    );
 }

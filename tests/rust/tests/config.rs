@@ -79,7 +79,7 @@ fn resolved_config_is_typed() {
     assert_eq!(host.vm.code_port.get(), 8080);
     assert_eq!(host.hosts.ssh.as_deref(), Some("devbox.example.com"));
     assert_eq!(host.sleep.mode, config::SleepMode::Stateful);
-    assert_eq!(config::duration(&host.sleep.idle), Some(Duration::from_mins(15)));
+    assert_eq!(config::duration(&host.sleep.idle), Some(Duration::from_mins(5)));
 }
 
 #[test]

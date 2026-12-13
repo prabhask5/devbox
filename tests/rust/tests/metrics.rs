@@ -111,7 +111,11 @@ fn a_hubs_key_installs_the_agent_and_no_key_leaves_it_as_it_is() {
     assert_eq!(calls(&vm), ["on", "on", "off"]);
     assert_eq!(vm.lock().unwrap().key, None);
     assert_eq!(metrics::configured(&system, &Paths::default()), None);
+    // The log of changes keeps that it was there and was taken away: that is its job.
     for (path, (_, text)) in system.files() {
+        if path == "/var/lib/devbox/changes.jsonl" {
+            continue;
+        }
         assert!(!text.contains("metrics"), "{path} still knows of the metrics agent");
     }
     for args in [vec!["up", "--yes"], vec!["up", "--yes", "--no-metrics"]] {

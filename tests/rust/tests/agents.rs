@@ -129,6 +129,33 @@ fn without_dotfiles_every_agent_gets_the_machine_instructions_qa_the_skills_and_
     );
     let codex_hooks: Value = serde_json::from_str(&home.read(".codex/hooks.json")).unwrap();
     assert!(codex_hooks["hooks"]["SessionStart"].to_string().contains("session hook codex start"));
+
+    // And the hooks that say when each works and when it waits for its owner, which decides
+    // whether it keeps the VM awake.
+    let said = |what: &str| format!("'{}' session hook claude {what}", devbox.display());
+    for (event, what) in [
+        ("UserPromptSubmit", "working"),
+        ("PostToolUse", "working"),
+        ("Stop", "waiting"),
+        ("Notification", "waiting"),
+    ] {
+        assert_eq!(home.hooks(event), [said(what)], "{event}");
+    }
+    let waits = &home.settings()["hooks"]["Notification"][0]["matcher"];
+    assert_eq!(waits, "permission_prompt|idle_prompt|elicitation_dialog");
+    for (event, what) in
+        [("UserPromptSubmit", "working"), ("Stop", "waiting"), ("PermissionRequest", "waiting")]
+    {
+        let text = codex_hooks["hooks"][event].to_string();
+        assert!(text.contains(&format!("session hook codex {what}")), "{event}: {text}");
+    }
+    // OpenCode has no hooks: a plugin of devbox's runs the same command on its events.
+    let plugin = home.read(".config/opencode/plugins/devbox.js");
+    assert!(plugin.starts_with("// devbox: tells devbox when OpenCode works"), "{plugin}");
+    for part in ["session.idle", "\"waiting\"", "\"working\"", "session hook opencode"] {
+        assert!(plugin.contains(part), "{part}: {plugin}");
+    }
+    assert!(plugin.contains(&format!("{:?}", devbox.display().to_string())), "{plugin}");
     assert!(
         applied.notes.iter().any(|n| n.contains("/hooks")),
         "Codex asks to trust a hook: {:?}",

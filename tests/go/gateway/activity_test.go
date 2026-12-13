@@ -313,12 +313,7 @@ func TestAWakeOverSSHSaysWhoseConnectionWokeIt(t *testing.T) {
 				return err == nil
 			})
 			defer client.Close()
-			session, err := client.NewSession()
-			if err != nil {
-				t.Fatal(err)
-			}
-			defer session.Close()
-			_ = session.Start("true")
+			wakeByKey(t, client)
 			if wake := h.wakeDone(); wake.Cause != c.cause || wake.Reason != "ssh" {
 				t.Errorf("the wake: cause %q, reason %q", wake.Cause, wake.Reason)
 			}
@@ -448,7 +443,7 @@ func TestThePhoneHearsOnceAnHourBeforeAClosedTerminalsProgramStops(t *testing.T)
 // the editor without the wake password) is using the editor: what code-server answers as to its
 // own session counts, its WebSocket from the 101 on.
 func TestSomeoneLoggedInToCodeServerAloneIsUsingTheEditor(t *testing.T) {
-	h := start(t, withFakeClock(), withCodeServerLogin(), withConfig("[sleep]\nactivity_bytes_per_min = 4096"))
+	h := start(t, withFakeClock(), withCodeServerLogin(), withConfig("[sleep]\nidle = \"15m\"\nmin_up = \"5m\"\nactivity_bytes_per_min = 4096"))
 	h.awake()
 	session := cookie("code-server-session=" + codeSession)
 
@@ -503,7 +498,7 @@ func TestSomeoneLoggedInToCodeServerAloneIsUsingTheEditor(t *testing.T) {
 // Without either login, code-server sends a page to its login and refuses the rest: none of it,
 // nor its login page and static files, which it serves to anybody, is someone using the editor.
 func TestCodeServersLoginAndRefusalsAreNotUse(t *testing.T) {
-	h := start(t, withFakeClock(), withCodeServerLogin(), withConfig("[sleep]\nactivity_bytes_per_min = 4096"))
+	h := start(t, withFakeClock(), withCodeServerLogin(), withConfig("[sleep]\nidle = \"15m\"\nmin_up = \"5m\"\nactivity_bytes_per_min = 4096"))
 	h.awake()
 	h.advance(5 * time.Minute)
 	if resp := h.get(codeHost, "/", page); resp.code != http.StatusFound || !strings.Contains(resp.header.Get("Location"), "login") {
@@ -529,5 +524,54 @@ func TestCodeServersLoginAndRefusalsAreNotUse(t *testing.T) {
 		if minute.Bytes >= 30000 {
 			t.Errorf("a refused upload's bytes were counted: %+v", tuning.BytesPerMinute)
 		}
+	}
+}
+
+// `devbox status --why` reads decisions.json on the host: the file has the shape of the shared
+// fixture, which the Rust tests read too. On a real server the two disagreed, and `--why` said
+// the gateway had decided nothing in a day it had decided all day.
+func TestTheHistoryFileHasTheShapeTheCLIReads(t *testing.T) {
+	fixture := readContract(t, "decisions.json")
+	var decisions []gateway.Decision
+	if err := json.Unmarshal([]byte(fixture), &decisions); err != nil {
+		t.Fatal(err)
+	}
+	data, err := json.MarshalIndent(decisions, "", " ")
+	if err != nil || string(data)+"\n" != fixture {
+		t.Errorf("the gateway writes\n%s\nthe fixture is\n%s", data, fixture)
+	}
+
+	h := start(t, withFakeClock())
+	r := h.runs(readContract(t, "busy.busy.json"))
+	h.awake()
+	h.checked(r)
+	written, err := os.ReadFile(filepath.Join(h.stateDir, "decisions.json"))
+	if err != nil || !strings.HasPrefix(string(written), "[\n {\n  \"at\": ") {
+		t.Errorf("decisions.json: %s %v", written, err)
+	}
+}
+
+// An idle check that finds what the one before found is one entry that counts, not an entry
+// each, nor none; it says why the agent is at work.
+func TestAnIdleCheckThatFindsTheSameAgainIsCountedAndSaysWhy(t *testing.T) {
+	h := start(t, withFakeClock())
+	r := h.runs(readContract(t, "busy.busy.json"))
+	h.awake()
+	for range 3 {
+		h.checked(r)
+		h.advance(time.Minute)
+	}
+	h.checked(r)
+	var checks []gateway.Decision
+	for _, decision := range h.decisions() {
+		if decision.Kind == gateway.DecisionCheck {
+			checks = append(checks, decision)
+		}
+	}
+	if len(checks) != 1 {
+		t.Fatalf("checks: %+v", checks)
+	}
+	if got := checks[0]; got.Count < 3 || got.Until <= got.At || got.Text != "keeps the VM awake: claude on pts/3 (claude: just seen)" {
+		t.Errorf("the check: %+v", got)
 	}
 }

@@ -296,9 +296,10 @@ fn preflight(c: &Context) -> Result<(Step, Host), SetupError> {
         install,
     };
     let mut step = Step::new(1, "Preflight");
-    let routes = match routing {
-        Routing::TraefikFile => format!("routes in {}", host.routing_file.display()),
-        Routing::None => "routing left to you".to_owned(),
+    let routes = match (routing, embedder(c)) {
+        (Routing::TraefikFile, _) => format!("routes in {}", host.routing_file.display()),
+        (Routing::None, Some(by)) => format!("routing by {by}"),
+        (Routing::None, None) => "routing left to you".to_owned(),
     };
     step.say(format!(
         "ok: root, Incus {incus_version}, {routes}, firewall: {}",
@@ -561,6 +562,24 @@ fn metrics_setting(
     Ok(())
 }
 
+/// `sleep.idle` from `--idle`; and in place of the defaults before 0.9.12, which every earlier
+/// `up` wrote down whether or not anyone chose them, the new ones, shown in the plan (`--idle 15m`
+/// keeps the old).
+fn sleep_settings(c: &Context, settings: &mut Value) {
+    if let Some(idle) = &c.options.idle {
+        settings["sleep"]["idle"] = json!(idle);
+    } else if settings["sleep"]["idle"] == json!(OLD_IDLE)
+        && settings["sleep"]["min_up"] == json!(OLD_MIN_UP)
+    {
+        settings["sleep"]["idle"] = json!(config::SLEEP_IDLE);
+        settings["sleep"]["min_up"] = json!(config::SLEEP_MIN_UP);
+    }
+}
+
+/// `sleep.idle` and `sleep.min_up` as every `up` before 0.9.12 wrote them by default.
+const OLD_IDLE: &str = "15m";
+const OLD_MIN_UP: &str = "5m";
+
 /// What the host is to be like: the options, where given; else what is there; else the default.
 fn desired(c: &Context, host: &Host) -> Result<Desired, SetupError> {
     let was = |keys: &[&str]| -> Option<String> {
@@ -630,9 +649,7 @@ fn desired(c: &Context, host: &Host) -> Result<Desired, SetupError> {
         settings["vm"]["ssh_host_key"] = json!(key);
     }
     settings["vm"]["address"] = json!(address);
-    if let Some(idle) = &c.options.idle {
-        settings["sleep"]["idle"] = json!(idle);
-    }
+    sleep_settings(c, &mut settings);
     if let Some(port) = c.options.ssh_port {
         settings["gateway"]["ssh_listen"] = json!(format!(":{port}"));
     }
@@ -910,10 +927,14 @@ fn instance(c: &Context, host: &Host, desired: &Desired) -> Result<(Step, bool),
         "it is stopped, and stays stopped"
     };
     step.say(format!("{name} is kept, with its disk and everything on it; {how}:"));
-    for change in changes {
-        step.say(change);
+    for change in &changes {
+        step.say(change.clone());
     }
-    step.actions.push(Action::Configure { config, devices });
+    let said = format!(
+        "~ {name}'s settings: {}",
+        changes.iter().map(|change| change.trim_start_matches("~ ")).collect::<Vec<_>>().join("; ")
+    );
+    step.also(said, Action::Configure { config, devices });
     Ok((step, false))
 }
 
@@ -1281,12 +1302,33 @@ fn write_if_changed(c: &Context, step: &mut Step, path: &Path, content: &str, wh
     true
 }
 
+/// How the owner types devbox's commands: what this `up` was told, else what an embedder's `up`
+/// recorded before. The daily update and `devbox up` on a host moi set up keep it: the host is
+/// still the embedder's.
+fn command(c: &Context) -> Option<String> {
+    c.options.command.clone().or_else(|| {
+        let file: Value = serde_json::from_str(&read(c.system, &c.paths.ssh_host_file())?).ok()?;
+        file["command"].as_str().map(str::to_owned)
+    })
+}
+
+/// The program that embeds devbox on this host (`moi`), from [`command`]; `None` for devbox.
+fn embedder(c: &Context) -> Option<String> {
+    command(c)
+        .and_then(|command| command.split_whitespace().next().map(str::to_owned))
+        .filter(|by| by != "devbox")
+}
+
 /// The routes from the public hosts to the gateway.
 fn routing(c: &Context, host: &Host, desired: &Desired) -> Result<Step, SetupError> {
     let mut step = Step::new(9, "Routing");
     let service_url = desired.config["routing"]["service_url"].as_str().unwrap_or_default();
     if host.routing == Routing::None {
-        step.say(format!("left to you: route https://{} to {service_url}", desired.code_host));
+        // Under a program that embeds devbox (moi), the route is that program's.
+        step.say(match embedder(c) {
+            Some(by) => format!("{by}'s route: https://{} to {service_url}", desired.code_host),
+            None => format!("left to you: route https://{} to {service_url}", desired.code_host),
+        });
         return Ok(step);
     }
     // A file that is there and that devbox did not write is somebody's: it is not replaced.
@@ -1512,7 +1554,7 @@ fn gateway_service(c: &Context, host: &Host, desired: &Desired, gateway_toml: &s
         host.release.is_some() && host.remembered["gateway_release"] != json!(host.release);
     let record = |step: &mut Step| {
         if let Some(tag) = host.release.clone().filter(|_| release_moved) {
-            step.actions.push(Action::GatewayRelease(tag));
+            step.also("record the gateway's release", Action::GatewayRelease(tag));
         }
     };
     if !enabled || !active {
@@ -1546,7 +1588,8 @@ fn gateway_service(c: &Context, host: &Host, desired: &Desired, gateway_toml: &s
 }
 
 /// What devbox cannot do itself: the router and DNS. `devbox doctor` checks both from outside.
-fn outside(system: &dyn crate::system::System, desired: &Desired) -> Step {
+fn outside(c: &Context, desired: &Desired) -> Step {
+    let system = c.system;
     let mut step = Step::new(11, "From the internet");
     let port = desired.config["gateway"]["ssh_listen"]
         .as_str()
@@ -1559,11 +1602,19 @@ fn outside(system: &dyn crate::system::System, desired: &Desired) -> Step {
     let public = super::inspect::public_address(system);
     step.say(format!("left to you: {}", crate::router::reserve(lan.as_deref())));
     step.say(format!("left to you: {}", crate::router::forward(lan.as_deref(), &port)));
-    step.say(format!(
-        "left to you: {}",
-        super::inspect::record_words(&desired.ssh_host, public.as_deref())
-    ));
+    // Under a program that embeds devbox (moi), the record is that program's to keep.
+    step.say(match (embedder(c), command(c)) {
+        (Some(by), Some(command)) => format!(
+            "{by}'s: the DNS record of {}, which `{command} up` sets and {by} keeps current",
+            desired.ssh_host
+        ),
+        _ => format!(
+            "left to you: {}",
+            super::inspect::record_words(&desired.ssh_host, public.as_deref())
+        ),
+    });
     step.say(crate::router::shared_address(public.as_deref()));
+    step.owner = Some(crate::router::steps(lan.as_deref(), &port, public.as_deref()));
     step.say("the port counts as open once a connection from the internet reaches the gateway, which `devbox status` shows; `devbox doctor` checks both from outside, and `devbox ssh status` shows the host key your computers pin");
     step
 }
@@ -1699,7 +1750,7 @@ pub(crate) fn plan(c: &Context) -> Result<Plan, SetupError> {
     let content = files::host_config(&desired.config);
     let what = format!("{} → {} ({})", desired.code_host, desired.instance, desired.address);
     let gateway = files::gateway_config(&desired.config);
-    let ssh_host = files::ssh_host(&desired.config);
+    let ssh_host = files::ssh_host(&desired.config, command(c).as_deref());
     // The VM's host key is asked for while the plan is applied, and both files record it: they are
     // written then even when nothing else in them changes.
     let records_host_key =
@@ -1729,7 +1780,7 @@ pub(crate) fn plan(c: &Context) -> Result<Plan, SetupError> {
     let service = gateway_service(c, &host, &desired, &gateway);
     let routing = routing(c, &host, &desired)?;
     let firewall = firewall(c, &host, &desired)?;
-    let outside = outside(c.system, &desired);
+    let outside = outside(c, &desired);
 
     let health = format!("https://{}/__devbox/health", desired.code_host);
     let mut monitor = Step::new(12, "Monitors");

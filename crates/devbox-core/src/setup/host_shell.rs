@@ -253,6 +253,9 @@ fn on(c: &Context, user: &str, ssh_host: &str, step: &mut Step) -> Result<(), Se
         let today = crate::time::date(super::now(c.system), 0);
         for given in &c.options.host_shell_keys {
             let (key, name) = checked(c.system, given)?;
+            // Under the name the VM's list has for it, if it has it: one key, one name.
+            let name = super::ssh::name_elsewhere(c.system, paths, &key, super::ssh::KeyList::Host)
+                .unwrap_or(name);
             if !text.lines().any(|line| super::steps::key_of(line) == key) {
                 if !text.is_empty() && !text.ends_with('\n') {
                     text.push('\n');

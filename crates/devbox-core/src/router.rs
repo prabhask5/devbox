@@ -43,6 +43,42 @@ pub fn shared_address(public: Option<&str>) -> String {
     )
 }
 
+/// The router's part as numbered steps ([`crate::talk::Steps`]): keeping this server's address,
+/// forwarding the port, how devbox sees that it works, and what it means when it does not. The
+/// steps are the same words as the plan's lines ([`reserve`], [`forward`], [`shared_address`]),
+/// which moi's plan reads by [`FORWARD_BEGINS`].
+#[must_use]
+pub fn steps(lan: Option<&str>, port: &str, public: Option<&str>) -> crate::talk::Steps {
+    crate::talk::Steps::new(
+        "On your router: let SSH from the internet reach this server",
+        "the port counts as open once a connection from the internet reaches the gateway: `devbox status` shows it, and `devbox doctor` checks it from outside.",
+        capital(&shared_address(public)),
+    )
+    .step(capital(&reserve(lan)))
+    .step(capital(&forward(lan, port)))
+}
+
+/// Whether `line`, one of a plan's, is one that [`steps`] says: the router's address, its
+/// forwarding, or the shared address.
+#[must_use]
+pub fn is_router_line(line: &str) -> bool {
+    let said = line.strip_prefix("left to you: ").unwrap_or(line);
+    said.starts_with(FORWARD_BEGINS)
+        || said.starts_with(RESERVE_BEGINS)
+        || said.starts_with(SHARED_BEGINS)
+}
+
+/// How the line that keeps this server's address begins.
+const RESERVE_BEGINS: &str = "on your router's DHCP page ";
+
+/// How the line on a shared internet address begins.
+const SHARED_BEGINS: &str = "if the internet address on your router's status page ";
+
+fn capital(text: &str) -> String {
+    let mut chars = text.chars();
+    chars.next().map_or_else(String::new, |first| first.to_uppercase().chain(chars).collect())
+}
+
 /// Whether a connection from the internet has reached the gateway's SSH, from its status.
 #[must_use]
 pub fn reached(status: &serde_json::Value) -> Option<i64> {
@@ -52,6 +88,24 @@ pub fn reached(status: &serde_json::Value) -> Option<i64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_steps_say_what_the_lines_say() {
+        let lines = [
+            reserve(Some("192.168.1.20")),
+            forward(Some("192.168.1.20"), "2222"),
+            shared_address(None),
+        ];
+        assert!(lines.iter().all(|line| is_router_line(line)));
+        assert!(!is_router_line("left to you: at your DNS provider: an A record"));
+        let steps = steps(Some("192.168.1.20"), "2222", None);
+        assert_eq!(steps.steps.len(), 2);
+        assert!(
+            steps.steps[1]
+                .text
+                .starts_with("On your router's port forwarding page, forward TCP port 22 ")
+        );
+    }
 
     #[test]
     fn the_forwarding_line_begins_as_moi_looks_for_it() {

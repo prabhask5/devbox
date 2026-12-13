@@ -56,10 +56,17 @@ fn the_last_sync_and_maintenance_are_shown() {
         &format!("{STATE}/last-sync.json"),
         r#"{"finished_at":1790000000,"repos":[{"detail":"","name":"a","status":"current"},{"detail":"","name":"b","status":"conflict"}],"v":1}"#,
     );
-    system.put(&format!("{STATE}/maintain.json"), r#"{"finished_at":1790003600,"ok":false,"v":1}"#);
+    system.put(
+        &format!("{STATE}/maintain.json"),
+        r#"{"finished_at":1790003600,"ok":false,"steps":[{"name":"apt","ok":true,"detail":"3 upgraded"},{"name":"code-server","ok":false,"detail":"the new version did not answer: put back 4.104.1"}],"v":1}"#,
+    );
     let out = status(&system);
     assert!(out.contains("  last sync     2026-09-21T14:13:20Z · 2 repos, 1 conflict\n"), "{out}");
-    assert!(out.contains("  maintenance   2026-09-21T15:13:20Z · had problems\n"), "{out}");
+    // What failed is named, with when it is tried again: on a real VM it said "had problems".
+    assert!(
+        out.contains("  maintenance   2026-09-21T15:13:20Z · code-server failed: the new version did not answer: put back 4.104.1. Tried again from 2026-09-22T15:13:20Z, at the next maintenance\n"),
+        "{out}"
+    );
 }
 
 #[test]
@@ -117,6 +124,17 @@ fn what_a_sync_kept_from_the_dotfiles_is_named_with_its_command() {
     system.put(&format!("{STATE}/dotfiles-kept.txt"), format!("1790000000\t{line}\n"));
     let out = status(&system);
     assert!(out.ends_with(&format!("  dotfiles      {line}\n")), "{out}");
+    // Several: the latest, and how many more, on one line; on a real VM they filled the screen.
+    let latest = line.replace("1790000000", "1790086400").replace("2026-12-10", "2026-12-11");
+    system.put(
+        &format!("{STATE}/dotfiles-kept.txt"),
+        format!("1790000000\t{line}\n1790000100\t{line}\n1790086400\t{latest}\n"),
+    );
+    let several = status(&system);
+    assert!(
+        several.ends_with(&format!("  dotfiles      {latest} (2 more in the last 30 days)\n")),
+        "{several}"
+    );
     let (mut json, mut err) = (Vec::new(), Vec::new());
     let code = devbox_cli::run_on(&system, ["devbox", "status", "--json"], &mut json, &mut err);
     assert_eq!(code, ExitCode::SUCCESS);

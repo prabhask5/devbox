@@ -4,7 +4,7 @@ Everything the `devbox` command does on a host is a Rust library, published as t
 
 | Crate | What |
 |---|---|
-| `devbox-core` | `up`, `down`, `status`, `doctor`, `password`, `ssh keys`, `ssh status`; the same commands as a person runs them (`commands`), the questions they ask (`ask`) and the terminal they are shown on (`ui`); the config files; the Incus client |
+| `devbox-core` | `up`, `down`, `status`, `doctor`, `password`, `ssh keys`, `ssh status`; the same commands as a person runs them (`commands`), how they talk to the owner (`talk`: questions, steps on another site, changes), the settings `up` asks for (`ask`), the changes kept (`kept`) and the terminal they are shown on (`ui`); the config files; the Incus client |
 | `devbox-sync` | the repo sync ([sync.md](sync.md)) |
 | `devbox-context` | the developer context ([context.md](context.md)) |
 
@@ -32,9 +32,9 @@ down(&Front, &DownOptions, yes, out)     update(&Front, &UpdateOptions, (yes, js
 status / doctor / ntfy / ssh_keys / ssh_connect / ssh_status / password
 ```
 
-`Front` is the `System`, the command as your owner types it (`"moi devbox"`, in every "run …" the commands print) and a function that asks a question (`ask_on_terminal` is devbox's). `commands::up` asks for the settings no option gave (domain, user, dotfiles, the size of a new VM) and whether to set a foreign instance aside, and `commands::down` asks about the VM by name, all through that function; with `yes` or a dry run nothing is asked. `UpExtras` is your part around `up`: `prepare` (options before the plan and after agreement), `plan` (change the shown plan, add your own changes, or a reason not to apply) and `applied` (after devbox's part); `NoExtras` adds nothing. `Done { code, changed }` says whether the host changed. To look like `devbox` on a terminal, install `devbox_core::ui` once at your real entry: `ui::install(Ui::new(Style::detect("<your program>", …), Box::new(stderr)))`; `<YOUR PROGRAM>_PLAIN=1` then turns it off. Without that nothing is drawn, so tests stay plain.
+`Front` is the `System`, the command as your owner types it (`"moi devbox"`, in every "run …" the commands print) and the `talk::Terminal` that answers its questions and keeps its changes (devbox's asks on the controlling terminal; moi's host is one; `talk::Answers` answers from a function, for tests). `commands::up` asks for the settings no option gave (domain, user, dotfiles, the size of a new VM) and whether to set a foreign instance aside, and `commands::down` asks about the VM by name, all through that terminal; with `yes` or a dry run nothing is asked. Every change a command makes is told to the terminal as a `talk::Change` (`Record::add`), and shown, summed up (`talk::summary`) and kept by you: devbox keeps its own in `/var/lib/devbox/changes.jsonl` (`kept`), which `devbox log` shows. An update of devbox is kept there as a change of `kept::RELEASE` from one release to the next, and `kept::updates(&kept::read(sys, &kept::file(&paths)))` lists them, for a daily job that takes its snapshot after one. `UpExtras` is your part around `up`: `prepare` (options before the plan and after agreement), `plan` (change the shown plan, add your own changes, or a reason not to apply) and `applied` (after devbox's part); `NoExtras` adds nothing. `Done { code, changed }` says whether the host changed. To look like `devbox` on a terminal, install `devbox_core::ui` once at your real entry: `ui::install(Ui::new(Style::detect("<your program>", …), Box::new(stderr)))`; `<YOUR PROGRAM>_PLAIN=1` then turns it off. Without that nothing is drawn, so tests stay plain.
 
-**Questions of your own** can be put the same way. `devbox_core::ask` has the helpers `up` uses: a `Question` (what it is, where its value is found, what it is now, what is off when skipped, a check), `ask::one` (asked until the answer works; Enter keeps the value or skips), `ask::each` (one after the other with "2 of 4", and `back`) and `ask::review` (one line with what is set; a name changes that one). They touch no terminal: each takes the function that puts a question (`ask::Put`, the shape of `Front::ask`).
+**Questions of your own** can be put the same way. `devbox_core::talk` is moi's `talk` module, moved here so that both programs talk alike: `Question` (yes or no, a line, or a secret, with Now, If yes, If no and Undo, and the `Steps` to take first), `ask_yes_no`, `ask_choice` (the arrow keys where the terminal can, a number or a name where it cannot), `ask_line`; `Steps` (numbered, with an address on a line of its own, how it is checked and what to do when it fails); `Change`, `Place`, `Record`, `summary`, `by`. The width rules for a phone and the plain output without a terminal are moi's. `devbox_core::ask` has the settings helpers `up` uses on top of it: a `Question` (what it is, where its value is found, what it is now, what is off when skipped, a check), `ask::one` (asked until the answer works; Enter keeps the value or skips), `ask::each` (one after the other with "2 of 4", and `back`) and `ask::review` (what is set; a name changes that one). Each takes the `talk::Terminal` to ask.
 
 **All access to the machine goes through one trait**, `devbox_core::system::System`:
 
@@ -60,6 +60,27 @@ Besides the standard library: `serde`, `serde_json`, `toml`, `thiserror` and `ar
 ## Versions
 
 The crates are versioned on their own, apart from devbox's releases. While they are `0.x`, a minor version may break the API: pin `devbox-core = "0.<minor>"`. Breaking changes are named in the release notes.
+
+**0.9.12** (QA pass 2: agents that wait let the VM sleep, only a person wakes it, the owner's command in everything printed). Changed: `files::ssh_host(config, command)` takes the embedder's command (`None` for devbox); `pair::let_in` takes `(name, rename)` and returns `LetIn`; `ui::Style` has `stdout_piped`, so a struct literal of it needs one (`Style::PLAIN` has it false); `UpOptions` has `command` (`..Default::default()` keeps it `None`, and `up` fills it from `Front::program`). `Front::ask` is now `Front::terminal: &dyn talk::Terminal`, and `ask::one`, `ask::each`, `ask::review` and `commands::sleep_anyway` take one in place of a function (wrap a function in `talk::Answers::new(&f)`); `setup::Confirm` has `changed(&mut self, talk::Change)`, which does nothing unless implemented; `talk::Place` has `Devbox`. Removed: `sleep::written` and `sleep::free` (the sleep's writes are counted by the gateway, `sleep::slept_in_a_day`); `ask::Put` and `ask::YesNo` (a question is a `talk::Question`).
+
+| Added | |
+|---|---|
+| `talk`: `Question`, `Kind`, `Steps`, `Step`, `Change`, `Place`, `Record`, `NOWHERE`, `Kept`, `Look`, `look`, `look_as`, `width`, `wrap`, `labelled`, `bold`, `tick`, `cross`, `bang`, `markers`, `step_header`, `step_done`, `hint`, `ask_yes_no`, `confirm_within`, `ask_choice`, `chosen`, `ask_line`, `ask_line_within`, `summary`, `changed`, `by`, `WAIT` | moi's `talk`, with the same names, signatures and output, so that moi re-exports it |
+| `talk::Terminal` (`ask`, `at_terminal`, `can_choose`, `choose`, `ask_secret`, `changes`), `talk::Answers`, `talk::log_with(command)` | what moi's `Host` gave `talk`, as a trait moi's `Host` has as a supertrait; answers from a function; the command the summary names (`moi log` unless set) |
+| `kept::{FILE, RELEASE, file, keep, read, updates, update, render, Update}` | the changes kept in `changes.jsonl`, and the updates among them |
+| `router::steps(lan, port, public)`, `router::is_router_line(line)`, `render::up_steps(&UpReport)` | the router as numbered steps, in place of the plan's lines that say it (devbox shows that; an embedder gets `render::human`, whose lines it reads) |
+| `ui::Ui::measured()` | the style with the terminal's width asked now |
+| `commands::HostCommand`, `HOST_COMMANDS`, `host_command(name)` | the host commands with their help and live title, for an embedder to list the same |
+| `commands::doctor_fix_with`, `ssh_keys_with`, `ssh_host_keys_with` (each with `&mut dyn UpExtras`) | a fix or a key change that runs `up` runs the embedder's |
+| `commands::Failed::retyped(program)`, `render::retyped(text, program)` | `` `devbox …` `` as the owner types it; every public command of `commands` now writes this way |
+| `files::embedder(sys, &Paths)` | the embedder that set the host up (`ssh-host.json`'s command), `None` for devbox |
+| `ssh::let_key_in(sys, &SshOptions, list, key, name, rename)` | letting a key in that keeps the name of one let in already |
+| `sessions::branch_done`, `sessions::in_use` | a branch whose work is merged and holds nothing unsaved; a directory a process works in |
+| `devbox_sync::GONE` | what a sync says of a repository GitHub no longer has |
+| `config::SLEEP_IDLE`, `config::SLEEP_MIN_UP` | the sleep's defaults, 5m and 10m |
+| `inspect::SLEEP_WRITES_WARN` | 100 GiB written by sleeps in a day, past which `status` warns |
+| `sleep::asleep_at`, `sleep::slept_in_a_day`, `time::hh_mm_ss` | when the VM went to sleep; the sleeps of the last day; a time of day |
+| `agents::OPENCODE_PLUGIN`, `agents::opencode_plugin(home)` | the OpenCode plugin that tells devbox when OpenCode works or waits |
 
 **0.9.11** (`devbox pair`, and a ban that never locks the house out). `commands::Keys::Remove` changed from `Remove(which)` to `Remove { which, from }` (`from: None` asks when the key is in both lists, and takes it from both without a terminal); a struct literal of `SshKey` needs `reaches`. Nothing else was removed or changed.
 

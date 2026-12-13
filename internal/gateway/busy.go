@@ -1,7 +1,9 @@
 package gateway
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strconv"
@@ -49,6 +51,21 @@ func (b *busyWatch) reasons() []string {
 		reasons = append(reasons, reason.String())
 	}
 	return reasons
+}
+
+// evidence is why each agent that keeps the VM awake is at work, as `devbox busy` saw it:
+// "claude: its terminal printed 3.1 KB in the last 2 min".
+func (b *busyWatch) evidence() string {
+	if b.last == nil {
+		return ""
+	}
+	var parts []string
+	for _, program := range b.last.Programs {
+		if program.Agent && program.Why != "" && program.keepsAwake() && program.State != "waiting" {
+			parts = append(parts, program.Name+": "+program.Why)
+		}
+	}
+	return strings.Join(parts, "; ")
 }
 
 // askVM runs `devbox busy` in the VM.
@@ -101,6 +118,20 @@ func (g *Gateway) askBusy(ctx context.Context) {
 	}
 }
 
+// checkNow asks the VM what runs now, when it is awake and nothing else is under way, so that
+// the status that follows is not a minute old.
+func (g *Gateway) checkNow(ctx context.Context) {
+	g.mu.Lock()
+	awake := g.vm == VMRunning && g.phase == PhaseIdle
+	if awake {
+		g.vmBusy.askedAt = g.now()
+	}
+	g.mu.Unlock()
+	if awake {
+		g.checkBusy(ctx)
+	}
+}
+
 // checkBusy asks the VM and remembers the answer. It returns whether it is idle for certain.
 func (g *Gateway) checkBusy(ctx context.Context) bool {
 	g.mu.Lock()
@@ -134,14 +165,20 @@ func (g *Gateway) checkBusy(ctx context.Context) bool {
 		g.noteActivity(g.now(), ActivityVMProgram, "in the VM: "+strings.Join(b.reasons(), ", "))
 	}
 	if found != g.found {
-		g.decide(DecisionCheck, found)
+		text := found
+		if evidence := b.evidence(); evidence != "" {
+			text += " (" + evidence + ")"
+		}
+		g.decide(DecisionCheck, text)
 		g.found = found
+	} else {
+		g.sameAgain(DecisionCheck)
 	}
 	g.leftovers(report)
 	if report.SleepRequest != nil {
 		request := *report.SleepRequest
 		request.V = 1
-		go g.askedToSleep(request)
+		go g.askedToSleep(request, true)
 	}
 	if report.Busy {
 		b.idleSince = time.Time{}
@@ -375,5 +412,87 @@ func (g *Gateway) leftovers(report *BusyReport) {
 		}
 		g.leftoversTold[key] = true
 		g.decide(DecisionStopped, "stopped "+left.Name+", left running by a Rex terminal closed at "+at(left.ClosedAt)+"; devbox clean removes what it made")
+	}
+}
+
+// answerVM tells `devbox sleep` in the VM what became of the sleep it asked for at at (Unix
+// ms), and whether it began. An answer that cannot be given leaves the command to say it had
+// none in time.
+func (g *Gateway) answerVM(at int64, text string, began bool) {
+	answer, err := json.Marshal(map[string]any{"at": at, "text": text, "began": began})
+	if err != nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*g.t.ProbeTimeout)
+	defer cancel()
+	if err := g.runInVMWith(ctx, vmAnswer, bytes.NewReader(answer), nil); err != nil {
+		g.log.Info("sleep: the VM was not told the answer to its request", "error", err)
+	}
+}
+
+// heedLoop keeps one `devbox nudge --wait` waiting in the VM while it is awake. Whatever in the
+// VM asks the gateway for something (`devbox sleep`, a program kept or stopped, an agent saying it
+// works or waits, leftovers cleaned) pokes it; the command answers at once, and the gateway asks
+// the VM afresh, as `?fresh=1` does, rather than at its next look. A devbox in the VM older than
+// the poke, or no answer, leaves the look every BusyPoll, which goes on regardless.
+func (g *Gateway) heedLoop(ctx context.Context) {
+	after := ""
+	var unknownAt uint64 // one more than the transitions count at which the VM's devbox did not know the poke
+	for ctx.Err() == nil {
+		g.mu.Lock()
+		awake, at := g.vm == VMRunning && g.phase == PhaseIdle, g.transitions
+		g.mu.Unlock()
+		if !awake || g.sshd.Load() == nil || at+1 == unknownAt {
+			pause(ctx, max(g.t.Probe, g.t.Poll))
+			continue
+		}
+		command := vmNudge + strconv.Itoa(int(g.t.NudgeWait.Seconds()))
+		if after != "" {
+			command += " --after " + after
+		}
+		wait, cancel := context.WithTimeout(ctx, g.t.NudgeWait+2*g.t.ProbeTimeout)
+		// A sleep or wake meanwhile ends the wait: a frozen VM answers nothing, and after the
+		// wake the gateway asks again.
+		go func() {
+			for wait.Err() == nil {
+				pause(wait, g.t.Probe)
+				g.mu.Lock()
+				moved := g.transitions != at
+				g.mu.Unlock()
+				if moved {
+					cancel()
+				}
+			}
+		}()
+		nudged, quiet := "", false
+		err := g.runInVM(wait, command, func(line []byte) {
+			if stamp, ok := strings.CutPrefix(string(line), "nudged "); ok {
+				nudged = stamp
+			}
+			quiet = quiet || string(line) == "quiet"
+		})
+		cancel()
+		var refused *vmError
+		switch {
+		case nudged != "":
+			after = nudged
+			g.checkNow(ctx)
+		case errors.As(err, &refused) && refused.code == 2:
+			// A devbox older than the poke: the next wake brings this release.
+			unknownAt = at + 1
+		case (err != nil || !quiet) && ctx.Err() == nil:
+			// No answer, or not one of the poke's: the look every BusyPoll stays.
+			pause(ctx, max(g.t.BusyPoll, g.t.Poll))
+		}
+	}
+}
+
+// pause waits for d, or until ctx is done.
+func pause(ctx context.Context, d time.Duration) {
+	timer := time.NewTimer(d)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+	case <-timer.C:
 	}
 }

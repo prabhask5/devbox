@@ -103,10 +103,10 @@
       "title": "The developer context is refreshed on a timer"
     },
     {
-      "detail": "yes",
+      "detail": "yes, 2.1.332 (Claude Code)",
       "id": "agent-claude",
       "result": "ok",
-      "title": "claude is installed"
+      "title": "claude runs"
     },
     {
       "detail": "yes",
@@ -115,16 +115,16 @@
       "title": "claude is signed in"
     },
     {
-      "detail": "yes",
+      "detail": "yes, codex-cli 0.174.0",
       "id": "agent-codex",
       "result": "ok",
-      "title": "codex is installed"
+      "title": "codex runs"
     },
     {
-      "detail": "yes",
+      "detail": "yes, 1.4.2",
       "id": "agent-opencode",
       "result": "ok",
-      "title": "opencode is installed"
+      "title": "opencode runs"
     },
     {
       "detail": "gh is signed in",

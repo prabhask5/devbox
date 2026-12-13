@@ -210,6 +210,10 @@ pub fn down(system: &dyn System, options: &DownOptions) -> Result<DownReport, Se
         pass.keep(&paths.secrets(), "the wake password's hash");
         pass.keep(&paths.ntfy(), "where pushes to your phone go");
         pass.keep(&paths.github_token(), "the GitHub token you gave");
+        pass.keep(
+            &crate::kept::file(paths),
+            "every change devbox made here, which `devbox log` shows",
+        );
     }
     Ok(DownReport {
         v: 1,

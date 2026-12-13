@@ -16,6 +16,7 @@ use serde_json::Value;
 use crate::firewall::{self, Manager, Rule};
 use crate::incus::{Devices, Incus};
 use crate::system::{Command, System};
+use crate::talk;
 use crate::{config, password};
 
 mod down;
@@ -288,6 +289,9 @@ pub struct UpOptions {
     pub remove_host_rex: bool,
     /// Only plan: nothing is changed, and nobody is asked anything.
     pub dry_run: bool,
+    /// How the owner types devbox's commands, when a program embeds it (`moi devbox`): what the
+    /// gateway tells a person names it. `commands::up` sets it from its `Front`.
+    pub command: Option<String>,
 }
 
 /// Whoever is asked before a plan is applied. The library never prompts: the `devbox` binary
@@ -298,6 +302,45 @@ pub trait Confirm {
 
     /// Told each step as it starts being applied.
     fn progress(&mut self, _step: &str) {}
+
+    /// Told each change as it is made ([`talk::Change`]): what the plan's line said, where, and
+    /// why. The caller shows it, sums it up at the end and keeps it.
+    fn changed(&mut self, _change: talk::Change) {}
+}
+
+/// Whether `action` changes something (checking that everything works does not).
+fn counts(action: &Action) -> bool {
+    !matches!(action, Action::Verify(_) | Action::Health(_) | Action::GatewayRelease(_))
+}
+
+/// The change an action of `step` made, from the plan's line that said it: `+` made something,
+/// `~` changed it, `-` took it away.
+fn change_of(step: &Step, action: &Action, said: &str) -> talk::Change {
+    let place = match action {
+        Action::VmNtfy(_)
+        | Action::Trust { .. }
+        | Action::SetAside { .. }
+        | Action::Create(_)
+        | Action::Configure { .. }
+        | Action::Provision(_)
+        | Action::Agents(_)
+        | Action::Dotfiles(_)
+        | Action::Metrics(_)
+        | Action::Snapshot(_)
+        | Action::DeleteSnapshot(_) => talk::Place::Devbox,
+        _ => talk::Place::Server,
+    };
+    let why = format!("step {} of the plan, {}", step.number, step.title);
+    let (sign, what) = said
+        .split_once(' ')
+        .filter(|(sign, _)| ["+", "~", "-"].contains(sign))
+        .unwrap_or(("+", said));
+    let change = talk::Change::new(place, what.trim(), why);
+    match sign {
+        "-" => change.before("there"),
+        "~" => change.before("as it was").after("changed"),
+        _ => change.after("done"),
+    }
 }
 
 /// Applies every plan without asking.
@@ -404,11 +447,25 @@ pub struct Step {
     pub lines: Vec<String>,
     #[serde(skip)]
     pub(crate) actions: Vec<Action>,
+    /// The line that says each action, in the same order: what the change it makes is called.
+    #[serde(skip)]
+    pub(crate) said: Vec<String>,
+    /// What the owner does elsewhere for this step, as numbered steps: shown in place of its
+    /// lines that say the same ([`crate::render::up_steps`]).
+    #[serde(skip)]
+    pub(crate) owner: Option<crate::talk::Steps>,
 }
 
 impl Step {
     fn new(number: u8, title: &'static str) -> Self {
-        Self { number, title, lines: Vec::new(), actions: Vec::new() }
+        Self {
+            number,
+            title,
+            lines: Vec::new(),
+            actions: Vec::new(),
+            said: Vec::new(),
+            owner: None,
+        }
     }
 
     fn say(&mut self, line: impl Into<String>) {
@@ -416,7 +473,16 @@ impl Step {
     }
 
     fn act(&mut self, line: impl Into<String>, action: Action) {
-        self.lines.push(line.into());
+        let line = line.into();
+        self.said.push(line.clone());
+        self.lines.push(line);
+        self.actions.push(action);
+    }
+
+    /// An action whose line is already said, or that has none of its own: `said` names its
+    /// change.
+    fn also(&mut self, said: impl Into<String>, action: Action) {
+        self.said.push(said.into());
         self.actions.push(action);
     }
 }
@@ -457,10 +523,10 @@ impl Plan {
     /// How many things the plan changes. Checking that everything works is not a change.
     #[must_use]
     pub fn changes(&self) -> usize {
-        let counted = |action: &&Action| {
-            !matches!(action, Action::Verify(_) | Action::Health(_) | Action::GatewayRelease(_))
-        };
-        self.steps.iter().map(|step| step.actions.iter().filter(counted).count()).sum()
+        self.steps
+            .iter()
+            .map(|step| step.actions.iter().filter(|action| counts(action)).count())
+            .sum()
     }
 }
 
@@ -644,10 +710,35 @@ pub fn up(
         report.outcome = Outcome::Declined;
         return Ok(report);
     }
-    report.unverified =
-        apply(system, &options.paths, &report.plan, &mut |step| confirm.progress(step))?;
+    let confirm = std::cell::RefCell::new(confirm);
+    report.unverified = apply(
+        system,
+        &options.paths,
+        &report.plan,
+        &mut |step| confirm.borrow_mut().progress(step),
+        &mut |change| confirm.borrow_mut().changed(change),
+    )?;
     report.outcome = Outcome::Applied;
     Ok(report)
+}
+
+/// A file the plan writes, the gateway's own when `gateway`.
+fn write_planned(
+    system: &dyn System,
+    paths: &Paths,
+    path: &Path,
+    content: &[u8],
+    (mode, gateway): (u32, bool),
+) -> Result<(), SetupError> {
+    // The VM's SSH host key is known once the VM has been asked for it, which is after the plan
+    // was made: the configs that are written have it.
+    let content = if path == paths.config() || path == paths.gateway_config() {
+        vm::with_host_key(system, paths, content)
+    } else {
+        content.to_vec()
+    };
+    write(system, path, &content, mode)?;
+    if gateway { own(system, &[path.to_path_buf()]) } else { Ok(()) }
 }
 
 /// Does what the plan says, step by step, telling `progress` each step as it starts.
@@ -656,6 +747,7 @@ fn apply(
     paths: &Paths,
     plan: &Plan,
     progress: &mut dyn FnMut(&str),
+    changed: &mut dyn FnMut(talk::Change),
 ) -> Result<Option<String>, SetupError> {
     let mut unverified = None;
     let incus = Incus::new(system, &paths.incus_socket);
@@ -665,19 +757,10 @@ fn apply(
             continue;
         }
         progress(&format!("{:>2}. {}", step.number, step.title));
-        for action in &step.actions {
+        for (n, action) in step.actions.iter().enumerate() {
             let done = match action {
                 Action::Write { path, content, mode, gateway } => {
-                    // The VM's SSH host key is known once the VM has been asked for it, which
-                    // is after the plan was made: the configs that are written have it.
-                    let content = if *path == paths.config() || *path == paths.gateway_config() {
-                        vm::with_host_key(system, paths, content)
-                    } else {
-                        content.clone()
-                    };
-                    write(system, path, &content, *mode).and_then(|()| {
-                        if *gateway { own(system, std::slice::from_ref(path)) } else { Ok(()) }
-                    })
+                    write_planned(system, paths, path, content, (*mode, *gateway))
                 }
                 Action::Own(paths) => own(system, paths),
                 Action::Keygen { path, comment } => keygen(system, path, comment),
@@ -754,6 +837,13 @@ fn apply(
                 }
             };
             done?;
+            if counts(action) {
+                changed(change_of(
+                    step,
+                    action,
+                    step.said.get(n).map_or(step.title, String::as_str),
+                ));
+            }
             // nothing after a failed check runs: the snapshot taken before this run stays the way back
             if unverified.is_some() {
                 return Ok(unverified);

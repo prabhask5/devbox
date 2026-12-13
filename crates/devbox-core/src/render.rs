@@ -45,18 +45,22 @@ pub fn plan(plan: &Plan) -> String {
             let _ = writeln!(out, "    {line}");
         }
     }
-    match plan.changes() {
-        0 => out.push_str("\nEverything is already up to date.\n"),
-        1 => out.push_str("\n1 change.\n"),
-        n => {
-            let _ = writeln!(out, "\n{n} changes.");
-        }
-    }
+    out.push_str(&counted(plan));
     out
 }
 
+/// How many changes a plan makes, after its steps.
+fn counted(plan: &Plan) -> String {
+    match plan.changes() {
+        0 => "\nEverything is already up to date.\n".to_owned(),
+        1 => "\n1 change.\n".to_owned(),
+        n => format!("\n{n} changes.\n"),
+    }
+}
+
 /// What is said of an `up` after its plan: that it was done and how to reach the devbox, or
-/// that nothing was changed.
+/// that nothing was changed. Commands are in backquotes and without `sudo` (devbox raises itself),
+/// so that an embedder writes them as its owner types them ([`retyped`]).
 #[must_use]
 pub fn outcome(report: &UpReport) -> String {
     let mut reach = format!(
@@ -64,10 +68,10 @@ pub fn outcome(report: &UpReport) -> String {
         report.code_host, report.ssh_host
     );
     if !report.plan.repo_sync {
-        reach.push_str("  Repos    not cloned or synced: there is no GitHub token. `sudo devbox up` on a terminal asks for one\n");
+        reach.push_str("  Repos    not cloned or synced: there is no GitHub token. `devbox up` on a terminal asks for one\n");
     }
     reach.push_str(
-        "\n  A phone or a computer   sudo devbox pair   a QR code to scan, or one block to paste: its key goes in by itself\n",
+        "\n  A phone or a computer   `devbox pair`   a QR code to scan, or one block to paste: its key goes in by itself\n",
     );
     reach.push_str(&rex_entries(
         &report.plan.desired.config,
@@ -83,6 +87,16 @@ pub fn outcome(report: &UpReport) -> String {
         }
         Outcome::Applied => format!("\nDone.\n\n{reach}"),
     }
+}
+
+/// `text` with each command in backquotes as the owner types it: `` `devbox pair` `` becomes
+/// `` `moi devbox pair` `` when `program` is `moi devbox`.
+#[must_use]
+pub fn retyped(text: &str, program: &str) -> String {
+    if program == "devbox" {
+        return text.to_owned();
+    }
+    text.replace("`devbox ", &format!("`{program} "))
 }
 
 /// What to type into the Rex app to add the devbox, and the server itself while the host shell
@@ -103,6 +117,31 @@ pub fn rex_entries(config: &serde_json::Value, ssh_host: &str, user: &str) -> St
         );
     }
     out
+}
+
+/// `up`'s report as devbox shows it to its owner: what the owner does elsewhere (the router) as
+/// numbered steps ([`crate::talk::Steps`]) in place of the plan's lines that say it. An embedder
+/// gets [`human`], whose lines it reads (moi puts its own step in place of the router's line).
+#[must_use]
+pub fn up_steps(report: &UpReport) -> String {
+    let mut out = String::new();
+    for step in &report.plan.steps {
+        let _ = writeln!(out, "{:>2}. {}", step.number, step.title);
+        let mut block = step.owner.as_ref();
+        for line in &step.lines {
+            let theirs = step.owner.is_some() && crate::router::is_router_line(line);
+            if !theirs {
+                let _ = writeln!(out, "    {line}");
+            } else if let Some(steps) = block.take() {
+                // the steps stand where the first of their lines stood
+                let text = steps.render(crate::talk::width().saturating_sub(4));
+                for line in text.trim_matches('\n').lines() {
+                    let _ = writeln!(out, "{}", format!("    {line}").trim_end());
+                }
+            }
+        }
+    }
+    format!("{}{out}{}{}", noticed(&report.notices), counted(&report.plan), outcome(report))
 }
 
 impl Report for UpReport {

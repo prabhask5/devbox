@@ -1,8 +1,8 @@
 # SSH
 
 The gateway answers SSH itself, on a TCP port of the host (`ssh.listen` in `gateway.toml`,
-`:2222` by default), and relays every authenticated connection to the VM's sshd. Connecting to a
-sleeping devbox wakes it. Plain OpenSSH is the client: no ProxyCommand, nothing to install. The
+`:2222` by default), and relays every authenticated connection to the VM's sshd. Enter in a
+terminal connected to a sleeping devbox wakes it. Plain OpenSSH is the client: no ProxyCommand, nothing to install. The
 Rex iPhone app connects the same way ([phone.md](phone.md)).
 
 The port is built to face the internet (see below), so your router may forward it.
@@ -80,11 +80,14 @@ With `devbox up --host-shell`, the user name `host` (`ssh host@devbox.<domain>`)
 
 ## Waking
 
-Connecting to a devbox that is awake adds nothing. Connecting to one that sleeps wakes it:
+Connecting to a devbox that is awake adds nothing. Connecting to one that sleeps wakes it only
+when you mean it:
 
-- **A terminal** (`ssh devbox`) shows the wake live, then your shell:
+- **A terminal** (`ssh devbox`) is told so, and Enter wakes it; the wake is shown live, then your
+  shell:
 
   ```
+  devbox is asleep. Press Enter to wake it, or close this.
   devbox is asleep — waking it up (about 10s)
 
     ✓ VM           restored in 9.6s
@@ -93,14 +96,15 @@ Connecting to a devbox that is awake adds nothing. Connecting to one that sleeps
     Ready in 9.8s (restored).
   ```
 
-- **A command without a terminal** (`ssh devbox make`, `scp`, the Rex app) waits and gets nothing
-  but what the VM sends: no line on standard output or standard error, because the Rex app speaks
-  its own protocol over such a channel and one stray byte breaks it. It starts once Rex in the VM
-  answers, together with every other command that was waiting, and waits at most
-  `ssh.wake_timeout` (180 s). If the VM cannot be started, it ends with status 255; the reason is
-  in the gateway's log and on the boot screen.
+- **A command without a terminal** (`ssh devbox make`, `scp`, the Rex app) does not wake it: a
+  client that reconnects by itself looks the same. It waits, and gets nothing but what the VM
+  sends: no line on standard output or standard error, because the Rex app speaks its own protocol
+  over such a channel and one stray byte breaks it. Once the devbox wakes (the editor, Enter in a
+  terminal), it starts as soon as Rex in the VM answers, together with every other command that
+  was waiting. `devbox status --why` records each one held. If the VM cannot be started, it ends
+  with status 255; the reason is in the gateway's log and on the boot screen.
 
-Only an authenticated connection wakes the VM. Putting the devbox to sleep closes its SSH
+Only an authenticated connection can wake the VM. Putting the devbox to sleep closes its SSH
 connections.
 
 ## How it works, and what it means for security

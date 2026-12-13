@@ -44,6 +44,25 @@ pub(super) fn local(listen: &str) -> Option<String> {
     Some(format!("http://{host}:{port}"))
 }
 
+/// The gateway's `/__devbox/status` after it asked the VM what runs now (`?fresh=1`), for a
+/// command that acts on it: its last check can be a minute old. Asked where it listens on this
+/// host; else as [`gateway_status`].
+pub(super) fn gateway_status_fresh(system: &dyn System, config: &Value) -> Option<Value> {
+    local(config["gateway"]["listen"].as_str().unwrap_or_default())
+        .and_then(|base| {
+            let url = format!("{base}/__devbox/status?fresh=1");
+            // The gateway waits for the VM's answer: seconds, more when it is loaded.
+            let curl = Command::new(
+                "curl",
+                ["--silent", "--show-error", "--connect-timeout", "0.05", "--max-time", "20", &url],
+            )
+            .timeout(Duration::from_secs(25));
+            let output = system.run(&curl).ok()?;
+            serde_json::from_slice(&output.stdout).ok()
+        })
+        .or_else(|| gateway_status(system, config))
+}
+
 /// The gateway's `/__devbox/status`, asked where it listens on this host, else publicly.
 pub(super) fn gateway_status(system: &dyn System, config: &Value) -> Option<Value> {
     let code_host = config["hosts"]["code"].as_str().unwrap_or_default();
@@ -114,9 +133,11 @@ pub fn status(system: &dyn System, options: &StatusOptions) -> Result<StatusRepo
     // something in front of it (Cloudflare Access) that lets only the health through. Health
     // itself is asked publicly, because that is what it reports on.
     let gateway = gateway_status(system, &config).unwrap_or(Value::Null);
+    // The routing file only when devbox routes with one: a host that routes otherwise (moi's own
+    // route) may still have the old file's path in its config, which is no longer its route.
     let routing_file = config["routing"]["file"].as_str().unwrap_or_default();
-    let routed = config["routing"]["provider"] != json!("traefik-file")
-        || system.exists(Path::new(routing_file));
+    let file_routes = config["routing"]["provider"] == json!("traefik-file")
+        && system.exists(Path::new(routing_file));
     let record = remembered(system, paths);
     let user = super::vm_user(&config, &record);
     let dotfiles = config["provision"]["dotfiles"].as_str().or(record["dotfiles"].as_str());
@@ -140,13 +161,32 @@ pub fn status(system: &dyn System, options: &StatusOptions) -> Result<StatusRepo
             "idle": gateway["idle"],
             "ssh": gateway["ssh"],
         },
-        "routing": {"provider": config["routing"]["provider"], "file": if routed { json!(routing_file) } else { Value::Null }},
+        "routing": routing_of(&config, file_routes.then_some(routing_file), super::files::embedder(system, paths).as_deref()),
         "sleep": {"idle": config["sleep"]["idle"], "mode": config["sleep"]["mode"]},
         "dotfiles": dotfiles,
         "release": super::update::installed(system, paths),
         "update": super::update::last(system, paths),
         "pool": pool.as_ref().map(crate::pool::Pool::report),
     });
+    // How often the VM slept in the last day, and about how much that wrote: each sleep writes its
+    // memory to the disk, an SSD on most servers.
+    let slept = super::sleep::slept_in_a_day(system, paths);
+    let per_sleep = if config["sleep"]["mode"] == json!("stateful") {
+        pool.as_ref().map_or(0, |pool| pool.sleep)
+    } else {
+        0
+    };
+    report["sleeps"] = json!({"day": slept, "bytesWritten": slept * per_sleep});
+    // What keeps the VM awake, or when it sleeps: the line `status` prints, and its facts.
+    if let Some(text) = awake(&gateway["idle"], config["sleep"]["mode"] == json!("off")) {
+        report["awake"] = json!({
+            "text": text,
+            "sleepsAt": gateway["idle"]["sleepsAt"],
+            "lastActivity": gateway["idle"]["lastActivity"],
+            "running": gateway["idle"]["vmBusy"].as_array().cloned().unwrap_or_default(),
+            "agents": gateway["idle"]["agents"].as_array().cloned().unwrap_or_default(),
+        });
+    }
     // The VM's state in the word every place uses, from a gateway that says it.
     if gateway["state"].is_string() {
         report["gateway"]["state"] = gateway["state"].clone();
@@ -216,6 +256,18 @@ fn vm_files(report: &mut Value, vm: Option<(&Incus, &str, &str)>) {
     if !broken.is_empty() {
         report["brokenHooks"] = Value::Array(broken);
     }
+}
+
+/// `status`'s routing: how the editor's host reaches the gateway; `file` when devbox's routing file
+/// is that, `by` when a program that embeds devbox keeps the route (`moi`).
+fn routing_of(config: &Value, file: Option<&str>, embedder: Option<&str>) -> Value {
+    let mut routing = json!({"provider": config["routing"]["provider"], "file": file});
+    if config["routing"]["provider"] == json!("none")
+        && let Some(by) = embedder
+    {
+        routing["by"] = json!(by);
+    }
+    routing
 }
 
 /// The metrics agent for `status`: asked in a VM that runs (`live`: `None` inside when it could
@@ -424,19 +476,15 @@ pub(crate) fn render_status(status: &Value) -> String {
             ban.address
         );
     }
-    let routing = match status["routing"]["file"].as_str() {
-        Some(file) if !file.is_empty() => file.to_owned(),
+    let routing = match (status["routing"]["file"].as_str(), status["routing"]["by"].as_str()) {
+        (Some(file), _) if !file.is_empty() => file.to_owned(),
+        (_, Some(by)) => format!("{by}'s route"),
         _ if status["routing"]["provider"] == json!("none") => "left to you".to_owned(),
         _ => "the routing file is missing: run `devbox up`".to_owned(),
     };
     let _ = writeln!(out, "  Routing     {routing}");
-    let _ = writeln!(
-        out,
-        "  Sleeps      after {} idle ({})",
-        text(&status["sleep"]["idle"]),
-        text(&status["sleep"]["mode"])
-    );
-    if let Some(awake) = awake(&gateway["idle"], status["sleep"]["mode"] == json!("off")) {
+    let _ = writeln!(out, "  Sleeps      {}", sleeps_line(status));
+    if let Some(awake) = status["awake"]["text"].as_str() {
         let _ = writeln!(out, "  Awake       {awake}");
     }
     leftover_lines(gateway, &mut out);
@@ -493,7 +541,7 @@ fn render_host_shell(shell: &Value, ssh_host: &Value) -> String {
 }
 
 /// Why a VM that is up is not asleep, from the gateway's idle accounting; `None` when it is not up.
-fn awake(idle: &Value, never: bool) -> Option<String> {
+pub(super) fn awake(idle: &Value, never: bool) -> Option<String> {
     let limit = idle["limitMs"].as_u64()?;
     if let Some(silent) = idle["checkFailedMs"].as_u64().filter(|ms| *ms > 0) {
         return Some(format!(
@@ -522,7 +570,26 @@ fn awake(idle: &Value, never: bool) -> Option<String> {
         format!("; waiting for you, which does not keep it awake: {}", waiting.join(", "))
     };
     if !running.is_empty() {
-        return Some(format!("running: {}{waiting}", running.join(", ")));
+        // An agent at work says why: what its hooks said, what it printed, what it runs.
+        let running: Vec<String> = running
+            .iter()
+            .map(|entry| {
+                let why = idle["agents"].as_array().into_iter().flatten().find_map(|agent| {
+                    let named =
+                        format!("{} on {}", text_of(&agent["name"]), text_of(&agent["terminal"]));
+                    (named == *entry && agent["state"] != "waiting")
+                        .then(|| agent["why"].as_str())
+                        .flatten()
+                });
+                why.map_or_else(|| (*entry).to_owned(), |why| format!("{entry} ({why})"))
+            })
+            .collect();
+        let after = if never {
+            String::new()
+        } else {
+            format!("; it sleeps {} min after that stops", limit.div_ceil(60_000))
+        };
+        return Some(format!("running: {}{after}{waiting}", running.join(", ")));
     }
     if never {
         return Some(format!("nothing runs; sleeping is turned off{waiting}"));
@@ -544,6 +611,41 @@ fn awake(idle: &Value, never: bool) -> Option<String> {
     line.push_str(&waiting);
     Some(line)
 }
+
+/// `status`'s Sleeps line: after how long, how, and the last day's sleeps.
+fn sleeps_line(status: &Value) -> String {
+    format!(
+        "after {} idle ({}){}",
+        text_of(&status["sleep"]["idle"]),
+        text_of(&status["sleep"]["mode"]),
+        sleeps_today(&status["sleeps"])
+    )
+}
+
+/// The VM's sleeps of the last day, as `status` adds them to its Sleeps line: how many, about how
+/// much they wrote, and a warning past [`SLEEP_WRITES_WARN`].
+fn sleeps_today(sleeps: &Value) -> String {
+    let day = sleeps["day"].as_u64().unwrap_or(0);
+    if day == 0 {
+        return String::new();
+    }
+    let bytes = sleeps["bytesWritten"].as_u64().unwrap_or(0);
+    let mut line = format!("; {day} in the last day");
+    if bytes > 0 {
+        let _ = write!(line, ", about {} written", crate::pool::gib(bytes));
+    }
+    if bytes > SLEEP_WRITES_WARN {
+        let _ = write!(
+            line,
+            " — ⚠ more than {} a day: each sleep writes the VM's memory to the disk; a longer `--idle` writes less",
+            crate::pool::gib(SLEEP_WRITES_WARN)
+        );
+    }
+    line
+}
+
+/// What the sleeps of a day may write before `status` warns: an SSD wears with what is written.
+pub const SLEEP_WRITES_WARN: u64 = 100 * 1024 * 1024 * 1024;
 
 /// A closed terminal's programs that stop at a time, before they do: a line each in `status`.
 fn leftover_lines(gateway: &Value, out: &mut String) {
@@ -690,7 +792,7 @@ echo "context_timer=$(as systemctl --user is-active devbox-context.timer 2>/dev/
 echo "gateway_key=$(grep -s ' devbox-gateway$' "$h/.ssh/authorized_keys" | tail -n 1 | sed 's/^[^ ]* //; s/ devbox-gateway$//')"
 echo "host_key=$(cut -d' ' -f1,2 /etc/ssh/ssh_host_ed25519_key.pub 2>/dev/null)"
 for a in claude codex opencode; do
-  if as timeout 20 sh -c "$a --version" >/dev/null 2>&1; then echo "agent_$a=yes"
+  if v=$(as timeout 20 sh -c "$a --version" 2>/dev/null); then echo "agent_$a=yes"; echo "version_$a=$(printf '%s\n' "$v" | head -n 1)"
   elif as sh -c "command -v $a" >/dev/null 2>&1; then echo "agent_$a=there, but \`$a --version\` does not run"
   else echo "agent_$a=no"; fi
 done
@@ -1009,7 +1111,12 @@ fn host_checks(
     Some((config, instance))
 }
 
-fn public_checks(system: &dyn System, config: &Value, public: Option<&str>, checks: &mut Checks) {
+fn public_checks(
+    system: &dyn System,
+    (config, paths): (&Value, &Paths),
+    public: Option<&str>,
+    checks: &mut Checks,
+) {
     let (code, ssh) = (
         config["hosts"]["code"].as_str().unwrap_or_default(),
         config["hosts"]["ssh"].as_str().unwrap_or_default(),
@@ -1025,10 +1132,14 @@ fn public_checks(system: &dyn System, config: &Value, public: Option<&str>, chec
             Fix::up("", "writes the route"),
         );
     } else {
+        let by = super::files::embedder(system, paths);
         checks.skip(
             "routing",
             "The editor's host is routed to the gateway",
-            "routing is left to you",
+            &by.map_or_else(
+                || "routing is left to you".to_owned(),
+                |by| format!("the route is {by}'s, which checks it"),
+            ),
         );
     }
     for (id, host) in [("dns-code", code), ("dns-ssh", ssh)] {
@@ -1279,11 +1390,18 @@ fn agent_checks<'a>(
         .filter_map(Value::as_str)
         .collect();
     for agent in installed {
+        // It runs: `<agent> --version` answered, with the version it said.
+        let runs = value(&format!("agent_{agent}")) == "yes";
+        let version = value(&format!("version_{agent}"));
+        let found = match (runs, version.is_empty()) {
+            (true, false) => format!("yes, {version}"),
+            _ => value(&format!("agent_{agent}")).to_owned(),
+        };
         checks.check(
             &format!("agent-{agent}"),
-            &format!("{agent} is installed"),
-            value(&format!("agent_{agent}")) == "yes",
-            value(&format!("agent_{agent}")),
+            &format!("{agent} runs"),
+            runs,
+            &found,
             Fix::up("", "puts it back, and only it"),
         );
         if agent == "claude" && value("agent_claude") == "yes" {
@@ -1859,7 +1977,7 @@ pub fn doctor(system: &dyn System, options: &StatusOptions) -> DoctorReport {
     if let Some((config, instance)) = host_checks(system, paths, &mut checks) {
         firewall_check(system, &config, &mut checks);
         let public = public_address(system);
-        public_checks(system, &config, public.as_deref(), &mut checks);
+        public_checks(system, (&config, paths), public.as_deref(), &mut checks);
         outside_checks(system, paths, &config, public.as_deref(), &mut checks);
         if config["host_shell"].is_object() {
             host_shell_checks(system, paths, &config, &mut checks);

@@ -1,4 +1,14 @@
 {
+  "awake": {
+    "agents": [],
+    "lastActivity": null,
+    "running": [
+      "claude on pts/3",
+      "node vite"
+    ],
+    "sleepsAt": null,
+    "text": "running: claude on pts/3, node vite; it sleeps 15 min after that stops"
+  },
   "domain": "example.com",
   "dotfiles": null,
   "gateway": {
@@ -51,8 +61,12 @@
     "provider": "traefik-file"
   },
   "sleep": {
-    "idle": "15m",
+    "idle": "5m",
     "mode": "stateful"
+  },
+  "sleeps": {
+    "bytesWritten": 0,
+    "day": 0
   },
   "update": null,
   "v": 1,

@@ -97,7 +97,7 @@ func TestMinUpAndModeOffKeepTheVMAwake(t *testing.T) {
 		}
 	})
 	t.Run("mode off", func(t *testing.T) {
-		h := start(t, withFakeClock(), withConfig("[sleep]\nmode = \"off\""))
+		h := start(t, withFakeClock(), withConfig("[sleep]\nidle = \"15m\"\nmin_up = \"5m\"\nmode = \"off\""))
 		h.awake()
 		h.clock.Advance(10 * time.Hour)
 		never(t, "sleeping with sleep.mode = off", h.asleep)
@@ -106,7 +106,7 @@ func TestMinUpAndModeOffKeepTheVMAwake(t *testing.T) {
 		}
 	})
 	t.Run("mode shutdown", func(t *testing.T) {
-		h := start(t, withFakeClock(), withConfig("[sleep]\nmode = \"shutdown\""))
+		h := start(t, withFakeClock(), withConfig("[sleep]\nidle = \"15m\"\nmin_up = \"5m\"\nmode = \"shutdown\""))
 		h.awake()
 		h.clock.Advance(16 * time.Minute)
 		eventually(t, "the VM to be shut down", h.asleep)
@@ -143,7 +143,7 @@ func TestAFailedStatefulStopFallsBackToACleanShutdown(t *testing.T) {
 
 func TestAFailedStopIsAHealthProblemForAnHour(t *testing.T) {
 	// An idle limit beyond the hour, so that no sleep of its own fails again meanwhile.
-	h := start(t, withFakeClock(), withConfig("[sleep]\nidle = \"2h\""))
+	h := start(t, withFakeClock(), withConfig("[sleep]\nmin_up = \"5m\"\nidle = \"2h\""))
 	h.awake()
 	h.incus.Fail(incusfake.FailStop, "Instance is busy running a backup")
 	<-h.gw.Sleep("test", false)
@@ -212,7 +212,7 @@ func TestProxiedRequestsCountAsActivityExceptStreamsAndHealthChecks(t *testing.T
 }
 
 func TestWebSocketTrafficCountsAsActivityOnlyAboveTheThreshold(t *testing.T) {
-	h := start(t, withFakeClock(), withConfig("[sleep]\nactivity_bytes_per_min = 4096"))
+	h := start(t, withFakeClock(), withConfig("[sleep]\nidle = \"15m\"\nmin_up = \"5m\"\nactivity_bytes_per_min = 4096"))
 	h.awake()
 	socket, code := h.dialWS(codeHost, "/ws", "Cookie: "+signedCookie(t, h.clock.Now().Add(24*time.Hour)))
 	if code != 101 {
@@ -227,6 +227,13 @@ func TestWebSocketTrafficCountsAsActivityOnlyAboveTheThreshold(t *testing.T) {
 		time.Sleep(50 * time.Millisecond) // more than one activity bucket apart
 	}
 	eventually(t, "the idle report", func() bool { return gatewayIdle() == 14*60000 })
+	// A tab opening its socket again (after a wake, on a phone back in signal) is not activity.
+	again, code := h.dialWS(codeHost, "/ws", "Cookie: "+signedCookie(t, h.clock.Now().Add(24*time.Hour)))
+	if code != 101 {
+		t.Fatal(code)
+	}
+	again.echo(t, "ping")
+	never(t, "a socket opened again to count as activity", func() bool { return gatewayIdle() != 14*60000 })
 
 	// Typing and pasting: more than the threshold within a minute is.
 	socket.echo(t, strings.Repeat("x", 5000))
@@ -298,5 +305,34 @@ func TestAManualStartIsNoticedAndGetsAFullIdlePeriod(t *testing.T) {
 	eventually(t, "the odd state to be noticed", func() bool { return h.status().VM == gateway.VMError })
 	if health := h.health(); !reflect.DeepEqual(health.Problems, []string{`VM is in state "Frozen"`}) {
 		t.Errorf("health: %+v", health)
+	}
+}
+
+// Seen on a real server: an editor tab nobody used restarted the countdown with "17603 bytes in
+// a minute". VS Code's remote protocol keeps itself alive by itself, with frames of 13 bytes;
+// only messages with something in them, as typing sends, count.
+func TestAnEditorTabsOwnKeepAlivesAreNotActivityHoweverMany(t *testing.T) {
+	h := start(t, withFakeClock(), withConfig("[sleep]\nidle = \"15m\"\nmin_up = \"5m\"\nactivity_bytes_per_min = 4096"))
+	h.awake()
+	socket, code := h.dialWS(codeHost, "/ws", "Cookie: "+signedCookie(t, h.clock.Now().Add(24*time.Hour)))
+	if code != 101 {
+		t.Fatal(code)
+	}
+	gatewayIdle := func() int { return h.status().Idle.GatewayIdleMs }
+	h.clock.Advance(10 * time.Minute)
+	// 13 bytes 400 times: 5200 bytes in a minute, above the threshold, and none of it typed.
+	for range 400 {
+		socket.echo(t, "0123456789abc")
+	}
+	time.Sleep(100 * time.Millisecond) // more than one activity bucket
+	eventually(t, "the idle report", func() bool { return gatewayIdle() == 10*60000 })
+
+	// Typing: messages with something in them.
+	for range 30 {
+		socket.echo(t, strings.Repeat("k", 200))
+	}
+	eventually(t, "typing to count as activity", func() bool { return gatewayIdle() == 0 })
+	if cause := h.status().Idle.LastActivity; cause == nil || !strings.Contains(cause.Detail, "6000 bytes") {
+		t.Errorf("the cause: %+v", cause)
 	}
 }

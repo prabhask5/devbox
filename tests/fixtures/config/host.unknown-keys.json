@@ -32,7 +32,7 @@
   "sleep": {
     "activity_bytes_per_min": 4096,
     "idle": "20m",
-    "min_up": "5m",
+    "min_up": "10m",
     "mode": "stateful"
   },
   "version": 1,

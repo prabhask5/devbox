@@ -34,10 +34,11 @@ After every wake, and every hour the VM is awake (a timer that does not count th
    | behind, with uncommitted changes | they are set aside, the branch is updated, and they are put back, staged changes still staged: `updated` |
    | your commits or your uncommitted changes conflict with upstream | everything is put back: `conflict`, "left exactly as it was" |
    | a merge, rebase, cherry-pick or revert is in progress; detached HEAD; no upstream | not touched: `skipped` |
-   | the repository is not on GitHub any more ("Repository not found", and GitHub's list of your repositories does not name it: deleted, or out of your key's reach) | not touched: `skipped` |
+   | the repository is not on GitHub any more ("Repository not found", and GitHub's list of your repositories does not name it: deleted, or moved out of your key's reach) | not touched: `skipped`, saying the copy here is the only one; `devbox sync` at a terminal asks whether to move it, whole, to `~/archive`, with the `mv` that puts it back |
    | "Repository not found", but GitHub's list could not be had (its API limit used up, for one) | not touched: `skipped`, "whether it is still on GitHub is not known", with why |
-   | a worktree of a session whose pull request was merged on GitHub (a squash merge included) | not touched: `skipped`, "merged on GitHub, ready to go: `devbox clean --worktrees`" |
-   | the branch is gone from GitHub (its pull request merged, or the branch deleted) | not touched: `skipped`, with the command that goes back to the default branch |
+   | a worktree of a session whose pull request was merged on GitHub (a squash merge included), with nothing in it that is only there | removed with its branch when no program works in it: `updated`, with the `git worktree add` that puts it back; `skipped` while a program works in it |
+   | the branch is gone from GitHub and its work is merged, with nothing in the checkout that is only there | switched to the default branch, which is brought up to date: `updated`, with the `git switch` that goes back; the branch stays |
+   | the branch is gone from GitHub and its work is not merged | not touched: `skipped`, left on it with its commits |
    | the fetch failed otherwise | not touched: `error` |
 
    Other local branches that are strictly behind their upstream are fast-forwarded too, without checking them out.

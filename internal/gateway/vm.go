@@ -26,6 +26,10 @@ const (
 	vmBusy     = vmDevbox + " busy --json"
 	vmAwake    = vmDevbox + " awake "
 	vmMaintain = vmDevbox + " maintain --json"
+	// vmNudge waits in the VM for whatever there asks the gateway for something; vmAnswer tells
+	// `devbox sleep` in the VM what became of its request (crates/devbox-cli/src/nudge.rs).
+	vmNudge  = vmDevbox + " nudge --wait "
+	vmAnswer = vmDevbox + " nudge --answer"
 	// vmTighten asks the VM to hold what its sessions share to half its limits: the pool is
 	// nearly full. Its output is for the log only.
 	vmTighten = vmDevbox + " clean --auto --tight"
@@ -191,6 +195,7 @@ type Program struct {
 	Started     []string `json:"started"` // for an agent waiting: what it started that runs on
 	State       string   `json:"state"`   // for an agent: "working" or "waiting"; "" from an older devbox
 	Terminal    string   `json:"terminal"`
+	Why         string   `json:"why"` // for an agent: why it is at work or waits, as `devbox busy` saw it
 }
 
 // working reports whether the program is an agent that is not waiting for its owner.

@@ -250,6 +250,17 @@ func clientConfig(hostname, port, dir string, multiplex bool) string {
 	return config
 }
 
+// wakeFromTerminal wakes the sleeping devbox as its owner does: Enter in a terminal that
+// `ssh devbox` opened.
+func (e *env) wakeFromTerminal() {
+	e.t.Helper()
+	cmd := exec.Command("ssh", "-F", e.sshConfig, "-tt", "devbox", "true")
+	cmd.Stdin = strings.NewReader("\r")
+	if out, err := cmd.CombinedOutput(); err != nil || !strings.Contains(string(out), "Press Enter to wake it") {
+		e.t.Fatalf("the wake from a terminal: %q, %v", out, err)
+	}
+}
+
 // ssh runs `ssh devbox` with args from the host.
 func (e *env) ssh(stdin string, args ...string) (stdout, stderr string, code int) {
 	cmd := exec.Command("ssh", append([]string{"-F", e.sshConfig, "devbox"}, args...)...)
@@ -282,6 +293,9 @@ func (e *env) status() gateway.Status {
 // sleep puts the VM to sleep and waits until its container is paused.
 func (e *env) sleep() {
 	e.t.Helper()
+	// A wake still finishing calls a sleep off (a command goes through once Rex answers, before
+	// the wake's last phases): wait for it first, as a person would.
+	waitFor(e.t, "the wake to finish", 30*time.Second, func() bool { return e.status().Phase != gateway.PhaseWaking })
 	<-e.gw.Sleep("test", false)
 	waitFor(e.t, "the VM to sleep", 30*time.Second, func() bool {
 		status, _ := e.incus.Instance("devbox")
@@ -337,10 +351,29 @@ func TestOpenSSHThroughTheGatewayToARealSSHD(t *testing.T) {
 		t.Errorf("a terminal: %q, %v", out, err)
 	}
 
-	// Asleep: the command waits for the wake and gets nothing but what the VM sends.
+	// Asleep: a command without a terminal does not wake it, waits, and once a terminal's
+	// Enter wakes it gets nothing but what the VM sends.
 	e.sleep()
-	if stdout, stderr, code := e.ssh("", "echo woken"); stdout != "woken\n" || stderr != "" || code != 0 {
-		t.Errorf("a sleeping VM: stdout %q, stderr %q, exit %d", stdout, stderr, code)
+	type result struct {
+		stdout, stderr string
+		code           int
+	}
+	done := make(chan result, 1)
+	go func() {
+		stdout, stderr, code := e.ssh("", "echo woken")
+		done <- result{stdout, stderr, code}
+	}()
+	select {
+	case got := <-done:
+		t.Fatalf("a command without a terminal went through a sleeping VM: %+v", got)
+	case <-time.After(3 * time.Second):
+	}
+	if status, _ := e.incus.Instance("devbox"); status == "Running" {
+		t.Errorf("a command without a terminal woke the VM")
+	}
+	e.wakeFromTerminal()
+	if got := <-done; got.stdout != "woken\n" || got.stderr != "" || got.code != 0 {
+		t.Errorf("a sleeping VM: stdout %q, stderr %q, exit %d", got.stdout, got.stderr, got.code)
 	}
 	if status, _ := e.incus.Instance("devbox"); status != "Running" {
 		t.Errorf("after the wake Incus says %s", status)
@@ -359,10 +392,23 @@ func TestTheRealRexClientThroughTheGatewayAcrossAWake(t *testing.T) {
 		t.Fatalf("rex session ls on an awake VM: %q, %v", out, err)
 	}
 
-	// Asleep: the first command wakes it and goes through once Rex answers.
+	// Asleep: the app's command waits, held, until a terminal's Enter wakes the VM, and goes
+	// through once Rex answers.
 	e.sleep()
 	began := time.Now()
-	id, err := e.rex("new", "--", "sleep", "3600")
+	type answer struct {
+		id  string
+		err error
+	}
+	done := make(chan answer, 1)
+	go func() {
+		id, err := e.rex("new", "--", "sleep", "3600")
+		done <- answer{id, err}
+	}()
+	time.Sleep(2 * time.Second)
+	e.wakeFromTerminal()
+	got := <-done
+	id, err := got.id, got.err
 	if err != nil || strings.TrimSpace(id) == "" {
 		t.Fatalf("rex new on a sleeping VM: %q, %v", id, err)
 	}
@@ -375,6 +421,7 @@ func TestTheRealRexClientThroughTheGatewayAcrossAWake(t *testing.T) {
 	// The session lives on through another sleep, as the VM's memory does.
 	e.sleep()
 	made := strings.TrimSpace(id)
+	e.wakeFromTerminal()
 	out, err := e.rex("session", "ls")
 	if err != nil || !strings.Contains(out, made[len(made)-6:]) { // listed by its last six digits
 		t.Errorf("after another sleep: %q, %v (made %q)", out, err, id)
