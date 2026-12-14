@@ -1019,6 +1019,9 @@ fn vm_status(
             },
             "rex_server": rex_answers,
         });
+        if let Some((total, free)) = devbox_core::sessions::disk(system) {
+            value["disk"] = serde_json::json!({"total": total, "free": free});
+        }
         add_cleanup(&mut value, (sync_error.as_deref(), sync_ok_at), cleanup.as_ref(), &ready);
         leftovers::into_json(&mut value, &stopping, Vec::new());
         add_dotfiles(&mut value, &dotfiles);
@@ -1038,6 +1041,11 @@ fn vm_status(
     });
     let _ = writeln!(text, "  rex           {rex}");
     let _ = writeln!(text, "  code-server   {}", package("code-server").unwrap_or_else(none));
+    if let Some(line) =
+        devbox_core::sessions::disk(system).map(|(t, f)| devbox_core::sessions::disk_line(t, f))
+    {
+        let _ = writeln!(text, "  disk          {line}");
+    }
     let sync_line = match synced {
         None => "never".to_owned(),
         Some(secs) => {
@@ -1335,6 +1343,12 @@ fn busy(
         let mut problems = devbox_core::sessions::problems(system, &home(system));
         problems
             .extend(wake::sync_problem(system, &devbox_sync::Options::from_env(system).state_dir));
+        // The VM's own disk: the gateway shows it in the host's `status`, and it is a problem
+        // from 85% (on 2026-12-14 build output filled it to 100% and nothing said so).
+        if let Some((total, free)) = devbox_core::sessions::disk(system) {
+            answer["disk"] = serde_json::json!({"total": total, "free": free});
+            problems.extend(devbox_core::sessions::disk_problem(total, free));
+        }
         if !problems.is_empty() {
             answer["problems"] = serde_json::json!(problems);
         }

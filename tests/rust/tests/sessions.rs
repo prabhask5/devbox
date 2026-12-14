@@ -676,3 +676,83 @@ fn only_worktrees_whose_work_is_elsewhere_are_offered_and_none_goes_without_aski
     }
     assert!(sb.git(&repo, &["stash", "list"]).contains("stashed"));
 }
+
+/// Build output in `~/code` is held under a limit (on 2026-12-14 Rust's `target` folders filled
+/// the VM's 58 GB disk and nothing said so): what was built least recently goes first, never
+/// that of a repository a program runs in, and never a folder git tracks.
+#[test]
+fn build_output_is_held_under_its_limit_and_what_runs_keeps_its_own() {
+    let mut vm = Vm::new();
+    let old = vm.sandbox.repository("old");
+    let busy = vm.sandbox.repository("busy");
+    let shipped = vm.sandbox.repository("shipped");
+    put(&old.join("target/debug/big"), 3 * MIB);
+    put(&busy.join("node_modules/pkg/index.js"), 2 * MIB);
+    // A `dist` that git tracks is source, not output.
+    put(&shipped.join("dist/app.js"), MIB);
+    vm.sandbox.git(&shipped, &["add", "dist"]);
+    vm.sandbox.git(&shipped, &["commit", "--quiet", "-m", "dist"]);
+    // The older build is older by its files' times.
+    let past = std::time::SystemTime::now() - Duration::from_secs(86_400 * 3);
+    std::fs::File::options()
+        .write(true)
+        .open(old.join("target/debug/big"))
+        .unwrap()
+        .set_modified(past)
+        .unwrap();
+    // A program (an agent, a shell, a server) runs in `busy`.
+    let proc = vm.root("proc");
+    std::fs::create_dir_all(proc.join("4242")).unwrap();
+    std::os::unix::fs::symlink(&busy, proc.join("4242/cwd")).unwrap();
+    vm.sandbox.set_env("DEVBOX_PROC", &proc.display().to_string());
+
+    let found = sessions::build_outputs(&vm.sandbox.system, &vm.home("code"));
+    let names: Vec<String> = found.iter().map(|(p, _, _)| p.display().to_string()).collect();
+    assert_eq!(
+        names,
+        [busy.join("node_modules").display().to_string(), old.join("target").display().to_string()],
+        "a tracked dist is not output"
+    );
+
+    let mut limits = settings();
+    limits.builds_gib = Some(0);
+    let report = sessions::clean(&vm.sandbox.system, &vm.options(false, limits));
+    let builds = report.caps.iter().find(|c| c.name == "builds").unwrap();
+    assert!(!old.join("target").exists(), "the least recent build went: {builds:?}");
+    assert!(busy.join("node_modules/pkg/index.js").exists(), "a program runs in it");
+    assert!(shipped.join("dist/app.js").exists());
+    assert_eq!(builds.skipped.as_deref(), Some("a program runs in busy"));
+    assert_eq!(builds.items.len(), 1);
+    assert!(builds.pruned >= 3 * MIB as u64, "{builds:?}");
+    let text = report.human();
+    assert!(
+        text.contains(&format!("  removed {}", old.join("target").display()))
+            && text.contains("the next build makes it again"),
+        "{text}"
+    );
+}
+
+/// The VM's own disk is a health problem from 85%, said in one line the same way in the VM's
+/// `status` and the host's.
+#[test]
+fn a_nearly_full_vm_disk_is_a_problem_with_what_to_do() {
+    const GIB: u64 = 1 << 30;
+    assert_eq!(sessions::percent_used(100 * GIB, 15 * GIB), 85);
+    // 99.2% is never rounded down to a disk that looks fine.
+    assert_eq!(sessions::percent_used(1000, 8), 100);
+    assert_eq!(sessions::disk_problem(100 * GIB, 16 * GIB), None);
+    assert_eq!(
+        sessions::disk_problem(58 * GIB, GIB / 2).as_deref(),
+        Some(
+            "VM's disk is 100% full: 0.5 GiB free of 58.0 GiB; `devbox clean` in the VM shows what takes it"
+        )
+    );
+    assert_eq!(
+        sessions::disk_line(58 * GIB, 32 * GIB),
+        "26.0 GiB used of 58.0 GiB (45%), 32.0 GiB free"
+    );
+    assert!(
+        sessions::disk_line(58 * GIB, 4 * GIB)
+            .ends_with(" ✗ nearly full: `devbox clean` in the VM frees build output and caches")
+    );
+}

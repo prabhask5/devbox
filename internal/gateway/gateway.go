@@ -175,6 +175,8 @@ type Gateway struct {
 	sleepAsked  *sleepAsk  // a sleep `devbox sleep` asked for, until it is done
 	// What was said of a closed terminal's leftovers: "warn <id>" and "stopped <id>".
 	leftoversTold map[string]bool
+	vmDisk        *VMDiskSeen // the VM's own disk, as it last said
+	vmDiskTold    bool        // the phone was told it is nearly full, and it has not been below vmDiskProblem since
 }
 
 // view is the part of the state the proxy needs for every request.

@@ -461,6 +461,15 @@ pub(crate) fn render_status(status: &Value) -> String {
     let mut out = format!("devbox — {}\n\n", text(&status["domain"]));
     let _ = writeln!(out, "  VM          {}: {state}, {}", text(&vm["name"]), text(&vm["address"]));
     let _ = writeln!(out, "  Storage     {}", render_pool(&status["pool"]));
+    if let (Some(total), Some(free)) =
+        (gateway["vmDisk"]["total"].as_u64(), gateway["vmDisk"]["free"].as_u64())
+    {
+        let mut line = crate::sessions::disk_line(total, free);
+        if let Some(at) = gateway["vmDisk"]["at"].as_i64() {
+            let _ = write!(line, " (the VM said at {} UTC)", time::hh_mm(at / 1000));
+        }
+        let _ = writeln!(out, "  VM's disk   {line}");
+    }
     let version = gateway["version"].as_str().unwrap_or("unknown");
     let _ = writeln!(out, "  Gateway     version {version}");
     let mut release =
