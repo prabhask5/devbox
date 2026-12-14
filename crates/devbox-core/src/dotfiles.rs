@@ -60,6 +60,17 @@ pub fn kept_lines(text: &str) -> Vec<String> {
         .collect()
 }
 
+/// What syncs kept from `~/dotfiles`, in one line for `status` on the host and in the VM: the
+/// latest, and how many more there are (each is one more of the same); `None` when none.
+#[must_use]
+pub fn kept_summary<S: AsRef<str>>(kept: &[S]) -> Option<String> {
+    let latest = kept.last()?.as_ref();
+    Some(match kept.len() {
+        1 => latest.to_owned(),
+        n => format!("{n} kept in the last 30 days; the latest: {latest}"),
+    })
+}
+
 /// The SHA-256 of the install script as `devbox up` last ran it (`dotfiles.sh` writes it).
 pub const INSTALL_RECORD: &str = ".local/state/devbox/dotfiles-install";
 

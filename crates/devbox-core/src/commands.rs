@@ -1237,17 +1237,28 @@ fn status_here(front: &Front<'_>, json: bool, out: &mut dyn Write) -> Result<Don
 /// # Errors
 ///
 /// None today; the signature matches the other commands.
-pub fn status_why(front: &Front<'_>, json: bool, out: &mut dyn Write) -> Result<Done, Failed> {
-    typed(front, out, |out| status_why_here(front, json, out))
+pub fn status_why(
+    front: &Front<'_>,
+    json: bool,
+    all: bool,
+    out: &mut dyn Write,
+) -> Result<Done, Failed> {
+    typed(front, out, |out| status_why_here(front, json, all, out))
 }
 
 #[allow(clippy::unnecessary_wraps)] // the shape `typed` takes
-fn status_why_here(front: &Front<'_>, json: bool, out: &mut dyn Write) -> Result<Done, Failed> {
+fn status_why_here(
+    front: &Front<'_>,
+    json: bool,
+    all: bool,
+    out: &mut dyn Write,
+) -> Result<Done, Failed> {
     let why = setup::sleep::why(front.system, &paths(front));
     let text = if json {
         format!("{why:#}\n")
     } else {
-        ui::current().highlight(&setup::sleep::render_why(&why))
+        let zone = crate::zone::Zone::load(front.system);
+        ui::current().highlight(&setup::sleep::render_why(&why, &zone, all))
     };
     let _ = write!(out, "{text}");
     Ok(Done::NOTHING)

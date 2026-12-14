@@ -1304,7 +1304,35 @@ fn codexs_daemon_is_part_of_codex_and_never_keeps_the_vm_awake_by_itself() {
     assert!(
         programs
             .iter()
-            .any(|p| p["why"] == "Codex's daemon, left after it ended: it does not keep the VM awake"),
+            .any(|p| p["why"]
+                == "Codex's daemon, left after it ended: it does not keep the VM awake"),
         "{found}"
     );
+}
+
+/// Z of QA pass 3: `devbox awake` said "Nothing keeps the VM awake: idle for 0s" while the owner
+/// typed, and not when it sleeps. The gateway says when (`busy --sleeps-at`, with its floor after a
+/// wake), and `awake` and `status` in the VM say it as the host's `status` does, in local time.
+#[test]
+fn awake_says_when_the_vm_sleeps_as_the_gateway_said() {
+    let system = vm();
+    terminal(&system, 0, 1000, None);
+    system.set_now(UNIX_EPOCH + Duration::from_secs(1_790_000_000));
+    let at = 1_790_000_000 + 5 * 60;
+    let (mut out, mut err) = (Vec::new(), Vec::new());
+    let args = ["devbox", "busy", "--json", "--idle-secs", "300", "--sleeps-at", &at.to_string()];
+    assert_eq!(devbox_cli::run_on(&system, args, &mut out, &mut err), ExitCode::SUCCESS);
+    let (_, said) = awake(&system, &[]);
+    assert_eq!(
+        said,
+        "Nothing keeps the VM awake: it sleeps at 14:18 UTC (in 5 min), unless you type, an agent works or a program runs\n"
+    );
+    // Without a word from the gateway (sleep is off, or an older gateway): how long it is idle.
+    let (mut out, mut err) = (Vec::new(), Vec::new());
+    assert_eq!(
+        devbox_cli::run_on(&system, ["devbox", "busy", "--json"], &mut out, &mut err),
+        ExitCode::SUCCESS
+    );
+    let (_, said) = awake(&system, &[]);
+    assert!(said.starts_with("Nothing keeps the VM awake: idle for "), "{said}");
 }

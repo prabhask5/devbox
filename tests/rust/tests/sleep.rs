@@ -271,7 +271,7 @@ fn devbox(system: &FakeSystem, args: &[&str]) -> (ExitCode, String, String) {
 }
 
 /// `status --why` begins with what keeps the VM awake now, then what the gateway decided in the
-/// last day, oldest first, read from the file the gateway writes: its shape is the shared fixture,
+/// last day, newest first and in local time (QA pass 3 read last night's with `| head`), read from the file the gateway writes: its shape is the shared fixture,
 /// which the gateway's tests hold too. (On a real server `--why` read another shape, and said the
 /// gateway had decided nothing in a day it had decided all day.)
 #[test]
@@ -290,11 +290,11 @@ fn status_why_says_what_keeps_the_vm_awake_now_and_the_days_decisions() {
     assert_eq!(
         out,
         "Now: awake, running: claude on pts/0 (its terminal printed 3.1 KB in the last 2 min); it sleeps 15 min after that stops\n\n\
-         What the gateway decided about sleep and waking, the last 24 hours (UTC):\n\
-         \x20 14:13  started    the gateway started and found the VM awake\n\
-         \x20 14:13  check      keeps the VM awake: claude on pts/0 (claude: its terminal printed 3.1 KB in the last 2 min) — found 40 times, until 14:23 UTC\n\
-         \x20 14:23  check      nothing keeps the VM awake\n\
-         \x20 14:28  sleep      idle for 5m0s: going to sleep\n"
+         What the gateway decided about sleep and waking, newest first:\n\
+         \x20 14:28 UTC  sleep      idle for 5m0s: going to sleep\n\
+         \x20 14:23 UTC  check      nothing keeps the VM awake\n\
+         \x20 14:13 UTC  check      keeps the VM awake: claude on pts/0 (claude: its terminal printed 3.1 KB in the last 2 min) — found 40 times, until 14:23 UTC\n\
+         \x20 14:13 UTC  started    the gateway started and found the VM awake\n"
     );
     let (_, json, _) = devbox(&system, &["status", "--why", "--json"]);
     let json: Value = serde_json::from_str(&json).unwrap();
@@ -328,4 +328,29 @@ fn status_counts_the_days_sleeps_and_what_they_wrote() {
     let json: Value = serde_json::from_str(&json).unwrap();
     assert_eq!(json["sleeps"]["day"], 30);
     assert!(json["sleeps"]["bytesWritten"].as_u64().unwrap() > 100 << 30, "{json}");
+}
+
+/// Without `--all`, `status --why` shows the latest 15 decisions and says how many are earlier.
+#[test]
+fn status_why_shows_the_latest_and_all_of_them_with_all() {
+    let system = set_up();
+    let _read = gateway(&system, idle_with(&[], &json!([])), None);
+    let decisions: Vec<Value> = (0..20_u64)
+        .map(|n| json!({"at": (NOW + n * 60) * 1000, "kind": "check", "text": format!("look {n}")}))
+        .collect();
+    system.put("/var/lib/devbox/gateway/decisions.json", Value::from(decisions).to_string());
+    system.set_now(UNIX_EPOCH + Duration::from_secs(NOW + 1300));
+    let (_, out, _) = devbox(&system, &["status", "--why"]);
+    let looks: Vec<&str> = out.lines().filter(|l| l.contains("look ")).collect();
+    assert_eq!(looks.len(), 15, "{out}");
+    assert!(looks[0].ends_with("look 19") && looks[14].ends_with("look 5"), "{out}");
+    assert!(
+        out.ends_with(
+            "  … and 5 earlier in the last 24 hours: `devbox status --why --all` shows them\n"
+        ),
+        "{out}"
+    );
+    let (_, all, _) = devbox(&system, &["status", "--why", "--all"]);
+    assert_eq!(all.lines().filter(|l| l.contains("look ")).count(), 20, "{all}");
+    assert!(!all.contains("earlier"), "{all}");
 }

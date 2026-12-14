@@ -132,7 +132,9 @@ fn what_a_sync_kept_from_the_dotfiles_is_named_with_its_command() {
     );
     let several = status(&system);
     assert!(
-        several.ends_with(&format!("  dotfiles      {latest} (2 more in the last 30 days)\n")),
+        several.ends_with(&format!(
+            "  dotfiles      3 kept in the last 30 days; the latest: {latest}\n"
+        )),
         "{several}"
     );
     let (mut json, mut err) = (Vec::new(), Vec::new());

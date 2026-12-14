@@ -83,6 +83,9 @@ enum Command {
         /// with the reason for each
         #[arg(long)]
         why: bool,
+        /// With --why: every decision of the last 24 hours, not only the latest
+        #[arg(long, requires = "why")]
+        all: bool,
     },
     /// Put the VM to sleep now, its memory saved; the editor or Rex wakes it
     Sleep {
@@ -160,6 +163,10 @@ enum Command {
         /// which it passes, and which the VM's other commands then use
         #[arg(long, value_name = "SECONDS", hide = true)]
         idle_secs: Option<u64>,
+        /// When the gateway puts the VM to sleep if nothing changes, in Unix seconds, which
+        /// `devbox awake` and `status` in the VM then say
+        #[arg(long, value_name = "UNIX_SECONDS", hide = true)]
+        sleeps_at: Option<i64>,
     },
     /// In the VM: what keeps it awake, and how to end it
     Awake {
@@ -1073,7 +1080,7 @@ fn vm_status(
     let awake = if found.busy {
         found.human().lines().map(|l| l.trim_start_matches("busy: ")).collect::<Vec<_>>().join("; ")
     } else {
-        found.human().trim_end().to_owned()
+        format!("nothing keeps it awake: {}", idle_sentence(system, &state_dir, &found).trim_end())
     };
     let _ = writeln!(text, "  activity      {awake}");
     for line in leftovers::human(&stopping).lines() {
@@ -1168,13 +1175,9 @@ fn dotfiles_lines(state: &DotfilesState) -> String {
         let _ = writeln!(text, "  dotfiles      ✗ {first}{more}: devbox dotfiles check");
     }
     // The latest of what syncs kept, and how many there are: each is one more of the same.
-    if let Some(latest) = state.kept.last() {
+    if let Some(line) = devbox_core::dotfiles::kept_summary(&state.kept) {
         let label = if problems.is_empty() { "dotfiles" } else { "" };
-        let more = match state.kept.len() {
-            1 => String::new(),
-            n => format!(" ({} more in the last 30 days)", n - 1),
-        };
-        let _ = writeln!(text, "  {label:<14}{latest}{more}");
+        let _ = writeln!(text, "  {label:<14}{line}");
     }
     text
 }
@@ -1296,6 +1299,49 @@ fn busy_options(system: &dyn System, idle: devbox_core::config::DotfilesIdle) ->
     }
 }
 
+/// Where the VM keeps when the gateway puts it to sleep if nothing changes (Unix seconds), as
+/// `devbox busy --sleeps-at` last said; absent when the gateway did not say (sleep is off, or
+/// something keeps the VM awake).
+const SLEEPS_AT_FILE: &str = "sleeps-at";
+
+/// Keeps what the gateway said of when the VM sleeps, for `awake` and `status` in the VM.
+fn keep_sleeps_at(system: &dyn System, state_dir: &std::path::Path, at: Option<i64>) {
+    let path = state_dir.join(SLEEPS_AT_FILE);
+    match at {
+        Some(at) => {
+            let _ = system.create_dir_all(state_dir, 0o755);
+            let _ = system.write(&path, format!("{at}\n").as_bytes(), 0o644);
+        }
+        None => {
+            let _ = system.remove_file(&path);
+        }
+    }
+}
+
+/// What the VM says when nothing keeps it awake, the same in `awake` and `status`: when it sleeps,
+/// as the gateway last said, in local time; or, without that, how long it has been idle.
+#[must_use]
+pub fn idle_sentence(
+    system: &dyn System,
+    state_dir: &std::path::Path,
+    found: &busy::Busy,
+) -> String {
+    let now = i64::try_from(unix_now(system)).unwrap_or(0);
+    let at = system
+        .read(&state_dir.join(SLEEPS_AT_FILE))
+        .ok()
+        .and_then(|data| String::from_utf8_lossy(&data).trim().parse::<i64>().ok())
+        .filter(|at| *at >= now);
+    match at {
+        Some(at) => {
+            let minutes = u64::try_from(at - now).unwrap_or(0).div_ceil(60);
+            let zone = devbox_core::zone::Zone::load(system);
+            format!("{}\n", devbox_core::zone::sleeps_at(&zone, at, minutes))
+        }
+        None => found.human(),
+    }
+}
+
 /// Where the VM keeps the gateway's `sleep.idle`, in seconds, as `devbox busy --idle-secs`
 /// last said it.
 const SLEEP_IDLE_FILE: &str = "sleep-idle-secs";
@@ -1303,7 +1349,7 @@ const SLEEP_IDLE_FILE: &str = "sleep-idle-secs";
 /// `devbox busy`.
 fn busy(
     system: &dyn System,
-    (json, idle_secs): (bool, Option<u64>),
+    (json, idle_secs, sleeps_at): (bool, Option<u64>, Option<i64>),
     stdout: &mut dyn Write,
     stderr: &mut dyn Write,
 ) -> ExitCode {
@@ -1322,6 +1368,7 @@ fn busy(
             );
         }
     }
+    keep_sleeps_at(system, &options.state_dir, sleeps_at);
     let found = match busy::check(system, &options) {
         Ok(found) => found,
         Err(error) => {
@@ -1721,8 +1768,10 @@ fn inspect(
     let owner = terminal::Owner::new(system);
     let front = front(system, &owner);
     let done = match command {
-        Command::Status { json, why: false } => commands::status(&front, *json, stdout),
-        Command::Status { json, why: true } => commands::status_why(&front, *json, stdout),
+        Command::Status { json, why: false, .. } => commands::status(&front, *json, stdout),
+        Command::Status { json, why: true, all } => {
+            commands::status_why(&front, *json, *all, stdout)
+        }
         Command::Sleep { yes, if_idle } => {
             commands::sleep(&front, commands::SleepAsked { yes: *yes, if_idle: *if_idle }, stdout)
         }
@@ -2057,7 +2106,9 @@ fn dispatch(
             let now = unix_now(system);
             sleep::run(system, &options, (yes, if_idle), now, &owner, stdout, stderr)
         }
-        Command::Busy { json, idle_secs } => busy(system, (json, idle_secs), stdout, stderr),
+        Command::Busy { json, idle_secs, sleeps_at } => {
+            busy(system, (json, idle_secs, sleeps_at), stdout, stderr)
+        }
         Command::Awake { action, lines } => {
             let options = busy_options(system, manifest(system, stderr).idle);
             awake::run(system, &options, action.as_ref(), lines, stdout, stderr)

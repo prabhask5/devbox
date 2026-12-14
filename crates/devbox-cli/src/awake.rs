@@ -76,11 +76,11 @@ fn line(program: &Program, now: u64) -> String {
     line
 }
 
-fn human(found: &Busy, now: u64) -> String {
+fn human(found: &Busy, now: u64, idle: &str) -> String {
     if found.programs.is_empty() {
         return match found.reasons.first() {
             Some(reason) => format!("Nothing to stop; busy with {}\n", reason.comm),
-            None => format!("Nothing keeps the VM awake: {}", found.human()),
+            None => format!("Nothing keeps the VM awake: {idle}"),
         };
     }
     let mut out = String::new();
@@ -131,7 +131,8 @@ pub fn run(
                 .now()
                 .duration_since(std::time::UNIX_EPOCH)
                 .map_or(0, |since| since.as_secs());
-            let text = if lines { picker(&found, now) } else { human(&found, now) };
+            let idle = crate::idle_sentence(system, &options.state_dir, &found);
+            let text = if lines { picker(&found, now) } else { human(&found, now, &idle) };
             let _ = write!(stdout, "{text}");
             ExitCode::SUCCESS
         }

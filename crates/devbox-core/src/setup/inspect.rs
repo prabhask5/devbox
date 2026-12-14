@@ -178,7 +178,11 @@ pub fn status(system: &dyn System, options: &StatusOptions) -> Result<StatusRepo
     };
     report["sleeps"] = json!({"day": slept, "bytesWritten": slept * per_sleep});
     // What keeps the VM awake, or when it sleeps: the line `status` prints, and its facts.
-    if let Some(text) = awake(&gateway["idle"], config["sleep"]["mode"] == json!("off")) {
+    if let Some(text) = awake(
+        &gateway["idle"],
+        config["sleep"]["mode"] == json!("off"),
+        &crate::zone::Zone::load(system),
+    ) {
         report["awake"] = json!({
             "text": text,
             "sleepsAt": gateway["idle"]["sleepsAt"],
@@ -396,7 +400,7 @@ fn dotfiles_lines(status: &Value, out: &mut String) {
                 waiting.join("; ")
             );
         }
-        for line in strings("dotfilesKept") {
+        if let Some(line) = crate::dotfiles::kept_summary(&strings("dotfilesKept")) {
             let _ = writeln!(out, "              {line}");
         }
     }
@@ -420,7 +424,12 @@ fn ssh_line(host: String, gateway: &Value) -> String {
     let mut ssh = host;
     let refused = &gateway["ssh"];
     if let (Some(failures), Some(bans)) = (refused["failures"].as_u64(), refused["bans"].as_u64()) {
-        let _ = write!(ssh, " ({failures} failed logins, {bans} addresses banned in 24 h");
+        let _ = write!(
+            ssh,
+            " ({failures} failed login{}, {bans} address{} banned in 24 h",
+            if failures == 1 { "" } else { "s" },
+            if bans == 1 { "" } else { "es" }
+        );
         // Of them, those that could be the owner's; the rest are scanners on the internet.
         match refused["yoursBans"].as_u64() {
             Some(_) if bans == 0 => {}
@@ -566,7 +575,7 @@ fn render_host_shell(shell: &Value, ssh_host: &Value) -> String {
 }
 
 /// Why a VM that is up is not asleep, from the gateway's idle accounting; `None` when it is not up.
-pub(super) fn awake(idle: &Value, never: bool) -> Option<String> {
+pub(super) fn awake(idle: &Value, never: bool, zone: &crate::zone::Zone) -> Option<String> {
     let limit = idle["limitMs"].as_u64()?;
     if let Some(silent) = idle["checkFailedMs"].as_u64().filter(|ms| *ms > 0) {
         return Some(format!(
@@ -585,7 +594,7 @@ pub(super) fn awake(idle: &Value, never: bool) -> Option<String> {
         .map(|agent| {
             let since = agent["waitingSince"]
                 .as_i64()
-                .map_or(String::new(), |at| format!(" since {} UTC", time::hh_mm(at / 1000)));
+                .map_or(String::new(), |at| format!(" since {}", zone.clock(at / 1000)));
             format!("{} on {}{since}", text_of(&agent["name"]), text_of(&agent["terminal"]))
         })
         .collect();
@@ -624,14 +633,11 @@ pub(super) fn awake(idle: &Value, never: bool) -> Option<String> {
         return Some(format!("nothing runs; sleeps in about {} min", left.div_ceil(60_000)));
     };
     // A gateway that says when, and what last restarted its countdown.
-    let mut line = format!(
-        "nothing: it sleeps at {} UTC, in {} min",
-        time::hh_mm(at / 1000),
-        left.div_ceil(60_000)
-    );
+    let mut line =
+        format!("nothing: {}", crate::zone::sleeps_at(zone, at / 1000, left.div_ceil(60_000)));
     let last = &idle["lastActivity"];
     if let (Some(at), Some(detail)) = (last["at"].as_i64(), last["detail"].as_str()) {
-        let _ = write!(line, "; last activity {} UTC, {detail}", time::hh_mm(at / 1000));
+        let _ = write!(line, "; last activity {}, {detail}", zone.clock(at / 1000));
     }
     line.push_str(&waiting);
     Some(line)
@@ -2163,7 +2169,7 @@ mod tests {
                 })),
                 false,
                 Some(
-                    "nothing: it sleeps at 14:30 UTC, in 13 min; last activity 14:15 UTC, typing in a terminal of the VM (laptop); waiting for you, which does not keep it awake: claude on pts/2 since 13:56 UTC",
+                    "nothing: it sleeps at 14:30 UTC (in 13 min), unless you type, an agent works or a program runs; last activity 14:15 UTC, typing in a terminal of the VM (laptop); waiting for you, which does not keep it awake: claude on pts/2 since 13:56 UTC",
                 ),
             ),
             (
@@ -2174,7 +2180,8 @@ mod tests {
                 ),
             ),
         ] {
-            assert_eq!(awake(&status, never).as_deref(), expected, "{status}");
+            let utc = crate::zone::Zone::utc();
+            assert_eq!(awake(&status, never, &utc).as_deref(), expected, "{status}");
         }
     }
 }

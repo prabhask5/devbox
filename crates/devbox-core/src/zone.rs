@@ -174,6 +174,22 @@ impl Rule {
     }
 }
 
+/// When an idle VM sleeps, as every place says it (`devbox awake`, `status` in the VM and on the
+/// host, `status --why`): "it sleeps at 17:01 EST (in 5 min), unless you type, an agent works or
+/// a program runs". `at` is Unix seconds; `minutes` how long until then, rounded up.
+#[must_use]
+pub fn sleeps_at(zone: &Zone, at: i64, minutes: u64) -> String {
+    let when = match minutes {
+        0 => "in under a minute".to_owned(),
+        1 => "in 1 min".to_owned(),
+        n => format!("in {n} min"),
+    };
+    format!(
+        "it sleeps at {} ({when}), unless you type, an agent works or a program runs",
+        zone.clock(at)
+    )
+}
+
 impl Zone {
     /// Coordinated Universal Time.
     #[must_use]

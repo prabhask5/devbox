@@ -1261,7 +1261,9 @@ fn what_waits_for_up_and_hooks_that_run_nothing_are_said_with_the_command() {
     let kept = "~/dotfiles, 2026-09-21T13:20:00Z: kept 2 files not on GitHub in ~/.local/state/devbox/dotfiles-kept/1790000000.tar.gz (`tar -tzvf ~/.local/state/devbox/dotfiles-kept/1790000000.tar.gz`)";
     system.incus(|incus| {
         let vm = incus.instances.get_mut("devbox").unwrap();
-        let kept_record = format!("1790000000\t{kept}");
+        // Three archives kept (Y of QA pass 3): the latest and a count, not all three in full.
+        let kept_record =
+            format!("1789000000\tolder one\n1789500000\tolder two\n1790000000\t{kept}");
         for (file, text) in [
             ("dotfiles-waiting", waiting),
             ("broken-hooks", broken),
@@ -1284,7 +1286,7 @@ fn what_waits_for_up_and_hooks_that_run_nothing_are_said_with_the_command() {
     });
 
     let (_, out, _) = devbox(&system, &["status"]);
-    assert!(out.contains(&format!("  Dotfiles    {url}\n              ✗ waits for the server: {waiting}; `devbox up --dotfiles {url}` applies it\n              {kept}\n")), "{out}");
+    assert!(out.contains(&format!("  Dotfiles    {url}\n              ✗ waits for the server: {waiting}; `devbox up --dotfiles {url}` applies it\n              3 kept in the last 30 days; the latest: {kept}\n")), "{out}");
     assert!(out.contains(&format!("  Hooks       ✗ {broken}\n              in the VM, `devbox agents --remove-broken-hooks` takes them out")), "{out}");
 
     let (_, out, _) = devbox(&system, &["doctor"]);
