@@ -510,6 +510,8 @@ func (s *sshSession) held(ctx context.Context) error {
 	s.g.mu.Lock()
 	s.g.decide(DecisionHeld, said)
 	s.g.mu.Unlock()
+	heldAt := time.Now()
+	offered := first != nil && first.hasPty()
 	var pressed chan struct{}
 	if first != nil && first.hasPty() {
 		_, _ = io.WriteString(first.channel, sshAsleep)
@@ -530,6 +532,12 @@ func (s *sshSession) held(ctx context.Context) error {
 			}
 			return nil
 		}
+		if !offered && time.Since(heldAt) >= s.g.t.OfferWake {
+			offered = true
+			s.g.mu.Lock()
+			s.g.offerWake(s.who())
+			s.g.mu.Unlock()
+		}
 		select {
 		case <-pressed:
 			return nil
@@ -540,6 +548,31 @@ func (s *sshSession) held(ctx context.Context) error {
 		case <-time.After(s.g.t.Probe * 4):
 		}
 	}
+}
+
+// offerWake tells the owner's phone, once a sleep, that a client which cannot show anything (the
+// Rex app, VS Code Remote) waits for the sleeping devbox, with a button that wakes it: it opens
+// the editor's page, and a page load the owner makes wakes the devbox (D1). Rex gives the
+// gateway no sign of whether a person opened a terminal or the app came back by itself, so the
+// tap is the person's (the owner's decision, 2026-12-14). The caller holds mu.
+func (g *Gateway) offerWake(who string) {
+	if g.wakeOffered == g.transitions+1 {
+		return
+	}
+	g.wakeOffered = g.transitions + 1
+	s := g.settings()
+	if s == nil || s.ntfy == nil || s.host.HTTP.Host == nil {
+		return
+	}
+	page := "https://" + *s.host.HTTP.Host + "/"
+	eta := estimate(g.history, WakeRestore).Phases
+	text := who + " is waiting for the devbox, which is asleep. Tap Wake to wake it: it is ready in " +
+		about(time.Duration(eta.Start+eta.SSH)*time.Millisecond) + ", and " + who + " goes on by itself."
+	g.decide(DecisionHeld, "the phone was offered a wake: "+who+" waits")
+	g.sendPush(s.ntfy, push{
+		title: "The devbox is asleep", body: text, priority: 4, tags: []string{"zzz"},
+		click: page, actions: "view, Wake, " + page + ", clear=true",
+	})
 }
 
 // started waits, a moment at most, for the client's first session to say what it wants, and
@@ -791,7 +824,11 @@ func (s *sshSession) view(started time.Time, sshSince *time.Time, answers bool) 
 	view.Kind = WakeRestore
 	wake := status.Wake
 	if wake == nil {
-		view.VM = bootPhase{State: phaseActive, Elapsed: now.Sub(started)}
+		// Before the wake has begun: what past restores took, the VM's start and its SSH.
+		typical := status.Typical.Restore.Phases
+		eta := time.Duration(typical.Start) * time.Millisecond
+		view.VM = bootPhase{State: phaseActive, Elapsed: now.Sub(started), ETA: eta}
+		view.ETA = eta + max(time.Second, time.Duration(typical.SSH)*time.Millisecond)
 		return view, ""
 	}
 	if wake.Kind == WakeCold {
@@ -800,7 +837,7 @@ func (s *sshSession) view(started time.Time, sshSince *time.Time, answers bool) 
 	requested := time.UnixMilli(int64(wake.RequestedAt))
 	view.Joined = started.Sub(requested) > time.Second
 	estimate := time.Duration(wake.ETA.Phases.Start) * time.Millisecond
-	sshEstimate := time.Second
+	sshEstimate := max(time.Second, time.Duration(wake.ETA.Phases.SSH)*time.Millisecond)
 	switch timing := wake.Phases.Start; {
 	case timing == nil:
 		view.VM = bootPhase{State: phaseActive, Elapsed: now.Sub(requested), ETA: estimate}
@@ -824,6 +861,7 @@ func (s *sshSession) view(started time.Time, sshSince *time.Time, answers bool) 
 		elapsed := now.Sub(*sshSince)
 		view.SSH = bootPhase{State: phaseActive, Elapsed: elapsed, ETA: max(0, sshEstimate-elapsed)}
 		if answers {
+			s.g.sshAnswered(wake.ID, elapsed)
 			view.SSH = bootPhase{State: phaseDone, Elapsed: elapsed}
 			view.Ready, view.Total = true, now.Sub(started)
 		}
@@ -838,6 +876,26 @@ func (s *sshSession) view(started time.Time, sshSince *time.Time, answers bool) 
 		view.ETA = view.SSH.ETA
 	}
 	return view, ""
+}
+
+// sshAnswered records, for the wake's history, how long the VM's SSH server took to answer after
+// it started: the first login that saw it says.
+func (g *Gateway) sshAnswered(id string, after time.Duration) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	w := g.wake
+	if w == nil || w.id != id || w.sshAfter != 0 {
+		return
+	}
+	w.sshAfter = max(1, int(after.Milliseconds()))
+	// A wake that ended first has its record already: it gets the SSH wait too.
+	if !w.done || len(g.history) == 0 {
+		return
+	}
+	if last := &g.history[len(g.history)-1]; last.At == w.requestedAt.UnixMilli() {
+		last.Phases[StepSSH] = w.sshAfter
+		g.writeState(historyFile, g.history)
+	}
 }
 
 // clientChannel relays a channel the client opens. Before the VM is ready the channel is
