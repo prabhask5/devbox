@@ -286,6 +286,14 @@ func (s *sshServer) notLoggedIn(ctx context.Context, source string, tried *login
 	case !tried.offered:
 		what.suspicious, what.reason = true, "did not try to log in"
 	}
+	if !tried.offered && !tried.asking && tried.asked == "" && s.houseNow(ctx, source) {
+		// A connection from the house that only read the banner: a check, such as doctor's own
+		// probe of port 22 through the router. Not a stranger, and not a failed login (QA pass
+		// 3 counted them: 112 → 123).
+		s.guard.left(source, now)
+		s.g.log.Info("ssh: the house read the banner and left (a check)", "from", source)
+		return
+	}
 	s.g.log.Warn("ssh: a connection did not log in", "from", source, "reason", what.reason, "error", err)
 	after := s.guard.failed(source, now, what)
 	if after == "" {
