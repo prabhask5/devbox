@@ -1516,7 +1516,8 @@ fn maintain(
     let _ = if json {
         writeln!(stdout, "{}", report.json())
     } else {
-        write!(stdout, "{}", ui::current().highlight(&report.human()))
+        let zone = devbox_core::zone::Zone::load(system);
+        write!(stdout, "{}", ui::current().highlight(&report.human(&zone, options.every)))
     };
     if report.ok { ExitCode::SUCCESS } else { ExitCode::from(EXIT_MAINTENANCE_FAILED) }
 }

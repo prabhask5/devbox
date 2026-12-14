@@ -40,7 +40,11 @@ use serde_json::{Value, json};
 pub const VERSION: i64 = 1;
 
 /// The agents, by the names of their commands.
-const AGENTS: [&str; 3] = ["claude", "codex", "opencode"];
+const AGENTS: [&str; 3] = [
+    devbox_core::agents::AGENTS[0].program,
+    devbox_core::agents::AGENTS[1].program,
+    devbox_core::agents::AGENTS[2].program,
+];
 
 /// Programs that run another program's file, whose name says more than theirs. Node names its
 /// main thread, and so itself, `MainThread`.

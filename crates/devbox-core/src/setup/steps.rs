@@ -21,7 +21,6 @@ use crate::incus::{Devices, Instance};
 
 const DOKPLOY_TRAEFIK: &str = "/etc/dokploy/traefik/dynamic";
 const DEFAULT_REPO: &str = "prabhask5/devbox";
-const AGENTS: [&str; 3] = ["claude", "codex", "opencode"];
 /// How the snapshot `up` takes before changing an existing VM is named, before its time.
 pub(crate) const PRE_UP: &str = "devbox-before-up-";
 /// What the plan says when there is no GitHub token.
@@ -472,13 +471,16 @@ fn built(c: &Context, host: &Host, user: &str, provision: &mut Value) -> Result<
             provision[key] = json!(given);
         }
     }
-    if let Some(unknown) =
-        c.options.no_agents.iter().find(|agent| !AGENTS.contains(&agent.as_str()))
+    if let Some(unknown) = c
+        .options
+        .no_agents
+        .iter()
+        .find(|agent| !crate::agents::programs().contains(&agent.as_str()))
     {
         return fail(format!("--no-agents {unknown}: the agents are claude, codex and opencode."));
     }
     if !c.options.no_agents.is_empty() {
-        let kept: Vec<&str> = AGENTS
+        let kept: Vec<&str> = crate::agents::programs()
             .into_iter()
             .filter(|agent| !c.options.no_agents.iter().any(|skipped| skipped == agent))
             .collect();

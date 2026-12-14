@@ -55,7 +55,15 @@ fn machine(vm: Vm) -> (FakeSystem, Arc<Mutex<Vm>>) {
     let state = Arc::clone(&vm);
     system.program("dpkg-query", move |c: &Command| {
         let vm = state.lock().unwrap();
-        vm.installed.get(c.args[2].as_str()).map_or_else(|| failed("no packages found"), |v| ok(v))
+        let Some(package) = c.args.get(2) else {
+            // every package: `-W -f=${Package} ${Version}\n`
+            return ok(&vm
+                .installed
+                .iter()
+                .map(|(name, v)| format!("{name} {v}\n"))
+                .collect::<String>());
+        };
+        vm.installed.get(package.as_str()).map_or_else(|| failed("no packages found"), |v| ok(v))
     });
     system.prints("dpkg", "amd64\n");
     let state = Arc::clone(&vm);
@@ -66,6 +74,9 @@ fn machine(vm: Vm) -> (FakeSystem, Arc<Mutex<Vm>>) {
             ["-n", "/usr/local/sbin/devbox-root"],
             "root only through devbox-root"
         );
+        if c.args[2] == "limits" {
+            return ok(""); // the caches' step, `devbox clean`'s own business
+        }
         vm.root_calls.push(c.args[2..].join(" "));
         match c.args[2].as_str() {
             "upgrade" => {
@@ -574,4 +585,40 @@ fn a_metrics_agent_that_cannot_be_downloaded_is_said_and_tried_again_next_time()
     let (code, report) = maintain(&system, &["--force"]);
     assert_eq!(code, ExitCode::SUCCESS, "{report:#}");
     assert_eq!(report["versions"]["beszel-agent"]["after"], devbox_core::metrics::VERSION);
+}
+
+/// HH of QA pass 3: maintain said "packages upgraded" and nothing of which, left Claude Code out,
+/// and kept nothing in the log. Now it names each package from → to, says the agents that update
+/// themselves with their version, checks the caches, and keeps each upgrade as a change.
+#[test]
+fn what_maintain_upgrades_is_named_from_and_to_and_kept_and_claude_is_said() {
+    let mut vm = installed("1.0.1", "4.104.1");
+    vm.rex_upgrade = Some("1.0.2".to_owned());
+    let (system, _) = machine(vm);
+    system.prints("claude", "2.1.346 (Claude Code)\n");
+    let (mut out, mut err) = (Vec::new(), Vec::new());
+    assert_eq!(
+        devbox_cli::run_on(&system, ["devbox", "maintain"], &mut out, &mut err),
+        ExitCode::SUCCESS
+    );
+    let out = String::from_utf8(out).unwrap();
+    assert!(out.contains("packages          upgraded 1: rex 1.0.1 → 1.0.2\n"), "{out}");
+    assert!(out.contains("claude            2.1.346; Claude Code updates itself\n"), "{out}");
+    assert!(out.contains("caches            "), "{out}");
+    let kept = system.text(&format!("{STATE}/changes.jsonl")).unwrap();
+    let change: Value = serde_json::from_str(kept.lines().next().unwrap()).unwrap();
+    assert_eq!(
+        (change["what"].as_str(), change["before"].as_str(), change["after"].as_str()),
+        (Some("package rex"), Some("1.0.1"), Some("1.0.2")),
+        "{kept}"
+    );
+    assert!(change["undo"].as_str().is_some_and(|undo| !undo.is_empty()));
+
+    // GG: not due says when it last ran and when it runs next, in local time, and the command.
+    let (mut out, mut err) = (Vec::new(), Vec::new());
+    let _ = devbox_cli::run_on(&system, ["devbox", "maintain"], &mut out, &mut err);
+    assert_eq!(
+        String::from_utf8(out).unwrap(),
+        "not due: last run at 14:13 UTC, next at tomorrow 14:13 UTC; `devbox maintain --force` runs it now\n"
+    );
 }
