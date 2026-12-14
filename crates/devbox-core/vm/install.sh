@@ -103,7 +103,17 @@ docker=
 for dir in /usr/bin /usr/local/bin /snap/bin; do
   [ ! -x "${DEVBOX_ROOT:-}$dir/docker" ] || docker=$dir/docker
 done
-[ -n "$docker" ] || apt-get install -y -qq docker.io docker-compose-v2 docker-buildx >/dev/null
+if [ -z "$docker" ]; then
+  apt-get install -y -qq docker.io docker-compose-v2 docker-buildx >/dev/null
+elif [ -e "${DEVBOX_ROOT:-}/var/lib/dpkg/info/docker.io.list" ]; then
+  # The distribution's Docker, as a VM from before Buildx was installed has it: the plugins that go
+  # with it and are missing are added. Another Docker's plugins are its owner's.
+  missing=
+  "${DEVBOX_ROOT:-}$docker" compose version >/dev/null 2>&1 || missing=docker-compose-v2
+  "${DEVBOX_ROOT:-}$docker" buildx version >/dev/null 2>&1 || missing="$missing docker-buildx"
+  # shellcheck disable=SC2086 # one word per package
+  [ -z "$missing" ] || apt-get install -y -qq $missing >/dev/null
+fi
 getent group docker >/dev/null || groupadd --system docker
 # Without sudo for every command. Terminals that are open get it when the VM next boots.
 usermod -aG docker "$DEVBOX_USER"

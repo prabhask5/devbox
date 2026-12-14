@@ -421,6 +421,44 @@ fn agents_can_commit_and_push_and_what_the_owner_set_up_stays() {
 }
 
 #[test]
+fn the_distribution_s_docker_from_before_buildx_gets_buildx_and_another_docker_is_left_alone() {
+    // A VM provisioned before Buildx was installed: the distribution's Docker with Compose and
+    // without Buildx. Only the missing plugin is added.
+    let vm = provisioned();
+    vm.write("root/usr/bin/docker", "#!/bin/sh\n[ \"$1\" != buildx ]\n");
+    assert!(
+        Command::new("chmod")
+            .arg("755")
+            .arg(vm.path("root/usr/bin/docker"))
+            .status()
+            .unwrap()
+            .success()
+    );
+    vm.write("root/var/lib/dpkg/info/docker.io.list", "/usr/bin/docker\n");
+    let (ok, out) = vm.run("install.sh");
+    assert!(ok, "{out}");
+    let calls = vm.calls();
+    assert!(calls.contains("apt-get install -y -qq docker-buildx\n"), "{calls}");
+    assert!(!calls.contains("docker.io") && !calls.contains("docker-compose-v2"), "{calls}");
+
+    // The same Docker from anywhere else (Docker's own packages, a snap): its plugins are its
+    // owner's, and nothing is installed beside it.
+    let theirs = provisioned();
+    theirs.write("root/usr/bin/docker", "#!/bin/sh\nexit 1\n");
+    assert!(
+        Command::new("chmod")
+            .arg("755")
+            .arg(theirs.path("root/usr/bin/docker"))
+            .status()
+            .unwrap()
+            .success()
+    );
+    let (ok, out) = theirs.run("install.sh");
+    assert!(ok, "{out}");
+    assert!(!theirs.calls().contains("apt-get install -y -qq docker"), "{}", theirs.calls());
+}
+
+#[test]
 fn claude_sessions_connect_to_remote_control_and_shells_start_in_code() {
     let vm = provisioned();
     for _ in 0..2 {

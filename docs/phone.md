@@ -64,7 +64,7 @@ Your own Rex Lua (actions, key bindings) goes in your dotfiles, named in `devbox
 | Agents | `claude`, `codex`, `opencode` (fewer with `--no-agents`). Each signs in once, in the VM: `claude auth login` shows a link to open on any device |
 | GitHub | `gh`, from GitHub's own package repository, and `git` over HTTPS, signed in with the host's token. The token needs the scopes `repo`, `workflow` and `read:org`; on a terminal `devbox up` asks for a new one when it lacks them or has expired. Without an SSH key in the VM, `git@github.com:` addresses go over HTTPS too |
 | Commits | the author from your dotfiles' git config, else your GitHub name and `noreply` address |
-| Docker | with Compose and Buildx, without `sudo`. One that is there is kept |
+| Docker | with Compose and Buildx, without `sudo`. One that is there is kept; Ubuntu's own Docker gets whichever of Compose and Buildx it lacks |
 | Eyes | [`playwright-cli`](https://playwright.dev/docs/getting-started-cli) with Chromium and WebKit, and its skill for the agents: they open a page, click through it and look at screenshots of it. A repository's own `npx playwright install` needs no root |
 | iOS | on a Mac you connect: build, simulator, screenshots ([mac.md](mac.md)) |
 | Tools | compilers, Node, Python, search, database clients: [`packages.txt`](../crates/devbox-core/vm/packages.txt). Other toolchains come from your dotfiles ([dotfiles.md](dotfiles.md)) |
