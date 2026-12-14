@@ -78,7 +78,11 @@ func (s *sshServer) reloadHostKeys() {
 // ends it. Each session is logged when it starts and when it ends, with its key and address.
 func (s *sshServer) serveHost(ctx context.Context, client *ssh.ServerConn, channels <-chan ssh.NewChannel, requests <-chan *ssh.Request, source string) {
 	fingerprint := client.Permissions.Extensions["fingerprint"]
-	name := s.keys.hostShell.name(fingerprint)
+	// The one name of the key: the one it was paired under for the devbox, when it was.
+	name := s.keys.name(fingerprint)
+	if name == "" {
+		name = s.keys.hostShell.name(fingerprint)
+	}
 	started := s.g.now()
 	session := &hostSession{client: client, fingerprint: fingerprint}
 	s.mu.Lock()

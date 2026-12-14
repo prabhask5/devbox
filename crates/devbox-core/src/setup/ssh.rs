@@ -242,6 +242,8 @@ pub fn reaches(system: &dyn System, paths: &Paths, fingerprint: &str) -> Vec<Str
 
 fn listed(system: &dyn System, paths: &Paths, lines: &[Line]) -> Vec<SshKey> {
     let used = last_uses(system, paths);
+    let every: Vec<Line> =
+        KeyList::ALL.into_iter().flat_map(|list| self::lines(system, &list.path(paths))).collect();
     let in_lists: Vec<(List, Vec<String>)> = KeyList::ALL
         .into_iter()
         .map(|list| {
@@ -267,7 +269,7 @@ fn listed(system: &dyn System, paths: &Paths, lines: &[Line]) -> Vec<SshKey> {
                 .map(|(list, _)| list.reaches().to_owned())
                 .collect();
             SshKey {
-                name: line.name.clone(),
+                name: key_name(&every, line),
                 kind,
                 fingerprint,
                 paired: line.paired.clone(),
@@ -276,6 +278,17 @@ fn listed(system: &dyn System, paths: &Paths, lines: &[Line]) -> Vec<SshKey> {
             }
         })
         .collect()
+}
+
+/// The one name of a key, in every list and every line that shows it (X of QA pass 3: `ssh keys`
+/// said `iphone-rex` and the host shell's line the key's own comment, `rex@iPhone`): the name it
+/// was paired under, in either list; else its name in the devbox's list; else its line's own.
+fn key_name(every: &[Line], line: &Line) -> String {
+    let same = || every.iter().filter(|other| other.key == line.key);
+    same()
+        .find(|other| other.paired.is_some())
+        .or_else(|| same().next())
+        .map_or_else(|| line.name.clone(), |other| other.name.clone())
 }
 
 fn ssh_host(system: &dyn System, paths: &Paths) -> Result<(Value, String), SetupError> {
