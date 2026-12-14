@@ -70,6 +70,8 @@ pub const AGENT_CPU_PERCENT: u64 = 10;
 /// ticks of 1/100 s: a second. An MCP server that waits uses less.
 const TOOLS_CPU_TICKS: u64 = 100;
 
+/// The kind of a program that is an agent's daemon left after the agent ended.
+const AGENT_DAEMON: &str = "agent daemon";
 /// Where the agents' hooks write what each says it does, by its process (`<pid>-<start>`).
 const SAID_DIR: &str = "agents-said";
 
@@ -644,9 +646,46 @@ impl Machine<'_> {
                     }
                 }
             }
-            groups.extend(jobs.into_values());
+            groups.extend(self.fold_agent_daemons(jobs.into_values().collect()));
         }
         groups
+    }
+
+    /// Whether a process is an agent's own helper with no terminal: Codex 0.177's
+    /// `codex app-server --managed-daemon` and its `pid-update-loop`, started from the terminal
+    /// and so in its cgroup, but children of the user's service manager (seen 2026-12-14).
+    fn agent_daemon(&self, process: &Process) -> bool {
+        process.tty_nr == 0 && self.agent(process).is_some()
+    }
+
+    /// One entry per agent session: the jobs of a terminal that are an agent's daemons (and what
+    /// they started) go under the agent on the terminal, as its helpers; with no agent on the
+    /// terminal they are left out, since an agent's daemon never keeps the VM awake by itself.
+    fn fold_agent_daemons(&self, jobs: Vec<Group>) -> Vec<Group> {
+        let (daemons, mut kept): (Vec<Group>, Vec<Group>) = jobs.into_iter().partition(|group| {
+            !group.roots.is_empty()
+                && group
+                    .roots
+                    .iter()
+                    .all(|pid| self.all.get(pid).is_some_and(|p| self.agent_daemon(p)))
+        });
+        let interface = kept.iter_mut().find(|group| {
+            group
+                .members
+                .iter()
+                .filter_map(|pid| self.all.get(pid))
+                .any(|p| p.tty_nr != 0 && self.agent(p).is_some())
+        });
+        if let Some(interface) = interface {
+            for daemon in daemons {
+                interface.members.extend(daemon.members);
+            }
+        } else {
+            // Left after its agent ended: shown, and stopped with a closed terminal's leftovers,
+            // but it does not keep the VM awake.
+            kept.extend(daemons.into_iter().map(|daemon| Group { kind: AGENT_DAEMON, ..daemon }));
+        }
+        kept
     }
 
     /// The program in front of every other pseudo-terminal.
@@ -765,10 +804,18 @@ impl Machine<'_> {
     fn agent_parts(&self, program: &Program) -> Option<AgentParts> {
         let members: Vec<&Process> =
             program.members.iter().filter_map(|(pid, _)| self.all.get(pid)).collect();
+        // The agent on the terminal, before any daemon of it without one.
         let agent = members
             .iter()
             .filter(|process| self.agent(process).is_some())
-            .min_by_key(|process| (process.start, process.pid))?;
+            .min_by_key(|process| (process.tty_nr == 0, process.start, process.pid))?;
+        // Its daemons, and all they started, are the agent itself: not its tools, and not
+        // something it started that runs on.
+        let daemons: Vec<u32> = members
+            .iter()
+            .filter(|process| process.pid != agent.pid && self.agent_daemon(process))
+            .map(|process| process.pid)
+            .collect();
         let channels = self.channels(agent.pid);
         let talks = |pid: u32| {
             let output = self.options.proc.join(pid.to_string()).join("fd/1");
@@ -779,7 +826,11 @@ impl Machine<'_> {
         let mut piped = Vec::new();
         let mut on_its_own: Vec<u32> = Vec::new();
         for process in &members {
-            if process.pid == agent.pid || self.agent(process).is_some() {
+            if process.pid == agent.pid
+                || self.agent(process).is_some()
+                || daemons.iter().any(|daemon| self.within(process.pid, *daemon))
+                || self.agent_internal(process)
+            {
                 continue;
             }
             if talks(process.pid) {
@@ -796,7 +847,14 @@ impl Machine<'_> {
                 self.all.get(pid).is_none_or(|process| !on_its_own.contains(&process.ppid))
             })
             .collect();
-        Some(AgentParts { agent: agent.pid, piped, started })
+        Some(AgentParts { agent: agent.pid, daemons, piped, started })
+    }
+
+    /// Whether a process is the agent's own housekeeping, not work it was given: Claude Code's
+    /// shell snapshot (`source …/shell-snapshots/…`), which showed in `--why` as "started by
+    /// claude" (QA pass 3).
+    fn agent_internal(&self, process: &Process) -> bool {
+        self.arguments(process.pid).iter().any(|a| a.contains("/shell-snapshots/"))
     }
 
     /// The bytes a process has written, from `/proc/<pid>/io` (`wchar`): to its terminal, mostly.
@@ -841,7 +899,9 @@ impl Machine<'_> {
             let cpu = |pids: &mut dyn Iterator<Item = u32>| -> u64 {
                 pids.filter_map(|pid| self.all.get(&pid)).map(|process| process.cpu_ticks).sum()
             };
-            let wrote = self.written(parts.agent);
+            // What it printed is its terminal's output only when it has a terminal: a daemon's
+            // writes go to its sockets (318 KB in 2 min of an idle Codex, seen 2026-12-14).
+            let wrote = (agent.tty_nr != 0).then(|| self.written(parts.agent)).flatten();
             let own = agent.cpu_ticks;
             let tools = cpu(&mut parts.piped.iter().copied());
             let was = before
@@ -907,7 +967,13 @@ impl Machine<'_> {
             let why_was = was.and_then(|was| was["why"].as_str().map(str::to_owned));
             let why_now = evidence.clone().or(why_was);
             let name = agent_name(&program.name);
-            let said = self.said(agent).filter(|(_, at)| *at <= now);
+            // What its hooks said, of the agent or of a daemon of it: Codex 0.177 runs its hooks
+            // from its daemon, so they name that process. The latest word wins.
+            let said = std::iter::once(agent)
+                .chain(parts.daemons.iter().filter_map(|pid| self.all.get(pid)))
+                .filter_map(|process| self.said(process))
+                .filter(|(_, at)| *at <= now)
+                .max_by_key(|(_, at)| *at);
             let (state, quiet, why) = match said {
                 // It says it waits: from then on only what it runs makes it at work.
                 Some((AgentState::Waiting, at)) => {
@@ -1084,6 +1150,7 @@ impl Machine<'_> {
 /// An agent's program, taken apart: see [`Machine::agent_parts`].
 struct AgentParts {
     agent: u32,
+    daemons: Vec<u32>,
     piped: Vec<u32>,
     started: Vec<u32>,
 }
@@ -1166,6 +1233,14 @@ pub fn check(system: &dyn System, options: &Options) -> io::Result<Busy> {
             && !program.terminal.is_empty()
             && with_agents.contains(&program.terminal);
         program.kept = keep.contains(&program.id);
+    }
+    for program in programs.iter_mut().filter(|program| program.kind == AGENT_DAEMON) {
+        program.agent = false;
+        program.keeps_awake = false;
+        program.why = Some(format!(
+            "{}'s daemon, left after it ended: it does not keep the VM awake",
+            agent_name(&program.name)
+        ));
     }
     machine.listen(&mut programs);
 

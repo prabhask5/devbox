@@ -1192,3 +1192,119 @@ fn a_leftover_that_still_holds_its_terminal_is_shown_with_when_it_stops() {
     let out = String::from_utf8(out).unwrap();
     assert!(out.contains("  leftover      node qa-session (from a Rex terminal closed at 12:46 UTC) stops at 12:46 UTC"), "{out}");
 }
+
+/// Codex 0.177 as seen in the VM on 2026-12-14: the interface on pts/5, and its app-server daemon
+/// with a `pid-update-loop` and a `codex-code-mode-host`, children of the user's service manager
+/// with no terminal, in the terminal's cgroup. Its hooks run from the daemon.
+fn codex_0_177(system: &FakeSystem) {
+    process(system, 867, "systemd", 867, 0, -1);
+    rex_shell(system, 5, 1450, 1500);
+    in_rex(
+        system,
+        "terminal-5",
+        1500,
+        &["/home/dev/.local/bin/codex"],
+        "codex",
+        1450,
+        (1500, 1450),
+        (pts(5), 1500),
+    );
+    in_rex(
+        system,
+        "terminal-5",
+        1400,
+        &["codex", "app-server", "--listen", "unix://", "--managed-daemon"],
+        "codex",
+        867,
+        (1400, 1400),
+        (0, -1),
+    );
+    in_rex(
+        system,
+        "terminal-5",
+        1410,
+        &["codex", "app-server", "daemon", "pid-update-loop"],
+        "codex",
+        867,
+        (1410, 1410),
+        (0, -1),
+    );
+    in_rex(
+        system,
+        "terminal-5",
+        1420,
+        &["codex-code-mode-host"],
+        "codex-code-mode",
+        1400,
+        (1400, 1400),
+        (0, -1),
+    );
+    system.set_now(UNIX_EPOCH + Duration::from_secs(1_000_000));
+}
+
+/// Codex's hook, run by its daemon (pid 1400).
+fn codex_hook(system: &FakeSystem, what: &str) {
+    in_rex(system, "terminal-5", 1470, &["sh", "-c", "devbox"], "sh", 1400, (1400, 1400), (0, -1));
+    in_rex(system, "terminal-5", 1480, &["devbox"], "devbox", 1470, (1400, 1400), (0, -1));
+    let _ = system.remove_file(Path::new("/proc/self"));
+    system.symlink(Path::new("1480"), Path::new("/proc/self")).unwrap();
+    let (mut out, mut err) = (Vec::new(), Vec::new());
+    let code = devbox_cli::run_on(
+        system,
+        ["devbox", "session", "hook", "codex", what],
+        &mut out,
+        &mut err,
+    );
+    assert_eq!(code, ExitCode::SUCCESS, "{}", String::from_utf8_lossy(&err));
+    for pid in [1470, 1480] {
+        ended(system, pid);
+    }
+    let _ = system.remove_file(Path::new("/proc/self"));
+}
+
+/// JJ of QA pass 3: Codex 0.177's daemon kept the VM awake. devbox listed three Codex agents, gave
+/// the hook's "waiting" to the daemon, and judged the `pid-update-loop`, which has no terminal, by
+/// pts/5's output. One Codex is one entry; its word wins; a process with no terminal is never
+/// judged by a terminal's output; and the daemon left after Codex ends keeps nothing awake.
+#[test]
+fn codexs_daemon_is_part_of_codex_and_never_keeps_the_vm_awake_by_itself() {
+    let system = vm();
+    codex_0_177(&system);
+    for pid in [1400, 1410, 1500] {
+        wrote(&system, pid, 0);
+    }
+    let _ = busy_at(&system, 3600);
+    system.put("/proc/uptime", "3610.00 1.00\n");
+    codex_hook(&system, "waiting");
+    // The daemon's loop writes to its sockets on and on; the interface redraws.
+    for (at, bytes) in [(3640, 160_000), (3670, 318_000)] {
+        wrote(&system, 1410, bytes);
+        wrote(&system, 1400, bytes);
+        wrote(&system, 1500, bytes / 10);
+        let found = busy_at(&system, at);
+        let agents: Vec<&Value> =
+            found["programs"].as_array().unwrap().iter().filter(|p| p["agent"] == true).collect();
+        assert_eq!(agents.len(), 1, "one Codex: {found}");
+        let codex = agents[0];
+        assert_eq!(codex["pid"], 1500, "the one on the terminal: {found}");
+        assert_eq!(codex["terminal"], "pts/5", "{found}");
+        assert_eq!(codex["processes"], 4, "its daemon and helpers are under it: {found}");
+        assert_eq!(codex["state"], "waiting", "{found}");
+        assert_eq!(codex["why"], "Codex says it waits for you");
+        assert_eq!(found["busy"], false, "{found}");
+        assert_eq!(found["programs"].as_array().unwrap().len(), 1, "{found}");
+    }
+
+    // Codex is quit; its daemon stays on.
+    ended(&system, 1500);
+    let found = busy_at(&system, 3700);
+    assert_eq!(found["busy"], false, "{found}");
+    let programs = found["programs"].as_array().unwrap();
+    assert!(programs.iter().all(|p| p["agent"] == false && p["keeps_awake"] == false), "{found}");
+    assert!(
+        programs
+            .iter()
+            .any(|p| p["why"] == "Codex's daemon, left after it ended: it does not keep the VM awake"),
+        "{found}"
+    );
+}
