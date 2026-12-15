@@ -1727,8 +1727,12 @@ fn ntfy_here(
                 format!("the ntfy topic in {}", options.paths.ntfy().display()),
                 format!("you asked for a new one with `{} ntfy rotate`", front.program),
             )
-            .before("the old topic")
-            .after("a new unguessable topic (not shown here)"),
+            .before("the old topic (not shown)")
+            .after("a new unguessable topic (not shown)")
+            .undo(format!(
+                "none: the old topic is not kept, and your phone subscribes to the new one by `{} ntfy`'s QR code",
+                front.program
+            )),
         );
     }
     let _ = write!(out, "{}", shown(&report, json));
@@ -1772,7 +1776,8 @@ fn key_changes(front: &Front<'_>, report: &setup::ssh::SshKeyChange, why: &str) 
                 .undo(format!("`{program} ssh keys remove {}`", key.fingerprint)),
             "renamed" => talk::Change::new(talk::Place::Server, what, why)
                 .before("let in under another name")
-                .after(format!("named {}", key.name)),
+                .after(format!("named {}", key.name))
+                .undo(format!("`{program} pair` from that device names it as it likes")),
             "there" => continue,
             _ => {
                 // The key itself is not kept: the device lets itself in again by pairing.
@@ -2339,7 +2344,9 @@ fn ssh_unban_here(
                 format!("the gateway's ban of {address}"),
                 format!("you lifted it with `{} ssh unban`", front.program),
             )
-            .before("banned"),
+            .before("banned")
+            .after("let try again")
+            .undo("none needed: the gateway bans it again if it misbehaves again"),
         );
     }
     let text = if json {
@@ -2430,8 +2437,9 @@ fn password_here(
             format!("the wake password's hash in {}", options.paths.secrets().display()),
             format!("you set a new one with `{} password wake`", front.program),
         )
-        .before("the old password")
-        .after("the new password (not shown)"),
+        .before("the old password (not shown)")
+        .after("the new password (not shown)")
+        .undo(format!("`{} password wake` sets another; the old one is not kept", front.program)),
     );
     let _ = write!(out, "{}", human(&report));
     Ok(Done::CHANGED)

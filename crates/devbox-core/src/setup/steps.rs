@@ -1291,17 +1291,76 @@ fn write_if_changed(c: &Context, step: &mut Step, path: &Path, content: &str, wh
         step.say(format!("up to date: {}", path.display()));
         return false;
     }
-    let sign = if existing.is_some() { "~ replace" } else { "+ write" };
-    step.act(
-        format!("{sign} {}: {what}", path.display()),
-        Action::Write {
-            path: path.to_owned(),
-            content: content.as_bytes().to_vec(),
-            mode: 0o644,
-            gateway: false,
-        },
-    );
+    let action = Action::Write {
+        path: path.to_owned(),
+        content: content.as_bytes().to_vec(),
+        mode: 0o644,
+        gateway: false,
+    };
+    match existing {
+        None => {
+            step.act_from(format!("+ write {}: {what}", path.display()), action, "not there", what)
+        }
+        Some(existing) => {
+            // What differs is said, so a rewrite is never a mystery (QA pass 3).
+            let (before, after) = differences(&existing, content);
+            step.act_from(
+                format!("~ replace {}: {what}; {before} → {after}", path.display()),
+                action,
+                before,
+                after,
+            );
+        }
+    }
     true
+}
+
+/// What differs between two versions of a settings file (TOML or JSON), setting by setting:
+/// `hosts.ssh = "a"` before and `hosts.ssh = "b"` after. A setting that could be a secret is
+/// named without its value.
+pub(crate) fn differences(old: &str, new: &str) -> (String, String) {
+    fn settings(text: &str) -> Vec<(String, String)> {
+        if let Ok(Value::Object(map)) = serde_json::from_str::<Value>(text) {
+            return map.into_iter().map(|(key, value)| (key, value.to_string())).collect();
+        }
+        let mut section = String::new();
+        let mut out = Vec::new();
+        for line in text.lines().map(str::trim) {
+            if line.starts_with('#') || line.is_empty() {
+                continue;
+            }
+            if let Some(name) = line.strip_prefix('[').and_then(|l| l.strip_suffix(']')) {
+                section = format!("{name}.");
+            } else if let Some((key, value)) = line.split_once(" = ") {
+                out.push((format!("{section}{key}"), value.to_owned()));
+            }
+        }
+        out
+    }
+    let (old, new) = (settings(old), settings(new));
+    let shown = |key: &str, value: Option<&String>| {
+        let secret = ["url", "token", "secret", "password", "hash"].iter().any(|w| key.contains(w));
+        match value {
+            None => format!("{key} not set"),
+            Some(_) if secret => format!("{key} (not shown)"),
+            Some(value) => format!("{key} = {value}"),
+        }
+    };
+    let get = |list: &[(String, String)], key: &str| {
+        list.iter().find(|(k, _)| k == key).map(|(_, v)| v.clone())
+    };
+    let mut keys: Vec<&String> = old.iter().chain(&new).map(|(k, _)| k).collect();
+    keys.sort();
+    keys.dedup();
+    let changed: Vec<&String> =
+        keys.into_iter().filter(|key| get(&old, key) != get(&new, key)).collect();
+    if changed.is_empty() {
+        return ("its comments or layout".to_owned(), "this release's".to_owned());
+    }
+    let side = |list: &[(String, String)]| {
+        changed.iter().map(|key| shown(key, get(list, key).as_ref())).collect::<Vec<_>>().join(", ")
+    };
+    (side(&old), side(&new))
 }
 
 /// How the owner types devbox's commands: what this `up` was told, else what an embedder's `up`
@@ -1762,7 +1821,13 @@ pub(crate) fn plan(c: &Context) -> Result<Plan, SetupError> {
         (c.paths.gateway_config(), &gateway, "what the gateway reads of it"),
         (c.paths.ssh_host_file(), &ssh_host, "the SSH host's name, for the gateway's SSH server"),
     ] {
-        if records_host_key && read(c.system, &path).as_deref() == Some(content.as_str()) {
+        // ssh-host.json holds no host key: it is written only when what it says changes (QA pass 3
+        // saw it "replaced" in a run with nothing to change).
+        let holds_host_key = path != c.paths.ssh_host_file();
+        if records_host_key
+            && holds_host_key
+            && read(c.system, &path).as_deref() == Some(content.as_str())
+        {
             config.act(
                 format!("~ write the VM's SSH host key into {}", path.display()),
                 Action::Write {

@@ -254,13 +254,18 @@ fn up_sums_up_what_it_changed_and_devbox_log_keeps_it() {
         .iter()
         .find(|kept| kept.change.what.starts_with("create the system user devbox-gateway"))
         .unwrap();
-    assert_eq!(user.change.transition(), "none → done");
-    assert_eq!(user.change.why, "step 2 of the plan, Gateway user and keys");
+    assert_eq!(
+        user.change.transition(),
+        "not there → create the system user devbox-gateway, which the gateway runs as"
+    );
+    assert_eq!(user.change.why, "the gateway runs as a user of its own, with its own keys");
+    // F of QA pass 3: every change says before → after, why and its undo, never a placeholder.
+    every_change_is_whole(&kept);
 
-    let (code, log, _) = devbox(&system, &["log", "gateway user"]);
+    let (code, log, _) = devbox(&system, &["log", "system user"]);
     assert_eq!(code, ExitCode::SUCCESS);
     assert!(
-        log.contains(" devbox up changed create the system user devbox-gateway, which the gateway runs as (This server)\n  none → done\n  because step 2 of the plan, Gateway user and keys\n"),
+        log.contains(" devbox up changed create the system user devbox-gateway, which the gateway runs as (This server)\n  not there → create the system user devbox-gateway, which the gateway runs as\n  because the gateway runs as a user of its own, with its own keys\n  undo: `devbox down` takes away what `devbox up` made\n"),
         "{log}"
     );
     assert!(!log.contains("create devbox:"), "only what says the word: {log}");
@@ -269,14 +274,46 @@ fn up_sums_up_what_it_changed_and_devbox_log_keeps_it() {
     assert_eq!(json.as_array().map(Vec::len), Some(kept.len()));
     assert_eq!(json[0]["by"], "devbox up");
 
-    // Nothing to change: nothing summed up, nothing more kept.
+    // Nothing to change: nothing summed up, nothing more kept, no file rewritten.
     let (_, again, _) = devbox(&system, &args);
     assert!(!again.contains("What changed in this run"), "{again}");
+    assert!(!again.contains("ssh-host.json:"), "{again}");
     assert_eq!(
         devbox_core::kept::read(&system, std::path::Path::new("/var/lib/devbox/changes.jsonl"))
             .len(),
         kept.len()
     );
+
+    // A setting changed: the file's change names the setting, before and after.
+    let mut changed = args.clone();
+    changed.extend(["--idle", "20m"]);
+    let (code, out, err) = devbox(&system, &changed);
+    assert_eq!((code, err.as_str()), (ExitCode::SUCCESS, ""), "{out}");
+    let all =
+        devbox_core::kept::read(&system, std::path::Path::new("/var/lib/devbox/changes.jsonl"));
+    let gateway = all[kept.len()..]
+        .iter()
+        .find(|kept| kept.change.what.starts_with("replace /etc/devbox/gateway.toml"))
+        .unwrap_or_else(|| panic!("{out}"));
+    assert_eq!(gateway.change.transition(), "sleep.idle = \"5m\" → sleep.idle = \"20m\"");
+    every_change_is_whole(&all);
+}
+
+/// Every kept change says what it was, what it is, why, and how to undo it, in its own words.
+fn every_change_is_whole(kept: &[devbox_core::talk::Kept]) {
+    for kept in kept {
+        let change = &kept.change;
+        let words = [change.before.as_deref(), change.after.as_deref(), Some(change.why.as_str())];
+        for word in words.into_iter().flatten() {
+            assert!(
+                !["as it was", "changed", "done", ""].contains(&word)
+                    && !word.contains("of the plan"),
+                "a placeholder in {change:?}"
+            );
+        }
+        assert!(change.before.is_some() || change.after.is_some(), "{change:?}");
+        assert!(change.undo.as_deref().is_some_and(|undo| !undo.is_empty()), "no undo: {change:?}");
+    }
 }
 
 fn instance(system: &FakeSystem, name: &str) -> (BTreeMap<String, String>, Value) {
