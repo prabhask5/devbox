@@ -231,10 +231,10 @@ func TestWakeFailsWhenCodeServerDoesNotComeUp(t *testing.T) {
 func TestETAUsesDefaultsWithoutHistory(t *testing.T) {
 	h := start(t, stoppedVM(true))
 	typical := h.status().Typical
-	if typical.Restore != (gateway.WakeEstimate{Phases: gateway.PhaseDurations{Start: 10000, Rex: 500, Code: 1000, Sync: 8000}}) {
+	if typical.Restore != (gateway.WakeEstimate{Phases: gateway.PhaseDurations{Start: 10000, Rex: 500, Code: 1000, Sync: 8000, SSH: 1000}}) {
 		t.Errorf("restore: %+v", typical.Restore)
 	}
-	if typical.Cold != (gateway.WakeEstimate{Phases: gateway.PhaseDurations{Start: 11500, Rex: 2000, Code: 4000, Sync: 10000}}) {
+	if typical.Cold != (gateway.WakeEstimate{Phases: gateway.PhaseDurations{Start: 11500, Rex: 2000, Code: 4000, Sync: 10000, SSH: 1000}}) {
 		t.Errorf("cold: %+v", typical.Cold)
 	}
 }
@@ -251,12 +251,12 @@ func TestETAIsTheMedianOfTheLastTenWakesOfTheSameKind(t *testing.T) {
 	}
 	h := start(t, stoppedVM(true), withHistory("["+strings.Join(records, ",")+"]"))
 	typical := h.status().Typical
-	// start: median of 100..1000 = 550. sync: median of 10..100 = 55. rex never recorded, and
-	// cold's code and sync neither, so the defaults.
-	if typical.Restore != (gateway.WakeEstimate{Phases: gateway.PhaseDurations{Start: 550, Rex: 500, Code: 700, Sync: 55}, Samples: 10}) {
+	// start: median of 100..1000 = 550. sync: median of 10..100 = 55. rex and ssh never recorded,
+	// and cold's code and sync neither, so the defaults.
+	if typical.Restore != (gateway.WakeEstimate{Phases: gateway.PhaseDurations{Start: 550, Rex: 500, Code: 700, Sync: 55, SSH: 1000}, Samples: 10}) {
 		t.Errorf("restore: %+v", typical.Restore)
 	}
-	if typical.Cold != (gateway.WakeEstimate{Phases: gateway.PhaseDurations{Start: 5000, Rex: 2000, Code: 4000, Sync: 10000}, Samples: 10}) {
+	if typical.Cold != (gateway.WakeEstimate{Phases: gateway.PhaseDurations{Start: 5000, Rex: 2000, Code: 4000, Sync: 10000, SSH: 1000}, Samples: 10}) {
 		t.Errorf("cold: %+v", typical.Cold)
 	}
 	done := h.gw.RequestWake("test", "a test")

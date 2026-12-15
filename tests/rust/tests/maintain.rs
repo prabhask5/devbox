@@ -349,7 +349,15 @@ fn agents_installed_with_npm_are_updated() {
             ],
         ]
     );
-    assert!(!system.ran().iter().any(|c| c.program == "npm" && c.args[0] != "ls"));
+    // npm itself only lists: the agents go through the staged script. (The caches step asks npm
+    // where its global packages are, as `devbox clean` does, for npm's leftovers.)
+    let npm: Vec<String> = system
+        .ran()
+        .iter()
+        .filter(|c| c.program == "npm" && c.args[0] != "ls")
+        .map(|c| c.args.join(" "))
+        .collect();
+    assert_eq!(npm, ["root -g"]);
 }
 
 /// An agent that cannot be upgraded stays as it was, is a step that failed, and is said on the
@@ -483,7 +491,7 @@ fn nothing_newer_means_nothing_is_restarted() {
     assert_eq!(code, ExitCode::SUCCESS);
     let names: Vec<&str> =
         report["steps"].as_array().unwrap().iter().map(|s| s["name"].as_str().unwrap()).collect();
-    assert_eq!(names, ["packages", "code-server"]);
+    assert_eq!(names, ["packages", "code-server", "caches"]);
     assert_eq!(state.lock().unwrap().root_calls, ["upgrade"]);
     assert!(!system.ran().iter().any(|c| c.program == "rex"));
 }

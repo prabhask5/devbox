@@ -73,7 +73,7 @@ type PhaseTiming struct {
 type PhaseDurations struct {
 	Code  int `json:"code"`
 	Rex   int `json:"rex"`
-	SSH   int `json:"ssh"`
+	SSH   int `json:"ssh,omitempty"`
 	Start int `json:"start"`
 	Sync  int `json:"sync"`
 }

@@ -278,8 +278,10 @@ func TestAWaitingCommandGetsNothingButWhatTheVMSendsAndRunsWhenTheVMAnswers(t *t
 	if got := kinds(h.incus.StateChanges()); len(got) != 1 || got[0] != "start stateful=true" {
 		t.Errorf("state changes: %v", got)
 	}
-	// The command, and the terminal that woke the devbox.
-	if sessions := h.vm.sshd.Sessions(); len(sessions) != 2 || !slices.ContainsFunc(sessions, func(s sshd.Session) bool { return s.Env["DEVBOX_TEST"] != "" }) {
+	// The command, and the terminal that woke the devbox: the two are relayed side by side, and
+	// the command may end before the terminal's session reaches the VM (seen in CI).
+	eventually(t, "the terminal's session to reach the VM too", func() bool { return len(h.vm.sshd.Sessions()) == 2 })
+	if sessions := h.vm.sshd.Sessions(); !slices.ContainsFunc(sessions, func(s sshd.Session) bool { return s.Env["DEVBOX_TEST"] != "" }) {
 		t.Errorf("what reached the VM: %+v", sessions)
 	}
 
