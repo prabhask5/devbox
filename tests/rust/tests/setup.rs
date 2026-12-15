@@ -1608,8 +1608,9 @@ fn the_wake_password_is_rotated_and_everybody_is_signed_out() {
         "The password that wakes the VM is changed. Every device that was signed in has to sign in again.\n\n\
          What changed in this run (1 change):\n  This server\n    \
          - the wake password's hash in /etc/devbox/secrets.toml: the old password\n      \
-         → the new password (not shown); because you set a new one with `devbox\n      \
-         password wake`\n\
+         (not shown) → the new password (not shown); because you set a new one\n      \
+         with `devbox password wake`; undo: `devbox password wake` sets\n      \
+         another; the old one is not kept\n\
          Every change is kept: `devbox log` shows them again, with what made each.\n"
     );
     let after = secrets(&system);
