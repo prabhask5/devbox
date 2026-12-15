@@ -537,8 +537,10 @@ fn a_gone_branch_with_its_own_work_is_asked_about() {
     let before = s.snapshot(&dir);
     let (question, out) = ask(&[""]);
     assert!(question.contains("app: the branch feature is gone from GitHub\n"), "{question}");
+    // The path before it is the sandbox's, of any length: the words are compared, not the wrapping.
+    let words = question.split_whitespace().collect::<Vec<_>>().join(" ");
     assert!(
-        question.contains("is on feature, with 1 commit that main and GitHub do not"),
+        words.contains("is on feature, with 1 commit that main and GitHub do not"),
         "{question}"
     );
     assert!(
