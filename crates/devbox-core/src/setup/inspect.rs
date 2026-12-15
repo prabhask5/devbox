@@ -1154,18 +1154,52 @@ fn public_checks(
         config["hosts"]["code"].as_str().unwrap_or_default(),
         config["hosts"]["ssh"].as_str().unwrap_or_default(),
     );
+    let by = super::files::embedder(system, paths);
+    // V of QA pass 3: when the program that embeds devbox (moi) routes the editor's host itself,
+    // the route is its, and devbox's own file beside it is an extra one, named.
+    let theirs = |file: &str| -> Option<String> {
+        let dir = Path::new(file).parent()?;
+        system.read_dir(dir).ok()?.into_iter().find_map(|name| {
+            let path = dir.join(&name);
+            let text = read(system, &path)?;
+            (path != Path::new(file)
+                && !text.starts_with(files::ROUTES_MARK)
+                && files::existing_router(&text, code).is_some())
+            .then(|| path.display().to_string())
+        })
+    };
     if config["routing"]["provider"] == json!("traefik-file") {
         let file = config["routing"]["file"].as_str().unwrap_or_default();
         let routes = read(system, Path::new(file)).unwrap_or_default();
+        match (by.as_deref(), theirs(file)) {
+            (Some(by), Some(other)) => checks.check(
+                "routing",
+                "The editor's host is routed to the gateway",
+                false,
+                format!("the route is {by}'s, in {other}; devbox's {file} routes it too, an extra one Traefik must choose between"),
+                Fix::up("--routing none", &format!("takes devbox's {file} out and leaves the route to {by}")),
+            ),
+            _ => checks.check(
+                "routing",
+                "The editor's host is routed to the gateway",
+                files::existing_router(&routes, code).is_some(),
+                file,
+                Fix::up("", "writes the route"),
+            ),
+        }
+    } else if let Some((by, file)) =
+        by.as_deref().zip(config["routing"]["file"].as_str().filter(|file| {
+            read(system, Path::new(file)).is_some_and(|text| text.starts_with(files::ROUTES_MARK))
+        }))
+    {
         checks.check(
             "routing",
             "The editor's host is routed to the gateway",
-            files::existing_router(&routes, code).is_some(),
-            file,
-            Fix::up("", "writes the route"),
+            false,
+            format!("the route is {by}'s; devbox's {file} from before routes it too, an extra one Traefik must choose between"),
+            Fix::up("--routing none", &format!("takes devbox's {file} out and leaves the route to {by}")),
         );
     } else {
-        let by = super::files::embedder(system, paths);
         checks.skip(
             "routing",
             "The editor's host is routed to the gateway",

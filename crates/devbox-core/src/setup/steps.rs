@@ -1390,6 +1390,21 @@ fn routing(c: &Context, host: &Host, desired: &Desired) -> Result<Step, SetupErr
             Some(by) => format!("{by}'s route: https://{} to {service_url}", desired.code_host),
             None => format!("left to you: route https://{} to {service_url}", desired.code_host),
         });
+        // devbox's own routing file from before is taken out when `--routing none` is asked for
+        // (doctor's fix): Traefik would have two routes. The daily update leaves it.
+        let old = host.existing.as_ref().and_then(|config| config["routing"]["file"].as_str());
+        let file = &old.map(PathBuf::from).unwrap_or_default();
+        if c.options.routing == Some(Routing::None)
+            && !file.as_os_str().is_empty()
+            && read(c.system, file).is_some_and(|text| text.starts_with(files::ROUTES_MARK))
+        {
+            step.act_from(
+                format!("- delete {}: devbox's own route, which is not used now", file.display()),
+                Action::Remove(vec![file.clone()]),
+                format!("devbox's route in {}", file.display()),
+                "gone",
+            );
+        }
         return Ok(step);
     }
     // A file that is there and that devbox did not write is somebody's: it is not replaced.

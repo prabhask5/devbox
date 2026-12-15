@@ -2161,8 +2161,11 @@ fn under_an_embedder_status_and_doctor_say_the_route_is_its_own() {
     let (_, json, _) = devbox(&system, &["status", "--json"]);
     let json: serde_json::Value = serde_json::from_str(&json).unwrap();
     assert_eq!(json["routing"], serde_json::json!({"provider": "none", "file": null, "by": "moi"}));
+    // V of QA pass 3: devbox's own routing file from before is still there, an extra route
+    // beside moi's: doctor names it and how it goes.
     let (_, out, _) = devbox(&system, &["doctor"]);
-    assert!(out.contains("the route is moi's, which checks it"), "{out}");
+    assert!(out.contains("the route is moi's; devbox's /etc/dokploy/traefik/dynamic/devbox.yml from before routes it too"), "{out}");
+    assert!(out.contains("`devbox up --routing none` takes devbox's /etc/dokploy/traefik/dynamic/devbox.yml out and leaves the route to moi"), "{out}");
     assert!(!out.contains("routing is left to you"), "{out}");
 
     // devbox's own up on that host, as the daily update runs it: the host stays moi's. Nothing
@@ -2211,6 +2214,17 @@ fn under_an_embedder_status_and_doctor_say_the_route_is_its_own() {
         system.text("/etc/devbox/ssh-host.json").unwrap(),
         devbox_tests::read("tests/fixtures/contracts/ssh-host.embedded.json")
     );
+
+    // Asked for, the extra file goes, and the route is moi's alone.
+    let (code, out, err) = devbox(&system, &["up", "--yes", "--keep-asleep", "--routing", "none"]);
+    assert_eq!(code, ExitCode::SUCCESS, "{out}{err}");
+    assert!(
+        out.contains("- delete /etc/dokploy/traefik/dynamic/devbox.yml: devbox's own route"),
+        "{out}"
+    );
+    assert!(system.text("/etc/dokploy/traefik/dynamic/devbox.yml").is_none());
+    let (_, out, _) = devbox(&system, &["doctor"]);
+    assert!(out.contains("the route is moi's, which checks it"), "{out}");
 }
 
 /// W of QA pass 3: what was seen working is not "left to you". Once a connection from the internet
