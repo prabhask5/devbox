@@ -2247,3 +2247,29 @@ fn the_router_is_not_left_to_you_once_it_is_seen_working() {
     assert!(!out.contains("On your router"), "{out}");
     assert!(!out.contains("left to you: on your router"), "{out}");
 }
+
+/// LL of QA pass 3: doctor found the VM degraded and did not say by what. A failed unit is named,
+/// with the command that shows why.
+#[test]
+fn doctor_names_a_failed_unit_in_the_vm() {
+    let system = set_up();
+    system.incus(|incus| {
+        incus.inside = Some(Box::new(move |_: &[String]| {
+            (
+                0,
+                format!("{VM_FINE}failed_units=getty@tty1.service \nfailed_user_units=\n"),
+                String::new(),
+            )
+        }));
+    });
+    let (_, out, _) = devbox(&system, &["doctor"]);
+    assert!(
+        out.contains("  ! No service in the VM has failed — failed: getty@tty1.service\n      fix: in the VM: `journalctl -u getty@tty1.service -n 30` shows why it failed"),
+        "{out}"
+    );
+    // The VM devbox installs masks it: it has no screen to log in on.
+    assert!(
+        devbox_tests::read("crates/devbox-core/vm/install.sh")
+            .contains("systemctl mask --now getty@tty1.service")
+    );
+}

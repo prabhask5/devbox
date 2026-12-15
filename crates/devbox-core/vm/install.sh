@@ -245,6 +245,9 @@ if [ ! -e "$state/apt-timers" ]; then
   mv "$state/apt-timers.new" "$state/apt-timers"
 fi
 systemctl disable --now apt-daily.timer apt-daily-upgrade.timer >/dev/null 2>&1 || true
+# The VM has no screen: a login prompt on its first console only fails and restarts, and was the
+# one failed unit `doctor` found (QA pass 3). Incus's console is the serial one, which stays.
+systemctl mask --now getty@tty1.service >/dev/null 2>&1 || true
 
 if [ -f "$bundle/github-token" ]; then
   step "GitHub"

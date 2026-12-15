@@ -824,7 +824,7 @@ echo "code_server=$(systemctl is-active "code-server@$u" 2>/dev/null)"
 echo "context_timer=$(as systemctl --user is-active devbox-context.timer 2>/dev/null)"
 echo "gateway_key=$(grep -s ' devbox-gateway$' "$h/.ssh/authorized_keys" | tail -n 1 | sed 's/^[^ ]* //; s/ devbox-gateway$//')"
 echo "host_key=$(cut -d' ' -f1,2 /etc/ssh/ssh_host_ed25519_key.pub 2>/dev/null)"
-for a in claude codex opencode; do
+for a in __AGENTS__; do
   if v=$(as timeout 20 sh -c "$a --version" 2>/dev/null); then echo "agent_$a=yes"; echo "version_$a=$(printf '%s\n' "$v" | head -n 1)"
   elif as sh -c "command -v $a" >/dev/null 2>&1; then echo "agent_$a=there, but \`$a --version\` does not run"
   else echo "agent_$a=no"; fi
@@ -850,6 +850,8 @@ fi
 [ -s "$h/.local/state/devbox/dotfiles-check" ] && echo "dotfiles_check=$(head -n 20 "$h/.local/state/devbox/dotfiles-check" | tr '\n' '\037')"
 [ -s "$h/.local/state/devbox/dotfiles-waiting" ] && echo "dotfiles_waiting=$(head -n 20 "$h/.local/state/devbox/dotfiles-waiting" | tr '\n' '\037')"
 [ -s "$h/.local/state/devbox/broken-hooks" ] && echo "broken_hooks=$(head -n 20 "$h/.local/state/devbox/broken-hooks" | tr '\n' '\037')"
+echo "failed_units=$(systemctl list-units --state=failed --plain --no-legend 2>/dev/null | awk '{print $1}' | head -n 20 | tr '\n' ' ')"
+echo "failed_user_units=$(as systemctl --user list-units --state=failed --plain --no-legend 2>/dev/null | awk '{print $1}' | head -n 20 | tr '\n' ' ')"
 true
 "#;
 
@@ -1562,7 +1564,16 @@ fn vm_checks(
         return;
     };
     let exec = Exec {
-        command: ["sh", "-c", VM_CHECKS, "sh", user].map(str::to_owned).to_vec(),
+        // The agents from the one list of them (`crate::agents::AGENTS`).
+        command: [
+            "sh",
+            "-c",
+            &VM_CHECKS.replace("__AGENTS__", &crate::agents::programs().join(" ")),
+            "sh",
+            user,
+        ]
+        .map(str::to_owned)
+        .to_vec(),
         timeout: Some(Duration::from_secs(60)),
         ..Exec::default()
     };
@@ -1719,6 +1730,27 @@ fn dotfiles_checks(
             "What the dotfiles ask for is applied",
             &format!("waits for devbox up on the server: {}", waiting.join("; ")),
             &fix,
+        );
+    }
+    // LL of QA pass 3: a unit that failed in the VM is named, with where to read why.
+    let failed: Vec<String> = value("failed_units")
+        .split_whitespace()
+        .map(str::to_owned)
+        .chain(value("failed_user_units").split_whitespace().map(|unit| format!("{unit} (yours)")))
+        .collect();
+    if !failed.is_empty() {
+        let first = failed[0].trim_end_matches(" (yours)");
+        let user = if failed[0].ends_with(" (yours)") { " --user" } else { "" };
+        checks.warn(
+            "vm-units",
+            "No service in the VM has failed",
+            &format!("failed: {}", failed.join(", ")),
+            &Fix::run(
+                Place::Vm,
+                format!("journalctl{user} -u {first} -n 30"),
+                false,
+                "shows why it failed; `devbox up` puts back what devbox installed",
+            ),
         );
     }
     let broken: Vec<&str> =
