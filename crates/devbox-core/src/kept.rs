@@ -104,6 +104,12 @@ pub fn update(from: Option<&str>, to: &str, why: &str, program: &str) -> Change 
     }
 }
 
+/// Where a release's notes are: what changed in it.
+#[must_use]
+pub fn notes(tag: &str) -> String {
+    format!("https://github.com/{}/releases/tag/{tag}", crate::setup::update::REPOSITORY)
+}
+
 /// The changes in `kept` as `devbox log` shows them: when, who and what, then before → after and
 /// why. `word`, when given, keeps only those that say it (case ignored).
 #[must_use]
@@ -115,16 +121,31 @@ pub fn render(kept: &[Kept], word: Option<&str>) -> String {
         if word.as_ref().is_some_and(|word| !change.line().to_lowercase().contains(word.as_str())) {
             continue;
         }
-        let _ = write!(
-            out,
-            "{} {} changed {} ({})\n  {}\n  because {}\n",
-            kept.time,
-            change.by,
-            change.what,
-            change.place.title(),
-            change.transition(),
-            change.why
-        );
+        // An update says so in its own words, with where its notes are (G of QA pass 3).
+        if let Some(to) = change.after.as_deref().filter(|_| change.what == RELEASE) {
+            let from =
+                change.before.as_deref().map_or_else(String::new, |from| format!(" from {from}"));
+            let _ = write!(
+                out,
+                "{} devbox updated{from} to {to}, by {} ({})\n  what is new: {}\n  because {}\n",
+                kept.time,
+                change.by,
+                change.place.title(),
+                notes(to),
+                change.why
+            );
+        } else {
+            let _ = write!(
+                out,
+                "{} {} changed {} ({})\n  {}\n  because {}\n",
+                kept.time,
+                change.by,
+                change.what,
+                change.place.title(),
+                change.transition(),
+                change.why
+            );
+        }
         if let Some(undo) = &change.undo {
             let _ = writeln!(out, "  undo: {undo}");
         }

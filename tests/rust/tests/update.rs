@@ -394,7 +394,7 @@ fn the_command_asks_first_and_says_how_it_went() {
     assert_eq!(updates[0].time, "2026-09-21T14:13:20Z");
     let (_, log, _) = devbox(&["log", "release"]);
     assert!(
-        log.contains(" devbox update changed devbox's release (This server)\n  v2.0.0 → v2.1.0\n  because you asked for it with `devbox update`\n  undo: `devbox update --release v2.0.0`\n"),
+        log.contains(" devbox updated from v2.0.0 to v2.1.0, by devbox update (This server)\n  what is new: https://github.com/prabhask5/devbox/releases/tag/v2.1.0\n  because you asked for it with `devbox update`\n  undo: `devbox update --release v2.0.0`\n"),
         "{log}"
     );
 }
