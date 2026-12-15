@@ -1081,6 +1081,74 @@ fn clean(system: &FakeSystem) -> String {
     String::from_utf8(out).unwrap()
 }
 
+/// A closed terminal where only a container it started still runs (`docker run -d` and the
+/// terminal closed): the container is a leftover of its own, said in advance with its keep
+/// command, kept when the owner says so, and stopped with `docker stop` a day after the terminal
+/// closed, never before (QA pass 3, AA).
+#[test]
+fn a_closed_terminals_lone_container_stops_after_a_day_and_can_be_kept() {
+    let setup = |now: u64| {
+        let system = vm();
+        system.set_now(UNIX_EPOCH + Duration::from_secs(now));
+        system.put("/usr/local/sbin/devbox-root", "#!/bin/sh\n");
+        let record = serde_json::json!({
+            "id": CLOSED,
+            "cgroup": format!("/user.slice/user-1000.slice/user@1000.service/app.slice/rex.service/terminal-{CLOSED}"),
+            "started_at": now - 7200, "agents": [], "closed_at": now - 3600, "freed": 0,
+        });
+        system.put(
+            &format!("{HOME}/.local/state/devbox/sessions/{CLOSED}.json"),
+            format!("{record}\n"),
+        );
+        system.program("docker", |command: &devbox_core::system::Command| {
+            let listed = command.args.first().is_some_and(|a| a == "ps")
+                && command.args.iter().any(|a| a.starts_with("label=devbox.session"));
+            let stopped = command.args.first().is_some_and(|a| a == "stop");
+            (listed || stopped).then(|| devbox_core::system::Output {
+                code: Some(0),
+                stdout: if listed { b"qa-leftover\n".to_vec() } else { Vec::new() },
+                ..devbox_core::system::Output::default()
+            })
+        });
+        system
+    };
+    let stops = |system: &FakeSystem| -> Vec<String> {
+        system
+            .ran()
+            .iter()
+            .filter(|c| c.program == "docker" && c.args.first().is_some_and(|a| a == "stop"))
+            .map(|c| c.args.join(" "))
+            .collect()
+    };
+    let now = 1_000_000;
+    let system = setup(now);
+    let out = clean(&system);
+    assert!(
+        out.contains("container qa-leftover (from a Rex terminal closed at 12:46 UTC) stops at tomorrow 12:46 UTC; `devbox awake keep qa-leftover` keeps it\n"),
+        "{out}"
+    );
+    assert!(stops(&system).is_empty(), "nothing stops before its time");
+    assert_eq!(json(&system)["leftovers"][0]["name"], "container qa-leftover");
+
+    system.set_now(UNIX_EPOCH + Duration::from_secs(now + 23 * 3600));
+    let out = clean(&system);
+    assert!(out.contains("stopped container qa-leftover (from a Rex terminal closed at"), "{out}");
+    assert_eq!(stops(&system), ["stop qa-leftover"]);
+
+    let system = setup(now);
+    let (mut out, mut err) = (Vec::new(), Vec::new());
+    let code =
+        devbox_cli::run_on(&system, ["devbox", "awake", "keep", "qa-leftover"], &mut out, &mut err);
+    assert_eq!(code, ExitCode::SUCCESS, "{}", String::from_utf8_lossy(&err));
+    system.set_now(UNIX_EPOCH + Duration::from_secs(now + 48 * 3600));
+    let out = clean(&system);
+    assert!(stops(&system).is_empty(), "a kept container stays");
+    assert!(
+        out.contains("container qa-leftover (from a Rex terminal closed at 1970-01-12 12:46 UTC) does not stop: you kept it (`devbox awake keep qa-leftover`)\n"),
+        "{out}"
+    );
+}
+
 /// A closed terminal's program stops 24 hours after the terminal closed: shown in advance by
 /// `devbox clean`, told to the gateway (which tells the phone an hour before), then stopped, and
 /// told again for the gateway's history.

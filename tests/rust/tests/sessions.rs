@@ -365,6 +365,49 @@ fn an_interrupted_session_with_a_server_still_running_is_left_until_the_server_e
     assert_eq!(added(&before, &vm.picture()), [] as [String; 0]);
 }
 
+/// QA pass 3: `docker run -d --name qa-leftover …` in a Rex terminal, the terminal closed at
+/// 17:01, and the container was gone by 17:48. It runs in Docker's cgroup, not the terminal's, so
+/// the first run of the timer that found the terminal's cgroup empty took the terminal for over
+/// and removed it, 23 hours before its time. A container of a closed terminal that runs keeps the
+/// terminal lingering: it stops with the leftovers (`devbox awake`, `[idle] leftovers`), and only
+/// then is it removed.
+#[test]
+fn a_closed_terminals_container_is_still_there_an_hour_later() {
+    let mut vm = Vm::new();
+    let repo = vm.sandbox.repository("app");
+    vm.open_terminal(ONE, &repo);
+    let running = format!("ps --filter label=devbox.session={ONE} --format {{{{.Names}}}}");
+    vm.answer("docker", &running, "qa-leftover\n");
+    vm.answer("docker", &format!("ps -aq --filter label=devbox.session={ONE}"), "c0ffee\n");
+    // The terminal closes while its shell still finishes (17:01): lingering, as `clean` said.
+    vm.close(ONE, true);
+    assert_eq!(session(&vm.clean(), ONE).state, "lingering");
+    // Then nothing of it is left in its cgroup, and the timer runs for an hour.
+    vm.populated(ONE, false);
+    for _ in 0..6 {
+        vm.later(Duration::from_secs(600));
+        let report = vm.clean();
+        assert_eq!(session(&report, ONE).state, "lingering", "{:?}", session(&report, ONE));
+    }
+    assert!(!vm.calls().contains("docker rm"), "{}", vm.calls());
+    // Once it is stopped (with its leftovers, after a day), the terminal is over and its
+    // container is removed with the rest, and `clean.log` says so by name.
+    let docker = vm.root("answers/docker");
+    let answers = std::fs::read_to_string(&docker).unwrap();
+    let mut stopped = String::new();
+    for line in answers.lines().filter(|l| !l.starts_with(&running)) {
+        stopped.push_str(line);
+        stopped.push('\n');
+    }
+    std::fs::write(&docker, stopped).unwrap();
+    assert_eq!(session(&vm.clean(), ONE).state, "cleaned");
+    assert!(vm.calls().contains("docker rm -f -v c0ffee"), "{}", vm.calls());
+    let log = std::fs::read_to_string(vm.home(".local/state/devbox/clean.log")).unwrap();
+    let latest: serde_json::Value = serde_json::from_str(log.lines().last().unwrap()).unwrap();
+    assert_eq!(latest["cleaned"][0]["terminal"], ONE, "{log}");
+    assert_eq!(latest["cleaned"][0]["removed"][0], "container c0ffee", "{log}");
+}
+
 #[test]
 fn a_terminal_open_across_a_sleep_is_never_taken_for_one_that_is_over() {
     let mut vm = Vm::new();

@@ -507,7 +507,14 @@ pub fn clean(system: &dyn System, options: &CleanOptions) -> CleanReport {
         if record.cleaned_at.is_some() {
             continue;
         }
-        let state = terminals.state(record);
+        let mut state = terminals.state(record);
+        // A container the terminal started runs in Docker's cgroup, not the terminal's: while
+        // one runs, the terminal is not over, and its containers stop with its leftovers (after
+        // `[idle] leftovers`), never with an empty cgroup. (QA pass 3: a closed terminal's
+        // `docker run -d` was removed by the next run of the timer that found its cgroup empty.)
+        if state == State::Over && !running_containers(system, &record.id).is_empty() {
+            state = State::Lingering;
+        }
         if state != State::Over {
             open_ids.push(record.id.clone());
         }
@@ -555,7 +562,17 @@ fn log(system: &dyn System, home: &Path, report: &CleanReport) {
     {
         return;
     }
-    let line = json!({"at": report.at, "sessions": cleaned, "records": report.records.len(), "freed": report.freed, "problems": report.problems}).to_string();
+    // What each cleaned terminal's cleanup removed, by name, so that a container or a directory
+    // that went can be traced to the run that removed it.
+    let removed: Vec<Value> = report
+        .sessions
+        .iter()
+        .filter(|s| s.state == "cleaned" && !s.removed.is_empty())
+        .map(|s| {
+            json!({"terminal": s.id, "removed": s.removed.iter().map(|r| format!("{} {}", r.what, r.name)).collect::<Vec<_>>()})
+        })
+        .collect();
+    let line = json!({"at": report.at, "sessions": cleaned, "records": report.records.len(), "freed": report.freed, "problems": report.problems, "cleaned": removed}).to_string();
     let old =
         system.read(&path).map(|d| String::from_utf8_lossy(&d).into_owned()).unwrap_or_default();
     let mut kept = String::new();
@@ -743,6 +760,17 @@ fn docker(
             .and_then(docker_bytes)
     });
     step("image", list(&["image", "ls", "-q"]).unwrap_or_default(), &["image", "rm"], &|_| None);
+}
+
+/// The containers terminal `id` started that run now (with its `devbox.session` label), by name;
+/// empty when there are none or Docker does not answer.
+#[must_use]
+pub fn running_containers(system: &dyn System, id: &str) -> Vec<String> {
+    let filter = format!("label={LABEL}={id}");
+    run_text(system, "docker", &["ps", "--filter", filter.as_str(), "--format", "{{.Names}}"], 30)
+        .map_or_else(Vec::new, |t| {
+            t.lines().map(str::trim).filter(|l| !l.is_empty()).map(str::to_owned).collect()
+        })
 }
 
 /// Docker's volumes with their sizes, from `docker system df -v`.

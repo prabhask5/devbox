@@ -224,6 +224,9 @@ pub struct Busy {
     /// Seconds since the VM was last seen busy, by the VM's uptime: never the wall clock, which
     /// is behind after a restore.
     pub idle_secs: u64,
+    /// What the owner kept with `devbox awake keep`: programs' ids, and the names of a closed
+    /// terminal's containers.
+    pub kept: BTreeSet<String>,
 }
 
 impl Busy {
@@ -1187,9 +1190,11 @@ fn kept(system: &dyn System, options: &Options) -> BTreeSet<String> {
 /// When the machine cannot be looked at, or the choice cannot be written.
 pub fn keep(system: &dyn System, options: &Options, id: &str, keep: bool) -> io::Result<bool> {
     let programs = check(system, options)?.programs;
+    // A closed terminal's container is kept by its name.
+    let containers = labelled_containers(system);
     let mut ids = kept(system, options);
-    ids.retain(|id| programs.iter().any(|program| program.id == *id));
-    let there = programs.iter().any(|program| program.id == id);
+    ids.retain(|id| programs.iter().any(|program| program.id == *id) || containers.contains(id));
+    let there = programs.iter().any(|program| program.id == id) || containers.contains(id);
     if keep && there {
         ids.insert(id.to_owned());
     } else {
@@ -1198,6 +1203,21 @@ pub fn keep(system: &dyn System, options: &Options, id: &str, keep: bool) -> io:
     system.create_dir_all(&options.state_dir, 0o755)?;
     system.write(&kept_file(options), &serde_json::to_vec(&ids)?, 0o644)?;
     Ok(there)
+}
+
+/// The names of the running containers a terminal started (with a `devbox.session` label).
+fn labelled_containers(system: &dyn System) -> BTreeSet<String> {
+    let filter = format!("label={}", devbox_core::sessions::LABEL);
+    system
+        .run(&devbox_core::system::Command::new(
+            "docker",
+            ["ps", "--filter", filter.as_str(), "--format", "{{.Names}}"],
+        ))
+        .ok()
+        .filter(devbox_core::system::Output::success)
+        .map_or_else(BTreeSet::new, |o| {
+            o.text().lines().map(str::trim).filter(|l| !l.is_empty()).map(str::to_owned).collect()
+        })
 }
 
 /// Looks at the machine.
@@ -1309,7 +1329,7 @@ pub fn check(system: &dyn System, options: &Options) -> io::Result<Busy> {
         let idle = (uptime - last).max(0.0) as u64;
         idle
     };
-    Ok(Busy { busy, reasons, programs, idle_secs })
+    Ok(Busy { busy, reasons, programs, idle_secs, kept: keep })
 }
 
 /// How readily the kernel ends what an agent or a person started, when the VM is out of memory:

@@ -1,6 +1,8 @@
 //! A closed terminal's leftovers stop after a while (`[idle] leftovers`, 24 hours by default):
-//! the programs still running in the cgroup of a Rex terminal that Rex no longer lists. Then the
-//! session is over, and `devbox clean` removes what it made, its containers included.
+//! the programs still running in the cgroup of a Rex terminal that Rex no longer lists, and the
+//! containers it started that still run (its `devbox.session` label), which run in Docker's cgroup
+//! and not the terminal's. Then the session is over, and `devbox clean` removes what it made, its
+//! containers included.
 //!
 //! Never stopped: an agent at work and everything in its terminal, and a program kept with
 //! `devbox awake keep`. The gateway is told an hour before, in `devbox busy --json`, and tells
@@ -38,6 +40,9 @@ pub struct Due {
     /// The containers its terminal started that still run (labelled `devbox.session`), which go
     /// with it.
     pub containers: Vec<String>,
+    /// Whether it is itself a container (its name is the id), left by a terminal where nothing
+    /// else runs: `docker stop` stops it.
+    pub container: bool,
 }
 
 impl Due {
@@ -78,23 +83,7 @@ fn with_containers(containers: &[String]) -> String {
 /// The containers a terminal started that still run: those with its label (AA of QA pass 3: a
 /// closed terminal's container was named nowhere).
 fn containers_of(system: &dyn System, terminal: &str) -> Vec<String> {
-    let filter = format!("label={}={terminal}", sessions::LABEL);
-    system
-        .run(&devbox_core::system::Command::new(
-            "docker",
-            ["ps", "--filter", filter.as_str(), "--format", "{{.Names}}"],
-        ))
-        .ok()
-        .filter(devbox_core::system::Output::success)
-        .map_or_else(Vec::new, |output| {
-            output
-                .text()
-                .lines()
-                .map(str::trim)
-                .filter(|l| !l.is_empty())
-                .map(str::to_owned)
-                .collect()
-        })
+    sessions::running_containers(system, terminal)
 }
 
 /// The programs of closed terminals that will be stopped, with when; empty when leftovers are
@@ -107,41 +96,59 @@ pub fn due(
     after: Option<Duration>,
 ) -> Vec<Due> {
     let Some(after) = after else { return Vec::new() };
+    let kept = &found.kept;
     let mut due = Vec::new();
-    for (terminal, closed_at, programs) in closed_terminals(system, home, found) {
+    for (_, closed_at, programs, containers) in closed_terminals(system, home, found) {
         // An agent at work, and whatever runs beside it, stays.
         if programs.iter().any(|p| p.agent && p.state != Some(AgentState::Waiting)) {
             continue;
         }
-        let containers = containers_of(system, &terminal);
+        let stops_at = closed_at + after.as_secs();
+        if programs.is_empty() {
+            // Only its containers run: each is a leftover of its own.
+            for name in containers.iter().filter(|name| !kept.contains(*name)) {
+                due.push(Due {
+                    id: name.clone(),
+                    name: format!("container {name}"),
+                    closed_at,
+                    stops_at,
+                    containers: Vec::new(),
+                    container: true,
+                });
+            }
+            continue;
+        }
         for program in programs.into_iter().filter(|p| !p.kept) {
             due.push(Due {
                 id: program.id.clone(),
                 name: program.name.clone(),
                 closed_at,
-                stops_at: closed_at + after.as_secs(),
+                stops_at,
                 containers: containers.clone(),
+                container: false,
             });
         }
     }
     due
 }
 
-/// The programs of each closed terminal that still runs something, with when it closed. A program
-/// is its terminal's by its Rex cgroup, whatever terminal device it holds now.
+/// The programs and running containers of each closed terminal that still runs something, with
+/// when it closed. A program is its terminal's by its Rex cgroup, whatever terminal device it holds
+/// now; a container by its label.
 fn closed_terminals<'a>(
     system: &dyn System,
     home: &Path,
     found: &'a busy::Busy,
-) -> Vec<(String, u64, Vec<&'a Program>)> {
+) -> Vec<(String, u64, Vec<&'a Program>, Vec<String>)> {
     let mut closed = Vec::new();
     for record in sessions::records(system, home) {
         let (Some(closed_at), None) = (record.closed_at, record.cleaned_at) else { continue };
         let terminal = format!("terminal-{}", record.id);
         let programs: Vec<&Program> =
             found.programs.iter().filter(|p| p.rex.as_deref() == Some(terminal.as_str())).collect();
-        if !programs.is_empty() {
-            closed.push((record.id.clone(), closed_at, programs));
+        let containers = containers_of(system, &record.id);
+        if !programs.is_empty() || !containers.is_empty() {
+            closed.push((record.id.clone(), closed_at, programs, containers));
         }
     }
     closed
@@ -160,8 +167,25 @@ pub fn staying(
     let now = i64::try_from(crate::unix_now(system)).unwrap_or(0);
     let at = |secs: u64| zone.near(i64::try_from(secs).unwrap_or(0), now);
     let mut lines = Vec::new();
-    for (terminal, closed_at, programs) in closed_terminals(system, home, found) {
-        let containers = containers_of(system, &terminal);
+    let kept = &found.kept;
+    for (_, closed_at, programs, containers) in closed_terminals(system, home, found) {
+        if programs.is_empty() {
+            for name in containers.iter().filter(|name| kept.contains(*name)) {
+                lines.push(format!(
+                    "container {name} (from a Rex terminal closed at {}) does not stop: you kept it (`devbox awake keep {name}`)",
+                    at(closed_at)
+                ));
+            }
+            if after.is_none() {
+                for name in containers.iter().filter(|name| !kept.contains(*name)) {
+                    lines.push(format!(
+                        "container {name} (from a Rex terminal closed at {}) does not stop: the dotfiles' [idle] leftovers is 0: leftovers never stop",
+                        at(closed_at)
+                    ));
+                }
+            }
+            continue;
+        }
         let working = programs
             .iter()
             .find(|p| p.agent && p.state != Some(AgentState::Waiting))
@@ -201,6 +225,16 @@ pub fn stop_due(
 ) -> Vec<Due> {
     let mut stopped = Vec::new();
     for item in due.iter().filter(|d| d.stops_at <= now) {
+        if item.container {
+            // Stopped, not removed: `devbox clean` removes it with the rest of the terminal's
+            // once nothing of it runs.
+            let stop = devbox_core::system::Command::new("docker", ["stop", item.id.as_str()])
+                .timeout(Duration::from_secs(60));
+            if system.run(&stop).is_ok_and(|o| o.success()) {
+                stopped.push(item.clone());
+            }
+            continue;
+        }
         let Some(program) = found.programs.iter().find(|p| p.id == item.id) else { continue };
         if busy::stop(system, options, program).is_ok() {
             stopped.push(item.clone());
