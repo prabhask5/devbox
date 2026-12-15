@@ -132,7 +132,10 @@ fn an_agent_at_work_is_asked_about_and_not_now_changes_nothing() {
     // Answered "sleep": asked for, and asleep.
     let (code, out, _) = sleep(&system, SleepAsked::default(), "sleep");
     assert_eq!(code, 0, "{out}");
-    assert_eq!(out, "✓ asleep at 14:13:20 UTC; the editor or Rex wakes it\n");
+    assert_eq!(
+        out,
+        "✓ asleep at 14:13 UTC; it wakes when you open the editor or a terminal, never by itself\n"
+    );
     let request = read.lock().unwrap()[0].clone();
     let contract: Value =
         serde_json::from_str(&devbox_tests::read("tests/fixtures/contracts/sleep-request.json"))
@@ -158,7 +161,7 @@ fn only_waiting_agents_sleep_without_a_question() {
     assert_eq!((code, asked.as_str()), (0, ""), "{out}");
     assert_eq!(
         out,
-        "  claude on pts/2, waiting for you since 14:03 UTC: it does not stop a sleep\n✓ asleep at 14:13:20 UTC; the editor or Rex wakes it\n"
+        "  claude on pts/2, waiting for you since 14:03 UTC: it does not stop a sleep\n✓ asleep at 14:13 UTC; it wakes when you open the editor or a terminal, never by itself\n"
     );
     assert_eq!(read.lock().unwrap().len(), 1);
 
@@ -216,7 +219,10 @@ fn sleep_ends_when_the_vm_is_asleep_even_without_the_gateways_answer() {
     });
     let (code, out, _) = sleep(&system, SleepAsked { if_idle: true, yes: false }, "");
     assert_eq!(code, 0, "{out}");
-    assert_eq!(out, "✓ asleep at 14:13:21 UTC; the editor or Rex wakes it\n");
+    assert_eq!(
+        out,
+        "✓ asleep at 14:13 UTC; it wakes when you open the editor or a terminal, never by itself\n"
+    );
 }
 
 /// `--if-idle` stops for a dev server, and asks nothing.

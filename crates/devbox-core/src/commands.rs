@@ -219,6 +219,9 @@ pub struct HostCommand {
     /// What it shows while it runs, and why it takes a while ([`ui::Ui::command`]); `None` for a
     /// command that is quick or keeps the terminal for itself (it asks, or waits on a task of its own).
     pub activity: Option<(&'static str, Option<&'static str>)>,
+    /// The flags its help lists, long names, in its help's order (`--help` and `--version` aside):
+    /// what an embedder's parity test holds its own against (E of QA pass 3).
+    pub flags: &'static [&'static str],
 }
 
 /// devbox's host commands, in the order its help lists them. `devbox`'s own help and live titles
@@ -228,16 +231,58 @@ pub const HOST_COMMANDS: &[HostCommand] = &[
         name: "up",
         about: "Set up or rebuild everything on this host",
         activity: Some(("Setting up devbox", None)),
+        flags: &[
+            "--domain",
+            "--code-host",
+            "--ssh-host",
+            "--instance",
+            "--cpu",
+            "--memory",
+            "--disk",
+            "--image",
+            "--user",
+            "--dotfiles",
+            "--idle",
+            "--no-agents",
+            "--routing",
+            "--traefik-file",
+            "--firewall",
+            "--kuma-monitor",
+            "--kuma-updates-url",
+            "--traefik-network",
+            "--ntfy-url",
+            "--ntfy-topic",
+            "--ntfy-token-file",
+            "--github-token-from",
+            "--ssh-keys",
+            "--wake-password-file",
+            "--binaries",
+            "--release",
+            "--no-install",
+            "--metrics-key",
+            "--no-metrics",
+            "--host-shell",
+            "--no-host-shell",
+            "--host-shell-key",
+            "--host-user",
+            "--cleanup",
+            "--ssh-port",
+            "--http-port",
+            "--dry-run",
+            "--yes",
+        ],
     },
     HostCommand {
         name: "down",
         about: "Remove what `devbox up` set up on this host; the VM stays unless you ask for it to go",
         activity: Some(("Taking devbox down", None)),
+        flags: &["--dry-run", "--yes"],
     },
     HostCommand {
         name: "update",
         about: "Install the newest release of devbox, set it up, and go back if that fails",
         activity: Some(("Updating devbox", None)),
+        flags: &["--release", "--dry-run", "--yes", "--json"],
     },
     HostCommand {
         name: "status",
@@ -246,11 +291,13 @@ pub const HOST_COMMANDS: &[HostCommand] = &[
             "Asking the gateway and Incus how things are",
             Some("Reading the VM's state, the gateway's health and the release"),
         )),
+        flags: &["--json", "--why", "--all"],
     },
     HostCommand {
         name: "sleep",
-        about: "Put the VM to sleep now, its memory saved; the editor or Rex wakes it",
+        about: "Put the VM to sleep now, its memory saved; it wakes when you open the editor or a terminal",
         activity: None,
+        flags: &["--yes", "--if-idle"],
     },
     HostCommand {
         name: "doctor",
@@ -259,26 +306,31 @@ pub const HOST_COMMANDS: &[HostCommand] = &[
             "Checking everything devbox depends on",
             Some("Incus, the VM, the gateway, routing, the firewall and the SSH port, one by one"),
         )),
+        flags: &["--json", "--fix"],
     },
     HostCommand {
         name: "pair",
         about: "Let a phone or a computer in: to the devbox, to this server's shell, or both",
         activity: None,
+        flags: &["--to", "--device", "--name", "--json"],
     },
     HostCommand {
         name: "ssh",
         about: "The keys that may log in over SSH, and how SSH stands",
         activity: None,
+        flags: &[],
     },
     HostCommand {
         name: "ntfy",
         about: "Where pushes to your phone go: how to subscribe, a test push, a new topic",
         activity: Some(("Working on phone notifications", None)),
+        flags: &["--json"],
     },
     HostCommand {
         name: "password",
         about: "Rotate the password that wakes the VM",
         activity: None,
+        flags: &["--password-file"],
     },
 ];
 
@@ -1353,8 +1405,8 @@ fn sleep_here(front: &Front<'_>, asked: SleepAsked, out: &mut dyn Write) -> Resu
             say(
                 out,
                 &format!(
-                    "✓ asleep at {} UTC; the editor or Rex wakes it\n",
-                    crate::time::hh_mm_ss(when)
+                    "✓ asleep at {}; it wakes when you open the editor or a terminal, never by itself\n",
+                    crate::zone::Zone::load(front.system).clock(i64::try_from(when).unwrap_or(0))
                 ),
             );
             Ok(Done::CHANGED)

@@ -87,7 +87,7 @@ enum Command {
         #[arg(long, requires = "why")]
         all: bool,
     },
-    /// Put the VM to sleep now, its memory saved; the editor or Rex wakes it
+    /// Put the VM to sleep now, its memory saved; it wakes when you open the editor or a terminal
     Sleep {
         /// Do not ask when an agent is at work or a program runs: sleep anyway
         #[arg(long, conflicts_with = "if_idle")]

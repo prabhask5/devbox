@@ -487,5 +487,21 @@ fn the_host_commands_an_embedder_lists_are_devboxs_own() {
             .find(|line| line.split_whitespace().next() == Some(command.name))
             .unwrap_or_else(|| panic!("{} is not in:\n{help}", command.name));
         assert_eq!(line.trim_start()[command.name.len()..].trim(), command.about, "{help}");
+        // And its flags, which an embedder's parity test reads from here (E of QA pass 3).
+        let (_, own, _) = devbox(&system, &[command.name, "--help"]);
+        let flags: Vec<&str> = own
+            .lines()
+            .filter_map(|line| {
+                let line = line.trim_start();
+                let line = line
+                    .split_once(", ")
+                    .filter(|(short, _)| short.len() == 2)
+                    .map_or(line, |(_, rest)| rest);
+                line.strip_prefix("--")?;
+                line.split([' ', '=', '[', '<']).next()
+            })
+            .filter(|flag| !["--help", "--version"].contains(flag))
+            .collect();
+        assert_eq!(flags, command.flags, "{}: {own}", command.name);
     }
 }
