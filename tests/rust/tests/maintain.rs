@@ -51,6 +51,7 @@ fn machine(vm: Vm) -> (FakeSystem, Arc<Mutex<Vm>>) {
         &format!("{HOME}/.config/code-server/config.yaml"),
         "bind-addr: 0.0.0.0:8080\nauth: password\n",
     );
+    maintained_before(&system, &vm);
     let vm = Arc::new(Mutex::new(vm));
     let state = Arc::clone(&vm);
     system.program("dpkg-query", move |c: &Command| {
@@ -142,6 +143,13 @@ fn machine(vm: Vm) -> (FakeSystem, Arc<Mutex<Vm>>) {
         ok(&serde_json::json!({"dependencies": deps}).to_string())
     });
     (system, vm)
+}
+
+/// A VM maintained before: what it runs is what was installed.
+fn maintained_before(system: &FakeSystem, vm: &Vm) {
+    let started: BTreeMap<&str, &String> = vm.installed.iter().map(|(k, v)| (*k, v)).collect();
+    let record = format!("{STATE}/{}", devbox_cli::maintain::STARTED);
+    system.put(&record, serde_json::to_string(&started).unwrap());
 }
 
 /// The staged upgrade of one agent (`upgrade-agent.sh`, which a test of its own runs for real):
@@ -494,6 +502,65 @@ fn nothing_newer_means_nothing_is_restarted() {
     assert_eq!(names, ["packages", "code-server", "caches"]);
     assert_eq!(state.lock().unwrap().root_calls, ["upgrade"]);
     assert!(!system.ran().iter().any(|c| c.program == "rex"));
+}
+
+/// Seen in QA pass 3: a run cut off after the new code-server was installed and before it was
+/// started again left the old one running, and every run after it saw no change and restarted
+/// nothing. What runs is the version last started onto, so the next run starts it.
+#[test]
+fn a_version_installed_but_never_started_is_started_by_the_next_run() {
+    let (system, state) = machine(installed("1.0.1", "4.105.0"));
+    let record = format!("{STATE}/{}", devbox_cli::maintain::STARTED);
+    system.put(&record, r#"{"code-server":"4.104.1","rex":"1.0.1"}"#);
+    let (code, report) = maintain(&system, &[]);
+    assert_eq!(code, ExitCode::SUCCESS, "{report:#}");
+    assert_eq!(state.lock().unwrap().root_calls, ["upgrade", "code-server-restart"]);
+    assert!(
+        !system.ran().iter().any(|c| c.program == "rex" && c.args[1] == "stop"),
+        "rex ran its own"
+    );
+    let started: Value = serde_json::from_str(&system.text(&record).unwrap()).unwrap();
+    assert_eq!(started, serde_json::json!({"code-server": "4.105.0", "rex": "1.0.1"}));
+    // the next run has nothing to start
+    assert_eq!(maintain(&system, &["--force"]).0, ExitCode::SUCCESS);
+    assert_eq!(state.lock().unwrap().root_calls, ["upgrade", "code-server-restart", "upgrade"]);
+    // a VM from before the record: each is started once, to be sure
+    let (system, state) = machine(installed("1.0.1", "4.105.0"));
+    devbox_core::system::System::remove_file(&system, std::path::Path::new(&record)).unwrap();
+    assert_eq!(maintain(&system, &[]).0, ExitCode::SUCCESS);
+    assert_eq!(state.lock().unwrap().root_calls, ["upgrade", "code-server-restart"]);
+    assert!(system.ran().iter().any(|c| c.program == "rex" && c.args.join(" ") == "server start"));
+    let started: Value = serde_json::from_str(&system.text(&record).unwrap()).unwrap();
+    assert_eq!(started, serde_json::json!({"code-server": "4.105.0", "rex": "1.0.1"}));
+}
+
+/// The same for the metrics agent: its greeting names the version that runs.
+#[test]
+fn a_metrics_agent_that_still_runs_the_version_before_is_started_again() {
+    let pinned = devbox_core::metrics::VERSION;
+    let (system, state) = with_agent(pinned);
+    let running = Arc::new(Mutex::new("0.20.0".to_owned()));
+    let greets = Arc::clone(&running);
+    system.program("bash", move |c: &Command| {
+        assert_eq!(c.args.last().map(String::as_str), Some("45876"), "the agent's banner");
+        ok(&format!("SSH-2.0-beszel_{}\r", greets.lock().unwrap()))
+    });
+    let restarted = Arc::clone(&running);
+    let calls = Arc::clone(&state);
+    system.program("sudo", move |c: &Command| {
+        if c.args[2] == "limits" {
+            return ok("");
+        }
+        calls.lock().unwrap().root_calls.push(c.args[2..].join(" "));
+        if c.args[2] == "metrics-restart" {
+            *restarted.lock().unwrap() = pinned.to_owned();
+        }
+        ok("")
+    });
+    let (code, report) = maintain(&system, &[]);
+    assert_eq!(code, ExitCode::SUCCESS, "{report:#}");
+    assert_eq!(state.lock().unwrap().root_calls, ["upgrade", "metrics-restart"]);
+    assert_eq!(*running.lock().unwrap(), pinned);
 }
 
 const UNIT: &str = "/etc/systemd/system/devbox-metrics.service";

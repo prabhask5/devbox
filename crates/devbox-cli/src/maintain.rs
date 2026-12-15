@@ -10,6 +10,7 @@
 //! `/usr/local/sbin/devbox-root`, which the user may run as root and which does a few fixed
 //! things only. The result is kept in `maintain.json` in the state directory.
 
+use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, UNIX_EPOCH};
@@ -231,7 +232,12 @@ impl MetricsAgent {
             return;
         }
         let before = self.before.as_deref();
-        if metrics_version(system).as_deref() != before {
+        let installed = metrics_version(system);
+        // the agent greets with the version that runs: one an earlier run installed and never
+        // restarted onto is started now, as a new one would be
+        let runs = metrics_banner(system)
+            .and_then(|banner| metrics::banner_version(&banner).map(str::to_owned));
+        if installed.as_deref() != before || (installed.is_some() && runs != installed) {
             let restart = || root(system, &["metrics-restart"], Duration::from_secs(60));
             // What answers must be the version that is in use: the new one, or the one put back.
             let answers = || {
@@ -243,7 +249,9 @@ impl MetricsAgent {
                 root(system, &["metrics-use", previous], Duration::from_secs(60))
                     .and_then(|_| restart())
             };
-            verify(system, report, "metrics agent", before, &restart, &answers, &put_back);
+            // nothing to go back to when the version did not change in this run
+            let previous = before.filter(|b| Some(*b) != installed.as_deref());
+            verify(system, report, "metrics agent", previous, &restart, &answers, &put_back);
         }
         let after = metrics_version(system);
         report.versions.push(("beszel-agent".to_owned(), self.before.clone(), after));
@@ -593,15 +601,15 @@ fn verify(
     restart: Run<'_>,
     check: &dyn Fn() -> bool,
     put_back: &dyn Fn(&str) -> Result<Output, String>,
-) {
+) -> bool {
     let label = format!("{name} check");
     if restart().is_ok() && healthy(system, check) {
         step(report, &label, Ok("answers".to_owned()));
-        return;
+        return true;
     }
     let Some(previous) = previous else {
         step(report, &label, Err("it does not answer".to_owned()));
-        return;
+        return false;
     };
     report.rolled_back.push(name.to_owned());
     let again = put_back(previous).is_ok() && healthy(system, check);
@@ -611,6 +619,40 @@ fn verify(
         format!("the new version did not answer, and going back to {previous} did not help")
     };
     step(report, &label, Err(why));
+    again
+}
+
+/// Where the version each service was last started onto and answered with is kept.
+pub const STARTED: &str = "maintain-started.json";
+
+/// The version each service was last started onto (`STARTED`): what runs, as far as devbox knows.
+fn started(system: &dyn System, state_dir: &Path) -> BTreeMap<String, String> {
+    system
+        .read(&state_dir.join(STARTED))
+        .ok()
+        .and_then(|data| serde_json::from_slice(&data).ok())
+        .unwrap_or_default()
+}
+
+/// Whether `name` must be started again: the version installed is not the one it was last started
+/// onto. A run cut off between the install and the restart left the old version running, and the
+/// next run sees no change of its own; with no record yet it is started once, to be sure.
+fn to_restart(started: &BTreeMap<String, String>, name: &str, installed: Option<&str>) -> bool {
+    installed.is_some_and(|installed| started.get(name).map(String::as_str) != Some(installed))
+}
+
+/// The version to go back to: the one before this run when it changed, else the one last started.
+fn before_this<'a>(
+    started: &'a BTreeMap<String, String>,
+    name: &str,
+    before: Option<&'a str>,
+    after: Option<&str>,
+) -> Option<&'a str> {
+    if before == after {
+        started.get(name).map(String::as_str).filter(|v| Some(*v) != after)
+    } else {
+        before
+    }
 }
 
 /// Runs the maintenance if it is due.
@@ -712,28 +754,45 @@ pub fn maintain(system: &dyn System, options: &Options) -> Report {
         run(system, "rex", &["server", "start"], Duration::from_secs(60))
     };
 
-    if code_after != code_before {
+    let mut started = started(system, &options.state_dir);
+    if to_restart(&started, "code-server", code_after.as_deref()) {
         let restart = || root(system, &["code-server-restart"], Duration::from_secs(60));
         let put_back = |previous: &str| {
             root(system, &["code-server-install", previous, &arch], Duration::from_secs(600))
                 .and_then(|_| restart())
         };
-        verify(
+        let previous =
+            before_this(&started, "code-server", code_before.as_deref(), code_after.as_deref())
+                .map(str::to_owned);
+        if verify(
             system,
             &mut report,
             "code-server",
-            code_before.as_deref(),
+            previous.as_deref(),
             &restart,
             &code_ok,
             &put_back,
-        );
+        ) && let Some(now) = package_version(system, "code-server")
+        {
+            started.insert("code-server".to_owned(), now);
+        }
     }
-    if rex_after != rex_before {
+    if to_restart(&started, "rex", rex_after.as_deref()) {
         let put_back = |previous: &str| {
             root(system, &["rex-install", previous], Duration::from_secs(600))
                 .and_then(|_| restart_rex())
         };
-        verify(system, &mut report, "rex", rex_before.as_deref(), &restart_rex, &rex_ok, &put_back);
+        let previous = before_this(&started, "rex", rex_before.as_deref(), rex_after.as_deref())
+            .map(str::to_owned);
+        if verify(system, &mut report, "rex", previous.as_deref(), &restart_rex, &rex_ok, &put_back)
+            && let Some(now) = package_version(system, "rex")
+        {
+            started.insert("rex".to_owned(), now);
+        }
+    }
+    let _ = system.create_dir_all(&options.state_dir, 0o755);
+    if let Ok(text) = serde_json::to_vec(&started) {
+        let _ = system.write(&options.state_dir.join(STARTED), &text, 0o644);
     }
 
     metrics.check(system, &mut report);
