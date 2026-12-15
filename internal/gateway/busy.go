@@ -85,10 +85,16 @@ func (g *Gateway) askVM(ctx context.Context) (*BusyReport, error) {
 	if s := g.settings(); s != nil && s.idle > 0 {
 		command += " --idle-secs " + strconv.Itoa(int(s.idle.Seconds()))
 	}
+	// When it sleeps if nothing changes, for `devbox awake` and `status` in the VM to say.
+	g.mu.Lock()
+	if idle := g.idleNow(); idle != nil && idle.SleepsAt != nil {
+		command += " --sleeps-at " + strconv.Itoa(*idle.SleepsAt/1000)
+	}
+	g.mu.Unlock()
 	err := g.runInVM(probe, command, read)
 	var refused *vmError
 	if errors.As(err, &refused) && refused.code == 2 && command != vmBusy {
-		// A devbox in the VM older than this gateway does not know --idle-secs (until the next
+		// A devbox in the VM older than this gateway does not know --idle-secs or --sleeps-at (until the next
 		// wake brings this release): ask it as it was asked before.
 		err = g.runInVM(probe, vmBusy, read)
 	}
@@ -175,6 +181,7 @@ func (g *Gateway) checkBusy(ctx context.Context) bool {
 		g.sameAgain(DecisionCheck)
 	}
 	g.leftovers(report)
+	g.watchDisk(report)
 	if report.SleepRequest != nil {
 		request := *report.SleepRequest
 		request.V = 1
@@ -188,6 +195,41 @@ func (g *Gateway) checkBusy(ctx context.Context) bool {
 		b.idleSince = g.now()
 	}
 	return true
+}
+
+// The VM's own disk: from vmDiskPush percent full the owner's phone is told, once, until it is
+// below vmDiskProblem again (the health problem, which `devbox busy` adds itself, starts there).
+const (
+	vmDiskProblem = 85
+	vmDiskPush    = 90
+)
+
+// watchDisk keeps what the VM said of its disk, and tells the phone when it crosses
+// vmDiskPush: at 100% agents, git and builds fail (2026-12-14, and nothing said so). The caller
+// holds mu.
+func (g *Gateway) watchDisk(report *BusyReport) {
+	if report.Disk == nil {
+		return
+	}
+	g.vmDisk = &VMDiskSeen{VMDisk: *report.Disk, At: g.now().UnixMilli()}
+	percent := report.Disk.percent()
+	switch {
+	case percent < vmDiskProblem:
+		g.vmDiskTold = false
+	case percent >= vmDiskPush && !g.vmDiskTold:
+		g.vmDiskTold = true
+		text := fmt.Sprintf("%d%% full, %s free. At 100%% agents, git and builds fail. In the VM, `devbox clean` frees build output and caches, and lists what takes the rest.", percent, gibText(report.Disk.Free))
+		g.decide(DecisionCheck, "the phone was told: the VM's disk is "+text)
+		if s := g.settings(); s != nil && s.ntfy != nil {
+			g.sendPush(s.ntfy, push{title: "The devbox's disk is nearly full", body: text, priority: 4, tags: []string{"floppy_disk"}})
+		}
+	}
+}
+
+// gibText is bytes in GiB with one decimal, as devbox_core::pool::gib writes them.
+func gibText(bytes int64) string {
+	tenths := (bytes*10 + (1<<30)/2) / (1 << 30)
+	return fmt.Sprintf("%d.%d GiB", tenths/10, tenths%10)
 }
 
 // stillIdle asks the VM one last time before an idle sleep stops it. When something runs, when

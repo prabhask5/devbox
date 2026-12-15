@@ -43,7 +43,7 @@ fn a_fresh_vm_says_what_it_has_and_that_nothing_ran_yet() {
     assert_eq!(
         out,
         format!(
-            "devbox {}, in the VM\n  rex           1.0.1 (the server answers)\n  code-server   4.104.1\n  last sync     never\n  maintenance   never\n  activity      idle for 2m 0s\n",
+            "devbox {}, in the VM\n  rex           1.0.1 (the server answers)\n  code-server   4.104.1\n  last sync     never\n  maintenance   never\n  activity      nothing keeps it awake: idle for 2m 0s\n",
             env!("CARGO_PKG_VERSION")
         )
     );
@@ -132,7 +132,9 @@ fn what_a_sync_kept_from_the_dotfiles_is_named_with_its_command() {
     );
     let several = status(&system);
     assert!(
-        several.ends_with(&format!("  dotfiles      {latest} (2 more in the last 30 days)\n")),
+        several.ends_with(&format!(
+            "  dotfiles      3 kept in the last 30 days; the latest: {latest}\n"
+        )),
         "{several}"
     );
     let (mut json, mut err) = (Vec::new(), Vec::new());

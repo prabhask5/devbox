@@ -234,6 +234,7 @@ cargo_gib = 5
 cache_gib = 5                     # ~/.cache
 pnpm_gib = 5
 npm_gib = 2
+builds_gib = 15                   # build output in ~/code: target, node_modules, .next, dist
 journal_mib = 512
 var_tmp_days = 7                  # files in /var/tmp older than this go
 drift_gib = 2                     # growth outside cleanup past this is a health problem

@@ -501,6 +501,10 @@ pub struct DotfilesClean {
     /// npm's cache (`~/.npm`), in GiB.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub npm_gib: Option<i64>,
+    /// Build output in `~/code` (each repository's `target`, `node_modules`, `.next`, `dist`),
+    /// in GiB.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub builds_gib: Option<i64>,
     /// The system journal, in MiB.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub journal_mib: Option<i64>,
@@ -909,6 +913,7 @@ const DOTFILES: Kind = Kind::Table(&[
             Field::optional("cache_gib", Kind::Int { min: Some(1), max: Some(100_000) }),
             Field::optional("pnpm_gib", Kind::Int { min: Some(1), max: Some(100_000) }),
             Field::optional("npm_gib", Kind::Int { min: Some(1), max: Some(100_000) }),
+            Field::optional("builds_gib", Kind::Int { min: Some(1), max: Some(100_000) }),
             Field::optional("journal_mib", Kind::Int { min: Some(16), max: Some(100_000) }),
             Field::or("var_tmp_days", Kind::Int { min: Some(1), max: Some(3650) }, D::Int(7)),
             Field::or("drift_gib", Kind::Int { min: Some(1), max: Some(100_000) }, D::Int(2)),

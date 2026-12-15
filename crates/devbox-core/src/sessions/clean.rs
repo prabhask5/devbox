@@ -115,6 +115,10 @@ pub struct Cap {
     /// Why it was not pruned, when it was over its limit and was not.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub skipped: Option<String>,
+    /// What went, by name, when the limit is over things the owner knows by name (a
+    /// repository's build output).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub items: Vec<Removed>,
 }
 
 /// What one `devbox clean` did, kept in `~/.local/state/devbox/clean.json` for `status`, `busy`
@@ -228,6 +232,15 @@ impl CleanReport {
                 let _ = write!(line, ", not pruned: {why}");
             }
             let _ = writeln!(out, "{line}");
+            for item in &cap.items {
+                let size = item.bytes.map(|b| format!(" ({})", gib(b))).unwrap_or_default();
+                let _ = writeln!(
+                    out,
+                    "  {} {}{size}: the next build makes it again",
+                    if self.dry_run { "would remove" } else { "removed" },
+                    item.name
+                );
+            }
         }
         out.push_str(&self.drift.human());
         for problem in &self.problems {
@@ -417,6 +430,60 @@ pub fn problems(system: &dyn System, home: &Path) -> Vec<String> {
     found
 }
 
+/// From how full the VM's own disk is a health problem, in percent; from `DISK_PUSH` the gateway
+/// pushes it too.
+pub const DISK_PROBLEM: u64 = 85;
+/// From how full the VM's own disk is pushed to the owner's phone, in percent.
+pub const DISK_PUSH: u64 = 90;
+
+/// The VM's own disk (`/`): its size and free bytes, as `devbox busy --json` gives them to the
+/// gateway (`disk`), which shows them in the host's `status`.
+#[must_use]
+pub fn disk(system: &dyn System) -> Option<(u64, u64)> {
+    crate::agents::disk_of(system, Path::new("/"))
+}
+
+/// How full a disk is, in whole percent, rounded up so that 99.5% is never "99%".
+#[must_use]
+pub fn percent_used(total: u64, free: u64) -> u64 {
+    if total == 0 {
+        return 100;
+    }
+    (total.saturating_sub(free) * 100).div_ceil(total)
+}
+
+/// The health problem of a VM whose disk is past `DISK_PROBLEM`: at 100% agents, git and builds
+/// fail and the disk can turn read-only. Its beginning, "VM's disk is ", is an interface.
+#[must_use]
+pub fn disk_problem(total: u64, free: u64) -> Option<String> {
+    let percent = percent_used(total, free);
+    (percent >= DISK_PROBLEM).then(|| {
+        format!(
+            "VM's disk is {percent}% full: {} free of {}; `devbox clean` in the VM shows what takes it",
+            crate::pool::gib(free),
+            crate::pool::gib(total)
+        )
+    })
+}
+
+/// The VM's own disk in one line, the same in the VM's `status` and the host's: used of its size,
+/// and what is free; from `DISK_PROBLEM` a problem, with what to do.
+#[must_use]
+pub fn disk_line(total: u64, free: u64) -> String {
+    let gib = crate::pool::gib;
+    let percent = percent_used(total, free);
+    let mut line = format!(
+        "{} used of {} ({percent}%), {} free",
+        gib(total.saturating_sub(free)),
+        gib(total),
+        gib(free)
+    );
+    if percent >= DISK_PROBLEM {
+        line.push_str(" ✗ nearly full: `devbox clean` in the VM frees build output and caches");
+    }
+    line
+}
+
 /// Whether the owner switched the automatic cleanup off (`devbox up --cleanup off`).
 #[must_use]
 pub fn switched_off(system: &dyn System, home: &Path) -> bool {
@@ -440,7 +507,14 @@ pub fn clean(system: &dyn System, options: &CleanOptions) -> CleanReport {
         if record.cleaned_at.is_some() {
             continue;
         }
-        let state = terminals.state(record);
+        let mut state = terminals.state(record);
+        // A container the terminal started runs in Docker's cgroup, not the terminal's: while
+        // one runs, the terminal is not over, and its containers stop with its leftovers (after
+        // `[idle] leftovers`), never with an empty cgroup. (QA pass 3: a closed terminal's
+        // `docker run -d` was removed by the next run of the timer that found its cgroup empty.)
+        if state == State::Over && !running_containers(system, &record.id).is_empty() {
+            state = State::Lingering;
+        }
         if state != State::Over {
             open_ids.push(record.id.clone());
         }
@@ -488,7 +562,17 @@ fn log(system: &dyn System, home: &Path, report: &CleanReport) {
     {
         return;
     }
-    let line = json!({"at": report.at, "sessions": cleaned, "records": report.records.len(), "freed": report.freed, "problems": report.problems}).to_string();
+    // What each cleaned terminal's cleanup removed, by name, so that a container or a directory
+    // that went can be traced to the run that removed it.
+    let removed: Vec<Value> = report
+        .sessions
+        .iter()
+        .filter(|s| s.state == "cleaned" && !s.removed.is_empty())
+        .map(|s| {
+            json!({"terminal": s.id, "removed": s.removed.iter().map(|r| format!("{} {}", r.what, r.name)).collect::<Vec<_>>()})
+        })
+        .collect();
+    let line = json!({"at": report.at, "sessions": cleaned, "records": report.records.len(), "freed": report.freed, "problems": report.problems, "cleaned": removed}).to_string();
     let old =
         system.read(&path).map(|d| String::from_utf8_lossy(&d).into_owned()).unwrap_or_default();
     let mut kept = String::new();
@@ -676,6 +760,17 @@ fn docker(
             .and_then(docker_bytes)
     });
     step("image", list(&["image", "ls", "-q"]).unwrap_or_default(), &["image", "rm"], &|_| None);
+}
+
+/// The containers terminal `id` started that run now (with its `devbox.session` label), by name;
+/// empty when there are none or Docker does not answer.
+#[must_use]
+pub fn running_containers(system: &dyn System, id: &str) -> Vec<String> {
+    let filter = format!("label={LABEL}={id}");
+    run_text(system, "docker", &["ps", "--filter", filter.as_str(), "--format", "{{.Names}}"], 30)
+        .map_or_else(Vec::new, |t| {
+            t.lines().map(str::trim).filter(|l| !l.is_empty()).map(str::to_owned).collect()
+        })
 }
 
 /// Docker's volumes with their sizes, from `docker system df -v`.
@@ -910,8 +1005,141 @@ fn caps(
             busy.as_deref(),
         ));
     }
+    caps.push(builds_cap(
+        system,
+        options,
+        gib(s.builds_gib, share(disk, 25, 4 * GIB, 40 * GIB)),
+        problems,
+    ));
     caps.extend(held_by_systemd(system, options, disk));
     caps
+}
+
+/// What a build leaves at the top of a repository, and the next build makes again. Rust's
+/// `target` alone filled a 58 GB disk on 2026-12-14.
+pub const BUILD_OUTPUT: &[&str] = &["target", "node_modules", ".next", "dist"];
+
+/// The build output of every repository in `~/code`: its path, its size and the newest time of
+/// anything in it. One that git tracks is source, not output, and is not listed.
+#[must_use]
+pub fn build_outputs(system: &dyn System, code: &Path) -> Vec<(PathBuf, u64, u64)> {
+    let mut found = Vec::new();
+    let mut repos = system.read_dir(code).unwrap_or_default();
+    repos.sort();
+    for repo in repos {
+        let repo = code.join(repo);
+        for name in BUILD_OUTPUT {
+            let path = repo.join(name);
+            if !crate::system::is_dir(system, &path) {
+                continue;
+            }
+            let tracked = run_text(
+                system,
+                "git",
+                &["-C", &repo.to_string_lossy(), "ls-files", "--", name],
+                20,
+            )
+            .is_some_and(|out| !out.trim().is_empty());
+            if tracked {
+                continue;
+            }
+            if let Some((bytes, newest)) = du_time(system, &path) {
+                found.push((path, bytes, newest));
+            }
+        }
+    }
+    found
+}
+
+/// A path's size and the newest time of anything in it, from one `du`.
+fn du_time(system: &dyn System, path: &Path) -> Option<(u64, u64)> {
+    let text = path.to_string_lossy().into_owned();
+    let out = system
+        .run(
+            &Command::new("du", ["-sxB1", "--time", "--time-style=+%s", "--", text.as_str()])
+                .timeout(Duration::from_secs(300)),
+        )
+        .ok()?;
+    let line = out.text();
+    let mut parts = line.lines().next()?.split('\t');
+    Some((parts.next()?.parse().ok()?, parts.next()?.parse().ok()?))
+}
+
+/// The working directories of every process: a repository one of them is in is in use (an
+/// agent, a terminal's shell, a build, a server).
+fn working_dirs(system: &dyn System) -> Vec<PathBuf> {
+    let proc =
+        system.env("DEVBOX_PROC").filter(|p| !p.is_empty()).unwrap_or_else(|| "/proc".to_owned());
+    let proc = Path::new(&proc);
+    system
+        .read_dir(proc)
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|pid| pid.bytes().all(|b| b.is_ascii_digit()))
+        .filter_map(|pid| system.read_link(&proc.join(pid).join("cwd")).ok())
+        .collect()
+}
+
+/// Build output in `~/code`, held under its limit: the output least recently built goes first,
+/// never one of a repository a program runs in, nor a path the owner keeps.
+fn builds_cap(
+    system: &dyn System,
+    options: &CleanOptions,
+    limit: u64,
+    problems: &mut Vec<String>,
+) -> Cap {
+    let code = options.home.join("code");
+    let mut cap = Cap {
+        name: "builds".into(),
+        path: code.display().to_string(),
+        used: Some(0),
+        limit,
+        pruned: 0,
+        skipped: None,
+        items: Vec::new(),
+    };
+    let mut found = build_outputs(system, &code);
+    let used: u64 = found.iter().map(|(_, bytes, _)| bytes).sum();
+    cap.used = Some(used);
+    if used <= limit {
+        return cap;
+    }
+    let in_use = working_dirs(system);
+    let keep = super::drift::kept(system, options);
+    found.sort_by_key(|(_, _, newest)| *newest);
+    let mut left = used;
+    let mut busy: Vec<String> = Vec::new();
+    for (path, bytes, _) in found {
+        if left <= limit {
+            break;
+        }
+        let repo = path.parent().unwrap_or(&code);
+        let repo_name = repo.file_name().map(|n| n.to_string_lossy().into_owned());
+        if keep.iter().any(|k| path.starts_with(k)) {
+            continue;
+        }
+        if in_use.iter().any(|cwd| cwd.starts_with(repo)) {
+            if let Some(name) = repo_name.filter(|n| !busy.contains(n)) {
+                busy.push(name);
+            }
+            continue;
+        }
+        if options.dry_run || remove(system, &path) {
+            left = left.saturating_sub(bytes);
+            cap.pruned += bytes;
+            cap.items.push(Removed {
+                what: "build output".to_owned(),
+                name: path.display().to_string(),
+                bytes: Some(bytes),
+            });
+        } else {
+            problems.push(format!("{} could not be pruned", path.display()));
+        }
+    }
+    if left > limit && !busy.is_empty() {
+        cap.skipped = Some(format!("a program runs in {}", busy.join(", ")));
+    }
+    cap
 }
 
 /// The journal and `/var/tmp`, whose limits systemd keeps (journald's `SystemMaxUse`, and
@@ -970,6 +1198,7 @@ fn held_by_systemd(system: &dyn System, options: &CleanOptions, disk: u64) -> Ve
         limit: journal_limit,
         pruned: 0,
         skipped: None,
+        items: Vec::new(),
     });
     caps.push(Cap {
         name: "var-tmp".into(),
@@ -978,6 +1207,7 @@ fn held_by_systemd(system: &dyn System, options: &CleanOptions, disk: u64) -> Ve
         limit: days,
         pruned: 0,
         skipped: None,
+        items: Vec::new(),
     });
     caps
 }
@@ -1003,6 +1233,7 @@ fn dir_cap(
         limit,
         pruned: 0,
         skipped: None,
+        items: Vec::new(),
     };
     if !system.exists(path) {
         cap.used = Some(0);
@@ -1058,6 +1289,7 @@ fn tool_cap(
         limit,
         pruned: 0,
         skipped: None,
+        items: Vec::new(),
     };
     if used <= limit {
         return cap;
@@ -1092,6 +1324,7 @@ fn docker_cap(
         limit,
         pruned: 0,
         skipped: None,
+        items: Vec::new(),
     };
     let usage = |system: &dyn System| -> Option<(u64, u64)> {
         let text = run_text(system, "docker", &["system", "df", "--format", "json"], 60)?;

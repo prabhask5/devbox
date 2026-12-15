@@ -21,7 +21,6 @@ use crate::incus::{Devices, Instance};
 
 const DOKPLOY_TRAEFIK: &str = "/etc/dokploy/traefik/dynamic";
 const DEFAULT_REPO: &str = "prabhask5/devbox";
-const AGENTS: [&str; 3] = ["claude", "codex", "opencode"];
 /// How the snapshot `up` takes before changing an existing VM is named, before its time.
 pub(crate) const PRE_UP: &str = "devbox-before-up-";
 /// What the plan says when there is no GitHub token.
@@ -472,13 +471,16 @@ fn built(c: &Context, host: &Host, user: &str, provision: &mut Value) -> Result<
             provision[key] = json!(given);
         }
     }
-    if let Some(unknown) =
-        c.options.no_agents.iter().find(|agent| !AGENTS.contains(&agent.as_str()))
+    if let Some(unknown) = c
+        .options
+        .no_agents
+        .iter()
+        .find(|agent| !crate::agents::programs().contains(&agent.as_str()))
     {
         return fail(format!("--no-agents {unknown}: the agents are claude, codex and opencode."));
     }
     if !c.options.no_agents.is_empty() {
-        let kept: Vec<&str> = AGENTS
+        let kept: Vec<&str> = crate::agents::programs()
             .into_iter()
             .filter(|agent| !c.options.no_agents.iter().any(|skipped| skipped == agent))
             .collect();
@@ -1289,17 +1291,76 @@ fn write_if_changed(c: &Context, step: &mut Step, path: &Path, content: &str, wh
         step.say(format!("up to date: {}", path.display()));
         return false;
     }
-    let sign = if existing.is_some() { "~ replace" } else { "+ write" };
-    step.act(
-        format!("{sign} {}: {what}", path.display()),
-        Action::Write {
-            path: path.to_owned(),
-            content: content.as_bytes().to_vec(),
-            mode: 0o644,
-            gateway: false,
-        },
-    );
+    let action = Action::Write {
+        path: path.to_owned(),
+        content: content.as_bytes().to_vec(),
+        mode: 0o644,
+        gateway: false,
+    };
+    match existing {
+        None => {
+            step.act_from(format!("+ write {}: {what}", path.display()), action, "not there", what);
+        }
+        Some(existing) => {
+            // What differs is said, so a rewrite is never a mystery (QA pass 3).
+            let (before, after) = differences(&existing, content);
+            step.act_from(
+                format!("~ replace {}: {what}; {before} → {after}", path.display()),
+                action,
+                before,
+                after,
+            );
+        }
+    }
     true
+}
+
+/// What differs between two versions of a settings file (TOML or JSON), setting by setting:
+/// `hosts.ssh = "a"` before and `hosts.ssh = "b"` after. A setting that could be a secret is
+/// named without its value.
+pub(crate) fn differences(old: &str, new: &str) -> (String, String) {
+    fn settings(text: &str) -> Vec<(String, String)> {
+        if let Ok(Value::Object(map)) = serde_json::from_str::<Value>(text) {
+            return map.into_iter().map(|(key, value)| (key, value.to_string())).collect();
+        }
+        let mut section = String::new();
+        let mut out = Vec::new();
+        for line in text.lines().map(str::trim) {
+            if line.starts_with('#') || line.is_empty() {
+                continue;
+            }
+            if let Some(name) = line.strip_prefix('[').and_then(|l| l.strip_suffix(']')) {
+                section = format!("{name}.");
+            } else if let Some((key, value)) = line.split_once(" = ") {
+                out.push((format!("{section}{key}"), value.to_owned()));
+            }
+        }
+        out
+    }
+    let (old, new) = (settings(old), settings(new));
+    let shown = |key: &str, value: Option<&String>| {
+        let secret = ["url", "token", "secret", "password", "hash"].iter().any(|w| key.contains(w));
+        match value {
+            None => format!("{key} not set"),
+            Some(_) if secret => format!("{key} (not shown)"),
+            Some(value) => format!("{key} = {value}"),
+        }
+    };
+    let get = |list: &[(String, String)], key: &str| {
+        list.iter().find(|(k, _)| k == key).map(|(_, v)| v.clone())
+    };
+    let mut keys: Vec<&String> = old.iter().chain(&new).map(|(k, _)| k).collect();
+    keys.sort();
+    keys.dedup();
+    let changed: Vec<&String> =
+        keys.into_iter().filter(|key| get(&old, key) != get(&new, key)).collect();
+    if changed.is_empty() {
+        return ("its comments or layout".to_owned(), "this release's".to_owned());
+    }
+    let side = |list: &[(String, String)]| {
+        changed.iter().map(|key| shown(key, get(list, key).as_ref())).collect::<Vec<_>>().join(", ")
+    };
+    (side(&old), side(&new))
 }
 
 /// How the owner types devbox's commands: what this `up` was told, else what an embedder's `up`
@@ -1329,6 +1390,21 @@ fn routing(c: &Context, host: &Host, desired: &Desired) -> Result<Step, SetupErr
             Some(by) => format!("{by}'s route: https://{} to {service_url}", desired.code_host),
             None => format!("left to you: route https://{} to {service_url}", desired.code_host),
         });
+        // devbox's own routing file from before is taken out when `--routing none` is asked for
+        // (doctor's fix): Traefik would have two routes. The daily update leaves it.
+        let old = host.existing.as_ref().and_then(|config| config["routing"]["file"].as_str());
+        let file = &old.map(PathBuf::from).unwrap_or_default();
+        if c.options.routing == Some(Routing::None)
+            && !file.as_os_str().is_empty()
+            && read(c.system, file).is_some_and(|text| text.starts_with(files::ROUTES_MARK))
+        {
+            step.act_from(
+                format!("- delete {}: devbox's own route, which is not used now", file.display()),
+                Action::Remove(vec![file.clone()]),
+                format!("devbox's route in {}", file.display()),
+                "gone",
+            );
+        }
         return Ok(step);
     }
     // A file that is there and that devbox did not write is somebody's: it is not replaced.
@@ -1600,6 +1676,30 @@ fn outside(c: &Context, desired: &Desired) -> Step {
     };
     let lan = super::inspect::lan_address(system);
     let public = super::inspect::public_address(system);
+    // What was seen working is not left to anyone (W of QA pass 3): once a connection from the
+    // internet reached the gateway, the router's part is done.
+    let reached = super::inspect::gateway_status(system, &desired.config)
+        .as_ref()
+        .and_then(crate::router::reached);
+    if let Some(at) = reached {
+        let zone = crate::zone::Zone::load(system);
+        let now = system
+            .now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |since| i64::try_from(since.as_secs()).unwrap_or(0));
+        step.say(format!(
+            "ok, seen at {}: a connection from the internet reached the gateway's SSH, so the router forwards port 22 to it",
+            zone.near(at / 1000, now)
+        ));
+        step.say(match (embedder(c), command(c)) {
+            (Some(by), Some(command)) => format!(
+                "{by}'s: the DNS record of {}, which `{command} up` sets and {by} keeps current",
+                desired.ssh_host
+            ),
+            _ => format!("ok: {} leads here, as that connection shows", desired.ssh_host),
+        });
+        return step;
+    }
     step.say(format!("left to you: {}", crate::router::reserve(lan.as_deref())));
     step.say(format!("left to you: {}", crate::router::forward(lan.as_deref(), &port)));
     // Under a program that embeds devbox (moi), the record is that program's to keep.
@@ -1760,7 +1860,13 @@ pub(crate) fn plan(c: &Context) -> Result<Plan, SetupError> {
         (c.paths.gateway_config(), &gateway, "what the gateway reads of it"),
         (c.paths.ssh_host_file(), &ssh_host, "the SSH host's name, for the gateway's SSH server"),
     ] {
-        if records_host_key && read(c.system, &path).as_deref() == Some(content.as_str()) {
+        // ssh-host.json holds no host key: it is written only when what it says changes (QA pass 3
+        // saw it "replaced" in a run with nothing to change).
+        let holds_host_key = path != c.paths.ssh_host_file();
+        if records_host_key
+            && holds_host_key
+            && read(c.system, &path).as_deref() == Some(content.as_str())
+        {
             config.act(
                 format!("~ write the VM's SSH host key into {}", path.display()),
                 Action::Write {

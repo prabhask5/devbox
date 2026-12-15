@@ -18,11 +18,16 @@
 //!   `UserPromptSubmit`, `PostToolUse`, `Stop`, Claude Code's `Notification`, `OpenCode`'s plugin)
 //!   run `devbox session hook <agent> working|waiting`, which writes it down under the agent's
 //!   process ([`say`]). After it says it waits, only what it runs through its pipes can make it
-//!   at work again. Where it said nothing, or said it works, it is judged by what it does: it
+//!   at work again; a tool it began after that keeps it at work while it runs. After it says it
+//!   works, it is at work until it says it waits, whatever it prints or uses: a model thinking
+//!   fires no hook, prints a spinner and uses no CPU (QQ of QA pass 3). Only when nothing of it
+//!   moves for [`LOST_STOP_SECS`] (no reads, writes, CPU or tools) is its `Stop` taken as lost:
+//!   it waits, and the phone hears it once. Where it said nothing, it is judged by what it does: it
 //!   writes ([`PRINTED_BYTES`] over at least two looks within [`PRINTED_WINDOW_SECS`]; a redraw
 //!   now and then is not work, as seen on a real VM, where an idle Claude Code redrew every 9 to
 //!   30 minutes), it uses the CPU ([`AGENT_CPU_PERCENT`]), or what it runs through its pipes (a
-//!   tool, a test; its MCP servers) began or uses the CPU. One that has done none of that for
+//!   tool, a test; its MCP servers) began or uses the CPU, or its model's stream comes in
+//!   ([`READ_BYTES`] read between two looks). One that has done none of that for
 //!   `sleep.idle` waits for its owner. Each agent carries `why`: the evidence, in words.
 //!
 //! Also busy: a program of `idle.always_busy` running anywhere, and a load above `idle.load`
@@ -40,7 +45,11 @@ use serde_json::{Value, json};
 pub const VERSION: i64 = 1;
 
 /// The agents, by the names of their commands.
-const AGENTS: [&str; 3] = ["claude", "codex", "opencode"];
+const AGENTS: [&str; 3] = [
+    devbox_core::agents::AGENTS[0].program,
+    devbox_core::agents::AGENTS[1].program,
+    devbox_core::agents::AGENTS[2].program,
+];
 
 /// Programs that run another program's file, whose name says more than theirs. Node names its
 /// main thread, and so itself, `MainThread`.
@@ -66,10 +75,21 @@ pub const PRINTED_WINDOW_SECS: u64 = 120;
 /// idle Claude Code at its prompt used 0.7% (seen on a real VM).
 pub const AGENT_CPU_PERCENT: u64 = 10;
 
+/// What an agent must read between two looks (`rchar` of `/proc/<pid>/io`, its own and its
+/// daemons') for that to be a sign of life: its model's stream comes in while it thinks, which
+/// prints little and uses no CPU (QQ of QA pass 3).
+pub const READ_BYTES: u64 = 1024;
+
+/// How long an agent whose hooks said it works may show no sign of life (no reads, writes, CPU or
+/// tools) before its `Stop` is taken as lost and it counts as waiting, with one push.
+pub const LOST_STOP_SECS: u64 = 60 * 60;
+
 /// The CPU what an agent runs through its pipes must use between two looks to be at work, in
 /// ticks of 1/100 s: a second. An MCP server that waits uses less.
 const TOOLS_CPU_TICKS: u64 = 100;
 
+/// The kind of a program that is an agent's daemon left after the agent ended.
+const AGENT_DAEMON: &str = "agent daemon";
 /// Where the agents' hooks write what each says it does, by its process (`<pid>-<start>`).
 const SAID_DIR: &str = "agents-said";
 
@@ -218,6 +238,9 @@ pub struct Busy {
     /// Seconds since the VM was last seen busy, by the VM's uptime: never the wall clock, which
     /// is behind after a restore.
     pub idle_secs: u64,
+    /// What the owner kept with `devbox awake keep`: programs' ids, and the names of a closed
+    /// terminal's containers.
+    pub kept: BTreeSet<String>,
 }
 
 impl Busy {
@@ -644,9 +667,50 @@ impl Machine<'_> {
                     }
                 }
             }
-            groups.extend(jobs.into_values());
+            groups.extend(self.fold_agent_daemons(jobs.into_values().collect()));
         }
         groups
+    }
+
+    /// Whether a process is an agent's own helper with no terminal: Codex 0.177's
+    /// `codex app-server --managed-daemon` and its `pid-update-loop`, started from the terminal
+    /// and so in its cgroup, but children of the user's service manager (seen 2026-12-14).
+    fn agent_daemon(&self, process: &Process) -> bool {
+        // Only a daemon an agent says it is by what it runs (Codex 0.177's `app-server`): an agent
+        // whose terminal closed has no terminal either, and is still an agent at work.
+        process.tty_nr == 0
+            && self.agent(process).is_some()
+            && self.arguments(process.pid).iter().any(|arg| arg == "app-server")
+    }
+
+    /// One entry per agent session: the jobs of a terminal that are an agent's daemons (and what
+    /// they started) go under the agent on the terminal, as its helpers; with no agent on the
+    /// terminal they are left out, since an agent's daemon never keeps the VM awake by itself.
+    fn fold_agent_daemons(&self, jobs: Vec<Group>) -> Vec<Group> {
+        let (daemons, mut kept): (Vec<Group>, Vec<Group>) = jobs.into_iter().partition(|group| {
+            !group.roots.is_empty()
+                && group
+                    .roots
+                    .iter()
+                    .all(|pid| self.all.get(pid).is_some_and(|p| self.agent_daemon(p)))
+        });
+        let interface = kept.iter_mut().find(|group| {
+            group
+                .members
+                .iter()
+                .filter_map(|pid| self.all.get(pid))
+                .any(|p| p.tty_nr != 0 && self.agent(p).is_some())
+        });
+        if let Some(interface) = interface {
+            for daemon in daemons {
+                interface.members.extend(daemon.members);
+            }
+        } else {
+            // Left after its agent ended: shown, and stopped with a closed terminal's leftovers,
+            // but it does not keep the VM awake.
+            kept.extend(daemons.into_iter().map(|daemon| Group { kind: AGENT_DAEMON, ..daemon }));
+        }
+        kept
     }
 
     /// The program in front of every other pseudo-terminal.
@@ -765,10 +829,18 @@ impl Machine<'_> {
     fn agent_parts(&self, program: &Program) -> Option<AgentParts> {
         let members: Vec<&Process> =
             program.members.iter().filter_map(|(pid, _)| self.all.get(pid)).collect();
+        // The agent on the terminal, before any daemon of it without one.
         let agent = members
             .iter()
             .filter(|process| self.agent(process).is_some())
-            .min_by_key(|process| (process.start, process.pid))?;
+            .min_by_key(|process| (process.tty_nr == 0, process.start, process.pid))?;
+        // Its daemons, and all they started, are the agent itself: not its tools, and not
+        // something it started that runs on.
+        let daemons: Vec<u32> = members
+            .iter()
+            .filter(|process| process.pid != agent.pid && self.agent_daemon(process))
+            .map(|process| process.pid)
+            .collect();
         let channels = self.channels(agent.pid);
         let talks = |pid: u32| {
             let output = self.options.proc.join(pid.to_string()).join("fd/1");
@@ -779,7 +851,11 @@ impl Machine<'_> {
         let mut piped = Vec::new();
         let mut on_its_own: Vec<u32> = Vec::new();
         for process in &members {
-            if process.pid == agent.pid || self.agent(process).is_some() {
+            if process.pid == agent.pid
+                || self.agent(process).is_some()
+                || daemons.iter().any(|daemon| self.within(process.pid, *daemon))
+                || self.agent_internal(process)
+            {
                 continue;
             }
             if talks(process.pid) {
@@ -796,14 +872,54 @@ impl Machine<'_> {
                 self.all.get(pid).is_none_or(|process| !on_its_own.contains(&process.ppid))
             })
             .collect();
-        Some(AgentParts { agent: agent.pid, piped, started })
+        Some(AgentParts { agent: agent.pid, daemons, piped, started })
+    }
+
+    /// Whether a process is the agent's own housekeeping, not work it was given: Claude Code's
+    /// shell snapshot (`source …/shell-snapshots/…`), which showed in `--why` as "started by
+    /// claude" (QA pass 3).
+    fn agent_internal(&self, process: &Process) -> bool {
+        self.arguments(process.pid).iter().any(|a| a.contains("/shell-snapshots/"))
     }
 
     /// The bytes a process has written, from `/proc/<pid>/io` (`wchar`): to its terminal, mostly.
     fn written(&self, pid: u32) -> Option<u64> {
+        self.io(pid, "wchar:")
+    }
+
+    /// When, in the VM's local time, an uptime of `at` seconds was.
+    fn since(&self, at: u64) -> String {
+        let now = i64::try_from(crate::unix_now(self.system)).unwrap_or(0);
+        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+        let ago = (self.uptime as u64).saturating_sub(at);
+        let zone = devbox_core::zone::Zone::load(self.system);
+        zone.near(now - i64::try_from(ago).unwrap_or(0), now)
+    }
+
+    /// One push when an agent that said it works is taken as waiting: its `Stop` was lost, or it
+    /// hangs, and the VM may now sleep under it.
+    fn lost_stop(&self, name: &str, program: &Program) {
+        let Ok(settings) = crate::ntfy_settings(self.system) else { return };
+        let message = devbox_core::ntfy::Message::new(
+            format!("devbox: {name} looks stuck"),
+            format!(
+                "{name} in {} said it was working, but nothing of it has moved for an hour, so it no longer keeps the devbox awake. If it is still at work, look at its terminal.",
+                program.dir
+            ),
+        );
+        let _ = devbox_core::ntfy::publish(self.system, &settings, &message);
+    }
+
+    /// The bytes a process has read, from `/proc/<pid>/io` (`rchar`): its model's stream, its
+    /// files, its terminal.
+    fn read_bytes(&self, pid: u32) -> Option<u64> {
+        self.io(pid, "rchar:")
+    }
+
+    fn io(&self, pid: u32, key: &str) -> Option<u64> {
         let path = self.options.proc.join(pid.to_string()).join("io");
         let text = String::from_utf8(self.system.read(&path).ok()?).ok()?;
-        text.lines().find_map(|line| line.strip_prefix("wchar:"))?.trim().parse().ok()
+        text.lines().find_map(|line| line.strip_prefix(key))?.trim().parse().ok()
     }
 
     /// What an agent's hooks last said of it: at work or waiting, at which uptime.
@@ -841,9 +957,24 @@ impl Machine<'_> {
             let cpu = |pids: &mut dyn Iterator<Item = u32>| -> u64 {
                 pids.filter_map(|pid| self.all.get(&pid)).map(|process| process.cpu_ticks).sum()
             };
-            let wrote = self.written(parts.agent);
+            // What it printed is its terminal's output only when it has a terminal: a daemon's
+            // writes go to its sockets (318 KB in 2 min of an idle Codex, seen 2026-12-14).
+            let wrote = (agent.tty_nr != 0).then(|| self.written(parts.agent)).flatten();
             let own = agent.cpu_ticks;
             let tools = cpu(&mut parts.piped.iter().copied());
+            // What it and its daemons read: Codex 0.177's model stream goes to its daemon.
+            let reads: Option<u64> = std::iter::once(parts.agent)
+                .chain(parts.daemons.iter().copied())
+                .filter_map(|pid| self.read_bytes(pid))
+                .reduce(|a, b| a + b);
+            let name = agent_name(&program.name);
+            // What its hooks said, of the agent or of a daemon of it: Codex 0.177 runs its hooks
+            // from its daemon, so they name that process. The latest word wins.
+            let said = std::iter::once(agent)
+                .chain(parts.daemons.iter().filter_map(|pid| self.all.get(pid)))
+                .filter_map(|process| self.said(process))
+                .filter(|(_, at)| *at <= now)
+                .max_by_key(|(_, at)| *at);
             let was = before
                 .get(&program.id)
                 .filter(|was| was["at"].as_u64().is_some_and(|at| at <= now));
@@ -855,6 +986,7 @@ impl Machine<'_> {
             // What it does now, as evidence; and whether what it runs does something.
             let mut evidence: Option<String> = None;
             let mut tool_now = false;
+            let mut reading = None;
             if let Some(at) = number("at") {
                 let span = (now - at).max(1);
                 if let (Some(wrote), Some(before)) = (wrote, number("wrote"))
@@ -899,33 +1031,88 @@ impl Machine<'_> {
                 } else if evidence.is_none() && percent >= AGENT_CPU_PERCENT {
                     evidence = Some(format!("it used {percent}% of a CPU"));
                 }
+                reading = reads
+                    .zip(number("reads"))
+                    .map(|(reads, before)| reads.saturating_sub(before))
+                    .filter(|bytes| *bytes >= READ_BYTES);
+                // Without hooks, its model's stream coming in is work; with hooks it is only a
+                // sign of life, for a `Stop` that may have been lost.
+                if let (None, None, Some(bytes)) = (&evidence, said, reading) {
+                    evidence = Some(format!(
+                        "it receives its model's stream: {} since the last look",
+                        kilobytes(bytes)
+                    ));
+                }
             }
             let first = was.is_none();
             let active =
                 if first || evidence.is_some() { now } else { number("active").unwrap_or(now) };
             let tool_at = if tool_now { Some(now) } else { number("tool") };
+            let read_at = if reading.is_some() { Some(now) } else { number("read") };
             let why_was = was.and_then(|was| was["why"].as_str().map(str::to_owned));
             let why_now = evidence.clone().or(why_was);
-            let name = agent_name(&program.name);
-            let said = self.said(agent).filter(|(_, at)| *at <= now);
+            let mut lost = false;
             let (state, quiet, why) = match said {
-                // It says it waits: from then on only what it runs makes it at work.
+                // It says it works: it is at work until its hooks say it waits, whatever it
+                // prints or uses (a model thinking fires no hook, prints a spinner and uses no
+                // CPU: QQ of QA pass 3, the VM slept under Claude Code mid-turn). Only when
+                // nothing of it moved for an hour is its `Stop` taken as lost.
+                Some((AgentState::Working, at)) => {
+                    let life = [Some(at), Some(active), read_at, tool_at]
+                        .into_iter()
+                        .flatten()
+                        .max()
+                        .unwrap_or(at);
+                    let quiet = now - life;
+                    if quiet >= LOST_STOP_SECS {
+                        lost = true;
+                        (
+                            AgentState::Waiting,
+                            quiet,
+                            Some(format!(
+                                "{name} said it was working, but nothing of it has moved for {}: taken as waiting",
+                                duration(quiet)
+                            )),
+                        )
+                    } else {
+                        (
+                            AgentState::Working,
+                            quiet,
+                            Some(format!("{name} says it is working (since {})", self.since(at))),
+                        )
+                    }
+                }
+                // It says it waits: from then on only what it runs makes it at work: a tool it
+                // began after that keeps it at work while the tool runs (a command the owner
+                // allowed), and what its tools do counts for `sleep.idle`. Not its output or CPU:
+                // an idle Claude Code redraws its prompt (seen on a real VM).
                 Some((AgentState::Waiting, at)) => {
-                    let last = tool_at.filter(|tool| *tool >= at).map_or(at, |tool| tool.max(at));
-                    let quiet = now - last;
-                    if last > at && quiet < limit {
+                    let running = parts
+                        .piped
+                        .iter()
+                        .filter_map(|pid| self.all.get(pid))
+                        .filter(|process| process.start / 100 >= at)
+                        .max_by_key(|process| (process.start, process.pid));
+                    let latest = tool_at.filter(|tool| *tool >= at).map_or(at, |tool| tool.max(at));
+                    let quiet = now - latest;
+                    if let Some(tool) = running {
+                        (
+                            AgentState::Working,
+                            0,
+                            Some(format!(
+                                "a tool it began after it waited runs: {}",
+                                self.command(tool)
+                            )),
+                        )
+                    } else if latest > at && quiet < limit {
                         (AgentState::Working, quiet, why_now.clone())
                     } else {
                         (AgentState::Waiting, quiet, Some(format!("{name} says it waits for you")))
                     }
                 }
-                said => {
-                    let working_at = match said {
-                        Some((AgentState::Working, at)) => Some(at),
-                        _ => None,
-                    };
-                    let last = working_at.map_or(active, |at| at.max(active));
-                    let quiet = now - last;
+                // No word from its hooks: what it does decides.
+                None => {
+                    let quiet = now - active;
                     if quiet >= limit {
                         (
                             AgentState::Waiting,
@@ -934,15 +1121,6 @@ impl Machine<'_> {
                         )
                     } else if let Some(evidence) = &evidence {
                         (AgentState::Working, quiet, Some(evidence.clone()))
-                    } else if working_at.is_some_and(|at| at >= active) {
-                        (
-                            AgentState::Working,
-                            quiet,
-                            Some(format!(
-                                "{name} says it is working, since {} ago",
-                                duration(quiet)
-                            )),
-                        )
                     } else if first || (quiet == 0 && why_now.is_none()) {
                         (AgentState::Working, quiet, Some("just seen".to_owned()))
                     } else {
@@ -965,6 +1143,20 @@ impl Machine<'_> {
             }
             if let Some(tool) = tool_at {
                 entry["tool"] = json!(tool);
+            }
+            if let Some(reads) = reads {
+                entry["reads"] = json!(reads);
+            }
+            if let Some(read) = read_at {
+                entry["read"] = json!(read);
+            }
+            if lost {
+                // One push for a lost `Stop`, the first time it is taken so.
+                let said_at = was.and_then(|was| was["lost"].as_u64());
+                entry["lost"] = json!(said_at.unwrap_or(now));
+                if said_at.is_none() {
+                    self.lost_stop(name, program);
+                }
             }
             if let Some(why) =
                 evidence.or_else(|| was.and_then(|was| was["why"].as_str().map(str::to_owned)))
@@ -1084,6 +1276,7 @@ impl Machine<'_> {
 /// An agent's program, taken apart: see [`Machine::agent_parts`].
 struct AgentParts {
     agent: u32,
+    daemons: Vec<u32>,
     piped: Vec<u32>,
     started: Vec<u32>,
 }
@@ -1112,9 +1305,11 @@ fn kept(system: &dyn System, options: &Options) -> BTreeSet<String> {
 /// When the machine cannot be looked at, or the choice cannot be written.
 pub fn keep(system: &dyn System, options: &Options, id: &str, keep: bool) -> io::Result<bool> {
     let programs = check(system, options)?.programs;
+    // A closed terminal's container is kept by its name.
+    let containers = labelled_containers(system);
     let mut ids = kept(system, options);
-    ids.retain(|id| programs.iter().any(|program| program.id == *id));
-    let there = programs.iter().any(|program| program.id == id);
+    ids.retain(|id| programs.iter().any(|program| program.id == *id) || containers.contains(id));
+    let there = programs.iter().any(|program| program.id == id) || containers.contains(id);
     if keep && there {
         ids.insert(id.to_owned());
     } else {
@@ -1123,6 +1318,21 @@ pub fn keep(system: &dyn System, options: &Options, id: &str, keep: bool) -> io:
     system.create_dir_all(&options.state_dir, 0o755)?;
     system.write(&kept_file(options), &serde_json::to_vec(&ids)?, 0o644)?;
     Ok(there)
+}
+
+/// The names of the running containers a terminal started (with a `devbox.session` label).
+fn labelled_containers(system: &dyn System) -> BTreeSet<String> {
+    let filter = format!("label={}", devbox_core::sessions::LABEL);
+    system
+        .run(&devbox_core::system::Command::new(
+            "docker",
+            ["ps", "--filter", filter.as_str(), "--format", "{{.Names}}"],
+        ))
+        .ok()
+        .filter(devbox_core::system::Output::success)
+        .map_or_else(BTreeSet::new, |o| {
+            o.text().lines().map(str::trim).filter(|l| !l.is_empty()).map(str::to_owned).collect()
+        })
 }
 
 /// Looks at the machine.
@@ -1166,6 +1376,14 @@ pub fn check(system: &dyn System, options: &Options) -> io::Result<Busy> {
             && !program.terminal.is_empty()
             && with_agents.contains(&program.terminal);
         program.kept = keep.contains(&program.id);
+    }
+    for program in programs.iter_mut().filter(|program| program.kind == AGENT_DAEMON) {
+        program.agent = false;
+        program.keeps_awake = false;
+        program.why = Some(format!(
+            "{}'s daemon, left after it ended: it does not keep the VM awake",
+            agent_name(&program.name)
+        ));
     }
     machine.listen(&mut programs);
 
@@ -1226,7 +1444,7 @@ pub fn check(system: &dyn System, options: &Options) -> io::Result<Busy> {
         let idle = (uptime - last).max(0.0) as u64;
         idle
     };
-    Ok(Busy { busy, reasons, programs, idle_secs })
+    Ok(Busy { busy, reasons, programs, idle_secs, kept: keep })
 }
 
 /// How readily the kernel ends what an agent or a person started, when the VM is out of memory:

@@ -9,6 +9,54 @@
 //! hooks next to devbox's. What is there and is not devbox's (a `qa` of their own, a hook they
 //! registered themselves, a `CLAUDE.md` they wrote) is left as it is.
 
+/// How an agent is kept current in the VM.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Updates {
+    /// From npm, through a staging prefix (`devbox maintain`): its package, and the install
+    /// scripts npm must be allowed to run for it (npm holds back every other).
+    Npm {
+        /// npm's name for it.
+        package: &'static str,
+        /// `--allow-scripts`, when it needs any.
+        allow_scripts: Option<&'static str>,
+    },
+    /// By itself, in the background: devbox only says its version.
+    Itself,
+}
+
+/// An agent devbox installs in the VM.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Agent {
+    /// Its program, and the name devbox and the owner use for it.
+    pub program: &'static str,
+    /// What people call it.
+    pub name: &'static str,
+    /// How it is kept current.
+    pub updates: Updates,
+}
+
+/// Every agent devbox installs, the one list `up` (`--no-agent`), `doctor`, `busy` and `maintain`
+/// use (HH of QA pass 3: maintain left claude out of its list).
+pub const AGENTS: [Agent; 3] = [
+    Agent { program: "claude", name: "Claude Code", updates: Updates::Itself },
+    Agent {
+        program: "codex",
+        name: "Codex",
+        updates: Updates::Npm { package: "@openai/codex", allow_scripts: None },
+    },
+    Agent {
+        program: "opencode",
+        name: "OpenCode",
+        updates: Updates::Npm { package: "opencode-ai", allow_scripts: Some("opencode-ai") },
+    },
+];
+
+/// The agents' programs, in [`AGENTS`]'s order.
+#[must_use]
+pub fn programs() -> [&'static str; 3] {
+    AGENTS.map(|agent| agent.program)
+}
+
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 

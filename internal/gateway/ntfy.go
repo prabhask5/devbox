@@ -28,6 +28,7 @@ type push struct {
 	tags     []string
 	sequence string
 	click    string // what a tap on it opens
+	actions  string // ntfy's Actions header: buttons, e.g. "view, Wake, https://…, clear=true"
 }
 
 // ntfyRequest builds the request that publishes p, or clears its sequence id when clear is set.
@@ -59,6 +60,9 @@ func ntfyRequest(ctx context.Context, n *config.Ntfy, p push, clear bool) (*http
 	}
 	if p.click != "" {
 		req.Header.Set("Click", p.click)
+	}
+	if p.actions != "" {
+		req.Header.Set("Actions", p.actions)
 	}
 	return req, nil
 }

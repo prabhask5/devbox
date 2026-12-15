@@ -134,8 +134,21 @@ func TestLookingAtTheHostKeyIsAScanUnlessAKeyLoggedInFromThere(t *testing.T) {
 			<-seen
 		}
 		// The gateway counts a connection once it has seen it end.
-		eventually(t, "the looks counted", func() bool { return h.status().SSH.Failures >= times || h.status().SSH.Banned > 0 })
+		eventually(t, "the looks counted", func() bool {
+			return h.status().SSH.Failures >= times || h.status().SSH.Banned > 0 ||
+				strings.Count(h.logs.String(), "the house read the banner and left") >= times
+		})
 	}
+
+	// doctor's own probe of port 22 comes from the house: a check, not a failed login of a
+	// stranger (QA pass 3 counted them, 112 → 123).
+	t.Run("from the house", func(t *testing.T) {
+		h := start(t, withFakeClock(), withHouse("127.0.0.1"))
+		look(h, 6)
+		if stats := h.status().SSH; stats.Failures != 0 || stats.Banned != 0 {
+			t.Errorf("the house's checks: %+v", stats)
+		}
+	})
 
 	t.Run("from where a key logged in", func(t *testing.T) {
 		h := start(t, withFakeClock())

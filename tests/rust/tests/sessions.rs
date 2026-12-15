@@ -365,6 +365,49 @@ fn an_interrupted_session_with_a_server_still_running_is_left_until_the_server_e
     assert_eq!(added(&before, &vm.picture()), [] as [String; 0]);
 }
 
+/// QA pass 3: `docker run -d --name qa-leftover …` in a Rex terminal, the terminal closed at
+/// 17:01, and the container was gone by 17:48. It runs in Docker's cgroup, not the terminal's, so
+/// the first run of the timer that found the terminal's cgroup empty took the terminal for over
+/// and removed it, 23 hours before its time. A container of a closed terminal that runs keeps the
+/// terminal lingering: it stops with the leftovers (`devbox awake`, `[idle] leftovers`), and only
+/// then is it removed.
+#[test]
+fn a_closed_terminals_container_is_still_there_an_hour_later() {
+    let mut vm = Vm::new();
+    let repo = vm.sandbox.repository("app");
+    vm.open_terminal(ONE, &repo);
+    let running = format!("ps --filter label=devbox.session={ONE} --format {{{{.Names}}}}");
+    vm.answer("docker", &running, "qa-leftover\n");
+    vm.answer("docker", &format!("ps -aq --filter label=devbox.session={ONE}"), "c0ffee\n");
+    // The terminal closes while its shell still finishes (17:01): lingering, as `clean` said.
+    vm.close(ONE, true);
+    assert_eq!(session(&vm.clean(), ONE).state, "lingering");
+    // Then nothing of it is left in its cgroup, and the timer runs for an hour.
+    vm.populated(ONE, false);
+    for _ in 0..6 {
+        vm.later(Duration::from_secs(600));
+        let report = vm.clean();
+        assert_eq!(session(&report, ONE).state, "lingering", "{:?}", session(&report, ONE));
+    }
+    assert!(!vm.calls().contains("docker rm"), "{}", vm.calls());
+    // Once it is stopped (with its leftovers, after a day), the terminal is over and its
+    // container is removed with the rest, and `clean.log` says so by name.
+    let docker = vm.root("answers/docker");
+    let answers = std::fs::read_to_string(&docker).unwrap();
+    let mut stopped = String::new();
+    for line in answers.lines().filter(|l| !l.starts_with(&running)) {
+        stopped.push_str(line);
+        stopped.push('\n');
+    }
+    std::fs::write(&docker, stopped).unwrap();
+    assert_eq!(session(&vm.clean(), ONE).state, "cleaned");
+    assert!(vm.calls().contains("docker rm -f -v c0ffee"), "{}", vm.calls());
+    let log = std::fs::read_to_string(vm.home(".local/state/devbox/clean.log")).unwrap();
+    let latest: serde_json::Value = serde_json::from_str(log.lines().last().unwrap()).unwrap();
+    assert_eq!(latest["cleaned"][0]["terminal"], ONE, "{log}");
+    assert_eq!(latest["cleaned"][0]["removed"][0], "container c0ffee", "{log}");
+}
+
 #[test]
 fn a_terminal_open_across_a_sleep_is_never_taken_for_one_that_is_over() {
     let mut vm = Vm::new();
@@ -675,4 +718,84 @@ fn only_worktrees_whose_work_is_elsewhere_are_offered_and_none_goes_without_aski
         assert!(tree(name).exists(), "{name}");
     }
     assert!(sb.git(&repo, &["stash", "list"]).contains("stashed"));
+}
+
+/// Build output in `~/code` is held under a limit (on 2026-12-14 Rust's `target` folders filled
+/// the VM's 58 GB disk and nothing said so): what was built least recently goes first, never
+/// that of a repository a program runs in, and never a folder git tracks.
+#[test]
+fn build_output_is_held_under_its_limit_and_what_runs_keeps_its_own() {
+    let mut vm = Vm::new();
+    let old = vm.sandbox.repository("old");
+    let busy = vm.sandbox.repository("busy");
+    let shipped = vm.sandbox.repository("shipped");
+    put(&old.join("target/debug/big"), 3 * MIB);
+    put(&busy.join("node_modules/pkg/index.js"), 2 * MIB);
+    // A `dist` that git tracks is source, not output.
+    put(&shipped.join("dist/app.js"), MIB);
+    vm.sandbox.git(&shipped, &["add", "dist"]);
+    vm.sandbox.git(&shipped, &["commit", "--quiet", "-m", "dist"]);
+    // The older build is older by its files' times.
+    let past = std::time::SystemTime::now() - Duration::from_hours(72);
+    std::fs::File::options()
+        .write(true)
+        .open(old.join("target/debug/big"))
+        .unwrap()
+        .set_modified(past)
+        .unwrap();
+    // A program (an agent, a shell, a server) runs in `busy`.
+    let proc = vm.root("proc");
+    std::fs::create_dir_all(proc.join("4242")).unwrap();
+    std::os::unix::fs::symlink(&busy, proc.join("4242/cwd")).unwrap();
+    vm.sandbox.set_env("DEVBOX_PROC", &proc.display().to_string());
+
+    let found = sessions::build_outputs(&vm.sandbox.system, &vm.home("code"));
+    let names: Vec<String> = found.iter().map(|(p, _, _)| p.display().to_string()).collect();
+    assert_eq!(
+        names,
+        [busy.join("node_modules").display().to_string(), old.join("target").display().to_string()],
+        "a tracked dist is not output"
+    );
+
+    let mut limits = settings();
+    limits.builds_gib = Some(0);
+    let report = sessions::clean(&vm.sandbox.system, &vm.options(false, limits));
+    let builds = report.caps.iter().find(|c| c.name == "builds").unwrap();
+    assert!(!old.join("target").exists(), "the least recent build went: {builds:?}");
+    assert!(busy.join("node_modules/pkg/index.js").exists(), "a program runs in it");
+    assert!(shipped.join("dist/app.js").exists());
+    assert_eq!(builds.skipped.as_deref(), Some("a program runs in busy"));
+    assert_eq!(builds.items.len(), 1);
+    assert!(builds.pruned >= 3 * MIB as u64, "{builds:?}");
+    let text = report.human();
+    assert!(
+        text.contains(&format!("  removed {}", old.join("target").display()))
+            && text.contains("the next build makes it again"),
+        "{text}"
+    );
+}
+
+/// The VM's own disk is a health problem from 85%, said in one line the same way in the VM's
+/// `status` and the host's.
+#[test]
+fn a_nearly_full_vm_disk_is_a_problem_with_what_to_do() {
+    const GIB: u64 = 1 << 30;
+    assert_eq!(sessions::percent_used(100 * GIB, 15 * GIB), 85);
+    // 99.2% is never rounded down to a disk that looks fine.
+    assert_eq!(sessions::percent_used(1000, 8), 100);
+    assert_eq!(sessions::disk_problem(100 * GIB, 16 * GIB), None);
+    assert_eq!(
+        sessions::disk_problem(58 * GIB, GIB / 2).as_deref(),
+        Some(
+            "VM's disk is 100% full: 0.5 GiB free of 58.0 GiB; `devbox clean` in the VM shows what takes it"
+        )
+    );
+    assert_eq!(
+        sessions::disk_line(58 * GIB, 32 * GIB),
+        "26.0 GiB used of 58.0 GiB (45%), 32.0 GiB free"
+    );
+    assert!(
+        sessions::disk_line(58 * GIB, 4 * GIB)
+            .ends_with(" ✗ nearly full: `devbox clean` in the VM frees build output and caches")
+    );
 }

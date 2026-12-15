@@ -94,7 +94,7 @@ fn baseline_path(home: &Path) -> PathBuf {
 }
 
 /// The paths the owner keeps on purpose: `[clean] keep` and `devbox clean --keep`.
-fn kept(system: &dyn System, options: &CleanOptions) -> Vec<String> {
+pub(super) fn kept(system: &dyn System, options: &CleanOptions) -> Vec<String> {
     let home = options.home.display().to_string();
     let mut kept: Vec<String> =
         options.settings.keep.iter().map(|k| k.replacen('~', &home, 1)).collect();

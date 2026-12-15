@@ -29,6 +29,10 @@ func (g *Gateway) status() Status {
 			Cold:    estimate(g.history, WakeCold),
 		},
 	}
+	if d := g.vmDisk; d != nil {
+		seen := *d
+		status.VMDisk = &seen
+	}
 	if ask := g.sleepAsked; ask != nil {
 		status.SleepAsked = &SleepAnswer{At: ask.at, State: ask.state, Why: ask.why}
 	}

@@ -83,8 +83,11 @@ enum Command {
         /// with the reason for each
         #[arg(long)]
         why: bool,
+        /// With --why: every decision of the last 24 hours, not only the latest
+        #[arg(long, requires = "why")]
+        all: bool,
     },
-    /// Put the VM to sleep now, its memory saved; the editor or Rex wakes it
+    /// Put the VM to sleep now, its memory saved; it wakes when you open the editor or a terminal
     Sleep {
         /// Do not ask when an agent is at work or a program runs: sleep anyway
         #[arg(long, conflicts_with = "if_idle")]
@@ -150,6 +153,9 @@ enum Command {
         /// List the repositories of the code directory, one per line, and sync nothing
         #[arg(long, conflicts_with = "repo")]
         list: bool,
+        /// Put a repository archived from the code directory (in ~/archive) back, and sync nothing
+        #[arg(long, value_name = "NAME", conflicts_with_all = ["repo", "list"])]
+        restore: Option<String>,
     },
     /// In the VM: whether anything runs that should keep it awake
     Busy {
@@ -160,6 +166,10 @@ enum Command {
         /// which it passes, and which the VM's other commands then use
         #[arg(long, value_name = "SECONDS", hide = true)]
         idle_secs: Option<u64>,
+        /// When the gateway puts the VM to sleep if nothing changes, in Unix seconds, which
+        /// `devbox awake` and `status` in the VM then say
+        #[arg(long, value_name = "UNIX_SECONDS", hide = true)]
+        sleeps_at: Option<i64>,
     },
     /// In the VM: what keeps it awake, and how to end it
     Awake {
@@ -803,6 +813,7 @@ fn sync(
             if !json && std::io::IsTerminal::is_terminal(&std::io::stdin()) {
                 let owner = terminal::Owner::new(system);
                 archive_gone(system, &options.code_dir, &results, &owner, stdout);
+                gone_branches(system, &options.code_dir, &results, &owner, stdout);
                 let file = options.state_dir.join(kept::FILE);
                 terminal::finish(&owner, &file, false, stdout, &mut std::io::sink());
             }
@@ -815,10 +826,12 @@ fn sync(
     }
 }
 
-/// After a sync at a terminal: each repository GitHub no longer has is offered to be archived,
-/// moved out of the code directory into `~/archive`, whole, where it stays the owner's. Public for
-/// its test: `devbox sync` asks only with a terminal on its standard input, which a test has not.
+/// After a sync at a terminal: each repository GitHub no longer has is asked about once a sync,
+/// with its size (U of QA pass 3): pushed to a new private repository of the owner's, moved whole
+/// to `~/archive`, deleted once its name is typed, or left (the default). Public for its test:
+/// `devbox sync` asks only with a terminal on its standard input, which a test has not.
 #[doc(hidden)]
+#[allow(clippy::too_many_lines)] // one question and its four answers
 pub fn archive_gone(
     system: &dyn System,
     code_dir: &std::path::Path,
@@ -826,53 +839,320 @@ pub fn archive_gone(
     terminal: &dyn devbox_core::talk::Terminal,
     out: &mut dyn Write,
 ) {
+    use devbox_core::system::Command as Run;
+    use devbox_core::talk::{self, Change, Place, Question};
     let archive = home(system).join("archive");
+    let ran = |program: &str, args: &[&str]| {
+        system.run(&Run::new(program, args.iter().copied())).is_ok_and(|output| output.success())
+    };
     for gone in results.iter().filter(|result| result.detail == devbox_sync::GONE) {
         let name = gone.name.trim_start_matches("~/");
         let (from, to) = (code_dir.join(name), archive.join(name));
         if system.exists(&to) {
             continue;
         }
-        let now_said = format!("{} is the only copy, and every sync says so", from.display());
-        let yes_said = format!("it is moved, whole, to {}; sync leaves it there", to.display());
-        let undo_said = format!("`mv {} {}` puts it back", to.display(), from.display());
-        let question = devbox_core::talk::Question::yes_no(
+        let (from_text, to_text) = (from.display().to_string(), to.display().to_string());
+        let size = system
+            .run(&Run::new("du", ["-sxB1", from_text.as_str()]))
+            .ok()
+            .filter(devbox_core::system::Output::success)
+            .and_then(|output| output.text().split_whitespace().next()?.parse::<u64>().ok())
+            .map_or_else(|| "its size unknown".to_owned(), size_words);
+        let question = Question::yes_no(
             format!("{name} is not on GitHub any more"),
-            format!("Archive {name}?"),
-            "it stays, and is said again at the next sync.",
+            format!("What becomes of {name}?"),
+            "it stays where it is, and the next sync asks again.",
         )
-        .now(now_said + ".")
-        .yes(yes_said + ".")
-        .undo(undo_said + ".");
-        if devbox_core::talk::ask_yes_no(terminal, &question, false) != Some(true) {
-            continue;
-        }
-        let moved = system.create_dir_all(&archive, 0o755).is_ok()
-            && system
-                .run(&devbox_core::system::Command::new(
-                    "mv",
-                    [from.display().to_string(), to.display().to_string()],
-                ))
-                .is_ok_and(|output| output.success());
-        if moved {
-            devbox_core::talk::changed(
-                terminal,
-                devbox_core::talk::Change::new(
-                    devbox_core::talk::Place::Devbox,
-                    format!("~/code/{name}"),
-                    "GitHub no longer has it, and you said yes to archiving it",
-                )
-                .before(from.display().to_string())
-                .after(to.display().to_string())
-                .undo(format!("`mv {} {}`", to.display(), from.display())),
-            );
-        }
-        let _ = if moved {
-            writeln!(out, "  ✓ moved {name} to {}", to.display())
-        } else {
-            writeln!(out, "  ✗ could not move {name} to {}: it stays where it is", to.display())
+        .now(format!("{from_text} ({size}) is the only copy."))
+        .yes(format!(
+            "1: a new private repository of yours on GitHub gets all of it, and sync keeps it current. 2: it moves, whole, to {to_text}, where sync leaves it. 3: it is deleted, once you type its name."
+        ))
+        .undo(format!(
+            "1: `gh repo delete {name}` takes the new repository away. 2: `devbox sync --restore {name}` puts it back. 3: none: nothing brings it back."
+        ));
+        let options = ["Push to a new private repository", "Archive", "Delete", "Leave it"];
+        let change = |why: &str, after: &str, undo: &str| {
+            Change::new(Place::Devbox, format!("~/code/{name}"), why)
+                .before(format!("{from_text} ({size}), not on GitHub"))
+                .after(after)
+                .undo(undo)
         };
+        match talk::ask_choice(terminal, &question, &options, 3) {
+            Some(0) => {
+                if ran(
+                    "gh",
+                    &["repo", "create", name, "--private", "--source", &from_text, "--push"],
+                ) {
+                    talk::changed(
+                        terminal,
+                        change(
+                            "GitHub no longer had it, and you chose a new private repository",
+                            &format!("{from_text}, on GitHub as your private {name}"),
+                            &format!("`gh repo delete {name}`"),
+                        ),
+                    );
+                    let _ = writeln!(out, "  ✓ pushed {name} to a new private repository");
+                } else {
+                    let _ = writeln!(
+                        out,
+                        "  ✗ could not push {name} to a new repository: it stays where it is"
+                    );
+                }
+            }
+            Some(1) => {
+                let moved = system.create_dir_all(&archive, 0o755).is_ok()
+                    && ran("mv", &[&from_text, &to_text]);
+                if moved {
+                    talk::changed(
+                        terminal,
+                        change(
+                            "GitHub no longer had it, and you chose to archive it",
+                            &to_text,
+                            &format!("`devbox sync --restore {name}`"),
+                        ),
+                    );
+                    let _ = writeln!(out, "  ✓ moved {name} to {to_text}");
+                } else {
+                    let _ = writeln!(
+                        out,
+                        "  ✗ could not move {name} to {to_text}: it stays where it is"
+                    );
+                }
+            }
+            Some(2) => {
+                let sure = Question::text(
+                    format!("Delete {name}"),
+                    format!("Type {name} to delete it"),
+                    "nothing is deleted.",
+                )
+                .now(format!("{from_text} ({size}) is the only copy."))
+                .yes(format!("{name} typed: it is deleted, with everything in it."))
+                .undo("none: nothing brings it back.");
+                if talk::ask_line(terminal, &sure).as_deref() == Some(name)
+                    && ran("rm", &["-rf", "--", &from_text])
+                {
+                    talk::changed(
+                        terminal,
+                        change(
+                            "GitHub no longer had it, and you chose to delete it and typed its name",
+                            "gone",
+                            "none: nothing brings it back",
+                        ),
+                    );
+                    let _ = writeln!(out, "  ✓ deleted {name}");
+                } else {
+                    let _ = writeln!(out, "  {name} stays where it is");
+                }
+            }
+            _ => {}
+        }
     }
+}
+
+/// After a sync at a terminal: each checkout left on a branch GitHub deleted, with work that is not
+/// in the default branch, is asked about once a sync (FF of QA pass 3): pushed back (with a pull
+/// request if wanted), kept in a bundle in `~/archive` and switched to the default branch, deleted
+/// once its name is typed, or left (the default). Each choice is a change in `devbox log`. Public
+/// for its test, as [`archive_gone`].
+#[doc(hidden)]
+#[allow(clippy::too_many_lines)] // one question and its four answers
+pub fn gone_branches(
+    system: &dyn System,
+    code_dir: &std::path::Path,
+    results: &[devbox_sync::RepoResult],
+    terminal: &dyn devbox_core::talk::Terminal,
+    out: &mut dyn Write,
+) {
+    use devbox_core::system::Command as Run;
+    use devbox_core::talk::{self, Change, Place, Question};
+    for result in results {
+        let Some(branch) = devbox_sync::gone_branch(result) else { continue };
+        let name = result.name.trim_start_matches("~/");
+        let dir = code_dir.join(name);
+        let dir_text = dir.display().to_string();
+        let git = |args: &[&str]| {
+            let mut all = vec!["-C", dir_text.as_str()];
+            all.extend_from_slice(args);
+            system.run(&Run::new("git", all)).ok().filter(devbox_core::system::Output::success)
+        };
+        let Some(default) =
+            git(&["symbolic-ref", "--quiet", "--short", "refs/remotes/origin/HEAD"])
+                .map(|output| output.text().trim().trim_start_matches("origin/").to_owned())
+        else {
+            continue;
+        };
+        let ahead = git(&["rev-list", "--count", &format!("{default}..{branch}")])
+            .and_then(|output| output.text().trim().parse::<u64>().ok())
+            .unwrap_or(0);
+        let commits = if ahead == 1 { "1 commit".to_owned() } else { format!("{ahead} commits") };
+        let stamp = unix_now(system);
+        let bundle = home(system).join("archive").join(format!("{name}-{branch}-{stamp}.bundle"));
+        let bundle_text = bundle.display().to_string();
+        let question = Question::yes_no(
+            format!("{name}: the branch {branch} is gone from GitHub"),
+            format!("What becomes of {branch}?"),
+            "it stays as it is, and the next sync asks again.",
+        )
+        .now(format!("{dir_text} is on {branch}, with {commits} that {default} and GitHub do not have."))
+        .yes(format!(
+            "1: {branch} goes back to GitHub, and you are asked whether to open a pull request for it. 2: its commits are kept in {bundle_text} and {name} switches to {default}. 3: {branch} is deleted here, once you type its name, and {name} switches to {default}."
+        ))
+        .undo(format!(
+            "1: `git -C {dir_text} push origin --delete {branch}`. 2: `git -C {dir_text} fetch {bundle_text} {branch}:{branch}` brings it back. 3: none: its commits are gone."
+        ));
+        let options = ["Push it back", "Bundle it and switch", "Delete it", "Leave it"];
+        let before = format!("{branch}, {commits} only here");
+        let change = |why: &str, after: &str, undo: &str| {
+            Change::new(Place::Devbox, format!("~/code/{name}: the branch {branch}"), why)
+                .before(before.clone())
+                .after(after)
+                .undo(undo)
+        };
+        match talk::ask_choice(terminal, &question, &options, 3) {
+            Some(0) => {
+                if git(&["push", "--quiet", "--set-upstream", "origin", branch]).is_none() {
+                    let _ =
+                        writeln!(out, "  ✗ could not push {branch} of {name}: it stays as it is");
+                    continue;
+                }
+                talk::changed(
+                    terminal,
+                    change(
+                        "GitHub had deleted it, and you chose to push it back",
+                        &format!("{branch} on GitHub again"),
+                        &format!("`git -C {dir_text} push origin --delete {branch}`"),
+                    ),
+                );
+                let _ = writeln!(out, "  ✓ pushed {branch} of {name} back to GitHub");
+                let pr = Question::yes_no(
+                    format!("A pull request for {branch}"),
+                    format!("Open a pull request for {branch}?"),
+                    "the branch is on GitHub without one.",
+                )
+                .now(format!("{branch} is on GitHub, with no pull request."))
+                .yes(format!("one opens from {branch} into {default}, titled from its commits."))
+                .undo("closing it on GitHub, or `gh pr close` with its number.");
+                if talk::ask_yes_no(terminal, &pr, false) == Some(true) {
+                    let mut open = Run::new(
+                        "gh",
+                        ["pr", "create", "--fill", "--head", branch, "--base", &default],
+                    );
+                    open.cwd = Some(dir.clone());
+                    match system.run(&open).ok().filter(devbox_core::system::Output::success) {
+                        Some(output) => {
+                            let url =
+                                output.text().lines().last().unwrap_or_default().trim().to_owned();
+                            let _ = writeln!(out, "  ✓ opened {url}");
+                        }
+                        None => {
+                            let _ = writeln!(out, "  ✗ could not open a pull request for {branch}");
+                        }
+                    }
+                }
+            }
+            Some(1) => {
+                let made = system.create_dir_all(&home(system).join("archive"), 0o755).is_ok()
+                    && git(&["bundle", "create", &bundle_text, branch]).is_some()
+                    && git(&["switch", "--quiet", &default]).is_some();
+                if made {
+                    talk::changed(
+                        terminal,
+                        change(
+                            "GitHub had deleted it, and you chose to keep it in a bundle",
+                            &format!("in {bundle_text}; {name} on {default}"),
+                            &format!("`git -C {dir_text} fetch {bundle_text} {branch}:{branch}`"),
+                        ),
+                    );
+                    let _ = writeln!(
+                        out,
+                        "  ✓ kept {branch} of {name} in {bundle_text}, and switched to {default}"
+                    );
+                } else {
+                    let _ = writeln!(
+                        out,
+                        "  ✗ could not keep {branch} of {name} in a bundle: it stays as it is"
+                    );
+                }
+            }
+            Some(2) => {
+                let sure = Question::text(
+                    format!("Delete {branch}"),
+                    format!("Type {branch} to delete it"),
+                    "nothing is deleted.",
+                )
+                .now(format!("{branch} holds {commits} that are nowhere else."))
+                .yes(format!("{branch} typed: it is deleted, and {name} switches to {default}."))
+                .undo("none: its commits are gone.");
+                let deleted = talk::ask_line(terminal, &sure).as_deref() == Some(branch)
+                    && git(&["switch", "--quiet", &default]).is_some()
+                    && git(&["branch", "--quiet", "-D", branch]).is_some();
+                if deleted {
+                    talk::changed(
+                        terminal,
+                        change(
+                            "GitHub had deleted it, and you chose to delete it and typed its name",
+                            &format!("gone; {name} on {default}"),
+                            "none: its commits are gone",
+                        ),
+                    );
+                    let _ = writeln!(out, "  ✓ deleted {branch} of {name}");
+                } else {
+                    let _ = writeln!(out, "  {branch} of {name} stays as it is");
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+/// A size as people read it: KiB, MiB or GiB.
+fn size_words(bytes: u64) -> String {
+    const KIB: u64 = 1024;
+    match bytes {
+        b if b >= KIB * KIB * KIB => devbox_core::pool::gib(b),
+        b if b >= KIB * KIB => format!("{} MiB", (b + KIB * KIB / 2) / (KIB * KIB)),
+        b => format!("{} KiB", b.div_ceil(KIB)),
+    }
+}
+
+/// `devbox sync --restore NAME`: a repository archived from the code directory goes back to it.
+fn restore_repo(
+    system: &dyn System,
+    name: &str,
+    stdout: &mut dyn Write,
+    stderr: &mut dyn Write,
+) -> ExitCode {
+    let options = devbox_sync::Options::from_env(system);
+    let (from, to) = (home(system).join("archive").join(name), options.code_dir.join(name));
+    if name.contains('/') || !system.exists(&from) {
+        let _ =
+            writeln!(stderr, "devbox sync: {} is not there: nothing to put back", from.display());
+        return ExitCode::from(EXIT_FAILED);
+    }
+    if system.exists(&to) {
+        let _ =
+            writeln!(stderr, "devbox sync: {} is there already: nothing was moved", to.display());
+        return ExitCode::from(EXIT_FAILED);
+    }
+    let (from_text, to_text) = (from.display().to_string(), to.display().to_string());
+    let moved = system
+        .run(&devbox_core::system::Command::new("mv", [from_text.as_str(), to_text.as_str()]))
+        .is_ok_and(|output| output.success());
+    if !moved {
+        let _ = writeln!(stderr, "devbox sync: could not move {from_text} to {to_text}");
+        return ExitCode::from(EXIT_FAILED);
+    }
+    let change = devbox_core::talk::Change::new(
+        devbox_core::talk::Place::Devbox,
+        format!("~/code/{name}"),
+        format!("you put it back with `devbox sync --restore {name}`"),
+    )
+    .before(from_text)
+    .after(to_text.clone())
+    .undo("the next sync asks again what becomes of it");
+    let _ = kept::keep(system, &options.state_dir.join(kept::FILE), &[change]);
+    let _ = writeln!(stdout, "✓ {name} is back in {to_text}");
+    ExitCode::SUCCESS
 }
 
 /// `devbox sync --list`: the repositories of the code directory, for the Rex actions.
@@ -1019,6 +1299,9 @@ fn vm_status(
             },
             "rex_server": rex_answers,
         });
+        if let Some((total, free)) = devbox_core::sessions::disk(system) {
+            value["disk"] = serde_json::json!({"total": total, "free": free});
+        }
         add_cleanup(&mut value, (sync_error.as_deref(), sync_ok_at), cleanup.as_ref(), &ready);
         leftovers::into_json(&mut value, &stopping, Vec::new());
         add_dotfiles(&mut value, &dotfiles);
@@ -1038,6 +1321,11 @@ fn vm_status(
     });
     let _ = writeln!(text, "  rex           {rex}");
     let _ = writeln!(text, "  code-server   {}", package("code-server").unwrap_or_else(none));
+    if let Some(line) =
+        devbox_core::sessions::disk(system).map(|(t, f)| devbox_core::sessions::disk_line(t, f))
+    {
+        let _ = writeln!(text, "  disk          {line}");
+    }
     let sync_line = match synced {
         None => "never".to_owned(),
         Some(secs) => {
@@ -1065,10 +1353,10 @@ fn vm_status(
     let awake = if found.busy {
         found.human().lines().map(|l| l.trim_start_matches("busy: ")).collect::<Vec<_>>().join("; ")
     } else {
-        found.human().trim_end().to_owned()
+        format!("nothing keeps it awake: {}", idle_sentence(system, &state_dir, &found).trim_end())
     };
     let _ = writeln!(text, "  activity      {awake}");
-    for line in leftovers::human(&stopping).lines() {
+    for line in leftovers::human(system, &stopping).lines() {
         let _ = writeln!(text, "  leftover      {line}");
     }
     for line in leftovers::staying(system, &home(system), &found, idle.leftovers_for()) {
@@ -1160,13 +1448,9 @@ fn dotfiles_lines(state: &DotfilesState) -> String {
         let _ = writeln!(text, "  dotfiles      ✗ {first}{more}: devbox dotfiles check");
     }
     // The latest of what syncs kept, and how many there are: each is one more of the same.
-    if let Some(latest) = state.kept.last() {
+    if let Some(line) = devbox_core::dotfiles::kept_summary(&state.kept) {
         let label = if problems.is_empty() { "dotfiles" } else { "" };
-        let more = match state.kept.len() {
-            1 => String::new(),
-            n => format!(" ({} more in the last 30 days)", n - 1),
-        };
-        let _ = writeln!(text, "  {label:<14}{latest}{more}");
+        let _ = writeln!(text, "  {label:<14}{line}");
     }
     text
 }
@@ -1288,6 +1572,49 @@ fn busy_options(system: &dyn System, idle: devbox_core::config::DotfilesIdle) ->
     }
 }
 
+/// Where the VM keeps when the gateway puts it to sleep if nothing changes (Unix seconds), as
+/// `devbox busy --sleeps-at` last said; absent when the gateway did not say (sleep is off, or
+/// something keeps the VM awake).
+const SLEEPS_AT_FILE: &str = "sleeps-at";
+
+/// Keeps what the gateway said of when the VM sleeps, for `awake` and `status` in the VM.
+fn keep_sleeps_at(system: &dyn System, state_dir: &std::path::Path, at: Option<i64>) {
+    let path = state_dir.join(SLEEPS_AT_FILE);
+    match at {
+        Some(at) => {
+            let _ = system.create_dir_all(state_dir, 0o755);
+            let _ = system.write(&path, format!("{at}\n").as_bytes(), 0o644);
+        }
+        None => {
+            let _ = system.remove_file(&path);
+        }
+    }
+}
+
+/// What the VM says when nothing keeps it awake, the same in `awake` and `status`: when it sleeps,
+/// as the gateway last said, in local time; or, without that, how long it has been idle.
+#[must_use]
+pub fn idle_sentence(
+    system: &dyn System,
+    state_dir: &std::path::Path,
+    found: &busy::Busy,
+) -> String {
+    let now = i64::try_from(unix_now(system)).unwrap_or(0);
+    let at = system
+        .read(&state_dir.join(SLEEPS_AT_FILE))
+        .ok()
+        .and_then(|data| String::from_utf8_lossy(&data).trim().parse::<i64>().ok())
+        .filter(|at| *at >= now);
+    match at {
+        Some(at) => {
+            let minutes = u64::try_from(at - now).unwrap_or(0).div_ceil(60);
+            let zone = devbox_core::zone::Zone::load(system);
+            format!("{}\n", devbox_core::zone::sleeps_at(&zone, at, minutes))
+        }
+        None => found.human(),
+    }
+}
+
 /// Where the VM keeps the gateway's `sleep.idle`, in seconds, as `devbox busy --idle-secs`
 /// last said it.
 const SLEEP_IDLE_FILE: &str = "sleep-idle-secs";
@@ -1295,7 +1622,7 @@ const SLEEP_IDLE_FILE: &str = "sleep-idle-secs";
 /// `devbox busy`.
 fn busy(
     system: &dyn System,
-    (json, idle_secs): (bool, Option<u64>),
+    (json, idle_secs, sleeps_at): (bool, Option<u64>, Option<i64>),
     stdout: &mut dyn Write,
     stderr: &mut dyn Write,
 ) -> ExitCode {
@@ -1314,6 +1641,7 @@ fn busy(
             );
         }
     }
+    keep_sleeps_at(system, &options.state_dir, sleeps_at);
     let found = match busy::check(system, &options) {
         Ok(found) => found,
         Err(error) => {
@@ -1335,6 +1663,12 @@ fn busy(
         let mut problems = devbox_core::sessions::problems(system, &home(system));
         problems
             .extend(wake::sync_problem(system, &devbox_sync::Options::from_env(system).state_dir));
+        // The VM's own disk: the gateway shows it in the host's `status`, and it is a problem
+        // from 85% (on 2026-12-14 build output filled it to 100% and nothing said so).
+        if let Some((total, free)) = devbox_core::sessions::disk(system) {
+            answer["disk"] = serde_json::json!({"total": total, "free": free});
+            problems.extend(devbox_core::sessions::disk_problem(total, free));
+        }
         if !problems.is_empty() {
             answer["problems"] = serde_json::json!(problems);
         }
@@ -1455,7 +1789,8 @@ fn maintain(
     let _ = if json {
         writeln!(stdout, "{}", report.json())
     } else {
-        write!(stdout, "{}", ui::current().highlight(&report.human()))
+        let zone = devbox_core::zone::Zone::load(system);
+        write!(stdout, "{}", ui::current().highlight(&report.human(&zone, options.every)))
     };
     if report.ok { ExitCode::SUCCESS } else { ExitCode::from(EXIT_MAINTENANCE_FAILED) }
 }
@@ -1707,8 +2042,10 @@ fn inspect(
     let owner = terminal::Owner::new(system);
     let front = front(system, &owner);
     let done = match command {
-        Command::Status { json, why: false } => commands::status(&front, *json, stdout),
-        Command::Status { json, why: true } => commands::status_why(&front, *json, stdout),
+        Command::Status { json, why: false, .. } => commands::status(&front, *json, stdout),
+        Command::Status { json, why: true, all } => {
+            commands::status_why(&front, *json, *all, stdout)
+        }
         Command::Sleep { yes, if_idle } => {
             commands::sleep(&front, commands::SleepAsked { yes: *yes, if_idle: *if_idle }, stdout)
         }
@@ -2035,6 +2372,7 @@ fn dispatch(
             update(system, release, (dry_run, yes, json), stdout, stderr)
         }
         Command::Sync { list: true, json, .. } => list_repos(system, json, stdout, stderr),
+        Command::Sync { restore: Some(name), .. } => restore_repo(system, &name, stdout, stderr),
         Command::Sync { json, repo, .. } => sync(system, json, repo, stdout, stderr),
         Command::Status { json, .. } if in_vm(system) => vm_status(system, json, stdout, stderr),
         Command::Sleep { yes, if_idle } if in_vm(system) => {
@@ -2043,7 +2381,9 @@ fn dispatch(
             let now = unix_now(system);
             sleep::run(system, &options, (yes, if_idle), now, &owner, stdout, stderr)
         }
-        Command::Busy { json, idle_secs } => busy(system, (json, idle_secs), stdout, stderr),
+        Command::Busy { json, idle_secs, sleeps_at } => {
+            busy(system, (json, idle_secs, sleeps_at), stdout, stderr)
+        }
         Command::Awake { action, lines } => {
             let options = busy_options(system, manifest(system, stderr).idle);
             awake::run(system, &options, action.as_ref(), lines, stdout, stderr)

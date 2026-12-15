@@ -17,6 +17,8 @@ import (
 	"testing"
 	"time"
 
+	"golang.org/x/crypto/ssh"
+
 	"github.com/prabhask5/devbox/internal/gateway"
 	incusfake "github.com/prabhask5/devbox/tests/fakes/incus"
 )
@@ -561,7 +563,7 @@ func newNtfy(t *testing.T) *ntfyServer {
 	n.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body, _ := io.ReadAll(r.Body)
 		line := r.Method + " " + r.URL.Path
-		for _, name := range []string{"Authorization", "Title", "Priority", "Tags", "X-Sequence-Id", "Click"} {
+		for _, name := range []string{"Authorization", "Title", "Priority", "Tags", "X-Sequence-Id", "Click", "Actions"} {
 			if value := r.Header.Get(name); value != "" {
 				line += " | " + name + ": " + value
 			}
@@ -944,4 +946,51 @@ func TestASleepAskedInTheVMBeginsWithinSecondsAndTheVMIsTold(t *testing.T) {
 		t.Errorf("the answer to the VM: %s (%v)", answer.String(), err)
 	}
 	eventually(t, "the VM to be asleep", h.asleep)
+}
+
+// MM of QA pass 3: a devbox opened in the Rex app on the phone, or by VS Code Remote, while it
+// sleeps was held for ever: neither has a terminal to be told to press Enter, and Rex gives the
+// gateway no sign of whether a person opened it or the app came back by itself. A client that
+// cannot be told and still waits after OfferWake is offered a wake on the phone, once a sleep: the
+// button opens the editor's page, which a person's load wakes. Until then the devbox sleeps.
+func TestAClientThatCannotBeToldIsOfferedAWakeOnThePhoneOnceASleep(t *testing.T) {
+	for _, client := range []struct{ name, command string }{
+		{"the Rex app", "rex __internal dial-stdio"},
+		{"VS Code Remote", "bash"},
+	} {
+		t.Run(client.name, func(t *testing.T) {
+			n := newNtfy(t)
+			h := start(t, stoppedVM(true), withNtfy(n),
+				withTimings(func(t *gateway.Timings) { t.OfferWake = 300 * time.Millisecond }))
+			signer := h.pair()
+			for range 2 { // the app comes back again: one offer a sleep
+				go func(c *ssh.Client) {
+					if session, err := c.NewSession(); err == nil {
+						_ = session.Run(client.command) // held until the test ends
+					}
+				}(h.mustSSH(signer))
+			}
+			eventually(t, "the offer", func() bool { return len(n.got()) >= 1 })
+			got := n.got()[0]
+			for _, want := range []string{
+				"Title: The devbox is asleep",
+				"Priority: 4",
+				"Click: https://" + codeHost + "/",
+				"Actions: view, Wake, https://" + codeHost + "/, clear=true",
+				" is waiting for the devbox, which is asleep. Tap Wake to wake it: it is ready in about ",
+				// The user and the SSH name this server has (gateway.toml's user, ssh-host.json).
+				" Without the button: ssh " + vmUser + "@devbox.example.com in a terminal, then Enter.",
+			} {
+				if !strings.Contains(got, want) {
+					t.Errorf("the offer has no %q:\n%s", want, got)
+				}
+			}
+			never(t, "a second offer, or a wake nobody asked for", func() bool {
+				return len(n.got()) > 1 || h.status().Wake != nil
+			})
+			if !hasDecision(h.decisions(), gateway.DecisionHeld, "the phone was offered a wake: ") {
+				t.Errorf("no decision for the offer: %v", h.decisions())
+			}
+		})
+	}
 }

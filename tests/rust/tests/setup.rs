@@ -254,13 +254,18 @@ fn up_sums_up_what_it_changed_and_devbox_log_keeps_it() {
         .iter()
         .find(|kept| kept.change.what.starts_with("create the system user devbox-gateway"))
         .unwrap();
-    assert_eq!(user.change.transition(), "none → done");
-    assert_eq!(user.change.why, "step 2 of the plan, Gateway user and keys");
+    assert_eq!(
+        user.change.transition(),
+        "not there → create the system user devbox-gateway, which the gateway runs as"
+    );
+    assert_eq!(user.change.why, "the gateway runs as a user of its own, with its own keys");
+    // F of QA pass 3: every change says before → after, why and its undo, never a placeholder.
+    every_change_is_whole(&kept);
 
-    let (code, log, _) = devbox(&system, &["log", "gateway user"]);
+    let (code, log, _) = devbox(&system, &["log", "system user"]);
     assert_eq!(code, ExitCode::SUCCESS);
     assert!(
-        log.contains(" devbox up changed create the system user devbox-gateway, which the gateway runs as (This server)\n  none → done\n  because step 2 of the plan, Gateway user and keys\n"),
+        log.contains(" devbox up changed create the system user devbox-gateway, which the gateway runs as (This server)\n  not there → create the system user devbox-gateway, which the gateway runs as\n  because the gateway runs as a user of its own, with its own keys\n  undo: `devbox down` takes away what `devbox up` made\n"),
         "{log}"
     );
     assert!(!log.contains("create devbox:"), "only what says the word: {log}");
@@ -269,14 +274,46 @@ fn up_sums_up_what_it_changed_and_devbox_log_keeps_it() {
     assert_eq!(json.as_array().map(Vec::len), Some(kept.len()));
     assert_eq!(json[0]["by"], "devbox up");
 
-    // Nothing to change: nothing summed up, nothing more kept.
+    // Nothing to change: nothing summed up, nothing more kept, no file rewritten.
     let (_, again, _) = devbox(&system, &args);
     assert!(!again.contains("What changed in this run"), "{again}");
+    assert!(!again.contains("ssh-host.json:"), "{again}");
     assert_eq!(
         devbox_core::kept::read(&system, std::path::Path::new("/var/lib/devbox/changes.jsonl"))
             .len(),
         kept.len()
     );
+
+    // A setting changed: the file's change names the setting, before and after.
+    let mut changed = args.clone();
+    changed.extend(["--idle", "20m"]);
+    let (code, out, err) = devbox(&system, &changed);
+    assert_eq!((code, err.as_str()), (ExitCode::SUCCESS, ""), "{out}");
+    let all =
+        devbox_core::kept::read(&system, std::path::Path::new("/var/lib/devbox/changes.jsonl"));
+    let gateway = all[kept.len()..]
+        .iter()
+        .find(|kept| kept.change.what.starts_with("replace /etc/devbox/gateway.toml"))
+        .unwrap_or_else(|| panic!("{out}"));
+    assert_eq!(gateway.change.transition(), "sleep.idle = \"5m\" → sleep.idle = \"20m\"");
+    every_change_is_whole(&all);
+}
+
+/// Every kept change says what it was, what it is, why, and how to undo it, in its own words.
+fn every_change_is_whole(kept: &[devbox_core::talk::Kept]) {
+    for kept in kept {
+        let change = &kept.change;
+        let words = [change.before.as_deref(), change.after.as_deref(), Some(change.why.as_str())];
+        for word in words.into_iter().flatten() {
+            assert!(
+                !["as it was", "changed", "done", ""].contains(&word)
+                    && !word.contains("of the plan"),
+                "a placeholder in {change:?}"
+            );
+        }
+        assert!(change.before.is_some() || change.after.is_some(), "{change:?}");
+        assert!(change.undo.as_deref().is_some_and(|undo| !undo.is_empty()), "no undo: {change:?}");
+    }
 }
 
 fn instance(system: &FakeSystem, name: &str) -> (BTreeMap<String, String>, Value) {
@@ -1261,7 +1298,9 @@ fn what_waits_for_up_and_hooks_that_run_nothing_are_said_with_the_command() {
     let kept = "~/dotfiles, 2026-09-21T13:20:00Z: kept 2 files not on GitHub in ~/.local/state/devbox/dotfiles-kept/1790000000.tar.gz (`tar -tzvf ~/.local/state/devbox/dotfiles-kept/1790000000.tar.gz`)";
     system.incus(|incus| {
         let vm = incus.instances.get_mut("devbox").unwrap();
-        let kept_record = format!("1790000000\t{kept}");
+        // Three archives kept (Y of QA pass 3): the latest and a count, not all three in full.
+        let kept_record =
+            format!("1789000000\tolder one\n1789500000\tolder two\n1790000000\t{kept}");
         for (file, text) in [
             ("dotfiles-waiting", waiting),
             ("broken-hooks", broken),
@@ -1284,7 +1323,7 @@ fn what_waits_for_up_and_hooks_that_run_nothing_are_said_with_the_command() {
     });
 
     let (_, out, _) = devbox(&system, &["status"]);
-    assert!(out.contains(&format!("  Dotfiles    {url}\n              ✗ waits for the server: {waiting}; `devbox up --dotfiles {url}` applies it\n              {kept}\n")), "{out}");
+    assert!(out.contains(&format!("  Dotfiles    {url}\n              ✗ waits for the server: {waiting}; `devbox up --dotfiles {url}` applies it\n              3 kept in the last 30 days; the latest: {kept}\n")), "{out}");
     assert!(out.contains(&format!("  Hooks       ✗ {broken}\n              in the VM, `devbox agents --remove-broken-hooks` takes them out")), "{out}");
 
     let (_, out, _) = devbox(&system, &["doctor"]);
@@ -1569,8 +1608,9 @@ fn the_wake_password_is_rotated_and_everybody_is_signed_out() {
         "The password that wakes the VM is changed. Every device that was signed in has to sign in again.\n\n\
          What changed in this run (1 change):\n  This server\n    \
          - the wake password's hash in /etc/devbox/secrets.toml: the old password\n      \
-         → the new password (not shown); because you set a new one with `devbox\n      \
-         password wake`\n\
+         (not shown) → the new password (not shown); because you set a new one\n      \
+         with `devbox password wake`; undo: `devbox password wake` sets\n      \
+         another; the old one is not kept\n\
          Every change is kept: `devbox log` shows them again, with what made each.\n"
     );
     let after = secrets(&system);
@@ -2122,8 +2162,11 @@ fn under_an_embedder_status_and_doctor_say_the_route_is_its_own() {
     let (_, json, _) = devbox(&system, &["status", "--json"]);
     let json: serde_json::Value = serde_json::from_str(&json).unwrap();
     assert_eq!(json["routing"], serde_json::json!({"provider": "none", "file": null, "by": "moi"}));
+    // V of QA pass 3: devbox's own routing file from before is still there, an extra route
+    // beside moi's: doctor names it and how it goes.
     let (_, out, _) = devbox(&system, &["doctor"]);
-    assert!(out.contains("the route is moi's, which checks it"), "{out}");
+    assert!(out.contains("the route is moi's; devbox's /etc/dokploy/traefik/dynamic/devbox.yml from before routes it too"), "{out}");
+    assert!(out.contains("`devbox up --routing none` takes devbox's /etc/dokploy/traefik/dynamic/devbox.yml out and leaves the route to moi"), "{out}");
     assert!(!out.contains("routing is left to you"), "{out}");
 
     // devbox's own up on that host, as the daily update runs it: the host stays moi's. Nothing
@@ -2171,5 +2214,63 @@ fn under_an_embedder_status_and_doctor_say_the_route_is_its_own() {
     assert_eq!(
         system.text("/etc/devbox/ssh-host.json").unwrap(),
         devbox_tests::read("tests/fixtures/contracts/ssh-host.embedded.json")
+    );
+
+    // Asked for, the extra file goes, and the route is moi's alone.
+    let (code, out, err) = devbox(&system, &["up", "--yes", "--keep-asleep", "--routing", "none"]);
+    assert_eq!(code, ExitCode::SUCCESS, "{out}{err}");
+    assert!(
+        out.contains("- delete /etc/dokploy/traefik/dynamic/devbox.yml: devbox's own route"),
+        "{out}"
+    );
+    assert!(system.text("/etc/dokploy/traefik/dynamic/devbox.yml").is_none());
+    let (_, out, _) = devbox(&system, &["doctor"]);
+    assert!(out.contains("the route is moi's, which checks it"), "{out}");
+}
+
+/// W of QA pass 3: what was seen working is not "left to you". Once a connection from the internet
+/// reached the gateway, `up` says so with when, in place of the router's steps.
+#[test]
+fn the_router_is_not_left_to_you_once_it_is_seen_working() {
+    let system = dokploy();
+    let mut args = vec!["up"];
+    args.extend(FRESH);
+    args.push("--yes");
+    let (code, out, _) = devbox(&system, &args);
+    assert_eq!(code, ExitCode::SUCCESS, "{out}");
+    devbox_tests::hosts::REACHED_FROM_OUTSIDE.with(|at| at.set(1_789_990_000_000));
+    let (code, out, _) = devbox(&system, &args);
+    devbox_tests::hosts::REACHED_FROM_OUTSIDE.with(|at| at.set(0));
+    assert_eq!(code, ExitCode::SUCCESS, "{out}");
+    assert!(out.contains("ok, seen at "), "{out}");
+    assert!(out.contains(": a connection from the internet reached the gateway's SSH, so the router forwards port 22 to it\n"), "{out}");
+    assert!(out.contains("ok: devbox.example.com leads here, as that connection shows\n"), "{out}");
+    assert!(!out.contains("On your router"), "{out}");
+    assert!(!out.contains("left to you: on your router"), "{out}");
+}
+
+/// LL of QA pass 3: doctor found the VM degraded and did not say by what. A failed unit is named,
+/// with the command that shows why.
+#[test]
+fn doctor_names_a_failed_unit_in_the_vm() {
+    let system = set_up();
+    system.incus(|incus| {
+        incus.inside = Some(Box::new(move |_: &[String]| {
+            (
+                0,
+                format!("{VM_FINE}failed_units=getty@tty1.service \nfailed_user_units=\n"),
+                String::new(),
+            )
+        }));
+    });
+    let (_, out, _) = devbox(&system, &["doctor"]);
+    assert!(
+        out.contains("  ! No service in the VM has failed — failed: getty@tty1.service\n      fix: in the VM: `journalctl -u getty@tty1.service -n 30` shows why it failed"),
+        "{out}"
+    );
+    // The VM devbox installs masks it: it has no screen to log in on.
+    assert!(
+        devbox_tests::read("crates/devbox-core/vm/install.sh")
+            .contains("systemctl mask --now getty@tty1.service")
     );
 }

@@ -153,10 +153,12 @@ func (l *limitedWriter) Write(p []byte) (int, error) {
 
 // BusyReport is one line of `devbox busy --json`.
 type BusyReport struct {
-	Alerts   *AwakeAlerts `json:"alerts"` // nil from a devbox older than this gateway
-	Busy     bool         `json:"busy"`
-	IdleSecs int64        `json:"idle_secs"`
-	Programs []Program    `json:"programs"` // nil from a devbox older than this gateway
+	Alerts *AwakeAlerts `json:"alerts"` // nil from a devbox older than this gateway
+	Busy   bool         `json:"busy"`
+	// The VM's own disk (`/`): its size and free bytes; nil from a devbox older than this gateway.
+	Disk     *VMDisk   `json:"disk,omitempty"`
+	IdleSecs int64     `json:"idle_secs"`
+	Programs []Program `json:"programs"` // nil from a devbox older than this gateway
 	// Problems the VM reports about itself while it runs: a session cleanup that failed, disk use
 	// that grew outside it, repositories that have not synced for a day. Health while it runs.
 	Problems []string     `json:"problems,omitempty"`
@@ -167,6 +169,21 @@ type BusyReport struct {
 	// A sleep `devbox sleep` in the VM asked for; absent when none.
 	SleepRequest *SleepRequest `json:"sleep_request,omitempty"`
 	V            int           `json:"v"`
+}
+
+// VMDisk is the VM's own disk, in bytes.
+type VMDisk struct {
+	Total int64 `json:"total"`
+	Free  int64 `json:"free"`
+}
+
+// percent is how full the disk is, rounded up, as `devbox_core::sessions::percent_used`.
+func (d VMDisk) percent() int64 {
+	if d.Total <= 0 {
+		return 100
+	}
+	used := max(0, d.Total-d.Free)
+	return (used*100 + d.Total - 1) / d.Total
 }
 
 // AwakeAlerts says when the owner wants to hear that leftovers keep the VM awake: after how

@@ -36,6 +36,7 @@ type wakeRun struct {
 	fellBack    bool // the restore failed and the VM was booted fresh instead
 	announced   bool // its notification went to the owner's phone
 	cleared     bool // and was taken back, because Rex answered
+	sshAfter    int  // ms from the VM's start to its SSH server answering, as the first SSH login saw it; 0 before
 }
 
 func (w *wakeRun) finished(id WakePhaseID) bool {
@@ -140,6 +141,9 @@ func (g *Gateway) runWake(reason, cause string, maintaining <-chan struct{}) {
 			if timing := w.phases[phase]; timing != nil && timing.End != nil && (timing.Skipped == nil || !*timing.Skipped) {
 				record.Phases[phase] = *timing.End - timing.Start
 			}
+		}
+		if w.sshAfter > 0 {
+			record.Phases[StepSSH] = w.sshAfter
 		}
 		g.history = append(g.history, record)
 		if len(g.history) > historyKept {

@@ -35,6 +35,7 @@ type Timings struct {
 	SettleFor     time.Duration // a running VM has this long before unanswered services are a problem
 	OverIdleBy    time.Duration // staying awake this long past the idle limit is a problem
 	RexTimeout    time.Duration // for the Rex server in the VM to answer during a wake
+	OfferWake     time.Duration // how long a client that cannot be told waits at the sleeping devbox before the phone is offered a wake
 	BusyPoll      time.Duration // between asking the VM whether it is busy, while it runs
 	NudgeWait     time.Duration // the longest `devbox nudge --wait` waits in the VM for a poke
 	BusyFailedFor time.Duration // a VM that has not said this long whether it is busy is a problem
@@ -65,6 +66,7 @@ func DefaultTimings() Timings {
 		SettleFor:       3 * time.Minute,
 		OverIdleBy:      10 * time.Minute,
 		RexTimeout:      60 * time.Second,
+		OfferWake:       5 * time.Second,
 		BusyPoll:        15 * time.Second,
 		NudgeWait:       5 * time.Minute,
 		BusyFailedFor:   15 * time.Minute,
@@ -155,6 +157,7 @@ type Gateway struct {
 	// Counts wakes and stops as they begin and end, so a poll can tell that the answer it got
 	// from Incus is from before one of them.
 	transitions uint64
+	wakeOffered uint64 // transitions+1 when the phone was last offered a wake: once a sleep
 	incusOKAt   time.Time
 	incusErr    string
 	idle        *Idle
@@ -175,6 +178,8 @@ type Gateway struct {
 	sleepAsked  *sleepAsk  // a sleep `devbox sleep` asked for, until it is done
 	// What was said of a closed terminal's leftovers: "warn <id>" and "stopped <id>".
 	leftoversTold map[string]bool
+	vmDisk        *VMDiskSeen // the VM's own disk, as it last said
+	vmDiskTold    bool        // the phone was told it is nearly full, and it has not been below vmDiskProblem since
 }
 
 // view is the part of the state the proxy needs for every request.

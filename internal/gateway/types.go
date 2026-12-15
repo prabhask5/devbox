@@ -56,6 +56,10 @@ const (
 	StepRex         WakePhaseID = "rex"
 	StepCode        WakePhaseID = "code"
 	StepSync        WakePhaseID = "sync"
+	// StepSSH is no step of the wake: how long the VM's SSH server took to answer once it
+	// started, as an SSH login saw it. Recorded so that the SSH screen's estimate is measured
+	// too (a fixed second said "about 1s" for a restore whose SSH took 24 s, 2026-12-14).
+	StepSSH WakePhaseID = "ssh"
 )
 
 // PhaseTiming is when one step of a wake ran (Unix ms).
@@ -69,6 +73,7 @@ type PhaseTiming struct {
 type PhaseDurations struct {
 	Code  int `json:"code"`
 	Rex   int `json:"rex"`
+	SSH   int `json:"ssh,omitempty"`
 	Start int `json:"start"`
 	Sync  int `json:"sync"`
 }
@@ -196,7 +201,15 @@ type Status struct {
 	V          int             `json:"v"`
 	Version    string          `json:"version"`
 	VM         VMState         `json:"vm"`
-	Wake       *Wake           `json:"wake,omitempty"`
+	// The VM's own disk as it last said, kept while it sleeps; absent before it first did.
+	VMDisk *VMDiskSeen `json:"vmDisk,omitempty"`
+	Wake   *Wake       `json:"wake,omitempty"`
+}
+
+// VMDiskSeen is the VM's own disk, and when the VM said it (Unix ms).
+type VMDiskSeen struct {
+	VMDisk
+	At int64 `json:"at"`
 }
 
 // Pool is how full the storage pool under the VM is, in bytes, as Incus and the file system

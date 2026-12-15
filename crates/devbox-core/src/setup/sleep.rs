@@ -230,7 +230,9 @@ pub fn why(system: &dyn System, paths: &Paths) -> Value {
     let mut why = json!({"v": 1, "decisions": decisions});
     if let Some(config) = existing_config(system, paths) {
         let gateway = gateway_status(system, &config);
-        why["now"] = json!(now_line(gateway.as_ref(), config["sleep"]["mode"] == json!("off")));
+        let zone = crate::zone::Zone::load(system);
+        why["now"] =
+            json!(now_line(gateway.as_ref(), config["sleep"]["mode"] == json!("off"), &zone));
     }
     why
 }
@@ -243,18 +245,18 @@ pub fn slept_in_a_day(system: &dyn System, paths: &Paths) -> u64 {
 }
 
 /// What keeps the VM awake now, or that it sleeps, in a line: the same as `status`'s.
-fn now_line(gateway: Option<&Value>, never: bool) -> String {
+fn now_line(gateway: Option<&Value>, never: bool, zone: &crate::zone::Zone) -> String {
     let Some(gateway) = gateway else {
         return "the gateway does not answer: `devbox status` says how it is".to_owned();
     };
     let since = gateway["lastStop"]["at"]
         .as_i64()
-        .map_or(String::new(), |at| format!(" since {} UTC", time::hh_mm(at / 1000)));
+        .map_or(String::new(), |at| format!(" since {}", zone.clock(at / 1000)));
     match gateway["state"].as_str().unwrap_or_default() {
         "asleep" => format!("asleep{since}, its memory saved"),
         "stopped" => format!("stopped{since}"),
         "waking" => "waking".to_owned(),
-        _ => super::inspect::awake(&gateway["idle"], never)
+        _ => super::inspect::awake(&gateway["idle"], never, zone)
             .map_or_else(|| "awake".to_owned(), |line| format!("awake, {line}")),
     }
 }
@@ -262,32 +264,56 @@ fn now_line(gateway: Option<&Value>, never: bool) -> String {
 /// The history as people read it: what keeps the VM awake now, then one line a decision, its time
 /// in UTC.
 #[must_use]
-pub fn render_why(why: &Value) -> String {
+pub fn render_why(why: &Value, zone: &crate::zone::Zone, all: bool) -> String {
     let mut out = String::new();
     if let Some(now) = why["now"].as_str() {
         let _ = writeln!(out, "Now: {now}\n");
     }
-    let decisions = why["decisions"].as_array().cloned().unwrap_or_default();
+    let mut decisions = why["decisions"].as_array().cloned().unwrap_or_default();
     if decisions.is_empty() {
         out.push_str("The gateway decided nothing about sleep or waking in the last 24 hours.\n");
         return out;
     }
-    out.push_str("What the gateway decided about sleep and waking, the last 24 hours (UTC):\n");
+    // Newest first, so that the top of it is today (QA pass 3 read last night's with `head`).
+    decisions.reverse();
+    let earlier = if all { 0 } else { decisions.len().saturating_sub(WHY_SHOWN) };
+    decisions.truncate(decisions.len() - earlier);
+    out.push_str("What the gateway decided about sleep and waking, newest first:\n");
+    let now = time_now(why);
     for decision in decisions {
         let at = decision["at"].as_i64().unwrap_or_default() / 1000;
         let mut text = decision["text"].as_str().unwrap_or_default().to_owned();
         if let (Some(count), Some(until)) = (decision["count"].as_u64(), decision["until"].as_i64())
         {
-            let _ = write!(text, " — found {count} times, until {} UTC", time::hh_mm(until / 1000));
+            let _ = write!(text, " — found {count} times, until {}", zone.clock(until / 1000));
         }
         let _ = writeln!(
             out,
             "  {}  {:<10} {text}",
-            time::hh_mm(at),
+            zone.near(at, now.unwrap_or(at)),
             decision["kind"].as_str().unwrap_or("?"),
         );
     }
+    if earlier > 0 {
+        let _ = writeln!(
+            out,
+            "  … and {earlier} earlier in the last 24 hours: `devbox status --why --all` shows them"
+        );
+    }
     out
+}
+
+/// How many decisions `status --why` shows without `--all`.
+const WHY_SHOWN: usize = 15;
+
+/// The newest moment in a `why`, in Unix seconds: what "today" is for its times.
+fn time_now(why: &Value) -> Option<i64> {
+    why["decisions"]
+        .as_array()?
+        .iter()
+        .filter_map(|d| d["until"].as_i64().or_else(|| d["at"].as_i64()))
+        .max()
+        .map(|ms| ms / 1000)
 }
 
 #[cfg(test)]

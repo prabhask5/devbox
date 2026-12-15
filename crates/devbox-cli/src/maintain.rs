@@ -16,6 +16,7 @@ use std::time::{Duration, UNIX_EPOCH};
 
 use devbox_core::metrics;
 use devbox_core::system::{Command, Output, System};
+use devbox_core::talk;
 use serde_json::{Map, Value, json};
 
 /// The version of `devbox maintain --json` and `maintain.json`.
@@ -74,6 +75,8 @@ pub struct Report {
     pub versions: Vec<(String, Option<String>, Option<String>)>,
     /// Components that went back to their previous version.
     pub rolled_back: Vec<String>,
+    /// What it changed, each kept in the VM's log of changes.
+    pub changes: Vec<talk::Change>,
 }
 
 impl Report {
@@ -106,12 +109,19 @@ impl Report {
         })
     }
 
-    /// `devbox maintain`.
+    /// `devbox maintain`: times in `zone`, the next run `every` after the last.
     #[must_use]
-    pub fn human(&self) -> String {
+    pub fn human(&self, zone: &devbox_core::zone::Zone, every: Duration) -> String {
         if !self.due {
-            return "not due: the last maintenance was recent (--force runs it anyway)\n"
-                .to_owned();
+            let now = i64::try_from(self.started_at).unwrap_or(0);
+            return match self.last.and_then(|last| i64::try_from(last).ok()) {
+                Some(last) => format!(
+                    "not due: last run at {}, next at {}; `devbox maintain --force` runs it now\n",
+                    zone.near(last, now),
+                    zone.near(last + i64::try_from(every.as_secs()).unwrap_or(0), now)
+                ),
+                None => "not due; `devbox maintain --force` runs it now\n".to_owned(),
+            };
         }
         let mut text = String::new();
         for step in &self.steps {
@@ -326,11 +336,112 @@ pub struct NpmAgent {
     pub allow_scripts: Option<&'static str>,
 }
 
-/// The agents devbox installs with npm (`vm/agents.sh` installs them the same way).
-pub const NPM_AGENTS: [NpmAgent; 2] = [
-    NpmAgent { package: "@openai/codex", program: "codex", allow_scripts: None },
-    NpmAgent { package: "opencode-ai", program: "opencode", allow_scripts: Some("opencode-ai") },
-];
+/// The agents devbox installs with npm (`vm/agents.sh` installs them the same way), from the one
+/// list of agents.
+#[must_use]
+pub fn npm_agents() -> Vec<NpmAgent> {
+    devbox_core::agents::AGENTS
+        .iter()
+        .filter_map(|agent| match agent.updates {
+            devbox_core::agents::Updates::Npm { package, allow_scripts } => {
+                Some(NpmAgent { package, program: agent.program, allow_scripts })
+            }
+            devbox_core::agents::Updates::Itself => None,
+        })
+        .collect()
+}
+
+/// An agent that updates itself: its version, said as a step (`claude: 2.1.346; Claude Code
+/// updates itself`), or nothing when it is not installed.
+fn self_updating(
+    system: &dyn System,
+    home: &Path,
+    agent: &devbox_core::agents::Agent,
+    report: &mut Report,
+) {
+    let local = home.join(".local/bin").join(agent.program);
+    let program =
+        if system.exists(&local) { local.display().to_string() } else { agent.program.to_owned() };
+    let Ok(output) = run(system, &program, &["--version"], Duration::from_secs(20)) else { return };
+    let version = output.text().split_whitespace().next().unwrap_or_default().to_owned();
+    if version.is_empty() {
+        return;
+    }
+    step(report, agent.program, Ok(format!("{version}; {} updates itself", agent.name)));
+}
+
+/// Why the maintenance changes what it changes.
+const MAINTENANCE_WHY: &str = "the VM's maintenance found a newer version";
+/// The way back from a package's upgrade: apt keeps no older version to go back to.
+const NO_PACKAGE_UNDO: &str = "none by devbox: apt keeps no older version; the snapshot `devbox up` takes before it changes the VM is the way back";
+
+/// Every installed Debian package and its version.
+fn installed_packages(system: &dyn System) -> std::collections::BTreeMap<String, String> {
+    run(system, "dpkg-query", &["-W", "-f=${Package} ${Version}\n"], Duration::from_secs(30))
+        .map_or_else(
+            |_| std::collections::BTreeMap::new(),
+            |output| {
+                output
+                    .text()
+                    .lines()
+                    .filter_map(|line| line.split_once(' '))
+                    .map(|(name, version)| (name.to_owned(), version.to_owned()))
+                    .collect()
+            },
+        )
+}
+
+/// The packages step's line: which were upgraded, from → to.
+fn packages_line(moved: &[(String, String, String)]) -> String {
+    if moved.is_empty() {
+        return "nothing to upgrade".to_owned();
+    }
+    let shown: Vec<String> =
+        moved.iter().take(5).map(|(name, from, to)| format!("{name} {from} → {to}")).collect();
+    let more = match moved.len() {
+        n if n > 5 => format!(", and {} more (`devbox log` lists them)", n - 5),
+        _ => String::new(),
+    };
+    format!("upgraded {}: {}{more}", moved.len(), shown.join(", "))
+}
+
+/// The caches and build output, held under their limits by `devbox clean`'s own rules: a step
+/// that names what was over its limit and what was freed, or says each is within it.
+fn caches(system: &dyn System, report: &mut Report) {
+    let manifest = crate::manifest(system, &mut std::io::sink());
+    let clean = devbox_core::sessions::clean(
+        system,
+        &crate::clean::options(system, &manifest, false, true, false),
+    );
+    let gib = devbox_core::pool::gib;
+    let mut over = Vec::new();
+    for cap in clean.caps.iter().filter(|cap| cap.name != "var-tmp" && cap.name != "journal") {
+        if cap.pruned > 0 {
+            let used = cap.used.unwrap_or(0);
+            over.push(format!("{} pruned {}", cap.name, gib(cap.pruned)));
+            report.changes.push(
+                talk::Change::new(
+                    talk::Place::Devbox,
+                    format!("{} ({})", cap.name, cap.path),
+                    format!("it was over its limit of {}", gib(cap.limit)),
+                )
+                .before(gib(used))
+                .after(gib(used.saturating_sub(cap.pruned)))
+                .undo("none: what went is downloaded or built again when it is needed"),
+            );
+        } else if let Some(why) = &cap.skipped {
+            over.push(format!("{} over its limit, not pruned: {why}", cap.name));
+        }
+    }
+    let outcome = if clean.off {
+        Ok("cleanup is switched off (devbox up --cleanup on)".to_owned())
+    } else if over.is_empty() {
+        Ok("each within its limit".to_owned())
+    } else {
+        Ok(over.join("; "))
+    };
+    step(report, "caches", outcome);
+}
 
 /// The staged upgrade of one agent (`upgrade-agent.sh`).
 pub const UPGRADE_AGENT: &str = include_str!("upgrade-agent.sh");
@@ -360,7 +471,22 @@ fn upgrade_agent(system: &dyn System, options: &Options, agent: &NpmAgent, repor
             let words: Vec<&str> = line.splitn(4, ' ').collect();
             match words.as_slice() {
                 ["latest", version] => Ok(format!("{version} is the latest")),
-                ["upgraded", from, to] => Ok(format!("{from} → {to}")),
+                ["upgraded", from, to] => {
+                    report.changes.push(
+                        talk::Change::new(
+                            talk::Place::Devbox,
+                            format!("agent {name}"),
+                            MAINTENANCE_WHY,
+                        )
+                        .before(*from)
+                        .after(*to)
+                        .undo(format!(
+                            "in the VM, `npm install -g --prefix ~/.local {}@{from}`",
+                            agent.package
+                        )),
+                    );
+                    Ok(format!("{from} → {to}"))
+                }
                 ["kept", from, to, why] => {
                     let said = format!("{name} {to} couldn't be upgraded ({why}); {from} stays");
                     tell_once_a_day(system, options, name, &said);
@@ -489,6 +615,7 @@ fn verify(
 
 /// Runs the maintenance if it is due.
 #[must_use]
+#[allow(clippy::too_many_lines)] // the steps in their order, each a few lines
 pub fn maintain(system: &dyn System, options: &Options) -> Report {
     let started_at = unix_now(system);
     let last = last_run(system, &options.state_dir);
@@ -503,6 +630,7 @@ pub fn maintain(system: &dyn System, options: &Options) -> Report {
         steps: Vec::new(),
         versions: Vec::new(),
         rolled_back: Vec::new(),
+        changes: Vec::new(),
     };
     if !due {
         return report;
@@ -514,9 +642,27 @@ pub fn maintain(system: &dyn System, options: &Options) -> Report {
     let npm_before = npm_packages(system, &options.home);
     let metrics = MetricsAgent::find(system);
 
-    // 1. The system's packages, Rex among them.
-    let upgraded =
-        root(system, &["upgrade"], Duration::from_mins(30)).map(|_| "upgraded".to_owned());
+    // 1. The system's packages, Rex among them: which, from → to.
+    let packages_before = installed_packages(system);
+    let upgraded = root(system, &["upgrade"], Duration::from_mins(30)).map(|_| {
+        let after = installed_packages(system);
+        let moved: Vec<(String, String, String)> = after
+            .iter()
+            .filter_map(|(name, to)| {
+                let from = packages_before.get(name)?;
+                (from != to).then(|| (name.clone(), from.clone(), to.clone()))
+            })
+            .collect();
+        for (name, from, to) in &moved {
+            report.changes.push(
+                talk::Change::new(talk::Place::Devbox, format!("package {name}"), MAINTENANCE_WHY)
+                    .before(from.clone())
+                    .after(to.clone())
+                    .undo(NO_PACKAGE_UNDO),
+            );
+        }
+        packages_line(&moved)
+    });
     step(&mut report, "packages", upgraded);
 
     // 2. code-server, from its releases; the installed one is kept to go back to.
@@ -527,12 +673,19 @@ pub fn maintain(system: &dyn System, options: &Options) -> Report {
 
     // 3. Agents installed with npm, each through a staging prefix: one that cannot be upgraded
     // stays as it was, and is said, on the phone too once a day.
-    for agent in &NPM_AGENTS {
+    for agent in &npm_agents() {
         if npm_before
             .as_ref()
             .is_some_and(|packages| packages.iter().any(|(name, _)| name == agent.package))
         {
             upgrade_agent(system, options, agent, &mut report);
+        }
+    }
+
+    // Those that update themselves are said, with their version.
+    for agent in &devbox_core::agents::AGENTS {
+        if agent.updates == devbox_core::agents::Updates::Itself {
+            self_updating(system, &options.home, agent, &mut report);
         }
     }
 
@@ -585,6 +738,9 @@ pub fn maintain(system: &dyn System, options: &Options) -> Report {
 
     metrics.check(system, &mut report);
 
+    // 6. The caches and build output, each held under its limit, as `devbox clean` does.
+    caches(system, &mut report);
+
     report.versions.push((
         "code-server".to_owned(),
         code_before,
@@ -595,6 +751,12 @@ pub fn maintain(system: &dyn System, options: &Options) -> Report {
     report.took_ms =
         u64::try_from(system.monotonic().saturating_sub(clock).as_millis()).unwrap_or(u64::MAX);
     let _ = system.create_dir_all(&options.state_dir, 0o755);
+    // What changed is kept with every other change (`devbox log` in the VM, which moi reads).
+    let _ = devbox_core::kept::keep(
+        system,
+        &options.state_dir.join(devbox_core::kept::FILE),
+        &report.changes,
+    );
     let _ = system.write(
         &options.state_dir.join("maintain.json"),
         (report.json().to_string() + "\n").as_bytes(),

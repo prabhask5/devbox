@@ -76,11 +76,11 @@ fn line(program: &Program, now: u64) -> String {
     line
 }
 
-fn human(found: &Busy, now: u64) -> String {
+fn human(found: &Busy, now: u64, idle: &str) -> String {
     if found.programs.is_empty() {
         return match found.reasons.first() {
             Some(reason) => format!("Nothing to stop; busy with {}\n", reason.comm),
-            None => format!("Nothing keeps the VM awake: {}", found.human()),
+            None => format!("Nothing keeps the VM awake: {idle}"),
         };
     }
     let mut out = String::new();
@@ -131,7 +131,25 @@ pub fn run(
                 .now()
                 .duration_since(std::time::UNIX_EPOCH)
                 .map_or(0, |since| since.as_secs());
-            let text = if lines { picker(&found, now) } else { human(&found, now) };
+            let idle = crate::idle_sentence(system, &options.state_dir, &found);
+            let mut text = if lines { picker(&found, now) } else { human(&found, now, &idle) };
+            // A closed terminal's leftovers, with when they stop and how to keep them (AA).
+            if !lines {
+                let home = std::path::Path::new(&options.home);
+                let after = options.idle.leftovers_for();
+                let due = crate::leftovers::due(system, home, &found, after);
+                let staying = crate::leftovers::staying(system, home, &found, after);
+                if !due.is_empty() || !staying.is_empty() {
+                    text.push_str("\nLeft by closed terminals:\n");
+                    for line in crate::leftovers::human(system, &due)
+                        .lines()
+                        .map(str::to_owned)
+                        .chain(staying)
+                    {
+                        let _ = writeln!(text, "  {line}");
+                    }
+                }
+            }
             let _ = write!(stdout, "{text}");
             ExitCode::SUCCESS
         }

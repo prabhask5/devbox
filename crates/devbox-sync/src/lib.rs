@@ -202,6 +202,19 @@ struct Missing {
     unchecked: Option<String>,
 }
 
+/// How a result begins when a checkout's branch is gone from GitHub with work that is not in the
+/// default branch; the branch's name follows, then [`GONE_BRANCH_ENDS`].
+pub const GONE_BRANCH_BEGINS: &str = "the branch ";
+/// How such a result ends, after the branch's name.
+pub const GONE_BRANCH_ENDS: &str =
+    " is gone from GitHub and its work is not in the default branch: left on it, with its commits";
+
+/// The branch of a result that says its branch is gone from GitHub with work not merged.
+#[must_use]
+pub fn gone_branch(result: &RepoResult) -> Option<&str> {
+    result.detail.strip_prefix(GONE_BRANCH_BEGINS)?.strip_suffix(GONE_BRANCH_ENDS)
+}
+
 /// Below this many requests left, a sync does not ask GitHub for the list: what is left is for
 /// the owner's and agents' own work.
 pub const KEEP_REQUESTS: u64 = 200;

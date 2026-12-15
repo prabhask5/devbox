@@ -41,9 +41,9 @@ var phaseOrder = []WakePhaseID{StepStart, StepRex, StepCode, StepSync}
 // restore (9.4 to 10 s) and of a cold boot (11.4 s) were measured on the owner's server
 // (ARCHITECTURE.md § Outside programs).
 var defaultETA = map[WakeKind]PhaseDurations{
-	WakeRestore: {Start: 10000, Rex: 500, Code: 1000, Sync: 8000},
-	WakeCold:    {Start: 11500, Rex: 2000, Code: 4000, Sync: 10000},
-	WakeAttach:  {Start: 0, Rex: 500, Code: 3000, Sync: 0},
+	WakeRestore: {Start: 10000, Rex: 500, Code: 1000, Sync: 8000, SSH: 1000},
+	WakeCold:    {Start: 11500, Rex: 2000, Code: 4000, Sync: 10000, SSH: 1000},
+	WakeAttach:  {Start: 0, Rex: 500, Code: 3000, Sync: 0, SSH: 1000},
 }
 
 // estimate returns the expected duration of each phase for a kind of wake: the median of the
@@ -62,7 +62,7 @@ func estimate(history []wakeRecord, kind WakeKind) WakeEstimate {
 	for _, target := range []struct {
 		id  WakePhaseID
 		out *int
-	}{{StepStart, &phases.Start}, {StepRex, &phases.Rex}, {StepCode, &phases.Code}, {StepSync, &phases.Sync}} {
+	}{{StepStart, &phases.Start}, {StepRex, &phases.Rex}, {StepCode, &phases.Code}, {StepSync, &phases.Sync}, {StepSSH, &phases.SSH}} {
 		var durations []int
 		for _, record := range same {
 			if d, ok := record.Phases[target.id]; ok {

@@ -409,3 +409,18 @@ proptest::proptest! {
         proptest::prop_assert_eq!(without_block(&with_block(&added, "ssh-ed25519 AAAAOTHER")), text);
     }
 }
+
+/// X of QA pass 3: one key had two names, `iphone-rex` in `ssh keys` and its own comment,
+/// `rex@iPhone`, in `status`'s host shell line. A key has one name everywhere: the devbox's.
+#[test]
+fn a_key_has_one_name_in_every_list_and_line() {
+    let system = host();
+    ok(&system, &["up", "--yes", "--host-shell", "--host-shell-key", PHONE]);
+    ok(&system, &["ssh", "keys", "add", PHONE, "--name", "iphone-rex"]);
+    let status = ok(&system, &["status"]);
+    assert!(status.contains("keys: iphone-rex (SHA256:PHONEKEY)"), "{status}");
+    let all = ok(&system, &["ssh", "keys"]);
+    assert!(!all.contains("rex@phone"), "{all}");
+    let host = ok(&system, &["ssh", "keys", "--host"]);
+    assert!(host.contains("iphone-rex") && !host.contains("rex@phone"), "{host}");
+}

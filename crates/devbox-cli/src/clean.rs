@@ -115,9 +115,10 @@ pub fn run(
     } else {
         let mut text = report.human();
         for item in &stopped {
-            let _ = writeln!(text, "stopped {}", item.line());
+            let zone = devbox_core::zone::Zone::load(system);
+            let _ = writeln!(text, "stopped {}", item.line(&zone, crate::unix_now(system)));
         }
-        text.push_str(&crate::leftovers::human(&stopping));
+        text.push_str(&crate::leftovers::human(system, &stopping));
         for line in &staying {
             let _ = writeln!(text, "{line}");
         }
@@ -126,6 +127,11 @@ pub fn run(
             "{}",
             if text.is_empty() { "nothing to clean\n".to_owned() } else { text }
         );
+        // At a terminal, what will stop can stop now (AA of QA pass 3).
+        if !asked.dry_run && !asked.auto && std::io::IsTerminal::is_terminal(&std::io::stdin()) {
+            let owner = crate::terminal::Owner::new(system);
+            offer_stop(system, manifest, &owner, stdout);
+        }
         if asked.dry_run {
             for tree in sessions::ready_worktrees(system, &home.join("code")) {
                 let _ = writeln!(
@@ -139,6 +145,48 @@ pub fn run(
         }
     }
     if report.problems.is_empty() { ExitCode::SUCCESS } else { ExitCode::from(1) }
+}
+
+/// At a terminal: a closed terminal's leftovers that stop later are offered to stop now, after a
+/// question. Public for its test: `devbox clean` asks only with a terminal on its standard input.
+#[doc(hidden)]
+pub fn offer_stop(
+    system: &dyn System,
+    manifest: &DotfilesManifest,
+    terminal: &dyn devbox_core::talk::Terminal,
+    out: &mut dyn Write,
+) {
+    use devbox_core::talk::{self, Question};
+    let options = crate::busy_options(system, manifest.idle.clone());
+    let Ok(found) = crate::busy::check(system, &options) else { return };
+    let home = home(system);
+    let due = crate::leftovers::due(system, &home, &found, manifest.idle.leftovers_for());
+    if due.is_empty() {
+        return;
+    }
+    let zone = devbox_core::zone::Zone::load(system);
+    let now = crate::unix_now(system);
+    let lines: Vec<String> = due.iter().map(|d| d.line(&zone, now)).collect();
+    let ids: Vec<&str> = due.iter().map(|d| d.id.as_str()).collect();
+    let question = Question::yes_no(
+        "What a closed terminal left running",
+        "Stop it now?",
+        "each stops at its time, as said above.",
+    )
+    .now(lines.join("; ") + ".")
+    .yes("each is stopped now, as it would be at its time, its containers with it at the next clean.")
+    .undo(format!(
+        "none for what stopped: start it again in a terminal. To keep one instead, `devbox awake keep {}`.",
+        ids.join(" ")
+    ));
+    if talk::ask_yes_no(terminal, &question, false) != Some(true) {
+        return;
+    }
+    let now_due: Vec<crate::leftovers::Due> =
+        due.into_iter().map(|d| crate::leftovers::Due { stops_at: now, ..d }).collect();
+    for item in crate::leftovers::stop_due(system, &options, &found, &now_due, now) {
+        let _ = writeln!(out, "stopped {}", item.line(&zone, now));
+    }
 }
 
 /// Stops the leftovers of closed terminals that are due (not on a dry run); returns what is still

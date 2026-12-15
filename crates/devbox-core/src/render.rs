@@ -178,7 +178,7 @@ impl Report for DownReport {
 
 impl Report for StatusReport {
     fn human(&self) -> String {
-        crate::setup::render_status(&self.0)
+        crate::setup::render_status(&self.0, &self.1)
     }
 }
 

@@ -330,17 +330,60 @@ fn change_of(step: &Step, action: &Action, said: &str) -> talk::Change {
         | Action::DeleteSnapshot(_) => talk::Place::Devbox,
         _ => talk::Place::Server,
     };
-    let why = format!("step {} of the plan, {}", step.number, step.title);
     let (sign, what) = said
         .split_once(' ')
         .filter(|(sign, _)| ["+", "~", "-"].contains(sign))
         .unwrap_or(("+", said));
-    let change = talk::Change::new(place, what.trim(), why);
-    match sign {
-        "-" => change.before("there"),
-        "~" => change.before("as it was").after("changed"),
-        _ => change.after("done"),
+    let what = what.trim();
+    let change = talk::Change::new(place, what, step_why(step.title));
+    // What it was and is: the step's own words when it has them, else from the line, which says
+    // `<thing>: <before> → <after>` when something changed in place.
+    let (before, after) = match step.detail_of(said) {
+        Some((before, after)) => (before, after),
+        None => match sign {
+            "-" => ("there".to_owned(), "gone".to_owned()),
+            "~" => arrow(what)
+                .unwrap_or_else(|| ("as `devbox up` left it before".to_owned(), what.to_owned())),
+            _ => ("not there".to_owned(), what.to_owned()),
+        },
+    };
+    let undo = match sign {
+        "-" => "`devbox up` makes it again".to_owned(),
+        "~" => format!("`devbox up` with the settings it had before ({before})"),
+        _ => "`devbox down` takes away what `devbox up` made".to_owned(),
+    };
+    change.before(before).after(after).undo(undo)
+}
+
+/// `<thing>: <before> → <after> (<why>)` in a plan's line: the before and the after.
+fn arrow(line: &str) -> Option<(String, String)> {
+    let (left, right) = line.split_once(" → ")?;
+    let before = left.rsplit_once(": ").map_or(left, |(_, before)| before);
+    let after = right.split_once(" (").map_or(right, |(after, _)| after);
+    let after = after.split_once("; ").map_or(after, |(after, _)| after);
+    Some((before.trim().to_owned(), after.trim().to_owned()))
+}
+
+/// Why `up` makes the changes of a step, in the owner's words.
+fn step_why(title: &str) -> String {
+    match title {
+        "Gateway user and keys" => "the gateway runs as a user of its own, with its own keys",
+        "Secrets" => "the wake password and the gateway's cookies need them",
+        "Incus instance" => "the devbox is this VM, set up as `devbox up` was asked",
+        "Provision the VM" => "the VM gets what the devbox needs in it",
+        "Dotfiles" => "your dotfiles bring your shell, editor and agent setup",
+        "Host config" => "the gateway and the next `devbox up` read these settings",
+        "Gateway" => "the gateway is how the editor, SSH and wakes reach the VM",
+        "Routing" => "your domain's editor address leads to the gateway",
+        "Firewall" => "the gateway's ports must be reachable and nothing else",
+        "Host shell" => "you asked for the host's shell through the gateway, or not",
+        "Release" => "the VM runs the devbox release the host has",
+        "Snapshots" => "a snapshot keeps the VM as it was before `devbox up` changed it",
+        "Monitors" => "your monitors are told how devbox is",
+        "Verify" => "devbox checks it works from outside",
+        other => return format!("`devbox up` sets up {}", other.to_lowercase()),
     }
+    .to_owned()
 }
 
 /// Applies every plan without asking.
@@ -454,6 +497,9 @@ pub struct Step {
     /// lines that say the same ([`crate::render::up_steps`]).
     #[serde(skip)]
     pub(crate) owner: Option<crate::talk::Steps>,
+    /// Before and after of the change a line said, when the step knows them better than the line.
+    #[serde(skip)]
+    pub(crate) detail: Vec<(String, String, String)>,
 }
 
 impl Step {
@@ -465,7 +511,28 @@ impl Step {
             actions: Vec::new(),
             said: Vec::new(),
             owner: None,
+            detail: Vec::new(),
         }
+    }
+
+    /// An action whose change has a known before and after.
+    fn act_from(
+        &mut self,
+        line: impl Into<String>,
+        action: Action,
+        before: impl Into<String>,
+        after: impl Into<String>,
+    ) {
+        let line = line.into();
+        self.detail.push((line.clone(), before.into(), after.into()));
+        self.act(line, action);
+    }
+
+    fn detail_of(&self, said: &str) -> Option<(String, String)> {
+        self.detail
+            .iter()
+            .find(|(line, _, _)| line == said)
+            .map(|(_, before, after)| (before.clone(), after.clone()))
     }
 
     fn say(&mut self, line: impl Into<String>) {

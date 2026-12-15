@@ -88,7 +88,12 @@ pub struct StatusOptions {
 /// What `devbox status` shows; serialized, it is what `--json` prints.
 #[derive(Clone, Debug, PartialEq, serde::Serialize)]
 #[serde(transparent)]
-pub struct StatusReport(pub Value);
+pub struct StatusReport(
+    pub Value,
+    /// The host's time zone, which the times shown for people are in; not in `--json`.
+    #[serde(skip)]
+    pub crate::zone::Zone,
+);
 
 /// Every check of `devbox doctor`; serialized, it is what `--json` prints.
 #[derive(Clone, Debug, PartialEq, serde::Serialize)]
@@ -178,7 +183,11 @@ pub fn status(system: &dyn System, options: &StatusOptions) -> Result<StatusRepo
     };
     report["sleeps"] = json!({"day": slept, "bytesWritten": slept * per_sleep});
     // What keeps the VM awake, or when it sleeps: the line `status` prints, and its facts.
-    if let Some(text) = awake(&gateway["idle"], config["sleep"]["mode"] == json!("off")) {
+    if let Some(text) = awake(
+        &gateway["idle"],
+        config["sleep"]["mode"] == json!("off"),
+        &crate::zone::Zone::load(system),
+    ) {
         report["awake"] = json!({
             "text": text,
             "sleepsAt": gateway["idle"]["sleepsAt"],
@@ -217,7 +226,7 @@ pub fn status(system: &dyn System, options: &StatusOptions) -> Result<StatusRepo
         report["kits"] = Value::Array(kits);
     }
     vm_files(&mut report, user.as_deref().filter(|_| running).map(|user| (&incus, name, user)));
-    Ok(StatusReport(report))
+    Ok(StatusReport(report, crate::zone::Zone::load(system)))
 }
 
 /// What of the dotfiles waits for `up`, what a sync kept from `~/dotfiles`, and hook entries
@@ -396,7 +405,7 @@ fn dotfiles_lines(status: &Value, out: &mut String) {
                 waiting.join("; ")
             );
         }
-        for line in strings("dotfilesKept") {
+        if let Some(line) = crate::dotfiles::kept_summary(&strings("dotfilesKept")) {
             let _ = writeln!(out, "              {line}");
         }
     }
@@ -420,7 +429,12 @@ fn ssh_line(host: String, gateway: &Value) -> String {
     let mut ssh = host;
     let refused = &gateway["ssh"];
     if let (Some(failures), Some(bans)) = (refused["failures"].as_u64(), refused["bans"].as_u64()) {
-        let _ = write!(ssh, " ({failures} failed logins, {bans} addresses banned in 24 h");
+        let _ = write!(
+            ssh,
+            " ({failures} failed login{}, {bans} address{} banned in 24 h",
+            if failures == 1 { "" } else { "s" },
+            if bans == 1 { "" } else { "es" }
+        );
         // Of them, those that could be the owner's; the rest are scanners on the internet.
         match refused["yoursBans"].as_u64() {
             Some(_) if bans == 0 => {}
@@ -440,13 +454,13 @@ fn ssh_line(host: String, gateway: &Value) -> String {
     ssh
 }
 
-pub(crate) fn render_status(status: &Value) -> String {
+pub(crate) fn render_status(status: &Value, zone: &crate::zone::Zone) -> String {
     let text = |value: &Value| value.as_str().unwrap_or("?").to_owned();
     let vm = &status["vm"];
     let gateway = &status["gateway"];
     let since = gateway["lastStop"]["at"].as_i64().map_or(String::new(), |at| {
         let by = if gateway["lastStop"]["by"] == "you" { ", put to sleep by you" } else { "" };
-        format!(" since {} UTC{by}", time::hh_mm(at / 1000))
+        format!(" since {}{by}", zone.clock(at / 1000))
     });
     let state = match (vm["state"].as_str().unwrap_or("unknown"), vm["memorySaved"] == true) {
         ("stopped", true) => format!("asleep{since}, its memory saved"),
@@ -461,6 +475,15 @@ pub(crate) fn render_status(status: &Value) -> String {
     let mut out = format!("devbox — {}\n\n", text(&status["domain"]));
     let _ = writeln!(out, "  VM          {}: {state}, {}", text(&vm["name"]), text(&vm["address"]));
     let _ = writeln!(out, "  Storage     {}", render_pool(&status["pool"]));
+    if let (Some(total), Some(free)) =
+        (gateway["vmDisk"]["total"].as_u64(), gateway["vmDisk"]["free"].as_u64())
+    {
+        let mut line = crate::sessions::disk_line(total, free);
+        if let Some(at) = gateway["vmDisk"]["at"].as_i64() {
+            let _ = write!(line, " (the VM said at {})", zone.clock(at / 1000));
+        }
+        let _ = writeln!(out, "  VM's disk   {line}");
+    }
     let version = gateway["version"].as_str().unwrap_or("unknown");
     let _ = writeln!(out, "  Gateway     version {version}");
     let mut release =
@@ -477,11 +500,8 @@ pub(crate) fn render_status(status: &Value) -> String {
     let ssh = ssh_line(text(&status["hosts"]["ssh"]), gateway);
     let _ = writeln!(out, "  SSH         {ssh}");
     if let Some(at) = crate::router::reached(gateway) {
-        let _ = writeln!(
-            out,
-            "              reached from the internet at {} UTC",
-            time::hh_mm(at / 1000)
-        );
+        let _ =
+            writeln!(out, "              reached from the internet at {}", zone.stamp(at / 1000));
     }
     for ban in super::ssh::bans_in(gateway).unwrap_or_default().into_iter().filter(|ban| ban.yours)
     {
@@ -503,7 +523,7 @@ pub(crate) fn render_status(status: &Value) -> String {
     if let Some(awake) = status["awake"]["text"].as_str() {
         let _ = writeln!(out, "  Awake       {awake}");
     }
-    leftover_lines(gateway, &mut out);
+    leftover_lines(gateway, zone, &mut out);
     if let Some(at) = gateway["lastStop"]["at"].as_i64() {
         let _ = writeln!(
             out,
@@ -557,7 +577,7 @@ fn render_host_shell(shell: &Value, ssh_host: &Value) -> String {
 }
 
 /// Why a VM that is up is not asleep, from the gateway's idle accounting; `None` when it is not up.
-pub(super) fn awake(idle: &Value, never: bool) -> Option<String> {
+pub(super) fn awake(idle: &Value, never: bool, zone: &crate::zone::Zone) -> Option<String> {
     let limit = idle["limitMs"].as_u64()?;
     if let Some(silent) = idle["checkFailedMs"].as_u64().filter(|ms| *ms > 0) {
         return Some(format!(
@@ -576,7 +596,7 @@ pub(super) fn awake(idle: &Value, never: bool) -> Option<String> {
         .map(|agent| {
             let since = agent["waitingSince"]
                 .as_i64()
-                .map_or(String::new(), |at| format!(" since {} UTC", time::hh_mm(at / 1000)));
+                .map_or(String::new(), |at| format!(" since {}", zone.clock(at / 1000)));
             format!("{} on {}{since}", text_of(&agent["name"]), text_of(&agent["terminal"]))
         })
         .collect();
@@ -615,14 +635,11 @@ pub(super) fn awake(idle: &Value, never: bool) -> Option<String> {
         return Some(format!("nothing runs; sleeps in about {} min", left.div_ceil(60_000)));
     };
     // A gateway that says when, and what last restarted its countdown.
-    let mut line = format!(
-        "nothing: it sleeps at {} UTC, in {} min",
-        time::hh_mm(at / 1000),
-        left.div_ceil(60_000)
-    );
+    let mut line =
+        format!("nothing: {}", crate::zone::sleeps_at(zone, at / 1000, left.div_ceil(60_000)));
     let last = &idle["lastActivity"];
     if let (Some(at), Some(detail)) = (last["at"].as_i64(), last["detail"].as_str()) {
-        let _ = write!(line, "; last activity {} UTC, {detail}", time::hh_mm(at / 1000));
+        let _ = write!(line, "; last activity {}, {detail}", zone.clock(at / 1000));
     }
     line.push_str(&waiting);
     Some(line)
@@ -664,12 +681,12 @@ fn sleeps_today(sleeps: &Value) -> String {
 pub const SLEEP_WRITES_WARN: u64 = 100 * 1024 * 1024 * 1024;
 
 /// A closed terminal's programs that stop at a time, before they do: a line each in `status`.
-fn leftover_lines(gateway: &Value, out: &mut String) {
+fn leftover_lines(gateway: &Value, zone: &crate::zone::Zone, out: &mut String) {
     for left in gateway["idle"]["leftovers"].as_array().into_iter().flatten() {
-        let at = |key: &str| time::hh_mm(left[key].as_i64().unwrap_or_default());
+        let at = |key: &str| zone.clock(left[key].as_i64().unwrap_or_default());
         let _ = writeln!(
             out,
-            "  Leftover    {} (from a Rex terminal closed at {} UTC) stops at {} UTC; in the VM, `devbox awake keep {}` keeps it",
+            "  Leftover    {} (from a Rex terminal closed at {}) stops at {}; in the VM, `devbox awake keep {}` keeps it",
             text_of(&left["name"]),
             at("closed_at"),
             at("stops_at"),
@@ -807,7 +824,7 @@ echo "code_server=$(systemctl is-active "code-server@$u" 2>/dev/null)"
 echo "context_timer=$(as systemctl --user is-active devbox-context.timer 2>/dev/null)"
 echo "gateway_key=$(grep -s ' devbox-gateway$' "$h/.ssh/authorized_keys" | tail -n 1 | sed 's/^[^ ]* //; s/ devbox-gateway$//')"
 echo "host_key=$(cut -d' ' -f1,2 /etc/ssh/ssh_host_ed25519_key.pub 2>/dev/null)"
-for a in claude codex opencode; do
+for a in __AGENTS__; do
   if v=$(as timeout 20 sh -c "$a --version" 2>/dev/null); then echo "agent_$a=yes"; echo "version_$a=$(printf '%s\n' "$v" | head -n 1)"
   elif as sh -c "command -v $a" >/dev/null 2>&1; then echo "agent_$a=there, but \`$a --version\` does not run"
   else echo "agent_$a=no"; fi
@@ -833,6 +850,8 @@ fi
 [ -s "$h/.local/state/devbox/dotfiles-check" ] && echo "dotfiles_check=$(head -n 20 "$h/.local/state/devbox/dotfiles-check" | tr '\n' '\037')"
 [ -s "$h/.local/state/devbox/dotfiles-waiting" ] && echo "dotfiles_waiting=$(head -n 20 "$h/.local/state/devbox/dotfiles-waiting" | tr '\n' '\037')"
 [ -s "$h/.local/state/devbox/broken-hooks" ] && echo "broken_hooks=$(head -n 20 "$h/.local/state/devbox/broken-hooks" | tr '\n' '\037')"
+echo "failed_units=$(systemctl list-units --state=failed --plain --no-legend 2>/dev/null | awk '{print $1}' | head -n 20 | tr '\n' ' ')"
+echo "failed_user_units=$(as systemctl --user list-units --state=failed --plain --no-legend 2>/dev/null | awk '{print $1}' | head -n 20 | tr '\n' ' ')"
 true
 "#;
 
@@ -1127,6 +1146,7 @@ fn host_checks(
     Some((config, instance))
 }
 
+#[allow(clippy::too_many_lines)] // the checks of the public side, in the order doctor shows them
 fn public_checks(
     system: &dyn System,
     (config, paths): (&Value, &Paths),
@@ -1137,18 +1157,52 @@ fn public_checks(
         config["hosts"]["code"].as_str().unwrap_or_default(),
         config["hosts"]["ssh"].as_str().unwrap_or_default(),
     );
+    let by = super::files::embedder(system, paths);
+    // V of QA pass 3: when the program that embeds devbox (moi) routes the editor's host itself,
+    // the route is its, and devbox's own file beside it is an extra one, named.
+    let theirs = |file: &str| -> Option<String> {
+        let dir = Path::new(file).parent()?;
+        system.read_dir(dir).ok()?.into_iter().find_map(|name| {
+            let path = dir.join(&name);
+            let text = read(system, &path)?;
+            (path != Path::new(file)
+                && !text.starts_with(files::ROUTES_MARK)
+                && files::existing_router(&text, code).is_some())
+            .then(|| path.display().to_string())
+        })
+    };
     if config["routing"]["provider"] == json!("traefik-file") {
         let file = config["routing"]["file"].as_str().unwrap_or_default();
         let routes = read(system, Path::new(file)).unwrap_or_default();
+        match (by.as_deref(), theirs(file)) {
+            (Some(by), Some(other)) => checks.check(
+                "routing",
+                "The editor's host is routed to the gateway",
+                false,
+                format!("the route is {by}'s, in {other}; devbox's {file} routes it too, an extra one Traefik must choose between"),
+                Fix::up("--routing none", &format!("takes devbox's {file} out and leaves the route to {by}")),
+            ),
+            _ => checks.check(
+                "routing",
+                "The editor's host is routed to the gateway",
+                files::existing_router(&routes, code).is_some(),
+                file,
+                Fix::up("", "writes the route"),
+            ),
+        }
+    } else if let Some((by, file)) =
+        by.as_deref().zip(config["routing"]["file"].as_str().filter(|file| {
+            read(system, Path::new(file)).is_some_and(|text| text.starts_with(files::ROUTES_MARK))
+        }))
+    {
         checks.check(
             "routing",
             "The editor's host is routed to the gateway",
-            files::existing_router(&routes, code).is_some(),
-            file,
-            Fix::up("", "writes the route"),
+            false,
+            format!("the route is {by}'s; devbox's {file} from before routes it too, an extra one Traefik must choose between"),
+            Fix::up("--routing none", &format!("takes devbox's {file} out and leaves the route to {by}")),
         );
     } else {
-        let by = super::files::embedder(system, paths);
         checks.skip(
             "routing",
             "The editor's host is routed to the gateway",
@@ -1336,7 +1390,7 @@ fn outside_checks(
             Some(at) => checks.add(
                 "ssh-public",
                 &title_ssh,
-                Ok(format!("a connection from the internet reached the gateway at {} UTC; {public}:22 does not answer from this server, which is what a router that does not let a host reach its own public address does", time::hh_mm(at / 1000))),
+                Ok(format!("a connection from the internet reached the gateway at {}; {public}:22 does not answer from this server, which is what a router that does not let a host reach its own public address does", crate::zone::Zone::load(system).stamp(at / 1000))),
             ),
             None => checks.skip(
                 "ssh-public",
@@ -1511,7 +1565,16 @@ fn vm_checks(
         return;
     };
     let exec = Exec {
-        command: ["sh", "-c", VM_CHECKS, "sh", user].map(str::to_owned).to_vec(),
+        // The agents from the one list of them (`crate::agents::AGENTS`).
+        command: [
+            "sh",
+            "-c",
+            &VM_CHECKS.replace("__AGENTS__", &crate::agents::programs().join(" ")),
+            "sh",
+            user,
+        ]
+        .map(str::to_owned)
+        .to_vec(),
         timeout: Some(Duration::from_secs(60)),
         ..Exec::default()
     };
@@ -1668,6 +1731,27 @@ fn dotfiles_checks(
             "What the dotfiles ask for is applied",
             &format!("waits for devbox up on the server: {}", waiting.join("; ")),
             &fix,
+        );
+    }
+    // LL of QA pass 3: a unit that failed in the VM is named, with where to read why.
+    let failed: Vec<String> = value("failed_units")
+        .split_whitespace()
+        .map(str::to_owned)
+        .chain(value("failed_user_units").split_whitespace().map(|unit| format!("{unit} (yours)")))
+        .collect();
+    if !failed.is_empty() {
+        let first = failed[0].trim_end_matches(" (yours)");
+        let user = if failed[0].ends_with(" (yours)") { " --user" } else { "" };
+        checks.warn(
+            "vm-units",
+            "No service in the VM has failed",
+            &format!("failed: {}", failed.join(", ")),
+            &Fix::run(
+                Place::Vm,
+                format!("journalctl{user} -u {first} -n 30"),
+                false,
+                "shows why it failed; `devbox up` puts back what devbox installed",
+            ),
         );
     }
     let broken: Vec<&str> =
@@ -2154,7 +2238,7 @@ mod tests {
                 })),
                 false,
                 Some(
-                    "nothing: it sleeps at 14:30 UTC, in 13 min; last activity 14:15 UTC, typing in a terminal of the VM (laptop); waiting for you, which does not keep it awake: claude on pts/2 since 13:56 UTC",
+                    "nothing: it sleeps at 14:30 UTC (in 13 min), unless you type, an agent works or a program runs; last activity 14:15 UTC, typing in a terminal of the VM (laptop); waiting for you, which does not keep it awake: claude on pts/2 since 13:56 UTC",
                 ),
             ),
             (
@@ -2165,7 +2249,8 @@ mod tests {
                 ),
             ),
         ] {
-            assert_eq!(awake(&status, never).as_deref(), expected, "{status}");
+            let utc = crate::zone::Zone::utc();
+            assert_eq!(awake(&status, never, &utc).as_deref(), expected, "{status}");
         }
     }
 }

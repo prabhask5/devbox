@@ -7,6 +7,7 @@ import (
 	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/rsa"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -277,8 +278,10 @@ func TestAWaitingCommandGetsNothingButWhatTheVMSendsAndRunsWhenTheVMAnswers(t *t
 	if got := kinds(h.incus.StateChanges()); len(got) != 1 || got[0] != "start stateful=true" {
 		t.Errorf("state changes: %v", got)
 	}
-	// The command, and the terminal that woke the devbox.
-	if sessions := h.vm.sshd.Sessions(); len(sessions) != 2 || !slices.ContainsFunc(sessions, func(s sshd.Session) bool { return s.Env["DEVBOX_TEST"] != "" }) {
+	// The command, and the terminal that woke the devbox: the two are relayed side by side, and
+	// the command may end before the terminal's session reaches the VM (seen in CI).
+	eventually(t, "the terminal's session to reach the VM too", func() bool { return len(h.vm.sshd.Sessions()) == 2 })
+	if sessions := h.vm.sshd.Sessions(); !slices.ContainsFunc(sessions, func(s sshd.Session) bool { return s.Env["DEVBOX_TEST"] != "" }) {
 		t.Errorf("what reached the VM: %+v", sessions)
 	}
 
@@ -808,4 +811,32 @@ func wakeByKey(t testing.TB, client *ssh.Client) (*ssh.Session, *syncBuffer, io.
 	eventually(t, "the gateway to say the devbox is asleep", func() bool { return strings.HasPrefix(screen.String(), asleepSaid) })
 	_, _ = io.WriteString(stdin, "\r")
 	return session, screen, stdin
+}
+
+// On 2026-12-14 a terminal at the sleeping devbox was told "about 1s" by a restore whose SSH
+// server took 24 s to answer after the VM started: the wait for SSH was a fixed second. It is
+// measured like the other steps, recorded with each wake, and estimated from the last ones.
+func TestATerminalsEstimateIsMeasuredFromPastWakesSSHIncluded(t *testing.T) {
+	history := `[{"kind":"restore","at":1,"total":40000,"phases":{"start":10000,"rex":200,"code":10,"sync":2200,"ssh":24000}}]`
+	h := start(t, stoppedVM(true), withHistory(history))
+	_, screen, _ := wakeByKey(t, h.mustSSH(h.pair()))
+	eventually(t, "the wake's first line", func() bool { return strings.Contains(screen.String(), "waking it up (about ") })
+	if !strings.Contains(screen.String(), "waking it up (about 34s)") {
+		t.Errorf("the estimate:\n%q", screen.String())
+	}
+	if got := h.status().Typical.Restore.Phases.SSH; got != 24000 {
+		t.Errorf("the typical SSH wait: %d ms", got)
+	}
+	// The wake it made records how long its SSH took.
+	h.wakeDone()
+	eventually(t, "the wake recorded with its SSH", func() bool {
+		var records []struct {
+			Phases map[string]int `json:"phases"`
+		}
+		data, err := os.ReadFile(filepath.Join(h.stateDir, "history.json"))
+		if err != nil || json.Unmarshal(data, &records) != nil || len(records) < 2 {
+			return false
+		}
+		return records[len(records)-1].Phases["ssh"] > 0
+	})
 }

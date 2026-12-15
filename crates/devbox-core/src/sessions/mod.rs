@@ -18,8 +18,9 @@ mod drift;
 mod worktrees;
 
 pub use clean::{
-    Cap, CleanOptions, CleanReport, Removed, SessionOutcome, agent_files, clean, last_report,
-    problems, switched_off,
+    BUILD_OUTPUT, Cap, CleanOptions, CleanReport, DISK_PROBLEM, DISK_PUSH, Removed, SessionOutcome,
+    agent_files, build_outputs, clean, disk, disk_line, disk_problem, last_report, percent_used,
+    problems, running_containers, switched_off,
 };
 pub use drift::{Drift, DriftItem};
 pub use worktrees::{

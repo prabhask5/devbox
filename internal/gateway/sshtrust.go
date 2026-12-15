@@ -34,17 +34,23 @@ type SSHHostFile struct {
 	Command string `json:"command,omitempty"`
 }
 
-// command is how the owner types devbox's commands, for what the gateway tells a person: `devbox`,
-// or what ssh-host.json says (`moi devbox`). Read when it is said, which is seldom.
-func (g *Gateway) command() string {
+// sshHost reads ssh-host.json; empty when `devbox up` has not written it. Read when what it
+// says is told to a person, which is seldom.
+func (g *Gateway) sshHost() SSHHostFile {
 	var file SSHHostFile
 	if data, err := g.fs.ReadFile(filepath.Join(g.opt.ConfigDir, sshHostFile)); err == nil {
 		_ = json.Unmarshal(data, &file)
 	}
-	if file.Command == "" {
-		return "devbox"
+	return file
+}
+
+// command is how the owner types devbox's commands, for what the gateway tells a person: `devbox`,
+// or what ssh-host.json says (`moi devbox`).
+func (g *Gateway) command() string {
+	if command := g.sshHost().Command; command != "" {
+		return command
 	}
-	return file.Command
+	return "devbox"
 }
 
 // SSHUnbanFile is ssh-unban.json.

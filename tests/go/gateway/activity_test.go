@@ -575,3 +575,28 @@ func TestAnIdleCheckThatFindsTheSameAgainIsCountedAndSaysWhy(t *testing.T) {
 		t.Errorf("the check: %+v", got)
 	}
 }
+
+// The VM says when it sleeps (Z of QA pass 3): the gateway tells `devbox busy` when that is, with
+// its floor after a wake, and an older devbox in the VM is asked as before.
+func TestTheVMIsToldWhenItSleeps(t *testing.T) {
+	h := start(t, withFakeClock(), withConfig("[sleep]\nidle = \"15m\"\nmin_up = \"10m\""))
+	var asked []string
+	var mu sync.Mutex
+	h.program(".local/bin/devbox", func(args []string) (string, uint32) {
+		mu.Lock()
+		defer mu.Unlock()
+		asked = append(asked, strings.Join(args, " "))
+		return readContract(t, "busy.idle.json"), 0
+	})
+	h.awake()
+	h.clock.Advance(time.Minute)
+	eventually(t, "a check that says when", func() bool {
+		mu.Lock()
+		defer mu.Unlock()
+		return strings.Contains(strings.Join(asked, "\n"), " --sleeps-at ")
+	})
+	idle := h.status().Idle
+	if idle == nil || idle.SleepsAt == nil {
+		t.Fatalf("the gateway does not know when it sleeps: %+v", idle)
+	}
+}
