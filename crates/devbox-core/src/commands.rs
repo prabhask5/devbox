@@ -1406,7 +1406,7 @@ fn sleep_here(front: &Front<'_>, asked: SleepAsked, out: &mut dyn Write) -> Resu
                 out,
                 &format!(
                     "✓ asleep at {}; it wakes when you open the editor or a terminal, never by itself\n",
-                    crate::zone::Zone::load(front.system).clock(i64::try_from(when).unwrap_or(0))
+                    crate::zone::Zone::load(front.system).clock(when)
                 ),
             );
             Ok(Done::CHANGED)

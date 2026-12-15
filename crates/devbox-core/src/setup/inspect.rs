@@ -1146,6 +1146,7 @@ fn host_checks(
     Some((config, instance))
 }
 
+#[allow(clippy::too_many_lines)] // the checks of the public side, in the order doctor shows them
 fn public_checks(
     system: &dyn System,
     (config, paths): (&Value, &Paths),

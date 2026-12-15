@@ -1099,7 +1099,7 @@ fn a_closed_terminals_leftover_stops_after_a_day() {
     );
     let out = clean(&system);
     assert!(
-        out.contains("node qa-session (from a Rex terminal closed at 14:46 UTC) stops at 14:46 UTC; `devbox awake keep 3000-30000` keeps it\n"),
+        out.contains("node qa-session (from a Rex terminal closed at yesterday 14:46 UTC) stops at 14:46 UTC; `devbox awake keep 3000-30000` keeps it\n"),
         "{out}"
     );
     assert!(killed(&system).is_empty(), "nothing is stopped before its time");
@@ -1107,7 +1107,7 @@ fn a_closed_terminals_leftover_stops_after_a_day() {
     system.set_now(UNIX_EPOCH + Duration::from_secs(now + 3600));
     let out = clean(&system);
     assert!(
-        out.contains("stopped node qa-session (from a Rex terminal closed at 14:46 UTC)"),
+        out.contains("stopped node qa-session (from a Rex terminal closed at yesterday 14:46 UTC)"),
         "{out}"
     );
     assert_eq!(killed(&system)[0], "-TERM 3000");
@@ -1131,7 +1131,7 @@ fn a_kept_leftover_and_one_beside_an_agent_at_work_stay() {
     assert!(killed(&system).is_empty(), "a kept program stays: {:?}", killed(&system));
     assert!(json(&system).get("leftovers").is_none());
     assert!(
-        out.contains("node qa-session (from a Rex terminal closed at 13:46 UTC) does not stop: you kept it (`devbox awake keep 3000-30000`)\n"),
+        out.contains("node qa-session (from a Rex terminal closed at 1970-01-10 13:46 UTC) does not stop: you kept it (`devbox awake keep 3000-30000`)\n"),
         "{out}"
     );
 
@@ -1145,7 +1145,7 @@ fn a_kept_leftover_and_one_beside_an_agent_at_work_stay() {
         "an agent at work stays, and all beside it: {:?}",
         killed(&system)
     );
-    assert!(out.contains("node qa-session (from a Rex terminal closed at 13:46 UTC) does not stop: claude works beside it\n"), "{out}");
+    assert!(out.contains("node qa-session (from a Rex terminal closed at 1970-01-10 13:46 UTC) does not stop: claude works beside it\n"), "{out}");
 
     // "0" in the dotfiles: never.
     let system = vm();
@@ -1182,7 +1182,7 @@ fn a_leftover_that_still_holds_its_terminal_is_shown_with_when_it_stops() {
     let out = clean(&system);
     assert!(
         out.contains(
-            "node qa-session (from a Rex terminal closed at 12:46 UTC) stops at 12:46 UTC"
+            "node qa-session (from a Rex terminal closed at 12:46 UTC) stops at tomorrow 12:46 UTC"
         ),
         "{out}"
     );
@@ -1190,7 +1190,7 @@ fn a_leftover_that_still_holds_its_terminal_is_shown_with_when_it_stops() {
     let code = devbox_cli::run_on(&system, ["devbox", "status"], &mut out, &mut err);
     assert_eq!(code, ExitCode::SUCCESS, "{}", String::from_utf8_lossy(&err));
     let out = String::from_utf8(out).unwrap();
-    assert!(out.contains("  leftover      node qa-session (from a Rex terminal closed at 12:46 UTC) stops at 12:46 UTC"), "{out}");
+    assert!(out.contains("  leftover      node qa-session (from a Rex terminal closed at 12:46 UTC) stops at tomorrow 12:46 UTC"), "{out}");
 }
 
 /// Codex 0.177 as seen in the VM on 2026-12-14: the interface on pts/5, and its app-server daemon
@@ -1335,4 +1335,45 @@ fn awake_says_when_the_vm_sleeps_as_the_gateway_said() {
     );
     let (_, said) = awake(&system, &[]);
     assert!(said.starts_with("Nothing keeps the VM awake: idle for "), "{said}");
+}
+
+/// AA of QA pass 3: a closed terminal's container was named nowhere. `clean`, `status` and `awake`
+/// name it with the program it goes with, when the terminal closed and when it stops, and the keep
+/// command; at a terminal, `clean` offers to stop it now.
+#[test]
+fn a_closed_terminals_container_is_named_and_can_stop_now() {
+    let system = vm();
+    kills(&system);
+    let now = 1_000_000;
+    system.set_now(UNIX_EPOCH + Duration::from_secs(now));
+    closed_terminal(&system, now - 3600, false);
+    system.program("docker", |command: &devbox_core::system::Command| {
+        let label = format!("label=devbox.session={CLOSED}");
+        command.args.contains(&label).then(|| devbox_core::system::Output {
+            code: Some(0),
+            stdout: b"atlas-db-1\n".to_vec(),
+            ..devbox_core::system::Output::default()
+        })
+    });
+    let said = "node qa-session and its container atlas-db-1 (from a Rex terminal closed at 12:46 UTC) stops at tomorrow 12:46 UTC; `devbox awake keep 3000-30000` keeps it";
+    assert!(clean(&system).contains(said), "{}", clean(&system));
+    let (_, out) = awake(&system, &[]);
+    assert!(out.contains(&format!("Left by closed terminals:\n  {said}\n")), "{out}");
+
+    let yes = |_: &str, _: bool| Some("y".to_owned());
+    let mut out = Vec::new();
+    let manifest =
+        devbox_core::config::dotfiles_manifest("devbox.toml", "version = 1\n").unwrap().value;
+    devbox_cli::clean::offer_stop(
+        &system,
+        &manifest,
+        &devbox_core::talk::Answers::new(&yes),
+        &mut out,
+    );
+    assert_eq!(killed(&system)[0], "-TERM 3000");
+    assert!(
+        String::from_utf8(out)
+            .unwrap()
+            .starts_with("stopped node qa-session and its container atlas-db-1")
+    );
 }

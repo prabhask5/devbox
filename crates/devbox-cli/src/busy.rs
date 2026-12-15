@@ -659,7 +659,11 @@ impl Machine<'_> {
     /// `codex app-server --managed-daemon` and its `pid-update-loop`, started from the terminal
     /// and so in its cgroup, but children of the user's service manager (seen 2026-12-14).
     fn agent_daemon(&self, process: &Process) -> bool {
-        process.tty_nr == 0 && self.agent(process).is_some()
+        // Only a daemon an agent says it is by what it runs (Codex 0.177's `app-server`): an agent
+        // whose terminal closed has no terminal either, and is still an agent at work.
+        process.tty_nr == 0
+            && self.agent(process).is_some()
+            && self.arguments(process.pid).iter().any(|arg| arg == "app-server")
     }
 
     /// One entry per agent session: the jobs of a terminal that are an agent's daemons (and what

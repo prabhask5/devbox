@@ -15,6 +15,7 @@ use std::time::Duration;
 
 use devbox_core::sessions;
 use devbox_core::system::System;
+use devbox_core::zone::Zone;
 use serde_json::{Value, json};
 
 use crate::busy::{self, AgentState, Program};
@@ -34,24 +35,66 @@ pub struct Due {
     pub closed_at: u64,
     /// When it stops, in Unix seconds.
     pub stops_at: u64,
+    /// The containers its terminal started that still run (labelled `devbox.session`), which go
+    /// with it.
+    pub containers: Vec<String>,
 }
 
 impl Due {
-    /// `qa-session (from a Rex terminal closed at 21:40 UTC) stops at 22:40 UTC`.
+    /// `qa-session (from a Rex terminal closed at 21:40 UTC) stops at tomorrow 21:40 UTC`, in the
+    /// VM's zone, with the containers that go with it.
     #[must_use]
-    pub fn line(&self) -> String {
-        let at = |secs: u64| devbox_core::time::hh_mm(i64::try_from(secs).unwrap_or(0));
+    pub fn line(&self, zone: &Zone, now: u64) -> String {
+        let at = |secs: u64| {
+            zone.near(i64::try_from(secs).unwrap_or(0), i64::try_from(now).unwrap_or(0))
+        };
         format!(
-            "{} (from a Rex terminal closed at {} UTC) stops at {} UTC",
+            "{}{} (from a Rex terminal closed at {}) stops at {}",
             self.name,
+            with_containers(&self.containers),
             at(self.closed_at),
             at(self.stops_at)
         )
     }
 
     fn json(&self) -> Value {
-        json!({"id": self.id, "name": self.name, "closed_at": self.closed_at, "stops_at": self.stops_at})
+        let mut value = json!({"id": self.id, "name": self.name, "closed_at": self.closed_at, "stops_at": self.stops_at});
+        if !self.containers.is_empty() {
+            value["containers"] = json!(self.containers);
+        }
+        value
     }
+}
+
+/// ` and its containers a, b`, or nothing.
+fn with_containers(containers: &[String]) -> String {
+    match containers {
+        [] => String::new(),
+        [one] => format!(" and its container {one}"),
+        many => format!(" and its containers {}", many.join(", ")),
+    }
+}
+
+/// The containers a terminal started that still run: those with its label (AA of QA pass 3: a
+/// closed terminal's container was named nowhere).
+fn containers_of(system: &dyn System, terminal: &str) -> Vec<String> {
+    let filter = format!("label={}={terminal}", sessions::LABEL);
+    system
+        .run(&devbox_core::system::Command::new(
+            "docker",
+            ["ps", "--filter", filter.as_str(), "--format", "{{.Names}}"],
+        ))
+        .ok()
+        .filter(devbox_core::system::Output::success)
+        .map_or_else(Vec::new, |output| {
+            output
+                .text()
+                .lines()
+                .map(str::trim)
+                .filter(|l| !l.is_empty())
+                .map(str::to_owned)
+                .collect()
+        })
 }
 
 /// The programs of closed terminals that will be stopped, with when; empty when leftovers are
@@ -65,17 +108,19 @@ pub fn due(
 ) -> Vec<Due> {
     let Some(after) = after else { return Vec::new() };
     let mut due = Vec::new();
-    for (closed_at, programs) in closed_terminals(system, home, found) {
+    for (terminal, closed_at, programs) in closed_terminals(system, home, found) {
         // An agent at work, and whatever runs beside it, stays.
         if programs.iter().any(|p| p.agent && p.state != Some(AgentState::Waiting)) {
             continue;
         }
+        let containers = containers_of(system, &terminal);
         for program in programs.into_iter().filter(|p| !p.kept) {
             due.push(Due {
                 id: program.id.clone(),
                 name: program.name.clone(),
                 closed_at,
                 stops_at: closed_at + after.as_secs(),
+                containers: containers.clone(),
             });
         }
     }
@@ -88,7 +133,7 @@ fn closed_terminals<'a>(
     system: &dyn System,
     home: &Path,
     found: &'a busy::Busy,
-) -> Vec<(u64, Vec<&'a Program>)> {
+) -> Vec<(String, u64, Vec<&'a Program>)> {
     let mut closed = Vec::new();
     for record in sessions::records(system, home) {
         let (Some(closed_at), None) = (record.closed_at, record.cleaned_at) else { continue };
@@ -96,7 +141,7 @@ fn closed_terminals<'a>(
         let programs: Vec<&Program> =
             found.programs.iter().filter(|p| p.rex.as_deref() == Some(terminal.as_str())).collect();
         if !programs.is_empty() {
-            closed.push((closed_at, programs));
+            closed.push((record.id.clone(), closed_at, programs));
         }
     }
     closed
@@ -111,9 +156,12 @@ pub fn staying(
     found: &busy::Busy,
     after: Option<Duration>,
 ) -> Vec<String> {
-    let at = |secs: u64| devbox_core::time::hh_mm(i64::try_from(secs).unwrap_or(0));
+    let zone = Zone::load(system);
+    let now = i64::try_from(crate::unix_now(system)).unwrap_or(0);
+    let at = |secs: u64| zone.near(i64::try_from(secs).unwrap_or(0), now);
     let mut lines = Vec::new();
-    for (closed_at, programs) in closed_terminals(system, home, found) {
+    for (terminal, closed_at, programs) in closed_terminals(system, home, found) {
+        let containers = containers_of(system, &terminal);
         let working = programs
             .iter()
             .find(|p| p.agent && p.state != Some(AgentState::Waiting))
@@ -133,8 +181,9 @@ pub fn staying(
                 continue;
             };
             lines.push(format!(
-                "{} (from a Rex terminal closed at {} UTC) does not stop: {why}",
+                "{}{} (from a Rex terminal closed at {}) does not stop: {why}",
                 program.name,
+                with_containers(&containers),
                 at(closed_at)
             ));
         }
@@ -201,10 +250,12 @@ pub fn into_json(answer: &mut Value, due: &[Due], stopped: Vec<Value>) {
 
 /// The lines `devbox clean` and `devbox status` show in advance.
 #[must_use]
-pub fn human(due: &[Due]) -> String {
+pub fn human(system: &dyn System, due: &[Due]) -> String {
+    let zone = Zone::load(system);
+    let now = crate::unix_now(system);
     let mut text = String::new();
     for d in due {
-        let _ = writeln!(text, "{}; `devbox awake keep {}` keeps it", d.line(), d.id);
+        let _ = writeln!(text, "{}; `devbox awake keep {}` keeps it", d.line(&zone, now), d.id);
     }
     text
 }

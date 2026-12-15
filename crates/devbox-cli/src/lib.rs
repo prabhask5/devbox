@@ -831,6 +831,7 @@ fn sync(
 /// to `~/archive`, deleted once its name is typed, or left (the default). Public for its test:
 /// `devbox sync` asks only with a terminal on its standard input, which a test has not.
 #[doc(hidden)]
+#[allow(clippy::too_many_lines)] // one question and its four answers
 pub fn archive_gone(
     system: &dyn System,
     code_dir: &std::path::Path,
@@ -954,6 +955,7 @@ pub fn archive_gone(
 /// once its name is typed, or left (the default). Each choice is a change in `devbox log`. Public
 /// for its test, as [`archive_gone`].
 #[doc(hidden)]
+#[allow(clippy::too_many_lines)] // one question and its four answers
 pub fn gone_branches(
     system: &dyn System,
     code_dir: &std::path::Path,
@@ -1354,7 +1356,7 @@ fn vm_status(
         format!("nothing keeps it awake: {}", idle_sentence(system, &state_dir, &found).trim_end())
     };
     let _ = writeln!(text, "  activity      {awake}");
-    for line in leftovers::human(&stopping).lines() {
+    for line in leftovers::human(system, &stopping).lines() {
         let _ = writeln!(text, "  leftover      {line}");
     }
     for line in leftovers::staying(system, &home(system), &found, idle.leftovers_for()) {
