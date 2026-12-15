@@ -153,6 +153,9 @@ enum Command {
         /// List the repositories of the code directory, one per line, and sync nothing
         #[arg(long, conflicts_with = "repo")]
         list: bool,
+        /// Put a repository archived from the code directory (in ~/archive) back, and sync nothing
+        #[arg(long, value_name = "NAME", conflicts_with_all = ["repo", "list"])]
+        restore: Option<String>,
     },
     /// In the VM: whether anything runs that should keep it awake
     Busy {
@@ -822,9 +825,10 @@ fn sync(
     }
 }
 
-/// After a sync at a terminal: each repository GitHub no longer has is offered to be archived,
-/// moved out of the code directory into `~/archive`, whole, where it stays the owner's. Public for
-/// its test: `devbox sync` asks only with a terminal on its standard input, which a test has not.
+/// After a sync at a terminal: each repository GitHub no longer has is asked about once a sync,
+/// with its size (U of QA pass 3): pushed to a new private repository of the owner's, moved whole
+/// to `~/archive`, deleted once its name is typed, or left (the default). Public for its test:
+/// `devbox sync` asks only with a terminal on its standard input, which a test has not.
 #[doc(hidden)]
 pub fn archive_gone(
     system: &dyn System,
@@ -833,53 +837,164 @@ pub fn archive_gone(
     terminal: &dyn devbox_core::talk::Terminal,
     out: &mut dyn Write,
 ) {
+    use devbox_core::system::Command as Run;
+    use devbox_core::talk::{self, Change, Place, Question};
     let archive = home(system).join("archive");
+    let ran = |program: &str, args: &[&str]| {
+        system.run(&Run::new(program, args.iter().copied())).is_ok_and(|output| output.success())
+    };
     for gone in results.iter().filter(|result| result.detail == devbox_sync::GONE) {
         let name = gone.name.trim_start_matches("~/");
         let (from, to) = (code_dir.join(name), archive.join(name));
         if system.exists(&to) {
             continue;
         }
-        let now_said = format!("{} is the only copy, and every sync says so", from.display());
-        let yes_said = format!("it is moved, whole, to {}; sync leaves it there", to.display());
-        let undo_said = format!("`mv {} {}` puts it back", to.display(), from.display());
-        let question = devbox_core::talk::Question::yes_no(
+        let (from_text, to_text) = (from.display().to_string(), to.display().to_string());
+        let size = system
+            .run(&Run::new("du", ["-sxB1", from_text.as_str()]))
+            .ok()
+            .filter(devbox_core::system::Output::success)
+            .and_then(|output| output.text().split_whitespace().next()?.parse::<u64>().ok())
+            .map_or_else(|| "its size unknown".to_owned(), size_words);
+        let question = Question::yes_no(
             format!("{name} is not on GitHub any more"),
-            format!("Archive {name}?"),
-            "it stays, and is said again at the next sync.",
+            format!("What becomes of {name}?"),
+            "it stays where it is, and the next sync asks again.",
         )
-        .now(now_said + ".")
-        .yes(yes_said + ".")
-        .undo(undo_said + ".");
-        if devbox_core::talk::ask_yes_no(terminal, &question, false) != Some(true) {
-            continue;
-        }
-        let moved = system.create_dir_all(&archive, 0o755).is_ok()
-            && system
-                .run(&devbox_core::system::Command::new(
-                    "mv",
-                    [from.display().to_string(), to.display().to_string()],
-                ))
-                .is_ok_and(|output| output.success());
-        if moved {
-            devbox_core::talk::changed(
-                terminal,
-                devbox_core::talk::Change::new(
-                    devbox_core::talk::Place::Devbox,
-                    format!("~/code/{name}"),
-                    "GitHub no longer has it, and you said yes to archiving it",
-                )
-                .before(from.display().to_string())
-                .after(to.display().to_string())
-                .undo(format!("`mv {} {}`", to.display(), from.display())),
-            );
-        }
-        let _ = if moved {
-            writeln!(out, "  ✓ moved {name} to {}", to.display())
-        } else {
-            writeln!(out, "  ✗ could not move {name} to {}: it stays where it is", to.display())
+        .now(format!("{from_text} ({size}) is the only copy."))
+        .yes(format!(
+            "1: a new private repository of yours on GitHub gets all of it, and sync keeps it current. 2: it moves, whole, to {to_text}, where sync leaves it. 3: it is deleted, once you type its name."
+        ))
+        .undo(format!(
+            "1: `gh repo delete {name}` takes the new repository away. 2: `devbox sync --restore {name}` puts it back. 3: none: nothing brings it back."
+        ));
+        let options = ["Push to a new private repository", "Archive", "Delete", "Leave it"];
+        let change = |why: &str, after: &str, undo: &str| {
+            Change::new(Place::Devbox, format!("~/code/{name}"), why)
+                .before(format!("{from_text} ({size}), not on GitHub"))
+                .after(after)
+                .undo(undo)
         };
+        match talk::ask_choice(terminal, &question, &options, 3) {
+            Some(0) => {
+                if ran(
+                    "gh",
+                    &["repo", "create", name, "--private", "--source", &from_text, "--push"],
+                ) {
+                    talk::changed(
+                        terminal,
+                        change(
+                            "GitHub no longer had it, and you chose a new private repository",
+                            &format!("{from_text}, on GitHub as your private {name}"),
+                            &format!("`gh repo delete {name}`"),
+                        ),
+                    );
+                    let _ = writeln!(out, "  ✓ pushed {name} to a new private repository");
+                } else {
+                    let _ = writeln!(
+                        out,
+                        "  ✗ could not push {name} to a new repository: it stays where it is"
+                    );
+                }
+            }
+            Some(1) => {
+                let moved = system.create_dir_all(&archive, 0o755).is_ok()
+                    && ran("mv", &[&from_text, &to_text]);
+                if moved {
+                    talk::changed(
+                        terminal,
+                        change(
+                            "GitHub no longer had it, and you chose to archive it",
+                            &to_text,
+                            &format!("`devbox sync --restore {name}`"),
+                        ),
+                    );
+                    let _ = writeln!(out, "  ✓ moved {name} to {to_text}");
+                } else {
+                    let _ = writeln!(
+                        out,
+                        "  ✗ could not move {name} to {to_text}: it stays where it is"
+                    );
+                }
+            }
+            Some(2) => {
+                let sure = Question::text(
+                    format!("Delete {name}"),
+                    format!("Type {name} to delete it"),
+                    "nothing is deleted.",
+                )
+                .now(format!("{from_text} ({size}) is the only copy."))
+                .yes(format!("{name} typed: it is deleted, with everything in it."))
+                .undo("none: nothing brings it back.");
+                if talk::ask_line(terminal, &sure).as_deref() == Some(name)
+                    && ran("rm", &["-rf", "--", &from_text])
+                {
+                    talk::changed(
+                        terminal,
+                        change(
+                            "GitHub no longer had it, and you chose to delete it and typed its name",
+                            "gone",
+                            "none: nothing brings it back",
+                        ),
+                    );
+                    let _ = writeln!(out, "  ✓ deleted {name}");
+                } else {
+                    let _ = writeln!(out, "  {name} stays where it is");
+                }
+            }
+            _ => {}
+        }
     }
+}
+
+/// A size as people read it: KiB, MiB or GiB.
+fn size_words(bytes: u64) -> String {
+    const KIB: u64 = 1024;
+    match bytes {
+        b if b >= KIB * KIB * KIB => devbox_core::pool::gib(b),
+        b if b >= KIB * KIB => format!("{} MiB", (b + KIB * KIB / 2) / (KIB * KIB)),
+        b => format!("{} KiB", b.div_ceil(KIB)),
+    }
+}
+
+/// `devbox sync --restore NAME`: a repository archived from the code directory goes back to it.
+fn restore_repo(
+    system: &dyn System,
+    name: &str,
+    stdout: &mut dyn Write,
+    stderr: &mut dyn Write,
+) -> ExitCode {
+    let options = devbox_sync::Options::from_env(system);
+    let (from, to) = (home(system).join("archive").join(name), options.code_dir.join(name));
+    if name.contains('/') || !system.exists(&from) {
+        let _ =
+            writeln!(stderr, "devbox sync: {} is not there: nothing to put back", from.display());
+        return ExitCode::from(EXIT_FAILED);
+    }
+    if system.exists(&to) {
+        let _ =
+            writeln!(stderr, "devbox sync: {} is there already: nothing was moved", to.display());
+        return ExitCode::from(EXIT_FAILED);
+    }
+    let (from_text, to_text) = (from.display().to_string(), to.display().to_string());
+    let moved = system
+        .run(&devbox_core::system::Command::new("mv", [from_text.as_str(), to_text.as_str()]))
+        .is_ok_and(|output| output.success());
+    if !moved {
+        let _ = writeln!(stderr, "devbox sync: could not move {from_text} to {to_text}");
+        return ExitCode::from(EXIT_FAILED);
+    }
+    let change = devbox_core::talk::Change::new(
+        devbox_core::talk::Place::Devbox,
+        format!("~/code/{name}"),
+        format!("you put it back with `devbox sync --restore {name}`"),
+    )
+    .before(from_text)
+    .after(to_text.clone())
+    .undo("the next sync asks again what becomes of it");
+    let _ = kept::keep(system, &options.state_dir.join(kept::FILE), &[change]);
+    let _ = writeln!(stdout, "✓ {name} is back in {to_text}");
+    ExitCode::SUCCESS
 }
 
 /// `devbox sync --list`: the repositories of the code directory, for the Rex actions.
@@ -2099,6 +2214,7 @@ fn dispatch(
             update(system, release, (dry_run, yes, json), stdout, stderr)
         }
         Command::Sync { list: true, json, .. } => list_repos(system, json, stdout, stderr),
+        Command::Sync { restore: Some(name), .. } => restore_repo(system, &name, stdout, stderr),
         Command::Sync { json, repo, .. } => sync(system, json, repo, stdout, stderr),
         Command::Status { json, .. } if in_vm(system) => vm_status(system, json, stdout, stderr),
         Command::Sleep { yes, if_idle } if in_vm(system) => {

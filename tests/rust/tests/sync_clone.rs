@@ -422,55 +422,92 @@ fn the_count_is_of_the_repositories_and_the_dotfiles_and_nothing_else() {
     assert_eq!((tally.done, tally.total), (3, 3), "app, ~/dotfiles and the new site: {events:?}");
 }
 
-/// After a sync at a terminal, a repository GitHub no longer has is offered to be archived: moved,
-/// whole, out of the code directory, with how to put it back. No is the default.
+/// After a sync at a terminal, a repository GitHub no longer has is asked about with its size (U of
+/// QA pass 3): a new private repository, the archive, deleted once its name is typed, or left,
+/// which is the default. Each says its undo, and what is done is kept as a change.
 #[test]
-fn a_repository_github_no_longer_has_is_offered_to_be_archived() {
+fn a_repository_github_no_longer_has_is_asked_about_with_its_size() {
     let system = devbox_core::fake::FakeSystem::new();
     system.set_env("HOME", "/home/dev");
     system.put("/home/dev/code/old/.git/HEAD", "ref: refs/heads/main\n");
     system.prints("mv", "");
+    system.prints("du", "3670016\t/home/dev/code/old\n");
+    system.prints("gh", "");
+    system.prints("rm", "");
     let gone = devbox_sync::RepoResult {
         name: "old".to_owned(),
         status: SyncStatus::Skipped,
         detail: devbox_sync::GONE.to_owned(),
     };
-    let asked = std::cell::RefCell::new(String::new());
-    let no = |question: &str, _: bool| {
-        asked.borrow_mut().push_str(question);
-        Some(String::new())
+    let run = |answers: &'static [&'static str]| {
+        let asked = std::cell::RefCell::new(String::new());
+        let next = std::cell::Cell::new(0);
+        let answer = |question: &str, _: bool| {
+            asked.borrow_mut().push_str(question);
+            let n = next.get();
+            next.set(n + 1);
+            Some(answers.get(n).copied().unwrap_or_default().to_owned())
+        };
+        let mut out = Vec::new();
+        devbox_cli::archive_gone(
+            &system,
+            std::path::Path::new("/home/dev/code"),
+            std::slice::from_ref(&gone),
+            &devbox_core::talk::Answers::new(&answer),
+            &mut out,
+        );
+        (asked.into_inner(), String::from_utf8(out).unwrap())
     };
-    let mut out = Vec::new();
-    devbox_cli::archive_gone(
-        &system,
-        std::path::Path::new("/home/dev/code"),
-        std::slice::from_ref(&gone),
-        &devbox_core::talk::Answers::new(&no),
-        &mut out,
-    );
-    let question = asked.borrow().clone();
+    let ran = |program: &str| system.ran().into_iter().filter(|c| c.program == program).count();
+
+    let (question, _) = run(&[""]);
     for line in [
         "old is not on GitHub any more\n",
-        "  Now:      /home/dev/code/old is the only copy, and every sync says so.\n",
-        "  If yes:   it is moved, whole, to /home/dev/archive/old; sync leaves it\n            there.\n",
-        "  If no:    it stays, and is said again at the next sync.\n",
-        "  Undo:     `mv /home/dev/archive/old /home/dev/code/old` puts it back.\n",
-        "Archive old? [y/N] ",
+        "  Now:      /home/dev/code/old (4 MiB) is the only copy.\n",
+        "/home/dev/archive/old, where sync leaves it.",
+        "`devbox sync --restore old` puts it back",
+        "  4. Leave it (Enter)\nWhat becomes of old? [4] ",
     ] {
         assert!(question.contains(line), "{line:?} is not in:\n{question}");
     }
-    assert!(!system.ran().iter().any(|command| command.program == "mv"), "Enter keeps it");
+    assert_eq!((ran("mv"), ran("gh"), ran("rm")), (0, 0, 0), "Enter leaves it");
 
-    let yes = |_: &str, _: bool| Some("y".to_owned());
-    let mut out = Vec::new();
-    devbox_cli::archive_gone(
-        &system,
-        std::path::Path::new("/home/dev/code"),
-        &[gone],
-        &devbox_core::talk::Answers::new(&yes),
-        &mut out,
-    );
+    // Delete needs its name typed: anything else deletes nothing.
+    let (_, out) = run(&["3", "ol"]);
+    assert_eq!((ran("rm"), out.as_str()), (0, "  old stays where it is\n"));
+    let (_, out) = run(&["3", "old"]);
+    assert_eq!((ran("rm"), out.as_str()), (1, "  ✓ deleted old\n"));
+
+    let (_, out) = run(&["2"]);
     let mv = system.ran().into_iter().find(|command| command.program == "mv").unwrap();
     assert_eq!(mv.args, ["/home/dev/code/old", "/home/dev/archive/old"]);
-    assert_eq!(String::from_utf8(out).unwrap(), "  ✓ moved old to /home/dev/archive/old\n");
+    assert_eq!(out, "  ✓ moved old to /home/dev/archive/old\n");
+
+    let (_, out) = run(&["1"]);
+    let gh = system.ran().into_iter().find(|command| command.program == "gh").unwrap();
+    assert_eq!(
+        gh.args,
+        ["repo", "create", "old", "--private", "--source", "/home/dev/code/old", "--push"]
+    );
+    assert_eq!(out, "  ✓ pushed old to a new private repository\n");
+}
+
+/// `devbox sync --restore NAME` puts an archived repository back, and is the archive's undo.
+#[test]
+fn an_archived_repository_is_put_back_by_its_name() {
+    let system = devbox_core::fake::FakeSystem::new();
+    system.set_env("HOME", "/home/dev");
+    system.put("/home/dev/archive/old/.git/HEAD", "ref: refs/heads/main\n");
+    system.prints("mv", "");
+    let (mut out, mut err) = (Vec::new(), Vec::new());
+    let code =
+        devbox_cli::run_on(&system, ["devbox", "sync", "--restore", "old"], &mut out, &mut err);
+    assert_eq!(code, std::process::ExitCode::SUCCESS, "{}", String::from_utf8_lossy(&err));
+    let mv = system.ran().into_iter().find(|command| command.program == "mv").unwrap();
+    assert_eq!(mv.args, ["/home/dev/archive/old", "/home/dev/code/old"]);
+    assert_eq!(String::from_utf8(out).unwrap(), "✓ old is back in /home/dev/code/old\n");
+    let (mut out, mut err) = (Vec::new(), Vec::new());
+    let code =
+        devbox_cli::run_on(&system, ["devbox", "sync", "--restore", "other"], &mut out, &mut err);
+    assert_ne!(code, std::process::ExitCode::SUCCESS);
 }
