@@ -749,27 +749,116 @@ fn an_agent_that_says_it_waits_waits_at_once_whatever_it_draws() {
     let found = busy_at(&system, 3790);
     let claude = &found["programs"][0];
     assert_eq!(claude["state"], "working", "{found}");
-    assert_eq!(claude["why"], "a tool runs: cargo build");
+    assert_eq!(claude["why"], "a tool it began after it waited runs: cargo build");
     assert_eq!(found["busy"], true);
+    // A tool the owner allowed after the agent waited keeps it at work while it runs, however
+    // quiet (QQ of QA pass 3: the waiting-then-tool path).
+    let found = busy_at(&system, 3790 + 1800);
+    assert_eq!(found["programs"][0]["state"], "working", "{found}");
+    ended(&system, 1190);
+    let found = busy_at(&system, 3790 + 1860);
+    assert_eq!(found["programs"][0]["state"], "waiting", "{found}");
 }
 
+/// What a process has read and written, as `/proc/<pid>/io` says it.
+fn io(system: &FakeSystem, pid: u32, read: u64, written: u64) {
+    system.put(
+        &format!("/proc/{pid}/io"),
+        format!("rchar: {read}\nwchar: {written}\nsyscr: 10\nsyscw: 10\n"),
+    );
+}
+
+/// QQ of QA pass 3: the VM slept under Claude Code mid-turn while it thought. A model thinking
+/// fires no hook, prints a spinner and uses no CPU; its hooks said it works, and it is at work
+/// until they say it waits, whatever it prints or uses. Then the VM may sleep.
 #[test]
-fn an_agent_that_says_it_works_is_at_work_until_it_has_done_nothing_for_the_idle_period() {
+fn an_agent_that_says_it_works_is_at_work_until_it_says_it_waits() {
     let system = vm();
     agent(&system, &[], &[]);
-    wrote(&system, 1100, 0);
-    system.put("/proc/uptime", "3000.00 1.00\n");
+    io(&system, 1100, 1000, 0);
     let _ = busy_at(&system, 3000);
     system.put("/proc/uptime", "3600.00 1.00\n");
     hook(&system, "working");
-    let found = busy_at(&system, 3600 + 60);
-    let claude = &found["programs"][0];
-    assert_eq!(claude["state"], "working", "{found}");
-    assert_eq!(claude["why"], "Claude Code says it is working, since 1m 0s ago");
-    // A turn the owner interrupted ends without the hook that says it waits: what it does decides.
-    let found = busy_at(&system, 3600 + 900);
+    // 20 minutes with no output, no CPU, no tools and nothing read: it thinks.
+    for at in [60, 600, 1200] {
+        // The clock moves with the uptime: it said so at 13:46.
+        system.set_now(UNIX_EPOCH + Duration::from_secs(1_000_000 + at));
+        let found = busy_at(&system, 3600 + at);
+        let claude = &found["programs"][0];
+        assert_eq!(claude["state"], "working", "at {at}: {found}");
+        assert_eq!(claude["why"], "Claude Code says it is working (since 13:46 UTC)");
+        assert_eq!(found["busy"], true);
+    }
+    system.put("/proc/uptime", "4800.00 1.00\n");
+    hook(&system, "waiting");
+    let found = busy_at(&system, 4860);
     assert_eq!(found["programs"][0]["state"], "waiting", "{found}");
     assert_eq!(found["busy"], false);
+}
+
+/// A `Stop` that never came (an agent that hangs, a hook that failed): an agent that said it works
+/// and shows no sign of life for an hour (no reads, writes, CPU or tools) is taken as waiting, and
+/// the phone hears it once. Its model's stream coming in is a sign of life.
+#[test]
+fn an_agent_whose_stop_was_lost_waits_after_an_hour_without_a_sign_of_life() {
+    let system = vm();
+    agent(&system, &[], &[]);
+    system.put(
+        &format!("{HOME}/.config/devbox/ntfy.toml"),
+        "version = 1\ntopic = \"devbox-FAKEtopicFAKEtopic12\"\n",
+    );
+    let pushed = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let seen = std::sync::Arc::clone(&pushed);
+    system.program("curl", move |c: &devbox_core::system::Command| {
+        seen.lock().unwrap().push(String::from_utf8(c.stdin.clone()?).unwrap());
+        Some(Output { code: Some(0), ..Output::default() })
+    });
+    io(&system, 1100, 1000, 0);
+    let _ = busy_at(&system, 3000);
+    system.put("/proc/uptime", "3600.00 1.00\n");
+    hook(&system, "working");
+    // Its stream comes in at 30 minutes: alive then.
+    let _ = busy_at(&system, 3600 + 1740);
+    io(&system, 1100, 9000, 0);
+    assert_eq!(busy_at(&system, 3600 + 1800)["programs"][0]["state"], "working");
+    let found = busy_at(&system, 3600 + 1800 + 3599);
+    assert_eq!(found["programs"][0]["state"], "working", "{found}");
+    assert!(pushed.lock().unwrap().is_empty());
+    // An hour after the last sign of life.
+    let found = busy_at(&system, 3600 + 1800 + 3600);
+    let claude = &found["programs"][0];
+    assert_eq!(claude["state"], "waiting", "{found}");
+    assert_eq!(
+        claude["why"],
+        "Claude Code said it was working, but nothing of it has moved for 1h 0m: taken as waiting"
+    );
+    assert_eq!(found["busy"], false);
+    let _ = busy_at(&system, 3600 + 1800 + 3660);
+    let pushed = pushed.lock().unwrap();
+    assert_eq!(pushed.len(), 1, "one push: {pushed:?}");
+    assert!(pushed[0].contains("looks stuck"), "{}", pushed[0]);
+}
+
+/// An agent without hooks (or before its first) whose model's stream comes in is at work: it
+/// thinks, printing little and using no CPU.
+#[test]
+fn an_agent_without_hooks_that_reads_its_stream_is_at_work() {
+    let system = vm();
+    agent(&system, &[], &[]);
+    io(&system, 1100, 1000, 0);
+    let _ = busy_at(&system, 3600);
+    let mut read = 1000;
+    for at in (60..=1200).step_by(60) {
+        read += 4096;
+        io(&system, 1100, read, 0);
+        let found = busy_at(&system, 3600 + at);
+        let claude = &found["programs"][0];
+        assert_eq!(claude["state"], "working", "at {at}: {found}");
+        assert_eq!(claude["why"], "it receives its model's stream: 4.1 KB since the last look");
+    }
+    // Its stream ends, and nothing else moves: after the idle period it waits.
+    let found = busy_at(&system, 3600 + 1200 + 900);
+    assert_eq!(found["programs"][0]["state"], "waiting", "{found}");
 }
 
 #[test]
