@@ -978,6 +978,8 @@ func TestAClientThatCannotBeToldIsOfferedAWakeOnThePhoneOnceASleep(t *testing.T)
 				"Click: https://" + codeHost + "/",
 				"Actions: view, Wake, https://" + codeHost + "/, clear=true",
 				" is waiting for the devbox, which is asleep. Tap Wake to wake it: it is ready in about ",
+				// The user and the SSH name this server has (gateway.toml's user, ssh-host.json).
+				" Without the button: ssh " + vmUser + "@devbox.example.com in a terminal, then Enter.",
 			} {
 				if !strings.Contains(got, want) {
 					t.Errorf("the offer has no %q:\n%s", want, got)

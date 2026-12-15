@@ -576,6 +576,10 @@ func (g *Gateway) offerWake(who string) {
 	eta := estimate(g.history, WakeRestore).Phases
 	text := who + " is waiting for the devbox, which is asleep. Tap Wake to wake it: it is ready in " +
 		about(time.Duration(eta.Start+eta.SSH)*time.Millisecond) + ", and " + who + " goes on by itself."
+	// The other way a person wakes it, with the names this server has: a terminal's Enter.
+	if host := g.sshHost().Host; host != "" {
+		text += " Without the button: ssh " + s.host.User + "@" + host + " in a terminal, then Enter."
+	}
 	g.decide(DecisionHeld, "the phone was offered a wake: "+who+" waits")
 	g.sendPush(s.ntfy, push{
 		title: "The devbox is asleep", body: text, priority: 4, tags: []string{"zzz"},
