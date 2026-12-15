@@ -1,4 +1,4 @@
-//! The machine's time zone, read from its zoneinfo file (TZif, RFC 8536), so that a time printed
+//! The machine's time zone, read from its zoneinfo file (`TZif`, RFC 8536), so that a time printed
 //! for a person is in their local time and names its zone: `17:01 EST`. No time-zone database is
 //! compiled in. moi reads its schedules ("03:30" is local time) with the same reader.
 
@@ -33,6 +33,12 @@ struct Rule {
     standard: i64,
     name: String,
     daylight: Option<Daylight>,
+}
+
+impl Default for Zone {
+    fn default() -> Self {
+        Self::utc()
+    }
 }
 
 /// Offsets from UTC over time, with the zone's name for each.
@@ -197,7 +203,7 @@ impl Zone {
         Self { transitions: Vec::new(), initial: (0, "UTC".to_owned()), rule: None }
     }
 
-    /// Parses a TZif file. `None` if it is not one.
+    /// Parses a `TZif` file. `None` if it is not one.
     #[must_use]
     pub fn parse(file: &[u8]) -> Option<Self> {
         // The header: magic, version, 15 unused bytes, six counts.

@@ -57,11 +57,9 @@ fn machine(vm: Vm) -> (FakeSystem, Arc<Mutex<Vm>>) {
         let vm = state.lock().unwrap();
         let Some(package) = c.args.get(2) else {
             // every package: `-W -f=${Package} ${Version}\n`
-            return ok(&vm
-                .installed
-                .iter()
-                .map(|(name, v)| format!("{name} {v}\n"))
-                .collect::<String>());
+            let lines: Vec<String> =
+                vm.installed.iter().map(|(name, v)| format!("{name} {v}")).collect();
+            return ok(&(lines.join("\n") + "\n"));
         };
         vm.installed.get(package.as_str()).map_or_else(|| failed("no packages found"), |v| ok(v))
     });

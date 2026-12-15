@@ -693,7 +693,7 @@ fn build_output_is_held_under_its_limit_and_what_runs_keeps_its_own() {
     vm.sandbox.git(&shipped, &["add", "dist"]);
     vm.sandbox.git(&shipped, &["commit", "--quiet", "-m", "dist"]);
     // The older build is older by its files' times.
-    let past = std::time::SystemTime::now() - Duration::from_secs(86_400 * 3);
+    let past = std::time::SystemTime::now() - Duration::from_hours(72);
     std::fs::File::options()
         .write(true)
         .open(old.join("target/debug/big"))

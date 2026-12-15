@@ -1299,7 +1299,7 @@ fn write_if_changed(c: &Context, step: &mut Step, path: &Path, content: &str, wh
     };
     match existing {
         None => {
-            step.act_from(format!("+ write {}: {what}", path.display()), action, "not there", what)
+            step.act_from(format!("+ write {}: {what}", path.display()), action, "not there", what);
         }
         Some(existing) => {
             // What differs is said, so a rewrite is never a mystery (QA pass 3).
@@ -1661,6 +1661,30 @@ fn outside(c: &Context, desired: &Desired) -> Step {
     };
     let lan = super::inspect::lan_address(system);
     let public = super::inspect::public_address(system);
+    // What was seen working is not left to anyone (W of QA pass 3): once a connection from the
+    // internet reached the gateway, the router's part is done.
+    let reached = super::inspect::gateway_status(system, &desired.config)
+        .as_ref()
+        .and_then(crate::router::reached);
+    if let Some(at) = reached {
+        let zone = crate::zone::Zone::load(system);
+        let now = system
+            .now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |since| i64::try_from(since.as_secs()).unwrap_or(0));
+        step.say(format!(
+            "ok, seen at {}: a connection from the internet reached the gateway's SSH, so the router forwards port 22 to it",
+            zone.near(at / 1000, now)
+        ));
+        step.say(match (embedder(c), command(c)) {
+            (Some(by), Some(command)) => format!(
+                "{by}'s: the DNS record of {}, which `{command} up` sets and {by} keeps current",
+                desired.ssh_host
+            ),
+            _ => format!("ok: {} leads here, as that connection shows", desired.ssh_host),
+        });
+        return step;
+    }
     step.say(format!("left to you: {}", crate::router::reserve(lan.as_deref())));
     step.say(format!("left to you: {}", crate::router::forward(lan.as_deref(), &port)));
     // Under a program that embeds devbox (moi), the record is that program's to keep.

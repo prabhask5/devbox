@@ -88,7 +88,12 @@ pub struct StatusOptions {
 /// What `devbox status` shows; serialized, it is what `--json` prints.
 #[derive(Clone, Debug, PartialEq, serde::Serialize)]
 #[serde(transparent)]
-pub struct StatusReport(pub Value);
+pub struct StatusReport(
+    pub Value,
+    /// The host's time zone, which the times shown for people are in; not in `--json`.
+    #[serde(skip)]
+    pub crate::zone::Zone,
+);
 
 /// Every check of `devbox doctor`; serialized, it is what `--json` prints.
 #[derive(Clone, Debug, PartialEq, serde::Serialize)]
@@ -221,7 +226,7 @@ pub fn status(system: &dyn System, options: &StatusOptions) -> Result<StatusRepo
         report["kits"] = Value::Array(kits);
     }
     vm_files(&mut report, user.as_deref().filter(|_| running).map(|user| (&incus, name, user)));
-    Ok(StatusReport(report))
+    Ok(StatusReport(report, crate::zone::Zone::load(system)))
 }
 
 /// What of the dotfiles waits for `up`, what a sync kept from `~/dotfiles`, and hook entries
@@ -449,13 +454,13 @@ fn ssh_line(host: String, gateway: &Value) -> String {
     ssh
 }
 
-pub(crate) fn render_status(status: &Value) -> String {
+pub(crate) fn render_status(status: &Value, zone: &crate::zone::Zone) -> String {
     let text = |value: &Value| value.as_str().unwrap_or("?").to_owned();
     let vm = &status["vm"];
     let gateway = &status["gateway"];
     let since = gateway["lastStop"]["at"].as_i64().map_or(String::new(), |at| {
         let by = if gateway["lastStop"]["by"] == "you" { ", put to sleep by you" } else { "" };
-        format!(" since {} UTC{by}", time::hh_mm(at / 1000))
+        format!(" since {}{by}", zone.clock(at / 1000))
     });
     let state = match (vm["state"].as_str().unwrap_or("unknown"), vm["memorySaved"] == true) {
         ("stopped", true) => format!("asleep{since}, its memory saved"),
@@ -475,7 +480,7 @@ pub(crate) fn render_status(status: &Value) -> String {
     {
         let mut line = crate::sessions::disk_line(total, free);
         if let Some(at) = gateway["vmDisk"]["at"].as_i64() {
-            let _ = write!(line, " (the VM said at {} UTC)", time::hh_mm(at / 1000));
+            let _ = write!(line, " (the VM said at {})", zone.clock(at / 1000));
         }
         let _ = writeln!(out, "  VM's disk   {line}");
     }
@@ -495,11 +500,8 @@ pub(crate) fn render_status(status: &Value) -> String {
     let ssh = ssh_line(text(&status["hosts"]["ssh"]), gateway);
     let _ = writeln!(out, "  SSH         {ssh}");
     if let Some(at) = crate::router::reached(gateway) {
-        let _ = writeln!(
-            out,
-            "              reached from the internet at {} UTC",
-            time::hh_mm(at / 1000)
-        );
+        let _ =
+            writeln!(out, "              reached from the internet at {}", zone.stamp(at / 1000));
     }
     for ban in super::ssh::bans_in(gateway).unwrap_or_default().into_iter().filter(|ban| ban.yours)
     {
@@ -521,7 +523,7 @@ pub(crate) fn render_status(status: &Value) -> String {
     if let Some(awake) = status["awake"]["text"].as_str() {
         let _ = writeln!(out, "  Awake       {awake}");
     }
-    leftover_lines(gateway, &mut out);
+    leftover_lines(gateway, zone, &mut out);
     if let Some(at) = gateway["lastStop"]["at"].as_i64() {
         let _ = writeln!(
             out,
@@ -679,12 +681,12 @@ fn sleeps_today(sleeps: &Value) -> String {
 pub const SLEEP_WRITES_WARN: u64 = 100 * 1024 * 1024 * 1024;
 
 /// A closed terminal's programs that stop at a time, before they do: a line each in `status`.
-fn leftover_lines(gateway: &Value, out: &mut String) {
+fn leftover_lines(gateway: &Value, zone: &crate::zone::Zone, out: &mut String) {
     for left in gateway["idle"]["leftovers"].as_array().into_iter().flatten() {
-        let at = |key: &str| time::hh_mm(left[key].as_i64().unwrap_or_default());
+        let at = |key: &str| zone.clock(left[key].as_i64().unwrap_or_default());
         let _ = writeln!(
             out,
-            "  Leftover    {} (from a Rex terminal closed at {} UTC) stops at {} UTC; in the VM, `devbox awake keep {}` keeps it",
+            "  Leftover    {} (from a Rex terminal closed at {}) stops at {}; in the VM, `devbox awake keep {}` keeps it",
             text_of(&left["name"]),
             at("closed_at"),
             at("stops_at"),
@@ -1351,7 +1353,7 @@ fn outside_checks(
             Some(at) => checks.add(
                 "ssh-public",
                 &title_ssh,
-                Ok(format!("a connection from the internet reached the gateway at {} UTC; {public}:22 does not answer from this server, which is what a router that does not let a host reach its own public address does", time::hh_mm(at / 1000))),
+                Ok(format!("a connection from the internet reached the gateway at {}; {public}:22 does not answer from this server, which is what a router that does not let a host reach its own public address does", crate::zone::Zone::load(system).stamp(at / 1000))),
             ),
             None => checks.skip(
                 "ssh-public",

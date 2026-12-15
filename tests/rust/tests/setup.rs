@@ -2212,3 +2212,24 @@ fn under_an_embedder_status_and_doctor_say_the_route_is_its_own() {
         devbox_tests::read("tests/fixtures/contracts/ssh-host.embedded.json")
     );
 }
+
+/// W of QA pass 3: what was seen working is not "left to you". Once a connection from the internet
+/// reached the gateway, `up` says so with when, in place of the router's steps.
+#[test]
+fn the_router_is_not_left_to_you_once_it_is_seen_working() {
+    let system = dokploy();
+    let mut args = vec!["up"];
+    args.extend(FRESH);
+    args.push("--yes");
+    let (code, out, _) = devbox(&system, &args);
+    assert_eq!(code, ExitCode::SUCCESS, "{out}");
+    devbox_tests::hosts::REACHED_FROM_OUTSIDE.with(|at| at.set(1_789_990_000_000));
+    let (code, out, _) = devbox(&system, &args);
+    devbox_tests::hosts::REACHED_FROM_OUTSIDE.with(|at| at.set(0));
+    assert_eq!(code, ExitCode::SUCCESS, "{out}");
+    assert!(out.contains("ok, seen at "), "{out}");
+    assert!(out.contains(": a connection from the internet reached the gateway's SSH, so the router forwards port 22 to it\n"), "{out}");
+    assert!(out.contains("ok: devbox.example.com leads here, as that connection shows\n"), "{out}");
+    assert!(!out.contains("On your router"), "{out}");
+    assert!(!out.contains("left to you: on your router"), "{out}");
+}

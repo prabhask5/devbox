@@ -207,7 +207,9 @@ pub fn host() -> FakeSystem {
         } else if url.ends_with("/__devbox/health") {
             printed(HEALTH_OK)
         } else if url.ends_with("/__devbox/status") {
-            printed(r#"{"v":1,"version":"3f9c2d1","phase":"idle","vm":"running","idle":{"gatewayIdleMs":240000,"idleMs":0,"limitMs":900000,"vmBusy":["claude on pts/3","node vite"],"vmIdleMs":0},"lastStop":{"at":1789990000000,"reason":"idle","mode":"stateful","ms":4200},"ssh":{"banned":1,"bans":2,"failures":14,"yoursBans":0}}"#)
+            let reached = REACHED_FROM_OUTSIDE.with(std::cell::Cell::get);
+            let reached = if reached > 0 { format!(r#","reachedFromOutside":{reached}"#) } else { String::new() };
+            printed(&format!(r#"{{"v":1,"version":"3f9c2d1","phase":"idle","vm":"running","idle":{{"gatewayIdleMs":240000,"idleMs":0,"limitMs":900000,"vmBusy":["claude on pts/3","node vite"],"vmIdleMs":0}},"lastStop":{{"at":1789990000000,"reason":"idle","mode":"stateful","ms":4200}},"ssh":{{"banned":1,"bans":2,"failures":14,"yoursBans":0{reached}}}}}"#))
         } else if url == "-" {
             // A push to ntfy, whose request is on standard input.
             let config = String::from_utf8_lossy(command.stdin.as_deref().unwrap_or_default()).into_owned();
@@ -336,6 +338,12 @@ pub fn agent(system: &FakeSystem, agent: Agent) -> Arc<Mutex<Agent>> {
     };
     system.incus(|incus| incus.inside = Some(Box::new(program)));
     agent
+}
+
+thread_local! {
+    /// When the gateway's status says a connection from the internet reached it (Unix ms; 0: never),
+    /// for the test on this thread.
+    pub static REACHED_FROM_OUTSIDE: std::cell::Cell<i64> = const { std::cell::Cell::new(0) };
 }
 
 /// The same server with Dokploy: its Traefik watches a directory of dynamic configuration.

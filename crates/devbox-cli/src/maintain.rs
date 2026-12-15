@@ -378,15 +378,17 @@ const NO_PACKAGE_UNDO: &str = "none by devbox: apt keeps no older version; the s
 /// Every installed Debian package and its version.
 fn installed_packages(system: &dyn System) -> std::collections::BTreeMap<String, String> {
     run(system, "dpkg-query", &["-W", "-f=${Package} ${Version}\n"], Duration::from_secs(30))
-        .map(|output| {
-            output
-                .text()
-                .lines()
-                .filter_map(|line| line.split_once(' '))
-                .map(|(name, version)| (name.to_owned(), version.to_owned()))
-                .collect()
-        })
-        .unwrap_or_default()
+        .map_or_else(
+            |_| std::collections::BTreeMap::new(),
+            |output| {
+                output
+                    .text()
+                    .lines()
+                    .filter_map(|line| line.split_once(' '))
+                    .map(|(name, version)| (name.to_owned(), version.to_owned()))
+                    .collect()
+            },
+        )
 }
 
 /// The packages step's line: which were upgraded, from → to.
@@ -613,6 +615,7 @@ fn verify(
 
 /// Runs the maintenance if it is due.
 #[must_use]
+#[allow(clippy::too_many_lines)] // the steps in their order, each a few lines
 pub fn maintain(system: &dyn System, options: &Options) -> Report {
     let started_at = unix_now(system);
     let last = last_run(system, &options.state_dir);
