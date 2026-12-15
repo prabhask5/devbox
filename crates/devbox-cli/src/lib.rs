@@ -813,6 +813,7 @@ fn sync(
             if !json && std::io::IsTerminal::is_terminal(&std::io::stdin()) {
                 let owner = terminal::Owner::new(system);
                 archive_gone(system, &options.code_dir, &results, &owner, stdout);
+                gone_branches(system, &options.code_dir, &results, &owner, stdout);
                 let file = options.state_dir.join(kept::FILE);
                 terminal::finish(&owner, &file, false, stdout, &mut std::io::sink());
             }
@@ -940,6 +941,161 @@ pub fn archive_gone(
                     let _ = writeln!(out, "  ✓ deleted {name}");
                 } else {
                     let _ = writeln!(out, "  {name} stays where it is");
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+/// After a sync at a terminal: each checkout left on a branch GitHub deleted, with work that is not
+/// in the default branch, is asked about once a sync (FF of QA pass 3): pushed back (with a pull
+/// request if wanted), kept in a bundle in `~/archive` and switched to the default branch, deleted
+/// once its name is typed, or left (the default). Each choice is a change in `devbox log`. Public
+/// for its test, as [`archive_gone`].
+#[doc(hidden)]
+pub fn gone_branches(
+    system: &dyn System,
+    code_dir: &std::path::Path,
+    results: &[devbox_sync::RepoResult],
+    terminal: &dyn devbox_core::talk::Terminal,
+    out: &mut dyn Write,
+) {
+    use devbox_core::system::Command as Run;
+    use devbox_core::talk::{self, Change, Place, Question};
+    for result in results {
+        let Some(branch) = devbox_sync::gone_branch(result) else { continue };
+        let name = result.name.trim_start_matches("~/");
+        let dir = code_dir.join(name);
+        let dir_text = dir.display().to_string();
+        let git = |args: &[&str]| {
+            let mut all = vec!["-C", dir_text.as_str()];
+            all.extend_from_slice(args);
+            system.run(&Run::new("git", all)).ok().filter(devbox_core::system::Output::success)
+        };
+        let Some(default) =
+            git(&["symbolic-ref", "--quiet", "--short", "refs/remotes/origin/HEAD"])
+                .map(|output| output.text().trim().trim_start_matches("origin/").to_owned())
+        else {
+            continue;
+        };
+        let ahead = git(&["rev-list", "--count", &format!("{default}..{branch}")])
+            .and_then(|output| output.text().trim().parse::<u64>().ok())
+            .unwrap_or(0);
+        let commits = if ahead == 1 { "1 commit".to_owned() } else { format!("{ahead} commits") };
+        let stamp = unix_now(system);
+        let bundle = home(system).join("archive").join(format!("{name}-{branch}-{stamp}.bundle"));
+        let bundle_text = bundle.display().to_string();
+        let question = Question::yes_no(
+            format!("{name}: the branch {branch} is gone from GitHub"),
+            format!("What becomes of {branch}?"),
+            "it stays as it is, and the next sync asks again.",
+        )
+        .now(format!("{dir_text} is on {branch}, with {commits} that {default} and GitHub do not have."))
+        .yes(format!(
+            "1: {branch} goes back to GitHub, and you are asked whether to open a pull request for it. 2: its commits are kept in {bundle_text} and {name} switches to {default}. 3: {branch} is deleted here, once you type its name, and {name} switches to {default}."
+        ))
+        .undo(format!(
+            "1: `git -C {dir_text} push origin --delete {branch}`. 2: `git -C {dir_text} fetch {bundle_text} {branch}:{branch}` brings it back. 3: none: its commits are gone."
+        ));
+        let options = ["Push it back", "Bundle it and switch", "Delete it", "Leave it"];
+        let before = format!("{branch}, {commits} only here");
+        let change = |why: &str, after: &str, undo: &str| {
+            Change::new(Place::Devbox, format!("~/code/{name}: the branch {branch}"), why)
+                .before(before.clone())
+                .after(after)
+                .undo(undo)
+        };
+        match talk::ask_choice(terminal, &question, &options, 3) {
+            Some(0) => {
+                if git(&["push", "--quiet", "--set-upstream", "origin", branch]).is_none() {
+                    let _ =
+                        writeln!(out, "  ✗ could not push {branch} of {name}: it stays as it is");
+                    continue;
+                }
+                talk::changed(
+                    terminal,
+                    change(
+                        "GitHub had deleted it, and you chose to push it back",
+                        &format!("{branch} on GitHub again"),
+                        &format!("`git -C {dir_text} push origin --delete {branch}`"),
+                    ),
+                );
+                let _ = writeln!(out, "  ✓ pushed {branch} of {name} back to GitHub");
+                let pr = Question::yes_no(
+                    format!("A pull request for {branch}"),
+                    format!("Open a pull request for {branch}?"),
+                    "the branch is on GitHub without one.",
+                )
+                .now(format!("{branch} is on GitHub, with no pull request."))
+                .yes(format!("one opens from {branch} into {default}, titled from its commits."))
+                .undo("closing it on GitHub, or `gh pr close` with its number.");
+                if talk::ask_yes_no(terminal, &pr, false) == Some(true) {
+                    let mut open = Run::new(
+                        "gh",
+                        ["pr", "create", "--fill", "--head", branch, "--base", &default],
+                    );
+                    open.cwd = Some(dir.clone());
+                    match system.run(&open).ok().filter(devbox_core::system::Output::success) {
+                        Some(output) => {
+                            let url =
+                                output.text().lines().last().unwrap_or_default().trim().to_owned();
+                            let _ = writeln!(out, "  ✓ opened {url}");
+                        }
+                        None => {
+                            let _ = writeln!(out, "  ✗ could not open a pull request for {branch}");
+                        }
+                    }
+                }
+            }
+            Some(1) => {
+                let made = system.create_dir_all(&home(system).join("archive"), 0o755).is_ok()
+                    && git(&["bundle", "create", &bundle_text, branch]).is_some()
+                    && git(&["switch", "--quiet", &default]).is_some();
+                if made {
+                    talk::changed(
+                        terminal,
+                        change(
+                            "GitHub had deleted it, and you chose to keep it in a bundle",
+                            &format!("in {bundle_text}; {name} on {default}"),
+                            &format!("`git -C {dir_text} fetch {bundle_text} {branch}:{branch}`"),
+                        ),
+                    );
+                    let _ = writeln!(
+                        out,
+                        "  ✓ kept {branch} of {name} in {bundle_text}, and switched to {default}"
+                    );
+                } else {
+                    let _ = writeln!(
+                        out,
+                        "  ✗ could not keep {branch} of {name} in a bundle: it stays as it is"
+                    );
+                }
+            }
+            Some(2) => {
+                let sure = Question::text(
+                    format!("Delete {branch}"),
+                    format!("Type {branch} to delete it"),
+                    "nothing is deleted.",
+                )
+                .now(format!("{branch} holds {commits} that are nowhere else."))
+                .yes(format!("{branch} typed: it is deleted, and {name} switches to {default}."))
+                .undo("none: its commits are gone.");
+                let deleted = talk::ask_line(terminal, &sure).as_deref() == Some(branch)
+                    && git(&["switch", "--quiet", &default]).is_some()
+                    && git(&["branch", "--quiet", "-D", branch]).is_some();
+                if deleted {
+                    talk::changed(
+                        terminal,
+                        change(
+                            "GitHub had deleted it, and you chose to delete it and typed its name",
+                            &format!("gone; {name} on {default}"),
+                            "none: its commits are gone",
+                        ),
+                    );
+                    let _ = writeln!(out, "  ✓ deleted {branch} of {name}");
+                } else {
+                    let _ = writeln!(out, "  {branch} of {name} stays as it is");
                 }
             }
             _ => {}

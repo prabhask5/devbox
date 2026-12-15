@@ -338,9 +338,7 @@ fn gone_branch(git: Git, name: &str, current: &Branch) -> RepoResult {
         result(
             name,
             SyncStatus::Skipped,
-            format!(
-                "the branch {branch} is gone from GitHub and its work is not in the default branch: left on {branch}, with its commits"
-            ),
+            format!("{}{branch}{}", crate::GONE_BRANCH_BEGINS, crate::GONE_BRANCH_ENDS),
         )
     };
     let Some(default) = default_branch(git) else { return left() };

@@ -213,7 +213,7 @@ fn a_branch_whose_upstream_was_deleted_is_skipped() {
     let before = s.snapshot(&dir);
     let result = s.sync_one("app");
     // Its work is in no other branch: it stays, with its commits.
-    let said = "the branch feature is gone from GitHub and its work is not in the default branch: left on feature, with its commits";
+    let said = "the branch feature is gone from GitHub and its work is not in the default branch: left on it, with its commits";
     assert_eq!((result.status, result.detail), (SyncStatus::Skipped, said.to_owned()));
     assert_eq!(s.snapshot(&dir), before);
 }
@@ -500,4 +500,68 @@ fn a_state_git_stash_cannot_record_is_not_touched() {
     // Once the state is one a stash can carry, the next sync updates.
     s.git(&dir, &["rm", "--quiet", "--cached", "draft.txt"]);
     assert_eq!(s.sync_one("app").status, SyncStatus::Updated);
+}
+
+/// FF of QA pass 3: a branch GitHub deleted with work that is nowhere else is asked about at a
+/// terminal: pushed back, kept in a bundle, deleted once its name is typed, or left. Each choice
+/// that changes something is a change with its undo.
+#[test]
+fn a_gone_branch_with_its_own_work_is_asked_about() {
+    let s = Sandbox::new();
+    let dir = s.repository("app");
+    s.push_upstream("app", "feature", "feature.txt", "x\n");
+    s.git(&dir, &["fetch", "--quiet"]);
+    s.git(&dir, &["checkout", "--quiet", "feature"]);
+    s.git(&s.remote("app"), &["branch", "-D", "feature"]);
+    let result = s.sync_one("app");
+    assert_eq!(devbox_sync::gone_branch(&result), Some("feature"));
+    let ask = |answers: &'static [&'static str]| {
+        let asked = std::cell::RefCell::new(String::new());
+        let next = std::cell::Cell::new(0);
+        let answer = |question: &str, _: bool| {
+            asked.borrow_mut().push_str(question);
+            let n = next.get();
+            next.set(n + 1);
+            Some(answers.get(n).copied().unwrap_or_default().to_owned())
+        };
+        let mut out = Vec::new();
+        devbox_cli::gone_branches(
+            &s.system,
+            &s.code(),
+            std::slice::from_ref(&result),
+            &devbox_core::talk::Answers::new(&answer),
+            &mut out,
+        );
+        (asked.into_inner(), String::from_utf8(out).unwrap())
+    };
+    let before = s.snapshot(&dir);
+    let (question, out) = ask(&[""]);
+    assert!(question.contains("app: the branch feature is gone from GitHub\n"), "{question}");
+    assert!(
+        question.contains("is on feature, with 1 commit that main and GitHub do not"),
+        "{question}"
+    );
+    assert!(
+        question.contains("  4. Leave it (Enter)\nWhat becomes of feature? [4] "),
+        "{question}"
+    );
+    assert_eq!((out.as_str(), s.snapshot(&dir)), ("", before.clone()), "Enter leaves it");
+    let (_, out) = ask(&["3", "feat"]);
+    assert_eq!((out.as_str(), s.snapshot(&dir)), ("  feature of app stays as it is\n", before));
+
+    // Pushed back: the branch is on GitHub again; no pull request when it is not wanted.
+    let (_, out) = ask(&["1", "n"]);
+    assert_eq!(out, "  ✓ pushed feature of app back to GitHub\n");
+    assert_eq!(s.git(&s.remote("app"), &["branch", "--list", "feature"]).trim(), "feature");
+
+    // Kept in a bundle: the checkout is on main, and the bundle holds the branch.
+    let (_, out) = ask(&["2"]);
+    assert!(out.starts_with("  ✓ kept feature of app in "), "{out}");
+    assert_eq!(s.git(&dir, &["branch", "--show-current"]).trim(), "main");
+    let bundle =
+        std::fs::read_dir(s.home().join("archive")).unwrap().next().unwrap().unwrap().path();
+    assert!(
+        s.git(&dir, &["bundle", "list-heads", &bundle.display().to_string()])
+            .contains("refs/heads/feature")
+    );
 }
