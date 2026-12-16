@@ -2364,6 +2364,12 @@ fn the_vm_gets_the_hosts_time_zone_as_a_change() {
     let zone = kept.iter().find(|kept| kept.change.what.contains("time zone")).unwrap();
     assert_eq!(zone.change.transition(), "UTC, as its image came → America/New_York");
     assert_eq!(zone.change.what, "the VM's time zone", "each word once");
+    assert_eq!(
+        zone.change.undo.as_deref(),
+        Some(
+            "none: the VM follows the host's zone; it changes with the host's at the next `devbox up`"
+        )
+    );
     every_change_is_whole(&kept);
 
     let (_, again, _) = devbox(&system, &args);

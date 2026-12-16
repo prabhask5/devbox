@@ -381,6 +381,9 @@ fn undo_of(title: &str, sign: &str, action: &Action, before: &str, program: &str
         "`{program} down`, which takes away what `{program} up` set up on this host, this with it"
     );
     match (sign, title) {
+        ("~", _) if matches!(action, Action::VmZone(_)) => format!(
+            "none: the VM follows the host's zone; it changes with the host's at the next `{program} up`"
+        ),
         (_, "Release") | ("~", "Provision the VM") => match action {
             Action::Release(_) if before.starts_with('v') => {
                 format!("`{program} update --release {before}`")
@@ -400,10 +403,6 @@ fn undo_of(title: &str, sign: &str, action: &Action, before: &str, program: &str
         }
         ("~", "Gateway") => {
             "none: the gateway's unit and the files it owns are what it runs with".to_owned()
-        }
-        ("~", _) if matches!(action, Action::VmZone(_)) => {
-            "none: the VM follows the host's zone; it changes with the host's at the next `up`"
-                .to_owned()
         }
         ("-", "Host shell") => format!("`{program} up --host-shell`"),
         ("-", "Metrics") => {
