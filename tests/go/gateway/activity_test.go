@@ -130,7 +130,8 @@ func TestAPageLoadNobodyMayBeLookingAtDoesNotWakeTheVM(t *testing.T) {
 	// The owner opens it: a wake, and what began it is on record.
 	h.get(codeHost, "/", page, owner, header("Sec-Fetch-Mode", "navigate"), header("Sec-Fetch-User", "?1"))
 	wake := h.wakeDone()
-	if wake.Cause != "the editor ("+codeHost+")" || wake.Reason != "page load "+codeHost {
+	// The cause says how the browser marked it a person's (4AF of QA pass 4).
+	if wake.Cause != "the editor ("+codeHost+", Sec-Fetch-User: ?1, Sec-Fetch-Mode: navigate)" || wake.Reason != "page load "+codeHost {
 		t.Errorf("the wake: cause %q, reason %q", wake.Cause, wake.Reason)
 	}
 }
