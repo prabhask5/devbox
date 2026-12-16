@@ -421,8 +421,8 @@ test("a step past its estimate says a few more seconds, never a count below zero
   const wake = status?.wake;
   const id = wake?.current;
   const current = id ? wake.phases[id] : undefined;
-  if (!status || !wake || !id || !current)
-    throw new Error("the waking fixture has a step under way");
+  if (!status || !wake || !id || id === "maintenance" || !current)
+    throw new Error("the waking fixture has an estimated step under way");
   render(
     <App
       boot={boot}
