@@ -972,7 +972,7 @@ fn metrics_port(front: &Front<'_>, paths: &setup::Paths, yes: bool, out: &mut dy
                 out,
                 "metrics: not installed. With nobody to answer, nothing of it was changed; `devbox doctor --fix` at a terminal asks this:{}{}",
                 question.body(talk::width()),
-                question.prompt_line("[y/N]")
+                question.prompt_line(talk::hint(false))
             );
             false
         }
