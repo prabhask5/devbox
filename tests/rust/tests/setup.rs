@@ -2341,3 +2341,27 @@ fn ntfy_test_only_sends_and_says_so() {
     );
     assert!(!out.contains("devbox-"), "the topic: {out}");
 }
+
+/// 4AC of QA pass 4, on a host set up before it: the gateway pushes no wake, and its setting
+/// goes. The next `up` takes `ntfy.wake` out of `gateway.toml` and says so, as a change.
+#[test]
+fn up_takes_the_old_wake_push_setting_out_of_gateway_toml() {
+    let system = dokploy();
+    let mut args = vec!["up"];
+    args.extend(FRESH);
+    args.push("--yes");
+    let (code, out, err) = devbox(&system, &args);
+    assert_eq!((code, err.as_str()), (ExitCode::SUCCESS, ""), "{out}");
+    let path = "/etc/devbox/gateway.toml";
+    let now = system.text(path).unwrap();
+    assert!(!now.contains("[ntfy]"), "{now}");
+    system.put(path, format!("{now}\n[ntfy]\nwake = \"rex\"\n"));
+    let (code, out, err) = devbox(&system, &args);
+    assert_eq!((code, err.as_str()), (ExitCode::SUCCESS, ""), "{out}");
+    let line = out
+        .lines()
+        .find(|line| line.contains(&format!("replace {path}")))
+        .unwrap_or_else(|| panic!("{out}"));
+    assert!(line.contains("ntfy.wake = \"rex\""), "{line}");
+    assert_eq!(system.text(path).unwrap(), now);
+}
