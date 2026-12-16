@@ -2281,11 +2281,13 @@ fn doctor_names_a_failed_unit_in_the_vm() {
         out.contains("  ! No service in the VM has failed — failed: getty@tty1.service\n      fix: in the VM: `journalctl -u getty@tty1.service -n 30` shows why it failed"),
         "{out}"
     );
-    // The VM devbox installs masks it: it has no screen to log in on.
-    assert!(
-        devbox_tests::read("crates/devbox-core/vm/install.sh")
-            .contains("systemctl mask --now getty@tty1.service")
-    );
+    // The VM devbox installs masks it: it has no screen to log in on. And clears its failed
+    // state, which masking keeps (4W of QA pass 4), in the same script, which a VM set up
+    // before runs again at its next `up`.
+    let script = devbox_tests::read("crates/devbox-core/vm/install.sh");
+    let masked = script.find("systemctl mask --now getty@tty1.service").expect("masked");
+    let reset = script.find("systemctl reset-failed getty@tty1.service").expect("reset");
+    assert!(masked < reset, "the failed state is cleared after the mask");
 }
 
 /// 4X of QA pass 4: the VM's clock reads like the host's. `up` sets the VM's time zone to the
