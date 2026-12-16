@@ -1871,13 +1871,14 @@ fn metrics_check(incus: &Incus, name: &str, key: &str, checks: &mut Checks) {
         return;
     };
     let value = |name: &str| live.get(name).map_or("", String::as_str);
-    let again = || {
-        Fix::say(format!(
-            "on the server: `devbox up --metrics-key '{key}'` installs the agent again"
-        ))
-    };
     let result = if !value("taken").is_empty() {
-        Err((super::vm::metrics_taken(value("taken")), again()))
+        Err((
+            super::vm::metrics_taken(value("taken")),
+            Fix::up(
+                "",
+                "asks at a terminal whether devbox stops what has the port, then installs the agent",
+            ),
+        ))
     } else if value("unit") != "yes" {
         Err((
             "it is not installed in the VM".to_owned(),

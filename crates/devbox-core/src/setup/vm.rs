@@ -374,7 +374,7 @@ pub(crate) fn latest_release(system: &dyn System, repo: &str) -> Result<String, 
         .unwrap_or(Value::Null);
     let Some(releases) = answer.as_array() else {
         return fail(format!(
-            "the releases of {repo} could not be read from GitHub. Check the network, name a release with --release, or give binaries built for the VM with --binaries <dir>."
+            "the releases of {repo} could not be read from GitHub. Check the network, name a release with --release, or give a directory of binaries built for the VM with --binaries."
         ));
     };
     // GitHub lists the newest first.
@@ -388,7 +388,7 @@ pub(crate) fn latest_release(system: &dyn System, repo: &str) -> Result<String, 
     match tag {
         Some(tag) => Ok(tag),
         None => fail(format!(
-            "{repo} has no release of devbox yet. Name one with --release (a pre-release, say), or give binaries built for the VM with --binaries <dir>."
+            "{repo} has no release of devbox yet. Name one with --release (a pre-release, say), or give a directory of binaries built for the VM with --binaries."
         )),
     }
 }
@@ -568,25 +568,194 @@ fn said<'a>(output: &'a ExecOutput, name: &str) -> &'a str {
         .map_or("", str::trim)
 }
 
-/// What has the agent's port in the VM, from the script's `<unit or -> <program> <pid>`, and
-/// what to do about it.
-pub(crate) fn metrics_taken(taken: &str) -> String {
-    let mut words = taken.split_whitespace();
-    let (unit, program, pid) = (
-        words.next().unwrap_or("-"),
-        words.next().unwrap_or("a program"),
-        words.next().unwrap_or("?"),
-    );
-    let port = crate::metrics::PORT;
-    if unit == "-" {
-        format!(
-            "port {port} in the VM is taken by {program} (pid {pid}), which no systemd unit started. Stop it in the VM"
-        )
-    } else {
-        format!(
-            "port {port} in the VM is taken by {unit} ({program}, pid {pid}), which devbox did not install and leaves alone. Remove it in the VM: `sudo systemctl disable --now {unit}`, and a timer that updates it if it has one (`systemctl list-timers`)"
-        )
+/// What has the metrics agent's port in the VM, as the script says it:
+/// `<unit or -> <program> <pid> <timer or ->`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Taken {
+    /// The systemd unit that started it; `None` for a program no unit started.
+    pub unit: Option<String>,
+    /// The program's name.
+    pub program: String,
+    /// Its process id.
+    pub pid: String,
+    /// The timer that starts the unit or one named after it (one that updates it), if any.
+    pub timer: Option<String>,
+}
+
+impl Taken {
+    /// The script's line; `None` when nothing else has the port.
+    #[must_use]
+    pub fn parse(text: &str) -> Option<Self> {
+        let mut words = text.split_whitespace();
+        let unit = words.next()?;
+        let named = |word: Option<&str>| word.filter(|word| *word != "-").map(str::to_owned);
+        Some(Self {
+            unit: named(Some(unit)),
+            program: words.next().unwrap_or("a program").to_owned(),
+            pid: words.next().unwrap_or("?").to_owned(),
+            timer: named(words.next()),
+        })
     }
+
+    /// "beszel-agent.service (beszel-agent, pid 812)", or "beszel-agent (pid 812)".
+    fn who(&self) -> String {
+        match &self.unit {
+            Some(unit) => format!("{unit} ({}, pid {})", self.program, self.pid),
+            None => format!("{} (pid {})", self.program, self.pid),
+        }
+    }
+
+    /// Whether there are two to name: the unit and its timer.
+    fn two(&self) -> bool {
+        self.unit.is_some() && self.timer.is_some()
+    }
+
+    /// "beszel-agent.service and beszel-agent-update.timer", or the unit alone.
+    fn units(&self) -> String {
+        match (&self.unit, &self.timer) {
+            (Some(unit), Some(timer)) => format!("{unit} and {timer}"),
+            (Some(unit), None) => unit.clone(),
+            (None, _) => self.who(),
+        }
+    }
+}
+
+/// What has the agent's port in the VM, from the script's line, and the command that asks what
+/// to do about it (never a command for the owner to type in the VM).
+pub(crate) fn metrics_taken(taken: &str) -> String {
+    let port = crate::metrics::PORT;
+    let Some(taken) = Taken::parse(taken) else {
+        return format!("port {port} in the VM is taken");
+    };
+    if taken.unit.is_none() {
+        return format!(
+            "port {port} in the VM is taken by {}, which no systemd unit started: `devbox doctor --fix` asks whether to stop it",
+            taken.who()
+        );
+    }
+    let timer =
+        taken.timer.as_ref().map_or_else(String::new, |timer| format!(", and {timer} updates it"));
+    format!(
+        "port {port} in the VM is taken by {}, which devbox did not install{timer}: `devbox doctor --fix` asks whether to stop and disable {}",
+        taken.who(),
+        if taken.timer.is_some() { "them" } else { "it" }
+    )
+}
+
+/// The undo of stopping another program on the port: none, and why.
+fn freed_undo(taken: &Taken) -> String {
+    match &taken.unit {
+        Some(_) => format!(
+            "none: devbox puts back nothing of another program's, it only adds and removes its own; {} {} installed, disabled",
+            taken.units(),
+            if taken.two() { "stay" } else { "stays" }
+        ),
+        None => {
+            "none: it was started by hand, outside systemd, and devbox does not know how".to_owned()
+        }
+    }
+}
+
+/// The question `up` puts at a terminal when something else has the agent's port.
+#[must_use]
+pub fn metrics_question(taken: &Taken) -> crate::talk::Question {
+    let port = crate::metrics::PORT;
+    let (now, yes, ask) = match &taken.unit {
+        Some(unit) => (
+            format!(
+                "{} has it{}; devbox did not install {}.",
+                taken.who(),
+                taken
+                    .timer
+                    .as_ref()
+                    .map_or_else(String::new, |timer| format!(", and {timer} updates it")),
+                if taken.timer.is_some() { "them" } else { "it" }
+            ),
+            format!(
+                "devbox stops and disables {} in the VM ({} files stay), then installs its metrics agent on the port.",
+                taken.units(),
+                if taken.two() { "their" } else { "its" }
+            ),
+            format!("Stop {unit} and install devbox's agent?"),
+        ),
+        None => (
+            format!("{} has it, and no systemd unit started it.", taken.who()),
+            format!(
+                "devbox ends {} in the VM, then installs its metrics agent on the port.",
+                taken.who()
+            ),
+            format!("Stop {} and install devbox's agent?", taken.program),
+        ),
+    };
+    crate::talk::Question::yes_no(
+        format!("Port {port} in the VM, which devbox's metrics agent needs"),
+        ask,
+        "the metrics stay off; `devbox doctor` says so, and `devbox doctor --fix` asks again.",
+    )
+    .now(now)
+    .yes(yes)
+    .undo(freed_undo(taken))
+}
+
+/// What stopping it changed, one change per unit, or the process.
+#[must_use]
+pub fn metrics_freed(taken: &Taken) -> Vec<crate::talk::Change> {
+    use crate::talk::{Change, Place};
+    let port = crate::metrics::PORT;
+    let why = format!("it had port {port}, which devbox's metrics agent needs, and you said yes");
+    let undo = freed_undo(taken);
+    let Some(unit) = &taken.unit else {
+        return vec![
+            Change::new(
+                Place::Devbox,
+                format!("{} in the VM, which no unit started", taken.who()),
+                why,
+            )
+            .before("running")
+            .after("ended")
+            .undo(undo),
+        ];
+    };
+    let mut changes = vec![
+        Change::new(
+            Place::Devbox,
+            format!("{unit} in the VM ({}, pid {})", taken.program, taken.pid),
+            &why,
+        )
+        .before(format!("enabled, running on port {port}"))
+        .after("stopped and disabled")
+        .undo(&undo),
+    ];
+    if let Some(timer) = &taken.timer {
+        changes.push(
+            Change::new(
+                Place::Devbox,
+                format!("{timer} in the VM, which updated {unit}"),
+                format!("it would have started {unit} again on port {port}, and you said yes"),
+            )
+            .before("enabled")
+            .after("stopped and disabled")
+            .undo(&undo),
+        );
+    }
+    changes
+}
+
+/// Stops what has the port, as the owner said yes to.
+pub(crate) fn metrics_free(incus: &Incus, instance: &str, taken: &Taken) -> Result<(), SetupError> {
+    let inside = Inside { incus, instance };
+    let unit = taken.unit.as_deref().unwrap_or("-");
+    let timer = taken.timer.as_deref().unwrap_or("-");
+    let ran = metrics_script(&inside, &["free", unit, &taken.pid, timer], Duration::from_secs(60))?;
+    if ran.code != 0 {
+        return fail(format!(
+            "{} could not be stopped in the VM (exit code {}):\n{}",
+            taken.units(),
+            ran.code,
+            tail(&ran)
+        ));
+    }
+    Ok(())
 }
 
 /// Runs the metrics script in the VM as root.
@@ -609,11 +778,11 @@ pub(crate) fn metrics_on(
     system: &dyn System,
     paths: &Paths,
     incus: &Incus,
-    desired: &Desired,
+    instance: &str,
     key: &str,
 ) -> Result<Option<String>, SetupError> {
     use crate::metrics::{PORT, VERSION, checksum};
-    let inside = Inside { incus, instance: &desired.instance };
+    let inside = Inside { incus, instance };
     inside.ready(system)?;
     let (kind, blob) = key.split_once(' ').unwrap_or((key, ""));
     let (amd64, arm64) =
@@ -623,13 +792,12 @@ pub(crate) fn metrics_on(
         &["on", kind, blob, VERSION, amd64, arm64, crate::metrics::UNIT],
         Duration::from_secs(600),
     )?;
-    let again = "run `devbox up` again";
     let (state, why) = match ran.code {
         0 => ("installed", None),
         3 => (
             "blocked",
             Some(format!(
-                "metrics: no agent was installed: {}. Then {again}.",
+                "metrics: no agent was installed: {}.",
                 metrics_taken(said(&ran, "taken"))
             )),
         ),
@@ -660,6 +828,7 @@ pub(crate) fn metrics_on(
             "state": state,
             "version": Some(said(&ran, "version")).filter(|version| !version.is_empty()),
             "why": why.as_deref().map(|why| why.trim_start_matches("metrics: ")),
+            "taken": Some(said(&ran, "taken")).filter(|taken| !taken.is_empty()),
         });
     })?;
     Ok(why)

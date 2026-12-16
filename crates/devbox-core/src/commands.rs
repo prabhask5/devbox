@@ -896,13 +896,87 @@ fn up_here(
     // everything is in place even when the public path does not answer yet: the embedder's part
     // (a DNS record, a monitor) is done first, then the failure is reported
     let theirs = extras.applied(&report, out).map_err(|why| Failed::of("up", why))?;
+    let freed = metrics_port(front, &options.paths, flags.yes, out);
     if let Some(why) = &report.unverified {
         return Err(Failed { message: format!("devbox up stopped: {why}"), after_steps: true });
     }
     if first && report.outcome == setup::Outcome::Applied {
         welcome(front, &options.paths, flags.yes, out);
     }
-    Ok(Done { code: 0, changed: report.changes > 0 || theirs })
+    Ok(Done { code: 0, changed: report.changes > 0 || theirs || freed })
+}
+
+/// Something else on the metrics agent's port in the VM, which kept `up` from installing it:
+/// at a terminal, the owner is asked whether devbox stops it (and the timer that updates it) and
+/// installs its agent; with `--yes` or nobody to answer, what would be asked is said, with the
+/// command that asks it. True when something changed.
+fn metrics_port(front: &Front<'_>, paths: &setup::Paths, yes: bool, out: &mut dyn Write) -> bool {
+    let Some(taken) = setup::metrics_blocked(front.system, paths) else { return false };
+    let mut question = setup::metrics_question(&taken);
+    question.no = retyped_text(&question.no, front.program);
+    let answer = if yes { None } else { talk::ask_yes_no(front.terminal, &question, false) };
+    match answer {
+        Some(true) => {
+            let freeing = ui::current().task("Freeing the metrics agent's port in the VM");
+            let freed = setup::metrics_free(front.system, paths, &taken);
+            freeing.end(freed.is_ok(), "failed");
+            match freed {
+                Ok(still) => {
+                    for change in setup::metrics_freed(&taken) {
+                        talk::changed(front.terminal, change);
+                    }
+                    if still.is_none() {
+                        talk::changed(
+                            front.terminal,
+                            talk::Change::new(
+                                talk::Place::Devbox,
+                                format!(
+                                    "metrics: Beszel's agent {} as devbox-metrics.service, on port {}",
+                                    crate::metrics::VERSION,
+                                    crate::metrics::PORT
+                                ),
+                                "its port is free now, and the host config gives the hub's key",
+                            )
+                            .before("not installed: the port was taken")
+                            .after("installed, running")
+                            .undo(format!("`{} up --no-metrics`", front.program)),
+                        );
+                    }
+                    let _ = match still {
+                        None => writeln!(
+                            out,
+                            "  ✓ metrics: Beszel's agent {} runs in the VM on port {}",
+                            crate::metrics::VERSION,
+                            crate::metrics::PORT
+                        ),
+                        Some(why) => writeln!(out, "  {why}"),
+                    };
+                    true
+                }
+                Err(why) => {
+                    let _ = writeln!(out, "  ✗ metrics: {why}");
+                    false
+                }
+            }
+        }
+        Some(false) => {
+            let _ = writeln!(
+                out,
+                "metrics: not installed; the port stays as it is. `devbox doctor` says so, and `devbox doctor --fix` asks again."
+            );
+            false
+        }
+        None => {
+            // Said, not asked: `--yes` never answers a question about another program's.
+            let _ = writeln!(
+                out,
+                "metrics: not installed. With nobody to answer, nothing of it was changed; `devbox doctor --fix` at a terminal asks this:{}{}",
+                question.body(talk::width()),
+                question.prompt_line("[y/N]")
+            );
+            false
+        }
+    }
 }
 
 /// What the host shell needs from a person: turned on without a key that may use it, the key

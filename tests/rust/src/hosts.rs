@@ -263,7 +263,7 @@ pub const OTHER_HUB_KEY: &str =
 /// The metrics agent in the pretend VM: what is there, and how the next install goes.
 #[derive(Clone, Debug, Default)]
 pub struct Agent {
-    /// What else has the agent's port, as the script says it: `<unit> <program> <pid>`.
+    /// What else has the agent's port, as the script says it: `<unit> <program> <pid> [<timer>]`.
     pub taken: Option<&'static str>,
     /// GitHub cannot be reached.
     pub no_download: bool,
@@ -275,8 +275,10 @@ pub struct Agent {
     pub version: Option<String>,
     /// Whether the service runs.
     pub active: bool,
-    /// How the script was called: `on`, `off`, `state`.
+    /// How the script was called: `on`, `off`, `state`, `free`.
     pub calls: Vec<String>,
+    /// What `free` was given: `<unit or -> <pid> <timer or ->`.
+    pub freed: Option<String>,
 }
 
 /// Gives the VM of `system` a stand-in for `vm/metrics/metrics.sh`, which answers as the script
@@ -312,6 +314,12 @@ pub fn agent(system: &FakeSystem, agent: Agent) -> Arc<Mutex<Agent>> {
                     let said = format!("version={version}\nbanner=SSH-2.0-beszel_{version}\n");
                     (0, said, String::new())
                 }
+            }
+            "free" => {
+                assert_eq!(command.len(), 8, "free <unit> <pid> <timer>");
+                agent.freed = Some(command[5..8].join(" "));
+                agent.taken = None;
+                (0, "freed=yes\n".to_owned(), String::new())
             }
             "off" => {
                 (agent.key, agent.version, agent.active) = (None, None, false);

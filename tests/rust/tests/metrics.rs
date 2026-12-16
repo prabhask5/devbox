@@ -177,7 +177,7 @@ fn a_key_that_is_not_one_ed25519_public_key_is_refused_with_the_reason() {
     let error = devbox_core::config::host("devbox.toml", &config).unwrap_err().to_string();
     assert_eq!(
         error,
-        "devbox.toml: metrics.key: expected one ed25519 public key, as `ssh-ed25519 <key>` without a comment; set it with `devbox up --metrics-key`"
+        "devbox.toml: metrics.key: expected one ed25519 public key, as `ssh-ed25519 AAAA…` without a comment; set it with `devbox up --metrics-key`"
     );
 }
 
@@ -197,8 +197,16 @@ fn a_rebuilt_vm_gets_the_agent_back() {
 #[test]
 fn something_else_on_the_port_is_named_and_left_alone_and_up_goes_on() {
     let (system, vm, out) = host(Agent { taken: Some(HAND_MADE), ..Agent::default() });
-    let said = "    metrics: no agent was installed: port 45876 in the VM is taken by beszel-agent.service (beszel-agent, pid 812), which devbox did not install and leaves alone. Remove it in the VM: `sudo systemctl disable --now beszel-agent.service`, and a timer that updates it if it has one (`systemctl list-timers`). Then run `devbox up` again.\n";
+    let said = "    metrics: no agent was installed: port 45876 in the VM is taken by beszel-agent.service (beszel-agent, pid 812), which devbox did not install: `devbox doctor --fix` asks whether to stop and disable it.\n";
     assert!(out.contains(said), "{out}");
+    // `--yes` answers no question about another program's: what would be asked is said, with
+    // the command that asks it, and nothing of it is changed.
+    assert!(out.contains("metrics: not installed. With nobody to answer, nothing of it was changed; `devbox doctor --fix` at a terminal asks this:\n"), "{out}");
+    let words = out.split_whitespace().collect::<Vec<_>>().join(" ");
+    assert!(words.contains("Port 45876 in the VM, which devbox's metrics agent needs Now: beszel-agent.service (beszel-agent, pid 812) has it; devbox did not install it. If yes: devbox stops and disables beszel-agent.service in the VM (its files stay), then installs its metrics agent on the port. If no: the metrics stay off; `devbox doctor` says so, and `devbox doctor --fix` asks again. Undo: none: devbox puts back nothing of another program's, it only adds and removes its own; beszel-agent.service stays installed, disabled"), "{out}");
+    assert!(out.contains("Stop beszel-agent.service and install devbox's agent? [y/N]"), "{out}");
+    assert!(!out.contains("sudo"), "{out}");
+    assert_eq!(vm.lock().unwrap().freed, None);
     // The rest of `up` went on, and the key is kept for when the port is free.
     assert!(out.contains("\nDone.\n"), "{out}");
     assert_eq!(metrics::configured(&system, &Paths::default()).as_deref(), Some(HUB_KEY));
@@ -388,4 +396,95 @@ fn a_release_from_before_the_agent_is_named_and_a_key_it_dropped_comes_back() {
     // With the newer release installed, a key given says nothing of the release.
     let out = ok(&system, &["up", "--yes", "--metrics-key", HUB_KEY]);
     assert!(out.starts_with(" 1. Preflight\n"), "{out}");
+}
+
+/// The terminal, as `devbox` asks on it: each question answered by the first answer whose key it
+/// contains; one nobody answers ends like an empty line.
+fn terminal(system: &FakeSystem, answers: &'static [(&'static str, &'static str)]) {
+    system.program("sh", move |command| {
+        let script = command.args.get(1)?;
+        if !script.contains("/dev/tty") {
+            return None;
+        }
+        let question = command.args.last()?;
+        let answer =
+            answers.iter().find(|(key, _)| question.contains(key)).map_or("", |(_, answer)| answer);
+        printed(answer)
+    });
+}
+
+/// Another unit on the agent's port, with a timer that updates it: `doctor` names it and the
+/// command that asks, `doctor --fix` at a terminal asks, and a yes stops and disables both, as
+/// changes whose undo is none and why, then installs devbox's agent. A no changes nothing.
+#[test]
+fn another_unit_on_the_port_is_stopped_once_the_owner_says_yes() {
+    const WITH_TIMER: &str = "beszel-agent.service beszel-agent 812 beszel-agent-update.timer";
+    let (system, vm, out) = host(Agent { taken: Some(WITH_TIMER), ..Agent::default() });
+    assert!(out.contains("port 45876 in the VM is taken by beszel-agent.service (beszel-agent, pid 812), which devbox did not install, and beszel-agent-update.timer updates it: `devbox doctor --fix` asks whether to stop and disable them.\n"), "{out}");
+
+    // doctor says what has the port and the command that asks; never a command to type in the VM.
+    let (_, doctor, _) = devbox(&system, &["doctor"]);
+    assert!(doctor.contains("beszel-agent-update.timer updates it"), "{doctor}");
+    assert!(doctor.contains("`devbox up` asks at a terminal whether devbox stops what has the port, then installs the agent"), "{doctor}");
+    let metrics = doctor
+        .lines()
+        .skip_while(|line| !line.contains("The metrics agent"))
+        .take(2)
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(!metrics.contains("sudo") && !metrics.contains("systemctl"), "{metrics}");
+
+    // No: nothing of it changes, and it is said where it is asked again.
+    terminal(&system, &[("Apply?", "y"), ("Stop beszel-agent.service", "n")]);
+    let (_, out, _) = devbox(&system, &["doctor", "--fix"]);
+    assert!(out.contains("metrics: not installed; the port stays as it is. `devbox doctor` says so, and `devbox doctor --fix` asks again.\n"), "{out}");
+    assert_eq!(vm.lock().unwrap().freed, None);
+    assert_eq!(record(&system)["metrics"]["state"], "blocked");
+
+    // Yes: both stopped and disabled, then devbox's agent installed.
+    terminal(&system, &[("Apply?", "y"), ("Stop beszel-agent.service", "y")]);
+    let (_, out, _) = devbox(&system, &["doctor", "--fix"]);
+    assert_eq!(
+        vm.lock().unwrap().freed.as_deref(),
+        Some("beszel-agent.service 812 beszel-agent-update.timer")
+    );
+    assert!(
+        out.contains(&format!(
+            "  ✓ metrics: Beszel's agent {} runs in the VM on port 45876\n",
+            metrics::VERSION
+        )),
+        "{out}"
+    );
+    assert_eq!(record(&system)["metrics"]["state"], "installed");
+    assert_eq!(vm.lock().unwrap().key.as_deref(), Some(HUB_KEY));
+    let kept =
+        devbox_core::kept::read(&system, std::path::Path::new("/var/lib/devbox/changes.jsonl"));
+    let undo = "none: devbox puts back nothing of another program's, it only adds and removes its own; beszel-agent.service and beszel-agent-update.timer stay installed, disabled";
+    let unit = kept
+        .iter()
+        .map(|kept| &kept.change)
+        .find(|change| change.what == "beszel-agent.service in the VM (beszel-agent, pid 812)")
+        .unwrap();
+    assert_eq!(unit.transition(), "enabled, running on port 45876 → stopped and disabled");
+    assert_eq!(unit.undo.as_deref(), Some(undo));
+    let timer = kept
+        .iter()
+        .map(|kept| &kept.change)
+        .find(|change| {
+            change.what == "beszel-agent-update.timer in the VM, which updated beszel-agent.service"
+        })
+        .unwrap();
+    assert_eq!(timer.transition(), "enabled → stopped and disabled");
+    assert_eq!(timer.undo.as_deref(), Some(undo));
+    let installed = kept
+        .iter()
+        .map(|kept| &kept.change)
+        .find(|change| change.what.starts_with("metrics: Beszel's agent"))
+        .unwrap();
+    assert_eq!(installed.transition(), "not installed: the port was taken → installed, running");
+    assert_eq!(installed.undo.as_deref(), Some("`devbox up --no-metrics`"));
+
+    // Nothing is asked again.
+    let out = ok(&system, &["up", "--yes"]);
+    assert!(!out.contains("45876 in the VM is taken"), "{out}");
 }

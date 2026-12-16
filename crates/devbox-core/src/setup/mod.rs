@@ -37,6 +37,7 @@ mod vm;
 /// A value as one word of a shell command, for an undo the owner pastes.
 pub(crate) use steps::PRE_UP;
 pub(crate) use vm::quoted;
+pub use vm::{Taken, metrics_freed, metrics_question};
 
 pub use down::{DownOptions, DownReport, down};
 pub use inspect::{DoctorReport, StatusOptions, StatusReport, doctor, run_fix, status};
@@ -939,7 +940,7 @@ fn apply(
                 // what keeps it from being installed (a taken port, no download) is said, and
                 // does not stop the rest
                 Action::Metrics(Some(key)) => {
-                    vm::metrics_on(system, paths, &incus, &plan.desired, key)
+                    vm::metrics_on(system, paths, &incus, &plan.desired.instance, key)
                         .map(|note| note.iter().for_each(|note| progress(&format!("    {note}"))))
                 }
                 Action::Metrics(None) => vm::metrics_off(system, paths, &incus, &plan.desired),
@@ -973,7 +974,7 @@ fn apply(
                 }
             };
             done?;
-            if counts(action) {
+            if counts(action) && !metrics_blocked_now(system, paths, action) {
                 changed(change_of(
                     step,
                     action,
@@ -988,6 +989,13 @@ fn apply(
         }
     }
     Ok(unverified)
+}
+
+/// A port something else has kept the agent from being installed, and nothing of it was made:
+/// no change to keep.
+fn metrics_blocked_now(system: &dyn System, paths: &Paths, action: &Action) -> bool {
+    matches!(action, Action::Metrics(Some(_)))
+        && vm::remembered(system, paths)["metrics"]["state"] == "blocked"
 }
 
 fn write(system: &dyn System, path: &Path, content: &[u8], mode: u32) -> Result<(), SetupError> {
@@ -1323,4 +1331,40 @@ pub(crate) fn now(system: &dyn System) -> i64 {
         .now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |since| i64::try_from(since.as_secs()).unwrap_or(0))
+}
+
+/// What has the metrics agent's port in the VM, when that kept the last `up` from installing the
+/// agent; `None` otherwise.
+#[must_use]
+pub fn metrics_blocked(system: &dyn System, paths: &Paths) -> Option<Taken> {
+    let record = vm::remembered(system, paths);
+    if record["metrics"]["state"] != "blocked" {
+        return None;
+    }
+    record["metrics"]["taken"].as_str().and_then(Taken::parse)
+}
+
+/// Stops what has the metrics agent's port, as the owner said yes to, then installs the agent:
+/// what kept it from being installed, as `up` says it, or `None` once it is.
+///
+/// # Errors
+///
+/// When it could not be stopped, or the VM could not be asked.
+pub fn metrics_free(
+    system: &dyn System,
+    paths: &Paths,
+    taken: &Taken,
+) -> Result<Option<String>, SetupError> {
+    let Some(config) = existing_config(system, paths) else { return not_set_up_yet(paths) };
+    let instance = config["instance"].as_str().unwrap_or("devbox").to_owned();
+    let Some(key) = config["metrics"]["key"].as_str().map(str::to_owned) else {
+        return Ok(Some("metrics: no hub's key is set".to_owned()));
+    };
+    let incus = Incus::new(system, &paths.incus_socket);
+    vm::metrics_free(&incus, &instance, taken)?;
+    vm::metrics_on(system, paths, &incus, &instance, &key)
+}
+
+fn not_set_up_yet<T>(paths: &Paths) -> Result<T, SetupError> {
+    fail(format!("{} is not there: this host is not set up", paths.config().display()))
 }
