@@ -62,6 +62,17 @@ impl Due {
         )
     }
 
+    /// What `clean` says once it stopped it (6b of QA pass 4: "stopped container … stops at …").
+    #[must_use]
+    pub fn stopped(&self, zone: &Zone, now: u64) -> String {
+        format!(
+            "{}{} stopped (from a Rex terminal closed at {})",
+            self.name,
+            with_containers(&self.containers),
+            zone.near(i64::try_from(self.closed_at).unwrap_or(0), i64::try_from(now).unwrap_or(0))
+        )
+    }
+
     fn json(&self) -> Value {
         let mut value = json!({"id": self.id, "name": self.name, "closed_at": self.closed_at, "stops_at": self.stops_at});
         if !self.containers.is_empty() {

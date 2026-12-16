@@ -188,7 +188,7 @@ impl CleanReport {
                 "lingering" => {
                     let _ = writeln!(
                         out,
-                        "terminal {short}{place}: closed, but something started from it still runs (devbox awake names it); holds {}",
+                        "terminal {short}{place}: closed, with something it started still running; holds {}",
                         gib(session.holds)
                     );
                 }

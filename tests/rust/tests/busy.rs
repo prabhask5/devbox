@@ -1253,7 +1253,7 @@ fn a_closed_terminals_lone_container_stops_after_a_day_and_can_be_kept() {
 
     system.set_now(UNIX_EPOCH + Duration::from_secs(now + 23 * 3600));
     let out = clean(&system);
-    assert!(out.contains("stopped container qa-leftover (from a Rex terminal closed at"), "{out}");
+    assert!(out.contains("container qa-leftover stopped (from a Rex terminal closed at"), "{out}");
     assert_eq!(stops(&system), ["stop qa-leftover"]);
 
     let system = setup(now);
@@ -1296,7 +1296,7 @@ fn a_closed_terminals_leftover_stops_after_a_day() {
     system.set_now(UNIX_EPOCH + Duration::from_secs(now + 3600));
     let out = clean(&system);
     assert!(
-        out.contains("stopped node qa-session (from a Rex terminal closed at yesterday 14:46 UTC)"),
+        out.contains("node qa-session stopped (from a Rex terminal closed at yesterday 14:46 UTC)"),
         "{out}"
     );
     assert_eq!(killed(&system)[0], "-TERM 3000");
@@ -1545,7 +1545,10 @@ fn a_closed_terminals_container_is_named_and_can_stop_now() {
         })
     });
     let said = "node qa-session and its container atlas-db-1 (from a Rex terminal closed at 12:46 UTC) stops at tomorrow 12:46 UTC; `devbox awake keep 3000-30000` keeps it";
-    assert!(clean(&system).contains(said), "{}", clean(&system));
+    let out = clean(&system);
+    assert!(out.contains(said), "{out}");
+    // 6b of QA pass 4: what still runs is named once, by the line above.
+    assert!(!out.contains("devbox awake names it"), "{out}");
     let (_, out) = awake(&system, &[]);
     assert!(out.contains(&format!("Left by closed terminals:\n  {said}\n")), "{out}");
 
@@ -1561,9 +1564,9 @@ fn a_closed_terminals_container_is_named_and_can_stop_now() {
     );
     assert_eq!(killed(&system)[0], "-TERM 3000");
     assert!(
-        String::from_utf8(out)
-            .unwrap()
-            .starts_with("stopped node qa-session and its container atlas-db-1")
+        String::from_utf8(out).unwrap().starts_with(
+            "node qa-session and its container atlas-db-1 stopped (from a Rex terminal"
+        )
     );
 }
 
