@@ -551,7 +551,10 @@ fn the_unattended_up_leaves_an_agent_the_owner_installed_alone() {
 
     // moi's `up` with the hub's key.
     let out = up(&system, &["--metrics-key", HUB_KEY]);
-    assert!(out.contains("    metrics: no agent was installed: port 45876 in the VM is taken by beszel-agent.service (beszel-agent, pid 812), which devbox did not install and leaves alone."), "{out}");
+    assert!(out.contains("    metrics: no agent was installed: port 45876 in the VM is taken by beszel-agent.service (beszel-agent, pid 812), which devbox did not install: `devbox doctor --fix` asks whether to stop and disable it."), "{out}");
+    // Nobody is there to answer: what would be asked is said, and nothing of it is stopped.
+    assert!(out.contains("metrics: not installed. With nobody to answer, nothing of it was changed; `devbox doctor --fix` at a terminal asks this:"), "{out}");
+    assert_eq!(vm.lock().unwrap().freed, None);
     assert!(out.contains("\nDone.\n"), "{out}");
     let seen = vm.lock().unwrap().clone();
     assert_eq!((seen.calls, seen.key), (vec!["on".to_owned()], None));
