@@ -731,7 +731,7 @@ func TestAProgramInARexTerminalAndAnAgentAtWorkStillKeepTheVMAwake(t *testing.T)
 	r.set(readContract(t, "busy.idle.json"), 0)
 	h.checked(r)
 	h.advance(16 * time.Minute)
-	h.checked(r)
+	// No count of checks here: the sleep may begin at the first one, and a sleep asks nothing.
 	eventually(t, "the sleep once nothing runs", h.asleep)
 }
 
