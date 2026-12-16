@@ -357,7 +357,11 @@ fn an_interrupted_session_with_a_server_still_running_is_left_until_the_server_e
     let outcome = session(&report, ONE);
     assert_eq!(outcome.state, "lingering", "a session is never stopped");
     assert!(outcome.removed.is_empty() && outcome.holds > 0, "{outcome:?}");
-    assert!(report.worth_saying() && report.human().contains("with something it started still running"), "{}", report.human());
+    assert!(
+        report.worth_saying() && report.human().contains("with something it started still running"),
+        "{}",
+        report.human()
+    );
     assert!(!vm.calls().contains("docker rm"), "{}", vm.calls());
     // The server ends: the next run cleans.
     vm.populated(ONE, false);

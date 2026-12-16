@@ -472,9 +472,12 @@ fn the_unattended_up_after_an_update_leaves_a_v2_12_0_host_as_that_release_reads
     }
     // The configs: the keys v2.12.0 wrote, and no other; only the release's path in the VM moved,
     // and the sleep's times, which were the old defaults that every `up` wrote down: the new
-    // ones take their place (5 minutes idle, 10 awake after a wake).
+    // ones take their place (5 minutes idle, 10 awake after a wake). The wake push's `[ntfy]`
+    // table is taken out (4AC of QA pass 4): v2.12.0's gateway reads a file without it, as its
+    // default.
     let lines = |text: &str| -> Vec<String> {
-        text.lines()
+        text.replace("[ntfy]\nwake = \"rex\"\n\n", "")
+            .lines()
             .filter(|line| !line.starts_with("devbox = "))
             .map(|line| match line {
                 "idle = \"15m\"" => "idle = \"5m\"".to_owned(),
