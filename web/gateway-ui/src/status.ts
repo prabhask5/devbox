@@ -58,7 +58,7 @@ export interface GatewayStatus {
 }
 
 /** A sleep under way: what it does now. */
-export interface SleepProgress {
+interface SleepProgress {
   /** When it began (Unix time, ms). */
   began: number;
   /** `you` when the owner asked for it. */

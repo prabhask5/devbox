@@ -62,12 +62,12 @@ const CLOCK = new Intl.DateTimeFormat(undefined, {
 });
 
 /** Hours and minutes in this device's zone, with the zone: "20:35 EST", as devbox says times. */
-export function clock(ms: number): string {
+function clock(ms: number): string {
   return CLOCK.format(new Date(ms));
 }
 
 /** A sleep under way, in words, at `now` (server time, ms). */
-export function sleepStep(status: GatewayStatus, now: number): string {
+function sleepStep(status: GatewayStatus, now: number): string {
   const sleeping = status.sleeping;
   if (!sleeping) return "Saving its memory.";
   const took = seconds(Math.max(0, now - sleeping.stepBegan));
