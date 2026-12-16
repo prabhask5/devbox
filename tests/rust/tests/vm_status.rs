@@ -223,3 +223,91 @@ fn in_the_vm_a_sleep_under_way_is_said_until_it_is_over() {
     let _ = run(&["devbox", "busy", "--json"]);
     assert!(!run(&["devbox", "awake"]).contains("going to sleep"));
 }
+
+/// 4N of QA pass 4: in the VM, `devbox archive` lists `~/archive` (a repository GitHub no longer
+/// has, a branch kept in a bundle) and the dotfiles' archives, with each one's undo; status
+/// shows its size; `archive clean --older-than` removes only what is older, once `delete` is
+/// typed, and each removal is in `devbox log`.
+#[test]
+fn the_vms_archive_is_listed_and_emptied_once_delete_is_typed() {
+    let system = vm();
+    let home = "/home/dev";
+    system.put(&format!("{home}/archive/old-app/.git/HEAD"), "ref: refs/heads/main\n");
+    system.put(&format!("{home}/archive/feed-fix-1789000000.bundle"), "FAKE");
+    system.put(&format!("{home}/.local/state/devbox/dotfiles-kept/1780000000.tar.gz"), "FAKE");
+    system.program("du", |_: &Command| {
+        Some(Output { code: Some(0), stdout: b"2097152\t.\n".to_vec(), ..Output::default() })
+    });
+    // The repository was archived on 2026-09-21; the clock says 2026-09-21 too.
+    system.program("stat", |_: &Command| {
+        Some(Output { code: Some(0), stdout: b"1790000000\n".to_vec(), ..Output::default() })
+    });
+    system.prints("rm", "");
+    let answers = std::sync::Arc::new(std::sync::Mutex::new(vec!["delete"]));
+    let left = std::sync::Arc::clone(&answers);
+    system.program("sh", move |c: &Command| {
+        c.args.iter().any(|a| a.contains("/dev/tty")).then(|| Output {
+            code: Some(0),
+            stdout: left.lock().unwrap().pop().unwrap_or_default().as_bytes().to_vec(),
+            ..Output::default()
+        })
+    });
+    let run = |args: &[&str]| {
+        let (mut out, mut err) = (Vec::new(), Vec::new());
+        let code = devbox_cli::run_on(
+            &system,
+            std::iter::once("devbox").chain(args.iter().copied()),
+            &mut out,
+            &mut err,
+        );
+        assert_eq!(code, ExitCode::SUCCESS, "{}", String::from_utf8_lossy(&err));
+        String::from_utf8(out).unwrap()
+    };
+
+    let out = run(&["archive"]);
+    for said in [
+        "The archive holds 6 MiB in 3 things:",
+        "A repository GitHub no longer has:\n  /home/dev/archive/old-app (2 MiB, ",
+        "needed by `devbox sync --restore old-app`",
+        "A branch GitHub deleted, kept in a bundle:\n  /home/dev/archive/feed-fix-1789000000.bundle (2 MiB, ",
+        "needed by bringing them back: `tar -xzf /home/dev/.local/state/devbox/dotfiles-kept/1780000000.tar.gz -C ~/dotfiles`",
+    ] {
+        assert!(out.contains(said), "{said:?} is not in:\n{out}");
+    }
+    assert!(!out.contains(" UTC"), "local times: {out}");
+    assert!(
+        status(&system).contains("  archive       6 MiB in 3 things (`devbox archive` lists them, `devbox archive clean` empties it)"),
+        "{}",
+        status(&system)
+    );
+    let json: serde_json::Value = serde_json::from_str(&run(&["archive", "--json"])).unwrap();
+    assert_eq!(json["total_bytes"], 3 * 2_097_152);
+
+    // Older than 30 days: the bundle (2026-09-10) and the dotfiles' archive (2026-05-28).
+    let out = run(&["archive", "clean", "--older-than", "10d"]);
+    assert!(
+        out.starts_with("To remove from the archive kept more than 10 days ago, 4 MiB:\n"),
+        "{out}"
+    );
+    assert!(out.contains("\n✓ removed 2 of 2 from the archive, freeing 4 MiB\n"), "{out}");
+    let removed: Vec<String> = system
+        .ran()
+        .iter()
+        .filter(|c| c.program == "rm")
+        .map(|c| c.args.last().unwrap().clone())
+        .collect();
+    assert_eq!(
+        removed,
+        [
+            "/home/dev/archive/feed-fix-1789000000.bundle",
+            "/home/dev/.local/state/devbox/dotfiles-kept/1780000000.tar.gz"
+        ]
+    );
+    let kept = devbox_core::kept::read(
+        &system,
+        std::path::Path::new("/home/dev/.local/state/devbox/changes.jsonl"),
+    );
+    assert_eq!(kept.len(), 2, "{kept:?}");
+    assert_eq!(kept[0].change.what, "the archive: /home/dev/archive/feed-fix-1789000000.bundle");
+    assert_eq!(kept[0].change.by, "devbox archive clean");
+}

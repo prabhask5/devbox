@@ -135,6 +135,14 @@ enum Command {
         #[arg(long, global = true)]
         json: bool,
     },
+    /// What devbox kept before it removed or replaced something, and emptying it
+    Archive {
+        #[command(subcommand)]
+        action: Option<ArchiveCommand>,
+        /// Print it as JSON
+        #[arg(long)]
+        json: bool,
+    },
     /// Rotate the password that wakes the VM
     Password {
         /// Which password to rotate
@@ -322,6 +330,40 @@ enum NtfyCommand {
     Test,
     /// Make a new topic, for when the old one got out
     Rotate,
+}
+
+#[derive(Subcommand)]
+enum ArchiveCommand {
+    /// Remove what it holds for good, once you type delete
+    Clean {
+        /// Only what was kept longer ago than this: 30d, 12h, 2w
+        #[arg(long, value_name = "AGE", value_parser = older_than)]
+        older_than: Option<u64>,
+        /// Show what would go, and remove nothing
+        #[arg(long)]
+        dry_run: bool,
+    },
+}
+
+/// `--older-than`'s value, in seconds.
+fn older_than(text: &str) -> Result<u64, String> {
+    devbox_core::archive::age(text).ok_or_else(|| {
+        format!("{text} is not an age: a number of hours, days or weeks, as 12h, 30d or 2w")
+    })
+}
+
+impl ArchiveCommand {
+    fn asked(action: Option<&Self>) -> devbox_core::commands::Archive {
+        match action {
+            None => devbox_core::commands::Archive::List,
+            Some(Self::Clean { older_than, dry_run }) => {
+                devbox_core::commands::Archive::Clean(devbox_core::archive::Clean {
+                    older_than: *older_than,
+                    dry_run: *dry_run,
+                })
+            }
+        }
+    }
 }
 
 #[derive(Subcommand)]
@@ -599,6 +641,8 @@ impl Command {
             Self::Ssh { command: SshCommand::Unban { .. } } => "ssh unban",
             Self::Doctor { fix: true, .. } => "doctor --fix",
             Self::Sleep { .. } => "sleep",
+            Self::Archive { action: Some(ArchiveCommand::Clean { .. }), .. } => "archive clean",
+            Self::Archive { .. } => "archive",
             _ => "",
         };
         if words.is_empty() { "devbox".to_owned() } else { format!("devbox {words}") }
@@ -645,6 +689,7 @@ impl Command {
             // `sleep`, after its question.
             Self::Ssh { .. }
             | Self::Sleep { .. }
+            | Self::Archive { .. }
             | Self::Pair { .. }
             | Self::Password { .. }
             | Self::Sync { .. }
@@ -1074,6 +1119,43 @@ fn in_vm(system: &dyn System) -> bool {
         && !system.exists(&Paths::from_env(system).etc.join("devbox.toml"))
 }
 
+/// `devbox archive` in the VM: `~/archive` and the dotfiles' archives; `archive clean` empties
+/// it once `delete` is typed, each removal a change in `devbox log`.
+fn vm_archive(
+    system: &dyn System,
+    what: commands::Archive,
+    json: bool,
+    stdout: &mut dyn Write,
+    stderr: &mut dyn Write,
+) -> ExitCode {
+    let entries = devbox_core::archive::in_vm(system, &home(system));
+    match what {
+        commands::Archive::List if json => {
+            let _ = writeln!(stdout, "{:#}", devbox_core::archive::json(&entries));
+        }
+        commands::Archive::List => {
+            let zone = devbox_core::zone::Zone::load(system);
+            let now = devbox_core::time::now_secs(system);
+            let _ =
+                write!(stdout, "{}", devbox_core::archive::list(&entries, &zone, now, "devbox"));
+        }
+        commands::Archive::Clean(asked) => {
+            let owner = terminal::Owner::new(system);
+            devbox_core::archive::clean(
+                system,
+                &entries,
+                asked,
+                (devbox_core::talk::Place::Devbox, "devbox"),
+                &owner,
+                stdout,
+            );
+            let state_dir = devbox_sync::Options::from_env(system).state_dir;
+            terminal::finish(&owner, &state_dir.join(kept::FILE), false, stdout, stderr);
+        }
+    }
+    ExitCode::SUCCESS
+}
+
 /// `devbox status` in the VM: versions, the last sync and maintenance, what keeps it awake.
 #[allow(clippy::too_many_lines)] // one screen, line by line
 fn vm_status(
@@ -1221,6 +1303,10 @@ fn vm_status(
         let _ = writeln!(text, "  {line}");
     }
     text.push_str(&dotfiles_lines(&dotfiles, &zone, wall_now));
+    let archive = devbox_core::archive::in_vm(system, &home(system));
+    if let Some(line) = devbox_core::archive::status_line(&archive, "devbox") {
+        let _ = writeln!(text, "  archive       {line}");
+    }
     let _ = write!(stdout, "{text}");
     ExitCode::SUCCESS
 }
@@ -2083,6 +2169,9 @@ fn inspect(
             };
             commands::password(&front, kind, password_file.as_ref(), stdout)
         }
+        Command::Archive { action, json } => {
+            commands::archive(&front, ArchiveCommand::asked(action.as_ref()), *json, stdout)
+        }
         _ => Ok(commands::Done { code: 0, changed: false }),
     };
     let json = matches!(
@@ -2091,6 +2180,7 @@ fn inspect(
             | Command::Doctor { json: true, .. }
             | Command::Pair { json: true, .. }
             | Command::Ntfy { json: true, .. }
+            | Command::Archive { json: true, .. }
             | Command::Ssh {
                 command: SshCommand::Keys { json: true, .. }
                     | SshCommand::Connect { json: true, .. }
@@ -2364,6 +2454,9 @@ fn dispatch(
         Command::Sync { restore: Some(name), .. } => restore_repo(system, &name, stdout, stderr),
         Command::Sync { json, repo, .. } => sync(system, json, repo, stdout, stderr),
         Command::Status { json, .. } if in_vm(system) => vm_status(system, json, stdout, stderr),
+        Command::Archive { action, json } if in_vm(system) => {
+            vm_archive(system, ArchiveCommand::asked(action.as_ref()), json, stdout, stderr)
+        }
         Command::Sleep { yes, if_idle } if in_vm(system) => {
             let options = busy_options(system, manifest(system, stderr).idle);
             let owner = terminal::Owner::new(system);

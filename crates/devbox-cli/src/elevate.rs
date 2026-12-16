@@ -50,6 +50,7 @@ fn needs_root(system: &dyn System, command: &Command) -> bool {
                 | Command::Pair { .. }
                 | Command::Ntfy { .. }
                 | Command::Password { .. }
+                | Command::Archive { .. }
         )
 }
 

@@ -327,6 +327,12 @@ pub const HOST_COMMANDS: &[HostCommand] = &[
         flags: &["--json"],
     },
     HostCommand {
+        name: "archive",
+        about: "What devbox kept before it removed or replaced something, and emptying it",
+        activity: None,
+        flags: &["--json"],
+    },
+    HostCommand {
         name: "password",
         about: "Rotate the password that wakes the VM",
         activity: None,
@@ -1279,8 +1285,66 @@ pub fn status(front: &Front<'_>, json: bool, out: &mut dyn Write) -> Result<Done
 fn status_here(front: &Front<'_>, json: bool, out: &mut dyn Write) -> Result<Done, Failed> {
     let options = StatusOptions { paths: paths(front) };
     let report = setup::status(front.system, &options).map_err(|e| Failed::of("status", e))?;
-    let _ = write!(out, "{}", shown(&report, json));
+    let mut text = shown(&report, json);
+    // What the archive holds, once it holds something (4N of QA pass 4).
+    if !json {
+        let entries = crate::archive::on_host(front.system, &options.paths, front.program);
+        if let Some(line) = crate::archive::status_line(&entries, front.program) {
+            let _ = writeln!(text, "  Archive     {line}");
+        }
+    }
+    let _ = write!(out, "{text}");
     Ok(Done::NOTHING)
+}
+
+/// What `archive` was asked: the list, or to empty it.
+#[derive(Clone, Copy, Debug)]
+pub enum Archive {
+    /// What it holds.
+    List,
+    /// Remove what it holds, once `delete` is typed.
+    Clean(crate::archive::Clean),
+}
+
+/// `archive`: what devbox keeps on this host before it removes or replaces something (the
+/// releases before the one in use, the VM's snapshots `up` took), or `archive clean`.
+///
+/// # Errors
+///
+/// None today; the signature matches the other commands.
+pub fn archive(
+    front: &Front<'_>,
+    what: Archive,
+    json: bool,
+    out: &mut dyn Write,
+) -> Result<Done, Failed> {
+    typed(front, out, |out| {
+        let entries = crate::archive::on_host(front.system, &paths(front), front.program);
+        match what {
+            Archive::List if json => {
+                let _ = writeln!(out, "{:#}", crate::archive::json(&entries));
+                Ok(Done::NOTHING)
+            }
+            Archive::List => {
+                let zone = crate::zone::Zone::load(front.system);
+                let now = crate::time::now_secs(front.system);
+                let _ =
+                    write!(out, "{}", crate::archive::list(&entries, &zone, now, front.program));
+                Ok(Done::NOTHING)
+            }
+            Archive::Clean(asked) => {
+                let removed = crate::archive::clean(
+                    front.system,
+                    &entries,
+                    asked,
+                    (talk::Place::Server, front.program),
+                    front.terminal,
+                    out,
+                );
+                Ok(if removed { Done::CHANGED } else { Done::NOTHING })
+            }
+        }
+    })
 }
 
 /// `status --why`: what the gateway decided about sleep and waking in the last day, with the

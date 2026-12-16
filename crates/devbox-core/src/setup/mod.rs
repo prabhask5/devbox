@@ -35,6 +35,7 @@ pub mod update;
 mod vm;
 
 /// A value as one word of a shell command, for an undo the owner pastes.
+pub(crate) use steps::PRE_UP;
 pub(crate) use vm::quoted;
 
 pub use down::{DownOptions, DownReport, down};
