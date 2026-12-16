@@ -472,11 +472,17 @@ fn a_repository_github_no_longer_has_is_asked_about_with_its_size() {
     }
     assert_eq!((ran("mv"), ran("gh"), ran("rm")), (0, 0, 0), "Enter leaves it");
 
-    // Delete needs its name typed: anything else deletes nothing.
-    let (_, out) = run(&["3", "ol"]);
-    assert_eq!((ran("rm"), out.as_str()), (0, "  old stays where it is\n"));
+    // Delete needs its name typed: anything else deletes nothing, and is said; it is asked
+    // again (4Y of QA pass 4), and Enter keeps it.
+    let (_, out) = run(&["3", "ol", ""]);
+    assert_eq!(
+        (ran("rm"), out.as_str()),
+        (0, "  you typed ol, not old: nothing is deleted yet\n  old stays where it is\n")
+    );
+    let (_, out) = run(&["3", "ol", "old"]);
+    assert_eq!(ran("rm"), 1, "the second try deletes: {out}");
     let (_, out) = run(&["3", "old"]);
-    assert_eq!((ran("rm"), out.as_str()), (1, "  ✓ deleted old\n"));
+    assert_eq!((ran("rm"), out.as_str()), (2, "  ✓ deleted old\n"));
 
     let (_, out) = run(&["2"]);
     let mv = system.ran().into_iter().find(|command| command.program == "mv").unwrap();
