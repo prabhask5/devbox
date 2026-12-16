@@ -18,40 +18,71 @@ CARGO_MACHETE=0.10.1
 
 web_install() { pnpm -C web install --frozen-lockfile; }
 
+# Every check of `static` runs, and the ones that failed are named at the end: stopping at the
+# first meant one finding a push, and an agent fixing them one run at a time.
+check() {
+  local name=$1; shift
+  step "$name"
+  "$@" || failed+=("$name")
+}
+gofmt_clean() { local u; u=$(gofmt -l .); [[ -z $u ]] || { echo "$u"; return 1; }; }
+boot_current() { web_install && scripts/build-boot.sh --check; }
+# -test: the fakes of internal/sys and a few constructors exist for the tests, which count as their users.
+# Code that neither a program nor a test reaches fails.
+no_dead_code() { local d; d=$(go run "$DEADCODE" -test -filter 'devbox/(cmd|internal)/' ./...); [[ -z $d ]] || { echo "$d"; return 1; }; }
+
 static() {
-  step "tests live in tests/";   scripts/check-tests-location.sh
-  step "no secrets in the repo"; scripts/check-secrets.sh
-  step "repo hygiene";           scripts/check-hygiene.sh
-  step "nothing personal";       python3 scripts/check-personal.py
-  step "docs links";             python3 scripts/check-links.py
-  step "boot screen is current"; web_install; scripts/build-boot.sh --check
-  step "gofmt";         unformatted=$(gofmt -l .); [[ -z $unformatted ]] || { echo "$unformatted"; return 1; }
-  step "go vet";        go vet ./...
-  step "go mod tidy";   go mod tidy -diff
-  step "golangci-lint"; go run "$GOLANGCI_LINT" run
-  step "staticcheck";   go run "$STATICCHECK" ./...
-  # -test: the fakes of internal/sys and a few constructors exist for the tests, which count as their users.
-  # Code that neither a program nor a test reaches fails.
-  step "deadcode";      dead=$(go run "$DEADCODE" -test -filter 'devbox/(cmd|internal)/' ./...); [[ -z $dead ]] || { echo "$dead"; return 1; }
-  step "govulncheck";   go run "$GOVULNCHECK" ./...
+  local failed=()
+  check "tests live in tests/"   scripts/check-tests-location.sh
+  check "no secrets in the repo" scripts/check-secrets.sh
+  check "repo hygiene"           scripts/check-hygiene.sh
+  check "nothing personal"       python3 scripts/check-personal.py
+  check "docs links"             python3 scripts/check-links.py
+  check "boot screen is current" boot_current
+  check "gofmt"                  gofmt_clean
+  check "go vet"                 go vet ./...
+  check "go mod tidy"            go mod tidy -diff
+  check "golangci-lint"          go run "$GOLANGCI_LINT" run
+  check "staticcheck"            go run "$STATICCHECK" ./...
+  check "deadcode"               no_dead_code
 
-  step "rustfmt";       cargo fmt --all --check
-  step "clippy";        cargo clippy --workspace --all-targets --locked -- -D warnings
-  step "cargo deny";    cargo_tool deny "$CARGO_DENY" check
-  step "cargo machete"; cargo_tool machete "$CARGO_MACHETE"
+  check "rustfmt"                cargo fmt --all --check
+  check "clippy"                 cargo clippy --workspace --all-targets --locked -- -D warnings
+  # licenses, bans and sources: the advisories are `advisories`'s
+  check "cargo deny"             cargo_tool deny "$CARGO_DENY" check bans licenses sources
+  check "cargo machete"          cargo_tool machete "$CARGO_MACHETE"
 
-  step "prettier";      pnpm -C web run format:check
-  step "eslint";        pnpm -C web run lint
-  step "tsc";           pnpm -C web run typecheck
-  step "knip";          pnpm -C web run knip
-  step "pnpm audit";    pnpm -C web audit --prod --audit-level high
+  check "prettier"               pnpm -C web run format:check
+  check "eslint"                 pnpm -C web run lint
+  check "tsc"                    pnpm -C web run typecheck
+  check "knip"                   pnpm -C web run knip
+  if [[ ${#failed[@]} -gt 0 ]]; then
+    printf '\n\033[1;31mstatic: %d check(s) failed:\033[0m\n' "${#failed[@]}"; printf '  - %s\n' "${failed[@]}"
+    return 1
+  fi
+}
+
+# What the advisory databases say of the dependencies (Go's, RustSec's, npm's). They change without a
+# commit: govulncheck and RustSec turned nine pull requests red in a month that changed nothing of
+# theirs. So these run nightly, and on a pull request that changes the dependencies, whose fault a
+# new advisory then is (tests/ci.toml).
+advisories() {
+  local failed=()
+  check "govulncheck"   go run "$GOVULNCHECK" ./...
+  check "cargo deny (advisories)" cargo_tool deny "$CARGO_DENY" check advisories
+  check "pnpm audit"    pnpm -C web audit --prod --audit-level high
+  if [[ ${#failed[@]} -gt 0 ]]; then
+    printf '\n\033[1;31madvisories: %s\033[0m\n' "${failed[*]}"
+    return 1
+  fi
 }
 
 # Two packages at a time: several of them build and run the real programs, and the ones that
 # measure time (wakes, idle) fail when the machine has nothing left for them.
 go_() { step "go test"; go test -race -p 2 ./...; }
 
-rust() { step "cargo test"; cargo test --workspace --locked; }
+# --no-fail-fast: every test binary runs, so every failure is reported at once
+rust() { step "cargo test"; cargo test --workspace --locked --no-fail-fast; }
 
 # What moi needs of the library crates it embeds: they build with moi's
 # toolchain, work through moi's host, bring nothing moi's policy refuses, and can be published.
@@ -147,12 +178,12 @@ container() {
 }
 
 stages=("$@")
-[[ ${#stages[@]} -gt 0 ]] || stages=(static go rust compat web e2e agents container build budgets)
+[[ ${#stages[@]} -gt 0 ]] || stages=(static advisories go rust compat web e2e agents container build budgets)
 for stage in "${stages[@]}"; do
   case $stage in
-    static|rust|compat|web|e2e|agents|container|build|budgets) "$stage" ;;
+    static|advisories|rust|compat|web|e2e|agents|container|build|budgets) "$stage" ;;
     go) go_ ;;
-    *) echo "unknown stage: $stage (static go rust compat web e2e agents container build budgets)"; exit 2 ;;
+    *) echo "unknown stage: $stage (static advisories go rust compat web e2e agents container build budgets)"; exit 2 ;;
   esac
 done
 printf '\n\033[1;32mall green\033[0m\n'
