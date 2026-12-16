@@ -121,7 +121,7 @@ test("syncing: every result is a chip marked by its outcome", () => {
   expect(document.querySelector(".chip.conflict")?.getAttribute("title")).toContain(
     "left exactly as it was",
   );
-  expect(text(".meta span")[1]).toBe("taking a bit longer…");
+  expect(text(".meta span")[1]).toBe("a few more seconds");
 });
 
 test("cold boot without history: says it is learning", () => {
@@ -149,7 +149,8 @@ test("ready: says what opens and reloads into it", () => {
   expect(screen.getByRole("heading").textContent).toBe("Ready");
   expect(text(".sub")).toEqual(["Opening VS Code…"]);
   expect(dot()).toBe("dot ok");
-  expect(text(".meta span")).toEqual(["3.5s", "done"]);
+  // Where the time went, on the clock above it (4AG of QA pass 4).
+  expect(text(".meta span")).toEqual(["3.5s", "done: memory restored 2.5s"]);
   expect(screen.getByRole("progressbar").getAttribute("aria-valuenow")).toBe("100");
   expect(then).toBe("open");
 });
@@ -392,4 +393,44 @@ test("a page that asks follows a sleep to the end and says who put it to sleep, 
   expect(after.then).toBe("none");
   screen.getByText("Wake it").click();
   expect(after.onWake).toHaveBeenCalledOnce();
+});
+
+test("a wake that waited for the last sleep to be saved says so, and its parts add up", () => {
+  const { boot, status } = fixture("ready");
+  const wake = status?.wake;
+  const start = wake?.phases.start;
+  if (!status || !wake || !start) throw new Error("the ready fixture has a wake that started");
+  // The request came 6s before the restore could begin.
+  render(
+    <App
+      boot={boot}
+      status={{ ...status, wake: { ...wake, requestedAt: start.start - 6000 } }}
+      now={start.start + 40000}
+      next="/"
+      onSkip={() => undefined}
+      onRetry={() => undefined}
+    />,
+  );
+  expect(text("li .lbl")[0]).toContain("Waiting to start");
+  expect(text("li .t")[0]).toBe("6.0s");
+  expect(text(".meta span")[1]).toBe("done: waiting to start 6.0s, memory restored 2.5s");
+});
+
+test("a step past its estimate says a few more seconds, never a count below zero", () => {
+  const { boot, status } = fixture("waking");
+  const wake = status?.wake;
+  const id = wake?.current;
+  const current = id ? wake.phases[id] : undefined;
+  if (!status || !wake || !id || !current) throw new Error("the waking fixture has a step under way");
+  render(
+    <App
+      boot={boot}
+      status={status}
+      now={current.start + wake.eta.phases[id] + 5000}
+      next="/"
+      onSkip={() => undefined}
+      onRetry={() => undefined}
+    />,
+  );
+  expect(text("li.active .t")[0]).toContain("a few more seconds");
 });

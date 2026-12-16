@@ -1,5 +1,5 @@
 import type { GatewayStatus, SyncState, Wake } from "./status.ts";
-import { estimateOf, phasesOf, progress, seconds } from "./wake.ts";
+import { estimateOf, phasesOf, progress, readyHow, seconds, waitedMs } from "./wake.ts";
 
 /** What the gateway tells the page about the request it answered with the boot screen. */
 export interface Boot {
@@ -250,8 +250,23 @@ function syncLine(sync: SyncState | undefined): string {
 }
 
 function Phases({ wake, now }: { wake: Wake; now: number }) {
+  // The time before the first step began is shown too, so that the steps add up to the clock
+  // above them, which runs from the request.
+  const waited = waitedMs(wake);
   return (
     <ol>
+      {waited >= 1000 && (
+        <li key="waiting" class="done">
+          <span class="ic">
+            <Check />
+          </span>
+          <span class="lbl">
+            Waiting to start
+            <small>Its last sleep was still being saved</small>
+          </span>
+          <span class="t">{seconds(waited)}</span>
+        </li>
+      )}
       {phasesOf(wake).map(({ id, label }) => {
         const timing = wake.phases[id];
         const eta = estimateOf(wake, id);
@@ -269,7 +284,11 @@ function Phases({ wake, now }: { wake: Wake; now: number }) {
         } else if (timing && wake.current === id) {
           state = "active";
           icon = <span class="spin" />;
-          time = seconds(now - timing.start) + (eta > 0 ? ` / ~${seconds(eta)}` : "");
+          // Past its estimate a step never counts below zero: it says so (4AG of QA pass 4).
+          const running = now - timing.start;
+          time =
+            seconds(running) +
+            (eta > 0 && running > eta ? " · a few more seconds" : eta > 0 ? ` / ~${seconds(eta)}` : "");
         }
         let detail = "";
         if (id === "start" && wake.kind === "restore") {
@@ -317,10 +336,10 @@ function Repos({ sync }: { sync: SyncState | undefined }) {
 function WakeProgress({ wake, now, onSkip, onRetry, boot }: { wake: Wake } & AppProps) {
   const { percent, elapsedMs, remainingMs, overrun } = progress(wake, now);
   let left = "";
-  if (wake.done) left = "done";
+  if (wake.done) left = readyHow(wake) ? `done: ${readyHow(wake)}` : "done";
   else if (wake.error === undefined && remainingMs > 500)
     left = `about ${seconds(remainingMs)} left`;
-  else if (overrun) left = "taking a bit longer…";
+  else if (overrun) left = "a few more seconds";
   return (
     <section>
       <div

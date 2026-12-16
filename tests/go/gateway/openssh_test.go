@@ -296,7 +296,7 @@ func TestOpenSSHIsShownTheWakeOfASleepingDevbox(t *testing.T) {
 	out, _ := cmd.CombinedOutput()
 	screen := string(out)
 	before, _, found := strings.Cut(screen, "Welcome to the fake VM")
-	if !found || !strings.HasPrefix(before, "devbox is asleep. Press Enter to wake it, or close this.") || !strings.Contains(before, "VM ") || !regexp.MustCompile(`Ready in \d+\.\ds \(restored\)\.`).MatchString(before) {
+	if !found || !strings.HasPrefix(before, "devbox is asleep. Press Enter to wake it, or close this.") || !strings.Contains(before, "VM ") || !regexp.MustCompile(`Ready in \d+s \([^)]*memory restored \d+s\)\.`).MatchString(before) {
 		t.Errorf("a terminal on a sleeping devbox:\n%q", screen)
 	}
 	if r := <-held; r.stdout != "from the VM\n" || r.code != 0 || r.stderr != "" {

@@ -405,7 +405,7 @@ func TestATerminalIsShownTheWakeAndThenTheShell(t *testing.T) {
 	text := strings.TrimPrefix(screen.String(), asleepSaid)
 	before, _, _ := strings.Cut(text, "Welcome to the fake VM")
 	if !strings.HasPrefix(before, "devbox is asleep — waking it up (about ") || !strings.Contains(before, "\x1b[38;5;114m✓\x1b[0m VM ") ||
-		!strings.Contains(before, " SSH ") || !regexp.MustCompile(`  Ready in \d+\.\ds \(restored\)\.\r\n\r\n$`).MatchString(before) {
+		!strings.Contains(before, " SSH ") || !regexp.MustCompile(`  Ready in \d+s \([^)]*memory restored \d+s\)\.\r\n\r\n$`).MatchString(before) {
 		t.Errorf("the screen before the shell:\n%q", before)
 	}
 	fmt.Fprintln(stdin, "echo typed after the wake")

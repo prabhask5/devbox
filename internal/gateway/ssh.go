@@ -335,7 +335,7 @@ func (s *sshServer) pushBan(source string, now time.Time, after string) {
 	s.mu.Unlock()
 	s.g.sendPush(settings.ntfy, push{
 		title:    "SSH: banned " + source,
-		body:     fmt.Sprintf("%s may not connect until %s, after %s. A key that is let in came from it before. If it is yours, on the server: %s ssh unban %s", source, now.Add(sshBanFor).Local().Format("15:04"), after, s.g.command(), source),
+		body:     fmt.Sprintf("%s may not connect until %s, after %s. A key that is let in came from it before. If it is yours, on the server: %s ssh unban %s", source, clock(now.Add(sshBanFor)), after, s.g.command(), source),
 		priority: 3,
 		tags:     []string{"no_entry"},
 	})
@@ -820,6 +820,7 @@ func (s *sshSession) view(started time.Time, sshSince *time.Time, answers bool) 
 			took = 0
 		}
 		view.VM = bootPhase{State: phaseDone, Elapsed: took}
+		view.Waited = max(0, time.UnixMilli(int64(timing.Start)).Sub(requested))
 		if sshSince.IsZero() {
 			*sshSince = time.UnixMilli(int64(*timing.End))
 			if sshSince.Before(started) {
@@ -833,7 +834,8 @@ func (s *sshSession) view(started time.Time, sshSince *time.Time, answers bool) 
 		if answers {
 			s.g.sshAnswered(wake.ID, elapsed)
 			view.SSH = bootPhase{State: phaseDone, Elapsed: elapsed}
-			view.Ready, view.Total = true, now.Sub(started)
+			// One clock from the request (4AG of QA pass 4): its parts add up to it.
+			view.Ready, view.Total = true, now.Sub(requested)
 		}
 	} else if wake.Error != nil {
 		// The VM did not start. (A wake that fails later, because the editor does not come
