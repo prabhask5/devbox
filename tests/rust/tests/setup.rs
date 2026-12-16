@@ -254,10 +254,7 @@ fn up_sums_up_what_it_changed_and_devbox_log_keeps_it() {
         .iter()
         .find(|kept| kept.change.what.starts_with("create the system user devbox-gateway"))
         .unwrap();
-    assert_eq!(
-        user.change.transition(),
-        "not there → create the system user devbox-gateway, which the gateway runs as"
-    );
+    assert_eq!(user.change.transition(), "not there → made");
     assert_eq!(user.change.why, "the gateway runs as a user of its own, with its own keys");
     // F of QA pass 3: every change says before → after, why and its undo, never a placeholder.
     every_change_is_whole(&kept);
@@ -265,7 +262,7 @@ fn up_sums_up_what_it_changed_and_devbox_log_keeps_it() {
     let (code, log, _) = devbox(&system, &["log", "system user"]);
     assert_eq!(code, ExitCode::SUCCESS);
     assert!(
-        log.contains(" devbox up changed create the system user devbox-gateway, which the gateway runs as (This server)\n  not there → create the system user devbox-gateway, which the gateway runs as\n  because the gateway runs as a user of its own, with its own keys\n  undo: `devbox down`, which takes away what `devbox up` set up on this host, this with it\n"),
+        log.contains(" devbox up changed create the system user devbox-gateway, which the gateway runs as (This server)\n  not there → made\n  because the gateway runs as a user of its own, with its own keys\n  undo: `devbox down`, which takes away what `devbox up` set up on this host, this with it\n"),
         "{log}"
     );
     assert!(!log.contains("create devbox:"), "only what says the word: {log}");
@@ -2413,6 +2410,16 @@ fn up_takes_the_old_wake_push_setting_out_of_gateway_toml() {
         .unwrap_or_else(|| panic!("{out}"));
     assert!(line.contains("ntfy.wake = \"rex\""), "{line}");
     assert_eq!(system.text(path).unwrap(), now);
+    // The change says its before → after once, and its undo brings back nothing that is gone.
+    let kept =
+        devbox_core::kept::read(&system, std::path::Path::new("/var/lib/devbox/changes.jsonl"));
+    let removed = &kept.last().unwrap().change;
+    assert_eq!(removed.what, "replace /etc/devbox/gateway.toml: what the gateway reads of it");
+    assert_eq!(removed.transition(), "ntfy.wake = \"rex\" → ntfy.wake not set");
+    assert_eq!(
+        removed.undo.as_deref(),
+        Some("none: the gateway pushes no wake any more, and nothing reads ntfy.wake")
+    );
 }
 
 /// Sweep 5 of QA pass 4: a `devbox up` that is killed halfway (here at its last step, the check

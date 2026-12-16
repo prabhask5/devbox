@@ -349,8 +349,25 @@ fn change_of(step: &Step, action: &Action, said: &str, program: &str) -> talk::C
             "-" => ("there".to_owned(), "gone".to_owned()),
             // A line without its own before is a bug: the test of every change catches it.
             "~" => arrow(what).unwrap_or_else(|| ("not said".to_owned(), what.to_owned())),
-            _ => ("not there".to_owned(), what.to_owned()),
+            // What it made is the line itself; the after says it is there now, as "gone"
+            // says a removal, rather than say the line twice.
+            _ => ("not there".to_owned(), "made".to_owned()),
         },
+    };
+    // Each word once: a line that ends with its own before → after keeps only the thing, and
+    // what a line made is "made" when the line already says it.
+    let transition = format!("{before} → {after}");
+    let change = match what.strip_suffix(transition.as_str()) {
+        Some(thing) if !thing.trim().is_empty() => {
+            let thing = thing.trim_end().trim_end_matches([';', ':', ',']).trim_end();
+            talk::Change::new(place, thing, step_why(step.title))
+        }
+        _ => change,
+    };
+    let after = if before == "not there" && after != "made" && what.contains(after.as_str()) {
+        "made".to_owned()
+    } else {
+        after
     };
     let undo = undo_of(step.title, sign, action, &before, program);
     change.before(before).after(after).undo(undo)
@@ -372,6 +389,9 @@ fn undo_of(title: &str, sign: &str, action: &Action, before: &str, program: &str
                 "none: the VM gets the release this host has; `{program} update --release <tag>` changes both"
             ),
         },
+        ("~", "Host config") if before.starts_with("ntfy.wake") => {
+            "none: the gateway pushes no wake any more, and nothing reads ntfy.wake".to_owned()
+        }
         ("~", "Host config") => format!(
             "none: the file is what this run's settings say; `{program} up` with the setting you want back ({before}) writes it again"
         ),
