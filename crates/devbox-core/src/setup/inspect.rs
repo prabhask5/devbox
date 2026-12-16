@@ -82,7 +82,8 @@ pub(super) fn gateway_status_or_why(system: &dyn System, config: &Value) -> Resu
     for max_time in ["2", "8"] {
         let curl = Command::new(
             "curl",
-            ["--silent", "--show-error", "--connect-timeout", "1", "--max-time", max_time, &url],
+            // The address is this host's own: a connection is made at once or refused at once.
+            ["--silent", "--show-error", "--connect-timeout", "0.05", "--max-time", max_time, &url],
         )
         .timeout(Duration::from_secs(12));
         match system.run(&curl) {
