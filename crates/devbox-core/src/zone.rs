@@ -272,6 +272,24 @@ impl Zone {
         Self::load_with(&|path: &Path| system.read(path).ok())
     }
 
+    /// The name of this machine's zone, as `timedatectl set-timezone` takes it
+    /// (`America/New_York`): `/etc/timezone`, else where `/etc/localtime` links into
+    /// `/usr/share/zoneinfo`; `None` when neither says.
+    #[must_use]
+    pub fn name(system: &dyn System) -> Option<String> {
+        let named = system
+            .read(Path::new("/etc/timezone"))
+            .ok()
+            .map(|text| String::from_utf8_lossy(&text).trim().to_owned())
+            .filter(|name| !name.is_empty() && !name.contains(".."));
+        named.or_else(|| {
+            let target = system.read_link(Path::new("/etc/localtime")).ok()?;
+            let target = target.to_string_lossy().into_owned();
+            let (_, name) = target.split_once("zoneinfo/")?;
+            Some(name.to_owned()).filter(|name| !name.is_empty() && !name.contains(".."))
+        })
+    }
+
     /// [`Zone::load`] for a program that reads files its own way (moi's `Host`).
     pub fn load_with(read: &dyn Fn(&Path) -> Option<Vec<u8>>) -> Self {
         let named = read(Path::new("/etc/timezone"))

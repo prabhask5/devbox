@@ -2287,3 +2287,36 @@ fn doctor_names_a_failed_unit_in_the_vm() {
             .contains("systemctl mask --now getty@tty1.service")
     );
 }
+
+/// 4X of QA pass 4: the VM's clock reads like the host's. `up` sets the VM's time zone to the
+/// host's, as a change with before and after, and a second run leaves it.
+#[test]
+fn the_vm_gets_the_hosts_time_zone_as_a_change() {
+    let system = dokploy();
+    system.put("/etc/timezone", "America/New_York\n");
+    let mut args = vec!["up"];
+    args.extend(FRESH);
+    args.push("--yes");
+    let (code, out, err) = devbox(&system, &args);
+    assert_eq!((code, err.as_str()), (ExitCode::SUCCESS, ""), "{out}");
+    assert!(
+        out.contains("~ the VM's time zone: UTC, as its image came → America/New_York, the host's"),
+        "{out}"
+    );
+    system.incus(|incus| {
+        let vm = &incus.instances["devbox"];
+        assert!(
+            vm.executed.iter().any(|(command, _)| command == &["timedatectl", "set-timezone", "America/New_York"]),
+            "{:?}",
+            vm.executed
+        );
+    });
+    let kept =
+        devbox_core::kept::read(&system, std::path::Path::new("/var/lib/devbox/changes.jsonl"));
+    let zone = kept.iter().find(|kept| kept.change.what.contains("time zone")).unwrap();
+    assert_eq!(zone.change.transition(), "UTC, as its image came → America/New_York");
+    every_change_is_whole(&kept);
+
+    let (_, again, _) = devbox(&system, &args);
+    assert!(!again.contains("~ the VM's time zone"), "{again}");
+}

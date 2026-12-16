@@ -318,6 +318,7 @@ fn counts(action: &Action) -> bool {
 fn change_of(step: &Step, action: &Action, said: &str, program: &str) -> talk::Change {
     let place = match action {
         Action::VmNtfy(_)
+        | Action::VmZone(_)
         | Action::Trust { .. }
         | Action::SetAside { .. }
         | Action::Create(_)
@@ -375,6 +376,10 @@ fn undo_of(title: &str, sign: &str, action: &Action, before: &str, program: &str
         }
         ("~", "Gateway") => {
             "none: the gateway's unit and the files it owns are what it runs with".to_owned()
+        }
+        ("~", _) if matches!(action, Action::VmZone(_)) => {
+            "none: the VM follows the host's zone; it changes with the host's at the next `up`"
+                .to_owned()
         }
         ("-", "Host shell") => format!("`{program} up --host-shell`"),
         ("-", "Metrics") => {
@@ -495,6 +500,8 @@ pub(crate) enum Action {
     GatewayRelease(String),
     /// Clone and apply the dotfiles in the VM.
     Dotfiles(String),
+    /// Set the VM's time zone to this one, the host's.
+    VmZone(String),
     /// Install the metrics agent in the VM for this key (`Some`), or remove it (`None`).
     Metrics(Option<String>),
     /// Write the keys that may reach the host's shell, readable by the gateway's group.
@@ -872,6 +879,9 @@ fn apply(
                 Action::Own(paths) => own(system, paths),
                 Action::Keygen { path, comment } => keygen(system, path, comment),
                 Action::Run(command) => run_checked(system, command),
+                Action::VmZone(name) => {
+                    vm::zone(system, paths, &incus, &plan.desired.instance, name)
+                }
                 Action::VmNtfy(content) => vm::ntfy(
                     system,
                     paths,

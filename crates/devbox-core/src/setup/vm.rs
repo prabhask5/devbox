@@ -541,6 +541,24 @@ pub(crate) fn ntfy(
     })
 }
 
+/// Sets the VM's time zone to `name`, the host's, so that `date`, sshd's "Last login", its logs
+/// and its own `status` read like the host (4X of QA pass 4), and records it.
+pub(crate) fn zone(
+    system: &dyn System,
+    paths: &Paths,
+    incus: &Incus,
+    instance: &str,
+    name: &str,
+) -> Result<(), SetupError> {
+    let inside = Inside { incus, instance };
+    inside.ready(system)?;
+    let set = inside.root(&["timedatectl", "set-timezone", name], Duration::from_secs(30))?;
+    if set.code != 0 {
+        return fail(format!("the VM's time zone could not be set to {name}:\n{}", tail(&set)));
+    }
+    remember(system, paths, |record| record["timezone"] = json!(name))
+}
+
 /// What the metrics script printed, as `name=value` lines.
 fn said<'a>(output: &'a ExecOutput, name: &str) -> &'a str {
     output

@@ -1114,6 +1114,10 @@ fn inside(
         step.act(line, Action::Provision(Box::new(provision)));
     }
 
+    // The VM's clock reads like the host's: its zone is the host's (4X of QA pass 4).
+    if !(c.options.keep_asleep && asleep) {
+        vm_zone(c, host, same_vm, &mut step);
+    }
     trust(c, host, same_vm, &mut step)?;
     if github_token_missing {
         step.say(NO_TOKEN);
@@ -1142,6 +1146,24 @@ fn inside(
 
 /// What the plan says of agents that do not run: `+ agents: put back codex and opencode
 /// (missing in the VM)`, and those that are there but do not run.
+/// The VM's time zone, which follows the host's: a change when the record says the VM was given
+/// another, or none (an image comes in UTC).
+fn vm_zone(c: &Context, host: &Host, same_vm: bool, step: &mut Step) {
+    let Some(name) = crate::zone::Zone::name(c.system) else { return };
+    let had = host.remembered["timezone"].as_str().filter(|_| same_vm);
+    if had == Some(name.as_str()) {
+        step.say(format!("up to date: the VM's time zone is {name}, the host's"));
+        return;
+    }
+    let before = had.map_or_else(|| "UTC, as its image came".to_owned(), str::to_owned);
+    step.act_from(
+        format!("~ the VM's time zone: {before} → {name}, the host's"),
+        Action::VmZone(name.clone()),
+        before,
+        name,
+    );
+}
+
 fn agents_line(gone: &[(String, bool)]) -> String {
     let words = |there: bool| {
         let names: Vec<&str> =
