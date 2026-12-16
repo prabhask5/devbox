@@ -3,7 +3,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "test": "vitest run",
+    "test": "TZ=America/New_York vitest run",
     "typecheck": "tsc --noEmit"
   },
   "devDependencies": {

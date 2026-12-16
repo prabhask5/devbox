@@ -54,11 +54,41 @@ function startedFrom(reason: string): string {
   return "elsewhere";
 }
 
-/** Hours and minutes in UTC, as the rest of devbox says times. */
-function clock(ms: number): string {
-  const at = new Date(ms);
-  const two = (n: number) => String(n).padStart(2, "0");
-  return `${two(at.getUTCHours())}:${two(at.getUTCMinutes())} UTC`;
+const CLOCK = new Intl.DateTimeFormat(undefined, {
+  hour: "2-digit",
+  minute: "2-digit",
+  hourCycle: "h23",
+  timeZoneName: "short",
+});
+
+/** Hours and minutes in this device's zone, with the zone: "20:35 EST", as devbox says times. */
+export function clock(ms: number): string {
+  return CLOCK.format(new Date(ms));
+}
+
+/** A sleep under way, in words, at `now` (server time, ms). */
+export function sleepStep(status: GatewayStatus, now: number): string {
+  const sleeping = status.sleeping;
+  if (!sleeping) return "Saving its memory.";
+  const took = seconds(Math.max(0, now - sleeping.stepBegan));
+  switch (sleeping.step) {
+    case "maintenance":
+      return `Its maintenance first (${took}), then its memory is saved.`;
+    case "looking":
+      return "A last look at what runs, then its memory is saved.";
+    case "saving":
+      return sleeping.expectMs !== undefined
+        ? `Saving its memory: ${took} of about ${seconds(sleeping.expectMs)}.`
+        : `Saving its memory: ${took}.`;
+  }
+}
+
+/** Who put it to sleep and when: "put to sleep by you at 20:35 EST". */
+function sleptWhen(status: GatewayStatus): string {
+  const stop = status.lastStop;
+  if (!stop) return "";
+  const who = stop.by === "you" ? "put to sleep by you" : `asleep since it was ${stop.reason}`;
+  return stop.by === "you" ? `${who} at ${clock(stop.at)}` : `${who}, at ${clock(stop.at)}`;
 }
 
 /**
@@ -78,7 +108,12 @@ export function shownWake(
   return underWay || followed ? wake : undefined;
 }
 
-function headline(boot: Boot, status: GatewayStatus | undefined, followed: boolean): Headline {
+function headline(
+  boot: Boot,
+  status: GatewayStatus | undefined,
+  followed: boolean,
+  now: number,
+): Headline {
   if (boot.unconfigured) {
     return {
       dot: "",
@@ -102,10 +137,22 @@ function headline(boot: Boot, status: GatewayStatus | undefined, followed: boole
     };
   }
   if (boot.askWake && !live) {
+    // The headline follows the phase: going to sleep, asleep; a click or a key wakes it.
+    if (status && (status.phase === "stopping" || status.phase === "maintaining")) {
+      return {
+        dot: "live",
+        title: "Going to sleep…",
+        sub: `${sleepStep(status, now)} Click Wake it, or press a key, to wake it again.`,
+      };
+    }
+    if (status?.state === "awake") {
+      return { dot: "", title: "Devbox is awake", sub: "Click Wake it, or press a key, to open it." };
+    }
+    const when = status ? sleptWhen(status) : "";
     return {
       dot: "",
       title: "Devbox is asleep",
-      sub: "This page was opened without you looking at it, so it did not wake the devbox.",
+      sub: `${when ? `It was ${when}. ` : ""}It stays asleep until you click Wake it or press a key here.`,
     };
   }
   if (!status) return { dot: "", title: "Connecting…", sub: "" };
@@ -118,7 +165,11 @@ function headline(boot: Boot, status: GatewayStatus | undefined, followed: boole
     };
   }
   if (status.phase === "stopping") {
-    return { dot: "live", title: "Going to sleep…", sub: "It will wake right back up after." };
+    return {
+      dot: "live",
+      title: "Going to sleep…",
+      sub: `${sleepStep(status, now)} You asked to wake it: it wakes as soon as that is done.`,
+    };
   }
   if (status.phase === "maintaining" && !wake) {
     return {
@@ -312,7 +363,7 @@ function WakeProgress({ wake, now, onSkip, onRetry, boot }: { wake: Wake } & App
 export function App(props: AppProps) {
   const { boot, status, next } = props;
   const followed = props.followed ?? false;
-  const { dot, title, sub } = headline(boot, status, followed);
+  const { dot, title, sub } = headline(boot, status, followed, props.now);
   const wake = shownWake(boot, status, followed);
   const lastStop = status?.lastStop;
   return (
@@ -360,7 +411,7 @@ export function App(props: AppProps) {
       <footer>
         {lastStop &&
           !boot.needsAuth &&
-          `Went to sleep ${new Date(lastStop.at).toLocaleString()} (${lastStop.reason})`}
+          `Went to sleep at ${clock(lastStop.at)} (${lastStop.reason})`}
       </footer>
     </>
   );

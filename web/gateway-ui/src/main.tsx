@@ -19,7 +19,9 @@ function reloadIn(ms: number) {
   if (leaving) return;
   leaving = true;
   setTimeout(() => {
-    location.reload();
+    // The page an editor goes to when a sleep begins returns to where it was.
+    if (location.pathname.startsWith("/__devbox/")) location.replace(boot.next ?? "/");
+    else location.reload();
   }, ms);
 }
 
@@ -37,6 +39,11 @@ function skip() {
 // the gateway takes a reload no person made (no Sec-Fetch-User, as WebKit sends none) for the
 // browser's own and does not wake for it.
 function wake() {
+  // Awake already (the sleep was called off): open it.
+  if (status?.state === "awake" && status.phase === "idle") {
+    reloadIn(0);
+    return;
+  }
   void fetch("/__devbox/wake", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -77,6 +84,14 @@ function connect() {
     events.close();
     setTimeout(connect, 2000);
   };
+}
+
+// On a page that asks, a key wakes the devbox as the button does: someone is at it.
+if (boot.askWake) {
+  document.addEventListener("keydown", (event) => {
+    if (event.metaKey || event.ctrlKey || event.altKey || event.key === "Tab") return;
+    if (!shownWake(boot, status, followed)) wake();
+  });
 }
 
 draw();

@@ -26,9 +26,6 @@
   "wake": {
     "sync_wait": "90s"
   },
-  "ntfy": {
-    "wake": "rex"
-  },
   "monitor": {
     "updates_url": "https://status.example.com/api/push/FAKEpushtoken?status=up\u0026msg=OK\u0026ping="
   }

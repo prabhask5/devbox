@@ -33,6 +33,13 @@ func (g *Gateway) status() Status {
 		seen := *d
 		status.VMDisk = &seen
 	}
+	if p := g.sleeping; p != nil {
+		progress := *p
+		if back := g.wantedBack.Load(); back != nil {
+			progress.WakesAfter = *back
+		}
+		status.Sleeping = &progress
+	}
 	if ask := g.sleepAsked; ask != nil {
 		status.SleepAsked = &SleepAnswer{At: ask.at, State: ask.state, Why: ask.why}
 	}

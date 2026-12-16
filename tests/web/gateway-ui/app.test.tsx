@@ -166,10 +166,12 @@ test("error: the reason and Try again", () => {
   expect(then).toBe("none");
 });
 
-test("stopping: it will wake right back up", () => {
+test("stopping, with a wake asked for: it wakes once the memory is saved", () => {
   const { then } = show("stopping");
   expect(screen.getByRole("heading").textContent).toBe("Going to sleep…");
-  expect(text(".sub")).toEqual(["It will wake right back up after."]);
+  expect(text(".sub")).toEqual([
+    "Saving its memory. You asked to wake it: it wakes as soon as that is done.",
+  ]);
   expect(screen.queryByRole("progressbar")).toBeNull();
   expect(then).toBe("none");
 });
@@ -297,7 +299,7 @@ function asOther(
 test("without the cookie, a wake started elsewhere shows live, without the form", () => {
   const { then } = asOther({ needsAuth: true });
   expect(screen.getByRole("heading").textContent).toBe(
-    "Waking: started from Rex or SSH at 08:53 UTC",
+    "Waking: started from Rex or SSH at 04:53 EDT",
   );
   expect(text(".sub")).toEqual(["It opens by itself when it is ready."]);
   expect(screen.getByRole("progressbar")).not.toBeNull();
@@ -343,7 +345,51 @@ test("a page nobody may have been looking at asks before it wakes the VM", () =>
   // Once a wake runs, it shows like any other.
   asOther({ askWake: true });
   expect(screen.getByRole("heading").textContent).toBe(
-    "Waking: started from Rex or SSH at 08:53 UTC",
+    "Waking: started from Rex or SSH at 04:53 EDT",
   );
   expect(screen.queryByText("Wake it")).toBeNull();
+});
+
+// 4AF of QA pass 4: an editor page open while the owner puts the VM to sleep follows the sleep
+// (going to sleep, then asleep, by whom and when, in this device's zone) and wakes the VM only
+// when they click or press a key in it.
+test("a page that asks follows a sleep to the end and says who put it to sleep, and when", () => {
+  const saving = (status: GatewayStatus): GatewayStatus => ({
+    ...ended(status, "running"),
+    phase: "stopping",
+    sleeping: {
+      began: status.serverNow - 30000,
+      by: "you",
+      reason: "put to sleep by you",
+      step: "saving",
+      stepBegan: status.serverNow - 40000,
+      expectMs: 90000,
+    },
+  });
+  const { then } = asOther({ askWake: true }, saving, false);
+  expect(screen.getByRole("heading").textContent).toBe("Going to sleep…");
+  expect(text(".sub")[0]).toMatch(
+    /^Saving its memory: \d+s of about 90s\. Click Wake it, or press a key, to wake it again\.$/,
+  );
+  expect(then).toBe("none");
+  cleanup();
+  const asleep = (status: GatewayStatus): GatewayStatus => ({
+    ...ended(status, "stopped"),
+    state: "asleep",
+    lastStop: {
+      at: Date.UTC(2026, 11, 16, 1, 35),
+      by: "you",
+      reason: "put to sleep by you",
+      mode: "stateful",
+      ms: 80000,
+    },
+  });
+  const after = asOther({ askWake: true }, asleep, false);
+  expect(screen.getByRole("heading").textContent).toBe("Devbox is asleep");
+  expect(text(".sub")).toEqual([
+    "It was put to sleep by you at 20:35 EST. It stays asleep until you click Wake it or press a key here.",
+  ]);
+  expect(after.then).toBe("none");
+  screen.getByText("Wake it").click();
+  expect(after.onWake).toHaveBeenCalledOnce();
 });

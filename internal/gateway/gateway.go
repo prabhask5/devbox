@@ -35,12 +35,12 @@ type Timings struct {
 	SettleFor     time.Duration // a running VM has this long before unanswered services are a problem
 	OverIdleBy    time.Duration // staying awake this long past the idle limit is a problem
 	RexTimeout    time.Duration // for the Rex server in the VM to answer during a wake
-	OfferWake     time.Duration // how long a client that cannot be told waits at the sleeping devbox before the phone is offered a wake
 	BusyPoll      time.Duration // between asking the VM whether it is busy, while it runs
 	NudgeWait     time.Duration // the longest `devbox nudge --wait` waits in the VM for a poke
 	BusyFailedFor time.Duration // a VM that has not said this long whether it is busy is a problem
 	PushTimeout   time.Duration // for one push to ntfy
 	PoolPoll      time.Duration // between looks at how full the VM's storage pool is
+	SaveWatch     time.Duration // while the VM's memory is saved, between asks whether an agent or program began
 	// the VM up this long has not had its maintenance, which runs only before a sleep
 	MaintainMaxWait time.Duration
 	SSHPending      int           // SSH connections that may be in the middle of logging in at once
@@ -66,12 +66,12 @@ func DefaultTimings() Timings {
 		SettleFor:       3 * time.Minute,
 		OverIdleBy:      10 * time.Minute,
 		RexTimeout:      60 * time.Second,
-		OfferWake:       5 * time.Second,
 		BusyPoll:        15 * time.Second,
 		NudgeWait:       5 * time.Minute,
 		BusyFailedFor:   15 * time.Minute,
 		PushTimeout:     15 * time.Second,
 		PoolPoll:        5 * time.Minute,
+		SaveWatch:       5 * time.Second,
 		MaintainMaxWait: 7 * 24 * time.Hour,
 		SSHPending:      128,
 		SSHHandshake:    10 * time.Second,
@@ -115,6 +115,13 @@ type Gateway struct {
 	lastActivity atomic.Int64 // Unix time in ms
 	minuteBytes  atomic.Int64 // client bytes in the current activity bucket, from someone logged in
 	activity     activityLog  // what last restarted the idle countdown
+	// While a sleep is under way: when it began (Unix ms, 0 when none), whether the owner asked
+	// for it, and the first activity of the owner since, which wakes the VM again once its memory
+	// is saved (4AA of QA pass 4). Lock-free: markActivity is called with and without mu.
+	sleepBegan   atomic.Int64
+	sleepByOwner atomic.Bool
+	wantedBack   atomic.Pointer[string]
+	carriedBytes atomic.Int64 // the minute's traffic from before the sleep began: counted, never as activity
 
 	proxy     *http.Server
 	transport *http.Transport // the connection pool to the VM
@@ -147,7 +154,6 @@ type Gateway struct {
 	stopDone  chan struct{} // closed when the stop in progress ends
 	// closed when the maintenance before a sleep ends; set while it runs
 	maintainDone chan struct{}
-	announceNext bool            // the wake that has not begun yet is to be announced on the phone
 	rexHold      chan struct{}   // closed when the wake running now has Rex up: what held channels wait for
 	vmBusy       busyWatch       // what `devbox busy` says
 	maintenance  *maintenanceRun // the last one before a sleep
@@ -157,7 +163,6 @@ type Gateway struct {
 	// Counts wakes and stops as they begin and end, so a poll can tell that the answer it got
 	// from Incus is from before one of them.
 	transitions uint64
-	wakeOffered uint64 // transitions+1 when the phone was last offered a wake: once a sleep
 	incusOKAt   time.Time
 	incusErr    string
 	idle        *Idle
@@ -167,15 +172,16 @@ type Gateway struct {
 	history     []wakeRecord
 	traffic     []trafficMinute
 	subs        map[chan struct{}]struct{}
-	decisions   []Decision // what was decided about sleep and waking, the last 24 hours
-	vmStateful  bool       // Incus says the stopped VM has its memory saved
-	wokeBy      string     // what began the wake the VM is up from, or how it came up
-	sleptBy     string     // who put it to sleep: "you", or why it slept
-	found       string     // what the last idle check found keeps the VM awake, as the history says it
-	refused     string     // why a sleep that was due was last not tried
-	presenceAt  time.Time  // when somebody was last connected: a session of the VM, an editor
-	safetyTold  time.Time  // when the phone was last told the VM stays awake with nobody there
-	sleepAsked  *sleepAsk  // a sleep `devbox sleep` asked for, until it is done
+	decisions   []Decision     // what was decided about sleep and waking, the last 24 hours
+	vmStateful  bool           // Incus says the stopped VM has its memory saved
+	wokeBy      string         // what began the wake the VM is up from, or how it came up
+	sleptBy     string         // who put it to sleep: "you", or why it slept
+	found       string         // what the last idle check found keeps the VM awake, as the history says it
+	refused     string         // why a sleep that was due was last not tried
+	presenceAt  time.Time      // when somebody was last connected: a session of the VM, an editor
+	safetyTold  time.Time      // when the phone was last told the VM stays awake with nobody there
+	sleepAsked  *sleepAsk      // a sleep `devbox sleep` asked for, until it is done
+	sleeping    *SleepProgress // the sleep under way: what it does now, for status, the page and the VM
 	// What was said of a closed terminal's leftovers: "warn <id>" and "stopped <id>".
 	leftoversTold map[string]bool
 	vmDisk        *VMDiskSeen // the VM's own disk, as it last said

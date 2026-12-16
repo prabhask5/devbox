@@ -2,6 +2,7 @@ package gateway
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"encoding/json"
 	"io"
@@ -10,6 +11,7 @@ import (
 	"net/http"
 	"net/http/httputil"
 	"net/url"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -44,13 +46,47 @@ func (g *Gateway) newForwarder(transport http.RoundTripper, target func(*setting
 				peer = strings.Join(prior, ", ") + ", " + peer
 			}
 			header.Set("X-Forwarded-For", peer)
+			// A page is asked for unencoded, so that the gateway can add its script to it.
+			if isPage(pr.In) {
+				header.Del("Accept-Encoding")
+			}
 		},
-		Transport:     transport,
-		FlushInterval: -1, // event streams reach the client as they are written
-		BufferPool:    copyBuffers{},
-		ErrorLog:      slog.NewLogLogger(slog.DiscardHandler, 0),
-		ErrorHandler:  g.upstreamFailed,
+		ModifyResponse: addEditorScript,
+		Transport:      transport,
+		FlushInterval:  -1, // event streams reach the client as they are written
+		BufferPool:     copyBuffers{},
+		ErrorLog:       slog.NewLogLogger(slog.DiscardHandler, 0),
+		ErrorHandler:   g.upstreamFailed,
 	}
+}
+
+// editorScript is what the gateway adds to each of code-server's pages: when the VM starts going
+// to sleep, the page turns into the gateway's, which says so and wakes the VM only on a click or
+// a key in it (4AF of QA pass 4: VS Code stayed on screen over a sleeping VM). The address is
+// the gateway's own, which code-server's policy allows as 'self'.
+const editorScript = `<script src="` + editorScriptPath + `" defer></script>`
+
+// pageMax is the largest page the gateway reads to add its script; a larger one goes untouched.
+const pageMax = 4 << 20
+
+// addEditorScript adds [editorScript] to an HTML page of code-server's, before </head>.
+func addEditorScript(resp *http.Response) error {
+	if resp.Request == nil || !isPage(resp.Request) || resp.StatusCode != http.StatusOK ||
+		!strings.HasPrefix(resp.Header.Get("Content-Type"), "text/html") || resp.Header.Get("Content-Encoding") != "" {
+		return nil
+	}
+	body, err := io.ReadAll(io.LimitReader(resp.Body, pageMax+1))
+	_ = resp.Body.Close()
+	if err != nil {
+		return err
+	}
+	if at := strings.Index(strings.ToLower(string(body)), "</head>"); at >= 0 && len(body) <= pageMax {
+		body = append(body[:at:at], append([]byte(editorScript), body[at:]...)...)
+	}
+	resp.Body = io.NopCloser(bytes.NewReader(body))
+	resp.ContentLength = int64(len(body))
+	resp.Header.Set("Content-Length", strconv.Itoa(len(body)))
+	return nil
 }
 
 // newTransport returns the connection pool to the VM.
@@ -122,6 +158,21 @@ func inFront(r *http.Request) bool {
 	return r.Header.Get("Sec-Fetch-User") == "?1" || r.Header.Get("Sec-Fetch-Mode") == ""
 }
 
+// fetchedHow is what a browser said of how a page load began, for the history: which of its
+// Sec-Fetch headers made it a person's (4AF of QA pass 4 could not tell).
+func fetchedHow(r *http.Request) string {
+	var parts []string
+	for _, name := range []string{"Sec-Fetch-User", "Sec-Fetch-Mode", "Sec-Fetch-Dest", "Sec-Fetch-Site"} {
+		if value := r.Header.Get(name); value != "" {
+			parts = append(parts, name+": "+pathShown(value))
+		}
+	}
+	if len(parts) == 0 {
+		return "no Sec-Fetch headers"
+	}
+	return strings.Join(parts, ", ")
+}
+
 func (g *Gateway) serveHTTP(w http.ResponseWriter, r *http.Request) {
 	if strings.HasPrefix(r.URL.Path, "/__devbox/") {
 		g.serveDevbox(w, r)
@@ -155,11 +206,16 @@ func (g *Gateway) serveHTTP(w http.ResponseWriter, r *http.Request) {
 		// the boot screen follows one that runs without it.
 		data := bootData{NeedsAuth: !authed}
 		switch {
+		case authed && (v.phase == PhaseStopping || v.phase == PhaseMaintaining):
+			// Going to sleep: a page load never queues a wake behind it (4AF of QA pass 4: an
+			// editor tab left open woke the VM 40 s after the owner put it to sleep). The page
+			// shows the sleep, and a click or a key in it wakes the VM.
+			data.AskWake = true
 		case authed && v.phase != PhaseWaking && !inFront(r):
 			// Nobody may be looking: a restored tab, a reload in the background.
 			data.AskWake = true
 		case authed:
-			g.RequestWake("page load "+httpx.RequestHost(r), "the editor ("+httpx.RequestHost(r)+")")
+			g.RequestWake("page load "+httpx.RequestHost(r), "the editor ("+httpx.RequestHost(r)+", "+fetchedHow(r)+")")
 		}
 		g.serveBoot(w, r, data, http.StatusOK)
 		return

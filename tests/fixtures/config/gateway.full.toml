@@ -20,7 +20,5 @@ mode = "stateful"                   # stateful | shutdown | off
 activity_bytes_per_min = 4096
 [wake]
 sync_wait = "90s"
-[ntfy]
-wake = "rex"                        # rex | all | off
 [monitor]
 updates_url = "https://status.example.com/api/push/FAKEpushtoken?status=up&msg=OK&ping="   # where maintenance is reported

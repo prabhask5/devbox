@@ -29,6 +29,12 @@ func (g *Gateway) Sleep(reason string, maintain bool) <-chan struct{} {
 
 // sleep is Sleep, with who asked for it ("you" for `devbox sleep`, "" for the gateway itself),
 // and force to sleep whatever runs in the VM: the owner was told what, and said so.
+//
+// The last look at the VM is right before its memory is saved, never before the maintenance
+// only (4AA of QA pass 4: the owner began to work during the two minutes in between, and it
+// slept anyway). An idle sleep the owner turns out to want back while its memory is saved (they
+// type, use the editor, an agent or a program begins) cannot be cancelled in Incus, so the VM
+// is woken again the moment the save ends, and the history says why.
 func (g *Gateway) sleep(reason, by string, maintain, force bool) <-chan struct{} {
 	g.mu.Lock()
 	defer g.mu.Unlock()
@@ -47,26 +53,52 @@ func (g *Gateway) sleep(reason, by string, maintain, force bool) <-chan struct{}
 	done := make(chan struct{})
 	g.stopDone = done
 	g.phase = PhaseStopping
+	began := g.now()
+	g.sleeping = &SleepProgress{Began: began.UnixMilli(), By: by, Reason: reason, Step: "looking", StepBegan: began.UnixMilli()}
+	if g.lastStop != nil && g.lastStop.Mode == string(config.SleepStateful) {
+		g.sleeping.ExpectMs = g.lastStop.Ms
+	}
 	if maintain {
 		g.phase, g.maintainDone = PhaseMaintaining, make(chan struct{})
+		g.sleeping.Step = "maintenance"
 	}
+	// The countdown has ended: status says the sleep, not a countdown (4AA).
+	g.idle = nil
+	g.wantedBack.Store(nil)
+	g.sleepByOwner.Store(by != "")
+	g.sleepBegan.Store(began.UnixMilli())
+	g.carriedBytes.Add(g.minuteBytes.Swap(0))
 	g.transitions++
 	g.publishLocked()
 	client := g.incusClient(s)
 	g.operations.Add(1)
 	go func() {
 		defer g.operations.Done()
+		defer g.sleepBegan.Store(0)
 		ctx := context.Background()
-		if maintain && (!g.maintainFirst(ctx, done) || !g.stillIdle(ctx, done, by != "", force)) {
-			return // the owner arrived, or something runs
+		if maintain && !g.maintainFirst(ctx, done) {
+			return // the owner arrived
 		}
 		if !g.roomToSleep(ctx, client, s, done) {
 			return // the pool has no room for the VM's memory
 		}
+		if maintain && !g.stillIdle(ctx, done, by != "", force) {
+			return // something runs, or the owner is back
+		}
 		started := g.now()
+		g.update(func() {
+			if g.sleeping != nil {
+				g.sleeping.Step, g.sleeping.StepBegan = "saving", started.UnixMilli()
+			}
+		})
 		timeout := int(g.t.StopTimeout.Seconds())
 		mode := string(s.host.Sleep.Mode)
 		g.log.Info("sleep: stopping the VM", "reason", reason, "mode", mode)
+		if by != "" {
+			g.tellVMSaving(started)
+		}
+		watching, stopWatching := context.WithCancel(ctx)
+		go g.watchDuringSave(watching, by == "" && !force)
 
 		var err error
 		if s.host.Sleep.Mode == config.SleepStateful {
@@ -79,12 +111,14 @@ func (g *Gateway) sleep(reason, by string, maintain, force bool) <-chan struct{}
 			mode = string(config.SleepShutdown)
 			err = client.Stop(ctx, false, timeout)
 		}
+		stopWatching()
 
 		if err == nil {
 			g.closeConns(false)
 			g.endFlights()
 			g.transport.CloseIdleConnections()
 		}
+		back := g.wantedBack.Swap(nil)
 		g.mu.Lock()
 		if err != nil {
 			g.stopErr, g.stopErrAt = err.Error(), g.now()
@@ -104,15 +138,51 @@ func (g *Gateway) sleep(reason, by string, maintain, force bool) <-chan struct{}
 			if g.wake != nil && (g.wake.done || g.wake.err != "") {
 				g.wake = nil
 			}
+			if back != nil {
+				g.decide(DecisionWake, "you started working while it went to sleep ("+*back+"): it woke again")
+			}
 		}
 		g.phase = PhaseIdle
+		g.sleeping = nil
 		g.transitions++
 		g.stopDone = nil
 		g.publishLocked()
 		g.mu.Unlock()
 		close(done)
+		if err == nil && back != nil {
+			g.RequestWake("activity during the sleep", "you started working while it went to sleep")
+		}
 	}()
 	return done
+}
+
+// watchDuringSave asks the VM, while its memory is saved, whether an agent or a program began:
+// the VM still runs until the save ends, and for an idle sleep (wantBack) an agent's hook saying
+// "working" counts as the owner (4AA). Typing and the editor are counted by markActivity. A
+// `devbox sleep` typed in the VM meanwhile joins this sleep (4AE). An answer that does not come
+// says nothing: the VM is busy saving.
+func (g *Gateway) watchDuringSave(ctx context.Context, wantBack bool) {
+	for {
+		pause(ctx, g.t.SaveWatch)
+		if ctx.Err() != nil {
+			return
+		}
+		report, err := g.askVM(ctx)
+		if err != nil || report == nil {
+			continue
+		}
+		if report.SleepRequest != nil {
+			request := *report.SleepRequest
+			request.V = 1
+			go g.askedToSleep(request, true)
+		}
+		if !wantBack || !report.Busy || g.wantedBack.Load() != nil {
+			continue
+		}
+		watch := busyWatch{last: report}
+		why := "in the VM: " + strings.Join(watch.reasons(), ", ")
+		g.wantedBack.CompareAndSwap(nil, &why)
+	}
 }
 
 // maintainFirst runs the VM's maintenance before a sleep. It returns false, having ended the
@@ -147,13 +217,16 @@ func (g *Gateway) maintainFirst(ctx context.Context, done chan struct{}) bool {
 	g.maintenance = &maintenanceRun{at: g.now(), err: err, report: report}
 	if g.wakeDone == nil {
 		g.phase = PhaseStopping
+		if g.sleeping != nil {
+			g.sleeping.Step, g.sleeping.StepBegan = "looking", g.now().UnixMilli()
+		}
 		g.publishLocked()
 		return true
 	}
 	g.log.Info("sleep: called off, the owner arrived during the maintenance")
 	g.decide(DecisionCalledOff, "sleep called off: a wake was asked for during the maintenance")
 	g.answerAsk("called-off", "a wake was asked for during the maintenance")
-	g.stopDone = nil
+	g.stopDone, g.sleeping = nil, nil
 	g.transitions++
 	g.publishLocked()
 	close(done)
@@ -287,14 +360,14 @@ func (g *Gateway) poll(ctx context.Context) {
 		g.vmStatus = instance.Status
 		switch {
 		case running:
-			switch at := g.now().UTC().Format("15:04"); {
+			switch at := clock(g.now()); {
 			case g.phase == PhaseWaking:
 				// The gateway's own wake, seen before it recorded the VM as running.
 			case g.vm == VMStopped:
 				// Started outside the gateway (`incus start`, a backup): a full idle period.
 				g.markActivity(ActivityWake, "the VM was started outside the gateway")
-				g.decide(DecisionStarted, "the VM was started outside the gateway (found running at "+at+" UTC): it gets a whole idle period")
-				g.wokeBy = "started outside the gateway at " + at + " UTC"
+				g.decide(DecisionStarted, "the VM was started outside the gateway (found running at "+at+"): it gets a whole idle period")
+				g.wokeBy = "started outside the gateway at " + at
 			case g.vm != VMRunning:
 				// The gateway's first look since it started.
 				g.markActivity(ActivityWake, "the gateway started and found the VM awake")

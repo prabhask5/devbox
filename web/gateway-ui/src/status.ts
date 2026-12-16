@@ -50,13 +50,33 @@ export interface GatewayStatus {
   phase: GatewayPhase;
   idle?: GatewayIdle;
   lastStop?: LastStop;
+  /** The sleep under way, while one is. */
+  sleeping?: SleepProgress;
   wake?: Wake;
   /** Typical phase durations, from past wakes. */
   typical: { restore: WakeEstimate; cold: WakeEstimate };
 }
 
+/** A sleep under way: what it does now. */
+export interface SleepProgress {
+  /** When it began (Unix time, ms). */
+  began: number;
+  /** `you` when the owner asked for it. */
+  by?: string;
+  reason: string;
+  /** maintenance, looking (the last look at what runs) or saving (its memory). */
+  step: "maintenance" | "looking" | "saving";
+  stepBegan: number;
+  /** How long saving its memory took the last time, in ms. */
+  expectMs?: number;
+  /** The owner's activity since it began: the VM wakes again once its memory is saved. */
+  wakesAfter?: string;
+}
+
 /** One sleep of the VM. */
 interface LastStop {
+  /** `you` when the owner asked for it. */
+  by?: string;
   /** When the VM stopped (Unix time, ms). */
   at: number;
   /** Why, e.g. `idle 15m`. */

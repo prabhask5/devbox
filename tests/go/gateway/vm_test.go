@@ -630,174 +630,130 @@ func (h *harness) rexApp() {
 // is held at a sleeping devbox.
 const heldFor = 700 * time.Millisecond
 
-func TestAWakeTheRexAppStartsIsAnnouncedOnThePhoneAndSaysWhenItIsReady(t *testing.T) {
-	n := newNtfy(t)
-	h := start(t, stoppedVM(true), withNtfy(n))
-	h.slowStart()
-	h.rexApp()
-	wake := h.wakeDone()
-	eventually(t, "the notification, its clear and the ready push", func() bool { return len(n.got()) == 3 })
-	got := n.got()
-	sequence := "devbox-wake-" + wake.ID
-	want := fmt.Sprintf("POST /%s | Authorization: Bearer FAKE-ntfy-token | Title: Waking devbox | Priority: 3 | Tags: hourglass | X-Sequence-Id: %s | Ready in ~", ntfyTopic, sequence)
-	if !strings.HasPrefix(got[0], want) || !strings.HasSuffix(got[0], " s") {
-		t.Errorf("notification:\n got %s\nwant %s…", got[0], want)
-	}
-	if got[1] != fmt.Sprintf("PUT /%s/%s/clear | Authorization: Bearer FAKE-ntfy-token", ntfyTopic, sequence) {
-		t.Errorf("clear: %s", got[1])
-	}
-	// A notification of its own, which stays: one with the waking one's sequence id would not
-	// replace it on iOS but stand beside it, and the waking one is taken back just before.
-	ready := fmt.Sprintf("POST /%s | Authorization: Bearer FAKE-ntfy-token | Title: devbox is ready | Priority: 3 | Tags: white_check_mark | X-Sequence-Id: devbox-ready-%s | Woke in ", ntfyTopic, wake.ID)
-	if !strings.HasPrefix(got[2], ready) || !strings.HasSuffix(got[2], " s") {
-		t.Errorf("ready:\n got %s\nwant %s…", got[2], ready)
-	}
-	// Another connection while it is awake is not a wake.
-	h.rexApp()
-	never(t, "a second notification", func() bool { return len(n.got()) > 3 })
-	if strings.Contains(h.logs.String(), ntfyTopic) {
-		t.Error("the topic, which is the secret, is in the log")
-	}
-}
-
-// The notification is sent once, so it waits until Incus has said what kind of wake it is: the
-// estimate of a VM that runs already is half a second.
-func TestTheNotificationSaysHowLongThisKindOfWakeTakes(t *testing.T) {
-	history := `[{"kind":"restore","at":1,"total":40000,"phases":{"start":37000,"rex":200,"code":10,"sync":2200}}]`
-	ready := func(t *testing.T, n *ntfyServer) string {
-		eventually(t, "the notification", func() bool { return len(n.got()) >= 1 })
-		return n.got()[0]
-	}
-	t.Run("from the Rex app", func(t *testing.T) {
-		n := newNtfy(t)
-		h := start(t, stoppedVM(true), withNtfy(n), withHistory(history))
-		h.slowStart()
-		h.rexApp()
-		if got := ready(t, n); !strings.HasSuffix(got, "| Ready in ~37 s") {
-			t.Errorf("notification: %s", got)
-		}
-	})
-	t.Run("every wake, asked for while the VM goes to sleep", func(t *testing.T) {
-		n := newNtfy(t)
-		h := start(t, withConfig("[ntfy]\nwake = \"all\""), withNtfy(n), withHistory(history))
-		h.awake()
-		h.incus.SetDelays(300*time.Millisecond, 200*time.Millisecond)
-		h.gw.Sleep("test", false)
-		<-h.gw.RequestWake("page load", "a test")
-		if got := ready(t, n); !strings.HasSuffix(got, "| Ready in ~37 s") {
-			t.Errorf("notification: %s", got)
-		}
-	})
-	t.Run("a start that takes longer than usual takes nothing from what follows", func(t *testing.T) {
-		n := newNtfy(t)
-		h := start(t, stoppedVM(true), withFakeClock(), withNtfy(n),
-			withHistory(`[{"kind":"restore","at":1,"total":20000,"phases":{"start":5000,"rex":9000,"code":10,"sync":2200}}]`))
-		h.incus.SetDelays(1500*time.Millisecond, 0)
-		h.gw.RequestWake("page load", "a test")
-		eventually(t, "the start to begin", func() bool { w := h.status().Wake; return w != nil && w.Phases.Start != nil })
-		h.clock.Advance(time.Minute)
-		h.rexApp()
-		if got := ready(t, n); !strings.HasSuffix(got, "| Ready in ~9 s") {
-			t.Errorf("notification: %s", got)
-		}
-	})
-}
-
-func TestAWakeThatFailsBeforeItsNotificationSaysWhy(t *testing.T) {
-	n := newNtfy(t)
-	h := start(t, stoppedVM(true), withConfig("[ntfy]\nwake = \"all\""), withNtfy(n))
-	eventually(t, "the first poll", func() bool { return h.status().VM == gateway.VMStopped })
-	h.incus.Pause()
-	<-h.gw.RequestWake("test", "a test")
-	eventually(t, "the failure on the phone", func() bool {
-		got := n.got()
-		return len(got) == 1 && strings.Contains(got[0], "Title: devbox didn't wake") && strings.Contains(got[0], "can't reach Incus")
-	})
-}
-
-func TestOnlyTheWakesTheSettingsSayAreAnnounced(t *testing.T) {
-	t.Run("rex: a browser sees the boot screen and is not announced", func(t *testing.T) {
+// 4AC of QA pass 4 (the owner's decision, 2026-12-15): no wake is ever pushed. The Rex app on
+// a computer reconnects after every sleep, so the offer, "Waking devbox", "devbox is ready" and
+// "devbox didn't wake" were all about it, every time. A held reconnect stays held without a
+// push, a terminal's Enter still wakes the devbox, and a failed wake is still said where the
+// owner is: on the editor's page and in the terminal.
+func TestNoWakeIsEverPushedToThePhone(t *testing.T) {
+	t.Run("a wake the Rex app rides along on", func(t *testing.T) {
 		n := newNtfy(t)
 		h := start(t, stoppedVM(true), withNtfy(n))
 		h.slowStart()
-		h.get(codeHost, "/", page, cookie(h.login()))
-		h.wakeDone()
-		never(t, "a notification", func() bool { return len(n.got()) > 0 })
-	})
-	t.Run("all", func(t *testing.T) {
-		n := newNtfy(t)
-		h := start(t, stoppedVM(true), withConfig("[ntfy]\nwake = \"all\""), withNtfy(n))
-		h.slowStart()
-		<-h.gw.RequestWake("page load", "a test")
-		eventually(t, "the notification", func() bool {
-			got := n.got()
-			return len(got) >= 1 && strings.Contains(got[0], "Title: Waking devbox")
-		})
-	})
-	t.Run("off", func(t *testing.T) {
-		n := newNtfy(t)
-		h := start(t, stoppedVM(true), withConfig("[ntfy]\nwake = \"off\""), withNtfy(n))
-		h.slowStart()
-		h.rexApp()
-		h.wakeDone()
-		never(t, "a notification", func() bool { return len(n.got()) > 0 })
-	})
-	t.Run("no ntfy.toml", func(t *testing.T) {
-		h := start(t, stoppedVM(true))
 		h.rexApp()
 		if wake := h.wakeDone(); !wake.Done {
-			t.Errorf("wake: %+v", wake)
+			t.Fatalf("wake: %+v", wake)
 		}
+		never(t, "a push", func() bool { return len(n.got()) > 0 })
 	})
+	t.Run("a wake from the editor's page", func(t *testing.T) {
+		n := newNtfy(t)
+		h := start(t, stoppedVM(true), withNtfy(n))
+		h.get(codeHost, "/", page, cookie(h.login()))
+		h.wakeDone()
+		never(t, "a push", func() bool { return len(n.got()) > 0 })
+	})
+	t.Run("a wake that fails", func(t *testing.T) {
+		n := newNtfy(t)
+		h := start(t, stoppedVM(true), withNtfy(n))
+		eventually(t, "the first poll", func() bool { return h.status().VM == gateway.VMStopped })
+		h.incus.Fail(incusfake.FailStart, "Failed to start device \"eth0\"")
+		<-h.gw.RequestWake("test", "a test")
+		if wake := h.wakeDone(); wake.Error == nil {
+			t.Fatalf("wake: %+v", wake)
+		}
+		never(t, "a push", func() bool { return len(n.got()) > 0 })
+	})
+	for _, client := range []struct{ name, command string }{
+		{"the Rex app, held", "rex __internal dial-stdio"},
+		{"VS Code Remote, held", "bash"},
+	} {
+		t.Run(client.name, func(t *testing.T) {
+			n := newNtfy(t)
+			h := start(t, stoppedVM(true), withNtfy(n))
+			signer := h.pair()
+			for range 2 { // the app comes back again
+				go func(c *ssh.Client) {
+					if session, err := c.NewSession(); err == nil {
+						_ = session.Run(client.command) // held until the test ends
+					}
+				}(h.mustSSH(signer))
+			}
+			eventually(t, "the held decision", func() bool {
+				return hasDecision(h.decisions(), gateway.DecisionHeld, "a reconnect from ")
+			})
+			never(t, "a push, or a wake nobody asked for", func() bool {
+				return len(n.got()) > 0 || h.status().Wake != nil
+			})
+		})
+	}
 }
 
-func TestAFailedWakeThatWasAnnouncedSaysWhy(t *testing.T) {
+// The addendum to 4AC (the owner, 2026-12-15 21:31): taking the wake pushes out changes nothing
+// of what keeps the VM awake. A program in a Rex terminal and an agent at work keep it awake as
+// before, for hours, with no push about it; once both end, it sleeps after its idle period.
+func TestAProgramInARexTerminalAndAnAgentAtWorkStillKeepTheVMAwake(t *testing.T) {
 	n := newNtfy(t)
-	h := start(t, stoppedVM(true), withNtfy(n))
-	h.slowStart()
-	h.incus.Fail(incusfake.FailStart, "Failed to start device \"eth0\"")
-	signer := h.pair()
-	client := h.mustSSH(signer)
-	session, err := client.NewSession()
+	h := start(t, withFakeClock(), withNtfy(n), withConfig("[sleep]\nidle = \"15m\"\nmin_up = \"0s\""))
+	var busy map[string]any
+	if err := json.Unmarshal([]byte(readContract(t, "busy.busy.json")), &busy); err != nil {
+		t.Fatal(err)
+	}
+	busy["programs"] = append(busy["programs"].([]any), map[string]any{
+		"age_secs": 600, "agent": false, "beside_agent": false, "dir": "", "id": "5151-200",
+		"keeps_awake": true, "kept": false, "name": "sleep 600", "pid": 5151, "processes": 1,
+		"quiet_secs": 0, "rss_kb": 100, "terminal": "pts/4", "why": "it runs",
+	})
+	busy["reasons"] = append(busy["reasons"].([]any), map[string]any{"comm": "sleep", "kind": "terminal", "pid": 5151, "tty": "pts/4"})
+	out, err := json.Marshal(busy)
 	if err != nil {
 		t.Fatal(err)
 	}
-	_ = session.Start("true")
-	wakeByKey(t, h.mustSSH(signer))
-	wake := h.wakeDone()
-	if wake.Error == nil {
-		t.Fatalf("wake: %+v", wake)
+	r := h.runs(string(out) + "\n")
+	h.awake()
+	for range 8 { // two hours, the owner away
+		h.checked(r)
+		h.advance(15 * time.Minute)
+		never(t, "a sleep while they work", h.asleep)
 	}
-	eventually(t, "the failure on the phone", func() bool {
-		got := n.got()
-		return len(got) == 2 && strings.Contains(got[1], "Title: devbox didn't wake | Priority: 4 | Tags: warning") &&
-			strings.HasSuffix(got[1], "| incus: Failed to start device \"eth0\"")
-	})
+	reasons := strings.Join(h.status().Idle.VMBusy, ", ")
+	for _, want := range []string{"claude", "sleep"} {
+		if !strings.Contains(reasons, want) {
+			t.Errorf("what keeps it awake does not name %s: %s", want, reasons)
+		}
+	}
+	for _, push := range n.got() {
+		if strings.Contains(push, "Waking devbox") || strings.Contains(push, "devbox is ready") || strings.Contains(push, "The devbox is asleep") {
+			t.Errorf("a wake push: %s", push)
+		}
+	}
+	// Both end: it sleeps after its idle period, as before.
+	r.set(readContract(t, "busy.idle.json"), 0)
+	h.checked(r)
+	h.advance(16 * time.Minute)
+	h.checked(r)
+	eventually(t, "the sleep once nothing runs", h.asleep)
 }
 
-func TestAWakeThatFailsAfterRexAnsweredIsNotAFailureOnThePhone(t *testing.T) {
-	n := newNtfy(t)
-	h := start(t, stoppedVM(true), withCodeDown(), withNtfy(n))
-	h.slowStart()
-	h.rexApp()
-	if wake := h.wakeDone(); wake.Error == nil {
-		t.Fatalf("wake: %+v", wake)
+// A gateway.toml that an older release wrote, with the wake pushes' setting, still loads.
+func TestAnOldGatewayTomlWithTheWakeSettingStillLoads(t *testing.T) {
+	h := start(t, stoppedVM(true), withConfig("[ntfy]\nwake = \"all\""))
+	if problems := h.health().Problems; len(problems) != 0 {
+		t.Errorf("problems: %v", problems)
 	}
-	eventually(t, "the notification, its clear and the ready push", func() bool { return len(n.got()) == 3 })
-	never(t, "a failure on the phone: the Rex app works", func() bool { return len(n.got()) > 3 })
 }
 
 func TestAPushThatFailsDelaysNothingAndKeepsTheTopicOutOfTheLog(t *testing.T) {
 	n := newNtfy(t)
 	n.status = http.StatusForbidden
-	h := start(t, stoppedVM(true), withNtfy(n))
-	h.slowStart()
-	h.rexApp()
-	if wake := h.wakeDone(); !wake.Done {
-		t.Errorf("wake: %+v", wake)
-	}
+	h := start(t, withFakeClock(), withNtfy(n))
+	r := h.runs(readContract(t, "busy.busy.json"))
+	h.awake()
+	h.checked(r)
+	h.advance(6 * time.Hour)
+	h.checked(r)
 	eventually(t, "the failure in the log", func() bool {
-		return strings.Contains(h.logs.String(), `msg="ntfy: push failed" title="Waking devbox"`) && strings.Contains(h.logs.String(), "403 Forbidden")
+		return strings.Contains(h.logs.String(), `msg="ntfy: push failed"`) && strings.Contains(h.logs.String(), "403 Forbidden")
 	})
 	scanner := bufio.NewScanner(strings.NewReader(h.logs.String()))
 	for scanner.Scan() {
@@ -942,55 +898,9 @@ func TestASleepAskedInTheVMBeginsWithinSecondsAndTheVMIsTold(t *testing.T) {
 		At    int64 `json:"at"`
 		Began bool  `json:"began"`
 	}
-	if err := json.Unmarshal([]byte(answer.String()), &told); err != nil || told.At != at.UnixMilli() || !told.Began {
+	// The first answer; the VM is told again when its memory is being saved.
+	if err := json.NewDecoder(strings.NewReader(answer.String())).Decode(&told); err != nil || told.At != at.UnixMilli() || !told.Began {
 		t.Errorf("the answer to the VM: %s (%v)", answer.String(), err)
 	}
 	eventually(t, "the VM to be asleep", h.asleep)
-}
-
-// MM of QA pass 3: a devbox opened in the Rex app on the phone, or by VS Code Remote, while it
-// sleeps was held for ever: neither has a terminal to be told to press Enter, and Rex gives the
-// gateway no sign of whether a person opened it or the app came back by itself. A client that
-// cannot be told and still waits after OfferWake is offered a wake on the phone, once a sleep: the
-// button opens the editor's page, which a person's load wakes. Until then the devbox sleeps.
-func TestAClientThatCannotBeToldIsOfferedAWakeOnThePhoneOnceASleep(t *testing.T) {
-	for _, client := range []struct{ name, command string }{
-		{"the Rex app", "rex __internal dial-stdio"},
-		{"VS Code Remote", "bash"},
-	} {
-		t.Run(client.name, func(t *testing.T) {
-			n := newNtfy(t)
-			h := start(t, stoppedVM(true), withNtfy(n),
-				withTimings(func(t *gateway.Timings) { t.OfferWake = 300 * time.Millisecond }))
-			signer := h.pair()
-			for range 2 { // the app comes back again: one offer a sleep
-				go func(c *ssh.Client) {
-					if session, err := c.NewSession(); err == nil {
-						_ = session.Run(client.command) // held until the test ends
-					}
-				}(h.mustSSH(signer))
-			}
-			eventually(t, "the offer", func() bool { return len(n.got()) >= 1 })
-			got := n.got()[0]
-			for _, want := range []string{
-				"Title: The devbox is asleep",
-				"Priority: 4",
-				"Click: https://" + codeHost + "/",
-				"Actions: view, Wake, https://" + codeHost + "/, clear=true",
-				" is waiting for the devbox, which is asleep. Tap Wake to wake it: it is ready in about ",
-				// The user and the SSH name this server has (gateway.toml's user, ssh-host.json).
-				" Without the button: ssh " + vmUser + "@devbox.example.com in a terminal, then Enter.",
-			} {
-				if !strings.Contains(got, want) {
-					t.Errorf("the offer has no %q:\n%s", want, got)
-				}
-			}
-			never(t, "a second offer, or a wake nobody asked for", func() bool {
-				return len(n.got()) > 1 || h.status().Wake != nil
-			})
-			if !hasDecision(h.decisions(), gateway.DecisionHeld, "the phone was offered a wake: ") {
-				t.Errorf("no decision for the offer: %v", h.decisions())
-			}
-		})
-	}
 }

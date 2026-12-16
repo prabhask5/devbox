@@ -1,3 +1,4 @@
 ok
 gateway.toml: flavour: unknown key, ignored
+gateway.toml: ntfy: unknown key, ignored
 gateway.toml: vm.speed: unknown key, ignored

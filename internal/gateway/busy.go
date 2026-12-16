@@ -260,7 +260,7 @@ func (g *Gateway) stillIdle(ctx context.Context, done chan struct{}, asked, forc
 	g.log.Info("sleep: called off", "why", why)
 	g.decide(DecisionCalledOff, "sleep called off: "+why)
 	g.answerAsk("called-off", why)
-	g.phase, g.stopDone = PhaseIdle, nil
+	g.phase, g.stopDone, g.sleeping = PhaseIdle, nil, nil
 	g.transitions++
 	g.publishLocked()
 	close(done)
@@ -425,7 +425,7 @@ func (g *Gateway) leftovers(report *BusyReport) {
 		g.leftoversTold = map[string]bool{}
 	}
 	now := g.now()
-	at := func(secs int64) string { return time.Unix(secs, 0).UTC().Format("15:04") + " UTC" }
+	at := func(secs int64) string { return clock(time.Unix(secs, 0)) }
 	for _, left := range report.Leftovers {
 		stops := time.Unix(left.StopsAt, 0)
 		key := "warn " + left.ID
@@ -434,7 +434,7 @@ func (g *Gateway) leftovers(report *BusyReport) {
 		}
 		g.leftoversTold[key] = true
 		closed := "at " + at(left.ClosedAt)
-		if time.Unix(left.ClosedAt, 0).UTC().YearDay() != stops.UTC().YearDay() {
+		if time.Unix(left.ClosedAt, 0).Local().YearDay() != stops.Local().YearDay() {
 			closed = "yesterday at " + at(left.ClosedAt)
 		}
 		text := left.Name + " (from a Rex terminal closed " + closed + ") stops at " + at(left.StopsAt) + ". Keep it: `devbox awake keep " + left.ID + "`"
@@ -459,9 +459,18 @@ func (g *Gateway) leftovers(report *BusyReport) {
 
 // answerVM tells `devbox sleep` in the VM what became of the sleep it asked for at at (Unix
 // ms), and whether it began. An answer that cannot be given leaves the command to say it had
-// none in time.
-func (g *Gateway) answerVM(at int64, text string, began bool) {
-	answer, err := json.Marshal(map[string]any{"at": at, "text": text, "began": began})
+// none in time. With progress, the answer says the sleep's step, when it began and how long it
+// is expected to take, all in the gateway's clock with its "now" beside them: the VM's clock
+// may be off, and `devbox sleep` counts from the gateway's.
+func (g *Gateway) answerVM(at int64, text string, began bool, progress *SleepProgress) {
+	fields := map[string]any{"at": at, "text": text, "began": began}
+	if progress != nil {
+		fields["step"], fields["step_began"], fields["now"] = progress.Step, progress.StepBegan, g.now().UnixMilli()
+		if progress.ExpectMs > 0 {
+			fields["expect_ms"] = progress.ExpectMs
+		}
+	}
+	answer, err := json.Marshal(fields)
 	if err != nil {
 		return
 	}

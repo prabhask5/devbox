@@ -36,7 +36,6 @@ type Gateway struct {
 	SSH      SSH     `json:"ssh"`
 	Sleep    Sleep   `json:"sleep"`
 	Wake     Wake    `json:"wake"`
-	Ntfy     Notify  `json:"ntfy"`
 	Monitor  Monitor `json:"monitor"`
 	// HostShell lets the SSH user `host` into the host itself; absent, the host shell is off.
 	HostShell *HostShell `json:"host_shell,omitempty"`
@@ -100,21 +99,6 @@ type Sleep struct {
 // Wake is how a wake goes.
 type Wake struct {
 	SyncWait string `json:"sync_wait"` // how long a wake waits for the repo sync before going on without it
-}
-
-// NotifyWakes says which wakes are announced on the owner's phone.
-type NotifyWakes string
-
-// Which wakes are announced: those the Rex app starts, every one, or none.
-const (
-	NotifyRex NotifyWakes = "rex"
-	NotifyAll NotifyWakes = "all"
-	NotifyOff NotifyWakes = "off"
-)
-
-// Notify is what the gateway pushes through ntfy.
-type Notify struct {
-	Wake NotifyWakes `json:"wake"`
 }
 
 // HostSecrets is /etc/devbox/secrets.toml (mode 0600).
