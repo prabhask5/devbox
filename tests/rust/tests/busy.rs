@@ -932,7 +932,7 @@ pts/5
   2100-21000       postgres · 56m 30s · 200 MB
                    ~/code/feed
 
-End one: devbox awake stop <id>. All but agents: devbox awake stop --leftovers
+End one: `devbox awake stop` with its id, as in `devbox awake stop 1100-11000`. All but agents: `devbox awake stop --leftovers`
 "
     );
     assert_eq!(

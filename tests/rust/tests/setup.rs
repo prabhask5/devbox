@@ -163,7 +163,7 @@ fn what_is_missing_or_in_the_way_is_said_with_what_to_do() {
     );
     assert_eq!(
         ask(&routed, &["up", "--domain", "example.com", "--dry-run"]),
-        "/etc/dokploy/traefik/dynamic/devbox.yml is there, and devbox did not write it. Move it away (a router in it for code.example.com must go, or Traefik has two), or have devbox write its routes elsewhere with `devbox up --traefik-file <file>`. Nothing was changed.\n"
+        "/etc/dokploy/traefik/dynamic/devbox.yml is there, and devbox did not write it. Move it away (a router in it for code.example.com must go, or Traefik has two), or have devbox write its routes elsewhere with `devbox up --traefik-file /etc/dokploy/traefik/dynamic/devbox-gateway.yml`. Nothing was changed.\n"
     );
     // A port of the gateway's that something else has is said with the flag that moves it.
     let taken = dokploy();
@@ -324,7 +324,33 @@ fn every_change_is_whole(kept: &[devbox_core::talk::Kept]) {
             "an undo that is not a whole command, or none and why: {change:?}"
         );
         undo_parses(undo);
+        // No `<…>` for the owner to fill in, in any part of it.
+        for text in [
+            Some(change.what.as_str()),
+            change.before.as_deref(),
+            change.after.as_deref(),
+            Some(change.why.as_str()),
+            change.undo.as_deref(),
+        ]
+        .into_iter()
+        .flatten()
+        {
+            assert!(!has_placeholder(text), "a <placeholder> in {change:?}");
+        }
     }
+}
+
+/// Whether `text` holds a `<…>` placeholder: `<` and a lowercase word, up to `>`.
+fn has_placeholder(text: &str) -> bool {
+    text.match_indices('<').any(|(at, _)| {
+        let rest = &text[at + 1..];
+        rest.split_once('>').is_some_and(|(inside, _)| {
+            inside.starts_with(|c: char| c.is_ascii_lowercase())
+                && inside
+                    .chars()
+                    .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || " _.-".contains(c))
+        })
+    })
 }
 
 /// Sweep 8 of QA pass 4: an undo that is a devbox command is one devbox takes, as the shell
@@ -1871,7 +1897,7 @@ fn traefiks_network_is_found_from_its_container() {
     assert_eq!(code, ExitCode::from(2));
     assert_eq!(
         err,
-        "devbox up cannot start:\n  ✗ Traefik (the container proxy) is on more than one bridge network, each shared with as many of the containers it routes to: back (172.21.0.1), front (172.20.0.1). Pass --traefik-network <name> with the one the gateway should listen on.\n"
+        "devbox up cannot start:\n  ✗ Traefik (the container proxy) is on more than one bridge network, each shared with as many of the containers it routes to: back (172.21.0.1), front (172.20.0.1). Pick the one the gateway should listen on: `devbox up --traefik-network back` or `devbox up --traefik-network front`.\n"
     );
 
     // Traefik on an overlay alone: the host has no address there.
@@ -1879,7 +1905,7 @@ fn traefiks_network_is_found_from_its_container() {
     assert_eq!(code, ExitCode::from(2));
     assert_eq!(
         err,
-        "devbox up cannot start:\n  ✗ Traefik (the container dokploy-traefik) is on no bridge network (dokploy-network: overlay), and this host has an address only on a bridge network. Attach it to one: `docker network create devbox-traefik && docker network connect devbox-traefik dokploy-traefik`, then run devbox up again; or pass --traefik-network <name>, the bridge network your Traefik container is on.\n"
+        "devbox up cannot start:\n  ✗ Traefik (the container dokploy-traefik) is on no bridge network (dokploy-network: overlay), and this host has an address only on a bridge network. Attach it to one: `docker network create devbox-traefik && docker network connect devbox-traefik dokploy-traefik`, then run devbox up again; or pass --traefik-network with the name of the bridge network your Traefik container is on.\n"
     );
 
     // A Traefik that is not Dokploy's, found by its image, on two bridges: the file provider

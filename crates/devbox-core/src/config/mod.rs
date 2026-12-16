@@ -913,7 +913,7 @@ pub fn host(name: &str, text: &str) -> Result<Parsed<HostConfig>, ConfigError> {
         {
             return vec![Problem {
                 path: "metrics.key".to_owned(),
-                message: "expected one ed25519 public key, as `ssh-ed25519 <key>` without a comment; set it with `devbox up --metrics-key`".to_owned(),
+                message: "expected one ed25519 public key, as `ssh-ed25519 AAAA…` without a comment; set it with `devbox up --metrics-key`".to_owned(),
             }];
         }
         let Some(Value::Object(hosts)) = file.get_mut("hosts") else { return Vec::new() };

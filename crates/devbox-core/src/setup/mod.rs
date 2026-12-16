@@ -388,9 +388,7 @@ fn undo_of(title: &str, sign: &str, action: &Action, before: &str, program: &str
             Action::Release(_) if before.starts_with('v') => {
                 format!("`{program} update --release {before}`")
             }
-            _ => format!(
-                "none: the VM gets the release this host has; `{program} update --release <tag>` changes both"
-            ),
+            _ => "none: the VM gets the release this host has".to_owned(),
         },
         ("~", "Host config") if before.starts_with("ntfy.wake") => {
             "none: the gateway pushes no wake any more, and nothing reads ntfy.wake".to_owned()

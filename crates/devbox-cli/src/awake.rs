@@ -96,8 +96,11 @@ fn human(found: &Busy, now: u64, zone: &Zone, idle: &str) -> String {
             }
         }
     }
-    out.push_str(
-        "\nEnd one: devbox awake stop <id>. All but agents: devbox awake stop --leftovers\n",
+    // The first program's own id: no placeholder for the owner to fill in.
+    let first = found.programs.first().map_or("", |program| program.id.as_str());
+    let _ = writeln!(
+        out,
+        "\nEnd one: `devbox awake stop` with its id, as in `devbox awake stop {first}`. All but agents: `devbox awake stop --leftovers`"
     );
     out
 }

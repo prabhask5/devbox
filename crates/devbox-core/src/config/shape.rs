@@ -129,7 +129,7 @@ pub(crate) const NONEMPTY: Format =
     Format { valid: |s| !s.is_empty(), message: "must not be empty" };
 pub(crate) const KIT_SOURCE: Format = Format {
     valid: |s| crate::kits::Source::parse(s).is_ok(),
-    message: "expected github:<owner>/<repository>, or github:<owner>/<repository>@<tag> to pin it",
+    message: "expected github: with the owner and the repository, like github:dev/agent-kit, and @ with a tag to pin it, like github:dev/agent-kit@v1",
 };
 pub(crate) const TOOL: Format =
     Format { valid: word, message: "expected one word, like node@lts or wasm32-unknown-unknown" };

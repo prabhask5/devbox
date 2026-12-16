@@ -115,7 +115,7 @@ fn routing_file(c: &Context, existing: Option<&Value>) -> Result<PathBuf, String
             file.display()
         )),
         None => Err(format!(
-            "no Traefik found: {DOKPLOY_TRAEFIK} does not exist. Pass --traefik-file <path> (a file in the directory your Traefik watches), or --routing none to route the hosts yourself."
+            "no Traefik found: {DOKPLOY_TRAEFIK} does not exist. Pass --traefik-file with a file in the directory your Traefik watches, or --routing none to route the hosts yourself."
         )),
     }
 }
@@ -140,7 +140,7 @@ fn traefik_network(
         let found = docker_network(c.system, &name);
         if found.is_none() {
             problems.push(format!(
-                "Traefik's Docker network {name} was not found (`docker network inspect {name}`): pass --traefik-network <name>, the bridge network your Traefik container is on."
+                "Traefik's Docker network {name} was not found (`docker network inspect {name}`): pass --traefik-network with the name of the bridge network your Traefik container is on."
             ));
         }
         return found.map(|network| {
@@ -789,12 +789,12 @@ fn create(c: &Context, host: &Host, desired: &Desired, step: &mut Step) -> Resul
         .unwrap_or_else(|| state.clone());
     let Some((remote, alias)) = image.split_once(':') else {
         return fail(format!(
-            "--image {image} must be <remote>:<alias>, like images:ubuntu/26.04/cloud."
+            "--image {image} must be a remote and an image's alias, like images:ubuntu/26.04/cloud."
         ));
     };
     if remote != "images" {
         return fail(format!(
-            "the image remote {remote} is not known to devbox: use images:<alias>."
+            "the image remote {remote} is not known to devbox: use images: and the image's alias, like images:ubuntu/26.04/cloud."
         ));
     }
     let keys = ssh_keys(c)?;
@@ -1439,9 +1439,10 @@ fn routing(c: &Context, host: &Host, desired: &Desired) -> Result<Step, SetupErr
     let file = &host.routing_file;
     if read(c.system, file).is_some_and(|text| !text.starts_with(files::ROUTES_MARK)) {
         return fail(format!(
-            "{} is there, and devbox did not write it. Move it away (a router in it for {} must go, or Traefik has two), or have devbox write its routes elsewhere with `devbox up --traefik-file <file>`. Nothing was changed.",
+            "{} is there, and devbox did not write it. Move it away (a router in it for {} must go, or Traefik has two), or have devbox write its routes elsewhere with `devbox up --traefik-file {}`. Nothing was changed.",
             file.display(),
-            desired.code_host
+            desired.code_host,
+            file.with_file_name("devbox-gateway.yml").display()
         ));
     }
     // A router that serves one of the hosts today says how TLS is done here: the new routes do

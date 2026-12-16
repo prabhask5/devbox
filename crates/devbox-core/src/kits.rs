@@ -52,7 +52,7 @@ impl Source {
     pub fn parse(text: &str) -> Result<Self, String> {
         let bad = || {
             format!(
-                "{text}: expected github:<owner>/<repository>, or github:<owner>/<repository>@<tag>"
+                "{text}: expected github: with the owner and the repository, like github:dev/agent-kit, and @ with a tag to pin it, like github:dev/agent-kit@v1"
             )
         };
         let rest = text.strip_prefix("github:").ok_or_else(bad)?;

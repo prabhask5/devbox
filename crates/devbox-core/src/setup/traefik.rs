@@ -111,7 +111,8 @@ fn containers(system: &dyn System) -> Option<Vec<Container>> {
 
 /// Finds Traefik's network, or says why it cannot, with what to do.
 pub(crate) fn detect(system: &dyn System, watched: &Path) -> Result<Detected, String> {
-    let pass = "pass --traefik-network <name>, the bridge network your Traefik container is on";
+    let pass =
+        "pass --traefik-network with the name of the bridge network your Traefik container is on";
     let Some(containers) = containers(system) else {
         return Err(format!(
             "which Docker network is Traefik on? Docker could not be asked (`docker ps`): {pass}. The gateway listens on that network's address on this host, where Traefik reaches it and the internet does not."
@@ -150,10 +151,19 @@ pub(crate) fn detect(system: &dyn System, watched: &Path) -> Result<Detected, St
         1 => Ok(found(candidates.remove(0), None)),
         _ => match busiest(system, watched, &containers, traefik, &candidates) {
             Ok((network, why)) => Ok(found(network, Some(why))),
-            Err(tied) => Err(format!(
-                "Traefik (the container {}) is on more than one bridge network, each shared with as many of the containers it routes to: {tied}. Pass --traefik-network <name> with the one the gateway should listen on.",
-                traefik.name
-            )),
+            Err(tied) => {
+                // Each network's own command, as typed: no name left for the owner to fill in.
+                let commands: Vec<String> = tied
+                    .split(", ")
+                    .filter_map(|network| network.split(" (").next())
+                    .map(|network| format!("`devbox up --traefik-network {network}`"))
+                    .collect();
+                Err(format!(
+                    "Traefik (the container {}) is on more than one bridge network, each shared with as many of the containers it routes to: {tied}. Pick the one the gateway should listen on: {}.",
+                    traefik.name,
+                    commands.join(" or ")
+                ))
+            }
         },
     }
 }
