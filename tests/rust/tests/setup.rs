@@ -265,7 +265,7 @@ fn up_sums_up_what_it_changed_and_devbox_log_keeps_it() {
     let (code, log, _) = devbox(&system, &["log", "system user"]);
     assert_eq!(code, ExitCode::SUCCESS);
     assert!(
-        log.contains(" devbox up changed create the system user devbox-gateway, which the gateway runs as (This server)\n  not there → create the system user devbox-gateway, which the gateway runs as\n  because the gateway runs as a user of its own, with its own keys\n  undo: `devbox down` takes away what `devbox up` made\n"),
+        log.contains(" devbox up changed create the system user devbox-gateway, which the gateway runs as (This server)\n  not there → create the system user devbox-gateway, which the gateway runs as\n  because the gateway runs as a user of its own, with its own keys\n  undo: `devbox down`, which takes away what `devbox up` set up on this host, this with it\n"),
         "{log}"
     );
     assert!(!log.contains("create devbox:"), "only what says the word: {log}");
@@ -312,7 +312,20 @@ fn every_change_is_whole(kept: &[devbox_core::talk::Kept]) {
             );
         }
         assert!(change.before.is_some() || change.after.is_some(), "{change:?}");
-        assert!(change.undo.as_deref().is_some_and(|undo| !undo.is_empty()), "no undo: {change:?}");
+        // 4K of QA pass 4: never a placeholder for what it was, and the undo is one whole
+        // command or "none" and why.
+        assert!(
+            change
+                .before
+                .as_deref()
+                .is_none_or(|before| !before.contains("left it before") && before != "not said"),
+            "a placeholder in {change:?}"
+        );
+        let undo = change.undo.as_deref().unwrap_or_default();
+        assert!(
+            (undo.starts_with("`devbox ") && undo[1..].contains('`')) || undo.starts_with("none: "),
+            "an undo that is not a whole command, or none and why: {change:?}"
+        );
     }
 }
 

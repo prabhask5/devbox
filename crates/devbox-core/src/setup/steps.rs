@@ -1074,12 +1074,16 @@ fn inside(
         }
     } else if c.options.keep_asleep && asleep && only_the_release {
         let tag = host.release.clone().unwrap_or_default();
-        step.act(
+        // Its own before and after (4K of QA pass 4): "v2.29.0 → v2.30.0, when it next wakes".
+        let was = host.remembered["release"].as_str().unwrap_or("the release it had").to_owned();
+        step.act_from(
             format!(
                 "~ {} sleeps: it gets devbox {tag} from the gateway when it next wakes",
                 desired.instance
             ),
-            Action::Release(tag),
+            Action::Release(tag.clone()),
+            was,
+            format!("{tag}, when it next wakes"),
         );
     } else {
         let source = match &release {
@@ -1558,7 +1562,12 @@ fn ntfy(c: &Context, host: &Host, desired: &Desired, step: &mut Step) -> Result<
         } else {
             "on your topic"
         };
-        step.act(
+        // What differs, setting by setting, a token named without its value.
+        let (before, after) = read(c.system, &path).map_or_else(
+            || ("not there".to_owned(), format!("pushes through {url}, {topic}")),
+            |existing| differences(&existing, &content),
+        );
+        step.act_from(
             format!(
                 "{what} {}: pushes to your phone through {url}, {topic} (mode 0600)",
                 path.display()
@@ -1569,6 +1578,8 @@ fn ntfy(c: &Context, host: &Host, desired: &Desired, step: &mut Step) -> Result<
                 mode: 0o600,
                 gateway: true,
             },
+            before,
+            after,
         );
     }
     let same_vm = host.remembered["instance"] == json!(desired.instance)
@@ -1595,7 +1606,12 @@ fn gateway_service(c: &Context, host: &Host, desired: &Desired, gateway_toml: &s
         .collect();
     if !own.is_empty() {
         let list: Vec<String> = own.iter().map(|path| path.display().to_string()).collect();
-        step.act(format!("~ make {} the gateway's own", list.join(", ")), Action::Own(own));
+        step.act_from(
+            format!("~ make {} the gateway's own", list.join(", ")),
+            Action::Own(own),
+            "owned by root",
+            "owned by the gateway's user, which reads them",
+        );
     }
     let mut units_changed = false;
     for (name, content) in UNITS {
@@ -1642,15 +1658,21 @@ fn gateway_service(c: &Context, host: &Host, desired: &Desired, gateway_toml: &s
         );
         record(&mut step);
     } else if units_changed || moved || release_moved {
-        let why = if release_moved && !units_changed && !moved {
-            format!(
-                "~ restart the gateway: {} is the release in use now",
-                host.release.as_deref().unwrap_or_default()
+        let (why, before, after) = if release_moved && !units_changed && !moved {
+            let tag = host.release.as_deref().unwrap_or_default();
+            (
+                format!("~ restart the gateway: {tag} is the release in use now"),
+                "running the release before".to_owned(),
+                format!("running {tag}"),
             )
         } else {
-            "~ restart the gateway: its unit or where it listens changed".to_owned()
+            (
+                "~ restart the gateway: its unit or where it listens changed".to_owned(),
+                "running as its unit was".to_owned(),
+                "running as its unit is now".to_owned(),
+            )
         };
-        step.act(why, Action::Run(words(&["systemctl", "restart", units[0]])));
+        step.act_from(why, Action::Run(words(&["systemctl", "restart", units[0]])), before, after);
         record(&mut step);
     } else {
         step.say("up to date: the gateway runs, and updates daily");
@@ -1867,7 +1889,7 @@ pub(crate) fn plan(c: &Context) -> Result<Plan, SetupError> {
             && holds_host_key
             && read(c.system, &path).as_deref() == Some(content.as_str())
         {
-            config.act(
+            config.act_from(
                 format!("~ write the VM's SSH host key into {}", path.display()),
                 Action::Write {
                     path,
@@ -1875,6 +1897,8 @@ pub(crate) fn plan(c: &Context) -> Result<Plan, SetupError> {
                     mode: 0o644,
                     gateway: false,
                 },
+                "without the VM's SSH host key",
+                "with the VM's SSH host key, which the gateway checks the VM by",
             );
         } else {
             write_if_changed(c, &mut config, &path, content, what);

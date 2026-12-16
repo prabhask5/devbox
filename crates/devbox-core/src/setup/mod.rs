@@ -315,7 +315,7 @@ fn counts(action: &Action) -> bool {
 
 /// The change an action of `step` made, from the plan's line that said it: `+` made something,
 /// `~` changed it, `-` took it away.
-fn change_of(step: &Step, action: &Action, said: &str) -> talk::Change {
+fn change_of(step: &Step, action: &Action, said: &str, program: &str) -> talk::Change {
     let place = match action {
         Action::VmNtfy(_)
         | Action::Trust { .. }
@@ -342,17 +342,55 @@ fn change_of(step: &Step, action: &Action, said: &str) -> talk::Change {
         Some((before, after)) => (before, after),
         None => match sign {
             "-" => ("there".to_owned(), "gone".to_owned()),
-            "~" => arrow(what)
-                .unwrap_or_else(|| ("as `devbox up` left it before".to_owned(), what.to_owned())),
+            // A line without its own before is a bug: the test of every change catches it.
+            "~" => arrow(what).unwrap_or_else(|| ("not said".to_owned(), what.to_owned())),
             _ => ("not there".to_owned(), what.to_owned()),
         },
     };
-    let undo = match sign {
-        "-" => "`devbox up` makes it again".to_owned(),
-        "~" => format!("`devbox up` with the settings it had before ({before})"),
-        _ => "`devbox down` takes away what `devbox up` made".to_owned(),
-    };
+    let undo = undo_of(step.title, sign, action, &before, program);
     change.before(before).after(after).undo(undo)
+}
+
+/// How to undo a change of `up`'s: one whole command as the owner types it (`moi devbox …` when
+/// a program embeds devbox), or "none" and why (4K of QA pass 4: undos were bare `devbox`, and
+/// some were not commands at all).
+fn undo_of(title: &str, sign: &str, action: &Action, before: &str, program: &str) -> String {
+    let down = format!(
+        "`{program} down`, which takes away what `{program} up` set up on this host, this with it"
+    );
+    match (sign, title) {
+        (_, "Release") | ("~", "Provision the VM") => match action {
+            Action::Release(_) if before.starts_with('v') => {
+                format!("`{program} update --release {before}`")
+            }
+            _ => format!(
+                "none: the VM gets the release this host has; `{program} update --release <tag>` changes both"
+            ),
+        },
+        ("~", "Host config") => format!(
+            "none: the file is what this run's settings say; `{program} up` with the setting you want back ({before}) writes it again"
+        ),
+        ("~", "Incus instance") => {
+            "none: the VM needs these settings to sleep and to be reached at one address".to_owned()
+        }
+        ("~", "Gateway") => {
+            "none: the gateway's unit and the files it owns are what it runs with".to_owned()
+        }
+        ("-", "Host shell") => format!("`{program} up --host-shell`"),
+        ("-", "Metrics") => {
+            "none: the metrics agent comes back when a hub's key is given again".to_owned()
+        }
+        ("-", "Routing") => "none: nothing used the route".to_owned(),
+        ("-", "Incus instance") => {
+            "none: nothing in it was deleted; it is kept under its new name".to_owned()
+        }
+        ("-", _) if matches!(action, Action::DeleteSnapshot(_)) => {
+            "none: the VM has woken since, so the snapshot no longer matched it".to_owned()
+        }
+        ("-", _) => format!("`{program} up` makes it again when its settings ask for it"),
+        ("~", _) => "none: it is what this run's settings say".to_owned(),
+        _ => down,
+    }
 }
 
 /// `<thing>: <before> → <after> (<why>)` in a plan's line: the before and the after.
@@ -784,6 +822,7 @@ pub fn up(
         &report.plan,
         &mut |step| confirm.borrow_mut().progress(step),
         &mut |change| confirm.borrow_mut().changed(change),
+        options.command.as_deref().unwrap_or("devbox"),
     )?;
     report.outcome = Outcome::Applied;
     Ok(report)
@@ -815,6 +854,7 @@ fn apply(
     plan: &Plan,
     progress: &mut dyn FnMut(&str),
     changed: &mut dyn FnMut(talk::Change),
+    program: &str,
 ) -> Result<Option<String>, SetupError> {
     let mut unverified = None;
     let incus = Incus::new(system, &paths.incus_socket);
@@ -909,6 +949,7 @@ fn apply(
                     step,
                     action,
                     step.said.get(n).map_or(step.title, String::as_str),
+                    program,
                 ));
             }
             // nothing after a failed check runs: the snapshot taken before this run stays the way back

@@ -2055,7 +2055,16 @@ fn log(system: &dyn System, word: Option<&str>, json: bool, stdout: &mut dyn Wri
     let _ = if json {
         writeln!(stdout, "{}", serde_json::to_string_pretty(&changes).unwrap_or_default())
     } else {
-        write!(stdout, "{}", kept::render(&changes, word))
+        write!(
+            stdout,
+            "{}",
+            kept::render(
+                &changes,
+                word,
+                &devbox_core::zone::Zone::load(system),
+                i64::try_from(unix_now(system)).unwrap_or(0)
+            )
+        )
     };
     ExitCode::SUCCESS
 }

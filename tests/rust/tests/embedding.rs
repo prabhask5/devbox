@@ -746,8 +746,30 @@ fn the_vm_runs_the_release_the_host_runs_and_gets_the_next_one_with_it() {
             std::path::Path::new("/usr/local/lib/devbox/current"),
         )
         .unwrap();
-    let asleep = UpOptions { keep_asleep: true, ..UpOptions::default() };
-    let report = setup::up(&system, &asleep, &mut Yes).unwrap();
+    let asleep = UpOptions {
+        keep_asleep: true,
+        command: Some("moi devbox".to_owned()),
+        ..UpOptions::default()
+    };
+    let mut kept = Keeps(Vec::new());
+    let report = setup::up(&system, &asleep, &mut kept).unwrap();
+    // 4K of QA pass 4: the release line has its own before and after, and its undo is a whole
+    // command as the embedder's owner types it.
+    let release = kept
+        .0
+        .iter()
+        .find(|change| change.what.contains("from the gateway when it next wakes"))
+        .unwrap_or_else(|| panic!("{:?}", kept.0));
+    assert_eq!(release.transition(), "v2.1.0 → v2.2.0, when it next wakes");
+    assert_eq!(release.undo.as_deref(), Some("`moi devbox update --release v2.1.0`"));
+    for change in &kept.0 {
+        let undo = change.undo.as_deref().unwrap_or_default();
+        assert!(
+            undo.starts_with("`moi devbox ") || undo.starts_with("none: "),
+            "an undo that is not a whole command, or none and why: {change:?}"
+        );
+        assert!(!undo.contains("`devbox "), "{change:?}");
+    }
     assert_eq!(
         titled(report.plan.steps.as_slice(), "Provision the VM").lines,
         [
@@ -773,4 +795,17 @@ fn the_vm_runs_the_release_the_host_runs_and_gets_the_next_one_with_it() {
     );
     let again = setup::up(&system, &asleep, &mut Yes).unwrap();
     assert_eq!(again.outcome, Outcome::Unchanged, "{}", render::human(&again));
+}
+
+/// Says yes, and keeps every change it is told of.
+struct Keeps(Vec<devbox_core::talk::Change>);
+
+impl devbox_core::setup::Confirm for Keeps {
+    fn confirm(&mut self, _plan: &devbox_core::setup::Plan) -> bool {
+        true
+    }
+
+    fn changed(&mut self, change: devbox_core::talk::Change) {
+        self.0.push(change);
+    }
 }
