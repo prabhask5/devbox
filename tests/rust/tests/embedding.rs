@@ -672,6 +672,7 @@ fn the_release_for_a_new_vm_is_the_newest_devbox_release_whatever_else_was_relea
 }
 
 #[test]
+#[allow(clippy::too_many_lines)] // one host, followed through three releases
 fn the_vm_runs_the_release_the_host_runs_and_gets_the_next_one_with_it() {
     let system = dokploy();
     setup::up(&system, &fresh(), &mut Yes).unwrap();
