@@ -2322,3 +2322,22 @@ fn the_vm_gets_the_hosts_time_zone_as_a_change() {
     let (_, again, _) = devbox(&system, &args);
     assert!(!again.contains("~ the VM's time zone"), "{again}");
 }
+
+/// 4U of QA pass 4: `ntfy test` sends, and says only that: the topic, the secret on a public
+/// server, is `ntfy`'s to show.
+#[test]
+fn ntfy_test_only_sends_and_says_so() {
+    let system = dokploy();
+    let mut args = vec!["up"];
+    args.extend(FRESH);
+    args.push("--yes");
+    let (code, out, _) = devbox(&system, &args);
+    assert_eq!(code, ExitCode::SUCCESS, "{out}");
+    let (code, out, err) = devbox(&system, &["ntfy", "test"]);
+    assert_eq!((code, err.as_str()), (ExitCode::SUCCESS, ""), "{out}");
+    assert_eq!(
+        out,
+        "Sent a test push to https://ntfy.sh: your phone shows it in a moment. `devbox ntfy` shows the topic it subscribes to.\n"
+    );
+    assert!(!out.contains("devbox-"), "the topic: {out}");
+}

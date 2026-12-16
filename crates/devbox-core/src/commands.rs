@@ -1804,7 +1804,17 @@ fn ntfy_here(
             )),
         );
     }
-    let _ = write!(out, "{}", shown(&report, json));
+    // `test` only sends, and says so: the topic and its QR code are `ntfy`'s to show (4U of QA
+    // pass 4: it printed the secret topic again).
+    let text = if what == Ntfy::Test && !json {
+        format!(
+            "Sent a test push to {}: your phone shows it in a moment. `{} ntfy` shows the topic it subscribes to.\n",
+            report.server, front.program
+        )
+    } else {
+        shown(&report, json)
+    };
+    let _ = write!(out, "{text}");
     Ok(Done { code: 0, changed: what == Ntfy::Rotate })
 }
 
@@ -1849,10 +1859,19 @@ fn key_changes(front: &Front<'_>, report: &setup::ssh::SshKeyChange, why: &str) 
                 .undo(format!("`{program} pair` from that device names it as it likes")),
             "there" => continue,
             _ => {
-                // The key itself is not kept: the device lets itself in again by pairing.
+                // The public key is kept with the change, so that its undo lets exactly it in
+                // again, where it was (4U of QA pass 4).
+                let host =
+                    if key.reaches.iter().any(|reach| reach == "server") { " --host" } else { "" };
+                let quoted = setup::quoted;
                 talk::Change::new(talk::Place::Server, what, why)
-                    .before("let in")
-                    .undo(format!("`{program} pair` lets that device in again"))
+                    .before(format!("let in, reaching {reaches}"))
+                    .after("taken away")
+                    .undo(format!(
+                        "`{program} ssh keys{host} add {} --name {}`",
+                        quoted(&key.key),
+                        quoted(&key.name)
+                    ))
             }
         };
         talk::changed(front.terminal, change);

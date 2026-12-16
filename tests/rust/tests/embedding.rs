@@ -576,6 +576,26 @@ fn the_owners_keys_are_let_in_once_and_keys_are_listed_added_and_removed() {
         ),
         "{out}"
     );
+    // 4U of QA pass 4: the key is kept with the change, and its undo lets exactly it in again.
+    let kept =
+        devbox_core::kept::read(&system, std::path::Path::new("/var/lib/devbox/changes.jsonl"));
+    let removed = &kept.last().unwrap().change;
+    assert_eq!(
+        removed.undo.as_deref(),
+        Some(
+            r"`devbox ssh keys add 'ssh-ed25519 AAAAlaptopFAKEFAKEFAKE' --name 'Ada'\''s MacBook Pro'`"
+        ),
+        "{out}"
+    );
+    assert_eq!(removed.transition(), "let in, reaching devbox → taken away");
+    let (code, _, _) =
+        ssh(&["keys", "add", "ssh-ed25519 AAAAlaptopFAKEFAKEFAKE", "--name", "Ada's MacBook Pro"]);
+    assert_eq!(code, ExitCode::SUCCESS);
+    assert!(
+        system.text(keys).unwrap().contains("ssh-ed25519 AAAAlaptopFAKEFAKEFAKE Ada's MacBook Pro")
+    );
+    let (code, _, _) = ssh(&["keys", "remove", "Ada's MacBook Pro"]);
+    assert_eq!(code, ExitCode::SUCCESS);
     let (code, _, _) = ssh(&["keys", "remove", "SHA256:serverFAKEFAKE"]);
     assert_eq!(code, ExitCode::SUCCESS);
     let (code, _, err) = ssh(&["keys", "remove", "nobody"]);

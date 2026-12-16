@@ -36,6 +36,10 @@ pub struct SshKey {
     pub last_used: Option<i64>,
     /// Where it may go: `devbox` (the VM), `server` (this server's shell, as `host@`), or both.
     pub reaches: Vec<String>,
+    /// The public key itself (`ssh-ed25519 AAAA…`), not a secret: a removal keeps it, so that
+    /// its undo lets exactly this key in again. Not in `--json`.
+    #[serde(skip)]
+    pub key: String,
 }
 
 /// The keys that are let in.
@@ -278,6 +282,7 @@ fn listed(system: &dyn System, paths: &Paths, lines: &[Line]) -> Vec<SshKey> {
                 paired: line.paired.clone(),
                 last_used,
                 reaches,
+                key: line.key.clone(),
             }
         })
         .collect()
@@ -945,6 +950,8 @@ pub struct SshConnectReport {
     pub host_key: String,
     /// The block to paste.
     pub script: String,
+    /// The block that undoes it: what the first one added, and nothing else.
+    pub undo: String,
 }
 
 /// A name that goes into an SSH configuration and a shell unquoted: letters, digits, `.`, `_`,
@@ -1011,6 +1018,28 @@ pub fn connect_block(name: &str, host: &str, port: u16, user: &str, host_key: &s
     )
 }
 
+/// The block that undoes [`connect_block`] on the computer (4U of QA pass 4: the undo was steps
+/// to do by hand): it takes the `Host <name>` block out of `~/.ssh/config` and deletes
+/// `~/.ssh/known_hosts_<name>`, nothing else, and says what it did. Run again, it changes
+/// nothing.
+#[must_use]
+pub fn connect_undo_block(name: &str) -> String {
+    let known = format!("~/.ssh/known_hosts_{name}");
+    let (begin, end) = (format!("# >>> devbox {name}"), format!("# <<< devbox {name}"));
+    format!(
+        "sh <<'DEVBOX'\n\
+         set -e\n\
+         if [ -f ~/.ssh/config ] && grep -qx '{begin}' ~/.ssh/config; then\n\
+         \x20 sed '/^{begin}$/,/^{end}$/d' ~/.ssh/config > ~/.ssh/config.devbox-new\n\
+         \x20 cat ~/.ssh/config.devbox-new > ~/.ssh/config && rm ~/.ssh/config.devbox-new\n\
+         \x20 echo 'took the Host {name} block out of ~/.ssh/config'\n\
+         fi\n\
+         if [ -e {known} ]; then rm {known} && echo 'deleted {known}'; fi\n\
+         echo 'ssh {name} is undone on this computer'\n\
+         DEVBOX\n"
+    )
+}
+
 /// `devbox ssh connect`: the block for a computer, with the gateway's host key. `port` is the
 /// one the router forwards to the gateway (22 when not given).
 ///
@@ -1038,7 +1067,8 @@ pub fn connect(
     let host_key = gateway_host_key(system, paths)?;
     let port = port.unwrap_or(22);
     let script = connect_block(&name, &host, port, &user, &host_key);
-    Ok(SshConnectReport { v: 1, name, host, port, user, host_key, script })
+    let undo = connect_undo_block(&name);
+    Ok(SshConnectReport { v: 1, name, host, port, user, host_key, script, undo })
 }
 
 /// The gateway's SSH host key, `type base64`: what a device pins.
@@ -1077,9 +1107,14 @@ pub(crate) fn render_connect(report: &SshConnectReport) -> String {
         "Open a terminal and paste the block below. It pins the gateway's host key in {known}, puts a `Host {name}` block at the top of ~/.ssh/config (copied to ~/.ssh/config.before-devbox first) and tries it. Pasting it again changes nothing."
     ))
     .step(format!(
-        "To undo it: delete the block between `# >>> devbox {name}` and `# <<< devbox {name}` in ~/.ssh/config, and {known}."
+        "To undo it, paste the second block on that computer: it takes out the `Host {name}` block and {known}, and nothing else."
     ));
-    format!("{}\n{}", steps.render(crate::talk::width()).trim_start_matches('\n'), report.script)
+    format!(
+        "{}\n{}\nTo undo it:\n\n{}",
+        steps.render(crate::talk::width()).trim_start_matches('\n'),
+        report.script,
+        report.undo
+    )
 }
 
 /// How long a pairing link works.

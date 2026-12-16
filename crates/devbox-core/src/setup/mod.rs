@@ -34,6 +34,9 @@ mod traefik;
 pub mod update;
 mod vm;
 
+/// A value as one word of a shell command, for an undo the owner pastes.
+pub(crate) use vm::quoted;
+
 pub use down::{DownOptions, DownReport, down};
 pub use inspect::{DoctorReport, StatusOptions, StatusReport, doctor, run_fix, status};
 pub(crate) use inspect::{render_doctor, render_status};

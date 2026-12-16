@@ -126,7 +126,7 @@ fn remember(
 }
 
 /// `value` as one word of a shell command.
-fn quoted(value: &str) -> String {
+pub(crate) fn quoted(value: &str) -> String {
     format!("'{}'", value.replace('\'', r"'\''"))
 }
 
