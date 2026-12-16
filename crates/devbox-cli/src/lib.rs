@@ -40,6 +40,18 @@ const VERSION: &str = match option_env!("DEVBOX_VERSION") {
 };
 
 /// A personal development machine on your own server.
+/// Whether `words` (the program first) is a command line devbox takes, with what is wrong when
+/// it is not. For the tests that every undo devbox prints is one whole command (sweep 8 of QA
+/// pass 4).
+///
+/// # Errors
+///
+/// What the parser says is wrong.
+#[doc(hidden)]
+pub fn parses(words: &[String]) -> Result<(), String> {
+    Cli::try_parse_from(words).map(|_| ()).map_err(|error| error.to_string())
+}
+
 #[derive(Parser)]
 #[command(name = "devbox", version = VERSION, propagate_version = true)]
 struct Cli {

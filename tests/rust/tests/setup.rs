@@ -326,7 +326,56 @@ fn every_change_is_whole(kept: &[devbox_core::talk::Kept]) {
             (undo.starts_with("`devbox ") && undo[1..].contains('`')) || undo.starts_with("none: "),
             "an undo that is not a whole command, or none and why: {change:?}"
         );
+        undo_parses(undo);
     }
+}
+
+/// Sweep 8 of QA pass 4: an undo that is a devbox command is one devbox takes, as the shell
+/// gives it its words.
+pub(crate) fn undo_parses(undo: &str) {
+    let Some(command) =
+        undo.strip_prefix('`').and_then(|rest| rest.split_once('`')).map(|(c, _)| c)
+    else {
+        return;
+    };
+    if !command.starts_with("devbox ") {
+        return;
+    }
+    let words = shell_words(command);
+    if let Err(why) = devbox_cli::parses(&words) {
+        panic!("the undo {undo:?} is not a command devbox takes: {why}");
+    }
+}
+
+/// The words a POSIX shell makes of `line`: split at spaces, with 'single quotes' and the
+/// '\'' that `quoted` writes for a quote inside them.
+fn shell_words(line: &str) -> Vec<String> {
+    let (mut words, mut word, mut quoted, mut any) = (Vec::new(), String::new(), false, false);
+    let mut chars = line.chars().peekable();
+    while let Some(c) = chars.next() {
+        match c {
+            '\'' => {
+                quoted = !quoted;
+                any = true;
+            }
+            '\\' if !quoted => {
+                if let Some(next) = chars.next() {
+                    word.push(next);
+                }
+            }
+            ' ' if !quoted => {
+                if any || !word.is_empty() {
+                    words.push(std::mem::take(&mut word));
+                    any = false;
+                }
+            }
+            c => word.push(c),
+        }
+    }
+    if any || !word.is_empty() {
+        words.push(word);
+    }
+    words
 }
 
 fn instance(system: &FakeSystem, name: &str) -> (BTreeMap<String, String>, Value) {
