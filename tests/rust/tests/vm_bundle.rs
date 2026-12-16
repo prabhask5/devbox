@@ -730,7 +730,8 @@ fn metrics_vm() -> (Vm, String) {
     vm.stub("sleep", "true");
     vm.stub(
         "systemctl",
-        "echo \"systemctl $*\" >> \"$CALLS\"\n[ \"$1\" != is-active ] || echo active",
+        // listing the timers reads, and is not a call that changes something
+        "[ \"$1\" != list-timers ] || { cat \"$DEVBOX_ROOT/timers\" 2>/dev/null; exit 0; }\necho \"systemctl $*\" >> \"$CALLS\"\n[ \"$1\" != is-active ] || echo active",
     );
     (vm, sum)
 }
@@ -883,16 +884,39 @@ fn an_agent_somebody_else_installed_on_the_port_is_named_and_nothing_is_changed(
     vm.write("root/proc/812/cgroup", "0::/system.slice/beszel-agent.service\n");
     let (ok, out) = vm.run_with("metrics/metrics.sh", &metrics_on(&sum, "0.21.2"));
     assert!(!ok, "{out}");
-    assert_eq!(out, "taken=beszel-agent.service beszel-agent 812\n");
+    assert_eq!(out, "taken=beszel-agent.service beszel-agent 812 -\n");
     assert_eq!(vm.calls(), "", "nothing was run");
     assert!(!vm.path("root/etc/devbox").exists() && !vm.path("root/etc/systemd").exists());
+    // The timer that updates it is named with it; another timer is not.
+    vm.write("root/timers", "Wed 2026-12-16 15:56:15 UTC 3h 15min Wed 2026-12-16 01:47:06 UTC 2h 51min ago motd-news.timer motd-news.service\n- - Mon 2026-12-15 03:00:00 UTC 1d ago beszel-agent-update.timer beszel-agent-update.service\n");
     let (_, out) = vm.run_with("metrics/metrics.sh", &["state"]);
-    assert_eq!(out, "unit=no\ntaken=beszel-agent.service beszel-agent 812\n");
+    assert_eq!(
+        out,
+        "unit=no\ntaken=beszel-agent.service beszel-agent 812 beszel-agent-update.timer\n"
+    );
+    assert_eq!(vm.calls(), "", "nothing was run");
+
+    // Once the owner said yes: the unit and its timer stopped and disabled, their files kept.
+    let (ok, out) = vm.run_with(
+        "metrics/metrics.sh",
+        &["free", "beszel-agent.service", "812", "beszel-agent-update.timer"],
+    );
+    assert!(ok && out == "freed=yes\n", "{out}");
+    assert_eq!(
+        vm.calls(),
+        "systemctl disable --now beszel-agent.service\nsystemctl disable --now beszel-agent-update.timer\n"
+    );
 
     // A program no unit started; and devbox's own agent, which is nobody else.
     vm.write("root/proc/812/cgroup", "0::/user.slice/user-1000.slice/session-3.scope\n");
     let (_, out) = vm.run_with("metrics/metrics.sh", &["state"]);
-    assert_eq!(out, "unit=no\ntaken=- beszel-agent 812\n");
+    assert_eq!(out, "unit=no\ntaken=- beszel-agent 812 -\n");
+    // One the owner said yes to stopping is ended by its pid.
+    let mut child = Command::new("sleep").arg("30").spawn().unwrap();
+    let pid = child.id().to_string();
+    let (ok, out) = vm.run_with("metrics/metrics.sh", &["free", "-", &pid, "-"]);
+    assert!(ok && out == "freed=yes\n", "{out}");
+    assert!(!child.wait().unwrap().success(), "it was ended");
     vm.write("root/proc/812/cgroup", "0::/system.slice/devbox-metrics.service\n");
     let (ok, out) = vm.run_with("metrics/metrics.sh", &metrics_on(&sum, "0.21.2"));
     assert!(ok, "{out}");
