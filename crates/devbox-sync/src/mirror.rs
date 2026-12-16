@@ -442,6 +442,14 @@ pub(crate) fn dotfiles(
         said.push(line);
     }
     // A change like any other, in `devbox log` (4Z of QA pass 4: only a record line said it).
+    let change = reset_change(&found, &default, &kept);
+    let _ = devbox_core::kept::keep(system, &state_dir.join(devbox_core::kept::FILE), &[change]);
+    result(name, SyncStatus::Updated, said.join("; "))
+}
+
+/// The reset of `~/dotfiles` to `default` as a change: what it was, what it is, and where what
+/// was only there is kept.
+fn reset_change(found: &Found, default: &str, kept: &[String]) -> devbox_core::talk::Change {
     let was = match (&found.branch, &found.head) {
         (Some(branch), Some(head)) => format!("{branch} at {}", short(head)),
         (None, Some(head)) => format!("detached at {}", short(head)),
@@ -460,12 +468,11 @@ pub(crate) fn dotfiles(
     } else {
         "none: what was only there is kept (above), to bring into your dotfiles' repository; the next sync makes it the default branch again".to_owned()
     });
-    change.by = "devbox sync".to_owned();
+    "devbox sync".clone_into(&mut change.by);
     if !kept.is_empty() {
         change = change.copy(kept.join("; "));
     }
-    let _ = devbox_core::kept::keep(system, &state_dir.join(devbox_core::kept::FILE), &[change]);
-    result(name, SyncStatus::Updated, said.join("; "))
+    change
 }
 
 /// A commit as people read it: its first 12 characters.
