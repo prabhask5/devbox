@@ -544,6 +544,15 @@ fn the_owners_keys_are_let_in_once_and_keys_are_listed_added_and_removed() {
             .ends_with("\nssh-ed25519 AAAAdeskFAKEFAKE desk paired 2026-09-21\n")
     );
     assert_eq!(system.owner(keys), Some((0, 997)));
+    // 4K of QA pass 4: the rename's undo is one whole command, naming it again as it was.
+    let kept =
+        devbox_core::kept::read(&system, std::path::Path::new("/var/lib/devbox/changes.jsonl"));
+    let renamed = &kept.last().unwrap().change;
+    assert_eq!(renamed.transition(), "named dev@desk → named desk");
+    assert_eq!(
+        renamed.undo.as_deref(),
+        Some("`devbox ssh keys add 'ssh-ed25519 AAAAdeskFAKEFAKE' --name 'dev@desk'`")
+    );
 
     // What is not a key that is accepted is said to be, and changes nothing.
     let before = system.text(keys).unwrap();

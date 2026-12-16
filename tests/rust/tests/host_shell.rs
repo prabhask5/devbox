@@ -253,6 +253,14 @@ fn ssh_keys_host_manages_the_hosts_list_apart_from_the_vms() {
     assert!(
         ok(&system, &["ssh", "keys", "--host"]).contains("No key may reach this server as host@")
     );
+    // Both are changes in `devbox log`, each undone by one whole command on the host's list.
+    let kept =
+        devbox_core::kept::read(&system, std::path::Path::new("/var/lib/devbox/changes.jsonl"));
+    let undos: Vec<&str> =
+        kept.iter().rev().take(2).filter_map(|kept| kept.change.undo.as_deref()).collect();
+    assert!(undos[0].starts_with("`devbox ssh keys --host add '"), "{undos:?}");
+    assert!(undos[0].ends_with("' --name 'phone'`"), "{undos:?}");
+    assert_eq!(undos[1], "`devbox ssh keys --host remove SHA256:PHONEKEY`");
 }
 
 #[test]

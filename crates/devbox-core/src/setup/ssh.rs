@@ -65,6 +65,9 @@ pub struct SshKeyChange {
     pub change: String,
     /// The keys it was done to.
     pub keys: Vec<SshKey>,
+    /// For a rename, the name before, for its undo. Not in `--json`.
+    #[serde(skip)]
+    pub was: Option<String>,
 }
 
 /// How the SSH server of this devbox stands.
@@ -540,9 +543,10 @@ fn add_to(
         Some(known) if !rename => known.as_str(),
         _ => name,
     };
+    let mut was = None;
     let change = if let Some(existing) = all.iter_mut().find(|line| line.key == key) {
         if rename && existing.name != name {
-            name.clone_into(&mut existing.name);
+            was = Some(std::mem::replace(&mut existing.name, name.to_owned()));
             "renamed"
         } else {
             "there"
@@ -553,7 +557,7 @@ fn add_to(
     };
     store(system, &path, &all)?;
     let changed: Vec<Line> = all.into_iter().filter(|line| line.key == key).collect();
-    Ok(SshKeyChange { v: 1, change: change.to_owned(), keys: listed(system, paths, &changed) })
+    Ok(SshKeyChange { v: 1, change: change.to_owned(), keys: listed(system, paths, &changed), was })
 }
 
 /// `devbox ssh keys remove`: takes a key away, by its name or its fingerprint. The gateway
@@ -626,7 +630,7 @@ pub fn remove_from_lists(
             "no key is named {which} or has that fingerprint: `devbox ssh keys` lists them."
         ));
     }
-    Ok(SshKeyChange { v: 1, change: "removed".to_owned(), keys: removed })
+    Ok(SshKeyChange { v: 1, change: "removed".to_owned(), keys: removed, was: None })
 }
 
 fn remove_from(
@@ -653,7 +657,7 @@ fn remove_from(
         ));
     }
     store(system, &path, &kept)?;
-    Ok(SshKeyChange { v: 1, change: "removed".to_owned(), keys: removed })
+    Ok(SshKeyChange { v: 1, change: "removed".to_owned(), keys: removed, was: None })
 }
 
 /// `devbox ssh status`: the SSH host, the gateway's host key, whether the VM lets the gateway

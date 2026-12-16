@@ -1908,7 +1908,7 @@ pub enum Keys<'a> {
 }
 
 /// The change a key's report says: let in, renamed, or taken away.
-fn key_changes(front: &Front<'_>, report: &setup::ssh::SshKeyChange, why: &str) {
+fn key_changes(front: &Front<'_>, report: &setup::ssh::SshKeyChange, why: &str, host_list: bool) {
     let program = front.program;
     for key in &report.keys {
         let what = format!("SSH key {} ({})", key.name, key.fingerprint);
@@ -1916,11 +1916,24 @@ fn key_changes(front: &Front<'_>, report: &setup::ssh::SshKeyChange, why: &str) 
         let change = match report.change.as_str() {
             "added" => talk::Change::new(talk::Place::Server, what, why)
                 .after(format!("let in, reaching {reaches}"))
-                .undo(format!("`{program} ssh keys remove {}`", key.fingerprint)),
-            "renamed" => talk::Change::new(talk::Place::Server, what, why)
-                .before("let in under another name")
-                .after(format!("named {}", key.name))
-                .undo(format!("`{program} pair` from that device names it as it likes")),
+                .undo(format!(
+                    "`{program} ssh keys{} remove {}`",
+                    if host_list { " --host" } else { "" },
+                    key.fingerprint
+                )),
+            // Its undo names it again as it was, with the same key (4K of QA pass 4).
+            "renamed" => {
+                let host = if host_list { " --host" } else { "" };
+                let was = report.was.as_deref().unwrap_or("key");
+                talk::Change::new(talk::Place::Server, what, why)
+                    .before(format!("named {was}"))
+                    .after(format!("named {}", key.name))
+                    .undo(format!(
+                        "`{program} ssh keys{host} add {} --name {}`",
+                        setup::quoted(&key.key),
+                        setup::quoted(was)
+                    ))
+            }
             "there" => continue,
             _ => {
                 // The public key is kept with the change, so that its undo lets exactly it in
@@ -1992,6 +2005,7 @@ fn ssh_keys_with_here(
                 front,
                 &change,
                 &format!("you added it with `{} ssh keys add`", front.program),
+                false,
             );
             (shown(&change, json), true)
         }
@@ -2022,6 +2036,7 @@ fn ssh_keys_with_here(
                 front,
                 &change,
                 &format!("you removed it with `{} ssh keys remove`", front.program),
+                false,
             );
             (shown(&change, json), true)
         }
@@ -2094,6 +2109,12 @@ fn ssh_host_keys_with_here(
         }
         Keys::Add { key, name } => {
             let change = ssh::add_host_key(system, &options, key, name).map_err(failed)?;
+            key_changes(
+                front,
+                &change,
+                &format!("you added it with `{program} ssh keys --host add`"),
+                true,
+            );
             let host = setup::existing_config(system, &options.paths)
                 .and_then(|config| config["hosts"]["ssh"].as_str().map(str::to_owned))
                 .unwrap_or_default();
@@ -2104,8 +2125,14 @@ fn ssh_host_keys_with_here(
             (text, true)
         }
         Keys::Remove { which, .. } => {
-            let text = shown(&ssh::remove_host_key(system, &options, which).map_err(failed)?, json);
-            (text, true)
+            let change = ssh::remove_host_key(system, &options, which).map_err(failed)?;
+            key_changes(
+                front,
+                &change,
+                &format!("you removed it with `{program} ssh keys --host remove`"),
+                true,
+            );
+            (shown(&change, json), true)
         }
         Keys::Pair(name) => {
             let asked = PairAsk { name: Some(name), to: Some(Reach::Server), ..PairAsk::default() };
