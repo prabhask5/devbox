@@ -146,7 +146,11 @@ function headline(
       };
     }
     if (status?.state === "awake") {
-      return { dot: "", title: "Devbox is awake", sub: "Click Wake it, or press a key, to open it." };
+      return {
+        dot: "",
+        title: "Devbox is awake",
+        sub: "Click Wake it, or press a key, to open it.",
+      };
     }
     const when = status ? sleptWhen(status) : "";
     return {
@@ -288,7 +292,11 @@ function Phases({ wake, now }: { wake: Wake; now: number }) {
           const running = now - timing.start;
           time =
             seconds(running) +
-            (eta > 0 && running > eta ? " · a few more seconds" : eta > 0 ? ` / ~${seconds(eta)}` : "");
+            (eta > 0 && running > eta
+              ? " · a few more seconds"
+              : eta > 0
+                ? ` / ~${seconds(eta)}`
+                : "");
         }
         let detail = "";
         if (id === "start" && wake.kind === "restore") {
