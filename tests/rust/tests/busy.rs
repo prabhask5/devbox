@@ -854,7 +854,10 @@ fn an_agent_without_hooks_that_reads_its_stream_is_at_work() {
         let found = busy_at(&system, 3600 + at);
         let claude = &found["programs"][0];
         assert_eq!(claude["state"], "working", "at {at}: {found}");
-        assert_eq!(claude["why"], "it receives its model's stream: 4.1 KB since the last look");
+        // From the second look that reads it: one look is what an idle client's refresh reads.
+        if at >= 120 {
+            assert_eq!(claude["why"], "it receives its model's stream: 4.1 KB since the last look");
+        }
     }
     // Its stream ends, and nothing else moves: after the idle period it waits.
     let found = busy_at(&system, 3600 + 1200 + 900);
@@ -1561,5 +1564,180 @@ fn a_closed_terminals_container_is_named_and_can_stop_now() {
         String::from_utf8(out)
             .unwrap()
             .starts_with("stopped node qa-session and its container atlas-db-1")
+    );
+}
+
+/// An agent without hooks that an idle client's reads never keep at work (4AB of QA pass 4):
+/// 1.2 KB a look, and a refresh of 200 KB every fourth, as an idle Codex 0.178 read in the VM.
+#[test]
+fn an_idle_clients_reads_never_keep_an_agent_without_hooks_at_work() {
+    let system = vm();
+    agent(&system, &[], &[]);
+    let mut read = 1000;
+    io(&system, 1100, read, 0);
+    let _ = busy_at(&system, 3600);
+    let mut found = Value::Null;
+    for look in 1..=40 {
+        read += if look % 4 == 0 { 200_000 } else { 1_200 };
+        io(&system, 1100, read, 0);
+        found = busy_at(&system, 3600 + look * 30);
+        let why = found["programs"][0]["why"].as_str().unwrap_or_default().to_owned();
+        assert!(!why.contains("model's stream"), "look {look}: {found}");
+    }
+    assert_eq!(found["programs"][0]["state"], "waiting", "{found}");
+    assert_eq!(found["busy"], false, "{found}");
+}
+
+/// Codex 0.178 as recorded in the VM on 2026-12-15 (4AB of QA pass 4): one `app-server` daemon
+/// (pid 3489993) serves every Codex session. Its `pid-update-loop` (3482323) is a child of the
+/// user's service manager (867), and both were started at 00:55 from a terminal long closed,
+/// before the Codex on pts/4 (3518934, 02:21). The hooks run from the daemon.
+fn codex_0_178(system: &FakeSystem) {
+    process(system, 867, "systemd", 867, 0, -1);
+    in_rex(
+        system,
+        "terminal-1",
+        3_482_323,
+        &["codex", "app-server", "daemon", "pid-update-loop"],
+        "codex",
+        867,
+        (3_482_323, 3_482_323),
+        (0, -1),
+    );
+    in_rex(
+        system,
+        "terminal-1",
+        3_489_993,
+        &["codex", "app-server", "--listen", "unix://", "--managed-daemon"],
+        "codex",
+        867,
+        (3_489_993, 3_489_993),
+        (0, -1),
+    );
+    codex_on(system, 4, 3_518_900, 3_518_934, "/home/dev/code/moi");
+    system.set_now(UNIX_EPOCH + Duration::from_secs(1_000_000));
+}
+
+/// A Codex on `pts/<n>`, in `cwd`, under a Rex shell.
+fn codex_on(system: &FakeSystem, n: u32, shell: u32, pid: u32, cwd: &str) {
+    rex_shell(system, n, shell, pid);
+    let terminal = format!("terminal-{n}");
+    let codex = "/home/dev/.npm-global/lib/node_modules/@openai/codex/vendor/x86_64-unknown-linux-musl/codex/codex";
+    in_rex(
+        system,
+        &terminal,
+        pid,
+        &[codex],
+        "codex",
+        shell,
+        (pid, shell),
+        (pts(n), i64::from(pid)),
+    );
+    let link = format!("/proc/{pid}/cwd");
+    system.remove_file(Path::new(&link)).unwrap();
+    system.symlink(Path::new(cwd), Path::new(&link)).unwrap();
+}
+
+/// Codex's hook, run by its daemon (pid 3489993), for the session `session` in `cwd`.
+fn daemon_hook(system: &FakeSystem, what: &str, session: &str, cwd: &str) {
+    in_rex(
+        system,
+        "terminal-1",
+        3_490_001,
+        &["sh", "-c", "devbox"],
+        "sh",
+        3_489_993,
+        (3_489_993, 3_489_993),
+        (0, -1),
+    );
+    in_rex(
+        system,
+        "terminal-1",
+        3_490_002,
+        &["devbox"],
+        "devbox",
+        3_490_001,
+        (3_489_993, 3_489_993),
+        (0, -1),
+    );
+    let _ = system.remove_file(Path::new("/proc/self"));
+    system.symlink(Path::new("3490002"), Path::new("/proc/self")).unwrap();
+    system.set_stdin(
+        serde_json::json!({"session_id": session, "cwd": cwd, "hook_event_name": "Stop"})
+            .to_string(),
+    );
+    let (mut out, mut err) = (Vec::new(), Vec::new());
+    let code = devbox_cli::run_on(
+        system,
+        ["devbox", "session", "hook", "codex", what],
+        &mut out,
+        &mut err,
+    );
+    assert_eq!(code, ExitCode::SUCCESS, "{}", String::from_utf8_lossy(&err));
+    for pid in [3_490_001, 3_490_002] {
+        ended(system, pid);
+    }
+    let _ = system.remove_file(Path::new("/proc/self"));
+}
+
+/// 4AB of QA pass 4: an idle Codex was "at work: it receives its model's stream" for ever. Its
+/// daemon, which is no terminal's, wrote "waiting" under its own pid, which no Codex on a
+/// terminal read; so reads of 1.2 KB a look, and 200 KB now and then, kept the VM awake. Now the
+/// daemon's word is the only Codex session's, reads with hooks are never work, and the VM sleeps.
+#[test]
+fn an_idle_codex_whose_daemon_says_it_waits_lets_the_vm_sleep() {
+    let system = vm();
+    codex_0_178(&system);
+    let mut read = 1_000;
+    for pid in [3_518_934, 3_489_993] {
+        io(&system, pid, read, 0);
+    }
+    let _ = busy_at(&system, 3600);
+    system.put("/proc/uptime", "3610.00 1.00\n");
+    daemon_hook(&system, "waiting", "019b2a6e-FAKE-7a51-9c3e-5e0d2f4b8a10", "/home/dev/code/moi");
+    for look in 1..=12 {
+        read += if look % 4 == 0 { 206_000 } else { 1_200 };
+        io(&system, 3_518_934, read, 0);
+        let found = busy_at(&system, 3610 + look * 30);
+        let codex: Vec<&Value> =
+            found["programs"].as_array().unwrap().iter().filter(|p| p["agent"] == true).collect();
+        assert_eq!(codex.len(), 1, "one Codex: {found}");
+        assert_eq!(codex[0]["pid"], 3_518_934, "{found}");
+        assert_eq!(codex[0]["state"], "waiting", "look {look}: {found}");
+        assert_eq!(codex[0]["why"], "Codex says it waits for you", "{found}");
+        assert_eq!(found["busy"], false, "look {look}: {found}");
+    }
+    // It works again: the daemon says so, and it is at work until it says it waits.
+    daemon_hook(&system, "working", "019b2a6e-FAKE-7a51-9c3e-5e0d2f4b8a10", "/home/dev/code/moi");
+    let found = busy_at(&system, 4000);
+    assert_eq!(found["busy"], true, "{found}");
+}
+
+/// 4AB of QA pass 4: with two Codex sessions, one daemon runs the hooks of both; each session's
+/// word goes to the Codex that runs where it said, never to the other.
+#[test]
+fn two_codex_sessions_each_get_their_own_word() {
+    let system = vm();
+    codex_0_178(&system);
+    codex_on(&system, 6, 3_600_100, 3_600_134, "/home/dev/code/feed");
+    let _ = busy_at(&system, 3600);
+    system.put("/proc/uptime", "3610.00 1.00\n");
+    daemon_hook(&system, "working", "019b2a6e-FAKE-0000-0000-00000000000a", "/home/dev/code/moi");
+    daemon_hook(&system, "waiting", "019b2a6e-FAKE-0000-0000-00000000000b", "/home/dev/code/feed");
+    let said = format!("{HOME}/.local/state/devbox/agents-said");
+    assert_eq!(system.read_dir(Path::new(&said)).unwrap().len(), 2, "a file a session");
+    let found = busy_at(&system, 3640);
+    let state =
+        |pid: u32| {
+            found["programs"].as_array().unwrap().iter().find(|p| p["pid"] == pid).map_or_else(
+                || panic!("no {pid}: {found}"),
+                |p| (p["state"].clone(), p["why"].clone()),
+            )
+        };
+    assert_eq!(state(3_518_934).0, "working", "{found}");
+    assert_eq!(
+        state(3_600_134),
+        (serde_json::json!("waiting"), serde_json::json!("Codex says it waits for you")),
+        "{found}"
     );
 }

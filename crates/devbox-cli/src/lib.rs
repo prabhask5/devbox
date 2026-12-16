@@ -2227,7 +2227,15 @@ where
     );
     let terminal = ui::current();
     let (stdout, stderr) = (&mut terminal.out(stdout), &mut terminal.out(stderr));
-    let host = Host::new();
+    // An agent's hook is given its session on standard input; nothing else reads it here.
+    let mut host = Host::new();
+    let words: Vec<&str> = args.iter().skip(1).take(2).filter_map(|arg| arg.to_str()).collect();
+    if words == ["session", "hook"] && !std::io::stdin().is_terminal() {
+        use std::io::Read;
+        let mut input = Vec::new();
+        let _ = std::io::stdin().take(1 << 20).read_to_end(&mut input);
+        host = host.with_stdin(input);
+    }
     let exe = std::env::current_exe().unwrap_or_else(|_| PathBuf::from("devbox"));
     let env: Vec<String> =
         std::env::vars_os().filter_map(|(name, _)| name.into_string().ok()).collect();
@@ -2300,19 +2308,16 @@ where
 /// `devbox session hook <agent> <event>`: an agent's session starting or ending, or the agent
 /// saying it works or waits. Quick and quiet: the agent waits for its hook.
 fn session_hook(system: &dyn System, agent: &str, event: &str) -> ExitCode {
-    use std::io::{IsTerminal, Read};
+    // What the agent says of its session: its id and where it runs.
+    let input = system.stdin();
     if event == "working" || event == "waiting" {
         let state =
             if event == "working" { busy::AgentState::Working } else { busy::AgentState::Waiting };
         let options = busy_options(system, manifest(system, &mut std::io::sink()).idle);
-        if busy::say(system, &options, state).unwrap_or(false) {
+        if busy::say(system, &options, state, &input).unwrap_or(false) {
             nudge::poke(system, &options.state_dir);
         }
         return ExitCode::SUCCESS;
-    }
-    let mut input = Vec::new();
-    if !std::io::stdin().is_terminal() {
-        let _ = std::io::stdin().take(1 << 20).read_to_end(&mut input);
     }
     clean::hook(system, agent, event == "end", &input)
 }
