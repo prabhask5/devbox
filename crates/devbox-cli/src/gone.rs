@@ -267,7 +267,11 @@ fn ask_about(
                 format!("Type {branch} to delete it"),
                 "nothing is deleted.",
             )
-            .now(format!("{branch} holds {} that are nowhere else.", commits(ahead)))
+            .now(format!(
+                "{branch} holds {} that {} nowhere else.",
+                commits(ahead),
+                if ahead == 1 { "is" } else { "are" }
+            ))
             .yes(format!("{branch} typed: it is deleted{then}."))
             .undo("none: its commits are gone.");
             if !typed(terminal, &sure, branch, out) {
@@ -360,18 +364,37 @@ fn others(repo: &Repo<'_>, current: Option<&str>, terminal: &dyn Terminal, out: 
         .collect();
     let n = gone.len();
     let question = Question::yes_no(
-        format!("{name}: {n} more branch{} gone from GitHub", if n == 1 { " is" } else { "es are" }),
+        format!(
+            "{name}: {n} more branch{} gone from GitHub",
+            if n == 1 { " is" } else { "es are" }
+        ),
         "Clean them up?",
         "they stay as they are, and the next sync asks again.",
     )
     .now(format!("in {dir_text}: {}.", listed.join(", ")))
-    .yes(format!(
-        "the {} whose commits are all on {default} {} deleted; each of the other {} is asked about, one by one.",
-        merged.len(),
-        if merged.len() == 1 { "is" } else { "are" },
-        own.len()
-    ))
-    .undo(format!("for each deleted, its own: `git -C {dir_text} branch <name> <commit>`, as `devbox log` says."));
+    .yes({
+        let deleted = match merged.len() {
+            0 => String::new(),
+            1 => format!("the one whose commits are all on {default} is deleted"),
+            n => format!("the {n} whose commits are all on {default} are deleted"),
+        };
+        let asked = match own.len() {
+            0 => String::new(),
+            1 => "the one with commits of its own is asked about".to_owned(),
+            n => format!("each of the {n} with commits of their own is asked about, one by one"),
+        };
+        let both = [deleted, asked].into_iter().filter(|part| !part.is_empty()).collect::<Vec<_>>();
+        format!("{}.", both.join("; "))
+    })
+    .undo(if merged.is_empty() {
+        "for what you then delete, what its question says.".to_owned()
+    } else {
+        let undos: Vec<String> = merged
+            .iter()
+            .map(|(branch, sha)| format!("`git -C {dir_text} branch {branch} {sha}`"))
+            .collect();
+        format!("{}, each also in `devbox log`.", undos.join(", "))
+    });
     if talk::ask_yes_no(terminal, &question, false) != Some(true) {
         return;
     }

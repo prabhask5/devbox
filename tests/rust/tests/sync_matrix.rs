@@ -661,6 +661,17 @@ fn the_other_gone_branches_are_asked_about_once() {
     assert!(question.contains("app: 2 more branches are gone from GitHub"), "{question}");
     let words = question.split_whitespace().collect::<Vec<_>>().join(" ");
     assert!(words.contains("merged (all on main), own (1 commit only here)"), "{question}");
+    assert!(
+        words.contains("If yes: the one whose commits are all on main is deleted; the one with commits of its own is asked about."),
+        "{question}"
+    );
+    // The undo is the whole command, the commit named (no placeholder).
+    let undo = format!(
+        "Undo: `git -C {} branch merged {}`, each also in `devbox log`.",
+        dir.display(),
+        merged.trim()
+    );
+    assert!(words.contains(&undo), "{question}");
     assert_eq!(out, "");
     assert_eq!(s.git(&dir, &["branch", "--list", "merged"]).trim(), "merged");
 
