@@ -2017,7 +2017,7 @@ fn up(
     stdout: &mut dyn Write,
     stderr: &mut dyn Write,
 ) -> ExitCode {
-    let owner = terminal::Owner::new(system);
+    let owner = terminal::Owner::keeping(system, kept::file(&Paths::from_env(system)));
     let flags = commands::UpFlags {
         wake_password_file: args.wake_password_file.clone(),
         ntfy_token_file: args.ntfy_token_file.clone(),
@@ -2087,7 +2087,7 @@ fn update(
     stdout: &mut dyn Write,
     stderr: &mut dyn Write,
 ) -> ExitCode {
-    let owner = terminal::Owner::new(system);
+    let owner = terminal::Owner::keeping(system, kept::file(&Paths::from_env(system)));
     let options = setup::update::UpdateOptions { paths: Paths::from_env(system), release, dry_run };
     let done = commands::update(&front(system, &owner), &options, (yes, json), stdout);
     terminal::finish(&owner, &kept::file(&options.paths), json, stdout, stderr);
@@ -2109,7 +2109,7 @@ fn inspect(
     stdout: &mut dyn Write,
     stderr: &mut dyn Write,
 ) -> ExitCode {
-    let owner = terminal::Owner::new(system);
+    let owner = terminal::Owner::keeping(system, kept::file(&Paths::from_env(system)));
     let front = front(system, &owner);
     let done = match command {
         Command::Status { json, why: false, .. } => commands::status(&front, *json, stdout),

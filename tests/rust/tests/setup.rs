@@ -2365,3 +2365,29 @@ fn up_takes_the_old_wake_push_setting_out_of_gateway_toml() {
     assert!(line.contains("ntfy.wake = \"rex\""), "{line}");
     assert_eq!(system.text(path).unwrap(), now);
 }
+
+/// Sweep 5 of QA pass 4: a `devbox up` that is killed halfway (here at its last step, the check
+/// through the public path) keeps in `devbox log` every change it made before: each is written
+/// down as it happens, not at the end of the run.
+#[test]
+fn an_up_killed_halfway_keeps_what_it_changed_in_devbox_log() {
+    let system = dokploy();
+    system.program("curl", |c: &devbox_core::system::Command| {
+        assert!(!c.args.iter().any(|a| a.ends_with("/__devbox/health")), "killed here");
+        None
+    });
+    let mut args = vec!["up"];
+    args.extend(FRESH);
+    args.push("--yes");
+    let killed = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| devbox(&system, &args)));
+    assert!(killed.is_err(), "the run was killed");
+    let kept =
+        devbox_core::kept::read(&system, std::path::Path::new("/var/lib/devbox/changes.jsonl"));
+    assert!(kept.len() > 10, "{kept:?}");
+    assert!(
+        kept.iter()
+            .any(|kept| kept.change.what.starts_with("create the system user devbox-gateway")),
+        "{kept:?}"
+    );
+    assert!(kept.iter().all(|kept| kept.change.by == "devbox up"), "{kept:?}");
+}
