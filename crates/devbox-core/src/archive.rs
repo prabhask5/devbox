@@ -84,7 +84,7 @@ pub fn in_vm(system: &dyn System, home: &Path) -> Vec<Entry> {
         let entry = if let Some(stem) = name.strip_suffix(".bundle") {
             Entry {
                 what: "a branch GitHub deleted, kept in a bundle".to_owned(),
-                at: stem.rsplit('-').next().and_then(|stamp| stamp.parse().ok()),
+                at: stamped(stem.rsplit('-').next()).or_else(|| modified(system, &path)),
                 bytes: size(system, &path),
                 needed_by: format!(
                     "bringing the branch back: `git bundle list-heads {shown}` names it, and `git fetch {shown}` with that name brings it"
@@ -110,7 +110,7 @@ pub fn in_vm(system: &dyn System, home: &Path) -> Vec<Entry> {
         let shown = path.display().to_string();
         entries.push(Entry {
             what: "files ~/dotfiles had that GitHub did not".to_owned(),
-            at: name.split('.').next().and_then(|stamp| stamp.parse().ok()),
+            at: stamped(name.split('.').next()).or_else(|| modified(system, &path)),
             bytes: size(system, &path),
             needed_by: format!("bringing them back: `tar -xzf {shown} -C ~/dotfiles`"),
             name: shown,
@@ -118,6 +118,13 @@ pub fn in_vm(system: &dyn System, home: &Path) -> Vec<Entry> {
         });
     }
     entries
+}
+
+/// The Unix time a name was given when it was kept (`<repo>-<branch>-<seconds>.bundle`,
+/// `<seconds>.tar.gz`); `None` for a name without one, which then goes by the file's own date.
+fn stamped(part: Option<&str>) -> Option<i64> {
+    // 2001-09-09: a number before it is not a time devbox wrote.
+    part.and_then(|stamp| stamp.parse::<i64>().ok()).filter(|&stamp| stamp >= 1_000_000_000)
 }
 
 /// What the host's archive holds: the releases before the one in use, and the snapshots of the
@@ -291,7 +298,11 @@ pub fn clean(
         "Type delete to remove them",
         "nothing is removed.",
     )
-    .now(format!("the archive holds these {n}, {}, listed above.", size_words(freed)))
+    .now(if n == 1 {
+        format!("the archive holds this one, {}, listed above.", size_words(freed))
+    } else {
+        format!("the archive holds these {n}, {}, listed above.", size_words(freed))
+    })
     .yes("delete typed: each is removed for good, and the undos above stop working.")
     .undo("none: what is removed cannot come back.");
     if !typed_delete(terminal, &question, out) {

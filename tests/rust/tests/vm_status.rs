@@ -311,3 +311,25 @@ fn the_vms_archive_is_listed_and_emptied_once_delete_is_typed() {
     assert_eq!(kept[0].change.what, "the archive: /home/dev/archive/feed-fix-1789000000.bundle");
     assert_eq!(kept[0].change.by, "devbox archive clean");
 }
+
+/// A bundle or a dotfiles archive whose name has no time devbox wrote goes by the file's own
+/// date, never by a number in its name read as a time in 1970.
+#[test]
+fn an_archive_name_without_a_time_goes_by_the_files_date() {
+    let system = vm();
+    system.put("/home/dev/archive/notes-feature-20261201-0912.bundle", "FAKE");
+    system.put("/home/dev/.local/state/devbox/dotfiles-kept/fix-2210.tar.gz", "FAKE");
+    system.program("du", |_: &Command| {
+        Some(Output { code: Some(0), stdout: b"1024\t.\n".to_vec(), ..Output::default() })
+    });
+    system.program("stat", |_: &Command| {
+        Some(Output { code: Some(0), stdout: b"1790000000\n".to_vec(), ..Output::default() })
+    });
+    let (mut out, mut err) = (Vec::new(), Vec::new());
+    let code = devbox_cli::run_on(&system, ["devbox", "archive"], &mut out, &mut err);
+    let out = String::from_utf8(out).unwrap();
+    assert_eq!(code, ExitCode::SUCCESS, "{}", String::from_utf8_lossy(&err));
+    assert!(!out.contains("1970") && !out.contains("date not known"), "{out}");
+    // The clock is the files' own day: their time alone, in the zone.
+    assert_eq!(out.matches("1 KiB, 10:13 EDT)").count(), 2, "{out}");
+}
