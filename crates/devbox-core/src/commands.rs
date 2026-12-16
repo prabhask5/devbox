@@ -1350,8 +1350,9 @@ fn sleep_here(front: &Front<'_>, asked: SleepAsked, out: &mut dyn Write) -> Resu
     if !found.running {
         let text = match &found.asleep {
             Some((at, by)) if *at > 0 => format!(
-                "The VM is asleep already, since {} UTC{}.\n",
-                crate::time::hh_mm(*at),
+                "The VM is asleep already, since {}{}.\n",
+                crate::zone::Zone::load(front.system)
+                    .near(*at, setup::sleep::now_secs(front.system)),
                 if by == "you" { ", put to sleep by you" } else { "" }
             ),
             _ => "The VM is not running: there is nothing to put to sleep.\n".to_owned(),
@@ -1387,7 +1388,14 @@ fn sleep_here(front: &Front<'_>, asked: SleepAsked, out: &mut dyn Write) -> Resu
             return Ok(Done { code: EXIT_NOT_ASLEEP, changed: false });
         }
         if !asked.yes && !sleep_anyway(front.terminal, &listed) {
-            say(out, "Not now: nothing was changed.\n");
+            // Why, as the question said it: without a terminal nobody saw the question (7.5).
+            say(
+                out,
+                &format!(
+                    "Not now: {} keeps the VM awake. Nothing was changed.\n",
+                    found.stoppers.join(", ")
+                ),
+            );
             return Ok(Done { code: EXIT_NOT_ASLEEP, changed: false });
         }
     } else if !listed.is_empty() {
@@ -1441,17 +1449,26 @@ fn wait_for_sleep(
 ) -> (ui::Task, Option<setup::sleep::Answer>) {
     let why = if memory > 0 {
         format!(
-            "The gateway runs the maintenance first when it is due, then saves the VM's memory (up to {}) to disk",
+            "The gateway looks at what runs, runs the maintenance when it is due, then saves the VM's memory (up to {}) to disk",
             crate::pool::gib(memory)
         )
     } else {
-        "The gateway runs the maintenance first when it is due, then stops the VM".to_owned()
+        "The gateway looks at what runs, runs the maintenance when it is due, then stops the VM"
+            .to_owned()
     };
     let task = ui::current().task("Putting the VM to sleep").explain(&why);
+    let mut said = String::new();
     for _ in 0..setup::sleep::ANSWER_WAIT_SECS {
         front.system.sleep(Duration::from_secs(1));
         match setup::sleep::answer(front.system, paths, at) {
-            Some(setup::sleep::Answer::Sleeping) | None => {}
+            // The live line says only what the gateway says it does now.
+            Some(setup::sleep::Answer::Sleeping(Some(step))) => {
+                if step != said {
+                    task.say(&step);
+                    said = step;
+                }
+            }
+            Some(setup::sleep::Answer::Sleeping(None)) | None => {}
             Some(done) => return (task, Some(done)),
         }
     }

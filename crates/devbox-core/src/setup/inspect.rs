@@ -63,12 +63,48 @@ pub(super) fn gateway_status_fresh(system: &dyn System, config: &Value) -> Optio
         .or_else(|| gateway_status(system, config))
 }
 
-/// The gateway's `/__devbox/status`, asked where it listens on this host, else publicly.
+/// The gateway's `/__devbox/status`, asked where it listens on this host, twice before it gives
+/// up. Never the public status: the gateway gives that to anyone with what only the owner sees
+/// taken out (what runs, the answer to a sleep asked for), and a command that read it took "no
+/// answer" for "nothing runs" (4AD of QA pass 4: `sleep --if-idle` spun for 16 minutes).
 pub(super) fn gateway_status(system: &dyn System, config: &Value) -> Option<Value> {
-    let code_host = config["hosts"]["code"].as_str().unwrap_or_default();
-    local(config["gateway"]["listen"].as_str().unwrap_or_default())
-        .and_then(|base| fetch_local(system, &format!("{base}/__devbox/status")))
-        .or_else(|| fetch(system, &format!("https://{code_host}/__devbox/status")))
+    gateway_status_or_why(system, config).ok()
+}
+
+/// [`gateway_status`], or why the gateway on this host could not be asked, for people: "the
+/// gateway on this host does not answer at 172.19.0.1:8080: …".
+pub(super) fn gateway_status_or_why(system: &dyn System, config: &Value) -> Result<Value, String> {
+    let listen = config["gateway"]["listen"].as_str().unwrap_or_default();
+    let Some(base) = local(listen) else {
+        return Err(format!("the gateway's listen address {listen:?} is not one of this host's"));
+    };
+    let url = format!("{base}/__devbox/status");
+    let mut why = String::new();
+    for max_time in ["2", "8"] {
+        let curl = Command::new(
+            "curl",
+            ["--silent", "--show-error", "--connect-timeout", "1", "--max-time", max_time, &url],
+        )
+        .timeout(Duration::from_secs(12));
+        match system.run(&curl) {
+            Ok(output) => match serde_json::from_slice(&output.stdout) {
+                Ok(status) => return Ok(status),
+                Err(_) => {
+                    let said = String::from_utf8_lossy(&output.stderr).trim().to_owned();
+                    why = if said.is_empty() {
+                        "its answer is not its status".to_owned()
+                    } else {
+                        said
+                    };
+                }
+            },
+            Err(error) => why = error.to_string(),
+        }
+    }
+    Err(format!(
+        "the gateway on this host does not answer at {}: {why}",
+        base.trim_start_matches("http://")
+    ))
 }
 
 fn not_set_up<T>(paths: &Paths) -> Result<T, SetupError> {

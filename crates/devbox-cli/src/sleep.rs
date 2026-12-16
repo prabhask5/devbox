@@ -23,6 +23,10 @@ const FRESH_MS: i64 = 5 * 60 * 1000;
 /// Exit code when the VM is not put to sleep: not now, or `--if-idle` found something.
 const NOT_ASLEEP: u8 = 1;
 
+/// How long `devbox sleep` follows a sleep that began at most: its maintenance and the save take
+/// minutes, and the VM freezes long before this.
+const FOLLOW_MAX: std::time::Duration = std::time::Duration::from_secs(30 * 60);
+
 /// How long `devbox sleep` waits for the gateway's answer.
 const ANSWER_WAIT: std::time::Duration = std::time::Duration::from_secs(10);
 
@@ -104,16 +108,92 @@ pub fn run(
         return ExitCode::from(crate::EXIT_FAILED);
     }
     crate::nudge::poke(system, &options.state_dir);
+    follow(system, &options.state_dir, at, stdout)
+}
+
+/// Follows the gateway's answers to the request made at `at` until the VM freezes: what it said,
+/// then each step with its time, as `moi devbox sleep` shows on the host (4AE of QA pass 4: it
+/// waited in silence, and the owner took it for hung). Once the memory is being saved, it says
+/// that this connection closes when the save is done. The request is removed once answered: it
+/// is for this time awake, never the next.
+fn follow(system: &dyn System, state_dir: &Path, at: i64, stdout: &mut dyn Write) -> ExitCode {
     let began = system.monotonic();
+    let mut said = String::new();
+    let mut seen: Option<(crate::nudge::Answer, std::time::Duration)> = None;
+    let mut task: Option<devbox_core::ui::Task> = None;
+    // Back from the freeze: between two looks 200 ms apart, the clock (set again by the gateway
+    // at the wake) moved on by the time the VM slept.
+    let mut last_look = system.now();
+    let mut saving = false;
+    let mut followed = std::time::Duration::ZERO;
     loop {
-        if let Some((text, asleep)) = crate::nudge::answered(system, &options.state_dir, at) {
-            let _ = writeln!(stdout, "{text}");
-            return if asleep { ExitCode::SUCCESS } else { ExitCode::from(NOT_ASLEEP) };
+        if let Some(answer) = crate::nudge::answer_of(system, state_dir, at) {
+            let _ = system.remove_file(&state_dir.join(REQUEST_FILE));
+            if !answer.began {
+                if let Some(task) = task.take() {
+                    task.fail("not asleep");
+                }
+                let _ = writeln!(stdout, "{}", answer.text);
+                return ExitCode::from(NOT_ASLEEP);
+            }
+            if answer.text != said {
+                let _ = writeln!(stdout, "{}", answer.text);
+                if answer.step.as_deref() == Some("saving") {
+                    let _ = writeln!(
+                        stdout,
+                        "Asleep once its memory is saved: this connection closes then, and the devbox wakes when you connect again."
+                    );
+                    saving = true;
+                }
+                said.clone_from(&answer.text);
+                seen = Some((answer, system.monotonic()));
+            }
         }
-        if system.monotonic().saturating_sub(began) >= ANSWER_WAIT {
-            break;
+        match &seen {
+            Some((answer, read_at)) => {
+                let task = task.get_or_insert_with(|| {
+                    devbox_core::ui::current()
+                        .task("Going to sleep")
+                        .explain("The gateway looks at what runs, runs the maintenance when it is due, then saves the VM's memory")
+                });
+                let ms = answer.step_ms
+                    + u64::try_from(system.monotonic().saturating_sub(*read_at).as_millis())
+                        .unwrap_or(0);
+                task.say(&step_line(answer.step.as_deref(), ms, answer.expect_ms));
+            }
+            None if system.monotonic().saturating_sub(began) >= ANSWER_WAIT => break,
+            None => {}
         }
-        system.sleep(std::time::Duration::from_millis(100));
+        if seen.is_some() && followed >= FOLLOW_MAX {
+            if let Some(task) = task.take() {
+                task.fail("the gateway has said nothing more");
+            }
+            let _ = writeln!(
+                stdout,
+                "The gateway has said nothing more for {} min: `devbox status` on the server says how it stands.",
+                FOLLOW_MAX.as_secs() / 60
+            );
+            return ExitCode::from(crate::EXIT_FAILED);
+        }
+        let look = std::time::Duration::from_millis(200);
+        system.sleep(look);
+        let now = system.now();
+        let gap = now.duration_since(last_look).unwrap_or_default();
+        last_look = now;
+        if saving && gap > look + std::time::Duration::from_secs(30) {
+            if let Some(task) = task.take() {
+                task.done(Some("asleep, and awake again"));
+            }
+            let _ = writeln!(
+                stdout,
+                "Awake again: it slept for {}.",
+                devbox_core::ui::duration(gap - look)
+            );
+            return ExitCode::SUCCESS;
+        }
+        if seen.is_some() {
+            followed += look;
+        }
     }
     let _ = writeln!(
         stdout,
@@ -121,4 +201,22 @@ pub fn run(
         ANSWER_WAIT.as_secs()
     );
     ExitCode::SUCCESS
+}
+
+/// A sleep's step as the live line says it: "saving its memory: 40s of about 1m 30s"; past the
+/// estimate, "a few more seconds".
+fn step_line(step: Option<&str>, ms: u64, expect: Option<u64>) -> String {
+    let took = devbox_core::ui::duration(std::time::Duration::from_millis(ms));
+    match step {
+        Some("maintenance") => format!("its maintenance first: {took}"),
+        Some("saving") => match expect {
+            Some(expect) if ms > expect => format!("saving its memory: {took}, a few more seconds"),
+            Some(expect) => format!(
+                "saving its memory: {took} of about {}",
+                devbox_core::ui::duration(std::time::Duration::from_millis(expect))
+            ),
+            None => format!("saving its memory: {took}"),
+        },
+        _ => "a last look at what runs".to_owned(),
+    }
 }

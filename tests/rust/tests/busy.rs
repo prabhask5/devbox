@@ -1067,21 +1067,50 @@ fn devbox_sleep_in_the_vm_asks_the_gateway_through_busy() {
     assert_eq!(request["v"], 1, "{found}");
     assert_eq!(request["force"], true);
     assert_eq!(request["if_idle"], false);
-    // The gateway, poked, answers the request it read: what it says is printed at once.
+    // The gateway, poked, answers the request it read: what it says is printed at once. Then
+    // the command follows the sleep (4AE of QA pass 4: it sat silent, and looked hung): the save
+    // is said, with what happens to this connection, until the VM freezes. It wakes an hour
+    // later, and the command says so.
     let gateway_state = state.clone();
+    let looks = std::sync::Arc::new(std::sync::atomic::AtomicU32::new(0));
     system.meanwhile(move |system| {
-        let Some(request) = system.text(&format!("{gateway_state}/sleep-request.json")) else { return };
-        let at = serde_json::from_str::<serde_json::Value>(&request).unwrap()["at"].clone();
-        let answer = serde_json::json!({"at": at, "text": "The gateway began the sleep at 21:40:12 UTC: its maintenance first when it is due, then this terminal freezes.", "began": true});
-        system.put(&format!("{gateway_state}/gateway-answer.json"), format!("{answer}\n"));
+        let request = system.text(&format!("{gateway_state}/sleep-request.json"));
+        let answer_file = format!("{gateway_state}/gateway-answer.json");
+        if request.is_none() && looks.load(std::sync::atomic::Ordering::SeqCst) == 0 {
+            return; // not asked yet
+        }
+        let n = looks.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        if n == 0 {
+            let request = request.expect("the request is there until it is answered");
+            let at = serde_json::from_str::<serde_json::Value>(&request).unwrap()["at"].clone();
+            let answer = serde_json::json!({"at": at, "text": "The gateway began the sleep at 16:40 EST: its maintenance first when it is due, then its memory is saved, and this terminal freezes.", "began": true, "step": "maintenance", "step_began": 1000, "now": 1000});
+            system.put(&answer_file, format!("{answer}\n"));
+        } else if n == 5 {
+            let mut answer: serde_json::Value = serde_json::from_str(&system.text(&answer_file).unwrap()).unwrap();
+            answer["text"] = "Saving its memory now: saving its memory, 0s of about 1m 30s.".into();
+            answer["step"] = "saving".into();
+            answer["expect_ms"] = 90_000.into();
+            system.put(&answer_file, format!("{answer}\n"));
+        } else if n == 10 {
+            system.set_now(system.now() + std::time::Duration::from_secs(3600)); // frozen, then woken
+        }
     });
-    let began = system.monotonic();
-    let (code, out, _) = sleep(&["--yes"]);
-    assert_eq!(code, ExitCode::SUCCESS, "{out}");
-    assert!(out.ends_with("\nThe gateway began the sleep at 21:40:12 UTC: its maintenance first when it is due, then this terminal freezes.\n"), "{out}");
+    let (code, out, err) = sleep(&["--yes"]);
+    assert_eq!(
+        code,
+        ExitCode::SUCCESS,
+        "{out}{err}{:?}",
+        system.text(&format!("{state}/gateway-answer.json"))
+    );
+    assert!(out.contains("\nThe gateway began the sleep at 16:40 EST: its maintenance first when it is due, then its memory is saved, and this terminal freezes.\nSaving its memory now: saving its memory, 0s of about 1m 30s.\nAsleep once its memory is saved: this connection closes then, and the devbox wakes when you connect again.\n"), "{out}");
     assert!(
-        system.monotonic().saturating_sub(began) < std::time::Duration::from_secs(1),
-        "answered at once"
+        out.ends_with("Awake again: it slept for 1h 0m.\n")
+            || out.contains("\nAwake again: it slept for 1h"),
+        "{out}"
+    );
+    assert!(
+        system.text(&format!("{state}/sleep-request.json")).is_none(),
+        "the request is gone once answered: it is for this time awake"
     );
 
     // A request is for now: after five minutes the gateway is not handed it.

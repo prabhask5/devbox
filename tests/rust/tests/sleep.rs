@@ -125,7 +125,7 @@ fn an_agent_at_work_is_asked_about_and_not_now_changes_nothing() {
         asked.contains("  1. Sleep anyway\n  2. Not now (Enter)\nSleep anyway? [2] "),
         "{asked}"
     );
-    assert_eq!(out, "Not now: nothing was changed.\n");
+    assert_eq!(out, "Not now: claude on pts/3 keeps the VM awake. Nothing was changed.\n");
     assert!(read.lock().unwrap().is_empty());
     assert!(system.text("/etc/devbox/sleep-request.json").is_none());
 
@@ -194,17 +194,20 @@ fn sleep_asks_what_runs_now_not_what_ran_at_the_last_check() {
     );
 }
 
-/// Seen on a real server: `sleep` showed "Putting the VM to sleep 4m 40s" long after the gateway
-/// had put it to sleep in 77 s, because it never got the gateway's answer. It ends as soon as the
-/// VM is asleep, by the gateway's word or Incus's.
+/// 4AD of QA pass 4: the command read the gateway's public status, which has no answer to the
+/// request, waited, and took an idle sleep that began 16 minutes later for its own ("asleep",
+/// exit 0). Only this request's answer counts: a stop Incus reports, or one of the gateway's own
+/// that is not the owner's, is not it.
 #[test]
-fn sleep_ends_when_the_vm_is_asleep_even_without_the_gateways_answer() {
+fn a_sleep_that_is_not_this_requests_is_never_taken_for_its_answer() {
     let system = set_up();
     system.program("curl", |command| {
         let url = command.args.last().map_or("", String::as_str);
         url.contains("/__devbox/status").then(|| {
-            // A gateway that says nothing of the request, as one that took this host for anyone.
-            let status = json!({"v": 1, "phase": "idle", "vm": "running", "state": "awake", "idle": idle_with(&[], &json!([]))});
+            // The gateway went to sleep by itself, idle: its stop is not the owner's.
+            let status = json!({"v": 1, "phase": "idle", "vm": "stopped", "state": "asleep",
+                "lastStop": {"at": (NOW + 600) * 1000, "reason": "idle 5m", "mode": "stateful", "ms": 4000},
+                "sleepAsked": {"at": 1, "state": "asleep"}});
             printed(&status.to_string())
         })?
     });
@@ -217,12 +220,47 @@ fn sleep_ends_when_the_vm_is_asleep_even_without_the_gateways_answer() {
             });
         }
     });
-    let (code, out, _) = sleep(&system, SleepAsked { if_idle: true, yes: false }, "");
-    assert_eq!(code, 0, "{out}");
-    assert_eq!(
-        out,
-        "✓ asleep at 14:13 UTC; it wakes when you open the editor or a terminal, never by itself\n"
-    );
+    let front = Front {
+        system: &system,
+        program: "devbox",
+        terminal: &devbox_core::talk::Answers::new(&|_: &str, _: bool| None),
+    };
+    let mut out = Vec::new();
+    let result = commands::sleep(&front, SleepAsked { if_idle: false, yes: true }, &mut out);
+    let out = String::from_utf8(out).unwrap();
+    assert!(!out.contains("asleep at"), "another sleep was taken for this one: {out}");
+    assert!(result.is_err(), "{out}");
+}
+
+/// The host never reads the gateway's public status, which is anyone's and leaves out what runs:
+/// when the gateway on this host does not answer, the command says so, with its address.
+#[test]
+fn a_gateway_that_does_not_answer_on_this_host_is_said_with_its_address() {
+    let system = set_up();
+    system.program("curl", |command| {
+        let url = command.args.last().map_or("", String::as_str);
+        if url.starts_with("https://") && url.contains("/__devbox/status") {
+            // The public status: it would say nothing runs.
+            let status = json!({"v": 1, "phase": "idle", "vm": "running", "state": "awake", "idle": {"idleMs": 0}});
+            return printed(&status.to_string());
+        }
+        url.contains("/__devbox/status").then(|| devbox_core::system::Output {
+            code: Some(7),
+            stderr: b"curl: (7) Failed to connect to 172.18.0.1 port 8080: Connection refused".to_vec(),
+            ..devbox_core::system::Output::default()
+        })
+    });
+    let front = Front {
+        system: &system,
+        program: "devbox",
+        terminal: &devbox_core::talk::Answers::new(&|_: &str, _: bool| None),
+    };
+    let mut out = Vec::new();
+    let error =
+        commands::sleep(&front, SleepAsked { if_idle: true, yes: false }, &mut out).unwrap_err();
+    let said = format!("{error}");
+    assert!(said.contains("the gateway on this host does not answer at 172.18.0.1:8080: curl: (7) Failed to connect"), "{said}");
+    assert!(system.text("/etc/devbox/sleep-request.json").is_none(), "asked for a sleep anyway");
 }
 
 /// `--if-idle` stops for a dev server, and asks nothing.

@@ -9,13 +9,14 @@
 
 use std::fmt::Write as _;
 
+use std::time::Duration;
+
 use serde_json::{Value, json};
 
-use super::inspect::{gateway_status, gateway_status_fresh};
+use super::inspect::{gateway_status, gateway_status_fresh, gateway_status_or_why};
 use super::{Paths, SetupError, existing_config, fail};
 use crate::incus::Incus;
 use crate::system::System;
-use crate::time;
 
 /// The file the gateway reads a sleep request from, in the config directory.
 pub const REQUEST_FILE: &str = "sleep-request.json";
@@ -71,6 +72,12 @@ pub fn look(system: &dyn System, paths: &Paths) -> Result<Found, SetupError> {
     } else {
         gateway_status(system, &config)
     };
+    if running && gateway.is_none() {
+        let why = gateway_status_or_why(system, &config).err().unwrap_or_default();
+        return fail(format!(
+            "{why}. Only the gateway puts the VM to sleep, and it says what runs: `devbox status` says how it is"
+        ));
+    }
     let last = gateway.as_ref().map_or(Value::Null, |g| g["lastStop"].clone());
     let asleep = (!running).then(|| {
         (
@@ -78,13 +85,8 @@ pub fn look(system: &dyn System, paths: &Paths) -> Result<Found, SetupError> {
             last["by"].as_str().unwrap_or_default().to_owned(),
         )
     });
-    if running && gateway.is_none() {
-        return fail(
-            "the gateway does not answer, and only it puts the VM to sleep: `devbox status` says how it is",
-        );
-    }
     let idle = gateway.as_ref().map_or(Value::Null, |g| g["idle"].clone());
-    let (stoppers, waiting) = what_runs(&idle);
+    let (stoppers, waiting) = what_runs(&idle, &crate::zone::Zone::load(system));
     let cannot = (running && !pool.space.fits(pool.sleep)).then(|| {
         format!(
             "saving its memory needs {} and the storage pool {} has {} free",
@@ -98,7 +100,7 @@ pub fn look(system: &dyn System, paths: &Paths) -> Result<Found, SetupError> {
 
 /// What keeps the VM awake (it would be frozen) and the agents that wait, from the gateway's
 /// idle accounting.
-fn what_runs(idle: &Value) -> (Vec<String>, Vec<String>) {
+fn what_runs(idle: &Value, zone: &crate::zone::Zone) -> (Vec<String>, Vec<String>) {
     let mut stoppers: Vec<String> = idle["vmBusy"]
         .as_array()
         .into_iter()
@@ -121,7 +123,7 @@ fn what_runs(idle: &Value) -> (Vec<String>, Vec<String>) {
                 agent["terminal"].as_str().unwrap_or("?")
             );
             if let Some(since) = agent["waitingSince"].as_i64() {
-                let _ = write!(line, " since {} UTC", time::hh_mm(since / 1000));
+                let _ = write!(line, " since {}", zone.clock(since / 1000));
             }
             line
         })
@@ -145,46 +147,68 @@ pub fn ask(system: &dyn System, paths: &Paths, if_idle: bool) -> Result<i64, Set
 /// What became of a request, as the gateway says it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Answer {
-    /// Still under way.
-    Sleeping,
+    /// Still under way, and what it does now ("saving its memory, 40s of about 1m 30s"), when the
+    /// gateway says.
+    Sleeping(Option<String>),
     /// Asleep.
     Asleep,
     /// Not done, and why: refused (the pool, a wake under way) or called off.
     Not(String),
 }
 
-/// The gateway's answer to the request made at `at`; `None` while it has not read it. A VM the
-/// gateway or Incus says is asleep since the request is asleep, whatever else the gateway says:
-/// the command ends the moment it is.
+/// The gateway's answer to the request made at `at`; `None` while it has not read it, or does not
+/// answer. Only this request's answer counts: the gateway's `sleepAsked` for it, or a stop the
+/// gateway records as the owner's since it was made. Another sleep (an idle one that began
+/// meanwhile) is not this request's (4AD of QA pass 4 printed one as "asleep").
 #[must_use]
 pub fn answer(system: &dyn System, paths: &Paths, at: i64) -> Option<Answer> {
     let config = existing_config(system, paths)?;
-    let status = gateway_status(system, &config);
-    let stopped_since = |status: &Value| {
-        status["state"] == "asleep"
-            && status["lastStop"]["at"].as_i64().is_some_and(|stop| stop >= at)
-    };
-    if let Some(status) = &status {
-        let asked = &status["sleepAsked"];
-        if asked["at"].as_i64() == Some(at) {
-            let why = asked["why"].as_str().unwrap_or_default().to_owned();
-            match asked["state"].as_str() {
-                Some("asleep") => return Some(Answer::Asleep),
-                Some("refused" | "called-off") => return Some(Answer::Not(why)),
-                _ => {}
-            }
-        }
-        if stopped_since(status) {
-            return Some(Answer::Asleep);
+    let status = gateway_status(system, &config)?;
+    let asked = &status["sleepAsked"];
+    let ours = asked["at"].as_i64() == Some(at);
+    if ours {
+        let why = asked["why"].as_str().unwrap_or_default().to_owned();
+        match asked["state"].as_str() {
+            Some("asleep") => return Some(Answer::Asleep),
+            Some("refused" | "called-off") => return Some(Answer::Not(why)),
+            _ => {}
         }
     }
-    let incus = Incus::new(system, &paths.incus_socket);
-    let instance = incus.instance(config["instance"].as_str()?).ok()??;
-    if instance.status == "Stopped" && instance.stateful {
+    let stop = &status["lastStop"];
+    if status["state"] == "asleep"
+        && stop["by"] == "you"
+        && stop["at"].as_i64().is_some_and(|stop| stop >= at)
+        && (ours || asked.is_null())
+    {
         return Some(Answer::Asleep);
     }
-    let asked = status.as_ref().map(|s| &s["sleepAsked"]);
-    asked.filter(|asked| asked["at"].as_i64() == Some(at)).map(|_| Answer::Sleeping)
+    ours.then(|| Answer::Sleeping(step(&status)))
+}
+
+/// A sleep under way, in words, from the gateway's `sleeping`: "saving its memory, 40s of about
+/// 1m 30s". `None` when none is.
+#[must_use]
+pub fn step(status: &Value) -> Option<String> {
+    let sleeping = &status["sleeping"];
+    let now = status["serverNow"].as_i64()?;
+    let took = |since: &Value| {
+        crate::ui::duration(Duration::from_millis(
+            u64::try_from(now - since.as_i64().unwrap_or(now)).unwrap_or(0),
+        ))
+    };
+    let text = match sleeping["step"].as_str()? {
+        "maintenance" => format!("its maintenance first, {} so far", took(&sleeping["stepBegan"])),
+        "saving" => match sleeping["expectMs"].as_u64() {
+            Some(ms) => format!(
+                "saving its memory, {} of about {}",
+                took(&sleeping["stepBegan"]),
+                crate::ui::duration(Duration::from_millis(ms))
+            ),
+            None => format!("saving its memory, {} so far", took(&sleeping["stepBegan"])),
+        },
+        _ => "a last look at what runs".to_owned(),
+    };
+    Some(text)
 }
 
 /// When the VM went to sleep, by the gateway's record, Unix seconds; `None` when it does not say.
@@ -262,7 +286,7 @@ fn now_line(gateway: Option<&Value>, never: bool, zone: &crate::zone::Zone) -> S
 }
 
 /// The history as people read it: what keeps the VM awake now, then one line a decision, its time
-/// in UTC.
+/// local, with the zone.
 #[must_use]
 pub fn render_why(why: &Value, zone: &crate::zone::Zone, all: bool) -> String {
     let mut out = String::new();
@@ -285,7 +309,13 @@ pub fn render_why(why: &Value, zone: &crate::zone::Zone, all: bool) -> String {
         let mut text = decision["text"].as_str().unwrap_or_default().to_owned();
         if let (Some(count), Some(until)) = (decision["count"].as_u64(), decision["until"].as_i64())
         {
-            let _ = write!(text, " — found {count} times, until {}", zone.clock(until / 1000));
+            if decision["kind"] == "check" {
+                let _ = write!(text, " — found {count} times, until {}", zone.clock(until / 1000));
+            } else {
+                // Made again since the last sleep, as a device that retries all day (4F).
+                let from = crate::time::hh_mm(zone.to_local(at));
+                let _ = write!(text, " — {count} times, {from}–{}", zone.clock(until / 1000));
+            }
         }
         let _ = writeln!(
             out,
@@ -329,7 +359,7 @@ mod tests {
                 {"name": "codex", "terminal": "pts/4", "state": "working", "keepsAwake": true}
             ]
         });
-        let (stoppers, waiting) = what_runs(&idle);
+        let (stoppers, waiting) = what_runs(&idle, &crate::zone::Zone::utc());
         assert_eq!(stoppers, ["node vite (started by claude)"]);
         assert_eq!(waiting, ["claude on pts/2, waiting for you since 14:21 UTC"]);
     }

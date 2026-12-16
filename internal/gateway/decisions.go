@@ -386,6 +386,14 @@ func (g *Gateway) tellVMSaving(started time.Time) {
 func (g *Gateway) answerAsk(state, why string) {
 	if ask := g.sleepAsked; ask != nil && (ask.state == "waiting" || ask.state == "sleeping") {
 		ask.state, ask.why = state, why
+		// `devbox sleep` in the VM follows the sleep: it hears when it ends without one.
+		if ask.fromVM && (state == "refused" || state == "called-off") {
+			g.operations.Add(1)
+			go func() {
+				defer g.operations.Done()
+				g.answerVM(ask.at, "Not asleep: "+why+".", false, nil)
+			}()
+		}
 	}
 }
 
