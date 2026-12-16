@@ -62,7 +62,9 @@ func (g *Gateway) sleep(reason, by string, maintain, force bool) <-chan struct{}
 		g.phase, g.maintainDone = PhaseMaintaining, make(chan struct{})
 		g.sleeping.Step = "maintenance"
 	}
-	// The countdown has ended: status says the sleep, not a countdown (4AA).
+	// The countdown has ended: status says the sleep, not a countdown (4AA). A stop that fails
+	// puts it back, so health still sees how long the VM has stayed awake.
+	idleBefore := g.idle
 	g.idle = nil
 	g.wantedBack.Store(nil)
 	g.sleepByOwner.Store(by != "")
@@ -122,6 +124,9 @@ func (g *Gateway) sleep(reason, by string, maintain, force bool) <-chan struct{}
 		g.mu.Lock()
 		if err != nil {
 			g.stopErr, g.stopErrAt = err.Error(), g.now()
+			if g.idle == nil {
+				g.idle = idleBefore
+			}
 			g.log.Warn("sleep: stop failed", "error", err)
 			g.decide(DecisionRefused, "the sleep failed: "+err.Error())
 			g.answerAsk("refused", "Incus could not stop the VM: "+err.Error())
