@@ -174,7 +174,7 @@ func (g *Gateway) watchDuringSave(ctx context.Context, wantBack bool) {
 		if report.SleepRequest != nil {
 			request := *report.SleepRequest
 			request.V = 1
-			go g.askedToSleep(request, true)
+			go g.askedToSleep(request, true) //nolint:gosec // the sleep asked for outlives the look that found it
 		}
 		if !wantBack || !report.Busy || g.wantedBack.Load() != nil {
 			continue
