@@ -43,6 +43,11 @@ impl Repo<'_> {
         Err(said)
     }
 
+    /// This checkout's own top directory.
+    fn top(&self) -> Option<String> {
+        self.text(&["rev-parse", "--show-toplevel"])
+    }
+
     fn text(&self, args: &[&str]) -> Option<String> {
         self.git(args).ok().map(|output| output.text().trim().to_owned())
     }
@@ -162,7 +167,16 @@ fn ask_about(
     let bundle = repo.archive.join(format!("{name}-{branch}-{stamp}.bundle"));
     let bundle_text = bundle.display().to_string();
     let (then, now) = if checked_out {
-        (format!(" and {name} switches to {default}"), format!("{dir_text} is on {branch}, with"))
+        // Where the checkout goes, as `leave_for_default` will take it: the default branch, or
+        // its upstream detached when another worktree has the default branch.
+        let elsewhere = repo
+            .text(&["for-each-ref", "--format=%(worktreepath)", &format!("refs/heads/{default}")])
+            .filter(|path| !path.is_empty() && Some(path.as_str()) != repo.top().as_deref());
+        let goes = elsewhere.map_or_else(
+            || format!(" and {name} switches to {default}"),
+            |path| format!(" and {name} goes to origin/{default}, detached ({default} is checked out in {path})"),
+        );
+        (goes, format!("{dir_text} is on {branch}, with"))
     } else {
         (String::new(), format!("{branch} of {dir_text} has"))
     };

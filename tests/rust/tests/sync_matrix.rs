@@ -620,7 +620,13 @@ fn a_gone_branch_is_deleted_when_the_default_branch_is_checked_out_elsewhere() {
     let result = s.sync_one("app");
     assert_eq!(devbox_sync::gone_branch(&result), Some("feature"), "{}", result.detail);
 
-    let (_, out, _) = gone_asked(&s, &result, &["3", "feature"]);
+    let (question, out, _) = gone_asked(&s, &result, &["3", "feature"]);
+    // The question says beforehand where the checkout goes.
+    let words = question.split_whitespace().collect::<Vec<_>>().join(" ");
+    assert!(
+        words.contains("and app goes to origin/main, detached (main is checked out in "),
+        "{question}"
+    );
     let words = out.split_whitespace().collect::<Vec<_>>().join(" ");
     assert!(
         words.starts_with(
