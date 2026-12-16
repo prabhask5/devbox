@@ -191,24 +191,28 @@ pub fn answer(system: &dyn System, paths: &Paths, at: i64) -> Option<Answer> {
 pub fn step(status: &Value) -> Option<String> {
     let sleeping = &status["sleeping"];
     let now = status["serverNow"].as_i64()?;
-    let took = |since: &Value| {
-        crate::ui::duration(Duration::from_millis(
-            u64::try_from(now - since.as_i64().unwrap_or(now)).unwrap_or(0),
-        ))
-    };
-    let text = match sleeping["step"].as_str()? {
-        "maintenance" => format!("its maintenance first, {} so far", took(&sleeping["stepBegan"])),
-        "saving" => match sleeping["expectMs"].as_u64() {
+    let took = u64::try_from(now - sleeping["stepBegan"].as_i64().unwrap_or(now)).unwrap_or(0);
+    Some(step_says(sleeping["step"].as_str()?, took, sleeping["expectMs"].as_u64()))
+}
+
+/// A sleep's step as people read it, the same on the host, in the VM and in the gateway's answer:
+/// "saving its memory, 40s of about 1m 30s"; past the estimate, "a few more seconds", never a
+/// countdown below zero (4AG of QA pass 4).
+#[must_use]
+pub fn step_says(step: &str, took_ms: u64, expect_ms: Option<u64>) -> String {
+    let took = crate::ui::duration(Duration::from_millis(took_ms));
+    match step {
+        "maintenance" => format!("its maintenance first, {took} so far"),
+        "saving" => match expect_ms {
+            Some(ms) if took_ms > ms => format!("saving its memory, {took}: a few more seconds"),
             Some(ms) => format!(
-                "saving its memory, {} of about {}",
-                took(&sleeping["stepBegan"]),
+                "saving its memory, {took} of about {}",
                 crate::ui::duration(Duration::from_millis(ms))
             ),
-            None => format!("saving its memory, {} so far", took(&sleeping["stepBegan"])),
+            None => format!("saving its memory, {took} so far"),
         },
         _ => "a last look at what runs".to_owned(),
-    };
-    Some(text)
+    }
 }
 
 /// When the VM went to sleep, by the gateway's record, Unix seconds; `None` when it does not say.
@@ -276,6 +280,9 @@ fn now_line(gateway: Option<&Value>, never: bool, zone: &crate::zone::Zone) -> S
     let since = gateway["lastStop"]["at"]
         .as_i64()
         .map_or(String::new(), |at| format!(" since {}", zone.clock(at / 1000)));
+    if let Some(step) = step(gateway) {
+        return format!("going to sleep now: {step}");
+    }
     match gateway["state"].as_str().unwrap_or_default() {
         "asleep" => format!("asleep{since}, its memory saved"),
         "stopped" => format!("stopped{since}"),

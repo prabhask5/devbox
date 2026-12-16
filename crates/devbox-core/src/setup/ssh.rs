@@ -47,6 +47,9 @@ pub struct SshKeysReport {
     pub host: String,
     /// The keys, in the order of the file.
     pub keys: Vec<SshKey>,
+    /// The host's time zone, which "last used" is shown in; not in `--json`.
+    #[serde(skip)]
+    pub zone: crate::zone::Zone,
 }
 
 /// A key that was added or removed.
@@ -316,7 +319,12 @@ pub fn keys(system: &dyn System, options: &SshOptions) -> Result<SshKeysReport, 
             all.push(line);
         }
     }
-    Ok(SshKeysReport { v: 1, host, keys: listed(system, &options.paths, &all) })
+    Ok(SshKeysReport {
+        v: 1,
+        host,
+        keys: listed(system, &options.paths, &all),
+        zone: crate::zone::Zone::load(system),
+    })
 }
 
 /// `devbox ssh keys --host`: the keys that may reach the host's shell, as `host@<SSH host>`.
@@ -326,7 +334,12 @@ pub fn keys(system: &dyn System, options: &SshOptions) -> Result<SshKeysReport, 
 /// When the host is not set up.
 pub fn host_keys(system: &dyn System, options: &SshOptions) -> Result<SshKeysReport, SetupError> {
     let (_, host) = ssh_host(system, &options.paths)?;
-    Ok(SshKeysReport { v: 1, host, keys: host_keys_listed(system, &options.paths) })
+    Ok(SshKeysReport {
+        v: 1,
+        host,
+        keys: host_keys_listed(system, &options.paths),
+        zone: crate::zone::Zone::load(system),
+    })
 }
 
 /// The keys that may reach the host's shell.
@@ -699,14 +712,15 @@ const fn could_be() -> bool {
 }
 
 impl Ban {
-    /// "203.0.113.7 until 18:38 UTC, after 5 logins that failed: not a key of the host shell",
-    /// and that it is the house's when it is.
+    /// "203.0.113.7 until 13:38 EST, after 5 logins that failed: not a key of the host shell",
+    /// in the host's zone, and that it is the house's when it is.
     #[must_use]
-    pub fn sentence(&self) -> String {
-        let at = time::civil(self.until / 1000);
+    pub fn sentence(&self, zone: &crate::zone::Zone) -> String {
         let mut text = format!(
-            "{} until {:02}:{:02} UTC, after {}",
-            self.address, at.hour, at.minute, self.after
+            "{} until {}, after {}",
+            self.address,
+            zone.clock(self.until / 1000),
+            self.after
         );
         if self.house {
             text.push_str(" (the house's own address: every device at home is shut out)");
@@ -739,6 +753,9 @@ pub struct UnbanReport {
     pub was: Option<Ban>,
     /// The gateway lifted it, and said so.
     pub lifted: bool,
+    /// The host's time zone, which the ban's end is shown in; not in `--json`.
+    #[serde(skip)]
+    pub zone: crate::zone::Zone,
 }
 
 /// How long `devbox ssh unban` waits for the gateway to say the ban is gone: it reads its files
@@ -792,7 +809,7 @@ pub fn unban(
             }
         }
     }
-    Ok(UnbanReport { v: 1, address, was, lifted })
+    Ok(UnbanReport { v: 1, address, was, lifted, zone: crate::zone::Zone::load(system) })
 }
 
 /// What `devbox ssh unban` did, in a sentence.
@@ -800,11 +817,11 @@ pub(crate) fn render_unban(report: &UnbanReport, program: &str) -> String {
     match (&report.was, report.lifted) {
         (None, _) => format!("{} is not banned: nothing to lift.\n", report.address),
         (Some(ban), true) => {
-            format!("Lifted the ban on {}. It may connect again.\n", ban.sentence())
+            format!("Lifted the ban on {}. It may connect again.\n", ban.sentence(&report.zone))
         }
         (Some(ban), false) => format!(
             "Asked the gateway to lift the ban on {}; it has not said it did. Is it running? `{program} status` says.\n",
-            ban.sentence()
+            ban.sentence(&report.zone)
         ),
     }
 }
@@ -833,7 +850,8 @@ pub(crate) fn render_keys(report: &SshKeysReport) -> String {
         "NAME", "TYPE", "FINGERPRINT", "REACHES", "PAIRED"
     );
     for key in &report.keys {
-        let used = key.last_used.map_or_else(|| "never".to_owned(), |at| time::rfc3339(at / 1000));
+        let used =
+            key.last_used.map_or_else(|| "never".to_owned(), |at| report.zone.stamp(at / 1000));
         let _ = writeln!(
             out,
             "{:<width$}  {:<7}  {:<50}  {:<7}  {:<10}  {used}",

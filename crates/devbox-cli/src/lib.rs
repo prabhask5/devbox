@@ -170,6 +170,10 @@ enum Command {
         /// `devbox awake` and `status` in the VM then say
         #[arg(long, value_name = "UNIX_SECONDS", hide = true)]
         sleeps_at: Option<i64>,
+        /// The sleep under way, as the gateway sees it: `STEP:MS_SO_FAR[:MS_EXPECTED]`, which
+        /// `devbox awake` and `status` in the VM then say
+        #[arg(long, value_name = "STEP:MS", hide = true)]
+        sleeping: Option<String>,
     },
     /// In the VM: what keeps it awake, and how to end it
     Awake {
@@ -1232,8 +1236,9 @@ fn vm_status(
     stdout: &mut dyn Write,
     stderr: &mut dyn Write,
 ) -> ExitCode {
-    use devbox_core::time::rfc3339;
     let state_dir = devbox_sync::Options::from_env(system).state_dir;
+    // Times are the VM's local time, with its zone (the host's, which `devbox up` gives it).
+    let zone = devbox_core::zone::Zone::load(system);
     let package = |name: &str| {
         let command =
             devbox_core::system::Command::new("dpkg-query", ["-W", "-f=${Version}", name]);
@@ -1267,7 +1272,11 @@ fn vm_status(
     };
     // A closed terminal's programs that stop at a time: shown before they do.
     let stopping = leftovers::due(system, &home(system), &found, idle.leftovers_for());
-    let at = |secs: u64| rfc3339(i64::try_from(secs).unwrap_or(0));
+    let wall_now = system
+        .now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| i64::try_from(d.as_secs()).unwrap_or(0));
+    let at = |secs: u64| zone.near(i64::try_from(secs).unwrap_or(0), wall_now);
     let count = |status: SyncStatus| results.iter().filter(|r| r.status == status).count();
     let (sync_tried, sync_ok_at, sync_error) = wake::last_outcome(system, &state_dir);
     let cleanup = devbox_core::sessions::last_report(system, &home(system));
@@ -1346,7 +1355,7 @@ fn vm_status(
     };
     let _ = writeln!(text, "  last sync     {sync_line}");
     if let Some(rate) = low {
-        let _ = writeln!(text, "  GitHub API    {}", rate.sentence());
+        let _ = writeln!(text, "  GitHub API    {}", rate.sentence(&zone));
     }
     let maintained = maintenance.as_ref().and_then(|m| maintenance_line(m, every, &at));
     let _ = writeln!(text, "  maintenance   {}", maintained.unwrap_or_else(|| "never".to_owned()));
@@ -1362,10 +1371,10 @@ fn vm_status(
     for line in leftovers::staying(system, &home(system), &found, idle.leftovers_for()) {
         let _ = writeln!(text, "  leftover      {line}");
     }
-    for line in cleanup_lines(cleanup.as_ref(), &ready) {
+    for line in cleanup_lines(cleanup.as_ref(), &ready, &zone, wall_now) {
         let _ = writeln!(text, "  {line}");
     }
-    text.push_str(&dotfiles_lines(&dotfiles));
+    text.push_str(&dotfiles_lines(&dotfiles, &zone, wall_now));
     let _ = write!(stdout, "{text}");
     ExitCode::SUCCESS
 }
@@ -1433,7 +1442,7 @@ fn add_dotfiles(value: &mut Value, state: &DotfilesState) {
 }
 
 /// The lines `status` has for the kits and the dotfiles, only for what there is.
-fn dotfiles_lines(state: &DotfilesState) -> String {
+fn dotfiles_lines(state: &DotfilesState, zone: &devbox_core::zone::Zone, now: i64) -> String {
     let (kits, problems) = (&state.kits, &state.problems);
     let mut text = String::new();
     for (i, kit) in kits.iter().enumerate() {
@@ -1448,7 +1457,7 @@ fn dotfiles_lines(state: &DotfilesState) -> String {
         let _ = writeln!(text, "  dotfiles      ✗ {first}{more}: devbox dotfiles check");
     }
     // The latest of what syncs kept, and how many there are: each is one more of the same.
-    if let Some(line) = devbox_core::dotfiles::kept_summary(&state.kept) {
+    if let Some(line) = devbox_core::dotfiles::kept_summary(&state.kept, zone, now) {
         let label = if problems.is_empty() { "dotfiles" } else { "" };
         let _ = writeln!(text, "  {label:<14}{line}");
     }
@@ -1488,7 +1497,12 @@ fn add_cleanup(
 }
 
 /// The lines `status` has for the cleanup in the VM, only for what is worth saying.
-fn cleanup_lines(report: Option<&Value>, ready: &[devbox_core::sessions::Worktree]) -> Vec<String> {
+fn cleanup_lines(
+    report: Option<&Value>,
+    ready: &[devbox_core::sessions::Worktree],
+    zone: &devbox_core::zone::Zone,
+    now: i64,
+) -> Vec<String> {
     use devbox_core::pool::gib;
     let mut lines = Vec::new();
     if let Some(report) = report {
@@ -1499,9 +1513,8 @@ fn cleanup_lines(report: Option<&Value>, ready: &[devbox_core::sessions::Worktre
         if holds > 0 || freed > 0 {
             let mut line = format!("sessions      {} open, holding {}", open.len(), gib(holds));
             if freed > 0 {
-                let when = devbox_core::time::rfc3339(
-                    i64::try_from(report["at"].as_u64().unwrap_or(0)).unwrap_or(0),
-                );
+                let when =
+                    zone.near(i64::try_from(report["at"].as_u64().unwrap_or(0)).unwrap_or(0), now);
                 let _ = write!(line, "; freed {} at {when}", gib(freed));
             }
             lines.push(line);
@@ -1591,14 +1604,66 @@ fn keep_sleeps_at(system: &dyn System, state_dir: &std::path::Path, at: Option<i
     }
 }
 
-/// What the VM says when nothing keeps it awake, the same in `awake` and `status`: when it sleeps,
-/// as the gateway last said, in local time; or, without that, how long it has been idle.
+/// Where the VM keeps the sleep under way, as `devbox busy --sleeping` last said it: when it was
+/// said (Unix seconds), the step, its ms so far and the ms expected, tab-separated.
+const SLEEPING_FILE: &str = "sleeping";
+
+/// How long what the gateway said of a sleep under way holds: it asks again every few seconds,
+/// and a VM back from the sleep finds its clock well past this.
+const SLEEPING_HOLDS: i64 = 60;
+
+/// Keeps the sleep under way that the gateway said, or forgets it when it said none.
+fn keep_sleeping(system: &dyn System, said: Option<&str>) {
+    let state_dir = devbox_sync::Options::from_env(system).state_dir;
+    let path = state_dir.join(SLEEPING_FILE);
+    let parsed = said.and_then(|said| {
+        let mut parts = said.split(':');
+        let step = parts.next().filter(|step| !step.is_empty())?;
+        let took: u64 = parts.next()?.parse().ok()?;
+        let expect = parts.next().and_then(|ms| ms.parse::<u64>().ok()).unwrap_or(0);
+        Some(format!("{}\t{step}\t{took}\t{expect}\n", unix_now(system)))
+    });
+    match parsed {
+        Some(line) => {
+            let _ = system.create_dir_all(&state_dir, 0o755);
+            let _ = system.write(&path, line.as_bytes(), 0o644);
+        }
+        None => {
+            let _ = system.remove_file(&path);
+        }
+    }
+}
+
+/// The sleep under way, as the gateway said it in the last minute: "saving its memory, 40s of
+/// about 1m 30s", moved on by the time since.
+fn sleeping_now(system: &dyn System, state_dir: &std::path::Path) -> Option<String> {
+    let text = system.read(&state_dir.join(SLEEPING_FILE)).ok()?;
+    let text = String::from_utf8_lossy(&text);
+    let mut parts = text.trim().split('\t');
+    let said: i64 = parts.next()?.parse().ok()?;
+    let step = parts.next()?;
+    let took: u64 = parts.next()?.parse().ok()?;
+    let expect = parts.next().and_then(|ms| ms.parse::<u64>().ok()).filter(|ms| *ms > 0);
+    let since = i64::try_from(unix_now(system)).unwrap_or(0) - said;
+    if !(0..=SLEEPING_HOLDS).contains(&since) {
+        return None;
+    }
+    let took = took + u64::try_from(since).unwrap_or(0) * 1000;
+    Some(devbox_core::setup::sleep::step_says(step, took, expect))
+}
+
+/// What the VM says when nothing keeps it awake, the same in `awake` and `status`: that it is
+/// going to sleep now, while it is (4AA of QA pass 4); when it sleeps, as the gateway last said,
+/// in local time; or, without that, how long it has been idle.
 #[must_use]
 pub fn idle_sentence(
     system: &dyn System,
     state_dir: &std::path::Path,
     found: &busy::Busy,
 ) -> String {
+    if let Some(step) = sleeping_now(system, state_dir) {
+        return format!("going to sleep now: {step}\n");
+    }
     let now = i64::try_from(unix_now(system)).unwrap_or(0);
     let at = system
         .read(&state_dir.join(SLEEPS_AT_FILE))
@@ -1684,7 +1749,11 @@ fn busy(
         }
         writeln!(stdout, "{answer}")
     } else {
-        write!(stdout, "{}", found.human_at(unix_now(system)))
+        write!(
+            stdout,
+            "{}",
+            found.human_at(unix_now(system), &devbox_core::zone::Zone::load(system))
+        )
     };
     ExitCode::SUCCESS
 }
@@ -2381,7 +2450,8 @@ fn dispatch(
             let now = unix_now(system);
             sleep::run(system, &options, (yes, if_idle), now, &owner, stdout, stderr)
         }
-        Command::Busy { json, idle_secs, sleeps_at } => {
+        Command::Busy { json, idle_secs, sleeps_at, sleeping } => {
+            keep_sleeping(system, sleeping.as_deref());
             busy(system, (json, idle_secs, sleeps_at), stdout, stderr)
         }
         Command::Awake { action, lines } => {

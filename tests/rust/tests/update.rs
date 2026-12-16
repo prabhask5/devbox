@@ -107,7 +107,12 @@ fn the_newest_release_is_checked_installed_beside_the_old_one_and_set_up() {
     let status = devbox_core::render::human(
         &setup::status(&system, &setup::StatusOptions::default()).unwrap(),
     );
-    assert!(status.contains("\n  Release     v2.1.0; last update 2026-09-21T14:13:20Z: devbox updated from v2.0.0 to v2.1.0\n"), "{status}");
+    assert!(
+        status.contains(
+            "\n  Release     v2.1.0; last update 14:13 UTC: devbox updated from v2.0.0 to v2.1.0\n"
+        ),
+        "{status}"
+    );
 
     // The next day: nothing newer. Nothing is downloaded, and the monitor hears it is fine.
     let downloads = |system: &FakeSystem| {

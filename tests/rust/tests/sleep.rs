@@ -398,3 +398,56 @@ fn status_why_shows_the_latest_and_all_of_them_with_all() {
     assert_eq!(all.lines().filter(|l| l.contains("look ")).count(), 20, "{all}");
     assert!(!all.contains("earlier"), "{all}");
 }
+
+/// While a sleep is under way, `status` and `awake` say so, with its step and how long it has
+/// taken, never a countdown that has run out (4AA of QA pass 4: the VM was saving its memory, and
+/// `status` said it "sleeps in 0 min"). Past the estimate it says a few more seconds.
+#[test]
+fn a_sleep_under_way_is_said_with_its_step_by_status_and_awake() {
+    let system = set_up();
+    let now = i64::try_from(NOW).unwrap() * 1000;
+    let step = Arc::new(Mutex::new(
+        json!({"step": "saving", "stepBegan": now - 40_000, "expectMs": 90_000}),
+    ));
+    {
+        let step = Arc::clone(&step);
+        system.program("curl", move |command| {
+            let url = command.args.last().map_or("", String::as_str);
+            if !url.ends_with("/__devbox/status") {
+                return None;
+            }
+            let status = json!({"v": 1, "version": "3f9c2d1", "phase": "stopping", "vm": "running", "state": "stopping", "serverNow": now,
+                "idle": {"limitMs": 300_000, "idleMs": 300_000, "sleepsAt": now, "vmBusy": []},
+                "sleeping": *step.lock().unwrap()});
+            printed(&status.to_string())
+        });
+    }
+    let run = |args: &[&str]| {
+        let (mut out, mut err) = (Vec::new(), Vec::new());
+        let _ = devbox_cli::run_on(&system, args.iter().copied(), &mut out, &mut err);
+        String::from_utf8(out).unwrap()
+    };
+    let status = run(&["devbox", "status"]);
+    assert!(
+        status.contains(
+            "\n  Awake       going to sleep now: saving its memory, 40s of about 1m 30s\n"
+        ),
+        "{status}"
+    );
+    assert!(!status.contains("sleeps in"), "{status}");
+
+    *step.lock().unwrap() =
+        json!({"step": "saving", "stepBegan": now - 100_000, "expectMs": 90_000});
+    let status = run(&["devbox", "status"]);
+    assert!(
+        status.contains("going to sleep now: saving its memory, 1m 40s: a few more seconds\n"),
+        "{status}"
+    );
+
+    *step.lock().unwrap() = json!({"step": "maintenance", "stepBegan": now - 65_000});
+    let status = run(&["devbox", "status"]);
+    assert!(
+        status.contains("going to sleep now: its maintenance first, 1m 05s so far\n"),
+        "{status}"
+    );
+}

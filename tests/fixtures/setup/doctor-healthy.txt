@@ -25,8 +25,8 @@
   ✓ Agents can open and look at web pages — playwright-cli is installed
   ✓ The VM lets the gateway's SSH key in — from the bridge only
   ✓ The VM's SSH host key is the one the gateway connects to — recorded in the host config
-  ✓ The repositories have been synced — 2026-09-21T14:00:00Z
-  ✓ The developer context has been written — 2026-09-21T12:00:00Z
+  ✓ The repositories have been synced — 14:00 UTC
+  ✓ The developer context has been written — 12:00 UTC
   ✓ ~/dotfiles is the dotfiles repository's default branch — on main, as on GitHub
   ✓ Claude Code reads your agent instructions — from the dotfiles
 

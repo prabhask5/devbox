@@ -2360,12 +2360,8 @@ fn pair_here(
     } else {
         match first_login {
             Some(at) => {
-                let at = crate::time::civil(at / 1000);
-                let _ = writeln!(
-                    out,
-                    "✓ {} logged in at {:02}:{:02} UTC. It is paired.",
-                    report.key.name, at.hour, at.minute
-                );
+                let at = crate::zone::Zone::load(system).clock(at / 1000);
+                let _ = writeln!(out, "✓ {} logged in at {at}. It is paired.", report.key.name);
             }
             None => {
                 let _ = writeln!(

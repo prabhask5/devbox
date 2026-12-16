@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -212,5 +213,41 @@ func TestAnEditorPageThroughASleepTheOwnerAskedForNeverWakesTheVM(t *testing.T) 
 	h.wakeDone()
 	if !hasDecision(h.decisions(), gateway.DecisionWake, "Sec-Fetch-User: ?1, Sec-Fetch-Mode: navigate") {
 		t.Errorf("the wake does not say how the page load began: %+v", h.decisions())
+	}
+}
+
+// 4AA: while a sleep is under way the gateway tells the VM its step with every look, so that
+// `devbox awake` and `status` there say "going to sleep now", never a countdown that ran out.
+func TestTheVMIsToldTheSleepUnderWayWithEachLook(t *testing.T) {
+	h := start(t, withFakeClock(), withTimings(func(t *gateway.Timings) { t.SaveWatch = 50 * time.Millisecond }))
+	idle := readContract(t, "busy.idle.json")
+	var mu sync.Mutex
+	var told []string
+	h.vm.sshd.Program(".local/bin/devbox", func(args []string, _ io.Reader, stdout, _ io.Writer) uint32 {
+		if args[0] == "busy" {
+			mu.Lock()
+			told = append(told, strings.Join(args, " "))
+			mu.Unlock()
+			_, _ = io.WriteString(stdout, idle)
+		}
+		return 0
+	})
+	h.awake()
+	h.incus.SetDelays(0, 800*time.Millisecond)
+	h.clock.Advance(15 * time.Minute)
+	eventually(t, "the VM told of the save", func() bool {
+		mu.Lock()
+		defer mu.Unlock()
+		for _, args := range told {
+			if strings.Contains(args, " --sleeping saving:") {
+				return true
+			}
+		}
+		return false
+	})
+	mu.Lock()
+	defer mu.Unlock()
+	if strings.Contains(told[0], "--sleeping") {
+		t.Errorf("before the sleep, the VM is told of no sleep under way: %q", told[0])
 	}
 }

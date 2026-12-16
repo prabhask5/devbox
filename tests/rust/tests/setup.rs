@@ -1323,7 +1323,7 @@ fn what_waits_for_up_and_hooks_that_run_nothing_are_said_with_the_command() {
     });
 
     let (_, out, _) = devbox(&system, &["status"]);
-    assert!(out.contains(&format!("  Dotfiles    {url}\n              ✗ waits for the server: {waiting}; `devbox up --dotfiles {url}` applies it\n              3 kept in the last 30 days; the latest: {kept}\n")), "{out}");
+    assert!(out.contains(&format!("  Dotfiles    {url}\n              ✗ waits for the server: {waiting}; `devbox up --dotfiles {url}` applies it\n              3 kept in the last 30 days; the latest: {}\n", kept.replace("2026-09-21T13:20:00Z", "13:20 UTC"))), "{out}");
     assert!(out.contains(&format!("  Hooks       ✗ {broken}\n              in the VM, `devbox agents --remove-broken-hooks` takes them out")), "{out}");
 
     let (_, out, _) = devbox(&system, &["doctor"]);

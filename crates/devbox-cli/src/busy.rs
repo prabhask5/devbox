@@ -202,9 +202,10 @@ impl Program {
     }
 
     /// What an agent is doing, as people read it: `at work: running cargo test`, `waiting for
-    /// you since 20:41 UTC`. `None` for what is not an agent. `now` is the wall clock in seconds.
+    /// you since 15:41 EST`, in the VM's zone. `None` for what is not an agent. `now` is the wall
+    /// clock in seconds.
     #[must_use]
-    pub fn agent_line(&self, now: u64) -> Option<String> {
+    pub fn agent_line(&self, now: u64, zone: &devbox_core::zone::Zone) -> Option<String> {
         match self.state? {
             AgentState::Working => Some(match (&self.doing, &self.why) {
                 (Some(doing), _) => format!("at work: running {doing}"),
@@ -213,8 +214,9 @@ impl Program {
             }),
             AgentState::Waiting => {
                 let since = now.saturating_sub(self.quiet_secs.unwrap_or(0));
-                let at = devbox_core::time::hh_mm(i64::try_from(since).unwrap_or(0));
-                Some(format!("waiting for you since {at} UTC"))
+                let at =
+                    zone.near(i64::try_from(since).unwrap_or(0), i64::try_from(now).unwrap_or(0));
+                Some(format!("waiting for you since {at}"))
             }
         }
     }
@@ -262,10 +264,10 @@ impl Busy {
     /// `devbox busy`: what keeps the VM awake, then each agent and what it is doing. `now` is
     /// the wall clock in seconds.
     #[must_use]
-    pub fn human_at(&self, now: u64) -> String {
+    pub fn human_at(&self, now: u64, zone: &devbox_core::zone::Zone) -> String {
         let mut text = self.human();
         for program in &self.programs {
-            let Some(line) = program.agent_line(now) else { continue };
+            let Some(line) = program.agent_line(now, zone) else { continue };
             let tty = program.tty.as_deref().unwrap_or(&program.terminal);
             let keeps = if program.keeps_awake { "" } else { "; it does not keep the VM awake" };
             writeln_string(

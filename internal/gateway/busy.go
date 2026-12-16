@@ -90,11 +90,23 @@ func (g *Gateway) askVM(ctx context.Context) (*BusyReport, error) {
 	if idle := g.idleNow(); idle != nil && idle.SleepsAt != nil {
 		command += " --sleeps-at " + strconv.Itoa(*idle.SleepsAt/1000)
 	}
+	// A sleep under way: `devbox awake` and `status` in the VM say so, with its step, never a
+	// countdown that has run out (4AA of QA pass 4).
+	if p := g.sleeping; p != nil {
+		took := g.now().UnixMilli() - p.StepBegan
+		if took < 0 {
+			took = 0
+		}
+		command += fmt.Sprintf(" --sleeping %s:%d", p.Step, took)
+		if p.ExpectMs > 0 {
+			command += ":" + strconv.Itoa(p.ExpectMs)
+		}
+	}
 	g.mu.Unlock()
 	err := g.runInVM(probe, command, read)
 	var refused *vmError
 	if errors.As(err, &refused) && refused.code == 2 && command != vmBusy {
-		// A devbox in the VM older than this gateway does not know --idle-secs or --sleeps-at (until the next
+		// A devbox in the VM older than this gateway does not know --idle-secs, --sleeps-at or --sleeping (until the next
 		// wake brings this release): ask it as it was asked before.
 		err = g.runInVM(probe, vmBusy, read)
 	}

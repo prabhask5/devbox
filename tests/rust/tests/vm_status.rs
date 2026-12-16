@@ -2,6 +2,7 @@
 //! last sync and maintenance, and what keeps the VM awake.
 
 use std::process::ExitCode;
+use std::time::{Duration, UNIX_EPOCH};
 
 use devbox_core::fake::FakeSystem;
 use devbox_core::system::{Command, Output};
@@ -14,6 +15,11 @@ fn vm() -> FakeSystem {
     // What makes it the VM: devbox's root helper, and no host config.
     system.put("/usr/local/sbin/devbox-root", "#!/bin/sh\n");
     system.put("/proc/uptime", "120.00 200.00\n");
+    // The VM is in New York, as `devbox up` gives it the host's zone: every time is shown in it
+    // (4X of QA pass 4: the VM's status was in UTC).
+    system.put("/etc/timezone", "America/New_York\n");
+    let zone = std::fs::read(devbox_tests::repo("tests/fixtures/zone/New_York")).unwrap();
+    system.put("/usr/share/zoneinfo/America/New_York", zone);
     system.put(
         "/proc/1/stat",
         "1 (systemd) S 0 1 1 0 -1 4194560 100 0 0 0 1 2 0 0 20 0 1 0 1 1000 100\n",
@@ -61,10 +67,10 @@ fn the_last_sync_and_maintenance_are_shown() {
         r#"{"finished_at":1790003600,"ok":false,"steps":[{"name":"apt","ok":true,"detail":"3 upgraded"},{"name":"code-server","ok":false,"detail":"the new version did not answer: put back 4.104.1"}],"v":1}"#,
     );
     let out = status(&system);
-    assert!(out.contains("  last sync     2026-09-21T14:13:20Z · 2 repos, 1 conflict\n"), "{out}");
+    assert!(out.contains("  last sync     10:13 EDT · 2 repos, 1 conflict\n"), "{out}");
     // What failed is named, with when it is tried again: on a real VM it said "had problems".
     assert!(
-        out.contains("  maintenance   2026-09-21T15:13:20Z · code-server failed: the new version did not answer: put back 4.104.1. Tried again from 2026-09-22T15:13:20Z, at the next maintenance\n"),
+        out.contains("  maintenance   11:13 EDT · code-server failed: the new version did not answer: put back 4.104.1. Tried again from tomorrow 11:13 EDT, at the next maintenance\n"),
         "{out}"
     );
 }
@@ -78,7 +84,7 @@ fn a_sync_that_failed_is_shown_with_the_last_one_that_succeeded() {
     );
     let out = status(&system);
     assert!(
-        out.contains("  last sync     2026-09-21T15:13:20Z · failed: example: could not fetch (last success 2026-09-21T11:26:40Z)\n"),
+        out.contains("  last sync     11:13 EDT · failed: example: could not fetch (last success 07:26 EDT)\n"),
         "{out}"
     );
     let (mut json, mut err) = (Vec::new(), Vec::new());
@@ -123,7 +129,9 @@ fn what_a_sync_kept_from_the_dotfiles_is_named_with_its_command() {
     let line = "~/dotfiles, 2026-12-10T03:00:00Z: kept 1 local commit in refs/devbox-sync/backup-1790000000 (`git -C ~/dotfiles log -p refs/devbox-sync/backup-1790000000`)";
     system.put(&format!("{STATE}/dotfiles-kept.txt"), format!("1790000000\t{line}\n"));
     let out = status(&system);
-    assert!(out.ends_with(&format!("  dotfiles      {line}\n")), "{out}");
+    // The time the record keeps in UTC is shown local.
+    let shown = line.replace("2026-12-10T03:00:00Z", "2026-12-09 22:00 EST");
+    assert!(out.ends_with(&format!("  dotfiles      {shown}\n")), "{out}");
     // Several: the latest, and how many more, on one line; on a real VM they filled the screen.
     let latest = line.replace("1790000000", "1790086400").replace("2026-12-10", "2026-12-11");
     system.put(
@@ -133,7 +141,8 @@ fn what_a_sync_kept_from_the_dotfiles_is_named_with_its_command() {
     let several = status(&system);
     assert!(
         several.ends_with(&format!(
-            "  dotfiles      3 kept in the last 30 days; the latest: {latest}\n"
+            "  dotfiles      3 kept in the last 30 days; the latest: {}\n",
+            latest.replace("2026-12-11T03:00:00Z", "2026-12-10 22:00 EST")
         )),
         "{several}"
     );
@@ -158,7 +167,6 @@ fn githubs_allowance_is_shown_when_little_of_it_is_left() {
     let now: i64 = 1_790_000_000;
     system.set_now(std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_790_000_000));
     let reset = now + 1800;
-    let at = devbox_core::time::hh_mm(reset);
 
     rate(4000, reset);
     assert!(!status(&system).contains("GitHub"), "plenty left");
@@ -167,9 +175,8 @@ fn githubs_allowance_is_shown_when_little_of_it_is_left() {
 
     rate(0, reset);
     let out = status(&system);
-    let line =
-        format!("  GitHub API    GitHub's API limit is used up until {at} UTC (0 of 5000 left)\n");
-    assert!(out.contains(&line), "{out}");
+    let line = "  GitHub API    GitHub's API limit is used up until 10:43 EDT (0 of 5000 left)\n";
+    assert!(out.contains(line), "{out}");
     rate(320, reset);
     let out = status(&system);
     assert!(out.contains("(320 of 5000 left)\n"), "{out}");
@@ -179,4 +186,40 @@ fn githubs_allowance_is_shown_when_little_of_it_is_left() {
     assert_eq!(code, ExitCode::SUCCESS);
     let json: serde_json::Value = serde_json::from_slice(&json).unwrap();
     assert_eq!(json["github"]["remaining"], 320, "{json}");
+}
+
+/// In the VM, `awake` and `status` say a sleep under way as the gateway said it with `devbox busy
+/// --sleeping`, moved on by the time since, and stop saying it once that is a minute old: the VM
+/// is back from the sleep, its clock well past (4AA of QA pass 4).
+#[test]
+fn in_the_vm_a_sleep_under_way_is_said_until_it_is_over() {
+    const NOW: u64 = 1_790_000_000;
+    let system = vm();
+    system.set_now(UNIX_EPOCH + Duration::from_secs(NOW));
+    let run = |args: &[&str]| {
+        let (mut out, mut err) = (Vec::new(), Vec::new());
+        let _ = devbox_cli::run_on(&system, args.iter().copied(), &mut out, &mut err);
+        String::from_utf8(out).unwrap()
+    };
+    let _ = run(&["devbox", "busy", "--json", "--sleeping", "saving:40000:90000"]);
+    system.set_now(UNIX_EPOCH + Duration::from_secs(NOW + 10));
+    let awake = run(&["devbox", "awake"]);
+    assert!(
+        awake.contains("going to sleep now: saving its memory, 50s of about 1m 30s"),
+        "{awake}"
+    );
+    let status = run(&["devbox", "status"]);
+    assert!(
+        status.contains("going to sleep now: saving its memory, 50s of about 1m 30s"),
+        "{status}"
+    );
+
+    system.set_now(UNIX_EPOCH + Duration::from_secs(NOW + 3600));
+    let awake = run(&["devbox", "awake"]);
+    assert!(!awake.contains("going to sleep"), "back from the sleep: {awake}");
+
+    // A gateway that says no sleep is under way: forgotten at once.
+    let _ = run(&["devbox", "busy", "--json", "--sleeping", "saving:1000"]);
+    let _ = run(&["devbox", "busy", "--json"]);
+    assert!(!run(&["devbox", "awake"]).contains("going to sleep"));
 }

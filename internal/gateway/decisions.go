@@ -351,16 +351,36 @@ func (g *Gateway) askedToSleep(request SleepRequest, fromVM bool) {
 }
 
 // says is a sleep's step in words, at now: "saving its memory, 40s of about 1m 30s".
+// spoken is a span as devbox says it everywhere: 40s, 1m 05s, 2h 00m (devbox_core::ui::duration).
+func spoken(d time.Duration) string {
+	secs := int(d / time.Second)
+	switch {
+	case secs < 0:
+		return "0s"
+	case secs < 60:
+		return fmt.Sprintf("%ds", secs)
+	case secs < 3600:
+		return fmt.Sprintf("%dm %02ds", secs/60, secs%60)
+	}
+	return fmt.Sprintf("%dh %02dm", secs/3600, secs/60%60)
+}
+
 func (p *SleepProgress) says(now time.Time) string {
-	took := now.Sub(time.UnixMilli(p.StepBegan)).Round(time.Second)
+	took := now.Sub(time.UnixMilli(p.StepBegan))
 	switch p.Step {
 	case "maintenance":
-		return fmt.Sprintf("its maintenance first, %s so far", took)
+		return fmt.Sprintf("its maintenance first, %s so far", spoken(took))
 	case "saving":
-		if p.ExpectMs > 0 {
-			return fmt.Sprintf("saving its memory, %s of about %s", took, (time.Duration(p.ExpectMs) * time.Millisecond).Round(time.Second))
+		// Past the estimate: never a countdown below zero (4AG of QA pass 4). The same words as
+		// devbox_core::setup::sleep::step_says, which the host and the VM say.
+		expect := time.Duration(p.ExpectMs) * time.Millisecond
+		if p.ExpectMs > 0 && took > expect {
+			return fmt.Sprintf("saving its memory, %s: a few more seconds", spoken(took))
 		}
-		return fmt.Sprintf("saving its memory, %s so far", took)
+		if p.ExpectMs > 0 {
+			return fmt.Sprintf("saving its memory, %s of about %s", spoken(took), spoken(expect))
+		}
+		return fmt.Sprintf("saving its memory, %s so far", spoken(took))
 	}
 	return "a last look at what runs"
 }

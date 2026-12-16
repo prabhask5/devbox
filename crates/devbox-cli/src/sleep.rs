@@ -25,7 +25,7 @@ const NOT_ASLEEP: u8 = 1;
 
 /// How long `devbox sleep` follows a sleep that began at most: its maintenance and the save take
 /// minutes, and the VM freezes long before this.
-const FOLLOW_MAX: std::time::Duration = std::time::Duration::from_secs(30 * 60);
+const FOLLOW_MAX: std::time::Duration = std::time::Duration::from_mins(30);
 
 /// How long `devbox sleep` waits for the gateway's answer.
 const ANSWER_WAIT: std::time::Duration = std::time::Duration::from_secs(10);
@@ -62,7 +62,8 @@ pub fn run(
     let mut listed = String::new();
     for program in &found.programs {
         if let (Some(busy::AgentState::Waiting), false) = (program.state, program.keeps_awake) {
-            let line = program.agent_line(now).unwrap_or_default();
+            let line =
+                program.agent_line(now, &devbox_core::zone::Zone::load(system)).unwrap_or_default();
             let _ = writeln!(
                 listed,
                 "  {} on {}, {line}: it does not stop a sleep",
@@ -187,7 +188,7 @@ fn follow(system: &dyn System, state_dir: &Path, at: i64, stdout: &mut dyn Write
             let _ = writeln!(
                 stdout,
                 "Awake again: it slept for {}.",
-                devbox_core::ui::duration(gap - look)
+                devbox_core::ui::duration(gap.saturating_sub(look))
             );
             return ExitCode::SUCCESS;
         }
@@ -203,20 +204,7 @@ fn follow(system: &dyn System, state_dir: &Path, at: i64, stdout: &mut dyn Write
     ExitCode::SUCCESS
 }
 
-/// A sleep's step as the live line says it: "saving its memory: 40s of about 1m 30s"; past the
-/// estimate, "a few more seconds".
+/// A sleep's step as the live line says it, as everywhere else.
 fn step_line(step: Option<&str>, ms: u64, expect: Option<u64>) -> String {
-    let took = devbox_core::ui::duration(std::time::Duration::from_millis(ms));
-    match step {
-        Some("maintenance") => format!("its maintenance first: {took}"),
-        Some("saving") => match expect {
-            Some(expect) if ms > expect => format!("saving its memory: {took}, a few more seconds"),
-            Some(expect) => format!(
-                "saving its memory: {took} of about {}",
-                devbox_core::ui::duration(std::time::Duration::from_millis(expect))
-            ),
-            None => format!("saving its memory: {took}"),
-        },
-        _ => "a last look at what runs".to_owned(),
-    }
+    devbox_core::setup::sleep::step_says(step.unwrap_or("looking"), ms, expect)
 }
