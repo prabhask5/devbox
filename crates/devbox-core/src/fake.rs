@@ -665,6 +665,8 @@ struct State {
     counter: u8,
     /// What else happens on the machine while a command waits ([`FakeSystem::meanwhile`]).
     meanwhile: Vec<Meanwhile>,
+    /// What the next command is given on its standard input ([`FakeSystem::set_stdin`]).
+    stdin: Vec<u8>,
 }
 
 /// Something that happens on the fake machine while a command sleeps.
@@ -719,6 +721,7 @@ impl FakeSystem {
                 incus: FakeIncus::new(),
                 counter: 0,
                 meanwhile: Vec::new(),
+                stdin: Vec::new(),
             })),
         }
     }
@@ -747,6 +750,11 @@ impl FakeSystem {
         if let Some(file) = self.state().files.get_mut(Path::new(path)) {
             file.owner = owner;
         }
+    }
+
+    /// Gives the next command that reads its standard input `input`, once.
+    pub fn set_stdin(&self, input: impl Into<Vec<u8>>) {
+        self.state().stdin = input.into();
     }
 
     /// Sets a variable of the environment.
@@ -1007,6 +1015,10 @@ impl System for FakeSystem {
     }
 
     /// Bytes that count up from 1: the same "secrets" on every run.
+    fn stdin(&self) -> Vec<u8> {
+        std::mem::take(&mut self.state().stdin)
+    }
+
     fn random_bytes(&self, count: usize) -> io::Result<Vec<u8>> {
         let mut state = self.state();
         Ok((0..count)

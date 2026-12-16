@@ -9,6 +9,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -337,6 +338,10 @@ func TestABanOfAnAddressThatCouldBeYoursIsPushedAndLiftedWhenAsked(t *testing.T)
 	if got := n.got()[0]; !strings.Contains(got, "Title: SSH: banned 127.0.0.1") ||
 		!strings.Contains(got, "after 5 connections that offered no key. A key that is let in came from it before. If it is yours, on the server: moi devbox ssh unban 127.0.0.1") {
 		t.Errorf("the push: %s", got)
+	}
+	// Its end in the host's time with the zone, as everywhere a person reads (QA pass 4, sweep 1).
+	if !regexp.MustCompile(`may not connect until \d\d:\d\d EST, after`).MatchString(n.got()[0]) {
+		t.Errorf("the ban's end is not local with its zone: %s", n.got()[0])
 	}
 	if strings.Contains(n.got()[0], ": devbox ssh") {
 		t.Errorf("a bare devbox command under moi: %s", n.got()[0])

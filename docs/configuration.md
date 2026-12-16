@@ -111,7 +111,7 @@ What decides how the VM is built (user, CPU, memory, disk, image, agents, dotfil
 - The key must be one ed25519 public key; anything else is refused with the reason, and a comment after the key is dropped.
 - The agent runs as its own user `devbox-metrics`, which has no login and is in the groups `docker` and `systemd-journal`, to see containers and services. A member of `docker` can become root in the VM ([security.md](security.md)).
 - The agent's version is the one this release of devbox names, checked by its SHA-256. `devbox maintain` brings a VM to it ([updates.md](updates.md)); the agent never updates itself.
-- If something else already listens on port 45876 in the VM (an agent installed by hand, say), `up` names it and how to remove it, installs nothing, leaves it alone, and goes on with everything else. Run `devbox up` again once the port is free.
+- If something else already listens on port 45876 in the VM (an agent installed by hand, say), `up` names it, and the timer that updates it if one does, installs nothing and goes on with everything else. At a terminal it then asks whether to stop and disable it and its timer (their files stay) and install devbox's agent; with `--yes` or nobody to answer, it says what it would ask, and `devbox doctor --fix` asks it.
 - If the agent cannot be downloaded, `up` says so and goes on; `devbox maintain` in the VM tries again.
 - The hub's questions do not keep the VM awake. While the VM sleeps the agent does not answer, and answers again after the wake.
 
@@ -246,9 +246,6 @@ activity_bytes_per_min = 4096
 
 [wake]
 sync_wait = "90s"                   # how long a wake waits for the repo sync; the sync goes on after
-
-[ntfy]
-wake = "rex"                        # which wakes are announced on your phone: rex | all | off
 
 [host_shell]                        # only with the host shell, as in devbox.toml
 

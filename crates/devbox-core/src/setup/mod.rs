@@ -34,6 +34,11 @@ mod traefik;
 pub mod update;
 mod vm;
 
+/// A value as one word of a shell command, for an undo the owner pastes.
+pub(crate) use steps::PRE_UP;
+pub(crate) use vm::quoted;
+pub use vm::{Taken, metrics_freed, metrics_question};
+
 pub use down::{DownOptions, DownReport, down};
 pub use inspect::{DoctorReport, StatusOptions, StatusReport, doctor, run_fix, status};
 pub(crate) use inspect::{render_doctor, render_status};
@@ -315,9 +320,10 @@ fn counts(action: &Action) -> bool {
 
 /// The change an action of `step` made, from the plan's line that said it: `+` made something,
 /// `~` changed it, `-` took it away.
-fn change_of(step: &Step, action: &Action, said: &str) -> talk::Change {
+fn change_of(step: &Step, action: &Action, said: &str, program: &str) -> talk::Change {
     let place = match action {
         Action::VmNtfy(_)
+        | Action::VmZone(_)
         | Action::Trust { .. }
         | Action::SetAside { .. }
         | Action::Create(_)
@@ -342,17 +348,76 @@ fn change_of(step: &Step, action: &Action, said: &str) -> talk::Change {
         Some((before, after)) => (before, after),
         None => match sign {
             "-" => ("there".to_owned(), "gone".to_owned()),
-            "~" => arrow(what)
-                .unwrap_or_else(|| ("as `devbox up` left it before".to_owned(), what.to_owned())),
-            _ => ("not there".to_owned(), what.to_owned()),
+            // A line without its own before is a bug: the test of every change catches it.
+            "~" => arrow(what).unwrap_or_else(|| ("not said".to_owned(), what.to_owned())),
+            // What it made is the line itself; the after says it is there now, as "gone"
+            // says a removal, rather than say the line twice.
+            _ => ("not there".to_owned(), "made".to_owned()),
         },
     };
-    let undo = match sign {
-        "-" => "`devbox up` makes it again".to_owned(),
-        "~" => format!("`devbox up` with the settings it had before ({before})"),
-        _ => "`devbox down` takes away what `devbox up` made".to_owned(),
+    // Each word once: a line that says its own before → after keeps only the thing, and
+    // what a line made is "made" when the line already says it.
+    let transition = format!("{before} → {after}");
+    let change = match what.find(transition.as_str()).map(|at| &what[..at]) {
+        Some(thing) if !thing.trim().is_empty() => {
+            let thing = thing.trim_end().trim_end_matches([';', ':', ',']).trim_end();
+            talk::Change::new(place, thing, step_why(step.title))
+        }
+        _ => change,
     };
+    let after = if before == "not there" && after != "made" && what.contains(after.as_str()) {
+        "made".to_owned()
+    } else {
+        after
+    };
+    let undo = undo_of(step.title, sign, action, &before, program);
     change.before(before).after(after).undo(undo)
+}
+
+/// How to undo a change of `up`'s: one whole command as the owner types it (`moi devbox …` when
+/// a program embeds devbox), or "none" and why (4K of QA pass 4: undos were bare `devbox`, and
+/// some were not commands at all).
+fn undo_of(title: &str, sign: &str, action: &Action, before: &str, program: &str) -> String {
+    let down = format!(
+        "`{program} down`, which takes away what `{program} up` set up on this host, this with it"
+    );
+    match (sign, title) {
+        ("~", _) if matches!(action, Action::VmZone(_)) => format!(
+            "none: the VM follows the host's zone; it changes with the host's at the next `{program} up`"
+        ),
+        (_, "Release") | ("~", "Provision the VM") => match action {
+            Action::Release(_) if before.starts_with('v') => {
+                format!("`{program} update --release {before}`")
+            }
+            _ => "none: the VM gets the release this host has".to_owned(),
+        },
+        ("~", "Host config") if before.starts_with("ntfy.wake") => {
+            "none: the gateway pushes no wake any more, and nothing reads ntfy.wake".to_owned()
+        }
+        ("~", "Host config") => format!(
+            "none: the file is what this run's settings say; `{program} up` with the setting you want back ({before}) writes it again"
+        ),
+        ("~", "Incus instance") => {
+            "none: the VM needs these settings to sleep and to be reached at one address".to_owned()
+        }
+        ("~", "Gateway") => {
+            "none: the gateway's unit and the files it owns are what it runs with".to_owned()
+        }
+        ("-", "Host shell") => format!("`{program} up --host-shell`"),
+        ("-", "Metrics") => {
+            "none: the metrics agent comes back when a hub's key is given again".to_owned()
+        }
+        ("-", "Routing") => "none: nothing used the route".to_owned(),
+        ("-", "Incus instance") => {
+            "none: nothing in it was deleted; it is kept under its new name".to_owned()
+        }
+        ("-", _) if matches!(action, Action::DeleteSnapshot(_)) => {
+            "none: the VM has woken since, so the snapshot no longer matched it".to_owned()
+        }
+        ("-", _) => format!("`{program} up` makes it again when its settings ask for it"),
+        ("~", _) => "none: it is what this run's settings say".to_owned(),
+        _ => down,
+    }
 }
 
 /// `<thing>: <before> → <after> (<why>)` in a plan's line: the before and the after.
@@ -457,6 +522,8 @@ pub(crate) enum Action {
     GatewayRelease(String),
     /// Clone and apply the dotfiles in the VM.
     Dotfiles(String),
+    /// Set the VM's time zone to this one, the host's.
+    VmZone(String),
     /// Install the metrics agent in the VM for this key (`Some`), or remove it (`None`).
     Metrics(Option<String>),
     /// Write the keys that may reach the host's shell, readable by the gateway's group.
@@ -784,6 +851,7 @@ pub fn up(
         &report.plan,
         &mut |step| confirm.borrow_mut().progress(step),
         &mut |change| confirm.borrow_mut().changed(change),
+        options.command.as_deref().unwrap_or("devbox"),
     )?;
     report.outcome = Outcome::Applied;
     Ok(report)
@@ -815,6 +883,7 @@ fn apply(
     plan: &Plan,
     progress: &mut dyn FnMut(&str),
     changed: &mut dyn FnMut(talk::Change),
+    program: &str,
 ) -> Result<Option<String>, SetupError> {
     let mut unverified = None;
     let incus = Incus::new(system, &paths.incus_socket);
@@ -832,6 +901,7 @@ fn apply(
                 Action::Own(paths) => own(system, paths),
                 Action::Keygen { path, comment } => keygen(system, path, comment),
                 Action::Run(command) => run_checked(system, command),
+                Action::VmZone(name) => vm::zone(system, paths, &incus, instance, name),
                 Action::VmNtfy(content) => vm::ntfy(
                     system,
                     paths,
@@ -870,7 +940,7 @@ fn apply(
                 // what keeps it from being installed (a taken port, no download) is said, and
                 // does not stop the rest
                 Action::Metrics(Some(key)) => {
-                    vm::metrics_on(system, paths, &incus, &plan.desired, key)
+                    vm::metrics_on(system, paths, &incus, &plan.desired.instance, key)
                         .map(|note| note.iter().for_each(|note| progress(&format!("    {note}"))))
                 }
                 Action::Metrics(None) => vm::metrics_off(system, paths, &incus, &plan.desired),
@@ -904,11 +974,12 @@ fn apply(
                 }
             };
             done?;
-            if counts(action) {
+            if counts(action) && !metrics_blocked_now(system, paths, action) {
                 changed(change_of(
                     step,
                     action,
                     step.said.get(n).map_or(step.title, String::as_str),
+                    program,
                 ));
             }
             // nothing after a failed check runs: the snapshot taken before this run stays the way back
@@ -918,6 +989,13 @@ fn apply(
         }
     }
     Ok(unverified)
+}
+
+/// A port something else has kept the agent from being installed, and nothing of it was made:
+/// no change to keep.
+fn metrics_blocked_now(system: &dyn System, paths: &Paths, action: &Action) -> bool {
+    matches!(action, Action::Metrics(Some(_)))
+        && vm::remembered(system, paths)["metrics"]["state"] == "blocked"
 }
 
 fn write(system: &dyn System, path: &Path, content: &[u8], mode: u32) -> Result<(), SetupError> {
@@ -1253,4 +1331,40 @@ pub(crate) fn now(system: &dyn System) -> i64 {
         .now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |since| i64::try_from(since.as_secs()).unwrap_or(0))
+}
+
+/// What has the metrics agent's port in the VM, when that kept the last `up` from installing the
+/// agent; `None` otherwise.
+#[must_use]
+pub fn metrics_blocked(system: &dyn System, paths: &Paths) -> Option<Taken> {
+    let record = vm::remembered(system, paths);
+    if record["metrics"]["state"] != "blocked" {
+        return None;
+    }
+    record["metrics"]["taken"].as_str().and_then(Taken::parse)
+}
+
+/// Stops what has the metrics agent's port, as the owner said yes to, then installs the agent:
+/// what kept it from being installed, as `up` says it, or `None` once it is.
+///
+/// # Errors
+///
+/// When it could not be stopped, or the VM could not be asked.
+pub fn metrics_free(
+    system: &dyn System,
+    paths: &Paths,
+    taken: &Taken,
+) -> Result<Option<String>, SetupError> {
+    let Some(config) = existing_config(system, paths) else { return not_set_up_yet(paths) };
+    let instance = config["instance"].as_str().unwrap_or("devbox").to_owned();
+    let Some(key) = config["metrics"]["key"].as_str().map(str::to_owned) else {
+        return Ok(Some("metrics: no hub's key is set".to_owned()));
+    };
+    let incus = Incus::new(system, &paths.incus_socket);
+    vm::metrics_free(&incus, &instance, taken)?;
+    vm::metrics_on(system, paths, &incus, &instance, &key)
+}
+
+fn not_set_up_yet<T>(paths: &Paths) -> Result<T, SetupError> {
+    fail(format!("{} is not there: this host is not set up", paths.config().display()))
 }

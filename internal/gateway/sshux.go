@@ -37,7 +37,8 @@ type bootView struct {
 	VM     bootPhase
 	SSH    bootPhase
 	Ready  bool
-	Total  time.Duration // when ready: how long the connection waited
+	Total  time.Duration // when ready: how long since the wake was asked for, one clock for all
+	Waited time.Duration // of Total, before the VM began to start (a sleep still being saved)
 }
 
 // terminal is what the client said about where the text goes.
@@ -116,7 +117,12 @@ func (s *bootScreen) line(label string, phase bootPhase, done string) string {
 		if !s.term.Unicode {
 			separator = " - "
 		}
-		text = seconds(phase.Elapsed) + s.paint(ansiMuted, separator+about(phase.ETA))
+		// Past its estimate a step never counts below zero: it says so (4AG of QA pass 4).
+		left := about(phase.ETA)
+		if phase.ETA <= 0 && phase.Elapsed > 0 {
+			left = "a few more seconds"
+		}
+		text = seconds(phase.Elapsed) + s.paint(ansiMuted, separator+left)
 	case phaseDone:
 		text = done
 	case phaseFailed:
@@ -185,13 +191,30 @@ func (s *bootScreen) draw(view bootView) string {
 	if view.Ready {
 		s.ended = true
 		out.WriteString("    " + fmt.Sprintf("%-12s ", "Repos") + s.paint(ansiMuted, "sync continues in the background") + "\r\n\r\n")
-		how := "restored"
-		if view.Kind == WakeCold {
-			how = "booted"
-		}
-		out.WriteString("  Ready in " + seconds(view.Total) + " (" + how + ").\r\n\r\n")
+		out.WriteString("  Ready in " + spoken(view.Total.Round(time.Second)) + " (" + readyHow(view) + ").\r\n\r\n")
 	}
 	return out.String()
+}
+
+// readyHow is where the wait went, on one clock from the request, so that its parts add up to
+// the whole: "waiting to start 6s, memory restored 34s" (4AG of QA pass 4).
+func readyHow(view bootView) string {
+	var parts []string
+	if w := view.Waited.Round(time.Second); w >= time.Second {
+		parts = append(parts, "waiting to start "+spoken(w))
+	}
+	vm := view.VM.Elapsed.Round(time.Second)
+	switch {
+	case view.Joined && view.VM.Elapsed == 0:
+	case view.Kind == WakeCold:
+		parts = append(parts, "booted "+spoken(vm))
+	default:
+		parts = append(parts, "memory restored "+spoken(vm))
+	}
+	if len(parts) == 0 {
+		return "it was running"
+	}
+	return strings.Join(parts, ", ")
 }
 
 // failure is what follows a failed line: where to look, and nothing more.

@@ -1,0 +1,253 @@
+package gateway_test
+
+import (
+	"encoding/json"
+	"io"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/prabhask5/devbox/internal/gateway"
+)
+
+// QA pass 4's sleep path (4AA, 4AD, 4AE, 4AF): the last look before the memory is saved, the owner
+// working during the save, `--if-idle` refused at once, a request from an earlier awake period,
+// and an editor page open through a sleep.
+
+// vmSays makes the fake VM's devbox answer busy with what busy holds (idle when it is empty),
+// keep each answer it is given, and say its maintenance is not due.
+func (h *harness) vmSays(busy *atomic.Pointer[string], answers *syncBuffer) {
+	idle := readContract(h.t, "busy.idle.json")
+	h.vm.sshd.Program(".local/bin/devbox", func(args []string, stdin io.Reader, stdout, _ io.Writer) uint32 {
+		switch {
+		case args[0] == "busy":
+			out := idle
+			if said := busy.Load(); said != nil {
+				out = *said
+			}
+			_, _ = io.WriteString(stdout, out)
+		case args[0] == "nudge" && slices.Contains(args, "--answer"):
+			if answers != nil {
+				_, _ = io.Copy(answers, stdin)
+				_, _ = io.WriteString(answers, "\n")
+			}
+		case args[0] == "nudge":
+			return 2
+		case args[0] == "maintain":
+			_, _ = io.WriteString(stdout, `{"due":false,"last":0,"ran":false,"v":1}`+"\n")
+		case args[0] == "wake":
+			_, _ = io.WriteString(stdout, readContract(h.t, "wake.synced.jsonl"))
+		}
+		return 0
+	})
+}
+
+func busyNow(t *testing.T) *string {
+	out := readContract(t, "busy.busy.json")
+	return &out
+}
+
+// 4AA: the owner began to work while the VM's memory was saved (an agent said it works), and it
+// slept anyway. Now it wakes again the moment the save ends, and the history says why.
+func TestAnIdleSleepTheOwnerWantsBackDuringTheSaveWakesAgainAtOnce(t *testing.T) {
+	h := start(t, withFakeClock(), withTimings(func(t *gateway.Timings) { t.SaveWatch = 50 * time.Millisecond }))
+	var busy atomic.Pointer[string]
+	h.vmSays(&busy, nil)
+	h.awake()
+	h.incus.SetDelays(0, 800*time.Millisecond)
+	h.clock.Advance(15 * time.Minute) // idle: the poll puts it to sleep
+	eventually(t, "the sleep to begin", func() bool { return h.status().Sleeping != nil })
+	eventually(t, "the save to begin", func() bool {
+		s := h.status()
+		return s.Sleeping != nil && s.Sleeping.Step == "saving"
+	})
+	if s := h.status(); s.Idle != nil {
+		t.Errorf("an idle countdown while it goes to sleep: %+v", s.Idle)
+	}
+	busy.Store(busyNow(t)) // claude says it works, during the save
+	eventually(t, "the wake right after", func() bool {
+		return hasDecision(h.decisions(), gateway.DecisionWake, "you started working while it went to sleep (in the VM: claude")
+	})
+	h.wakeDone()
+	eventually(t, "the VM awake again", func() bool { return h.status().State == gateway.StateAwake })
+}
+
+// 4AA: an idle sleep looks at the VM last right before the save, after the maintenance: what
+// began meanwhile calls it off.
+func TestTheLastLookIsRightBeforeTheSave(t *testing.T) {
+	h := start(t, withTimings(func(t *gateway.Timings) { t.BusyPoll = time.Hour }))
+	var busy atomic.Pointer[string]
+	h.vmSays(&busy, nil)
+	h.awake()
+	busy.Store(busyNow(t))
+	<-h.gw.Sleep("idle 5m", true)
+	if !hasDecision(h.decisions(), gateway.DecisionCalledOff, "sleep called off: running: claude") {
+		t.Errorf("decisions: %+v", h.decisions())
+	}
+	if h.asleep() {
+		t.Error("asleep under an agent at work")
+	}
+}
+
+// 4AD: `devbox sleep --if-idle` with a program at work spun for 16 minutes, then printed someone
+// else's sleep. The gateway now asks what runs before anything else, and refuses at once by name.
+func TestASleepAskedIfIdleWithAProgramAtWorkIsRefusedAtOnceByName(t *testing.T) {
+	h := start(t, withTimings(func(t *gateway.Timings) { t.BusyPoll = time.Hour }))
+	var busy atomic.Pointer[string]
+	h.vmSays(&busy, nil)
+	h.awake()
+	busy.Store(busyNow(t))
+	request := gateway.SleepRequest{V: 1, At: time.Now().UnixMilli(), IfIdle: true}
+	data, _ := json.Marshal(request)
+	asked := time.Now()
+	h.writeFile(filepath.Join(h.configDir, gateway.SleepRequestFile), string(data), 0o644)
+	eventually(t, "the refusal", func() bool {
+		a := h.status().SleepAsked
+		return a != nil && a.At == request.At && a.State == "refused"
+	})
+	// The gateway reads its request file every ConfigPoll: the answer follows it within a second.
+	if took := time.Since(asked); took > 3*time.Second {
+		t.Errorf("refused after %s", took)
+	}
+	if a := h.status().SleepAsked; !strings.Contains(a.Why, "claude") {
+		t.Errorf("the refusal does not name what runs: %+v", a)
+	}
+	if h.status().Phase != gateway.PhaseIdle {
+		t.Errorf("a sleep began: %s", h.status().Phase)
+	}
+}
+
+// 4AE: a `devbox sleep` typed in the VM while it saved its memory was read after the next wake, and
+// put the VM to sleep again a second later. A request from before the VM's last sleep ended is
+// for another awake period: refused, and the VM stays awake.
+func TestASleepRequestFromBeforeTheLastSleepIsDropped(t *testing.T) {
+	h := start(t, withTimings(func(t *gateway.Timings) { t.BusyPoll = 100 * time.Millisecond; t.Poll = 100 * time.Millisecond }))
+	var busy atomic.Pointer[string]
+	var answers syncBuffer
+	h.vmSays(&busy, &answers)
+	h.awake()
+	before := time.Now().UnixMilli()
+	<-h.gw.Sleep("test", false)
+	<-h.gw.RequestWake("test", "a test")
+	h.wakeDone()
+	var report map[string]any
+	_ = json.Unmarshal([]byte(readContract(t, "busy.idle.json")), &report)
+	report["sleep_request"] = map[string]any{"v": 1, "at": before, "force": true, "if_idle": false}
+	out, _ := json.Marshal(report)
+	said := string(out) + "\n"
+	busy.Store(&said)
+	eventually(t, "the old request refused", func() bool {
+		a := h.status().SleepAsked
+		return a != nil && a.At == before && a.State == "refused" && strings.Contains(a.Why, "before the VM last went to sleep")
+	})
+	eventually(t, "the VM told", func() bool { return strings.Contains(answers.String(), "Not asleep") })
+	never(t, "a sleep", func() bool { return h.status().Phase != gateway.PhaseIdle || h.asleep() })
+}
+
+// 4AE: a request while a sleep is under way joins it: the VM is told how far it is.
+func TestASleepAskedInTheVMWhileOneIsUnderWayJoinsIt(t *testing.T) {
+	h := start(t, withTimings(func(t *gateway.Timings) { t.SaveWatch = 50 * time.Millisecond; t.BusyPoll = time.Hour }))
+	var busy atomic.Pointer[string]
+	var answers syncBuffer
+	h.vmSays(&busy, &answers)
+	h.awake()
+	h.incus.SetDelays(0, 1500*time.Millisecond)
+	done := h.gw.Sleep("idle 5m", false)
+	eventually(t, "the sleep under way", func() bool { return h.status().Phase == gateway.PhaseStopping })
+	var report map[string]any
+	_ = json.Unmarshal([]byte(readContract(t, "busy.idle.json")), &report)
+	report["sleep_request"] = map[string]any{"v": 1, "at": time.Now().UnixMilli(), "force": true, "if_idle": false}
+	out, _ := json.Marshal(report)
+	said := string(out) + "\n"
+	busy.Store(&said)
+	eventually(t, "the VM told it joined", func() bool {
+		return strings.Contains(answers.String(), `"began":true`) && strings.Contains(answers.String(), "Already going to sleep: ")
+	})
+	<-done
+}
+
+// 4AF: an editor tab open while the owner put the VM to sleep woke it 40 s later, and VS Code
+// stayed on screen over the sleeping VM. Every editor page now carries the gateway's script, which
+// puts the gateway's page in its place when a sleep begins; a page load during the save shows
+// the sleep and queues no wake; after it, the VM stays asleep until a click or a key.
+func TestAnEditorPageThroughASleepTheOwnerAskedForNeverWakesTheVM(t *testing.T) {
+	h := start(t)
+	h.awake()
+	owner := cookie(h.login())
+	workbench := h.get(codeHost, "/workbench", page, owner).body
+	if !strings.Contains(workbench, `<script src="/__devbox/editor.js" defer></script></head>`) {
+		t.Errorf("the editor's page has no script of the gateway's:\n%s", workbench)
+	}
+	script := h.get(codeHost, "/__devbox/editor.js").body
+	for _, want := range []string{`new EventSource("/__devbox/events")`, `location.replace("/__devbox/asleep?next="`} {
+		if !strings.Contains(script, want) {
+			t.Errorf("the script has no %q:\n%s", want, script)
+		}
+	}
+
+	h.incus.SetDelays(0, 800*time.Millisecond)
+	done := h.gw.Sleep("put to sleep by you", false)
+	eventually(t, "the sleep under way", func() bool { return h.status().Phase == gateway.PhaseStopping })
+	// The tab reloads during the save, as a person's load would: it is shown the sleep, no wake.
+	during := h.get(codeHost, "/", page, owner, header("Sec-Fetch-User", "?1"), header("Sec-Fetch-Mode", "navigate")).body
+	if !strings.Contains(during, `"askWake":true`) {
+		t.Errorf("a page load during the save was not asked first:\n%s", during)
+	}
+	<-done
+	never(t, "a wake nobody asked for", func() bool { return h.status().Wake != nil || !h.asleep() })
+	asleep := h.get(codeHost, "/__devbox/asleep?next=/workbench", page, owner).body
+	if !strings.Contains(asleep, `"askWake":true`) || !strings.Contains(asleep, `"next":"/workbench"`) {
+		t.Errorf("the asleep page:\n%s", asleep)
+	}
+	// Somewhere else is never where it returns to.
+	if away := h.get(codeHost, "/__devbox/asleep?next=//example.com/", page, owner).body; !strings.Contains(away, `"next":"/"`) {
+		t.Errorf("the asleep page returns elsewhere:\n%s", away)
+	}
+	never(t, "a wake from the asleep page", func() bool { return h.status().Wake != nil })
+	// A person's page load after the sleep wakes it, and the history says how the browser began it.
+	h.get(codeHost, "/", page, owner, header("Sec-Fetch-User", "?1"), header("Sec-Fetch-Mode", "navigate"))
+	h.wakeDone()
+	if !hasDecision(h.decisions(), gateway.DecisionWake, "Sec-Fetch-User: ?1, Sec-Fetch-Mode: navigate") {
+		t.Errorf("the wake does not say how the page load began: %+v", h.decisions())
+	}
+}
+
+// 4AA: while a sleep is under way the gateway tells the VM its step with every look, so that
+// `devbox awake` and `status` there say "going to sleep now", never a countdown that ran out.
+func TestTheVMIsToldTheSleepUnderWayWithEachLook(t *testing.T) {
+	h := start(t, withFakeClock(), withTimings(func(t *gateway.Timings) { t.SaveWatch = 50 * time.Millisecond }))
+	idle := readContract(t, "busy.idle.json")
+	var mu sync.Mutex
+	var told []string
+	h.vm.sshd.Program(".local/bin/devbox", func(args []string, _ io.Reader, stdout, _ io.Writer) uint32 {
+		if args[0] == "busy" {
+			mu.Lock()
+			told = append(told, strings.Join(args, " "))
+			mu.Unlock()
+			_, _ = io.WriteString(stdout, idle)
+		}
+		return 0
+	})
+	h.awake()
+	h.incus.SetDelays(0, 800*time.Millisecond)
+	h.clock.Advance(15 * time.Minute)
+	eventually(t, "the VM told of the save", func() bool {
+		mu.Lock()
+		defer mu.Unlock()
+		for _, args := range told {
+			if strings.Contains(args, " --sleeping saving:") {
+				return true
+			}
+		}
+		return false
+	})
+	mu.Lock()
+	defer mu.Unlock()
+	if strings.Contains(told[0], "--sleeping") {
+		t.Errorf("before the sleep, the VM is told of no sleep under way: %q", told[0])
+	}
+}

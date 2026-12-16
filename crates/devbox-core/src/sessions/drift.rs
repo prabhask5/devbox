@@ -72,8 +72,12 @@ impl Drift {
             };
             let _ = writeln!(out, "drift: {} {}{size}{inside}", item.kind, item.name);
         }
-        if !self.items.is_empty() {
-            out.push_str("drift is never removed by devbox; remove it, or keep it with devbox clean --keep <path>\n");
+        if let Some(first) = self.items.first() {
+            let _ = writeln!(
+                out,
+                "drift is never removed by devbox; remove it, or keep it: `devbox clean --keep` with its name, as in `devbox clean --keep {}`",
+                first.name
+            );
         }
         out
     }

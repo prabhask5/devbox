@@ -130,7 +130,8 @@ func TestAPageLoadNobodyMayBeLookingAtDoesNotWakeTheVM(t *testing.T) {
 	// The owner opens it: a wake, and what began it is on record.
 	h.get(codeHost, "/", page, owner, header("Sec-Fetch-Mode", "navigate"), header("Sec-Fetch-User", "?1"))
 	wake := h.wakeDone()
-	if wake.Cause != "the editor ("+codeHost+")" || wake.Reason != "page load "+codeHost {
+	// The cause says how the browser marked it a person's (4AF of QA pass 4).
+	if wake.Cause != "the editor ("+codeHost+", Sec-Fetch-User: ?1, Sec-Fetch-Mode: navigate)" || wake.Reason != "page load "+codeHost {
 		t.Errorf("the wake: cause %q, reason %q", wake.Cause, wake.Reason)
 	}
 }
@@ -379,8 +380,8 @@ func TestTheAwakePageSaysWhatEachAgentDoesAndWhyTheCountdownRestarted(t *testing
 		"<title>1 program keeps devbox awake</title>",
 		"Agent waiting for you for 20 min; it does not keep devbox awake",
 		"Agent at work: running cargo test",
-		"The countdown restarted at 05:06 UTC: in the VM: x.",
-		"<li>05:06 keeps the VM awake: x</li>",
+		"The countdown restarted at 00:06 EST: in the VM: x.",
+		"<li>00:06 EST keeps the VM awake: x — found ",
 	} {
 		if !strings.Contains(page, want) {
 			t.Errorf("the page has no %q:\n%s", want, page)
@@ -428,13 +429,13 @@ func TestThePhoneHearsOnceAnHourBeforeAClosedTerminalsProgramStops(t *testing.T)
 		return said
 	}
 	eventually(t, "the push", func() bool { return len(told()) == 1 })
-	if got := told()[0]; !strings.Contains(got, "node qa-session (from a Rex terminal closed yesterday at 05:36 UTC) stops at 05:36 UTC. Keep it: `devbox awake keep 3000-30000`") {
+	if got := told()[0]; !strings.Contains(got, "node qa-session (from a Rex terminal closed yesterday at 00:36 EST) stops at 00:36 EST. Keep it: `devbox awake keep 3000-30000`") {
 		t.Errorf("the push: %s", got)
 	}
 	never(t, "a second push", func() bool { return len(told()) > 1 })
 	r.set(strings.Replace(busyWith(), `"v":1}`, `"leftovers_stopped":[{"id":"3000-30000","name":"node qa-session","closed_at":`+strconv.FormatInt(closedAt, 10)+`,"stopped_at":`+strconv.FormatInt(now, 10)+`}],"v":1}`, 1), 0)
 	h.checked(r)
-	if !hasDecision(h.decisions(), gateway.DecisionStopped, "stopped node qa-session, left running by a Rex terminal closed at 05:36 UTC") {
+	if !hasDecision(h.decisions(), gateway.DecisionStopped, "stopped node qa-session, left running by a Rex terminal closed at 00:36 EST") {
 		t.Errorf("decisions: %+v", h.decisions())
 	}
 }
@@ -598,5 +599,66 @@ func TestTheVMIsToldWhenItSleeps(t *testing.T) {
 	idle := h.status().Idle
 	if idle == nil || idle.SleepsAt == nil {
 		t.Fatalf("the gateway does not know when it sleeps: %+v", idle)
+	}
+}
+
+// 4F of QA pass 4: the Rex app on a computer retries all day while the devbox sleeps, and each
+// held reconnect was an entry of its own: 485 in a day pushed the sleeps and wakes out of the
+// history `status --why` shows. Now one device's reconnects are one entry a sleep, which counts
+// them and says from when to when.
+func TestHeldReconnectsAreOneEntryASleepAndPushNoSleepOutOfTheHistory(t *testing.T) {
+	h := start(t, stoppedVM(true))
+	signer := h.pair()
+	held := func(n int) {
+		var wg sync.WaitGroup
+		for batch := 0; batch < n; batch += 50 {
+			for range min(50, n-batch) {
+				wg.Add(1)
+				go func() {
+					defer wg.Done()
+					client := h.mustSSH(signer)
+					defer func() { _ = client.Close() }()
+					if session, err := client.NewSession(); err == nil {
+						_ = session.Start("rex __internal dial-stdio")
+						time.Sleep(50 * time.Millisecond) // long enough to be held
+					}
+				}()
+			}
+			wg.Wait()
+		}
+	}
+	count := func() (entries, total int) {
+		for _, d := range h.decisions() {
+			if d.Kind == gateway.DecisionHeld {
+				entries++
+				total += max(d.Count, 1)
+			}
+		}
+		return entries, total
+	}
+	held(600)
+	eventually(t, "600 held reconnects", func() bool { _, total := count(); return total == 600 })
+	if entries, _ := count(); entries != 1 {
+		t.Fatalf("%d entries for one device in one sleep: %v", entries, h.decisions())
+	}
+	// A wake and a sleep, then the same device again: an entry of the new sleep.
+	<-h.gw.RequestWake("test", "a test")
+	h.wakeDone()
+	<-h.gw.Sleep("test", false)
+	held(3)
+	eventually(t, "the next sleep's entry", func() bool { entries, _ := count(); return entries == 2 })
+	slept := 0
+	for _, d := range h.decisions() {
+		if d.Kind == gateway.DecisionSlept {
+			slept++
+		}
+	}
+	if slept == 0 {
+		t.Errorf("the sleep is gone from the history: %v", h.decisions())
+	}
+	for _, d := range h.decisions() {
+		if d.Kind == gateway.DecisionHeld && d.Count == 600 && d.Until < d.At {
+			t.Errorf("the entry says no end: %+v", d)
+		}
 	}
 }

@@ -62,7 +62,7 @@ func TestTheTranscriptOfARestore(t *testing.T) {
 		"\r  "+dot+" SSH          0.4s"+muted+" · about 1s"+normal+el+
 		"\r  "+ok+" SSH          answers after 0.6s"+el+"\r\n"+
 		"    Repos        "+muted+"sync continues in the background"+normal+"\r\n\r\n"+
-		"  Ready in 6.4s (restored).\r\n\r\n")
+		"  Ready in 6s (memory restored 6s).\r\n\r\n")
 }
 
 func TestTheTranscriptOfAColdBoot(t *testing.T) {
@@ -75,10 +75,22 @@ func TestTheTranscriptOfAColdBoot(t *testing.T) {
 	check(t, got, "devbox is off — starting it (about 22s)\r\n\r\n"+
 		"  "+dot+" VM           0.1s"+muted+" · about 21s"+normal+el+
 		"\r  "+ok+" VM           started in 18.2s"+el+"\r\n"+
-		"  "+dot+" SSH          3.0s"+muted+" · about 1s"+normal+el+
+		"  "+dot+" SSH          3.0s"+muted+" · a few more seconds"+normal+el+
 		"\r  "+ok+" SSH          answers after 3.5s"+el+"\r\n"+
 		"    Repos        "+muted+"sync continues in the background"+normal+"\r\n\r\n"+
-		"  Ready in 21.7s (booted).\r\n\r\n")
+		"  Ready in 22s (booted 18s).\r\n\r\n")
+}
+
+// 4AG of QA pass 4: the wait is one clock from the request, and its parts add up to it: the
+// time before the restore began (a sleep still being saved) is said, not left out.
+func TestTheReadyLineAddsUpFromTheRequest(t *testing.T) {
+	restore := WakeRestore
+	got := transcript(xterm,
+		bootView{Kind: restore, ETA: ms(34000), VM: done(34000), SSH: done(400), Ready: true, Total: ms(40400), Waited: ms(6000)},
+	)
+	if !strings.HasSuffix(got, "  Ready in 40s (waiting to start 6s, memory restored 34s).\r\n\r\n") {
+		t.Errorf("transcript:\n%q", got)
+	}
 }
 
 // A wake that was already running when the connection came is shown from where it is.
@@ -93,7 +105,7 @@ func TestTheTranscriptOfAWakeThatWasUnderWay(t *testing.T) {
 		"  "+dot+" SSH          0.2s"+muted+" · about 1s"+normal+el+
 		"\r  "+ok+" SSH          answers after 0.7s"+el+"\r\n"+
 		"    Repos        "+muted+"sync continues in the background"+normal+"\r\n\r\n"+
-		"  Ready in 0.7s (restored).\r\n\r\n")
+		"  Ready in 1s (it was running).\r\n\r\n")
 }
 
 func TestTheTranscriptOfAFailureAndOfATimeout(t *testing.T) {
@@ -114,7 +126,7 @@ func TestTheTranscriptOfAFailureAndOfATimeout(t *testing.T) {
 		screen.failure("code.example.com")
 	check(t, timedOut, "devbox is asleep — waking it up (about 7s)\r\n\r\n"+
 		"  "+ok+" VM           restored in 5.8s"+el+"\r\n"+
-		"  "+dot+" SSH          170.0s"+muted+" · about 1s"+normal+el+
+		"  "+dot+" SSH          170.0s"+muted+" · a few more seconds"+normal+el+
 		"\r  "+cross+" SSH          the VM's SSH server did not answer in 3 minutes"+el+"\r\n"+
 		"\r\nSee https://code.example.com for details.\r\n")
 	if waited(180*time.Second) != "3 minutes" || waited(time.Minute) != "a minute" || waited(300*time.Millisecond) != "300ms" {
@@ -136,7 +148,7 @@ func TestTheTranscriptOnADumbTerminal(t *testing.T) {
 		"  ✓ VM           restored in 5.8s\r\n"+
 		"  ✓ SSH          answers after 0.6s\r\n"+
 		"    Repos        sync continues in the background\r\n\r\n"+
-		"  Ready in 6.4s (restored).\r\n\r\n")
+		"  Ready in 6s (memory restored 6s).\r\n\r\n")
 	if strings.Contains(got, "\x1b") {
 		t.Error("an escape sequence on a dumb terminal")
 	}

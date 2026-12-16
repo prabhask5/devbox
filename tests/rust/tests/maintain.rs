@@ -52,6 +52,7 @@ fn machine(vm: Vm) -> (FakeSystem, Arc<Mutex<Vm>>) {
         "bind-addr: 0.0.0.0:8080\nauth: password\n",
     );
     maintained_before(&system, &vm);
+    quiet(&system);
     let vm = Arc::new(Mutex::new(vm));
     let state = Arc::clone(&vm);
     system.program("dpkg-query", move |c: &Command| {
@@ -143,6 +144,27 @@ fn machine(vm: Vm) -> (FakeSystem, Arc<Mutex<Vm>>) {
         ok(&serde_json::json!({"dependencies": deps}).to_string())
     });
     (system, vm)
+}
+
+/// What runs in the pretend VM: systemd and Rex's server, no terminal open, nothing at work.
+fn quiet(system: &FakeSystem) {
+    system.put("/proc/uptime", "3600.25 7000.00\n");
+    system.put("/proc/loadavg", "0.10 0.08 0.05 1/180 4321\n");
+    system.put("/proc/cpuinfo", "processor\t: 0\nprocessor\t: 1\n");
+    process(system, 1, "systemd", "0::/init.scope\n");
+    let rex = "0::/user.slice/user-1000.slice/user@1000.service/app.slice/rex.service\n";
+    process(system, 900, "rex", rex);
+}
+
+/// A process of the pretend VM, in the cgroup `cgroup`.
+fn process(system: &FakeSystem, pid: u32, comm: &str, cgroup: &str) {
+    system.put(
+        &format!("/proc/{pid}/stat"),
+        format!(
+            "{pid} ({comm}) S 1 {pid} {pid} 0 -1 4194560 100 0 0 0 1 2 0 0 20 0 1 0 100 1000 100\n"
+        ),
+    );
+    system.put(&format!("/proc/{pid}/cgroup"), cgroup);
 }
 
 /// A VM maintained before: what it runs is what was installed.
@@ -524,12 +546,14 @@ fn a_version_installed_but_never_started_is_started_by_the_next_run() {
     // the next run has nothing to start
     assert_eq!(maintain(&system, &["--force"]).0, ExitCode::SUCCESS);
     assert_eq!(state.lock().unwrap().root_calls, ["upgrade", "code-server-restart", "upgrade"]);
-    // a VM from before the record: each is started once, to be sure
+    // A VM from before the record (4V of QA pass 4): what answers runs what is installed, as
+    // far as anything tells. It is recorded, and nothing is restarted: the first run with the
+    // record restarted both, and ended every terminal, for nothing.
     let (system, state) = machine(installed("1.0.1", "4.105.0"));
     devbox_core::system::System::remove_file(&system, std::path::Path::new(&record)).unwrap();
     assert_eq!(maintain(&system, &[]).0, ExitCode::SUCCESS);
-    assert_eq!(state.lock().unwrap().root_calls, ["upgrade", "code-server-restart"]);
-    assert!(system.ran().iter().any(|c| c.program == "rex" && c.args.join(" ") == "server start"));
+    assert_eq!(state.lock().unwrap().root_calls, ["upgrade"]);
+    assert!(!system.ran().iter().any(|c| c.program == "rex" && c.args[1] == "stop"));
     let started: Value = serde_json::from_str(&system.text(&record).unwrap()).unwrap();
     assert_eq!(started, serde_json::json!({"code-server": "4.105.0", "rex": "1.0.1"}));
 }
@@ -693,5 +717,85 @@ fn what_maintain_upgrades_is_named_from_and_to_and_kept_and_claude_is_said() {
     assert_eq!(
         String::from_utf8(out).unwrap(),
         "not due: last run at 14:13 UTC, next at tomorrow 14:13 UTC; `devbox maintain --force` runs it now\n"
+    );
+}
+
+/// 4V of QA pass 4: an upgrade of Rex while a Rex terminal is open and an agent works restarts
+/// nothing: the restart would end them, the maintenance's own terminal among them. It says
+/// when it restarts, and a later run with no terminal open does it.
+#[test]
+fn an_upgrade_restarts_nothing_while_a_terminal_is_open() {
+    let mut vm = installed("1.0.1", "4.104.1");
+    vm.rex_upgrade = Some("1.0.2".to_owned());
+    let (system, state) = machine(vm);
+    let terminal =
+        "0::/user.slice/user-1000.slice/user@1000.service/app.slice/rex.service/terminal-7\n";
+    process(&system, 3001, "bash", terminal);
+    process(&system, 3002, "claude", terminal);
+    let (code, report) = maintain(&system, &[]);
+    assert_eq!(code, ExitCode::SUCCESS, "{report:#}");
+    assert!(
+        !system.ran().iter().any(|c| c.program == "rex" && c.args[1] == "stop"),
+        "Rex was restarted"
+    );
+    let held =
+        report["steps"].as_array().unwrap().iter().find(|s| s["name"] == "rex restart").unwrap();
+    assert_eq!(
+        held["detail"],
+        "1.0.2 is installed and starts at a later maintenance with no terminal open; now 1 Rex terminal is open, which it would end"
+    );
+    let record = format!("{STATE}/{}", devbox_cli::maintain::STARTED);
+    let started: Value = serde_json::from_str(&system.text(&record).unwrap()).unwrap();
+    assert_eq!(started["rex"], "1.0.1", "what runs is still the one before");
+    // The upgrade is kept, though nothing was restarted.
+    let kept = devbox_core::kept::read(
+        &system,
+        &std::path::Path::new(STATE).join(devbox_core::kept::FILE),
+    );
+    assert!(kept.iter().any(|kept| kept.change.what == "package rex"), "{kept:?}");
+
+    // The terminal closed: the next run restarts it.
+    for pid in [3001, 3002] {
+        devbox_core::system::System::remove_file(
+            &system,
+            std::path::Path::new(&format!("/proc/{pid}/stat")),
+        )
+        .unwrap();
+    }
+    let (code, report) = maintain(&system, &["--force"]);
+    assert_eq!(code, ExitCode::SUCCESS, "{report:#}");
+    assert!(system.ran().iter().any(|c| c.program == "rex" && c.args.join(" ") == "server start"));
+    let started: Value = serde_json::from_str(&system.text(&record).unwrap()).unwrap();
+    assert_eq!(started["rex"], "1.0.2");
+    let _ = state;
+}
+
+/// 4V and 4Z of QA pass 4: a run that its own restart ends keeps what it did before it: the
+/// upgrade reaches `devbox log`, and the record of what runs is written as it changes. Here
+/// `rex server stop` ends the run, as it ended the terminal the run was in.
+#[test]
+fn a_run_ended_by_its_restart_keeps_what_it_did() {
+    let mut vm = installed("1.0.1", "4.104.1");
+    vm.rex_upgrade = Some("1.0.2".to_owned());
+    vm.latest_code_server = "4.105.0".to_owned();
+    let (system, _state) = machine(vm);
+    system.program("rex", |c: &Command| {
+        assert_ne!(c.args.join(" "), "server stop", "the run is ended here");
+        None
+    });
+    let ended = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| maintain(&system, &[])));
+    assert!(ended.is_err(), "the restart ends the run");
+    let kept = devbox_core::kept::read(
+        &system,
+        &std::path::Path::new(STATE).join(devbox_core::kept::FILE),
+    );
+    let what: Vec<&str> = kept.iter().map(|kept| kept.change.what.as_str()).collect();
+    assert!(what.contains(&"package rex"), "the upgrade is kept: {what:?}");
+    let record = format!("{STATE}/{}", devbox_cli::maintain::STARTED);
+    let started: Value = serde_json::from_str(&system.text(&record).unwrap()).unwrap();
+    assert_eq!(
+        started,
+        serde_json::json!({"code-server": "4.105.0", "rex": "1.0.1"}),
+        "code-server, restarted first, is recorded; Rex, ended on, is not"
     );
 }

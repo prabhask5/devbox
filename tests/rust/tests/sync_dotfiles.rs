@@ -124,6 +124,18 @@ fn a_checkout_on_another_branch_becomes_the_default_branch_and_keeps_its_commits
     assert_eq!(kept_lines(&s).len(), 1);
     assert!(kept_lines(&s)[0].contains("kept 2 local commits in"), "{:?}", kept_lines(&s));
     assert_eq!(archived(&s), Vec::<String>::new());
+    // 4Z of QA pass 4: the reset is a change in `devbox log`, from what it was to GitHub's
+    // default branch, with where its commits are kept.
+    let changes = devbox_core::kept::read(
+        &devbox_core::system::Host::default(),
+        &s.home().join(".local/state/devbox").join(devbox_core::kept::FILE),
+    );
+    let change = &changes.last().expect("a change is kept").change;
+    assert_eq!(change.what, "~/dotfiles");
+    assert_eq!(change.transition(), format!("fix at {} → main as on GitHub", &fix[..12]));
+    assert_eq!(change.by, "devbox sync");
+    assert!(change.copy.as_deref().is_some_and(|copy| copy.contains(BACKUP)), "{change:?}");
+    assert!(change.undo.as_deref().is_some_and(|undo| undo.starts_with("none: ")), "{change:?}");
 }
 
 /// Commits on `main` that were never pushed go to the backup ref; the checkout is GitHub's.

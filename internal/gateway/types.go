@@ -178,6 +178,21 @@ type LastStop struct {
 	Reason string `json:"reason"`
 }
 
+// SleepProgress is a sleep under way, in /__devbox/status as "sleeping": what it does now, so
+// that `status`, the editor's page and `devbox sleep` (on the host and in the VM) say "going to
+// sleep now: saving its memory (about 2 min)", never an idle countdown that has ended.
+type SleepProgress struct {
+	Began     int64  `json:"began"`        // Unix ms
+	By        string `json:"by,omitempty"` // "you" when `devbox sleep` asked for it
+	Reason    string `json:"reason"`
+	Step      string `json:"step"`               // maintenance, looking (the last look before the save) or saving
+	StepBegan int64  `json:"stepBegan"`          // Unix ms
+	ExpectMs  int    `json:"expectMs,omitempty"` // how long saving its memory took the last time
+	// The owner's activity since the sleep began, when there was some: the VM wakes again as
+	// soon as its memory is saved.
+	WakesAfter string `json:"wakesAfter,omitempty"`
+}
+
 // Typical holds the expected wake times, from past wakes.
 type Typical struct {
 	Cold    WakeEstimate `json:"cold"`
@@ -194,6 +209,7 @@ type Status struct {
 	Pool       *Pool           `json:"pool,omitempty"` // the storage pool under the VM, once Incus has been asked
 	ServerNow  int             `json:"serverNow"`
 	SleepAsked *SleepAnswer    `json:"sleepAsked,omitempty"` // what became of the last sleep `devbox sleep` asked for
+	Sleeping   *SleepProgress  `json:"sleeping,omitempty"`   // the sleep under way, while one is
 	SSH        *SSHStats       `json:"ssh,omitempty"`
 	State      string          `json:"state,omitempty"`     // asleep, stopped, waking or awake: the same word everywhere
 	HostShell  *HostShellStats `json:"hostShell,omitempty"` // only while the host shell is on

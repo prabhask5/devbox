@@ -253,8 +253,6 @@ pub struct GatewayConfig {
     pub sleep: Sleep,
     /// How a wake goes.
     pub wake: GatewayWake,
-    /// What the gateway pushes through ntfy.
-    pub ntfy: GatewayNtfy,
     /// Where the gateway reports the VM's maintenance: the same push monitor as `devbox update`.
     pub monitor: Monitor,
     /// The host's own shell, for the SSH user `host`; absent while it is off.
@@ -286,25 +284,6 @@ pub struct GatewaySsh {
 pub struct GatewayWake {
     /// How long a wake waits for the repo sync before going on without it.
     pub sync_wait: String,
-}
-
-/// What the gateway pushes through ntfy.
-#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
-pub struct GatewayNtfy {
-    /// Which wakes are announced on the owner's phone.
-    pub wake: NotifyWakes,
-}
-
-/// Which wakes are announced on the owner's phone.
-#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
-#[serde(rename_all = "lowercase")]
-pub enum NotifyWakes {
-    /// Those the Rex app starts: the browser and `ssh` show the boot screen.
-    Rex,
-    /// Every wake.
-    All,
-    /// None.
-    Off,
 }
 
 /// Host secrets, `/etc/devbox/secrets.toml` (mode 0600).
@@ -771,11 +750,6 @@ const GATEWAY: Kind = Kind::Table(&[
         Kind::Table(&[Field::or("sync_wait", string(&DURATION), D::Str("90s"))]),
         D::Table,
     ),
-    Field::or(
-        "ntfy",
-        Kind::Table(&[Field::or("wake", Kind::Enum(&["rex", "all", "off"]), D::Str("rex"))]),
-        D::Table,
-    ),
     Field::or("monitor", Kind::Table(&[Field::optional("updates_url", string(&URL))]), D::Table),
     Field::optional("host_shell", HOST_SHELL),
 ]);
@@ -939,7 +913,7 @@ pub fn host(name: &str, text: &str) -> Result<Parsed<HostConfig>, ConfigError> {
         {
             return vec![Problem {
                 path: "metrics.key".to_owned(),
-                message: "expected one ed25519 public key, as `ssh-ed25519 <key>` without a comment; set it with `devbox up --metrics-key`".to_owned(),
+                message: "expected one ed25519 public key, as `ssh-ed25519 AAAA…` without a comment; set it with `devbox up --metrics-key`".to_owned(),
             }];
         }
         let Some(Value::Object(hosts)) = file.get_mut("hosts") else { return Vec::new() };

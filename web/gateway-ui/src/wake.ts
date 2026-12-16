@@ -62,6 +62,33 @@ export function progress(wake: Wake, now: number): Progress {
   return { percent, elapsedMs, remainingMs: ended ? 0 : remainingMs, overrun: !ended && overrun };
 }
 
+/**
+ * The time from the request to the first step's start: a sleep still being saved, or
+ * maintenance; 0 before it is known.
+ */
+export function waitedMs(wake: Wake): number {
+  const first = phasesOf(wake)
+    .map(({ id }) => wake.phases[id])
+    .find((timing) => timing !== undefined && timing.skipped !== true);
+  return first ? Math.max(0, first.start - wake.requestedAt) : 0;
+}
+
+/**
+ * Where a finished wake's time went, on one clock from the request, so that its parts add up to
+ * the whole: "waiting to start 6s, memory restored 34s" (4AG of QA pass 4).
+ */
+export function readyHow(wake: Wake): string {
+  const parts: string[] = [];
+  const waited = waitedMs(wake);
+  if (waited >= 1000) parts.push(`waiting to start ${seconds(waited)}`);
+  const start = wake.phases.start;
+  if (start?.end !== undefined && start.skipped !== true) {
+    const took = seconds(start.end - start.start);
+    parts.push(wake.kind === "cold" ? `booted ${took}` : `memory restored ${took}`);
+  }
+  return parts.join(", ");
+}
+
 /** A duration for display: one decimal below ten seconds, whole seconds from there. */
 export function seconds(ms: number): string {
   return ms < 10000 ? `${(ms / 1000).toFixed(1)}s` : `${String(Math.round(ms / 1000))}s`;

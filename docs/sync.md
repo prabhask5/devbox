@@ -51,6 +51,14 @@ Two things git does not see as content can change: an empty untracked directory 
 
 None of this table is for `~/dotfiles`: it becomes the default branch as on GitHub, with what is not on GitHub kept first in a backup ref and an archive and named in one line.
 
+When a branch GitHub deleted is deleted or kept in a bundle, the checkout goes to the default branch, or to `origin/<default>` (detached) when the default branch is checked out in another worktree; each step that fails says what git said, and a word that is not the branch's name is said and asked again. Your other local branches that GitHub deleted are asked about once: those whose commits are all on the default branch are deleted (each with the `git branch` that brings it back, in `devbox log`), and each of the others is asked about like the checkout's own.
+
+## The archive
+
+Nothing sync sets aside is deleted without you: a repository GitHub no longer has goes to `~/archive/<name>`, a branch to a bundle there, and what `~/dotfiles` had that GitHub did not to an archive in devbox's state. `devbox archive` lists all of it, with when, how big, and the command that brings each back; `devbox status` shows its size. `devbox archive clean` removes it for good: it lists what goes, the space it frees and every command that stops working, and asks you to type `delete`. `--older-than 30d` only takes what is older (`12h`, `2w` too), and `--dry-run` only shows. Each removal is in `devbox log`.
+
+On the server, `devbox archive` (`moi devbox archive` under moi) does the same for what devbox keeps there: the release before the one in use, kept to go back to, and the snapshots of the VM that `devbox up` took before it changed it. An instance or a snapshot devbox did not make is never listed or removed.
+
 ## What you see
 
 ```

@@ -123,6 +123,15 @@ pub fn parse_rfc3339(text: &str) -> Option<i64> {
     }
 }
 
+/// The machine's clock, in Unix seconds.
+#[must_use]
+pub fn now_secs(system: &dyn crate::system::System) -> i64 {
+    system
+        .now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |since| i64::try_from(since.as_secs()).unwrap_or(i64::MAX))
+}
+
 #[cfg(test)]
 mod tests {
     use super::{civil, date, parse_rfc3339, rfc3339, unix};

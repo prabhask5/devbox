@@ -327,6 +327,12 @@ pub const HOST_COMMANDS: &[HostCommand] = &[
         flags: &["--json"],
     },
     HostCommand {
+        name: "archive",
+        about: "What devbox kept before it removed or replaced something, and emptying it",
+        activity: None,
+        flags: &["--json"],
+    },
+    HostCommand {
         name: "password",
         about: "Rotate the password that wakes the VM",
         activity: None,
@@ -890,13 +896,87 @@ fn up_here(
     // everything is in place even when the public path does not answer yet: the embedder's part
     // (a DNS record, a monitor) is done first, then the failure is reported
     let theirs = extras.applied(&report, out).map_err(|why| Failed::of("up", why))?;
+    let freed = metrics_port(front, &options.paths, flags.yes, out);
     if let Some(why) = &report.unverified {
         return Err(Failed { message: format!("devbox up stopped: {why}"), after_steps: true });
     }
     if first && report.outcome == setup::Outcome::Applied {
         welcome(front, &options.paths, flags.yes, out);
     }
-    Ok(Done { code: 0, changed: report.changes > 0 || theirs })
+    Ok(Done { code: 0, changed: report.changes > 0 || theirs || freed })
+}
+
+/// Something else on the metrics agent's port in the VM, which kept `up` from installing it:
+/// at a terminal, the owner is asked whether devbox stops it (and the timer that updates it) and
+/// installs its agent; with `--yes` or nobody to answer, what would be asked is said, with the
+/// command that asks it. True when something changed.
+fn metrics_port(front: &Front<'_>, paths: &setup::Paths, yes: bool, out: &mut dyn Write) -> bool {
+    let Some(taken) = setup::metrics_blocked(front.system, paths) else { return false };
+    let mut question = setup::metrics_question(&taken);
+    question.no = retyped_text(&question.no, front.program);
+    let answer = if yes { None } else { talk::ask_yes_no(front.terminal, &question, false) };
+    match answer {
+        Some(true) => {
+            let freeing = ui::current().task("Freeing the metrics agent's port in the VM");
+            let freed = setup::metrics_free(front.system, paths, &taken);
+            freeing.end(freed.is_ok(), "failed");
+            match freed {
+                Ok(still) => {
+                    for change in setup::metrics_freed(&taken) {
+                        talk::changed(front.terminal, change);
+                    }
+                    if still.is_none() {
+                        talk::changed(
+                            front.terminal,
+                            talk::Change::new(
+                                talk::Place::Devbox,
+                                format!(
+                                    "metrics: Beszel's agent {} as devbox-metrics.service, on port {}",
+                                    crate::metrics::VERSION,
+                                    crate::metrics::PORT
+                                ),
+                                "its port is free now, and the host config gives the hub's key",
+                            )
+                            .before("not installed: the port was taken")
+                            .after("installed, running")
+                            .undo(format!("`{} up --no-metrics`", front.program)),
+                        );
+                    }
+                    let _ = match still {
+                        None => writeln!(
+                            out,
+                            "  ✓ metrics: Beszel's agent {} runs in the VM on port {}",
+                            crate::metrics::VERSION,
+                            crate::metrics::PORT
+                        ),
+                        Some(why) => writeln!(out, "  {why}"),
+                    };
+                    true
+                }
+                Err(why) => {
+                    let _ = writeln!(out, "  ✗ metrics: {why}");
+                    false
+                }
+            }
+        }
+        Some(false) => {
+            let _ = writeln!(
+                out,
+                "metrics: not installed; the port stays as it is. `devbox doctor` says so, and `devbox doctor --fix` asks again."
+            );
+            false
+        }
+        None => {
+            // Said, not asked: `--yes` never answers a question about another program's.
+            let _ = writeln!(
+                out,
+                "metrics: not installed. With nobody to answer, nothing of it was changed; `devbox doctor --fix` at a terminal asks this:{}{}",
+                question.body(talk::width()),
+                question.prompt_line(talk::hint(false))
+            );
+            false
+        }
+    }
 }
 
 /// What the host shell needs from a person: turned on without a key that may use it, the key
@@ -1279,8 +1359,66 @@ pub fn status(front: &Front<'_>, json: bool, out: &mut dyn Write) -> Result<Done
 fn status_here(front: &Front<'_>, json: bool, out: &mut dyn Write) -> Result<Done, Failed> {
     let options = StatusOptions { paths: paths(front) };
     let report = setup::status(front.system, &options).map_err(|e| Failed::of("status", e))?;
-    let _ = write!(out, "{}", shown(&report, json));
+    let mut text = shown(&report, json);
+    // What the archive holds, once it holds something (4N of QA pass 4).
+    if !json {
+        let entries = crate::archive::on_host(front.system, &options.paths, front.program);
+        if let Some(line) = crate::archive::status_line(&entries, front.program) {
+            let _ = writeln!(text, "  Archive     {line}");
+        }
+    }
+    let _ = write!(out, "{text}");
     Ok(Done::NOTHING)
+}
+
+/// What `archive` was asked: the list, or to empty it.
+#[derive(Clone, Copy, Debug)]
+pub enum Archive {
+    /// What it holds.
+    List,
+    /// Remove what it holds, once `delete` is typed.
+    Clean(crate::archive::Clean),
+}
+
+/// `archive`: what devbox keeps on this host before it removes or replaces something (the
+/// releases before the one in use, the VM's snapshots `up` took), or `archive clean`.
+///
+/// # Errors
+///
+/// None today; the signature matches the other commands.
+pub fn archive(
+    front: &Front<'_>,
+    what: Archive,
+    json: bool,
+    out: &mut dyn Write,
+) -> Result<Done, Failed> {
+    typed(front, out, |out| {
+        let entries = crate::archive::on_host(front.system, &paths(front), front.program);
+        match what {
+            Archive::List if json => {
+                let _ = writeln!(out, "{:#}", crate::archive::json(&entries));
+                Ok(Done::NOTHING)
+            }
+            Archive::List => {
+                let zone = crate::zone::Zone::load(front.system);
+                let now = crate::time::now_secs(front.system);
+                let _ =
+                    write!(out, "{}", crate::archive::list(&entries, &zone, now, front.program));
+                Ok(Done::NOTHING)
+            }
+            Archive::Clean(asked) => {
+                let removed = crate::archive::clean(
+                    front.system,
+                    &entries,
+                    asked,
+                    (talk::Place::Server, front.program),
+                    front.terminal,
+                    out,
+                );
+                Ok(if removed { Done::CHANGED } else { Done::NOTHING })
+            }
+        }
+    })
 }
 
 /// `status --why`: what the gateway decided about sleep and waking in the last day, with the
@@ -1350,8 +1488,9 @@ fn sleep_here(front: &Front<'_>, asked: SleepAsked, out: &mut dyn Write) -> Resu
     if !found.running {
         let text = match &found.asleep {
             Some((at, by)) if *at > 0 => format!(
-                "The VM is asleep already, since {} UTC{}.\n",
-                crate::time::hh_mm(*at),
+                "The VM is asleep already, since {}{}.\n",
+                crate::zone::Zone::load(front.system)
+                    .near(*at, setup::sleep::now_secs(front.system)),
                 if by == "you" { ", put to sleep by you" } else { "" }
             ),
             _ => "The VM is not running: there is nothing to put to sleep.\n".to_owned(),
@@ -1387,7 +1526,14 @@ fn sleep_here(front: &Front<'_>, asked: SleepAsked, out: &mut dyn Write) -> Resu
             return Ok(Done { code: EXIT_NOT_ASLEEP, changed: false });
         }
         if !asked.yes && !sleep_anyway(front.terminal, &listed) {
-            say(out, "Not now: nothing was changed.\n");
+            // Why, as the question said it: without a terminal nobody saw the question (7.5).
+            say(
+                out,
+                &format!(
+                    "Not now: {} keeps the VM awake. Nothing was changed.\n",
+                    found.stoppers.join(", ")
+                ),
+            );
             return Ok(Done { code: EXIT_NOT_ASLEEP, changed: false });
         }
     } else if !listed.is_empty() {
@@ -1441,17 +1587,26 @@ fn wait_for_sleep(
 ) -> (ui::Task, Option<setup::sleep::Answer>) {
     let why = if memory > 0 {
         format!(
-            "The gateway runs the maintenance first when it is due, then saves the VM's memory (up to {}) to disk",
+            "The gateway looks at what runs, runs the maintenance when it is due, then saves the VM's memory (up to {}) to disk",
             crate::pool::gib(memory)
         )
     } else {
-        "The gateway runs the maintenance first when it is due, then stops the VM".to_owned()
+        "The gateway looks at what runs, runs the maintenance when it is due, then stops the VM"
+            .to_owned()
     };
     let task = ui::current().task("Putting the VM to sleep").explain(&why);
+    let mut said = String::new();
     for _ in 0..setup::sleep::ANSWER_WAIT_SECS {
         front.system.sleep(Duration::from_secs(1));
         match setup::sleep::answer(front.system, paths, at) {
-            Some(setup::sleep::Answer::Sleeping) | None => {}
+            // The live line says only what the gateway says it does now.
+            Some(setup::sleep::Answer::Sleeping(Some(step))) => {
+                if step != said {
+                    task.say(&step);
+                    said = step;
+                }
+            }
+            Some(setup::sleep::Answer::Sleeping(None)) | None => {}
             Some(done) => return (task, Some(done)),
         }
     }
@@ -1787,7 +1942,17 @@ fn ntfy_here(
             )),
         );
     }
-    let _ = write!(out, "{}", shown(&report, json));
+    // `test` only sends, and says so: the topic and its QR code are `ntfy`'s to show (4U of QA
+    // pass 4: it printed the secret topic again).
+    let text = if what == Ntfy::Test && !json {
+        format!(
+            "Sent a test push to {}: your phone shows it in a moment. `{} ntfy` shows the topic it subscribes to.\n",
+            report.server, front.program
+        )
+    } else {
+        shown(&report, json)
+    };
+    let _ = write!(out, "{text}");
     Ok(Done { code: 0, changed: what == Ntfy::Rotate })
 }
 
@@ -1817,7 +1982,7 @@ pub enum Keys<'a> {
 }
 
 /// The change a key's report says: let in, renamed, or taken away.
-fn key_changes(front: &Front<'_>, report: &setup::ssh::SshKeyChange, why: &str) {
+fn key_changes(front: &Front<'_>, report: &setup::ssh::SshKeyChange, why: &str, host_list: bool) {
     let program = front.program;
     for key in &report.keys {
         let what = format!("SSH key {} ({})", key.name, key.fingerprint);
@@ -1825,17 +1990,39 @@ fn key_changes(front: &Front<'_>, report: &setup::ssh::SshKeyChange, why: &str) 
         let change = match report.change.as_str() {
             "added" => talk::Change::new(talk::Place::Server, what, why)
                 .after(format!("let in, reaching {reaches}"))
-                .undo(format!("`{program} ssh keys remove {}`", key.fingerprint)),
-            "renamed" => talk::Change::new(talk::Place::Server, what, why)
-                .before("let in under another name")
-                .after(format!("named {}", key.name))
-                .undo(format!("`{program} pair` from that device names it as it likes")),
+                .undo(format!(
+                    "`{program} ssh keys{} remove {}`",
+                    if host_list { " --host" } else { "" },
+                    key.fingerprint
+                )),
+            // Its undo names it again as it was, with the same key (4K of QA pass 4).
+            "renamed" => {
+                let host = if host_list { " --host" } else { "" };
+                let was = report.was.as_deref().unwrap_or("key");
+                talk::Change::new(talk::Place::Server, what, why)
+                    .before(format!("named {was}"))
+                    .after(format!("named {}", key.name))
+                    .undo(format!(
+                        "`{program} ssh keys{host} add {} --name {}`",
+                        setup::quoted(&key.key),
+                        setup::quoted(was)
+                    ))
+            }
             "there" => continue,
             _ => {
-                // The key itself is not kept: the device lets itself in again by pairing.
+                // The public key is kept with the change, so that its undo lets exactly it in
+                // again, where it was (4U of QA pass 4).
+                let host =
+                    if key.reaches.iter().any(|reach| reach == "server") { " --host" } else { "" };
+                let quoted = setup::quoted;
                 talk::Change::new(talk::Place::Server, what, why)
-                    .before("let in")
-                    .undo(format!("`{program} pair` lets that device in again"))
+                    .before(format!("let in, reaching {reaches}"))
+                    .after("taken away")
+                    .undo(format!(
+                        "`{program} ssh keys{host} add {} --name {}`",
+                        quoted(&key.key),
+                        quoted(&key.name)
+                    ))
             }
         };
         talk::changed(front.terminal, change);
@@ -1892,6 +2079,7 @@ fn ssh_keys_with_here(
                 front,
                 &change,
                 &format!("you added it with `{} ssh keys add`", front.program),
+                false,
             );
             (shown(&change, json), true)
         }
@@ -1922,6 +2110,7 @@ fn ssh_keys_with_here(
                 front,
                 &change,
                 &format!("you removed it with `{} ssh keys remove`", front.program),
+                false,
             );
             (shown(&change, json), true)
         }
@@ -1994,6 +2183,12 @@ fn ssh_host_keys_with_here(
         }
         Keys::Add { key, name } => {
             let change = ssh::add_host_key(system, &options, key, name).map_err(failed)?;
+            key_changes(
+                front,
+                &change,
+                &format!("you added it with `{program} ssh keys --host add`"),
+                true,
+            );
             let host = setup::existing_config(system, &options.paths)
                 .and_then(|config| config["hosts"]["ssh"].as_str().map(str::to_owned))
                 .unwrap_or_default();
@@ -2004,8 +2199,14 @@ fn ssh_host_keys_with_here(
             (text, true)
         }
         Keys::Remove { which, .. } => {
-            let text = shown(&ssh::remove_host_key(system, &options, which).map_err(failed)?, json);
-            (text, true)
+            let change = ssh::remove_host_key(system, &options, which).map_err(failed)?;
+            key_changes(
+                front,
+                &change,
+                &format!("you removed it with `{program} ssh keys --host remove`"),
+                true,
+            );
+            (shown(&change, json), true)
         }
         Keys::Pair(name) => {
             let asked = PairAsk { name: Some(name), to: Some(Reach::Server), ..PairAsk::default() };
@@ -2343,12 +2544,8 @@ fn pair_here(
     } else {
         match first_login {
             Some(at) => {
-                let at = crate::time::civil(at / 1000);
-                let _ = writeln!(
-                    out,
-                    "✓ {} logged in at {:02}:{:02} UTC. It is paired.",
-                    report.key.name, at.hour, at.minute
-                );
+                let at = crate::zone::Zone::load(system).clock(at / 1000);
+                let _ = writeln!(out, "✓ {} logged in at {at}. It is paired.", report.key.name);
             }
             None => {
                 let _ = writeln!(

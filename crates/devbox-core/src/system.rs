@@ -263,6 +263,13 @@ pub trait System: Send + Sync {
     ///
     /// When the machine has no source of randomness.
     fn random_bytes(&self, count: usize) -> io::Result<Vec<u8>>;
+
+    /// What the caller read from this process's standard input for it (an agent's hook gets
+    /// its session this way): nothing unless the caller gave it, since a library never reads
+    /// standard input itself.
+    fn stdin(&self) -> Vec<u8> {
+        Vec::new()
+    }
 }
 
 /// The real machine. Variables given to [`Host::with_env`] replace those of the process, for
@@ -270,6 +277,7 @@ pub trait System: Send + Sync {
 #[derive(Clone, Debug, Default)]
 pub struct Host {
     env: BTreeMap<String, String>,
+    stdin: Vec<u8>,
 }
 
 impl Host {
@@ -283,6 +291,13 @@ impl Host {
     #[must_use]
     pub fn with_env(mut self, name: &str, value: &str) -> Self {
         self.env.insert(name.to_owned(), value.to_owned());
+        self
+    }
+
+    /// The machine with `input` as what its caller read from standard input ([`System::stdin`]).
+    #[must_use]
+    pub fn with_stdin(mut self, input: Vec<u8>) -> Self {
+        self.stdin = input;
         self
     }
 }
@@ -486,6 +501,10 @@ impl System for Host {
 
     fn sleep(&self, duration: Duration) {
         std::thread::sleep(duration);
+    }
+
+    fn stdin(&self) -> Vec<u8> {
+        self.stdin.clone()
     }
 
     fn random_bytes(&self, count: usize) -> io::Result<Vec<u8>> {

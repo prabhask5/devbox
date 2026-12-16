@@ -11,7 +11,6 @@ use super::vm::remembered;
 use super::{Paths, SetupError, existing_config, existing_secrets, fail, files, read, run};
 use crate::incus::{Exec, Incus, Instance};
 use crate::system::{Command, System};
-use crate::time;
 
 fn fetch(system: &dyn System, url: &str) -> Option<Value> {
     let curl = Command::new("curl", ["--silent", "--show-error", "--max-time", "15", url])
@@ -63,12 +62,46 @@ pub(super) fn gateway_status_fresh(system: &dyn System, config: &Value) -> Optio
         .or_else(|| gateway_status(system, config))
 }
 
-/// The gateway's `/__devbox/status`, asked where it listens on this host, else publicly.
+/// The gateway's `/__devbox/status`, asked where it listens on this host, twice before it gives
+/// up. Never the public status: the gateway gives that to anyone with what only the owner sees
+/// taken out (what runs, the answer to a sleep asked for), and a command that read it took "no
+/// answer" for "nothing runs" (4AD of QA pass 4: `sleep --if-idle` spun for 16 minutes).
 pub(super) fn gateway_status(system: &dyn System, config: &Value) -> Option<Value> {
-    let code_host = config["hosts"]["code"].as_str().unwrap_or_default();
-    local(config["gateway"]["listen"].as_str().unwrap_or_default())
-        .and_then(|base| fetch_local(system, &format!("{base}/__devbox/status")))
-        .or_else(|| fetch(system, &format!("https://{code_host}/__devbox/status")))
+    gateway_status_or_why(system, config).ok()
+}
+
+/// [`gateway_status`], or why the gateway on this host could not be asked, for people: "the
+/// gateway on this host does not answer at 172.19.0.1:8080: …".
+pub(super) fn gateway_status_or_why(system: &dyn System, config: &Value) -> Result<Value, String> {
+    let listen = config["gateway"]["listen"].as_str().unwrap_or_default();
+    let Some(base) = local(listen) else {
+        return Err(format!("the gateway's listen address {listen:?} is not one of this host's"));
+    };
+    let url = format!("{base}/__devbox/status");
+    let mut why = String::new();
+    for max_time in ["2", "8"] {
+        let curl = Command::new(
+            "curl",
+            // The address is this host's own: a connection is made at once or refused at once.
+            ["--silent", "--show-error", "--connect-timeout", "0.05", "--max-time", max_time, &url],
+        )
+        .timeout(Duration::from_secs(12));
+        match system.run(&curl) {
+            Ok(output) => {
+                if let Ok(status) = serde_json::from_slice(&output.stdout) {
+                    return Ok(status);
+                }
+                let said = String::from_utf8_lossy(&output.stderr).trim().to_owned();
+                why =
+                    if said.is_empty() { "its answer is not its status".to_owned() } else { said };
+            }
+            Err(error) => why = error.to_string(),
+        }
+    }
+    Err(format!(
+        "the gateway on this host does not answer at {}: {why}",
+        base.trim_start_matches("http://")
+    ))
 }
 
 fn not_set_up<T>(paths: &Paths) -> Result<T, SetupError> {
@@ -113,6 +146,7 @@ impl DoctorReport {
 /// # Errors
 ///
 /// When the host is not set up.
+#[allow(clippy::too_many_lines)] // one report, part by part
 pub fn status(system: &dyn System, options: &StatusOptions) -> Result<StatusReport, SetupError> {
     let paths = &options.paths;
     let Some(config) = existing_config(system, paths) else { return not_set_up(paths) };
@@ -152,8 +186,13 @@ pub fn status(system: &dyn System, options: &StatusOptions) -> Result<StatusRepo
             .then(|| super::vm::metrics_state(&Incus::new(system, &paths.incus_socket), name));
         metrics_status(&record["metrics"], live.as_ref())
     });
+    let now = system
+        .now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| i64::try_from(d.as_secs()).unwrap_or(0));
     let mut report = json!({
         "v": 1,
+        "now": now,
         "domain": config["domain"],
         "hosts": config["hosts"],
         "vm": {"name": vm["name"], "state": vm["state"], "memorySaved": vm["memorySaved"], "address": config["vm"]["address"], "user": user},
@@ -182,8 +221,12 @@ pub fn status(system: &dyn System, options: &StatusOptions) -> Result<StatusRepo
         0
     };
     report["sleeps"] = json!({"day": slept, "bytesWritten": slept * per_sleep});
-    // What keeps the VM awake, or when it sleeps: the line `status` prints, and its facts.
-    if let Some(text) = awake(
+    // What keeps the VM awake, or when it sleeps: the line `status` prints, and its facts. While
+    // a sleep is under way, that, never a countdown that has ended (4AA of QA pass 4).
+    if let Some(step) = super::sleep::step(&gateway) {
+        report["awake"] =
+            json!({"text": format!("going to sleep now: {step}"), "goingToSleep": true});
+    } else if let Some(text) = awake(
         &gateway["idle"],
         config["sleep"]["mode"] == json!("off"),
         &crate::zone::Zone::load(system),
@@ -391,7 +434,7 @@ fn render_pool(pool: &Value) -> String {
 
 /// The dotfiles in `status`, with what of them waits for the server, and hook entries that run a
 /// file that is gone.
-fn dotfiles_lines(status: &Value, out: &mut String) {
+fn dotfiles_lines(status: &Value, zone: &crate::zone::Zone, out: &mut String) {
     let strings = |key: &str| -> Vec<&str> {
         status[key].as_array().into_iter().flatten().filter_map(Value::as_str).collect()
     };
@@ -405,7 +448,9 @@ fn dotfiles_lines(status: &Value, out: &mut String) {
                 waiting.join("; ")
             );
         }
-        if let Some(line) = crate::dotfiles::kept_summary(&strings("dotfilesKept")) {
+        if let Some(line) =
+            crate::dotfiles::kept_summary(&strings("dotfilesKept"), zone, now_of(status))
+        {
             let _ = writeln!(out, "              {line}");
         }
     }
@@ -454,6 +499,11 @@ fn ssh_line(host: String, gateway: &Value) -> String {
     ssh
 }
 
+/// The moment a report was made, Unix seconds: what "today" is for its times.
+fn now_of(status: &Value) -> i64 {
+    status["now"].as_i64().unwrap_or(0)
+}
+
 pub(crate) fn render_status(status: &Value, zone: &crate::zone::Zone) -> String {
     let text = |value: &Value| value.as_str().unwrap_or("?").to_owned();
     let vm = &status["vm"];
@@ -480,7 +530,13 @@ pub(crate) fn render_status(status: &Value, zone: &crate::zone::Zone) -> String 
     {
         let mut line = crate::sessions::disk_line(total, free);
         if let Some(at) = gateway["vmDisk"]["at"].as_i64() {
-            let _ = write!(line, " (the VM said at {})", zone.clock(at / 1000));
+            let when = zone.near(at / 1000, now_of(status));
+            if vm["state"] == "running" {
+                let _ = write!(line, " (the VM said at {when})");
+            } else {
+                // Asleep: what it was when last seen awake (4E of QA pass 4).
+                let _ = write!(line, " (when last seen awake, {when})");
+            }
         }
         let _ = writeln!(out, "  VM's disk   {line}");
     }
@@ -492,7 +548,7 @@ pub(crate) fn render_status(status: &Value, zone: &crate::zone::Zone) -> String 
         (status["update"]["at"].as_i64(), status["update"]["message"].as_str())
     {
         let mark = if status["update"]["ok"] == true { "" } else { "✗ " };
-        let _ = write!(release, "; last update {}: {mark}{message}", time::rfc3339(at));
+        let _ = write!(release, "; last update {}: {mark}{message}", zone.near(at, now_of(status)));
     }
     let _ = writeln!(out, "  Release     {release}");
     let _ = writeln!(out, "  Health      {health}");
@@ -508,7 +564,7 @@ pub(crate) fn render_status(status: &Value, zone: &crate::zone::Zone) -> String 
         let _ = writeln!(
             out,
             "              banned: {} — `devbox ssh unban {}` lifts it",
-            ban.sentence(),
+            ban.sentence(zone),
             ban.address
         );
     }
@@ -528,11 +584,11 @@ pub(crate) fn render_status(status: &Value, zone: &crate::zone::Zone) -> String 
         let _ = writeln!(
             out,
             "  Last sleep  {} ({})",
-            time::rfc3339(at / 1000),
+            zone.near(at / 1000, now_of(status)),
             text(&gateway["lastStop"]["reason"])
         );
     }
-    dotfiles_lines(status, &mut out);
+    dotfiles_lines(status, zone, &mut out);
     if status["metrics"].is_object() {
         let _ = writeln!(out, "  Metrics     {}", render_metrics(&status["metrics"]));
     }
@@ -1612,18 +1668,27 @@ fn vm_checks(
     );
     agent_checks(system, config, &value, checks);
     ssh_checks(system, paths, config, (value("gateway_key"), value("host_key")), checks);
+    // The VM says when, in RFC 3339; shown local, with the zone.
+    let zone = crate::zone::Zone::load(system);
+    let now = system
+        .now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| i64::try_from(d.as_secs()).unwrap_or(0));
+    let when = |key: &str| {
+        if value(key).is_empty() { "never".to_owned() } else { zone.localize(value(key), now) }
+    };
     checks.check(
         "sync",
         "The repositories have been synced",
         !value("sync").is_empty(),
-        if value("sync").is_empty() { "never" } else { value("sync") },
+        when("sync"),
         Fix::run(Place::Vm, "devbox sync", true, "updates them and keeps every local change"),
     );
     checks.check(
         "context",
         "The developer context has been written",
         !value("context").is_empty(),
-        if value("context").is_empty() { "never" } else { value("context") },
+        when("context"),
         Fix::run(Place::Vm, "devbox context", true, "writes it"),
     );
     let title = "~/dotfiles is the dotfiles repository's default branch";
@@ -1806,13 +1871,14 @@ fn metrics_check(incus: &Incus, name: &str, key: &str, checks: &mut Checks) {
         return;
     };
     let value = |name: &str| live.get(name).map_or("", String::as_str);
-    let again = || {
-        Fix::say(format!(
-            "on the server: `devbox up --metrics-key '{key}'` installs the agent again"
-        ))
-    };
     let result = if !value("taken").is_empty() {
-        Err((super::vm::metrics_taken(value("taken")), again()))
+        Err((
+            super::vm::metrics_taken(value("taken")),
+            Fix::up(
+                "",
+                "asks at a terminal whether devbox stops what has the port, then installs the agent",
+            ),
+        ))
     } else if value("unit") != "yes" {
         Err((
             "it is not installed in the VM".to_owned(),
@@ -2005,6 +2071,7 @@ fn ban_checks(system: &dyn System, config: &Value, checks: &mut Checks) {
         };
         checks.add("ssh-bans", title, Ok(said));
     }
+    let zone = crate::zone::Zone::load(system);
     for ban in bans {
         let fix = Fix::run(
             Place::Server,
@@ -2013,9 +2080,9 @@ fn ban_checks(system: &dyn System, config: &Value, checks: &mut Checks) {
             "lets it connect again; a ban ends by itself after 15 minutes",
         );
         if ban.house {
-            checks.add("ssh-bans", title, Err((format!("banned: {}", ban.sentence()), fix)));
+            checks.add("ssh-bans", title, Err((format!("banned: {}", ban.sentence(&zone)), fix)));
         } else {
-            checks.warn("ssh-bans", title, &format!("banned: {}", ban.sentence()), &fix);
+            checks.warn("ssh-bans", title, &format!("banned: {}", ban.sentence(&zone)), &fix);
         }
     }
 }

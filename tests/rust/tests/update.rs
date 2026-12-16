@@ -107,7 +107,12 @@ fn the_newest_release_is_checked_installed_beside_the_old_one_and_set_up() {
     let status = devbox_core::render::human(
         &setup::status(&system, &setup::StatusOptions::default()).unwrap(),
     );
-    assert!(status.contains("\n  Release     v2.1.0; last update 2026-09-21T14:13:20Z: devbox updated from v2.0.0 to v2.1.0\n"), "{status}");
+    assert!(
+        status.contains(
+            "\n  Release     v2.1.0; last update 14:13 UTC: devbox updated from v2.0.0 to v2.1.0\n"
+        ),
+        "{status}"
+    );
 
     // The next day: nothing newer. Nothing is downloaded, and the monitor hears it is fine.
     let downloads = |system: &FakeSystem| {
@@ -467,9 +472,12 @@ fn the_unattended_up_after_an_update_leaves_a_v2_12_0_host_as_that_release_reads
     }
     // The configs: the keys v2.12.0 wrote, and no other; only the release's path in the VM moved,
     // and the sleep's times, which were the old defaults that every `up` wrote down: the new
-    // ones take their place (5 minutes idle, 10 awake after a wake).
+    // ones take their place (5 minutes idle, 10 awake after a wake). The wake push's `[ntfy]`
+    // table is taken out (4AC of QA pass 4): v2.12.0's gateway reads a file without it, as its
+    // default.
     let lines = |text: &str| -> Vec<String> {
-        text.lines()
+        text.replace("[ntfy]\nwake = \"rex\"\n\n", "")
+            .lines()
             .filter(|line| !line.starts_with("devbox = "))
             .map(|line| match line {
                 "idle = \"15m\"" => "idle = \"5m\"".to_owned(),
@@ -543,7 +551,10 @@ fn the_unattended_up_leaves_an_agent_the_owner_installed_alone() {
 
     // moi's `up` with the hub's key.
     let out = up(&system, &["--metrics-key", HUB_KEY]);
-    assert!(out.contains("    metrics: no agent was installed: port 45876 in the VM is taken by beszel-agent.service (beszel-agent, pid 812), which devbox did not install and leaves alone."), "{out}");
+    assert!(out.contains("    metrics: no agent was installed: port 45876 in the VM is taken by beszel-agent.service (beszel-agent, pid 812), which devbox did not install: `devbox doctor --fix` asks whether to stop and disable it."), "{out}");
+    // Nobody is there to answer: what would be asked is said, and nothing of it is stopped.
+    assert!(out.contains("metrics: not installed. With nobody to answer, nothing of it was changed; `devbox doctor --fix` at a terminal asks this:"), "{out}");
+    assert_eq!(vm.lock().unwrap().freed, None);
     assert!(out.contains("\nDone.\n"), "{out}");
     let seen = vm.lock().unwrap().clone();
     assert_eq!((seen.calls, seen.key), (vec!["on".to_owned()], None));

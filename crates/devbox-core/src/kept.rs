@@ -110,10 +110,11 @@ pub fn notes(tag: &str) -> String {
     format!("https://github.com/{}/releases/tag/{tag}", crate::setup::update::REPOSITORY)
 }
 
-/// The changes in `kept` as `devbox log` shows them: when, who and what, then before → after and
-/// why. `word`, when given, keeps only those that say it (case ignored).
+/// The changes in `kept` as `devbox log` shows them: when (in `zone`, with its name; the file keeps
+/// UTC), who and what, then before → after and why. `word`, when given, keeps only those that say
+/// it (case ignored). `now` is Unix seconds, for "today" and "yesterday".
 #[must_use]
-pub fn render(kept: &[Kept], word: Option<&str>) -> String {
+pub fn render(kept: &[Kept], word: Option<&str>, zone: &crate::zone::Zone, now: i64) -> String {
     let word = word.map(str::to_lowercase);
     let mut out = String::new();
     for kept in kept {
@@ -128,7 +129,7 @@ pub fn render(kept: &[Kept], word: Option<&str>) -> String {
             let _ = write!(
                 out,
                 "{} devbox updated{from} to {to}, by {} ({})\n  what is new: {}\n  because {}\n",
-                kept.time,
+                zone.localize(&kept.time, now),
                 change.by,
                 change.place.title(),
                 notes(to),
@@ -138,7 +139,7 @@ pub fn render(kept: &[Kept], word: Option<&str>) -> String {
             let _ = write!(
                 out,
                 "{} {} changed {} ({})\n  {}\n  because {}\n",
-                kept.time,
+                zone.localize(&kept.time, now),
                 change.by,
                 change.what,
                 change.place.title(),

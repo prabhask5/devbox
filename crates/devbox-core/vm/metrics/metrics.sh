@@ -7,6 +7,9 @@
 #       the user, the key, the unit and the agent's pinned version; then started and asked.
 #       Exit 3 when something else has the port (nothing is changed), 4 when the agent could not
 #       be downloaded (`devbox maintain` tries again), 5 when it is installed and does not answer.
+#   free <unit or -> <pid> <timer or ->
+#       what else has the port, which the owner said yes to stopping: the unit and its timer
+#       stopped and disabled (their files stay), or the process, which no unit started, ended.
 #   off     removes all of it.
 #   state   says how it is.
 #
@@ -31,12 +34,24 @@ listener() {
 unit_of() {
   sed -n 's|.*/\([^/]*\.service\).*|\1|p' "$root/proc/$1/cgroup" 2>/dev/null | head -n 1
 }
-# Something on the port that is not devbox's agent: "<unit or -> <program> <pid>".
+# The timer that starts unit $1 or one named after it (beszel-agent-update.timer for
+# beszel-agent.service, which updates it), or "-".
+timer_of() {
+  base=${1%.service}
+  systemctl list-timers --all --no-legend --plain 2>/dev/null | awk -v unit="$1" -v base="$base" '
+    { timer = $(NF-1); starts = $NF
+      if (starts == unit || index(starts, base "-") == 1 || index(starts, base ".") == 1) { print timer; exit } }' |
+    grep . || echo -
+}
+# Something on the port that is not devbox's agent: "<unit or -> <program> <pid> <timer or ->".
 stranger() {
   found=$(listener)
   [ -n "$found" ] || return 0
   by=$(unit_of "${found%% *}")
-  [ "$by" = "$service" ] || echo "${by:--} ${found#* } ${found%% *}"
+  [ "$by" = "$service" ] && return 0
+  timer=-
+  [ -z "$by" ] || timer=$(timer_of "$by")
+  echo "${by:--} ${found#* } ${found%% *} $timer"
 }
 # The first line the agent says to whoever connects: `SSH-2.0-beszel_<version>`.
 banner() {
@@ -129,8 +144,18 @@ case "${1:-}" in
     fi
     echo "taken=$(stranger)"
     ;;
+  free)
+    [ $# -eq 4 ] || { echo "metrics: free takes a unit, a pid and a timer" >&2; exit 2; }
+    if [ "$2" = - ]; then
+      kill "$3"
+    else
+      systemctl disable --now "$2"
+    fi
+    [ "$4" = - ] || systemctl disable --now "$4"
+    echo "freed=yes"
+    ;;
   *)
-    echo "usage: metrics on <key type> <key> <version> <sha256 amd64> <sha256 arm64> <unit> | off | state" >&2
+    echo "usage: metrics on <key type> <key> <version> <sha256 amd64> <sha256 arm64> <unit> | free <unit> <pid> <timer> | off | state" >&2
     exit 2
     ;;
 esac

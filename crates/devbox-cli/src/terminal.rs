@@ -24,13 +24,23 @@ pub(crate) fn arrows(on: bool) {
 pub struct Owner<'a> {
     system: &'a dyn System,
     record: Record,
+    /// Where each change is written as it happens (`devbox log`'s file), if anywhere.
+    journal: Option<std::path::PathBuf>,
 }
 
 impl<'a> Owner<'a> {
     /// The owner at the terminal of `system`.
     #[must_use]
     pub fn new(system: &'a dyn System) -> Self {
-        Self { system, record: Record::default() }
+        Self { system, record: Record::default(), journal: None }
+    }
+
+    /// The owner at the terminal of `system`, each change written to `file` as it happens: a
+    /// command killed halfway (its own restart, a dropped connection) keeps in `devbox log` what
+    /// it did (sweep 5 of QA pass 4).
+    #[must_use]
+    pub fn keeping(system: &'a dyn System, file: std::path::PathBuf) -> Self {
+        Self { system, record: Record::default(), journal: Some(file) }
     }
 }
 
@@ -72,6 +82,15 @@ impl talk::Terminal for Owner<'_> {
     fn changes(&self) -> &Record {
         &self.record
     }
+
+    fn changed(&self, change: devbox_core::talk::Change) {
+        let before = self.record.len();
+        self.record.add(change);
+        if let Some(file) = &self.journal {
+            // As it was filled in: who made it, in which run.
+            let _ = devbox_core::kept::keep(self.system, file, &self.record.since(before));
+        }
+    }
 }
 
 /// The end of a command that changed something: what changed, summed up ([`talk::summary`]) on
@@ -89,6 +108,10 @@ pub fn finish(
     }
     if !json {
         let _ = write!(stdout, "\n{}", talk::summary(&changes, talk::width()));
+    }
+    // Written down as each happened already.
+    if owner.journal.as_deref() == Some(file) {
+        return;
     }
     if let Err(error) = devbox_core::kept::keep(owner.system, file, &changes) {
         let _ = writeln!(

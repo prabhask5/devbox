@@ -237,7 +237,7 @@ fn removing_a_key_in_both_lists_asks_where_from() {
     assert_eq!(code, ExitCode::SUCCESS, "{out}");
     assert!(
         out.starts_with(
-            "Removed phone (ED25519 SHA256:phoneFAKEFAKE) from this server. Connections that came in with it are closed within two seconds.\n\nWhat changed in this run (1 change):\n  This server\n    - SSH key phone (SHA256:phoneFAKEFAKE): let in → gone; because you\n"
+            "Removed phone (ED25519 SHA256:phoneFAKEFAKE) from this server. Connections that came in with it are closed within two seconds.\n\nWhat changed in this run (1 change):\n  This server\n    - SSH key phone (SHA256:phoneFAKEFAKE): let in, reaching server → taken\n"
         ),
         "{out}"
     );

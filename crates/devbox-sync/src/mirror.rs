@@ -441,7 +441,43 @@ pub(crate) fn dotfiles(
         let _ = system.append(&state_dir.join(KEPT), record.as_bytes(), 0o644);
         said.push(line);
     }
+    // A change like any other, in `devbox log` (4Z of QA pass 4: only a record line said it).
+    let change = reset_change(&found, &default, &kept);
+    let _ = devbox_core::kept::keep(system, &state_dir.join(devbox_core::kept::FILE), &[change]);
     result(name, SyncStatus::Updated, said.join("; "))
+}
+
+/// The reset of `~/dotfiles` to `default` as a change: what it was, what it is, and where what
+/// was only there is kept.
+fn reset_change(found: &Found, default: &str, kept: &[String]) -> devbox_core::talk::Change {
+    let was = match (&found.branch, &found.head) {
+        (Some(branch), Some(head)) => format!("{branch} at {}", short(head)),
+        (None, Some(head)) => format!("detached at {}", short(head)),
+        (Some(branch), None) => branch.clone(),
+        (None, None) => "no commit".to_owned(),
+    };
+    let mut change = devbox_core::talk::Change::new(
+        devbox_core::talk::Place::Devbox,
+        "~/dotfiles",
+        "~/dotfiles is devbox's copy of your dotfiles' default branch, which the shell and the agents read",
+    )
+    .before(was)
+    .after(format!("{default} as on GitHub"))
+    .undo(if kept.is_empty() {
+        "none: nothing in it was only there; change your dotfiles in their repository, and the next sync brings it".to_owned()
+    } else {
+        "none: what was only there is kept (above), to bring into your dotfiles' repository; the next sync makes it the default branch again".to_owned()
+    });
+    "devbox sync".clone_into(&mut change.by);
+    if !kept.is_empty() {
+        change = change.copy(kept.join("; "));
+    }
+    change
+}
+
+/// A commit as people read it: its first 12 characters.
+fn short(head: &str) -> &str {
+    head.get(..12).unwrap_or(head)
 }
 
 /// How many files a path the archive holds stands for: a folder's untracked and ignored files,

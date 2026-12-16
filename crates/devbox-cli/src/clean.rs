@@ -116,7 +116,7 @@ pub fn run(
         let mut text = report.human();
         for item in &stopped {
             let zone = devbox_core::zone::Zone::load(system);
-            let _ = writeln!(text, "stopped {}", item.line(&zone, crate::unix_now(system)));
+            let _ = writeln!(text, "{}", item.stopped(&zone, crate::unix_now(system)));
         }
         text.push_str(&crate::leftovers::human(system, &stopping));
         for line in &staying {
@@ -185,7 +185,7 @@ pub fn offer_stop(
     let now_due: Vec<crate::leftovers::Due> =
         due.into_iter().map(|d| crate::leftovers::Due { stops_at: now, ..d }).collect();
     for item in crate::leftovers::stop_due(system, &options, &found, &now_due, now) {
-        let _ = writeln!(out, "stopped {}", item.line(&zone, now));
+        let _ = writeln!(out, "{}", item.stopped(&zone, now));
     }
 }
 

@@ -272,6 +272,24 @@ impl Zone {
         Self::load_with(&|path: &Path| system.read(path).ok())
     }
 
+    /// The name of this machine's zone, as `timedatectl set-timezone` takes it
+    /// (`America/New_York`): `/etc/timezone`, else where `/etc/localtime` links into
+    /// `/usr/share/zoneinfo`; `None` when neither says.
+    #[must_use]
+    pub fn name(system: &dyn System) -> Option<String> {
+        let named = system
+            .read(Path::new("/etc/timezone"))
+            .ok()
+            .map(|text| String::from_utf8_lossy(&text).trim().to_owned())
+            .filter(|name| !name.is_empty() && !name.contains(".."));
+        named.or_else(|| {
+            let target = system.read_link(Path::new("/etc/localtime")).ok()?;
+            let target = target.to_string_lossy().into_owned();
+            let (_, name) = target.split_once("zoneinfo/")?;
+            Some(name.to_owned()).filter(|name| !name.is_empty() && !name.contains(".."))
+        })
+    }
+
     /// [`Zone::load`] for a program that reads files its own way (moi's `Host`).
     pub fn load_with(read: &dyn Fn(&Path) -> Option<Vec<u8>>) -> Self {
         let named = read(Path::new("/etc/timezone"))
@@ -347,6 +365,32 @@ impl Zone {
         let (offset, name) = self.at(utc);
         let c = crate::time::civil(utc + offset);
         format!("{:04}-{:02}-{:02} {:02}:{:02} {name}", c.year, c.month, c.day, c.hour, c.minute)
+    }
+
+    /// `text` with every UTC time in it written as RFC 3339 (`2026-12-13T02:55:26Z`, as records
+    /// keep times for machines) put as a person reads it, near `now` ([`Zone::near`]).
+    #[must_use]
+    pub fn localize(&self, text: &str, now: i64) -> String {
+        let mut out = String::with_capacity(text.len());
+        let mut rest = text;
+        while let Some(at) = rest.find(|c: char| c.is_ascii_digit()) {
+            let (before, from) = rest.split_at(at);
+            out.push_str(before);
+            let stamp = from.get(..20).filter(|s| {
+                let b = s.as_bytes();
+                b[4] == b'-' && b[7] == b'-' && b[10] == b'T' && b[13] == b':' && b[19] == b'Z'
+            });
+            if let Some(secs) = stamp.and_then(crate::time::parse_rfc3339) {
+                out.push_str(&self.near(secs, now));
+                rest = &from[20..];
+            } else {
+                // A digit is one byte.
+                out.push_str(&from[..1]);
+                rest = &from[1..];
+            }
+        }
+        out.push_str(rest);
+        out
     }
 
     /// `17:01 EST` for a moment today, `yesterday 17:01 EST`, `tomorrow 17:01 EST`, else the

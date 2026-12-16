@@ -4,6 +4,7 @@
 //! programs.
 
 pub mod agents;
+pub mod archive;
 pub mod ask;
 pub mod base64;
 pub mod commands;

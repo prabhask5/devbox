@@ -23,8 +23,5 @@
   "wake": {
     "sync_wait": "90s"
   },
-  "ntfy": {
-    "wake": "rex"
-  },
   "monitor": {}
 }

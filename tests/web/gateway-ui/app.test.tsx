@@ -121,7 +121,7 @@ test("syncing: every result is a chip marked by its outcome", () => {
   expect(document.querySelector(".chip.conflict")?.getAttribute("title")).toContain(
     "left exactly as it was",
   );
-  expect(text(".meta span")[1]).toBe("taking a bit longer…");
+  expect(text(".meta span")[1]).toBe("a few more seconds");
 });
 
 test("cold boot without history: says it is learning", () => {
@@ -149,7 +149,8 @@ test("ready: says what opens and reloads into it", () => {
   expect(screen.getByRole("heading").textContent).toBe("Ready");
   expect(text(".sub")).toEqual(["Opening VS Code…"]);
   expect(dot()).toBe("dot ok");
-  expect(text(".meta span")).toEqual(["3.5s", "done"]);
+  // Where the time went, on the clock above it (4AG of QA pass 4).
+  expect(text(".meta span")).toEqual(["3.5s", "done: memory restored 2.5s"]);
   expect(screen.getByRole("progressbar").getAttribute("aria-valuenow")).toBe("100");
   expect(then).toBe("open");
 });
@@ -166,10 +167,12 @@ test("error: the reason and Try again", () => {
   expect(then).toBe("none");
 });
 
-test("stopping: it will wake right back up", () => {
+test("stopping, with a wake asked for: it wakes once the memory is saved", () => {
   const { then } = show("stopping");
   expect(screen.getByRole("heading").textContent).toBe("Going to sleep…");
-  expect(text(".sub")).toEqual(["It will wake right back up after."]);
+  expect(text(".sub")).toEqual([
+    "Saving its memory. You asked to wake it: it wakes as soon as that is done.",
+  ]);
   expect(screen.queryByRole("progressbar")).toBeNull();
   expect(then).toBe("none");
 });
@@ -297,7 +300,7 @@ function asOther(
 test("without the cookie, a wake started elsewhere shows live, without the form", () => {
   const { then } = asOther({ needsAuth: true });
   expect(screen.getByRole("heading").textContent).toBe(
-    "Waking: started from Rex or SSH at 08:53 UTC",
+    "Waking: started from Rex or SSH at 04:53 EDT",
   );
   expect(text(".sub")).toEqual(["It opens by itself when it is ready."]);
   expect(screen.getByRole("progressbar")).not.toBeNull();
@@ -343,7 +346,92 @@ test("a page nobody may have been looking at asks before it wakes the VM", () =>
   // Once a wake runs, it shows like any other.
   asOther({ askWake: true });
   expect(screen.getByRole("heading").textContent).toBe(
-    "Waking: started from Rex or SSH at 08:53 UTC",
+    "Waking: started from Rex or SSH at 04:53 EDT",
   );
   expect(screen.queryByText("Wake it")).toBeNull();
+});
+
+// 4AF of QA pass 4: an editor page open while the owner puts the VM to sleep follows the sleep
+// (going to sleep, then asleep, by whom and when, in this device's zone) and wakes the VM only
+// when they click or press a key in it.
+test("a page that asks follows a sleep to the end and says who put it to sleep, and when", () => {
+  const saving = (status: GatewayStatus): GatewayStatus => ({
+    ...ended(status, "running"),
+    phase: "stopping",
+    sleeping: {
+      began: status.serverNow - 30000,
+      by: "you",
+      reason: "put to sleep by you",
+      step: "saving",
+      stepBegan: status.serverNow - 40000,
+      expectMs: 90000,
+    },
+  });
+  const { then } = asOther({ askWake: true }, saving, false);
+  expect(screen.getByRole("heading").textContent).toBe("Going to sleep…");
+  expect(text(".sub")[0]).toMatch(
+    /^Saving its memory: \d+s of about 90s\. Click Wake it, or press a key, to wake it again\.$/,
+  );
+  expect(then).toBe("none");
+  cleanup();
+  const asleep = (status: GatewayStatus): GatewayStatus => ({
+    ...ended(status, "stopped"),
+    state: "asleep",
+    lastStop: {
+      at: Date.UTC(2026, 11, 16, 1, 35),
+      by: "you",
+      reason: "put to sleep by you",
+      mode: "stateful",
+      ms: 80000,
+    },
+  });
+  const after = asOther({ askWake: true }, asleep, false);
+  expect(screen.getByRole("heading").textContent).toBe("Devbox is asleep");
+  expect(text(".sub")).toEqual([
+    "It was put to sleep by you at 20:35 EST. It stays asleep until you click Wake it or press a key here.",
+  ]);
+  expect(after.then).toBe("none");
+  screen.getByText("Wake it").click();
+  expect(after.onWake).toHaveBeenCalledOnce();
+});
+
+test("a wake that waited for the last sleep to be saved says so, and its parts add up", () => {
+  const { boot, status } = fixture("ready");
+  const wake = status?.wake;
+  const start = wake?.phases.start;
+  if (!status || !wake || !start) throw new Error("the ready fixture has a wake that started");
+  // The request came 6s before the restore could begin.
+  render(
+    <App
+      boot={boot}
+      status={{ ...status, wake: { ...wake, requestedAt: start.start - 6000 } }}
+      now={start.start + 40000}
+      next="/"
+      onSkip={() => undefined}
+      onRetry={() => undefined}
+    />,
+  );
+  expect(text("li .lbl")[0]).toContain("Waiting to start");
+  expect(text("li .t")[0]).toBe("6.0s");
+  expect(text(".meta span")[1]).toBe("done: waiting to start 6.0s, memory restored 2.5s");
+});
+
+test("a step past its estimate says a few more seconds, never a count below zero", () => {
+  const { boot, status } = fixture("waking");
+  const wake = status?.wake;
+  const id = wake?.current;
+  const current = id ? wake.phases[id] : undefined;
+  if (!status || !wake || !id || id === "maintenance" || !current)
+    throw new Error("the waking fixture has an estimated step under way");
+  render(
+    <App
+      boot={boot}
+      status={status}
+      now={current.start + wake.eta.phases[id] + 5000}
+      next="/"
+      onSkip={() => undefined}
+      onRetry={() => undefined}
+    />,
+  );
+  expect(text("li.active .t")[0]).toContain("a few more seconds");
 });

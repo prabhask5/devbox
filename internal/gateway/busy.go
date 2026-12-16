@@ -90,11 +90,23 @@ func (g *Gateway) askVM(ctx context.Context) (*BusyReport, error) {
 	if idle := g.idleNow(); idle != nil && idle.SleepsAt != nil {
 		command += " --sleeps-at " + strconv.Itoa(*idle.SleepsAt/1000)
 	}
+	// A sleep under way: `devbox awake` and `status` in the VM say so, with its step, never a
+	// countdown that has run out (4AA of QA pass 4).
+	if p := g.sleeping; p != nil {
+		took := g.now().UnixMilli() - p.StepBegan
+		if took < 0 {
+			took = 0
+		}
+		command += fmt.Sprintf(" --sleeping %s:%d", p.Step, took)
+		if p.ExpectMs > 0 {
+			command += ":" + strconv.Itoa(p.ExpectMs)
+		}
+	}
 	g.mu.Unlock()
 	err := g.runInVM(probe, command, read)
 	var refused *vmError
 	if errors.As(err, &refused) && refused.code == 2 && command != vmBusy {
-		// A devbox in the VM older than this gateway does not know --idle-secs or --sleeps-at (until the next
+		// A devbox in the VM older than this gateway does not know --idle-secs, --sleeps-at or --sleeping (until the next
 		// wake brings this release): ask it as it was asked before.
 		err = g.runInVM(probe, vmBusy, read)
 	}
@@ -185,7 +197,7 @@ func (g *Gateway) checkBusy(ctx context.Context) bool {
 	if report.SleepRequest != nil {
 		request := *report.SleepRequest
 		request.V = 1
-		go g.askedToSleep(request, true)
+		go g.askedToSleep(request, true) //nolint:gosec // the sleep asked for outlives the look that found it
 	}
 	if report.Busy {
 		b.idleSince = time.Time{}
@@ -260,7 +272,7 @@ func (g *Gateway) stillIdle(ctx context.Context, done chan struct{}, asked, forc
 	g.log.Info("sleep: called off", "why", why)
 	g.decide(DecisionCalledOff, "sleep called off: "+why)
 	g.answerAsk("called-off", why)
-	g.phase, g.stopDone = PhaseIdle, nil
+	g.phase, g.stopDone, g.sleeping = PhaseIdle, nil, nil
 	g.transitions++
 	g.publishLocked()
 	close(done)
@@ -425,7 +437,7 @@ func (g *Gateway) leftovers(report *BusyReport) {
 		g.leftoversTold = map[string]bool{}
 	}
 	now := g.now()
-	at := func(secs int64) string { return time.Unix(secs, 0).UTC().Format("15:04") + " UTC" }
+	at := func(secs int64) string { return clock(time.Unix(secs, 0)) }
 	for _, left := range report.Leftovers {
 		stops := time.Unix(left.StopsAt, 0)
 		key := "warn " + left.ID
@@ -434,7 +446,7 @@ func (g *Gateway) leftovers(report *BusyReport) {
 		}
 		g.leftoversTold[key] = true
 		closed := "at " + at(left.ClosedAt)
-		if time.Unix(left.ClosedAt, 0).UTC().YearDay() != stops.UTC().YearDay() {
+		if time.Unix(left.ClosedAt, 0).Local().YearDay() != stops.Local().YearDay() {
 			closed = "yesterday at " + at(left.ClosedAt)
 		}
 		text := left.Name + " (from a Rex terminal closed " + closed + ") stops at " + at(left.StopsAt) + ". Keep it: `devbox awake keep " + left.ID + "`"
@@ -459,9 +471,18 @@ func (g *Gateway) leftovers(report *BusyReport) {
 
 // answerVM tells `devbox sleep` in the VM what became of the sleep it asked for at at (Unix
 // ms), and whether it began. An answer that cannot be given leaves the command to say it had
-// none in time.
-func (g *Gateway) answerVM(at int64, text string, began bool) {
-	answer, err := json.Marshal(map[string]any{"at": at, "text": text, "began": began})
+// none in time. With progress, the answer says the sleep's step, when it began and how long it
+// is expected to take, all in the gateway's clock with its "now" beside them: the VM's clock
+// may be off, and `devbox sleep` counts from the gateway's.
+func (g *Gateway) answerVM(at int64, text string, began bool, progress *SleepProgress) {
+	fields := map[string]any{"at": at, "text": text, "began": began}
+	if progress != nil {
+		fields["step"], fields["step_began"], fields["now"] = progress.Step, progress.StepBegan, g.now().UnixMilli()
+		if progress.ExpectMs > 0 {
+			fields["expect_ms"] = progress.ExpectMs
+		}
+	}
+	answer, err := json.Marshal(fields)
 	if err != nil {
 		return
 	}

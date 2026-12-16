@@ -544,6 +544,15 @@ fn the_owners_keys_are_let_in_once_and_keys_are_listed_added_and_removed() {
             .ends_with("\nssh-ed25519 AAAAdeskFAKEFAKE desk paired 2026-09-21\n")
     );
     assert_eq!(system.owner(keys), Some((0, 997)));
+    // 4K of QA pass 4: the rename's undo is one whole command, naming it again as it was.
+    let kept =
+        devbox_core::kept::read(&system, std::path::Path::new("/var/lib/devbox/changes.jsonl"));
+    let renamed = &kept.last().unwrap().change;
+    assert_eq!(renamed.transition(), "named dev@desk → named desk");
+    assert_eq!(
+        renamed.undo.as_deref(),
+        Some("`devbox ssh keys add 'ssh-ed25519 AAAAdeskFAKEFAKE' --name 'dev@desk'`")
+    );
 
     // What is not a key that is accepted is said to be, and changes nothing.
     let before = system.text(keys).unwrap();
@@ -576,6 +585,26 @@ fn the_owners_keys_are_let_in_once_and_keys_are_listed_added_and_removed() {
         ),
         "{out}"
     );
+    // 4U of QA pass 4: the key is kept with the change, and its undo lets exactly it in again.
+    let kept =
+        devbox_core::kept::read(&system, std::path::Path::new("/var/lib/devbox/changes.jsonl"));
+    let removed = &kept.last().unwrap().change;
+    assert_eq!(
+        removed.undo.as_deref(),
+        Some(
+            r"`devbox ssh keys add 'ssh-ed25519 AAAAlaptopFAKEFAKEFAKE' --name 'Ada'\''s MacBook Pro'`"
+        ),
+        "{out}"
+    );
+    assert_eq!(removed.transition(), "let in, reaching devbox → taken away");
+    let (code, _, _) =
+        ssh(&["keys", "add", "ssh-ed25519 AAAAlaptopFAKEFAKEFAKE", "--name", "Ada's MacBook Pro"]);
+    assert_eq!(code, ExitCode::SUCCESS);
+    assert!(
+        system.text(keys).unwrap().contains("ssh-ed25519 AAAAlaptopFAKEFAKEFAKE Ada's MacBook Pro")
+    );
+    let (code, _, _) = ssh(&["keys", "remove", "Ada's MacBook Pro"]);
+    assert_eq!(code, ExitCode::SUCCESS);
     let (code, _, _) = ssh(&["keys", "remove", "SHA256:serverFAKEFAKE"]);
     assert_eq!(code, ExitCode::SUCCESS);
     let (code, _, err) = ssh(&["keys", "remove", "nobody"]);
@@ -672,6 +701,7 @@ fn the_release_for_a_new_vm_is_the_newest_devbox_release_whatever_else_was_relea
 }
 
 #[test]
+#[allow(clippy::too_many_lines)] // one host, followed through three releases
 fn the_vm_runs_the_release_the_host_runs_and_gets_the_next_one_with_it() {
     let system = dokploy();
     setup::up(&system, &fresh(), &mut Yes).unwrap();
@@ -746,8 +776,30 @@ fn the_vm_runs_the_release_the_host_runs_and_gets_the_next_one_with_it() {
             std::path::Path::new("/usr/local/lib/devbox/current"),
         )
         .unwrap();
-    let asleep = UpOptions { keep_asleep: true, ..UpOptions::default() };
-    let report = setup::up(&system, &asleep, &mut Yes).unwrap();
+    let asleep = UpOptions {
+        keep_asleep: true,
+        command: Some("moi devbox".to_owned()),
+        ..UpOptions::default()
+    };
+    let mut kept = Keeps(Vec::new());
+    let report = setup::up(&system, &asleep, &mut kept).unwrap();
+    // 4K of QA pass 4: the release line has its own before and after, and its undo is a whole
+    // command as the embedder's owner types it.
+    let release = kept
+        .0
+        .iter()
+        .find(|change| change.what.contains("from the gateway when it next wakes"))
+        .unwrap_or_else(|| panic!("{:?}", kept.0));
+    assert_eq!(release.transition(), "v2.1.0 → v2.2.0, when it next wakes");
+    assert_eq!(release.undo.as_deref(), Some("`moi devbox update --release v2.1.0`"));
+    for change in &kept.0 {
+        let undo = change.undo.as_deref().unwrap_or_default();
+        assert!(
+            undo.starts_with("`moi devbox ") || undo.starts_with("none: "),
+            "an undo that is not a whole command, or none and why: {change:?}"
+        );
+        assert!(!undo.contains("`devbox "), "{change:?}");
+    }
     assert_eq!(
         titled(report.plan.steps.as_slice(), "Provision the VM").lines,
         [
@@ -773,4 +825,17 @@ fn the_vm_runs_the_release_the_host_runs_and_gets_the_next_one_with_it() {
     );
     let again = setup::up(&system, &asleep, &mut Yes).unwrap();
     assert_eq!(again.outcome, Outcome::Unchanged, "{}", render::human(&again));
+}
+
+/// Says yes, and keeps every change it is told of.
+struct Keeps(Vec<devbox_core::talk::Change>);
+
+impl devbox_core::setup::Confirm for Keeps {
+    fn confirm(&mut self, _plan: &devbox_core::setup::Plan) -> bool {
+        true
+    }
+
+    fn changed(&mut self, change: devbox_core::talk::Change) {
+        self.0.push(change);
+    }
 }

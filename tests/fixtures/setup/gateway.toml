@@ -8,9 +8,6 @@ version = 1
 host = "code.example.com"
 listen = "172.18.0.1:8080"
 
-[ntfy]
-wake = "rex"
-
 [sleep]
 activity_bytes_per_min = 4096
 idle = "5m"

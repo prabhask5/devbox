@@ -854,7 +854,10 @@ fn an_agent_without_hooks_that_reads_its_stream_is_at_work() {
         let found = busy_at(&system, 3600 + at);
         let claude = &found["programs"][0];
         assert_eq!(claude["state"], "working", "at {at}: {found}");
-        assert_eq!(claude["why"], "it receives its model's stream: 4.1 KB since the last look");
+        // From the second look that reads it: one look is what an idle client's refresh reads.
+        if at >= 120 {
+            assert_eq!(claude["why"], "it receives its model's stream: 4.1 KB since the last look");
+        }
     }
     // Its stream ends, and nothing else moves: after the idle period it waits.
     let found = busy_at(&system, 3600 + 1200 + 900);
@@ -929,7 +932,7 @@ pts/5
   2100-21000       postgres · 56m 30s · 200 MB
                    ~/code/feed
 
-End one: devbox awake stop <id>. All but agents: devbox awake stop --leftovers
+End one: `devbox awake stop` with its id, as in `devbox awake stop 1100-11000`. All but agents: `devbox awake stop --leftovers`
 "
     );
     assert_eq!(
@@ -1067,21 +1070,50 @@ fn devbox_sleep_in_the_vm_asks_the_gateway_through_busy() {
     assert_eq!(request["v"], 1, "{found}");
     assert_eq!(request["force"], true);
     assert_eq!(request["if_idle"], false);
-    // The gateway, poked, answers the request it read: what it says is printed at once.
+    // The gateway, poked, answers the request it read: what it says is printed at once. Then
+    // the command follows the sleep (4AE of QA pass 4: it sat silent, and looked hung): the save
+    // is said, with what happens to this connection, until the VM freezes. It wakes an hour
+    // later, and the command says so.
     let gateway_state = state.clone();
+    let looks = std::sync::Arc::new(std::sync::atomic::AtomicU32::new(0));
     system.meanwhile(move |system| {
-        let Some(request) = system.text(&format!("{gateway_state}/sleep-request.json")) else { return };
-        let at = serde_json::from_str::<serde_json::Value>(&request).unwrap()["at"].clone();
-        let answer = serde_json::json!({"at": at, "text": "The gateway began the sleep at 21:40:12 UTC: its maintenance first when it is due, then this terminal freezes.", "began": true});
-        system.put(&format!("{gateway_state}/gateway-answer.json"), format!("{answer}\n"));
+        let request = system.text(&format!("{gateway_state}/sleep-request.json"));
+        let answer_file = format!("{gateway_state}/gateway-answer.json");
+        if request.is_none() && looks.load(std::sync::atomic::Ordering::SeqCst) == 0 {
+            return; // not asked yet
+        }
+        let n = looks.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        if n == 0 {
+            let request = request.expect("the request is there until it is answered");
+            let at = serde_json::from_str::<serde_json::Value>(&request).unwrap()["at"].clone();
+            let answer = serde_json::json!({"at": at, "text": "The gateway began the sleep at 16:40 EST: its maintenance first when it is due, then its memory is saved, and this terminal freezes.", "began": true, "step": "maintenance", "step_began": 1000, "now": 1000});
+            system.put(&answer_file, format!("{answer}\n"));
+        } else if n == 5 {
+            let mut answer: serde_json::Value = serde_json::from_str(&system.text(&answer_file).unwrap()).unwrap();
+            answer["text"] = "Saving its memory now: saving its memory, 0s of about 1m 30s.".into();
+            answer["step"] = "saving".into();
+            answer["expect_ms"] = 90_000.into();
+            system.put(&answer_file, format!("{answer}\n"));
+        } else if n == 10 {
+            system.set_now(system.now() + std::time::Duration::from_secs(3600)); // frozen, then woken
+        }
     });
-    let began = system.monotonic();
-    let (code, out, _) = sleep(&["--yes"]);
-    assert_eq!(code, ExitCode::SUCCESS, "{out}");
-    assert!(out.ends_with("\nThe gateway began the sleep at 21:40:12 UTC: its maintenance first when it is due, then this terminal freezes.\n"), "{out}");
+    let (code, out, err) = sleep(&["--yes"]);
+    assert_eq!(
+        code,
+        ExitCode::SUCCESS,
+        "{out}{err}{:?}",
+        system.text(&format!("{state}/gateway-answer.json"))
+    );
+    assert!(out.contains("\nThe gateway began the sleep at 16:40 EST: its maintenance first when it is due, then its memory is saved, and this terminal freezes.\nSaving its memory now: saving its memory, 0s of about 1m 30s.\nAsleep once its memory is saved: this connection closes then, and the devbox wakes when you connect again.\n"), "{out}");
     assert!(
-        system.monotonic().saturating_sub(began) < std::time::Duration::from_secs(1),
-        "answered at once"
+        out.ends_with("Awake again: it slept for 1h 0m.\n")
+            || out.contains("\nAwake again: it slept for 1h"),
+        "{out}"
+    );
+    assert!(
+        system.text(&format!("{state}/sleep-request.json")).is_none(),
+        "the request is gone once answered: it is for this time awake"
     );
 
     // A request is for now: after five minutes the gateway is not handed it.
@@ -1221,7 +1253,7 @@ fn a_closed_terminals_lone_container_stops_after_a_day_and_can_be_kept() {
 
     system.set_now(UNIX_EPOCH + Duration::from_secs(now + 23 * 3600));
     let out = clean(&system);
-    assert!(out.contains("stopped container qa-leftover (from a Rex terminal closed at"), "{out}");
+    assert!(out.contains("container qa-leftover stopped (from a Rex terminal closed at"), "{out}");
     assert_eq!(stops(&system), ["stop qa-leftover"]);
 
     let system = setup(now);
@@ -1264,7 +1296,7 @@ fn a_closed_terminals_leftover_stops_after_a_day() {
     system.set_now(UNIX_EPOCH + Duration::from_secs(now + 3600));
     let out = clean(&system);
     assert!(
-        out.contains("stopped node qa-session (from a Rex terminal closed at yesterday 14:46 UTC)"),
+        out.contains("node qa-session stopped (from a Rex terminal closed at yesterday 14:46 UTC)"),
         "{out}"
     );
     assert_eq!(killed(&system)[0], "-TERM 3000");
@@ -1513,7 +1545,10 @@ fn a_closed_terminals_container_is_named_and_can_stop_now() {
         })
     });
     let said = "node qa-session and its container atlas-db-1 (from a Rex terminal closed at 12:46 UTC) stops at tomorrow 12:46 UTC; `devbox awake keep 3000-30000` keeps it";
-    assert!(clean(&system).contains(said), "{}", clean(&system));
+    let out = clean(&system);
+    assert!(out.contains(said), "{out}");
+    // 6b of QA pass 4: what still runs is named once, by the line above.
+    assert!(!out.contains("devbox awake names it"), "{out}");
     let (_, out) = awake(&system, &[]);
     assert!(out.contains(&format!("Left by closed terminals:\n  {said}\n")), "{out}");
 
@@ -1529,8 +1564,183 @@ fn a_closed_terminals_container_is_named_and_can_stop_now() {
     );
     assert_eq!(killed(&system)[0], "-TERM 3000");
     assert!(
-        String::from_utf8(out)
-            .unwrap()
-            .starts_with("stopped node qa-session and its container atlas-db-1")
+        String::from_utf8(out).unwrap().starts_with(
+            "node qa-session and its container atlas-db-1 stopped (from a Rex terminal"
+        )
+    );
+}
+
+/// An agent without hooks that an idle client's reads never keep at work (4AB of QA pass 4):
+/// 1.2 KB a look, and a refresh of 200 KB every fourth, as an idle Codex 0.178 read in the VM.
+#[test]
+fn an_idle_clients_reads_never_keep_an_agent_without_hooks_at_work() {
+    let system = vm();
+    agent(&system, &[], &[]);
+    let mut read = 1000;
+    io(&system, 1100, read, 0);
+    let _ = busy_at(&system, 3600);
+    let mut found = Value::Null;
+    for look in 1..=40 {
+        read += if look % 4 == 0 { 200_000 } else { 1_200 };
+        io(&system, 1100, read, 0);
+        found = busy_at(&system, 3600 + look * 30);
+        let why = found["programs"][0]["why"].as_str().unwrap_or_default().to_owned();
+        assert!(!why.contains("model's stream"), "look {look}: {found}");
+    }
+    assert_eq!(found["programs"][0]["state"], "waiting", "{found}");
+    assert_eq!(found["busy"], false, "{found}");
+}
+
+/// Codex 0.178 as recorded in the VM on 2026-12-15 (4AB of QA pass 4): one `app-server` daemon
+/// (pid 3489993) serves every Codex session. Its `pid-update-loop` (3482323) is a child of the
+/// user's service manager (867), and both were started at 00:55 from a terminal long closed,
+/// before the Codex on pts/4 (3518934, 02:21). The hooks run from the daemon.
+fn codex_0_178(system: &FakeSystem) {
+    process(system, 867, "systemd", 867, 0, -1);
+    in_rex(
+        system,
+        "terminal-1",
+        3_482_323,
+        &["codex", "app-server", "daemon", "pid-update-loop"],
+        "codex",
+        867,
+        (3_482_323, 3_482_323),
+        (0, -1),
+    );
+    in_rex(
+        system,
+        "terminal-1",
+        3_489_993,
+        &["codex", "app-server", "--listen", "unix://", "--managed-daemon"],
+        "codex",
+        867,
+        (3_489_993, 3_489_993),
+        (0, -1),
+    );
+    codex_on(system, 4, 3_518_900, 3_518_934, "/home/dev/code/moi");
+    system.set_now(UNIX_EPOCH + Duration::from_secs(1_000_000));
+}
+
+/// A Codex on `pts/<n>`, in `cwd`, under a Rex shell.
+fn codex_on(system: &FakeSystem, n: u32, shell: u32, pid: u32, cwd: &str) {
+    rex_shell(system, n, shell, pid);
+    let terminal = format!("terminal-{n}");
+    let codex = "/home/dev/.npm-global/lib/node_modules/@openai/codex/vendor/x86_64-unknown-linux-musl/codex/codex";
+    in_rex(
+        system,
+        &terminal,
+        pid,
+        &[codex],
+        "codex",
+        shell,
+        (pid, shell),
+        (pts(n), i64::from(pid)),
+    );
+    let link = format!("/proc/{pid}/cwd");
+    system.remove_file(Path::new(&link)).unwrap();
+    system.symlink(Path::new(cwd), Path::new(&link)).unwrap();
+}
+
+/// Codex's hook, run by its daemon (pid 3489993), for the session `session` in `cwd`.
+fn daemon_hook(system: &FakeSystem, what: &str, session: &str, cwd: &str) {
+    in_rex(
+        system,
+        "terminal-1",
+        3_490_001,
+        &["sh", "-c", "devbox"],
+        "sh",
+        3_489_993,
+        (3_489_993, 3_489_993),
+        (0, -1),
+    );
+    in_rex(
+        system,
+        "terminal-1",
+        3_490_002,
+        &["devbox"],
+        "devbox",
+        3_490_001,
+        (3_489_993, 3_489_993),
+        (0, -1),
+    );
+    let _ = system.remove_file(Path::new("/proc/self"));
+    system.symlink(Path::new("3490002"), Path::new("/proc/self")).unwrap();
+    system.set_stdin(
+        serde_json::json!({"session_id": session, "cwd": cwd, "hook_event_name": "Stop"})
+            .to_string(),
+    );
+    let (mut out, mut err) = (Vec::new(), Vec::new());
+    let code = devbox_cli::run_on(
+        system,
+        ["devbox", "session", "hook", "codex", what],
+        &mut out,
+        &mut err,
+    );
+    assert_eq!(code, ExitCode::SUCCESS, "{}", String::from_utf8_lossy(&err));
+    for pid in [3_490_001, 3_490_002] {
+        ended(system, pid);
+    }
+    let _ = system.remove_file(Path::new("/proc/self"));
+}
+
+/// 4AB of QA pass 4: an idle Codex was "at work: it receives its model's stream" for ever. Its
+/// daemon, which is no terminal's, wrote "waiting" under its own pid, which no Codex on a
+/// terminal read; so reads of 1.2 KB a look, and 200 KB now and then, kept the VM awake. Now the
+/// daemon's word is the only Codex session's, reads with hooks are never work, and the VM sleeps.
+#[test]
+fn an_idle_codex_whose_daemon_says_it_waits_lets_the_vm_sleep() {
+    let system = vm();
+    codex_0_178(&system);
+    let mut read = 1_000;
+    for pid in [3_518_934, 3_489_993] {
+        io(&system, pid, read, 0);
+    }
+    let _ = busy_at(&system, 3600);
+    system.put("/proc/uptime", "3610.00 1.00\n");
+    daemon_hook(&system, "waiting", "019b2a6e-FAKE-7a51-9c3e-5e0d2f4b8a10", "/home/dev/code/moi");
+    for look in 1..=12 {
+        read += if look % 4 == 0 { 206_000 } else { 1_200 };
+        io(&system, 3_518_934, read, 0);
+        let found = busy_at(&system, 3610 + look * 30);
+        let codex: Vec<&Value> =
+            found["programs"].as_array().unwrap().iter().filter(|p| p["agent"] == true).collect();
+        assert_eq!(codex.len(), 1, "one Codex: {found}");
+        assert_eq!(codex[0]["pid"], 3_518_934, "{found}");
+        assert_eq!(codex[0]["state"], "waiting", "look {look}: {found}");
+        assert_eq!(codex[0]["why"], "Codex says it waits for you", "{found}");
+        assert_eq!(found["busy"], false, "look {look}: {found}");
+    }
+    // It works again: the daemon says so, and it is at work until it says it waits.
+    daemon_hook(&system, "working", "019b2a6e-FAKE-7a51-9c3e-5e0d2f4b8a10", "/home/dev/code/moi");
+    let found = busy_at(&system, 4000);
+    assert_eq!(found["busy"], true, "{found}");
+}
+
+/// 4AB of QA pass 4: with two Codex sessions, one daemon runs the hooks of both; each session's
+/// word goes to the Codex that runs where it said, never to the other.
+#[test]
+fn two_codex_sessions_each_get_their_own_word() {
+    let system = vm();
+    codex_0_178(&system);
+    codex_on(&system, 6, 3_600_100, 3_600_134, "/home/dev/code/feed");
+    let _ = busy_at(&system, 3600);
+    system.put("/proc/uptime", "3610.00 1.00\n");
+    daemon_hook(&system, "working", "019b2a6e-FAKE-0000-0000-00000000000a", "/home/dev/code/moi");
+    daemon_hook(&system, "waiting", "019b2a6e-FAKE-0000-0000-00000000000b", "/home/dev/code/feed");
+    let said = format!("{HOME}/.local/state/devbox/agents-said");
+    assert_eq!(system.read_dir(Path::new(&said)).unwrap().len(), 2, "a file a session");
+    let found = busy_at(&system, 3640);
+    let state =
+        |pid: u32| {
+            found["programs"].as_array().unwrap().iter().find(|p| p["pid"] == pid).map_or_else(
+                || panic!("no {pid}: {found}"),
+                |p| (p["state"].clone(), p["why"].clone()),
+            )
+        };
+    assert_eq!(state(3_518_934).0, "working", "{found}");
+    assert_eq!(
+        state(3_600_134),
+        (serde_json::json!("waiting"), serde_json::json!("Codex says it waits for you")),
+        "{found}"
     );
 }

@@ -73,6 +73,10 @@ type fakeVM struct {
 	codeHandler http.Handler
 }
 
+// People read the gateway's times in the host's zone, never UTC (QA pass 4, sweep 1): the tests
+// run in a zone of their own, so that a time printed in UTC shows.
+func init() { time.Local = time.FixedZone("EST", -5*60*60) }
+
 func (vm *fakeVM) running() bool {
 	status, _ := vm.incus.Instance("devbox")
 	return status == "Running"
@@ -114,6 +118,11 @@ func newFakeVM(t testing.TB, incus *incusfake.Server) *fakeVM {
 	code := http.NewServeMux()
 	code.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { fmt.Fprint(w, `{"status":"alive"}`) })
 	code.HandleFunc("GET /{$}", func(w http.ResponseWriter, _ *http.Request) { fmt.Fprint(w, "<html>code-server</html>") })
+	// A page like code-server's workbench, with a head the gateway adds its script to.
+	code.HandleFunc("GET /workbench", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		fmt.Fprint(w, "<!doctype html><html><head><title>code-server</title></head><body>workbench</body></html>")
+	})
 	code.HandleFunc("/headers", func(w http.ResponseWriter, r *http.Request) {
 		headers := map[string][]string{"Host": {r.Host}}
 		for name, values := range r.Header {

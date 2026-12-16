@@ -12,7 +12,6 @@ import (
 	"path/filepath"
 	"time"
 
-	"github.com/prabhask5/devbox/internal/config"
 	"github.com/prabhask5/devbox/internal/incus"
 )
 
@@ -34,8 +33,6 @@ type wakeRun struct {
 	sync        *SyncState
 	known       bool // Incus said what kind of wake it is, which the estimate depends on
 	fellBack    bool // the restore failed and the VM was booted fresh instead
-	announced   bool // its notification went to the owner's phone
-	cleared     bool // and was taken back, because Rex answered
 	sshAfter    int  // ms from the VM's start to its SSH server answering, as the first SSH login saw it; 0 before
 }
 
@@ -124,12 +121,6 @@ func (g *Gateway) runWake(reason, cause string, maintaining <-chan struct{}) {
 		}
 		if err != nil {
 			w.err = err.Error()
-			// The phone that waits for a wake that failed before its notification hears why.
-			s := g.settings()
-			w.announced = w.announced || g.announceNext || !w.known && s != nil && s.host.Ntfy.Wake == config.NotifyAll
-		}
-		g.announceNext = false
-		if err != nil {
 			return
 		}
 		w.done = true
@@ -154,7 +145,6 @@ func (g *Gateway) runWake(reason, cause string, maintaining <-chan struct{}) {
 	g.requestPoll()
 	if err != nil {
 		g.log.Warn("wake failed", "error", err)
-		g.wakeAnnounced(w, err.Error())
 		return
 	}
 	note(fmt.Sprintf("Ready in %.1fs", g.now().Sub(w.requestedAt).Seconds()))
@@ -215,10 +205,6 @@ func (g *Gateway) wakeSteps(ctx context.Context, w *wakeRun, note func(string), 
 			w.kind = WakeCold
 		}
 		w.eta, w.known = estimate(g.history, w.kind), true
-		if g.announceNext || s.host.Ntfy.Wake == config.NotifyAll {
-			g.announceLocked(s, w)
-		}
-		g.announceNext = false
 	})
 	note(map[WakeKind]string{
 		WakeRestore: "Restoring the VM from its saved memory",
@@ -251,8 +237,7 @@ func (g *Gateway) wakeSteps(ctx context.Context, w *wakeRun, note func(string), 
 	}
 	note("VM is running")
 
-	// Rex before code-server: the Rex app, and taking back the wake's notification, wait for
-	// nothing else.
+	// Rex before code-server: the Rex app waits for nothing else.
 	rexErr := phase(StepRex, func() error {
 		if g.waitFor(ctx, g.t.RexTimeout, g.t.Probe, func() bool { return g.rexAnswers(ctx) }) {
 			return nil
@@ -264,7 +249,6 @@ func (g *Gateway) wakeSteps(ctx context.Context, w *wakeRun, note func(string), 
 	g.releaseHeld()
 	if rexErr == nil && w.finished(StepRex) && !g.skipped(w, StepRex) {
 		note("Rex is up")
-		g.wakeAnnounced(w, "")
 	} else {
 		note(fmt.Sprintf("Rex did not answer within %s; going on without it", g.t.RexTimeout))
 	}

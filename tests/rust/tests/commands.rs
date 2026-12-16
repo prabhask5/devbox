@@ -505,3 +505,108 @@ fn the_host_commands_an_embedder_lists_are_devboxs_own() {
         assert_eq!(flags, command.flags, "{}: {own}", command.name);
     }
 }
+
+/// 4N of QA pass 4: what devbox keeps on the host before it removes or replaces something (the
+/// release before the one in use, the snapshot `up` took of the VM) is listed with its size, its
+/// date and the undo that needs it, and `archive clean` removes it for good once `delete` is
+/// typed: a dry run removes nothing, `--older-than` only what is older, every removal is a change
+/// whose undo says what stops working. Never an instance it did not make.
+#[test]
+fn the_hosts_archive_is_listed_and_emptied_once_delete_is_typed() {
+    use devbox_core::system::System as _;
+    let system = dokploy();
+    setup::up(&system, &fresh(), &mut Yes).unwrap();
+    let releases = "/usr/local/lib/devbox/releases";
+    system.put(&format!("{releases}/v2.30.0/devbox"), "FAKE");
+    system.put(&format!("{releases}/v2.31.0/devbox"), "FAKE");
+    let _ = system.remove_file(std::path::Path::new("/usr/local/lib/devbox/current"));
+    system
+        .symlink(
+            std::path::Path::new("releases/v2.31.0"),
+            std::path::Path::new("/usr/local/lib/devbox/current"),
+        )
+        .unwrap();
+    system.incus(|incus| {
+        let vm = incus.instances.get_mut("devbox").unwrap();
+        vm.snapshots.insert(
+            "devbox-before-up-20260901-100000".to_owned(),
+            ("2026-09-01T10:00:00Z".to_owned(), 3 * 1024 * 1024 * 1024),
+        );
+        vm.snapshots.insert("owners-own".to_owned(), ("2026-09-01T10:00:00Z".to_owned(), 1));
+    });
+    system.program("du", |c: &devbox_core::system::Command| {
+        c.args.first().is_some_and(|a| a == "-sb").then(|| Output {
+            code: Some(0),
+            stdout: b"52428800	.
+"
+            .to_vec(),
+            ..Output::default()
+        })
+    });
+    system.program("stat", |_: &devbox_core::system::Command| {
+        Some(Output { code: Some(0), stdout: b"1789000000\n".to_vec(), ..Output::default() })
+    });
+    system.prints("rm", "");
+
+    let (code, out, err) = devbox(&system, &["archive"]);
+    assert_eq!(code, ExitCode::SUCCESS, "{err}");
+    for said in [
+        "The archive holds 3.0 GiB in 2 things:",
+        "/usr/local/lib/devbox/releases/v2.30.0 (50 MiB, ",
+        "needed by `devbox update --release v2.30.0` going back at once: without it, it downloads v2.30.0 again",
+        "devbox/devbox-before-up-20260901-100000 (3.0 GiB, ",
+        "needed by going back to the VM as it was then: `incus snapshot restore devbox devbox-before-up-20260901-100000`",
+    ] {
+        assert!(out.contains(said), "{said:?} is not in:\n{out}");
+    }
+    assert!(!out.contains("v2.31.0"), "the release in use is not archived: {out}");
+    assert!(!out.contains("owners-own"), "a snapshot devbox did not take is not its: {out}");
+    let (_, status, _) = devbox(&system, &["status"]);
+    assert!(
+        status.contains("  Archive     3.0 GiB in 2 things (`devbox archive` lists them, `devbox archive clean` empties it)"),
+        "{status}"
+    );
+
+    // A dry run, and one of what is older than a year: nothing goes.
+    let (_, out, _) = devbox(&system, &["archive", "clean", "--dry-run"]);
+    assert!(out.starts_with("Would remove from the archive, 3.0 GiB:\n"), "{out}");
+    assert!(out.ends_with("Nothing removed: a dry run.\n"), "{out}");
+    let (_, out, _) = devbox(&system, &["archive", "clean", "--older-than", "52w"]);
+    assert_eq!(out, "Nothing in the archive kept more than 52 weeks ago: nothing to remove.\n");
+    let (code, _, err) = devbox(&system, &["archive", "clean", "--older-than", "soon"]);
+    assert_ne!(code, ExitCode::SUCCESS);
+    assert!(
+        err.contains("soon is not an age: a number of hours, days or weeks, as 12h, 30d or 2w"),
+        "{err}"
+    );
+    let removed = |system: &FakeSystem| system.ran().iter().filter(|c| c.program == "rm").count();
+    assert_eq!(removed(&system), 0);
+    assert_eq!(system.incus(|incus| incus.instances["devbox"].snapshots.len()), 2);
+
+    // Through moi: a word that is not delete is said and asked again; delete removes each.
+    let person = Person::answering(&["remove", "delete"]);
+    let ask = |question: &str, secret: bool| person.ask(question, secret);
+    let terminal = devbox_core::talk::Answers::new(&ask);
+    let front = Front { system: &system, program: "moi devbox", terminal: &terminal };
+    let mut out = Vec::new();
+    let asked = devbox_core::archive::Clean { older_than: None, dry_run: false };
+    let done = commands::archive(&front, commands::Archive::Clean(asked), false, &mut out).unwrap();
+    assert!(done.changed);
+    let out = String::from_utf8(out).unwrap();
+    assert!(out.contains("you typed remove, not delete: nothing is removed yet"), "{out}");
+    assert!(out.contains("`moi devbox update --release v2.30.0`"), "{out}");
+    assert!(out.ends_with("✓ removed 2 of 2 from the archive, freeing 3.0 GiB\n"), "{out}");
+    assert!(person.asked.borrow()[0].contains("Type delete to remove them"));
+    assert_eq!(removed(&system), 1);
+    let left: Vec<String> =
+        system.incus(|incus| incus.instances["devbox"].snapshots.keys().cloned().collect());
+    assert_eq!(left, ["owners-own"]);
+    let changes = devbox_core::talk::Terminal::changes(&terminal).since(0);
+    assert_eq!(changes.len(), 2, "{changes:?}");
+    assert!(changes.iter().all(|change| {
+        change
+            .undo
+            .as_deref()
+            .is_some_and(|undo| undo.starts_with("none: removed for good; this no longer works: "))
+    }));
+}

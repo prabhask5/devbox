@@ -13,5 +13,3 @@ wake_timeout = "3 minutes"
 [sleep]
 mode = "hibernate"
 activity_bytes_per_min = -1
-[ntfy]
-wake = "sometimes"

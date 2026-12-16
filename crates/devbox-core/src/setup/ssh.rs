@@ -36,6 +36,10 @@ pub struct SshKey {
     pub last_used: Option<i64>,
     /// Where it may go: `devbox` (the VM), `server` (this server's shell, as `host@`), or both.
     pub reaches: Vec<String>,
+    /// The public key itself (`ssh-ed25519 AAAA…`), not a secret: a removal keeps it, so that
+    /// its undo lets exactly this key in again. Not in `--json`.
+    #[serde(skip)]
+    pub key: String,
 }
 
 /// The keys that are let in.
@@ -47,6 +51,9 @@ pub struct SshKeysReport {
     pub host: String,
     /// The keys, in the order of the file.
     pub keys: Vec<SshKey>,
+    /// The host's time zone, which "last used" is shown in; not in `--json`.
+    #[serde(skip)]
+    pub zone: crate::zone::Zone,
 }
 
 /// A key that was added or removed.
@@ -58,6 +65,9 @@ pub struct SshKeyChange {
     pub change: String,
     /// The keys it was done to.
     pub keys: Vec<SshKey>,
+    /// For a rename, the name before, for its undo. Not in `--json`.
+    #[serde(skip)]
+    pub was: Option<String>,
 }
 
 /// How the SSH server of this devbox stands.
@@ -275,6 +285,7 @@ fn listed(system: &dyn System, paths: &Paths, lines: &[Line]) -> Vec<SshKey> {
                 paired: line.paired.clone(),
                 last_used,
                 reaches,
+                key: line.key.clone(),
             }
         })
         .collect()
@@ -316,7 +327,12 @@ pub fn keys(system: &dyn System, options: &SshOptions) -> Result<SshKeysReport, 
             all.push(line);
         }
     }
-    Ok(SshKeysReport { v: 1, host, keys: listed(system, &options.paths, &all) })
+    Ok(SshKeysReport {
+        v: 1,
+        host,
+        keys: listed(system, &options.paths, &all),
+        zone: crate::zone::Zone::load(system),
+    })
 }
 
 /// `devbox ssh keys --host`: the keys that may reach the host's shell, as `host@<SSH host>`.
@@ -326,7 +342,12 @@ pub fn keys(system: &dyn System, options: &SshOptions) -> Result<SshKeysReport, 
 /// When the host is not set up.
 pub fn host_keys(system: &dyn System, options: &SshOptions) -> Result<SshKeysReport, SetupError> {
     let (_, host) = ssh_host(system, &options.paths)?;
-    Ok(SshKeysReport { v: 1, host, keys: host_keys_listed(system, &options.paths) })
+    Ok(SshKeysReport {
+        v: 1,
+        host,
+        keys: host_keys_listed(system, &options.paths),
+        zone: crate::zone::Zone::load(system),
+    })
 }
 
 /// The keys that may reach the host's shell.
@@ -522,9 +543,10 @@ fn add_to(
         Some(known) if !rename => known.as_str(),
         _ => name,
     };
+    let mut was = None;
     let change = if let Some(existing) = all.iter_mut().find(|line| line.key == key) {
         if rename && existing.name != name {
-            name.clone_into(&mut existing.name);
+            was = Some(std::mem::replace(&mut existing.name, name.to_owned()));
             "renamed"
         } else {
             "there"
@@ -535,7 +557,7 @@ fn add_to(
     };
     store(system, &path, &all)?;
     let changed: Vec<Line> = all.into_iter().filter(|line| line.key == key).collect();
-    Ok(SshKeyChange { v: 1, change: change.to_owned(), keys: listed(system, paths, &changed) })
+    Ok(SshKeyChange { v: 1, change: change.to_owned(), keys: listed(system, paths, &changed), was })
 }
 
 /// `devbox ssh keys remove`: takes a key away, by its name or its fingerprint. The gateway
@@ -608,7 +630,7 @@ pub fn remove_from_lists(
             "no key is named {which} or has that fingerprint: `devbox ssh keys` lists them."
         ));
     }
-    Ok(SshKeyChange { v: 1, change: "removed".to_owned(), keys: removed })
+    Ok(SshKeyChange { v: 1, change: "removed".to_owned(), keys: removed, was: None })
 }
 
 fn remove_from(
@@ -635,7 +657,7 @@ fn remove_from(
         ));
     }
     store(system, &path, &kept)?;
-    Ok(SshKeyChange { v: 1, change: "removed".to_owned(), keys: removed })
+    Ok(SshKeyChange { v: 1, change: "removed".to_owned(), keys: removed, was: None })
 }
 
 /// `devbox ssh status`: the SSH host, the gateway's host key, whether the VM lets the gateway
@@ -699,14 +721,15 @@ const fn could_be() -> bool {
 }
 
 impl Ban {
-    /// "203.0.113.7 until 18:38 UTC, after 5 logins that failed: not a key of the host shell",
-    /// and that it is the house's when it is.
+    /// "203.0.113.7 until 13:38 EST, after 5 logins that failed: not a key of the host shell",
+    /// in the host's zone, and that it is the house's when it is.
     #[must_use]
-    pub fn sentence(&self) -> String {
-        let at = time::civil(self.until / 1000);
+    pub fn sentence(&self, zone: &crate::zone::Zone) -> String {
         let mut text = format!(
-            "{} until {:02}:{:02} UTC, after {}",
-            self.address, at.hour, at.minute, self.after
+            "{} until {}, after {}",
+            self.address,
+            zone.clock(self.until / 1000),
+            self.after
         );
         if self.house {
             text.push_str(" (the house's own address: every device at home is shut out)");
@@ -739,6 +762,9 @@ pub struct UnbanReport {
     pub was: Option<Ban>,
     /// The gateway lifted it, and said so.
     pub lifted: bool,
+    /// The host's time zone, which the ban's end is shown in; not in `--json`.
+    #[serde(skip)]
+    pub zone: crate::zone::Zone,
 }
 
 /// How long `devbox ssh unban` waits for the gateway to say the ban is gone: it reads its files
@@ -792,7 +818,7 @@ pub fn unban(
             }
         }
     }
-    Ok(UnbanReport { v: 1, address, was, lifted })
+    Ok(UnbanReport { v: 1, address, was, lifted, zone: crate::zone::Zone::load(system) })
 }
 
 /// What `devbox ssh unban` did, in a sentence.
@@ -800,11 +826,11 @@ pub(crate) fn render_unban(report: &UnbanReport, program: &str) -> String {
     match (&report.was, report.lifted) {
         (None, _) => format!("{} is not banned: nothing to lift.\n", report.address),
         (Some(ban), true) => {
-            format!("Lifted the ban on {}. It may connect again.\n", ban.sentence())
+            format!("Lifted the ban on {}. It may connect again.\n", ban.sentence(&report.zone))
         }
         (Some(ban), false) => format!(
             "Asked the gateway to lift the ban on {}; it has not said it did. Is it running? `{program} status` says.\n",
-            ban.sentence()
+            ban.sentence(&report.zone)
         ),
     }
 }
@@ -833,7 +859,8 @@ pub(crate) fn render_keys(report: &SshKeysReport) -> String {
         "NAME", "TYPE", "FINGERPRINT", "REACHES", "PAIRED"
     );
     for key in &report.keys {
-        let used = key.last_used.map_or_else(|| "never".to_owned(), |at| time::rfc3339(at / 1000));
+        let used =
+            key.last_used.map_or_else(|| "never".to_owned(), |at| report.zone.stamp(at / 1000));
         let _ = writeln!(
             out,
             "{:<width$}  {:<7}  {:<50}  {:<7}  {:<10}  {used}",
@@ -927,6 +954,8 @@ pub struct SshConnectReport {
     pub host_key: String,
     /// The block to paste.
     pub script: String,
+    /// The block that undoes it: what the first one added, and nothing else.
+    pub undo: String,
 }
 
 /// A name that goes into an SSH configuration and a shell unquoted: letters, digits, `.`, `_`,
@@ -993,6 +1022,28 @@ pub fn connect_block(name: &str, host: &str, port: u16, user: &str, host_key: &s
     )
 }
 
+/// The block that undoes [`connect_block`] on the computer (4U of QA pass 4: the undo was steps
+/// to do by hand): it takes the `Host <name>` block out of `~/.ssh/config` and deletes
+/// `~/.ssh/known_hosts_<name>`, nothing else, and says what it did. Run again, it changes
+/// nothing.
+#[must_use]
+pub fn connect_undo_block(name: &str) -> String {
+    let known = format!("~/.ssh/known_hosts_{name}");
+    let (begin, end) = (format!("# >>> devbox {name}"), format!("# <<< devbox {name}"));
+    format!(
+        "sh <<'DEVBOX'\n\
+         set -e\n\
+         if [ -f ~/.ssh/config ] && grep -qx '{begin}' ~/.ssh/config; then\n\
+         \x20 sed '/^{begin}$/,/^{end}$/d' ~/.ssh/config > ~/.ssh/config.devbox-new\n\
+         \x20 cat ~/.ssh/config.devbox-new > ~/.ssh/config && rm ~/.ssh/config.devbox-new\n\
+         \x20 echo 'took the Host {name} block out of ~/.ssh/config'\n\
+         fi\n\
+         if [ -e {known} ]; then rm {known} && echo 'deleted {known}'; fi\n\
+         echo 'ssh {name} is undone on this computer'\n\
+         DEVBOX\n"
+    )
+}
+
 /// `devbox ssh connect`: the block for a computer, with the gateway's host key. `port` is the
 /// one the router forwards to the gateway (22 when not given).
 ///
@@ -1020,7 +1071,8 @@ pub fn connect(
     let host_key = gateway_host_key(system, paths)?;
     let port = port.unwrap_or(22);
     let script = connect_block(&name, &host, port, &user, &host_key);
-    Ok(SshConnectReport { v: 1, name, host, port, user, host_key, script })
+    let undo = connect_undo_block(&name);
+    Ok(SshConnectReport { v: 1, name, host, port, user, host_key, script, undo })
 }
 
 /// The gateway's SSH host key, `type base64`: what a device pins.
@@ -1059,9 +1111,14 @@ pub(crate) fn render_connect(report: &SshConnectReport) -> String {
         "Open a terminal and paste the block below. It pins the gateway's host key in {known}, puts a `Host {name}` block at the top of ~/.ssh/config (copied to ~/.ssh/config.before-devbox first) and tries it. Pasting it again changes nothing."
     ))
     .step(format!(
-        "To undo it: delete the block between `# >>> devbox {name}` and `# <<< devbox {name}` in ~/.ssh/config, and {known}."
+        "To undo it, paste the second block on that computer: it takes out the `Host {name}` block and {known}, and nothing else."
     ));
-    format!("{}\n{}", steps.render(crate::talk::width()).trim_start_matches('\n'), report.script)
+    format!(
+        "{}\n{}\nTo undo it:\n\n{}",
+        steps.render(crate::talk::width()).trim_start_matches('\n'),
+        report.script,
+        report.undo
+    )
 }
 
 /// How long a pairing link works.

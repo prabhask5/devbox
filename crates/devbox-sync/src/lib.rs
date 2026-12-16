@@ -318,10 +318,13 @@ fn missing(system: &dyn System, options: &Options, have: &[String]) -> Missing {
     keep_rate(system, &options.state_dir, left);
     if let Some(left) = left.filter(|left| left.remaining < KEEP_REQUESTS) {
         let (detail, why) = if left.remaining == 0 {
-            let why = format!("couldn't check: {}", left.sentence());
+            let why = format!(
+                "couldn't check: {}",
+                left.sentence(&devbox_core::zone::Zone::load(system))
+            );
             (why.clone(), why)
         } else {
-            let why = left.sentence();
+            let why = left.sentence(&devbox_core::zone::Zone::load(system));
             (format!("not looked at: {why}; new repositories are looked for again after that"), why)
         };
         found.problem =
@@ -348,7 +351,10 @@ fn missing(system: &dyn System, options: &Options, have: &[String]) -> Missing {
             let left = devbox_core::github::rate_limit(system, api, &token);
             keep_rate(system, &options.state_dir, left);
             let why = match left {
-                Some(left) if left.remaining == 0 => format!("couldn't check: {}", left.sentence()),
+                Some(left) if left.remaining == 0 => format!(
+                    "couldn't check: {}",
+                    left.sentence(&devbox_core::zone::Zone::load(system))
+                ),
                 _ => format!("couldn't list your repositories: {why}"),
             };
             found.problem = problem("github", why.clone());

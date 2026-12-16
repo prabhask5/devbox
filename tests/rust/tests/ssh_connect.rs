@@ -167,6 +167,25 @@ fn one_paste_sets_up_a_computer_and_pasting_again_changes_nothing() {
     assert_eq!(computer.file("config").unwrap(), config);
     assert!(computer.file("config.devbox-new").is_none());
     assert_eq!(computer.file("config.before-devbox").unwrap(), OWN_CONFIG);
+
+    // 4U of QA pass 4: the undo is a block to paste too, which takes out exactly what the first
+    // one added and says so; pasted again, it changes nothing.
+    let (_, json, _) = devbox(&system, &["ssh", "connect", "--json"]);
+    let report: serde_json::Value = serde_json::from_str(&json).unwrap();
+    let undo = report["undo"].as_str().unwrap();
+    let (ok, said, err) = computer.paste(undo);
+    assert!(ok, "{err}");
+    assert_eq!(
+        said,
+        "took the Host devbox block out of ~/.ssh/config\ndeleted ~/.ssh/known_hosts_devbox\nssh devbox is undone on this computer\n"
+    );
+    assert_eq!(computer.file("config").unwrap(), OWN_CONFIG, "the owner's own lines stay");
+    assert!(computer.file("known_hosts_devbox").is_none());
+    assert_eq!(
+        computer.paste(undo),
+        (true, "ssh devbox is undone on this computer\n".to_owned(), String::new())
+    );
+    assert_eq!(computer.file("config").unwrap(), OWN_CONFIG);
 }
 
 #[test]

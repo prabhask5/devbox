@@ -14,6 +14,7 @@ pub mod busy;
 pub mod clean;
 pub mod docker_proxy;
 pub mod elevate;
+mod gone;
 pub mod leftovers;
 pub mod maintain;
 pub mod nudge;
@@ -39,6 +40,18 @@ const VERSION: &str = match option_env!("DEVBOX_VERSION") {
 };
 
 /// A personal development machine on your own server.
+/// Whether `words` (the program first) is a command line devbox takes, with what is wrong when
+/// it is not. For the tests that every undo devbox prints is one whole command (sweep 8 of QA
+/// pass 4).
+///
+/// # Errors
+///
+/// What the parser says is wrong.
+#[doc(hidden)]
+pub fn parses(words: &[String]) -> Result<(), String> {
+    Cli::try_parse_from(words).map(|_| ()).map_err(|error| error.to_string())
+}
+
 #[derive(Parser)]
 #[command(name = "devbox", version = VERSION, propagate_version = true)]
 struct Cli {
@@ -134,6 +147,14 @@ enum Command {
         #[arg(long, global = true)]
         json: bool,
     },
+    /// What devbox kept before it removed or replaced something, and emptying it
+    Archive {
+        #[command(subcommand)]
+        action: Option<ArchiveCommand>,
+        /// Print it as JSON
+        #[arg(long)]
+        json: bool,
+    },
     /// Rotate the password that wakes the VM
     Password {
         /// Which password to rotate
@@ -170,6 +191,10 @@ enum Command {
         /// `devbox awake` and `status` in the VM then say
         #[arg(long, value_name = "UNIX_SECONDS", hide = true)]
         sleeps_at: Option<i64>,
+        /// The sleep under way, as the gateway sees it: `STEP:MS_SO_FAR[:MS_EXPECTED]`, which
+        /// `devbox awake` and `status` in the VM then say
+        #[arg(long, value_name = "STEP:MS", hide = true)]
+        sleeping: Option<String>,
     },
     /// In the VM: what keeps it awake, and how to end it
     Awake {
@@ -317,6 +342,40 @@ enum NtfyCommand {
     Test,
     /// Make a new topic, for when the old one got out
     Rotate,
+}
+
+#[derive(Subcommand)]
+enum ArchiveCommand {
+    /// Remove what it holds for good, once you type delete
+    Clean {
+        /// Only what was kept longer ago than this: 30d, 12h, 2w
+        #[arg(long, value_name = "AGE", value_parser = older_than)]
+        older_than: Option<u64>,
+        /// Show what would go, and remove nothing
+        #[arg(long)]
+        dry_run: bool,
+    },
+}
+
+/// `--older-than`'s value, in seconds.
+fn older_than(text: &str) -> Result<u64, String> {
+    devbox_core::archive::age(text).ok_or_else(|| {
+        format!("{text} is not an age: a number of hours, days or weeks, as 12h, 30d or 2w")
+    })
+}
+
+impl ArchiveCommand {
+    fn asked(action: Option<&Self>) -> devbox_core::commands::Archive {
+        match action {
+            None => devbox_core::commands::Archive::List,
+            Some(Self::Clean { older_than, dry_run }) => {
+                devbox_core::commands::Archive::Clean(devbox_core::archive::Clean {
+                    older_than: *older_than,
+                    dry_run: *dry_run,
+                })
+            }
+        }
+    }
 }
 
 #[derive(Subcommand)]
@@ -594,6 +653,8 @@ impl Command {
             Self::Ssh { command: SshCommand::Unban { .. } } => "ssh unban",
             Self::Doctor { fix: true, .. } => "doctor --fix",
             Self::Sleep { .. } => "sleep",
+            Self::Archive { action: Some(ArchiveCommand::Clean { .. }), .. } => "archive clean",
+            Self::Archive { .. } => "archive",
             _ => "",
         };
         if words.is_empty() { "devbox".to_owned() } else { format!("devbox {words}") }
@@ -640,6 +701,7 @@ impl Command {
             // `sleep`, after its question.
             Self::Ssh { .. }
             | Self::Sleep { .. }
+            | Self::Archive { .. }
             | Self::Pair { .. }
             | Self::Password { .. }
             | Self::Sync { .. }
@@ -928,8 +990,7 @@ pub fn archive_gone(
                 .now(format!("{from_text} ({size}) is the only copy."))
                 .yes(format!("{name} typed: it is deleted, with everything in it."))
                 .undo("none: nothing brings it back.");
-                if talk::ask_line(terminal, &sure).as_deref() == Some(name)
-                    && ran("rm", &["-rf", "--", &from_text])
+                if gone::typed(terminal, &sure, name, out) && ran("rm", &["-rf", "--", &from_text])
                 {
                     talk::changed(
                         terminal,
@@ -949,161 +1010,7 @@ pub fn archive_gone(
     }
 }
 
-/// After a sync at a terminal: each checkout left on a branch GitHub deleted, with work that is not
-/// in the default branch, is asked about once a sync (FF of QA pass 3): pushed back (with a pull
-/// request if wanted), kept in a bundle in `~/archive` and switched to the default branch, deleted
-/// once its name is typed, or left (the default). Each choice is a change in `devbox log`. Public
-/// for its test, as [`archive_gone`].
-#[doc(hidden)]
-#[allow(clippy::too_many_lines)] // one question and its four answers
-pub fn gone_branches(
-    system: &dyn System,
-    code_dir: &std::path::Path,
-    results: &[devbox_sync::RepoResult],
-    terminal: &dyn devbox_core::talk::Terminal,
-    out: &mut dyn Write,
-) {
-    use devbox_core::system::Command as Run;
-    use devbox_core::talk::{self, Change, Place, Question};
-    for result in results {
-        let Some(branch) = devbox_sync::gone_branch(result) else { continue };
-        let name = result.name.trim_start_matches("~/");
-        let dir = code_dir.join(name);
-        let dir_text = dir.display().to_string();
-        let git = |args: &[&str]| {
-            let mut all = vec!["-C", dir_text.as_str()];
-            all.extend_from_slice(args);
-            system.run(&Run::new("git", all)).ok().filter(devbox_core::system::Output::success)
-        };
-        let Some(default) =
-            git(&["symbolic-ref", "--quiet", "--short", "refs/remotes/origin/HEAD"])
-                .map(|output| output.text().trim().trim_start_matches("origin/").to_owned())
-        else {
-            continue;
-        };
-        let ahead = git(&["rev-list", "--count", &format!("{default}..{branch}")])
-            .and_then(|output| output.text().trim().parse::<u64>().ok())
-            .unwrap_or(0);
-        let commits = if ahead == 1 { "1 commit".to_owned() } else { format!("{ahead} commits") };
-        let stamp = unix_now(system);
-        let bundle = home(system).join("archive").join(format!("{name}-{branch}-{stamp}.bundle"));
-        let bundle_text = bundle.display().to_string();
-        let question = Question::yes_no(
-            format!("{name}: the branch {branch} is gone from GitHub"),
-            format!("What becomes of {branch}?"),
-            "it stays as it is, and the next sync asks again.",
-        )
-        .now(format!("{dir_text} is on {branch}, with {commits} that {default} and GitHub do not have."))
-        .yes(format!(
-            "1: {branch} goes back to GitHub, and you are asked whether to open a pull request for it. 2: its commits are kept in {bundle_text} and {name} switches to {default}. 3: {branch} is deleted here, once you type its name, and {name} switches to {default}."
-        ))
-        .undo(format!(
-            "1: `git -C {dir_text} push origin --delete {branch}`. 2: `git -C {dir_text} fetch {bundle_text} {branch}:{branch}` brings it back. 3: none: its commits are gone."
-        ));
-        let options = ["Push it back", "Bundle it and switch", "Delete it", "Leave it"];
-        let before = format!("{branch}, {commits} only here");
-        let change = |why: &str, after: &str, undo: &str| {
-            Change::new(Place::Devbox, format!("~/code/{name}: the branch {branch}"), why)
-                .before(before.clone())
-                .after(after)
-                .undo(undo)
-        };
-        match talk::ask_choice(terminal, &question, &options, 3) {
-            Some(0) => {
-                if git(&["push", "--quiet", "--set-upstream", "origin", branch]).is_none() {
-                    let _ =
-                        writeln!(out, "  ✗ could not push {branch} of {name}: it stays as it is");
-                    continue;
-                }
-                talk::changed(
-                    terminal,
-                    change(
-                        "GitHub had deleted it, and you chose to push it back",
-                        &format!("{branch} on GitHub again"),
-                        &format!("`git -C {dir_text} push origin --delete {branch}`"),
-                    ),
-                );
-                let _ = writeln!(out, "  ✓ pushed {branch} of {name} back to GitHub");
-                let pr = Question::yes_no(
-                    format!("A pull request for {branch}"),
-                    format!("Open a pull request for {branch}?"),
-                    "the branch is on GitHub without one.",
-                )
-                .now(format!("{branch} is on GitHub, with no pull request."))
-                .yes(format!("one opens from {branch} into {default}, titled from its commits."))
-                .undo("closing it on GitHub, or `gh pr close` with its number.");
-                if talk::ask_yes_no(terminal, &pr, false) == Some(true) {
-                    let mut open = Run::new(
-                        "gh",
-                        ["pr", "create", "--fill", "--head", branch, "--base", &default],
-                    );
-                    open.cwd = Some(dir.clone());
-                    match system.run(&open).ok().filter(devbox_core::system::Output::success) {
-                        Some(output) => {
-                            let url =
-                                output.text().lines().last().unwrap_or_default().trim().to_owned();
-                            let _ = writeln!(out, "  ✓ opened {url}");
-                        }
-                        None => {
-                            let _ = writeln!(out, "  ✗ could not open a pull request for {branch}");
-                        }
-                    }
-                }
-            }
-            Some(1) => {
-                let made = system.create_dir_all(&home(system).join("archive"), 0o755).is_ok()
-                    && git(&["bundle", "create", &bundle_text, branch]).is_some()
-                    && git(&["switch", "--quiet", &default]).is_some();
-                if made {
-                    talk::changed(
-                        terminal,
-                        change(
-                            "GitHub had deleted it, and you chose to keep it in a bundle",
-                            &format!("in {bundle_text}; {name} on {default}"),
-                            &format!("`git -C {dir_text} fetch {bundle_text} {branch}:{branch}`"),
-                        ),
-                    );
-                    let _ = writeln!(
-                        out,
-                        "  ✓ kept {branch} of {name} in {bundle_text}, and switched to {default}"
-                    );
-                } else {
-                    let _ = writeln!(
-                        out,
-                        "  ✗ could not keep {branch} of {name} in a bundle: it stays as it is"
-                    );
-                }
-            }
-            Some(2) => {
-                let sure = Question::text(
-                    format!("Delete {branch}"),
-                    format!("Type {branch} to delete it"),
-                    "nothing is deleted.",
-                )
-                .now(format!("{branch} holds {commits} that are nowhere else."))
-                .yes(format!("{branch} typed: it is deleted, and {name} switches to {default}."))
-                .undo("none: its commits are gone.");
-                let deleted = talk::ask_line(terminal, &sure).as_deref() == Some(branch)
-                    && git(&["switch", "--quiet", &default]).is_some()
-                    && git(&["branch", "--quiet", "-D", branch]).is_some();
-                if deleted {
-                    talk::changed(
-                        terminal,
-                        change(
-                            "GitHub had deleted it, and you chose to delete it and typed its name",
-                            &format!("gone; {name} on {default}"),
-                            "none: its commits are gone",
-                        ),
-                    );
-                    let _ = writeln!(out, "  ✓ deleted {branch} of {name}");
-                } else {
-                    let _ = writeln!(out, "  {branch} of {name} stays as it is");
-                }
-            }
-            _ => {}
-        }
-    }
-}
+pub use gone::gone_branches;
 
 /// A size as people read it: KiB, MiB or GiB.
 fn size_words(bytes: u64) -> String {
@@ -1224,6 +1131,43 @@ fn in_vm(system: &dyn System) -> bool {
         && !system.exists(&Paths::from_env(system).etc.join("devbox.toml"))
 }
 
+/// `devbox archive` in the VM: `~/archive` and the dotfiles' archives; `archive clean` empties
+/// it once `delete` is typed, each removal a change in `devbox log`.
+fn vm_archive(
+    system: &dyn System,
+    what: commands::Archive,
+    json: bool,
+    stdout: &mut dyn Write,
+    stderr: &mut dyn Write,
+) -> ExitCode {
+    let entries = devbox_core::archive::in_vm(system, &home(system));
+    match what {
+        commands::Archive::List if json => {
+            let _ = writeln!(stdout, "{:#}", devbox_core::archive::json(&entries));
+        }
+        commands::Archive::List => {
+            let zone = devbox_core::zone::Zone::load(system);
+            let now = devbox_core::time::now_secs(system);
+            let _ =
+                write!(stdout, "{}", devbox_core::archive::list(&entries, &zone, now, "devbox"));
+        }
+        commands::Archive::Clean(asked) => {
+            let owner = terminal::Owner::new(system);
+            devbox_core::archive::clean(
+                system,
+                &entries,
+                asked,
+                (devbox_core::talk::Place::Devbox, "devbox"),
+                &owner,
+                stdout,
+            );
+            let state_dir = devbox_sync::Options::from_env(system).state_dir;
+            terminal::finish(&owner, &state_dir.join(kept::FILE), false, stdout, stderr);
+        }
+    }
+    ExitCode::SUCCESS
+}
+
 /// `devbox status` in the VM: versions, the last sync and maintenance, what keeps it awake.
 #[allow(clippy::too_many_lines)] // one screen, line by line
 fn vm_status(
@@ -1232,8 +1176,9 @@ fn vm_status(
     stdout: &mut dyn Write,
     stderr: &mut dyn Write,
 ) -> ExitCode {
-    use devbox_core::time::rfc3339;
     let state_dir = devbox_sync::Options::from_env(system).state_dir;
+    // Times are the VM's local time, with its zone (the host's, which `devbox up` gives it).
+    let zone = devbox_core::zone::Zone::load(system);
     let package = |name: &str| {
         let command =
             devbox_core::system::Command::new("dpkg-query", ["-W", "-f=${Version}", name]);
@@ -1267,7 +1212,11 @@ fn vm_status(
     };
     // A closed terminal's programs that stop at a time: shown before they do.
     let stopping = leftovers::due(system, &home(system), &found, idle.leftovers_for());
-    let at = |secs: u64| rfc3339(i64::try_from(secs).unwrap_or(0));
+    let wall_now = system
+        .now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| i64::try_from(d.as_secs()).unwrap_or(0));
+    let at = |secs: u64| zone.near(i64::try_from(secs).unwrap_or(0), wall_now);
     let count = |status: SyncStatus| results.iter().filter(|r| r.status == status).count();
     let (sync_tried, sync_ok_at, sync_error) = wake::last_outcome(system, &state_dir);
     let cleanup = devbox_core::sessions::last_report(system, &home(system));
@@ -1346,7 +1295,7 @@ fn vm_status(
     };
     let _ = writeln!(text, "  last sync     {sync_line}");
     if let Some(rate) = low {
-        let _ = writeln!(text, "  GitHub API    {}", rate.sentence());
+        let _ = writeln!(text, "  GitHub API    {}", rate.sentence(&zone));
     }
     let maintained = maintenance.as_ref().and_then(|m| maintenance_line(m, every, &at));
     let _ = writeln!(text, "  maintenance   {}", maintained.unwrap_or_else(|| "never".to_owned()));
@@ -1362,10 +1311,14 @@ fn vm_status(
     for line in leftovers::staying(system, &home(system), &found, idle.leftovers_for()) {
         let _ = writeln!(text, "  leftover      {line}");
     }
-    for line in cleanup_lines(cleanup.as_ref(), &ready) {
+    for line in cleanup_lines(cleanup.as_ref(), &ready, &zone, wall_now) {
         let _ = writeln!(text, "  {line}");
     }
-    text.push_str(&dotfiles_lines(&dotfiles));
+    text.push_str(&dotfiles_lines(&dotfiles, &zone, wall_now));
+    let archive = devbox_core::archive::in_vm(system, &home(system));
+    if let Some(line) = devbox_core::archive::status_line(&archive, "devbox") {
+        let _ = writeln!(text, "  archive       {line}");
+    }
     let _ = write!(stdout, "{text}");
     ExitCode::SUCCESS
 }
@@ -1433,7 +1386,7 @@ fn add_dotfiles(value: &mut Value, state: &DotfilesState) {
 }
 
 /// The lines `status` has for the kits and the dotfiles, only for what there is.
-fn dotfiles_lines(state: &DotfilesState) -> String {
+fn dotfiles_lines(state: &DotfilesState, zone: &devbox_core::zone::Zone, now: i64) -> String {
     let (kits, problems) = (&state.kits, &state.problems);
     let mut text = String::new();
     for (i, kit) in kits.iter().enumerate() {
@@ -1448,7 +1401,7 @@ fn dotfiles_lines(state: &DotfilesState) -> String {
         let _ = writeln!(text, "  dotfiles      ✗ {first}{more}: devbox dotfiles check");
     }
     // The latest of what syncs kept, and how many there are: each is one more of the same.
-    if let Some(line) = devbox_core::dotfiles::kept_summary(&state.kept) {
+    if let Some(line) = devbox_core::dotfiles::kept_summary(&state.kept, zone, now) {
         let label = if problems.is_empty() { "dotfiles" } else { "" };
         let _ = writeln!(text, "  {label:<14}{line}");
     }
@@ -1488,7 +1441,12 @@ fn add_cleanup(
 }
 
 /// The lines `status` has for the cleanup in the VM, only for what is worth saying.
-fn cleanup_lines(report: Option<&Value>, ready: &[devbox_core::sessions::Worktree]) -> Vec<String> {
+fn cleanup_lines(
+    report: Option<&Value>,
+    ready: &[devbox_core::sessions::Worktree],
+    zone: &devbox_core::zone::Zone,
+    now: i64,
+) -> Vec<String> {
     use devbox_core::pool::gib;
     let mut lines = Vec::new();
     if let Some(report) = report {
@@ -1499,9 +1457,8 @@ fn cleanup_lines(report: Option<&Value>, ready: &[devbox_core::sessions::Worktre
         if holds > 0 || freed > 0 {
             let mut line = format!("sessions      {} open, holding {}", open.len(), gib(holds));
             if freed > 0 {
-                let when = devbox_core::time::rfc3339(
-                    i64::try_from(report["at"].as_u64().unwrap_or(0)).unwrap_or(0),
-                );
+                let when =
+                    zone.near(i64::try_from(report["at"].as_u64().unwrap_or(0)).unwrap_or(0), now);
                 let _ = write!(line, "; freed {} at {when}", gib(freed));
             }
             lines.push(line);
@@ -1591,14 +1548,66 @@ fn keep_sleeps_at(system: &dyn System, state_dir: &std::path::Path, at: Option<i
     }
 }
 
-/// What the VM says when nothing keeps it awake, the same in `awake` and `status`: when it sleeps,
-/// as the gateway last said, in local time; or, without that, how long it has been idle.
+/// Where the VM keeps the sleep under way, as `devbox busy --sleeping` last said it: when it was
+/// said (Unix seconds), the step, its ms so far and the ms expected, tab-separated.
+const SLEEPING_FILE: &str = "sleeping";
+
+/// How long what the gateway said of a sleep under way holds: it asks again every few seconds,
+/// and a VM back from the sleep finds its clock well past this.
+const SLEEPING_HOLDS: i64 = 60;
+
+/// Keeps the sleep under way that the gateway said, or forgets it when it said none.
+fn keep_sleeping(system: &dyn System, said: Option<&str>) {
+    let state_dir = devbox_sync::Options::from_env(system).state_dir;
+    let path = state_dir.join(SLEEPING_FILE);
+    let parsed = said.and_then(|said| {
+        let mut parts = said.split(':');
+        let step = parts.next().filter(|step| !step.is_empty())?;
+        let took: u64 = parts.next()?.parse().ok()?;
+        let expect = parts.next().and_then(|ms| ms.parse::<u64>().ok()).unwrap_or(0);
+        Some(format!("{}\t{step}\t{took}\t{expect}\n", unix_now(system)))
+    });
+    match parsed {
+        Some(line) => {
+            let _ = system.create_dir_all(&state_dir, 0o755);
+            let _ = system.write(&path, line.as_bytes(), 0o644);
+        }
+        None => {
+            let _ = system.remove_file(&path);
+        }
+    }
+}
+
+/// The sleep under way, as the gateway said it in the last minute: "saving its memory, 40s of
+/// about 1m 30s", moved on by the time since.
+fn sleeping_now(system: &dyn System, state_dir: &std::path::Path) -> Option<String> {
+    let text = system.read(&state_dir.join(SLEEPING_FILE)).ok()?;
+    let text = String::from_utf8_lossy(&text);
+    let mut parts = text.trim().split('\t');
+    let said: i64 = parts.next()?.parse().ok()?;
+    let step = parts.next()?;
+    let took: u64 = parts.next()?.parse().ok()?;
+    let expect = parts.next().and_then(|ms| ms.parse::<u64>().ok()).filter(|ms| *ms > 0);
+    let since = i64::try_from(unix_now(system)).unwrap_or(0) - said;
+    if !(0..=SLEEPING_HOLDS).contains(&since) {
+        return None;
+    }
+    let took = took + u64::try_from(since).unwrap_or(0) * 1000;
+    Some(devbox_core::setup::sleep::step_says(step, took, expect))
+}
+
+/// What the VM says when nothing keeps it awake, the same in `awake` and `status`: that it is
+/// going to sleep now, while it is (4AA of QA pass 4); when it sleeps, as the gateway last said,
+/// in local time; or, without that, how long it has been idle.
 #[must_use]
 pub fn idle_sentence(
     system: &dyn System,
     state_dir: &std::path::Path,
     found: &busy::Busy,
 ) -> String {
+    if let Some(step) = sleeping_now(system, state_dir) {
+        return format!("going to sleep now: {step}\n");
+    }
     let now = i64::try_from(unix_now(system)).unwrap_or(0);
     let at = system
         .read(&state_dir.join(SLEEPS_AT_FILE))
@@ -1684,7 +1693,11 @@ fn busy(
         }
         writeln!(stdout, "{answer}")
     } else {
-        write!(stdout, "{}", found.human_at(unix_now(system)))
+        write!(
+            stdout,
+            "{}",
+            found.human_at(unix_now(system), &devbox_core::zone::Zone::load(system))
+        )
     };
     ExitCode::SUCCESS
 }
@@ -1772,19 +1785,33 @@ fn maintain(
     stdout: &mut dyn Write,
     stderr: &mut dyn Write,
 ) -> ExitCode {
-    let config = manifest(system, stderr).maintain;
+    let manifest = manifest(system, stderr);
+    let config = manifest.maintain;
     let options = maintain::Options {
         home: home(system),
         state_dir: devbox_sync::Options::from_env(system).state_dir,
         every: devbox_core::config::duration(&config.every)
             .unwrap_or(std::time::Duration::from_hours(24)),
         force,
+        held: restarts_held(system, &busy_options(system, manifest.idle)),
+    };
+    // At a terminal a restart that would end something is asked about; elsewhere (the gateway's
+    // run before a sleep) it waits for a run with nothing to end.
+    let terminal = !json && std::io::IsTerminal::is_terminal(&std::io::stdin());
+    let owner = crate::terminal::Owner::new(system);
+    let mut ask = |name: &str, version: &str| {
+        terminal
+            && devbox_core::talk::ask_yes_no(
+                &owner,
+                &restart_question(name, version, options.held.as_deref().unwrap_or_default()),
+                false,
+            ) == Some(true)
     };
     let task = ui::current()
         .task("Maintaining the VM")
         .explain("Upgrading Rex, code-server, the OS packages and the agents; whatever breaks is put back")
         .expect(Duration::from_mins(3));
-    let report = maintain::maintain(system, &options);
+    let report = maintain::maintain(system, &options, &mut ask);
     task.end(report.ok, "something failed and was put back");
     let _ = if json {
         writeln!(stdout, "{}", report.json())
@@ -1793,6 +1820,52 @@ fn maintain(
         write!(stdout, "{}", ui::current().highlight(&report.human(&zone, options.every)))
     };
     if report.ok { ExitCode::SUCCESS } else { ExitCode::from(EXIT_MAINTENANCE_FAILED) }
+}
+
+/// Why restarting Rex's server or code-server would end something now: the Rex terminals that
+/// are open, or what is at work; `None` when nothing would be ended. What cannot be told holds
+/// them too.
+fn restarts_held(system: &dyn System, options: &busy::Options) -> Option<String> {
+    match busy::open_terminals(system, &options.proc) {
+        Ok(open) if !open.is_empty() => {
+            let n = open.len();
+            return Some(format!(
+                "{n} Rex terminal{} {} open, which it would end",
+                if n == 1 { "" } else { "s" },
+                if n == 1 { "is" } else { "are" }
+            ));
+        }
+        Ok(_) => {}
+        Err(error) => return Some(format!("what runs cannot be told ({error})")),
+    }
+    match busy::check(system, options) {
+        Ok(found) if found.busy => Some(format!(
+            "{} at work",
+            found.reasons.iter().map(|reason| reason.comm.as_str()).collect::<Vec<_>>().join(", ")
+        )),
+        Ok(_) => None,
+        Err(error) => Some(format!("what runs cannot be told ({error})")),
+    }
+}
+
+/// The question `devbox maintain` asks at a terminal before a restart that would end something.
+fn restart_question(name: &str, version: &str, held: &str) -> devbox_core::talk::Question {
+    let (what, ends) = if name == "rex" {
+        (
+            "Rex's server",
+            "every Rex terminal ends, this one too, and the agents in them start again",
+        )
+    } else {
+        ("code-server", "the editor reloads, and its terminals end")
+    };
+    devbox_core::talk::Question::yes_no(
+        format!("{what} runs a version before {version}"),
+        format!("Restart {what} now?"),
+        "it starts at a later maintenance with no terminal open, before a sleep.",
+    )
+    .now(format!("{version} is installed; {held}."))
+    .yes(format!("it restarts onto {version}: {ends}."))
+    .undo("none: a restart cannot be taken back, and what ran in the terminals it ended is gone.")
 }
 
 /// The ntfy settings in the VM.
@@ -1956,7 +2029,7 @@ fn up(
     stdout: &mut dyn Write,
     stderr: &mut dyn Write,
 ) -> ExitCode {
-    let owner = terminal::Owner::new(system);
+    let owner = terminal::Owner::keeping(system, kept::file(&Paths::from_env(system)));
     let flags = commands::UpFlags {
         wake_password_file: args.wake_password_file.clone(),
         ntfy_token_file: args.ntfy_token_file.clone(),
@@ -1986,7 +2059,16 @@ fn log(system: &dyn System, word: Option<&str>, json: bool, stdout: &mut dyn Wri
     let _ = if json {
         writeln!(stdout, "{}", serde_json::to_string_pretty(&changes).unwrap_or_default())
     } else {
-        write!(stdout, "{}", kept::render(&changes, word))
+        write!(
+            stdout,
+            "{}",
+            kept::render(
+                &changes,
+                word,
+                &devbox_core::zone::Zone::load(system),
+                i64::try_from(unix_now(system)).unwrap_or(0)
+            )
+        )
     };
     ExitCode::SUCCESS
 }
@@ -2017,7 +2099,7 @@ fn update(
     stdout: &mut dyn Write,
     stderr: &mut dyn Write,
 ) -> ExitCode {
-    let owner = terminal::Owner::new(system);
+    let owner = terminal::Owner::keeping(system, kept::file(&Paths::from_env(system)));
     let options = setup::update::UpdateOptions { paths: Paths::from_env(system), release, dry_run };
     let done = commands::update(&front(system, &owner), &options, (yes, json), stdout);
     terminal::finish(&owner, &kept::file(&options.paths), json, stdout, stderr);
@@ -2039,7 +2121,7 @@ fn inspect(
     stdout: &mut dyn Write,
     stderr: &mut dyn Write,
 ) -> ExitCode {
-    let owner = terminal::Owner::new(system);
+    let owner = terminal::Owner::keeping(system, kept::file(&Paths::from_env(system)));
     let front = front(system, &owner);
     let done = match command {
         Command::Status { json, why: false, .. } => commands::status(&front, *json, stdout),
@@ -2099,6 +2181,9 @@ fn inspect(
             };
             commands::password(&front, kind, password_file.as_ref(), stdout)
         }
+        Command::Archive { action, json } => {
+            commands::archive(&front, ArchiveCommand::asked(action.as_ref()), *json, stdout)
+        }
         _ => Ok(commands::Done { code: 0, changed: false }),
     };
     let json = matches!(
@@ -2107,6 +2192,7 @@ fn inspect(
             | Command::Doctor { json: true, .. }
             | Command::Pair { json: true, .. }
             | Command::Ntfy { json: true, .. }
+            | Command::Archive { json: true, .. }
             | Command::Ssh {
                 command: SshCommand::Keys { json: true, .. }
                     | SshCommand::Connect { json: true, .. }
@@ -2243,7 +2329,15 @@ where
     );
     let terminal = ui::current();
     let (stdout, stderr) = (&mut terminal.out(stdout), &mut terminal.out(stderr));
-    let host = Host::new();
+    // An agent's hook is given its session on standard input; nothing else reads it here.
+    let mut host = Host::new();
+    let words: Vec<&str> = args.iter().skip(1).take(2).filter_map(|arg| arg.to_str()).collect();
+    if words == ["session", "hook"] && !std::io::stdin().is_terminal() {
+        use std::io::Read;
+        let mut input = Vec::new();
+        let _ = std::io::stdin().take(1 << 20).read_to_end(&mut input);
+        host = host.with_stdin(input);
+    }
     let exe = std::env::current_exe().unwrap_or_else(|_| PathBuf::from("devbox"));
     let env: Vec<String> =
         std::env::vars_os().filter_map(|(name, _)| name.into_string().ok()).collect();
@@ -2316,19 +2410,16 @@ where
 /// `devbox session hook <agent> <event>`: an agent's session starting or ending, or the agent
 /// saying it works or waits. Quick and quiet: the agent waits for its hook.
 fn session_hook(system: &dyn System, agent: &str, event: &str) -> ExitCode {
-    use std::io::{IsTerminal, Read};
+    // What the agent says of its session: its id and where it runs.
+    let input = system.stdin();
     if event == "working" || event == "waiting" {
         let state =
             if event == "working" { busy::AgentState::Working } else { busy::AgentState::Waiting };
         let options = busy_options(system, manifest(system, &mut std::io::sink()).idle);
-        if busy::say(system, &options, state).unwrap_or(false) {
+        if busy::say(system, &options, state, &input).unwrap_or(false) {
             nudge::poke(system, &options.state_dir);
         }
         return ExitCode::SUCCESS;
-    }
-    let mut input = Vec::new();
-    if !std::io::stdin().is_terminal() {
-        let _ = std::io::stdin().take(1 << 20).read_to_end(&mut input);
     }
     clean::hook(system, agent, event == "end", &input)
 }
@@ -2375,13 +2466,17 @@ fn dispatch(
         Command::Sync { restore: Some(name), .. } => restore_repo(system, &name, stdout, stderr),
         Command::Sync { json, repo, .. } => sync(system, json, repo, stdout, stderr),
         Command::Status { json, .. } if in_vm(system) => vm_status(system, json, stdout, stderr),
+        Command::Archive { action, json } if in_vm(system) => {
+            vm_archive(system, ArchiveCommand::asked(action.as_ref()), json, stdout, stderr)
+        }
         Command::Sleep { yes, if_idle } if in_vm(system) => {
             let options = busy_options(system, manifest(system, stderr).idle);
             let owner = terminal::Owner::new(system);
             let now = unix_now(system);
             sleep::run(system, &options, (yes, if_idle), now, &owner, stdout, stderr)
         }
-        Command::Busy { json, idle_secs, sleeps_at } => {
+        Command::Busy { json, idle_secs, sleeps_at, sleeping } => {
+            keep_sleeping(system, sleeping.as_deref());
             busy(system, (json, idle_secs, sleeps_at), stdout, stderr)
         }
         Command::Awake { action, lines } => {

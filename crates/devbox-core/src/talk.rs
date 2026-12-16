@@ -76,6 +76,13 @@ pub trait Terminal {
     fn changes(&self) -> &Record {
         &NOWHERE
     }
+
+    /// Records `change`: by default into [`Terminal::changes`], shown at once and kept for the
+    /// end of the run. A terminal that also writes each change down as it happens, so that a run
+    /// killed halfway keeps in its log what it did, adds that here.
+    fn changed(&self, change: Change) {
+        self.changes().add(change);
+    }
 }
 
 /// Answers given in advance, as a function from the question (and whether it is secret) to the
@@ -1080,7 +1087,7 @@ fn fill(change: &mut Change) {
 
 /// Record a change of `host`'s: shown at once, summed up at the end of the run, stored for `moi log`.
 pub fn changed(host: &dyn Terminal, change: Change) {
-    host.changes().add(change);
+    host.changed(change);
 }
 
 /// A change as `moi log` shows it: when, and the change.

@@ -115,7 +115,7 @@ fn routing_file(c: &Context, existing: Option<&Value>) -> Result<PathBuf, String
             file.display()
         )),
         None => Err(format!(
-            "no Traefik found: {DOKPLOY_TRAEFIK} does not exist. Pass --traefik-file <path> (a file in the directory your Traefik watches), or --routing none to route the hosts yourself."
+            "no Traefik found: {DOKPLOY_TRAEFIK} does not exist. Pass --traefik-file with a file in the directory your Traefik watches, or --routing none to route the hosts yourself."
         )),
     }
 }
@@ -140,7 +140,7 @@ fn traefik_network(
         let found = docker_network(c.system, &name);
         if found.is_none() {
             problems.push(format!(
-                "Traefik's Docker network {name} was not found (`docker network inspect {name}`): pass --traefik-network <name>, the bridge network your Traefik container is on."
+                "Traefik's Docker network {name} was not found (`docker network inspect {name}`): pass --traefik-network with the name of the bridge network your Traefik container is on."
             ));
         }
         return found.map(|network| {
@@ -789,12 +789,12 @@ fn create(c: &Context, host: &Host, desired: &Desired, step: &mut Step) -> Resul
         .unwrap_or_else(|| state.clone());
     let Some((remote, alias)) = image.split_once(':') else {
         return fail(format!(
-            "--image {image} must be <remote>:<alias>, like images:ubuntu/26.04/cloud."
+            "--image {image} must be a remote and an image's alias, like images:ubuntu/26.04/cloud."
         ));
     };
     if remote != "images" {
         return fail(format!(
-            "the image remote {remote} is not known to devbox: use images:<alias>."
+            "the image remote {remote} is not known to devbox: use images: and the image's alias, like images:ubuntu/26.04/cloud."
         ));
     }
     let keys = ssh_keys(c)?;
@@ -1074,12 +1074,16 @@ fn inside(
         }
     } else if c.options.keep_asleep && asleep && only_the_release {
         let tag = host.release.clone().unwrap_or_default();
-        step.act(
+        // Its own before and after (4K of QA pass 4): "v2.29.0 → v2.30.0, when it next wakes".
+        let was = host.remembered["release"].as_str().unwrap_or("the release it had").to_owned();
+        step.act_from(
             format!(
                 "~ {} sleeps: it gets devbox {tag} from the gateway when it next wakes",
                 desired.instance
             ),
-            Action::Release(tag),
+            Action::Release(tag.clone()),
+            was,
+            format!("{tag}, when it next wakes"),
         );
     } else {
         let source = match &release {
@@ -1110,6 +1114,7 @@ fn inside(
         step.act(line, Action::Provision(Box::new(provision)));
     }
 
+    vm_zone(c, host, same_vm, &mut step);
     trust(c, host, same_vm, &mut step)?;
     if github_token_missing {
         step.say(NO_TOKEN);
@@ -1138,6 +1143,29 @@ fn inside(
 
 /// What the plan says of agents that do not run: `+ agents: put back codex and opencode
 /// (missing in the VM)`, and those that are there but do not run.
+/// The VM's time zone, which follows the host's, so that its clock reads like the host's (4X of
+/// QA pass 4): a change when the record says the VM was given another, or none (an image comes
+/// in UTC). Not for a VM `update` leaves asleep: it gets it at the next `up`.
+fn vm_zone(c: &Context, host: &Host, same_vm: bool, step: &mut Step) {
+    let asleep = host.instance.as_ref().is_some_and(|found| found.status != "Running");
+    if c.options.keep_asleep && asleep {
+        return;
+    }
+    let Some(name) = crate::zone::Zone::name(c.system) else { return };
+    let had = host.remembered["timezone"].as_str().filter(|_| same_vm);
+    if had == Some(name.as_str()) {
+        step.say(format!("up to date: the VM's time zone is {name}, the host's"));
+        return;
+    }
+    let before = had.map_or_else(|| "UTC, as its image came".to_owned(), str::to_owned);
+    step.act_from(
+        format!("~ the VM's time zone: {before} → {name}, the host's"),
+        Action::VmZone(name.clone()),
+        before,
+        name,
+    );
+}
+
 fn agents_line(gone: &[(String, bool)]) -> String {
     let words = |there: bool| {
         let names: Vec<&str> =
@@ -1411,9 +1439,10 @@ fn routing(c: &Context, host: &Host, desired: &Desired) -> Result<Step, SetupErr
     let file = &host.routing_file;
     if read(c.system, file).is_some_and(|text| !text.starts_with(files::ROUTES_MARK)) {
         return fail(format!(
-            "{} is there, and devbox did not write it. Move it away (a router in it for {} must go, or Traefik has two), or have devbox write its routes elsewhere with `devbox up --traefik-file <file>`. Nothing was changed.",
+            "{} is there, and devbox did not write it. Move it away (a router in it for {} must go, or Traefik has two), or have devbox write its routes elsewhere with `devbox up --traefik-file {}`. Nothing was changed.",
             file.display(),
-            desired.code_host
+            desired.code_host,
+            file.with_file_name("devbox-gateway.yml").display()
         ));
     }
     // A router that serves one of the hosts today says how TLS is done here: the new routes do
@@ -1558,7 +1587,12 @@ fn ntfy(c: &Context, host: &Host, desired: &Desired, step: &mut Step) -> Result<
         } else {
             "on your topic"
         };
-        step.act(
+        // What differs, setting by setting, a token named without its value.
+        let (before, after) = read(c.system, &path).map_or_else(
+            || ("not there".to_owned(), format!("pushes through {url}, {topic}")),
+            |existing| differences(&existing, &content),
+        );
+        step.act_from(
             format!(
                 "{what} {}: pushes to your phone through {url}, {topic} (mode 0600)",
                 path.display()
@@ -1569,6 +1603,8 @@ fn ntfy(c: &Context, host: &Host, desired: &Desired, step: &mut Step) -> Result<
                 mode: 0o600,
                 gateway: true,
             },
+            before,
+            after,
         );
     }
     let same_vm = host.remembered["instance"] == json!(desired.instance)
@@ -1595,7 +1631,12 @@ fn gateway_service(c: &Context, host: &Host, desired: &Desired, gateway_toml: &s
         .collect();
     if !own.is_empty() {
         let list: Vec<String> = own.iter().map(|path| path.display().to_string()).collect();
-        step.act(format!("~ make {} the gateway's own", list.join(", ")), Action::Own(own));
+        step.act_from(
+            format!("~ make {} the gateway's own", list.join(", ")),
+            Action::Own(own),
+            "owned by root",
+            "owned by the gateway's user, which reads them",
+        );
     }
     let mut units_changed = false;
     for (name, content) in UNITS {
@@ -1642,15 +1683,21 @@ fn gateway_service(c: &Context, host: &Host, desired: &Desired, gateway_toml: &s
         );
         record(&mut step);
     } else if units_changed || moved || release_moved {
-        let why = if release_moved && !units_changed && !moved {
-            format!(
-                "~ restart the gateway: {} is the release in use now",
-                host.release.as_deref().unwrap_or_default()
+        let (why, before, after) = if release_moved && !units_changed && !moved {
+            let tag = host.release.as_deref().unwrap_or_default();
+            (
+                format!("~ restart the gateway: {tag} is the release in use now"),
+                "running the release before".to_owned(),
+                format!("running {tag}"),
             )
         } else {
-            "~ restart the gateway: its unit or where it listens changed".to_owned()
+            (
+                "~ restart the gateway: its unit or where it listens changed".to_owned(),
+                "running as its unit was".to_owned(),
+                "running as its unit is now".to_owned(),
+            )
         };
-        step.act(why, Action::Run(words(&["systemctl", "restart", units[0]])));
+        step.act_from(why, Action::Run(words(&["systemctl", "restart", units[0]])), before, after);
         record(&mut step);
     } else {
         step.say("up to date: the gateway runs, and updates daily");
@@ -1867,7 +1914,7 @@ pub(crate) fn plan(c: &Context) -> Result<Plan, SetupError> {
             && holds_host_key
             && read(c.system, &path).as_deref() == Some(content.as_str())
         {
-            config.act(
+            config.act_from(
                 format!("~ write the VM's SSH host key into {}", path.display()),
                 Action::Write {
                     path,
@@ -1875,6 +1922,8 @@ pub(crate) fn plan(c: &Context) -> Result<Plan, SetupError> {
                     mode: 0o644,
                     gateway: false,
                 },
+                "without the VM's SSH host key",
+                "with the VM's SSH host key, which the gateway checks the VM by",
             );
         } else {
             write_if_changed(c, &mut config, &path, content, what);

@@ -9,16 +9,13 @@ import (
 	"path"
 	"runtime"
 	"strings"
-	"time"
 
 	"github.com/prabhask5/devbox/internal/config"
 )
 
-// Pushes to the owner's phone through ntfy (ARCHITECTURE.md § Gateway). The Rex app cannot show the boot
-// screen, so a wake it starts is announced: "Waking devbox / Ready in ~N s"; once Rex answers,
-// ntfy's clear for it, then "devbox is ready", so that the owner who put the phone down knows.
-// The ready push has a sequence id of its own: on ntfy for iOS a second message with the same
-// id adds a notification instead of replacing the first, so the waking one is cleared instead.
+// Pushes to the owner's phone through ntfy (ARCHITECTURE.md § Pushes). A wake is never pushed:
+// the owner removed every wake push on 2026-12-15, because the Rex app on a computer reconnects
+// after every sleep and made each of them about "computer".
 
 // push is one ntfy message.
 type push struct {
@@ -151,106 +148,4 @@ func redactTopic(message string, n *config.Ntfy) string {
 		message = strings.ReplaceAll(message, topic, "***")
 	}
 	return message
-}
-
-// announceWake is called when a client that cannot see the boot screen is waiting for the
-// wake: the Rex app, whose first SSH channel runs a command without a terminal. It sends the
-// wake's one notification, unless the settings say not to or it was sent already.
-func (g *Gateway) announceWake(fromApp bool) {
-	g.mu.Lock()
-	defer g.mu.Unlock()
-	s := g.settings()
-	if s == nil || s.ntfy == nil {
-		return
-	}
-	switch s.host.Ntfy.Wake {
-	case config.NotifyOff:
-		return
-	case config.NotifyRex:
-		if !fromApp {
-			return
-		}
-	}
-	if g.wakeDone == nil {
-		return // no wake running or waiting
-	}
-	w := g.wake
-	if w == nil || g.phase != PhaseWaking || w.done || w.err != "" || !w.known {
-		// The wake waits for a stop or maintenance and has not begun, or Incus has not said yet
-		// whether the VM is restored or booted, and so how long it takes.
-		g.announceNext = true
-		return
-	}
-	g.announceLocked(s, w)
-}
-
-// announceLocked sends the wake's notification. The caller holds mu.
-func (g *Gateway) announceLocked(s *settings, w *wakeRun) {
-	if s.ntfy == nil || w.announced || w.finished(StepRex) {
-		return
-	}
-	w.announced = true
-	left := time.Duration(0)
-	for _, id := range phaseOrder {
-		if id == StepCode || id == StepSync {
-			break // the Rex app waits for Rex, not for code-server or the sync
-		}
-		if w.finished(id) {
-			continue
-		}
-		expected := time.Duration(phaseEstimate(w.eta.Phases, id)) * time.Millisecond
-		if timing := w.phases[id]; timing != nil {
-			// One that takes longer than expected takes nothing from those after it.
-			expected = max(0, expected-g.now().Sub(time.UnixMilli(int64(timing.Start))))
-		}
-		left += expected
-	}
-	seconds := max(1, int((left+time.Second/2)/time.Second))
-	g.sendPush(s.ntfy, push{
-		title: "Waking devbox", body: fmt.Sprintf("Ready in ~%d s", seconds),
-		priority: 3, tags: []string{"hourglass"}, sequence: "devbox-wake-" + w.id,
-	})
-}
-
-// phaseEstimate is the expected duration of one phase, in ms.
-func phaseEstimate(p PhaseDurations, id WakePhaseID) int {
-	switch id {
-	case StepStart:
-		return p.Start
-	case StepRex:
-		return p.Rex
-	case StepCode:
-		return p.Code
-	case StepSync:
-		return p.Sync
-	}
-	return 0
-}
-
-// wakeAnnounced takes back the wake's notification once Rex answers and says the devbox is
-// ready, or says why when the wake failed before that. A failure after Rex answered is not
-// the Rex app's: it works.
-func (g *Gateway) wakeAnnounced(w *wakeRun, failure string) {
-	g.mu.Lock()
-	s, announced, cleared := g.settings(), w.announced, w.cleared
-	took := g.now().Sub(w.requestedAt)
-	if announced && failure == "" {
-		w.cleared = true
-	}
-	g.mu.Unlock()
-	if !announced || cleared || s == nil || s.ntfy == nil {
-		return
-	}
-	sequence := "devbox-wake-" + w.id
-	if failure == "" {
-		seconds := max(1, int((took+time.Second/2)/time.Second))
-		g.sendPushes(s.ntfy, pushing{push{sequence: sequence}, true}, pushing{push{
-			title: "devbox is ready", body: fmt.Sprintf("Woke in %d s", seconds),
-			priority: 3, tags: []string{"white_check_mark"}, sequence: "devbox-ready-" + w.id,
-		}, false})
-		return
-	}
-	g.sendPush(s.ntfy, push{
-		title: "devbox didn't wake", body: failure, priority: 4, tags: []string{"warning"}, sequence: sequence,
-	})
 }

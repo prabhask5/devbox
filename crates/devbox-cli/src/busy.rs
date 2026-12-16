@@ -77,8 +77,10 @@ pub const AGENT_CPU_PERCENT: u64 = 10;
 
 /// What an agent must read between two looks (`rchar` of `/proc/<pid>/io`, its own and its
 /// daemons') for that to be a sign of life: its model's stream comes in while it thinks, which
-/// prints little and uses no CPU (QQ of QA pass 3).
-pub const READ_BYTES: u64 = 1024;
+/// prints little and uses no CPU (QQ of QA pass 3). For an agent without hooks it is work only
+/// when two looks in a row read this much: an idle Codex 0.178 read 1.1 to 1.7 KB a look, and
+/// 181 to 206 KB in one look every few (a refresh), for ever (4AB of QA pass 4, seen in the VM).
+pub const READ_BYTES: u64 = 4096;
 
 /// How long an agent whose hooks said it works may show no sign of life (no reads, writes, CPU or
 /// tools) before its `Stop` is taken as lost and it counts as waiting, with one push.
@@ -90,7 +92,9 @@ const TOOLS_CPU_TICKS: u64 = 100;
 
 /// The kind of a program that is an agent's daemon left after the agent ended.
 const AGENT_DAEMON: &str = "agent daemon";
-/// Where the agents' hooks write what each says it does, by its process (`<pid>-<start>`).
+/// Where the agents' hooks write what each says it does, by its process (`<pid>-<start>`), or,
+/// for a daemon that runs the hooks of several sessions, by its process and the session
+/// (`<pid>-<start>-<session>`).
 const SAID_DIR: &str = "agents-said";
 
 /// What an agent is doing.
@@ -202,9 +206,10 @@ impl Program {
     }
 
     /// What an agent is doing, as people read it: `at work: running cargo test`, `waiting for
-    /// you since 20:41 UTC`. `None` for what is not an agent. `now` is the wall clock in seconds.
+    /// you since 15:41 EST`, in the VM's zone. `None` for what is not an agent. `now` is the wall
+    /// clock in seconds.
     #[must_use]
-    pub fn agent_line(&self, now: u64) -> Option<String> {
+    pub fn agent_line(&self, now: u64, zone: &devbox_core::zone::Zone) -> Option<String> {
         match self.state? {
             AgentState::Working => Some(match (&self.doing, &self.why) {
                 (Some(doing), _) => format!("at work: running {doing}"),
@@ -213,8 +218,9 @@ impl Program {
             }),
             AgentState::Waiting => {
                 let since = now.saturating_sub(self.quiet_secs.unwrap_or(0));
-                let at = devbox_core::time::hh_mm(i64::try_from(since).unwrap_or(0));
-                Some(format!("waiting for you since {at} UTC"))
+                let at =
+                    zone.near(i64::try_from(since).unwrap_or(0), i64::try_from(now).unwrap_or(0));
+                Some(format!("waiting for you since {at}"))
             }
         }
     }
@@ -262,10 +268,10 @@ impl Busy {
     /// `devbox busy`: what keeps the VM awake, then each agent and what it is doing. `now` is
     /// the wall clock in seconds.
     #[must_use]
-    pub fn human_at(&self, now: u64) -> String {
+    pub fn human_at(&self, now: u64, zone: &devbox_core::zone::Zone) -> String {
         let mut text = self.human();
         for program in &self.programs {
-            let Some(line) = program.agent_line(now) else { continue };
+            let Some(line) = program.agent_line(now, zone) else { continue };
             let tty = program.tty.as_deref().unwrap_or(&program.terminal);
             let keeps = if program.keeps_awake { "" } else { "; it does not keep the VM awake" };
             writeln_string(
@@ -349,7 +355,13 @@ fn said_file(options: &Options, pid: u32, start: u64) -> PathBuf {
 /// # Errors
 ///
 /// When the machine cannot be looked at, or what it says cannot be written.
-pub fn say(system: &dyn System, options: &Options, state: AgentState) -> io::Result<bool> {
+pub fn say(
+    system: &dyn System,
+    options: &Options,
+    state: AgentState,
+    input: &[u8],
+) -> io::Result<bool> {
+    let hook = devbox_core::sessions::HookInput::parse(input);
     let machine = look(system, options)?;
     let mut at: Option<u32> = system
         .read_link(&options.proc.join("self"))
@@ -370,8 +382,25 @@ pub fn say(system: &dyn System, options: &Options, state: AgentState) -> io::Res
         if machine.agent(process).is_some() {
             #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
             let uptime = machine.uptime as u64;
-            let path = said_file(options, process.pid, process.start);
-            let what = json!({"state": state.word(), "uptime": uptime});
+            // A daemon runs the hooks of every session of its agent (Codex 0.178's app-server,
+            // 4AB of QA pass 4): each session's word is its own, with where it runs.
+            let session: String = hook
+                .session_id
+                .chars()
+                .filter(|c| c.is_ascii_alphanumeric() || *c == '-')
+                .take(64)
+                .collect();
+            let mut path = said_file(options, process.pid, process.start);
+            if machine.agent_daemon(process) && !session.is_empty() {
+                path.as_mut_os_string().push(format!("-{session}"));
+            }
+            let mut what = json!({"state": state.word(), "uptime": uptime});
+            if !hook.cwd.is_empty() {
+                what["cwd"] = json!(hook.cwd);
+            }
+            if !session.is_empty() {
+                what["session"] = json!(session);
+            }
             system.create_dir_all(&options.state_dir.join(SAID_DIR), 0o755)?;
             system.write(&path, what.to_string().as_bytes(), 0o644)?;
             return Ok(true);
@@ -452,6 +481,16 @@ fn of_process(system: &dyn System, path: &Path) -> io::Result<Option<Vec<u8>>> {
         }
         Err(error) => Err(error),
     }
+}
+
+/// The Rex terminals open in the VM (`terminal-<id>`), whatever runs in them, an idle shell too:
+/// what a restart of Rex's server would end.
+///
+/// # Errors
+///
+/// When the machine would not say what runs.
+pub fn open_terminals(system: &dyn System, proc: &Path) -> io::Result<BTreeSet<String>> {
+    Ok(processes(system, proc)?.into_values().filter_map(|process| process.rex).collect())
 }
 
 /// The processes of the machine by their id; one that ends while it is read is left out, and so
@@ -922,16 +961,71 @@ impl Machine<'_> {
         text.lines().find_map(|line| line.strip_prefix(key))?.trim().parse().ok()
     }
 
-    /// What an agent's hooks last said of it: at work or waiting, at which uptime.
-    fn said(&self, agent: &Process) -> Option<(AgentState, u64)> {
-        let path = said_file(self.options, agent.pid, agent.start);
-        let value: Value = serde_json::from_slice(&self.system.read(&path).ok()?).ok()?;
+    /// What a file of the agents' hooks says: at work or waiting, at which uptime, and where.
+    fn said_in(&self, path: &Path) -> Option<(AgentState, u64, Option<String>)> {
+        let value: Value = serde_json::from_slice(&self.system.read(path).ok()?).ok()?;
         let state = match value["state"].as_str()? {
             "working" => AgentState::Working,
             "waiting" => AgentState::Waiting,
             _ => return None,
         };
-        Some((state, value["uptime"].as_u64()?))
+        Some((state, value["uptime"].as_u64()?, value["cwd"].as_str().map(str::to_owned)))
+    }
+
+    /// What the hooks last said of an agent, its own or its daemons', and whether its hooks speak
+    /// at all. A daemon that is no terminal's (Codex 0.178's app-server serves every session,
+    /// and was started before them: 4AB of QA pass 4) speaks for an agent of its kind when that
+    /// agent is the only one on a terminal, or when the word came from where the agent runs.
+    fn said(&self, agent: &Process, parts: &AgentParts) -> (Option<(AgentState, u64)>, bool) {
+        let kind = self.agent(agent);
+        let dir = self.options.state_dir.join(SAID_DIR);
+        let alone = self
+            .all
+            .values()
+            .filter(|process| process.tty_nr != 0 && self.agent(process) == kind)
+            .count()
+            <= 1;
+        let cwd = self
+            .system
+            .read_link(&self.options.proc.join(agent.pid.to_string()).join("cwd"))
+            .ok()
+            .map(|path| path.display().to_string());
+        let mut hooked = false;
+        let mut words = Vec::new();
+        for name in self.system.read_dir(&dir).unwrap_or_default() {
+            let mut parts_of = name.splitn(3, '-');
+            let (Some(pid), Some(start)) = (parts_of.next(), parts_of.next()) else { continue };
+            let session = parts_of.next();
+            let Some(process) = pid.parse::<u32>().ok().and_then(|pid| self.all.get(&pid)) else {
+                continue;
+            };
+            if process.start.to_string() != start {
+                continue;
+            }
+            let own = process.pid == agent.pid;
+            let daemon = parts.daemons.contains(&process.pid)
+                || (self.agent_daemon(process) && self.agent(process) == kind);
+            if !own && !daemon {
+                continue;
+            }
+            let Some((state, at, said_cwd)) = self.said_in(&dir.join(&name)) else { continue };
+            hooked = true;
+            let ours = own
+                || (parts.daemons.contains(&process.pid) && session.is_none())
+                || alone
+                || (said_cwd.is_some() && said_cwd == cwd);
+            if ours {
+                words.push((state, at));
+            }
+        }
+        let now = self.uptime_secs();
+        let said = words.into_iter().filter(|(_, at)| *at <= now).max_by_key(|(_, at)| *at);
+        (said, hooked)
+    }
+
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    fn uptime_secs(&self) -> u64 {
+        self.uptime as u64
     }
 
     /// Fills in, for each agent, whether it is at work or waits for its owner, how long it has
@@ -968,13 +1062,9 @@ impl Machine<'_> {
                 .filter_map(|pid| self.read_bytes(pid))
                 .reduce(|a, b| a + b);
             let name = agent_name(&program.name);
-            // What its hooks said, of the agent or of a daemon of it: Codex 0.177 runs its hooks
-            // from its daemon, so they name that process. The latest word wins.
-            let said = std::iter::once(agent)
-                .chain(parts.daemons.iter().filter_map(|pid| self.all.get(pid)))
-                .filter_map(|process| self.said(process))
-                .filter(|(_, at)| *at <= now)
-                .max_by_key(|(_, at)| *at);
+            // What its hooks said, of the agent or of a daemon of it: Codex runs its hooks from
+            // its daemon, so they name that process. The latest word wins.
+            let (said, hooked) = self.said(agent, &parts);
             let was = before
                 .get(&program.id)
                 .filter(|was| was["at"].as_u64().is_some_and(|at| at <= now));
@@ -987,6 +1077,7 @@ impl Machine<'_> {
             let mut evidence: Option<String> = None;
             let mut tool_now = false;
             let mut reading = None;
+            let mut read_now = None;
             if let Some(at) = number("at") {
                 let span = (now - at).max(1);
                 if let (Some(wrote), Some(before)) = (wrote, number("wrote"))
@@ -1031,13 +1122,14 @@ impl Machine<'_> {
                 } else if evidence.is_none() && percent >= AGENT_CPU_PERCENT {
                     evidence = Some(format!("it used {percent}% of a CPU"));
                 }
-                reading = reads
-                    .zip(number("reads"))
-                    .map(|(reads, before)| reads.saturating_sub(before))
-                    .filter(|bytes| *bytes >= READ_BYTES);
-                // Without hooks, its model's stream coming in is work; with hooks it is only a
-                // sign of life, for a `Stop` that may have been lost.
-                if let (None, None, Some(bytes)) = (&evidence, said, reading) {
+                read_now =
+                    reads.zip(number("reads")).map(|(reads, before)| reads.saturating_sub(before));
+                reading = read_now.filter(|bytes| *bytes >= READ_BYTES);
+                // Without hooks, its model's stream coming in is work, when two looks in a row
+                // read it: an idle client's refresh is one. With hooks it is only a sign of life,
+                // for a `Stop` that may have been lost (4AB of QA pass 4).
+                let streaming = number("read_last").is_some_and(|bytes| bytes >= READ_BYTES);
+                if let (None, false, Some(bytes), true) = (&evidence, hooked, reading, streaming) {
                     evidence = Some(format!(
                         "it receives its model's stream: {} since the last look",
                         kilobytes(bytes)
@@ -1150,6 +1242,9 @@ impl Machine<'_> {
             if let Some(read) = read_at {
                 entry["read"] = json!(read);
             }
+            if let Some(bytes) = read_now {
+                entry["read_last"] = json!(bytes);
+            }
             if lost {
                 // One push for a lost `Stop`, the first time it is taken so.
                 let said_at = was.and_then(|was| was["lost"].as_u64());
@@ -1197,7 +1292,8 @@ impl Machine<'_> {
         // What the hooks said of agents that are gone.
         let dir = self.options.state_dir.join(SAID_DIR);
         for name in self.system.read_dir(&dir).unwrap_or_default() {
-            let alive = name.split_once('-').is_some_and(|(pid, start)| {
+            let mut parts = name.splitn(3, '-');
+            let alive = parts.next().zip(parts.next()).is_some_and(|(pid, start)| {
                 pid.parse::<u32>()
                     .ok()
                     .and_then(|pid| self.all.get(&pid))

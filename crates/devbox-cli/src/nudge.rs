@@ -87,11 +87,18 @@ pub fn answer(
         let _ = writeln!(stderr, "devbox nudge --answer: not the gateway's answer");
         return ExitCode::from(crate::EXIT_FAILED);
     };
-    let kept = json!({
+    let mut kept = json!({
         "at": answer["at"].as_i64().unwrap_or(0),
         "text": answer["text"].as_str().unwrap_or_default(),
         "began": answer["began"].as_bool().unwrap_or(false),
     });
+    // A sleep under way: its step, when it began and how long it takes, in the gateway's clock
+    // with its "now" beside them.
+    for key in ["step", "step_began", "now", "expect_ms"] {
+        if !answer[key].is_null() {
+            kept[key] = answer[key].clone();
+        }
+    }
     let _ = system.create_dir_all(state_dir, 0o755);
     match system.write(&state_dir.join(ANSWER_FILE), format!("{kept}\n").as_bytes(), 0o644) {
         Ok(()) => ExitCode::SUCCESS,
@@ -106,12 +113,38 @@ pub fn answer(
 /// sleep began.
 #[must_use]
 pub fn answered(system: &dyn System, state_dir: &Path, at: i64) -> Option<(String, bool)> {
+    answer_of(system, state_dir, at).map(|answer| (answer.text, answer.began))
+}
+
+/// The gateway's whole answer to the request made at `at`.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Answer {
+    /// What it said.
+    pub text: String,
+    /// Whether the sleep began.
+    pub began: bool,
+    /// The sleep's step: maintenance, looking or saving.
+    pub step: Option<String>,
+    /// How long the step has run, by the gateway's clock when it answered, in ms.
+    pub step_ms: u64,
+    /// How long saving the memory took the last time, in ms.
+    pub expect_ms: Option<u64>,
+}
+
+/// [`answered`], with the sleep's step.
+#[must_use]
+pub fn answer_of(system: &dyn System, state_dir: &Path, at: i64) -> Option<Answer> {
     let data = system.read(&state_dir.join(ANSWER_FILE)).ok()?;
     let answer: Value = serde_json::from_slice(&data).ok()?;
-    (answer["at"].as_i64() == Some(at)).then(|| {
-        (
-            answer["text"].as_str().unwrap_or_default().to_owned(),
-            answer["began"].as_bool().unwrap_or(false),
-        )
+    (answer["at"].as_i64() == Some(at)).then(|| Answer {
+        text: answer["text"].as_str().unwrap_or_default().to_owned(),
+        began: answer["began"].as_bool().unwrap_or(false),
+        step: answer["step"].as_str().map(str::to_owned),
+        step_ms: answer["now"]
+            .as_i64()
+            .zip(answer["step_began"].as_i64())
+            .and_then(|(now, began)| u64::try_from(now - began).ok())
+            .unwrap_or(0),
+        expect_ms: answer["expect_ms"].as_u64(),
     })
 }

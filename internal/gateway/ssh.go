@@ -335,7 +335,7 @@ func (s *sshServer) pushBan(source string, now time.Time, after string) {
 	s.mu.Unlock()
 	s.g.sendPush(settings.ntfy, push{
 		title:    "SSH: banned " + source,
-		body:     fmt.Sprintf("%s may not connect until %s, after %s. A key that is let in came from it before. If it is yours, on the server: %s ssh unban %s", source, now.Add(sshBanFor).Local().Format("15:04"), after, s.g.command(), source),
+		body:     fmt.Sprintf("%s may not connect until %s, after %s. A key that is let in came from it before. If it is yours, on the server: %s ssh unban %s", source, clock(now.Add(sshBanFor)), after, s.g.command(), source),
 		priority: 3,
 		tags:     []string{"no_entry"},
 	})
@@ -516,10 +516,8 @@ func (s *sshSession) held(ctx context.Context) error {
 	first := s.started(ctx)
 	said := "a reconnect from " + s.who() + " was held: the devbox stays asleep"
 	s.g.mu.Lock()
-	s.g.decide(DecisionHeld, said)
+	s.g.decideOncePerSleep(DecisionHeld, said)
 	s.g.mu.Unlock()
-	heldAt := time.Now()
-	offered := first != nil && first.hasPty()
 	var pressed chan struct{}
 	if first != nil && first.hasPty() {
 		_, _ = io.WriteString(first.channel, sshAsleep)
@@ -533,18 +531,7 @@ func (s *sshSession) held(ctx context.Context) error {
 	}
 	for {
 		if !s.asleep() {
-			// Woken for another reason while it waited: a program like the Rex app, which cannot
-			// show the wake, has the owner's phone told, as when its own login woke it.
-			if first != nil && !first.hasPty() {
-				s.g.announceWake(true)
-			}
-			return nil
-		}
-		if !offered && time.Since(heldAt) >= s.g.t.OfferWake {
-			offered = true
-			s.g.mu.Lock()
-			s.g.offerWake(s.who())
-			s.g.mu.Unlock()
+			return nil // woken for another reason while it waited
 		}
 		select {
 		case <-pressed:
@@ -556,35 +543,6 @@ func (s *sshSession) held(ctx context.Context) error {
 		case <-time.After(s.g.t.Probe * 4):
 		}
 	}
-}
-
-// offerWake tells the owner's phone, once a sleep, that a client which cannot show anything (the
-// Rex app, VS Code Remote) waits for the sleeping devbox, with a button that wakes it: it opens
-// the editor's page, and a page load the owner makes wakes the devbox (D1). Rex gives the
-// gateway no sign of whether a person opened a terminal or the app came back by itself, so the
-// tap is the person's (the owner's decision, 2026-12-14). The caller holds mu.
-func (g *Gateway) offerWake(who string) {
-	if g.wakeOffered == g.transitions+1 {
-		return
-	}
-	g.wakeOffered = g.transitions + 1
-	s := g.settings()
-	if s == nil || s.ntfy == nil || s.host.HTTP.Host == nil {
-		return
-	}
-	page := "https://" + *s.host.HTTP.Host + "/"
-	eta := estimate(g.history, WakeRestore).Phases
-	text := who + " is waiting for the devbox, which is asleep. Tap Wake to wake it: it is ready in " +
-		about(time.Duration(eta.Start+eta.SSH)*time.Millisecond) + ", and " + who + " goes on by itself."
-	// The other way a person wakes it, with the names this server has: a terminal's Enter.
-	if host := g.sshHost().Host; host != "" {
-		text += " Without the button: ssh " + s.host.User + "@" + host + " in a terminal, then Enter."
-	}
-	g.decide(DecisionHeld, "the phone was offered a wake: "+who+" waits")
-	g.sendPush(s.ntfy, push{
-		title: "The devbox is asleep", body: text, priority: 4, tags: []string{"zzz"},
-		click: page, actions: "view, Wake, " + page + ", clear=true",
-	})
 }
 
 // started waits, a moment at most, for the client's first session to say what it wants, and
@@ -862,6 +820,7 @@ func (s *sshSession) view(started time.Time, sshSince *time.Time, answers bool) 
 			took = 0
 		}
 		view.VM = bootPhase{State: phaseDone, Elapsed: took}
+		view.Waited = max(0, time.UnixMilli(int64(timing.Start)).Sub(requested))
 		if sshSince.IsZero() {
 			*sshSince = time.UnixMilli(int64(*timing.End))
 			if sshSince.Before(started) {
@@ -875,7 +834,8 @@ func (s *sshSession) view(started time.Time, sshSince *time.Time, answers bool) 
 		if answers {
 			s.g.sshAnswered(wake.ID, elapsed)
 			view.SSH = bootPhase{State: phaseDone, Elapsed: elapsed}
-			view.Ready, view.Total = true, now.Sub(started)
+			// One clock from the request (4AG of QA pass 4): its parts add up to it.
+			view.Ready, view.Total = true, now.Sub(requested)
 		}
 	} else if wake.Error != nil {
 		// The VM did not start. (A wake that fails later, because the editor does not come
@@ -968,11 +928,6 @@ func (s *sshSession) clientChannel(asked ssh.NewChannel) {
 			}
 			waiting.note(request)
 			queued = append(queued, request)
-			if request.Type == "exec" && !waiting.hasPty() {
-				// A program, not a person at a terminal: the Rex app, which cannot show the
-				// boot screen. The owner's phone hears about the wake instead.
-				s.g.announceWake(true)
-			}
 			// Answered now, for the VM: a client that waits for each answer before it sends
 			// the next request would otherwise never get as far as asking for its shell.
 			if request.WantReply {

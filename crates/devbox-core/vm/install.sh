@@ -247,7 +247,11 @@ fi
 systemctl disable --now apt-daily.timer apt-daily-upgrade.timer >/dev/null 2>&1 || true
 # The VM has no screen: a login prompt on its first console only fails and restarts, and was the
 # one failed unit `doctor` found (QA pass 3). Incus's console is the serial one, which stays.
+# Masking stops it but keeps its failed state, which `doctor` still found (4W of QA pass 4): that
+# is cleared too. A VM set up before gets this at its next `devbox up`, since this script is part
+# of what `up` compares.
 systemctl mask --now getty@tty1.service >/dev/null 2>&1 || true
+systemctl reset-failed getty@tty1.service >/dev/null 2>&1 || true
 
 if [ -f "$bundle/github-token" ]; then
   step "GitHub"

@@ -7,6 +7,7 @@ use std::io::Write;
 use std::process::ExitCode;
 
 use devbox_core::system::System;
+use devbox_core::zone::Zone;
 
 use crate::EXIT_FAILED;
 use crate::busy::{self, Busy, Options, Program, duration};
@@ -43,9 +44,9 @@ fn memory(kb: u64) -> String {
     }
 }
 
-fn notes(program: &Program, now: u64) -> String {
+fn notes(program: &Program, now: u64, zone: &Zone) -> String {
     let mut notes = Vec::new();
-    match program.agent_line(now) {
+    match program.agent_line(now, zone) {
         Some(line) => notes.push(format!("agent {line}")),
         None if program.agent => notes.push("agent".to_owned()),
         None => {}
@@ -66,17 +67,17 @@ fn notes(program: &Program, now: u64) -> String {
     notes.join(", ")
 }
 
-fn line(program: &Program, now: u64) -> String {
+fn line(program: &Program, now: u64, zone: &Zone) -> String {
     let mut line =
         format!("{} · {} · {}", program.name, duration(program.age_secs), memory(program.rss_kb));
-    let notes = notes(program, now);
+    let notes = notes(program, now, zone);
     if !notes.is_empty() {
         let _ = write!(line, " · {notes}");
     }
     line
 }
 
-fn human(found: &Busy, now: u64, idle: &str) -> String {
+fn human(found: &Busy, now: u64, zone: &Zone, idle: &str) -> String {
     if found.programs.is_empty() {
         return match found.reasons.first() {
             Some(reason) => format!("Nothing to stop; busy with {}\n", reason.comm),
@@ -89,22 +90,25 @@ fn human(found: &Busy, now: u64, idle: &str) -> String {
     for terminal in terminals {
         let _ = writeln!(out, "{}", if terminal.is_empty() { "elsewhere" } else { terminal });
         for program in found.programs.iter().filter(|p| p.terminal == terminal) {
-            let _ = writeln!(out, "  {:<16} {}", program.id, line(program, now));
+            let _ = writeln!(out, "  {:<16} {}", program.id, line(program, now, zone));
             if !program.dir.is_empty() {
                 let _ = writeln!(out, "  {:<16} {}", "", program.dir);
             }
         }
     }
-    out.push_str(
-        "\nEnd one: devbox awake stop <id>. All but agents: devbox awake stop --leftovers\n",
+    // The first program's own id: no placeholder for the owner to fill in.
+    let first = found.programs.first().map_or("", |program| program.id.as_str());
+    let _ = writeln!(
+        out,
+        "\nEnd one: `devbox awake stop` with its id, as in `devbox awake stop {first}`. All but agents: `devbox awake stop --leftovers`"
     );
     out
 }
 
 /// One line for each program, for Rex's picker: the id, a tab, and what people read.
-fn picker(found: &Busy, now: u64) -> String {
+fn picker(found: &Busy, now: u64, zone: &Zone) -> String {
     found.programs.iter().fold(String::new(), |mut out, program| {
-        let _ = writeln!(out, "{}\t{} · {}", program.id, line(program, now), program.dir);
+        let _ = writeln!(out, "{}\t{} · {}", program.id, line(program, now, zone), program.dir);
         out
     })
 }
@@ -132,7 +136,9 @@ pub fn run(
                 .duration_since(std::time::UNIX_EPOCH)
                 .map_or(0, |since| since.as_secs());
             let idle = crate::idle_sentence(system, &options.state_dir, &found);
-            let mut text = if lines { picker(&found, now) } else { human(&found, now, &idle) };
+            let zone = Zone::load(system);
+            let mut text =
+                if lines { picker(&found, now, &zone) } else { human(&found, now, &zone, &idle) };
             // A closed terminal's leftovers, with when they stop and how to keep them (AA).
             if !lines {
                 let home = std::path::Path::new(&options.home);

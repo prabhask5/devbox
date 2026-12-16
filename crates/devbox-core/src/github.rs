@@ -119,15 +119,16 @@ pub struct RateLimit {
 }
 
 impl RateLimit {
-    /// "GitHub's API limit is used up until 21:05 UTC (0 of 5000 left)", or how much is left.
+    /// "GitHub's API limit is used up until 16:05 EST (0 of 5000 left)", or how much is left, in
+    /// the machine's zone.
     #[must_use]
-    pub fn sentence(&self) -> String {
-        let at = crate::time::hh_mm(self.reset);
+    pub fn sentence(&self, zone: &crate::zone::Zone) -> String {
+        let at = zone.clock(self.reset);
         if self.remaining == 0 {
-            format!("GitHub's API limit is used up until {at} UTC (0 of {} left)", self.limit)
+            format!("GitHub's API limit is used up until {at} (0 of {} left)", self.limit)
         } else {
             format!(
-                "GitHub's API allows {} more requests until {at} UTC ({} of {} left)",
+                "GitHub's API allows {} more requests until {at} ({} of {} left)",
                 self.remaining, self.remaining, self.limit
             )
         }

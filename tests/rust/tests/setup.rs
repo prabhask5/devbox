@@ -163,7 +163,7 @@ fn what_is_missing_or_in_the_way_is_said_with_what_to_do() {
     );
     assert_eq!(
         ask(&routed, &["up", "--domain", "example.com", "--dry-run"]),
-        "/etc/dokploy/traefik/dynamic/devbox.yml is there, and devbox did not write it. Move it away (a router in it for code.example.com must go, or Traefik has two), or have devbox write its routes elsewhere with `devbox up --traefik-file <file>`. Nothing was changed.\n"
+        "/etc/dokploy/traefik/dynamic/devbox.yml is there, and devbox did not write it. Move it away (a router in it for code.example.com must go, or Traefik has two), or have devbox write its routes elsewhere with `devbox up --traefik-file /etc/dokploy/traefik/dynamic/devbox-gateway.yml`. Nothing was changed.\n"
     );
     // A port of the gateway's that something else has is said with the flag that moves it.
     let taken = dokploy();
@@ -254,10 +254,7 @@ fn up_sums_up_what_it_changed_and_devbox_log_keeps_it() {
         .iter()
         .find(|kept| kept.change.what.starts_with("create the system user devbox-gateway"))
         .unwrap();
-    assert_eq!(
-        user.change.transition(),
-        "not there → create the system user devbox-gateway, which the gateway runs as"
-    );
+    assert_eq!(user.change.transition(), "not there → made");
     assert_eq!(user.change.why, "the gateway runs as a user of its own, with its own keys");
     // F of QA pass 3: every change says before → after, why and its undo, never a placeholder.
     every_change_is_whole(&kept);
@@ -265,7 +262,7 @@ fn up_sums_up_what_it_changed_and_devbox_log_keeps_it() {
     let (code, log, _) = devbox(&system, &["log", "system user"]);
     assert_eq!(code, ExitCode::SUCCESS);
     assert!(
-        log.contains(" devbox up changed create the system user devbox-gateway, which the gateway runs as (This server)\n  not there → create the system user devbox-gateway, which the gateway runs as\n  because the gateway runs as a user of its own, with its own keys\n  undo: `devbox down` takes away what `devbox up` made\n"),
+        log.contains(" devbox up changed create the system user devbox-gateway, which the gateway runs as (This server)\n  not there → made\n  because the gateway runs as a user of its own, with its own keys\n  undo: `devbox down`, which takes away what `devbox up` set up on this host, this with it\n"),
         "{log}"
     );
     assert!(!log.contains("create devbox:"), "only what says the word: {log}");
@@ -312,8 +309,96 @@ fn every_change_is_whole(kept: &[devbox_core::talk::Kept]) {
             );
         }
         assert!(change.before.is_some() || change.after.is_some(), "{change:?}");
-        assert!(change.undo.as_deref().is_some_and(|undo| !undo.is_empty()), "no undo: {change:?}");
+        // 4K of QA pass 4: never a placeholder for what it was, and the undo is one whole
+        // command or "none" and why.
+        assert!(
+            change
+                .before
+                .as_deref()
+                .is_none_or(|before| !before.contains("left it before") && before != "not said"),
+            "a placeholder in {change:?}"
+        );
+        let undo = change.undo.as_deref().unwrap_or_default();
+        assert!(
+            (undo.starts_with("`devbox ") && undo[1..].contains('`')) || undo.starts_with("none: "),
+            "an undo that is not a whole command, or none and why: {change:?}"
+        );
+        undo_parses(undo);
+        // No `<…>` for the owner to fill in, in any part of it.
+        for text in [
+            Some(change.what.as_str()),
+            change.before.as_deref(),
+            change.after.as_deref(),
+            Some(change.why.as_str()),
+            change.undo.as_deref(),
+        ]
+        .into_iter()
+        .flatten()
+        {
+            assert!(!has_placeholder(text), "a <placeholder> in {change:?}");
+        }
     }
+}
+
+/// Whether `text` holds a `<…>` placeholder: `<` and a lowercase word, up to `>`.
+fn has_placeholder(text: &str) -> bool {
+    text.match_indices('<').any(|(at, _)| {
+        let rest = &text[at + 1..];
+        rest.split_once('>').is_some_and(|(inside, _)| {
+            inside.starts_with(|c: char| c.is_ascii_lowercase())
+                && inside
+                    .chars()
+                    .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || " _.-".contains(c))
+        })
+    })
+}
+
+/// Sweep 8 of QA pass 4: an undo that is a devbox command is one devbox takes, as the shell
+/// gives it its words.
+pub(crate) fn undo_parses(undo: &str) {
+    let Some(command) =
+        undo.strip_prefix('`').and_then(|rest| rest.split_once('`')).map(|(c, _)| c)
+    else {
+        return;
+    };
+    if !command.starts_with("devbox ") {
+        return;
+    }
+    let words = shell_words(command);
+    if let Err(why) = devbox_cli::parses(&words) {
+        panic!("the undo {undo:?} is not a command devbox takes: {why}");
+    }
+}
+
+/// The words a POSIX shell makes of `line`: split at spaces, with 'single quotes' and the
+/// '\'' that `quoted` writes for a quote inside them.
+fn shell_words(line: &str) -> Vec<String> {
+    let (mut words, mut word, mut quoted, mut any) = (Vec::new(), String::new(), false, false);
+    let mut chars = line.chars().peekable();
+    while let Some(c) = chars.next() {
+        match c {
+            '\'' => {
+                quoted = !quoted;
+                any = true;
+            }
+            '\\' if !quoted => {
+                if let Some(next) = chars.next() {
+                    word.push(next);
+                }
+            }
+            ' ' if !quoted => {
+                if any || !word.is_empty() {
+                    words.push(std::mem::take(&mut word));
+                    any = false;
+                }
+            }
+            c => word.push(c),
+        }
+    }
+    if any || !word.is_empty() {
+        words.push(word);
+    }
+    words
 }
 
 fn instance(system: &FakeSystem, name: &str) -> (BTreeMap<String, String>, Value) {
@@ -1323,7 +1408,7 @@ fn what_waits_for_up_and_hooks_that_run_nothing_are_said_with_the_command() {
     });
 
     let (_, out, _) = devbox(&system, &["status"]);
-    assert!(out.contains(&format!("  Dotfiles    {url}\n              ✗ waits for the server: {waiting}; `devbox up --dotfiles {url}` applies it\n              3 kept in the last 30 days; the latest: {kept}\n")), "{out}");
+    assert!(out.contains(&format!("  Dotfiles    {url}\n              ✗ waits for the server: {waiting}; `devbox up --dotfiles {url}` applies it\n              3 kept in the last 30 days; the latest: {}\n", kept.replace("2026-09-21T13:20:00Z", "13:20 UTC"))), "{out}");
     assert!(out.contains(&format!("  Hooks       ✗ {broken}\n              in the VM, `devbox agents --remove-broken-hooks` takes them out")), "{out}");
 
     let (_, out, _) = devbox(&system, &["doctor"]);
@@ -1812,7 +1897,7 @@ fn traefiks_network_is_found_from_its_container() {
     assert_eq!(code, ExitCode::from(2));
     assert_eq!(
         err,
-        "devbox up cannot start:\n  ✗ Traefik (the container proxy) is on more than one bridge network, each shared with as many of the containers it routes to: back (172.21.0.1), front (172.20.0.1). Pass --traefik-network <name> with the one the gateway should listen on.\n"
+        "devbox up cannot start:\n  ✗ Traefik (the container proxy) is on more than one bridge network, each shared with as many of the containers it routes to: back (172.21.0.1), front (172.20.0.1). Pick the one the gateway should listen on: `devbox up --traefik-network back` or `devbox up --traefik-network front`.\n"
     );
 
     // Traefik on an overlay alone: the host has no address there.
@@ -1820,7 +1905,7 @@ fn traefiks_network_is_found_from_its_container() {
     assert_eq!(code, ExitCode::from(2));
     assert_eq!(
         err,
-        "devbox up cannot start:\n  ✗ Traefik (the container dokploy-traefik) is on no bridge network (dokploy-network: overlay), and this host has an address only on a bridge network. Attach it to one: `docker network create devbox-traefik && docker network connect devbox-traefik dokploy-traefik`, then run devbox up again; or pass --traefik-network <name>, the bridge network your Traefik container is on.\n"
+        "devbox up cannot start:\n  ✗ Traefik (the container dokploy-traefik) is on no bridge network (dokploy-network: overlay), and this host has an address only on a bridge network. Attach it to one: `docker network create devbox-traefik && docker network connect devbox-traefik dokploy-traefik`, then run devbox up again; or pass --traefik-network with the name of the bridge network your Traefik container is on.\n"
     );
 
     // A Traefik that is not Dokploy's, found by its image, on two bridges: the file provider
@@ -2268,9 +2353,130 @@ fn doctor_names_a_failed_unit_in_the_vm() {
         out.contains("  ! No service in the VM has failed — failed: getty@tty1.service\n      fix: in the VM: `journalctl -u getty@tty1.service -n 30` shows why it failed"),
         "{out}"
     );
-    // The VM devbox installs masks it: it has no screen to log in on.
+    // The VM devbox installs masks it: it has no screen to log in on. And clears its failed
+    // state, which masking keeps (4W of QA pass 4), in the same script, which a VM set up
+    // before runs again at its next `up`.
+    let script = devbox_tests::read("crates/devbox-core/vm/install.sh");
+    let masked = script.find("systemctl mask --now getty@tty1.service").expect("masked");
+    let reset = script.find("systemctl reset-failed getty@tty1.service").expect("reset");
+    assert!(masked < reset, "the failed state is cleared after the mask");
+}
+
+/// 4X of QA pass 4: the VM's clock reads like the host's. `up` sets the VM's time zone to the
+/// host's, as a change with before and after, and a second run leaves it.
+#[test]
+fn the_vm_gets_the_hosts_time_zone_as_a_change() {
+    let system = dokploy();
+    system.put("/etc/timezone", "America/New_York\n");
+    let mut args = vec!["up"];
+    args.extend(FRESH);
+    args.push("--yes");
+    let (code, out, err) = devbox(&system, &args);
+    assert_eq!((code, err.as_str()), (ExitCode::SUCCESS, ""), "{out}");
     assert!(
-        devbox_tests::read("crates/devbox-core/vm/install.sh")
-            .contains("systemctl mask --now getty@tty1.service")
+        out.contains("~ the VM's time zone: UTC, as its image came → America/New_York, the host's"),
+        "{out}"
     );
+    system.incus(|incus| {
+        let vm = &incus.instances["devbox"];
+        assert!(
+            vm.executed.iter().any(|(command, _)| command == &["timedatectl", "set-timezone", "America/New_York"]),
+            "{:?}",
+            vm.executed
+        );
+    });
+    let kept =
+        devbox_core::kept::read(&system, std::path::Path::new("/var/lib/devbox/changes.jsonl"));
+    let zone = kept.iter().find(|kept| kept.change.what.contains("time zone")).unwrap();
+    assert_eq!(zone.change.transition(), "UTC, as its image came → America/New_York");
+    assert_eq!(zone.change.what, "the VM's time zone", "each word once");
+    assert_eq!(
+        zone.change.undo.as_deref(),
+        Some(
+            "none: the VM follows the host's zone; it changes with the host's at the next `devbox up`"
+        )
+    );
+    every_change_is_whole(&kept);
+
+    let (_, again, _) = devbox(&system, &args);
+    assert!(!again.contains("~ the VM's time zone"), "{again}");
+}
+
+/// 4U of QA pass 4: `ntfy test` sends, and says only that: the topic, the secret on a public
+/// server, is `ntfy`'s to show.
+#[test]
+fn ntfy_test_only_sends_and_says_so() {
+    let system = dokploy();
+    let mut args = vec!["up"];
+    args.extend(FRESH);
+    args.push("--yes");
+    let (code, out, _) = devbox(&system, &args);
+    assert_eq!(code, ExitCode::SUCCESS, "{out}");
+    let (code, out, err) = devbox(&system, &["ntfy", "test"]);
+    assert_eq!((code, err.as_str()), (ExitCode::SUCCESS, ""), "{out}");
+    assert_eq!(
+        out,
+        "Sent a test push to https://ntfy.sh: your phone shows it in a moment. `devbox ntfy` shows the topic it subscribes to.\n"
+    );
+    assert!(!out.contains("devbox-"), "the topic: {out}");
+}
+
+/// 4AC of QA pass 4, on a host set up before it: the gateway pushes no wake, and its setting
+/// goes. The next `up` takes `ntfy.wake` out of `gateway.toml` and says so, as a change.
+#[test]
+fn up_takes_the_old_wake_push_setting_out_of_gateway_toml() {
+    let system = dokploy();
+    let mut args = vec!["up"];
+    args.extend(FRESH);
+    args.push("--yes");
+    let (code, out, err) = devbox(&system, &args);
+    assert_eq!((code, err.as_str()), (ExitCode::SUCCESS, ""), "{out}");
+    let path = "/etc/devbox/gateway.toml";
+    let now = system.text(path).unwrap();
+    assert!(!now.contains("[ntfy]"), "{now}");
+    system.put(path, format!("{now}\n[ntfy]\nwake = \"rex\"\n"));
+    let (code, out, err) = devbox(&system, &args);
+    assert_eq!((code, err.as_str()), (ExitCode::SUCCESS, ""), "{out}");
+    let line = out
+        .lines()
+        .find(|line| line.contains(&format!("replace {path}")))
+        .unwrap_or_else(|| panic!("{out}"));
+    assert!(line.contains("ntfy.wake = \"rex\""), "{line}");
+    assert_eq!(system.text(path).unwrap(), now);
+    // The change says its before → after once, and its undo brings back nothing that is gone.
+    let kept =
+        devbox_core::kept::read(&system, std::path::Path::new("/var/lib/devbox/changes.jsonl"));
+    let removed = &kept.last().unwrap().change;
+    assert_eq!(removed.what, "replace /etc/devbox/gateway.toml: what the gateway reads of it");
+    assert_eq!(removed.transition(), "ntfy.wake = \"rex\" → ntfy.wake not set");
+    assert_eq!(
+        removed.undo.as_deref(),
+        Some("none: the gateway pushes no wake any more, and nothing reads ntfy.wake")
+    );
+}
+
+/// Sweep 5 of QA pass 4: a `devbox up` that is killed halfway (here at its last step, the check
+/// through the public path) keeps in `devbox log` every change it made before: each is written
+/// down as it happens, not at the end of the run.
+#[test]
+fn an_up_killed_halfway_keeps_what_it_changed_in_devbox_log() {
+    let system = dokploy();
+    system.program("curl", |c: &devbox_core::system::Command| {
+        assert!(!c.args.iter().any(|a| a.ends_with("/__devbox/health")), "killed here");
+        None
+    });
+    let mut args = vec!["up"];
+    args.extend(FRESH);
+    args.push("--yes");
+    let killed = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| devbox(&system, &args)));
+    assert!(killed.is_err(), "the run was killed");
+    let kept =
+        devbox_core::kept::read(&system, std::path::Path::new("/var/lib/devbox/changes.jsonl"));
+    assert!(kept.len() > 10, "{kept:?}");
+    assert!(
+        kept.iter()
+            .any(|kept| kept.change.what.starts_with("create the system user devbox-gateway")),
+        "{kept:?}"
+    );
+    assert!(kept.iter().all(|kept| kept.change.by == "devbox up"), "{kept:?}");
 }

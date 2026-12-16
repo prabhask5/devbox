@@ -9,7 +9,7 @@ Only you, on purpose, wake a sleeping devbox:
 - **a page load** of the editor that you opened, from a browser that has entered the wake password (it keeps a cookie for a year);
 - **a key pressed in a terminal**: `ssh devbox` to a sleeping devbox says *devbox is asleep. Press Enter to wake it, or close this.* and wakes it with Enter ([ssh.md](ssh.md)).
 
-A connection that comes back by itself does not wake it. The Rex app reconnecting when it comes to the front, a client that reconnects after a lost network, VS Code's remote: anything without a terminal is held, without a byte said on it, and goes on as soon as the devbox wakes for another reason; `devbox status --why` records each as *a reconnect from <key> was held: the devbox stays asleep*. With ntfy set up, the first such client of a sleep sends your phone one push, "The devbox is asleep", with how long a wake takes (from the last wakes), the `ssh` command that wakes it from a terminal without the button (with your server's user and SSH name), and a **Wake** button: tap it, and the client goes on by itself once the devbox is up. Background requests of an open tab never wake it; they get 503 with the status as JSON. Health checks never wake it.
+A connection that comes back by itself does not wake it. The Rex app reconnecting when it comes to the front, a client that reconnects after a lost network, VS Code's remote: anything without a terminal is held, without a byte said on it, and goes on as soon as the devbox wakes for another reason; `devbox status --why` records each as *a reconnect from <key> was held: the devbox stays asleep*. Nothing is pushed to your phone for it: open the editor, or press Enter in a terminal on the devbox, and the client goes on by itself once the devbox is up. Background requests of an open tab never wake it; they get 503 with the status as JSON. Health checks never wake it.
 
 A wake runs in phases, shown on the boot screen and, for `ssh devbox`, in the terminal:
 
@@ -25,7 +25,7 @@ A wake runs in phases, shown on the boot screen and, for `ssh devbox`, in the te
 
 A hundred page loads at once start the VM once. A wake asked for while the VM is going to sleep waits and then starts it.
 
-**On your phone.** The Rex app cannot show the boot screen, so a wake it waits for is announced through ntfy, if `/etc/devbox/ntfy.toml` is there ([phone.md](phone.md)): one notification, *Waking devbox — Ready in ~N s*, which the gateway takes back (ntfy's clear) as soon as Rex answers, followed by *devbox is ready — Woke in N s*; meanwhile the app shows *Reconnecting* and gets back in by itself. A wake that fails before then says *devbox didn't wake* and why. `ntfy.wake` in `gateway.toml` says which wakes are announced: `rex` (those the Rex app waits for, the default), `all`, or `off`. A push that fails is logged and delays nothing.
+**On your phone.** The Rex app cannot show the boot screen, and its reconnects never wake the VM: it shows *Reconnecting* until the devbox wakes for another reason (the editor, or Enter in a terminal), and then gets back in by itself. No wake is pushed to your phone: Rex on a Mac reconnects after every sleep, so the pushes said nothing to act on (the owner's decision, 2026-12-15). A `gateway.toml` from an earlier release that still says `ntfy.wake` loads as before, and the next `devbox up` takes it out, saying so.
 
 ## Sleeping
 

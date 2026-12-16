@@ -6,3 +6,6 @@ address = "10.77.0.10"
 speed = 3
 [ssh]
 listen = ""
+# Read by releases before v2.31.0, which sent wake pushes: an old file still loads.
+[ntfy]
+wake = "rex"

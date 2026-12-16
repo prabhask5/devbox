@@ -78,7 +78,6 @@ pub fn gateway_config(config: &Value) -> String {
         "ssh": {"listen": at("gateway", "ssh_listen"), "wake_timeout": "180s"},
         "sleep": config["sleep"],
         "wake": {"sync_wait": at("gateway", "sync_wait")},
-        "ntfy": {"wake": "rex"},
     });
     // Where the VM's maintenance is reported, the monitor `devbox update` reports to.
     if let Some(url) = config["monitor"]["updates_url"].as_str() {

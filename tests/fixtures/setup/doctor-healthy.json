@@ -163,13 +163,13 @@
       "title": "The VM's SSH host key is the one the gateway connects to"
     },
     {
-      "detail": "2026-09-21T14:00:00Z",
+      "detail": "14:00 UTC",
       "id": "sync",
       "result": "ok",
       "title": "The repositories have been synced"
     },
     {
-      "detail": "2026-09-21T12:00:00Z",
+      "detail": "12:00 UTC",
       "id": "context",
       "result": "ok",
       "title": "The developer context has been written"

@@ -73,7 +73,7 @@ Your own Rex Lua (actions, key bindings) goes in your dotfiles, named in `devbox
 
 ## While the VM wakes
 
-Opening the Rex app while the VM sleeps does not wake it: the app reconnects by itself whenever it comes to the front, and that would wake the VM each time. It shows *Reconnecting* until the devbox wakes (open the editor, or press Enter in a terminal on it), and gets back in by itself when the VM is up; meanwhile your phone gets one notification, *Waking devbox — Ready in ~N s*. As soon as Rex answers the gateway takes it back and sends *devbox is ready — Woke in N s*, so you know to come back to it. A wake that fails says so instead ([sleep-and-wake.md](sleep-and-wake.md)). The gateway sends it from the host with the same settings, in `/etc/devbox/ntfy.toml`.
+Opening the Rex app while the VM sleeps does not wake it: the app reconnects by itself whenever it comes to the front, and that would wake the VM each time. It shows *Reconnecting* until the devbox wakes (open the editor, or press Enter in a terminal on it), and gets back in by itself when the VM is up. No wake is pushed to your phone; a wake that fails is said on the editor's page and in the terminal ([sleep-and-wake.md](sleep-and-wake.md)).
 
 ## Alerts
 

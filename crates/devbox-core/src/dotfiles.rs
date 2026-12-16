@@ -61,10 +61,16 @@ pub fn kept_lines(text: &str) -> Vec<String> {
 }
 
 /// What syncs kept from `~/dotfiles`, in one line for `status` on the host and in the VM: the
-/// latest, and how many more there are (each is one more of the same); `None` when none.
+/// latest, and how many more there are (each is one more of the same), its time local; `None`
+/// when none.
 #[must_use]
-pub fn kept_summary<S: AsRef<str>>(kept: &[S]) -> Option<String> {
-    let latest = kept.last()?.as_ref();
+pub fn kept_summary<S: AsRef<str>>(
+    kept: &[S],
+    zone: &crate::zone::Zone,
+    now: i64,
+) -> Option<String> {
+    let latest = zone.localize(kept.last()?.as_ref(), now);
+    let latest = latest.as_str();
     Some(match kept.len() {
         1 => latest.to_owned(),
         n => format!("{n} kept in the last 30 days; the latest: {latest}"),

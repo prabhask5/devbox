@@ -44,6 +44,10 @@ pub struct Options {
     pub every: Duration,
     /// Run even when not due.
     pub force: bool,
+    /// Why Rex's server and code-server may not be restarted now: the terminals that are open,
+    /// or what is at work (4V of QA pass 4: a restart ended every terminal, the maintenance's
+    /// own among them, and relaunched every agent). `None` when nothing would be ended.
+    pub held: Option<String>,
 }
 
 /// One step and how it went.
@@ -636,9 +640,34 @@ fn started(system: &dyn System, state_dir: &Path) -> BTreeMap<String, String> {
 
 /// Whether `name` must be started again: the version installed is not the one it was last started
 /// onto. A run cut off between the install and the restart left the old version running, and the
-/// next run sees no change of its own; with no record yet it is started once, to be sure.
+/// next run sees no change of its own. With no record yet, nothing tells, and it is not restarted:
+/// [`maintain`] records what is installed when the service answers (4V of QA pass 4: the first
+/// run with the record restarted both, and ended every terminal, for nothing).
 fn to_restart(started: &BTreeMap<String, String>, name: &str, installed: Option<&str>) -> bool {
-    installed.is_some_and(|installed| started.get(name).map(String::as_str) != Some(installed))
+    installed.is_some_and(|installed| {
+        started.get(name).is_some_and(|started| started.as_str() != installed)
+    })
+}
+
+/// Writes what is known to run, at once: a run that a restart ends keeps it.
+fn record(system: &dyn System, state_dir: &Path, started: &BTreeMap<String, String>) {
+    let _ = system.create_dir_all(state_dir, 0o755);
+    if let Ok(text) = serde_json::to_vec(started) {
+        let _ = system.write(&state_dir.join(STARTED), &text, 0o644);
+    }
+}
+
+/// Keeps the changes made since the last call, at once: a run that a restart ends keeps them
+/// (4Z of QA pass 4: an upgrade never reached `devbox log`, because the run that made it was
+/// ended before its end, where it kept them).
+fn keep_new(system: &dyn System, options: &Options, report: &Report, kept: &mut usize) {
+    let new = &report.changes[(*kept).min(report.changes.len())..];
+    if new.is_empty() {
+        return;
+    }
+    let _ = system.create_dir_all(&options.state_dir, 0o755);
+    let _ = devbox_core::kept::keep(system, &options.state_dir.join(devbox_core::kept::FILE), new);
+    *kept = report.changes.len();
 }
 
 /// The version to go back to: the one before this run when it changed, else the one last started.
@@ -658,7 +687,11 @@ fn before_this<'a>(
 /// Runs the maintenance if it is due.
 #[must_use]
 #[allow(clippy::too_many_lines)] // the steps in their order, each a few lines
-pub fn maintain(system: &dyn System, options: &Options) -> Report {
+pub fn maintain(
+    system: &dyn System,
+    options: &Options,
+    ask: &mut dyn FnMut(&str, &str) -> bool,
+) -> Report {
     let started_at = unix_now(system);
     let last = last_run(system, &options.state_dir);
     let due = options.force
@@ -707,6 +740,9 @@ pub fn maintain(system: &dyn System, options: &Options) -> Report {
     });
     step(&mut report, "packages", upgraded);
 
+    let mut kept = 0;
+    keep_new(system, options, &report, &mut kept);
+
     // 2. code-server, from its releases; the installed one is kept to go back to.
     let arch = run(system, "dpkg", &["--print-architecture"], Duration::from_secs(10))
         .map_or_else(|_| "amd64".to_owned(), |o| o.text().trim().to_owned());
@@ -733,6 +769,7 @@ pub fn maintain(system: &dyn System, options: &Options) -> Report {
 
     // 4. The metrics agent, to the version this devbox pins.
     metrics.upgrade(system, &mut report, &arch);
+    keep_new(system, options, &report, &mut kept);
 
     // 5. Restart what changed, check it, and put back what fails.
     let rex_after = package_version(system, "rex");
@@ -755,7 +792,38 @@ pub fn maintain(system: &dyn System, options: &Options) -> Report {
     };
 
     let mut started = started(system, &options.state_dir);
-    if to_restart(&started, "code-server", code_after.as_deref()) {
+    // No record: what answers runs what is installed, as far as anything can tell. It is
+    // recorded, and nothing is restarted.
+    for (name, installed, answers) in [
+        ("code-server", code_after.as_deref(), &code_ok as &dyn Fn() -> bool),
+        ("rex", rex_after.as_deref(), &rex_ok),
+    ] {
+        if let Some(installed) = installed.filter(|_| !started.contains_key(name))
+            && answers()
+        {
+            started.insert(name.to_owned(), installed.to_owned());
+        }
+    }
+    record(system, &options.state_dir, &started);
+    // A restart ends what runs in it: only when nothing would be ended, or when asked at a
+    // terminal; otherwise at a later run, before a sleep with no terminal open.
+    let mut may_restart = |name: &str, version: &str, report: &mut Report| {
+        let Some(held) = &options.held else { return true };
+        if ask(name, version) {
+            return true;
+        }
+        step(
+            report,
+            &format!("{name} restart"),
+            Ok(format!(
+                "{version} is installed and starts at a later maintenance with no terminal open; now {held}"
+            )),
+        );
+        false
+    };
+    if to_restart(&started, "code-server", code_after.as_deref())
+        && may_restart("code-server", code_after.as_deref().unwrap_or_default(), &mut report)
+    {
         let restart = || root(system, &["code-server-restart"], Duration::from_secs(60));
         let put_back = |previous: &str| {
             root(system, &["code-server-install", previous, &arch], Duration::from_secs(600))
@@ -775,9 +843,12 @@ pub fn maintain(system: &dyn System, options: &Options) -> Report {
         ) && let Some(now) = package_version(system, "code-server")
         {
             started.insert("code-server".to_owned(), now);
+            record(system, &options.state_dir, &started);
         }
     }
-    if to_restart(&started, "rex", rex_after.as_deref()) {
+    if to_restart(&started, "rex", rex_after.as_deref())
+        && may_restart("rex", rex_after.as_deref().unwrap_or_default(), &mut report)
+    {
         let put_back = |previous: &str| {
             root(system, &["rex-install", previous], Duration::from_secs(600))
                 .and_then(|_| restart_rex())
@@ -788,11 +859,8 @@ pub fn maintain(system: &dyn System, options: &Options) -> Report {
             && let Some(now) = package_version(system, "rex")
         {
             started.insert("rex".to_owned(), now);
+            record(system, &options.state_dir, &started);
         }
-    }
-    let _ = system.create_dir_all(&options.state_dir, 0o755);
-    if let Ok(text) = serde_json::to_vec(&started) {
-        let _ = system.write(&options.state_dir.join(STARTED), &text, 0o644);
     }
 
     metrics.check(system, &mut report);
@@ -809,13 +877,9 @@ pub fn maintain(system: &dyn System, options: &Options) -> Report {
     npm_versions(&mut report, npm_before, npm_packages(system, &options.home));
     report.took_ms =
         u64::try_from(system.monotonic().saturating_sub(clock).as_millis()).unwrap_or(u64::MAX);
-    let _ = system.create_dir_all(&options.state_dir, 0o755);
-    // What changed is kept with every other change (`devbox log` in the VM, which moi reads).
-    let _ = devbox_core::kept::keep(
-        system,
-        &options.state_dir.join(devbox_core::kept::FILE),
-        &report.changes,
-    );
+    // What changed is kept with every other change (`devbox log` in the VM, which moi reads),
+    // each as it happened.
+    keep_new(system, options, &report, &mut kept);
     let _ = system.write(
         &options.state_dir.join("maintain.json"),
         (report.json().to_string() + "\n").as_bytes(),

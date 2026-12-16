@@ -44,6 +44,33 @@ var bootBefore, bootAfter = func() (string, string) {
 	return bootPage[:slot[0]] + open, "</script>" + bootPage[slot[1]:]
 }()
 
+// The gateway's script in code-server's pages, and the page it goes to when a sleep begins.
+const (
+	editorScriptPath = "/__devbox/editor.js"
+	asleepPath       = "/__devbox/asleep"
+)
+
+// editorScriptBody follows the gateway's events and, the moment the VM starts going to sleep (or
+// is found asleep), puts the gateway's page in place of the editor. It counts for nothing: what
+// the gateway serves for itself is never the owner's activity.
+const editorScriptBody = `(() => {
+  const gone = (s) => s.phase === "stopping" || s.phase === "maintaining" || s.state === "asleep" || s.state === "stopped";
+  const connect = () => {
+    const events = new EventSource("/__devbox/events");
+    events.onmessage = (event) => {
+      try {
+        if (gone(JSON.parse(event.data))) {
+          events.close();
+          location.replace("` + asleepPath + `?next=" + encodeURIComponent(location.pathname + location.search + location.hash));
+        }
+      } catch {}
+    };
+    events.onerror = () => { events.close(); setTimeout(connect, 3000); };
+  };
+  connect();
+})();
+`
+
 // serveBoot answers a page load with the boot screen.
 func (g *Gateway) serveBoot(w http.ResponseWriter, r *http.Request, data bootData, code int) {
 	data.Host, data.App = httpx.RequestHost(r), "code"
@@ -82,6 +109,22 @@ func (g *Gateway) serveDevbox(w http.ResponseWriter, r *http.Request) {
 	}
 
 	switch r.URL.Path {
+	case editorScriptPath:
+		route(http.MethodGet, false, false, func() {
+			w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
+			w.Header().Set("Cache-Control", "no-cache")
+			_, _ = io.WriteString(w, editorScriptBody)
+		})
+	case asleepPath:
+		// Where an editor page goes when the VM starts going to sleep: the boot screen, which
+		// follows the sleep and wakes the VM only on a click or a key.
+		route(http.MethodGet, false, false, func() {
+			data := bootData{NeedsAuth: !g.authed(r, s), AskWake: true, Next: "/"}
+			if next := r.URL.Query().Get("next"); strings.HasPrefix(next, "/") && !strings.HasPrefix(next, "//") && !strings.HasPrefix(next, "/__devbox/") {
+				data.Next = next
+			}
+			g.serveBoot(w, r, data, http.StatusOK)
+		})
 	case awakePath:
 		g.serveAwake(w, r, s)
 	case "/__devbox/health":
@@ -290,10 +333,15 @@ func (g *Gateway) minuteLoop(ctx context.Context) {
 			return
 		case <-ticker.C:
 		}
+		// What came before a sleep began was counted by the decision to sleep; what came since
+		// is the owner's, and wants the VM back (4AF of QA pass 4: a minute's bytes from before
+		// a sleep restarted the countdown after it).
 		bytes := g.minuteBytes.Swap(0)
+		carried := g.carriedBytes.Swap(0)
 		if s := g.settings(); s != nil && bytes > 0 && bytes >= int64(s.host.Sleep.ActivityBytesPerMin) {
 			g.markActivity(ActivityEditor, fmt.Sprintf("the editor or a forwarded port: %d bytes in a minute", bytes))
 		}
+		bytes += carried
 		g.login.Prune(g.now())
 		g.pairLimit.Prune(g.now())
 		g.mu.Lock()

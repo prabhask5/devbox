@@ -303,9 +303,6 @@ var gatewaySpec = &field{kind: table, required: []string{"version", "user", "vm"
 	"wake": {kind: table, def: map[string]any{}, fields: map[string]*field{
 		"sync_wait": str(durationFormat, "90s"),
 	}},
-	"ntfy": {kind: table, def: map[string]any{}, fields: map[string]*field{
-		"wake": {kind: text, enum: []string{"rex", "all", "off"}, def: "rex"},
-	}},
 	"monitor": {kind: table, def: map[string]any{}, fields: map[string]*field{
 		"updates_url": str(urlFormat, nil),
 	}},

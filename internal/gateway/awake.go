@@ -294,13 +294,13 @@ func (g *Gateway) awakeWhy() string {
 	g.mu.Unlock()
 	var b strings.Builder
 	if cause != nil {
-		b.WriteString(`<p class="dim">The countdown restarted at ` + time.UnixMilli(int64(cause.At)).UTC().Format("15:04") + ` UTC: ` + html.EscapeString(cause.Detail) + `.</p>`)
+		b.WriteString(`<p class="dim">The countdown restarted at ` + clockMs(cause.At) + `: ` + html.EscapeString(cause.Detail) + `.</p>`)
 	}
 	if len(decisions) > 0 {
-		b.WriteString(`<details><summary>Sleep and waking, the last 24 hours (UTC)</summary><ol class="dim">`)
+		b.WriteString(`<details><summary>Sleep and waking, the last 24 hours</summary><ol class="dim">`)
 		for i := len(decisions) - 1; i >= 0; i-- {
 			d := decisions[i]
-			b.WriteString(`<li>` + time.UnixMilli(int64(d.At)).UTC().Format("15:04") + ` ` + html.EscapeString(d.Text) + `</li>`)
+			b.WriteString(`<li>` + clockMs(d.At) + ` ` + html.EscapeString(d.Text+d.repeats()) + `</li>`)
 		}
 		b.WriteString(`</ol></details>`)
 	}
