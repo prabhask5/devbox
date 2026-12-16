@@ -882,9 +882,7 @@ fn apply(
                 Action::Own(paths) => own(system, paths),
                 Action::Keygen { path, comment } => keygen(system, path, comment),
                 Action::Run(command) => run_checked(system, command),
-                Action::VmZone(name) => {
-                    vm::zone(system, paths, &incus, &plan.desired.instance, name)
-                }
+                Action::VmZone(name) => vm::zone(system, paths, &incus, instance, name),
                 Action::VmNtfy(content) => vm::ntfy(
                     system,
                     paths,

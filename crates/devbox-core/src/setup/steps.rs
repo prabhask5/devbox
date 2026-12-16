@@ -1114,10 +1114,7 @@ fn inside(
         step.act(line, Action::Provision(Box::new(provision)));
     }
 
-    // The VM's clock reads like the host's: its zone is the host's (4X of QA pass 4).
-    if !(c.options.keep_asleep && asleep) {
-        vm_zone(c, host, same_vm, &mut step);
-    }
+    vm_zone(c, host, same_vm, &mut step);
     trust(c, host, same_vm, &mut step)?;
     if github_token_missing {
         step.say(NO_TOKEN);
@@ -1146,9 +1143,14 @@ fn inside(
 
 /// What the plan says of agents that do not run: `+ agents: put back codex and opencode
 /// (missing in the VM)`, and those that are there but do not run.
-/// The VM's time zone, which follows the host's: a change when the record says the VM was given
-/// another, or none (an image comes in UTC).
+/// The VM's time zone, which follows the host's, so that its clock reads like the host's (4X of
+/// QA pass 4): a change when the record says the VM was given another, or none (an image comes
+/// in UTC). Not for a VM `update` leaves asleep: it gets it at the next `up`.
 fn vm_zone(c: &Context, host: &Host, same_vm: bool, step: &mut Step) {
+    let asleep = host.instance.as_ref().is_some_and(|found| found.status != "Running");
+    if c.options.keep_asleep && asleep {
+        return;
+    }
     let Some(name) = crate::zone::Zone::name(c.system) else { return };
     let had = host.remembered["timezone"].as_str().filter(|_| same_vm);
     if had == Some(name.as_str()) {
