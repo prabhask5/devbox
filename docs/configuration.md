@@ -247,9 +247,6 @@ activity_bytes_per_min = 4096
 [wake]
 sync_wait = "90s"                   # how long a wake waits for the repo sync; the sync goes on after
 
-[ntfy]
-wake = "rex"                        # which wakes are announced on your phone: rex | all | off
-
 [host_shell]                        # only with the host shell, as in devbox.toml
 
 [monitor]                           # optional, from devbox.toml's [monitor]
