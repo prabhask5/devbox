@@ -1841,19 +1841,33 @@ fn maintain(
     stdout: &mut dyn Write,
     stderr: &mut dyn Write,
 ) -> ExitCode {
-    let config = manifest(system, stderr).maintain;
+    let manifest = manifest(system, stderr);
+    let config = manifest.maintain;
     let options = maintain::Options {
         home: home(system),
         state_dir: devbox_sync::Options::from_env(system).state_dir,
         every: devbox_core::config::duration(&config.every)
             .unwrap_or(std::time::Duration::from_hours(24)),
         force,
+        held: restarts_held(system, &busy_options(system, manifest.idle)),
+    };
+    // At a terminal a restart that would end something is asked about; elsewhere (the gateway's
+    // run before a sleep) it waits for a run with nothing to end.
+    let terminal = !json && std::io::IsTerminal::is_terminal(&std::io::stdin());
+    let owner = crate::terminal::Owner::new(system);
+    let mut ask = |name: &str, version: &str| {
+        terminal
+            && devbox_core::talk::ask_yes_no(
+                &owner,
+                &restart_question(name, version, options.held.as_deref().unwrap_or_default()),
+                false,
+            ) == Some(true)
     };
     let task = ui::current()
         .task("Maintaining the VM")
         .explain("Upgrading Rex, code-server, the OS packages and the agents; whatever breaks is put back")
         .expect(Duration::from_mins(3));
-    let report = maintain::maintain(system, &options);
+    let report = maintain::maintain(system, &options, &mut ask);
     task.end(report.ok, "something failed and was put back");
     let _ = if json {
         writeln!(stdout, "{}", report.json())
@@ -1862,6 +1876,52 @@ fn maintain(
         write!(stdout, "{}", ui::current().highlight(&report.human(&zone, options.every)))
     };
     if report.ok { ExitCode::SUCCESS } else { ExitCode::from(EXIT_MAINTENANCE_FAILED) }
+}
+
+/// Why restarting Rex's server or code-server would end something now: the Rex terminals that
+/// are open, or what is at work; `None` when nothing would be ended. What cannot be told holds
+/// them too.
+fn restarts_held(system: &dyn System, options: &busy::Options) -> Option<String> {
+    match busy::open_terminals(system, &options.proc) {
+        Ok(open) if !open.is_empty() => {
+            let n = open.len();
+            return Some(format!(
+                "{n} Rex terminal{} {} open, which it would end",
+                if n == 1 { "" } else { "s" },
+                if n == 1 { "is" } else { "are" }
+            ));
+        }
+        Ok(_) => {}
+        Err(error) => return Some(format!("what runs cannot be told ({error})")),
+    }
+    match busy::check(system, options) {
+        Ok(found) if found.busy => Some(format!(
+            "{} at work",
+            found.reasons.iter().map(|reason| reason.comm.as_str()).collect::<Vec<_>>().join(", ")
+        )),
+        Ok(_) => None,
+        Err(error) => Some(format!("what runs cannot be told ({error})")),
+    }
+}
+
+/// The question `devbox maintain` asks at a terminal before a restart that would end something.
+fn restart_question(name: &str, version: &str, held: &str) -> devbox_core::talk::Question {
+    let (what, ends) = if name == "rex" {
+        (
+            "Rex's server",
+            "every Rex terminal ends, this one too, and the agents in them start again",
+        )
+    } else {
+        ("code-server", "the editor reloads, and its terminals end")
+    };
+    devbox_core::talk::Question::yes_no(
+        format!("{what} runs a version before {version}"),
+        format!("Restart {what} now?"),
+        "it starts at a later maintenance with no terminal open, before a sleep.",
+    )
+    .now(format!("{version} is installed; {held}."))
+    .yes(format!("it restarts onto {version}: {ends}."))
+    .undo("none: a restart cannot be taken back, and what ran in the terminals it ended is gone.")
 }
 
 /// The ntfy settings in the VM.

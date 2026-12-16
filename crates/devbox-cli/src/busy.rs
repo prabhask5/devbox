@@ -456,6 +456,16 @@ fn of_process(system: &dyn System, path: &Path) -> io::Result<Option<Vec<u8>>> {
     }
 }
 
+/// The Rex terminals open in the VM (`terminal-<id>`), whatever runs in them, an idle shell too:
+/// what a restart of Rex's server would end.
+///
+/// # Errors
+///
+/// When the machine would not say what runs.
+pub fn open_terminals(system: &dyn System, proc: &Path) -> io::Result<BTreeSet<String>> {
+    Ok(processes(system, proc)?.into_values().filter_map(|process| process.rex).collect())
+}
+
 /// The processes of the machine by their id; one that ends while it is read is left out, and so
 /// are those that ended and the kernel's own.
 fn processes(system: &dyn System, proc: &Path) -> io::Result<BTreeMap<u32, Process>> {
