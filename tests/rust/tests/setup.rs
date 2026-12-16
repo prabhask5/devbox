@@ -2363,6 +2363,7 @@ fn the_vm_gets_the_hosts_time_zone_as_a_change() {
         devbox_core::kept::read(&system, std::path::Path::new("/var/lib/devbox/changes.jsonl"));
     let zone = kept.iter().find(|kept| kept.change.what.contains("time zone")).unwrap();
     assert_eq!(zone.change.transition(), "UTC, as its image came → America/New_York");
+    assert_eq!(zone.change.what, "the VM's time zone", "each word once");
     every_change_is_whole(&kept);
 
     let (_, again, _) = devbox(&system, &args);

@@ -354,10 +354,10 @@ fn change_of(step: &Step, action: &Action, said: &str, program: &str) -> talk::C
             _ => ("not there".to_owned(), "made".to_owned()),
         },
     };
-    // Each word once: a line that ends with its own before → after keeps only the thing, and
+    // Each word once: a line that says its own before → after keeps only the thing, and
     // what a line made is "made" when the line already says it.
     let transition = format!("{before} → {after}");
-    let change = match what.strip_suffix(transition.as_str()) {
+    let change = match what.find(transition.as_str()).map(|at| &what[..at]) {
         Some(thing) if !thing.trim().is_empty() => {
             let thing = thing.trim_end().trim_end_matches([';', ':', ',']).trim_end();
             talk::Change::new(place, thing, step_why(step.title))
