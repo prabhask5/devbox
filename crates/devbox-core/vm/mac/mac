@@ -21,7 +21,12 @@ port=${DEVBOX_MAC_PORT:-2299}
 on_mac() { ssh -F /dev/null -i "$key" -p "$port" -l "$(cat "$state/user")" -o IdentitiesOnly=yes -o BatchMode=yes \
   -o UserKnownHostsFile="$state/known_hosts" -o HostKeyAlias=devbox-mac -o StrictHostKeyChecking=yes -o ConnectTimeout=10 -o LogLevel=ERROR "$@"; }
 connected() {
-  [ -s "$state/user" ] && on_mac 127.0.0.1 true 2>/dev/null </dev/null && return
+  # Asked twice: a Mac busy with something heavy (a simulator booting) can break one handshake,
+  # and that is not a Mac that is gone.
+  if [ -s "$state/user" ]; then
+    on_mac 127.0.0.1 true 2>/dev/null </dev/null && return
+    sleep 2; on_mac 127.0.0.1 true 2>/dev/null </dev/null && return
+  fi
   cat >&2 <<'TEXT'
 no Mac is connected. The owner connects one that has `ssh devbox`, in a terminal there:
   bash <(ssh devbox mac bridge)
