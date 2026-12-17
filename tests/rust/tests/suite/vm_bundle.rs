@@ -149,7 +149,7 @@ fn mode(path: &Path) -> u32 {
 fn provisioned() -> Vm {
     let vm = Vm::new();
     vm.write("bundle/env", "DEVBOX_USER='dev'\nCODE_PORT=8080\nAGENTS='claude codex'\nRELEASE='local-abc'\nREPO='example/devbox'\n");
-    // What `devbox agents` writes is held by tests/rust/tests/agents.rs: here, that it is run.
+    // What `devbox agents` writes is held by tests/rust/tests/suite/agents.rs: here, that it is run.
     vm.write("bundle/bin/devbox", "#!/bin/sh\necho \"devbox $*\" >> \"$CALLS\"\n");
     vm.write("bundle/github-token", "FAKE-github-token\n");
     vm.write("bundle/ntfy.toml", "version = 1\ntopic = \"devbox-FAKEtopicFAKEtopic12\"\n");
@@ -589,7 +589,7 @@ fn the_example_dotfiles_are_applied_as_their_manifest_says() {
             std::fs::read_link(vm.home(".local/share/code-server/User/keybindings.json")).unwrap(),
             dotfiles.join("code-server/keybindings.json")
         );
-        // Instructions, skills and hooks: devbox agents, held by tests/rust/tests/agents.rs.
+        // Instructions, skills and hooks: devbox agents, held by tests/rust/tests/suite/agents.rs.
         assert_eq!(
             vm.calls().matches("devbox agents").count(),
             run + 1,

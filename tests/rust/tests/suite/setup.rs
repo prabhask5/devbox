@@ -940,7 +940,7 @@ fn on_btrfs_twice_the_disk_is_reserved() {
     assert!(out.contains("✗ There is room on disk for its memory — size.state = 6GiB for 5GiB of memory and a 60GiB disk on btrfs, which needs 120GiB"), "{out}");
     // With less free than the memory takes, the memory's room is not what stops up (it is
     // reserved already): the snapshot before the change is, since the pool is nearly full
-    // (tests/rust/tests/pool.rs). Until that was checked, this up went on with 3 GiB left.
+    // (tests/rust/tests/suite/pool.rs). Until that was checked, this up went on with 3 GiB left.
     let (code, _, err) = devbox(&system, &["up", "--yes"]);
     assert_eq!(code, ExitCode::from(devbox_cli::EXIT_FAILED));
     assert!(err.starts_with("the storage pool has no room for the snapshot"), "{err}");

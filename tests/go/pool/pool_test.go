@@ -10,7 +10,7 @@ import (
 	"github.com/prabhask5/devbox/tests/go/repo"
 )
 
-// TestCases runs the cases the CLI's measure runs too (tests/rust/tests/pool.rs), so that the
+// TestCases runs the cases the CLI's measure runs too (tests/rust/tests/suite/pool.rs), so that the
 // gateway and `devbox status` never say different things of one pool.
 func TestCases(t *testing.T) {
 	data, err := os.ReadFile(filepath.Join(repo.Root(t), "tests/fixtures/pool/cases.json"))

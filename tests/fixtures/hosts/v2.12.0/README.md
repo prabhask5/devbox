@@ -6,7 +6,7 @@ every file with its mode and owner, and the VM's Incus configuration, devices an
 Recorded by running v2.12.0's own `up` on the fake machine, with the fakes' values.
 
 It has what later releases no longer write: a `backup/` directory with its manifest, and a VM
-that devbox did not create. `tests/rust/tests/update.rs` runs the unattended update's
+that devbox did not create. `tests/rust/tests/suite/update.rs` runs the unattended update's
 `devbox up --yes --keep-asleep` on it and checks that nothing is asked, that the VM and
 `backup/` are left alone, and that the files v2.12.0 reads are unchanged, so that it can
 still go back.
