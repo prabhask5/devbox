@@ -773,9 +773,17 @@ func sysClock() sys.Clock { return sys.SystemClock() }
 func (h *harness) advance(d time.Duration) {
 	h.t.Helper()
 	h.clock.Advance(d)
+	// A poll at the new time is done once what it refreshes is fresh: Incus's answer first, and
+	// then, after the probe of code-server, code-server's. Waiting for Incus's alone left a moment
+	// in which the health said code-server was not responding (TestTheGatewaysOwnPagesAreNeverActivity
+	// got a 503 from /__devbox/health in CI, 2026-12-15). A fake code-server that is down stays a
+	// problem: the tests that switch it off look for it.
 	eventually(h.t, "a poll at the new time", func() bool {
 		for _, problem := range h.health().Problems {
 			if strings.HasPrefix(problem, "Incus API unreachable") {
+				return false
+			}
+			if h.vm != nil && h.vm.codeUp.Load() && problem == "VM is up but code-server is not responding" {
 				return false
 			}
 		}
