@@ -30,7 +30,7 @@ tests/
 
 Browsers, once: `pnpm -C web --filter devbox-e2e exec playwright install chromium webkit`.
 
-The stages of `scripts/ci.sh` are the stages of CI (`tests/ci.toml`, run by the shared pipeline): `static` (formatters, linters, unused code and dependencies, vulnerability checks, the committed boot screen up to date, repository hygiene, links in the docs), `go`, `rust`, `compat`, `web`, `e2e`, `agents`, `container`, `build`, `budgets`, nightly `fuzz`, and `agents-live` on a release or a change to what it runs. Every test file must be matched by a stage's `covers` in `tests/ci.toml`, or CI fails. A pull request merges when `ci / required` is green, which is all of them.
+The stages of `scripts/ci.sh` are the stages of CI (`tests/ci.toml`, run by the shared pipeline): `static` (formatters, linters, unused code and dependencies, the committed boot screen up to date, repository hygiene, links in the docs; every check runs and the ones that failed are listed at the end), `advisories` (govulncheck, RustSec through `cargo deny`, `pnpm audit`: nightly, and on a pull request that changes the dependencies, since the databases change without a commit), `go`, `rust`, `compat`, `web`, `e2e`, `agents`, `container`, `build`, `budgets`, nightly `fuzz`, and `agents-live` on a release or a change to what it runs. Every test file must be matched by a stage's `covers` in `tests/ci.toml`, or CI fails. A pull request merges when `ci / required` is green, which is all of them.
 
 ## The fakes
 

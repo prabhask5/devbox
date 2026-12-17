@@ -52,6 +52,13 @@ sleep 4; in_vm status >/dev/null 2>&1 && fail "it connected to a devbox that sle
 echo '{"vm":"running"}' >"$work/health"
 eventually in_vm status
 in_vm status
+# One handshake that fails is not a Mac that is gone (a Mac busy booting a simulator broke one, and
+# `mac look` said no Mac was connected: the mac stage, 2026-12-16).
+mkdir "$work/flaky"; real_ssh=$(command -v ssh)
+printf '#!/bin/sh\n[ -e %s ] || { touch %s; exit 255; }\nexec %s "$@"\n' "$work/flaky/once" "$work/flaky/once" "$real_ssh" >"$work/flaky/ssh"
+chmod 755 "$work/flaky/ssh"
+PATH="$work/flaky:$PATH" in_vm status || fail "one failed handshake was taken for no Mac"
+[ -e "$work/flaky/once" ] || fail "the handshake that fails was never tried"
 
 # Only the VM's key is let in, on this machine only, and it can forward nothing.
 port=$(sed -n 's/^Port //p' "$work/mac/sshd_config")

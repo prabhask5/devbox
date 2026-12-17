@@ -21,6 +21,18 @@ tools = ["cargo-deny@0.22.1", "cargo-machete@0.10.1"]
 secrets = ["HYGIENE_DENYLIST", "PERSONAL_DENYLIST"]
 run = "scripts/ci.sh static"
 
+# The advisory databases (govulncheck, RustSec, npm): nightly, and on a pull request that changes the
+# dependencies. They change without a commit, so on every pull request they turned unrelated ones red.
+[[stage]]
+name = "advisories"
+on = ["nightly"]
+paths = ["go.mod", "go.sum", "Cargo.lock", "deny.toml", "web/pnpm-lock.yaml"]
+retry = 0
+setup = ["go", "rust", "node", "pnpm"]
+tools = ["cargo-deny@0.22.1"]
+before = ["pnpm -C web install --frozen-lockfile"]
+run = "scripts/ci.sh advisories"
+
 [[stage]]
 name = "go"
 setup = ["go"]
