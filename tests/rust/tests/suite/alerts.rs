@@ -256,7 +256,7 @@ fn a_blank_push_is_refused_and_nothing_is_sent() {
         let said = error.to_string();
         assert!(
             said.starts_with(
-                "refused a push without a title or a text, from tests/rust/tests/alerts.rs:"
+                "refused a push without a title or a text, from tests/rust/tests/suite/alerts.rs:"
             ),
             "{said}"
         );
