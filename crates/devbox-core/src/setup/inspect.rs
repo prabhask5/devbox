@@ -1142,7 +1142,7 @@ fn snapshot_words(snapshots: &[crate::incus::Snapshot], schedule: &str) -> Strin
         ));
     }
     if parts.is_empty() {
-        parts.push("none".to_owned());
+        return format!("none, {schedule}");
     }
     format!("{}; {schedule}", parts.join("; "))
 }
