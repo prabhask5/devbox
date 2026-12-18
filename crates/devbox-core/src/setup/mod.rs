@@ -687,6 +687,7 @@ impl Plan {
             .map(|(_, said)| {
                 let said = said.trim_start_matches(['+', '~', '-', ' ']);
                 let said = said.split_once(": ").map_or(said, |(what, _)| what);
+                let said = said.split_once(", which ").map_or(said, |(what, _)| what);
                 said.split_once(" (").map_or(said, |(what, _)| what).to_owned()
             })
             .collect()
