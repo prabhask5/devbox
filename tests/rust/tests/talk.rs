@@ -377,3 +377,71 @@ fn a_question_that_bypasses_talk_is_found() {
         "{faults:?}"
     );
 }
+
+/// The expression a call starting at `at` makes, up to the `;` or `,` that ends it at its depth.
+fn expression(text: &str, at: usize) -> &str {
+    let mut depth = 0_i32;
+    for (n, c) in text[at..].char_indices() {
+        match c {
+            '(' | '[' | '{' => depth += 1,
+            ')' | ']' | '}' => {
+                depth -= 1;
+                if depth < 0 {
+                    return &text[at..at + n];
+                }
+            }
+            ';' if depth <= 0 => return &text[at..at + n],
+            _ => {}
+        }
+    }
+    &text[at..]
+}
+
+/// The change's own before, set where the change is made from a variable (`up`'s plan lines).
+const BEFORE_LATER: [&str; 1] = ["crates/devbox-core/src/setup/mod.rs"];
+
+/// Sweep 1 of QA pass 5: every change devbox makes has a before it read. A `Change` with no
+/// `.before` says "none" for what was there, which is right only when nothing was, and is
+/// then said in words ("not installed", "not let in"); and no before is a default put in for
+/// what was not read ("none", "UTC, as its image came").
+#[test]
+fn every_change_has_a_before_it_read() {
+    let mut faults = Vec::new();
+    for (path, text) in source_files() {
+        for (at, _) in text.match_indices("Change::new(") {
+            let made = expression(&text, at);
+            let line = text[..at].lines().count() + 1;
+            if !made.contains(".before(") && !BEFORE_LATER.contains(&path.as_str()) {
+                faults.push(format!("{path}:{line}: a change with no before"));
+            }
+        }
+        for default in [".before(\"none\")", "as its image came", ".before(\"UTC\")"] {
+            if let Some(at) = text.find(default) {
+                let line = text[..at].lines().count() + 1;
+                faults.push(format!("{path}:{line}: a default before: {default}"));
+            }
+        }
+    }
+    assert!(faults.is_empty(), "{}", faults.join("\n"));
+}
+
+/// Sweep 2 of QA pass 5: every undo is one whole command of devbox's (`devbox …`, which an
+/// embedder types as its own), git's for the owner's own branches, or "none: …" and why; never
+/// `sudo`, a raw `incus` or `iptables-restore`, a `mv` that a command does, or "with the value".
+#[test]
+fn every_undo_is_a_whole_command() {
+    let mut faults = Vec::new();
+    for (path, text) in source_files() {
+        for (at, _) in text.match_indices(".undo(") {
+            let undo = expression(&text, at);
+            let line = text[..at].lines().count() + 1;
+            for wrong in ["`sudo ", "`incus ", "iptables-restore", "with the value", "`mv ", "`rm "]
+            {
+                if undo.contains(wrong) {
+                    faults.push(format!("{path}:{line}: {wrong} in {undo}"));
+                }
+            }
+        }
+    }
+    assert!(faults.is_empty(), "{}", faults.join("\n"));
+}

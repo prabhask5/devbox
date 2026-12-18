@@ -166,7 +166,8 @@ impl Paths {
         self.etc.join("github-token")
     }
 
-    /// The snapshot `up` took of the VM before changing it, until it is no longer needed.
+    /// An earlier devbox's note of the snapshot its `up` took of the VM; devbox takes none any
+    /// more, and the next `up` deletes the note with the snapshots (QA pass 5, 5K).
     #[must_use]
     pub fn pre_up_snapshot(&self) -> PathBuf {
         self.state.join("pre-up-snapshot.json")
@@ -314,8 +315,11 @@ pub trait Confirm {
 }
 
 /// Whether `action` changes something (checking that everything works does not).
-fn counts(action: &Action) -> bool {
-    !matches!(action, Action::Verify(_) | Action::Health(_) | Action::GatewayRelease(_))
+pub(crate) fn counts(action: &Action) -> bool {
+    !matches!(
+        action,
+        Action::Verify(_) | Action::Health(_) | Action::GatewayRelease(_) | Action::RecordZone(_)
+    )
 }
 
 /// The change an action of `step` made, from the plan's line that said it: `+` made something,
@@ -332,8 +336,7 @@ fn change_of(step: &Step, action: &Action, said: &str, program: &str) -> talk::C
         | Action::Agents(_)
         | Action::Dotfiles(_)
         | Action::Metrics(_)
-        | Action::Snapshot(_)
-        | Action::DeleteSnapshot(_) => talk::Place::Devbox,
+        | Action::DeleteSnapshots(_) => talk::Place::Devbox,
         _ => talk::Place::Server,
     };
     let (sign, what) = said
@@ -341,7 +344,8 @@ fn change_of(step: &Step, action: &Action, said: &str, program: &str) -> talk::C
         .filter(|(sign, _)| ["+", "~", "-"].contains(sign))
         .unwrap_or(("+", said));
     let what = what.trim();
-    let change = talk::Change::new(place, what, step_why(step.title));
+    let why = step.why_of(said).unwrap_or_else(|| step_why(step.title));
+    let change = talk::Change::new(place, what, why.clone());
     // What it was and is: the step's own words when it has them, else from the line, which says
     // `<thing>: <before> → <after>` when something changed in place.
     let (before, after) = match step.detail_of(said) {
@@ -361,7 +365,7 @@ fn change_of(step: &Step, action: &Action, said: &str, program: &str) -> talk::C
     let change = match what.find(transition.as_str()).map(|at| &what[..at]) {
         Some(thing) if !thing.trim().is_empty() => {
             let thing = thing.trim_end().trim_end_matches([';', ':', ',']).trim_end();
-            talk::Change::new(place, thing, step_why(step.title))
+            talk::Change::new(place, thing, why)
         }
         _ => change,
     };
@@ -411,9 +415,10 @@ fn undo_of(title: &str, sign: &str, action: &Action, before: &str, program: &str
         ("-", "Incus instance") => {
             "none: nothing in it was deleted; it is kept under its new name".to_owned()
         }
-        ("-", _) if matches!(action, Action::DeleteSnapshot(_)) => {
-            "none: the VM has woken since, so the snapshot no longer matched it".to_owned()
+        ("-", _) if matches!(action, Action::DeleteSnapshots(_)) => {
+            "none: devbox takes no snapshots any more; your work is in your repositories, and devbox's sync keeps what was not pushed in a backup ref".to_owned()
         }
+        ("-", "Snapshots") => "none needed: the note was of a snapshot that is gone".to_owned(),
         ("-", _) => format!("`{program} up` makes it again when its settings ask for it"),
         ("~", _) => "none: it is what this run's settings say".to_owned(),
         _ => down,
@@ -443,7 +448,7 @@ fn step_why(title: &str) -> String {
         "Firewall" => "the gateway's ports must be reachable and nothing else",
         "Host shell" => "you asked for the host's shell through the gateway, or not",
         "Release" => "the VM runs the devbox release the host has",
-        "Snapshots" => "a snapshot keeps the VM as it was before `devbox up` changed it",
+        "Snapshots" => "devbox takes no snapshots any more",
         "Monitors" => "your monitors are told how devbox is",
         "Verify" => "devbox checks it works from outside",
         other => return format!("`devbox up` sets up {}", other.to_lowercase()),
@@ -524,6 +529,8 @@ pub(crate) enum Action {
     Dotfiles(String),
     /// Set the VM's time zone to this one, the host's.
     VmZone(String),
+    /// Record the VM's time zone, read from it, which is the host's already: not a change.
+    RecordZone(String),
     /// Install the metrics agent in the VM for this key (`Some`), or remove it (`None`).
     Metrics(Option<String>),
     /// Write the keys that may reach the host's shell, readable by the gateway's group.
@@ -540,10 +547,8 @@ pub(crate) enum Action {
     Verify(String),
     /// Install a release on the host, which has none.
     InstallRelease(String),
-    /// Snapshot the instance before changing it, and remember the snapshot.
-    Snapshot(String),
-    /// Delete the snapshot an earlier run took, and forget it.
-    DeleteSnapshot(String),
+    /// Delete the snapshots an earlier devbox took of the instance, and its note of them.
+    DeleteSnapshots(Vec<String>),
 }
 
 /// A step of the plan.
@@ -567,6 +572,10 @@ pub struct Step {
     /// Before and after of the change a line said, when the step knows them better than the line.
     #[serde(skip)]
     pub(crate) detail: Vec<(String, String, String)>,
+    /// Why the change a line said is made, when it is not the step's own reason (QA pass 5, 5AE:
+    /// a snapshot's deletion gave the Verify step's reason).
+    #[serde(skip)]
+    pub(crate) reasons: Vec<(String, String)>,
 }
 
 impl Step {
@@ -579,7 +588,20 @@ impl Step {
             said: Vec::new(),
             owner: None,
             detail: Vec::new(),
+            reasons: Vec::new(),
         }
+    }
+
+    /// Why the change of the action just added is made, in its own words.
+    fn because(&mut self, why: impl Into<String>) {
+        if let Some(said) = self.said.last() {
+            self.reasons.push((said.clone(), why.into()));
+        }
+    }
+
+    /// The reason given to the change `said` names, when it has one of its own.
+    pub(crate) fn why_of(&self, said: &str) -> Option<String> {
+        self.reasons.iter().find(|(line, _)| line == said).map(|(_, why)| why.clone())
     }
 
     /// An action whose change has a known before and after.
@@ -654,6 +676,22 @@ pub struct Plan {
 }
 
 impl Plan {
+    /// What each change of the plan is about, in the order it is made: its line's first words,
+    /// for "Now:" of the question that asks to apply it (5AF of QA pass 5).
+    #[must_use]
+    pub fn change_names(&self) -> Vec<String> {
+        self.steps
+            .iter()
+            .flat_map(|step| step.actions.iter().zip(step.said.iter()))
+            .filter(|(action, _)| counts(action))
+            .map(|(_, said)| {
+                let said = said.trim_start_matches(['+', '~', '-', ' ']);
+                let said = said.split_once(": ").map_or(said, |(what, _)| what);
+                said.split_once(" (").map_or(said, |(what, _)| what).to_owned()
+            })
+            .collect()
+    }
+
     /// How many things the plan changes. Checking that everything works is not a change.
     #[must_use]
     pub fn changes(&self) -> usize {
@@ -902,6 +940,7 @@ fn apply(
                 Action::Keygen { path, comment } => keygen(system, path, comment),
                 Action::Run(command) => run_checked(system, command),
                 Action::VmZone(name) => vm::zone(system, paths, &incus, instance, name),
+                Action::RecordZone(name) => vm::record_zone(system, paths, name),
                 Action::VmNtfy(content) => vm::ntfy(
                     system,
                     paths,
@@ -968,9 +1007,8 @@ fn apply(
                     Ok(())
                 }
                 Action::InstallRelease(tag) => update::install(system, paths, tag).map(|_| ()),
-                Action::Snapshot(snapshot) => take_snapshot(system, paths, &incus, instance, snapshot),
-                Action::DeleteSnapshot(snapshot) => {
-                    forget_snapshot(system, paths, &incus, instance, snapshot)
+                Action::DeleteSnapshots(snapshots) => {
+                    delete_snapshots(system, paths, &incus, instance, snapshots)
                 }
             };
             done?;
@@ -982,7 +1020,7 @@ fn apply(
                     program,
                 ));
             }
-            // nothing after a failed check runs: the snapshot taken before this run stays the way back
+            // nothing after a failed check runs
             if unverified.is_some() {
                 return Ok(unverified);
             }
@@ -1132,36 +1170,19 @@ fn configure(
     Ok(())
 }
 
-/// Snapshots the instance before `up` changes it, and remembers the snapshot.
-fn take_snapshot(
+/// Deletes the snapshots an earlier devbox took of the instance, and its note of them.
+fn delete_snapshots(
     system: &dyn System,
     paths: &Paths,
     incus: &Incus,
     instance: &str,
-    snapshot: &str,
+    snapshots: &[String],
 ) -> Result<(), SetupError> {
-    incus.create_snapshot(instance, snapshot)?;
-    let at = system
-        .now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |since| i64::try_from(since.as_millis()).unwrap_or(0));
-    let record = serde_json::json!({"v": 1, "instance": instance, "snapshot": snapshot, "at": at});
-    write(system, &paths.pre_up_snapshot(), format!("{record}\n").as_bytes(), 0o644)
-}
-
-/// Deletes a snapshot an earlier `up` took, and forgets it if it is the one remembered.
-fn forget_snapshot(
-    system: &dyn System,
-    paths: &Paths,
-    incus: &Incus,
-    instance: &str,
-    snapshot: &str,
-) -> Result<(), SetupError> {
-    incus.delete_snapshot(instance, snapshot)?;
-    let ours =
-        steps::pending_snapshot(system, paths, instance).is_some_and(|(kept, _)| kept == snapshot);
-    if ours {
-        let path = paths.pre_up_snapshot();
+    for snapshot in snapshots {
+        incus.delete_snapshot(instance, snapshot)?;
+    }
+    let path = paths.pre_up_snapshot();
+    if system.exists(&path) {
         system
             .remove_file(&path)
             .map_err(|err| SetupError(format!("{}: {err}", path.display())))?;
@@ -1196,8 +1217,9 @@ fn set_aside(incus: &Incus, name: &str, to: &str, free: Option<&str>) -> Result<
 /// What the gateway's health says about the VM rather than about the gateway: what a wake, a
 /// sleep or a maintenance went through, or how long the VM has run. They do not mean that
 /// setting the gateway up failed. Health's strings are an interface, so these stay the same.
-const VM_PROBLEMS: [&str; 7] = [
+const VM_PROBLEMS: [&str; 8] = [
     "last wake failed",
+    "VM clock not set after its wake",
     "last sleep failed",
     "last maintenance",
     "VM has not slept",

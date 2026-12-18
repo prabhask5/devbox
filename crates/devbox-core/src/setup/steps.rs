@@ -21,7 +21,8 @@ use crate::incus::{Devices, Instance};
 
 const DOKPLOY_TRAEFIK: &str = "/etc/dokploy/traefik/dynamic";
 const DEFAULT_REPO: &str = "prabhask5/devbox";
-/// How the snapshot `up` takes before changing an existing VM is named, before its time.
+/// How the snapshots an earlier `up` took before changing an existing VM were named, before
+/// their time. devbox takes none any more (QA pass 5, 5K): the next `up` deletes these.
 pub(crate) const PRE_UP: &str = "devbox-before-up-";
 /// What the plan says when there is no GitHub token.
 const NO_TOKEN: &str = "no GitHub token on this host: your repositories are not cloned or kept current. Run devbox up on a terminal to be asked for one, or sign in with `gh auth login`";
@@ -1114,7 +1115,7 @@ fn inside(
         step.act(line, Action::Provision(Box::new(provision)));
     }
 
-    vm_zone(c, host, same_vm, &mut step);
+    vm_zone(c, host, &desired.instance, same_vm, &mut step);
     trust(c, host, same_vm, &mut step)?;
     if github_token_missing {
         step.say(NO_TOKEN);
@@ -1144,26 +1145,81 @@ fn inside(
 /// What the plan says of agents that do not run: `+ agents: put back codex and opencode
 /// (missing in the VM)`, and those that are there but do not run.
 /// The VM's time zone, which follows the host's, so that its clock reads like the host's (4X of
-/// QA pass 4): a change when the record says the VM was given another, or none (an image comes
-/// in UTC). Not for a VM `update` leaves asleep: it gets it at the next `up`.
-fn vm_zone(c: &Context, host: &Host, same_vm: bool, step: &mut Step) {
-    let asleep = host.instance.as_ref().is_some_and(|found| found.status != "Running");
-    if c.options.keep_asleep && asleep {
+/// QA pass 4). The before is read, never assumed (5AD of QA pass 5: with no record, a VM set to
+/// the host's zone already was planned as UTC, the image's, and woken for it): devbox's
+/// record of the zone it set, else the zone a running VM says it has. A sleeping VM with no
+/// record is not checked, and not woken for it.
+fn vm_zone(c: &Context, host: &Host, instance: &str, same_vm: bool, step: &mut Step) {
+    let Some(found) = host.instance.as_ref() else {
+        // A VM `up` creates now gets the host's zone.
+        if let Some(name) = crate::zone::Zone::name(c.system) {
+            step.act_from(
+                format!("+ set the new VM's time zone to {name}, the host's"),
+                Action::VmZone(name.clone()),
+                "not set: the VM is new",
+                name,
+            );
+            step.because("the VM's clock reads in your zone, as the host's does");
+        }
         return;
-    }
+    };
     let Some(name) = crate::zone::Zone::name(c.system) else { return };
-    let had = host.remembered["timezone"].as_str().filter(|_| same_vm);
-    if had == Some(name.as_str()) {
+    let asleep = found.status != "Running";
+    let recorded = host.remembered["timezone"].as_str().filter(|_| same_vm).map(str::to_owned);
+    let before = match recorded {
+        Some(zone) => zone,
+        None if asleep => {
+            step.say("the VM's time zone: not checked: the VM is asleep, and devbox has no record of the zone it set; the next devbox up while it is awake reads it");
+            return;
+        }
+        None => match read_vm_zone(c, instance) {
+            Ok(zone) => zone,
+            Err(why) => {
+                step.say(format!("the VM's time zone: not checked: {why}"));
+                return;
+            }
+        },
+    };
+    if before == name {
         step.say(format!("up to date: the VM's time zone is {name}, the host's"));
+        if host.remembered["timezone"].as_str() != Some(name.as_str()) {
+            // Read from the VM: kept, so that a later plan knows it while the VM sleeps.
+            step.also("the VM's time zone, recorded", Action::RecordZone(name));
+        }
         return;
     }
-    let before = had.map_or_else(|| "UTC, as its image came".to_owned(), str::to_owned);
+    if asleep && c.options.keep_asleep {
+        step.say(format!(
+            "the VM's time zone: {before} → {name}, the host's, at the next devbox up: the VM is asleep, and is not woken for it"
+        ));
+        return;
+    }
+    let wakes = if asleep { " (wakes the VM to set it)" } else { "" };
     step.act_from(
-        format!("~ the VM's time zone: {before} → {name}, the host's"),
+        format!("~ the VM's time zone: {before} → {name}, the host's{wakes}"),
         Action::VmZone(name.clone()),
         before,
         name,
     );
+    step.because("the VM's clock reads in your zone, as the host's does");
+}
+
+/// The time zone a running VM says it has.
+fn read_vm_zone(c: &Context, instance: &str) -> Result<String, String> {
+    let exec = crate::incus::Exec {
+        command: ["timedatectl", "show", "--property=Timezone", "--value"]
+            .map(str::to_owned)
+            .to_vec(),
+        timeout: Some(std::time::Duration::from_secs(20)),
+        ..crate::incus::Exec::default()
+    };
+    match c.incus.exec(instance, &exec) {
+        Ok(out) if out.code == 0 && !out.stdout.trim().is_empty() => {
+            Ok(out.stdout.trim().to_owned())
+        }
+        Ok(out) => Err(format!("the VM did not say its zone ({})", out.stderr.trim())),
+        Err(error) => Err(format!("the VM could not be asked ({error})")),
+    }
 }
 
 fn agents_line(gone: &[(String, bool)]) -> String {
@@ -1766,35 +1822,6 @@ fn outside(c: &Context, desired: &Desired) -> Step {
     step
 }
 
-/// The snapshot an earlier `up` took and that is kept: its name and when it was taken (Unix ms).
-pub(crate) fn pending_snapshot(
-    system: &dyn crate::system::System,
-    paths: &super::Paths,
-    instance: &str,
-) -> Option<(String, i64)> {
-    let record: Value = serde_json::from_str(&read(system, &paths.pre_up_snapshot())?).ok()?;
-    if record["instance"] != json!(instance) {
-        return None;
-    }
-    Some((record["snapshot"].as_str()?.to_owned(), record["at"].as_i64()?))
-}
-
-/// Whether the gateway has woken the VM (or found it running for someone) since `at`, Unix ms:
-/// a wake in its history after then.
-fn woken_since(c: &Context, at: i64) -> bool {
-    let history = c.paths.state.join("gateway/history.json");
-    let Some(wakes) =
-        read(c.system, &history).and_then(|text| serde_json::from_str::<Value>(&text).ok())
-    else {
-        return false;
-    };
-    wakes
-        .as_array()
-        .into_iter()
-        .flatten()
-        .any(|wake| wake["at"].as_i64().is_some_and(|when| when > at))
-}
-
 /// The release step, first of all: devbox installed on a host that has none.
 fn release_step(c: &Context, host: &Host) -> Option<Step> {
     let tag = host.install.as_ref()?;
@@ -1810,75 +1837,90 @@ fn release_step(c: &Context, host: &Host) -> Option<Step> {
     Some(step)
 }
 
-/// The snapshots step, before anything changes a VM that is there: a snapshot to go back to.
-/// It protects work in the VM that is not pushed yet.
-fn snapshots_step(c: &Context, host: &Host, desired: &Desired, changes_vm: bool) -> Step {
+/// The snapshots step: the snapshots an earlier devbox took of the VM before changing it,
+/// deleted once, as one change, because devbox takes none any more (QA pass 5, 5K: everything
+/// worth keeping is in the repositories or declared, and `up` rebuilds the rest). A snapshot
+/// devbox did not name is somebody else's, and `doctor` says so; it is never deleted.
+fn snapshots_step(c: &Context, host: &Host, desired: &Desired) -> Step {
     let mut step = Step::new(0, "Snapshots");
     let name = &desired.instance;
-    if host.instance.is_none() || !changes_vm {
+    let record = c.paths.pre_up_snapshot();
+    let noted = c.system.exists(&record);
+    if host.instance.is_none() {
         return step;
     }
-    match pending_snapshot(c.system, c.paths, name) {
-        Some((snapshot, at)) if !woken_since(c, at) => step.say(format!(
-            "kept: {snapshot}, taken before an earlier devbox up, is the way back until the VM has woken once"
-        )),
-        _ => {
-            let t = crate::time::civil(super::now(c.system));
-            let snapshot = format!(
-                "{PRE_UP}{:04}{:02}{:02}-{:02}{:02}{:02}",
-                t.year, t.month, t.day, t.hour, t.minute, t.second
-            );
-            step.act(
-                format!(
-                    "+ snapshot {name} as {snapshot} before changing it: `incus snapshot restore {name} {snapshot}` puts it back. It is deleted when a later devbox up or update succeeds after the VM has woken"
-                ),
-                Action::Snapshot(snapshot),
-            );
+    let ours: Vec<crate::incus::Snapshot> = match c.incus.snapshots(name) {
+        Ok(all) => all.into_iter().filter(|s| s.name.starts_with(PRE_UP)).collect(),
+        Err(error) => {
+            step.say(format!(
+                "not checked: Incus did not list the snapshots of {name} ({error}); the next devbox up looks again"
+            ));
+            return step;
         }
+    };
+    if ours.is_empty() {
+        if noted {
+            step.act_from(
+                format!("- remove {}, devbox's note of a snapshot that is gone", record.display()),
+                Action::Remove(vec![record]),
+                "there",
+                "gone",
+            );
+            step.because("devbox takes no snapshots any more, so it keeps no note of one");
+        }
+        return step;
     }
+    let bytes: Option<u64> = ours.iter().map(|s| s.size).sum();
+    let size = bytes.map_or_else(|| "size not known".to_owned(), crate::pool::gib);
+    let names: Vec<String> = ours.into_iter().map(|s| s.name).collect();
+    let count = match names.len() {
+        1 => "the snapshot".to_owned(),
+        n => format!("the {n} snapshots"),
+    };
+    step.act_from(
+        format!(
+            "- delete {count} of {name} that an earlier devbox up took ({}; {size})",
+            names.join(", ")
+        ),
+        Action::DeleteSnapshots(names),
+        "there",
+        "gone",
+    );
+    step.because("devbox takes no snapshots any more: what is worth keeping is in your repositories, and the VM is rebuilt from its setup");
     step
 }
 
-/// Refuses when the pool has no room for the snapshot `up` takes before it changes the VM, so
-/// that `up` stops with nothing changed, asked at a terminal or not. A snapshot takes nothing
-/// when it is taken on a pool that copies on write, and then keeps the old copy of everything
-/// the VM rewrites, which is the day of building [`crate::pool::Space::low`] keeps free; in a
-/// `dir` pool it is a whole copy of the disk. What is not known is not refused.
-fn room_for_snapshot(
-    c: &Context,
-    desired: &Desired,
-    found: &crate::incus::Instance,
-) -> Result<(), SetupError> {
-    let saves_memory = desired.config["sleep"]["mode"] == json!("stateful");
-    let pool = crate::pool::look(c.system, &c.incus, found, saves_memory);
-    let copy = (pool.driver == "dir").then(|| {
-        let root = found
-            .expanded_devices
-            .values()
-            .find(|device| device.get("path").is_some_and(|path| path == "/"));
-        root.and_then(|root| root.get("size"))
-            .and_then(|size| crate::pool::bytes(size))
-            .unwrap_or(10 << 30)
-    });
-    let short = match copy {
-        Some(copy) => !pool.space.fits(pool.sleep.saturating_add(copy)),
-        None => pool.low(),
-    };
-    if !short {
-        return Ok(());
-    }
-    let name = &desired.instance;
-    let needs = match copy {
-        Some(copy) => format!(
-            "in a dir pool it is a whole copy of the VM's disk ({})",
-            crate::pool::gib(copy)
-        ),
-        None => "while it is there, everything the VM rewrites is kept twice".to_owned(),
-    };
-    fail(format!(
-        "the storage pool has no room for the snapshot devbox up takes of {name} before it changes it: {}. Nothing was changed. The snapshot is the way back, so devbox up does not go on without it; {needs}, and a pool that fills up stops every write in the VM. `devbox doctor` shows what uses the pool and how it is enlarged; then run devbox up again.",
-        pool.summary()
-    ))
+/// Whether `action` is done inside the VM, which then has to be awake.
+fn in_the_vm(action: &Action) -> bool {
+    matches!(
+        action,
+        Action::VmNtfy(_)
+            | Action::VmZone(_)
+            | Action::Trust { .. }
+            | Action::Provision(_)
+            | Action::Agents(_)
+            | Action::Dotfiles(_)
+            | Action::Metrics(_)
+    )
+}
+
+/// A sleeping VM is woken only for a change that needs it, and the plan says so first (5AD of
+/// QA pass 5: `up` woke the VM for a zone it had).
+fn wakes_the_vm(host: &Host, steps: [&Step; 4]) -> Option<String> {
+    let asleep = host.instance.as_ref().is_some_and(|found| found.status != "Running");
+    let inside: Vec<&str> = steps
+        .iter()
+        .flat_map(|step| step.actions.iter().zip(step.said.iter()))
+        .filter(|(action, _)| in_the_vm(action))
+        .map(|(_, said)| said.trim_start_matches(['+', '~', '-', ' ']))
+        .collect();
+    (asleep && !inside.is_empty()).then(|| {
+        let what: Vec<&str> = inside
+            .iter()
+            .map(|said| said.split_once(':').map_or(*said, |(what, _)| what))
+            .collect();
+        format!("the VM is asleep: applying this wakes it, to {}", what.join("; "))
+    })
 }
 
 /// Works out the whole plan.
@@ -1954,24 +1996,10 @@ pub(crate) fn plan(c: &Context) -> Result<Plan, SetupError> {
         format!("ask {health} through the public path, as a browser would"),
         Action::Verify(health),
     );
-    // The snapshot taken before this run is not needed once the VM has woken after it and
-    // this run, which ends here, succeeded.
-    if let Some((snapshot, _)) = pending_snapshot(c.system, c.paths, &desired.instance)
-        .filter(|(_, at)| host.instance.is_some() && woken_since(c, *at))
-    {
-        verify.act(
-            format!("- delete the snapshot {snapshot}, taken before an earlier devbox up: the VM has woken since"),
-            Action::DeleteSnapshot(snapshot),
-        );
-    }
-    let changes_vm = [&instance, &provision, &dotfiles].iter().any(|step| {
-        step.actions.iter().any(|action| {
-            matches!(action, Action::Configure { .. } | Action::Provision(_) | Action::Dotfiles(_))
-        })
-    });
-    let snapshots = snapshots_step(c, &host, &desired, changes_vm);
-    if let (Some(found), true) = (&host.instance, !snapshots.actions.is_empty()) {
-        room_for_snapshot(c, &desired, found)?;
+    let snapshots = snapshots_step(c, &host, &desired);
+    let mut provision = provision;
+    if let Some(line) = wakes_the_vm(&host, [&instance, &provision, &dotfiles, &config]) {
+        provision.lines.insert(0, line);
     }
     let repo_sync = !provision.lines.iter().any(|line| line == NO_TOKEN);
     let mut steps = vec![preflight];

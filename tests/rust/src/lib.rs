@@ -41,3 +41,28 @@ pub fn list(dir: &str, suffix: &str) -> Vec<String> {
     names.sort();
     names
 }
+
+/// Every file under a directory of the repository, its subdirectories' too, sorted.
+///
+/// # Panics
+///
+/// When a directory cannot be read.
+#[must_use]
+pub fn files_under(dir: &str) -> Vec<PathBuf> {
+    let mut found = Vec::new();
+    let mut todo = vec![repo(dir)];
+    while let Some(dir) = todo.pop() {
+        let entries =
+            std::fs::read_dir(&dir).unwrap_or_else(|err| panic!("{}: {err}", dir.display()));
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                todo.push(path);
+            } else {
+                found.push(path);
+            }
+        }
+    }
+    found.sort();
+    found
+}

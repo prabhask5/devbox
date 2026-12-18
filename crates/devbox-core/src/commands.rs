@@ -365,9 +365,7 @@ pub fn step_story(title: &str) -> (&'static str, u64) {
     match title {
         "Preflight" => ("Checking that this host has what devbox needs", 3),
         "Release" => ("Downloading devbox's release and installing it on this host", 30),
-        "Snapshots" => {
-            ("Taking a snapshot of the VM first, so that it can be put back as it was", 20)
-        }
+        "Snapshots" => ("Deleting the snapshots an earlier devbox took of the VM", 10),
         "Gateway user and keys" => ("Making the gateway's own user and its SSH keys", 3),
         "Secrets" => ("Storing the wake password and tokens, readable by root only", 2),
         "Incus instance" => (
@@ -777,6 +775,22 @@ impl Confirm for Applying<'_> {
     }
 }
 
+/// What "Apply?" says is there now: how many changes are planned and what they are about (5AF
+/// of QA pass 5: the question had no Now).
+fn planned_now(plan: &setup::Plan, total: usize) -> String {
+    let names = plan.change_names();
+    let listed = match names.len() {
+        0 => String::new(),
+        n if n <= 4 => format!(" ({})", names.join("; ")),
+        n => format!(" ({}; and {} more)", names[..3].join("; "), n - 3),
+    };
+    match total {
+        0 => "nothing is planned to change, but the wake password is asked for.".to_owned(),
+        1 => format!("1 change is planned, listed above{listed}."),
+        n => format!("{n} changes are planned, listed above{listed}."),
+    }
+}
+
 /// `up`: its questions, the plan, "Apply?", and the plan's application; on a first `up`, the
 /// phone's test push and the Rex app's key. With `--yes`, `--dry-run` or nobody at a terminal,
 /// nothing is asked.
@@ -857,6 +871,7 @@ fn up_here(
     let undo_said =
         format!("`{} down` takes away what devbox added; nothing of yours goes", front.program);
     let apply = talk::Question::yes_no("The plan above", "Apply?", "nothing changes.")
+        .now(planned_now(&planned.plan, planned.changes + shown.changes))
         .yes("each change in it is made, shown as it is done, and summed up at the end.")
         .undo(undo_said + ".");
     if changes && !flags.yes && talk::ask_yes_no(front.terminal, &apply, false) != Some(true) {
@@ -1381,7 +1396,7 @@ pub enum Archive {
 }
 
 /// `archive`: what devbox keeps on this host before it removes or replaces something (the
-/// releases before the one in use, the VM's snapshots `up` took), or `archive clean`.
+/// releases before the one in use), or `archive clean`.
 ///
 /// # Errors
 ///
@@ -1989,6 +2004,7 @@ fn key_changes(front: &Front<'_>, report: &setup::ssh::SshKeyChange, why: &str, 
         let reaches = key.reaches.join(" and ");
         let change = match report.change.as_str() {
             "added" => talk::Change::new(talk::Place::Server, what, why)
+                .before("not let in")
                 .after(format!("let in, reaching {reaches}"))
                 .undo(format!(
                     "`{program} ssh keys{} remove {}`",
@@ -2447,6 +2463,10 @@ fn pair_here(
             format!("SSH key {} ({})", added.name, added.fingerprint),
             format!("the {} sent it through `{program} pair`'s link", device.word()),
         )
+        .before(match let_in.known_as.first() {
+            Some((_, was)) => format!("let in as {was}"),
+            None => "not let in".to_owned(),
+        })
         .after(format!("let in, reaching {}", added.reaches.join(" and ")))
         .undo(format!("`{program} ssh keys remove {}`", added.name)),
     );

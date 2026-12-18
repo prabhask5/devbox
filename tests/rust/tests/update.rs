@@ -446,13 +446,19 @@ fn the_unattended_up_after_an_update_leaves_a_v2_12_0_host_as_that_release_reads
     let (code, out, err) = up(&system);
     assert_eq!((code, err.as_str()), (ExitCode::SUCCESS, ""), "{out}");
     unasked(&system);
-    // The VM: not renamed, not recreated, no setting changed and no snapshot more. (It was
-    // woken for the install, as after every release that changes what is installed in it; the
-    // gateway puts it to sleep again.)
-    assert_eq!(vm(&system), instance);
+    // The VM: not renamed, not recreated, no setting changed and no snapshot taken; the one
+    // v2.12.0 took is deleted, with its note, since devbox takes none any more (5K of QA pass
+    // 5). (It was woken for the install, as after every release that changes what is installed
+    // in it; the gateway puts it to sleep again.)
+    let (config, devices, _) = instance.clone();
+    assert_eq!(vm(&system), (config, devices, std::collections::BTreeMap::new()));
+    assert!(!system.files().contains_key("/var/lib/devbox/pre-up-snapshot.json"));
     assert_eq!(system.incus(|incus| incus.instances.len()), 1);
     let after = system.files();
     for (path, was) in &files {
+        if path == "/var/lib/devbox/pre-up-snapshot.json" {
+            continue;
+        }
         let Some(now) = after.get(path) else { panic!("{path} is gone") };
         // What the old release wrote and this one no longer does, and what moi reads.
         let kept = path.starts_with("/var/lib/devbox/backup/")
@@ -463,7 +469,6 @@ fn the_unattended_up_after_an_update_leaves_a_v2_12_0_host_as_that_release_reads
                 "/etc/devbox/ntfy.toml",
                 "/etc/devbox/authorized_keys",
                 "/etc/dokploy/traefik/dynamic/devbox.yml",
-                "/var/lib/devbox/pre-up-snapshot.json",
             ]
             .contains(&path.as_str());
         if kept {

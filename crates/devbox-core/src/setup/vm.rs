@@ -181,6 +181,7 @@ impl Inside<'_> {
     /// Starts the VM if it is not running and waits until programs can be run in it.
     fn ready(&self, system: &dyn System) -> Result<(), SetupError> {
         let status = self.incus.instance(self.instance)?.map(|instance| instance.status);
+        let mut restored = false;
         match status.as_deref() {
             None => return fail(format!("there is no instance {}", self.instance)),
             Some("Running") => {}
@@ -189,6 +190,7 @@ impl Inside<'_> {
                 // only when the start asks for it, and throws the memory away otherwise.
                 let asleep =
                     self.incus.instance(self.instance)?.is_some_and(|found| found.stateful);
+                restored = asleep;
                 self.incus.change_state(
                     self.instance,
                     "start",
@@ -203,6 +205,9 @@ impl Inside<'_> {
                 // packages of a new VM are there only once cloud-init is done.
                 let done = "if command -v cloud-init >/dev/null; then cloud-init status --wait >/dev/null 2>&1; fi; true";
                 self.root(&["sh", "-c", done], Duration::from_secs(900))?;
+                if restored {
+                    self.set_clock(system)?;
+                }
                 return Ok(());
             }
             system.sleep(Duration::from_secs(2));
@@ -211,6 +216,24 @@ impl Inside<'_> {
             "the VM {} runs, but no program can be run in it: its Incus agent does not answer. A VM made from a cloud image has the agent; for another image, install `incus-agent` in it.",
             self.instance
         ))
+    }
+
+    /// Steps the VM's clock to the host's, first of all after a wake from saved memory: the VM
+    /// goes on from the time it went to sleep at until NTP catches up, minutes later, and
+    /// everything it writes meanwhile has the wrong time (5AG of QA pass 5). A failure is said,
+    /// never passed over.
+    fn set_clock(&self, system: &dyn System) -> Result<(), SetupError> {
+        let now = system.now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_secs();
+        let set = self.root(&["date", "-u", "-s", &format!("@{now}")], Duration::from_secs(30))?;
+        if set.code != 0 {
+            return fail(format!(
+                "the VM {} woke from its saved memory, but its clock could not be set to the host's (exit code {}): it is behind by as long as it slept until its time service catches up.\n{}",
+                self.instance,
+                set.code,
+                tail(&set)
+            ));
+        }
+        Ok(())
     }
 
     fn find_user(&self, name: &str) -> Result<User, SetupError> {
@@ -556,6 +579,16 @@ pub(crate) fn zone(
     if set.code != 0 {
         return fail(format!("the VM's time zone could not be set to {name}:\n{}", tail(&set)));
     }
+    remember(system, paths, |record| record["timezone"] = json!(name))
+}
+
+/// Records that the VM's time zone is `name`, read from it: what `up` knows of it while the VM
+/// sleeps (5AD of QA pass 5).
+pub(crate) fn record_zone(
+    system: &dyn System,
+    paths: &Paths,
+    name: &str,
+) -> Result<(), SetupError> {
     remember(system, paths, |record| record["timezone"] = json!(name))
 }
 

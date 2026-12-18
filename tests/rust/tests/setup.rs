@@ -296,6 +296,40 @@ fn up_sums_up_what_it_changed_and_devbox_log_keeps_it() {
     every_change_is_whole(&all);
 }
 
+/// 5AI of QA pass 5: `devbox log` lists newest first, as `moi log` does, and every entry names
+/// what made it: a change kept outside a run's record gets the command that runs.
+#[test]
+fn devbox_log_is_newest_first_and_names_what_made_each() {
+    use devbox_core::talk::{Change, Place};
+    let system = host();
+    let file = std::path::Path::new("/var/lib/devbox/changes.jsonl");
+    let start = std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1_790_000_000);
+    system.set_now(start);
+    {
+        let _by = devbox_core::talk::by("devbox sync");
+        let older = Change::new(Place::Devbox, "the older thing", "a test")
+            .before("a")
+            .after("b")
+            .undo("none: a test");
+        devbox_core::kept::keep(&system, file, &[older]).unwrap();
+    }
+    system.set_now(start + std::time::Duration::from_secs(3600));
+    let newer = Change::new(Place::Devbox, "the newer thing", "a test")
+        .before("c")
+        .after("d")
+        .undo("none: a test");
+    devbox_core::kept::keep(&system, file, &[newer]).unwrap();
+    let (code, log, _) = devbox(&system, &["log"]);
+    assert_eq!(code, ExitCode::SUCCESS);
+    let newer = log.find("the newer thing").unwrap();
+    let older = log.find("the older thing").unwrap();
+    assert!(newer < older, "newest first:\n{log}");
+    assert!(log.contains(" devbox sync changed the older thing"), "{log}");
+    assert!(!log.contains("  changed "), "every entry names what made it:\n{log}");
+    let kept = devbox_core::kept::read(&system, file);
+    assert!(kept.iter().all(|kept| !kept.change.by.is_empty()), "{kept:?}");
+}
+
 /// Every kept change says what it was, what it is, why, and how to undo it, in its own words.
 fn every_change_is_whole(kept: &[devbox_core::talk::Kept]) {
     for kept in kept {
@@ -939,14 +973,8 @@ fn on_btrfs_twice_the_disk_is_reserved() {
     let (_, out, _) = devbox(&system, &["doctor"]);
     assert!(out.contains("✗ There is room on disk for its memory — size.state = 6GiB for 5GiB of memory and a 60GiB disk on btrfs, which needs 120GiB"), "{out}");
     // With less free than the memory takes, the memory's room is not what stops up (it is
-    // reserved already): the snapshot before the change is, since the pool is nearly full
-    // (tests/rust/tests/pool.rs). Until that was checked, this up went on with 3 GiB left.
-    let (code, _, err) = devbox(&system, &["up", "--yes"]);
-    assert_eq!(code, ExitCode::from(devbox_cli::EXIT_FAILED));
-    assert!(err.starts_with("the storage pool has no room for the snapshot"), "{err}");
-    assert!(!err.contains("saving the VM's memory on sleep needs"), "{err}");
-    assert_eq!(reserved(&system), "6GiB");
-    system.incus(|incus| incus.pool_bytes = (100 << 30, 20 << 30));
+    // reserved already), and devbox takes no snapshot (5K of QA pass 5): up raises the limit,
+    // which takes no space; `doctor` and the health say the pool is nearly full.
     let (code, out, err) = devbox(&system, &["up", "--yes"]);
     assert_eq!((code, err.as_str()), (ExitCode::SUCCESS, ""), "{out}");
     assert!(out.contains("    ~ root disk size.state: 6GiB → 120GiB (twice the disk, which btrfs needs so that its writes do not fail)"), "{out}");
@@ -2123,76 +2151,115 @@ fn a_github_token_that_is_not_enough_is_asked_for_again() {
     }
 }
 
-/// ARCHITECTURE.md § Setup, snapshots: before changing a VM that was there, `up` snapshots it.
-/// The snapshot stays until a later `up` or `update` succeeds after the VM has woken, and stays
-/// when that run fails.
+/// 5K of QA pass 5 (the owner, 2026-12-18): devbox takes no VM snapshots. `up` and `update`
+/// change a VM that is there without taking one; the snapshots an earlier devbox took are
+/// deleted once, as one change with its own reason; a snapshot devbox did not name is left
+/// alone, and `doctor` names it as somebody else's.
 #[test]
-fn an_existing_vm_is_snapshotted_before_it_is_changed() {
+fn up_takes_no_snapshot_and_deletes_devboxs_old_ones_once() {
     let system = dokploy();
     system.incus(|incus| {
-        incus.instances.insert("devbox".to_owned(), hand_made().config("user.devbox", "true"));
+        incus.instances.insert(
+            "devbox".to_owned(),
+            hand_made()
+                .config("user.devbox", "true")
+                .snapshot(
+                    "devbox-before-up-20261217-094712",
+                    "2026-12-17T09:47:12Z",
+                    20_078_329_037,
+                )
+                .snapshot("owners-own", "2026-12-01T10:00:00Z", 1 << 30),
+        );
     });
-    let mut args = vec!["up"];
-    args.extend(FRESH);
-    args.push("--yes");
-    let (code, out, err) = devbox(&system, &args);
-    assert_eq!((code, err.as_str()), (ExitCode::SUCCESS, ""), "{out}");
-    let snapshot = "devbox-before-up-20260921-141320";
+    system.put(
+        "/var/lib/devbox/pre-up-snapshot.json",
+        r#"{"v":1,"instance":"devbox","snapshot":"devbox-before-up-20261217-094712","at":1}"#,
+    );
     let snapshots = |system: &FakeSystem| {
         system
             .incus(|incus| incus.instances["devbox"].snapshots.keys().cloned().collect::<Vec<_>>())
     };
-    assert_eq!(snapshots(&system), [snapshot]);
-    // Taken before anything else in Incus changed.
-    let asked = system.incus(|incus| incus.requests.clone());
-    let first_change = asked.iter().position(|request| !request.starts_with("GET ")).unwrap();
-    assert_eq!(asked[first_change], "POST /1.0/instances/devbox/snapshots");
-
-    // Not woken since: kept, and not taken again.
-    let (_, out, _) = devbox(&system, &["up", "--dry-run"]);
-    assert!(!out.contains("delete the snapshot"), "{out}");
-    let (code, _, _) = devbox(&system, &["up", "--no-agents", "codex", "--yes"]);
-    assert_eq!(code, ExitCode::SUCCESS);
-    assert_eq!(snapshots(&system), [snapshot]);
-
-    // Woken since, and the next run fails: kept.
-    let later = 1_790_000_000_000_i64 + 60_000;
-    system.put(
-        "/var/lib/devbox/gateway/history.json",
-        format!(r#"[{{"kind":"restore","at":{later},"total":9400,"phases":{{}}}}]"#),
+    let mut args = vec!["up"];
+    args.extend(FRESH);
+    let mut dry = args.clone();
+    dry.push("--dry-run");
+    let (_, plan, _) = devbox(&system, &dry);
+    assert!(
+        plan.contains("    - delete the snapshot of devbox that an earlier devbox up took (devbox-before-up-20261217-094712; 18.7 GiB)\n"),
+        "{plan}"
     );
-    system.program("curl", |command| {
-        command
-            .args
-            .last()
-            .is_some_and(|url| url == "https://code.example.com/__devbox/health")
-            .then(|| devbox_tests::hosts::failed(7, "curl: (7) Failed to connect\n"))
-            .flatten()
-    });
-    let (code, out, _) = devbox(&system, &["up", "--dry-run"]);
-    assert_eq!(code, ExitCode::SUCCESS);
-    assert!(out.contains(&format!("    - delete the snapshot {snapshot}, taken before an earlier devbox up: the VM has woken since\n")), "{out}");
-    let (code, _, _) = devbox(&system, &["up", "--yes"]);
-    assert_eq!(code, ExitCode::from(devbox_cli::EXIT_FAILED));
-    assert_eq!(snapshots(&system), [snapshot]);
-
-    // It succeeds: the snapshot is deleted, and so is devbox's note of it.
-    system.program("curl", |command| {
-        command
-            .args
-            .last()
-            .is_some_and(|url| url == "https://code.example.com/__devbox/health")
-            .then(|| devbox_tests::hosts::printed(devbox_tests::hosts::HEALTH_OK))
-            .flatten()
-    });
-    let (code, out, err) = devbox(&system, &["up", "--yes"]);
+    args.push("--yes");
+    let (code, out, err) = devbox(&system, &args);
     assert_eq!((code, err.as_str()), (ExitCode::SUCCESS, ""), "{out}");
-    assert_eq!(snapshots(&system), Vec::<String>::new());
+    assert_eq!(snapshots(&system), ["owners-own"], "only devbox's own goes");
     assert!(!system.files().contains_key("/var/lib/devbox/pre-up-snapshot.json"));
+    let asked = system.incus(|incus| incus.requests.clone());
+    assert!(!asked.iter().any(|r| r == "POST /1.0/instances/devbox/snapshots"), "{asked:?}");
+    let kept =
+        devbox_core::kept::read(&system, std::path::Path::new("/var/lib/devbox/changes.jsonl"));
+    let deleted: Vec<_> =
+        kept.iter().filter(|kept| kept.change.what.contains("snapshot")).collect();
+    assert_eq!(deleted.len(), 1, "one change: {deleted:?}");
+    // 5AE: its own reason, never its step's or another step's.
+    assert_eq!(
+        deleted[0].change.why,
+        "devbox takes no snapshots any more: what is worth keeping is in your repositories, and the VM is rebuilt from its setup"
+    );
+    assert_eq!(deleted[0].change.transition(), "there → gone");
+    assert!(
+        deleted[0]
+            .change
+            .undo
+            .as_deref()
+            .unwrap()
+            .starts_with("none: devbox takes no snapshots any more")
+    );
+    every_change_is_whole(&kept);
 
-    // A VM that `up` creates is not snapshotted: there is nothing in it to go back to.
+    // Once: the next run plans nothing about snapshots, and takes none.
+    let (_, again, _) = devbox(&system, &args);
+    assert!(!again.contains("snapshot"), "{again}");
+    assert_eq!(snapshots(&system), ["owners-own"]);
+
+    // doctor names the one left as somebody else's.
+    let (_, doctor, _) = devbox(&system, &["doctor"]);
+    assert!(
+        doctor.contains("1 not devbox's (1.0 GiB): somebody else's, which devbox never deletes"),
+        "{doctor}"
+    );
+
+    // A VM that `up` creates gets none either.
     let fresh = up_ran();
     assert_eq!(snapshots(&fresh), Vec::<String>::new());
+}
+
+/// 5AE of QA pass 5: each change carries its own reason. The Verify and Monitors steps make no
+/// change of their own, so no change says their reasons.
+#[test]
+fn no_change_gives_another_steps_reason() {
+    let system = up_ran();
+    let kept =
+        devbox_core::kept::read(&system, std::path::Path::new("/var/lib/devbox/changes.jsonl"));
+    assert_ne!(kept.len(), 0);
+    for kept in &kept {
+        assert!(
+            !["devbox checks it works from outside", "your monitors are told how devbox is"]
+                .contains(&kept.change.why.as_str()),
+            "{:?}",
+            kept.change
+        );
+    }
+}
+
+/// Sweep 2 of QA pass 5: nothing devbox prints names a raw `incus snapshot` command.
+#[test]
+fn no_text_names_incus_snapshot() {
+    for file in devbox_tests::files_under("crates") {
+        if file.extension().is_some_and(|ext| ext == "rs") {
+            let text = std::fs::read_to_string(&file).unwrap();
+            assert!(!text.contains("incus snapshot"), "{}", file.display());
+        }
+    }
 }
 
 #[test]
@@ -2362,7 +2429,7 @@ fn doctor_names_a_failed_unit_in_the_vm() {
     assert!(masked < reset, "the failed state is cleared after the mask");
 }
 
-/// 4X of QA pass 4: the VM's clock reads like the host's. `up` sets the VM's time zone to the
+/// 4X of QA pass 4: the VM's clock reads like the host's. `up` sets a new VM's time zone to the
 /// host's, as a change with before and after, and a second run leaves it.
 #[test]
 fn the_vm_gets_the_hosts_time_zone_as_a_change() {
@@ -2373,10 +2440,7 @@ fn the_vm_gets_the_hosts_time_zone_as_a_change() {
     args.push("--yes");
     let (code, out, err) = devbox(&system, &args);
     assert_eq!((code, err.as_str()), (ExitCode::SUCCESS, ""), "{out}");
-    assert!(
-        out.contains("~ the VM's time zone: UTC, as its image came → America/New_York, the host's"),
-        "{out}"
-    );
+    assert!(out.contains("+ set the new VM's time zone to America/New_York, the host's"), "{out}");
     system.incus(|incus| {
         let vm = &incus.instances["devbox"];
         assert!(
@@ -2388,18 +2452,82 @@ fn the_vm_gets_the_hosts_time_zone_as_a_change() {
     let kept =
         devbox_core::kept::read(&system, std::path::Path::new("/var/lib/devbox/changes.jsonl"));
     let zone = kept.iter().find(|kept| kept.change.what.contains("time zone")).unwrap();
-    assert_eq!(zone.change.transition(), "UTC, as its image came → America/New_York");
-    assert_eq!(zone.change.what, "the VM's time zone", "each word once");
-    assert_eq!(
-        zone.change.undo.as_deref(),
-        Some(
-            "none: the VM follows the host's zone; it changes with the host's at the next `devbox up`"
-        )
-    );
+    assert_eq!(zone.change.transition(), "not set: the VM is new → America/New_York");
     every_change_is_whole(&kept);
 
     let (_, again, _) = devbox(&system, &args);
-    assert!(!again.contains("~ the VM's time zone"), "{again}");
+    assert!(!again.contains("time zone: "), "{again}");
+    assert!(
+        again.contains("up to date: the VM's time zone is America/New_York, the host's"),
+        "{again}"
+    );
+}
+
+/// 5AD of QA pass 5: the before of the zone is read, never assumed. A VM that runs is asked its
+/// zone when devbox has no record of one; a sleeping VM with no record is not checked, and `up`
+/// does not wake it for it. With the record, `up` twice on a sleeping VM plans nothing and
+/// leaves it asleep.
+#[test]
+fn up_reads_the_vms_zone_and_never_wakes_it_for_one_it_has() {
+    let system = up_ran();
+    system.put("/etc/timezone", "America/New_York\n");
+    let record = "/var/lib/devbox/provisioned.json";
+    let without_zone = |system: &FakeSystem| {
+        let mut remembered: Value = serde_json::from_str(&system.text(record).unwrap()).unwrap();
+        remembered.as_object_mut().unwrap().remove("timezone");
+        system.put(record, serde_json::to_string(&remembered).unwrap());
+    };
+    without_zone(&system);
+    // The VM runs and says it is in New York already: up to date, and recorded.
+    system.incus(|incus| {
+        incus.inside = Some(Box::new(|command: &[String]| {
+            if command.first().is_some_and(|c| c == "timedatectl")
+                && command.get(1).is_some_and(|c| c == "show")
+            {
+                (0, "America/New_York\n".to_owned(), String::new())
+            } else {
+                (0, String::new(), String::new())
+            }
+        }));
+    });
+    let (code, out, err) = devbox(&system, &["up", "--yes"]);
+    assert_eq!((code, err.as_str()), (ExitCode::SUCCESS, ""), "{out}");
+    assert!(
+        out.contains("up to date: the VM's time zone is America/New_York, the host's"),
+        "{out}"
+    );
+    assert!(!out.contains("UTC"), "{out}");
+
+    // Asleep with no record: not checked, and nothing wakes it.
+    without_zone(&system);
+    let asleep = |system: &FakeSystem| {
+        system.incus(|incus| {
+            let vm = incus.instances.get_mut("devbox").unwrap();
+            vm.status = "Stopped".to_owned();
+            vm.stateful = true;
+        });
+    };
+    asleep(&system);
+    let (code, out, err) = devbox(&system, &["up", "--yes"]);
+    assert_eq!((code, err.as_str()), (ExitCode::SUCCESS, ""), "{out}");
+    assert!(out.contains("the VM's time zone: not checked: the VM is asleep"), "{out}");
+    assert!(!out.contains("wakes it"), "{out}");
+    assert_eq!(system.incus(|incus| incus.instances["devbox"].status.clone()), "Stopped");
+
+    // With the record (the zone devbox set), twice: nothing planned, the VM stays asleep.
+    let mut remembered: Value = serde_json::from_str(&system.text(record).unwrap()).unwrap();
+    remembered["timezone"] = json!("America/New_York");
+    system.put(record, serde_json::to_string(&remembered).unwrap());
+    for _ in 0..2 {
+        let (code, out, err) = devbox(&system, &["up", "--yes"]);
+        assert_eq!((code, err.as_str()), (ExitCode::SUCCESS, ""), "{out}");
+        assert!(!out.contains("~ the VM's time zone"), "{out}");
+        assert_eq!(
+            system.incus(|incus| incus.instances["devbox"].status.clone()),
+            "Stopped",
+            "{out}"
+        );
+    }
 }
 
 /// 4U of QA pass 4: `ntfy test` sends, and says only that: the topic, the secret on a public
