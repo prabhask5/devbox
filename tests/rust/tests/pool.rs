@@ -1,9 +1,8 @@
 //! The storage pool under the VM (`devbox_core::pool`): the measure, which the gateway makes
 //! too (the cases in `tests/fixtures/pool` are run by both), what `devbox status` and
-//! `devbox doctor` say of it, and that `devbox up` takes no snapshot, and changes nothing, when
-//! the pool has no room for one.
+//! `devbox doctor` say of it, and that `devbox up`, which takes no snapshot of the VM (5K of QA
+//! pass 5), is not stopped by a pool that is nearly full.
 
-use std::collections::BTreeMap;
 use std::process::ExitCode;
 
 use devbox_core::fake::{FakeInstance, FakeSystem};
@@ -198,7 +197,7 @@ fn a_nearly_full_pool_fails_doctor_with_what_uses_it_and_how_it_is_enlarged() {
     );
     assert_eq!(
         check["fix"],
-        "the largest snapshots of devbox: before-upgrade 6.0 GiB, snap1 2.0 GiB, snap0 1.0 GiB; on the server, `incus snapshot delete devbox before-upgrade` deletes the largest (devbox needs none of them)\n\
+        "the largest snapshots of devbox that devbox did not take: before-upgrade 6.0 GiB, snap1 2.0 GiB, snap0 1.0 GiB; they are whoever took them, and devbox never deletes them\n\
          the largest instances in the pool: devbox 39.0 GiB, scratch 12.0 GiB\n\
          to enlarge it: the pool is the file /var/lib/incus/disks/default.img, and on the server `incus storage set default size=120GiB` grows it, if the disk that file is on has the room"
     );
@@ -346,70 +345,23 @@ fn about_to_change() -> FakeSystem {
     system
 }
 
-fn untouched(system: &FakeSystem, before: &BTreeMap<String, (u32, String)>) {
-    assert_eq!(&system.files(), before, "files changed");
-    let asked = system.incus(|incus| incus.requests.clone());
-    let changes: Vec<&String> =
-        asked.iter().filter(|request| !request.starts_with("GET ")).collect();
-    assert!(changes.is_empty(), "Incus was changed: {changes:?}");
-    assert_eq!(system.incus(|incus| incus.instances["devbox"].snapshots.len()), 0);
-}
-
-/// ARCHITECTURE.md § Setup, snapshots: without room for the snapshot, `up` says so and stops
-/// before it changes anything, also with nobody there (`--yes`, and `--yes --keep-asleep` as
-/// the daily update runs it).
+/// 5K of QA pass 5: `up` takes no snapshot, so a pool that is nearly full (one byte short of the
+/// next sleep and a day of building), measured or not, does not stop it, with nobody there or
+/// not; and it takes none.
 #[test]
-fn up_takes_no_snapshot_without_room_and_changes_nothing() {
-    for flags in [&["--yes"][..], &["--yes", "--keep-asleep"], &["--dry-run"]] {
+fn a_nearly_full_pool_does_not_stop_up_and_no_snapshot_is_taken() {
+    for flags in [&["--yes"][..], &["--yes", "--keep-asleep"]] {
         let system = about_to_change();
-        // 5 GiB of memory to save and 10 GiB for what is rewritten: one byte short.
         system.incus(|incus| incus.pool_bytes = (100 * GIB, 15 * GIB - 1));
-        let before = system.files();
         let (code, out, err) = up(&system, flags);
-        assert_eq!(code, ExitCode::from(devbox_cli::EXIT_FAILED), "{flags:?}: {out}{err}");
-        assert_eq!(
-            err,
-            "the storage pool has no room for the snapshot devbox up takes of devbox before it changes it: 85.0 GiB used of 100.0 GiB, 15.0 GiB free (pool default, zfs). Nothing was changed. The snapshot is the way back, so devbox up does not go on without it; while it is there, everything the VM rewrites is kept twice, and a pool that fills up stops every write in the VM. `devbox doctor` shows what uses the pool and how it is enlarged; then run devbox up again.\n",
-            "{flags:?}"
+        assert_eq!((code, err.as_str()), (ExitCode::SUCCESS, ""), "{flags:?}: {out}");
+        let asked = system.incus(|incus| incus.requests.clone());
+        assert!(
+            !asked.iter().any(|r| r.ends_with("/snapshots") && r.starts_with("POST")),
+            "{asked:?}"
         );
-        untouched(&system, &before);
-        let asked = system
-            .ran()
-            .iter()
-            .any(|command| command.args.iter().any(|arg| arg.contains("/dev/tty")));
-        assert!(!asked, "{flags:?}: something was asked");
+        assert_eq!(system.incus(|incus| incus.instances["devbox"].snapshots.len()), 0);
     }
-
-    // At the limit there is room, and the snapshot is the first change.
-    let system = about_to_change();
-    system.incus(|incus| incus.pool_bytes = (100 * GIB, 15 * GIB));
-    let (code, out, err) = up(&system, &["--yes"]);
-    assert_eq!((code, err.as_str()), (ExitCode::SUCCESS, ""), "{out}");
-    let asked = system.incus(|incus| incus.requests.clone());
-    let first = asked.iter().find(|request| !request.starts_with("GET ")).unwrap();
-    assert_eq!(first, "POST /1.0/instances/devbox/snapshots");
-}
-
-#[test]
-fn a_snapshot_in_a_dir_pool_needs_room_for_the_whole_disk() {
-    // 60 GiB of disk and 5 GiB of memory: 64 GiB do not hold the copy.
-    let system = about_to_change();
-    system.incus(|incus| {
-        "dir".clone_into(&mut incus.pool_driver);
-        incus.pool_bytes = (200 * GIB, 64 * GIB);
-    });
-    let before = system.files();
-    let (code, _, err) = up(&system, &["--yes"]);
-    assert_eq!(code, ExitCode::from(devbox_cli::EXIT_FAILED));
-    assert!(err.contains("in a dir pool it is a whole copy of the VM's disk (60.0 GiB)"), "{err}");
-    untouched(&system, &before);
-    system.incus(|incus| incus.pool_bytes = (200 * GIB, 65 * GIB));
-    assert_eq!(up(&system, &["--yes"]).0, ExitCode::SUCCESS);
-}
-
-/// What is not known does not stop `up`: the snapshot is taken as it always was.
-#[test]
-fn a_pool_that_cannot_be_measured_does_not_stop_up() {
     let system = about_to_change();
     system.incus(|incus| {
         incus.pool_bytes = (100 * GIB, 0);
@@ -417,36 +369,5 @@ fn a_pool_that_cannot_be_measured_does_not_stop_up() {
     });
     let (code, out, err) = up(&system, &["--yes"]);
     assert_eq!((code, err.as_str()), (ExitCode::SUCCESS, ""), "{out}");
-    assert_eq!(system.incus(|incus| incus.instances["devbox"].snapshots.len()), 1);
-}
-
-/// btrfs that is out of metadata stops `up` although Incus counts 45% of the pool as free.
-#[test]
-fn up_goes_by_btrfs_own_count() {
-    let system = about_to_change();
-    btrfs_out_of_metadata(&system);
-    // The same state on a pool of 200 GiB: every byte is in a chunk, the data chunks are half
-    // empty, and the metadata chunks are full but for btrfs's own reserve.
-    system.incus(|incus| incus.pool_bytes = (200 * GIB, 100 * GIB));
-    let data = 192 * GIB - (32 << 20);
-    for (file, value) in [
-        ("data/total_bytes", data),
-        ("data/bytes_used", 95 * GIB),
-        ("data/disk_total", data),
-        ("metadata/total_bytes", 4 * GIB),
-        ("metadata/bytes_used", 4 * GIB - (100 << 20)),
-        ("metadata/disk_total", 8 * GIB),
-        ("system/disk_total", 32 << 20),
-        ("global_rsv_size", 512 << 20),
-    ] {
-        system.put(&format!("{BTRFS}/allocation/{file}"), format!("{value}\n"));
-    }
-    let before = system.files();
-    let (code, _, err) = up(&system, &["--yes"]);
-    assert_eq!(code, ExitCode::from(devbox_cli::EXIT_FAILED));
-    assert!(
-        err.contains("100.0 GiB used of 200.0 GiB, 0.0 GiB free: btrfs has no room left for metadata (pool default, btrfs)"),
-        "{err}"
-    );
-    untouched(&system, &before);
+    assert_eq!(system.incus(|incus| incus.instances["devbox"].snapshots.len()), 0);
 }

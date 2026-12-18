@@ -402,6 +402,33 @@ fn no_host_shell_at_a_terminal_asks_about_rex_and_keeps_it_on_enter() {
     assert_eq!(system.text(OWNERS).as_deref(), Some(BEFORE));
 }
 
+/// 5AF of QA pass 5: `up`'s "Apply?" is a question like every other, with its Now: how many
+/// changes are planned and what they are about.
+#[test]
+fn ups_apply_question_says_now_what_is_planned() {
+    use devbox_core::commands::{self, Front, NoExtras, UpFlags};
+    use devbox_core::setup::UpOptions;
+    let system = host();
+    ok(&system, &["up", "--yes", "--host-shell", "--host-shell-key", PHONE]);
+    let asked = std::cell::RefCell::new(Vec::new());
+    let ask = |question: &str, _: bool| {
+        asked.borrow_mut().push(question.to_owned());
+        Some("n".to_owned())
+    };
+    let front = Front {
+        system: &system,
+        program: "devbox",
+        terminal: &devbox_core::talk::Answers::new(&ask),
+    };
+    let options = UpOptions { idle: Some("20m".to_owned()), ..UpOptions::default() };
+    commands::up(&front, options, &UpFlags::default(), &mut NoExtras, &mut Vec::new()).unwrap();
+    let asked = asked.borrow();
+    let apply = asked.iter().find(|q| q.ends_with("Apply? [y/N] ")).expect("asked to apply");
+    let words = apply.split_whitespace().collect::<Vec<_>>().join(" ");
+    assert!(words.contains("Now: 5 changes are planned, listed above ("), "{apply}");
+    assert!(words.contains("replace /etc/devbox/devbox.toml; and 2 more)."), "{apply}");
+}
+
 proptest::proptest! {
     /// Whatever the owner's authorized_keys holds (any lines, any line endings, with or without
     /// one at the end), devbox's block in and out again leaves it byte for byte; put in twice,

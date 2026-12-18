@@ -177,7 +177,7 @@ pub fn down(system: &dyn System, options: &DownOptions) -> Result<DownReport, Se
 
     // Before the config goes, which is what says that the VM is devbox's.
     if let Some((name, instance)) = ours {
-        the_vm(&mut pass, &incus, paths, name, instance, deleted)?;
+        the_vm(&mut pass, &incus, name, instance, deleted)?;
     }
     for (path, what) in [
         (paths.config(), ""),
@@ -193,9 +193,9 @@ pub fn down(system: &dyn System, options: &DownOptions) -> Result<DownReport, Se
         pass.did("removed", "remove", &format!("the user {GATEWAY_USER}"));
     }
     if pass.real {
-        // What `up` remembers about a host that is set up, which it no longer is. Its note of
-        // the snapshot it took stays with a VM that stays: a later `up` deletes that snapshot
-        // once the VM has woken.
+        // What `up` remembers about a host that is set up, which it no longer is. An earlier
+        // devbox's note of a snapshot stays with a VM that stays: a later `up` deletes that
+        // snapshot with it.
         let _ = system.remove_file(&paths.provisioned());
         if deleted || ours.is_none() {
             let _ = system.remove_file(&paths.pre_up_snapshot());
@@ -345,7 +345,6 @@ fn firewall_rule_out(
 fn the_vm(
     pass: &mut Pass,
     incus: &Incus,
-    paths: &Paths,
     name: &str,
     instance: &Instance,
     delete: bool,
@@ -368,11 +367,5 @@ fn the_vm(
     }
     pass.kept
         .push(format!("the VM {name}, with everything on it: a later `devbox up` uses it again"));
-    // The snapshot `up` took before changing the VM is the way back to what was in it.
-    if let Some((snapshot, _)) = super::steps::pending_snapshot(pass.system, paths, name) {
-        pass.kept.push(format!(
-            "its snapshot {snapshot}, taken before `devbox up` changed it: `incus snapshot restore {name} {snapshot}` puts that back"
-        ));
-    }
     Ok(())
 }

@@ -44,10 +44,14 @@ pub struct Options {
     pub every: Duration,
     /// Run even when not due.
     pub force: bool,
-    /// Why Rex's server and code-server may not be restarted now: the terminals that are open,
-    /// or what is at work (4V of QA pass 4: a restart ended every terminal, the maintenance's
-    /// own among them, and relaunched every agent). `None` when nothing would be ended.
+    /// Why Rex's server may not be restarted now: the Rex terminals that are open, or what is
+    /// at work (4V of QA pass 4: a restart ended every terminal, the maintenance's own among
+    /// them, and relaunched every agent). `None` when nothing would be ended.
     pub held: Option<String>,
+    /// Why code-server may not be restarted now: the editor's own terminals that are open, and
+    /// what runs in them (5AH of QA pass 5: it named Rex's, which a restart of code-server does
+    /// not end). `None` when nothing would be ended.
+    pub held_editor: Option<String>,
 }
 
 /// One step and how it went.
@@ -135,7 +139,8 @@ impl Report {
         }
         for (name, before, after) in &self.versions {
             if before != after {
-                let show = |v: &Option<String>| v.clone().unwrap_or_else(|| "none".to_owned());
+                let show =
+                    |v: &Option<String>| v.clone().unwrap_or_else(|| "not installed".to_owned());
                 let _ = writeln!(text, "  {name}: {} → {}", show(before), show(after));
             }
         }
@@ -288,7 +293,7 @@ fn upgrade_metrics(
         return Err(format!("Beszel's agent is not pinned for {arch}"));
     };
     root(system, &["metrics-install", pinned, arch, checksum], Duration::from_secs(600))?;
-    Ok(format!("{} → {pinned}", installed.unwrap_or("none")))
+    Ok(format!("{} → {pinned}", installed.unwrap_or("not installed")))
 }
 
 fn latest_code_server(system: &dyn System) -> Result<String, String> {
@@ -385,7 +390,7 @@ fn self_updating(
 /// Why the maintenance changes what it changes.
 const MAINTENANCE_WHY: &str = "the VM's maintenance found a newer version";
 /// The way back from a package's upgrade: apt keeps no older version to go back to.
-const NO_PACKAGE_UNDO: &str = "none by devbox: apt keeps no older version; the snapshot `devbox up` takes before it changes the VM is the way back";
+const NO_PACKAGE_UNDO: &str = "none: apt keeps no older version of a package";
 
 /// Every installed Debian package and its version.
 fn installed_packages(system: &dyn System) -> std::collections::BTreeMap<String, String> {
@@ -808,7 +813,8 @@ pub fn maintain(
     // A restart ends what runs in it: only when nothing would be ended, or when asked at a
     // terminal; otherwise at a later run, before a sleep with no terminal open.
     let mut may_restart = |name: &str, version: &str, report: &mut Report| {
-        let Some(held) = &options.held else { return true };
+        let held = if name == "rex" { &options.held } else { &options.held_editor };
+        let Some(held) = held else { return true };
         if ask(name, version) {
             return true;
         }

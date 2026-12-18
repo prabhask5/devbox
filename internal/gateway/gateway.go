@@ -169,6 +169,8 @@ type Gateway struct {
 	lastStop    *LastStop
 	stopErr     string
 	stopErrAt   time.Time
+	clockErr    string // why the VM's clock was not set after its last wake from saved memory
+	clockErrAt  time.Time
 	history     []wakeRecord
 	traffic     []trafficMinute
 	subs        map[chan struct{}]struct{}

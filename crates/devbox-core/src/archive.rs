@@ -2,8 +2,8 @@
 //!
 //! devbox never deletes work without asking: a repository GitHub no longer has goes to
 //! `~/archive`, a branch GitHub deleted to a bundle there, what `~/dotfiles` had that GitHub
-//! did not to `dotfiles-kept/`; on the host, the release before is kept to go back to, and `up`
-//! takes a snapshot of the VM before it changes it. That grows. `devbox archive` lists it, each
+//! did not to `dotfiles-kept/`; on the host, the release before is kept to go back to (devbox
+//! takes no snapshots of the VM: QA pass 5, 5K). That grows. `devbox archive` lists it, each
 //! with its date, its size and the undo that needs it; `devbox archive clean` removes it for
 //! good, once the word `delete` is typed, and says every undo that stops working (4N of QA pass
 //! 4, the owner's decision of 2026-12-15). `moi devbox archive` runs the host's.
@@ -30,7 +30,7 @@ pub const HOME_ARCHIVE: &str = "archive";
 pub struct Entry {
     /// What it is, as people read it: "a repository GitHub no longer has".
     pub what: String,
-    /// Where it is: a path, or the VM's snapshot.
+    /// Where it is.
     pub name: String,
     /// When it was kept, in Unix seconds; `None` when it cannot be told.
     pub at: Option<i64>,
@@ -46,7 +46,6 @@ pub struct Entry {
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Gone {
     Path(PathBuf),
-    Snapshot { instance: String, socket: PathBuf },
 }
 
 /// What `devbox archive clean` was asked.
@@ -127,8 +126,9 @@ fn stamped(part: Option<&str>) -> Option<i64> {
     part.and_then(|stamp| stamp.parse::<i64>().ok()).filter(|&stamp| stamp >= 1_000_000_000)
 }
 
-/// What the host's archive holds: the releases before the one in use, and the snapshots of the
-/// VM that `up` took. `program` is how devbox is typed: `devbox`, or `moi devbox`.
+/// What the host's archive holds: the releases before the one in use. devbox takes no snapshots
+/// of the VM (QA pass 5, 5K), and the next `up` deletes those an earlier one took, so none is
+/// listed here. `program` is how devbox is typed: `devbox`, or `moi devbox`.
 #[must_use]
 pub fn on_host(system: &dyn System, paths: &crate::setup::Paths, program: &str) -> Vec<Entry> {
     let mut entries = Vec::new();
@@ -152,30 +152,6 @@ pub fn on_host(system: &dyn System, paths: &crate::setup::Paths, program: &str) 
             name: path.display().to_string(),
             gone: Gone::Path(path),
         });
-    }
-    let instance = crate::setup::existing_config(system, paths)
-        .and_then(|config| config["instance"].as_str().map(str::to_owned));
-    if let Some(instance) = instance {
-        let incus = crate::incus::Incus::new(system, &paths.incus_socket);
-        for snapshot in incus.snapshots(&instance).unwrap_or_default() {
-            if !snapshot.name.starts_with(crate::setup::PRE_UP) {
-                continue;
-            }
-            entries.push(Entry {
-                what: format!("a snapshot of {instance}, taken before `{program} up` changed it"),
-                at: crate::time::parse_rfc3339(&snapshot.created_at),
-                bytes: snapshot.size,
-                needed_by: format!(
-                    "going back to the VM as it was then: `incus snapshot restore {instance} {}`",
-                    snapshot.name
-                ),
-                name: format!("{instance}/{}", snapshot.name),
-                gone: Gone::Snapshot {
-                    instance: instance.clone(),
-                    socket: paths.incus_socket.clone(),
-                },
-            });
-        }
     }
     entries
 }
@@ -375,13 +351,6 @@ fn remove(system: &dyn System, entry: &Entry) -> Result<(), String> {
             } else {
                 Err(String::from_utf8_lossy(&output.stderr).trim().to_owned())
             }
-        }
-        Gone::Snapshot { instance, socket } => {
-            let snapshot = entry.name.rsplit('/').next().unwrap_or_default();
-            crate::incus::Incus::new(system, socket)
-                .delete_snapshot(instance, snapshot)
-                .map(|_| ())
-                .map_err(|error| error.to_string())
         }
     }
 }

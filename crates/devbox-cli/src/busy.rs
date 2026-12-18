@@ -426,6 +426,8 @@ struct Process {
     rss_pages: u64,
     /// The Rex terminal it belongs to (`terminal-<id>`).
     rex: Option<String>,
+    /// Whether it runs under code-server's unit (`code-server@<user>.service`): the editor's.
+    editor: bool,
 }
 
 fn parse_stat(text: &str) -> Option<Process> {
@@ -450,6 +452,7 @@ fn parse_stat(text: &str) -> Option<Process> {
         start: number(19),
         rss_pages: number(21),
         rex: None,
+        editor: false,
     })
 }
 
@@ -493,6 +496,26 @@ pub fn open_terminals(system: &dyn System, proc: &Path) -> io::Result<BTreeSet<S
     Ok(processes(system, proc)?.into_values().filter_map(|process| process.rex).collect())
 }
 
+/// The terminals of code-server's editor that are open, each with the program in front of it:
+/// what restarting code-server ends (5AH of QA pass 5: its question named Rex's terminals,
+/// which it does not end).
+///
+/// # Errors
+///
+/// When the processes cannot be read.
+pub fn editor_terminals(system: &dyn System, proc: &Path) -> io::Result<BTreeMap<u32, String>> {
+    let all = processes(system, proc)?;
+    let mut terminals = BTreeMap::new();
+    for process in all.values().filter(|p| p.editor && p.tty_nr != 0) {
+        let front = all
+            .values()
+            .find(|p| p.session == process.session && i64::from(p.pgrp) == process.tpgid)
+            .unwrap_or(process);
+        terminals.entry(process.session).or_insert_with(|| base(&front.comm).to_owned());
+    }
+    Ok(terminals)
+}
+
 /// The processes of the machine by their id; one that ends while it is read is left out, and so
 /// are those that ended and the kernel's own.
 fn processes(system: &dyn System, proc: &Path) -> io::Result<BTreeMap<u32, Process>> {
@@ -508,7 +531,9 @@ fn processes(system: &dyn System, proc: &Path) -> io::Result<BTreeMap<u32, Proce
             continue;
         }
         if let Some(cgroup) = of_process(system, &dir.join("cgroup"))? {
-            process.rex = rex_terminal(&String::from_utf8_lossy(&cgroup));
+            let cgroup = String::from_utf8_lossy(&cgroup);
+            process.rex = rex_terminal(&cgroup);
+            process.editor = cgroup.contains("/code-server@");
         }
         all.insert(process.pid, process);
     }

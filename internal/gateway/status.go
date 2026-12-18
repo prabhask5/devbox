@@ -106,6 +106,9 @@ func (g *Gateway) health() Health {
 		if g.wake != nil && g.wake.err != "" && now.Sub(g.wake.requestedAt) < g.t.WakeFailedFor {
 			add("last wake failed: " + g.wake.err)
 		}
+		if g.clockErr != "" && g.vm == VMRunning && now.Sub(g.clockErrAt) < g.t.WakeFailedFor {
+			add("VM clock not set after its wake: " + g.clockErr)
+		}
 		if g.stopErr != "" && now.Sub(g.stopErrAt) < g.t.StopFailedFor {
 			add("last sleep failed: " + g.stopErr)
 		}

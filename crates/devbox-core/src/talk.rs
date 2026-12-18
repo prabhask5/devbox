@@ -996,6 +996,13 @@ impl Drop for ByGuard {
     }
 }
 
+/// The command or job running on this thread, as [`by`] named it: who makes a change now.
+/// `None` when nothing named one.
+#[must_use]
+pub fn running_by() -> Option<String> {
+    BY.with(|b| b.borrow().last().cloned())
+}
+
 /// Who made a change on a thread that runs no command or job of its own.
 const UNNAMED: &str = "moi";
 

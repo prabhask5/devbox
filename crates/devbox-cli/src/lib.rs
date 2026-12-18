@@ -1787,13 +1787,15 @@ fn maintain(
 ) -> ExitCode {
     let manifest = manifest(system, stderr);
     let config = manifest.maintain;
+    let busy = busy_options(system, manifest.idle);
     let options = maintain::Options {
         home: home(system),
         state_dir: devbox_sync::Options::from_env(system).state_dir,
         every: devbox_core::config::duration(&config.every)
             .unwrap_or(std::time::Duration::from_hours(24)),
         force,
-        held: restarts_held(system, &busy_options(system, manifest.idle)),
+        held: restarts_held(system, &busy),
+        held_editor: editor_held(system, &busy),
     };
     // At a terminal a restart that would end something is asked about; elsewhere (the gateway's
     // run before a sleep) it waits for a run with nothing to end.
@@ -1803,7 +1805,13 @@ fn maintain(
         terminal
             && devbox_core::talk::ask_yes_no(
                 &owner,
-                &restart_question(name, version, options.held.as_deref().unwrap_or_default()),
+                &restart_question(
+                    name,
+                    version,
+                    if name == "rex" { &options.held } else { &options.held_editor }
+                        .as_deref()
+                        .unwrap_or_default(),
+                ),
                 false,
             ) == Some(true)
     };
@@ -1844,6 +1852,25 @@ fn restarts_held(system: &dyn System, options: &busy::Options) -> Option<String>
             found.reasons.iter().map(|reason| reason.comm.as_str()).collect::<Vec<_>>().join(", ")
         )),
         Ok(_) => None,
+        Err(error) => Some(format!("what runs cannot be told ({error})")),
+    }
+}
+
+/// Why restarting code-server would end something now: the editor's own terminals that are
+/// open, each named by what runs in it; `None` when none is open. What cannot be told holds it.
+fn editor_held(system: &dyn System, options: &busy::Options) -> Option<String> {
+    match busy::editor_terminals(system, &options.proc) {
+        Ok(open) if open.is_empty() => None,
+        Ok(open) => {
+            let n = open.len();
+            let running: Vec<&str> = open.values().map(String::as_str).collect();
+            Some(format!(
+                "{n} terminal{} of the editor {} open, which it would end ({})",
+                if n == 1 { "" } else { "s" },
+                if n == 1 { "is" } else { "are" },
+                running.join(", ")
+            ))
+        }
         Err(error) => Some(format!("what runs cannot be told ({error})")),
     }
 }

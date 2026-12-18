@@ -260,9 +260,9 @@ fn a_key_is_added_from_standard_input() {
         out,
         "Added ipad (ED25519 SHA256:ipadFAKEFAKE). It can log in now: ssh devbox\n\n\
          What changed in this run (1 change):\n  This server\n    \
-         - SSH key ipad (SHA256:ipadFAKEFAKE): none → let in, reaching devbox;\n      \
-         because you added it with `devbox ssh keys add`; undo: `devbox ssh\n      \
-         keys remove SHA256:ipadFAKEFAKE`\n\
+         - SSH key ipad (SHA256:ipadFAKEFAKE): not let in → let in, reaching\n      \
+         devbox; because you added it with `devbox ssh keys add`; undo: `devbox\n      \
+         ssh keys remove SHA256:ipadFAKEFAKE`\n\
          Every change is kept: `devbox log` shows them again, with what made each.\n"
     );
     assert!(

@@ -1,5 +1,5 @@
-//! How full the storage pool under the VM is: for `devbox status`, `devbox doctor` and the
-//! snapshot `devbox up` takes before it changes a VM. The gateway works out the same in Go
+//! How full the storage pool under the VM is: for `devbox status`, `devbox doctor` and
+//! `devbox up`. The gateway works out the same in Go
 //! (`internal/pool`) for the health and the sleep; both run the cases in `tests/fixtures/pool`.
 //!
 //! Incus answers for a pool with numbers that mean different things: for `btrfs` and `dir`
@@ -170,8 +170,8 @@ pub fn measure(input: &Input) -> Space {
 impl Space {
     /// What a day of heavy building may write: 10 GiB, or a tenth of a pool smaller than
     /// 100 GiB. A clean build tree of a large Rust or C++ project with a container image or two
-    /// is a few GiB, and on a pool that copies on write, a snapshot from before an `up` keeps
-    /// the old copy of everything rewritten, which doubles it.
+    /// is a few GiB, and on a pool that copies on write, any snapshot of the VM keeps the old
+    /// copy of everything rewritten, which doubles it.
     #[must_use]
     pub fn build(&self) -> u64 {
         BUILD_MOST.min(self.total / 10)

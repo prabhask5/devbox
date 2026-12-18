@@ -231,6 +231,9 @@ func (g *Gateway) wakeSteps(ctx context.Context, w *wakeRun, note func(string), 
 			return err
 		}
 		g.update(func() { g.setRunning() })
+		if w.kind == WakeRestore {
+			g.setClock(ctx, note)
+		}
 		return nil
 	}); err != nil {
 		return err
@@ -272,6 +275,34 @@ func (g *Gateway) wakeSteps(ctx context.Context, w *wakeRun, note func(string), 
 		return g.syncOnWake(w, s, note)
 	})
 	return nil
+}
+
+// setClock steps the VM's clock to the host's, the first thing after a wake from saved memory,
+// before Rex, code-server or the sync go on: a restored VM goes on from the time it went to
+// sleep at until NTP catches up, minutes later (QA pass 5, 5AG: 21:50 in the VM at 23:10).
+// A failure is said in the wake's log and in the health, never passed over.
+func (g *Gateway) setClock(ctx context.Context, note func(string)) {
+	var err error
+	set := g.waitFor(ctx, g.t.RexTimeout, g.t.Probe, func() bool {
+		err = g.runInVM(ctx, vmSetClock(g.now()), nil)
+		return err == nil
+	})
+	g.update(func() {
+		if set {
+			g.clockErr = ""
+		} else {
+			if err == nil {
+				err = ctx.Err()
+			}
+			g.clockErr, g.clockErrAt = fmt.Sprint(err), g.now()
+		}
+	})
+	if set {
+		note("Set the VM's clock to the host's")
+	} else {
+		note("The VM's clock could not be set: " + fmt.Sprint(err))
+		g.log.Warn("wake: the VM's clock could not be set", "error", err)
+	}
 }
 
 // heldUntil is what a channel without a terminal waits on before it goes to the VM: closed

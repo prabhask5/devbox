@@ -770,6 +770,55 @@ fn an_upgrade_restarts_nothing_while_a_terminal_is_open() {
     let _ = state;
 }
 
+/// 5AH of QA pass 5: a restart of code-server ends the editor's own terminals, not Rex's. With
+/// Rex terminals open and an agent at work in one, code-server restarts; with a terminal of the
+/// editor open, it waits, and says which terminal and what runs in it.
+#[test]
+fn a_code_server_restart_names_the_editors_terminals_not_rexs() {
+    let mut vm = installed("1.0.1", "4.104.1");
+    vm.latest_code_server = "4.105.0".to_owned();
+    let (system, state) = machine(vm);
+    let rex = "0::/user.slice/user-1000.slice/user@1000.service/app.slice/rex.service/terminal-7\n";
+    process(&system, 3001, "bash", rex);
+    process(&system, 3002, "claude", rex);
+    let (code, report) = maintain(&system, &[]);
+    assert_eq!(code, ExitCode::SUCCESS, "{report:#}");
+    let calls = state.lock().unwrap().root_calls.clone();
+    assert!(
+        calls.iter().any(|c| c == "code-server-restart"),
+        "Rex's terminals do not hold it: {calls:?}"
+    );
+
+    // A terminal of the editor, on pts/4 (136 << 8 | 4), with `htop` in front of its shell.
+    let (system, state) = machine({
+        let mut vm = installed("1.0.1", "4.104.1");
+        vm.latest_code_server = "4.105.0".to_owned();
+        vm
+    });
+    let editor = "0::/system.slice/system-code\\x2dserver.slice/code-server@dev.service\n";
+    for (pid, comm, pgrp) in [(4001, "bash", 4001), (4002, "htop", 4002)] {
+        system.put(
+            &format!("/proc/{pid}/stat"),
+            format!("{pid} ({comm}) S 1 {pgrp} 4001 34820 4002 4194560 100 0 0 0 1 2 0 0 20 0 1 0 100 1000 100\n"),
+        );
+        system.put(&format!("/proc/{pid}/cgroup"), editor);
+    }
+    let (code, report) = maintain(&system, &[]);
+    assert_eq!(code, ExitCode::SUCCESS, "{report:#}");
+    let calls = state.lock().unwrap().root_calls.clone();
+    assert!(!calls.iter().any(|c| c == "code-server-restart"), "{calls:?}");
+    let held = report["steps"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|s| s["name"] == "code-server restart")
+        .unwrap();
+    assert_eq!(
+        held["detail"],
+        "4.105.0 is installed and starts at a later maintenance with no terminal open; now 1 terminal of the editor is open, which it would end (htop)"
+    );
+}
+
 /// 4V and 4Z of QA pass 4: a run that its own restart ends keeps what it did before it: the
 /// upgrade reaches `devbox log`, and the record of what runs is written as it changes. Here
 /// `rex server stop` ends the run, as it ended the terminal the run was in.

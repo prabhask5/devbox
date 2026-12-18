@@ -43,7 +43,7 @@
       "title": "There is room on disk for its memory"
     },
     {
-      "detail": "0 (0.0 GiB), none scheduled",
+      "detail": "none, none scheduled",
       "id": "snapshots",
       "result": "ok",
       "title": "Its snapshots"

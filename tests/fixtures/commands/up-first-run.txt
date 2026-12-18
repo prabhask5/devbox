@@ -172,6 +172,9 @@ GitHub token: (not shown as you type)
 19 changes.
 
 The plan above
+  Now:      19 changes are planned, listed above (create the system user
+            devbox-gateway; make the gateway's host key; make the gateway's
+            own key; and 16 more).
   If yes:   each change in it is made, shown as it is done, and summed up at
             the end.
   If no:    nothing changes.
