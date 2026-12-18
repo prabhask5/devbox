@@ -38,7 +38,7 @@ After every wake, and every hour the VM is awake (a timer that does not count th
    | "Repository not found", but GitHub's list could not be had (its API limit used up, for one) | not touched: `skipped`, "whether it is still on GitHub is not known", with why |
    | a worktree of a session whose pull request was merged on GitHub (a squash merge included), with nothing in it that is only there | removed with its branch when no program works in it: `updated`, with the `git worktree add` that puts it back; `skipped` while a program works in it |
    | the branch is gone from GitHub and its work is merged, with nothing in the checkout that is only there | switched to the default branch, which is brought up to date: `updated`, with the `git switch` that goes back; the branch stays |
-   | the branch is gone from GitHub and its work is not merged | not touched: `skipped`, left on it with its commits; `devbox sync` at a terminal asks what becomes of it: pushed back (and a pull request, if you want one), kept in a bundle in `~/archive` with the checkout on the default branch, deleted once you type its name, or left, the default. Each is kept in `devbox log` with its undo |
+   | the branch is gone from GitHub and its work is not merged | not touched: `skipped`, left on it with its commits; `devbox sync` at a terminal asks what becomes of it, in one list with your other branches GitHub deleted (below) |
    | the fetch failed otherwise | not touched: `error` |
 
    Other local branches that are strictly behind their upstream are fast-forwarded too, without checking them out.
@@ -51,13 +51,13 @@ Two things git does not see as content can change: an empty untracked directory 
 
 None of this table is for `~/dotfiles`: it becomes the default branch as on GitHub, with what is not on GitHub kept first in a backup ref and an archive and named in one line.
 
-When a branch GitHub deleted is deleted or kept in a bundle, the checkout goes to the default branch, or to `origin/<default>` (detached) when the default branch is checked out in another worktree; each step that fails says what git said, and a word that is not the branch's name is said and asked again. Your other local branches that GitHub deleted are asked about once: those whose commits are all on the default branch are deleted (each with the `git branch` that brings it back, in `devbox log`), and each of the others is asked about like the checkout's own.
+Your local branches that GitHub deleted, in every repository the sync went through, are cleaned up together. A branch is merged when its commits are on the default branch, when its changes all are (a squash or rebase merge: merging it into `origin/<default>` changes nothing), or when GitHub merged its pull request at the commit the branch is at: merged branches are deleted with no question, each with the `git branch` that brings it back in `devbox log`. The others, with work that is nowhere else, are one list (each with its commits only here and when it last changed) and one question: Enter keeps each in a bundle in `~/archive` and deletes it here, `push` pushes each back to GitHub, `delete` (that one typed word) deletes them all for good, `leave` leaves them; numbers leave some out (`-2 -5`), and the list is shown again. When the checkout's own branch goes, the checkout goes to the default branch, or to `origin/<default>` (detached) when the default branch is checked out in another worktree; each step that fails says what git said. In `~/dotfiles`, a branch whose changes are all on the default branch counts as nothing only there.
 
 ## The archive
 
 Nothing sync sets aside is deleted without you: a repository GitHub no longer has goes to `~/archive/<name>`, a branch to a bundle there, and what `~/dotfiles` had that GitHub did not to an archive in devbox's state. `devbox archive` lists all of it, with when, how big, and the command that brings each back; `devbox status` shows its size. `devbox archive clean` removes it for good: it lists what goes, the space it frees and every command that stops working, and asks you to type `delete`. `--older-than 30d` only takes what is older (`12h`, `2w` too), and `--dry-run` only shows. Each removal is in `devbox log`.
 
-On the server, `devbox archive` (`moi devbox archive` under moi) does the same for what devbox keeps there: the release before the one in use, kept to go back to, and the snapshots of the VM that `devbox up` took before it changed it. An instance or a snapshot devbox did not make is never listed or removed.
+On the server, `devbox archive` (`moi devbox archive` under moi) does the same for what devbox keeps there: the release before the one in use, kept to go back to. devbox takes no snapshots of the VM; an instance or a snapshot devbox did not make is never listed or removed.
 
 ## What you see
 

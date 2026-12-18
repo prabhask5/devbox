@@ -117,6 +117,16 @@ fn unpushed(git: Git, rev: &str) -> u64 {
         .unwrap_or(0)
 }
 
+/// Whether all of `rev`'s changes are in `remote` already: merging it there changes nothing,
+/// which is what a squash or a rebase merge leaves.
+fn merged_into(git: Git, rev: &str, remote: &str) -> bool {
+    let tree = git.text(&["rev-parse", &format!("{remote}^{{tree}}")]);
+    let merged = git
+        .text(&["merge-tree", "--write-tree", remote, rev])
+        .and_then(|text| text.lines().next().map(str::to_owned));
+    tree.is_some() && tree == merged
+}
+
 /// What is in the checkout that the default branch on GitHub does not have.
 struct Found {
     /// The branch checked out, `None` when HEAD is detached or unborn.
@@ -381,9 +391,16 @@ pub(crate) fn dotfiles(
         );
     };
     let busy = in_progress(system, &git_dir);
-    let Some(found) = look(git, busy) else {
+    let Some(mut found) = look(git, busy) else {
         return result(name, SyncStatus::Error, "couldn't read its state; left as it is");
     };
+    // A branch GitHub squash- or rebase-merged has commits on no remote, but its work is on the
+    // default branch: nothing of it is only here (5AJ of QA pass 5).
+    for (other, commits) in &mut found.others {
+        if *commits > 0 && merged_into(git, &format!("refs/heads/{other}"), &remote) {
+            *commits = 0;
+        }
+    }
     let tracks = git.text(&["rev-parse", "--quiet", "--abbrev-ref", &format!("{default}@{{u}}")]);
     let on_default = found.branch.as_deref() == Some(default.as_str())
         && tracks.as_deref() == Some(format!("origin/{default}").as_str());
