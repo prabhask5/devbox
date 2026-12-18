@@ -104,6 +104,7 @@ When no agent is at work, you are away, and such programs have kept the VM awake
 | `VM is in state "<status>"` | the instance is neither running nor stopped |
 | `last wake failed: <error>` | a wake failed in the last 30 minutes and none has worked since |
 | `last sleep failed: <error>` | a stop failed in the last hour and none has worked since |
+| `VM clock not set after its wake: <error>` | the wake from saved memory could not set the VM's clock to the host's, in the last 30 minutes: until NTP catches up, what the VM writes has the time it went to sleep at |
 | `VM does not say whether anything runs, so it stays awake: <error>` | `devbox busy` has not answered for 15 minutes |
 | `VM is up but code-server is not responding` | for more than a minute, on a VM up at least 3 minutes |
 | `the VM rejected the gateway's SSH key` | in the last 30 minutes, and no login has worked since |

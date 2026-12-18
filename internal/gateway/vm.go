@@ -54,6 +54,12 @@ func vmInstallRelease(tag string) string {
 	return fmt.Sprintf(`d=%[1]s/releases/%[2]s && mkdir -p "$d" && cat >"$d/.devbox.new" && chmod 755 "$d/.devbox.new" && mv -f "$d/.devbox.new" "$d/devbox" && ln -sfn releases/%[2]s %[1]s/current`, vmReleases, tag)
 }
 
+// vmSetClock sets the VM's clock to the host's time, through the one program its user may run
+// as root for it (install.sh).
+func vmSetClock(now time.Time) string {
+	return "sudo -n /usr/local/sbin/devbox-set-clock " + strconv.FormatInt(now.Unix(), 10)
+}
+
 // vmWake is `devbox wake` with the host's time, which a restored VM's clock lags behind.
 func vmWake(now time.Time) string {
 	return vmDevbox + " wake --json --now " + strconv.FormatInt(now.Unix(), 10)

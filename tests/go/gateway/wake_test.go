@@ -2,10 +2,12 @@ package gateway_test
 
 import (
 	"encoding/json"
+	"io"
 	"os"
 	"path/filepath"
 	"reflect"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -409,5 +411,72 @@ func TestAVMThatHasTheReleaseIsNotSentItAgain(t *testing.T) {
 	// (The release on the host is not even read: the file does not exist.)
 	if strings.Contains(h.logs.String(), "can't be read") {
 		t.Errorf("log:\n%s", h.logs.String())
+	}
+}
+
+// 5AG of QA pass 5: a VM woken from its saved memory goes on from the time it went to sleep at.
+// The wake sets its clock to the host's first, before Rex, code-server and the sync, and with
+// the host's time at that moment, however long it slept.
+func TestAWakeFromSavedMemorySetsTheClockFirst(t *testing.T) {
+	h := start(t, stoppedVM(true))
+	<-h.gw.RequestWake("test", "a test")
+	wake := h.wakeDone()
+	if wake.Error != nil {
+		t.Fatalf("wake: %+v", wake)
+	}
+	commands := h.vm.Commands()
+	clock := slices.IndexFunc(commands, func(c string) bool {
+		return strings.HasPrefix(c, "sudo -n /usr/local/sbin/devbox-set-clock ")
+	})
+	if clock < 0 {
+		t.Fatalf("the clock was not set: %v", commands)
+	}
+	seconds, err := strconv.ParseInt(strings.TrimPrefix(commands[clock], "sudo -n /usr/local/sbin/devbox-set-clock "), 10, 64)
+	if err != nil {
+		t.Fatalf("set to %q", commands[clock])
+	}
+	if drift := time.Since(time.Unix(seconds, 0)); drift < 0 || drift > time.Minute {
+		t.Errorf("set to %d, not the host's time", seconds)
+	}
+	for _, later := range []string{"rex ", "devbox wake "} {
+		at := slices.IndexFunc(commands, func(c string) bool { return strings.HasPrefix(c, later) })
+		if at >= 0 && at < clock {
+			t.Errorf("%q ran before the clock was set: %v", later, commands)
+		}
+	}
+	if log := strings.Join(wake.Log, "\n"); !strings.Contains(log, "Set the VM's clock to the host's") {
+		t.Errorf("wake log:\n%s", log)
+	}
+	for _, problem := range h.health().Problems {
+		if strings.HasPrefix(problem, "VM clock") {
+			t.Errorf("health: %q", problem)
+		}
+	}
+}
+
+// 5AG: a clock that cannot be set is said in the wake's log and in the health, never passed over.
+func TestAClockThatCannotBeSetIsSaid(t *testing.T) {
+	h := start(t, stoppedVM(true), withTimings(func(timings *gateway.Timings) { timings.RexTimeout = 200 * time.Millisecond }))
+	h.vm.sshd.Program("sudo", func(_ []string, _ io.Reader, _, stderr io.Writer) uint32 {
+		_, _ = io.WriteString(stderr, "sudo: a password is required\n")
+		return 1
+	})
+	<-h.gw.RequestWake("test", "a test")
+	wake := h.wakeDone()
+	if log := strings.Join(wake.Log, "\n"); !strings.Contains(log, "The VM's clock could not be set: ") {
+		t.Errorf("wake log:\n%s", log)
+	}
+	if !slices.ContainsFunc(h.health().Problems, func(p string) bool { return strings.HasPrefix(p, "VM clock not set after its wake: ") }) {
+		t.Errorf("health: %v", h.health().Problems)
+	}
+}
+
+// A VM that was running is not woken, and its clock is its own: nothing is set.
+func TestAnAttachSetsNoClock(t *testing.T) {
+	h := start(t)
+	<-h.gw.RequestWake("test", "a test")
+	h.wakeDone()
+	if slices.ContainsFunc(h.vm.Commands(), func(c string) bool { return strings.HasPrefix(c, "sudo ") }) {
+		t.Errorf("commands: %v", h.vm.Commands())
 	}
 }
