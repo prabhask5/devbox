@@ -289,12 +289,15 @@ fn a_checkout_an_older_release_left_ends_the_same_at_the_morning_update() {
     assert_eq!(out.lines().count(), 1, "{out}");
     assert!(
         out.starts_with(
-            "~/dotfiles updated: now exactly main as on GitHub; kept 1 commit of the branch fix in "
+            "~/dotfiles updated: now exactly main as on GitHub; kept 1 file not on GitHub in "
         ),
         "{out}"
     );
     assert_mirror(&s, &dotfiles);
-    assert_eq!(s.git(&dotfiles, &["rev-parse", &format!("{BACKUP}-fix")]), fix);
+    // 5AJ of QA pass 5: the branch GitHub squash-merged has nothing that is only here: it goes, unkept
+    let kept =
+        s.try_git(&dotfiles, &["rev-parse", "--verify", "--quiet", &format!("{BACKUP}-fix")]);
+    assert!(!kept.0, "{fix} is on main already");
     assert!(!s.try_git(&dotfiles, &["rev-parse", "--verify", "--quiet", old]).0, "expired");
     assert_eq!(archived(&s), ["context/summary.md"]);
 
