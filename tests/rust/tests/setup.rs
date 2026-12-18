@@ -1086,7 +1086,7 @@ fn a_step_that_fails_says_why_and_the_next_run_goes_on() {
     assert!(system.files().contains_key("/etc/devbox/secrets.toml"));
     assert!(!system.files().contains_key("/etc/devbox/devbox.toml"));
     let (_, plan, err) = devbox(&system, &["up", "--domain", "example.com", "--dry-run"]);
-    assert!(plan.contains(" 3. Gateway user and keys\n    up to date: the user devbox-gateway\n 4. Secrets\n    up to date: /etc/devbox/secrets.toml\n 5. Incus instance\n    up to date: devbox (running, 5GiB memory, 10.77.0.10)\n 6. Provision the VM\n    + install as dev in devbox"), "{plan}{err}");
+    assert!(plan.contains(" 2. Gateway user and keys\n    up to date: the user devbox-gateway\n 3. Secrets\n    up to date: /etc/devbox/secrets.toml\n 4. Incus instance\n    up to date: devbox (running, 5GiB memory, 10.77.0.10)\n 5. Provision the VM\n    + install as dev in devbox"), "{plan}{err}");
 
     // The public path that does not answer is the last thing that can go wrong.
     let unreachable = dokploy();
