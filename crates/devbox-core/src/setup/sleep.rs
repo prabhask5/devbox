@@ -227,6 +227,46 @@ pub fn step(status: &Value) -> Option<String> {
     Some(step_says(sleeping["step"].as_str()?, took, sleeping["expectMs"].as_u64()))
 }
 
+/// The sleep that is near or under way, as `status` and `--why` both say it (5AQ of QA pass 5):
+/// the warning with its seconds left, or the step, the save with "this can't be stopped" and,
+/// once the owner asked for it, the wake that follows it. `None` when neither is.
+#[must_use]
+pub fn going(status: &Value) -> Option<String> {
+    let now = status["serverNow"].as_i64()?;
+    if status["lifecycle"] == "warning" {
+        let warning = &status["warning"];
+        let left = (warning["sleepsAt"].as_i64()? - now).max(0) / 1000;
+        let reason = warning["reason"].as_str().unwrap_or("idle");
+        return Some(format!(
+            "warning: goes to sleep in {left}s ({reason}) unless you do something: a key in any terminal or the editor keeps it awake"
+        ));
+    }
+    let says = format!("going to sleep now: {}", step(status)?);
+    if status["sleeping"]["step"] != "saving" {
+        return Some(format!("{says}; anything you do calls it off"));
+    }
+    Some(match status["sleeping"]["wakesAfter"].as_str() {
+        Some(why) => {
+            format!("{says}; this can't be stopped: waking as soon as the save ends ({why})")
+        }
+        None => format!("{says}; this can't be stopped"),
+    })
+}
+
+/// When the warning or a sleep before its save was last called off by activity, and by what, in
+/// the last ten minutes: " (kept awake at 21:34 EST: typing in a terminal of the VM)".
+#[must_use]
+pub fn kept_awake(status: &Value, zone: &crate::zone::Zone) -> String {
+    let kept = &status["keptAwake"];
+    match (kept["at"].as_i64(), status["serverNow"].as_i64()) {
+        (Some(at), Some(now)) if now - at <= 10 * 60_000 => {
+            let why = kept["why"].as_str().map_or(String::new(), |why| format!(": {why}"));
+            format!(" (kept awake at {}{why})", zone.clock(at / 1000))
+        }
+        _ => String::new(),
+    }
+}
+
 /// A sleep's step as people read it, the same on the host, in the VM and in the gateway's answer:
 /// "saving its memory, 40s of about 1m 30s"; past the estimate, "a few more seconds", never a
 /// countdown below zero (4AG of QA pass 4).
@@ -312,15 +352,16 @@ fn now_line(gateway: Option<&Value>, never: bool, zone: &crate::zone::Zone) -> S
     let since = gateway["lastStop"]["at"]
         .as_i64()
         .map_or(String::new(), |at| format!(" since {}", zone.clock(at / 1000)));
-    if let Some(step) = step(gateway) {
-        return format!("going to sleep now: {step}");
+    if let Some(going) = going(gateway) {
+        return going;
     }
+    let kept = kept_awake(gateway, zone);
     match gateway["state"].as_str().unwrap_or_default() {
         "asleep" => format!("asleep{since}, its memory saved"),
         "stopped" => format!("stopped{since}"),
         "waking" => "waking".to_owned(),
         _ => super::inspect::awake(&gateway["idle"], never, zone, gateway["serverNow"].as_i64())
-            .map_or_else(|| "awake".to_owned(), |line| format!("awake, {line}")),
+            .map_or_else(|| format!("awake{kept}"), |line| format!("awake, {line}{kept}")),
     }
 }
 

@@ -223,17 +223,18 @@ pub fn status(system: &dyn System, options: &StatusOptions) -> Result<StatusRepo
     report["sleeps"] = json!({"day": slept, "bytesWritten": slept * per_sleep});
     // What keeps the VM awake, or when it sleeps: the line `status` prints, and its facts. While
     // a sleep is under way, that, never a countdown that has ended (4AA of QA pass 4).
-    if let Some(step) = super::sleep::step(&gateway) {
-        report["awake"] =
-            json!({"text": format!("going to sleep now: {step}"), "goingToSleep": true});
+    let zone = crate::zone::Zone::load(system);
+    if let Some(going) = super::sleep::going(&gateway) {
+        // The warning, which the step's words name, or the sleep under way (5AQ).
+        report["awake"] = json!({"text": going, "goingToSleep": gateway["lifecycle"] != "warning"});
     } else if let Some(text) = awake(
         &gateway["idle"],
         config["sleep"]["mode"] == json!("off"),
-        &crate::zone::Zone::load(system),
+        &zone,
         gateway["serverNow"].as_i64(),
     ) {
         report["awake"] = json!({
-            "text": text,
+            "text": format!("{text}{}", super::sleep::kept_awake(&gateway, &zone)),
             "sleepsAt": gateway["idle"]["sleepsAt"],
             "lastActivity": gateway["idle"]["lastActivity"],
             "running": gateway["idle"]["vmBusy"].as_array().cloned().unwrap_or_default(),
@@ -243,6 +244,11 @@ pub fn status(system: &dyn System, options: &StatusOptions) -> Result<StatusRepo
     // The VM's state in the word every place uses, from a gateway that says it.
     if gateway["state"].is_string() {
         report["gateway"]["state"] = gateway["state"].clone();
+    }
+    // The state of the sleep's lifecycle (ARCHITECTURE.md § Sleep and wake), from a gateway that
+    // says it: awake, counting down, warning, maintenance, last look, saving, asleep or waking.
+    if gateway["lifecycle"].is_string() {
+        report["gateway"]["lifecycle"] = gateway["lifecycle"].clone();
     }
     // Only on a host with a hub's key: without one the report is what it always was.
     if let Some(metrics) = metrics {

@@ -277,6 +277,13 @@ enum Command {
         /// Keep the gateway's answer to a sleep the VM asked for, given on stdin
         #[arg(long, conflicts_with = "wait")]
         answer: bool,
+        /// Write the gateway's notice, given on stdin, on every terminal of this user in the VM:
+        /// the sleep's warning, that it was kept awake, that its memory is being saved (5AQ)
+        #[arg(long, conflicts_with_all = ["wait", "answer"])]
+        tell: bool,
+        /// With --tell: the sleep's step at this moment, kept as `devbox busy --sleeping` keeps it
+        #[arg(long, value_name = "STEP:MS[:EXPECT]", requires = "tell")]
+        sleeping: Option<String>,
     },
     /// In the VM: fetch the kits, install the manifest's tools, and write the machine
     /// instructions, `qa`, the skills and the hooks for every agent
@@ -1578,6 +1585,48 @@ fn keep_sleeping(system: &dyn System, said: Option<&str>) {
     }
 }
 
+/// While the gateway says the VM's memory is being saved, an agent's turn waits in its hook
+/// until the VM is awake again, and then goes on (5AQ of QA pass 5): the save cannot be stopped,
+/// and a turn cut by the freeze is a turn that breaks. The VM frozen, the wait is frozen with
+/// it; after the wake the first `devbox busy` takes the step away. Never longer than
+/// `agents::SAVE_WAIT_SECS`.
+pub fn wait_while_saving(system: &dyn System, state_dir: &std::path::Path, stderr: &mut dyn Write) {
+    let Some((took, expect)) = saving_now(system, state_dir) else {
+        return;
+    };
+    let left = expect.map_or(30, |expect| expect.saturating_sub(took) / 1000 + 1);
+    let _ = writeln!(
+        stderr,
+        "devbox is saving its memory to sleep: this turn waits until it's awake again (about {left}s)"
+    );
+    let began = system.monotonic();
+    let most = std::time::Duration::from_secs(devbox_core::agents::SAVE_WAIT_SECS - 30);
+    while saving_now(system, state_dir).is_some() && system.monotonic().saturating_sub(began) < most
+    {
+        system.sleep(std::time::Duration::from_secs(1));
+    }
+}
+
+/// The save under way, as the gateway last said it: how long it has taken (ms) and how long the
+/// last one took, when known. A step the gateway said half an hour ago is no save any more.
+fn saving_now(system: &dyn System, state_dir: &std::path::Path) -> Option<(u64, Option<u64>)> {
+    let text = system.read(&state_dir.join(SLEEPING_FILE)).ok()?;
+    let text = String::from_utf8_lossy(&text);
+    let mut parts = text.trim().split('\t');
+    let said: i64 = parts.next()?.parse().ok()?;
+    if parts.next()? != "saving" {
+        return None;
+    }
+    let took: u64 = parts.next()?.parse().ok()?;
+    let expect = parts.next().and_then(|ms| ms.parse::<u64>().ok()).filter(|ms| *ms > 0);
+    let since = i64::try_from(unix_now(system)).unwrap_or(0) - said;
+    let most = i64::try_from(devbox_core::agents::SAVE_WAIT_SECS).unwrap_or(i64::MAX);
+    if !(0..=most).contains(&since) {
+        return None;
+    }
+    Some((took + u64::try_from(since).unwrap_or(0) * 1000, expect))
+}
+
 /// The sleep under way, as the gateway said it in the last minute: "saving its memory, 40s of
 /// about 1m 30s", moved on by the time since.
 fn sleeping_now(system: &dyn System, state_dir: &std::path::Path) -> Option<String> {
@@ -2436,7 +2485,7 @@ where
 
 /// `devbox session hook <agent> <event>`: an agent's session starting or ending, or the agent
 /// saying it works or waits. Quick and quiet: the agent waits for its hook.
-fn session_hook(system: &dyn System, agent: &str, event: &str) -> ExitCode {
+fn session_hook(system: &dyn System, agent: &str, event: &str, stderr: &mut dyn Write) -> ExitCode {
     // What the agent says of its session: its id and where it runs.
     let input = system.stdin();
     if event == "working" || event == "waiting" {
@@ -2446,9 +2495,21 @@ fn session_hook(system: &dyn System, agent: &str, event: &str) -> ExitCode {
         if busy::say(system, &options, state, &input).unwrap_or(false) {
             nudge::poke(system, &options.state_dir);
         }
+        if state == busy::AgentState::Working {
+            wait_while_saving(system, &options.state_dir, stderr);
+        }
         return ExitCode::SUCCESS;
     }
     clean::hook(system, agent, event == "end", &input)
+}
+
+/// `devbox nudge --tell`: the gateway's notice on every terminal, after the sleep's step it
+/// came with is kept, so that an agent's hook that asks next sees the save under way.
+fn tell(system: &dyn System, sleeping: Option<&str>, stdout: &mut dyn Write) -> ExitCode {
+    if sleeping.is_some() {
+        keep_sleeping(system, sleeping);
+    }
+    nudge::tell(system, &home(system), &system.stdin(), stdout)
 }
 
 /// `devbox nudge`: a poke, a wait for one (`--wait`), or the gateway's answer (`--answer`).
@@ -2518,12 +2579,13 @@ fn dispatch(
             let asked = clean::Asked { dry_run, worktrees, auto, tight, json, keep };
             clean::run(system, &manifest, &asked, stdout, stderr)
         }
-        Command::Nudge { wait, after, answer } => {
+        Command::Nudge { tell: true, sleeping, .. } => tell(system, sleeping.as_deref(), stdout),
+        Command::Nudge { wait, after, answer, .. } => {
             nudge_command(system, (wait, after.as_deref(), answer), stdout, stderr)
         }
         Command::Session { command: SessionCommand::Env } => clean::env(system, stdout),
         Command::Session { command: SessionCommand::Hook { agent, event } } => {
-            session_hook(system, &agent, &event)
+            session_hook(system, &agent, &event, stderr)
         }
         Command::Agents { remove_broken_hooks: true } => {
             let removed = devbox_core::agents::remove_broken_hooks(system, &home(system));

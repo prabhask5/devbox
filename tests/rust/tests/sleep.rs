@@ -430,7 +430,7 @@ fn a_sleep_under_way_is_said_with_its_step_by_status_and_awake() {
     let status = run(&["devbox", "status"]);
     assert!(
         status.contains(
-            "\n  Awake       going to sleep now: saving its memory, 40s of about 1m 30s\n"
+            "\n  Awake       going to sleep now: saving its memory, 40s of about 1m 30s; this can't be stopped\n"
         ),
         "{status}"
     );
@@ -440,16 +440,89 @@ fn a_sleep_under_way_is_said_with_its_step_by_status_and_awake() {
         json!({"step": "saving", "stepBegan": now - 100_000, "expectMs": 90_000});
     let status = run(&["devbox", "status"]);
     assert!(
-        status.contains("going to sleep now: saving its memory, 1m 40s: a few more seconds\n"),
+        status.contains(
+            "going to sleep now: saving its memory, 1m 40s: a few more seconds; this can't be stopped\n"
+        ),
         "{status}"
     );
 
     *step.lock().unwrap() = json!({"step": "maintenance", "stepBegan": now - 65_000});
     let status = run(&["devbox", "status"]);
     assert!(
-        status.contains("going to sleep now: its maintenance first, 1m 05s so far\n"),
+        status.contains(
+            "going to sleep now: its maintenance first, 1m 05s so far; anything you do calls it off\n"
+        ),
         "{status}"
     );
+}
+
+/// 5AQ of QA pass 5: the warning is a state that `status` and `status --why` say, with its seconds
+/// left; the save says that it cannot be stopped and, once the owner asked, that the VM wakes as
+/// soon as it ends; and a warning that was cancelled says what kept it awake, for ten minutes.
+#[test]
+fn the_warning_the_save_and_kept_awake_are_said_by_status_and_why() {
+    let system = set_up();
+    let now = i64::try_from(NOW).unwrap() * 1000;
+    let said = Arc::new(Mutex::new(json!({})));
+    {
+        let said = Arc::clone(&said);
+        system.program("curl", move |command| {
+            let url = command.args.last().map_or("", String::as_str);
+            if !url.ends_with("/__devbox/status") {
+                return None;
+            }
+            let mut status = json!({"v": 1, "version": "3f9c2d1", "phase": "idle", "vm": "running", "state": "awake", "serverNow": now,
+                "idle": {"limitMs": 300_000, "idleMs": 258_000, "sleepsAt": now + 42_000, "vmBusy": []}});
+            for (key, value) in said.lock().unwrap().as_object().unwrap() {
+                status[key] = value.clone();
+            }
+            printed(&status.to_string())
+        });
+    }
+    let run = |args: &[&str]| {
+        let (mut out, mut err) = (Vec::new(), Vec::new());
+        let _ = devbox_cli::run_on(&system, args.iter().copied(), &mut out, &mut err);
+        String::from_utf8(out).unwrap()
+    };
+    let both = |line: &str| {
+        let status = run(&["devbox", "status"]);
+        assert!(status.contains(&format!("\n  Awake       {line}\n")), "{line}\n{status}");
+        let why = run(&["devbox", "status", "--why"]);
+        let now = line
+            .strip_prefix("sleeps")
+            .map_or(line.to_owned(), |rest| format!("awake, sleeps{rest}"));
+        assert!(why.starts_with(&format!("Now: {now}\n")), "{now}\n{why}");
+    };
+
+    *said.lock().unwrap() = json!({"lifecycle": "warning", "warning": {"began": now - 18_000, "sleepsAt": now + 42_000, "reason": "idle 5m",
+        "text": "devbox goes to sleep in 60s (idle 5m): press any key to keep it awake"}});
+    both(
+        "warning: goes to sleep in 42s (idle 5m) unless you do something: a key in any terminal or the editor keeps it awake",
+    );
+    let json: Value = serde_json::from_str(&run(&["devbox", "status", "--json"])).unwrap();
+    assert_eq!(json["gateway"]["lifecycle"], "warning", "{json}");
+    assert_eq!(json["awake"]["goingToSleep"], false, "{json}");
+
+    *said.lock().unwrap() = json!({"lifecycle": "saving", "phase": "stopping",
+        "sleeping": {"step": "saving", "stepBegan": now - 40_000, "expectMs": 90_000, "wakesAfter": "the boot screen's button"}});
+    both(
+        "going to sleep now: saving its memory, 40s of about 1m 30s; this can't be stopped: waking as soon as the save ends (the boot screen's button)",
+    );
+
+    *said.lock().unwrap() = json!({"lifecycle": "last look", "phase": "stopping", "sleeping": {"step": "looking", "stepBegan": now - 1_000}});
+    both("going to sleep now: a last look at what runs; anything you do calls it off");
+
+    // Kept awake nine minutes ago is still said; eleven minutes ago is not.
+    for (ago, shown) in [(9, true), (11, false)] {
+        *said.lock().unwrap() = json!({"lifecycle": "counting down",
+            "keptAwake": {"at": now - ago * 60_000, "why": "typing in a terminal of the VM (laptop)", "text": "devbox was kept awake: typing in a terminal of the VM (laptop)"}});
+        let status = run(&["devbox", "status"]);
+        let kept = status.contains("(kept awake at ")
+            && status.contains(": typing in a terminal of the VM (laptop))");
+        assert_eq!(kept, shown, "{ago} min ago:\n{status}");
+        let why = run(&["devbox", "status", "--why"]);
+        assert_eq!(why.lines().next().unwrap().contains("(kept awake at "), shown, "{why}");
+    }
 }
 
 /// A terminal nobody is at: a pipe, or `</dev/null`.

@@ -1744,3 +1744,124 @@ fn two_codex_sessions_each_get_their_own_word() {
         "{found}"
     );
 }
+
+/// Runs `devbox` with `args` and `stdin`, and returns its exit code, output and errors.
+fn devbox(system: &FakeSystem, args: &[&str], stdin: &str) -> (ExitCode, String, String) {
+    system.set_stdin(stdin);
+    let (mut out, mut err) = (Vec::new(), Vec::new());
+    let code = devbox_cli::run_on(system, args.iter().copied(), &mut out, &mut err);
+    (code, String::from_utf8(out).unwrap(), String::from_utf8(err).unwrap())
+}
+
+/// 5AQ of QA pass 5 (the owner's decision): while the gateway saves the VM's memory, which cannot
+/// be stopped, an agent's turn waits in its hook, saying so, until the VM is awake again, and
+/// then goes on: a turn that runs into the freeze breaks. The wake's first `devbox busy` takes
+/// the step away, which is what ends the wait.
+#[test]
+fn an_agents_hook_waits_while_the_memory_is_saved_and_goes_on_after_the_wake() {
+    use std::sync::atomic::{AtomicU32, Ordering};
+    const NOW: u64 = 1_790_000_000;
+    let system = vm();
+    agent(&system, &[], &[]);
+    in_rex(&system, "terminal-2", 1170, &["sh", "-c", "devbox"], "sh", 1100, (1100, 1000), (0, -1));
+    in_rex(&system, "terminal-2", 1180, &["devbox"], "devbox", 1170, (1100, 1000), (0, -1));
+    system.symlink(Path::new("1180"), Path::new("/proc/self")).unwrap();
+    system.set_now(UNIX_EPOCH + Duration::from_secs(NOW));
+
+    // No save: the hook says nothing and does not wait.
+    let (code, out, err) =
+        devbox(&system, &["devbox", "session", "hook", "claude", "working"], "{}");
+    assert_eq!((code, out.as_str(), err.as_str()), (ExitCode::SUCCESS, "", ""));
+    assert_eq!(system.now(), UNIX_EPOCH + Duration::from_secs(NOW), "it waited");
+
+    // The gateway says the save began, as it tells the terminals; it took 90 s the last time.
+    let (code, ..) = devbox(
+        &system,
+        &["devbox", "nudge", "--tell", "--sleeping", "saving:0:90000"],
+        "devbox is saving its memory to sleep: this can't be stopped; back in about 100s\n",
+    );
+    assert_eq!(code, ExitCode::SUCCESS);
+    // The VM freezes and is restored; five seconds of its own time later the wake's first look
+    // (`devbox busy`, without a step) has taken the step away.
+    let waited = std::sync::Arc::new(AtomicU32::new(0));
+    {
+        let waited = std::sync::Arc::clone(&waited);
+        system.meanwhile(move |system| {
+            if waited.fetch_add(1, Ordering::SeqCst) == 4 {
+                let mut out = Vec::new();
+                let _ = devbox_cli::run_on(
+                    system,
+                    ["devbox", "busy", "--json"],
+                    &mut out,
+                    &mut Vec::new(),
+                );
+            }
+        });
+    }
+    // An agent that says it waits for its owner does not wait for the save.
+    let (code, _, err) = devbox(&system, &["devbox", "session", "hook", "claude", "waiting"], "{}");
+    assert_eq!((code, err.as_str()), (ExitCode::SUCCESS, ""));
+    assert_eq!(waited.load(Ordering::SeqCst), 0, "a waiting agent's hook waited");
+
+    let (code, out, err) =
+        devbox(&system, &["devbox", "session", "hook", "claude", "working"], "{}");
+    assert_eq!(code, ExitCode::SUCCESS, "{err}");
+    assert_eq!(out, "", "a hook's output is the agent's context");
+    assert_eq!(
+        err,
+        "devbox is saving its memory to sleep: this turn waits until it's awake again (about 91s)\n"
+    );
+    assert_eq!(waited.load(Ordering::SeqCst), 5, "it went on as soon as the VM was awake again");
+    assert_eq!(system.now(), UNIX_EPOCH + Duration::from_secs(NOW + 5));
+
+    // And it never holds a turn for ever: a step nobody takes away ends with the hooks' limit.
+    let (code, ..) =
+        devbox(&system, &["devbox", "nudge", "--tell", "--sleeping", "saving:0:90000"], "x\n");
+    assert_eq!(code, ExitCode::SUCCESS);
+    let began = system.now();
+    let (code, ..) = devbox(&system, &["devbox", "session", "hook", "claude", "working"], "{}");
+    assert_eq!(code, ExitCode::SUCCESS);
+    let held = system.now().duration_since(began).unwrap().as_secs();
+    assert!(
+        (devbox_core::agents::SAVE_WAIT_SECS - 60..=devbox_core::agents::SAVE_WAIT_SECS)
+            .contains(&held),
+        "held {held}s"
+    );
+}
+
+/// 5AQ: the gateway's notices (the sleep's warning, that it was kept awake, that the memory is
+/// being saved) reach every terminal of the user in the VM, Rex's and `ssh devbox`'s alike, as
+/// one plain line: `devbox nudge --tell` writes it on each pty the user owns, and on no other.
+#[test]
+fn a_notice_is_written_on_every_terminal_of_the_user_and_no_other() {
+    let system = vm();
+    system.create_dir_all(Path::new(HOME), 0o755).unwrap();
+    system.set_owner(Path::new(HOME), 1000, 1000).unwrap();
+    for (pty, uid) in [("0", 1000), ("3", 1000), ("5", 0)] {
+        system.put(&format!("/dev/pts/{pty}"), "");
+        system.set_owner(Path::new(&format!("/dev/pts/{pty}")), uid, 5).unwrap();
+    }
+    system.put("/dev/pts/ptmx", "");
+    system.set_owner(Path::new("/dev/pts/ptmx"), 1000, 5).unwrap();
+    let warning = "devbox goes to sleep in 60s (idle 5m): press any key to keep it awake";
+    // What the gateway sends is text: nothing in it moves a cursor or sets a title.
+    let (code, out, err) =
+        devbox(&system, &["devbox", "nudge", "--tell"], &format!("{warning}\x1b]0;x\x07\x1b[2J\n"));
+    assert_eq!((code, err.as_str()), (ExitCode::SUCCESS, ""));
+    assert_eq!(out, "{\"told\":2,\"v\":1}\n");
+    let said = format!("\r\n\x1b[1m{warning}]0;x[2J\x1b[0m\r\n");
+    for pty in ["0", "3"] {
+        let on = String::from_utf8(system.read(Path::new(&format!("/dev/pts/{pty}"))).unwrap());
+        assert_eq!(on.unwrap(), said, "pts/{pty}");
+    }
+    for other in ["5", "ptmx"] {
+        assert_eq!(
+            system.read(Path::new(&format!("/dev/pts/{other}"))).unwrap(),
+            b"",
+            "pts/{other}"
+        );
+    }
+    // Nothing to say is nothing written.
+    let (_, out, _) = devbox(&system, &["devbox", "nudge", "--tell"], "\n");
+    assert_eq!(out, "{\"told\":0,\"v\":1}\n");
+}
