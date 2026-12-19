@@ -194,9 +194,14 @@ func (g *Gateway) idleNow() *Idle {
 	idle.IdleMs = int(total.Milliseconds())
 	idle.LastActivity = g.lastCause()
 	if s := g.settings(); s != nil && s.host.Sleep.Mode != config.SleepOff && len(idle.VMBusy) == 0 && idle.CheckFailedMs == 0 {
-		left := max(s.idle-total, s.minUp-now.Sub(g.upSince), 0)
+		floor := s.minUp - now.Sub(g.upSince)
+		left := max(s.idle-total, floor, 0)
 		at := int(now.Add(left).UnixMilli())
 		idle.SleepsAt = &at
+		if floor > s.idle-total && floor > 0 {
+			ms := int(s.minUp.Milliseconds())
+			idle.AfterWakeMs = &ms
+		}
 	}
 	if last := g.vmBusy.last; last != nil {
 		idle.Leftovers = last.Leftovers

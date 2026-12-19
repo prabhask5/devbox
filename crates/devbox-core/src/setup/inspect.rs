@@ -230,6 +230,7 @@ pub fn status(system: &dyn System, options: &StatusOptions) -> Result<StatusRepo
         &gateway["idle"],
         config["sleep"]["mode"] == json!("off"),
         &crate::zone::Zone::load(system),
+        gateway["serverNow"].as_i64(),
     ) {
         report["awake"] = json!({
             "text": text,
@@ -633,7 +634,15 @@ fn render_host_shell(shell: &Value, ssh_host: &Value) -> String {
 }
 
 /// Why a VM that is up is not asleep, from the gateway's idle accounting; `None` when it is not up.
-pub(super) fn awake(idle: &Value, never: bool, zone: &crate::zone::Zone) -> Option<String> {
+/// `now_ms` is the gateway's own time (`serverNow`): when it sleeps and in how long are both from
+/// its `sleepsAt` (5AS of QA pass 5: "in N min" left out the floor after a wake, and said 5 min
+/// when it was 8).
+pub(super) fn awake(
+    idle: &Value,
+    never: bool,
+    zone: &crate::zone::Zone,
+    now_ms: Option<i64>,
+) -> Option<String> {
     let limit = idle["limitMs"].as_u64()?;
     if let Some(silent) = idle["checkFailedMs"].as_u64().filter(|ms| *ms > 0) {
         return Some(format!(
@@ -691,8 +700,10 @@ pub(super) fn awake(idle: &Value, never: bool, zone: &crate::zone::Zone) -> Opti
         return Some(format!("nothing runs; sleeps in about {} min", left.div_ceil(60_000)));
     };
     // A gateway that says when, and what last restarted its countdown.
+    let minutes = now_ms.map_or(left, |now| u64::try_from(at - now).unwrap_or(0)).div_ceil(60_000);
+    let after_wake = idle["afterWakeMs"].as_u64().map(|ms| ms / 60_000);
     let mut line =
-        format!("nothing: {}", crate::zone::sleeps_at(zone, at / 1000, left.div_ceil(60_000)));
+        format!("nothing: {}", crate::zone::sleeps_at_after(zone, at / 1000, minutes, after_wake));
     let last = &idle["lastActivity"];
     if let (Some(at), Some(detail)) = (last["at"].as_i64(), last["detail"].as_str()) {
         let _ = write!(line, "; last activity {}, {detail}", zone.clock(at / 1000));
@@ -2298,6 +2309,23 @@ fn capital(text: &str) -> String {
 mod tests {
     use super::{awake, json};
 
+    /// 5AS of QA pass 5: "it sleeps at 22:34 EST (in 5 min)" at 22:25, then "in under a minute"
+    /// for four minutes. A wake 2 minutes ago, an idle limit of 5: the floor after a wake (10 min)
+    /// holds it, "at" is 8 minutes away and "in" says 8, and why.
+    #[test]
+    fn when_and_in_how_long_it_sleeps_come_from_the_same_deadline() {
+        let now = 1_790_000_000_000_i64;
+        let idle = json!({"gatewayIdleMs": 120_000, "idleMs": 120_000, "limitMs": 300_000,
+            "sleepsAt": now + 480_000, "afterWakeMs": 600_000});
+        let utc = crate::zone::Zone::utc();
+        assert_eq!(
+            awake(&idle, false, &utc, Some(now)).as_deref(),
+            Some(
+                "nothing: it sleeps at 14:21 UTC (in 8 min): 10 minutes after its wake, unless you type, an agent works or a program runs"
+            )
+        );
+    }
+
     #[test]
     fn a_vm_that_is_up_says_why() {
         let idle = |more: serde_json::Value| {
@@ -2333,7 +2361,11 @@ mod tests {
             ),
         ] {
             let utc = crate::zone::Zone::utc();
-            assert_eq!(awake(&status, never, &utc).as_deref(), expected, "{status}");
+            assert_eq!(
+                awake(&status, never, &utc, Some(1_790_000_220_000)).as_deref(),
+                expected,
+                "{status}"
+            );
         }
     }
 }

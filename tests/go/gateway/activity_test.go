@@ -116,6 +116,27 @@ func TestTheStatusSaysTheCountdownAsOfNowNotAsOfTheLastPoll(t *testing.T) {
 	}
 }
 
+// 5AS of QA pass 5: a wake 2 minutes ago with an idle limit of 5 minutes sleeps 10 minutes after
+// the wake (sleep.min_up), 8 minutes from now, and the status says that floor is what holds it.
+func TestTheFloorAfterAWakeIsSaidWhenItIsWhatHoldsTheSleep(t *testing.T) {
+	h := start(t, withFakeClock(), withTimings(func(t *gateway.Timings) { t.Poll = time.Hour }),
+		withConfig("[sleep]\nidle = \"5m\"\nmin_up = \"10m\""))
+	h.awake()
+	h.clock.Advance(2 * time.Minute)
+	idle := h.status().Idle
+	if idle.SleepsAt == nil || *idle.SleepsAt != int(h.clock.Now().Add(8*time.Minute).UnixMilli()) {
+		t.Errorf("when it sleeps: %v", idle.SleepsAt)
+	}
+	if idle.AfterWakeMs == nil || *idle.AfterWakeMs != 10*60000 {
+		t.Errorf("the floor is not said: %v", idle.AfterWakeMs)
+	}
+	// past the floor, the idle limit holds it, and the floor is not said
+	h.clock.Advance(9 * time.Minute)
+	if idle := h.status().Idle; idle.AfterWakeMs != nil {
+		t.Errorf("the floor is said past it: %v", *idle.AfterWakeMs)
+	}
+}
+
 func TestAPageLoadNobodyMayBeLookingAtDoesNotWakeTheVM(t *testing.T) {
 	h := start(t, stoppedVM(true))
 	owner := cookie(signedCookie(t, time.Now().Add(24*time.Hour)))

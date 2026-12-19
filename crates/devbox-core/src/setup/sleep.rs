@@ -319,7 +319,7 @@ fn now_line(gateway: Option<&Value>, never: bool, zone: &crate::zone::Zone) -> S
         "asleep" => format!("asleep{since}, its memory saved"),
         "stopped" => format!("stopped{since}"),
         "waking" => "waking".to_owned(),
-        _ => super::inspect::awake(&gateway["idle"], never, zone)
+        _ => super::inspect::awake(&gateway["idle"], never, zone, gateway["serverNow"].as_i64())
             .map_or_else(|| "awake".to_owned(), |line| format!("awake, {line}")),
     }
 }

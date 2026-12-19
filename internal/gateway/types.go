@@ -153,9 +153,10 @@ type Idle struct {
 	LastActivity  *ActivityCause `json:"lastActivity,omitempty"` // what last restarted the countdown
 	Leftovers     []Leftover     `json:"leftovers,omitempty"`    // a closed terminal's programs that stop at a time
 	LimitMs       int            `json:"limitMs"`
-	SleepsAt      *int           `json:"sleepsAt,omitempty"` // when it sleeps if nothing changes, Unix ms; absent when it does not
-	VMBusy        []string       `json:"vmBusy,omitempty"`   // what `devbox busy` last said keeps the VM awake
-	VMIdleMs      *int           `json:"vmIdleMs,omitempty"` // how long every `devbox busy` has found nothing running; absent when the VM did not answer
+	SleepsAt      *int           `json:"sleepsAt,omitempty"`    // when it sleeps if nothing changes, Unix ms; absent when it does not
+	AfterWakeMs   *int           `json:"afterWakeMs,omitempty"` // sleep.min_up, when that floor after a wake, not the idle limit, is what sleepsAt waits for
+	VMBusy        []string       `json:"vmBusy,omitempty"`      // what `devbox busy` last said keeps the VM awake
+	VMIdleMs      *int           `json:"vmIdleMs,omitempty"`    // how long every `devbox busy` has found nothing running; absent when the VM did not answer
 }
 
 // AgentNow is one agent in the VM, as `devbox busy` last said.
