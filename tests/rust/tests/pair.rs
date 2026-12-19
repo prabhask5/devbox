@@ -558,3 +558,66 @@ fn pairing_a_key_that_is_let_in_already_keeps_its_name_and_adds_where_it_reaches
         "{out}"
     );
 }
+
+/// 5AN of QA pass 5: doctor said "a login through the gateway works" of the Mac's key while the
+/// Mac could not log in: it had only asked about the public key. It says what it asked; and when
+/// the gateway saw the device offer the key and never sign with it since its last login (5AO), it
+/// fails, saying the agent has no key for this.
+#[test]
+fn doctor_says_only_what_it_asked_and_names_a_key_never_signed_with() {
+    let system = set_up(true);
+    gateway(&system, PHONE_KEY, &["dev", "host"]);
+    let (code, out, _) = devbox(&system, &["pair", "--to", "both", "--device", "phone"]);
+    assert_eq!(code, ExitCode::SUCCESS, "{out}");
+    let check_of = |system: &FakeSystem| {
+        let (_, json, _) = devbox(system, &["doctor", "--json"]);
+        let report: serde_json::Value = serde_json::from_str(&json).unwrap();
+        report["checks"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|check| {
+                check["title"] == "The key phone may reach the devbox (dev@), this server (host@)"
+            })
+            .cloned()
+            .unwrap_or_else(|| panic!("no check of the phone's key in:\n{json}"))
+    };
+    let check = check_of(&system);
+    assert_eq!(check["result"], "ok", "{check}");
+    assert_eq!(
+        check["detail"],
+        "the gateway takes this key and lets it reach where it should; a login needs its private half, which only the device holds, and was not tried",
+        "{check}"
+    );
+    assert!(!check.to_string().contains("a login through the gateway works"), "{check}");
+
+    // the gateway saw the phone offer it from elsewhere and never sign
+    let (_, keys, _) = devbox(&system, &["ssh", "keys", "--json"]);
+    let keys: serde_json::Value = serde_json::from_str(&keys).unwrap();
+    let phone = keys["keys"].as_array().unwrap().iter().find(|key| key["name"] == "phone").unwrap();
+    let fingerprint = phone["fingerprint"].as_str().unwrap().to_owned();
+    let status = serde_json::json!({"v": 1, "version": "2.33.0", "phase": "idle", "vm": "running", "state": "awake",
+        "ssh": {"banned": 0, "bannedAddresses": [], "bans": 0, "yoursBans": 0, "failures": 0,
+            "unsigned": [{"name": "phone", "fingerprint": fingerprint, "from": "198.51.100.7", "at": 4_000_000_000_000_i64}]}});
+    system.program("curl", move |command| {
+        let url = command.args.last().map_or("", String::as_str);
+        url.contains("/__devbox/status")
+            .then(|| devbox_tests::hosts::printed(&status.to_string()))?
+    });
+    let check = check_of(&system);
+    assert_eq!(check["result"], "fail", "{check}");
+    assert!(
+        check["detail"].as_str().unwrap().starts_with(
+            "the gateway takes this key, but the key phone was offered from 198.51.100.7 at "
+        ) && check["detail"]
+            .as_str()
+            .unwrap()
+            .contains("and never signed with: the agent has no key for this"),
+        "{check}"
+    );
+    let (_, status, _) = devbox(&system, &["ssh", "status"]);
+    assert!(
+        status.contains("  Not signed   the key phone was offered from 198.51.100.7 at "),
+        "{status}"
+    );
+}

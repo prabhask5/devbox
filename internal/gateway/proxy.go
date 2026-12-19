@@ -16,7 +16,6 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
-
 )
 
 // newForwarder returns a reverse proxy to one of the VM's services. The target is read from

@@ -516,3 +516,41 @@ func TestLoggedInConnectionsAreCapped(t *testing.T) {
 		return err == nil
 	})
 }
+
+// 5AO of QA pass 5: after the Mac restarted, its agent offered the paired key's public half and
+// never signed, and the log said only "a key that may log in was asked about", as for doctor's own
+// probe. A device that does so is said once for the connection, by the key's name, and the status
+// keeps the last time for each key; a probe from this host is still only a question.
+func TestAKeyAcceptedAndNeverSignedWithIsSaidByName(t *testing.T) {
+	h := start(t, withFakeClock(), sshFrom("198.51.100.7"))
+	owner := h.pair()
+	h.probe(owner.PublicKey()) // from "elsewhere": the agent that has the public half only
+	want := `msg="ssh: the key laptop was accepted, but the client never signed with it (its SSH agent may not hold the private key)" from=198.51.100.7`
+	if logs := h.logs.String(); strings.Count(logs, want) != 1 {
+		t.Errorf("said %d times:\n%s", strings.Count(logs, want), logs)
+	}
+	unsigned := h.status().SSH.Unsigned
+	if len(unsigned) != 1 || unsigned[0].Name != "laptop" || unsigned[0].From != "198.51.100.7" || unsigned[0].At != h.clock.Now().UnixMilli() {
+		t.Errorf("the status: %+v", unsigned)
+	}
+	if stats := h.status().SSH; stats.Banned != 0 || stats.Failures != 0 {
+		t.Errorf("counted as a failure: %+v", stats)
+	}
+	var public gateway.Status
+	h.get(codeHost, "/__devbox/status", header("X-Forwarded-For", "203.0.113.9")).json(t, &public)
+	if public.SSH != nil && public.SSH.Unsigned != nil {
+		t.Errorf("the public status names the device: %+v", public.SSH.Unsigned)
+	}
+}
+
+// 5AO: the same from this host is `pair` or `doctor` asking, and leaves no record.
+func TestAKeyAskedAboutFromThisHostIsNoUnsignedRecord(t *testing.T) {
+	h := start(t, withFakeClock())
+	h.probe(h.pair().PublicKey())
+	if unsigned := h.status().SSH.Unsigned; unsigned != nil {
+		t.Errorf("a probe was recorded: %+v", unsigned)
+	}
+	if !strings.Contains(h.logs.String(), `msg="ssh: a key that may log in was asked about"`) {
+		t.Error("the probe was not logged as one")
+	}
+}

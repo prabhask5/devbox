@@ -247,6 +247,7 @@ type harness struct {
 	disks *sys.FakeDisks // the host's /proc, /sys and disks, as far as a test put them there
 	// vmDevbox is vm.devbox of the gateway's config: the host release's devbox for the VM.
 	vmDevbox string
+	sshFrom  string
 	// vmForgetsGateway leaves the gateway's key out of the VM, as before `devbox up` put it there.
 	vmForgetsGateway bool
 	resolve          func(context.Context, string) ([]string, error)
@@ -272,9 +273,34 @@ type setup struct {
 	ntfy       string // content of ntfy.toml; "" for none
 	vmDevbox   string // vm.devbox of gateway.toml; "" for none
 	resolve    func(context.Context, string) ([]string, error)
+	sshFrom    string // the address every SSH connection comes from, as the gateway sees it
 }
 
 type option func(*setup)
+
+// sshFrom has every SSH connection come from addr, a device elsewhere, not this host.
+func sshFrom(addr string) option { return func(s *setup) { s.sshFrom = addr } }
+
+// fromListener is a listener whose connections come from another address.
+type fromListener struct {
+	net.Listener
+	from net.Addr
+}
+
+type fromConn struct {
+	net.Conn
+	from net.Addr
+}
+
+func (c fromConn) RemoteAddr() net.Addr { return c.from }
+
+func (l fromListener) Accept() (net.Conn, error) {
+	conn, err := l.Listener.Accept()
+	if err != nil {
+		return nil, err
+	}
+	return fromConn{conn, l.from}, nil
+}
 
 func stoppedVM(stateful bool) option {
 	return func(s *setup) { s.vmStatus, s.stateful = "Stopped", stateful }
@@ -395,6 +421,7 @@ func start(t testing.TB, options ...option) *harness {
 	h.vm.codeUp.Store(!s.codeDown)
 	h.vm.codeLogin.Store(s.codeLogin)
 	h.vmDevbox = s.vmDevbox
+	h.sshFrom = s.sshFrom
 	h.resolve = s.resolve
 	if h.resolve == nil {
 		// Nothing the tests look up is on the internet.
@@ -439,6 +466,9 @@ func (h *harness) run(clock sys.Clock, timings gateway.Timings) {
 		h.t.Fatal(err)
 	}
 	h.base, h.sshAddr = "http://"+httpListener.Addr().String(), sshListener.Addr().String()
+	if h.sshFrom != "" {
+		sshListener = fromListener{sshListener, &net.TCPAddr{IP: net.ParseIP(h.sshFrom), Port: 50123}}
+	}
 	// What `devbox up` does before the gateway starts: the VM lets the gateway's own key in.
 	// The gateway asks the VM whether it is busy on its first poll.
 	if !h.vmForgetsGateway {

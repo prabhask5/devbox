@@ -2124,6 +2124,11 @@ fn key_checks(system: &dyn System, paths: &Paths, checks: &mut Checks) {
     else {
         return;
     };
+    let zone = crate::zone::Zone::load(system);
+    let unsigned = existing_config(system, paths)
+        .and_then(|config| gateway_status(system, &config))
+        .map(|status| ssh::unsigned_in(&status))
+        .unwrap_or_default();
     for key in &report.keys {
         let reach = key.reaches.iter().filter_map(|word| match word.as_str() {
             "devbox" => Some(KeyList::Vm),
@@ -2167,7 +2172,26 @@ fn key_checks(system: &dyn System, paths: &Paths, checks: &mut Checks) {
                 )),
             ),
             (true, Some(why)) => checks.skip(&id, &title, &format!("not tested: {why}")),
-            (true, None) => checks.add(&id, &title, Ok("a login through the gateway works".to_owned())),
+            // Offered by its device since it last logged in, and never signed with (5AO): the
+            // device cannot log in, whatever the gateway takes.
+            (true, None) if let Some(offered) = unsigned.iter().find(|u| {
+                u.fingerprint == key.fingerprint && key.last_used.is_none_or(|used| used < u.at)
+            }) => checks.add(
+                &id,
+                &title,
+                Err((
+                    format!("the gateway takes this key, but {}", offered.sentence(&zone)),
+                    Fix::say("on that device, put the key back in its agent (on a Mac, `/usr/bin/ssh-add --apple-use-keychain ~/.ssh/id_ed25519`), or pair it again: on the server, `devbox pair`"),
+                )),
+            ),
+            // Only what was asked is said (5AN of QA pass 5: "a login through the gateway works"
+            // was said of a Mac that could not log in): the gateway was asked about the public
+            // key, as a device's client asks before it signs, and only the device can sign.
+            (true, None) => checks.add(
+                &id,
+                &title,
+                Ok("the gateway takes this key and lets it reach where it should; a login needs its private half, which only the device holds, and was not tried".to_owned()),
+            ),
         }
     }
 }

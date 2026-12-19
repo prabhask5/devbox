@@ -46,6 +46,9 @@ func (g *Gateway) status() Status {
 	if sshd := g.sshd.Load(); sshd != nil {
 		stats := sshd.guard.stats(g.now(), sshd.trust.isHouse, sshd.trust.inRange)
 		stats.ReachedFromOutside = sshd.outsideAt.Load()
+		if unsigned := sshd.unsignedKeys(); len(unsigned) > 0 {
+			stats.Unsigned = unsigned
+		}
 		status.SSH = &stats
 		status.HostShell = sshd.hostShellStats()
 	}
@@ -235,6 +238,11 @@ func (s Status) forAnyone() Status {
 		idle := *s.Idle
 		idle.LastActivity, idle.Agents, idle.Leftovers = nil, nil, nil
 		s.Idle = &idle
+	}
+	if s.SSH != nil && s.SSH.Unsigned != nil {
+		ssh := *s.SSH
+		ssh.Unsigned = nil // names a device and its address
+		s.SSH = &ssh
 	}
 	// What became of a request stays, without why (it names what runs): a command on this host
 	// that the gateway does not take for this host's must still hear its answer (5AU of QA pass 5:

@@ -78,7 +78,7 @@ sudo devbox ssh unban 203.0.113.7
 sudo devbox ssh keys                       every key, with where it may go (devbox, server, both) and when it was last used
 sudo devbox ssh keys remove <name>         asks which to take it away from, when it may go to both
 sudo devbox ssh keys remove <name> --from server
-sudo devbox doctor                         a line per key: where it may go, and whether a login through the gateway works
+sudo devbox doctor                         a line per key: where it may go, and whether the gateway takes it there (asked as a device asks before it signs: a login needs the device); it fails when the device offered the key and never signed with it since it last logged in
 ```
 
 ## What was checked, and against what

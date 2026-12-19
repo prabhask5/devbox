@@ -260,6 +260,9 @@ type SSHStats struct {
 	// When a connection last came from the internet, Unix ms; absent when none has since the
 	// gateway started. The proof that the router's forwarding works.
 	ReachedFromOutside int64 `json:"reachedFromOutside,omitempty"`
+	// Unsigned: each key a device offered and never signed with, the last time, newest first;
+	// absent when none has since the gateway started (5AO of QA pass 5).
+	Unsigned []Unsigned `json:"unsigned,omitempty"`
 }
 
 // HostShellStats is the host's shell, while it is on: how many sessions of it are open.
