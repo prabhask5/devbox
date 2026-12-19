@@ -280,7 +280,10 @@ function asOther(
   const waking = fixture("waking");
   if (!waking.status?.wake) throw new Error("the waking fixture has a wake");
   const shown = { ...waking.boot, ...boot };
-  const status = change({ ...waking.status, wake: { ...waking.status.wake, reason: "ssh" } });
+  const status = change({
+    ...waking.status,
+    wake: { ...waking.status.wake, reason: "ssh" },
+  });
   const onWake = vi.fn();
   render(
     <App
@@ -358,7 +361,12 @@ test("a page that asks follows a sleep to the end and says who put it to sleep, 
   const saving = (status: GatewayStatus): GatewayStatus => ({
     ...ended(status, "running"),
     // the sleep before this one, which the footer must not name while this one goes on
-    lastStop: { at: Date.UTC(2026, 11, 15, 19, 38), reason: "idle 5m", mode: "stateful", ms: 78000 },
+    lastStop: {
+      at: Date.UTC(2026, 11, 15, 19, 38),
+      reason: "idle 5m",
+      mode: "stateful",
+      ms: 78000,
+    },
     phase: "stopping",
     sleeping: {
       began: status.serverNow - 30000,
@@ -371,12 +379,15 @@ test("a page that asks follows a sleep to the end and says who put it to sleep, 
   });
   const { then } = asOther({ askWake: true }, saving, false);
   expect(screen.getByRole("heading").textContent).toBe("Going to sleep…");
+  // 5AQ of QA pass 5: the save cannot be stopped, and the page says when it is back
   expect(text(".sub")[0]).toMatch(
-    /^Saving its memory: \d+s of about 90s\. Press Wake it, or any key, to wake it again\.$/,
+    /^Saving its memory: this can't be stopped; back in about \d+s\. Press Wake it, or any key, to wake it as soon as the save ends\.$/,
   );
   expect(then).toBe("none");
   // 5AL of QA pass 5: while this sleep goes on, the footer is this sleep's, never the one before
-  expect(text("footer")[0]).toMatch(/^Going to sleep since \d\d:\d\d [A-Z]+ \(put to sleep by you\)$/);
+  expect(text("footer")[0]).toMatch(
+    /^Going to sleep since \d\d:\d\d [A-Z]+ \(put to sleep by you\)$/,
+  );
   cleanup();
   const asleep = (status: GatewayStatus): GatewayStatus => ({
     ...ended(status, "stopped"),
@@ -397,6 +408,52 @@ test("a page that asks follows a sleep to the end and says who put it to sleep, 
   expect(after.then).toBe("none");
   screen.getByText("Wake it").click();
   expect(after.onWake).toHaveBeenCalledOnce();
+});
+
+// 5AK of QA pass 5: a click during the save showed nothing until the save had ended, a minute and
+// more. The gateway answers it in the status at once (`sleeping.wakesAfter`), and the page says so.
+test("a click during the save is answered at once: waking as soon as the save ends", () => {
+  const saving =
+    (wakesAfter?: string) =>
+    (status: GatewayStatus): GatewayStatus => ({
+      ...ended(status, "running"),
+      phase: "stopping",
+      sleeping: {
+        began: status.serverNow - 60000,
+        reason: "idle 5m",
+        step: "saving",
+        stepBegan: status.serverNow - 40000,
+        expectMs: 90000,
+        ...(wakesAfter ? { wakesAfter } : {}),
+      },
+    });
+  asOther({ askWake: true }, saving(), false);
+  expect(text(".sub")[0]).toMatch(
+    /^Saving its memory: this can't be stopped; back in about \d+s\./,
+  );
+  cleanup();
+  const clicked = asOther({ askWake: true }, saving("the boot screen's button"), false);
+  expect(screen.getByRole("heading").textContent).toBe("Going to sleep…");
+  expect(text(".sub")).toEqual(["Waking as soon as the save ends (about 50s)."]);
+  expect(clicked.then).toBe("none");
+});
+
+// 5AQ: before its memory is saved, a sleep is called off by a click or a key, and the page says so.
+test("before the save, the page says that a click or a key keeps it awake", () => {
+  const looking = (status: GatewayStatus): GatewayStatus => ({
+    ...ended(status, "running"),
+    phase: "stopping",
+    sleeping: {
+      began: status.serverNow - 5000,
+      reason: "idle 5m",
+      step: "looking",
+      stepBegan: status.serverNow - 1000,
+    },
+  });
+  asOther({ askWake: true }, looking, false);
+  expect(text(".sub")).toEqual([
+    "A last look at what runs, then its memory is saved. Press Wake it, or any key, to keep it awake.",
+  ]);
 });
 
 test("a wake that waited for the last sleep to be saved says so, and its parts add up", () => {

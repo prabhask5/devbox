@@ -52,6 +52,12 @@ export interface GatewayStatus {
   lastStop?: LastStop;
   /** The sleep under way, while one is. */
   sleeping?: SleepProgress;
+  /** The state of the sleep's lifecycle: awake, counting down, warning, maintenance, last look, saving, asleep or waking. */
+  lifecycle?: string;
+  /** An idle sleep's warning, while it is said. */
+  warning?: { began: number; sleepsAt: number; reason: string; text: string };
+  /** The last warning, or sleep before its save, that activity ended. */
+  keptAwake?: { at: number; why?: string; text: string };
   wake?: Wake;
   /** Typical phase durations, from past wakes. */
   typical: { restore: WakeEstimate; cold: WakeEstimate };

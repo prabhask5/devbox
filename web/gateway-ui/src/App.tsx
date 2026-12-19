@@ -83,6 +83,23 @@ function sleepStep(status: GatewayStatus, now: number): string {
   }
 }
 
+/**
+ * The save, which cannot be stopped (5AQ of QA pass 5): when it is back if it wakes as soon as the
+ * save ends, or, once that was asked, at once "waking as soon as the save ends" (5AK: a click
+ * during the save showed nothing for its whole length).
+ */
+function savingSays(status: GatewayStatus, now: number, asked = false): string | undefined {
+  const sleeping = status.sleeping;
+  if (sleeping?.step !== "saving") return undefined;
+  const took = Math.max(0, now - sleeping.stepBegan);
+  const left = sleeping.expectMs !== undefined ? Math.max(0, sleeping.expectMs - took) : 30000;
+  if (asked || sleeping.wakesAfter)
+    return `Waking as soon as the save ends (about ${seconds(Math.max(1000, left))}).`;
+  const phases = status.typical.restore.phases;
+  const back = left + phases.start + phases.code;
+  return `Saving its memory: this can't be stopped; back in about ${seconds(Math.max(1000, back))}. Press Wake it, or any key, to wake it as soon as the save ends.`;
+}
+
 /** Who put it to sleep and when: "put to sleep by you at 20:35 EST". */
 function sleptWhen(status: GatewayStatus): string {
   const stop = status.lastStop;
@@ -96,11 +113,17 @@ function sleptWhen(status: GatewayStatus): string {
  * once it has slept (5AL of QA pass 5: while the 21:30 sleep saved its memory it named the sleep
  * before, at 14:38). Both from the records `--why` reads: the sleep's own, then `lastStop`.
  */
-export function sleepFooter(status: GatewayStatus | undefined): string {
+function sleepFooter(status: GatewayStatus | undefined): string {
   const sleeping = status?.sleeping;
   if (sleeping) return `Going to sleep since ${clock(sleeping.began)} (${sleeping.reason})`;
   const stop = status?.lastStop;
-  if (!stop || status.state === "awake" || status.phase === "stopping" || status.phase === "maintaining") return "";
+  if (
+    !stop ||
+    status.state === "awake" ||
+    status.phase === "stopping" ||
+    status.phase === "maintaining"
+  )
+    return "";
   return `Went to sleep at ${clock(stop.at)} (${stop.reason})`;
 }
 
@@ -155,7 +178,9 @@ function headline(
       return {
         dot: "live",
         title: "Going to sleep…",
-        sub: `${sleepStep(status, now)} Press Wake it, or any key, to wake it again.`,
+        sub:
+          savingSays(status, now) ??
+          `${sleepStep(status, now)} Press Wake it, or any key, to keep it awake.`,
       };
     }
     if (status?.state === "awake") {
@@ -185,7 +210,9 @@ function headline(
     return {
       dot: "live",
       title: "Going to sleep…",
-      sub: `${sleepStep(status, now)} You asked to wake it: it wakes as soon as that is done.`,
+      sub:
+        savingSays(status, now, true) ??
+        `${sleepStep(status, now)} You asked to wake it: it wakes as soon as that is done.`,
     };
   }
   if (status.phase === "maintaining" && !wake) {

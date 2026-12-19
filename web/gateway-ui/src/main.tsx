@@ -14,6 +14,8 @@ let clockOffset = 0; // the gateway's clock minus this device's
 let leaving = false;
 // A wake this page saw under way: one without the cookie, or one that asks, follows only that.
 let followed = false;
+// This page asked for a wake: a sleep called off by it (before its save) opens the editor.
+let asked = false;
 
 function reloadIn(ms: number) {
   if (leaving) return;
@@ -44,6 +46,7 @@ function wake() {
     reloadIn(0);
     return;
   }
+  asked = true;
   void fetch("/__devbox/wake", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -68,6 +71,7 @@ function draw() {
     />,
     root,
   );
+  if (asked && status?.state === "awake" && status.phase === "idle") reloadIn(0);
   const then = followup(boot, status, followed);
   if (then === "open") reloadIn(350);
   if (then === "reconnect") reloadIn(3000);
