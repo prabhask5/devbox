@@ -451,3 +451,156 @@ fn a_sleep_under_way_is_said_with_its_step_by_status_and_awake() {
         "{status}"
     );
 }
+
+/// A terminal nobody is at: a pipe, or `</dev/null`.
+struct Nobody;
+
+impl devbox_core::talk::Terminal for Nobody {
+    fn ask(&self, _: &str, _: Duration) -> std::io::Result<Option<String>> {
+        Ok(None)
+    }
+
+    fn ask_secret(&self, _: &str, _: Duration) -> std::io::Result<Option<String>> {
+        Ok(None)
+    }
+}
+
+/// A gateway that answers each request it reads with `says` (its `sleepAsked`, the request's `at`
+/// put in), or with nothing at all when `says` is null; `idle` is what it says runs. Returns the
+/// requests it read.
+fn gateway_says(system: &FakeSystem, idle: Value, says: Value) -> Arc<Mutex<Vec<Value>>> {
+    let read = Arc::new(Mutex::new(Vec::<Value>::new()));
+    {
+        let read = Arc::clone(&read);
+        system.program("curl", move |command| {
+            let url = command.args.last().map_or("", String::as_str);
+            if !url.contains("/__devbox/status") {
+                return None;
+            }
+            let mut status = json!({"v": 1, "version": "2.32.0", "phase": "idle", "vm": "running", "state": "awake", "idle": idle});
+            if let (Some(request), false) = (read.lock().unwrap().last(), says.is_null()) {
+                let mut asked = says.clone();
+                asked["at"] = request["at"].clone();
+                status["sleepAsked"] = asked;
+            }
+            printed(&status.to_string())
+        });
+    }
+    {
+        let read = Arc::clone(&read);
+        system.meanwhile(move |system| {
+            let Some(text) = system.text("/etc/devbox/sleep-request.json") else { return };
+            let request: Value = serde_json::from_str(&text).unwrap();
+            let mut read = read.lock().unwrap();
+            if read.last() != Some(&request) {
+                read.push(request);
+            }
+        });
+    }
+    read
+}
+
+/// Seconds the command took on the fake clock.
+fn took(system: &FakeSystem) -> u64 {
+    use devbox_core::system::System as _;
+    system.monotonic().as_secs() - NOW
+}
+
+/// 5AU: `moi devbox sleep --if-idle` waited 14 minutes for a refusal the gateway had made, because
+/// the status it was given (the gateway's public one) left the answer out. The public status now
+/// keeps the answer's state without its why, and the refusal is printed within the deadline.
+#[test]
+fn a_refusal_for_if_idle_reaches_the_command_within_its_deadline() {
+    let system = set_up();
+    // what runs began after the gateway's last check: the look finds nothing, the gateway refuses
+    gateway_says(&system, idle_with(&[], &json!([])), json!({"state": "refused"}));
+    let started = took(&system);
+    let (code, out, _) = sleep(&system, SleepAsked { if_idle: true, yes: false }, "");
+    assert_eq!(code, commands::EXIT_NOT_ASLEEP, "{out}");
+    assert!(out.contains("✗ The VM did not go to sleep: the gateway did not say why to this host: `devbox status --why` on the server says."), "{out}");
+    assert!(
+        took(&system) - started <= devbox_core::setup::sleep::TAKEN_WITHIN_SECS,
+        "took {}s",
+        took(&system) - started
+    );
+}
+
+/// 5AU: an answer in a form the command does not read fails at once, naming both versions.
+#[test]
+fn an_answer_in_an_unknown_form_fails_at_once_with_both_versions() {
+    let system = set_up();
+    gateway_says(&system, idle_with(&[], &json!([])), json!({"state": "postponed"}));
+    let front = Front { system: &system, program: "moi devbox", terminal: &Nobody };
+    let mut out = Vec::new();
+    let started = took(&system);
+    let error =
+        commands::sleep(&front, SleepAsked { if_idle: true, yes: false }, &mut out).unwrap_err();
+    let error = format!("{error}");
+    assert!(
+        error.contains(&format!(
+            "the gateway answered \"postponed\", which this command does not read: the gateway is devbox 2.32.0, this moi carries devbox {}: update moi",
+            devbox_core::CORE_VERSION
+        )),
+        "{error}"
+    );
+    assert!(took(&system) - started <= 2, "not at once: {}s", took(&system) - started);
+}
+
+/// 5AU: a gateway that never takes the request (an older one, or one that cannot read the file)
+/// is said at the deadline, in seconds, with both versions.
+#[test]
+fn no_answer_at_all_fails_at_the_deadline() {
+    let system = set_up();
+    let read = gateway_says(&system, idle_with(&[], &json!([])), Value::Null);
+    let front = Front { system: &system, program: "moi devbox", terminal: &Nobody };
+    let mut out = Vec::new();
+    let started = took(&system);
+    let error =
+        commands::sleep(&front, SleepAsked { if_idle: true, yes: false }, &mut out).unwrap_err();
+    let error = format!("{error}");
+    assert!(error.contains("the gateway did not take the request in 15 s, and the VM was not put to sleep. the gateway is devbox 2.32.0"), "{error}");
+    assert_eq!(took(&system) - started, devbox_core::setup::sleep::TAKEN_WITHIN_SECS);
+    assert_eq!(read.lock().unwrap().len(), 1);
+}
+
+/// 5AU: without a terminal, a sleep that would need a yes is refused at once, saying why; and
+/// one whose look found nothing is asked for only if nothing runs, so that what began since is
+/// refused by the gateway, by name, never slept on.
+#[test]
+fn without_a_terminal_a_sleep_that_needs_a_yes_is_refused_at_once() {
+    let system = set_up();
+    let read = gateway_says(
+        &system,
+        idle_with(&["sleep on pts/0"], &json!([])),
+        json!({"state": "asleep"}),
+    );
+    let front = Front { system: &system, program: "moi devbox", terminal: &Nobody };
+    let mut out = Vec::new();
+    let started = took(&system);
+    let done = commands::sleep(&front, SleepAsked::default(), &mut out).unwrap();
+    let out = String::from_utf8(out).unwrap();
+    assert_eq!(done.code, commands::EXIT_NOT_ASLEEP, "{out}");
+    assert!(out.contains("Not asleep: sleep on pts/0 keeps the VM awake, and without a terminal nobody can say to sleep anyway (`--yes` does). Nothing was changed."), "{out}");
+    assert!(read.lock().unwrap().is_empty(), "nothing is asked for");
+    assert!(took(&system) - started <= 1);
+
+    let system = set_up();
+    let read = gateway_says(
+        &system,
+        idle_with(&[], &json!([])),
+        json!({"state": "refused", "why": "running: sleep on pts/0"}),
+    );
+    let front = Front { system: &system, program: "moi devbox", terminal: &Nobody };
+    let mut out = Vec::new();
+    let done = commands::sleep(&front, SleepAsked::default(), &mut out).unwrap();
+    let out = String::from_utf8(out).unwrap();
+    assert_eq!(done.code, commands::EXIT_NOT_ASLEEP, "{out}");
+    assert!(out.contains("✗ The VM did not go to sleep: running: sleep on pts/0."), "{out}");
+    let request = read.lock().unwrap()[0].clone();
+    assert_eq!(
+        (request["if_idle"].clone(), request["force"].clone()),
+        (json!(true), json!(false)),
+        "{request}"
+    );
+    assert_eq!(request["by"], json!(format!("moi (devbox-core {})", devbox_core::CORE_VERSION)));
+}

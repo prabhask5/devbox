@@ -238,11 +238,15 @@ const SleepRequestFile = "sleep-request.json"
 // whatever runs (the owner was told what and said so), IfIdle only when nothing would stop an
 // idle sleep.
 type SleepRequest struct {
-	At     int64 `json:"at"`
-	Force  bool  `json:"force"`
-	IfIdle bool  `json:"if_idle"`
-	V      int   `json:"v"`
+	At     int64  `json:"at"`
+	Force  bool   `json:"force"`
+	IfIdle bool   `json:"if_idle"`
+	V      int    `json:"v"`
+	By     string `json:"by,omitempty"` // the command that asked: "moi (devbox-core 0.9.17)"
 }
+
+// SleepRequestVersion is the one version of sleep-request.json this gateway reads.
+const SleepRequestVersion = 1
 
 // sleepAsk is the sleep asked for last, and what became of it.
 type sleepAsk struct {
@@ -424,7 +428,7 @@ func (g *Gateway) readSleepRequest() {
 		return
 	}
 	var request SleepRequest
-	if json.Unmarshal(data, &request) != nil || request.V != 1 || request.At == 0 {
+	if json.Unmarshal(data, &request) != nil || request.At == 0 {
 		return
 	}
 	// A request is for now: one older than a few minutes was meant for another moment.
@@ -433,6 +437,18 @@ func (g *Gateway) readSleepRequest() {
 	}
 	g.mu.Lock()
 	seen := g.sleepAsked != nil && g.sleepAsked.at == request.At
+	if !seen && request.V != SleepRequestVersion {
+		// Refused aloud, never ignored: the command that wrote it waits for an answer (5AU).
+		by := request.By
+		if by == "" {
+			by = "the command that asked"
+		}
+		why := fmt.Sprintf("the request is version %d, which this gateway (devbox %s) does not read: update %s, or the gateway", request.V, g.opt.Version, by)
+		g.sleepAsked = &sleepAsk{at: request.At, state: "refused", why: why}
+		g.decide(DecisionRefused, "you asked for a sleep, and it was not tried: "+why)
+		g.publishLocked()
+		seen = true
+	}
 	g.mu.Unlock()
 	if !seen {
 		// Asked apart: with --if-idle it asks the VM what runs, which takes a moment.

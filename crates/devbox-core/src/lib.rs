@@ -3,6 +3,10 @@
 //! ([`ask`]) and the terminal they are shown on ([`ui`]), built to be embedded by other Rust
 //! programs.
 
+/// This library's version, as an embedder carries it ("0.9.17"): named when the gateway and a
+/// command that embeds it do not understand each other.
+pub const CORE_VERSION: &str = env!("CARGO_PKG_VERSION");
+
 pub mod agents;
 pub mod archive;
 pub mod ask;

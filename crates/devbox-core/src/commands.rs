@@ -1540,6 +1540,17 @@ fn sleep_here(front: &Front<'_>, asked: SleepAsked, out: &mut dyn Write) -> Resu
             );
             return Ok(Done { code: EXIT_NOT_ASLEEP, changed: false });
         }
+        if !asked.yes && !front.terminal.at_terminal() {
+            // Nobody is there to say yes: refused at once, never waited on (5AU of QA pass 5).
+            say(
+                out,
+                &format!(
+                    "Not asleep: {} keeps the VM awake, and without a terminal nobody can say to sleep anyway (`--yes` does). Nothing was changed.\n",
+                    found.stoppers.join(", ")
+                ),
+            );
+            return Ok(Done { code: EXIT_NOT_ASLEEP, changed: false });
+        }
         if !asked.yes && !sleep_anyway(front.terminal, &listed) {
             // Why, as the question said it: without a terminal nobody saw the question (7.5).
             say(
@@ -1554,10 +1565,51 @@ fn sleep_here(front: &Front<'_>, asked: SleepAsked, out: &mut dyn Write) -> Resu
     } else if !listed.is_empty() {
         say(out, &listed);
     }
-    let at = setup::sleep::ask(front.system, &paths, asked.if_idle)
+    // What runs was looked at a moment ago, from here. Without a terminal and without `--yes`
+    // nobody said to sleep whatever runs: the gateway is asked to sleep only if nothing does, and
+    // refuses at once by name when something began (5AU of QA pass 5).
+    let if_idle = asked.if_idle || (!asked.yes && !front.terminal.at_terminal());
+    let at = setup::sleep::ask(front.system, &paths, if_idle, &requester(front.program))
         .map_err(|e| Failed::of("sleep", e))?;
     let (task, answer) = wait_for_sleep(front, &paths, at, found.memory);
+    let answer = match answer {
+        Ok(answer) => Some(answer),
+        Err(Unanswered::NotTaken) => {
+            task.fail("the gateway did not take the request");
+            return Err(Failed::of(
+                "sleep",
+                format!(
+                    "the gateway did not take the request in {} s, and the VM was not put to sleep. {}: `{} status --why` says what the gateway did",
+                    setup::sleep::TAKEN_WITHIN_SECS,
+                    versions(front, &paths),
+                    front.program
+                ),
+            ));
+        }
+        Err(Unanswered::Silent) => {
+            task.fail("the gateway stopped answering");
+            return Err(Failed::of(
+                "sleep",
+                format!(
+                    "the gateway took the request, then did not answer for {} s: `{} status` says how it stands",
+                    setup::sleep::SILENT_WITHIN_SECS,
+                    front.program
+                ),
+            ));
+        }
+        Err(Unanswered::TooLong) => None,
+    };
     match answer {
+        Some(setup::sleep::Answer::Unknown(state)) => {
+            task.fail("an answer this command does not read");
+            Err(Failed::of(
+                "sleep",
+                format!(
+                    "the gateway answered {state:?}, which this command does not read: {}",
+                    versions(front, &paths)
+                ),
+            ))
+        }
         Some(setup::sleep::Answer::Asleep) => {
             task.done(None);
             let when = setup::sleep::asleep_at(front.system, &paths)
@@ -1591,15 +1643,47 @@ fn sleep_here(front: &Front<'_>, asked: SleepAsked, out: &mut dyn Write) -> Resu
     }
 }
 
-/// Waits for the gateway's answer to the sleep asked at `at`, or for the VM to be asleep, at most
-/// [`setup::sleep::ANSWER_WAIT_SECS`]. What a save has written is not known from outside (the pool's
-/// free space is not it), so the line shows the time only.
+/// Who asks for a sleep, as the gateway names it: "moi (devbox-core 0.9.17)".
+fn requester(program: &str) -> String {
+    let word = program.split_whitespace().next().unwrap_or(program);
+    format!("{word} (devbox-core {})", crate::CORE_VERSION)
+}
+
+/// Both versions, for a request the gateway did not take or an answer not read: "the gateway is
+/// devbox 2.32.0, this moi carries devbox 0.9.15: update moi".
+fn versions(front: &Front<'_>, paths: &Paths) -> String {
+    let word = front.program.split_whitespace().next().unwrap_or(front.program);
+    let gateway = setup::sleep::gateway_version(front.system, paths).map_or_else(
+        || "the gateway does not say its version".to_owned(),
+        |v| format!("the gateway is devbox {v}"),
+    );
+    format!(
+        "{gateway}, this {word} carries devbox {}: update {word}, or the gateway with `{} update`",
+        crate::CORE_VERSION,
+        front.program
+    )
+}
+
+/// Why a sleep asked for has no answer.
+enum Unanswered {
+    /// The gateway did not take the request within [`setup::sleep::TAKEN_WITHIN_SECS`].
+    NotTaken,
+    /// It took it, then did not answer for [`setup::sleep::SILENT_WITHIN_SECS`].
+    Silent,
+    /// It said it was sleeping for longer than [`setup::sleep::ANSWER_WAIT_SECS`].
+    TooLong,
+}
+
+/// Waits for the gateway's answer to the sleep asked at `at`, or for the VM to be asleep: the
+/// gateway must take it within seconds and then never fall silent for long, and the whole sleep
+/// may take at most [`setup::sleep::ANSWER_WAIT_SECS`]. What a save has written is not known from
+/// outside (the pool's free space is not it), so the line shows the time only.
 fn wait_for_sleep(
     front: &Front<'_>,
     paths: &Paths,
     at: i64,
     memory: u64,
-) -> (ui::Task, Option<setup::sleep::Answer>) {
+) -> (ui::Task, Result<setup::sleep::Answer, Unanswered>) {
     let why = if memory > 0 {
         format!(
             "The gateway looks at what runs, runs the maintenance when it is due, then saves the VM's memory (up to {}) to disk",
@@ -1611,21 +1695,33 @@ fn wait_for_sleep(
     };
     let task = ui::current().task("Putting the VM to sleep").explain(&why);
     let mut said = String::new();
-    for _ in 0..setup::sleep::ANSWER_WAIT_SECS {
+    let mut taken = false;
+    let mut silent = 0;
+    for second in 1..=setup::sleep::ANSWER_WAIT_SECS {
         front.system.sleep(Duration::from_secs(1));
         match setup::sleep::answer(front.system, paths, at) {
             // The live line says only what the gateway says it does now.
-            Some(setup::sleep::Answer::Sleeping(Some(step))) => {
-                if step != said {
+            Some(setup::sleep::Answer::Sleeping(step)) => {
+                (taken, silent) = (true, 0);
+                if let Some(step) = step.filter(|step| *step != said) {
                     task.say(&step);
                     said = step;
                 }
             }
-            Some(setup::sleep::Answer::Sleeping(None)) | None => {}
-            Some(done) => return (task, Some(done)),
+            Some(done) => return (task, Ok(done)),
+            None if !taken && second >= setup::sleep::TAKEN_WITHIN_SECS => {
+                return (task, Err(Unanswered::NotTaken));
+            }
+            None if taken => {
+                silent += 1;
+                if silent >= setup::sleep::SILENT_WITHIN_SECS {
+                    return (task, Err(Unanswered::Silent));
+                }
+            }
+            None => {}
         }
     }
-    (task, None)
+    (task, Err(Unanswered::TooLong))
 }
 
 /// Asks whether to sleep although what is `listed` runs: "not now" unless the owner says to,

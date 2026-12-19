@@ -21,9 +21,21 @@ use crate::system::System;
 /// The file the gateway reads a sleep request from, in the config directory.
 pub const REQUEST_FILE: &str = "sleep-request.json";
 
-/// How long `devbox sleep` waits for the gateway to say what became of the request: the
-/// maintenance before a sleep and saving a large memory both take minutes.
+/// How long `devbox sleep` follows a sleep the gateway took: the maintenance before a sleep and
+/// saving a large memory both take minutes.
 pub const ANSWER_WAIT_SECS: u64 = 20 * 60;
+
+/// How long the gateway has to take a request, in seconds: it reads the file every 2 s, and with
+/// `--if-idle` asks the VM what runs first. Past this the request has no answer, and `devbox
+/// sleep` says so instead of waiting (5AU of QA pass 5: it waited 14 minutes for a refusal it
+/// could not see).
+pub const TAKEN_WITHIN_SECS: u64 = 15;
+
+/// How long the gateway may stop answering while a sleep it took is under way.
+pub const SILENT_WITHIN_SECS: u64 = 30;
+
+/// The answers to a request this client reads; any other is from a gateway it does not know.
+pub const STATES: [&str; 5] = ["waiting", "sleeping", "asleep", "refused", "called-off"];
 
 /// The VM as `devbox sleep` finds it before asking for anything.
 #[derive(Clone, Debug, PartialEq)]
@@ -137,9 +149,9 @@ fn what_runs(idle: &Value, zone: &crate::zone::Zone) -> (Vec<String>, Vec<String
 /// # Errors
 ///
 /// When the request cannot be written.
-pub fn ask(system: &dyn System, paths: &Paths, if_idle: bool) -> Result<i64, SetupError> {
+pub fn ask(system: &dyn System, paths: &Paths, if_idle: bool, by: &str) -> Result<i64, SetupError> {
     let at = super::now(system).saturating_mul(1000);
-    let request = json!({"v": 1, "at": at, "force": !if_idle, "if_idle": if_idle});
+    let request = json!({"v": 1, "at": at, "force": !if_idle, "if_idle": if_idle, "by": by});
     super::ssh::write_for_gateway(system, &paths.etc.join(REQUEST_FILE), &format!("{request}\n"))?;
     Ok(at)
 }
@@ -154,6 +166,15 @@ pub enum Answer {
     Asleep,
     /// Not done, and why: refused (the pool, a wake under way) or called off.
     Not(String),
+    /// An answer this client does not read: its state, from a gateway newer or older than it.
+    Unknown(String),
+}
+
+/// The gateway's version, as its status says it ("2.33.0"), when it answers.
+#[must_use]
+pub fn gateway_version(system: &dyn System, paths: &Paths) -> Option<String> {
+    let config = existing_config(system, paths)?;
+    gateway_status(system, &config)?["version"].as_str().map(str::to_owned)
 }
 
 /// The gateway's answer to the request made at `at`; `None` while it has not read it, or does not
@@ -167,10 +188,21 @@ pub fn answer(system: &dyn System, paths: &Paths, at: i64) -> Option<Answer> {
     let asked = &status["sleepAsked"];
     let ours = asked["at"].as_i64() == Some(at);
     if ours {
-        let why = asked["why"].as_str().unwrap_or_default().to_owned();
+        // The public status (a request the gateway did not take for this host's) has no why.
+        let why = asked["why"].as_str().map_or_else(
+            || {
+                "the gateway did not say why to this host: `devbox status --why` on the server says"
+                    .to_owned()
+            },
+            str::to_owned,
+        );
         match asked["state"].as_str() {
             Some("asleep") => return Some(Answer::Asleep),
             Some("refused" | "called-off") => return Some(Answer::Not(why)),
+            Some(state) if !STATES.contains(&state) => {
+                return Some(Answer::Unknown(state.to_owned()));
+            }
+            None => return Some(Answer::Unknown(asked["state"].to_string())),
             _ => {}
         }
     }
