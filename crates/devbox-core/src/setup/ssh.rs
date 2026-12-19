@@ -1066,7 +1066,7 @@ pub fn connect_block(name: &str, host: &str, port: u16, user: &str, host_key: &s
          \x20 echo ok\n\
          else\n\
          \x20 printf 'ssh {name} did not work: %s\\n' \"$said\" >&2\n\
-         \x20 case $said in *'Permission denied'*) echo 'This computer'\"'\"'s key is not let in yet: on the server, run `devbox ssh keys add -` and paste the line of ~/.ssh/id_ed25519.pub.' >&2 ;; esac\n\
+         \x20 case $said in *'Permission denied'*) if ! ssh-add -L >/dev/null 2>&1 && ! ls ~/.ssh/id_* >/dev/null 2>&1; then echo 'The agent has no key for this: put the key back in the agent (on a Mac, /usr/bin/ssh-add --apple-use-keychain with its file), then paste this block again.' >&2; else echo 'This computer'\"'\"'s key is not let in yet: on the server, run `devbox ssh keys add -` and paste the line of ~/.ssh/id_ed25519.pub.' >&2; fi ;; esac\n\
          \x20 exit 1\n\
          fi\n\
          DEVBOX\n"

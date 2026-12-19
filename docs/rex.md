@@ -42,12 +42,15 @@ Rex has no link that adds a server, so the entry is typed (or pasted, value by v
 
 1. On the server: `sudo devbox pair`, then answer `computer`. It prints one block.
 2. Paste the block into Terminal on the Mac. It:
-   - takes the Mac's key from its SSH agent (`ssh-add -L`; the ed25519 one first). If the agent has none, it uses `~/.ssh/id_ed25519.pub`, and makes that key if there is none;
+   - takes the Mac's key from its SSH agent (`ssh-add -L`; the ed25519 one first), and uses its own file (`~/.ssh/id_ed25519` or another `~/.ssh/id_*` with the same public half) so that it still works when the agent has forgotten the key. If the agent has none, it uses `~/.ssh/id_ed25519`, and makes that key if there is none. A key that lives only in the agent (1Password, Secretive, a hardware key) has no file: the block says the Mac logs in only while that agent holds it;
+   - on a Mac, for a key with its file: adds `UseKeychain yes` and `AddKeysToAgent yes` to devbox's entries, puts the key in the Keychain once with Apple's `/usr/bin/ssh-add --apple-use-keychain` (Homebrew's ssh-add has no such option), and installs a login item (`~/Library/LaunchAgents/io.devbox.ssh-add.plist`) that runs `/usr/bin/ssh-add --apple-load-keychain` at every login, so Rex (SSH agent: System) finds the key after a restart;
    - sends the key over the one-time link, so nothing is copied back by hand;
    - pins the gateway's host key in `~/.ssh/known_hosts_devbox`;
    - writes `Host devbox` (your VM user) and `Host devbox-host` (user `host`) at the top of `~/.ssh/config`, between `# >>> devbox pair` and `# <<< devbox pair`, with that key only (`IdentitiesOnly yes`). The file is copied to `~/.ssh/config.before-devbox` before devbox first changes it;
    - logs in once with each (`ssh devbox true`, `ssh devbox-host true`), which is the first login the server waits for;
-   - ends with what to type into Rex.
+   - ends with what to type into Rex. When a login fails because the agent has no key for it, it says so.
+
+   `devbox pair` prints a second block that undoes it on that computer, a line for each change: devbox's entries in `~/.ssh/config`, `~/.ssh/known_hosts_devbox`, the public-only copy of an agent's key, the login item and the key's place in the Keychain.
 3. In Rex on the Mac, with **SSH agent: System**, add a server for each line the block printed: Host, Port, User. Nothing else: Rex uses the agent's key, which is now let in.
 
 `ssh devbox` and `ssh devbox-host` work in Terminal and in VS Code's Remote-SSH too.

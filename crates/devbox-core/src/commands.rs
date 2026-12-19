@@ -2509,9 +2509,10 @@ fn pair_here(
                 ));
                 let _ = write!(
                     out,
-                    "{}\n{}\n",
+                    "{}\n{}\nTo undo it on that computer, paste this: each line takes one of its changes away.\n\n{}\n",
                     steps.render(talk::width()).trim_start_matches('\n'),
-                    p::computer_block(&link.url, &entries, &host_key)
+                    p::computer_block(&link.url, &entries, &host_key),
+                    p::computer_undo_block()
                 );
             }
         }

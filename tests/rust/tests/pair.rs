@@ -621,3 +621,210 @@ fn doctor_says_only_what_it_asked_and_names_a_key_never_signed_with() {
         "{status}"
     );
 }
+
+/// A fake computer for the block: a home, and stand-ins for what it calls, which log their
+/// arguments. `mac` makes `uname` say Darwin, and the block's `/usr/bin/ssh-add` (Apple's own,
+/// which the block names by path) is pointed at the stand-in.
+struct Computer {
+    home: TempDir,
+    bin: TempDir,
+    mac: bool,
+}
+
+impl Computer {
+    fn new(mac: bool, agent: &str) -> Self {
+        let computer = Self { home: TempDir::new(), bin: TempDir::new(), mac };
+        let log = computer.log_path();
+        computer.fake(
+            "ssh-add",
+            &format!(
+                "echo \"ssh-add $*\" >> {}; [ \"$1\" = -L ] && printf '%s\\n' '{agent}'; exit 0",
+                log.display()
+            ),
+        );
+        computer.fake("curl", "exit 0");
+        computer.fake("ssh", "exit 0");
+        computer.fake("ssh-keygen", "exit 1");
+        computer.fake("launchctl", &format!("echo \"launchctl $*\" >> {}", log.display()));
+        computer.fake("uname", if mac { "echo Darwin" } else { "echo Linux" });
+        std::fs::create_dir_all(computer.ssh()).unwrap();
+        computer
+    }
+
+    fn fake(&self, name: &str, body: &str) {
+        let path = self.bin.path().join(name);
+        std::fs::write(&path, format!("#!/bin/sh\n{body}\n")).unwrap();
+        Command::new("chmod").arg("755").arg(&path).status().unwrap();
+    }
+
+    fn ssh(&self) -> std::path::PathBuf {
+        self.home.path().join(".ssh")
+    }
+
+    fn log_path(&self) -> std::path::PathBuf {
+        self.bin.path().join("log")
+    }
+
+    fn log(&self) -> String {
+        std::fs::read_to_string(self.log_path()).unwrap_or_default()
+    }
+
+    /// Runs `block` as pasted: what it said, and whether it ended well.
+    fn paste(&self, block: &str) -> (bool, String) {
+        let mut block = block
+            .replace("/usr/bin/ssh-add", &self.bin.path().join("ssh-add").display().to_string());
+        if self.mac {
+            block = block.replace(" </dev/tty", "");
+        }
+        let output = Command::new("sh")
+            .args(["-c", &block])
+            .env_clear()
+            .env("HOME", self.home.path())
+            .env("PATH", format!("{}:/usr/bin:/bin", self.bin.path().display()))
+            .output()
+            .unwrap();
+        let said = format!(
+            "{}{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        (output.status.success(), said)
+    }
+}
+
+fn devbox_only_block() -> String {
+    let place = pair::Place {
+        host: "devbox.example.com".to_owned(),
+        vm_user: "dev".to_owned(),
+        host_user: String::new(),
+        host_shell: false,
+        server: "homeserver".to_owned(),
+    };
+    pair::computer_block(
+        "https://code.example.com/__devbox/pair/FAKEtoken",
+        &pair::entries(&place, Reach::Devbox),
+        "ssh-ed25519 AAAAFAKEGATEWAYHOSTKEY",
+    )
+}
+
+/// 5AP of QA pass 5: after the Mac restarted, Rex and `ssh devbox` were refused. The block had
+/// paired the agent's key and written only its public half as IdentityFile, and macOS's agent
+/// forgets keys at a restart. A key in the agent whose private file is in ~/.ssh is used by its
+/// file; on a Mac the Host entries get the Keychain lines, the key goes into the Keychain with
+/// Apple's /usr/bin/ssh-add, and a login item puts it back in the agent after every restart.
+#[test]
+fn a_macs_key_in_the_agent_with_its_file_is_used_by_its_file_and_kept_in_the_keychain() {
+    let computer = Computer::new(true, "ssh-ed25519 AAAAmacFAKE me@mac");
+    std::fs::write(computer.ssh().join("id_ed25519"), "FAKE private\n").unwrap();
+    std::fs::write(computer.ssh().join("id_ed25519.pub"), "ssh-ed25519 AAAAmacFAKE me@mac\n")
+        .unwrap();
+    let block = devbox_only_block();
+    assert!(
+        block.contains("/usr/bin/ssh-add --apple-use-keychain \\\"$id\\\"")
+            || block.contains("/usr/bin/ssh-add --apple-use-keychain \"$id\""),
+        "Apple's own ssh-add, by path:\n{block}"
+    );
+    let (ok, said) = computer.paste(&block);
+    assert!(ok, "{said}");
+    let id = computer.ssh().join("id_ed25519");
+    let config = std::fs::read_to_string(computer.ssh().join("config")).unwrap();
+    assert!(
+        config.contains(&format!("  IdentityFile {}\n  IdentitiesOnly yes\n  AddKeysToAgent yes\n  IgnoreUnknown UseKeychain\n  UseKeychain yes\n", id.display())),
+        "{config}"
+    );
+    assert!(!computer.ssh().join("devbox_agent_key.pub").exists(), "a public-only copy was made");
+    let log = computer.log();
+    assert!(log.contains(&format!("ssh-add --apple-use-keychain {}\n", id.display())), "{log}");
+    let plist = std::fs::read_to_string(
+        computer.home.path().join("Library/LaunchAgents/io.devbox.ssh-add.plist"),
+    )
+    .unwrap();
+    assert!(
+        block.contains("<string>/usr/bin/ssh-add</string><string>--apple-load-keychain</string>"),
+        "{block}"
+    );
+    assert!(
+        plist.contains("ssh-add</string><string>--apple-load-keychain</string>")
+            && plist.contains("<key>RunAtLoad</key><true/>"),
+        "{plist}"
+    );
+    assert!(log.contains("launchctl bootstrap gui/"), "{log}");
+    assert!(
+        said.contains("The key is in the Keychain, and put back in the agent at every login"),
+        "{said}"
+    );
+}
+
+/// 5AP: a key that lives only in the agent (1Password, Secretive, a hardware key) keeps the
+/// public-only file, the block says the computer logs in only while the agent holds it, and
+/// AddKeysToAgent never points at that file (ssh fails: "error in libcrypto").
+#[test]
+fn a_key_only_in_the_agent_keeps_its_public_half_and_says_so() {
+    let computer = Computer::new(true, "ssh-ed25519 AAAAonlyFAKE secretive");
+    let (ok, said) = computer.paste(&devbox_only_block());
+    assert!(ok, "{said}");
+    let copy = computer.ssh().join("devbox_agent_key.pub");
+    assert_eq!(std::fs::read_to_string(&copy).unwrap(), "ssh-ed25519 AAAAonlyFAKE secretive\n");
+    let config = std::fs::read_to_string(computer.ssh().join("config")).unwrap();
+    assert!(
+        config.contains(&format!(
+            "  IdentityFile {}\n  IdentitiesOnly yes\n  UserKnownHostsFile",
+            copy.display()
+        )),
+        "{config}"
+    );
+    assert!(!config.contains("AddKeysToAgent") && !config.contains("UseKeychain"), "{config}");
+    assert!(said.contains("This computer logs in only while its SSH agent holds the key: its private half is not in ~/.ssh."), "{said}");
+    assert!(!computer.log().contains("--apple-use-keychain"), "{}", computer.log());
+    assert!(!computer.home.path().join("Library/LaunchAgents/io.devbox.ssh-add.plist").exists());
+}
+
+/// 5AP: the undo block takes each change away: the Host entries, the pinned key, the login item
+/// and the key's place in the Keychain; and a public-only copy, where one was made.
+#[test]
+fn the_undo_block_takes_each_change_of_the_computer_block_away() {
+    let computer = Computer::new(true, "ssh-ed25519 AAAAmacFAKE me@mac");
+    std::fs::write(computer.ssh().join("id_ed25519"), "FAKE private\n").unwrap();
+    std::fs::write(computer.ssh().join("id_ed25519.pub"), "ssh-ed25519 AAAAmacFAKE me@mac\n")
+        .unwrap();
+    std::fs::write(computer.ssh().join("config"), "Host other\n  User someone\n").unwrap();
+    let (ok, said) = computer.paste(&devbox_only_block());
+    assert!(ok, "{said}");
+    let (ok, said) = computer.paste(&pair::computer_undo_block());
+    assert!(ok, "{said}");
+    assert_eq!(
+        std::fs::read_to_string(computer.ssh().join("config")).unwrap(),
+        "Host other\n  User someone\n"
+    );
+    assert!(!computer.ssh().join("known_hosts_devbox").exists());
+    assert!(!computer.home.path().join("Library/LaunchAgents/io.devbox.ssh-add.plist").exists());
+    assert!(!computer.ssh().join("devbox_keychain_key").exists());
+    let log = computer.log();
+    assert!(log.contains("launchctl bootout gui/"), "{log}");
+    assert!(
+        log.contains(&format!(
+            "ssh-add -d --apple-use-keychain {}\n",
+            computer.ssh().join("id_ed25519").display()
+        )),
+        "{log}"
+    );
+    for line in [
+        "took the devbox Host entries out of ~/.ssh/config",
+        "deleted ~/.ssh/known_hosts_devbox",
+        "deleted the login item",
+        "out of the Keychain",
+        "devbox pair is undone on this computer",
+    ] {
+        assert!(said.contains(line), "{line}: {said}");
+    }
+    assert!(
+        std::fs::read_to_string(computer.ssh().join("id_ed25519")).is_ok(),
+        "the owner's key stays"
+    );
+    // an agent-only key's copy goes too
+    let computer = Computer::new(false, "ssh-ed25519 AAAAonlyFAKE 1password");
+    assert!(computer.paste(&devbox_only_block()).0);
+    let (ok, said) = computer.paste(&pair::computer_undo_block());
+    assert!(ok && said.contains("deleted ~/.ssh/devbox_agent_key.pub"), "{said}");
+    assert!(!computer.ssh().join("devbox_agent_key.pub").exists());
+}
