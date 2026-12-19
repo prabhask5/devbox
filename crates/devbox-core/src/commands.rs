@@ -1571,7 +1571,21 @@ fn sleep_here(front: &Front<'_>, asked: SleepAsked, out: &mut dyn Write) -> Resu
     let if_idle = asked.if_idle || (!asked.yes && !front.terminal.at_terminal());
     let at = setup::sleep::ask(front.system, &paths, if_idle, &requester(front.program))
         .map_err(|e| Failed::of("sleep", e))?;
-    let (task, answer) = wait_for_sleep(front, &paths, at, found.memory);
+    said(front, &paths, at, found.memory, out)
+}
+
+/// Waits for the gateway's answer to the sleep asked at `at`, and says it.
+fn said(
+    front: &Front<'_>,
+    paths: &Paths,
+    at: i64,
+    memory: u64,
+    out: &mut dyn Write,
+) -> Result<Done, Failed> {
+    let say = |out: &mut dyn Write, text: &str| {
+        let _ = write!(out, "{}", ui::current().highlight(text));
+    };
+    let (task, answer) = wait_for_sleep(front, paths, at, memory);
     let answer = match answer {
         Ok(answer) => Some(answer),
         Err(Unanswered::NotTaken) => {
@@ -1581,7 +1595,7 @@ fn sleep_here(front: &Front<'_>, asked: SleepAsked, out: &mut dyn Write) -> Resu
                 format!(
                     "the gateway did not take the request in {} s, and the VM was not put to sleep. {}: `{} status --why` says what the gateway did",
                     setup::sleep::TAKEN_WITHIN_SECS,
-                    versions(front, &paths),
+                    versions(front, paths),
                     front.program
                 ),
             ));
@@ -1606,13 +1620,13 @@ fn sleep_here(front: &Front<'_>, asked: SleepAsked, out: &mut dyn Write) -> Resu
                 "sleep",
                 format!(
                     "the gateway answered {state:?}, which this command does not read: {}",
-                    versions(front, &paths)
+                    versions(front, paths)
                 ),
             ))
         }
         Some(setup::sleep::Answer::Asleep) => {
             task.done(None);
-            let when = setup::sleep::asleep_at(front.system, &paths)
+            let when = setup::sleep::asleep_at(front.system, paths)
                 .filter(|stop| *stop * 1000 >= at)
                 .unwrap_or_else(|| setup::sleep::now_secs(front.system));
             say(

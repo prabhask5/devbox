@@ -708,7 +708,7 @@ fn devbox_only_block() -> String {
 }
 
 /// 5AP of QA pass 5: after the Mac restarted, Rex and `ssh devbox` were refused. The block had
-/// paired the agent's key and written only its public half as IdentityFile, and macOS's agent
+/// paired the agent's key and written only its public half as `IdentityFile`, and macOS's agent
 /// forgets keys at a restart. A key in the agent whose private file is in ~/.ssh is used by its
 /// file; on a Mac the Host entries get the Keychain lines, the key goes into the Keychain with
 /// Apple's /usr/bin/ssh-add, and a login item puts it back in the agent after every restart.
@@ -757,7 +757,7 @@ fn a_macs_key_in_the_agent_with_its_file_is_used_by_its_file_and_kept_in_the_key
 
 /// 5AP: a key that lives only in the agent (1Password, Secretive, a hardware key) keeps the
 /// public-only file, the block says the computer logs in only while the agent holds it, and
-/// AddKeysToAgent never points at that file (ssh fails: "error in libcrypto").
+/// `AddKeysToAgent` never points at that file (ssh fails: "error in libcrypto").
 #[test]
 fn a_key_only_in_the_agent_keeps_its_public_half_and_says_so() {
     let computer = Computer::new(true, "ssh-ed25519 AAAAonlyFAKE secretive");

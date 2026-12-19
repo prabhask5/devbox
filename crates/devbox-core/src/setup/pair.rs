@@ -350,7 +350,7 @@ pub fn first_login(
     }
 }
 
-/// The LaunchAgent the block installs on a Mac, which puts the keys of the Keychain back in the
+/// The `LaunchAgent` the block installs on a Mac, which puts the keys of the Keychain back in the
 /// agent at every login (`ssh-add --apple-load-keychain`): macOS's agent forgets them at a restart,
 /// and the Rex app ("SSH agent: System") then has no key (5AP of QA pass 5).
 pub const MAC_AGENT: &str = "~/Library/LaunchAgents/io.devbox.ssh-add.plist";
@@ -431,10 +431,10 @@ pub fn computer_block(url: &str, entries: &[Entry], host_key: &str) -> String {
          \x20 *) if [ -n \"$mac\" ]; then\n\
          \x20     if /usr/bin/ssh-add --apple-use-keychain \"$id\" </dev/tty; then printf '%s\\n' \"$id\" > ~/.ssh/devbox_keychain_key; else echo \"The key was not put in the Keychain: /usr/bin/ssh-add --apple-use-keychain $id does it.\" >&2; fi\n\
          \x20     mkdir -p ~/Library/LaunchAgents\n\
-         \x20     printf '%s\\n' '<?xml version=\"1.0\" encoding=\"UTF-8\"?>' '<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">' '<plist version=\"1.0\"><dict>' '<key>Label</key><string>io.devbox.ssh-add</string>' '<key>ProgramArguments</key><array><string>/usr/bin/ssh-add</string><string>--apple-load-keychain</string></array>' '<key>RunAtLoad</key><true/>' '</dict></plist>' > {agent}\n\
-         \x20     launchctl bootout \"gui/$(id -u)\" {agent} 2>/dev/null || true\n\
-         \x20     launchctl bootstrap \"gui/$(id -u)\" {agent} || echo 'The login item was not loaded: it loads at the next login.' >&2\n\
-         \x20     echo \"The key is in the Keychain, and put back in the agent at every login ({agent}).\"\n\
+         \x20     printf '%s\\n' '<?xml version=\"1.0\" encoding=\"UTF-8\"?>' '<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">' '<plist version=\"1.0\"><dict>' '<key>Label</key><string>io.devbox.ssh-add</string>' '<key>ProgramArguments</key><array><string>/usr/bin/ssh-add</string><string>--apple-load-keychain</string></array>' '<key>RunAtLoad</key><true/>' '</dict></plist>' > {MAC_AGENT}\n\
+         \x20     launchctl bootout \"gui/$(id -u)\" {MAC_AGENT} 2>/dev/null || true\n\
+         \x20     launchctl bootstrap \"gui/$(id -u)\" {MAC_AGENT} || echo 'The login item was not loaded: it loads at the next login.' >&2\n\
+         \x20     echo \"The key is in the Keychain, and put back in the agent at every login ({MAC_AGENT}).\"\n\
          \x20   fi ;;\n\
          esac\n\
          printf '%s\\n' '{pinned} {host_key}' > ~/.ssh/known_hosts_devbox.new && mv ~/.ssh/known_hosts_devbox.new ~/.ssh/known_hosts_devbox\n\
@@ -449,7 +449,6 @@ pub fn computer_block(url: &str, entries: &[Entry], host_key: &str) -> String {
          echo 'Done. In Rex on this computer (SSH agent: System), add a server for each:'\n\
          {rex}\
          DEVBOX\n",
-        agent = MAC_AGENT,
     )
 }
 
@@ -465,11 +464,10 @@ pub fn computer_undo_block() -> String {
          if [ -f ~/.ssh/config ] && grep -qx '{begin}' ~/.ssh/config; then sed '/^{begin}$/,/^{end}$/d' ~/.ssh/config > ~/.ssh/config.devbox-new && cat ~/.ssh/config.devbox-new > ~/.ssh/config && rm ~/.ssh/config.devbox-new && echo 'took the devbox Host entries out of ~/.ssh/config'; fi\n\
          if [ -e ~/.ssh/known_hosts_devbox ]; then rm ~/.ssh/known_hosts_devbox && echo 'deleted ~/.ssh/known_hosts_devbox'; fi\n\
          if [ -e ~/.ssh/devbox_agent_key.pub ]; then rm ~/.ssh/devbox_agent_key.pub && echo 'deleted ~/.ssh/devbox_agent_key.pub'; fi\n\
-         if [ -e {agent} ]; then launchctl bootout \"gui/$(id -u)\" {agent} 2>/dev/null || true; rm {agent} && echo 'deleted the login item {agent}'; fi\n\
+         if [ -e {MAC_AGENT} ]; then launchctl bootout \"gui/$(id -u)\" {MAC_AGENT} 2>/dev/null || true; rm {MAC_AGENT} && echo 'deleted the login item {MAC_AGENT}'; fi\n\
          if [ -f ~/.ssh/devbox_keychain_key ]; then k=$(cat ~/.ssh/devbox_keychain_key); /usr/bin/ssh-add -d --apple-use-keychain \"$k\" 2>/dev/null && echo \"took $k out of the Keychain\" || true; rm ~/.ssh/devbox_keychain_key; fi\n\
          echo 'devbox pair is undone on this computer'\n\
          DEVBOX\n",
-        agent = MAC_AGENT,
     )
 }
 
