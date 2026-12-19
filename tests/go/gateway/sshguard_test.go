@@ -526,6 +526,8 @@ func TestAKeyAcceptedAndNeverSignedWithIsSaidByName(t *testing.T) {
 	owner := h.pair()
 	h.probe(owner.PublicKey()) // from "elsewhere": the agent that has the public half only
 	want := `msg="ssh: the key laptop was accepted, but the client never signed with it (its SSH agent may not hold the private key)" from=198.51.100.7`
+	// The gateway says it when the connection has ended, which is after the client saw it end.
+	eventually(t, "the key that was never signed with to be said", func() bool { return strings.Contains(h.logs.String(), want) })
 	if logs := h.logs.String(); strings.Count(logs, want) != 1 {
 		t.Errorf("said %d times:\n%s", strings.Count(logs, want), logs)
 	}

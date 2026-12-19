@@ -115,7 +115,8 @@ type lifeRun struct {
 	maintain chan struct{}          // closed: the maintenance ends
 	look     chan struct{}          // closed: the last look is answered
 	once     map[string]*sync.Once
-	looking  atomic.Bool // the maintenance ended: the next `busy` is the last look
+	looking  atomic.Bool // the maintenance ended: `busy` is held while the last look lasts
+	asked    atomic.Bool // a held `busy` arrived
 	terminal io.Writer   // an open terminal of the VM, when the state has one
 	clock    func()      // lets a held wake go on
 	stopped  bool        // the gateway was restarted: nothing of the old one goes on
@@ -245,8 +246,17 @@ func reach(t *testing.T, state, event string) *lifeRun {
 	h.vm.sshd.Program(".local/bin/devbox", func(args []string, stdin io.Reader, stdout, _ io.Writer) uint32 {
 		switch {
 		case args[0] == "busy":
-			if r.looking.CompareAndSwap(true, false) {
-				<-r.look
+			// Held as long as the last look lasts: the look's own question and any the poll
+			// asks beside it, which must not take the hold from it. A sleep that is called
+			// off, or the gateway restarted, lets them go.
+			for held := r.looking.Load(); held; {
+				r.asked.Store(true)
+				select {
+				case <-r.look:
+					held = false
+				case <-time.After(5 * time.Millisecond):
+					held = !strings.Contains(h.logs.String(), "sleep: called off")
+				}
 			}
 			out := idle
 			if said := r.busy.Load(); said != nil {
@@ -323,7 +333,7 @@ func reach(t *testing.T, state, event string) *lifeRun {
 	}
 	r.release("maintain")
 	r.reached(gateway.LifeLastLook)
-	eventually(t, "the last look to ask the VM", func() bool { return !r.looking.Load() })
+	eventually(t, "the last look to ask the VM", func() bool { return r.asked.Load() })
 	if state == gateway.LifeLastLook {
 		return r
 	}
@@ -409,6 +419,7 @@ func (r *lifeRun) sleepOnHost(ifIdle bool) {
 func (r *lifeRun) restart() {
 	r.stopped = true
 	r.h.shutdown()
+	r.release("look") // the old gateway's look is gone with it
 	r.h.run(r.h.clock, func() gateway.Timings { timings := testTimings(); r.timings(&timings); return timings }())
 }
 
@@ -452,6 +463,7 @@ func (r *lifeRun) event(event string) string {
 		// that sleeps keeps the memory it saved.
 		r.stopped = true
 		h.shutdown()
+		r.release("look")
 		if status, _ := h.incus.Instance("devbox"); status == "Running" {
 			h.incus.SetInstance("devbox", "Stopped", false)
 		}

@@ -209,11 +209,15 @@ func TestAnEditorPageThroughASleepTheOwnerAskedForNeverWakesTheVM(t *testing.T) 
 		t.Errorf("the asleep page returns elsewhere:\n%s", away)
 	}
 	never(t, "a wake from the asleep page", func() bool { return h.status().Wake != nil })
-	// A person's page load after the sleep wakes it, and the history says how the browser began it.
+	// Nor does a page load after the sleep, whatever the browser says of how it began (5AR of QA
+	// pass 5): the page's button does.
 	h.get(codeHost, "/", page, owner, header("Sec-Fetch-User", "?1"), header("Sec-Fetch-Mode", "navigate"))
-	h.wakeDone()
-	if !hasDecision(h.decisions(), gateway.DecisionWake, "Sec-Fetch-User: ?1, Sec-Fetch-Mode: navigate") {
-		t.Errorf("the wake does not say how the page load began: %+v", h.decisions())
+	never(t, "a wake from a page load", func() bool { return h.status().Wake != nil || !h.asleep() })
+	if resp := h.do("POST", codeHost, "/__devbox/wake", "{}", jsonBody, owner); resp.code/100 != 2 {
+		t.Fatalf("the button's wake: %d", resp.code)
+	}
+	if wake := h.wakeDone(); !wake.Done || wake.Cause != "the boot screen's button" {
+		t.Errorf("the wake: %+v", wake)
 	}
 }
 
