@@ -211,6 +211,9 @@ type Status struct {
 	ServerNow  int             `json:"serverNow"`
 	SleepAsked *SleepAnswer    `json:"sleepAsked,omitempty"` // what became of the last sleep `devbox sleep` asked for
 	Sleeping   *SleepProgress  `json:"sleeping,omitempty"`   // the sleep under way, while one is
+	Lifecycle  string          `json:"lifecycle,omitempty"`  // the state of ARCHITECTURE.md § Sleep and wake's table: awake, counting down, warning, …
+	Warning    *Warning        `json:"warning,omitempty"`    // the idle sleep's warning, while it is said
+	KeptAwake  *KeptAwake      `json:"keptAwake,omitempty"`  // the last warning or sleep before its save that activity ended
 	SSH        *SSHStats       `json:"ssh,omitempty"`
 	State      string          `json:"state,omitempty"`     // asleep, stopped, waking or awake: the same word everywhere
 	HostShell  *HostShellStats `json:"hostShell,omitempty"` // only while the host shell is on

@@ -15,7 +15,6 @@ A wake runs in phases, shown on the boot screen and, for `ssh devbox`, in the te
 
 | Phase | Done when | If it does not happen |
 |---|---|---|
-| `maintenance` | only for a wake that came while the VM's maintenance ran before a sleep: the maintenance is done | it is never interrupted; the sleep is called off |
 | `start` | Incus has started the instance, restoring its memory when it was saved | a failed restore is tried once more as a fresh boot, so damaged saved memory never locks you out; then the wake fails |
 | `rex` | `rex server status` works in the VM: the Rex app's sessions are back | skipped after a minute; the wake goes on |
 | `code` | code-server answers `/healthz` | the wake fails after 3 minutes |
@@ -68,7 +67,24 @@ Only three things keep it awake: **an agent at work**, **a program running in a 
 
 The Rex app's own connection is not activity: an app left open does not keep the VM awake, the agents it runs do.
 
-**Before an idle sleep** the gateway runs `devbox maintain` in the VM, which upgrades what is due ([updates.md](updates.md)): nobody is using the VM, so nobody waits. If you arrive meanwhile, the boot screen shows the `maintenance` phase, the wake waits for it to finish, and the sleep is called off. Then it asks `devbox busy` one last time: if something runs by now, or there is no answer, the sleep is called off too.
+**A minute before an idle sleep you are told**, wherever you are: every terminal in the VM (Rex's and every `ssh devbox`) gets one line,
+
+```
+devbox goes to sleep in 60s (idle 5m): press any key to keep it awake
+```
+
+and the editor gets a bar with the same words and its seconds. Any key in a terminal, a click or a key on the editor's page, opening a terminal, or an agent or a program that begins keeps it awake; each of them then says `devbox was kept awake: <what did it>`, and a whole idle period begins. `devbox status` and `status --why` show it as a state of its own (`warning: goes to sleep in 42s …`). A sleep you asked for yourself (`devbox sleep`) does not warn.
+
+**Then, before its memory is saved**, the gateway runs `devbox maintain` in the VM, which upgrades what is due ([updates.md](updates.md)): nobody is using the VM, so nobody waits. Then it asks `devbox busy` one last time: if something runs by now, or there is no answer, the sleep is called off. All this while, **anything you do calls the sleep off at once**: a key, a click on the page's Wake it, `ssh devbox`, an agent that starts to work. The editor is back in that moment; the maintenance is never interrupted, and goes on to its end by itself.
+
+**While its memory is saved, the sleep cannot be stopped** (Incus has no way to), and everything says so instead of going quiet:
+
+- the terminals, before they drop: `devbox is saving its memory to sleep: this can't be stopped; back in about 25s`;
+- the page: the same, and from your click or key on, at once, `Waking as soon as the save ends (about 20s).`;
+- `ssh devbox`: the same, `Press Enter to wake it as soon as the save ends, or close this.`, and after Enter at once `Waking as soon as the save ends (about 20s).`;
+- an agent that begins a turn or ends a tool: its hook says `devbox is saving its memory to sleep: this turn waits until it's awake again (about 20s)`, holds the turn, and lets it go on after the wake. Claude Code, Codex and OpenCode alike. An agent that was in the middle of a turn when a sleep you forced began to save is named, in its terminal and in `status --why` (`cut mid-turn by the sleep: claude on pts/3`), and goes on from where it was when the VM wakes.
+
+The VM then wakes the moment the save ends. What each of these does in every state of a sleep is one table, in [ARCHITECTURE.md § Sleep and wake](../ARCHITECTURE.md#sleep-and-wake).
 
 Sleeping then stops the VM with its memory saved to disk (`mode = "stateful"`). If that fails, the VM is shut down cleanly instead, and the next wake is a fresh boot. Every relayed connection is closed.
 
@@ -152,6 +168,7 @@ They are never passed on to the VM.
 | `GET /__devbox/events` | nothing | the status as a stream of server-sent events, on every change |
 | `POST /__devbox/login` | the wake password | sets the wake cookie and starts a wake. Six attempts a minute per address; after 50 wrong passwords in an hour, none for 30 minutes |
 | `POST /__devbox/wake`, `/sleep` | the wake cookie | JSON requests only. `/sleep` answers 409 with the reason when the VM's memory does not fit in the storage pool |
+| `POST /__devbox/keep-awake` | the wake cookie | JSON requests only. The answer of a key or a click on the editor's page to the warning of a sleep; nothing at any other time |
 | `POST /__devbox/skip` | nothing | stop showing the boot screen for this wake |
 | `GET`, `POST /__devbox/awake` | the wake cookie | the page above, and its buttons |
 | `GET /__devbox/history` | the wake cookie | wakes and traffic, for tuning |

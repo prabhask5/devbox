@@ -92,7 +92,7 @@ func (g *Gateway) askVM(ctx context.Context) (*BusyReport, error) {
 	}
 	// A sleep under way: `devbox awake` and `status` in the VM say so, with its step, never a
 	// countdown that has run out (4AA of QA pass 4).
-	if p := g.sleeping; p != nil {
+	if p := g.sleeping; p != nil && !g.offCalled {
 		took := g.now().UnixMilli() - p.StepBegan
 		if took < 0 {
 			took = 0
@@ -140,7 +140,8 @@ func (g *Gateway) askBusy(ctx context.Context) {
 // the status that follows is not a minute old.
 func (g *Gateway) checkNow(ctx context.Context) {
 	g.mu.Lock()
-	awake := g.vm == VMRunning && g.phase == PhaseIdle
+	// During the maintenance before a sleep too: an agent that begins calls it off at once (5AQ).
+	awake := g.vm == VMRunning && (g.phase == PhaseIdle || g.phase == PhaseMaintaining)
 	if awake {
 		g.vmBusy.askedAt = g.now()
 	}
@@ -181,6 +182,17 @@ func (g *Gateway) checkBusy(ctx context.Context) bool {
 	if report.Busy {
 		found = "keeps the VM awake: " + strings.Join(b.reasons(), ", ")
 		g.noteActivity(g.now(), ActivityVMProgram, "in the VM: "+strings.Join(b.reasons(), ", "))
+		// An agent or a program that begins ends the warning; an agent at work calls off an idle
+		// sleep's maintenance at once (5AQ). The last look sees the rest itself.
+		g.keepAwake("in the VM: " + strings.Join(b.reasons(), ", "))
+		if p := g.sleeping; p != nil && p.Step == "maintenance" && !g.sleepByOwner.Load() {
+			for _, program := range report.Programs {
+				if program.Agent && program.State == "working" {
+					g.callOff("in the VM: " + program.Name + " began working")
+					break
+				}
+			}
+		}
 	}
 	if found != g.found {
 		text := found
@@ -252,6 +264,9 @@ func (g *Gateway) stillIdle(ctx context.Context, done chan struct{}, asked, forc
 	idle := force || g.checkBusy(ctx)
 	g.mu.Lock()
 	defer g.mu.Unlock()
+	if g.endIfCalledOff(done) {
+		return false // the owner came back during the look: called off then, at once
+	}
 	s := g.settings()
 	why := ""
 	switch {
@@ -503,7 +518,7 @@ func (g *Gateway) heedLoop(ctx context.Context) {
 	var unknownAt uint64 // one more than the transitions count at which the VM's devbox did not know the poke
 	for ctx.Err() == nil {
 		g.mu.Lock()
-		awake, at := g.vm == VMRunning && g.phase == PhaseIdle, g.transitions
+		awake, at := g.vm == VMRunning && (g.phase == PhaseIdle || g.phase == PhaseMaintaining), g.transitions
 		g.mu.Unlock()
 		if !awake || g.sshd.Load() == nil || at+1 == unknownAt {
 			pause(ctx, max(g.t.Probe, g.t.Poll))

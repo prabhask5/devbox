@@ -342,6 +342,7 @@ func testTimings() gateway.Timings {
 	t.RexTimeout = 400 * time.Millisecond
 	t.BusyPoll = 0 // every poll
 	t.PoolPoll = 0 // every poll
+	t.Warn = 0     // no warning before an idle sleep: the tests of the lifecycle turn it on
 	return t
 }
 

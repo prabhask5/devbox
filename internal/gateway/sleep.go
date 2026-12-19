@@ -54,7 +54,9 @@ func (g *Gateway) sleep(reason, by string, maintain, force bool) <-chan struct{}
 	g.stopDone = done
 	g.phase = PhaseStopping
 	began := g.now()
-	g.sleeping = &SleepProgress{Began: began.UnixMilli(), By: by, Reason: reason, Step: "looking", StepBegan: began.UnixMilli()}
+	// Without the maintenance there is no look either: nothing comes before the save, which
+	// cannot be stopped (a wake asked for from here on waits for it, and is said so).
+	g.sleeping = &SleepProgress{Began: began.UnixMilli(), By: by, Reason: reason, Step: "saving", StepBegan: began.UnixMilli()}
 	if g.lastStop != nil && g.lastStop.Mode == string(config.SleepStateful) {
 		g.sleeping.ExpectMs = g.lastStop.Ms
 	}
@@ -67,6 +69,8 @@ func (g *Gateway) sleep(reason, by string, maintain, force bool) <-chan struct{}
 	idleBefore := g.idle
 	g.idle = nil
 	g.wantedBack.Store(nil)
+	g.offCalled, g.keptAwake = false, nil
+	g.warning.Store(nil) // its minute has passed: the sleep is what every surface shows now
 	g.sleepByOwner.Store(by != "")
 	g.sleepBegan.Store(began.UnixMilli())
 	g.carriedBytes.Add(g.minuteBytes.Swap(0))
@@ -78,21 +82,34 @@ func (g *Gateway) sleep(reason, by string, maintain, force bool) <-chan struct{}
 		defer g.operations.Done()
 		defer g.sleepBegan.Store(0)
 		ctx := context.Background()
+		calledOff := func() bool {
+			g.mu.Lock()
+			defer g.mu.Unlock()
+			return g.endIfCalledOff(done)
+		}
 		if maintain && !g.maintainFirst(ctx, done) {
 			return // the owner arrived
 		}
-		if !g.roomToSleep(ctx, client, s, done) {
-			return // the pool has no room for the VM's memory
+		if calledOff() || !g.roomToSleep(ctx, client, s, done) {
+			return // called off by the owner, or the pool has no room for the VM's memory
 		}
-		if maintain && !g.stillIdle(ctx, done, by != "", force) {
+		if calledOff() || maintain && !g.stillIdle(ctx, done, by != "", force) {
 			return // something runs, or the owner is back
 		}
 		started := g.now()
-		g.update(func() {
-			if g.sleeping != nil {
-				g.sleeping.Step, g.sleeping.StepBegan = "saving", started.UnixMilli()
-			}
-		})
+		g.mu.Lock()
+		if g.endIfCalledOff(done) {
+			g.mu.Unlock()
+			return
+		}
+		// From here the save cannot be stopped: the owner's activity wakes the VM as soon as it ends.
+		if g.sleeping != nil {
+			g.sleeping.Step, g.sleeping.StepBegan = "saving", started.UnixMilli()
+		}
+		told, step := g.savingBegins()
+		g.publishLocked()
+		g.mu.Unlock()
+		g.tellTerminals(told, step) // waited for: the terminals hear it before the VM freezes
 		timeout := int(g.t.StopTimeout.Seconds())
 		mode := string(s.host.Sleep.Mode)
 		g.log.Info("sleep: stopping the VM", "reason", reason, "mode", mode)
@@ -220,6 +237,10 @@ func (g *Gateway) maintainFirst(ctx context.Context, done chan struct{}) bool {
 	close(g.maintainDone)
 	g.maintainDone = nil
 	g.maintenance = &maintenanceRun{at: g.now(), err: err, report: report}
+	if g.offCalled {
+		g.endIfCalledOff(done) // the owner came back during it: called off then, at once
+		return false
+	}
 	if g.wakeDone == nil {
 		g.phase = PhaseStopping
 		if g.sleeping != nil {
@@ -353,8 +374,9 @@ func (g *Gateway) poll(ctx context.Context) {
 		return
 	}
 	running := instance.Status == "Running"
-	busy := false
+	busy, maintaining := false, false
 	g.update(func() {
+		maintaining = g.phase == PhaseMaintaining
 		g.incusOKAt, g.incusErr = g.now(), ""
 		// A wake or stop in progress owns the VM state, and one that began or ended since
 		// Incus was asked has made the answer old news: the next poll asks again.
@@ -393,6 +415,11 @@ func (g *Gateway) poll(ctx context.Context) {
 	})
 	if !busy {
 		g.watchPool(ctx, client, s, instance)
+	}
+	if maintaining && running {
+		// The maintenance before a sleep is the VM idle: an agent that begins calls it off at
+		// once (5AQ of QA pass 5), seen here as well as from its poke.
+		g.askBusy(ctx)
 	}
 	if busy || !running {
 		return
@@ -433,6 +460,26 @@ func (g *Gateway) poll(ctx context.Context) {
 		// A sleep that would not fit in the storage pool is not tried: the pool is looked at
 		// again every Timings.PoolPoll, and the VM sleeps once there is room.
 		due := s.host.Sleep.Mode != config.SleepOff && idle >= s.idle && now.Sub(g.upSince) >= s.minUp
+		// A minute before, every terminal and the page are told, and any activity keeps it
+		// awake (5AQ of QA pass 5); the sleep waits for that minute to pass.
+		near := s.host.Sleep.Mode != config.SleepOff && !g.pool.blocked() && now.Add(g.t.Warn).Sub(g.upSince) >= s.minUp
+		switch {
+		case g.warning.Load() != nil && (!near || idle < s.idle-g.t.Warn):
+			why := "the owner is active"
+			switch {
+			case g.pool.blocked():
+				why = "the sleep is not tried: " + g.pool.problem()
+			case s.host.Sleep.Mode == config.SleepOff:
+				why = "sleep was turned off"
+			case len(report.VMBusy) > 0:
+				why = "in the VM: " + strings.Join(report.VMBusy, ", ")
+			case g.lastCause() != nil:
+				why = g.lastCause().Detail
+			}
+			g.keepAwake(why)
+		case near:
+			due = g.warnOrSleep(now, idle, s.idle, due)
+		}
 		sleep = due && !g.pool.blocked()
 		if refused := ""; due && !sleep {
 			refused = g.pool.problem()

@@ -33,7 +33,8 @@ func (g *Gateway) status() Status {
 		seen := *d
 		status.VMDisk = &seen
 	}
-	if p := g.sleeping; p != nil {
+	status.Lifecycle, status.Warning, status.KeptAwake = g.lifeWord(), g.warning.Load(), g.keptAwake
+	if p := g.sleeping; p != nil && !g.offCalled {
 		progress := *p
 		if back := g.wantedBack.Load(); back != nil {
 			progress.WakesAfter = *back
@@ -249,6 +250,10 @@ func (s Status) forAnyone() Status {
 	// it waited 14 minutes for a refusal it never saw).
 	if s.SleepAsked != nil {
 		s.SleepAsked = &SleepAnswer{At: s.SleepAsked.At, State: s.SleepAsked.State}
+	}
+	// That it was kept awake stays, without what did it (a device, a program).
+	if s.KeptAwake != nil {
+		s.KeptAwake = &KeptAwake{At: s.KeptAwake.At, Text: keptText("you came back")}
 	}
 	return s
 }

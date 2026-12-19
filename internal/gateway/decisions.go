@@ -21,6 +21,7 @@ const (
 	ActivitySSHVM     = "ssh-vm"     // typing in a terminal of the VM over the gateway's SSH
 	ActivityVMProgram = "vm-program" // something that runs in the VM, as `devbox busy` says
 	ActivityWake      = "wake"       // a wake, which gives the VM a whole idle period
+	ActivityKept      = "kept-awake" // a warning that was cancelled, or a sleep called off before its save: a whole idle period
 )
 
 // ActivityCause is the last thing that restarted the idle countdown.
@@ -42,6 +43,9 @@ const (
 	DecisionMaintain  = "maintain"   // the maintenance before a sleep
 	DecisionStarted   = "started"    // the VM was found running without the gateway starting it
 	DecisionStopped   = "stopped"    // a program a closed terminal left was stopped
+	DecisionWarned    = "warned"     // an idle sleep was said a minute before, on every terminal and the page
+	DecisionKeptAwake = "kept-awake" // activity cancelled that warning
+	DecisionCut       = "cut"        // an agent at work when the memory began to be saved
 )
 
 // Decision is one entry of the history. An idle check that finds what the one before found is
@@ -101,6 +105,15 @@ func (g *Gateway) markActivity(kind, detail string) {
 	// activity around a sleep they asked for (typing `devbox sleep`) does not: only a wake does.
 	if kind != ActivityWake && g.sleepBegan.Load() != 0 && !g.sleepByOwner.Load() {
 		g.wantedBack.CompareAndSwap(nil, &detail)
+	}
+	// Before the save, it keeps the VM awake at once: a warning ends, a sleep is called off
+	// (5AQ). Its caller may hold mu, so on a goroutine of its own.
+	if kind != ActivityWake && (g.warning.Load() != nil || g.sleepBegan.Load() != 0) {
+		g.operations.Add(1)
+		go func() {
+			defer g.operations.Done()
+			g.ownerActive(detail)
+		}()
 	}
 }
 
@@ -313,6 +326,10 @@ func (g *Gateway) askedToSleep(request SleepRequest, fromVM bool) {
 	}
 	g.sleepAsked = ask
 	switch {
+	case g.stopDone != nil:
+		// A sleep that was called off a moment ago still ends (its maintenance runs on in the VM).
+		refuse("a sleep that was just called off is still ending: ask again in a moment")
+		return
 	case g.vm != VMRunning:
 		refuse("the VM is not awake")
 		return

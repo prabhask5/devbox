@@ -61,6 +61,15 @@ func (g *Gateway) RequestWake(reason, cause string) <-chan struct{} {
 	if g.wakeDone != nil {
 		return g.wakeDone
 	}
+	// Before its save a sleep is called off at once, maintenance included; during the save, the
+	// wake that follows it is what every surface says from now (5AQ and 5AK of QA pass 5).
+	if g.callOff("a wake was asked for: " + cause) {
+		return closedChan
+	}
+	if g.sleeping != nil && g.sleeping.Step == "saving" {
+		g.wantedBack.CompareAndSwap(nil, &cause)
+		g.publishLocked()
+	}
 	if g.settings() == nil || g.vm == VMRunning && g.phase == PhaseIdle && !g.codeOKAt.IsZero() {
 		return closedChan
 	}
