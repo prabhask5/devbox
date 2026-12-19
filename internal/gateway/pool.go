@@ -160,6 +160,7 @@ func (g *Gateway) roomToSleep(ctx context.Context, client *incus.Client, s *sett
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	g.log.Warn("sleep: called off", "why", g.pool.problem())
+	g.decide(DecisionRefused, "the sleep was called off before the save: "+g.pool.problem())
 	g.answerAsk("refused", g.pool.problem())
 	g.phase, g.stopDone, g.sleeping = PhaseIdle, nil, nil
 	g.transitions++

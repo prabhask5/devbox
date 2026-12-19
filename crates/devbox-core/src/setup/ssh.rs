@@ -97,6 +97,48 @@ pub struct SshStatusReport {
     /// What to type into the Rex app, for people: [`crate::render::rex_entries`].
     #[serde(skip)]
     pub rex: String,
+    /// Each key a device offered and never signed with, the last time, newest first (5AO of QA
+    /// pass 5); empty when none has, or the gateway does not say.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub unsigned: Vec<Unsigned>,
+    /// The host's time zone, which those times are shown in; not in `--json`.
+    #[serde(skip)]
+    pub zone: crate::zone::Zone,
+}
+
+/// A key the gateway accepted from a device that then never signed with it: the device's SSH
+/// agent offered the public half without the private one.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, serde::Deserialize)]
+pub struct Unsigned {
+    /// The device it was paired under.
+    pub name: String,
+    /// Its fingerprint.
+    pub fingerprint: String,
+    /// The address it came from.
+    pub from: String,
+    /// When (Unix ms).
+    pub at: i64,
+}
+
+impl Unsigned {
+    /// "the key laptop was offered from 198.51.100.7 at 21:58 EST and never signed with: the
+    /// agent has no key for this (its SSH agent may not hold the private key)".
+    #[must_use]
+    pub fn sentence(&self, zone: &crate::zone::Zone) -> String {
+        format!(
+            "the key {} was offered from {} at {} and never signed with: the agent has no key for this (its SSH agent holds the public half only; on a Mac, `ssh-add -l` says what it holds)",
+            self.name,
+            self.from,
+            zone.clock(self.at / 1000)
+        )
+    }
+}
+
+/// The keys a device offered and never signed with, in a `/__devbox/status`; empty when it says
+/// nothing of them.
+#[must_use]
+pub fn unsigned_in(status: &Value) -> Vec<Unsigned> {
+    serde_json::from_value(status["ssh"]["unsigned"].clone()).unwrap_or_default()
 }
 
 struct Line {
@@ -684,8 +726,14 @@ pub fn status(system: &dyn System, options: &SshOptions) -> Result<SshStatusRepo
         .as_deref()
         .map(|user| crate::render::rex_entries(&config, &host, user))
         .unwrap_or_default();
+    let unsigned = existing_config(system, paths)
+        .and_then(|config| super::inspect::gateway_status(system, &config))
+        .map(|status| unsigned_in(&status))
+        .unwrap_or_default();
     Ok(SshStatusReport {
         v: 1,
+        unsigned,
+        zone: crate::zone::Zone::load(system),
         host,
         host_key,
         vm_accepts_gateway: upstream.is_some()
@@ -931,6 +979,9 @@ pub(crate) fn render_status(report: &SshStatusReport) -> String {
         ),
         report.paired
     );
+    for unsigned in &report.unsigned {
+        let _ = writeln!(out, "  Not signed   {}", unsigned.sentence(&report.zone));
+    }
     out.push_str(&report.rex);
     out
 }
@@ -1015,7 +1066,7 @@ pub fn connect_block(name: &str, host: &str, port: u16, user: &str, host_key: &s
          \x20 echo ok\n\
          else\n\
          \x20 printf 'ssh {name} did not work: %s\\n' \"$said\" >&2\n\
-         \x20 case $said in *'Permission denied'*) echo 'This computer'\"'\"'s key is not let in yet: on the server, run `devbox ssh keys add -` and paste the line of ~/.ssh/id_ed25519.pub.' >&2 ;; esac\n\
+         \x20 case $said in *'Permission denied'*) if ! ssh-add -L >/dev/null 2>&1 && ! ls ~/.ssh/id_* >/dev/null 2>&1; then echo 'The agent has no key for this: put the key back in the agent (on a Mac, /usr/bin/ssh-add --apple-use-keychain with its file), then paste this block again.' >&2; else echo 'This computer'\"'\"'s key is not let in yet: on the server, run `devbox ssh keys add -` and paste the line of ~/.ssh/id_ed25519.pub.' >&2; fi ;; esac\n\
          \x20 exit 1\n\
          fi\n\
          DEVBOX\n"

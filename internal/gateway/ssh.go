@@ -9,6 +9,7 @@ import (
 	"io"
 	"net"
 	"path/filepath"
+	"sort"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -47,6 +48,7 @@ type sshServer struct {
 		hostKeyChanged bool
 	}
 	notified map[string]time.Time // addresses whose ban was pushed to the owner, and when
+	unsigned map[string]Unsigned  // the last time each key was accepted and never signed with, by fingerprint
 }
 
 const sshRedraw = 100 * time.Millisecond // between frames of the wake on a terminal
@@ -56,7 +58,7 @@ func newSSHServer(g *Gateway) (*sshServer, error) {
 	if err != nil {
 		return nil, err
 	}
-	server := &sshServer{g: g, keys: keys, guard: newSSHGuard(), sessions: map[*sshSession]string{}, hosts: map[*hostSession]bool{}, notified: map[string]time.Time{}}
+	server := &sshServer{g: g, keys: keys, guard: newSSHGuard(), sessions: map[*sshSession]string{}, hosts: map[*hostSession]bool{}, notified: map[string]time.Time{}, unsigned: map[string]Unsigned{}}
 	server.reloadKeys()
 	return server, nil
 }
@@ -92,7 +94,19 @@ type loginAttempt struct {
 	offered  bool   // a key
 	asked    string // "a password" or "a keyboard-interactive login", asked for instead of a key
 	accepted bool   // a key that may log in, which the client then did not prove it holds
+	key      string // the fingerprint of the last key accepted, and whether it was the host shell's
+	toHost   bool
 	refusal  string // why the first key was refused, as the log says it; the client is told it once
+}
+
+// Unsigned is a key the gateway accepted from a device that then never signed with it: its SSH
+// agent offered the public half without the private one (5AO of QA pass 5: after the Mac
+// restarted, macOS's agent had forgotten the key, and nothing in the log said so).
+type Unsigned struct {
+	Name        string `json:"name"` // the device it was paired under
+	Fingerprint string `json:"fingerprint"`
+	From        string `json:"from"`
+	At          int64  `json:"at"` // Unix ms
 }
 
 // config is the server's side of one connection, conn. tried records what the connection
@@ -122,6 +136,7 @@ func (s *sshServer) config(conn net.Conn, tried *loginAttempt) *ssh.ServerConfig
 			permissions, err := s.publicKey(meta.User(), key)
 			if err == nil {
 				tried.accepted = true
+				tried.key, tried.toHost = permissions.Extensions["fingerprint"], permissions.Extensions["to"] == "host"
 				return permissions, nil
 			}
 			if tried.refusal != "" {
@@ -216,7 +231,7 @@ func (s *sshServer) serve(ctx context.Context, conn net.Conn, source string) {
 	client, channels, requests, err := ssh.NewServerConn(conn, s.config(conn, &tried))
 	if err != nil {
 		// Not SSH, not authenticated, or too slow: nothing was woken and nothing reached.
-		s.notLoggedIn(ctx, source, &tried, err)
+		s.notLoggedIn(ctx, source, &tried, err, sameHost(conn))
 		return
 	}
 	s.guard.loggedIn(source, s.g.now())
@@ -265,15 +280,33 @@ func (s *sshServer) serve(ctx context.Context, conn net.Conn, source string) {
 
 // notLoggedIn ends a connection that did not log in: it is logged and counted, and its address
 // banned when what it and those before it did looks like an attack, unless it is the house's.
-func (s *sshServer) notLoggedIn(ctx context.Context, source string, tried *loginAttempt, err error) {
+//
+// local is a connection from this host itself: `devbox pair` and `doctor` asking about a key.
+func (s *sshServer) notLoggedIn(ctx context.Context, source string, tried *loginAttempt, err error, local bool) {
 	now := s.g.now()
 	what := attempt{reason: tried.refusal}
 	switch {
-	case tried.accepted:
+	case tried.accepted && local:
 		// A key that may log in, without the proof that the client holds it: `devbox pair` and
 		// `doctor` asking whether the gateway would let a key in. Nothing was guessed.
 		s.guard.left(source, now)
 		s.g.log.Info("ssh: a key that may log in was asked about", "from", source)
+		return
+	case tried.accepted:
+		// A device offered a key that may log in and never signed with it: its agent has the
+		// public half only. Nothing was guessed; said once for the connection (5AO).
+		s.guard.left(source, now)
+		name := s.keys.name(tried.key)
+		if tried.toHost {
+			name = s.keys.hostShell.name(tried.key)
+		}
+		if name == "" {
+			name = tried.key
+		}
+		s.g.log.Warn("ssh: the key "+name+" was accepted, but the client never signed with it (its SSH agent may not hold the private key)", "from", source, "key", tried.key)
+		s.mu.Lock()
+		s.unsigned[tried.key] = Unsigned{Name: name, Fingerprint: tried.key, From: source, At: now.UnixMilli()}
+		s.mu.Unlock()
 		return
 	case tried.offered && what.reason == "":
 		what.reason = "its key was not accepted"
@@ -520,6 +553,17 @@ func (s *sshSession) held(ctx context.Context) error {
 	s.g.mu.Unlock()
 	var pressed chan struct{}
 	if first != nil && first.hasPty() {
+		// Someone at a terminal, before the save: the sleep is called off at once (5AQ).
+		s.g.mu.Lock()
+		calledOff := s.g.callOff("`ssh devbox` from " + s.who())
+		_, back := s.g.saveLeft()
+		s.g.mu.Unlock()
+		if calledOff {
+			return nil
+		}
+		if s.g.view.Load().saving {
+			return s.heldDuringSave(ctx, first, back)
+		}
 		_, _ = io.WriteString(first.channel, sshAsleep)
 		pressed = make(chan struct{})
 		go func() {
@@ -542,6 +586,32 @@ func (s *sshSession) held(ctx context.Context) error {
 			return ctx.Err()
 		case <-time.After(s.g.t.Probe * 4):
 		}
+	}
+}
+
+// heldDuringSave tells a terminal that logs in while the memory is being saved that this cannot
+// be stopped, and an Enter at once that it wakes as soon as the save ends (5AK of QA pass 5:
+// nothing showed for the whole save).
+func (s *sshSession) heldDuringSave(ctx context.Context, first *waitingChannel, back time.Duration) error {
+	_, _ = io.WriteString(first.channel, savingText(back)+".\r\nPress Enter to wake it as soon as the save ends, or close this.\r\n")
+	pressed := make(chan struct{})
+	go func() {
+		key := make([]byte, 1)
+		if n, _ := first.channel.Read(key); n > 0 {
+			close(pressed)
+		}
+	}()
+	select {
+	case <-pressed:
+		s.g.mu.Lock()
+		left, _ := s.g.saveLeft()
+		s.g.mu.Unlock()
+		_, _ = io.WriteString(first.channel, strings.ToUpper(wakeAfterText(left)[:1])+wakeAfterText(left)[1:]+".\r\n")
+		return nil
+	case <-s.gone:
+		return errors.New("the client left")
+	case <-ctx.Done():
+		return ctx.Err()
 	}
 }
 
@@ -742,6 +812,8 @@ func (s *sshSession) wait(ctx context.Context) error {
 			}
 			return errors.New(failure)
 		case answers:
+			// The screen has ended with its Ready line (view.Ready): only then is the
+			// session the VM's.
 			return nil
 		}
 		select {
@@ -811,6 +883,15 @@ func (s *sshSession) view(started time.Time, sshSince *time.Time, answers bool) 
 	switch timing := wake.Phases.Start; {
 	case timing == nil:
 		view.VM = bootPhase{State: phaseActive, Elapsed: now.Sub(requested), ETA: estimate}
+	case timing.End == nil && answers:
+		// Its SSH answers before the start phase ends, which sets the VM's clock over that SSH
+		// (5AG): the VM is up. The screen ends with its Ready line before the session is the VM's
+		// (5AT of QA pass 5: the login banner ran into a VM line still drawn as under way).
+		view.VM = bootPhase{State: phaseDone, Elapsed: now.Sub(time.UnixMilli(int64(timing.Start)))}
+		view.Waited = max(0, time.UnixMilli(int64(timing.Start)).Sub(requested))
+		if sshSince.IsZero() {
+			*sshSince = now
+		}
 	case timing.End == nil:
 		elapsed := now.Sub(time.UnixMilli(int64(timing.Start)))
 		view.VM = bootPhase{State: phaseActive, Elapsed: elapsed, ETA: max(0, estimate-elapsed)}
@@ -1068,6 +1149,9 @@ func activityOf(channelType string) activity {
 func pipe(g *Gateway, client ssh.Channel, clientRequests <-chan *ssh.Request, vm ssh.Channel, vmRequests <-chan *ssh.Request, kind activity, pty bool, who string) {
 	terminal := &atomic.Bool{}
 	terminal.Store(pty)
+	if pty && kind == terminalInput {
+		g.personAtTerminal(who)
+	}
 	var toVM io.Writer = vm
 	if kind != notActivity {
 		toVM = counted{to: vm, g: g, kind: kind, terminal: terminal, who: who}
@@ -1121,6 +1205,9 @@ func pipe(g *Gateway, client ssh.Channel, clientRequests <-chan *ssh.Request, vm
 	go func() {
 		for request := range clientRequests {
 			if request.Type == "pty-req" {
+				if kind == terminalInput && !terminal.Swap(true) {
+					g.personAtTerminal(who)
+				}
 				terminal.Store(true)
 			}
 			order.Lock()
@@ -1235,6 +1322,31 @@ func hostOf(host *string) string {
 		return ""
 	}
 	return *host
+}
+
+// sameHost reports whether conn comes from this host itself: from the address it reached, or the
+// loopback.
+func sameHost(conn net.Conn) bool {
+	remote, _, err := net.SplitHostPort(conn.RemoteAddr().String())
+	if err != nil {
+		return false
+	}
+	local, _, err := net.SplitHostPort(conn.LocalAddr().String())
+	ip := net.ParseIP(remote)
+	return ip != nil && (ip.IsLoopback() || err == nil && ip.Equal(net.ParseIP(local)))
+}
+
+// unsignedKeys is the last time each key was accepted from a device that never signed with it,
+// newest first.
+func (s *sshServer) unsignedKeys() []Unsigned {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	list := make([]Unsigned, 0, len(s.unsigned))
+	for _, u := range s.unsigned {
+		list = append(list, u)
+	}
+	sort.Slice(list, func(i, j int) bool { return list[i].At > list[j].At })
+	return list
 }
 
 // fromInternet reports whether addr is a public address: not the loopback, not a private or

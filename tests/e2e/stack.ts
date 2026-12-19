@@ -5,9 +5,14 @@ const CONTROL = "http://127.0.0.1:47100";
 export const CODE = "https://127.0.0.1:47101";
 export const WAKE_PASSWORD = "FAKE-password";
 
-/** Back to "asleep with saved memory, every service fine" behind a gateway that remembers nothing. */
-export async function reset(request: APIRequestContext): Promise<void> {
-  const response = await request.post(`${CONTROL}/reset`);
+/**
+ * Back to "asleep with saved memory, every service fine" behind a gateway that remembers nothing.
+ * `warn` is how long before an idle sleep its warning is given: none unless a test asks.
+ */
+export async function reset(request: APIRequestContext, warn?: string): Promise<void> {
+  const response = await request.post(`${CONTROL}/reset`, {
+    params: warn ? { warn } : {},
+  });
   if (!response.ok()) throw new Error(`reset: ${await response.text()}`);
 }
 
@@ -33,7 +38,9 @@ export async function incus(request: APIRequestContext): Promise<IncusState> {
 
 /** Plays `devbox pair`: a pairing link with this token, for a key named `name`. */
 export async function pair(request: APIRequestContext, token: string, name: string): Promise<void> {
-  const response = await request.post(`${CONTROL}/pair`, { params: { token, name } });
+  const response = await request.post(`${CONTROL}/pair`, {
+    params: { token, name },
+  });
   if (!response.ok()) throw new Error(`pair: ${await response.text()}`);
 }
 
@@ -63,10 +70,12 @@ export async function gatewayStatus(
 }
 
 /** `/__devbox/status` as the owner sees it, read by the harness with a wake cookie of its own. */
-export async function ownerStatus(
-  request: APIRequestContext,
-): Promise<{ idle?: { lastActivity?: { at: number; kind: string; detail: string } } }> {
+export async function ownerStatus(request: APIRequestContext): Promise<{
+  lifecycle?: string;
+  idle?: { lastActivity?: { at: number; kind: string; detail: string } };
+}> {
   return (await (await request.get(`${CONTROL}/owner-status`)).json()) as {
+    lifecycle?: string;
     idle?: { lastActivity?: { at: number; kind: string; detail: string } };
   };
 }

@@ -430,7 +430,7 @@ fn a_sleep_under_way_is_said_with_its_step_by_status_and_awake() {
     let status = run(&["devbox", "status"]);
     assert!(
         status.contains(
-            "\n  Awake       going to sleep now: saving its memory, 40s of about 1m 30s\n"
+            "\n  Awake       going to sleep now: saving its memory, 40s of about 1m 30s; this can't be stopped\n"
         ),
         "{status}"
     );
@@ -440,14 +440,240 @@ fn a_sleep_under_way_is_said_with_its_step_by_status_and_awake() {
         json!({"step": "saving", "stepBegan": now - 100_000, "expectMs": 90_000});
     let status = run(&["devbox", "status"]);
     assert!(
-        status.contains("going to sleep now: saving its memory, 1m 40s: a few more seconds\n"),
+        status.contains(
+            "going to sleep now: saving its memory, 1m 40s: a few more seconds; this can't be stopped\n"
+        ),
         "{status}"
     );
 
     *step.lock().unwrap() = json!({"step": "maintenance", "stepBegan": now - 65_000});
     let status = run(&["devbox", "status"]);
     assert!(
-        status.contains("going to sleep now: its maintenance first, 1m 05s so far\n"),
+        status.contains(
+            "going to sleep now: its maintenance first, 1m 05s so far; anything you do calls it off\n"
+        ),
         "{status}"
     );
+}
+
+/// 5AQ of QA pass 5: the warning is a state that `status` and `status --why` say, with its seconds
+/// left; the save says that it cannot be stopped and, once the owner asked, that the VM wakes as
+/// soon as it ends; and a warning that was cancelled says what kept it awake, for ten minutes.
+#[test]
+fn the_warning_the_save_and_kept_awake_are_said_by_status_and_why() {
+    let system = set_up();
+    let now = i64::try_from(NOW).unwrap() * 1000;
+    let said = Arc::new(Mutex::new(json!({})));
+    {
+        let said = Arc::clone(&said);
+        system.program("curl", move |command| {
+            let url = command.args.last().map_or("", String::as_str);
+            if !url.ends_with("/__devbox/status") {
+                return None;
+            }
+            let mut status = json!({"v": 1, "version": "3f9c2d1", "phase": "idle", "vm": "running", "state": "awake", "serverNow": now,
+                "idle": {"limitMs": 300_000, "idleMs": 258_000, "sleepsAt": now + 42_000, "vmBusy": []}});
+            for (key, value) in said.lock().unwrap().as_object().unwrap() {
+                status[key] = value.clone();
+            }
+            printed(&status.to_string())
+        });
+    }
+    let run = |args: &[&str]| {
+        let (mut out, mut err) = (Vec::new(), Vec::new());
+        let _ = devbox_cli::run_on(&system, args.iter().copied(), &mut out, &mut err);
+        String::from_utf8(out).unwrap()
+    };
+    let both = |line: &str| {
+        let status = run(&["devbox", "status"]);
+        assert!(status.contains(&format!("\n  Awake       {line}\n")), "{line}\n{status}");
+        let why = run(&["devbox", "status", "--why"]);
+        let now = line
+            .strip_prefix("sleeps")
+            .map_or(line.to_owned(), |rest| format!("awake, sleeps{rest}"));
+        assert!(why.starts_with(&format!("Now: {now}\n")), "{now}\n{why}");
+    };
+
+    *said.lock().unwrap() = json!({"lifecycle": "warning", "warning": {"began": now - 18_000, "sleepsAt": now + 42_000, "reason": "idle 5m",
+        "text": "devbox goes to sleep in 60s (idle 5m): press any key to keep it awake"}});
+    both(
+        "warning: goes to sleep in 42s (idle 5m) unless you do something: a key in any terminal or the editor keeps it awake",
+    );
+    let json: Value = serde_json::from_str(&run(&["devbox", "status", "--json"])).unwrap();
+    assert_eq!(json["gateway"]["lifecycle"], "warning", "{json}");
+    assert_eq!(json["awake"]["goingToSleep"], false, "{json}");
+
+    *said.lock().unwrap() = json!({"lifecycle": "saving", "phase": "stopping",
+        "sleeping": {"step": "saving", "stepBegan": now - 40_000, "expectMs": 90_000, "wakesAfter": "the boot screen's button"}});
+    both(
+        "going to sleep now: saving its memory, 40s of about 1m 30s; this can't be stopped: waking as soon as the save ends (the boot screen's button)",
+    );
+
+    *said.lock().unwrap() = json!({"lifecycle": "last look", "phase": "stopping", "sleeping": {"step": "looking", "stepBegan": now - 1_000}});
+    both("going to sleep now: a last look at what runs; anything you do calls it off");
+
+    // Kept awake nine minutes ago is still said; eleven minutes ago is not.
+    for (ago, shown) in [(9, true), (11, false)] {
+        *said.lock().unwrap() = json!({"lifecycle": "counting down",
+            "keptAwake": {"at": now - ago * 60_000, "why": "typing in a terminal of the VM (laptop)", "text": "devbox was kept awake: typing in a terminal of the VM (laptop)"}});
+        let status = run(&["devbox", "status"]);
+        let kept = status.contains("(kept awake at ")
+            && status.contains(": typing in a terminal of the VM (laptop))");
+        assert_eq!(kept, shown, "{ago} min ago:\n{status}");
+        let why = run(&["devbox", "status", "--why"]);
+        assert_eq!(why.lines().next().unwrap().contains("(kept awake at "), shown, "{why}");
+    }
+}
+
+/// A terminal nobody is at: a pipe, or `</dev/null`.
+struct Nobody;
+
+impl devbox_core::talk::Terminal for Nobody {
+    fn ask(&self, _: &str, _: Duration) -> std::io::Result<Option<String>> {
+        Ok(None)
+    }
+
+    fn ask_secret(&self, _: &str, _: Duration) -> std::io::Result<Option<String>> {
+        Ok(None)
+    }
+}
+
+/// A gateway that answers each request it reads with `says` (its `sleepAsked`, the request's `at`
+/// put in), or with nothing at all when `says` is null; `idle` is what it says runs. Returns the
+/// requests it read.
+fn gateway_says(system: &FakeSystem, idle: Value, says: Value) -> Arc<Mutex<Vec<Value>>> {
+    let read = Arc::new(Mutex::new(Vec::<Value>::new()));
+    {
+        let read = Arc::clone(&read);
+        system.program("curl", move |command| {
+            let url = command.args.last().map_or("", String::as_str);
+            if !url.contains("/__devbox/status") {
+                return None;
+            }
+            let mut status = json!({"v": 1, "version": "2.32.0", "phase": "idle", "vm": "running", "state": "awake", "idle": idle});
+            if let (Some(request), false) = (read.lock().unwrap().last(), says.is_null()) {
+                let mut asked = says.clone();
+                asked["at"] = request["at"].clone();
+                status["sleepAsked"] = asked;
+            }
+            printed(&status.to_string())
+        });
+    }
+    {
+        let read = Arc::clone(&read);
+        system.meanwhile(move |system| {
+            let Some(text) = system.text("/etc/devbox/sleep-request.json") else { return };
+            let request: Value = serde_json::from_str(&text).unwrap();
+            let mut read = read.lock().unwrap();
+            if read.last() != Some(&request) {
+                read.push(request);
+            }
+        });
+    }
+    read
+}
+
+/// Seconds the command took on the fake clock.
+fn took(system: &FakeSystem) -> u64 {
+    use devbox_core::system::System as _;
+    system.monotonic().as_secs() - NOW
+}
+
+/// 5AU: `moi devbox sleep --if-idle` waited 14 minutes for a refusal the gateway had made, because
+/// the status it was given (the gateway's public one) left the answer out. The public status now
+/// keeps the answer's state without its why, and the refusal is printed within the deadline.
+#[test]
+fn a_refusal_for_if_idle_reaches_the_command_within_its_deadline() {
+    let system = set_up();
+    // what runs began after the gateway's last check: the look finds nothing, the gateway refuses
+    gateway_says(&system, idle_with(&[], &json!([])), json!({"state": "refused"}));
+    let started = took(&system);
+    let (code, out, _) = sleep(&system, SleepAsked { if_idle: true, yes: false }, "");
+    assert_eq!(code, commands::EXIT_NOT_ASLEEP, "{out}");
+    assert!(out.contains("✗ The VM did not go to sleep: the gateway did not say why to this host: `devbox status --why` on the server says."), "{out}");
+    assert!(
+        took(&system) - started <= devbox_core::setup::sleep::TAKEN_WITHIN_SECS,
+        "took {}s",
+        took(&system) - started
+    );
+}
+
+/// 5AU: an answer in a form the command does not read fails at once, naming both versions.
+#[test]
+fn an_answer_in_an_unknown_form_fails_at_once_with_both_versions() {
+    let system = set_up();
+    gateway_says(&system, idle_with(&[], &json!([])), json!({"state": "postponed"}));
+    let front = Front { system: &system, program: "moi devbox", terminal: &Nobody };
+    let mut out = Vec::new();
+    let started = took(&system);
+    let error =
+        commands::sleep(&front, SleepAsked { if_idle: true, yes: false }, &mut out).unwrap_err();
+    let error = format!("{error}");
+    assert!(
+        error.contains(&format!(
+            "the gateway answered \"postponed\", which this command does not read: the gateway is devbox 2.32.0, this moi carries devbox {}: update moi",
+            devbox_core::CORE_VERSION
+        )),
+        "{error}"
+    );
+    assert!(took(&system) - started <= 2, "not at once: {}s", took(&system) - started);
+}
+
+/// 5AU: a gateway that never takes the request (an older one, or one that cannot read the file)
+/// is said at the deadline, in seconds, with both versions.
+#[test]
+fn no_answer_at_all_fails_at_the_deadline() {
+    let system = set_up();
+    let read = gateway_says(&system, idle_with(&[], &json!([])), Value::Null);
+    let front = Front { system: &system, program: "moi devbox", terminal: &Nobody };
+    let mut out = Vec::new();
+    let started = took(&system);
+    let error =
+        commands::sleep(&front, SleepAsked { if_idle: true, yes: false }, &mut out).unwrap_err();
+    let error = format!("{error}");
+    assert!(error.contains("the gateway did not take the request in 15 s, and the VM was not put to sleep. the gateway is devbox 2.32.0"), "{error}");
+    assert_eq!(took(&system) - started, devbox_core::setup::sleep::TAKEN_WITHIN_SECS);
+    assert_eq!(read.lock().unwrap().len(), 1);
+}
+
+/// 5AU: without a terminal, a sleep that would need a yes is refused at once, saying why; and
+/// one whose look found nothing is asked for only if nothing runs, so that what began since is
+/// refused by the gateway, by name, never slept on.
+#[test]
+fn without_a_terminal_a_sleep_that_needs_a_yes_is_refused_at_once() {
+    let system = set_up();
+    let read = gateway_says(
+        &system,
+        idle_with(&["sleep on pts/0"], &json!([])),
+        json!({"state": "asleep"}),
+    );
+    let front = Front { system: &system, program: "moi devbox", terminal: &Nobody };
+    let mut out = Vec::new();
+    let started = took(&system);
+    let done = commands::sleep(&front, SleepAsked::default(), &mut out).unwrap();
+    let out = String::from_utf8(out).unwrap();
+    assert_eq!(done.code, commands::EXIT_NOT_ASLEEP, "{out}");
+    assert!(out.contains("Not asleep: sleep on pts/0 keeps the VM awake, and without a terminal nobody can say to sleep anyway (`--yes` does). Nothing was changed."), "{out}");
+    assert!(read.lock().unwrap().is_empty(), "nothing is asked for");
+    assert!(took(&system) - started <= 1);
+
+    let system = set_up();
+    let read = gateway_says(
+        &system,
+        idle_with(&[], &json!([])),
+        json!({"state": "refused", "why": "running: sleep on pts/0"}),
+    );
+    let front = Front { system: &system, program: "moi devbox", terminal: &Nobody };
+    let mut out = Vec::new();
+    let done = commands::sleep(&front, SleepAsked::default(), &mut out).unwrap();
+    let out = String::from_utf8(out).unwrap();
+    assert_eq!(done.code, commands::EXIT_NOT_ASLEEP, "{out}");
+    assert!(out.contains("✗ The VM did not go to sleep: running: sleep on pts/0."), "{out}");
+    let request = read.lock().unwrap()[0].clone();
+    assert_eq!(
+        (request["if_idle"].clone(), request["force"].clone()),
+        (json!(true), json!(false)),
+        "{request}"
+    );
+    assert_eq!(request["by"], json!(format!("moi (devbox-core {})", devbox_core::CORE_VERSION)));
 }

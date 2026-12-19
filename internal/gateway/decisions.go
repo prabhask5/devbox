@@ -21,6 +21,7 @@ const (
 	ActivitySSHVM     = "ssh-vm"     // typing in a terminal of the VM over the gateway's SSH
 	ActivityVMProgram = "vm-program" // something that runs in the VM, as `devbox busy` says
 	ActivityWake      = "wake"       // a wake, which gives the VM a whole idle period
+	ActivityKept      = "kept-awake" // a warning that was cancelled, or a sleep called off before its save: a whole idle period
 )
 
 // ActivityCause is the last thing that restarted the idle countdown.
@@ -42,6 +43,9 @@ const (
 	DecisionMaintain  = "maintain"   // the maintenance before a sleep
 	DecisionStarted   = "started"    // the VM was found running without the gateway starting it
 	DecisionStopped   = "stopped"    // a program a closed terminal left was stopped
+	DecisionWarned    = "warned"     // an idle sleep was said a minute before, on every terminal and the page
+	DecisionKeptAwake = "kept-awake" // activity cancelled that warning
+	DecisionCut       = "cut"        // an agent at work when the memory began to be saved
 )
 
 // Decision is one entry of the history. An idle check that finds what the one before found is
@@ -101,6 +105,15 @@ func (g *Gateway) markActivity(kind, detail string) {
 	// activity around a sleep they asked for (typing `devbox sleep`) does not: only a wake does.
 	if kind != ActivityWake && g.sleepBegan.Load() != 0 && !g.sleepByOwner.Load() {
 		g.wantedBack.CompareAndSwap(nil, &detail)
+	}
+	// Before the save, it keeps the VM awake at once: a warning ends, a sleep is called off
+	// (5AQ). Its caller may hold mu, so on a goroutine of its own.
+	if kind != ActivityWake && (g.warning.Load() != nil || g.sleepBegan.Load() != 0) {
+		g.operations.Add(1)
+		go func() {
+			defer g.operations.Done()
+			g.ownerActive(detail)
+		}()
 	}
 }
 
@@ -238,11 +251,15 @@ const SleepRequestFile = "sleep-request.json"
 // whatever runs (the owner was told what and said so), IfIdle only when nothing would stop an
 // idle sleep.
 type SleepRequest struct {
-	At     int64 `json:"at"`
-	Force  bool  `json:"force"`
-	IfIdle bool  `json:"if_idle"`
-	V      int   `json:"v"`
+	At     int64  `json:"at"`
+	Force  bool   `json:"force"`
+	IfIdle bool   `json:"if_idle"`
+	V      int    `json:"v"`
+	By     string `json:"by,omitempty"` // the command that asked: "moi (devbox-core 0.9.17)"
 }
+
+// SleepRequestVersion is the one version of sleep-request.json this gateway reads.
+const SleepRequestVersion = 1
 
 // sleepAsk is the sleep asked for last, and what became of it.
 type sleepAsk struct {
@@ -309,6 +326,10 @@ func (g *Gateway) askedToSleep(request SleepRequest, fromVM bool) {
 	}
 	g.sleepAsked = ask
 	switch {
+	case g.stopDone != nil:
+		// A sleep that was called off a moment ago still ends (its maintenance runs on in the VM).
+		refuse("a sleep that was just called off is still ending: ask again in a moment")
+		return
 	case g.vm != VMRunning:
 		refuse("the VM is not awake")
 		return
@@ -424,7 +445,7 @@ func (g *Gateway) readSleepRequest() {
 		return
 	}
 	var request SleepRequest
-	if json.Unmarshal(data, &request) != nil || request.V != 1 || request.At == 0 {
+	if json.Unmarshal(data, &request) != nil || request.At == 0 {
 		return
 	}
 	// A request is for now: one older than a few minutes was meant for another moment.
@@ -433,6 +454,18 @@ func (g *Gateway) readSleepRequest() {
 	}
 	g.mu.Lock()
 	seen := g.sleepAsked != nil && g.sleepAsked.at == request.At
+	if !seen && request.V != SleepRequestVersion {
+		// Refused aloud, never ignored: the command that wrote it waits for an answer (5AU).
+		by := request.By
+		if by == "" {
+			by = "the command that asked"
+		}
+		why := fmt.Sprintf("the request is version %d, which this gateway (devbox %s) does not read: update %s, or the gateway", request.V, g.opt.Version, by)
+		g.sleepAsked = &sleepAsk{at: request.At, state: "refused", why: why}
+		g.decide(DecisionRefused, "you asked for a sleep, and it was not tried: "+why)
+		g.publishLocked()
+		seen = true
+	}
 	g.mu.Unlock()
 	if !seen {
 		// Asked apart: with --if-idle it asks the VM what runs, which takes a moment.

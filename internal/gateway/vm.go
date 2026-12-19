@@ -30,6 +30,9 @@ const (
 	// `devbox sleep` in the VM what became of its request (crates/devbox-cli/src/nudge.rs).
 	vmNudge  = vmDevbox + " nudge --wait "
 	vmAnswer = vmDevbox + " nudge --answer"
+	// vmTell writes the gateway's notice, on its stdin, on every terminal in the VM: the sleep's
+	// warning, that it was kept awake, that its memory is being saved (5AQ of QA pass 5).
+	vmTell = vmDevbox + " nudge --tell"
 	// vmTighten asks the VM to hold what its sessions share to half its limits: the pool is
 	// nearly full. Its output is for the log only.
 	vmTighten = vmDevbox + " clean --auto --tight"

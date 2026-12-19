@@ -148,3 +148,32 @@ pub fn answer_of(system: &dyn System, state_dir: &Path, at: i64) -> Option<Answe
         expect_ms: answer["expect_ms"].as_u64(),
     })
 }
+
+/// `devbox nudge --tell`: the gateway's notice, on every terminal of the user in the VM (a pty
+/// under `/dev/pts` that the user owns, as the home is): Rex's terminals and `ssh devbox`'s
+/// sessions alike, which the gateway cannot write to itself, since the Rex app speaks its own
+/// protocol over its connection. One line, on a line of its own, and nothing else. Prints how many
+/// terminals were told.
+pub fn tell(system: &dyn System, home: &Path, text: &[u8], stdout: &mut dyn Write) -> ExitCode {
+    let text = String::from_utf8_lossy(text);
+    // One line of plain text: nothing the gateway sends moves the cursor or colours the screen.
+    let text: String = text.trim().chars().filter(|c| !c.is_control()).take(400).collect();
+    let mut told = 0;
+    if let (false, Ok(owner)) = (text.is_empty(), system.metadata(home)) {
+        let line = format!("\r\n\x1b[1m{text}\x1b[0m\r\n");
+        let pts = Path::new("/dev/pts");
+        for name in system.read_dir(pts).unwrap_or_default() {
+            if !name.bytes().all(|b| b.is_ascii_digit()) {
+                continue; // ptmx
+            }
+            let path = pts.join(&name);
+            if system.metadata(&path).is_ok_and(|pty| pty.uid == owner.uid)
+                && system.append(&path, line.as_bytes(), 0o620).is_ok()
+            {
+                told += 1;
+            }
+        }
+    }
+    let _ = writeln!(stdout, "{{\"told\":{told},\"v\":1}}");
+    ExitCode::SUCCESS
+}

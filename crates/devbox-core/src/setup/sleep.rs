@@ -21,9 +21,21 @@ use crate::system::System;
 /// The file the gateway reads a sleep request from, in the config directory.
 pub const REQUEST_FILE: &str = "sleep-request.json";
 
-/// How long `devbox sleep` waits for the gateway to say what became of the request: the
-/// maintenance before a sleep and saving a large memory both take minutes.
+/// How long `devbox sleep` follows a sleep the gateway took: the maintenance before a sleep and
+/// saving a large memory both take minutes.
 pub const ANSWER_WAIT_SECS: u64 = 20 * 60;
+
+/// How long the gateway has to take a request, in seconds: it reads the file every 2 s, and with
+/// `--if-idle` asks the VM what runs first. Past this the request has no answer, and `devbox
+/// sleep` says so instead of waiting (5AU of QA pass 5: it waited 14 minutes for a refusal it
+/// could not see).
+pub const TAKEN_WITHIN_SECS: u64 = 15;
+
+/// How long the gateway may stop answering while a sleep it took is under way.
+pub const SILENT_WITHIN_SECS: u64 = 30;
+
+/// The answers to a request this client reads; any other is from a gateway it does not know.
+pub const STATES: [&str; 5] = ["waiting", "sleeping", "asleep", "refused", "called-off"];
 
 /// The VM as `devbox sleep` finds it before asking for anything.
 #[derive(Clone, Debug, PartialEq)]
@@ -137,9 +149,9 @@ fn what_runs(idle: &Value, zone: &crate::zone::Zone) -> (Vec<String>, Vec<String
 /// # Errors
 ///
 /// When the request cannot be written.
-pub fn ask(system: &dyn System, paths: &Paths, if_idle: bool) -> Result<i64, SetupError> {
+pub fn ask(system: &dyn System, paths: &Paths, if_idle: bool, by: &str) -> Result<i64, SetupError> {
     let at = super::now(system).saturating_mul(1000);
-    let request = json!({"v": 1, "at": at, "force": !if_idle, "if_idle": if_idle});
+    let request = json!({"v": 1, "at": at, "force": !if_idle, "if_idle": if_idle, "by": by});
     super::ssh::write_for_gateway(system, &paths.etc.join(REQUEST_FILE), &format!("{request}\n"))?;
     Ok(at)
 }
@@ -154,6 +166,15 @@ pub enum Answer {
     Asleep,
     /// Not done, and why: refused (the pool, a wake under way) or called off.
     Not(String),
+    /// An answer this client does not read: its state, from a gateway newer or older than it.
+    Unknown(String),
+}
+
+/// The gateway's version, as its status says it ("2.33.0"), when it answers.
+#[must_use]
+pub fn gateway_version(system: &dyn System, paths: &Paths) -> Option<String> {
+    let config = existing_config(system, paths)?;
+    gateway_status(system, &config)?["version"].as_str().map(str::to_owned)
 }
 
 /// The gateway's answer to the request made at `at`; `None` while it has not read it, or does not
@@ -167,10 +188,21 @@ pub fn answer(system: &dyn System, paths: &Paths, at: i64) -> Option<Answer> {
     let asked = &status["sleepAsked"];
     let ours = asked["at"].as_i64() == Some(at);
     if ours {
-        let why = asked["why"].as_str().unwrap_or_default().to_owned();
+        // The public status (a request the gateway did not take for this host's) has no why.
+        let why = asked["why"].as_str().map_or_else(
+            || {
+                "the gateway did not say why to this host: `devbox status --why` on the server says"
+                    .to_owned()
+            },
+            str::to_owned,
+        );
         match asked["state"].as_str() {
             Some("asleep") => return Some(Answer::Asleep),
             Some("refused" | "called-off") => return Some(Answer::Not(why)),
+            Some(state) if !STATES.contains(&state) => {
+                return Some(Answer::Unknown(state.to_owned()));
+            }
+            None => return Some(Answer::Unknown(asked["state"].to_string())),
             _ => {}
         }
     }
@@ -193,6 +225,46 @@ pub fn step(status: &Value) -> Option<String> {
     let now = status["serverNow"].as_i64()?;
     let took = u64::try_from(now - sleeping["stepBegan"].as_i64().unwrap_or(now)).unwrap_or(0);
     Some(step_says(sleeping["step"].as_str()?, took, sleeping["expectMs"].as_u64()))
+}
+
+/// The sleep that is near or under way, as `status` and `--why` both say it (5AQ of QA pass 5):
+/// the warning with its seconds left, or the step, the save with "this can't be stopped" and,
+/// once the owner asked for it, the wake that follows it. `None` when neither is.
+#[must_use]
+pub fn going(status: &Value) -> Option<String> {
+    let now = status["serverNow"].as_i64()?;
+    if status["lifecycle"] == "warning" {
+        let warning = &status["warning"];
+        let left = (warning["sleepsAt"].as_i64()? - now).max(0) / 1000;
+        let reason = warning["reason"].as_str().unwrap_or("idle");
+        return Some(format!(
+            "warning: goes to sleep in {left}s ({reason}) unless you do something: a key in any terminal or the editor keeps it awake"
+        ));
+    }
+    let says = format!("going to sleep now: {}", step(status)?);
+    if status["sleeping"]["step"] != "saving" {
+        return Some(format!("{says}; anything you do calls it off"));
+    }
+    Some(match status["sleeping"]["wakesAfter"].as_str() {
+        Some(why) => {
+            format!("{says}; this can't be stopped: waking as soon as the save ends ({why})")
+        }
+        None => format!("{says}; this can't be stopped"),
+    })
+}
+
+/// When the warning or a sleep before its save was last called off by activity, and by what, in
+/// the last ten minutes: " (kept awake at 21:34 EST: typing in a terminal of the VM)".
+#[must_use]
+pub fn kept_awake(status: &Value, zone: &crate::zone::Zone) -> String {
+    let kept = &status["keptAwake"];
+    match (kept["at"].as_i64(), status["serverNow"].as_i64()) {
+        (Some(at), Some(now)) if now - at <= 10 * 60_000 => {
+            let why = kept["why"].as_str().map_or(String::new(), |why| format!(": {why}"));
+            format!(" (kept awake at {}{why})", zone.clock(at / 1000))
+        }
+        _ => String::new(),
+    }
 }
 
 /// A sleep's step as people read it, the same on the host, in the VM and in the gateway's answer:
@@ -280,15 +352,16 @@ fn now_line(gateway: Option<&Value>, never: bool, zone: &crate::zone::Zone) -> S
     let since = gateway["lastStop"]["at"]
         .as_i64()
         .map_or(String::new(), |at| format!(" since {}", zone.clock(at / 1000)));
-    if let Some(step) = step(gateway) {
-        return format!("going to sleep now: {step}");
+    if let Some(going) = going(gateway) {
+        return going;
     }
+    let kept = kept_awake(gateway, zone);
     match gateway["state"].as_str().unwrap_or_default() {
         "asleep" => format!("asleep{since}, its memory saved"),
         "stopped" => format!("stopped{since}"),
         "waking" => "waking".to_owned(),
-        _ => super::inspect::awake(&gateway["idle"], never, zone)
-            .map_or_else(|| "awake".to_owned(), |line| format!("awake, {line}")),
+        _ => super::inspect::awake(&gateway["idle"], never, zone, gateway["serverNow"].as_i64())
+            .map_or_else(|| format!("awake{kept}"), |line| format!("awake, {line}{kept}")),
     }
 }
 

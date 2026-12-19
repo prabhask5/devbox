@@ -33,7 +33,8 @@ func (g *Gateway) status() Status {
 		seen := *d
 		status.VMDisk = &seen
 	}
-	if p := g.sleeping; p != nil {
+	status.Lifecycle, status.Warning, status.KeptAwake = g.lifeWord(), g.warning.Load(), g.keptAwake
+	if p := g.sleeping; p != nil && !g.offCalled {
 		progress := *p
 		if back := g.wantedBack.Load(); back != nil {
 			progress.WakesAfter = *back
@@ -46,6 +47,9 @@ func (g *Gateway) status() Status {
 	if sshd := g.sshd.Load(); sshd != nil {
 		stats := sshd.guard.stats(g.now(), sshd.trust.isHouse, sshd.trust.inRange)
 		stats.ReachedFromOutside = sshd.outsideAt.Load()
+		if unsigned := sshd.unsignedKeys(); len(unsigned) > 0 {
+			stats.Unsigned = unsigned
+		}
 		status.SSH = &stats
 		status.HostShell = sshd.hostShellStats()
 	}
@@ -194,9 +198,14 @@ func (g *Gateway) idleNow() *Idle {
 	idle.IdleMs = int(total.Milliseconds())
 	idle.LastActivity = g.lastCause()
 	if s := g.settings(); s != nil && s.host.Sleep.Mode != config.SleepOff && len(idle.VMBusy) == 0 && idle.CheckFailedMs == 0 {
-		left := max(s.idle-total, s.minUp-now.Sub(g.upSince), 0)
+		floor := s.minUp - now.Sub(g.upSince)
+		left := max(s.idle-total, floor, 0)
 		at := int(now.Add(left).UnixMilli())
 		idle.SleepsAt = &at
+		if floor > s.idle-total && floor > 0 {
+			ms := int(s.minUp.Milliseconds())
+			idle.AfterWakeMs = &ms
+		}
 	}
 	if last := g.vmBusy.last; last != nil {
 		idle.Leftovers = last.Leftovers
@@ -231,7 +240,21 @@ func (s Status) forAnyone() Status {
 		idle.LastActivity, idle.Agents, idle.Leftovers = nil, nil, nil
 		s.Idle = &idle
 	}
-	s.SleepAsked = nil
+	if s.SSH != nil && s.SSH.Unsigned != nil {
+		ssh := *s.SSH
+		ssh.Unsigned = nil // names a device and its address
+		s.SSH = &ssh
+	}
+	// What became of a request stays, without why (it names what runs): a command on this host
+	// that the gateway does not take for this host's must still hear its answer (5AU of QA pass 5:
+	// it waited 14 minutes for a refusal it never saw).
+	if s.SleepAsked != nil {
+		s.SleepAsked = &SleepAnswer{At: s.SleepAsked.At, State: s.SleepAsked.State}
+	}
+	// That it was kept awake stays, without what did it (a device, a program).
+	if s.KeptAwake != nil {
+		s.KeptAwake = &KeptAwake{At: s.KeptAwake.At, Text: keptText("you came back")}
+	}
 	return s
 }
 

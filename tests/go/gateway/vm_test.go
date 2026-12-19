@@ -470,14 +470,20 @@ func TestAMaintenanceThatPutSomethingBackIsAHealthProblem(t *testing.T) {
 	})
 }
 
-func TestTheOwnerArrivingDuringMaintenanceWaitsForItAndCallsTheSleepOff(t *testing.T) {
+// 5AQ of QA pass 5 (the owner's decision): before its memory is saved, a sleep is called off at
+// once by the owner, the maintenance included. It used to wait for the maintenance, minutes of
+// "Finishing maintenance…" for someone who wanted the editor. The maintenance itself is never
+// interrupted: it goes on in the VM to its end, and the VM is never stopped.
+func TestTheOwnerArrivingDuringMaintenanceCallsTheSleepOffAtOnceAndNeverInterruptsIt(t *testing.T) {
 	h := start(t, withConfig("[sleep]\nidle = \"1h\"\nmin_up = \"0s\""))
 	release := make(chan struct{})
 	started := make(chan struct{})
+	ended := make(chan struct{})
 	var once sync.Once
 	h.devbox("maintain", func() (string, uint32) {
 		once.Do(func() { close(started) })
 		<-release // nothing interrupts it
+		defer close(ended)
 		return `{"ok":true,"ran":true,"rolled_back":[],"v":1}` + "\n", 0
 	})
 	h.awake()
@@ -487,27 +493,30 @@ func TestTheOwnerArrivingDuringMaintenanceWaitsForItAndCallsTheSleepOff(t *testi
 		t.Fatalf("phase during maintenance: %s", phase)
 	}
 
-	woken := h.gw.RequestWake("page load", "a test")
-	eventually(t, "the wake to wait for the maintenance", func() bool {
-		w := h.status().Wake
-		return w != nil && w.Current != nil && *w.Current == "maintenance"
-	})
-	never(t, "the wake to go on before the maintenance ends", func() bool {
-		w := h.status().Wake
-		return w == nil || w.Current == nil || *w.Current != "maintenance"
-	})
+	// At once: the wake has nothing to wait for, and the state is awake while the maintenance runs.
+	select {
+	case <-h.gw.RequestWake("page load", "a test"):
+	case <-time.After(2 * time.Second):
+		t.Fatal("the wake waited for the maintenance")
+	}
+	status := h.status()
+	if status.Phase != gateway.PhaseIdle || status.State != gateway.StateAwake || status.Sleeping != nil || status.Lifecycle != gateway.LifeCountdown {
+		t.Errorf("after the owner arrived: phase %s, state %s, lifecycle %s, sleeping %+v", status.Phase, status.State, status.Lifecycle, status.Sleeping)
+	}
+	if !hasDecision(h.decisions(), gateway.DecisionCalledOff, "sleep called off: a wake was asked for: a test") {
+		t.Errorf("the history: %+v", h.decisions())
+	}
+	select {
+	case <-ended:
+		t.Fatal("the maintenance was interrupted")
+	default:
+	}
 	close(release)
 	<-slept
-	<-woken
-	wake := h.wakeDone()
-	if !wake.Done || wake.Kind != gateway.WakeAttach || wake.Phases.Maintenance == nil || wake.Phases.Maintenance.End == nil {
-		t.Errorf("wake: %+v", wake)
-	}
-	if h.asleep() || len(h.incus.StateChanges()) != 0 {
-		t.Errorf("the VM was stopped: %v", h.incus.StateChanges())
-	}
-	if !strings.Contains(h.logs.String(), "sleep: called off, the owner arrived during the maintenance") {
-		t.Errorf("log:\n%s", h.logs.String())
+	<-ended
+	never(t, "a stop after the sleep was called off", func() bool { return h.asleep() || len(h.incus.StateChanges()) != 0 })
+	if h.status().Lifecycle != gateway.LifeCountdown {
+		t.Errorf("the lifecycle once the maintenance ended: %s", h.status().Lifecycle)
 	}
 }
 

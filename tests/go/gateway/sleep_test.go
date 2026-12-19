@@ -5,6 +5,7 @@ import (
 	"io"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -208,11 +209,15 @@ func TestAnEditorPageThroughASleepTheOwnerAskedForNeverWakesTheVM(t *testing.T) 
 		t.Errorf("the asleep page returns elsewhere:\n%s", away)
 	}
 	never(t, "a wake from the asleep page", func() bool { return h.status().Wake != nil })
-	// A person's page load after the sleep wakes it, and the history says how the browser began it.
+	// Nor does a page load after the sleep, whatever the browser says of how it began (5AR of QA
+	// pass 5): the page's button does.
 	h.get(codeHost, "/", page, owner, header("Sec-Fetch-User", "?1"), header("Sec-Fetch-Mode", "navigate"))
-	h.wakeDone()
-	if !hasDecision(h.decisions(), gateway.DecisionWake, "Sec-Fetch-User: ?1, Sec-Fetch-Mode: navigate") {
-		t.Errorf("the wake does not say how the page load began: %+v", h.decisions())
+	never(t, "a wake from a page load", func() bool { return h.status().Wake != nil || !h.asleep() })
+	if resp := h.do("POST", codeHost, "/__devbox/wake", "{}", jsonBody, owner); resp.code/100 != 2 {
+		t.Fatalf("the button's wake: %d", resp.code)
+	}
+	if wake := h.wakeDone(); !wake.Done || wake.Cause != "the boot screen's button" {
+		t.Errorf("the wake: %+v", wake)
 	}
 }
 
@@ -249,5 +254,49 @@ func TestTheVMIsToldTheSleepUnderWayWithEachLook(t *testing.T) {
 	defer mu.Unlock()
 	if strings.Contains(told[0], "--sleeping") {
 		t.Errorf("before the sleep, the VM is told of no sleep under way: %q", told[0])
+	}
+}
+
+// 5AU of QA pass 5: `moi devbox sleep --if-idle` waited 14 minutes for a refusal the gateway had
+// made, because the status it got (the public one: the gateway did not take the request for this
+// host's) left the answer out. The public status keeps what became of the request, without why,
+// which names what runs.
+func TestTheAnswerToASleepRequestIsInThePublicStatusWithoutWhy(t *testing.T) {
+	h := start(t, withTimings(func(t *gateway.Timings) { t.BusyPoll = time.Hour }))
+	var busy atomic.Pointer[string]
+	h.vmSays(&busy, nil)
+	h.awake()
+	busy.Store(busyNow(t))
+	request := gateway.SleepRequest{V: 1, At: time.Now().UnixMilli(), IfIdle: true}
+	data, _ := json.Marshal(request)
+	h.writeFile(filepath.Join(h.configDir, gateway.SleepRequestFile), string(data), 0o644)
+	eventually(t, "the refusal", func() bool {
+		a := h.status().SleepAsked
+		return a != nil && a.At == request.At && a.State == "refused"
+	})
+	var public gateway.Status
+	h.get(codeHost, "/__devbox/status", header("X-Forwarded-For", "203.0.113.9")).json(t, &public)
+	if a := public.SleepAsked; a == nil || a.At != request.At || a.State != "refused" || a.Why != "" {
+		t.Fatalf("the public status says %+v", a)
+	}
+}
+
+// 5AU: a request in a version this gateway does not read is refused aloud, naming both, never
+// ignored: the command that wrote it waits for an answer.
+func TestASleepRequestOfAnUnknownVersionIsRefusedNamingBoth(t *testing.T) {
+	h := start(t)
+	h.awake()
+	at := time.Now().UnixMilli()
+	h.writeFile(filepath.Join(h.configDir, gateway.SleepRequestFile), `{"v":2,"at":`+strconv.FormatInt(at, 10)+`,"force":false,"if_idle":true,"by":"moi (devbox-core 0.9.99)"}`, 0o644)
+	eventually(t, "the refusal", func() bool {
+		a := h.status().SleepAsked
+		return a != nil && a.At == at && a.State == "refused"
+	})
+	why := h.status().SleepAsked.Why
+	if !strings.Contains(why, "the request is version 2, which this gateway (devbox ") || !strings.Contains(why, "does not read: update moi (devbox-core 0.9.99), or the gateway") {
+		t.Errorf("why: %q", why)
+	}
+	if h.status().Phase != gateway.PhaseIdle {
+		t.Errorf("a sleep began: %s", h.status().Phase)
 	}
 }

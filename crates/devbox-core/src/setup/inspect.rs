@@ -223,16 +223,18 @@ pub fn status(system: &dyn System, options: &StatusOptions) -> Result<StatusRepo
     report["sleeps"] = json!({"day": slept, "bytesWritten": slept * per_sleep});
     // What keeps the VM awake, or when it sleeps: the line `status` prints, and its facts. While
     // a sleep is under way, that, never a countdown that has ended (4AA of QA pass 4).
-    if let Some(step) = super::sleep::step(&gateway) {
-        report["awake"] =
-            json!({"text": format!("going to sleep now: {step}"), "goingToSleep": true});
+    let zone = crate::zone::Zone::load(system);
+    if let Some(going) = super::sleep::going(&gateway) {
+        // The warning, which the step's words name, or the sleep under way (5AQ).
+        report["awake"] = json!({"text": going, "goingToSleep": gateway["lifecycle"] != "warning"});
     } else if let Some(text) = awake(
         &gateway["idle"],
         config["sleep"]["mode"] == json!("off"),
-        &crate::zone::Zone::load(system),
+        &zone,
+        gateway["serverNow"].as_i64(),
     ) {
         report["awake"] = json!({
-            "text": text,
+            "text": format!("{text}{}", super::sleep::kept_awake(&gateway, &zone)),
             "sleepsAt": gateway["idle"]["sleepsAt"],
             "lastActivity": gateway["idle"]["lastActivity"],
             "running": gateway["idle"]["vmBusy"].as_array().cloned().unwrap_or_default(),
@@ -242,6 +244,11 @@ pub fn status(system: &dyn System, options: &StatusOptions) -> Result<StatusRepo
     // The VM's state in the word every place uses, from a gateway that says it.
     if gateway["state"].is_string() {
         report["gateway"]["state"] = gateway["state"].clone();
+    }
+    // The state of the sleep's lifecycle (ARCHITECTURE.md § Sleep and wake), from a gateway that
+    // says it: awake, counting down, warning, maintenance, last look, saving, asleep or waking.
+    if gateway["lifecycle"].is_string() {
+        report["gateway"]["lifecycle"] = gateway["lifecycle"].clone();
     }
     // Only on a host with a hub's key: without one the report is what it always was.
     if let Some(metrics) = metrics {
@@ -633,7 +640,15 @@ fn render_host_shell(shell: &Value, ssh_host: &Value) -> String {
 }
 
 /// Why a VM that is up is not asleep, from the gateway's idle accounting; `None` when it is not up.
-pub(super) fn awake(idle: &Value, never: bool, zone: &crate::zone::Zone) -> Option<String> {
+/// `now_ms` is the gateway's own time (`serverNow`): when it sleeps and in how long are both from
+/// its `sleepsAt` (5AS of QA pass 5: "in N min" left out the floor after a wake, and said 5 min
+/// when it was 8).
+pub(super) fn awake(
+    idle: &Value,
+    never: bool,
+    zone: &crate::zone::Zone,
+    now_ms: Option<i64>,
+) -> Option<String> {
     let limit = idle["limitMs"].as_u64()?;
     if let Some(silent) = idle["checkFailedMs"].as_u64().filter(|ms| *ms > 0) {
         return Some(format!(
@@ -691,8 +706,10 @@ pub(super) fn awake(idle: &Value, never: bool, zone: &crate::zone::Zone) -> Opti
         return Some(format!("nothing runs; sleeps in about {} min", left.div_ceil(60_000)));
     };
     // A gateway that says when, and what last restarted its countdown.
+    let minutes = now_ms.map_or(left, |now| u64::try_from(at - now).unwrap_or(0)).div_ceil(60_000);
+    let after_wake = idle["afterWakeMs"].as_u64().map(|ms| ms / 60_000);
     let mut line =
-        format!("nothing: {}", crate::zone::sleeps_at(zone, at / 1000, left.div_ceil(60_000)));
+        format!("nothing: {}", crate::zone::sleeps_at_after(zone, at / 1000, minutes, after_wake));
     let last = &idle["lastActivity"];
     if let (Some(at), Some(detail)) = (last["at"].as_i64(), last["detail"].as_str()) {
         let _ = write!(line, "; last activity {}, {detail}", zone.clock(at / 1000));
@@ -2113,6 +2130,11 @@ fn key_checks(system: &dyn System, paths: &Paths, checks: &mut Checks) {
     else {
         return;
     };
+    let zone = crate::zone::Zone::load(system);
+    let unsigned = existing_config(system, paths)
+        .and_then(|config| gateway_status(system, &config))
+        .map(|status| ssh::unsigned_in(&status))
+        .unwrap_or_default();
     for key in &report.keys {
         let reach = key.reaches.iter().filter_map(|word| match word.as_str() {
             "devbox" => Some(KeyList::Vm),
@@ -2146,8 +2168,11 @@ fn key_checks(system: &dyn System, paths: &Paths, checks: &mut Checks) {
         if tested == 0 {
             continue;
         }
-        match (refused.is_empty(), unknown) {
-            (false, _) => checks.add(
+        let offered = unsigned.iter().find(|u| {
+            u.fingerprint == key.fingerprint && key.last_used.is_none_or(|used| used < u.at)
+        });
+        match (refused.is_empty(), unknown, offered) {
+            (false, ..) => checks.add(
                 &id,
                 &title,
                 Err((
@@ -2155,8 +2180,25 @@ fn key_checks(system: &dyn System, paths: &Paths, checks: &mut Checks) {
                     Fix::say("on the server: `devbox pair` lets the device in again, or `journalctl -u devbox-gateway` says why it refused"),
                 )),
             ),
-            (true, Some(why)) => checks.skip(&id, &title, &format!("not tested: {why}")),
-            (true, None) => checks.add(&id, &title, Ok("a login through the gateway works".to_owned())),
+            (true, Some(why), _) => checks.skip(&id, &title, &format!("not tested: {why}")),
+            // Offered by its device since it last logged in, and never signed with (5AO): the
+            // device cannot log in, whatever the gateway takes.
+            (true, None, Some(offered)) => checks.add(
+                &id,
+                &title,
+                Err((
+                    format!("the gateway takes this key, but {}", offered.sentence(&zone)),
+                    Fix::say("on that device, put the key back in its agent (on a Mac, `/usr/bin/ssh-add --apple-use-keychain ~/.ssh/id_ed25519`), or pair it again: on the server, `devbox pair`"),
+                )),
+            ),
+            // Only what was asked is said (5AN of QA pass 5: "a login through the gateway works"
+            // was said of a Mac that could not log in): the gateway was asked about the public
+            // key, as a device's client asks before it signs, and only the device can sign.
+            (true, None, None) => checks.add(
+                &id,
+                &title,
+                Ok("the gateway takes this key and lets it reach where it should; a login needs its private half, which only the device holds, and was not tried".to_owned()),
+            ),
         }
     }
 }
@@ -2298,6 +2340,23 @@ fn capital(text: &str) -> String {
 mod tests {
     use super::{awake, json};
 
+    /// 5AS of QA pass 5: "it sleeps at 22:34 EST (in 5 min)" at 22:25, then "in under a minute"
+    /// for four minutes. A wake 2 minutes ago, an idle limit of 5: the floor after a wake (10 min)
+    /// holds it, "at" is 8 minutes away and "in" says 8, and why.
+    #[test]
+    fn when_and_in_how_long_it_sleeps_come_from_the_same_deadline() {
+        let now = 1_790_000_000_000_i64;
+        let idle = json!({"gatewayIdleMs": 120_000, "idleMs": 120_000, "limitMs": 300_000,
+            "sleepsAt": now + 480_000, "afterWakeMs": 600_000});
+        let utc = crate::zone::Zone::utc();
+        assert_eq!(
+            awake(&idle, false, &utc, Some(now)).as_deref(),
+            Some(
+                "nothing: it sleeps at 14:21 UTC (in 8 min): 10 minutes after its wake, unless you type, an agent works or a program runs"
+            )
+        );
+    }
+
     #[test]
     fn a_vm_that_is_up_says_why() {
         let idle = |more: serde_json::Value| {
@@ -2333,7 +2392,11 @@ mod tests {
             ),
         ] {
             let utc = crate::zone::Zone::utc();
-            assert_eq!(awake(&status, never, &utc).as_deref(), expected, "{status}");
+            assert_eq!(
+                awake(&status, never, &utc, Some(1_790_000_220_000)).as_deref(),
+                expected,
+                "{status}"
+            );
         }
     }
 }

@@ -132,6 +132,9 @@ pub struct Hook {
     pub timeout: u64,
 }
 
+/// The longest an agent's hook holds a turn while the VM's memory is saved, in seconds.
+pub const SAVE_WAIT_SECS: u64 = 1800;
+
 /// devbox's own hooks, for the agents with hooks: they hand each session to devbox, which keeps
 /// a record of it and cleans up after its terminal (ARCHITECTURE.md § Sessions), and they say
 /// when the agent works and when it waits for its owner, which is what keeps the VM awake or not
@@ -151,9 +154,11 @@ pub fn own_hooks(home: &Path, agent: &str) -> Vec<Hook> {
         // Claude Code gives every SessionEnd hook together 1.5 s unless one asks for more; the
         // hook only writes down that the agent ended and leaves the work to the sweeper.
         hook("SessionEnd", "", "end", 5),
-        // What it does: a prompt or a tool's end starts work, the end of a turn waits.
-        hook("UserPromptSubmit", "", "working", 5),
-        hook("PostToolUse", "", "working", 5),
+        // What it does: a prompt or a tool's end starts work, the end of a turn waits. While
+        // the VM's memory is being saved, these hold the turn until it is awake again (5AQ of
+        // QA pass 5), and only then: so they get the longest a save takes.
+        hook("UserPromptSubmit", "", "working", SAVE_WAIT_SECS),
+        hook("PostToolUse", "", "working", SAVE_WAIT_SECS),
         hook("Stop", "", "waiting", 5),
     ];
     match agent {

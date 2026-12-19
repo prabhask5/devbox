@@ -138,10 +138,11 @@ func (v *vm) codeServer() http.Handler {
 		}
 		http.Redirect(w, r, to, http.StatusFound)
 	})
-	// The editor: what is typed goes to code-server over its WebSocket, as in VS Code.
+	// The editor: what is typed goes to code-server over its WebSocket, as in VS Code. Its page
+	// has a head, as code-server's has, which is where the gateway adds its script.
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		fmt.Fprintf(w, `<!doctype html><title>code-server</title><h1>code-server</h1><p id="url">%s</p><p id="host">%s</p>`+
+		fmt.Fprintf(w, `<!doctype html><html><head><title>code-server</title></head><h1>code-server</h1><p id="url">%s</p><p id="host">%s</p>`+
 			`<label>Editor <textarea id="editor"></textarea></label><p id="socket">connecting</p>`+
 			`<script>const socket = new WebSocket((location.protocol === "https:" ? "wss://" : "ws://") + location.host + "/ws");`+
 			`socket.onopen = () => { document.getElementById("socket").textContent = "open"; };`+
@@ -278,6 +279,9 @@ func run(ctx context.Context, controlAddr, codeAddr string) error {
 	timings.SettleFor = 500 * time.Millisecond
 	timings.Shutdown = 2 * time.Second
 	timings.Minute = 2 * time.Second // what is typed shows as activity within a test
+	// An idle sleep's warning takes a minute, which no scenario waits for: there is none unless
+	// a test asks for one with its reset (`POST /reset?warn=10s`).
+	timings.Warn = 0
 
 	// startGateway runs a fresh gateway with empty state and returns how to stop it.
 	var gatewayAddr, sshAddr atomic.Pointer[string]
@@ -335,7 +339,8 @@ func run(ctx context.Context, controlAddr, codeAddr string) error {
 	// reset puts everything back to "asleep with saved memory, all services fine" behind a
 	// gateway that remembers nothing.
 	var stopGateway func()
-	reset := func() error {
+	reset := func(warn time.Duration) error {
+		timings.Warn = warn
 		if stopGateway != nil {
 			stopGateway()
 		}
@@ -357,7 +362,7 @@ func run(ctx context.Context, controlAddr, codeAddr string) error {
 		stopGateway, err = startGateway()
 		return err
 	}
-	if err := reset(); err != nil {
+	if err := reset(0); err != nil {
 		return err
 	}
 
@@ -375,10 +380,12 @@ func run(ctx context.Context, controlAddr, codeAddr string) error {
 	control := http.NewServeMux()
 	control.HandleFunc("GET /ready", func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, "ok") })
 	var resetting sync.Mutex
-	control.HandleFunc("POST /reset", func(w http.ResponseWriter, _ *http.Request) {
+	// POST /reset[?warn=<duration>]: with the warning an idle sleep gives, that long before it.
+	control.HandleFunc("POST /reset", func(w http.ResponseWriter, r *http.Request) {
 		resetting.Lock()
 		defer resetting.Unlock()
-		if err := reset(); err != nil {
+		warn, _ := time.ParseDuration(r.URL.Query().Get("warn"))
+		if err := reset(warn); err != nil {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return
 		}

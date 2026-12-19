@@ -83,12 +83,48 @@ function sleepStep(status: GatewayStatus, now: number): string {
   }
 }
 
+/**
+ * The save, which cannot be stopped (5AQ of QA pass 5): when it is back if it wakes as soon as the
+ * save ends, or, once that was asked, at once "waking as soon as the save ends" (5AK: a click
+ * during the save showed nothing for its whole length).
+ */
+function savingSays(status: GatewayStatus, now: number, asked = false): string | undefined {
+  const sleeping = status.sleeping;
+  if (sleeping?.step !== "saving") return undefined;
+  const took = Math.max(0, now - sleeping.stepBegan);
+  const left = sleeping.expectMs !== undefined ? Math.max(0, sleeping.expectMs - took) : 30000;
+  if (asked || sleeping.wakesAfter)
+    return `Waking as soon as the save ends (about ${seconds(Math.max(1000, left))}).`;
+  const phases = status.typical.restore.phases;
+  const back = left + phases.start + phases.code;
+  return `Saving its memory: this can't be stopped; back in about ${seconds(Math.max(1000, back))}. Press Wake it, or any key, to wake it as soon as the save ends.`;
+}
+
 /** Who put it to sleep and when: "put to sleep by you at 20:35 EST". */
 function sleptWhen(status: GatewayStatus): string {
   const stop = status.lastStop;
   if (!stop) return "";
   const who = stop.by === "you" ? "put to sleep by you" : `asleep since it was ${stop.reason}`;
   return stop.by === "you" ? `${who} at ${clock(stop.at)}` : `${who}, at ${clock(stop.at)}`;
+}
+
+/**
+ * The footer: the sleep under way, from when it began, while one is; "Went to sleep at …" only
+ * once it has slept (5AL of QA pass 5: while the 21:30 sleep saved its memory it named the sleep
+ * before, at 14:38). Both from the records `--why` reads: the sleep's own, then `lastStop`.
+ */
+function sleepFooter(status: GatewayStatus | undefined): string {
+  const sleeping = status?.sleeping;
+  if (sleeping) return `Going to sleep since ${clock(sleeping.began)} (${sleeping.reason})`;
+  const stop = status?.lastStop;
+  if (
+    !stop ||
+    status.state === "awake" ||
+    status.phase === "stopping" ||
+    status.phase === "maintaining"
+  )
+    return "";
+  return `Went to sleep at ${clock(stop.at)} (${stop.reason})`;
 }
 
 /**
@@ -142,21 +178,23 @@ function headline(
       return {
         dot: "live",
         title: "Going to sleep…",
-        sub: `${sleepStep(status, now)} Click Wake it, or press a key, to wake it again.`,
+        sub:
+          savingSays(status, now) ??
+          `${sleepStep(status, now)} Press Wake it, or any key, to keep it awake.`,
       };
     }
     if (status?.state === "awake") {
       return {
         dot: "",
         title: "Devbox is awake",
-        sub: "Click Wake it, or press a key, to open it.",
+        sub: "Press Wake it, or any key, to open it.",
       };
     }
     const when = status ? sleptWhen(status) : "";
     return {
       dot: "",
       title: "Devbox is asleep",
-      sub: `${when ? `It was ${when}. ` : ""}It stays asleep until you click Wake it or press a key here.`,
+      sub: `${when ? `It was ${when}. ` : ""}Press Wake it, or any key, to wake it: opening this page never does.`,
     };
   }
   if (!status) return { dot: "", title: "Connecting…", sub: "" };
@@ -172,7 +210,9 @@ function headline(
     return {
       dot: "live",
       title: "Going to sleep…",
-      sub: `${sleepStep(status, now)} You asked to wake it: it wakes as soon as that is done.`,
+      sub:
+        savingSays(status, now, true) ??
+        `${sleepStep(status, now)} You asked to wake it: it wakes as soon as that is done.`,
     };
   }
   if (status.phase === "maintaining" && !wake) {
@@ -392,7 +432,6 @@ export function App(props: AppProps) {
   const followed = props.followed ?? false;
   const { dot, title, sub } = headline(boot, status, followed, props.now);
   const wake = shownWake(boot, status, followed);
-  const lastStop = status?.lastStop;
   return (
     <>
       <div class="brand">
@@ -435,11 +474,7 @@ export function App(props: AppProps) {
         </section>
       )}
       {wake && <WakeProgress {...props} wake={wake} />}
-      <footer>
-        {lastStop &&
-          !boot.needsAuth &&
-          `Went to sleep at ${clock(lastStop.at)} (${lastStop.reason})`}
-      </footer>
+      <footer>{boot.needsAuth ? "" : sleepFooter(status)}</footer>
     </>
   );
 }

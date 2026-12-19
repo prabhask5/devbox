@@ -93,8 +93,12 @@ when you mean it:
     ✓ VM           restored in 9.6s
     ✓ SSH          answers after 0.1s
 
-    Ready in 9.8s (restored).
+    Ready in 9.8s (memory restored 10s).
   ```
+
+  The wake always ends with its `Ready in` line and a blank line before the first byte of your
+  shell: the session is the VM's only then, even when its SSH answers before the wake's start is
+  over (it sets the VM's clock over that SSH).
 
 - **A command without a terminal** (`ssh devbox make`, `scp`, the Rex app) does not wake it: a
   client that reconnects by itself looks the same. It waits, and gets nothing but what the VM
