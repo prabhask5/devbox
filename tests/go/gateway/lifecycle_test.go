@@ -552,6 +552,13 @@ func TestTheSleepsLifecycleIsItsTableInTheArchitecture(t *testing.T) {
 			r := reach(t, cell.state, cell.event)
 			client := r.event(cell.event)
 			if cell.state == gateway.LifeLastLook && !r.stopped {
+				if cell.event == "typing in an open terminal" {
+					// The key is on its way through the gateway: a look answered before it
+					// arrived would find nobody there, and the save would begin.
+					eventually(t, "the key to reach the gateway", func() bool {
+						return hasDecision(r.h.decisions(), gateway.DecisionCalledOff, "typing in a terminal of the VM")
+					})
+				}
 				r.release("look") // the look's answer, with the event in it
 			}
 			r.read(client)

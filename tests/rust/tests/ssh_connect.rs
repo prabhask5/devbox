@@ -226,6 +226,18 @@ fn a_block_from_before_is_replaced_and_the_port_can_be_another() {
 fn a_computer_whose_key_is_not_let_in_is_told_what_to_do() {
     let system = set_up();
     let computer = Computer::new("dev@devbox.example.com: Permission denied (publickey).");
+    // A computer with no key in its agent and none in a file is told of the agent (5AP of QA
+    // pass 5: a Mac after a restart), never to paste a file it does not have.
+    let (ok, _, err) = computer.paste(&block(&system, &[]));
+    assert!(!ok);
+    assert!(err.contains("The agent has no key for this: put the key back in the agent"), "{err}");
+    assert!(!err.contains("devbox ssh keys add"), "{err}");
+    // One with a key of its own, which the gateway does not let in.
+    std::fs::write(
+        computer.home.path().join(".ssh/id_ed25519.pub"),
+        "ssh-ed25519 AAAAFAKEFAKE dev@laptop\n",
+    )
+    .unwrap();
     let (ok, out, err) = computer.paste(&block(&system, &[]));
     assert!(!ok);
     assert_eq!(out, "");
