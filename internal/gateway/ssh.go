@@ -775,6 +775,8 @@ func (s *sshSession) wait(ctx context.Context) error {
 			}
 			return errors.New(failure)
 		case answers:
+			// The screen has ended with its Ready line (view.Ready): only then is the
+			// session the VM's.
 			return nil
 		}
 		select {
@@ -844,6 +846,15 @@ func (s *sshSession) view(started time.Time, sshSince *time.Time, answers bool) 
 	switch timing := wake.Phases.Start; {
 	case timing == nil:
 		view.VM = bootPhase{State: phaseActive, Elapsed: now.Sub(requested), ETA: estimate}
+	case timing.End == nil && answers:
+		// Its SSH answers before the start phase ends, which sets the VM's clock over that SSH
+		// (5AG): the VM is up. The screen ends with its Ready line before the session is the VM's
+		// (5AT of QA pass 5: the login banner ran into a VM line still drawn as under way).
+		view.VM = bootPhase{State: phaseDone, Elapsed: now.Sub(time.UnixMilli(int64(timing.Start)))}
+		view.Waited = max(0, time.UnixMilli(int64(timing.Start)).Sub(requested))
+		if sshSince.IsZero() {
+			*sshSince = now
+		}
 	case timing.End == nil:
 		elapsed := now.Sub(time.UnixMilli(int64(timing.Start)))
 		view.VM = bootPhase{State: phaseActive, Elapsed: elapsed, ETA: max(0, estimate-elapsed)}

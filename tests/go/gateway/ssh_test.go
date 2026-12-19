@@ -840,3 +840,44 @@ func TestATerminalsEstimateIsMeasuredFromPastWakesSSHIncluded(t *testing.T) {
 		return records[len(records)-1].Phases["ssh"] > 0
 	})
 }
+
+// 5AT of QA pass 5: in a Rex terminal on the Mac the wake showed "* VM 41.7s - a few more
+// seconds" and the VM's login banner ran into it: the VM's SSH answered while the start phase,
+// which sets the VM's clock over that SSH, had not ended, and the session was handed over with
+// the VM line still drawn as under way. Held at the clock, the bytes the client gets end with
+// "Ready in …\r\n" before the first byte from the VM.
+func TestTheWakeOnATerminalEndsWithItsReadyLineBeforeTheVMsFirstByte(t *testing.T) {
+	h := start(t, stoppedVM(true))
+	reached, release := h.logs.holdAt("Set the VM's clock")
+	defer release()
+	client := h.mustSSH(h.pair())
+	session, err := client.NewSession()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer session.Close()
+	var screen syncBuffer
+	session.Stdout = &screen
+	stdin, _ := session.StdinPipe()
+	_ = session.Setenv("LANG", "en_US.UTF-8")
+	if err := session.RequestPty("xterm-256color", 40, 120, ssh.TerminalModes{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := session.Shell(); err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, "the gateway to say the devbox is asleep", func() bool { return screen.String() == asleepSaid })
+	fmt.Fprint(stdin, "\r")
+	<-reached // the VM's SSH answers; its start phase has not ended
+	eventually(t, "the shell of the VM", func() bool { return strings.Contains(screen.String(), "Welcome to the fake VM") })
+	before, _, _ := strings.Cut(strings.TrimPrefix(screen.String(), asleepSaid), "Welcome to the fake VM")
+	if !regexp.MustCompile(`  Ready in \d+s \([^)]*\)\.\r\n\r\n$`).MatchString(before) || strings.Contains(before, "a few more seconds\x1b[K\x1b[0m\r\n  Ready") {
+		t.Errorf("the screen before the shell:\n%q", before)
+	}
+	if !strings.Contains(before, "\x1b[38;5;114m✓\x1b[0m VM ") {
+		t.Errorf("the VM line did not end as done:\n%q", before)
+	}
+	release()
+	fmt.Fprintln(stdin, "exit")
+	_ = session.Wait()
+}

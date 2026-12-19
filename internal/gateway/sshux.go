@@ -190,6 +190,11 @@ func (s *bootScreen) draw(view bootView) string {
 	}
 	if view.Ready {
 		s.ended = true
+		if s.open != "" {
+			// A line still drawn in place gets its end, whatever the terminal (5AT).
+			out.WriteString("\r\n")
+			s.open = ""
+		}
 		out.WriteString("    " + fmt.Sprintf("%-12s ", "Repos") + s.paint(ansiMuted, "sync continues in the background") + "\r\n\r\n")
 		out.WriteString("  Ready in " + spoken(view.Total.Round(time.Second)) + " (" + readyHow(view) + ").\r\n\r\n")
 	}
