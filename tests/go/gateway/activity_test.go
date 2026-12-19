@@ -137,23 +137,30 @@ func TestTheFloorAfterAWakeIsSaidWhenItIsWhatHoldsTheSleep(t *testing.T) {
 	}
 }
 
-func TestAPageLoadNobodyMayBeLookingAtDoesNotWakeTheVM(t *testing.T) {
+// 5AR of QA pass 5 (the owner: "always button everywhere, this matches the ssh devbox where i have
+// to enter before it wakes"): Chrome on the Mac marks a load its user began (Sec-Fetch-User: ?1)
+// and woke the VM by itself; WebKit, every browser on iOS, never does. No page load wakes it, with
+// ?1, without it or without any fetch metadata: the page shows the button, and the button wakes.
+func TestNoPageLoadWakesTheVMOnlyTheButton(t *testing.T) {
 	h := start(t, stoppedVM(true))
 	owner := cookie(signedCookie(t, time.Now().Add(24*time.Hour)))
-	// A browser restoring its tabs, a phone reloading one in the background: a navigation the
-	// user did not begin.
-	resp := h.get(codeHost, "/", page, owner, header("Sec-Fetch-Mode", "navigate"), header("Sec-Fetch-Dest", "document"))
-	boot := resp.boot(t)
-	if boot["askWake"] != true || boot["needsAuth"] != false {
-		t.Errorf("the boot screen: %v", boot)
+	for name, how := range map[string][]requestOption{
+		"begun by its user (?1)": {header("Sec-Fetch-Mode", "navigate"), header("Sec-Fetch-User", "?1")},
+		"not begun by its user":  {header("Sec-Fetch-Mode", "navigate"), header("Sec-Fetch-Dest", "document")},
+		"no fetch metadata":      nil,
+	} {
+		boot := h.get(codeHost, "/", append([]requestOption{page, owner}, how...)...).boot(t)
+		if boot["askWake"] != true || boot["needsAuth"] != false {
+			t.Errorf("%s: the boot screen: %v", name, boot)
+		}
 	}
-	never(t, "a wake for a page nobody may be looking at", func() bool { return h.status().Phase == gateway.PhaseWaking })
-	// The owner opens it: a wake, and what began it is on record.
-	h.get(codeHost, "/", page, owner, header("Sec-Fetch-Mode", "navigate"), header("Sec-Fetch-User", "?1"))
-	wake := h.wakeDone()
-	// The cause says how the browser marked it a person's (4AF of QA pass 4).
-	if wake.Cause != "the editor ("+codeHost+", Sec-Fetch-User: ?1, Sec-Fetch-Mode: navigate)" || wake.Reason != "page load "+codeHost {
-		t.Errorf("the wake: cause %q, reason %q", wake.Cause, wake.Reason)
+	never(t, "a wake for a page load", func() bool { return len(h.incus.StateChanges()) > 0 })
+	// The page's button (a key on the page posts the same)
+	if resp := h.do("POST", codeHost, "/__devbox/wake", "{}", jsonBody, owner); resp.code/100 != 2 {
+		t.Fatalf("the button: HTTP %d %s", resp.code, resp.body)
+	}
+	if wake := h.wakeDone(); !wake.Done || wake.Cause != "the boot screen's button" {
+		t.Errorf("the wake: %+v", wake)
 	}
 }
 

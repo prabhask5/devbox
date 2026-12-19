@@ -357,6 +357,8 @@ test("a page nobody may have been looking at asks before it wakes the VM", () =>
 test("a page that asks follows a sleep to the end and says who put it to sleep, and when", () => {
   const saving = (status: GatewayStatus): GatewayStatus => ({
     ...ended(status, "running"),
+    // the sleep before this one, which the footer must not name while this one goes on
+    lastStop: { at: Date.UTC(2026, 11, 15, 19, 38), reason: "idle 5m", mode: "stateful", ms: 78000 },
     phase: "stopping",
     sleeping: {
       began: status.serverNow - 30000,
@@ -370,9 +372,11 @@ test("a page that asks follows a sleep to the end and says who put it to sleep, 
   const { then } = asOther({ askWake: true }, saving, false);
   expect(screen.getByRole("heading").textContent).toBe("Going to sleep…");
   expect(text(".sub")[0]).toMatch(
-    /^Saving its memory: \d+s of about 90s\. Click Wake it, or press a key, to wake it again\.$/,
+    /^Saving its memory: \d+s of about 90s\. Press Wake it, or any key, to wake it again\.$/,
   );
   expect(then).toBe("none");
+  // 5AL of QA pass 5: while this sleep goes on, the footer is this sleep's, never the one before
+  expect(text("footer")[0]).toMatch(/^Going to sleep since \d\d:\d\d [A-Z]+ \(put to sleep by you\)$/);
   cleanup();
   const asleep = (status: GatewayStatus): GatewayStatus => ({
     ...ended(status, "stopped"),
@@ -388,7 +392,7 @@ test("a page that asks follows a sleep to the end and says who put it to sleep, 
   const after = asOther({ askWake: true }, asleep, false);
   expect(screen.getByRole("heading").textContent).toBe("Devbox is asleep");
   expect(text(".sub")).toEqual([
-    "It was put to sleep by you at 20:35 EST. It stays asleep until you click Wake it or press a key here.",
+    "It was put to sleep by you at 20:35 EST. Press Wake it, or any key, to wake it: opening this page never does.",
   ]);
   expect(after.then).toBe("none");
   screen.getByText("Wake it").click();

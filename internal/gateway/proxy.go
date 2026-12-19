@@ -17,7 +17,6 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/prabhask5/devbox/internal/httpx"
 )
 
 // newForwarder returns a reverse proxy to one of the VM's services. The target is read from
@@ -150,29 +149,6 @@ func byItself(r *http.Request) bool {
 	return false
 }
 
-// inFront reports whether a page load comes from a person: one the browser marks as begun by
-// its user (typed, clicked, reloaded by hand), or one without the browser's fetch metadata at all
-// (an older browser, a tool). A browser restoring its tabs, or a phone reloading a tab in the
-// background, sends neither.
-func inFront(r *http.Request) bool {
-	return r.Header.Get("Sec-Fetch-User") == "?1" || r.Header.Get("Sec-Fetch-Mode") == ""
-}
-
-// fetchedHow is what a browser said of how a page load began, for the history: which of its
-// Sec-Fetch headers made it a person's (4AF of QA pass 4 could not tell).
-func fetchedHow(r *http.Request) string {
-	var parts []string
-	for _, name := range []string{"Sec-Fetch-User", "Sec-Fetch-Mode", "Sec-Fetch-Dest", "Sec-Fetch-Site"} {
-		if value := r.Header.Get(name); value != "" {
-			parts = append(parts, name+": "+pathShown(value))
-		}
-	}
-	if len(parts) == 0 {
-		return "no Sec-Fetch headers"
-	}
-	return strings.Join(parts, ", ")
-}
-
 func (g *Gateway) serveHTTP(w http.ResponseWriter, r *http.Request) {
 	if strings.HasPrefix(r.URL.Path, "/__devbox/") {
 		g.serveDevbox(w, r)
@@ -204,19 +180,12 @@ func (g *Gateway) serveHTTP(w http.ResponseWriter, r *http.Request) {
 	if isPage(r) && (!ready || v.phase == PhaseWaking && !g.skips(r, v.wakeID)) {
 		// A wake already under way is shown to anyone, live: the password starts a wake, and
 		// the boot screen follows one that runs without it.
-		data := bootData{NeedsAuth: !authed}
-		switch {
-		case authed && (v.phase == PhaseStopping || v.phase == PhaseMaintaining):
-			// Going to sleep: a page load never queues a wake behind it (4AF of QA pass 4: an
-			// editor tab left open woke the VM 40 s after the owner put it to sleep). The page
-			// shows the sleep, and a click or a key in it wakes the VM.
-			data.AskWake = true
-		case authed && v.phase != PhaseWaking && !inFront(r):
-			// Nobody may be looking: a restored tab, a reload in the background.
-			data.AskWake = true
-		case authed:
-			g.RequestWake("page load "+httpx.RequestHost(r), "the editor ("+httpx.RequestHost(r)+", "+fetchedHow(r)+")")
-		}
+		// No page load wakes the VM (the owner's decision, 5AR of QA pass 5: "always button
+		// everywhere", as `ssh devbox` waits for Enter). Chrome marks a load its user began and
+		// WebKit, every browser on iOS, never does, so the Mac's page woke the VM by itself and
+		// the phone's showed the button. The page's button, or a key on it, is the editor's only
+		// way to wake; a wake already under way shows its progress to every load.
+		data := bootData{NeedsAuth: !authed, AskWake: authed && v.phase != PhaseWaking}
 		g.serveBoot(w, r, data, http.StatusOK)
 		return
 	}

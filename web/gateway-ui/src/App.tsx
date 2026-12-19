@@ -92,6 +92,19 @@ function sleptWhen(status: GatewayStatus): string {
 }
 
 /**
+ * The footer: the sleep under way, from when it began, while one is; "Went to sleep at …" only
+ * once it has slept (5AL of QA pass 5: while the 21:30 sleep saved its memory it named the sleep
+ * before, at 14:38). Both from the records `--why` reads: the sleep's own, then `lastStop`.
+ */
+export function sleepFooter(status: GatewayStatus | undefined): string {
+  const sleeping = status?.sleeping;
+  if (sleeping) return `Going to sleep since ${clock(sleeping.began)} (${sleeping.reason})`;
+  const stop = status?.lastStop;
+  if (!stop || status.state === "awake" || status.phase === "stopping" || status.phase === "maintaining") return "";
+  return `Went to sleep at ${clock(stop.at)} (${stop.reason})`;
+}
+
+/**
  * The wake the page shows. A page without the cookie, or one that asks before waking, shows a
  * wake under way, started anywhere, and then the one it followed; a page signed in shows the last.
  */
@@ -142,21 +155,21 @@ function headline(
       return {
         dot: "live",
         title: "Going to sleep…",
-        sub: `${sleepStep(status, now)} Click Wake it, or press a key, to wake it again.`,
+        sub: `${sleepStep(status, now)} Press Wake it, or any key, to wake it again.`,
       };
     }
     if (status?.state === "awake") {
       return {
         dot: "",
         title: "Devbox is awake",
-        sub: "Click Wake it, or press a key, to open it.",
+        sub: "Press Wake it, or any key, to open it.",
       };
     }
     const when = status ? sleptWhen(status) : "";
     return {
       dot: "",
       title: "Devbox is asleep",
-      sub: `${when ? `It was ${when}. ` : ""}It stays asleep until you click Wake it or press a key here.`,
+      sub: `${when ? `It was ${when}. ` : ""}Press Wake it, or any key, to wake it: opening this page never does.`,
     };
   }
   if (!status) return { dot: "", title: "Connecting…", sub: "" };
@@ -392,7 +405,6 @@ export function App(props: AppProps) {
   const followed = props.followed ?? false;
   const { dot, title, sub } = headline(boot, status, followed, props.now);
   const wake = shownWake(boot, status, followed);
-  const lastStop = status?.lastStop;
   return (
     <>
       <div class="brand">
@@ -435,11 +447,7 @@ export function App(props: AppProps) {
         </section>
       )}
       {wake && <WakeProgress {...props} wake={wake} />}
-      <footer>
-        {lastStop &&
-          !boot.needsAuth &&
-          `Went to sleep at ${clock(lastStop.at)} (${lastStop.reason})`}
-      </footer>
+      <footer>{boot.needsAuth ? "" : sleepFooter(status)}</footer>
     </>
   );
 }

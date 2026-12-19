@@ -161,10 +161,13 @@ func TestAsleepPagesGetTheBootScreenAndRequestsGetTheStatus(t *testing.T) {
 	}
 	never(t, "a wake without a signed-in page load", func() bool { return len(h.incus.StateChanges()) > 0 })
 
-	if boot := h.get(codeHost, "/", page, cookie(wakeCookie)).boot(t); boot["needsAuth"] != false {
+	// A signed-in page shows the button and wakes nothing either (5AR of QA pass 5): the button does.
+	if boot := h.get(codeHost, "/", page, cookie(wakeCookie)).boot(t); boot["needsAuth"] != false || boot["askWake"] != true {
 		t.Errorf("signed-in page: %v", boot)
 	}
-	if wake := h.wakeDone(); !wake.Done || wake.Reason != "page load "+codeHost {
+	never(t, "a wake for a signed-in page load", func() bool { return len(h.incus.StateChanges()) > 0 })
+	h.do("POST", codeHost, "/__devbox/wake", "{}", jsonBody, cookie(wakeCookie))
+	if wake := h.wakeDone(); !wake.Done || wake.Cause != "the boot screen's button" {
 		t.Errorf("wake: %+v", wake)
 	}
 }
