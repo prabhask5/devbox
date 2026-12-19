@@ -2168,8 +2168,11 @@ fn key_checks(system: &dyn System, paths: &Paths, checks: &mut Checks) {
         if tested == 0 {
             continue;
         }
-        match (refused.is_empty(), unknown) {
-            (false, _) => checks.add(
+        let offered = unsigned.iter().find(|u| {
+            u.fingerprint == key.fingerprint && key.last_used.is_none_or(|used| used < u.at)
+        });
+        match (refused.is_empty(), unknown, offered) {
+            (false, ..) => checks.add(
                 &id,
                 &title,
                 Err((
@@ -2177,12 +2180,10 @@ fn key_checks(system: &dyn System, paths: &Paths, checks: &mut Checks) {
                     Fix::say("on the server: `devbox pair` lets the device in again, or `journalctl -u devbox-gateway` says why it refused"),
                 )),
             ),
-            (true, Some(why)) => checks.skip(&id, &title, &format!("not tested: {why}")),
+            (true, Some(why), _) => checks.skip(&id, &title, &format!("not tested: {why}")),
             // Offered by its device since it last logged in, and never signed with (5AO): the
             // device cannot log in, whatever the gateway takes.
-            (true, None) if let Some(offered) = unsigned.iter().find(|u| {
-                u.fingerprint == key.fingerprint && key.last_used.is_none_or(|used| used < u.at)
-            }) => checks.add(
+            (true, None, Some(offered)) => checks.add(
                 &id,
                 &title,
                 Err((
@@ -2193,7 +2194,7 @@ fn key_checks(system: &dyn System, paths: &Paths, checks: &mut Checks) {
             // Only what was asked is said (5AN of QA pass 5: "a login through the gateway works"
             // was said of a Mac that could not log in): the gateway was asked about the public
             // key, as a device's client asks before it signs, and only the device can sign.
-            (true, None) => checks.add(
+            (true, None, None) => checks.add(
                 &id,
                 &title,
                 Ok("the gateway takes this key and lets it reach where it should; a login needs its private half, which only the device holds, and was not tried".to_owned()),
