@@ -288,7 +288,7 @@ fn run(system: &dyn System, options: &UpdateOptions) -> Result<UpdateReport, Set
 }
 
 /// The machine's architecture, as the release names it.
-fn arch(system: &dyn System) -> Result<&'static str, SetupError> {
+pub(crate) fn arch(system: &dyn System) -> Result<&'static str, SetupError> {
     let machine = system
         .run(&Command::new("uname", ["-m"]))
         .ok()
@@ -356,6 +356,12 @@ fn download(
         }
         checked.push((program, name, data));
     }
+    // The release's checksums stay beside its programs: `up` checks the devbox it sends into
+    // the VM against them.
+    let kept = release.join("SHA256SUMS");
+    system
+        .write(&kept, sums.as_bytes(), 0o644)
+        .map_err(|err| SetupError(format!("could not write {}: {err}", kept.display())))?;
     let attest = attestations(system);
     for (program, name, data) in checked {
         let path = release.join(program);

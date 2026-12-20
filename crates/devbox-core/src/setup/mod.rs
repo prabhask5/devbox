@@ -328,6 +328,7 @@ fn change_of(step: &Step, action: &Action, said: &str, program: &str) -> talk::C
     let place = match action {
         Action::VmNtfy(_)
         | Action::VmZone(_)
+        | Action::Cleanup { .. }
         | Action::Trust { .. }
         | Action::SetAside { .. }
         | Action::Create(_)
@@ -386,6 +387,17 @@ fn undo_of(title: &str, sign: &str, action: &Action, before: &str, program: &str
         "`{program} down`, which takes away what `{program} up` set up on this host, this with it"
     );
     match (sign, title) {
+        // The cleanup setting, in the VM and in the host's config: the flag that set it, with
+        // what it was (6L of QA pass 6: "none: … writes it again").
+        ("~", _) if matches!(action, Action::Cleanup { .. }) => {
+            format!("`{program} up --cleanup {before}`")
+        }
+        ("~", "Host config") if before == "provision.cleanup not set" => {
+            format!("`{program} up --cleanup on`")
+        }
+        ("~", "Host config") if before == "provision.cleanup = false" => {
+            format!("`{program} up --cleanup off`")
+        }
         ("~", _) if matches!(action, Action::VmZone(_)) => format!(
             "none: the VM follows the host's zone; it changes with the host's at the next `{program} up`"
         ),
@@ -531,6 +543,9 @@ pub(crate) enum Action {
     VmZone(String),
     /// Record the VM's time zone, read from it, which is the host's already: not a change.
     RecordZone(String),
+    /// Writes the cleanup setting where the VM's cleanup reads it, and records the install's
+    /// stamp with it: nothing else is installed.
+    Cleanup { on: bool, stamp: String },
     /// Install the metrics agent in the VM for this key (`Some`), or remove it (`None`).
     Metrics(Option<String>),
     /// Write the keys that may reach the host's shell, readable by the gateway's group.
@@ -942,6 +957,13 @@ fn apply(
                 Action::Run(command) => run_checked(system, command),
                 Action::VmZone(name) => vm::zone(system, paths, &incus, instance, name),
                 Action::RecordZone(name) => vm::record_zone(system, paths, name),
+                Action::Cleanup { on, stamp } => vm::cleanup(
+                    system,
+                    paths,
+                    &incus,
+                    (&plan.desired.instance, &plan.desired.user),
+                    (*on, stamp),
+                ),
                 Action::VmNtfy(content) => vm::ntfy(
                     system,
                     paths,

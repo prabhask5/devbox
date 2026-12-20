@@ -292,6 +292,17 @@ pub(crate) fn provision(
     // The installer runs as root for the user: there must be one.
     inside.find_user(&desired.user)?;
 
+    // Nothing of an earlier provision is ever read: the bundle is emptied before anything is
+    // pushed (6M of QA pass 6: the `bin/devbox` a provision under v2.31.0 had pushed was still
+    // there when one that pushes none ran the installer, which installed it as v2.33.0).
+    let emptied = inside.root(&["rm", "-rf", BUNDLE], Duration::from_secs(60))?;
+    if emptied.code != 0 {
+        return fail(format!(
+            "what an earlier install left in the VM ({BUNDLE}) could not be removed (exit code {}), so nothing was installed:\n{}",
+            emptied.code,
+            tail(&emptied)
+        ));
+    }
     let release = match &provision.release {
         Release::Local(dir) | Release::Host { dir, .. } => {
             let local = match &provision.release {
@@ -302,8 +313,15 @@ pub(crate) fn provision(
             let data = system
                 .read(&path)
                 .map_err(|err| SetupError(format!("{}: {err}", path.display())))?;
+            let sum = crate::sha256::hex(&data);
+            if let Release::Host { tag, .. } = &provision.release {
+                host_release_is(system, dir, tag, &sum)?;
+            }
             inside.root(&["mkdir", "-p", &format!("{BUNDLE}/bin")], Duration::from_secs(30))?;
             inside.push("bin/devbox", &data, 0o755)?;
+            // Which release it is and its checksum, beside it: the installer takes the file only
+            // with this, and checks both.
+            inside.push("bin/devbox.release", format!("{local} {sum}\n").as_bytes(), 0o644)?;
             local
         }
         Release::Tag(tag) | Release::Installed(tag) => tag.clone(),
@@ -355,6 +373,57 @@ pub(crate) fn provision(
             record["asked"] = json!(asked);
         }
     })
+}
+
+/// The version the devbox in a running VM says it is ("2.33.0" of `devbox 2.33.0`), read from
+/// it; `None` when it cannot be asked or does not say. What a record or a directory's name says
+/// the VM has is not what it runs (6M of QA pass 6: v2.31.0's devbox was in the VM under
+/// v2.33.0's name).
+pub(crate) fn runs(incus: &Incus, instance: &str, user: &str) -> Option<String> {
+    const ASK: &str = r#"h=$(getent passwd "$1" | cut -d: -f6) && exec sudo -u "$1" -H "$h/.local/bin/devbox" --version"#;
+    let exec = Exec {
+        command: ["sh", "-c", ASK, "sh", user].map(str::to_owned).to_vec(),
+        timeout: Some(Duration::from_secs(20)),
+        ..Exec::default()
+    };
+    let ran = incus.exec(instance, &exec).ok().filter(|ran| ran.code == 0)?;
+    said_version(&ran.stdout)
+}
+
+/// "2.33.0" of what `devbox --version` printed, "devbox 2.33.0".
+pub(crate) fn said_version(printed: &str) -> Option<String> {
+    let version = printed.lines().next()?.strip_prefix("devbox ")?.trim();
+    (!version.is_empty() && !version.contains(' ')).then(|| version.to_owned())
+}
+
+/// Whether a devbox that says it is `runs` is the release `tag` ("v2.33.0" and "2.33.0").
+pub(crate) fn is_release(tag: &str, runs: &str) -> bool {
+    tag.strip_prefix('v') == Some(runs)
+}
+
+/// Checks that the host release's devbox, whose SHA-256 is `sum`, is the file of release `tag`:
+/// against the release's `SHA256SUMS`, which `devbox update` and `install.sh` keep beside it. A
+/// release installed before they kept it has none, and is sent as it is.
+fn host_release_is(
+    system: &dyn System,
+    dir: &std::path::Path,
+    tag: &str,
+    sum: &str,
+) -> Result<(), SetupError> {
+    let Ok(sums) = system.read(&dir.join("SHA256SUMS")) else { return Ok(()) };
+    let name = format!("devbox-linux-{}", super::update::arch(system)?);
+    let sums = String::from_utf8_lossy(&sums);
+    let want = sums.lines().find_map(|line| {
+        let (want, file) = line.split_once("  ")?;
+        (file.trim() == name).then(|| want.trim().to_owned())
+    });
+    match want {
+        Some(want) if want != sum => fail(format!(
+            "{} is not the devbox of release {tag}: its SHA256SUMS says {want}, and the file is {sum}. Nothing was sent to the VM. `devbox update --release {tag}` installs the release again.",
+            dir.join("devbox").display()
+        )),
+        _ => Ok(()),
+    }
 }
 
 /// Records that the VM runs the host's release `tag`, which the gateway brings in at its next
@@ -580,6 +649,35 @@ pub(crate) fn zone(
         return fail(format!("the VM's time zone could not be set to {name}:\n{}", tail(&set)));
     }
     remember(system, paths, |record| record["timezone"] = json!(name))
+}
+
+/// Switches the automatic cleanup after closed terminals in the VM: its setting is the file the
+/// installer writes, `~/.config/devbox/cleanup` ("off"; on without it), which every cleanup run
+/// reads. Nothing else is installed; `stamp` is the install's fingerprint with the setting.
+pub(crate) fn cleanup(
+    system: &dyn System,
+    paths: &Paths,
+    incus: &Incus,
+    (instance, user): (&str, &str),
+    (on, stamp): (bool, &str),
+) -> Result<(), SetupError> {
+    let inside = Inside { incus, instance };
+    inside.ready(system)?;
+    let user = inside.find_user(user)?;
+    let script = if on {
+        "rm -f \"$HOME/.config/devbox/cleanup\""
+    } else {
+        "mkdir -p \"$HOME/.config/devbox\" && printf 'off\\n' > \"$HOME/.config/devbox/cleanup\""
+    };
+    let set = inside.user(&user, script, Duration::from_secs(30))?;
+    if set.code != 0 {
+        return fail(format!(
+            "the cleanup setting could not be written in the VM (exit code {}):\n{}",
+            set.code,
+            tail(&set)
+        ));
+    }
+    remember(system, paths, |record| record["stamp"] = json!(stamp))
 }
 
 /// Records that the VM's time zone is `name`, read from it: what `up` knows of it while the VM

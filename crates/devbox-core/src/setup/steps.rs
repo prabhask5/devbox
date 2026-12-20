@@ -951,9 +951,11 @@ struct Chosen {
     same_build: bool,
     /// The host release's devbox, when the VM runs it.
     vm_devbox: Option<String>,
+    /// The version the VM says it runs, when that is not the release the record names.
+    instead: Option<String>,
 }
 
-fn chosen_release(c: &Context, host: &Host, same_vm: bool) -> Chosen {
+fn chosen_release(c: &Context, host: &Host, same_vm: bool, runs: Option<&str>) -> Chosen {
     // The build that was asked for; without one, the build the VM has, and the latest release
     // for a VM that has none.
     let explicit = match (&c.options.binaries, &c.options.release) {
@@ -961,7 +963,14 @@ fn chosen_release(c: &Context, host: &Host, same_vm: bool) -> Chosen {
         (None, Some(tag)) => Some(Release::Tag(tag.clone())),
         (None, None) => None,
     };
-    let installed = host.remembered["release"].as_str().filter(|_| same_vm);
+    let recorded = host.remembered["release"].as_str().filter(|_| same_vm);
+    // What the record says the VM has is installed only while the VM does not say it runs
+    // another (`runs`, read from a VM that is awake): a release's name over another release's
+    // file is not that release (6M of QA pass 6).
+    let other = recorded
+        .zip(runs)
+        .is_some_and(|(name, runs)| name.starts_with('v') && !vm::is_release(name, runs));
+    let installed = recorded.filter(|_| !other);
     // Without one, the release installed on this host goes in when the VM has none, and again
     // whenever the host's changes (`devbox update`): the VM runs the devbox the host runs.
     let current = c.paths.current();
@@ -971,9 +980,14 @@ fn chosen_release(c: &Context, host: &Host, same_vm: bool) -> Chosen {
         .filter(|_| host.install.is_some() || c.system.exists(&current.join("devbox")))
         .map(|tag| Release::Host { dir: current.clone(), tag });
     let host_moved = host.remembered["host_release"] != json!(host.release);
-    let asked = explicit.or_else(|| from_host.filter(|_| installed.is_none() || host_moved));
-    let same_build =
-        asked.as_ref().is_none_or(|asked| host.remembered["asked"] == json!(format!("{asked:?}")));
+    let asked = explicit
+        .or_else(|| from_host.filter(|_| installed.is_none() || host_moved))
+        // Without a release on the host, the release the record names is installed again.
+        .or_else(|| recorded.filter(|_| other).map(|name| Release::Tag(name.to_owned())));
+    let same_build = !other
+        && asked
+            .as_ref()
+            .is_none_or(|asked| host.remembered["asked"] == json!(format!("{asked:?}")));
     let release = asked
         .clone()
         .or_else(|| installed.map(|name| Release::Installed(name.to_owned())))
@@ -991,7 +1005,8 @@ fn chosen_release(c: &Context, host: &Host, same_vm: bool) -> Chosen {
                 && (host.install.is_some() || c.system.exists(&current.join("devbox")))
         })
         .map(|tag| c.paths.lib.join("releases").join(tag).join("devbox").display().to_string());
-    Chosen { asked, release, same_build, vm_devbox }
+    let instead = runs.filter(|_| other).map(str::to_owned);
+    Chosen { asked, release, same_build, vm_devbox, instead }
 }
 
 /// The GitHub token the VM gets: the one just given (stored for later runs, which the step
@@ -1044,22 +1059,33 @@ fn inside(
     let same_vm = !created
         && host.remembered["instance"] == json!(desired.instance)
         && host.remembered["user"] == json!(desired.user);
-    let Chosen { asked, release, same_build, vm_devbox } = chosen_release(c, host, same_vm);
+    // What the VM runs is read from it while it is awake, never taken from the record.
+    let awake = host.instance.as_ref().is_some_and(|found| found.status == "Running");
+    let runs =
+        (same_vm && awake).then(|| vm::runs(&c.incus, &desired.instance, &desired.user)).flatten();
+    let Chosen { asked, release, same_build, vm_devbox, instead } =
+        chosen_release(c, host, same_vm, runs.as_deref());
     let repo = DEFAULT_REPO.to_owned();
     let github_token = github_token(c, &mut step)?;
     let github_token_missing = github_token.is_none();
     let cleanup = desired.config["provision"]["cleanup"] != json!(false);
     let stamp = Provision::fingerprint(desired, &agents, github_token.as_deref(), cleanup);
+    // The same install but for the cleanup setting is the same install: the setting changes only
+    // what reads it, its file in the VM (6L of QA pass 6: `--cleanup off` installed the whole VM
+    // again and applied the dotfiles again). The stamp keeps the setting in it, as the release
+    // before reads it.
+    let only_cleanup = same_vm
+        && host.remembered["stamp"]
+            == json!(Provision::fingerprint(desired, &agents, github_token.as_deref(), !cleanup));
+    let same_install = host.remembered["stamp"] == json!(stamp) || only_cleanup;
     let dotfiles_url = desired.config["provision"]["dotfiles"].as_str().map(str::to_owned);
     // The dotfiles are applied again when they are named, and when the VM gets more than a new
     // devbox. Not by the unattended update, which a failing install hook would take back.
-    let dotfiles_again = c.options.dotfiles.is_some()
-        || (!c.options.keep_asleep && host.remembered["stamp"] != json!(stamp));
+    let dotfiles_again = c.options.dotfiles.is_some() || (!c.options.keep_asleep && !same_install);
     let asleep = host.instance.as_ref().is_some_and(|found| found.status != "Running");
-    let only_the_release = same_vm
-        && host.remembered["stamp"] == json!(stamp)
-        && matches!(release, Release::Host { .. });
-    if same_vm && same_build && host.remembered["stamp"] == json!(stamp) {
+    let only_the_release = same_vm && same_install && matches!(release, Release::Host { .. });
+    let cleanup_stamp = stamp.clone();
+    if same_vm && same_build && same_install {
         // Up to date only when every agent there should be runs: an upgrade that failed
         // partway leaves none (npm removes the old one first), which nothing else here sees.
         let gone =
@@ -1102,6 +1128,31 @@ fn inside(
             desired.ports[0],
             if github_token.is_some() { ", GitHub sign-in" } else { "" }
         );
+        // What is there before, read (6L of QA pass 6: an install over one that was there said
+        // "not there → made"): the record of the install, and the devbox the VM says it runs.
+        let before = host.remembered["stamp"].as_str().filter(|_| same_vm).map(|_| {
+            let was = host.remembered["release"].as_str().unwrap_or("a build without a name");
+            let had = host.remembered["agents"]
+                .as_array()
+                .map(|list| list.iter().filter_map(Value::as_str).collect::<Vec<_>>().join(", "))
+                .filter(|list| !list.is_empty())
+                .unwrap_or_else(|| "no agents".to_owned());
+            match &instead {
+                Some(runs) => {
+                    format!("installed, with {had}; the VM runs devbox {runs} under the name {was}")
+                }
+                None => format!("installed, with {had} and devbox {was}"),
+            }
+        });
+        let after = match &release {
+            Release::Local(_) => {
+                format!("installed again, with {agent_list} and the devbox {source}")
+            }
+            Release::Host { tag, .. } | Release::Tag(tag) | Release::Installed(tag) => {
+                format!("installed again, with {agent_list} and devbox {tag}")
+            }
+            Release::Latest => format!("installed again, with {agent_list} and {source}"),
+        };
         let provision = Provision {
             agents,
             cleanup,
@@ -1112,9 +1163,34 @@ fn inside(
             github_token,
             stamp,
         };
-        step.act(line, Action::Provision(Box::new(provision)));
+        match before {
+            Some(before) => {
+                step.act_from(line, Action::Provision(Box::new(provision)), before, after);
+            }
+            None => step.act(line, Action::Provision(Box::new(provision))),
+        }
     }
 
+    let installs = step.actions.iter().any(|action| matches!(action, Action::Provision(_)));
+    if only_cleanup && !installs {
+        let (before, after) = if cleanup { ("off", "on") } else { ("on", "off") };
+        if asleep && c.options.keep_asleep {
+            step.say(format!(
+                "the cleanup after closed terminals in the VM: {before} → {after} at the next devbox up: the VM is asleep, and is not woken for it"
+            ));
+        } else {
+            let wakes = if asleep { " (wakes the VM to write it)" } else { "" };
+            step.act_from(
+                format!(
+                    "~ the cleanup after closed terminals in the VM: {before} → {after}{wakes}"
+                ),
+                Action::Cleanup { on: cleanup, stamp: cleanup_stamp },
+                before,
+                after,
+            );
+            step.because("you switched the automatic cleanup after closed terminals");
+        }
+    }
     vm_zone(c, host, &desired.instance, same_vm, &mut step);
     trust(c, host, same_vm, &mut step)?;
     if github_token_missing {
@@ -1896,6 +1972,7 @@ fn in_the_vm(action: &Action) -> bool {
         action,
         Action::VmNtfy(_)
             | Action::VmZone(_)
+            | Action::Cleanup { .. }
             | Action::Trust { .. }
             | Action::Provision(_)
             | Action::Agents(_)
