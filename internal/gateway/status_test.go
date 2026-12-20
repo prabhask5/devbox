@@ -35,7 +35,8 @@ func TestARequestFromThisHostIsKnownOnTheBridgeAsOnTheLoopback(t *testing.T) {
 		{"the bridge, from this host", "172.18.0.1:50000", "172.18.0.1:8080", "", true},
 		{"Traefik's container", "172.18.0.5:50000", "172.18.0.1:8080", "", false},
 		{"through Traefik from this host", "172.18.0.1:50000", "172.18.0.1:8080", "203.0.113.9", false},
-		{"no local address", "172.18.0.1:50000", "", "", false},
+		{"an address that is not this host's, and no local address", "203.0.113.9:50000", "", "", false},
+		{"another host on the network", "203.0.113.9:50000", "172.18.0.1:8080", "", false},
 	} {
 		if got := fromThisHost(request(c.remote, c.local, c.forwarded)); got != c.want {
 			t.Errorf("%s: %v, want %v", c.name, got, c.want)

@@ -178,6 +178,14 @@ fn typed<T>(
     result.map_err(|failed| failed.retyped(front.program))
 }
 
+/// Text for a live line (a task's `say`, `fail`, `note`) that was made elsewhere: the live
+/// region is not written through [`typed`]'s writer, so what it is given is retyped here (6T of
+/// QA pass 6: under moi a refused sleep's live line named `devbox status --why`).
+#[must_use]
+pub fn live(front: &Front<'_>, text: &str) -> String {
+    render::retyped(text, front.program)
+}
+
 /// A writer that retypes each line it is given ([`typed`]).
 struct Typed<'a> {
     out: &'a mut dyn Write,
@@ -1639,7 +1647,7 @@ fn said(
             Ok(Done::CHANGED)
         }
         Some(setup::sleep::Answer::Not(why)) => {
-            task.fail(&why);
+            task.fail(&live(front, &why));
             say(out, &format!("✗ The VM did not go to sleep: {why}.\n"));
             Ok(Done { code: EXIT_NOT_ASLEEP, changed: false })
         }
@@ -1707,7 +1715,7 @@ fn wait_for_sleep(
         "The gateway looks at what runs, runs the maintenance when it is due, then stops the VM"
             .to_owned()
     };
-    let task = ui::current().task("Putting the VM to sleep").explain(&why);
+    let task = ui::current().task("Putting the VM to sleep").explain(&live(front, &why));
     let mut said = String::new();
     let mut taken = false;
     let mut silent = 0;
@@ -1718,7 +1726,7 @@ fn wait_for_sleep(
             Some(setup::sleep::Answer::Sleeping(step)) => {
                 (taken, silent) = (true, 0);
                 if let Some(step) = step.filter(|step| *step != said) {
-                    task.say(&step);
+                    task.say(&live(front, &step));
                     said = step;
                 }
             }

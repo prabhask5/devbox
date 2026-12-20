@@ -260,7 +260,16 @@ pub fn kept_awake(status: &Value, zone: &crate::zone::Zone) -> String {
     let kept = &status["keptAwake"];
     match (kept["at"].as_i64(), status["serverNow"].as_i64()) {
         (Some(at), Some(now)) if now - at <= 10 * 60_000 => {
-            let why = kept["why"].as_str().map_or(String::new(), |why| format!(": {why}"));
+            // What kept it awake, in the gateway's words: its `why`, or, from a status with
+            // none (the public one names no device or program), what its text says after
+            // "devbox was kept awake: ". With neither, no reason is said, never an empty one
+            // (6R of QA pass 6: "(kept awake at 19:14 EST: )").
+            let why = [kept["why"].as_str(), kept["text"].as_str()]
+                .into_iter()
+                .flatten()
+                .map(|said| said.trim_start_matches("devbox was kept awake:").trim())
+                .find(|said| !said.is_empty())
+                .map_or(String::new(), |why| format!(": {why}"));
             format!(" (kept awake at {}{why})", zone.clock(at / 1000))
         }
         _ => String::new(),

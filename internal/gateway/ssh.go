@@ -1324,8 +1324,9 @@ func hostOf(host *string) string {
 	return *host
 }
 
-// sameHost reports whether conn comes from this host itself: from the address it reached, or the
-// loopback.
+// sameHost reports whether conn comes from this host itself: from the loopback, the address it
+// reached, or any other address of this host (which is what a connection to a Docker bridge's
+// address comes from: fromThisHost has the measurement).
 func sameHost(conn net.Conn) bool {
 	remote, _, err := net.SplitHostPort(conn.RemoteAddr().String())
 	if err != nil {
@@ -1333,7 +1334,7 @@ func sameHost(conn net.Conn) bool {
 	}
 	local, _, err := net.SplitHostPort(conn.LocalAddr().String())
 	ip := net.ParseIP(remote)
-	return ip != nil && (ip.IsLoopback() || err == nil && ip.Equal(net.ParseIP(local)))
+	return ip != nil && (ip.IsLoopback() || err == nil && ip.Equal(net.ParseIP(local)) || ownAddress(ip))
 }
 
 // unsignedKeys is the last time each key was accepted from a device that never signed with it,

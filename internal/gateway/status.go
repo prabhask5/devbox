@@ -260,9 +260,12 @@ func (s Status) forAnyone() Status {
 
 // fromThisHost reports whether the request came from this host itself, not through the proxy in
 // front of the gateway: `devbox status` asks where the gateway listens, which is the loopback, or
-// on a Dokploy host the Docker bridge's address (172.18.0.1), from which this host connects to
-// itself with that same address. Traefik's container connects from an address of its own, and says
-// whom it forwards.
+// on a Dokploy host the Docker bridge's address (172.18.0.1). A connection from the host to its
+// own bridge does not come from the bridge's address: Docker's masquerade rule gives it another
+// address of the host (6T and 6R of QA pass 6: measured with Docker 29.x, to 172.17.0.1 from the
+// host's LAN address; the host's own commands were taken for anyone, and told no reason). So it
+// is this host's when it comes from any address that is this host's own. Traefik's container
+// connects from an address of its own, and says whom it forwards.
 func fromThisHost(r *http.Request) bool {
 	host, _, err := net.SplitHostPort(r.RemoteAddr)
 	if err != nil || r.Header.Get("X-Forwarded-For") != "" {
@@ -275,10 +278,25 @@ func fromThisHost(r *http.Request) bool {
 	if ip.IsLoopback() {
 		return true
 	}
-	local, ok := r.Context().Value(http.LocalAddrContextKey).(net.Addr)
-	if !ok {
+	if local, ok := r.Context().Value(http.LocalAddrContextKey).(net.Addr); ok {
+		if at, _, err := net.SplitHostPort(local.String()); err == nil && net.ParseIP(at).Equal(ip) {
+			return true
+		}
+	}
+	return ownAddress(ip)
+}
+
+// ownAddress reports whether ip is an address of this host. The kernel is asked which address
+// it would send to ip from (a UDP socket connected to it, which sends nothing): to an address of
+// its own it sends from that address, to any other from the interface toward it. Not by binding
+// to it, which `net.ipv4.ip_nonlocal_bind` allows for any address, and not by listing the
+// interfaces, which needs a netlink socket the gateway's unit does not allow.
+func ownAddress(ip net.IP) bool {
+	conn, err := net.DialUDP("udp", nil, &net.UDPAddr{IP: ip, Port: 9})
+	if err != nil {
 		return false
 	}
-	at, _, err := net.SplitHostPort(local.String())
-	return err == nil && net.ParseIP(at).Equal(ip)
+	defer conn.Close() //nolint:errcheck // nothing was sent
+	local, ok := conn.LocalAddr().(*net.UDPAddr)
+	return ok && local.IP.Equal(ip)
 }
