@@ -548,6 +548,8 @@ fn a_fresh_host_is_set_up_and_a_second_run_changes_nothing() {
             ("/home/dev/.config/devbox/ntfy.toml", 0o600),
             ("/var/lib/devbox-install/agents.sh", 0o644),
             ("/var/lib/devbox-install/bin/devbox", 0o755),
+            // Which release that file is, and its checksum: the installer takes it only with this.
+            ("/var/lib/devbox-install/bin/devbox.release", 0o644),
             ("/var/lib/devbox-install/code-server/settings.json", 0o644),
             ("/var/lib/devbox-install/dotfiles.sh", 0o644),
             ("/var/lib/devbox-install/env", 0o600),

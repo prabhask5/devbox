@@ -35,6 +35,7 @@
       fix: in the VM: `sudo bash /var/lib/devbox-install/install.sh` installs it again and shows why when it fails (a few minutes)
   ✓ The VM lets the gateway's SSH key in — from the bridge only
   ✓ The VM's SSH host key is the one the gateway connects to — recorded in the host config
+  ✓ The VM runs the devbox this host runs — devbox 2.0.0
   ✓ The repositories have been synced — 14:00 UTC
   ✓ The developer context has been written — 12:00 UTC
   ✗ ~/dotfiles is the dotfiles repository's default branch — on fix, not main; 1 commit(s) GitHub does not have; 2 file(s) git does not have; 3 commit(s) behind GitHub

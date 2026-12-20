@@ -626,14 +626,20 @@ fn drift_installed_outside_a_session_goes_with_no_terminal_open_and_stays_while_
     };
     clean(&vm);
 
-    // Installed with no terminal of devbox's: nothing says whose it is.
-    put(&modules.join("left-pad/index.js"), 60 * MIB);
+    // Installed with no terminal of devbox's: nothing says whose it is. The two installs are
+    // 64 MiB as `du` says it, without the test writing that much beside the other tests, whose
+    // measures look at the same disk.
+    vm.sandbox.program(
+        "du",
+        "for a; do last=$a; done\ncase \"$last\" in */left-pad|*/requests) printf '67108864\\t%s\\n' \"$last\" ;; *) exec /usr/bin/du \"$@\" ;; esac",
+    );
+    put(&modules.join("left-pad/index.js"), 100);
     std::fs::write(
         modules.join("left-pad/package.json"),
         r#"{"name":"left-pad","version":"1.3.0"}"#,
     )
     .unwrap();
-    put(&site.join("requests/__init__.py"), 60 * MIB);
+    put(&site.join("requests/__init__.py"), 100);
     put(&site.join("requests-2.32.0.dist-info/RECORD"), 0);
     std::fs::write(site.join("requests-2.32.0.dist-info/RECORD"), "requests/__init__.py,,\n")
         .unwrap();

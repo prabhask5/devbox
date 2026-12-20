@@ -677,6 +677,20 @@ pub(crate) fn cleanup(
             tail(&set)
         ));
     }
+    // The installer's own settings say the same, so that running it again from the bundle (a
+    // `doctor` fix does) does not put the setting back to what the last install had.
+    let env = format!("{BUNDLE}/env");
+    if let Some(had) = incus.pull_file(instance, &env)? {
+        let mut now: String = String::from_utf8_lossy(&had)
+            .lines()
+            .filter(|line| !line.starts_with("CLEANUP="))
+            .map(|line| format!("{line}\n"))
+            .collect();
+        if !on {
+            now.push_str("CLEANUP=off\n");
+        }
+        incus.push_file(instance, &env, now.as_bytes(), 0o600, (0, 0))?;
+    }
     remember(system, paths, |record| record["stamp"] = json!(stamp))
 }
 

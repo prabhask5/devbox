@@ -64,6 +64,8 @@ impl System for Machine {
                 )
             }
             ("git", ["clone", ..]) => ok(""),
+            // What every agent gets is written at every sync, and says how large the disk is.
+            ("df", _) => failed("no df here"),
             other => panic!("unexpected command: {other:?}"),
         })
     }
