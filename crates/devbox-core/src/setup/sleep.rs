@@ -48,6 +48,8 @@ pub struct Found {
     pub stoppers: Vec<String>,
     /// Agents waiting for their owner: listed, and no reason not to sleep.
     pub waiting: Vec<String>,
+    /// The agents at work, each as "claude on pts/1": which of the stoppers are mid-turn.
+    pub working: Vec<String>,
     /// Why the VM cannot sleep at all (its memory does not fit in the pool), with free and
     /// needed space.
     pub cannot: Option<String>,
@@ -99,6 +101,19 @@ pub fn look(system: &dyn System, paths: &Paths) -> Result<Found, SetupError> {
     });
     let idle = gateway.as_ref().map_or(Value::Null, |g| g["idle"].clone());
     let (stoppers, waiting) = what_runs(&idle, &crate::zone::Zone::load(system));
+    let working = idle["agents"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|agent| agent["state"] == "working")
+        .map(|agent| {
+            format!(
+                "{} on {}",
+                agent["name"].as_str().unwrap_or("an agent"),
+                agent["terminal"].as_str().unwrap_or("?")
+            )
+        })
+        .collect();
     let cannot = (running && !pool.space.fits(pool.sleep)).then(|| {
         format!(
             "saving its memory needs {} and the storage pool {} has {} free",
@@ -107,7 +122,7 @@ pub fn look(system: &dyn System, paths: &Paths) -> Result<Found, SetupError> {
             crate::pool::gib(pool.space.free)
         )
     });
-    Ok(Found { running, asleep, stoppers, waiting, cannot, memory: pool.sleep })
+    Ok(Found { running, asleep, stoppers, waiting, working, cannot, memory: pool.sleep })
 }
 
 /// What keeps the VM awake (it would be frozen) and the agents that wait, from the gateway's

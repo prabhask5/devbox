@@ -1559,6 +1559,28 @@ fn sleep_here(front: &Front<'_>, asked: SleepAsked, out: &mut dyn Write) -> Resu
             );
             return Ok(Done { code: EXIT_NOT_ASLEEP, changed: false });
         }
+        if asked.yes {
+            // `--yes` answers the question; what the question would have said is still said:
+            // what is frozen mid-turn, and that it goes on (6O of QA pass 6, 7.8).
+            let mut frozen = String::new();
+            for stopper in &found.stoppers {
+                let _ = if found.working.iter().any(|agent| stopper.starts_with(agent.as_str())) {
+                    writeln!(
+                        frozen,
+                        "  {stopper}, at work: its turn waits and goes on after the wake"
+                    )
+                } else {
+                    writeln!(
+                        frozen,
+                        "  {stopper}: it is frozen with the VM and goes on after the wake"
+                    )
+                };
+            }
+            for waiting in &found.waiting {
+                let _ = writeln!(frozen, "  {waiting}: it does not stop a sleep");
+            }
+            say(out, &frozen);
+        }
         if !asked.yes && !sleep_anyway(front.terminal, &listed) {
             // Why, as the question said it: without a terminal nobody saw the question (7.5).
             say(

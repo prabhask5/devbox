@@ -589,6 +589,36 @@ fn npm_versions(report: &mut Report, before: Packages, after: Packages) {
     }
 }
 
+/// Applies what every agent gets (`devbox_core::dotfiles::apply`, without fetching the kits
+/// again: the hourly sync does), and names the hooks of devbox's it put right, each a change.
+fn agents(system: &dyn System, options: &Options, report: &mut Report) {
+    let manifest = crate::manifest(system, &mut std::io::sink());
+    let dotfiles = system
+        .env("DEVBOX_DOTFILES")
+        .filter(|d| !d.is_empty())
+        .map_or_else(|| options.home.join("dotfiles"), PathBuf::from);
+    let apply = devbox_core::dotfiles::Apply {
+        home: &options.home,
+        dotfiles: &dotfiles,
+        manifest: &manifest,
+        fetch: false,
+    };
+    let righted = devbox_core::dotfiles::apply(system, &apply).agents.righted;
+    if righted.is_empty() {
+        return;
+    }
+    let hooks = match righted.len() {
+        1 => "1 hook".to_owned(),
+        n => format!("{n} hooks"),
+    };
+    report.changes.extend(righted);
+    step(
+        report,
+        "agents",
+        Ok(format!("put right {hooks} as this release writes them; `devbox log` lists them")),
+    );
+}
+
 fn step(report: &mut Report, name: &str, outcome: Result<String, String>) {
     let (ok, detail) = match outcome {
         Ok(detail) => (true, detail),
@@ -873,6 +903,10 @@ pub fn maintain(
 
     // 6. The caches and build output, each held under its limit, as `devbox clean` does.
     caches(system, &mut report);
+
+    // 7. What every agent gets, as this release writes it: its own hooks above all, put right
+    // when an older release wrote them (6O of QA pass 6). A step only when something was.
+    agents(system, options, &mut report);
 
     report.versions.push((
         "code-server".to_owned(),

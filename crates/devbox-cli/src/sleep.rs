@@ -105,6 +105,16 @@ pub fn run(
             let _ = writeln!(stdout, "Not now: nothing was changed.");
             return ExitCode::from(NOT_ASLEEP);
         }
+        if yes {
+            // `--yes` answers the question; what it would have said is still said (6O of QA
+            // pass 6, 7.8: the host's `sleep --yes` froze Claude mid-turn and named nothing).
+            for stopper in &stoppers {
+                let _ = writeln!(
+                    stdout,
+                    "  {stopper}: it is frozen with the VM and goes on after the wake"
+                );
+            }
+        }
     }
     let at = i64::try_from(now).unwrap_or(0).saturating_mul(1000);
     let request = json!({"v": 1, "at": at, "force": !if_idle, "if_idle": if_idle});

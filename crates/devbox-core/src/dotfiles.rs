@@ -153,6 +153,7 @@ pub fn apply(system: &dyn System, apply: &Apply<'_>) -> Applied {
     let applied = agents::apply(system, &setup);
     done.changed.extend(applied.changed);
     done.notes.extend(applied.notes);
+    done.righted.extend(applied.righted);
     for (kit, added) in kits.iter_mut().zip(applied.kits) {
         kit.added = added;
     }

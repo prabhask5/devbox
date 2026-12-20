@@ -150,6 +150,22 @@ fn an_agent_at_work_is_asked_about_and_not_now_changes_nothing() {
     );
 }
 
+/// 6O of QA pass 6 (7.8): `moi devbox sleep --yes` during Claude's turn printed only "asleep at
+/// 21:51". `--yes` answers the question, it does not take away what the question said: what is
+/// frozen mid-turn is named, and that it goes on after the wake.
+#[test]
+fn sleep_with_yes_names_what_it_freezes_mid_turn() {
+    let system = set_up();
+    let agents = json!([{"name": "claude", "terminal": "pts/1", "state": "working", "doing": "cargo test", "keepsAwake": true}]);
+    gateway(&system, idle_with(&["claude on pts/1", "sleep on pts/5"], &agents), None);
+    let (code, out, asked) = sleep(&system, SleepAsked { yes: true, if_idle: false }, "");
+    assert_eq!((code, asked.as_str()), (0, ""), "{out}");
+    assert_eq!(
+        out,
+        "  claude on pts/1, at work: its turn waits and goes on after the wake\n  sleep on pts/5: it is frozen with the VM and goes on after the wake\n✓ asleep at 14:13 UTC; it wakes when you open the editor or a terminal, never by itself\n"
+    );
+}
+
 /// Agents that wait for their owner are listed and do not stop a sleep: nothing is asked.
 #[test]
 fn only_waiting_agents_sleep_without_a_question() {

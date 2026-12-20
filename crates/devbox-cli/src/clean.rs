@@ -308,6 +308,15 @@ pub fn agents(
     let apply =
         devbox_core::dotfiles::Apply { home: &home, dotfiles: &dotfiles, manifest, fetch: true };
     let applied = devbox_core::dotfiles::apply(system, &apply);
+    if !applied.agents.righted.is_empty() {
+        let state_dir = devbox_sync::Options::from_env(system).state_dir;
+        let _ = system.create_dir_all(&state_dir, 0o755);
+        let _ = devbox_core::kept::keep(
+            system,
+            &state_dir.join(devbox_core::kept::FILE),
+            &applied.agents.righted,
+        );
+    }
     for line in applied.agents.changed.iter().chain(&applied.agents.notes) {
         let _ = writeln!(stdout, "   {line}");
     }

@@ -848,3 +848,121 @@ fn a_run_ended_by_its_restart_keeps_what_it_did() {
         "code-server, restarted first, is recorded; Rex, ended on, is not"
     );
 }
+
+/// 6O of QA pass 6: with 2.33.0 in the VM, `~/.claude/settings.json` still had devbox's hooks at
+/// the timeouts an older release wrote (10 and 5), none at 1800, so a sleep cut Claude's turn:
+/// devbox's own entries were matched by their command alone, and one already there was left as
+/// it was; and nothing but a sync with a dotfiles checkout applied them at all. The maintenance
+/// puts devbox's own hooks right, whole (event, matcher, command, timeout), as a change that is
+/// kept; a second run changes nothing; the owner's own hook stays as it is.
+#[test]
+fn devboxs_own_hooks_with_an_older_releases_timeouts_are_put_right_by_the_maintenance() {
+    let (system, _) = machine(installed("1.0.1", "4.104.1"));
+    let hook = |what: &str| format!("'{HOME}/.local/bin/devbox' session hook claude {what}");
+    let entry = |what: &str, timeout: u64| serde_json::json!({"hooks": [{"type": "command", "command": hook(what), "timeout": timeout}]});
+    // As 2.31.0 left it: every hook of devbox's there, the two that hold a turn at 10 s.
+    let settings = serde_json::json!({
+        "model": "opus",
+        "hooks": {
+            "SessionStart": [entry("start", 10)],
+            "SessionEnd": [entry("end", 5)],
+            "UserPromptSubmit": [entry("working", 10), {"hooks": [{"type": "command", "command": "true", "timeout": 3}]}],
+            "PostToolUse": [entry("working", 10)],
+            "Stop": [entry("waiting", 5)],
+            "Notification": [{"matcher": "permission_prompt", "hooks": [{"type": "command", "command": hook("waiting"), "timeout": 5}]}],
+        },
+    });
+    let path = format!("{HOME}/.claude/settings.json");
+    system.put(&path, &(serde_json::to_string_pretty(&settings).unwrap() + "\n"));
+    system.put(
+        &format!("{STATE}/agent-hooks.json"),
+        &serde_json::json!({"claude": [hook("start"), hook("end"), hook("working"), hook("waiting")]}).to_string(),
+    );
+
+    let (code, report) = maintain(&system, &["--force"]);
+    assert_eq!(code, ExitCode::SUCCESS, "{report:#}");
+    let now: Value = serde_json::from_str(&system.text(&path).unwrap()).unwrap();
+    let wait = devbox_core::agents::SAVE_WAIT_SECS;
+    assert_eq!(wait, 1800);
+    for event in ["UserPromptSubmit", "PostToolUse"] {
+        let ours: Vec<&Value> = now["hooks"][event]
+            .as_array()
+            .unwrap()
+            .iter()
+            .flat_map(|group| group["hooks"].as_array().unwrap())
+            .filter(|h| h["command"] == hook("working").as_str())
+            .collect();
+        assert_eq!(ours.len(), 1, "{event}: {now:#}");
+        assert_eq!(ours[0]["timeout"], wait, "{event}: {now:#}");
+    }
+    // The matcher is devbox's too, and is put right with it.
+    let notification = &now["hooks"]["Notification"][0];
+    assert_eq!(
+        notification["matcher"], "permission_prompt|idle_prompt|elicitation_dialog",
+        "{now:#}"
+    );
+    // What is not devbox's stays: the owner's hook, and the rest of the file.
+    assert_eq!(now["model"], "opus");
+    assert!(
+        now["hooks"]["UserPromptSubmit"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(
+                |group| group["hooks"][0]["command"] == "true" && group["hooks"][0]["timeout"] == 3
+            ),
+        "{now:#}"
+    );
+    assert_eq!(now["hooks"]["SessionStart"], settings["hooks"]["SessionStart"]);
+    // Each one put right is a change, kept, with what it was and an undo.
+    let kept = system.text(&format!("{STATE}/changes.jsonl")).unwrap_or_default();
+    let changes: Vec<Value> = kept
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .filter(|c: &Value| c["what"].as_str().is_some_and(|what| what.contains("hook")))
+        .collect();
+    let said: Vec<(String, String, String)> = changes
+        .iter()
+        .map(|c| {
+            (
+                c["what"].as_str().unwrap().to_owned(),
+                c["before"].as_str().unwrap().to_owned(),
+                c["after"].as_str().unwrap().to_owned(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        said,
+        [
+            (
+                "devbox's UserPromptSubmit hook in ~/.claude/settings.json".to_owned(),
+                "timeout 10 s".to_owned(),
+                "timeout 1800 s".to_owned()
+            ),
+            (
+                "devbox's PostToolUse hook in ~/.claude/settings.json".to_owned(),
+                "timeout 10 s".to_owned(),
+                "timeout 1800 s".to_owned()
+            ),
+            (
+                "devbox's Notification hook in ~/.claude/settings.json".to_owned(),
+                "matcher permission_prompt".to_owned(),
+                "matcher permission_prompt|idle_prompt|elicitation_dialog".to_owned()
+            ),
+        ],
+        "{kept}"
+    );
+    assert!(
+        changes.iter().all(|c| c["undo"].as_str().is_some_and(|undo| undo.starts_with("none: "))),
+        "{kept}"
+    );
+
+    // A second run changes nothing.
+    let (written, lines) = (system.text(&path).unwrap(), kept.lines().count());
+    let (code, _) = maintain(&system, &["--force"]);
+    assert_eq!(code, ExitCode::SUCCESS);
+    assert_eq!(system.text(&path).unwrap(), written);
+    let after = system.text(&format!("{STATE}/changes.jsonl")).unwrap_or_default();
+    assert_eq!(after.lines().filter(|line| line.contains("hook in")).count(), 3, "{after}");
+    let _ = lines;
+}
