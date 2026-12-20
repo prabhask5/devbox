@@ -1528,9 +1528,9 @@ fn awake_says_when_the_vm_sleeps_as_the_gateway_said() {
 
 /// AA of QA pass 3: a closed terminal's container was named nowhere. `clean`, `status` and `awake`
 /// name it with the program it goes with, when the terminal closed and when it stops, and the keep
-/// command; at a terminal, `clean` offers to stop it now.
+/// command. `clean` asks nothing about it: it stops after its day, by itself.
 #[test]
-fn a_closed_terminals_container_is_named_and_can_stop_now() {
+fn a_closed_terminals_container_is_named_and_stops_only_after_its_day() {
     let system = vm();
     kills(&system);
     let now = 1_000_000;
@@ -1552,22 +1552,8 @@ fn a_closed_terminals_container_is_named_and_can_stop_now() {
     let (_, out) = awake(&system, &[]);
     assert!(out.contains(&format!("Left by closed terminals:\n  {said}\n")), "{out}");
 
-    let yes = |_: &str, _: bool| Some("y".to_owned());
-    let mut out = Vec::new();
-    let manifest =
-        devbox_core::config::dotfiles_manifest("devbox.toml", "version = 1\n").unwrap().value;
-    devbox_cli::clean::offer_stop(
-        &system,
-        &manifest,
-        &devbox_core::talk::Answers::new(&yes),
-        &mut out,
-    );
-    assert_eq!(killed(&system)[0], "-TERM 3000");
-    assert!(
-        String::from_utf8(out).unwrap().starts_with(
-            "node qa-session and its container atlas-db-1 stopped (from a Rex terminal"
-        )
-    );
+    // Nothing is offered to stop now, and nothing was stopped before its day is over.
+    assert!(killed(&system).is_empty(), "{:?}", killed(&system));
 }
 
 /// An agent without hooks that an idle client's reads never keep at work (4AB of QA pass 4):

@@ -12,6 +12,7 @@ pub mod alerts;
 pub mod awake;
 pub mod busy;
 pub mod clean;
+pub mod cleanup;
 pub mod docker_proxy;
 pub mod elevate;
 mod gone;
@@ -241,8 +242,8 @@ enum Command {
         /// Show what would go and why, and remove nothing
         #[arg(long)]
         dry_run: bool,
-        /// The worktrees whose branch is merged or gone and that hold nothing unsaved: list them,
-        /// and remove them after one question
+        /// The worktrees whose branch is merged or gone and that hold nothing unsaved: list them
+        /// and remove them, as a sync does
         #[arg(long)]
         worktrees: bool,
         /// Mark a path as yours: it is never drift
@@ -257,6 +258,12 @@ enum Command {
         /// Space is tight: halve every limit (the gateway, when the storage pool is nearly full)
         #[arg(long, hide = true)]
         tight: bool,
+    },
+    /// In the VM: bring back what the cleanup took away, by the number its change has in
+    /// `devbox log clean`; without a number, list what there is
+    Undo {
+        /// The number
+        number: Option<String>,
     },
     /// In the VM: what a terminal's shell and its agents' hooks call
     #[command(hide = true)]
@@ -732,6 +739,7 @@ impl Command {
             | Self::Context { .. }
             | Self::Busy { .. }
             | Self::Clean { .. }
+            | Self::Undo { .. }
             | Self::Log { .. }
             | Self::Session { .. }
             | Self::Nudge { .. }
@@ -860,7 +868,7 @@ fn locked_sync(
     system: &dyn System,
     options: &devbox_sync::Options,
     report: &mut dyn FnMut(&Event),
-) -> Result<Vec<devbox_sync::RepoResult>, devbox_sync::Error> {
+) -> Result<(Vec<devbox_sync::RepoResult>, Vec<String>), devbox_sync::Error> {
     let _lock = wake::SyncLock::take(system, &options.state_dir);
     let results = match devbox_sync::sync(system, options, report) {
         Ok(results) => results,
@@ -871,10 +879,19 @@ fn locked_sync(
             return Err(error);
         }
     };
+    let mut said = Vec::new();
     if options.only.is_none() {
         wake::save_results(system, &options.state_dir, &results);
+        // What GitHub deleted goes by itself, with nobody asked, while the lock is held (6N of
+        // QA pass 6): a repository it no longer has to the archive, and every branch it deleted.
+        if !devbox_core::sessions::switched_off(system, &options.home) {
+            let mut cleaned = cleanup::Cleaned::default();
+            cleanup::repositories(system, options, &results, &mut cleaned);
+            gone::clean(system, options, &mut cleaned);
+            said = cleaned.finish(system, &options.state_dir, "sync");
+        }
     }
-    Ok(results)
+    Ok((results, said))
 }
 
 /// `devbox sync`: every repository current, or exactly as it was. Repositories that could not
@@ -895,13 +912,12 @@ fn sync(
         print_event(event, json, &code_dir, stdout);
     };
     match locked_sync(system, &options, &mut report) {
-        Ok(results) => {
-            if !json && std::io::IsTerminal::is_terminal(&std::io::stdin()) {
-                let owner = terminal::Owner::new(system);
-                archive_gone(system, &options.code_dir, &results, &owner, stdout);
-                gone_branches(system, &options.code_dir, &results, &owner, stdout);
-                let file = options.state_dir.join(kept::FILE);
-                terminal::finish(&owner, &file, false, stdout, &mut std::io::sink());
+        Ok((_, cleaned)) => {
+            // The cleanup's one line, and what stays or failed: `--json` is the events alone.
+            if !json {
+                for line in cleaned {
+                    let _ = writeln!(stdout, "{line}");
+                }
             }
             ExitCode::SUCCESS
         }
@@ -909,140 +925,6 @@ fn sync(
             let _ = writeln!(stderr, "devbox sync: {error}");
             ExitCode::from(EXIT_FAILED)
         }
-    }
-}
-
-/// After a sync at a terminal: each repository GitHub no longer has is asked about once a sync,
-/// with its size (U of QA pass 3): pushed to a new private repository of the owner's, moved whole
-/// to `~/archive`, deleted once its name is typed, or left (the default). Public for its test:
-/// `devbox sync` asks only with a terminal on its standard input, which a test has not.
-#[doc(hidden)]
-#[allow(clippy::too_many_lines)] // one question and its four answers
-pub fn archive_gone(
-    system: &dyn System,
-    code_dir: &std::path::Path,
-    results: &[devbox_sync::RepoResult],
-    terminal: &dyn devbox_core::talk::Terminal,
-    out: &mut dyn Write,
-) {
-    use devbox_core::system::Command as Run;
-    use devbox_core::talk::{self, Change, Place, Question};
-    let archive = home(system).join("archive");
-    let ran = |program: &str, args: &[&str]| {
-        system.run(&Run::new(program, args.iter().copied())).is_ok_and(|output| output.success())
-    };
-    for gone in results.iter().filter(|result| result.detail == devbox_sync::GONE) {
-        let name = gone.name.trim_start_matches("~/");
-        let (from, to) = (code_dir.join(name), archive.join(name));
-        if system.exists(&to) {
-            continue;
-        }
-        let (from_text, to_text) = (from.display().to_string(), to.display().to_string());
-        let size = system
-            .run(&Run::new("du", ["-sxB1", from_text.as_str()]))
-            .ok()
-            .filter(devbox_core::system::Output::success)
-            .and_then(|output| output.text().split_whitespace().next()?.parse::<u64>().ok())
-            .map_or_else(|| "its size unknown".to_owned(), size_words);
-        let question = Question::yes_no(
-            format!("{name} is not on GitHub any more"),
-            format!("What becomes of {name}?"),
-            "it stays where it is, and the next sync asks again.",
-        )
-        .now(format!("{from_text} ({size}) is the only copy."))
-        .yes(format!(
-            "1: a new private repository of yours on GitHub gets all of it, and sync keeps it current. 2: it moves, whole, to {to_text}, where sync leaves it. 3: it is deleted, once you type its name."
-        ))
-        .undo(format!(
-            "1: `gh repo delete {name}` takes the new repository away. 2: `devbox sync --restore {name}` puts it back. 3: none: nothing brings it back."
-        ));
-        let options = ["Push to a new private repository", "Archive", "Delete", "Leave it"];
-        let change = |why: &str, after: &str, undo: &str| {
-            Change::new(Place::Devbox, format!("~/code/{name}"), why)
-                .before(format!("{from_text} ({size}), not on GitHub"))
-                .after(after)
-                .undo(undo)
-        };
-        match talk::ask_choice(terminal, &question, &options, 3) {
-            Some(0) => {
-                if ran(
-                    "gh",
-                    &["repo", "create", name, "--private", "--source", &from_text, "--push"],
-                ) {
-                    talk::changed(
-                        terminal,
-                        change(
-                            "GitHub no longer had it, and you chose a new private repository",
-                            &format!("{from_text}, on GitHub as your private {name}"),
-                            &format!("`gh repo delete {name}`"),
-                        ),
-                    );
-                    let _ = writeln!(out, "  ✓ pushed {name} to a new private repository");
-                } else {
-                    let _ = writeln!(
-                        out,
-                        "  ✗ could not push {name} to a new repository: it stays where it is"
-                    );
-                }
-            }
-            Some(1) => {
-                let moved = system.create_dir_all(&archive, 0o755).is_ok()
-                    && ran("mv", &[&from_text, &to_text]);
-                if moved {
-                    talk::changed(
-                        terminal,
-                        change(
-                            "GitHub no longer had it, and you chose to archive it",
-                            &to_text,
-                            &format!("`devbox sync --restore {name}`"),
-                        ),
-                    );
-                    let _ = writeln!(out, "  ✓ moved {name} to {to_text}");
-                } else {
-                    let _ = writeln!(
-                        out,
-                        "  ✗ could not move {name} to {to_text}: it stays where it is"
-                    );
-                }
-            }
-            Some(2) => {
-                let sure = Question::text(
-                    format!("Delete {name}"),
-                    format!("Type {name} to delete it"),
-                    "nothing is deleted.",
-                )
-                .now(format!("{from_text} ({size}) is the only copy."))
-                .yes(format!("{name} typed: it is deleted, with everything in it."))
-                .undo("none: nothing brings it back.");
-                if gone::typed(terminal, &sure, name, out) && ran("rm", &["-rf", "--", &from_text])
-                {
-                    talk::changed(
-                        terminal,
-                        change(
-                            "GitHub no longer had it, and you chose to delete it and typed its name",
-                            "gone",
-                            "none: nothing brings it back",
-                        ),
-                    );
-                    let _ = writeln!(out, "  ✓ deleted {name}");
-                } else {
-                    let _ = writeln!(out, "  {name} stays where it is");
-                }
-            }
-            _ => {}
-        }
-    }
-}
-
-pub use gone::gone_branches;
-
-/// A size as people read it: KiB, MiB or GiB.
-fn size_words(bytes: u64) -> String {
-    const KIB: u64 = 1024;
-    match bytes {
-        b if b >= KIB * KIB * KIB => devbox_core::pool::gib(b),
-        b if b >= KIB * KIB => format!("{} MiB", (b + KIB * KIB / 2) / (KIB * KIB)),
-        b => format!("{} KiB", b.div_ceil(KIB)),
     }
 }
 
@@ -1080,7 +962,9 @@ fn restore_repo(
     )
     .before(from_text)
     .after(to_text.clone())
-    .undo("the next sync asks again what becomes of it");
+    .undo("none needed: sync leaves it where it is from now on");
+    // Kept, as `devbox clean --keep` writes it: the next sync would archive it again.
+    cleanup::keep(system, &home(system), &to_text);
     let _ = kept::keep(system, &options.state_dir.join(kept::FILE), &[change]);
     let _ = writeln!(stdout, "✓ {name} is back in {to_text}");
     ExitCode::SUCCESS
@@ -1337,6 +1221,14 @@ fn vm_status(
     }
     for line in cleanup_lines(cleanup.as_ref(), &ready, &zone, wall_now) {
         let _ = writeln!(text, "  {line}");
+    }
+    // The last cleanup that took something away, in its one line (6N of QA pass 6).
+    if let Some((time, line)) = cleanup::last(system, &state_dir) {
+        let _ = writeln!(
+            text,
+            "  cleanup       {}: {line}; `devbox log clean` lists them",
+            zone.localize(&time, wall_now)
+        );
     }
     text.push_str(&dotfiles_lines(&dotfiles, &zone, wall_now));
     let archive = devbox_core::archive::in_vm(system, &home(system));
@@ -1845,7 +1737,13 @@ fn wake(
             bar.see(event);
             print_event(event, json, &code_dir, stdout);
         };
-        locked_sync(system, &options, &mut report).map(|_| ())
+        locked_sync(system, &options, &mut report).map(|(_, cleaned)| {
+            if !json {
+                for line in cleaned {
+                    let _ = writeln!(stdout, "{line}");
+                }
+            }
+        })
     };
     let took_ms =
         u64::try_from(system.monotonic().saturating_sub(started).as_millis()).unwrap_or(u64::MAX);
@@ -2634,6 +2532,7 @@ fn dispatch(
             let asked = clean::Asked { dry_run, worktrees, auto, tight, json, keep };
             clean::run(system, &manifest, &asked, stdout, stderr)
         }
+        Command::Undo { number } => cleanup::undo(system, number.as_deref(), stdout, stderr),
         Command::Nudge { tell: true, sleeping, warning, .. } => {
             tell(system, (sleeping.as_deref(), warning), stdout)
         }

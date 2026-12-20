@@ -101,10 +101,49 @@ pub fn run(
         return ExitCode::SUCCESS;
     }
     if asked.worktrees {
-        return worktrees(system, &home, asked, stdout, stderr);
+        return worktrees(system, &home, asked, stdout);
     }
-    let report =
-        sessions::clean(system, &options(system, manifest, asked.dry_run, asked.auto, asked.tight));
+    let clean_options = options(system, manifest, asked.dry_run, asked.auto, asked.tight);
+    let mut report = sessions::clean(system, &clean_options);
+    // What nobody is asked about any more (6N of QA pass 6): drift no open terminal could be
+    // using goes at every run, and a run someone asked for deletes the branches GitHub deleted
+    // as a sync does. A dry run says what would go.
+    let sync_options = devbox_sync::Options::from_env(system);
+    let mut cleaned = crate::cleanup::Cleaned::default();
+    let mut said = crate::cleanup::drift(
+        system,
+        &clean_options,
+        &report,
+        &sync_options.state_dir,
+        &mut cleaned,
+    );
+    if !report.off && !asked.auto {
+        if asked.dry_run {
+            said.extend(crate::gone::would(system, &sync_options));
+        } else {
+            let _lock = crate::wake::SyncLock::take(system, &sync_options.state_dir);
+            crate::gone::clean(system, &sync_options, &mut cleaned);
+        }
+    }
+    if asked.dry_run {
+        said.extend(cleaned.waits);
+    } else {
+        // What went is no drift any more, in this report and in the one kept for `status`.
+        let gone = cleaned.drift_gone();
+        if !gone.is_empty() {
+            report
+                .drift
+                .items
+                .retain(|item| !gone.contains(&format!("drift: {} {}", item.kind, item.name)));
+            report.drift.grown = report.drift.items.iter().map(|item| item.grown).sum();
+            let file = home.join(".local/state/devbox/clean.json");
+            if let Some(mut kept) = sessions::last_report(system, &home) {
+                kept["drift"] = serde_json::to_value(&report.drift).unwrap_or_default();
+                let _ = system.write(&file, (kept.to_string() + "\n").as_bytes(), 0o644);
+            }
+        }
+        said = cleaned.finish(system, &sync_options.state_dir, "clean");
+    }
     // A closed terminal's leftovers: what is due stops now, and what is not yet is shown.
     let (stopping, stopped, staying) = leftovers(system, manifest, &home, asked.dry_run);
     if !stopped.is_empty() {
@@ -119,7 +158,7 @@ pub fn run(
             let _ = writeln!(text, "{}", item.stopped(&zone, crate::unix_now(system)));
         }
         text.push_str(&crate::leftovers::human(system, &stopping));
-        for line in &staying {
+        for line in staying.iter().chain(&said) {
             let _ = writeln!(text, "{line}");
         }
         let _ = write!(
@@ -127,16 +166,11 @@ pub fn run(
             "{}",
             if text.is_empty() { "nothing to clean\n".to_owned() } else { text }
         );
-        // At a terminal, what will stop can stop now (AA of QA pass 3).
-        if !asked.dry_run && !asked.auto && std::io::IsTerminal::is_terminal(&std::io::stdin()) {
-            let owner = crate::terminal::Owner::new(system);
-            offer_stop(system, manifest, &owner, stdout);
-        }
         if asked.dry_run {
             for tree in sessions::ready_worktrees(system, &home.join("code")) {
                 let _ = writeln!(
                     stdout,
-                    "worktree {} ({}, {}): ready to go, devbox clean --worktrees",
+                    "worktree {} ({}, {}): ready to go at the next sync, or now with devbox clean --worktrees",
                     tree.path,
                     tree.why,
                     devbox_core::pool::gib(tree.bytes)
@@ -145,48 +179,6 @@ pub fn run(
         }
     }
     if report.problems.is_empty() { ExitCode::SUCCESS } else { ExitCode::from(1) }
-}
-
-/// At a terminal: a closed terminal's leftovers that stop later are offered to stop now, after a
-/// question. Public for its test: `devbox clean` asks only with a terminal on its standard input.
-#[doc(hidden)]
-pub fn offer_stop(
-    system: &dyn System,
-    manifest: &DotfilesManifest,
-    terminal: &dyn devbox_core::talk::Terminal,
-    out: &mut dyn Write,
-) {
-    use devbox_core::talk::{self, Question};
-    let options = crate::busy_options(system, manifest.idle.clone());
-    let Ok(found) = crate::busy::check(system, &options) else { return };
-    let home = home(system);
-    let due = crate::leftovers::due(system, &home, &found, manifest.idle.leftovers_for());
-    if due.is_empty() {
-        return;
-    }
-    let zone = devbox_core::zone::Zone::load(system);
-    let now = crate::unix_now(system);
-    let lines: Vec<String> = due.iter().map(|d| d.line(&zone, now)).collect();
-    let ids: Vec<&str> = due.iter().map(|d| d.id.as_str()).collect();
-    let question = Question::yes_no(
-        "What a closed terminal left running",
-        "Stop it now?",
-        "each stops at its time, as said above.",
-    )
-    .now(lines.join("; ") + ".")
-    .yes("each is stopped now, as it would be at its time, its containers with it at the next clean.")
-    .undo(format!(
-        "none for what stopped: start it again in a terminal. To keep one instead, `devbox awake keep {}`.",
-        ids.join(" ")
-    ));
-    if talk::ask_yes_no(terminal, &question, false) != Some(true) {
-        return;
-    }
-    let now_due: Vec<crate::leftovers::Due> =
-        due.into_iter().map(|d| crate::leftovers::Due { stops_at: now, ..d }).collect();
-    for item in crate::leftovers::stop_due(system, &options, &found, &now_due, now) {
-        let _ = writeln!(out, "{}", item.stopped(&zone, now));
-    }
 }
 
 /// Stops the leftovers of closed terminals that are due (not on a dry run); returns what is still
@@ -216,14 +208,9 @@ fn leftovers(
     (left, stopped, staying)
 }
 
-/// `devbox clean --worktrees`: the worktrees whose work is done, removed after one question.
-fn worktrees(
-    system: &dyn System,
-    home: &Path,
-    asked: &Asked,
-    stdout: &mut dyn Write,
-    stderr: &mut dyn Write,
-) -> ExitCode {
+/// `devbox clean --worktrees`: the worktrees whose work is done are removed, as a sync removes
+/// them, with no question (6N of QA pass 6); one a program works in stays.
+fn worktrees(system: &dyn System, home: &Path, asked: &Asked, stdout: &mut dyn Write) -> ExitCode {
     let ready = sessions::ready_worktrees(system, &home.join("code"));
     if asked.json {
         let _ = writeln!(stdout, "{}", serde_json::json!({"worktrees": ready, "v": 1}));
@@ -249,25 +236,10 @@ fn worktrees(
     if asked.dry_run || asked.json {
         return ExitCode::SUCCESS;
     }
-    if !std::io::IsTerminal::is_terminal(&std::io::stdin()) {
-        let _ = writeln!(
-            stderr,
-            "devbox clean --worktrees asks before it removes anything, and there is no terminal to ask on"
-        );
-        return ExitCode::from(crate::EXIT_FAILED);
-    }
-    let question = devbox_core::talk::Question::yes_no(
-        format!("The {} worktrees above", ready.len()),
-        "Remove them?",
-        "nothing changes.",
-    )
-    .now("their work is merged: nothing in them is only there.")
-    .yes("they are removed, with their branches.")
-    .undo("their commits are on the default branch: `git worktree add` makes one again.");
-    let owner = crate::terminal::Owner::new(system);
-    if devbox_core::talk::ask_yes_no(&owner, &question, false) != Some(true) {
-        let _ = writeln!(stdout, "nothing removed");
-        return ExitCode::SUCCESS;
+    let (ready, busy): (Vec<_>, Vec<_>) =
+        ready.into_iter().partition(|tree| !sessions::in_use(system, Path::new(&tree.path)));
+    for tree in &busy {
+        let _ = writeln!(stdout, "kept {}: a program works in it", tree.path);
     }
     let (gone, kept) = sessions::remove_worktrees(system, &ready);
     for path in gone {

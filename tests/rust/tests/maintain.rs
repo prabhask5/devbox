@@ -966,3 +966,64 @@ fn devboxs_own_hooks_with_an_older_releases_timeouts_are_put_right_by_the_mainte
     assert_eq!(after.lines().filter(|line| line.contains("hook in")).count(), 3, "{after}");
     let _ = lines;
 }
+
+/// 6N of QA pass 6: the archive grew until its owner typed `delete` at `devbox archive clean`.
+/// The maintenance lets go of what it held for 14 days, with nobody asked: each a change that
+/// is kept, one line for the run in its report, and what is newer stays.
+#[test]
+fn the_maintenance_removes_what_the_archive_held_for_14_days_and_keeps_what_is_newer() {
+    let (system, _) = machine(installed("1.0.1", "4.104.1"));
+    let old = format!("{HOME}/archive/app-feature-{}.bundle", NOW - 15 * 86_400);
+    let new = format!("{HOME}/archive/app-other-{}.bundle", NOW - 13 * 86_400);
+    system.put(&old, "FAKE bundle\n");
+    system.put(&new, "FAKE bundle\n");
+    system.prints("rm", "");
+
+    let (code, report) = maintain(&system, &["--force"]);
+    assert_eq!(code, ExitCode::SUCCESS, "{report:#}");
+    let removed: Vec<Vec<String>> = system
+        .ran()
+        .into_iter()
+        .filter(|command| {
+            command.program == "rm" && command.args.iter().any(|a| a.contains("/archive/"))
+        })
+        .map(|command| command.args)
+        .collect();
+    assert_eq!(removed, [["-rf".to_owned(), "--".to_owned(), old.clone()]]);
+    let step = report["steps"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|step| step["name"] == "cleanup")
+        .unwrap_or_else(|| panic!("{report:#}"));
+    assert_eq!(
+        step["detail"],
+        "cleaned up: 1 thing the archive held for 14 days; `devbox log clean` lists them",
+        "{report:#}"
+    );
+    let kept = system.text(&format!("{STATE}/changes.jsonl")).unwrap_or_default();
+    assert!(kept.contains(&format!("the archive: {old}")), "{kept}");
+    assert!(
+        kept.contains("devbox's cleanup: the archive keeps what it holds for 2 weeks"),
+        "{kept}"
+    );
+    assert!(!kept.contains("app-other"), "{kept}");
+    // The run's one line is in `devbox log clean` and in `devbox status`.
+    let said = |args: &[&str]| {
+        let (mut out, mut err) = (Vec::new(), Vec::new());
+        let all: Vec<&str> = std::iter::once("devbox").chain(args.iter().copied()).collect();
+        let _ = devbox_cli::run_on(&system, all, &mut out, &mut err);
+        String::from_utf8(out).unwrap() + &String::from_utf8_lossy(&err)
+    };
+    let log = said(&["log", "clean"]);
+    assert!(log.contains("devbox's cleanup: "), "{log}");
+    assert!(log.contains("cleaned up: 1 thing the archive held for 14 days"), "{log}");
+    system.put("/usr/local/sbin/devbox-root", "#!/bin/sh\n");
+    let status = said(&["status"]);
+    assert!(
+        status.contains(
+            ": cleaned up: 1 thing the archive held for 14 days; `devbox log clean` lists them\n"
+        ),
+        "{status}"
+    );
+}

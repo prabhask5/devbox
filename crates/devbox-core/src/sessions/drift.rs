@@ -1,6 +1,9 @@
 //! Drift: what grew where a session can leave things, and was neither cleaned up nor under a
-//! limit. It is listed with its path and size, a health problem past a threshold, and never
-//! removed automatically; the owner marks a path as theirs with `devbox clean --keep <path>`.
+//! limit. It is listed with its path and size, and a health problem past a threshold. Nothing
+//! here removes it: `devbox clean` and the maintenance take away the global installs, crontab
+//! lines, stopped containers and volumes of the lists once no terminal is open that could be
+//! using them (6N of QA pass 6, `devbox_cli::cleanup`); a path that grew and a user unit stay.
+//! The owner marks one as theirs with `devbox clean --keep <path>`.
 //!
 //! Measuring stays cheap: the lists (crontab, user units, global installs, Docker) every run, the
 //! sizes only when the disk's use grew by more than [`RESCAN`] since they were last measured, or a
@@ -75,7 +78,7 @@ impl Drift {
         if let Some(first) = self.items.first() {
             let _ = writeln!(
                 out,
-                "drift is never removed by devbox; remove it, or keep it: `devbox clean --keep` with its name, as in `devbox clean --keep {}`",
+                "a global install, a crontab line, a container that does not run or a volume no session made goes at the next cleanup with no terminal open, each with its `devbox undo`; a path or a unit stays. To keep one: `devbox clean --keep` with its name, as in `devbox clean --keep {}`",
                 first.name
             );
         }

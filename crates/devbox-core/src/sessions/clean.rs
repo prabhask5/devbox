@@ -401,6 +401,13 @@ fn report_path(home: &Path) -> PathBuf {
     home.join(".local/state/devbox/clean.json")
 }
 
+/// Where what the cleanup could not do is kept, by the kind of run (`sync`, `clean`,
+/// `maintain`), for [`problems`].
+#[must_use]
+pub fn cleanup_failed_path(home: &Path) -> PathBuf {
+    home.join(".local/state/devbox/cleanup-failed.json")
+}
+
 /// The last report, as JSON; `None` before the first run.
 #[must_use]
 pub fn last_report(system: &dyn System, home: &Path) -> Option<Value> {
@@ -411,8 +418,19 @@ pub fn last_report(system: &dyn System, home: &Path) -> Option<Value> {
 /// a cleanup that failed, and drift past its threshold. Their beginnings are an interface.
 #[must_use]
 pub fn problems(system: &dyn System, home: &Path) -> Vec<String> {
-    let Some(report) = last_report(system, home) else { return Vec::new() };
     let mut found = Vec::new();
+    // What the cleanup that asks nothing could not do (a branch GitHub deleted, drift, the
+    // archive): the first of each kind of run, until a run of that kind works.
+    if let Some(failed) = system
+        .read(&cleanup_failed_path(home))
+        .ok()
+        .and_then(|data| serde_json::from_slice::<Value>(&data).ok())
+        .and_then(|failed| failed.as_object().and_then(|runs| runs.values().next().cloned()))
+        .and_then(|first| first.as_str().map(str::to_owned))
+    {
+        found.push(format!("cleanup failed: {failed}"));
+    }
+    let Some(report) = last_report(system, home) else { return found };
     if let Some(first) =
         report["problems"].as_array().and_then(|p| p.first()).and_then(Value::as_str)
     {

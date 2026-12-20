@@ -85,9 +85,7 @@ pub fn in_vm(system: &dyn System, home: &Path) -> Vec<Entry> {
                 what: "a branch GitHub deleted, kept in a bundle".to_owned(),
                 at: stamped(stem.rsplit('-').next()).or_else(|| modified(system, &path)),
                 bytes: size(system, &path),
-                needed_by: format!(
-                    "bringing the branch back: `git bundle list-heads {shown}` names it, and `git fetch {shown}` with that name brings it"
-                ),
+                needed_by: "bringing the branch back: `devbox undo` with the number its change has in `devbox log clean`".to_owned(),
                 name: shown,
                 gone: Gone::Path(path),
             }
@@ -96,7 +94,9 @@ pub fn in_vm(system: &dyn System, home: &Path) -> Vec<Entry> {
                 what: "a repository GitHub no longer has".to_owned(),
                 at: modified(system, &path),
                 bytes: size(system, &path),
-                needed_by: format!("`devbox sync --restore {name}`"),
+                needed_by: format!(
+                    "putting it back: `devbox undo` with the number its change has in `devbox log clean`, or `devbox sync --restore {name}`"
+                ),
                 name: shown,
                 gone: Gone::Path(path),
             }
@@ -319,6 +319,51 @@ pub fn clean(
         size_words(gone_bytes)
     );
     removed > 0
+}
+
+/// How long the VM's archive keeps what it holds before the maintenance removes it by itself
+/// (the owner's decision, 6N of QA pass 6).
+pub const KEPT_FOR: u64 = 14 * 86_400;
+
+/// What the archive kept longer ago than `age` seconds is removed for good, with nobody asked:
+/// each removal a change, and what could not be removed with why. What has no date to tell
+/// stays, as with `archive clean --older-than`.
+#[must_use]
+pub fn expire(
+    system: &dyn System,
+    entries: &[Entry],
+    age: u64,
+    place: Place,
+) -> (Vec<Change>, Vec<String>) {
+    let limit = crate::time::now_secs(system) - i64::try_from(age).unwrap_or(i64::MAX / 2);
+    let (mut changes, mut failed) = (Vec::new(), Vec::new());
+    for entry in entries.iter().filter(|entry| entry.at.is_some_and(|at| at <= limit)) {
+        match remove(system, entry) {
+            Ok(()) => {
+                let size = entry.bytes.map_or_else(|| "its size not known".to_owned(), size_words);
+                changes.push(
+                    Change::new(
+                        place,
+                        format!("the archive: {}", entry.name),
+                        format!(
+                            "devbox's cleanup: the archive keeps what it holds for {}",
+                            age_words(age)
+                        ),
+                    )
+                    .before(format!("kept, {size}: {}", entry.what))
+                    .after("removed for good")
+                    .undo(format!(
+                        "none: removed for good; this no longer works: {}",
+                        entry.needed_by
+                    )),
+                );
+            }
+            Err(why) => {
+                failed.push(format!("couldn't remove {} from the archive: {why}", entry.name))
+            }
+        }
+    }
+    (changes, failed)
 }
 
 /// Asks for `delete`, typed: a word that is not it is said and asked again, three times at most;

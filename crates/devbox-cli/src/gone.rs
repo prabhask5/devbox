@@ -1,56 +1,65 @@
-//! After a sync at a terminal: branches GitHub deleted, with what becomes of each.
+//! Branches GitHub deleted: each goes by itself, at every sync of everything and in the
+//! maintenance, in every repository of the code directory and in `~/dotfiles`.
 //!
-//! The checkout's own branch is asked about as it was (FF of QA pass 3): pushed back, kept in a
-//! bundle, deleted once its name is typed, or left. QA pass 4 (4Y) found the delete did nothing
-//! after the name was typed: the default branch was checked out in another worktree, git
-//! refused to switch to it, and one `&&` said only "stays as it is". Now each step says what
-//! failed; a default branch checked out elsewhere is left for `origin/<default>`, detached; a
-//! word that is not the branch's name is said and asked again; and the other local branches
-//! GitHub deleted, which no sync asked about, are asked about once.
+//! The history: the checkout's own branch was asked about as it was (FF of QA pass 3), then
+//! every branch with work nowhere else in one list with one answer, deleted once `delete` was
+//! typed (4Y of QA pass 4, 5AJ of QA pass 5). The owner's decision in QA pass 6 (6N, 6P): no
+//! question and no typed word; nothing of a branch is lost, and its undo is one command.
 //!
-//! QA pass 5 (5AJ, the owner: "hated having to type the branch name every single time"): a
-//! branch GitHub squash- or rebase-merged has commits that are on no remote, so it counted as
-//! work only here, and 26 were asked about one by one, each name typed. Now a branch is merged
-//! when its commits are on the default branch, when its changes all are (merging it into
-//! `origin/<default>` changes nothing), or when GitHub merged its pull request at this very
-//! commit: those go with no question, each with its tip in the undo. What is left, across every
-//! repository, is one list and one answer: kept in bundles in the archive (Enter, the default
-//! keeps the work), pushed back, or deleted with the one typed word `delete`; numbers leave some
-//! out.
+//! - A branch is merged when its commits are on the default branch, when its changes all are
+//!   (merging it into `origin/<default>` changes nothing: a squash), or when GitHub merged its
+//!   pull request at this very commit.
+//! - Commits that are not on the default branch, merged or not, go into a bundle in the archive
+//!   before the branch is deleted: a squash-merged branch's own commits are on no remote.
+//! - The checkout's own branch is left for the default branch first (or for `origin/<default>`,
+//!   detached, when the default is checked out in another worktree, 4Y); uncommitted changes
+//!   are stashed first, with a ref of devbox's on the stash as a sync's backup has.
+//! - A checked-out branch with uncommitted changes or work of its own stays while a program
+//!   works in the checkout, and goes at a run after that stops.
+//! - Each deletion is a change whose undo is `devbox undo <number>` (`crate::cleanup`): from
+//!   the bundle, or from its commit when that is on the default branch.
 
-use std::io::Write;
 use std::path::{Path, PathBuf};
 
 use devbox_core::system::{Command as Run, Output, System};
-use devbox_core::talk::{self, Change, Place, Question, Terminal};
+use devbox_core::talk::{Change, Place};
 
-/// A repository in the code directory, and what git says in it.
+use crate::cleanup::{self, Cleaned, Taken};
+
+/// A repository, and what git says in it.
 struct Repo<'a> {
     system: &'a dyn System,
     dir: PathBuf,
     dir_text: String,
+    /// Its directory's name, for a bundle's.
     name: String,
+    /// As people read it: `~/code/app`.
+    shown: String,
     default: String,
     archive: PathBuf,
 }
 
+/// Runs git in `dir`: its output, or what it said when it failed.
+fn git(system: &dyn System, dir: &str, args: &[&str]) -> Result<Output, String> {
+    let mut all = vec!["-C", dir];
+    all.extend_from_slice(args);
+    let output = system.run(&Run::new("git", all)).map_err(|error| error.to_string())?;
+    if output.success() {
+        return Ok(output);
+    }
+    let said = String::from_utf8_lossy(&output.stderr);
+    let said = said
+        .lines()
+        .map(|line| line.trim().trim_start_matches("fatal: ").trim_start_matches("error: "))
+        .find(|line| !line.is_empty() && !line.starts_with("hint:"))
+        .unwrap_or("git failed")
+        .to_owned();
+    Err(said)
+}
+
 impl Repo<'_> {
-    /// Runs git in the repository: its output, or what it said when it failed.
     fn git(&self, args: &[&str]) -> Result<Output, String> {
-        let mut all = vec!["-C", self.dir_text.as_str()];
-        all.extend_from_slice(args);
-        let output = self.system.run(&Run::new("git", all)).map_err(|error| error.to_string())?;
-        if output.success() {
-            return Ok(output);
-        }
-        let said = String::from_utf8_lossy(&output.stderr);
-        let said = said
-            .lines()
-            .map(|line| line.trim().trim_start_matches("fatal: ").trim_start_matches("error: "))
-            .find(|line| !line.is_empty() && !line.starts_with("hint:"))
-            .unwrap_or("git failed")
-            .to_owned();
-        Err(said)
+        git(self.system, &self.dir_text, args)
     }
 
     fn text(&self, args: &[&str]) -> Option<String> {
@@ -96,11 +105,6 @@ impl Repo<'_> {
             .is_some_and(|output| output.text().lines().any(|line| line.trim() == sha))
     }
 
-    /// When `branch`'s last commit was made, Unix seconds.
-    fn last(&self, branch: &str) -> Option<i64> {
-        self.text(&["log", "-1", "--format=%ct", branch]).and_then(|text| text.parse().ok())
-    }
-
     /// Commits of `branch` that `origin/<default>` does not have, by their changes: a commit
     /// merged by a rebase counts as there.
     fn only_here(&self, branch: &str) -> u64 {
@@ -109,9 +113,9 @@ impl Repo<'_> {
             .map_or(0, |text| text.lines().filter(|line| line.starts_with('+')).count() as u64)
     }
 
-    /// Leaves `branch` for the default branch: `<default>`, or `origin/<default>` detached when
-    /// `<default>` is checked out in another worktree, which git refuses to check out twice.
-    /// What it is on then, or why it could not.
+    /// Leaves the branch it is on for the default branch: `<default>`, or `origin/<default>`
+    /// detached when `<default>` is checked out in another worktree, which git refuses to check
+    /// out twice. What it is on then, or why it could not.
     fn leave_for_default(&self) -> Result<String, String> {
         let default = &self.default;
         match self.git(&["switch", "--quiet", default]) {
@@ -134,31 +138,17 @@ impl Repo<'_> {
             Err(why) => Err(format!("can't switch to {default}: {why}")),
         }
     }
+
+    /// Whether the checkout has changes that are in no commit; a git that cannot say counts as
+    /// one that has.
+    fn dirty(&self) -> bool {
+        self.text(&["status", "--porcelain", "--untracked-files=normal"])
+            .is_none_or(|status| !status.is_empty())
+    }
 }
 
 fn commits(n: u64) -> String {
     if n == 1 { "1 commit".to_owned() } else { format!("{n} commits") }
-}
-
-/// Asks for `branch`'s name (or a repository's), typed, as the last word before a delete:
-/// `true` once it is typed; a word that is not it is said and asked again, three times at most,
-/// and Enter or no answer keeps it.
-pub(crate) fn typed(
-    terminal: &dyn Terminal,
-    question: &Question,
-    branch: &str,
-    out: &mut dyn Write,
-) -> bool {
-    for _ in 0..3 {
-        match talk::ask_line(terminal, question) {
-            Some(word) if word == branch => return true,
-            Some(word) if !word.trim().is_empty() => {
-                let _ = writeln!(out, "  you typed {word}, not {branch}: nothing is deleted yet");
-            }
-            _ => return false,
-        }
-    }
-    false
 }
 
 /// A local branch GitHub deleted.
@@ -170,51 +160,37 @@ struct Gone<'r> {
     checked_out: bool,
 }
 
-impl Gone<'_> {
-    fn what(&self) -> String {
-        format!("~/code/{}: the branch {}", self.repo.name, self.branch)
+/// The main checkouts a cleanup looks in: every repository of the code directory, then
+/// `~/dotfiles`. A linked worktree's branch is its worktree's, which a sync removes when its
+/// work is merged.
+fn repos<'a>(system: &'a dyn System, options: &devbox_sync::Options) -> Vec<Repo<'a>> {
+    let mut dirs: Vec<PathBuf> = Vec::new();
+    let mut names = system.read_dir(&options.code_dir).unwrap_or_default();
+    names.sort();
+    dirs.extend(names.iter().map(|name| options.code_dir.join(name)));
+    let dotfiles = system
+        .env("DEVBOX_DOTFILES")
+        .filter(|dir| !dir.is_empty())
+        .map_or_else(|| options.home.join("dotfiles"), PathBuf::from);
+    if !dirs.contains(&dotfiles) {
+        dirs.push(dotfiles);
     }
-
-    /// Leaves the branch for the default branch when the checkout is on it: what it is on then
-    /// (`; app on main`), or why it could not.
-    fn leave(&self) -> Result<String, String> {
-        if !self.checked_out {
-            return Ok(String::new());
-        }
-        self.repo.leave_for_default().map(|on| format!("; {} on {on}", self.repo.name))
-    }
-
-    fn delete(&self) -> Result<String, String> {
-        let on = self.leave()?;
-        self.repo.git(&["branch", "--quiet", "-D", &self.branch]).map(|_| on)
-    }
-}
-
-/// See the module. Public for its test, as [`crate::archive_gone`].
-#[doc(hidden)]
-pub fn gone_branches(
-    system: &dyn System,
-    code_dir: &Path,
-    results: &[devbox_sync::RepoResult],
-    terminal: &dyn Terminal,
-    out: &mut dyn Write,
-) {
-    let mut repos = Vec::new();
-    let mut current = Vec::new();
-    for result in results {
-        let name = result.name.trim_start_matches("~/").to_owned();
-        let dir = code_dir.join(&name);
-        if !system.exists(&dir.join(".git")) {
+    let mut found = Vec::new();
+    for dir in dirs {
+        if !devbox_core::system::is_dir(system, &dir.join(".git")) {
             continue;
         }
-        let dir_text = dir.display().to_string();
         let mut repo = Repo {
             system,
+            dir_text: dir.display().to_string(),
+            name: dir
+                .file_name()
+                .map(|name| name.to_string_lossy().into_owned())
+                .unwrap_or_default(),
+            shown: cleanup::tilde(&options.home, &dir),
             dir,
-            dir_text,
-            name,
             default: String::new(),
-            archive: crate::home(system).join("archive"),
+            archive: options.home.join(devbox_core::archive::HOME_ARCHIVE),
         };
         let Some(default) =
             repo.text(&["symbolic-ref", "--quiet", "--short", "refs/remotes/origin/HEAD"])
@@ -222,27 +198,19 @@ pub fn gone_branches(
             continue;
         };
         default.trim_start_matches("origin/").clone_into(&mut repo.default);
-        repos.push(repo);
-        current.push(devbox_sync::gone_branch(result).map(str::to_owned));
+        found.push(repo);
     }
-    let mut all = Vec::new();
-    for (repo, current) in repos.iter().zip(&current) {
-        all.extend(gone_of(repo, current.as_deref()));
-    }
-    let (merged, own): (Vec<Gone<'_>>, Vec<Gone<'_>>) =
-        all.into_iter().partition(|gone| gone.repo.merged(&gone.branch, &gone.sha));
-    delete_merged(&merged, terminal, out);
-    if !own.is_empty() {
-        ask_together(&own, terminal, out);
-    }
+    found
 }
 
-/// The local branches of `repo` GitHub deleted: the one the checkout is on (`current`), then
-/// those no worktree has.
-fn gone_of<'r>(repo: &'r Repo<'r>, current: Option<&str>) -> Vec<Gone<'r>> {
+/// The local branches of `repo` GitHub deleted (their upstream is gone): the one the checkout
+/// is on, then those no worktree has. Never the default branch.
+fn gone_of<'r>(repo: &'r Repo<'r>) -> Vec<Gone<'r>> {
     let Some(listed) = repo.text(&[
         "for-each-ref",
-        "--format=%(refname:short)\t%(upstream:track)\t%(worktreepath)\t%(objectname)",
+        // The name first and the commit last: what is between may be empty, and the ends are
+        // trimmed with the output.
+        "--format=%(refname:short)\t%(HEAD)\t%(upstream:track)\t%(worktreepath)\t%(objectname)",
         "refs/heads",
     ]) else {
         return Vec::new();
@@ -250,13 +218,13 @@ fn gone_of<'r>(repo: &'r Repo<'r>, current: Option<&str>) -> Vec<Gone<'r>> {
     let mut found = Vec::new();
     for line in listed.lines() {
         let mut parts = line.split('\t');
-        let (Some(branch), Some(track), Some(worktree), Some(sha)) =
-            (parts.next(), parts.next(), parts.next(), parts.next())
+        let (Some(branch), Some(head), Some(track), Some(worktree), Some(sha)) =
+            (parts.next(), parts.next(), parts.next(), parts.next(), parts.next())
         else {
             continue;
         };
-        let checked_out = Some(branch) == current;
-        if checked_out || (track == "[gone]" && worktree.is_empty()) {
+        let checked_out = head.trim() == "*";
+        if track == "[gone]" && branch != repo.default && (checked_out || worktree.is_empty()) {
             found.push(Gone { repo, branch: branch.to_owned(), sha: sha.to_owned(), checked_out });
         }
     }
@@ -264,272 +232,273 @@ fn gone_of<'r>(repo: &'r Repo<'r>, current: Option<&str>) -> Vec<Gone<'r>> {
     found
 }
 
-/// Merged branches go with no question: each a change with its tip in the undo.
-fn delete_merged(merged: &[Gone<'_>], terminal: &dyn Terminal, out: &mut dyn Write) {
-    let mut deleted: Vec<(String, String)> = Vec::new();
-    for gone in merged {
-        let (repo, branch, sha) = (gone.repo, &gone.branch, &gone.sha);
-        match gone.delete() {
-            Ok(on) => {
-                talk::changed(
-                    terminal,
-                    Change::new(
-                        Place::Devbox,
-                        gone.what(),
-                        format!(
-                            "GitHub had deleted it, and its work is on {} already",
-                            repo.default
-                        ),
-                    )
-                    .before(format!("{branch}, at {}", &sha[..sha.len().min(12)]))
-                    .after(format!("gone{on}"))
-                    .undo(format!("`git -C {} branch {branch} {sha}`", repo.dir_text)),
-                );
-                let on = on.replace(&format!("; {} on ", repo.name), " (now on ");
-                let on = if on.is_empty() { on } else { format!("{on})") };
-                deleted.push((repo.name.clone(), format!("{branch}{on}")));
-            }
-            Err(why) => {
-                let _ = writeln!(out, "  ✗ can't delete {branch} of {}: {why}", repo.name);
-            }
+/// See the module: every branch GitHub deleted goes, each a change of `cleaned`.
+pub fn clean(system: &dyn System, options: &devbox_sync::Options, cleaned: &mut Cleaned) {
+    let repos = repos(system, options);
+    for repo in &repos {
+        for gone in gone_of(repo) {
+            take(&gone, &options.state_dir, cleaned);
         }
-    }
-    let mut names: Vec<&str> = deleted.iter().map(|(name, _)| name.as_str()).collect();
-    names.dedup();
-    for name in names {
-        let of: Vec<&str> =
-            deleted.iter().filter(|(n, _)| n == name).map(|(_, b)| b.as_str()).collect();
-        let _ = writeln!(
-            out,
-            "  ✓ deleted {} of {name}: merged already, GitHub had deleted {}",
-            of.join(", "),
-            if of.len() == 1 { "it" } else { "them" }
-        );
     }
 }
 
-/// What becomes of every branch with work nowhere else: one list, one answer.
-#[allow(clippy::too_many_lines)] // one question, its marks and its three answers
-fn ask_together(own: &[Gone<'_>], terminal: &dyn Terminal, out: &mut dyn Write) {
-    let system = own[0].repo.system;
-    let zone = devbox_core::zone::Zone::load(system);
-    let now = i64::try_from(crate::unix_now(system)).unwrap_or(i64::MAX);
-    let mut marks: Vec<bool> = vec![true; own.len()];
-    let listed = |marks: &[bool]| -> String {
-        own.iter()
-            .zip(marks)
-            .enumerate()
-            .map(|(n, (gone, marked))| {
-                let ahead = gone.repo.only_here(&gone.branch);
-                let last = gone
-                    .repo
-                    .last(&gone.branch)
-                    .map_or_else(String::new, |at| format!(", last on {}", zone.near(at, now)));
-                let checkout = if gone.checked_out {
-                    format!(
-                        " (checked out: ~/code/{} goes to {})",
-                        gone.repo.name, gone.repo.default
-                    )
-                } else {
-                    String::new()
-                };
-                format!(
-                    "{}. [{}] ~/code/{}: {}, {} only here{last}{checkout}",
-                    n + 1,
-                    if *marked { "x" } else { " " },
-                    gone.repo.name,
-                    gone.branch,
-                    commits(ahead)
-                )
-            })
-            .collect::<Vec<_>>()
-            .join("\n")
+/// What a run would delete, a line each, changing nothing: for `devbox clean --dry-run`.
+pub fn would(system: &dyn System, options: &devbox_sync::Options) -> Vec<String> {
+    let repos = repos(system, options);
+    let mut lines = Vec::new();
+    for repo in &repos {
+        for gone in gone_of(repo) {
+            lines.push(format!(
+                "would delete the branch {} of {}: GitHub deleted it ({}){}",
+                gone.branch,
+                repo.shown,
+                match repo.only_here(&gone.branch) {
+                    0 => "its work is on the default branch".to_owned(),
+                    n => format!("{} not there go into a bundle in the archive first", commits(n)),
+                },
+                if gone.checked_out { "; the checkout goes to the default branch" } else { "" }
+            ));
+        }
+    }
+    lines
+}
+
+#[allow(clippy::too_many_lines)] // one branch, from what it is to its change, step by step
+fn take(gone: &Gone<'_>, state_dir: &Path, cleaned: &mut Cleaned) {
+    let (repo, branch, sha) = (gone.repo, &gone.branch, &gone.sha);
+    let system = repo.system;
+    let upstream = format!("origin/{}", repo.default);
+    let what = format!("{}: the branch {branch}", repo.shown);
+    let on_default = repo.git(&["merge-base", "--is-ancestor", sha, &upstream]).is_ok();
+    let merged = on_default || repo.merged(branch, sha);
+    let ahead = if on_default { 0 } else { repo.only_here(branch) };
+    let dirty = gone.checked_out && repo.dirty();
+    if gone.checked_out && (dirty || !merged) && devbox_core::sessions::in_use(system, &repo.dir) {
+        cleaned.waits.push(format!(
+            "{branch} of {} is gone from GitHub and stays for now: it is checked out, and a program works there; it goes at a sync after that stops",
+            repo.shown
+        ));
+        return;
+    }
+    let now = crate::unix_now(system);
+    let stays = |cleaned: &mut Cleaned, why: String| {
+        cleaned.failed.push(format!("{branch} of {} stays as it is: {why}", repo.shown));
     };
-    let archive = own[0].repo.archive.display().to_string();
-    let answer = loop {
-        let n = marks.iter().filter(|m| **m).count();
-        let question = Question::text(
-            format!(
-                "{n} branch{} gone from GitHub, with work that is nowhere else",
-                if n == 1 { "" } else { "es" }
-            ),
-            "Enter to keep them in bundles, push, delete, leave, or numbers to leave out (-2 -5):",
-            format!("each marked [x] is kept in a bundle in {archive} and deleted here; the work stays in the bundle."),
-        )
-        .now(format!(
-            "these are deleted from GitHub, and their commits are on no branch there:\n{}",
-            listed(&marks)
-        ))
-        .yes("push: each marked goes back to GitHub. delete: each marked is deleted for good, once you type delete. leave: they stay as they are, and the next sync asks again. Numbers mark and unmark (+2 -5), and the list is shown again.")
-        .undo("kept in a bundle: each one's change in `devbox log` has the command that brings it back from its bundle; pushed: each one's change there has the command that deletes it from GitHub again; deleted: none: their commits are gone.");
-        let Some(answer) = talk::ask_line(terminal, &question) else { return };
-        match answer.trim().to_lowercase().as_str() {
-            "" | "bundle" | "b" => break Answer::Bundle,
-            "push" | "p" => break Answer::Push,
-            "delete" => break Answer::Delete,
-            "leave" | "l" | "n" | "no" => {
-                let _ = writeln!(out, "  every branch listed stays as it is");
-                return;
-            }
-            other => match marked(other, &marks) {
-                Some(new) => marks = new,
-                None => {
-                    let _ = writeln!(
-                        out,
-                        "  `{other}` is none of Enter, push, delete, leave or numbers (such as -2 +5): nothing was changed"
+
+    // 1. Its commits that are not on the default branch, into a bundle.
+    let mut bundle = None;
+    if !on_default {
+        let file =
+            repo.archive.join(format!("{}-{}-{now}.bundle", repo.name, branch.replace('/', "-")));
+        let file_text = file.display().to_string();
+        let made = system
+            .create_dir_all(&repo.archive, 0o755)
+            .map_err(|error| format!("can't make {}: {error}", repo.archive.display()))
+            .and_then(|()| {
+                repo.git(&[
+                    "bundle",
+                    "create",
+                    "--quiet",
+                    &file_text,
+                    &format!("{upstream}..refs/heads/{branch}"),
+                ])
+                .map_err(|why| format!("can't keep its commits in a bundle: {why}"))
+            });
+        if let Err(why) = made {
+            let _ = system.remove_file(&file);
+            return stays(cleaned, why);
+        }
+        bundle = Some(file_text);
+    }
+    let unbundle = |bundle: &Option<String>| {
+        if let Some(file) = bundle {
+            let _ = system.remove_file(Path::new(file));
+        }
+    };
+
+    // 2. What brings it back is written down before anything of it changes.
+    let mut taken = Taken::Branch {
+        dir: repo.dir_text.clone(),
+        branch: branch.clone(),
+        sha: sha.clone(),
+        bundle: bundle.clone(),
+        checked_out: gone.checked_out,
+        stash: None,
+    };
+
+    let code = match cleanup::record(system, state_dir, &what, &taken, None) {
+        Ok(code) => code,
+        Err(why) => {
+            unbundle(&bundle);
+            return stays(cleaned, format!("its undo could not be written down ({why})"));
+        }
+    };
+
+    // 3. The checkout leaves it: its uncommitted changes into a stash first.
+    let (mut stash, mut on) = (None, String::new());
+    if gone.checked_out {
+        if dirty {
+            let before = repo.text(&["rev-parse", "--quiet", "--verify", "refs/stash"]);
+            let message = format!("devbox cleanup: {branch}, which GitHub deleted");
+            let pushed =
+                repo.git(&["stash", "push", "--include-untracked", "--quiet", "-m", &message]);
+            let after = repo.text(&["rev-parse", "--quiet", "--verify", "refs/stash"]);
+            match (pushed, after) {
+                (Ok(_), Some(commit)) if Some(&commit) != before.as_ref() && !repo.dirty() => {
+                    let backup = format!("refs/devbox-sync/backup-{now}");
+                    let _ = repo.git(&["update-ref", &backup, &commit]);
+                    stash = Some((commit, backup));
+                }
+                (pushed, _) => {
+                    cleanup::forget(system, state_dir, &code);
+                    unbundle(&bundle);
+                    return stays(
+                        cleaned,
+                        format!(
+                            "its uncommitted changes could not be stashed ({})",
+                            pushed.err().unwrap_or_else(|| {
+                                "git stash left some of them where they are".to_owned()
+                            })
+                        ),
                     );
                 }
-            },
+            }
         }
-    };
-    let chosen: Vec<&Gone<'_>> =
-        own.iter().zip(&marks).filter(|(_, marked)| **marked).map(|(gone, _)| gone).collect();
-    if chosen.is_empty() {
-        let _ = writeln!(out, "  none is marked: every branch listed stays as it is");
-        return;
-    }
-    for gone in chosen {
-        match answer {
-            Answer::Bundle => bundle(gone, terminal, out),
-            Answer::Push => push(gone, terminal, out),
-            Answer::Delete => delete_own(gone, terminal, out),
+        match repo.leave_for_default() {
+            Ok(left_for) => on = left_for,
+            Err(why) => {
+                if stash.is_some() {
+                    let _ = repo.git(&["stash", "pop", "--index", "--quiet"]);
+                }
+                cleanup::forget(system, state_dir, &code);
+                unbundle(&bundle);
+                return stays(cleaned, why);
+            }
         }
     }
-}
+    if let (Taken::Branch { stash: kept, .. }, Some((commit, _))) = (&mut taken, &stash) {
+        *kept = Some(commit.clone());
+        cleanup::amend(system, state_dir, &code, &taken);
+    }
 
-#[derive(Clone, Copy)]
-enum Answer {
-    Bundle,
-    Push,
-    Delete,
-}
-
-/// The marks after `answer` (`-2 +5`, `2`, `3-4`): a bare number toggles it. `None` when it is
-/// not numbers of the list.
-fn marked(answer: &str, marks: &[bool]) -> Option<Vec<bool>> {
-    let mut new = marks.to_vec();
-    for word in answer.split([' ', ',']).filter(|w| !w.is_empty()) {
-        let (sign, rest) = match word.as_bytes()[0] {
-            b'-' => (Some(false), &word[1..]),
-            b'+' => (Some(true), &word[1..]),
-            _ => (None, word),
-        };
-        let (from, to) = if let Some((a, b)) = rest.split_once('-') {
-            (a.parse::<usize>().ok()?, b.parse::<usize>().ok()?)
+    // 4. The branch goes.
+    if let Err(why) = repo.git(&["branch", "--quiet", "-D", branch]) {
+        cleanup::forget(system, state_dir, &code);
+        unbundle(&bundle);
+        return stays(cleaned, format!("can't delete it: {why}"));
+    }
+    let mut before = format!("{branch}, at {}", &sha[..sha.len().min(12)]);
+    if ahead > 0 && !merged {
+        before.push_str(&format!(", {} only here", commits(ahead)));
+    }
+    if gone.checked_out {
+        before.push_str(if dirty {
+            ", checked out, with uncommitted changes"
         } else {
-            let n = rest.parse::<usize>().ok()?;
-            (n, n)
-        };
-        if from == 0 || to < from || to > marks.len() {
-            return None;
-        }
-        for n in from..=to {
-            new[n - 1] = sign.unwrap_or(!new[n - 1]);
-        }
+            ", checked out"
+        });
     }
-    Some(new)
-}
-
-fn change(gone: &Gone<'_>, why: &str, after: &str, undo: &str) -> Change {
-    let ahead = gone.repo.only_here(&gone.branch);
-    Change::new(Place::Devbox, gone.what(), why)
-        .before(format!("{}, {} only here", gone.branch, commits(ahead)))
-        .after(after)
-        .undo(undo)
-}
-
-fn bundle(gone: &Gone<'_>, terminal: &dyn Terminal, out: &mut dyn Write) {
-    let (repo, branch) = (gone.repo, &gone.branch);
-    let name = &repo.name;
-    let stamp = crate::unix_now(repo.system);
-    let file = format!("{name}-{}-{stamp}.bundle", branch.replace('/', "-"));
-    let bundle = repo.archive.join(file);
-    let bundle_text = bundle.display().to_string();
-    if let Err(why) = repo.system.create_dir_all(&repo.archive, 0o755) {
-        let _ = writeln!(
-            out,
-            "  ✗ can't make {}: {why}; {branch} of {name} stays as it is",
-            repo.archive.display()
-        );
-        return;
+    let mut after = match &bundle {
+        Some(file) => format!("its commits in {file}; deleted here"),
+        None => "deleted here".to_owned(),
+    };
+    if gone.checked_out {
+        after.push_str(&format!("; {} on {on}", repo.shown));
     }
-    if let Err(why) = repo.git(&["bundle", "create", &bundle_text, branch]) {
-        let _ = writeln!(
-            out,
-            "  ✗ can't keep {branch} of {name} in a bundle: {why}; it stays as it is"
-        );
-        return;
+    if let Some((_, backup)) = &stash {
+        after.push_str(&format!("; the uncommitted changes in a stash ({backup})"));
     }
-    match gone.delete() {
-        Ok(on) => {
-            talk::changed(
-                terminal,
-                change(
-                    gone,
-                    "GitHub had deleted it, and you chose to keep its work in a bundle",
-                    &format!("in {bundle_text}; deleted here{on}"),
-                    &format!("`git -C {} fetch {bundle_text} {branch}:{branch}`", repo.dir_text),
-                ),
-            );
-            let _ = writeln!(
-                out,
-                "  ✓ kept {branch} of {name} in {bundle_text}{}",
-                on.replace(&format!("; {name} on "), &format!(", and {name} is on "))
-            );
-        }
-        Err(why) => {
-            let _ = writeln!(
-                out,
-                "  ✗ kept {branch} of {name} in {bundle_text}, but can't delete it here: {why}"
-            );
-        }
-    }
-}
-
-fn push(gone: &Gone<'_>, terminal: &dyn Terminal, out: &mut dyn Write) {
-    let (repo, branch) = (gone.repo, &gone.branch);
-    if let Err(why) = repo.git(&["push", "--quiet", "--set-upstream", "origin", branch]) {
-        let _ = writeln!(out, "  ✗ can't push {branch} of {}: {why}; it stays as it is", repo.name);
-        return;
-    }
-    talk::changed(
-        terminal,
-        change(
-            gone,
-            "GitHub had deleted it, and you chose to push it back",
-            &format!("{branch} on GitHub again"),
-            &format!("`git -C {} push origin --delete {branch}`", repo.dir_text),
-        ),
+    let why = if merged {
+        format!(
+            "{}: GitHub had deleted it, and its work is on {} already",
+            cleanup::WHY,
+            repo.default
+        )
+    } else {
+        format!(
+            "{}: GitHub had deleted it; its work that is nowhere else ({}) was kept first",
+            cleanup::WHY,
+            commits(ahead.max(1))
+        )
+    };
+    cleaned.took(
+        "branch GitHub had deleted",
+        "branches GitHub had deleted",
+        Change::new(Place::Devbox, what, why)
+            .before(before)
+            .after(after)
+            .undo(format!("`devbox undo {code}`")),
     );
-    let _ = writeln!(out, "  ✓ pushed {branch} of {} back to GitHub", repo.name);
 }
 
-fn delete_own(gone: &Gone<'_>, terminal: &dyn Terminal, out: &mut dyn Write) {
-    let (repo, branch) = (gone.repo, &gone.branch);
-    match gone.delete() {
-        Ok(on) => {
-            talk::changed(
-                terminal,
-                change(
-                    gone,
-                    "GitHub had deleted it, and you chose to delete it and typed delete",
-                    &format!("gone{on}"),
-                    "none: its commits are gone",
-                ),
-            );
-            let _ = writeln!(
-                out,
-                "  ✓ deleted {branch} of {}{}",
-                repo.name,
-                on.replace(&format!("; {} on ", repo.name), &format!(", and {} is on ", repo.name))
-            );
+/// `devbox undo` of a branch: back from its bundle, or from its commit; the checkout that was
+/// on it goes back to it, with the changes it had, when it is clean and on its default branch.
+pub(crate) fn bring_back(
+    system: &dyn System,
+    home: &Path,
+    taken: &Taken,
+) -> Result<String, String> {
+    let Taken::Branch { dir, branch, sha, bundle, checked_out, stash } = taken else {
+        return Err("that is not a branch".to_owned());
+    };
+    let shown = cleanup::tilde(home, Path::new(dir));
+    if !system.exists(&Path::new(dir).join(".git")) {
+        return Err(format!("{shown} is not there any more"));
+    }
+    let run = |args: &[&str]| git(system, dir, args);
+    let head = format!("refs/heads/{branch}");
+    if run(&["rev-parse", "--quiet", "--verify", &head]).is_ok() {
+        return Err(format!("{shown} has a branch {branch} already: nothing was changed"));
+    }
+    let from_bundle = bundle
+        .as_deref()
+        .filter(|file| system.exists(Path::new(file)))
+        .is_some_and(|file| run(&["fetch", "--quiet", file, &format!("{head}:{head}")]).is_ok());
+    // Its commit is still in the repository until git prunes what no branch has: after a
+    // bundle is gone from the archive, that is what is left to try.
+    if !from_bundle && run(&["branch", "--quiet", branch, sha]).is_err() {
+        return Err(match bundle {
+            Some(file) => format!(
+                "its commits were in {file}, which the archive kept for 14 days, and git has dropped them here since: nothing brings it back"
+            ),
+            None => format!("its commit {sha} is not in {shown} any more"),
+        });
+    }
+    let mut said = format!(
+        "the branch {branch} is back in {shown}, {}",
+        if from_bundle { "from its bundle" } else { "at its commit" }
+    );
+    if !*checked_out {
+        return Ok(said);
+    }
+    let current = run(&["symbolic-ref", "--quiet", "--short", "HEAD"])
+        .map(|output| output.text().trim().to_owned())
+        .unwrap_or_else(|_| "a commit, detached".to_owned());
+    let clean = run(&["status", "--porcelain", "--untracked-files=normal"])
+        .is_ok_and(|output| output.text().trim().is_empty());
+    if !clean {
+        said.push_str(&format!(
+            "; {shown} stays on {current}, which has uncommitted changes of its own"
+        ));
+        if stash.is_some() {
+            said.push_str("; the changes the branch had are in the stash devbox made of them");
         }
+        return Ok(said);
+    }
+    match run(&["switch", "--quiet", branch]) {
+        Ok(_) => said.push_str(&format!("; {shown} is on it again")),
         Err(why) => {
-            let _ = writeln!(
-                out,
-                "  ✗ can't delete {branch} of {}: {why}; it stays as it is",
-                repo.name
-            );
+            said.push_str(&format!("; {shown} stays on {current} ({why})"));
+            return Ok(said);
         }
     }
+    if let Some(commit) = stash {
+        let applied = run(&["stash", "apply", "--index", "--quiet", commit])
+            .or_else(|_| run(&["stash", "apply", "--quiet", commit]));
+        said.push_str(match applied {
+            Ok(_) => ", with the uncommitted changes it had",
+            Err(_) => "; its uncommitted changes could not be put back, and are in the stash devbox made of them",
+        });
+    }
+    Ok(said)
 }

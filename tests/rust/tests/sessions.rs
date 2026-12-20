@@ -577,6 +577,177 @@ fn a_misbehaving_session_ends_removed_under_a_limit_or_in_drift() {
     );
 }
 
+/// 6N of QA pass 6 (the owner: "DELETE DELETE DELETE! … devbox is ephemeral"): drift was listed
+/// for ever ("drift is never removed by devbox; remove it, or keep it"), so cleaning up was the
+/// owner's chore. What was installed outside a session (a global npm, pip and cargo install, a
+/// crontab line, a container that does not run, a volume) stays while a terminal is open that
+/// could be using it, and goes at the next `devbox clean` with none open: each written down
+/// first, a change whose undo is `devbox undo <number>`, which brings it back and keeps it. A
+/// path that grew and a user unit stay.
+#[test]
+#[allow(clippy::too_many_lines)] // one VM, from the install to its undo
+fn drift_installed_outside_a_session_goes_with_no_terminal_open_and_stays_while_one_is() {
+    let mut vm = Vm::new();
+    let repo = vm.sandbox.repository("app");
+    let calls = vm.root("calls");
+    let modules = vm.home(".local/lib/node_modules");
+    let site = vm.home(".local/lib/python3.12/site-packages");
+    let tab = vm.root("crontab.txt");
+    // npm, pip, cargo and crontab that do what they are asked, and write it down.
+    vm.sandbox.program(
+        "npm",
+        &format!(
+            "printf '%s\\n' \"npm $*\" >> '{calls}'\ncase \"$1\" in root) echo '{modules}' ;; uninstall) for a; do last=$a; done; rm -rf \"{modules}/$last\" ;; esac",
+            calls = calls.display(),
+            modules = modules.display()
+        ),
+    );
+    vm.sandbox.program(
+        "python3.12",
+        &format!(
+            "printf '%s\\n' \"python3.12 $*\" >> '{calls}'\ncase \"$*\" in *uninstall*) rm -rf '{site}/requests' '{site}/requests-2.32.0.dist-info' ;; esac",
+            calls = calls.display(),
+            site = site.display()
+        ),
+    );
+    vm.sandbox.program("cargo", &format!("printf '%s\\n' \"cargo $*\" >> '{}'", calls.display()));
+    vm.sandbox.program(
+        "crontab",
+        &format!(
+            "printf '%s\\n' \"crontab $*\" >> '{calls}'\ncase \"$1\" in -l) [ -f '{tab}' ] && cat '{tab}' ;; -) cat > '{tab}' ;; esac\nexit 0",
+            calls = calls.display(),
+            tab = tab.display()
+        ),
+    );
+    let clean = |vm: &Vm| {
+        let (code, out, err) = vm.sandbox.devbox(&["clean"]);
+        assert_eq!(code, std::process::ExitCode::SUCCESS, "{out}{err}");
+        out
+    };
+    clean(&vm);
+
+    // Installed with no terminal of devbox's: nothing says whose it is.
+    put(&modules.join("left-pad/index.js"), 60 * MIB);
+    std::fs::write(
+        modules.join("left-pad/package.json"),
+        r#"{"name":"left-pad","version":"1.3.0"}"#,
+    )
+    .unwrap();
+    put(&site.join("requests/__init__.py"), 60 * MIB);
+    put(&site.join("requests-2.32.0.dist-info/RECORD"), 0);
+    std::fs::write(site.join("requests-2.32.0.dist-info/RECORD"), "requests/__init__.py,,\n")
+        .unwrap();
+    put(&vm.home(".cargo/.crates2.json"), 0);
+    std::fs::write(
+        vm.home(".cargo/.crates2.json"),
+        r#"{"installs":{"ripgrep 14.1.0 (registry+https://github.com/rust-lang/crates.io-index)":{}}}"#,
+    )
+    .unwrap();
+    std::fs::write(&tab, "MAILTO=dev@example.com\n*/5 * * * * curl example.com\n").unwrap();
+    vm.answer(
+        "docker",
+        "ps -a --format {{.Names}}\t{{.Label \"devbox.session\"}}",
+        "stray\t\nserving\t\n",
+    );
+    vm.answer("docker", "volume ls --format {{.Name}}\t{{.Label \"devbox.session\"}}", "data\t\n");
+    vm.answer(
+        "docker",
+        "inspect --format {{.State.Running}}\t{{.Config.Image}} stray",
+        "false\tpostgres:17\n",
+    );
+    vm.answer(
+        "docker",
+        "inspect --format {{.State.Running}}\t{{.Config.Image}} serving",
+        "true\tnginx:1\n",
+    );
+    put(&vm.home(".config/systemd/user/poll.timer"), 50);
+
+    // A terminal is open: it could be using any of it, so all of it stays, and is listed.
+    vm.open_terminal(ONE, &repo);
+    let out = clean(&vm);
+    assert!(
+        out.contains(&format!("drift: npm -g {}", modules.join("left-pad").display())),
+        "{out}"
+    );
+    assert!(!out.contains("cleaned up"), "{out}");
+    let ran = vm.calls();
+    for never in ["uninstall", "crontab -\n", "docker rm", "docker volume rm"] {
+        assert!(!ran.contains(never), "{never} ran with a terminal open:\n{ran}");
+    }
+
+    // The terminal closes: the next run takes it away, and says so in one line.
+    vm.close(ONE, false);
+    let out = clean(&vm);
+    assert!(
+        out.contains("cleaned up: 3 global installs, 2 crontab lines, 1 container no session made, 1 volume no session made; `devbox log clean` lists them\n"),
+        "{out}"
+    );
+    let ran = vm.calls();
+    for call in [
+        format!(
+            "npm uninstall --global --silent --prefix {} left-pad\n",
+            vm.home(".local").display()
+        ),
+        "python3.12 -m pip uninstall --yes requests --break-system-packages\n".to_owned(),
+        "cargo uninstall ripgrep\n".to_owned(),
+        "docker rm stray\n".to_owned(),
+        "docker volume rm data\n".to_owned(),
+    ] {
+        assert!(ran.contains(&call), "{call}{ran}");
+    }
+    assert!(!ran.contains("docker rm serving"), "a container that runs is never stopped: {ran}");
+    assert_eq!(std::fs::read_to_string(&tab).unwrap(), "");
+    assert!(!modules.join("left-pad").exists() && !site.join("requests").exists());
+    // What stays is still listed: the unit, and the container that runs.
+    assert!(out.contains("drift: user unit poll.timer"), "{out}");
+    assert!(out.contains("drift: docker container serving"), "{out}");
+    assert!(!out.contains("left-pad") && !out.contains("drift: docker volume data"), "{out}");
+
+    // Each is a change whose undo is one devbox command, which brings it back and keeps it.
+    let file = vm.sandbox.options().state_dir.join(devbox_core::kept::FILE);
+    let changes: Vec<devbox_core::talk::Change> =
+        devbox_core::kept::read(&vm.sandbox.system, &file)
+            .into_iter()
+            .map(|kept| kept.change)
+            .filter(|change| change.what.starts_with("drift: "))
+            .collect();
+    assert_eq!(changes.len(), 7, "{changes:#?}");
+    let undo = |what: &str| {
+        let change = changes.iter().find(|change| change.what.contains(what)).unwrap();
+        let undo = change.undo.clone().unwrap();
+        let number = undo.trim_matches('`').strip_prefix("devbox undo ").unwrap().to_owned();
+        let (code, out, err) = vm.sandbox.devbox(&["undo", &number]);
+        assert_eq!(code, std::process::ExitCode::SUCCESS, "{what}: {out}{err}");
+        out
+    };
+    let out = undo("left-pad");
+    assert!(
+        out.contains("left-pad@1.3.0 is installed again, and the cleanup leaves it from now on"),
+        "{out}"
+    );
+    assert!(
+        vm.calls().contains(&format!(
+            "npm install --global --silent --no-fund --no-audit --prefix {} left-pad@1.3.0\n",
+            vm.home(".local").display()
+        )),
+        "{}",
+        vm.calls()
+    );
+    undo("curl example.com");
+    assert_eq!(std::fs::read_to_string(&tab).unwrap(), "*/5 * * * * curl example.com\n");
+    let kept = std::fs::read_to_string(vm.home(".config/devbox/keep")).unwrap();
+    assert_eq!(
+        kept,
+        format!("{}\n*/5 * * * * curl example.com\n", modules.join("left-pad").display())
+    );
+    let out = undo("docker volume data");
+    assert!(
+        out.contains("a volume data is there again, empty: what the old one held is gone"),
+        "{out}"
+    );
+    assert!(vm.calls().contains("docker volume create data\n"));
+}
+
 #[test]
 fn what_a_node_install_ships_with_itself_is_not_drift() {
     let vm = Vm::new();
