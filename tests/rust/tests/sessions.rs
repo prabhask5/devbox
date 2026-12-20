@@ -754,6 +754,67 @@ fn drift_installed_outside_a_session_goes_with_no_terminal_open_and_stays_while_
     assert!(vm.calls().contains("docker volume create data\n"));
 }
 
+/// 6N, what must not go: `devbox up` runs the dotfiles' own install script with no terminal
+/// open, and what that installs globally is the owner's setup. While the script runs
+/// (`drift-accept` says `running`) and once after (`done`), what is new in the lists is the
+/// baseline's and not drift; what was drift before stays drift, and goes.
+#[test]
+fn what_the_dotfiles_install_script_installs_is_never_taken_for_drift() {
+    let mut vm = Vm::new();
+    let repo = vm.sandbox.repository("app");
+    let calls = vm.root("calls");
+    let modules = vm.home(".local/lib/node_modules");
+    vm.sandbox.program(
+        "npm",
+        &format!(
+            "printf '%s\\n' \"npm $*\" >> '{calls}'\ncase \"$1\" in root) echo '{modules}' ;; uninstall) for a; do last=$a; done; rm -rf \"{modules}/$last\" ;; esac",
+            calls = calls.display(),
+            modules = modules.display()
+        ),
+    );
+    vm.sandbox.program(
+        "du",
+        "for a; do last=$a; done\ncase \"$last\" in */node_modules/*) printf '67108864\\t%s\\n' \"$last\" ;; *) exec /usr/bin/du \"$@\" ;; esac",
+    );
+    let install = |name: &str| {
+        put(&modules.join(name).join("index.js"), 100);
+        std::fs::write(
+            modules.join(name).join("package.json"),
+            format!(r#"{{"name":"{name}","version":"1.0.0"}}"#),
+        )
+        .unwrap();
+    };
+    let accept = vm.home(".local/state/devbox/drift-accept");
+    let clean = |vm: &Vm| vm.sandbox.devbox(&["clean"]).1;
+    clean(&vm);
+
+    // Someone's own install, found as drift while a terminal is open, which keeps it for now.
+    install("stray");
+    vm.open_terminal(ONE, &repo);
+    let out = clean(&vm);
+    assert!(out.contains("drift: npm -g ") && out.contains("/stray"), "{out}");
+    assert!(modules.join("stray").exists());
+    vm.close(ONE, false);
+    // `up` applies the dotfiles: their install script installs a tool while it runs.
+    std::fs::write(&accept, "running\n").unwrap();
+    install("prettier");
+    let out = clean(&vm);
+    assert!(modules.join("prettier").exists(), "{out}");
+    assert!(accept.exists(), "the script still runs");
+    // What was drift before the install began goes, as drift does with no terminal open.
+    assert!(!modules.join("stray").exists(), "{out}");
+    // And one more before it ends.
+    install("eslint");
+    std::fs::write(&accept, "done\n").unwrap();
+    let out = clean(&vm);
+    assert!(modules.join("prettier").exists() && modules.join("eslint").exists(), "{out}");
+    assert!(!accept.exists(), "said once, it is taken");
+    assert!(!out.contains("prettier") && !out.contains("eslint"), "{out}");
+    // And the next run still leaves the setup alone.
+    let out = clean(&vm);
+    assert!(modules.join("prettier").exists() && modules.join("eslint").exists(), "{out}");
+}
+
 #[test]
 fn what_a_node_install_ships_with_itself_is_not_drift() {
     let vm = Vm::new();

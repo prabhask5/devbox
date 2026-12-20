@@ -596,6 +596,12 @@ fn the_example_dotfiles_are_applied_as_their_manifest_says() {
             out.contains("not.on-open-vsx is not on Open VSX; skipped") && out.ends_with("done\n"),
             "{out}"
         );
+        // What it installed is the owner's setup: it says so for the cleanup, which would
+        // otherwise take a global install nobody's terminal made for drift.
+        assert_eq!(
+            std::fs::read_to_string(vm.home(".local/state/devbox/drift-accept")).unwrap(),
+            "done\n"
+        );
         // Links, so an edit in either place is the same file.
         let dotfiles = vm.home("dotfiles");
         assert_eq!(
