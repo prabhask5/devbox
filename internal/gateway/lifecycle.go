@@ -2,6 +2,7 @@ package gateway
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"strconv"
 	"strings"
@@ -102,18 +103,40 @@ func (g *Gateway) saveLeft() (save, back time.Duration) {
 }
 
 // tellTerminals writes text on every terminal in the VM (`devbox nudge --tell`), with the
-// sleep's step at that moment when sleeping is not empty, which an agent's hook reads. A VM
-// that does not answer, or whose devbox is older, is told nothing: it is never waited for.
-func (g *Gateway) tellTerminals(text, sleeping string) {
+// sleep's step at that moment when sleeping is not empty, which an agent's hook reads, and for
+// a warning the seconds it holds, during which the VM says a key typed in any terminal. A VM
+// that does not answer, or whose devbox is older, is told nothing: it is never waited for. It
+// returns how many terminals were told, and -1 when the VM did not say (6Q of QA pass 6: the
+// gateway said "warned every terminal" for a notice that reached none).
+func (g *Gateway) tellTerminals(text, sleeping string, warning time.Duration) int {
 	command := vmTell
 	if sleeping != "" {
 		command += " --sleeping " + sleeping
 	}
+	if warning > 0 {
+		command += " --warning " + strconv.Itoa(wholeSecs(warning))
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 2*g.t.ProbeTimeout)
 	defer cancel()
-	if err := g.runInVMWith(ctx, command, strings.NewReader(text+"\n"), nil); err != nil {
+	told := -1
+	err := g.runInVMWith(ctx, command, strings.NewReader(text+"\n"), func(line []byte) {
+		var said struct {
+			Told *int `json:"told"`
+		}
+		if json.Unmarshal(line, &said) == nil && said.Told != nil {
+			told = *said.Told
+		}
+	})
+	switch {
+	case err != nil:
 		g.log.Info("the terminals in the VM were not told", "text", text, "error", err)
+		return -1
+	case told < 0:
+		g.log.Info("the VM did not say how many terminals it told", "text", text)
+	default:
+		g.log.Info("told the terminals in the VM", "terminals", told, "text", text)
 	}
+	return told
 }
 
 // tellTerminalsLater is tellTerminals on its own goroutine, which Run waits for.
@@ -121,7 +144,41 @@ func (g *Gateway) tellTerminalsLater(text, sleeping string) {
 	g.operations.Add(1)
 	go func() {
 		defer g.operations.Done()
-		g.tellTerminals(text, sleeping)
+		g.tellTerminals(text, sleeping, 0)
+	}()
+}
+
+// warnedText is the history's entry for a warning: how many terminals were told (-1: the VM
+// did not say), and that the page was.
+func warnedText(told int, text string) string {
+	switch {
+	case told < 0:
+		return "warned the page only: the VM did not say that it told its terminals: " + text
+	case told == 0:
+		return "warned the page only: no terminal is open in the VM: " + text
+	case told == 1:
+		return "warned 1 terminal and the page: " + text
+	}
+	return fmt.Sprintf("warned %d terminals and the page: %s", told, text)
+}
+
+// warnTerminals tells the terminals of a warning, and then says in the history's entry for it
+// (made at at) how many it reached.
+func (g *Gateway) warnTerminals(w *Warning, at int, left time.Duration) {
+	g.operations.Add(1)
+	go func() {
+		defer g.operations.Done()
+		told := g.tellTerminals(w.Text, "", left)
+		g.mu.Lock()
+		defer g.mu.Unlock()
+		for i := len(g.decisions) - 1; i >= 0; i-- {
+			if d := &g.decisions[i]; d.Kind == DecisionWarned && d.At == at {
+				d.Text = warnedText(told, w.Text)
+				g.log.Info("decision: "+d.Text, "kind", d.Kind)
+				g.writeState(decisionsFile, g.decisions)
+				break
+			}
+		}
 	}()
 }
 
@@ -138,8 +195,10 @@ func (g *Gateway) warnOrSleep(now time.Time, idle, limit time.Duration, due bool
 		left := max(warn, limit-idle)
 		w = &Warning{Began: now.UnixMilli(), SleepsAt: now.Add(left).UnixMilli(), Reason: reason, Text: warnText(left, reason)}
 		g.warning.Store(w)
-		g.decide(DecisionWarned, "warned every terminal and the page: "+w.Text)
-		g.tellTerminalsLater(w.Text, "")
+		// The page is warned by the status; how many terminals were, the entry says once the
+		// VM answered.
+		g.decide(DecisionWarned, "warned the page, and telling the terminals: "+w.Text)
+		g.warnTerminals(w, g.decisions[len(g.decisions)-1].At, left)
 		return false
 	}
 	return due && w != nil && now.UnixMilli() >= w.SleepsAt
@@ -255,9 +314,9 @@ func (g *Gateway) savingBegins() (text, step string) {
 		text += "; " + said + " was cut mid-turn and goes on when devbox wakes"
 		g.decide(DecisionCut, "cut mid-turn by the sleep: "+said)
 	}
-	expect := 0
+	expect, whole := 0, int64(0)
 	if g.sleeping != nil {
-		expect = g.sleeping.ExpectMs
+		expect, whole = g.sleeping.ExpectMs, max(0, g.now().UnixMilli()-g.sleeping.Began)
 	}
-	return text, "saving:0:" + strconv.Itoa(expect)
+	return text, fmt.Sprintf("saving:0:%d:%d", expect, whole)
 }

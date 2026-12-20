@@ -56,6 +56,12 @@ const AGENTS: [&str; 3] = [
 const INTERPRETERS: [&str; 9] =
     ["node", "bun", "deno", "python", "python3", "ruby", "bash", "sh", "npm"];
 
+/// devbox's own commands that look, ask or wait, and so are never what runs: `sleep` (which
+/// waits for the VM to freeze), `status`, `awake`, `busy`, `nudge` (the gateway's wait), `session`
+/// (an agent's hooks), `log`. Its commands that do work (`sync`, `maintain`, `clean`, `context`)
+/// are programs like any other.
+const OWN_COMMANDS: [&str; 7] = ["sleep", "status", "awake", "busy", "nudge", "session", "log"];
+
 /// Small services that tools start in a terminal and leave running: they hold keys and wait.
 const HELPERS: [&str; 6] =
     ["ssh-agent", "gpg-agent", "keyboxd", "scdaemon", "dirmngr", "git-credential-"];
@@ -496,6 +502,27 @@ pub fn open_terminals(system: &dyn System, proc: &Path) -> io::Result<BTreeSet<S
     Ok(processes(system, proc)?.into_values().filter_map(|process| process.rex).collect())
 }
 
+/// Whose a pseudo-terminal (`pts/3`) is, by what runs on it: `rex` (a terminal of Rex's
+/// server), `editor` (code-server's) or `terminal` (any other: `ssh devbox`, Mosh).
+#[must_use]
+pub fn terminal_of(system: &dyn System, proc: &Path, terminal: &str) -> &'static str {
+    let on: Vec<Process> =
+        processes(system, proc).map_or_else(|_| Vec::new(), |all| all.into_values().collect());
+    let mut on = on.iter().filter(|p| pts_name(p.tty_nr).as_deref() == Some(terminal));
+    match on.find(|p| p.rex.is_some() || p.editor) {
+        Some(process) if process.rex.is_some() => "rex",
+        Some(_) => "editor",
+        None => "terminal",
+    }
+}
+
+/// The pseudo-terminal this process is on (`pts/3`), when it is on one.
+#[must_use]
+pub fn my_terminal(system: &dyn System, proc: &Path) -> Option<String> {
+    let stat = system.read(&proc.join("self/stat")).ok()?;
+    pts_name(parse_stat(&String::from_utf8_lossy(&stat))?.tty_nr)
+}
+
 /// The terminals of code-server's editor that are open, each with the program in front of it:
 /// what restarting code-server ends (5AH of QA pass 5: its question named Rex's terminals,
 /// which it does not end).
@@ -806,6 +833,17 @@ impl Machine<'_> {
         groups
     }
 
+    /// Whether a process is one of devbox's own commands that look, ask or wait
+    /// ([`OWN_COMMANDS`]): never what runs, whoever asks (6S of QA pass 6: a second
+    /// `devbox sleep` took the first for a program that keeps the VM awake).
+    fn own_command(&self, process: &Process) -> bool {
+        base(&process.comm) == "devbox"
+            && self
+                .arguments(process.pid)
+                .get(1)
+                .is_some_and(|word| OWN_COMMANDS.contains(&word.as_str()))
+    }
+
     /// Whether a program is one that does not count.
     fn ignored(&self, group: &Group, myself: Option<u32>) -> bool {
         let stopped = |pid: &u32| self.all.get(pid).is_none_or(|process| process.state == 'T');
@@ -815,6 +853,7 @@ impl Machine<'_> {
         group.roots.iter().all(|pid| {
             let Some(process) = self.all.get(pid) else { return true };
             myself == Some(*pid)
+                || self.own_command(process)
                 || Self::listed(&self.options.idle.ignore, &process.comm)
                 || (process.tty_nr == 0
                     && HELPERS.iter().any(|helper| process.comm.starts_with(helper)))

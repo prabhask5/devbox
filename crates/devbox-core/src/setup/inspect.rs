@@ -118,6 +118,20 @@ pub struct StatusOptions {
     pub paths: Paths,
 }
 
+/// "the VM runs devbox 2.31.0, the host 2.33.0: `devbox up` installs the host's in the VM", when
+/// the VM says it runs another devbox than the release on the host (6M of QA pass 6); `None`
+/// when they are the same, the host runs no release, or the VM did not say.
+#[must_use]
+pub fn vm_runs_another(host: Option<&str>, vm: Option<&str>) -> Option<String> {
+    let (host, vm) = (host?, vm?);
+    (!super::vm::is_release(host, vm)).then(|| {
+        format!(
+            "the VM runs devbox {vm}, the host {}: `devbox up` installs the host's in the VM",
+            host.trim_start_matches('v')
+        )
+    })
+}
+
 /// What `devbox status` shows; serialized, it is what `--json` prints.
 #[derive(Clone, Debug, PartialEq, serde::Serialize)]
 #[serde(transparent)]
@@ -186,6 +200,13 @@ pub fn status(system: &dyn System, options: &StatusOptions) -> Result<StatusRepo
             .then(|| super::vm::metrics_state(&Incus::new(system, &paths.incus_socket), name));
         metrics_status(&record["metrics"], live.as_ref())
     });
+    // The devbox the VM says it runs, read from it while it is awake (6M of QA pass 6: v2.31.0's
+    // ran there for hours under v2.33.0's name, and nothing said so).
+    let vm_devbox = user
+        .as_deref()
+        // A VM given a build from a directory (`--binaries`) runs that, as asked.
+        .filter(|_| running && record["release"].as_str().is_some_and(|name| name.starts_with('v')))
+        .and_then(|user| super::vm::runs(&Incus::new(system, &paths.incus_socket), name, user));
     let now = system
         .now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -221,6 +242,9 @@ pub fn status(system: &dyn System, options: &StatusOptions) -> Result<StatusRepo
         0
     };
     report["sleeps"] = json!({"day": slept, "bytesWritten": slept * per_sleep});
+    if let Some(runs) = vm_devbox {
+        report["vm"]["devbox"] = json!(runs);
+    }
     // What keeps the VM awake, or when it sleeps: the line `status` prints, and its facts. While
     // a sleep is under way, that, never a countdown that has ended (4AA of QA pass 4).
     let zone = crate::zone::Zone::load(system);
@@ -511,6 +535,7 @@ fn now_of(status: &Value) -> i64 {
     status["now"].as_i64().unwrap_or(0)
 }
 
+#[allow(clippy::too_many_lines)] // one screen, line by line
 pub(crate) fn render_status(status: &Value, zone: &crate::zone::Zone) -> String {
     let text = |value: &Value| value.as_str().unwrap_or("?").to_owned();
     let vm = &status["vm"];
@@ -558,6 +583,9 @@ pub(crate) fn render_status(status: &Value, zone: &crate::zone::Zone) -> String 
         let _ = write!(release, "; last update {}: {mark}{message}", zone.near(at, now_of(status)));
     }
     let _ = writeln!(out, "  Release     {release}");
+    if let Some(differs) = vm_runs_another(status["release"].as_str(), vm["devbox"].as_str()) {
+        let _ = writeln!(out, "              ✗ {differs}");
+    }
     let _ = writeln!(out, "  Health      {health}");
     let _ = writeln!(out, "  Editor      https://{}", text(&status["hosts"]["code"]));
     let ssh = ssh_line(text(&status["hosts"]["ssh"]), gateway);
@@ -907,6 +935,7 @@ as timeout 20 gh auth status >/dev/null 2>&1 && echo "github=yes" || echo "githu
 as git -C "$h" config user.email >/dev/null 2>&1 && echo "git_author=yes" || echo "git_author=no"
 as timeout 20 docker info >/dev/null 2>&1 && echo "docker=yes" || echo "docker=no"
 [ -x "$h/.local/bin/playwright-cli" ] && echo "browser=yes" || echo "browser=no"
+echo "devbox=$(as timeout 20 devbox --version 2>/dev/null | head -n 1)"
 echo "sync=$(grep -s -- '--- sync done' "$h/.local/state/devbox/sync.log" | tail -n 1 | cut -d' ' -f1)"
 echo "context=$(cat "$h/.local/state/devbox/context-last-run" 2>/dev/null)"
 if [ -d "$h/dotfiles/.git" ]; then
@@ -1634,6 +1663,7 @@ fn agent_checks<'a>(
     );
 }
 
+#[allow(clippy::too_many_lines)] // one check after the other, each a few lines
 fn vm_checks(
     system: &dyn System,
     paths: &Paths,
@@ -1710,6 +1740,30 @@ fn vm_checks(
     let when = |key: &str| {
         if value(key).is_empty() { "never".to_owned() } else { zone.localize(value(key), now) }
     };
+    // The devbox the VM runs is the host's release (6M of QA pass 6), asked of the VM's own.
+    let released = record["release"].as_str().is_some_and(|name| name.starts_with('v'));
+    if let Some(release) = super::update::installed(system, paths).filter(|_| released) {
+        let said = super::vm::said_version(value("devbox"));
+        let differs = vm_runs_another(Some(&release), said.as_deref());
+        checks.check(
+            "vm-devbox",
+            "The VM runs the devbox this host runs",
+            said.is_some() && differs.is_none(),
+            match (&said, &differs) {
+                (None, _) => "the devbox in the VM did not say which version it is".to_owned(),
+                (Some(_), Some(differs)) => {
+                    differs.split_once(": ").map_or(differs.as_str(), |(what, _)| what).to_owned()
+                }
+                (Some(said), None) => format!("devbox {said}"),
+            },
+            Fix::run(
+                Place::Server,
+                "devbox up",
+                false,
+                "installs the host's release in the VM; the gateway does the same when the VM next wakes",
+            ),
+        );
+    }
     checks.check(
         "sync",
         "The repositories have been synced",

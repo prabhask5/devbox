@@ -443,6 +443,7 @@ fn doubted(found: &Missing, name: &str, fetch_error: Option<&str>) -> Option<Rep
 ///
 /// When the directories or the log cannot be used, or `only` names no repository. A repository
 /// that could not be synced is not an error: it is in the results.
+#[allow(clippy::too_many_lines)] // one sync, in the order it happens
 pub fn sync(
     system: &dyn System,
     options: &Options,
@@ -543,7 +544,12 @@ pub fn sync(
         };
         finish(done, report)?;
     }
-    if with_dotfiles && let Some(manifest) = manifest(system, &dotfiles) {
+    // At every sync of everything, with a dotfiles checkout or without one (6O of QA pass 6: a
+    // VM without one never had devbox's own hooks put right, and neither did any VM whose entries
+    // an older release wrote).
+    if options.only.is_none()
+        && let Some(manifest) = manifest(system, &dotfiles)
+    {
         // What the agents read and run comes from the dotfiles as they are now: the kits, fetched
         // again, the tools and settings the manifest asks for, and the owner's instructions,
         // skills and hooks with devbox's own (devbox_core::dotfiles::apply).
@@ -553,7 +559,16 @@ pub fn sync(
             manifest: &manifest,
             fetch: true,
         };
-        let _ = devbox_core::dotfiles::apply(system, &apply);
+        let applied = devbox_core::dotfiles::apply(system, &apply);
+        // A hook put right is a change, kept for `devbox log`.
+        if !applied.agents.righted.is_empty() {
+            let _ = system.create_dir_all(&options.state_dir, 0o755);
+            let _ = devbox_core::kept::keep(
+                system,
+                &options.state_dir.join(devbox_core::kept::FILE),
+                &applied.agents.righted,
+            );
+        }
     }
     report(&Event::Done);
     log("--- sync done")?;

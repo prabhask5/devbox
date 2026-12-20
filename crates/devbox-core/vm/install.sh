@@ -178,9 +178,29 @@ bash "$bundle/agents.sh" "$DEVBOX_USER" $AGENTS
 step "devbox $RELEASE"
 releases=$home/.local/lib/devbox/releases
 as_user mkdir -p "$releases/$RELEASE" "$home/.local/bin" "$home/.config/devbox" "$home/.local/state/devbox" "$home/code"
-if [ -d "$bundle/bin" ]; then
+# The devbox this install brought, and only that: `devbox up` writes beside it which release it
+# is and its checksum, and both are checked. A bin/devbox without them is what an earlier
+# install left, and is never read (an older release's was installed under a newer one's name).
+# A release that is there is kept when it says it is that release, and downloaded again when
+# it says another.
+there() {
+  [ -x "$releases/$RELEASE/devbox" ] || return 1
+  case $RELEASE in
+    v*) [ "$(as_user "$releases/$RELEASE/devbox" --version 2>/dev/null)" = "devbox ${RELEASE#v}" ] ;;
+  esac
+}
+if [ -f "$bundle/bin/devbox.release" ]; then
+  read -r brought sum <"$bundle/bin/devbox.release" || true
+  if [ "$brought" != "$RELEASE" ]; then
+    echo "the devbox in the bundle is $brought, and this install is of $RELEASE: nothing of it was installed" >&2
+    exit 1
+  fi
+  if ! echo "$sum  $bundle/bin/devbox" | sha256sum --check --quiet >/dev/null 2>&1; then
+    echo "the devbox in the bundle is not the file that was sent for $RELEASE (its checksum is not $sum): nothing of it was installed" >&2
+    exit 1
+  fi
   give -m 755 "$bundle/bin/devbox" "$releases/$RELEASE/"
-elif [ ! -x "$releases/$RELEASE/devbox" ]; then
+elif ! there; then
   arch=$(dpkg --print-architecture)
   url=https://github.com/$REPO/releases/download/$RELEASE/devbox-vm-linux-$arch.tar.gz
   tmp=$(mktemp -d)

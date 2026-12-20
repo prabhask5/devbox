@@ -639,6 +639,111 @@ fn the_owners_keys_are_let_in_once_and_keys_are_listed_added_and_removed() {
     );
 }
 
+/// 6A of QA pass 6: a key was `iphone-rex` in the devbox's list and `rex@iPhone` in the server's.
+/// `ssh keys remove iphone-rex`, answered "Both", took it from the devbox's list, failed on the
+/// server's ("no key is named iphone-rex") and recorded no change. The lists show one name for a
+/// key (the devbox's), and once its line there was gone the server's line was `rex@iPhone` again,
+/// which the name asked for no longer matched. The key is found once, by its fingerprint, and
+/// taken from every list chosen whatever it is named there; each removal is a change as it
+/// happens, with an undo that lets exactly that line in again; the list shows the other name.
+#[test]
+fn a_key_named_differently_in_each_list_is_removed_from_both_with_a_change_each() {
+    let system = dokploy();
+    system.set_now(std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_790_000_000));
+    system.prints("getent", "devbox-gateway:x:997:\n");
+    setup::up(&system, &fresh(), &mut Yes).unwrap();
+    let (vm, host) = ("/etc/devbox/authorized_keys", "/etc/devbox/host_authorized_keys");
+    let put = |system: &FakeSystem| {
+        system.put(
+            vm,
+            "ssh-ed25519 AAAAphoneFAKEFAKE iphone-rex\nssh-ed25519 AAAAdeskFAKEFAKE desk\n",
+        );
+        system.put(host, "ssh-ed25519 AAAAphoneFAKEFAKE rex@iPhone\n");
+        for list in [vm, host] {
+            system.set_owner_of(list, (0, 997));
+        }
+    };
+    put(&system);
+    let ssh = |args: &[&str]| {
+        let mut all = vec!["ssh"];
+        all.extend(args);
+        devbox(&system, &all)
+    };
+    // The list says what the key is named in the server's list, where that is another name.
+    let (_, listed, _) = ssh(&["keys"]);
+    assert!(listed.contains("iphone-rex (rex@iPhone in the server's list)"), "{listed}");
+    let (_, json, _) = ssh(&["keys", "--json"]);
+    let json: serde_json::Value = serde_json::from_str(&json).unwrap();
+    assert_eq!(
+        json["keys"][0]["names"],
+        serde_json::json!({"devbox": "iphone-rex", "server": "rex@iPhone"}),
+        "{json}"
+    );
+    assert!(json["keys"][1].get("names").is_none(), "one name is no list of names: {json}");
+
+    // Without a terminal the default is both.
+    let (code, out, err) = ssh(&["keys", "remove", "iphone-rex"]);
+    assert_eq!((code, err.as_str()), (ExitCode::SUCCESS, ""), "{out}");
+    assert_eq!(system.text(vm).unwrap(), "ssh-ed25519 AAAAdeskFAKEFAKE desk\n");
+    assert_eq!(system.text(host).unwrap(), "", "the server's list still has it");
+    assert!(out.starts_with("Removed iphone-rex (ED25519 SHA256:phoneFAKEFAKE) from the devbox and this server (rex@iPhone there). Connections that came in with it are closed within two seconds.\n"), "{out}");
+    let kept =
+        devbox_core::kept::read(&system, std::path::Path::new("/var/lib/devbox/changes.jsonl"));
+    let removals: Vec<_> = kept
+        .iter()
+        .map(|kept| &kept.change)
+        .filter(|change| change.what.contains("SHA256:phoneFAKEFAKE"))
+        .collect();
+    let said: Vec<(String, Option<&str>)> =
+        removals.iter().map(|change| (change.transition(), change.undo.as_deref())).collect();
+    assert_eq!(
+        said,
+        [
+            (
+                "let in, reaching devbox → taken away".to_owned(),
+                Some("`devbox ssh keys add 'ssh-ed25519 AAAAphoneFAKEFAKE' --name 'iphone-rex'`")
+            ),
+            (
+                "let in, reaching server → taken away".to_owned(),
+                Some(
+                    "`devbox ssh keys --host add 'ssh-ed25519 AAAAphoneFAKEFAKE' --name 'rex@iPhone'`"
+                )
+            ),
+        ]
+    );
+
+    // By the name it has in the server's list, and from one list only.
+    put(&system);
+    let (code, out, _) = ssh(&["keys", "remove", "rex@iPhone", "--from", "server"]);
+    assert_eq!(code, ExitCode::SUCCESS, "{out}");
+    assert!(system.text(vm).unwrap().contains("iphone-rex"));
+    assert_eq!(system.text(host).unwrap(), "");
+
+    // Each removal is told as it happens, before the next list is touched: one that fails
+    // afterwards leaves the first a change that is kept.
+    put(&system);
+    let options = setup::ssh::SshOptions::default();
+    let mut seen = Vec::new();
+    let both = [setup::ssh::KeyList::Vm, setup::ssh::KeyList::Host];
+    setup::ssh::remove_each(&system, &options, "iphone-rex", &both, &mut |change| {
+        let key = &change.keys[0];
+        seen.push((
+            key.name.clone(),
+            key.reaches.clone(),
+            system.text(vm).unwrap().contains("AAAAphoneFAKEFAKE"),
+            system.text(host).unwrap().contains("AAAAphoneFAKEFAKE"),
+        ));
+    })
+    .unwrap();
+    assert_eq!(
+        seen,
+        [
+            ("iphone-rex".to_owned(), vec!["devbox".to_owned()], false, true),
+            ("rex@iPhone".to_owned(), vec!["server".to_owned()], false, false),
+        ]
+    );
+}
+
 #[test]
 fn down_takes_the_gateways_key_out_of_a_vm_that_stays_and_leaves_the_paired_computers() {
     let system = dokploy();
@@ -825,6 +930,246 @@ fn the_vm_runs_the_release_the_host_runs_and_gets_the_next_one_with_it() {
     );
     let again = setup::up(&system, &asleep, &mut Yes).unwrap();
     assert_eq!(again.outcome, Outcome::Unchanged, "{}", render::human(&again));
+}
+
+/// 6M of QA pass 6: `up --cleanup on` put v2.31.0's devbox into the VM as v2.33.0. The bundle in
+/// the VM was never emptied, so the `bin/devbox` of a provision under an older release was still
+/// there when a later one, which pushes none because the VM has its release, ran the installer.
+/// Every provision empties the bundle first; and the devbox it does push has a marker beside it,
+/// the release and the file's checksum, which is what the installer goes by
+/// (`tests/rust/tests/vm_bundle.rs`).
+#[test]
+fn a_provision_leaves_nothing_of_the_one_before_in_the_bundle() {
+    let system = dokploy();
+    setup::up(&system, &fresh(), &mut Yes).unwrap();
+    let bundle = |system: &FakeSystem, path: &str| {
+        system.incus(|incus| {
+            incus.instances["devbox"]
+                .files
+                .get(&format!("/var/lib/devbox-install/{path}"))
+                .map(|file| String::from_utf8_lossy(&file.data).into_owned())
+        })
+    };
+    // The host's release went in, with what the installer checks it by.
+    assert_eq!(bundle(&system, "bin/devbox").as_deref(), Some("FAKE devbox binary"));
+    assert_eq!(
+        bundle(&system, "bin/devbox.release"),
+        Some(format!("v2.0.0 {}\n", devbox_core::sha256::hex(b"FAKE devbox binary")))
+    );
+    // Something an older release's provision left, which this one's installer still reads when
+    // it is there.
+    system.incus(|incus| {
+        let vm = incus.instances.get_mut("devbox").unwrap();
+        let file = vm.files["/var/lib/devbox-install/env"].clone();
+        vm.files.insert("/var/lib/devbox-install/ntfy.toml".to_owned(), file);
+    });
+
+    // The VM has the host's release; one agent fewer installs again, and pushes no devbox.
+    let fewer = UpOptions { no_agents: vec!["codex".to_owned()], ..UpOptions::default() };
+    let report = setup::up(&system, &fewer, &mut Yes).unwrap();
+    assert!(
+        titled(report.plan.steps.as_slice(), "Provision the VM").lines[0]
+            .contains("devbox (v2.0.0, which is installed)"),
+        "{}",
+        render::human(&report)
+    );
+    assert_eq!(
+        bundle(&system, "bin/devbox"),
+        None,
+        "the devbox of the provision before is still in the bundle"
+    );
+    assert_eq!(bundle(&system, "bin/devbox.release"), None);
+    assert_eq!(
+        bundle(&system, "ntfy.toml"),
+        None,
+        "a file of an earlier provision is still in the bundle"
+    );
+    assert!(bundle(&system, "install.sh").is_some() && bundle(&system, "env").is_some());
+}
+
+/// 6M of QA pass 6: v2.31.0's devbox ran in the VM for hours under v2.33.0's name. Nothing asked
+/// the VM: `up` said "(v2.33.0, which is installed)" from its record, and `status` and `doctor`
+/// said nothing. What the VM runs is read from it: `status` and `doctor` say "the VM runs devbox
+/// X, the host Y" with the command that puts it right, and that command, `up`, installs the
+/// host's release with the before it read.
+#[test]
+fn a_vm_that_runs_another_devbox_than_the_host_is_said_and_put_right_by_up() {
+    let system = dokploy();
+    setup::up(&system, &fresh(), &mut Yes).unwrap();
+    // The VM's devbox says it is another release than the one it is named.
+    let says = |version: &'static str| {
+        system.incus(move |incus| {
+            incus.inside = Some(Box::new(move |command: &[String]| {
+                let script = command.get(2).map_or("", String::as_str);
+                if script.starts_with("id -u") {
+                    return (0, "1000\n1000\n/home/dev\n".to_owned(), String::new());
+                }
+                let asked = script.contains("/.local/bin/devbox\" --version");
+                (
+                    0,
+                    if asked { format!("devbox {version}\n") } else { String::new() },
+                    String::new(),
+                )
+            }));
+        });
+    };
+    says("1.9.0");
+    let (_, status, _) = devbox(&system, &["status"]);
+    assert!(
+        status.contains("\n              ✗ the VM runs devbox 1.9.0, the host 2.0.0: `devbox up` installs the host's in the VM\n"),
+        "{status}"
+    );
+    let (_, json, _) = devbox(&system, &["status", "--json"]);
+    let json: serde_json::Value = serde_json::from_str(&json).unwrap();
+    assert_eq!(json["vm"]["devbox"], "1.9.0", "{json}");
+
+    let mut kept = Keeps(Vec::new());
+    let report = setup::up(&system, &UpOptions::default(), &mut kept).unwrap();
+    let human = render::human(&report);
+    assert!(
+        titled(report.plan.steps.as_slice(), "Provision the VM").lines[0]
+            .contains("devbox (v2.0.0, as on this host)"),
+        "{human}"
+    );
+    let install = kept
+        .0
+        .iter()
+        .find(|change| change.what.starts_with("install as"))
+        .unwrap_or_else(|| panic!("{:?}", kept.0));
+    assert_eq!(
+        install.transition(),
+        "installed, with claude, codex, opencode; the VM runs devbox 1.9.0 under the name v2.0.0 → installed again, with claude, codex, opencode and devbox v2.0.0"
+    );
+    let pushed = system.incus(|incus| {
+        incus.instances["devbox"]
+            .files
+            .get("/var/lib/devbox-install/bin/devbox.release")
+            .map(|file| String::from_utf8_lossy(&file.data).into_owned())
+    });
+    assert_eq!(
+        pushed,
+        Some(format!("v2.0.0 {}\n", devbox_core::sha256::hex(b"FAKE devbox binary")))
+    );
+
+    // A VM that says it runs the host's release is up to date, and nothing says otherwise.
+    says("2.0.0");
+    let again = setup::up(&system, &UpOptions::default(), &mut Yes).unwrap();
+    assert_eq!(again.outcome, Outcome::Unchanged, "{}", render::human(&again));
+    let (_, status, _) = devbox(&system, &["status"]);
+    assert!(!status.contains("the VM runs devbox"), "{status}");
+}
+
+/// 6L of QA pass 6: `moi devbox up --cleanup off`, then `--cleanup on`, each installed the whole
+/// VM again and applied the dotfiles again (1m 22s), and called both "not there → made": the
+/// cleanup setting was part of the install's fingerprint. Each setting changes only what reads
+/// it: the cleanup's file in the VM. Its before is what devbox recorded it wrote, and its undo
+/// is a whole command.
+#[test]
+fn switching_the_cleanup_writes_its_setting_in_the_vm_and_installs_nothing() {
+    let system = dokploy();
+    let first = UpOptions {
+        dotfiles: Some("https://github.com/example/dotfiles".to_owned()),
+        command: Some("moi devbox".to_owned()),
+        ..fresh()
+    };
+    setup::up(&system, &first, &mut Yes).unwrap();
+    let installs = |system: &FakeSystem| {
+        system.incus(|incus| {
+            let ran = &incus.instances["devbox"].executed;
+            (
+                ran.iter()
+                    .filter(|(command, _)| command.iter().any(|word| word.ends_with("/install.sh")))
+                    .count(),
+                ran.iter()
+                    .filter(|(command, _)| {
+                        command.iter().any(|word| word.ends_with("/dotfiles.sh"))
+                    })
+                    .count(),
+            )
+        })
+    };
+    assert_eq!(installs(&system), (1, 1));
+
+    for (flag, before, after, undo) in [
+        (false, "on", "off", "`moi devbox up --cleanup on`"),
+        (true, "off", "on", "`moi devbox up --cleanup off`"),
+    ] {
+        let options = UpOptions {
+            cleanup: Some(flag),
+            command: Some("moi devbox".to_owned()),
+            ..UpOptions::default()
+        };
+        let mut kept = Keeps(Vec::new());
+        let report = setup::up(&system, &options, &mut kept).unwrap();
+        let human = render::human(&report);
+        assert_eq!(installs(&system), (1, 1), "the VM was installed again:\n{human}");
+        let lines = &titled(report.plan.steps.as_slice(), "Provision the VM").lines;
+        assert!(
+            lines.contains(&format!(
+                "~ the cleanup after closed terminals in the VM: {before} → {after}"
+            )),
+            "{human}"
+        );
+        assert!(!human.contains("+ install as") && !human.contains("+ clone "), "{human}");
+        // The setting, where the VM's cleanup reads it.
+        let wrote = system.incus(|incus| {
+            incus.instances["devbox"]
+                .executed
+                .last()
+                .map_or_else(String::new, |(command, _)| command.join(" "))
+        });
+        let written = system.incus(|incus| {
+            incus.instances["devbox"]
+                .executed
+                .iter()
+                .rev()
+                .map(|(command, _)| command.join(" "))
+                .find(|command| command.contains(".config/devbox/cleanup"))
+        });
+        let written = written
+            .unwrap_or_else(|| panic!("nothing wrote the setting; the last command was {wrote}"));
+        assert_eq!(written.contains("printf 'off"), !flag, "{written}");
+        assert_eq!(written.contains("rm -f"), flag, "{written}");
+        // Each change with what was there, read from devbox's record, and a whole undo.
+        assert!(!kept.0.is_empty(), "{human}");
+        for change in &kept.0 {
+            assert_ne!(change.transition(), "not there → made", "{change:?}");
+            let said = change.undo.as_deref().unwrap_or_default();
+            assert_eq!(said, undo, "{change:?}");
+        }
+        let vm = kept
+            .0
+            .iter()
+            .find(|change| change.what.contains("cleanup after closed terminals"))
+            .unwrap_or_else(|| panic!("{:?}", kept.0));
+        assert_eq!(vm.transition(), format!("{before} → {after}"));
+        // And it is done: the same again changes nothing.
+        let again = setup::up(&system, &options, &mut Yes).unwrap();
+        assert_eq!(again.outcome, Outcome::Unchanged, "{}", render::human(&again));
+        assert_eq!(installs(&system), (1, 1));
+    }
+}
+
+/// 6L, elsewhere: no flag of `up` that is not about what is installed in the VM installs it
+/// again. (`--metrics-key` and `--host-shell` have steps of their own, on the host and for the
+/// agent only: `tests/rust/tests/metrics.rs`, `host_shell.rs`.)
+#[test]
+fn a_setting_of_the_host_never_installs_the_vm_again() {
+    let system = dokploy();
+    setup::up(&system, &fresh(), &mut Yes).unwrap();
+    let flags: [(&str, UpOptions); 4] = [
+        ("--ssh-port", UpOptions { ssh_port: Some(2022), ..UpOptions::default() }),
+        ("--http-port", UpOptions { http_port: Some(8099), ..UpOptions::default() }),
+        ("--idle", UpOptions { idle: Some("45m".to_owned()), ..UpOptions::default() }),
+        ("--cleanup", UpOptions { cleanup: Some(false), ..UpOptions::default() }),
+    ];
+    for (flag, options) in flags {
+        let options = UpOptions { dry_run: true, ..options };
+        let report = setup::up(&system, &options, &mut Yes)
+            .unwrap_or_else(|error| panic!("{flag}: {error}"));
+        let human = render::human(&report);
+        assert!(!human.contains("+ install as") && !human.contains("+ clone "), "{flag}:\n{human}");
+    }
 }
 
 /// Says yes, and keeps every change it is told of.

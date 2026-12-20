@@ -3,6 +3,8 @@ package gateway_test
 import (
 	"encoding/json"
 	"io"
+	"net"
+	"net/http"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -278,6 +280,64 @@ func TestTheAnswerToASleepRequestIsInThePublicStatusWithoutWhy(t *testing.T) {
 	h.get(codeHost, "/__devbox/status", header("X-Forwarded-For", "203.0.113.9")).json(t, &public)
 	if a := public.SleepAsked; a == nil || a.At != request.At || a.State != "refused" || a.Why != "" {
 		t.Fatalf("the public status says %+v", a)
+	}
+}
+
+// 6T of QA pass 6: on the server itself, a refused `devbox sleep --if-idle` said "the gateway did
+// not say why to this host", and 6R, `status` said "(kept awake at 19:14 EST: )": the gateway took
+// the host's own commands for anyone, and gave them the public status. A connection from a host
+// to its own Docker bridge does not come from the bridge's address: Docker's masquerade rule
+// gives it another of the host's (measured, Docker 29.x: to 172.17.0.1 from 10.77.0.10). Here the
+// status is asked over real connections, from the loopback and from every other address of this
+// machine: each gets the refusal's reason and what kept the VM awake.
+func TestThisHostsOwnCommandsGetTheReasonsFromAnyOfItsAddresses(t *testing.T) {
+	h := start(t, withTimings(func(t *gateway.Timings) { t.BusyPoll = time.Hour }))
+	var busy atomic.Pointer[string]
+	h.vmSays(&busy, nil)
+	h.awake()
+	busy.Store(busyNow(t))
+	request := gateway.SleepRequest{V: 1, At: time.Now().UnixMilli(), IfIdle: true}
+	data, _ := json.Marshal(request)
+	h.writeFile(filepath.Join(h.configDir, gateway.SleepRequestFile), string(data), 0o644)
+	eventually(t, "the refusal", func() bool {
+		a := h.status().SleepAsked
+		return a != nil && a.At == request.At && a.State == "refused"
+	})
+	from := []net.IP{net.IPv4(127, 0, 0, 1)}
+	addrs, _ := net.InterfaceAddrs()
+	for _, addr := range addrs {
+		if network, ok := addr.(*net.IPNet); ok && network.IP.To4() != nil && !network.IP.IsLoopback() {
+			from = append(from, network.IP)
+		}
+	}
+	if len(from) == 1 {
+		t.Log("this machine has no address but the loopback: only the loopback was tried")
+	}
+	for _, ip := range from {
+		dialer := &net.Dialer{LocalAddr: &net.TCPAddr{IP: ip}, Timeout: 5 * time.Second}
+		own := &http.Client{Transport: &http.Transport{DialContext: dialer.DialContext, DisableKeepAlives: true}}
+		resp, err := own.Get(h.base + "/__devbox/status")
+		if err != nil {
+			t.Fatalf("from %s: %v", ip, err)
+		}
+		var status gateway.Status
+		err = json.NewDecoder(resp.Body).Decode(&status)
+		_ = resp.Body.Close()
+		if err != nil {
+			t.Fatalf("from %s: %v", ip, err)
+		}
+		if a := status.SleepAsked; a == nil || !strings.HasPrefix(a.Why, "running: ") {
+			t.Errorf("from %s, this host's own address, the refusal has no reason: %+v", ip, a)
+		}
+		if status.Idle == nil || status.Idle.LastActivity == nil {
+			t.Errorf("from %s: what last restarted the countdown is left out", ip)
+		}
+	}
+	// Anyone else still gets no reason: through the proxy, whatever address it comes from.
+	var public gateway.Status
+	h.get(codeHost, "/__devbox/status", header("X-Forwarded-For", "203.0.113.9")).json(t, &public)
+	if a := public.SleepAsked; a == nil || a.Why != "" {
+		t.Errorf("the public status says %+v", a)
 	}
 }
 

@@ -178,6 +178,14 @@ fn typed<T>(
     result.map_err(|failed| failed.retyped(front.program))
 }
 
+/// Text for a live line (a task's `say`, `fail`, `note`) that was made elsewhere: the live
+/// region is not written through [`typed`]'s writer, so what it is given is retyped here (6T of
+/// QA pass 6: under moi a refused sleep's live line named `devbox status --why`).
+#[must_use]
+pub fn live(front: &Front<'_>, text: &str) -> String {
+    render::retyped(text, front.program)
+}
+
 /// A writer that retypes each line it is given ([`typed`]).
 struct Typed<'a> {
     out: &'a mut dyn Write,
@@ -1551,6 +1559,28 @@ fn sleep_here(front: &Front<'_>, asked: SleepAsked, out: &mut dyn Write) -> Resu
             );
             return Ok(Done { code: EXIT_NOT_ASLEEP, changed: false });
         }
+        if asked.yes {
+            // `--yes` answers the question; what the question would have said is still said:
+            // what is frozen mid-turn, and that it goes on (6O of QA pass 6, 7.8).
+            let mut frozen = String::new();
+            for stopper in &found.stoppers {
+                let _ = if found.working.iter().any(|agent| stopper.starts_with(agent.as_str())) {
+                    writeln!(
+                        frozen,
+                        "  {stopper}, at work: its turn waits and goes on after the wake"
+                    )
+                } else {
+                    writeln!(
+                        frozen,
+                        "  {stopper}: it is frozen with the VM and goes on after the wake"
+                    )
+                };
+            }
+            for waiting in &found.waiting {
+                let _ = writeln!(frozen, "  {waiting}: it does not stop a sleep");
+            }
+            say(out, &frozen);
+        }
         if !asked.yes && !sleep_anyway(front.terminal, &listed) {
             // Why, as the question said it: without a terminal nobody saw the question (7.5).
             say(
@@ -1639,7 +1669,7 @@ fn said(
             Ok(Done::CHANGED)
         }
         Some(setup::sleep::Answer::Not(why)) => {
-            task.fail(&why);
+            task.fail(&live(front, &why));
             say(out, &format!("✗ The VM did not go to sleep: {why}.\n"));
             Ok(Done { code: EXIT_NOT_ASLEEP, changed: false })
         }
@@ -1707,7 +1737,7 @@ fn wait_for_sleep(
         "The gateway looks at what runs, runs the maintenance when it is due, then stops the VM"
             .to_owned()
     };
-    let task = ui::current().task("Putting the VM to sleep").explain(&why);
+    let task = ui::current().task("Putting the VM to sleep").explain(&live(front, &why));
     let mut said = String::new();
     let mut taken = false;
     let mut silent = 0;
@@ -1718,7 +1748,7 @@ fn wait_for_sleep(
             Some(setup::sleep::Answer::Sleeping(step)) => {
                 (taken, silent) = (true, 0);
                 if let Some(step) = step.filter(|step| *step != said) {
-                    task.say(&step);
+                    task.say(&live(front, &step));
                     said = step;
                 }
             }
@@ -2230,14 +2260,13 @@ fn ssh_keys_with_here(
                 }
                 None => Reach::Both,
             };
-            let change =
-                ssh::remove_from_lists(system, &options, which, &from.lists()).map_err(failed)?;
-            key_changes(
-                front,
-                &change,
-                &format!("you removed it with `{} ssh keys remove`", front.program),
-                false,
-            );
+            // Each list's removal is a change as it happens, with the name the key had there:
+            // one that fails afterwards does not take the first's record with it (6A).
+            let why = format!("you removed it with `{} ssh keys remove`", front.program);
+            let change = ssh::remove_each(system, &options, which, &from.lists(), &mut |each| {
+                key_changes(front, each, &why, false);
+            })
+            .map_err(failed)?;
             (shown(&change, json), true)
         }
         Keys::Pair(name) => {
@@ -2565,7 +2594,39 @@ fn pair_here(
             }
         }
     }
-    let let_in = p::let_in(system, &paths, &key, (name, named), &entries).map_err(failed)?;
+    // Each list as it is written: when a later one fails, the key is let in where it was
+    // written before, and that is a change, recorded before the failure is said (6A of QA pass
+    // 6, elsewhere: a failure on the second list lost the record of the first).
+    let mut reached: Vec<(setup::ssh::KeyList, setup::ssh::SshKey)> = Vec::new();
+    let let_in = p::let_in_each(system, &paths, &key, (name, named), &entries, &mut |list, key| {
+        reached.push((list, key.clone()));
+    });
+    let let_in = match let_in {
+        Ok(let_in) => let_in,
+        Err(error) => {
+            for (list, key) in reached {
+                talk::changed(
+                    front.terminal,
+                    talk::Change::new(
+                        talk::Place::Server,
+                        format!("SSH key {} ({})", key.name, key.fingerprint),
+                        format!(
+                            "the {} sent it through `{program} pair`'s link, and letting it in stopped partway",
+                            device.word()
+                        ),
+                    )
+                    .before("as it was")
+                    .after(format!("let in, reaching {}", list.reaches()))
+                    .undo(format!(
+                        "`{program} ssh keys remove {} --from {}`",
+                        key.fingerprint,
+                        list.reaches()
+                    )),
+                );
+            }
+            return Err(failed(error));
+        }
+    };
     let added = let_in.key;
     talk::changed(
         front.terminal,

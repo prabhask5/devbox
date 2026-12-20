@@ -1,0 +1,148 @@
+//! The built `devbox` program at its real edges: its standard input and a real terminal. What
+//! `run_on` is given by a test (`FakeSystem::set_stdin`), the program must be given by `run`.
+
+use std::io::Write;
+use std::path::Path;
+use std::process::{Command, Stdio};
+use std::time::{Duration, Instant};
+
+/// Runs the built program with `args` in `home`, `input` on its standard input.
+fn devbox(home: &Path, args: &[&str], input: &str) -> (Option<i32>, String, String) {
+    let mut child = Command::new(devbox_tests::binary())
+        .args(args)
+        .env_clear()
+        .env("HOME", home)
+        .env("PATH", std::env::var("PATH").unwrap_or_default())
+        .env("DEVBOX_NO_SUDO", "1")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("the built devbox starts");
+    child.stdin.take().unwrap().write_all(input.as_bytes()).unwrap();
+    let done = child.wait_with_output().unwrap();
+    (
+        done.status.code(),
+        String::from_utf8_lossy(&done.stdout).into_owned(),
+        String::from_utf8_lossy(&done.stderr).into_owned(),
+    )
+}
+
+fn home(name: &str) -> std::path::PathBuf {
+    let dir = std::env::temp_dir().join(format!("devbox-binary-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    dir
+}
+
+/// Waits until `file` holds `text`, and returns what it holds.
+fn wait_for(file: &Path, text: &str, limit: Duration) -> String {
+    let began = Instant::now();
+    loop {
+        let held = String::from_utf8_lossy(&std::fs::read(file).unwrap_or_default()).into_owned();
+        if held.contains(text) || began.elapsed() > limit {
+            return held;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+/// 6Q of QA pass 6: the gateway logged "warned every terminal and the page" at every warning, and
+/// no terminal ever showed the line; `echo test | devbox nudge --tell` printed `{"told":0,"v":1}`
+/// with six terminals open. The program read its standard input for `session hook` alone, so the
+/// notice was empty. Here the gateway's notice is piped into the built program while a real
+/// pseudo-terminal of this user is open (`script` makes one and keeps what is written on it).
+#[test]
+fn a_notice_piped_into_the_program_is_written_on_an_open_terminal() {
+    let home = home("tell");
+    let shown = home.join("shown");
+    let mut terminal = Command::new("script")
+        .args(["-qfc", "tty; exec sleep 30"])
+        .arg(&shown)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .expect("util-linux's script makes the pseudo-terminal");
+    let opened = wait_for(&shown, "/dev/pts/", Duration::from_secs(10));
+    assert!(opened.contains("/dev/pts/"), "no terminal was opened: {opened}");
+
+    // It is written on every terminal of whoever runs the tests: it says what it is.
+    let notice = format!("devbox's tests: a notice for every terminal ({})", std::process::id());
+    let (code, out, err) = devbox(&home, &["nudge", "--tell"], &format!("{notice}\n"));
+    let on_terminal = wait_for(&shown, &notice, Duration::from_secs(5));
+    let _ = terminal.kill();
+    let _ = terminal.wait();
+    let _ = std::fs::remove_dir_all(&home);
+
+    assert_eq!((code, err.as_str()), (Some(0), ""));
+    let told: serde_json::Value = serde_json::from_str(&out).expect(&out);
+    assert!(told["told"].as_u64() >= Some(1), "no terminal was told: {out}");
+    assert!(on_terminal.contains(&notice), "the terminal shows: {on_terminal:?}");
+}
+
+/// The gateway's answer to a sleep the VM asked for comes the same way, `devbox nudge --answer`
+/// with the answer on standard input, and is kept where `devbox sleep` reads it.
+#[test]
+fn the_gateways_answer_piped_into_the_program_is_kept() {
+    let home = home("answer");
+    let answer =
+        r#"{"at":1790000000123,"text":"going to sleep: put to sleep by you","began":true}"#;
+    let (code, out, err) = devbox(&home, &["nudge", "--answer"], answer);
+    let kept = std::fs::read_to_string(home.join(".local/state/devbox/gateway-answer.json"));
+    let _ = std::fs::remove_dir_all(&home);
+    assert_eq!((code, out.as_str(), err.as_str()), (Some(0), "", ""));
+    let kept: serde_json::Value = serde_json::from_str(&kept.expect("the answer is kept")).unwrap();
+    assert_eq!(kept["at"], 1_790_000_000_123_i64);
+    assert_eq!(kept["text"], "going to sleep: put to sleep by you");
+    assert_eq!(kept["began"], true);
+}
+
+/// 6Q, its second part: a key in a Rex terminal during the warning was counted minutes late,
+/// because the gateway sees no key of a terminal it does not relay as a pty. The VM tells it: a
+/// pseudo-terminal's input time moves when what was typed is read, and never when something is
+/// printed on it. Here against the kernel: a real pseudo-terminal, the warning, then a key.
+/// (It waits nine seconds first: the kernel moves the time once in eight. Someone typing in a
+/// terminal of their own while this runs on their machine is a key too.)
+#[test]
+fn a_key_in_a_real_terminal_during_the_warning_answers_the_gateways_wait() {
+    let home = home("typed");
+    let shown = home.join("shown");
+    let mut terminal = Command::new("script")
+        .args(["-qfc", "tty; exec cat"])
+        .arg(&shown)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .expect("util-linux's script makes the pseudo-terminal");
+    let opened = wait_for(&shown, "/dev/pts/", Duration::from_secs(10));
+    assert!(opened.contains("/dev/pts/"), "no terminal was opened: {opened}");
+    std::thread::sleep(Duration::from_secs(9));
+
+    let warning = "devbox's tests: a warning on every terminal (nothing goes to sleep)";
+    let (code, _, err) = devbox(&home, &["nudge", "--tell", "--warning", "60"], warning);
+    assert_eq!((code, err.as_str()), (Some(0), ""));
+    // Printing the warning on the terminal is not a key.
+    let (_, quiet, _) = devbox(&home, &["nudge", "--wait", "1"], "");
+    // A key: what a person types reaches the terminal's program, which reads it. Enter, because
+    // this terminal gives `cat` its input a line at a time, and a key nothing has read yet moves
+    // no time; a shell or an agent reads each key as it is typed.
+    terminal.stdin.as_mut().unwrap().write_all(b"\n").unwrap();
+    terminal.stdin.as_mut().unwrap().flush().unwrap();
+    let began = Instant::now();
+    let (_, nudged, _) = devbox(&home, &["nudge", "--wait", "20"], "");
+    let took = began.elapsed();
+    let kept = std::fs::read_to_string(home.join(".local/state/devbox/warned"));
+    let _ = terminal.kill();
+    let _ = terminal.wait();
+    let _ = std::fs::remove_dir_all(&home);
+
+    assert_eq!(quiet, "quiet\n", "a warning printed on a terminal counted as a key");
+    assert!(nudged.starts_with("nudged "), "the key did not answer the wait: {nudged:?}");
+    assert!(took < Duration::from_secs(2), "not at once: {took:?}");
+    // And it is this terminal's key, not one typed somewhere else on the machine meanwhile.
+    let kept = kept.expect("the warning is kept");
+    let ours = opened.split("/dev/").nth(1).unwrap_or_default().trim();
+    assert_eq!(kept.trim().rsplit('\t').next().unwrap(), ours, "{kept:?}");
+}

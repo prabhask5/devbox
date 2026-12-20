@@ -580,6 +580,13 @@ func TestTheSleepsLifecycleIsItsTableInTheArchitecture(t *testing.T) {
 // `devbox nudge --tell` recorded, and brings it to the warning.
 func warned(t *testing.T) (*harness, *atomic.Pointer[string], *syncBuffer, io.Writer) {
 	t.Helper()
+	return warnedWith(t, `{"told":2,"v":1}`+"\n", nil)
+}
+
+// warnedWith is [warned] with what `devbox nudge --tell` answers (nothing, as a devbox from
+// before it counted), and, with poke, a `devbox nudge --wait` that answers when it is sent to.
+func warnedWith(t *testing.T, tellSays string, poke chan struct{}) (*harness, *atomic.Pointer[string], *syncBuffer, io.Writer) {
+	t.Helper()
 	h := start(t, withFakeClock(), withTimings(func(timings *gateway.Timings) { timings.Warn = time.Minute }))
 	var busy atomic.Pointer[string]
 	told := &syncBuffer{}
@@ -594,6 +601,16 @@ func warned(t *testing.T) (*harness, *atomic.Pointer[string], *syncBuffer, io.Wr
 			_, _ = io.WriteString(stdout, out)
 		case args[0] == "nudge" && slices.Contains(args, "--tell"):
 			_, _ = io.Copy(told, stdin)
+			// How it was run, for the tests that hold the warning's seconds.
+			_, _ = io.WriteString(told, "["+strings.Join(args, " ")+"]\n")
+			_, _ = io.WriteString(stdout, tellSays)
+		case args[0] == "nudge" && poke != nil && slices.Contains(args, "--wait"):
+			select {
+			case <-poke:
+				_, _ = io.WriteString(stdout, "nudged 1790000000000.1\n")
+			case <-time.After(2 * time.Second):
+				_, _ = io.WriteString(stdout, "quiet\n")
+			}
 		case args[0] == "nudge":
 			return 2
 		case args[0] == "maintain":
@@ -672,6 +689,72 @@ func TestAWarningIsCancelledByAKeyAClickAndAnAgent(t *testing.T) {
 			if strings.Count(told.String(), warning) != 1 {
 				t.Errorf("warned again:\n%s", told.String())
 			}
+		})
+	}
+}
+
+// 6Q of QA pass 6: the gateway said "warned every terminal and the page" at every warning, and
+// no terminal ever showed it. The history's entry says how many terminals the VM told, and that
+// only the page was warned when it told none or did not say; the notice carries the warning's
+// seconds, during which the VM says a key in any terminal.
+func TestAWarningSaysHowManyTerminalsItReached(t *testing.T) {
+	const warning = "devbox goes to sleep in 60s (idle 15m): press any key to keep it awake"
+	for name, c := range map[string]struct{ tellSays, want string }{
+		"two terminals":          {`{"told":2,"v":1}` + "\n", "warned 2 terminals and the page: " + warning},
+		"one terminal":           {`{"told":1,"v":1}` + "\n", "warned 1 terminal and the page: " + warning},
+		"no terminal open":       {`{"told":0,"v":1}` + "\n", "warned the page only: no terminal is open in the VM: " + warning},
+		"a VM that does not say": {"", "warned the page only: the VM did not say that it told its terminals: " + warning},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			h, _, told, _ := warnedWith(t, c.tellSays, nil)
+			eventually(t, "the history to say whom the warning reached", func() bool {
+				return hasDecision(h.decisions(), gateway.DecisionWarned, c.want)
+			})
+			if hasDecision(h.decisions(), gateway.DecisionWarned, "every terminal") {
+				t.Errorf("the history: %+v", h.decisions())
+			}
+			if !strings.Contains(told.String(), "[nudge --tell --warning 60]") {
+				t.Errorf("the notice was run as:\n%s", told.String())
+			}
+			if c.tellSays != "" && !strings.Contains(h.logs.String(), "told the terminals in the VM") {
+				t.Errorf("the journal does not say how many terminals were told:\n%s", h.logs.String())
+			}
+		})
+	}
+}
+
+// 6Q, its second part: the space bar in a Rex tab during the warning was counted only at the
+// gateway's next count of forwarded bytes, 4 s before the sleep. The VM pokes the gateway when a
+// key is typed in any of its terminals during the warning, and `devbox busy` names the terminal:
+// it is kept awake at once, by name, for a terminal of Rex's, the editor's and any other.
+func TestAKeyInATerminalTheGatewayDoesNotRelayKeepsItAwakeAtOnce(t *testing.T) {
+	for of, why := range map[string]string{
+		"rex":      "typing in a Rex terminal (pts/2)",
+		"editor":   "typing in a terminal of the editor (pts/2)",
+		"terminal": "typing in a terminal of the VM (pts/2)",
+	} {
+		t.Run(of, func(t *testing.T) {
+			t.Parallel()
+			poke := make(chan struct{}, 1)
+			h, busy, told, _ := warnedWith(t, `{"told":1,"v":1}`+"\n", poke)
+			typed := strings.Replace(readContract(t, "busy.typed.json"), `"of":"rex"`, `"of":"`+of+`"`, 1)
+			busy.Store(&typed)
+			poke <- struct{}{} // the VM's `nudge --wait` saw the key
+			eventually(t, "it to be kept awake", func() bool { return h.status().Warning == nil && h.status().KeptAwake != nil })
+			if kept := h.status().KeptAwake; kept.Why != why {
+				t.Errorf("kept awake: %+v, want %q", kept, why)
+			}
+			if !hasDecision(h.decisions(), gateway.DecisionKeptAwake, "kept awake: "+why) {
+				t.Errorf("the history: %+v", h.decisions())
+			}
+			eventually(t, "the terminals to hear it", func() bool { return strings.Contains(told.String(), "devbox was kept awake: "+why) })
+			if cause := h.status().Idle.LastActivity; cause == nil || cause.Kind != gateway.ActivityKept {
+				t.Errorf("the last activity: %+v", cause)
+			}
+			// The same answer after the warning (the VM has not heard yet) restarts nothing.
+			h.clock.Advance(61 * time.Second)
+			never(t, "a sleep after it was kept awake", func() bool { return h.status().Sleeping != nil || h.asleep() })
 		})
 	}
 }

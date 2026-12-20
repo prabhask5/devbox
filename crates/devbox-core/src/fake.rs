@@ -463,6 +463,15 @@ impl FakeIncus {
                             for made in made_directories(&command, home) {
                                 self.directories.insert((name.clone(), made));
                             }
+                            // `rm -rf <path>`: the directory and everything in it is gone.
+                            if let [rm, flags, gone] = command.as_slice()
+                                && rm == "rm"
+                                && flags == "-rf"
+                            {
+                                let under = |path: &str| Path::new(path).starts_with(gone);
+                                self.directories.retain(|(of, made)| *of != name || !under(made));
+                                instance.files.retain(|path, _| !under(path));
+                            }
                         }
                         let run = self.outputs.len();
                         let log = |stream: &str| {

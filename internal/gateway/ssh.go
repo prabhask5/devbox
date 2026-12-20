@@ -58,7 +58,7 @@ func newSSHServer(g *Gateway) (*sshServer, error) {
 	if err != nil {
 		return nil, err
 	}
-	server := &sshServer{g: g, keys: keys, guard: newSSHGuard(), sessions: map[*sshSession]string{}, hosts: map[*hostSession]bool{}, notified: map[string]time.Time{}, unsigned: map[string]Unsigned{}}
+	server := &sshServer{g: g, keys: keys, guard: newSSHGuard(), sessions: map[*sshSession]string{}, hosts: map[*hostSession]bool{}, notified: map[string]time.Time{}, unsigned: loadUnsigned(keys.dir)}
 	server.reloadKeys()
 	return server, nil
 }
@@ -248,6 +248,7 @@ func (s *sshServer) serve(ctx context.Context, conn net.Conn, source string) {
 	if client.Permissions.Extensions["to"] == "host" {
 		// When a key was last used is the same record for both lists: `devbox pair` waits on it.
 		s.keys.markUsed(fingerprint, s.g.now())
+		s.signed(fingerprint)
 		s.serveHost(ctx, client, channels, requests, source)
 		return
 	}
@@ -267,6 +268,7 @@ func (s *sshServer) serve(ctx context.Context, conn net.Conn, source string) {
 		close(session.gone)
 	}()
 	s.keys.markUsed(session.fingerprint, session.connected)
+	s.signed(session.fingerprint)
 	s.mu.Lock()
 	s.sessions[session] = session.fingerprint
 	s.mu.Unlock()
@@ -307,6 +309,7 @@ func (s *sshServer) notLoggedIn(ctx context.Context, source string, tried *login
 		s.mu.Lock()
 		s.unsigned[tried.key] = Unsigned{Name: name, Fingerprint: tried.key, From: source, At: now.UnixMilli()}
 		s.mu.Unlock()
+		saveUnsigned(s.keys.dir, s.unsignedKeys())
 		return
 	case tried.offered && what.reason == "":
 		what.reason = "its key was not accepted"
@@ -1324,8 +1327,9 @@ func hostOf(host *string) string {
 	return *host
 }
 
-// sameHost reports whether conn comes from this host itself: from the address it reached, or the
-// loopback.
+// sameHost reports whether conn comes from this host itself: from the loopback, the address it
+// reached, or any other address of this host (which is what a connection to a Docker bridge's
+// address comes from: fromThisHost has the measurement).
 func sameHost(conn net.Conn) bool {
 	remote, _, err := net.SplitHostPort(conn.RemoteAddr().String())
 	if err != nil {
@@ -1333,17 +1337,34 @@ func sameHost(conn net.Conn) bool {
 	}
 	local, _, err := net.SplitHostPort(conn.LocalAddr().String())
 	ip := net.ParseIP(remote)
-	return ip != nil && (ip.IsLoopback() || err == nil && ip.Equal(net.ParseIP(local)))
+	return ip != nil && (ip.IsLoopback() || err == nil && ip.Equal(net.ParseIP(local)) || ownAddress(ip))
+}
+
+// signed forgets that the key was once offered and never signed with: a login with it worked.
+func (s *sshServer) signed(fingerprint string) {
+	s.mu.Lock()
+	_, was := s.unsigned[fingerprint]
+	delete(s.unsigned, fingerprint)
+	s.mu.Unlock()
+	if was {
+		saveUnsigned(s.keys.dir, s.unsignedKeys())
+	}
 }
 
 // unsignedKeys is the last time each key was accepted from a device that never signed with it,
-// newest first.
+// newest first. Only the keys still let in: one the owner removed is no device's any more.
 func (s *sshServer) unsignedKeys() []Unsigned {
 	s.mu.Lock()
-	defer s.mu.Unlock()
-	list := make([]Unsigned, 0, len(s.unsigned))
+	all := make([]Unsigned, 0, len(s.unsigned))
 	for _, u := range s.unsigned {
-		list = append(list, u)
+		all = append(all, u)
+	}
+	s.mu.Unlock()
+	list := make([]Unsigned, 0, len(all))
+	for _, u := range all {
+		if s.keys.allowedFingerprint(u.Fingerprint) || s.keys.hostShell.allowedFingerprint(u.Fingerprint) {
+			list = append(list, u)
+		}
 	}
 	sort.Slice(list, func(i, j int) bool { return list[i].At > list[j].At })
 	return list

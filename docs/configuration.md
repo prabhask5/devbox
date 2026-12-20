@@ -29,6 +29,7 @@ devbox awake                              what keeps it awake; `stop <id>`, `sto
 devbox wake [--now <unix seconds>]        after a wake: set the clock, then sync
 devbox maintain [--force]                 upgrade packages, Rex, code-server and agents, if due (updates.md)
 devbox clean [--dry-run] [--worktrees] [--keep <path>]   remove what closed terminals made, keep caches under their limits (sleep-and-wake.md)
+devbox undo [<number>]                 bring back what the cleanup took away; alone, list it (sync.md)
 devbox alerts [test]                      push agent alerts to your phone (phone.md)
 devbox dotfiles check [<dir>] [--deep] [--offline] [--json]   what is wrong with your dotfiles, one line each; exits 1 if anything (dotfiles.md)
 ```
@@ -276,7 +277,8 @@ A key devbox does not know is a warning, not an error, so a file written by a ne
 | `~/.config/systemd/user/devbox-sync.*`, `devbox-clean.*`, `devbox-docker-proxy.service` | the hourly sync, the cleanup of sessions, and each terminal's Docker socket |
 | `~/.local/state/devbox/sessions/` | a record and a directory per terminal ([sleep-and-wake.md](sleep-and-wake.md#what-a-session-leaves)); `clean.json`, `clean.log`, `drift.json` beside it |
 | `~/.config/devbox/AGENTS.md`, `~/.local/share/devbox/` | the machine instructions every agent reads, `qa` and devbox's skills, and the agent kits in `kits/<name>` ([dotfiles.md](dotfiles.md)) |
-| `~/.config/devbox/cleanup`, `keep` | cleanup switched off by `up --cleanup off`; paths `devbox clean --keep` marked as yours |
+| `~/.config/devbox/cleanup`, `keep` | cleanup switched off by `up --cleanup off`; what `devbox clean --keep` marked as yours, and what `devbox undo` brought back |
+| `~/.local/state/devbox/undo/`, `cleanup-failed.json` | what the cleanup wrote down before it took something away, one numbered file each, for `devbox undo`; the cleanups that failed last, for the health problem |
 | `~/.config/devbox/ntfy.toml` | where pushes go; mode 0600 |
 | `~/.config/rex/devbox.lua`, `init.lua` | devbox's Rex actions, and the file that loads them and yours |
 | `/usr/local/sbin/devbox-set-clock`, `/usr/local/sbin/devbox-root` | what the user may run as root (`/etc/sudoers.d/devbox`): setting the clock, and the upgrades of `devbox maintain`, the metrics agent's among them |

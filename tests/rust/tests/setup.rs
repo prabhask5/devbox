@@ -548,6 +548,8 @@ fn a_fresh_host_is_set_up_and_a_second_run_changes_nothing() {
             ("/home/dev/.config/devbox/ntfy.toml", 0o600),
             ("/var/lib/devbox-install/agents.sh", 0o644),
             ("/var/lib/devbox-install/bin/devbox", 0o755),
+            // Which release that file is, and its checksum: the installer takes it only with this.
+            ("/var/lib/devbox-install/bin/devbox.release", 0o644),
             ("/var/lib/devbox-install/code-server/settings.json", 0o644),
             ("/var/lib/devbox-install/dotfiles.sh", 0o644),
             ("/var/lib/devbox-install/env", 0o600),
@@ -1353,6 +1355,17 @@ fn doctor_and_status_list_the_kits_and_a_kit_that_cannot_be_fetched_is_a_warning
     assert!(out.contains("  ✓ The agent kit standards is fetched and loaded — standards 0123456789ab (github:someone/standards): instructions, 1 skill (repo-standards), 1 hook\n"), "{out}");
     assert!(out.contains("  ! The agent kit other is fetched and loaded — other v1 (github:someone/other@v1): nothing; it could not be fetched from https://github.com/someone/other.git: repository not found\n      fix: in the VM: `devbox sync` fetches it again; until then its last good copy is used\n"), "{out}");
     assert!(out.ends_with("\nEverything checks out, with 1 warning.\n`devbox doctor --fix` would fix 1 of these: it does what loses nothing at once, and asks before the rest.\n"), "{out}");
+
+    // 6M of QA pass 6: a VM whose devbox says it is another release than the host's fails its
+    // check, with the command that puts it right.
+    system.incus(|incus| {
+        incus.inside = Some(Box::new(move |_: &[String]| {
+            (0, VM_FINE.replace("devbox=devbox 2.0.0", "devbox=devbox 1.9.0"), String::new())
+        }));
+    });
+    let (code, out, _) = devbox(&system, &["doctor"]);
+    assert_eq!(code, ExitCode::from(1), "{out}");
+    assert!(out.contains("  ✗ The VM runs the devbox this host runs — the VM runs devbox 1.9.0, the host 2.0.0\n      fix: on the server: `devbox up` installs the host's release in the VM; the gateway does the same when the VM next wakes\n"), "{out}");
 
     // Problems in the dotfiles fail the check, with each one.
     let problems =

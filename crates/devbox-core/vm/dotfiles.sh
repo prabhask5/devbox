@@ -12,6 +12,12 @@ bundle=$(cd "$(dirname "$0")" && pwd)
 home=$(getent passwd "$DEVBOX_USER" | cut -d: -f6)
 uid=$(id -u "$DEVBOX_USER")
 dotfiles=$home/dotfiles
+# What this run installs is the owner's setup, and never drift for the cleanup to take away: it
+# says so while it runs and once it is over (`devbox_core::sessions::drift`).
+accept=$home/.local/state/devbox/drift-accept
+accepting() { sudo -u "$DEVBOX_USER" -H sh -c 'mkdir -p "${2%/*}" && echo "$1" > "$2"' sh "$1" "$accept" 2>/dev/null || true; }
+accepting running
+trap 'accepting done' EXIT
 as_user() {
   sudo -u "$DEVBOX_USER" -H env "XDG_RUNTIME_DIR=/run/user/$uid" "PATH=$home/.local/bin:/usr/local/bin:/usr/bin:/bin" "$@"
 }

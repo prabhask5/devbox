@@ -242,6 +242,9 @@ pub struct Applied {
     pub notes: Vec<String>,
     /// What each kit of [`Setup::kits`] added, in their order.
     pub kits: Vec<kits::Added>,
+    /// The hooks that were put right, each a change for the VM's log of changes
+    /// ([`crate::kept`]), which whoever applies keeps.
+    pub righted: Vec<crate::talk::Change>,
 }
 
 /// Everything [`apply`] needs to know.
@@ -800,6 +803,7 @@ fn kit_hooks(
 
 /// The hooks devbox registers: its own for each agent with hooks, and the owner's
 /// `[agents] hooks`, merged into each agent's settings next to what is there.
+#[allow(clippy::too_many_lines)] // one agent after the other, each a few lines
 fn hooks(system: &dyn System, setup: &Setup<'_>, done: &mut Applied) {
     let theirs: Vec<Hook> = setup
         .agents
@@ -864,6 +868,33 @@ fn hooks(system: &dyn System, setup: &Setup<'_>, done: &mut Applied) {
                     }
                 }
                 done.changed.extend(merged.replaced);
+                let own: Vec<String> =
+                    own_hooks(setup.home, agent).into_iter().map(|h| h.command).collect();
+                let shown = match dir.strip_prefix(setup.home) {
+                    Ok(rest) => format!("~/{}", rest.display()),
+                    Err(_) => dir.display().to_string(),
+                };
+                for righted in merged.righted {
+                    let (what, why) = if own.contains(&righted.command) {
+                        (
+                            format!("devbox's {} hook in {shown}", righted.event),
+                            "the entry was as an older release of devbox wrote it; this release's hooks hold a turn while the VM's memory is saved, and say when an agent works or waits",
+                        )
+                    } else {
+                        (
+                            format!("the {} hook {} in {shown}", righted.event, righted.command),
+                            "the entry was not as the dotfiles or the kit that brings the hook say it now",
+                        )
+                    };
+                    done.changed
+                        .push(format!("put right {what}: {} → {}", righted.before, righted.after));
+                    done.righted.push(
+                        crate::talk::Change::new(crate::talk::Place::Devbox, what, why)
+                            .before(righted.before)
+                            .after(righted.after)
+                            .undo("none: devbox writes these entries as its release needs them, and puts them right again at every sync and maintenance"),
+                    );
+                }
                 if agent == "claude" {
                     for (i, hook) in &from_kits {
                         if merged.added.contains(&hook.command) {
@@ -914,6 +945,74 @@ pub struct Merged {
     /// Entries of the owner's whose program or script is gone, with the file they are in: left
     /// as they are, and said.
     pub broken: Vec<String>,
+    /// Entries devbox wrote before that were not as they are wanted now, and were put right.
+    pub righted: Vec<Righted>,
+}
+
+/// A hook devbox wrote that was put right: an entry for its command that had another matcher or
+/// timeout than is wanted now, or stood under an event it is not wanted for (6O of QA pass 6: the
+/// hooks that hold a turn through a sleep kept the 10 s an older release gave them).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Righted {
+    /// The agent's event.
+    pub event: String,
+    /// The hook's command.
+    pub command: String,
+    /// What was there: "timeout 10 s".
+    pub before: String,
+    /// What is there now: "timeout 1800 s", or "gone".
+    pub after: String,
+}
+
+/// The matcher and timeout of every entry for `command` under `event`, as they are in the file.
+fn entries_of(hooks: &Value, event: &str, command: &str) -> Vec<(String, Option<u64>)> {
+    let mut found = Vec::new();
+    for group in hooks[event].as_array().into_iter().flatten() {
+        let matcher = group["matcher"].as_str().unwrap_or_default();
+        for h in group["hooks"].as_array().into_iter().flatten() {
+            if h["command"] == json!(command) {
+                found.push((matcher.to_owned(), h["timeout"].as_u64()));
+            }
+        }
+    }
+    found
+}
+
+/// What differs between an entry there and the one wanted, each side in words.
+fn differing(
+    there: &[(String, Option<u64>)],
+    wanted: &[(String, Option<u64>)],
+) -> (String, String) {
+    let matchers = |side: &[(String, Option<u64>)]| {
+        side.iter().map(|(matcher, _)| matcher.clone()).collect::<Vec<_>>()
+    };
+    let timeouts =
+        |side: &[(String, Option<u64>)]| side.iter().map(|(_, t)| *t).collect::<Vec<_>>();
+    let words = |side: &[(String, Option<u64>)]| {
+        let mut said = Vec::new();
+        if there.len() != wanted.len() {
+            said.push(match side.len() {
+                1 => "1 entry".to_owned(),
+                n => format!("{n} entries"),
+            });
+        }
+        if matchers(there) != matchers(wanted) {
+            said.extend(side.iter().map(|(matcher, _)| {
+                if matcher.is_empty() {
+                    "no matcher".to_owned()
+                } else {
+                    format!("matcher {matcher}")
+                }
+            }));
+        }
+        if timeouts(there) != timeouts(wanted) {
+            said.extend(side.iter().map(|(_, timeout)| {
+                timeout.map_or_else(|| "no timeout".to_owned(), |t| format!("timeout {t} s"))
+            }));
+        }
+        said.join(", ")
+    };
+    (words(there), words(wanted))
 }
 
 /// The owner's hook entries (`event`, `matcher`, `command`) whose program or script is gone,
@@ -1001,6 +1100,7 @@ pub fn merge_hooks(
 /// # Errors
 ///
 /// A file that is there and is not a JSON object, which is left as it is.
+#[allow(clippy::too_many_lines)] // one file, from what is there to what is written
 pub fn merge_agent_hooks(
     system: &dyn System,
     path: &Path,
@@ -1063,6 +1163,26 @@ pub fn merge_agent_hooks(
     // The owner's entries that work: one that runs the same program is the same hook.
     let working: Vec<&(String, String, String)> =
         owners.iter().filter(|(_, _, command)| gone(command).is_none()).collect();
+    // A command devbox wrote before, under an event it is not wanted for any more, goes from
+    // there: the entry is devbox's whole, its event too.
+    let events: Vec<String> =
+        hooks.as_object().into_iter().flatten().map(|(e, _)| e.clone()).collect();
+    for command in before.iter().filter(|b| wanted_commands.contains(&b.as_str())) {
+        for event in &events {
+            let wanted_here = wanted.iter().any(|w| w.event == *event && w.command == *command);
+            let there = entries_of(&hooks, event, command);
+            if !wanted_here && !there.is_empty() {
+                remove_command(&mut hooks, event, command);
+                merged.righted.push(Righted {
+                    event: event.clone(),
+                    command: command.clone(),
+                    before: "there".to_owned(),
+                    after: "gone".to_owned(),
+                });
+            }
+        }
+    }
+    let mut seen: Vec<(String, String)> = Vec::new();
     for hook in wanted {
         let program = program_of(&hook.command);
         let name = base_name(&hook.command);
@@ -1081,6 +1201,32 @@ pub fn merge_agent_hooks(
             })
         });
         if ours_there {
+            // devbox's entry is compared whole, and put right when it is not as wanted now:
+            // one that is there keeps nothing an older release gave it.
+            let key = (hook.event.clone(), hook.command.clone());
+            if !seen.contains(&key) {
+                let wants: Vec<&Hook> = wanted
+                    .iter()
+                    .filter(|w| w.event == hook.event && w.command == hook.command)
+                    .collect();
+                let wanted_so: Vec<(String, Option<u64>)> =
+                    wants.iter().map(|w| (w.matcher.clone(), Some(w.timeout))).collect();
+                let there = entries_of(&hooks, &hook.event, &hook.command);
+                if there != wanted_so {
+                    let (before, after) = differing(&there, &wanted_so);
+                    remove_command(&mut hooks, &hook.event, &hook.command);
+                    for want in wants {
+                        add_hook(&mut hooks, want);
+                    }
+                    merged.righted.push(Righted {
+                        event: hook.event.clone(),
+                        command: hook.command.clone(),
+                        before,
+                        after,
+                    });
+                }
+                seen.push(key);
+            }
             merged.added.push(hook.command.clone());
             continue;
         }

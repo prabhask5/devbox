@@ -400,7 +400,14 @@ fn the_computer_block_sends_the_agents_key_and_writes_both_hosts() {
         Command::new("chmod").arg("755").arg(&path).status().unwrap();
     };
     fake("ssh-add", "echo 'ssh-rsa AAAArsaFAKE old'; echo 'ssh-ed25519 AAAAagentFAKE me@mac'");
-    fake("curl", &format!("for a; do printf '%s\\n' \"$a\"; done >> {}", log.display()));
+    // It answers as the gateway does, with the status line the block asks curl for.
+    fake(
+        "curl",
+        &format!(
+            "for a; do printf '%s\\n' \"$a\"; done >> {}; printf '%s\\n' '{{\"ok\":true}}' '200 '",
+            log.display()
+        ),
+    );
     fake("ssh", &format!("echo \"ssh $*\" >> {}", log.display()));
     fake("ssh-keygen", "exit 1");
     let place = pair::Place {
@@ -485,7 +492,7 @@ fn the_computer_block_makes_a_key_when_there_is_none() {
         Command::new("chmod").arg("755").arg(&path).status().unwrap();
     };
     fake("ssh-add", "echo 'The agent has no identities.'; exit 1");
-    fake("curl", "exit 0");
+    fake("curl", "printf '%s\\n' '{\"ok\":true}' '200 '");
     fake("ssh", "exit 0");
     fake(
         "ssh-keygen",
@@ -612,9 +619,15 @@ fn doctor_says_only_what_it_asked_and_names_a_key_never_signed_with() {
         ) && check["detail"]
             .as_str()
             .unwrap()
-            .contains("and never signed with: the agent has no key for this"),
+            .contains("and never signed with: the device's agent has no private half for it"),
         "{check}"
     );
+    // 6K of QA pass 6: `ssh status` names it for programs too.
+    let (_, json, _) = devbox(&system, &["ssh", "status", "--json"]);
+    let json: serde_json::Value = serde_json::from_str(&json).unwrap();
+    assert_eq!(json["unsigned"][0]["name"], "phone", "{json}");
+    assert_eq!(json["unsigned"][0]["from"], "198.51.100.7", "{json}");
+    assert_eq!(json["unsigned"][0]["fingerprint"], fingerprint.as_str(), "{json}");
     let (_, status, _) = devbox(&system, &["ssh", "status"]);
     assert!(
         status.contains("  Not signed   the key phone was offered from 198.51.100.7 at "),
@@ -642,7 +655,8 @@ impl Computer {
                 log.display()
             ),
         );
-        computer.fake("curl", "exit 0");
+        // It answers as the gateway does, with the status line the block asks curl for.
+        computer.fake("curl", "printf '%s\\n' '{\"ok\":true}' '200 '");
         computer.fake("ssh", "exit 0");
         computer.fake("ssh-keygen", "exit 1");
         computer.fake("launchctl", &format!("echo \"launchctl $*\" >> {}", log.display()));
@@ -729,7 +743,10 @@ fn a_macs_key_in_the_agent_with_its_file_is_used_by_its_file_and_kept_in_the_key
     let id = computer.ssh().join("id_ed25519");
     let config = std::fs::read_to_string(computer.ssh().join("config")).unwrap();
     assert!(
-        config.contains(&format!("  IdentityFile {}\n  IdentitiesOnly yes\n  AddKeysToAgent yes\n  IgnoreUnknown UseKeychain\n  UseKeychain yes\n", id.display())),
+        config.contains(&format!(
+            "  IdentityFile {}\n  IdentitiesOnly yes\n  AddKeysToAgent yes\n  UseKeychain yes\n",
+            id.display()
+        )),
         "{config}"
     );
     assert!(!computer.ssh().join("devbox_agent_key.pub").exists(), "a public-only copy was made");
@@ -753,6 +770,226 @@ fn a_macs_key_in_the_agent_with_its_file_is_used_by_its_file_and_kept_in_the_key
         said.contains("The key is in the Keychain, and put back in the agent at every login"),
         "{said}"
     );
+}
+
+impl Computer {
+    /// Makes this computer's `ssh -G` the real OpenSSH of this machine, reading the computer's
+    /// own `~/.ssh/config` (ssh takes the home from the password database, never from `HOME`,
+    /// so the file is named). Stock OpenSSH has no `UseKeychain`, as Homebrew's has none.
+    fn with_the_real_ssh(&self) {
+        self.fake(
+            "ssh",
+            "case \" $* \" in *' -G '*) exec /usr/bin/ssh -F \"$HOME/.ssh/config\" \"$@\" ;; esac; exit 0",
+        );
+    }
+
+    /// What the real ssh says of `host` with this computer's config: its error, if it has one.
+    fn real_ssh_reads(&self, host: &str) -> Result<String, String> {
+        let read = Command::new("/usr/bin/ssh")
+            .args(["-G", "-F"])
+            .arg(self.ssh().join("config"))
+            .arg(host)
+            .output()
+            .unwrap();
+        if read.status.success() {
+            Ok(String::from_utf8_lossy(&read.stdout).into_owned())
+        } else {
+            Err(String::from_utf8_lossy(&read.stderr).into_owned())
+        }
+    }
+}
+
+fn both_block() -> String {
+    let place = pair::Place {
+        host: "devbox.example.com".to_owned(),
+        vm_user: "dev".to_owned(),
+        host_user: "dev".to_owned(),
+        host_shell: true,
+        server: "homeserver".to_owned(),
+    };
+    pair::computer_block(
+        "https://code.example.com/__devbox/pair/FAKEtoken",
+        &pair::entries(&place, Reach::Both),
+        "ssh-ed25519 AAAAFAKEGATEWAYHOSTKEY",
+    )
+}
+
+/// 6I of QA pass 6: on a Mac with Homebrew's OpenSSH the block broke ssh for every host but
+/// `devbox` ("line 10: Bad configuration option: usekeychain"). It wrote `IgnoreUnknown
+/// UseKeychain` inside each `Host` entry, and ssh takes `IgnoreUnknown` only from an entry that
+/// matches the host, while an option it does not know is an error in every entry. The line is
+/// the file's first, outside any `Host`, in marked lines of its own; the real ssh of this
+/// machine, which has no `UseKeychain` either, reads the file for both entries and for a host
+/// none of them matches. The undo takes the marked lines away and nothing of the owner's.
+#[test]
+fn the_real_ssh_reads_a_macs_config_for_every_host() {
+    let computer = Computer::new(true, "ssh-ed25519 AAAAmacFAKE me@mac");
+    computer.with_the_real_ssh();
+    std::fs::write(computer.ssh().join("id_ed25519"), "FAKE private\n").unwrap();
+    std::fs::write(computer.ssh().join("id_ed25519.pub"), "ssh-ed25519 AAAAmacFAKE me@mac\n")
+        .unwrap();
+    let theirs = "Host other\n  User someone\n";
+    std::fs::write(computer.ssh().join("config"), theirs).unwrap();
+    let (ok, said) = computer.paste(&both_block());
+    assert!(ok, "{said}");
+    let config = std::fs::read_to_string(computer.ssh().join("config")).unwrap();
+    assert!(config.contains("  UseKeychain yes\n"), "a Mac's entries keep the Keychain:\n{config}");
+    for host in ["devbox", "devbox-host", "example.invalid", "other"] {
+        let read = computer.real_ssh_reads(host);
+        assert!(read.is_ok(), "ssh {host}: {}\n{config}", read.unwrap_err());
+    }
+    assert!(computer.real_ssh_reads("devbox-host").unwrap().contains("user host\n"));
+    assert!(computer.real_ssh_reads("other").unwrap().contains("user someone\n"));
+    assert!(
+        config.starts_with("# >>> devbox keychain\nIgnoreUnknown UseKeychain\n# <<< devbox keychain\n# >>> devbox pair\nHost devbox\n"),
+        "{config}"
+    );
+    assert!(!config.contains("  IgnoreUnknown"), "{config}");
+
+    // Pasted again, the lines are there once; `ssh connect`'s block on top leaves it readable.
+    assert!(computer.paste(&both_block()).0);
+    let again = std::fs::read_to_string(computer.ssh().join("config")).unwrap();
+    assert_eq!(again, config);
+    let connect = devbox_core::setup::ssh::connect_block(
+        "box",
+        "devbox.example.com",
+        22,
+        "dev",
+        "ssh-ed25519 AAAAFAKEGATEWAYHOSTKEY",
+    );
+    computer.paste(&connect);
+    for host in ["box", "devbox", "devbox-host", "example.invalid"] {
+        let read = computer.real_ssh_reads(host);
+        assert!(read.is_ok(), "after ssh connect, ssh {host}: {}", read.unwrap_err());
+    }
+    computer.paste(&devbox_core::setup::ssh::connect_undo_block("box"));
+
+    let (ok, said) = computer.paste(&pair::computer_undo_block());
+    assert!(ok, "{said}");
+    assert_eq!(std::fs::read_to_string(computer.ssh().join("config")).unwrap(), theirs);
+}
+
+/// 6I: after writing, the block asks the computer's own ssh whether it reads the file, for its
+/// entries and for a host none matches; when it does not, the file is put back byte for byte,
+/// the block says what ssh said, and stops. Here the owner's own `IgnoreUnknown` further down
+/// loses to devbox's first line (ssh keeps the first), so their `Frobnicate` is an error.
+#[test]
+fn a_config_ssh_cannot_read_with_devboxs_lines_is_put_back_and_the_block_stops() {
+    let computer = Computer::new(true, "ssh-ed25519 AAAAmacFAKE me@mac");
+    computer.with_the_real_ssh();
+    std::fs::write(computer.ssh().join("id_ed25519"), "FAKE private\n").unwrap();
+    std::fs::write(computer.ssh().join("id_ed25519.pub"), "ssh-ed25519 AAAAmacFAKE me@mac\n")
+        .unwrap();
+    let theirs = "IgnoreUnknown Frobnicate\nFrobnicate yes\nHost other\n  User someone\n";
+    std::fs::write(computer.ssh().join("config"), theirs).unwrap();
+    assert!(computer.real_ssh_reads("other").is_ok());
+    let (ok, said) = computer.paste(&both_block());
+    assert!(!ok, "{said}");
+    assert_eq!(std::fs::read_to_string(computer.ssh().join("config")).unwrap(), theirs);
+    assert!(said.contains("ssh does not read ~/.ssh/config with devbox's entries in it, so the file was put back as it was"), "{said}");
+    assert!(said.contains("Bad configuration option: frobnicate"), "{said}");
+    assert!(!said.contains("Done."), "{said}");
+    assert!(!computer.ssh().join("config.devbox-was").exists());
+    assert!(computer.real_ssh_reads("other").is_ok());
+}
+
+/// A front for the pair link on this machine's loopback, which the real curl asks: it answers
+/// every request with `answer` (a whole HTTP response) and keeps what was asked.
+fn front(answer: &'static str) -> (String, Arc<Mutex<Vec<String>>>) {
+    use std::io::{Read, Write};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}/__devbox/pair/FAKEtoken", listener.local_addr().unwrap());
+    let asked = Arc::new(Mutex::new(Vec::new()));
+    let kept = Arc::clone(&asked);
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let Ok(mut stream) = stream else { return };
+            let _ = stream.set_read_timeout(Some(std::time::Duration::from_millis(300)));
+            let mut request = Vec::new();
+            let mut buffer = [0; 4096];
+            while !String::from_utf8_lossy(&request).contains("\"}") {
+                match stream.read(&mut buffer) {
+                    Ok(n) if n > 0 => request.extend_from_slice(&buffer[..n]),
+                    _ => break,
+                }
+            }
+            kept.lock().unwrap().push(String::from_utf8_lossy(&request).into_owned());
+            let _ = stream.write_all(answer.as_bytes());
+        }
+    });
+    (url, asked)
+}
+
+fn block_for(url: &str) -> String {
+    let place = pair::Place {
+        host: "devbox.example.com".to_owned(),
+        vm_user: "dev".to_owned(),
+        host_user: String::new(),
+        host_shell: false,
+        server: "homeserver".to_owned(),
+    };
+    pair::computer_block(
+        url,
+        &pair::entries(&place, Reach::Devbox),
+        "ssh-ed25519 AAAAFAKEGATEWAYHOSTKEY",
+    )
+}
+
+/// 6J of QA pass 6: with Cloudflare Access in front of the editor's host, the block's
+/// `curl -fsS` got Access's `302` to its sign-in page, which is no failure to curl, and the
+/// block said "Sent this computer's key" and went on; the server waited for a key that never
+/// came. The block reads the answer with the real curl: only the gateway's own answer is
+/// "sent"; anything else is named, with what to do, and the block stops before it writes.
+#[test]
+fn a_sign_in_page_that_answers_for_the_devbox_is_said_and_the_block_stops() {
+    let computer = Computer::new(false, "ssh-ed25519 AAAAonlyFAKE me@desk");
+    computer.fake("curl", "exec /usr/bin/curl \"$@\"");
+    let (url, asked) = front(
+        "HTTP/1.1 302 Found\r\nLocation: https://team.cloudflareaccess.com/cdn-cgi/access/login/code.example.com?kid=FAKE\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+    );
+    let (ok, said) = computer.paste(&block_for(&url));
+    assert!(asked.lock().unwrap()[0].contains("{\"key\":\"ssh-ed25519 AAAAonlyFAKE\"}"));
+    assert!(!ok, "{said}");
+    assert!(!said.contains("Sent this computer's key"), "{said}");
+    assert!(
+        said.contains("The key did not reach the devbox: a sign-in or a redirect answered in its place (HTTP 302, to https://team.cloudflareaccess.com/cdn-cgi/access/login/code.example.com)."),
+        "{said}"
+    );
+    assert!(said.contains("the path __devbox/pair") && said.contains("Bypass"), "{said}");
+    assert_eq!(std::fs::read_to_string(computer.ssh().join("config")).unwrap(), "");
+    assert!(!computer.ssh().join("known_hosts_devbox").exists());
+
+    // The gateway's own refusal is said in its words.
+    let (url, _) = front(
+        "HTTP/1.1 404 Not Found\r\nContent-Type: application/json\r\nConnection: close\r\n\r\n{\"error\":\"This link is not valid any more. Run devbox pair again.\"}\n",
+    );
+    let (ok, said) = computer.paste(&block_for(&url));
+    assert!(!ok, "{said}");
+    assert!(
+        said.contains("The key did not reach the devbox: it said: This link is not valid any more. Run devbox pair again."),
+        "{said}"
+    );
+    assert!(!said.contains("Bypass"), "{said}");
+
+    // A page that is not the gateway's answer, whatever its status.
+    let (url, _) = front(
+        "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nConnection: close\r\n\r\n<html>Sign in</html>\n",
+    );
+    let (ok, said) = computer.paste(&block_for(&url));
+    assert!(!ok, "{said}");
+    assert!(
+        said.contains("The key did not reach the devbox: HTTP 200 answered, and not with the devbox's own answer."),
+        "{said}"
+    );
+
+    // The gateway's own answer, as `servePair` writes it.
+    let (url, _) = front(
+        "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nConnection: close\r\n\r\n{\"entries\":[],\"fingerprint\":\"SHA256:FAKE\",\"name\":\"computer\",\"ok\":true}\n",
+    );
+    let (ok, said) = computer.paste(&block_for(&url));
+    assert!(ok, "{said}");
+    assert!(said.contains("Sent this computer's key: ssh-ed25519 AAAAonlyFAKE\n"), "{said}");
+    assert!(computer.ssh().join("known_hosts_devbox").exists());
 }
 
 /// 5AP: a key that lives only in the agent (1Password, Secretive, a hardware key) keeps the

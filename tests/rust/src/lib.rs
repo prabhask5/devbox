@@ -13,6 +13,37 @@ pub fn repo(path: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..").join(path)
 }
 
+/// The `devbox` program as it is built from this tree, built once for the tests that must go
+/// through the real program and not through `run_on`: its standard input, a real terminal
+/// (6Q of QA pass 6: `run` gave no command but one its standard input, and every test called
+/// the function below it).
+///
+/// # Panics
+///
+/// When cargo cannot build it.
+#[must_use]
+pub fn binary() -> PathBuf {
+    static BUILT: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+    BUILT
+        .get_or_init(|| {
+            let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".to_owned());
+            let built = std::process::Command::new(cargo)
+                .args(["build", "--locked", "--quiet", "-p", "devbox-cli", "--bin", "devbox"])
+                .current_dir(repo("."))
+                .status()
+                .expect("cargo runs");
+            assert!(built.success(), "cargo build -p devbox-cli --bin devbox failed");
+            // The build above is the `dev` profile's, whichever profile the tests are.
+            let dir = std::env::var_os("CARGO_TARGET_DIR")
+                .map_or_else(|| repo("target"), PathBuf::from)
+                .join("debug");
+            let program = dir.join("devbox");
+            assert!(program.exists(), "{} was not built", program.display());
+            program
+        })
+        .clone()
+}
+
 /// The text of a file inside the repository.
 ///
 /// # Panics

@@ -424,12 +424,43 @@ fn packages_line(moved: &[(String, String, String)]) -> String {
 
 /// The caches and build output, held under their limits by `devbox clean`'s own rules: a step
 /// that names what was over its limit and what was freed, or says each is within it.
-fn caches(system: &dyn System, report: &mut Report) {
+fn caches(system: &dyn System, options: &Options, report: &mut Report) {
     let manifest = crate::manifest(system, &mut std::io::sink());
-    let clean = devbox_core::sessions::clean(
-        system,
-        &crate::clean::options(system, &manifest, false, true, false),
-    );
+    let clean_options = crate::clean::options(system, &manifest, false, true, false);
+    let clean = devbox_core::sessions::clean(system, &clean_options);
+    // The cleanup that asks nothing (6N of QA pass 6): drift no open terminal could be using,
+    // the branches GitHub deleted, and what the archive held for its 14 days.
+    if !clean.off {
+        let mut cleaned = crate::cleanup::Cleaned::default();
+        crate::cleanup::drift(system, &clean_options, &clean, &options.state_dir, &mut cleaned);
+        {
+            let sync_options = devbox_sync::Options::from_env(system);
+            let _lock = crate::wake::SyncLock::take(system, &options.state_dir);
+            crate::gone::clean(system, &sync_options, &mut cleaned);
+        }
+        let archive = devbox_core::archive::in_vm(system, &options.home);
+        let (expired, failed) = devbox_core::archive::expire(
+            system,
+            &archive,
+            devbox_core::archive::KEPT_FOR,
+            talk::Place::Devbox,
+        );
+        cleaned.also(
+            "thing the archive held for 14 days",
+            "things the archive held for 14 days",
+            expired,
+        );
+        cleaned.failed.extend(failed);
+        let failed = cleaned.failed.first().cloned();
+        let said = cleaned.finish(system, &options.state_dir, "maintain");
+        match (failed, said.first()) {
+            (Some(failed), _) => step(report, "cleanup", Err(failed)),
+            (None, Some(line)) if line.starts_with("cleaned up: ") => {
+                step(report, "cleanup", Ok(line.clone()));
+            }
+            _ => {}
+        }
+    }
     let gib = devbox_core::pool::gib;
     let mut over = Vec::new();
     for cap in clean.caps.iter().filter(|cap| cap.name != "var-tmp" && cap.name != "journal") {
@@ -587,6 +618,36 @@ fn npm_versions(report: &mut Report, before: Packages, after: Packages) {
             report.versions.push((name, was, Some(version)));
         }
     }
+}
+
+/// Applies what every agent gets (`devbox_core::dotfiles::apply`, without fetching the kits
+/// again: the hourly sync does), and names the hooks of devbox's it put right, each a change.
+fn agents(system: &dyn System, options: &Options, report: &mut Report) {
+    let manifest = crate::manifest(system, &mut std::io::sink());
+    let dotfiles = system
+        .env("DEVBOX_DOTFILES")
+        .filter(|d| !d.is_empty())
+        .map_or_else(|| options.home.join("dotfiles"), PathBuf::from);
+    let apply = devbox_core::dotfiles::Apply {
+        home: &options.home,
+        dotfiles: &dotfiles,
+        manifest: &manifest,
+        fetch: false,
+    };
+    let righted = devbox_core::dotfiles::apply(system, &apply).agents.righted;
+    if righted.is_empty() {
+        return;
+    }
+    let hooks = match righted.len() {
+        1 => "1 hook".to_owned(),
+        n => format!("{n} hooks"),
+    };
+    report.changes.extend(righted);
+    step(
+        report,
+        "agents",
+        Ok(format!("put right {hooks} as this release writes them; `devbox log` lists them")),
+    );
 }
 
 fn step(report: &mut Report, name: &str, outcome: Result<String, String>) {
@@ -872,7 +933,11 @@ pub fn maintain(
     metrics.check(system, &mut report);
 
     // 6. The caches and build output, each held under its limit, as `devbox clean` does.
-    caches(system, &mut report);
+    caches(system, options, &mut report);
+
+    // 7. What every agent gets, as this release writes it: its own hooks above all, put right
+    // when an older release wrote them (6O of QA pass 6). A step only when something was.
+    agents(system, options, &mut report);
 
     report.versions.push((
         "code-server".to_owned(),

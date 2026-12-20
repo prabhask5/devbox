@@ -26,6 +26,7 @@ const (
 	sshUpstreamKeyFile = "upstream_ed25519_key"
 	sshAuthorizedFile  = "authorized_keys"
 	sshKeysUsedFile    = "keys-used.json"
+	sshUnsignedFile    = "keys-unsigned.json"
 	hostShellKeyFile   = "host_shell_ed25519_key" // made by `devbox up --host-shell`, never by the gateway
 	hostAuthorizedFile = "host_authorized_keys"
 )
@@ -39,6 +40,44 @@ type keysUsed struct {
 type keyUse struct {
 	Fingerprint string `json:"fingerprint"` // as `ssh-keygen -l` prints it
 	At          int    `json:"at"`          // Unix ms
+}
+
+// keysUnsigned is keys-unsigned.json: the last time each key was accepted from a device that
+// never signed with it, kept until a login with the key works (6K of QA pass 6: in memory only,
+// a restart of the gateway forgot it while the device still could not log in).
+type keysUnsigned struct {
+	V    int        `json:"v"`
+	Keys []Unsigned `json:"keys"`
+}
+
+// loadUnsigned reads keys-unsigned.json in dir; nothing when it is not there or cannot be read.
+func loadUnsigned(dir string) map[string]Unsigned {
+	unsigned := map[string]Unsigned{}
+	data, err := os.ReadFile(filepath.Join(dir, sshUnsignedFile)) //nolint:gosec // the gateway's own state
+	if err != nil {
+		return unsigned
+	}
+	var recorded keysUnsigned
+	if json.Unmarshal(data, &recorded) == nil {
+		for _, u := range recorded.Keys {
+			if u.Fingerprint != "" {
+				unsigned[u.Fingerprint] = u
+			}
+		}
+	}
+	return unsigned
+}
+
+// saveUnsigned writes list (newest first) as keys-unsigned.json in dir.
+func saveUnsigned(dir string, list []Unsigned) {
+	data, err := json.MarshalIndent(keysUnsigned{V: 1, Keys: list}, "", "  ")
+	if err != nil {
+		return
+	}
+	path := filepath.Join(dir, sshUnsignedFile)
+	if os.WriteFile(path+".new", append(data, '\n'), 0o600) == nil {
+		_ = os.Rename(path+".new", path)
+	}
 }
 
 // sshKeys is what the SSH server knows keys by: its own two, the ones it lets into the VM, and

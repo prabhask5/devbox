@@ -150,6 +150,22 @@ fn an_agent_at_work_is_asked_about_and_not_now_changes_nothing() {
     );
 }
 
+/// 6O of QA pass 6 (7.8): `moi devbox sleep --yes` during Claude's turn printed only "asleep at
+/// 21:51". `--yes` answers the question, it does not take away what the question said: what is
+/// frozen mid-turn is named, and that it goes on after the wake.
+#[test]
+fn sleep_with_yes_names_what_it_freezes_mid_turn() {
+    let system = set_up();
+    let agents = json!([{"name": "claude", "terminal": "pts/1", "state": "working", "doing": "cargo test", "keepsAwake": true}]);
+    gateway(&system, idle_with(&["claude on pts/1", "sleep on pts/5"], &agents), None);
+    let (code, out, asked) = sleep(&system, SleepAsked { yes: true, if_idle: false }, "");
+    assert_eq!((code, asked.as_str()), (0, ""), "{out}");
+    assert_eq!(
+        out,
+        "  claude on pts/1, at work: its turn waits and goes on after the wake\n  sleep on pts/5: it is frozen with the VM and goes on after the wake\n✓ asleep at 14:13 UTC; it wakes when you open the editor or a terminal, never by itself\n"
+    );
+}
+
 /// Agents that wait for their owner are listed and do not stop a sleep: nothing is asked.
 #[test]
 fn only_waiting_agents_sleep_without_a_question() {
@@ -523,6 +539,135 @@ fn the_warning_the_save_and_kept_awake_are_said_by_status_and_why() {
         let why = run(&["devbox", "status", "--why"]);
         assert_eq!(why.lines().next().unwrap().contains("(kept awake at "), shown, "{why}");
     }
+}
+
+/// 6R of QA pass 6: `status` said "(kept awake at 19:14 EST: )", the reason empty, while the
+/// history had it: the status the command was given was the public one, whose `why` is empty. The
+/// line never ends in ": )": it says what the gateway says kept it awake, in the gateway's own
+/// words, the same in `status`, its `awake.text`, `status --why` and the history, for each kind.
+#[test]
+fn kept_awake_says_what_kept_it_awake_in_the_same_words_everywhere() {
+    let system = set_up();
+    let now = i64::try_from(NOW).unwrap() * 1000;
+    let said = Arc::new(Mutex::new(json!(null)));
+    {
+        let said = Arc::clone(&said);
+        system.program("curl", move |command| {
+            let url = command.args.last().map_or("", String::as_str);
+            if !url.ends_with("/__devbox/status") {
+                return None;
+            }
+            printed(&json!({"v": 1, "version": "3f9c2d1", "phase": "idle", "vm": "running", "state": "awake", "serverNow": now,
+                "lifecycle": "counting down", "keptAwake": said.lock().unwrap().clone(),
+                "idle": {"limitMs": 300_000, "idleMs": 60_000, "sleepsAt": now + 240_000, "vmBusy": []}}).to_string())
+        });
+    }
+    let run = |args: &[&str]| {
+        let (mut out, mut err) = (Vec::new(), Vec::new());
+        let _ = devbox_cli::run_on(&system, args.iter().copied(), &mut out, &mut err);
+        String::from_utf8(out).unwrap()
+    };
+    let at = devbox_core::zone::Zone::load(&system).clock(i64::try_from(NOW).unwrap() - 60);
+    // Each kind of kept-awake, as the gateway words it.
+    for why in [
+        "typing in a terminal of the VM (laptop)",
+        "typing in a Rex terminal (pts/3)",
+        "typing in a terminal of the editor (pts/5)",
+        "a key or a click on the editor page",
+        "a terminal opened (laptop)",
+        "in the VM: claude on pts/1",
+        "editor: GET /",
+        "you came back: typing in a terminal of the VM (laptop)",
+    ] {
+        *said.lock().unwrap() = json!({"at": now - 60_000, "why": why, "text": format!("devbox was kept awake: {why}")});
+        system.put(
+            "/var/lib/devbox/gateway/decisions.json",
+            json!([{"at": now - 60_000, "kind": "kept-awake", "text": format!("kept awake: {why}")}]).to_string(),
+        );
+        let sleeps =
+            devbox_core::zone::Zone::load(&system).clock(i64::try_from(NOW).unwrap() + 240);
+        let kept = format!("(kept awake at {at}: {why})");
+        let golden = format!(
+            "nothing: it sleeps at {sleeps} (in 4 min), unless you type, an agent works or a program runs {kept}"
+        );
+        let json: Value = serde_json::from_str(&run(&["devbox", "status", "--json"])).unwrap();
+        assert_eq!(json["awake"]["text"], golden.as_str(), "{why}");
+        let status = run(&["devbox", "status"]);
+        assert!(status.lines().any(|line| line.trim_end().ends_with(&golden)), "{why}\n{status}");
+        let history = run(&["devbox", "status", "--why"]);
+        let first = history.lines().next().unwrap_or_default();
+        assert!(first.starts_with("Now: ") && first.ends_with(&kept), "{why}\n{history}");
+        assert!(history.contains(&format!("kept awake: {why}")), "the history: {history}");
+    }
+    // The public status has no `why` (it names a device or a program), only that it was kept
+    // awake: that is said, and a status with neither says no reason at all. Never ": )".
+    for (kept, ends) in [
+        (
+            json!({"at": now - 60_000, "why": "", "text": "devbox was kept awake: you came back"}),
+            format!("(kept awake at {at}: you came back)"),
+        ),
+        (
+            json!({"at": now - 60_000, "text": "devbox was kept awake: you came back"}),
+            format!("(kept awake at {at}: you came back)"),
+        ),
+        (json!({"at": now - 60_000, "why": ""}), format!("(kept awake at {at})")),
+    ] {
+        *said.lock().unwrap() = kept.clone();
+        let json: Value = serde_json::from_str(&run(&["devbox", "status", "--json"])).unwrap();
+        let text = json["awake"]["text"].as_str().unwrap();
+        assert!(text.ends_with(&ends), "{kept}: {text}");
+        assert!(!run(&["devbox", "status"]).contains(": )"), "{kept}");
+    }
+}
+
+/// 6T of QA pass 6: under moi, the live line of a refused sleep named `devbox status --why`: what
+/// the live region is given is not written through the writer that retypes commands. Every text
+/// a live line of `commands` is given, when it is made elsewhere, goes through `live`, which
+/// retypes it; and the refusal names the embedder's command.
+#[test]
+fn every_live_line_of_a_host_command_names_the_command_as_typed() {
+    let source = devbox_tests::read("crates/devbox-core/src/commands.rs");
+    let given = [".fail(&", ".say(&", ".note(&", ".skip(&", ".explain(&", ".done(Some(&"];
+    let bare: Vec<(usize, &str)> = source
+        .lines()
+        .enumerate()
+        .filter(|(_, line)| given.iter().any(|call| line.contains(call)))
+        .filter(|(_, line)| !line.contains("live(front, "))
+        .map(|(n, line)| (n + 1, line.trim()))
+        .collect();
+    assert!(bare.is_empty(), "live lines given text that was not retyped: {bare:#?}");
+
+    let system = set_up();
+    gateway_says(&system, idle_with(&[], &json!([])), json!({"state": "refused"}));
+    let put = |_: &str, _: bool| Some(String::new());
+    let front = Front {
+        system: &system,
+        program: "moi devbox",
+        terminal: &devbox_core::talk::Answers::new(&put),
+    };
+    let mut out = Vec::new();
+    let done = commands::sleep(&front, SleepAsked { if_idle: true, yes: false }, &mut out).unwrap();
+    let out = String::from_utf8(out).unwrap();
+    assert_eq!(done.code, commands::EXIT_NOT_ASLEEP, "{out}");
+    assert!(out.contains("`moi devbox status --why`") && !out.contains("`devbox "), "{out}");
+    assert_eq!(
+        commands::live(
+            &front,
+            "the gateway did not say why to this host: `devbox status --why` on the server says"
+        ),
+        "the gateway did not say why to this host: `moi devbox status --why` on the server says"
+    );
+
+    // And a refusal the gateway gives this host its reason for is said with the reason.
+    let system = set_up();
+    gateway_says(
+        &system,
+        idle_with(&[], &json!([])),
+        json!({"state": "refused", "why": "running: sleep on pts/5"}),
+    );
+    let (code, out, _) = sleep(&system, SleepAsked { if_idle: true, yes: false }, "");
+    assert_eq!(code, commands::EXIT_NOT_ASLEEP, "{out}");
+    assert!(out.contains("✗ The VM did not go to sleep: running: sleep on pts/5.\n"), "{out}");
 }
 
 /// A terminal nobody is at: a pipe, or `</dev/null`.

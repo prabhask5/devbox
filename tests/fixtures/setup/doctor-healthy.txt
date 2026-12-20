@@ -25,6 +25,7 @@
   ✓ Agents can open and look at web pages — playwright-cli is installed
   ✓ The VM lets the gateway's SSH key in — from the bridge only
   ✓ The VM's SSH host key is the one the gateway connects to — recorded in the host config
+  ✓ The VM runs the devbox this host runs — devbox 2.0.0
   ✓ The repositories have been synced — 14:00 UTC
   ✓ The developer context has been written — 12:00 UTC
   ✓ ~/dotfiles is the dotfiles repository's default branch — on main, as on GitHub

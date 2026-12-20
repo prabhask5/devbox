@@ -1528,9 +1528,9 @@ fn awake_says_when_the_vm_sleeps_as_the_gateway_said() {
 
 /// AA of QA pass 3: a closed terminal's container was named nowhere. `clean`, `status` and `awake`
 /// name it with the program it goes with, when the terminal closed and when it stops, and the keep
-/// command; at a terminal, `clean` offers to stop it now.
+/// command. `clean` asks nothing about it: it stops after its day, by itself.
 #[test]
-fn a_closed_terminals_container_is_named_and_can_stop_now() {
+fn a_closed_terminals_container_is_named_and_stops_only_after_its_day() {
     let system = vm();
     kills(&system);
     let now = 1_000_000;
@@ -1552,22 +1552,8 @@ fn a_closed_terminals_container_is_named_and_can_stop_now() {
     let (_, out) = awake(&system, &[]);
     assert!(out.contains(&format!("Left by closed terminals:\n  {said}\n")), "{out}");
 
-    let yes = |_: &str, _: bool| Some("y".to_owned());
-    let mut out = Vec::new();
-    let manifest =
-        devbox_core::config::dotfiles_manifest("devbox.toml", "version = 1\n").unwrap().value;
-    devbox_cli::clean::offer_stop(
-        &system,
-        &manifest,
-        &devbox_core::talk::Answers::new(&yes),
-        &mut out,
-    );
-    assert_eq!(killed(&system)[0], "-TERM 3000");
-    assert!(
-        String::from_utf8(out).unwrap().starts_with(
-            "node qa-session and its container atlas-db-1 stopped (from a Rex terminal"
-        )
-    );
+    // Nothing is offered to stop now, and nothing was stopped before its day is over.
+    assert!(killed(&system).is_empty(), "{:?}", killed(&system));
 }
 
 /// An agent without hooks that an idle client's reads never keep at work (4AB of QA pass 4):
@@ -1864,4 +1850,220 @@ fn a_notice_is_written_on_every_terminal_of_the_user_and_no_other() {
     // Nothing to say is nothing written.
     let (_, out, _) = devbox(&system, &["devbox", "nudge", "--tell"], "\n");
     assert_eq!(out, "{\"told\":0,\"v\":1}\n");
+}
+
+/// 6Q of QA pass 6: the space bar in a Rex tab during the warning was counted only at the
+/// gateway's next byte count, 4 s before the sleep: Rex's connection has no pty at the gateway.
+/// So the VM says it: the warning is kept (`nudge --tell --warning`), a key in any terminal of
+/// the user since (its input time, which printing never moves) answers the gateway's wait at
+/// once, and `devbox busy` names the terminal and whose it is. Any other notice ends the warning.
+#[test]
+fn a_key_in_a_terminal_during_the_warning_pokes_the_gateway_and_is_named() {
+    const NOW: u64 = 1_790_000_000;
+    let system = vm();
+    system.create_dir_all(Path::new(HOME), 0o755).unwrap();
+    system.set_owner(Path::new(HOME), 1000, 1000).unwrap();
+    rex_shell(&system, 2, 1000, 1100);
+    for (pty, uid) in [("2", 1000), ("4", 1000), ("9", 0)] {
+        system.put(&format!("/dev/pts/{pty}"), "");
+        system.set_owner(Path::new(&format!("/dev/pts/{pty}")), uid, 5).unwrap();
+    }
+    system.set_now(UNIX_EPOCH + Duration::from_secs(NOW));
+    // When something was last typed in each terminal, as `stat -c '%X %n'` says it.
+    let typed_at = std::sync::Arc::new(std::sync::Mutex::new((NOW - 600, NOW - 9)));
+    {
+        let typed_at = std::sync::Arc::clone(&typed_at);
+        system.program("stat", move |command| {
+            let (rex, other) = *typed_at.lock().unwrap();
+            assert_eq!(command.args[..2], ["-c", "%X %n"], "{command:?}");
+            assert_eq!(command.args[2..], ["/dev/pts/2", "/dev/pts/4"], "the user's terminals");
+            let stdout = format!("{rex} /dev/pts/2\n{other} /dev/pts/4\n").into_bytes();
+            Some(devbox_core::system::Output { code: Some(0), stdout, ..Default::default() })
+        });
+    }
+    let state = format!("{HOME}/.local/state/devbox");
+
+    // No warning: nothing is looked at, and `busy` says nothing of typing.
+    assert!(busy_at(&system, 3600).get("typed").is_none());
+    assert!(system.ran().iter().all(|command| command.program != "stat"));
+
+    let warning = "devbox goes to sleep in 60s (idle 5m): press any key to keep it awake";
+    let (code, ..) = devbox(&system, &["devbox", "nudge", "--tell", "--warning", "60"], warning);
+    assert_eq!(code, ExitCode::SUCCESS);
+    assert_eq!(system.text(&format!("{state}/warned")), Some(format!("{NOW}\t{}\n", NOW + 90)));
+    // Nobody types: the wait is quiet, and `busy` says nothing.
+    let (_, out, _) = devbox(&system, &["devbox", "nudge", "--wait", "2"], "");
+    assert_eq!(out, "quiet\n");
+    assert!(busy_at(&system, 3602).get("typed").is_none());
+
+    // A key in the Rex terminal, two seconds on: the gateway's wait answers at once.
+    let waited = system.now();
+    typed_at.lock().unwrap().0 = NOW + 4;
+    let (_, out, _) = devbox(&system, &["devbox", "nudge", "--wait", "300"], "");
+    assert!(out.starts_with("nudged "), "{out}");
+    assert!(system.now().duration_since(waited).unwrap() <= Duration::from_millis(500), "at once");
+    let answer = busy_at(&system, 3604);
+    assert_eq!(answer["typed"], serde_json::json!({"terminal": "pts/2", "of": "rex"}));
+    // As the gateway's tests read it.
+    assert_eq!(
+        format!("{answer}\n"),
+        devbox_tests::read("tests/fixtures/contracts/busy.typed.json")
+    );
+    // Once per key: the wait that follows does not answer for the same one.
+    let (_, out, _) = devbox(&system, &["devbox", "nudge", "--wait", "1"], "");
+    assert_eq!(out, "quiet\n");
+
+    // The gateway says it was kept awake: the warning is over, and so is the typing.
+    let (code, ..) = devbox(&system, &["devbox", "nudge", "--tell"], "devbox was kept awake: x");
+    assert_eq!(code, ExitCode::SUCCESS);
+    assert_eq!(system.text(&format!("{state}/warned")), None);
+    assert!(busy_at(&system, 3606).get("typed").is_none());
+
+    // A key up to 8 s before the warning counts (the kernel moves the time once in 8 s), in a
+    // terminal that is not Rex's; and a warning nobody ended is over after its time.
+    let (code, ..) = devbox(&system, &["devbox", "nudge", "--tell", "--warning", "60"], warning);
+    assert_eq!(code, ExitCode::SUCCESS);
+    *typed_at.lock().unwrap() =
+        (NOW - 600, system.now().duration_since(UNIX_EPOCH).unwrap().as_secs() - 7);
+    assert_eq!(
+        busy_at(&system, 3608)["typed"],
+        serde_json::json!({"terminal": "pts/4", "of": "terminal"})
+    );
+    let (code, ..) = devbox(&system, &["devbox", "nudge", "--tell", "--warning", "60"], warning);
+    assert_eq!(code, ExitCode::SUCCESS);
+    system.set_now(system.now() + Duration::from_secs(91));
+    assert!(busy_at(&system, 3700).get("typed").is_none());
+}
+
+/// 6S of QA pass 6: while one `devbox sleep` saved the memory, a second one, in another window,
+/// asked "This runs in the VM and keeps it awake. Now: devbox on pts/1 … Sleep anyway?": only
+/// the asking process itself was left out. devbox's own commands that look, ask or wait are
+/// never what runs, whoever asks; its commands that do work (a sync typed at a terminal) are.
+#[test]
+fn devboxs_own_commands_are_never_what_runs() {
+    for (words, counts) in [
+        (&["sleep"][..], false),
+        (&["sleep", "--yes"], false),
+        (&["status", "--why"], false),
+        (&["awake"], false),
+        (&["busy"], false),
+        (&["nudge", "--wait", "300"], false),
+        (&["session", "hook", "claude", "working"], false),
+        (&["sync"], true),
+        (&["maintain", "--force"], true),
+    ] {
+        let system = vm();
+        rex_shell(&system, 1, 1000, 1180);
+        let argv: Vec<&str> = std::iter::once("devbox").chain(words.iter().copied()).collect();
+        in_rex(&system, "terminal-1", 1180, &argv, "devbox", 1000, (1180, 1000), (pts(1), 1180));
+        // Whoever asks is another process: the gateway's `devbox busy`, a second `devbox sleep`.
+        process(&system, 1190, "devbox", 1190, 0, -1);
+        system.symlink(Path::new("1190"), Path::new("/proc/self")).unwrap();
+        let found = json(&system);
+        assert_eq!(found["busy"], counts, "devbox {words:?}: {found}");
+        assert_eq!(names(&found).is_empty(), !counts, "devbox {words:?}: {found}");
+    }
+    // Rex's own server is no terminal's program either.
+    let system = vm();
+    rex_shell(&system, 1, 1000, 1000);
+    assert_eq!(json(&system)["busy"], false);
+}
+
+/// 6S: a `devbox sleep` typed while a sleep is under way asks nothing and hands the gateway no
+/// second request (during the save the gateway asks the VM nothing, so "Asked the gateway, which
+/// has not answered in 10 s" was all it could say): it says the sleep under way, since when and
+/// from where it was asked, with its step, and follows it until the VM freezes.
+#[test]
+fn devbox_sleep_during_a_sleep_asks_nothing_and_follows_the_one_under_way() {
+    const NOW: u64 = 1_790_000_000;
+    let system = vm();
+    system.put("/usr/local/sbin/devbox-root", "#!/bin/sh\n");
+    system.set_now(UNIX_EPOCH + Duration::from_secs(NOW));
+    let state = format!("{HOME}/.local/state/devbox");
+    // Window 1: `devbox sleep --yes` on pts/1, 42 s ago; the gateway took it.
+    rex_shell(&system, 1, 1000, 1180);
+    in_rex(
+        &system,
+        "terminal-1",
+        1180,
+        &["devbox", "sleep", "--yes"],
+        "devbox",
+        1000,
+        (1180, 1000),
+        (pts(1), 1180),
+    );
+    system.symlink(Path::new("1180"), Path::new("/proc/self")).unwrap();
+    system.set_now(UNIX_EPOCH + Duration::from_secs(NOW - 42));
+    let (code, out, _) = devbox(&system, &["devbox", "sleep", "--yes"], "");
+    assert_eq!(code, ExitCode::SUCCESS, "{out}");
+    system.set_now(UNIX_EPOCH + Duration::from_secs(NOW));
+    let asked = system.text(&format!("{state}/nudge"));
+    let _ = system.remove_file(Path::new(&format!("{state}/sleep-request.json")));
+    // The gateway's last look said the save's step: 12 s of about 90, 42 s into the sleep.
+    let (code, ..) = devbox(
+        &system,
+        &["devbox", "busy", "--json", "--sleeping", "saving:12000:90000:42000"],
+        "",
+    );
+    assert_eq!(code, ExitCode::SUCCESS);
+
+    // Window 2, on pts/2: nobody could answer a question here, and none is asked.
+    rex_shell(&system, 2, 2000, 2180);
+    in_rex(
+        &system,
+        "terminal-2",
+        2180,
+        &["devbox", "sleep"],
+        "devbox",
+        2000,
+        (2180, 2000),
+        (pts(2), 2180),
+    );
+    system.remove_file(Path::new("/proc/self")).unwrap();
+    system.symlink(Path::new("2180"), Path::new("/proc/self")).unwrap();
+    // The VM freezes two seconds on, and wakes an hour later.
+    let looks = std::sync::Arc::new(std::sync::atomic::AtomicU32::new(0));
+    system.meanwhile(move |system| {
+        if looks.fetch_add(1, std::sync::atomic::Ordering::SeqCst) == 10 {
+            system.set_now(system.now() + Duration::from_secs(3600));
+        }
+    });
+    let (code, out, err) = devbox(&system, &["devbox", "sleep"], "");
+    assert_eq!((code, err.as_str()), (ExitCode::SUCCESS, ""), "{out}");
+    let since = devbox_core::zone::Zone::load(&system).clock(i64::try_from(NOW - 42).unwrap());
+    assert_eq!(
+        out,
+        format!(
+            "A sleep is under way since {since} (asked from pts/1): saving its memory, 12s of about 1m 30s.\n\
+             Asleep once its memory is saved: this terminal freezes then, and goes on after the wake.\n\
+             Awake again: it slept for 1h 00m.\n"
+        )
+    );
+    assert!(!out.contains("Sleep anyway"), "{out}");
+    assert_eq!(system.text(&format!("{state}/sleep-request.json")), None, "a second request");
+    assert_eq!(system.text(&format!("{state}/nudge")), asked, "the gateway was poked again");
+
+    // A sleep that ends without the VM asleep (called off: the next look says no step) is said.
+    let (code, ..) =
+        devbox(&system, &["devbox", "busy", "--json", "--sleeping", "maintenance:3000:0:3000"], "");
+    assert_eq!(code, ExitCode::SUCCESS);
+    let looks = std::sync::Arc::new(std::sync::atomic::AtomicU32::new(0));
+    system.meanwhile(move |system| {
+        if looks.fetch_add(1, std::sync::atomic::Ordering::SeqCst) == 3 {
+            let _ = devbox_cli::run_on(
+                system,
+                ["devbox", "busy", "--json"],
+                &mut Vec::new(),
+                &mut Vec::new(),
+            );
+        }
+    });
+    let (code, out, _) = devbox(&system, &["devbox", "sleep"], "");
+    assert_eq!(code, ExitCode::from(1), "{out}");
+    assert!(out.starts_with("A sleep is under way since "), "{out}");
+    assert!(out.contains(": its maintenance first, 3s so far.\n"), "{out}");
+    assert!(
+        out.ends_with("The sleep ended and the devbox is awake: `devbox status --why` says what kept it awake.\n"),
+        "{out}"
+    );
 }

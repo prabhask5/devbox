@@ -446,7 +446,9 @@ proptest::proptest! {
 }
 
 /// X of QA pass 3: one key had two names, `iphone-rex` in `ssh keys` and its own comment,
-/// `rex@iPhone`, in `status`'s host shell line. A key has one name everywhere: the devbox's.
+/// `rex@iPhone`, in `status`'s host shell line. A key goes by one name everywhere: the devbox's.
+/// The listing says the server's own name for it beside that one when they differ, since that
+/// is the name the server's list has (6A of QA pass 6).
 #[test]
 fn a_key_has_one_name_in_every_list_and_line() {
     let system = host();
@@ -455,7 +457,7 @@ fn a_key_has_one_name_in_every_list_and_line() {
     let status = ok(&system, &["status"]);
     assert!(status.contains("keys: iphone-rex (SHA256:PHONEKEY)"), "{status}");
     let all = ok(&system, &["ssh", "keys"]);
-    assert!(!all.contains("rex@phone"), "{all}");
+    assert!(all.contains("\niphone-rex (rex@phone in the server's list)  "), "{all}");
     let host = ok(&system, &["ssh", "keys", "--host"]);
-    assert!(host.contains("iphone-rex") && !host.contains("rex@phone"), "{host}");
+    assert!(host.contains("\niphone-rex (rex@phone in the server's list)  "), "{host}");
 }

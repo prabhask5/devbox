@@ -46,9 +46,15 @@ const vmReleases = ".local/lib/devbox"
 // releaseName is what a release's directory may be called: a tag such as v2.1.0.
 var releaseName = regexp.MustCompile(`^v[0-9][0-9A-Za-z.+-]*$`)
 
-// vmHasRelease makes the VM's release tag current, if the VM has it.
-func vmHasRelease(tag string) string {
-	return fmt.Sprintf("test -x %[1]s/releases/%[2]s/devbox && ln -sfn releases/%[2]s %[1]s/current", vmReleases, tag)
+// vmWrongRelease is what vmHasRelease exits with when the file under the release's name is not
+// the release's: its checksum, which the command printed, is another.
+const vmWrongRelease = 5
+
+// vmHasRelease makes the VM's release tag current, if the VM has it: a devbox there whose
+// SHA-256 is sum, the host release's. That a file is there says nothing of what it is (6M of QA
+// pass 6: `up` had installed v2.31.0's under v2.33.0's name, and no wake replaced it).
+func vmHasRelease(tag, sum string) string {
+	return fmt.Sprintf(`f=%[1]s/releases/%[2]s/devbox; test -x "$f" || exit 4; s=$(sha256sum "$f") || exit 4; s=${s%%%% *}; [ "$s" = %[3]s ] || { echo "$s"; exit %[4]d; }; ln -sfn releases/%[2]s %[1]s/current`, vmReleases, tag, sum, vmWrongRelease)
 }
 
 // vmInstallRelease puts the devbox command it reads into the VM as release tag, and makes it
@@ -177,7 +183,28 @@ type BusyReport struct {
 	LeftoversStopped []Leftover `json:"leftovers_stopped,omitempty"`
 	// A sleep `devbox sleep` in the VM asked for; absent when none.
 	SleepRequest *SleepRequest `json:"sleep_request,omitempty"`
-	V            int           `json:"v"`
+	// A key typed in a terminal of the VM since the gateway's warning; absent when none.
+	Typed *Typed `json:"typed,omitempty"`
+	V     int    `json:"v"`
+}
+
+// Typed is a key in a terminal of the VM while a warning is said, as the VM saw it by the
+// terminal's input time: the gateway sees no key of a terminal it does not relay as a pty (Rex's,
+// the editor's, Mosh's).
+type Typed struct {
+	Terminal string `json:"terminal"` // pts/3
+	Of       string `json:"of"`       // rex, editor or terminal
+}
+
+// String is the activity's name: "typing in a Rex terminal (pts/3)".
+func (t Typed) String() string {
+	switch t.Of {
+	case "rex":
+		return "typing in a Rex terminal (" + t.Terminal + ")"
+	case "editor":
+		return "typing in a terminal of the editor (" + t.Terminal + ")"
+	}
+	return "typing in a terminal of the VM (" + t.Terminal + ")"
 }
 
 // VMDisk is the VM's own disk, in bytes.

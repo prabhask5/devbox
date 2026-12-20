@@ -545,6 +545,54 @@ func TestAKeyAcceptedAndNeverSignedWithIsSaidByName(t *testing.T) {
 	}
 }
 
+// 6K of QA pass 6: the gateway logged "the key qa6-test was accepted, but the client never signed
+// with it", and afterwards `ssh status` named nothing and doctor said "was not tried". The offer
+// was in the status this host alone is given, which the host's own commands were not given on a
+// host with Docker (6T has the measurement and its test), and it was kept in memory only, so a
+// restart of the gateway (every release) forgot it while the device still could not log in. A
+// client that offers and quits is kept in keys-unsigned.json, read again by the next gateway, and
+// gone only when a login with that key works.
+func TestAKeyNeverSignedWithIsKeptUntilALoginWithItWorks(t *testing.T) {
+	h := start(t, withFakeClock(), sshFrom("198.51.100.7"))
+	owner := h.pair()
+	fingerprint := ssh.FingerprintSHA256(owner.PublicKey())
+	h.probe(owner.PublicKey()) // offers the key, is told it would be let in, and quits
+	eventually(t, "the offer in the status", func() bool { return len(h.status().SSH.Unsigned) == 1 })
+	kept := func() string {
+		data, _ := os.ReadFile(h.sshFile("keys-unsigned.json"))
+		return string(data)
+	}
+	eventually(t, "the offer on disk", func() bool {
+		return strings.Contains(kept(), fingerprint) && strings.Contains(kept(), `"from": "198.51.100.7"`) && strings.Contains(kept(), `"name": "laptop"`)
+	})
+	if info, err := os.Stat(h.sshFile("keys-unsigned.json")); err != nil || info.Mode().Perm() != 0o600 {
+		t.Errorf("keys-unsigned.json: %v %v", info, err)
+	}
+	client, err := h.ssh(vmUser, owner)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer client.Close()
+	eventually(t, "a login to clear it", func() bool {
+		return len(h.status().SSH.Unsigned) == 0 && !strings.Contains(kept(), fingerprint)
+	})
+}
+
+// 6K: a gateway that starts finds the offers the one before it kept, and says them for as long as
+// the key is let in.
+func TestTheKeysNeverSignedWithAreReadAgainByTheNextGateway(t *testing.T) {
+	signer, line := newKey(t)
+	fingerprint := ssh.FingerprintSHA256(signer.PublicKey())
+	h := start(t, withUnsigned(`{"v":1,"keys":[{"name":"laptop","fingerprint":"`+fingerprint+`","from":"198.51.100.7","at":1790000000000}]}`))
+	h.authorize(line + " laptop paired 2026-03-04")
+	eventually(t, "the offer the gateway before kept", func() bool {
+		unsigned := h.status().SSH.Unsigned
+		return len(unsigned) == 1 && unsigned[0] == gateway.Unsigned{Name: "laptop", Fingerprint: fingerprint, From: "198.51.100.7", At: 1790000000000}
+	})
+	h.authorize()
+	eventually(t, "a removed key to be no device's", func() bool { return len(h.status().SSH.Unsigned) == 0 })
+}
+
 // 5AO: the same from this host is `pair` or `doctor` asking, and leaves no record.
 func TestAKeyAskedAboutFromThisHostIsNoUnsignedRecord(t *testing.T) {
 	h := start(t, withFakeClock())

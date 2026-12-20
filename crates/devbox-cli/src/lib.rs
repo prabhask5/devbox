@@ -12,6 +12,7 @@ pub mod alerts;
 pub mod awake;
 pub mod busy;
 pub mod clean;
+pub mod cleanup;
 pub mod docker_proxy;
 pub mod elevate;
 mod gone;
@@ -241,8 +242,8 @@ enum Command {
         /// Show what would go and why, and remove nothing
         #[arg(long)]
         dry_run: bool,
-        /// The worktrees whose branch is merged or gone and that hold nothing unsaved: list them,
-        /// and remove them after one question
+        /// The worktrees whose branch is merged or gone and that hold nothing unsaved: list them
+        /// and remove them, as a sync does
         #[arg(long)]
         worktrees: bool,
         /// Mark a path as yours: it is never drift
@@ -257,6 +258,12 @@ enum Command {
         /// Space is tight: halve every limit (the gateway, when the storage pool is nearly full)
         #[arg(long, hide = true)]
         tight: bool,
+    },
+    /// In the VM: bring back what the cleanup took away, by the number its change has in
+    /// `devbox log clean`; without a number, list what there is
+    Undo {
+        /// The number
+        number: Option<String>,
     },
     /// In the VM: what a terminal's shell and its agents' hooks call
     #[command(hide = true)]
@@ -284,6 +291,10 @@ enum Command {
         /// With --tell: the sleep's step at this moment, kept as `devbox busy --sleeping` keeps it
         #[arg(long, value_name = "STEP:MS[:EXPECT]", requires = "tell")]
         sleeping: Option<String>,
+        /// With --tell: the notice is the warning of an idle sleep in this many seconds, during
+        /// which a key in any terminal keeps the VM awake
+        #[arg(long, value_name = "SECONDS", requires = "tell")]
+        warning: Option<u64>,
     },
     /// In the VM: fetch the kits, install the manifest's tools, and write the machine
     /// instructions, `qa`, the skills and the hooks for every agent
@@ -667,6 +678,19 @@ impl Command {
         if words.is_empty() { "devbox".to_owned() } else { format!("devbox {words}") }
     }
 
+    /// The most this command takes from its standard input, for a command that is given its
+    /// input there: an agent's hook its session, the gateway's commands what they say. This is
+    /// the one list: [`run`] reads the input for these and for nothing else, and gives it on as
+    /// `System::stdin`, which is the only place a command reads it from. `ssh keys add -` is not
+    /// here: it reads a key a person pastes, from the terminal, as a file.
+    fn input(&self) -> Option<u64> {
+        match self {
+            Self::Session { command: SessionCommand::Hook { .. } } => Some(1 << 20),
+            Self::Nudge { answer: true, .. } | Self::Nudge { tell: true, .. } => Some(64 << 10),
+            _ => None,
+        }
+    }
+
     /// The command as one activity on a terminal: what it is doing and why it takes a while,
     /// shown when it runs for more than a moment. `None` for a command that is quick, that
     /// keeps the terminal for itself, or whose output a program reads line by line.
@@ -715,6 +739,7 @@ impl Command {
             | Self::Context { .. }
             | Self::Busy { .. }
             | Self::Clean { .. }
+            | Self::Undo { .. }
             | Self::Log { .. }
             | Self::Session { .. }
             | Self::Nudge { .. }
@@ -843,7 +868,7 @@ fn locked_sync(
     system: &dyn System,
     options: &devbox_sync::Options,
     report: &mut dyn FnMut(&Event),
-) -> Result<Vec<devbox_sync::RepoResult>, devbox_sync::Error> {
+) -> Result<(Vec<devbox_sync::RepoResult>, Vec<String>), devbox_sync::Error> {
     let _lock = wake::SyncLock::take(system, &options.state_dir);
     let results = match devbox_sync::sync(system, options, report) {
         Ok(results) => results,
@@ -854,10 +879,19 @@ fn locked_sync(
             return Err(error);
         }
     };
+    let mut said = Vec::new();
     if options.only.is_none() {
         wake::save_results(system, &options.state_dir, &results);
+        // What GitHub deleted goes by itself, with nobody asked, while the lock is held (6N of
+        // QA pass 6): a repository it no longer has to the archive, and every branch it deleted.
+        if !devbox_core::sessions::switched_off(system, &options.home) {
+            let mut cleaned = cleanup::Cleaned::default();
+            cleanup::repositories(system, options, &results, &mut cleaned);
+            gone::clean(system, options, &mut cleaned);
+            said = cleaned.finish(system, &options.state_dir, "sync");
+        }
     }
-    Ok(results)
+    Ok((results, said))
 }
 
 /// `devbox sync`: every repository current, or exactly as it was. Repositories that could not
@@ -878,13 +912,12 @@ fn sync(
         print_event(event, json, &code_dir, stdout);
     };
     match locked_sync(system, &options, &mut report) {
-        Ok(results) => {
-            if !json && std::io::IsTerminal::is_terminal(&std::io::stdin()) {
-                let owner = terminal::Owner::new(system);
-                archive_gone(system, &options.code_dir, &results, &owner, stdout);
-                gone_branches(system, &options.code_dir, &results, &owner, stdout);
-                let file = options.state_dir.join(kept::FILE);
-                terminal::finish(&owner, &file, false, stdout, &mut std::io::sink());
+        Ok((_, cleaned)) => {
+            // The cleanup's one line, and what stays or failed: `--json` is the events alone.
+            if !json {
+                for line in cleaned {
+                    let _ = writeln!(stdout, "{line}");
+                }
             }
             ExitCode::SUCCESS
         }
@@ -892,140 +925,6 @@ fn sync(
             let _ = writeln!(stderr, "devbox sync: {error}");
             ExitCode::from(EXIT_FAILED)
         }
-    }
-}
-
-/// After a sync at a terminal: each repository GitHub no longer has is asked about once a sync,
-/// with its size (U of QA pass 3): pushed to a new private repository of the owner's, moved whole
-/// to `~/archive`, deleted once its name is typed, or left (the default). Public for its test:
-/// `devbox sync` asks only with a terminal on its standard input, which a test has not.
-#[doc(hidden)]
-#[allow(clippy::too_many_lines)] // one question and its four answers
-pub fn archive_gone(
-    system: &dyn System,
-    code_dir: &std::path::Path,
-    results: &[devbox_sync::RepoResult],
-    terminal: &dyn devbox_core::talk::Terminal,
-    out: &mut dyn Write,
-) {
-    use devbox_core::system::Command as Run;
-    use devbox_core::talk::{self, Change, Place, Question};
-    let archive = home(system).join("archive");
-    let ran = |program: &str, args: &[&str]| {
-        system.run(&Run::new(program, args.iter().copied())).is_ok_and(|output| output.success())
-    };
-    for gone in results.iter().filter(|result| result.detail == devbox_sync::GONE) {
-        let name = gone.name.trim_start_matches("~/");
-        let (from, to) = (code_dir.join(name), archive.join(name));
-        if system.exists(&to) {
-            continue;
-        }
-        let (from_text, to_text) = (from.display().to_string(), to.display().to_string());
-        let size = system
-            .run(&Run::new("du", ["-sxB1", from_text.as_str()]))
-            .ok()
-            .filter(devbox_core::system::Output::success)
-            .and_then(|output| output.text().split_whitespace().next()?.parse::<u64>().ok())
-            .map_or_else(|| "its size unknown".to_owned(), size_words);
-        let question = Question::yes_no(
-            format!("{name} is not on GitHub any more"),
-            format!("What becomes of {name}?"),
-            "it stays where it is, and the next sync asks again.",
-        )
-        .now(format!("{from_text} ({size}) is the only copy."))
-        .yes(format!(
-            "1: a new private repository of yours on GitHub gets all of it, and sync keeps it current. 2: it moves, whole, to {to_text}, where sync leaves it. 3: it is deleted, once you type its name."
-        ))
-        .undo(format!(
-            "1: `gh repo delete {name}` takes the new repository away. 2: `devbox sync --restore {name}` puts it back. 3: none: nothing brings it back."
-        ));
-        let options = ["Push to a new private repository", "Archive", "Delete", "Leave it"];
-        let change = |why: &str, after: &str, undo: &str| {
-            Change::new(Place::Devbox, format!("~/code/{name}"), why)
-                .before(format!("{from_text} ({size}), not on GitHub"))
-                .after(after)
-                .undo(undo)
-        };
-        match talk::ask_choice(terminal, &question, &options, 3) {
-            Some(0) => {
-                if ran(
-                    "gh",
-                    &["repo", "create", name, "--private", "--source", &from_text, "--push"],
-                ) {
-                    talk::changed(
-                        terminal,
-                        change(
-                            "GitHub no longer had it, and you chose a new private repository",
-                            &format!("{from_text}, on GitHub as your private {name}"),
-                            &format!("`gh repo delete {name}`"),
-                        ),
-                    );
-                    let _ = writeln!(out, "  ✓ pushed {name} to a new private repository");
-                } else {
-                    let _ = writeln!(
-                        out,
-                        "  ✗ could not push {name} to a new repository: it stays where it is"
-                    );
-                }
-            }
-            Some(1) => {
-                let moved = system.create_dir_all(&archive, 0o755).is_ok()
-                    && ran("mv", &[&from_text, &to_text]);
-                if moved {
-                    talk::changed(
-                        terminal,
-                        change(
-                            "GitHub no longer had it, and you chose to archive it",
-                            &to_text,
-                            &format!("`devbox sync --restore {name}`"),
-                        ),
-                    );
-                    let _ = writeln!(out, "  ✓ moved {name} to {to_text}");
-                } else {
-                    let _ = writeln!(
-                        out,
-                        "  ✗ could not move {name} to {to_text}: it stays where it is"
-                    );
-                }
-            }
-            Some(2) => {
-                let sure = Question::text(
-                    format!("Delete {name}"),
-                    format!("Type {name} to delete it"),
-                    "nothing is deleted.",
-                )
-                .now(format!("{from_text} ({size}) is the only copy."))
-                .yes(format!("{name} typed: it is deleted, with everything in it."))
-                .undo("none: nothing brings it back.");
-                if gone::typed(terminal, &sure, name, out) && ran("rm", &["-rf", "--", &from_text])
-                {
-                    talk::changed(
-                        terminal,
-                        change(
-                            "GitHub no longer had it, and you chose to delete it and typed its name",
-                            "gone",
-                            "none: nothing brings it back",
-                        ),
-                    );
-                    let _ = writeln!(out, "  ✓ deleted {name}");
-                } else {
-                    let _ = writeln!(out, "  {name} stays where it is");
-                }
-            }
-            _ => {}
-        }
-    }
-}
-
-pub use gone::gone_branches;
-
-/// A size as people read it: KiB, MiB or GiB.
-fn size_words(bytes: u64) -> String {
-    const KIB: u64 = 1024;
-    match bytes {
-        b if b >= KIB * KIB * KIB => devbox_core::pool::gib(b),
-        b if b >= KIB * KIB => format!("{} MiB", (b + KIB * KIB / 2) / (KIB * KIB)),
-        b => format!("{} KiB", b.div_ceil(KIB)),
     }
 }
 
@@ -1063,7 +962,9 @@ fn restore_repo(
     )
     .before(from_text)
     .after(to_text.clone())
-    .undo("the next sync asks again what becomes of it");
+    .undo("none needed: sync leaves it where it is from now on");
+    // Kept, as `devbox clean --keep` writes it: the next sync would archive it again.
+    cleanup::keep(system, &home(system), &to_text);
     let _ = kept::keep(system, &options.state_dir.join(kept::FILE), &[change]);
     let _ = writeln!(stdout, "✓ {name} is back in {to_text}");
     ExitCode::SUCCESS
@@ -1321,6 +1222,14 @@ fn vm_status(
     for line in cleanup_lines(cleanup.as_ref(), &ready, &zone, wall_now) {
         let _ = writeln!(text, "  {line}");
     }
+    // The last cleanup that took something away, in its one line (6N of QA pass 6).
+    if let Some((time, line)) = cleanup::last(system, &state_dir) {
+        let _ = writeln!(
+            text,
+            "  cleanup       {}: {line}; `devbox log clean` lists them",
+            zone.localize(&time, wall_now)
+        );
+    }
     text.push_str(&dotfiles_lines(&dotfiles, &zone, wall_now));
     let archive = devbox_core::archive::in_vm(system, &home(system));
     if let Some(line) = devbox_core::archive::status_line(&archive, "devbox") {
@@ -1572,7 +1481,9 @@ fn keep_sleeping(system: &dyn System, said: Option<&str>) {
         let step = parts.next().filter(|step| !step.is_empty())?;
         let took: u64 = parts.next()?.parse().ok()?;
         let expect = parts.next().and_then(|ms| ms.parse::<u64>().ok()).unwrap_or(0);
-        Some(format!("{}\t{step}\t{took}\t{expect}\n", unix_now(system)))
+        // How long the whole sleep has run; a gateway from before it said gives the step's.
+        let whole = parts.next().and_then(|ms| ms.parse::<u64>().ok()).unwrap_or(took);
+        Some(format!("{}\t{step}\t{took}\t{expect}\t{whole}\n", unix_now(system)))
     });
     match parsed {
         Some(line) => {
@@ -1627,22 +1538,48 @@ fn saving_now(system: &dyn System, state_dir: &std::path::Path) -> Option<(u64, 
     Some((took + u64::try_from(since).unwrap_or(0) * 1000, expect))
 }
 
-/// The sleep under way, as the gateway said it in the last minute: "saving its memory, 40s of
-/// about 1m 30s", moved on by the time since.
-fn sleeping_now(system: &dyn System, state_dir: &std::path::Path) -> Option<String> {
+/// A sleep under way, as the gateway last said it.
+pub(crate) struct UnderWay {
+    /// Its step in words, moved on by the time since: "saving its memory, 40s of about 1m 30s".
+    pub says: String,
+    /// The step: maintenance, looking or saving.
+    pub step: String,
+    /// When the sleep began, Unix seconds by the VM's clock.
+    pub began: i64,
+}
+
+/// The sleep under way: what the gateway said in the last minute, or, once the save began (after
+/// which it says nothing more: the VM freezes), for as long as an agent's hook waits for it.
+pub(crate) fn under_way(system: &dyn System, state_dir: &std::path::Path) -> Option<UnderWay> {
     let text = system.read(&state_dir.join(SLEEPING_FILE)).ok()?;
     let text = String::from_utf8_lossy(&text);
     let mut parts = text.trim().split('\t');
     let said: i64 = parts.next()?.parse().ok()?;
-    let step = parts.next()?;
+    let step = parts.next()?.to_owned();
     let took: u64 = parts.next()?.parse().ok()?;
     let expect = parts.next().and_then(|ms| ms.parse::<u64>().ok()).filter(|ms| *ms > 0);
+    let whole = parts.next().and_then(|ms| ms.parse::<u64>().ok()).unwrap_or(took);
     let since = i64::try_from(unix_now(system)).unwrap_or(0) - said;
-    if !(0..=SLEEPING_HOLDS).contains(&since) {
+    let holds = if step == "saving" {
+        i64::try_from(devbox_core::agents::SAVE_WAIT_SECS).unwrap_or(i64::MAX)
+    } else {
+        SLEEPING_HOLDS
+    };
+    if !(0..=holds).contains(&since) {
         return None;
     }
     let took = took + u64::try_from(since).unwrap_or(0) * 1000;
-    Some(devbox_core::setup::sleep::step_says(step, took, expect))
+    Some(UnderWay {
+        says: devbox_core::setup::sleep::step_says(&step, took, expect),
+        step,
+        began: said - i64::try_from(whole / 1000).unwrap_or(0),
+    })
+}
+
+/// The sleep under way in words: "saving its memory, 40s of about 1m 30s", moved on by the time
+/// since the gateway said it.
+fn sleeping_now(system: &dyn System, state_dir: &std::path::Path) -> Option<String> {
+    under_way(system, state_dir).map(|sleep| sleep.says)
 }
 
 /// What the VM says when nothing keeps it awake, the same in `awake` and `status`: that it is
@@ -1735,6 +1672,12 @@ fn busy(
         let due = leftovers::due(system, &home(system), &found, manifest.idle.leftovers_for());
         let stopped = leftovers::recently_stopped(system, &options.state_dir, unix_now(system));
         leftovers::into_json(&mut answer, &due, stopped);
+        // A key in a terminal since the gateway's warning (6Q of QA pass 6): the gateway sees
+        // no key of a Rex terminal itself, and the editor's only by its bytes in a minute.
+        if let Some(typed) = nudge::typed(system, &options.state_dir, &home(system)) {
+            let of = busy::terminal_of(system, &options.proc, &typed.terminal);
+            answer["typed"] = serde_json::json!({"terminal": typed.terminal, "of": of});
+        }
         // A sleep `devbox sleep` asked for here: the gateway reads it from this answer.
         let now_ms = i64::try_from(unix_now(system)).unwrap_or(0).saturating_mul(1000);
         if let Some(request) = sleep::request(system, &options.state_dir, now_ms) {
@@ -1794,7 +1737,13 @@ fn wake(
             bar.see(event);
             print_event(event, json, &code_dir, stdout);
         };
-        locked_sync(system, &options, &mut report).map(|_| ())
+        locked_sync(system, &options, &mut report).map(|(_, cleaned)| {
+            if !json {
+                for line in cleaned {
+                    let _ = writeln!(stdout, "{line}");
+                }
+            }
+        })
     };
     let took_ms =
         u64::try_from(system.monotonic().saturating_sub(started).as_millis()).unwrap_or(u64::MAX);
@@ -2405,13 +2354,15 @@ where
     );
     let terminal = ui::current();
     let (stdout, stderr) = (&mut terminal.out(stdout), &mut terminal.out(stderr));
-    // An agent's hook is given its session on standard input; nothing else reads it here.
+    // What is given its input on standard input gets it through `System::stdin`: the one list
+    // is `Command::input` (6Q of QA pass 6: only `session hook` got it, so the gateway's notice
+    // for the terminals arrived empty and no terminal was ever told).
     let mut host = Host::new();
-    let words: Vec<&str> = args.iter().skip(1).take(2).filter_map(|arg| arg.to_str()).collect();
-    if words == ["session", "hook"] && !std::io::stdin().is_terminal() {
+    let limit = Cli::try_parse_from(&args).ok().and_then(|cli| cli.command.input());
+    if let Some(limit) = limit.filter(|_| !std::io::stdin().is_terminal()) {
         use std::io::Read;
         let mut input = Vec::new();
-        let _ = std::io::stdin().take(1 << 20).read_to_end(&mut input);
+        let _ = std::io::stdin().take(limit).read_to_end(&mut input);
         host = host.with_stdin(input);
     }
     let exe = std::env::current_exe().unwrap_or_else(|_| PathBuf::from("devbox"));
@@ -2505,10 +2456,16 @@ fn session_hook(system: &dyn System, agent: &str, event: &str, stderr: &mut dyn 
 
 /// `devbox nudge --tell`: the gateway's notice on every terminal, after the sleep's step it
 /// came with is kept, so that an agent's hook that asks next sees the save under way.
-fn tell(system: &dyn System, sleeping: Option<&str>, stdout: &mut dyn Write) -> ExitCode {
+fn tell(
+    system: &dyn System,
+    (sleeping, warning): (Option<&str>, Option<u64>),
+    stdout: &mut dyn Write,
+) -> ExitCode {
     if sleeping.is_some() {
         keep_sleeping(system, sleeping);
     }
+    // A warning holds until the gateway says anything else: it was kept awake, or it is saving.
+    nudge::warned(system, &devbox_sync::Options::from_env(system).state_dir, warning);
     nudge::tell(system, &home(system), &system.stdin(), stdout)
 }
 
@@ -2522,14 +2479,10 @@ fn nudge_command(
     let state_dir = devbox_sync::Options::from_env(system).state_dir;
     match (wait, answer) {
         (Some(seconds), _) => {
-            nudge::wait(system, &state_dir, std::time::Duration::from_secs(seconds), after, stdout)
+            let limit = std::time::Duration::from_secs(seconds);
+            nudge::wait(system, (&state_dir, &home(system)), limit, after, stdout)
         }
-        (None, true) => {
-            use std::io::Read;
-            let mut input = Vec::new();
-            let _ = std::io::stdin().take(64 << 10).read_to_end(&mut input);
-            nudge::answer(system, &state_dir, &input, stderr)
-        }
+        (None, true) => nudge::answer(system, &state_dir, &system.stdin(), stderr),
         (None, false) => {
             nudge::poke(system, &state_dir);
             ExitCode::SUCCESS
@@ -2579,7 +2532,10 @@ fn dispatch(
             let asked = clean::Asked { dry_run, worktrees, auto, tight, json, keep };
             clean::run(system, &manifest, &asked, stdout, stderr)
         }
-        Command::Nudge { tell: true, sleeping, .. } => tell(system, sleeping.as_deref(), stdout),
+        Command::Undo { number } => cleanup::undo(system, number.as_deref(), stdout, stderr),
+        Command::Nudge { tell: true, sleeping, warning, .. } => {
+            tell(system, (sleeping.as_deref(), warning), stdout)
+        }
         Command::Nudge { wait, after, answer, .. } => {
             nudge_command(system, (wait, after.as_deref(), answer), stdout, stderr)
         }
@@ -2656,6 +2612,60 @@ mod tests {
     fn title(args: &[&str]) -> Option<&'static str> {
         let cli = Cli::try_parse_from(std::iter::once("devbox").chain(args.iter().copied()));
         cli.ok().and_then(|cli| cli.command.activity()).map(|(title, _)| title)
+    }
+
+    /// Every command and flag whose help says it reads standard input, as clap defines them.
+    fn said_to_read_stdin(command: &clap::Command, path: &str, found: &mut Vec<String>) {
+        let reads = |help: Option<&clap::builder::StyledStr>| {
+            help.map(ToString::to_string)
+                .is_some_and(|help| help.contains("stdin") || help.contains("standard input"))
+        };
+        if reads(command.get_about()) {
+            found.push(path.to_owned());
+        }
+        for arg in command.get_arguments() {
+            if reads(arg.get_help()) {
+                found.push(format!(
+                    "{path} {}",
+                    arg.get_long()
+                        .map_or_else(|| arg.get_id().to_string(), |long| format!("--{long}"),)
+                ));
+            }
+        }
+        for sub in command.get_subcommands() {
+            said_to_read_stdin(sub, format!("{path} {}", sub.get_name()).trim(), found);
+        }
+    }
+
+    /// 6Q of QA pass 6: what reads its standard input is one list, `Command::input`, held to
+    /// clap's definitions: a command or flag whose help says it reads standard input is given
+    /// it by `run`, or is named here with why not.
+    #[test]
+    fn every_command_that_reads_standard_input_is_given_it() {
+        use clap::CommandFactory;
+        let mut said = Vec::new();
+        said_to_read_stdin(&Cli::command(), "", &mut said);
+        said.sort();
+        // What clap says reads it, the words that run it, and whether `run` reads it for it.
+        let known: [(&str, &[&str], bool); 5] = [
+            ("nudge --answer", &["nudge", "--answer"], true),
+            ("nudge --tell", &["nudge", "--tell"], true),
+            ("session hook", &["session", "hook", "claude", "working"], true),
+            // A key a person pastes: `setup::ssh::accepted` reads the terminal as a file.
+            ("ssh keys add", &["ssh", "keys", "add", "-"], false),
+            ("ssh keys add key", &["ssh", "keys", "add", "-"], false),
+        ];
+        assert_eq!(said, known.map(|(what, ..)| what.to_owned()), "what clap says reads stdin");
+        for (what, words, given) in known {
+            let cli = Cli::try_parse_from(std::iter::once("devbox").chain(words.iter().copied()));
+            let input = cli.ok().and_then(|cli| cli.command.input());
+            assert_eq!(input.is_some(), given, "{what}");
+        }
+        // And nothing that does not say so is given it.
+        for words in [&["nudge"][..], &["nudge", "--wait", "1"], &["session", "env"], &["busy"]] {
+            let cli = Cli::try_parse_from(std::iter::once("devbox").chain(words.iter().copied()));
+            assert_eq!(cli.ok().and_then(|cli| cli.command.input()), None, "{words:?}");
+        }
     }
 
     #[test]

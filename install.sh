@@ -73,6 +73,9 @@ release=$lib/releases/$version
 rm -rf "$release.new"
 mkdir -p "$release.new"
 for program in devbox devbox-gateway; do cp "$tmp/$program-linux-$arch" "$release.new/$program"; done
+# The release's checksums stay beside its programs: `devbox up` checks the devbox it sends into
+# the VM against them.
+cp "$tmp/SHA256SUMS" "$release.new/SHA256SUMS"
 rm -rf "$release"
 mv "$release.new" "$release"
 ln -sfn "releases/$version" "$lib/.current.new"

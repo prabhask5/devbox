@@ -268,7 +268,7 @@ fn the_vms_archive_is_listed_and_emptied_once_delete_is_typed() {
     for said in [
         "The archive holds 6 MiB in 3 things:",
         "A repository GitHub no longer has:\n  /home/dev/archive/old-app (2 MiB, ",
-        "needed by `devbox sync --restore old-app`",
+        "needed by putting it back: `devbox undo` with the number its change has in `devbox log clean`, or `devbox sync --restore old-app`",
         "A branch GitHub deleted, kept in a bundle:\n  /home/dev/archive/feed-fix-1789000000.bundle (2 MiB, ",
         "needed by bringing them back: `tar -xzf /home/dev/.local/state/devbox/dotfiles-kept/1780000000.tar.gz -C ~/dotfiles`",
     ] {

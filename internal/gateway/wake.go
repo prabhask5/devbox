@@ -4,12 +4,14 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/prabhask5/devbox/internal/incus"
@@ -364,17 +366,32 @@ func (g *Gateway) bringRelease(ctx context.Context, s *settings, note func(strin
 		g.log.Warn("wake: vm.devbox is not a release's devbox", "path", binary)
 		return
 	}
-	if g.runInVM(ctx, vmHasRelease(tag), nil) == nil {
-		return
-	}
 	data, err := g.fs.ReadFile(binary)
 	if err != nil {
 		g.log.Warn("wake: the release for the VM can't be read", "error", err)
 		return
 	}
-	note("Bringing the VM devbox " + tag)
+	sum := sha256.Sum256(data)
+	want := hex.EncodeToString(sum[:])
+	// What the VM has under the release's name, by its checksum: the same file, another, or none.
+	var was string
+	err = g.runInVM(ctx, vmHasRelease(tag, want), func(line []byte) { was = strings.TrimSpace(string(line)) })
+	if err == nil {
+		return
+	}
+	var failed *vmError
+	wrong := errors.As(err, &failed) && failed.code == vmWrongRelease
+	if wrong {
+		note("Replacing the VM's devbox " + tag + ": the file there was not that release's")
+	} else {
+		note("Bringing the VM devbox " + tag)
+	}
 	if err := g.runInVMWith(ctx, vmInstallRelease(tag), bytes.NewReader(data), nil); err != nil {
 		g.log.Warn("wake: devbox could not be brought into the VM", "release", tag, "error", err)
+		return
+	}
+	if wrong {
+		g.log.Warn("wake: the VM's devbox was not its release's file, and was replaced", "release", tag, "was", was, "now", want)
 		return
 	}
 	g.log.Info("wake: brought devbox into the VM", "release", tag)

@@ -23,6 +23,15 @@ pub const FILE: &str = "nudge";
 pub const ANSWER_FILE: &str = "gateway-answer.json";
 /// How often the waiting command looks at the poke.
 const LOOK: Duration = Duration::from_millis(100);
+/// The warning the gateway said last, while it holds: when it was said and until when it holds
+/// (Unix seconds, by the VM's clock), and the terminal a key was typed in since, once one was.
+pub const WARNED_FILE: &str = "warned";
+/// How often the waiting command looks at the terminals while a warning is said.
+const TYPED_LOOK: Duration = Duration::from_millis(300);
+/// The kernel moves a terminal's input time only when it is 8 s or more behind
+/// (`tty_update_time`, against timing a person's keys), so a key just before the warning hides
+/// one just after it: a key up to this long before the warning counts as one during it.
+const INPUT_GRAIN: u64 = 8;
 
 fn stamp(system: &dyn System, state_dir: &Path) -> Option<String> {
     system
@@ -52,16 +61,29 @@ pub fn poke(system: &dyn System, state_dir: &Path) {
 /// poke differs from `after` (from what it was when this began, without `after`), or `quiet`
 /// after `limit`. The gateway passes the stamp it was last told, so a poke between two waits is
 /// not missed.
+///
+/// While a warning is said ([`warned`]), a key in any terminal of the user is a poke too
+/// ([`typed`], looked for every [`TYPED_LOOK`]): Rex's connection has no pty at the gateway, so
+/// the gateway sees no key of a Rex terminal itself (6Q of QA pass 6).
 pub fn wait(
     system: &dyn System,
-    state_dir: &Path,
+    (state_dir, home): (&Path, &Path),
     limit: Duration,
     after: Option<&str>,
     stdout: &mut dyn Write,
 ) -> ExitCode {
     let seen = after.map(str::to_owned).or_else(|| stamp(system, state_dir));
     let began = system.monotonic();
+    let mut looked = Duration::ZERO;
     loop {
+        let since = system.monotonic().saturating_sub(began);
+        if since.saturating_sub(looked) >= TYPED_LOOK && system.exists(&state_dir.join(WARNED_FILE))
+        {
+            looked = since;
+            if typed(system, state_dir, home).is_some_and(|typed| typed.new) {
+                poke(system, state_dir);
+            }
+        }
         let now = stamp(system, state_dir);
         if now.is_some() && now != seen {
             let _ = writeln!(stdout, "nudged {}", now.unwrap_or_default());
@@ -176,4 +198,83 @@ pub fn tell(system: &dyn System, home: &Path, text: &[u8], stdout: &mut dyn Writ
     }
     let _ = writeln!(stdout, "{{\"told\":{told},\"v\":1}}");
     ExitCode::SUCCESS
+}
+
+/// Keeps that the gateway warned every terminal of a sleep in `seconds` (`--tell --warning`), or
+/// forgets it (any other notice: it was kept awake, or its memory is being saved).
+pub fn warned(system: &dyn System, state_dir: &Path, seconds: Option<u64>) {
+    let path = state_dir.join(WARNED_FILE);
+    match seconds {
+        Some(seconds) => {
+            let now = unix(system);
+            let _ = system.create_dir_all(state_dir, 0o755);
+            // A little longer than the warning: the gateway acts at its next look.
+            let _ =
+                system.write(&path, format!("{now}\t{}\n", now + seconds + 30).as_bytes(), 0o644);
+        }
+        None => {
+            let _ = system.remove_file(&path);
+        }
+    }
+}
+
+fn unix(system: &dyn System) -> u64 {
+    system.now().duration_since(std::time::UNIX_EPOCH).map_or(0, |since| since.as_secs())
+}
+
+/// A key typed in a terminal while a warning is said.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Typed {
+    /// The terminal, like `pts/3`.
+    pub terminal: String,
+    /// Whether this look found it: the gateway is poked once for it.
+    pub new: bool,
+}
+
+/// The terminal of the user a key was typed in since the gateway's warning, while the warning
+/// holds: a pty under `/dev/pts` that the user owns whose input time (`stat`'s access time,
+/// which the kernel moves when a program reads what was typed, and never for what is printed) is
+/// the warning's or later. Found once, it is kept with the warning, so that `devbox busy`, asked
+/// next, says the same terminal.
+#[must_use]
+pub fn typed(system: &dyn System, state_dir: &Path, home: &Path) -> Option<Typed> {
+    let path = state_dir.join(WARNED_FILE);
+    let kept = String::from_utf8_lossy(&system.read(&path).ok()?).trim().to_owned();
+    let mut parts = kept.split('\t');
+    let said: u64 = parts.next()?.parse().ok()?;
+    let until: u64 = parts.next()?.parse().ok()?;
+    if !(said..=until).contains(&unix(system)) {
+        return None;
+    }
+    if let Some(terminal) = parts.next().filter(|terminal| !terminal.is_empty()) {
+        return Some(Typed { terminal: terminal.to_owned(), new: false });
+    }
+    let owner = system.metadata(home).ok()?.uid;
+    let pts = Path::new("/dev/pts");
+    let mut terminals: Vec<String> = system
+        .read_dir(pts)
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|name| !name.is_empty() && name.bytes().all(|b| b.is_ascii_digit()))
+        .filter(|name| system.metadata(&pts.join(name)).is_ok_and(|pty| pty.uid == owner))
+        .map(|name| format!("/dev/pts/{name}"))
+        .collect();
+    if terminals.is_empty() {
+        return None;
+    }
+    terminals.sort();
+    // `stat`, because the input time is not among what `System::metadata` gives.
+    let mut args = vec!["-c".to_owned(), "%X %n".to_owned()];
+    args.append(&mut terminals);
+    let times = system.run(&devbox_core::system::Command::new("stat", args)).ok()?;
+    let (_, terminal) = String::from_utf8_lossy(&times.stdout)
+        .lines()
+        .filter_map(|line| {
+            let (at, name) = line.split_once(' ')?;
+            Some((at.parse::<u64>().ok()?, name.strip_prefix("/dev/")?.to_owned()))
+        })
+        .filter(|(at, _)| at + INPUT_GRAIN >= said)
+        .max()?;
+    let _ = system.write(&path, format!("{said}\t{until}\t{terminal}\n").as_bytes(), 0o644);
+    Some(Typed { terminal, new: true })
 }

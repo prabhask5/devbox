@@ -48,6 +48,8 @@ pub struct Found {
     pub stoppers: Vec<String>,
     /// Agents waiting for their owner: listed, and no reason not to sleep.
     pub waiting: Vec<String>,
+    /// The agents at work, each as "claude on pts/1": which of the stoppers are mid-turn.
+    pub working: Vec<String>,
     /// Why the VM cannot sleep at all (its memory does not fit in the pool), with free and
     /// needed space.
     pub cannot: Option<String>,
@@ -99,6 +101,19 @@ pub fn look(system: &dyn System, paths: &Paths) -> Result<Found, SetupError> {
     });
     let idle = gateway.as_ref().map_or(Value::Null, |g| g["idle"].clone());
     let (stoppers, waiting) = what_runs(&idle, &crate::zone::Zone::load(system));
+    let working = idle["agents"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|agent| agent["state"] == "working")
+        .map(|agent| {
+            format!(
+                "{} on {}",
+                agent["name"].as_str().unwrap_or("an agent"),
+                agent["terminal"].as_str().unwrap_or("?")
+            )
+        })
+        .collect();
     let cannot = (running && !pool.space.fits(pool.sleep)).then(|| {
         format!(
             "saving its memory needs {} and the storage pool {} has {} free",
@@ -107,7 +122,7 @@ pub fn look(system: &dyn System, paths: &Paths) -> Result<Found, SetupError> {
             crate::pool::gib(pool.space.free)
         )
     });
-    Ok(Found { running, asleep, stoppers, waiting, cannot, memory: pool.sleep })
+    Ok(Found { running, asleep, stoppers, waiting, working, cannot, memory: pool.sleep })
 }
 
 /// What keeps the VM awake (it would be frozen) and the agents that wait, from the gateway's
@@ -260,7 +275,16 @@ pub fn kept_awake(status: &Value, zone: &crate::zone::Zone) -> String {
     let kept = &status["keptAwake"];
     match (kept["at"].as_i64(), status["serverNow"].as_i64()) {
         (Some(at), Some(now)) if now - at <= 10 * 60_000 => {
-            let why = kept["why"].as_str().map_or(String::new(), |why| format!(": {why}"));
+            // What kept it awake, in the gateway's words: its `why`, or, from a status with
+            // none (the public one names no device or program), what its text says after
+            // "devbox was kept awake: ". With neither, no reason is said, never an empty one
+            // (6R of QA pass 6: "(kept awake at 19:14 EST: )").
+            let why = [kept["why"].as_str(), kept["text"].as_str()]
+                .into_iter()
+                .flatten()
+                .map(|said| said.trim_start_matches("devbox was kept awake:").trim())
+                .find(|said| !said.is_empty())
+                .map_or(String::new(), |why| format!(": {why}"));
             format!(" (kept awake at {}{why})", zone.clock(at / 1000))
         }
         _ => String::new(),

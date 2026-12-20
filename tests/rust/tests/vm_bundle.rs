@@ -146,11 +146,28 @@ fn mode(path: &Path) -> u32 {
     std::fs::metadata(path).unwrap().permissions().mode() & 0o777
 }
 
+/// A file's SHA-256, as `sha256sum` prints it.
+fn sum(path: &Path) -> String {
+    let out = Command::new("sh")
+        .arg("-c")
+        .arg("sha256sum \"$1\" 2>/dev/null || shasum -a 256 \"$1\"")
+        .arg("sh")
+        .arg(path)
+        .output()
+        .unwrap();
+    String::from_utf8_lossy(&out.stdout).split_whitespace().next().unwrap().to_owned()
+}
+
 fn provisioned() -> Vm {
     let vm = Vm::new();
     vm.write("bundle/env", "DEVBOX_USER='dev'\nCODE_PORT=8080\nAGENTS='claude codex'\nRELEASE='local-abc'\nREPO='example/devbox'\n");
     // What `devbox agents` writes is held by tests/rust/tests/agents.rs: here, that it is run.
     vm.write("bundle/bin/devbox", "#!/bin/sh\necho \"devbox $*\" >> \"$CALLS\"\n");
+    // Beside it, what `devbox up` writes for the installer: the release it is, and its checksum.
+    vm.write(
+        "bundle/bin/devbox.release",
+        &format!("local-abc {}\n", sum(&vm.path("bundle/bin/devbox"))),
+    );
     vm.write("bundle/github-token", "FAKE-github-token\n");
     vm.write("bundle/ntfy.toml", "version = 1\ntopic = \"devbox-FAKEtopicFAKEtopic12\"\n");
     vm
@@ -579,6 +596,12 @@ fn the_example_dotfiles_are_applied_as_their_manifest_says() {
             out.contains("not.on-open-vsx is not on Open VSX; skipped") && out.ends_with("done\n"),
             "{out}"
         );
+        // What it installed is the owner's setup: it says so for the cleanup, which would
+        // otherwise take a global install nobody's terminal made for drift.
+        assert_eq!(
+            std::fs::read_to_string(vm.home(".local/state/devbox/drift-accept")).unwrap(),
+            "done\n"
+        );
         // Links, so an edit in either place is the same file.
         let dotfiles = vm.home("dotfiles");
         assert_eq!(
@@ -622,6 +645,85 @@ fn the_example_dotfiles_are_applied_as_their_manifest_says() {
     assert!(!calls.contains("--install-extension #"), "{calls}");
 }
 
+/// 6M of QA pass 6: `up` put v2.31.0's devbox into the VM as `releases/v2.33.0/devbox`. The
+/// bundle still held the `bin/devbox` a provision under v2.31.0 had pushed, this provision pushed
+/// none (the VM had v2.33.0 already), and the installer copied whatever was there. The installer
+/// takes `bin/devbox` only with the marker this provision wrote beside it (the release and the
+/// file's checksum), and checks both.
+#[test]
+fn a_devbox_an_earlier_install_left_in_the_bundle_is_never_installed() {
+    let env =
+        "DEVBOX_USER='dev'\nCODE_PORT=8080\nAGENTS=''\nRELEASE='v2.33.0'\nREPO='example/devbox'\n";
+    let real = "#!/bin/sh\necho 'devbox 2.33.0'\n";
+    let stale = "#!/bin/sh\necho 'devbox 2.31.0'\n";
+    let installed = ".local/lib/devbox/releases/v2.33.0/devbox";
+
+    // The VM has v2.33.0 (the gateway's wake brought it); the bundle has what an earlier
+    // provision left, and no marker.
+    let vm = Vm::new();
+    vm.write("bundle/env", env);
+    vm.write("bundle/bin/devbox", stale);
+    vm.write(&format!("home/{installed}"), real);
+    Command::new("chmod").arg("755").arg(vm.home(installed)).status().unwrap();
+    let (ok, out) = vm.run("install.sh");
+    assert!(ok, "{out}");
+    assert_eq!(vm.read(installed), real, "the earlier install's devbox was installed as v2.33.0");
+    assert!(!vm.calls().contains("/releases/download/"), "{}", vm.calls());
+
+    // A file there under the release's name that is not that release (what 6M left on the
+    // owner's VM) is downloaded again, checked, and replaced.
+    let vm = Vm::new();
+    vm.write("bundle/env", env);
+    vm.write(&format!("home/{installed}"), stale);
+    Command::new("chmod").arg("755").arg(vm.home(installed)).status().unwrap();
+    vm.write("release/devbox", real);
+    let packed = |args: &[&str]| {
+        let status =
+            Command::new(args[0]).args(&args[1..]).current_dir(vm.path("release")).status();
+        assert!(status.unwrap().success(), "{args:?}");
+    };
+    packed(&["chmod", "755", "devbox"]);
+    packed(&["tar", "-czf", "devbox-vm-linux-amd64.tar.gz", "devbox"]);
+    packed(&[
+        "sh",
+        "-c",
+        "(sha256sum devbox-vm-linux-amd64.tar.gz 2>/dev/null || shasum -a 256 devbox-vm-linux-amd64.tar.gz) > devbox-vm-linux-amd64.tar.gz.sha256",
+    ]);
+    vm.stub("curl", &format!("echo \"curl $2\" >> \"$CALLS\"\ncase \"$2\" in https://github.com/example/devbox/releases/download/v2.33.0/*) cp \"{}/${{2##*/}}\" \"$4\" ;; *) exit 22 ;; esac", vm.path("release").display()));
+    vm.stub("sha256sum", "if [ -x /usr/bin/sha256sum ]; then exec /usr/bin/sha256sum \"$@\"; else exec shasum -a 256 \"$@\"; fi");
+    let (ok, out) = vm.run("install.sh");
+    assert!(ok, "{out}");
+    assert_eq!(vm.read(installed), real, "{out}");
+
+    // What this provision brought is installed: the marker names the release and the checksum.
+    let vm = Vm::new();
+    vm.write("bundle/env", env);
+    vm.write("bundle/bin/devbox", real);
+    vm.write(
+        "bundle/bin/devbox.release",
+        &format!("v2.33.0 {}\n", sum(&vm.path("bundle/bin/devbox"))),
+    );
+    vm.stub("sha256sum", "if [ -x /usr/bin/sha256sum ]; then exec /usr/bin/sha256sum \"$@\"; else exec shasum -a 256 \"$@\"; fi");
+    let (ok, out) = vm.run("install.sh");
+    assert!(ok, "{out}");
+    assert_eq!(vm.read(installed), real);
+
+    // A marker for another release, or for another file, stops the install and installs nothing.
+    for marker in [
+        format!("v2.31.0 {}\n", sum(&vm.path("bundle/bin/devbox"))),
+        format!("v2.33.0 {}\n", "0".repeat(64)),
+    ] {
+        let vm = Vm::new();
+        vm.write("bundle/env", env);
+        vm.write("bundle/bin/devbox", real);
+        vm.write("bundle/bin/devbox.release", &marker);
+        vm.stub("sha256sum", "if [ -x /usr/bin/sha256sum ]; then exec /usr/bin/sha256sum \"$@\"; else exec shasum -a 256 \"$@\"; fi");
+        let (ok, out) = vm.run("install.sh");
+        assert!(!ok && out.contains("nothing of it was installed"), "{marker}{out}");
+        assert!(!vm.home(installed).exists(), "{marker}");
+    }
+}
+
 /// Without binaries from the host, the installer downloads the release's archive for the VM,
 /// checks it against its checksum and unpacks it as the user.
 #[test]
@@ -632,8 +734,9 @@ fn the_release_is_downloaded_checked_and_unpacked_when_the_host_brought_no_binar
         "bundle/env",
         "DEVBOX_USER='dev'\nCODE_PORT=8080\nAGENTS=''\nRELEASE='v1.2.3'\nREPO='example/devbox'\n",
     );
-    // The release, as scripts/package-release.sh makes it.
-    vm.write("release/devbox", "#!/bin/sh\n");
+    // The release, as scripts/package-release.sh makes it: a devbox that says which it is,
+    // which is how a second install knows it has it.
+    vm.write("release/devbox", "#!/bin/sh\necho 'devbox 1.2.3'\n");
     let packed = |args: &[&str]| {
         let status =
             Command::new(args[0]).args(&args[1..]).current_dir(vm.path("release")).status();
