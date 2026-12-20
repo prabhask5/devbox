@@ -535,6 +535,7 @@ fn now_of(status: &Value) -> i64 {
     status["now"].as_i64().unwrap_or(0)
 }
 
+#[allow(clippy::too_many_lines)] // one screen, line by line
 pub(crate) fn render_status(status: &Value, zone: &crate::zone::Zone) -> String {
     let text = |value: &Value| value.as_str().unwrap_or("?").to_owned();
     let vm = &status["vm"];
@@ -1662,6 +1663,7 @@ fn agent_checks<'a>(
     );
 }
 
+#[allow(clippy::too_many_lines)] // one check after the other, each a few lines
 fn vm_checks(
     system: &dyn System,
     paths: &Paths,

@@ -507,7 +507,7 @@ pub fn open_terminals(system: &dyn System, proc: &Path) -> io::Result<BTreeSet<S
 #[must_use]
 pub fn terminal_of(system: &dyn System, proc: &Path, terminal: &str) -> &'static str {
     let on: Vec<Process> =
-        processes(system, proc).map(|all| all.into_values().collect()).unwrap_or_default();
+        processes(system, proc).map_or_else(|_| Vec::new(), |all| all.into_values().collect());
     let mut on = on.iter().filter(|p| pts_name(p.tty_nr).as_deref() == Some(terminal));
     match on.find(|p| p.rex.is_some() || p.editor) {
         Some(process) if process.rex.is_some() => "rex",

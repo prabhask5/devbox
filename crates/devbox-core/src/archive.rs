@@ -359,7 +359,7 @@ pub fn expire(
                 );
             }
             Err(why) => {
-                failed.push(format!("couldn't remove {} from the archive: {why}", entry.name))
+                failed.push(format!("couldn't remove {} from the archive: {why}", entry.name));
             }
         }
     }

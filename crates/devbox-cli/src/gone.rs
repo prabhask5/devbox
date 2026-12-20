@@ -19,6 +19,7 @@
 //! - Each deletion is a change whose undo is `devbox undo <number>` (`crate::cleanup`): from
 //!   the bundle, or from its commit when that is on the default branch.
 
+use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
 use devbox_core::system::{Command as Run, Output, System};
@@ -185,8 +186,7 @@ fn repos<'a>(system: &'a dyn System, options: &devbox_sync::Options) -> Vec<Repo
             dir_text: dir.display().to_string(),
             name: dir
                 .file_name()
-                .map(|name| name.to_string_lossy().into_owned())
-                .unwrap_or_default(),
+                .map_or_else(String::new, |name| name.to_string_lossy().into_owned()),
             shown: cleanup::tilde(&options.home, &dir),
             dir,
             default: String::new(),
@@ -389,7 +389,7 @@ fn take(gone: &Gone<'_>, state_dir: &Path, cleaned: &mut Cleaned) {
     }
     let mut before = format!("{branch}, at {}", &sha[..sha.len().min(12)]);
     if ahead > 0 && !merged {
-        before.push_str(&format!(", {} only here", commits(ahead)));
+        let _ = write!(before, ", {} only here", commits(ahead));
     }
     if gone.checked_out {
         before.push_str(if dirty {
@@ -403,10 +403,10 @@ fn take(gone: &Gone<'_>, state_dir: &Path, cleaned: &mut Cleaned) {
         None => "deleted here".to_owned(),
     };
     if gone.checked_out {
-        after.push_str(&format!("; {} on {on}", repo.shown));
+        let _ = write!(after, "; {} on {on}", repo.shown);
     }
     if let Some((_, backup)) = &stash {
-        after.push_str(&format!("; the uncommitted changes in a stash ({backup})"));
+        let _ = write!(after, "; the uncommitted changes in a stash ({backup})");
     }
     let why = if merged {
         format!(
@@ -472,23 +472,23 @@ pub(crate) fn bring_back(
         return Ok(said);
     }
     let current = run(&["symbolic-ref", "--quiet", "--short", "HEAD"])
-        .map(|output| output.text().trim().to_owned())
-        .unwrap_or_else(|_| "a commit, detached".to_owned());
+        .map_or_else(|_| "a commit, detached".to_owned(), |output| output.text().trim().to_owned());
     let clean = run(&["status", "--porcelain", "--untracked-files=normal"])
         .is_ok_and(|output| output.text().trim().is_empty());
     if !clean {
-        said.push_str(&format!(
-            "; {shown} stays on {current}, which has uncommitted changes of its own"
-        ));
+        let _ =
+            write!(said, "; {shown} stays on {current}, which has uncommitted changes of its own");
         if stash.is_some() {
             said.push_str("; the changes the branch had are in the stash devbox made of them");
         }
         return Ok(said);
     }
     match run(&["switch", "--quiet", branch]) {
-        Ok(_) => said.push_str(&format!("; {shown} is on it again")),
+        Ok(_) => {
+            let _ = write!(said, "; {shown} is on it again");
+        }
         Err(why) => {
-            said.push_str(&format!("; {shown} stays on {current} ({why})"));
+            let _ = write!(said, "; {shown} stays on {current} ({why})");
             return Ok(said);
         }
     }

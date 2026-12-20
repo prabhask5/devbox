@@ -1116,8 +1116,7 @@ fn switching_the_cleanup_writes_its_setting_in_the_vm_and_installs_nothing() {
             incus.instances["devbox"]
                 .executed
                 .last()
-                .map(|(command, _)| command.join(" "))
-                .unwrap_or_default()
+                .map_or_else(String::new, |(command, _)| command.join(" "))
         });
         let written = system.incus(|incus| {
             incus.instances["devbox"]

@@ -125,8 +125,10 @@ fn a_key_in_a_real_terminal_during_the_warning_answers_the_gateways_wait() {
     assert_eq!((code, err.as_str()), (Some(0), ""));
     // Printing the warning on the terminal is not a key.
     let (_, quiet, _) = devbox(&home, &["nudge", "--wait", "1"], "");
-    // A key: what a person types reaches the terminal's program, which reads it.
-    terminal.stdin.as_mut().unwrap().write_all(b" ").unwrap();
+    // A key: what a person types reaches the terminal's program, which reads it. Enter, because
+    // this terminal gives `cat` its input a line at a time, and a key nothing has read yet moves
+    // no time; a shell or an agent reads each key as it is typed.
+    terminal.stdin.as_mut().unwrap().write_all(b"\n").unwrap();
     terminal.stdin.as_mut().unwrap().flush().unwrap();
     let began = Instant::now();
     let (_, nudged, _) = devbox(&home, &["nudge", "--wait", "20"], "");
@@ -139,6 +141,8 @@ fn a_key_in_a_real_terminal_during_the_warning_answers_the_gateways_wait() {
     assert_eq!(quiet, "quiet\n", "a warning printed on a terminal counted as a key");
     assert!(nudged.starts_with("nudged "), "the key did not answer the wait: {nudged:?}");
     assert!(took < Duration::from_secs(2), "not at once: {took:?}");
+    // And it is this terminal's key, not one typed somewhere else on the machine meanwhile.
     let kept = kept.expect("the warning is kept");
-    assert!(kept.trim().rsplit('\t').next().unwrap().starts_with("pts/"), "{kept:?}");
+    let ours = opened.split("/dev/").nth(1).unwrap_or_default().trim();
+    assert_eq!(kept.trim().rsplit('\t').next().unwrap(), ours, "{kept:?}");
 }

@@ -1043,6 +1043,7 @@ fn github_token(c: &Context, step: &mut Step) -> Result<Option<String>, SetupErr
 /// Steps 5 and 6: what is installed into the VM, and the dotfiles; and, when the VM runs the
 /// host's release, that release's devbox, for the gateway to bring into a VM that slept through
 /// an update.
+#[allow(clippy::too_many_lines)] // what is in the VM, part by part, in the order it is installed
 fn inside(
     c: &Context,
     host: &Host,

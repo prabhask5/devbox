@@ -443,6 +443,7 @@ fn doubted(found: &Missing, name: &str, fetch_error: Option<&str>) -> Option<Rep
 ///
 /// When the directories or the log cannot be used, or `only` names no repository. A repository
 /// that could not be synced is not an error: it is in the results.
+#[allow(clippy::too_many_lines)] // one sync, in the order it happens
 pub fn sync(
     system: &dyn System,
     options: &Options,

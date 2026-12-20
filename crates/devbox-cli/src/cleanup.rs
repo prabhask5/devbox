@@ -512,6 +512,7 @@ fn after(taken: &Taken) -> &'static str {
 
 /// What brings a drift item back, and how it is now; `None` for one a cleanup leaves alone
 /// (devbox's own agents, a container that runs, what cannot be named again).
+#[allow(clippy::too_many_lines)] // one kind of drift per arm, each with what brings it back
 fn find(
     system: &dyn System,
     home: &Path,
@@ -629,8 +630,7 @@ fn find(
 /// The crontab's lines, as `crontab -l` prints them; none when there is no crontab.
 fn crontab(system: &dyn System) -> Vec<String> {
     ran(system, "crontab", &["-l"], 10)
-        .map(|output| output.text().lines().map(str::to_owned).collect())
-        .unwrap_or_default()
+        .map_or_else(|_| Vec::new(), |output| output.text().lines().map(str::to_owned).collect())
 }
 
 fn write_crontab(system: &dyn System, lines: &[String]) -> Result<(), String> {

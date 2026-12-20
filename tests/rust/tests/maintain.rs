@@ -856,6 +856,7 @@ fn a_run_ended_by_its_restart_keeps_what_it_did() {
 /// puts devbox's own hooks right, whole (event, matcher, command, timeout), as a change that is
 /// kept; a second run changes nothing; the owner's own hook stays as it is.
 #[test]
+#[allow(clippy::too_many_lines)] // one settings file, from what an older release left to the change
 fn devboxs_own_hooks_with_an_older_releases_timeouts_are_put_right_by_the_maintenance() {
     let (system, _) = machine(installed("1.0.1", "4.104.1"));
     let hook = |what: &str| format!("'{HOME}/.local/bin/devbox' session hook claude {what}");
@@ -876,7 +877,7 @@ fn devboxs_own_hooks_with_an_older_releases_timeouts_are_put_right_by_the_mainte
     system.put(&path, &(serde_json::to_string_pretty(&settings).unwrap() + "\n"));
     system.put(
         &format!("{STATE}/agent-hooks.json"),
-        &serde_json::json!({"claude": [hook("start"), hook("end"), hook("working"), hook("waiting")]}).to_string(),
+        serde_json::json!({"claude": [hook("start"), hook("end"), hook("working"), hook("waiting")]}).to_string(),
     );
 
     let (code, report) = maintain(&system, &["--force"]);

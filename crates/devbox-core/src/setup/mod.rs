@@ -931,6 +931,7 @@ fn write_planned(
 }
 
 /// Does what the plan says, step by step, telling `progress` each step as it starts.
+#[allow(clippy::too_many_lines)] // the steps in their order, each a few lines
 fn apply(
     system: &dyn System,
     paths: &Paths,

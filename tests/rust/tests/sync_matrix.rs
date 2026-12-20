@@ -541,6 +541,7 @@ fn number(change: &devbox_core::talk::Change) -> String {
 /// are all gone after one `devbox sync` with nobody there to ask, each a change whose undo is
 /// `devbox undo <number>`, and each comes back with it, at the commit it had.
 #[test]
+#[allow(clippy::too_many_lines)] // one repository, from the four branches to each one's undo
 fn four_branches_github_deleted_go_at_one_sync_with_no_question_and_each_comes_back_with_undo() {
     let s = Sandbox::new();
     let dir = s.repository("app");
@@ -715,7 +716,7 @@ fn a_checked_out_gone_branch_stays_while_a_program_works_in_the_checkout() {
         "{out}"
     );
     assert_eq!(s.git(&dir, &["branch", "--show-current"]), "busy");
-    assert!(cleaned(&s).is_empty());
+    assert_eq!(cleaned(&s).len(), 0, "{:?}", cleaned(&s));
 
     std::fs::remove_file(process.join("cwd")).unwrap();
     let (_, out, _) = s.devbox(&["sync"]);

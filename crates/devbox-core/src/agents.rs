@@ -803,6 +803,7 @@ fn kit_hooks(
 
 /// The hooks devbox registers: its own for each agent with hooks, and the owner's
 /// `[agents] hooks`, merged into each agent's settings next to what is there.
+#[allow(clippy::too_many_lines)] // one agent after the other, each a few lines
 fn hooks(system: &dyn System, setup: &Setup<'_>, done: &mut Applied) {
     let theirs: Vec<Hook> = setup
         .agents
@@ -1099,6 +1100,7 @@ pub fn merge_hooks(
 /// # Errors
 ///
 /// A file that is there and is not a JSON object, which is left as it is.
+#[allow(clippy::too_many_lines)] // one file, from what is there to what is written
 pub fn merge_agent_hooks(
     system: &dyn System,
     path: &Path,
