@@ -178,6 +178,14 @@ func (g *Gateway) checkBusy(ctx context.Context) bool {
 		g.log.Info("sleep: the VM says again what runs", "after", g.now().Sub(b.failedAt).Round(time.Second).String())
 	}
 	b.last, b.err, b.failedAt = report, nil, time.Time{}
+	// A key in a terminal the gateway does not relay as a pty, during the warning: the owner's
+	// own activity, at once, as a key in `ssh devbox` is (6Q of QA pass 6).
+	if report.Typed != nil && g.warning.Load() != nil {
+		detail := report.Typed.String()
+		g.lastActivity.Store(g.now().UnixMilli())
+		g.noteActivity(g.now(), ActivitySSHVM, detail)
+		g.keepAwake(detail)
+	}
 	found := "nothing keeps the VM awake"
 	if report.Busy {
 		found = "keeps the VM awake: " + strings.Join(b.reasons(), ", ")

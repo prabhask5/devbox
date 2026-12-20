@@ -1865,3 +1865,86 @@ fn a_notice_is_written_on_every_terminal_of_the_user_and_no_other() {
     let (_, out, _) = devbox(&system, &["devbox", "nudge", "--tell"], "\n");
     assert_eq!(out, "{\"told\":0,\"v\":1}\n");
 }
+
+/// 6Q of QA pass 6: the space bar in a Rex tab during the warning was counted only at the
+/// gateway's next byte count, 4 s before the sleep: Rex's connection has no pty at the gateway.
+/// So the VM says it: the warning is kept (`nudge --tell --warning`), a key in any terminal of
+/// the user since (its input time, which printing never moves) answers the gateway's wait at
+/// once, and `devbox busy` names the terminal and whose it is. Any other notice ends the warning.
+#[test]
+fn a_key_in_a_terminal_during_the_warning_pokes_the_gateway_and_is_named() {
+    const NOW: u64 = 1_790_000_000;
+    let system = vm();
+    system.create_dir_all(Path::new(HOME), 0o755).unwrap();
+    system.set_owner(Path::new(HOME), 1000, 1000).unwrap();
+    rex_shell(&system, 2, 1000, 1100);
+    for (pty, uid) in [("2", 1000), ("4", 1000), ("9", 0)] {
+        system.put(&format!("/dev/pts/{pty}"), "");
+        system.set_owner(Path::new(&format!("/dev/pts/{pty}")), uid, 5).unwrap();
+    }
+    system.set_now(UNIX_EPOCH + Duration::from_secs(NOW));
+    // When something was last typed in each terminal, as `stat -c '%X %n'` says it.
+    let typed_at = std::sync::Arc::new(std::sync::Mutex::new((NOW - 600, NOW - 9)));
+    {
+        let typed_at = std::sync::Arc::clone(&typed_at);
+        system.program("stat", move |command| {
+            let (rex, other) = *typed_at.lock().unwrap();
+            assert_eq!(command.args[..2], ["-c", "%X %n"], "{command:?}");
+            assert_eq!(command.args[2..], ["/dev/pts/2", "/dev/pts/4"], "the user's terminals");
+            let stdout = format!("{rex} /dev/pts/2\n{other} /dev/pts/4\n").into_bytes();
+            Some(devbox_core::system::Output { code: Some(0), stdout, ..Default::default() })
+        });
+    }
+    let state = format!("{HOME}/.local/state/devbox");
+
+    // No warning: nothing is looked at, and `busy` says nothing of typing.
+    assert!(busy_at(&system, 3600).get("typed").is_none());
+    assert!(system.ran().iter().all(|command| command.program != "stat"));
+
+    let warning = "devbox goes to sleep in 60s (idle 5m): press any key to keep it awake";
+    let (code, ..) = devbox(&system, &["devbox", "nudge", "--tell", "--warning", "60"], warning);
+    assert_eq!(code, ExitCode::SUCCESS);
+    assert_eq!(system.text(&format!("{state}/warned")), Some(format!("{NOW}\t{}\n", NOW + 90)));
+    // Nobody types: the wait is quiet, and `busy` says nothing.
+    let (_, out, _) = devbox(&system, &["devbox", "nudge", "--wait", "2"], "");
+    assert_eq!(out, "quiet\n");
+    assert!(busy_at(&system, 3602).get("typed").is_none());
+
+    // A key in the Rex terminal, two seconds on: the gateway's wait answers at once.
+    let waited = system.now();
+    typed_at.lock().unwrap().0 = NOW + 4;
+    let (_, out, _) = devbox(&system, &["devbox", "nudge", "--wait", "300"], "");
+    assert!(out.starts_with("nudged "), "{out}");
+    assert!(system.now().duration_since(waited).unwrap() <= Duration::from_millis(500), "at once");
+    let answer = busy_at(&system, 3604);
+    assert_eq!(answer["typed"], serde_json::json!({"terminal": "pts/2", "of": "rex"}));
+    // As the gateway's tests read it.
+    assert_eq!(
+        format!("{answer}\n"),
+        devbox_tests::read("tests/fixtures/contracts/busy.typed.json")
+    );
+    // Once per key: the wait that follows does not answer for the same one.
+    let (_, out, _) = devbox(&system, &["devbox", "nudge", "--wait", "1"], "");
+    assert_eq!(out, "quiet\n");
+
+    // The gateway says it was kept awake: the warning is over, and so is the typing.
+    let (code, ..) = devbox(&system, &["devbox", "nudge", "--tell"], "devbox was kept awake: x");
+    assert_eq!(code, ExitCode::SUCCESS);
+    assert_eq!(system.text(&format!("{state}/warned")), None);
+    assert!(busy_at(&system, 3606).get("typed").is_none());
+
+    // A key up to 8 s before the warning counts (the kernel moves the time once in 8 s), in a
+    // terminal that is not Rex's; and a warning nobody ended is over after its time.
+    let (code, ..) = devbox(&system, &["devbox", "nudge", "--tell", "--warning", "60"], warning);
+    assert_eq!(code, ExitCode::SUCCESS);
+    *typed_at.lock().unwrap() =
+        (NOW - 600, system.now().duration_since(UNIX_EPOCH).unwrap().as_secs() - 7);
+    assert_eq!(
+        busy_at(&system, 3608)["typed"],
+        serde_json::json!({"terminal": "pts/4", "of": "terminal"})
+    );
+    let (code, ..) = devbox(&system, &["devbox", "nudge", "--tell", "--warning", "60"], warning);
+    assert_eq!(code, ExitCode::SUCCESS);
+    system.set_now(system.now() + Duration::from_secs(91));
+    assert!(busy_at(&system, 3700).get("typed").is_none());
+}

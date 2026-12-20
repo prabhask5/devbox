@@ -496,6 +496,20 @@ pub fn open_terminals(system: &dyn System, proc: &Path) -> io::Result<BTreeSet<S
     Ok(processes(system, proc)?.into_values().filter_map(|process| process.rex).collect())
 }
 
+/// Whose a pseudo-terminal (`pts/3`) is, by what runs on it: `rex` (a terminal of Rex's
+/// server), `editor` (code-server's) or `terminal` (any other: `ssh devbox`, Mosh).
+#[must_use]
+pub fn terminal_of(system: &dyn System, proc: &Path, terminal: &str) -> &'static str {
+    let on: Vec<Process> =
+        processes(system, proc).map(|all| all.into_values().collect()).unwrap_or_default();
+    let mut on = on.iter().filter(|p| pts_name(p.tty_nr).as_deref() == Some(terminal));
+    match on.find(|p| p.rex.is_some() || p.editor) {
+        Some(process) if process.rex.is_some() => "rex",
+        Some(_) => "editor",
+        None => "terminal",
+    }
+}
+
 /// The terminals of code-server's editor that are open, each with the program in front of it:
 /// what restarting code-server ends (5AH of QA pass 5: its question named Rex's terminals,
 /// which it does not end).

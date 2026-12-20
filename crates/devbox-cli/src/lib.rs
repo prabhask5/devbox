@@ -284,6 +284,10 @@ enum Command {
         /// With --tell: the sleep's step at this moment, kept as `devbox busy --sleeping` keeps it
         #[arg(long, value_name = "STEP:MS[:EXPECT]", requires = "tell")]
         sleeping: Option<String>,
+        /// With --tell: the notice is the warning of an idle sleep in this many seconds, during
+        /// which a key in any terminal keeps the VM awake
+        #[arg(long, value_name = "SECONDS", requires = "tell")]
+        warning: Option<u64>,
     },
     /// In the VM: fetch the kits, install the manifest's tools, and write the machine
     /// instructions, `qa`, the skills and the hooks for every agent
@@ -665,6 +669,19 @@ impl Command {
             _ => "",
         };
         if words.is_empty() { "devbox".to_owned() } else { format!("devbox {words}") }
+    }
+
+    /// The most this command takes from its standard input, for a command that is given its
+    /// input there: an agent's hook its session, the gateway's commands what they say. This is
+    /// the one list: [`run`] reads the input for these and for nothing else, and gives it on as
+    /// `System::stdin`, which is the only place a command reads it from. `ssh keys add -` is not
+    /// here: it reads a key a person pastes, from the terminal, as a file.
+    fn input(&self) -> Option<u64> {
+        match self {
+            Self::Session { command: SessionCommand::Hook { .. } } => Some(1 << 20),
+            Self::Nudge { answer: true, .. } | Self::Nudge { tell: true, .. } => Some(64 << 10),
+            _ => None,
+        }
     }
 
     /// The command as one activity on a terminal: what it is doing and why it takes a while,
@@ -1735,6 +1752,12 @@ fn busy(
         let due = leftovers::due(system, &home(system), &found, manifest.idle.leftovers_for());
         let stopped = leftovers::recently_stopped(system, &options.state_dir, unix_now(system));
         leftovers::into_json(&mut answer, &due, stopped);
+        // A key in a terminal since the gateway's warning (6Q of QA pass 6): the gateway sees
+        // no key of a Rex terminal itself, and the editor's only by its bytes in a minute.
+        if let Some(typed) = nudge::typed(system, &options.state_dir, &home(system)) {
+            let of = busy::terminal_of(system, &options.proc, &typed.terminal);
+            answer["typed"] = serde_json::json!({"terminal": typed.terminal, "of": of});
+        }
         // A sleep `devbox sleep` asked for here: the gateway reads it from this answer.
         let now_ms = i64::try_from(unix_now(system)).unwrap_or(0).saturating_mul(1000);
         if let Some(request) = sleep::request(system, &options.state_dir, now_ms) {
@@ -2405,13 +2428,15 @@ where
     );
     let terminal = ui::current();
     let (stdout, stderr) = (&mut terminal.out(stdout), &mut terminal.out(stderr));
-    // An agent's hook is given its session on standard input; nothing else reads it here.
+    // What is given its input on standard input gets it through `System::stdin`: the one list
+    // is `Command::input` (6Q of QA pass 6: only `session hook` got it, so the gateway's notice
+    // for the terminals arrived empty and no terminal was ever told).
     let mut host = Host::new();
-    let words: Vec<&str> = args.iter().skip(1).take(2).filter_map(|arg| arg.to_str()).collect();
-    if words == ["session", "hook"] && !std::io::stdin().is_terminal() {
+    let limit = Cli::try_parse_from(&args).ok().and_then(|cli| cli.command.input());
+    if let Some(limit) = limit.filter(|_| !std::io::stdin().is_terminal()) {
         use std::io::Read;
         let mut input = Vec::new();
-        let _ = std::io::stdin().take(1 << 20).read_to_end(&mut input);
+        let _ = std::io::stdin().take(limit).read_to_end(&mut input);
         host = host.with_stdin(input);
     }
     let exe = std::env::current_exe().unwrap_or_else(|_| PathBuf::from("devbox"));
@@ -2505,10 +2530,16 @@ fn session_hook(system: &dyn System, agent: &str, event: &str, stderr: &mut dyn 
 
 /// `devbox nudge --tell`: the gateway's notice on every terminal, after the sleep's step it
 /// came with is kept, so that an agent's hook that asks next sees the save under way.
-fn tell(system: &dyn System, sleeping: Option<&str>, stdout: &mut dyn Write) -> ExitCode {
+fn tell(
+    system: &dyn System,
+    (sleeping, warning): (Option<&str>, Option<u64>),
+    stdout: &mut dyn Write,
+) -> ExitCode {
     if sleeping.is_some() {
         keep_sleeping(system, sleeping);
     }
+    // A warning holds until the gateway says anything else: it was kept awake, or it is saving.
+    nudge::warned(system, &devbox_sync::Options::from_env(system).state_dir, warning);
     nudge::tell(system, &home(system), &system.stdin(), stdout)
 }
 
@@ -2522,14 +2553,10 @@ fn nudge_command(
     let state_dir = devbox_sync::Options::from_env(system).state_dir;
     match (wait, answer) {
         (Some(seconds), _) => {
-            nudge::wait(system, &state_dir, std::time::Duration::from_secs(seconds), after, stdout)
+            let limit = std::time::Duration::from_secs(seconds);
+            nudge::wait(system, (&state_dir, &home(system)), limit, after, stdout)
         }
-        (None, true) => {
-            use std::io::Read;
-            let mut input = Vec::new();
-            let _ = std::io::stdin().take(64 << 10).read_to_end(&mut input);
-            nudge::answer(system, &state_dir, &input, stderr)
-        }
+        (None, true) => nudge::answer(system, &state_dir, &system.stdin(), stderr),
         (None, false) => {
             nudge::poke(system, &state_dir);
             ExitCode::SUCCESS
@@ -2579,7 +2606,9 @@ fn dispatch(
             let asked = clean::Asked { dry_run, worktrees, auto, tight, json, keep };
             clean::run(system, &manifest, &asked, stdout, stderr)
         }
-        Command::Nudge { tell: true, sleeping, .. } => tell(system, sleeping.as_deref(), stdout),
+        Command::Nudge { tell: true, sleeping, warning, .. } => {
+            tell(system, (sleeping.as_deref(), warning), stdout)
+        }
         Command::Nudge { wait, after, answer, .. } => {
             nudge_command(system, (wait, after.as_deref(), answer), stdout, stderr)
         }
@@ -2656,6 +2685,60 @@ mod tests {
     fn title(args: &[&str]) -> Option<&'static str> {
         let cli = Cli::try_parse_from(std::iter::once("devbox").chain(args.iter().copied()));
         cli.ok().and_then(|cli| cli.command.activity()).map(|(title, _)| title)
+    }
+
+    /// Every command and flag whose help says it reads standard input, as clap defines them.
+    fn said_to_read_stdin(command: &clap::Command, path: &str, found: &mut Vec<String>) {
+        let reads = |help: Option<&clap::builder::StyledStr>| {
+            help.map(ToString::to_string)
+                .is_some_and(|help| help.contains("stdin") || help.contains("standard input"))
+        };
+        if reads(command.get_about()) {
+            found.push(path.to_owned());
+        }
+        for arg in command.get_arguments() {
+            if reads(arg.get_help()) {
+                found.push(format!(
+                    "{path} {}",
+                    arg.get_long()
+                        .map_or_else(|| arg.get_id().to_string(), |long| format!("--{long}"),)
+                ));
+            }
+        }
+        for sub in command.get_subcommands() {
+            said_to_read_stdin(sub, format!("{path} {}", sub.get_name()).trim(), found);
+        }
+    }
+
+    /// 6Q of QA pass 6: what reads its standard input is one list, `Command::input`, held to
+    /// clap's definitions: a command or flag whose help says it reads standard input is given
+    /// it by `run`, or is named here with why not.
+    #[test]
+    fn every_command_that_reads_standard_input_is_given_it() {
+        use clap::CommandFactory;
+        let mut said = Vec::new();
+        said_to_read_stdin(&Cli::command(), "", &mut said);
+        said.sort();
+        // What clap says reads it, the words that run it, and whether `run` reads it for it.
+        let known: [(&str, &[&str], bool); 5] = [
+            ("nudge --answer", &["nudge", "--answer"], true),
+            ("nudge --tell", &["nudge", "--tell"], true),
+            ("session hook", &["session", "hook", "claude", "working"], true),
+            // A key a person pastes: `setup::ssh::accepted` reads the terminal as a file.
+            ("ssh keys add", &["ssh", "keys", "add", "-"], false),
+            ("ssh keys add key", &["ssh", "keys", "add", "-"], false),
+        ];
+        assert_eq!(said, known.map(|(what, ..)| what.to_owned()), "what clap says reads stdin");
+        for (what, words, given) in known {
+            let cli = Cli::try_parse_from(std::iter::once("devbox").chain(words.iter().copied()));
+            let input = cli.ok().and_then(|cli| cli.command.input());
+            assert_eq!(input.is_some(), given, "{what}");
+        }
+        // And nothing that does not say so is given it.
+        for words in [&["nudge"][..], &["nudge", "--wait", "1"], &["session", "env"], &["busy"]] {
+            let cli = Cli::try_parse_from(std::iter::once("devbox").chain(words.iter().copied()));
+            assert_eq!(cli.ok().and_then(|cli| cli.command.input()), None, "{words:?}");
+        }
     }
 
     #[test]

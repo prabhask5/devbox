@@ -177,7 +177,28 @@ type BusyReport struct {
 	LeftoversStopped []Leftover `json:"leftovers_stopped,omitempty"`
 	// A sleep `devbox sleep` in the VM asked for; absent when none.
 	SleepRequest *SleepRequest `json:"sleep_request,omitempty"`
-	V            int           `json:"v"`
+	// A key typed in a terminal of the VM since the gateway's warning; absent when none.
+	Typed *Typed `json:"typed,omitempty"`
+	V     int    `json:"v"`
+}
+
+// Typed is a key in a terminal of the VM while a warning is said, as the VM saw it by the
+// terminal's input time: the gateway sees no key of a terminal it does not relay as a pty (Rex's,
+// the editor's, Mosh's).
+type Typed struct {
+	Terminal string `json:"terminal"` // pts/3
+	Of       string `json:"of"`       // rex, editor or terminal
+}
+
+// String is the activity's name: "typing in a Rex terminal (pts/3)".
+func (t Typed) String() string {
+	switch t.Of {
+	case "rex":
+		return "typing in a Rex terminal (" + t.Terminal + ")"
+	case "editor":
+		return "typing in a terminal of the editor (" + t.Terminal + ")"
+	}
+	return "typing in a terminal of the VM (" + t.Terminal + ")"
 }
 
 // VMDisk is the VM's own disk, in bytes.

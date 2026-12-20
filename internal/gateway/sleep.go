@@ -109,7 +109,7 @@ func (g *Gateway) sleep(reason, by string, maintain, force bool) <-chan struct{}
 		told, step := g.savingBegins()
 		g.publishLocked()
 		g.mu.Unlock()
-		g.tellTerminals(told, step) // waited for: the terminals hear it before the VM freezes
+		g.tellTerminals(told, step, 0) // waited for: the terminals hear it before the VM freezes
 		timeout := int(g.t.StopTimeout.Seconds())
 		mode := string(s.host.Sleep.Mode)
 		g.log.Info("sleep: stopping the VM", "reason", reason, "mode", mode)
