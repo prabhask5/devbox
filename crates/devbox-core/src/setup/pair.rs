@@ -253,8 +253,26 @@ pub fn let_in(
     system: &dyn System,
     paths: &Paths,
     key: &str,
+    named: (&str, bool),
+    entries: &[Entry],
+) -> Result<LetIn, SetupError> {
+    let_in_each(system, paths, key, named, entries, &mut |_, _| {})
+}
+
+/// [`let_in`], telling `told` of each list the key was let in to as it happens (the list, and
+/// the key as it is there), before the next list is touched: when a later list fails, what was
+/// let in before it is known, and can be recorded (6A of QA pass 6, elsewhere).
+///
+/// # Errors
+///
+/// As [`let_in`].
+pub fn let_in_each(
+    system: &dyn System,
+    paths: &Paths,
+    key: &str,
     (name, rename): (&str, bool),
     entries: &[Entry],
+    told: &mut dyn FnMut(KeyList, &SshKey),
 ) -> Result<LetIn, SetupError> {
     let options = SshOptions { paths: paths.clone() };
     let mut added = None;
@@ -262,6 +280,9 @@ pub fn let_in(
     let known_as = ssh::known_as(system, paths, key);
     for entry in entries {
         let change = ssh::let_key_in(system, &options, entry.list, key, name, rename)?;
+        if let Some(key) = change.keys.first() {
+            told(entry.list, key);
+        }
         added = added.or_else(|| change.keys.into_iter().next());
     }
     let Some(mut added) = added else { return fail("nothing was chosen for the key to reach.") };

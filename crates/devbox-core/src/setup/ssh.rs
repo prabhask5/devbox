@@ -40,6 +40,19 @@ pub struct SshKey {
     /// its undo lets exactly this key in again. Not in `--json`.
     #[serde(skip)]
     pub key: String,
+    /// What it is named in each list, when the two lists name it differently (6A of QA pass 6:
+    /// a removal by the one name failed halfway on the other list). `name` is the one shown.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub names: Option<KeyNames>,
+}
+
+/// A key's own name in each list.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct KeyNames {
+    /// In the devbox's list.
+    pub devbox: String,
+    /// In the server's list.
+    pub server: String,
 }
 
 /// The keys that are let in.
@@ -320,7 +333,20 @@ fn listed(system: &dyn System, paths: &Paths, lines: &[Line]) -> Vec<SshKey> {
                 .filter(|(_, keys)| keys.contains(&line.key))
                 .map(|(list, _)| list.reaches().to_owned())
                 .collect();
+            let own = |list: List| {
+                self::lines(system, &list.path(paths))
+                    .into_iter()
+                    .find(|other| other.key == line.key)
+                    .map(|other| other.name)
+            };
+            let names = match (own(List::Vm), own(List::Host)) {
+                (Some(devbox), Some(server)) if devbox != server => {
+                    Some(KeyNames { devbox, server })
+                }
+                _ => None,
+            };
             SshKey {
+                names,
                 name: key_name(&every, line),
                 kind,
                 fingerprint,
@@ -630,17 +656,31 @@ pub fn remove_host_key(
     remove_from(system, &options.paths, List::Host, which)
 }
 
-/// The lists that have a key of this name or fingerprint.
+/// The public keys `which` names: by the name a list shows for it, by its own name in any list,
+/// or by its fingerprint. Found once, before anything is removed: the name a key is shown under
+/// is one list's, and is another once its line there is gone (6A of QA pass 6).
+fn keys_named(system: &dyn System, paths: &Paths, which: &str) -> Vec<String> {
+    let mut found: Vec<String> = Vec::new();
+    for list in KeyList::ALL {
+        let all = lines(system, &list.path(paths));
+        let described = listed(system, paths, &all);
+        for (line, key) in all.iter().zip(described) {
+            let named = key.name == which || line.name == which || key.fingerprint == which;
+            if named && !found.contains(&line.key) {
+                found.push(line.key.clone());
+            }
+        }
+    }
+    found
+}
+
+/// The lists that have a key of this name or fingerprint, whatever it is named in each.
 #[must_use]
 pub fn lists_with(system: &dyn System, paths: &Paths, which: &str) -> Vec<KeyList> {
+    let keys = keys_named(system, paths, which);
     KeyList::ALL
         .into_iter()
-        .filter(|list| {
-            let all = lines(system, &list.path(paths));
-            listed(system, paths, &all)
-                .iter()
-                .any(|key| key.name == which || key.fingerprint == which)
-        })
+        .filter(|list| lines(system, &list.path(paths)).iter().any(|line| keys.contains(&line.key)))
         .collect()
 }
 
@@ -656,13 +696,39 @@ pub fn remove_from_lists(
     which: &str,
     from: &[KeyList],
 ) -> Result<SshKeyChange, SetupError> {
-    let having = lists_with(system, &options.paths, which);
+    remove_each(system, options, which, from, &mut |_| {})
+}
+
+/// [`remove_from_lists`], telling `told` of each list's removal as it happens, before the next
+/// list is touched: the key as that list named it, reaching that list alone, so that its undo
+/// lets exactly that line in again. A removal that fails afterwards leaves the ones before it
+/// told (6A of QA pass 6: the first list's removal was lost with the second's error).
+///
+/// # Errors
+///
+/// As [`remove_from_lists`].
+pub fn remove_each(
+    system: &dyn System,
+    options: &SshOptions,
+    which: &str,
+    from: &[KeyList],
+    told: &mut dyn FnMut(&SshKeyChange),
+) -> Result<SshKeyChange, SetupError> {
+    let paths = &options.paths;
+    let keys = keys_named(system, paths, which);
     let mut removed: Vec<SshKey> = Vec::new();
-    for list in from.iter().filter(|list| having.contains(list)) {
-        for mut key in remove_from(system, &options.paths, *list, which)?.keys {
-            key.reaches = vec![list.reaches().to_owned()];
+    for list in from {
+        let Some(change) = remove_keys(system, paths, *list, &keys)? else { continue };
+        told(&change);
+        for key in change.keys {
             match removed.iter_mut().find(|seen| seen.fingerprint == key.fingerprint) {
-                Some(seen) => seen.reaches.extend(key.reaches),
+                Some(seen) => {
+                    if seen.name != key.name {
+                        seen.names =
+                            Some(KeyNames { devbox: seen.name.clone(), server: key.name.clone() });
+                    }
+                    seen.reaches.extend(key.reaches);
+                }
                 None => removed.push(key),
             }
         }
@@ -675,31 +741,51 @@ pub fn remove_from_lists(
     Ok(SshKeyChange { v: 1, change: "removed".to_owned(), keys: removed, was: None })
 }
 
+/// Takes the lines with one of `keys` out of `list`: each as that list named it, reaching that
+/// list alone. `None` when the list has none of them, and is not written.
+fn remove_keys(
+    system: &dyn System,
+    paths: &Paths,
+    list: List,
+    keys: &[String],
+) -> Result<Option<SshKeyChange>, SetupError> {
+    let path = list.path(paths);
+    let all = lines(system, &path);
+    let described = listed(system, paths, &all);
+    let (mut kept, mut removed) = (Vec::new(), Vec::new());
+    for (line, key) in all.into_iter().zip(described) {
+        if keys.contains(&line.key) {
+            removed.push(SshKey {
+                name: line.name.clone(),
+                reaches: vec![list.reaches().to_owned()],
+                names: None,
+                ..key
+            });
+        } else {
+            kept.push(line);
+        }
+    }
+    if removed.is_empty() {
+        return Ok(None);
+    }
+    store(system, &path, &kept)?;
+    Ok(Some(SshKeyChange { v: 1, change: "removed".to_owned(), keys: removed, was: None }))
+}
+
 fn remove_from(
     system: &dyn System,
     paths: &Paths,
     list: List,
     which: &str,
 ) -> Result<SshKeyChange, SetupError> {
-    let path = list.path(paths);
-    let all = lines(system, &path);
-    let described = listed(system, paths, &all);
-    let (mut kept, mut removed) = (Vec::new(), Vec::new());
-    for (line, key) in all.into_iter().zip(described) {
-        if key.name == which || key.fingerprint == which {
-            removed.push(SshKey { reaches: vec![list.reaches().to_owned()], ..key });
-        } else {
-            kept.push(line);
-        }
-    }
-    if removed.is_empty() {
-        return fail(format!(
+    let keys = keys_named(system, paths, which);
+    match remove_keys(system, paths, list, &keys)? {
+        Some(change) => Ok(change),
+        None => fail(format!(
             "no key is named {which} or has that fingerprint: `devbox ssh keys{}` lists them.",
             if list == List::Host { " --host" } else { "" }
-        ));
+        )),
     }
-    store(system, &path, &kept)?;
-    Ok(SshKeyChange { v: 1, change: "removed".to_owned(), keys: removed, was: None })
 }
 
 /// `devbox ssh status`: the SSH host, the gateway's host key, whether the VM lets the gateway
@@ -901,7 +987,15 @@ pub(crate) fn render_keys(report: &SshKeysReport) -> String {
             report.host
         );
     }
-    let width = report.keys.iter().map(|key| key.name.chars().count()).max().unwrap_or(0).max(4);
+    // A key the two lists name differently says the other name too (6A of QA pass 6).
+    let shown = |key: &SshKey| match &key.names {
+        Some(names) if names.devbox == key.name => {
+            format!("{} ({} in the server's list)", key.name, names.server)
+        }
+        Some(names) => format!("{} ({} in the devbox's list)", key.name, names.devbox),
+        None => key.name.clone(),
+    };
+    let width = report.keys.iter().map(|key| shown(key).chars().count()).max().unwrap_or(0).max(4);
     let mut out = format!(
         "{:<width$}  {:<7}  {:<50}  {:<7}  {:<10}  LAST USED\n",
         "NAME", "TYPE", "FINGERPRINT", "REACHES", "PAIRED"
@@ -912,7 +1006,7 @@ pub(crate) fn render_keys(report: &SshKeysReport) -> String {
         let _ = writeln!(
             out,
             "{:<width$}  {:<7}  {:<50}  {:<7}  {:<10}  {used}",
-            key.name,
+            shown(key),
             key.kind,
             key.fingerprint,
             reach_word(&key.reaches),
@@ -941,10 +1035,14 @@ pub(crate) fn render_change(report: &SshKeyChange) -> String {
                 key.name, key.fingerprint
             ),
             _ => {
+                let there = key
+                    .names
+                    .as_ref()
+                    .map_or_else(String::new, |names| format!(" ({} there)", names.server));
                 let from = match reach_word(&key.reaches) {
-                    "both" => " from the devbox and this server",
-                    "server" => " from this server",
-                    _ => "",
+                    "both" => format!(" from the devbox and this server{there}"),
+                    "server" => " from this server".to_owned(),
+                    _ => String::new(),
                 };
                 format!(
                     "Removed {} ({} {}){from}. Connections that came in with it are closed within two seconds.\n",

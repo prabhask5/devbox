@@ -18,7 +18,7 @@ devbox pair                                      let a phone or a computer in, t
 devbox ssh connect [--name devbox] [--port 22]   one block to paste on a computer whose key is let in already
 devbox ssh keys                                  every key, with where it may go and when it was last used
 devbox ssh keys add <line, file or ->            let a key into the VM: a public key line, a file that holds one, or - for standard input
-devbox ssh keys remove <name|fp> [--from W]      take a key away, by its name or its fingerprint; asks where from when it may go to both
+devbox ssh keys remove <name|fp> [--from W]      take a key away, by its name or its fingerprint; asks where from when it may go to both (whatever it is named in each list)
 devbox ssh keys --host [add|remove]              the keys that may reach the server's own shell (phone.md)
 devbox ssh unban <address>                       lift the gateway's ban of an address
 devbox ssh status                                the SSH host, the gateway's host key, whether the VM lets the gateway in

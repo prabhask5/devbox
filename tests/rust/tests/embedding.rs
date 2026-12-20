@@ -639,6 +639,111 @@ fn the_owners_keys_are_let_in_once_and_keys_are_listed_added_and_removed() {
     );
 }
 
+/// 6A of QA pass 6: a key was `iphone-rex` in the devbox's list and `rex@iPhone` in the server's.
+/// `ssh keys remove iphone-rex`, answered "Both", took it from the devbox's list, failed on the
+/// server's ("no key is named iphone-rex") and recorded no change. The lists show one name for a
+/// key (the devbox's), and once its line there was gone the server's line was `rex@iPhone` again,
+/// which the name asked for no longer matched. The key is found once, by its fingerprint, and
+/// taken from every list chosen whatever it is named there; each removal is a change as it
+/// happens, with an undo that lets exactly that line in again; the list shows the other name.
+#[test]
+fn a_key_named_differently_in_each_list_is_removed_from_both_with_a_change_each() {
+    let system = dokploy();
+    system.set_now(std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_790_000_000));
+    system.prints("getent", "devbox-gateway:x:997:\n");
+    setup::up(&system, &fresh(), &mut Yes).unwrap();
+    let (vm, host) = ("/etc/devbox/authorized_keys", "/etc/devbox/host_authorized_keys");
+    let put = |system: &FakeSystem| {
+        system.put(
+            vm,
+            "ssh-ed25519 AAAAphoneFAKEFAKE iphone-rex\nssh-ed25519 AAAAdeskFAKEFAKE desk\n",
+        );
+        system.put(host, "ssh-ed25519 AAAAphoneFAKEFAKE rex@iPhone\n");
+        for list in [vm, host] {
+            system.set_owner_of(list, (0, 997));
+        }
+    };
+    put(&system);
+    let ssh = |args: &[&str]| {
+        let mut all = vec!["ssh"];
+        all.extend(args);
+        devbox(&system, &all)
+    };
+    // The list says what the key is named in the server's list, where that is another name.
+    let (_, listed, _) = ssh(&["keys"]);
+    assert!(listed.contains("iphone-rex (rex@iPhone in the server's list)"), "{listed}");
+    let (_, json, _) = ssh(&["keys", "--json"]);
+    let json: serde_json::Value = serde_json::from_str(&json).unwrap();
+    assert_eq!(
+        json["keys"][0]["names"],
+        serde_json::json!({"devbox": "iphone-rex", "server": "rex@iPhone"}),
+        "{json}"
+    );
+    assert!(json["keys"][1].get("names").is_none(), "one name is no list of names: {json}");
+
+    // Without a terminal the default is both.
+    let (code, out, err) = ssh(&["keys", "remove", "iphone-rex"]);
+    assert_eq!((code, err.as_str()), (ExitCode::SUCCESS, ""), "{out}");
+    assert_eq!(system.text(vm).unwrap(), "ssh-ed25519 AAAAdeskFAKEFAKE desk\n");
+    assert_eq!(system.text(host).unwrap(), "", "the server's list still has it");
+    assert!(out.starts_with("Removed iphone-rex (ED25519 SHA256:phoneFAKEFAKE) from the devbox and this server (rex@iPhone there). Connections that came in with it are closed within two seconds.\n"), "{out}");
+    let kept =
+        devbox_core::kept::read(&system, std::path::Path::new("/var/lib/devbox/changes.jsonl"));
+    let removals: Vec<_> = kept
+        .iter()
+        .map(|kept| &kept.change)
+        .filter(|change| change.what.contains("SHA256:phoneFAKEFAKE"))
+        .collect();
+    let said: Vec<(String, Option<&str>)> =
+        removals.iter().map(|change| (change.transition(), change.undo.as_deref())).collect();
+    assert_eq!(
+        said,
+        [
+            (
+                "let in, reaching devbox → taken away".to_owned(),
+                Some("`devbox ssh keys add 'ssh-ed25519 AAAAphoneFAKEFAKE' --name 'iphone-rex'`")
+            ),
+            (
+                "let in, reaching server → taken away".to_owned(),
+                Some(
+                    "`devbox ssh keys --host add 'ssh-ed25519 AAAAphoneFAKEFAKE' --name 'rex@iPhone'`"
+                )
+            ),
+        ]
+    );
+
+    // By the name it has in the server's list, and from one list only.
+    put(&system);
+    let (code, out, _) = ssh(&["keys", "remove", "rex@iPhone", "--from", "server"]);
+    assert_eq!(code, ExitCode::SUCCESS, "{out}");
+    assert!(system.text(vm).unwrap().contains("iphone-rex"));
+    assert_eq!(system.text(host).unwrap(), "");
+
+    // Each removal is told as it happens, before the next list is touched: one that fails
+    // afterwards leaves the first a change that is kept.
+    put(&system);
+    let options = setup::ssh::SshOptions::default();
+    let mut seen = Vec::new();
+    let both = [setup::ssh::KeyList::Vm, setup::ssh::KeyList::Host];
+    setup::ssh::remove_each(&system, &options, "iphone-rex", &both, &mut |change| {
+        let key = &change.keys[0];
+        seen.push((
+            key.name.clone(),
+            key.reaches.clone(),
+            system.text(vm).unwrap().contains("AAAAphoneFAKEFAKE"),
+            system.text(host).unwrap().contains("AAAAphoneFAKEFAKE"),
+        ));
+    })
+    .unwrap();
+    assert_eq!(
+        seen,
+        [
+            ("iphone-rex".to_owned(), vec!["devbox".to_owned()], false, true),
+            ("rex@iPhone".to_owned(), vec!["server".to_owned()], false, false),
+        ]
+    );
+}
+
 #[test]
 fn down_takes_the_gateways_key_out_of_a_vm_that_stays_and_leaves_the_paired_computers() {
     let system = dokploy();

@@ -2260,14 +2260,13 @@ fn ssh_keys_with_here(
                 }
                 None => Reach::Both,
             };
-            let change =
-                ssh::remove_from_lists(system, &options, which, &from.lists()).map_err(failed)?;
-            key_changes(
-                front,
-                &change,
-                &format!("you removed it with `{} ssh keys remove`", front.program),
-                false,
-            );
+            // Each list's removal is a change as it happens, with the name the key had there:
+            // one that fails afterwards does not take the first's record with it (6A).
+            let why = format!("you removed it with `{} ssh keys remove`", front.program);
+            let change = ssh::remove_each(system, &options, which, &from.lists(), &mut |each| {
+                key_changes(front, each, &why, false);
+            })
+            .map_err(failed)?;
             (shown(&change, json), true)
         }
         Keys::Pair(name) => {
@@ -2595,7 +2594,39 @@ fn pair_here(
             }
         }
     }
-    let let_in = p::let_in(system, &paths, &key, (name, named), &entries).map_err(failed)?;
+    // Each list as it is written: when a later one fails, the key is let in where it was
+    // written before, and that is a change, recorded before the failure is said (6A of QA pass
+    // 6, elsewhere: a failure on the second list lost the record of the first).
+    let mut reached: Vec<(setup::ssh::KeyList, setup::ssh::SshKey)> = Vec::new();
+    let let_in = p::let_in_each(system, &paths, &key, (name, named), &entries, &mut |list, key| {
+        reached.push((list, key.clone()));
+    });
+    let let_in = match let_in {
+        Ok(let_in) => let_in,
+        Err(error) => {
+            for (list, key) in reached {
+                talk::changed(
+                    front.terminal,
+                    talk::Change::new(
+                        talk::Place::Server,
+                        format!("SSH key {} ({})", key.name, key.fingerprint),
+                        format!(
+                            "the {} sent it through `{program} pair`'s link, and letting it in stopped partway",
+                            device.word()
+                        ),
+                    )
+                    .before("as it was")
+                    .after(format!("let in, reaching {}", list.reaches()))
+                    .undo(format!(
+                        "`{program} ssh keys remove {} --from {}`",
+                        key.fingerprint,
+                        list.reaches()
+                    )),
+                );
+            }
+            return Err(failed(error));
+        }
+    };
     let added = let_in.key;
     talk::changed(
         front.terminal,
