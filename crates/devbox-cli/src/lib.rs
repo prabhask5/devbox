@@ -1589,7 +1589,9 @@ fn keep_sleeping(system: &dyn System, said: Option<&str>) {
         let step = parts.next().filter(|step| !step.is_empty())?;
         let took: u64 = parts.next()?.parse().ok()?;
         let expect = parts.next().and_then(|ms| ms.parse::<u64>().ok()).unwrap_or(0);
-        Some(format!("{}\t{step}\t{took}\t{expect}\n", unix_now(system)))
+        // How long the whole sleep has run; a gateway from before it said gives the step's.
+        let whole = parts.next().and_then(|ms| ms.parse::<u64>().ok()).unwrap_or(took);
+        Some(format!("{}\t{step}\t{took}\t{expect}\t{whole}\n", unix_now(system)))
     });
     match parsed {
         Some(line) => {
@@ -1644,22 +1646,48 @@ fn saving_now(system: &dyn System, state_dir: &std::path::Path) -> Option<(u64, 
     Some((took + u64::try_from(since).unwrap_or(0) * 1000, expect))
 }
 
-/// The sleep under way, as the gateway said it in the last minute: "saving its memory, 40s of
-/// about 1m 30s", moved on by the time since.
-fn sleeping_now(system: &dyn System, state_dir: &std::path::Path) -> Option<String> {
+/// A sleep under way, as the gateway last said it.
+pub(crate) struct UnderWay {
+    /// Its step in words, moved on by the time since: "saving its memory, 40s of about 1m 30s".
+    pub says: String,
+    /// The step: maintenance, looking or saving.
+    pub step: String,
+    /// When the sleep began, Unix seconds by the VM's clock.
+    pub began: i64,
+}
+
+/// The sleep under way: what the gateway said in the last minute, or, once the save began (after
+/// which it says nothing more: the VM freezes), for as long as an agent's hook waits for it.
+pub(crate) fn under_way(system: &dyn System, state_dir: &std::path::Path) -> Option<UnderWay> {
     let text = system.read(&state_dir.join(SLEEPING_FILE)).ok()?;
     let text = String::from_utf8_lossy(&text);
     let mut parts = text.trim().split('\t');
     let said: i64 = parts.next()?.parse().ok()?;
-    let step = parts.next()?;
+    let step = parts.next()?.to_owned();
     let took: u64 = parts.next()?.parse().ok()?;
     let expect = parts.next().and_then(|ms| ms.parse::<u64>().ok()).filter(|ms| *ms > 0);
+    let whole = parts.next().and_then(|ms| ms.parse::<u64>().ok()).unwrap_or(took);
     let since = i64::try_from(unix_now(system)).unwrap_or(0) - said;
-    if !(0..=SLEEPING_HOLDS).contains(&since) {
+    let holds = if step == "saving" {
+        i64::try_from(devbox_core::agents::SAVE_WAIT_SECS).unwrap_or(i64::MAX)
+    } else {
+        SLEEPING_HOLDS
+    };
+    if !(0..=holds).contains(&since) {
         return None;
     }
     let took = took + u64::try_from(since).unwrap_or(0) * 1000;
-    Some(devbox_core::setup::sleep::step_says(step, took, expect))
+    Some(UnderWay {
+        says: devbox_core::setup::sleep::step_says(&step, took, expect),
+        step,
+        began: said - i64::try_from(whole / 1000).unwrap_or(0),
+    })
+}
+
+/// The sleep under way in words: "saving its memory, 40s of about 1m 30s", moved on by the time
+/// since the gateway said it.
+fn sleeping_now(system: &dyn System, state_dir: &std::path::Path) -> Option<String> {
+    under_way(system, state_dir).map(|sleep| sleep.says)
 }
 
 /// What the VM says when nothing keeps it awake, the same in `awake` and `status`: that it is

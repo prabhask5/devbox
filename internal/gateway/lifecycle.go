@@ -314,9 +314,9 @@ func (g *Gateway) savingBegins() (text, step string) {
 		text += "; " + said + " was cut mid-turn and goes on when devbox wakes"
 		g.decide(DecisionCut, "cut mid-turn by the sleep: "+said)
 	}
-	expect := 0
+	expect, whole := 0, int64(0)
 	if g.sleeping != nil {
-		expect = g.sleeping.ExpectMs
+		expect, whole = g.sleeping.ExpectMs, max(0, g.now().UnixMilli()-g.sleeping.Began)
 	}
-	return text, "saving:0:" + strconv.Itoa(expect)
+	return text, fmt.Sprintf("saving:0:%d:%d", expect, whole)
 }
