@@ -122,11 +122,11 @@ pub struct Unsigned {
 
 impl Unsigned {
     /// "the key laptop was offered from 198.51.100.7 at 21:58 EST and never signed with: the
-    /// agent has no key for this (its SSH agent may not hold the private key)".
+    /// device's agent has no private half for it" (6K of QA pass 6).
     #[must_use]
     pub fn sentence(&self, zone: &crate::zone::Zone) -> String {
         format!(
-            "the key {} was offered from {} at {} and never signed with: the agent has no key for this (its SSH agent holds the public half only; on a Mac, `ssh-add -l` says what it holds)",
+            "the key {} was offered from {} at {} and never signed with: the device's agent has no private half for it (on a Mac, `ssh-add -l` says what it holds)",
             self.name,
             self.from,
             zone.clock(self.at / 1000)

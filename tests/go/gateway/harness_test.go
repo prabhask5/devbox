@@ -268,6 +268,7 @@ type setup struct {
 	configured bool
 	timings    func(*gateway.Timings)
 	history    string // content of history.json before the gateway starts
+	unsigned   string // keys-unsigned.json, as an earlier run of the gateway left it
 	codeDown   bool   // code-server does not answer until the test says so
 	codeLogin  bool   // code-server asks for its own session (fakeVM.codeLogin)
 	ntfy       string // content of ntfy.toml; "" for none
@@ -305,12 +306,16 @@ func (l fromListener) Accept() (net.Conn, error) {
 func stoppedVM(stateful bool) option {
 	return func(s *setup) { s.vmStatus, s.stateful = "Stopped", stateful }
 }
-func withConfig(toml string) option               { return func(s *setup) { s.config += toml + "\n" } }
-func withCodeServerLogin() option                 { return func(s *setup) { s.codeLogin = true } }
-func withCodeDown() option                        { return func(s *setup) { s.codeDown = true } }
-func withFakeClock() option                       { return func(s *setup) { s.fakeClock = true } }
-func unconfigured() option                        { return func(s *setup) { s.configured = false } }
-func withHistory(json string) option              { return func(s *setup) { s.history = json } }
+func withConfig(toml string) option  { return func(s *setup) { s.config += toml + "\n" } }
+func withCodeServerLogin() option    { return func(s *setup) { s.codeLogin = true } }
+func withCodeDown() option           { return func(s *setup) { s.codeDown = true } }
+func withFakeClock() option          { return func(s *setup) { s.fakeClock = true } }
+func unconfigured() option           { return func(s *setup) { s.configured = false } }
+func withHistory(json string) option { return func(s *setup) { s.history = json } }
+
+// withUnsigned starts the gateway with this keys-unsigned.json in its state, as a gateway that
+// was restarted finds it.
+func withUnsigned(json string) option             { return func(s *setup) { s.unsigned = json } }
 func withTimings(f func(*gateway.Timings)) option { return func(s *setup) { s.timings = f } }
 func withNtfyFile(toml string) option             { return func(s *setup) { s.ntfy = toml } }
 func withVMDevbox(path string) option             { return func(s *setup) { s.vmDevbox = path } }
@@ -436,6 +441,14 @@ func start(t testing.TB, options ...option) *harness {
 	}
 	if s.ntfy != "" {
 		h.writeFile(filepath.Join(h.configDir, "ntfy.toml"), s.ntfy, 0o600)
+	}
+	if s.unsigned != "" {
+		if err := os.MkdirAll(filepath.Join(h.stateDir, "ssh"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(h.stateDir, "ssh", "keys-unsigned.json"), []byte(s.unsigned), 0o600); err != nil {
+			t.Fatal(err)
+		}
 	}
 	if s.history != "" {
 		if err := os.WriteFile(filepath.Join(h.stateDir, "history.json"), []byte(s.history), 0o644); err != nil {

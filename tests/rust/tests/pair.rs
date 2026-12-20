@@ -612,9 +612,15 @@ fn doctor_says_only_what_it_asked_and_names_a_key_never_signed_with() {
         ) && check["detail"]
             .as_str()
             .unwrap()
-            .contains("and never signed with: the agent has no key for this"),
+            .contains("and never signed with: the device's agent has no private half for it"),
         "{check}"
     );
+    // 6K of QA pass 6: `ssh status` names it for programs too.
+    let (_, json, _) = devbox(&system, &["ssh", "status", "--json"]);
+    let json: serde_json::Value = serde_json::from_str(&json).unwrap();
+    assert_eq!(json["unsigned"][0]["name"], "phone", "{json}");
+    assert_eq!(json["unsigned"][0]["from"], "198.51.100.7", "{json}");
+    assert_eq!(json["unsigned"][0]["fingerprint"], fingerprint.as_str(), "{json}");
     let (_, status, _) = devbox(&system, &["ssh", "status"]);
     assert!(
         status.contains("  Not signed   the key phone was offered from 198.51.100.7 at "),
