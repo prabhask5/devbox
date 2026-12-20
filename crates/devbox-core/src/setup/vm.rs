@@ -681,11 +681,11 @@ pub(crate) fn cleanup(
     // `doctor` fix does) does not put the setting back to what the last install had.
     let env = format!("{BUNDLE}/env");
     if let Some(had) = incus.pull_file(instance, &env)? {
-        let mut now: String = String::from_utf8_lossy(&had)
-            .lines()
-            .filter(|line| !line.starts_with("CLEANUP="))
-            .map(|line| format!("{line}\n"))
-            .collect();
+        let mut now = String::new();
+        for line in String::from_utf8_lossy(&had).lines().filter(|l| !l.starts_with("CLEANUP=")) {
+            now.push_str(line);
+            now.push('\n');
+        }
         if !on {
             now.push_str("CLEANUP=off\n");
         }

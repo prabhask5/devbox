@@ -322,13 +322,34 @@ pub(crate) fn tilde(home: &Path, path: &Path) -> String {
 fn ran(system: &dyn System, program: &str, args: &[&str], secs: u64) -> Result<Output, String> {
     let output = system
         .run(&Run::new(program, args.iter().copied()).timeout(Duration::from_secs(secs)))
-        .map_err(|error| format!("{program} could not be run: {error}"))?;
+        .map_err(|error| format!("{program}{NOT_RUN}{error}"))?;
     if output.success() {
         return Ok(output);
     }
     let said = String::from_utf8_lossy(&output.stderr);
     let said = said.lines().map(str::trim).rfind(|line| !line.is_empty()).unwrap_or("it failed");
     Err(format!("{program} {}: {said}", args.first().copied().unwrap_or_default()))
+}
+
+/// How a spawn that found no program reads in what [`ran`] returns.
+const NOT_RUN: &str = " could not be run: ";
+
+/// `cargo` and `npm` where a VM has them, which the cleanup's timer does not have on its `PATH`:
+/// rustup's cargo, the npm of the Node whose packages these are, mise's; else by name.
+fn tool(system: &dyn System, home: &Path, program: &str, prefix: Option<&str>) -> String {
+    let places: Vec<PathBuf> = match program {
+        "cargo" => vec![home.join(".cargo/bin/cargo")],
+        "npm" => prefix
+            .map(|prefix| Path::new(prefix).join("bin/npm"))
+            .into_iter()
+            .chain([home.join(".local/share/mise/shims/npm")])
+            .collect(),
+        _ => Vec::new(),
+    };
+    places
+        .into_iter()
+        .find(|place| system.exists(place))
+        .map_or_else(|| program.to_owned(), |place| place.display().to_string())
 }
 
 /// After a sync of everything: each repository GitHub no longer has moves, whole, to
@@ -460,7 +481,7 @@ pub fn drift(
             }
         };
         // An uninstall that says it worked and left the files there did not work.
-        let removed = remove(system, &taken).and_then(|()| {
+        let removed = remove(system, &options.home, &taken).and_then(|()| {
             let path = Path::new(&item.name);
             if path.is_absolute() && system.exists(path) {
                 Err("it is still there after the uninstall".to_owned())
@@ -493,9 +514,18 @@ pub fn drift(
                     .undo(format!("`devbox undo {code}`")),
                 );
             }
+            // What removes it is not on this machine, or not where this run looks: it stays
+            // listed as drift, and that is no failed cleanup.
+            Err(why) if why.contains(NOT_RUN) => {
+                forget(system, state_dir, &code);
+                cleaned.waits.push(format!("{what} stays: {why}"));
+            }
             Err(why) => {
                 forget(system, state_dir, &code);
-                cleaned.failed.push(format!("{what} was not removed: {why}"));
+                cleaned.failed.push(format!(
+                    "{what} was not removed: {why}; `devbox clean --keep {}` keeps it instead",
+                    item.name
+                ));
             }
         }
     }
@@ -659,7 +689,7 @@ fn pip(system: &dyn System, python: &str, args: &[&str]) -> Result<(), String> {
     ran(system, python, &flagged, 600).or_else(|_| ran(system, python, &with, 600)).map(|_| ())
 }
 
-fn remove(system: &dyn System, taken: &Taken) -> Result<(), String> {
+fn remove(system: &dyn System, home: &Path, taken: &Taken) -> Result<(), String> {
     match taken {
         Taken::Npm { package, prefix, .. } => {
             let mut args = vec!["uninstall", "--global", "--silent"];
@@ -667,11 +697,12 @@ fn remove(system: &dyn System, taken: &Taken) -> Result<(), String> {
                 args.extend(["--prefix", prefix.as_str()]);
             }
             args.push(package);
-            ran(system, "npm", &args, 300).map(|_| ())
+            ran(system, &tool(system, home, "npm", prefix.as_deref()), &args, 300).map(|_| ())
         }
         Taken::Pip { package, python, .. } => pip(system, python, &["uninstall", "--yes", package]),
         Taken::Cargo { package, .. } => {
-            ran(system, "cargo", &["uninstall", package], 120).map(|_| ())
+            ran(system, &tool(system, home, "cargo", None), &["uninstall", package], 120)
+                .map(|_| ())
         }
         Taken::Crontab { line } => {
             let mut lines = crontab(system);
@@ -711,7 +742,7 @@ fn bring_back(system: &dyn System, home: &Path, taken: &Taken) -> Result<String,
                 args.extend(["--prefix", prefix.as_str()]);
             }
             args.push(&named);
-            ran(system, "npm", &args, 900)?;
+            ran(system, &tool(system, home, "npm", prefix.as_deref()), &args, 900)?;
             Ok(format!("{named} is installed again, and the cleanup leaves it from now on"))
         }
         Taken::Pip { package, version, python } => {
@@ -720,12 +751,13 @@ fn bring_back(system: &dyn System, home: &Path, taken: &Taken) -> Result<String,
             Ok(format!("{named} is installed again, and the cleanup leaves it from now on"))
         }
         Taken::Cargo { package, version, git } => {
+            let cargo = tool(system, home, "cargo", None);
             match git {
                 Some((url, rev)) => {
-                    ran(system, "cargo", &["install", "--git", url, "--rev", rev, package], 3600)?;
+                    ran(system, &cargo, &["install", "--git", url, "--rev", rev, package], 3600)?;
                 }
                 None => {
-                    ran(system, "cargo", &["install", package, "--version", version], 3600)?;
+                    ran(system, &cargo, &["install", package, "--version", version], 3600)?;
                 }
             }
             Ok(format!(

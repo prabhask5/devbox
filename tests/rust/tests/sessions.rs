@@ -815,6 +815,43 @@ fn what_the_dotfiles_install_script_installs_is_never_taken_for_drift() {
     assert!(modules.join("prettier").exists() && modules.join("eslint").exists(), "{out}");
 }
 
+/// 6N: the cleanup's timer has no `~/.cargo/bin` on its `PATH`. A thing whose own tool is not
+/// to be found stays listed as drift and is said, which is no failed cleanup and no health
+/// problem; with rustup's cargo where a VM has it, it goes.
+#[test]
+fn drift_whose_tool_is_not_there_stays_listed_and_is_no_failed_cleanup() {
+    let vm = Vm::new();
+    let clean = |vm: &Vm| vm.sandbox.devbox(&["clean"]);
+    let _ = clean(&vm);
+    put(&vm.home(".cargo/.crates2.json"), 0);
+    std::fs::write(
+        vm.home(".cargo/.crates2.json"),
+        r#"{"installs":{"ripgrep 14.1.0 (registry+https://github.com/rust-lang/crates.io-index)":{}}}"#,
+    )
+    .unwrap();
+
+    let (code, out, err) = clean(&vm);
+    assert_eq!(code, std::process::ExitCode::SUCCESS, "{out}{err}");
+    assert!(out.contains("drift: cargo install ripgrep 14.1.0 "), "{out}");
+    assert!(out.contains(" stays: cargo could not be run: "), "{out}");
+    assert!(!out.contains("cleaned up") && !out.contains('✗'), "{out}");
+    assert!(!vm.home(".local/state/devbox/cleanup-failed.json").exists());
+    assert_eq!(sessions::problems(&vm.sandbox.system, &vm.sandbox.home()), [] as [String; 0]);
+
+    // rustup's cargo, where the timer's PATH does not look.
+    let cargo = vm.home(".cargo/bin/cargo");
+    put(&cargo, 0);
+    std::fs::write(
+        &cargo,
+        format!("#!/bin/sh\necho \"cargo $*\" >> '{}'\n", vm.root("calls").display()),
+    )
+    .unwrap();
+    std::fs::set_permissions(&cargo, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    let (_, out, _) = clean(&vm);
+    assert!(out.contains("cleaned up: 1 global install; "), "{out}");
+    assert!(vm.calls().contains("cargo uninstall ripgrep\n"), "{}", vm.calls());
+}
+
 #[test]
 fn what_a_node_install_ships_with_itself_is_not_drift() {
     let vm = Vm::new();
