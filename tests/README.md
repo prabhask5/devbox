@@ -53,6 +53,8 @@ Every scenario runs in two projects: WebKit with an iPhone profile, and desktop 
 
 SSH is tested with the real OpenSSH client in `go/gateway/openssh_test.go`, because it needs no browser.
 
+Three Rust test files go through a real boundary, where a bug lived between two parts that were each tested alone, and need the program on the machine: `rust/tests/binary.rs` runs the built `devbox` on a real pty and with a real pipe (`script`, from util-linux); `rust/tests/pair.rs` has OpenSSH's own `ssh -G` read the `~/.ssh/config` the pair block wrote, and the real `curl` post the key to a listener of the test's; `rust/tests/sync_matrix.rs` and `sessions.rs` run the cleanup on real git repositories.
+
 ### The look of the UI
 
 `e2e/visual/` compares a screenshot of every state of the boot screen (390×844 at 2x, clock stopped, animations off, fixed data from `fixtures/boot/`) with a baseline, `<screen>-<project>-<platform>.png`. More than 2 % of pixels differing fails.
