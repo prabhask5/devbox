@@ -109,7 +109,7 @@ func TestInstallScriptInstallsTheBuildForTheMachineAfterCheckingIt(t *testing.T)
 			if target, _ := os.Readlink(filepath.Join(dir, "devbox")); target != filepath.Join(lib, "current/devbox") {
 				t.Errorf("%s on %s: the command links to %q", shell, machine, target)
 			}
-			want := "Downloading devbox v1.2.3 (" + arch + ")…\nInstalled " + filepath.Join(lib, "releases/v1.2.3") + " (devbox 1.2.3 (" + arch + ")); " + filepath.Join(dir, "devbox") + " runs it.\nNext: `sudo devbox up --domain <your domain>`.\n"
+			want := "Downloading devbox v1.2.3 (" + arch + ")…\nInstalled " + filepath.Join(lib, "releases/v1.2.3") + " (devbox 1.2.3 (" + arch + ")); " + filepath.Join(dir, "devbox") + " runs it.\nNext: run `devbox up`. It asks for what it needs and sets everything up.\n"
 			if out != want {
 				t.Errorf("%s on %s printed:\n%s", shell, machine, out)
 			}
@@ -128,7 +128,7 @@ func TestInstallScriptWithNoVersionInstallsTheLatestRelease(t *testing.T) {
 	for _, shell := range shells(t) {
 		code, out, dir := install(t, shell, "Linux", "x86_64", "DEVBOX_RELEASES_URL="+release.URL)
 		lib := filepath.Join(filepath.Dir(dir), "lib")
-		want := "Downloading devbox v1.2.3 (amd64)…\nInstalled " + filepath.Join(lib, "releases/v1.2.3") + " (devbox 1.2.3 (amd64)); " + filepath.Join(dir, "devbox") + " runs it.\nNext: `sudo devbox up --domain <your domain>`.\n"
+		want := "Downloading devbox v1.2.3 (amd64)…\nInstalled " + filepath.Join(lib, "releases/v1.2.3") + " (devbox 1.2.3 (amd64)); " + filepath.Join(dir, "devbox") + " runs it.\nNext: run `devbox up`. It asks for what it needs and sets everything up.\n"
 		if code != 0 || out != want {
 			t.Errorf("%s: exit %d\n%s", shell, code, out)
 		}

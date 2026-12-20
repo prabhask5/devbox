@@ -83,4 +83,4 @@ mv -T "$lib/.current.new" "$lib/current" 2>/dev/null || { rm -f "$lib/.current.n
 ln -sfn "$lib/current/devbox" "$dir/.devbox.new"
 mv -f "$dir/.devbox.new" "$dir/devbox"
 say "Installed $release ($("$dir/devbox" --version 2>/dev/null || echo "$version")); $dir/devbox runs it."
-say "Next: \`sudo devbox up --domain <your domain>\`."
+say "Next: run \`devbox up\`. It asks for what it needs and sets everything up."

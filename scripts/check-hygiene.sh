@@ -58,7 +58,7 @@ hits=$(echo "$files" | grep -E '^\.github/.*\.ya?ml$' | xargs -r grep -nE '^\s*(
 all=$(echo "$files" | grep -vE '\.(png|jpg|jpeg|gif|ico|woff2?|lock)$' | grep -vE "$self" || true)
 hits=$(echo "$all" | xargs -r grep -nE 'not implemented yet|\b(TODO|FIXME|XXX|HACK)\b' 2>/dev/null || true)
 [[ -n $hits ]] && problem "scaffolding or TODOs:"$'\n'"$hits"
-docs=$(echo "$files" | grep -E '^(README\.md|CLAUDE\.md|docs/.*\.md|.*/README\.md)$' | grep -vE "$self" || true)
+docs=$(echo "$files" | grep -E '^(README\.md|CONTRIBUTING\.md|SECURITY\.md|CLAUDE\.md|docs/.*\.md|.*/README\.md)$' | grep -vE "$self" || true)
 hits=$(echo "$docs" | xargs -r grep -nE '\bM[0-9]{1,2}\b|decided in|\(planned\)|\bspike\b|open question|\bTBD\b' 2>/dev/null || true)
 [[ -n $hits ]] && problem "provisional wording in docs:"$'\n'"$hits"
 hits=$(echo "$docs" | xargs -r grep -nE '^\s*- \[ \]' 2>/dev/null || true)
@@ -99,7 +99,7 @@ dev_words "the owner: \"you\" in a guide, \"the user\" elsewhere" '\b[Tt]he owne
 # a pull request's number, where a # and digits are not a colour
 dev_words "a pull request's number" '(?i)\b(pr|pull request) #?[0-9]+\b|(?<![\w&#/])#[0-9]{2,4}\b(?![0-9a-fA-F;])' "$(echo "$words" | grep -vE '\.(css|html|svg|tsx?)$' || true)"
 
-allowed='^(README\.md|CLAUDE\.md|ARCHITECTURE\.md|LICENSE|cmd|internal|crates|web|docs|tests|scripts|\.github|go\.mod|go\.sum|Cargo\.toml|Cargo\.lock|rust-toolchain\.toml|rustfmt\.toml|clippy\.toml|deny\.toml|\.golangci\.yml|budgets\.toml|\.gitignore|\.gitattributes|\.editorconfig|\.node-version|\.githooks|install\.sh)$'
+allowed='^(README\.md|CLAUDE\.md|ARCHITECTURE\.md|LICENSE|CONTRIBUTING\.md|SECURITY\.md|cmd|internal|crates|web|docs|tests|scripts|\.github|go\.mod|go\.sum|Cargo\.toml|Cargo\.lock|rust-toolchain\.toml|rustfmt\.toml|clippy\.toml|deny\.toml|\.golangci\.yml|budgets\.toml|\.gitignore|\.gitattributes|\.editorconfig|\.node-version|\.githooks|install\.sh)$'
 hits=$(echo "$files" | cut -d/ -f1 | sort -u | grep -vE "$allowed" || true)
 [[ -n $hits ]] && problem "unexpected top-level paths:"$'\n'"$hits"
 

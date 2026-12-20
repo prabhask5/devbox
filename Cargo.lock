@@ -153,7 +153,7 @@ dependencies = [
 
 [[package]]
 name = "devbox-cli"
-version = "2.0.0"
+version = "1.0.0"
 dependencies = [
  "clap",
  "devbox-context",
@@ -165,7 +165,7 @@ dependencies = [
 
 [[package]]
 name = "devbox-context"
-version = "0.9.20"
+version = "1.0.0"
 dependencies = [
  "devbox-core",
  "serde_json",
@@ -175,7 +175,7 @@ dependencies = [
 
 [[package]]
 name = "devbox-core"
-version = "0.9.20"
+version = "1.0.0"
 dependencies = [
  "argon2",
  "serde",
@@ -186,7 +186,7 @@ dependencies = [
 
 [[package]]
 name = "devbox-sync"
-version = "0.9.20"
+version = "1.0.0"
 dependencies = [
  "devbox-core",
  "serde_json",
@@ -195,7 +195,7 @@ dependencies = [
 
 [[package]]
 name = "devbox-tests"
-version = "2.0.0"
+version = "1.0.0"
 dependencies = [
  "devbox-cli",
  "devbox-core",

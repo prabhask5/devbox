@@ -4,7 +4,7 @@ Your own development machine on your own server: it sleeps when you are away, wa
 
 devbox turns one Linux server with [Incus](https://linuxcontainers.org/incus/) into a personal, always-reachable dev VM. VS Code in the browser, `ssh devbox` from any Mac, your agents in the [Rex](https://superlogical.com/rex) iPhone app, and nothing running while you are not there.
 
-> **Status: v2 is built and awaits its first run on a real server.** Everything is tested against faithful fakes; none of it has run on a real server yet. The guides in [docs/](docs/) describe what the tree does today.
+**Who it is for:** one person with a Linux server at home or rented, who wants their editor, their repositories and their coding agents on it, reachable from a laptop and a phone, without keeping a machine running all day. It is for one user and one VM per server.
 
 <p align="center">
   <img src="docs/images/boot-waking.png" alt="The boot screen while the devbox wakes: phases, progress and an ETA" width="32%">
@@ -47,18 +47,50 @@ Rex iPhone app ───┴─ devbox.<domain> ── SSH ─▶  wake · boot  
 
 ## Install
 
-On the server, as root:
+On the server:
 
 ```bash
 curl -fsSL https://get.prabhas.io/devbox/install.sh | sudo sh
-sudo devbox up
 ```
 
-`install.sh` checks the release against its checksums and installs `devbox` and the gateway; `devbox up` does the same itself when it finds no release (`moi devbox up` needs no install.sh). `devbox up` asks for your domain, the user in the VM, your dotfiles repository and the VM's size (each can be given as an option instead: `--domain example.com --dotfiles git@github.com:you/dotfiles`), shows its plan, asks, and sets everything up. With no GitHub token on the host, or one that is not enough for pull requests, it asks for one; it takes no snapshot of the VM, which is rebuilt from its setup and your repositories (uncommitted work is kept by the sync, in a backup ref); on a host that ran devbox v1 it converts it in place. Then `sudo devbox pair` lets each phone or computer in (to the devbox, to the server's own shell, or both): a QR scan for Rex on a phone, one pasted block on a Mac ([Rex](docs/rex.md)), `sudo devbox ntfy` says how to subscribe your phone, and `devbox status` and `devbox doctor` say how it stands. Every change devbox makes is summed up at the end of the command and kept: `devbox log` shows each again, with what made it and why. `devbox-update.timer` keeps devbox current by itself ([updates](docs/updates.md)).
+The script checks the release against its checksums and installs `devbox` and the gateway under `/usr/local`, which is why it runs as root. Then run `devbox up`: it asks for what it needs and sets everything up.
 
-The host commands need root. Typed without `sudo`, devbox starts itself again through `sudo` with the same arguments, so `devbox status` works like `sudo devbox status` (`DEVBOX_NO_SUDO=1` turns this off). The commands in the VM run as you and never ask.
+## The first run
+
+1. **`devbox up`** asks for your domain, the user in the VM, your dotfiles repository and the VM's size (each can be given as an option instead: `--domain example.com --dotfiles git@github.com:you/dotfiles`), shows its plan, asks once more, then creates the VM and installs everything. With no GitHub token on the server, or one that is not enough for pull requests, it asks for one. What only you can do (the router's port forward, the DNS record) it prints with every value.
+2. **`devbox pair`** lets each phone or computer in, to the devbox, to the server's own shell, or both: a web link to open on a phone, one pasted block on a Mac ([Rex](docs/rex.md)).
+3. **`devbox ntfy`** says how to subscribe your phone to the notifications.
+4. **`devbox status`** and **`devbox doctor`** say how it stands and what is missing.
+
+Every change devbox makes is summed up at the end of the command and kept: `devbox log` shows each again, with what made it and why. `devbox-update.timer` keeps devbox current by itself ([updates](docs/updates.md)). devbox takes no snapshot of the VM: it is rebuilt from its setup and your repositories, and the sync keeps uncommitted work in a backup ref.
+
+The commands on the server need root. Typed without `sudo`, devbox starts itself again through `sudo` with the same arguments (`DEVBOX_NO_SUDO=1` turns this off). The commands in the VM run as you and never ask.
 
 On a terminal, devbox shows what it is doing as it does it: a spinner, a progress bar and the time left for long steps, and colour. Piped or redirected it prints plain text; `NO_COLOR=1` turns colour off and `DEVBOX_PLAIN=1` turns both off.
+
+## The commands
+
+| On the server | |
+|---|---|
+| `devbox up`, `devbox down` | set everything up; remove what devbox made (the VM is kept unless you say otherwise) |
+| `devbox status`, `devbox doctor` | how it stands (`--why`: why it slept or woke); what is wrong, and the command that fixes it |
+| `devbox pair`, `devbox ssh` | let a phone or a computer in; the keys, the bans, the block for a computer's SSH client |
+| `devbox ntfy`, `devbox password` | the notifications for your phone; a new password for waking the VM |
+| `devbox update` | install the newest release now, or a named one |
+| `devbox sleep` | put the VM to sleep now, its memory saved |
+| `devbox archive` | what devbox kept before it removed or replaced something |
+| `devbox log` | every change devbox made, and why |
+
+| In the VM | |
+|---|---|
+| `devbox sync` | bring every repository up to date, losing no local work |
+| `devbox context` | write what your agents read about your work |
+| `devbox awake` | what keeps the VM awake, and how to end it |
+| `devbox dotfiles` | your dotfiles as devbox reads them, and what is wrong with them |
+| `devbox sleep`, `devbox status`, `devbox log` | as on the server |
+| `devbox maintain`, `devbox clean` | upgrade what does not update itself; remove what closed sessions left |
+
+`devbox <command> --help` has every option.
 
 ## Guides
 
@@ -83,6 +115,10 @@ docs/                 the guides
 ```
 
 [CLAUDE.md](CLAUDE.md) holds the rules, [ARCHITECTURE.md](ARCHITECTURE.md) how each part works, [docs/development.md](docs/development.md) the commands. Tests never touch the machine they run on.
+
+## Contributing and security
+
+[CONTRIBUTING.md](CONTRIBUTING.md) says how to send a change. To report a vulnerability, see [SECURITY.md](SECURITY.md): please do not open a public issue for one.
 
 ## License
 
