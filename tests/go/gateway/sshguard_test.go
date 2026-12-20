@@ -572,7 +572,7 @@ func TestAKeyNeverSignedWithIsKeptUntilALoginWithItWorks(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer client.Close() //nolint:errcheck // the test is over
+	defer client.Close()
 	eventually(t, "a login to clear it", func() bool {
 		return len(h.status().SSH.Unsigned) == 0 && !strings.Contains(kept(), fingerprint)
 	})
