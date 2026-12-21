@@ -559,13 +559,13 @@ func (s *sshSession) held(ctx context.Context) error {
 		// Someone at a terminal, before the save: the sleep is called off at once (5AQ).
 		s.g.mu.Lock()
 		calledOff := s.g.callOff("`ssh devbox` from " + s.who())
-		_, back := s.g.saveLeft()
+		left := s.g.saveLeft()
 		s.g.mu.Unlock()
 		if calledOff {
 			return nil
 		}
 		if s.g.view.Load().saving {
-			return s.heldDuringSave(ctx, first, back)
+			return s.heldDuringSave(ctx, first, left)
 		}
 		_, _ = io.WriteString(first.channel, sshAsleep)
 		pressed = make(chan struct{})
@@ -595,8 +595,8 @@ func (s *sshSession) held(ctx context.Context) error {
 // heldDuringSave tells a terminal that logs in while the memory is being saved that this cannot
 // be stopped, and an Enter at once that it wakes as soon as the save ends (5AK of QA pass 5:
 // nothing showed for the whole save).
-func (s *sshSession) heldDuringSave(ctx context.Context, first *waitingChannel, back time.Duration) error {
-	_, _ = io.WriteString(first.channel, savingText(back)+".\r\nPress Enter to wake it as soon as the save ends, or close this.\r\n")
+func (s *sshSession) heldDuringSave(ctx context.Context, first *waitingChannel, left time.Duration) error {
+	_, _ = io.WriteString(first.channel, savingText(left)+".\r\nPress Enter to wake it as soon as the save ends, or close this.\r\n")
 	pressed := make(chan struct{})
 	go func() {
 		key := make([]byte, 1)
@@ -607,7 +607,7 @@ func (s *sshSession) heldDuringSave(ctx context.Context, first *waitingChannel, 
 	select {
 	case <-pressed:
 		s.g.mu.Lock()
-		left, _ := s.g.saveLeft()
+		left = s.g.saveLeft()
 		s.g.mu.Unlock()
 		_, _ = io.WriteString(first.channel, strings.ToUpper(wakeAfterText(left)[:1])+wakeAfterText(left)[1:]+".\r\n")
 		return nil

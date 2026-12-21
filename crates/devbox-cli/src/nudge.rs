@@ -7,7 +7,8 @@
 //! at once (ARCHITECTURE.md § Gateway).
 //!
 //! What the gateway then does with a sleep the VM asked for comes back the same way:
-//! `devbox nudge --answer` writes it where `devbox sleep` waits for it ([`answered`]).
+//! `devbox nudge --answer` writes it where `devbox sleep` waits for it ([`answered`]). What the
+//! gateway says on the terminals (`devbox nudge --tell`) is [`crate::notice`].
 
 use std::io::Write;
 use std::path::Path;
@@ -64,10 +65,11 @@ pub fn poke(system: &dyn System, state_dir: &Path) {
 ///
 /// While a warning is said ([`warned`]), a key in any terminal of the user is a poke too
 /// ([`typed`], looked for every [`TYPED_LOOK`]): Rex's connection has no pty at the gateway, so
-/// the gateway sees no key of a Rex terminal itself (6Q of QA pass 6).
+/// the gateway sees no key of a Rex terminal itself (6Q of QA pass 6). And the warning's seconds
+/// are counted down on the shells that show it ([`crate::notice::tick`]).
 pub fn wait(
     system: &dyn System,
-    (state_dir, home): (&Path, &Path),
+    (state_dir, home, proc): (&Path, &Path, &Path),
     limit: Duration,
     after: Option<&str>,
     stdout: &mut dyn Write,
@@ -80,6 +82,7 @@ pub fn wait(
         if since.saturating_sub(looked) >= TYPED_LOOK && system.exists(&state_dir.join(WARNED_FILE))
         {
             looked = since;
+            crate::notice::tick(system, state_dir, proc);
             if typed(system, state_dir, home).is_some_and(|typed| typed.new) {
                 poke(system, state_dir);
             }
@@ -169,35 +172,6 @@ pub fn answer_of(system: &dyn System, state_dir: &Path, at: i64) -> Option<Answe
             .unwrap_or(0),
         expect_ms: answer["expect_ms"].as_u64(),
     })
-}
-
-/// `devbox nudge --tell`: the gateway's notice, on every terminal of the user in the VM (a pty
-/// under `/dev/pts` that the user owns, as the home is): Rex's terminals and `ssh devbox`'s
-/// sessions alike, which the gateway cannot write to itself, since the Rex app speaks its own
-/// protocol over its connection. One line, on a line of its own, and nothing else. Prints how many
-/// terminals were told.
-pub fn tell(system: &dyn System, home: &Path, text: &[u8], stdout: &mut dyn Write) -> ExitCode {
-    let text = String::from_utf8_lossy(text);
-    // One line of plain text: nothing the gateway sends moves the cursor or colours the screen.
-    let text: String = text.trim().chars().filter(|c| !c.is_control()).take(400).collect();
-    let mut told = 0;
-    if let (false, Ok(owner)) = (text.is_empty(), system.metadata(home)) {
-        let line = format!("\r\n\x1b[1m{text}\x1b[0m\r\n");
-        let pts = Path::new("/dev/pts");
-        for name in system.read_dir(pts).unwrap_or_default() {
-            if !name.bytes().all(|b| b.is_ascii_digit()) {
-                continue; // ptmx
-            }
-            let path = pts.join(&name);
-            if system.metadata(&path).is_ok_and(|pty| pty.uid == owner.uid)
-                && system.append(&path, line.as_bytes(), 0o620).is_ok()
-            {
-                told += 1;
-            }
-        }
-    }
-    let _ = writeln!(stdout, "{{\"told\":{told},\"v\":1}}");
-    ExitCode::SUCCESS
 }
 
 /// Keeps that the gateway warned every terminal of a sleep in `seconds` (`--tell --warning`), or

@@ -1,0 +1,248 @@
+//! The gateway's notice on the terminals of the VM: an idle sleep's warning with its seconds,
+//! that it was kept awake, that its memory is being saved, that it is awake again.
+//!
+//! Nothing writes into a terminal from outside: bytes written into a pty land wherever the
+//! program in front has its cursor, over an agent's screen or after a shell's prompt, which is
+//! then gone. A shell draws the line itself. Its hook (`notice.bash`, which `devbox session env`
+//! prints for `~/.bashrc` to evaluate) puts the shell in [`SHELLS`], and [`tell`] writes the
+//! notice down ([`FILE`]) and sends each shell that is in front of its terminal `SIGWINCH`: the
+//! one signal whose trap bash runs while it waits for a key. The shell draws the line over its
+//! prompt, has readline draw the prompt and what is typed again under it
+//! (`devbox session redraw`), and says that it drew. A terminal without such a shell in front
+//! (an agent, an editor, a pager, a build, the editor's own terminals) gets nothing at all.
+
+use std::io::Write;
+use std::path::Path;
+use std::process::ExitCode;
+use std::time::Duration;
+
+use devbox_core::system::{Command, System};
+
+use crate::busy;
+
+/// The hook a shell evaluates, after the two paths it needs.
+const HOOK: &str = include_str!("notice.bash");
+
+/// The notice, in the VM's state directory: `<id>\t<step>\t<kind>\t<until>\t<columns>`, the
+/// line, and `end`. The step changes when the same notice is drawn again in place (a
+/// warning's seconds); `until` is when it is no longer drawn (Unix seconds).
+pub const FILE: &str = "notice";
+/// The shells that draw notices, one file each, named by the shell's process: when the process
+/// started (as `/proc/<pid>/stat` says it), and the notice it drew last.
+pub const SHELLS: &str = "shells";
+/// The warning whose seconds are counted down on the terminals: its notice, when the sleep is
+/// due and until when it is drawn (Unix seconds), and the line before and after the seconds.
+const COUNTDOWN_FILE: &str = "notice-countdown";
+
+/// How long a line that is not a warning is still drawn by a shell that comes to its prompt.
+const HOLDS: u64 = 20;
+/// How long [`tell`] waits for the shells to say that they drew.
+const DRAWN_WAIT: Duration = Duration::from_millis(600);
+/// How often it looks.
+const DRAWN_LOOK: Duration = Duration::from_millis(20);
+/// A shell that has not drawn by then is sent the signal once more.
+const AGAIN_AFTER: Duration = Duration::from_millis(200);
+/// How long `devbox session redraw` waits for the shell to answer.
+const REDRAW_WAIT: Duration = Duration::from_millis(500);
+
+/// What `devbox session env` prints for every shell: where the notice is and which devbox
+/// draws the prompt again, then the hook.
+#[must_use]
+pub fn hook(state_dir: &Path, devbox: &Path) -> String {
+    let quote = devbox_core::sessions::sh_quote;
+    format!(
+        "__devbox_dir={}\n__devbox_bin={}\n{HOOK}",
+        quote(&state_dir.display().to_string()),
+        quote(&devbox.display().to_string())
+    )
+}
+
+fn unix(system: &dyn System) -> u64 {
+    system.now().duration_since(std::time::UNIX_EPOCH).map_or(0, |since| since.as_secs())
+}
+
+/// One line of plain text: nothing the gateway sends moves the cursor or colours the screen.
+fn plain(text: &[u8]) -> String {
+    String::from_utf8_lossy(text).trim().chars().filter(|c| !c.is_control()).take(400).collect()
+}
+
+fn write(system: &dyn System, state_dir: &Path, header: (&str, u64, &str, u64), line: &str) {
+    let (id, step, kind, until) = header;
+    let columns = line.chars().count();
+    let _ = system.create_dir_all(&state_dir.join(SHELLS), 0o700);
+    let _ = system.write(
+        &state_dir.join(FILE),
+        format!("{id}\t{step}\t{kind}\t{until}\t{columns}\n{line}\nend\n").as_bytes(),
+        0o600,
+    );
+}
+
+/// The shells that draw notices and are in front of their terminal now, by process. A file
+/// whose process is gone, or is another by now, is removed.
+fn shells(system: &dyn System, state_dir: &Path, proc: &Path) -> Vec<u32> {
+    let dir = state_dir.join(SHELLS);
+    let mut found = Vec::new();
+    for name in system.read_dir(&dir).unwrap_or_default() {
+        let Ok(pid) = name.parse::<u32>() else { continue };
+        let kept = system.read(&dir.join(&name)).unwrap_or_default();
+        let started = String::from_utf8_lossy(&kept)
+            .split_whitespace()
+            .next()
+            .and_then(|start| start.parse::<u64>().ok());
+        match busy::shell(system, proc, pid) {
+            Some(shell) if Some(shell.start) == started => {
+                if shell.front && !shell.editor {
+                    found.push(pid);
+                }
+            }
+            _ => {
+                let _ = system.remove_file(&dir.join(&name));
+                let _ = system.remove_file(&dir.join(format!("{name}.redraw")));
+            }
+        }
+    }
+    found.sort_unstable();
+    found
+}
+
+/// Has each of `shells` look at the notice.
+fn signal(system: &dyn System, shells: &[u32]) {
+    if shells.is_empty() {
+        return;
+    }
+    let mut arguments = vec!["-WINCH".to_owned()];
+    arguments.extend(shells.iter().map(u32::to_string));
+    let _ = system.run(&Command::new("kill", arguments));
+}
+
+/// Whether the shell `pid` said that it drew the notice `id`.
+fn drew(system: &dyn System, state_dir: &Path, pid: u32, id: &str) -> bool {
+    system
+        .read(&state_dir.join(SHELLS).join(pid.to_string()))
+        .is_ok_and(|kept| String::from_utf8_lossy(&kept).split_whitespace().nth(1) == Some(id))
+}
+
+/// `devbox nudge --tell`: the gateway's notice, drawn by every shell of the user that waits at
+/// its prompt, and by nothing else. With `warning`, the notice is the warning of an idle sleep
+/// in that many seconds, which [`tick`] counts down in place. Prints how many shells drew it.
+pub fn tell(
+    system: &dyn System,
+    (state_dir, proc): (&Path, &Path),
+    text: &[u8],
+    warning: Option<u64>,
+    stdout: &mut dyn Write,
+) -> ExitCode {
+    let line = plain(text);
+    let mut told = 0;
+    if !line.is_empty() {
+        let now = unix(system);
+        let id = format!("{now}-{}", system.monotonic().as_nanos());
+        let countdown = state_dir.join(COUNTDOWN_FILE);
+        let _ = system.remove_file(&countdown);
+        if let Some(seconds) = warning {
+            let until = now + seconds + 30;
+            write(system, state_dir, (&id, seconds, "warning", until), &line);
+            // The seconds are counted where the line says them, when it does.
+            if let Some((before, after)) = line.split_once(&format!(" in {seconds}s")) {
+                let kept = format!("{id}\t{}\t{until}\t{before} in \t{after}\n", now + seconds);
+                let _ = system.write(&countdown, kept.as_bytes(), 0o600);
+            }
+        } else {
+            write(system, state_dir, (&id, 0, "line", now + HOLDS), &line);
+        }
+        let shells = shells(system, state_dir, proc);
+        signal(system, &shells);
+        let began = system.monotonic();
+        let mut again = false;
+        loop {
+            told = shells.iter().filter(|pid| drew(system, state_dir, **pid, &id)).count();
+            let waited = system.monotonic().saturating_sub(began);
+            if told == shells.len() || waited >= DRAWN_WAIT {
+                break;
+            }
+            if !again && waited >= AGAIN_AFTER {
+                again = true;
+                let late: Vec<u32> = shells
+                    .iter()
+                    .copied()
+                    .filter(|pid| !drew(system, state_dir, *pid, &id))
+                    .collect();
+                signal(system, &late);
+            }
+            system.sleep(DRAWN_LOOK);
+        }
+    }
+    let _ = writeln!(stdout, "{{\"told\":{told},\"v\":1}}");
+    ExitCode::SUCCESS
+}
+
+/// Counts a warning's seconds down on the shells that show it: called while the gateway's wait
+/// runs in the VM, it writes the line again when its second has changed, and the shells draw
+/// it in the place of the one before.
+pub fn tick(system: &dyn System, state_dir: &Path, proc: &Path) {
+    let Ok(kept) = system.read(&state_dir.join(COUNTDOWN_FILE)) else { return };
+    let kept = String::from_utf8_lossy(&kept);
+    let mut parts = kept.trim_end_matches('\n').split('\t');
+    let (Some(id), Some(at), Some(until), Some(before), Some(after)) =
+        (parts.next(), parts.next(), parts.next(), parts.next(), parts.next())
+    else {
+        return;
+    };
+    let (Ok(at), Ok(until)) = (at.parse::<u64>(), until.parse::<u64>()) else { return };
+    let now = unix(system);
+    if now > until {
+        return;
+    }
+    let left = at.saturating_sub(now);
+    // Only the notice the countdown is of, and only a second it does not show yet.
+    let shown = system.read(&state_dir.join(FILE)).unwrap_or_default();
+    let shown = String::from_utf8_lossy(&shown);
+    let mut header = shown.lines().next().unwrap_or_default().split('\t');
+    if header.next() != Some(id) || header.next() == Some(left.to_string().as_str()) {
+        return;
+    }
+    write(system, state_dir, (id, left, "warning", until), &format!("{before}{left}s{after}"));
+    signal(system, &shells(system, state_dir, proc));
+}
+
+/// `devbox session redraw <shell>`: has the shell that called it draw its prompt, and what is
+/// typed at it, again where the cursor is. Readline does that when the size of its window
+/// changes, and for nothing else a program can do from outside it, so the terminal is made one
+/// row taller and, as soon as the shell answers that it saw that (it empties the file this
+/// writes), as it was. A size someone else set meanwhile is left alone. On the terminal this
+/// was started on only: never a `System`'s.
+pub fn redraw(state_dir: &Path, shell: u32) -> ExitCode {
+    use rustix::termios::{tcgetwinsize, tcsetwinsize};
+    let Ok(terminal) = std::fs::OpenOptions::new().read(true).write(true).open("/dev/tty") else {
+        return ExitCode::SUCCESS;
+    };
+    let asked = state_dir.join(SHELLS).join(format!("{shell}.redraw"));
+    let look = Duration::from_millis(2);
+    // One at a time: two would each take the other's size for the terminal's own.
+    let began = std::time::Instant::now();
+    while asked.exists() && began.elapsed() < 2 * REDRAW_WAIT {
+        std::thread::sleep(look);
+    }
+    let Ok(size) = tcgetwinsize(&terminal) else { return ExitCode::SUCCESS };
+    let mut taller = size;
+    taller.ws_row = if size.ws_row == u16::MAX { size.ws_row - 1 } else { size.ws_row + 1 };
+    if std::fs::write(&asked, "asked\n").is_err() || tcsetwinsize(&terminal, taller).is_err() {
+        let _ = std::fs::remove_file(&asked);
+        return ExitCode::SUCCESS;
+    }
+    let began = std::time::Instant::now();
+    while std::fs::metadata(&asked).is_ok_and(|file| file.len() > 0)
+        && began.elapsed() < REDRAW_WAIT
+    {
+        std::thread::sleep(look);
+    }
+    let same = |now: rustix::termios::Winsize| {
+        (now.ws_row, now.ws_col, now.ws_xpixel, now.ws_ypixel)
+            == (taller.ws_row, taller.ws_col, taller.ws_xpixel, taller.ws_ypixel)
+    };
+    if tcgetwinsize(&terminal).is_ok_and(same) {
+        let _ = tcsetwinsize(&terminal, size);
+    }
+    let _ = std::fs::remove_file(&asked);
+    ExitCode::SUCCESS
+}

@@ -158,6 +158,16 @@ func (g *Gateway) runWake(reason, cause string, maintaining <-chan struct{}) {
 		g.log.Warn("wake failed", "error", err)
 		return
 	}
+	if w.kind == WakeRestore && !w.fellBack {
+		// The shells that were told of the save are there again, with that line still on them.
+		g.mu.Lock()
+		var slept time.Time
+		if g.lastStop != nil {
+			slept = time.UnixMilli(int64(g.lastStop.At))
+		}
+		g.mu.Unlock()
+		g.tellTerminalsLater(awakeAgainText(slept, g.now()), "")
+	}
 	note(fmt.Sprintf("Ready in %.1fs", g.now().Sub(w.requestedAt).Seconds()))
 }
 

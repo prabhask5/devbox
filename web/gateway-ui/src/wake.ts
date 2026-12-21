@@ -89,6 +89,15 @@ export function readyHow(wake: Wake): string {
   return parts.join(", ");
 }
 
+/** A span as devbox says it everywhere: 40s, 1m 19s, 2h 03m. */
+export function spoken(ms: number): string {
+  const secs = Math.max(0, Math.floor(ms / 1000));
+  if (secs < 60) return `${String(secs)}s`;
+  const two = (n: number): string => String(n).padStart(2, "0");
+  if (secs < 3600) return `${String(Math.floor(secs / 60))}m ${two(secs % 60)}s`;
+  return `${String(Math.floor(secs / 3600))}h ${two(Math.floor(secs / 60) % 60)}m`;
+}
+
 /** A duration for display: one decimal below ten seconds, whole seconds from there. */
 export function seconds(ms: number): string {
   return ms < 10000 ? `${(ms / 1000).toFixed(1)}s` : `${String(Math.round(ms / 1000))}s`;

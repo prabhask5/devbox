@@ -18,6 +18,7 @@ pub mod elevate;
 mod gone;
 pub mod leftovers;
 pub mod maintain;
+pub mod notice;
 pub mod nudge;
 pub mod sleep;
 pub mod terminal;
@@ -284,15 +285,16 @@ enum Command {
         /// Keep the gateway's answer to a sleep the VM asked for, given on stdin
         #[arg(long, conflicts_with = "wait")]
         answer: bool,
-        /// Write the gateway's notice, given on stdin, on every terminal of this user in the VM:
-        /// the sleep's warning, that it was kept awake, that its memory is being saved (5AQ)
+        /// Have every shell of this user that waits at its prompt draw the gateway's notice,
+        /// given on stdin: the sleep's warning, that it was kept awake, that its memory is being
+        /// saved, that it is awake again
         #[arg(long, conflicts_with_all = ["wait", "answer"])]
         tell: bool,
         /// With --tell: the sleep's step at this moment, kept as `devbox busy --sleeping` keeps it
         #[arg(long, value_name = "STEP:MS[:EXPECT]", requires = "tell")]
         sleeping: Option<String>,
-        /// With --tell: the notice is the warning of an idle sleep in this many seconds, during
-        /// which a key in any terminal keeps the VM awake
+        /// With --tell: the notice is the warning of an idle sleep in this many seconds, counted
+        /// down where it is drawn, during which a key in any terminal keeps the VM awake
         #[arg(long, value_name = "SECONDS", requires = "tell")]
         warning: Option<u64>,
     },
@@ -335,8 +337,14 @@ enum OnOff {
 
 #[derive(Subcommand)]
 enum SessionCommand {
-    /// The variables of this terminal, for the shell to evaluate
+    /// The variables of this terminal and the hook that draws the gateway's notices, for the
+    /// shell to evaluate
     Env,
+    /// Has the shell that calls it draw its prompt again: the terminal a row taller, and back
+    Redraw {
+        /// The shell's process
+        shell: u32,
+    },
     /// An agent's hook: its JSON on standard input
     Hook {
         /// The agent: claude, codex or opencode
@@ -1505,10 +1513,13 @@ pub fn wait_while_saving(system: &dyn System, state_dir: &std::path::Path, stder
     let Some((took, expect)) = saving_now(system, state_dir) else {
         return;
     };
-    let left = expect.map_or(30, |expect| expect.saturating_sub(took) / 1000 + 1);
+    // The one estimate of a save, as the gateway says it on the terminals: how long it has left
+    // by the last one's length.
+    let left = expect.map_or(30, |expect| (expect.saturating_sub(took) / 1000).max(1));
     let _ = writeln!(
         stderr,
-        "devbox is saving its memory to sleep: this turn waits until it's awake again (about {left}s)"
+        "devbox is saving its memory, then sleeps (about {}): this turn waits until it's awake again",
+        devbox_core::ui::duration(std::time::Duration::from_secs(left))
     );
     let began = system.monotonic();
     let most = std::time::Duration::from_secs(devbox_core::agents::SAVE_WAIT_SECS - 30);
@@ -2358,7 +2369,13 @@ where
     // is `Command::input` (6Q of QA pass 6: only `session hook` got it, so the gateway's notice
     // for the terminals arrived empty and no terminal was ever told).
     let mut host = Host::new();
-    let limit = Cli::try_parse_from(&args).ok().and_then(|cli| cli.command.input());
+    let cli = Cli::try_parse_from(&args).ok();
+    if let Some(Command::Session { command: SessionCommand::Redraw { shell } }) =
+        cli.as_ref().map(|cli| &cli.command)
+    {
+        return notice::redraw(&devbox_sync::Options::from_env(&host).state_dir, *shell);
+    }
+    let limit = cli.and_then(|cli| cli.command.input());
     if let Some(limit) = limit.filter(|_| !std::io::stdin().is_terminal()) {
         use std::io::Read;
         let mut input = Vec::new();
@@ -2454,8 +2471,9 @@ fn session_hook(system: &dyn System, agent: &str, event: &str, stderr: &mut dyn 
     clean::hook(system, agent, event == "end", &input)
 }
 
-/// `devbox nudge --tell`: the gateway's notice on every terminal, after the sleep's step it
-/// came with is kept, so that an agent's hook that asks next sees the save under way.
+/// `devbox nudge --tell`: the gateway's notice, drawn by every shell at its prompt, after the
+/// sleep's step it came with is kept, so that an agent's hook that asks next sees the save under
+/// way.
 fn tell(
     system: &dyn System,
     (sleeping, warning): (Option<&str>, Option<u64>),
@@ -2465,8 +2483,9 @@ fn tell(
         keep_sleeping(system, sleeping);
     }
     // A warning holds until the gateway says anything else: it was kept awake, or it is saving.
-    nudge::warned(system, &devbox_sync::Options::from_env(system).state_dir, warning);
-    nudge::tell(system, &home(system), &system.stdin(), stdout)
+    let state_dir = devbox_sync::Options::from_env(system).state_dir;
+    nudge::warned(system, &state_dir, warning);
+    notice::tell(system, (&state_dir, &proc_dir(system)), &system.stdin(), warning, stdout)
 }
 
 /// `devbox nudge`: a poke, a wait for one (`--wait`), or the gateway's answer (`--answer`).
@@ -2480,13 +2499,34 @@ fn nudge_command(
     match (wait, answer) {
         (Some(seconds), _) => {
             let limit = std::time::Duration::from_secs(seconds);
-            nudge::wait(system, (&state_dir, &home(system)), limit, after, stdout)
+            nudge::wait(
+                system,
+                (&state_dir, &home(system), &proc_dir(system)),
+                limit,
+                after,
+                stdout,
+            )
         }
         (None, true) => nudge::answer(system, &state_dir, &system.stdin(), stderr),
         (None, false) => {
             nudge::poke(system, &state_dir);
             ExitCode::SUCCESS
         }
+    }
+}
+
+/// `devbox session …`, which a shell and the agents' hooks run.
+fn session(
+    system: &dyn System,
+    command: &SessionCommand,
+    stdout: &mut dyn Write,
+    stderr: &mut dyn Write,
+) -> ExitCode {
+    match command {
+        SessionCommand::Env => clean::env(system, stdout),
+        // The terminal it is typed on is not a `System`'s: `run` answers it on a real machine.
+        SessionCommand::Redraw { .. } => ExitCode::SUCCESS,
+        SessionCommand::Hook { agent, event } => session_hook(system, agent, event, stderr),
     }
 }
 
@@ -2539,10 +2579,7 @@ fn dispatch(
         Command::Nudge { wait, after, answer, .. } => {
             nudge_command(system, (wait, after.as_deref(), answer), stdout, stderr)
         }
-        Command::Session { command: SessionCommand::Env } => clean::env(system, stdout),
-        Command::Session { command: SessionCommand::Hook { agent, event } } => {
-            session_hook(system, &agent, &event, stderr)
-        }
+        Command::Session { command } => session(system, &command, stdout, stderr),
         Command::Agents { remove_broken_hooks: true } => {
             let removed = devbox_core::agents::remove_broken_hooks(system, &home(system));
             if removed.is_empty() {

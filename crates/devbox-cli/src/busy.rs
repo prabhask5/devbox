@@ -543,6 +543,32 @@ pub fn editor_terminals(system: &dyn System, proc: &Path) -> io::Result<BTreeMap
     Ok(terminals)
 }
 
+/// A shell that draws the gateway's notices (`crate::notice`), as the machine has it now.
+pub(crate) struct Shell {
+    /// When its process started, as `/proc/<pid>/stat` says it.
+    pub start: u64,
+    /// Whether it is in front of a pseudo-terminal: what is typed there goes to it.
+    pub front: bool,
+    /// Whether it runs under code-server: a terminal of the editor's.
+    pub editor: bool,
+}
+
+/// The process `pid`, as a shell that draws notices would be asked. `None` when it is gone.
+pub(crate) fn shell(system: &dyn System, proc: &Path, pid: u32) -> Option<Shell> {
+    let dir = proc.join(pid.to_string());
+    let stat = system.read(&dir.join("stat")).ok()?;
+    let process = parse_stat(&String::from_utf8_lossy(&stat))?;
+    if matches!(process.state, 'Z' | 'X') {
+        return None;
+    }
+    let cgroup = system.read(&dir.join("cgroup")).unwrap_or_default();
+    Some(Shell {
+        start: process.start,
+        front: pts_name(process.tty_nr).is_some() && i64::from(process.pgrp) == process.tpgid,
+        editor: String::from_utf8_lossy(&cgroup).contains("/code-server@"),
+    })
+}
+
 /// The processes of the machine by their id; one that ends while it is read is left out, and so
 /// are those that ended and the kernel's own.
 fn processes(system: &dyn System, proc: &Path) -> io::Result<BTreeMap<u32, Process>> {

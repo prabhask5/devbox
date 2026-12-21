@@ -379,9 +379,10 @@ test("a page that asks follows a sleep to the end and says who put it to sleep, 
   });
   const { then } = asOther({ askWake: true }, saving, false);
   expect(screen.getByRole("heading").textContent).toBe("Going to sleep…");
-  // 5AQ of QA pass 5: the save cannot be stopped, and the page says when it is back
-  expect(text(".sub")[0]).toMatch(
-    /^Saving its memory: this can't be stopped; back in about \d+s\. Press Wake it, or any key, to wake it as soon as the save ends\.$/,
+  // 5AQ of QA pass 5: the save cannot be stopped, and the page says so. It says how long the save
+  // has left, as every other place does, and never when it is "back": it is asleep then.
+  expect(text(".sub")[0]).toBe(
+    "Saving its memory, then it sleeps (about 50s): this can't be stopped. Press Wake it, or any key, to wake it as soon as the save ends.",
   );
   expect(then).toBe("none");
   // 5AL of QA pass 5: while this sleep goes on, the footer is this sleep's, never the one before
@@ -428,9 +429,7 @@ test("a click during the save is answered at once: waking as soon as the save en
       },
     });
   asOther({ askWake: true }, saving(), false);
-  expect(text(".sub")[0]).toMatch(
-    /^Saving its memory: this can't be stopped; back in about \d+s\./,
-  );
+  expect(text(".sub")[0]).toMatch(/^Saving its memory, then it sleeps \(about 50s\): /);
   cleanup();
   const clicked = asOther({ askWake: true }, saving("the boot screen's button"), false);
   expect(screen.getByRole("heading").textContent).toBe("Going to sleep…");

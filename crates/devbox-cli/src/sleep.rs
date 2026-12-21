@@ -66,8 +66,9 @@ pub fn run(
             return ExitCode::from(crate::EXIT_FAILED);
         }
     };
-    // Said first: whoever typed it in a Rex terminal is frozen with the rest.
-    let _ = writeln!(stdout, "This terminal freezes too; Rex reconnects after the wake.");
+    // Said first: what becomes of the terminal it was typed in.
+    let _ =
+        writeln!(stdout, "This terminal closes when the memory is saved; reconnect to wake it.");
     let mut listed = String::new();
     for program in &found.programs {
         if let (Some(busy::AgentState::Waiting), false) = (program.state, program.keeps_awake) {
@@ -166,16 +167,16 @@ fn join(
         zone.clock(sleep.began),
         sleep.says
     );
-    let freezes =
-        "Asleep once its memory is saved: this terminal freezes then, and goes on after the wake.";
     let mut step = sleep.step.clone();
-    if step == "saving" {
-        let _ = writeln!(stdout, "{freezes}");
-    }
-    let task = devbox_core::ui::current().task("Going to sleep").explain(
+    let mut task = Some(devbox_core::ui::current().task("Going to sleep").explain(
         "The gateway runs the maintenance when it is due, looks at what runs, then saves the VM's memory",
-    );
-    task.say(&sleep.says);
+    ));
+    if let Some(task) = &task {
+        task.say(&sleep.says);
+    }
+    if step == "saving" {
+        saving_begins(&mut task, stdout);
+    }
     let look = std::time::Duration::from_millis(200);
     let mut last_look = system.now();
     let mut followed = std::time::Duration::ZERO;
@@ -187,7 +188,9 @@ fn join(
         last_look = now;
         // Back from the freeze: the clock, set again at the wake, moved on by the time asleep.
         if gap > look + std::time::Duration::from_secs(30) {
-            task.done(Some("asleep, and awake again"));
+            if let Some(task) = task.take() {
+                task.done(Some("asleep, and awake again"));
+            }
             let _ = writeln!(
                 stdout,
                 "Awake again: it slept for {}.",
@@ -197,7 +200,9 @@ fn join(
         }
         let Some(now) = crate::under_way(system, state_dir).filter(|_| followed < FOLLOW_MAX)
         else {
-            task.fail("not asleep");
+            if let Some(task) = task.take() {
+                task.fail("not asleep");
+            }
             let _ = writeln!(
                 stdout,
                 "The sleep ended and the devbox is awake: `devbox status --why` says what kept it awake."
@@ -207,19 +212,35 @@ fn join(
         if now.step != step {
             let _ = writeln!(stdout, "Now: {}.", now.says);
             if now.step == "saving" {
-                let _ = writeln!(stdout, "{freezes}");
+                saving_begins(&mut task, stdout);
             }
             step.clone_from(&now.step);
         }
-        task.say(&now.says);
+        if let Some(task) = &task {
+            task.say(&now.says);
+        }
     }
+}
+
+/// What `devbox sleep` says as the memory begins to be saved, wherever it follows the sleep from:
+/// what becomes of this terminal, in the one sentence every place has. It is its last word: the
+/// connection drops when the save is done, at a moment nothing in the VM sees coming, so the
+/// live line ends here, with a line of its own, and whatever the terminal's program prints when
+/// the connection closes is not glued onto a line still being drawn (7C of QA pass 7).
+fn saving_begins(task: &mut Option<devbox_core::ui::Task>, stdout: &mut dyn Write) {
+    let _ = writeln!(
+        stdout,
+        "Asleep once its memory is saved: this terminal closes then; reconnect to wake it."
+    );
+    drop(task.take());
+    devbox_core::ui::current().note(devbox_core::ui::Tone::Good, "asleep: reconnect to wake it");
 }
 
 /// Follows the gateway's answers to the request made at `at` until the VM freezes: what it said,
 /// then each step with its time, as `moi devbox sleep` shows on the host (4AE of QA pass 4: it
 /// waited in silence, and the owner took it for hung). Once the memory is being saved, it says
-/// that this connection closes when the save is done. The request is removed once answered: it
-/// is for this time awake, never the next.
+/// that this terminal closes when the save is done ([`saving_begins`]). The request is removed
+/// once answered: it is for this time awake, never the next.
 fn follow(system: &dyn System, state_dir: &Path, at: i64, stdout: &mut dyn Write) -> ExitCode {
     let began = system.monotonic();
     let mut said = String::new();
@@ -243,10 +264,7 @@ fn follow(system: &dyn System, state_dir: &Path, at: i64, stdout: &mut dyn Write
             if answer.text != said {
                 let _ = writeln!(stdout, "{}", answer.text);
                 if answer.step.as_deref() == Some("saving") {
-                    let _ = writeln!(
-                        stdout,
-                        "Asleep once its memory is saved: this connection closes then, and the devbox wakes when you connect again."
-                    );
+                    saving_begins(&mut task, stdout);
                     saving = true;
                 }
                 said.clone_from(&answer.text);
@@ -254,6 +272,8 @@ fn follow(system: &dyn System, state_dir: &Path, at: i64, stdout: &mut dyn Write
             }
         }
         match &seen {
+            // The live line ended when the save began: its last line is said.
+            Some(_) if saving => {}
             Some((answer, read_at)) => {
                 let task = task.get_or_insert_with(|| {
                     devbox_core::ui::current()

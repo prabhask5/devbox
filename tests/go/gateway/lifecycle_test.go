@@ -702,7 +702,7 @@ func TestAWarningSaysHowManyTerminalsItReached(t *testing.T) {
 	for name, c := range map[string]struct{ tellSays, want string }{
 		"two terminals":          {`{"told":2,"v":1}` + "\n", "warned 2 terminals and the page: " + warning},
 		"one terminal":           {`{"told":1,"v":1}` + "\n", "warned 1 terminal and the page: " + warning},
-		"no terminal open":       {`{"told":0,"v":1}` + "\n", "warned the page only: no terminal is open in the VM: " + warning},
+		"no shell at its prompt": {`{"told":0,"v":1}` + "\n", "warned the page only: no terminal in the VM has a shell at its prompt: " + warning},
 		"a VM that does not say": {"", "warned the page only: the VM did not say that it told its terminals: " + warning},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -800,7 +800,7 @@ func TestAClickDuringTheSaveIsAnsweredAtOnceAndWakesWhenTheSaveEnds(t *testing.T
 	r := reach(t, gateway.LifeSaving, "")
 	// The terminals hear it before they drop: the gateway asks Incus to stop only after it said so.
 	eventually(t, "the terminals to be told of the save", func() bool {
-		return strings.Contains(r.told.String(), "devbox is saving its memory to sleep: this can't be stopped; back in about ")
+		return strings.Contains(r.told.String(), "devbox is saving its memory, then sleeps (about 30s): this terminal closes then; reconnect to wake it")
 	})
 	if asked := r.stopsWhenTold.Load(); asked != 1 {
 		t.Errorf("Incus had been asked %d things when the terminals were told", asked-1)
@@ -825,5 +825,96 @@ func TestAClickDuringTheSaveIsAnsweredAtOnceAndWakesWhenTheSaveEnds(t *testing.T
 	}
 	if wake := r.h.wakeDone(); !wake.Done || wake.Cause != "the boot screen's button" {
 		t.Errorf("the wake: %+v", wake)
+	}
+}
+
+// 7.8 of QA pass 7: `moi devbox sleep --yes` while Claude ran a tool said, rightly, that its turn
+// waits and goes on after the wake, and it did; but the history said "cut  cut mid-turn by the
+// sleep", and so did the line on the terminals. Nothing stops an agent at work when a forced
+// sleep saves the memory: it is frozen with the VM. The history, the shells' line and the
+// status say that, in the same words, and nothing says "cut".
+func TestAnAgentAtWorkWhenAForcedSleepSavesIsFrozenAndNeverCalledCut(t *testing.T) {
+	h := start(t, withFakeClock())
+	working := busyWith(programJSON("8-8", "claude", "pts/5", `,"agent":true,"quiet_secs":3,"state":"working","doing":"sleep 60","keeps_awake":true`))
+	var told syncBuffer
+	h.vm.sshd.Program(".local/bin/devbox", func(args []string, stdin io.Reader, stdout, _ io.Writer) uint32 {
+		switch {
+		case args[0] == "busy":
+			_, _ = io.WriteString(stdout, working)
+		case args[0] == "nudge" && slices.Contains(args, "--tell"):
+			_, _ = io.Copy(&told, stdin)
+			_, _ = io.WriteString(stdout, `{"told":1,"v":1}`+"\n")
+		case args[0] == "nudge":
+			return 2
+		case args[0] == "maintain":
+			_, _ = io.WriteString(stdout, `{"due":false,"last":0,"ran":false,"v":1}`+"\n")
+		}
+		return 0
+	})
+	h.awake()
+	eventually(t, "the agent found at work", func() bool {
+		return hasDecision(h.decisions(), gateway.DecisionCheck, "keeps the VM awake")
+	})
+	request := gateway.SleepRequest{V: 1, At: h.now().UnixMilli(), Force: true, By: "devbox sleep (a test)"}
+	data, _ := json.Marshal(request)
+	h.writeFile(filepath.Join(h.configDir, gateway.SleepRequestFile), string(data), 0o644)
+	eventually(t, "the VM asleep", h.asleep)
+
+	const frozen = "claude on pts/5 was at work: frozen with the VM, goes on after the wake"
+	decisions := h.decisions()
+	if !hasDecision(decisions, gateway.DecisionFrozen, frozen) || gateway.DecisionFrozen != "frozen" {
+		t.Errorf("the history has no %q %q: %+v", gateway.DecisionFrozen, frozen, decisions)
+	}
+	if want := "devbox is saving its memory, then sleeps (about 30s): this terminal closes then; reconnect to wake it; " + frozen + "\n"; told.String() != want {
+		t.Errorf("the shells were told\n%q, want\n%q", told.String(), want)
+	}
+	status, _ := json.Marshal(h.status())
+	written, _ := os.ReadFile(filepath.Join(h.stateDir, "decisions.json"))
+	for surface, said := range map[string]string{
+		"the history":        fmt.Sprintf("%+v", decisions),
+		"the history's file": string(written),
+		"the shells' line":   told.String(),
+		"the status":         string(status),
+		"the journal":        h.logs.String(),
+	} {
+		if regexp.MustCompile(`(?i)\bcut\b`).MatchString(said) {
+			t.Errorf("%s says cut:\n%s", surface, said)
+		}
+	}
+}
+
+// 7.8: a history kept by a gateway from before says "cut" of agents that were frozen and went
+// on. It is read as what happened, so `devbox status --why` never says "cut" again.
+func TestAHistoryThatSaysCutIsReadAsFrozen(t *testing.T) {
+	at := time.Now().Add(-time.Minute).UnixMilli()
+	old := fmt.Sprintf(`[
+ {"at": %d, "kind": "sleep", "text": "going to sleep: put to sleep by you"},
+ {"at": %d, "kind": "cut", "text": "cut mid-turn by the sleep: claude on pts/5, codex on pts/2"}
+]`, at, at+2000)
+	h := start(t, withDecisions(old))
+	decisions := h.decisions()
+	if !hasDecision(decisions, "frozen", "claude on pts/5, codex on pts/2 were at work: frozen with the VM, go on after the wake") {
+		t.Errorf("the history: %+v", decisions)
+	}
+	for _, decision := range decisions {
+		if decision.Kind == "cut" || strings.Contains(decision.Text, "cut") {
+			t.Errorf("the history still says cut: %+v", decision)
+		}
+	}
+}
+
+// 7C of QA pass 7: after the wake the save's line was still the last word on every terminal, as
+// if it were still true. The shells that are there again (a wake from saved memory) are told
+// that the devbox is awake again, and from when to when it slept.
+func TestAfterAWakeFromSavedMemoryTheShellsAreToldItIsAwakeAgain(t *testing.T) {
+	r := reach(t, gateway.LifeSaving, "")
+	eventually(t, "the VM asleep", r.h.asleep)
+	r.h.clock.Advance(8 * time.Minute)
+	r.click()
+	eventually(t, "the shells to be told it is awake again", func() bool {
+		return regexp.MustCompile(`✓ devbox is awake again \(asleep \d\d:\d\d–\d\d:\d\d [A-Z]+\)\n`).MatchString(r.told.String())
+	})
+	if said := strings.Count(r.told.String(), "awake again"); said != 1 {
+		t.Errorf("told %d times:\n%s", said, r.told.String())
 	}
 }
