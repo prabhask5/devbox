@@ -251,10 +251,14 @@ fn worktrees(system: &dyn System, home: &Path, asked: &Asked, stdout: &mut dyn W
     ExitCode::SUCCESS
 }
 
-/// `devbox session env`: the shell's variables, from `~/.bashrc`.
+/// `devbox session env`, from `~/.bashrc`: a Rex terminal's variables, and for every shell the
+/// hook with which it draws the gateway's notices itself (`crate::notice`).
 pub fn env(system: &dyn System, stdout: &mut dyn Write) -> ExitCode {
     let cwd = system.env("PWD").unwrap_or_default();
-    let _ = write!(stdout, "{}", sessions::env_lines(system, &home(system), &cwd));
+    let home = home(system);
+    let _ = write!(stdout, "{}", sessions::env_lines(system, &home, &cwd));
+    let state_dir = devbox_sync::Options::from_env(system).state_dir;
+    let _ = write!(stdout, "{}", crate::notice::hook(&state_dir, &home.join(".local/bin/devbox")));
     ExitCode::SUCCESS
 }
 

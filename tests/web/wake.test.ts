@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
 import type { Wake } from "@devbox/gateway-ui/status.ts";
-import { progress, seconds } from "@devbox/gateway-ui/wake.ts";
+import { progress, seconds, spoken } from "@devbox/gateway-ui/wake.ts";
 
 const T0 = 1_760_000_000_000;
 
@@ -130,4 +130,20 @@ test("a wake that waits for maintenance has no estimate for it", () => {
   );
   expect(p.remainingMs).toBe(6000 + 1000 + 8000);
   expect(p.overrun).toBe(false); // nothing to overrun
+});
+
+// One format for a save's time, the gateway's and the command line's: the page said "113s"
+// where a terminal said "1m 53s" of the same save.
+test("a span is said as the gateway and the command line say it", () => {
+  expect([0, 999, 40000, 59999, 60000, 79000, 113000, 3600000, 7380000].map(spoken)).toEqual([
+    "0s",
+    "0s",
+    "40s",
+    "59s",
+    "1m 00s",
+    "1m 19s",
+    "1m 53s",
+    "1h 00m",
+    "2h 03m",
+  ]);
 });

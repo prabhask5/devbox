@@ -1026,7 +1026,7 @@ fn a_day_awake_without_a_sync_that_succeeded_is_a_problem_the_gateway_is_told() 
     assert!(json(&system).get("problems").is_none());
 }
 
-/// `devbox sleep` in the VM: it says first that this terminal freezes too, stops for what keeps
+/// `devbox sleep` in the VM: it says first what becomes of this terminal, stops for what keeps
 /// the VM awake (`--if-idle`; nobody to answer is "not now"), and with `--yes` hands the request
 /// to the gateway in `devbox busy --json`, pokes the gateway (`devbox nudge`), and prints its
 /// answer; a gateway that does not answer in 10 s reads it at its next look.
@@ -1048,7 +1048,7 @@ fn devbox_sleep_in_the_vm_asks_the_gateway_through_busy() {
         );
         (code, String::from_utf8(out).unwrap(), String::from_utf8(err).unwrap())
     };
-    let freezes = "This terminal freezes too; Rex reconnects after the wake.\n";
+    let freezes = "This terminal closes when the memory is saved; reconnect to wake it.\n";
     let (code, out, err) = sleep(&["--if-idle"]);
     assert_eq!((code, err.as_str()), (ExitCode::from(1), ""), "{out}");
     assert!(out.starts_with(freezes), "{out}");
@@ -1086,7 +1086,7 @@ fn devbox_sleep_in_the_vm_asks_the_gateway_through_busy() {
         if n == 0 {
             let request = request.expect("the request is there until it is answered");
             let at = serde_json::from_str::<serde_json::Value>(&request).unwrap()["at"].clone();
-            let answer = serde_json::json!({"at": at, "text": "The gateway began the sleep at 16:40 EST: its maintenance first when it is due, then its memory is saved, and this terminal freezes.", "began": true, "step": "maintenance", "step_began": 1000, "now": 1000});
+            let answer = serde_json::json!({"at": at, "text": "The gateway began the sleep at 16:40 EST: its maintenance first when it is due, then its memory is saved, and this terminal closes.", "began": true, "step": "maintenance", "step_began": 1000, "now": 1000});
             system.put(&answer_file, format!("{answer}\n"));
         } else if n == 5 {
             let mut answer: serde_json::Value = serde_json::from_str(&system.text(&answer_file).unwrap()).unwrap();
@@ -1105,7 +1105,7 @@ fn devbox_sleep_in_the_vm_asks_the_gateway_through_busy() {
         "{out}{err}{:?}",
         system.text(&format!("{state}/gateway-answer.json"))
     );
-    assert!(out.contains("\nThe gateway began the sleep at 16:40 EST: its maintenance first when it is due, then its memory is saved, and this terminal freezes.\nSaving its memory now: saving its memory, 0s of about 1m 30s.\nAsleep once its memory is saved: this connection closes then, and the devbox wakes when you connect again.\n"), "{out}");
+    assert!(out.contains("\nThe gateway began the sleep at 16:40 EST: its maintenance first when it is due, then its memory is saved, and this terminal closes.\nSaving its memory now: saving its memory, 0s of about 1m 30s.\nAsleep once its memory is saved: this terminal closes then; reconnect to wake it.\n"), "{out}");
     assert!(
         out.ends_with("Awake again: it slept for 1h 0m.\n")
             || out.contains("\nAwake again: it slept for 1h"),
@@ -1764,7 +1764,7 @@ fn an_agents_hook_waits_while_the_memory_is_saved_and_goes_on_after_the_wake() {
     let (code, ..) = devbox(
         &system,
         &["devbox", "nudge", "--tell", "--sleeping", "saving:0:90000"],
-        "devbox is saving its memory to sleep: this can't be stopped; back in about 100s\n",
+        "devbox is saving its memory, then sleeps (about 1m 30s): this terminal closes then; reconnect to wake it\n",
     );
     assert_eq!(code, ExitCode::SUCCESS);
     // The VM freezes and is restored; five seconds of its own time later the wake's first look
@@ -1795,7 +1795,7 @@ fn an_agents_hook_waits_while_the_memory_is_saved_and_goes_on_after_the_wake() {
     assert_eq!(out, "", "a hook's output is the agent's context");
     assert_eq!(
         err,
-        "devbox is saving its memory to sleep: this turn waits until it's awake again (about 91s)\n"
+        "devbox is saving its memory, then sleeps (about 1m 30s): this turn waits until it's awake again\n"
     );
     assert_eq!(waited.load(Ordering::SeqCst), 5, "it went on as soon as the VM was awake again");
     assert_eq!(system.now(), UNIX_EPOCH + Duration::from_secs(NOW + 5));
@@ -1815,41 +1815,178 @@ fn an_agents_hook_waits_while_the_memory_is_saved_and_goes_on_after_the_wake() {
     );
 }
 
-/// 5AQ: the gateway's notices (the sleep's warning, that it was kept awake, that the memory is
-/// being saved) reach every terminal of the user in the VM, Rex's and `ssh devbox`'s alike, as
-/// one plain line: `devbox nudge --tell` writes it on each pty the user owns, and on no other.
+/// A shell that draws notices, as its hook writes it down: the process and when it started.
+fn draws(system: &FakeSystem, pid: u32) {
+    system.put(&format!("{HOME}/.local/state/devbox/shells/{pid}"), "100 -\n");
+}
+
+/// 7C of QA pass 7: the gateway's notices were written into every pseudo-terminal the user owns,
+/// whatever ran in it: over Claude Code's input box, into the editor's terminal panel, and after
+/// a shell's prompt. Nothing is written into a terminal now. `devbox nudge --tell` writes the
+/// notice down and signals the shells that draw notices and are in front of their terminal, and
+/// no other process: not a shell with a program in front of it, not one of the editor's, not
+/// what has a shell's old process id. It counts the shells that say they drew it.
 #[test]
-fn a_notice_is_written_on_every_terminal_of_the_user_and_no_other() {
+fn a_notice_goes_to_the_shells_at_their_prompt_and_is_written_into_no_terminal() {
+    const NOW: u64 = 1_790_000_000;
     let system = vm();
-    system.create_dir_all(Path::new(HOME), 0o755).unwrap();
-    system.set_owner(Path::new(HOME), 1000, 1000).unwrap();
-    for (pty, uid) in [("0", 1000), ("3", 1000), ("5", 0)] {
-        system.put(&format!("/dev/pts/{pty}"), "");
-        system.set_owner(Path::new(&format!("/dev/pts/{pty}")), uid, 5).unwrap();
+    system.set_now(UNIX_EPOCH + Duration::from_secs(NOW));
+    let state = format!("{HOME}/.local/state/devbox");
+    // pts/0: a shell at its prompt. pts/3: claude in front of its shell. pts/4: a shell at its
+    // prompt in the editor. pts/6: a shell at its prompt that draws, and one that does not.
+    terminal(&system, 0, 1000, None);
+    terminal(&system, 3, 1100, Some((1150, "claude")));
+    terminal(&system, 4, 1200, None);
+    system.put(
+        "/proc/1200/cgroup",
+        "0::/system.slice/system-code\\x2dserver.slice/code-server@dev.service\n",
+    );
+    terminal(&system, 6, 1300, None);
+    terminal(&system, 7, 1400, None);
+    for pid in [1000, 1100, 1200, 1300] {
+        draws(&system, pid);
     }
-    system.put("/dev/pts/ptmx", "");
-    system.set_owner(Path::new("/dev/pts/ptmx"), 1000, 5).unwrap();
+    // A shell that is gone, and one whose process id is another program's by now.
+    draws(&system, 1500);
+    process(&system, 1600, "vim", 1600, pts(8), 1600);
+    system.put(&format!("{state}/shells/1600"), "55 -\n");
+    for pty in ["0", "3", "4", "6", "7", "8"] {
+        system.put(&format!("/dev/pts/{pty}"), "");
+    }
+    // Only the two shells at their prompt outside the editor are signalled, and they say nothing.
+    system.program("kill", |command| {
+        assert_eq!(command.args, ["-WINCH", "1000", "1300"], "{command:?}");
+        Some(Output { code: Some(0), ..Output::default() })
+    });
     let warning = "devbox goes to sleep in 60s (idle 5m): press any key to keep it awake";
     // What the gateway sends is text: nothing in it moves a cursor or sets a title.
+    let said = format!("{warning}\x1b]0;x\x07\x1b[2J\n");
     let (code, out, err) =
-        devbox(&system, &["devbox", "nudge", "--tell"], &format!("{warning}\x1b]0;x\x07\x1b[2J\n"));
+        devbox(&system, &["devbox", "nudge", "--tell", "--warning", "60"], &said);
     assert_eq!((code, err.as_str()), (ExitCode::SUCCESS, ""));
-    assert_eq!(out, "{\"told\":2,\"v\":1}\n");
-    let said = format!("\r\n\x1b[1m{warning}]0;x[2J\x1b[0m\r\n");
-    for pty in ["0", "3"] {
-        let on = String::from_utf8(system.read(Path::new(&format!("/dev/pts/{pty}"))).unwrap());
-        assert_eq!(on.unwrap(), said, "pts/{pty}");
+    assert_eq!(out, "{\"told\":0,\"v\":1}\n", "no shell said that it drew it");
+    let notice = system.text(&format!("{state}/notice")).expect("the notice is written down");
+    let (header, rest) = notice.split_once('\n').unwrap();
+    let fields: Vec<&str> = header.split('\t').collect();
+    let columns = (warning.len() + "]0;x[2J".len()).to_string();
+    assert_eq!(fields[1..], ["60", "warning", &(NOW + 90).to_string(), &columns], "{header}");
+    assert_eq!(rest, format!("{warning}]0;x[2J\nend\n"));
+    // Nothing was written into any terminal.
+    for pty in ["0", "3", "4", "6", "7", "8"] {
+        assert_eq!(system.text(&format!("/dev/pts/{pty}")).as_deref(), Some(""), "pts/{pty}");
     }
-    for other in ["5", "ptmx"] {
-        assert_eq!(
-            system.read(Path::new(&format!("/dev/pts/{other}"))).unwrap(),
-            b"",
-            "pts/{other}"
-        );
+    // What is not a shell of ours any more is forgotten.
+    for gone in ["1500", "1600"] {
+        assert_eq!(system.text(&format!("{state}/shells/{gone}")), None, "shells/{gone}");
     }
-    // Nothing to say is nothing written.
+
+    // A shell that drew the notice before has not drawn the next one: it is not counted for it.
+    system.put(&format!("{state}/shells/1000"), format!("100 {}\n", fields[0]));
+    let (_, out, _) = devbox(&system, &["devbox", "nudge", "--tell"], "devbox was kept awake: x");
+    assert_eq!(out, "{\"told\":0,\"v\":1}\n", "the notice before is not this one");
+    let kept = system.text(&format!("{state}/notice")).unwrap();
+    assert!(
+        kept.contains("\t0\tline\t") && kept.ends_with("\ndevbox was kept awake: x\nend\n"),
+        "{kept}"
+    );
+
+    // Nothing to say is nothing written, and nobody is signalled.
+    system.program("kill", |command| panic!("signalled for nothing: {command:?}"));
     let (_, out, _) = devbox(&system, &["devbox", "nudge", "--tell"], "\n");
     assert_eq!(out, "{\"told\":0,\"v\":1}\n");
+    assert_eq!(system.text(&format!("{state}/notice")), Some(kept));
+}
+
+/// The count is the shells that drew the notice: a shell that answers the signal by saying so
+/// (as the hook does, in its file) is counted as soon as it has.
+#[test]
+fn the_shells_that_say_they_drew_a_notice_are_counted() {
+    let system = vm();
+    let state = format!("{HOME}/.local/state/devbox");
+    terminal(&system, 0, 1000, None);
+    terminal(&system, 6, 1300, None);
+    draws(&system, 1000);
+    draws(&system, 1300);
+    let signals = std::sync::Arc::new(std::sync::Mutex::new(Vec::<Vec<String>>::new()));
+    {
+        let signals = std::sync::Arc::clone(&signals);
+        system.program("kill", move |command| {
+            signals.lock().unwrap().push(command.args.clone());
+            Some(Output { code: Some(0), ..Output::default() })
+        });
+    }
+    // pts/0's shell draws at the first signal; pts/6's only when it is signalled again.
+    {
+        let (state, signals) = (state.clone(), std::sync::Arc::clone(&signals));
+        system.meanwhile(move |system| {
+            let Some(notice) = system.text(&format!("{state}/notice")) else { return };
+            let id = notice.split('\t').next().unwrap().to_owned();
+            let sent = signals.lock().unwrap().len();
+            if sent >= 1 {
+                system.put(&format!("{state}/shells/1000"), format!("100 {id}\n"));
+            }
+            if sent >= 2 {
+                system.put(&format!("{state}/shells/1300"), format!("100 {id}\n"));
+            }
+        });
+    }
+    let began = system.now();
+    let (code, out, err) =
+        devbox(&system, &["devbox", "nudge", "--tell"], "devbox was kept awake: x\n");
+    assert_eq!((code, err.as_str()), (ExitCode::SUCCESS, ""));
+    assert_eq!(out, "{\"told\":2,\"v\":1}\n");
+    let signals = signals.lock().unwrap().clone();
+    assert_eq!(signals, [vec!["-WINCH", "1000", "1300"], vec!["-WINCH", "1300"]], "{signals:?}");
+    assert!(
+        system.now().duration_since(began).unwrap() < Duration::from_secs(1),
+        "never waited for"
+    );
+}
+
+/// A warning's seconds are counted down where the line is: while the gateway's wait runs in the
+/// VM, the notice is written again when its second has changed, with the same id, and the shells
+/// at their prompt are signalled; whatever the gateway says next ends the countdown.
+#[test]
+fn a_warnings_seconds_are_counted_down_by_the_gateways_wait() {
+    const NOW: u64 = 1_790_000_000;
+    let system = vm();
+    system.set_now(UNIX_EPOCH + Duration::from_secs(NOW));
+    let state = format!("{HOME}/.local/state/devbox");
+    terminal(&system, 0, 1000, None);
+    draws(&system, 1000);
+    system.program("kill", |_| Some(Output { code: Some(0), ..Output::default() }));
+    let warning = "devbox goes to sleep in 60s (idle 5m): press any key to keep it awake";
+    let (code, ..) = devbox(&system, &["devbox", "nudge", "--tell", "--warning", "60"], warning);
+    assert_eq!(code, ExitCode::SUCCESS);
+    let first = system.text(&format!("{state}/notice")).unwrap();
+    let id = first.split('\t').next().unwrap().to_owned();
+    let at = system.now().duration_since(UNIX_EPOCH).unwrap().as_secs();
+
+    let (_, out, _) = devbox(&system, &["devbox", "nudge", "--wait", "3"], "");
+    assert_eq!(out, "quiet\n");
+    let left = 60 - (system.now().duration_since(UNIX_EPOCH).unwrap().as_secs() - NOW);
+    assert!(left < 60 - (at - NOW), "the wait took time: {left}");
+    let counted = system.text(&format!("{state}/notice")).unwrap();
+    let line = format!("devbox goes to sleep in {left}s (idle 5m): press any key to keep it awake");
+    assert_eq!(
+        counted,
+        format!("{id}\t{left}\twarning\t{}\t{}\n{line}\nend\n", NOW + 90, line.chars().count()),
+        "the same notice, with the seconds left"
+    );
+    assert!(
+        system.ran().iter().filter(|c| c.program == "kill" && c.args == ["-WINCH", "1000"]).count()
+            >= 3,
+        "the shell is signalled at each second: {:?}",
+        system.ran()
+    );
+
+    // Kept awake: the countdown is over, and a wait after it writes nothing.
+    let (code, ..) = devbox(&system, &["devbox", "nudge", "--tell"], "devbox was kept awake: x");
+    assert_eq!(code, ExitCode::SUCCESS);
+    let kept = system.text(&format!("{state}/notice")).unwrap();
+    let (_, out, _) = devbox(&system, &["devbox", "nudge", "--wait", "3"], "");
+    assert_eq!(out, "quiet\n");
+    assert_eq!(system.text(&format!("{state}/notice")), Some(kept));
 }
 
 /// 6Q of QA pass 6: the space bar in a Rex tab during the warning was counted only at the
@@ -2035,7 +2172,7 @@ fn devbox_sleep_during_a_sleep_asks_nothing_and_follows_the_one_under_way() {
         out,
         format!(
             "A sleep is under way since {since} (asked from pts/1): saving its memory, 12s of about 1m 30s.\n\
-             Asleep once its memory is saved: this terminal freezes then, and goes on after the wake.\n\
+             Asleep once its memory is saved: this terminal closes then; reconnect to wake it.\n\
              Awake again: it slept for 1h 00m.\n"
         )
     );

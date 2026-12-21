@@ -1,5 +1,5 @@
 import type { GatewayStatus, SyncState, Wake } from "./status.ts";
-import { estimateOf, phasesOf, progress, readyHow, seconds, waitedMs } from "./wake.ts";
+import { estimateOf, phasesOf, progress, readyHow, seconds, spoken, waitedMs } from "./wake.ts";
 
 /** What the gateway tells the page about the request it answered with the boot screen. */
 export interface Boot {
@@ -76,28 +76,30 @@ function sleepStep(status: GatewayStatus, now: number): string {
       return `Its maintenance first (${took}), then its memory is saved.`;
     case "looking":
       return "A last look at what runs, then its memory is saved.";
-    case "saving":
+    case "saving": {
+      // A save's spans as every other place says them.
+      const saved = spoken(Math.max(0, now - sleeping.stepBegan));
       return sleeping.expectMs !== undefined
-        ? `Saving its memory: ${took} of about ${seconds(sleeping.expectMs)}.`
-        : `Saving its memory: ${took}.`;
+        ? `Saving its memory: ${saved} of about ${spoken(sleeping.expectMs)}.`
+        : `Saving its memory: ${saved}.`;
+    }
   }
 }
 
 /**
- * The save, which cannot be stopped (5AQ of QA pass 5): when it is back if it wakes as soon as the
- * save ends, or, once that was asked, at once "waking as soon as the save ends" (5AK: a click
- * during the save showed nothing for its whole length).
+ * The save, which cannot be stopped (5AQ of QA pass 5): that it sleeps then, with the one
+ * estimate of a save every place gives (how long it has left by the last one's length), or, once
+ * a wake was asked, at once "waking as soon as the save ends" (5AK: a click during the save
+ * showed nothing for its whole length).
  */
 function savingSays(status: GatewayStatus, now: number, asked = false): string | undefined {
   const sleeping = status.sleeping;
   if (sleeping?.step !== "saving") return undefined;
   const took = Math.max(0, now - sleeping.stepBegan);
   const left = sleeping.expectMs !== undefined ? Math.max(0, sleeping.expectMs - took) : 30000;
-  if (asked || sleeping.wakesAfter)
-    return `Waking as soon as the save ends (about ${seconds(Math.max(1000, left))}).`;
-  const phases = status.typical.restore.phases;
-  const back = left + phases.start + phases.code;
-  return `Saving its memory: this can't be stopped; back in about ${seconds(Math.max(1000, back))}. Press Wake it, or any key, to wake it as soon as the save ends.`;
+  const about = spoken(Math.max(1000, left));
+  if (asked || sleeping.wakesAfter) return `Waking as soon as the save ends (about ${about}).`;
+  return `Saving its memory, then it sleeps (about ${about}): this can't be stopped. Press Wake it, or any key, to wake it as soon as the save ends.`;
 }
 
 /** Who put it to sleep and when: "put to sleep by you at 20:35 EST". */

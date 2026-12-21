@@ -50,10 +50,12 @@ fn wait_for(file: &Path, text: &str, limit: Duration) -> String {
 /// 6Q of QA pass 6: the gateway logged "warned every terminal and the page" at every warning, and
 /// no terminal ever showed the line; `echo test | devbox nudge --tell` printed `{"told":0,"v":1}`
 /// with six terminals open. The program read its standard input for `session hook` alone, so the
-/// notice was empty. Here the gateway's notice is piped into the built program while a real
-/// pseudo-terminal of this user is open (`script` makes one and keeps what is written on it).
+/// notice was empty. Here the gateway's notice is piped into the built program, which keeps it
+/// for the shells to draw. A real pseudo-terminal of this user is open meanwhile (`script` makes
+/// one and keeps what is written on it), with a program in front that is no shell at its prompt:
+/// nothing is written on it (7C of QA pass 7: the notice was written into every terminal).
 #[test]
-fn a_notice_piped_into_the_program_is_written_on_an_open_terminal() {
+fn a_notice_piped_into_the_program_is_kept_for_the_shells_and_written_on_no_terminal() {
     let home = home("tell");
     let shown = home.join("shown");
     let mut terminal = Command::new("script")
@@ -67,18 +69,20 @@ fn a_notice_piped_into_the_program_is_written_on_an_open_terminal() {
     let opened = wait_for(&shown, "/dev/pts/", Duration::from_secs(10));
     assert!(opened.contains("/dev/pts/"), "no terminal was opened: {opened}");
 
-    // It is written on every terminal of whoever runs the tests: it says what it is.
-    let notice = format!("devbox's tests: a notice for every terminal ({})", std::process::id());
+    let notice = format!("devbox's tests: a notice for the shells ({})", std::process::id());
     let (code, out, err) = devbox(&home, &["nudge", "--tell"], &format!("{notice}\n"));
-    let on_terminal = wait_for(&shown, &notice, Duration::from_secs(5));
+    let kept = std::fs::read_to_string(home.join(".local/state/devbox/notice"));
+    std::thread::sleep(Duration::from_millis(300));
+    let on_terminal = std::fs::read_to_string(&shown).unwrap_or_default();
     let _ = terminal.kill();
     let _ = terminal.wait();
     let _ = std::fs::remove_dir_all(&home);
 
     assert_eq!((code, err.as_str()), (Some(0), ""));
-    let told: serde_json::Value = serde_json::from_str(&out).expect(&out);
-    assert!(told["told"].as_u64() >= Some(1), "no terminal was told: {out}");
-    assert!(on_terminal.contains(&notice), "the terminal shows: {on_terminal:?}");
+    assert_eq!(out, "{\"told\":0,\"v\":1}\n", "no shell draws notices in this home");
+    let kept = kept.expect("the notice is kept");
+    assert!(kept.ends_with(&format!("\n{notice}\nend\n")), "{kept}");
+    assert!(!on_terminal.contains("notice"), "the terminal shows: {on_terminal:?}");
 }
 
 /// The gateway's answer to a sleep the VM asked for comes the same way, `devbox nudge --answer`
@@ -120,7 +124,7 @@ fn a_key_in_a_real_terminal_during_the_warning_answers_the_gateways_wait() {
     assert!(opened.contains("/dev/pts/"), "no terminal was opened: {opened}");
     std::thread::sleep(Duration::from_secs(9));
 
-    let warning = "devbox's tests: a warning on every terminal (nothing goes to sleep)";
+    let warning = "devbox's tests: a warning for the shells (nothing goes to sleep)";
     let (code, _, err) = devbox(&home, &["nudge", "--tell", "--warning", "60"], warning);
     assert_eq!((code, err.as_str()), (Some(0), ""));
     // Printing the warning on the terminal is not a key.

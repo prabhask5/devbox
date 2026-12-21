@@ -45,7 +45,7 @@ const (
 	DecisionStopped   = "stopped"    // a program a closed terminal left was stopped
 	DecisionWarned    = "warned"     // an idle sleep was said a minute before, on every terminal and the page
 	DecisionKeptAwake = "kept-awake" // activity cancelled that warning
-	DecisionCut       = "cut"        // an agent at work when the memory began to be saved
+	DecisionFrozen    = "frozen"     // an agent at work when the memory began to be saved: it goes on after the wake
 )
 
 // Decision is one entry of the history. An idle check that finds what the one before found is
@@ -365,7 +365,7 @@ func (g *Gateway) askedToSleep(request SleepRequest, fromVM bool) {
 	began := g.now()
 	g.mu.Unlock()
 	if fromVM {
-		g.answerVM(request.At, "The gateway began the sleep at "+clock(began)+": its maintenance first when it is due, then its memory is saved, and this terminal freezes.", true, &SleepProgress{Began: began.UnixMilli(), Step: "maintenance", StepBegan: began.UnixMilli()})
+		g.answerVM(request.At, "The gateway began the sleep at "+clock(began)+": its maintenance first when it is due, then its memory is saved, and this terminal closes.", true, &SleepProgress{Began: began.UnixMilli(), Step: "maintenance", StepBegan: began.UnixMilli()})
 	}
 	// Without --if-idle, `devbox sleep` has listed what runs and the owner said to sleep: force.
 	g.sleep("put to sleep by you", "you", true, request.Force || !request.IfIdle)

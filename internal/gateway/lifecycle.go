@@ -47,14 +47,37 @@ func warnText(left time.Duration, reason string) string {
 // keptText is what they get once activity cancelled the warning.
 func keptText(why string) string { return "devbox was kept awake: " + why }
 
-// savingText is what they get as its memory begins to be saved, before the terminals drop.
-func savingText(back time.Duration) string {
-	return fmt.Sprintf("devbox is saving its memory to sleep: this can't be stopped; back in about %ds", wholeSecs(back))
+// savingText is the save as it is said wherever it is: what happens, and the one estimate of
+// it, how long the save has left by the last one's length, as devbox says every span.
+func savingText(left time.Duration) string {
+	return "devbox is saving its memory, then sleeps (about " + spoken(max(left, time.Second)) + ")"
+}
+
+// closesText is what the shells in the VM are told with it: what becomes of their terminal.
+const closesText = ": this terminal closes then; reconnect to wake it"
+
+// frozenText is what the sleep does to agents (each "claude on pts/3") that were at work when
+// their memory began to be saved: they are frozen with the VM, and go on.
+func frozenText(agents []string) string {
+	was, goes := " was", "goes"
+	if len(agents) > 1 {
+		was, goes = " were", "go"
+	}
+	return strings.Join(agents, ", ") + was + " at work: frozen with the VM, " + goes + " on after the wake"
 }
 
 // wakeAfterText is what a click, a key or a login during the save is told at once.
 func wakeAfterText(left time.Duration) string {
-	return fmt.Sprintf("waking as soon as the save ends (about %ds)", wholeSecs(left))
+	return "waking as soon as the save ends (about " + spoken(max(left, time.Second)) + ")"
+}
+
+// awakeAgainText is what the shells in the VM are told after a wake from saved memory: the
+// line that was true before the sleep is not left as the last word.
+func awakeAgainText(slept, woke time.Time) string {
+	if slept.IsZero() {
+		return "✓ devbox is awake again"
+	}
+	return "✓ devbox is awake again (asleep " + slept.Local().Format("15:04") + "–" + clock(woke) + ")"
 }
 
 func wholeSecs(d time.Duration) int { return max(1, int(d.Round(time.Second).Seconds())) }
@@ -88,26 +111,23 @@ func (g *Gateway) lifeWord() string {
 	return LifeAwake
 }
 
-// saveLeft is how long the save under way has left, by the last one's length, and how long
-// until the VM is back if it wakes as soon as it ends. The caller holds mu.
-func (g *Gateway) saveLeft() (save, back time.Duration) {
+// saveLeft is how long the save under way has left, by the last one's length: the one estimate
+// of a save, wherever it is said. The caller holds mu.
+func (g *Gateway) saveLeft() time.Duration {
 	if p := g.sleeping; p != nil && p.Step == "saving" && p.ExpectMs > 0 {
-		save = max(0, time.Duration(p.ExpectMs)*time.Millisecond-g.now().Sub(time.UnixMilli(p.StepBegan)))
+		return max(0, time.Duration(p.ExpectMs)*time.Millisecond-g.now().Sub(time.UnixMilli(p.StepBegan)))
 	}
-	if g.sleeping == nil || g.sleeping.Step != "saving" || g.sleeping.ExpectMs == 0 {
-		save = 30 * time.Second // no save seen yet: what one takes for a few GiB
-	}
-	phases := estimate(g.history, WakeRestore).Phases
-	wake := time.Duration(phases.Start+phases.SSH) * time.Millisecond
-	return save, save + wake
+	return 30 * time.Second // no save seen yet: what one takes for a few GiB
 }
 
-// tellTerminals writes text on every terminal in the VM (`devbox nudge --tell`), with the
-// sleep's step at that moment when sleeping is not empty, which an agent's hook reads, and for
-// a warning the seconds it holds, during which the VM says a key typed in any terminal. A VM
-// that does not answer, or whose devbox is older, is told nothing: it is never waited for. It
-// returns how many terminals were told, and -1 when the VM did not say (6Q of QA pass 6: the
-// gateway said "warned every terminal" for a notice that reached none).
+// tellTerminals has every shell in the VM that waits at its prompt draw text
+// (`devbox nudge --tell`: the shell draws it itself, and a terminal with anything else in front
+// gets nothing), with the sleep's step at that moment when sleeping is not empty, which an
+// agent's hook reads, and for a warning the seconds it holds, which the VM counts down where
+// the line is and during which it says a key typed in any terminal. A VM that does not answer,
+// or whose devbox is older, is told nothing: it is never waited for. It returns how many shells
+// drew it, and -1 when the VM did not say (6Q of QA pass 6: the gateway said "warned every
+// terminal" for a notice that reached none).
 func (g *Gateway) tellTerminals(text, sleeping string, warning time.Duration) int {
 	command := vmTell
 	if sleeping != "" {
@@ -148,14 +168,14 @@ func (g *Gateway) tellTerminalsLater(text, sleeping string) {
 	}()
 }
 
-// warnedText is the history's entry for a warning: how many terminals were told (-1: the VM
-// did not say), and that the page was.
+// warnedText is the history's entry for a warning: how many terminals drew it, each a shell at
+// its prompt (-1: the VM did not say), and that the page was.
 func warnedText(told int, text string) string {
 	switch {
 	case told < 0:
 		return "warned the page only: the VM did not say that it told its terminals: " + text
 	case told == 0:
-		return "warned the page only: no terminal is open in the VM: " + text
+		return "warned the page only: no terminal in the VM has a shell at its prompt: " + text
 	case told == 1:
 		return "warned 1 terminal and the page: " + text
 	}
@@ -295,24 +315,23 @@ func (g *Gateway) endIfCalledOff(done chan struct{}) bool {
 	return true
 }
 
-// savingBegins is what every terminal is told, before they drop, as the memory begins to be
-// saved, with the step an agent's hook reads; when an agent was at work (a sleep the owner
-// forced), that it was cut mid-turn and goes on after the wake. The caller holds mu.
+// savingBegins is what the shells in the VM are told, before their terminals close, as the
+// memory begins to be saved, with the step an agent's hook reads; when an agent was at work (a
+// sleep the owner forced), that it is frozen with the VM and goes on after the wake: nothing
+// stops it. The caller holds mu.
 func (g *Gateway) savingBegins() (text, step string) {
-	_, back := g.saveLeft()
-	text = savingText(back)
-	var cut []string
+	text = savingText(g.saveLeft()) + closesText
+	var frozen []string
 	if last := g.vmBusy.last; last != nil {
 		for _, program := range last.Programs {
 			if program.Agent && program.State == "working" {
-				cut = append(cut, program.Name+" on "+program.Terminal)
+				frozen = append(frozen, program.Name+" on "+program.Terminal)
 			}
 		}
 	}
-	if len(cut) > 0 {
-		said := strings.Join(cut, ", ")
-		text += "; " + said + " was cut mid-turn and goes on when devbox wakes"
-		g.decide(DecisionCut, "cut mid-turn by the sleep: "+said)
+	if len(frozen) > 0 {
+		text += "; " + frozenText(frozen)
+		g.decide(DecisionFrozen, frozenText(frozen))
 	}
 	expect, whole := 0, int64(0)
 	if g.sleeping != nil {
