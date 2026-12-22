@@ -268,7 +268,6 @@ type setup struct {
 	configured bool
 	timings    func(*gateway.Timings)
 	history    string // content of history.json before the gateway starts
-	decisions  string // content of decisions.json before the gateway starts
 	unsigned   string // keys-unsigned.json, as an earlier run of the gateway left it
 	codeDown   bool   // code-server does not answer until the test says so
 	codeLogin  bool   // code-server asks for its own session (fakeVM.codeLogin)
@@ -313,9 +312,6 @@ func withCodeDown() option           { return func(s *setup) { s.codeDown = true
 func withFakeClock() option          { return func(s *setup) { s.fakeClock = true } }
 func unconfigured() option           { return func(s *setup) { s.configured = false } }
 func withHistory(json string) option { return func(s *setup) { s.history = json } }
-
-// withDecisions is the history of decisions an earlier gateway left.
-func withDecisions(json string) option { return func(s *setup) { s.decisions = json } }
 
 // withUnsigned starts the gateway with this keys-unsigned.json in its state, as a gateway that
 // was restarted finds it.
@@ -451,11 +447,6 @@ func start(t testing.TB, options ...option) *harness {
 			t.Fatal(err)
 		}
 		if err := os.WriteFile(filepath.Join(h.stateDir, "ssh", "keys-unsigned.json"), []byte(s.unsigned), 0o600); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if s.decisions != "" {
-		if err := os.WriteFile(filepath.Join(h.stateDir, "decisions.json"), []byte(s.decisions), 0o644); err != nil {
 			t.Fatal(err)
 		}
 	}

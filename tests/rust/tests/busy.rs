@@ -2142,8 +2142,8 @@ fn a_key_in_a_terminal_during_the_warning_pokes_the_gateway_and_is_named() {
 }
 
 /// While one `devbox sleep` saves the memory, a second one, in another window, must not ask
-/// "This runs in the VM and keeps it awake. Now: devbox on pts/1 … Sleep anyway?": leaving out
-/// only the asking process itself is not enough. devbox's own commands that look, ask or wait are
+/// "This runs in the VM and keeps it awake. Now: devbox on pts/1 … Sleep anyway / Not now":
+/// leaving out only the asking process itself is not enough. devbox's own commands that look, ask or wait are
 /// never what runs, whoever asks; its commands that do work (a sync typed at a terminal) are.
 #[test]
 fn devboxs_own_commands_are_never_what_runs() {

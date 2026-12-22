@@ -119,10 +119,11 @@ fn an_agent_at_work_is_asked_about_and_not_now_changes_nothing() {
     let read = gateway(&system, idle_with(&["claude on pts/3"], &agents), None);
     let (code, out, asked) = sleep(&system, SleepAsked::default(), "");
     assert_eq!(code, commands::EXIT_NOT_ASLEEP, "{out}");
-    assert!(asked.contains("Sleep anyway?"), "{asked}");
     assert!(asked.contains("  Now:      claude on pts/3\n"), "{asked}");
     assert!(
-        asked.contains("  1. Sleep anyway\n  2. Not now (Enter)\nSleep anyway? [2] "),
+        asked.contains(
+            "  1. Sleep anyway    they are frozen with the VM and carry on when it wakes\n  2. Not now         it stays awake, and nothing changes (Enter)\nNumber or name [2] "
+        ),
         "{asked}"
     );
     assert_eq!(out, "Not now: claude on pts/3 keeps the VM awake. Nothing was changed.\n");
