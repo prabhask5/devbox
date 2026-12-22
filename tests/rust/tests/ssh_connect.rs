@@ -367,8 +367,11 @@ fn a_pairing_link_expires_and_ignores_what_another_link_brought() {
     let (code, out, err) = devbox(&system, &["ssh", "keys", "pair", "--name", "Ada's iPhone"]);
     assert_ne!(code, ExitCode::SUCCESS);
     assert!(
-        out.contains("  1. Open this link (it works once, for 10 minutes):\n     https://code.example.com/__devbox/pair/")
-            && out.replace(char::is_whitespace, "").contains("devboxletsitinasAda'siPhone,oritkeepsitsnameifitisletinalready"),
+        out.contains("  1. Open the phone's Camera app and point it at the code below")
+            && out.contains("\n     https://code.example.com/__devbox/pair/")
+            && out
+                .replace(char::is_whitespace, "")
+                .contains("devboxletsitinasAda'siPhone,oritkeepsitsnameifitisletinalready"),
         "{out}"
     );
     assert!(out.contains("█▀▀▀█ FAKE QR"), "{out}");
