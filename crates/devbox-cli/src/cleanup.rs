@@ -207,7 +207,7 @@ impl Cleaned {
     pub(crate) fn drift_gone(&self) -> Vec<String> {
         self.changes
             .iter()
-            .filter(|change| change.what.starts_with("drift: "))
+            .filter(|change| change.what.starts_with("outside cleanup: "))
             .map(|change| change.what.clone())
             .collect()
     }
@@ -451,14 +451,15 @@ pub fn drift(
         Some(false) => {}
         Some(true) => return would,
         None => {
-            cleaned
-                .waits
-                .push("drift stays for now: Rex did not say which terminals are open".to_owned());
+            cleaned.waits.push(
+                "what is outside cleanup stays for now: Rex did not say which terminals are open"
+                    .to_owned(),
+            );
             return would;
         }
     }
     for item in items {
-        let what = format!("drift: {} {}", item.kind, item.name);
+        let what = format!("outside cleanup: {} {}", item.kind, item.name);
         let Some(found) = find(system, &options.home, item) else { continue };
         let (taken, before) = match found {
             Ok(found) => found,
@@ -523,8 +524,8 @@ pub fn drift(
             Err(why) => {
                 forget(system, state_dir, &code);
                 cleaned.failed.push(format!(
-                    "{what} was not removed: {why}; `devbox clean --keep {}` keeps it instead",
-                    item.name
+                    "{what} was not removed: {why}; `devbox clean --keep '{}'` keeps it instead",
+                    item.name.replace('\'', r"'\''")
                 ));
             }
         }

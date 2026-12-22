@@ -246,7 +246,7 @@ enum Command {
         /// and remove them, as a sync does
         #[arg(long)]
         worktrees: bool,
-        /// Mark a path as yours: it is never drift
+        /// Mark a path as yours: cleanup never lists it or takes it away
         #[arg(long, value_name = "PATH", conflicts_with_all = ["dry_run", "worktrees"])]
         keep: Option<String>,
         /// Print the report as JSON
@@ -1378,7 +1378,7 @@ fn cleanup_lines(
         let holds: u64 = open.iter().filter_map(|s| s["holds"].as_u64()).sum();
         let freed = report["freed"].as_u64().unwrap_or(0);
         if holds > 0 || freed > 0 {
-            let mut line = format!("sessions      {} open, holding {}", open.len(), gib(holds));
+            let mut line = format!("sessions      {} open, taking {}", open.len(), gib(holds));
             if freed > 0 {
                 let when =
                     zone.near(i64::try_from(report["at"].as_u64().unwrap_or(0)).unwrap_or(0), now);
@@ -1395,7 +1395,7 @@ fn cleanup_lines(
                     .as_str()
                     .map_or_else(String::new, |w| format!(", not pruned: {w}"));
                 lines.push(format!(
-                    "limit         {} holds {} of {}{why}",
+                    "limit         {} takes {} of {}{why}",
                     cap["name"].as_str().unwrap_or_default(),
                     gib(used),
                     gib(limit)
@@ -1405,7 +1405,7 @@ fn cleanup_lines(
         let drift = report["drift"]["items"].as_array().map_or(0, Vec::len);
         if drift > 0 {
             lines.push(format!(
-                "drift         {drift} {}, +{}: devbox clean --dry-run lists them",
+                "outside       {drift} {} grew by {} outside cleanup and its limits: `devbox clean --dry-run` lists them",
                 if drift == 1 { "place" } else { "places" },
                 gib(report["drift"]["grown"].as_u64().unwrap_or(0))
             ));

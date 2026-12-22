@@ -73,13 +73,13 @@ impl Drift {
             } else {
                 format!(", most of it in {}", item.largest)
             };
-            let _ = writeln!(out, "drift: {} {}{size}{inside}", item.kind, item.name);
+            let _ = writeln!(out, "outside cleanup: {} {}{size}{inside}", item.kind, item.name);
         }
         if let Some(first) = self.items.first() {
             let _ = writeln!(
                 out,
-                "a global install, a crontab line, a container that does not run or a volume no session made goes at the next cleanup with no terminal open, each with its `devbox undo`; a path or a unit stays. To keep one: `devbox clean --keep` with its name, as in `devbox clean --keep {}`",
-                first.name
+                "a global install, a crontab line, a container that does not run or a volume no session made goes at the next cleanup with no terminal open, written down first (`devbox undo` lists what can be brought back); a path or a unit stays. To keep one: `devbox clean --keep {}`",
+                crate::setup::quoted(&first.name)
             );
         }
         out

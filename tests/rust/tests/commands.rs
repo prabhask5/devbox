@@ -557,8 +557,8 @@ fn the_hosts_archive_is_listed_and_emptied_once_delete_is_typed() {
     }
     // The server's archive is not the VM's, which this command never looks at: it says so
     // wherever it answers, so that "nothing to remove" is not read as the VM's too.
-    const NOT_THE_VMS: &str = "This is the server's archive. The VM's own (work a sync put aside) is not looked at here: in the VM, `devbox archive` lists it.\n";
-    assert!(out.ends_with(NOT_THE_VMS), "{out}");
+    let not_the_vms = "This is the server's archive. The VM's own (work a sync put aside) is not looked at here: in the VM, `devbox archive` lists it.\n";
+    assert!(out.ends_with(not_the_vms), "{out}");
     assert!(!out.contains("v1.2.0"), "the release in use is not archived: {out}");
     assert!(!out.contains("before-upgrade"), "no snapshot is in the archive: {out}");
     let (_, status, _) = devbox(&system, &["status"]);
@@ -570,12 +570,12 @@ fn the_hosts_archive_is_listed_and_emptied_once_delete_is_typed() {
     // A dry run, and one of what is older than a year: nothing goes.
     let (_, out, _) = devbox(&system, &["archive", "clean", "--dry-run"]);
     assert!(out.starts_with("Would remove from the archive, 50 MiB:\n"), "{out}");
-    assert!(out.ends_with(&format!("Nothing removed: a dry run.\n{NOT_THE_VMS}")), "{out}");
+    assert!(out.ends_with(&format!("Nothing removed: a dry run.\n{not_the_vms}")), "{out}");
     let (_, out, _) = devbox(&system, &["archive", "clean", "--older-than", "52w"]);
     assert_eq!(
         out,
         format!(
-            "Nothing in the archive kept more than 52 weeks ago: nothing to remove.\n{NOT_THE_VMS}"
+            "Nothing in the archive kept more than 52 weeks ago: nothing to remove.\n{not_the_vms}"
         )
     );
     let (code, _, err) = devbox(&system, &["archive", "clean", "--older-than", "soon"]);

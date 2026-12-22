@@ -171,7 +171,7 @@ impl CleanReport {
         if self.off {
             out.push_str("cleanup is switched off (devbox up --cleanup on)\n");
         }
-        let verb = if self.dry_run { "would remove" } else { "removed" };
+        let verb = if self.dry_run { "would prune" } else { "pruned" };
         for session in &self.sessions {
             let short = &session.id[..8.min(session.id.len())];
             let place = if session.checkout.is_empty() {
@@ -183,14 +183,14 @@ impl CleanReport {
                 "open" => {
                     let _ = writeln!(
                         out,
-                        "terminal {short}{place}: open, holds {}",
+                        "terminal {short}{place}: open, takes {}",
                         gib(session.holds)
                     );
                 }
                 "lingering" => {
                     let _ = writeln!(
                         out,
-                        "terminal {short}{place}: closed, with something it started still running; holds {}",
+                        "terminal {short}{place}: closed, with something it started still running; takes {}",
                         gib(session.holds)
                     );
                 }
@@ -239,7 +239,7 @@ impl CleanReport {
                 let _ = writeln!(
                     out,
                     "  {} {}{size}: the next build makes it again",
-                    if self.dry_run { "would remove" } else { "removed" },
+                    if self.dry_run { "would prune" } else { "pruned" },
                     item.name
                 );
             }

@@ -97,7 +97,7 @@ pub fn run(
             let _ = writeln!(stderr, "devbox clean: ~/.config/devbox/keep could not be written");
             return ExitCode::from(crate::EXIT_FAILED);
         }
-        let _ = writeln!(stdout, "{path} is yours: it is never drift");
+        let _ = writeln!(stdout, "{path} is yours: cleanup never lists it or takes it away");
         return ExitCode::SUCCESS;
     }
     if asked.worktrees {
@@ -131,10 +131,9 @@ pub fn run(
         // What went is no drift any more, in this report and in the one kept for `status`.
         let gone = cleaned.drift_gone();
         if !gone.is_empty() {
-            report
-                .drift
-                .items
-                .retain(|item| !gone.contains(&format!("drift: {} {}", item.kind, item.name)));
+            report.drift.items.retain(|item| {
+                !gone.contains(&format!("outside cleanup: {} {}", item.kind, item.name))
+            });
             report.drift.grown = report.drift.items.iter().map(|item| item.grown).sum();
             let file = home.join(".local/state/devbox/clean.json");
             if let Some(mut kept) = sessions::last_report(system, &home) {

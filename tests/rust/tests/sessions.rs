@@ -707,7 +707,7 @@ fn drift_installed_outside_a_session_goes_with_no_terminal_open_and_stays_while_
     vm.open_terminal(ONE, &repo);
     let out = clean(&vm);
     assert!(
-        out.contains(&format!("drift: npm -g {}", modules.join("left-pad").display())),
+        out.contains(&format!("outside cleanup: npm -g {}", modules.join("left-pad").display())),
         "{out}"
     );
     assert!(!out.contains("cleaned up"), "{out}");
@@ -740,9 +740,12 @@ fn drift_installed_outside_a_session_goes_with_no_terminal_open_and_stays_while_
     assert_eq!(std::fs::read_to_string(&tab).unwrap(), "");
     assert!(!modules.join("left-pad").exists() && !site.join("requests").exists());
     // What stays is still listed: the unit, and the container that runs.
-    assert!(out.contains("drift: user unit poll.timer"), "{out}");
-    assert!(out.contains("drift: docker container serving"), "{out}");
-    assert!(!out.contains("left-pad") && !out.contains("drift: docker volume data"), "{out}");
+    assert!(out.contains("outside cleanup: user unit poll.timer"), "{out}");
+    assert!(out.contains("outside cleanup: docker container serving"), "{out}");
+    assert!(
+        !out.contains("left-pad") && !out.contains("outside cleanup: docker volume data"),
+        "{out}"
+    );
 
     // Each is a change whose undo is one devbox command, which brings it back and keeps it.
     let file = vm.sandbox.options().state_dir.join(devbox_core::kept::FILE);
@@ -750,7 +753,7 @@ fn drift_installed_outside_a_session_goes_with_no_terminal_open_and_stays_while_
         devbox_core::kept::read(&vm.sandbox.system, &file)
             .into_iter()
             .map(|kept| kept.change)
-            .filter(|change| change.what.starts_with("drift: "))
+            .filter(|change| change.what.starts_with("outside cleanup: "))
             .collect();
     assert_eq!(changes.len(), 7, "{changes:#?}");
     let undo = |what: &str| {
@@ -827,7 +830,7 @@ fn what_the_dotfiles_install_script_installs_is_never_taken_for_drift() {
     install("stray");
     vm.open_terminal(ONE, &repo);
     let out = clean(&vm);
-    assert!(out.contains("drift: npm -g ") && out.contains("/stray"), "{out}");
+    assert!(out.contains("outside cleanup: npm -g ") && out.contains("/stray"), "{out}");
     assert!(modules.join("stray").exists());
     vm.close(ONE, false);
     // `up` applies the dotfiles: their install script installs a tool while it runs.
@@ -867,7 +870,7 @@ fn drift_whose_tool_is_not_there_stays_listed_and_is_no_failed_cleanup() {
 
     let (code, out, err) = clean(&vm);
     assert_eq!(code, std::process::ExitCode::SUCCESS, "{out}{err}");
-    assert!(out.contains("drift: cargo install ripgrep 14.1.0 "), "{out}");
+    assert!(out.contains("outside cleanup: cargo install ripgrep 14.1.0 "), "{out}");
     assert!(out.contains(" stays: cargo could not be run: "), "{out}");
     assert!(!out.contains("cleaned up") && !out.contains('✗'), "{out}");
     assert!(!vm.home(".local/state/devbox/cleanup-failed.json").exists());
