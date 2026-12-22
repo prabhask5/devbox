@@ -551,7 +551,7 @@ fn an_unknown_user_or_agent_stops_the_installer_before_it_changes_anything() {
     assert!(!ok && out.contains("unknown agent: gemini"), "{out}");
     vm.stub("getent", "true");
     let (ok, out) = vm.run("install.sh");
-    assert!(!ok && out.contains("there is no user dev in this VM"), "{out}");
+    assert!(!ok && out.contains("there is no user dev in this devbox"), "{out}");
 }
 
 #[test]

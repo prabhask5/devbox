@@ -1,11 +1,11 @@
   ✓ Incus answers — Incus 6.0.5
-  ✓ The host config is valid — /etc/devbox/devbox.toml
+  ✓ The server's config is valid — /etc/devbox/devbox.toml
   ✗ The secrets are valid and private — /etc/devbox/secrets.toml
       fix: on the server: `chmod 600 /etc/devbox/secrets.toml` makes it private to the gateway again
-  ✓ The VM exists — devbox, running
+  ✓ The devbox's VM exists — devbox, running
   ✓ Its memory is saved when it sleeps — migration.stateful = true
-  ✗ It does not start with the host — boot.autostart = true
-      fix: on the server: `devbox up` turns it off: a VM that starts by itself is awake with nobody using it
+  ✗ It does not start with the server — boot.autostart = true
+      fix: on the server: `devbox up` turns it off: a devbox that starts by itself is awake with nobody using it
   ✓ There is room on disk for its memory — size.state = 6GiB for 5GiB of memory
   ✓ Its snapshots — none, none scheduled
   · The firewall lets in the gateway's SSH port, and Traefik to the gateway — no firewall manager is used here: the rule is left to you
@@ -19,29 +19,29 @@
   ✓ devbox.example.com port 22 is the gateway, from the internet — 203.0.113.7:22 answers with the gateway's host key
   ✓ code-server runs — active
   ✗ The developer context is refreshed on a timer — inactive
-      fix: in the VM: `systemctl --user enable --now devbox-context.timer`
+      fix: in the devbox: `systemctl --user enable --now devbox-context.timer`
   ✓ claude runs — yes, 2.1.332 (Claude Code)
   ✗ claude is signed in — no
-      fix: in the VM: `claude auth login`, which shows a link to open on any device
+      fix: in the devbox: `claude auth login`, which shows a link to open on any device
   ✓ codex runs — yes, codex-cli 0.174.0
   ✓ opencode runs — yes, 1.4.2
   ✗ Agents can push and open pull requests on GitHub — gh is not signed in
-      fix: on the server: `devbox up` asks for a token when the server has none, and gives it to the VM
+      fix: on the server: `devbox up` asks for a token when the server has none, and gives it to the devbox
   ✗ Commits have an author — git has no user.email
       fix: sign gh in first (the check above); then `devbox doctor --fix` gives your commits the address GitHub keeps for them
   ✗ Docker runs, without sudo — no
-      fix: in the VM: `sudo systemctl restart docker` starts it again (containers that run stop for a moment); `sudo systemctl status docker` says why it stopped
+      fix: in the devbox: `sudo systemctl restart docker` starts it again (containers that run stop for a moment); `sudo systemctl status docker` says why it stopped
   ✗ Agents can open and look at web pages — playwright-cli is not installed
-      fix: in the VM: `sudo bash /var/lib/devbox-install/install.sh` installs it again and shows why when it fails (a few minutes)
-  ✓ The VM lets the gateway's SSH key in — from the bridge only
-  ✓ The VM's SSH host key is the one the gateway connects to — recorded in the host config
-  ✓ The VM runs the devbox this host runs — devbox 1.1.0
+      fix: in the devbox: `sudo bash /var/lib/devbox-install/install.sh` installs it again and shows why when it fails (a few minutes)
+  ✓ The devbox lets the gateway's SSH key in — from the bridge only
+  ✓ The devbox's SSH host key is the one the gateway connects to — recorded in the server's config
+  ✓ The devbox runs the release of devbox this server runs — devbox 1.1.0
   ✓ The repositories have been synced — 14:00 UTC
   ✓ The developer context has been written — 12:00 UTC
   ✗ ~/dotfiles is the dotfiles repository's default branch — on fix, not main; 1 commit GitHub does not have; 2 files git does not have, yours: notes.txt, bin/old tool; 3 commits behind GitHub; code-server/settings.json differs too and is not counted: the editor writes its settings there, through the link devbox made
-      fix: in the VM: `devbox sync` makes it the default branch as on GitHub; what is not on GitHub is kept first, and `devbox status` names where
+      fix: in the devbox: `devbox sync` makes it the default branch as on GitHub; what is not on GitHub is kept first, and `devbox status` names where
   ✗ Claude Code reads your agent instructions — ~/.claude/CLAUDE.md does not name them
-      fix: in the VM: `devbox agents` writes ~/.claude/CLAUDE.md with them
+      fix: in the devbox: `devbox agents` writes ~/.claude/CLAUDE.md with them
 
 12 checks failed.
 `devbox doctor --fix` would fix 8 of these: it does what loses nothing at once, and asks before the rest.

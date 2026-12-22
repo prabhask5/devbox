@@ -1,7 +1,7 @@
 //! What devbox gives every coding agent in the VM, with or without the user's dotfiles: the
 //! machine instructions (written from the VM's real memory and disk, and read before the user's
 //! own), the `qa` command and the skills that use it, the session hooks, the `PATH` the user's
-//! services start with, and the paths every repository ignores (ARCHITECTURE.md § In the VM,
+//! services start with, and the paths every repository ignores (ARCHITECTURE.md § In the devbox,
 //! Agents).
 //!
 //! The user's dotfiles add to it and win: a skill of theirs with a name of devbox's takes its
@@ -138,7 +138,7 @@ pub const SAVE_WAIT_SECS: u64 = 1800;
 /// devbox's own hooks, for the agents with hooks: they hand each session to devbox, which keeps
 /// a record of it and cleans up after its terminal (ARCHITECTURE.md § Sessions), and they say
 /// when the agent works and when it waits for its owner, which is what keeps the VM awake or not
-/// (ARCHITECTURE.md § In the VM).
+/// (ARCHITECTURE.md § In the devbox).
 #[must_use]
 pub(crate) fn own_hooks(home: &Path, agent: &str) -> Vec<Hook> {
     let devbox = home.join(".local/bin/devbox");
@@ -871,7 +871,7 @@ fn hooks(system: &dyn System, setup: &Setup<'_>, done: &mut Applied) {
                     let (what, why) = if own.contains(&righted.command) {
                         (
                             format!("devbox's {} hook in {shown}", righted.event),
-                            "the entry was not as devbox writes it: its hooks hold a turn while the VM's memory is saved, and say when an agent works or waits",
+                            "the entry was not as devbox writes it: its hooks hold a turn while the devbox's memory is saved, and say when an agent works or waits",
                         )
                     } else {
                         (

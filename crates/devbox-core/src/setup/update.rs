@@ -154,24 +154,24 @@ fn in_the_way(system: &dyn System, paths: &Paths) -> Option<String> {
         Ok(None) => return None,
         Ok(Some(found)) if found.status == "Stopped" => return None,
         Ok(Some(_)) => {}
-        Err(_) => return Some("Incus does not say how the VM is".to_owned()),
+        Err(_) => return Some("Incus does not say how the devbox is".to_owned()),
     }
     let Some(gateway) = local(config["gateway"]["listen"].as_str().unwrap_or_default())
         .and_then(|base| fetch_local(system, &format!("{base}/__devbox/status")))
     else {
-        return Some("the gateway does not say what runs in the VM".to_owned());
+        return Some("the gateway does not say what runs in the devbox".to_owned());
     };
     let idle = &gateway["idle"];
     let running: Vec<&str> =
         idle["vmBusy"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
     if gateway["phase"] != json!("idle") {
-        Some("the VM is waking up or going to sleep".to_owned())
+        Some("the devbox is waking up or going to sleep".to_owned())
     } else if !running.is_empty() {
         Some(format!("running: {}", running.join(", ")))
     } else if !idle["vmIdleMs"].is_u64() {
-        Some("the VM does not say whether anything runs".to_owned())
+        Some("the devbox does not say whether anything runs".to_owned())
     } else if idle["idleMs"].as_u64().is_none_or(|ms| u128::from(ms) < QUIET.as_millis()) {
-        Some("the VM was in use a moment ago".to_owned())
+        Some("the devbox was in use a moment ago".to_owned())
     } else {
         None
     }
@@ -183,7 +183,7 @@ fn summary(report: &UpdateReport) -> String {
         UpdateOutcome::UpToDate => format!("devbox {} is the newest", report.to),
         UpdateOutcome::Planned => format!("devbox {from} would be updated to {}", report.to),
         UpdateOutcome::Waiting => {
-            format!("devbox {} waits until nothing runs in the VM; {from} is in use", report.to)
+            format!("devbox {} waits until nothing runs in the devbox; {from} is in use", report.to)
         }
         UpdateOutcome::Updated => format!("devbox updated from {from} to {}", report.to),
         UpdateOutcome::RolledBack => {

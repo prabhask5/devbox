@@ -1,6 +1,6 @@
 //! `devbox awake`: what keeps the VM awake, program by program, and the ways to end one or to
 //! hear no more about it. The gateway's page (`/__devbox/awake`) and the Rex action use it too
-//! (ARCHITECTURE.md § In the VM).
+//! (ARCHITECTURE.md § In the devbox).
 
 use std::fmt::Write as _;
 use std::io::Write;
@@ -56,7 +56,7 @@ fn notes(program: &Program, now: u64, zone: &Zone) -> String {
         notes.push(format!("{} still runs", names.join(" and ")));
     }
     if !program.keeps_awake {
-        notes.push("does not keep the VM awake".to_owned());
+        notes.push("does not keep the devbox awake".to_owned());
     }
     if program.beside_agent {
         notes.push("an agent may be using it".to_owned());
@@ -81,7 +81,7 @@ fn human(found: &Busy, now: u64, zone: &Zone, idle: &str) -> String {
     if found.programs.is_empty() {
         return match found.reasons.first() {
             Some(reason) => format!("Nothing to stop; busy with {}\n", reason.comm),
-            None => format!("Nothing keeps the VM awake: {idle}"),
+            None => format!("Nothing keeps the devbox awake: {idle}"),
         };
     }
     let mut out = String::new();
@@ -165,7 +165,7 @@ pub fn run(
                 let what = if *undo {
                     "Alerts about it are on again"
                 } else {
-                    "No alerts about it; it still keeps the VM awake"
+                    "No alerts about it; it still keeps the devbox awake"
                 };
                 let _ = writeln!(stdout, "{what}");
                 ExitCode::SUCCESS

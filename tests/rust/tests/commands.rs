@@ -338,7 +338,7 @@ fn the_first_up_asks_for_every_setting_before_the_plan() {
     up_on(&system, &screen, fresh());
     let said = String::from_utf8(screen.shown.borrow().clone()).unwrap();
     assert!(
-        said.starts_with("\n1 of 3 · The user in the VM\n") && !said.contains("The domain"),
+        said.starts_with("\n1 of 3 · The user in the devbox\n") && !said.contains("The domain"),
         "{said}"
     );
 }
@@ -397,7 +397,7 @@ fn an_instance_in_the_way_is_asked_about_before_anything_else() {
     let said = screen.is("up-set-aside.txt");
     assert!(
         said.starts_with(
-            "\nAn instance named devbox is on this host, and devbox did not make it\n  Now:      "
+            "\nAn instance named devbox is on this server, and devbox did not make it\n  Now:      "
         ),
         "{said}"
     );
@@ -557,7 +557,7 @@ fn the_hosts_archive_is_listed_and_emptied_once_delete_is_typed() {
     }
     // The server's archive is not the VM's, which this command never looks at: it says so
     // wherever it answers, so that "nothing to remove" is not read as the VM's too.
-    let not_the_vms = "This is the server's archive. The VM's own (work a sync put aside) is not looked at here: in the VM, `devbox archive` lists it.\n";
+    let not_the_vms = "This is the server's archive. The devbox's own (work a sync put aside) is not looked at here: in the devbox, `devbox archive` lists it.\n";
     assert!(out.ends_with(not_the_vms), "{out}");
     assert!(!out.contains("v1.2.0"), "the release in use is not archived: {out}");
     assert!(!out.contains("before-upgrade"), "no snapshot is in the archive: {out}");

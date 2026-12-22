@@ -94,7 +94,7 @@ func TestAnAddressThatAsksForPasswordsIsBannedForAWhile(t *testing.T) {
 		t.Errorf("the ban: %+v", ban)
 	}
 	if got := kinds(h.incus.StateChanges()); len(got) != 0 {
-		t.Errorf("a refused connection changed the VM: %v", got)
+		t.Errorf("a refused connection changed the devbox: %v", got)
 	}
 
 	// Fifteen minutes later it may try again.
@@ -204,15 +204,15 @@ func TestARefusedKeyIsToldWhyAndRetryingIsNotAnAttack(t *testing.T) {
 	eventually(t, "the SSH host's name read", func() bool {
 		return strings.Contains(try(vmUser, device), "devbox.example.com")
 	})
-	if banner, want := try(vmUser, device), "This key may not reach dev@devbox.example.com (not a key of the VM). On the server: devbox pair\n"; banner != want {
+	if banner, want := try(vmUser, device), "This key may not reach dev@devbox.example.com (not a key of the devbox). On the server: devbox pair\n"; banner != want {
 		t.Errorf("the banner:\n got %q\nwant %q", banner, want)
 	}
 	// Once a connection: the second unknown key is not told again.
 	if banner := try(vmUser, device, stranger(t)); strings.Count(banner, "This key") != 1 {
 		t.Errorf("two banners in one connection: %q", banner)
 	}
-	if banner := try(hostShellUser, device); banner != "This key may not reach host@devbox.example.com (the host shell is off). On the server: devbox pair\n" {
-		t.Errorf("the host shell's banner: %q", banner)
+	if banner := try(hostShellUser, device); banner != "This key may not reach host@devbox.example.com (the server's own shell is off). On the server: devbox pair\n" {
+		t.Errorf("the server's own shell's banner: %q", banner)
 	}
 	if banner := try("root", device); !strings.Contains(banner, "(not the devbox user, which is dev@ (and host@ for the server itself))") {
 		t.Errorf("another user's banner: %q", banner)
@@ -231,7 +231,7 @@ func TestARefusedKeyIsToldWhyAndRetryingIsNotAnAttack(t *testing.T) {
 	}
 	try(vmUser, device)
 	stats := h.status().SSH
-	if stats.Banned != 1 || stats.BannedAddresses[0].After != "21 logins that failed: not a key of the VM" {
+	if stats.Banned != 1 || stats.BannedAddresses[0].After != "21 logins that failed: not a key of the devbox" {
 		t.Errorf("the 21st: %+v", stats)
 	}
 }

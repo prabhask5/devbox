@@ -21,7 +21,7 @@ use crate::incus::{Devices, Instance};
 
 const DEFAULT_REPO: &str = "prabhask5/devbox";
 /// What the plan says when there is no GitHub token.
-const NO_TOKEN: &str = "no GitHub token on this host: your repositories are not cloned or kept current. Run devbox up on a terminal to be asked for one, or sign in with `gh auth login`";
+const NO_TOKEN: &str = "no GitHub token on this server: your repositories are not cloned or kept current. Run devbox up on a terminal to be asked for one, or sign in with `gh auth login`";
 
 type Device = BTreeMap<String, String>;
 
@@ -207,7 +207,7 @@ fn release_to_install(c: &Context, problems: &mut Vec<String>) -> Option<String>
             Ok(tag) => Some(tag),
             Err(error) => {
                 problems.push(format!(
-                    "devbox is not installed on this host, and {error} Or install it with its install.sh."
+                    "devbox is not installed on this server, and {error} Or install it with its install.sh."
                 ));
                 None
             }
@@ -322,7 +322,7 @@ impl Stranger {
     pub(crate) fn refusal(&self) -> String {
         let Self { name, aside } = self;
         format!(
-            "an instance named {name} is on this host, and devbox did not make it. On a terminal, `devbox up` asks whether to set it aside (stopped and renamed {aside}, never deleted); or run `devbox up --instance devbox-vm` to create devbox's own beside it, under that name. Nothing was changed."
+            "an instance named {name} is on this server, and devbox did not make it. On a terminal, `devbox up` asks whether to set it aside (stopped and renamed {aside}, never deleted); or run `devbox up --instance devbox-vm` to create devbox's own beside it, under that name. Nothing was changed."
         )
     }
 }
@@ -344,7 +344,7 @@ fn stranger(
     let aside = format!("{name}-old");
     if c.incus.instance(&aside)?.is_some() {
         return fail(format!(
-            "an instance named {name} is on this host, and devbox did not make it; it cannot be set aside as {aside}, because an instance of that name is there too. Rename one of them with `incus rename {aside} {aside}-1` (on the server, while it is stopped), or run `devbox up --instance devbox-vm` to create devbox's own beside them. Nothing was changed."
+            "an instance named {name} is on this server, and devbox did not make it; it cannot be set aside as {aside}, because an instance of that name is there too. Rename one of them with `incus rename {aside} {aside}-1` (on the server, while it is stopped), or run `devbox up --instance devbox-vm` to create devbox's own beside them. Nothing was changed."
         ));
     }
     Ok(Some(Stranger { name: name.to_owned(), aside }))
@@ -448,7 +448,7 @@ fn address(c: &Context, host: &Host, instance: &str) -> Result<String, SetupErro
     on_bridge.map_or_else(
         || {
             fail(format!(
-                "the address of the VM cannot be worked out: the instance {instance} has no network device on a bridge Incus manages. Give it one (`incus config device add {instance} eth0 nic network=incusbr0`) and run devbox up again."
+                "the address of the devbox cannot be worked out: the instance {instance} has no network device on a bridge Incus manages. Give it one (`incus config device add {instance} eth0 nic network=incusbr0`) and run devbox up again."
             ))
         },
         Ok,
@@ -587,7 +587,7 @@ fn desired(c: &Context, host: &Host) -> Result<Desired, SetupError> {
         super::vm_user(host.existing.as_ref().unwrap_or(&Value::Null), &host.remembered);
     let Some(user) = c.options.user.clone().or(remembered).or(invoking) else {
         return fail(
-            "which user in the VM? Run `devbox up` on a terminal and it asks, or pass --user followed by a name in lower case, such as --user dev: the user your repositories and agent sessions belong to.",
+            "which user in the devbox? Run `devbox up` on a terminal and it asks, or pass --user followed by a name in lower case, such as --user dev: the user your repositories and agent sessions belong to.",
         );
     };
 
@@ -699,7 +699,7 @@ fn check_space(c: &Context, pool: &str, state: &str) -> Result<(), SetupError> {
     };
     if free >> 30 < needed {
         return fail(format!(
-            "the storage pool {pool} has {} GiB free, and saving the VM's memory on sleep needs {state}. Free some space or grow the pool, then run devbox up again.",
+            "the storage pool {pool} has {} GiB free, and saving the devbox's memory on sleep needs {state}. Free some space or grow the pool, then run devbox up again.",
             free >> 30
         ));
     }
@@ -794,7 +794,7 @@ fn create(c: &Context, host: &Host, desired: &Desired, step: &mut Step) -> Resul
     });
     step.act(
         format!(
-            "+ create {name}: {image}, {cpu} CPU, {memory} memory, {disk} disk, {} on {bridge}, memory saved on sleep ({state} of disk), not started with the host, user {} with {} SSH key(s)",
+            "+ create {name}: {image}, {cpu} CPU, {memory} memory, {disk} disk, {} on {bridge}, memory saved on sleep ({state} of disk), not started with the server, user {} with {} SSH key(s)",
             desired.address,
             desired.user,
             keys.len()
@@ -1005,7 +1005,7 @@ fn github_token(c: &Context, step: &mut Step) -> Result<Option<String>, SetupErr
     };
     if token.is_none() && c.options.github_token {
         return fail(
-            "--github-token-from: there is no GitHub token on this host. Sign in with `gh auth login`, or set GITHUB_TOKEN.",
+            "--github-token-from: there is no GitHub token on this server. Sign in with `gh auth login`, or set GITHUB_TOKEN.",
         );
     }
     Ok(token)
@@ -1021,7 +1021,7 @@ fn inside(
     desired: &Desired,
     created: bool,
 ) -> Result<(Step, Step, Option<String>), SetupError> {
-    let mut step = Step::new(5, "Provision the VM");
+    let mut step = Step::new(5, "Provision the devbox");
     let agents: Vec<String> = desired.config["provision"]["agents"]
         .as_array()
         .into_iter()
@@ -1087,7 +1087,7 @@ fn inside(
     } else {
         let source = match &release {
             Release::Local(dir) => format!("from {}", dir.display()),
-            Release::Host { tag, .. } => format!("{tag}, as on this host"),
+            Release::Host { tag, .. } => format!("{tag}, as on this server"),
             Release::Tag(tag) => format!("release {tag} of {repo}"),
             Release::Installed(name) => format!("{name}, which is installed"),
             Release::Latest => format!("the latest release of {repo}"),
@@ -1111,7 +1111,9 @@ fn inside(
                 .unwrap_or_else(|| "no agents".to_owned());
             match &instead {
                 Some(runs) => {
-                    format!("installed, with {had}; the VM runs devbox {runs} under the name {was}")
+                    format!(
+                        "installed, with {had}; the devbox runs devbox {runs} under the name {was}"
+                    )
                 }
                 None => format!("installed, with {had} and devbox {was}"),
             }
@@ -1148,13 +1150,13 @@ fn inside(
         let (before, after) = if cleanup { ("off", "on") } else { ("on", "off") };
         if asleep && c.options.keep_asleep {
             step.say(format!(
-                "the cleanup after closed terminals in the VM: {before} → {after} at the next devbox up: the VM is asleep, and is not woken for it"
+                "the cleanup after closed terminals in the devbox: {before} → {after} at the next devbox up: the devbox is asleep, and is not woken for it"
             ));
         } else {
-            let wakes = if asleep { " (wakes the VM to write it)" } else { "" };
+            let wakes = if asleep { " (wakes the devbox to write it)" } else { "" };
             step.act_from(
                 format!(
-                    "~ the cleanup after closed terminals in the VM: {before} → {after}{wakes}"
+                    "~ the cleanup after closed terminals in the devbox: {before} → {after}{wakes}"
                 ),
                 Action::Cleanup { on: cleanup, stamp: cleanup_stamp },
                 before,
@@ -1202,12 +1204,12 @@ fn vm_zone(c: &Context, host: &Host, instance: &str, same_vm: bool, step: &mut S
         // A VM `up` creates now gets the host's zone.
         if let Some(name) = crate::zone::Zone::name(c.system) {
             step.act_from(
-                format!("+ set the new VM's time zone to {name}, the host's"),
+                format!("+ set the new devbox's time zone to {name}, the server's"),
                 Action::VmZone(name.clone()),
-                "not set: the VM is new",
+                "not set: the devbox is new",
                 name,
             );
-            step.because("the VM's clock reads in your zone, as the host's does");
+            step.because("the devbox's clock reads in your zone, as the server's does");
         }
         return;
     };
@@ -1217,39 +1219,39 @@ fn vm_zone(c: &Context, host: &Host, instance: &str, same_vm: bool, step: &mut S
     let before = match recorded {
         Some(zone) => zone,
         None if asleep => {
-            step.say("the VM's time zone: not checked: the VM is asleep, and devbox has no record of the zone it set; the next devbox up while it is awake reads it");
+            step.say("the devbox's time zone: not checked: the devbox is asleep, and devbox has no record of the zone it set; the next devbox up while it is awake reads it");
             return;
         }
         None => match read_vm_zone(c, instance) {
             Ok(zone) => zone,
             Err(why) => {
-                step.say(format!("the VM's time zone: not checked: {why}"));
+                step.say(format!("the devbox's time zone: not checked: {why}"));
                 return;
             }
         },
     };
     if before == name {
-        step.say(format!("up to date: the VM's time zone is {name}, the host's"));
+        step.say(format!("up to date: the devbox's time zone is {name}, the server's"));
         if host.remembered["timezone"].as_str() != Some(name.as_str()) {
             // Read from the VM: kept, so that a later plan knows it while the VM sleeps.
-            step.also("the VM's time zone, recorded", Action::RecordZone(name));
+            step.also("the devbox's time zone, recorded", Action::RecordZone(name));
         }
         return;
     }
     if asleep && c.options.keep_asleep {
         step.say(format!(
-            "the VM's time zone: {before} → {name}, the host's, at the next devbox up: the VM is asleep, and is not woken for it"
+            "the devbox's time zone: {before} → {name}, the server's, at the next devbox up: the devbox is asleep, and is not woken for it"
         ));
         return;
     }
-    let wakes = if asleep { " (wakes the VM to set it)" } else { "" };
+    let wakes = if asleep { " (wakes the devbox to set it)" } else { "" };
     step.act_from(
-        format!("~ the VM's time zone: {before} → {name}, the host's{wakes}"),
+        format!("~ the devbox's time zone: {before} → {name}, the server's{wakes}"),
         Action::VmZone(name.clone()),
         before,
         name,
     );
-    step.because("the VM's clock reads in your zone, as the host's does");
+    step.because("the devbox's clock reads in your zone, as the server's does");
 }
 
 /// The time zone a running VM says it has.
@@ -1265,8 +1267,8 @@ fn read_vm_zone(c: &Context, instance: &str) -> Result<String, String> {
         Ok(out) if out.code == 0 && !out.stdout.trim().is_empty() => {
             Ok(out.stdout.trim().to_owned())
         }
-        Ok(out) => Err(format!("the VM did not say its zone ({})", out.stderr.trim())),
-        Err(error) => Err(format!("the VM could not be asked ({error})")),
+        Ok(out) => Err(format!("the devbox did not say its zone ({})", out.stderr.trim())),
+        Err(error) => Err(format!("the devbox could not be asked ({error})")),
     }
 }
 
@@ -1282,7 +1284,7 @@ fn agents_line(gone: &[(String, bool)]) -> String {
     };
     let mut parts = Vec::new();
     if let Some(missing) = words(false) {
-        parts.push(format!("put back {missing} (missing in the VM)"));
+        parts.push(format!("put back {missing} (missing in the devbox)"));
     }
     if let Some(broken) = words(true) {
         parts.push(format!("install {broken} again (there, but `--version` does not run)"));
@@ -1290,7 +1292,7 @@ fn agents_line(gone: &[(String, bool)]) -> String {
     format!("+ agents: {}", parts.join("; "))
 }
 
-/// The rest of step 5: the metrics agent, when a hub's key is set (ARCHITECTURE.md § In the VM).
+/// The rest of step 5: the metrics agent, when a hub's key is set (ARCHITECTURE.md § In the devbox).
 /// Without a key and without an agent to remove, nothing is said.
 fn metrics(c: &Context, host: &Host, desired: &Desired, same_vm: bool, step: &mut Step) {
     use crate::metrics::{PORT, Setting, VERSION, short, stamp};
@@ -1357,7 +1359,7 @@ fn trust(c: &Context, host: &Host, same_vm: bool, step: &mut Step) -> Result<(),
         return Ok(());
     }
     let Some(from) = bridge_address(c, host)? else {
-        step.say("SSH: the VM is on no bridge Incus manages, so the gateway's key is not restricted to one address: left to you");
+        step.say("SSH: the devbox is on no bridge Incus manages, so the gateway's key is not restricted to one address: left to you");
         return Ok(());
     };
     let known = &host.remembered["ssh"];
@@ -1366,10 +1368,10 @@ fn trust(c: &Context, host: &Host, same_vm: bool, step: &mut Step) -> Result<(),
         && known["from"] == json!(from)
         && known["host_key"].is_string()
     {
-        step.say(format!("up to date: the VM lets the gateway's SSH key in, from {from} only"));
+        step.say(format!("up to date: the devbox lets the gateway's SSH key in, from {from} only"));
     } else {
         step.act(
-            format!("+ let the gateway's SSH key into the VM, from {from} only, and record the VM's SSH host key"),
+            format!("+ let the gateway's SSH key into the devbox, from {from} only, and record the devbox's SSH host key"),
             Action::Trust { from },
         );
     }
@@ -1639,7 +1641,7 @@ fn gateway_user(c: &Context, host: &Host) -> Step {
     let dir = c.paths.gateway_ssh();
     for (file, comment, what) in [
         ("host_ed25519_key", "devbox-gateway host key", "host key, which your computers pin"),
-        ("upstream_ed25519_key", "devbox-gateway", "own key, which lets it log in to the VM"),
+        ("upstream_ed25519_key", "devbox-gateway", "own key, which lets it log in to the devbox"),
     ] {
         let path = dir.join(file);
         if !c.system.exists(&path) {
@@ -1733,7 +1735,7 @@ fn ntfy(c: &Context, host: &Host, desired: &Desired, step: &mut Step) -> Result<
     if !(same_vm && host.remembered["ntfy"] == json!(files::fingerprint(&[content.as_bytes()]))) {
         step.act(
             format!(
-                "+ copy them into the VM as ~{}/.config/devbox/ntfy.toml, for agent alerts",
+                "+ copy them into the devbox as ~{}/.config/devbox/ntfy.toml, for agent alerts",
                 desired.user
             ),
             Action::VmNtfy(content.into_bytes()),
@@ -1799,7 +1801,7 @@ fn gateway_service(c: &Context, host: &Host, desired: &Desired, gateway_toml: &s
         let mut command = words(&["systemctl", "enable", "--now"]);
         command.extend(words(&units));
         step.act(
-            "+ start the gateway, and the daily update, now and with the host".to_owned(),
+            "+ start the gateway, and the daily update, now and with the server".to_owned(),
             Action::Run(command),
         );
         record(&mut step);
@@ -1839,7 +1841,7 @@ fn outside(c: &Context, desired: &Desired) -> Step {
         .as_str()
         .and_then(|listen| listen.rsplit_once(':').map(|(_, port)| port.to_owned()));
     let Some(port) = port else {
-        step.say("SSH is turned off on this host: nothing to forward. `devbox up --ssh-port 2222` turns it on");
+        step.say("SSH is turned off on this server: nothing to forward. `devbox up --ssh-port 2222` turns it on");
         return step;
     };
     let lan = super::inspect::lan_address(system);
@@ -1931,7 +1933,7 @@ fn wakes_the_vm(host: &Host, steps: [&Step; 4]) -> Option<String> {
             .iter()
             .map(|said| said.split_once(':').map_or(*said, |(what, _)| what))
             .collect();
-        format!("the VM is asleep: applying this wakes it, to {}", what.join("; "))
+        format!("the devbox is asleep: applying this wakes it, to {}", what.join("; "))
     })
 }
 
@@ -1947,7 +1949,7 @@ pub(crate) fn plan(c: &Context) -> Result<Plan, SetupError> {
         desired.config["vm"]["devbox"] = json!(path);
     }
 
-    let mut config = Step::new(7, "Host config");
+    let mut config = Step::new(7, "Server config");
     let content = files::host_config(&desired.config);
     let what = format!("{} → {} ({})", desired.code_host, desired.instance, desired.address);
     let gateway = files::gateway_config(&desired.config);
@@ -1969,15 +1971,15 @@ pub(crate) fn plan(c: &Context) -> Result<Plan, SetupError> {
             && read(c.system, &path).as_deref() == Some(content.as_str())
         {
             config.act_from(
-                format!("~ write the VM's SSH host key into {}", path.display()),
+                format!("~ write the devbox's SSH host key into {}", path.display()),
                 Action::Write {
                     path,
                     content: content.clone().into_bytes(),
                     mode: 0o644,
                     gateway: false,
                 },
-                "without the VM's SSH host key",
-                "with the VM's SSH host key, which the gateway checks the VM by",
+                "without the devbox's SSH host key",
+                "with the devbox's SSH host key, which the gateway checks the devbox by",
             );
         } else {
             write_if_changed(c, &mut config, &path, content, what);

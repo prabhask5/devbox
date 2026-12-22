@@ -191,7 +191,7 @@ func (s *bootScreen) draw(view bootView) string {
 	case view.Kind == WakeCold:
 		vmDone = "started in " + seconds(view.VM.Elapsed)
 	}
-	phase("vm", "VM", view.VM, vmDone, &s.vm)
+	phase("vm", "Devbox", view.VM, vmDone, &s.vm)
 	phase("ssh", "SSH", view.SSH, "answers after "+seconds(view.SSH.Elapsed), &s.ssh)
 
 	if view.VM.State == phaseFailed || view.SSH.State == phaseFailed {
@@ -204,7 +204,7 @@ func (s *bootScreen) draw(view bootView) string {
 			out.WriteString("\r\n")
 			s.open = ""
 		}
-		out.WriteString("    " + fmt.Sprintf("%-12s ", "Repos") + s.paint(ansiMuted, "sync continues in the background") + "\r\n\r\n")
+		out.WriteString("    " + fmt.Sprintf("%-12s ", "Repositories") + s.paint(ansiMuted, "sync continues in the background") + "\r\n\r\n")
 		out.WriteString("  Ready in " + spoken(view.Total.Round(time.Second)) + " (" + readyHow(view) + ").\r\n\r\n")
 	}
 	return out.String()

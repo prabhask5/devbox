@@ -151,7 +151,7 @@ pub struct Place {
 pub fn place(system: &dyn System, paths: &Paths) -> Result<Place, SetupError> {
     let Some(config) = existing_config(system, paths) else {
         return fail(format!(
-            "this host is not set up: {} is missing or not valid. On the server, `devbox up` sets it up.",
+            "this server is not set up: {} is missing or not valid. On the server, `devbox up` sets it up.",
             paths.config().display()
         ));
     };

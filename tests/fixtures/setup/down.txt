@@ -11,7 +11,7 @@ Taken down:
   removed /etc/devbox/ssh-host.json
   removed the user devbox-gateway
 Kept:
-  the VM devbox, with everything on it: a later `devbox up` uses it again
+  the devbox's VM devbox, with everything on it: a later `devbox up` uses it again
   /var/lib/devbox/gateway: the gateway's SSH keys, which your computers pin, and its wake history
   /etc/devbox/authorized_keys: the keys that are let in over SSH
   /etc/devbox/secrets.toml: the wake password's hash

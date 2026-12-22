@@ -98,7 +98,7 @@ pub fn run(
         if if_idle {
             let _ = write!(
                 stdout,
-                "Not asleep: this keeps the VM awake, and --if-idle sleeps only when nothing does.\n{listed}"
+                "Not asleep: this keeps the devbox awake, and --if-idle sleeps only when nothing does.\n{listed}"
             );
             return ExitCode::from(NOT_ASLEEP);
         }
@@ -112,7 +112,7 @@ pub fn run(
             for stopper in &stoppers {
                 let _ = writeln!(
                     stdout,
-                    "  {stopper}: it is frozen with the VM and goes on after the wake"
+                    "  {stopper}: it is frozen with the devbox and goes on after the wake"
                 );
             }
         }
@@ -169,7 +169,7 @@ fn join(
     );
     let mut step = sleep.step.clone();
     let mut task = Some(devbox_core::ui::current().task("Going to sleep").explain(
-        "The gateway runs the maintenance when it is due, looks at what runs, then saves the VM's memory",
+        "The gateway runs the maintenance when it is due, looks at what runs, then saves the devbox's memory",
     ));
     if let Some(task) = &task {
         task.say(&sleep.says);
@@ -278,7 +278,7 @@ fn follow(system: &dyn System, state_dir: &Path, at: i64, stdout: &mut dyn Write
                 let task = task.get_or_insert_with(|| {
                     devbox_core::ui::current()
                         .task("Going to sleep")
-                        .explain("The gateway looks at what runs, runs the maintenance when it is due, then saves the VM's memory")
+                        .explain("The gateway looks at what runs, runs the maintenance when it is due, then saves the devbox's memory")
                 });
                 let ms = answer.step_ms
                     + u64::try_from(system.monotonic().saturating_sub(*read_at).as_millis())
@@ -329,7 +329,7 @@ fn follow(system: &dyn System, state_dir: &Path, at: i64, stdout: &mut dyn Write
     }
     let _ = writeln!(
         stdout,
-        "Asked the gateway, which has not answered in {} s: it reads the request when it next asks the VM what runs, within 15 seconds, and the sleep begins then.",
+        "Asked the gateway, which has not answered in {} s: it reads the request when it next asks the devbox what runs, within 15 seconds, and the sleep begins then.",
         ANSWER_WAIT.as_secs()
     );
     ExitCode::SUCCESS

@@ -442,7 +442,7 @@ pub fn problems(system: &dyn System, home: &Path) -> Vec<String> {
     let threshold = report["drift"]["threshold"].as_u64().unwrap_or(u64::MAX);
     if grown > threshold {
         found.push(format!(
-            "disk use grew outside cleanup and its limits: {} in {} places (devbox status in the VM lists them)",
+            "disk use grew outside cleanup and its limits: {} in {} places (devbox status in the devbox lists them)",
             crate::pool::gib(grown),
             report["drift"]["items"].as_array().map_or(0, Vec::len)
         ));
@@ -477,7 +477,7 @@ pub fn disk_problem(total: u64, free: u64) -> Option<String> {
     let percent = percent_used(total, free);
     (percent >= DISK_PROBLEM).then(|| {
         format!(
-            "VM's disk is {percent}% full: {} free of {}; `devbox clean` in the VM shows what takes it",
+            "VM's disk is {percent}% full: {} free of {}; `devbox clean` in the devbox shows what takes it",
             crate::pool::gib(free),
             crate::pool::gib(total)
         )
@@ -527,7 +527,7 @@ pub fn disk_line(total: u64, free: u64) -> String {
         gib(free)
     );
     if percent >= DISK_PROBLEM {
-        line.push_str(" ✗ nearly full: `devbox clean` in the VM frees build output and caches");
+        line.push_str(" ✗ nearly full: `devbox clean` in the devbox frees build output and caches");
     }
     line
 }

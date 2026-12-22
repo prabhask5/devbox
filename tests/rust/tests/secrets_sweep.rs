@@ -101,7 +101,7 @@ fn traces(system: &FakeSystem) -> String {
     for command in system.ran() {
         let _ = write!(
             said,
-            "\n== run on the host\n{} {}\n{:?}",
+            "\n== run on the server\n{} {}\n{:?}",
             command.program,
             command.args.join(" "),
             command.env

@@ -94,7 +94,7 @@ func TestWhatTheRexClientSendsOverItsForwardedSocketIsNeverTheOwnerWorking(t *te
 	if _, err := rex.Write(bytes.Repeat([]byte("x"), 8323)); err != nil {
 		t.Fatal(err)
 	}
-	eventually(t, "the VM asleep", h.asleep)
+	eventually(t, "the devbox asleep", h.asleep)
 	never(t, "the devbox woke itself", func() bool {
 		return !h.asleep() || hasDecision(h.decisions(), gateway.DecisionWake, "you started working")
 	})

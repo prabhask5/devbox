@@ -10,7 +10,7 @@
       "detail": "/etc/devbox/devbox.toml",
       "id": "config",
       "result": "ok",
-      "title": "The host config is valid"
+      "title": "The server's config is valid"
     },
     {
       "detail": "/etc/devbox/secrets.toml",
@@ -22,7 +22,7 @@
       "detail": "devbox, running",
       "id": "instance",
       "result": "ok",
-      "title": "The VM exists"
+      "title": "The devbox's VM exists"
     },
     {
       "detail": "migration.stateful = true",
@@ -34,7 +34,7 @@
       "detail": "boot.autostart = false",
       "id": "autostart",
       "result": "ok",
-      "title": "It does not start with the host"
+      "title": "It does not start with the server"
     },
     {
       "detail": "size.state = 6GiB for 5GiB of memory",
@@ -154,19 +154,19 @@
       "detail": "from the bridge only",
       "id": "ssh-upstream",
       "result": "ok",
-      "title": "The VM lets the gateway's SSH key in"
+      "title": "The devbox lets the gateway's SSH key in"
     },
     {
-      "detail": "recorded in the host config",
+      "detail": "recorded in the server's config",
       "id": "ssh-host-key",
       "result": "ok",
-      "title": "The VM's SSH host key is the one the gateway connects to"
+      "title": "The devbox's SSH host key is the one the gateway connects to"
     },
     {
       "detail": "devbox 1.1.0",
       "id": "vm-devbox",
       "result": "ok",
-      "title": "The VM runs the devbox this host runs"
+      "title": "The devbox runs the release of devbox this server runs"
     },
     {
       "detail": "14:00 UTC",

@@ -399,8 +399,8 @@ fn undo_of(
         // The cleanup setting, in the devbox and in the server's config: the flag that set it,
         // with what it was.
         ("~", _) if matches!(action, Action::Cleanup { .. }) => up(&format!("--cleanup {before}")),
-        ("~", "Host config") if before == "provision.cleanup not set" => up("--cleanup on"),
-        ("~", "Host config") if before == "provision.cleanup = false" => up("--cleanup off"),
+        ("~", "Server config") if before == "provision.cleanup not set" => up("--cleanup on"),
+        ("~", "Server config") if before == "provision.cleanup = false" => up("--cleanup off"),
         ("~", _) if matches!(action, Action::VmZone(_)) => format!(
             "none: the devbox follows the server's zone; it changes with the server's at the next `{program} up`"
         ),
@@ -416,7 +416,7 @@ fn undo_of(
                 "none: no setting of yours changed; the file follows from the others".to_owned()
             }),
         // What the devbox has installed: the agents it had.
-        (_, "Provision the VM") if matches!(action, Action::Provision(_)) && !first => {
+        (_, "Provision the devbox") if matches!(action, Action::Provision(_)) && !first => {
             let had = |text: &str| -> Vec<&str> {
                 crate::agents::programs().into_iter().filter(|agent| text.contains(agent)).collect()
             };
@@ -426,7 +426,7 @@ fn undo_of(
                 up(&agents_flag(&had(before)))
             }
         }
-        ("~", "Provision the VM") => "none: the devbox gets the release this server has".to_owned(),
+        ("~", "Provision the devbox") => "none: the devbox gets the release this server has".to_owned(),
         ("~", "Incus instance") => {
             "none: the devbox's VM needs these settings to sleep and to be reached at one address"
                 .to_owned()
@@ -434,7 +434,7 @@ fn undo_of(
         ("~", "Gateway") => {
             "none: the gateway's unit and the files it owns are what it runs with".to_owned()
         }
-        ("-", "Host shell") => up("--host-shell"),
+        ("-", "Server's own shell") => up("--host-shell"),
         ("-", "Metrics") => {
             "none: the metrics agent comes back when a hub's key is given again".to_owned()
         }
@@ -454,7 +454,7 @@ fn undo_of(
             Action::HostKeys(_) | Action::HostAuthorize(_) | Action::HostRex { on: true, .. } => {
                 up("--no-host-shell")
             }
-            _ if title == "Host shell" => up("--no-host-shell"),
+            _ if title == "Server's own shell" => up("--no-host-shell"),
             _ => settings.and_then(|before| flags_back(before, program)).unwrap_or_else(|| {
                 format!(
                     "none: devbox needs it for what is set up; `{program} up` keeps it as its settings say"
@@ -573,15 +573,15 @@ fn step_why(title: &str) -> String {
     match title {
         "Gateway user and keys" => "the gateway runs as a user of its own, with its own keys",
         "Secrets" => "the wake password and the gateway's cookies need them",
-        "Incus instance" => "the devbox is this VM, set up as `devbox up` was asked",
-        "Provision the VM" => "the VM gets what the devbox needs in it",
+        "Incus instance" => "this instance is the devbox's VM, set up as `devbox up` was asked",
+        "Provision the devbox" => "the devbox gets the programs it needs",
         "Dotfiles" => "your dotfiles bring your shell, editor and agent setup",
-        "Host config" => "the gateway and the next `devbox up` read these settings",
-        "Gateway" => "the gateway is how the editor, SSH and wakes reach the VM",
+        "Server config" => "the gateway and the next `devbox up` read these settings",
+        "Gateway" => "the gateway is how the editor, SSH and wakes reach the devbox",
         "Routing" => "your domain's editor address leads to the gateway",
         "Firewall" => "the gateway's ports must be reachable and nothing else",
-        "Host shell" => "you asked for the host's shell through the gateway, or not",
-        "Release" => "the VM runs the devbox release the host has",
+        "Server's own shell" => "you asked for the server's own shell through the gateway, or not",
+        "Release" => "the devbox runs the release of devbox the server has",
         "Monitors" => "your monitors are told how devbox is",
         "Verify" => "devbox checks it works from outside",
         other => return format!("`devbox up` sets up {}", other.to_lowercase()),
@@ -1003,7 +1003,7 @@ pub fn up(
     }
     if report.plan.needs_wake_password {
         return fail(
-            "devbox up needs a password to wake the VM with: this host has none stored. Run `devbox up` without --yes on a terminal and it asks for one; or put one in a file only root can read and pass that file with --wake-password-file.",
+            "devbox up needs a password to wake the devbox with: this server has none stored. Run `devbox up` without --yes on a terminal and it asks for one; or put one in a file only root can read and pass that file with --wake-password-file.",
         );
     }
     if report.changes == 0 {
@@ -1365,7 +1365,7 @@ fn verify_once(system: &dyn System, url: &str) -> Result<Option<String>, SetupEr
         .timeout(std::time::Duration::from_secs(30));
     let unreachable = |why: String| {
         fail(format!(
-            "{url} does not answer ({why}).\nEverything is set up, but the public path to the gateway does not work yet: check that DNS for the host points at this server and that Traefik reaches the gateway. Then run `devbox doctor`."
+            "{url} does not answer ({why}).\nEverything is set up, but the public path to the gateway does not work yet: check that DNS for the editor's address points at this server and that Traefik reaches the gateway. Then run `devbox doctor`."
         ))
     };
     let output = match system.run(&curl) {
@@ -1506,5 +1506,5 @@ pub(crate) fn metrics_free(
 }
 
 fn not_set_up_yet<T>(paths: &Paths) -> Result<T, SetupError> {
-    fail(format!("{} is not there: this host is not set up", paths.config().display()))
+    fail(format!("{} is not there: this server is not set up", paths.config().display()))
 }

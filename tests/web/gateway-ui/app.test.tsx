@@ -68,7 +68,7 @@ test("waking: title by kind, typical duration, progress and the steps that take 
   // start within the VM's step, and the repositories always have theirs.
   expect(text("li .lbl")).toEqual([
     "Starting the VMRestoring saved memory — your sessions pick up where they left off",
-    "Syncing repos from GitHub",
+    "Syncing repositories from GitHub",
   ]);
   expect([...document.querySelectorAll("li")].map((li) => li.className)).toEqual([
     "active",
@@ -77,11 +77,11 @@ test("waking: title by kind, typical duration, progress and the steps that take 
   expect(text("li .t")).toEqual(["1.9s / ~2.4s", "~0.3s"]);
   expect(screen.queryByRole("button", { name: "Open now" })).toBeNull();
   expect(text("footer")[0]).toMatch(/^Went to sleep .+ \(idle 15m\)$/);
-  expect(text("pre")).toEqual(["Restoring the VM from its saved memory"]);
+  expect(text("pre")).toEqual(["Restoring the devbox from its saved memory"]);
   expect(then).toBe("none");
 });
 
-test("syncing: repo progress, the current repo and Open now", () => {
+test("syncing: repository progress, the current repository and Open now", () => {
   const onSkip = vi.fn();
   show("syncing", { onSkip });
   expect(text(".meta span")).toEqual(["6.8s", "about 0.8s left"]);
@@ -97,7 +97,7 @@ test("syncing: repo progress, the current repo and Open now", () => {
     "active",
   ]);
   expect(text("li .t")).toEqual(["2.5s", "2.4s", "0.6s / ~1.4s"]);
-  expect(text("li small").at(-1)).toBe("0 of 3 repos · lantern");
+  expect(text("li small").at(-1)).toBe("0 of 3 repositories · lantern");
   expect(text(".chip")).toEqual(["lantern…"]);
   screen.getByText("Open now").click();
   expect(onSkip).toHaveBeenCalledOnce();
@@ -269,7 +269,7 @@ test("reconnecting: names the service that is not answering and retries", () => 
 test("unconfigured: how to set it up, and nothing to sign in to", () => {
   const { then } = show("unconfigured");
   expect(screen.getByRole("heading").textContent).toBe("devbox is not set up yet");
-  expect(text(".sub")).toEqual(["Run devbox up on the host to finish setting it up."]);
+  expect(text(".sub")).toEqual(["Run devbox up on the server to finish setting it up."]);
   expect(document.querySelector("form")).toBeNull();
   expect(then).toBe("none");
 });
@@ -319,7 +319,7 @@ test("a wake that came during maintenance waits for it first", () => {
     />,
   );
   expect(text("li .lbl")[0]).toBe(
-    "Finishing the VM's maintenanceUpdates run while nobody uses the devbox; never stopped half-way",
+    "Finishing the devbox's maintenanceUpdates run while nobody uses the devbox; never stopped half-way",
   );
   expect(text("li .t")[0]).toBe("1.9s");
   expect([...document.querySelectorAll("li")].map((li) => li.className)).toEqual([
@@ -407,7 +407,7 @@ test("without the cookie, the wake it followed opens the editor when it is done"
   expect(before.then).toBe("none");
 });
 
-test("without the cookie, the form comes back when the VM goes to sleep", () => {
+test("without the cookie, the form comes back when the devbox goes to sleep", () => {
   const { then } = asOther({ needsAuth: true }, (status) => ({
     ...status,
     phase: "stopping",
@@ -418,7 +418,7 @@ test("without the cookie, the form comes back when the VM goes to sleep", () => 
   expect(then).toBe("none");
 });
 
-test("a page nobody may have been looking at asks before it wakes the VM", () => {
+test("a page nobody may have been looking at asks before it wakes the devbox", () => {
   const asleep = (status: GatewayStatus) => ended(status, "stopped");
   const { then, onWake } = asOther({ askWake: true }, asleep);
   expect(screen.getByRole("heading").textContent).toBe("Devbox is asleep");

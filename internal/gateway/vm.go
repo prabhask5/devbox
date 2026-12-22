@@ -118,7 +118,7 @@ func (g *Gateway) runInVMWith(ctx context.Context, command string, stdin io.Read
 
 	session, err := client.NewSession()
 	if err != nil {
-		return fmt.Errorf("no session in the VM: %w", err)
+		return fmt.Errorf("no session in the devbox: %w", err)
 	}
 	stdout, err := session.StdoutPipe()
 	if err != nil {
@@ -128,7 +128,7 @@ func (g *Gateway) runInVMWith(ctx context.Context, command string, stdin io.Read
 	session.Stderr = &limitedWriter{&stderr, 64 << 10}
 	session.Stdin = stdin
 	if err := session.Start(command); err != nil {
-		return fmt.Errorf("%s did not start in the VM: %w", command, err)
+		return fmt.Errorf("%s did not start in the devbox: %w", command, err)
 	}
 	lines := bufio.NewScanner(stdout)
 	lines.Buffer(make([]byte, 64<<10), 1<<20)
@@ -204,7 +204,7 @@ func (t Typed) String() string {
 	case "editor":
 		return "typing in a terminal of the editor (" + t.Terminal + ")"
 	}
-	return "typing in a terminal of the VM (" + t.Terminal + ")"
+	return "typing in a terminal of the devbox (" + t.Terminal + ")"
 }
 
 // VMDisk is the VM's own disk, in bytes.

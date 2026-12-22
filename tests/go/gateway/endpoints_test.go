@@ -125,7 +125,7 @@ func TestHealthAnswersHeadAsItAnswersGetWithoutABody(t *testing.T) {
 		}
 	}
 	if status := h.status(); status.VM != gateway.VMStopped || status.Wake != nil || len(h.incus.StateChanges()) != 0 {
-		t.Errorf("a HEAD of the health woke the VM: %+v", status)
+		t.Errorf("a HEAD of the health woke the devbox: %+v", status)
 	}
 	// No other method is answered, and no other endpoint answers HEAD.
 	if resp := h.do(http.MethodPost, codeHost, "/__devbox/health", ""); resp.code != 405 || resp.header.Get("Allow") != "GET" {
@@ -188,7 +188,7 @@ func TestHealthReportsEveryProblem(t *testing.T) {
 		h.vm.codeUp.Store(false)
 		// A VM that just came up gets three minutes before silence is a problem.
 		h.advance(2 * time.Minute)
-		never(t, "a problem while the VM settles", func() bool { return len(problems(h)) > 0 })
+		never(t, "a problem while the devbox settles", func() bool { return len(problems(h)) > 0 })
 		h.advance(2 * time.Minute)
 		settled(h, "VM is up but code-server is not responding")
 		h.vm.codeUp.Store(true)
@@ -365,10 +365,10 @@ func TestGracefulShutdown(t *testing.T) {
 		t.Error("the gateway still accepts connections")
 	}
 	if got := len(h.incus.StateChanges()); got != 0 {
-		t.Errorf("shutting the gateway down changed the VM's state %d times", got)
+		t.Errorf("shutting the gateway down changed the devbox's state %d times", got)
 	}
 	if status, _ := h.incus.Instance("devbox"); status != "Running" {
-		t.Errorf("the VM is %s", status)
+		t.Errorf("the devbox is %s", status)
 	}
 }
 

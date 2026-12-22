@@ -866,7 +866,7 @@ impl Place {
             Place::Homepage => "Homepage",
             Place::Beszel => "Beszel",
             Place::Router => "The router",
-            Place::Devbox => "The devbox VM",
+            Place::Devbox => "The devbox",
         }
     }
 

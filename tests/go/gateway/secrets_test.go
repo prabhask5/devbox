@@ -57,7 +57,7 @@ func TestNoSecretOfTheHostReachesAnySurfaceOfTheGateway(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	out, _ := session.CombinedOutput("echo from the VM")
+	out, _ := session.CombinedOutput("echo from the devbox")
 	said.WriteString("\n== ssh\n" + string(out))
 	_ = client.Close()
 	h.shutdown()
@@ -96,7 +96,7 @@ func TestNoSecretOfTheHostReachesAnySurfaceOfTheGateway(t *testing.T) {
 	}
 
 	all := said.String()
-	if len(all) < 20_000 || !strings.Contains(all, "from the VM") || !strings.Contains(all, "== the user, awake GET code.example.com/__devbox/status") {
+	if len(all) < 20_000 || !strings.Contains(all, "from the devbox") || !strings.Contains(all, "== the user, awake GET code.example.com/__devbox/status") {
 		t.Fatalf("the surfaces were not driven: %d bytes", len(all))
 	}
 	secrets := map[string]string{

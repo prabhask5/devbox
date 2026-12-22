@@ -376,7 +376,7 @@ fn key_name(every: &[Line], line: &Line) -> String {
 fn ssh_host(system: &dyn System, paths: &Paths) -> Result<(Value, String), SetupError> {
     let Some(config) = existing_config(system, paths) else {
         return fail(format!(
-            "this host is not set up: {} is missing or not valid. On the server, `devbox up` sets it up, asking for the domain and the rest.",
+            "this server is not set up: {} is missing or not valid. On the server, `devbox up` sets it up, asking for the domain and the rest.",
             paths.config().display()
         ));
     };
@@ -999,7 +999,7 @@ pub(crate) fn render_keys(report: &SshKeysReport) -> String {
             key.paired.as_deref().unwrap_or("-")
         );
     }
-    out.push_str("REACHES: devbox is the VM, server this server's own shell (host@).\n");
+    out.push_str("REACHES: devbox is where you work, server is this server's own shell (host@).\n");
     // A key that was not used for weeks is said, and stays: nothing removes a key but its user.
     for key in &report.keys {
         let weeks = key.last_used.map_or(0, |at| (report.now - at / 1000) / (7 * 86_400));
@@ -1077,7 +1077,7 @@ pub(crate) fn render_change(report: &SshKeyChange) -> String {
 pub(crate) fn render_status(report: &SshStatusReport) -> String {
     let yes = |ok: bool, good: &str, bad: &str| if ok { good.to_owned() } else { bad.to_owned() };
     let mut out = format!(
-        "SSH — {}\n\n  Host key     {}\n  VM           {}\n               {}\n  Keys         {} (`devbox ssh keys`)\n",
+        "SSH — {}\n\n  Host key     {}\n  Devbox       {}\n               {}\n  Keys         {} (`devbox ssh keys`)\n",
         report.host,
         report.host_key.as_deref().map_or_else(
             || "the gateway has made none yet: on the server, `devbox up` starts it".to_owned(),

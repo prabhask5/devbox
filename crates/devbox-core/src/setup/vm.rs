@@ -213,7 +213,7 @@ impl Inside<'_> {
             system.sleep(Duration::from_secs(2));
         }
         fail(format!(
-            "the VM {} runs, but no program can be run in it: its Incus agent does not answer. A VM made from a cloud image has the agent; for another image, install `incus-agent` in it.",
+            "the devbox's VM {} runs, but no program can be run in it: its Incus agent does not answer. One made from a cloud image has the agent; for another image, install `incus-agent` in it.",
             self.instance
         ))
     }
@@ -227,7 +227,7 @@ impl Inside<'_> {
         let set = self.root(&["date", "-u", "-s", &format!("@{now}")], Duration::from_secs(30))?;
         if set.code != 0 {
             return fail(format!(
-                "the VM {} woke from its saved memory, but its clock could not be set to the host's (exit code {}): it is behind by as long as it slept until its time service catches up.\n{}",
+                "the devbox {} woke from its saved memory, but its clock could not be set to the server's (exit code {}): it is behind by as long as it slept until its time service catches up.\n{}",
                 self.instance,
                 set.code,
                 tail(&set)
@@ -245,12 +245,12 @@ impl Inside<'_> {
             (0, [uid, gid, home]) => match (uid.parse(), gid.parse()) {
                 (Ok(uid), Ok(gid)) => Ok(User { ids: (uid, gid), home: (*home).to_owned() }),
                 _ => fail(format!(
-                    "the VM answered something unexpected about the user {name}: {}",
+                    "the devbox answered something unexpected about the user {name}: {}",
                     found.stdout.trim()
                 )),
             },
             _ => fail(format!(
-                "there is no user {name} in the VM {}. Pass the user your work is under with --user, or create it in the VM.",
+                "there is no user {name} in the devbox {}. Pass the user your work is under with --user, or create it in the devbox.",
                 self.instance
             )),
         }
@@ -285,7 +285,7 @@ pub(crate) fn provision(
     let clock = inside.root(&["date", "-u", "-s", &format!("@{now}")], Duration::from_secs(30))?;
     if clock.code != 0 {
         return fail(format!(
-            "setting the VM's clock to the host's failed (exit code {})",
+            "setting the devbox's clock to the server's failed (exit code {})",
             clock.code
         ));
     }
@@ -298,7 +298,7 @@ pub(crate) fn provision(
     let emptied = inside.root(&["rm", "-rf", BUNDLE], Duration::from_secs(60))?;
     if emptied.code != 0 {
         return fail(format!(
-            "what the last install left in the VM ({BUNDLE}) could not be removed (exit code {}), so nothing was installed:\n{}",
+            "what the last install left in the devbox ({BUNDLE}) could not be removed (exit code {}), so nothing was installed:\n{}",
             emptied.code,
             tail(&emptied)
         ));
@@ -357,7 +357,7 @@ pub(crate) fn provision(
         inside.root(&["bash", &format!("{BUNDLE}/install.sh")], Duration::from_secs(2400))?;
     if installed.code != 0 {
         return fail(format!(
-            "installing into the VM failed (exit code {}). The end of what it printed:\n{}\nFix what it complains about and run `devbox up` again; what is installed already is not installed twice.",
+            "installing into the devbox failed (exit code {}). The end of what it printed:\n{}\nFix what it complains about and run `devbox up` again; what is installed already is not installed twice.",
             installed.code,
             tail(&installed)
         ));
@@ -420,11 +420,11 @@ fn host_release_is(
     match want {
         Some(want) if want == sum => Ok(()),
         Some(want) => fail(format!(
-            "{} is not the devbox of release {tag}: its SHA256SUMS says {want}, and the file is {sum}. Nothing was sent to the VM. `devbox update --release {tag}` installs the release again.",
+            "{} is not the devbox of release {tag}: its SHA256SUMS says {want}, and the file is {sum}. Nothing was sent to the devbox. `devbox update --release {tag}` installs the release again.",
             dir.join("devbox").display()
         )),
         None => fail(format!(
-            "{} could not be checked: release {tag} has no SHA256SUMS beside it that lists {name}. Nothing was sent to the VM. `devbox update --release {tag}` installs the release again.",
+            "{} could not be checked: release {tag} has no SHA256SUMS beside it that lists {name}. Nothing was sent to the devbox. `devbox update --release {tag}` installs the release again.",
             dir.join("devbox").display()
         )),
     }
@@ -470,7 +470,7 @@ pub(crate) fn latest_release(system: &dyn System, repo: &str) -> Result<String, 
         .unwrap_or(Value::Null);
     let Some(releases) = answer.as_array() else {
         return fail(format!(
-            "the releases of {repo} could not be read from GitHub. Check the network, name a release with --release, or give a directory of binaries built for the VM with --binaries."
+            "the releases of {repo} could not be read from GitHub. Check the network, name a release with --release, or give a directory of binaries built for the devbox with --binaries."
         ));
     };
     // GitHub lists them by when each was made, the newest first: the first that is devbox's is
@@ -485,7 +485,7 @@ pub(crate) fn latest_release(system: &dyn System, repo: &str) -> Result<String, 
     match tag {
         Some(tag) => Ok(tag),
         None => fail(format!(
-            "{repo} has no release of devbox yet. Name one with --release (a pre-release, say), or give a directory of binaries built for the VM with --binaries."
+            "{repo} has no release of devbox yet. Name one with --release (a pre-release, say), or give a directory of binaries built for the devbox with --binaries."
         )),
     }
 }
@@ -517,7 +517,7 @@ pub(crate) fn dotfiles(
     let cloned = inside.user(&user, &clone, Duration::from_secs(600))?;
     if cloned.code != 0 {
         return fail(format!(
-            "the dotfiles could not be cloned into the VM:\n{}\nThe VM needs access to the repository: pass --github-token-from gh (or env) so that `gh` in the VM is signed in, or add the VM user's SSH key to GitHub.",
+            "the dotfiles could not be cloned into the devbox:\n{}\nThe devbox needs access to the repository: pass --github-token-from gh (or env) so that `gh` in the devbox is signed in, or add the devbox user's SSH key to GitHub.",
             tail(&cloned)
         ));
     }
@@ -530,7 +530,7 @@ pub(crate) fn dotfiles(
             .filter(|(head, _)| head.starts_with("~/dotfiles "))
             .map_or(said.as_str(), |(_, why)| why);
         format!(
-            "the dotfiles in the VM could not be updated, so what was there is applied: {}",
+            "the dotfiles in the devbox could not be updated, so what was there is applied: {}",
             why.chars().take(600).collect::<String>()
         )
     });
@@ -604,7 +604,7 @@ pub(crate) fn trust(
     let host_key: Vec<&str> = ran.stdout.split_whitespace().take(2).collect();
     if ran.code != 0 || host_key.len() != 2 || !host_key[0].starts_with("ssh-") {
         return fail(format!(
-            "the gateway's SSH key could not be put into the VM, or the VM has no SSH host key to read:\n{}\nIs an SSH server installed in the VM? `devbox up` installs one into a VM it creates; in a VM you brought, install openssh-server and run this again.",
+            "the gateway's SSH key could not be put into the devbox, or the devbox has no SSH host key to read:\n{}\nIs an SSH server installed in the devbox? `devbox up` installs one into the devbox's VM when it creates it; in an instance you brought, install openssh-server and run this again.",
             tail(&ran)
         ));
     }
@@ -629,7 +629,7 @@ pub(crate) fn ntfy(
     let user = inside.find_user(user)?;
     let made = inside.user(&user, "mkdir -p \"$HOME/.config/devbox\"", Duration::from_secs(30))?;
     if made.code != 0 {
-        return fail(format!("~/.config/devbox could not be made in the VM:\n{}", tail(&made)));
+        return fail(format!("~/.config/devbox could not be made in the devbox:\n{}", tail(&made)));
     }
     let path = format!("{}/.config/devbox/ntfy.toml", user.home);
     incus.push_file(instance, &path, content, 0o600, user.ids)?;
@@ -651,7 +651,7 @@ pub(crate) fn zone(
     inside.ready(system)?;
     let set = inside.root(&["timedatectl", "set-timezone", name], Duration::from_secs(30))?;
     if set.code != 0 {
-        return fail(format!("the VM's time zone could not be set to {name}:\n{}", tail(&set)));
+        return fail(format!("the devbox's time zone could not be set to {name}:\n{}", tail(&set)));
     }
     remember(system, paths, |record| record["timezone"] = json!(name))
 }
@@ -677,7 +677,7 @@ pub(crate) fn cleanup(
     let set = inside.user(&user, script, Duration::from_secs(30))?;
     if set.code != 0 {
         return fail(format!(
-            "the cleanup setting could not be written in the VM (exit code {}):\n{}",
+            "the cleanup setting could not be written in the devbox (exit code {}):\n{}",
             set.code,
             tail(&set)
         ));
@@ -775,18 +775,18 @@ impl Taken {
 pub(crate) fn metrics_taken(taken: &str) -> String {
     let port = crate::metrics::PORT;
     let Some(taken) = Taken::parse(taken) else {
-        return format!("port {port} in the VM is taken");
+        return format!("port {port} in the devbox is taken");
     };
     if taken.unit.is_none() {
         return format!(
-            "port {port} in the VM is taken by {}, which no systemd unit started: `devbox doctor --fix` asks whether to stop it",
+            "port {port} in the devbox is taken by {}, which no systemd unit started: `devbox doctor --fix` asks whether to stop it",
             taken.who()
         );
     }
     let timer =
         taken.timer.as_ref().map_or_else(String::new, |timer| format!(", and {timer} updates it"));
     format!(
-        "port {port} in the VM is taken by {}, which devbox did not install{timer}: `devbox doctor --fix` asks whether to stop and disable {}",
+        "port {port} in the devbox is taken by {}, which devbox did not install{timer}: `devbox doctor --fix` asks whether to stop and disable {}",
         taken.who(),
         if taken.timer.is_some() { "them" } else { "it" }
     )
@@ -822,7 +822,7 @@ pub(crate) fn metrics_question(taken: &Taken) -> crate::talk::Question {
                 if taken.timer.is_some() { "them" } else { "it" }
             ),
             format!(
-                "devbox stops and disables {} in the VM ({} files stay), then installs its metrics agent on the port.",
+                "devbox stops and disables {} in the devbox ({} files stay), then installs its metrics agent on the port.",
                 taken.units(),
                 if taken.two() { "their" } else { "its" }
             ),
@@ -831,14 +831,14 @@ pub(crate) fn metrics_question(taken: &Taken) -> crate::talk::Question {
         None => (
             format!("{} has it, and no systemd unit started it.", taken.who()),
             format!(
-                "devbox ends {} in the VM, then installs its metrics agent on the port.",
+                "devbox ends {} in the devbox, then installs its metrics agent on the port.",
                 taken.who()
             ),
             format!("Stop {} and install devbox's agent?", taken.program),
         ),
     };
     crate::talk::Question::yes_no(
-        format!("Port {port} in the VM, which devbox's metrics agent needs"),
+        format!("Port {port} in the devbox, which devbox's metrics agent needs"),
         ask,
         "the metrics stay off; `devbox doctor` says so, and `devbox doctor --fix` asks again.",
     )
@@ -858,7 +858,7 @@ pub(crate) fn metrics_freed(taken: &Taken) -> Vec<crate::talk::Change> {
         return vec![
             Change::new(
                 Place::Devbox,
-                format!("{} in the VM, which no unit started", taken.who()),
+                format!("{} in the devbox, which no unit started", taken.who()),
                 why,
             )
             .before("running")
@@ -869,7 +869,7 @@ pub(crate) fn metrics_freed(taken: &Taken) -> Vec<crate::talk::Change> {
     let mut changes = vec![
         Change::new(
             Place::Devbox,
-            format!("{unit} in the VM ({}, pid {})", taken.program, taken.pid),
+            format!("{unit} in the devbox ({}, pid {})", taken.program, taken.pid),
             &why,
         )
         .before(format!("enabled, running on port {port}"))
@@ -880,7 +880,7 @@ pub(crate) fn metrics_freed(taken: &Taken) -> Vec<crate::talk::Change> {
         changes.push(
             Change::new(
                 Place::Devbox,
-                format!("{timer} in the VM, which updated {unit}"),
+                format!("{timer} in the devbox, which updated {unit}"),
                 format!("it would have started {unit} again on port {port}, and you said yes"),
             )
             .before("enabled")
@@ -899,7 +899,7 @@ pub(crate) fn metrics_free(incus: &Incus, instance: &str, taken: &Taken) -> Resu
     let ran = metrics_script(&inside, &["free", unit, &taken.pid, timer], Duration::from_secs(60))?;
     if ran.code != 0 {
         return fail(format!(
-            "{} could not be stopped in the VM (exit code {}):\n{}",
+            "{} could not be stopped in the devbox (exit code {}):\n{}",
             taken.units(),
             ran.code,
             tail(&ran)
@@ -954,19 +954,19 @@ pub(crate) fn metrics_on(
         4 => (
             "pending",
             Some(format!(
-                "metrics: Beszel's agent {VERSION} could not be downloaded ({}); everything else of it is in place, and `devbox maintain` in the VM tries again",
+                "metrics: Beszel's agent {VERSION} could not be downloaded ({}); everything else of it is in place, and `devbox maintain` in the devbox tries again",
                 last_line(&ran.stderr)
             )),
         ),
         5 => (
             "pending",
             Some(format!(
-                "metrics: the agent is installed and does not answer on port {PORT} in the VM. There: `journalctl -u devbox-metrics`"
+                "metrics: the agent is installed and does not answer on port {PORT} in the devbox. There: `journalctl -u devbox-metrics`"
             )),
         ),
         code => {
             return fail(format!(
-                "the metrics agent could not be set up in the VM (exit code {code}):\n{}\n`devbox up --no-metrics` goes on without it.",
+                "the metrics agent could not be set up in the devbox (exit code {code}):\n{}\n`devbox up --no-metrics` goes on without it.",
                 tail(&ran)
             ));
         }
@@ -1000,7 +1000,7 @@ pub(crate) fn metrics_off(
     let ran = metrics_script(&inside, &["off"], Duration::from_secs(120))?;
     if ran.code != 0 {
         return fail(format!(
-            "the metrics agent could not be removed from the VM (exit code {}):\n{}",
+            "the metrics agent could not be removed from the devbox (exit code {}):\n{}",
             ran.code,
             tail(&ran)
         ));

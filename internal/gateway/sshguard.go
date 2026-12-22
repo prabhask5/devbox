@@ -87,7 +87,7 @@ type attempt struct {
 	// suspicious: it asked for a password or keyboard-interactive login without offering a key,
 	// or did not try to log in at all.
 	suspicious bool
-	// reason is what the log says of it: "not a key of the host shell", "asked for a password".
+	// reason is what the log says of it: "not a key of the server's own shell", "asked for a password".
 	reason string
 }
 
@@ -200,7 +200,7 @@ func (g *sshGuard) unban(addr string, now, asked time.Time) bool {
 type SSHBan struct {
 	Address string `json:"address"`
 	Until   int64  `json:"until"` // Unix ms
-	After   string `json:"after"` // what its connections did: "5 logins that failed: not a key of the host shell"
+	After   string `json:"after"` // what its connections did: "5 logins that failed: not a key of the server's own shell"
 	House   bool   `json:"house"` // it is where the SSH host's name points: the house's own address
 	// Yours: it could be the user's (a key that is let in came from it, or it is in the house's
 	// range). A ban that is not is a stranger's: a scanner on the internet, and nothing to do.

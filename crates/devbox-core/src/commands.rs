@@ -237,7 +237,7 @@ pub struct HostCommand {
 pub const HOST_COMMANDS: &[HostCommand] = &[
     HostCommand {
         name: "up",
-        about: "Set up or rebuild everything on this host",
+        about: "Set up or rebuild everything on this server",
         activity: Some(("Setting up devbox", None)),
         flags: &[
             "--domain",
@@ -282,7 +282,7 @@ pub const HOST_COMMANDS: &[HostCommand] = &[
     },
     HostCommand {
         name: "down",
-        about: "Remove what `devbox up` set up on this host; the VM stays unless you ask for it to go",
+        about: "Remove what `devbox up` set up on this server; the devbox's VM stays unless you ask for it to go",
         activity: Some(("Taking devbox down", None)),
         flags: &["--dry-run", "--yes"],
     },
@@ -294,16 +294,16 @@ pub const HOST_COMMANDS: &[HostCommand] = &[
     },
     HostCommand {
         name: "status",
-        about: "Show the VM, gateway, routing and health on one screen",
+        about: "Show the devbox, gateway, routing and health on one screen",
         activity: Some((
             "Asking the gateway and Incus how things are",
-            Some("Reading the VM's state, the gateway's health and the release"),
+            Some("Reading the devbox's state, the gateway's health and the release"),
         )),
         flags: &["--json", "--why", "--all"],
     },
     HostCommand {
         name: "sleep",
-        about: "Put the VM to sleep now, its memory saved; it wakes when you open the editor or a terminal",
+        about: "Put the devbox to sleep now, its memory saved; it wakes when you open the editor or a terminal",
         activity: None,
         flags: &["--yes", "--if-idle"],
     },
@@ -312,7 +312,9 @@ pub const HOST_COMMANDS: &[HostCommand] = &[
         about: "Run every check and print the fix for each failure",
         activity: Some((
             "Checking everything devbox depends on",
-            Some("Incus, the VM, the gateway, routing, the firewall and the SSH port, one by one"),
+            Some(
+                "Incus, the devbox's VM, the gateway, routing, the firewall and the SSH port, one by one",
+            ),
         )),
         flags: &["--json", "--fix"],
     },
@@ -342,7 +344,7 @@ pub const HOST_COMMANDS: &[HostCommand] = &[
     },
     HostCommand {
         name: "password",
-        about: "Rotate the password that wakes the VM",
+        about: "Rotate the password that wakes the devbox",
         activity: None,
         flags: &["--password-file"],
     },
@@ -371,20 +373,20 @@ pub fn shown(report: &impl render::Report, json: bool) -> String {
 #[must_use]
 pub(crate) fn step_story(title: &str) -> (&'static str, u64) {
     match title {
-        "Preflight" => ("Checking that this host has what devbox needs", 3),
-        "Release" => ("Downloading devbox's release and installing it on this host", 30),
+        "Preflight" => ("Checking that this server has what devbox needs", 3),
+        "Release" => ("Downloading devbox's release and installing it on this server", 30),
         "Gateway user and keys" => ("Making the gateway's own user and its SSH keys", 3),
         "Secrets" => ("Storing the wake password and tokens, readable by root only", 2),
         "Incus instance" => (
-            "Creating or adjusting the VM in Incus; a new VM downloads its Ubuntu image first, which takes a few minutes",
+            "Creating or adjusting the devbox's VM in Incus; a new one downloads its Ubuntu image first, which takes a few minutes",
             90,
         ),
-        "Provision the VM" => (
-            "Installing tools, Docker, Rex, code-server, the agents and devbox inside the VM: the longest step, mostly downloads",
+        "Provision the devbox" => (
+            "Installing tools, Docker, Rex, code-server, the agents and devbox inside the devbox: the longest step, mostly downloads",
             420,
         ),
-        "Dotfiles" => ("Cloning your dotfiles into the VM and running their installer", 60),
-        "Host config" => ("Writing devbox's configuration on this host", 2),
+        "Dotfiles" => ("Cloning your dotfiles into the devbox and running their installer", 60),
+        "Server config" => ("Writing devbox's configuration on this server", 2),
         "Gateway" => {
             ("Installing and starting the gateway service, then checking that it answers", 15)
         }
@@ -464,11 +466,11 @@ impl UpExtras for NoExtras {}
 fn github_token_question(program: &str, shortcoming: Option<&str>) -> talk::Question {
     let (now, without) = match shortcoming {
         None => (
-            "there is no GitHub token on this host, so the VM would not clone or sync your repositories, and agents could not open pull requests.".to_owned(),
-            "devbox goes on without one: the VM clones and syncs nothing.",
+            "there is no GitHub token on this server, so the devbox would not clone or sync your repositories, and agents could not open pull requests.".to_owned(),
+            "devbox goes on without one: the devbox clones and syncs nothing.",
         ),
         Some(why) => (
-            format!("the GitHub token on this host is not enough for agents to push and open pull requests: {why}."),
+            format!("the GitHub token on this server is not enough for agents to push and open pull requests: {why}."),
             "the one there is stays.",
         ),
     };
@@ -479,10 +481,10 @@ fn github_token_question(program: &str, shortcoming: Option<&str>) -> talk::Ques
     )
     .at("Open this page, which fills in the scopes:", crate::github::NEW_TOKEN)
     .step("Keep the scopes repo, workflow (to push changes to GitHub Actions) and read:org (which gh needs), then click Generate token and copy it.");
-    talk::Question::secret("A GitHub token for the VM", "GitHub token:", without)
+    talk::Question::secret("A GitHub token for the devbox", "GitHub token:", without)
         .after_steps(steps)
         .now(now)
-        .yes("it is kept in /etc/devbox/github-token (mode 0600), and the VM clones and syncs your repositories with it.")
+        .yes("it is kept in /etc/devbox/github-token (mode 0600), and the devbox clones and syncs your repositories with it.")
 }
 
 /// The question about the GitHub token, when there is something to ask.
@@ -593,7 +595,7 @@ fn set_aside(front: &Front<'_>, name: &str, aside: &str, refusal: &str) -> Resul
     );
     let undo_said = format!("`incus start {aside}` starts it again");
     let question = talk::Question::yes_no(
-        format!("An instance named {name} is on this host, and devbox did not make it"),
+        format!("An instance named {name} is on this server, and devbox did not make it"),
         format!("Set {name} aside?"),
         "nothing changes, and up stops.",
     )
@@ -622,7 +624,7 @@ fn settle(front: &Front<'_>, options: &mut UpOptions, out: &mut dyn Write) -> Re
     let size = found.new_vm.as_ref().map(|(cpu, memory, disk)| format!("{cpu} {memory} {disk}"));
     let program = front.program;
     let dotfiles_off = format!(
-        "the VM gets no shell, editor or agent setup of yours. `{program} up --dotfiles` followed by your dotfiles repository's clone URL (GitHub's Code button shows it) adds it later."
+        "the devbox gets no shell, editor or agent setup of yours. `{program} up --dotfiles` followed by your dotfiles repository's clone URL (GitHub's Code button shows it) adds it later."
     );
     let all = [
         (
@@ -642,9 +644,9 @@ fn settle(front: &Front<'_>, options: &mut UpOptions, out: &mut dyn Write) -> Re
             options.user.is_none(),
             ask::Question {
                 name: "user",
-                title: "The user in the VM",
+                title: "The user in the devbox",
                 what: "Your repositories, your shell and your agents' sessions belong to this user.",
-                found: "the name you log in with on this host is the usual choice; a new VM gets the user made.",
+                found: "the name you log in with on this server is the usual choice; a new devbox gets the user made.",
                 value: found.user.as_deref(),
                 skipped: None,
                 secret: false,
@@ -656,7 +658,7 @@ fn settle(front: &Front<'_>, options: &mut UpOptions, out: &mut dyn Write) -> Re
             ask::Question {
                 name: "dotfiles",
                 title: "Your dotfiles repository",
-                what: "A git repository with your shell, editor and agent setup, cloned into the VM and applied.",
+                what: "A git repository with your shell, editor and agent setup, cloned into the devbox and applied.",
                 found: "its clone URL on GitHub, such as git@github.com:you/dotfiles.",
                 value: found.dotfiles.as_deref(),
                 skipped: Some(&dotfiles_off),
@@ -671,9 +673,9 @@ fn settle(front: &Front<'_>, options: &mut UpOptions, out: &mut dyn Write) -> Re
                 && options.disk.is_none(),
             ask::Question {
                 name: "size",
-                title: "The size of the new VM",
-                what: "vCPUs, memory and disk, in that order. The memory is taken from this host while the VM is awake; the disk only as it fills.",
-                found: "`nproc`, `free -h` and `df -h` show what this host has.",
+                title: "The size of the devbox's VM",
+                what: "vCPUs, memory and disk, in that order. The memory is taken from this server while the devbox is awake; the disk only as it fills.",
+                found: "`nproc`, `free -h` and `df -h` show what this server has.",
                 value: size.as_deref(),
                 skipped: None,
                 secret: false,
@@ -865,7 +867,7 @@ fn up_here(
         }
     }
     // Then the plan, which changes nothing.
-    let looking = ui::current().task("Looking at this host").explain(
+    let looking = ui::current().task("Looking at this server").explain(
         "Reading Incus, Traefik, the firewall and GitHub's releases to work out what to change; nothing is changed yet",
     );
     let planned = setup::up(system, &options, &mut Yes);
@@ -900,7 +902,7 @@ fn up_here(
     // `--yes` agrees to the plan; it never makes up a password.
     if needs_wake {
         let wake = front
-            .secret(None, "The password that wakes the VM", !flags.yes)
+            .secret(None, "The password that wakes the devbox", !flags.yes)
             .map_err(|why| Failed::of("up", why))?;
         options.wake_password = options.wake_password.or(wake);
     }
@@ -951,7 +953,7 @@ fn metrics_port(front: &Front<'_>, paths: &setup::Paths, yes: bool, out: &mut dy
     let answer = if yes { None } else { talk::ask_yes_no(front.terminal, &question, false) };
     match answer {
         Some(true) => {
-            let freeing = ui::current().task("Freeing the metrics agent's port in the VM");
+            let freeing = ui::current().task("Freeing the metrics agent's port in the devbox");
             let freed = setup::metrics_free(front.system, paths, &taken);
             freeing.end(freed.is_ok(), "failed");
             match freed {
@@ -969,7 +971,7 @@ fn metrics_port(front: &Front<'_>, paths: &setup::Paths, yes: bool, out: &mut dy
                                     crate::metrics::VERSION,
                                     crate::metrics::PORT
                                 ),
-                                "its port is free now, and the host config gives the hub's key",
+                                "its port is free now, and the server's config gives the hub's key",
                             )
                             .before("not installed: the port was taken")
                             .after("installed, running")
@@ -979,7 +981,7 @@ fn metrics_port(front: &Front<'_>, paths: &setup::Paths, yes: bool, out: &mut dy
                     let _ = match still {
                         None => writeln!(
                             out,
-                            "  ✓ metrics: Beszel's agent {} runs in the VM on port {}",
+                            "  ✓ metrics: Beszel's agent {} runs in the devbox on port {}",
                             crate::metrics::VERSION,
                             crate::metrics::PORT
                         ),
@@ -1048,10 +1050,10 @@ fn host_shell_questions(front: &Front<'_>, options: &mut UpOptions) {
             let question = talk::Question::text(
                 "The public key that may reach this server as host@",
                 "Public key:",
-                "no key is let in, and the host shell stays as it is.",
+                "no key is let in, and the server's own shell stays as it is.",
             )
             .after_steps(steps)
-            .yes("it may reach the server only, not the VM.")
+            .yes("it may reach the server only, not the devbox.")
             .undo(format!(
                 "`{program} ssh keys --host` lists it by name, and `{program} ssh keys --host remove` with that name takes it away.",
                 program = front.program
@@ -1181,13 +1183,13 @@ fn down_here(
         let mut also = String::new();
         if let Some(name) = listed.vm.as_deref().filter(|_| !options.delete_vm) {
             let question = talk::Question::text(
-                format!("The VM {name}, with everything on it"),
+                format!("The devbox's VM {name}, with everything on it"),
                 format!("Type {name} to delete it:"),
                 "it is kept, stopped, with everything on it.",
             )
             .now("your repositories, your agents' sessions and whatever else is in it are in it, and nowhere else unless pushed.")
-            .yes("the VM and its snapshots are deleted, for good.")
-            .undo("none: a deleted VM cannot be brought back.");
+            .yes("the devbox's VM and its snapshots are deleted, for good.")
+            .undo("none: once deleted, the devbox's VM cannot be brought back.");
             let mut asked = question.clone();
             // Asked again when what was typed is neither: a few times, then the VM is kept.
             for _ in 0..3 {
@@ -1203,9 +1205,9 @@ fn down_here(
                 }
             }
             also = if options.delete_vm {
-                format!(", and deletes the VM {name}")
+                format!(", and deletes the devbox's VM {name}")
             } else {
-                format!(", and keeps the VM {name}")
+                format!(", and keeps the devbox's VM {name}")
             };
         }
         if let Some(user) = &listed.host_rex {
@@ -1261,7 +1263,11 @@ fn down_here(
 fn down_changes(front: &Front<'_>, done: &[String]) {
     let undo = format!("`{} up`", front.program);
     for line in done.iter().filter(|line| !line.starts_with("left to you")) {
-        let place = if line.contains("the VM") { talk::Place::Devbox } else { talk::Place::Server };
+        let place = if line.contains("the devbox's VM") {
+            talk::Place::Devbox
+        } else {
+            talk::Place::Server
+        };
         // what the line names, as it was and is now
         let (what, before, after) = if let Some(what) = line.strip_prefix("stopped ") {
             (what.to_owned(), "running", Some("stopped"))
@@ -1410,7 +1416,7 @@ fn status_here(front: &Front<'_>, json: bool, out: &mut dyn Write) -> Result<Don
 
 /// What `archive` on the server ends with: its "nothing to remove" is never the VM's too, asleep
 /// or awake.
-const ARCHIVE_NOT_THE_VMS: &str = "This is the server's archive. The VM's own (work a sync put aside) is not looked at here: in the VM, `devbox archive` lists it.";
+const ARCHIVE_NOT_THE_VMS: &str = "This is the server's archive. The devbox's own (work a sync put aside) is not looked at here: in the devbox, `devbox archive` lists it.";
 
 /// What `archive` was asked: the list, or to empty it.
 #[derive(Clone, Copy, Debug)]
@@ -1533,12 +1539,12 @@ fn sleep_here(front: &Front<'_>, asked: SleepAsked, out: &mut dyn Write) -> Resu
     if !found.running {
         let text = match &found.asleep {
             Some((at, by)) if *at > 0 => format!(
-                "The VM is asleep already, since {}{}.\n",
+                "The devbox is asleep already, since {}{}.\n",
                 crate::zone::Zone::load(front.system)
                     .near(*at, setup::sleep::now_secs(front.system)),
                 if by == "you" { ", put to sleep by you" } else { "" }
             ),
-            _ => "The VM is not running: there is nothing to put to sleep.\n".to_owned(),
+            _ => "The devbox is not running: there is nothing to put to sleep.\n".to_owned(),
         };
         say(out, &text);
         return Ok(Done::NOTHING);
@@ -1547,7 +1553,7 @@ fn sleep_here(front: &Front<'_>, asked: SleepAsked, out: &mut dyn Write) -> Resu
         say(
             out,
             &format!(
-                "✗ The VM cannot sleep now: {why}. Nothing was changed; `{} status` shows the pool.\n",
+                "✗ The devbox cannot sleep now: {why}. Nothing was changed; `{} status` shows the pool.\n",
                 front.program
             ),
         );
@@ -1565,7 +1571,7 @@ fn sleep_here(front: &Front<'_>, asked: SleepAsked, out: &mut dyn Write) -> Resu
             say(
                 out,
                 &format!(
-                    "Not asleep: this keeps the VM awake, and --if-idle sleeps only when nothing does.\n{listed}"
+                    "Not asleep: this keeps the devbox awake, and --if-idle sleeps only when nothing does.\n{listed}"
                 ),
             );
             return Ok(Done { code: EXIT_NOT_ASLEEP, changed: false });
@@ -1575,7 +1581,7 @@ fn sleep_here(front: &Front<'_>, asked: SleepAsked, out: &mut dyn Write) -> Resu
             say(
                 out,
                 &format!(
-                    "Not asleep: {} keeps the VM awake, and without a terminal nobody can say to sleep anyway (`--yes` does). Nothing was changed.\n",
+                    "Not asleep: {} keeps the devbox awake, and without a terminal nobody can say to sleep anyway (`--yes` does). Nothing was changed.\n",
                     found.stoppers.join(", ")
                 ),
             );
@@ -1594,7 +1600,7 @@ fn sleep_here(front: &Front<'_>, asked: SleepAsked, out: &mut dyn Write) -> Resu
                 } else {
                     writeln!(
                         frozen,
-                        "  {stopper}: it is frozen with the VM and goes on after the wake"
+                        "  {stopper}: it is frozen with the devbox and goes on after the wake"
                     )
                 };
             }
@@ -1608,7 +1614,7 @@ fn sleep_here(front: &Front<'_>, asked: SleepAsked, out: &mut dyn Write) -> Resu
             say(
                 out,
                 &format!(
-                    "Not now: {} keeps the VM awake. Nothing was changed.\n",
+                    "Not now: {} keeps the devbox awake. Nothing was changed.\n",
                     found.stoppers.join(", ")
                 ),
             );
@@ -1645,7 +1651,7 @@ fn said(
             return Err(Failed::of(
                 "sleep",
                 format!(
-                    "the gateway did not take the request in {} s, and the VM was not put to sleep. {}: `{} status --why` says what the gateway did",
+                    "the gateway did not take the request in {} s, and the devbox was not put to sleep. {}: `{} status --why` says what the gateway did",
                     setup::sleep::TAKEN_WITHIN_SECS,
                     versions(front, paths),
                     front.program
@@ -1692,7 +1698,7 @@ fn said(
         }
         Some(setup::sleep::Answer::Not(why)) => {
             task.fail(&live(front, &why));
-            say(out, &format!("✗ The VM did not go to sleep: {why}.\n"));
+            say(out, &format!("✗ The devbox did not go to sleep: {why}.\n"));
             Ok(Done { code: EXIT_NOT_ASLEEP, changed: false })
         }
         _ => {
@@ -1700,7 +1706,7 @@ fn said(
             Err(Failed::of(
                 "sleep",
                 format!(
-                    "waited {}m for the gateway to say the VM is asleep, or for Incus to say it stopped, and neither did: `{} status` says how it stands",
+                    "waited {}m for the gateway to say the devbox is asleep, or for Incus to say it stopped, and neither did: `{} status` says how it stands",
                     setup::sleep::ANSWER_WAIT_SECS / 60,
                     front.program
                 ),
@@ -1752,14 +1758,14 @@ fn wait_for_sleep(
 ) -> (ui::Task, Result<setup::sleep::Answer, Unanswered>) {
     let why = if memory > 0 {
         format!(
-            "The gateway looks at what runs, runs the maintenance when it is due, then saves the VM's memory (up to {}) to disk",
+            "The gateway looks at what runs, runs the maintenance when it is due, then saves the devbox's memory (up to {}) to disk",
             crate::pool::gib(memory)
         )
     } else {
-        "The gateway looks at what runs, runs the maintenance when it is due, then stops the VM"
+        "The gateway looks at what runs, runs the maintenance when it is due, then stops the devbox"
             .to_owned()
     };
-    let task = ui::current().task("Putting the VM to sleep").explain(&live(front, &why));
+    let task = ui::current().task("Putting the devbox to sleep").explain(&live(front, &why));
     let mut said = String::new();
     let mut taken = false;
     let mut silent = 0;
@@ -1795,9 +1801,9 @@ fn wait_for_sleep(
 #[must_use]
 pub fn sleep_anyway(terminal: &dyn talk::Terminal, listed: &str) -> bool {
     let choice = talk::Choice::new(
-        "This runs in the VM and keeps it awake",
+        "This runs in the devbox and keeps it awake",
         [
-            ("Sleep anyway", "they are frozen with the VM and carry on when it wakes"),
+            ("Sleep anyway", "they are frozen with the devbox and carry on when it wakes"),
             ("Not now", "it stays awake, and nothing changes"),
         ],
         1,
@@ -1978,7 +1984,7 @@ fn fix_them(
     let mut ran: Vec<String> = Vec::new();
     let place = |check: &serde_json::Value| match check["run"]["where"].as_str() {
         Some("server") => "on the server",
-        _ => "in the VM",
+        _ => "in the devbox",
     };
     let run = |check: &serde_json::Value, out: &mut dyn Write| -> bool {
         let command = typed(check["run"]["command"].as_str().unwrap_or_default());
@@ -2504,7 +2510,7 @@ fn pair_here(
             [
                 (
                     reach_options[0],
-                    format!("{}@ in the VM, where your code and agents are", place.vm_user),
+                    format!("{}@ in the devbox, where your code and agents are", place.vm_user),
                 ),
                 (
                     reach_options[1],
@@ -2984,7 +2990,7 @@ fn password_here(
     out: &mut dyn Write,
 ) -> Result<Done, Failed> {
     let what = match kind {
-        PasswordKind::Wake => "The new password that wakes the VM",
+        PasswordKind::Wake => "The new password that wakes the devbox",
     };
     let new = front
         .secret(file, what, true)

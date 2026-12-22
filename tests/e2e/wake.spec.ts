@@ -50,16 +50,16 @@ test("an asleep devbox wakes on sign-in and opens the page that was asked for", 
   await signIn(page, WAKE_PASSWORD);
   await expect(page.getByRole("heading")).toHaveText("Waking your devbox");
   await expect(page.getByRole("progressbar")).toBeVisible();
-  await expect(page.locator("li.active .lbl")).toContainText("Starting the VM");
+  await expect(page.locator("li.active .lbl")).toContainText("Starting the devbox");
   await expect(page.locator("li.active small")).toHaveText(
     "Restoring saved memory — your sessions pick up where they left off",
   );
   // The VM's step first and the repositories' last; a step between them has a row only when
   // it takes time.
-  await expect(page.locator("li").first()).toContainText("Starting the VM");
-  await expect(page.locator("li").last()).toContainText("Syncing repos from GitHub");
+  await expect(page.locator("li").first()).toContainText("Starting the devbox");
+  await expect(page.locator("li").last()).toContainText("Syncing repositories from GitHub");
   // The phases advance, and the page reloads into the editor when the wake is done.
-  await expect(page.locator("li.done").first()).toContainText("Starting the VM");
+  await expect(page.locator("li.done").first()).toContainText("Starting the devbox");
   await expect(page.getByRole("heading")).toHaveText("code-server", {
     timeout: 20_000,
   });
@@ -157,7 +157,7 @@ test("someone who followed a wake into the editor and logged in to code-server a
   expect((await ownerStatus(request)).idle?.lastActivity?.at).toBeGreaterThan(before);
 });
 
-test("a page loaded while the VM is awake opens the editor without the form", async ({
+test("a page loaded while the devbox is awake opens the editor without the form", async ({
   page,
   request,
 }) => {

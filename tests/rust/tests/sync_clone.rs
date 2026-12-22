@@ -269,7 +269,7 @@ fn syncing_one_repository_touches_no_other_and_clones_nothing() {
     assert_eq!((code, err.as_str()), (ExitCode::SUCCESS, ""));
     assert_eq!(
         s.scrub(&out),
-        "Syncing 1 repo in <sandbox>/home/code\n  ↓ app                            pulled 1 commit\n"
+        "Syncing 1 repository in <sandbox>/home/code\n  ↓ app                            pulled 1 commit\n"
     );
     assert_eq!(s.snapshot(&s.repo("docs")), docs_before);
     assert_eq!(s.git(&s.repo("docs"), &["rev-list", "--count", "HEAD..origin/main"]), "0");

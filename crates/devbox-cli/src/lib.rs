@@ -716,7 +716,7 @@ impl Command {
             Self::Wake { .. } => {
                 ("Waking up", Some("Fixing the clock after sleep, then syncing your repositories"))
             }
-            Self::Maintain { .. } => ("Maintaining the VM", None),
+            Self::Maintain { .. } => ("Maintaining the devbox", None),
             Self::Dotfiles {
                 command: DotfilesCommand::Check { json: false, offline, deep, .. },
             } if !offline || *deep => (
@@ -802,8 +802,11 @@ fn print_event(event: &Event, json: bool, code_dir: &str, stdout: &mut dyn Write
     } else {
         match event {
             Event::Start { local, new } => {
-                let repos =
-                    if *local == 1 { "1 repo".to_owned() } else { format!("{local} repos") };
+                let repos = if *local == 1 {
+                    "1 repository".to_owned()
+                } else {
+                    format!("{local} repositories")
+                };
                 let cloning = if *new > 0 { format!(", cloning {new}") } else { String::new() };
                 writeln!(stdout, "Syncing {repos} in {code_dir}{cloning}")
             }
@@ -1176,7 +1179,7 @@ fn vm_status(
         return ExitCode::SUCCESS;
     }
     let none = || "not installed".to_owned();
-    let mut text = format!("devbox {VERSION}, in the VM\n");
+    let mut text = format!("devbox {VERSION}, in the devbox\n");
     let rex = package("rex").map_or_else(none, |v| {
         format!(
             "{v} ({})",
@@ -1193,7 +1196,7 @@ fn vm_status(
     let sync_line = match synced {
         None => "never".to_owned(),
         Some(secs) => {
-            let mut line = format!("{} · {} repos", at(secs), results.len());
+            let mut line = format!("{} · {} repositories", at(secs), results.len());
             for (n, what) in
                 [(count(SyncStatus::Conflict), "conflict"), (count(SyncStatus::Error), "error")]
             {
@@ -1835,7 +1838,7 @@ fn maintain(
             ) == Some(true)
     };
     let task = ui::current()
-        .task("Maintaining the VM")
+        .task("Maintaining the devbox")
         .explain("Upgrading Rex, code-server, the OS packages and the agents; whatever breaks is put back")
         .expect(Duration::from_mins(3));
     let report = maintain::maintain(system, &options, &mut ask);

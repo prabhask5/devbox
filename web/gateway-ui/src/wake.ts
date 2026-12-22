@@ -2,11 +2,11 @@ import type { PhaseTiming, Wake, WakePhaseId } from "./status.ts";
 
 /** The phases of a wake, in order, with what the boot screen calls them. */
 const ALL_PHASES: readonly { id: WakePhaseId; label: string }[] = [
-  { id: "maintenance", label: "Finishing the VM's maintenance" },
-  { id: "start", label: "Starting the VM" },
+  { id: "maintenance", label: "Finishing the devbox's maintenance" },
+  { id: "start", label: "Starting the devbox" },
   { id: "rex", label: "Starting Rex" },
   { id: "code", label: "Waiting for code-server" },
-  { id: "sync", label: "Syncing repos from GitHub" },
+  { id: "sync", label: "Syncing repositories from GitHub" },
 ];
 
 /** The phases this wake has: maintenance only when it had to wait for it. */

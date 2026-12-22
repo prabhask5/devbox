@@ -388,7 +388,7 @@ fn self_updating(
 }
 
 /// Why the maintenance changes what it changes.
-const MAINTENANCE_WHY: &str = "the VM's maintenance found a newer version";
+const MAINTENANCE_WHY: &str = "the devbox's maintenance found a newer version";
 /// The way back from a package's upgrade: apt keeps no older version to go back to.
 const NO_PACKAGE_UNDO: &str = "none: apt keeps no older version of a package";
 
@@ -529,7 +529,7 @@ fn upgrade_agent(system: &dyn System, options: &Options, agent: &NpmAgent, repor
                         .before(*from)
                         .after(*to)
                         .undo(format!(
-                            "in the VM, `npm install -g --prefix ~/.local {}@{from}`",
+                            "in the devbox, `npm install -g --prefix ~/.local {}@{from}`",
                             agent.package
                         )),
                     );

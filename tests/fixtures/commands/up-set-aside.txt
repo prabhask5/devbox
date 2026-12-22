@@ -1,5 +1,5 @@
 
-An instance named devbox is on this host, and devbox did not make it
+An instance named devbox is on this server, and devbox did not make it
   Now:      devbox is someone else's: devbox does not change it without
             asking.
   If yes:   it is shut down and renamed devbox-old, and devbox creates its
@@ -8,34 +8,35 @@ An instance named devbox is on this host, and devbox did not make it
   Undo:     `incus start devbox-old` starts it again.
 Set devbox aside? [y/N] y
 
-1 of 3 · The user in the VM
+1 of 3 · The user in the devbox
   Now:      dev
   Typed:    Your repositories, your shell and your agents' sessions belong
             to this user. Where it comes from: the name you log in with on
-            this host is the usual choice; a new VM gets the user made.
+            this server is the usual choice; a new devbox gets the user
+            made.
   If empty: it stays dev.
-The user in the VM: 
+The user in the devbox: 
 
 2 of 3 · Your dotfiles repository
   Typed:    A git repository with your shell, editor and agent setup, cloned
-            into the VM and applied. Where it comes from: its clone URL on
-            GitHub, such as git@github.com:you/dotfiles.
-  If empty: the VM gets no shell, editor or agent setup of yours. `devbox up
-            --dotfiles` followed by your dotfiles repository's clone URL
-            (GitHub's Code button shows it) adds it later. `back` returns to
-            the question before.
+            into the devbox and applied. Where it comes from: its clone URL
+            on GitHub, such as git@github.com:you/dotfiles.
+  If empty: the devbox gets no shell, editor or agent setup of yours.
+            `devbox up --dotfiles` followed by your dotfiles repository's
+            clone URL (GitHub's Code button shows it) adds it later. `back`
+            returns to the question before.
 Your dotfiles repository: 
 
-3 of 3 · The size of the new VM
+3 of 3 · The size of the devbox's VM
   Now:      3 5GiB 60GiB
   Typed:    vCPUs, memory and disk, in that order. The memory is taken from
-            this host while the VM is awake; the disk only as it fills.
-            Where it comes from: `nproc`, `free -h` and `df -h` show what
-            this host has.
+            this server while the devbox is awake; the disk only as it
+            fills. Where it comes from: `nproc`, `free -h` and `df -h` show
+            what this server has.
   If empty: it stays 3 5GiB 60GiB. `back` returns to the question before.
-The size of the new VM: 
+The size of the devbox's VM: 
 
-A GitHub token for the VM
+A GitHub token for the devbox
 
 At GitHub: make a token for devbox
   1. Open this page, which fills in the scopes:
@@ -46,12 +47,12 @@ At GitHub: make a token for devbox
   If not:     devbox says what it lacks; or run `gh auth login --scopes
               workflow` and then `devbox up` again.
 
-  Now:      there is no GitHub token on this host, so the VM would not clone
-            or sync your repositories, and agents could not open pull
+  Now:      there is no GitHub token on this server, so the devbox would not
+            clone or sync your repositories, and agents could not open pull
             requests.
-  Typed:    it is kept in /etc/devbox/github-token (mode 0600), and the VM
-            clones and syncs your repositories with it.
-  If empty: devbox goes on without one: the VM clones and syncs nothing.
+  Typed:    it is kept in /etc/devbox/github-token (mode 0600), and the
+            devbox clones and syncs your repositories with it.
+  If empty: devbox goes on without one: the devbox clones and syncs nothing.
 GitHub token: (not shown as you type) 
  1. Preflight
     ok: root, Incus 6.0.5, routes in /etc/dokploy/traefik/dynamic/devbox.yml, firewall: none
@@ -59,31 +60,31 @@ GitHub token: (not shown as you type)
  2. Gateway user and keys
     + create the system user devbox-gateway, which the gateway runs as
     + make the gateway's host key, which your computers pin (/var/lib/devbox/gateway/ssh/host_ed25519_key)
-    + make the gateway's own key, which lets it log in to the VM (/var/lib/devbox/gateway/ssh/upstream_ed25519_key)
+    + make the gateway's own key, which lets it log in to the devbox (/var/lib/devbox/gateway/ssh/upstream_ed25519_key)
  3. Secrets
     + write /etc/devbox/secrets.toml: wake password hash, cookie secret (mode 0600)
  4. Incus instance
     - set aside devbox, which devbox did not make: shut down and renamed devbox-old, and its fixed address 10.77.0.10 given up. Nothing in it is deleted
-    + create devbox: images:ubuntu/26.04/cloud, 3 CPU, 5GiB memory, 60GiB disk, 10.77.0.10 on incusbr0, memory saved on sleep (6GiB of disk), not started with the host, user dev with 1 SSH key(s)
- 5. Provision the VM
-    + install as dev in devbox: base packages, Docker, code-server on :8080, claude, codex, opencode, devbox (v1.1.0, as on this host) and its timer, agent instructions
-    + let the gateway's SSH key into the VM, from 10.77.0.1 only, and record the VM's SSH host key
-    no GitHub token on this host: your repositories are not cloned or kept current. Run devbox up on a terminal to be asked for one, or sign in with `gh auth login`
+    + create devbox: images:ubuntu/26.04/cloud, 3 CPU, 5GiB memory, 60GiB disk, 10.77.0.10 on incusbr0, memory saved on sleep (6GiB of disk), not started with the server, user dev with 1 SSH key(s)
+ 5. Provision the devbox
+    + install as dev in devbox: base packages, Docker, code-server on :8080, claude, codex, opencode, devbox (v1.1.0, as on this server) and its timer, agent instructions
+    + let the gateway's SSH key into the devbox, from 10.77.0.1 only, and record the devbox's SSH host key
+    no GitHub token on this server: your repositories are not cloned or kept current. Run devbox up on a terminal to be asked for one, or sign in with `gh auth login`
  6. Dotfiles
     none given: `devbox up --dotfiles` followed by your dotfiles repository's clone URL (GitHub's Code button shows it) brings your shell, editor and agent setup
- 7. Host config
+ 7. Server config
     + write /etc/devbox/devbox.toml: code.example.com → devbox (10.77.0.10)
     + write /etc/devbox/gateway.toml: what the gateway reads of it
     + write /etc/devbox/ssh-host.json: the SSH host's name, for the gateway's SSH server
     + let 1 SSH key(s) of yours in through the gateway (/etc/devbox/authorized_keys)
     + write /etc/devbox/ntfy.toml: pushes to your phone through https://ntfy.sh, on a new unguessable topic (mode 0600)
-    + copy them into the VM as ~dev/.config/devbox/ntfy.toml, for agent alerts
+    + copy them into the devbox as ~dev/.config/devbox/ntfy.toml, for agent alerts
  8. Gateway
     + write /etc/systemd/system/devbox-gateway.service: the unit as this release has it
     + write /etc/systemd/system/devbox-update.service: the unit as this release has it
     + write /etc/systemd/system/devbox-update.timer: the unit as this release has it
     + systemctl daemon-reload
-    + start the gateway, and the daily update, now and with the host
+    + start the gateway, and the daily update, now and with the server
     check that it answers at http://172.18.0.1:8080/__devbox/health
  9. Routing
     + write /etc/dokploy/traefik/dynamic/devbox.yml: code.example.com → http://172.18.0.1:8080

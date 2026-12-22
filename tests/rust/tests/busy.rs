@@ -205,7 +205,7 @@ fn an_agent_silent_for_the_idle_period_with_nothing_running_waits_and_keeps_noth
     // new whenever its clock moves, so the clock stays.)
     let said = busy(&system, false);
     assert!(said.contains("agent: claude on pts/2 (pid 1100), waiting for you since"), "{said}");
-    assert!(said.ends_with("UTC; it does not keep the VM awake\n"), "{said}");
+    assert!(said.ends_with("UTC; it does not keep the devbox awake\n"), "{said}");
 }
 
 #[test]
@@ -262,7 +262,7 @@ fn the_dotfiles_can_have_waiting_agents_keep_the_vm_awake() {
     let _ = busy_at(&system, 3600);
     let found = busy_at(&system, 3600 + 3600);
     assert_eq!(found["programs"][0]["state"], "waiting");
-    assert_eq!(found["busy"], true, "a waiting agent keeps the VM awake: {found}");
+    assert_eq!(found["busy"], true, "a waiting agent keeps the devbox awake: {found}");
     assert_eq!(found["reasons"][0]["comm"], "claude");
 }
 
@@ -992,7 +992,7 @@ End one: `devbox awake stop` with its id, as in `devbox awake stop 1100-11000`. 
         awake(&work(), &["--lines"]).1.lines().next().unwrap(),
         "1100-11000\tclaude · 58m 10s · 300 MB · agent at work (just seen) · ~/code/feed"
     );
-    assert_eq!(awake(&vm(), &[]).1, "Nothing keeps the VM awake: idle for 1h 0m\n");
+    assert_eq!(awake(&vm(), &[]).1, "Nothing keeps the devbox awake: idle for 1h 0m\n");
 }
 
 #[test]
@@ -1039,7 +1039,7 @@ fn keeping_a_program_is_remembered_until_it_ends() {
     };
     assert!(awake(&system, &["keep", "2100-21000"]).0);
     assert_eq!(kept(&system), [false, false, true]);
-    assert_eq!(json(&system)["busy"], true, "it still keeps the VM awake");
+    assert_eq!(json(&system)["busy"], true, "it still keeps the devbox awake");
     awake(&system, &["keep", "2100-21000", "--undo"]);
     assert_eq!(kept(&system), [false, false, false]);
     assert_eq!(awake(&system, &["keep", "1-1"]).1, "1-1 has ended already\n");
@@ -1063,7 +1063,7 @@ fn a_day_awake_without_a_sync_that_succeeded_is_a_problem_the_gateway_is_told() 
     assert_eq!(
         json(&system)["problems"],
         serde_json::json!([
-            "no sync has succeeded in 24 h while the VM was awake: example: could not fetch"
+            "no sync has succeeded in 24 h while the devbox was awake: example: could not fetch"
         ])
     );
     // After a reboot, only the time awake since counts.
@@ -1116,7 +1116,7 @@ fn devbox_sleep_in_the_vm_asks_the_gateway_through_busy() {
     let (code, out, err) = sleep(&["--yes"]);
     assert_eq!((code, err.as_str()), (ExitCode::SUCCESS, ""), "{out}");
     assert!(out.starts_with(freezes), "{out}");
-    assert!(out.ends_with("Asked the gateway, which has not answered in 10 s: it reads the request when it next asks the VM what runs, within 15 seconds, and the sleep begins then.\n"), "{out}");
+    assert!(out.ends_with("Asked the gateway, which has not answered in 10 s: it reads the request when it next asks the devbox what runs, within 15 seconds, and the sleep begins then.\n"), "{out}");
     assert!(system.text(&format!("{state}/nudge")).is_some(), "the gateway is poked");
     let found = busy_at(&system, 3600 + 900);
     let request = &found["sleep_request"];
@@ -1545,10 +1545,8 @@ fn codexs_daemon_is_part_of_codex_and_never_keeps_the_vm_awake_by_itself() {
     let programs = found["programs"].as_array().unwrap();
     assert!(programs.iter().all(|p| p["agent"] == false && p["keeps_awake"] == false), "{found}");
     assert!(
-        programs
-            .iter()
-            .any(|p| p["why"]
-                == "Codex's daemon, left after it ended: it does not keep the VM awake"),
+        programs.iter().any(|p| p["why"]
+            == "Codex's daemon, left after it ended: it does not keep the devbox awake"),
         "{found}"
     );
 }
@@ -1568,7 +1566,7 @@ fn awake_says_when_the_vm_sleeps_as_the_gateway_said() {
     let (_, said) = awake(&system, &[]);
     assert_eq!(
         said,
-        "Nothing keeps the VM awake: it sleeps at 14:18 UTC (in 5m), unless you type, an agent works or a program runs\n"
+        "Nothing keeps the devbox awake: it sleeps at 14:18 UTC (in 5m), unless you type, an agent works or a program runs\n"
     );
     // Without a word from the gateway (sleep is off, or a gateway that does not say): how long
     // it is idle.
@@ -1578,7 +1576,7 @@ fn awake_says_when_the_vm_sleeps_as_the_gateway_said() {
         ExitCode::SUCCESS
     );
     let (_, said) = awake(&system, &[]);
-    assert!(said.starts_with("Nothing keeps the VM awake: idle for "), "{said}");
+    assert!(said.starts_with("Nothing keeps the devbox awake: idle for "), "{said}");
 }
 
 /// A closed terminal's container is named: `clean`, `status` and `awake`
@@ -1852,7 +1850,11 @@ fn an_agents_hook_waits_while_the_memory_is_saved_and_goes_on_after_the_wake() {
         err,
         "devbox is saving its memory, then sleeps (about 1m 30s): this turn waits until it's awake again\n"
     );
-    assert_eq!(waited.load(Ordering::SeqCst), 5, "it went on as soon as the VM was awake again");
+    assert_eq!(
+        waited.load(Ordering::SeqCst),
+        5,
+        "it went on as soon as the devbox was awake again"
+    );
     assert_eq!(system.now(), UNIX_EPOCH + Duration::from_secs(NOW + 5));
 
     // And it never holds a turn for ever: a step nobody takes away ends with the hooks' limit.

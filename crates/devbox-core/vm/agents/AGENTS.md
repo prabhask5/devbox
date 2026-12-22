@@ -2,7 +2,7 @@
 
 devbox wrote this file for every agent on this machine, and writes it again when the machine changes. It is read before the user's own instructions and the repository's: where they say something else, they win.
 
-This is a development VM that sleeps when idle (its memory is saved to disk) and wakes when its owner arrives. It has **{memory} of memory** and **{disk} of disk** ({free} free when this was written), shared by everything that runs here, agents included.
+This is a devbox: a development machine that sleeps when idle (its memory is saved to disk) and wakes when its owner arrives. It has **{memory} of memory** and **{disk} of disk** ({free} free when this was written), shared by everything that runs here, agents included.
 
 ## Be lean
 

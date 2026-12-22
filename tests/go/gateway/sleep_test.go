@@ -73,10 +73,10 @@ func TestAnIdleSleepTheUserWantsBackDuringTheSaveWakesAgainAtOnce(t *testing.T) 
 	}
 	busy.Store(busyNow(t)) // claude says it works, during the save
 	eventually(t, "the wake right after", func() bool {
-		return hasDecision(h.decisions(), gateway.DecisionWake, "you started working while it went to sleep (in the VM: claude")
+		return hasDecision(h.decisions(), gateway.DecisionWake, "you started working while it went to sleep (in the devbox: claude")
 	})
 	h.wakeDone()
-	eventually(t, "the VM awake again", func() bool { return h.status().State == gateway.StateAwake })
+	eventually(t, "the devbox awake again", func() bool { return h.status().State == gateway.StateAwake })
 }
 
 // An idle sleep looks at the VM last right before the save, after the maintenance: what
@@ -145,9 +145,9 @@ func TestASleepRequestFromBeforeTheLastSleepIsDropped(t *testing.T) {
 	busy.Store(&said)
 	eventually(t, "the old request refused", func() bool {
 		a := h.status().SleepAsked
-		return a != nil && a.At == before && a.State == "refused" && strings.Contains(a.Why, "before the VM last went to sleep")
+		return a != nil && a.At == before && a.State == "refused" && strings.Contains(a.Why, "before the devbox last went to sleep")
 	})
-	eventually(t, "the VM told", func() bool { return strings.Contains(answers.String(), "Not asleep") })
+	eventually(t, "the devbox told", func() bool { return strings.Contains(answers.String(), "Not asleep") })
 	never(t, "a sleep", func() bool { return h.status().Phase != gateway.PhaseIdle || h.asleep() })
 }
 
@@ -167,7 +167,7 @@ func TestASleepAskedInTheVMWhileOneIsUnderWayJoinsIt(t *testing.T) {
 	out, _ := json.Marshal(report)
 	said := string(out) + "\n"
 	busy.Store(&said)
-	eventually(t, "the VM told it joined", func() bool {
+	eventually(t, "the devbox told it joined", func() bool {
 		return strings.Contains(answers.String(), `"began":true`) && strings.Contains(answers.String(), "Already going to sleep: ")
 	})
 	<-done
@@ -249,7 +249,7 @@ func TestTheVMIsToldTheSleepUnderWayWithEachLook(t *testing.T) {
 	h.awake()
 	h.incus.SetDelays(0, 800*time.Millisecond)
 	h.clock.Advance(15 * time.Minute)
-	eventually(t, "the VM told of the save", func() bool {
+	eventually(t, "the devbox told of the save", func() bool {
 		mu.Lock()
 		defer mu.Unlock()
 		for _, args := range told {
@@ -262,7 +262,7 @@ func TestTheVMIsToldTheSleepUnderWayWithEachLook(t *testing.T) {
 	mu.Lock()
 	defer mu.Unlock()
 	if strings.Contains(told[0], "--sleeping") {
-		t.Errorf("before the sleep, the VM is told of no sleep under way: %q", told[0])
+		t.Errorf("before the sleep, the devbox is told of no sleep under way: %q", told[0])
 	}
 }
 
@@ -333,7 +333,7 @@ func TestThisHostsOwnCommandsGetTheReasonsFromAnyOfItsAddresses(t *testing.T) {
 			t.Fatalf("from %s: %v", ip, err)
 		}
 		if a := status.SleepAsked; a == nil || !strings.HasPrefix(a.Why, "running: ") {
-			t.Errorf("from %s, this host's own address, the refusal has no reason: %+v", ip, a)
+			t.Errorf("from %s, this server's own address, the refusal has no reason: %+v", ip, a)
 		}
 		if status.Idle == nil || status.Idle.LastActivity == nil {
 			t.Errorf("from %s: what last restarted the countdown is left out", ip)

@@ -4,7 +4,7 @@
 //!
 //! It is optional: a host without a hub key has no agent, and nothing here runs for it.
 //!
-//! Spec: ARCHITECTURE.md § In the VM (The metrics agent).
+//! Spec: ARCHITECTURE.md § In the devbox (The metrics agent).
 
 use crate::setup::Paths;
 use crate::system::System;

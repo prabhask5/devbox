@@ -2,4 +2,4 @@ devbox up cannot start:
   ✗ not running as root: devbox up changes Incus, routing and the firewall. Run it with sudo.
   ✗ Incus is not reachable at /var/lib/incus/unix.socket: connection refused. Install Incus and run `incus admin init`, then run devbox up again.
   ✗ no Traefik found: no running container of Traefik's image has a file provider with a directory on this server. Pass --traefik-file with a file in the directory your Traefik watches, or --routing none to route the hosts yourself.
-  ✗ devbox is not installed on this host, and the releases of prabhask5/devbox could not be read from GitHub. Check the network, name a release with --release, or give a directory of binaries built for the VM with --binaries. Or install it with its install.sh.
+  ✗ devbox is not installed on this server, and the releases of prabhask5/devbox could not be read from GitHub. Check the network, name a release with --release, or give a directory of binaries built for the devbox with --binaries. Or install it with its install.sh.

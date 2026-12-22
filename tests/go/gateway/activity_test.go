@@ -84,7 +84,7 @@ func TestRequestsOfSomeoneNotLoggedInAreNeverActivity(t *testing.T) {
 		}
 	}
 	h.clock.Advance(30 * time.Second)
-	eventually(t, "the VM to sleep on time", h.asleep)
+	eventually(t, "the devbox to sleep on time", h.asleep)
 }
 
 func TestTheGatewaysOwnPagesAreNeverActivity(t *testing.T) {
@@ -193,7 +193,7 @@ func TestEverySleepAndWakeDecisionIsInTheJournalAndTheHistory(t *testing.T) {
 	h.wakeDone()
 
 	want := []struct{ kind, text string }{
-		{gateway.DecisionCheck, "nothing keeps the VM awake"},
+		{gateway.DecisionCheck, "nothing keeps the devbox awake"},
 		{gateway.DecisionSleep, "going to sleep: idle 15m"},
 		{gateway.DecisionMaintain, "the maintenance before the sleep is not due"},
 		{gateway.DecisionSlept, "asleep (memory saved): idle 15m"},
@@ -233,8 +233,8 @@ func TestEveryPlaceSaysAsleepAfterASleepAndAwakeAfterAStartByHand(t *testing.T) 
 	eventually(t, "the gateway to see it awake", func() bool {
 		return h.status().State == gateway.StateAwake && h.health().State == gateway.StateAwake
 	})
-	if !strings.Contains(h.logs.String(), "the VM was started outside the gateway") {
-		t.Errorf("the journal does not say the VM was started outside the gateway:\n%s", h.logs)
+	if !strings.Contains(h.logs.String(), "the devbox was started outside the gateway") {
+		t.Errorf("the journal does not say the devbox was started outside the gateway:\n%s", h.logs)
 	}
 	if !hasDecision(h.decisions(), gateway.DecisionStarted, "started outside the gateway") {
 		t.Errorf("decisions: %+v", h.decisions())
@@ -260,7 +260,7 @@ func TestDevboxSleepOnTheHostPutsTheVMToSleepAsYours(t *testing.T) {
 	h.writeFile(filepath.Join(h.configDir, gateway.SleepRequestFile), string(data), 0o644)
 	eventually(t, "the second request to be answered", func() bool {
 		asked := h.status().SleepAsked
-		return asked != nil && asked.At == request.At && asked.State == "refused" && asked.Why == "the VM is not awake"
+		return asked != nil && asked.At == request.At && asked.State == "refused" && asked.Why == "the devbox is not awake"
 	})
 }
 
@@ -408,8 +408,8 @@ func TestTheAwakePageSaysWhatEachAgentDoesAndWhyTheCountdownRestarted(t *testing
 		"<title>1 program keeps devbox awake</title>",
 		"Agent waiting for you for 20m; it does not keep devbox awake",
 		"Agent at work: running cargo test",
-		"The countdown restarted at 00:06 EST: in the VM: x.",
-		"<li>00:06 EST keeps the VM awake: x — found ",
+		"The countdown restarted at 00:06 EST: in the devbox: x.",
+		"<li>00:06 EST keeps the devbox awake: x — found ",
 	} {
 		if !strings.Contains(page, want) {
 			t.Errorf("the page has no %q:\n%s", want, page)
@@ -600,7 +600,7 @@ func TestAnIdleCheckThatFindsTheSameAgainIsCountedAndSaysWhy(t *testing.T) {
 	if len(checks) != 1 {
 		t.Fatalf("checks: %+v", checks)
 	}
-	if got := checks[0]; got.Count < 3 || got.Until <= got.At || got.Text != "keeps the VM awake: claude on pts/3 (claude: just seen)" {
+	if got := checks[0]; got.Count < 3 || got.Until <= got.At || got.Text != "keeps the devbox awake: claude on pts/3 (claude: just seen)" {
 		t.Errorf("the check: %+v", got)
 	}
 }

@@ -14,7 +14,7 @@ cd /   # a directory the user can be in, too
 
 home=$(getent passwd "$DEVBOX_USER" | cut -d: -f6)
 uid=$(id -u "$DEVBOX_USER")
-[ -n "$home" ] || { echo "there is no user $DEVBOX_USER in this VM" >&2; exit 1; }
+[ -n "$home" ] || { echo "there is no user $DEVBOX_USER in this devbox" >&2; exit 1; }
 as_user() {
   sudo -u "$DEVBOX_USER" -H env "XDG_RUNTIME_DIR=/run/user/$uid" "PATH=$home/.local/bin:/usr/local/bin:/usr/bin:/bin" "$@"
 }
@@ -93,7 +93,7 @@ if [ -z "$(swapon --show --noheadings)" ] && [ ! -e "$swap" ]; then
     sysctl -q -w vm.swappiness=10 || true
   else
     rm -f "$swap"
-    echo "no swap file could be made: the VM has its memory only"
+    echo "no swap file could be made: the devbox has its memory only"
   fi
 fi
 

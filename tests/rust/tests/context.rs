@@ -319,7 +319,7 @@ fn stashes_and_safety_refs_are_not_history() {
     // and two in engine (one on a branch that is not checked out) — and not the stash's two
     // commits, although they are the user's, recent, and kept alive by two refs.
     assert!(
-        files["me.md"].contains("- 5 commits on 5 active days across 2 repos"),
+        files["me.md"].contains("- 5 commits on 5 active days across 2 repositories"),
         "{}",
         files["me.md"]
     );

@@ -35,7 +35,7 @@ type Warning struct {
 // KeptAwake is the last warning that activity cancelled.
 type KeptAwake struct {
 	At   int64  `json:"at"`  // Unix ms
-	Why  string `json:"why"` // what kept it awake: "typing in a terminal of the VM (…)"
+	Why  string `json:"why"` // what kept it awake: "typing in a terminal of the devbox (…)"
 	Text string `json:"text"`
 }
 
@@ -72,7 +72,7 @@ func frozenText(agents []string) string {
 	if len(agents) > 1 {
 		was, goes = " were", "go"
 	}
-	return strings.Join(agents, ", ") + was + " at work: frozen with the VM, " + goes + " on after the wake"
+	return strings.Join(agents, ", ") + was + " at work: frozen with the devbox, " + goes + " on after the wake"
 }
 
 // wakeAfterText is what a click, a key or a login during the save is told at once.
@@ -158,12 +158,12 @@ func (g *Gateway) tellTerminals(text, sleeping string, warning time.Duration) in
 	})
 	switch {
 	case err != nil:
-		g.log.Info("the terminals in the VM were not told", "text", text, "error", err)
+		g.log.Info("the terminals in the devbox were not told", "text", text, "error", err)
 		return -1
 	case told < 0:
-		g.log.Info("the VM did not say how many terminals it told", "text", text)
+		g.log.Info("the devbox did not say how many terminals it told", "text", text)
 	default:
-		g.log.Info("told the terminals in the VM", "terminals", told, "text", text)
+		g.log.Info("told the terminals in the devbox", "terminals", told, "text", text)
 	}
 	return told
 }
@@ -182,9 +182,9 @@ func (g *Gateway) tellTerminalsLater(text, sleeping string) {
 func warnedText(told int, text string) string {
 	switch {
 	case told < 0:
-		return "warned the page only: the VM did not say that it told its terminals: " + text
+		return "warned the page only: the devbox did not say that it told its terminals: " + text
 	case told == 0:
-		return "warned the page only: no terminal in the VM has a shell at its prompt: " + text
+		return "warned the page only: no terminal in the devbox has a shell at its prompt: " + text
 	case told == 1:
 		return "warned 1 terminal and the page: " + text
 	}

@@ -112,7 +112,7 @@ func TestOpenSSHDoesWhatItDoesAgainstSSHDThroughTheGateway(t *testing.T) {
 			t.Fatalf("%s: scp up: exit %d %s", alias, code, stderr)
 		}
 		if got, _ := os.ReadFile(filepath.Join(vmDir, alias+"-scp.bin")); !bytes.Equal(got, payload) {
-			t.Errorf("%s: what scp put in the VM is not what was sent", alias)
+			t.Errorf("%s: what scp put in the devbox is not what was sent", alias)
 		}
 		back := filepath.Join(o.dir, alias+"-down.bin")
 		if _, stderr, code := o.run("", "scp", "-q", alias+":"+alias+"-scp.bin", back); code != 0 {
@@ -178,7 +178,7 @@ func TestOpenSSHForwardsPortsAndItsAgentThroughTheGateway(t *testing.T) {
 			if err != nil {
 				return
 			}
-			go func() { fmt.Fprint(conn, "a server in the VM\n"); _ = conn.Close() }()
+			go func() { fmt.Fprint(conn, "a server in the devbox\n"); _ = conn.Close() }()
 		}
 	}()
 	// One on this computer, for the VM to reach back to.
@@ -214,7 +214,7 @@ func TestOpenSSHForwardsPortsAndItsAgentThroughTheGateway(t *testing.T) {
 		line, _ := io.ReadAll(conn)
 		return string(line)
 	}
-	if got := read("-L", "127.0.0.1:"+local); got != "a server in the VM\n" {
+	if got := read("-L", "127.0.0.1:"+local); got != "a server in the devbox\n" {
 		t.Errorf("-L: %q", got)
 	}
 	if got := read("-R", "127.0.0.1:"+remote); got != "a server on the laptop\n" {
@@ -237,7 +237,7 @@ func TestOpenSSHForwardsPortsAndItsAgentThroughTheGateway(t *testing.T) {
 	if _, err := io.ReadFull(proxy, reply); err != nil || reply[1] != 0 {
 		t.Fatalf("-D: the SOCKS answer: %v, %v", reply, err)
 	}
-	if line, _ := io.ReadAll(proxy); string(line) != "a server in the VM\n" {
+	if line, _ := io.ReadAll(proxy); string(line) != "a server in the devbox\n" {
 		t.Errorf("-D: %q", line)
 	}
 
@@ -260,7 +260,7 @@ func TestOpenSSHForwardsPortsAndItsAgentThroughTheGateway(t *testing.T) {
 	withAgent := exec.Command("ssh", "-F", o.config, "-A", "devbox", "devbox-test-agent-keys")
 	withAgent.Env = append(os.Environ(), "SSH_AUTH_SOCK="+socket)
 	if out, err := withAgent.CombinedOutput(); err != nil || !strings.HasSuffix(string(out), " me@laptop\n") {
-		t.Errorf("the agent from the VM: %q, %v", out, err)
+		t.Errorf("the agent from the devbox: %q, %v", out, err)
 	}
 }
 
@@ -272,7 +272,7 @@ func TestOpenSSHIsShownTheWakeOfASleepingDevbox(t *testing.T) {
 	o := newOpenSSH(t, h)
 	put := func() { // asleep, with its memory saved
 		<-h.gw.Sleep("test", false)
-		eventually(t, "the VM to be asleep", func() bool { status, _ := h.incus.Instance("devbox"); return status == "Stopped" })
+		eventually(t, "the devbox to be asleep", func() bool { status, _ := h.incus.Instance("devbox"); return status == "Stopped" })
 	}
 
 	// Without a terminal: the command does not wake the devbox, waits, and gets nothing but what
@@ -286,7 +286,7 @@ func TestOpenSSHIsShownTheWakeOfASleepingDevbox(t *testing.T) {
 	}
 	held := make(chan ran, 1)
 	go func() {
-		stdout, stderr, code := o.run("", "ssh", "devbox", "echo from the VM")
+		stdout, stderr, code := o.run("", "ssh", "devbox", "echo from the devbox")
 		held <- ran{stdout, stderr, code}
 	}()
 	never(t, "a command without a terminal to wake the devbox", func() bool { return len(h.incus.StateChanges()) != stopped })
@@ -301,7 +301,7 @@ func TestOpenSSHIsShownTheWakeOfASleepingDevbox(t *testing.T) {
 	if !found || !strings.HasPrefix(before, "devbox is asleep. Press Enter to wake it, or close this.") || !strings.Contains(before, "VM ") || !regexp.MustCompile(`Ready in \d+s \([^)]*memory restored \d+s\)\.`).MatchString(before) {
 		t.Errorf("a terminal on a sleeping devbox:\n%q", screen)
 	}
-	if r := <-held; r.stdout != "from the VM\n" || r.code != 0 || r.stderr != "" {
+	if r := <-held; r.stdout != "from the devbox\n" || r.code != 0 || r.stderr != "" {
 		t.Errorf("exec on a sleeping devbox: stdout %q, stderr %q, exit %d", r.stdout, r.stderr, r.code)
 	}
 	// One sleep, and one wake: the terminal's, which the held command shared.
@@ -336,7 +336,7 @@ func TestTheBlocksLoginTestNeverWaitsOnASleepingDevbox(t *testing.T) {
 	}
 
 	<-h.gw.Sleep("test", false)
-	eventually(t, "the VM to be asleep", func() bool { status, _ := h.incus.Instance("devbox"); return status == "Stopped" })
+	eventually(t, "the devbox to be asleep", func() bool { status, _ := h.incus.Instance("devbox"); return status == "Stopped" })
 	changes := len(h.incus.StateChanges())
 	said, took := try("devbox")
 	if said != "in, asleep: 1\n" || took > 10*time.Second {

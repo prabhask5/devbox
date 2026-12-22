@@ -1,5 +1,5 @@
 //! `devbox alerts`: pushes to the user's phone when an agent needs them or a long task ends
-//! (ARCHITECTURE.md § In the VM). A user service in the VM follows `rex events --all --json` and sends through
+//! (ARCHITECTURE.md § In the devbox). A user service in the VM follows `rex events --all --json` and sends through
 //! ntfy when
 //!
 //! - a program's status becomes `blocked` (it asks a question or for permission): priority high;
@@ -221,7 +221,7 @@ impl Watcher {
                     .join("\n");
                 // A notice with only a title still says where it came from.
                 let body =
-                    if body.is_empty() { "from a terminal of the VM".to_owned() } else { body };
+                    if body.is_empty() { "from a terminal of the devbox".to_owned() } else { body };
                 vec![Message::new(one_line(title, 120), body)]
             }
             "program_status_changed" => self.status(&event, now).into_iter().collect(),

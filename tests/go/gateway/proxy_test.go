@@ -274,7 +274,7 @@ func TestOpenStreamsEndWhenTheVMIsPutToSleep(t *testing.T) {
 		_, _ = io.Copy(io.Discard, reader)
 		close(ended)
 	}()
-	never(t, "the stream to end while the VM runs", func() bool {
+	never(t, "the stream to end while the devbox runs", func() bool {
 		select {
 		case <-ended:
 			return true
@@ -287,6 +287,6 @@ func TestOpenStreamsEndWhenTheVMIsPutToSleep(t *testing.T) {
 	select {
 	case <-ended:
 	case <-time.After(5 * time.Second):
-		t.Fatal("the stream is still open after the VM went to sleep")
+		t.Fatal("the stream is still open after the devbox went to sleep")
 	}
 }

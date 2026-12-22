@@ -64,7 +64,7 @@ pub struct Found {
 pub fn look(system: &dyn System, paths: &Paths) -> Result<Found, SetupError> {
     let Some(config) = existing_config(system, paths) else {
         return fail(format!(
-            "this host is not set up: {} is missing or not valid. On the server, `devbox up` sets it up.",
+            "this server is not set up: {} is missing or not valid. On the server, `devbox up` sets it up.",
             paths.config().display()
         ));
     };
@@ -72,8 +72,10 @@ pub fn look(system: &dyn System, paths: &Paths) -> Result<Found, SetupError> {
     let incus = Incus::new(system, &paths.incus_socket);
     let instance = match incus.instance(name) {
         Ok(Some(instance)) => instance,
-        Ok(None) => return fail(format!("there is no VM {name}: `devbox up` makes it")),
-        Err(error) => return fail(format!("Incus could not be asked about the VM: {error}")),
+        Ok(None) => {
+            return fail(format!("the devbox's VM {name} is not there: `devbox up` makes it"));
+        }
+        Err(error) => return fail(format!("Incus could not be asked about the devbox: {error}")),
     };
     let saves = config["sleep"]["mode"] == json!("stateful");
     let pool = crate::pool::look(system, &incus, &instance, saves);
@@ -88,7 +90,7 @@ pub fn look(system: &dyn System, paths: &Paths) -> Result<Found, SetupError> {
     if running && gateway.is_none() {
         let why = gateway_status_or_why(system, &config).err().unwrap_or_default();
         return fail(format!(
-            "{why}. Only the gateway puts the VM to sleep, and it says what runs: `devbox status` says how it is"
+            "{why}. Only the gateway puts the devbox to sleep, and it says what runs: `devbox status` says how it is"
         ));
     }
     let last = gateway.as_ref().map_or(Value::Null, |g| g["lastStop"].clone());
@@ -135,7 +137,7 @@ fn what_runs(idle: &Value, zone: &crate::zone::Zone) -> (Vec<String>, Vec<String
         .map(str::to_owned)
         .collect();
     if idle["checkFailedMs"].as_u64().is_some_and(|ms| ms > 0) {
-        stoppers.push("whatever runs in the VM: it has not said lately".to_owned());
+        stoppers.push("whatever runs in the devbox: it has not said lately".to_owned());
     }
     let waiting = idle["agents"]
         .as_array()
@@ -205,7 +207,7 @@ pub fn answer(system: &dyn System, paths: &Paths, at: i64) -> Option<Answer> {
         // The public status (a request the gateway did not take for this host's) has no why.
         let why = asked["why"].as_str().map_or_else(
             || {
-                "the gateway did not say why to this host: `devbox status --why` on the server says"
+                "the gateway did not say why to this server: `devbox status --why` on the server says"
                     .to_owned()
             },
             str::to_owned,

@@ -330,7 +330,7 @@ fn stack(system: &dyn System, dir: &Path) -> Vec<String> {
             .filter(|file| has(file))
             .collect();
     if !instructions.is_empty() {
-        facts.push(format!("Agent instructions in repo: {}", instructions.join(", ")));
+        facts.push(format!("Agent instructions in the repository: {}", instructions.join(", ")));
     }
     facts
 }

@@ -184,12 +184,12 @@ func (g *Gateway) checkBusy(ctx context.Context) bool {
 		b.idleSince, b.err = time.Time{}, err
 		if b.failedAt.IsZero() {
 			b.failedAt = g.now()
-			g.log.Warn("sleep: the VM did not say whether anything runs; it stays awake", "error", err)
+			g.log.Warn("sleep: the devbox did not say whether anything runs; it stays awake", "error", err)
 		}
 		return false
 	}
 	if !b.failedAt.IsZero() {
-		g.log.Info("sleep: the VM says again what runs", "after", g.now().Sub(b.failedAt).Round(time.Second).String())
+		g.log.Info("sleep: the devbox says again what runs", "after", g.now().Sub(b.failedAt).Round(time.Second).String())
 	}
 	b.last, b.err, b.failedAt = report, nil, time.Time{}
 	// A key in a terminal the gateway does not relay as a pty, during the warning: the user's
@@ -206,17 +206,17 @@ func (g *Gateway) checkBusy(ctx context.Context) bool {
 			g.callOff("you came back: " + detail)
 		}
 	}
-	found := "nothing keeps the VM awake"
+	found := "nothing keeps the devbox awake"
 	if report.Busy {
-		found = "keeps the VM awake: " + strings.Join(b.reasons(), ", ")
-		g.noteActivity(g.now(), ActivityVMProgram, "in the VM: "+strings.Join(b.reasons(), ", "))
+		found = "keeps the devbox awake: " + strings.Join(b.reasons(), ", ")
+		g.noteActivity(g.now(), ActivityVMProgram, "in the devbox: "+strings.Join(b.reasons(), ", "))
 		// An agent or a program that begins ends the warning; an agent at work calls off an idle
 		// sleep's maintenance at once. The last look sees the rest itself.
-		g.keepAwake("in the VM: " + strings.Join(b.reasons(), ", "))
+		g.keepAwake("in the devbox: " + strings.Join(b.reasons(), ", "))
 		if p := g.sleeping; p != nil && p.Step == "maintenance" && !g.sleepByOwner.Load() {
 			for _, program := range report.Programs {
 				if program.Agent && program.State == "working" {
-					g.callOff("in the VM: " + program.Name + " began working")
+					g.callOff("in the devbox: " + program.Name + " began working")
 					break
 				}
 			}
@@ -270,8 +270,8 @@ func (g *Gateway) watchDisk(report *BusyReport) {
 		g.vmDiskTold = false
 	case percent >= vmDiskPush && !g.vmDiskTold:
 		g.vmDiskTold = true
-		text := fmt.Sprintf("%d%% full, %s free. At 100%% agents, git and builds fail. In the VM, `devbox clean` frees build output and caches, and lists what takes the rest.", percent, gibText(report.Disk.Free))
-		g.decide(DecisionCheck, "the phone was told: the VM's disk is "+text)
+		text := fmt.Sprintf("%d%% full, %s free. At 100%% agents, git and builds fail. In the devbox, `devbox clean` frees build output and caches, and lists what takes the rest.", percent, gibText(report.Disk.Free))
+		g.decide(DecisionCheck, "the phone was told: the devbox's disk is "+text)
 		if s := g.settings(); s != nil && s.ntfy != nil {
 			g.sendPush(s.ntfy, push{title: "The devbox's disk is nearly full", body: text, priority: 4, tags: []string{"floppy_disk"}})
 		}
@@ -299,7 +299,7 @@ func (g *Gateway) stillIdle(ctx context.Context, done chan struct{}, asked, forc
 	why := ""
 	switch {
 	case !idle && g.vmBusy.err != nil:
-		why = "the VM does not say whether anything runs"
+		why = "the devbox does not say whether anything runs"
 	case !idle:
 		why = "running: " + strings.Join(g.vmBusy.reasons(), ", ")
 	case g.wakeDone != nil:
@@ -344,7 +344,7 @@ func (g *Gateway) alertAwake(s *settings, now time.Time, gatewayIdle time.Durati
 		if now.Sub(b.failedAt) >= g.t.BusyFailedFor && due(b.failedTold) {
 			b.failedTold = now
 			g.sendPush(s.ntfy, push{
-				title: "devbox can't tell if anything is running", body: "It stays awake until it can. The VM may be out of memory or stuck.",
+				title: "devbox can't tell if anything is running", body: "It stays awake until it can. The devbox may be out of memory or stuck.",
 				priority: 4, tags: []string{"warning"}, click: page,
 			})
 		}
@@ -386,7 +386,7 @@ func (g *Gateway) alertAwake(s *settings, now time.Time, gatewayIdle time.Durati
 	if len(left) > 1 {
 		what = fmt.Sprintf("%d programs are", len(left))
 	}
-	g.log.Info("sleep: leftovers keep the VM awake", "programs", strings.Join(lines, "; "))
+	g.log.Info("sleep: leftovers keep the devbox awake", "programs", strings.Join(lines, "; "))
 	g.sendPush(s.ntfy, push{
 		title: "devbox is still awake: " + what + " running", body: strings.Join(lines, "\n") + "\nTap to stop.",
 		priority: 3, tags: []string{"bulb"}, click: page,
@@ -532,7 +532,7 @@ func (g *Gateway) answerVM(at int64, text string, began bool, progress *SleepPro
 	ctx, cancel := context.WithTimeout(context.Background(), 2*g.t.ProbeTimeout)
 	defer cancel()
 	if err := g.runInVMWith(ctx, vmAnswer, bytes.NewReader(answer), nil); err != nil {
-		g.log.Info("sleep: the VM was not told the answer to its request", "error", err)
+		g.log.Info("sleep: the devbox was not told the answer to its request", "error", err)
 	}
 }
 

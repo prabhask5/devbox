@@ -76,10 +76,10 @@ func (h *hostShell) asleepStill() {
 	h.t.Helper()
 	time.Sleep(100 * time.Millisecond)
 	if changes := h.incus.StateChanges(); len(changes) != 0 || h.status().Wake != nil {
-		h.t.Errorf("the host shell woke the VM: %v", changes)
+		h.t.Errorf("the server's own shell woke the devbox: %v", changes)
 	}
 	if h.vm.sshd.Connections() != 0 || len(h.vm.sshd.Sessions()) != 0 {
-		h.t.Error("the host shell reached the VM")
+		h.t.Error("the server's own shell reached the devbox")
 	}
 }
 
@@ -93,8 +93,8 @@ func TestTheHostShellRelaysCommandsAndTerminalsToTheHostAndNeverWakesTheVM(t *te
 		t.Fatal(err)
 	}
 	// A command without a terminal: what the Rex app runs (`rex __internal dial-stdio`).
-	if out, errOut, status := run(t, client, "echo on the host; echo to stderr >&2; exit 3"); out != "on the host\n" || errOut != "to stderr\n" || status != 3 {
-		t.Errorf("exec on the host: %q, %q, exit %d", out, errOut, status)
+	if out, errOut, status := run(t, client, "echo on the server; echo to stderr >&2; exit 3"); out != "on the server\n" || errOut != "to stderr\n" || status != 3 {
+		t.Errorf("exec on the server: %q, %q, exit %d", out, errOut, status)
 	}
 	// A terminal: `ssh host@devbox.example.com` from a Mac.
 	session, err := client.NewSession()
@@ -110,37 +110,37 @@ func TestTheHostShellRelaysCommandsAndTerminalsToTheHostAndNeverWakesTheVM(t *te
 	if err := session.Shell(); err != nil {
 		t.Fatal(err)
 	}
-	fmt.Fprintln(stdin, "echo typed on the host")
-	eventually(t, "the host's shell to answer", func() bool { return strings.Contains(screen.String(), "typed on the host") })
+	fmt.Fprintln(stdin, "echo typed on the server")
+	eventually(t, "the server's shell to answer", func() bool { return strings.Contains(screen.String(), "typed on the server") })
 	fmt.Fprintln(stdin, "exit")
 	if err := session.Wait(); err != nil {
 		t.Errorf("the end of the shell: %v", err)
 	}
 	if !strings.HasPrefix(screen.String(), "Welcome to the fake VM\n") {
-		t.Errorf("the gateway added to the host's terminal: %q", screen.String())
+		t.Errorf("the gateway added to the server's terminal: %q", screen.String())
 	}
 	sessions := h.host.Sessions()
 	if len(sessions) != 2 || sessions[0].Kind != "exec" || sessions[1].Kind != "shell" || sessions[1].Term != "xterm-256color" || sessions[1].Cols != 100 {
-		t.Errorf("what reached the host's sshd: %+v", sessions)
+		t.Errorf("what reached the server's sshd: %+v", sessions)
 	}
 	if status := h.status(); status.HostShell == nil || status.HostShell.Open != 1 {
-		t.Errorf("/__devbox/status while a host session is open: %+v", status.HostShell)
+		t.Errorf("/__devbox/status while a server session is open: %+v", status.HostShell)
 	}
 	h.asleepStill()
 
 	// Each session is logged when it starts and when it ends, with its key and address.
 	_ = client.Close()
 	fingerprint := ssh.FingerprintSHA256(phone.PublicKey())
-	eventually(t, "the end of the host session in the log", func() bool {
-		return strings.Contains(h.logs.String(), "ssh: host shell session ended")
+	eventually(t, "the end of the server session in the log", func() bool {
+		return strings.Contains(h.logs.String(), "ssh: server's own shell session ended")
 	})
 	for _, line := range strings.Split(h.logs.String(), "\n") {
-		if strings.Contains(line, "host shell session") && (!strings.Contains(line, "key="+fingerprint) || !strings.Contains(line, "from=127.0.0.1") || !strings.Contains(line, "name=phone")) {
-			t.Errorf("a host session's log line without its key, address or name: %s", line)
+		if strings.Contains(line, "server's own shell session") && (!strings.Contains(line, "key="+fingerprint) || !strings.Contains(line, "from=127.0.0.1") || !strings.Contains(line, "name=phone")) {
+			t.Errorf("a server session's log line without its key, address or name: %s", line)
 		}
 	}
-	if !strings.Contains(h.logs.String(), "ssh: host shell session started") || !strings.Contains(h.logs.String(), "lasted=") {
-		t.Errorf("the log of the host session:\n%s", h.logs.String())
+	if !strings.Contains(h.logs.String(), "ssh: server's own shell session started") || !strings.Contains(h.logs.String(), "lasted=") {
+		t.Errorf("the log of the server session:\n%s", h.logs.String())
 	}
 	eventually(t, "the session to be counted no more", func() bool { return h.status().HostShell.Open == 0 })
 }
@@ -152,18 +152,18 @@ func TestOnlyAKeyOfTheHostShellReachesTheHostAndItReachesNothingElse(t *testing.
 	h.allowHost(phoneLine + " phone")
 
 	if !h.refusedAs("host", vmOnly) {
-		t.Error("a key that may only reach the VM reached the host")
+		t.Error("a key that may only reach the devbox reached the server")
 	}
 	if !h.refusedAs(vmUser, phone) {
-		t.Error("a key of the host shell reached the VM")
+		t.Error("a key of the server's own shell reached the devbox")
 	}
 	if !h.refusedAs("root", phone) || !h.refusedAs(hostOwner, phone) {
-		t.Error("a key of the host shell got in as another user")
+		t.Error("a key of the server's own shell got in as another user")
 	}
 	if _, err := h.ssh("host", phone); err != nil {
-		t.Errorf("the host shell's key: %v", err)
+		t.Errorf("the server's own shell's key: %v", err)
 	}
-	eventually(t, "the connection to the host's sshd", func() bool { return h.host.Connections() == 1 })
+	eventually(t, "the connection to the server's sshd", func() bool { return h.host.Connections() == 1 })
 	h.asleepStill()
 }
 
@@ -173,13 +173,13 @@ func TestTheHostShellIsRefusedWhileItIsOff(t *testing.T) {
 	h.allowHost(phoneLine + " phone")
 	time.Sleep(50 * time.Millisecond) // a poll of the config directory
 	if !h.refusedAs("host", phone) {
-		t.Error("user host got in with the host shell off")
+		t.Error("user host got in with the server's own shell off")
 	}
 	if status := h.status(); status.HostShell != nil {
-		t.Errorf("/__devbox/status shows a host shell that is off: %+v", status.HostShell)
+		t.Errorf("/__devbox/status shows a server's own shell that is off: %+v", status.HostShell)
 	}
 	if changes := h.incus.StateChanges(); len(changes) != 0 {
-		t.Errorf("a refused login woke the VM: %v", changes)
+		t.Errorf("a refused login woke the devbox: %v", changes)
 	}
 }
 
@@ -197,11 +197,11 @@ func TestTheHostShellForwardsNoPortsAndLendsNoAgent(t *testing.T) {
 	}
 	defer listener.Close()
 	if _, err := client.Dial("tcp", listener.Addr().String()); err == nil || !strings.Contains(err.Error(), "forwards no ports") {
-		t.Errorf("ssh -L through the host shell: %v", err)
+		t.Errorf("ssh -L through the server's own shell: %v", err)
 	}
 	if remote, err := client.Listen("tcp", "127.0.0.1:0"); err == nil {
 		_ = remote.Close()
-		t.Error("ssh -R through the host shell was allowed")
+		t.Error("ssh -R through the server's own shell was allowed")
 	}
 	session, err := client.NewSession()
 	if err != nil {
@@ -209,7 +209,7 @@ func TestTheHostShellForwardsNoPortsAndLendsNoAgent(t *testing.T) {
 	}
 	defer session.Close()
 	if ok, err := session.SendRequest("auth-agent-req@openssh.com", true, nil); ok || err != nil {
-		t.Errorf("agent forwarding to the host: %v, %v", ok, err)
+		t.Errorf("agent forwarding to the server: %v, %v", ok, err)
 	}
 	// The connection still works after what was refused.
 	if out, _, status := run(t, client, "echo still"); out != "still\n" || status != 0 {
@@ -232,7 +232,7 @@ func TestTheHostShellEndsWhenItsKeyIsRemovedOrItIsTurnedOff(t *testing.T) {
 	select {
 	case <-gone:
 	case <-time.After(3 * time.Second):
-		t.Fatal("the host session of a removed key stayed open")
+		t.Fatal("the server session of a removed key stayed open")
 	}
 
 	h.allowHost(phoneLine + " phone")
@@ -245,10 +245,10 @@ func TestTheHostShellEndsWhenItsKeyIsRemovedOrItIsTurnedOff(t *testing.T) {
 	select {
 	case <-gone:
 	case <-time.After(3 * time.Second):
-		t.Fatal("a host session stayed open after the host shell was turned off")
+		t.Fatal("a server session stayed open after the server's own shell was turned off")
 	}
 	if !h.refusedAs("host", phone) {
-		t.Error("user host got in after the host shell was turned off")
+		t.Error("user host got in after the server's own shell was turned off")
 	}
 }
 
@@ -263,9 +263,9 @@ func TestAHostWhoseKeyChangedOrWhichRefusesTheGatewayIsNotReached(t *testing.T) 
 		t.Fatal(err)
 	}
 	if _, err := client.NewSession(); err == nil || !strings.Contains(err.Error(), "not the one `devbox up` recorded") {
-		t.Errorf("a host whose SSH host key changed: %v", err)
+		t.Errorf("a server whose SSH host key changed: %v", err)
 	}
-	if !strings.Contains(h.logs.String(), "ssh: no connection to the host's sshd") {
+	if !strings.Contains(h.logs.String(), "ssh: no connection to the server's sshd") {
 		t.Errorf("the log: %s", h.logs.String())
 	}
 	h.asleepStill()
@@ -302,6 +302,6 @@ func TestTypingInTheHostShellIsNotActivityOfTheVM(t *testing.T) {
 		time.Sleep(20 * time.Millisecond)
 	}
 	if after := idle(); after < before {
-		t.Errorf("typing in the host's shell reset the VM's idle time: %d ms, then %d ms", before, after)
+		t.Errorf("typing in the server's shell reset the devbox's idle time: %d ms, then %d ms", before, after)
 	}
 }

@@ -238,7 +238,7 @@ func TestOnlyTheWakeCookieWakesOrStopsTheVM(t *testing.T) {
 	if resp := h.do("POST", codeHost, "/__devbox/sleep", "{}", jsonBody, cookie(wakeCookie)); resp.code != http.StatusAccepted {
 		t.Fatalf("sleep with the cookie: HTTP %d %s", resp.code, resp.body)
 	}
-	eventually(t, "the VM to be stopped", h.asleep)
+	eventually(t, "the devbox to be stopped", h.asleep)
 	eventually(t, "the stop to be recorded", func() bool { s := h.status().LastStop; return s != nil && s.Reason == "requested" })
 }
 
@@ -266,5 +266,5 @@ func TestASleepAcceptedAsAWakeEndsIsCarriedOut(t *testing.T) {
 		t.Fatalf("sleep: HTTP %d %s", resp.code, resp.body)
 	}
 	release()
-	eventually(t, "the VM to be stopped", h.asleep)
+	eventually(t, "the devbox to be stopped", h.asleep)
 }

@@ -217,7 +217,7 @@ fn the_questions_say_what_each_answer_reaches() {
     assert!(asked.contains("What should this device reach?"), "{asked}");
     assert!(
         asked.contains(
-            "  1. Devbox    dev@ in the VM, where your code and agents are\n  2. Server    a shell on homeserver itself, as dev\n  3. Both      the two (Enter)\nNumber or name [3] "
+            "  1. Devbox    dev@ in the devbox, where your code and agents are\n  2. Server    a shell on homeserver itself, as dev\n  3. Both      the two (Enter)\nNumber or name [3] "
         ),
         "{asked}"
     );
@@ -276,7 +276,7 @@ fn a_ban_is_shown_and_lifted() {
     let lifted = Arc::new(Mutex::new(false));
     let status = |banned: bool| {
         let bans = if banned {
-            r#"[{"address":"203.0.113.7","until":1790000580000,"after":"5 logins that failed: not a key of the host shell","house":true}]"#
+            r#"[{"address":"203.0.113.7","until":1790000580000,"after":"5 logins that failed: not a key of the server's own shell","house":true}]"#
         } else {
             "[]"
         };
@@ -295,7 +295,7 @@ fn a_ban_is_shown_and_lifted() {
         });
     }
     let (_, out, _) = devbox(&system, &["status"]);
-    assert!(out.contains("banned: 203.0.113.7 until 14:23 UTC, after 5 logins that failed: not a key of the host shell (the house's own address: every device at home is shut out) — `devbox ssh unban 203.0.113.7` lifts it"), "{out}");
+    assert!(out.contains("banned: 203.0.113.7 until 14:23 UTC, after 5 logins that failed: not a key of the server's own shell (the house's own address: every device at home is shut out) — `devbox ssh unban 203.0.113.7` lifts it"), "{out}");
 
     {
         let lifted = Arc::clone(&lifted);

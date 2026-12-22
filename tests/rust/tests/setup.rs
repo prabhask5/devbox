@@ -153,7 +153,7 @@ fn what_is_missing_or_in_the_way_is_said_with_what_to_do() {
     let nobody = dokploy();
     nobody.set_env("SUDO_USER", "");
     assert!(ask(&nobody, &["up", "--domain", "example.com", "--dry-run"]).starts_with(
-        "which user in the VM? Run `devbox up` on a terminal and it asks, or pass --user"
+        "which user in the devbox? Run `devbox up` on a terminal and it asks, or pass --user"
     ));
     // A Traefik file where devbox writes its own, which devbox did not write, is not replaced.
     let routed = dokploy();
@@ -194,7 +194,7 @@ fn what_is_missing_or_in_the_way_is_said_with_what_to_do() {
     full.incus(|incus| incus.pool_bytes = (100 << 30, 3 << 30));
     assert_eq!(
         ask(&full, &["up", "--domain", "example.com", "--dry-run"]),
-        "the storage pool default has 3 GiB free, and saving the VM's memory on sleep needs 6GiB. Free some space or grow the pool, then run devbox up again.\n"
+        "the storage pool default has 3 GiB free, and saving the devbox's memory on sleep needs 6GiB. Free some space or grow the pool, then run devbox up again.\n"
     );
     // Without a terminal and without files there are no passwords, and nothing is started.
     let (code, _, err) = devbox(&dokploy(), &["up", "--domain", "example.com", "--yes"]);
@@ -202,7 +202,7 @@ fn what_is_missing_or_in_the_way_is_said_with_what_to_do() {
         (code, err.as_str()),
         (
             ExitCode::from(2),
-            "devbox up needs a password to wake the VM with: this host has none stored. Run `devbox up` without --yes on a terminal and it asks for one; or put one in a file only root can read and pass that file with --wake-password-file.\n"
+            "devbox up needs a password to wake the devbox with: this server has none stored. Run `devbox up` without --yes on a terminal and it asks for one; or put one in a file only root can read and pass that file with --wake-password-file.\n"
         )
     );
     let empty = dokploy();
@@ -245,10 +245,7 @@ fn up_sums_up_what_it_changed_and_devbox_log_keeps_it() {
         ),
         "{out}"
     );
-    assert!(
-        out.contains("  The devbox VM\n    - create devbox: images:ubuntu/26.04/cloud,"),
-        "{out}"
-    );
+    assert!(out.contains("  The devbox\n    - create devbox: images:ubuntu/26.04/cloud,"), "{out}");
     assert!(kept.iter().all(|kept| kept.change.by == "devbox up"), "{kept:?}");
     let user = kept
         .iter()
@@ -544,7 +541,7 @@ fn a_fresh_host_is_set_up_and_a_second_run_changes_nothing() {
     args.push("--yes");
     let (code, out, err) = devbox(&system, &args);
     assert_eq!((code, err.as_str()), (ExitCode::SUCCESS, ""), "{out}");
-    assert!(out.contains("\nDone.\n\nYour devbox\n\n  Editor   https://code.example.com\n  SSH      devbox.example.com\n  Repos    not cloned or synced: there is no GitHub token. `devbox up` on a terminal asks for one\n\n  A phone or a computer   `devbox pair`   a QR code for the phone's camera, or one block to paste: its key goes in by itself\n\n  In the Rex app, add a host for each line: paste it as the Server Address. A host Rex has already needs nothing.\n    The VM              ssh://dev@devbox.example.com:22\n\nsent a test push to https://ntfy.sh\n\nPushes to your phone go through ntfy. In the ntfy app, subscribe to:\n\n  https://ntfy.sh/devbox-"), "{out}");
+    assert!(out.contains("\nDone.\n\nYour devbox\n\n  Editor   https://code.example.com\n  SSH      devbox.example.com\n  Repositories    not cloned or synced: there is no GitHub token. `devbox up` on a terminal asks for one\n\n  A phone or a computer   `devbox pair`   a QR code for the phone's camera, or one block to paste: its key goes in by itself\n\n  In the Rex app, add a host for each line: paste it as the Server Address. A host Rex has already needs nothing.\n    The devbox          ssh://dev@devbox.example.com:22\n\nsent a test push to https://ntfy.sh\n\nPushes to your phone go through ntfy. In the ntfy app, subscribe to:\n\n  https://ntfy.sh/devbox-"), "{out}");
 
     // The instance, exactly as asked of Incus.
     let created = system.incus(|incus| incus.instances["devbox"].created_from.clone());
@@ -716,7 +713,7 @@ fn a_fresh_host_is_set_up_and_a_second_run_changes_nothing() {
     assert!(system.incus(|incus| incus.instances.contains_key("devbox")));
     assert_eq!(
         devbox(&system, &["down", "--yes"]).1,
-        "nothing to remove: devbox is not set up on this host\n"
+        "nothing to remove: devbox is not set up on this server\n"
     );
 
     // Up again: the VM is devbox's still and is used as it is; the computers' keys, the
@@ -755,7 +752,7 @@ fn assert_ssh_is_set_up(system: &FakeSystem) {
             command.last().is_some_and(|line| line == "from=\"10.77.0.1\",no-X11-forwarding ssh-ed25519 AAAAFAKEGATEWAYUPSTREAMKEY devbox-gateway")
         })
     });
-    assert!(let_in, "the gateway's key is not in the VM");
+    assert!(let_in, "the gateway's key is not in the devbox");
 }
 
 #[test]
@@ -795,7 +792,10 @@ fn one_up_finishes_ssh_where_an_earlier_one_left_it_half_done() {
 
     let (code, out, err) = devbox(&system, &args);
     assert_eq!((code, err.as_str()), (ExitCode::SUCCESS, ""), "{out}");
-    assert!(out.contains("~ write the VM's SSH host key into /etc/devbox/gateway.toml"), "{out}");
+    assert!(
+        out.contains("~ write the devbox's SSH host key into /etc/devbox/gateway.toml"),
+        "{out}"
+    );
     assert_ssh_is_set_up(&system);
     let (_, out, _) = devbox(&system, &args);
     assert!(out.contains("\nEverything is already up to date.\n"), "{out}");
@@ -843,14 +843,14 @@ fn down_deletes_the_vm_only_when_its_name_is_typed() {
     assert!(out.starts_with("`devbox down` would:\n"), "{out}");
     assert!(
         out.contains("\nTaken down:\n")
-            && out.contains("\n  deleted the VM devbox, with everything on it\n"),
+            && out.contains("\n  deleted the devbox's VM devbox, with everything on it\n"),
         "{out}"
     );
     assert!(system.incus(|incus| incus.instances.is_empty()));
     assert_eq!(
         (
             asked(&system, "Type devbox to delete it: "),
-            asked(&system, "  If yes:   devbox removes it, and deletes the VM devbox.\n")
+            asked(&system, "  If yes:   devbox removes it, and deletes the devbox's VM devbox.\n")
         ),
         (1, 1)
     );
@@ -862,12 +862,15 @@ fn down_deletes_the_vm_only_when_its_name_is_typed() {
     assert!(
         out.contains("\nKept:\n")
             && out.contains(
-                "  the VM devbox, with everything on it: a later `devbox up` uses it again\n"
+                "  the devbox's VM devbox, with everything on it: a later `devbox up` uses it again\n"
             ),
         "{out}"
     );
     assert!(!out.contains("deleted"), "{out}");
-    assert_eq!(asked(&kept, "  If yes:   devbox removes it, and keeps the VM devbox.\n"), 1);
+    assert_eq!(
+        asked(&kept, "  If yes:   devbox removes it, and keeps the devbox's VM devbox.\n"),
+        1
+    );
     assert_eq!(kept.incus(|incus| incus.instances["devbox"].status.clone()), "Running");
 
     // Something else typed: asked again with why, and after a few times it is kept.
@@ -904,7 +907,7 @@ fn down_deletes_the_vm_only_when_its_name_is_typed() {
 /// is never changed without the user saying so on a terminal, and never deleted.
 #[test]
 fn an_instance_devbox_did_not_make_is_set_aside_only_when_the_user_says_so() {
-    let refusal = "an instance named devbox is on this host, and devbox did not make it. On a terminal, `devbox up` asks whether to set it aside (stopped and renamed devbox-old, never deleted); or run `devbox up --instance devbox-vm` to create devbox's own beside it, under that name. Nothing was changed.\n";
+    let refusal = "an instance named devbox is on this server, and devbox did not make it. On a terminal, `devbox up` asks whether to set it aside (stopped and renamed devbox-old, never deleted); or run `devbox up --instance devbox-vm` to create devbox's own beside it, under that name. Nothing was changed.\n";
     let mut args = vec!["up"];
     args.extend(FRESH);
     let untouched = |system: &FakeSystem| {
@@ -987,7 +990,7 @@ fn an_instance_devbox_did_not_make_is_set_aside_only_when_the_user_says_so() {
     assert_eq!(code, ExitCode::from(2));
     assert_eq!(
         err,
-        "an instance named devbox is on this host, and devbox did not make it; it cannot be set aside as devbox-old, because an instance of that name is there too. Rename one of them with `incus rename devbox-old devbox-old-1` (on the server, while it is stopped), or run `devbox up --instance devbox-vm` to create devbox's own beside them. Nothing was changed.\n"
+        "an instance named devbox is on this server, and devbox did not make it; it cannot be set aside as devbox-old, because an instance of that name is there too. Rename one of them with `incus rename devbox-old devbox-old-1` (on the server, while it is stopped), or run `devbox up --instance devbox-vm` to create devbox's own beside them. Nothing was changed.\n"
     );
     assert_eq!(asked(&twice, "aside?"), 0);
 }
@@ -1113,21 +1116,21 @@ fn a_step_that_fails_says_why_and_the_next_run_goes_on() {
     // What was done before the step that failed is said, summed up and kept all the same.
     assert!(
         out.contains(
-            " 2. Gateway user and keys\n 3. Secrets\n 4. Incus instance\n 5. Provision the VM\n\nWhat changed in this run ("
+            " 2. Gateway user and keys\n 3. Secrets\n 4. Incus instance\n 5. Provision the devbox\n\nWhat changed in this run ("
         ),
         "{out}"
     );
     assert!(out.contains("    - create the system user devbox-gateway"), "{out}");
     assert_eq!(
         err,
-        "\ndevbox up stopped: installing into the VM failed (exit code 100). The end of what it printed:\n== packages\nE: Unable to locate package ripgrep\nFix what it complains about and run `devbox up` again; what is installed already is not installed twice.\n"
+        "\ndevbox up stopped: installing into the devbox failed (exit code 100). The end of what it printed:\n== packages\nE: Unable to locate package ripgrep\nFix what it complains about and run `devbox up` again; what is installed already is not installed twice.\n"
     );
     // What was done stays done, and the VM that was created is devbox's: the next run, with
     // nothing said about it, starts where this one stopped.
     assert!(system.files().contains_key("/etc/devbox/secrets.toml"));
     assert!(!system.files().contains_key("/etc/devbox/devbox.toml"));
     let (_, plan, err) = devbox(&system, &["up", "--domain", "example.com", "--dry-run"]);
-    assert!(plan.contains(" 2. Gateway user and keys\n    up to date: the user devbox-gateway\n 3. Secrets\n    up to date: /etc/devbox/secrets.toml\n 4. Incus instance\n    up to date: devbox (running, 5GiB memory, 10.77.0.10)\n 5. Provision the VM\n    + install as dev in devbox"), "{plan}{err}");
+    assert!(plan.contains(" 2. Gateway user and keys\n    up to date: the user devbox-gateway\n 3. Secrets\n    up to date: /etc/devbox/secrets.toml\n 4. Incus instance\n    up to date: devbox (running, 5GiB memory, 10.77.0.10)\n 5. Provision the devbox\n    + install as dev in devbox"), "{plan}{err}");
 
     // The public path that does not answer is the last thing that can go wrong.
     let unreachable = dokploy();
@@ -1258,7 +1261,7 @@ fn dotfiles_that_could_not_be_updated_are_applied_and_the_user_is_told() {
             } else if script.contains("ssh_host_ed25519_key.pub") {
                 (0, "ssh-ed25519 AAAAFAKEVMHOSTKEY root@devbox\n".to_owned(), String::new())
             } else if script.contains("dotfiles/.git") {
-                let why = "~/dotfiles skipped: the dotfiles are on the branch fix,\n which is gone; in the VM: `git -C ~/dotfiles status`";
+                let why = "~/dotfiles skipped: the dotfiles are on the branch fix,\n which is gone; in the devbox: `git -C ~/dotfiles status`";
                 (0, "devbox-dotfiles-not-updated\n".to_owned(), why.to_owned())
             } else {
                 (0, String::new(), String::new())
@@ -1269,7 +1272,7 @@ fn dotfiles_that_could_not_be_updated_are_applied_and_the_user_is_told() {
     let (code, out, err) = devbox(&system, &args);
     assert_eq!(code, ExitCode::SUCCESS, "{out}{err}");
     // What `devbox dotfiles pull` said, without its prefix: it names what to do.
-    let said = "the dotfiles in the VM could not be updated, so what was there is applied: the dotfiles are on the branch fix, which is gone; in the VM: `git -C ~/dotfiles status`";
+    let said = "the dotfiles in the devbox could not be updated, so what was there is applied: the dotfiles are on the branch fix, which is gone; in the devbox: `git -C ~/dotfiles status`";
     assert!(format!("{out}{err}").contains(said), "{out}{err}");
     system.incus(|incus| {
         let applied = ["bash", "/var/lib/devbox-install/dotfiles.sh"];
@@ -1320,7 +1323,7 @@ fn status_on_a_host_that_is_set_up() {
     assert_eq!((code, out.as_str()), (ExitCode::from(2), ""));
     assert_eq!(
         err,
-        "devbox status: this host is not set up: /etc/devbox/devbox.toml is missing or not valid. On the server, `devbox up` sets it up, asking for the domain and the rest; `devbox doctor` says what is wrong with a file that is there.\n"
+        "devbox status: this server is not set up: /etc/devbox/devbox.toml is missing or not valid. On the server, `devbox up` sets it up, asking for the domain and the rest; `devbox doctor` says what is wrong with a file that is there.\n"
     );
 
     let system = set_up();
@@ -1349,7 +1352,7 @@ fn status_on_a_host_that_is_set_up() {
     let (_, out, _) = devbox(&system, &["status"]);
     assert!(
         out.contains(
-            "  VM          devbox: asleep since 11:26 UTC, its memory saved, 10.77.0.10\n"
+            "  Devbox's VM devbox: asleep since 11:26 UTC, its memory saved, 10.77.0.10\n"
         ),
         "{out}"
     );
@@ -1392,7 +1395,7 @@ fn doctor_and_status_list_the_kits_and_a_kit_that_cannot_be_fetched_is_a_warning
     let (code, out, _) = devbox(&system, &["doctor"]);
     assert_eq!(code, ExitCode::SUCCESS, "a kit's warning fails nothing: {out}");
     assert!(out.contains("  ✓ The agent kit standards is fetched and loaded — standards 0123456789ab (github:someone/standards): instructions, 1 skill (repo-standards), 1 hook\n"), "{out}");
-    assert!(out.contains("  ! The agent kit other is fetched and loaded — other v1 (github:someone/other@v1): nothing; it could not be fetched from https://github.com/someone/other.git: repository not found\n      fix: in the VM: `devbox sync` fetches it again; until then its last good copy is used\n"), "{out}");
+    assert!(out.contains("  ! The agent kit other is fetched and loaded — other v1 (github:someone/other@v1): nothing; it could not be fetched from https://github.com/someone/other.git: repository not found\n      fix: in the devbox: `devbox sync` fetches it again; until then its last good copy is used\n"), "{out}");
     assert!(out.ends_with("\nEverything checks out, with 1 warning.\n`devbox doctor --fix` would fix 1 of these: it does what loses nothing at once, and asks before the rest.\n"), "{out}");
 
     // A VM whose devbox says it is another release than the host's fails its
@@ -1404,7 +1407,7 @@ fn doctor_and_status_list_the_kits_and_a_kit_that_cannot_be_fetched_is_a_warning
     });
     let (code, out, _) = devbox(&system, &["doctor"]);
     assert_eq!(code, ExitCode::from(1), "{out}");
-    assert!(out.contains("  ✗ The VM runs the devbox this host runs — the VM runs devbox 1.0.0, the host 1.1.0\n      fix: on the server: `devbox up` installs the host's release in the VM; the gateway does the same when the VM next wakes\n"), "{out}");
+    assert!(out.contains("  ✗ The devbox runs the release of devbox this server runs — the devbox runs devbox 1.0.0, the server 1.1.0\n      fix: on the server: `devbox up` installs the server's release in the devbox; the gateway does the same when the devbox next wakes\n"), "{out}");
 
     // Problems in the dotfiles fail the check, with each one.
     let problems =
@@ -1489,11 +1492,11 @@ fn what_waits_for_up_and_hooks_that_run_nothing_are_said_with_the_command() {
 
     let (_, out, _) = devbox(&system, &["status"]);
     assert!(out.contains(&format!("  Dotfiles    {url}\n              ✗ waits for the server: {waiting}; `devbox up --dotfiles {url}` applies it\n              3 kept in the last 30 days; the latest: {}\n", kept.replace("2026-09-21T13:20:00Z", "13:20 UTC"))), "{out}");
-    assert!(out.contains(&format!("  Hooks       ✗ {broken}\n              in the VM, `devbox agents --remove-broken-hooks` takes them out")), "{out}");
+    assert!(out.contains(&format!("  Hooks       ✗ {broken}\n              in the devbox, `devbox agents --remove-broken-hooks` takes them out")), "{out}");
 
     let (_, out, _) = devbox(&system, &["doctor"]);
     assert!(out.contains(&format!("  ! What the dotfiles ask for is applied — waits for devbox up on the server: {waiting}\n      fix: on the server: `devbox up --dotfiles {url}` applies them")), "{out}");
-    assert!(out.contains(&format!("  ! Every agent hook runs a file that is there — {broken}\n      fix: in the VM: `devbox agents --remove-broken-hooks` takes them out")), "{out}");
+    assert!(out.contains(&format!("  ! Every agent hook runs a file that is there — {broken}\n      fix: in the devbox: `devbox agents --remove-broken-hooks` takes them out")), "{out}");
 }
 
 #[test]
@@ -1580,12 +1583,12 @@ fn doctor_checks_every_part_and_says_how_to_fix_what_fails() {
     });
     let (code, out, _) = devbox(&asleep, &["doctor"]);
     assert_eq!(code, ExitCode::SUCCESS, "{out}");
-    assert!(out.contains("  · Inside the VM: services, agents, sync, context, dotfiles — the VM is asleep: open the editor to wake it, then run `devbox doctor` again\n"), "{out}");
+    assert!(out.contains("  · Inside the devbox: services, agents, sync, context, dotfiles — the devbox is asleep: open the editor to wake it, then run `devbox doctor` again\n"), "{out}");
 
     // Nothing set up at all: the two things to start with.
     let (code, out, _) = devbox(&dokploy(), &["doctor"]);
     assert_eq!(code, ExitCode::from(1));
-    assert!(out.contains("  ✗ The host config is valid — /etc/devbox/devbox.toml is missing\n      fix: on the server: `devbox up` sets this host up, asking for the domain and the rest\n"), "{out}");
+    assert!(out.contains("  ✗ The server's config is valid — /etc/devbox/devbox.toml is missing\n      fix: on the server: `devbox up` sets this server up, asking for the domain and the rest\n"), "{out}");
 }
 
 #[test]
@@ -1633,12 +1636,12 @@ fn doctor_fix_runs_what_loses_nothing_and_asks_before_the_rest() {
     let ran = ran.lock().unwrap().join("\n");
 
     // The timer was turned on, as the user's account, without a question.
-    assert!(out.contains("Fixing what loses nothing:\n  ✓ in the VM `systemctl --user enable --now devbox-context.timer`"), "{out}");
+    assert!(out.contains("Fixing what loses nothing:\n  ✓ in the devbox `systemctl --user enable --now devbox-context.timer`"), "{out}");
     assert!(ran.contains("systemctl --user enable --now devbox-context.timer"), "{ran}");
     // Docker was asked about, and not restarted.
     let questions = asked.borrow().join("");
     assert!(
-        questions.contains("  If yes:   `sudo systemctl restart docker` runs in the VM: ")
+        questions.contains("  If yes:   `sudo systemctl restart docker` runs in the devbox: ")
             && questions.contains("\nRun it now? [y/N] "),
         "{questions}"
     );
@@ -1721,7 +1724,10 @@ fn an_agent_gone_from_the_vm_is_put_back_by_doctor_fix() {
     );
 
     let (_, planned, _) = devbox(&system, &["up", "--dry-run"]);
-    assert!(planned.contains("    + agents: put back codex (missing in the VM)\n"), "{planned}");
+    assert!(
+        planned.contains("    + agents: put back codex (missing in the devbox)\n"),
+        "{planned}"
+    );
     assert!(!planned.contains("up to date: installed as dev in devbox"), "{planned}");
 
     // A user who says yes to each yes-or-no question, and gives nothing else.
@@ -1773,7 +1779,7 @@ fn the_wake_password_is_rotated_and_everybody_is_signed_out() {
     assert_eq!((code, err.as_str()), (ExitCode::SUCCESS, ""));
     assert_eq!(
         out,
-        "The password that wakes the VM is changed. Every device that was signed in has to sign in again.\n\n\
+        "The password that wakes the devbox is changed. Every device that was signed in has to sign in again.\n\n\
          What changed in this run (1 change):\n  This server\n    \
          - the wake password's hash in /etc/devbox/secrets.toml: the old password\n      \
          (not shown) → the new password (not shown); because you set a new one\n      \
@@ -1988,7 +1994,7 @@ fn traefiks_network_is_found_from_its_container() {
     assert_eq!(code, ExitCode::from(2));
     assert_eq!(
         err,
-        "devbox up cannot start:\n  ✗ Traefik (the container dokploy-traefik) is on no bridge network (dokploy-network: overlay), and this host has an address only on a bridge network. Attach it to one: `docker network create devbox-traefik && docker network connect devbox-traefik dokploy-traefik`, then run devbox up again; or pass --traefik-network with the name of the bridge network your Traefik container is on.\n"
+        "devbox up cannot start:\n  ✗ Traefik (the container dokploy-traefik) is on no bridge network (dokploy-network: overlay), and this server has an address only on a bridge network. Attach it to one: `docker network create devbox-traefik && docker network connect devbox-traefik dokploy-traefik`, then run devbox up again; or pass --traefik-network with the name of the bridge network your Traefik container is on.\n"
     );
 
     // A Traefik that is not Dokploy's, found by its image, on two bridges: the file provider
@@ -2034,7 +2040,7 @@ fn a_host_without_devbox_gets_the_newest_release_first() {
         out.starts_with(" 1. Preflight\n") && out.contains("\n 2. Release\n    + install devbox v1.2.3: downloaded, checked against its SHA256SUMS"),
         "{out}"
     );
-    assert!(out.contains("devbox (v1.2.3, as on this host)"), "{out}");
+    assert!(out.contains("devbox (v1.2.3, as on this server)"), "{out}");
 
     let mut args = vec!["up"];
     args.extend(FRESH);
@@ -2101,7 +2107,7 @@ fn a_release_that_does_not_match_its_checksums_leaves_nothing_behind() {
 #[test]
 fn a_host_release_that_is_not_what_its_checksums_say_is_not_sent_to_the_vm() {
     let sums = "/usr/local/lib/devbox/current/SHA256SUMS";
-    let unchecked = "/usr/local/lib/devbox/current/devbox could not be checked: release v1.1.0 has no SHA256SUMS beside it that lists devbox-linux-amd64. Nothing was sent to the VM. `devbox update --release v1.1.0` installs the release again.";
+    let unchecked = "/usr/local/lib/devbox/current/devbox could not be checked: release v1.1.0 has no SHA256SUMS beside it that lists devbox-linux-amd64. Nothing was sent to the devbox. `devbox update --release v1.1.0` installs the release again.";
     let cases = [
         (
             "changed",
@@ -2161,7 +2167,7 @@ fn without_a_github_token_up_asks_for_one() {
         out.contains("    + store the GitHub token you gave in /etc/devbox/github-token (mode 0600), and use it from now on\n"),
         "{out}"
     );
-    assert!(!out.contains("Repos    not cloned"), "{out}");
+    assert!(!out.contains("Repositories    not cloned"), "{out}");
     assert_eq!(system.files()["/etc/devbox/github-token"], (0o600, "FAKEgithubTOKEN\n".to_owned()));
     let given = system.incus(|incus| {
         incus.instances["devbox"].files["/var/lib/devbox-install/github-token"].data.clone()
@@ -2189,7 +2195,7 @@ fn without_a_github_token_up_asks_for_one() {
     assert_eq!((code, err.as_str()), (ExitCode::SUCCESS, ""), "{out}");
     assert_eq!(asked(&skipped), 1);
     assert!(!skipped.files().contains_key("/etc/devbox/github-token"));
-    assert!(out.contains("\n  Repos    not cloned or synced: there is no GitHub token. `devbox up` on a terminal asks for one\n"), "{out}");
+    assert!(out.contains("\n  Repositories    not cloned or synced: there is no GitHub token. `devbox up` on a terminal asks for one\n"), "{out}");
 }
 
 /// A token that is not enough for pull requests is asked for again, with why; the new one is
@@ -2472,7 +2478,7 @@ fn doctor_names_a_failed_unit_in_the_vm() {
     });
     let (_, out, _) = devbox(&system, &["doctor"]);
     assert!(
-        out.contains("  ! No service in the VM has failed — failed: getty@tty1.service\n      fix: in the VM: `journalctl -u getty@tty1.service -n 30` shows why it failed"),
+        out.contains("  ! No service in the devbox has failed — failed: getty@tty1.service\n      fix: in the devbox: `journalctl -u getty@tty1.service -n 30` shows why it failed"),
         "{out}"
     );
     // The VM devbox installs masks it: it has no screen to log in on. And clears its failed
@@ -2495,7 +2501,10 @@ fn the_vm_gets_the_hosts_time_zone_as_a_change() {
     args.push("--yes");
     let (code, out, err) = devbox(&system, &args);
     assert_eq!((code, err.as_str()), (ExitCode::SUCCESS, ""), "{out}");
-    assert!(out.contains("+ set the new VM's time zone to America/New_York, the host's"), "{out}");
+    assert!(
+        out.contains("+ set the new devbox's time zone to America/New_York, the server's"),
+        "{out}"
+    );
     system.incus(|incus| {
         let vm = &incus.instances["devbox"];
         assert!(
@@ -2507,13 +2516,13 @@ fn the_vm_gets_the_hosts_time_zone_as_a_change() {
     let kept =
         devbox_core::kept::read(&system, std::path::Path::new("/var/lib/devbox/changes.jsonl"));
     let zone = kept.iter().find(|kept| kept.change.what.contains("time zone")).unwrap();
-    assert_eq!(zone.change.transition(), "not set: the VM is new → America/New_York");
+    assert_eq!(zone.change.transition(), "not set: the devbox is new → America/New_York");
     every_change_is_whole(&kept);
 
     let (_, again, _) = devbox(&system, &args);
     assert!(!again.contains("time zone: "), "{again}");
     assert!(
-        again.contains("up to date: the VM's time zone is America/New_York, the host's"),
+        again.contains("up to date: the devbox's time zone is America/New_York, the server's"),
         "{again}"
     );
 }
@@ -2548,7 +2557,7 @@ fn up_reads_the_vms_zone_and_never_wakes_it_for_one_it_has() {
     let (code, out, err) = devbox(&system, &["up", "--yes"]);
     assert_eq!((code, err.as_str()), (ExitCode::SUCCESS, ""), "{out}");
     assert!(
-        out.contains("up to date: the VM's time zone is America/New_York, the host's"),
+        out.contains("up to date: the devbox's time zone is America/New_York, the server's"),
         "{out}"
     );
     assert!(!out.contains("UTC"), "{out}");
@@ -2565,7 +2574,7 @@ fn up_reads_the_vms_zone_and_never_wakes_it_for_one_it_has() {
     asleep(&system);
     let (code, out, err) = devbox(&system, &["up", "--yes"]);
     assert_eq!((code, err.as_str()), (ExitCode::SUCCESS, ""), "{out}");
-    assert!(out.contains("the VM's time zone: not checked: the VM is asleep"), "{out}");
+    assert!(out.contains("the devbox's time zone: not checked: the devbox is asleep"), "{out}");
     assert!(!out.contains("wakes it"), "{out}");
     assert_eq!(system.incus(|incus| incus.instances["devbox"].status.clone()), "Stopped");
 
@@ -2576,7 +2585,7 @@ fn up_reads_the_vms_zone_and_never_wakes_it_for_one_it_has() {
     for _ in 0..2 {
         let (code, out, err) = devbox(&system, &["up", "--yes"]);
         assert_eq!((code, err.as_str()), (ExitCode::SUCCESS, ""), "{out}");
-        assert!(!out.contains("~ the VM's time zone"), "{out}");
+        assert!(!out.contains("~ the devbox's time zone"), "{out}");
         assert_eq!(
             system.incus(|incus| incus.instances["devbox"].status.clone()),
             "Stopped",

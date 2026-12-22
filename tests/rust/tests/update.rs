@@ -216,7 +216,7 @@ fn a_vm_at_work_all_day_is_left_alone_and_the_next_run_tries_again() {
     assert_eq!(current(&system), "releases/v1.1.0");
     assert_eq!(
         devbox_core::render::human(&report),
-        "not now: running: claude on pts/3\ndevbox v1.2.0 waits until nothing runs in the VM; v1.1.0 is in use.\n"
+        "not now: running: claude on pts/3\ndevbox v1.2.0 waits until nothing runs in the devbox; v1.1.0 is in use.\n"
     );
     let last = update::last(&system, &setup::Paths::default()).unwrap();
     assert_eq!((last["ok"].as_bool(), last["release"].as_str()), (Some(true), Some("v1.1.0")));
@@ -535,7 +535,11 @@ fn the_unattended_up_leaves_an_agent_the_user_installed_alone() {
         .unwrap();
     let out = up(&system, &["--keep-asleep"]);
     assert!(!out.contains("etrics") && !out.contains("eszel"), "{out}");
-    assert_eq!(vm.lock().unwrap().calls, Vec::<String>::new(), "the VM was asked about an agent");
+    assert_eq!(
+        vm.lock().unwrap().calls,
+        Vec::<String>::new(),
+        "the devbox was asked about an agent"
+    );
     for (path, (_, text)) in system.files() {
         assert!(!text.contains("metrics"), "{path}");
     }
@@ -549,7 +553,7 @@ fn the_unattended_up_leaves_an_agent_the_user_installed_alone() {
 
     // moi's `up` with the hub's key.
     let out = up(&system, &["--metrics-key", HUB_KEY]);
-    assert!(out.contains("    metrics: no agent was installed: port 45876 in the VM is taken by beszel-agent.service (beszel-agent, pid 812), which devbox did not install: `devbox doctor --fix` asks whether to stop and disable it."), "{out}");
+    assert!(out.contains("    metrics: no agent was installed: port 45876 in the devbox is taken by beszel-agent.service (beszel-agent, pid 812), which devbox did not install: `devbox doctor --fix` asks whether to stop and disable it."), "{out}");
     // Nobody is there to answer: what would be asked is said, and nothing of it is stopped.
     assert!(out.contains("metrics: not installed. With nobody to answer, nothing of it was changed; `devbox doctor --fix` at a terminal asks this:"), "{out}");
     assert_eq!(vm.lock().unwrap().freed, None);

@@ -249,7 +249,7 @@ func (e *environment) throughput(megabytes int) (float64, error) {
 	}
 	elapsed := time.Since(began)
 	if strings.TrimSpace(string(counted)) != strconv.Itoa(megabytes<<20) {
-		return 0, fmt.Errorf("the VM received %s bytes of %d", strings.TrimSpace(string(counted)), megabytes<<20)
+		return 0, fmt.Errorf("the devbox received %s bytes of %d", strings.TrimSpace(string(counted)), megabytes<<20)
 	}
 	return float64(megabytes) / elapsed.Seconds(), nil
 }

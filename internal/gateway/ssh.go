@@ -26,7 +26,7 @@ import (
 
 var (
 	errHostKeyChanged = errors.New("the VM's SSH host key changed")
-	errNoHostKey      = errors.New("the VM's SSH host key is not recorded")
+	errNoHostKey      = errors.New("the devbox's SSH host key is not recorded")
 )
 
 // sshServer is the SSH side of a gateway.
@@ -161,9 +161,9 @@ func (s *sshServer) config(conn net.Conn, tried *loginAttempt) *ssh.ServerConfig
 
 // The reasons a key is refused, as the log and the client's banner say them.
 const (
-	refusedNotVMKey     = "not a key of the VM"
-	refusedNotHostKey   = "not a key of the host shell"
-	refusedHostShellOff = "the host shell is off"
+	refusedNotVMKey     = "not a key of the devbox"
+	refusedNotHostKey   = "not a key of the server's own shell"
+	refusedHostShellOff = "the server's own shell is off"
 	refusedNotUser      = "not the devbox user"
 )
 
@@ -519,7 +519,7 @@ func (s *sshSession) connect(ctx context.Context) (ssh.Conn, <-chan ssh.NewChann
 	}
 	upstream, channels, requests, err := s.dial(ctx)
 	if err != nil {
-		s.g.log.Warn("ssh: no connection to the VM", "error", err)
+		s.g.log.Warn("ssh: no connection to the devbox", "error", err)
 		if s.display == nil {
 			s.tell(func(display *wakeDisplay) { s.display = display })
 		}
@@ -679,7 +679,7 @@ func (s *sshServer) dialVM(ctx context.Context) (ssh.Conn, <-chan ssh.NewChannel
 	}
 	conn, err := (&net.Dialer{Timeout: s.g.t.ProbeTimeout}).DialContext(ctx, "tcp", settings.ssh)
 	if err != nil {
-		return nil, nil, nil, fmt.Errorf("the VM's SSH server cannot be reached: %w", err)
+		return nil, nil, nil, fmt.Errorf("the devbox's SSH server cannot be reached: %w", err)
 	}
 	_ = conn.SetDeadline(time.Now().Add(10 * s.g.t.ProbeTimeout))
 	upstream, channels, requests, err := ssh.NewClientConn(conn, settings.ssh, config)
@@ -691,14 +691,14 @@ func (s *sshServer) dialVM(ctx context.Context) (ssh.Conn, <-chan ssh.NewChannel
 		switch {
 		case errors.Is(err, errHostKeyChanged) || strings.Contains(err.Error(), errHostKeyChanged.Error()):
 			health.hostKeyChanged = true
-			return nil, nil, nil, errors.New("the VM's SSH host key is not the one `devbox up` recorded; run `devbox up` on the server if the VM was rebuilt")
+			return nil, nil, nil, errors.New("the devbox's SSH host key is not the one `devbox up` recorded; run `devbox up` on the server if the devbox was rebuilt")
 		case errors.Is(err, errNoHostKey) || strings.Contains(err.Error(), errNoHostKey.Error()):
-			return nil, nil, nil, errors.New("the VM's SSH host key is not recorded yet; run `devbox up` on the server")
+			return nil, nil, nil, errors.New("the devbox's SSH host key is not recorded yet; run `devbox up` on the server")
 		case strings.Contains(err.Error(), "unable to authenticate"):
 			health.rejectedAt = s.g.now()
-			return nil, nil, nil, errors.New("the VM rejected the gateway's SSH key; run `devbox up` on the server")
+			return nil, nil, nil, errors.New("the devbox rejected the gateway's SSH key; run `devbox up` on the server")
 		}
-		return nil, nil, nil, fmt.Errorf("the VM's SSH server did not accept the gateway: %w", err)
+		return nil, nil, nil, fmt.Errorf("the devbox's SSH server did not accept the gateway: %w", err)
 	}
 	_ = conn.SetDeadline(time.Time{})
 	health.rejectedAt, health.hostKeyChanged = time.Time{}, false
@@ -798,7 +798,7 @@ func (s *sshSession) wait(ctx context.Context) error {
 		display := s.display
 		timedOut := !answers && failure == "" && time.Now().After(deadline)
 		if timedOut {
-			failure = "the VM's SSH server did not answer in " + waited(timeout)
+			failure = "the devbox's SSH server did not answer in " + waited(timeout)
 			view.SSH = bootPhase{State: phaseFailed, Error: failure}
 			if view.VM.State != phaseDone {
 				view.VM, view.SSH = bootPhase{State: phaseFailed, Error: failure}, bootPhase{}
@@ -1036,7 +1036,7 @@ func (s *sshSession) clientChannel(asked ssh.NewChannel) {
 			reason = refused.Message
 		}
 		if waiting.hasPty() { // without a terminal, no byte the VM did not send
-			_, _ = io.WriteString(channel, "devbox: the VM refused the channel: "+reason+"\r\n")
+			_, _ = io.WriteString(channel, "devbox: the devbox refused the channel: "+reason+"\r\n")
 		}
 		_, _ = channel.SendRequest("exit-status", false, binary.BigEndian.AppendUint32(nil, 255))
 		_ = channel.Close()
@@ -1051,7 +1051,7 @@ func (s *sshSession) clientChannel(asked ssh.NewChannel) {
 		if (err != nil || !ok) && starts {
 			// The gateway said yes to it while the VM was not there to ask.
 			if waiting.hasPty() {
-				_, _ = io.WriteString(channel, "devbox: the VM refused the "+request.Type+" request\r\n")
+				_, _ = io.WriteString(channel, "devbox: the devbox refused the "+request.Type+" request\r\n")
 			}
 			_, _ = channel.SendRequest("exit-status", false, binary.BigEndian.AppendUint32(nil, 255))
 			_ = channel.Close()
@@ -1128,7 +1128,7 @@ func (c counted) Write(p []byte) (int, error) {
 	case c.kind == bulkInput:
 		c.g.minuteBytes.Add(int64(n))
 	case c.kind == terminalInput && c.terminal.Load() && n > 0:
-		c.g.markActivity(ActivitySSHVM, "typing in a terminal of the VM ("+c.who+")")
+		c.g.markActivity(ActivitySSHVM, "typing in a terminal of the devbox ("+c.who+")")
 	}
 	return n, err
 }

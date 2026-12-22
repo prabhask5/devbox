@@ -353,7 +353,7 @@ fn a_shell_at_its_prompt_draws_the_warning_over_it_and_counts_it_down_in_place()
 
     // A key: the gateway says it was kept awake, and the line turns into that where it is.
     terminal.keys("l");
-    let kept = "devbox was kept awake: typing in a terminal of the VM (pts/3)";
+    let kept = "devbox was kept awake: typing in a terminal of the devbox (pts/3)";
     assert_eq!(terminal.tell(kept, false), "{\"told\":1,\"v\":1}\n");
     let shown = terminal.shows("kept awake, in the warning's place", &[kept, "dev$ echo hell"]);
     assert!(!shown.iter().any(|row| row.contains("goes to sleep")), "{shown:#?}");

@@ -302,7 +302,7 @@ pub fn agent(system: &FakeSystem, agent: Agent) -> Arc<Mutex<Agent>> {
     let state = Arc::clone(&agent);
     let program = move |command: &[String]| {
         let script = command.get(2).map_or_default(String::as_str);
-        if !script.starts_with("#!/bin/sh\n# devbox's metrics agent in the VM") {
+        if !script.starts_with("#!/bin/sh\n# devbox's metrics agent in the devbox") {
             return inside(command);
         }
         let mut agent = state.lock().unwrap();

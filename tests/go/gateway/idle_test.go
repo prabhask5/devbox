@@ -62,7 +62,7 @@ func TestSleepsWhenTheGatewayHasBeenIdle(t *testing.T) {
 	never(t, "sleeping before the idle limit", h.asleep)
 
 	h.clock.Advance(time.Minute)
-	eventually(t, "the VM to be put to sleep", h.asleep)
+	eventually(t, "the devbox to be put to sleep", h.asleep)
 	if got := kinds(h.incus.StateChanges()); !reflect.DeepEqual(got, []string{"stop stateful=true"}) {
 		t.Errorf("state changes: %v", got)
 	}
@@ -102,14 +102,14 @@ func TestMinUpAndModeOffKeepTheVMAwake(t *testing.T) {
 		h.clock.Advance(10 * time.Hour)
 		never(t, "sleeping with sleep.mode = off", h.asleep)
 		if health := h.health(); health.Status != gateway.HealthOK {
-			t.Errorf("a VM that never sleeps by choice is healthy: %+v", health)
+			t.Errorf("a devbox that never sleeps by choice is healthy: %+v", health)
 		}
 	})
 	t.Run("mode shutdown", func(t *testing.T) {
 		h := start(t, withFakeClock(), withConfig("[sleep]\nidle = \"15m\"\nmin_up = \"5m\"\nmode = \"shutdown\""))
 		h.awake()
 		h.clock.Advance(16 * time.Minute)
-		eventually(t, "the VM to be shut down", h.asleep)
+		eventually(t, "the devbox to be shut down", h.asleep)
 		if got := kinds(h.incus.StateChanges()); !reflect.DeepEqual(got, []string{"stop"}) {
 			t.Errorf("state changes: %v", got)
 		}
@@ -156,7 +156,7 @@ func TestAFailedStopIsAHealthProblemForAnHour(t *testing.T) {
 		t.Errorf("health: %+v", health)
 	}
 	if resp := h.get(codeHost, "/", page); resp.body != "<html>code-server</html>" {
-		t.Errorf("the VM still serves: %s", resp.body)
+		t.Errorf("the devbox still serves: %s", resp.body)
 	}
 	h.clock.Advance(61 * time.Minute)
 	eventually(t, "health to recover an hour after the failed stop", func() bool { return h.health().Status == gateway.HealthOK })
@@ -242,9 +242,9 @@ func TestWebSocketTrafficCountsAsActivityOnlyAboveTheThreshold(t *testing.T) {
 
 	// Idle again for the full limit: the VM sleeps and the open socket is closed.
 	h.clock.Advance(15 * time.Minute)
-	eventually(t, "the VM to be put to sleep", h.asleep)
+	eventually(t, "the devbox to be put to sleep", h.asleep)
 	if opcode, _ := socket.receive(); opcode != 0 {
-		t.Errorf("the WebSocket is still open after the VM went to sleep (opcode %d)", opcode)
+		t.Errorf("the WebSocket is still open after the devbox went to sleep (opcode %d)", opcode)
 	}
 
 	// The traffic log for tuning the threshold is kept and served to the user.

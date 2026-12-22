@@ -1,5 +1,5 @@
 //! `devbox busy`: whether anything runs in the VM that should keep it awake. The gateway asks
-//! every minute while the VM is up (ARCHITECTURE.md § Gateway, § In the VM).
+//! every minute while the VM is up (ARCHITECTURE.md § Gateway, § In the devbox).
 //!
 //! What counts is a **program**: something started from a terminal, with everything it started.
 //!
@@ -281,7 +281,8 @@ impl Busy {
         for program in &self.programs {
             let Some(line) = program.agent_line(now, zone) else { continue };
             let tty = program.tty.as_deref().unwrap_or(&program.terminal);
-            let keeps = if program.keeps_awake { "" } else { "; it does not keep the VM awake" };
+            let keeps =
+                if program.keeps_awake { "" } else { "; it does not keep the devbox awake" };
             writeln_string(
                 &mut text,
                 &format!("agent: {} on {tty} (pid {}), {line}{keeps}", program.name, program.pid),
@@ -1629,7 +1630,7 @@ pub fn check(system: &dyn System, options: &Options) -> io::Result<Busy> {
         program.agent = false;
         program.keeps_awake = false;
         program.why = Some(format!(
-            "{}'s daemon, left after it ended: it does not keep the VM awake",
+            "{}'s daemon, left after it ended: it does not keep the devbox awake",
             agent_name(&program.name)
         ));
     }

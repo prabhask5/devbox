@@ -217,7 +217,7 @@ func (g *Gateway) serveDevbox(w http.ResponseWriter, r *http.Request) {
 	case "/__devbox/sleep":
 		route(http.MethodPost, true, true, func() {
 			if v := g.view.Load(); !v.running || v.phase != PhaseIdle {
-				writeJSON(w, http.StatusConflict, map[string]string{"error": "the VM is not running and idle"})
+				writeJSON(w, http.StatusConflict, map[string]string{"error": "the devbox is not running and idle"})
 				return
 			}
 			g.mu.Lock()

@@ -115,7 +115,7 @@ fn without_a_password_and_without_a_stored_hash_up_fails_and_says_what_it_needs(
     let before = system.files();
     let options = UpOptions { wake_password: None, ..fresh() };
     let error = setup::up(&system, &options, &mut Yes).unwrap_err().to_string();
-    assert!(error.starts_with("devbox up needs a password to wake the VM with"), "{error}");
+    assert!(error.starts_with("devbox up needs a password to wake the devbox with"), "{error}");
     assert_eq!(system.files(), before, "nothing is started without what it needs");
     // The library never asks: no terminal was touched.
     assert!(!system.ran().iter().any(|command| command.program == "sh"
@@ -439,10 +439,10 @@ fn the_build_in_the_vm_is_kept_unless_another_is_asked_for() {
     let report = setup::up(&system, &fewer, &mut Yes).unwrap();
     assert_eq!(report.outcome, Outcome::Applied);
     assert!(
-        titled(report.plan.steps.as_slice(), "Provision the VM").lines[0]
+        titled(report.plan.steps.as_slice(), "Provision the devbox").lines[0]
             .contains(", which is installed)"),
         "{:?}",
-        titled(report.plan.steps.as_slice(), "Provision the VM").lines
+        titled(report.plan.steps.as_slice(), "Provision the devbox").lines
     );
     assert_eq!(installed(&system), first);
     assert!(!asked_github(&system));
@@ -470,7 +470,7 @@ fn a_sleeping_vm_that_has_to_be_started_wakes_up_where_it_was() {
     system.incus(|incus| {
         let vm = &incus.instances["devbox"];
         assert_eq!(vm.status, "Running");
-        assert!(!vm.lost_memory, "starting the VM to provision it threw its saved memory away");
+        assert!(!vm.lost_memory, "starting the devbox to provision it threw its saved memory away");
     });
 }
 
@@ -865,7 +865,7 @@ fn the_vm_runs_the_release_the_host_runs_and_gets_the_next_one_with_it() {
         .ran()
         .iter()
         .any(|command| command.args.iter().any(|arg| arg.contains("/releases?")));
-    assert!(!asked_github, "the VM's devbox comes from the host, not from GitHub");
+    assert!(!asked_github, "the devbox's devbox comes from the server, not from GitHub");
 
     // Nothing changed on the host: nothing is installed again.
     let again = setup::up(&system, &UpOptions::default(), &mut Yes).unwrap();
@@ -882,8 +882,8 @@ fn the_vm_runs_the_release_the_host_runs_and_gets_the_next_one_with_it() {
         .unwrap();
     let next = setup::up(&system, &UpOptions::default(), &mut Yes).unwrap();
     assert!(
-        titled(next.plan.steps.as_slice(), "Provision the VM").lines[0]
-            .contains("devbox (v1.2.0, as on this host)"),
+        titled(next.plan.steps.as_slice(), "Provision the devbox").lines[0]
+            .contains("devbox (v1.2.0, as on this server)"),
         "{}",
         render::human(&next)
     );
@@ -948,18 +948,18 @@ fn the_vm_runs_the_release_the_host_runs_and_gets_the_next_one_with_it() {
         assert!(!undo.contains("`devbox "), "{change:?}");
     }
     assert_eq!(
-        titled(report.plan.steps.as_slice(), "Provision the VM").lines,
+        titled(report.plan.steps.as_slice(), "Provision the devbox").lines,
         [
             "~ devbox sleeps: it gets devbox v1.3.0 from the gateway when it next wakes",
-            "up to date: the VM lets the gateway's SSH key in, from 10.77.0.1 only",
-            "no GitHub token on this host: your repositories are not cloned or kept current. Run devbox up on a terminal to be asked for one, or sign in with `gh auth login`"
+            "up to date: the devbox lets the gateway's SSH key in, from 10.77.0.1 only",
+            "no GitHub token on this server: your repositories are not cloned or kept current. Run devbox up on a terminal to be asked for one, or sign in with `gh auth login`"
         ],
         "{}",
         render::human(&report)
     );
     system.incus(|incus| {
         let vm = &incus.instances["devbox"];
-        assert_eq!((vm.status.as_str(), vm.stateful), ("Stopped", true), "the VM was woken");
+        assert_eq!((vm.status.as_str(), vm.stateful), ("Stopped", true), "the devbox was woken");
     });
     assert_eq!(
         pushed(&system),
@@ -1010,7 +1010,7 @@ fn a_provision_leaves_nothing_of_the_one_before_in_the_bundle() {
     let fewer = UpOptions { no_agents: vec!["codex".to_owned()], ..UpOptions::default() };
     let report = setup::up(&system, &fewer, &mut Yes).unwrap();
     assert!(
-        titled(report.plan.steps.as_slice(), "Provision the VM").lines[0]
+        titled(report.plan.steps.as_slice(), "Provision the devbox").lines[0]
             .contains("devbox (v1.1.0, which is installed)"),
         "{}",
         render::human(&report)
@@ -1057,7 +1057,7 @@ fn a_vm_that_runs_another_devbox_than_the_host_is_said_and_put_right_by_up() {
     says("1.0.0");
     let (_, status, _) = devbox(&system, &["status"]);
     assert!(
-        status.contains("\n              ✗ the VM runs devbox 1.0.0, the host 1.1.0: `devbox up` installs the host's in the VM\n"),
+        status.contains("\n              ✗ the devbox runs devbox 1.0.0, the server 1.1.0: `devbox up` installs the server's in the devbox\n"),
         "{status}"
     );
     let (_, json, _) = devbox(&system, &["status", "--json"]);
@@ -1068,8 +1068,8 @@ fn a_vm_that_runs_another_devbox_than_the_host_is_said_and_put_right_by_up() {
     let report = setup::up(&system, &UpOptions::default(), &mut kept).unwrap();
     let human = render::human(&report);
     assert!(
-        titled(report.plan.steps.as_slice(), "Provision the VM").lines[0]
-            .contains("devbox (v1.1.0, as on this host)"),
+        titled(report.plan.steps.as_slice(), "Provision the devbox").lines[0]
+            .contains("devbox (v1.1.0, as on this server)"),
         "{human}"
     );
     let install = kept
@@ -1079,7 +1079,7 @@ fn a_vm_that_runs_another_devbox_than_the_host_is_said_and_put_right_by_up() {
         .unwrap_or_else(|| panic!("{:?}", kept.0));
     assert_eq!(
         install.transition(),
-        "installed, with claude, codex, opencode; the VM runs devbox 1.0.0 under the name v1.1.0 → installed again, with claude, codex, opencode and devbox v1.1.0"
+        "installed, with claude, codex, opencode; the devbox runs devbox 1.0.0 under the name v1.1.0 → installed again, with claude, codex, opencode and devbox v1.1.0"
     );
     let pushed = system.incus(|incus| {
         incus.instances["devbox"]
@@ -1097,7 +1097,7 @@ fn a_vm_that_runs_another_devbox_than_the_host_is_said_and_put_right_by_up() {
     let again = setup::up(&system, &UpOptions::default(), &mut Yes).unwrap();
     assert_eq!(again.outcome, Outcome::Unchanged, "{}", render::human(&again));
     let (_, status, _) = devbox(&system, &["status"]);
-    assert!(!status.contains("the VM runs devbox"), "{status}");
+    assert!(!status.contains("the devbox runs devbox"), "{status}");
 }
 
 /// `up --cleanup off`, then `--cleanup on`, never installs the whole VM again or applies the
@@ -1142,11 +1142,11 @@ fn switching_the_cleanup_writes_its_setting_in_the_vm_and_installs_nothing() {
         let mut kept = Keeps(Vec::new());
         let report = setup::up(&system, &options, &mut kept).unwrap();
         let human = render::human(&report);
-        assert_eq!(installs(&system), (1, 1), "the VM was installed again:\n{human}");
-        let lines = &titled(report.plan.steps.as_slice(), "Provision the VM").lines;
+        assert_eq!(installs(&system), (1, 1), "the devbox was installed again:\n{human}");
+        let lines = &titled(report.plan.steps.as_slice(), "Provision the devbox").lines;
         assert!(
             lines.contains(&format!(
-                "~ the cleanup after closed terminals in the VM: {before} → {after}"
+                "~ the cleanup after closed terminals in the devbox: {before} → {after}"
             )),
             "{human}"
         );

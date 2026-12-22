@@ -245,19 +245,19 @@ fn host_shell(
         }
         if rex_installed(pass.system, account) {
             pass.kept.push(format!(
-                "Rex's server for {} on this host, with their sessions",
+                "Rex's server for {} on this server, with their sessions",
                 account.name
             ));
             rex = Some(account.name.clone());
         }
     }
     let key = paths.host_shell_key();
-    pass.remove(&key, ": the gateway's key for this host's sshd")?;
+    pass.remove(&key, ": the gateway's key for this server's sshd")?;
     if pass.real {
         let _ = pass.system.remove_file(&key.with_extension("pub"));
     }
     if account.is_some() {
-        pass.keep(&paths.host_authorized_keys(), "the keys that may reach the host's shell");
+        pass.keep(&paths.host_authorized_keys(), "the keys that may reach the server's own shell");
     }
     Ok(rex)
 }
@@ -348,7 +348,7 @@ fn the_vm(
             }
             incus.delete(name)?;
         }
-        pass.did("deleted", "delete", &format!("the VM {name}, with everything on it"));
+        pass.did("deleted", "delete", &format!("the devbox's VM {name}, with everything on it"));
         return Ok(());
     }
     if pass.real && !instance.config.contains_key(super::MARK) {
@@ -356,7 +356,8 @@ fn the_vm(
         config.insert(super::MARK.to_owned(), "true".to_owned());
         incus.configure(name, &config, &instance.devices)?;
     }
-    pass.kept
-        .push(format!("the VM {name}, with everything on it: a later `devbox up` uses it again"));
+    pass.kept.push(format!(
+        "the devbox's VM {name}, with everything on it: a later `devbox up` uses it again"
+    ));
     Ok(())
 }

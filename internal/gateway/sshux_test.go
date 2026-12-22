@@ -122,12 +122,12 @@ func TestTheTranscriptOfAFailureAndOfATimeout(t *testing.T) {
 
 	screen = &bootScreen{term: xterm}
 	timedOut := screen.draw(bootView{Kind: restore, ETA: ms(6800), VM: done(5800), SSH: active(170000, 0)}) +
-		screen.draw(bootView{Kind: restore, ETA: ms(6800), VM: done(5800), SSH: bootPhase{State: phaseFailed, Error: "the VM's SSH server did not answer in 3 minutes"}}) +
+		screen.draw(bootView{Kind: restore, ETA: ms(6800), VM: done(5800), SSH: bootPhase{State: phaseFailed, Error: "the devbox's SSH server did not answer in 3 minutes"}}) +
 		screen.failure("code.example.com")
 	check(t, timedOut, "devbox is asleep — waking it up (about 7s)\r\n\r\n"+
 		"  "+ok+" VM           restored in 5.8s"+el+"\r\n"+
 		"  "+dot+" SSH          170.0s"+muted+" · a few more seconds"+normal+el+
-		"\r  "+cross+" SSH          the VM's SSH server did not answer in 3 minutes"+el+"\r\n"+
+		"\r  "+cross+" SSH          the devbox's SSH server did not answer in 3 minutes"+el+"\r\n"+
 		"\r\nSee https://code.example.com for details.\r\n")
 	if waited(180*time.Second) != "3 minutes" || waited(time.Minute) != "a minute" || waited(300*time.Millisecond) != "300ms" {
 		t.Errorf("timeouts in words: %q, %q, %q", waited(180*time.Second), waited(time.Minute), waited(300*time.Millisecond))
@@ -147,7 +147,7 @@ func TestTheTranscriptOnADumbTerminal(t *testing.T) {
 	check(t, got, "devbox is asleep — waking it up (about 7s)\r\n\r\n"+
 		"  ✓ VM           restored in 5.8s\r\n"+
 		"  ✓ SSH          answers after 0.6s\r\n"+
-		"    Repos        sync continues in the background\r\n\r\n"+
+		"    Repositories        sync continues in the background\r\n\r\n"+
 		"  Ready in 6s (memory restored 6s).\r\n\r\n")
 	if strings.Contains(got, "\x1b") {
 		t.Error("an escape sequence on a dumb terminal")

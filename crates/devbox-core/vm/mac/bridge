@@ -1,6 +1,6 @@
 #!/bin/bash
 # Lets the agents on your devbox use this Mac: Xcode, the iOS Simulator, whatever is installed.
-# Printed by `mac bridge` in the VM. On the Mac:
+# Printed by `mac bridge` in the devbox. On the Mac:
 #
 #   bash <(ssh devbox mac bridge)              until Ctrl-C
 #   bash <(ssh devbox mac bridge) install      whenever the devbox is awake
@@ -8,12 +8,12 @@
 #
 # The Mac calls the devbox, over the same `ssh devbox` you use, so nothing listens on your network
 # and Remote Login stays off: an SSH server of your own user listens on 127.0.0.1 only, lets in one
-# key, the VM's, and is reached through that connection. It never wakes a sleeping devbox by itself.
+# key, the devbox's, and is reached through that connection. It never wakes a sleeping devbox by itself.
 set -euo pipefail
 DEVBOX=${DEVBOX:-devbox}                          # the name in ~/.ssh/config
 DIR=${DEVBOX_MAC_DIR:-$HOME/.devbox-mac}
-KEY='@KEY@'                                       # the VM's public key
-PORT=2299                                         # where the VM finds this Mac, on its own 127.0.0.1
+KEY='@KEY@'                                       # the devbox's public key
+PORT=2299                                         # where the devbox finds this Mac, on its own 127.0.0.1
 LABEL=dev.devbox.mac
 PLIST=$HOME/Library/LaunchAgents/$LABEL.plist
 SSHD=$(PATH=$PATH:/usr/sbin:/usr/local/sbin command -v sshd) || { echo "there is no sshd here" >&2; exit 1; }

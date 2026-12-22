@@ -1175,7 +1175,7 @@ fn a_shell_standing_in_a_repository_does_not_hold_its_build_output_and_a_build_d
             .unwrap();
     assert!(
         problem.starts_with(
-            "VM's disk is 90% full: 6.0 GiB free of 58.0 GiB; `devbox clean` in the VM shows what takes it; builds over its limit ("
+            "VM's disk is 90% full: 6.0 GiB free of 58.0 GiB; `devbox clean` in the devbox shows what takes it; builds over its limit ("
         ) && problem.ends_with(" of 0.0 GiB), not pruned: cargo build runs in building"),
         "{problem}"
     );
@@ -1197,7 +1197,7 @@ fn a_nearly_full_vm_disk_is_a_problem_with_what_to_do() {
     assert_eq!(
         sessions::disk_problem(58 * GIB, GIB / 2).as_deref(),
         Some(
-            "VM's disk is 100% full: 0.5 GiB free of 58.0 GiB; `devbox clean` in the VM shows what takes it"
+            "VM's disk is 100% full: 0.5 GiB free of 58.0 GiB; `devbox clean` in the devbox shows what takes it"
         )
     );
     assert_eq!(
@@ -1205,7 +1205,8 @@ fn a_nearly_full_vm_disk_is_a_problem_with_what_to_do() {
         "26.0 GiB used of 58.0 GiB (45%), 32.0 GiB free"
     );
     assert!(
-        sessions::disk_line(58 * GIB, 4 * GIB)
-            .ends_with(" ✗ nearly full: `devbox clean` in the VM frees build output and caches")
+        sessions::disk_line(58 * GIB, 4 * GIB).ends_with(
+            " ✗ nearly full: `devbox clean` in the devbox frees build output and caches"
+        )
     );
 }

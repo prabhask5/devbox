@@ -157,7 +157,7 @@ pub(crate) fn setting(
     let on = c.options.host_shell.unwrap_or(was.is_object());
     if !on && !c.options.host_shell_keys.is_empty() {
         return fail(
-            "--host-shell-key is for the host shell, which is off: pass --host-shell with it.",
+            "--host-shell-key is for the server's own shell, which is off: pass --host-shell with it.",
         );
     }
     if !on {
@@ -175,22 +175,22 @@ pub(crate) fn setting(
         .or(invoking)
     else {
         return fail(
-            "which user on this host may the host shell log in as? Pass --host-user followed by the user you log in to the server with (`whoami` shows it when you are logged in as yourself); its sudo asks for your password.",
+            "which user on this server may the server's own shell log in as? Pass --host-user followed by the user you log in to the server with (`whoami` shows it when you are logged in as yourself); its sudo asks for your password.",
         );
     };
     if user == "root" {
         return fail(
-            "the host shell logs in as your own user on the server, never as root: pass --host-user followed by the user you log in to the server with (`whoami` shows it when you are logged in as yourself). sudo there asks for your password as it does now.",
+            "the server's own shell logs in as your own user on the server, never as root: pass --host-user followed by the user you log in to the server with (`whoami` shows it when you are logged in as yourself). sudo there asks for your password as it does now.",
         );
     }
     if vm_user == SSH_USER {
         return fail(format!(
-            "the user in the VM is called {SSH_USER}, which is the SSH user name that asks for the host shell: the two cannot be told apart."
+            "the user in the devbox is called {SSH_USER}, which is the SSH user name that asks for the server's own shell: the two cannot be told apart."
         ));
     }
     if account(c.system, &user).is_none() {
         return fail(format!(
-            "there is no user {user} on this host: pass --host-user followed by the user you log in to the server with (`whoami` shows it when you are logged in as yourself)."
+            "there is no user {user} on this server: pass --host-user followed by the user you log in to the server with (`whoami` shows it when you are logged in as yourself)."
         ));
     }
     let Some(host_key) = read(c.system, Path::new(SSHD_HOST_KEY))
@@ -198,7 +198,7 @@ pub(crate) fn setting(
         .filter(|key| key.starts_with("ssh-ed25519 "))
     else {
         return fail(format!(
-            "the host shell goes through this host's own sshd, and {SSHD_HOST_KEY} is not there: install OpenSSH's server (`apt install openssh-server`), then run devbox up --host-shell again."
+            "the server's own shell goes through this server's own sshd, and {SSHD_HOST_KEY} is not there: install OpenSSH's server (`apt install openssh-server`), then run devbox up --host-shell again."
         ));
     };
     let address = was["address"].as_str().unwrap_or(ADDRESS);
@@ -221,7 +221,7 @@ pub(crate) fn step(
     existing: Option<&Value>,
     desired: &Value,
 ) -> Result<Option<Step>, SetupError> {
-    let mut step = Step::new(0, "Host shell");
+    let mut step = Step::new(0, "Server's own shell");
     match desired["host_shell"]["user"].as_str() {
         Some(user) => on(c, user, desired["hosts"]["ssh"].as_str().unwrap_or_default(), &mut step)?,
         None => off(c, existing, &mut step),
@@ -236,13 +236,13 @@ fn on(c: &Context, user: &str, ssh_host: &str, step: &mut Step) -> Result<(), Se
     {
         let Some(account) = account(c.system, user) else {
             return fail(format!(
-                "there is no user {user} on this host: pass --host-user followed by the user you log in to the server with (`whoami` shows it when you are logged in as yourself)."
+                "there is no user {user} on this server: pass --host-user followed by the user you log in to the server with (`whoami` shows it when you are logged in as yourself)."
             ));
         };
         let key = paths.host_shell_key();
         if !c.system.exists(&key) {
             step.act(
-                format!("+ make the gateway's own key for this host's sshd ({})", key.display()),
+                format!("+ make the gateway's own key for this server's sshd ({})", key.display()),
                 Action::Keygen { path: key, comment: KEY_COMMENT.to_owned() },
             );
         }
@@ -267,13 +267,13 @@ fn on(c: &Context, user: &str, ssh_host: &str, step: &mut Step) -> Result<(), Se
             text.lines().filter(|line| line.contains(' ') && !line.starts_with('#')).count();
         if text == present {
             step.say(format!(
-                "up to date: {count} key(s) may reach this host as {SSH_USER}@ ({})",
+                "up to date: {count} key(s) may reach this server as {SSH_USER}@ ({})",
                 list.display()
             ));
         } else {
             step.act(
                 format!(
-                    "+ let {count} key(s) reach this host as {SSH_USER}@, apart from the VM's ({})",
+                    "+ let {count} key(s) reach this server as {SSH_USER}@, apart from the devbox's ({})",
                     list.display()
                 ),
                 Action::HostKeys(text),
@@ -282,20 +282,20 @@ fn on(c: &Context, user: &str, ssh_host: &str, step: &mut Step) -> Result<(), Se
         if count == 0 {
             if c.options.host_shell == Some(true) {
                 return fail(format!(
-                    "the host shell needs a key that may use it: in the Rex app, add a host with the Server Address ssh://{SSH_USER}@{ssh_host}:22, and copy its public key; then run `devbox up --host-shell` on a terminal and paste it when asked, or pass it with --host-shell-key '…' in single quotes."
+                    "the server's own shell needs a key that may use it: in the Rex app, add a host with the Server Address ssh://{SSH_USER}@{ssh_host}:22, and copy its public key; then run `devbox up --host-shell` on a terminal and paste it when asked, or pass it with --host-shell-key '…' in single quotes."
                 ));
             }
-            step.say(format!("no key may use the host shell yet: in the Rex app, add a host with the Server Address ssh://{SSH_USER}@{ssh_host}:22, copy its public key, and paste it when `devbox up --host-shell` on a terminal asks"));
+            step.say(format!("no key may use the server's own shell yet: in the Rex app, add a host with the Server Address ssh://{SSH_USER}@{ssh_host}:22, copy its public key, and paste it when `devbox up --host-shell` on a terminal asks"));
         }
         let file = account.authorized_keys();
         if authorized(c.system, paths, &account) {
             step.say(format!(
-                "up to date: {} lets the gateway in, from this host only",
+                "up to date: {} lets the gateway in, from this server only",
                 file.display()
             ));
         } else {
             step.act(
-                format!("+ let the gateway's key into {}, from this host only, in a block marked as devbox's at the top", file.display()),
+                format!("+ let the gateway's key into {}, from this server only, in a block marked as devbox's at the top", file.display()),
                 Action::HostAuthorize(user.to_owned()),
             );
         }
@@ -303,7 +303,7 @@ fn on(c: &Context, user: &str, ssh_host: &str, step: &mut Step) -> Result<(), Se
             step.say(format!("up to date: Rex's server runs for {user}"));
         } else {
             step.act(
-                format!("+ install Rex for {user}, from Rex's apt repository as the VM gets it, and start their Rex server"),
+                format!("+ install Rex for {user}, from Rex's apt repository as the devbox gets it, and start their Rex server"),
                 Action::HostRex { user: user.to_owned(), on: true },
             );
         }
@@ -332,20 +332,20 @@ fn off(c: &Context, existing: Option<&Value>, step: &mut Step) {
             if c.options.remove_host_rex {
                 step.act(
                     format!(
-                        "- stop Rex's server for {}, and stop starting it with the host",
+                        "- stop Rex's server for {}, and stop starting it with the server",
                         account.name
                     ),
                     Action::HostRex { user: account.name.clone(), on: false },
                 );
             } else {
-                step.say(format!("Rex's server stays for {} on this host", account.name));
+                step.say(format!("Rex's server stays for {} on this server", account.name));
             }
         }
     }
     let key = paths.host_shell_key();
     if c.system.exists(&key) {
         step.act(
-            format!("- delete the gateway's key for this host's sshd ({})", key.display()),
+            format!("- delete the gateway's key for this server's sshd ({})", key.display()),
             Action::Remove(vec![key.clone(), key.with_extension("pub")]),
         );
     }
@@ -355,7 +355,7 @@ fn off(c: &Context, existing: Option<&Value>, step: &mut Step) {
 /// stays theirs: `~/.ssh` 0700 and the file 0600 when devbox makes them.
 pub(crate) fn authorize(system: &dyn System, paths: &Paths, user: &str) -> Result<(), SetupError> {
     let Some(account) = account(system, user) else {
-        return fail(format!("there is no user {user} on this host"));
+        return fail(format!("there is no user {user} on this server"));
     };
     let Some(key) = public_key(system, paths) else {
         return fail(format!(

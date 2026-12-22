@@ -38,7 +38,7 @@ end
 
 rex.action{
   name = "devbox_new_agent",
-  title = "New agent in repo…",
+  title = "New agent in a repository…",
   category = "devbox",
   description = "Start a coding agent in one of your repositories",
   keywords = "claude codex opencode agent repo",
@@ -71,7 +71,7 @@ rex.action{
   name = "devbox_status",
   title = "Devbox status",
   category = "devbox",
-  description = "Versions, the last sync and maintenance, and what keeps the VM awake",
+  description = "Versions, the last sync and maintenance, and what keeps the devbox awake",
   run = function(ctx, args)
     terminal(home, devbox .. " status")
   end,

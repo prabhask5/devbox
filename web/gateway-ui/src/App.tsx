@@ -164,7 +164,7 @@ function headline(
     return {
       dot: "",
       title: "devbox is not set up yet",
-      sub: "Run devbox up on the host to finish setting it up.",
+      sub: "Run devbox up on the server to finish setting it up.",
     };
   }
   const live = shownWake(boot, status, followed);
@@ -300,7 +300,7 @@ function Check() {
 function syncLine(sync: SyncState | undefined): string {
   if (!sync || sync.total === 0) return "";
   const current = sync.current === undefined ? "" : ` · ${shownName(sync.current)}`;
-  return `${String(sync.done)} of ${String(sync.total)} repos${current}`;
+  return `${String(sync.done)} of ${String(sync.total)} repositories${current}`;
 }
 
 function Phases({ wake, now }: { wake: Wake; now: number }) {

@@ -49,7 +49,7 @@ fn a_fresh_vm_says_what_it_has_and_that_nothing_ran_yet() {
     assert_eq!(
         out,
         format!(
-            "devbox {}, in the VM\n  rex           1.0.1 (the server answers)\n  code-server   4.104.1\n  last sync     never\n  maintenance   never\n  activity      nothing keeps it awake: idle for 2m 0s\n",
+            "devbox {}, in the devbox\n  rex           1.0.1 (the server answers)\n  code-server   4.104.1\n  last sync     never\n  maintenance   never\n  activity      nothing keeps it awake: idle for 2m 0s\n",
             env!("CARGO_PKG_VERSION")
         )
     );
@@ -67,7 +67,7 @@ fn the_last_sync_and_maintenance_are_shown() {
         r#"{"finished_at":1790003600,"ok":false,"steps":[{"name":"apt","ok":true,"detail":"3 upgraded"},{"name":"code-server","ok":false,"detail":"the new version did not answer: put back 4.104.1"}],"v":1}"#,
     );
     let out = status(&system);
-    assert!(out.contains("  last sync     10:13 EDT · 2 repos, 1 conflict\n"), "{out}");
+    assert!(out.contains("  last sync     10:13 EDT · 2 repositories, 1 conflict\n"), "{out}");
     // What failed is named, with when it is tried again: "had problems" alone says neither.
     assert!(
         out.contains("  maintenance   11:13 EDT · code-server failed: the new version did not answer: put back 4.104.1. Tried again from tomorrow 11:13 EDT, at the next maintenance\n"),

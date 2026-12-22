@@ -97,10 +97,10 @@ fn host_shell_lets_the_gateway_in_writes_its_own_keys_and_twice_changes_nothing(
     let system = host();
     let before = system.files();
     let out = ok(&system, &["up", "--yes", "--host-shell", "--host-shell-key", PHONE]);
-    assert!(out.contains("Host shell"), "{out}");
+    assert!(out.contains("Server's own shell"), "{out}");
     // The end of `up` says what to paste into the Rex app, for the VM and for the server itself.
     assert!(
-        out.contains("\n  In the Rex app, add a host for each line: paste it as the Server Address. A host Rex has already needs nothing.\n    The VM              ssh://dev@devbox.example.com:22\n    The server itself   ssh://host@devbox.example.com:22\n"),
+        out.contains("\n  In the Rex app, add a host for each line: paste it as the Server Address. A host Rex has already needs nothing.\n    The devbox          ssh://dev@devbox.example.com:22\n    The server itself   ssh://host@devbox.example.com:22\n"),
         "{out}"
     );
     let status = ok(&system, &["ssh", "status"]);
@@ -109,7 +109,7 @@ fn host_shell_lets_the_gateway_in_writes_its_own_keys_and_twice_changes_nothing(
         "{status}"
     );
     assert!(
-        out.contains("+ install Rex for dev, from Rex's apt repository as the VM gets it"),
+        out.contains("+ install Rex for dev, from Rex's apt repository as the devbox gets it"),
         "{out}"
     );
 
@@ -173,7 +173,7 @@ fn no_host_shell_leaves_authorized_keys_as_it_was_byte_for_byte_and_keeps_rex() 
     assert!(!system.text(GATEWAY_TOML).unwrap().contains("host_shell"));
     assert!(!system.text("/etc/devbox/devbox.toml").unwrap().contains("host_shell"));
     assert!(system.text(KEY).is_none() && system.text(&format!("{KEY}.pub")).is_none(), "{out}");
-    assert!(out.contains("Rex's server stays for dev on this host"), "{out}");
+    assert!(out.contains("Rex's server stays for dev on this server"), "{out}");
     assert_eq!(rex_calls(&system), ["on dev"]);
     // The list stays, as the VM's does: turned on again, it needs no key given.
     assert!(system.text(LIST).unwrap().contains("AAAAPHONEKEY"));
@@ -199,9 +199,11 @@ fn down_takes_the_gateways_key_out_and_keeps_rex_and_the_list() {
     assert_eq!(system.text(OWNERS).as_deref(), Some(BEFORE), "{out}");
     assert!(system.text(KEY).is_none(), "{out}");
     assert!(out.contains("took the gateway's key out of /home/dev/.ssh/authorized_keys"), "{out}");
-    assert!(out.contains("Rex's server for dev on this host, with their sessions"), "{out}");
+    assert!(out.contains("Rex's server for dev on this server, with their sessions"), "{out}");
     assert!(
-        out.contains("/etc/devbox/host_authorized_keys: the keys that may reach the host's shell"),
+        out.contains(
+            "/etc/devbox/host_authorized_keys: the keys that may reach the server's own shell"
+        ),
         "{out}"
     );
     assert_eq!(rex_calls(&system), ["on dev"]);
@@ -213,7 +215,7 @@ fn the_host_shell_needs_a_key_of_its_own_and_takes_no_fingerprint() {
     let (code, out, err) = devbox(&system, &["up", "--yes", "--host-shell"]);
     assert_ne!(code, ExitCode::SUCCESS, "{out}");
     assert!(
-        err.contains("the host shell needs a key that may use it: in the Rex app, add a host with the Server Address ssh://host@devbox.example.com:22, and copy its public key; then run `devbox up --host-shell` on a terminal and paste it when asked, or pass it with --host-shell-key"),
+        err.contains("the server's own shell needs a key that may use it: in the Rex app, add a host with the Server Address ssh://host@devbox.example.com:22, and copy its public key; then run `devbox up --host-shell` on a terminal and paste it when asked, or pass it with --host-shell-key"),
         "{err}"
     );
     assert!(!system.text(GATEWAY_TOML).unwrap().contains("host_shell"));
@@ -279,7 +281,7 @@ fn status_and_doctor_show_the_host_shell_only_while_it_is_on() {
     ok(&system, &["up", "--yes", "--host-shell", "--host-shell-key", PHONE]);
     let status = ok(&system, &["status"]);
     assert!(
-        status.contains("  Host shell  on: ssh host@devbox.example.com, as dev on this host; keys: rex@phone (SHA256:PHONEKEY)\n"),
+        status.contains("  Server      its own shell is on: ssh host@devbox.example.com, as dev on this server; keys: rex@phone (SHA256:PHONEKEY)\n"),
         "{status}"
     );
     let json: Value = serde_json::from_str(&ok(&system, &["status", "--json"])).unwrap();

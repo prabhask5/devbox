@@ -23,7 +23,7 @@ import (
 // hostShellUser is the SSH user name that asks for the host instead of the VM.
 const hostShellUser = "host"
 
-var errHostShellKeyChanged = errors.New("the host's SSH host key changed")
+var errHostShellKeyChanged = errors.New("the server's SSH host key changed")
 
 // hostSession is one client connection to the host's shell.
 type hostSession struct {
@@ -67,9 +67,9 @@ func (s *sshServer) reloadHostKeys() {
 	for _, session := range ended {
 		why := "its key was removed"
 		if off {
-			why = "the host shell was turned off"
+			why = "the server's own shell was turned off"
 		}
-		s.g.log.Info("ssh: closing a host shell session", "key", session.fingerprint, "because", why)
+		s.g.log.Info("ssh: closing a session of the server's own shell", "key", session.fingerprint, "because", why)
 		_ = session.client.Close()
 	}
 }
@@ -88,21 +88,21 @@ func (s *sshServer) serveHost(ctx context.Context, client *ssh.ServerConn, chann
 	s.mu.Lock()
 	s.hosts[session] = true
 	s.mu.Unlock()
-	s.g.log.Info("ssh: host shell session started", "from", source, "key", fingerprint, "name", name)
+	s.g.log.Info("ssh: a session of the server's own shell started", "from", source, "key", fingerprint, "name", name)
 	ending := "the client closed it"
 	defer func() {
 		_ = client.Close()
 		s.mu.Lock()
 		delete(s.hosts, session)
 		s.mu.Unlock()
-		s.g.log.Info("ssh: host shell session ended", "from", source, "key", fingerprint, "name", name,
+		s.g.log.Info("ssh: a session of the server's own shell ended", "from", source, "key", fingerprint, "name", name,
 			"started", started.UTC().Format(time.RFC3339), "lasted", s.g.now().Sub(started).Round(time.Second).String(), "how", ending)
 	}()
 
 	upstream, upChannels, upRequests, err := s.dialHost(ctx)
 	if err != nil {
-		ending = "no connection to the host's sshd"
-		s.g.log.Warn("ssh: no connection to the host's sshd", "error", err)
+		ending = "no connection to the server's sshd"
+		s.g.log.Warn("ssh: no connection to the server's sshd", "error", err)
 		go ssh.DiscardRequests(requests)
 		// The client is told why on the first channel it opens (OpenSSH prints it), then the
 		// connection ends.
@@ -130,7 +130,7 @@ func (s *sshServer) serveHost(ctx context.Context, client *ssh.ServerConn, chann
 		// sshd opens channels towards the client only for what was asked and refused here:
 		// forwards and the agent.
 		for asked := range upChannels {
-			_ = asked.Reject(ssh.Prohibited, "the host shell forwards nothing")
+			_ = asked.Reject(ssh.Prohibited, "the server's own shell forwards nothing")
 		}
 	}()
 	go func() {
@@ -149,7 +149,7 @@ func (s *sshServer) serveHost(ctx context.Context, client *ssh.ServerConn, chann
 	}()
 	ended := make(chan string, 2)
 	go func() { _ = client.Wait(); ended <- "the client closed it" }()
-	go func() { _ = upstream.Wait(); ended <- "the host's sshd closed it" }()
+	go func() { _ = upstream.Wait(); ended <- "the server's sshd closed it" }()
 	select {
 	case ending = <-ended:
 	case <-ctx.Done():
@@ -161,7 +161,7 @@ func (s *sshServer) serveHost(ctx context.Context, client *ssh.ServerConn, chann
 // Forwarded ports and sockets are refused.
 func (s *sshServer) hostChannel(upstream ssh.Conn, asked ssh.NewChannel) {
 	if asked.ChannelType() != "session" {
-		_ = asked.Reject(ssh.Prohibited, "the host shell forwards no ports")
+		_ = asked.Reject(ssh.Prohibited, "the server's own shell forwards no ports")
 		return
 	}
 	opened, openedRequests, err := upstream.OpenChannel(asked.ChannelType(), asked.ExtraData())
@@ -203,16 +203,16 @@ func hostRequests(requests <-chan *ssh.Request) <-chan *ssh.Request {
 func (s *sshServer) dialHost(ctx context.Context) (ssh.Conn, <-chan ssh.NewChannel, <-chan *ssh.Request, error) {
 	settings := s.g.settings()
 	if settings == nil || settings.host.HostShell == nil {
-		return nil, nil, nil, errors.New("the host shell is off")
+		return nil, nil, nil, errors.New("the server's own shell is off")
 	}
 	shell := settings.host.HostShell
 	signer, err := loadHostShellKey(filepath.Join(s.keys.dir, hostShellKeyFile))
 	if err != nil {
-		return nil, nil, nil, fmt.Errorf("the gateway's key for the host cannot be used (%w); run `devbox up --host-shell` on the server", err)
+		return nil, nil, nil, fmt.Errorf("the gateway's key for the server cannot be used (%w); run `devbox up --host-shell` on the server", err)
 	}
 	pinned, _, _, _, err := ssh.ParseAuthorizedKey([]byte(shell.SSHHostKey))
 	if err != nil {
-		return nil, nil, nil, errors.New("the host's SSH host key that `devbox up` recorded is not a key; run `devbox up --host-shell` on the server")
+		return nil, nil, nil, errors.New("the server's SSH host key that `devbox up` recorded is not a key; run `devbox up --host-shell` on the server")
 	}
 	config := &ssh.ClientConfig{
 		User:              shell.User,
@@ -228,7 +228,7 @@ func (s *sshServer) dialHost(ctx context.Context) (ssh.Conn, <-chan ssh.NewChann
 	}
 	conn, err := (&net.Dialer{Timeout: s.g.t.ProbeTimeout}).DialContext(ctx, "tcp", shell.Address)
 	if err != nil {
-		return nil, nil, nil, fmt.Errorf("the host's sshd cannot be reached at %s: %w", shell.Address, err)
+		return nil, nil, nil, fmt.Errorf("the server's sshd cannot be reached at %s: %w", shell.Address, err)
 	}
 	_ = conn.SetDeadline(time.Now().Add(10 * s.g.t.ProbeTimeout))
 	upstream, channels, requests, err := ssh.NewClientConn(conn, shell.Address, config)
@@ -236,11 +236,11 @@ func (s *sshServer) dialHost(ctx context.Context) (ssh.Conn, <-chan ssh.NewChann
 		_ = conn.Close()
 		switch {
 		case strings.Contains(err.Error(), errHostShellKeyChanged.Error()):
-			return nil, nil, nil, errors.New("the host's SSH host key is not the one `devbox up` recorded; run `devbox up` on the server")
+			return nil, nil, nil, errors.New("the server's SSH host key is not the one `devbox up` recorded; run `devbox up` on the server")
 		case strings.Contains(err.Error(), "unable to authenticate"):
-			return nil, nil, nil, fmt.Errorf("the host's sshd did not let the gateway in as %s; run `devbox up --host-shell` on the server", shell.User)
+			return nil, nil, nil, fmt.Errorf("the server's sshd did not let the gateway in as %s; run `devbox up --host-shell` on the server", shell.User)
 		}
-		return nil, nil, nil, fmt.Errorf("the host's sshd did not accept the gateway: %w", err)
+		return nil, nil, nil, fmt.Errorf("the server's sshd did not accept the gateway: %w", err)
 	}
 	_ = conn.SetDeadline(time.Time{})
 	return upstream, channels, requests, nil

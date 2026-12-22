@@ -110,7 +110,7 @@ fn a_count_gives_a_bar_and_the_time_left_at_the_rate_so_far() {
 #[test]
 fn an_expected_duration_that_ran_out_says_so_instead_of_a_full_bar() {
     let status = Status {
-        title: "Provision the VM".to_owned(),
+        title: "Provision the devbox".to_owned(),
         explain: Some("Installing Rex".to_owned()),
         expect: Some(Duration::from_mins(1)),
         step: Some((5, 13)),
@@ -118,7 +118,7 @@ fn an_expected_duration_that_ran_out_says_so_instead_of_a_full_bar() {
     };
     let early = strip(&ui::status_lines(LIVE, &status, Duration::from_secs(15))[0]);
     assert!(
-        early.contains("[5/13] Provision the VM") && early.contains("about 45s left"),
+        early.contains("[5/13] Provision the devbox") && early.contains("about 45s left"),
         "{early}"
     );
     let late = ui::status_lines(LIVE, &status, Duration::from_secs(90));
@@ -130,15 +130,15 @@ fn an_expected_duration_that_ran_out_says_so_instead_of_a_full_bar() {
 fn a_task_draws_on_the_live_terminal_and_ends_with_a_permanent_line() {
     let screen = Screen::default();
     let ui = Ui::manual(LIVE, Box::new(screen.clone()));
-    let task = ui.task("Creating the VM").explain("Incus is downloading the image");
+    let task = ui.task("Creating the devbox").explain("Incus is downloading the image");
     task.say("image 40 %");
     ui.redraw();
     let drawn = strip(&screen.text());
-    assert!(drawn.contains("Creating the VM") && drawn.contains("image 40 %"), "{drawn}");
+    assert!(drawn.contains("Creating the devbox") && drawn.contains("image 40 %"), "{drawn}");
     task.done(None);
     let text = strip(&screen.text());
     let last = text.rsplit('\r').next().unwrap();
-    assert!(last.contains("✓ Creating the VM"), "{text:?}");
+    assert!(last.contains("✓ Creating the devbox"), "{text:?}");
     assert!(last.ends_with('\n'), "the region is gone after the last line: {text:?}");
 }
 

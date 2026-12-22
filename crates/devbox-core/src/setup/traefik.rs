@@ -192,7 +192,7 @@ pub(crate) fn detect(system: &dyn System, watched: &Path) -> Result<Detected, St
         "pass --traefik-network with the name of the bridge network your Traefik container is on";
     let Some(containers) = containers(system) else {
         return Err(format!(
-            "which Docker network is Traefik on? Docker could not be asked (`docker ps`): {pass}. The gateway listens on that network's address on this host, where Traefik reaches it and the internet does not."
+            "which Docker network is Traefik on? Docker could not be asked (`docker ps`): {pass}. The gateway listens on that network's address on this server, where Traefik reaches it and the internet does not."
         ));
     };
     // One running Traefik's image (the one that mounts the watched directory, when several
@@ -221,7 +221,7 @@ pub(crate) fn detect(system: &dyn System, watched: &Path) -> Result<Detected, St
     };
     match candidates.len() {
         0 => Err(format!(
-            "Traefik (the container {}) is on no bridge network{}, and this host has an address only on a bridge network. Attach it to one: `docker network create devbox-traefik && docker network connect devbox-traefik {}`, then run devbox up again; or {pass}.",
+            "Traefik (the container {}) is on no bridge network{}, and this server has an address only on a bridge network. Attach it to one: `docker network create devbox-traefik && docker network connect devbox-traefik {}`, then run devbox up again; or {pass}.",
             traefik.name,
             if others.is_empty() { String::new() } else { format!(" ({})", others.join(", ")) },
             traefik.name,

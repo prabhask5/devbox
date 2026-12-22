@@ -204,7 +204,7 @@ func (g *Gateway) wakeSteps(ctx context.Context, w *wakeRun, note func(string), 
 	}
 
 	if maintaining != nil {
-		note("Waiting for the VM's maintenance to finish")
+		note("Waiting for the devbox's maintenance to finish")
 		_ = phase(StepMaintenance, func() error {
 			<-maintaining
 			return nil
@@ -229,9 +229,9 @@ func (g *Gateway) wakeSteps(ctx context.Context, w *wakeRun, note func(string), 
 		w.eta, w.known = estimate(g.history, w.kind), true
 	})
 	note(map[WakeKind]string{
-		WakeRestore: "Restoring the VM from its saved memory",
-		WakeCold:    "Booting the VM",
-		WakeAttach:  "VM already running",
+		WakeRestore: "Restoring the devbox from its saved memory",
+		WakeCold:    "Booting the devbox",
+		WakeAttach:  "The devbox is already running",
 	}[w.kind])
 
 	if err := phase(StepStart, func() error {
@@ -260,7 +260,7 @@ func (g *Gateway) wakeSteps(ctx context.Context, w *wakeRun, note func(string), 
 	}); err != nil {
 		return err
 	}
-	note("VM is running")
+	note("The devbox is running")
 
 	// Rex before code-server: the Rex app waits for nothing else.
 	rexErr := phase(StepRex, func() error {
@@ -320,10 +320,10 @@ func (g *Gateway) setClock(ctx context.Context, note func(string)) {
 		}
 	})
 	if set {
-		note("Set the VM's clock to the host's")
+		note("Set the devbox's clock to the server's")
 	} else {
-		note("The VM's clock could not be set: " + fmt.Sprint(err))
-		g.log.Warn("wake: the VM's clock could not be set", "error", err)
+		note("The devbox's clock could not be set: " + fmt.Sprint(err))
+		g.log.Warn("wake: the devbox's clock could not be set", "error", err)
 	}
 }
 
@@ -379,7 +379,7 @@ func (g *Gateway) bringRelease(ctx context.Context, s *settings, note func(strin
 	}
 	data, err := g.fs.ReadFile(binary)
 	if err != nil {
-		g.log.Warn("wake: the release for the VM can't be read", "error", err)
+		g.log.Warn("wake: the release for the devbox can't be read", "error", err)
 		return
 	}
 	sum := sha256.Sum256(data)
@@ -393,19 +393,19 @@ func (g *Gateway) bringRelease(ctx context.Context, s *settings, note func(strin
 	var failed *vmError
 	wrong := errors.As(err, &failed) && failed.code == vmWrongRelease
 	if wrong {
-		note("Replacing the VM's devbox " + tag + ": the file there was not that release's")
+		note("Replacing devbox " + tag + " in the devbox: the file there was not that release's")
 	} else {
-		note("Bringing the VM devbox " + tag)
+		note("Bringing devbox " + tag + " into the devbox")
 	}
 	if err := g.runInVMWith(ctx, vmInstallRelease(tag), bytes.NewReader(data), nil); err != nil {
-		g.log.Warn("wake: devbox could not be brought into the VM", "release", tag, "error", err)
+		g.log.Warn("wake: devbox could not be brought into the devbox", "release", tag, "error", err)
 		return
 	}
 	if wrong {
-		g.log.Warn("wake: the VM's devbox was not its release's file, and was replaced", "release", tag, "was", was, "now", want)
+		g.log.Warn("wake: devbox in the devbox was not its release's file, and was replaced", "release", tag, "was", was, "now", want)
 		return
 	}
-	g.log.Info("wake: brought devbox into the VM", "release", tag)
+	g.log.Info("wake: brought devbox into the devbox", "release", tag)
 }
 
 // syncOnWake runs `devbox wake` in the VM, which sets the clock and syncs the repositories,
@@ -447,7 +447,7 @@ func (g *Gateway) syncOnWake(w *wakeRun, s *settings, note func(string)) error {
 		}
 		return nil
 	case <-time.After(s.syncWait):
-		note(fmt.Sprintf("The sync goes on after %s; the VM is ready", s.syncWait))
+		note(fmt.Sprintf("The sync goes on after %s; the devbox is ready", s.syncWait))
 		return errSkipped
 	}
 }
@@ -459,9 +459,9 @@ func (g *Gateway) applyWakeLine(w *wakeRun, line *WakeLine) string {
 	switch line.Type {
 	case "clock":
 		if line.Fixed && line.DriftMs != nil {
-			return fmt.Sprintf("Set the VM's clock, which was %.1fs off", float64(*line.DriftMs)/1000)
+			return fmt.Sprintf("Set the devbox's clock, which was %.1fs off", float64(*line.DriftMs)/1000)
 		} else if line.Error != "" {
-			return "The VM's clock could not be set: " + line.Error
+			return "The devbox's clock could not be set: " + line.Error
 		}
 	case "joined":
 		reason := "a sync that was already running"

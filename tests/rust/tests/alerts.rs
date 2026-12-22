@@ -243,7 +243,7 @@ fn every_push_has_a_title_and_a_text_even_from_an_empty_notice() {
     }
     assert_eq!(
         (pushed[0].title.as_str(), pushed[0].body.as_str()),
-        ("Notification", "from a terminal of the VM")
+        ("Notification", "from a terminal of the devbox")
     );
 }
 

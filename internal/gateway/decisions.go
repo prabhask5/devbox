@@ -304,7 +304,7 @@ func (g *Gateway) askedToSleep(request SleepRequest, fromVM bool) {
 	}
 	if fromVM && g.lastStop != nil && request.At < int64(g.lastStop.At) {
 		g.sleepAsked = ask
-		refuse("it was asked before the VM last went to sleep, at " + clockMs(g.lastStop.At) + ", and is not for this time awake")
+		refuse("it was asked before the devbox last went to sleep, at " + clockMs(g.lastStop.At) + ", and is not for this time awake")
 		return
 	}
 	if (g.phase == PhaseStopping || g.phase == PhaseMaintaining) && g.sleeping != nil {
@@ -329,10 +329,10 @@ func (g *Gateway) askedToSleep(request SleepRequest, fromVM bool) {
 		refuse("a sleep that was just called off is still ending: ask again in a moment")
 		return
 	case g.vm != VMRunning:
-		refuse("the VM is not awake")
+		refuse("the devbox is not awake")
 		return
 	case g.phase != PhaseIdle:
-		refuse("the VM is " + phaseWords(g.phase))
+		refuse("the devbox is " + phaseWords(g.phase))
 		return
 	case g.pool.blocked():
 		refuse(g.pool.problem())
@@ -348,13 +348,13 @@ func (g *Gateway) askedToSleep(request SleepRequest, fromVM bool) {
 		}
 		switch {
 		case !idle && g.vmBusy.err != nil:
-			refuse("the VM does not say whether anything runs")
+			refuse("the devbox does not say whether anything runs")
 			return
 		case !idle:
 			refuse("running: " + strings.Join(g.vmBusy.reasons(), ", "))
 			return
 		case g.vm != VMRunning || g.phase != PhaseIdle:
-			refuse("the VM is " + phaseWords(g.phase))
+			refuse("the devbox is " + phaseWords(g.phase))
 			return
 		}
 	}

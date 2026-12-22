@@ -68,7 +68,7 @@ pub fn outcome(report: &UpReport) -> String {
         report.code_host, report.ssh_host
     );
     if !report.plan.repo_sync {
-        reach.push_str("  Repos    not cloned or synced: there is no GitHub token. `devbox up` on a terminal asks for one\n");
+        reach.push_str("  Repositories    not cloned or synced: there is no GitHub token. `devbox up` on a terminal asks for one\n");
     }
     reach.push_str(
         "\n  A phone or a computer   `devbox pair`   a QR code for the phone's camera, or one block to paste: its key goes in by itself\n",
@@ -109,7 +109,7 @@ pub fn retyped(text: &str, program: &str) -> String {
             after.chars().take_while(|c| c.is_ascii_alphanumeric() || *c == '-').collect();
         let said = before.trim_end().trim_end_matches([':', ',']).to_lowercase();
         let on_server = crate::commands::HOST_COMMANDS.iter().any(|command| command.name == word)
-            && !said.ends_with("in the vm");
+            && !said.ends_with("in the devbox");
         out.push_str(before);
         out.push('`');
         out.push_str(if on_server { program } else { "devbox" });
@@ -138,7 +138,7 @@ pub(crate) fn rex_entries(config: &serde_json::Value, ssh_host: &str, user: &str
     let mut out = String::from(
         "\n  In the Rex app, add a host for each line: paste it as the Server Address. A host Rex has already needs nothing.\n",
     );
-    let _ = writeln!(out, "    The VM              {}", rex_address(user, ssh_host, 22));
+    let _ = writeln!(out, "    The devbox          {}", rex_address(user, ssh_host, 22));
     if config["host_shell"].is_object() {
         let _ = writeln!(
             out,
@@ -184,7 +184,7 @@ impl Report for DownReport {
     fn human(&self) -> String {
         let mut out = noticed(&self.notices);
         if self.done.is_empty() {
-            out.push_str("nothing to remove: devbox is not set up on this host\n");
+            out.push_str("nothing to remove: devbox is not set up on this server\n");
             return out;
         }
         let (did, keeps) = if self.dry_run {
@@ -221,7 +221,7 @@ impl Report for DoctorReport {
 impl Report for PasswordReport {
     fn human(&self) -> String {
         let which = match self.changed {
-            PasswordKind::Wake => "The password that wakes the VM",
+            PasswordKind::Wake => "The password that wakes the devbox",
         };
         format!("{which} is changed. Every device that was signed in has to sign in again.\n")
     }
@@ -292,15 +292,18 @@ mod tests {
         );
         assert_eq!(
             retyped(
-                "In the VM, `devbox clean` frees build output; `devbox sync` too.",
+                "In the devbox, `devbox clean` frees build output; `devbox sync` too.",
                 "moi devbox"
             ),
-            "In the VM, `devbox clean` frees build output; `devbox sync` too."
+            "In the devbox, `devbox clean` frees build output; `devbox sync` too."
         );
         // A command both have is the VM's when the text says so just before it.
         assert_eq!(
-            retyped("in the VM: `devbox status` says more; here, `devbox status`", "moi devbox"),
-            "in the VM: `devbox status` says more; here, `moi devbox status`"
+            retyped(
+                "in the devbox: `devbox status` says more; here, `devbox status`",
+                "moi devbox"
+            ),
+            "in the devbox: `devbox status` says more; here, `moi devbox status`"
         );
         assert_eq!(retyped("`devbox pair`", "devbox"), "`devbox pair`");
     }
