@@ -599,7 +599,7 @@ fn an_agents_own_install_is_never_drift_and_keeps_the_version_that_runs_and_the_
     .unwrap();
 
     // Sizes are measured again once a day.
-    vm.later(Duration::from_secs(25 * 3600));
+    vm.later(Duration::from_hours(25));
     let report = vm.clean();
     assert!(report.drift.sizes_measured);
     let drift: Vec<&str> = report.drift.items.iter().map(|item| item.name.as_str()).collect();
