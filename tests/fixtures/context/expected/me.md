@@ -4,7 +4,7 @@ _Facts gathered automatically from my devbox. Times are UTC._
 
 ## Environment
 
-- Devbox: Ubuntu 26.04 LTS VM, 4 vCPU, 8 GiB RAM; repositories in `~/code`; config in `~/dotfiles`
+- Devbox: Ubuntu 26.04 LTS, 4 vCPU, 8 GiB RAM; repositories in `~/code`; config in `~/dotfiles`
 - Tools: git: git version <installed>; node: v24.1.0; pnpm: 12.23.0; rustc: rustc 1.100.0 (0ef1bc386 2026-08-04); gh: gh version 2.80.0 (2026-07-01)
 - Git identity: Dev <dev@example.com>; pull.rebase true; default branch main; push.autoSetupRemote true
 

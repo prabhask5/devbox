@@ -302,7 +302,7 @@ fn environment(md: &mut String, facts: &Facts) {
     let m = &facts.machine;
     let mut box_line = "- Devbox".to_owned();
     if !m.os.is_empty() {
-        let _ = write!(box_line, ": {} VM", m.os);
+        let _ = write!(box_line, ": {}", m.os);
     }
     if m.cpus > 0 {
         let _ = write!(box_line, ", {} vCPU, {} GiB RAM", m.cpus, m.memory_gib);
