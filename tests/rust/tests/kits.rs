@@ -26,6 +26,9 @@ impl Kits {
         let mut s = Sandbox::new();
         let github = format!("file://{}/", s.root().join("remotes").display());
         s.set_env("DEVBOX_GITHUB_GIT", &github);
+        // The machine file says how much disk is free, and the real disk's changes while the
+        // tests run: one that asks whether anything was written again gets a disk of its own.
+        s.program("df", "printf '%s\\n' 'size avail' '64424509440 21474836480'");
         for dir in [".claude", ".codex", ".config/opencode", "dotfiles"] {
             std::fs::create_dir_all(s.home().join(dir)).unwrap();
         }
