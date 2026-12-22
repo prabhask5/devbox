@@ -24,19 +24,19 @@ Then it:
 ## From a phone or tablet
 
 1. On the server: `devbox pair`, then answer `phone`. It shows a QR code.
-2. Scan it with the phone's camera. The page that opens works once, for ten minutes.
+2. Open the phone's **Camera** app and point it at the code (or open the link under the code in the phone's browser). The page that opens works once, for ten minutes. Not Rex's *Pair via QR Code*: see below.
 3. In Rex: **Settings** → **Keys** → the key → **Copy Public Key**.
 4. Paste it on the page and tap **Send**.
-5. The page then shows each server to add in Rex, with a **Copy** button for each value:
+5. The page then shows one line for each host to add in Rex, with a **Copy** button:
 
-   | | Host | Port | User |
-   |---|---|---|---|
-   | The devbox | `devbox.<domain>` | 22 | your user in the VM |
-   | This server | `devbox.<domain>` | 22 | `host` |
+   | | Server Address |
+   |---|---|
+   | The devbox | `ssh://<your user in the VM>@devbox.<domain>:22` |
+   | This server | `ssh://host@devbox.<domain>:22` |
 
-   In Rex, add a server with those values and the key from step 3. The command on the server prints the same values.
+   In Rex, **Add Host**, paste the line as the **Server Address**, and use the key from step 3. The `ssh://` belongs to it: without it Rex speaks its own protocol to the port and fails. A host Rex has already needs nothing added. The command on the server prints the same lines.
 
-Rex has no link that adds a server, so the entry is typed (or pasted, value by value).
+Rex has a QR pairing of its own, *Pair via QR Code*, which talks to a Rex server at the address in the code. devbox's code is not for it: it is a web link, and Rex's scanner answers that what is there "isn't Rex".
 
 ## From a Mac
 
@@ -48,10 +48,10 @@ Rex has no link that adds a server, so the entry is typed (or pasted, value by v
    - pins the gateway's host key in `~/.ssh/known_hosts_devbox`;
    - writes `Host devbox` (your VM user) and `Host devbox-host` (user `host`) at the top of `~/.ssh/config`, between `# >>> devbox pair` and `# <<< devbox pair`, with that key only (`IdentitiesOnly yes`). The file is copied to `~/.ssh/config.before-devbox` before devbox first changes it. Then it asks the Mac's own ssh whether it still reads the file (`ssh -G` for each entry and for a host none of them is for): if not, the file is put back as it was, the block says what ssh said, and stops;
    - logs in once with each (`devbox`, `devbox-host`), which is the first login the server waits for. It never waits for a sleeping devbox, and does not wake it: the gateway's word that it sleeps says that the key is let in, and the block then ends with ``Done. The devbox is asleep: `ssh devbox` wakes it.``;
-   - ends with what to type into Rex. When a login fails because the agent has no key for it, it says so.
+   - ends with the lines to paste into Rex. When a login fails because the agent has no key for it, it says so.
 
    `devbox pair` prints a second block that undoes it on that computer, a line for each change: devbox's entries and its `IgnoreUnknown UseKeychain` line in `~/.ssh/config`, `~/.ssh/known_hosts_devbox`, the public-only copy of an agent's key, the login item and the key's place in the Keychain.
-3. In Rex on the Mac, with **SSH agent: System**, add a server for each line the block printed: Host, Port, User. Nothing else: Rex uses the agent's key, which is now let in.
+3. In Rex on the Mac, with **SSH agent: System**, add a host for each line the block printed, pasted as its **Server Address**. Nothing else: Rex uses the agent's key, which is now let in.
 
 `ssh devbox` and `ssh devbox-host` work in Terminal and in VS Code's Remote-SSH too.
 
@@ -86,4 +86,4 @@ devbox doctor                         a line per key: where it may go, and wheth
 
 ## What was checked, and against what
 
-The Rex labels on this page (**Settings** → **Keys** → the key → **Copy Public Key**, **SSH agent: System**) are those of Rex for iOS and macOS; they were not checked on the apps for this page. Whether Rex shows an SSH banner was not checked. Rex opening `ssh://` links was not checked, and its documentation names no link that adds a server, so the page shows the values with copy buttons instead.
+The Rex labels on this page (**Settings** → **Keys** → the key → **Copy Public Key**, **SSH agent: System**) are those of Rex for iOS and macOS; they were not checked on the apps for this page. Whether Rex shows an SSH banner was not checked. Rex's **Add Host** takes `ssh://user@host:port` in its one field, **Server Address**. Rex opening `ssh://` links was not checked, so the page shows each line with a copy button instead of a link.

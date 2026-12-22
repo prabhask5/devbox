@@ -8,14 +8,16 @@ Every `claude` you start on the devbox, in a Rex terminal, over `ssh devbox` or 
 
 ## Letting the app in
 
-In Rex, add a server with the values the end of `devbox up` and `devbox ssh status` show, all three written out:
+In Rex, add a host with the line the end of `devbox up` and `devbox ssh status` show. Rex's **Add Host** has one field, **Server Address**, and the line is what it takes, `ssh://` included (without it Rex speaks its own protocol to the port and fails):
 
 ```
-  The VM, in the Rex app: add a server
-    Host  devbox.example.com    Port  22    User  dev
+  In the Rex app, add a host for each line: paste it as the Server Address. A host Rex has already needs nothing.
+    The VM              ssh://dev@devbox.example.com:22
 ```
 
-On the server, `devbox pair` asks what the phone should reach and shows a QR code: scan it with the phone, paste the key Rex gives with *Copy Public Key*, and send. The link works once, for ten minutes; the page then shows each server to add, with copy buttons ([rex.md](rex.md)). Rex has no link or QR code for adding a server, so that entry is typed.
+On the server, `devbox pair` asks what the phone should reach and shows a QR code. Point the phone's **Camera** app at it (or open the link under it in the phone's browser), paste the key Rex gives with *Copy Public Key*, and send. The link works once, for ten minutes; the page then shows each host's line to add, with a copy button ([rex.md](rex.md)).
+
+Rex has a QR pairing of its own, *Pair via QR Code*, which talks to a Rex server at the address in the code. devbox's code is not for it: it is a web link, and Rex's scanner answers that what is there "isn't Rex".
 
 ## The server's own shell
 
@@ -27,13 +29,12 @@ devbox up --host-shell --host-shell-key 'ssh-ed25519 AAAA… rex@phone'
 
 At a terminal, without `--host-shell-key`, `up` asks for the key, and says what to add in Rex to get it. Only the keys you give here may reach the host: a key that is let into the VM is not, and none of these reaches the VM. `up` installs Rex's server for your user on the host, from Rex's package repository as the VM gets it. The terminal is your user on the host, the one who ran `devbox up` (`--host-user <name>` for another, never root); `sudo` there still asks your password.
 
-In the Rex app, add a second server:
+In the Rex app, add a second host:
 
-1. **Add server**, with the values the end of `devbox up` shows while the host shell is on (and `devbox ssh status` at any time):
+1. **Add Host**, with the line the end of `devbox up` shows while the host shell is on (and `devbox ssh status` at any time), pasted as the **Server Address**:
 
    ```
-     The server itself, in the Rex app: add a server
-       Host  devbox.example.com    Port  22    User  host
+       The server itself   ssh://host@devbox.example.com:22
    ```
 2. Rex shows the key it uses for it: *Copy Public Key*, and paste it when `devbox up --host-shell` asks, or put it in single quotes after `devbox ssh keys --host add`. The app's key for your devbox can be the same one; it still has to be added here.
 3. Connect. Your sessions there live in Rex's server on the host and outlast the app, as on the VM.

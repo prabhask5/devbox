@@ -67,7 +67,8 @@ the computer's key itself and writes `Host devbox` and `Host devbox-host` ([rex.
 ### The phone
 
 `devbox pair` shows a QR code of a link on your editor's host,
-`https://code.<domain>/__devbox/pair/<token>`. Scan it with the phone, paste the key Rex gives with
+`https://code.<domain>/__devbox/pair/<token>`. Point the phone's Camera app at it (not Rex's own
+*Pair via QR Code*, which is for Rex's servers), paste the key Rex gives with
 *Copy Public Key*, and send. The key is let in as `phone` (`--name` for another) everywhere you
 chose, each entry is tested through the gateway, and the command waits for the phone's first login
 ([rex.md](rex.md)). The link works once and for ten minutes; it takes only a public key of a kind

@@ -86,7 +86,7 @@ Options:
 | `--dotfiles <git url>` | | |
 | `--idle` | `5m` | |
 | `--no-agents claude,codex,opencode` | | agents not to install |
-| `--routing`, `--traefik-file` | `traefik-file`, found | |
+| `--routing`, `--traefik-file` | `traefik-file`; the file from the last run, else found | how the hosts reach the gateway, and the file devbox writes its routes into. Found from the running container of Traefik's image: `devbox.yml` in the directory its file provider watches (its `--providers.file.directory`, else the `directory` in its static configuration) |
 | `--ssh-port`, `--http-port` | `2222`, `8080` | the gateway's ports on the host, when something else has one |
 | `--firewall` | found | |
 | `--ssh-keys <file>` | your `authorized_keys` | keys for the VM, and the first keys let through the gateway's SSH server |
@@ -99,7 +99,7 @@ Options:
 | `--host-user <name>` | the user who ran `sudo` | your user on the host, whom the host shell logs in as; never root |
 | `--cleanup on\|off` | `on` | whether closed terminals' things are removed and caches pruned by a timer in the VM; kept until changed ([sleep-and-wake.md](sleep-and-wake.md#what-a-session-leaves)) |
 | `--kuma-updates-url <url>` | | an Uptime Kuma push monitor every `devbox update` reports to |
-| `--traefik-network <name>` | the one from the last run, else found | the Docker network Traefik is on; the gateway listens on this host's address there. Found from Traefik's container (Dokploy's `dokploy-traefik`, else one running a `traefik` image, else one that mounts the routing file's directory): its `bridge` network, or among several, the one shared with the most containers Traefik routes to. An overlay network, such as Dokploy's `dokploy-network` under Docker Swarm, gives the host no address and is never chosen |
+| `--traefik-network <name>` | the one from the last run, else found | the Docker network Traefik is on; the gateway listens on this host's address there. Found from Traefik's container (one running a `traefik` image, else one that mounts the routing file's directory): its `bridge` network, or among several, the one shared with the most containers Traefik routes to. An overlay network, such as Dokploy's `dokploy-network` under Docker Swarm, gives the host no address and is never chosen |
 | `--ntfy-url`, `--ntfy-topic`, `--ntfy-token-file` | `https://ntfy.sh`, a new topic | where pushes to your phone go ([phone.md](phone.md)) |
 | `--release <tag>`, `--binaries <dir>` | | which build goes into the VM. Without either, the VM gets the release the host runs ([updates.md](updates.md)). On a host with no release, `--release` is also the one installed there (else the newest final release) |
 | `--no-install` | | on a host with no release, stop instead of installing one as install.sh does |
@@ -187,10 +187,10 @@ sync_wait = "90s"                   # how long a wake waits for the repo sync
 
 [routing]
 provider = "traefik-file"           # traefik-file | none
-file = "/etc/dokploy/traefik/dynamic/devbox.yml"
+file = "/etc/traefik/dynamic/devbox.yml"   # beside the files Traefik watches
 entrypoint = "websecure"
 service_url = "http://172.18.0.1:8080"   # the gateway, on Traefik's Docker network
-network = "dokploy-network"         # that network
+network = "proxy"                   # that network
 
 [firewall]
 manager = "ufw"                     # what `devbox up` put the rule in force with: ufw | nftables | moi | none
