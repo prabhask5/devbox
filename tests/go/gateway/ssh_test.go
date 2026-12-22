@@ -254,7 +254,7 @@ func TestAWaitingCommandGetsNothingButWhatTheVMSendsAndRunsWhenTheVMAnswers(t *t
 	// Opened and asked for, with nothing behind it yet, and nothing said on it: a login without a
 	// terminal does not wake the devbox (a client reconnecting by itself), and is held.
 	never(t, "a login without a terminal to wake the devbox", func() bool { return h.status().Wake != nil })
-	if !hasDecision(h.decisions(), gateway.DecisionHeld, "a reconnect from laptop was held: the devbox stays asleep") {
+	if !hasDecision(h.decisions(), gateway.DecisionHeld, "laptop tried to reconnect: it stays asleep until you open a terminal or the editor") {
 		t.Errorf("decisions: %+v", h.decisions())
 	}
 	// Someone at a terminal wakes it with a key; the held command goes on with the wake.

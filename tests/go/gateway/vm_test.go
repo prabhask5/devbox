@@ -688,7 +688,7 @@ func TestNoWakeIsEverPushedToThePhone(t *testing.T) {
 				}(h.mustSSH(signer))
 			}
 			eventually(t, "the held decision", func() bool {
-				return hasDecision(h.decisions(), gateway.DecisionHeld, "a reconnect from ")
+				return hasDecision(h.decisions(), gateway.DecisionHeld, " tried to reconnect: it stays asleep")
 			})
 			never(t, "a push, or a wake nobody asked for", func() bool {
 				return len(n.got()) > 0 || h.status().Wake != nil

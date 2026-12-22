@@ -271,6 +271,16 @@ pub fn going(status: &Value) -> Option<String> {
 /// the last ten minutes: " (kept awake at 21:34 EST: typing in a terminal of the VM)".
 #[must_use]
 pub(crate) fn kept_awake(status: &Value, zone: &crate::zone::Zone) -> String {
+    kept_awake_unless(status, zone, "")
+}
+
+/// `line` with what kept the VM awake after it. A cause the line names already is not said a
+/// second time: only when.
+pub(crate) fn with_kept_awake(line: &str, status: &Value, zone: &crate::zone::Zone) -> String {
+    format!("{line}{}", kept_awake_unless(status, zone, line))
+}
+
+fn kept_awake_unless(status: &Value, zone: &crate::zone::Zone, said: &str) -> String {
     let kept = &status["keptAwake"];
     match (kept["at"].as_i64(), status["serverNow"].as_i64()) {
         (Some(at), Some(now)) if now - at <= 10 * 60_000 => {
@@ -282,7 +292,7 @@ pub(crate) fn kept_awake(status: &Value, zone: &crate::zone::Zone) -> String {
                 .into_iter()
                 .flatten()
                 .map(|said| said.trim_start_matches("devbox was kept awake:").trim())
-                .find(|said| !said.is_empty())
+                .find(|why| !why.is_empty() && (said.is_empty() || !said.contains(why)))
                 .map_or(String::new(), |why| format!(": {why}"));
             format!(" (kept awake at {}{why})", zone.clock(at / 1000))
         }
@@ -384,7 +394,10 @@ fn now_line(gateway: Option<&Value>, never: bool, zone: &crate::zone::Zone) -> S
         "stopped" => format!("stopped{since}"),
         "waking" => "waking".to_owned(),
         _ => super::inspect::awake(&gateway["idle"], never, zone, gateway["serverNow"].as_i64())
-            .map_or_else(|| format!("awake{kept}"), |line| format!("awake, {line}{kept}")),
+            .map_or_else(
+                || format!("awake{kept}"),
+                |line| with_kept_awake(&format!("awake, {line}"), gateway, zone),
+            ),
     }
 }
 

@@ -39,7 +39,7 @@ const (
 	DecisionRefused   = "refused"    // a sleep was due and was not tried
 	DecisionSlept     = "slept"      // the VM is asleep
 	DecisionWake      = "wake"       // a wake began, and what began it
-	DecisionHeld      = "held"       // a login to the sleeping devbox was held, and did not wake it
+	DecisionHeld      = "held"       // a login to the sleeping devbox waits, and did not wake it
 	DecisionMaintain  = "maintain"   // the maintenance before a sleep
 	DecisionStarted   = "started"    // the VM was found running without the gateway starting it
 	DecisionStopped   = "stopped"    // a program a closed terminal left was stopped

@@ -258,7 +258,7 @@ pub fn status(system: &dyn System, options: &StatusOptions) -> Result<StatusRepo
         gateway["serverNow"].as_i64(),
     ) {
         report["awake"] = json!({
-            "text": format!("{text}{}", super::sleep::kept_awake(&gateway, &zone)),
+            "text": super::sleep::with_kept_awake(&text, &gateway, &zone),
             "sleepsAt": gateway["idle"]["sleepsAt"],
             "lastActivity": gateway["idle"]["lastActivity"],
             "running": gateway["idle"]["vmBusy"].as_array().cloned().unwrap_or_default(),
@@ -683,7 +683,7 @@ pub(super) fn awake(
             silent / 60_000
         ));
     }
-    let running: Vec<&str> =
+    let found: Vec<&str> =
         idle["vmBusy"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
     // Agents waiting for the user, from a gateway that tells them apart.
     let waiting: Vec<String> = idle["agents"]
@@ -703,6 +703,21 @@ pub(super) fn awake(
     } else {
         format!("; waiting for you, which does not keep it awake: {}", waiting.join(", "))
     };
+    // One state for each agent: its own word is newer than the VM's last look at what runs, so
+    // one that waits is not also running. And each cause once.
+    let waits: Vec<String> = idle["agents"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|agent| agent["state"] == "waiting")
+        .map(|agent| format!("{} on {}", text_of(&agent["name"]), text_of(&agent["terminal"])))
+        .collect();
+    let mut running: Vec<&str> = Vec::new();
+    for entry in found {
+        if !running.contains(&entry) && !waits.iter().any(|agent| agent == entry) {
+            running.push(entry);
+        }
+    }
     if !running.is_empty() {
         // An agent at work says why: what its hooks said, what it printed, what it runs.
         let running: Vec<String> = running
@@ -1812,11 +1827,11 @@ fn mirror_state(found: &str, names: &str, editor: &str) -> (bool, String) {
         off.push(count(ahead, "commit GitHub does not have", "commits GitHub does not have"));
     }
     if files != "0" {
-        let named: Vec<&str> = names.split('\u{1f}').filter(|name| !name.is_empty()).collect();
-        let more = files.parse::<usize>().map_or(0, |n| n.saturating_sub(named.len()));
+        let listed: Vec<&str> = names.split('\u{1f}').filter(|name| !name.is_empty()).collect();
+        let more = files.parse::<usize>().map_or(0, |n| n.saturating_sub(listed.len()));
         let mut line = count(files, "file git does not have", "files git does not have");
-        if !named.is_empty() {
-            let _ = write!(line, ", yours: {}", named.join(", "));
+        if !listed.is_empty() {
+            let _ = write!(line, ", yours: {}", listed.join(", "));
             if more > 0 {
                 let _ = write!(line, " and {more} more");
             }
@@ -2416,6 +2431,36 @@ mod tests {
             Some(
                 "nothing: it sleeps at 14:21 UTC (in 8 min): 10 minutes after its wake, unless you type, an agent works or a program runs"
             )
+        );
+    }
+
+    /// One state for each agent, and each cause once. The VM's last look said the agent ran; the
+    /// agent has said since that it waits: it waits, and is not also "running". What was found
+    /// twice is said once.
+    #[test]
+    fn an_agent_has_one_state_and_a_cause_is_said_once() {
+        let utc = crate::zone::Zone::utc();
+        let idle = json!({"gatewayIdleMs": 0, "idleMs": 0, "limitMs": 300_000,
+            "vmBusy": ["claude on pts/3", "cargo on pts/4", "cargo on pts/4"],
+            "agents": [{"name": "claude", "terminal": "pts/3", "state": "waiting"}]});
+        assert_eq!(
+            awake(&idle, false, &utc, None).as_deref(),
+            Some(
+                "running: cargo on pts/4; it sleeps 5 min after that stops; waiting for you, which does not keep it awake: claude on pts/3"
+            )
+        );
+        // What kept it awake is not said again when the line names it already.
+        let status = json!({"serverNow": 1_790_000_060_000_i64,
+            "keptAwake": {"at": 1_790_000_000_000_i64, "why": "typing in a Rex terminal"}});
+        let line =
+            "nothing: it sleeps at 14:21 UTC; last activity 14:13 UTC, typing in a Rex terminal";
+        assert_eq!(
+            super::super::sleep::with_kept_awake(line, &status, &utc),
+            format!("{line} (kept awake at 14:13 UTC)")
+        );
+        assert_eq!(
+            super::super::sleep::with_kept_awake("awake", &status, &utc),
+            "awake (kept awake at 14:13 UTC: typing in a Rex terminal)"
         );
     }
 
