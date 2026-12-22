@@ -363,7 +363,7 @@ func TestAVMThatSleptThroughAnUpdateGetsTheReleaseAtItsNextWake(t *testing.T) {
 		return synced, 0
 	})
 	<-h.gw.RequestWake("test", "a test")
-	if wake := h.wakeDone(); !wake.Done || !slices.Contains(wake.Log, "Bringing the devbox devbox v1.1.0") {
+	if wake := h.wakeDone(); !wake.Done || !slices.Contains(wake.Log, "Bringing devbox v1.1.0 into the devbox") {
 		t.Fatalf("wake: %+v", wake)
 	}
 	installed := filepath.Join(home, ".local/lib/devbox/releases/v1.1.0/devbox")
@@ -406,7 +406,7 @@ func TestAVMThatHasTheReleaseIsNotSentItAgain(t *testing.T) {
 		t.Fatal(err)
 	}
 	<-h.gw.RequestWake("test", "a test")
-	if wake := h.wakeDone(); !wake.Done || slices.Contains(wake.Log, "Bringing the devbox devbox v1.1.0") {
+	if wake := h.wakeDone(); !wake.Done || slices.Contains(wake.Log, "Bringing devbox v1.1.0 into the devbox") {
 		t.Fatalf("wake: %+v", wake)
 	}
 	for _, session := range h.vm.sshd.Sessions() {
@@ -440,7 +440,7 @@ func TestAFileUnderTheReleasesNameThatIsNotTheReleaseIsReplacedAtTheWake(t *test
 		t.Fatal(err)
 	}
 	<-h.gw.RequestWake("test", "a test")
-	if wake := h.wakeDone(); !wake.Done || !slices.Contains(wake.Log, "Replacing the devbox's devbox v1.3.0: the file there was not that release's") {
+	if wake := h.wakeDone(); !wake.Done || !slices.Contains(wake.Log, "Replacing devbox v1.3.0 in the devbox: the file there was not that release's") {
 		t.Fatalf("wake: %+v", wake)
 	}
 	if data, _ := os.ReadFile(filepath.Join(dir, "devbox")); string(data) != "FAKE devbox v1.3.0\n" {
@@ -451,7 +451,7 @@ func TestAFileUnderTheReleasesNameThatIsNotTheReleaseIsReplacedAtTheWake(t *test
 	}
 	// Said with what was there and what is there now.
 	was, now := sha256.Sum256([]byte("FAKE devbox v1.2.0\n")), sha256.Sum256([]byte("FAKE devbox v1.3.0\n"))
-	want := `msg="wake: the devbox's devbox was not its release's file, and was replaced" release=v1.3.0 was=` + hex.EncodeToString(was[:]) + " now=" + hex.EncodeToString(now[:])
+	want := `msg="wake: devbox in the devbox was not its release's file, and was replaced" release=v1.3.0 was=` + hex.EncodeToString(was[:]) + " now=" + hex.EncodeToString(now[:])
 	if !strings.Contains(h.logs.String(), want) {
 		t.Errorf("log:\n%s", h.logs.String())
 	}

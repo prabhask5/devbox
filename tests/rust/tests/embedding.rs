@@ -865,7 +865,7 @@ fn the_vm_runs_the_release_the_host_runs_and_gets_the_next_one_with_it() {
         .ran()
         .iter()
         .any(|command| command.args.iter().any(|arg| arg.contains("/releases?")));
-    assert!(!asked_github, "the devbox's devbox comes from the server, not from GitHub");
+    assert!(!asked_github, "the devbox's copy of devbox comes from the server, not from GitHub");
 
     // Nothing changed on the host: nothing is installed again.
     let again = setup::up(&system, &UpOptions::default(), &mut Yes).unwrap();

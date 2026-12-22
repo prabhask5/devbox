@@ -404,12 +404,12 @@ fn undo_of(
         ("~", _) if matches!(action, Action::VmZone(_)) => format!(
             "none: the devbox follows the server's zone; it changes with the server's at the next `{program} up`"
         ),
-        (_, "Release") => match action {
-            Action::Release(_) if before.starts_with('v') => {
-                format!("`{program} update --release {before}`")
-            }
-            _ => "none: the devbox gets the release this server has".to_owned(),
-        },
+        // A release, on the server or brought into the devbox: the command that installs the one
+        // before.
+        _ if matches!(action, Action::Release(_)) && before.starts_with('v') => {
+            format!("`{program} update --release {before}`")
+        }
+        (_, "Release") => "none: the devbox gets the release this server has".to_owned(),
         // A settings file: the flags that set what it had.
         ("~", _) if matches!(action, Action::Write { .. }) => flags_back(before, program)
             .unwrap_or_else(|| {

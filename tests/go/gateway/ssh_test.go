@@ -509,7 +509,7 @@ func TestForwardsAndTheAgentGoThroughTheRelay(t *testing.T) {
 		t.Fatal(err)
 	}
 	fmt.Fprint(local, "through the devbox")
-	reply := make([]byte, 14)
+	reply := make([]byte, len("through the devbox"))
 	if _, err := io.ReadFull(local, reply); err != nil || string(reply) != "through the devbox" {
 		t.Errorf("direct-tcpip: %q, %v", reply, err)
 	}

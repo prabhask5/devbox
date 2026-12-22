@@ -59,7 +59,7 @@
         "samples": 7
       },
       "log": [
-        "Restoring the VM from its saved memory"
+        "Restoring the devbox from its saved memory"
       ],
       "current": "start"
     }

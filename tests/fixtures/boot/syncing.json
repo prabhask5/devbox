@@ -71,10 +71,10 @@
         "samples": 7
       },
       "log": [
-        "Restoring the VM from its saved memory",
-        "VM is running",
+        "Restoring the devbox from its saved memory",
+        "The devbox is running",
         "code-server is up",
-        "Syncing repos"
+        "Syncing repositories"
       ],
       "current": "sync",
       "sync": {
