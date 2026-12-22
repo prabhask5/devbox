@@ -38,7 +38,7 @@
   ✓ The VM runs the devbox this host runs — devbox 1.1.0
   ✓ The repositories have been synced — 14:00 UTC
   ✓ The developer context has been written — 12:00 UTC
-  ✗ ~/dotfiles is the dotfiles repository's default branch — on fix, not main; 1 commit(s) GitHub does not have; 2 file(s) git does not have; 3 commit(s) behind GitHub
+  ✗ ~/dotfiles is the dotfiles repository's default branch — on fix, not main; 1 commit GitHub does not have; 2 files git does not have, yours: notes.txt, bin/old tool; 3 commits behind GitHub; code-server/settings.json differs too and is not counted: the editor writes its settings there, through the link devbox made
       fix: in the VM: `devbox sync` makes it the default branch as on GitHub; what is not on GitHub is kept first, and `devbox status` names where
   ✗ Claude Code reads your agent instructions — ~/.claude/CLAUDE.md does not name them
       fix: in the VM: `devbox agents` writes ~/.claude/CLAUDE.md with them

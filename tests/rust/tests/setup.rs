@@ -1420,7 +1420,10 @@ fn doctor_checks_every_part_and_says_how_to_fix_what_fails() {
         vm.config.insert("boot.autostart".to_owned(), "true".to_owned());
         incus.inside = Some(Box::new(|_: &[String]| {
             let report = VM_FINE
-                .replace("dotfiles_mirror=main main 0 0 0", "dotfiles_mirror=main fix 1 3 2")
+                .replace(
+                    "dotfiles_mirror=main main 0 0 0",
+                    "dotfiles_mirror=main fix 1 3 2\ndotfiles_files=notes.txt\u{1f}bin/old tool\ndotfiles_editor=code-server/settings.json",
+                )
                 .replace("agent_rules=yes", "agent_rules=no")
                 .replace("login_claude=yes", "login_claude=no")
                 .replace("github=yes", "github=no")

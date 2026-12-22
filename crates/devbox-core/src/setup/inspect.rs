@@ -942,8 +942,17 @@ if [ -d "$h/dotfiles/.git" ]; then
   d=$(as git -C "$h/dotfiles" symbolic-ref --quiet --short refs/remotes/origin/HEAD 2>/dev/null | sed 's#^origin/##')
   b=$(as git -C "$h/dotfiles" symbolic-ref --quiet --short HEAD 2>/dev/null)
   ab=$(as git -C "$h/dotfiles" rev-list --left-right --count "HEAD...refs/remotes/origin/${d:-main}" 2>/dev/null | tr '\t' ' ')
-  n=$(as git -C "$h/dotfiles" status --porcelain --ignored --untracked-files=all 2>/dev/null | grep -v -e __pycache__ -e '\.pyc$' -e node_modules/.cache -e .pytest_cache -e .mypy_cache -e .ruff_cache | wc -l | tr -d ' ')
+  # The file the editor's settings are linked to is written by the editor: named apart, not counted.
+  e=$(readlink -f "$h/.local/share/code-server/User/settings.json" 2>/dev/null)
+  case "$e" in "$h/dotfiles/"*) e=${e#"$h/dotfiles/"} ;; *) e= ;; esac
+  f=$(as git -C "$h/dotfiles" -c core.quotePath=false status --porcelain --ignored --untracked-files=all 2>/dev/null | grep -v -e __pycache__ -e '\.pyc$' -e node_modules/.cache -e .pytest_cache -e .mypy_cache -e .ruff_cache | cut -c4-)
+  if [ -n "$e" ] && printf '%s\n' "$f" | grep -qxF -- "$e"; then
+    echo "dotfiles_editor=$e"
+    f=$(printf '%s\n' "$f" | grep -vxF -- "$e")
+  fi
+  n=$(printf '%s' "$f" | grep -c .)
   echo "dotfiles_mirror=${d:-?} ${b:-?} ${ab:-? ?} $n"
+  [ "$n" -gt 0 ] && echo "dotfiles_files=$(printf '%s\n' "$f" | head -n 10 | tr '\n' '\037')"
   rules=$(sed -n 's/^ *instructions *= *"\([^"]*\)".*/\1/p' "$h/dotfiles/devbox.toml" 2>/dev/null | head -n 1)
   if [ -n "$rules" ]; then [ -s "$h/dotfiles/$rules" ] && grep -qsxF "@~/dotfiles/$rules" "$h/.claude/CLAUDE.md" && echo "agent_rules=yes" || echo "agent_rules=no"; fi
 fi
@@ -1756,7 +1765,11 @@ fn vm_checks(
     if value("dotfiles_mirror").is_empty() {
         checks.skip("dotfiles", title, "there are no dotfiles in the VM");
     } else {
-        let (ok, detail) = mirror_state(value("dotfiles_mirror"));
+        let (ok, detail) = mirror_state(
+            value("dotfiles_mirror"),
+            value("dotfiles_files"),
+            value("dotfiles_editor"),
+        );
         let fix = Fix::run(
             Place::Vm,
             "devbox sync",
@@ -1773,8 +1786,10 @@ fn vm_checks(
 }
 
 /// Whether `~/dotfiles` is its repository's default branch as on GitHub, from the VM's
-/// `<default> <branch> <ahead> <behind> <files>`, and what it is otherwise.
-fn mirror_state(found: &str) -> (bool, String) {
+/// `<default> <branch> <ahead> <behind> <files>`, and what it is otherwise. `names` are the first
+/// of those files, which are the user's; `editor` is the file the editor's settings are linked
+/// to when it differs, which the editor wrote and which is not among them.
+fn mirror_state(found: &str, names: &str, editor: &str) -> (bool, String) {
     let fields: Vec<&str> = found.split_whitespace().collect();
     let [default, branch, ahead, behind, files] = fields[..] else {
         return (false, format!("could not be read: {found}"));
@@ -1782,6 +1797,9 @@ fn mirror_state(found: &str) -> (bool, String) {
     if default == "?" {
         return (false, "GitHub names no default branch for it".to_owned());
     }
+    let count = |n: &str, one: &str, many: &str| {
+        if n == "1" { format!("1 {one}") } else { format!("{n} {many}") }
+    };
     let mut off = Vec::new();
     if branch != default {
         off.push(if branch == "?" {
@@ -1790,19 +1808,36 @@ fn mirror_state(found: &str) -> (bool, String) {
             format!("on {branch}, not {default}")
         });
     }
-    for (n, what) in [
-        (ahead, "commit(s) GitHub does not have"),
-        (files, "file(s) git does not have"),
-        (behind, "commit(s) behind GitHub"),
-    ] {
-        if n != "0" {
-            off.push(format!("{n} {what}"));
-        }
+    if ahead != "0" {
+        off.push(count(ahead, "commit GitHub does not have", "commits GitHub does not have"));
     }
-    if off.is_empty() {
-        (true, format!("on {default}, as on GitHub"))
+    if files != "0" {
+        let named: Vec<&str> = names.split('\u{1f}').filter(|name| !name.is_empty()).collect();
+        let more = files.parse::<usize>().map_or(0, |n| n.saturating_sub(named.len()));
+        let mut line = count(files, "file git does not have", "files git does not have");
+        if !named.is_empty() {
+            let _ = write!(line, ", yours: {}", named.join(", "));
+            if more > 0 {
+                let _ = write!(line, " and {more} more");
+            }
+        }
+        off.push(line);
+    }
+    if behind != "0" {
+        off.push(count(behind, "commit behind GitHub", "commits behind GitHub"));
+    }
+    let editor = if editor.is_empty() {
+        String::new()
     } else {
-        (false, off.join("; "))
+        format!(
+            "; {editor} differs{} and is not counted: the editor writes its settings there, through the link devbox made",
+            if off.is_empty() { "" } else { " too" }
+        )
+    };
+    if off.is_empty() {
+        (true, format!("on {default}, as on GitHub{editor}"))
+    } else {
+        (false, off.join("; ") + &editor)
     }
 }
 
