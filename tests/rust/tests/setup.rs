@@ -1355,7 +1355,7 @@ fn doctor_and_status_list_the_kits_and_a_kit_that_cannot_be_fetched_is_a_warning
     assert!(out.contains("  ! The agent kit other is fetched and loaded — other v1 (github:someone/other@v1): nothing; it could not be fetched from https://github.com/someone/other.git: repository not found\n      fix: in the VM: `devbox sync` fetches it again; until then its last good copy is used\n"), "{out}");
     assert!(out.ends_with("\nEverything checks out, with 1 warning.\n`devbox doctor --fix` would fix 1 of these: it does what loses nothing at once, and asks before the rest.\n"), "{out}");
 
-    // 6M of QA pass 6: a VM whose devbox says it is another release than the host's fails its
+    // A VM whose devbox says it is another release than the host's fails its
     // check, with the command that puts it right.
     system.incus(|incus| {
         incus.inside = Some(Box::new(move |_: &[String]| {
@@ -1904,8 +1904,8 @@ fn traefiks_network_is_found_from_its_container() {
     };
 
     // Dokploy without Swarm: its network is a bridge.
-    let (code, line, _) = preflight(&on("dokploy"));
-    assert_eq!(code, ExitCode::SUCCESS);
+    let (code, line, err) = preflight(&on("dokploy"));
+    assert_eq!(code, ExitCode::SUCCESS, "{err}");
     assert_eq!(
         line.as_deref(),
         Some(
@@ -2163,7 +2163,7 @@ fn a_github_token_that_is_not_enough_is_asked_for_again() {
     }
 }
 
-/// 5K of QA pass 5 (the user, 2026-12-18): devbox takes no VM snapshots. `up` and `update`
+/// devbox takes no VM snapshots. `up` and `update`
 /// change a VM that is there without taking one; the snapshots an earlier devbox took are
 /// deleted once, as one change with its own reason; a snapshot devbox did not name is left
 /// alone, and `doctor` names it as somebody else's.
@@ -2212,7 +2212,7 @@ fn up_takes_no_snapshot_and_deletes_devboxs_old_ones_once() {
     let deleted: Vec<_> =
         kept.iter().filter(|kept| kept.change.what.contains("snapshot")).collect();
     assert_eq!(deleted.len(), 1, "one change: {deleted:?}");
-    // 5AE: its own reason, never its step's or another step's.
+    // Its own reason, never its step's or another step's.
     assert_eq!(
         deleted[0].change.why,
         "devbox takes no snapshots any more: what is worth keeping is in your repositories, and the VM is rebuilt from its setup"
@@ -2561,8 +2561,8 @@ fn ntfy_test_only_sends_and_says_so() {
     assert!(!out.contains("devbox-"), "the topic: {out}");
 }
 
-/// 4AC of QA pass 4, on a host set up before it: the gateway pushes no wake, and its setting
-/// goes. The next `up` takes `ntfy.wake` out of `gateway.toml` and says so, as a change.
+/// On a host an earlier release set up: the gateway pushes no wake, and its setting goes. The
+/// next `up` takes `ntfy.wake` out of `gateway.toml` and says so, as a change.
 #[test]
 fn up_takes_the_old_wake_push_setting_out_of_gateway_toml() {
     let system = dokploy();

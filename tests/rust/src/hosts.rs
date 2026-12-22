@@ -354,9 +354,14 @@ thread_local! {
     pub static REACHED_FROM_OUTSIDE: std::cell::Cell<i64> = const { std::cell::Cell::new(0) };
 }
 
-/// The same server with Dokploy: its Traefik watches a directory of dynamic configuration.
+/// The same server with Dokploy: its Traefik's static configuration names the directory of
+/// dynamic configuration that it watches.
 pub fn dokploy() -> FakeSystem {
     let system = host();
+    system.put(
+        "/etc/dokploy/traefik/traefik.yml",
+        "providers:\n  file:\n    directory: /etc/dokploy/traefik/dynamic\n    watch: true\n",
+    );
     system.put("/etc/dokploy/traefik/dynamic/dokploy.yml", "http: {}\n");
     system
 }

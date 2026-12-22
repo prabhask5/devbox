@@ -850,8 +850,6 @@ pub enum Place {
     Beszel,
     /// The router.
     Router,
-    /// Dokploy.
-    Dokploy,
     /// The devbox VM: what is installed or set up in it.
     Devbox,
 }
@@ -868,7 +866,6 @@ impl Place {
             Place::Homepage => "Homepage",
             Place::Beszel => "Beszel",
             Place::Router => "The router",
-            Place::Dokploy => "Dokploy",
             Place::Devbox => "The devbox VM",
         }
     }
@@ -884,7 +881,6 @@ impl Place {
             Place::Homepage => "homepage",
             Place::Beszel => "beszel",
             Place::Router => "router",
-            Place::Dokploy => "dokploy",
             Place::Devbox => "devbox",
         }
     }
@@ -899,7 +895,6 @@ impl Place {
             Place::Homepage,
             Place::Beszel,
             Place::Router,
-            Place::Dokploy,
             Place::Devbox,
         ]
         .into_iter()

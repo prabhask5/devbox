@@ -103,7 +103,10 @@ fn host_shell_lets_the_gateway_in_writes_its_own_keys_and_twice_changes_nothing(
         "{out}"
     );
     let status = ok(&system, &["ssh", "status"]);
-    assert!(status.contains("    The server itself   ssh://host@devbox.example.com:22\n"), "{status}");
+    assert!(
+        status.contains("    The server itself   ssh://host@devbox.example.com:22\n"),
+        "{status}"
+    );
     assert!(
         out.contains("+ install Rex for dev, from Rex's apt repository as the VM gets it"),
         "{out}"

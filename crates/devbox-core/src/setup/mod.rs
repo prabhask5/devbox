@@ -245,7 +245,7 @@ pub struct UpOptions {
     pub kuma_monitor: Option<String>,
     /// An Uptime Kuma push monitor's URL, which every `devbox update` reports to.
     pub kuma_updates_url: Option<String>,
-    /// The Docker network Traefik is on; found out on a host with Dokploy.
+    /// The Docker network Traefik is on; found from Traefik's container.
     pub traefik_network: Option<String>,
     /// The ntfy server pushes go to; `https://ntfy.sh` the first time.
     pub ntfy_url: Option<String>,

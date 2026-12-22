@@ -25,7 +25,6 @@
   },
   "routing": {
     "entrypoint": "websecure",
-    "file": "/etc/dokploy/traefik/dynamic/devbox.yml",
     "provider": "none",
     "service_url": "http://127.0.0.1:8080"
   },

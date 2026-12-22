@@ -4,7 +4,7 @@ How to build devbox, test it and change it. How each part works is in [ARCHITECT
 
 ## Setup
 
-Go, Rust (through rustup) and Node with pnpm, at the versions pinned in `go.mod`, `rust-toolchain.toml`, `.node-version` and `web/package.json`; git and an OpenSSH client for the tests. devbox's own dotfiles set this up (Node and pnpm through mise, Rust through rustup).
+Go, Rust (through rustup) and Node with pnpm, at the versions pinned in `go.mod`, `rust-toolchain.toml`, `.node-version` and `web/package.json`; git and an OpenSSH client for the tests. In a devbox, your dotfiles' `[vm] mise` and `rust` set this up ([dotfiles.md](dotfiles.md)).
 
 ```bash
 pnpm -C web install

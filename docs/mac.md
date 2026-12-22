@@ -7,9 +7,19 @@ The VM runs Linux, and Apple's iOS Simulator runs only on a Mac. Connect a Mac, 
 In a terminal on the Mac:
 
 ```bash
-bash <(ssh devbox mac bridge)              # until Ctrl-C
-bash <(ssh devbox mac bridge) install      # from now on, whenever both are awake
-bash <(ssh devbox mac bridge) uninstall    # disconnects it and removes everything it made
+bash <(ssh devbox mac bridge)
+```
+
+That connects it until Ctrl-C. To connect it from now on, whenever both are awake:
+
+```bash
+bash <(ssh devbox mac bridge) install
+```
+
+To disconnect it and remove everything it made:
+
+```bash
+bash <(ssh devbox mac bridge) uninstall
 ```
 
 The first time it says what it gives away and asks. Remote Login can stay off, and the Mac can be on any network: it calls the devbox, not the other way round. A devbox that sleeps is left asleep; the Mac connects again when it is awake (it asks the health page at `code.<domain>`; `DEVBOX_HEALTH=<url>` if yours is elsewhere).

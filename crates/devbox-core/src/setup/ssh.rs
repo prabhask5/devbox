@@ -1423,7 +1423,9 @@ pub(crate) fn render_pair(link: &PairLink) -> String {
         Some(qr) => {
             let _ = writeln!(out, "The code for the phone's Camera app (step 1):\n\n{qr}");
         }
-        None => out.push_str("(With qrencode installed, a QR code for the phone's Camera app is shown here.)\n\n"),
+        None => out.push_str(
+            "(With qrencode installed, a QR code for the phone's Camera app is shown here.)\n\n",
+        ),
     }
     out
 }

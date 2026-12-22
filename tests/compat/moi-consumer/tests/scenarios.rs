@@ -81,7 +81,7 @@ fn server() -> FixtureHost {
         match args.as_slice() {
             ["ps", "-q", "--no-trunc"] => printed("FAKEtraefik\n"),
             ["inspect", "FAKEtraefik"] => printed(
-                r#"[{"Id":"FAKEtraefik","Name":"/dokploy-traefik","Config":{"Image":"traefik:v3.6.1","Labels":{}},"Mounts":[{"Source":"/etc/dokploy/traefik/dynamic"}],"NetworkSettings":{"Networks":{"dokploy-network":{"IPAddress":"172.18.0.3"}}}}]"#,
+                r#"[{"Id":"FAKEtraefik","Name":"/dokploy-traefik","Config":{"Image":"traefik:v3.6.1","Labels":{}},"Mounts":[{"Source":"/etc/dokploy/traefik/traefik.yml","Destination":"/etc/traefik/traefik.yml"},{"Source":"/etc/dokploy/traefik/dynamic","Destination":"/etc/dokploy/traefik/dynamic"}],"NetworkSettings":{"Networks":{"dokploy-network":{"IPAddress":"172.18.0.3"}}}}]"#,
             ),
             ["network", "inspect", "dokploy-network", "--format", _] => {
                 printed("172.18.0.0/16 172.18.0.1\n")
@@ -130,6 +130,10 @@ fn server() -> FixtureHost {
     machine.put(
         "/home/dev/.ssh/authorized_keys",
         "ssh-ed25519 FAKEkeyFAKEkeyFAKEkey dev@laptop\n# a comment\n",
+    );
+    machine.put(
+        "/etc/dokploy/traefik/traefik.yml",
+        "providers:\n  file:\n    directory: /etc/dokploy/traefik/dynamic\n",
     );
     machine.put("/etc/dokploy/traefik/dynamic/dokploy.yml", "http: {}\n");
     machine.incus(|incus| {

@@ -760,13 +760,12 @@ fn an_agent_that_says_it_waits_waits_at_once_whatever_it_draws() {
     assert_eq!(found["programs"][0]["state"], "waiting", "{found}");
 }
 
-/// 8H of QA pass 8: a Claude Code just started in a Rex tab, with nobody typing, kept the VM
-/// awake for as long as it had no turn ("its terminal printed 2.5 KB in the last 2 min", for
-/// nine minutes at a steady 2.3 to 2.5 KB): with no word from its hooks it was judged by what its
-/// terminal printed, and it redraws by itself. Its session-start hook says it has had no turn
-/// yet: it waits, whatever it draws, and the VM sleeps. Once its hook says it works, it keeps
-/// the VM awake; and the same hook running again in the middle of that turn (a session being
-/// compacted) changes nothing.
+/// A Claude Code just started, with nobody typing, redraws its terminal by itself (a steady 2.3
+/// to 2.5 KB in two minutes): judged by what its terminal prints, for want of a word from its
+/// hooks, it would keep the VM awake for as long as it has no turn. Its session-start hook says
+/// it has had no turn yet: it waits, whatever it draws, and the VM sleeps. Once its hook says
+/// it works, it keeps the VM awake; and the same hook running again in the middle of that turn
+/// (a session being compacted) changes nothing.
 #[test]
 fn an_agent_that_has_had_no_turn_yet_waits_whatever_its_terminal_prints() {
     let system = vm();
@@ -1571,7 +1570,8 @@ fn awake_says_when_the_vm_sleeps_as_the_gateway_said() {
         said,
         "Nothing keeps the VM awake: it sleeps at 14:18 UTC (in 5 min), unless you type, an agent works or a program runs\n"
     );
-    // Without a word from the gateway (sleep is off, or an older gateway): how long it is idle.
+    // Without a word from the gateway (sleep is off, or a gateway that does not say): how long
+    // it is idle.
     let (mut out, mut err) = (Vec::new(), Vec::new());
     assert_eq!(
         devbox_cli::run_on(&system, ["devbox", "busy", "--json"], &mut out, &mut err),
@@ -1581,7 +1581,7 @@ fn awake_says_when_the_vm_sleeps_as_the_gateway_said() {
     assert!(said.starts_with("Nothing keeps the VM awake: idle for "), "{said}");
 }
 
-/// AA of QA pass 3: a closed terminal's container was named nowhere. `clean`, `status` and `awake`
+/// A closed terminal's container is named: `clean`, `status` and `awake`
 /// name it with the program it goes with, when the terminal closed and when it stops, and the keep
 /// command. `clean` asks nothing about it: it stops after its day, by itself.
 #[test]
@@ -1875,9 +1875,9 @@ fn draws(system: &FakeSystem, pid: u32) {
     system.put(&format!("{HOME}/.local/state/devbox/shells/{pid}"), "100 -\n");
 }
 
-/// 7C of QA pass 7: the gateway's notices were written into every pseudo-terminal the user owns,
-/// whatever ran in it: over Claude Code's input box, into the editor's terminal panel, and after
-/// a shell's prompt. Nothing is written into a terminal now. `devbox nudge --tell` writes the
+/// A notice written into a pseudo-terminal lands wherever the program in front has its cursor:
+/// in an agent's input box, in the editor's terminal panel, after a shell's prompt. So nothing
+/// is written into a terminal. `devbox nudge --tell` writes the
 /// notice down and signals the shells that draw notices and are in front of their terminal, and
 /// no other process: not a shell with a program in front of it, not one of the editor's, not
 /// what has a shell's old process id. It counts the shells that say they drew it.
@@ -2044,8 +2044,8 @@ fn a_warnings_seconds_are_counted_down_by_the_gateways_wait() {
     assert_eq!(system.text(&format!("{state}/notice")), Some(kept));
 }
 
-/// 6Q of QA pass 6: the space bar in a Rex tab during the warning was counted only at the
-/// gateway's next byte count, 4 s before the sleep: Rex's connection has no pty at the gateway.
+/// Rex's connection has no pty at the gateway, so a key in a Rex tab during the warning would
+/// be counted only at the gateway's next byte count, which can be seconds before the sleep.
 /// So the VM says it: the warning is kept (`nudge --tell --warning`), a key in any terminal of
 /// the user since (the input time of one where a shell waits at its prompt, which printing never
 /// moves) answers the gateway's wait at once, and `devbox busy` names the terminal and whose it
@@ -2079,7 +2079,7 @@ fn a_key_in_a_terminal_during_the_warning_pokes_the_gateway_and_is_named() {
                 "the user's terminals"
             );
             // The third is read from all the time, and later than any: what a terminal answers
-            // its program and tells it by itself (8I of QA pass 8). No key is taken from an
+            // its program and tells it by itself. No key is taken from an
             // input time where no shell waits at its prompt.
             let program = NOW + 3600;
             let stdout = format!("{rex} /dev/pts/2\n{other} /dev/pts/4\n{program} /dev/pts/5\n")
@@ -2141,9 +2141,9 @@ fn a_key_in_a_terminal_during_the_warning_pokes_the_gateway_and_is_named() {
     assert!(busy_at(&system, 3700).get("typed").is_none());
 }
 
-/// 6S of QA pass 6: while one `devbox sleep` saved the memory, a second one, in another window,
-/// asked "This runs in the VM and keeps it awake. Now: devbox on pts/1 … Sleep anyway?": only
-/// the asking process itself was left out. devbox's own commands that look, ask or wait are
+/// While one `devbox sleep` saves the memory, a second one, in another window, must not ask
+/// "This runs in the VM and keeps it awake. Now: devbox on pts/1 … Sleep anyway?": leaving out
+/// only the asking process itself is not enough. devbox's own commands that look, ask or wait are
 /// never what runs, whoever asks; its commands that do work (a sync typed at a terminal) are.
 #[test]
 fn devboxs_own_commands_are_never_what_runs() {
@@ -2175,10 +2175,10 @@ fn devboxs_own_commands_are_never_what_runs() {
     assert_eq!(json(&system)["busy"], false);
 }
 
-/// 6S: a `devbox sleep` typed while a sleep is under way asks nothing and hands the gateway no
+/// A `devbox sleep` typed while a sleep is under way asks nothing and hands the gateway no
 /// second request (during the save the gateway asks the VM nothing, so "Asked the gateway, which
-/// has not answered in 10 s" was all it could say): it says the sleep under way, since when and
-/// from where it was asked, with its step, and follows it until the VM freezes.
+/// has not answered in 10 s" would be all it could say): it says the sleep under way, since
+/// when and from where it was asked, with its step, and follows it until the VM freezes.
 #[test]
 fn devbox_sleep_during_a_sleep_asks_nothing_and_follows_the_one_under_way() {
     const NOW: u64 = 1_790_000_000;

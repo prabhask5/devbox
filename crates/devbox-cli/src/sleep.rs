@@ -1,8 +1,8 @@
 //! `devbox sleep` in the VM: the request is written where `devbox busy --json` hands it to the
 //! gateway (`sleep_request`), and the gateway is poked ([`crate::nudge`]), so that it asks
 //! `devbox busy` at once and answers within seconds; the answer is printed. A gateway that
-//! misses the poke reads the request at its next look, within 15 seconds. What would be frozen is listed
-//! and asked about first, as on the host (`devbox_core::commands::sleep`).
+//! misses the poke reads the request at its next look, within 15 seconds. What would be frozen is
+//! listed and asked about first, as on the host (`devbox_core::commands::sleep`).
 
 use std::fmt::Write as _;
 use std::io::Write;

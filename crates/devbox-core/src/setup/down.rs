@@ -19,9 +19,6 @@ use crate::firewall::{self, Manager};
 use crate::incus::{Incus, Instance};
 use crate::system::{Command, System};
 
-/// Dokploy's routing file of devbox's, which `up` writes where nothing else is asked for.
-const DOKPLOY_ROUTES: &str = "/etc/dokploy/traefik/dynamic/devbox.yml";
-
 /// What `devbox down` was asked for.
 #[derive(Clone, Debug, Default)]
 pub struct DownOptions {
@@ -123,10 +120,9 @@ pub fn down(system: &dyn System, options: &DownOptions) -> Result<DownReport, Se
     let mut pass = Pass { system, real: !options.dry_run, done: Vec::new(), kept: Vec::new() };
 
     units(&mut pass, paths)?;
-    let routes = match &config {
-        Some(config) => config["routing"]["file"].as_str().map(PathBuf::from),
-        None => Some(PathBuf::from(DOKPLOY_ROUTES)),
-    };
+    // Where the config says it is: without a config, `up` wrote no route.
+    let routes =
+        config.as_ref().and_then(|config| config["routing"]["file"].as_str().map(PathBuf::from));
     // Only the file devbox wrote: one of somebody else's in its place stays.
     let written = |path: &PathBuf| {
         system.read(path).is_ok_and(|bytes| bytes.starts_with(super::files::ROUTES_MARK.as_bytes()))

@@ -2645,23 +2645,38 @@ fn pair_here(
         }
     };
     let added = let_in.key;
-    talk::changed(
-        front.terminal,
-        talk::Change::new(
-            talk::Place::Server,
-            format!("SSH key {} ({})", added.name, added.fingerprint),
-            format!("the {} sent it through `{program} pair`'s link", device.word()),
-        )
-        .before(match let_in.known_as.first() {
-            Some((_, was)) => format!("let in as {was}"),
-            None => "not let in".to_owned(),
-        })
-        .after(format!("let in, reaching {}", added.reaches.join(" and ")))
-        .undo(format!("`{program} ssh keys remove {}`", added.name)),
-    );
+    // The same key, under the same name, reaching what it reached: nothing changed, so nothing
+    // is recorded, and no undo is offered that would take away a key that was there before.
+    let unchanged = let_in.known_as.len() == entries.len()
+        && entries.iter().all(|entry| {
+            let_in.known_as.iter().any(|(list, was)| *list == entry.list && *was == added.name)
+        });
+    if !unchanged {
+        talk::changed(
+            front.terminal,
+            talk::Change::new(
+                talk::Place::Server,
+                format!("SSH key {} ({})", added.name, added.fingerprint),
+                format!("the {} sent it through `{program} pair`'s link", device.word()),
+            )
+            .before(match let_in.known_as.first() {
+                Some((_, was)) => format!("let in as {was}"),
+                None => "not let in".to_owned(),
+            })
+            .after(format!("let in, reaching {}", added.reaches.join(" and ")))
+            .undo(format!("`{program} ssh keys remove {}`", added.name)),
+        );
+    }
     if !json {
         // A key that was let in already keeps its name: pair says where it reaches now.
         let said = match let_in.known_as.first() {
+            Some((_, was)) if unchanged => format!(
+                "\nThis {}'s key is already let in as {was} ({} {}), reaching {}: nothing changed.",
+                device.word(),
+                added.kind,
+                added.fingerprint,
+                p::named(&entries)
+            ),
             Some((_, was)) if *was == added.name || !named => format!(
                 "\nThis {}'s key is already let in as {was} ({} {}), to {}; now to {}.",
                 device.word(),

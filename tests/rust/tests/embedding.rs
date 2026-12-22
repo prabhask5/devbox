@@ -987,9 +987,9 @@ fn a_provision_leaves_nothing_of_the_one_before_in_the_bundle() {
 }
 
 /// A VM may run another release's devbox under this one's name, and devbox's record cannot
-/// tell: it only says what was installed. What the VM runs is read from it: `status` and `doctor` say "the VM runs devbox
-/// X, the host Y" with the command that puts it right, and that command, `up`, installs the
-/// host's release with the before it read.
+/// tell: it only says what was installed. What the VM runs is read from it: `status` and
+/// `doctor` say "the VM runs devbox X, the host Y" with the command that puts it right, and
+/// that command, `up`, installs the host's release with the before it read.
 #[test]
 fn a_vm_that_runs_another_devbox_than_the_host_is_said_and_put_right_by_up() {
     let system = dokploy();
@@ -1148,8 +1148,8 @@ fn switching_the_cleanup_writes_its_setting_in_the_vm_and_installs_nothing() {
 }
 
 /// The same for every other setting: no flag of `up` that is not about what is installed in the
-/// VM installs it again. (`--metrics-key` and `--host-shell` have steps of their own, on the host and for the
-/// agent only: `tests/rust/tests/metrics.rs`, `host_shell.rs`.)
+/// VM installs it again. (`--metrics-key` and `--host-shell` have steps of their own, on the
+/// host and for the agent only: `tests/rust/tests/metrics.rs`, `host_shell.rs`.)
 #[test]
 fn a_setting_of_the_host_never_installs_the_vm_again() {
     let system = dokploy();

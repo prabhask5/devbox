@@ -178,8 +178,9 @@ pub struct Gateway {
 pub struct Routing {
     /// What routes it.
     pub provider: RoutingProvider,
-    /// The Traefik dynamic file devbox owns.
-    pub file: String,
+    /// The Traefik dynamic file devbox owns: the one `up` found or was given.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub file: Option<String>,
     /// Traefik entrypoint for the routes.
     pub entrypoint: String,
     /// URL Traefik uses to reach the gateway.
@@ -664,7 +665,7 @@ const HOST: Kind = Kind::Table(&[
         "routing",
         Kind::Table(&[
             Field::or("provider", Kind::Enum(&["traefik-file", "none"]), D::Str("traefik-file")),
-            Field::or("file", string(&ABSPATH), D::Str("/etc/dokploy/traefik/dynamic/devbox.yml")),
+            Field::optional("file", string(&ABSPATH)),
             Field::or("entrypoint", string(&NONEMPTY), D::Str("websecure")),
             Field::or("service_url", string(&URL), D::Str("http://127.0.0.1:8080")),
             Field::optional("network", string(&NONEMPTY)),

@@ -453,8 +453,14 @@ fn the_computer_block_sends_the_agents_key_and_writes_both_hosts() {
     let (ok, said, err) = paste();
     assert!(ok, "{said}{err}");
     assert!(said.contains("Sent this computer's key: ssh-ed25519 AAAAagentFAKE\n"), "{said}");
-    assert!(said.contains("  the devbox: ssh://dev@devbox.example.com:22   (or: ssh devbox)"), "{said}");
-    assert!(said.contains("  this server: ssh://host@devbox.example.com:22   (or: ssh devbox-host)"), "{said}");
+    assert!(
+        said.contains("  the devbox: ssh://dev@devbox.example.com:22   (or: ssh devbox)"),
+        "{said}"
+    );
+    assert!(
+        said.contains("  this server: ssh://host@devbox.example.com:22   (or: ssh devbox-host)"),
+        "{said}"
+    );
     let logged = std::fs::read_to_string(&log).unwrap();
     assert!(logged.contains("{\"key\":\"ssh-ed25519 AAAAagentFAKE\"}\nhttps://code.example.com/__devbox/pair/FAKEtoken\n"), "{logged}");
     assert!(
@@ -533,6 +539,25 @@ fn the_computer_block_makes_a_key_when_there_is_none() {
     let config = std::fs::read_to_string(home.path().join(".ssh/config")).unwrap();
     assert!(config.contains("IdentityFile ") && config.contains("/.ssh/id_ed25519\n"), "{config}");
     assert!(!config.contains("Host devbox-host"), "{config}");
+}
+
+/// Pairing again a device whose key is let in already, under the same name and reaching the same,
+/// changes nothing and says so: no change is recorded, so no undo is offered that would take
+/// away a key that was there before.
+#[test]
+fn pairing_again_what_is_paired_already_changes_nothing_and_records_no_change() {
+    let system = set_up(true);
+    let list = "ssh-ed25519 AAAAphoneFAKEFAKE phone paired 2026-09-01\n";
+    system.put("/etc/devbox/authorized_keys", list);
+    gateway(&system, PHONE_KEY, &["dev"]);
+    let (code, out, err) = devbox(&system, &["pair", "--to", "devbox", "--device", "phone"]);
+    assert_eq!((code, err.as_str()), (ExitCode::SUCCESS, ""), "{out}");
+    assert!(
+        out.contains("This phone's key is already let in as phone (ED25519 SHA256:phoneFAKEFAKE), reaching the devbox (dev@): nothing changed."),
+        "{out}"
+    );
+    assert!(!out.contains("What changed in this run") && !out.contains("ssh keys remove"), "{out}");
+    assert_eq!(system.text("/etc/devbox/authorized_keys").unwrap(), list);
 }
 
 /// Pairing a device whose key is let in already keeps the key's name, and only changes where it
@@ -871,9 +896,9 @@ fn pasted_within(computer: &Computer, block: &str, limit: Duration) -> Option<(b
 /// Pasted while the devbox sleeps, the block still ends. A login without a terminal (`ssh -o
 /// BatchMode=yes devbox true`) is let in by the gateway and held without a byte until the
 /// devbox wakes for another reason, ssh's keep-alives answered all the while, so a block that
-/// tested its login that way would never end. The block ends in seconds: the gateway's word to a terminal that
-/// the devbox sleeps says that the key was let in, the server's own shell is tested as well,
-/// and no login is waited for longer than its limit.
+/// tested its login that way would never end. The block ends in seconds: the gateway's word to
+/// a terminal that the devbox sleeps says that the key was let in, the server's own shell is
+/// tested as well, and no login is waited for longer than its limit.
 #[test]
 fn the_computer_block_ends_at_once_when_the_devbox_sleeps() {
     let computer = Computer::new(false, "ssh-ed25519 AAAAagentFAKE me@laptop");
@@ -921,9 +946,10 @@ fn the_connect_block_ends_at_once_when_the_devbox_sleeps() {
 /// host. `IgnoreUnknown UseKeychain` inside each `Host` entry would break it for every host but
 /// `devbox` ("Bad configuration option: usekeychain"): ssh takes `IgnoreUnknown` only from an
 /// entry that matches the host, while an option it does not know is an error in every entry.
-/// So the line is the file's first, outside any `Host`, in marked lines of its own; the real ssh of this
-/// machine, which has no `UseKeychain` either, reads the file for both entries and for a host
-/// none of them matches. The undo takes the marked lines away and nothing of the user's.
+/// So the line is the file's first, outside any `Host`, in marked lines of its own; the real
+/// ssh of this machine, which has no `UseKeychain` either, reads the file for both entries and
+/// for a host none of them matches. The undo takes the marked lines away and nothing of the
+/// user's.
 #[test]
 fn the_real_ssh_reads_a_macs_config_for_every_host() {
     let computer = Computer::new(true, "ssh-ed25519 AAAAmacFAKE me@mac");

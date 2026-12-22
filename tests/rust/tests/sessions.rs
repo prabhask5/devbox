@@ -476,7 +476,7 @@ fn a_misbehaving_session_ends_removed_under_a_limit_or_in_drift() {
     put(&vm.home("scratch/notes.txt"), 70 * MIB);
     put(&vm.home(".cache/thing/blob"), 2 * MIB);
     // The test's home is in memory on small machines: a file over the drift's notice (64 MiB)
-    // stands in for the brief's 2 GB, which is the same path through the code.
+    // stands in for one of 2 GB, which is the same path through the code.
     put(&vm.home("big.bin"), 80 * MIB);
     // docker run, docker build and a named volume, all through its socket and so labelled.
     let label = format!("--filter label=devbox.session={ONE}");
@@ -576,9 +576,8 @@ fn a_misbehaving_session_ends_removed_under_a_limit_or_in_drift() {
     );
 }
 
-/// 6N of QA pass 6 (the user: "DELETE DELETE DELETE! … devbox is ephemeral"): drift was listed
-/// for ever ("drift is never removed by devbox; remove it, or keep it"), so cleaning up was the
-/// owner's chore. What was installed outside a session (a global npm, pip and cargo install, a
+/// The VM is ephemeral, and cleaning it up is never the user's chore: drift is not listed for
+/// ever. What was installed outside a session (a global npm, pip and cargo install, a
 /// crontab line, a container that does not run, a volume) stays while a terminal is open that
 /// could be using it, and goes at the next `devbox clean` with none open: each written down
 /// first, a change whose undo is `devbox undo <number>`, which brings it back and keeps it. A
@@ -753,7 +752,7 @@ fn drift_installed_outside_a_session_goes_with_no_terminal_open_and_stays_while_
     assert!(vm.calls().contains("docker volume create data\n"));
 }
 
-/// 6N, what must not go: `devbox up` runs the dotfiles' own install script with no terminal
+/// What must not go: `devbox up` runs the dotfiles' own install script with no terminal
 /// open, and what that installs globally is the user's setup. While the script runs
 /// (`drift-accept` says `running`) and once after (`done`), what is new in the lists is the
 /// baseline's and not drift; what was drift before stays drift, and goes.
@@ -814,7 +813,7 @@ fn what_the_dotfiles_install_script_installs_is_never_taken_for_drift() {
     assert!(modules.join("prettier").exists() && modules.join("eslint").exists(), "{out}");
 }
 
-/// 6N: the cleanup's timer has no `~/.cargo/bin` on its `PATH`. A thing whose own tool is not
+/// The cleanup's timer has no `~/.cargo/bin` on its `PATH`. A thing whose own tool is not
 /// to be found stays listed as drift and is said, which is no failed cleanup and no health
 /// problem; with rustup's cargo where a VM has it, it goes.
 #[test]
@@ -874,8 +873,8 @@ fn what_a_node_install_ships_with_itself_is_not_drift() {
     assert!(human.contains("(+0.1 GiB)") && !human.contains("0.0 GiB"), "{human}");
 }
 
-/// What npm leaves of a global install that stopped partway (an agent's upgrade, on the user's
-/// VM) is removed by cleanup, and is not drift; the packages next to it stay.
+/// What npm leaves of a global install that stopped partway (an agent's upgrade) is removed by
+/// cleanup, and is not drift; the packages next to it stay.
 #[test]
 fn npms_leftovers_are_removed_and_not_drift() {
     let vm = Vm::new();
@@ -998,8 +997,8 @@ fn only_worktrees_whose_work_is_elsewhere_are_offered_and_none_goes_without_aski
     assert!(sb.git(&repo, &["stash", "list"]).contains("stashed"));
 }
 
-/// Build output in `~/code` is held under a limit (on 2026-12-14 Rust's `target` folders filled
-/// the VM's 58 GB disk and nothing said so): what was built least recently goes first, never
+/// Build output in `~/code` is held under a limit (Rust's `target` folders alone can fill the
+/// VM's disk, with nothing saying so): what was built least recently goes first, never
 /// that of a repository a build runs in, and never a folder git tracks.
 #[test]
 fn build_output_is_held_under_its_limit_and_what_runs_keeps_its_own() {
@@ -1077,8 +1076,8 @@ fn seen_in(proc: &Path, child: &std::process::Child, comm: &str) {
 }
 
 /// A repository's build output is in use while a build runs in it, and not while something only
-/// stands there: a terminal left open in a repository (a bash at its prompt) kept 25 GiB of
-/// `target` from ever being pruned, until the disk was at 89% and the health a 503. What is not
+/// stands there: a terminal left open in a repository (a bash at its prompt) would keep its
+/// `target` from ever being pruned, until the disk is nearly full. What is not
 /// pruned is named, and the health's line for a nearly full disk ends with it.
 #[test]
 fn a_shell_standing_in_a_repository_does_not_hold_its_build_output_and_a_build_does() {

@@ -438,7 +438,7 @@ fn hooks_are_added_kept_removed_with_the_kit_and_never_doubled() {
     assert_eq!(settings["remoteControlAtStartup"], json!(true));
 }
 
-/// A dotfiles' install.sh may have registered `python3 '~/dotfiles/agents/hooks/tests-stay-in-ci.py'`
+/// An install.sh may have registered `python3 '~/dotfiles/agents/hooks/tests-stay-in-ci.py'`
 /// by hand. Taken for the user's own and kept, it would keep the kit's hook from being added;
 /// and once the dotfiles remove the file, `python3` on a missing file exits 2 and Claude Code
 /// refuses every Bash command. So the kit's takes its place as soon as the kit comes, and a hook

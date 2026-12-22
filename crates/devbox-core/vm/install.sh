@@ -168,6 +168,10 @@ for file in settings.json keybindings.json; do
   target=$home/.local/share/code-server/User/$file
   [ -e "$target" ] || [ ! -f "$bundle/code-server/$file" ] || give -m 644 "$bundle/code-server/$file" "$target"
 done
+# devbox's defaults are the machine's settings too, which lie under the user's own: a key the user
+# set wins, and a default the user's file does not have (the ports' notice at every load) holds.
+as_user mkdir -p "$home/.local/share/code-server/Machine"
+[ ! -f "$bundle/code-server/settings.json" ] || give -m 644 "$bundle/code-server/settings.json" "$home/.local/share/code-server/Machine/settings.json"
 systemctl enable --now "code-server@$DEVBOX_USER" >/dev/null 2>&1
 systemctl restart "code-server@$DEVBOX_USER"
 

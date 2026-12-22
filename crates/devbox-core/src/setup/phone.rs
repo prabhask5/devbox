@@ -162,9 +162,14 @@ pub fn render(report: &NtfyReport) -> String {
     );
     match &report.qr {
         Some(qr) => {
-            let _ = writeln!(out, "or scan this in the ntfy app, with its \"Subscribe to topic\" (not the phone's camera):\n\n{qr}");
+            let _ = writeln!(
+                out,
+                "or scan this in the ntfy app, with its \"Subscribe to topic\" (not the phone's camera):\n\n{qr}"
+            );
         }
-        None => out.push_str("(With qrencode installed, a QR code for the ntfy app is shown here.)\n"),
+        None => {
+            out.push_str("(With qrencode installed, a QR code for the ntfy app is shown here.)\n")
+        }
     }
     if report.server != "https://ntfy.sh" {
         let _ = writeln!(out, "In the app, use the server {} for it.", report.server);

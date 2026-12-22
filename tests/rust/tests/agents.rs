@@ -309,7 +309,7 @@ fn the_user_s_hook_is_registered_once_in_either_order_and_their_own_entries_stay
 fn the_machine_instructions_are_read_before_the_user_s_by_every_agent() {
     let home = Home::new();
     home.write("dotfiles/agents/AGENTS.md", "# How to work with me\n");
-    // Dotfiles that linked their file for Codex and opencode themselves, and a CLAUDE.md that names it.
+    // Dotfiles that linked their file for Codex and opencode, and a CLAUDE.md that names it.
     std::os::unix::fs::symlink(
         home.path("dotfiles/agents/AGENTS.md"),
         home.path(".codex/AGENTS.md"),

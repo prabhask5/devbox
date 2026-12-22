@@ -19,7 +19,6 @@ use crate::config;
 use crate::firewall::{self, Manager};
 use crate::incus::{Devices, Instance};
 
-const DOKPLOY_TRAEFIK: &str = "/etc/dokploy/traefik/dynamic";
 const DEFAULT_REPO: &str = "prabhask5/devbox";
 /// How the snapshots an earlier `up` took before changing an existing VM were named, before
 /// their time. devbox takes none: the next `up` deletes these.
@@ -107,17 +106,18 @@ fn firewall_manager(c: &Context, existing: Option<&Value>) -> Result<Arc<dyn Man
 /// Where the routes go: the file to write, or why there is none.
 fn routing_file(c: &Context, existing: Option<&Value>) -> Result<PathBuf, String> {
     let was = existing.and_then(|config| config["routing"]["file"].as_str().map(PathBuf::from));
-    let dokploy = Path::new(DOKPLOY_TRAEFIK);
-    let usual = c.system.exists(dokploy).then(|| dokploy.join("devbox.yml"));
-    match c.options.traefik_file.clone().or(was).or(usual) {
+    // Asked for, else the one before, else beside the files a running Traefik watches.
+    let found = || traefik::watched(c.system).map(|(dir, _)| dir.join("devbox.yml"));
+    match c.options.traefik_file.clone().or(was).or_else(found) {
         Some(file) if file.parent().is_some_and(|dir| c.system.exists(dir)) => Ok(file),
         Some(file) => Err(format!(
             "the directory of {} does not exist: --traefik-file must be a file in the directory Traefik watches for dynamic configuration.",
             file.display()
         )),
-        None => Err(format!(
-            "no Traefik found: {DOKPLOY_TRAEFIK} does not exist. Pass --traefik-file with a file in the directory your Traefik watches, or --routing none to route the hosts yourself."
-        )),
+        None => Err(
+            "no Traefik found: no running container of Traefik's image has a file provider with a directory on this server. Pass --traefik-file with a file in the directory your Traefik watches, or --routing none to route the hosts yourself."
+                .to_owned(),
+        ),
     }
 }
 
