@@ -43,7 +43,7 @@ A fake is only worth something if it answers like the real thing, so each is hel
 
 ## Real programs (`container/`)
 
-`scripts/ci.sh container` builds `container/vm/Dockerfile` (Ubuntu with OpenSSH and Rex, pinned by digest and by the `.deb`'s SHA-256) and runs the gateway in the test process in front of it, with the fake Incus pausing the container on a stop and unpausing it on a start. The host's OpenSSH client and, in a second container, the real Rex client (through `rex __internal dial-stdio` over `ssh devbox`) go through the gateway across wakes. It needs Docker and the network; without `DEVBOX_CONTAINER_TESTS` set (`go test ./...`) it skips.
+`scripts/ci.sh container` builds `container/vm/Dockerfile` (Ubuntu with OpenSSH and Rex, pinned by digest and by the `.deb`'s SHA-256) and runs the gateway in the test process in front of it, with the fake Incus pausing the container on a stop and unpausing it on a start. The host's OpenSSH client and, in a second container, the real Rex client (through `rex __internal dial-stdio` over `ssh devbox`) go through the gateway across wakes; one test puts the built `devbox` into the VM, and a shell in a Rex terminal draws the gateway's line and its prompt again across a wake. It needs Docker and the network; without `DEVBOX_CONTAINER_TESTS` set (`go test ./...`) it skips.
 
 ## End to end (`e2e/`)
 

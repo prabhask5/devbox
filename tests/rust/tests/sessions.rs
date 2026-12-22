@@ -1001,7 +1001,7 @@ fn only_worktrees_whose_work_is_elsewhere_are_offered_and_none_goes_without_aski
 
 /// Build output in `~/code` is held under a limit (on 2026-12-14 Rust's `target` folders filled
 /// the VM's 58 GB disk and nothing said so): what was built least recently goes first, never
-/// that of a repository a program runs in, and never a folder git tracks.
+/// that of a repository a build runs in, and never a folder git tracks.
 #[test]
 fn build_output_is_held_under_its_limit_and_what_runs_keeps_its_own() {
     let mut vm = Vm::new();
@@ -1022,10 +1022,12 @@ fn build_output_is_held_under_its_limit_and_what_runs_keeps_its_own() {
         .unwrap()
         .set_modified(past)
         .unwrap();
-    // A program (an agent, a shell, a server) runs in `busy`.
+    // An install runs in `busy`.
     let proc = vm.root("proc");
     std::fs::create_dir_all(proc.join("4242")).unwrap();
     std::os::unix::fs::symlink(&busy, proc.join("4242/cwd")).unwrap();
+    std::fs::write(proc.join("4242/comm"), "pnpm\n").unwrap();
+    std::fs::write(proc.join("4242/cmdline"), "pnpm\0install\0").unwrap();
     vm.sandbox.set_env("DEVBOX_PROC", &proc.display().to_string());
 
     let found = sessions::build_outputs(&vm.sandbox.system, &vm.home("code"));
@@ -1041,9 +1043,9 @@ fn build_output_is_held_under_its_limit_and_what_runs_keeps_its_own() {
     let report = sessions::clean(&vm.sandbox.system, &vm.options(false, limits));
     let builds = report.caps.iter().find(|c| c.name == "builds").unwrap();
     assert!(!old.join("target").exists(), "the least recent build went: {builds:?}");
-    assert!(busy.join("node_modules/pkg/index.js").exists(), "a program runs in it");
+    assert!(busy.join("node_modules/pkg/index.js").exists(), "an install runs in it");
     assert!(shipped.join("dist/app.js").exists());
-    assert_eq!(builds.skipped.as_deref(), Some("a program runs in busy"));
+    assert_eq!(builds.skipped.as_deref(), Some("pnpm install runs in busy"));
     assert_eq!(builds.items.len(), 1);
     assert!(builds.pruned >= 3 * MIB as u64, "{builds:?}");
     let text = report.human();
@@ -1051,6 +1053,97 @@ fn build_output_is_held_under_its_limit_and_what_runs_keeps_its_own() {
         text.contains(&format!("  removed {}", old.join("target").display()))
             && text.contains("the next build makes it again"),
         "{text}"
+    );
+}
+
+/// What the kernel says of a real process, put where the cleanup looks for processes: its name,
+/// its arguments, where it stands and what it runs.
+fn seen_in(proc: &Path, child: &std::process::Child, comm: &str) {
+    let real = PathBuf::from(format!("/proc/{}", child.id()));
+    let name = || std::fs::read_to_string(real.join("comm")).unwrap_or_default();
+    let began = std::time::Instant::now();
+    while name().trim() != comm {
+        assert!(began.elapsed() < Duration::from_secs(10), "{comm} never ran: {:?}", name());
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let dir = proc.join(child.id().to_string());
+    std::fs::create_dir_all(&dir).unwrap();
+    for file in ["comm", "cmdline"] {
+        std::fs::write(dir.join(file), std::fs::read(real.join(file)).unwrap()).unwrap();
+    }
+    for link in ["cwd", "exe"] {
+        std::os::unix::fs::symlink(std::fs::read_link(real.join(link)).unwrap(), dir.join(link))
+            .unwrap();
+    }
+}
+
+/// A repository's build output is in use while a build runs in it, and not while something only
+/// stands there: a terminal left open in a repository (a bash at its prompt) kept 25 GiB of
+/// `target` from ever being pruned, until the disk was at 89% and the health a 503. What is not
+/// pruned is named, and the health's line for a nearly full disk ends with it.
+#[test]
+fn a_shell_standing_in_a_repository_does_not_hold_its_build_output_and_a_build_does() {
+    const GIB: u64 = 1 << 30;
+    use std::process::{Command, Stdio};
+    let mut vm = Vm::new();
+    let standing = vm.sandbox.repository("standing");
+    let building = vm.sandbox.repository("building");
+    put(&standing.join("target/debug/big"), 3 * MIB);
+    put(&building.join("target/debug/big"), 2 * MIB);
+    let proc = vm.root("proc");
+    vm.sandbox.set_env("DEVBOX_PROC", &proc.display().to_string());
+    // A real bash at its prompt in one repository, with nothing to run.
+    let mut shell = Command::new("bash")
+        .args(["--norc", "--noprofile", "-i"])
+        .current_dir(&standing)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    seen_in(&proc, &shell, "bash");
+    // And `cargo build` in the other: a stand-in of that name, which waits.
+    let cargo = vm.root("tools/cargo");
+    std::fs::create_dir_all(cargo.parent().unwrap()).unwrap();
+    std::fs::write(&cargo, "#!/bin/sh\nread -r _\n").unwrap();
+    std::fs::set_permissions(&cargo, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    let mut build = devbox_tests::started(
+        Command::new(&cargo)
+            .arg("build")
+            .current_dir(&building)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null()),
+    );
+    seen_in(&proc, &build, "cargo");
+
+    let mut limits = settings();
+    limits.builds_gib = Some(0);
+    let report = sessions::clean(&vm.sandbox.system, &vm.options(false, limits));
+    let _ = (shell.kill(), build.kill());
+    let _ = (shell.wait(), build.wait());
+
+    let builds = report.caps.iter().find(|c| c.name == "builds").unwrap();
+    assert!(
+        !standing.join("target").exists(),
+        "a shell at its prompt held it: {builds:?} {:?}",
+        report.problems
+    );
+    assert!(building.join("target/debug/big").exists(), "pruned under a build: {builds:?}");
+    assert_eq!(builds.skipped.as_deref(), Some("cargo build runs in building"));
+    // The health says why the limit is not held, once the disk is nearly full.
+    let problem =
+        sessions::disk_problem_with(&vm.sandbox.system, &vm.sandbox.home(), 58 * GIB, 6 * GIB)
+            .unwrap();
+    assert!(
+        problem.starts_with(
+            "VM's disk is 90% full: 6.0 GiB free of 58.0 GiB; `devbox clean` in the VM shows what takes it; builds over its limit ("
+        ) && problem.ends_with(" of 0.0 GiB), not pruned: cargo build runs in building"),
+        "{problem}"
+    );
+    assert_eq!(
+        sessions::disk_problem_with(&vm.sandbox.system, &vm.sandbox.home(), 58 * GIB, 30 * GIB),
+        None
     );
 }
 

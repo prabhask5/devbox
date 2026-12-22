@@ -87,7 +87,7 @@ covers = ["tests/agents/live/*.sh"]
 # The gateway in front of the real OpenSSH server and the real Rex, in Docker (tests/container).
 [[stage]]
 name = "container"
-setup = ["go"]
+setup = ["go", "rust"]   # the built devbox goes into the VM's container
 run = "scripts/ci.sh container"
 covers = ["tests/container/*_test.go"]
 

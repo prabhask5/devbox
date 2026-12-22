@@ -760,6 +760,60 @@ fn an_agent_that_says_it_waits_waits_at_once_whatever_it_draws() {
     assert_eq!(found["programs"][0]["state"], "waiting", "{found}");
 }
 
+/// 8H of QA pass 8: a Claude Code just started in a Rex tab, with nobody typing, kept the VM
+/// awake for as long as it had no turn ("its terminal printed 2.5 KB in the last 2 min", for
+/// nine minutes at a steady 2.3 to 2.5 KB): with no word from its hooks it was judged by what its
+/// terminal printed, and it redraws by itself. Its session-start hook says it has had no turn
+/// yet: it waits, whatever it draws, and the VM sleeps. Once its hook says it works, it keeps
+/// the VM awake; and the same hook running again in the middle of that turn (a session being
+/// compacted) changes nothing.
+#[test]
+fn an_agent_that_has_had_no_turn_yet_waits_whatever_its_terminal_prints() {
+    let system = vm();
+    agent(&system, &[(1150, &["node", "mcp-server"], 3)], &[]);
+    wrote(&system, 1100, 0);
+    system.put("/proc/uptime", "3600.00 1.00\n");
+    hook(&system, "start");
+    // 2.5 KB every two minutes, over every look, for ten minutes.
+    let mut bytes = 0;
+    for at in (3630..=4200).step_by(30) {
+        bytes += 625;
+        wrote(&system, 1100, bytes);
+        let found = busy_at(&system, at);
+        assert_eq!(found["busy"], false, "at {at}: {found}");
+        let claude = &found["programs"][0];
+        assert_eq!(claude["state"], "waiting");
+        assert_eq!(claude["keeps_awake"], false);
+        assert_eq!(claude["why"], "Claude Code has had no turn yet");
+        assert_eq!(claude["quiet_secs"], at - 3600);
+    }
+    // Its first prompt: at work, and the VM stays awake.
+    system.put("/proc/uptime", "4210.00 1.00\n");
+    hook(&system, "working");
+    let found = busy_at(&system, 4220);
+    assert_eq!(found["busy"], true, "{found}");
+    assert_eq!(found["programs"][0]["state"], "working");
+    // The session is compacted in the middle of the turn, which runs the start hook again.
+    system.put("/proc/uptime", "4300.00 1.00\n");
+    hook(&system, "start");
+    let found = busy_at(&system, 4310);
+    assert_eq!(found["programs"][0]["state"], "working", "{found}");
+    assert_eq!(found["busy"], true);
+}
+
+/// A program an agent started before its first turn counts as itself while the agent waits.
+#[test]
+fn what_an_agent_with_no_turn_yet_started_still_keeps_the_vm_awake() {
+    let system = vm();
+    agent(&system, &[], &[(1160, &["vite"])]);
+    system.put("/proc/uptime", "3600.00 1.00\n");
+    hook(&system, "start");
+    let found = busy_at(&system, 3660);
+    assert_eq!(found["programs"][0]["state"], "waiting", "{found}");
+    assert_eq!(found["busy"], true, "{found}");
+    assert_eq!(found["reasons"][0]["comm"], "vite (started by claude)");
+}
+
 /// What a process has read and written, as `/proc/<pid>/io` says it.
 fn io(system: &FakeSystem, pid: u32, read: u64, written: u64) {
     system.put(
@@ -1992,16 +2046,21 @@ fn a_warnings_seconds_are_counted_down_by_the_gateways_wait() {
 /// 6Q of QA pass 6: the space bar in a Rex tab during the warning was counted only at the
 /// gateway's next byte count, 4 s before the sleep: Rex's connection has no pty at the gateway.
 /// So the VM says it: the warning is kept (`nudge --tell --warning`), a key in any terminal of
-/// the user since (its input time, which printing never moves) answers the gateway's wait at
-/// once, and `devbox busy` names the terminal and whose it is. Any other notice ends the warning.
+/// the user since (the input time of one where a shell waits at its prompt, which printing never
+/// moves) answers the gateway's wait at once, and `devbox busy` names the terminal and whose it
+/// is. Any other notice ends the warning.
 #[test]
 fn a_key_in_a_terminal_during_the_warning_pokes_the_gateway_and_is_named() {
     const NOW: u64 = 1_790_000_000;
     let system = vm();
     system.create_dir_all(Path::new(HOME), 0o755).unwrap();
     system.set_owner(Path::new(HOME), 1000, 1000).unwrap();
-    rex_shell(&system, 2, 1000, 1100);
-    for (pty, uid) in [("2", 1000), ("4", 1000), ("9", 0)] {
+    // A Rex terminal and another one, each with a shell at its prompt; and a third with a
+    // program in front of its shell.
+    rex_shell(&system, 2, 1000, 1000);
+    terminal(&system, 4, 1300, None);
+    terminal(&system, 5, 1400, Some((1450, "less")));
+    for (pty, uid) in [("2", 1000), ("4", 1000), ("5", 1000), ("9", 0)] {
         system.put(&format!("/dev/pts/{pty}"), "");
         system.set_owner(Path::new(&format!("/dev/pts/{pty}")), uid, 5).unwrap();
     }
@@ -2013,8 +2072,17 @@ fn a_key_in_a_terminal_during_the_warning_pokes_the_gateway_and_is_named() {
         system.program("stat", move |command| {
             let (rex, other) = *typed_at.lock().unwrap();
             assert_eq!(command.args[..2], ["-c", "%X %n"], "{command:?}");
-            assert_eq!(command.args[2..], ["/dev/pts/2", "/dev/pts/4"], "the user's terminals");
-            let stdout = format!("{rex} /dev/pts/2\n{other} /dev/pts/4\n").into_bytes();
+            assert_eq!(
+                command.args[2..],
+                ["/dev/pts/2", "/dev/pts/4", "/dev/pts/5"],
+                "the user's terminals"
+            );
+            // The third is read from all the time, and later than any: what a terminal answers
+            // its program and tells it by itself (8I of QA pass 8). No key is taken from an
+            // input time where no shell waits at its prompt.
+            let program = NOW + 3600;
+            let stdout = format!("{rex} /dev/pts/2\n{other} /dev/pts/4\n{program} /dev/pts/5\n")
+                .into_bytes();
             Some(devbox_core::system::Output { code: Some(0), stdout, ..Default::default() })
         });
     }

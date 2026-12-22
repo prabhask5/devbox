@@ -427,3 +427,84 @@ func TestTheRealRexClientThroughTheGatewayAcrossAWake(t *testing.T) {
 		t.Errorf("after another sleep: %q, %v (made %q)", out, err, id)
 	}
 }
+
+// devbox puts the built `devbox` into the VM, where `devbox up` installs it, and the line into
+// the user's ~/.bashrc that has every interactive shell draw the gateway's notices itself; and
+// stand-ins for sudo and the clock's setter, which a wake waits for (a container has one clock).
+func (e *env) devbox() {
+	e.t.Helper()
+	build := exec.Command("cargo", "build", "--quiet", "-p", "devbox-cli")
+	build.Dir = filepath.Join("..", "..")
+	if out, err := build.CombinedOutput(); err != nil {
+		e.t.Fatalf("building devbox: %v\n%s", err, out)
+	}
+	docker(e.t, "exec", "-u", "dev", e.vm, "mkdir", "-p", "/home/dev/.local/bin")
+	docker(e.t, "cp", filepath.Join("..", "..", "target", "debug", "devbox"), e.vm+":/home/dev/.local/bin/devbox")
+	docker(e.t, "exec", e.vm, "chown", "dev:dev", "/home/dev/.local/bin/devbox")
+	docker(e.t, "exec", e.vm, "sh", "-c", `printf '#!/bin/sh\n[ "$1" != -n ] || shift\nexec "$@"\n' > /usr/local/bin/sudo && printf '#!/bin/sh\n' > /usr/local/sbin/devbox-set-clock && chmod 755 /usr/local/bin/sudo /usr/local/sbin/devbox-set-clock`)
+	docker(e.t, "exec", "-u", "dev", e.vm, "sh", "-c", `printf '%s\n' 'PS1="dev\$ "' 'case $- in *i*) eval "$("$HOME/.local/bin/devbox" session env 2>/dev/null)" ;; esac # devbox: session' >> /home/dev/.bashrc`)
+}
+
+// shows is the end of what a Rex terminal shows, as the app would draw it: its rows, without
+// the empty ones under the cursor.
+func (e *env) shows(block string) []string {
+	out, err := e.rex("capture", "-b", block, "--trim")
+	if err != nil {
+		return []string{"rex capture: " + err.Error() + ": " + out}
+	}
+	return strings.Split(strings.TrimRight(out, "\n"), "\n")
+}
+
+// ARCHITECTURE.md § Sleep and wake, How the terminals are told: a shell in a Rex terminal with
+// a line half typed, across a sleep and a wake. After the wake it shows that the devbox is
+// awake again, and under it its prompt with what was typed, with no key pressed: the client is
+// attached and sizes its terminal again while the line is drawn.
+func TestARexShellShowsItsPromptAgainUnderTheAwakeLine(t *testing.T) {
+	e := start(t)
+	e.devbox()
+	e.rexClient()
+	out, err := e.rex("new", "--json")
+	if err != nil {
+		t.Fatalf("rex new: %q, %v", out, err)
+	}
+	var made struct {
+		Session string `json:"session_id"`
+		Windows []struct {
+			Blocks []string `json:"block_ids"`
+		} `json:"initial_windows"`
+	}
+	if err := json.Unmarshal([]byte(out), &made); err != nil || len(made.Windows) != 1 || len(made.Windows[0].Blocks) != 1 {
+		t.Fatalf("rex new: %q, %v", out, err)
+	}
+	block := made.Windows[0].Blocks[0]
+	last := func() string { rows := e.shows(block); return rows[len(rows)-1] }
+	// The app's size for its terminal, which it asks for whenever it attaches.
+	size := func() {
+		args := fmt.Sprintf(`{"session_id":%q,"block_id":%q,"args":{"columns":100,"rows":30}}`, made.Session, block)
+		if out, err := e.rex("api", "call", "-s", made.Session, "com.superlogical.terminal.resize", args); err != nil {
+			t.Errorf("the client's size: %q, %v", out, err)
+		}
+	}
+	size()
+	waitFor(t, "the shell's prompt", 20*time.Second, func() bool { return last() == "dev$" })
+	if out, err := e.rex("send", "-b", block, "echo hel"); err != nil {
+		t.Fatalf("rex send: %q, %v", out, err)
+	}
+	waitFor(t, "the typed line", 10*time.Second, func() bool { return last() == "dev$ echo hel" })
+
+	e.sleep()
+	e.wakeFromTerminal()
+	// The app is back the moment the devbox is, and sizes its terminal as it attaches.
+	size()
+	waitFor(t, "the awake line", 30*time.Second, func() bool {
+		return strings.Contains(strings.Join(e.shows(block), "\n"), "devbox is awake again")
+	})
+	time.Sleep(2 * time.Second) // everything a shell does for a line is done by now
+	rows := e.shows(block)
+	if len(rows) < 2 || !strings.Contains(rows[len(rows)-2], "devbox is awake again") || rows[len(rows)-1] != "dev$ echo hel" {
+		t.Errorf("after the wake the terminal ends with:\n%s\nwant the awake line, and under it the prompt with what was typed", strings.Join(rows[max(0, len(rows)-4):], "\n"))
+	}
+	if n := strings.Count(strings.Join(rows, "\n"), "devbox is awake again"); n != 1 {
+		t.Errorf("the awake line is there %d times", n)
+	}
+}

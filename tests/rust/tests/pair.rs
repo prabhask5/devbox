@@ -449,8 +449,9 @@ fn the_computer_block_sends_the_agents_key_and_writes_both_hosts() {
     let logged = std::fs::read_to_string(&log).unwrap();
     assert!(logged.contains("{\"key\":\"ssh-ed25519 AAAAagentFAKE\"}\nhttps://code.example.com/__devbox/pair/FAKEtoken\n"), "{logged}");
     assert!(
-        logged
-            .contains("ssh -o BatchMode=yes devbox true\nssh -o BatchMode=yes devbox-host true\n"),
+        logged.contains(
+            "ssh -tt -o BatchMode=yes devbox true\nssh -tt -o BatchMode=yes devbox-host true\n"
+        ),
         "{logged}"
     );
     let ssh = home.path().join(".ssh");
@@ -812,6 +813,99 @@ fn both_block() -> String {
         &pair::entries(&place, Reach::Both),
         "ssh-ed25519 AAAAFAKEGATEWAYHOSTKEY",
     )
+}
+
+/// `ssh` as the gateway answers for a sleeping devbox (`tests/go/gateway/openssh_test.go` holds
+/// the gateway to it with the real client): a login without a terminal is let in and held
+/// without a byte, for as long as the devbox sleeps; one with a terminal is told that it
+/// sleeps, and waits for a key; the server's own shell answers at once.
+const ASLEEP_SSH: &str = r#"case " $* " in *" -G "*) exit 0 ;; esac
+echo "ssh $*" >> "$(dirname "$0")/log"
+case " $* " in
+  *" devbox-host "*) exit 0 ;;
+  *" -tt "*) printf 'devbox is asleep. Press Enter to wake it, or close this.\r\n'; exec sleep 600 ;;
+  *) exec sleep 600 ;;
+esac"#;
+
+/// Pastes `block` on `computer` and gives it `limit` to end: whether it ended well and what
+/// it said, or nothing when it still ran (everything it started is stopped then).
+fn pasted_within(computer: &Computer, block: &str, limit: Duration) -> Option<(bool, String)> {
+    use std::os::unix::process::CommandExt;
+    let said = computer.bin.path().join("said");
+    let mut child = Command::new("sh")
+        .args(["-c", block])
+        .env_clear()
+        .env("HOME", computer.home.path())
+        .env("PATH", format!("{}:/usr/bin:/bin", computer.bin.path().display()))
+        .stdin(std::process::Stdio::null())
+        .stdout(std::fs::File::create(&said).unwrap())
+        .stderr(std::fs::File::options().append(true).open(&said).unwrap())
+        .process_group(0)
+        .spawn()
+        .unwrap();
+    let began = std::time::Instant::now();
+    let status = loop {
+        if let Some(status) = child.try_wait().unwrap() {
+            break Some(status);
+        }
+        if began.elapsed() > limit {
+            break None;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    };
+    // What it left waiting, a login among it.
+    let _ = Command::new("kill").args(["-KILL", "--", &format!("-{}", child.id())]).status();
+    let _ = child.wait();
+    status.map(|status| (status.success(), std::fs::read_to_string(&said).unwrap()))
+}
+
+/// 8K of QA pass 8: pasted while the devbox slept, the block never ended. Its login test was
+/// `ssh -o BatchMode=yes devbox true`, a login without a terminal, which the gateway lets in
+/// and holds without a byte until the devbox wakes for another reason, answering ssh's
+/// keep-alives all the while. The block ends in seconds: the gateway's word to a terminal that
+/// the devbox sleeps says that the key was let in, the server's own shell is tested as well,
+/// and no login is waited for longer than its limit.
+#[test]
+fn the_computer_block_ends_at_once_when_the_devbox_sleeps() {
+    let computer = Computer::new(false, "ssh-ed25519 AAAAagentFAKE me@laptop");
+    computer.fake("ssh", ASLEEP_SSH);
+    let began = std::time::Instant::now();
+    let (ok, said) = pasted_within(&computer, &both_block(), Duration::from_secs(40))
+        .expect("the block still waits for a login to the sleeping devbox");
+    assert!(ok, "{said}");
+    assert!(began.elapsed() < Duration::from_secs(10), "{:?}: {said}", began.elapsed());
+    assert!(
+        said.contains(
+            "Done. The devbox is asleep: `ssh devbox` wakes it.\nIn Rex on this computer (SSH agent: System), add a server for each:\n  the devbox: Host devbox.example.com  Port 22  User dev"
+        ),
+        "{said}"
+    );
+    assert!(!said.contains("does not log in"), "{said}");
+    // Each entry was logged in with, once: the devbox's on a terminal, and the server's.
+    let logins: Vec<String> =
+        computer.log().lines().filter(|line| line.ends_with(" true")).map(str::to_owned).collect();
+    assert_eq!(
+        logins,
+        ["ssh -tt -o BatchMode=yes devbox true", "ssh -tt -o BatchMode=yes devbox-host true"]
+    );
+}
+
+/// `devbox ssh connect`'s block tests its login the same way.
+#[test]
+fn the_connect_block_ends_at_once_when_the_devbox_sleeps() {
+    let computer = Computer::new(false, "");
+    computer.fake("ssh", ASLEEP_SSH);
+    let connect = devbox_core::setup::ssh::connect_block(
+        "devbox",
+        "devbox.example.com",
+        22,
+        "dev",
+        "ssh-ed25519 AAAAFAKEGATEWAYHOSTKEY",
+    );
+    let (ok, said) = pasted_within(&computer, &connect, Duration::from_secs(40))
+        .expect("the block still waits for a login to the sleeping devbox");
+    assert!(ok, "{said}");
+    assert_eq!(said, "ok. The devbox is asleep: `ssh devbox` wakes it.\n");
 }
 
 /// 6I of QA pass 6: on a Mac with Homebrew's OpenSSH the block broke ssh for every host but

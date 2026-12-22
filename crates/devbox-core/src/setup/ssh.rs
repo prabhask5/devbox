@@ -1160,8 +1160,9 @@ pub fn connect_block(name: &str, host: &str, port: u16, user: &str, host_key: &s
          \x20 if [ -s ~/.ssh/config ] && [ ! -e ~/.ssh/config.before-devbox ] && ! grep -q '^# >>> devbox ' ~/.ssh/config; then cp -p ~/.ssh/config ~/.ssh/config.before-devbox; fi\n\
          \x20 cat ~/.ssh/config.devbox-new > ~/.ssh/config && rm ~/.ssh/config.devbox-new\n\
          fi\n\
-         if said=$(ssh -o BatchMode=yes {name} true 2>&1 </dev/null); then\n\
-         \x20 echo ok\n\
+         {LOGIN}\
+         if devbox_login {name}; then\n\
+         \x20 if [ -n \"$devbox_asleep\" ]; then echo 'ok. The devbox is asleep: `ssh {name}` wakes it.'; else echo ok; fi\n\
          else\n\
          \x20 printf 'ssh {name} did not work: %s\\n' \"$said\" >&2\n\
          \x20 case $said in *'Permission denied'*) if ! ssh-add -L >/dev/null 2>&1 && ! ls ~/.ssh/id_* >/dev/null 2>&1; then echo 'The agent has no key for this: put the key back in the agent (on a Mac, /usr/bin/ssh-add --apple-use-keychain with its file), then paste this block again.' >&2; else echo 'This computer'\"'\"'s key is not let in yet: on the server, run `devbox ssh keys add -` and paste the line of ~/.ssh/id_ed25519.pub.' >&2; fi ;; esac\n\
@@ -1170,6 +1171,11 @@ pub fn connect_block(name: &str, host: &str, port: u16, user: &str, host_key: &s
          DEVBOX\n"
     )
 }
+
+/// The login test of the blocks a computer pastes ([`connect_block`] and pairing's): a shell
+/// function, `devbox_login <alias>`, that never waits on a sleeping devbox (8K of QA pass 8).
+/// `tests/go/gateway/openssh_test.go` runs it with the real client against the gateway.
+pub(crate) const LOGIN: &str = include_str!("login.sh");
 
 /// The block that undoes [`connect_block`] on the computer (4U of QA pass 4: the undo was steps
 /// to do by hand): it takes the `Host <name>` block out of `~/.ssh/config` and deletes

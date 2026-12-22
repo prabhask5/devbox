@@ -7,12 +7,13 @@ if [ -n "${BASH_VERSION-}" ] && [ -t 0 ] && [ "${TERM_PROGRAM-}" != vscode ] &&
   { [ "${BASH_VERSINFO[0]}" -gt 4 ] || { [ "${BASH_VERSINFO[0]}" -eq 4 ] && [ "${BASH_VERSINFO[1]}" -ge 4 ]; }; }; then
   case $- in *i*)
     __devbox_seq='' __devbox_sub='' __devbox_state='' __devbox_hs='' __devbox_rows='' __devbox_width=0 __devbox_at=0
+    __devbox_owed='' __devbox_asked=0
 
     # Before every prompt: the shell is at its prompt from here, and a line drawn over the
     # prompt before is no longer just over this one.
     __devbox_prompt() {
       local kept=$?
-      __devbox_at=1 __devbox_rows=''
+      __devbox_at=1 __devbox_rows='' __devbox_owed=''
       if [ -n "$__devbox_hs" ]; then
         bind "set horizontal-scroll-mode $__devbox_hs" 2>/dev/null
         __devbox_hs='' __devbox_state=''
@@ -41,13 +42,13 @@ if [ -n "${BASH_VERSION-}" ] && [ -t 0 ] && [ "${TERM_PROGRAM-}" != vscode ] &&
 
     # Has readline draw the prompt and what is typed again, where the cursor is: it does that
     # when the window's size changes, so `devbox session redraw` makes it one row taller and,
-    # once this shell has answered that, as it was.
+    # once this shell has answered that readline took it for that, as it was.
     __devbox_redraw() {
       : "$("$__devbox_bin" session redraw "$$" >/dev/null 2>&1 &)"
     }
 
     __devbox_notice() {
-      local kept=$? seq sub kind expires width text end now cols rows again=''
+      local kept=$? seq sub kind expires width text end now cols rows
       if [ "$__devbox_at" = 1 ] && [ -r "$__devbox_dir/notice" ] &&
         { IFS=$'\t' read -r seq sub kind expires width && IFS= read -r text && IFS= read -r end; } \
           <"$__devbox_dir/notice" 2>/dev/null && [ "$end" = end ]; then
@@ -71,7 +72,7 @@ if [ -n "${BASH_VERSION-}" ] && [ -t 0 ] && [ "${TERM_PROGRAM-}" != vscode ] &&
             fi
           fi
         elif [ "$__devbox_state" = prep ]; then
-          __devbox_state=draw again=coming
+          __devbox_state=draw
         elif [ "$__devbox_state" = drawn ] && [ "$sub" != "$__devbox_sub" ] &&
           [ -n "$__devbox_hs" ] && [ -n "$__devbox_rows" ]; then
           __devbox_state=tick
@@ -87,7 +88,8 @@ if [ -n "${BASH_VERSION-}" ] && [ -t 0 ] && [ "${TERM_PROGRAM-}" != vscode ] &&
           else
             [ -z "$__devbox_rows" ] || printf '\033[%dA' "$__devbox_rows"
             printf '\r\033[J\033[1m%s\033[0m\r\n' "$text"
-            [ -n "$again" ] || again=wanted
+            # The prompt is gone from here, until readline draws for a window of another size.
+            __devbox_owed="${LINES-} ${COLUMNS-}" __devbox_asked=0
           fi
           __devbox_rows=$rows __devbox_width=$width __devbox_sub=$sub __devbox_state=drawn
           printf '%s %s\n' "$__devbox_start" "$seq" 2>/dev/null >"$__devbox_dir/shells/$$"
@@ -95,12 +97,24 @@ if [ -n "${BASH_VERSION-}" ] && [ -t 0 ] && [ "${TERM_PROGRAM-}" != vscode ] &&
             bind "set horizontal-scroll-mode $__devbox_hs" 2>/dev/null
             __devbox_hs=''
           fi
-          [ "$again" != wanted ] || __devbox_redraw
           ;;
         esac
       fi
-      # Answers `devbox session redraw`: readline drew before this ran.
-      [ ! -s "$__devbox_dir/shells/$$.redraw" ] || : 2>/dev/null >"$__devbox_dir/shells/$$.redraw"
+      # The prompt under a line: readline drew it again once it took the window for another
+      # size than when the line was drawn (it draws for nothing else, and this runs after it).
+      # Until then, whenever this runs and no redraw is under way, one is asked for: after the
+      # line, and again when the terminal's client next sets its size.
+      if [ -n "$__devbox_owed" ]; then
+        if [ "${LINES-} ${COLUMNS-}" != "$__devbox_owed" ]; then
+          __devbox_owed=''
+        elif [ ! -e "$__devbox_dir/shells/$$.redraw" ] && [ "$__devbox_asked" -lt 3 ]; then
+          __devbox_asked=$((__devbox_asked + 1))
+          __devbox_redraw
+        fi
+      fi
+      # Answers `devbox session redraw`: the rows readline takes the window to have.
+      [ ! -e "$__devbox_dir/shells/$$.redraw" ] ||
+        printf '%s\n' "${LINES-}" 2>/dev/null >"$__devbox_dir/shells/$$.redraw"
       return "$kept"
     }
 

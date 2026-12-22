@@ -162,10 +162,33 @@ struct Terminal {
     home: PathBuf,
     script: Child,
     shown: PathBuf,
+    /// Held for as long as the terminal is open, unless its test has the machine to itself.
+    _beside: Option<std::sync::RwLockReadGuard<'static, ()>>,
 }
+
+/// The gateway's wait hears typing in every terminal of the machine, the other tests' too:
+/// the test of what is typing has the machine's terminals to itself ([`Terminal::alone`]),
+/// and every other test's terminal is open beside the others'.
+static TERMINALS: std::sync::RwLock<()> = std::sync::RwLock::new(());
 
 impl Terminal {
     fn open(home: &Path, environment: &[(&str, &str)]) -> Self {
+        let beside = TERMINALS.read().unwrap_or_else(std::sync::PoisonError::into_inner);
+        Self::opened(home, environment, Some(beside))
+    }
+
+    /// A terminal with no other test's open beside it, for as long as what it returns with it
+    /// is kept.
+    fn alone(home: &Path) -> (Self, std::sync::RwLockWriteGuard<'static, ()>) {
+        let alone = TERMINALS.write().unwrap_or_else(std::sync::PoisonError::into_inner);
+        (Self::opened(home, &[], None), alone)
+    }
+
+    fn opened(
+        home: &Path,
+        environment: &[(&str, &str)],
+        beside: Option<std::sync::RwLockReadGuard<'static, ()>>,
+    ) -> Self {
         let shown = home.join("shown");
         let script = Command::new("script")
             .args(["-qfc", "exec bash --noprofile -i"])
@@ -180,7 +203,7 @@ impl Terminal {
             .stderr(Stdio::null())
             .spawn()
             .expect("util-linux's script makes the pseudo-terminal");
-        let terminal = Self { home: home.to_owned(), script, shown };
+        let terminal = Self { home: home.to_owned(), script, shown, _beside: beside };
         terminal.until("the shell's first prompt", |bytes| contains(bytes, "dev$ "));
         terminal
     }
@@ -363,6 +386,110 @@ fn after_the_wake_the_shell_draws_that_it_is_awake_again_once_with_its_prompt() 
     assert_eq!(count(&terminal.bytes(), "devbox is awake again"), 1, "drawn once");
 }
 
+/// Runs `command` and waits for it; its standard output, trimmed.
+fn ran(command: &str, args: &[&str]) -> String {
+    let done = Command::new(command).args(args).output().expect(command);
+    assert!(done.status.success(), "{command} {args:?}: {done:?}");
+    String::from_utf8_lossy(&done.stdout).trim().to_owned()
+}
+
+/// A shell with `echo hel` half typed is told that the devbox is awake again, and is held
+/// (stopped) from the moment it has seen the notice until `meanwhile` has run, which gets the
+/// terminal's device: what a shell does not get to do in the first moment after a wake. The
+/// redraw it asked for begins a little late, so that it runs while the shell is held. Then
+/// the terminal shows the line, and under it the prompt with what was typed, no key pressed.
+fn held_while_told(name: &str, meanwhile: impl FnOnce(&str, &Path)) {
+    let home = home(name);
+    // A devbox whose redraw says when it begins, and begins a little later.
+    let began = home.join("redraw-began");
+    std::fs::remove_file(home.join(".local/bin/devbox")).unwrap();
+    std::fs::write(
+        home.join(".local/bin/devbox"),
+        format!(
+            "#!/bin/sh\nif [ \"$1 $2\" = 'session redraw' ]; then : >'{}'; sleep 0.4; fi\nexec '{}' \"$@\"\n",
+            began.display(),
+            devbox_tests::binary().display()
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(
+        home.join(".local/bin/devbox"),
+        std::os::unix::fs::PermissionsExt::from_mode(0o755),
+    )
+    .unwrap();
+    let mut terminal = Terminal::open(&home, &[]);
+    let shells = home.join(".local/state/devbox/shells");
+    let shell = std::fs::read_dir(&shells)
+        .unwrap()
+        .filter_map(|entry| entry.ok()?.file_name().into_string().ok())
+        .find(|name| name.parse::<u32>().is_ok())
+        .expect("the shell wrote itself down");
+    let pts = std::fs::read_link(format!("/proc/{shell}/fd/0")).unwrap();
+    let pts = pts.to_str().unwrap();
+    // The client's size for its terminal.
+    ran("stty", &["-F", pts, "rows", "24", "cols", "80"]);
+    terminal.keys("echo hel");
+    terminal.shows("what is half typed", &["dev$ echo hel"]);
+
+    let script = terminal.script.id().to_string();
+    std::thread::scope(|scope| {
+        let told = scope.spawn(|| terminal.tell(AWAKE, false));
+        let waited = Instant::now();
+        while !began.exists() {
+            assert!(waited.elapsed() < Duration::from_secs(10), "the shell asked for no redraw");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        // The shell has seen the notice, and is held from here.
+        std::thread::sleep(Duration::from_millis(100));
+        ran("kill", &["-STOP", &shell]);
+        meanwhile(pts, &shells.join(format!("{shell}.redraw")));
+        // (`script` stops with the shell it runs, and goes on with it.)
+        ran("kill", &["-CONT", &shell, &script]);
+        told.join().unwrap();
+    });
+    terminal.shows("awake again, and the prompt under it", &[AWAKE, "dev$ echo hel"]);
+    let waited = Instant::now();
+    while ran("stty", &["-F", pts, "size"]) != "24 80" {
+        assert!(waited.elapsed() < Duration::from_secs(10), "the client's size is not put back");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert_eq!(count(&terminal.bytes(), "devbox is awake again"), 1, "drawn once");
+}
+
+/// After a wake the terminal's client attaches again and sets its terminal's size, as Rex does
+/// for the size the app always had, while the shell draws that it is awake again: the size
+/// lands between the redraw's own change of it and the shell's look at the window, which is
+/// then as it always was, so that readline draws nothing. The prompt comes back all the same.
+#[test]
+fn the_prompt_comes_back_under_the_awake_line_when_the_client_sizes_its_terminal_meanwhile() {
+    held_while_told("sized", |pts, _| {
+        let waited = Instant::now();
+        while ran("stty", &["-F", pts, "size"]) != "25 80" {
+            assert!(waited.elapsed() < Duration::from_secs(10), "the redraw changed no size");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        // The client attaches: its terminal has the size it always had.
+        ran("stty", &["-F", pts, "rows", "24", "cols", "80"]);
+    });
+}
+
+/// A shell that does not get to run for as long as the redraw tries: the redraw gives up, and
+/// the shell, which then draws the line over its prompt, asks for it again by itself.
+#[test]
+fn the_prompt_comes_back_under_the_awake_line_when_the_shell_was_held_past_the_redraw() {
+    held_while_told("late", |_, redraw| {
+        let waited = Instant::now();
+        while !redraw.exists() {
+            assert!(waited.elapsed() < Duration::from_secs(10), "the redraw did not begin");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        while redraw.exists() {
+            assert!(waited.elapsed() < Duration::from_secs(10), "the redraw did not give up");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    });
+}
+
 /// Nothing at all is written under a full-screen program: here `less`, in front of a shell
 /// that would draw. Not the warning, not its countdown, not what follows it.
 #[test]
@@ -400,4 +527,135 @@ fn a_shell_of_the_editors_terminal_receives_no_byte() {
     std::thread::sleep(Duration::from_millis(300));
     let after = terminal.bytes();
     assert_eq!(String::from_utf8_lossy(&after[before.len()..]), "", "bytes in the editor's shell");
+}
+
+/// 8I of QA pass 8: "kept awake: typing in a Rex terminal (pts/9)", with nobody typing, under a
+/// Claude Code that waited: a terminal's input time moves for everything its program reads,
+/// what the terminal answers by itself included, and the kernel moves it once in eight seconds,
+/// so it cannot tell a key from an answer. Here a program in front of a real terminal asks for
+/// the cursor's position every second, and the test, as the terminal, answers each time: that is
+/// never typing, however long. One report that the window lost the focus is not either. Someone
+/// typing is: the second key answers the gateway's wait at once, and names the terminal.
+/// (Someone typing in a terminal of their own while this runs on their machine is a key too;
+/// the other tests' terminals are closed while it runs.)
+#[test]
+#[allow(clippy::too_many_lines)] // one terminal's story, read top to bottom
+fn what_a_terminal_answers_its_program_is_no_typing_and_keys_are() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::{Arc, Mutex};
+    let (mut terminal, _alone) = Terminal::alone(&home("answers"));
+    terminal.keys("tty\n");
+    let shown = terminal.until("the terminal's name", |bytes| contains(bytes, "/dev/pts/"));
+    let shown = String::from_utf8_lossy(&shown).into_owned();
+    let pts: String = shown
+        .split("/dev/")
+        .nth(1)
+        .unwrap()
+        .chars()
+        .take_while(|c| c.is_ascii_alphanumeric() || *c == '/')
+        .collect();
+    // The program: in raw mode, it asks, and reads whatever comes, a byte at a time.
+    std::fs::write(
+        terminal.home.join("ask.sh"),
+        "stty raw -echo\nprintf 'asking\\r\\n'\nwhile :; do\n  printf '\\033[6n'\n  for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16; do IFS= read -r -s -n 1 -t 0.1 _; done\ndone\n",
+    )
+    .unwrap();
+    terminal.keys("bash ~/ask.sh\n");
+    terminal.until("the program in front", |bytes| contains(bytes, "asking"));
+
+    // The terminal: every question is answered at once, as a terminal does by itself.
+    let stdin = Arc::new(Mutex::new(terminal.script.stdin.take().unwrap()));
+    let asked = Arc::new(Mutex::new((0_usize, Instant::now())));
+    let over = Arc::new(AtomicBool::new(false));
+    let answering = {
+        let (stdin, asked, over) = (Arc::clone(&stdin), Arc::clone(&asked), Arc::clone(&over));
+        let shown = terminal.shown.clone();
+        std::thread::spawn(move || {
+            while !over.load(Ordering::SeqCst) {
+                let questions = count(&std::fs::read(&shown).unwrap_or_default(), "\x1b[6n");
+                let answered = asked.lock().unwrap().0;
+                if questions > answered {
+                    let mut stdin = stdin.lock().unwrap();
+                    for _ in answered..questions {
+                        let _ = stdin.write_all(b"\x1b[12;40R");
+                    }
+                    let _ = stdin.flush();
+                    *asked.lock().unwrap() = (questions, Instant::now());
+                }
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        })
+    };
+    // Writes `keys` between two questions: well after one was answered, well before the next.
+    let between = |keys: &[u8]| {
+        let before = asked.lock().unwrap().0;
+        let began = Instant::now();
+        while asked.lock().unwrap().0 == before {
+            assert!(began.elapsed() < Duration::from_secs(10), "the program stopped asking");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        std::thread::sleep(Duration::from_millis(350));
+        let mut stdin = stdin.lock().unwrap();
+        stdin.write_all(keys).unwrap();
+        stdin.flush().unwrap();
+    };
+    let wait = |seconds: &str| {
+        Command::new(devbox_tests::binary())
+            .args(["nudge", "--wait", seconds])
+            .env_clear()
+            .env("HOME", &terminal.home)
+            .env("PATH", std::env::var("PATH").unwrap_or_default())
+            .env("DEVBOX_NO_SUDO", "1")
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .expect("the built devbox starts")
+    };
+    let ended = |child: &mut Child, within: Duration| {
+        let began = Instant::now();
+        while began.elapsed() < within {
+            if child.try_wait().unwrap().is_some() {
+                return true;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        false
+    };
+
+    // No shell is at its prompt here: nothing draws the warning.
+    assert_eq!(terminal.tell(WARNING, true), "{\"told\":0,\"v\":1}\n");
+    // Nine seconds of questions and answers, which is past the kernel's eight: no key.
+    let quiet = terminal.devbox(&["nudge", "--wait", "9"], "");
+    let answered = asked.lock().unwrap().0;
+
+    // The window loses the focus, and the terminal says so: one report, and no typing.
+    let mut waiting = wait("20");
+    std::thread::sleep(Duration::from_millis(500));
+    between(b"\x1b[O");
+    let after_focus = ended(&mut waiting, Duration::from_millis(2500));
+    let _ = waiting.kill();
+    let _ = waiting.wait();
+
+    // Someone types: two keys.
+    let mut waiting = wait("20");
+    std::thread::sleep(Duration::from_millis(500));
+    between(b"k");
+    between(b"j");
+    let typed = Instant::now();
+    let after_keys = ended(&mut waiting, Duration::from_secs(3));
+    let took = typed.elapsed();
+    let _ = waiting.kill();
+    let nudged = String::from_utf8_lossy(&waiting.wait_with_output().unwrap().stdout).into_owned();
+    let kept = std::fs::read_to_string(terminal.home.join(".local/state/devbox/warned"));
+    over.store(true, Ordering::SeqCst);
+    answering.join().unwrap();
+
+    assert_eq!(quiet, "quiet\n", "what the terminal answered was taken for a key");
+    assert!(answered >= 8, "the program asked and was answered: {answered} times");
+    assert!(!after_focus, "one report of the focus was taken for typing");
+    assert!(after_keys && nudged.starts_with("nudged "), "typing did not answer: {nudged:?}");
+    assert!(took < Duration::from_secs(1), "not at once: {took:?}");
+    let kept = kept.expect("the warning is kept");
+    assert_eq!(kept.trim().rsplit('\t').next().unwrap(), pts, "{kept:?}");
 }

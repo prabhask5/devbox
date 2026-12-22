@@ -8,7 +8,7 @@
 //! notice down ([`FILE`]) and sends each shell that is in front of its terminal `SIGWINCH`: the
 //! one signal whose trap bash runs while it waits for a key. The shell draws the line over its
 //! prompt, has readline draw the prompt and what is typed again under it
-//! (`devbox session redraw`), and says that it drew. A terminal without such a shell in front
+//! (`devbox session redraw`, until readline has), and says that it drew. A terminal without such a shell in front
 //! (an agent, an editor, a pager, a build, the editor's own terminals) gets nothing at all.
 
 use std::io::Write;
@@ -44,6 +44,8 @@ const DRAWN_LOOK: Duration = Duration::from_millis(20);
 const AGAIN_AFTER: Duration = Duration::from_millis(200);
 /// How long `devbox session redraw` waits for the shell to answer.
 const REDRAW_WAIT: Duration = Duration::from_millis(500);
+/// How often it changes the window's size until readline has taken it.
+const REDRAW_TRIES: u32 = 3;
 
 /// What `devbox session env` prints for every shell: where the notice is and which devbox
 /// draws the prompt again, then the hook.
@@ -206,42 +208,78 @@ pub fn tick(system: &dyn System, state_dir: &Path, proc: &Path) {
 }
 
 /// `devbox session redraw <shell>`: has the shell that called it draw its prompt, and what is
-/// typed at it, again where the cursor is. Readline does that when the size of its window
-/// changes, and for nothing else a program can do from outside it, so the terminal is made one
-/// row taller and, as soon as the shell answers that it saw that (it empties the file this
-/// writes), as it was. A size someone else set meanwhile is left alone. On the terminal this
-/// was started on only: never a `System`'s.
+/// typed at it, again where the cursor is. Readline does that when it takes its window for
+/// another size, and for nothing else a program can do from outside it, so the terminal is made
+/// one row taller and, once the shell has answered that readline took it for that (its trap
+/// writes the rows readline counts into the file this makes), as it was: readline draws for
+/// each. That a trap ran says nothing: it runs for every signal, whoever sent it, and two
+/// changes of the size that the shell looks at once are none. So when the terminal's client
+/// set the size meanwhile (Rex sets it whenever the app asks, also for the size it has), or
+/// the shell did not answer in time, it is done again, [`REDRAW_TRIES`] times at most. A size
+/// someone else set is left alone. On the terminal this was started on only: never a
+/// `System`'s.
 pub fn redraw(state_dir: &Path, shell: u32) -> ExitCode {
-    use rustix::termios::{tcgetwinsize, tcsetwinsize};
+    use rustix::termios::{Winsize, tcgetwinsize, tcsetwinsize};
     let Ok(terminal) = std::fs::OpenOptions::new().read(true).write(true).open("/dev/tty") else {
         return ExitCode::SUCCESS;
     };
     let asked = state_dir.join(SHELLS).join(format!("{shell}.redraw"));
     let look = Duration::from_millis(2);
-    // One at a time: two would each take the other's size for the terminal's own.
+    // One at a time: two would each take the other's size for the terminal's own. The file is
+    // the turn; one that nothing has written for longer than a redraw waits is nobody's.
     let began = std::time::Instant::now();
-    while asked.exists() && began.elapsed() < 2 * REDRAW_WAIT {
+    let mut turn = std::fs::OpenOptions::new();
+    turn.write(true).create_new(true);
+    while turn.open(&asked).is_err() {
+        let left = std::fs::metadata(&asked)
+            .and_then(|file| file.modified())
+            .is_ok_and(|at| at.elapsed().is_ok_and(|age| age > 3 * REDRAW_WAIT));
+        if left {
+            let _ = std::fs::remove_file(&asked);
+        }
+        if began.elapsed() > 2 * REDRAW_TRIES * REDRAW_WAIT + REDRAW_WAIT {
+            return ExitCode::SUCCESS;
+        }
         std::thread::sleep(look);
     }
-    let Ok(size) = tcgetwinsize(&terminal) else { return ExitCode::SUCCESS };
-    let mut taller = size;
-    taller.ws_row = if size.ws_row == u16::MAX { size.ws_row - 1 } else { size.ws_row + 1 };
-    if std::fs::write(&asked, "asked\n").is_err() || tcsetwinsize(&terminal, taller).is_err() {
-        let _ = std::fs::remove_file(&asked);
-        return ExitCode::SUCCESS;
-    }
-    let began = std::time::Instant::now();
-    while std::fs::metadata(&asked).is_ok_and(|file| file.len() > 0)
-        && began.elapsed() < REDRAW_WAIT
-    {
-        std::thread::sleep(look);
-    }
-    let same = |now: rustix::termios::Winsize| {
-        (now.ws_row, now.ws_col, now.ws_xpixel, now.ws_ypixel)
-            == (taller.ws_row, taller.ws_col, taller.ws_xpixel, taller.ws_ypixel)
+    let same = |one: Winsize, other: Winsize| {
+        (one.ws_row, one.ws_col, one.ws_xpixel, one.ws_ypixel)
+            == (other.ws_row, other.ws_col, other.ws_xpixel, other.ws_ypixel)
     };
-    if tcgetwinsize(&terminal).is_ok_and(same) {
-        let _ = tcsetwinsize(&terminal, size);
+    // The rows the shell answered with; none for a shell whose hook is an older devbox's,
+    // which empties the file.
+    let answer = || {
+        std::fs::read_to_string(&asked)
+            .ok()
+            .filter(|said| said != "asked\n")
+            .map(|said| said.trim().parse::<u16>().ok())
+    };
+    for _ in 0..REDRAW_TRIES {
+        let Ok(size) = tcgetwinsize(&terminal) else { break };
+        let mut taller = size;
+        taller.ws_row = if size.ws_row == u16::MAX { size.ws_row - 1 } else { size.ws_row + 1 };
+        if std::fs::write(&asked, "asked\n").is_err() || tcsetwinsize(&terminal, taller).is_err() {
+            break;
+        }
+        let began = std::time::Instant::now();
+        let mut seen = false;
+        let mut ours = true;
+        while !seen && ours && began.elapsed() < REDRAW_WAIT {
+            std::thread::sleep(look);
+            seen = answer().is_some_and(|rows| rows.is_none_or(|rows| rows == taller.ws_row));
+            ours = tcgetwinsize(&terminal).is_ok_and(|now| same(now, taller));
+        }
+        if tcgetwinsize(&terminal).is_ok_and(|now| same(now, taller)) {
+            let _ = tcsetwinsize(&terminal, size);
+        }
+        if seen {
+            // Readline took the taller window, so it draws for the next one, whoever set it.
+            let began = std::time::Instant::now();
+            while answer() == Some(Some(taller.ws_row)) && began.elapsed() < REDRAW_WAIT {
+                std::thread::sleep(look);
+            }
+            break;
+        }
     }
     let _ = std::fs::remove_file(&asked);
     ExitCode::SUCCESS
