@@ -544,9 +544,9 @@ pub fn sync(
         };
         finish(done, report)?;
     }
-    // At every sync of everything, with a dotfiles checkout or without one (6O of QA pass 6: a
-    // VM without one never had devbox's own hooks put right, and neither did any VM whose entries
-    // an older release wrote).
+    // At every sync of everything, with a dotfiles checkout or without one: a VM without
+    // one has devbox's own hooks put right too, and so has a VM whose entries an older release
+    // wrote.
     if options.only.is_none()
         && let Some(manifest) = manifest(system, &dotfiles)
     {

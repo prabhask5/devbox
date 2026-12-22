@@ -81,7 +81,7 @@ Your devbox
   SSH      devbox.example.com
   Repos    not cloned or synced: there is no GitHub token. `devbox up` on a terminal asks for one
 
-  A phone or a computer   `devbox pair`   a QR code to scan, or one block to paste: its key goes in by itself
+  A phone or a computer   `devbox pair`   a QR code for the phone's camera, or one block to paste: its key goes in by itself
 
-  The VM, in the Rex app: add a server
-    Host  devbox.example.com    Port  22    User  dev
+  In the Rex app, add a host for each line: paste it as the Server Address. A host Rex has already needs nothing.
+    The VM              ssh://dev@devbox.example.com:22

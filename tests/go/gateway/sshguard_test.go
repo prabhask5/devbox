@@ -545,12 +545,9 @@ func TestAKeyAcceptedAndNeverSignedWithIsSaidByName(t *testing.T) {
 	}
 }
 
-// 6K of QA pass 6: the gateway logged "the key qa6-test was accepted, but the client never signed
-// with it", and afterwards `ssh status` named nothing and doctor said "was not tried". The offer
-// was in the status this host alone is given, which the host's own commands were not given on a
-// host with Docker (6T has the measurement and its test), and it was kept in memory only, so a
-// restart of the gateway (every release) forgot it while the device still could not log in. A
-// client that offers and quits is kept in keys-unsigned.json, read again by the next gateway, and
+// A key that was accepted and never signed with is named by `ssh status` and doctor for as long
+// as the device cannot log in: kept in memory only, a restart of the gateway (every release)
+// would forget it. A client that offers and quits is kept in keys-unsigned.json, read again by the next gateway, and
 // gone only when a login with that key works.
 func TestAKeyNeverSignedWithIsKeptUntilALoginWithItWorks(t *testing.T) {
 	h := start(t, withFakeClock(), sshFrom("198.51.100.7"))
@@ -578,7 +575,7 @@ func TestAKeyNeverSignedWithIsKeptUntilALoginWithItWorks(t *testing.T) {
 	})
 }
 
-// 6K: a gateway that starts finds the offers the one before it kept, and says them for as long as
+// A gateway that starts finds the offers the one before it kept, and says them for as long as
 // the key is let in.
 func TestTheKeysNeverSignedWithAreReadAgainByTheNextGateway(t *testing.T) {
 	signer, line := newKey(t)
@@ -593,7 +590,7 @@ func TestTheKeysNeverSignedWithAreReadAgainByTheNextGateway(t *testing.T) {
 	eventually(t, "a removed key to be no device's", func() bool { return len(h.status().SSH.Unsigned) == 0 })
 }
 
-// 5AO: the same from this host is `pair` or `doctor` asking, and leaves no record.
+// The same from this host is `pair` or `doctor` asking, and leaves no record.
 func TestAKeyAskedAboutFromThisHostIsNoUnsignedRecord(t *testing.T) {
 	h := start(t, withFakeClock())
 	h.probe(h.pair().PublicKey())

@@ -118,8 +118,8 @@ pub struct StatusOptions {
     pub paths: Paths,
 }
 
-/// "the VM runs devbox 2.31.0, the host 2.33.0: `devbox up` installs the host's in the VM", when
-/// the VM says it runs another devbox than the release on the host (6M of QA pass 6); `None`
+/// "the VM runs devbox 1.2.0, the host 1.4.0: `devbox up` installs the host's in the VM", when
+/// the VM says it runs another devbox than the release on the host; `None`
 /// when they are the same, the host runs no release, or the VM did not say.
 #[must_use]
 pub fn vm_runs_another(host: Option<&str>, vm: Option<&str>) -> Option<String> {
@@ -200,8 +200,8 @@ pub fn status(system: &dyn System, options: &StatusOptions) -> Result<StatusRepo
             .then(|| super::vm::metrics_state(&Incus::new(system, &paths.incus_socket), name));
         metrics_status(&record["metrics"], live.as_ref())
     });
-    // The devbox the VM says it runs, read from it while it is awake (6M of QA pass 6: v2.31.0's
-    // ran there for hours under v2.33.0's name, and nothing said so).
+    // The devbox the VM says it runs, read from it while it is awake (one release's
+    // could otherwise run there under another's name, with nothing saying so).
     let vm_devbox = user
         .as_deref()
         // A VM given a build from a directory (`--binaries`) runs that, as asked.
@@ -1030,8 +1030,8 @@ fn instance_checks(incus: &Incus, config: &Value, checks: &mut Checks) -> Option
                 detail,
                 Fix::up("", "reserves it; it asks before it restarts the VM"),
             );
-            // For information: snapshots take room in the pool. devbox takes none (QA pass 5,
-            // 5K): those an earlier devbox took go at the next `up`, anyone else's stay.
+            // For information: snapshots take room in the pool. devbox takes none: those
+            // an earlier devbox took go at the next `up`, anyone else's stay.
             if let Ok(snapshots) = incus.snapshots(name) {
                 let schedule = setting("snapshots.schedule");
                 let schedule = if schedule.trim().is_empty() || schedule == "(unset)" {
@@ -1739,7 +1739,7 @@ fn vm_checks(
     let when = |key: &str| {
         if value(key).is_empty() { "never".to_owned() } else { zone.localize(value(key), now) }
     };
-    // The devbox the VM runs is the host's release (6M of QA pass 6), asked of the VM's own.
+    // The devbox the VM runs is the host's release, asked of the VM's own.
     let released = record["release"].as_str().is_some_and(|name| name.starts_with('v'));
     if let Some(release) = super::update::installed(system, paths).filter(|_| released) {
         let said = super::vm::said_version(value("devbox"));
@@ -2133,7 +2133,7 @@ fn host_shell_checks(system: &dyn System, paths: &Paths, config: &Value, checks:
         &format!("A key may reach this host as {SSH_USER}@"),
         !keys.is_empty(),
         format!("{} key(s) in {}", keys.len(), paths.host_authorized_keys().display()),
-        Fix::up("--host-shell", &format!("asks for the Rex app's key: in the Rex app, add a server with Host {}, Port 22, User {}, and copy its public key", config["hosts"]["ssh"].as_str().unwrap_or_default(), super::host_shell::SSH_USER)),
+        Fix::up("--host-shell", &format!("asks for the Rex app's key: in the Rex app, add a host with the Server Address {}, and copy its public key", crate::render::rex_address(super::host_shell::SSH_USER, config["hosts"]["ssh"].as_str().unwrap_or_default(), 22))),
     );
 }
 

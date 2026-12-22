@@ -180,7 +180,7 @@ releases=$home/.local/lib/devbox/releases
 as_user mkdir -p "$releases/$RELEASE" "$home/.local/bin" "$home/.config/devbox" "$home/.local/state/devbox" "$home/code"
 # The devbox this install brought, and only that: `devbox up` writes beside it which release it
 # is and its checksum, and both are checked. A bin/devbox without them is what an earlier
-# install left, and is never read (an older release's was installed under a newer one's name).
+# install left, and is never read (an older release's would be installed under a newer one's name).
 # A release that is there is kept when it says it is that release, and downloaded again when
 # it says another.
 there() {

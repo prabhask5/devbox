@@ -394,7 +394,7 @@ fn an_unchanged_listing_costs_nothing() {
 }
 
 /// The count the progress bar shows: every repository, `~/dotfiles` included, and nothing
-/// else. What GitHub said of its list is a result, and counted it made "20 of 19".
+/// else. What GitHub said of its list is a result, and counting it would make "20 of 19".
 #[test]
 fn the_count_is_of_the_repositories_and_the_dotfiles_and_nothing_else() {
     let mut s = Sandbox::new();
@@ -422,11 +422,9 @@ fn the_count_is_of_the_repositories_and_the_dotfiles_and_nothing_else() {
     assert_eq!((tally.done, tally.total), (3, 3), "app, ~/dotfiles and the new site: {events:?}");
 }
 
-/// 6N and 6P of QA pass 6: a repository GitHub no longer has was asked about at a terminal (a
-/// new repository, the archive, a typed name to delete, or leave it), and left for ever with
-/// nobody there. A sync of everything moves it, whole, to `~/archive/<name>` with no question:
-/// one change, whose undo is `devbox undo <number>`, which puts it back where the next sync
-/// leaves it.
+/// A repository GitHub no longer has is never asked about: a question would leave it for ever
+/// with nobody there. A sync of everything moves it, whole, to `~/archive/<name>`: one change,
+/// whose undo is `devbox undo <number>`, which puts it back where the next sync leaves it.
 #[test]
 fn a_repository_github_no_longer_has_moves_to_the_archive_with_no_question_and_undo_puts_it_back() {
     let mut s = Sandbox::new();

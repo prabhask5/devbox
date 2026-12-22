@@ -592,8 +592,8 @@ func (s *sshSession) held(ctx context.Context) error {
 }
 
 // heldDuringSave tells a terminal that logs in while the memory is being saved that this cannot
-// be stopped, and an Enter at once that it wakes as soon as the save ends (5AK of QA pass 5:
-// nothing showed for the whole save).
+// be stopped, and an Enter at once that it wakes as soon as the save ends: otherwise nothing
+// would show for the whole save.
 func (s *sshSession) heldDuringSave(ctx context.Context, first *waitingChannel, left time.Duration) error {
 	_, _ = io.WriteString(first.channel, savingText(left)+".\r\nPress Enter to wake it as soon as the save ends, or close this.\r\n")
 	pressed := make(chan struct{})

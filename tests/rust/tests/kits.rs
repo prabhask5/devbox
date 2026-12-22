@@ -384,7 +384,7 @@ fn hooks_are_added_kept_removed_with_the_kit_and_never_doubled() {
     k.write(".claude/settings.json", &theirs.to_string());
     let with_kit = "version = 1\n[kits]\nstandards = \"github:someone/standards\"\n";
 
-    // The user's dotfiles from before they slimmed down register the same script themselves.
+    // Dotfiles that register the same script themselves.
     let script = k.home().join("dotfiles/agents/hooks/tests-stay-in-ci.py");
     k.write("dotfiles/agents/hooks/tests-stay-in-ci.py", "#!/usr/bin/env python3\n");
     let owners = format!(
@@ -395,14 +395,14 @@ fn hooks_are_added_kept_removed_with_the_kit_and_never_doubled() {
     assert_eq!(k.hooks("PreToolUse"), [format!("'{}'", script.display())], "once: the user's");
     assert_eq!(k.hooks("Stop"), ["say done"], "the user's own entries stay");
 
-    // An older install.sh registered it by hand: the kit's takes its place, once.
+    // An install.sh of the dotfiles registered it by hand: the kit's takes its place, once.
     let mut settings: Value = serde_json::from_str(&k.read(".claude/settings.json")).unwrap();
     settings["hooks"]["PreToolUse"] = json!([{"matcher": "Bash", "hooks": [{"type": "command", "command": format!("python3 '{}'", script.display())}]}]);
     k.write(".claude/settings.json", &settings.to_string());
     k.apply(&k.manifest(with_kit));
     assert_eq!(k.hooks("PreToolUse"), [kit_hook(&dir)]);
 
-    // The dotfiles slimmed down: the kit's takes its place, once, applied again or not.
+    // The dotfiles register nothing: the kit's takes its place, once, applied again or not.
     settings["hooks"]["PreToolUse"] = json!([]);
     k.write(".claude/settings.json", &settings.to_string());
     k.apply(&k.manifest(with_kit));
@@ -438,7 +438,7 @@ fn hooks_are_added_kept_removed_with_the_kit_and_never_doubled() {
     assert_eq!(settings["remoteControlAtStartup"], json!(true));
 }
 
-/// The dotfiles' old install.sh registered `python3 '~/dotfiles/agents/hooks/tests-stay-in-ci.py'`
+/// A dotfiles' install.sh may have registered `python3 '~/dotfiles/agents/hooks/tests-stay-in-ci.py'`
 /// by hand. Taken for the user's own and kept, it would keep the kit's hook from being added;
 /// and once the dotfiles remove the file, `python3` on a missing file exits 2 and Claude Code
 /// refuses every Bash command. So the kit's takes its place as soon as the kit comes, and a hook

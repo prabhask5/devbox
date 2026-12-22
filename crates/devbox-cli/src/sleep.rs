@@ -1,7 +1,7 @@
 //! `devbox sleep` in the VM: the request is written where `devbox busy --json` hands it to the
 //! gateway (`sleep_request`), and the gateway is poked ([`crate::nudge`]), so that it asks
-//! `devbox busy` at once and answers within seconds; the answer is printed. A gateway older than
-//! the poke reads the request at its next look, within 15 seconds. What would be frozen is listed
+//! `devbox busy` at once and answers within seconds; the answer is printed. A gateway that
+//! misses the poke reads the request at its next look, within 15 seconds. What would be frozen is listed
 //! and asked about first, as on the host (`devbox_core::commands::sleep`).
 
 use std::fmt::Write as _;
@@ -53,9 +53,9 @@ pub fn run(
     stdout: &mut dyn Write,
     stderr: &mut dyn Write,
 ) -> ExitCode {
-    // A sleep is under way already: nothing is asked and no second request is made (6S of QA
-    // pass 6). During the save the gateway asks the VM nothing, so a request then would not even
-    // be read before the VM freezes.
+    // A sleep is under way already: nothing is asked and no second request is made.
+    // During the save the gateway asks the VM nothing, so a request then would not even be read
+    // before the VM freezes.
     if let Some(sleep) = crate::under_way(system, &options.state_dir) {
         return join(system, &options.state_dir, &sleep, stdout);
     }
@@ -107,8 +107,8 @@ pub fn run(
             return ExitCode::from(NOT_ASLEEP);
         }
         if yes {
-            // `--yes` answers the question; what it would have said is still said (6O of QA
-            // pass 6, 7.8: the host's `sleep --yes` froze Claude mid-turn and named nothing).
+            // `--yes` answers the question; what it would have said is still said: a
+            // sleep that freezes an agent mid-turn names it.
             for stopper in &stoppers {
                 let _ = writeln!(
                     stdout,
@@ -226,7 +226,7 @@ fn join(
 /// what becomes of this terminal, in the one sentence every place has. It is its last word: the
 /// connection drops when the save is done, at a moment nothing in the VM sees coming, so the
 /// live line ends here, with a line of its own, and whatever the terminal's program prints when
-/// the connection closes is not glued onto a line still being drawn (7C of QA pass 7).
+/// the connection closes is not glued onto a line still being drawn.
 fn saving_begins(task: &mut Option<devbox_core::ui::Task>, stdout: &mut dyn Write) {
     let _ = writeln!(
         stdout,
@@ -237,8 +237,8 @@ fn saving_begins(task: &mut Option<devbox_core::ui::Task>, stdout: &mut dyn Writ
 }
 
 /// Follows the gateway's answers to the request made at `at` until the VM freezes: what it said,
-/// then each step with its time, as `moi devbox sleep` shows on the host (4AE of QA pass 4: it
-/// waited in silence, and the user took it for hung). Once the memory is being saved, it says
+/// then each step with its time, as `moi devbox sleep` shows on the host (a wait in
+/// silence is taken for hung). Once the memory is being saved, it says
 /// that this terminal closes when the save is done ([`saving_begins`]). The request is removed
 /// once answered: it is for this time awake, never the next.
 fn follow(system: &dyn System, state_dir: &Path, at: i64, stdout: &mut dyn Write) -> ExitCode {

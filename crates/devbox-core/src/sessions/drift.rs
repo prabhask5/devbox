@@ -2,7 +2,7 @@
 //! limit. It is listed with its path and size, and a health problem past a threshold. Nothing
 //! here removes it: `devbox clean` and the maintenance take away the global installs, crontab
 //! lines, stopped containers and volumes of the lists once no terminal is open that could be
-//! using them (6N of QA pass 6, `devbox_cli::cleanup`); a path that grew and a user unit stay.
+//! using them (`devbox_cli::cleanup`); a path that grew and a user unit stay.
 //! The user marks one as theirs with `devbox clean --keep <path>`.
 //!
 //! Measuring stays cheap: the lists (crontab, user units, global installs, Docker) every run, the

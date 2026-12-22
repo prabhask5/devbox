@@ -150,9 +150,9 @@ fn an_agent_at_work_is_asked_about_and_not_now_changes_nothing() {
     );
 }
 
-/// 6O of QA pass 6 (7.8): `moi devbox sleep --yes` during Claude's turn printed only "asleep at
-/// 21:51". `--yes` answers the question, it does not take away what the question said: what is
-/// frozen mid-turn is named, and that it goes on after the wake.
+/// `sleep --yes` during an agent's turn never prints only "asleep at …". `--yes` answers the
+/// question, it does not take away what the question said: what is frozen mid-turn is named,
+/// and that it goes on after the wake.
 #[test]
 fn sleep_with_yes_names_what_it_freezes_mid_turn() {
     let system = set_up();
@@ -166,7 +166,7 @@ fn sleep_with_yes_names_what_it_freezes_mid_turn() {
     );
 }
 
-/// Agents that wait for their owner are listed and do not stop a sleep: nothing is asked.
+/// Agents that wait for their user are listed and do not stop a sleep: nothing is asked.
 #[test]
 fn only_waiting_agents_sleep_without_a_question() {
     let system = set_up();
@@ -541,8 +541,8 @@ fn the_warning_the_save_and_kept_awake_are_said_by_status_and_why() {
     }
 }
 
-/// 6R of QA pass 6: `status` said "(kept awake at 19:14 EST: )", the reason empty, while the
-/// history had it: the status the command was given was the public one, whose `why` is empty. The
+/// The gateway's public status has an empty `why`, and a command given that one would say
+/// "(kept awake at 19:14 EST: )", the reason empty, while the history has it. The
 /// line never ends in ": )": it says what the gateway says kept it awake, in the gateway's own
 /// words, the same in `status`, its `awake.text`, `status --why` and the history, for each kind.
 #[test]
@@ -620,7 +620,7 @@ fn kept_awake_says_what_kept_it_awake_in_the_same_words_everywhere() {
     }
 }
 
-/// 6T of QA pass 6: under moi, the live line of a refused sleep named `devbox status --why`: what
+/// Under moi, the live line of a refused sleep must not name `devbox status --why`: what
 /// the live region is given is not written through the writer that retypes commands. Every text
 /// a live line of `commands` is given, when it is made elsewhere, goes through `live`, which
 /// retypes it; and the refusal names the embedder's command.
@@ -765,7 +765,7 @@ fn an_answer_in_an_unknown_form_fails_at_once_with_both_versions() {
     assert!(took(&system) - started <= 2, "not at once: {}s", took(&system) - started);
 }
 
-/// A gateway that never takes the request (an older one, or one that cannot read the file)
+/// A gateway that never takes the request (another version's, or one that cannot read the file)
 /// is said at the deadline, in seconds, with both versions.
 #[test]
 fn no_answer_at_all_fails_at_the_deadline() {

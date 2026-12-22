@@ -282,10 +282,10 @@ fn on(c: &Context, user: &str, ssh_host: &str, step: &mut Step) -> Result<(), Se
         if count == 0 {
             if c.options.host_shell == Some(true) {
                 return fail(format!(
-                    "the host shell needs a key that may use it: in the Rex app, add a server with Host {ssh_host}, Port 22, User {SSH_USER}, and copy its public key; then run `devbox up --host-shell` on a terminal and paste it when asked, or pass it with --host-shell-key '…' in single quotes."
+                    "the host shell needs a key that may use it: in the Rex app, add a host with the Server Address ssh://{SSH_USER}@{ssh_host}:22, and copy its public key; then run `devbox up --host-shell` on a terminal and paste it when asked, or pass it with --host-shell-key '…' in single quotes."
                 ));
             }
-            step.say(format!("no key may use the host shell yet: in the Rex app, add a server with Host {ssh_host}, Port 22, User {SSH_USER}, copy its public key, and paste it when `devbox up --host-shell` on a terminal asks"));
+            step.say(format!("no key may use the host shell yet: in the Rex app, add a host with the Server Address ssh://{SSH_USER}@{ssh_host}:22, copy its public key, and paste it when `devbox up --host-shell` on a terminal asks"));
         }
         let file = account.authorized_keys();
         if authorized(c.system, paths, &account) {

@@ -8,39 +8,39 @@ Every `claude` you start on the devbox, in a Rex terminal, over `ssh devbox` or 
 
 ## Letting the app in
 
-In Rex, add a server with the values the end of `sudo devbox up` and `sudo devbox ssh status` show, all three written out:
+In Rex, add a server with the values the end of `devbox up` and `devbox ssh status` show, all three written out:
 
 ```
   The VM, in the Rex app: add a server
     Host  devbox.example.com    Port  22    User  dev
 ```
 
-On the server, `sudo devbox pair` asks what the phone should reach and shows a QR code: scan it with the phone, paste the key Rex gives with *Copy Public Key*, and send. The link works once, for ten minutes; the page then shows each server to add, with copy buttons ([rex.md](rex.md)). Rex has no link or QR code for adding a server, so that entry is typed.
+On the server, `devbox pair` asks what the phone should reach and shows a QR code: scan it with the phone, paste the key Rex gives with *Copy Public Key*, and send. The link works once, for ten minutes; the page then shows each server to add, with copy buttons ([rex.md](rex.md)). Rex has no link or QR code for adding a server, so that entry is typed.
 
 ## The server's own shell
 
 The same app can open a terminal on the server itself, not the VM, for looking after the host from your phone. It is off until you turn it on:
 
 ```
-sudo devbox up --host-shell --host-shell-key 'ssh-ed25519 AAAA… rex@phone'
+devbox up --host-shell --host-shell-key 'ssh-ed25519 AAAA… rex@phone'
 ```
 
-At a terminal, without `--host-shell-key`, `up` asks for the key, and says what to add in Rex to get it. Only the keys you give here may reach the host: a key that is let into the VM is not, and none of these reaches the VM. `up` installs Rex's server for your user on the host, from Rex's package repository as the VM gets it. The terminal is your user on the host, the one who ran `sudo devbox up` (`--host-user <name>` for another, never root); `sudo` there still asks your password.
+At a terminal, without `--host-shell-key`, `up` asks for the key, and says what to add in Rex to get it. Only the keys you give here may reach the host: a key that is let into the VM is not, and none of these reaches the VM. `up` installs Rex's server for your user on the host, from Rex's package repository as the VM gets it. The terminal is your user on the host, the one who ran `devbox up` (`--host-user <name>` for another, never root); `sudo` there still asks your password.
 
 In the Rex app, add a second server:
 
-1. **Add server**, with the values the end of `sudo devbox up` shows while the host shell is on (and `sudo devbox ssh status` at any time):
+1. **Add server**, with the values the end of `devbox up` shows while the host shell is on (and `devbox ssh status` at any time):
 
    ```
      The server itself, in the Rex app: add a server
        Host  devbox.example.com    Port  22    User  host
    ```
-2. Rex shows the key it uses for it: *Copy Public Key*, and paste it when `sudo devbox up --host-shell` asks, or put it in single quotes after `sudo devbox ssh keys --host add`. The app's key for your devbox can be the same one; it still has to be added here.
+2. Rex shows the key it uses for it: *Copy Public Key*, and paste it when `devbox up --host-shell` asks, or put it in single quotes after `devbox ssh keys --host add`. The app's key for your devbox can be the same one; it still has to be added here.
 3. Connect. Your sessions there live in Rex's server on the host and outlast the app, as on the VM.
 
-Opening it never wakes the VM, and what you do there does not keep the VM awake. Port forwards are refused. `sudo devbox ssh keys --host` lists the keys that may use it, `… --host remove <name>` takes one away and closes its open sessions. `sudo devbox status` shows whether it is on and for which keys, and `sudo devbox doctor` checks the host's sshd, the gateway's key and Rex's server.
+Opening it never wakes the VM, and what you do there does not keep the VM awake. Port forwards are refused. `devbox ssh keys --host` lists the keys that may use it, `… --host remove <name>` takes one away and closes its open sessions. `devbox status` shows whether it is on and for which keys, and `devbox doctor` checks the host's sshd, the gateway's key and Rex's server.
 
-To turn it off, `sudo devbox up --no-host-shell`: the gateway's key leaves your `~/.ssh/authorized_keys`, which is then exactly as it was before. It asks whether to stop Rex's server too; Enter keeps it. `devbox down` turns it off the same way. What it means for security is in [security.md](security.md).
+To turn it off, `devbox up --no-host-shell`: the gateway's key leaves your `~/.ssh/authorized_keys`, which is then exactly as it was before. It asks whether to stop Rex's server too; Enter keeps it. `devbox down` turns it off the same way. What it means for security is in [security.md](security.md).
 
 ## In the Rex app
 
@@ -69,7 +69,7 @@ Your own Rex Lua (actions, key bindings) goes in your dotfiles, named in `devbox
 | iOS | on a Mac you connect: build, simulator, screenshots ([mac.md](mac.md)) |
 | Tools | compilers, Node, Python, search, database clients: [`packages.txt`](../crates/devbox-core/vm/packages.txt). Other toolchains come from your dotfiles ([dotfiles.md](dotfiles.md)) |
 
-`sudo devbox doctor` checks the sign-ins, the author, Docker and the browser, with the fix for each.
+`devbox doctor` checks the sign-ins, the author, Docker and the browser, with the fix for each.
 
 ## While the VM wakes
 
@@ -107,4 +107,4 @@ topic = "devbox-…"                             # on a public server, the topic
 token = "tk_…"                                 # optional, for a server that wants one
 ```
 
-`devbox up` makes it the first time, on ntfy.sh with a new unguessable topic unless `--ntfy-url`, `--ntfy-topic` or `--ntfy-token-file` say otherwise, and keeps it as `/etc/devbox/ntfy.toml` on the host. On the host, `sudo devbox ntfy` shows how to subscribe in the ntfy app, `devbox ntfy test` sends a test push, and `devbox ntfy rotate` makes a new topic (when the old one got out) and puts it in the VM. Without the file the service does not start. In the VM, `devbox alerts test` sends a test push.
+`devbox up` makes it the first time, on ntfy.sh with a new unguessable topic unless `--ntfy-url`, `--ntfy-topic` or `--ntfy-token-file` say otherwise, and keeps it as `/etc/devbox/ntfy.toml` on the host. On the host, `devbox ntfy` shows how to subscribe in the ntfy app, `devbox ntfy test` sends a test push, and `devbox ntfy rotate` makes a new topic (when the old one got out) and puts it in the VM. Without the file the service does not start. In the VM, `devbox alerts test` sends a test push.

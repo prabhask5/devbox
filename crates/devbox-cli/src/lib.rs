@@ -889,8 +889,8 @@ fn locked_sync(
     let mut said = Vec::new();
     if options.only.is_none() {
         wake::save_results(system, &options.state_dir, &results);
-        // What GitHub deleted goes by itself, with nobody asked, while the lock is held (6N of
-        // QA pass 6): a repository it no longer has to the archive, and every branch it deleted.
+        // What GitHub deleted goes by itself, with nobody asked, while the lock is held:
+        // a repository it no longer has to the archive, and every branch it deleted.
         if !devbox_core::sessions::switched_off(system, &options.home) {
             let mut cleaned = cleanup::Cleaned::default();
             cleanup::repositories(system, options, &results, &mut cleaned);
@@ -1229,7 +1229,7 @@ fn vm_status(
     for line in cleanup_lines(cleanup.as_ref(), &ready, &zone, wall_now) {
         let _ = writeln!(text, "  {line}");
     }
-    // The last cleanup that took something away, in its one line (6N of QA pass 6).
+    // The last cleanup that took something away, in its one line.
     if let Some((time, line)) = cleanup::last(system, &state_dir) {
         let _ = writeln!(
             text,
@@ -1687,7 +1687,7 @@ fn busy(
         let due = leftovers::due(system, &home(system), &found, manifest.idle.leftovers_for());
         let stopped = leftovers::recently_stopped(system, &options.state_dir, unix_now(system));
         leftovers::into_json(&mut answer, &due, stopped);
-        // A key in a terminal since the gateway's warning (6Q of QA pass 6): the gateway sees
+        // A key in a terminal since the gateway's warning: the gateway sees
         // no key of a Rex terminal itself, and the editor's only by its bytes in a minute.
         if let Some(typed) = nudge::typed(
             system,
@@ -2376,8 +2376,8 @@ where
     let terminal = ui::current();
     let (stdout, stderr) = (&mut terminal.out(stdout), &mut terminal.out(stderr));
     // What is given its input on standard input gets it through `System::stdin`: the one list
-    // is `Command::input` (6Q of QA pass 6: only `session hook` got it, so the gateway's notice
-    // for the terminals arrived empty and no terminal was ever told).
+    // is `Command::input` (a command left out of it gets nothing: the gateway's notice for the
+    // terminals would arrive empty, and no terminal would be told).
     let mut host = Host::new();
     ON_THIS_MACHINE.store(true, std::sync::atomic::Ordering::Relaxed);
     let cli = Cli::try_parse_from(&args).ok();
@@ -2704,7 +2704,7 @@ mod tests {
         }
     }
 
-    /// 6Q of QA pass 6: what reads its standard input is one list, `Command::input`, held to
+    /// What reads its standard input is one list, `Command::input`, held to
     /// clap's definitions: a command or flag whose help says it reads standard input is given
     /// it by `run`, or is named here with why not.
     #[test]

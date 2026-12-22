@@ -22,7 +22,7 @@ use crate::incus::{Devices, Instance};
 const DOKPLOY_TRAEFIK: &str = "/etc/dokploy/traefik/dynamic";
 const DEFAULT_REPO: &str = "prabhask5/devbox";
 /// How the snapshots an earlier `up` took before changing an existing VM were named, before
-/// their time. devbox takes none any more (QA pass 5, 5K): the next `up` deletes these.
+/// their time. devbox takes none: the next `up` deletes these.
 pub(crate) const PRE_UP: &str = "devbox-before-up-";
 /// What the plan says when there is no GitHub token.
 const NO_TOKEN: &str = "no GitHub token on this host: your repositories are not cloned or kept current. Run devbox up on a terminal to be asked for one, or sign in with `gh auth login`";
@@ -565,7 +565,7 @@ fn metrics_setting(
     Ok(())
 }
 
-/// `sleep.idle` from `--idle`; and in place of the defaults before 0.9.12, which every earlier
+/// `sleep.idle` from `--idle`; and in place of the earlier defaults, which every earlier
 /// `up` wrote down whether or not anyone chose them, the new ones, shown in the plan (`--idle 15m`
 /// keeps the old).
 fn sleep_settings(c: &Context, settings: &mut Value) {
@@ -579,7 +579,7 @@ fn sleep_settings(c: &Context, settings: &mut Value) {
     }
 }
 
-/// `sleep.idle` and `sleep.min_up` as every `up` before 0.9.12 wrote them by default.
+/// `sleep.idle` and `sleep.min_up` as an earlier `up` wrote them by default.
 const OLD_IDLE: &str = "15m";
 const OLD_MIN_UP: &str = "5m";
 
@@ -966,7 +966,7 @@ fn chosen_release(c: &Context, host: &Host, same_vm: bool, runs: Option<&str>) -
     let recorded = host.remembered["release"].as_str().filter(|_| same_vm);
     // What the record says the VM has is installed only while the VM does not say it runs
     // another (`runs`, read from a VM that is awake): a release's name over another release's
-    // file is not that release (6M of QA pass 6).
+    // file is not that release.
     let other = recorded
         .zip(runs)
         .is_some_and(|(name, runs)| name.starts_with('v') && !vm::is_release(name, runs));
@@ -1072,8 +1072,8 @@ fn inside(
     let cleanup = desired.config["provision"]["cleanup"] != json!(false);
     let stamp = Provision::fingerprint(desired, &agents, github_token.as_deref(), cleanup);
     // The same install but for the cleanup setting is the same install: the setting changes only
-    // what reads it, its file in the VM (6L of QA pass 6: `--cleanup off` installed the whole VM
-    // again and applied the dotfiles again). The stamp keeps the setting in it, as the release
+    // what reads it, its file in the VM (`--cleanup off` does not install the whole VM
+    // again or apply the dotfiles again). The stamp keeps the setting in it, as the release
     // before reads it.
     let only_cleanup = same_vm
         && host.remembered["stamp"]
@@ -1102,7 +1102,7 @@ fn inside(
         }
     } else if c.options.keep_asleep && asleep && only_the_release {
         let tag = host.release.clone().unwrap_or_default();
-        // Its own before and after: "v2.29.0 → v2.30.0, when it next wakes".
+        // Its own before and after: "v1.3.0 → v1.4.0, when it next wakes".
         let was = host.remembered["release"].as_str().unwrap_or("the release it had").to_owned();
         step.act_from(
             format!(
@@ -1129,7 +1129,7 @@ fn inside(
             desired.ports[0],
             if github_token.is_some() { ", GitHub sign-in" } else { "" }
         );
-        // What is there before, read (6L of QA pass 6: an install over one that was there said
+        // What is there before, read (an install over one that is there never says
         // "not there → made"): the record of the install, and the devbox the VM says it runs.
         let before = host.remembered["stamp"].as_str().filter(|_| same_vm).map(|_| {
             let was = host.remembered["release"].as_str().unwrap_or("a build without a name");
@@ -1915,7 +1915,7 @@ fn release_step(c: &Context, host: &Host) -> Option<Step> {
 }
 
 /// The snapshots step: the snapshots an earlier devbox took of the VM before changing it,
-/// deleted once, as one change, because devbox takes none any more (QA pass 5, 5K: everything
+/// deleted once, as one change, because devbox takes none (everything
 /// worth keeping is in the repositories or declared, and `up` rebuilds the rest). A snapshot
 /// devbox did not name is somebody else's, and `doctor` says so; it is never deleted.
 fn snapshots_step(c: &Context, host: &Host, desired: &Desired) -> Step {

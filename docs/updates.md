@@ -1,6 +1,6 @@
 # Updates and releases
 
-What updates by itself today:
+What updates by itself:
 
 | What | How | When |
 |---|---|---|
@@ -12,7 +12,7 @@ What updates by itself today:
 
 ## devbox itself
 
-`sudo devbox update` installs the newest release of devbox on the host:
+`devbox update` installs the newest release of devbox on the host:
 
 1. It downloads the release's `SHA256SUMS`, `devbox` and `devbox-gateway` for this machine, and refuses them unless each matches its checksum; when `gh` is signed in, their build provenance is checked too (`gh attestation verify`).
 2. It puts them in `/usr/local/lib/devbox/releases/<tag>/` beside the release in use, and points `/usr/local/lib/devbox/current` at the new one (`/usr/local/bin/devbox` runs `current/devbox`).
@@ -21,11 +21,11 @@ What updates by itself today:
 
 **devbox takes no snapshot of the VM**, before an update or any `devbox up`: the VM is rebuilt from its setup and your repositories, and the sync keeps uncommitted work in a backup ref. The snapshots an earlier devbox took (`devbox-before-up-…`) are deleted by the next `devbox up`, once, as a change in `devbox log`; a snapshot devbox did not take is never deleted, and `devbox doctor` names it. When the storage pool is nearly full, `devbox doctor` shows which snapshots and instances use it and how to enlarge it.
 
-Only the release in use and the one before it are kept. `--release v2.3.0` installs that release instead of the newest (also to go back to it by hand), `--dry-run` shows what would change, `--json` prints the result. Without `--yes` it asks first.
+Only the release in use and the one before it are kept. `--release v1.3.0` installs that release instead of the newest (also to go back to it by hand), `--dry-run` shows what would change, `--json` prints the result. Without `--yes` it asks first.
 
-`devbox-update.timer`, which `devbox up` installs and turns on, runs `devbox update --yes` once a day. Setting a release up changes things in a running VM, so this run waits until the VM sleeps, or until nothing has run in it for five minutes and you are away: an agent at work is never updated under. It looks every minute for up to 20 hours, then leaves it to the next day; `devbox status` says that it waits. A VM that does not say what runs is waited for too. `sudo devbox update` by hand does not wait. The last result, with when and from which release to which, is kept in `/var/lib/devbox/update.json` and shown by `devbox status`; every update, with what the new release's `devbox up` changed after it, is kept among devbox's changes, which `devbox log release` shows as "devbox updated from vX to vY" with the release's notes (and moi reads, to take its snapshot after an update and say "devbox updated from vX to vY"). With `--kuma-updates-url <push url>` given to `devbox up` (an Uptime Kuma push monitor), every update reports up or down there, so a failed update reaches you like any other alert. The gateway reports each maintenance that ran there too (below), so the monitor goes down for whichever of the two failed last.
+`devbox-update.timer`, which `devbox up` installs and turns on, runs `devbox update --yes` once a day. Setting a release up changes things in a running VM, so this run waits until the VM sleeps, or until nothing has run in it for five minutes and you are away: an agent at work is never updated under. It looks every minute for up to 20 hours, then leaves it to the next day; `devbox status` says that it waits. A VM that does not say what runs is waited for too. `devbox update` by hand does not wait. The last result, with when and from which release to which, is kept in `/var/lib/devbox/update.json` and shown by `devbox status`; every update, with what the new release's `devbox up` changed after it, is kept among devbox's changes, which `devbox log release` shows as "devbox updated from vX to vY" with the release's notes (and moi reads, to take its snapshot after an update and say "devbox updated from vX to vY"). With `--kuma-updates-url <push url>` given to `devbox up` (an Uptime Kuma push monitor), every update reports up or down there, so a failed update reaches you like any other alert. The gateway reports each maintenance that ran there too (below), so the monitor goes down for whichever of the two failed last.
 
-Releases are cut on their own: every merge to `main` that changes what is shipped (the programs, the VM's installer, the boot screen) is released as the next `v2.N.0`, so the timer has it the next morning.
+Releases are cut on their own: every merge to `main` that changes what is shipped (the programs, the VM's installer, the boot screen) is released as the next `v1.N.0`, so the timer has it the next morning.
 
 ## The VM's maintenance
 
@@ -56,16 +56,28 @@ Each release has:
 
 `install.sh` puts a release where `devbox update` keeps them: `/usr/local/lib/devbox/releases/<tag>/` with both programs, `current` pointing at it, and `/usr/local/bin/devbox` running `current/devbox`. A release installed before is kept, to go back to. `devbox up` on a host with no release installs one the same way, with the same code and checks as `devbox update`, so `moi devbox up` needs no install.sh.
 
+The latest release:
+
 ```bash
-curl -fsSL https://get.prabhas.io/devbox/install.sh | sudo sh                          # the latest release
-curl -fsSL https://get.prabhas.io/devbox/install.sh | sudo DEVBOX_VERSION=v2.0.0 sh    # a given one
+curl -fsSL https://get.prabhas.io/devbox/install.sh | sudo sh
+```
+
+A given one:
+
+```bash
+curl -fsSL https://get.prabhas.io/devbox/install.sh | sudo DEVBOX_VERSION=v1.0.0 sh
 ```
 
 Each release's command is also on crates.io as `devbox-cli`:
 
 ```bash
 cargo install devbox-cli --locked
-sudo install ~/.cargo/bin/devbox /usr/local/bin/devbox    # where sudo finds it
+```
+
+Then put it where `sudo` finds it:
+
+```bash
+sudo install ~/.cargo/bin/devbox /usr/local/bin/devbox
 ```
 
 What counts as the interface between versions: the gateway's `/__devbox/*` endpoints and health strings, every `--json` output, the config files, and the names of a release's files.

@@ -87,10 +87,9 @@ function sleepStep(status: GatewayStatus, now: number): string {
 }
 
 /**
- * The save, which cannot be stopped (5AQ of QA pass 5): that it sleeps then, with the one
- * estimate of a save every place gives (how long it has left by the last one's length), or, once
- * a wake was asked, at once "waking as soon as the save ends" (5AK: a click during the save
- * showed nothing for its whole length).
+ * The save, which cannot be stopped: that it sleeps then, with the one estimate of a save every
+ * place gives (how long it has left by the last one's length), or, once a wake was asked, at
+ * once "waking as soon as the save ends", so that a click during the save shows something.
  */
 function savingSays(status: GatewayStatus, now: number, asked = false): string | undefined {
   const sleeping = status.sleeping;

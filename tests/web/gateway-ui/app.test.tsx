@@ -379,7 +379,7 @@ test("a page that asks follows a sleep to the end and says who put it to sleep, 
   });
   const { then } = asOther({ askWake: true }, saving, false);
   expect(screen.getByRole("heading").textContent).toBe("Going to sleep…");
-  // 5AQ of QA pass 5: the save cannot be stopped, and the page says so. It says how long the save
+  // The save cannot be stopped, and the page says so. It says how long the save
   // has left, as every other place does, and never when it is "back": it is asleep then.
   expect(text(".sub")[0]).toBe(
     "Saving its memory, then it sleeps (about 50s): this can't be stopped. Press Wake it, or any key, to wake it as soon as the save ends.",

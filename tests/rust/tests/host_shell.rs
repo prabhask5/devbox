@@ -97,13 +97,13 @@ fn host_shell_lets_the_gateway_in_writes_its_own_keys_and_twice_changes_nothing(
     let before = system.files();
     let out = ok(&system, &["up", "--yes", "--host-shell", "--host-shell-key", PHONE]);
     assert!(out.contains("Host shell"), "{out}");
-    // The end of `up` says what to type into the Rex app, for the VM and for the server itself.
+    // The end of `up` says what to paste into the Rex app, for the VM and for the server itself.
     assert!(
-        out.contains("\n  The VM, in the Rex app: add a server\n    Host  devbox.example.com    Port  22    User  dev\n  The server itself, in the Rex app: add a server\n    Host  devbox.example.com    Port  22    User  host\n"),
+        out.contains("\n  In the Rex app, add a host for each line: paste it as the Server Address. A host Rex has already needs nothing.\n    The VM              ssh://dev@devbox.example.com:22\n    The server itself   ssh://host@devbox.example.com:22\n"),
         "{out}"
     );
     let status = ok(&system, &["ssh", "status"]);
-    assert!(status.contains("  The server itself, in the Rex app: add a server\n    Host  devbox.example.com    Port  22    User  host\n"), "{status}");
+    assert!(status.contains("    The server itself   ssh://host@devbox.example.com:22\n"), "{status}");
     assert!(
         out.contains("+ install Rex for dev, from Rex's apt repository as the VM gets it"),
         "{out}"
@@ -209,7 +209,7 @@ fn the_host_shell_needs_a_key_of_its_own_and_takes_no_fingerprint() {
     let (code, out, err) = devbox(&system, &["up", "--yes", "--host-shell"]);
     assert_ne!(code, ExitCode::SUCCESS, "{out}");
     assert!(
-        err.contains("the host shell needs a key that may use it: in the Rex app, add a server with Host devbox.example.com, Port 22, User host, and copy its public key; then run `devbox up --host-shell` on a terminal and paste it when asked, or pass it with --host-shell-key"),
+        err.contains("the host shell needs a key that may use it: in the Rex app, add a host with the Server Address ssh://host@devbox.example.com:22, and copy its public key; then run `devbox up --host-shell` on a terminal and paste it when asked, or pass it with --host-shell-key"),
         "{err}"
     );
     assert!(!system.text(GATEWAY_TOML).unwrap().contains("host_shell"));
@@ -445,10 +445,9 @@ proptest::proptest! {
     }
 }
 
-/// X of QA pass 3: one key had two names, `iphone-rex` in `ssh keys` and its own comment,
-/// `rex@iPhone`, in `status`'s host shell line. A key goes by one name everywhere: the devbox's.
-/// The listing says the server's own name for it beside that one when they differ, since that
-/// is the name the server's list has (6A of QA pass 6).
+/// A key goes by one name everywhere, the devbox's: never `iphone-rex` in `ssh keys` and its own
+/// comment, `rex@iPhone`, in `status`'s host shell line. The listing says the server's own name
+/// for it beside that one when they differ, since that is the name the server's list has.
 #[test]
 fn a_key_has_one_name_in_every_list_and_line() {
     let system = host();

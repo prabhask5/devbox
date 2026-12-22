@@ -84,7 +84,7 @@ Options:
 | `--image` | `images:ubuntu/26.04/cloud` | |
 | `--user` | the user who ran `sudo` | the VM's user |
 | `--dotfiles <git url>` | | |
-| `--idle` | `15m` | |
+| `--idle` | `5m` | |
 | `--no-agents claude,codex,opencode` | | agents not to install |
 | `--routing`, `--traefik-file` | `traefik-file`, found | |
 | `--ssh-port`, `--http-port` | `2222`, `8080` | the gateway's ports on the host, when something else has one |
@@ -105,7 +105,7 @@ Options:
 | `--no-install` | | on a host with no release, stop instead of installing one as install.sh does |
 | `--dry-run`, `--yes` | | show the plan only; ask nothing and apply |
 
-What decides how the VM is built (user, CPU, memory, disk, image, agents, dotfiles) is saved in the `[provision]` section of the host config. An option you do not give keeps what is saved, so `sudo devbox up` with no options rebuilds the same VM.
+What decides how the VM is built (user, CPU, memory, disk, image, agents, dotfiles) is saved in the `[provision]` section of the host config. An option you do not give keeps what is saved, so `devbox up` with no options rebuilds the same VM.
 
 **The metrics agent.** A [Beszel](https://beszel.dev) hub that you run elsewhere can show the VM's CPU, memory, disk, containers and services. `devbox up --metrics-key '<the hub's public key>'` installs Beszel's agent in the VM as `devbox-metrics.service`, listening on port 45876 of the VM's address for that hub and nobody else; the hub, and the way from it to that port, are yours to set up. Without the option devbox installs nothing and says nothing about it. Once given, the key is kept, so later runs and a rebuilt VM have the agent again; the same option with another key changes it, and `--no-metrics` takes the agent out of the VM with its service, its user and its state.
 
@@ -172,11 +172,11 @@ address = "10.77.0.10"              # its fixed address on the Incus bridge
 code_port = 8080
 ssh_port = 22
 ssh_host_key = "ssh-ed25519 AAAA…"  # the VM's SSH host key, recorded by `devbox up`; the gateway pins it
-devbox = "/usr/local/lib/devbox/releases/v2.1.0/devbox"   # the release the VM runs, which the gateway brings in at a wake
+devbox = "/usr/local/lib/devbox/releases/v1.1.0/devbox"   # the release the VM runs, which the gateway brings in at a wake
 
 [sleep]
-idle = "15m"                        # quiet time before the VM is put to sleep
-min_up = "5m"                       # never sleep sooner than this after a wake
+idle = "5m"                         # quiet time before the VM is put to sleep
+min_up = "10m"                      # never sleep sooner than this after a wake
 mode = "stateful"                   # stateful (memory saved) | shutdown | off
 activity_bytes_per_min = 4096       # traffic below this in a minute is not activity
 
@@ -229,7 +229,7 @@ address = "10.77.0.10"
 code_port = 8080
 ssh_port = 22
 ssh_host_key = "ssh-ed25519 AAAA…"  # pinned: the gateway accepts no other
-devbox = "/usr/local/lib/devbox/releases/v2.1.0/devbox"   # optional: brought into a VM that slept through an update, at its next wake
+devbox = "/usr/local/lib/devbox/releases/v1.1.0/devbox"   # optional: brought into a VM that slept through an update, at its next wake
 
 [http]
 listen = "172.18.0.1:8080"          # where Traefik reaches it; not reachable from outside (default 127.0.0.1:8080)
@@ -240,8 +240,8 @@ listen = ":2222"                    # faces the internet; "" turns SSH off
 wake_timeout = "180s"               # how long an SSH connection waits for a wake
 
 [sleep]                             # as in devbox.toml
-idle = "15m"
-min_up = "5m"
+idle = "5m"
+min_up = "10m"
 mode = "stateful"
 activity_bytes_per_min = 4096
 
@@ -298,7 +298,7 @@ A key devbox does not know is a warning, not an error, so a file written by a ne
 | `DEVBOX_NTFY` | `devbox alerts` | instead of `~/.config/devbox/ntfy.toml` |
 | `DEVBOX_PROC` | `devbox busy`, `awake` | instead of `/proc` |
 | `GITHUB_TOKEN`, `GH_TOKEN` | `devbox sync`, `devbox context`, `devbox up` | else `/etc/devbox/github-token` (on the host), else what `gh auth token` prints |
-| `DEVBOX_VERSION`, `DEVBOX_INSTALL_DIR`, `DEVBOX_LIB_DIR` | `install.sh` | a release other than the latest (a tag such as `v2.0.0`); where the `devbox` link goes instead of `/usr/local/bin`; where releases go instead of `/usr/local/lib/devbox` |
+| `DEVBOX_VERSION`, `DEVBOX_INSTALL_DIR`, `DEVBOX_LIB_DIR` | `install.sh` | a release other than the latest (a tag such as `v1.0.0`); where the `devbox` link goes instead of `/usr/local/bin`; where releases go instead of `/usr/local/lib/devbox` |
 | `DEVBOX_UPDATE_WAIT` | `devbox update` | when set, wait until nothing runs in the VM (`devbox-update.service` sets it) |
 | `DEVBOX_RELEASES_URL` | `devbox update` | where releases are downloaded from instead of GitHub |
 | `DEVBOX_GITHUB_GIT` | `devbox sync`, `devbox agents`, `devbox dotfiles check` | where `github:` kits are fetched from instead of `https://github.com/` |

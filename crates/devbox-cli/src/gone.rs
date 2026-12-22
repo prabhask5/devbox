@@ -1,10 +1,8 @@
 //! Branches GitHub deleted: each goes by itself, at every sync of everything and in the
 //! maintenance, in every repository of the code directory and in `~/dotfiles`.
 //!
-//! The history: the checkout's own branch was asked about as it was (FF of QA pass 3), then
-//! every branch with work nowhere else in one list with one answer, deleted once `delete` was
-//! typed (4Y of QA pass 4, 5AJ of QA pass 5). The user's decision in QA pass 6 (6N, 6P): no
-//! question and no typed word; nothing of a branch is lost, and its undo is one command.
+//! There is no question and no typed word: nothing of a branch is lost, and its undo is one
+//! command.
 //!
 //! - A branch is merged when its commits are on the default branch, when its changes all are
 //!   (merging it into `origin/<default>` changes nothing: a squash), or when GitHub merged its
@@ -12,7 +10,7 @@
 //! - Commits that are not on the default branch, merged or not, go into a bundle in the archive
 //!   before the branch is deleted: a squash-merged branch's own commits are on no remote.
 //! - The checkout's own branch is left for the default branch first (or for `origin/<default>`,
-//!   detached, when the default is checked out in another worktree, 4Y); uncommitted changes
+//!   detached, when the default is checked out in another worktree); uncommitted changes
 //!   are stashed first, with a ref of devbox's on the stash as a sync's backup has.
 //! - A checked-out branch with uncommitted changes or work of its own stays while a program
 //!   works in the checkout, and goes at a run after that stops.

@@ -11,8 +11,8 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
-/// The line `vm/install.sh` adds to `~/.bashrc`, as it has since sessions were kept: the
-/// notices come through it, so a VM installed by an older release needs no new line.
+/// The line `vm/install.sh` adds to `~/.bashrc` for sessions: the notices come through it
+/// too, so no VM needs a line of their own for them.
 const BASHRC_LINE: &str = r#"case $- in *i*) [ -x "$HOME/.local/bin/devbox" ] && eval "$("$HOME/.local/bin/devbox" session env 2>/dev/null)" ;; esac # devbox: session"#;
 
 const WARNING: &str = "devbox goes to sleep in 60s (idle 5m): press any key to keep it awake";
@@ -322,9 +322,9 @@ fn the_bashrc_line_of_these_tests_is_the_installers() {
     assert_eq!(line, BASHRC_LINE);
 }
 
-/// 7C of QA pass 7: each of the sleep's lines was written into the terminal from outside,
-/// after the prompt, which was then gone until Enter, and the lines stayed one under another.
-/// The shell draws them itself: the warning is one line over the prompt, counted down in place;
+/// A line written into the terminal from outside lands after the prompt, which is then gone
+/// until Enter, and such lines stay one under another. So the shell draws the sleep's lines
+/// itself: the warning is one line over the prompt, counted down in place;
 /// what was half typed stays under it; a key turns it into the kept-awake line in the same
 /// place, with no Enter; and what was typed is still the shell's to run.
 #[test]
@@ -529,8 +529,8 @@ fn a_shell_of_the_editors_terminal_receives_no_byte() {
     assert_eq!(String::from_utf8_lossy(&after[before.len()..]), "", "bytes in the editor's shell");
 }
 
-/// 8I of QA pass 8: "kept awake: typing in a Rex terminal (pts/9)", with nobody typing, under a
-/// Claude Code that waited: a terminal's input time moves for everything its program reads,
+/// Never "kept awake: typing in a Rex terminal" with nobody typing, under an agent that
+/// waits: a terminal's input time moves for everything its program reads,
 /// what the terminal answers by itself included, and the kernel moves it once in eight seconds,
 /// so it cannot tell a key from an answer. Here a program in front of a real terminal asks for
 /// the cursor's position every second, and the test, as the terminal, answers each time: that is

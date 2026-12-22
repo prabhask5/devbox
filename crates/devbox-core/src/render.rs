@@ -71,7 +71,7 @@ pub fn outcome(report: &UpReport) -> String {
         reach.push_str("  Repos    not cloned or synced: there is no GitHub token. `devbox up` on a terminal asks for one\n");
     }
     reach.push_str(
-        "\n  A phone or a computer   `devbox pair`   a QR code to scan, or one block to paste: its key goes in by itself\n",
+        "\n  A phone or a computer   `devbox pair`   a QR code for the phone's camera, or one block to paste: its key goes in by itself\n",
     );
     reach.push_str(&rex_entries(
         &report.plan.desired.config,
@@ -99,21 +99,30 @@ pub fn retyped(text: &str, program: &str) -> String {
     text.replace("`devbox ", &format!("`{program} "))
 }
 
-/// What to type into the Rex app to add the devbox, and the server itself while the host shell
-/// is on: every value, as the app's "add a server" screen asks for them. Nothing while the
+/// What the Rex app's "Add Host" takes in its one field, "Server Address": with `ssh://`, without
+/// which Rex speaks its own protocol to the port.
+#[must_use]
+pub fn rex_address(user: &str, host: &str, port: u16) -> String {
+    format!("ssh://{user}@{host}:{port}")
+}
+
+/// What to paste into the Rex app to add the devbox, and the server itself while the host shell
+/// is on: one line each ([`rex_address`]). Nothing while the
 /// gateway's SSH server is off. The port is 22, which the router forwards to the gateway.
 #[must_use]
 pub fn rex_entries(config: &serde_json::Value, ssh_host: &str, user: &str) -> String {
     if !config["gateway"]["ssh_listen"].is_string() {
         return String::new();
     }
-    let entry = |user: &str| format!("    Host  {ssh_host}    Port  22    User  {user}\n");
-    let mut out = format!("\n  The VM, in the Rex app: add a server\n{}", entry(user));
+    let mut out = String::from(
+        "\n  In the Rex app, add a host for each line: paste it as the Server Address. A host Rex has already needs nothing.\n",
+    );
+    let _ = writeln!(out, "    The VM              {}", rex_address(user, ssh_host, 22));
     if config["host_shell"].is_object() {
-        let _ = write!(
+        let _ = writeln!(
             out,
-            "  The server itself, in the Rex app: add a server\n{}",
-            entry(crate::setup::host_shell::SSH_USER)
+            "    The server itself   {}",
+            rex_address(crate::setup::host_shell::SSH_USER, ssh_host, 22)
         );
     }
     out

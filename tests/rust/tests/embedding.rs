@@ -639,11 +639,10 @@ fn the_users_keys_are_let_in_once_and_keys_are_listed_added_and_removed() {
     );
 }
 
-/// 6A of QA pass 6: a key was `iphone-rex` in the devbox's list and `rex@iPhone` in the server's.
-/// `ssh keys remove iphone-rex`, answered "Both", took it from the devbox's list, failed on the
-/// server's ("no key is named iphone-rex") and recorded no change. The lists show one name for a
-/// key (the devbox's), and once its line there was gone the server's line was `rex@iPhone` again,
-/// which the name asked for no longer matched. The key is found once, by its fingerprint, and
+/// A key may be `iphone-rex` in the devbox's list and `rex@iPhone` in the server's. The lists
+/// show one name for a key (the devbox's), and once its line there is gone the server's line is
+/// `rex@iPhone` again, which the name asked for does not match: a removal by name from each list
+/// in turn would fail on the second. The key is found once, by its fingerprint, and
 /// taken from every list chosen whatever it is named there; each removal is a change as it
 /// happens, with an undo that lets exactly that line in again; the list shows the other name.
 #[test]
@@ -932,9 +931,9 @@ fn the_vm_runs_the_release_the_host_runs_and_gets_the_next_one_with_it() {
     assert_eq!(again.outcome, Outcome::Unchanged, "{}", render::human(&again));
 }
 
-/// 6M of QA pass 6: `up --cleanup on` put v2.31.0's devbox into the VM as v2.33.0. The bundle in
-/// the VM was never emptied, so the `bin/devbox` of a provision under an older release was still
-/// there when a later one, which pushes none because the VM has its release, ran the installer.
+/// A provision pushes no devbox when the VM has its release, so a `bin/devbox` left in the
+/// bundle by a provision under another release would be what the installer finds, and that
+/// release's devbox would go into the VM under this one's name.
 /// Every provision empties the bundle first; and the devbox it does push has a marker beside it,
 /// the release and the file's checksum, which is what the installer goes by
 /// (`tests/rust/tests/vm_bundle.rs`).
@@ -987,9 +986,8 @@ fn a_provision_leaves_nothing_of_the_one_before_in_the_bundle() {
     assert!(bundle(&system, "install.sh").is_some() && bundle(&system, "env").is_some());
 }
 
-/// 6M of QA pass 6: v2.31.0's devbox ran in the VM for hours under v2.33.0's name. Nothing asked
-/// the VM: `up` said "(v2.33.0, which is installed)" from its record, and `status` and `doctor`
-/// said nothing. What the VM runs is read from it: `status` and `doctor` say "the VM runs devbox
+/// A VM may run another release's devbox under this one's name, and devbox's record cannot
+/// tell: it only says what was installed. What the VM runs is read from it: `status` and `doctor` say "the VM runs devbox
 /// X, the host Y" with the command that puts it right, and that command, `up`, installs the
 /// host's release with the before it read.
 #[test]
@@ -1059,11 +1057,10 @@ fn a_vm_that_runs_another_devbox_than_the_host_is_said_and_put_right_by_up() {
     assert!(!status.contains("the VM runs devbox"), "{status}");
 }
 
-/// 6L of QA pass 6: `moi devbox up --cleanup off`, then `--cleanup on`, each installed the whole
-/// VM again and applied the dotfiles again (1m 22s), and called both "not there → made": the
-/// cleanup setting was part of the install's fingerprint. Each setting changes only what reads
-/// it: the cleanup's file in the VM. Its before is what devbox recorded it wrote, and its undo
-/// is a whole command.
+/// `up --cleanup off`, then `--cleanup on`, never installs the whole VM again or applies the
+/// dotfiles again: the cleanup setting is no part of the install's fingerprint. Each setting
+/// changes only what reads it: the cleanup's file in the VM. Its before is what devbox recorded
+/// it wrote, and its undo is a whole command.
 #[test]
 fn switching_the_cleanup_writes_its_setting_in_the_vm_and_installs_nothing() {
     let system = dokploy();
@@ -1150,8 +1147,8 @@ fn switching_the_cleanup_writes_its_setting_in_the_vm_and_installs_nothing() {
     }
 }
 
-/// 6L, elsewhere: no flag of `up` that is not about what is installed in the VM installs it
-/// again. (`--metrics-key` and `--host-shell` have steps of their own, on the host and for the
+/// The same for every other setting: no flag of `up` that is not about what is installed in the
+/// VM installs it again. (`--metrics-key` and `--host-shell` have steps of their own, on the host and for the
 /// agent only: `tests/rust/tests/metrics.rs`, `host_shell.rs`.)
 #[test]
 fn a_setting_of_the_host_never_installs_the_vm_again() {

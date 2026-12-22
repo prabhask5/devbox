@@ -184,7 +184,7 @@ pub enum Answer {
     Unknown(String),
 }
 
-/// The gateway's version, as its status says it ("2.33.0"), when it answers.
+/// The gateway's version, as its status says it ("1.4.0"), when it answers.
 #[must_use]
 pub fn gateway_version(system: &dyn System, paths: &Paths) -> Option<String> {
     let config = existing_config(system, paths)?;
@@ -277,7 +277,7 @@ pub fn kept_awake(status: &Value, zone: &crate::zone::Zone) -> String {
             // What kept it awake, in the gateway's words: its `why`, or, from a status with
             // none (the public one names no device or program), what its text says after
             // "devbox was kept awake: ". With neither, no reason is said, never an empty one
-            // (6R of QA pass 6: "(kept awake at 19:14 EST: )").
+            // ("(kept awake at 19:14 EST: )").
             let why = [kept["why"].as_str(), kept["text"].as_str()]
                 .into_iter()
                 .flatten()

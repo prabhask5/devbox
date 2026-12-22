@@ -26,7 +26,7 @@ devbox ssh status                                the SSH host, the gateway's hos
 
 ### A computer
 
-`sudo devbox ssh connect` prints a block. Paste it into a terminal on each Mac or Linux computer;
+`devbox ssh connect` prints a block. Paste it into a terminal on each Mac or Linux computer;
 it needs only `sh` and OpenSSH. It:
 
 - writes the gateway's host key to `~/.ssh/known_hosts_devbox`, so the first connection already
@@ -61,12 +61,12 @@ Pasting it again changes nothing. The port is 22, the one your router forwards t
 `--port 443` for a router that forwards another. `--name` makes another block, for another alias.
 To undo, delete the block and `~/.ssh/known_hosts_devbox`.
 
-A computer whose key is not let in yet: `sudo devbox pair`, then answer `computer`. Its block sends
+A computer whose key is not let in yet: `devbox pair`, then answer `computer`. Its block sends
 the computer's key itself and writes `Host devbox` and `Host devbox-host` ([rex.md](rex.md#from-a-mac)).
 
 ### The phone
 
-`sudo devbox pair` shows a QR code of a link on your editor's host,
+`devbox pair` shows a QR code of a link on your editor's host,
 `https://code.<domain>/__devbox/pair/<token>`. Scan it with the phone, paste the key Rex gives with
 *Copy Public Key*, and send. The key is let in as `phone` (`--name` for another) everywhere you
 chose, each entry is tested through the gateway, and the command waits for the phone's first login

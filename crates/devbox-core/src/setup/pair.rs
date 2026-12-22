@@ -261,7 +261,7 @@ pub fn let_in(
 
 /// [`let_in`], telling `told` of each list the key was let in to as it happens (the list, and
 /// the key as it is there), before the next list is touched: when a later list fails, what was
-/// let in before it is known, and can be recorded (6A of QA pass 6, elsewhere).
+/// let in before it is known, and can be recorded.
 ///
 /// # Errors
 ///
@@ -379,8 +379,8 @@ pub const MAC_AGENT: &str = "~/Library/LaunchAgents/io.devbox.ssh-add.plist";
 /// The marked lines at the very top of a Mac's `~/.ssh/config`, outside any `Host`, that hold
 /// `IgnoreUnknown UseKeychain`: only Apple's ssh knows `UseKeychain`, an option ssh does not
 /// know is an error in every `Host` entry, matching or not, and `IgnoreUnknown` counts only
-/// where it applies to the host asked for (6I of QA pass 6: written inside devbox's entries, it
-/// left Homebrew's ssh refusing the file for every other host).
+/// where it applies to the host asked for (written inside devbox's entries, it
+/// would leave an ssh that is not Apple's refusing the file for every other host).
 const KEYCHAIN_BEGIN: &str = "# >>> devbox keychain";
 const KEYCHAIN_END: &str = "# <<< devbox keychain";
 
@@ -432,11 +432,9 @@ pub fn computer_block(url: &str, entries: &[Entry], host_key: &str) -> String {
         );
         let _ = writeln!(
             rex,
-            "echo '  {label}: Host {host}  Port {port}  User {user}   (or: ssh {alias})'",
+            "echo '  {label}: {address}   (or: ssh {alias})'",
             label = entry.label,
-            host = entry.host,
-            port = entry.port,
-            user = entry.user,
+            address = crate::render::rex_address(&entry.user, &entry.host, entry.port),
             alias = entry.alias,
         );
     }
@@ -497,7 +495,7 @@ pub fn computer_block(url: &str, entries: &[Entry], host_key: &str) -> String {
          done\n\
          rm -f ~/.ssh/config.devbox-was\n\
          {tries}\
-         if [ -n \"$asleep\" ]; then printf '%s\\n' \"Done. The devbox is asleep: \\`ssh $asleep\\` wakes it.\" 'In Rex on this computer (SSH agent: System), add a server for each:'; else echo 'Done. In Rex on this computer (SSH agent: System), add a server for each:'; fi\n\
+         if [ -n \"$asleep\" ]; then printf '%s\\n' \"Done. The devbox is asleep: \\`ssh $asleep\\` wakes it.\" 'In Rex on this computer (SSH agent: System), add a host for each line, pasted as its Server Address (a host Rex has already needs nothing):'; else echo 'Done. In Rex on this computer (SSH agent: System), add a host for each line, pasted as its Server Address (a host Rex has already needs nothing):'; fi\n\
          {rex}\
          DEVBOX\n",
     )

@@ -242,7 +242,7 @@ fn the_contexts_old_files_are_kept_in_the_archive() {
     assert_eq!(archived(&s), ["context/projects/app.md", "context/summary.md"]);
 }
 
-/// A sync with nothing to do changes nothing, makes nothing, and says what it always said.
+/// A sync with nothing to do changes nothing, makes nothing, and says what any repository's says.
 #[test]
 fn a_sync_with_nothing_to_do_changes_nothing() {
     let (s, dotfiles) = with_dotfiles();
@@ -294,7 +294,7 @@ fn a_checkout_an_older_release_left_ends_the_same_at_the_morning_update() {
         "{out}"
     );
     assert_mirror(&s, &dotfiles);
-    // 5AJ of QA pass 5: the branch GitHub squash-merged has nothing that is only here: it goes, unkept
+    // The branch GitHub squash-merged has nothing that is only here: it goes, unkept.
     let kept =
         s.try_git(&dotfiles, &["rev-parse", "--verify", "--quiet", &format!("{BACKUP}-fix")]);
     assert!(!kept.0, "{fix} is on main already");
@@ -324,8 +324,8 @@ fn a_failed_fetch_leaves_it_as_it_is() {
 }
 
 /// A worktree whose pull request was merged by squash, with its branch tracking `origin/main`:
-/// rebasing its commits onto main only conflicts, and the user saw "conflict" for days. It is
-/// done, and the sync removes it, as `devbox clean --worktrees` would have after a question.
+/// rebasing its commits onto main only conflicts, and it would say "conflict" for ever. It is
+/// done, and the sync removes it, with no question.
 #[test]
 fn a_squash_merged_worktree_is_removed_not_a_conflict() {
     let s = Sandbox::new();

@@ -40,8 +40,8 @@ pub struct SshKey {
     /// its undo lets exactly this key in again. Not in `--json`.
     #[serde(skip)]
     pub key: String,
-    /// What it is named in each list, when the two lists name it differently (6A of QA pass 6:
-    /// a removal by the one name failed halfway on the other list). `name` is the one shown.
+    /// What it is named in each list, when the two lists name it differently (a removal
+    /// by the one name would otherwise fail halfway, on the other list). `name` is the one shown.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub names: Option<KeyNames>,
 }
@@ -135,7 +135,7 @@ pub struct Unsigned {
 
 impl Unsigned {
     /// "the key laptop was offered from 198.51.100.7 at 21:58 EST and never signed with: the
-    /// device's agent has no private half for it" (6K of QA pass 6).
+    /// device's agent has no private half for it".
     #[must_use]
     pub fn sentence(&self, zone: &crate::zone::Zone) -> String {
         format!(
@@ -658,7 +658,7 @@ pub fn remove_host_key(
 
 /// The public keys `which` names: by the name a list shows for it, by its own name in any list,
 /// or by its fingerprint. Found once, before anything is removed: the name a key is shown under
-/// is one list's, and is another once its line there is gone (6A of QA pass 6).
+/// is one list's, and is another once its line there is gone.
 fn keys_named(system: &dyn System, paths: &Paths, which: &str) -> Vec<String> {
     let mut found: Vec<String> = Vec::new();
     for list in KeyList::ALL {
@@ -702,7 +702,7 @@ pub fn remove_from_lists(
 /// [`remove_from_lists`], telling `told` of each list's removal as it happens, before the next
 /// list is touched: the key as that list named it, reaching that list alone, so that its undo
 /// lets exactly that line in again. A removal that fails afterwards leaves the ones before it
-/// told (6A of QA pass 6: the first list's removal was lost with the second's error).
+/// told (the first list's removal is not lost with the second's error).
 ///
 /// # Errors
 ///
@@ -987,7 +987,7 @@ pub(crate) fn render_keys(report: &SshKeysReport) -> String {
             report.host
         );
     }
-    // A key the two lists name differently says the other name too (6A of QA pass 6).
+    // A key the two lists name differently says the other name too.
     let shown = |key: &SshKey| match &key.names {
         Some(names) if names.devbox == key.name => {
             format!("{} ({} in the server's list)", key.name, names.server)
@@ -1173,12 +1173,12 @@ pub fn connect_block(name: &str, host: &str, port: u16, user: &str, host_key: &s
 }
 
 /// The login test of the blocks a computer pastes ([`connect_block`] and pairing's): a shell
-/// function, `devbox_login <alias>`, that never waits on a sleeping devbox (8K of QA pass 8).
+/// function, `devbox_login <alias>`, that never waits on a sleeping devbox.
 /// `tests/go/gateway/openssh_test.go` runs it with the real client against the gateway.
 pub(crate) const LOGIN: &str = include_str!("login.sh");
 
-/// The block that undoes [`connect_block`] on the computer (4U of QA pass 4: the undo was steps
-/// to do by hand): it takes the `Host <name>` block out of `~/.ssh/config` and deletes
+/// The block that undoes [`connect_block`] on the computer, so that the undo is no steps to
+/// do by hand: it takes the `Host <name>` block out of `~/.ssh/config` and deletes
 /// `~/.ssh/known_hosts_<name>`, nothing else, and says what it did. Run again, it changes
 /// nothing.
 #[must_use]
@@ -1411,17 +1411,19 @@ pub(crate) fn render_pair(link: &PairLink) -> String {
         ),
         "the link works once, for 10 minutes: `devbox pair` makes another.",
     )
-    .at("Open this link (it works once, for 10 minutes):", link.url.clone())
-    .step("In Rex: Settings → Keys → the key → Copy Public Key.")
+    .at(
+        "Open the phone's Camera app and point it at the code below, or open this link in the phone's browser (it works once, for 10 minutes). Not Rex's \"Pair via QR Code\": that one is for Rex's own servers.",
+        link.url.clone(),
+    )
+    .step("In Rex, copy your key: Settings → Keys → the key → Copy Public Key.")
     .step("Paste it on the page and send.");
     let mut out = steps.render(crate::talk::width()).trim_start_matches('\n').to_owned();
     out.push('\n');
     match &link.qr {
         Some(qr) => {
-            let _ =
-                writeln!(out, "Or scan this with the phone's camera, in place of step 1:\n\n{qr}");
+            let _ = writeln!(out, "The code for the phone's Camera app (step 1):\n\n{qr}");
         }
-        None => out.push_str("(With qrencode installed, a QR code to scan is shown here.)\n\n"),
+        None => out.push_str("(With qrencode installed, a QR code for the phone's Camera app is shown here.)\n\n"),
     }
     out
 }

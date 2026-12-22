@@ -419,9 +419,9 @@ func TestAVMThatHasTheReleaseIsNotSentItAgain(t *testing.T) {
 	}
 }
 
-// 6M of QA pass 6: `up` had written v2.31.0's devbox as releases/v2.33.0/devbox, and no wake ever
-// replaced it: the gateway asked only whether a file was there. It asks for the file's checksum,
-// and a file that is not the host release's is replaced, and said.
+// Another release's devbox under this release's name is not taken for the release because a
+// file is there: the gateway asks for the file's checksum, and a file that is not the host
+// release's is replaced, and said.
 func TestAFileUnderTheReleasesNameThatIsNotTheReleaseIsReplacedAtTheWake(t *testing.T) {
 	release := filepath.Join(t.TempDir(), "releases", "v2.33.0", "devbox")
 	if err := os.MkdirAll(filepath.Dir(release), 0o755); err != nil {

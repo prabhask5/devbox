@@ -447,9 +447,9 @@ fn the_unattended_up_after_an_update_leaves_a_v2_12_0_host_as_that_release_reads
     assert_eq!((code, err.as_str()), (ExitCode::SUCCESS, ""), "{out}");
     unasked(&system);
     // The VM: not renamed, not recreated, no setting changed and no snapshot taken; the one
-    // v2.12.0 took is deleted, with its note, since devbox takes none any more (5K of QA pass
-    // 5). (It was woken for the install, as after every release that changes what is installed
-    // in it; the gateway puts it to sleep again.)
+    // v2.12.0 took is deleted, with its note, since devbox takes none. (It was woken for the
+    // install, as after every release that changes what is installed in it; the gateway puts
+    // it to sleep again.)
     let (config, devices, _) = instance.clone();
     assert_eq!(vm(&system), (config, devices, std::collections::BTreeMap::new()));
     assert!(!system.files().contains_key("/var/lib/devbox/pre-up-snapshot.json"));
@@ -460,7 +460,7 @@ fn the_unattended_up_after_an_update_leaves_a_v2_12_0_host_as_that_release_reads
             continue;
         }
         let Some(now) = after.get(path) else { panic!("{path} is gone") };
-        // What the old release wrote and this one no longer does, and what moi reads.
+        // What that release wrote and this one does not, and what moi reads.
         let kept = path.starts_with("/var/lib/devbox/backup/")
             || path.starts_with("/var/lib/devbox/gateway/")
             || path.starts_with("/etc/moi/")
@@ -476,10 +476,9 @@ fn the_unattended_up_after_an_update_leaves_a_v2_12_0_host_as_that_release_reads
         }
     }
     // The configs: the keys v2.12.0 wrote, and no other; only the release's path in the VM moved,
-    // and the sleep's times, which were the old defaults that every `up` wrote down: the new
-    // ones take their place (5 minutes idle, 10 awake after a wake). The wake push's `[ntfy]`
-    // table is taken out (4AC of QA pass 4): v2.12.0's gateway reads a file without it, as its
-    // default.
+    // and the sleep's times, which were that release's defaults, written down by every `up`:
+    // this one's take their place (5 minutes idle, 10 awake after a wake). The wake push's
+    // `[ntfy]` table is taken out: v2.12.0's gateway reads a file without it, as its default.
     let lines = |text: &str| -> Vec<String> {
         text.replace("[ntfy]\nwake = \"rex\"\n\n", "")
             .lines()

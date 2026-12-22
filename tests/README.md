@@ -53,7 +53,7 @@ Every scenario runs in two projects: WebKit with an iPhone profile, and desktop 
 
 SSH is tested with the real OpenSSH client in `go/gateway/openssh_test.go`, because it needs no browser.
 
-Three Rust test files go through a real boundary, where a bug lived between two parts that were each tested alone, and need the program on the machine: `rust/tests/binary.rs` runs the built `devbox` on a real pty and with a real pipe (`script`, from util-linux); `rust/tests/pair.rs` has OpenSSH's own `ssh -G` read the `~/.ssh/config` the pair block wrote, and the real `curl` post the key to a listener of the test's; `rust/tests/sync_matrix.rs` and `sessions.rs` run the cleanup on real git repositories.
+Three Rust test files go through a real boundary, where two parts that are each tested alone meet, and need the program on the machine: `rust/tests/binary.rs` runs the built `devbox` on a real pty and with a real pipe (`script`, from util-linux); `rust/tests/pair.rs` has OpenSSH's own `ssh -G` read the `~/.ssh/config` the pair block wrote, and the real `curl` post the key to a listener of the test's; `rust/tests/sync_matrix.rs` and `sessions.rs` run the cleanup on real git repositories.
 
 ### The look of the UI
 
@@ -82,6 +82,6 @@ Everything the gateway parses from outside itself has a fuzz target: request hea
 - Put it in the folder for its language; it is picked up by its name.
 - Name it for the behaviour it holds (`TestAPageLoadWithoutACookieNeverWakesTheVM`), not for the function it calls.
 - Output that another program reads (JSON, health strings, the files of a release) is compared with a golden file in `fixtures/`. Go and Rust tests rewrite theirs with `UPDATE_GOLDEN=1`; read the diff before committing it.
-- Wait for a state, never for a time. A test that fails now and then is a bug until shown otherwise, and several of the ones this project had were races in devbox itself.
+- Wait for a state, never for a time. A test that fails now and then is a bug until shown otherwise: it may be a race in devbox itself.
 - A skipped test says why (`t.Skip("reason")`, `#[ignore = "reason"]`); `.only` and `.skip` fail the build.
 - Fixtures use `example.com`, the user `dev`, and secrets that start with `FAKE`.

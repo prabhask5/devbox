@@ -12,8 +12,8 @@ use crate::{RepoResult, SyncStatus};
 use devbox_core::time::rfc3339;
 
 /// What a sync says of a repository GitHub no longer has: which case it is, as far as GitHub says,
-/// and what becomes of the copy (it begins the same way since the first release, and monitors
-/// match its beginning).
+/// and what becomes of the copy (its beginning never changes: monitors
+/// match it).
 pub const GONE: &str = "not on GitHub any more: deleted, or moved where this key cannot see it (GitHub's list of your repositories does not name it). The copy here is the only one: a sync of everything moves it, whole, to ~/archive, and `devbox undo` puts it back";
 
 /// How long a safety ref to a stash is kept.

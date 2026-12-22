@@ -126,8 +126,8 @@ func (g *Gateway) saveLeft() time.Duration {
 // agent's hook reads, and for a warning the seconds it holds, which the VM counts down where
 // the line is and during which it says a key typed in any terminal. A VM that does not answer,
 // or whose devbox is older, is told nothing: it is never waited for. It returns how many shells
-// drew it, and -1 when the VM did not say (6Q of QA pass 6: the gateway said "warned every
-// terminal" for a notice that reached none).
+// drew it, and -1 when the VM did not say, so that nothing says "warned every terminal" of a
+// notice that reached none.
 func (g *Gateway) tellTerminals(text, sleeping string, warning time.Duration) int {
 	command := vmTell
 	if sleeping != "" {

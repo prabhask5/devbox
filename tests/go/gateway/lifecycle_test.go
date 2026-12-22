@@ -693,8 +693,8 @@ func TestAWarningIsCancelledByAKeyAClickAndAnAgent(t *testing.T) {
 	}
 }
 
-// 6Q of QA pass 6: the gateway said "warned every terminal and the page" at every warning, and
-// no terminal ever showed it. The history's entry says how many terminals the VM told, and that
+// A warning never says "warned every terminal and the page" when no terminal showed it. The
+// history's entry says how many terminals the VM told, and that
 // only the page was warned when it told none or did not say; the notice carries the warning's
 // seconds, during which the VM says a key in any terminal.
 func TestAWarningSaysHowManyTerminalsItReached(t *testing.T) {
@@ -724,8 +724,8 @@ func TestAWarningSaysHowManyTerminalsItReached(t *testing.T) {
 	}
 }
 
-// 6Q, its second part: the space bar in a Rex tab during the warning was counted only at the
-// gateway's next count of forwarded bytes, 4 s before the sleep. The VM pokes the gateway when a
+// A key in a Rex tab during the warning does not wait for the gateway's next count of forwarded
+// bytes, which can be seconds before the sleep. The VM pokes the gateway when a
 // key is typed in any of its terminals during the warning, and `devbox busy` names the terminal:
 // it is kept awake at once, by name, for a terminal of Rex's, the editor's and any other.
 func TestAKeyInATerminalTheGatewayDoesNotRelayKeepsItAwakeAtOnce(t *testing.T) {
@@ -759,7 +759,7 @@ func TestAKeyInATerminalTheGatewayDoesNotRelayKeepsItAwakeAtOnce(t *testing.T) {
 	}
 }
 
-// 5AQ: the user's own sleeps do not warn: they asked for it.
+// The user's own sleeps do not warn: they asked for it.
 func TestTheOwnersOwnSleepIsNotWarned(t *testing.T) {
 	h := start(t, withFakeClock(), withTimings(func(timings *gateway.Timings) { timings.Warn = time.Minute }))
 	h.awake()
@@ -828,9 +828,7 @@ func TestAClickDuringTheSaveIsAnsweredAtOnceAndWakesWhenTheSaveEnds(t *testing.T
 	}
 }
 
-// 7.8 of QA pass 7: `moi devbox sleep --yes` while Claude ran a tool said, rightly, that its turn
-// waits and goes on after the wake, and it did; but the history said "cut  cut mid-turn by the
-// sleep", and so did the line on the terminals. Nothing stops an agent at work when a forced
+// Nothing stops an agent at work when a forced
 // sleep saves the memory: it is frozen with the VM. The history, the shells' line and the
 // status say that, in the same words, and nothing says "cut".
 func TestAnAgentAtWorkWhenAForcedSleepSavesIsFrozenAndNeverCalledCut(t *testing.T) {
@@ -883,7 +881,7 @@ func TestAnAgentAtWorkWhenAForcedSleepSavesIsFrozenAndNeverCalledCut(t *testing.
 	}
 }
 
-// 7.8: a history kept by a gateway from before says "cut" of agents that were frozen and went
+// A history kept by a gateway from before says "cut" of agents that were frozen and went
 // on. It is read as what happened, so `devbox status --why` never says "cut" again.
 func TestAHistoryThatSaysCutIsReadAsFrozen(t *testing.T) {
 	at := time.Now().Add(-time.Minute).UnixMilli()
@@ -903,8 +901,8 @@ func TestAHistoryThatSaysCutIsReadAsFrozen(t *testing.T) {
 	}
 }
 
-// 7C of QA pass 7: after the wake the save's line was still the last word on every terminal, as
-// if it were still true. The shells that are there again (a wake from saved memory) are told
+// After a wake the save's line must not stay the last word on every terminal, as if it were
+// still true. The shells that are there again (a wake from saved memory) are told
 // that the devbox is awake again, and from when to when it slept.
 func TestAfterAWakeFromSavedMemoryTheShellsAreToldItIsAwakeAgain(t *testing.T) {
 	r := reach(t, gateway.LifeSaving, "")

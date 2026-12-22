@@ -952,8 +952,9 @@ pub struct Merged {
 }
 
 /// A hook devbox wrote that was put right: an entry for its command that had another matcher or
-/// timeout than is wanted now, or stood under an event it is not wanted for (6O of QA pass 6: the
-/// hooks that hold a turn through a sleep kept the 10 s an older release gave them).
+/// timeout than is wanted now, or stood under an event it is not wanted for (the
+/// hooks that hold a turn through a sleep would otherwise keep the 10 s an older release gave
+/// them).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Righted {
     /// The agent's event.
@@ -1070,7 +1071,7 @@ fn add_hook(hooks: &mut Value, hook: &Hook) {
     }
 }
 
-/// [`merge_agent_hooks`] as it was before kits' hooks could replace the user's: the home is the
+/// [`merge_agent_hooks`] without kits, whose hooks can replace the user's: the home is the
 /// folder above the agent's (`~/.claude/settings.json` is in `~`), and no entry is a kit's.
 /// Whether the file changed, and the commands devbox's entries now run.
 ///

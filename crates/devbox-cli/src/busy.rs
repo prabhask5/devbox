@@ -373,9 +373,9 @@ pub fn say(
 }
 
 /// `devbox session hook <agent> start`, from an agent's session-start hook: an agent that has
-/// said nothing yet has had no turn, and waits for its owner (8H of QA pass 8: a Claude Code
-/// just started, with nobody typing, was judged by what its terminal printed, and its idle
-/// redraws kept the VM awake until its first turn ended). Only where nothing was said of this
+/// said nothing yet has had no turn, and waits for its owner (judged by what its terminal
+/// prints, an agent just started, with nobody typing, would keep the VM awake with its idle
+/// redraws until its first turn ended). Only where nothing was said of this
 /// process before: the same hook runs when a session is compacted or cleared, in the middle of
 /// a turn too, and what the agent said then holds. Returns whether it wrote that.
 ///
@@ -904,8 +904,8 @@ impl Machine<'_> {
     }
 
     /// Whether a process is one of devbox's own commands that look, ask or wait
-    /// ([`OWN_COMMANDS`]): never what runs, whoever asks (6S of QA pass 6: a second
-    /// `devbox sleep` took the first for a program that keeps the VM awake).
+    /// ([`OWN_COMMANDS`]): never what runs, whoever asks (a second `devbox sleep`
+    /// would otherwise take the first for a program that keeps the VM awake).
     fn own_command(&self, process: &Process) -> bool {
         base(&process.comm) == "devbox"
             && self
@@ -1339,7 +1339,7 @@ impl Machine<'_> {
                     } else if latest > at && quiet < limit {
                         (AgentState::Working, quiet, why_now.clone())
                     } else if fresh {
-                        // Its session began and it was given nothing yet (8H of QA pass 8).
+                        // Its session began and it was given nothing yet.
                         (AgentState::Waiting, quiet, Some(format!("{name} has had no turn yet")))
                     } else {
                         (AgentState::Waiting, quiet, Some(format!("{name} says it waits for you")))

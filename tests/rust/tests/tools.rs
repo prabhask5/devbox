@@ -1,8 +1,8 @@
 //! The declarative keys of the dotfiles' manifest (`devbox_core::tools`): `[vm] mise`, `[vm] rust`
 //! and `[agents.claude.settings]`, run in a throwaway home with `curl`, `mise` and `rustup`
 //! standing in for the real ones, so that nothing reaches the network. Each twice, the second
-//! run changing nothing; and together with a dotfiles' `install.sh` from before these keys,
-//! which does the same things, as the unattended morning update meets it.
+//! run changing nothing; and together with a dotfiles' `install.sh` that does the same things
+//! itself, as the unattended morning update meets it.
 
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -173,8 +173,8 @@ fn claude_s_settings_keep_what_claude_code_or_the_user_set() {
     assert_eq!(now, json!({"remoteControlAtStartup": false}), "the user's choice stays");
 }
 
-/// What the user's `install.sh` did before the manifest had these keys, as it is in their
-/// dotfiles until they slim down: the same tools and the same key, each step checking first.
+/// An `install.sh` of the user's dotfiles that does what these keys do, itself: the same tools
+/// and the same key, each step checking first.
 const OLD_INSTALL: &str = r#"#!/usr/bin/env bash
 set -euo pipefail
 export PATH="$HOME/.local/bin:$HOME/.cargo/bin:$PATH"

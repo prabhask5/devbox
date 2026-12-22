@@ -594,7 +594,7 @@ fn with_a_branch_of_its_own_the_context_is_committed_there_and_main_is_left_alon
     let on_main = pushed(&home);
     home.s.repository("extra");
     // What an earlier release left in the checkout, writing the context there and committing it
-    // elsewhere: a file over one of main's, and a new one. `doctor` counted them as uncommitted.
+    // elsewhere: a file over one of main's, and a new one, which would count as uncommitted.
     home.s.write(&dir, "context/me.md", "an older context\n");
     home.s.write(&dir, "context/projects/extra.md", "# extra\n");
     home.s.write(&dir, "context/notes-of-mine.txt", "the user's own\n");

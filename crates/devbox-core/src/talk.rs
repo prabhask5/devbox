@@ -523,34 +523,117 @@ fn yes_no_within(
     None
 }
 
-/// Put a [`Question`] with `options` to choose from: the index chosen, `None` when nobody is there. On
-/// a terminal that can, with the arrow keys and Enter, `default` highlighted; otherwise, and where a
-/// number or a name is typed, the options are numbered and either is taken (Enter alone: the default).
-pub fn ask_choice(
-    host: &dyn Terminal,
-    question: &Question,
-    options: &[&str],
-    default: usize,
-) -> Option<usize> {
-    if !host.at_terminal() || options.is_empty() {
+/// One thing a [`Choice`] offers.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Offer {
+    /// Its name: what is chosen, and what can be typed.
+    pub name: String,
+    /// What choosing it does, on its own line beside the name.
+    pub does: String,
+}
+
+/// A question answered by choosing one of several things, each with its own line of what it does:
+///
+/// ```text
+/// What should this device reach?
+///   Devbox    dev@ in the VM, where your code and agents are
+///   Server    a shell on the server itself, as dev
+/// ❯ Both      the two
+/// ```
+///
+/// It has no yes and no no, so it is a type of its own and not a [`Question`]: Enter takes the
+/// default, which is the one marked.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Choice {
+    /// What the question is about: its first line, in bold.
+    pub subject: String,
+    /// What is there now.
+    pub now: Option<String>,
+    /// What can be chosen, in the order shown.
+    pub offers: Vec<Offer>,
+    /// Which one Enter alone takes: an index into `offers`.
+    pub default: usize,
+    /// How to undo it: the command, or the copy and how to put it back.
+    pub undo: Option<String>,
+}
+
+impl Choice {
+    /// A choice between `offers`, each a name and what choosing it does; Enter alone takes the one
+    /// at `default`.
+    pub fn new<N: Into<String>, D: Into<String>>(
+        subject: impl Into<String>,
+        offers: impl IntoIterator<Item = (N, D)>,
+        default: usize,
+    ) -> Self {
+        let offers: Vec<Offer> = offers
+            .into_iter()
+            .map(|(name, does)| Offer { name: name.into(), does: does.into() })
+            .collect();
+        let default = default.min(offers.len().saturating_sub(1));
+        Self { subject: subject.into(), now: None, offers, default, undo: None }
+    }
+
+    /// What is there now.
+    #[must_use]
+    pub fn now(mut self, text: impl Into<String>) -> Self {
+        self.now = Some(text.into());
+        self
+    }
+
+    /// How to undo it: the command, or the copy and how to put it back.
+    #[must_use]
+    pub fn undo(mut self, text: impl Into<String>) -> Self {
+        self.undo = Some(text.into());
+        self
+    }
+
+    /// Everything above what is chosen from: the subject, then what is there now and the undo.
+    pub fn body(&self, width: usize) -> String {
+        let mut out = String::from("\n");
+        for line in wrap(&self.subject, width) {
+            let _ = writeln!(out, "{}", bold(&line));
+        }
+        if let Some(now) = &self.now {
+            labelled(&mut out, 2, "Now:", 10, now, width);
+        }
+        if let Some(undo) = &self.undo {
+            labelled(&mut out, 2, "Undo:", 10, undo, width);
+        }
+        out
+    }
+
+    /// One line per offer: its name, then what it does, the names in one column.
+    pub fn lines(&self) -> Vec<String> {
+        let column = self.offers.iter().map(|o| o.name.chars().count()).max().unwrap_or(0) + 4;
+        self.offers
+            .iter()
+            .map(|o| format!("{:<column$}{}", o.name, o.does).trim_end().to_string())
+            .collect()
+    }
+}
+
+/// Put a [`Choice`] to whoever is at the terminal: the index chosen, `None` when nobody is there. On
+/// a terminal that can, with the arrow keys and Enter, the default highlighted; otherwise the offers
+/// are numbered, and a number or a name is typed (Enter alone: the default).
+pub fn ask_choice(host: &dyn Terminal, choice: &Choice) -> Option<usize> {
+    if !host.at_terminal() || choice.offers.is_empty() {
         return None;
     }
-    let default = default.min(options.len() - 1);
-    let owned: Vec<String> = options.iter().map(|o| (*o).to_string()).collect();
-    let width = width();
+    let default = choice.default.min(choice.offers.len() - 1);
+    let lines = choice.lines();
+    let mut text = choice.body(width());
     if host.can_choose() {
-        let body = format!("{}{}", question.body(width), question.prompt_line(""));
-        return host.choose(&body, &owned, default, WAIT).ok().flatten();
+        return host.choose(&text, &lines, default, WAIT).ok().flatten();
     }
-    let mut text = question.body(width);
-    for (n, option) in options.iter().enumerate() {
+    for (n, line) in lines.iter().enumerate() {
         let mark = if n == default { " (Enter)" } else { "" };
-        let _ = writeln!(text, "  {}. {option}{mark}", n + 1);
+        let _ = writeln!(text, "  {}. {line}{mark}", n + 1);
     }
-    text.push_str(&question.prompt_line(&format!("[{}]", default + 1)));
+    let _ = write!(text, "Number or name [{}] ", default + 1);
+    let names: Vec<&str> = choice.offers.iter().map(|o| o.name.as_str()).collect();
     for _ in 0..3 {
         let answer = host.ask(&text, WAIT).ok().flatten()?;
-        if let Some(index) = chosen(&answer, options, default) {
+        if let Some(index) = chosen(&answer, &names, default) {
             return Some(index);
         }
     }

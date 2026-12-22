@@ -47,13 +47,12 @@ fn wait_for(file: &Path, text: &str, limit: Duration) -> String {
     }
 }
 
-/// 6Q of QA pass 6: the gateway logged "warned every terminal and the page" at every warning, and
-/// no terminal ever showed the line; `echo test | devbox nudge --tell` printed `{"told":0,"v":1}`
-/// with six terminals open. The program read its standard input for `session hook` alone, so the
-/// notice was empty. Here the gateway's notice is piped into the built program, which keeps it
-/// for the shells to draw. A real pseudo-terminal of this user is open meanwhile (`script` makes
-/// one and keeps what is written on it), with a program in front that is no shell at its prompt:
-/// nothing is written on it (7C of QA pass 7: the notice was written into every terminal).
+/// The gateway's notice arrives on the program's standard input: a program that did not read it
+/// for `nudge --tell` would keep an empty notice, and no terminal would ever show the line. Here
+/// the gateway's notice is piped into the built program, which keeps it for the shells to draw.
+/// A real pseudo-terminal of this user is open meanwhile (`script` makes one and keeps what is
+/// written on it), with a program in front that is no shell at its prompt: nothing is written
+/// on it.
 #[test]
 fn a_notice_piped_into_the_program_is_kept_for_the_shells_and_written_on_no_terminal() {
     let home = home("tell");
@@ -102,8 +101,8 @@ fn the_gateways_answer_piped_into_the_program_is_kept() {
     assert_eq!(kept["began"], true);
 }
 
-/// 6Q, its second part: a key in a Rex terminal during the warning was counted minutes late,
-/// because the gateway sees no key of a terminal it does not relay as a pty. The VM tells it: a
+/// The gateway sees no key of a terminal it does not relay as a pty, such as a Rex terminal's,
+/// so a key there during the warning would be counted minutes late. The VM tells it: a
 /// pseudo-terminal's input time moves when what was typed is read, and never when something is
 /// printed on it. Here against the kernel: a real pseudo-terminal with a real bash at its
 /// prompt, the warning, then one key, with no Enter. (It waits nine seconds first: the kernel
@@ -157,8 +156,8 @@ fn a_key_in_a_real_terminal_during_the_warning_answers_the_gateways_wait() {
     assert_eq!(kept.trim().rsplit('\t').next().unwrap(), ours, "{kept:?}");
 }
 
-/// 8H of QA pass 8: a Claude Code just started kept the VM awake until its first turn ended,
-/// because nothing had said that it waits. Its session-start hook says so, run as an agent runs
+/// A Claude Code just started would keep the VM awake until its first turn ended if nothing
+/// said that it waits. Its session-start hook says so, run as an agent runs
 /// it: the built program, started through a shell by a real process named `claude`, finds that
 /// process among its parents in the real `/proc` and writes down that it has had no turn yet.
 /// A prompt then says it works, and the start hook running again in that turn (a session being

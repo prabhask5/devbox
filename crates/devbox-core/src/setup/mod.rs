@@ -166,8 +166,8 @@ impl Paths {
         self.etc.join("github-token")
     }
 
-    /// An earlier devbox's note of the snapshot its `up` took of the VM; devbox takes none any
-    /// more, and the next `up` deletes the note with the snapshots (QA pass 5, 5K).
+    /// An earlier devbox's note of the snapshot its `up` took of the VM; devbox takes none,
+    /// and the next `up` deletes the note with the snapshots.
     #[must_use]
     pub fn pre_up_snapshot(&self) -> PathBuf {
         self.state.join("pre-up-snapshot.json")
@@ -388,7 +388,7 @@ fn undo_of(title: &str, sign: &str, action: &Action, before: &str, program: &str
     );
     match (sign, title) {
         // The cleanup setting, in the VM and in the host's config: the flag that set it, with
-        // what it was (6L of QA pass 6: "none: … writes it again").
+        // what it was.
         ("~", _) if matches!(action, Action::Cleanup { .. }) => {
             format!("`{program} up --cleanup {before}`")
         }

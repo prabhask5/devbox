@@ -3,7 +3,7 @@
 One command on the server lets a device in, and you enter one thing in Rex: the server entry. This page is the whole flow, for a phone or tablet and for a Mac.
 
 ```
-sudo devbox pair [--to devbox|server|both] [--device phone|computer] [--name <name>]
+devbox pair [--to devbox|server|both] [--device phone|computer] [--name <name>]
 ```
 
 `moi devbox pair` is the same command. `devbox ssh keys pair` is another name for it.
@@ -23,7 +23,7 @@ Then it:
 
 ## From a phone or tablet
 
-1. On the server: `sudo devbox pair`, then answer `phone`. It shows a QR code.
+1. On the server: `devbox pair`, then answer `phone`. It shows a QR code.
 2. Scan it with the phone's camera. The page that opens works once, for ten minutes.
 3. In Rex: **Settings** → **Keys** → the key → **Copy Public Key**.
 4. Paste it on the page and tap **Send**.
@@ -40,7 +40,7 @@ Rex has no link that adds a server, so the entry is typed (or pasted, value by v
 
 ## From a Mac
 
-1. On the server: `sudo devbox pair`, then answer `computer`. It prints one block.
+1. On the server: `devbox pair`, then answer `computer`. It prints one block.
 2. Paste the block into Terminal on the Mac. It:
    - takes the Mac's key from its SSH agent (`ssh-add -L`; the ed25519 one first), and uses its own file (`~/.ssh/id_ed25519` or another `~/.ssh/id_*` with the same public half) so that it still works when the agent has forgotten the key. If the agent has none, it uses `~/.ssh/id_ed25519`, and makes that key if there is none. A key that lives only in the agent (1Password, Secretive, a hardware key) has no file: the block says the Mac logs in only while that agent holds it;
    - on a Mac, for a key with its file: adds `UseKeychain yes` and `AddKeysToAgent yes` to devbox's entries and, as the file's first line, `IgnoreUnknown UseKeychain` between `# >>> devbox keychain` and `# <<< devbox keychain` (an ssh that is not Apple's, such as Homebrew's, does not know `UseKeychain`, and would refuse the whole file for every host without it), puts the key in the Keychain once with Apple's `/usr/bin/ssh-add --apple-use-keychain` (Homebrew's ssh-add has no such option), and installs a login item (`~/Library/LaunchAgents/io.devbox.ssh-add.plist`) that runs `/usr/bin/ssh-add --apple-load-keychain` at every login, so Rex (SSH agent: System) finds the key after a restart;
@@ -69,21 +69,21 @@ The reason is the one the gateway's log has: `not a key of the VM`, `not a key o
 
 A key the gateway does not know is never held against your address: clients offer every key of their agent, one after another, and Rex retries by itself. What gets an address banned for 15 minutes is what your devices never do ([ssh.md](ssh.md#how-it-works-and-what-it-means-for-security)). Your home's own address, where `devbox.<domain>` points, is never banned, and neither is an address a key logged in from in the last day.
 
-If an address is banned anyway, `sudo devbox status` and `sudo devbox doctor` show it, with when the ban ends and why, and say if it is your home's address. The ban also comes to your phone through ntfy, once a day for each address. To lift it:
+If an address is banned anyway, `devbox status` and `devbox doctor` show it, with when the ban ends and why, and say if it is your home's address. The ban also comes to your phone through ntfy, once a day for each address. To lift it:
 
 ```
-sudo devbox ssh unban 203.0.113.7
+devbox ssh unban 203.0.113.7
 ```
 
 ## Seeing who may go where
 
 ```
-sudo devbox ssh keys                       every key, with where it may go (devbox, server, both) and when it was last used
-sudo devbox ssh keys remove <name>         asks which to take it away from, when it may go to both
-sudo devbox ssh keys remove <name> --from server
-sudo devbox doctor                         a line per key: where it may go, and whether the gateway takes it there (asked as a device asks before it signs: a login needs the device); it fails when the device offered the key and never signed with it since it last logged in
+devbox ssh keys                       every key, with where it may go (devbox, server, both) and when it was last used
+devbox ssh keys remove <name>         asks which to take it away from, when it may go to both
+devbox ssh keys remove <name> --from server
+devbox doctor                         a line per key: where it may go, and whether the gateway takes it there (asked as a device asks before it signs: a login needs the device); it fails when the device offered the key and never signed with it since it last logged in
 ```
 
 ## What was checked, and against what
 
-The Rex labels on this page (**Settings** → **Keys** → the key → **Copy Public Key**, **SSH agent: System**) are as the owner reported them from Rex for iOS and macOS on 2026-12-11; they were not checked again on the apps for this page. Whether Rex shows an SSH banner was not checked. Rex opening `ssh://` links was not checked, and its documentation names no link that adds a server, so the page shows the values with copy buttons instead.
+The Rex labels on this page (**Settings** → **Keys** → the key → **Copy Public Key**, **SSH agent: System**) are those of Rex for iOS and macOS; they were not checked on the apps for this page. Whether Rex shows an SSH banner was not checked. Rex opening `ssh://` links was not checked, and its documentation names no link that adds a server, so the page shows the values with copy buttons instead.

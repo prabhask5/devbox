@@ -98,7 +98,7 @@ func (g *Gateway) askVM(ctx context.Context) (*BusyReport, error) {
 			took = 0
 		}
 		// The step, how long it has run, how long the last one took (0: not known) and how long
-		// the whole sleep has run, which a `devbox sleep` typed in the VM meanwhile says (6S).
+		// the whole sleep has run, which a `devbox sleep` typed in the VM meanwhile says.
 		command += fmt.Sprintf(" --sleeping %s:%d:%d:%d", p.Step, took, p.ExpectMs, max(0, g.now().UnixMilli()-p.Began))
 	}
 	g.mu.Unlock()
@@ -178,7 +178,7 @@ func (g *Gateway) checkBusy(ctx context.Context) bool {
 	}
 	b.last, b.err, b.failedAt = report, nil, time.Time{}
 	// A key in a terminal the gateway does not relay as a pty, during the warning: the user's
-	// own activity, at once, as a key in `ssh devbox` is (6Q of QA pass 6).
+	// own activity, at once, as a key in `ssh devbox` is.
 	if report.Typed != nil && g.warning.Load() != nil {
 		detail := report.Typed.String()
 		g.lastActivity.Store(g.now().UnixMilli())

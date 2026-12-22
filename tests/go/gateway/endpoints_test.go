@@ -76,7 +76,7 @@ func TestStatusAndHealthMatchTheirContracts(t *testing.T) {
 	eventually(t, "the first poll", func() bool { return h.status().VM == gateway.VMStopped })
 
 	health := h.get(codeHost, "/__devbox/health")
-	// state is new beside vm, which older readers keep reading.
+	// state is beside vm, which readers that match on it keep reading.
 	want := `{"checkedAt":1772600767000,"phase":"idle","problems":[],"state":"asleep","status":"ok","v":1,"vm":"stopped"}` + "\n"
 	if health.code != 200 || health.body != want || health.header.Get("Content-Type") != "application/json" || health.header.Get("Cache-Control") != "no-store" {
 		t.Errorf("health asleep: HTTP %d %v\n got %s\nwant %s", health.code, health.header, health.body, want)

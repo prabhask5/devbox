@@ -1,5 +1,5 @@
-//! Cleanup in the VM that asks nothing (the user's decisions, 6N and 6P of QA pass 6:
-//! "DELETE DELETE DELETE! … devbox is ephemeral").
+//! Cleanup in the VM that asks nothing: the VM is ephemeral, and cleaning it up is never the
+//! user's chore.
 //!
 //! What goes by itself: branches GitHub deleted (`crate::gone`), a repository GitHub no longer
 //! has (to `~/archive`), drift no open terminal could be using (global installs, crontab lines,
@@ -9,7 +9,7 @@
 //! one line ("cleaned up: …; `devbox log clean` lists them"), which `status` shows; what could
 //! not be cleaned is a health problem (`cleanup failed: …`), and nothing else pushes.
 //!
-//! Safety is as it was: uncommitted work is stashed, never deleted; commits that are nowhere
+//! Safety: uncommitted work is stashed, never deleted; commits that are nowhere
 //! else go into a bundle first; a program that runs is never stopped, and what it works in is
 //! left for a later run; nothing is found by its name or its age, only by what git, GitHub,
 //! Docker and the lists say of it.

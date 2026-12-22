@@ -283,11 +283,10 @@ func TestTheAnswerToASleepRequestIsInThePublicStatusWithoutWhy(t *testing.T) {
 	}
 }
 
-// 6T of QA pass 6: on the server itself, a refused `devbox sleep --if-idle` said "the gateway did
-// not say why to this host", and 6R, `status` said "(kept awake at 19:14 EST: )": the gateway took
-// the host's own commands for anyone, and gave them the public status. A connection from a host
+// The host's own commands are never taken for anyone and given the public status: a refused
+// `devbox sleep --if-idle` says why, and `status` what kept the VM awake. A connection from a host
 // to its own Docker bridge does not come from the bridge's address: Docker's masquerade rule
-// gives it another of the host's (measured, Docker 29.x: to 172.17.0.1 from 10.77.0.10). Here the
+// gives it another of the host's (Docker 29.x: to 172.17.0.1 from 10.77.0.10). Here the
 // status is asked over real connections, from the loopback and from every other address of this
 // machine: each gets the refusal's reason and what kept the VM awake.
 func TestThisHostsOwnCommandsGetTheReasonsFromAnyOfItsAddresses(t *testing.T) {
@@ -341,7 +340,7 @@ func TestThisHostsOwnCommandsGetTheReasonsFromAnyOfItsAddresses(t *testing.T) {
 	}
 }
 
-// 5AU: a request in a version this gateway does not read is refused aloud, naming both, never
+// A request in a version this gateway does not read is refused aloud, naming both, never
 // ignored: the command that wrote it waits for an answer.
 func TestASleepRequestOfAnUnknownVersionIsRefusedNamingBoth(t *testing.T) {
 	h := start(t)

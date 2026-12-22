@@ -428,7 +428,7 @@ fn caches(system: &dyn System, options: &Options, report: &mut Report) {
     let manifest = crate::manifest(system, &mut std::io::sink());
     let clean_options = crate::clean::options(system, &manifest, false, true, false);
     let clean = devbox_core::sessions::clean(system, &clean_options);
-    // The cleanup that asks nothing (6N of QA pass 6): drift no open terminal could be using,
+    // The cleanup that asks nothing: drift no open terminal could be using,
     // the branches GitHub deleted, and what the archive held for its 14 days.
     if !clean.off {
         let mut cleaned = crate::cleanup::Cleaned::default();
@@ -935,7 +935,7 @@ pub fn maintain(
     caches(system, options, &mut report);
 
     // 7. What every agent gets, as this release writes it: its own hooks above all, put right
-    // when an older release wrote them (6O of QA pass 6). A step only when something was.
+    // when an older release wrote them. A step only when something was.
     agents(system, options, &mut report);
 
     report.versions.push((

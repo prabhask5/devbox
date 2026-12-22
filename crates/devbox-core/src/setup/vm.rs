@@ -293,8 +293,8 @@ pub(crate) fn provision(
     inside.find_user(&desired.user)?;
 
     // Nothing of an earlier provision is ever read: the bundle is emptied before anything is
-    // pushed (6M of QA pass 6: the `bin/devbox` a provision under v2.31.0 had pushed was still
-    // there when one that pushes none ran the installer, which installed it as v2.33.0).
+    // pushed (a `bin/devbox` an earlier provision pushed would otherwise still be there when
+    // one that pushes none runs the installer, which would install it under the new name).
     let emptied = inside.root(&["rm", "-rf", BUNDLE], Duration::from_secs(60))?;
     if emptied.code != 0 {
         return fail(format!(
@@ -375,10 +375,10 @@ pub(crate) fn provision(
     })
 }
 
-/// The version the devbox in a running VM says it is ("2.33.0" of `devbox 2.33.0`), read from
+/// The version the devbox in a running VM says it is ("1.4.0" of `devbox 1.4.0`), read from
 /// it; `None` when it cannot be asked or does not say. What a record or a directory's name says
-/// the VM has is not what it runs (6M of QA pass 6: v2.31.0's devbox was in the VM under
-/// v2.33.0's name).
+/// the VM has is not what it runs (one release's devbox can be in the VM under another's
+/// name).
 pub(crate) fn runs(incus: &Incus, instance: &str, user: &str) -> Option<String> {
     const ASK: &str = r#"h=$(getent passwd "$1" | cut -d: -f6) && exec sudo -u "$1" -H "$h/.local/bin/devbox" --version"#;
     let exec = Exec {
@@ -390,13 +390,13 @@ pub(crate) fn runs(incus: &Incus, instance: &str, user: &str) -> Option<String> 
     said_version(&ran.stdout)
 }
 
-/// "2.33.0" of what `devbox --version` printed, "devbox 2.33.0".
+/// "1.4.0" of what `devbox --version` printed, "devbox 1.4.0".
 pub(crate) fn said_version(printed: &str) -> Option<String> {
     let version = printed.lines().next()?.strip_prefix("devbox ")?.trim();
     (!version.is_empty() && !version.contains(' ')).then(|| version.to_owned())
 }
 
-/// Whether a devbox that says it is `runs` is the release `tag` ("v2.33.0" and "2.33.0").
+/// Whether a devbox that says it is `runs` is the release `tag` ("v1.4.0" and "1.4.0").
 pub(crate) fn is_release(tag: &str, runs: &str) -> bool {
     tag.strip_prefix('v') == Some(runs)
 }

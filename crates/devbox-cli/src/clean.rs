@@ -105,7 +105,7 @@ pub fn run(
     }
     let clean_options = options(system, manifest, asked.dry_run, asked.auto, asked.tight);
     let mut report = sessions::clean(system, &clean_options);
-    // What nobody is asked about any more (6N of QA pass 6): drift no open terminal could be
+    // What nobody is asked about: drift no open terminal could be
     // using goes at every run, and a run someone asked for deletes the branches GitHub deleted
     // as a sync does. A dry run says what would go.
     let sync_options = devbox_sync::Options::from_env(system);
@@ -209,7 +209,7 @@ fn leftovers(
 }
 
 /// `devbox clean --worktrees`: the worktrees whose work is done are removed, as a sync removes
-/// them, with no question (6N of QA pass 6); one a program works in stays.
+/// them, with no question; one a program works in stays.
 fn worktrees(system: &dyn System, home: &Path, asked: &Asked, stdout: &mut dyn Write) -> ExitCode {
     let ready = sessions::ready_worktrees(system, &home.join("code"));
     if asked.json {

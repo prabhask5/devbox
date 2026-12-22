@@ -546,9 +546,9 @@ fn a_version_installed_but_never_started_is_started_by_the_next_run() {
     // the next run has nothing to start
     assert_eq!(maintain(&system, &["--force"]).0, ExitCode::SUCCESS);
     assert_eq!(state.lock().unwrap().root_calls, ["upgrade", "code-server-restart", "upgrade"]);
-    // A VM from before the record (4V of QA pass 4): what answers runs what is installed, as
-    // far as anything tells. It is recorded, and nothing is restarted: the first run with the
-    // record restarted both, and ended every terminal, for nothing.
+    // A VM without the record: what answers runs what is installed, as far as anything tells.
+    // It is recorded, and nothing is restarted: restarting both would end every terminal, for
+    // nothing.
     let (system, state) = machine(installed("1.0.1", "4.105.0"));
     devbox_core::system::System::remove_file(&system, std::path::Path::new(&record)).unwrap();
     assert_eq!(maintain(&system, &[]).0, ExitCode::SUCCESS);
@@ -711,7 +711,7 @@ fn what_maintain_upgrades_is_named_from_and_to_and_kept_and_claude_is_said() {
     );
     assert!(change["undo"].as_str().is_some_and(|undo| !undo.is_empty()));
 
-    // GG: not due says when it last ran and when it runs next, in local time, and the command.
+    // Not due says when it last ran and when it runs next, in local time, and the command.
     let (mut out, mut err) = (Vec::new(), Vec::new());
     let _ = devbox_cli::run_on(&system, ["devbox", "maintain"], &mut out, &mut err);
     assert_eq!(
@@ -849,10 +849,9 @@ fn a_run_ended_by_its_restart_keeps_what_it_did() {
     );
 }
 
-/// 6O of QA pass 6: with 2.33.0 in the VM, `~/.claude/settings.json` still had devbox's hooks at
-/// the timeouts an older release wrote (10 and 5), none at 1800, so a sleep cut Claude's turn:
-/// devbox's own entries were matched by their command alone, and one already there was left as
-/// it was; and nothing but a sync with a dotfiles checkout applied them at all. The maintenance
+/// A `~/.claude/settings.json` with devbox's hooks at the timeouts an older release wrote (10
+/// and 5, none at 1800) cannot hold a turn through a sleep. devbox's own entries are matched
+/// whole, never by their command alone, and without a dotfiles checkout too: the maintenance
 /// puts devbox's own hooks right, whole (event, matcher, command, timeout), as a change that is
 /// kept; a second run changes nothing; the user's own hook stays as it is.
 #[test]
@@ -861,7 +860,7 @@ fn devboxs_own_hooks_with_an_older_releases_timeouts_are_put_right_by_the_mainte
     let (system, _) = machine(installed("1.0.1", "4.104.1"));
     let hook = |what: &str| format!("'{HOME}/.local/bin/devbox' session hook claude {what}");
     let entry = |what: &str, timeout: u64| serde_json::json!({"hooks": [{"type": "command", "command": hook(what), "timeout": timeout}]});
-    // As 2.31.0 left it: every hook of devbox's there, the two that hold a turn at 10 s.
+    // As an older release left it: every hook of devbox's there, the two that hold a turn at 10 s.
     let settings = serde_json::json!({
         "model": "opus",
         "hooks": {
@@ -968,8 +967,8 @@ fn devboxs_own_hooks_with_an_older_releases_timeouts_are_put_right_by_the_mainte
     let _ = lines;
 }
 
-/// 6N of QA pass 6: the archive grew until its owner typed `delete` at `devbox archive clean`.
-/// The maintenance lets go of what it held for 14 days, with nobody asked: each a change that
+/// The archive does not grow until someone types `delete` at `devbox archive clean`: the
+/// maintenance lets go of what it held for 14 days, with nobody asked: each a change that
 /// is kept, one line for the run in its report, and what is newer stays.
 #[test]
 fn the_maintenance_removes_what_the_archive_held_for_14_days_and_keeps_what_is_newer() {

@@ -127,7 +127,7 @@ fn stamped(part: Option<&str>) -> Option<i64> {
 }
 
 /// What the host's archive holds: the releases before the one in use. devbox takes no snapshots
-/// of the VM (QA pass 5, 5K), and the next `up` deletes those an earlier one took, so none is
+/// of the VM, and the next `up` deletes those an earlier one took, so none is
 /// listed here. `program` is how devbox is typed: `devbox`, or `moi devbox`.
 #[must_use]
 pub fn on_host(system: &dyn System, paths: &crate::setup::Paths, program: &str) -> Vec<Entry> {
@@ -321,8 +321,7 @@ pub fn clean(
     removed > 0
 }
 
-/// How long the VM's archive keeps what it holds before the maintenance removes it by itself
-/// (the user's decision, 6N of QA pass 6).
+/// How long the VM's archive keeps what it holds before the maintenance removes it by itself.
 pub const KEPT_FOR: u64 = 14 * 86_400;
 
 /// What the archive kept longer ago than `age` seconds is removed for good, with nobody asked:

@@ -60,7 +60,7 @@ A sync of everything cleans up after GitHub, and so does the daily maintenance. 
 - **Worktrees** whose pull request is merged are removed when no program works in them (above).
 - **What was installed outside a session** (`npm -g`, `pip --user`, `cargo install`, crontab lines, containers that do not run and volumes no session made) goes at the next cleanup with no terminal open ([sleep-and-wake.md](sleep-and-wake.md#what-a-session-leaves)).
 
-Each run that took something away says so in one line, in the sync's output, `devbox log` and `devbox status`: ``cleaned up: 4 branches GitHub had deleted; `devbox log clean` lists them``. `devbox undo` alone lists what can be brought back. What you brought back is yours: the cleanup leaves it from then on. A cleanup that fails is a health problem (`cleanup failed: …`), which your monitor sees. `sudo devbox up --cleanup off` on the server switches all of it off.
+Each run that took something away says so in one line, in the sync's output, `devbox log` and `devbox status`: ``cleaned up: 4 branches GitHub had deleted; `devbox log clean` lists them``. `devbox undo` alone lists what can be brought back. What you brought back is yours: the cleanup leaves it from then on. A cleanup that fails is a health problem (`cleanup failed: …`), which your monitor sees. `devbox up --cleanup off` on the server switches all of it off.
 
 ## The archive
 

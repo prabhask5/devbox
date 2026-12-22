@@ -179,8 +179,8 @@ fn typed<T>(
 }
 
 /// Text for a live line (a task's `say`, `fail`, `note`) that was made elsewhere: the live
-/// region is not written through [`typed`]'s writer, so what it is given is retyped here (6T of
-/// QA pass 6: under moi a refused sleep's live line named `devbox status --why`).
+/// region is not written through [`typed`]'s writer, so what it is given is retyped here
+/// (under an embedder a refused sleep's live line would otherwise name `devbox status --why`).
 #[must_use]
 pub fn live(front: &Front<'_>, text: &str) -> String {
     render::retyped(text, front.program)
@@ -1022,8 +1022,8 @@ fn host_shell_questions(front: &Front<'_>, options: &mut UpOptions) {
                 })
                 .or_else(|| options.domain.as_ref().map(|domain| format!("devbox.{domain}")));
             let entry = host.map_or_else(
-                || "add a server with your devbox's SSH host, Port 22, User host".to_owned(),
-                |host| format!("add a server with Host {host}, Port 22, User host"),
+                || "add a host with the Server Address ssh://host@ and your devbox's SSH host, then :22".to_owned(),
+                |host| format!("add a host with the Server Address {}", render::rex_address("host", &host, 22)),
             );
             let steps = talk::Steps::new(
                 "In the Rex app: the key that reaches this server",
@@ -1560,7 +1560,7 @@ fn sleep_here(front: &Front<'_>, asked: SleepAsked, out: &mut dyn Write) -> Resu
         }
         if asked.yes {
             // `--yes` answers the question; what the question would have said is still said:
-            // what is frozen mid-turn, and that it goes on (6O of QA pass 6, 7.8).
+            // what is frozen mid-turn, and that it goes on.
             let mut frozen = String::new();
             for stopper in &found.stoppers {
                 let _ = if found.working.iter().any(|agent| stopper.starts_with(agent.as_str())) {
@@ -1686,14 +1686,14 @@ fn said(
     }
 }
 
-/// Who asks for a sleep, as the gateway names it: "moi (devbox-core 0.9.17)".
+/// Who asks for a sleep, as the gateway names it: "moi (devbox-core 1.0.0)".
 fn requester(program: &str) -> String {
     let word = program.split_whitespace().next().unwrap_or(program);
     format!("{word} (devbox-core {})", crate::CORE_VERSION)
 }
 
 /// Both versions, for a request the gateway did not take or an answer not read: "the gateway is
-/// devbox 2.32.0, this moi carries devbox 0.9.15: update moi".
+/// devbox 1.4.0, this moi carries devbox 1.0.0: update moi".
 fn versions(front: &Front<'_>, paths: &Paths) -> String {
     let word = front.program.split_whitespace().next().unwrap_or(front.program);
     let gateway = setup::sleep::gateway_version(front.system, paths).map_or_else(
@@ -1771,15 +1771,16 @@ fn wait_for_sleep(
 /// and when nobody is there to answer. `devbox sleep` in the VM asks it too.
 #[must_use]
 pub fn sleep_anyway(terminal: &dyn talk::Terminal, listed: &str) -> bool {
-    let question = talk::Question::yes_no(
+    let choice = talk::Choice::new(
         "This runs in the VM and keeps it awake",
-        "Sleep anyway?",
-        "Not now: it stays awake, and nothing changes.",
+        [
+            ("Sleep anyway", "they are frozen with the VM and carry on when it wakes"),
+            ("Not now", "it stays awake, and nothing changes"),
+        ],
+        1,
     )
-    .now(listed.trim_end().replace("\n  ", "; ").trim_start().to_owned())
-    .yes("Sleep anyway: they are frozen with the VM and carry on when it wakes.");
-    let options = ["Sleep anyway", "Not now"];
-    ui::current().pause(|| talk::ask_choice(terminal, &question, &options, 1)) == Some(0)
+    .now(listed.trim_end().replace("\n  ", "; ").trim_start().to_owned());
+    ui::current().pause(|| talk::ask_choice(terminal, &choice)) == Some(0)
 }
 
 /// The checks of a doctor's report that failed or warn and that devbox can fix itself.
@@ -2243,15 +2244,18 @@ fn ssh_keys_with_here(
             let from = match from {
                 Some(from) => from,
                 None if having.len() > 1 => {
-                    let question = talk::Question::yes_no(
-                        format!("{which} may reach the devbox and this server"),
-                        "Take it away from:",
-                        "Both: it reaches neither.",
+                    let choice = talk::Choice::new(
+                        format!("Take {which} away from"),
+                        [
+                            ("Devbox", "it reaches only this server"),
+                            ("Server", "it reaches only the devbox"),
+                            ("Both", "it reaches neither"),
+                        ],
+                        2,
                     )
-                    .yes("Devbox or Server: it reaches only the other.")
+                    .now("it may reach the devbox and this server")
                     .undo(format!("`{} ssh keys add` lets it in again.", front.program));
-                    let options = ["Devbox", "Server", "Both"];
-                    match talk::ask_choice(front.terminal, &question, &options, 2) {
+                    match talk::ask_choice(front.terminal, &choice) {
                         Some(0) => Reach::Devbox,
                         Some(1) => Reach::Server,
                         _ => Reach::Both,
@@ -2260,7 +2264,7 @@ fn ssh_keys_with_here(
                 None => Reach::Both,
             };
             // Each list's removal is a change as it happens, with the name the key had there:
-            // one that fails afterwards does not take the first's record with it (6A).
+            // one that fails afterwards does not take the first's record with it.
             let why = format!("you removed it with `{} ssh keys remove`", front.program);
             let change = ssh::remove_each(system, &options, which, &from.lists(), &mut |each| {
                 key_changes(front, each, &why, false);
@@ -2327,7 +2331,7 @@ fn ssh_host_keys_with_here(
                 render::json(&report)
             } else if report.keys.is_empty() {
                 format!(
-                    "No key may reach this server as {user}@{0} yet. In the Rex app, add a server with Host {0}, Port 22, User {user}, and copy its public key; then on the server, `{program} up --host-shell` asks for it.\n",
+                    "No key may reach this server as {user}@{0} yet. In the Rex app, add a host with the Server Address ssh://{user}@{0}:22, and copy its public key; then on the server, `{program} up --host-shell` asks for it.\n",
                     report.host
                 )
             } else {
@@ -2452,34 +2456,48 @@ fn pair_here(
     let mut place = p::place(system, &paths).map_err(failed)?;
 
     // The questions, for what the command line did not say.
-    let reach_what = format!(
-        "devbox: {vm}@ in the VM, where your code and agents are · server: a shell on {server} itself, as {host}{off} · both: the two",
-        vm = place.vm_user,
-        server = place.server,
-        host = if place.host_user.is_empty() { "your user" } else { &place.host_user },
-        off = if place.host_shell { "" } else { " (off now: it is turned on after a question)" },
-    );
     // Nobody to ask: the devbox, and this server too when its shell is on; a phone.
     let reach_options = ["Devbox", "Server", "Both"];
     let reach_asked = asked.to.is_none().then(|| {
-        let question = talk::Question::yes_no(
+        let choice = talk::Choice::new(
             "What should this device reach?",
-            "It reaches:",
-            "Both: the two.",
-        )
-        .yes(reach_what.clone());
-        talk::ask_choice(front.terminal, &question, &reach_options, 2)
+            [
+                (
+                    reach_options[0],
+                    format!("{}@ in the VM, where your code and agents are", place.vm_user),
+                ),
+                (
+                    reach_options[1],
+                    format!(
+                        "a shell on {server} itself, as {host}{off}",
+                        server = place.server,
+                        host =
+                            if place.host_user.is_empty() { "your user" } else { &place.host_user },
+                        off = if place.host_shell {
+                            ""
+                        } else {
+                            " (off now: it is turned on after a question)"
+                        },
+                    ),
+                ),
+                (reach_options[2], "the two".to_string()),
+            ],
+            2,
+        );
+        talk::ask_choice(front.terminal, &choice)
             .and_then(|at| Reach::parse(&reach_options[at].to_lowercase()).ok())
     });
     let device_options = ["Phone", "Computer"];
     let device_asked = asked.device.is_none().then(|| {
-        let question = talk::Question::yes_no(
+        let choice = talk::Choice::new(
             "Which device?",
-            "It is a:",
-            "Phone: a phone or tablet with Rex, which scans a QR code.",
-        )
-        .yes("Computer: Rex on a Mac, Terminal or VS Code, which pastes one block.");
-        talk::ask_choice(front.terminal, &question, &device_options, 0)
+            [
+                (device_options[0], "a phone or tablet: its camera opens a link"),
+                (device_options[1], "Rex on a Mac, Terminal or VS Code, which pastes one block"),
+            ],
+            0,
+        );
+        talk::ask_choice(front.terminal, &choice)
             .and_then(|at| Device::parse(&device_options[at].to_lowercase()).ok())
     });
     let mut reach = asked.to.or(reach_asked.flatten()).unwrap_or(if place.host_shell {
@@ -2563,7 +2581,7 @@ fn pair_here(
 
     let waiting = ui::current().task(&format!("Waiting for the {}'s key", device.word())).explain(
         match device {
-            Device::Phone => "Scan the code or open the link on the phone; this ends by itself once Rex's key arrives",
+            Device::Phone => "Point the phone's Camera app at the code, or open the link on the phone; this ends by itself once Rex's key arrives",
             Device::Computer => "Paste the block into the computer's terminal; this ends by itself once its key arrives",
         },
     );
@@ -2594,8 +2612,8 @@ fn pair_here(
         }
     }
     // Each list as it is written: when a later one fails, the key is let in where it was
-    // written before, and that is a change, recorded before the failure is said (6A of QA pass
-    // 6, elsewhere: a failure on the second list lost the record of the first).
+    // written before, and that is a change, recorded before the failure is said (a
+    // failure on the second list would otherwise lose the record of the first).
     let mut reached: Vec<(setup::ssh::KeyList, setup::ssh::SshKey)> = Vec::new();
     let let_in = p::let_in_each(system, &paths, &key, (name, named), &entries, &mut |list, key| {
         reached.push((list, key.clone()));
@@ -2703,13 +2721,14 @@ fn pair_here(
         if device == Device::Phone {
             let _ = writeln!(
                 out,
-                "In Rex, add a server for each (the page on the phone shows the same):"
+                "In Rex, add a host for each line, pasted as its Server Address (the page on the phone shows the same; a host Rex has already needs nothing):"
             );
             for entry in &entries {
                 let _ = writeln!(
                     out,
-                    "  {:<12}  Host {}   Port {}   User {}",
-                    entry.label, entry.host, entry.port, entry.user
+                    "  {:<12}  {}",
+                    entry.label,
+                    render::rex_address(&entry.user, &entry.host, entry.port)
                 );
             }
         }

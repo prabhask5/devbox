@@ -645,9 +645,9 @@ fn the_example_dotfiles_are_applied_as_their_manifest_says() {
     assert!(!calls.contains("--install-extension #"), "{calls}");
 }
 
-/// 6M of QA pass 6: `up` put v2.31.0's devbox into the VM as `releases/v2.33.0/devbox`. The
-/// bundle still held the `bin/devbox` a provision under v2.31.0 had pushed, this provision pushed
-/// none (the VM had v2.33.0 already), and the installer copied whatever was there. The installer
+/// The bundle may still hold the `bin/devbox` a provision under another release pushed, while
+/// this provision pushes none (the VM has its release already): an installer that copied
+/// whatever was there would install that devbox under this release's name. The installer
 /// takes `bin/devbox` only with the marker this provision wrote beside it (the release and the
 /// file's checksum), and checks both.
 #[test]
@@ -670,8 +670,8 @@ fn a_devbox_an_earlier_install_left_in_the_bundle_is_never_installed() {
     assert_eq!(vm.read(installed), real, "the earlier install's devbox was installed as v2.33.0");
     assert!(!vm.calls().contains("/releases/download/"), "{}", vm.calls());
 
-    // A file there under the release's name that is not that release (what 6M left on the
-    // owner's VM) is downloaded again, checked, and replaced.
+    // A file there under the release's name that is not that release is downloaded again,
+    // checked, and replaced.
     let vm = Vm::new();
     vm.write("bundle/env", env);
     vm.write(&format!("home/{installed}"), stale);

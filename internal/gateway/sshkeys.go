@@ -43,8 +43,8 @@ type keyUse struct {
 }
 
 // keysUnsigned is keys-unsigned.json: the last time each key was accepted from a device that
-// never signed with it, kept until a login with the key works (6K of QA pass 6: in memory only,
-// a restart of the gateway forgot it while the device still could not log in).
+// never signed with it, kept until a login with the key works (in memory only, a restart of
+// the gateway would forget it while the device still could not log in).
 type keysUnsigned struct {
 	V    int        `json:"v"`
 	Keys []Unsigned `json:"keys"`

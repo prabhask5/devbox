@@ -1,7 +1,7 @@
 //! What devbox gives every agent (`devbox_core::agents`), run for real in a temporary home: the
 //! machine instructions before the user's, `qa` and the skills, the hooks, the services' PATH and
 //! what every repository ignores. With no dotfiles at all, with the user's dotfiles, and in both
-//! orders against dotfiles from before devbox shipped these.
+//! orders against dotfiles that set the same things up themselves.
 
 use std::path::{Path, PathBuf};
 
@@ -217,7 +217,7 @@ fn a_skill_of_the_dotfiles_takes_the_place_of_devbox_s_and_skip_switches_one_off
 
 #[test]
 fn qa_of_the_user_s_own_stays_and_one_left_dangling_by_the_dotfiles_is_replaced() {
-    // Before the dotfiles' pull request: their install.sh linked their qa. It stays theirs.
+    // Dotfiles whose install.sh linked a qa of their own: it stays theirs.
     let home = Home::new();
     home.write("dotfiles/agents/skills/dev-stack/scripts/qa", "#!/bin/sh\necho theirs\n");
     std::fs::create_dir_all(home.path(".local/bin")).unwrap();
@@ -233,7 +233,7 @@ fn qa_of_the_user_s_own_stays_and_one_left_dangling_by_the_dotfiles_is_replaced(
     );
     assert!(applied.notes.iter().any(|n| n.contains("qa is not devbox's")), "{:?}", applied.notes);
 
-    // After it: the file is gone from the dotfiles, and devbox's qa takes the dangling link's place.
+    // The file is gone from the dotfiles: devbox's qa takes the dangling link's place.
     std::fs::remove_dir_all(home.path("dotfiles/agents/skills/dev-stack")).unwrap();
     home.apply(&no_dotfiles());
     assert_eq!(home.link(".local/bin/qa"), home.path(".local/share/devbox/bin/qa"));
@@ -253,7 +253,7 @@ fn the_user_s_hook_is_registered_once_in_either_order_and_their_own_entries_stay
     let home = Home::new();
     let script = home.path("dotfiles/agents/hooks/tests-stay-in-ci.py");
     home.write("dotfiles/agents/hooks/tests-stay-in-ci.py", "#!/usr/bin/env python3\n");
-    // The order of today: the dotfiles' own install.sh registered it, with their own entry beside it.
+    // One order: the dotfiles' own install.sh registered it, with their own entry beside it.
     let old_entry = format!("python3 '{}'", script.display());
     let settings = json!({
         "remoteControlAtStartup": true,
@@ -274,7 +274,7 @@ fn the_user_s_hook_is_registered_once_in_either_order_and_their_own_entries_stay
     );
     assert_eq!(home.settings()["remoteControlAtStartup"], json!(true));
 
-    // The user's old entry goes (their install.sh no longer adds it): devbox's takes its place.
+    // The user's own entry goes (their install.sh does not add it): devbox's takes its place.
     let mut settings = home.settings();
     settings["hooks"]["PreToolUse"].as_array_mut().unwrap().remove(0);
     home.write(".claude/settings.json", &settings.to_string());
@@ -309,7 +309,7 @@ fn the_user_s_hook_is_registered_once_in_either_order_and_their_own_entries_stay
 fn the_machine_instructions_are_read_before_the_user_s_by_every_agent() {
     let home = Home::new();
     home.write("dotfiles/agents/AGENTS.md", "# How to work with me\n");
-    // From before: the dotfiles linked their file for Codex and opencode, and CLAUDE.md named it.
+    // Dotfiles that linked their file for Codex and opencode themselves, and a CLAUDE.md that names it.
     std::os::unix::fs::symlink(
         home.path("dotfiles/agents/AGENTS.md"),
         home.path(".codex/AGENTS.md"),
