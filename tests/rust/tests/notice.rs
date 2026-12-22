@@ -363,6 +363,110 @@ fn after_the_wake_the_shell_draws_that_it_is_awake_again_once_with_its_prompt() 
     assert_eq!(count(&terminal.bytes(), "devbox is awake again"), 1, "drawn once");
 }
 
+/// Runs `command` and waits for it; its standard output, trimmed.
+fn ran(command: &str, args: &[&str]) -> String {
+    let done = Command::new(command).args(args).output().expect(command);
+    assert!(done.status.success(), "{command} {args:?}: {done:?}");
+    String::from_utf8_lossy(&done.stdout).trim().to_owned()
+}
+
+/// A shell with `echo hel` half typed is told that the devbox is awake again, and is held
+/// (stopped) from the moment it has seen the notice until `meanwhile` has run, which gets the
+/// terminal's device: what a shell does not get to do in the first moment after a wake. The
+/// redraw it asked for begins a little late, so that it runs while the shell is held. Then
+/// the terminal shows the line, and under it the prompt with what was typed, no key pressed.
+fn held_while_told(name: &str, meanwhile: impl FnOnce(&str, &Path)) {
+    let home = home(name);
+    // A devbox whose redraw says when it begins, and begins a little later.
+    let began = home.join("redraw-began");
+    std::fs::remove_file(home.join(".local/bin/devbox")).unwrap();
+    std::fs::write(
+        home.join(".local/bin/devbox"),
+        format!(
+            "#!/bin/sh\nif [ \"$1 $2\" = 'session redraw' ]; then : >'{}'; sleep 0.4; fi\nexec '{}' \"$@\"\n",
+            began.display(),
+            devbox_tests::binary().display()
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(
+        home.join(".local/bin/devbox"),
+        std::os::unix::fs::PermissionsExt::from_mode(0o755),
+    )
+    .unwrap();
+    let mut terminal = Terminal::open(&home, &[]);
+    let shells = home.join(".local/state/devbox/shells");
+    let shell = std::fs::read_dir(&shells)
+        .unwrap()
+        .filter_map(|entry| entry.ok()?.file_name().into_string().ok())
+        .find(|name| name.parse::<u32>().is_ok())
+        .expect("the shell wrote itself down");
+    let pts = std::fs::read_link(format!("/proc/{shell}/fd/0")).unwrap();
+    let pts = pts.to_str().unwrap();
+    // The client's size for its terminal.
+    ran("stty", &["-F", pts, "rows", "24", "cols", "80"]);
+    terminal.keys("echo hel");
+    terminal.shows("what is half typed", &["dev$ echo hel"]);
+
+    let script = terminal.script.id().to_string();
+    std::thread::scope(|scope| {
+        let told = scope.spawn(|| terminal.tell(AWAKE, false));
+        let waited = Instant::now();
+        while !began.exists() {
+            assert!(waited.elapsed() < Duration::from_secs(10), "the shell asked for no redraw");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        // The shell has seen the notice, and is held from here.
+        std::thread::sleep(Duration::from_millis(100));
+        ran("kill", &["-STOP", &shell]);
+        meanwhile(pts, &shells.join(format!("{shell}.redraw")));
+        // (`script` stops with the shell it runs, and goes on with it.)
+        ran("kill", &["-CONT", &shell, &script]);
+        told.join().unwrap();
+    });
+    terminal.shows("awake again, and the prompt under it", &[AWAKE, "dev$ echo hel"]);
+    let waited = Instant::now();
+    while ran("stty", &["-F", pts, "size"]) != "24 80" {
+        assert!(waited.elapsed() < Duration::from_secs(10), "the client's size is not put back");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert_eq!(count(&terminal.bytes(), "devbox is awake again"), 1, "drawn once");
+}
+
+/// After a wake the terminal's client attaches again and sets its terminal's size, as Rex does
+/// for the size the app always had, while the shell draws that it is awake again: the size
+/// lands between the redraw's own change of it and the shell's look at the window, which is
+/// then as it always was, so that readline draws nothing. The prompt comes back all the same.
+#[test]
+fn the_prompt_comes_back_under_the_awake_line_when_the_client_sizes_its_terminal_meanwhile() {
+    held_while_told("sized", |pts, _| {
+        let waited = Instant::now();
+        while ran("stty", &["-F", pts, "size"]) != "25 80" {
+            assert!(waited.elapsed() < Duration::from_secs(10), "the redraw changed no size");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        // The client attaches: its terminal has the size it always had.
+        ran("stty", &["-F", pts, "rows", "24", "cols", "80"]);
+    });
+}
+
+/// A shell that does not get to run for as long as the redraw tries: the redraw gives up, and
+/// the shell, which then draws the line over its prompt, asks for it again by itself.
+#[test]
+fn the_prompt_comes_back_under_the_awake_line_when_the_shell_was_held_past_the_redraw() {
+    held_while_told("late", |_, redraw| {
+        let waited = Instant::now();
+        while !redraw.exists() {
+            assert!(waited.elapsed() < Duration::from_secs(10), "the redraw did not begin");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        while redraw.exists() {
+            assert!(waited.elapsed() < Duration::from_secs(10), "the redraw did not give up");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    });
+}
+
 /// Nothing at all is written under a full-screen program: here `less`, in front of a shell
 /// that would draw. Not the warning, not its countdown, not what follows it.
 #[test]
