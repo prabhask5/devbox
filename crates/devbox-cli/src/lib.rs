@@ -1690,7 +1690,13 @@ fn busy(
         leftovers::into_json(&mut answer, &due, stopped);
         // A key in a terminal since the gateway's warning (6Q of QA pass 6): the gateway sees
         // no key of a Rex terminal itself, and the editor's only by its bytes in a minute.
-        if let Some(typed) = nudge::typed(system, &options.state_dir, &home(system)) {
+        if let Some(typed) = nudge::typed(
+            system,
+            &options.state_dir,
+            &home(system),
+            &|| busy::at_prompt(system, &options),
+            None,
+        ) {
             let of = busy::terminal_of(system, &options.proc, &typed.terminal);
             answer["typed"] = serde_json::json!({"terminal": typed.terminal, "of": of});
         }
@@ -2374,6 +2380,7 @@ where
     // is `Command::input` (6Q of QA pass 6: only `session hook` got it, so the gateway's notice
     // for the terminals arrived empty and no terminal was ever told).
     let mut host = Host::new();
+    ON_THIS_MACHINE.store(true, std::sync::atomic::Ordering::Relaxed);
     let cli = Cli::try_parse_from(&args).ok();
     if let Some(Command::Session { command: SessionCommand::Redraw { shell } }) =
         cli.as_ref().map(|cli| &cli.command)
@@ -2456,6 +2463,10 @@ where
     code
 }
 
+/// Whether this is the program on a real machine ([`run`]), and not a test's `System`: what
+/// reaches past a `System` (the watch on the terminals, [`nudge::Watch`]) is only for it.
+static ON_THIS_MACHINE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 /// `devbox session hook <agent> <event>`: an agent's session starting or ending, or the agent
 /// saying it works or waits. Quick and quiet: the agent waits for its hook.
 fn session_hook(system: &dyn System, agent: &str, event: &str, stderr: &mut dyn Write) -> ExitCode {
@@ -2472,6 +2483,13 @@ fn session_hook(system: &dyn System, agent: &str, event: &str, stderr: &mut dyn 
             wait_while_saving(system, &options.state_dir, stderr);
         }
         return ExitCode::SUCCESS;
+    }
+    if event == "start" {
+        // An agent that has said nothing yet has had no turn: it waits for its owner.
+        let options = busy_options(system, manifest(system, &mut std::io::sink()).idle);
+        if busy::started(system, &options, &input).unwrap_or(false) {
+            nudge::poke(system, &options.state_dir);
+        }
     }
     clean::hook(system, agent, event == "end", &input)
 }
@@ -2504,9 +2522,17 @@ fn nudge_command(
     match (wait, answer) {
         (Some(seconds), _) => {
             let limit = std::time::Duration::from_secs(seconds);
+            let options = busy_options(system, manifest(system, &mut std::io::sink()).idle);
+            // The terminals themselves are watched on a real machine only (`run` says so).
+            let mut watch = if ON_THIS_MACHINE.load(std::sync::atomic::Ordering::Relaxed) {
+                nudge::Watch::real()
+            } else {
+                nudge::Watch::default()
+            };
             nudge::wait(
                 system,
                 (&state_dir, &home(system), &proc_dir(system)),
+                (&|| busy::at_prompt(system, &options), &mut watch),
                 limit,
                 after,
                 stdout,

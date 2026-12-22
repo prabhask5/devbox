@@ -1083,6 +1083,7 @@ fn seen_in(proc: &Path, child: &std::process::Child, comm: &str) {
 /// pruned is named, and the health's line for a nearly full disk ends with it.
 #[test]
 fn a_shell_standing_in_a_repository_does_not_hold_its_build_output_and_a_build_does() {
+    const GIB: u64 = 1 << 30;
     use std::process::{Command, Stdio};
     let mut vm = Vm::new();
     let standing = vm.sandbox.repository("standing");
@@ -1131,7 +1132,6 @@ fn a_shell_standing_in_a_repository_does_not_hold_its_build_output_and_a_build_d
     assert!(building.join("target/debug/big").exists(), "pruned under a build: {builds:?}");
     assert_eq!(builds.skipped.as_deref(), Some("cargo build runs in building"));
     // The health says why the limit is not held, once the disk is nearly full.
-    const GIB: u64 = 1 << 30;
     let problem =
         sessions::disk_problem_with(&vm.sandbox.system, &vm.sandbox.home(), 58 * GIB, 6 * GIB)
             .unwrap();

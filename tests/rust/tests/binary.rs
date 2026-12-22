@@ -105,15 +105,16 @@ fn the_gateways_answer_piped_into_the_program_is_kept() {
 /// 6Q, its second part: a key in a Rex terminal during the warning was counted minutes late,
 /// because the gateway sees no key of a terminal it does not relay as a pty. The VM tells it: a
 /// pseudo-terminal's input time moves when what was typed is read, and never when something is
-/// printed on it. Here against the kernel: a real pseudo-terminal, the warning, then a key.
-/// (It waits nine seconds first: the kernel moves the time once in eight. Someone typing in a
-/// terminal of their own while this runs on their machine is a key too.)
+/// printed on it. Here against the kernel: a real pseudo-terminal with a real bash at its
+/// prompt, the warning, then one key, with no Enter. (It waits nine seconds first: the kernel
+/// moves the time once in eight. Someone typing in a terminal of their own while this runs on
+/// their machine is a key too.)
 #[test]
 fn a_key_in_a_real_terminal_during_the_warning_answers_the_gateways_wait() {
     let home = home("typed");
     let shown = home.join("shown");
     let mut terminal = Command::new("script")
-        .args(["-qfc", "tty; exec cat"])
+        .args(["-qfc", "tty; exec bash --norc --noprofile -i"])
         .arg(&shown)
         .stdin(Stdio::piped())
         .stdout(Stdio::null())
@@ -129,10 +130,8 @@ fn a_key_in_a_real_terminal_during_the_warning_answers_the_gateways_wait() {
     assert_eq!((code, err.as_str()), (Some(0), ""));
     // Printing the warning on the terminal is not a key.
     let (_, quiet, _) = devbox(&home, &["nudge", "--wait", "1"], "");
-    // A key: what a person types reaches the terminal's program, which reads it. Enter, because
-    // this terminal gives `cat` its input a line at a time, and a key nothing has read yet moves
-    // no time; a shell or an agent reads each key as it is typed.
-    terminal.stdin.as_mut().unwrap().write_all(b"\n").unwrap();
+    // A key: what a person types reaches the shell, which reads each key as it is typed.
+    terminal.stdin.as_mut().unwrap().write_all(b"x").unwrap();
     terminal.stdin.as_mut().unwrap().flush().unwrap();
     let began = Instant::now();
     let (_, nudged, _) = devbox(&home, &["nudge", "--wait", "20"], "");
@@ -147,6 +146,74 @@ fn a_key_in_a_real_terminal_during_the_warning_answers_the_gateways_wait() {
     assert!(took < Duration::from_secs(2), "not at once: {took:?}");
     // And it is this terminal's key, not one typed somewhere else on the machine meanwhile.
     let kept = kept.expect("the warning is kept");
-    let ours = opened.split("/dev/").nth(1).unwrap_or_default().trim();
+    // Its name, without the prompt the shell printed after it.
+    let ours: String = opened
+        .split("/dev/")
+        .nth(1)
+        .unwrap_or_default()
+        .chars()
+        .take_while(|c| c.is_ascii_alphanumeric() || *c == '/')
+        .collect();
     assert_eq!(kept.trim().rsplit('\t').next().unwrap(), ours, "{kept:?}");
+}
+
+/// 8H of QA pass 8: a Claude Code just started kept the VM awake until its first turn ended,
+/// because nothing had said that it waits. Its session-start hook says so, run as an agent runs
+/// it: the built program, started through a shell by a real process named `claude`, finds that
+/// process among its parents in the real `/proc` and writes down that it has had no turn yet.
+/// A prompt then says it works, and the start hook running again in that turn (a session being
+/// compacted) leaves that as it is.
+#[test]
+fn the_start_hook_of_a_real_agent_process_says_it_has_had_no_turn_yet() {
+    use std::os::unix::fs::PermissionsExt;
+    let home = home("start-hook");
+    let devbox = devbox_tests::binary();
+    let hook =
+        |what: &str| format!("echo '{{}}' | '{}' session hook claude {what}", devbox.display());
+    let agent = home.join("claude");
+    let step = home.join("step");
+    std::fs::write(
+        &agent,
+        format!(
+            "#!/bin/sh\n{}\necho started >> '{step}'\nread -r _\n{}\n{}\necho worked >> '{step}'\nread -r _\n",
+            hook("start"),
+            hook("working"),
+            hook("start"),
+            step = step.display()
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(&agent, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let mut child = Command::new(&agent)
+        .env_clear()
+        .env("HOME", &home)
+        .env("PATH", std::env::var("PATH").unwrap_or_default())
+        .env("DEVBOX_NO_SUDO", "1")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .expect("the stand-in agent starts");
+    let stat = std::fs::read_to_string(format!("/proc/{}/stat", child.id())).unwrap();
+    let began = stat.rsplit(") ").next().unwrap().split(' ').nth(19).unwrap().to_owned();
+    let said = home.join(format!(".local/state/devbox/agents-said/{}-{began}", child.id()));
+    let word = || {
+        serde_json::from_slice::<serde_json::Value>(&std::fs::read(&said).unwrap_or_default())
+            .unwrap_or_default()
+    };
+
+    let reached = wait_for(&step, "started", Duration::from_secs(20));
+    let fresh = word();
+    let mut stdin = child.stdin.take().unwrap();
+    stdin.write_all(b"\n").unwrap();
+    let worked = wait_for(&step, "worked", Duration::from_secs(20));
+    let working = word();
+    drop(stdin);
+    let _ = child.wait();
+    let _ = std::fs::remove_dir_all(&home);
+
+    assert!(reached.contains("started") && worked.contains("worked"), "{reached} {worked}");
+    assert_eq!((&fresh["state"], &fresh["fresh"]), (&"waiting".into(), &true.into()), "{fresh}");
+    assert_eq!(working["state"], "working", "{working}");
+    assert!(working["fresh"].is_null(), "a start hook in a turn is no new beginning: {working}");
 }

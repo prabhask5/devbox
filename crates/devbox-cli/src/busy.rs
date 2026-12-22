@@ -18,7 +18,9 @@
 //!   `UserPromptSubmit`, `PostToolUse`, `Stop`, Claude Code's `Notification`, `OpenCode`'s plugin)
 //!   run `devbox session hook <agent> working|waiting`, which writes it down under the agent's
 //!   process ([`say`]). After it says it waits, only what it runs through its pipes can make it
-//!   at work again; a tool it began after that keeps it at work while it runs. After it says it
+//!   at work again; a tool it began after that keeps it at work while it runs. An agent whose
+//!   session-start hook ran and that has said nothing since has had no turn yet, and waits the
+//!   same way ([`started`]): what its terminal prints by itself is not work. After it says it
 //!   works, it is at work until it says it waits, whatever it prints or uses: a model thinking
 //!   fires no hook, prints a spinner and uses no CPU (QQ of QA pass 3). Only when nothing of it
 //!   moves for [`LOST_STOP_SECS`] (no reads, writes, CPU or tools) is its `Stop` taken as lost:
@@ -367,6 +369,30 @@ pub fn say(
     state: AgentState,
     input: &[u8],
 ) -> io::Result<bool> {
+    say_as(system, options, state, false, input)
+}
+
+/// `devbox session hook <agent> start`, from an agent's session-start hook: an agent that has
+/// said nothing yet has had no turn, and waits for its owner (8H of QA pass 8: a Claude Code
+/// just started, with nobody typing, was judged by what its terminal printed, and its idle
+/// redraws kept the VM awake until its first turn ended). Only where nothing was said of this
+/// process before: the same hook runs when a session is compacted or cleared, in the middle of
+/// a turn too, and what the agent said then holds. Returns whether it wrote that.
+///
+/// # Errors
+///
+/// When the machine cannot be looked at, or what it says cannot be written.
+pub fn started(system: &dyn System, options: &Options, input: &[u8]) -> io::Result<bool> {
+    say_as(system, options, AgentState::Waiting, true, input)
+}
+
+fn say_as(
+    system: &dyn System,
+    options: &Options,
+    state: AgentState,
+    fresh: bool,
+    input: &[u8],
+) -> io::Result<bool> {
     let hook = devbox_core::sessions::HookInput::parse(input);
     let machine = look(system, options)?;
     let mut at: Option<u32> = system
@@ -400,7 +426,13 @@ pub fn say(
             if machine.agent_daemon(process) && !session.is_empty() {
                 path.as_mut_os_string().push(format!("-{session}"));
             }
+            if fresh && system.exists(&path) {
+                return Ok(false);
+            }
             let mut what = json!({"state": state.word(), "uptime": uptime});
+            if fresh {
+                what["fresh"] = json!(true);
+            }
             if !hook.cwd.is_empty() {
                 what["cwd"] = json!(hook.cwd);
             }
@@ -567,6 +599,19 @@ pub(crate) fn shell(system: &dyn System, proc: &Path, pid: u32) -> Option<Shell>
         front: pts_name(process.tty_nr).is_some() && i64::from(process.pgrp) == process.tpgid,
         editor: String::from_utf8_lossy(&cgroup).contains("/code-server@"),
     })
+}
+
+/// The pseudo-terminals (`pts/3`) with a shell in front that waits at its prompt: what is read
+/// there is what a person typed, since a shell at its prompt asks its terminal nothing. Empty
+/// when the machine cannot be looked at.
+pub(crate) fn at_prompt(system: &dyn System, options: &Options) -> BTreeSet<String> {
+    let Ok(machine) = look(system, options) else { return BTreeSet::new() };
+    machine
+        .all
+        .values()
+        .filter(|process| i64::from(process.pgrp) == process.tpgid && machine.prompt(process))
+        .filter_map(|process| pts_name(process.tty_nr))
+        .collect()
 }
 
 /// The processes of the machine by their id; one that ends while it is read is left out, and so
@@ -1052,21 +1097,26 @@ impl Machine<'_> {
     }
 
     /// What a file of the agents' hooks says: at work or waiting, at which uptime, and where.
-    fn said_in(&self, path: &Path) -> Option<(AgentState, u64, Option<String>)> {
+    fn said_in(&self, path: &Path) -> Option<(Said, Option<String>)> {
         let value: Value = serde_json::from_slice(&self.system.read(path).ok()?).ok()?;
         let state = match value["state"].as_str()? {
             "working" => AgentState::Working,
             "waiting" => AgentState::Waiting,
             _ => return None,
         };
-        Some((state, value["uptime"].as_u64()?, value["cwd"].as_str().map(str::to_owned)))
+        let said = Said {
+            state,
+            at: value["uptime"].as_u64()?,
+            fresh: value["fresh"].as_bool().unwrap_or(false),
+        };
+        Some((said, value["cwd"].as_str().map(str::to_owned)))
     }
 
     /// What the hooks last said of an agent, its own or its daemons', and whether its hooks speak
     /// at all. A daemon that is no terminal's (Codex 0.178's app-server serves every session,
     /// and was started before them: 4AB of QA pass 4) speaks for an agent of its kind when that
     /// agent is the only one on a terminal, or when the word came from where the agent runs.
-    fn said(&self, agent: &Process, parts: &AgentParts) -> (Option<(AgentState, u64)>, bool) {
+    fn said(&self, agent: &Process, parts: &AgentParts) -> (Option<Said>, bool) {
         let kind = self.agent(agent);
         let dir = self.options.state_dir.join(SAID_DIR);
         let alone = self
@@ -1098,18 +1148,18 @@ impl Machine<'_> {
             if !own && !daemon {
                 continue;
             }
-            let Some((state, at, said_cwd)) = self.said_in(&dir.join(&name)) else { continue };
+            let Some((word, said_cwd)) = self.said_in(&dir.join(&name)) else { continue };
             hooked = true;
             let ours = own
                 || (parts.daemons.contains(&process.pid) && session.is_none())
                 || alone
                 || (said_cwd.is_some() && said_cwd == cwd);
             if ours {
-                words.push((state, at));
+                words.push(word);
             }
         }
         let now = self.uptime_secs();
-        let said = words.into_iter().filter(|(_, at)| *at <= now).max_by_key(|(_, at)| *at);
+        let said = words.into_iter().filter(|word| word.at <= now).max_by_key(|word| word.at);
         (said, hooked)
     }
 
@@ -1234,7 +1284,8 @@ impl Machine<'_> {
             let why_was = was.and_then(|was| was["why"].as_str().map(str::to_owned));
             let why_now = evidence.clone().or(why_was);
             let mut lost = false;
-            let (state, quiet, why) = match said {
+            let fresh = said.is_some_and(|said| said.fresh);
+            let (state, quiet, why) = match said.map(|said| (said.state, said.at)) {
                 // It says it works: it is at work until its hooks say it waits, whatever it
                 // prints or uses (a model thinking fires no hook, prints a spinner and uses no
                 // CPU: QQ of QA pass 3, the VM slept under Claude Code mid-turn). Only when
@@ -1288,6 +1339,9 @@ impl Machine<'_> {
                         )
                     } else if latest > at && quiet < limit {
                         (AgentState::Working, quiet, why_now.clone())
+                    } else if fresh {
+                        // Its session began and it was given nothing yet (8H of QA pass 8).
+                        (AgentState::Waiting, quiet, Some(format!("{name} has had no turn yet")))
                     } else {
                         (AgentState::Waiting, quiet, Some(format!("{name} says it waits for you")))
                     }
@@ -1457,6 +1511,15 @@ impl Machine<'_> {
         used.truncate(3);
         used
     }
+}
+
+/// What an agent's hooks last said: at work or waiting, at which uptime, and whether that was
+/// its session starting, with no turn yet.
+#[derive(Clone, Copy)]
+struct Said {
+    state: AgentState,
+    at: u64,
+    fresh: bool,
 }
 
 /// An agent's program, taken apart: see [`Machine::agent_parts`].

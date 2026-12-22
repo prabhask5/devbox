@@ -15,7 +15,7 @@ devbox-cli = { path = "crates/devbox-cli" }
 devbox-context = { path = "crates/devbox-context", version = "0.9.19" }
 devbox-core = { path = "crates/devbox-core", version = "0.9.19" }
 devbox-sync = { path = "crates/devbox-sync", version = "0.9.19" }
-rustix = { version = "1", default-features = false, features = ["std", "termios"] }
+rustix = { version = "1", default-features = false, features = ["std", "termios", "fs"] }
 argon2 = { version = "0.6", default-features = false, features = ["alloc"] }
 proptest = { version = "1.12", default-features = false, features = ["std"] }
 serde = { version = "1", features = ["derive"] }

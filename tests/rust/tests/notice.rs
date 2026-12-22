@@ -401,3 +401,133 @@ fn a_shell_of_the_editors_terminal_receives_no_byte() {
     let after = terminal.bytes();
     assert_eq!(String::from_utf8_lossy(&after[before.len()..]), "", "bytes in the editor's shell");
 }
+
+/// 8I of QA pass 8: "kept awake: typing in a Rex terminal (pts/9)", with nobody typing, under a
+/// Claude Code that waited: a terminal's input time moves for everything its program reads,
+/// what the terminal answers by itself included, and the kernel moves it once in eight seconds,
+/// so it cannot tell a key from an answer. Here a program in front of a real terminal asks for
+/// the cursor's position every second, and the test, as the terminal, answers each time: that is
+/// never typing, however long. One report that the window lost the focus is not either. Someone
+/// typing is: the second key answers the gateway's wait at once, and names the terminal.
+/// (Someone typing in a terminal of their own while this runs on their machine is a key too.)
+#[test]
+#[allow(clippy::too_many_lines)] // one terminal's story, read top to bottom
+fn what_a_terminal_answers_its_program_is_no_typing_and_keys_are() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::{Arc, Mutex};
+    let mut terminal = Terminal::open(&home("answers"), &[]);
+    terminal.keys("tty\n");
+    let shown = terminal.until("the terminal's name", |bytes| contains(bytes, "/dev/pts/"));
+    let shown = String::from_utf8_lossy(&shown).into_owned();
+    let pts: String = shown
+        .split("/dev/")
+        .nth(1)
+        .unwrap()
+        .chars()
+        .take_while(|c| c.is_ascii_alphanumeric() || *c == '/')
+        .collect();
+    // The program: in raw mode, it asks, and reads whatever comes, a byte at a time.
+    std::fs::write(
+        terminal.home.join("ask.sh"),
+        "stty raw -echo\nprintf 'asking\\r\\n'\nwhile :; do\n  printf '\\033[6n'\n  for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16; do IFS= read -r -s -n 1 -t 0.1 _; done\ndone\n",
+    )
+    .unwrap();
+    terminal.keys("bash ~/ask.sh\n");
+    terminal.until("the program in front", |bytes| contains(bytes, "asking"));
+
+    // The terminal: every question is answered at once, as a terminal does by itself.
+    let stdin = Arc::new(Mutex::new(terminal.script.stdin.take().unwrap()));
+    let asked = Arc::new(Mutex::new((0_usize, Instant::now())));
+    let over = Arc::new(AtomicBool::new(false));
+    let answering = {
+        let (stdin, asked, over) = (Arc::clone(&stdin), Arc::clone(&asked), Arc::clone(&over));
+        let shown = terminal.shown.clone();
+        std::thread::spawn(move || {
+            while !over.load(Ordering::SeqCst) {
+                let questions = count(&std::fs::read(&shown).unwrap_or_default(), "\x1b[6n");
+                let answered = asked.lock().unwrap().0;
+                if questions > answered {
+                    let mut stdin = stdin.lock().unwrap();
+                    for _ in answered..questions {
+                        let _ = stdin.write_all(b"\x1b[12;40R");
+                    }
+                    let _ = stdin.flush();
+                    *asked.lock().unwrap() = (questions, Instant::now());
+                }
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        })
+    };
+    // Writes `keys` between two questions: well after one was answered, well before the next.
+    let between = |keys: &[u8]| {
+        let before = asked.lock().unwrap().0;
+        let began = Instant::now();
+        while asked.lock().unwrap().0 == before {
+            assert!(began.elapsed() < Duration::from_secs(10), "the program stopped asking");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        std::thread::sleep(Duration::from_millis(350));
+        let mut stdin = stdin.lock().unwrap();
+        stdin.write_all(keys).unwrap();
+        stdin.flush().unwrap();
+    };
+    let wait = |seconds: &str| {
+        Command::new(devbox_tests::binary())
+            .args(["nudge", "--wait", seconds])
+            .env_clear()
+            .env("HOME", &terminal.home)
+            .env("PATH", std::env::var("PATH").unwrap_or_default())
+            .env("DEVBOX_NO_SUDO", "1")
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .expect("the built devbox starts")
+    };
+    let ended = |child: &mut Child, within: Duration| {
+        let began = Instant::now();
+        while began.elapsed() < within {
+            if child.try_wait().unwrap().is_some() {
+                return true;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        false
+    };
+
+    // No shell is at its prompt here: nothing draws the warning.
+    assert_eq!(terminal.tell(WARNING, true), "{\"told\":0,\"v\":1}\n");
+    // Nine seconds of questions and answers, which is past the kernel's eight: no key.
+    let quiet = terminal.devbox(&["nudge", "--wait", "9"], "");
+    let answered = asked.lock().unwrap().0;
+
+    // The window loses the focus, and the terminal says so: one report, and no typing.
+    let mut waiting = wait("20");
+    std::thread::sleep(Duration::from_millis(500));
+    between(b"\x1b[O");
+    let after_focus = ended(&mut waiting, Duration::from_millis(2500));
+    let _ = waiting.kill();
+    let _ = waiting.wait();
+
+    // Someone types: two keys.
+    let mut waiting = wait("20");
+    std::thread::sleep(Duration::from_millis(500));
+    between(b"k");
+    between(b"j");
+    let typed = Instant::now();
+    let after_keys = ended(&mut waiting, Duration::from_secs(3));
+    let took = typed.elapsed();
+    let _ = waiting.kill();
+    let nudged = String::from_utf8_lossy(&waiting.wait_with_output().unwrap().stdout).into_owned();
+    let kept = std::fs::read_to_string(terminal.home.join(".local/state/devbox/warned"));
+    over.store(true, Ordering::SeqCst);
+    answering.join().unwrap();
+
+    assert_eq!(quiet, "quiet\n", "what the terminal answered was taken for a key");
+    assert!(answered >= 8, "the program asked and was answered: {answered} times");
+    assert!(!after_focus, "one report of the focus was taken for typing");
+    assert!(after_keys && nudged.starts_with("nudged "), "typing did not answer: {nudged:?}");
+    assert!(took < Duration::from_secs(1), "not at once: {took:?}");
+    let kept = kept.expect("the warning is kept");
+    assert_eq!(kept.trim().rsplit('\t').next().unwrap(), pts, "{kept:?}");
+}
