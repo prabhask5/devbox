@@ -84,7 +84,7 @@ pub fn wait(
         let since = system.monotonic().saturating_sub(began);
         let warned = system.exists(&state_dir.join(WARNED_FILE));
         if warned {
-            watch.look(system.monotonic());
+            watch.look();
         } else {
             watch.forget();
         }
@@ -225,13 +225,16 @@ const ANSWER_WITHIN: Duration = Duration::from_millis(200);
 /// look at the warning is what sends it.
 const TWICE_APART: Duration = Duration::from_millis(500);
 
+/// One thing the kernel told of a watched terminal: when, which watch, and what.
+type Told = (std::time::Instant, i32, rustix::fs::inotify::ReadFlags);
+
 /// What one terminal's programs did while the gateway's wait watched it.
 #[derive(Default)]
 struct Watched {
     /// When a program last wrote on it.
-    wrote: Option<Duration>,
+    wrote: Option<std::time::Instant>,
     /// When a program first read from it something it had not just asked for.
-    first: Option<Duration>,
+    first: Option<std::time::Instant>,
     /// Whether it read such input again, [`TWICE_APART`] or more after the first.
     key: bool,
     /// Whether a program read from it at all since its input time was last accounted for.
@@ -252,7 +255,12 @@ struct Watched {
 /// ([`Watch::real`]): a `System` of a test's has no terminals to watch.
 #[derive(Default)]
 pub struct Watch {
-    inotify: Option<std::os::fd::OwnedFd>,
+    inotify: Option<std::sync::Arc<std::os::fd::OwnedFd>>,
+    /// What the kernel told of, each with the moment it did and the watch it is of: taken off
+    /// the descriptor as it comes, by a thread of its own. An answer follows its question by
+    /// a millisecond, and a look comes when the wait gets to it, which on a busy machine is
+    /// later than [`ANSWER_WITHIN`].
+    told: std::sync::Arc<std::sync::Mutex<Vec<Told>>>,
     terminals: std::collections::HashMap<i32, String>,
     seen: std::collections::HashMap<String, Watched>,
 }
@@ -262,22 +270,49 @@ impl Watch {
     /// a shell at its prompt then says that a key was typed.
     #[must_use]
     pub fn real() -> Self {
-        use rustix::fs::inotify::{CreateFlags, init};
-        Self { inotify: init(CreateFlags::NONBLOCK | CreateFlags::CLOEXEC).ok(), ..Self::default() }
+        use rustix::fs::inotify::{CreateFlags, Reader, init};
+        let Ok(inotify) = init(CreateFlags::CLOEXEC) else { return Self::default() };
+        let inotify = std::sync::Arc::new(inotify);
+        let told = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let (from, to) = (std::sync::Arc::clone(&inotify), std::sync::Arc::clone(&told));
+        // For as long as this process: it waits where nothing is told.
+        let reads = std::thread::Builder::new().name("terminals".to_owned()).spawn(move || {
+            let mut buffer = [std::mem::MaybeUninit::<u8>::uninit(); 4096];
+            let mut events = Reader::new(&*from, &mut buffer);
+            loop {
+                match events.next() {
+                    Ok(event) => {
+                        let one = (std::time::Instant::now(), event.wd(), event.events());
+                        to.lock().unwrap_or_else(std::sync::PoisonError::into_inner).push(one);
+                    }
+                    Err(error) if error == rustix::io::Errno::INTR => {}
+                    Err(_) => break,
+                }
+            }
+        });
+        if reads.is_err() {
+            return Self::default();
+        }
+        Self { inotify: Some(inotify), told, ..Self::default() }
     }
 
     /// No warning is said: what was seen during the last one says nothing about the next, and
     /// nothing is watched until then.
     fn forget(&mut self) {
-        if !self.seen.is_empty() {
-            *self = if self.inotify.is_some() { Self::real() } else { Self::default() };
+        if let Some(inotify) = &self.inotify {
+            for watch in self.terminals.keys() {
+                let _ = rustix::fs::inotify::remove_watch(&**inotify, *watch);
+            }
         }
+        self.terminals.clear();
+        self.seen.clear();
+        self.told.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clear();
     }
 
     /// Begins to watch `terminal` (`pts/3`), whose input time is `input` now.
     fn add(&mut self, terminal: &str, input: u64) {
         use rustix::fs::inotify::{WatchFlags, add_watch};
-        let Some(inotify) = &self.inotify else { return };
+        let Some(inotify) = self.inotify.as_deref() else { return };
         if self.seen.contains_key(terminal) {
             return;
         }
@@ -291,32 +326,32 @@ impl Watch {
         }
     }
 
-    /// Takes in what happened on the terminals since the last look, in its order. `now` is
-    /// the machine's monotonic clock.
-    fn look(&mut self, now: Duration) {
-        use rustix::fs::inotify::{ReadFlags, Reader};
-        let Some(inotify) = &self.inotify else { return };
-        let mut buffer = [std::mem::MaybeUninit::<u8>::uninit(); 4096];
-        let mut events = Reader::new(inotify, &mut buffer);
-        while let Ok(event) = events.next() {
-            let Some(terminal) = self.terminals.get(&event.wd()) else { continue };
-            if event.events().contains(ReadFlags::IGNORED) {
+    /// Takes in what happened on the terminals since the last look, in its order, each at the
+    /// moment the kernel told of it.
+    fn look(&mut self) {
+        use rustix::fs::inotify::ReadFlags;
+        let told = std::mem::take(
+            &mut *self.told.lock().unwrap_or_else(std::sync::PoisonError::into_inner),
+        );
+        for (at, watch, what) in told {
+            let Some(terminal) = self.terminals.get(&watch) else { continue };
+            if what.contains(ReadFlags::IGNORED) {
                 // The terminal closed.
                 self.seen.remove(terminal);
-                self.terminals.remove(&event.wd());
+                self.terminals.remove(&watch);
                 continue;
             }
             let Some(seen) = self.seen.get_mut(terminal) else { continue };
-            if event.events().contains(ReadFlags::MODIFY) {
-                seen.wrote = Some(now);
+            if what.contains(ReadFlags::MODIFY) {
+                seen.wrote = Some(at);
             }
-            if event.events().contains(ReadFlags::ACCESS) {
+            if what.contains(ReadFlags::ACCESS) {
                 seen.read = true;
                 // What is read just after the program wrote is the terminal's answer to it.
-                if seen.wrote.is_none_or(|wrote| now.saturating_sub(wrote) >= ANSWER_WITHIN) {
+                if seen.wrote.is_none_or(|wrote| at.duration_since(wrote) >= ANSWER_WITHIN) {
                     match seen.first {
-                        None => seen.first = Some(now),
-                        Some(first) => seen.key |= now.saturating_sub(first) >= TWICE_APART,
+                        None => seen.first = Some(at),
+                        Some(first) => seen.key |= at.duration_since(first) >= TWICE_APART,
                     }
                 }
             }

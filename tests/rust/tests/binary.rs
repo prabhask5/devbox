@@ -184,16 +184,16 @@ fn the_start_hook_of_a_real_agent_process_says_it_has_had_no_turn_yet() {
     )
     .unwrap();
     std::fs::set_permissions(&agent, std::fs::Permissions::from_mode(0o755)).unwrap();
-    let mut child = Command::new(&agent)
-        .env_clear()
-        .env("HOME", &home)
-        .env("PATH", std::env::var("PATH").unwrap_or_default())
-        .env("DEVBOX_NO_SUDO", "1")
-        .stdin(Stdio::piped())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-        .expect("the stand-in agent starts");
+    let mut child = devbox_tests::started(
+        Command::new(&agent)
+            .env_clear()
+            .env("HOME", &home)
+            .env("PATH", std::env::var("PATH").unwrap_or_default())
+            .env("DEVBOX_NO_SUDO", "1")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null()),
+    );
     let stat = std::fs::read_to_string(format!("/proc/{}/stat", child.id())).unwrap();
     let began = stat.rsplit(") ").next().unwrap().split(' ').nth(19).unwrap().to_owned();
     let said = home.join(format!(".local/state/devbox/agents-said/{}-{began}", child.id()));

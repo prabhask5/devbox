@@ -162,10 +162,33 @@ struct Terminal {
     home: PathBuf,
     script: Child,
     shown: PathBuf,
+    /// Held for as long as the terminal is open, unless its test has the machine to itself.
+    _beside: Option<std::sync::RwLockReadGuard<'static, ()>>,
 }
+
+/// The gateway's wait hears typing in every terminal of the machine, the other tests' too:
+/// the test of what is typing has the machine's terminals to itself ([`Terminal::alone`]),
+/// and every other test's terminal is open beside the others'.
+static TERMINALS: std::sync::RwLock<()> = std::sync::RwLock::new(());
 
 impl Terminal {
     fn open(home: &Path, environment: &[(&str, &str)]) -> Self {
+        let beside = TERMINALS.read().unwrap_or_else(std::sync::PoisonError::into_inner);
+        Self::opened(home, environment, Some(beside))
+    }
+
+    /// A terminal with no other test's open beside it, for as long as what it returns with it
+    /// is kept.
+    fn alone(home: &Path) -> (Self, std::sync::RwLockWriteGuard<'static, ()>) {
+        let alone = TERMINALS.write().unwrap_or_else(std::sync::PoisonError::into_inner);
+        (Self::opened(home, &[], None), alone)
+    }
+
+    fn opened(
+        home: &Path,
+        environment: &[(&str, &str)],
+        beside: Option<std::sync::RwLockReadGuard<'static, ()>>,
+    ) -> Self {
         let shown = home.join("shown");
         let script = Command::new("script")
             .args(["-qfc", "exec bash --noprofile -i"])
@@ -180,7 +203,7 @@ impl Terminal {
             .stderr(Stdio::null())
             .spawn()
             .expect("util-linux's script makes the pseudo-terminal");
-        let terminal = Self { home: home.to_owned(), script, shown };
+        let terminal = Self { home: home.to_owned(), script, shown, _beside: beside };
         terminal.until("the shell's first prompt", |bytes| contains(bytes, "dev$ "));
         terminal
     }
@@ -513,13 +536,14 @@ fn a_shell_of_the_editors_terminal_receives_no_byte() {
 /// the cursor's position every second, and the test, as the terminal, answers each time: that is
 /// never typing, however long. One report that the window lost the focus is not either. Someone
 /// typing is: the second key answers the gateway's wait at once, and names the terminal.
-/// (Someone typing in a terminal of their own while this runs on their machine is a key too.)
+/// (Someone typing in a terminal of their own while this runs on their machine is a key too;
+/// the other tests' terminals are closed while it runs.)
 #[test]
 #[allow(clippy::too_many_lines)] // one terminal's story, read top to bottom
 fn what_a_terminal_answers_its_program_is_no_typing_and_keys_are() {
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::{Arc, Mutex};
-    let mut terminal = Terminal::open(&home("answers"), &[]);
+    let (mut terminal, _alone) = Terminal::alone(&home("answers"));
     terminal.keys("tty\n");
     let shown = terminal.until("the terminal's name", |bytes| contains(bytes, "/dev/pts/"));
     let shown = String::from_utf8_lossy(&shown).into_owned();

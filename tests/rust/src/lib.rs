@@ -44,6 +44,27 @@ pub fn binary() -> PathBuf {
         .clone()
 }
 
+/// Starts `command`, a script a test has just written. Another test's thread that forks at that
+/// moment holds the script open for writing for an instant, and starting it then is refused as
+/// "Text file busy": it is started again.
+///
+/// # Panics
+///
+/// When it cannot be started.
+pub fn started(command: &mut std::process::Command) -> std::process::Child {
+    let mut tries = 0;
+    loop {
+        match command.spawn() {
+            Ok(child) => return child,
+            Err(err) if tries < 50 && err.kind() == std::io::ErrorKind::ExecutableFileBusy => {
+                tries += 1;
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            Err(err) => panic!("{command:?}: {err}"),
+        }
+    }
+}
+
 /// The text of a file inside the repository.
 ///
 /// # Panics

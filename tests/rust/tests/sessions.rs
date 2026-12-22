@@ -1107,14 +1107,14 @@ fn a_shell_standing_in_a_repository_does_not_hold_its_build_output_and_a_build_d
     std::fs::create_dir_all(cargo.parent().unwrap()).unwrap();
     std::fs::write(&cargo, "#!/bin/sh\nread -r _\n").unwrap();
     std::fs::set_permissions(&cargo, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
-    let mut build = Command::new(&cargo)
-        .arg("build")
-        .current_dir(&building)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-        .unwrap();
+    let mut build = devbox_tests::started(
+        Command::new(&cargo)
+            .arg("build")
+            .current_dir(&building)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null()),
+    );
     seen_in(&proc, &build, "cargo");
 
     let mut limits = settings();
