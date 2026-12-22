@@ -1392,6 +1392,10 @@ fn status_here(front: &Front<'_>, json: bool, out: &mut dyn Write) -> Result<Don
     Ok(Done::NOTHING)
 }
 
+/// What `archive` on the server ends with: its "nothing to remove" is never the VM's too, asleep
+/// or awake.
+const ARCHIVE_NOT_THE_VMS: &str = "This is the server's archive. The VM's own (work a sync put aside) is not looked at here: in the VM, `devbox archive` lists it.";
+
 /// What `archive` was asked: the list, or to empty it.
 #[derive(Clone, Copy, Debug)]
 pub enum Archive {
@@ -1425,6 +1429,7 @@ pub fn archive(
                 let now = crate::time::now_secs(front.system);
                 let _ =
                     write!(out, "{}", crate::archive::list(&entries, &zone, now, front.program));
+                let _ = writeln!(out, "{ARCHIVE_NOT_THE_VMS}");
                 Ok(Done::NOTHING)
             }
             Archive::Clean(asked) => {
@@ -1436,6 +1441,9 @@ pub fn archive(
                     front.terminal,
                     out,
                 );
+                if !removed {
+                    let _ = writeln!(out, "{ARCHIVE_NOT_THE_VMS}");
+                }
                 Ok(if removed { Done::CHANGED } else { Done::NOTHING })
             }
         }
