@@ -871,7 +871,7 @@ fn hooks(system: &dyn System, setup: &Setup<'_>, done: &mut Applied) {
                     let (what, why) = if own.contains(&righted.command) {
                         (
                             format!("devbox's {} hook in {shown}", righted.event),
-                            "the entry was as an older release of devbox wrote it; this release's hooks hold a turn while the VM's memory is saved, and say when an agent works or waits",
+                            "the entry was not as devbox writes it: its hooks hold a turn while the VM's memory is saved, and say when an agent works or waits",
                         )
                     } else {
                         (

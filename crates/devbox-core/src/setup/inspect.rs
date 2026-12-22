@@ -1322,7 +1322,7 @@ fn public_checks(
             "routing",
             "The editor's host is routed to the gateway",
             false,
-            format!("the route is {by}'s; devbox's {file} from before routes it too, an extra one Traefik must choose between"),
+            format!("the route is {by}'s; devbox's own {file} routes it too, an extra one Traefik must choose between"),
             Fix::up("--routing none", &format!("takes devbox's {file} out and leaves the route to {by}")),
         );
     } else {

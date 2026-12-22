@@ -2273,7 +2273,12 @@ fn under_an_embedder_status_and_doctor_say_the_route_is_its_own() {
     // devbox's own routing file from before is still there, an extra route beside moi's: doctor
     // names it and how it goes.
     let (_, out, _) = devbox(&system, &["doctor"]);
-    assert!(out.contains("the route is moi's; devbox's /etc/dokploy/traefik/dynamic/devbox.yml from before routes it too"), "{out}");
+    assert!(
+        out.contains(
+            "the route is moi's; devbox's own /etc/dokploy/traefik/dynamic/devbox.yml routes it too"
+        ),
+        "{out}"
+    );
     assert!(out.contains("`devbox up --routing none` takes devbox's /etc/dokploy/traefik/dynamic/devbox.yml out and leaves the route to moi"), "{out}");
     assert!(!out.contains("routing is left to you"), "{out}");
 

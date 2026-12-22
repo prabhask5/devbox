@@ -298,7 +298,7 @@ pub(crate) fn provision(
     let emptied = inside.root(&["rm", "-rf", BUNDLE], Duration::from_secs(60))?;
     if emptied.code != 0 {
         return fail(format!(
-            "what an earlier install left in the VM ({BUNDLE}) could not be removed (exit code {}), so nothing was installed:\n{}",
+            "what the last install left in the VM ({BUNDLE}) could not be removed (exit code {}), so nothing was installed:\n{}",
             emptied.code,
             tail(&emptied)
         ));

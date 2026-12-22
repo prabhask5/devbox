@@ -332,7 +332,7 @@ func (g *Gateway) askedToSleep(request SleepRequest, fromVM bool) {
 		refuse("the VM is not awake")
 		return
 	case g.phase != PhaseIdle:
-		refuse("the VM is " + string(g.phase))
+		refuse("the VM is " + phaseWords(g.phase))
 		return
 	case g.pool.blocked():
 		refuse(g.pool.problem())
@@ -354,7 +354,7 @@ func (g *Gateway) askedToSleep(request SleepRequest, fromVM bool) {
 			refuse("running: " + strings.Join(g.vmBusy.reasons(), ", "))
 			return
 		case g.vm != VMRunning || g.phase != PhaseIdle:
-			refuse("the VM is " + string(g.phase))
+			refuse("the VM is " + phaseWords(g.phase))
 			return
 		}
 	}
@@ -469,4 +469,17 @@ func (g *Gateway) readSleepRequest() {
 		// Asked apart: with --if-idle it asks the VM what runs, which takes a moment.
 		go g.askedToSleep(request, false)
 	}
+}
+
+// phaseWords is what the VM is doing, for a person: the phases' own names are the status's.
+func phaseWords(phase Phase) string {
+	switch phase {
+	case PhaseWaking:
+		return "waking up"
+	case PhaseMaintaining:
+		return "running its maintenance before a sleep"
+	case PhaseStopping:
+		return "going to sleep already"
+	}
+	return string(phase)
 }
