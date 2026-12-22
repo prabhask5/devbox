@@ -972,7 +972,7 @@ func (s *sshSession) clientChannel(asked ssh.NewChannel) {
 			_ = opened.Close()
 			return
 		}
-		pipe(s.g, channel, requests, opened, openedRequests, activityOf(asked.ChannelType()), false, s.who())
+		pipe(s.g, channel, requests, opened, openedRequests, activityOf(asked.ChannelType(), asked.ExtraData()), false, s.who())
 		return
 	}
 
@@ -1060,7 +1060,7 @@ func (s *sshSession) clientChannel(asked ssh.NewChannel) {
 			return
 		}
 	}
-	pipe(s.g, channel, requests, opened, openedRequests, activityOf(asked.ChannelType()), waiting.hasPty(), s.who())
+	pipe(s.g, channel, requests, opened, openedRequests, activityOf(asked.ChannelType(), asked.ExtraData()), waiting.hasPty(), s.who())
 }
 
 // upstreamChannel relays a channel the VM opens: a forwarded connection, the agent.
@@ -1104,14 +1104,14 @@ func forward(to ssh.Channel, request *ssh.Request) {
 }
 
 // activity says what of a channel's input from the client is the owner using the devbox. The
-// Rex app's channels (commands without a terminal) are not: an app left open must not keep
-// the VM awake; the agents it runs do, through `devbox busy`.
+// Rex app's channels (commands without a terminal, or a forward of the Rex server's socket) are
+// not: an app left open must not keep the VM awake; the agents it runs do, through `devbox busy`.
 type activity int
 
 const (
 	notActivity   activity = iota
 	terminalInput          // a session: any input once it has a terminal
-	bulkInput              // a forwarded port: its bytes, like the editor's
+	bulkInput              // a forwarded port or socket: its bytes, like the editor's
 )
 
 // counted passes what the client sends on, and counts it as activity.
@@ -1134,15 +1134,38 @@ func (c counted) Write(p []byte) (int, error) {
 	return n, err
 }
 
-// activityOf is how a channel of a type counts.
-func activityOf(channelType string) activity {
+// activityOf is how a channel counts, by its type and what it was opened with.
+func activityOf(channelType string, extra []byte) activity {
 	switch channelType {
 	case "session":
 		return terminalInput
-	case "direct-tcpip", "direct-streamlocal@openssh.com", "forwarded-tcpip", "forwarded-streamlocal@openssh.com":
+	case "direct-streamlocal@openssh.com":
+		if toRex(extra) {
+			return notActivity
+		}
+		return bulkInput
+	case "direct-tcpip", "forwarded-tcpip", "forwarded-streamlocal@openssh.com":
 		return bulkInput
 	}
 	return notActivity
+}
+
+// toRex reports whether a forward of a socket leads to the Rex server's (`rex/server.sock` in a
+// runtime directory: /run/user/<uid>, /run or /var/run). The Rex client of a computer reaches
+// the server that way, where the phone's app runs a command without a terminal, and it talks
+// there by itself: it sizes its terminals and makes its connections again whenever something
+// is drawn in one. That is the app's, never the owner working. Typing in a Rex terminal is
+// counted in the VM, by `devbox busy` and the wait of `devbox nudge`.
+func toRex(extra []byte) bool {
+	var target struct {
+		Path     string
+		Reserved string
+		Zero     uint32
+	}
+	if err := ssh.Unmarshal(extra, &target); err != nil {
+		return false
+	}
+	return strings.HasSuffix(filepath.Clean(target.Path), "/rex/server.sock")
 }
 
 // pipe copies a channel between the client's side and the VM's side (or the host's) until both
