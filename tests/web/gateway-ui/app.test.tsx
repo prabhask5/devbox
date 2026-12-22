@@ -326,8 +326,6 @@ test("a wake that came during maintenance waits for it first", () => {
     "active",
     "pending",
     "pending",
-    "pending",
-    "pending",
   ]);
 });
 
@@ -389,7 +387,8 @@ test("without the cookie, a wake started elsewhere shows live, without the form"
   );
   expect(text(".sub")).toEqual(["It opens by itself when it is ready."]);
   expect(screen.getByRole("progressbar")).not.toBeNull();
-  expect(text("li .lbl").length).toBe(4);
+  // Rex and code-server are expected in under half a second here: part of the VM's row.
+  expect(text("li .lbl").length).toBe(2);
   expect(text(".meta span")).toEqual(["1.9s", "about 1.5s left"]);
   expect(document.querySelector("form")).toBeNull();
   expect(then).toBe("none");
