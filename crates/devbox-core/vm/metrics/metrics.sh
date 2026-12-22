@@ -84,7 +84,7 @@ case "${1:-}" in
       exit 3
     fi
     # In the groups that show the dashboard containers and services. Docker's group is as good
-    # as root in the VM, as it is for the user's user.
+    # as root in the VM, as it is for the user's account.
     getent group docker >/dev/null || groupadd --system docker
     id -u "$user" >/dev/null 2>&1 ||
       useradd --system --user-group --no-create-home --home-dir /nonexistent --shell /usr/sbin/nologin "$user"

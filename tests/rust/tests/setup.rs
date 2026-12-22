@@ -1535,7 +1535,7 @@ fn doctor_fix_runs_what_loses_nothing_and_asks_before_the_rest() {
     let out = String::from_utf8(out).unwrap();
     let ran = ran.lock().unwrap().join("\n");
 
-    // The timer was turned on, as the user's user, without a question.
+    // The timer was turned on, as the user's account, without a question.
     assert!(out.contains("Fixing what loses nothing:\n  ✓ in the VM `systemctl --user enable --now devbox-context.timer`"), "{out}");
     assert!(ran.contains("systemctl --user enable --now devbox-context.timer"), "{ran}");
     // Docker was asked about, and not restarted.
