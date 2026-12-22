@@ -7,7 +7,7 @@
     "code_port": 8080,
     "ssh_port": 22,
     "ssh_host_key": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKE",
-    "devbox": "/usr/local/lib/devbox/releases/v2.1.0/devbox"
+    "devbox": "/usr/local/lib/devbox/releases/v1.2.0/devbox"
   },
   "http": {
     "listen": "172.18.0.1:8080",

@@ -452,9 +452,7 @@ pub fn problems(system: &dyn System, home: &Path) -> Vec<String> {
 
 /// From how full the VM's own disk is a health problem, in percent; from `DISK_PUSH` the gateway
 /// pushes it too.
-pub const DISK_PROBLEM: u64 = 85;
-/// From how full the VM's own disk is pushed to the user's phone, in percent.
-pub const DISK_PUSH: u64 = 90;
+pub(crate) const DISK_PROBLEM: u64 = 85;
 
 /// The VM's own disk (`/`): its size and free bytes, as `devbox busy --json` gives them to the
 /// gateway (`disk`), which shows them in the host's `status`.
@@ -832,7 +830,7 @@ fn volume_sizes(system: &dyn System) -> Value {
 
 /// A size as Docker prints one: `1.5GB`, `120MB`, `0B` (powers of 1000).
 #[must_use]
-pub fn docker_bytes(text: &str) -> Option<u64> {
+pub(crate) fn docker_bytes(text: &str) -> Option<u64> {
     let text = text.trim();
     let split = text.find(|c: char| !(c.is_ascii_digit() || c == '.'))?;
     let number: f64 = text[..split].parse().ok()?;
@@ -894,7 +892,7 @@ fn expire_records(
 /// What an agent keeps for one of its sessions (measured for Claude Code 2.1, from Codex's
 /// source for Codex): never its memory, settings, hooks or skills.
 #[must_use]
-pub fn agent_files(system: &dyn System, home: &Path, agent: &str, id: &str) -> Vec<PathBuf> {
+pub(crate) fn agent_files(system: &dyn System, home: &Path, agent: &str, id: &str) -> Vec<PathBuf> {
     let mut found = Vec::new();
     match agent {
         "claude" => {
@@ -1067,7 +1065,7 @@ fn caps(
 
 /// What a build leaves at the top of a repository, and the next build makes again. Rust's
 /// `target` alone can fill a 58 GB disk.
-pub const BUILD_OUTPUT: &[&str] = &["target", "node_modules", ".next", "dist"];
+pub(crate) const BUILD_OUTPUT: &[&str] = &["target", "node_modules", ".next", "dist"];
 
 /// The build output of every repository in `~/code`: its path, its size and the newest time of
 /// anything in it. One that git tracks is source, not output, and is not listed.

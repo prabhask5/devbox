@@ -20,7 +20,7 @@ mod github;
 mod mirror;
 mod repo;
 
-pub use mirror::{ARCHIVES, DotfilesLock, KEPT};
+pub use mirror::{DotfilesLock, KEPT};
 pub use repo::GONE;
 mod text;
 
@@ -204,23 +204,17 @@ struct Missing {
 
 /// How a result begins when a checkout's branch is gone from GitHub with work that is not in the
 /// default branch; the branch's name follows, then [`GONE_BRANCH_ENDS`].
-pub const GONE_BRANCH_BEGINS: &str = "the branch ";
+pub(crate) const GONE_BRANCH_BEGINS: &str = "the branch ";
 /// How such a result ends, after the branch's name.
-pub const GONE_BRANCH_ENDS: &str =
+pub(crate) const GONE_BRANCH_ENDS: &str =
     " is gone from GitHub and its work is not in the default branch: left on it, with its commits";
-
-/// The branch of a result that says its branch is gone from GitHub with work not merged.
-#[must_use]
-pub fn gone_branch(result: &RepoResult) -> Option<&str> {
-    result.detail.strip_prefix(GONE_BRANCH_BEGINS)?.strip_suffix(GONE_BRANCH_ENDS)
-}
 
 /// Below this many requests left, a sync does not ask GitHub for the list: what is left is for
 /// the user's and agents' own work.
-pub const KEEP_REQUESTS: u64 = 200;
+pub(crate) const KEEP_REQUESTS: u64 = 200;
 
 /// Where the allowance GitHub last said was left is kept, for `devbox status`.
-pub const RATE_FILE: &str = "github-rate.json";
+pub(crate) const RATE_FILE: &str = "github-rate.json";
 
 /// The allowance GitHub last said was left, as a sync kept it; `None` before the first.
 #[must_use]
@@ -545,8 +539,7 @@ pub fn sync(
         finish(done, report)?;
     }
     // At every sync of everything, with a dotfiles checkout or without one: a VM without
-    // one has devbox's own hooks put right too, and so has a VM whose entries an older release
-    // wrote.
+    // one has devbox's own hooks put right too, wherever an entry is not as it is wanted.
     if options.only.is_none()
         && let Some(manifest) = manifest(system, &dotfiles)
     {

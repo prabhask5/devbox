@@ -935,7 +935,7 @@ pub fn maintain(
     caches(system, options, &mut report);
 
     // 7. What every agent gets, as this release writes it: its own hooks above all, put right
-    // when an older release wrote them. A step only when something was.
+    // when they differ. A step only when something was.
     agents(system, options, &mut report);
 
     report.versions.push((

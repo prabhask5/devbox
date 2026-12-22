@@ -638,7 +638,7 @@ fn doctor_says_only_what_it_asked_and_names_a_key_never_signed_with() {
     let keys: serde_json::Value = serde_json::from_str(&keys).unwrap();
     let phone = keys["keys"].as_array().unwrap().iter().find(|key| key["name"] == "phone").unwrap();
     let fingerprint = phone["fingerprint"].as_str().unwrap().to_owned();
-    let status = serde_json::json!({"v": 1, "version": "2.33.0", "phase": "idle", "vm": "running", "state": "awake",
+    let status = serde_json::json!({"v": 1, "version": "1.2.0", "phase": "idle", "vm": "running", "state": "awake",
         "ssh": {"banned": 0, "bannedAddresses": [], "bans": 0, "yoursBans": 0, "failures": 0,
             "unsigned": [{"name": "phone", "fingerprint": fingerprint, "from": "198.51.100.7", "at": 4_000_000_000_000_i64}]}});
     system.program("curl", move |command| {

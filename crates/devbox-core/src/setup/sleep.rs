@@ -23,7 +23,7 @@ pub const REQUEST_FILE: &str = "sleep-request.json";
 
 /// How long `devbox sleep` follows a sleep the gateway took: the maintenance before a sleep and
 /// saving a large memory both take minutes.
-pub const ANSWER_WAIT_SECS: u64 = 20 * 60;
+pub(crate) const ANSWER_WAIT_SECS: u64 = 20 * 60;
 
 /// How long the gateway has to take a request, in seconds: it reads the file every 2 s, and with
 /// `--if-idle` asks the VM what runs first. Past this the request has no answer, and `devbox
@@ -31,10 +31,10 @@ pub const ANSWER_WAIT_SECS: u64 = 20 * 60;
 pub const TAKEN_WITHIN_SECS: u64 = 15;
 
 /// How long the gateway may stop answering while a sleep it took is under way.
-pub const SILENT_WITHIN_SECS: u64 = 30;
+pub(crate) const SILENT_WITHIN_SECS: u64 = 30;
 
 /// The answers to a request this client reads; any other is from a gateway it does not know.
-pub const STATES: [&str; 5] = ["waiting", "sleeping", "asleep", "refused", "called-off"];
+pub(crate) const STATES: [&str; 5] = ["waiting", "sleeping", "asleep", "refused", "called-off"];
 
 /// The VM as `devbox sleep` finds it before asking for anything.
 #[derive(Clone, Debug, PartialEq)]
@@ -270,7 +270,7 @@ pub fn going(status: &Value) -> Option<String> {
 /// When the warning or a sleep before its save was last called off by activity, and by what, in
 /// the last ten minutes: " (kept awake at 21:34 EST: typing in a terminal of the VM)".
 #[must_use]
-pub fn kept_awake(status: &Value, zone: &crate::zone::Zone) -> String {
+pub(crate) fn kept_awake(status: &Value, zone: &crate::zone::Zone) -> String {
     let kept = &status["keptAwake"];
     match (kept["at"].as_i64(), status["serverNow"].as_i64()) {
         (Some(at), Some(now)) if now - at <= 10 * 60_000 => {
@@ -312,7 +312,7 @@ pub fn step_says(step: &str, took_ms: u64, expect_ms: Option<u64>) -> String {
 
 /// When the VM went to sleep, by the gateway's record, Unix seconds; `None` when it does not say.
 #[must_use]
-pub fn asleep_at(system: &dyn System, paths: &Paths) -> Option<i64> {
+pub(crate) fn asleep_at(system: &dyn System, paths: &Paths) -> Option<i64> {
     let config = existing_config(system, paths)?;
     let status = gateway_status(system, &config)?;
     status["lastStop"]["at"].as_i64().map(|ms| ms / 1000)
@@ -362,7 +362,7 @@ pub fn why(system: &dyn System, paths: &Paths) -> Value {
 
 /// How many times the VM went to sleep in the last day, from the gateway's history.
 #[must_use]
-pub fn slept_in_a_day(system: &dyn System, paths: &Paths) -> u64 {
+pub(crate) fn slept_in_a_day(system: &dyn System, paths: &Paths) -> u64 {
     let decisions = decisions_of_a_day(system, paths);
     decisions.iter().filter(|d| d["kind"] == "slept").count() as u64
 }
@@ -391,7 +391,7 @@ fn now_line(gateway: Option<&Value>, never: bool, zone: &crate::zone::Zone) -> S
 /// The history as people read it: what keeps the VM awake now, then one line a decision, its time
 /// local, with the zone.
 #[must_use]
-pub fn render_why(why: &Value, zone: &crate::zone::Zone, all: bool) -> String {
+pub(crate) fn render_why(why: &Value, zone: &crate::zone::Zone, all: bool) -> String {
     let mut out = String::new();
     if let Some(now) = why["now"].as_str() {
         let _ = writeln!(out, "Now: {now}\n");

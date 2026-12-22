@@ -150,7 +150,7 @@ impl Unsigned {
 /// The keys a device offered and never signed with, in a `/__devbox/status`; empty when it says
 /// nothing of them.
 #[must_use]
-pub fn unsigned_in(status: &Value) -> Vec<Unsigned> {
+pub(crate) fn unsigned_in(status: &Value) -> Vec<Unsigned> {
     serde_json::from_value(status["ssh"]["unsigned"].clone()).unwrap_or_default()
 }
 
@@ -268,7 +268,7 @@ fn last_uses(system: &dyn System, paths: &Paths) -> Value {
 /// When the key with `fingerprint` last logged in (Unix ms), to the VM or the server, as the
 /// gateway records it.
 #[must_use]
-pub fn last_used(system: &dyn System, paths: &Paths, fingerprint: &str) -> Option<i64> {
+pub(crate) fn last_used(system: &dyn System, paths: &Paths, fingerprint: &str) -> Option<i64> {
     last_uses(system, paths)["keys"]
         .as_array()
         .into_iter()
@@ -408,7 +408,10 @@ pub fn keys(system: &dyn System, options: &SshOptions) -> Result<SshKeysReport, 
 /// # Errors
 ///
 /// When the host is not set up.
-pub fn host_keys(system: &dyn System, options: &SshOptions) -> Result<SshKeysReport, SetupError> {
+pub(crate) fn host_keys(
+    system: &dyn System,
+    options: &SshOptions,
+) -> Result<SshKeysReport, SetupError> {
     let (_, host) = ssh_host(system, &options.paths)?;
     Ok(SshKeysReport {
         v: 1,
@@ -488,7 +491,7 @@ fn store(system: &dyn System, path: &Path, lines: &[Line]) -> Result<(), SetupEr
 ///
 /// When it is not one public key of a kind that is accepted (ed25519, ECDSA, RSA of at least
 /// 3072 bits), or the file cannot be written.
-pub fn add_key(
+pub(crate) fn add_key(
     system: &dyn System,
     options: &SshOptions,
     key: &str,
@@ -503,7 +506,7 @@ pub fn add_key(
 /// # Errors
 ///
 /// As [`add_key`].
-pub fn add_host_key(
+pub(crate) fn add_host_key(
     system: &dyn System,
     options: &SshOptions,
     key: &str,
@@ -519,7 +522,7 @@ pub fn add_host_key(
 /// # Errors
 ///
 /// As [`add_key`].
-pub fn let_key_in(
+pub(crate) fn let_key_in(
     system: &dyn System,
     options: &SshOptions,
     list: KeyList,
@@ -628,27 +631,13 @@ fn add_to(
     Ok(SshKeyChange { v: 1, change: change.to_owned(), keys: listed(system, paths, &changed), was })
 }
 
-/// `devbox ssh keys remove`: takes a key away, by its name or its fingerprint. The gateway
-/// closes the connections that came in with it within two seconds.
-///
-/// # Errors
-///
-/// When no key has that name or fingerprint, or the file cannot be written.
-pub fn remove_key(
-    system: &dyn System,
-    options: &SshOptions,
-    which: &str,
-) -> Result<SshKeyChange, SetupError> {
-    remove_from(system, &options.paths, List::Vm, which)
-}
-
 /// `devbox ssh keys --host remove`: takes a key away from the host's shell. The gateway closes
 /// the host sessions that came in with it within two seconds.
 ///
 /// # Errors
 ///
 /// As [`remove_key`].
-pub fn remove_host_key(
+pub(crate) fn remove_host_key(
     system: &dyn System,
     options: &SshOptions,
     which: &str,
@@ -676,27 +665,12 @@ fn keys_named(system: &dyn System, paths: &Paths, which: &str) -> Vec<String> {
 
 /// The lists that have a key of this name or fingerprint, whatever it is named in each.
 #[must_use]
-pub fn lists_with(system: &dyn System, paths: &Paths, which: &str) -> Vec<KeyList> {
+pub(crate) fn lists_with(system: &dyn System, paths: &Paths, which: &str) -> Vec<KeyList> {
     let keys = keys_named(system, paths, which);
     KeyList::ALL
         .into_iter()
         .filter(|list| lines(system, &list.path(paths)).iter().any(|line| keys.contains(&line.key)))
         .collect()
-}
-
-/// `devbox ssh keys remove --from`: takes a key away from each of `from` that has it, by its
-/// name or fingerprint. The gateway closes what came in with it within two seconds.
-///
-/// # Errors
-///
-/// When none of them has such a key, or a file cannot be written.
-pub fn remove_from_lists(
-    system: &dyn System,
-    options: &SshOptions,
-    which: &str,
-    from: &[KeyList],
-) -> Result<SshKeyChange, SetupError> {
-    remove_each(system, options, which, from, &mut |_| {})
 }
 
 /// [`remove_from_lists`], telling `told` of each list's removal as it happens, before the next
@@ -1235,7 +1209,7 @@ pub fn connect(
 /// # Errors
 ///
 /// When the gateway has made none yet.
-pub fn gateway_host_key(system: &dyn System, paths: &Paths) -> Result<String, SetupError> {
+pub(crate) fn gateway_host_key(system: &dyn System, paths: &Paths) -> Result<String, SetupError> {
     let file = paths.gateway_ssh().join("host_ed25519_key.pub");
     let host_key = read(system, &file)
         .map(|line| line.split_whitespace().take(2).collect::<Vec<_>>().join(" "))
@@ -1314,7 +1288,7 @@ pub fn pair(system: &dyn System, options: &SshOptions, name: &str) -> Result<Pai
 /// # Errors
 ///
 /// As [`pair`].
-pub fn pair_with(
+pub(crate) fn pair_with(
     system: &dyn System,
     options: &SshOptions,
     name: &str,
@@ -1375,7 +1349,7 @@ pub fn pair_wait(
 /// # Errors
 ///
 /// When the link expires first.
-pub fn pair_key(
+pub(crate) fn pair_key(
     system: &dyn System,
     options: &SshOptions,
     link: &PairLink,

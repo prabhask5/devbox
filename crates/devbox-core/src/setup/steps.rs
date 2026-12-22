@@ -20,9 +20,6 @@ use crate::firewall::{self, Manager};
 use crate::incus::{Devices, Instance};
 
 const DEFAULT_REPO: &str = "prabhask5/devbox";
-/// How the snapshots an earlier `up` took before changing an existing VM were named, before
-/// their time. devbox takes none: the next `up` deletes these.
-pub(crate) const PRE_UP: &str = "devbox-before-up-";
 /// What the plan says when there is no GitHub token.
 const NO_TOKEN: &str = "no GitHub token on this host: your repositories are not cloned or kept current. Run devbox up on a terminal to be asked for one, or sign in with `gh auth login`";
 
@@ -530,16 +527,8 @@ fn gateway_settings(c: &Context, host: &Host, settings: &mut Value) {
     }
 }
 
-/// The `[metrics]` section: the hub's key as the options say, else as it is. A key that
-/// `devbox.toml` lacks and `up` remembers installing an agent for in this VM is written again:
-/// a release from before the metrics agent leaves it out when it writes the file.
-fn metrics_setting(
-    c: &Context,
-    host: &Host,
-    instance: &str,
-    user: &str,
-    settings: &mut Value,
-) -> Result<(), SetupError> {
+/// The `[metrics]` section: the hub's key as the options say, else as it is.
+fn metrics_setting(c: &Context, settings: &mut Value) -> Result<(), SetupError> {
     use crate::metrics::{Setting, public_key};
     match &c.options.metrics {
         Setting::On(given) => match public_key(given) {
@@ -551,37 +540,17 @@ fn metrics_setting(
                 settings.remove("metrics");
             }
         }
-        Setting::Keep => {
-            let record = &host.remembered;
-            let same_vm = record["instance"] == json!(instance) && record["user"] == json!(user);
-            let remembered = record["metrics"]["key"].as_str().filter(|_| same_vm);
-            if let Some(key) = remembered.filter(|key| public_key(key).as_deref() == Ok(*key))
-                && settings["metrics"]["key"].is_null()
-            {
-                settings["metrics"] = json!({"key": key});
-            }
-        }
+        Setting::Keep => {}
     }
     Ok(())
 }
 
-/// `sleep.idle` from `--idle`; and in place of the earlier defaults, which every earlier
-/// `up` wrote down whether or not anyone chose them, the new ones, shown in the plan (`--idle 15m`
-/// keeps the old).
+/// `sleep.idle` from `--idle`.
 fn sleep_settings(c: &Context, settings: &mut Value) {
     if let Some(idle) = &c.options.idle {
         settings["sleep"]["idle"] = json!(idle);
-    } else if settings["sleep"]["idle"] == json!(OLD_IDLE)
-        && settings["sleep"]["min_up"] == json!(OLD_MIN_UP)
-    {
-        settings["sleep"]["idle"] = json!(config::SLEEP_IDLE);
-        settings["sleep"]["min_up"] = json!(config::SLEEP_MIN_UP);
     }
 }
-
-/// `sleep.idle` and `sleep.min_up` as an earlier `up` wrote them by default.
-const OLD_IDLE: &str = "15m";
-const OLD_MIN_UP: &str = "5m";
 
 /// What the host is to be like: the options, where given; else what is there; else the default.
 fn desired(c: &Context, host: &Host) -> Result<Desired, SetupError> {
@@ -661,7 +630,7 @@ fn desired(c: &Context, host: &Host) -> Result<Desired, SetupError> {
     }
     gateway_settings(c, host, &mut settings);
     built(c, host, &user, &mut settings["provision"])?;
-    metrics_setting(c, host, &instance, &user, &mut settings)?;
+    metrics_setting(c, &mut settings)?;
     super::host_shell::setting(c, host.existing.as_ref(), &user, &mut settings)?;
     let resolved = match config::host("devbox.toml", &files::host_config(&settings)) {
         Ok(parsed) => serde_json::to_value(parsed.value).unwrap_or(Value::Null),
@@ -1914,59 +1883,6 @@ fn release_step(c: &Context, host: &Host) -> Option<Step> {
     Some(step)
 }
 
-/// The snapshots step: the snapshots an earlier devbox took of the VM before changing it,
-/// deleted once, as one change, because devbox takes none (everything
-/// worth keeping is in the repositories or declared, and `up` rebuilds the rest). A snapshot
-/// devbox did not name is somebody else's, and `doctor` says so; it is never deleted.
-fn snapshots_step(c: &Context, host: &Host, desired: &Desired) -> Step {
-    let mut step = Step::new(0, "Snapshots");
-    let name = &desired.instance;
-    let record = c.paths.pre_up_snapshot();
-    let noted = c.system.exists(&record);
-    if host.instance.is_none() {
-        return step;
-    }
-    let ours: Vec<crate::incus::Snapshot> = match c.incus.snapshots(name) {
-        Ok(all) => all.into_iter().filter(|s| s.name.starts_with(PRE_UP)).collect(),
-        Err(error) => {
-            step.say(format!(
-                "not checked: Incus did not list the snapshots of {name} ({error}); the next devbox up looks again"
-            ));
-            return step;
-        }
-    };
-    if ours.is_empty() {
-        if noted {
-            step.act_from(
-                format!("- remove {}, devbox's note of a snapshot that is gone", record.display()),
-                Action::Remove(vec![record]),
-                "there",
-                "gone",
-            );
-            step.because("devbox takes no snapshots any more, so it keeps no note of one");
-        }
-        return step;
-    }
-    let bytes: Option<u64> = ours.iter().map(|s| s.size).sum();
-    let size = bytes.map_or_else(|| "size not known".to_owned(), crate::pool::gib);
-    let names: Vec<String> = ours.into_iter().map(|s| s.name).collect();
-    let count = match names.len() {
-        1 => "the snapshot".to_owned(),
-        n => format!("the {n} snapshots"),
-    };
-    step.act_from(
-        format!(
-            "- delete {count} of {name} that an earlier devbox up took ({}; {size})",
-            names.join(", ")
-        ),
-        Action::DeleteSnapshots(names),
-        "there",
-        "gone",
-    );
-    step.because("devbox takes no snapshots any more: what is worth keeping is in your repositories, and the VM is rebuilt from its setup");
-    step
-}
-
 /// Whether `action` is done inside the VM, which then has to be awake.
 fn in_the_vm(action: &Action) -> bool {
     matches!(
@@ -2073,7 +1989,6 @@ pub(crate) fn plan(c: &Context) -> Result<Plan, SetupError> {
         format!("ask {health} through the public path, as a browser would"),
         Action::Verify(health),
     );
-    let snapshots = snapshots_step(c, &host, &desired);
     let mut provision = provision;
     if let Some(line) = wakes_the_vm(&host, [&instance, &provision, &dotfiles, &config]) {
         provision.lines.insert(0, line);
@@ -2081,9 +1996,6 @@ pub(crate) fn plan(c: &Context) -> Result<Plan, SetupError> {
     let repo_sync = !provision.lines.iter().any(|line| line == NO_TOKEN);
     let mut steps = vec![preflight];
     steps.extend(release_step(c, &host));
-    if !snapshots.lines.is_empty() {
-        steps.push(snapshots);
-    }
     steps.extend([user, secrets, instance, provision, dotfiles, config]);
     steps.extend(shell);
     steps.extend([service, routing, firewall, outside, monitor, verify]);

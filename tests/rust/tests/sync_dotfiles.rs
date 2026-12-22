@@ -227,21 +227,6 @@ fn folders_of_only_caches_go_without_a_line() {
     assert_eq!(kept_lines(&s), Vec::<String>::new());
 }
 
-/// The context an earlier release wrote into the checkout and never committed is not on GitHub:
-/// it is in the archive, like any other file.
-#[test]
-fn the_contexts_old_files_are_kept_in_the_archive() {
-    let (s, dotfiles) = with_dotfiles();
-    s.write(&dotfiles, "context/summary.md", "# Summary\n");
-    s.write(&dotfiles, "context/projects/app.md", "# app\n");
-
-    let result = dotfiles_result(&s);
-    assert_eq!(result.status, SyncStatus::Updated, "{}", result.detail);
-    assert!(result.detail.contains("kept 2 files not on GitHub in"), "{}", result.detail);
-    assert_mirror(&s, &dotfiles);
-    assert_eq!(archived(&s), ["context/projects/app.md", "context/summary.md"]);
-}
-
 /// A sync with nothing to do changes nothing, makes nothing, and says what any repository's says.
 #[test]
 fn a_sync_with_nothing_to_do_changes_nothing() {
@@ -266,12 +251,13 @@ fn a_sync_with_nothing_to_do_changes_nothing() {
     assert_mirror(&s, &dotfiles);
 }
 
-/// The unattended morning update installs a release on a VM an older one set up, and `devbox up`
-/// runs `devbox dotfiles pull` there. The checkout as the older release left it — a gone branch
-/// it kept after moving off it, a backup ref of its own older than 30 days, the context's old
-/// files, caches — ends as the default branch, with one line, and the next sync has nothing to do.
+/// The unattended morning update's `devbox up` runs `devbox dotfiles pull` in the VM. A checkout
+/// with a branch GitHub squash-merged, a backup ref of devbox's own older than 30 days, a file
+/// that is not on GitHub and caches ends as the default branch, with one line, and the next sync
+/// has nothing to do.
 #[test]
-fn a_checkout_an_older_release_left_ends_the_same_at_the_morning_update() {
+fn a_checkout_with_a_merged_branch_an_expired_backup_and_caches_ends_as_main_at_the_morning_update()
+{
     let (s, dotfiles) = with_dotfiles();
     branch_with(&s, &dotfiles, "fix", "bashrc", "alias ll='ls -l'\n");
     let fix = s.git(&dotfiles, &["rev-parse", "HEAD"]);
@@ -281,7 +267,7 @@ fn a_checkout_an_older_release_left_ends_the_same_at_the_morning_update() {
     s.git(&dotfiles, &["merge", "--quiet", "--ff-only", "origin/main"]);
     let old = "refs/devbox-sync/backup-1700000000";
     s.git(&dotfiles, &["update-ref", old, "HEAD"]);
-    s.write(&dotfiles, "context/summary.md", "# Summary\n");
+    s.write(&dotfiles, "notes/summary.md", "# Summary\n");
     s.write(&dotfiles, "agents/__pycache__/x.pyc", "cache");
 
     let (code, out, err) = s.devbox(&["dotfiles", "pull"]);
@@ -299,7 +285,7 @@ fn a_checkout_an_older_release_left_ends_the_same_at_the_morning_update() {
         s.try_git(&dotfiles, &["rev-parse", "--verify", "--quiet", &format!("{BACKUP}-fix")]);
     assert!(!kept.0, "{fix} is on main already");
     assert!(!s.try_git(&dotfiles, &["rev-parse", "--verify", "--quiet", old]).0, "expired");
-    assert_eq!(archived(&s), ["context/summary.md"]);
+    assert_eq!(archived(&s), ["notes/summary.md"]);
 
     let result = dotfiles_result(&s);
     assert_eq!(

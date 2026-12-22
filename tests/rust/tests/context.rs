@@ -593,19 +593,12 @@ fn with_a_branch_of_its_own_the_context_is_committed_there_and_main_is_left_alon
     let main = home.s.git(&dir, &["rev-parse", "HEAD"]);
     let on_main = pushed(&home);
     home.s.repository("extra");
-    // What an earlier release left in the checkout, writing the context there and committing it
-    // elsewhere: a file over one of main's, and a new one, which would count as uncommitted.
-    home.s.write(&dir, "context/me.md", "an older context\n");
-    home.s.write(&dir, "context/projects/extra.md", "# extra\n");
+    // A file of the user's own in the folder, which is not the context's.
     home.s.write(&dir, "context/notes-of-mine.txt", "the user's own\n");
 
     let (code, out, err) = home.s.devbox(&["context", "--no-ai", "--commit"]);
     assert_eq!(code, ExitCode::SUCCESS, "{out}{err}");
-    assert_eq!(out, "context updated and pushed\n");
-    assert_eq!(
-        err,
-        "devbox context: took out of ~/dotfiles the context an earlier run wrote there and never committed: context/projects/extra.md, context/me.md\n"
-    );
+    assert_eq!((out.as_str(), err.as_str()), ("context updated and pushed\n", ""));
     // main, its index, its working tree and its upstream are as they were, but for what is not
     // the context's.
     assert_eq!(home.s.git(&dir, &["rev-parse", "HEAD"]), main);

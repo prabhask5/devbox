@@ -402,27 +402,31 @@ pub(crate) fn is_release(tag: &str, runs: &str) -> bool {
 }
 
 /// Checks that the host release's devbox, whose SHA-256 is `sum`, is the file of release `tag`:
-/// against the release's `SHA256SUMS`, which `devbox update` and `install.sh` keep beside it. A
-/// release installed before they kept it has none, and is sent as it is.
+/// against the release's `SHA256SUMS`, which `devbox update` and `install.sh` keep beside it.
+/// Without a sum to check it against, nothing is sent.
 fn host_release_is(
     system: &dyn System,
     dir: &std::path::Path,
     tag: &str,
     sum: &str,
 ) -> Result<(), SetupError> {
-    let Ok(sums) = system.read(&dir.join("SHA256SUMS")) else { return Ok(()) };
     let name = format!("devbox-linux-{}", super::update::arch(system)?);
+    let sums = system.read(&dir.join("SHA256SUMS")).unwrap_or_default();
     let sums = String::from_utf8_lossy(&sums);
     let want = sums.lines().find_map(|line| {
         let (want, file) = line.split_once("  ")?;
         (file.trim() == name).then(|| want.trim().to_owned())
     });
     match want {
-        Some(want) if want != sum => fail(format!(
+        Some(want) if want == sum => Ok(()),
+        Some(want) => fail(format!(
             "{} is not the devbox of release {tag}: its SHA256SUMS says {want}, and the file is {sum}. Nothing was sent to the VM. `devbox update --release {tag}` installs the release again.",
             dir.join("devbox").display()
         )),
-        _ => Ok(()),
+        None => fail(format!(
+            "{} could not be checked: release {tag} has no SHA256SUMS beside it that lists {name}. Nothing was sent to the VM. `devbox update --release {tag}` installs the release again.",
+            dir.join("devbox").display()
+        )),
     }
 }
 
@@ -803,7 +807,7 @@ fn freed_undo(taken: &Taken) -> String {
 
 /// The question `up` puts at a terminal when something else has the agent's port.
 #[must_use]
-pub fn metrics_question(taken: &Taken) -> crate::talk::Question {
+pub(crate) fn metrics_question(taken: &Taken) -> crate::talk::Question {
     let port = crate::metrics::PORT;
     let (now, yes, ask) = match &taken.unit {
         Some(unit) => (
@@ -844,7 +848,7 @@ pub fn metrics_question(taken: &Taken) -> crate::talk::Question {
 
 /// What stopping it changed, one change per unit, or the process.
 #[must_use]
-pub fn metrics_freed(taken: &Taken) -> Vec<crate::talk::Change> {
+pub(crate) fn metrics_freed(taken: &Taken) -> Vec<crate::talk::Change> {
     use crate::talk::{Change, Place};
     let port = crate::metrics::PORT;
     let why = format!("it had port {port}, which devbox's metrics agent needs, and you said yes");

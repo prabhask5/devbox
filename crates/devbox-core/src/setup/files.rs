@@ -11,7 +11,7 @@ use crate::firewall::Allow;
 use crate::system::System;
 
 /// The comment that marks devbox's firewall rules, in every manager's format.
-pub const RULE_COMMENT: &str = "devbox: gateway";
+pub(crate) const RULE_COMMENT: &str = "devbox: gateway";
 
 /// A config as TOML: the top-level values, then one table per object. `config` is the resolved
 /// file as JSON, so every setting is written out and nothing depends on a default.
@@ -62,7 +62,7 @@ pub fn embedder(system: &dyn System, paths: &Paths) -> Option<String> {
 /// The gateway's config (`gateway.toml`), from the resolved host config: the part of it the
 /// gateway reads, every setting written out.
 #[must_use]
-pub fn gateway_config(config: &Value) -> String {
+pub(crate) fn gateway_config(config: &Value) -> String {
     let at = |table: &str, key: &str| config[table][key].clone();
     let mut http = serde_json::Map::new();
     http.insert("listen".to_owned(), at("gateway", "listen"));
@@ -97,7 +97,7 @@ pub fn gateway_config(config: &Value) -> String {
 /// How an existing Traefik router for a host is set up: what a new router for the same host
 /// must keep.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct RouterSettings {
+pub(crate) struct RouterSettings {
     /// The entry points, as listed.
     pub entry_points: Vec<String>,
     /// The `tls:` setting as written: `{}` or the lines of its block, without indentation.
@@ -112,7 +112,7 @@ fn indent_of(line: &str) -> usize {
 /// points and TLS settings. The file is read by its indentation, which is all that is needed
 /// of YAML here.
 #[must_use]
-pub fn existing_router(yaml: &str, host: &str) -> Option<RouterSettings> {
+pub(crate) fn existing_router(yaml: &str, host: &str) -> Option<RouterSettings> {
     let lines: Vec<&str> = yaml.lines().collect();
     let rule = lines.iter().position(|line| {
         let line = line.trim_start();
@@ -182,7 +182,11 @@ pub(crate) const ROUTES_MARK: &str = "# Written by `devbox up`";
 /// The Traefik dynamic file that routes the editor's host to the gateway. SSH does not go
 /// through Traefik: it reaches the gateway's own port.
 #[must_use]
-pub fn traefik_routes(code_host: &str, service_url: &str, settings: &RouterSettings) -> String {
+pub(crate) fn traefik_routes(
+    code_host: &str,
+    service_url: &str,
+    settings: &RouterSettings,
+) -> String {
     let mut out =
         format!("{ROUTES_MARK}: the editor, through the devbox gateway.\nhttp:\n  routers:\n");
     let _ = writeln!(out, "    devbox-code:\n      rule: Host(`{code_host}`)\n      entryPoints:");
@@ -210,13 +214,13 @@ pub fn traefik_routes(code_host: &str, service_url: &str, settings: &RouterSetti
 
 /// Whether a line of a rules file is devbox's.
 #[must_use]
-pub fn is_ours(line: &str) -> bool {
+pub(crate) fn is_ours(line: &str) -> bool {
     line.contains(RULE_COMMENT)
 }
 
 /// One of devbox's rules in iptables-restore's format.
 #[must_use]
-pub fn iptables_line(allow: &Allow) -> String {
+pub(crate) fn iptables_line(allow: &Allow) -> String {
     let mut line = "-A INPUT".to_owned();
     if let Some(source) = &allow.source {
         let _ = write!(line, " -s {source}");
@@ -236,7 +240,7 @@ pub fn iptables_line(allow: &Allow) -> String {
 /// go in front of the first rule of `INPUT` in the `filter` table, so that they come before its
 /// drops. Everything else is kept as it is, byte for byte.
 #[must_use]
-pub fn iptables_rules(existing: &str, allow: &[Allow]) -> String {
+pub(crate) fn iptables_rules(existing: &str, allow: &[Allow]) -> String {
     let mut lines: Vec<String> =
         existing.lines().filter(|line| !is_ours(line)).map(str::to_owned).collect();
     let rules = allow.iter().map(iptables_line);
@@ -266,7 +270,7 @@ pub fn iptables_rules(existing: &str, allow: &[Allow]) -> String {
 /// drops this traffic in another chain still drops it (nftables asks every chain), which
 /// `devbox doctor` notices from outside.
 #[must_use]
-pub fn nftables_table(allow: &[Allow]) -> String {
+pub(crate) fn nftables_table(allow: &[Allow]) -> String {
     let mut rules = String::new();
     for allow in allow {
         rules.push_str("\t\t");
@@ -287,7 +291,7 @@ pub fn nftables_table(allow: &[Allow]) -> String {
 /// (checked against ufw on Ubuntu 24.04): `allow 2222/tcp …` for a port open to anyone,
 /// `allow from … to … port … proto tcp …` for the rest.
 #[must_use]
-pub fn ufw_args(allow: &Allow) -> Vec<String> {
+pub(crate) fn ufw_args(allow: &Allow) -> Vec<String> {
     let mut args = vec!["allow".to_owned()];
     if allow.source.is_none() && allow.address.is_none() {
         args.push(format!("{}/tcp", allow.port));
@@ -311,7 +315,7 @@ pub fn ufw_args(allow: &Allow) -> Vec<String> {
 
 /// A line of `ufw show added` as arguments: `ufw` and the quotes around the comment taken off.
 #[must_use]
-pub fn ufw_parse(line: &str) -> Option<Vec<String>> {
+pub(crate) fn ufw_parse(line: &str) -> Option<Vec<String>> {
     let rest = line.trim().strip_prefix("ufw ")?;
     let (head, comment) = match rest.split_once(" comment ") {
         Some((head, comment)) => (head, Some(comment.trim().trim_matches('\''))),
@@ -326,7 +330,7 @@ pub fn ufw_parse(line: &str) -> Option<Vec<String>> {
 
 /// The ntfy settings file, which the gateway and the VM's alerts read.
 #[must_use]
-pub fn ntfy_file(url: &str, topic: &str, token: Option<&str>) -> String {
+pub(crate) fn ntfy_file(url: &str, topic: &str, token: Option<&str>) -> String {
     let mut out = format!(
         "# Written by `devbox up`: where pushes to your phone go. `devbox ntfy show` says how to\n# subscribe. On a public server the topic is the secret: keep this file private.\nversion = 1\nurl = {url:?}\ntopic = {topic:?}\n"
     );
@@ -339,7 +343,7 @@ pub fn ntfy_file(url: &str, topic: &str, token: Option<&str>) -> String {
 /// A size like `5GiB` plus one gibibyte: what a VM with that much memory needs to save its
 /// state. `None` when the size is not in whole GiB or MiB.
 #[must_use]
-pub fn state_size(memory: &str) -> Option<String> {
+pub(crate) fn state_size(memory: &str) -> Option<String> {
     if let Some(gib) = memory.strip_suffix("GiB").and_then(|n| n.parse::<u64>().ok()) {
         return Some(format!("{}GiB", gib + 1));
     }
@@ -354,7 +358,11 @@ pub fn state_size(memory: &str) -> Option<String> {
 ///
 /// `disk` is the root disk's `size`; without one Incus makes a VM's disk 10GiB.
 #[must_use]
-pub fn reserved_size(memory: &str, disk: Option<&str>, driver: Option<&str>) -> Option<String> {
+pub(crate) fn reserved_size(
+    memory: &str,
+    disk: Option<&str>,
+    driver: Option<&str>,
+) -> Option<String> {
     let state = state_size(memory)?;
     if driver != Some("btrfs") {
         return Some(state);
@@ -374,7 +382,7 @@ pub fn gib(size: &str) -> Option<u64> {
 /// The address a new VM gets on a bridge whose own address is `bridge` (`10.77.0.1/24`): the
 /// tenth of its network.
 #[must_use]
-pub fn vm_address(bridge: &str) -> Option<String> {
+pub(crate) fn vm_address(bridge: &str) -> Option<String> {
     let (address, _prefix) = bridge.split_once('/')?;
     let (network, _host) = address.rsplit_once('.')?;
     Some(format!("{network}.10"))

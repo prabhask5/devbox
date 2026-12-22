@@ -18,11 +18,12 @@ mod drift;
 mod worktrees;
 
 pub use clean::{
-    BUILD_OUTPUT, Cap, CleanOptions, CleanReport, DISK_PROBLEM, DISK_PUSH, Removed, SessionOutcome,
-    agent_files, build_outputs, clean, cleanup_failed_path, disk, disk_line, disk_problem,
-    disk_problem_with, last_report, percent_used, problems, running_containers, switched_off,
+    Cap, CleanOptions, CleanReport, Removed, SessionOutcome, build_outputs, clean,
+    cleanup_failed_path, disk, disk_line, disk_problem, disk_problem_with, last_report,
+    percent_used, problems, running_containers, switched_off,
 };
-pub use drift::{Drift, DriftItem};
+pub(crate) use drift::Drift;
+pub use drift::DriftItem;
 pub use worktrees::{
     Worktree, branch_done, in_use, ready_worktrees, remove_worktrees, worktree_done,
 };
@@ -96,7 +97,7 @@ pub fn state_dir(home: &Path) -> PathBuf {
 
 /// A terminal's own directory (`$DEVBOX_SESSION_DIR`).
 #[must_use]
-pub fn session_dir(home: &Path, id: &str) -> PathBuf {
+pub(crate) fn session_dir(home: &Path, id: &str) -> PathBuf {
     state_dir(home).join(id)
 }
 
@@ -131,7 +132,11 @@ pub fn read_record(system: &dyn System, home: &Path, id: &str) -> Option<Record>
 /// # Errors
 ///
 /// When it cannot be written.
-pub fn write_record(system: &dyn System, home: &Path, record: &Record) -> std::io::Result<()> {
+pub(crate) fn write_record(
+    system: &dyn System,
+    home: &Path,
+    record: &Record,
+) -> std::io::Result<()> {
     let dir = state_dir(home);
     system.create_dir_all(&dir, 0o700)?;
     let text = serde_json::to_string(record).unwrap_or_default() + "\n";
@@ -249,7 +254,7 @@ pub fn start(system: &dyn System, home: &Path, cwd: &str) -> Option<Record> {
 /// Asks devbox's Docker socket service for this terminal's socket. `None` when it does not answer:
 /// the terminal then talks to Docker directly, and what it makes is not marked.
 #[must_use]
-pub fn docker_socket(system: &dyn System, id: &str) -> Option<PathBuf> {
+pub(crate) fn docker_socket(system: &dyn System, id: &str) -> Option<PathBuf> {
     use std::io::{BufRead, BufReader, Write};
     let runtime = system.env("XDG_RUNTIME_DIR").filter(|d| !d.is_empty())?;
     let control = Path::new(&runtime).join("devbox/docker-proxy.sock");

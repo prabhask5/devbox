@@ -8,7 +8,7 @@ use std::process::ExitCode;
 
 use devbox_core::fake::{FakeInstance, FakeSystem};
 use devbox_core::system::{Output, System};
-use devbox_tests::hosts::{VM_FINE, dokploy, hand_made, host, stranger, v2_12_0};
+use devbox_tests::hosts::{VM_FINE, dokploy, hand_made, host, stranger};
 use serde_json::{Value, json};
 
 fn devbox(system: &FakeSystem, args: &[&str]) -> (ExitCode, String, String) {
@@ -450,7 +450,7 @@ fn a_fresh_host_is_set_up_and_a_second_run_changes_nothing() {
     args.push("--yes");
     let (code, out, err) = devbox(&system, &args);
     assert_eq!((code, err.as_str()), (ExitCode::SUCCESS, ""), "{out}");
-    assert!(out.contains("\nDone.\n\nYour devbox\n\n  Editor   https://code.example.com\n  SSH      devbox.example.com\n  Repos    not cloned or synced: there is no GitHub token. `devbox up` on a terminal asks for one\n\n  A phone or a computer   `devbox pair`   a QR code for the phone's camera, or one block to paste: its key goes in by itself\n\n  The VM, in the Rex app: add a server\n    Host  devbox.example.com    Port  22    User  dev\n\nsent a test push to https://ntfy.sh\n\nPushes to your phone go through ntfy. In the ntfy app, subscribe to:\n\n  https://ntfy.sh/devbox-"), "{out}");
+    assert!(out.contains("\nDone.\n\nYour devbox\n\n  Editor   https://code.example.com\n  SSH      devbox.example.com\n  Repos    not cloned or synced: there is no GitHub token. `devbox up` on a terminal asks for one\n\n  A phone or a computer   `devbox pair`   a QR code for the phone's camera, or one block to paste: its key goes in by itself\n\n  In the Rex app, add a host for each line: paste it as the Server Address. A host Rex has already needs nothing.\n    The VM              ssh://dev@devbox.example.com:22\n\nsent a test push to https://ntfy.sh\n\nPushes to your phone go through ntfy. In the ntfy app, subscribe to:\n\n  https://ntfy.sh/devbox-"), "{out}");
 
     // The instance, exactly as asked of Incus.
     let created = system.incus(|incus| incus.instances["devbox"].created_from.clone());
@@ -568,7 +568,7 @@ fn a_fresh_host_is_set_up_and_a_second_run_changes_nothing() {
             ("/var/lib/devbox-install/units/devbox-sync.timer", 0o644),
         ]);
         let text = |path: &str| String::from_utf8(vm.files[&format!("/var/lib/devbox-install/{path}")].data.clone()).unwrap();
-        assert_eq!(text("env"), "DEVBOX_USER='dev'\nCODE_PORT=8080\nAGENTS='claude codex opencode'\nRELEASE='v2.0.0'\nREPO='prabhask5/devbox'\n");
+        assert_eq!(text("env"), "DEVBOX_USER='dev'\nCODE_PORT=8080\nAGENTS='claude codex opencode'\nRELEASE='v1.1.0'\nREPO='prabhask5/devbox'\n");
         // Nothing is installed before the first boot has finished creating the user.
         let waited = vm.executed.iter().position(|(command, _)| command.last().is_some_and(|script| script.contains("cloud-init status --wait")));
         let looked_up = vm.executed.iter().position(|(command, _)| command.last().is_some_and(|script| script.starts_with("id -u 'dev'")));
@@ -611,6 +611,7 @@ fn a_fresh_host_is_set_up_and_a_second_run_changes_nothing() {
             "/etc/devbox/ntfy.toml",
             "/etc/devbox/secrets.toml",
             "/etc/dokploy/traefik/dynamic/dokploy.yml",
+            "/etc/dokploy/traefik/traefik.yml",
             "/var/lib/devbox/changes.jsonl",
             "/var/lib/devbox/gateway/ssh/host_ed25519_key",
             "/var/lib/devbox/gateway/ssh/host_ed25519_key.pub",
@@ -991,61 +992,6 @@ fn on_btrfs_twice_the_disk_is_reserved() {
     assert_eq!(reserved(&system), "200GiB");
 }
 
-/// A host as release v2.12.0 left it, where that release took over a VM it had not made: `down`
-/// works from `devbox.toml` and the places devbox uses. It removes what `up` makes, leaves the
-/// old release's `backup/` directory alone, and marks the VM it keeps so that a later `up` uses it.
-#[test]
-fn down_on_a_host_an_older_release_set_up() {
-    let system = v2_12_0();
-    let before = system.files();
-    let (code, out, err) = devbox(&system, &["down", "--yes"]);
-    assert_eq!((code, err.as_str()), (ExitCode::SUCCESS, ""));
-    golden("down-v2.12.0.txt", &out);
-    let after = system.files();
-    for (path, was) in &before {
-        if path.starts_with("/var/lib/devbox/backup/")
-            || path.starts_with("/var/lib/devbox/gateway/")
-        {
-            assert_eq!(after.get(path), Some(was), "{path}");
-        }
-    }
-    // moi's rules file has devbox's rules no longer, and nothing else of it changed.
-    let rules = &after["/etc/moi/firewall/rules4.txt"].1;
-    assert!(!rules.contains("devbox"), "{rules}");
-    assert_eq!(
-        before["/etc/moi/firewall/rules4.txt"]
-            .1
-            .lines()
-            .filter(|line| !line.contains("devbox: gateway"))
-            .collect::<Vec<_>>(),
-        rules.lines().collect::<Vec<_>>()
-    );
-    for gone in [
-        "/etc/devbox/devbox.toml",
-        "/etc/devbox/gateway.toml",
-        "/etc/dokploy/traefik/dynamic/devbox.yml",
-        "/etc/systemd/system/devbox-gateway.service",
-        "/var/lib/devbox/provisioned.json",
-    ] {
-        assert!(!after.contains_key(gone), "{gone}");
-    }
-    let (config, _) = instance(&system, "devbox");
-    assert_eq!(config["user.devbox"], "true");
-    assert_eq!(
-        system.incus(|incus| incus.instances["devbox"].snapshots.len()),
-        1,
-        "its snapshot stays"
-    );
-
-    // Up again, with nothing but the domain: the VM is used, not refused and not recreated.
-    let (code, out, err) = devbox(&system, &["up", "--domain", "example.com", "--yes"]);
-    assert_eq!((code, err.as_str()), (ExitCode::SUCCESS, ""), "{out}");
-    assert!(
-        !system
-            .incus(|incus| incus.requests.iter().any(|request| request == "POST /1.0/instances"))
-    );
-}
-
 #[test]
 fn a_step_that_fails_says_why_and_the_next_run_goes_on() {
     let system = dokploy();
@@ -1359,12 +1305,12 @@ fn doctor_and_status_list_the_kits_and_a_kit_that_cannot_be_fetched_is_a_warning
     // check, with the command that puts it right.
     system.incus(|incus| {
         incus.inside = Some(Box::new(move |_: &[String]| {
-            (0, VM_FINE.replace("devbox=devbox 2.0.0", "devbox=devbox 1.9.0"), String::new())
+            (0, VM_FINE.replace("devbox=devbox 1.1.0", "devbox=devbox 1.0.0"), String::new())
         }));
     });
     let (code, out, _) = devbox(&system, &["doctor"]);
     assert_eq!(code, ExitCode::from(1), "{out}");
-    assert!(out.contains("  ✗ The VM runs the devbox this host runs — the VM runs devbox 1.9.0, the host 2.0.0\n      fix: on the server: `devbox up` installs the host's release in the VM; the gateway does the same when the VM next wakes\n"), "{out}");
+    assert!(out.contains("  ✗ The VM runs the devbox this host runs — the VM runs devbox 1.0.0, the host 1.1.0\n      fix: on the server: `devbox up` installs the host's release in the VM; the gateway does the same when the VM next wakes\n"), "{out}");
 
     // Problems in the dotfiles fail the check, with each one.
     let problems =
@@ -1973,7 +1919,7 @@ fn traefiks_network_is_found_from_its_container() {
 /// A host where nothing of devbox is installed yet: no release, no gateway.
 fn without_a_release() -> FakeSystem {
     let system = dokploy();
-    for path in ["current/devbox", "current/devbox-gateway", "current"] {
+    for path in ["current/devbox", "current/devbox-gateway", "current/SHA256SUMS", "current"] {
         system.remove_file(std::path::Path::new(&format!("/usr/local/lib/devbox/{path}"))).unwrap();
     }
     system.prints("uname", "x86_64\n");
@@ -2051,6 +1997,42 @@ fn a_release_that_does_not_match_its_checksums_leaves_nothing_behind() {
     assert_eq!(system.files(), before, "nothing is written");
     assert!(system.read_link(std::path::Path::new("/usr/local/lib/devbox/current")).is_err());
     assert!(system.incus(|incus| incus.instances.is_empty()), "nothing after it is done");
+}
+
+/// The devbox the VM gets from the host is the release's own file: one that is not what the
+/// `SHA256SUMS` beside it says, or that has none to be checked against, is not sent.
+#[test]
+fn a_host_release_that_is_not_what_its_checksums_say_is_not_sent_to_the_vm() {
+    let sums = "/usr/local/lib/devbox/current/SHA256SUMS";
+    let unchecked = "/usr/local/lib/devbox/current/devbox could not be checked: release v1.1.0 has no SHA256SUMS beside it that lists devbox-linux-amd64. Nothing was sent to the VM. `devbox update --release v1.1.0` installs the release again.";
+    let cases = [
+        (
+            "changed",
+            "/usr/local/lib/devbox/current/devbox is not the devbox of release v1.1.0: its SHA256SUMS says ",
+        ),
+        ("unlisted", unchecked),
+        ("none", unchecked),
+    ];
+    for (how, said) in cases {
+        let system = dokploy();
+        match how {
+            "changed" => {
+                system.put("/usr/local/lib/devbox/current/devbox", "FAKE devbox binary, changed");
+            }
+            "unlisted" => system.put(sums, "0000  devbox-gateway-linux-amd64\n"),
+            _ => system.remove_file(std::path::Path::new(sums)).unwrap(),
+        }
+        let mut args = vec!["up"];
+        args.extend(FRESH);
+        args.push("--yes");
+        let (code, _, err) = devbox(&system, &args);
+        assert_eq!(code, ExitCode::from(devbox_cli::EXIT_FAILED));
+        assert!(err.contains(said), "{err}");
+        let pushed = system.incus(|incus| {
+            incus.instances["devbox"].files.contains_key("/var/lib/devbox-install/bin/devbox")
+        });
+        assert!(!pushed, "the devbox was sent all the same");
+    }
 }
 
 /// The terminal, as `devbox up` asks on it: each question answered by the first answer whose
@@ -2163,77 +2145,36 @@ fn a_github_token_that_is_not_enough_is_asked_for_again() {
     }
 }
 
-/// devbox takes no VM snapshots. `up` and `update`
-/// change a VM that is there without taking one; the snapshots an earlier devbox took are
-/// deleted once, as one change with its own reason; a snapshot devbox did not name is left
-/// alone, and `doctor` names it as somebody else's.
+/// devbox takes no VM snapshots and deletes none. `up` changes a VM that is there without
+/// taking one; a snapshot that is there is somebody else's, is left alone, and `doctor` says so.
 #[test]
-fn up_takes_no_snapshot_and_deletes_devboxs_old_ones_once() {
+fn up_takes_no_snapshot_and_deletes_none() {
     let system = dokploy();
     system.incus(|incus| {
         incus.instances.insert(
             "devbox".to_owned(),
-            hand_made()
-                .config("user.devbox", "true")
-                .snapshot(
-                    "devbox-before-up-20261217-094712",
-                    "2026-12-17T09:47:12Z",
-                    20_078_329_037,
-                )
-                .snapshot("owners-own", "2026-12-01T10:00:00Z", 1 << 30),
+            hand_made().config("user.devbox", "true").snapshot(
+                "before-upgrade",
+                "2026-12-01T10:00:00Z",
+                1 << 30,
+            ),
         );
     });
-    system.put(
-        "/var/lib/devbox/pre-up-snapshot.json",
-        r#"{"v":1,"instance":"devbox","snapshot":"devbox-before-up-20261217-094712","at":1}"#,
-    );
     let snapshots = |system: &FakeSystem| {
         system
             .incus(|incus| incus.instances["devbox"].snapshots.keys().cloned().collect::<Vec<_>>())
     };
     let mut args = vec!["up"];
     args.extend(FRESH);
-    let mut dry = args.clone();
-    dry.push("--dry-run");
-    let (_, plan, _) = devbox(&system, &dry);
-    assert!(
-        plan.contains("    - delete the snapshot of devbox that an earlier devbox up took (devbox-before-up-20261217-094712; 18.7 GiB)\n"),
-        "{plan}"
-    );
     args.push("--yes");
     let (code, out, err) = devbox(&system, &args);
     assert_eq!((code, err.as_str()), (ExitCode::SUCCESS, ""), "{out}");
-    assert_eq!(snapshots(&system), ["owners-own"], "only devbox's own goes");
-    assert!(!system.files().contains_key("/var/lib/devbox/pre-up-snapshot.json"));
+    assert!(!out.contains("snapshot"), "{out}");
+    assert_eq!(snapshots(&system), ["before-upgrade"]);
     let asked = system.incus(|incus| incus.requests.clone());
     assert!(!asked.iter().any(|r| r == "POST /1.0/instances/devbox/snapshots"), "{asked:?}");
-    let kept =
-        devbox_core::kept::read(&system, std::path::Path::new("/var/lib/devbox/changes.jsonl"));
-    let deleted: Vec<_> =
-        kept.iter().filter(|kept| kept.change.what.contains("snapshot")).collect();
-    assert_eq!(deleted.len(), 1, "one change: {deleted:?}");
-    // Its own reason, never its step's or another step's.
-    assert_eq!(
-        deleted[0].change.why,
-        "devbox takes no snapshots any more: what is worth keeping is in your repositories, and the VM is rebuilt from its setup"
-    );
-    assert_eq!(deleted[0].change.transition(), "there → gone");
-    assert!(
-        deleted[0]
-            .change
-            .undo
-            .as_deref()
-            .unwrap()
-            .starts_with("none: devbox takes no snapshots any more")
-    );
-    every_change_is_whole(&kept);
 
-    // Once: the next run plans nothing about snapshots, and takes none.
-    let (_, again, _) = devbox(&system, &args);
-    assert!(!again.contains("snapshot"), "{again}");
-    assert_eq!(snapshots(&system), ["owners-own"]);
-
-    // doctor names the one left as somebody else's.
+    // doctor names the one that is there as somebody else's.
     let (_, doctor, _) = devbox(&system, &["doctor"]);
     assert!(
         doctor.contains("1 not devbox's (1.0 GiB): somebody else's, which devbox never deletes"),
@@ -2559,40 +2500,6 @@ fn ntfy_test_only_sends_and_says_so() {
         "Sent a test push to https://ntfy.sh: your phone shows it in a moment. `devbox ntfy` shows the topic it subscribes to.\n"
     );
     assert!(!out.contains("devbox-"), "the topic: {out}");
-}
-
-/// On a host an earlier release set up: the gateway pushes no wake, and its setting goes. The
-/// next `up` takes `ntfy.wake` out of `gateway.toml` and says so, as a change.
-#[test]
-fn up_takes_the_old_wake_push_setting_out_of_gateway_toml() {
-    let system = dokploy();
-    let mut args = vec!["up"];
-    args.extend(FRESH);
-    args.push("--yes");
-    let (code, out, err) = devbox(&system, &args);
-    assert_eq!((code, err.as_str()), (ExitCode::SUCCESS, ""), "{out}");
-    let path = "/etc/devbox/gateway.toml";
-    let now = system.text(path).unwrap();
-    assert!(!now.contains("[ntfy]"), "{now}");
-    system.put(path, format!("{now}\n[ntfy]\nwake = \"rex\"\n"));
-    let (code, out, err) = devbox(&system, &args);
-    assert_eq!((code, err.as_str()), (ExitCode::SUCCESS, ""), "{out}");
-    let line = out
-        .lines()
-        .find(|line| line.contains(&format!("replace {path}")))
-        .unwrap_or_else(|| panic!("{out}"));
-    assert!(line.contains("ntfy.wake = \"rex\""), "{line}");
-    assert_eq!(system.text(path).unwrap(), now);
-    // The change says its before → after once, and its undo brings back nothing that is gone.
-    let kept =
-        devbox_core::kept::read(&system, std::path::Path::new("/var/lib/devbox/changes.jsonl"));
-    let removed = &kept.last().unwrap().change;
-    assert_eq!(removed.what, "replace /etc/devbox/gateway.toml: what the gateway reads of it");
-    assert_eq!(removed.transition(), "ntfy.wake = \"rex\" → ntfy.wake not set");
-    assert_eq!(
-        removed.undo.as_deref(),
-        Some("none: the gateway pushes no wake any more, and nothing reads ntfy.wake")
-    );
 }
 
 /// A `devbox up` that is killed halfway (here at its last step, the check

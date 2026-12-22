@@ -122,7 +122,7 @@ pub struct StatusOptions {
 /// the VM says it runs another devbox than the release on the host; `None`
 /// when they are the same, the host runs no release, or the VM did not say.
 #[must_use]
-pub fn vm_runs_another(host: Option<&str>, vm: Option<&str>) -> Option<String> {
+pub(crate) fn vm_runs_another(host: Option<&str>, vm: Option<&str>) -> Option<String> {
     let (host, vm) = (host?, vm?);
     (!super::vm::is_release(host, vm)).then(|| {
         format!(
@@ -1030,8 +1030,8 @@ fn instance_checks(incus: &Incus, config: &Value, checks: &mut Checks) -> Option
                 detail,
                 Fix::up("", "reserves it; it asks before it restarts the VM"),
             );
-            // For information: snapshots take room in the pool. devbox takes none: those
-            // an earlier devbox took go at the next `up`, anyone else's stay.
+            // For information: snapshots take room in the pool. devbox takes none and deletes
+            // none.
             if let Ok(snapshots) = incus.snapshots(name) {
                 let schedule = setting("snapshots.schedule");
                 let schedule = if schedule.trim().is_empty() || schedule == "(unset)" {
@@ -1087,16 +1087,7 @@ fn pool_help(incus: &Incus, name: &str, pool: &crate::pool::Pool) -> Fix {
     };
     let mut lines = Vec::new();
     let snapshots = snapshots_of(incus, name);
-    let (ours, theirs): (Vec<_>, Vec<_>) =
-        snapshots.iter().cloned().partition(|s| s.name.starts_with(super::PRE_UP));
-    if !ours.is_empty() {
-        lines.push(format!(
-            "`devbox up` deletes the {} snapshot(s) of {name} an earlier devbox took ({}): devbox takes none any more",
-            ours.len(),
-            gib(ours.iter().filter_map(|s| s.size).sum())
-        ));
-    }
-    if let Some(list) = largest(sized_list(&theirs)) {
+    if let Some(list) = largest(sized_list(&snapshots)) {
         lines.push(format!(
             "the largest snapshots of {name} that devbox did not take: {list}; they are whoever took them, and devbox never deletes them"
         ));
@@ -1162,34 +1153,18 @@ fn sized_list(snapshots: &[crate::incus::Snapshot]) -> Vec<(String, u64)> {
     snapshots.iter().filter_map(|s| Some((s.name.clone(), s.size?))).collect()
 }
 
-/// What `doctor` says of the VM's snapshots: devbox's own from before, which the next `up`
-/// deletes, and anyone else's, which devbox leaves alone.
+/// What `doctor` says of the VM's snapshots: devbox takes none, so each is somebody else's,
+/// which devbox leaves alone.
 fn snapshot_words(snapshots: &[crate::incus::Snapshot], schedule: &str) -> String {
-    let (ours, theirs): (Vec<_>, Vec<_>) =
-        snapshots.iter().partition(|s| s.name.starts_with(super::PRE_UP));
-    let size = |list: &[&crate::incus::Snapshot]| -> String {
-        let known: Option<u64> = list.iter().map(|s| s.size).sum();
-        known.map_or_else(|| "size not known".to_owned(), crate::pool::gib)
-    };
-    let mut parts = Vec::new();
-    if !ours.is_empty() {
-        parts.push(format!(
-            "{} taken by an earlier devbox ({}), which the next `devbox up` deletes: devbox takes none any more",
-            ours.len(),
-            size(&ours)
-        ));
-    }
-    if !theirs.is_empty() {
-        parts.push(format!(
-            "{} not devbox's ({}): somebody else's, which devbox never deletes",
-            theirs.len(),
-            size(&theirs)
-        ));
-    }
-    if parts.is_empty() {
+    if snapshots.is_empty() {
         return format!("none, {schedule}");
     }
-    format!("{}; {schedule}", parts.join("; "))
+    let known: Option<u64> = snapshots.iter().map(|s| s.size).sum();
+    let size = known.map_or_else(|| "size not known".to_owned(), crate::pool::gib);
+    format!(
+        "{} not devbox's ({size}): somebody else's, which devbox never deletes; {schedule}",
+        snapshots.len()
+    )
 }
 
 fn host_checks(
@@ -2287,7 +2262,7 @@ pub fn doctor(system: &dyn System, options: &StatusOptions) -> DoctorReport {
 /// # Errors
 ///
 /// When it cannot be run, or fails.
-pub fn run_fix(
+pub(crate) fn run_fix(
     system: &dyn System,
     options: &StatusOptions,
     check: &Value,

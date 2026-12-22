@@ -189,13 +189,8 @@ pub fn down(system: &dyn System, options: &DownOptions) -> Result<DownReport, Se
         pass.did("removed", "remove", &format!("the user {GATEWAY_USER}"));
     }
     if pass.real {
-        // What `up` remembers about a host that is set up, which it no longer is. An earlier
-        // devbox's note of a snapshot stays with a VM that stays: a later `up` deletes that
-        // snapshot with it.
+        // What `up` remembers about a host that is set up, which it no longer is.
         let _ = system.remove_file(&paths.provisioned());
-        if deleted || ours.is_none() {
-            let _ = system.remove_file(&paths.pre_up_snapshot());
-        }
     }
     if !pass.done.is_empty() {
         pass.keep(

@@ -27,9 +27,9 @@ pub const STATE: &str = ".local/state/devbox/kits.json";
 /// The file at a kit's root that makes it one.
 pub const MANIFEST: &str = "agent-kit.toml";
 /// The version of the kit format devbox reads.
-pub const FORMAT_VERSION: i64 = 1;
+pub(crate) const FORMAT_VERSION: i64 = 1;
 /// Where `github:` sources are fetched from, unless `DEVBOX_GITHUB_GIT` says otherwise.
-pub const GITHUB: &str = "https://github.com/";
+pub(crate) const GITHUB: &str = "https://github.com/";
 
 /// Where a kit comes from: `github:<owner>/<repository>`, following its default branch, or
 /// `github:<owner>/<repository>@<tag>`, pinned.
@@ -331,7 +331,7 @@ impl Kit {
 
 /// The `name` of a `SKILL.md`'s front matter.
 #[must_use]
-pub fn skill_name(text: &str) -> Option<String> {
+pub(crate) fn skill_name(text: &str) -> Option<String> {
     let rest = text.strip_prefix("---\n")?;
     let front = &rest[..rest.find("\n---")?];
     front.lines().find_map(|line| {
@@ -563,7 +563,7 @@ pub fn report(kit: &Kit) -> Value {
 }
 
 /// Writes what is known of the kits for `status` and `doctor`; without kits, the file goes.
-pub fn write_state(system: &dyn System, home: &Path, kits: &[Kit]) {
+pub(crate) fn write_state(system: &dyn System, home: &Path, kits: &[Kit]) {
     let path = home.join(STATE);
     if kits.is_empty() {
         let _ = system.remove_file(&path);

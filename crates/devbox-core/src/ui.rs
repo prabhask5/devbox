@@ -245,7 +245,7 @@ fn bar(style: Style, fraction: f64) -> String {
 }
 
 /// Below this many columns the live region is one line: the title and the time.
-pub const NARROW: usize = 30;
+pub(crate) const NARROW: usize = 30;
 
 /// The columns a character takes on a terminal: two for the wide ones (CJK, most emoji), one
 /// for the rest. An approximation of `wcwidth` that is right for what devbox prints.

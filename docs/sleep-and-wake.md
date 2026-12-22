@@ -36,7 +36,7 @@ the VM has been up for sleep.min_up       (default 10m)
 sleep.mode is not "off"
 ```
 
-Only three things keep it awake: **an agent at work**, **a program running in a terminal**, and **you typing**. An editor tab left open, its keep-alives and its reconnects, the server's own shell, and connections that come back by themselves don't. A host whose settings were the old defaults (15m and 5m) gets the new ones at its next `devbox up`; a value you chose stays.
+Only three things keep it awake: **an agent at work**, **a program running in a terminal**, and **you typing**. An editor tab left open, its keep-alives and its reconnects, the server's own shell, and connections that come back by themselves don't.
 
 **Activity** is any of:
 

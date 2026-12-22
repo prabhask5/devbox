@@ -405,7 +405,7 @@ pub(crate) fn unauthorize(system: &dyn System, user: &str) -> Result<(), SetupEr
 /// # Errors
 ///
 /// When the server could not be stopped; the message says why.
-pub fn stop_rex(system: &dyn System, user: &str) -> Result<(), SetupError> {
+pub(crate) fn stop_rex(system: &dyn System, user: &str) -> Result<(), SetupError> {
     rex(system, user, false)
 }
 

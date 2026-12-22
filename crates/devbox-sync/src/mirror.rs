@@ -24,7 +24,7 @@ const KEEP_SECONDS: i64 = 30 * 86400;
 const BACKUP_PREFIX: &str = "refs/devbox-sync/backup-";
 
 /// Where the archives of files are, in the state directory.
-pub const ARCHIVES: &str = "dotfiles-kept";
+pub(crate) const ARCHIVES: &str = "dotfiles-kept";
 
 fn result(name: &str, status: SyncStatus, detail: impl Into<String>) -> RepoResult {
     RepoResult { name: name.to_owned(), status, detail: detail.into() }

@@ -127,8 +127,7 @@ fn stamped(part: Option<&str>) -> Option<i64> {
 }
 
 /// What the host's archive holds: the releases before the one in use. devbox takes no snapshots
-/// of the VM, and the next `up` deletes those an earlier one took, so none is
-/// listed here. `program` is how devbox is typed: `devbox`, or `moi devbox`.
+/// of the VM, so none is listed here. `program` is how devbox is typed: `devbox`, or `moi devbox`.
 #[must_use]
 pub fn on_host(system: &dyn System, paths: &crate::setup::Paths, program: &str) -> Vec<Entry> {
     let mut entries = Vec::new();

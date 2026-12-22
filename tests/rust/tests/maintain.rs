@@ -849,18 +849,18 @@ fn a_run_ended_by_its_restart_keeps_what_it_did() {
     );
 }
 
-/// A `~/.claude/settings.json` with devbox's hooks at the timeouts an older release wrote (10
-/// and 5, none at 1800) cannot hold a turn through a sleep. devbox's own entries are matched
+/// A `~/.claude/settings.json` with devbox's hooks at other timeouts than are wanted (10 and 5,
+/// none at 1800) cannot hold a turn through a sleep. devbox's own entries are matched
 /// whole, never by their command alone, and without a dotfiles checkout too: the maintenance
 /// puts devbox's own hooks right, whole (event, matcher, command, timeout), as a change that is
 /// kept; a second run changes nothing; the user's own hook stays as it is.
 #[test]
-#[allow(clippy::too_many_lines)] // one settings file, from what an older release left to the change
-fn devboxs_own_hooks_with_an_older_releases_timeouts_are_put_right_by_the_maintenance() {
+#[allow(clippy::too_many_lines)] // one settings file, from the entries as they were to the change
+fn devboxs_own_hooks_with_other_timeouts_are_put_right_by_the_maintenance() {
     let (system, _) = machine(installed("1.0.1", "4.104.1"));
     let hook = |what: &str| format!("'{HOME}/.local/bin/devbox' session hook claude {what}");
     let entry = |what: &str, timeout: u64| serde_json::json!({"hooks": [{"type": "command", "command": hook(what), "timeout": timeout}]});
-    // As an older release left it: every hook of devbox's there, the two that hold a turn at 10 s.
+    // Every hook of devbox's is there, the two that hold a turn at 10 s.
     let settings = serde_json::json!({
         "model": "opus",
         "hooks": {

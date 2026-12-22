@@ -656,12 +656,12 @@ fn the_example_dotfiles_are_applied_as_their_manifest_says() {
 #[test]
 fn a_devbox_an_earlier_install_left_in_the_bundle_is_never_installed() {
     let env =
-        "DEVBOX_USER='dev'\nCODE_PORT=8080\nAGENTS=''\nRELEASE='v2.33.0'\nREPO='example/devbox'\n";
-    let real = "#!/bin/sh\necho 'devbox 2.33.0'\n";
-    let stale = "#!/bin/sh\necho 'devbox 2.31.0'\n";
-    let installed = ".local/lib/devbox/releases/v2.33.0/devbox";
+        "DEVBOX_USER='dev'\nCODE_PORT=8080\nAGENTS=''\nRELEASE='v1.2.0'\nREPO='example/devbox'\n";
+    let real = "#!/bin/sh\necho 'devbox 1.2.0'\n";
+    let stale = "#!/bin/sh\necho 'devbox 1.1.0'\n";
+    let installed = ".local/lib/devbox/releases/v1.2.0/devbox";
 
-    // The VM has v2.33.0 (the gateway's wake brought it); the bundle has what an earlier
+    // The VM has v1.2.0 (the gateway's wake brought it); the bundle has what an earlier
     // provision left, and no marker.
     let vm = Vm::new();
     vm.write("bundle/env", env);
@@ -670,7 +670,7 @@ fn a_devbox_an_earlier_install_left_in_the_bundle_is_never_installed() {
     Command::new("chmod").arg("755").arg(vm.home(installed)).status().unwrap();
     let (ok, out) = vm.run("install.sh");
     assert!(ok, "{out}");
-    assert_eq!(vm.read(installed), real, "the earlier install's devbox was installed as v2.33.0");
+    assert_eq!(vm.read(installed), real, "the earlier install's devbox was installed as v1.2.0");
     assert!(!vm.calls().contains("/releases/download/"), "{}", vm.calls());
 
     // A file there under the release's name that is not that release is downloaded again,
@@ -692,7 +692,7 @@ fn a_devbox_an_earlier_install_left_in_the_bundle_is_never_installed() {
         "-c",
         "(sha256sum devbox-vm-linux-amd64.tar.gz 2>/dev/null || shasum -a 256 devbox-vm-linux-amd64.tar.gz) > devbox-vm-linux-amd64.tar.gz.sha256",
     ]);
-    vm.stub("curl", &format!("echo \"curl $2\" >> \"$CALLS\"\ncase \"$2\" in https://github.com/example/devbox/releases/download/v2.33.0/*) cp \"{}/${{2##*/}}\" \"$4\" ;; *) exit 22 ;; esac", vm.path("release").display()));
+    vm.stub("curl", &format!("echo \"curl $2\" >> \"$CALLS\"\ncase \"$2\" in https://github.com/example/devbox/releases/download/v1.2.0/*) cp \"{}/${{2##*/}}\" \"$4\" ;; *) exit 22 ;; esac", vm.path("release").display()));
     vm.stub("sha256sum", "if [ -x /usr/bin/sha256sum ]; then exec /usr/bin/sha256sum \"$@\"; else exec shasum -a 256 \"$@\"; fi");
     let (ok, out) = vm.run("install.sh");
     assert!(ok, "{out}");
@@ -704,7 +704,7 @@ fn a_devbox_an_earlier_install_left_in_the_bundle_is_never_installed() {
     vm.write("bundle/bin/devbox", real);
     vm.write(
         "bundle/bin/devbox.release",
-        &format!("v2.33.0 {}\n", sum(&vm.path("bundle/bin/devbox"))),
+        &format!("v1.2.0 {}\n", sum(&vm.path("bundle/bin/devbox"))),
     );
     vm.stub("sha256sum", "if [ -x /usr/bin/sha256sum ]; then exec /usr/bin/sha256sum \"$@\"; else exec shasum -a 256 \"$@\"; fi");
     let (ok, out) = vm.run("install.sh");
@@ -713,8 +713,8 @@ fn a_devbox_an_earlier_install_left_in_the_bundle_is_never_installed() {
 
     // A marker for another release, or for another file, stops the install and installs nothing.
     for marker in [
-        format!("v2.31.0 {}\n", sum(&vm.path("bundle/bin/devbox"))),
-        format!("v2.33.0 {}\n", "0".repeat(64)),
+        format!("v1.1.0 {}\n", sum(&vm.path("bundle/bin/devbox"))),
+        format!("v1.2.0 {}\n", "0".repeat(64)),
     ] {
         let vm = Vm::new();
         vm.write("bundle/env", env);

@@ -19,4 +19,4 @@ pub const UNITS: [(&str, &str); 3] = [
 ];
 
 /// The gateway's own user and group.
-pub const GATEWAY_USER: &str = "devbox-gateway";
+pub(crate) const GATEWAY_USER: &str = "devbox-gateway";

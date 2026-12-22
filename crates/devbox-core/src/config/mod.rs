@@ -529,7 +529,7 @@ pub struct DotfilesSync {
 pub const SLEEP_IDLE: &str = "5m";
 /// How long the VM stays awake after a wake at least, by default, unless the user puts it to
 /// sleep: so that it does not go up and down, each sleep writing its memory to the disk.
-pub const SLEEP_MIN_UP: &str = "10m";
+pub(crate) const SLEEP_MIN_UP: &str = "10m";
 
 /// What keeps the VM awake: a terminal whose foreground program is not a shell and not ignored,
 /// a program that is always busy, or the load.

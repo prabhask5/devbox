@@ -369,11 +369,10 @@ pub fn shown(report: &impl render::Report, json: bool) -> String {
 /// What a step of `devbox up` does, in plain words, and about how long it takes. The times are
 /// what a small server takes; the bar says "taking longer than usual" past them.
 #[must_use]
-pub fn step_story(title: &str) -> (&'static str, u64) {
+pub(crate) fn step_story(title: &str) -> (&'static str, u64) {
     match title {
         "Preflight" => ("Checking that this host has what devbox needs", 3),
         "Release" => ("Downloading devbox's release and installing it on this host", 30),
-        "Snapshots" => ("Deleting the snapshots an earlier devbox took of the VM", 10),
         "Gateway user and keys" => ("Making the gateway's own user and its SSH keys", 3),
         "Secrets" => ("Storing the wake password and tokens, readable by root only", 2),
         "Incus instance" => (
@@ -2390,7 +2389,7 @@ pub struct PairAsk<'a> {
 
 /// What `pair` did, for `--json`.
 #[derive(Debug, Clone, serde::Serialize)]
-pub struct PairReport {
+pub(crate) struct PairReport {
     /// The version of this report's shape.
     pub v: u32,
     /// The key, with where it may go now.
@@ -2405,7 +2404,7 @@ pub struct PairReport {
 
 /// One entry of [`PairReport`].
 #[derive(Debug, Clone, serde::Serialize)]
-pub struct PairedEntry {
+pub(crate) struct PairedEntry {
     /// The entry.
     #[serde(flatten)]
     pub entry: Entry,
@@ -2830,13 +2829,6 @@ fn ssh_unban_here(
     };
     let _ = write!(out, "{text}");
     Ok(Done { code: 0, changed: report.was.is_some() })
-}
-
-/// The addresses the gateway's SSH server has banned now, each with when its ban ends and why;
-/// `None` when the gateway cannot be asked.
-#[must_use]
-pub fn ssh_bans(front: &Front<'_>) -> Option<Vec<setup::ssh::Ban>> {
-    setup::ssh::bans(front.system, &paths(front))
 }
 
 /// `ssh connect`: the block to paste on a computer. It changes nothing here.

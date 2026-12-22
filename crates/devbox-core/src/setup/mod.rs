@@ -34,13 +34,14 @@ mod traefik;
 pub mod update;
 mod vm;
 
+pub use vm::Taken;
 /// A value as one word of a shell command, for an undo the user pastes.
-pub(crate) use steps::PRE_UP;
 pub(crate) use vm::quoted;
-pub use vm::{Taken, metrics_freed, metrics_question};
+pub(crate) use vm::{metrics_freed, metrics_question};
 
 pub use down::{DownOptions, DownReport, down};
-pub use inspect::{DoctorReport, StatusOptions, StatusReport, doctor, run_fix, status};
+pub(crate) use inspect::run_fix;
+pub use inspect::{DoctorReport, StatusOptions, StatusReport, doctor, status};
 pub(crate) use inspect::{render_doctor, render_status};
 pub use rotate::{PasswordKind, PasswordOptions, PasswordReport, password};
 
@@ -105,7 +106,7 @@ impl Paths {
 
     /// The gateway's config.
     #[must_use]
-    pub fn gateway_config(&self) -> PathBuf {
+    pub(crate) fn gateway_config(&self) -> PathBuf {
         self.etc.join("gateway.toml")
     }
 
@@ -138,7 +139,7 @@ impl Paths {
     /// The SSH host's public name, for the gateway's SSH server: in what a refused client is
     /// told, and resolved to the house's own address, which is never banned. Written by `devbox up`.
     #[must_use]
-    pub fn ssh_host_file(&self) -> PathBuf {
+    pub(crate) fn ssh_host_file(&self) -> PathBuf {
         self.etc.join("ssh-host.json")
     }
 
@@ -150,7 +151,7 @@ impl Paths {
 
     /// The key a pairing link brought: written by the gateway, read by `devbox ssh keys pair`.
     #[must_use]
-    pub fn pair_received(&self) -> PathBuf {
+    pub(crate) fn pair_received(&self) -> PathBuf {
         self.state.join("gateway/pair-received.json")
     }
 
@@ -164,13 +165,6 @@ impl Paths {
     #[must_use]
     pub fn github_token(&self) -> PathBuf {
         self.etc.join("github-token")
-    }
-
-    /// An earlier devbox's note of the snapshot its `up` took of the VM; devbox takes none,
-    /// and the next `up` deletes the note with the snapshots.
-    #[must_use]
-    pub fn pre_up_snapshot(&self) -> PathBuf {
-        self.state.join("pre-up-snapshot.json")
     }
 
     /// The release in use: a link to `releases/<tag>`.
@@ -336,8 +330,7 @@ fn change_of(step: &Step, action: &Action, said: &str, program: &str) -> talk::C
         | Action::Provision(_)
         | Action::Agents(_)
         | Action::Dotfiles(_)
-        | Action::Metrics(_)
-        | Action::DeleteSnapshots(_) => talk::Place::Devbox,
+        | Action::Metrics(_) => talk::Place::Devbox,
         _ => talk::Place::Server,
     };
     let (sign, what) = said
@@ -407,9 +400,6 @@ fn undo_of(title: &str, sign: &str, action: &Action, before: &str, program: &str
             }
             _ => "none: the VM gets the release this host has".to_owned(),
         },
-        ("~", "Host config") if before.starts_with("ntfy.wake") => {
-            "none: the gateway pushes no wake any more, and nothing reads ntfy.wake".to_owned()
-        }
         ("~", "Host config") => format!(
             "none: the file is what this run's settings say; `{program} up` with the setting you want back ({before}) writes it again"
         ),
@@ -427,10 +417,6 @@ fn undo_of(title: &str, sign: &str, action: &Action, before: &str, program: &str
         ("-", "Incus instance") => {
             "none: nothing in it was deleted; it is kept under its new name".to_owned()
         }
-        ("-", _) if matches!(action, Action::DeleteSnapshots(_)) => {
-            "none: devbox takes no snapshots any more; your work is in your repositories, and devbox's sync keeps what was not pushed in a backup ref".to_owned()
-        }
-        ("-", "Snapshots") => "none needed: the note was of a snapshot that is gone".to_owned(),
         ("-", _) => format!("`{program} up` makes it again when its settings ask for it"),
         ("~", _) => "none: it is what this run's settings say".to_owned(),
         _ => down,
@@ -460,7 +446,6 @@ fn step_why(title: &str) -> String {
         "Firewall" => "the gateway's ports must be reachable and nothing else",
         "Host shell" => "you asked for the host's shell through the gateway, or not",
         "Release" => "the VM runs the devbox release the host has",
-        "Snapshots" => "devbox takes no snapshots any more",
         "Monitors" => "your monitors are told how devbox is",
         "Verify" => "devbox checks it works from outside",
         other => return format!("`devbox up` sets up {}", other.to_lowercase()),
@@ -562,8 +547,6 @@ pub(crate) enum Action {
     Verify(String),
     /// Install a release on the host, which has none.
     InstallRelease(String),
-    /// Delete the snapshots an earlier devbox took of the instance, and its note of them.
-    DeleteSnapshots(Vec<String>),
 }
 
 /// A step of the plan.
@@ -693,7 +676,7 @@ impl Plan {
     /// What each change of the plan is about, in the order it is made: its line's first words,
     /// for "Now:" of the question that asks to apply it.
     #[must_use]
-    pub fn change_names(&self) -> Vec<String> {
+    pub(crate) fn change_names(&self) -> Vec<String> {
         self.steps
             .iter()
             .flat_map(|step| step.actions.iter().zip(step.said.iter()))
@@ -759,7 +742,7 @@ pub struct UpReport {
 pub(crate) const MARK: &str = "user.devbox";
 
 /// What is said on a host that moi manages.
-pub const MOI_NOTICE: &str =
+pub(crate) const MOI_NOTICE: &str =
     "moi manages this server; `moi devbox up` does the same and keeps moi's records current";
 
 /// The notices for a command that changes the host.
@@ -769,32 +752,6 @@ pub(crate) fn notices(system: &dyn System, embedded: bool) -> Vec<String> {
     } else {
         Vec::new()
     }
-}
-
-/// What is said when a hub's key is given on a host whose installed release does not know the
-/// metrics agent: that release writes `devbox.toml` without the key the next time it runs `up`
-/// (after an update that is taken back, say), and its `devbox maintain` does not look after the
-/// agent. An embedder (moi) may be ahead of the release on the host.
-fn metrics_notice(system: &dyn System, options: &UpOptions) -> Option<String> {
-    if !matches!(options.metrics, crate::metrics::Setting::On(_)) {
-        return None;
-    }
-    let installed = options.paths.current().join("devbox");
-    if !system.exists(&installed) {
-        return None;
-    }
-    let help = run(system, &installed.to_string_lossy(), &["up", "--help"])?;
-    if help.contains("--metrics-key") {
-        return None;
-    }
-    let tag = system
-        .read_link(&options.paths.current())
-        .ok()
-        .and_then(|target| target.file_name().map(|name| name.to_string_lossy().into_owned()))
-        .unwrap_or_else(|| "installed on this host".to_owned());
-    Some(format!(
-        "the devbox release {tag} on this host does not know the metrics agent yet: it would leave the key out of devbox.toml when it next sets this host up, and it does not keep the agent current. Run `devbox update` first."
-    ))
 }
 
 /// What a plan is made from.
@@ -869,8 +826,7 @@ pub fn up(
     confirm: &mut dyn Confirm,
 ) -> Result<UpReport, SetupError> {
     let plan = plan(system, options)?;
-    let mut notices = notices(system, options.firewall_manager.is_some());
-    notices.extend(metrics_notice(system, options));
+    let notices = notices(system, options.firewall_manager.is_some());
     let mut report = UpReport {
         v: 1,
         notices,
@@ -1030,9 +986,6 @@ fn apply(
                     Ok(())
                 }
                 Action::InstallRelease(tag) => update::install(system, paths, tag).map(|_| ()),
-                Action::DeleteSnapshots(snapshots) => {
-                    delete_snapshots(system, paths, &incus, instance, snapshots)
-                }
             };
             done?;
             if counts(action) && !metrics_blocked_now(system, paths, action) {
@@ -1189,26 +1142,6 @@ fn configure(
     incus.configure(name, config, devices)?;
     if running {
         incus.change_state(name, "start", false, std::time::Duration::from_secs(300))?;
-    }
-    Ok(())
-}
-
-/// Deletes the snapshots an earlier devbox took of the instance, and its note of them.
-fn delete_snapshots(
-    system: &dyn System,
-    paths: &Paths,
-    incus: &Incus,
-    instance: &str,
-    snapshots: &[String],
-) -> Result<(), SetupError> {
-    for snapshot in snapshots {
-        incus.delete_snapshot(instance, snapshot)?;
-    }
-    let path = paths.pre_up_snapshot();
-    if system.exists(&path) {
-        system
-            .remove_file(&path)
-            .map_err(|err| SetupError(format!("{}: {err}", path.display())))?;
     }
     Ok(())
 }
@@ -1381,7 +1314,7 @@ pub(crate) fn now(system: &dyn System) -> i64 {
 /// What has the metrics agent's port in the VM, when that kept the last `up` from installing the
 /// agent; `None` otherwise.
 #[must_use]
-pub fn metrics_blocked(system: &dyn System, paths: &Paths) -> Option<Taken> {
+pub(crate) fn metrics_blocked(system: &dyn System, paths: &Paths) -> Option<Taken> {
     let record = vm::remembered(system, paths);
     if record["metrics"]["state"] != "blocked" {
         return None;
@@ -1395,7 +1328,7 @@ pub fn metrics_blocked(system: &dyn System, paths: &Paths) -> Option<Taken> {
 /// # Errors
 ///
 /// When it could not be stopped, or the VM could not be asked.
-pub fn metrics_free(
+pub(crate) fn metrics_free(
     system: &dyn System,
     paths: &Paths,
     taken: &Taken,

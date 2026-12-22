@@ -192,7 +192,12 @@ pub fn sleeps_at(zone: &Zone, at: i64, minutes: u64) -> String {
 /// its minutes), not the idle limit: "it sleeps at 22:34 EST (in 8 min): 10 minutes after its
 /// wake, unless …".
 #[must_use]
-pub fn sleeps_at_after(zone: &Zone, at: i64, minutes: u64, after_wake: Option<u64>) -> String {
+pub(crate) fn sleeps_at_after(
+    zone: &Zone,
+    at: i64,
+    minutes: u64,
+    after_wake: Option<u64>,
+) -> String {
     let when = match minutes {
         0 => "in under a minute".to_owned(),
         1 => "in 1 min".to_owned(),
@@ -210,7 +215,7 @@ pub fn sleeps_at_after(zone: &Zone, at: i64, minutes: u64, after_wake: Option<u6
 impl Zone {
     /// Coordinated Universal Time.
     #[must_use]
-    pub fn utc() -> Self {
+    pub(crate) fn utc() -> Self {
         Self { transitions: Vec::new(), initial: (0, "UTC".to_owned()), rule: None }
     }
 
@@ -337,7 +342,7 @@ impl Zone {
 
     /// Seconds east of UTC at this moment.
     #[must_use]
-    pub fn offset_at(&self, utc: i64) -> i64 {
+    pub(crate) fn offset_at(&self, utc: i64) -> i64 {
         self.at(utc).0
     }
 

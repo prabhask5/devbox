@@ -75,7 +75,7 @@ enum Command {
     },
     /// Install the newest release of devbox, set it up, and go back if that fails
     Update {
-        /// Install this release (a tag such as v2.3.0) instead of the newest, or go back to it
+        /// Install this release (a tag such as v1.3.0) instead of the newest, or go back to it
         #[arg(long, value_name = "TAG")]
         release: Option<String>,
         /// Show what would be done and change nothing

@@ -695,7 +695,7 @@ fn gateway_says(system: &FakeSystem, idle: Value, says: Value) -> Arc<Mutex<Vec<
             if !url.contains("/__devbox/status") {
                 return None;
             }
-            let mut status = json!({"v": 1, "version": "2.32.0", "phase": "idle", "vm": "running", "state": "awake", "idle": idle});
+            let mut status = json!({"v": 1, "version": "1.2.0", "phase": "idle", "vm": "running", "state": "awake", "idle": idle});
             if let (Some(request), false) = (read.lock().unwrap().last(), says.is_null()) {
                 let mut asked = says.clone();
                 asked["at"] = request["at"].clone();
@@ -757,7 +757,7 @@ fn an_answer_in_an_unknown_form_fails_at_once_with_both_versions() {
     let error = format!("{error}");
     assert!(
         error.contains(&format!(
-            "the gateway answered \"postponed\", which this command does not read: the gateway is devbox 2.32.0, this moi carries devbox {}: update moi",
+            "the gateway answered \"postponed\", which this command does not read: the gateway is devbox 1.2.0, this moi carries devbox {}: update moi",
             devbox_core::CORE_VERSION
         )),
         "{error}"
@@ -777,7 +777,7 @@ fn no_answer_at_all_fails_at_the_deadline() {
     let error =
         commands::sleep(&front, SleepAsked { if_idle: true, yes: false }, &mut out).unwrap_err();
     let error = format!("{error}");
-    assert!(error.contains("the gateway did not take the request in 15 s, and the VM was not put to sleep. the gateway is devbox 2.32.0"), "{error}");
+    assert!(error.contains("the gateway did not take the request in 15 s, and the VM was not put to sleep. the gateway is devbox 1.2.0"), "{error}");
     assert_eq!(took(&system) - started, devbox_core::setup::sleep::TAKEN_WITHIN_SECS);
     assert_eq!(read.lock().unwrap().len(), 1);
 }

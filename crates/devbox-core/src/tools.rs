@@ -20,11 +20,11 @@ use crate::system::{Command, System};
 /// What devbox installed and set for the user, so that it is not done again.
 pub const STATE: &str = ".local/state/devbox/tools.json";
 /// mise's installer, run as the user: it puts `mise` into `~/.local/bin`.
-pub const MISE_INSTALLER: &str = "https://mise.run";
+pub(crate) const MISE_INSTALLER: &str = "https://mise.run";
 /// rustup's installer, run as the user without changing their shell's files.
-pub const RUSTUP_INSTALLER: &str = "https://sh.rustup.rs";
+pub(crate) const RUSTUP_INSTALLER: &str = "https://sh.rustup.rs";
 /// Where mise keeps its shims, in the user's home.
-pub const MISE_SHIMS: &str = ".local/share/mise/shims";
+pub(crate) const MISE_SHIMS: &str = ".local/share/mise/shims";
 
 /// Brings the tools and settings of the manifest up to date. Best effort: what fails is said in
 /// `done.notes` and tried again the next time.

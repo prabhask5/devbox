@@ -102,7 +102,7 @@ pub fn retyped(text: &str, program: &str) -> String {
 /// What the Rex app's "Add Host" takes in its one field, "Server Address": with `ssh://`, without
 /// which Rex speaks its own protocol to the port.
 #[must_use]
-pub fn rex_address(user: &str, host: &str, port: u16) -> String {
+pub(crate) fn rex_address(user: &str, host: &str, port: u16) -> String {
     format!("ssh://{user}@{host}:{port}")
 }
 
@@ -110,7 +110,7 @@ pub fn rex_address(user: &str, host: &str, port: u16) -> String {
 /// is on: one line each ([`rex_address`]). Nothing while the
 /// gateway's SSH server is off. The port is 22, which the router forwards to the gateway.
 #[must_use]
-pub fn rex_entries(config: &serde_json::Value, ssh_host: &str, user: &str) -> String {
+pub(crate) fn rex_entries(config: &serde_json::Value, ssh_host: &str, user: &str) -> String {
     if !config["gateway"]["ssh_listen"].is_string() {
         return String::new();
     }

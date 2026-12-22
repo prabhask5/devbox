@@ -790,7 +790,7 @@ fn the_release_for_a_new_vm_is_the_newest_devbox_release_whatever_else_was_relea
         let url = command.args.last().map_or_default(String::as_str);
         url.contains("/releases?").then(|| devbox_core::system::Output {
             code: Some(0),
-            stdout: br#"[{"tag_name": "ssh-v0.1.0"}, {"tag_name": "v1.0.0-rc.1", "prerelease": true}, {"tag_name": "v0.9.0", "draft": true}]"#.to_vec(),
+            stdout: br#"[{"tag_name": "ssh-v0.1.0"}, {"tag_name": "v1.0.0-rc.1", "prerelease": true}, {"tag_name": "v1.1.0", "draft": true}]"#.to_vec(),
             ..devbox_core::system::Output::default()
         })
     });
@@ -819,7 +819,7 @@ fn the_vm_runs_the_release_the_host_runs_and_gets_the_next_one_with_it() {
             (env.lines().find(|line| line.starts_with("RELEASE=")).unwrap().to_owned(), binary)
         })
     };
-    assert_eq!(pushed(&system), ("RELEASE='v2.0.0'".to_owned(), "FAKE devbox binary".to_owned()));
+    assert_eq!(pushed(&system), ("RELEASE='v1.1.0'".to_owned(), "FAKE devbox binary".to_owned()));
     let asked_github = system
         .ran()
         .iter()
@@ -832,16 +832,17 @@ fn the_vm_runs_the_release_the_host_runs_and_gets_the_next_one_with_it() {
 
     // `devbox update` installed the next release: the VM gets it too.
     system.put("/usr/local/lib/devbox/current/devbox", "FAKE devbox binary, next");
+    devbox_tests::hosts::sums(&system);
     system
         .symlink(
-            std::path::Path::new("releases/v2.1.0"),
+            std::path::Path::new("releases/v1.2.0"),
             std::path::Path::new("/usr/local/lib/devbox/current"),
         )
         .unwrap();
     let next = setup::up(&system, &UpOptions::default(), &mut Yes).unwrap();
     assert!(
         titled(next.plan.steps.as_slice(), "Provision the VM").lines[0]
-            .contains("devbox (v2.1.0, as on this host)"),
+            .contains("devbox (v1.2.0, as on this host)"),
         "{}",
         render::human(&next)
     );
@@ -849,7 +850,7 @@ fn the_vm_runs_the_release_the_host_runs_and_gets_the_next_one_with_it() {
     assert!(
         titled(next.plan.steps.as_slice(), "Gateway")
             .lines
-            .contains(&"~ restart the gateway: v2.1.0 is the release in use now".to_owned()),
+            .contains(&"~ restart the gateway: v1.2.0 is the release in use now".to_owned()),
         "{}",
         render::human(&next)
     );
@@ -857,11 +858,11 @@ fn the_vm_runs_the_release_the_host_runs_and_gets_the_next_one_with_it() {
         && command.args == ["restart", "devbox-gateway.service"]));
     assert_eq!(
         pushed(&system),
-        ("RELEASE='v2.1.0'".to_owned(), "FAKE devbox binary, next".to_owned())
+        ("RELEASE='v1.2.0'".to_owned(), "FAKE devbox binary, next".to_owned())
     );
     let gateway = system.text("/etc/devbox/gateway.toml").unwrap();
     assert!(
-        gateway.contains("devbox = \"/usr/local/lib/devbox/releases/v2.1.0/devbox\"\n"),
+        gateway.contains("devbox = \"/usr/local/lib/devbox/releases/v1.2.0/devbox\"\n"),
         "{gateway}"
     );
 
@@ -874,9 +875,10 @@ fn the_vm_runs_the_release_the_host_runs_and_gets_the_next_one_with_it() {
         vm.stateful = true;
     });
     system.put("/usr/local/lib/devbox/current/devbox", "FAKE devbox binary, after that");
+    devbox_tests::hosts::sums(&system);
     system
         .symlink(
-            std::path::Path::new("releases/v2.2.0"),
+            std::path::Path::new("releases/v1.3.0"),
             std::path::Path::new("/usr/local/lib/devbox/current"),
         )
         .unwrap();
@@ -894,8 +896,8 @@ fn the_vm_runs_the_release_the_host_runs_and_gets_the_next_one_with_it() {
         .iter()
         .find(|change| change.what.contains("from the gateway when it next wakes"))
         .unwrap_or_else(|| panic!("{:?}", kept.0));
-    assert_eq!(release.transition(), "v2.1.0 → v2.2.0, when it next wakes");
-    assert_eq!(release.undo.as_deref(), Some("`moi devbox update --release v2.1.0`"));
+    assert_eq!(release.transition(), "v1.2.0 → v1.3.0, when it next wakes");
+    assert_eq!(release.undo.as_deref(), Some("`moi devbox update --release v1.2.0`"));
     for change in &kept.0 {
         let undo = change.undo.as_deref().unwrap_or_default();
         assert!(
@@ -907,7 +909,7 @@ fn the_vm_runs_the_release_the_host_runs_and_gets_the_next_one_with_it() {
     assert_eq!(
         titled(report.plan.steps.as_slice(), "Provision the VM").lines,
         [
-            "~ devbox sleeps: it gets devbox v2.2.0 from the gateway when it next wakes",
+            "~ devbox sleeps: it gets devbox v1.3.0 from the gateway when it next wakes",
             "up to date: the VM lets the gateway's SSH key in, from 10.77.0.1 only",
             "no GitHub token on this host: your repositories are not cloned or kept current. Run devbox up on a terminal to be asked for one, or sign in with `gh auth login`"
         ],
@@ -920,11 +922,11 @@ fn the_vm_runs_the_release_the_host_runs_and_gets_the_next_one_with_it() {
     });
     assert_eq!(
         pushed(&system),
-        ("RELEASE='v2.1.0'".to_owned(), "FAKE devbox binary, next".to_owned())
+        ("RELEASE='v1.2.0'".to_owned(), "FAKE devbox binary, next".to_owned())
     );
     let gateway = system.text("/etc/devbox/gateway.toml").unwrap();
     assert!(
-        gateway.contains("devbox = \"/usr/local/lib/devbox/releases/v2.2.0/devbox\"\n"),
+        gateway.contains("devbox = \"/usr/local/lib/devbox/releases/v1.3.0/devbox\"\n"),
         "{gateway}"
     );
     let again = setup::up(&system, &asleep, &mut Yes).unwrap();
@@ -953,7 +955,7 @@ fn a_provision_leaves_nothing_of_the_one_before_in_the_bundle() {
     assert_eq!(bundle(&system, "bin/devbox").as_deref(), Some("FAKE devbox binary"));
     assert_eq!(
         bundle(&system, "bin/devbox.release"),
-        Some(format!("v2.0.0 {}\n", devbox_core::sha256::hex(b"FAKE devbox binary")))
+        Some(format!("v1.1.0 {}\n", devbox_core::sha256::hex(b"FAKE devbox binary")))
     );
     // Something an older release's provision left, which this one's installer still reads when
     // it is there.
@@ -968,7 +970,7 @@ fn a_provision_leaves_nothing_of_the_one_before_in_the_bundle() {
     let report = setup::up(&system, &fewer, &mut Yes).unwrap();
     assert!(
         titled(report.plan.steps.as_slice(), "Provision the VM").lines[0]
-            .contains("devbox (v2.0.0, which is installed)"),
+            .contains("devbox (v1.1.0, which is installed)"),
         "{}",
         render::human(&report)
     );
@@ -1011,22 +1013,22 @@ fn a_vm_that_runs_another_devbox_than_the_host_is_said_and_put_right_by_up() {
             }));
         });
     };
-    says("1.9.0");
+    says("1.0.0");
     let (_, status, _) = devbox(&system, &["status"]);
     assert!(
-        status.contains("\n              ✗ the VM runs devbox 1.9.0, the host 2.0.0: `devbox up` installs the host's in the VM\n"),
+        status.contains("\n              ✗ the VM runs devbox 1.0.0, the host 1.1.0: `devbox up` installs the host's in the VM\n"),
         "{status}"
     );
     let (_, json, _) = devbox(&system, &["status", "--json"]);
     let json: serde_json::Value = serde_json::from_str(&json).unwrap();
-    assert_eq!(json["vm"]["devbox"], "1.9.0", "{json}");
+    assert_eq!(json["vm"]["devbox"], "1.0.0", "{json}");
 
     let mut kept = Keeps(Vec::new());
     let report = setup::up(&system, &UpOptions::default(), &mut kept).unwrap();
     let human = render::human(&report);
     assert!(
         titled(report.plan.steps.as_slice(), "Provision the VM").lines[0]
-            .contains("devbox (v2.0.0, as on this host)"),
+            .contains("devbox (v1.1.0, as on this host)"),
         "{human}"
     );
     let install = kept
@@ -1036,7 +1038,7 @@ fn a_vm_that_runs_another_devbox_than_the_host_is_said_and_put_right_by_up() {
         .unwrap_or_else(|| panic!("{:?}", kept.0));
     assert_eq!(
         install.transition(),
-        "installed, with claude, codex, opencode; the VM runs devbox 1.9.0 under the name v2.0.0 → installed again, with claude, codex, opencode and devbox v2.0.0"
+        "installed, with claude, codex, opencode; the VM runs devbox 1.0.0 under the name v1.1.0 → installed again, with claude, codex, opencode and devbox v1.1.0"
     );
     let pushed = system.incus(|incus| {
         incus.instances["devbox"]
@@ -1046,11 +1048,11 @@ fn a_vm_that_runs_another_devbox_than_the_host_is_said_and_put_right_by_up() {
     });
     assert_eq!(
         pushed,
-        Some(format!("v2.0.0 {}\n", devbox_core::sha256::hex(b"FAKE devbox binary")))
+        Some(format!("v1.1.0 {}\n", devbox_core::sha256::hex(b"FAKE devbox binary")))
     );
 
     // A VM that says it runs the host's release is up to date, and nothing says otherwise.
-    says("2.0.0");
+    says("1.1.0");
     let again = setup::up(&system, &UpOptions::default(), &mut Yes).unwrap();
     assert_eq!(again.outcome, Outcome::Unchanged, "{}", render::human(&again));
     let (_, status, _) = devbox(&system, &["status"]);

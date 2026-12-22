@@ -362,42 +362,6 @@ fn down_removes_the_agent_from_a_vm_that_runs_and_leaves_a_sleeping_one_asleep()
     assert_eq!(vm.lock().unwrap().key.as_deref(), Some(HUB_KEY));
 }
 
-/// An embedder (moi) may be ahead of the release installed on the host, whose own `up` knows no
-/// `[metrics]`: it reads the key with a warning and writes the file without it.
-#[test]
-fn a_release_from_before_the_agent_is_named_and_a_key_it_dropped_comes_back() {
-    let system = dokploy();
-    let vm = agent(&system, Agent::default());
-    system.program("/usr/local/lib/devbox/current/devbox", |command| {
-        assert_eq!(command.args, ["up", "--help"]);
-        printed("Usage: devbox up [OPTIONS]\n\n      --domain <DOMAIN>\n      --dry-run\n")
-    });
-    let mut args = FRESH.to_vec();
-    args.extend(["--metrics-key", HUB_KEY]);
-    let out = ok(&system, &args);
-    assert!(out.starts_with("the devbox release v2.0.0 on this host does not know the metrics agent yet: it would leave the key out of devbox.toml when it next sets this host up, and it does not keep the agent current. Run `devbox update` first.\n\n 1. Preflight\n"), "{out}");
-    assert_eq!(calls(&vm), ["on"], "said, and done all the same");
-
-    // What that release's `up` leaves: devbox.toml without the section it does not know.
-    let toml = system.text(TOML).unwrap();
-    let without = toml.replace(&format!("\n[metrics]\nkey = \"{HUB_KEY}\"\n"), "");
-    assert_ne!(without, toml);
-    system.put(TOML, &without);
-    assert_eq!(metrics::configured(&system, &Paths::default()), None, "moi can tell");
-    // The next `up` that knows the agent finds the key in what `up` remembers, with nobody there.
-    system.program("/usr/local/lib/devbox/current/devbox", |_| {
-        printed("      --metrics-key <PUBLIC KEY>\n")
-    });
-    let out = ok(&system, &["up", "--yes", "--keep-asleep"]);
-    assert!(out.contains("~ replace /etc/devbox/devbox.toml"), "{out}");
-    assert!(!out.contains("does not know the metrics agent"), "{out}");
-    assert_eq!(system.text(TOML).unwrap(), toml);
-    assert_eq!(calls(&vm), ["on"], "the agent was there all along");
-    // With the newer release installed, a key given says nothing of the release.
-    let out = ok(&system, &["up", "--yes", "--metrics-key", HUB_KEY]);
-    assert!(out.starts_with(" 1. Preflight\n"), "{out}");
-}
-
 /// The terminal, as `devbox` asks on it: each question answered by the first answer whose key it
 /// contains; one nobody answers ends like an empty line.
 fn terminal(system: &FakeSystem, answers: &'static [(&'static str, &'static str)]) {

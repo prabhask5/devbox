@@ -509,30 +509,28 @@ fn the_host_commands_an_embedder_lists_are_devboxs_own() {
 /// one in use) is listed with its size, its date and the undo that needs it, and `archive clean`
 /// removes it for good once `delete` is typed: a dry run removes nothing, `--older-than` only
 /// what is older, every removal is a change whose undo says what stops working. Never an instance
-/// it did not make, and no snapshot of the VM: devbox takes none, and the next `up` deletes those
-/// it took.
+/// it did not make, and no snapshot of the VM: devbox takes none.
 #[test]
 fn the_hosts_archive_is_listed_and_emptied_once_delete_is_typed() {
     use devbox_core::system::System as _;
     let system = dokploy();
     setup::up(&system, &fresh(), &mut Yes).unwrap();
     let releases = "/usr/local/lib/devbox/releases";
-    system.put(&format!("{releases}/v2.30.0/devbox"), "FAKE");
-    system.put(&format!("{releases}/v2.31.0/devbox"), "FAKE");
+    system.put(&format!("{releases}/v1.1.0/devbox"), "FAKE");
+    system.put(&format!("{releases}/v1.2.0/devbox"), "FAKE");
     let _ = system.remove_file(std::path::Path::new("/usr/local/lib/devbox/current"));
     system
         .symlink(
-            std::path::Path::new("releases/v2.31.0"),
+            std::path::Path::new("releases/v1.2.0"),
             std::path::Path::new("/usr/local/lib/devbox/current"),
         )
         .unwrap();
     system.incus(|incus| {
         let vm = incus.instances.get_mut("devbox").unwrap();
         vm.snapshots.insert(
-            "devbox-before-up-20260901-100000".to_owned(),
+            "before-upgrade".to_owned(),
             ("2026-09-01T10:00:00Z".to_owned(), 3 * 1024 * 1024 * 1024),
         );
-        vm.snapshots.insert("owners-own".to_owned(), ("2026-09-01T10:00:00Z".to_owned(), 1));
     });
     system.program("du", |c: &devbox_core::system::Command| {
         c.args.first().is_some_and(|a| a == "-sb").then(|| Output {
@@ -552,14 +550,13 @@ fn the_hosts_archive_is_listed_and_emptied_once_delete_is_typed() {
     assert_eq!(code, ExitCode::SUCCESS, "{err}");
     for said in [
         "The archive holds 50 MiB in 1 thing:",
-        "/usr/local/lib/devbox/releases/v2.30.0 (50 MiB, ",
-        "needed by `devbox update --release v2.30.0` going back at once: without it, it downloads v2.30.0 again",
+        "/usr/local/lib/devbox/releases/v1.1.0 (50 MiB, ",
+        "needed by `devbox update --release v1.1.0` going back at once: without it, it downloads v1.1.0 again",
     ] {
         assert!(out.contains(said), "{said:?} is not in:\n{out}");
     }
-    assert!(!out.contains("v2.31.0"), "the release in use is not archived: {out}");
-    assert!(!out.contains("owners-own"), "a snapshot devbox did not take is not its: {out}");
-    assert!(!out.contains("devbox-before-up-"), "no snapshot is in the archive: {out}");
+    assert!(!out.contains("v1.2.0"), "the release in use is not archived: {out}");
+    assert!(!out.contains("before-upgrade"), "no snapshot is in the archive: {out}");
     let (_, status, _) = devbox(&system, &["status"]);
     assert!(
         status.contains("  Archive     50 MiB in 1 thing (`devbox archive` lists it, `devbox archive clean` empties it)"),
@@ -580,7 +577,7 @@ fn the_hosts_archive_is_listed_and_emptied_once_delete_is_typed() {
     );
     let removed = |system: &FakeSystem| system.ran().iter().filter(|c| c.program == "rm").count();
     assert_eq!(removed(&system), 0);
-    assert_eq!(system.incus(|incus| incus.instances["devbox"].snapshots.len()), 2);
+    assert_eq!(system.incus(|incus| incus.instances["devbox"].snapshots.len()), 1);
 
     // Through moi: a word that is not delete is said and asked again; delete removes each.
     let person = Person::answering(&["remove", "delete"]);
@@ -593,17 +590,13 @@ fn the_hosts_archive_is_listed_and_emptied_once_delete_is_typed() {
     assert!(done.changed);
     let out = String::from_utf8(out).unwrap();
     assert!(out.contains("you typed remove, not delete: nothing is removed yet"), "{out}");
-    assert!(out.contains("`moi devbox update --release v2.30.0`"), "{out}");
+    assert!(out.contains("`moi devbox update --release v1.1.0`"), "{out}");
     assert!(out.ends_with("✓ removed 1 of 1 from the archive, freeing 50 MiB\n"), "{out}");
     assert!(person.asked.borrow()[0].contains("Type delete to remove them"));
     assert_eq!(removed(&system), 1);
     let left: Vec<String> =
         system.incus(|incus| incus.instances["devbox"].snapshots.keys().cloned().collect());
-    assert_eq!(
-        left,
-        ["devbox-before-up-20260901-100000", "owners-own"],
-        "archive clean deletes no snapshot"
-    );
+    assert_eq!(left, ["before-upgrade"], "archive clean deletes no snapshot");
     let changes = devbox_core::talk::Terminal::changes(&terminal).since(0);
     assert_eq!(changes.len(), 1, "{changes:?}");
     assert!(changes.iter().all(|change| {

@@ -38,7 +38,7 @@ const WAIT_AT_MOST: Duration = Duration::from_secs(20 * 3600);
 pub struct UpdateOptions {
     /// Where devbox keeps its files on this host.
     pub paths: Paths,
-    /// A release to install instead of the newest (a tag such as `v2.3.0`), also to go back to
+    /// A release to install instead of the newest (a tag such as `v1.3.0`), also to go back to
     /// one.
     pub release: Option<String>,
     /// Say what would be done, and do nothing.
@@ -197,7 +197,7 @@ fn run(system: &dyn System, options: &UpdateOptions) -> Result<UpdateReport, Set
     let from = installed(system, paths);
     let to = match &options.release {
         Some(tag) if tag_ok(tag) => tag.clone(),
-        Some(tag) => return fail(format!("{tag} is not the tag of a release, such as v2.3.0.")),
+        Some(tag) => return fail(format!("{tag} is not the tag of a release, such as v1.3.0.")),
         None => vm::latest_release(system, REPOSITORY)?,
     };
     let mut report = UpdateReport {
@@ -409,7 +409,7 @@ pub(crate) fn install(
     tag: &str,
 ) -> Result<Vec<String>, SetupError> {
     if !tag_ok(tag) {
-        return fail(format!("{tag} is not the tag of a release, such as v2.3.0."));
+        return fail(format!("{tag} is not the tag of a release, such as v1.3.0."));
     }
     let mut done = Vec::new();
     download(system, tag, &paths.lib.join("releases").join(tag), &mut done)?;

@@ -204,15 +204,11 @@ fn a_skill_of_the_dotfiles_takes_the_place_of_devbox_s_and_skip_switches_one_off
         home.path(".local/share/devbox/skills/qa-mobile")
     );
 
-    // A folder of the user's under a skill's name is never touched, and devbox's links in
-    // Codex's older place go, so that no skill is offered twice.
+    // A folder of the user's under a skill's name is never touched.
     std::fs::remove_file(home.path(".agents/skills/qa-cli")).unwrap();
     home.write(".agents/skills/qa-cli/SKILL.md", "made by hand\n");
-    std::fs::create_dir_all(home.path(".codex/skills")).unwrap();
-    std::os::unix::fs::symlink(theirs.join("mine"), home.path(".codex/skills/mine")).unwrap();
     home.apply(&manifest);
     assert_eq!(home.read(".agents/skills/qa-cli/SKILL.md"), "made by hand\n");
-    assert!(std::fs::symlink_metadata(home.path(".codex/skills/mine")).is_err());
 }
 
 #[test]

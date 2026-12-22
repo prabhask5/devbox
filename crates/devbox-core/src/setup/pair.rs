@@ -266,7 +266,7 @@ pub fn let_in(
 /// # Errors
 ///
 /// As [`let_in`].
-pub fn let_in_each(
+pub(crate) fn let_in_each(
     system: &dyn System,
     paths: &Paths,
     key: &str,
@@ -345,12 +345,12 @@ pub fn probe(system: &dyn System, paths: &Paths, user: &str, key: &str) -> Probe
 }
 
 /// How long `devbox pair` waits for the device's first login.
-pub const FIRST_LOGIN_WITHIN: Duration = Duration::from_secs(5 * 60);
+pub(crate) const FIRST_LOGIN_WITHIN: Duration = Duration::from_secs(5 * 60);
 
 /// When the key with `fingerprint` first logged in at or after `since` (Unix ms), as the gateway
 /// records it, waiting up to `within`. `None` when it did not.
 #[must_use]
-pub fn first_login(
+pub(crate) fn first_login(
     system: &dyn System,
     paths: &Paths,
     fingerprint: &str,
@@ -374,7 +374,7 @@ pub fn first_login(
 /// The `LaunchAgent` the block installs on a Mac, which puts the keys of the Keychain back in the
 /// agent at every login (`ssh-add --apple-load-keychain`): macOS's agent forgets them at a restart,
 /// and the Rex app ("SSH agent: System") then has no key.
-pub const MAC_AGENT: &str = "~/Library/LaunchAgents/io.devbox.ssh-add.plist";
+pub(crate) const MAC_AGENT: &str = "~/Library/LaunchAgents/io.devbox.ssh-add.plist";
 
 /// The marked lines at the very top of a Mac's `~/.ssh/config`, outside any `Host`, that hold
 /// `IgnoreUnknown UseKeychain`: only Apple's ssh knows `UseKeychain`, an option ssh does not
