@@ -87,7 +87,7 @@ fn durations_and_time_left_read_like_people_say_them() {
     assert_eq!(ui::duration(Duration::from_mins(123)), "2h 03m");
     assert_eq!(ui::remaining(Duration::from_secs(4)), "a few seconds left");
     assert_eq!(ui::remaining(Duration::from_secs(22)), "about 25s left");
-    assert_eq!(ui::remaining(Duration::from_secs(150)), "about 3 min left");
+    assert_eq!(ui::remaining(Duration::from_secs(150)), "about 3m left");
 }
 
 #[test]

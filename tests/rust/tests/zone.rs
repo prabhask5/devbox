@@ -41,6 +41,6 @@ fn without_a_zone_it_is_utc_and_says_so() {
     assert_eq!(zone.clock(WINTER), "22:01 UTC");
     assert_eq!(
         sleeps_at(&zone, WINTER, 5),
-        "it sleeps at 22:01 UTC (in 5 min), unless you type, an agent works or a program runs"
+        "it sleeps at 22:01 UTC (in 5m), unless you type, an agent works or a program runs"
     );
 }

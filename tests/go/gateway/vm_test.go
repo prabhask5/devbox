@@ -291,7 +291,7 @@ func TestThePhoneHearsThatLeftoversKeepTheVMAwake(t *testing.T) {
 	pass(time.Minute)
 	eventually(t, "the alert", func() bool { return len(still()) == 1 })
 	want := "POST /" + ntfyTopic + " | Authorization: Bearer FAKE-ntfy-token | Title: devbox is still awake: 2 programs are running | Priority: 3 | Tags: bulb | Click: https://" + codeHost + "/__devbox/awake | " +
-		"node vite (~/code/feed), running for 2 h 5 min\npostgres (~/code/feed), running for 2 h 5 min\nTap to stop."
+		"node vite (~/code/feed), running for 2h 05m\npostgres (~/code/feed), running for 2h 05m\nTap to stop."
 	if got := still()[0]; got != want {
 		t.Errorf("alert:\n got %s\nwant %s", got, want)
 	}
@@ -308,7 +308,7 @@ func TestThePhoneHearsThatLeftoversKeepTheVMAwake(t *testing.T) {
 	r.set(busyWith(kept, agent(7300)), 0)
 	pass(2 * time.Hour)
 	eventually(t, "the alert about the waiting agent", func() bool { return len(still()) == 3 })
-	if got := still()[2]; !strings.Contains(got, "1 program is running") || !strings.Contains(got, "claude (~/code/feed), waiting for you for 2 h 1 min\n") || strings.Contains(got, "vite") {
+	if got := still()[2]; !strings.Contains(got, "1 program is running") || !strings.Contains(got, "claude (~/code/feed), waiting for you for 2h 01m\n") || strings.Contains(got, "vite") {
 		t.Errorf("alert: %s", got)
 	}
 	// Turned off in the dotfiles.
@@ -365,8 +365,8 @@ func TestTheAwakePageStopsAndKeepsPrograms(t *testing.T) {
 	in := cookie(h.login())
 	shown := h.get(codeHost, path, in)
 	for _, want := range []string{
-		"<h1>3 programs keep devbox awake</h1>", "Terminal 2", "node &lt;vite&gt;", "~/code/feed · 2 h 5 min · 420 MB",
-		"Agent, quiet for 2 h 1 min", "An agent in this terminal may be using it. No alerts about it", "Alert me again",
+		"<h1>3 programs keep devbox awake</h1>", "Terminal 2", "node &lt;vite&gt;", "~/code/feed · 2h 05m · 420 MB",
+		"Agent, quiet for 2h 01m", "An agent in this terminal may be using it. No alerts about it", "Alert me again",
 		"Stop everything except agents", "devbox sleeps 15 minutes after the last of these ends",
 	} {
 		if !strings.Contains(shown.body, want) {
@@ -410,7 +410,7 @@ func TestTheAwakePageStopsAndKeepsPrograms(t *testing.T) {
 
 	r.set(readContract(t, "busy.idle.json"), 0)
 	h.checked(r)
-	if body := h.get(codeHost, path, in).body; !strings.Contains(body, "Nothing is running. devbox sleeps in 15 min if it stays that way.") {
+	if body := h.get(codeHost, path, in).body; !strings.Contains(body, "Nothing is running. devbox sleeps in 15m if it stays that way.") {
 		t.Errorf("idle:\n%s", body)
 	}
 	r.set("", 1)
@@ -420,7 +420,7 @@ func TestTheAwakePageStopsAndKeepsPrograms(t *testing.T) {
 	// Asleep: it says so, and wakes nothing.
 	<-h.gw.Sleep("requested", false)
 	h.clock.Advance(2 * time.Hour)
-	if body := h.get(codeHost, path, in).body; !strings.Contains(body, "devbox fell asleep 2 h ago (requested)") {
+	if body := h.get(codeHost, path, in).body; !strings.Contains(body, "devbox fell asleep 2h ago (requested)") {
 		t.Errorf("asleep:\n%s", body)
 	}
 	if !h.asleep() {

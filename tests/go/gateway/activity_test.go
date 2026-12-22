@@ -406,7 +406,7 @@ func TestTheAwakePageSaysWhatEachAgentDoesAndWhyTheCountdownRestarted(t *testing
 	page := h.get(codeHost, "/__devbox/awake", owner).body
 	for _, want := range []string{
 		"<title>1 program keeps devbox awake</title>",
-		"Agent waiting for you for 20 min; it does not keep devbox awake",
+		"Agent waiting for you for 20m; it does not keep devbox awake",
 		"Agent at work: running cargo test",
 		"The countdown restarted at 00:06 EST: in the VM: x.",
 		"<li>00:06 EST keeps the VM awake: x — found ",

@@ -167,7 +167,7 @@ type AgentNow struct {
 	State        string `json:"state"`                  // "working" or "waiting"
 	Terminal     string `json:"terminal"`               // "pts/2"
 	WaitingSince *int   `json:"waitingSince,omitempty"` // Unix ms, by the gateway's clock, when waiting
-	Why          string `json:"why,omitempty"`          // the evidence: "its terminal printed 3.1 KB in the last 2 min"
+	Why          string `json:"why,omitempty"`          // the evidence: "its terminal printed 3.1 KB in the last 2m"
 }
 
 // LastStop is the last time the VM was put to sleep.
@@ -181,7 +181,7 @@ type LastStop struct {
 
 // SleepProgress is a sleep under way, in /__devbox/status as "sleeping": what it does now, so
 // that `status`, the editor's page and `devbox sleep` (on the host and in the VM) say "going to
-// sleep now: saving its memory (about 2 min)", never an idle countdown that has ended.
+// sleep now: saving its memory (about 2m)", never an idle countdown that has ended.
 type SleepProgress struct {
 	Began     int64  `json:"began"`        // Unix ms
 	By        string `json:"by,omitempty"` // "you" when `devbox sleep` asked for it

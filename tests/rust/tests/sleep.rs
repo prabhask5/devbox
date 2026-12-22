@@ -338,7 +338,7 @@ fn devbox(system: &FakeSystem, args: &[&str]) -> (ExitCode, String, String) {
 #[test]
 fn status_why_says_what_keeps_the_vm_awake_now_and_the_days_decisions() {
     let system = set_up();
-    let agents = json!([{"name": "claude", "terminal": "pts/0", "state": "working", "keepsAwake": true, "why": "its terminal printed 3.1 KB in the last 2 min"}]);
+    let agents = json!([{"name": "claude", "terminal": "pts/0", "state": "working", "keepsAwake": true, "why": "its terminal printed 3.1 KB in the last 2m"}]);
     let _read = gateway(&system, idle_with(&["claude on pts/0"], &agents), None);
     // The fixture's decisions are of 1 790 000 000 to 1 790 000 915 s: the clock is just after.
     system.set_now(UNIX_EPOCH + Duration::from_secs(NOW + 1000));
@@ -350,11 +350,11 @@ fn status_why_says_what_keeps_the_vm_awake_now_and_the_days_decisions() {
     assert_eq!((code, err.as_str()), (ExitCode::SUCCESS, ""));
     assert_eq!(
         out,
-        "Now: awake, running: claude on pts/0 (its terminal printed 3.1 KB in the last 2 min); it sleeps 15 min after that stops\n\n\
+        "Now: awake, running: claude on pts/0 (its terminal printed 3.1 KB in the last 2m); it sleeps 15m after that stops\n\n\
          What the gateway decided about sleep and waking, newest first:\n\
          \x20 14:28 UTC  sleep       idle for 5m0s: going to sleep\n\
          \x20 14:23 UTC  looked      nothing keeps the VM awake\n\
-         \x20 14:13 UTC  looked      keeps the VM awake: claude on pts/0 (claude: its terminal printed 3.1 KB in the last 2 min) — found 40 times, until 14:23 UTC\n\
+         \x20 14:13 UTC  looked      keeps the VM awake: claude on pts/0 (claude: its terminal printed 3.1 KB in the last 2m) — found 40 times, until 14:23 UTC\n\
          \x20 14:13 UTC  started     the gateway started and found the VM awake\n"
     );
     let (_, json, _) = devbox(&system, &["status", "--why", "--json"]);
@@ -417,7 +417,7 @@ fn status_why_shows_the_latest_and_all_of_them_with_all() {
 }
 
 /// While a sleep is under way, `status` and `awake` say so, with its step and how long it has
-/// taken, never a countdown that has run out ("sleeps in 0 min" while the VM saves its memory).
+/// taken, never a countdown that has run out ("sleeps in 0m" while the VM saves its memory).
 /// Past the estimate it says a few more seconds.
 #[test]
 fn a_sleep_under_way_is_said_with_its_step_by_status_and_awake() {
@@ -596,7 +596,7 @@ fn kept_awake_says_what_kept_it_awake_in_the_same_words_everywhere() {
             devbox_core::zone::Zone::load(&system).clock(i64::try_from(NOW).unwrap() + 240);
         let kept = format!("(kept awake at {at}: {why})");
         let golden = format!(
-            "nothing: it sleeps at {sleeps} (in 4 min), unless you type, an agent works or a program runs {kept}"
+            "nothing: it sleeps at {sleeps} (in 4m), unless you type, an agent works or a program runs {kept}"
         );
         let json: Value = serde_json::from_str(&run(&["devbox", "status", "--json"])).unwrap();
         assert_eq!(json["awake"]["text"], golden.as_str(), "{why}");

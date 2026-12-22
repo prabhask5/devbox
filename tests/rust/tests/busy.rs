@@ -669,7 +669,7 @@ fn an_agent_that_writes_on_is_at_work_and_says_how_much() {
     let found = busy_at(&system, 3600 + 1030);
     let claude = &found["programs"][0];
     assert_eq!(claude["state"], "working", "{found}");
-    assert_eq!(claude["why"], "its terminal printed 4.6 KB in the last 2 min");
+    assert_eq!(claude["why"], "its terminal printed 4.6 KB in the last 2m");
     let said = busy(&system, false);
     assert!(
         said.contains("agent: claude on pts/2 (pid 1100), at work (its terminal printed"),
@@ -1568,7 +1568,7 @@ fn awake_says_when_the_vm_sleeps_as_the_gateway_said() {
     let (_, said) = awake(&system, &[]);
     assert_eq!(
         said,
-        "Nothing keeps the VM awake: it sleeps at 14:18 UTC (in 5 min), unless you type, an agent works or a program runs\n"
+        "Nothing keeps the VM awake: it sleeps at 14:18 UTC (in 5m), unless you type, an agent works or a program runs\n"
     );
     // Without a word from the gateway (sleep is off, or a gateway that does not say): how long
     // it is idle.

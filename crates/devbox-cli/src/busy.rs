@@ -185,7 +185,7 @@ pub struct Program {
     /// of its own running.
     pub keeps_awake: bool,
     /// For an agent: why it is at work or waits, in words: `its terminal printed 3 KB in the
-    /// last 2 min`, `Claude Code says it waits for you`.
+    /// last 2m`, `Claude Code says it waits for you`.
     pub why: Option<String>,
 }
 
@@ -1191,7 +1191,7 @@ impl Machine<'_> {
                 pids.filter_map(|pid| self.all.get(&pid)).map(|process| process.cpu_ticks).sum()
             };
             // What it printed is its terminal's output only when it has a terminal: a daemon's
-            // writes go to its sockets (318 KB in 2 min of an idle Codex 0.177).
+            // writes go to its sockets (318 KB in 2m of an idle Codex 0.177).
             let wrote = (agent.tty_nr != 0).then(|| self.written(parts.agent)).flatten();
             let own = agent.cpu_ticks;
             let tools = cpu(&mut parts.piped.iter().copied());
@@ -1254,7 +1254,7 @@ impl Machine<'_> {
                 let total: u64 = printed.iter().map(|(_, bytes)| bytes).sum();
                 if evidence.is_none() && printed.len() >= 2 && total >= PRINTED_BYTES {
                     evidence = Some(format!(
-                        "its terminal printed {} in the last {} min",
+                        "its terminal printed {} in the last {}m",
                         kilobytes(total),
                         PRINTED_WINDOW_SECS / 60
                     ));

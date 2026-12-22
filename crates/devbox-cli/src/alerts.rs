@@ -306,7 +306,7 @@ fn lines(parts: &[&str]) -> String {
 }
 
 fn minutes(secs: u64) -> String {
-    if secs < 120 { format!("{secs}s") } else { format!("{} min", secs / 60) }
+    if secs < 120 { format!("{secs}s") } else { format!("{}m", secs / 60) }
 }
 
 fn percent_decoded(path: &str) -> String {

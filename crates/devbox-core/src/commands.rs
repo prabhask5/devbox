@@ -1684,7 +1684,7 @@ fn said(
             Err(Failed::of(
                 "sleep",
                 format!(
-                    "waited {} min for the gateway to say the VM is asleep, or for Incus to say it stopped, and neither did: `{} status` says how it stands",
+                    "waited {}m for the gateway to say the VM is asleep, or for Incus to say it stopped, and neither did: `{} status` says how it stands",
                     setup::sleep::ANSWER_WAIT_SECS / 60,
                     front.program
                 ),

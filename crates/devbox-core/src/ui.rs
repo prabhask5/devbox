@@ -178,15 +178,15 @@ pub fn duration(span: Duration) -> String {
 }
 
 /// The time left as people say it, rounded so that it does not jitter: `a few seconds left`,
-/// `about 25s left`, `about 3 min left`, `about 2 h left`.
+/// `about 25s left`, `about 3m left`, `about 2h left`.
 #[must_use]
 pub fn remaining(span: Duration) -> String {
     let secs = span.as_secs();
     match secs {
         0..10 => "a few seconds left".to_owned(),
         10..60 => format!("about {}s left", secs.div_ceil(5) * 5),
-        60..5400 => format!("about {} min left", (secs + 30) / 60),
-        _ => format!("about {} h left", (secs + 1800) / 3600),
+        60..5400 => format!("about {}m left", (secs + 30) / 60),
+        _ => format!("about {}h left", (secs + 1800) / 3600),
     }
 }
 

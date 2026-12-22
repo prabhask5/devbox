@@ -679,7 +679,7 @@ pub(super) fn awake(
     let limit = idle["limitMs"].as_u64()?;
     if let Some(silent) = idle["checkFailedMs"].as_u64().filter(|ms| *ms > 0) {
         return Some(format!(
-            "✗ the VM has not said for {} min whether anything runs; it stays awake until it does",
+            "✗ the VM has not said for {}m whether anything runs; it stays awake until it does",
             silent / 60_000
         ));
     }
@@ -736,7 +736,7 @@ pub(super) fn awake(
         let after = if never {
             String::new()
         } else {
-            format!("; it sleeps {} min after that stops", limit.div_ceil(60_000))
+            format!("; it sleeps {}m after that stops", limit.div_ceil(60_000))
         };
         return Some(format!("running: {}{after}{waiting}", running.join(", ")));
     }
@@ -745,7 +745,7 @@ pub(super) fn awake(
     }
     let left = limit.saturating_sub(idle["idleMs"].as_u64().unwrap_or(0));
     let Some(at) = idle["sleepsAt"].as_i64() else {
-        return Some(format!("nothing runs; sleeps in about {} min", left.div_ceil(60_000)));
+        return Some(format!("nothing runs; sleeps in about {}m", left.div_ceil(60_000)));
     };
     // A gateway that says when, and what last restarted its countdown.
     let minutes = now_ms.map_or(left, |now| u64::try_from(at - now).unwrap_or(0)).div_ceil(60_000);
@@ -762,10 +762,17 @@ pub(super) fn awake(
 
 /// `status`'s Sleeps line: after how long, how, and the last day's sleeps.
 fn sleeps_line(status: &Value) -> String {
+    // The mode's names are the config's (`stateful`, `shutdown`, `off`); the line says what
+    // each does.
+    let how = match status["sleep"]["mode"].as_str() {
+        Some("stateful") => "its memory is saved",
+        Some("shutdown") => "it shuts down, and starts fresh at the wake",
+        Some("off") => "turned off: it never sleeps by itself",
+        _ => text_of(&status["sleep"]["mode"]),
+    };
     format!(
-        "after {} idle ({}){}",
+        "after {} idle ({how}){}",
         text_of(&status["sleep"]["idle"]),
-        text_of(&status["sleep"]["mode"]),
         sleeps_today(&status["sleeps"])
     )
 }
@@ -2419,7 +2426,7 @@ mod tests {
     use super::{awake, json};
 
     /// "At" and "in" never disagree. A wake 2 minutes ago, an idle limit of 5: the floor after a
-    /// wake (10 min) holds it, "at" is 8 minutes away and "in" says 8, and why.
+    /// wake (10m) holds it, "at" is 8 minutes away and "in" says 8, and why.
     #[test]
     fn when_and_in_how_long_it_sleeps_come_from_the_same_deadline() {
         let now = 1_790_000_000_000_i64;
@@ -2429,7 +2436,7 @@ mod tests {
         assert_eq!(
             awake(&idle, false, &utc, Some(now)).as_deref(),
             Some(
-                "nothing: it sleeps at 14:21 UTC (in 8 min): 10 minutes after its wake, unless you type, an agent works or a program runs"
+                "nothing: it sleeps at 14:21 UTC (in 8m): 10 minutes after its wake, unless you type, an agent works or a program runs"
             )
         );
     }
@@ -2446,7 +2453,7 @@ mod tests {
         assert_eq!(
             awake(&idle, false, &utc, None).as_deref(),
             Some(
-                "running: cargo on pts/4; it sleeps 5 min after that stops; waiting for you, which does not keep it awake: claude on pts/3"
+                "running: cargo on pts/4; it sleeps 5m after that stops; waiting for you, which does not keep it awake: claude on pts/3"
             )
         );
         // What kept it awake is not said again when the line names it already.
@@ -2476,7 +2483,7 @@ mod tests {
         for (status, never, expected) in [
             (json!(null), false, None),
             (idle(json!({"vmBusy": ["claude on pts/3"]})), true, Some("running: claude on pts/3")),
-            (idle(json!({"idleMs": 270_000})), false, Some("nothing runs; sleeps in about 11 min")),
+            (idle(json!({"idleMs": 270_000})), false, Some("nothing runs; sleeps in about 11m")),
             (idle(json!({"idleMs": 270_000})), true, Some("nothing runs; sleeping is turned off")),
             (
                 idle(json!({
@@ -2487,14 +2494,14 @@ mod tests {
                 })),
                 false,
                 Some(
-                    "nothing: it sleeps at 14:30 UTC (in 13 min), unless you type, an agent works or a program runs; last activity 14:15 UTC, typing in a terminal of the VM (laptop); waiting for you, which does not keep it awake: claude on pts/2 since 13:56 UTC",
+                    "nothing: it sleeps at 14:30 UTC (in 13m), unless you type, an agent works or a program runs; last activity 14:15 UTC, typing in a terminal of the VM (laptop); waiting for you, which does not keep it awake: claude on pts/2 since 13:56 UTC",
                 ),
             ),
             (
                 idle(json!({"checkFailedMs": 1_200_000, "vmBusy": ["claude on pts/3"]})),
                 false,
                 Some(
-                    "✗ the VM has not said for 20 min whether anything runs; it stays awake until it does",
+                    "✗ the VM has not said for 20m whether anything runs; it stays awake until it does",
                 ),
             ),
         ] {

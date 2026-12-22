@@ -69,7 +69,7 @@ func (b *busyWatch) reasons() []string {
 }
 
 // evidence is why each agent that keeps the VM awake is at work, as `devbox busy` saw it:
-// "claude: its terminal printed 3.1 KB in the last 2 min".
+// "claude: its terminal printed 3.1 KB in the last 2m".
 func (b *busyWatch) evidence() string {
 	if b.last == nil {
 		return ""
@@ -451,13 +451,13 @@ func (p Program) summary() string {
 func ago(secs int64) string {
 	switch {
 	case secs < 60:
-		return fmt.Sprintf("%d s", secs)
+		return fmt.Sprintf("%ds", secs)
 	case secs < 3600:
-		return fmt.Sprintf("%d min", secs/60)
+		return fmt.Sprintf("%dm", secs/60)
 	case secs%3600 < 60:
-		return fmt.Sprintf("%d h", secs/3600)
+		return fmt.Sprintf("%dh", secs/3600)
 	}
-	return fmt.Sprintf("%d h %d min", secs/3600, secs%3600/60)
+	return fmt.Sprintf("%dh %02dm", secs/3600, secs%3600/60)
 }
 
 // Leftover is a program of a closed Rex terminal that stops at StopsAt, or was stopped at

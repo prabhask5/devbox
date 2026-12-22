@@ -302,7 +302,7 @@ fn follow(system: &dyn System, state_dir: &Path, at: i64, stdout: &mut dyn Write
             }
             let _ = writeln!(
                 stdout,
-                "The gateway has said nothing more for {} min: `devbox status` on the server says how it stands.",
+                "The gateway has said nothing more for {}m: `devbox status` on the server says how it stands.",
                 FOLLOW_MAX.as_secs() / 60
             );
             return ExitCode::from(crate::EXIT_FAILED);
