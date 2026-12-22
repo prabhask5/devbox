@@ -72,7 +72,7 @@ impl Front<'_> {
             "nothing is set, and the command stops.",
         )
         .yes("it is kept as a hash only root can read; it is asked a second time, to check it.")
-        .undo(format!("`{} password` sets another.", self.program));
+        .undo(format!("`{} password wake` sets another.", self.program));
         let first = talk::ask_line(self.terminal, &question).ok_or_else(|| {
             format!("{what} is needed and there is no terminal to ask on: pass it in a file")
         })?;
@@ -1039,7 +1039,10 @@ fn host_shell_questions(front: &Front<'_>, options: &mut UpOptions) {
             )
             .after_steps(steps)
             .yes("it may reach the server only, not the VM.")
-            .undo(format!("`{} ssh keys remove` takes it away.", front.program));
+            .undo(format!(
+                "`{program} ssh keys --host` lists it by name, and `{program} ssh keys --host remove` with that name takes it away.",
+                program = front.program
+            ));
             let mut asked = question.clone();
             // A question that gets a wrong answer five times is given up as unanswered.
             for _ in 0..5 {
@@ -2099,7 +2102,7 @@ fn ntfy_here(
             .before("the old topic (not shown)")
             .after("a new unguessable topic (not shown)")
             .undo(format!(
-                "none: the old topic is not kept, and your phone subscribes to the new one by `{} ntfy`'s QR code",
+                "none: the old topic is not kept; `{} ntfy show` has the QR code that subscribes your phone to the new one",
                 front.program
             )),
         );
@@ -2261,7 +2264,10 @@ fn ssh_keys_with_here(
                         2,
                     )
                     .now("it may reach the devbox and this server")
-                    .undo(format!("`{} ssh keys add` lets it in again.", front.program));
+                    .undo(format!(
+                        "`{} ssh keys add` with its public key line lets it in again.",
+                        front.program
+                    ));
                     match talk::ask_choice(front.terminal, &choice) {
                         Some(0) => Reach::Devbox,
                         Some(1) => Reach::Server,
@@ -2671,7 +2677,7 @@ fn pair_here(
                 None => "not let in".to_owned(),
             })
             .after(format!("let in, reaching {}", added.reaches.join(" and ")))
-            .undo(format!("`{program} ssh keys remove {}`", added.name)),
+            .undo(format!("`{program} ssh keys remove {}`", setup::quoted(&added.name))),
         );
     }
     if !json {
