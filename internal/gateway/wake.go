@@ -33,6 +33,7 @@ type wakeRun struct {
 	eta         WakeEstimate
 	log         []string
 	sync        *SyncState
+	syncJoined  bool // the sync was already running: its results come alone, without a begin each
 	known       bool // Incus said what kind of wake it is, which the estimate depends on
 	fellBack    bool // the restore failed and the VM was booted fresh instead
 	sshAfter    int  // ms from the VM's start to its SSH server answering, as the first SSH login saw it; 0 before
@@ -465,6 +466,7 @@ func (g *Gateway) applyWakeLine(w *wakeRun, line *WakeLine) string {
 	case "joined":
 		reason := "a sync that was already running"
 		sync.Reason = &reason
+		w.syncJoined = true
 	case "start":
 		sync.Total, sync.StartedAt = line.Total, &now
 	case "begin":
@@ -472,8 +474,13 @@ func (g *Gateway) applyWakeLine(w *wakeRun, line *WakeLine) string {
 		sync.Current = &name
 	case "repo":
 		sync.Results = append(sync.Results, SyncResult{Name: line.Name, Status: line.Status, Detail: line.Detail})
-		sync.Done = len(sync.Results)
-		sync.Total = max(sync.Total, sync.Done)
+		// Only the repositories count, as `devbox sync` counts them: what GitHub said of its list
+		// is a result too, and counting it says "14 of 14" while the last one is still synced. A
+		// repository's result follows its begin; a sync that was joined gives its results alone.
+		if w.syncJoined || (sync.Current != nil && *sync.Current == line.Name) {
+			sync.Done++
+			sync.Total = max(sync.Total, sync.Done)
+		}
 	case "done":
 		sync.State, sync.Current, sync.FinishedAt = "done", nil, &now
 	}

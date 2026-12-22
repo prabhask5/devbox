@@ -54,7 +54,10 @@ test("an asleep devbox wakes on sign-in and opens the page that was asked for", 
   await expect(page.locator("li.active small")).toHaveText(
     "Restoring saved memory — your sessions pick up where they left off",
   );
-  await expect(page.locator("li")).toHaveCount(4);
+  // The VM's step first and the repositories' last; a step between them has a row only when
+  // it takes time.
+  await expect(page.locator("li").first()).toContainText("Starting the VM");
+  await expect(page.locator("li").last()).toContainText("Syncing repos from GitHub");
   // The phases advance, and the page reloads into the editor when the wake is done.
   await expect(page.locator("li.done").first()).toContainText("Starting the VM");
   await expect(page.getByRole("heading")).toHaveText("code-server", {

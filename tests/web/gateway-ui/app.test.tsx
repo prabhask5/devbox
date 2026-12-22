@@ -57,27 +57,25 @@ test("asleep: shows why signing in failed", () => {
   expect(screen.getByRole("alert").textContent).toBe("Wrong password.");
 });
 
-test("waking: title by kind, typical duration, progress and the four phases", () => {
+test("waking: title by kind, typical duration, progress and the steps that take time", () => {
   const { then } = show("waking");
   expect(screen.getByRole("heading").textContent).toBe("Waking your devbox");
   expect(text(".sub")).toEqual(["Usually takes about 3.4s (median of last 7)"]);
   expect(dot()).toBe("dot live");
   expect(text(".meta span")).toEqual(["1.9s", "about 1.5s left"]);
   expect(screen.getByRole("progressbar").getAttribute("aria-valuenow")).toBe("56");
+  // A step expected to take under half a second has no row of its own: Rex and code-server
+  // start within the VM's step, and the repositories always have theirs.
   expect(text("li .lbl")).toEqual([
     "Starting the VMRestoring saved memory — your sessions pick up where they left off",
-    "Starting RexYour terminals and agents in the Rex app",
-    "Waiting for code-server",
     "Syncing repos from GitHub",
   ]);
   expect([...document.querySelectorAll("li")].map((li) => li.className)).toEqual([
     "active",
     "pending",
-    "pending",
-    "pending",
   ]);
-  expect(text("li .t")).toEqual(["1.9s / ~2.4s", "~0.4s", "~0.3s", "~0.3s"]);
-  expect(screen.queryByText("Open now")).toBeNull();
+  expect(text("li .t")).toEqual(["1.9s / ~2.4s", "~0.3s"]);
+  expect(screen.queryByRole("button", { name: "Open now" })).toBeNull();
   expect(text("footer")[0]).toMatch(/^Went to sleep .+ \(idle 15m\)$/);
   expect(text("pre")).toEqual(["Restoring the VM from its saved memory"]);
   expect(then).toBe("none");
@@ -87,13 +85,18 @@ test("syncing: repo progress, the current repo and Open now", () => {
   const onSkip = vi.fn();
   show("syncing", { onSkip });
   expect(text(".meta span")).toEqual(["6.8s", "about 0.8s left"]);
+  // Rex started in no time: it has no row, and a step that took longer than expected has one.
+  expect(text("li .lbl").map((label) => label.slice(0, 12))).toEqual([
+    "Starting the",
+    "Waiting for ",
+    "Syncing repo",
+  ]);
   expect([...document.querySelectorAll("li")].map((li) => li.className)).toEqual([
-    "done",
     "done",
     "done",
     "active",
   ]);
-  expect(text("li .t")).toEqual(["2.5s", "0.0s", "2.4s", "0.6s / ~1.4s"]);
+  expect(text("li .t")).toEqual(["2.5s", "2.4s", "0.6s / ~1.4s"]);
   expect(text("li small").at(-1)).toBe("0 of 3 repos · lantern");
   expect(text(".chip")).toEqual(["lantern…"]);
   screen.getByText("Open now").click();
@@ -116,6 +119,65 @@ test("syncing: a repository whose result is in is drawn once, not also as the on
     />,
   );
   expect(text(".chip")).toEqual(["dotfiles", "devbox ↓", "website", "moi ⚠", "old-api ✕"]);
+});
+
+test("a step that took under half a second is in the step before it", () => {
+  const { boot, status, now } = fixture("syncing");
+  const wake = status?.wake;
+  if (!status || !wake) throw new Error("the fixture has no wake");
+  const start = wake.phases.start?.end ?? 0;
+  const phases = {
+    ...wake.phases,
+    rex: { start, end: start + 300 },
+    code: { start: start + 300, end: start + 700 },
+  };
+  render(
+    <App
+      boot={boot}
+      status={{ ...status, wake: { ...wake, phases } }}
+      now={now ?? 0}
+      next="/"
+      onSkip={() => undefined}
+      onRetry={() => undefined}
+    />,
+  );
+  // 2.5s of the VM, 0.3s of Rex and 0.4s of code-server: one row, 3.2s.
+  expect(text("li .t")).toEqual(["3.2s", "0.6s / ~1.4s"]);
+});
+
+test("the live copy of the dotfiles is named as what it is, apart from the repository", () => {
+  const { boot, status, now } = fixture("syncing-results");
+  const sync = status?.wake?.sync;
+  if (!status || !sync) throw new Error("the fixture has no sync");
+  const mirror = { name: "~/dotfiles", status: "current", detail: "up to date on main" };
+  const withMirror = { ...sync, results: [...sync.results, mirror], current: "~/dotfiles" };
+  render(
+    <App
+      boot={boot}
+      status={{ ...status, wake: { ...status.wake, sync: withMirror } } as typeof status}
+      now={now ?? 0}
+      next="/"
+      onSkip={() => undefined}
+      onRetry={() => undefined}
+    />,
+  );
+  expect(text(".chip").at(-1)).toBe("dotfiles (live copy)");
+  expect(document.querySelector(".chip:last-child")?.getAttribute("title")).toBe(
+    "~/dotfiles, the copy of your dotfiles that shells and agents read: up to date, nothing to do: up to date on main",
+  );
+  expect(text("li small").at(-1)).toMatch(/ · dotfiles \(live copy\)$/);
+});
+
+test("Open now stands above the repositories, and Ready keeps its place", () => {
+  show("syncing-results");
+  const button = screen.getByRole("button", { name: "Open now" });
+  const repos = document.querySelector(".repos");
+  if (!repos) throw new Error("no repositories are drawn");
+  expect(button.compareDocumentPosition(repos) & Node.DOCUMENT_POSITION_FOLLOWING).not.toBe(0);
+  cleanup();
+  show("ready");
+  expect(screen.queryByRole("button", { name: "Open now" })).toBeNull();
+  expect(document.querySelector(".row .kept")).not.toBeNull();
 });
 
 test("syncing: every result is a chip marked by its outcome", () => {
@@ -154,19 +216,14 @@ test("cold boot without history: says it is learning", () => {
   expect(screen.getByRole("heading").textContent).toBe("Booting your devbox");
   expect(text(".sub")).toEqual(["First wake — learning how long this takes"]);
   expect(text(".brand")).toEqual(["code.example.com"]);
-  expect(text("li small")).toEqual(["Fresh boot", "Your terminals and agents in the Rex app"]);
+  expect(text("li small")[0]).toBe("Fresh boot");
   expect(text("footer")).toEqual([""]);
 });
 
 test("a skipped phase is struck through", () => {
   show("sync-skipped");
-  expect([...document.querySelectorAll("li")].map((li) => li.className)).toEqual([
-    "done",
-    "done",
-    "done",
-    "skipped",
-  ]);
-  expect(text("li .t")[3]).toBe("skipped");
+  expect([...document.querySelectorAll("li")].map((li) => li.className).at(-1)).toBe("skipped");
+  expect(text("li .t").at(-1)).toBe("skipped");
 });
 
 test("ready: says what opens and reloads into it", () => {

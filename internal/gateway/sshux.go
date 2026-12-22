@@ -82,6 +82,9 @@ func about(d time.Duration) string {
 	return fmt.Sprintf("about %ds", max(1, int(math.Ceil(d.Seconds()))))
 }
 
+// foldUnder is the least a step takes to be a line of its own, here and on the boot page.
+const foldUnder = 500 * time.Millisecond
+
 // bootScreen draws a wake on an interactive terminal, a step at a time.
 type bootScreen struct {
 	term   terminal
@@ -159,6 +162,12 @@ func (s *bootScreen) draw(view bootView) string {
 			return
 		}
 		settled := phase.State == phaseDone || phase.State == phaseFailed
+		// A step that took under half a second and was never drawn is no line of its own: its
+		// time is in the whole, and "answers after 0.1s" says nothing.
+		if phase.State == phaseDone && phase.Elapsed < foldUnder && s.open != name && name != "vm" {
+			*final = true
+			return
+		}
 		if !settled && !s.term.Live {
 			return // a terminal that cannot redraw is told once, when the phase is over
 		}

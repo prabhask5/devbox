@@ -62,7 +62,14 @@ func (g *Gateway) newForwarder(transport http.RoundTripper, target func(*setting
 // to sleep, the page turns into the gateway's, which says so and wakes the VM only on a click or
 // a key in it, so that the editor never stays on screen over a sleeping VM. The address is the
 // gateway's own, which code-server's policy allows as 'self'.
-const editorScript = `<script src="` + editorScriptPath + `" defer></script>`
+//
+// Before it, the boot page's background ([bootBackground]) for the document: the editor draws
+// nothing until its scripts ran, and a white page between the dark boot page and the editor is a
+// flash. The editor paints over it with its own theme, light or dark.
+const editorScript = `<style>html{background:` + bootBackground + `}</style><script src="` + editorScriptPath + `" defer></script>`
+
+// bootBackground is the boot page's background, `bg` in web/gateway-ui/tokens.json.
+const bootBackground = "#0b0d10"
 
 // pageMax is the largest page the gateway reads to add its script; a larger one goes untouched.
 const pageMax = 4 << 20

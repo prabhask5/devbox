@@ -1,5 +1,14 @@
 import type { GatewayStatus, SyncState, Wake } from "./status.ts";
-import { estimateOf, phasesOf, progress, readyHow, seconds, spoken, waitedMs } from "./wake.ts";
+import {
+  estimateOf,
+  phasesOf,
+  progress,
+  readyHow,
+  rowsOf,
+  seconds,
+  spoken,
+  waitedMs,
+} from "./wake.ts";
 
 /** What the gateway tells the page about the request it answered with the boot screen. */
 export interface Boot {
@@ -290,7 +299,7 @@ function Check() {
 
 function syncLine(sync: SyncState | undefined): string {
   if (!sync || sync.total === 0) return "";
-  const current = sync.current === undefined ? "" : ` · ${sync.current}`;
+  const current = sync.current === undefined ? "" : ` · ${shownName(sync.current)}`;
   return `${String(sync.done)} of ${String(sync.total)} repos${current}`;
 }
 
@@ -312,7 +321,7 @@ function Phases({ wake, now }: { wake: Wake; now: number }) {
           <span class="t">{seconds(waited)}</span>
         </li>
       )}
-      {phasesOf(wake).map(({ id, label }) => {
+      {rowsOf(wake, now).map(({ id, label, folded }) => {
         const timing = wake.phases[id];
         const eta = estimateOf(wake, id);
         let state = "pending";
@@ -325,7 +334,8 @@ function Phases({ wake, now }: { wake: Wake; now: number }) {
         } else if (timing?.end !== undefined) {
           state = "done";
           icon = <Check />;
-          time = seconds(timing.end - timing.start);
+          // With the steps after it that took no time to speak of.
+          time = seconds(timing.end - timing.start + folded);
         } else if (timing && wake.current === id) {
           state = "active";
           icon = <span class="spin" />;
@@ -366,6 +376,14 @@ function Phases({ wake, now }: { wake: Wake; now: number }) {
   );
 }
 
+/** `~/dotfiles` as a sync names it: the copy shells and agents read, not the repository. */
+const MIRROR = "~/dotfiles";
+
+/** A repository's name as the page shows it: the live copy of the dotfiles says what it is. */
+function shownName(name: string): string {
+  return name === MIRROR ? "dotfiles (live copy)" : name;
+}
+
 const MARKS: Partial<Record<string, string>> = { updated: " ↓", conflict: " ⚠", error: " ✕" };
 
 /** What each chip's state is, said on hover: no chip is a colour alone. */
@@ -388,20 +406,21 @@ function Repos({ sync }: { sync: SyncState | undefined }) {
     <div class="repos">
       {sync?.results.map((repo) => {
         const state = STATES[repo.status] ?? repo.status;
+        const said = repo.detail ? `${state}: ${repo.detail}` : state;
+        const what =
+          repo.name === MIRROR
+            ? `${MIRROR}, the copy of your dotfiles that shells and agents read: `
+            : "";
         return (
-          <span
-            key={repo.name}
-            class={`chip ${repo.status}`}
-            title={repo.detail ? `${state}: ${repo.detail}` : state}
-          >
-            {repo.name}
+          <span key={repo.name} class={`chip ${repo.status}`} title={what + said}>
+            {shownName(repo.name)}
             {MARKS[repo.status] ?? ""}
           </span>
         );
       })}
       {running !== undefined && (
         <span class="chip syncing" title="being synced now">
-          {running}…
+          {shownName(running)}…
         </span>
       )}
     </div>
@@ -432,19 +451,22 @@ function WakeProgress({ wake, now, onSkip, onRetry, boot }: { wake: Wake } & App
         <span>{left}</span>
       </div>
       <Phases wake={wake} now={now} />
-      <Repos sync={wake.sync} />
+      {/* The buttons stand above the repositories, which grow below them and move nothing. */}
       <div class="row">
         {wake.current === "sync" && !wake.done && !boot.needsAuth && (
           <button type="button" class="ghost" onClick={onSkip}>
             Open now
           </button>
         )}
+        {/* Ready keeps the button's place for the moment before the editor opens. */}
+        {wake.done && !boot.needsAuth && <span class="kept" aria-hidden="true" />}
         {wake.error !== undefined && (
           <button type="button" onClick={onRetry}>
             Try again
           </button>
         )}
       </div>
+      <Repos sync={wake.sync} />
       <details>
         <summary>Details</summary>
         <pre>{wake.log.join("\n")}</pre>

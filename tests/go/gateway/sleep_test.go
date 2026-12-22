@@ -185,6 +185,13 @@ func TestAnEditorPageThroughASleepTheUserRequestedNeverWakesTheVM(t *testing.T) 
 	if !strings.Contains(workbench, `<script src="/__devbox/editor.js" defer></script></head>`) {
 		t.Errorf("the editor's page has no script of the gateway's:\n%s", workbench)
 	}
+	// The editor's page keeps the boot page's background until the editor draws: no white between.
+	if !strings.Contains(workbench, `<style>html{background:#0b0d10}</style>`) {
+		t.Errorf("the editor's page does not keep the boot page's background:\n%s", workbench)
+	}
+	if tokens := readContract(t, filepath.Join("..", "..", "..", "web", "gateway-ui", "tokens.json")); !strings.Contains(tokens, `"bg": "#0b0d10"`) {
+		t.Error("the boot page's background is no longer the colour the editor's page is given")
+	}
 	script := h.get(codeHost, "/__devbox/editor.js").body
 	for _, want := range []string{`new EventSource("/__devbox/events")`, `location.replace("/__devbox/asleep?next="`} {
 		if !strings.Contains(script, want) {

@@ -904,3 +904,30 @@ func TestASleepAskedInTheVMBeginsWithinSecondsAndTheVMIsTold(t *testing.T) {
 	}
 	eventually(t, "the VM to be asleep", h.asleep)
 }
+
+// What GitHub said of its list is a result of the sync and no repository: it is shown, and not
+// counted, so the count reaches "2 of 2" only when both repositories are done.
+func TestASyncCountsItsRepositoriesAndNothingElse(t *testing.T) {
+	h := start(t, stoppedVM(true))
+	lines := []string{
+		`{"drift_ms":null,"fixed":false,"type":"clock","v":1}`,
+		`{"total":2,"type":"start","v":1}`,
+		`{"detail":"GitHub could not be asked; nothing was cloned","name":"github","status":"skipped","type":"repo","v":1}`,
+		`{"name":"fetching","type":"begin","v":1}`,
+		`{"name":"api","type":"begin","v":1}`,
+		`{"detail":"2 new commits","name":"api","status":"updated","type":"repo","v":1}`,
+		`{"name":"~/dotfiles","type":"begin","v":1}`,
+		`{"detail":"up to date on main","name":"~/dotfiles","status":"current","type":"repo","v":1}`,
+		`{"type":"done","v":1}`,
+		`{"ok":true,"took_ms":0,"type":"result","v":1}`,
+	}
+	h.devbox("wake", func() (string, uint32) { return strings.Join(lines, "\n") + "\n", 0 })
+	<-h.gw.RequestWake("test", "a test")
+	sync := h.wakeDone().Sync
+	if sync == nil || sync.State != "done" {
+		t.Fatalf("the sync did not end with the wake: %+v", sync)
+	}
+	if sync.Done != 2 || sync.Total != 2 || len(sync.Results) != 3 {
+		t.Errorf("the count is %d of %d with %d results, want 2 of 2 with 3", sync.Done, sync.Total, len(sync.Results))
+	}
+}

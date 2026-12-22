@@ -207,3 +207,18 @@ func TestOnlyAPublicAddressIsFromTheInternet(t *testing.T) {
 		}
 	}
 }
+
+// A step that took no time to speak of is no line of its own: the SSH server that answered at
+// once is in the VM's line, and in the whole.
+func TestAStepUnderHalfASecondHasNoLineOfItsOwn(t *testing.T) {
+	restore := WakeRestore
+	got := transcript(xterm,
+		bootView{Kind: restore, ETA: ms(6800), VM: active(0, 5800)},
+		bootView{Kind: restore, ETA: ms(6800), VM: done(5800), SSH: done(100), Ready: true, Total: ms(5900)},
+	)
+	check(t, got, "devbox is asleep — waking it up (about 7s)\r\n\r\n"+
+		"  "+dot+" VM           0.0s"+muted+" · about 6s"+normal+el+
+		"\r  "+ok+" VM           restored in 5.8s"+el+"\r\n"+
+		"    Repos        "+muted+"sync continues in the background"+normal+"\r\n\r\n"+
+		"  Ready in 6s (memory restored 6s).\r\n\r\n")
+}

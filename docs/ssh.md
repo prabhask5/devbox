@@ -92,10 +92,12 @@ when you mean it:
   devbox is asleep — waking it up (about 10s)
 
     ✓ VM           restored in 9.6s
-    ✓ SSH          answers after 0.1s
+      Repos        sync continues in the background
 
-    Ready in 9.8s (memory restored 10s).
+    Ready in 10s (memory restored 10s).
   ```
+
+  A step that took under half a second (the SSH server answering at once) has no line of its own.
 
   The wake always ends with its `Ready in` line and a blank line before the first byte of your
   shell: the session is the VM's only then, even when its SSH answers before the wake's start is
