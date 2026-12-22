@@ -96,7 +96,28 @@ pub fn retyped(text: &str, program: &str) -> String {
     if program == "devbox" {
         return text.to_owned();
     }
-    text.replace("`devbox ", &format!("`{program} "))
+    // Only a command of the server's is typed through the embedder: one of the VM's (`devbox
+    // clean`, `devbox sync`) is devbox's there, and so is one both have when the text has just
+    // said "in the VM".
+    const MARK: &str = "`devbox ";
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(at) = rest.find(MARK) {
+        let (before, from) = rest.split_at(at);
+        let after = &from[MARK.len()..];
+        let word: String =
+            after.chars().take_while(|c| c.is_ascii_alphanumeric() || *c == '-').collect();
+        let said = before.trim_end().trim_end_matches([':', ',']).to_lowercase();
+        let on_server = crate::commands::HOST_COMMANDS.iter().any(|command| command.name == word)
+            && !said.ends_with("in the vm");
+        out.push_str(before);
+        out.push('`');
+        out.push_str(if on_server { program } else { "devbox" });
+        out.push(' ');
+        rest = after;
+    }
+    out.push_str(rest);
+    out
 }
 
 /// What the Rex app's "Add Host" takes in its one field, "Server Address": with `ssh://`, without
@@ -251,5 +272,30 @@ impl Report for crate::setup::phone::NtfyReport {
 impl Report for crate::setup::update::UpdateReport {
     fn human(&self) -> String {
         crate::setup::update::render(self)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::retyped;
+
+    /// Only what is typed on the server is typed through the embedder: a command of the VM is
+    /// `devbox …` there, whoever set the server up.
+    #[test]
+    fn a_command_of_the_vm_is_not_retyped() {
+        assert_eq!(
+            retyped("On the server, `devbox pair` lets it in; `devbox up --yes` too.", "moi devbox"),
+            "On the server, `moi devbox pair` lets it in; `moi devbox up --yes` too."
+        );
+        assert_eq!(
+            retyped("In the VM, `devbox clean` frees build output; `devbox sync` too.", "moi devbox"),
+            "In the VM, `devbox clean` frees build output; `devbox sync` too."
+        );
+        // A command both have is the VM's when the text says so just before it.
+        assert_eq!(
+            retyped("in the VM: `devbox status` says more; here, `devbox status`", "moi devbox"),
+            "in the VM: `devbox status` says more; here, `moi devbox status`"
+        );
+        assert_eq!(retyped("`devbox pair`", "devbox"), "`devbox pair`");
     }
 }
