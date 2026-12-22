@@ -93,13 +93,13 @@ pub fn outcome(report: &UpReport) -> String {
 /// `` `moi devbox pair` `` when `program` is `moi devbox`.
 #[must_use]
 pub fn retyped(text: &str, program: &str) -> String {
+    const MARK: &str = "`devbox ";
     if program == "devbox" {
         return text.to_owned();
     }
     // Only a command of the server's is typed through the embedder: one of the VM's (`devbox
     // clean`, `devbox sync`) is devbox's there, and so is one both have when the text has just
     // said "in the VM".
-    const MARK: &str = "`devbox ";
     let mut out = String::with_capacity(text.len());
     let mut rest = text;
     while let Some(at) = rest.find(MARK) {
