@@ -85,6 +85,8 @@ pub fn wait(
         let warned = system.exists(&state_dir.join(WARNED_FILE));
         if warned {
             watch.look(system.monotonic());
+        } else {
+            watch.forget();
         }
         if warned && looked.is_none_or(|looked| since.saturating_sub(looked) >= TYPED_LOOK) {
             looked = Some(since);
@@ -262,6 +264,14 @@ impl Watch {
     pub fn real() -> Self {
         use rustix::fs::inotify::{CreateFlags, init};
         Self { inotify: init(CreateFlags::NONBLOCK | CreateFlags::CLOEXEC).ok(), ..Self::default() }
+    }
+
+    /// No warning is said: what was seen during the last one says nothing about the next, and
+    /// nothing is watched until then.
+    fn forget(&mut self) {
+        if !self.seen.is_empty() {
+            *self = if self.inotify.is_some() { Self::real() } else { Self::default() };
+        }
     }
 
     /// Begins to watch `terminal` (`pts/3`), whose input time is `input` now.
