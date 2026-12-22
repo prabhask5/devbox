@@ -126,6 +126,9 @@ type lifeRun struct {
 	// What Incus had been asked when the terminals were told of the save: nothing, if they heard
 	// it before they dropped.
 	stopsWhenTold atomic.Int32
+	// The notices that came as a warning (`--tell --warning`): the VM says a key typed in any
+	// terminal only while one holds.
+	warnings syncBuffer
 }
 
 func (r *lifeRun) release(gate string) {
@@ -267,7 +270,11 @@ func reach(t *testing.T, state, event string) *lifeRun {
 			if slices.Contains(args, "--sleeping") {
 				r.stopsWhenTold.Store(int32(len(h.incus.StateChanges())) + 1)
 			}
-			_, _ = io.Copy(&r.told, stdin)
+			text, _ := io.ReadAll(stdin)
+			_, _ = r.told.Write(text)
+			if slices.Contains(args, "--warning") {
+				_, _ = r.warnings.Write(text)
+			}
 			_, _ = io.WriteString(stdout, `{"told":1,"v":1}`+"\n")
 		case args[0] == "nudge" && slices.Contains(args, "--answer"):
 			_, _ = io.Copy(&r.told, stdin)
@@ -789,6 +796,29 @@ func TestMaintenanceIsCalledOffByTypingAtOnce(t *testing.T) {
 		t.Errorf("the history: %+v", r.h.decisions())
 	}
 	eventually(t, "the terminals to hear it", func() bool { return strings.Contains(r.told.String(), "devbox was kept awake: you came back: typing") })
+	r.release("maintain")
+	never(t, "a stop after the sleep was called off", func() bool { return r.h.asleep() || len(r.h.incus.StateChanges()) != 0 })
+}
+
+// A key in a Rex terminal reaches the gateway only in the VM's own answer (`typed`), which the
+// VM gives while a warning holds. The maintenance before an idle sleep holds one: every shell at
+// its prompt says in the warning's place that the maintenance runs, and a key calls the sleep off
+// as it does during the warning, until the memory begins to be saved.
+func TestAKeyInARexTerminalCallsTheMaintenanceOffAndTheShellsSayItRuns(t *testing.T) {
+	r := reach(t, gateway.LifeMaintenance, "")
+	const says = "devbox runs its maintenance, then sleeps: a key in this terminal calls it off"
+	eventually(t, "the shells to say that the maintenance runs, as a warning", func() bool {
+		return strings.Contains(r.warnings.String(), says)
+	})
+	typed := readContract(t, "busy.typed.json")
+	r.busy.Store(&typed)
+	r.reached(gateway.LifeCountdown) // while the maintenance is held
+	if !hasDecision(r.h.decisions(), gateway.DecisionCalledOff, "sleep called off: you came back: typing in a Rex terminal (pts/2)") {
+		t.Errorf("the history: %+v", r.h.decisions())
+	}
+	eventually(t, "the terminals to hear it", func() bool {
+		return strings.Contains(r.told.String(), "devbox was kept awake: you came back: typing in a Rex terminal")
+	})
 	r.release("maintain")
 	never(t, "a stop after the sleep was called off", func() bool { return r.h.asleep() || len(r.h.incus.StateChanges()) != 0 })
 }

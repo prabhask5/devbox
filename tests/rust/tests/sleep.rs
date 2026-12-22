@@ -529,6 +529,13 @@ fn the_warning_the_save_and_kept_awake_are_said_by_status_and_why() {
     *said.lock().unwrap() = json!({"lifecycle": "last look", "phase": "stopping", "sleeping": {"step": "looking", "stepBegan": now - 1_000}});
     both("going to sleep now: a last look at what runs; anything you do calls it off");
 
+    // The user's own sleep is not called off by typing: they typed `devbox sleep`.
+    *said.lock().unwrap() = json!({"lifecycle": "maintenance", "phase": "maintaining",
+        "sleeping": {"step": "maintenance", "by": "you", "stepBegan": now - 12_000}});
+    both(
+        "going to sleep now: its maintenance first, 12s so far; you asked for this sleep, so typing does not call it off: a new terminal or the page's Wake button does",
+    );
+
     // Kept awake nine minutes ago is still said; eleven minutes ago is not.
     for (ago, shown) in [(9, true), (11, false)] {
         *said.lock().unwrap() = json!({"lifecycle": "counting down",

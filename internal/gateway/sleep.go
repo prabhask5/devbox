@@ -82,6 +82,12 @@ func (g *Gateway) sleep(reason, by string, maintain, force bool) <-chan struct{}
 		defer g.operations.Done()
 		defer g.sleepBegan.Store(0)
 		ctx := context.Background()
+		if maintain && by == "" {
+			// In the warning's place, which would otherwise stay at its last second for as long
+			// as the maintenance runs; and as a warning, so that the VM goes on saying a key
+			// typed in a terminal the gateway does not relay.
+			g.tellTerminals(maintenanceText, "", maintenanceHolds)
+		}
 		calledOff := func() bool {
 			g.mu.Lock()
 			defer g.mu.Unlock()

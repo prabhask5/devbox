@@ -53,6 +53,15 @@ func savingText(left time.Duration) string {
 	return "devbox is saving its memory, then sleeps (about " + spoken(max(left, time.Second)) + ")"
 }
 
+// maintenanceText is what the shells in the VM say, where the warning was, while the maintenance
+// before an idle sleep runs. It is drawn only by a shell at its prompt, where one key counts.
+const maintenanceText = "devbox runs its maintenance, then sleeps: a key in this terminal calls it off"
+
+// maintenanceHolds is how long the VM goes on saying a key typed in a terminal after it was told
+// of the maintenance: longer than a maintenance takes. The save's own line, or "kept awake",
+// ends it before.
+const maintenanceHolds = time.Hour
+
 // closesText is what the shells in the VM are told with it: what becomes of their terminal.
 const closesText = ": this terminal closes then; reconnect to wake it"
 

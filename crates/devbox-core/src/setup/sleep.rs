@@ -257,6 +257,13 @@ pub fn going(status: &Value) -> Option<String> {
     }
     let says = format!("going to sleep now: {}", step(status)?);
     if status["sleeping"]["step"] != "saving" {
+        // An idle sleep is called off by anything the user does, a key in any terminal
+        // included; their own (`devbox sleep`) only by a wake, since they typed it.
+        if status["sleeping"]["by"].as_str().is_some_and(|by| !by.is_empty()) {
+            return Some(format!(
+                "{says}; you asked for this sleep, so typing does not call it off: a new terminal or the page's Wake button does"
+            ));
+        }
         return Some(format!("{says}; anything you do calls it off"));
     }
     Some(match status["sleeping"]["wakesAfter"].as_str() {

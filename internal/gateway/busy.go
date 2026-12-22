@@ -194,11 +194,17 @@ func (g *Gateway) checkBusy(ctx context.Context) bool {
 	b.last, b.err, b.failedAt = report, nil, time.Time{}
 	// A key in a terminal the gateway does not relay as a pty, during the warning: the user's
 	// own activity, at once, as a key in `ssh devbox` is.
-	if report.Typed != nil && g.warning.Load() != nil {
+	// Before the save of an idle sleep too (its maintenance, its last look): the sleep is called
+	// off, as a key in `ssh devbox` calls it off. Never the user's own sleep, which they typed.
+	beforeSave := g.sleeping != nil && g.sleeping.Step != "saving" && !g.sleepByOwner.Load()
+	if report.Typed != nil && (g.warning.Load() != nil || beforeSave) {
 		detail := report.Typed.String()
 		g.lastActivity.Store(g.now().UnixMilli())
 		g.noteActivity(g.now(), ActivitySSHVM, detail)
 		g.keepAwake(detail)
+		if beforeSave {
+			g.callOff("you came back: " + detail)
+		}
 	}
 	found := "nothing keeps the VM awake"
 	if report.Busy {
