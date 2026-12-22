@@ -98,6 +98,7 @@ func TestHygieneRejectsEachViolation(t *testing.T) {
 		{name: "a test round", violation: file{path: "internal/a/a.go", content: "package a\n\n// Looks again before the save (QA pass 4).\n"}, want: "development words (a test round)"},
 		{name: "a test round by its number", violation: file{path: "docs/a.md", content: "Since pass 5 it warns first.\n"}, want: "development words (a test round)"},
 		{name: "a finding's code", violation: file{path: "crates/a/src/lib.rs", content: "// The warning every terminal gets (5AQ).\n"}, want: "development words (a finding's code)"},
+		{name: "a finding's code standing alone", violation: file{path: "tests/go/a/a_test.go", content: "package a\n\n// 6K: a ban is lifted at once.\n"}, want: "development words (a finding's code)"},
 		{name: "a finding's doubled letters", violation: file{path: "tests/rust/tests/a.rs", content: "// [MM] a working holds until a waiting.\n"}, want: "development words (a finding's code)"},
 		{name: "who said it", violation: file{path: "ARCHITECTURE.md", content: "Only a person wakes it (the user's decision).\n"}, want: "development words (who said it)"},
 		{name: "where it was seen", violation: file{path: "internal/a/a.go", content: "package a\n\n// Seen on a real server: the save takes a minute.\n"}, want: "development words (where it was seen)"},

@@ -56,7 +56,7 @@ const (
 // the gateway serves for itself is never the user's activity.
 const editorScriptBody = `(() => {
   const gone = (s) => s.phase === "stopping" || s.phase === "maintaining" || s.state === "asleep" || s.state === "stopped";
-  // The bar: an idle sleep's warning, with its countdown, and "kept awake" once it ended (5AQ).
+  // The bar: an idle sleep's warning, with its countdown, and "kept awake" once it ended.
   let bar = null, tick = null, kept = 0;
   const show = (text) => {
     if (!bar) {

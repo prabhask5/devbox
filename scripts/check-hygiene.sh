@@ -93,6 +93,8 @@ dev_words() { # <what it is> <pattern (PCRE)> [<files>]
 }
 dev_words "a test round" '\bQA (pass|round|run|finding)|\bof QA\b|(?i)\b(pass|sweep|round) [0-9]+\b'
 dev_words "a finding's code" '[(\[]([^()\[\]]*[ ,;:])?([1-9][0-9]?[A-Z]{1,2}(?<![0-9][KMGT]B)|([A-Z])\3)([ ,;:][^()\[\]]*)?[)\]]|\b[1-9][A-Z]{1,2} of\b'
+# the same code standing alone before a colon or a comma, or in a list of them ("6K: …", "5AQ and 5AR")
+dev_words "a finding's code" '(?<![\w.#/-])[1-9][0-9]?[A-Z]{1,2}(?![\w-])(?<![0-9][KMGT]B)(?=[:,;]| of\b| and [1-9])'
 dev_words "who said it" "(?i)\bthe (owner|user)(.s (decision|word|call)| (said|asked|decided|reported))\b|\breported by the (owner|user)\b"
 dev_words "where it was seen" "(?i)\b(seen|measured|checked|recorded|found) (on|in|at) (a real|the (owner|user).s)\b|\bon the owner.s (vm|host|server|machine|mac|phone)\b"
 dev_words "the owner: \"you\" in a guide, \"the user\" elsewhere" '\b[Tt]he owner\b(?!( key)? of\b)'
