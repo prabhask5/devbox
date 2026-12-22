@@ -41,6 +41,9 @@ import (
 
 const image = "devbox-test-vm"
 
+// metricsPort is where the metrics agent listens in the VM (devbox_core::metrics::PORT).
+const metricsPort = "45876"
+
 // docker runs a docker command and returns its standard output.
 func docker(t testing.TB, args ...string) string {
 	t.Helper()
@@ -65,6 +68,7 @@ type env struct {
 	sshPort   string
 	sshConfig string // an OpenSSH client config for `ssh devbox` from the host
 	httpAddr  string
+	etc       string // the gateway's configuration directory
 	logs      *lockedBuffer
 }
 
@@ -123,7 +127,10 @@ func waitFor(t testing.TB, what string, within time.Duration, ready func() bool)
 	}
 }
 
-func start(t *testing.T) *env {
+func start(t *testing.T) *env { return startWith(t, "") }
+
+// startWith is start with more of gateway.toml: the settings of a test's own.
+func startWith(t *testing.T, config string) *env {
 	if os.Getenv("DEVBOX_CONTAINER_TESTS") == "" {
 		t.Skip("needs Docker and the network: run it with scripts/ci.sh container")
 	}
@@ -132,7 +139,7 @@ func start(t *testing.T) *env {
 
 	// The VM: sshd in front, the owner's Rex server behind it, as `rex server install` runs it.
 	e.vm = randomName("devbox-vm-")
-	docker(t, "run", "-d", "--rm", "--name", e.vm, "-p", "127.0.0.1::22", image, "sh", "-c",
+	docker(t, "run", "-d", "--rm", "--name", e.vm, "-p", "127.0.0.1::22", "-p", "127.0.0.1::"+metricsPort, image, "sh", "-c",
 		"runuser -u dev -- env HOME=/home/dev rex server run >/tmp/rex.log 2>&1 & exec /usr/sbin/sshd -D -e")
 	t.Cleanup(func() { _ = exec.Command("docker", "rm", "-f", e.vm).Run() })
 	_, vmPort, _ := net.SplitHostPort(docker(t, "port", e.vm, "22/tcp"))
@@ -147,7 +154,14 @@ func start(t *testing.T) *env {
 		return exec.Command("docker", verb, e.vm).Run()
 	})
 	// code-server: not in the container, and always healthy.
-	code := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, "ok") }))
+	// Nobody here is logged in to it: it sends every page to its login, as code-server does.
+	code := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/healthz" && r.URL.Path != "/login" {
+			http.Redirect(w, r, "./login", http.StatusFound)
+			return
+		}
+		_, _ = io.WriteString(w, "ok")
+	}))
 	t.Cleanup(code.Close)
 	_, codePort, _ := net.SplitHostPort(strings.TrimPrefix(code.URL, "http://"))
 
@@ -175,7 +189,7 @@ ssh_host_key = %q
 host = "code.example.com"
 [ssh]
 wake_timeout = "60s"
-`, codePort, vmPort, hostKey), 0o644)
+%s`, codePort, vmPort, hostKey, config), 0o644)
 	write(filepath.Join(etc, "secrets.toml"), "version = 1\nwake_password_hash = '$argon2id$v=19$m=64,t=1,p=1$RkFLRXNhbHRGQUtFc2FsdA$RkFLRWhhc2hGQUtFaGFzaEZBS0VoYXNoRkFLRWhhc2g'\ncookie_secret = \"FAKE-cookie-secret\"\n", 0o600)
 	write(filepath.Join(etc, "authorized_keys"), owner+"\n", 0o640)
 
@@ -196,6 +210,7 @@ wake_timeout = "60s"
 	}
 	_, e.sshPort, _ = net.SplitHostPort(sshListener.Addr().String())
 	e.httpAddr = httpListener.Addr().String()
+	e.etc = etc
 	e.sshAddr = "127.0.0.1:" + e.sshPort
 	timings := gateway.DefaultTimings()
 	timings.Poll, timings.Probe = 200*time.Millisecond, 100*time.Millisecond
