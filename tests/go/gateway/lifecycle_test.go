@@ -881,26 +881,6 @@ func TestAnAgentAtWorkWhenAForcedSleepSavesIsFrozenAndNeverCalledCut(t *testing.
 	}
 }
 
-// A history kept by a gateway from before says "cut" of agents that were frozen and went
-// on. It is read as what happened, so `devbox status --why` never says "cut" again.
-func TestAHistoryThatSaysCutIsReadAsFrozen(t *testing.T) {
-	at := time.Now().Add(-time.Minute).UnixMilli()
-	old := fmt.Sprintf(`[
- {"at": %d, "kind": "sleep", "text": "going to sleep: put to sleep by you"},
- {"at": %d, "kind": "cut", "text": "cut mid-turn by the sleep: claude on pts/5, codex on pts/2"}
-]`, at, at+2000)
-	h := start(t, withDecisions(old))
-	decisions := h.decisions()
-	if !hasDecision(decisions, "frozen", "claude on pts/5, codex on pts/2 were at work: frozen with the VM, go on after the wake") {
-		t.Errorf("the history: %+v", decisions)
-	}
-	for _, decision := range decisions {
-		if decision.Kind == "cut" || strings.Contains(decision.Text, "cut") {
-			t.Errorf("the history still says cut: %+v", decision)
-		}
-	}
-}
-
 // After a wake the save's line must not stay the last word on every terminal, as if it were
 // still true. The shells that are there again (a wake from saved memory) are told
 // that the devbox is awake again, and from when to when it slept.

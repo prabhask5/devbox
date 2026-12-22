@@ -8,7 +8,10 @@ import { fixture } from "./fixtures.ts";
 
 afterEach(cleanup);
 
-function show(name: string, handlers: { onSkip?: () => void; onRetry?: () => void } = {}) {
+function show(
+  name: string,
+  handlers: { onSkip?: () => void; onRetry?: () => void } = {},
+) {
   const { boot, status, now } = fixture(name);
   const view = render(
     <App
@@ -43,9 +46,9 @@ test("asleep: asks for the wake password and returns to the page asked for", () 
   expect(password.name).toBe("password");
   expect(password.required).toBe(true);
   expect(password.getAttribute("autocomplete")).toBe("current-password");
-  expect(document.querySelector<HTMLInputElement>("input[name=next]")?.value).toBe(
-    "/workspace?folder=/home/dev/code#top",
-  );
+  expect(
+    document.querySelector<HTMLInputElement>("input[name=next]")?.value,
+  ).toBe("/workspace?folder=/home/dev/code#top");
   expect(screen.getByRole("button").textContent).toBe("Wake");
   expect(screen.queryByRole("alert")).toBeNull();
   expect(screen.queryByRole("progressbar")).toBeNull();
@@ -63,19 +66,18 @@ test("waking: title by kind, typical duration, progress and the four phases", ()
   expect(text(".sub")).toEqual(["Usually takes about 3.4s (median of last 7)"]);
   expect(dot()).toBe("dot live");
   expect(text(".meta span")).toEqual(["1.9s", "about 1.5s left"]);
-  expect(screen.getByRole("progressbar").getAttribute("aria-valuenow")).toBe("56");
+  expect(screen.getByRole("progressbar").getAttribute("aria-valuenow")).toBe(
+    "56",
+  );
   expect(text("li .lbl")).toEqual([
     "Starting the VMRestoring saved memory — your sessions pick up where they left off",
     "Starting RexYour terminals and agents in the Rex app",
     "Waiting for code-server",
     "Syncing repos from GitHub",
   ]);
-  expect([...document.querySelectorAll("li")].map((li) => li.className)).toEqual([
-    "active",
-    "pending",
-    "pending",
-    "pending",
-  ]);
+  expect(
+    [...document.querySelectorAll("li")].map((li) => li.className),
+  ).toEqual(["active", "pending", "pending", "pending"]);
   expect(text("li .t")).toEqual(["1.9s / ~2.4s", "~0.4s", "~0.3s", "~0.3s"]);
   expect(screen.queryByText("Open now")).toBeNull();
   expect(text("footer")[0]).toMatch(/^Went to sleep .+ \(idle 15m\)$/);
@@ -87,17 +89,40 @@ test("syncing: repo progress, the current repo and Open now", () => {
   const onSkip = vi.fn();
   show("syncing", { onSkip });
   expect(text(".meta span")).toEqual(["6.8s", "about 0.8s left"]);
-  expect([...document.querySelectorAll("li")].map((li) => li.className)).toEqual([
-    "done",
-    "done",
-    "done",
-    "active",
-  ]);
+  expect(
+    [...document.querySelectorAll("li")].map((li) => li.className),
+  ).toEqual(["done", "done", "done", "active"]);
   expect(text("li .t")).toEqual(["2.5s", "0.0s", "2.4s", "0.6s / ~1.4s"]);
   expect(text("li small").at(-1)).toBe("0 of 3 repos · lantern");
   expect(text(".chip")).toEqual(["lantern…"]);
   screen.getByText("Open now").click();
   expect(onSkip).toHaveBeenCalledOnce();
+});
+
+test("syncing: a repository whose result is in is drawn once, not also as the one running", () => {
+  const { boot, status, now } = fixture("syncing-results");
+  const sync = status.wake?.sync;
+  if (!sync) throw new Error("the fixture has no sync");
+  const done = { ...sync, current: sync.results[1]?.name };
+  render(
+    <App
+      boot={boot}
+      status={
+        { ...status, wake: { ...status.wake, sync: done } } as typeof status
+      }
+      now={now ?? 0}
+      next="/"
+      onSkip={() => undefined}
+      onRetry={() => undefined}
+    />,
+  );
+  expect(text(".chip")).toEqual([
+    "dotfiles",
+    "devbox ↓",
+    "website",
+    "moi ⚠",
+    "old-api ✕",
+  ]);
 });
 
 test("syncing: every result is a chip marked by its outcome", () => {
@@ -110,7 +135,9 @@ test("syncing: every result is a chip marked by its outcome", () => {
     "old-api ✕",
     "notes…",
   ]);
-  expect([...document.querySelectorAll(".chip")].map((chip) => chip.className)).toEqual([
+  expect(
+    [...document.querySelectorAll(".chip")].map((chip) => chip.className),
+  ).toEqual([
     "chip current",
     "chip updated",
     "chip cloned",
@@ -118,8 +145,19 @@ test("syncing: every result is a chip marked by its outcome", () => {
     "chip error",
     "chip syncing",
   ]);
-  expect(document.querySelector(".chip.conflict")?.getAttribute("title")).toContain(
-    "left exactly as it was",
+  expect(
+    document.querySelector(".chip.conflict")?.getAttribute("title"),
+  ).toContain("left exactly as it was");
+  // No chip is a colour alone: each says what its state is.
+  expect(
+    [...document.querySelectorAll(".chip")].map((chip) =>
+      chip.getAttribute("title"),
+    ),
+  ).toEqual(
+    expect.arrayContaining([
+      expect.stringMatching(/^up to date, nothing to do/),
+      "being synced now",
+    ]),
   );
   expect(text(".meta span")[1]).toBe("a few more seconds");
 });
@@ -129,18 +167,18 @@ test("cold boot without history: says it is learning", () => {
   expect(screen.getByRole("heading").textContent).toBe("Booting your devbox");
   expect(text(".sub")).toEqual(["First wake — learning how long this takes"]);
   expect(text(".brand")).toEqual(["code.example.com"]);
-  expect(text("li small")).toEqual(["Fresh boot", "Your terminals and agents in the Rex app"]);
+  expect(text("li small")).toEqual([
+    "Fresh boot",
+    "Your terminals and agents in the Rex app",
+  ]);
   expect(text("footer")).toEqual([""]);
 });
 
 test("a skipped phase is struck through", () => {
   show("sync-skipped");
-  expect([...document.querySelectorAll("li")].map((li) => li.className)).toEqual([
-    "done",
-    "done",
-    "done",
-    "skipped",
-  ]);
+  expect(
+    [...document.querySelectorAll("li")].map((li) => li.className),
+  ).toEqual(["done", "done", "done", "skipped"]);
   expect(text("li .t")[3]).toBe("skipped");
 });
 
@@ -151,14 +189,18 @@ test("ready: says what opens and reloads into it", () => {
   expect(dot()).toBe("dot ok");
   // Where the time went, on the clock above it.
   expect(text(".meta span")).toEqual(["3.5s", "done: memory restored 2.5s"]);
-  expect(screen.getByRole("progressbar").getAttribute("aria-valuenow")).toBe("100");
+  expect(screen.getByRole("progressbar").getAttribute("aria-valuenow")).toBe(
+    "100",
+  );
   expect(then).toBe("open");
 });
 
 test("error: the reason and Try again", () => {
   const onRetry = vi.fn();
   const { then } = show("error", { onRetry });
-  expect(screen.getByRole("heading").textContent).toBe("Couldn't wake the devbox");
+  expect(screen.getByRole("heading").textContent).toBe(
+    "Couldn't wake the devbox",
+  );
   expect(text(".sub")).toEqual(["code-server did not come up within 3m0s"]);
   expect(dot()).toBe("dot bad");
   expect(text(".meta span")).toEqual(["183s", ""]);
@@ -180,14 +222,20 @@ test("stopping, with a wake asked for: it wakes once the memory is saved", () =>
 test("reconnecting: names the service that is not answering and retries", () => {
   const { then } = show("reconnecting");
   expect(screen.getByRole("heading").textContent).toBe("Reconnecting…");
-  expect(text(".sub")).toEqual(["The devbox is up but code-server isn't answering yet."]);
+  expect(text(".sub")).toEqual([
+    "The devbox is up but code-server isn't answering yet.",
+  ]);
   expect(then).toBe("reconnect");
 });
 
 test("unconfigured: how to set it up, and nothing to sign in to", () => {
   const { then } = show("unconfigured");
-  expect(screen.getByRole("heading").textContent).toBe("devbox is not set up yet");
-  expect(text(".sub")).toEqual(["Run devbox up on the host to finish setting it up."]);
+  expect(screen.getByRole("heading").textContent).toBe(
+    "devbox is not set up yet",
+  );
+  expect(text(".sub")).toEqual([
+    "Run devbox up on the host to finish setting it up.",
+  ]);
   expect(document.querySelector("form")).toBeNull();
   expect(then).toBe("none");
 });
@@ -240,13 +288,9 @@ test("a wake that came during maintenance waits for it first", () => {
     "Finishing the VM's maintenanceUpdates run while nobody uses the devbox; never stopped half-way",
   );
   expect(text("li .t")[0]).toBe("1.9s");
-  expect([...document.querySelectorAll("li")].map((li) => li.className)).toEqual([
-    "active",
-    "pending",
-    "pending",
-    "pending",
-    "pending",
-  ]);
+  expect(
+    [...document.querySelectorAll("li")].map((li) => li.className),
+  ).toEqual(["active", "pending", "pending", "pending", "pending"]);
 });
 
 test("maintenance before a sleep, with nobody waiting yet", () => {
@@ -262,11 +306,16 @@ test("maintenance before a sleep, with nobody waiting yet", () => {
       onRetry={() => undefined}
     />,
   );
-  expect(screen.getByRole("heading").textContent).toBe("Finishing maintenance…");
+  expect(screen.getByRole("heading").textContent).toBe(
+    "Finishing maintenance…",
+  );
 });
 
 /** The status once its wake is over, the VM running or stopped since. */
-function ended(status: GatewayStatus, vm: "running" | "stopped"): GatewayStatus {
+function ended(
+  status: GatewayStatus,
+  vm: "running" | "stopped",
+): GatewayStatus {
   if (!status.wake) throw new Error("a status with a wake");
   return { ...status, phase: "idle", vm, wake: { ...status.wake, done: true } };
 }
@@ -429,11 +478,19 @@ test("a click during the save is answered at once: waking as soon as the save en
       },
     });
   asOther({ askWake: true }, saving(), false);
-  expect(text(".sub")[0]).toMatch(/^Saving its memory, then it sleeps \(about 50s\): /);
+  expect(text(".sub")[0]).toMatch(
+    /^Saving its memory, then it sleeps \(about 50s\): /,
+  );
   cleanup();
-  const clicked = asOther({ askWake: true }, saving("the boot screen's button"), false);
+  const clicked = asOther(
+    { askWake: true },
+    saving("the boot screen's button"),
+    false,
+  );
   expect(screen.getByRole("heading").textContent).toBe("Going to sleep…");
-  expect(text(".sub")).toEqual(["Waking as soon as the save ends (about 50s)."]);
+  expect(text(".sub")).toEqual([
+    "Waking as soon as the save ends (about 50s).",
+  ]);
   expect(clicked.then).toBe("none");
 });
 
@@ -459,7 +516,8 @@ test("a wake that waited for the last sleep to be saved says so, and its parts a
   const { boot, status } = fixture("ready");
   const wake = status?.wake;
   const start = wake?.phases.start;
-  if (!status || !wake || !start) throw new Error("the ready fixture has a wake that started");
+  if (!status || !wake || !start)
+    throw new Error("the ready fixture has a wake that started");
   // The request came 6s before the restore could begin.
   render(
     <App
@@ -473,7 +531,9 @@ test("a wake that waited for the last sleep to be saved says so, and its parts a
   );
   expect(text("li .lbl")[0]).toContain("Waiting to start");
   expect(text("li .t")[0]).toBe("6.0s");
-  expect(text(".meta span")[1]).toBe("done: waiting to start 6.0s, memory restored 2.5s");
+  expect(text(".meta span")[1]).toBe(
+    "done: waiting to start 6.0s, memory restored 2.5s",
+  );
 });
 
 test("a step past its estimate says a few more seconds, never a count below zero", () => {

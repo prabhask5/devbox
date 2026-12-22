@@ -254,7 +254,7 @@ type SleepRequest struct {
 	Force  bool   `json:"force"`
 	IfIdle bool   `json:"if_idle"`
 	V      int    `json:"v"`
-	By     string `json:"by,omitempty"` // the command that asked: "moi (devbox-core 0.9.17)"
+	By     string `json:"by,omitempty"` // the command that asked: "moi (devbox-core 1.0.0)"
 }
 
 // SleepRequestVersion is the one version of sleep-request.json this gateway reads.

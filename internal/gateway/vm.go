@@ -43,7 +43,7 @@ const (
 // `current` there is the one ~/.local/bin/devbox runs.
 const vmReleases = ".local/lib/devbox"
 
-// releaseName is what a release's directory may be called: a tag such as v2.1.0.
+// releaseName is what a release's directory may be called: a tag such as v1.1.0.
 var releaseName = regexp.MustCompile(`^v[0-9][0-9A-Za-z.+-]*$`)
 
 // vmWrongRelease is what vmHasRelease exits with when the file under the release's name is not

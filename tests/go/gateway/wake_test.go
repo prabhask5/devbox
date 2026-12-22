@@ -345,11 +345,11 @@ func TestAWakeDuringAStopWaitsThenStarts(t *testing.T) {
 // ARCHITECTURE.md § Automatic updates: `devbox update` does not wake a sleeping VM, so the VM gets the devbox of the
 // new release at its next wake, before `devbox wake` runs, over the gateway's own SSH.
 func TestAVMThatSleptThroughAnUpdateGetsTheReleaseAtItsNextWake(t *testing.T) {
-	release := filepath.Join(t.TempDir(), "releases", "v2.1.0", "devbox")
+	release := filepath.Join(t.TempDir(), "releases", "v1.1.0", "devbox")
 	if err := os.MkdirAll(filepath.Dir(release), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	binary := strings.Repeat("FAKE devbox v2.1.0\n", 50000) // about a megabyte
+	binary := strings.Repeat("FAKE devbox v1.1.0\n", 50000) // about a megabyte
 	if err := os.WriteFile(release, []byte(binary), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -363,16 +363,16 @@ func TestAVMThatSleptThroughAnUpdateGetsTheReleaseAtItsNextWake(t *testing.T) {
 		return synced, 0
 	})
 	<-h.gw.RequestWake("test", "a test")
-	if wake := h.wakeDone(); !wake.Done || !slices.Contains(wake.Log, "Bringing the VM devbox v2.1.0") {
+	if wake := h.wakeDone(); !wake.Done || !slices.Contains(wake.Log, "Bringing the VM devbox v1.1.0") {
 		t.Fatalf("wake: %+v", wake)
 	}
-	installed := filepath.Join(home, ".local/lib/devbox/releases/v2.1.0/devbox")
+	installed := filepath.Join(home, ".local/lib/devbox/releases/v1.1.0/devbox")
 	data, err := os.ReadFile(installed)
 	info, _ := os.Stat(installed)
 	if err != nil || string(data) != binary || info.Mode().Perm() != 0o755 {
 		t.Fatalf("in the VM: %v, %d bytes", err, len(data))
 	}
-	if target, _ := os.Readlink(filepath.Join(home, ".local/lib/devbox/current")); target != "releases/v2.1.0" {
+	if target, _ := os.Readlink(filepath.Join(home, ".local/lib/devbox/current")); target != "releases/v1.1.0" {
 		t.Errorf("current is %q", target)
 	}
 	// Before `devbox wake`, so the wake runs the new one: the stand-in for it finds it there.
@@ -382,31 +382,31 @@ func TestAVMThatSleptThroughAnUpdateGetsTheReleaseAtItsNextWake(t *testing.T) {
 	if !found.Load() {
 		t.Error("devbox wake ran before the release was in the VM")
 	}
-	if !strings.Contains(h.logs.String(), `msg="wake: brought devbox into the VM" release=v2.1.0`) {
+	if !strings.Contains(h.logs.String(), `msg="wake: brought devbox into the VM" release=v1.1.0`) {
 		t.Errorf("log:\n%s", h.logs.String())
 	}
 }
 
 func TestAVMThatHasTheReleaseIsNotSentItAgain(t *testing.T) {
-	release := filepath.Join(t.TempDir(), "releases", "v2.1.0", "devbox")
+	release := filepath.Join(t.TempDir(), "releases", "v1.1.0", "devbox")
 	if err := os.MkdirAll(filepath.Dir(release), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(release, []byte("FAKE devbox v2.1.0\n"), 0o755); err != nil {
+	if err := os.WriteFile(release, []byte("FAKE devbox v1.1.0\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	h := start(t, stoppedVM(true), withVMDevbox(release))
 	home := h.vm.sshd.Dir
-	dir := filepath.Join(home, ".local/lib/devbox/releases/v2.1.0")
+	dir := filepath.Join(home, ".local/lib/devbox/releases/v1.1.0")
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		t.Fatal(err)
 	}
 	// The release's own file, as `up` or an earlier wake put it there.
-	if err := os.WriteFile(filepath.Join(dir, "devbox"), []byte("FAKE devbox v2.1.0\n"), 0o755); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "devbox"), []byte("FAKE devbox v1.1.0\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	<-h.gw.RequestWake("test", "a test")
-	if wake := h.wakeDone(); !wake.Done || slices.Contains(wake.Log, "Bringing the VM devbox v2.1.0") {
+	if wake := h.wakeDone(); !wake.Done || slices.Contains(wake.Log, "Bringing the VM devbox v1.1.0") {
 		t.Fatalf("wake: %+v", wake)
 	}
 	for _, session := range h.vm.sshd.Sessions() {
@@ -414,7 +414,7 @@ func TestAVMThatHasTheReleaseIsNotSentItAgain(t *testing.T) {
 			t.Errorf("sent again: %s", session.Command)
 		}
 	}
-	if target, _ := os.Readlink(filepath.Join(home, ".local/lib/devbox/current")); target != "releases/v2.1.0" {
+	if target, _ := os.Readlink(filepath.Join(home, ".local/lib/devbox/current")); target != "releases/v1.1.0" {
 		t.Errorf("current is %q", target)
 	}
 }
@@ -423,35 +423,35 @@ func TestAVMThatHasTheReleaseIsNotSentItAgain(t *testing.T) {
 // file is there: the gateway asks for the file's checksum, and a file that is not the host
 // release's is replaced, and said.
 func TestAFileUnderTheReleasesNameThatIsNotTheReleaseIsReplacedAtTheWake(t *testing.T) {
-	release := filepath.Join(t.TempDir(), "releases", "v2.33.0", "devbox")
+	release := filepath.Join(t.TempDir(), "releases", "v1.3.0", "devbox")
 	if err := os.MkdirAll(filepath.Dir(release), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(release, []byte("FAKE devbox v2.33.0\n"), 0o755); err != nil {
+	if err := os.WriteFile(release, []byte("FAKE devbox v1.3.0\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	h := start(t, stoppedVM(true), withVMDevbox(release))
 	home := h.vm.sshd.Dir
-	dir := filepath.Join(home, ".local/lib/devbox/releases/v2.33.0")
+	dir := filepath.Join(home, ".local/lib/devbox/releases/v1.3.0")
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(dir, "devbox"), []byte("FAKE devbox v2.31.0\n"), 0o755); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "devbox"), []byte("FAKE devbox v1.2.0\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	<-h.gw.RequestWake("test", "a test")
-	if wake := h.wakeDone(); !wake.Done || !slices.Contains(wake.Log, "Replacing the VM's devbox v2.33.0: the file there was not that release's") {
+	if wake := h.wakeDone(); !wake.Done || !slices.Contains(wake.Log, "Replacing the VM's devbox v1.3.0: the file there was not that release's") {
 		t.Fatalf("wake: %+v", wake)
 	}
-	if data, _ := os.ReadFile(filepath.Join(dir, "devbox")); string(data) != "FAKE devbox v2.33.0\n" {
+	if data, _ := os.ReadFile(filepath.Join(dir, "devbox")); string(data) != "FAKE devbox v1.3.0\n" {
 		t.Errorf("in the VM: %q", data)
 	}
-	if target, _ := os.Readlink(filepath.Join(home, ".local/lib/devbox/current")); target != "releases/v2.33.0" {
+	if target, _ := os.Readlink(filepath.Join(home, ".local/lib/devbox/current")); target != "releases/v1.3.0" {
 		t.Errorf("current is %q", target)
 	}
 	// Said with what was there and what is there now.
-	was, now := sha256.Sum256([]byte("FAKE devbox v2.31.0\n")), sha256.Sum256([]byte("FAKE devbox v2.33.0\n"))
-	want := `msg="wake: the VM's devbox was not its release's file, and was replaced" release=v2.33.0 was=` + hex.EncodeToString(was[:]) + " now=" + hex.EncodeToString(now[:])
+	was, now := sha256.Sum256([]byte("FAKE devbox v1.2.0\n")), sha256.Sum256([]byte("FAKE devbox v1.3.0\n"))
+	want := `msg="wake: the VM's devbox was not its release's file, and was replaced" release=v1.3.0 was=` + hex.EncodeToString(was[:]) + " now=" + hex.EncodeToString(now[:])
 	if !strings.Contains(h.logs.String(), want) {
 		t.Errorf("log:\n%s", h.logs.String())
 	}

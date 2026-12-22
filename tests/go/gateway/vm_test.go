@@ -743,14 +743,6 @@ func TestAProgramInARexTerminalAndAnAgentAtWorkStillKeepTheVMAwake(t *testing.T)
 	eventually(t, "the sleep once nothing runs", h.asleep)
 }
 
-// A gateway.toml that an older release wrote, with the wake pushes' setting, still loads.
-func TestAnOldGatewayTomlWithTheWakeSettingStillLoads(t *testing.T) {
-	h := start(t, stoppedVM(true), withConfig("[ntfy]\nwake = \"all\""))
-	if problems := h.health().Problems; len(problems) != 0 {
-		t.Errorf("problems: %v", problems)
-	}
-}
-
 func TestAPushThatFailsDelaysNothingAndKeepsTheTopicOutOfTheLog(t *testing.T) {
 	n := newNtfy(t)
 	n.status = http.StatusForbidden

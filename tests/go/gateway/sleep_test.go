@@ -346,13 +346,13 @@ func TestASleepRequestOfAnUnknownVersionIsRefusedNamingBoth(t *testing.T) {
 	h := start(t)
 	h.awake()
 	at := time.Now().UnixMilli()
-	h.writeFile(filepath.Join(h.configDir, gateway.SleepRequestFile), `{"v":2,"at":`+strconv.FormatInt(at, 10)+`,"force":false,"if_idle":true,"by":"moi (devbox-core 0.9.99)"}`, 0o644)
+	h.writeFile(filepath.Join(h.configDir, gateway.SleepRequestFile), `{"v":2,"at":`+strconv.FormatInt(at, 10)+`,"force":false,"if_idle":true,"by":"moi (devbox-core 1.9.9)"}`, 0o644)
 	eventually(t, "the refusal", func() bool {
 		a := h.status().SleepAsked
 		return a != nil && a.At == at && a.State == "refused"
 	})
 	why := h.status().SleepAsked.Why
-	if !strings.Contains(why, "the request is version 2, which this gateway (devbox ") || !strings.Contains(why, "does not read: update moi (devbox-core 0.9.99), or the gateway") {
+	if !strings.Contains(why, "the request is version 2, which this gateway (devbox ") || !strings.Contains(why, "does not read: update moi (devbox-core 1.9.9), or the gateway") {
 		t.Errorf("why: %q", why)
 	}
 	if h.status().Phase != gateway.PhaseIdle {

@@ -368,16 +368,42 @@ function Phases({ wake, now }: { wake: Wake; now: number }) {
 
 const MARKS: Partial<Record<string, string>> = { updated: " ↓", conflict: " ⚠", error: " ✕" };
 
+/** What each chip's state is, said on hover: no chip is a colour alone. */
+const STATES: Record<string, string> = {
+  current: "up to date, nothing to do",
+  updated: "updated from GitHub",
+  cloned: "cloned",
+  conflict: "left as it was",
+  skipped: "skipped",
+  error: "failed",
+};
+
 function Repos({ sync }: { sync: SyncState | undefined }) {
+  // The one being synced is drawn until its result is there, never beside it.
+  const running =
+    sync?.current !== undefined && !sync.results.some((repo) => repo.name === sync.current)
+      ? sync.current
+      : undefined;
   return (
     <div class="repos">
-      {sync?.results.map((repo) => (
-        <span key={repo.name} class={`chip ${repo.status}`} title={repo.detail}>
-          {repo.name}
-          {MARKS[repo.status] ?? ""}
+      {sync?.results.map((repo) => {
+        const state = STATES[repo.status] ?? repo.status;
+        return (
+          <span
+            key={repo.name}
+            class={`chip ${repo.status}`}
+            title={repo.detail ? `${state}: ${repo.detail}` : state}
+          >
+            {repo.name}
+            {MARKS[repo.status] ?? ""}
+          </span>
+        );
+      })}
+      {running !== undefined && (
+        <span class="chip syncing" title="being synced now">
+          {running}…
         </span>
-      ))}
-      {sync?.current !== undefined && <span class="chip syncing">{sync.current}…</span>}
+      )}
     </div>
   );
 }
