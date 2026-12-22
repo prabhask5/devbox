@@ -253,7 +253,8 @@ impl Terminal {
             }
             assert!(
                 began.elapsed() < Duration::from_secs(10),
-                "waited for {what}; the terminal shows {shown:#?}"
+                "waited for {what}; the terminal shows {shown:#?}, from these bytes: {:?}",
+                String::from_utf8_lossy(&bytes)
             );
             std::thread::sleep(Duration::from_millis(20));
         }
