@@ -119,13 +119,14 @@ fn an_agent_at_work_is_asked_about_and_not_now_changes_nothing() {
     let read = gateway(&system, idle_with(&["claude on pts/3"], &agents), None);
     let (code, out, asked) = sleep(&system, SleepAsked::default(), "");
     assert_eq!(code, commands::EXIT_NOT_ASLEEP, "{out}");
-    assert!(asked.contains("Sleep anyway?"), "{asked}");
     assert!(asked.contains("  Now:      claude on pts/3\n"), "{asked}");
     assert!(
-        asked.contains("  1. Sleep anyway\n  2. Not now (Enter)\nSleep anyway? [2] "),
+        asked.contains(
+            "  1. Sleep anyway    they are frozen with the devbox and carry on when it wakes\n  2. Not now         it stays awake, and nothing changes (Enter)\nNumber or name [2] "
+        ),
         "{asked}"
     );
-    assert_eq!(out, "Not now: claude on pts/3 keeps the VM awake. Nothing was changed.\n");
+    assert_eq!(out, "Not now: claude on pts/3 keeps the devbox awake. Nothing was changed.\n");
     assert!(read.lock().unwrap().is_empty());
     assert!(system.text("/etc/devbox/sleep-request.json").is_none());
 
@@ -150,9 +151,9 @@ fn an_agent_at_work_is_asked_about_and_not_now_changes_nothing() {
     );
 }
 
-/// 6O of QA pass 6 (7.8): `moi devbox sleep --yes` during Claude's turn printed only "asleep at
-/// 21:51". `--yes` answers the question, it does not take away what the question said: what is
-/// frozen mid-turn is named, and that it goes on after the wake.
+/// `sleep --yes` during an agent's turn never prints only "asleep at …". `--yes` answers the
+/// question, it does not take away what the question said: what is frozen mid-turn is named,
+/// and that it goes on after the wake.
 #[test]
 fn sleep_with_yes_names_what_it_freezes_mid_turn() {
     let system = set_up();
@@ -162,11 +163,11 @@ fn sleep_with_yes_names_what_it_freezes_mid_turn() {
     assert_eq!((code, asked.as_str()), (0, ""), "{out}");
     assert_eq!(
         out,
-        "  claude on pts/1, at work: its turn waits and goes on after the wake\n  sleep on pts/5: it is frozen with the VM and goes on after the wake\n✓ asleep at 14:13 UTC; it wakes when you open the editor or a terminal, never by itself\n"
+        "  claude on pts/1, at work: its turn waits and goes on after the wake\n  sleep on pts/5: it is frozen with the devbox and goes on after the wake\n✓ asleep at 14:13 UTC; it wakes when you open the editor or a terminal, never by itself\n"
     );
 }
 
-/// Agents that wait for their owner are listed and do not stop a sleep: nothing is asked.
+/// Agents that wait for their user are listed and do not stop a sleep: nothing is asked.
 #[test]
 fn only_waiting_agents_sleep_without_a_question() {
     let system = set_up();
@@ -189,9 +190,9 @@ fn only_waiting_agents_sleep_without_a_question() {
     );
 }
 
-/// Seen on a real server: right after Ctrl-C on `sleep 900` and closing its terminal, `sleep
-/// --if-idle` refused five times, naming `sleep on pts/0` from the gateway's last check, a minute
-/// old. It acts on what runs now.
+/// Right after Ctrl-C on `sleep 900` and closing its terminal, the gateway's last check, up to
+/// a minute old, still names `sleep on pts/0`: `sleep --if-idle` must not refuse on it. It acts
+/// on what runs now.
 #[test]
 fn sleep_asks_what_runs_now_not_what_ran_at_the_last_check() {
     let system = set_up();
@@ -210,17 +211,16 @@ fn sleep_asks_what_runs_now_not_what_ran_at_the_last_check() {
     );
 }
 
-/// 4AD of QA pass 4: the command read the gateway's public status, which has no answer to the
-/// request, waited, and took an idle sleep that began 16 minutes later for its own ("asleep",
-/// exit 0). Only this request's answer counts: a stop Incus reports, or one of the gateway's own
-/// that is not the owner's, is not it.
+/// The gateway's public status has no answer to the request, and an idle sleep that begins
+/// minutes later is not the command's own ("asleep", exit 0). Only this request's answer counts:
+/// a stop Incus reports, or one of the gateway's own that is not the user's, is not it.
 #[test]
 fn a_sleep_that_is_not_this_requests_is_never_taken_for_its_answer() {
     let system = set_up();
     system.program("curl", |command| {
         let url = command.args.last().map_or("", String::as_str);
         url.contains("/__devbox/status").then(|| {
-            // The gateway went to sleep by itself, idle: its stop is not the owner's.
+            // The gateway went to sleep by itself, idle: its stop is not the user's.
             let status = json!({"v": 1, "phase": "idle", "vm": "stopped", "state": "asleep",
                 "lastStop": {"at": (NOW + 600) * 1000, "reason": "idle 5m", "mode": "stateful", "ms": 4000},
                 "sleepAsked": {"at": 1, "state": "asleep"}});
@@ -275,7 +275,7 @@ fn a_gateway_that_does_not_answer_on_this_host_is_said_with_its_address() {
     let error =
         commands::sleep(&front, SleepAsked { if_idle: true, yes: false }, &mut out).unwrap_err();
     let said = format!("{error}");
-    assert!(said.contains("the gateway on this host does not answer at 172.18.0.1:8080: curl: (7) Failed to connect"), "{said}");
+    assert!(said.contains("the gateway on this server does not answer at 172.18.0.1:8080: curl: (7) Failed to connect"), "{said}");
     assert!(system.text("/etc/devbox/sleep-request.json").is_none(), "asked for a sleep anyway");
 }
 
@@ -288,7 +288,7 @@ fn if_idle_stops_for_a_dev_server() {
     assert_eq!((code, asked.as_str()), (commands::EXIT_NOT_ASLEEP, ""));
     assert_eq!(
         out,
-        "Not asleep: this keeps the VM awake, and --if-idle sleeps only when nothing does.\n  node vite on pts/4\n"
+        "Not asleep: this keeps the devbox awake, and --if-idle sleeps only when nothing does.\n  node vite on pts/4\n"
     );
     assert!(read.lock().unwrap().is_empty());
 
@@ -308,7 +308,7 @@ fn a_sleep_that_cannot_be_is_said_with_why_and_changes_nothing() {
     assert_eq!(code, commands::EXIT_NOT_ASLEEP);
     assert_eq!(
         out,
-        "✗ The VM cannot sleep now: saving its memory needs 5.0 GiB and the storage pool default has 2.0 GiB free. Nothing was changed; `devbox status` shows the pool.\n"
+        "✗ The devbox cannot sleep now: saving its memory needs 5.0 GiB and the storage pool default has 2.0 GiB free. Nothing was changed; `devbox status` shows the pool.\n"
     );
     assert!(read.lock().unwrap().is_empty());
 
@@ -316,7 +316,7 @@ fn a_sleep_that_cannot_be_is_said_with_why_and_changes_nothing() {
     gateway(&system, idle_with(&[], &json!([])), Some("a wake is under way"));
     let (code, out, _) = sleep(&system, SleepAsked::default(), "");
     assert_eq!(code, commands::EXIT_NOT_ASLEEP);
-    assert_eq!(out, "✗ The VM did not go to sleep: a wake is under way.\n");
+    assert_eq!(out, "✗ The devbox did not go to sleep: a wake is under way.\n");
 }
 
 fn devbox(system: &FakeSystem, args: &[&str]) -> (ExitCode, String, String) {
@@ -331,13 +331,14 @@ fn devbox(system: &FakeSystem, args: &[&str]) -> (ExitCode, String, String) {
 }
 
 /// `status --why` begins with what keeps the VM awake now, then what the gateway decided in the
-/// last day, newest first and in local time (QA pass 3 read last night's with `| head`), read from the file the gateway writes: its shape is the shared fixture,
-/// which the gateway's tests hold too. (On a real server `--why` read another shape, and said the
-/// gateway had decided nothing in a day it had decided all day.)
+/// last day, newest first and in local time (so that `| head` shows the latest), read from the
+/// file the gateway writes: its shape is the shared fixture, which the gateway's tests hold too.
+/// (Reading another shape, `--why` would say the gateway had decided nothing in a day it had
+/// decided all day.)
 #[test]
 fn status_why_says_what_keeps_the_vm_awake_now_and_the_days_decisions() {
     let system = set_up();
-    let agents = json!([{"name": "claude", "terminal": "pts/0", "state": "working", "keepsAwake": true, "why": "its terminal printed 3.1 KB in the last 2 min"}]);
+    let agents = json!([{"name": "claude", "terminal": "pts/0", "state": "working", "keepsAwake": true, "why": "its terminal printed 3.1 KB in the last 2m"}]);
     let _read = gateway(&system, idle_with(&["claude on pts/0"], &agents), None);
     // The fixture's decisions are of 1 790 000 000 to 1 790 000 915 s: the clock is just after.
     system.set_now(UNIX_EPOCH + Duration::from_secs(NOW + 1000));
@@ -349,12 +350,12 @@ fn status_why_says_what_keeps_the_vm_awake_now_and_the_days_decisions() {
     assert_eq!((code, err.as_str()), (ExitCode::SUCCESS, ""));
     assert_eq!(
         out,
-        "Now: awake, running: claude on pts/0 (its terminal printed 3.1 KB in the last 2 min); it sleeps 15 min after that stops\n\n\
+        "Now: awake, running: claude on pts/0 (its terminal printed 3.1 KB in the last 2m); it sleeps 15m after that stops\n\n\
          What the gateway decided about sleep and waking, newest first:\n\
-         \x20 14:28 UTC  sleep      idle for 5m0s: going to sleep\n\
-         \x20 14:23 UTC  check      nothing keeps the VM awake\n\
-         \x20 14:13 UTC  check      keeps the VM awake: claude on pts/0 (claude: its terminal printed 3.1 KB in the last 2 min) — found 40 times, until 14:23 UTC\n\
-         \x20 14:13 UTC  started    the gateway started and found the VM awake\n"
+         \x20 14:28 UTC  sleep       idle for 5m0s: going to sleep\n\
+         \x20 14:23 UTC  looked      nothing keeps the devbox awake\n\
+         \x20 14:13 UTC  looked      keeps the devbox awake: claude on pts/0 (claude: its terminal printed 3.1 KB in the last 2m) — found 40 times, until 14:23 UTC\n\
+         \x20 14:13 UTC  started     the gateway started and found the devbox awake\n"
     );
     let (_, json, _) = devbox(&system, &["status", "--why", "--json"]);
     let json: Value = serde_json::from_str(&json).unwrap();
@@ -376,7 +377,7 @@ fn status_counts_the_days_sleeps_and_what_they_wrote() {
     let system = set_up();
     let _read = gateway(&system, idle_with(&[], &json!([])), None);
     let slept: Vec<Value> = (0..30_u64)
-        .map(|n| json!({"at": (NOW - 3000 - n * 600) * 1000, "kind": "slept", "text": "asleep (stateful): idle 5m"}))
+        .map(|n| json!({"at": (NOW - 3000 - n * 600) * 1000, "kind": "slept", "text": "asleep (memory saved): idle 5m"}))
         .rev()
         .collect();
     system.put("/var/lib/devbox/gateway/decisions.json", serde_json::to_string(&slept).unwrap());
@@ -416,8 +417,8 @@ fn status_why_shows_the_latest_and_all_of_them_with_all() {
 }
 
 /// While a sleep is under way, `status` and `awake` say so, with its step and how long it has
-/// taken, never a countdown that has run out (4AA of QA pass 4: the VM was saving its memory, and
-/// `status` said it "sleeps in 0 min"). Past the estimate it says a few more seconds.
+/// taken, never a countdown that has run out ("sleeps in 0m" while the VM saves its memory).
+/// Past the estimate it says a few more seconds.
 #[test]
 fn a_sleep_under_way_is_said_with_its_step_by_status_and_awake() {
     let system = set_up();
@@ -472,9 +473,9 @@ fn a_sleep_under_way_is_said_with_its_step_by_status_and_awake() {
     );
 }
 
-/// 5AQ of QA pass 5: the warning is a state that `status` and `status --why` say, with its seconds
-/// left; the save says that it cannot be stopped and, once the owner asked, that the VM wakes as
-/// soon as it ends; and a warning that was cancelled says what kept it awake, for ten minutes.
+/// The warning is a state that `status` and `status --why` say, with its seconds left; the save
+/// says that it cannot be stopped and, once the user has asked for it, that the VM wakes as soon
+/// as it ends; and a warning that was cancelled says what kept it awake, for ten minutes.
 #[test]
 fn the_warning_the_save_and_kept_awake_are_said_by_status_and_why() {
     let system = set_up();
@@ -528,21 +529,28 @@ fn the_warning_the_save_and_kept_awake_are_said_by_status_and_why() {
     *said.lock().unwrap() = json!({"lifecycle": "last look", "phase": "stopping", "sleeping": {"step": "looking", "stepBegan": now - 1_000}});
     both("going to sleep now: a last look at what runs; anything you do calls it off");
 
+    // The user's own sleep is not called off by typing: they typed `devbox sleep`.
+    *said.lock().unwrap() = json!({"lifecycle": "maintenance", "phase": "maintaining",
+        "sleeping": {"step": "maintenance", "by": "you", "stepBegan": now - 12_000}});
+    both(
+        "going to sleep now: its maintenance first, 12s so far; you asked for this sleep, so typing does not call it off: a new terminal or the page's Wake button does",
+    );
+
     // Kept awake nine minutes ago is still said; eleven minutes ago is not.
     for (ago, shown) in [(9, true), (11, false)] {
         *said.lock().unwrap() = json!({"lifecycle": "counting down",
-            "keptAwake": {"at": now - ago * 60_000, "why": "typing in a terminal of the VM (laptop)", "text": "devbox was kept awake: typing in a terminal of the VM (laptop)"}});
+            "keptAwake": {"at": now - ago * 60_000, "why": "typing in a terminal of the devbox (laptop)", "text": "devbox was kept awake: typing in a terminal of the devbox (laptop)"}});
         let status = run(&["devbox", "status"]);
         let kept = status.contains("(kept awake at ")
-            && status.contains(": typing in a terminal of the VM (laptop))");
+            && status.contains(": typing in a terminal of the devbox (laptop))");
         assert_eq!(kept, shown, "{ago} min ago:\n{status}");
         let why = run(&["devbox", "status", "--why"]);
         assert_eq!(why.lines().next().unwrap().contains("(kept awake at "), shown, "{why}");
     }
 }
 
-/// 6R of QA pass 6: `status` said "(kept awake at 19:14 EST: )", the reason empty, while the
-/// history had it: the status the command was given was the public one, whose `why` is empty. The
+/// The gateway's public status has an empty `why`, and a command given that one would say
+/// "(kept awake at 19:14 EST: )", the reason empty, while the history has it. The
 /// line never ends in ": )": it says what the gateway says kept it awake, in the gateway's own
 /// words, the same in `status`, its `awake.text`, `status --why` and the history, for each kind.
 #[test]
@@ -570,14 +578,14 @@ fn kept_awake_says_what_kept_it_awake_in_the_same_words_everywhere() {
     let at = devbox_core::zone::Zone::load(&system).clock(i64::try_from(NOW).unwrap() - 60);
     // Each kind of kept-awake, as the gateway words it.
     for why in [
-        "typing in a terminal of the VM (laptop)",
+        "typing in a terminal of the devbox (laptop)",
         "typing in a Rex terminal (pts/3)",
         "typing in a terminal of the editor (pts/5)",
         "a key or a click on the editor page",
         "a terminal opened (laptop)",
-        "in the VM: claude on pts/1",
+        "in the devbox: claude on pts/1",
         "editor: GET /",
-        "you came back: typing in a terminal of the VM (laptop)",
+        "you came back: typing in a terminal of the devbox (laptop)",
     ] {
         *said.lock().unwrap() = json!({"at": now - 60_000, "why": why, "text": format!("devbox was kept awake: {why}")});
         system.put(
@@ -588,7 +596,7 @@ fn kept_awake_says_what_kept_it_awake_in_the_same_words_everywhere() {
             devbox_core::zone::Zone::load(&system).clock(i64::try_from(NOW).unwrap() + 240);
         let kept = format!("(kept awake at {at}: {why})");
         let golden = format!(
-            "nothing: it sleeps at {sleeps} (in 4 min), unless you type, an agent works or a program runs {kept}"
+            "nothing: it sleeps at {sleeps} (in 4m), unless you type, an agent works or a program runs {kept}"
         );
         let json: Value = serde_json::from_str(&run(&["devbox", "status", "--json"])).unwrap();
         assert_eq!(json["awake"]["text"], golden.as_str(), "{why}");
@@ -620,7 +628,7 @@ fn kept_awake_says_what_kept_it_awake_in_the_same_words_everywhere() {
     }
 }
 
-/// 6T of QA pass 6: under moi, the live line of a refused sleep named `devbox status --why`: what
+/// Under moi, the live line of a refused sleep must not name `devbox status --why`: what
 /// the live region is given is not written through the writer that retypes commands. Every text
 /// a live line of `commands` is given, when it is made elsewhere, goes through `live`, which
 /// retypes it; and the refusal names the embedder's command.
@@ -653,9 +661,9 @@ fn every_live_line_of_a_host_command_names_the_command_as_typed() {
     assert_eq!(
         commands::live(
             &front,
-            "the gateway did not say why to this host: `devbox status --why` on the server says"
+            "the gateway did not say why to this server: `devbox status --why` on the server says"
         ),
-        "the gateway did not say why to this host: `moi devbox status --why` on the server says"
+        "the gateway did not say why to this server: `moi devbox status --why` on the server says"
     );
 
     // And a refusal the gateway gives this host its reason for is said with the reason.
@@ -667,7 +675,7 @@ fn every_live_line_of_a_host_command_names_the_command_as_typed() {
     );
     let (code, out, _) = sleep(&system, SleepAsked { if_idle: true, yes: false }, "");
     assert_eq!(code, commands::EXIT_NOT_ASLEEP, "{out}");
-    assert!(out.contains("✗ The VM did not go to sleep: running: sleep on pts/5.\n"), "{out}");
+    assert!(out.contains("✗ The devbox did not go to sleep: running: sleep on pts/5.\n"), "{out}");
 }
 
 /// A terminal nobody is at: a pipe, or `</dev/null`.
@@ -695,7 +703,7 @@ fn gateway_says(system: &FakeSystem, idle: Value, says: Value) -> Arc<Mutex<Vec<
             if !url.contains("/__devbox/status") {
                 return None;
             }
-            let mut status = json!({"v": 1, "version": "2.32.0", "phase": "idle", "vm": "running", "state": "awake", "idle": idle});
+            let mut status = json!({"v": 1, "version": "1.2.0", "phase": "idle", "vm": "running", "state": "awake", "idle": idle});
             if let (Some(request), false) = (read.lock().unwrap().last(), says.is_null()) {
                 let mut asked = says.clone();
                 asked["at"] = request["at"].clone();
@@ -724,9 +732,10 @@ fn took(system: &FakeSystem) -> u64 {
     system.monotonic().as_secs() - NOW
 }
 
-/// 5AU: `moi devbox sleep --if-idle` waited 14 minutes for a refusal the gateway had made, because
-/// the status it was given (the gateway's public one) left the answer out. The public status now
-/// keeps the answer's state without its why, and the refusal is printed within the deadline.
+/// `moi devbox sleep --if-idle` is given the gateway's public status. A status that left the
+/// answer out would have the command wait minutes for a refusal the gateway had made: the public
+/// status keeps the answer's state without its why, and the refusal is printed within the
+/// deadline.
 #[test]
 fn a_refusal_for_if_idle_reaches_the_command_within_its_deadline() {
     let system = set_up();
@@ -735,7 +744,7 @@ fn a_refusal_for_if_idle_reaches_the_command_within_its_deadline() {
     let started = took(&system);
     let (code, out, _) = sleep(&system, SleepAsked { if_idle: true, yes: false }, "");
     assert_eq!(code, commands::EXIT_NOT_ASLEEP, "{out}");
-    assert!(out.contains("✗ The VM did not go to sleep: the gateway did not say why to this host: `devbox status --why` on the server says."), "{out}");
+    assert!(out.contains("✗ The devbox did not go to sleep: the gateway did not say why to this server: `devbox status --why` on the server says."), "{out}");
     assert!(
         took(&system) - started <= devbox_core::setup::sleep::TAKEN_WITHIN_SECS,
         "took {}s",
@@ -743,7 +752,7 @@ fn a_refusal_for_if_idle_reaches_the_command_within_its_deadline() {
     );
 }
 
-/// 5AU: an answer in a form the command does not read fails at once, naming both versions.
+/// An answer in a form the command does not read fails at once, naming both versions.
 #[test]
 fn an_answer_in_an_unknown_form_fails_at_once_with_both_versions() {
     let system = set_up();
@@ -756,7 +765,7 @@ fn an_answer_in_an_unknown_form_fails_at_once_with_both_versions() {
     let error = format!("{error}");
     assert!(
         error.contains(&format!(
-            "the gateway answered \"postponed\", which this command does not read: the gateway is devbox 2.32.0, this moi carries devbox {}: update moi",
+            "the gateway answered \"postponed\", which this command does not read: the gateway is devbox 1.2.0, this moi carries devbox {}: update moi",
             devbox_core::CORE_VERSION
         )),
         "{error}"
@@ -764,7 +773,7 @@ fn an_answer_in_an_unknown_form_fails_at_once_with_both_versions() {
     assert!(took(&system) - started <= 2, "not at once: {}s", took(&system) - started);
 }
 
-/// 5AU: a gateway that never takes the request (an older one, or one that cannot read the file)
+/// A gateway that never takes the request (another version's, or one that cannot read the file)
 /// is said at the deadline, in seconds, with both versions.
 #[test]
 fn no_answer_at_all_fails_at_the_deadline() {
@@ -776,12 +785,12 @@ fn no_answer_at_all_fails_at_the_deadline() {
     let error =
         commands::sleep(&front, SleepAsked { if_idle: true, yes: false }, &mut out).unwrap_err();
     let error = format!("{error}");
-    assert!(error.contains("the gateway did not take the request in 15 s, and the VM was not put to sleep. the gateway is devbox 2.32.0"), "{error}");
+    assert!(error.contains("the gateway did not take the request in 15 s, and the devbox was not put to sleep. the gateway is devbox 1.2.0"), "{error}");
     assert_eq!(took(&system) - started, devbox_core::setup::sleep::TAKEN_WITHIN_SECS);
     assert_eq!(read.lock().unwrap().len(), 1);
 }
 
-/// 5AU: without a terminal, a sleep that would need a yes is refused at once, saying why; and
+/// Without a terminal, a sleep that would need a yes is refused at once, saying why; and
 /// one whose look found nothing is asked for only if nothing runs, so that what began since is
 /// refused by the gateway, by name, never slept on.
 #[test]
@@ -798,7 +807,7 @@ fn without_a_terminal_a_sleep_that_needs_a_yes_is_refused_at_once() {
     let done = commands::sleep(&front, SleepAsked::default(), &mut out).unwrap();
     let out = String::from_utf8(out).unwrap();
     assert_eq!(done.code, commands::EXIT_NOT_ASLEEP, "{out}");
-    assert!(out.contains("Not asleep: sleep on pts/0 keeps the VM awake, and without a terminal nobody can say to sleep anyway (`--yes` does). Nothing was changed."), "{out}");
+    assert!(out.contains("Not asleep: sleep on pts/0 keeps the devbox awake, and without a terminal nobody can say to sleep anyway (`--yes` does). Nothing was changed."), "{out}");
     assert!(read.lock().unwrap().is_empty(), "nothing is asked for");
     assert!(took(&system) - started <= 1);
 
@@ -813,7 +822,7 @@ fn without_a_terminal_a_sleep_that_needs_a_yes_is_refused_at_once() {
     let done = commands::sleep(&front, SleepAsked::default(), &mut out).unwrap();
     let out = String::from_utf8(out).unwrap();
     assert_eq!(done.code, commands::EXIT_NOT_ASLEEP, "{out}");
-    assert!(out.contains("✗ The VM did not go to sleep: running: sleep on pts/0."), "{out}");
+    assert!(out.contains("✗ The devbox did not go to sleep: running: sleep on pts/0."), "{out}");
     let request = read.lock().unwrap()[0].clone();
     assert_eq!(
         (request["if_idle"].clone(), request["force"].clone()),

@@ -87,7 +87,7 @@ func TestTheSharedOutputOfDevboxIsReadAsTheVMWritesIt(t *testing.T) {
 	}
 	line, _ := gateway.ParseWakeLine([]byte(`{"detail":"2 new commits","name":"api","status":"updated","type":"repo","v":1}`))
 	if line.Name != "api" || line.Status != "updated" || line.Detail != "2 new commits" {
-		t.Errorf("repo line: %+v", line)
+		t.Errorf("repository line: %+v", line)
 	}
 }
 
@@ -110,7 +110,7 @@ func TestAnAgentRunningInTheVMKeepsItAwake(t *testing.T) {
 	h.devbox("busy", func() (string, uint32) { return readContract(h.t, "busy.idle.json"), 0 })
 	eventually(t, "a check that finds nothing", func() bool { return len(h.status().Idle.VMBusy) == 0 })
 	h.clock.Advance(14 * time.Minute)
-	never(t, "sleeping before the VM was idle for sleep.idle", h.asleep)
+	never(t, "sleeping before the devbox was idle for sleep.idle", h.asleep)
 	h.clock.Advance(time.Minute)
 	if reason := h.stopRecorded().Reason; reason != "idle 15m" {
 		t.Errorf("reason: %s", reason)
@@ -165,13 +165,13 @@ func (h *harness) checked(r *runs) {
 	eventually(h.t, "two more checks", func() bool { return count() >= before+2 })
 }
 
-// The VM of the owner ran out of memory under a test run for half a minute (2026-12-08). One
-// check got no answer, the gateway took that for idle, and put the VM to sleep under the agent.
+// A VM out of memory under a test run may not answer a check for half a minute. No answer is
+// never taken for idle: that would put the VM to sleep under the agent.
 func TestAVMThatDoesNotAnswerStaysAwake(t *testing.T) {
 	h := start(t, withFakeClock(), withConfig("[sleep]\nidle = \"15m\"\nmin_up = \"0s\""))
 	r := h.runs(readContract(t, "busy.busy.json"))
 	h.awake()
-	h.advance(157 * time.Minute) // the owner is away; the agent works
+	h.advance(157 * time.Minute) // the user is away; the agent works
 	h.checked(r)
 
 	for _, silence := range []struct {
@@ -184,7 +184,7 @@ func TestAVMThatDoesNotAnswerStaysAwake(t *testing.T) {
 		never(t, "sleeping without an answer", h.asleep)
 	}
 	if idle := h.status().Idle; idle.IdleMs != 0 || idle.VMIdleMs != nil || idle.CheckFailedMs < int((3*time.Hour).Milliseconds()) {
-		t.Errorf("idle while the VM does not answer: %+v", idle)
+		t.Errorf("idle while the devbox does not answer: %+v", idle)
 	}
 	want := "VM does not say whether anything runs, so it stays awake: devbox busy: version 2 is not supported"
 	if problems := h.health().Problems; !slices.Contains(problems, want) {
@@ -218,7 +218,7 @@ func TestWhatBeginsDuringTheMaintenanceCallsTheSleepOff(t *testing.T) {
 		code     uint32
 	}{
 		"an agent":  {readContract(t, "busy.busy.json"), `why="running: claude on pts/3"`, 0},
-		"no answer": {"", `why="the VM does not say whether anything runs"`, 1},
+		"no answer": {"", `why="the devbox does not say whether anything runs"`, 1},
 	} {
 		t.Run(name, func(t *testing.T) {
 			h := start(t, withFakeClock(), withConfig("[sleep]\nidle = \"15m\"\nmin_up = \"0s\""))
@@ -291,7 +291,7 @@ func TestThePhoneHearsThatLeftoversKeepTheVMAwake(t *testing.T) {
 	pass(time.Minute)
 	eventually(t, "the alert", func() bool { return len(still()) == 1 })
 	want := "POST /" + ntfyTopic + " | Authorization: Bearer FAKE-ntfy-token | Title: devbox is still awake: 2 programs are running | Priority: 3 | Tags: bulb | Click: https://" + codeHost + "/__devbox/awake | " +
-		"node vite (~/code/feed), running for 2 h 5 min\npostgres (~/code/feed), running for 2 h 5 min\nTap to stop."
+		"node vite (~/code/feed), running for 2h 05m\npostgres (~/code/feed), running for 2h 05m\nTap to stop."
 	if got := still()[0]; got != want {
 		t.Errorf("alert:\n got %s\nwant %s", got, want)
 	}
@@ -308,7 +308,7 @@ func TestThePhoneHearsThatLeftoversKeepTheVMAwake(t *testing.T) {
 	r.set(busyWith(kept, agent(7300)), 0)
 	pass(2 * time.Hour)
 	eventually(t, "the alert about the waiting agent", func() bool { return len(still()) == 3 })
-	if got := still()[2]; !strings.Contains(got, "1 program is running") || !strings.Contains(got, "claude (~/code/feed), waiting for you for 2 h 1 min\n") || strings.Contains(got, "vite") {
+	if got := still()[2]; !strings.Contains(got, "1 program is running") || !strings.Contains(got, "claude (~/code/feed), waiting for you for 2h 01m\n") || strings.Contains(got, "vite") {
 		t.Errorf("alert: %s", got)
 	}
 	// Turned off in the dotfiles.
@@ -365,8 +365,8 @@ func TestTheAwakePageStopsAndKeepsPrograms(t *testing.T) {
 	in := cookie(h.login())
 	shown := h.get(codeHost, path, in)
 	for _, want := range []string{
-		"<h1>3 programs keep devbox awake</h1>", "Terminal 2", "node &lt;vite&gt;", "~/code/feed · 2 h 5 min · 420 MB",
-		"Agent, quiet for 2 h 1 min", "An agent in this terminal may be using it. No alerts about it", "Alert me again",
+		"<h1>3 programs keep devbox awake</h1>", "Terminal 2", "node &lt;vite&gt;", "~/code/feed · 2h 05m · 420 MB",
+		"Agent, quiet for 2h 01m", "An agent in this terminal may be using it. No alerts about it", "Alert me again",
 		"Stop everything except agents", "devbox sleeps 15 minutes after the last of these ends",
 	} {
 		if !strings.Contains(shown.body, want) {
@@ -392,7 +392,7 @@ func TestTheAwakePageStopsAndKeepsPrograms(t *testing.T) {
 	noFollow("action=leftovers", in)
 	want := []string{"stop 1-10", "stop 2-20", "keep 1-10", "keep 3-30 --undo", "stop --leftovers"}
 	if got := asked(); !slices.Equal(got, want) {
-		t.Errorf("asked of the VM:\n got %q\nwant %q", got, want)
+		t.Errorf("asked of the devbox:\n got %q\nwant %q", got, want)
 	}
 
 	// Nothing but an id gets into the VM's command line, and nothing from another site does.
@@ -405,26 +405,26 @@ func TestTheAwakePageStopsAndKeepsPrograms(t *testing.T) {
 		t.Errorf("from another site: HTTP %d", resp.code)
 	}
 	if got := asked(); len(got) != len(want) {
-		t.Errorf("asked of the VM: %q", got[len(want):])
+		t.Errorf("asked of the devbox: %q", got[len(want):])
 	}
 
 	r.set(readContract(t, "busy.idle.json"), 0)
 	h.checked(r)
-	if body := h.get(codeHost, path, in).body; !strings.Contains(body, "Nothing is running. devbox sleeps in 15 min if it stays that way.") {
+	if body := h.get(codeHost, path, in).body; !strings.Contains(body, "Nothing is running. devbox sleeps in 15m if it stays that way.") {
 		t.Errorf("idle:\n%s", body)
 	}
 	r.set("", 1)
-	if body := h.get(codeHost, path, in).body; !strings.Contains(body, "The VM does not say what runs, so it stays awake") {
+	if body := h.get(codeHost, path, in).body; !strings.Contains(body, "The devbox does not say what runs, so it stays awake") {
 		t.Errorf("no answer:\n%s", body)
 	}
 	// Asleep: it says so, and wakes nothing.
 	<-h.gw.Sleep("requested", false)
 	h.clock.Advance(2 * time.Hour)
-	if body := h.get(codeHost, path, in).body; !strings.Contains(body, "devbox fell asleep 2 h ago (requested)") {
+	if body := h.get(codeHost, path, in).body; !strings.Contains(body, "devbox fell asleep 2h ago (requested)") {
 		t.Errorf("asleep:\n%s", body)
 	}
 	if !h.asleep() {
-		t.Error("looking at the page woke the VM")
+		t.Error("looking at the page woke the devbox")
 	}
 }
 
@@ -438,13 +438,13 @@ func TestMaintenanceRunsBeforeAnIdleSleepAndNotBeforeOneAskedFor(t *testing.T) {
 	h.stopRecorded()
 	commands := h.vm.Commands()
 	if !slices.Contains(commands, "devbox maintain --json") {
-		t.Fatalf("commands in the VM: %v", commands)
+		t.Fatalf("commands in the devbox: %v", commands)
 	}
 	if health := h.health(); health.Status != gateway.HealthOK {
 		t.Errorf("health after a maintenance that went well: %+v", health)
 	}
 
-	// A sleep the owner asks for is for now: no maintenance.
+	// A sleep the user asks for is for now: no maintenance.
 	h.vm.mu.Lock()
 	h.vm.commands = nil
 	h.vm.mu.Unlock()
@@ -470,11 +470,11 @@ func TestAMaintenanceThatPutSomethingBackIsAHealthProblem(t *testing.T) {
 	})
 }
 
-// 5AQ of QA pass 5 (the owner's decision): before its memory is saved, a sleep is called off at
-// once by the owner, the maintenance included. It used to wait for the maintenance, minutes of
-// "Finishing maintenance…" for someone who wanted the editor. The maintenance itself is never
-// interrupted: it goes on in the VM to its end, and the VM is never stopped.
-func TestTheOwnerArrivingDuringMaintenanceCallsTheSleepOffAtOnceAndNeverInterruptsIt(t *testing.T) {
+// Before its memory is saved, a sleep is called off at once by the user, the maintenance
+// included: nobody who wants the editor waits minutes for the maintenance to finish. The
+// maintenance itself is never interrupted: it goes on in the VM to its end, and the VM is never
+// stopped.
+func TestTheUserArrivingDuringMaintenanceCallsTheSleepOffAtOnceAndNeverInterruptsIt(t *testing.T) {
 	h := start(t, withConfig("[sleep]\nidle = \"1h\"\nmin_up = \"0s\""))
 	release := make(chan struct{})
 	started := make(chan struct{})
@@ -501,7 +501,7 @@ func TestTheOwnerArrivingDuringMaintenanceCallsTheSleepOffAtOnceAndNeverInterrup
 	}
 	status := h.status()
 	if status.Phase != gateway.PhaseIdle || status.State != gateway.StateAwake || status.Sleeping != nil || status.Lifecycle != gateway.LifeCountdown {
-		t.Errorf("after the owner arrived: phase %s, state %s, lifecycle %s, sleeping %+v", status.Phase, status.State, status.Lifecycle, status.Sleeping)
+		t.Errorf("after the user arrived: phase %s, state %s, lifecycle %s, sleeping %+v", status.Phase, status.State, status.Lifecycle, status.Sleeping)
 	}
 	if !hasDecision(h.decisions(), gateway.DecisionCalledOff, "sleep called off: a wake was asked for: a test") {
 		t.Errorf("the history: %+v", h.decisions())
@@ -639,11 +639,10 @@ func (h *harness) rexApp() {
 // is held at a sleeping devbox.
 const heldFor = 700 * time.Millisecond
 
-// 4AC of QA pass 4 (the owner's decision, 2026-12-15): no wake is ever pushed. The Rex app on
-// a computer reconnects after every sleep, so the offer, "Waking devbox", "devbox is ready" and
-// "devbox didn't wake" were all about it, every time. A held reconnect stays held without a
+// No wake is ever pushed. The Rex app on a computer reconnects after every sleep, so a push
+// about a wake would be about that computer, every time. A held reconnect stays held without a
 // push, a terminal's Enter still wakes the devbox, and a failed wake is still said where the
-// owner is: on the editor's page and in the terminal.
+// user is: on the editor's page and in the terminal.
 func TestNoWakeIsEverPushedToThePhone(t *testing.T) {
 	t.Run("a wake the Rex app rides along on", func(t *testing.T) {
 		n := newNtfy(t)
@@ -689,7 +688,7 @@ func TestNoWakeIsEverPushedToThePhone(t *testing.T) {
 				}(h.mustSSH(signer))
 			}
 			eventually(t, "the held decision", func() bool {
-				return hasDecision(h.decisions(), gateway.DecisionHeld, "a reconnect from ")
+				return hasDecision(h.decisions(), gateway.DecisionHeld, " tried to reconnect: it stays asleep")
 			})
 			never(t, "a push, or a wake nobody asked for", func() bool {
 				return len(n.got()) > 0 || h.status().Wake != nil
@@ -698,9 +697,9 @@ func TestNoWakeIsEverPushedToThePhone(t *testing.T) {
 	}
 }
 
-// The addendum to 4AC (the owner, 2026-12-15 21:31): taking the wake pushes out changes nothing
-// of what keeps the VM awake. A program in a Rex terminal and an agent at work keep it awake as
-// before, for hours, with no push about it; once both end, it sleeps after its idle period.
+// That no wake is pushed changes nothing of what keeps the VM awake. A program in a Rex terminal
+// and an agent at work keep it awake, for hours, with no push about it; once both end, it sleeps
+// after its idle period.
 func TestAProgramInARexTerminalAndAnAgentAtWorkStillKeepTheVMAwake(t *testing.T) {
 	n := newNtfy(t)
 	h := start(t, withFakeClock(), withNtfy(n), withConfig("[sleep]\nidle = \"15m\"\nmin_up = \"0s\""))
@@ -720,7 +719,7 @@ func TestAProgramInARexTerminalAndAnAgentAtWorkStillKeepTheVMAwake(t *testing.T)
 	}
 	r := h.runs(string(out) + "\n")
 	h.awake()
-	for range 8 { // two hours, the owner away
+	for range 8 { // two hours, the user away
 		h.checked(r)
 		h.advance(15 * time.Minute)
 		never(t, "a sleep while they work", h.asleep)
@@ -742,14 +741,6 @@ func TestAProgramInARexTerminalAndAnAgentAtWorkStillKeepTheVMAwake(t *testing.T)
 	h.advance(16 * time.Minute)
 	// No count of checks here: the sleep may begin at the first one, and a sleep asks nothing.
 	eventually(t, "the sleep once nothing runs", h.asleep)
-}
-
-// A gateway.toml that an older release wrote, with the wake pushes' setting, still loads.
-func TestAnOldGatewayTomlWithTheWakeSettingStillLoads(t *testing.T) {
-	h := start(t, stoppedVM(true), withConfig("[ntfy]\nwake = \"all\""))
-	if problems := h.health().Problems; len(problems) != 0 {
-		t.Errorf("problems: %v", problems)
-	}
 }
 
 func TestAPushThatFailsDelaysNothingAndKeepsTheTopicOutOfTheLog(t *testing.T) {
@@ -808,7 +799,7 @@ func TestEachMaintenanceThatRanIsReportedToTheUpdatesMonitor(t *testing.T) {
 		code         uint32
 		want         string
 	}{
-		{"went well", `{"ok":true,"ran":true,"rolled_back":[],"v":1}`, 0, "GET /api/push/FAKEpushtoken?status=up&msg=devbox%20maintain%3A%20the%20VM%20is%20up%20to%20date"},
+		{"went well", `{"ok":true,"ran":true,"rolled_back":[],"v":1}`, 0, "GET /api/push/FAKEpushtoken?status=up&msg=devbox%20maintain%3A%20the%20devbox%20is%20up%20to%20date"},
 		{"put something back", `{"ok":false,"ran":true,"rolled_back":["code-server"],"v":1}`, 1, "GET /api/push/FAKEpushtoken?status=down&msg=devbox%20maintain%3A%20put%20back%20code-server%20after%20a%20failed%20upgrade"},
 		{"failed", "", 255, "GET /api/push/FAKEpushtoken?status=down&msg=devbox%20maintain%3A%20failed%3A%20.local%2Fbin%2Fdevbox%20maintain%20--json%20exited%20with%20255"},
 	} {
@@ -842,13 +833,13 @@ func TestAMaintenanceThatWasNotDueIsNotReported(t *testing.T) {
 
 func TestWhatTheVMSaysOfItselfIsAHealthProblemWhileItRuns(t *testing.T) {
 	h := start(t)
-	const sync = "no sync has succeeded in 25 h while the VM was awake: example: fetch failed"
+	const sync = "no sync has succeeded in 25 h while the devbox was awake: example: fetch failed"
 	const clean = "session cleanup failed: terminal 01a26005: a directory could not be removed"
 	idle := readContract(t, "busy.idle.json")
 	withProblems := strings.Replace(idle, `"programs"`, `"problems":["`+sync+`","`+clean+`"],"programs"`, 1)
 	h.devbox("busy", func() (string, uint32) { return withProblems, 0 })
 	h.awake()
-	h.problems("the VM's own problems", sync, clean)
+	h.problems("the devbox's own problems", sync, clean)
 	// They are said again with every answer, and go with the answer that has none.
 	h.devbox("busy", func() (string, uint32) { return idle, 0 })
 	h.problems("an answer without problems")
@@ -900,16 +891,60 @@ func TestASleepAskedInTheVMBeginsWithinSecondsAndTheVMIsTold(t *testing.T) {
 		return strings.Contains(h.logs.String(), "decision: going to sleep: put to sleep by you")
 	})
 	if took := time.Since(at); took > 3*time.Second {
-		t.Errorf("from the request in the VM to the sleep took %s, want under 3 s", took)
+		t.Errorf("from the request in the devbox to the sleep took %s, want under 3 s", took)
 	}
-	eventually(t, "the VM to be told", func() bool { return strings.Contains(answer.String(), "The gateway began the sleep at") })
+	eventually(t, "the devbox to be told", func() bool { return strings.Contains(answer.String(), "The gateway began the sleep at") })
 	var told struct {
 		At    int64 `json:"at"`
 		Began bool  `json:"began"`
 	}
 	// The first answer; the VM is told again when its memory is being saved.
 	if err := json.NewDecoder(strings.NewReader(answer.String())).Decode(&told); err != nil || told.At != at.UnixMilli() || !told.Began {
-		t.Errorf("the answer to the VM: %s (%v)", answer.String(), err)
+		t.Errorf("the answer to the devbox: %s (%v)", answer.String(), err)
 	}
-	eventually(t, "the VM to be asleep", h.asleep)
+	eventually(t, "the devbox to be asleep", h.asleep)
+}
+
+// What GitHub said of its list is a result of the sync and no repository: it is shown, and not
+// counted, so the count reaches "2 of 2" only when both repositories are done.
+func TestASyncCountsItsRepositoriesAndNothingElse(t *testing.T) {
+	h := start(t, stoppedVM(true))
+	lines := []string{
+		`{"drift_ms":null,"fixed":false,"type":"clock","v":1}`,
+		`{"total":2,"type":"start","v":1}`,
+		`{"detail":"GitHub could not be asked; nothing was cloned","name":"github","status":"skipped","type":"repo","v":1}`,
+		`{"name":"fetching","type":"begin","v":1}`,
+		`{"name":"api","type":"begin","v":1}`,
+		`{"detail":"2 new commits","name":"api","status":"updated","type":"repo","v":1}`,
+		`{"name":"~/dotfiles","type":"begin","v":1}`,
+		`{"detail":"up to date on main","name":"~/dotfiles","status":"current","type":"repo","v":1}`,
+		`{"type":"done","v":1}`,
+		`{"ok":true,"took_ms":0,"type":"result","v":1}`,
+	}
+	h.devbox("wake", func() (string, uint32) { return strings.Join(lines, "\n") + "\n", 0 })
+	<-h.gw.RequestWake("test", "a test")
+	sync := h.wakeDone().Sync
+	if sync == nil || sync.State != "done" {
+		t.Fatalf("the sync did not end with the wake: %+v", sync)
+	}
+	if sync.Done != 2 || sync.Total != 2 || len(sync.Results) != 3 {
+		t.Errorf("the count is %d of %d with %d results, want 2 of 2 with 3", sync.Done, sync.Total, len(sync.Results))
+	}
+}
+
+// A problem that sleeping does not fix stays a health problem while the VM sleeps: its disk is as
+// full asleep as it was awake, and a monitor that went "up" at the sleep would say it was over.
+// What a wake puts right (a sync that did not run) goes with the sleep.
+func TestAFullDiskIsAHealthProblemWhileTheVMSleepsToo(t *testing.T) {
+	h := start(t, withFakeClock(), withConfig("[sleep]\nidle = \"15m\"\nmin_up = \"0s\""))
+	const disk = "VM's disk is 90% full: 5.8 GiB free of 58.0 GiB; `devbox clean` in the devbox shows what takes it"
+	const sync = "no sync has succeeded in 25 h while the devbox was awake: example: fetch failed"
+	idle := readContract(t, "busy.idle.json")
+	withProblems := strings.Replace(idle, `"programs"`, `"problems":["`+disk+`","`+sync+`"],"programs"`, 1)
+	h.devbox("busy", func() (string, uint32) { return withProblems, 0 })
+	h.awake()
+	h.problems("the devbox's own problems", disk, sync)
+	h.clock.Advance(16 * time.Minute)
+	h.stopRecorded()
+	h.problems("asleep, the disk is as full", disk)
 }

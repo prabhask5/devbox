@@ -20,8 +20,8 @@ import (
 	incusfake "github.com/prabhask5/devbox/tests/fakes/incus"
 )
 
-// The sleep's lifecycle, held to ARCHITECTURE.md § Sleep and wake (5AQ of QA pass 5, the owner's
-// decision): its table of states × events is read here, and each cell is one test. A cell reads
+// The sleep's lifecycle, held to ARCHITECTURE.md § Sleep and wake: its table of states × events is
+// read here, and each cell is one test. A cell reads
 //
 //	→ **state**[, then **state**]: prose with "texts in quotes"
 //
@@ -36,8 +36,8 @@ var (
 	lifeStates = []string{gateway.LifeAwake, gateway.LifeCountdown, gateway.LifeWarning, gateway.LifeMaintenance, gateway.LifeLastLook, gateway.LifeSaving, gateway.LifeAsleep, gateway.LifeWaking}
 	lifeEvents = []string{
 		"a click or a key on the page", "a manual `ssh devbox`", "Rex reconnecting", "typing in an open terminal",
-		"an agent starting or working", "a program starting", "`devbox sleep` in the VM", "`devbox sleep --yes` on the host",
-		"`devbox sleep --if-idle` on the host", "`devbox up` or `update`", "a host reboot", "the pool full", "the save failing",
+		"an agent starting or working", "a program starting", "`devbox sleep` in the devbox", "`devbox sleep --yes` on the server",
+		"`devbox sleep --if-idle` on the server", "`devbox up` or `update`", "a server reboot", "the pool full", "the save failing",
 	}
 )
 
@@ -126,6 +126,9 @@ type lifeRun struct {
 	// What Incus had been asked when the terminals were told of the save: nothing, if they heard
 	// it before they dropped.
 	stopsWhenTold atomic.Int32
+	// The notices that came as a warning (`--tell --warning`): the VM says a key typed in any
+	// terminal only while one holds.
+	warnings syncBuffer
 }
 
 func (r *lifeRun) release(gate string) {
@@ -267,7 +270,11 @@ func reach(t *testing.T, state, event string) *lifeRun {
 			if slices.Contains(args, "--sleeping") {
 				r.stopsWhenTold.Store(int32(len(h.incus.StateChanges())) + 1)
 			}
-			_, _ = io.Copy(&r.told, stdin)
+			text, _ := io.ReadAll(stdin)
+			_, _ = r.told.Write(text)
+			if slices.Contains(args, "--warning") {
+				_, _ = r.warnings.Write(text)
+			}
 			_, _ = io.WriteString(stdout, `{"told":1,"v":1}`+"\n")
 		case args[0] == "nudge" && slices.Contains(args, "--answer"):
 			_, _ = io.Copy(&r.told, stdin)
@@ -286,7 +293,7 @@ func reach(t *testing.T, state, event string) *lifeRun {
 		h.incus.SetDelays(1500*time.Millisecond, 0) // a wake long enough to be seen, and acted in
 		r.reached(gateway.LifeAsleep)
 		if state == gateway.LifeWaking {
-			reachedClock, release := h.logs.holdAt("Set the VM's clock")
+			reachedClock, release := h.logs.holdAt("Set the devbox's clock")
 			r.clock = release
 			r.click()
 			<-reachedClock
@@ -300,7 +307,7 @@ func reach(t *testing.T, state, event string) *lifeRun {
 	}
 	h.awake()
 	h.pool("seen", func(p gateway.Pool) bool { return p.FreeBytes == int(60*gib) })
-	// A terminal of the VM, open before anything: typing in it is the owner's.
+	// A terminal of the VM, open before anything: typing in it is the user's.
 	session, err := h.mustSSH(h.pair()).NewSession()
 	if err != nil {
 		t.Fatal(err)
@@ -333,7 +340,7 @@ func reach(t *testing.T, state, event string) *lifeRun {
 	}
 	r.release("maintain")
 	r.reached(gateway.LifeLastLook)
-	eventually(t, "the last look to ask the VM", func() bool { return r.asked.Load() })
+	eventually(t, "the last look to ask the devbox", func() bool { return r.asked.Load() })
 	if state == gateway.LifeLastLook {
 		return r
 	}
@@ -441,7 +448,7 @@ func (r *lifeRun) event(event string) string {
 	case "a program starting":
 		program := lifeProgram
 		r.busy.Store(&program)
-	case "`devbox sleep` in the VM":
+	case "`devbox sleep` in the devbox":
 		var report map[string]any
 		said := readContract(r.t, "busy.idle.json")
 		if now := r.busy.Load(); now != nil {
@@ -452,13 +459,13 @@ func (r *lifeRun) event(event string) string {
 		data, _ := json.Marshal(report)
 		asked := string(data)
 		r.busy.Store(&asked)
-	case "`devbox sleep --yes` on the host":
+	case "`devbox sleep --yes` on the server":
 		r.sleepOnHost(false)
-	case "`devbox sleep --if-idle` on the host":
+	case "`devbox sleep --if-idle` on the server":
 		r.sleepOnHost(true)
 	case "`devbox up` or `update`":
 		r.restart()
-	case "a host reboot":
+	case "a server reboot":
 		// Incus stops every instance that runs as the host goes down, without its memory; one
 		// that sleeps keeps the memory it saved.
 		r.stopped = true
@@ -502,7 +509,7 @@ func (r *lifeRun) goesOn(state string) {
 	r.release("look")
 }
 
-// read reads everything the owner can read, now: the history (`status --why`), what the
+// read reads everything the user can read, now: the history (`status --why`), what the
 // terminals were told, the status (the page's, and `devbox status`'s) and health, and the
 // event's own client.
 func (r *lifeRun) read(client string) {
@@ -556,7 +563,7 @@ func TestTheSleepsLifecycleIsItsTableInTheArchitecture(t *testing.T) {
 					// The key is on its way through the gateway: a look answered before it
 					// arrived would find nobody there, and the save would begin.
 					eventually(t, "the key to reach the gateway", func() bool {
-						return hasDecision(r.h.decisions(), gateway.DecisionCalledOff, "typing in a terminal of the VM")
+						return hasDecision(r.h.decisions(), gateway.DecisionCalledOff, "typing in a terminal of the devbox")
 					})
 				}
 				r.release("look") // the look's answer, with the event in it
@@ -642,7 +649,7 @@ func warnedWith(t *testing.T, tellSays string, poke chan struct{}) (*harness, *a
 	return h, &busy, told, terminal
 }
 
-// 5AQ of QA pass 5: 60 s before an idle sleep every terminal and the page are told, with the
+// 60 s before an idle sleep every terminal and the page are told, with the
 // seconds and the reason, and it is a state of its own in the status. A key in a terminal, a
 // click on the page and an agent that begins each cancel it, and every surface says so.
 func TestAWarningIsCancelledByAKeyAClickAndAnAgent(t *testing.T) {
@@ -650,7 +657,7 @@ func TestAWarningIsCancelledByAKeyAClickAndAnAgent(t *testing.T) {
 	for name, act := range map[string]func(t *testing.T, h *harness, busy *atomic.Pointer[string], terminal io.Writer) string{
 		"a key in a terminal": func(_ *testing.T, _ *harness, _ *atomic.Pointer[string], terminal io.Writer) string {
 			_, _ = io.WriteString(terminal, "x")
-			return "typing in a terminal of the VM (laptop)"
+			return "typing in a terminal of the devbox (laptop)"
 		},
 		"a click on the page": func(t *testing.T, h *harness, _ *atomic.Pointer[string], _ io.Writer) string {
 			owner := cookie(signedCookie(t, h.now().Add(24*time.Hour)))
@@ -661,7 +668,7 @@ func TestAWarningIsCancelledByAKeyAClickAndAnAgent(t *testing.T) {
 		},
 		"an agent that begins": func(t *testing.T, _ *harness, busy *atomic.Pointer[string], _ io.Writer) string {
 			busy.Store(busyNow(t))
-			return "in the VM: claude"
+			return "in the devbox: claude"
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -693,17 +700,17 @@ func TestAWarningIsCancelledByAKeyAClickAndAnAgent(t *testing.T) {
 	}
 }
 
-// 6Q of QA pass 6: the gateway said "warned every terminal and the page" at every warning, and
-// no terminal ever showed it. The history's entry says how many terminals the VM told, and that
+// A warning never says "warned every terminal and the page" when no terminal showed it. The
+// history's entry says how many terminals the VM told, and that
 // only the page was warned when it told none or did not say; the notice carries the warning's
 // seconds, during which the VM says a key in any terminal.
 func TestAWarningSaysHowManyTerminalsItReached(t *testing.T) {
 	const warning = "devbox goes to sleep in 60s (idle 15m): press any key to keep it awake"
 	for name, c := range map[string]struct{ tellSays, want string }{
-		"two terminals":          {`{"told":2,"v":1}` + "\n", "warned 2 terminals and the page: " + warning},
-		"one terminal":           {`{"told":1,"v":1}` + "\n", "warned 1 terminal and the page: " + warning},
-		"no shell at its prompt": {`{"told":0,"v":1}` + "\n", "warned the page only: no terminal in the VM has a shell at its prompt: " + warning},
-		"a VM that does not say": {"", "warned the page only: the VM did not say that it told its terminals: " + warning},
+		"two terminals":              {`{"told":2,"v":1}` + "\n", "warned 2 terminals and the page: " + warning},
+		"one terminal":               {`{"told":1,"v":1}` + "\n", "warned 1 terminal and the page: " + warning},
+		"no shell at its prompt":     {`{"told":0,"v":1}` + "\n", "warned the page only: no terminal in the devbox has a shell at its prompt: " + warning},
+		"a devbox that does not say": {"", "warned the page only: the devbox did not say that it told its terminals: " + warning},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -717,22 +724,22 @@ func TestAWarningSaysHowManyTerminalsItReached(t *testing.T) {
 			if !strings.Contains(told.String(), "[nudge --tell --warning 60]") {
 				t.Errorf("the notice was run as:\n%s", told.String())
 			}
-			if c.tellSays != "" && !strings.Contains(h.logs.String(), "told the terminals in the VM") {
+			if c.tellSays != "" && !strings.Contains(h.logs.String(), "told the terminals in the devbox") {
 				t.Errorf("the journal does not say how many terminals were told:\n%s", h.logs.String())
 			}
 		})
 	}
 }
 
-// 6Q, its second part: the space bar in a Rex tab during the warning was counted only at the
-// gateway's next count of forwarded bytes, 4 s before the sleep. The VM pokes the gateway when a
+// A key in a Rex tab during the warning does not wait for the gateway's next count of forwarded
+// bytes, which can be seconds before the sleep. The VM pokes the gateway when a
 // key is typed in any of its terminals during the warning, and `devbox busy` names the terminal:
 // it is kept awake at once, by name, for a terminal of Rex's, the editor's and any other.
 func TestAKeyInATerminalTheGatewayDoesNotRelayKeepsItAwakeAtOnce(t *testing.T) {
 	for of, why := range map[string]string{
 		"rex":      "typing in a Rex terminal (pts/2)",
 		"editor":   "typing in a terminal of the editor (pts/2)",
-		"terminal": "typing in a terminal of the VM (pts/2)",
+		"terminal": "typing in a terminal of the devbox (pts/2)",
 	} {
 		t.Run(of, func(t *testing.T) {
 			t.Parallel()
@@ -759,14 +766,14 @@ func TestAKeyInATerminalTheGatewayDoesNotRelayKeepsItAwakeAtOnce(t *testing.T) {
 	}
 }
 
-// 5AQ: the owner's own sleeps do not warn: they asked for it.
+// The user's own sleeps do not warn: they asked for it.
 func TestTheOwnersOwnSleepIsNotWarned(t *testing.T) {
 	h := start(t, withFakeClock(), withTimings(func(timings *gateway.Timings) { timings.Warn = time.Minute }))
 	h.awake()
 	request := gateway.SleepRequest{V: 1, At: h.now().UnixMilli(), Force: true, By: "devbox sleep (a test)"}
 	data, _ := json.Marshal(request)
 	h.writeFile(filepath.Join(h.configDir, gateway.SleepRequestFile), string(data), 0o644)
-	eventually(t, "the VM asleep", h.asleep)
+	eventually(t, "the devbox asleep", h.asleep)
 	if decisions := h.decisions(); hasDecision(decisions, gateway.DecisionWarned, "") || !hasDecision(decisions, gateway.DecisionSleep, "going to sleep: put to sleep by you") {
 		t.Errorf("the history: %+v", decisions)
 	}
@@ -775,17 +782,17 @@ func TestTheOwnersOwnSleepIsNotWarned(t *testing.T) {
 	}
 }
 
-// 5AQ: typing in a terminal calls an idle sleep off during its maintenance, at once: the state is
+// Typing in a terminal calls an idle sleep off during its maintenance, at once: the state is
 // awake while the maintenance still runs, which nothing interrupts, and the VM is never stopped.
 func TestMaintenanceIsCalledOffByTypingAtOnce(t *testing.T) {
 	r := reach(t, gateway.LifeMaintenance, "")
 	_, _ = io.WriteString(r.terminal, "x")
 	r.reached(gateway.LifeCountdown) // while the maintenance is held
 	status := r.h.status()
-	if status.Phase != gateway.PhaseIdle || status.Sleeping != nil || status.KeptAwake == nil || !strings.Contains(status.KeptAwake.Why, "typing in a terminal of the VM") {
+	if status.Phase != gateway.PhaseIdle || status.Sleeping != nil || status.KeptAwake == nil || !strings.Contains(status.KeptAwake.Why, "typing in a terminal of the devbox") {
 		t.Errorf("after the key: phase %s, sleeping %+v, kept awake %+v", status.Phase, status.Sleeping, status.KeptAwake)
 	}
-	if !hasDecision(r.h.decisions(), gateway.DecisionCalledOff, "sleep called off: you came back: typing in a terminal of the VM") {
+	if !hasDecision(r.h.decisions(), gateway.DecisionCalledOff, "sleep called off: you came back: typing in a terminal of the devbox") {
 		t.Errorf("the history: %+v", r.h.decisions())
 	}
 	eventually(t, "the terminals to hear it", func() bool { return strings.Contains(r.told.String(), "devbox was kept awake: you came back: typing") })
@@ -793,9 +800,32 @@ func TestMaintenanceIsCalledOffByTypingAtOnce(t *testing.T) {
 	never(t, "a stop after the sleep was called off", func() bool { return r.h.asleep() || len(r.h.incus.StateChanges()) != 0 })
 }
 
-// 5AK of QA pass 5: a click on the page during the save showed nothing for the whole save (a
-// minute and more), then the page woke. The answer is in the status at once, which the page
-// shows as "Waking as soon as the save ends (about Ns)", and the VM wakes the moment it ends.
+// A key in a Rex terminal reaches the gateway only in the VM's own answer (`typed`), which the
+// VM gives while a warning holds. The maintenance before an idle sleep holds one: every shell at
+// its prompt says in the warning's place that the maintenance runs, and a key calls the sleep off
+// as it does during the warning, until the memory begins to be saved.
+func TestAKeyInARexTerminalCallsTheMaintenanceOffAndTheShellsSayItRuns(t *testing.T) {
+	r := reach(t, gateway.LifeMaintenance, "")
+	const says = "devbox runs its maintenance, then sleeps: a key in this terminal calls it off"
+	eventually(t, "the shells to say that the maintenance runs, as a warning", func() bool {
+		return strings.Contains(r.warnings.String(), says)
+	})
+	typed := readContract(t, "busy.typed.json")
+	r.busy.Store(&typed)
+	r.reached(gateway.LifeCountdown) // while the maintenance is held
+	if !hasDecision(r.h.decisions(), gateway.DecisionCalledOff, "sleep called off: you came back: typing in a Rex terminal (pts/2)") {
+		t.Errorf("the history: %+v", r.h.decisions())
+	}
+	eventually(t, "the terminals to hear it", func() bool {
+		return strings.Contains(r.told.String(), "devbox was kept awake: you came back: typing in a Rex terminal")
+	})
+	r.release("maintain")
+	never(t, "a stop after the sleep was called off", func() bool { return r.h.asleep() || len(r.h.incus.StateChanges()) != 0 })
+}
+
+// A click on the page during the save is never left unanswered for the length of the save (a
+// minute and more). The answer is in the status at once, which the page shows as "Waking as soon
+// as the save ends (about Ns)", and the VM wakes the moment it ends.
 func TestAClickDuringTheSaveIsAnsweredAtOnceAndWakesWhenTheSaveEnds(t *testing.T) {
 	r := reach(t, gateway.LifeSaving, "")
 	// The terminals hear it before they drop: the gateway asks Incus to stop only after it said so.
@@ -828,9 +858,7 @@ func TestAClickDuringTheSaveIsAnsweredAtOnceAndWakesWhenTheSaveEnds(t *testing.T
 	}
 }
 
-// 7.8 of QA pass 7: `moi devbox sleep --yes` while Claude ran a tool said, rightly, that its turn
-// waits and goes on after the wake, and it did; but the history said "cut  cut mid-turn by the
-// sleep", and so did the line on the terminals. Nothing stops an agent at work when a forced
+// Nothing stops an agent at work when a forced
 // sleep saves the memory: it is frozen with the VM. The history, the shells' line and the
 // status say that, in the same words, and nothing says "cut".
 func TestAnAgentAtWorkWhenAForcedSleepSavesIsFrozenAndNeverCalledCut(t *testing.T) {
@@ -853,14 +881,14 @@ func TestAnAgentAtWorkWhenAForcedSleepSavesIsFrozenAndNeverCalledCut(t *testing.
 	})
 	h.awake()
 	eventually(t, "the agent found at work", func() bool {
-		return hasDecision(h.decisions(), gateway.DecisionCheck, "keeps the VM awake")
+		return hasDecision(h.decisions(), gateway.DecisionCheck, "keeps the devbox awake")
 	})
 	request := gateway.SleepRequest{V: 1, At: h.now().UnixMilli(), Force: true, By: "devbox sleep (a test)"}
 	data, _ := json.Marshal(request)
 	h.writeFile(filepath.Join(h.configDir, gateway.SleepRequestFile), string(data), 0o644)
-	eventually(t, "the VM asleep", h.asleep)
+	eventually(t, "the devbox asleep", h.asleep)
 
-	const frozen = "claude on pts/5 was at work: frozen with the VM, goes on after the wake"
+	const frozen = "claude on pts/5 was at work: frozen with the devbox, goes on after the wake"
 	decisions := h.decisions()
 	if !hasDecision(decisions, gateway.DecisionFrozen, frozen) || gateway.DecisionFrozen != "frozen" {
 		t.Errorf("the history has no %q %q: %+v", gateway.DecisionFrozen, frozen, decisions)
@@ -883,32 +911,12 @@ func TestAnAgentAtWorkWhenAForcedSleepSavesIsFrozenAndNeverCalledCut(t *testing.
 	}
 }
 
-// 7.8: a history kept by a gateway from before says "cut" of agents that were frozen and went
-// on. It is read as what happened, so `devbox status --why` never says "cut" again.
-func TestAHistoryThatSaysCutIsReadAsFrozen(t *testing.T) {
-	at := time.Now().Add(-time.Minute).UnixMilli()
-	old := fmt.Sprintf(`[
- {"at": %d, "kind": "sleep", "text": "going to sleep: put to sleep by you"},
- {"at": %d, "kind": "cut", "text": "cut mid-turn by the sleep: claude on pts/5, codex on pts/2"}
-]`, at, at+2000)
-	h := start(t, withDecisions(old))
-	decisions := h.decisions()
-	if !hasDecision(decisions, "frozen", "claude on pts/5, codex on pts/2 were at work: frozen with the VM, go on after the wake") {
-		t.Errorf("the history: %+v", decisions)
-	}
-	for _, decision := range decisions {
-		if decision.Kind == "cut" || strings.Contains(decision.Text, "cut") {
-			t.Errorf("the history still says cut: %+v", decision)
-		}
-	}
-}
-
-// 7C of QA pass 7: after the wake the save's line was still the last word on every terminal, as
-// if it were still true. The shells that are there again (a wake from saved memory) are told
+// After a wake the save's line must not stay the last word on every terminal, as if it were
+// still true. The shells that are there again (a wake from saved memory) are told
 // that the devbox is awake again, and from when to when it slept.
 func TestAfterAWakeFromSavedMemoryTheShellsAreToldItIsAwakeAgain(t *testing.T) {
 	r := reach(t, gateway.LifeSaving, "")
-	eventually(t, "the VM asleep", r.h.asleep)
+	eventually(t, "the devbox asleep", r.h.asleep)
 	r.h.clock.Advance(8 * time.Minute)
 	r.click()
 	eventually(t, "the shells to be told it is awake again", func() bool {

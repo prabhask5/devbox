@@ -1,12 +1,12 @@
-//! What devbox keeps before it removes or replaces something, and how the owner empties it.
+//! What devbox keeps before it removes or replaces something, and how the user empties it.
 //!
 //! devbox never deletes work without asking: a repository GitHub no longer has goes to
 //! `~/archive`, a branch GitHub deleted to a bundle there, what `~/dotfiles` had that GitHub
 //! did not to `dotfiles-kept/`; on the host, the release before is kept to go back to (devbox
-//! takes no snapshots of the VM: QA pass 5, 5K). That grows. `devbox archive` lists it, each
-//! with its date, its size and the undo that needs it; `devbox archive clean` removes it for
-//! good, once the word `delete` is typed, and says every undo that stops working (4N of QA pass
-//! 4, the owner's decision of 2026-12-15). `moi devbox archive` runs the host's.
+//! takes no snapshots of the VM). That grows. `devbox archive` lists it, each with its date,
+//! its size and the undo that needs it; `devbox archive clean` removes it for good, once the
+//! word `delete` is typed, and says every undo that stops working. `moi devbox archive` runs
+//! the host's.
 //!
 //! Only what devbox made is here: an instance set aside by `up` is someone else's, and is never
 //! listed or removed.
@@ -127,8 +127,7 @@ fn stamped(part: Option<&str>) -> Option<i64> {
 }
 
 /// What the host's archive holds: the releases before the one in use. devbox takes no snapshots
-/// of the VM (QA pass 5, 5K), and the next `up` deletes those an earlier one took, so none is
-/// listed here. `program` is how devbox is typed: `devbox`, or `moi devbox`.
+/// of the VM, so none is listed here. `program` is how devbox is typed: `devbox`, or `moi devbox`.
 #[must_use]
 pub fn on_host(system: &dyn System, paths: &crate::setup::Paths, program: &str) -> Vec<Entry> {
     let mut entries = Vec::new();
@@ -321,8 +320,7 @@ pub fn clean(
     removed > 0
 }
 
-/// How long the VM's archive keeps what it holds before the maintenance removes it by itself
-/// (the owner's decision, 6N of QA pass 6).
+/// How long the VM's archive keeps what it holds before the maintenance removes it by itself.
 pub const KEPT_FOR: u64 = 14 * 86_400;
 
 /// What the archive kept longer ago than `age` seconds is removed for good, with nobody asked:

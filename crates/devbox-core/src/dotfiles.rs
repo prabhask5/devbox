@@ -1,42 +1,10 @@
-//! What the VM does with the owner's dotfiles after they changed, without `devbox up`.
+//! What the VM does with the user's dotfiles after they changed, without `devbox up`.
 
 use std::fmt::Write as _;
 use std::path::Path;
 
 use crate::agents::Applied as Done;
 use crate::system::{Command, FileKind, System, is_dir};
-
-/// Where agents look for skills, in the owner's home.
-const SKILL_DIRS: [&str; 2] = [".claude/skills", ".codex/skills"];
-
-/// Links every folder of `skills` (the manifest's `[agents] skills`, inside `dotfiles`) to where
-/// agents look for skills, and takes away the links to skills that are gone. What is there under
-/// a skill's name and is not a link into `skills` is the owner's and stays. Best effort: a skill
-/// that cannot be linked is tried again the next time.
-pub fn link_skills(system: &dyn System, home: &Path, dotfiles: &Path, skills: &str) {
-    let from = dotfiles.join(skills);
-    let Ok(names) = system.read_dir(&from) else { return };
-    let names: Vec<String> =
-        names.into_iter().filter(|name| is_dir(system, &from.join(name))).collect();
-    for dir in SKILL_DIRS.map(|dir| home.join(dir)) {
-        for name in system.read_dir(&dir).unwrap_or_default() {
-            let link = dir.join(&name);
-            let ours = system.read_link(&link).is_ok_and(|target| target == from.join(&name));
-            if ours && !names.contains(&name) {
-                let _ = system.remove_file(&link);
-            }
-        }
-        if names.is_empty() || system.create_dir_all(&dir, 0o755).is_err() {
-            continue;
-        }
-        for name in &names {
-            let link = dir.join(name);
-            if system.read_link(&link).is_err() && !system.exists(&link) {
-                let _ = system.symlink(&from.join(name), &link);
-            }
-        }
-    }
-}
 
 /// Where the result of the last check of the dotfiles is, one problem a line (`devbox doctor`).
 pub const CHECK_STATE: &str = ".local/state/devbox/dotfiles-check";
@@ -78,20 +46,17 @@ pub fn kept_summary<S: AsRef<str>>(
 }
 
 /// The SHA-256 of the install script as `devbox up` last ran it (`dotfiles.sh` writes it).
-pub const INSTALL_RECORD: &str = ".local/state/devbox/dotfiles-install";
-
-const CONTEXT_BEGIN: &str = "# >>> devbox: the context, committed to its own branch";
-const CONTEXT_END: &str = "# <<< devbox context";
+pub(crate) const INSTALL_RECORD: &str = ".local/state/devbox/dotfiles-install";
 
 /// Where the context is written while it is committed to a branch of its own (`[context]
-/// branch`), in the owner's home: a folder of devbox's that holds `<dir>/`, outside the dotfiles'
+/// branch`), in the user's home: a folder of devbox's that holds `<dir>/`, outside the dotfiles'
 /// checkout, so that the branch checked out there never shows it.
 pub const CONTEXT_BRANCH_HOME: &str = ".local/share/devbox/context-branch";
 
-/// The folder the context is written to, from the owner's home: `dotfiles/<dir>`, or, with a
+/// The folder the context is written to, from the user's home: `dotfiles/<dir>`, or, with a
 /// branch of its own, `<dir>` in [`CONTEXT_BRANCH_HOME`].
 #[must_use]
-pub fn context_home(context: &crate::config::DotfilesContext) -> String {
+pub(crate) fn context_home(context: &crate::config::DotfilesContext) -> String {
     let dir = context.dir.as_deref().unwrap_or("context");
     if context.branch.is_some() {
         format!("{CONTEXT_BRANCH_HOME}/{dir}")
@@ -102,7 +67,7 @@ pub fn context_home(context: &crate::config::DotfilesContext) -> String {
 
 /// Everything [`apply`] needs to know.
 pub struct Apply<'a> {
-    /// The owner's home.
+    /// The user's home.
     pub home: &'a Path,
     /// The dotfiles checkout (`~/dotfiles`), whether or not there is one.
     pub dotfiles: &'a Path,
@@ -112,7 +77,7 @@ pub struct Apply<'a> {
     pub fetch: bool,
 }
 
-/// What [`apply`] did: what changed and what the owner may want to know, and the kits as they
+/// What [`apply`] did: what changed and what the user may want to know, and the kits as they
 /// are now.
 pub struct Applied {
     /// Lines for people, as [`crate::agents::Applied`].
@@ -159,12 +124,6 @@ pub fn apply(system: &dyn System, apply: &Apply<'_>) -> Applied {
     }
     done.kits = kits.iter().map(|k| k.added.clone()).collect();
     kits::write_state(system, apply.home, &kits);
-    let git = apply.dotfiles.join(".git");
-    if system.exists(&git) {
-        // The context is no longer written into the checkout: a block an earlier release put
-        // into `.git/info/exclude` for it goes, and git hides nothing of the owner's.
-        let _ = exclude_context(system, &git);
-    }
     let problems = if system.exists(&apply.dotfiles.join("devbox.toml")) {
         check(system, &Check { dir: apply.dotfiles, deep: false, kits: false, scratch: None })
             .problems
@@ -190,7 +149,7 @@ pub fn apply(system: &dyn System, apply: &Apply<'_>) -> Applied {
 }
 
 /// Links a file of the dotfiles to where a program reads it, as `dotfiles.sh` does, so that an
-/// edit in either place is the same file. A file of the owner's that was there is kept first
+/// edit in either place is the same file. A file of the user's that was there is kept first
 /// (`~/.local/state/devbox/before-dotfiles`); a folder there is left alone, and said.
 fn link_file(system: &dyn System, home: &Path, from: &Path, to: &Path, done: &mut Done) {
     if !system.exists(from) || system.read_link(to).is_ok_and(|target| target == from) {
@@ -384,31 +343,6 @@ fn waiting(
         waits.push(format!("{install} changed since devbox up last ran it"));
     }
     waits
-}
-
-/// Takes out of `.git/info/exclude` the block that kept the context folder out of what git showed,
-/// which a release before put there while the context was written into the checkout.
-fn exclude_context(system: &dyn System, git: &Path) -> std::io::Result<()> {
-    let path = git.join("info/exclude");
-    let now =
-        system.read(&path).map(|b| String::from_utf8_lossy(&b).into_owned()).unwrap_or_default();
-    let mut kept = String::new();
-    let mut inside = false;
-    for line in now.lines() {
-        if line == CONTEXT_BEGIN {
-            inside = true;
-        } else if inside && line == CONTEXT_END {
-            inside = false;
-        } else if !inside {
-            kept.push_str(line);
-            kept.push('\n');
-        }
-    }
-    if kept == now {
-        return Ok(());
-    }
-    system.create_dir_all(&git.join("info"), 0o755)?;
-    system.write(&path, kept.as_bytes(), 0o644)
 }
 
 /// What [`check`] looks at.

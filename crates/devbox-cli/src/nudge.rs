@@ -66,7 +66,7 @@ pub fn poke(system: &dyn System, state_dir: &Path) {
 /// While a warning is said ([`warned`]), a key in any terminal of the user is a poke too
 /// ([`typed`], looked for every [`TYPED_LOOK`], with what `watch` saw of the terminals between
 /// two looks): Rex's connection has no pty at the gateway, so the gateway sees no key of a Rex
-/// terminal itself (6Q of QA pass 6). And the warning's seconds are counted down on the shells
+/// terminal itself. And the warning's seconds are counted down on the shells
 /// that show it ([`crate::notice::tick`]).
 pub fn wait(
     system: &dyn System,
@@ -250,8 +250,8 @@ struct Watched {
 /// `read` and `write` of the programs on it, in their order). The input time alone cannot tell
 /// a key from what a terminal answers by itself, and the kernel moves it only once in eight
 /// seconds: a program that asks its terminal something every second keeps it moving, and a key
-/// between two answers moves nothing (8I of QA pass 8: "kept awake: typing in a Rex terminal"
-/// with nobody typing, under a Claude Code that waited). Only on the machine itself
+/// between two answers moves nothing (taken for a key, such answers would read "kept awake: typing
+/// in a Rex terminal" with nobody typing, under an agent that waits). Only on the machine itself
 /// ([`Watch::real`]): a `System` of a test's has no terminals to watch.
 #[derive(Default)]
 pub struct Watch {

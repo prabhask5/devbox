@@ -14,7 +14,7 @@ cd /   # a directory the user can be in, too
 
 home=$(getent passwd "$DEVBOX_USER" | cut -d: -f6)
 uid=$(id -u "$DEVBOX_USER")
-[ -n "$home" ] || { echo "there is no user $DEVBOX_USER in this VM" >&2; exit 1; }
+[ -n "$home" ] || { echo "there is no user $DEVBOX_USER in this devbox" >&2; exit 1; }
 as_user() {
   sudo -u "$DEVBOX_USER" -H env "XDG_RUNTIME_DIR=/run/user/$uid" "PATH=$home/.local/bin:/usr/local/bin:/usr/bin:/bin" "$@"
 }
@@ -55,7 +55,7 @@ export DEBIAN_FRONTEND=noninteractive
 # distribution's is years behind GitHub's API. Without it, the distribution's does.
 keyring=/etc/apt/keyrings/githubcli-archive-keyring.gpg
 gh_list=${DEVBOX_ROOT:-}/etc/apt/sources.list.d/github-cli.list
-# One the owner added stays the only one: apt refuses the same repository with two keys.
+# One the user added stays the only one: apt refuses the same repository with two keys.
 if ! grep -rqsF cli.github.com "${DEVBOX_ROOT:-}/etc/apt/sources.list" "${DEVBOX_ROOT:-}/etc/apt/sources.list.d"; then
   mkdir -p "${DEVBOX_ROOT:-}/etc/apt/keyrings" "${DEVBOX_ROOT:-}/etc/apt/sources.list.d"
   if curl -fsSL https://cli.github.com/packages/githubcli-archive-keyring.gpg -o "${DEVBOX_ROOT:-}$keyring"; then
@@ -93,7 +93,7 @@ if [ -z "$(swapon --show --noheadings)" ] && [ ! -e "$swap" ]; then
     sysctl -q -w vm.swappiness=10 || true
   else
     rm -f "$swap"
-    echo "no swap file could be made: the VM has its memory only"
+    echo "no swap file could be made: the devbox has its memory only"
   fi
 fi
 
@@ -168,6 +168,10 @@ for file in settings.json keybindings.json; do
   target=$home/.local/share/code-server/User/$file
   [ -e "$target" ] || [ ! -f "$bundle/code-server/$file" ] || give -m 644 "$bundle/code-server/$file" "$target"
 done
+# devbox's defaults are the machine's settings too, which lie under the user's own: a key the user
+# set wins, and a default the user's file does not have (the ports' notice at every load) holds.
+as_user mkdir -p "$home/.local/share/code-server/Machine"
+[ ! -f "$bundle/code-server/settings.json" ] || give -m 644 "$bundle/code-server/settings.json" "$home/.local/share/code-server/Machine/settings.json"
 systemctl enable --now "code-server@$DEVBOX_USER" >/dev/null 2>&1
 systemctl restart "code-server@$DEVBOX_USER"
 
@@ -180,7 +184,7 @@ releases=$home/.local/lib/devbox/releases
 as_user mkdir -p "$releases/$RELEASE" "$home/.local/bin" "$home/.config/devbox" "$home/.local/state/devbox" "$home/code"
 # The devbox this install brought, and only that: `devbox up` writes beside it which release it
 # is and its checksum, and both are checked. A bin/devbox without them is what an earlier
-# install left, and is never read (an older release's was installed under a newer one's name).
+# install left, and is never read (an older release's would be installed under a newer one's name).
 # A release that is there is kept when it says it is that release, and downloaded again when
 # it says another.
 there() {
@@ -215,7 +219,7 @@ as_user ln -sfn "releases/$RELEASE" "$home/.local/lib/devbox/current"
 as_user ln -sf "$home/.local/lib/devbox/current/devbox" "$home/.local/bin/devbox"
 
 step "mac"
-# A Mac the owner connects, for the iOS Simulator: the command here, and the program for the Mac.
+# A Mac the user connects, for the iOS Simulator: the command here, and the program for the Mac.
 give -m 755 "$bundle/mac/mac" "$home/.local/bin/mac"
 pin mac
 give -m 644 "$bundle/mac/bridge" "$home/.local/lib/devbox/mac-bridge"
@@ -265,11 +269,9 @@ if [ ! -e "$state/apt-timers" ]; then
   mv "$state/apt-timers.new" "$state/apt-timers"
 fi
 systemctl disable --now apt-daily.timer apt-daily-upgrade.timer >/dev/null 2>&1 || true
-# The VM has no screen: a login prompt on its first console only fails and restarts, and was the
-# one failed unit `doctor` found (QA pass 3). Incus's console is the serial one, which stays.
-# Masking stops it but keeps its failed state, which `doctor` still found (4W of QA pass 4): that
-# is cleared too. A VM set up before gets this at its next `devbox up`, since this script is part
-# of what `up` compares.
+# The VM has no screen: a login prompt on its first console only fails and restarts, a failed
+# unit that `doctor` finds. Incus's console is the serial one, which stays. Masking stops it but
+# keeps its failed state, which `doctor` would still find: that is cleared too.
 systemctl mask --now getty@tty1.service >/dev/null 2>&1 || true
 systemctl reset-failed getty@tty1.service >/dev/null 2>&1 || true
 
@@ -285,7 +287,7 @@ if [ -f "$bundle/github-token" ]; then
         as_user git config --global --add url.https://github.com/.insteadOf "$address"
     done
   fi
-  # Commits need an author. The owner's own (their dotfiles', say) wins; else GitHub's, with the
+  # Commits need an author. The user's own (their dotfiles', say) wins; else GitHub's, with the
   # address GitHub gives for this, which is nobody's mailbox.
   if ! as_user git config user.email >/dev/null; then
     email=$(as_user gh api user --jq '"\(.id)+\(.login)@users.noreply.github.com"' || true)
@@ -309,7 +311,7 @@ as_user systemctl --user daemon-reload
 
 step "rex"
 # Rex from its own package repository, so `apt-get upgrade` (devbox maintain) updates it; then the
-# owner's personal server, which keeps their sessions and starts at boot.
+# user's personal server, which keeps their sessions and starts at boot.
 command -v rex >/dev/null || curl -fsSL https://pkgs.superlogical.com/rex/install.sh | sh >/dev/null
 as_user rex server install >/dev/null
 as_user mkdir -p "$home/.config/rex"
@@ -340,7 +342,7 @@ for name in devbox claude codex opencode; do
   pin "$name"
 done
 # Every Claude Code session connects to Remote Control, so the Claude app and claude.ai/code reach
-# it with nothing to start first. A choice of the owner's in the file (true or false) is kept, and so
+# it with nothing to start first. A choice of the user's in the file (true or false) is kept, and so
 # is a file that is not JSON.
 claude_settings=$home/.claude/settings.json
 as_user mkdir -p "$home/.claude"

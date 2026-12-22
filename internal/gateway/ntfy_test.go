@@ -20,7 +20,7 @@ func (c *countingTransport) RoundTrip(*http.Request) (*http.Response, error) {
 }
 
 // Every push goes through sendPushes, which refuses one without a title or a text: it would reach
-// the phone as a blank notice with only its time (seen 2026-12-12). The log names who tried.
+// the phone as a blank notice with only its time. The log names who tried.
 func TestABlankPushIsRefusedAndTheLogNamesWhoTried(t *testing.T) {
 	var logs bytes.Buffer
 	transport := &countingTransport{}
@@ -46,7 +46,7 @@ func TestABlankPushIsRefusedAndTheLogNamesWhoTried(t *testing.T) {
 	}
 }
 
-// The house's range: where a device of the owner's may be.
+// The house's range: where a device of the user's may be.
 func TestTheHousesRange(t *testing.T) {
 	trust := &sshTrust{house: map[string]bool{"203.0.113.7": true, "2001:db8:aa:bb00::7": true}}
 	for addr, want := range map[string]bool{

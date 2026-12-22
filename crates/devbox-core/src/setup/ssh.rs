@@ -40,8 +40,8 @@ pub struct SshKey {
     /// its undo lets exactly this key in again. Not in `--json`.
     #[serde(skip)]
     pub key: String,
-    /// What it is named in each list, when the two lists name it differently (6A of QA pass 6:
-    /// a removal by the one name failed halfway on the other list). `name` is the one shown.
+    /// What it is named in each list, when the two lists name it differently (a removal
+    /// by the one name would otherwise fail halfway, on the other list). `name` is the one shown.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub names: Option<KeyNames>,
 }
@@ -67,6 +67,9 @@ pub struct SshKeysReport {
     /// The host's time zone, which "last used" is shown in; not in `--json`.
     #[serde(skip)]
     pub zone: crate::zone::Zone,
+    /// When the report was made (Unix time, s), which "not used for" counts from; not in `--json`.
+    #[serde(skip)]
+    pub now: i64,
 }
 
 /// A key that was added or removed.
@@ -110,8 +113,8 @@ pub struct SshStatusReport {
     /// What to type into the Rex app, for people: [`crate::render::rex_entries`].
     #[serde(skip)]
     pub rex: String,
-    /// Each key a device offered and never signed with, the last time, newest first (5AO of QA
-    /// pass 5); empty when none has, or the gateway does not say.
+    /// Each key a device offered and never signed with, the last time, newest first; empty when
+    /// none has, or the gateway does not say.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub unsigned: Vec<Unsigned>,
     /// The host's time zone, which those times are shown in; not in `--json`.
@@ -135,7 +138,7 @@ pub struct Unsigned {
 
 impl Unsigned {
     /// "the key laptop was offered from 198.51.100.7 at 21:58 EST and never signed with: the
-    /// device's agent has no private half for it" (6K of QA pass 6).
+    /// device's agent has no private half for it".
     #[must_use]
     pub fn sentence(&self, zone: &crate::zone::Zone) -> String {
         format!(
@@ -150,7 +153,7 @@ impl Unsigned {
 /// The keys a device offered and never signed with, in a `/__devbox/status`; empty when it says
 /// nothing of them.
 #[must_use]
-pub fn unsigned_in(status: &Value) -> Vec<Unsigned> {
+pub(crate) fn unsigned_in(status: &Value) -> Vec<Unsigned> {
     serde_json::from_value(status["ssh"]["unsigned"].clone()).unwrap_or_default()
 }
 
@@ -268,7 +271,7 @@ fn last_uses(system: &dyn System, paths: &Paths) -> Value {
 /// When the key with `fingerprint` last logged in (Unix ms), to the VM or the server, as the
 /// gateway records it.
 #[must_use]
-pub fn last_used(system: &dyn System, paths: &Paths, fingerprint: &str) -> Option<i64> {
+pub(crate) fn last_used(system: &dyn System, paths: &Paths, fingerprint: &str) -> Option<i64> {
     last_uses(system, paths)["keys"]
         .as_array()
         .into_iter()
@@ -359,8 +362,8 @@ fn listed(system: &dyn System, paths: &Paths, lines: &[Line]) -> Vec<SshKey> {
         .collect()
 }
 
-/// The one name of a key, in every list and every line that shows it (X of QA pass 3: `ssh keys`
-/// said `iphone-rex` and the host shell's line the key's own comment, `rex@iPhone`): the name it
+/// The one name of a key, in every list and every line that shows it, so that no key goes by two
+/// (`iphone-rex` in one list, the key's own comment `rex@iPhone` in another): the name it
 /// was paired under, in either list; else its name in the devbox's list; else its line's own.
 fn key_name(every: &[Line], line: &Line) -> String {
     let same = || every.iter().filter(|other| other.key == line.key);
@@ -373,7 +376,7 @@ fn key_name(every: &[Line], line: &Line) -> String {
 fn ssh_host(system: &dyn System, paths: &Paths) -> Result<(Value, String), SetupError> {
     let Some(config) = existing_config(system, paths) else {
         return fail(format!(
-            "this host is not set up: {} is missing or not valid. On the server, `devbox up` sets it up, asking for the domain and the rest.",
+            "this server is not set up: {} is missing or not valid. On the server, `devbox up` sets it up, asking for the domain and the rest.",
             paths.config().display()
         ));
     };
@@ -400,6 +403,7 @@ pub fn keys(system: &dyn System, options: &SshOptions) -> Result<SshKeysReport, 
         host,
         keys: listed(system, &options.paths, &all),
         zone: crate::zone::Zone::load(system),
+        now: unix_now(system),
     })
 }
 
@@ -408,13 +412,17 @@ pub fn keys(system: &dyn System, options: &SshOptions) -> Result<SshKeysReport, 
 /// # Errors
 ///
 /// When the host is not set up.
-pub fn host_keys(system: &dyn System, options: &SshOptions) -> Result<SshKeysReport, SetupError> {
+pub(crate) fn host_keys(
+    system: &dyn System,
+    options: &SshOptions,
+) -> Result<SshKeysReport, SetupError> {
     let (_, host) = ssh_host(system, &options.paths)?;
     Ok(SshKeysReport {
         v: 1,
         host,
         keys: host_keys_listed(system, &options.paths),
         zone: crate::zone::Zone::load(system),
+        now: unix_now(system),
     })
 }
 
@@ -488,7 +496,7 @@ fn store(system: &dyn System, path: &Path, lines: &[Line]) -> Result<(), SetupEr
 ///
 /// When it is not one public key of a kind that is accepted (ed25519, ECDSA, RSA of at least
 /// 3072 bits), or the file cannot be written.
-pub fn add_key(
+pub(crate) fn add_key(
     system: &dyn System,
     options: &SshOptions,
     key: &str,
@@ -503,7 +511,7 @@ pub fn add_key(
 /// # Errors
 ///
 /// As [`add_key`].
-pub fn add_host_key(
+pub(crate) fn add_host_key(
     system: &dyn System,
     options: &SshOptions,
     key: &str,
@@ -513,13 +521,13 @@ pub fn add_host_key(
 }
 
 /// Lets a key in to the VM's list (`host`: the host shell's) under `name`; a key that is there
-/// already keeps its name unless `rename`, which only a name the person gave asks for. On a real
-/// server pairing again from the same computer renamed its key to pair's default without a word.
+/// already keeps its name unless `rename`, which only a name the person gave asks for: pairing
+/// again from the same computer does not rename its key to pair's default without a word.
 ///
 /// # Errors
 ///
 /// As [`add_key`].
-pub fn let_key_in(
+pub(crate) fn let_key_in(
     system: &dyn System,
     options: &SshOptions,
     list: KeyList,
@@ -625,21 +633,14 @@ fn add_to(
     };
     store(system, &path, &all)?;
     let changed: Vec<Line> = all.into_iter().filter(|line| line.key == key).collect();
-    Ok(SshKeyChange { v: 1, change: change.to_owned(), keys: listed(system, paths, &changed), was })
-}
-
-/// `devbox ssh keys remove`: takes a key away, by its name or its fingerprint. The gateway
-/// closes the connections that came in with it within two seconds.
-///
-/// # Errors
-///
-/// When no key has that name or fingerprint, or the file cannot be written.
-pub fn remove_key(
-    system: &dyn System,
-    options: &SshOptions,
-    which: &str,
-) -> Result<SshKeyChange, SetupError> {
-    remove_from(system, &options.paths, List::Vm, which)
+    let mut keys = listed(system, paths, &changed);
+    // What was added or renamed is named as this list has it now, not as another list does.
+    if change != "there" {
+        for (key, line) in keys.iter_mut().zip(&changed) {
+            key.name.clone_from(&line.name);
+        }
+    }
+    Ok(SshKeyChange { v: 1, change: change.to_owned(), keys, was })
 }
 
 /// `devbox ssh keys --host remove`: takes a key away from the host's shell. The gateway closes
@@ -648,7 +649,7 @@ pub fn remove_key(
 /// # Errors
 ///
 /// As [`remove_key`].
-pub fn remove_host_key(
+pub(crate) fn remove_host_key(
     system: &dyn System,
     options: &SshOptions,
     which: &str,
@@ -658,7 +659,7 @@ pub fn remove_host_key(
 
 /// The public keys `which` names: by the name a list shows for it, by its own name in any list,
 /// or by its fingerprint. Found once, before anything is removed: the name a key is shown under
-/// is one list's, and is another once its line there is gone (6A of QA pass 6).
+/// is one list's, and is another once its line there is gone.
 fn keys_named(system: &dyn System, paths: &Paths, which: &str) -> Vec<String> {
     let mut found: Vec<String> = Vec::new();
     for list in KeyList::ALL {
@@ -676,7 +677,7 @@ fn keys_named(system: &dyn System, paths: &Paths, which: &str) -> Vec<String> {
 
 /// The lists that have a key of this name or fingerprint, whatever it is named in each.
 #[must_use]
-pub fn lists_with(system: &dyn System, paths: &Paths, which: &str) -> Vec<KeyList> {
+pub(crate) fn lists_with(system: &dyn System, paths: &Paths, which: &str) -> Vec<KeyList> {
     let keys = keys_named(system, paths, which);
     KeyList::ALL
         .into_iter()
@@ -684,25 +685,10 @@ pub fn lists_with(system: &dyn System, paths: &Paths, which: &str) -> Vec<KeyLis
         .collect()
 }
 
-/// `devbox ssh keys remove --from`: takes a key away from each of `from` that has it, by its
-/// name or fingerprint. The gateway closes what came in with it within two seconds.
-///
-/// # Errors
-///
-/// When none of them has such a key, or a file cannot be written.
-pub fn remove_from_lists(
-    system: &dyn System,
-    options: &SshOptions,
-    which: &str,
-    from: &[KeyList],
-) -> Result<SshKeyChange, SetupError> {
-    remove_each(system, options, which, from, &mut |_| {})
-}
-
 /// [`remove_from_lists`], telling `told` of each list's removal as it happens, before the next
 /// list is touched: the key as that list named it, reaching that list alone, so that its undo
 /// lets exactly that line in again. A removal that fails afterwards leaves the ones before it
-/// told (6A of QA pass 6: the first list's removal was lost with the second's error).
+/// told (the first list's removal is not lost with the second's error).
 ///
 /// # Errors
 ///
@@ -843,7 +829,7 @@ pub struct Ban {
     pub after: String,
     /// It is the house's own address, where the SSH host's name points.
     pub house: bool,
-    /// It could be the owner's: a key that is let in came from it, or it is in the house's range.
+    /// It could be the user's: a key that is let in came from it, or it is in the house's range.
     /// A ban that is not is a stranger's, a scanner on the internet, and nothing to do. A gateway
     /// from before it says nothing, which is taken as could be.
     #[serde(default = "could_be")]
@@ -987,7 +973,7 @@ pub(crate) fn render_keys(report: &SshKeysReport) -> String {
             report.host
         );
     }
-    // A key the two lists name differently says the other name too (6A of QA pass 6).
+    // A key the two lists name differently says the other name too.
     let shown = |key: &SshKey| match &key.names {
         Some(names) if names.devbox == key.name => {
             format!("{} ({} in the server's list)", key.name, names.server)
@@ -1013,8 +999,30 @@ pub(crate) fn render_keys(report: &SshKeysReport) -> String {
             key.paired.as_deref().unwrap_or("-")
         );
     }
-    out.push_str("REACHES: devbox is the VM, server this server's own shell (host@).\n");
+    out.push_str("REACHES: devbox is where you work, server is this server's own shell (host@).\n");
+    // A key that was not used for weeks is said, and stays: nothing removes a key but its user.
+    for key in &report.keys {
+        let weeks = key.last_used.map_or(0, |at| (report.now - at / 1000) / (7 * 86_400));
+        if weeks >= UNUSED_WEEKS {
+            let _ = writeln!(
+                out,
+                "Not used for {weeks} weeks: {}. A key stays let in until you take it away: `devbox ssh keys remove {}`",
+                key.name,
+                super::quoted(&key.name)
+            );
+        }
+    }
     out
+}
+
+/// From how many weeks without a login the keys' table says that a key was not used.
+const UNUSED_WEEKS: i64 = 2;
+
+fn unix_now(system: &dyn System) -> i64 {
+    system
+        .now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| i64::try_from(d.as_secs()).unwrap_or(i64::MAX))
 }
 
 /// What was done to a key, in a sentence.
@@ -1022,10 +1030,20 @@ pub(crate) fn render_change(report: &SshKeyChange) -> String {
     let mut out = String::new();
     for key in &report.keys {
         let line = match report.change.as_str() {
-            "added" => format!(
-                "Added {} ({} {}). It can log in now: ssh devbox\n",
-                key.name, key.kind, key.fingerprint
-            ),
+            "added" => {
+                // The other list's name for the same key, when it differs.
+                let elsewhere = key.names.as_ref().map_or_else(String::new, |names| {
+                    if names.server == key.name {
+                        format!(", which the devbox's list names {}", names.devbox)
+                    } else {
+                        format!(", which the server's list names {}", names.server)
+                    }
+                });
+                format!(
+                    "Added {} ({} {}){elsewhere}. It can log in now: ssh devbox\n",
+                    key.name, key.kind, key.fingerprint
+                )
+            }
             "renamed" => format!(
                 "That key was there already; it is now named {} ({}).\n",
                 key.name, key.fingerprint
@@ -1059,7 +1077,7 @@ pub(crate) fn render_change(report: &SshKeyChange) -> String {
 pub(crate) fn render_status(report: &SshStatusReport) -> String {
     let yes = |ok: bool, good: &str, bad: &str| if ok { good.to_owned() } else { bad.to_owned() };
     let mut out = format!(
-        "SSH — {}\n\n  Host key     {}\n  VM           {}\n               {}\n  Keys         {} (`devbox ssh keys`)\n",
+        "SSH — {}\n\n  Host key     {}\n  Devbox       {}\n               {}\n  Keys         {} (`devbox ssh keys`)\n",
         report.host,
         report.host_key.as_deref().map_or_else(
             || "the gateway has made none yet: on the server, `devbox up` starts it".to_owned(),
@@ -1173,12 +1191,12 @@ pub fn connect_block(name: &str, host: &str, port: u16, user: &str, host_key: &s
 }
 
 /// The login test of the blocks a computer pastes ([`connect_block`] and pairing's): a shell
-/// function, `devbox_login <alias>`, that never waits on a sleeping devbox (8K of QA pass 8).
+/// function, `devbox_login <alias>`, that never waits on a sleeping devbox.
 /// `tests/go/gateway/openssh_test.go` runs it with the real client against the gateway.
 pub(crate) const LOGIN: &str = include_str!("login.sh");
 
-/// The block that undoes [`connect_block`] on the computer (4U of QA pass 4: the undo was steps
-/// to do by hand): it takes the `Host <name>` block out of `~/.ssh/config` and deletes
+/// The block that undoes [`connect_block`] on the computer, so that the undo is no steps to
+/// do by hand: it takes the `Host <name>` block out of `~/.ssh/config` and deletes
 /// `~/.ssh/known_hosts_<name>`, nothing else, and says what it did. Run again, it changes
 /// nothing.
 #[must_use]
@@ -1235,7 +1253,7 @@ pub fn connect(
 /// # Errors
 ///
 /// When the gateway has made none yet.
-pub fn gateway_host_key(system: &dyn System, paths: &Paths) -> Result<String, SetupError> {
+pub(crate) fn gateway_host_key(system: &dyn System, paths: &Paths) -> Result<String, SetupError> {
     let file = paths.gateway_ssh().join("host_ed25519_key.pub");
     let host_key = read(system, &file)
         .map(|line| line.split_whitespace().take(2).collect::<Vec<_>>().join(" "))
@@ -1314,7 +1332,7 @@ pub fn pair(system: &dyn System, options: &SshOptions, name: &str) -> Result<Pai
 /// # Errors
 ///
 /// As [`pair`].
-pub fn pair_with(
+pub(crate) fn pair_with(
     system: &dyn System,
     options: &SshOptions,
     name: &str,
@@ -1375,7 +1393,7 @@ pub fn pair_wait(
 /// # Errors
 ///
 /// When the link expires first.
-pub fn pair_key(
+pub(crate) fn pair_key(
     system: &dyn System,
     options: &SshOptions,
     link: &PairLink,
@@ -1411,17 +1429,21 @@ pub(crate) fn render_pair(link: &PairLink) -> String {
         ),
         "the link works once, for 10 minutes: `devbox pair` makes another.",
     )
-    .at("Open this link (it works once, for 10 minutes):", link.url.clone())
-    .step("In Rex: Settings → Keys → the key → Copy Public Key.")
+    .at(
+        "Open the phone's Camera app and point it at the code below, or open this link in the phone's browser (it works once, for 10 minutes). Not Rex's \"Pair via QR Code\": that one is for Rex's own servers.",
+        link.url.clone(),
+    )
+    .step("In Rex, copy your key: Settings → Keys → the key → Copy Public Key.")
     .step("Paste it on the page and send.");
     let mut out = steps.render(crate::talk::width()).trim_start_matches('\n').to_owned();
     out.push('\n');
     match &link.qr {
         Some(qr) => {
-            let _ =
-                writeln!(out, "Or scan this with the phone's camera, in place of step 1:\n\n{qr}");
+            let _ = writeln!(out, "The code for the phone's Camera app (step 1):\n\n{qr}");
         }
-        None => out.push_str("(With qrencode installed, a QR code to scan is shown here.)\n\n"),
+        None => out.push_str(
+            "(With qrencode installed, a QR code for the phone's Camera app is shown here.)\n\n",
+        ),
     }
     out
 }

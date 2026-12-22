@@ -1,7 +1,7 @@
 //! How devbox and moi talk (ARCHITECTURE.md § The terminal): every question through one type, every
-//! step the owner takes outside the server in one shape, every change shown, summed up and kept.
-//! `devbox_core::talk` is moi's `talk` module, moved here for both programs; these are moi's golden
-//! tests of it, brought over with it, unchanged but for the fake terminal moi's host was.
+//! step the user takes outside the server in one shape, every change shown, summed up and kept.
+//! `devbox_core::talk` is the `talk` module of both programs, which moi re-exports; these golden
+//! tests hold what it prints for both, on a fake terminal.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use std::io;
@@ -278,14 +278,40 @@ fn a_choice_is_typed_as_a_number_or_a_name_where_the_arrows_cannot_be_used() {
     assert_eq!(talk::chosen("b", &options, 3), Some(2));
     assert_eq!(talk::chosen("PHONE", &options, 3), Some(1));
     assert_eq!(talk::chosen("9", &options, 3), None);
+}
+
+/// A choice has no yes and no no: each offer has its own line of what it does, the default is
+/// the one Enter takes, and nothing repeats the subject as a prompt.
+#[test]
+fn a_choice_shows_each_offer_with_what_it_does_and_no_yes_or_no() {
+    let _look = talk::look_as(talk::Look { width: 80, color: false });
+    let choice = talk::Choice::new(
+        "Where alerts go",
+        [
+            ("Email", "one mail for each alert"),
+            ("Phone", "a push through ntfy"),
+            ("Both", "the two"),
+            ("Not now", "no alerts are sent"),
+        ],
+        3,
+    )
+    .now("nowhere")
+    .undo("`devbox ntfy` asks again.");
     let host = Typed::new("phone");
-    let question = Question::yes_no("Where alerts go", "Where?", "no alerts are sent.");
-    assert_eq!(talk::ask_choice(&host, &question, &options, 3), Some(1));
+    assert_eq!(talk::ask_choice(&host, &choice), Some(1));
     let asked = host.asked.lock().unwrap().join("");
-    assert!(
-        asked.contains("  1. Email\n  2. Phone\n  3. Both\n  4. Not now (Enter)\nWhere? [4] "),
-        "{asked}"
+    assert_eq!(
+        asked,
+        "\nWhere alerts go\n  Now:      nowhere\n  Undo:     `devbox ntfy` asks again.\n  \
+         1. Email      one mail for each alert\n  2. Phone      a push through ntfy\n  \
+         3. Both       the two\n  4. Not now    no alerts are sent (Enter)\nNumber or name [4] "
     );
+    assert!(!asked.contains("If yes") && !asked.contains("If no"), "{asked}");
+    for offer in &choice.offers {
+        assert!(asked.contains(&format!("{}  ", offer.name)) && asked.contains(&offer.does));
+    }
+    // Enter alone takes the default, and nobody at the terminal is no answer.
+    assert_eq!(talk::ask_choice(&Typed::new(""), &choice), Some(3));
 }
 
 /// The Rust source of devbox's crates: (path from the repository, text).
@@ -318,7 +344,7 @@ fn source_files() -> Vec<(String, String)> {
 /// asks through `commands::ask_on_terminal` (that function is let through where it is defined).
 const ALLOWED: [&str; 2] = ["crates/devbox-core/src/talk.rs", "crates/devbox-cli/src/terminal.rs"];
 
-/// Every place in `files` that asks the owner something without a [`Question`]: a `[y/N]` of
+/// Every place in `files` that asks the user something without a [`Question`]: a `[y/N]` of
 /// its own, a call that puts a line to the terminal, or a line read from it.
 fn bypasses(files: &[(String, String)]) -> Vec<String> {
     let raw =
@@ -348,7 +374,7 @@ fn bypasses(files: &[(String, String)]) -> Vec<String> {
     faults
 }
 
-/// Every question devbox puts to the owner is a `talk::Question`, put by `talk`: a `[y/N]`, a
+/// Every question devbox puts to the user is a `talk::Question`, put by `talk`: a `[y/N]`, a
 /// prompt or a line read from the terminal anywhere else fails this test.
 #[test]
 fn every_question_devbox_asks_goes_through_talk() {
@@ -400,7 +426,7 @@ fn expression(text: &str, at: usize) -> &str {
 /// The change's own before, set where the change is made from a variable (`up`'s plan lines).
 const BEFORE_LATER: [&str; 1] = ["crates/devbox-core/src/setup/mod.rs"];
 
-/// Sweep 1 of QA pass 5: every change devbox makes has a before it read. A `Change` with no
+/// Every change devbox makes has a before it read. A `Change` with no
 /// `.before` says "none" for what was there, which is right only when nothing was, and is
 /// then said in words ("not installed", "not let in"); and no before is a default put in for
 /// what was not read ("none", "UTC, as its image came").
@@ -425,9 +451,9 @@ fn every_change_has_a_before_it_read() {
     assert!(faults.is_empty(), "{}", faults.join("\n"));
 }
 
-/// Sweep 2 of QA pass 5: every undo is one whole command of devbox's (`devbox …`, which an
-/// embedder types as its own), git's for the owner's own branches, or "none: …" and why; never
-/// `sudo`, a raw `incus` or `iptables-restore`, a `mv` that a command does, or "with the value".
+/// Every undo is one whole command of devbox's (`devbox …`, which an embedder types as its
+/// own), git's for the user's own branches, or "none: …" and why; never `sudo`, a raw `incus` or
+/// `iptables-restore`, a `mv` that a command does, or "with the value".
 #[test]
 fn every_undo_is_a_whole_command() {
     let mut faults = Vec::new();

@@ -50,11 +50,11 @@ const CACHE_KEPT: &[&str] = &["devbox", "ms-playwright"];
 
 /// How `devbox clean` runs.
 pub struct CleanOptions {
-    /// The owner's home.
+    /// The user's home.
     pub home: PathBuf,
     /// Where cgroups are: `/sys/fs/cgroup`.
     pub cgroup_root: PathBuf,
-    /// The owner's user id (Claude Code's temporary directory is `claude-<uid>`).
+    /// The user's user id (Claude Code's temporary directory is `claude-<uid>`).
     pub uid: u32,
     /// The system's temporary directory: `/tmp`.
     pub tmp: PathBuf,
@@ -62,7 +62,7 @@ pub struct CleanOptions {
     pub var_tmp: PathBuf,
     /// Say what would go, and remove nothing.
     pub dry_run: bool,
-    /// Run by the timer or a wake: does nothing when the owner switched cleanup off.
+    /// Run by the timer or a wake: does nothing when the user switched cleanup off.
     pub auto: bool,
     /// Space is tight: the limits are halved.
     pub tight: bool,
@@ -104,7 +104,7 @@ pub struct SessionOutcome {
 /// One limit on what sessions share.
 #[derive(Clone, Debug, Serialize, PartialEq, Eq)]
 pub struct Cap {
-    /// `docker`, `cargo`, `cache`, `pnpm`, `npm`, `journal`, `var-tmp`.
+    /// `docker`, `cargo`, `cache`, `pnpm`, `npm`, `journal`, `var-tmp`, `claude`.
     pub name: String,
     /// Where it is.
     pub path: String,
@@ -117,7 +117,7 @@ pub struct Cap {
     /// Why it was not pruned, when it was over its limit and was not.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub skipped: Option<String>,
-    /// What went, by name, when the limit is over things the owner knows by name (a
+    /// What went, by name, when the limit is over things the user knows by name (a
     /// repository's build output).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub items: Vec<Removed>,
@@ -131,7 +131,7 @@ pub struct CleanReport {
     pub at: u64,
     /// Whether it removed nothing on purpose.
     pub dry_run: bool,
-    /// Whether the owner switched cleanup off (and the timer did nothing).
+    /// Whether the user switched cleanup off (and the timer did nothing).
     pub off: bool,
     /// Every terminal with a record.
     pub sessions: Vec<SessionOutcome>,
@@ -183,14 +183,14 @@ impl CleanReport {
                 "open" => {
                     let _ = writeln!(
                         out,
-                        "terminal {short}{place}: open, holds {}",
+                        "terminal {short}{place}: open, takes {}",
                         gib(session.holds)
                     );
                 }
                 "lingering" => {
                     let _ = writeln!(
                         out,
-                        "terminal {short}{place}: closed, with something it started still running; holds {}",
+                        "terminal {short}{place}: closed, with something it started still running; takes {}",
                         gib(session.holds)
                     );
                 }
@@ -442,7 +442,7 @@ pub fn problems(system: &dyn System, home: &Path) -> Vec<String> {
     let threshold = report["drift"]["threshold"].as_u64().unwrap_or(u64::MAX);
     if grown > threshold {
         found.push(format!(
-            "disk use grew outside cleanup and its limits: {} in {} places (devbox status in the VM lists them)",
+            "disk use grew outside cleanup and its limits: {} in {} places (devbox status in the devbox lists them)",
             crate::pool::gib(grown),
             report["drift"]["items"].as_array().map_or(0, Vec::len)
         ));
@@ -452,9 +452,7 @@ pub fn problems(system: &dyn System, home: &Path) -> Vec<String> {
 
 /// From how full the VM's own disk is a health problem, in percent; from `DISK_PUSH` the gateway
 /// pushes it too.
-pub const DISK_PROBLEM: u64 = 85;
-/// From how full the VM's own disk is pushed to the owner's phone, in percent.
-pub const DISK_PUSH: u64 = 90;
+pub(crate) const DISK_PROBLEM: u64 = 85;
 
 /// The VM's own disk (`/`): its size and free bytes, as `devbox busy --json` gives them to the
 /// gateway (`disk`), which shows them in the host's `status`.
@@ -479,7 +477,7 @@ pub fn disk_problem(total: u64, free: u64) -> Option<String> {
     let percent = percent_used(total, free);
     (percent >= DISK_PROBLEM).then(|| {
         format!(
-            "VM's disk is {percent}% full: {} free of {}; `devbox clean` in the VM shows what takes it",
+            "VM's disk is {percent}% full: {} free of {}; `devbox clean` in the devbox shows what takes it",
             crate::pool::gib(free),
             crate::pool::gib(total)
         )
@@ -529,12 +527,12 @@ pub fn disk_line(total: u64, free: u64) -> String {
         gib(free)
     );
     if percent >= DISK_PROBLEM {
-        line.push_str(" ✗ nearly full: `devbox clean` in the VM frees build output and caches");
+        line.push_str(" ✗ nearly full: `devbox clean` in the devbox frees build output and caches");
     }
     line
 }
 
-/// Whether the owner switched the automatic cleanup off (`devbox up --cleanup off`).
+/// Whether the user switched the automatic cleanup off (`devbox up --cleanup off`).
 #[must_use]
 pub fn switched_off(system: &dyn System, home: &Path) -> bool {
     system
@@ -560,8 +558,8 @@ pub fn clean(system: &dyn System, options: &CleanOptions) -> CleanReport {
         let mut state = terminals.state(record);
         // A container the terminal started runs in Docker's cgroup, not the terminal's: while
         // one runs, the terminal is not over, and its containers stop with its leftovers (after
-        // `[idle] leftovers`), never with an empty cgroup. (QA pass 3: a closed terminal's
-        // `docker run -d` was removed by the next run of the timer that found its cgroup empty.)
+        // `[idle] leftovers`), never with an empty cgroup: going by the cgroup alone, a closed
+        // terminal's `docker run -d` would be removed at the timer's next run.
         if state == State::Over && !running_containers(system, &record.id).is_empty() {
             state = State::Lingering;
         }
@@ -832,7 +830,7 @@ fn volume_sizes(system: &dyn System) -> Value {
 
 /// A size as Docker prints one: `1.5GB`, `120MB`, `0B` (powers of 1000).
 #[must_use]
-pub fn docker_bytes(text: &str) -> Option<u64> {
+pub(crate) fn docker_bytes(text: &str) -> Option<u64> {
     let text = text.trim();
     let split = text.find(|c: char| !(c.is_ascii_digit() || c == '.'))?;
     let number: f64 = text[..split].parse().ok()?;
@@ -894,7 +892,7 @@ fn expire_records(
 /// What an agent keeps for one of its sessions (measured for Claude Code 2.1, from Codex's
 /// source for Codex): never its memory, settings, hooks or skills.
 #[must_use]
-pub fn agent_files(system: &dyn System, home: &Path, agent: &str, id: &str) -> Vec<PathBuf> {
+pub(crate) fn agent_files(system: &dyn System, home: &Path, agent: &str, id: &str) -> Vec<PathBuf> {
     let mut found = Vec::new();
     match agent {
         "claude" => {
@@ -1061,13 +1059,58 @@ fn caps(
         gib(s.builds_gib, share(disk, 25, 4 * GIB, 40 * GIB)),
         problems,
     ));
+    caps.extend(agent_versions_cap(system, options));
     caps.extend(held_by_systemd(system, options, disk));
     caps
 }
 
+/// Claude Code's own install keeps every version it ever updated to
+/// (`~/.local/share/claude/versions/<version>`, some 200 MB each). The one that runs
+/// (`~/.local/bin/claude` links to it) and the newest of the others stay, to go back to; the rest
+/// go. Its limit is what those two take. `None` when there is no such install.
+fn agent_versions_cap(system: &dyn System, options: &CleanOptions) -> Option<Cap> {
+    let dir = options.home.join(".local/share/claude/versions");
+    let mut versions = system.read_dir(&dir).ok()?;
+    if versions.is_empty() {
+        return None;
+    }
+    let number = |name: &String| -> Vec<u64> {
+        name.split('.').map(|part| part.parse().unwrap_or(0)).collect()
+    };
+    versions.sort_by_key(number);
+    let running = system
+        .read_link(&options.home.join(".local/bin/claude"))
+        .ok()
+        .and_then(|target| target.file_name().map(|name| name.to_string_lossy().into_owned()))
+        .filter(|name| versions.contains(name))
+        .or_else(|| versions.last().cloned())?;
+    let before = versions.iter().rev().find(|name| **name != running).cloned();
+    let stays = |name: &String| *name == running || Some(name) == before.as_ref();
+    let size = |name: &String| du(system, &dir.join(name));
+    let limit: u64 = versions.iter().filter(|name| stays(name)).map(size).sum();
+    let used: u64 = versions.iter().map(size).sum();
+    let mut cap = Cap {
+        name: "claude".into(),
+        path: dir.display().to_string(),
+        used: Some(used),
+        limit,
+        pruned: 0,
+        skipped: None,
+        items: Vec::new(),
+    };
+    for name in versions.iter().filter(|name| !stays(name)) {
+        let path = dir.join(name);
+        let bytes = du(system, &path);
+        if options.dry_run || remove(system, &path) {
+            cap.pruned += bytes;
+        }
+    }
+    Some(cap)
+}
+
 /// What a build leaves at the top of a repository, and the next build makes again. Rust's
-/// `target` alone filled a 58 GB disk on 2026-12-14.
-pub const BUILD_OUTPUT: &[&str] = &["target", "node_modules", ".next", "dist"];
+/// `target` alone can fill a 58 GB disk.
+pub(crate) const BUILD_OUTPUT: &[&str] = &["target", "node_modules", ".next", "dist"];
 
 /// The build output of every repository in `~/code`: its path, its size and the newest time of
 /// anything in it. One that git tracks is source, not output, and is not listed.
@@ -1247,7 +1290,7 @@ fn builds_running(system: &dyn System, outputs: &[PathBuf]) -> BTreeMap<PathBuf,
 }
 
 /// Build output in `~/code`, held under its limit: the output least recently built goes first,
-/// never one of a repository a build runs in ([`builds_running`]), nor a path the owner keeps.
+/// never one of a repository a build runs in ([`builds_running`]), nor a path the user keeps.
 fn builds_cap(
     system: &dyn System,
     options: &CleanOptions,

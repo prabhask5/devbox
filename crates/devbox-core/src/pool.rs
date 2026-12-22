@@ -22,11 +22,11 @@ use crate::system::{Command, System};
 /// One GiB in bytes.
 pub const GIB: u64 = 1 << 30;
 /// The most that is kept free for a day of work ([`Space::build`]).
-pub const BUILD_MOST: u64 = 10 * GIB;
+pub(crate) const BUILD_MOST: u64 = 10 * GIB;
 /// The metadata btrfs must still have room for, beyond its global reserve, before the pool
 /// counts as full: one of its small metadata chunks. With less, and nothing unallocated to make
 /// a new chunk from, writes fail whatever is free for data.
-pub const METADATA_FLOOR: u64 = 256 << 20;
+pub(crate) const METADATA_FLOOR: u64 = 256 << 20;
 
 /// How far [`Space::free`] can be trusted.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

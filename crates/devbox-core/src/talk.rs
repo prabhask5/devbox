@@ -1,12 +1,12 @@
-//! How devbox and moi talk to the owner: one shape for every question ([`Question`]), one for every
-//! step the owner takes outside the server ([`Steps`]), and one record of every change made
+//! How devbox and moi talk to the user: one shape for every question ([`Question`]), one for every
+//! step the user takes outside the server ([`Steps`]), and one record of every change made
 //! ([`Change`], kept by the [`Record`] of the [`Terminal`]).
 //!
 //! Spec: ARCHITECTURE.md § The terminal, and moi's ARCHITECTURE.md § How moi talks. This is moi's
 //! `talk` module, moved here so that `devbox …` and `moi devbox …` talk alike and moi re-exports it:
 //! the same names, signatures and output. Whoever reads this text runs their own server and knows
 //! what it is for, but not our words for its parts; often they are on a phone. So every question says
-//! what is there now, what a yes changes and what a no keeps, in the names of the owner's own things,
+//! what is there now, what a yes changes and what a no keeps, in the names of the user's own things,
 //! and how to undo it; every change is shown as it happens, before → after and why, again at the end
 //! of the run, and later in `moi log` or `devbox log`.
 
@@ -149,7 +149,7 @@ thread_local! {
 
 /// The look of the terminal now. On a live terminal its width is asked at every call (through what
 /// the program gave [`crate::ui::Ui::measure`]), so that a phone turned or a window resized is drawn
-/// at its new width (a width learnt once left copies of lines behind); colour as `crate::ui` decided
+/// at its new width (a width learnt once leaves copies of lines behind); colour as `crate::ui` decided
 /// it (none with `NO_COLOR`, for a pipe, `TERM=dumb`). For pipes and tests: [`PLAIN_WIDTH`] columns
 /// and no colour, so that the output never depends on where it runs.
 #[must_use]
@@ -321,7 +321,7 @@ pub enum Kind {
     Secret,
 }
 
-/// One question to the owner, rendered the same way everywhere:
+/// One question to the user, rendered the same way everywhere:
 ///
 /// ```text
 /// The catch-all record *.example.com
@@ -332,7 +332,7 @@ pub enum Kind {
 /// Change it? [y/N]
 /// ```
 ///
-/// `Now` and `If yes` name the owner's own things (names, containers, files, records, units), not
+/// `Now` and `If yes` name the user's own things (names, containers, files, records, units), not
 /// categories. `If no` is always there. `Undo` names the command, or the copy and how to put it back.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Question {
@@ -350,7 +350,7 @@ pub struct Question {
     pub prompt: String,
     /// What kind of answer it takes.
     pub kind: Kind,
-    /// What the owner does elsewhere before answering, shown under the subject.
+    /// What the user does elsewhere before answering, shown under the subject.
     pub steps: Option<Steps>,
 }
 
@@ -407,7 +407,7 @@ impl Question {
         self
     }
 
-    /// What the owner does elsewhere first (at Cloudflare, on the router): shown before the answers.
+    /// What the user does elsewhere first (at Cloudflare, on the router): shown before the answers.
     #[must_use]
     pub fn after_steps(mut self, steps: Steps) -> Self {
         self.steps = Some(steps);
@@ -523,34 +523,117 @@ fn yes_no_within(
     None
 }
 
-/// Put a [`Question`] with `options` to choose from: the index chosen, `None` when nobody is there. On
-/// a terminal that can, with the arrow keys and Enter, `default` highlighted; otherwise, and where a
-/// number or a name is typed, the options are numbered and either is taken (Enter alone: the default).
-pub fn ask_choice(
-    host: &dyn Terminal,
-    question: &Question,
-    options: &[&str],
-    default: usize,
-) -> Option<usize> {
-    if !host.at_terminal() || options.is_empty() {
+/// One thing a [`Choice`] offers.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Offer {
+    /// Its name: what is chosen, and what can be typed.
+    pub name: String,
+    /// What choosing it does, on its own line beside the name.
+    pub does: String,
+}
+
+/// A question answered by choosing one of several things, each with its own line of what it does:
+///
+/// ```text
+/// What should this device reach?
+///   Devbox    dev@ in the VM, where your code and agents are
+///   Server    a shell on the server itself, as dev
+/// ❯ Both      the two
+/// ```
+///
+/// It has no yes and no no, so it is a type of its own and not a [`Question`]: Enter takes the
+/// default, which is the one marked.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Choice {
+    /// What the question is about: its first line, in bold.
+    pub subject: String,
+    /// What is there now.
+    pub now: Option<String>,
+    /// What can be chosen, in the order shown.
+    pub offers: Vec<Offer>,
+    /// Which one Enter alone takes: an index into `offers`.
+    pub default: usize,
+    /// How to undo it: the command, or the copy and how to put it back.
+    pub undo: Option<String>,
+}
+
+impl Choice {
+    /// A choice between `offers`, each a name and what choosing it does; Enter alone takes the one
+    /// at `default`.
+    pub fn new<N: Into<String>, D: Into<String>>(
+        subject: impl Into<String>,
+        offers: impl IntoIterator<Item = (N, D)>,
+        default: usize,
+    ) -> Self {
+        let offers: Vec<Offer> = offers
+            .into_iter()
+            .map(|(name, does)| Offer { name: name.into(), does: does.into() })
+            .collect();
+        let default = default.min(offers.len().saturating_sub(1));
+        Self { subject: subject.into(), now: None, offers, default, undo: None }
+    }
+
+    /// What is there now.
+    #[must_use]
+    pub fn now(mut self, text: impl Into<String>) -> Self {
+        self.now = Some(text.into());
+        self
+    }
+
+    /// How to undo it: the command, or the copy and how to put it back.
+    #[must_use]
+    pub fn undo(mut self, text: impl Into<String>) -> Self {
+        self.undo = Some(text.into());
+        self
+    }
+
+    /// Everything above what is chosen from: the subject, then what is there now and the undo.
+    pub fn body(&self, width: usize) -> String {
+        let mut out = String::from("\n");
+        for line in wrap(&self.subject, width) {
+            let _ = writeln!(out, "{}", bold(&line));
+        }
+        if let Some(now) = &self.now {
+            labelled(&mut out, 2, "Now:", 10, now, width);
+        }
+        if let Some(undo) = &self.undo {
+            labelled(&mut out, 2, "Undo:", 10, undo, width);
+        }
+        out
+    }
+
+    /// One line per offer: its name, then what it does, the names in one column.
+    pub fn lines(&self) -> Vec<String> {
+        let column = self.offers.iter().map(|o| o.name.chars().count()).max().unwrap_or(0) + 4;
+        self.offers
+            .iter()
+            .map(|o| format!("{:<column$}{}", o.name, o.does).trim_end().to_string())
+            .collect()
+    }
+}
+
+/// Put a [`Choice`] to whoever is at the terminal: the index chosen, `None` when nobody is there. On
+/// a terminal that can, with the arrow keys and Enter, the default highlighted; otherwise the offers
+/// are numbered, and a number or a name is typed (Enter alone: the default).
+pub fn ask_choice(host: &dyn Terminal, choice: &Choice) -> Option<usize> {
+    if !host.at_terminal() || choice.offers.is_empty() {
         return None;
     }
-    let default = default.min(options.len() - 1);
-    let owned: Vec<String> = options.iter().map(|o| (*o).to_string()).collect();
-    let width = width();
+    let default = choice.default.min(choice.offers.len() - 1);
+    let lines = choice.lines();
+    let mut text = choice.body(width());
     if host.can_choose() {
-        let body = format!("{}{}", question.body(width), question.prompt_line(""));
-        return host.choose(&body, &owned, default, WAIT).ok().flatten();
+        return host.choose(&text, &lines, default, WAIT).ok().flatten();
     }
-    let mut text = question.body(width);
-    for (n, option) in options.iter().enumerate() {
+    for (n, line) in lines.iter().enumerate() {
         let mark = if n == default { " (Enter)" } else { "" };
-        let _ = writeln!(text, "  {}. {option}{mark}", n + 1);
+        let _ = writeln!(text, "  {}. {line}{mark}", n + 1);
     }
-    text.push_str(&question.prompt_line(&format!("[{}]", default + 1)));
+    let _ = write!(text, "Number or name [{}] ", default + 1);
+    let names: Vec<&str> = choice.offers.iter().map(|o| o.name.as_str()).collect();
     for _ in 0..3 {
         let answer = host.ask(&text, WAIT).ok().flatten()?;
-        if let Some(index) = chosen(&answer, options, default) {
+        if let Some(index) = chosen(&answer, &names, default) {
             return Some(index);
         }
     }
@@ -595,7 +678,7 @@ pub fn ask_line(host: &dyn Terminal, question: &Question) -> Option<String> {
     answer.ok().flatten().map(|a| a.trim().to_string())
 }
 
-/// A line answered also where stdin is no terminal, within `limit`: a word the owner types to let
+/// A line answered also where stdin is no terminal, within `limit`: a word the user types to let
 /// something happen that `--yes` never answers (the rebuild's firewall and ports), which may come
 /// through a pipe (`echo yes | moi restore …`). `None` when nothing came in time.
 pub fn ask_line_within(
@@ -621,7 +704,7 @@ pub struct Step {
     pub careful: Option<String>,
 }
 
-/// What the owner does outside the server (at Cloudflare, on the router, on a phone, in another app),
+/// What the user does outside the server (at Cloudflare, on the router, on a phone, in another app),
 /// rendered the same way everywhere: numbered steps from the exact address, the exact clicks and
 /// values, how moi checks it afterwards and what to do when that check fails; the simplest way first,
 /// then another.
@@ -629,7 +712,7 @@ pub struct Step {
 pub struct Steps {
     /// What is done, and where: "At Cloudflare: give the token moi has one more permission".
     pub title: String,
-    /// Why it is needed, in the owner's words.
+    /// Why it is needed, in the user's words.
     pub why: Option<String>,
     /// The steps, in order.
     pub steps: Vec<Step>,
@@ -658,7 +741,7 @@ impl Steps {
         }
     }
 
-    /// Why it is needed, in the owner's words.
+    /// Why it is needed, in the user's words.
     #[must_use]
     pub fn why(mut self, text: impl Into<String>) -> Self {
         self.why = Some(text.into());
@@ -767,8 +850,6 @@ pub enum Place {
     Beszel,
     /// The router.
     Router,
-    /// Dokploy.
-    Dokploy,
     /// The devbox VM: what is installed or set up in it.
     Devbox,
 }
@@ -785,8 +866,7 @@ impl Place {
             Place::Homepage => "Homepage",
             Place::Beszel => "Beszel",
             Place::Router => "The router",
-            Place::Dokploy => "Dokploy",
-            Place::Devbox => "The devbox VM",
+            Place::Devbox => "The devbox",
         }
     }
 
@@ -801,7 +881,6 @@ impl Place {
             Place::Homepage => "homepage",
             Place::Beszel => "beszel",
             Place::Router => "router",
-            Place::Dokploy => "dokploy",
             Place::Devbox => "devbox",
         }
     }
@@ -816,7 +895,6 @@ impl Place {
             Place::Homepage,
             Place::Beszel,
             Place::Router,
-            Place::Dokploy,
             Place::Devbox,
         ]
         .into_iter()
@@ -962,7 +1040,7 @@ pub fn summary(changes: &[Change], width: usize) -> String {
 static LOG: Mutex<Option<String>> = Mutex::new(None);
 
 /// What [`summary`] names as the command that shows the changes kept: `devbox log` for devbox.
-/// Without it, `moi log`, as moi had it.
+/// Without it, `moi log`.
 pub fn log_with(command: &str) {
     *LOG.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(command.to_owned());
 }

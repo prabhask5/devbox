@@ -62,7 +62,7 @@ impl Due {
         )
     }
 
-    /// What `clean` says once it stopped it (6b of QA pass 4: "stopped container … stops at …").
+    /// What `clean` says once it stopped it.
     #[must_use]
     pub fn stopped(&self, zone: &Zone, now: u64) -> String {
         format!(
@@ -91,8 +91,8 @@ fn with_containers(containers: &[String]) -> String {
     }
 }
 
-/// The containers a terminal started that still run: those with its label (AA of QA pass 3: a
-/// closed terminal's container was named nowhere).
+/// The containers a terminal started that still run: those with its label. They run in Docker's
+/// cgroup, so the terminal's own does not name them.
 fn containers_of(system: &dyn System, terminal: &str) -> Vec<String> {
     sessions::running_containers(system, terminal)
 }

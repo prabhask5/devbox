@@ -10,6 +10,7 @@ import (
 	"html"
 	"io"
 	"io/fs"
+	"net"
 	"net/http"
 	"net/url"
 	"path/filepath"
@@ -243,21 +244,17 @@ func (p pairPage) render() string {
 		`body{font:16px/1.5 -apple-system,system-ui,sans-serif;margin:0;padding:24px;background:#0b0d10;color:#e6e8eb}main{max-width:32rem;margin:0 auto}` +
 		`h1{font-size:1.25rem;margin:0 0 12px}h2{font-size:1rem;margin:20px 0 6px}textarea{box-sizing:border-box;width:100%;min-height:8rem;font:14px ui-monospace,monospace;padding:8px;border-radius:8px;border:1px solid #3a3f46;background:#14171b;color:inherit}` +
 		`button{margin-top:12px;font:inherit;padding:10px 16px;border:0;border-radius:8px;background:#e6e8eb;color:#0b0d10}.error{color:#ff8a80}code{word-break:break-all}` +
-		`dl{display:grid;grid-template-columns:auto 1fr auto;gap:6px 12px;align-items:center;margin:0}dt{color:#9aa0a6}dd{margin:0;font:15px ui-monospace,monospace;word-break:break-all}dl button{margin:0;padding:4px 10px;font-size:14px}` +
+		`dl{display:grid;grid-template-columns:1fr auto;gap:6px 12px;align-items:center;margin:0}dt{color:#9aa0a6}dd{margin:0;font:15px ui-monospace,monospace;word-break:break-all}dl button{margin:0;padding:4px 10px;font-size:14px}` +
 		`</style></head><body><main>`)
 	switch {
 	case p.Done:
 		b.WriteString(`<h1>Key received</h1><p>The server lets it in as <b>` + html.EscapeString(p.Name) + `</b> (<code>` + html.EscapeString(p.Fingerprint) + `</code>).</p>`)
 		if len(p.Entries) > 0 {
-			b.WriteString(`<p>In Rex, add a server for each of these, with this key:</p>`)
+			b.WriteString(`<p>A host Rex has already needs nothing added. Otherwise, in Rex, add a host for each of these, with this key: paste the line as its <b>Server Address</b>.</p>`)
 			for _, entry := range p.Entries {
-				port := strconv.Itoa(entry.Port)
-				b.WriteString(`<h2>` + html.EscapeString(entry.Label) + `</h2><dl>`)
-				for _, field := range [][2]string{{"Host", entry.Host}, {"Port", port}, {"User", entry.User}} {
-					value := html.EscapeString(field[1])
-					b.WriteString(`<dt>` + field[0] + `</dt><dd>` + value + `</dd><dd><button type="button" data-copy="` + value + `">Copy</button></dd>`)
-				}
-				b.WriteString(`</dl>`)
+				// What Rex's one field takes: without ssh:// it speaks its own protocol to the port.
+				address := html.EscapeString("ssh://" + entry.User + "@" + net.JoinHostPort(entry.Host, strconv.Itoa(entry.Port)))
+				b.WriteString(`<h2>` + html.EscapeString(entry.Label) + `</h2><dl><dd>` + address + `</dd><dd><button type="button" data-copy="` + address + `">Copy</button></dd></dl>`)
 			}
 			b.WriteString(`<script>` + pairScript + `</script>`)
 		} else {

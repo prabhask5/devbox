@@ -1,7 +1,7 @@
 //! The storage pool under the VM (`devbox_core::pool`): the measure, which the gateway makes
 //! too (the cases in `tests/fixtures/pool` are run by both), what `devbox status` and
-//! `devbox doctor` say of it, and that `devbox up`, which takes no snapshot of the VM (5K of QA
-//! pass 5), is not stopped by a pool that is nearly full.
+//! `devbox doctor` say of it, and that `devbox up`, which takes no snapshot of the VM, is not
+//! stopped by a pool that is nearly full.
 
 use std::process::ExitCode;
 
@@ -193,7 +193,7 @@ fn a_nearly_full_pool_fails_doctor_with_what_uses_it_and_how_it_is_enlarged() {
     assert_eq!(check["result"], "fail");
     assert_eq!(
         check["detail"],
-        "85.0 GiB used of 100.0 GiB, 15.0 GiB free (pool default, zfs); nearly full: the VM's next sleep saves 5.0 GiB of memory and a day of building may write 10.0 GiB"
+        "85.0 GiB used of 100.0 GiB, 15.0 GiB free (pool default, zfs); nearly full: the devbox's next sleep saves 5.0 GiB of memory and a day of building may write 10.0 GiB"
     );
     assert_eq!(
         check["fix"],
@@ -214,12 +214,12 @@ fn a_nearly_full_pool_fails_doctor_with_what_uses_it_and_how_it_is_enlarged() {
     // Full: the memory does not fit, and both say that the VM stays awake for it.
     system.incus(|incus| incus.pool_bytes = (100 * GIB, 5 * GIB - 1));
     assert!(
-        storage(&system).ends_with("✗ the VM is not put to sleep: its memory (5.0 GiB) does not fit. `devbox doctor` says what helps\n")
+        storage(&system).ends_with("✗ the devbox is not put to sleep: its memory (5.0 GiB) does not fit. `devbox doctor` says what helps\n")
     );
     let check = doctor_check(&system).unwrap();
     let detail = check["detail"].as_str().unwrap();
     assert!(
-        detail.ends_with("\nthe VM is not put to sleep while its memory does not fit"),
+        detail.ends_with("\nthe devbox is not put to sleep while its memory does not fit"),
         "{check}"
     );
     assert_eq!(status_pool(&system)["sleepFits"], false);
@@ -269,7 +269,7 @@ fn what_is_not_known_is_called_unknown() {
 
     // No instance: no pool to name.
     system.incus(|incus| incus.instances.clear());
-    assert_eq!(storage(&system), "unknown: Incus did not say which pool the VM is in\n");
+    assert_eq!(storage(&system), "unknown: Incus did not say which pool the devbox's VM is in\n");
     assert_eq!(status_pool(&system), Value::Null);
 }
 
@@ -279,7 +279,7 @@ fn btrfs_is_measured_by_its_own_count() {
     btrfs_out_of_metadata(&system);
     assert_eq!(
         storage(&system),
-        "1.1 GiB used of 2.0 GiB, 0.0 GiB free: btrfs has no room left for metadata (pool default, btrfs)\n              ✗ the VM is not put to sleep: its memory (5.0 GiB) does not fit. `devbox doctor` says what helps\n"
+        "1.1 GiB used of 2.0 GiB, 0.0 GiB free: btrfs has no room left for metadata (pool default, btrfs)\n              ✗ the devbox is not put to sleep: its memory (5.0 GiB) does not fit. `devbox doctor` says what helps\n"
     );
     let pool = status_pool(&system);
     assert_eq!(pool["known"], "yes");
@@ -324,11 +324,11 @@ fn a_pool_in_a_file_is_no_roomier_than_the_disk_under_it() {
     });
     assert_eq!(
         storage(&system),
-        "40.0 GiB used of 100.0 GiB, 3.0 GiB free: the disk under the pool's file has no more (pool default, zfs)\n              ✗ the VM is not put to sleep: its memory (5.0 GiB) does not fit. `devbox doctor` says what helps\n"
+        "40.0 GiB used of 100.0 GiB, 3.0 GiB free: the disk under the pool's file has no more (pool default, zfs)\n              ✗ the devbox is not put to sleep: its memory (5.0 GiB) does not fit. `devbox doctor` says what helps\n"
     );
     let fix = doctor_check(&system).unwrap()["fix"].as_str().unwrap().to_owned();
     assert!(
-        fix.ends_with("the pool is the file /var/lib/incus/disks/default.img, and the disk that file is on is what is full: make room on the host's disk"),
+        fix.ends_with("the pool is the file /var/lib/incus/disks/default.img, and the disk that file is on is what is full: make room on the server's disk"),
         "{fix}"
     );
     // Without `stat`, nothing is known of the disk under it, and nothing is made up.
@@ -345,7 +345,7 @@ fn about_to_change() -> FakeSystem {
     system
 }
 
-/// 5K of QA pass 5: `up` takes no snapshot, so a pool that is nearly full (one byte short of the
+/// `up` takes no snapshot, so a pool that is nearly full (one byte short of the
 /// next sleep and a day of building), measured or not, does not stop it, with nobody there or
 /// not; and it takes none.
 #[test]

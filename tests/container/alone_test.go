@@ -73,10 +73,10 @@ func (e *env) decisions() string {
 	return strings.Join(lines, "\n")
 }
 
-// ARCHITECTURE.md § The gateway's SSH server, What counts as the owner: Rex on a computer
+// ARCHITECTURE.md § The gateway's SSH server, What counts as the user: Rex on a computer
 // reaches the Rex server through a forward of its socket, and what the client asks there by
 // itself (here: the size of its terminal, again and again, as an app does when something is
-// drawn in one) is never the owner working. Well over the threshold of a minute's traffic goes
+// drawn in one) is never the user working. Well over the threshold of a minute's traffic goes
 // through, and the countdown does not restart.
 func TestWhatTheRexClientOfAComputerSendsByItselfIsNotTheOwnerWorking(t *testing.T) {
 	e := start(t)
@@ -179,14 +179,14 @@ func TestADevboxLeftAloneSleepsAndStaysAsleepForFiveMinutes(t *testing.T) {
 		return status == "Stopped" && docker(t, "inspect", "-f", "{{.State.Paused}}", e.vm) == "true"
 	}
 	waitFor(t, "the devbox to go to sleep by itself:\n"+e.decisions(), 6*time.Minute, func() bool {
-		return strings.Contains(e.logs.String(), "decision: asleep (stateful): idle") && asleep()
+		return strings.Contains(e.logs.String(), "decision: asleep (memory saved): idle") && asleep()
 	})
 	for began := time.Now(); time.Since(began) < 5*time.Minute; time.Sleep(time.Second) {
 		if !asleep() || strings.Contains(e.logs.String(), "it woke again") {
 			t.Fatalf("the devbox did not stay asleep (%s after it slept):\n%s", time.Since(began).Round(time.Second), e.decisions())
 		}
 	}
-	held := strings.Count(e.logs.String(), "was held: the devbox stays asleep")
+	held := strings.Count(e.logs.String(), "tried to reconnect: it stays asleep until you open a terminal or the editor")
 	if held == 0 {
 		t.Errorf("no reconnect of Rex was held while it slept:\n%s", e.decisions())
 	}

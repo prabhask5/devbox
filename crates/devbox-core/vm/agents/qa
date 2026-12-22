@@ -110,7 +110,7 @@ def keep(thing):
     """The keeper: runs the command and stays until it is told to stop or the time is up."""
     about, stopping = read(thing), []
     signal.signal(signal.SIGTERM, lambda *_: stopping.append(True))
-    # Wall-clock time, so that a VM that slept past the limit cleans up when it wakes.
+    # Wall-clock time, so that a devbox that slept past the limit cleans up when it wakes.
     until = time.time() + about["seconds"]
     with open(thing / "log", "a") as log:
         command = subprocess.Popen(
@@ -175,7 +175,7 @@ def stop(thing, about):
         while thing.exists() and alive(about) and time.monotonic() < until:
             time.sleep(0.1)
     elif not about.get("failed"):
-        undo(thing, about)  # its keeper was killed, or the VM started anew
+        undo(thing, about)  # its keeper was killed, or the devbox started anew
     shutil.rmtree(thing, ignore_errors=True)
 
 

@@ -1,6 +1,6 @@
-# Repo sync
+# Repository sync
 
-`devbox sync` brings every repository in `~/code` up to date with its upstream, and clones the ones you own on GitHub that are not there yet. You run it in the VM.
+`devbox sync` brings every repository in `~/code` up to date with its upstream, and clones the ones you own on GitHub that are not there yet. You run it in the devbox.
 
 ```
 devbox sync [--json] [--repo <name>]
@@ -17,12 +17,12 @@ Ignored files are never touched. `~/dotfiles` is the one exception: it is devbox
 
 ## When it runs
 
-After every wake, and every hour the VM is awake (a timer that does not count the time asleep). The two never run at once: one waits for the other. `devbox status` in the VM shows the last sync, and when it failed, why and when the last one succeeded; 24 hours awake without a sync in which no repository failed is a [health problem](sleep-and-wake.md#health).
+After every wake, and every hour the devbox is awake (a timer that does not count the time asleep). The two never run at once: one waits for the other. `devbox status` in the devbox shows the last sync, and when it failed, why and when the last one succeeded; 24 hours awake without a sync in which no repository failed is a [health problem](sleep-and-wake.md#health).
 
 ## What it does
 
-1. **Finds the repositories**: every directory of `~/code` with a `.git`, and your dotfiles in `~/dotfiles`, which your shell and agents read from there and which a sync keeps exactly the default branch as on GitHub ([dotfiles.md](dotfiles.md#dotfiles-is-a-copy-not-a-place-to-work)). With a GitHub token (`GITHUB_TOKEN`, `GH_TOKEN`, or `gh` signed in, which `devbox up` does in the VM with the host's token; on a terminal it asks for one when the host has none), it lists the repositories you own and clones the missing ones, over SSH, or over HTTPS with the token when SSH does not work. Your dotfiles repository is cloned there as well, even when `[sync]` leaves it out, so that there is a checkout to change it in. Without a token nothing is cloned, which is not an error. Something already in `~/code` under a repository's name is left alone.
-   GitHub allows a token 5000 API requests an hour, and agents that watch CI share them. A sync asks first what is left, which GitHub does not count; with fewer than 200 left it does not ask for the list, and says until when (`not looked at: GitHub's API allows 150 more requests until 21:05 UTC`); with none left it says `couldn't check: GitHub's API limit is used up until 21:05 UTC (0 of 5000 left)`. Either way no repository is called gone for it, and the repositories are still fetched and updated, which is git and not the API. A list that did not change since the last sync costs nothing: it is asked for with the `ETag` GitHub gave last time, and GitHub does not count its "not modified". `devbox status` in the VM shows what is left while it is under a tenth.
+1. **Finds the repositories**: every directory of `~/code` with a `.git`, and your dotfiles in `~/dotfiles`, which your shell and agents read from there and which a sync keeps exactly the default branch as on GitHub ([dotfiles.md](dotfiles.md#dotfiles-is-a-copy-not-a-place-to-work)). With a GitHub token (`GITHUB_TOKEN`, `GH_TOKEN`, or `gh` signed in, which `devbox up` does in the devbox with the server's token; on a terminal it asks for one when the server has none), it lists the repositories you own and clones the missing ones, over SSH, or over HTTPS with the token when SSH does not work. Your dotfiles repository is cloned there as well, even when `[sync]` leaves it out, so that there is a checkout to change it in. Without a token nothing is cloned, which is not an error. Something already in `~/code` under a repository's name is left alone.
+   GitHub allows a token 5000 API requests an hour, and agents that watch CI share them. A sync asks first what is left, which GitHub does not count; with fewer than 200 left it does not ask for the list, and says until when (`not looked at: GitHub's API allows 150 more requests until 21:05 UTC`); with none left it says `couldn't check: GitHub's API limit is used up until 21:05 UTC (0 of 5000 left)`. Either way no repository is called gone for it, and the repositories are still fetched and updated, which is git and not the API. A list that did not change since the last sync costs nothing: it is asked for with the `ETag` GitHub gave last time, and GitHub does not count its "not modified". `devbox status` in the devbox shows what is left while it is under a tenth.
 2. **Fetches** all of them, six at a time, 60 seconds each at most.
 3. **Updates** each one:
 
@@ -60,18 +60,18 @@ A sync of everything cleans up after GitHub, and so does the daily maintenance. 
 - **Worktrees** whose pull request is merged are removed when no program works in them (above).
 - **What was installed outside a session** (`npm -g`, `pip --user`, `cargo install`, crontab lines, containers that do not run and volumes no session made) goes at the next cleanup with no terminal open ([sleep-and-wake.md](sleep-and-wake.md#what-a-session-leaves)).
 
-Each run that took something away says so in one line, in the sync's output, `devbox log` and `devbox status`: ``cleaned up: 4 branches GitHub had deleted; `devbox log clean` lists them``. `devbox undo` alone lists what can be brought back. What you brought back is yours: the cleanup leaves it from then on. A cleanup that fails is a health problem (`cleanup failed: …`), which your monitor sees. `sudo devbox up --cleanup off` on the server switches all of it off.
+Each run that took something away says so in one line, in the sync's output, `devbox log` and `devbox status`: ``cleaned up: 4 branches GitHub had deleted; `devbox log clean` lists them``. `devbox undo` alone lists what can be brought back. What you brought back is yours: the cleanup leaves it from then on. A cleanup that fails is a health problem (`cleanup failed: …`), which your monitor sees. `devbox up --cleanup off` on the server switches all of it off.
 
 ## The archive
 
 Nothing is deleted before it is kept: a repository GitHub no longer has goes to `~/archive/<name>`, a branch's commits to a bundle there, and what `~/dotfiles` had that GitHub did not to an archive in devbox's state. `devbox archive` lists all of it, with when, how big, and the command that brings each back; `devbox status` shows its size. The archive cleans itself: the maintenance removes what it has held for 14 days, each removal a change in `devbox log`. `devbox archive clean` removes it now: it lists what goes, the space it frees and every command that stops working, and asks you to type `delete`. `--older-than 30d` only takes what is older (`12h`, `2w` too), and `--dry-run` only shows.
 
-On the server, `devbox archive` (`moi devbox archive` under moi) does the same for what devbox keeps there: the release before the one in use, kept to go back to. devbox takes no snapshots of the VM; an instance or a snapshot devbox did not make is never listed or removed.
+On the server, `devbox archive` (`moi devbox archive` under moi) does the same for what devbox keeps there: the release before the one in use, kept to go back to. devbox takes no snapshots of the devbox's VM; an instance or a snapshot devbox did not make is never listed or removed.
 
 ## What you see
 
 ```
-Syncing 6 repos in /home/you/code, cloning 1
+Syncing 6 repositories in /home/you/code, cloning 1
   ↓ website                        new on GitHub
   ✓ devbox                         up to date on main
   ↓ notes                          pulled 3 commits, kept your uncommitted changes

@@ -58,7 +58,7 @@ hits=$(echo "$files" | grep -E '^\.github/.*\.ya?ml$' | xargs -r grep -nE '^\s*(
 all=$(echo "$files" | grep -vE '\.(png|jpg|jpeg|gif|ico|woff2?|lock)$' | grep -vE "$self" || true)
 hits=$(echo "$all" | xargs -r grep -nE 'not implemented yet|\b(TODO|FIXME|XXX|HACK)\b' 2>/dev/null || true)
 [[ -n $hits ]] && problem "scaffolding or TODOs:"$'\n'"$hits"
-docs=$(echo "$files" | grep -E '^(README\.md|CLAUDE\.md|docs/.*\.md|.*/README\.md)$' | grep -vE "$self" || true)
+docs=$(echo "$files" | grep -E '^(README\.md|CONTRIBUTING\.md|SECURITY\.md|CLAUDE\.md|docs/.*\.md|.*/README\.md)$' | grep -vE "$self" || true)
 hits=$(echo "$docs" | xargs -r grep -nE '\bM[0-9]{1,2}\b|decided in|\(planned\)|\bspike\b|open question|\bTBD\b' 2>/dev/null || true)
 [[ -n $hits ]] && problem "provisional wording in docs:"$'\n'"$hits"
 hits=$(echo "$docs" | xargs -r grep -nE '^\s*- \[ \]' 2>/dev/null || true)
@@ -81,7 +81,27 @@ to_a_file='\b(edit|change|set|fix|correct|adjust)\b[^.,;:]{0,40} in (the |your )
 hits=$(echo "$said" | xargs -r grep -nEi "$to_a_file" 2>/dev/null | grep -vE ':[0-9]+:\s*(//|#)' || true)
 [[ -n $hits ]] && problem "wording that sends a person to a file (name the command or flag that sets it):"$'\n'"$hits"
 
-allowed='^(README\.md|CLAUDE\.md|ARCHITECTURE\.md|LICENSE|cmd|internal|crates|web|docs|tests|scripts|\.github|go\.mod|go\.sum|Cargo\.toml|Cargo\.lock|rust-toolchain\.toml|rustfmt\.toml|clippy\.toml|deny\.toml|\.golangci\.yml|budgets\.toml|\.gitignore|\.gitattributes|\.editorconfig|\.node-version|\.githooks|install\.sh)$'
+# 8. development words: the code and the docs describe what is there and why, for any reader, never
+#    how it was found (which test round, which finding, which pull request, who said so and where
+#    it was seen). One line is let through by `hygiene: allow (<the reason>)` on it.
+words=$(echo "$files" | grep -vE '\.(png|jpg|jpeg|gif|ico|woff2?|lock)$|(^|/)pnpm-lock\.yaml$|^go\.sum$' | grep -vE "$self" || true)
+dev_words() { # <what it is> <pattern (PCRE)> [<files>]
+  local hits
+  hits=$(echo "${3:-$words}" | xargs -r grep -nP -- "$2" 2>/dev/null | grep -vE 'hygiene: allow \([^)]+\)' || true)
+  [[ -n $hits ]] && problem "development words ($1): say what it does and why, not how it was found:"$'\n'"$hits"
+  return 0
+}
+dev_words "a test round" '\bQA (pass|round|run|finding)|\bof QA\b|(?i)\b(pass|sweep|round) [0-9]+\b'
+dev_words "a finding's code" '[(\[]([^()\[\]]*[ ,;:])?([1-9][0-9]?[A-Z]{1,2}(?<![0-9][KMGT]B)|([A-Z])\3)([ ,;:][^()\[\]]*)?[)\]]|\b[1-9][A-Z]{1,2} of\b'
+# the same code standing alone before a colon or a comma, or in a list of them ("6K: …", "5AQ and 5AR")
+dev_words "a finding's code" '(?<![\w.#/-])[1-9][0-9]?[A-Z]{1,2}(?![\w-])(?<![0-9][KMGT]B)(?=[:,;]| of\b| and [1-9])'
+dev_words "who said it" "(?i)\bthe (owner|user)(.s (decision|word|call)| (said|asked|decided|reported))\b|\breported by the (owner|user)\b"
+dev_words "where it was seen" "(?i)\b(seen|measured|checked|recorded|found) (on|in|at) (a real|the (owner|user).s)\b|\bon the owner.s (vm|host|server|machine|mac|phone)\b"
+dev_words "the owner: \"you\" in a guide, \"the user\" elsewhere" '\b[Tt]he owner\b(?!( key)? of\b| and the repository)'
+# a pull request's number, where a # and digits are not a colour
+dev_words "a pull request's number" '(?i)\b(pr|pull request) #?[0-9]+\b|(?<![\w&#/])#[0-9]{2,4}\b(?![0-9a-fA-F;])' "$(echo "$words" | grep -vE '\.(css|html|svg|tsx?)$' || true)"
+
+allowed='^(README\.md|CLAUDE\.md|ARCHITECTURE\.md|LICENSE|CONTRIBUTING\.md|SECURITY\.md|cmd|internal|crates|web|docs|tests|scripts|\.github|go\.mod|go\.sum|Cargo\.toml|Cargo\.lock|rust-toolchain\.toml|rustfmt\.toml|clippy\.toml|deny\.toml|\.golangci\.yml|budgets\.toml|\.gitignore|\.gitattributes|\.editorconfig|\.node-version|\.githooks|install\.sh)$'
 hits=$(echo "$files" | cut -d/ -f1 | sort -u | grep -vE "$allowed" || true)
 [[ -n $hits ]] && problem "unexpected top-level paths:"$'\n'"$hits"
 

@@ -137,7 +137,7 @@ func startWith(t *testing.T, config string) *env {
 	e := &env{t: t, dir: t.TempDir(), logs: &lockedBuffer{}}
 	docker(t, "build", "-q", "-t", image, "vm")
 
-	// The VM: sshd in front, the owner's Rex server behind it, as `rex server install` runs it.
+	// The VM: sshd in front, the user's Rex server behind it, as `rex server install` runs it.
 	e.vm = randomName("devbox-vm-")
 	docker(t, "run", "-d", "--rm", "--name", e.vm, "-p", "127.0.0.1::22", "-p", "127.0.0.1::"+metricsPort, image, "sh", "-c",
 		"runuser -u dev -- env HOME=/home/dev rex server run >/tmp/rex.log 2>&1 & exec /usr/sbin/sshd -D -e")
@@ -238,7 +238,7 @@ wake_timeout = "60s"
 	write(filepath.Join(e.dir, "client", "known_hosts"), fmt.Sprintf("[127.0.0.1]:%s %s\n[host.docker.internal]:%s %s\n", e.sshPort, pinnedKey, e.sshPort, pinnedKey), 0o644)
 	e.sshConfig = filepath.Join(e.dir, "client", "config")
 	write(e.sshConfig, clientConfig("127.0.0.1", e.sshPort, filepath.Join(e.dir, "client"), false), 0o644)
-	waitFor(t, "the VM's sshd", 20*time.Second, func() bool {
+	waitFor(t, "the devbox's sshd", 20*time.Second, func() bool {
 		out, err := exec.Command("ssh", "-F", e.sshConfig, "devbox", "true").CombinedOutput()
 		return err == nil && len(out) == 0
 	})
@@ -312,7 +312,7 @@ func (e *env) sleep() {
 	// the wake's last phases): wait for it first, as a person would.
 	waitFor(e.t, "the wake to finish", 30*time.Second, func() bool { return e.status().Phase != gateway.PhaseWaking })
 	<-e.gw.Sleep("test", false)
-	waitFor(e.t, "the VM to sleep", 30*time.Second, func() bool {
+	waitFor(e.t, "the devbox to sleep", 30*time.Second, func() bool {
 		status, _ := e.incus.Instance("devbox")
 		return status == "Stopped" && docker(e.t, "inspect", "-f", "{{.State.Paused}}", e.vm) == "true"
 	})
@@ -384,7 +384,7 @@ func TestOpenSSHThroughTheGatewayToARealSSHD(t *testing.T) {
 	case <-time.After(3 * time.Second):
 	}
 	if status, _ := e.incus.Instance("devbox"); status == "Running" {
-		t.Errorf("a command without a terminal woke the VM")
+		t.Errorf("a command without a terminal woke the devbox")
 	}
 	e.wakeFromTerminal()
 	if got := <-done; got.stdout != "woken\n" || got.stderr != "" || got.code != 0 {

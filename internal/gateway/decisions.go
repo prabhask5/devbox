@@ -10,7 +10,7 @@ import (
 	"time"
 )
 
-// What the gateway decides about sleep and waking, and why, so that the owner can see it
+// What the gateway decides about sleep and waking, and why, so that the user can see it
 // (ARCHITECTURE.md § Gateway, Why it is awake): every restart of the idle countdown with its
 // cause, and every decision, each in the journal at info level and in a history of the last
 // 24 hours that /__devbox/history, the awake page and `devbox status --why` show.
@@ -39,7 +39,7 @@ const (
 	DecisionRefused   = "refused"    // a sleep was due and was not tried
 	DecisionSlept     = "slept"      // the VM is asleep
 	DecisionWake      = "wake"       // a wake began, and what began it
-	DecisionHeld      = "held"       // a login to the sleeping devbox was held, and did not wake it
+	DecisionHeld      = "held"       // a login to the sleeping devbox waits, and did not wake it
 	DecisionMaintain  = "maintain"   // the maintenance before a sleep
 	DecisionStarted   = "started"    // the VM was found running without the gateway starting it
 	DecisionStopped   = "stopped"    // a program a closed terminal left was stopped
@@ -101,13 +101,13 @@ func (g *Gateway) markActivity(kind, detail string) {
 	now := g.now()
 	g.lastActivity.Store(now.UnixMilli())
 	g.noteActivity(now, kind, detail)
-	// The owner working while an idle sleep saves the VM's memory wants it back. Their own
+	// The user working while an idle sleep saves the VM's memory wants it back. Their own
 	// activity around a sleep they asked for (typing `devbox sleep`) does not: only a wake does.
 	if kind != ActivityWake && g.sleepBegan.Load() != 0 && !g.sleepByOwner.Load() {
 		g.wantedBack.CompareAndSwap(nil, &detail)
 	}
-	// Before the save, it keeps the VM awake at once: a warning ends, a sleep is called off
-	// (5AQ). Its caller may hold mu, so on a goroutine of its own.
+	// Before the save, it keeps the VM awake at once: a warning ends, a sleep is called off.
+	// Its caller may hold mu, so on a goroutine of its own.
 	if kind != ActivityWake && (g.warning.Load() != nil || g.sleepBegan.Load() != 0) {
 		g.operations.Add(1)
 		go func() {
@@ -189,8 +189,7 @@ func (g *Gateway) sameAgain(kind string) {
 // decideOncePerSleep records a decision the first time it is made since the VM last went to
 // sleep; each time after that, the entry counts it and says until when, so that a client that
 // retries all day (the Rex app on a computer, every few minutes) is one entry and never pushes
-// sleeps and wakes out of the history (4F of QA pass 4: 485 held lines in a day). The caller
-// holds mu.
+// sleeps and wakes out of the history. The caller holds mu.
 func (g *Gateway) decideOncePerSleep(kind, text string) {
 	for i := len(g.decisions) - 1; i >= 0; i-- {
 		d := &g.decisions[i]
@@ -223,7 +222,7 @@ func (g *Gateway) recentDecisions() []Decision {
 }
 
 // clock is a moment as people read it: the host's local time with its zone, "21:05 EST".
-// Machines read Unix ms and RFC 3339 in UTC; a person never reads UTC (QA pass 4, sweep 1).
+// Machines read Unix ms and RFC 3339 in UTC; a person never reads UTC.
 func clock(t time.Time) string {
 	return t.Local().Format("15:04 MST")
 }
@@ -248,14 +247,14 @@ func pathShown(path string) string {
 const SleepRequestFile = "sleep-request.json"
 
 // SleepRequest asks for a sleep now. At (Unix ms) tells one request from the next; Force sleeps
-// whatever runs (the owner was told what and said so), IfIdle only when nothing would stop an
+// whatever runs (the user was told what and confirmed), IfIdle only when nothing would stop an
 // idle sleep.
 type SleepRequest struct {
 	At     int64  `json:"at"`
 	Force  bool   `json:"force"`
 	IfIdle bool   `json:"if_idle"`
 	V      int    `json:"v"`
-	By     string `json:"by,omitempty"` // the command that asked: "moi (devbox-core 0.9.17)"
+	By     string `json:"by,omitempty"` // the command that asked: "moi (devbox-core 1.0.0)"
 }
 
 // SleepRequestVersion is the one version of sleep-request.json this gateway reads.
@@ -283,11 +282,10 @@ type SleepAnswer struct {
 // told each step until the memory is saved.
 //
 // With --if-idle, whether anything runs is asked first, before the maintenance or anything else:
-// a program or an agent at work refuses the sleep at once, by name (4AD of QA pass 4: the
-// request sat "sleeping" for 16 minutes while `sleep 600` ran). A request made in the VM before
-// its last sleep ended is from an earlier awake period and is dropped (4AE: one typed while the
-// VM saved its memory put it to sleep again a second after the next wake). A request while a
-// sleep is under way joins it.
+// a program or an agent at work refuses the sleep at once, by name, so that the request never
+// waits on what runs. A request made in the VM before its last sleep ended is from an earlier
+// awake period and is dropped: one typed while the VM saved its memory would put it to sleep
+// again right after the next wake. A request while a sleep is under way joins it.
 func (g *Gateway) askedToSleep(request SleepRequest, fromVM bool) {
 	g.mu.Lock()
 	if g.sleepAsked != nil && g.sleepAsked.at == request.At {
@@ -306,7 +304,7 @@ func (g *Gateway) askedToSleep(request SleepRequest, fromVM bool) {
 	}
 	if fromVM && g.lastStop != nil && request.At < int64(g.lastStop.At) {
 		g.sleepAsked = ask
-		refuse("it was asked before the VM last went to sleep, at " + clockMs(g.lastStop.At) + ", and is not for this time awake")
+		refuse("it was asked before the devbox last went to sleep, at " + clockMs(g.lastStop.At) + ", and is not for this time awake")
 		return
 	}
 	if (g.phase == PhaseStopping || g.phase == PhaseMaintaining) && g.sleeping != nil {
@@ -331,10 +329,10 @@ func (g *Gateway) askedToSleep(request SleepRequest, fromVM bool) {
 		refuse("a sleep that was just called off is still ending: ask again in a moment")
 		return
 	case g.vm != VMRunning:
-		refuse("the VM is not awake")
+		refuse("the devbox is not awake")
 		return
 	case g.phase != PhaseIdle:
-		refuse("the VM is " + string(g.phase))
+		refuse("the devbox is " + phaseWords(g.phase))
 		return
 	case g.pool.blocked():
 		refuse(g.pool.problem())
@@ -350,13 +348,13 @@ func (g *Gateway) askedToSleep(request SleepRequest, fromVM bool) {
 		}
 		switch {
 		case !idle && g.vmBusy.err != nil:
-			refuse("the VM does not say whether anything runs")
+			refuse("the devbox does not say whether anything runs")
 			return
 		case !idle:
 			refuse("running: " + strings.Join(g.vmBusy.reasons(), ", "))
 			return
 		case g.vm != VMRunning || g.phase != PhaseIdle:
-			refuse("the VM is " + string(g.phase))
+			refuse("the devbox is " + phaseWords(g.phase))
 			return
 		}
 	}
@@ -367,7 +365,7 @@ func (g *Gateway) askedToSleep(request SleepRequest, fromVM bool) {
 	if fromVM {
 		g.answerVM(request.At, "The gateway began the sleep at "+clock(began)+": its maintenance first when it is due, then its memory is saved, and this terminal closes.", true, &SleepProgress{Began: began.UnixMilli(), Step: "maintenance", StepBegan: began.UnixMilli()})
 	}
-	// Without --if-idle, `devbox sleep` has listed what runs and the owner said to sleep: force.
+	// Without --if-idle, `devbox sleep` has listed what runs and the user confirmed: force.
 	g.sleep("put to sleep by you", "you", true, request.Force || !request.IfIdle)
 }
 
@@ -392,7 +390,7 @@ func (p *SleepProgress) says(now time.Time) string {
 	case "maintenance":
 		return fmt.Sprintf("its maintenance first, %s so far", spoken(took))
 	case "saving":
-		// Past the estimate: never a countdown below zero (4AG of QA pass 4). The same words as
+		// Past the estimate: never a countdown below zero. The same words as
 		// devbox_core::setup::sleep::step_says, which the host and the VM say.
 		expect := time.Duration(p.ExpectMs) * time.Millisecond
 		if p.ExpectMs > 0 && took > expect {
@@ -455,7 +453,7 @@ func (g *Gateway) readSleepRequest() {
 	g.mu.Lock()
 	seen := g.sleepAsked != nil && g.sleepAsked.at == request.At
 	if !seen && request.V != SleepRequestVersion {
-		// Refused aloud, never ignored: the command that wrote it waits for an answer (5AU).
+		// Refused aloud, never ignored: the command that wrote it waits for an answer.
 		by := request.By
 		if by == "" {
 			by = "the command that asked"
@@ -471,4 +469,17 @@ func (g *Gateway) readSleepRequest() {
 		// Asked apart: with --if-idle it asks the VM what runs, which takes a moment.
 		go g.askedToSleep(request, false)
 	}
+}
+
+// phaseWords is what the VM is doing, for a person: the phases' own names are the status's.
+func phaseWords(phase Phase) string {
+	switch phase {
+	case PhaseWaking:
+		return "waking up"
+	case PhaseMaintaining:
+		return "running its maintenance before a sleep"
+	case PhaseStopping:
+		return "going to sleep already"
+	}
+	return string(phase)
 }

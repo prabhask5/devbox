@@ -109,7 +109,7 @@ func TestInstallScriptInstallsTheBuildForTheMachineAfterCheckingIt(t *testing.T)
 			if target, _ := os.Readlink(filepath.Join(dir, "devbox")); target != filepath.Join(lib, "current/devbox") {
 				t.Errorf("%s on %s: the command links to %q", shell, machine, target)
 			}
-			want := "Downloading devbox v1.2.3 (" + arch + ")…\nInstalled " + filepath.Join(lib, "releases/v1.2.3") + " (devbox 1.2.3 (" + arch + ")); " + filepath.Join(dir, "devbox") + " runs it.\nNext: `sudo devbox up --domain <your domain>`.\n"
+			want := "Downloading devbox v1.2.3 (" + arch + ")…\nInstalled " + filepath.Join(lib, "releases/v1.2.3") + " (devbox 1.2.3 (" + arch + ")); " + filepath.Join(dir, "devbox") + " runs it.\nNext: run `devbox up`. It asks for what it needs and sets everything up.\n"
 			if out != want {
 				t.Errorf("%s on %s printed:\n%s", shell, machine, out)
 			}
@@ -128,7 +128,7 @@ func TestInstallScriptWithNoVersionInstallsTheLatestRelease(t *testing.T) {
 	for _, shell := range shells(t) {
 		code, out, dir := install(t, shell, "Linux", "x86_64", "DEVBOX_RELEASES_URL="+release.URL)
 		lib := filepath.Join(filepath.Dir(dir), "lib")
-		want := "Downloading devbox v1.2.3 (amd64)…\nInstalled " + filepath.Join(lib, "releases/v1.2.3") + " (devbox 1.2.3 (amd64)); " + filepath.Join(dir, "devbox") + " runs it.\nNext: `sudo devbox up --domain <your domain>`.\n"
+		want := "Downloading devbox v1.2.3 (amd64)…\nInstalled " + filepath.Join(lib, "releases/v1.2.3") + " (devbox 1.2.3 (amd64)); " + filepath.Join(dir, "devbox") + " runs it.\nNext: run `devbox up`. It asks for what it needs and sets everything up.\n"
 		if code != 0 || out != want {
 			t.Errorf("%s: exit %d\n%s", shell, code, out)
 		}
@@ -151,7 +151,7 @@ func TestInstallScriptRefusesWhatItCannotInstallAndInstallsNothing(t *testing.T)
 			"no release yet":                           {"Linux", "x86_64", []string{"DEVBOX_RELEASES_URL=" + release.URL + "/none"}, "install.sh: there is no release yet. Set DEVBOX_VERSION to a tag, such as a release candidate.\n"},
 			"only an SSH client release":               {"Linux", "x86_64", []string{"DEVBOX_RELEASES_URL=" + release.URL + "/ssh"}, "install.sh: there is no release yet. Set DEVBOX_VERSION to a tag, such as a release candidate.\n"},
 			"releases that cannot be reached":          {"Linux", "x86_64", []string{"DEVBOX_RELEASES_URL=http://127.0.0.1:1"}, "install.sh: could not find the latest release at http://127.0.0.1:1/latest. Set DEVBOX_VERSION to a tag such as v1.0.0.\n"},
-			"a Mac":                                    {"Darwin", "arm64", at(release), "install.sh: devbox runs on a Linux server (this is Darwin). On your own computer you only need the SSH client: your server's `devbox connect` prints the command.\n"},
+			"a Mac":                                    {"Darwin", "arm64", at(release), "install.sh: devbox runs on a Linux server (this is Darwin). On your own computer you only need the SSH client: on your server, `devbox pair` gives you the block to paste.\n"},
 			"a machine there is no build for":          {"Linux", "riscv64", at(release), "install.sh: there is no build for riscv64: amd64 and arm64 are built.\n"},
 		} {
 			code, out, dir := install(t, shell, c.system, c.machine, c.env...)

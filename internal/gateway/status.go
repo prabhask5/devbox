@@ -80,6 +80,10 @@ func (g *Gateway) status() Status {
 	return status
 }
 
+// diskProblemBegins is how the VM's health string for a nearly full disk begins
+// (`devbox_core::sessions`): the one problem of the VM's own that stays while it sleeps.
+const diskProblemBegins = "VM's disk is "
+
 // health computes /__devbox/health from what the gateway already knows; it never touches the
 // VM. Asleep is healthy. The messages are stable: monitors match on them.
 func (g *Gateway) health() Health {
@@ -130,10 +134,15 @@ func (g *Gateway) health() Health {
 				add(problem)
 			}
 		}
-		// What the VM says about itself, from its last answer: only while it runs, since a
-		// sleeping VM does not sync or clean, and asleep is healthy.
+		// What the VM says about itself, from its last answer, while it runs. Asleep, what it
+		// said last that a sleep does not put right ([busyWatch.staysAsleep]): a monitor that went
+		// "up" at the sleep would say a full disk was over.
 		if b := g.vmBusy; g.vm == VMRunning && b.last != nil {
 			for _, problem := range b.last.Problems {
+				add(problem)
+			}
+		} else if g.vm != VMRunning {
+			for _, problem := range g.sleptWith {
 				add(problem)
 			}
 		}
@@ -228,7 +237,7 @@ func (g *Gateway) idleNow() *Idle {
 }
 
 // forAnyone is the status as anyone may see it, logged in or not: without what names a device,
-// a key, a request or what runs in the VM, which only the owner, on a page or on this host, sees.
+// a key, a request or what runs in the VM, which only the user, on a page or on this host, sees.
 func (s Status) forAnyone() Status {
 	if s.Wake != nil {
 		wake := *s.Wake
@@ -246,8 +255,8 @@ func (s Status) forAnyone() Status {
 		s.SSH = &ssh
 	}
 	// What became of a request stays, without why (it names what runs): a command on this host
-	// that the gateway does not take for this host's must still hear its answer (5AU of QA pass 5:
-	// it waited 14 minutes for a refusal it never saw).
+	// that the gateway does not take for this host's must still hear its answer, or
+	// it would wait for a refusal it never sees.
 	if s.SleepAsked != nil {
 		s.SleepAsked = &SleepAnswer{At: s.SleepAsked.At, State: s.SleepAsked.State}
 	}
@@ -262,10 +271,10 @@ func (s Status) forAnyone() Status {
 // front of the gateway: `devbox status` asks where the gateway listens, which is the loopback, or
 // on a Dokploy host the Docker bridge's address (172.18.0.1). A connection from the host to its
 // own bridge does not come from the bridge's address: Docker's masquerade rule gives it another
-// address of the host (6T and 6R of QA pass 6: measured with Docker 29.x, to 172.17.0.1 from the
-// host's LAN address; the host's own commands were taken for anyone, and told no reason). So it
-// is this host's when it comes from any address that is this host's own. Traefik's container
-// connects from an address of its own, and says whom it forwards.
+// address of the host (Docker 29.x: to 172.17.0.1 from the host's LAN address), and the host's
+// own commands would be taken for anyone, and told no reason. So it is this host's when it comes
+// from any address that is this host's own. Traefik's container connects from an address of its
+// own, and says whom it forwards.
 func fromThisHost(r *http.Request) bool {
 	host, _, err := net.SplitHostPort(r.RemoteAddr)
 	if err != nil || r.Header.Get("X-Forwarded-For") != "" {

@@ -15,8 +15,7 @@ pub fn repo(path: &str) -> PathBuf {
 
 /// The `devbox` program as it is built from this tree, built once for the tests that must go
 /// through the real program and not through `run_on`: its standard input, a real terminal
-/// (6Q of QA pass 6: `run` gave no command but one its standard input, and every test called
-/// the function below it).
+/// (`run` is what gives a command its standard input, and no test of `run_on` goes through it).
 ///
 /// # Panics
 ///

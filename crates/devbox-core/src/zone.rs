@@ -181,7 +181,7 @@ impl Rule {
 }
 
 /// When an idle VM sleeps, as every place says it (`devbox awake`, `status` in the VM and on the
-/// host, `status --why`): "it sleeps at 17:01 EST (in 5 min), unless you type, an agent works or
+/// host, `status --why`): "it sleeps at 17:01 EST (in 5m), unless you type, an agent works or
 /// a program runs". `at` is Unix seconds; `minutes` how long until then, rounded up.
 #[must_use]
 pub fn sleeps_at(zone: &Zone, at: i64, minutes: u64) -> String {
@@ -189,14 +189,19 @@ pub fn sleeps_at(zone: &Zone, at: i64, minutes: u64) -> String {
 }
 
 /// [`sleeps_at`], saying when what holds the sleep is the floor after a wake (`sleep.min_up`,
-/// its minutes), not the idle limit: "it sleeps at 22:34 EST (in 8 min): 10 minutes after its
-/// wake, unless …" (5AS of QA pass 5).
+/// its minutes), not the idle limit: "it sleeps at 22:34 EST (in 8m): 10 minutes after its
+/// wake, unless …".
 #[must_use]
-pub fn sleeps_at_after(zone: &Zone, at: i64, minutes: u64, after_wake: Option<u64>) -> String {
+pub(crate) fn sleeps_at_after(
+    zone: &Zone,
+    at: i64,
+    minutes: u64,
+    after_wake: Option<u64>,
+) -> String {
     let when = match minutes {
         0 => "in under a minute".to_owned(),
-        1 => "in 1 min".to_owned(),
-        n => format!("in {n} min"),
+        1 => "in 1m".to_owned(),
+        n => format!("in {n}m"),
     };
     let floor = after_wake.map_or(String::new(), |m| {
         format!(": {m} minute{} after its wake", if m == 1 { "" } else { "s" })

@@ -36,7 +36,7 @@ pub fn reserve(lan: Option<&str>) -> String {
 /// When no forwarding can work: a provider that shares one internet address among several homes
 /// (carrier-grade NAT). Only the router's own page tells, so it is said as what to look at.
 #[must_use]
-pub fn shared_address(public: Option<&str>) -> String {
+pub(crate) fn shared_address(public: Option<&str>) -> String {
     let seen = public.map_or_else(String::new, |p| format!("is not {p}, or "));
     format!(
         "if the internet address on your router's status page {seen}is between 100.64.0.0 and 100.127.255.255, your provider shares one address among several homes (CGNAT) and no forwarding reaches this server: ask them for a public IPv4 address"
@@ -61,7 +61,7 @@ pub fn steps(lan: Option<&str>, port: &str, public: Option<&str>) -> crate::talk
 /// Whether `line`, one of a plan's, is one that [`steps`] says: the router's address, its
 /// forwarding, or the shared address.
 #[must_use]
-pub fn is_router_line(line: &str) -> bool {
+pub(crate) fn is_router_line(line: &str) -> bool {
     let said = line.strip_prefix("left to you: ").unwrap_or(line);
     said.starts_with(FORWARD_BEGINS)
         || said.starts_with(RESERVE_BEGINS)

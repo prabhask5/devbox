@@ -432,7 +432,7 @@ fn an_agent_that_cannot_be_upgraded_stays_and_is_said_once_a_day() {
     assert_eq!(pushed.lock().unwrap().len(), 1, "once a day");
 }
 
-/// `upgrade-agent.sh` itself, against an npm that stops partway as it did on the owner's VM:
+/// `upgrade-agent.sh` itself, against an npm that stops partway:
 /// the old version stays and runs, and npm's staging directories are gone; then one that works
 /// takes its place.
 #[test]
@@ -526,9 +526,9 @@ fn nothing_newer_means_nothing_is_restarted() {
     assert!(!system.ran().iter().any(|c| c.program == "rex"));
 }
 
-/// Seen in QA pass 3: a run cut off after the new code-server was installed and before it was
-/// started again left the old one running, and every run after it saw no change and restarted
-/// nothing. What runs is the version last started onto, so the next run starts it.
+/// A run cut off after the new code-server is installed and before it is started again leaves
+/// the old one running, and a run that compared installed versions would see no change and
+/// restart nothing. What runs is the version last started onto, so the next run starts it.
 #[test]
 fn a_version_installed_but_never_started_is_started_by_the_next_run() {
     let (system, state) = machine(installed("1.0.1", "4.105.0"));
@@ -546,9 +546,9 @@ fn a_version_installed_but_never_started_is_started_by_the_next_run() {
     // the next run has nothing to start
     assert_eq!(maintain(&system, &["--force"]).0, ExitCode::SUCCESS);
     assert_eq!(state.lock().unwrap().root_calls, ["upgrade", "code-server-restart", "upgrade"]);
-    // A VM from before the record (4V of QA pass 4): what answers runs what is installed, as
-    // far as anything tells. It is recorded, and nothing is restarted: the first run with the
-    // record restarted both, and ended every terminal, for nothing.
+    // A VM without the record: what answers runs what is installed, as far as anything tells.
+    // It is recorded, and nothing is restarted: restarting both would end every terminal, for
+    // nothing.
     let (system, state) = machine(installed("1.0.1", "4.105.0"));
     devbox_core::system::System::remove_file(&system, std::path::Path::new(&record)).unwrap();
     assert_eq!(maintain(&system, &[]).0, ExitCode::SUCCESS);
@@ -684,9 +684,9 @@ fn a_metrics_agent_that_cannot_be_downloaded_is_said_and_tried_again_next_time()
     assert_eq!(report["versions"]["beszel-agent"]["after"], devbox_core::metrics::VERSION);
 }
 
-/// HH of QA pass 3: maintain said "packages upgraded" and nothing of which, left Claude Code out,
-/// and kept nothing in the log. Now it names each package from → to, says the agents that update
-/// themselves with their version, checks the caches, and keeps each upgrade as a change.
+/// "packages upgraded" alone says nothing of which. maintain names each package from → to, says
+/// the agents that update themselves with their version, Claude Code among them, checks the
+/// caches, and keeps each upgrade as a change.
 #[test]
 fn what_maintain_upgrades_is_named_from_and_to_and_kept_and_claude_is_said() {
     let mut vm = installed("1.0.1", "4.104.1");
@@ -711,7 +711,7 @@ fn what_maintain_upgrades_is_named_from_and_to_and_kept_and_claude_is_said() {
     );
     assert!(change["undo"].as_str().is_some_and(|undo| !undo.is_empty()));
 
-    // GG: not due says when it last ran and when it runs next, in local time, and the command.
+    // Not due says when it last ran and when it runs next, in local time, and the command.
     let (mut out, mut err) = (Vec::new(), Vec::new());
     let _ = devbox_cli::run_on(&system, ["devbox", "maintain"], &mut out, &mut err);
     assert_eq!(
@@ -720,7 +720,7 @@ fn what_maintain_upgrades_is_named_from_and_to_and_kept_and_claude_is_said() {
     );
 }
 
-/// 4V of QA pass 4: an upgrade of Rex while a Rex terminal is open and an agent works restarts
+/// An upgrade of Rex while a Rex terminal is open and an agent works restarts
 /// nothing: the restart would end them, the maintenance's own terminal among them. It says
 /// when it restarts, and a later run with no terminal open does it.
 #[test]
@@ -770,7 +770,7 @@ fn an_upgrade_restarts_nothing_while_a_terminal_is_open() {
     let _ = state;
 }
 
-/// 5AH of QA pass 5: a restart of code-server ends the editor's own terminals, not Rex's. With
+/// A restart of code-server ends the editor's own terminals, not Rex's. With
 /// Rex terminals open and an agent at work in one, code-server restarts; with a terminal of the
 /// editor open, it waits, and says which terminal and what runs in it.
 #[test]
@@ -819,7 +819,7 @@ fn a_code_server_restart_names_the_editors_terminals_not_rexs() {
     );
 }
 
-/// 4V and 4Z of QA pass 4: a run that its own restart ends keeps what it did before it: the
+/// A run that its own restart ends keeps what it did before it: the
 /// upgrade reaches `devbox log`, and the record of what runs is written as it changes. Here
 /// `rex server stop` ends the run, as it ended the terminal the run was in.
 #[test]
@@ -849,19 +849,18 @@ fn a_run_ended_by_its_restart_keeps_what_it_did() {
     );
 }
 
-/// 6O of QA pass 6: with 2.33.0 in the VM, `~/.claude/settings.json` still had devbox's hooks at
-/// the timeouts an older release wrote (10 and 5), none at 1800, so a sleep cut Claude's turn:
-/// devbox's own entries were matched by their command alone, and one already there was left as
-/// it was; and nothing but a sync with a dotfiles checkout applied them at all. The maintenance
+/// A `~/.claude/settings.json` with devbox's hooks at other timeouts than are wanted (10 and 5,
+/// none at 1800) cannot hold a turn through a sleep. devbox's own entries are matched
+/// whole, never by their command alone, and without a dotfiles checkout too: the maintenance
 /// puts devbox's own hooks right, whole (event, matcher, command, timeout), as a change that is
-/// kept; a second run changes nothing; the owner's own hook stays as it is.
+/// kept; a second run changes nothing; the user's own hook stays as it is.
 #[test]
-#[allow(clippy::too_many_lines)] // one settings file, from what an older release left to the change
-fn devboxs_own_hooks_with_an_older_releases_timeouts_are_put_right_by_the_maintenance() {
+#[allow(clippy::too_many_lines)] // one settings file, from the entries as they were to the change
+fn devboxs_own_hooks_with_other_timeouts_are_put_right_by_the_maintenance() {
     let (system, _) = machine(installed("1.0.1", "4.104.1"));
     let hook = |what: &str| format!("'{HOME}/.local/bin/devbox' session hook claude {what}");
     let entry = |what: &str, timeout: u64| serde_json::json!({"hooks": [{"type": "command", "command": hook(what), "timeout": timeout}]});
-    // As 2.31.0 left it: every hook of devbox's there, the two that hold a turn at 10 s.
+    // Every hook of devbox's is there, the two that hold a turn at 10 s.
     let settings = serde_json::json!({
         "model": "opus",
         "hooks": {
@@ -902,7 +901,7 @@ fn devboxs_own_hooks_with_an_older_releases_timeouts_are_put_right_by_the_mainte
         notification["matcher"], "permission_prompt|idle_prompt|elicitation_dialog",
         "{now:#}"
     );
-    // What is not devbox's stays: the owner's hook, and the rest of the file.
+    // What is not devbox's stays: the user's hook, and the rest of the file.
     assert_eq!(now["model"], "opus");
     assert!(
         now["hooks"]["UserPromptSubmit"]
@@ -968,8 +967,8 @@ fn devboxs_own_hooks_with_an_older_releases_timeouts_are_put_right_by_the_mainte
     let _ = lines;
 }
 
-/// 6N of QA pass 6: the archive grew until its owner typed `delete` at `devbox archive clean`.
-/// The maintenance lets go of what it held for 14 days, with nobody asked: each a change that
+/// The archive does not grow until someone types `delete` at `devbox archive clean`: the
+/// maintenance lets go of what it held for 14 days, with nobody asked: each a change that
 /// is kept, one line for the run in its report, and what is newer stays.
 #[test]
 fn the_maintenance_removes_what_the_archive_held_for_14_days_and_keeps_what_is_newer() {

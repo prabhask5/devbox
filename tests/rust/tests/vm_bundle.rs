@@ -232,6 +232,9 @@ fn the_installer_puts_everything_in_its_place_and_can_be_run_again() {
     assert!(
         vm.read(".local/share/code-server/User/settings.json").contains("telemetry.telemetryLevel")
     );
+    // devbox's defaults are the machine's settings too, under the user's own: no ports notice.
+    let machine = vm.read(".local/share/code-server/Machine/settings.json");
+    assert!(machine.contains("\"remote.autoForwardPortsSource\": \"hybrid\""), "{machine}");
 
     // Units, instructions, the one thing root lets devbox do.
     let mut units: Vec<String> = std::fs::read_dir(vm.home(".config/systemd/user"))
@@ -309,7 +312,7 @@ fn the_installer_puts_everything_in_its_place_and_can_be_run_again() {
         "only the agents that were asked for"
     );
 
-    // Cleanup is on unless the owner switched it off.
+    // Cleanup is on unless the user switched it off.
     assert!(!vm.home(".config/devbox/cleanup").exists());
     // A second provisioning: code-server keeps its password, and the session line is not added
     // again. Cleanup switched off is written down for the timer.
@@ -349,11 +352,11 @@ fn the_vm_gets_swap_once_where_it_can() {
     }
 }
 
-/// What an agent needs to take a task to a pull request, on a VM with nothing of the owner's: gh
+/// What an agent needs to take a task to a pull request, on a VM with nothing of the user's: gh
 /// from GitHub's repository, an author for commits, and git@github.com: addresses that work
-/// without an SSH key. What the owner has already is theirs and stays.
+/// without an SSH key. What the user has already is theirs and stays.
 #[test]
-fn agents_can_commit_and_push_and_what_the_owner_set_up_stays() {
+fn agents_can_commit_and_push_and_what_the_user_set_up_stays() {
     let github = "echo \"gh $*\" >> \"$CALLS\"\ncase \"$*\" in\n  'auth login'*) cat >/dev/null ;;\n  'api user --jq '*noreply*) echo 7+dev@users.noreply.github.com ;;\n  'api user --jq '*) echo 'Dev Example' ;;\nesac";
     let git = |vm: &Vm, args: &[&str]| {
         let output = Command::new("git")
@@ -487,7 +490,7 @@ fn claude_sessions_connect_to_remote_control_and_shells_start_in_code() {
         // once, however many times it runs
         assert_eq!(vm.read(".bashrc").matches("# devbox: start in ~/code").count(), 1);
     }
-    // the owner's choice is kept, and the rest of their settings with it
+    // the user's choice is kept, and the rest of their settings with it
     vm.write(
         "home/.claude/settings.json",
         "{\"model\": \"opus\", \"remoteControlAtStartup\": false}\n",
@@ -548,7 +551,7 @@ fn an_unknown_user_or_agent_stops_the_installer_before_it_changes_anything() {
     assert!(!ok && out.contains("unknown agent: gemini"), "{out}");
     vm.stub("getent", "true");
     let (ok, out) = vm.run("install.sh");
-    assert!(!ok && out.contains("there is no user dev in this VM"), "{out}");
+    assert!(!ok && out.contains("there is no user dev in this devbox"), "{out}");
 }
 
 #[test]
@@ -565,7 +568,7 @@ fn the_example_dotfiles_are_applied_as_their_manifest_says() {
     assert_eq!(manifest.warnings, [] as [&str; 0]);
     vm.write("bundle/dotfiles.env", "PACKAGES='fd-find htop'\nINSTALL='install.sh'\nBASHRC='bashrc'\nGITCONFIG='gitconfig'\nSETTINGS='code-server/settings.json'\nKEYBINDINGS='code-server/keybindings.json'\nEXTENSIONS='code-server/extensions.txt'\nINSTRUCTIONS='agents/AGENTS.md'\nSKILLS='agents/skills'\nCONTEXT_DIR='context'\nREX_ACTIONS='rex/actions.lua'\n");
     std::fs::write(vm.home(".bashrc"), "# the distribution's own\n").unwrap();
-    // Commands of the owner's: one that is new, one the system has, one somebody put there.
+    // Commands of the user's: one that is new, one the system has, one somebody put there.
     for name in ["mine", "systems", "theirs"] {
         vm.write(&format!("home/.local/bin/{name}"), "#!/bin/sh\n");
         assert!(
@@ -596,7 +599,7 @@ fn the_example_dotfiles_are_applied_as_their_manifest_says() {
             out.contains("not.on-open-vsx is not on Open VSX; skipped") && out.ends_with("done\n"),
             "{out}"
         );
-        // What it installed is the owner's setup: it says so for the cleanup, which would
+        // What it installed is the user's setup: it says so for the cleanup, which would
         // otherwise take a global install nobody's terminal made for drift.
         assert_eq!(
             std::fs::read_to_string(vm.home(".local/state/devbox/drift-accept")).unwrap(),
@@ -625,13 +628,13 @@ fn the_example_dotfiles_are_applied_as_their_manifest_says() {
             "# the distribution's own\n[ -f ~/dotfiles/bashrc ] && . ~/dotfiles/bashrc\n"
         );
         assert_eq!(vm.read(".gitconfig").matches("dotfiles/gitconfig").count(), 1);
-        // The owner's Rex actions, loaded after devbox's.
+        // The user's Rex actions, loaded after devbox's.
         assert_eq!(
             std::fs::read_link(vm.home(".config/rex/dotfiles.lua")).unwrap(),
             dotfiles.join("rex/actions.lua")
         );
         assert_eq!(vm.read(".config/rex/init.lua"), "require(\"devbox\")\nrequire(\"dotfiles\")\n");
-        // The owner's commands are found from every shell, and nothing else is hidden by them.
+        // The user's commands are found from every shell, and nothing else is hidden by them.
         let pinned = vm.path("root/usr/local/bin");
         assert_eq!(std::fs::read_link(pinned.join("mine")).unwrap(), vm.home(".local/bin/mine"));
         assert!(!pinned.join("systems").exists());
@@ -645,20 +648,20 @@ fn the_example_dotfiles_are_applied_as_their_manifest_says() {
     assert!(!calls.contains("--install-extension #"), "{calls}");
 }
 
-/// 6M of QA pass 6: `up` put v2.31.0's devbox into the VM as `releases/v2.33.0/devbox`. The
-/// bundle still held the `bin/devbox` a provision under v2.31.0 had pushed, this provision pushed
-/// none (the VM had v2.33.0 already), and the installer copied whatever was there. The installer
+/// The bundle may still hold the `bin/devbox` a provision under another release pushed, while
+/// this provision pushes none (the VM has its release already): an installer that copied
+/// whatever was there would install that devbox under this release's name. The installer
 /// takes `bin/devbox` only with the marker this provision wrote beside it (the release and the
 /// file's checksum), and checks both.
 #[test]
 fn a_devbox_an_earlier_install_left_in_the_bundle_is_never_installed() {
     let env =
-        "DEVBOX_USER='dev'\nCODE_PORT=8080\nAGENTS=''\nRELEASE='v2.33.0'\nREPO='example/devbox'\n";
-    let real = "#!/bin/sh\necho 'devbox 2.33.0'\n";
-    let stale = "#!/bin/sh\necho 'devbox 2.31.0'\n";
-    let installed = ".local/lib/devbox/releases/v2.33.0/devbox";
+        "DEVBOX_USER='dev'\nCODE_PORT=8080\nAGENTS=''\nRELEASE='v1.2.0'\nREPO='example/devbox'\n";
+    let real = "#!/bin/sh\necho 'devbox 1.2.0'\n";
+    let stale = "#!/bin/sh\necho 'devbox 1.1.0'\n";
+    let installed = ".local/lib/devbox/releases/v1.2.0/devbox";
 
-    // The VM has v2.33.0 (the gateway's wake brought it); the bundle has what an earlier
+    // The VM has v1.2.0 (the gateway's wake brought it); the bundle has what an earlier
     // provision left, and no marker.
     let vm = Vm::new();
     vm.write("bundle/env", env);
@@ -667,11 +670,11 @@ fn a_devbox_an_earlier_install_left_in_the_bundle_is_never_installed() {
     Command::new("chmod").arg("755").arg(vm.home(installed)).status().unwrap();
     let (ok, out) = vm.run("install.sh");
     assert!(ok, "{out}");
-    assert_eq!(vm.read(installed), real, "the earlier install's devbox was installed as v2.33.0");
+    assert_eq!(vm.read(installed), real, "the earlier install's devbox was installed as v1.2.0");
     assert!(!vm.calls().contains("/releases/download/"), "{}", vm.calls());
 
-    // A file there under the release's name that is not that release (what 6M left on the
-    // owner's VM) is downloaded again, checked, and replaced.
+    // A file there under the release's name that is not that release is downloaded again,
+    // checked, and replaced.
     let vm = Vm::new();
     vm.write("bundle/env", env);
     vm.write(&format!("home/{installed}"), stale);
@@ -689,7 +692,7 @@ fn a_devbox_an_earlier_install_left_in_the_bundle_is_never_installed() {
         "-c",
         "(sha256sum devbox-vm-linux-amd64.tar.gz 2>/dev/null || shasum -a 256 devbox-vm-linux-amd64.tar.gz) > devbox-vm-linux-amd64.tar.gz.sha256",
     ]);
-    vm.stub("curl", &format!("echo \"curl $2\" >> \"$CALLS\"\ncase \"$2\" in https://github.com/example/devbox/releases/download/v2.33.0/*) cp \"{}/${{2##*/}}\" \"$4\" ;; *) exit 22 ;; esac", vm.path("release").display()));
+    vm.stub("curl", &format!("echo \"curl $2\" >> \"$CALLS\"\ncase \"$2\" in https://github.com/example/devbox/releases/download/v1.2.0/*) cp \"{}/${{2##*/}}\" \"$4\" ;; *) exit 22 ;; esac", vm.path("release").display()));
     vm.stub("sha256sum", "if [ -x /usr/bin/sha256sum ]; then exec /usr/bin/sha256sum \"$@\"; else exec shasum -a 256 \"$@\"; fi");
     let (ok, out) = vm.run("install.sh");
     assert!(ok, "{out}");
@@ -701,7 +704,7 @@ fn a_devbox_an_earlier_install_left_in_the_bundle_is_never_installed() {
     vm.write("bundle/bin/devbox", real);
     vm.write(
         "bundle/bin/devbox.release",
-        &format!("v2.33.0 {}\n", sum(&vm.path("bundle/bin/devbox"))),
+        &format!("v1.2.0 {}\n", sum(&vm.path("bundle/bin/devbox"))),
     );
     vm.stub("sha256sum", "if [ -x /usr/bin/sha256sum ]; then exec /usr/bin/sha256sum \"$@\"; else exec shasum -a 256 \"$@\"; fi");
     let (ok, out) = vm.run("install.sh");
@@ -710,8 +713,8 @@ fn a_devbox_an_earlier_install_left_in_the_bundle_is_never_installed() {
 
     // A marker for another release, or for another file, stops the install and installs nothing.
     for marker in [
-        format!("v2.31.0 {}\n", sum(&vm.path("bundle/bin/devbox"))),
-        format!("v2.33.0 {}\n", "0".repeat(64)),
+        format!("v1.1.0 {}\n", sum(&vm.path("bundle/bin/devbox"))),
+        format!("v1.2.0 {}\n", "0".repeat(64)),
     ] {
         let vm = Vm::new();
         vm.write("bundle/env", env);
@@ -999,7 +1002,7 @@ fn an_agent_somebody_else_installed_on_the_port_is_named_and_nothing_is_changed(
     );
     assert_eq!(vm.calls(), "", "nothing was run");
 
-    // Once the owner said yes: the unit and its timer stopped and disabled, their files kept.
+    // After a yes from the user: the unit and its timer stopped and disabled, their files kept.
     let (ok, out) = vm.run_with(
         "metrics/metrics.sh",
         &["free", "beszel-agent.service", "812", "beszel-agent-update.timer"],
@@ -1014,7 +1017,7 @@ fn an_agent_somebody_else_installed_on_the_port_is_named_and_nothing_is_changed(
     vm.write("root/proc/812/cgroup", "0::/user.slice/user-1000.slice/session-3.scope\n");
     let (_, out) = vm.run_with("metrics/metrics.sh", &["state"]);
     assert_eq!(out, "unit=no\ntaken=- beszel-agent 812 -\n");
-    // One the owner said yes to stopping is ended by its pid.
+    // One whose stopping the user agreed to is ended by its pid.
     let mut child = Command::new("sleep").arg("30").spawn().unwrap();
     let pid = child.id().to_string();
     let (ok, out) = vm.run_with("metrics/metrics.sh", &["free", "-", &pid, "-"]);

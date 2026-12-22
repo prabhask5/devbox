@@ -53,10 +53,10 @@ const (
 
 // editorScriptBody follows the gateway's events and, the moment the VM starts going to sleep (or
 // is found asleep), puts the gateway's page in place of the editor. It counts for nothing: what
-// the gateway serves for itself is never the owner's activity.
+// the gateway serves for itself is never the user's activity.
 const editorScriptBody = `(() => {
   const gone = (s) => s.phase === "stopping" || s.phase === "maintaining" || s.state === "asleep" || s.state === "stopped";
-  // The bar: an idle sleep's warning, with its countdown, and "kept awake" once it ended (5AQ).
+  // The bar: an idle sleep's warning, with its countdown, and "kept awake" once it ended.
   let bar = null, tick = null, kept = 0;
   const show = (text) => {
     if (!bar) {
@@ -184,7 +184,7 @@ func (g *Gateway) serveDevbox(w http.ResponseWriter, r *http.Request) {
 		route(http.MethodGet, false, false, func() {
 			authed := g.authed(r, s)
 			// `devbox sleep` acts on what runs now, not on the last check: `?fresh=1` asks the VM
-			// first, for the owner and for this host.
+			// first, for the user and for this host.
 			if r.URL.Query().Get("fresh") == "1" && (authed || fromThisHost(r)) {
 				g.checkNow(r.Context())
 			}
@@ -200,8 +200,8 @@ func (g *Gateway) serveDevbox(w http.ResponseWriter, r *http.Request) {
 	case "/__devbox/login":
 		route(http.MethodPost, false, false, func() { g.serveLogin(w, r, s) })
 	case keepAwakePath:
-		// A key or a click on the editor page while its bar says a sleep is near: the owner's
-		// own answer to "press any key to keep it awake" (5AQ of QA pass 5). The editor's typing
+		// A key or a click on the editor page while its bar says a sleep is near: the user's
+		// own answer to "press any key to keep it awake". The editor's typing
 		// counts only by its bytes in a minute, which can be after the sleep.
 		route(http.MethodPost, true, true, func() {
 			if g.warning.Load() != nil {
@@ -217,7 +217,7 @@ func (g *Gateway) serveDevbox(w http.ResponseWriter, r *http.Request) {
 	case "/__devbox/sleep":
 		route(http.MethodPost, true, true, func() {
 			if v := g.view.Load(); !v.running || v.phase != PhaseIdle {
-				writeJSON(w, http.StatusConflict, map[string]string{"error": "the VM is not running and idle"})
+				writeJSON(w, http.StatusConflict, map[string]string{"error": "the devbox is not running and idle"})
 				return
 			}
 			g.mu.Lock()
@@ -377,8 +377,8 @@ func (g *Gateway) minuteLoop(ctx context.Context) {
 		case <-ticker.C:
 		}
 		// What came before a sleep began was counted by the decision to sleep; what came since
-		// is the owner's, and wants the VM back (4AF of QA pass 4: a minute's bytes from before
-		// a sleep restarted the countdown after it).
+		// is the user's, and wants the VM back. A minute's bytes from before a sleep never
+		// restart the countdown after it.
 		bytes := g.minuteBytes.Swap(0)
 		carried := g.carriedBytes.Swap(0)
 		if s := g.settings(); s != nil && bytes > 0 && bytes >= int64(s.host.Sleep.ActivityBytesPerMin) {

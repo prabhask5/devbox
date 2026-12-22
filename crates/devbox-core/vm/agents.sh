@@ -8,7 +8,7 @@ set -euo pipefail
 user=$1; shift
 home=$(getent passwd "$user" | cut -d: -f6)
 uid=$(id -u "$user")
-[ -n "$home" ] || { echo "there is no user $user in this VM" >&2; exit 1; }
+[ -n "$home" ] || { echo "there is no user $user in this devbox" >&2; exit 1; }
 as_user() {
   sudo -u "$user" -H env "XDG_RUNTIME_DIR=/run/user/$uid" "PATH=$home/.local/bin:/usr/local/bin:/usr/bin:/bin" "$@"
 }

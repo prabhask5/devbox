@@ -260,7 +260,7 @@ pub fn sync_problem(system: &dyn System, state_dir: &Path) -> Option<String> {
         .filter(|_| last["tried_at"] != last["ok_at"])
         .map(|e| format!(": {}", first_line(e, "")));
     Some(format!(
-        "no sync has succeeded in {} h while the VM was awake{}",
+        "no sync has succeeded in {} h while the devbox was awake{}",
         awake / 3600,
         why.unwrap_or_default()
     ))

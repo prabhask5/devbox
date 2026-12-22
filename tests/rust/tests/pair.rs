@@ -119,11 +119,12 @@ fn pairing_both_lets_the_key_into_both_lists_and_tests_each_entry() {
     );
     assert_eq!(*asked.lock().unwrap(), [format!("dev {PHONE_KEY}"), format!("host {PHONE_KEY}")]);
     for said in [
-        "  2. In Rex: Settings → Keys → the key → Copy Public Key.\n  3. Paste it on the page and send.\n",
+        "Rex's \"Pair via QR Code\": that one is for Rex's own servers.\n",
+        "  2. In Rex, copy your key: Settings → Keys → the key → Copy Public Key.\n  3. Paste it on the page and send.\n",
         "Let in: phone (ED25519 SHA256:phoneFAKEFAKE), to the devbox (dev@), this server (host@).",
         "✓ Rex can reach: the devbox (dev@), this server (host@)\n",
-        "  the devbox    Host devbox.example.com   Port 22   User dev\n",
-        "  this server   Host devbox.example.com   Port 22   User host\n",
+        "  the devbox    ssh://dev@devbox.example.com:22\n",
+        "  this server   ssh://host@devbox.example.com:22\n",
         "✓ phone logged in at 14:14 UTC. It is paired.\n",
     ] {
         assert!(out.contains(said), "{said:?} is not in:\n{out}");
@@ -214,13 +215,19 @@ fn the_questions_say_what_each_answer_reaches() {
     .unwrap();
     let asked = asked.lock().unwrap().join("");
     assert!(asked.contains("What should this device reach?"), "{asked}");
-    let flat = asked.split_whitespace().collect::<Vec<_>>().join(" ");
-    assert!(flat.contains("server: a shell on homeserver itself, as dev"), "{asked}");
     assert!(
-        asked.contains("  1. Devbox\n  2. Server\n  3. Both (Enter)\nIt reaches: [3] "),
+        asked.contains(
+            "  1. Devbox    dev@ in the devbox, where your code and agents are\n  2. Server    a shell on homeserver itself, as dev\n  3. Both      the two (Enter)\nNumber or name [3] "
+        ),
         "{asked}"
     );
-    assert!(asked.contains("Which device?"), "{asked}");
+    assert!(
+        asked.contains(
+            "Which device?\n  1. Phone       a phone or tablet: its camera opens a link (Enter)\n  2. Computer    Rex on a Mac, Terminal or VS Code, which pastes one block\nNumber or name [1] "
+        ),
+        "{asked}"
+    );
+    assert!(!asked.contains("If yes") && !asked.contains("If no"), "{asked}");
     // Enter took the defaults: both, from a phone.
     assert!(system.text("/etc/devbox/host_authorized_keys").unwrap().contains(PHONE_KEY));
 }
@@ -253,7 +260,9 @@ fn removing_a_key_in_both_lists_asks_where_from() {
     assert!(out.contains("from the devbox and this server"), "{out}");
     let asked = system.ran().iter().any(|command| {
         command.args.iter().any(|arg| {
-            arg.contains("  1. Devbox\n  2. Server\n  3. Both (Enter)\nTake it away from: [3] ")
+            arg.contains(
+                "  1. Devbox    it reaches only this server\n  2. Server    it reaches only the devbox\n  3. Both      it reaches neither (Enter)\nNumber or name [3] ",
+            )
         })
     });
     assert!(asked, "nobody was asked");
@@ -267,7 +276,7 @@ fn a_ban_is_shown_and_lifted() {
     let lifted = Arc::new(Mutex::new(false));
     let status = |banned: bool| {
         let bans = if banned {
-            r#"[{"address":"203.0.113.7","until":1790000580000,"after":"5 logins that failed: not a key of the host shell","house":true}]"#
+            r#"[{"address":"203.0.113.7","until":1790000580000,"after":"5 logins that failed: not a key of the server's own shell","house":true}]"#
         } else {
             "[]"
         };
@@ -286,7 +295,7 @@ fn a_ban_is_shown_and_lifted() {
         });
     }
     let (_, out, _) = devbox(&system, &["status"]);
-    assert!(out.contains("banned: 203.0.113.7 until 14:23 UTC, after 5 logins that failed: not a key of the host shell (the house's own address: every device at home is shut out) — `devbox ssh unban 203.0.113.7` lifts it"), "{out}");
+    assert!(out.contains("banned: 203.0.113.7 until 14:23 UTC, after 5 logins that failed: not a key of the server's own shell (the house's own address: every device at home is shut out) — `devbox ssh unban 203.0.113.7` lifts it"), "{out}");
 
     {
         let lifted = Arc::clone(&lifted);
@@ -367,7 +376,7 @@ fn a_strangers_ban_is_counted_and_fine_and_one_that_could_be_yours_is_a_warning(
 }
 
 /// What `devbox up` writes for the gateway's SSH server has the shape of the contract; under a
-/// program that embeds devbox, with the command its owner types.
+/// program that embeds devbox, with the command its user types.
 #[test]
 fn the_ssh_host_file_matches_its_contract() {
     let config: serde_json::Value = serde_json::json!({"hosts": {"ssh": "devbox.example.com"}});
@@ -444,8 +453,14 @@ fn the_computer_block_sends_the_agents_key_and_writes_both_hosts() {
     let (ok, said, err) = paste();
     assert!(ok, "{said}{err}");
     assert!(said.contains("Sent this computer's key: ssh-ed25519 AAAAagentFAKE\n"), "{said}");
-    assert!(said.contains("  the devbox: Host devbox.example.com  Port 22  User dev"), "{said}");
-    assert!(said.contains("  this server: Host devbox.example.com  Port 22  User host"), "{said}");
+    assert!(
+        said.contains("  the devbox: ssh://dev@devbox.example.com:22   (or: ssh devbox)"),
+        "{said}"
+    );
+    assert!(
+        said.contains("  this server: ssh://host@devbox.example.com:22   (or: ssh devbox-host)"),
+        "{said}"
+    );
     let logged = std::fs::read_to_string(&log).unwrap();
     assert!(logged.contains("{\"key\":\"ssh-ed25519 AAAAagentFAKE\"}\nhttps://code.example.com/__devbox/pair/FAKEtoken\n"), "{logged}");
     assert!(
@@ -526,9 +541,28 @@ fn the_computer_block_makes_a_key_when_there_is_none() {
     assert!(!config.contains("Host devbox-host"), "{config}");
 }
 
+/// Pairing again a device whose key is let in already, under the same name and reaching the same,
+/// changes nothing and says so: no change is recorded, so no undo is offered that would take
+/// away a key that was there before.
+#[test]
+fn pairing_again_what_is_paired_already_changes_nothing_and_records_no_change() {
+    let system = set_up(true);
+    let list = "ssh-ed25519 AAAAphoneFAKEFAKE phone paired 2026-09-01\n";
+    system.put("/etc/devbox/authorized_keys", list);
+    gateway(&system, PHONE_KEY, &["dev"]);
+    let (code, out, err) = devbox(&system, &["pair", "--to", "devbox", "--device", "phone"]);
+    assert_eq!((code, err.as_str()), (ExitCode::SUCCESS, ""), "{out}");
+    assert!(
+        out.contains("This phone's key is already let in as phone (ED25519 SHA256:phoneFAKEFAKE), reaching the devbox (dev@): nothing changed."),
+        "{out}"
+    );
+    assert!(!out.contains("What changed in this run") && !out.contains("ssh keys remove"), "{out}");
+    assert_eq!(system.text("/etc/devbox/authorized_keys").unwrap(), list);
+}
+
 /// Pairing a device whose key is let in already keeps the key's name, and only changes where it
-/// reaches: on a real server pairing the phone for this server renamed its key from the name the
-/// owner gave it to pair's default, and the host shell's list then called it another name again.
+/// reaches: pairing the phone for this server does not rename its key from the name the user gave
+/// it to pair's default, and the host shell's list calls it by that same name.
 #[test]
 fn pairing_a_key_that_is_let_in_already_keeps_its_name_and_adds_where_it_reaches() {
     let system = set_up(true);
@@ -565,12 +599,24 @@ fn pairing_a_key_that_is_let_in_already_keeps_its_name_and_adds_where_it_reaches
         out.contains("Let in: atlas-ipad (ED25519 SHA256:phoneFAKEFAKE), to the devbox (dev@); it was named atlas-phone."),
         "{out}"
     );
+    // The change is a rename, and its undo names the key as it was: it never takes away the
+    // key, which would cut the phone off.
+    let kept =
+        devbox_core::kept::read(&system, std::path::Path::new("/var/lib/devbox/changes.jsonl"));
+    let renamed = &kept.last().unwrap().change;
+    assert_eq!(renamed.what, "SSH key SHA256:phoneFAKEFAKE renamed", "{renamed:?}");
+    assert_eq!(renamed.transition(), "atlas-phone → atlas-ipad", "{renamed:?}");
+    assert_eq!(
+        renamed.undo.as_deref(),
+        Some("`devbox ssh keys add 'ssh-ed25519 AAAAphoneFAKEFAKE' --name 'atlas-phone'`"),
+        "{renamed:?}"
+    );
 }
 
-/// 5AN of QA pass 5: doctor said "a login through the gateway works" of the Mac's key while the
-/// Mac could not log in: it had only asked about the public key. It says what it asked; and when
-/// the gateway saw the device offer the key and never sign with it since its last login (5AO), it
-/// fails, saying the agent has no key for this.
+/// doctor asks the gateway only about the public key, which does not show that a login works: a
+/// Mac whose agent lost the key cannot log in. It says what it asked; and when the gateway saw
+/// the device offer the key and never sign with it since its last login, it fails, saying the
+/// agent has no key for this.
 #[test]
 fn doctor_says_only_what_it_asked_and_names_a_key_never_signed_with() {
     let system = set_up(true);
@@ -604,7 +650,7 @@ fn doctor_says_only_what_it_asked_and_names_a_key_never_signed_with() {
     let keys: serde_json::Value = serde_json::from_str(&keys).unwrap();
     let phone = keys["keys"].as_array().unwrap().iter().find(|key| key["name"] == "phone").unwrap();
     let fingerprint = phone["fingerprint"].as_str().unwrap().to_owned();
-    let status = serde_json::json!({"v": 1, "version": "2.33.0", "phase": "idle", "vm": "running", "state": "awake",
+    let status = serde_json::json!({"v": 1, "version": "1.2.0", "phase": "idle", "vm": "running", "state": "awake",
         "ssh": {"banned": 0, "bannedAddresses": [], "bans": 0, "yoursBans": 0, "failures": 0,
             "unsigned": [{"name": "phone", "fingerprint": fingerprint, "from": "198.51.100.7", "at": 4_000_000_000_000_i64}]}});
     system.program("curl", move |command| {
@@ -623,7 +669,7 @@ fn doctor_says_only_what_it_asked_and_names_a_key_never_signed_with() {
             .contains("and never signed with: the device's agent has no private half for it"),
         "{check}"
     );
-    // 6K of QA pass 6: `ssh status` names it for programs too.
+    // `ssh status` names it for programs too.
     let (_, json, _) = devbox(&system, &["ssh", "status", "--json"]);
     let json: serde_json::Value = serde_json::from_str(&json).unwrap();
     assert_eq!(json["unsigned"][0]["name"], "phone", "{json}");
@@ -722,11 +768,11 @@ fn devbox_only_block() -> String {
     )
 }
 
-/// 5AP of QA pass 5: after the Mac restarted, Rex and `ssh devbox` were refused. The block had
-/// paired the agent's key and written only its public half as `IdentityFile`, and macOS's agent
-/// forgets keys at a restart. A key in the agent whose private file is in ~/.ssh is used by its
-/// file; on a Mac the Host entries get the Keychain lines, the key goes into the Keychain with
-/// Apple's /usr/bin/ssh-add, and a login item puts it back in the agent after every restart.
+/// macOS's agent forgets keys at a restart, and an `IdentityFile` that is only the public half
+/// of an agent's key is then refused, for Rex and `ssh devbox` alike. A key in the agent whose
+/// private file is in ~/.ssh is used by its file; on a Mac the Host entries get the Keychain
+/// lines, the key goes into the Keychain with Apple's /usr/bin/ssh-add, and a login item puts it
+/// back in the agent after every restart.
 #[test]
 fn a_macs_key_in_the_agent_with_its_file_is_used_by_its_file_and_kept_in_the_keychain() {
     let computer = Computer::new(true, "ssh-ed25519 AAAAmacFAKE me@mac");
@@ -859,12 +905,12 @@ fn pasted_within(computer: &Computer, block: &str, limit: Duration) -> Option<(b
     status.map(|status| (status.success(), std::fs::read_to_string(&said).unwrap()))
 }
 
-/// 8K of QA pass 8: pasted while the devbox slept, the block never ended. Its login test was
-/// `ssh -o BatchMode=yes devbox true`, a login without a terminal, which the gateway lets in
-/// and holds without a byte until the devbox wakes for another reason, answering ssh's
-/// keep-alives all the while. The block ends in seconds: the gateway's word to a terminal that
-/// the devbox sleeps says that the key was let in, the server's own shell is tested as well,
-/// and no login is waited for longer than its limit.
+/// Pasted while the devbox sleeps, the block still ends. A login without a terminal (`ssh -o
+/// BatchMode=yes devbox true`) is let in by the gateway and held without a byte until the
+/// devbox wakes for another reason, ssh's keep-alives answered all the while, so a block that
+/// tested its login that way would never end. The block ends in seconds: the gateway's word to
+/// a terminal that the devbox sleeps says that the key was let in, the server's own shell is
+/// tested as well, and no login is waited for longer than its limit.
 #[test]
 fn the_computer_block_ends_at_once_when_the_devbox_sleeps() {
     let computer = Computer::new(false, "ssh-ed25519 AAAAagentFAKE me@laptop");
@@ -876,7 +922,7 @@ fn the_computer_block_ends_at_once_when_the_devbox_sleeps() {
     assert!(began.elapsed() < Duration::from_secs(10), "{:?}: {said}", began.elapsed());
     assert!(
         said.contains(
-            "Done. The devbox is asleep: `ssh devbox` wakes it.\nIn Rex on this computer (SSH agent: System), add a server for each:\n  the devbox: Host devbox.example.com  Port 22  User dev"
+            "Done. The devbox is asleep: `ssh devbox` wakes it.\nIn Rex on this computer (SSH agent: System), add a host for each line, pasted as its Server Address (a host Rex has already needs nothing):\n  the devbox: ssh://dev@devbox.example.com:22"
         ),
         "{said}"
     );
@@ -908,13 +954,14 @@ fn the_connect_block_ends_at_once_when_the_devbox_sleeps() {
     assert_eq!(said, "ok. The devbox is asleep: `ssh devbox` wakes it.\n");
 }
 
-/// 6I of QA pass 6: on a Mac with Homebrew's OpenSSH the block broke ssh for every host but
-/// `devbox` ("line 10: Bad configuration option: usekeychain"). It wrote `IgnoreUnknown
-/// UseKeychain` inside each `Host` entry, and ssh takes `IgnoreUnknown` only from an entry that
-/// matches the host, while an option it does not know is an error in every entry. The line is
-/// the file's first, outside any `Host`, in marked lines of its own; the real ssh of this
-/// machine, which has no `UseKeychain` either, reads the file for both entries and for a host
-/// none of them matches. The undo takes the marked lines away and nothing of the owner's.
+/// An OpenSSH without `UseKeychain` (Homebrew's on a Mac) must still read the file for every
+/// host. `IgnoreUnknown UseKeychain` inside each `Host` entry would break it for every host but
+/// `devbox` ("Bad configuration option: usekeychain"): ssh takes `IgnoreUnknown` only from an
+/// entry that matches the host, while an option it does not know is an error in every entry.
+/// So the line is the file's first, outside any `Host`, in marked lines of its own; the real
+/// ssh of this machine, which has no `UseKeychain` either, reads the file for both entries and
+/// for a host none of them matches. The undo takes the marked lines away and nothing of the
+/// user's.
 #[test]
 fn the_real_ssh_reads_a_macs_config_for_every_host() {
     let computer = Computer::new(true, "ssh-ed25519 AAAAmacFAKE me@mac");
@@ -963,9 +1010,9 @@ fn the_real_ssh_reads_a_macs_config_for_every_host() {
     assert_eq!(std::fs::read_to_string(computer.ssh().join("config")).unwrap(), theirs);
 }
 
-/// 6I: after writing, the block asks the computer's own ssh whether it reads the file, for its
+/// After writing, the block asks the computer's own ssh whether it reads the file, for its
 /// entries and for a host none matches; when it does not, the file is put back byte for byte,
-/// the block says what ssh said, and stops. Here the owner's own `IgnoreUnknown` further down
+/// the block says what ssh said, and stops. Here the user's own `IgnoreUnknown` further down
 /// loses to devbox's first line (ssh keeps the first), so their `Frobnicate` is an error.
 #[test]
 fn a_config_ssh_cannot_read_with_devboxs_lines_is_put_back_and_the_block_stops() {
@@ -1029,10 +1076,10 @@ fn block_for(url: &str) -> String {
     )
 }
 
-/// 6J of QA pass 6: with Cloudflare Access in front of the editor's host, the block's
-/// `curl -fsS` got Access's `302` to its sign-in page, which is no failure to curl, and the
-/// block said "Sent this computer's key" and went on; the server waited for a key that never
-/// came. The block reads the answer with the real curl: only the gateway's own answer is
+/// With Cloudflare Access in front of the editor's host, the block's request gets Access's
+/// `302` to its sign-in page, which is no failure to `curl -f`: a block that went by curl's
+/// status would say the key was sent, and the server would wait for a key that never comes.
+/// The block reads the answer with the real curl: only the gateway's own answer is
 /// "sent"; anything else is named, with what to do, and the block stops before it writes.
 #[test]
 fn a_sign_in_page_that_answers_for_the_devbox_is_said_and_the_block_stops() {
@@ -1086,7 +1133,7 @@ fn a_sign_in_page_that_answers_for_the_devbox_is_said_and_the_block_stops() {
     assert!(computer.ssh().join("known_hosts_devbox").exists());
 }
 
-/// 5AP: a key that lives only in the agent (1Password, Secretive, a hardware key) keeps the
+/// A key that lives only in the agent (1Password, Secretive, a hardware key) keeps the
 /// public-only file, the block says the computer logs in only while the agent holds it, and
 /// `AddKeysToAgent` never points at that file (ssh fails: "error in libcrypto").
 #[test]
@@ -1110,7 +1157,7 @@ fn a_key_only_in_the_agent_keeps_its_public_half_and_says_so() {
     assert!(!computer.home.path().join("Library/LaunchAgents/io.devbox.ssh-add.plist").exists());
 }
 
-/// 5AP: the undo block takes each change away: the Host entries, the pinned key, the login item
+/// The undo block takes each change away: the Host entries, the pinned key, the login item
 /// and the key's place in the Keychain; and a public-only copy, where one was made.
 #[test]
 fn the_undo_block_takes_each_change_of_the_computer_block_away() {
@@ -1150,7 +1197,7 @@ fn the_undo_block_takes_each_change_of_the_computer_block_away() {
     }
     assert!(
         std::fs::read_to_string(computer.ssh().join("id_ed25519")).is_ok(),
-        "the owner's key stays"
+        "the user's key stays"
     );
     // an agent-only key's copy goes too
     let computer = Computer::new(false, "ssh-ed25519 AAAAonlyFAKE 1password");

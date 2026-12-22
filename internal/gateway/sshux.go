@@ -82,6 +82,9 @@ func about(d time.Duration) string {
 	return fmt.Sprintf("about %ds", max(1, int(math.Ceil(d.Seconds()))))
 }
 
+// foldUnder is the least a step takes to be a line of its own, here and on the boot page.
+const foldUnder = 500 * time.Millisecond
+
 // bootScreen draws a wake on an interactive terminal, a step at a time.
 type bootScreen struct {
 	term   terminal
@@ -117,7 +120,7 @@ func (s *bootScreen) line(label string, phase bootPhase, done string) string {
 		if !s.term.Unicode {
 			separator = " - "
 		}
-		// Past its estimate a step never counts below zero: it says so (4AG of QA pass 4).
+		// Past its estimate a step never counts below zero: it says so.
 		left := about(phase.ETA)
 		if phase.ETA <= 0 && phase.Elapsed > 0 {
 			left = "a few more seconds"
@@ -159,6 +162,12 @@ func (s *bootScreen) draw(view bootView) string {
 			return
 		}
 		settled := phase.State == phaseDone || phase.State == phaseFailed
+		// A step that took under half a second and was never drawn is no line of its own: its
+		// time is in the whole, and "answers after 0.1s" says nothing.
+		if phase.State == phaseDone && phase.Elapsed < foldUnder && s.open != name && name != "vm" {
+			*final = true
+			return
+		}
 		if !settled && !s.term.Live {
 			return // a terminal that cannot redraw is told once, when the phase is over
 		}
@@ -182,7 +191,7 @@ func (s *bootScreen) draw(view bootView) string {
 	case view.Kind == WakeCold:
 		vmDone = "started in " + seconds(view.VM.Elapsed)
 	}
-	phase("vm", "VM", view.VM, vmDone, &s.vm)
+	phase("vm", "Devbox", view.VM, vmDone, &s.vm)
 	phase("ssh", "SSH", view.SSH, "answers after "+seconds(view.SSH.Elapsed), &s.ssh)
 
 	if view.VM.State == phaseFailed || view.SSH.State == phaseFailed {
@@ -191,18 +200,18 @@ func (s *bootScreen) draw(view bootView) string {
 	if view.Ready {
 		s.ended = true
 		if s.open != "" {
-			// A line still drawn in place gets its end, whatever the terminal (5AT).
+			// A line still drawn in place gets its end, whatever the terminal.
 			out.WriteString("\r\n")
 			s.open = ""
 		}
-		out.WriteString("    " + fmt.Sprintf("%-12s ", "Repos") + s.paint(ansiMuted, "sync continues in the background") + "\r\n\r\n")
+		out.WriteString("    " + fmt.Sprintf("%-12s ", "Repositories") + s.paint(ansiMuted, "sync continues in the background") + "\r\n\r\n")
 		out.WriteString("  Ready in " + spoken(view.Total.Round(time.Second)) + " (" + readyHow(view) + ").\r\n\r\n")
 	}
 	return out.String()
 }
 
 // readyHow is where the wait went, on one clock from the request, so that its parts add up to
-// the whole: "waiting to start 6s, memory restored 34s" (4AG of QA pass 4).
+// the whole: "waiting to start 6s, memory restored 34s".
 func readyHow(view bootView) string {
 	var parts []string
 	if w := view.Waited.Round(time.Second); w >= time.Second {

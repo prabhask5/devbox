@@ -68,10 +68,10 @@ pub fn outcome(report: &UpReport) -> String {
         report.code_host, report.ssh_host
     );
     if !report.plan.repo_sync {
-        reach.push_str("  Repos    not cloned or synced: there is no GitHub token. `devbox up` on a terminal asks for one\n");
+        reach.push_str("  Repositories    not cloned or synced: there is no GitHub token. `devbox up` on a terminal asks for one\n");
     }
     reach.push_str(
-        "\n  A phone or a computer   `devbox pair`   a QR code to scan, or one block to paste: its key goes in by itself\n",
+        "\n  A phone or a computer   `devbox pair`   a QR code for the phone's camera, or one block to paste: its key goes in by itself\n",
     );
     reach.push_str(&rex_entries(
         &report.plan.desired.config,
@@ -89,37 +89,67 @@ pub fn outcome(report: &UpReport) -> String {
     }
 }
 
-/// `text` with each command in backquotes as the owner types it: `` `devbox pair` `` becomes
+/// `text` with each command in backquotes as the user types it: `` `devbox pair` `` becomes
 /// `` `moi devbox pair` `` when `program` is `moi devbox`.
 #[must_use]
 pub fn retyped(text: &str, program: &str) -> String {
+    const MARK: &str = "`devbox ";
     if program == "devbox" {
         return text.to_owned();
     }
-    text.replace("`devbox ", &format!("`{program} "))
+    // Only a command of the server's is typed through the embedder: one of the VM's (`devbox
+    // clean`, `devbox sync`) is devbox's there, and so is one both have when the text has just
+    // said "in the VM".
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(at) = rest.find(MARK) {
+        let (before, from) = rest.split_at(at);
+        let after = &from[MARK.len()..];
+        let word: String =
+            after.chars().take_while(|c| c.is_ascii_alphanumeric() || *c == '-').collect();
+        let said = before.trim_end().trim_end_matches([':', ',']).to_lowercase();
+        let on_server = crate::commands::HOST_COMMANDS.iter().any(|command| command.name == word)
+            && !said.ends_with("in the devbox");
+        out.push_str(before);
+        out.push('`');
+        out.push_str(if on_server { program } else { "devbox" });
+        out.push(' ');
+        rest = after;
+    }
+    out.push_str(rest);
+    out
 }
 
-/// What to type into the Rex app to add the devbox, and the server itself while the host shell
-/// is on: every value, as the app's "add a server" screen asks for them. Nothing while the
+/// What the Rex app's "Add Host" takes in its one field, "Server Address": with `ssh://`, without
+/// which Rex speaks its own protocol to the port.
+#[must_use]
+pub(crate) fn rex_address(user: &str, host: &str, port: u16) -> String {
+    format!("ssh://{user}@{host}:{port}")
+}
+
+/// What to paste into the Rex app to add the devbox, and the server itself while the host shell
+/// is on: one line each ([`rex_address`]). Nothing while the
 /// gateway's SSH server is off. The port is 22, which the router forwards to the gateway.
 #[must_use]
-pub fn rex_entries(config: &serde_json::Value, ssh_host: &str, user: &str) -> String {
+pub(crate) fn rex_entries(config: &serde_json::Value, ssh_host: &str, user: &str) -> String {
     if !config["gateway"]["ssh_listen"].is_string() {
         return String::new();
     }
-    let entry = |user: &str| format!("    Host  {ssh_host}    Port  22    User  {user}\n");
-    let mut out = format!("\n  The VM, in the Rex app: add a server\n{}", entry(user));
+    let mut out = String::from(
+        "\n  In the Rex app, add a host for each line: paste it as the Server Address. A host Rex has already needs nothing.\n",
+    );
+    let _ = writeln!(out, "    The devbox          {}", rex_address(user, ssh_host, 22));
     if config["host_shell"].is_object() {
-        let _ = write!(
+        let _ = writeln!(
             out,
-            "  The server itself, in the Rex app: add a server\n{}",
-            entry(crate::setup::host_shell::SSH_USER)
+            "    The server itself   {}",
+            rex_address(crate::setup::host_shell::SSH_USER, ssh_host, 22)
         );
     }
     out
 }
 
-/// `up`'s report as devbox shows it to its owner: what the owner does elsewhere (the router) as
+/// `up`'s report as devbox shows it to its owner: what the user does elsewhere (the router) as
 /// numbered steps ([`crate::talk::Steps`]) in place of the plan's lines that say it. An embedder
 /// gets [`human`], whose lines it reads (moi puts its own step in place of the router's line).
 #[must_use]
@@ -154,7 +184,7 @@ impl Report for DownReport {
     fn human(&self) -> String {
         let mut out = noticed(&self.notices);
         if self.done.is_empty() {
-            out.push_str("nothing to remove: devbox is not set up on this host\n");
+            out.push_str("nothing to remove: devbox is not set up on this server\n");
             return out;
         }
         let (did, keeps) = if self.dry_run {
@@ -191,7 +221,7 @@ impl Report for DoctorReport {
 impl Report for PasswordReport {
     fn human(&self) -> String {
         let which = match self.changed {
-            PasswordKind::Wake => "The password that wakes the VM",
+            PasswordKind::Wake => "The password that wakes the devbox",
         };
         format!("{which} is changed. Every device that was signed in has to sign in again.\n")
     }
@@ -242,5 +272,39 @@ impl Report for crate::setup::phone::NtfyReport {
 impl Report for crate::setup::update::UpdateReport {
     fn human(&self) -> String {
         crate::setup::update::render(self)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::retyped;
+
+    /// Only what is typed on the server is typed through the embedder: a command of the VM is
+    /// `devbox …` there, whoever set the server up.
+    #[test]
+    fn a_command_of_the_vm_is_not_retyped() {
+        assert_eq!(
+            retyped(
+                "On the server, `devbox pair` lets it in; `devbox up --yes` too.",
+                "moi devbox"
+            ),
+            "On the server, `moi devbox pair` lets it in; `moi devbox up --yes` too."
+        );
+        assert_eq!(
+            retyped(
+                "In the devbox, `devbox clean` frees build output; `devbox sync` too.",
+                "moi devbox"
+            ),
+            "In the devbox, `devbox clean` frees build output; `devbox sync` too."
+        );
+        // A command both have is the VM's when the text says so just before it.
+        assert_eq!(
+            retyped(
+                "in the devbox: `devbox status` says more; here, `devbox status`",
+                "moi devbox"
+            ),
+            "in the devbox: `devbox status` says more; here, `moi devbox status`"
+        );
+        assert_eq!(retyped("`devbox pair`", "devbox"), "`devbox pair`");
     }
 }

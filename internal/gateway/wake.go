@@ -33,6 +33,7 @@ type wakeRun struct {
 	eta         WakeEstimate
 	log         []string
 	sync        *SyncState
+	syncJoined  bool // the sync was already running: its results come alone, without a begin each
 	known       bool // Incus said what kind of wake it is, which the estimate depends on
 	fellBack    bool // the restore failed and the VM was booted fresh instead
 	sshAfter    int  // ms from the VM's start to its SSH server answering, as the first SSH login saw it; 0 before
@@ -64,7 +65,7 @@ func (g *Gateway) RequestWake(reason, cause string) <-chan struct{} {
 		return g.wakeDone
 	}
 	// Before its save a sleep is called off at once, maintenance included; during the save, the
-	// wake that follows it is what every surface says from now (5AQ and 5AK of QA pass 5).
+	// wake that follows it is what every surface says from now.
 	if g.callOff("a wake was asked for: " + cause) {
 		return closedChan
 	}
@@ -203,7 +204,7 @@ func (g *Gateway) wakeSteps(ctx context.Context, w *wakeRun, note func(string), 
 	}
 
 	if maintaining != nil {
-		note("Waiting for the VM's maintenance to finish")
+		note("Waiting for the devbox's maintenance to finish")
 		_ = phase(StepMaintenance, func() error {
 			<-maintaining
 			return nil
@@ -228,9 +229,9 @@ func (g *Gateway) wakeSteps(ctx context.Context, w *wakeRun, note func(string), 
 		w.eta, w.known = estimate(g.history, w.kind), true
 	})
 	note(map[WakeKind]string{
-		WakeRestore: "Restoring the VM from its saved memory",
-		WakeCold:    "Booting the VM",
-		WakeAttach:  "VM already running",
+		WakeRestore: "Restoring the devbox from its saved memory",
+		WakeCold:    "Booting the devbox",
+		WakeAttach:  "The devbox is already running",
 	}[w.kind])
 
 	if err := phase(StepStart, func() error {
@@ -240,7 +241,7 @@ func (g *Gateway) wakeSteps(ctx context.Context, w *wakeRun, note func(string), 
 		}
 		err := client.Start(ctx, w.kind == WakeRestore)
 		if err != nil && w.kind == WakeRestore && incus.IsKind(err, incus.API) {
-			// A broken saved state must never lock the owner out: boot fresh instead.
+			// A broken saved state must never lock the user out: boot fresh instead.
 			note(fmt.Sprintf("Restore failed (%v); booting fresh instead", err))
 			g.update(func() {
 				w.kind, w.fellBack = WakeCold, true
@@ -259,7 +260,7 @@ func (g *Gateway) wakeSteps(ctx context.Context, w *wakeRun, note func(string), 
 	}); err != nil {
 		return err
 	}
-	note("VM is running")
+	note("The devbox is running")
 
 	// Rex before code-server: the Rex app waits for nothing else.
 	rexErr := phase(StepRex, func() error {
@@ -300,7 +301,7 @@ func (g *Gateway) wakeSteps(ctx context.Context, w *wakeRun, note func(string), 
 
 // setClock steps the VM's clock to the host's, the first thing after a wake from saved memory,
 // before Rex, code-server or the sync go on: a restored VM goes on from the time it went to
-// sleep at until NTP catches up, minutes later (QA pass 5, 5AG: 21:50 in the VM at 23:10).
+// sleep at until NTP catches up, minutes later.
 // A failure is said in the wake's log and in the health, never passed over.
 func (g *Gateway) setClock(ctx context.Context, note func(string)) {
 	var err error
@@ -319,10 +320,10 @@ func (g *Gateway) setClock(ctx context.Context, note func(string)) {
 		}
 	})
 	if set {
-		note("Set the VM's clock to the host's")
+		note("Set the devbox's clock to the server's")
 	} else {
-		note("The VM's clock could not be set: " + fmt.Sprint(err))
-		g.log.Warn("wake: the VM's clock could not be set", "error", err)
+		note("The devbox's clock could not be set: " + fmt.Sprint(err))
+		g.log.Warn("wake: the devbox's clock could not be set", "error", err)
 	}
 }
 
@@ -355,7 +356,7 @@ func (g *Gateway) skipped(w *wakeRun, id WakePhaseID) bool {
 	return timing != nil && timing.Skipped != nil && *timing.Skipped
 }
 
-// rexAnswers reports whether the owner's Rex server in the VM answers.
+// rexAnswers reports whether the user's Rex server in the VM answers.
 func (g *Gateway) rexAnswers(ctx context.Context) bool {
 	probe, cancel := context.WithTimeout(ctx, 4*g.t.ProbeTimeout)
 	defer cancel()
@@ -378,7 +379,7 @@ func (g *Gateway) bringRelease(ctx context.Context, s *settings, note func(strin
 	}
 	data, err := g.fs.ReadFile(binary)
 	if err != nil {
-		g.log.Warn("wake: the release for the VM can't be read", "error", err)
+		g.log.Warn("wake: the release for the devbox can't be read", "error", err)
 		return
 	}
 	sum := sha256.Sum256(data)
@@ -392,19 +393,19 @@ func (g *Gateway) bringRelease(ctx context.Context, s *settings, note func(strin
 	var failed *vmError
 	wrong := errors.As(err, &failed) && failed.code == vmWrongRelease
 	if wrong {
-		note("Replacing the VM's devbox " + tag + ": the file there was not that release's")
+		note("Replacing devbox " + tag + " in the devbox: the file there was not that release's")
 	} else {
-		note("Bringing the VM devbox " + tag)
+		note("Bringing devbox " + tag + " into the devbox")
 	}
 	if err := g.runInVMWith(ctx, vmInstallRelease(tag), bytes.NewReader(data), nil); err != nil {
-		g.log.Warn("wake: devbox could not be brought into the VM", "release", tag, "error", err)
+		g.log.Warn("wake: devbox could not be brought into the devbox", "release", tag, "error", err)
 		return
 	}
 	if wrong {
-		g.log.Warn("wake: the VM's devbox was not its release's file, and was replaced", "release", tag, "was", was, "now", want)
+		g.log.Warn("wake: devbox in the devbox was not its release's file, and was replaced", "release", tag, "was", was, "now", want)
 		return
 	}
-	g.log.Info("wake: brought devbox into the VM", "release", tag)
+	g.log.Info("wake: brought devbox into the devbox", "release", tag)
 }
 
 // syncOnWake runs `devbox wake` in the VM, which sets the clock and syncs the repositories,
@@ -446,7 +447,7 @@ func (g *Gateway) syncOnWake(w *wakeRun, s *settings, note func(string)) error {
 		}
 		return nil
 	case <-time.After(s.syncWait):
-		note(fmt.Sprintf("The sync goes on after %s; the VM is ready", s.syncWait))
+		note(fmt.Sprintf("The sync goes on after %s; the devbox is ready", s.syncWait))
 		return errSkipped
 	}
 }
@@ -458,13 +459,14 @@ func (g *Gateway) applyWakeLine(w *wakeRun, line *WakeLine) string {
 	switch line.Type {
 	case "clock":
 		if line.Fixed && line.DriftMs != nil {
-			return fmt.Sprintf("Set the VM's clock, which was %.1fs off", float64(*line.DriftMs)/1000)
+			return fmt.Sprintf("Set the devbox's clock, which was %.1fs off", float64(*line.DriftMs)/1000)
 		} else if line.Error != "" {
-			return "The VM's clock could not be set: " + line.Error
+			return "The devbox's clock could not be set: " + line.Error
 		}
 	case "joined":
 		reason := "a sync that was already running"
 		sync.Reason = &reason
+		w.syncJoined = true
 	case "start":
 		sync.Total, sync.StartedAt = line.Total, &now
 	case "begin":
@@ -472,8 +474,13 @@ func (g *Gateway) applyWakeLine(w *wakeRun, line *WakeLine) string {
 		sync.Current = &name
 	case "repo":
 		sync.Results = append(sync.Results, SyncResult{Name: line.Name, Status: line.Status, Detail: line.Detail})
-		sync.Done = len(sync.Results)
-		sync.Total = max(sync.Total, sync.Done)
+		// Only the repositories count, as `devbox sync` counts them: what GitHub said of its list
+		// is a result too, and counting it says "14 of 14" while the last one is still synced. A
+		// repository's result follows its begin; a sync that was joined gives its results alone.
+		if w.syncJoined || (sync.Current != nil && *sync.Current == line.Name) {
+			sync.Done++
+			sync.Total = max(sync.Total, sync.Done)
+		}
 	case "done":
 		sync.State, sync.Current, sync.FinishedAt = "done", nil, &now
 	}

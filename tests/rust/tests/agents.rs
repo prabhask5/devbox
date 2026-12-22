@@ -1,7 +1,7 @@
 //! What devbox gives every agent (`devbox_core::agents`), run for real in a temporary home: the
-//! machine instructions before the owner's, `qa` and the skills, the hooks, the services' PATH and
-//! what every repository ignores. With no dotfiles at all, with the owner's dotfiles, and in both
-//! orders against dotfiles from before devbox shipped these.
+//! machine instructions before the user's, `qa` and the skills, the hooks, the services' PATH and
+//! what every repository ignores. With no dotfiles at all, with the user's dotfiles, and in both
+//! orders against dotfiles that set the same things up themselves.
 
 use std::path::{Path, PathBuf};
 
@@ -130,7 +130,7 @@ fn without_dotfiles_every_agent_gets_the_machine_instructions_qa_the_skills_and_
     let codex_hooks: Value = serde_json::from_str(&home.read(".codex/hooks.json")).unwrap();
     assert!(codex_hooks["hooks"]["SessionStart"].to_string().contains("session hook codex start"));
 
-    // And the hooks that say when each works and when it waits for its owner, which decides
+    // And the hooks that say when each works and when it waits for its user, which decides
     // whether it keeps the VM awake.
     let said = |what: &str| format!("'{}' session hook claude {what}", devbox.display());
     for (event, what) in [
@@ -183,8 +183,8 @@ fn without_dotfiles_every_agent_gets_the_machine_instructions_qa_the_skills_and_
 #[test]
 fn a_skill_of_the_dotfiles_takes_the_place_of_devbox_s_and_skip_switches_one_off() {
     let home = Home::new();
-    home.write("dotfiles/agents/skills/qa-web/SKILL.md", "the owner's\n");
-    home.write("dotfiles/agents/skills/mine/SKILL.md", "the owner's own\n");
+    home.write("dotfiles/agents/skills/qa-web/SKILL.md", "the user's\n");
+    home.write("dotfiles/agents/skills/mine/SKILL.md", "the user's own\n");
     let manifest = home
         .manifest("version = 1\n[agents]\nskills = \"agents/skills\"\nskip = [\"qa-mobile\"]\n");
     home.apply(&manifest);
@@ -204,20 +204,16 @@ fn a_skill_of_the_dotfiles_takes_the_place_of_devbox_s_and_skip_switches_one_off
         home.path(".local/share/devbox/skills/qa-mobile")
     );
 
-    // A folder of the owner's under a skill's name is never touched, and devbox's links in
-    // Codex's older place go, so that no skill is offered twice.
+    // A folder of the user's under a skill's name is never touched.
     std::fs::remove_file(home.path(".agents/skills/qa-cli")).unwrap();
     home.write(".agents/skills/qa-cli/SKILL.md", "made by hand\n");
-    std::fs::create_dir_all(home.path(".codex/skills")).unwrap();
-    std::os::unix::fs::symlink(theirs.join("mine"), home.path(".codex/skills/mine")).unwrap();
     home.apply(&manifest);
     assert_eq!(home.read(".agents/skills/qa-cli/SKILL.md"), "made by hand\n");
-    assert!(std::fs::symlink_metadata(home.path(".codex/skills/mine")).is_err());
 }
 
 #[test]
-fn qa_of_the_owner_s_own_stays_and_one_left_dangling_by_the_dotfiles_is_replaced() {
-    // Before the dotfiles' pull request: their install.sh linked their qa. It stays theirs.
+fn qa_of_the_user_s_own_stays_and_one_left_dangling_by_the_dotfiles_is_replaced() {
+    // Dotfiles whose install.sh linked a qa of their own: it stays theirs.
     let home = Home::new();
     home.write("dotfiles/agents/skills/dev-stack/scripts/qa", "#!/bin/sh\necho theirs\n");
     std::fs::create_dir_all(home.path(".local/bin")).unwrap();
@@ -233,12 +229,12 @@ fn qa_of_the_owner_s_own_stays_and_one_left_dangling_by_the_dotfiles_is_replaced
     );
     assert!(applied.notes.iter().any(|n| n.contains("qa is not devbox's")), "{:?}", applied.notes);
 
-    // After it: the file is gone from the dotfiles, and devbox's qa takes the dangling link's place.
+    // The file is gone from the dotfiles: devbox's qa takes the dangling link's place.
     std::fs::remove_dir_all(home.path("dotfiles/agents/skills/dev-stack")).unwrap();
     home.apply(&no_dotfiles());
     assert_eq!(home.link(".local/bin/qa"), home.path(".local/share/devbox/bin/qa"));
 
-    // A qa the owner wrote themselves is never replaced; `skip` takes devbox's link away.
+    // A qa the user wrote themselves is never replaced; `skip` takes devbox's link away.
     let other = Home::new();
     other.write(".local/bin/qa", "#!/bin/sh\necho mine\n");
     other.apply(&no_dotfiles());
@@ -249,11 +245,11 @@ fn qa_of_the_owner_s_own_stays_and_one_left_dangling_by_the_dotfiles_is_replaced
 }
 
 #[test]
-fn the_owner_s_hook_is_registered_once_in_either_order_and_their_own_entries_stay() {
+fn the_user_s_hook_is_registered_once_in_either_order_and_their_own_entries_stay() {
     let home = Home::new();
     let script = home.path("dotfiles/agents/hooks/tests-stay-in-ci.py");
     home.write("dotfiles/agents/hooks/tests-stay-in-ci.py", "#!/usr/bin/env python3\n");
-    // The order of today: the dotfiles' own install.sh registered it, with their own entry beside it.
+    // One order: the dotfiles' own install.sh registered it, with their own entry beside it.
     let old_entry = format!("python3 '{}'", script.display());
     let settings = json!({
         "remoteControlAtStartup": true,
@@ -274,7 +270,7 @@ fn the_owner_s_hook_is_registered_once_in_either_order_and_their_own_entries_sta
     );
     assert_eq!(home.settings()["remoteControlAtStartup"], json!(true));
 
-    // The owner's old entry goes (their install.sh no longer adds it): devbox's takes its place.
+    // The user's own entry goes (their install.sh does not add it): devbox's takes its place.
     let mut settings = home.settings();
     settings["hooks"]["PreToolUse"].as_array_mut().unwrap().remove(0);
     home.write(".claude/settings.json", &settings.to_string());
@@ -306,10 +302,10 @@ fn the_owner_s_hook_is_registered_once_in_either_order_and_their_own_entries_sta
 }
 
 #[test]
-fn the_machine_instructions_are_read_before_the_owner_s_by_every_agent() {
+fn the_machine_instructions_are_read_before_the_user_s_by_every_agent() {
     let home = Home::new();
     home.write("dotfiles/agents/AGENTS.md", "# How to work with me\n");
-    // From before: the dotfiles linked their file for Codex and opencode, and CLAUDE.md named it.
+    // Dotfiles that linked their file for Codex and opencode, and a CLAUDE.md that names it.
     std::os::unix::fs::symlink(
         home.path("dotfiles/agents/AGENTS.md"),
         home.path(".codex/AGENTS.md"),
@@ -333,18 +329,18 @@ fn the_machine_instructions_are_read_before_the_owner_s_by_every_agent() {
     let codex = home.read(".codex/AGENTS.md");
     let (machine, owner) =
         (codex.find("# This machine").unwrap(), codex.find("# How to work with me").unwrap());
-    assert!(machine < owner, "devbox's first, the owner's last: {codex}");
+    assert!(machine < owner, "devbox's first, the user's last: {codex}");
     assert_eq!(home.link(".config/opencode/AGENTS.md"), home.path(".config/devbox/AGENTS.md"));
     let opencode: Value =
         serde_json::from_str(&home.read(".config/opencode/opencode.json")).unwrap();
     assert_eq!(opencode["instructions"], json!(["~/dotfiles/agents/AGENTS.md"]));
 
-    // The owner changes their file: Codex's copy follows at the next run (every sync of the dotfiles).
+    // The user changes their file: Codex's copy follows at the next run (every sync of the dotfiles).
     home.write("dotfiles/agents/AGENTS.md", "# How to work with me, again\n");
     home.apply(&manifest);
     assert!(home.read(".codex/AGENTS.md").contains("again"));
 
-    // A CLAUDE.md the owner wrote by hand, with no instructions in the dotfiles: it stays.
+    // A CLAUDE.md the user wrote by hand, with no instructions in the dotfiles: it stays.
     let other = Home::new();
     other.write(".claude/CLAUDE.md", "my own\n");
     let applied = other.apply(&no_dotfiles());

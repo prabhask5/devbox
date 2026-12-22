@@ -31,7 +31,7 @@ use crate::{ask, render, talk};
 pub struct Front<'a> {
     /// The host the command runs on.
     pub system: &'a dyn System,
-    /// The command as the owner types it, in what a command tells them to run: `devbox`, or
+    /// The command as the user types it, in what a command tells them to run: `devbox`, or
     /// `moi devbox`.
     pub program: &'a str,
     /// Whoever answers the questions ([`talk::Question`]) and keeps the changes ([`talk::Change`])
@@ -72,7 +72,7 @@ impl Front<'_> {
             "nothing is set, and the command stops.",
         )
         .yes("it is kept as a hash only root can read; it is asked a second time, to check it.")
-        .undo(format!("`{} password` sets another.", self.program));
+        .undo(format!("`{} password wake` sets another.", self.program));
         let first = talk::ask_line(self.terminal, &question).ok_or_else(|| {
             format!("{what} is needed and there is no terminal to ask on: pass it in a file")
         })?;
@@ -145,7 +145,7 @@ impl Failed {
 }
 
 impl Failed {
-    /// The message with each command in backquotes as the owner types it ([`render::retyped`]).
+    /// The message with each command in backquotes as the user types it ([`render::retyped`]).
     #[must_use]
     pub fn retyped(self, program: &str) -> Self {
         Self { message: render::retyped(&self.message, program), ..self }
@@ -160,7 +160,7 @@ impl fmt::Display for Failed {
 
 impl std::error::Error for Failed {}
 
-/// Runs a command with what it writes and what it fails with as the owner types it: under an
+/// Runs a command with what it writes and what it fails with as the user types it: under an
 /// embedder, `` `devbox pair` `` is `` `moi devbox pair` ``, wherever deep in the library the text
 /// was made (an error of `setup`, a banner, a step). Line by line, so a live command shows what it
 /// says as it says it.
@@ -179,8 +179,8 @@ fn typed<T>(
 }
 
 /// Text for a live line (a task's `say`, `fail`, `note`) that was made elsewhere: the live
-/// region is not written through [`typed`]'s writer, so what it is given is retyped here (6T of
-/// QA pass 6: under moi a refused sleep's live line named `devbox status --why`).
+/// region is not written through [`typed`]'s writer, so what it is given is retyped here
+/// (under an embedder a refused sleep's live line would otherwise name `devbox status --why`).
 #[must_use]
 pub fn live(front: &Front<'_>, text: &str) -> String {
     render::retyped(text, front.program)
@@ -228,7 +228,7 @@ pub struct HostCommand {
     /// command that is quick or keeps the terminal for itself (it asks, or waits on a task of its own).
     pub activity: Option<(&'static str, Option<&'static str>)>,
     /// The flags its help lists, long names, in its help's order (`--help` and `--version` aside):
-    /// what an embedder's parity test holds its own against (E of QA pass 3).
+    /// what an embedder's parity test holds its own against.
     pub flags: &'static [&'static str],
 }
 
@@ -237,7 +237,7 @@ pub struct HostCommand {
 pub const HOST_COMMANDS: &[HostCommand] = &[
     HostCommand {
         name: "up",
-        about: "Set up or rebuild everything on this host",
+        about: "Set up or rebuild everything on this server",
         activity: Some(("Setting up devbox", None)),
         flags: &[
             "--domain",
@@ -282,7 +282,7 @@ pub const HOST_COMMANDS: &[HostCommand] = &[
     },
     HostCommand {
         name: "down",
-        about: "Remove what `devbox up` set up on this host; the VM stays unless you ask for it to go",
+        about: "Remove what `devbox up` set up on this server; the devbox's VM stays unless you ask for it to go",
         activity: Some(("Taking devbox down", None)),
         flags: &["--dry-run", "--yes"],
     },
@@ -294,16 +294,16 @@ pub const HOST_COMMANDS: &[HostCommand] = &[
     },
     HostCommand {
         name: "status",
-        about: "Show the VM, gateway, routing and health on one screen",
+        about: "Show the devbox, gateway, routing and health on one screen",
         activity: Some((
             "Asking the gateway and Incus how things are",
-            Some("Reading the VM's state, the gateway's health and the release"),
+            Some("Reading the devbox's state, the gateway's health and the release"),
         )),
         flags: &["--json", "--why", "--all"],
     },
     HostCommand {
         name: "sleep",
-        about: "Put the VM to sleep now, its memory saved; it wakes when you open the editor or a terminal",
+        about: "Put the devbox to sleep now, its memory saved; it wakes when you open the editor or a terminal",
         activity: None,
         flags: &["--yes", "--if-idle"],
     },
@@ -312,7 +312,9 @@ pub const HOST_COMMANDS: &[HostCommand] = &[
         about: "Run every check and print the fix for each failure",
         activity: Some((
             "Checking everything devbox depends on",
-            Some("Incus, the VM, the gateway, routing, the firewall and the SSH port, one by one"),
+            Some(
+                "Incus, the devbox's VM, the gateway, routing, the firewall and the SSH port, one by one",
+            ),
         )),
         flags: &["--json", "--fix"],
     },
@@ -342,7 +344,7 @@ pub const HOST_COMMANDS: &[HostCommand] = &[
     },
     HostCommand {
         name: "password",
-        about: "Rotate the password that wakes the VM",
+        about: "Rotate the password that wakes the devbox",
         activity: None,
         flags: &["--password-file"],
     },
@@ -369,23 +371,22 @@ pub fn shown(report: &impl render::Report, json: bool) -> String {
 /// What a step of `devbox up` does, in plain words, and about how long it takes. The times are
 /// what a small server takes; the bar says "taking longer than usual" past them.
 #[must_use]
-pub fn step_story(title: &str) -> (&'static str, u64) {
+pub(crate) fn step_story(title: &str) -> (&'static str, u64) {
     match title {
-        "Preflight" => ("Checking that this host has what devbox needs", 3),
-        "Release" => ("Downloading devbox's release and installing it on this host", 30),
-        "Snapshots" => ("Deleting the snapshots an earlier devbox took of the VM", 10),
+        "Preflight" => ("Checking that this server has what devbox needs", 3),
+        "Release" => ("Downloading devbox's release and installing it on this server", 30),
         "Gateway user and keys" => ("Making the gateway's own user and its SSH keys", 3),
         "Secrets" => ("Storing the wake password and tokens, readable by root only", 2),
         "Incus instance" => (
-            "Creating or adjusting the VM in Incus; a new VM downloads its Ubuntu image first, which takes a few minutes",
+            "Creating or adjusting the devbox's VM in Incus; a new one downloads its Ubuntu image first, which takes a few minutes",
             90,
         ),
-        "Provision the VM" => (
-            "Installing tools, Docker, Rex, code-server, the agents and devbox inside the VM: the longest step, mostly downloads",
+        "Provision the devbox" => (
+            "Installing tools, Docker, Rex, code-server, the agents and devbox inside the devbox: the longest step, mostly downloads",
             420,
         ),
-        "Dotfiles" => ("Cloning your dotfiles into the VM and running their installer", 60),
-        "Host config" => ("Writing devbox's configuration on this host", 2),
+        "Dotfiles" => ("Cloning your dotfiles into the devbox and running their installer", 60),
+        "Server config" => ("Writing devbox's configuration on this server", 2),
         "Gateway" => {
             ("Installing and starting the gateway service, then checking that it answers", 15)
         }
@@ -427,7 +428,7 @@ pub struct Shown {
 /// An embedder's own work around `up`. Every method has a default that does nothing, which is
 /// what `devbox up` uses ([`NoExtras`]).
 pub trait UpExtras {
-    /// Fills in options before the plan (`agreed` false) and once more after the owner agreed
+    /// Fills in options before the plan (`agreed` false) and once more after the user agreed
     /// to it (`agreed` true), when something may be created for it.
     fn prepare(&mut self, options: &mut UpOptions, agreed: bool, out: &mut dyn Write) {
         let _ = (options, agreed, out);
@@ -465,11 +466,11 @@ impl UpExtras for NoExtras {}
 fn github_token_question(program: &str, shortcoming: Option<&str>) -> talk::Question {
     let (now, without) = match shortcoming {
         None => (
-            "there is no GitHub token on this host, so the VM would not clone or sync your repositories, and agents could not open pull requests.".to_owned(),
-            "devbox goes on without one: the VM clones and syncs nothing.",
+            "there is no GitHub token on this server, so the devbox would not clone or sync your repositories, and agents could not open pull requests.".to_owned(),
+            "devbox goes on without one: the devbox clones and syncs nothing.",
         ),
         Some(why) => (
-            format!("the GitHub token on this host is not enough for agents to push and open pull requests: {why}."),
+            format!("the GitHub token on this server is not enough for agents to push and open pull requests: {why}."),
             "the one there is stays.",
         ),
     };
@@ -480,10 +481,10 @@ fn github_token_question(program: &str, shortcoming: Option<&str>) -> talk::Ques
     )
     .at("Open this page, which fills in the scopes:", crate::github::NEW_TOKEN)
     .step("Keep the scopes repo, workflow (to push changes to GitHub Actions) and read:org (which gh needs), then click Generate token and copy it.");
-    talk::Question::secret("A GitHub token for the VM", "GitHub token:", without)
+    talk::Question::secret("A GitHub token for the devbox", "GitHub token:", without)
         .after_steps(steps)
         .now(now)
-        .yes("it is kept in /etc/devbox/github-token (mode 0600), and the VM clones and syncs your repositories with it.")
+        .yes("it is kept in /etc/devbox/github-token (mode 0600), and the devbox clones and syncs your repositories with it.")
 }
 
 /// The question about the GitHub token, when there is something to ask.
@@ -573,7 +574,7 @@ fn say_set(program: &str, asked: &[ask::Question], out: &mut dyn Write) {
     );
 }
 
-/// Asks whether to stop the owner's Rex server on the host as well, when the host shell goes.
+/// Asks whether to stop the user's Rex server on the host as well, when the host shell goes.
 fn ask_stop_rex(front: &Front<'_>, user: &str) -> bool {
     let question = talk::Question::yes_no(
         format!("Rex's server for {user} runs on this server"),
@@ -594,7 +595,7 @@ fn set_aside(front: &Front<'_>, name: &str, aside: &str, refusal: &str) -> Resul
     );
     let undo_said = format!("`incus start {aside}` starts it again");
     let question = talk::Question::yes_no(
-        format!("An instance named {name} is on this host, and devbox did not make it"),
+        format!("An instance named {name} is on this server, and devbox did not make it"),
         format!("Set {name} aside?"),
         "nothing changes, and up stops.",
     )
@@ -623,7 +624,7 @@ fn settle(front: &Front<'_>, options: &mut UpOptions, out: &mut dyn Write) -> Re
     let size = found.new_vm.as_ref().map(|(cpu, memory, disk)| format!("{cpu} {memory} {disk}"));
     let program = front.program;
     let dotfiles_off = format!(
-        "the VM gets no shell, editor or agent setup of yours. `{program} up --dotfiles` followed by your dotfiles repository's clone URL (GitHub's Code button shows it) adds it later."
+        "the devbox gets no shell, editor or agent setup of yours. `{program} up --dotfiles` followed by your dotfiles repository's clone URL (GitHub's Code button shows it) adds it later."
     );
     let all = [
         (
@@ -643,9 +644,9 @@ fn settle(front: &Front<'_>, options: &mut UpOptions, out: &mut dyn Write) -> Re
             options.user.is_none(),
             ask::Question {
                 name: "user",
-                title: "The user in the VM",
+                title: "The user in the devbox",
                 what: "Your repositories, your shell and your agents' sessions belong to this user.",
-                found: "the name you log in with on this host is the usual choice; a new VM gets the user made.",
+                found: "the name you log in with on this server is the usual choice; a new devbox gets the user made.",
                 value: found.user.as_deref(),
                 skipped: None,
                 secret: false,
@@ -657,7 +658,7 @@ fn settle(front: &Front<'_>, options: &mut UpOptions, out: &mut dyn Write) -> Re
             ask::Question {
                 name: "dotfiles",
                 title: "Your dotfiles repository",
-                what: "A git repository with your shell, editor and agent setup, cloned into the VM and applied.",
+                what: "A git repository with your shell, editor and agent setup, cloned into the devbox and applied.",
                 found: "its clone URL on GitHub, such as git@github.com:you/dotfiles.",
                 value: found.dotfiles.as_deref(),
                 skipped: Some(&dotfiles_off),
@@ -672,9 +673,9 @@ fn settle(front: &Front<'_>, options: &mut UpOptions, out: &mut dyn Write) -> Re
                 && options.disk.is_none(),
             ask::Question {
                 name: "size",
-                title: "The size of the new VM",
-                what: "vCPUs, memory and disk, in that order. The memory is taken from this host while the VM is awake; the disk only as it fills.",
-                found: "`nproc`, `free -h` and `df -h` show what this host has.",
+                title: "The size of the devbox's VM",
+                what: "vCPUs, memory and disk, in that order. The memory is taken from this server while the devbox is awake; the disk only as it fills.",
+                found: "`nproc`, `free -h` and `df -h` show what this server has.",
                 value: size.as_deref(),
                 skipped: None,
                 secret: false,
@@ -783,8 +784,7 @@ impl Confirm for Applying<'_> {
     }
 }
 
-/// What "Apply?" says is there now: how many changes are planned and what they are about (5AF
-/// of QA pass 5: the question had no Now).
+/// What "Apply?" says is there now: how many changes are planned and what they are about.
 fn planned_now(plan: &setup::Plan, total: usize) -> String {
     let names = plan.change_names();
     let listed = match names.len() {
@@ -796,6 +796,20 @@ fn planned_now(plan: &setup::Plan, total: usize) -> String {
         0 => "nothing is planned to change, but the wake password is asked for.".to_owned(),
         1 => format!("1 change is planned, listed above{listed}."),
         n => format!("{n} changes are planned, listed above{listed}."),
+    }
+}
+
+/// "Undo:" of the question that asks to apply a plan: a first setup is undone as a whole, a
+/// later run by each change's own way back.
+fn planned_undo(plan: &setup::Plan, program: &str) -> String {
+    let undos = plan.undos(program);
+    if plan.first {
+        format!("`{program} down` takes away what devbox added; nothing of yours goes")
+    } else if undos.is_empty() {
+        "none of these changes has a command that takes it back; each says why as it is made"
+            .to_owned()
+    } else {
+        format!("each change says its own as it is made: {}", undos.join("; "))
     }
 }
 
@@ -853,7 +867,7 @@ fn up_here(
         }
     }
     // Then the plan, which changes nothing.
-    let looking = ui::current().task("Looking at this host").explain(
+    let looking = ui::current().task("Looking at this server").explain(
         "Reading Incus, Traefik, the firewall and GitHub's releases to work out what to change; nothing is changed yet",
     );
     let planned = setup::up(system, &options, &mut Yes);
@@ -876,8 +890,7 @@ fn up_here(
     }
     let needs_wake = planned.plan.needs_wake_password;
     let changes = planned.changes > 0 || needs_wake || shown.changes > 0;
-    let undo_said =
-        format!("`{} down` takes away what devbox added; nothing of yours goes", front.program);
+    let undo_said = planned_undo(&planned.plan, front.program);
     let apply = talk::Question::yes_no("The plan above", "Apply?", "nothing changes.")
         .now(planned_now(&planned.plan, planned.changes + shown.changes))
         .yes("each change in it is made, shown as it is done, and summed up at the end.")
@@ -889,7 +902,7 @@ fn up_here(
     // `--yes` agrees to the plan; it never makes up a password.
     if needs_wake {
         let wake = front
-            .secret(None, "The password that wakes the VM", !flags.yes)
+            .secret(None, "The password that wakes the devbox", !flags.yes)
             .map_err(|why| Failed::of("up", why))?;
         options.wake_password = options.wake_password.or(wake);
     }
@@ -930,7 +943,7 @@ fn up_here(
 }
 
 /// Something else on the metrics agent's port in the VM, which kept `up` from installing it:
-/// at a terminal, the owner is asked whether devbox stops it (and the timer that updates it) and
+/// at a terminal, the user is asked whether devbox stops it (and the timer that updates it) and
 /// installs its agent; with `--yes` or nobody to answer, what would be asked is said, with the
 /// command that asks it. True when something changed.
 fn metrics_port(front: &Front<'_>, paths: &setup::Paths, yes: bool, out: &mut dyn Write) -> bool {
@@ -940,7 +953,7 @@ fn metrics_port(front: &Front<'_>, paths: &setup::Paths, yes: bool, out: &mut dy
     let answer = if yes { None } else { talk::ask_yes_no(front.terminal, &question, false) };
     match answer {
         Some(true) => {
-            let freeing = ui::current().task("Freeing the metrics agent's port in the VM");
+            let freeing = ui::current().task("Freeing the metrics agent's port in the devbox");
             let freed = setup::metrics_free(front.system, paths, &taken);
             freeing.end(freed.is_ok(), "failed");
             match freed {
@@ -958,7 +971,7 @@ fn metrics_port(front: &Front<'_>, paths: &setup::Paths, yes: bool, out: &mut dy
                                     crate::metrics::VERSION,
                                     crate::metrics::PORT
                                 ),
-                                "its port is free now, and the host config gives the hub's key",
+                                "its port is free now, and the server's config gives the hub's key",
                             )
                             .before("not installed: the port was taken")
                             .after("installed, running")
@@ -968,7 +981,7 @@ fn metrics_port(front: &Front<'_>, paths: &setup::Paths, yes: bool, out: &mut dy
                     let _ = match still {
                         None => writeln!(
                             out,
-                            "  ✓ metrics: Beszel's agent {} runs in the VM on port {}",
+                            "  ✓ metrics: Beszel's agent {} runs in the devbox on port {}",
                             crate::metrics::VERSION,
                             crate::metrics::PORT
                         ),
@@ -1003,7 +1016,7 @@ fn metrics_port(front: &Front<'_>, paths: &setup::Paths, yes: bool, out: &mut dy
 }
 
 /// What the host shell needs from a person: turned on without a key that may use it, the key
-/// (the Rex app's); turned off, whether the owner's Rex server on the host goes too (kept unless
+/// (the Rex app's); turned off, whether the user's Rex server on the host goes too (kept unless
 /// they say so).
 fn host_shell_questions(front: &Front<'_>, options: &mut UpOptions) {
     use setup::host_shell::{account, rex_installed};
@@ -1023,8 +1036,8 @@ fn host_shell_questions(front: &Front<'_>, options: &mut UpOptions) {
                 })
                 .or_else(|| options.domain.as_ref().map(|domain| format!("devbox.{domain}")));
             let entry = host.map_or_else(
-                || "add a server with your devbox's SSH host, Port 22, User host".to_owned(),
-                |host| format!("add a server with Host {host}, Port 22, User host"),
+                || "add a host with the Server Address ssh://host@ and your devbox's SSH host, then :22".to_owned(),
+                |host| format!("add a host with the Server Address {}", render::rex_address("host", &host, 22)),
             );
             let steps = talk::Steps::new(
                 "In the Rex app: the key that reaches this server",
@@ -1037,11 +1050,14 @@ fn host_shell_questions(front: &Front<'_>, options: &mut UpOptions) {
             let question = talk::Question::text(
                 "The public key that may reach this server as host@",
                 "Public key:",
-                "no key is let in, and the host shell stays as it is.",
+                "no key is let in, and the server's own shell stays as it is.",
             )
             .after_steps(steps)
-            .yes("it may reach the server only, not the VM.")
-            .undo(format!("`{} ssh keys remove` takes it away.", front.program));
+            .yes("it may reach the server only, not the devbox.")
+            .undo(format!(
+                "`{program} ssh keys --host` lists it by name, and `{program} ssh keys --host remove` with that name takes it away.",
+                program = front.program
+            ));
             let mut asked = question.clone();
             // A question that gets a wrong answer five times is given up as unanswered.
             for _ in 0..5 {
@@ -1129,7 +1145,7 @@ fn welcome(front: &Front<'_>, paths: &Paths, yes: bool, out: &mut dyn Write) {
 // -------------------------------------------------------------------------- down and update
 
 /// `down`: what `up` made on the host is removed. On a terminal the list is shown first, then
-/// the owner is asked whether the VM goes too (by typing its name) and whether to go on. With
+/// the user is asked whether the VM goes too (by typing its name) and whether to go on. With
 /// `yes` nothing is asked and the VM is kept, unless `options.delete_vm` says otherwise; a dry
 /// run shows the list and asks nothing.
 ///
@@ -1153,7 +1169,7 @@ fn down_here(
 ) -> Result<Done, Failed> {
     let failed = |error: setup::SetupError| Failed::new(format!("devbox down stopped: {error}"));
     let mut options = options.clone();
-    // The owner's Rex server on the host stays unless they say otherwise.
+    // The user's Rex server on the host stays unless they say otherwise.
     let mut stop_rex: Option<String> = None;
     if options.dry_run || !yes {
         let listing = ui::current().task("Working out what to remove");
@@ -1167,13 +1183,13 @@ fn down_here(
         let mut also = String::new();
         if let Some(name) = listed.vm.as_deref().filter(|_| !options.delete_vm) {
             let question = talk::Question::text(
-                format!("The VM {name}, with everything on it"),
+                format!("The devbox's VM {name}, with everything on it"),
                 format!("Type {name} to delete it:"),
                 "it is kept, stopped, with everything on it.",
             )
             .now("your repositories, your agents' sessions and whatever else is in it are in it, and nowhere else unless pushed.")
-            .yes("the VM and its snapshots are deleted, for good.")
-            .undo("none: a deleted VM cannot be brought back.");
+            .yes("the devbox's VM and its snapshots are deleted, for good.")
+            .undo("none: once deleted, the devbox's VM cannot be brought back.");
             let mut asked = question.clone();
             // Asked again when what was typed is neither: a few times, then the VM is kept.
             for _ in 0..3 {
@@ -1189,9 +1205,9 @@ fn down_here(
                 }
             }
             also = if options.delete_vm {
-                format!(", and deletes the VM {name}")
+                format!(", and deletes the devbox's VM {name}")
             } else {
-                format!(", and keeps the VM {name}")
+                format!(", and keeps the devbox's VM {name}")
             };
         }
         if let Some(user) = &listed.host_rex {
@@ -1247,7 +1263,11 @@ fn down_here(
 fn down_changes(front: &Front<'_>, done: &[String]) {
     let undo = format!("`{} up`", front.program);
     for line in done.iter().filter(|line| !line.starts_with("left to you")) {
-        let place = if line.contains("the VM") { talk::Place::Devbox } else { talk::Place::Server };
+        let place = if line.contains("the devbox's VM") {
+            talk::Place::Devbox
+        } else {
+            talk::Place::Server
+        };
         // what the line names, as it was and is now
         let (what, before, after) = if let Some(what) = line.strip_prefix("stopped ") {
             (what.to_owned(), "running", Some("stopped"))
@@ -1383,7 +1403,7 @@ fn status_here(front: &Front<'_>, json: bool, out: &mut dyn Write) -> Result<Don
     let options = StatusOptions { paths: paths(front) };
     let report = setup::status(front.system, &options).map_err(|e| Failed::of("status", e))?;
     let mut text = shown(&report, json);
-    // What the archive holds, once it holds something (4N of QA pass 4).
+    // What the archive holds, once it holds something.
     if !json {
         let entries = crate::archive::on_host(front.system, &options.paths, front.program);
         if let Some(line) = crate::archive::status_line(&entries, front.program) {
@@ -1393,6 +1413,10 @@ fn status_here(front: &Front<'_>, json: bool, out: &mut dyn Write) -> Result<Don
     let _ = write!(out, "{text}");
     Ok(Done::NOTHING)
 }
+
+/// What `archive` on the server ends with: its "nothing to remove" is never the VM's too, asleep
+/// or awake.
+const ARCHIVE_NOT_THE_VMS: &str = "This is the server's archive. The devbox's own (work a sync put aside) is not looked at here: in the devbox, `devbox archive` lists it.";
 
 /// What `archive` was asked: the list, or to empty it.
 #[derive(Clone, Copy, Debug)]
@@ -1427,6 +1451,7 @@ pub fn archive(
                 let now = crate::time::now_secs(front.system);
                 let _ =
                     write!(out, "{}", crate::archive::list(&entries, &zone, now, front.program));
+                let _ = writeln!(out, "{ARCHIVE_NOT_THE_VMS}");
                 Ok(Done::NOTHING)
             }
             Archive::Clean(asked) => {
@@ -1438,6 +1463,9 @@ pub fn archive(
                     front.terminal,
                     out,
                 );
+                if !removed {
+                    let _ = writeln!(out, "{ARCHIVE_NOT_THE_VMS}");
+                }
                 Ok(if removed { Done::CHANGED } else { Done::NOTHING })
             }
         }
@@ -1487,12 +1515,12 @@ pub struct SleepAsked {
     pub if_idle: bool,
 }
 
-/// Exit code of `sleep` when the VM did not go to sleep: the owner said not now, `--if-idle`
+/// Exit code of `sleep` when the VM did not go to sleep: the user answered no, `--if-idle`
 /// found something, or the gateway refused or called it off.
 pub const EXIT_NOT_ASLEEP: u8 = 1;
 
 /// `sleep`: puts the VM to sleep now, through the gateway, which runs the maintenance when it is
-/// due, saves the memory and records the stop as the owner's. What would be frozen (agents at
+/// due, saves the memory and records the stop as the user's. What would be frozen (agents at
 /// work, programs in Rex terminals) is listed first, and asked about.
 ///
 /// # Errors
@@ -1511,12 +1539,12 @@ fn sleep_here(front: &Front<'_>, asked: SleepAsked, out: &mut dyn Write) -> Resu
     if !found.running {
         let text = match &found.asleep {
             Some((at, by)) if *at > 0 => format!(
-                "The VM is asleep already, since {}{}.\n",
+                "The devbox is asleep already, since {}{}.\n",
                 crate::zone::Zone::load(front.system)
                     .near(*at, setup::sleep::now_secs(front.system)),
                 if by == "you" { ", put to sleep by you" } else { "" }
             ),
-            _ => "The VM is not running: there is nothing to put to sleep.\n".to_owned(),
+            _ => "The devbox is not running: there is nothing to put to sleep.\n".to_owned(),
         };
         say(out, &text);
         return Ok(Done::NOTHING);
@@ -1525,7 +1553,7 @@ fn sleep_here(front: &Front<'_>, asked: SleepAsked, out: &mut dyn Write) -> Resu
         say(
             out,
             &format!(
-                "✗ The VM cannot sleep now: {why}. Nothing was changed; `{} status` shows the pool.\n",
+                "✗ The devbox cannot sleep now: {why}. Nothing was changed; `{} status` shows the pool.\n",
                 front.program
             ),
         );
@@ -1543,17 +1571,17 @@ fn sleep_here(front: &Front<'_>, asked: SleepAsked, out: &mut dyn Write) -> Resu
             say(
                 out,
                 &format!(
-                    "Not asleep: this keeps the VM awake, and --if-idle sleeps only when nothing does.\n{listed}"
+                    "Not asleep: this keeps the devbox awake, and --if-idle sleeps only when nothing does.\n{listed}"
                 ),
             );
             return Ok(Done { code: EXIT_NOT_ASLEEP, changed: false });
         }
         if !asked.yes && !front.terminal.at_terminal() {
-            // Nobody is there to say yes: refused at once, never waited on (5AU of QA pass 5).
+            // Nobody is there to say yes: refused at once, never waited on.
             say(
                 out,
                 &format!(
-                    "Not asleep: {} keeps the VM awake, and without a terminal nobody can say to sleep anyway (`--yes` does). Nothing was changed.\n",
+                    "Not asleep: {} keeps the devbox awake, and without a terminal nobody can say to sleep anyway (`--yes` does). Nothing was changed.\n",
                     found.stoppers.join(", ")
                 ),
             );
@@ -1561,7 +1589,7 @@ fn sleep_here(front: &Front<'_>, asked: SleepAsked, out: &mut dyn Write) -> Resu
         }
         if asked.yes {
             // `--yes` answers the question; what the question would have said is still said:
-            // what is frozen mid-turn, and that it goes on (6O of QA pass 6, 7.8).
+            // what is frozen mid-turn, and that it goes on.
             let mut frozen = String::new();
             for stopper in &found.stoppers {
                 let _ = if found.working.iter().any(|agent| stopper.starts_with(agent.as_str())) {
@@ -1572,7 +1600,7 @@ fn sleep_here(front: &Front<'_>, asked: SleepAsked, out: &mut dyn Write) -> Resu
                 } else {
                     writeln!(
                         frozen,
-                        "  {stopper}: it is frozen with the VM and goes on after the wake"
+                        "  {stopper}: it is frozen with the devbox and goes on after the wake"
                     )
                 };
             }
@@ -1586,7 +1614,7 @@ fn sleep_here(front: &Front<'_>, asked: SleepAsked, out: &mut dyn Write) -> Resu
             say(
                 out,
                 &format!(
-                    "Not now: {} keeps the VM awake. Nothing was changed.\n",
+                    "Not now: {} keeps the devbox awake. Nothing was changed.\n",
                     found.stoppers.join(", ")
                 ),
             );
@@ -1597,7 +1625,7 @@ fn sleep_here(front: &Front<'_>, asked: SleepAsked, out: &mut dyn Write) -> Resu
     }
     // What runs was looked at a moment ago, from here. Without a terminal and without `--yes`
     // nobody said to sleep whatever runs: the gateway is asked to sleep only if nothing does, and
-    // refuses at once by name when something began (5AU of QA pass 5).
+    // refuses at once by name when something began.
     let if_idle = asked.if_idle || (!asked.yes && !front.terminal.at_terminal());
     let at = setup::sleep::ask(front.system, &paths, if_idle, &requester(front.program))
         .map_err(|e| Failed::of("sleep", e))?;
@@ -1623,7 +1651,7 @@ fn said(
             return Err(Failed::of(
                 "sleep",
                 format!(
-                    "the gateway did not take the request in {} s, and the VM was not put to sleep. {}: `{} status --why` says what the gateway did",
+                    "the gateway did not take the request in {} s, and the devbox was not put to sleep. {}: `{} status --why` says what the gateway did",
                     setup::sleep::TAKEN_WITHIN_SECS,
                     versions(front, paths),
                     front.program
@@ -1670,7 +1698,7 @@ fn said(
         }
         Some(setup::sleep::Answer::Not(why)) => {
             task.fail(&live(front, &why));
-            say(out, &format!("✗ The VM did not go to sleep: {why}.\n"));
+            say(out, &format!("✗ The devbox did not go to sleep: {why}.\n"));
             Ok(Done { code: EXIT_NOT_ASLEEP, changed: false })
         }
         _ => {
@@ -1678,7 +1706,7 @@ fn said(
             Err(Failed::of(
                 "sleep",
                 format!(
-                    "waited {} min for the gateway to say the VM is asleep, or for Incus to say it stopped, and neither did: `{} status` says how it stands",
+                    "waited {}m for the gateway to say the devbox is asleep, or for Incus to say it stopped, and neither did: `{} status` says how it stands",
                     setup::sleep::ANSWER_WAIT_SECS / 60,
                     front.program
                 ),
@@ -1687,14 +1715,14 @@ fn said(
     }
 }
 
-/// Who asks for a sleep, as the gateway names it: "moi (devbox-core 0.9.17)".
+/// Who asks for a sleep, as the gateway names it: "moi (devbox-core 1.0.0)".
 fn requester(program: &str) -> String {
     let word = program.split_whitespace().next().unwrap_or(program);
     format!("{word} (devbox-core {})", crate::CORE_VERSION)
 }
 
 /// Both versions, for a request the gateway did not take or an answer not read: "the gateway is
-/// devbox 2.32.0, this moi carries devbox 0.9.15: update moi".
+/// devbox 1.4.0, this moi carries devbox 1.0.0: update moi".
 fn versions(front: &Front<'_>, paths: &Paths) -> String {
     let word = front.program.split_whitespace().next().unwrap_or(front.program);
     let gateway = setup::sleep::gateway_version(front.system, paths).map_or_else(
@@ -1730,14 +1758,14 @@ fn wait_for_sleep(
 ) -> (ui::Task, Result<setup::sleep::Answer, Unanswered>) {
     let why = if memory > 0 {
         format!(
-            "The gateway looks at what runs, runs the maintenance when it is due, then saves the VM's memory (up to {}) to disk",
+            "The gateway looks at what runs, runs the maintenance when it is due, then saves the devbox's memory (up to {}) to disk",
             crate::pool::gib(memory)
         )
     } else {
-        "The gateway looks at what runs, runs the maintenance when it is due, then stops the VM"
+        "The gateway looks at what runs, runs the maintenance when it is due, then stops the devbox"
             .to_owned()
     };
-    let task = ui::current().task("Putting the VM to sleep").explain(&live(front, &why));
+    let task = ui::current().task("Putting the devbox to sleep").explain(&live(front, &why));
     let mut said = String::new();
     let mut taken = false;
     let mut silent = 0;
@@ -1768,19 +1796,20 @@ fn wait_for_sleep(
     (task, Err(Unanswered::TooLong))
 }
 
-/// Asks whether to sleep although what is `listed` runs: "not now" unless the owner says to,
+/// Asks whether to sleep although what is `listed` runs: "not now" unless the user says to,
 /// and when nobody is there to answer. `devbox sleep` in the VM asks it too.
 #[must_use]
 pub fn sleep_anyway(terminal: &dyn talk::Terminal, listed: &str) -> bool {
-    let question = talk::Question::yes_no(
-        "This runs in the VM and keeps it awake",
-        "Sleep anyway?",
-        "Not now: it stays awake, and nothing changes.",
+    let choice = talk::Choice::new(
+        "This runs in the devbox and keeps it awake",
+        [
+            ("Sleep anyway", "they are frozen with the devbox and carry on when it wakes"),
+            ("Not now", "it stays awake, and nothing changes"),
+        ],
+        1,
     )
-    .now(listed.trim_end().replace("\n  ", "; ").trim_start().to_owned())
-    .yes("Sleep anyway: they are frozen with the VM and carry on when it wakes.");
-    let options = ["Sleep anyway", "Not now"];
-    ui::current().pause(|| talk::ask_choice(terminal, &question, &options, 1)) == Some(0)
+    .now(listed.trim_end().replace("\n  ", "; ").trim_start().to_owned());
+    ui::current().pause(|| talk::ask_choice(terminal, &choice)) == Some(0)
 }
 
 /// The checks of a doctor's report that failed or warn and that devbox can fix itself.
@@ -1843,7 +1872,7 @@ fn doctor_fix_with_here(
 ) -> Result<Done, Failed> {
     Ok(checked(front, (false, true), extras, out))
 }
-/// A doctor's report with its fixes in the words of the command the owner types (`moi devbox
+/// A doctor's report with its fixes in the words of the command the user types (`moi devbox
 /// up` under moi); what `--fix` runs (`run.command`) stays devbox's own.
 fn retyped_text(text: &str, program: &str) -> String {
     render::retyped(text, program)
@@ -1899,7 +1928,7 @@ fn checked(
     let _ = writeln!(out, "\nChecking again:");
     let after = setup::doctor(front.system, &options);
     let _ = write!(out, "{}", human(&retyped(&after, program)));
-    // A fix that ran and did not fix is said, never left for the owner to notice.
+    // A fix that ran and did not fix is said, never left for the user to notice.
     for before in can.iter().filter(|c| executed.iter().any(|e| c["run"]["command"] == e.as_str()))
     {
         let still = after.0["checks"].as_array().into_iter().flatten().find(|check| {
@@ -1945,7 +1974,7 @@ fn fix_them(
     out: &mut dyn Write,
 ) -> (bool, Vec<String>) {
     let mut executed: Vec<String> = Vec::new();
-    // A command as the owner types it: `moi devbox …` under moi.
+    // A command as the user types it: `moi devbox …` under moi.
     let typed = |command: &str| match command.strip_prefix("devbox ") {
         Some(rest) => format!("{} {rest}", front.program),
         None => command.to_owned(),
@@ -1955,7 +1984,7 @@ fn fix_them(
     let mut ran: Vec<String> = Vec::new();
     let place = |check: &serde_json::Value| match check["run"]["where"].as_str() {
         Some("server") => "on the server",
-        _ => "in the VM",
+        _ => "in the devbox",
     };
     let run = |check: &serde_json::Value, out: &mut dyn Write| -> bool {
         let command = typed(check["run"]["command"].as_str().unwrap_or_default());
@@ -2023,7 +2052,7 @@ fn fix_them(
                 _ => {}
             }
         }
-        // `up` ran when it changed something or failed: a plan the owner said no to did not.
+        // `up` ran when it changed something or failed: a plan the user refused did not.
         match up(front, up_options, &UpFlags::default(), extras, out) {
             Ok(done) => {
                 changed |= done.changed;
@@ -2051,7 +2080,7 @@ pub enum Ntfy {
     Rotate,
 }
 
-/// `ntfy show|test|rotate`: where pushes to the owner's phone go.
+/// `ntfy show|test|rotate`: where pushes to the user's phone go.
 ///
 /// # Errors
 ///
@@ -2092,13 +2121,13 @@ fn ntfy_here(
             .before("the old topic (not shown)")
             .after("a new unguessable topic (not shown)")
             .undo(format!(
-                "none: the old topic is not kept, and your phone subscribes to the new one by `{} ntfy`'s QR code",
+                "none: the old topic is not kept; `{} ntfy show` has the QR code that subscribes your phone to the new one",
                 front.program
             )),
         );
     }
-    // `test` only sends, and says so: the topic and its QR code are `ntfy`'s to show (4U of QA
-    // pass 4: it printed the secret topic again).
+    // `test` only sends, and says so: the topic is a secret, and it and its QR code are `ntfy`'s
+    // to show.
     let text = if what == Ntfy::Test && !json {
         format!(
             "Sent a test push to {}: your phone shows it in a moment. `{} ntfy` shows the topic it subscribes to.\n",
@@ -2151,23 +2180,27 @@ fn key_changes(front: &Front<'_>, report: &setup::ssh::SshKeyChange, why: &str, 
                     if host_list { " --host" } else { "" },
                     key.fingerprint
                 )),
-            // Its undo names it again as it was, with the same key (4K of QA pass 4).
+            // Its undo names it again as it was, with the same key.
             "renamed" => {
                 let host = if host_list { " --host" } else { "" };
                 let was = report.was.as_deref().unwrap_or("key");
-                talk::Change::new(talk::Place::Server, what, why)
-                    .before(format!("named {was}"))
-                    .after(format!("named {}", key.name))
-                    .undo(format!(
-                        "`{program} ssh keys{host} add {} --name {}`",
-                        setup::quoted(&key.key),
-                        setup::quoted(was)
-                    ))
+                talk::Change::new(
+                    talk::Place::Server,
+                    format!("SSH key {} renamed", key.fingerprint),
+                    why,
+                )
+                .before(was)
+                .after(key.name.as_str())
+                .undo(format!(
+                    "`{program} ssh keys{host} add {} --name {}`",
+                    setup::quoted(&key.key),
+                    setup::quoted(was)
+                ))
             }
             "there" => continue,
             _ => {
                 // The public key is kept with the change, so that its undo lets exactly it in
-                // again, where it was (4U of QA pass 4).
+                // again, where it was.
                 let host =
                     if key.reaches.iter().any(|reach| reach == "server") { " --host" } else { "" };
                 let quoted = setup::quoted;
@@ -2244,15 +2277,21 @@ fn ssh_keys_with_here(
             let from = match from {
                 Some(from) => from,
                 None if having.len() > 1 => {
-                    let question = talk::Question::yes_no(
-                        format!("{which} may reach the devbox and this server"),
-                        "Take it away from:",
-                        "Both: it reaches neither.",
+                    let choice = talk::Choice::new(
+                        format!("Take {which} away from"),
+                        [
+                            ("Devbox", "it reaches only this server"),
+                            ("Server", "it reaches only the devbox"),
+                            ("Both", "it reaches neither"),
+                        ],
+                        2,
                     )
-                    .yes("Devbox or Server: it reaches only the other.")
-                    .undo(format!("`{} ssh keys add` lets it in again.", front.program));
-                    let options = ["Devbox", "Server", "Both"];
-                    match talk::ask_choice(front.terminal, &question, &options, 2) {
+                    .now("it may reach the devbox and this server")
+                    .undo(format!(
+                        "`{} ssh keys add` with its public key line lets it in again.",
+                        front.program
+                    ));
+                    match talk::ask_choice(front.terminal, &choice) {
                         Some(0) => Reach::Devbox,
                         Some(1) => Reach::Server,
                         _ => Reach::Both,
@@ -2261,7 +2300,7 @@ fn ssh_keys_with_here(
                 None => Reach::Both,
             };
             // Each list's removal is a change as it happens, with the name the key had there:
-            // one that fails afterwards does not take the first's record with it (6A).
+            // one that fails afterwards does not take the first's record with it.
             let why = format!("you removed it with `{} ssh keys remove`", front.program);
             let change = ssh::remove_each(system, &options, which, &from.lists(), &mut |each| {
                 key_changes(front, each, &why, false);
@@ -2328,7 +2367,7 @@ fn ssh_host_keys_with_here(
                 render::json(&report)
             } else if report.keys.is_empty() {
                 format!(
-                    "No key may reach this server as {user}@{0} yet. In the Rex app, add a server with Host {0}, Port 22, User {user}, and copy its public key; then on the server, `{program} up --host-shell` asks for it.\n",
+                    "No key may reach this server as {user}@{0} yet. In the Rex app, add a host with the Server Address ssh://{user}@{0}:22, and copy its public key; then on the server, `{program} up --host-shell` asks for it.\n",
                     report.host
                 )
             } else {
@@ -2344,13 +2383,23 @@ fn ssh_host_keys_with_here(
                 &format!("you added it with `{program} ssh keys --host add`"),
                 true,
             );
-            let host = setup::existing_config(system, &options.paths)
+            let config = setup::existing_config(system, &options.paths);
+            let host = config
+                .as_ref()
                 .and_then(|config| config["hosts"]["ssh"].as_str().map(str::to_owned))
                 .unwrap_or_default();
-            let text = shown(&change, json).replace(
-                "It can log in now: ssh devbox",
-                &format!("It can reach this server as {user}@{host} once the host shell is on (`{program} up --host-shell`)"),
-            );
+            // The shell's real state: a key added while it is on reaches the server now.
+            let on = config.is_some_and(|config| config["host_shell"].is_object());
+            let reach = if on {
+                format!(
+                    "It can reach this server as {user}@{host} now: the server's own shell is on"
+                )
+            } else {
+                format!(
+                    "It can reach this server as {user}@{host} once the server's own shell is on (`{program} up --host-shell`)"
+                )
+            };
+            let text = shown(&change, json).replace("It can log in now: ssh devbox", &reach);
             (text, true)
         }
         Keys::Remove { which, .. } => {
@@ -2387,7 +2436,7 @@ pub struct PairAsk<'a> {
 
 /// What `pair` did, for `--json`.
 #[derive(Debug, Clone, serde::Serialize)]
-pub struct PairReport {
+pub(crate) struct PairReport {
     /// The version of this report's shape.
     pub v: u32,
     /// The key, with where it may go now.
@@ -2402,7 +2451,7 @@ pub struct PairReport {
 
 /// One entry of [`PairReport`].
 #[derive(Debug, Clone, serde::Serialize)]
-pub struct PairedEntry {
+pub(crate) struct PairedEntry {
     /// The entry.
     #[serde(flatten)]
     pub entry: Entry,
@@ -2436,7 +2485,7 @@ pub fn pair(
     typed(front, out, |out| pair_here(front, asked, extras, json, out))
 }
 
-#[allow(clippy::too_many_lines)] // one flow, in the order the owner sees it
+#[allow(clippy::too_many_lines)] // one flow, in the order the user sees it
 fn pair_here(
     front: &Front<'_>,
     asked: &PairAsk<'_>,
@@ -2453,34 +2502,48 @@ fn pair_here(
     let mut place = p::place(system, &paths).map_err(failed)?;
 
     // The questions, for what the command line did not say.
-    let reach_what = format!(
-        "devbox: {vm}@ in the VM, where your code and agents are · server: a shell on {server} itself, as {host}{off} · both: the two",
-        vm = place.vm_user,
-        server = place.server,
-        host = if place.host_user.is_empty() { "your user" } else { &place.host_user },
-        off = if place.host_shell { "" } else { " (off now: it is turned on after a question)" },
-    );
     // Nobody to ask: the devbox, and this server too when its shell is on; a phone.
     let reach_options = ["Devbox", "Server", "Both"];
     let reach_asked = asked.to.is_none().then(|| {
-        let question = talk::Question::yes_no(
+        let choice = talk::Choice::new(
             "What should this device reach?",
-            "It reaches:",
-            "Both: the two.",
-        )
-        .yes(reach_what.clone());
-        talk::ask_choice(front.terminal, &question, &reach_options, 2)
+            [
+                (
+                    reach_options[0],
+                    format!("{}@ in the devbox, where your code and agents are", place.vm_user),
+                ),
+                (
+                    reach_options[1],
+                    format!(
+                        "a shell on {server} itself, as {host}{off}",
+                        server = place.server,
+                        host =
+                            if place.host_user.is_empty() { "your user" } else { &place.host_user },
+                        off = if place.host_shell {
+                            ""
+                        } else {
+                            " (off now: it is turned on after a question)"
+                        },
+                    ),
+                ),
+                (reach_options[2], "the two".to_string()),
+            ],
+            2,
+        );
+        talk::ask_choice(front.terminal, &choice)
             .and_then(|at| Reach::parse(&reach_options[at].to_lowercase()).ok())
     });
     let device_options = ["Phone", "Computer"];
     let device_asked = asked.device.is_none().then(|| {
-        let question = talk::Question::yes_no(
+        let choice = talk::Choice::new(
             "Which device?",
-            "It is a:",
-            "Phone: a phone or tablet with Rex, which scans a QR code.",
-        )
-        .yes("Computer: Rex on a Mac, Terminal or VS Code, which pastes one block.");
-        talk::ask_choice(front.terminal, &question, &device_options, 0)
+            [
+                (device_options[0], "a phone or tablet: its camera opens a link"),
+                (device_options[1], "Rex on a Mac, Terminal or VS Code, which pastes one block"),
+            ],
+            0,
+        );
+        talk::ask_choice(front.terminal, &choice)
             .and_then(|at| Device::parse(&device_options[at].to_lowercase()).ok())
     });
     let mut reach = asked.to.or(reach_asked.flatten()).unwrap_or(if place.host_shell {
@@ -2564,7 +2627,7 @@ fn pair_here(
 
     let waiting = ui::current().task(&format!("Waiting for the {}'s key", device.word())).explain(
         match device {
-            Device::Phone => "Scan the code or open the link on the phone; this ends by itself once Rex's key arrives",
+            Device::Phone => "Point the phone's Camera app at the code, or open the link on the phone; this ends by itself once Rex's key arrives",
             Device::Computer => "Paste the block into the computer's terminal; this ends by itself once its key arrives",
         },
     );
@@ -2595,8 +2658,8 @@ fn pair_here(
         }
     }
     // Each list as it is written: when a later one fails, the key is let in where it was
-    // written before, and that is a change, recorded before the failure is said (6A of QA pass
-    // 6, elsewhere: a failure on the second list lost the record of the first).
+    // written before, and that is a change, recorded before the failure is said (a
+    // failure on the second list would otherwise lose the record of the first).
     let mut reached: Vec<(setup::ssh::KeyList, setup::ssh::SshKey)> = Vec::new();
     let let_in = p::let_in_each(system, &paths, &key, (name, named), &entries, &mut |list, key| {
         reached.push((list, key.clone()));
@@ -2628,23 +2691,93 @@ fn pair_here(
         }
     };
     let added = let_in.key;
-    talk::changed(
-        front.terminal,
-        talk::Change::new(
-            talk::Place::Server,
-            format!("SSH key {} ({})", added.name, added.fingerprint),
-            format!("the {} sent it through `{program} pair`'s link", device.word()),
-        )
-        .before(match let_in.known_as.first() {
-            Some((_, was)) => format!("let in as {was}"),
-            None => "not let in".to_owned(),
-        })
-        .after(format!("let in, reaching {}", added.reaches.join(" and ")))
-        .undo(format!("`{program} ssh keys remove {}`", added.name)),
-    );
+    // The same key, under the same name, reaching what it reached: nothing changed, so nothing
+    // is recorded, and no undo is offered that would take away a key that was there before.
+    let unchanged = let_in.known_as.len() == entries.len()
+        && entries.iter().all(|entry| {
+            let_in.known_as.iter().any(|(list, was)| *list == entry.list && *was == added.name)
+        });
+    if !unchanged {
+        use setup::ssh::KeyList;
+        let why = format!("the {} sent it through `{program} pair`'s link", device.word());
+        let quoted = setup::quoted;
+        // A rename is said as one, and its undo names the key as it was: taking the key away
+        // would cut the device off.
+        let renamed: Vec<&(KeyList, String)> = let_in
+            .known_as
+            .iter()
+            .filter(|(list, was)| {
+                *was != added.name && entries.iter().any(|entry| entry.list == *list)
+            })
+            .collect();
+        if let Some((_, was)) = renamed.first() {
+            let back: Vec<String> = renamed
+                .iter()
+                .map(|(list, was)| {
+                    format!(
+                        "`{program} ssh keys{} add {} --name {}`",
+                        if *list == KeyList::Host { " --host" } else { "" },
+                        quoted(&added.key),
+                        quoted(was)
+                    )
+                })
+                .collect();
+            talk::changed(
+                front.terminal,
+                talk::Change::new(
+                    talk::Place::Server,
+                    format!("SSH key {} renamed", added.fingerprint),
+                    why.clone(),
+                )
+                .before(was.as_str())
+                .after(added.name.as_str())
+                .undo(back.join(" and ")),
+            );
+        }
+        // Where it reaches now and did not: its undo takes it away from there only.
+        let new: Vec<KeyList> = entries
+            .iter()
+            .map(|entry| entry.list)
+            .filter(|list| !let_in.known_as.iter().any(|(known, _)| known == list))
+            .collect();
+        if !new.is_empty() {
+            let name = quoted(&added.name);
+            let (before, undo) = if let_in.known_as.is_empty() {
+                ("not let in".to_owned(), format!("`{program} ssh keys remove {name}`"))
+            } else {
+                let reached: Vec<&str> =
+                    let_in.known_as.iter().map(|(list, _)| list.reaches()).collect();
+                let back: Vec<String> = new
+                    .iter()
+                    .map(|list| {
+                        format!("`{program} ssh keys remove {name} --from {}`", list.reaches())
+                    })
+                    .collect();
+                (format!("let in, reaching {}", reached.join(" and ")), back.join(" and "))
+            };
+            talk::changed(
+                front.terminal,
+                talk::Change::new(
+                    talk::Place::Server,
+                    format!("SSH key {} ({})", added.name, added.fingerprint),
+                    why,
+                )
+                .before(before)
+                .after(format!("let in, reaching {}", added.reaches.join(" and ")))
+                .undo(undo),
+            );
+        }
+    }
     if !json {
         // A key that was let in already keeps its name: pair says where it reaches now.
         let said = match let_in.known_as.first() {
+            Some((_, was)) if unchanged => format!(
+                "\nThis {}'s key is already let in as {was} ({} {}), reaching {}: nothing changed.",
+                device.word(),
+                added.kind,
+                added.fingerprint,
+                p::named(&entries)
+            ),
             Some((_, was)) if *was == added.name || !named => format!(
                 "\nThis {}'s key is already let in as {was} ({} {}), to {}; now to {}.",
                 device.word(),
@@ -2704,13 +2837,14 @@ fn pair_here(
         if device == Device::Phone {
             let _ = writeln!(
                 out,
-                "In Rex, add a server for each (the page on the phone shows the same):"
+                "In Rex, add a host for each line, pasted as its Server Address (the page on the phone shows the same; a host Rex has already needs nothing):"
             );
             for entry in &entries {
                 let _ = writeln!(
                     out,
-                    "  {:<12}  Host {}   Port {}   User {}",
-                    entry.label, entry.host, entry.port, entry.user
+                    "  {:<12}  {}",
+                    entry.label,
+                    render::rex_address(&entry.user, &entry.host, entry.port)
                 );
             }
         }
@@ -2799,13 +2933,6 @@ fn ssh_unban_here(
     Ok(Done { code: 0, changed: report.was.is_some() })
 }
 
-/// The addresses the gateway's SSH server has banned now, each with when its ban ends and why;
-/// `None` when the gateway cannot be asked.
-#[must_use]
-pub fn ssh_bans(front: &Front<'_>) -> Option<Vec<setup::ssh::Ban>> {
-    setup::ssh::bans(front.system, &paths(front))
-}
-
 /// `ssh connect`: the block to paste on a computer. It changes nothing here.
 ///
 /// # Errors
@@ -2863,7 +2990,7 @@ fn password_here(
     out: &mut dyn Write,
 ) -> Result<Done, Failed> {
     let what = match kind {
-        PasswordKind::Wake => "The new password that wakes the VM",
+        PasswordKind::Wake => "The new password that wakes the devbox",
     };
     let new = front
         .secret(file, what, true)

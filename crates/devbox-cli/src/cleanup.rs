@@ -1,5 +1,5 @@
-//! Cleanup in the VM that asks nothing (the owner's decisions, 6N and 6P of QA pass 6:
-//! "DELETE DELETE DELETE! … devbox is ephemeral").
+//! Cleanup in the VM that asks nothing: the VM is ephemeral, and cleaning it up is never the
+//! user's chore.
 //!
 //! What goes by itself: branches GitHub deleted (`crate::gone`), a repository GitHub no longer
 //! has (to `~/archive`), drift no open terminal could be using (global installs, crontab lines,
@@ -9,7 +9,7 @@
 //! one line ("cleaned up: …; `devbox log clean` lists them"), which `status` shows; what could
 //! not be cleaned is a health problem (`cleanup failed: …`), and nothing else pushes.
 //!
-//! Safety is as it was: uncommitted work is stashed, never deleted; commits that are nowhere
+//! Safety: uncommitted work is stashed, never deleted; commits that are nowhere
 //! else go into a bundle first; a program that runs is never stopped, and what it works in is
 //! left for a later run; nothing is found by its name or its age, only by what git, GitHub,
 //! Docker and the lists say of it.
@@ -134,7 +134,7 @@ fn now(system: &dyn System) -> u64 {
 }
 
 /// Writes down what brings `taken` back, before it is taken away, and returns its number: the
-/// next one after every number there is. `keep` is what the owner keeps once it is back (as
+/// next one after every number there is. `keep` is what the user keeps once it is back (as
 /// `devbox clean --keep` writes it), so that the next cleanup does not take it away again.
 pub(crate) fn record(
     system: &dyn System,
@@ -207,7 +207,7 @@ impl Cleaned {
     pub(crate) fn drift_gone(&self) -> Vec<String> {
         self.changes
             .iter()
-            .filter(|change| change.what.starts_with("drift: "))
+            .filter(|change| change.what.starts_with("outside cleanup: "))
             .map(|change| change.what.clone())
             .collect()
     }
@@ -292,7 +292,7 @@ pub fn last(system: &dyn System, state_dir: &Path) -> Option<(String, String)> {
         .and_then(|kept| Some((kept.time, kept.change.after?)))
 }
 
-/// What the owner keeps on purpose: `[clean] keep` and `devbox clean --keep`.
+/// What the user keeps on purpose: `[clean] keep` and `devbox clean --keep`.
 fn keeps(system: &dyn System, home: &Path, path: &Path) -> bool {
     let manifest = crate::manifest(system, &mut std::io::sink());
     let home_text = home.display().to_string();
@@ -304,7 +304,7 @@ fn keeps(system: &dyn System, home: &Path, path: &Path) -> bool {
     kept.iter().any(|keep| !keep.is_empty() && path.starts_with(keep))
 }
 
-/// Marks `path` as the owner's, as `devbox clean --keep` does: the cleanup leaves it alone.
+/// Marks `path` as the user's, as `devbox clean --keep` does: the cleanup leaves it alone.
 pub(crate) fn keep(system: &dyn System, home: &Path, path: &str) {
     if keeps(system, home, Path::new(path)) {
         return;
@@ -354,7 +354,7 @@ fn tool(system: &dyn System, home: &Path, program: &str, prefix: Option<&str>) -
 
 /// After a sync of everything: each repository GitHub no longer has moves, whole, to
 /// `~/archive/<name>`, with nobody asked. One a program works in stays until a sync after that
-/// stops; one the owner put back (`devbox undo`, `devbox sync --restore`) or keeps stays.
+/// stops; one the user put back (`devbox undo`, `devbox sync --restore`) or keeps stays.
 pub fn repositories(
     system: &dyn System,
     options: &devbox_sync::Options,
@@ -451,14 +451,15 @@ pub fn drift(
         Some(false) => {}
         Some(true) => return would,
         None => {
-            cleaned
-                .waits
-                .push("drift stays for now: Rex did not say which terminals are open".to_owned());
+            cleaned.waits.push(
+                "what is outside cleanup stays for now: Rex did not say which terminals are open"
+                    .to_owned(),
+            );
             return would;
         }
     }
     for item in items {
-        let what = format!("drift: {} {}", item.kind, item.name);
+        let what = format!("outside cleanup: {} {}", item.kind, item.name);
         let Some(found) = find(system, &options.home, item) else { continue };
         let (taken, before) = match found {
             Ok(found) => found,
@@ -523,8 +524,8 @@ pub fn drift(
             Err(why) => {
                 forget(system, state_dir, &code);
                 cleaned.failed.push(format!(
-                    "{what} was not removed: {why}; `devbox clean --keep {}` keeps it instead",
-                    item.name
+                    "{what} was not removed: {why}; `devbox clean --keep '{}'` keeps it instead",
+                    item.name.replace('\'', r"'\''")
                 ));
             }
         }

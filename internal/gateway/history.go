@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"path/filepath"
 	"slices"
-	"strings"
 )
 
 // Files in the state directory.
@@ -39,8 +38,8 @@ type trafficMinute struct {
 var phaseOrder = []WakePhaseID{StepStart, StepRex, StepCode, StepSync}
 
 // defaultETA is what a wake is expected to take before there is history, in ms. The start of a
-// restore (9.4 to 10 s) and of a cold boot (11.4 s) were measured on the owner's server
-// (ARCHITECTURE.md § Outside programs).
+// restore (9.4 to 10 s) and of a cold boot (11.4 s) are measured values (ARCHITECTURE.md §
+// Outside programs).
 var defaultETA = map[WakeKind]PhaseDurations{
 	WakeRestore: {Start: 10000, Rex: 500, Code: 1000, Sync: 8000, SSH: 1000},
 	WakeCold:    {Start: 11500, Rex: 2000, Code: 4000, Sync: 10000, SSH: 1000},
@@ -95,16 +94,6 @@ func (g *Gateway) loadState() {
 	g.readState(lastStopFile, &g.lastStop)
 	g.readState(trafficFile, &g.traffic)
 	g.readState(decisionsFile, &g.decisions)
-	// A history an older gateway kept called an agent that the sleep froze "cut": it was never
-	// stopped, and went on after the wake.
-	for i := range g.decisions {
-		if d := &g.decisions[i]; d.Kind == "cut" {
-			d.Kind = DecisionFrozen
-			if agents, ok := strings.CutPrefix(d.Text, "cut mid-turn by the sleep: "); ok {
-				d.Text = frozenText(strings.Split(agents, ", "))
-			}
-		}
-	}
 }
 
 func (g *Gateway) readState(name string, into any) {

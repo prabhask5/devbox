@@ -418,7 +418,7 @@ impl Manager for Manual {
 
 /// Whether moi manages this host.
 #[must_use]
-pub fn moi_installed(system: &dyn System) -> bool {
+pub(crate) fn moi_installed(system: &dyn System) -> bool {
     system.exists(Path::new(MOI_CONFIG))
 }
 

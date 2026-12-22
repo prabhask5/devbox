@@ -16,7 +16,7 @@ use crate::system::{Command, Conn, FileKind, Metadata, Output, System};
 /// handler of the same program answer.
 pub type Program = Box<dyn Fn(&Command) -> Option<Output> + Send>;
 /// What runs inside a fake instance: the command to its exit code, output and errors.
-pub type InsideProgram = Box<dyn Fn(&[String]) -> (i64, String, String) + Send>;
+pub(crate) type InsideProgram = Box<dyn Fn(&[String]) -> (i64, String, String) + Send>;
 
 /// A file pushed into a fake instance.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -236,7 +236,7 @@ impl FakeIncus {
     }
 
     #[allow(clippy::too_many_lines)] // one route per arm, as flat as the API
-    fn answer(&mut self, request: &Request, now: SystemTime) -> (u16, Vec<u8>) {
+    fn answer(&mut self, request: &Request) -> (u16, Vec<u8>) {
         let ok = |metadata: Value| {
             (
                 200,
@@ -490,33 +490,6 @@ impl FakeIncus {
                             })
                             .collect(),
                     )),
-                    ("POST", ["snapshots"]) => {
-                        let snapshot = body["name"].as_str().unwrap_or_default().to_owned();
-                        let fails = self.failures.contains_key("snapshot");
-                        match instance.snapshots.entry(snapshot) {
-                            std::collections::btree_map::Entry::Occupied(_) => {
-                                error(409, "Snapshot already exists")
-                            }
-                            std::collections::btree_map::Entry::Vacant(entry) => {
-                                if !fails {
-                                    let at = now
-                                        .duration_since(SystemTime::UNIX_EPOCH)
-                                        .map_or(0, |since| {
-                                            i64::try_from(since.as_secs()).unwrap_or(0)
-                                        });
-                                    entry.insert((crate::time::rfc3339(at), 1 << 20));
-                                }
-                                self.operation("snapshot", "Snapshotting instance", &Value::Null)
-                            }
-                        }
-                    }
-                    ("DELETE", ["snapshots", snapshot]) => {
-                        if instance.snapshots.remove(*snapshot).is_some() {
-                            self.operation("delete-snapshot", "Deleting snapshot", &Value::Null)
-                        } else {
-                            error(404, "Snapshot not found")
-                        }
-                    }
                     ("GET", ["logs", "exec-output", _]) => {
                         let output = self.outputs.get(path).cloned().unwrap_or_default();
                         return (200, output.into_bytes());
@@ -635,8 +608,7 @@ impl io::Read for FakeConn {
             let (status, body) = if let Some((status, body)) = &state.incus.recorded {
                 (*status, body.clone().into_bytes())
             } else {
-                let now = state.now;
-                state.incus.answer(&request, now)
+                state.incus.answer(&request)
             };
             let mut answer =
                 format!("HTTP/1.1 {status} X\r\nContent-Length: {}\r\n\r\n", body.len())

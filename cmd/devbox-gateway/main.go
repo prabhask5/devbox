@@ -167,7 +167,7 @@ func probeKey(args []string, out io.Writer) int {
 	stateDir := flags.String("state-dir", "/var/lib/devbox/gateway", "the gateway's state directory, with its SSH host key")
 	user := flags.String("user", "", "the user to log in as")
 	key := flags.String("key", "", "the public key, as a line of authorized_keys")
-	address := flags.String("address", "", "where the SSH server listens (default: ssh.listen from the config, on this host)")
+	address := flags.String("address", "", "where the SSH server listens (default: ssh.listen from the config, on this server)")
 	if err := flags.Parse(args); err != nil || flags.NArg() > 0 || *user == "" || *key == "" {
 		if err == nil {
 			flags.Usage()

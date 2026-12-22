@@ -59,7 +59,7 @@ func idleSleepSaving(t *testing.T, h *harness) {
 	})
 }
 
-// ARCHITECTURE.md § The gateway's SSH server, What counts as the owner: the Rex client of a
+// ARCHITECTURE.md § The gateway's SSH server, What counts as the user: the Rex client of a
 // computer reaches the Rex server through an SSH forward of its socket, and what it sends there
 // by itself (its requests when a terminal's size changes, its data connections made again) is
 // the app's, like the Rex app's commands without a terminal. A devbox with two Rex tabs open on
@@ -94,13 +94,13 @@ func TestWhatTheRexClientSendsOverItsForwardedSocketIsNeverTheOwnerWorking(t *te
 	if _, err := rex.Write(bytes.Repeat([]byte("x"), 8323)); err != nil {
 		t.Fatal(err)
 	}
-	eventually(t, "the VM asleep", h.asleep)
+	eventually(t, "the devbox asleep", h.asleep)
 	never(t, "the devbox woke itself", func() bool {
 		return !h.asleep() || hasDecision(h.decisions(), gateway.DecisionWake, "you started working")
 	})
 }
 
-// A port of the VM the owner forwards and uses (a dev server opened in a browser) is the owner
+// A port of the VM the user forwards and uses (a dev server opened in a browser) is the user
 // working, as before: its bytes restart the countdown, and during the save of an idle sleep
 // they wake the devbox again.
 func TestAForwardedPortTheOwnerUsesIsTheOwnerWorking(t *testing.T) {
@@ -142,7 +142,7 @@ func TestAForwardedPortTheOwnerUsesIsTheOwnerWorking(t *testing.T) {
 	})
 }
 
-// otherSocket is a socket in the VM that is not Rex's: a program of the owner's.
+// otherSocket is a socket in the VM that is not Rex's: a program of the user's.
 func otherSocket(t *testing.T) string {
 	t.Helper()
 	dir, err := os.MkdirTemp("/tmp", "sock")

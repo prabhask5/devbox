@@ -22,7 +22,7 @@ pub struct Asked {
     pub tight: bool,
     /// Print JSON.
     pub json: bool,
-    /// A path to mark as the owner's.
+    /// A path to mark as the user's.
     pub keep: Option<String>,
 }
 
@@ -97,7 +97,7 @@ pub fn run(
             let _ = writeln!(stderr, "devbox clean: ~/.config/devbox/keep could not be written");
             return ExitCode::from(crate::EXIT_FAILED);
         }
-        let _ = writeln!(stdout, "{path} is yours: it is never drift");
+        let _ = writeln!(stdout, "{path} is yours: cleanup never lists it or takes it away");
         return ExitCode::SUCCESS;
     }
     if asked.worktrees {
@@ -105,7 +105,7 @@ pub fn run(
     }
     let clean_options = options(system, manifest, asked.dry_run, asked.auto, asked.tight);
     let mut report = sessions::clean(system, &clean_options);
-    // What nobody is asked about any more (6N of QA pass 6): drift no open terminal could be
+    // What nobody is asked about: drift no open terminal could be
     // using goes at every run, and a run someone asked for deletes the branches GitHub deleted
     // as a sync does. A dry run says what would go.
     let sync_options = devbox_sync::Options::from_env(system);
@@ -131,10 +131,9 @@ pub fn run(
         // What went is no drift any more, in this report and in the one kept for `status`.
         let gone = cleaned.drift_gone();
         if !gone.is_empty() {
-            report
-                .drift
-                .items
-                .retain(|item| !gone.contains(&format!("drift: {} {}", item.kind, item.name)));
+            report.drift.items.retain(|item| {
+                !gone.contains(&format!("outside cleanup: {} {}", item.kind, item.name))
+            });
             report.drift.grown = report.drift.items.iter().map(|item| item.grown).sum();
             let file = home.join(".local/state/devbox/clean.json");
             if let Some(mut kept) = sessions::last_report(system, &home) {
@@ -209,7 +208,7 @@ fn leftovers(
 }
 
 /// `devbox clean --worktrees`: the worktrees whose work is done are removed, as a sync removes
-/// them, with no question (6N of QA pass 6); one a program works in stays.
+/// them, with no question; one a program works in stays.
 fn worktrees(system: &dyn System, home: &Path, asked: &Asked, stdout: &mut dyn Write) -> ExitCode {
     let ready = sessions::ready_worktrees(system, &home.join("code"));
     if asked.json {

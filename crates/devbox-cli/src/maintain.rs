@@ -45,12 +45,12 @@ pub struct Options {
     /// Run even when not due.
     pub force: bool,
     /// Why Rex's server may not be restarted now: the Rex terminals that are open, or what is
-    /// at work (4V of QA pass 4: a restart ended every terminal, the maintenance's own among
-    /// them, and relaunched every agent). `None` when nothing would be ended.
+    /// at work: a restart ends every terminal, the maintenance's own among them, and relaunches
+    /// every agent. `None` when nothing would be ended.
     pub held: Option<String>,
     /// Why code-server may not be restarted now: the editor's own terminals that are open, and
-    /// what runs in them (5AH of QA pass 5: it named Rex's, which a restart of code-server does
-    /// not end). `None` when nothing would be ended.
+    /// what runs in them (never Rex's, which a restart of code-server does not end). `None` when
+    /// nothing would be ended.
     pub held_editor: Option<String>,
 }
 
@@ -388,7 +388,7 @@ fn self_updating(
 }
 
 /// Why the maintenance changes what it changes.
-const MAINTENANCE_WHY: &str = "the VM's maintenance found a newer version";
+const MAINTENANCE_WHY: &str = "the devbox's maintenance found a newer version";
 /// The way back from a package's upgrade: apt keeps no older version to go back to.
 const NO_PACKAGE_UNDO: &str = "none: apt keeps no older version of a package";
 
@@ -428,7 +428,7 @@ fn caches(system: &dyn System, options: &Options, report: &mut Report) {
     let manifest = crate::manifest(system, &mut std::io::sink());
     let clean_options = crate::clean::options(system, &manifest, false, true, false);
     let clean = devbox_core::sessions::clean(system, &clean_options);
-    // The cleanup that asks nothing (6N of QA pass 6): drift no open terminal could be using,
+    // The cleanup that asks nothing: drift no open terminal could be using,
     // the branches GitHub deleted, and what the archive held for its 14 days.
     if !clean.off {
         let mut cleaned = crate::cleanup::Cleaned::default();
@@ -529,7 +529,7 @@ fn upgrade_agent(system: &dyn System, options: &Options, agent: &NpmAgent, repor
                         .before(*from)
                         .after(*to)
                         .undo(format!(
-                            "in the VM, `npm install -g --prefix ~/.local {}@{from}`",
+                            "in the devbox, `npm install -g --prefix ~/.local {}@{from}`",
                             agent.package
                         )),
                     );
@@ -707,8 +707,8 @@ fn started(system: &dyn System, state_dir: &Path) -> BTreeMap<String, String> {
 /// Whether `name` must be started again: the version installed is not the one it was last started
 /// onto. A run cut off between the install and the restart left the old version running, and the
 /// next run sees no change of its own. With no record yet, nothing tells, and it is not restarted:
-/// [`maintain`] records what is installed when the service answers (4V of QA pass 4: the first
-/// run with the record restarted both, and ended every terminal, for nothing).
+/// [`maintain`] records what is installed when the service answers, since a restart for nothing
+/// ends every terminal.
 fn to_restart(started: &BTreeMap<String, String>, name: &str, installed: Option<&str>) -> bool {
     installed.is_some_and(|installed| {
         started.get(name).is_some_and(|started| started.as_str() != installed)
@@ -723,9 +723,8 @@ fn record(system: &dyn System, state_dir: &Path, started: &BTreeMap<String, Stri
     }
 }
 
-/// Keeps the changes made since the last call, at once: a run that a restart ends keeps them
-/// (4Z of QA pass 4: an upgrade never reached `devbox log`, because the run that made it was
-/// ended before its end, where it kept them).
+/// Keeps the changes made since the last call, at once: a run that a restart ends keeps them,
+/// so its upgrade still reaches `devbox log`.
 fn keep_new(system: &dyn System, options: &Options, report: &Report, kept: &mut usize) {
     let new = &report.changes[(*kept).min(report.changes.len())..];
     if new.is_empty() {
@@ -936,7 +935,7 @@ pub fn maintain(
     caches(system, options, &mut report);
 
     // 7. What every agent gets, as this release writes it: its own hooks above all, put right
-    // when an older release wrote them (6O of QA pass 6). A step only when something was.
+    // when they differ. A step only when something was.
     agents(system, options, &mut report);
 
     report.versions.push((

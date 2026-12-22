@@ -63,9 +63,9 @@ pub(super) fn gateway_status_fresh(system: &dyn System, config: &Value) -> Optio
 }
 
 /// The gateway's `/__devbox/status`, asked where it listens on this host, twice before it gives
-/// up. Never the public status: the gateway gives that to anyone with what only the owner sees
-/// taken out (what runs, the answer to a sleep asked for), and a command that read it took "no
-/// answer" for "nothing runs" (4AD of QA pass 4: `sleep --if-idle` spun for 16 minutes).
+/// up. Never the public status: the gateway gives that to anyone with what only the user sees
+/// taken out (what runs, the answer to a sleep asked for), and a command that reads it takes "no
+/// answer" for "nothing runs".
 pub(super) fn gateway_status(system: &dyn System, config: &Value) -> Option<Value> {
     gateway_status_or_why(system, config).ok()
 }
@@ -75,7 +75,7 @@ pub(super) fn gateway_status(system: &dyn System, config: &Value) -> Option<Valu
 pub(super) fn gateway_status_or_why(system: &dyn System, config: &Value) -> Result<Value, String> {
     let listen = config["gateway"]["listen"].as_str().unwrap_or_default();
     let Some(base) = local(listen) else {
-        return Err(format!("the gateway's listen address {listen:?} is not one of this host's"));
+        return Err(format!("the gateway's listen address {listen:?} is not one of this server's"));
     };
     let url = format!("{base}/__devbox/status");
     let mut why = String::new();
@@ -99,14 +99,14 @@ pub(super) fn gateway_status_or_why(system: &dyn System, config: &Value) -> Resu
         }
     }
     Err(format!(
-        "the gateway on this host does not answer at {}: {why}",
+        "the gateway on this server does not answer at {}: {why}",
         base.trim_start_matches("http://")
     ))
 }
 
 fn not_set_up<T>(paths: &Paths) -> Result<T, SetupError> {
     fail(format!(
-        "this host is not set up: {} is missing or not valid. On the server, `devbox up` sets it up, asking for the domain and the rest; `devbox doctor` says what is wrong with a file that is there.",
+        "this server is not set up: {} is missing or not valid. On the server, `devbox up` sets it up, asking for the domain and the rest; `devbox doctor` says what is wrong with a file that is there.",
         paths.config().display()
     ))
 }
@@ -118,15 +118,15 @@ pub struct StatusOptions {
     pub paths: Paths,
 }
 
-/// "the VM runs devbox 2.31.0, the host 2.33.0: `devbox up` installs the host's in the VM", when
-/// the VM says it runs another devbox than the release on the host (6M of QA pass 6); `None`
+/// "the VM runs devbox 1.2.0, the host 1.4.0: `devbox up` installs the host's in the VM", when
+/// the VM says it runs another devbox than the release on the host; `None`
 /// when they are the same, the host runs no release, or the VM did not say.
 #[must_use]
-pub fn vm_runs_another(host: Option<&str>, vm: Option<&str>) -> Option<String> {
+pub(crate) fn vm_runs_another(host: Option<&str>, vm: Option<&str>) -> Option<String> {
     let (host, vm) = (host?, vm?);
     (!super::vm::is_release(host, vm)).then(|| {
         format!(
-            "the VM runs devbox {vm}, the host {}: `devbox up` installs the host's in the VM",
+            "the devbox runs devbox {vm}, the server {}: `devbox up` installs the server's in the devbox",
             host.trim_start_matches('v')
         )
     })
@@ -200,8 +200,8 @@ pub fn status(system: &dyn System, options: &StatusOptions) -> Result<StatusRepo
             .then(|| super::vm::metrics_state(&Incus::new(system, &paths.incus_socket), name));
         metrics_status(&record["metrics"], live.as_ref())
     });
-    // The devbox the VM says it runs, read from it while it is awake (6M of QA pass 6: v2.31.0's
-    // ran there for hours under v2.33.0's name, and nothing said so).
+    // The devbox the VM says it runs, read from it while it is awake (one release's
+    // could otherwise run there under another's name, with nothing saying so).
     let vm_devbox = user
         .as_deref()
         // A VM given a build from a directory (`--binaries`) runs that, as asked.
@@ -246,10 +246,10 @@ pub fn status(system: &dyn System, options: &StatusOptions) -> Result<StatusRepo
         report["vm"]["devbox"] = json!(runs);
     }
     // What keeps the VM awake, or when it sleeps: the line `status` prints, and its facts. While
-    // a sleep is under way, that, never a countdown that has ended (4AA of QA pass 4).
+    // a sleep is under way, that, never a countdown that has ended.
     let zone = crate::zone::Zone::load(system);
     if let Some(going) = super::sleep::going(&gateway) {
-        // The warning, which the step's words name, or the sleep under way (5AQ).
+        // The warning, which the step's words name, or the sleep under way.
         report["awake"] = json!({"text": going, "goingToSleep": gateway["lifecycle"] != "warning"});
     } else if let Some(text) = awake(
         &gateway["idle"],
@@ -258,7 +258,7 @@ pub fn status(system: &dyn System, options: &StatusOptions) -> Result<StatusRepo
         gateway["serverNow"].as_i64(),
     ) {
         report["awake"] = json!({
-            "text": format!("{text}{}", super::sleep::kept_awake(&gateway, &zone)),
+            "text": super::sleep::with_kept_awake(&text, &gateway, &zone),
             "sleepsAt": gateway["idle"]["sleepsAt"],
             "lastActivity": gateway["idle"]["lastActivity"],
             "running": gateway["idle"]["vmBusy"].as_array().cloned().unwrap_or_default(),
@@ -400,12 +400,12 @@ fn render_metrics(metrics: &Value) -> String {
         "running" => format!("{agent}, running on port {port}"),
         "stopped" => format!("✗ {agent}, not running"),
         "silent" => format!("✗ {agent}"),
-        "missing" => "✗ not installed in the VM".to_owned(),
+        "missing" => "✗ not installed in the devbox".to_owned(),
         "asleep" if metrics["version"].is_string() => {
-            format!("{agent} when `devbox up` last looked; the VM sleeps")
+            format!("{agent} when `devbox up` last looked; the devbox sleeps")
         }
-        "asleep" => "✗ not installed; the VM sleeps".to_owned(),
-        _ => format!("{agent}; the VM cannot be asked right now"),
+        "asleep" => "✗ not installed; the devbox sleeps".to_owned(),
+        _ => format!("{agent}; the devbox cannot be asked right now"),
     };
     if let Some(problem) = metrics["problem"].as_str() {
         let _ = write!(line, "\n              ✗ {problem}");
@@ -420,7 +420,7 @@ fn render_pool(pool: &Value) -> String {
     let place = match (pool["name"].as_str(), pool["driver"].as_str()) {
         (Some(name), Some(driver)) => format!("pool {name}, {driver}"),
         (Some(name), None) => format!("pool {name}"),
-        _ => return "unknown: Incus did not say which pool the VM is in".to_owned(),
+        _ => return "unknown: Incus did not say which pool the devbox's VM is in".to_owned(),
     };
     let mut line = match pool["known"].as_str() {
         Some("yes") => {
@@ -454,7 +454,7 @@ fn render_pool(pool: &Value) -> String {
     if pool["sleepFits"] == json!(false) {
         let _ = write!(
             line,
-            "\n              ✗ the VM is not put to sleep: its memory ({}) does not fit. `devbox doctor` says what helps",
+            "\n              ✗ the devbox is not put to sleep: its memory ({}) does not fit. `devbox doctor` says what helps",
             size("sleepBytes")
         );
     } else if pool["low"] == json!(true) {
@@ -493,14 +493,14 @@ fn dotfiles_lines(status: &Value, zone: &crate::zone::Zone, out: &mut String) {
     if !broken.is_empty() {
         let _ = writeln!(
             out,
-            "              in the VM, `devbox agents --remove-broken-hooks` takes them out (`devbox doctor --fix` asks first)"
+            "              in the devbox, `devbox agents --remove-broken-hooks` takes them out (`devbox doctor --fix` asks first)"
         );
     }
 }
 
 /// A status as the one screen people read.
 /// The SSH host, with what its SSH server turned away in the last day (it faces the internet), and
-/// how many of the day's bans could be the owner's.
+/// how many of the day's bans could be the user's.
 fn ssh_line(host: String, gateway: &Value) -> String {
     let mut ssh = host;
     let refused = &gateway["ssh"];
@@ -511,7 +511,7 @@ fn ssh_line(host: String, gateway: &Value) -> String {
             if failures == 1 { "" } else { "s" },
             if bans == 1 { "" } else { "es" }
         );
-        // Of them, those that could be the owner's; the rest are scanners on the internet.
+        // Of them, those that could be the user's; the rest are scanners on the internet.
         match refused["yoursBans"].as_u64() {
             Some(_) if bans == 0 => {}
             Some(0) => ssh.push_str(", none of them ever yours"),
@@ -555,7 +555,7 @@ pub(crate) fn render_status(status: &Value, zone: &crate::zone::Zone) -> String 
         let _ = write!(health, "\n              ✗ {problem}");
     }
     let mut out = format!("devbox — {}\n\n", text(&status["domain"]));
-    let _ = writeln!(out, "  VM          {}: {state}, {}", text(&vm["name"]), text(&vm["address"]));
+    let _ = writeln!(out, "  Devbox's VM {}: {state}, {}", text(&vm["name"]), text(&vm["address"]));
     let _ = writeln!(out, "  Storage     {}", render_pool(&status["pool"]));
     if let (Some(total), Some(free)) =
         (gateway["vmDisk"]["total"].as_u64(), gateway["vmDisk"]["free"].as_u64())
@@ -564,13 +564,13 @@ pub(crate) fn render_status(status: &Value, zone: &crate::zone::Zone) -> String 
         if let Some(at) = gateway["vmDisk"]["at"].as_i64() {
             let when = zone.near(at / 1000, now_of(status));
             if vm["state"] == "running" {
-                let _ = write!(line, " (the VM said at {when})");
+                let _ = write!(line, " (the devbox said at {when})");
             } else {
-                // Asleep: what it was when last seen awake (4E of QA pass 4).
+                // Asleep: what it was when last seen awake.
                 let _ = write!(line, " (when last seen awake, {when})");
             }
         }
-        let _ = writeln!(out, "  VM's disk   {line}");
+        let _ = writeln!(out, "  Its disk    {line}");
     }
     let version = gateway["version"].as_str().unwrap_or("unknown");
     let _ = writeln!(out, "  Gateway     version {version}");
@@ -630,7 +630,7 @@ pub(crate) fn render_status(status: &Value, zone: &crate::zone::Zone) -> String 
     if status["hostShell"]["on"] == true {
         let _ = writeln!(
             out,
-            "  Host shell  {}",
+            "  Server      {}",
             render_host_shell(&status["hostShell"], &status["hosts"]["ssh"])
         );
     }
@@ -651,7 +651,7 @@ fn render_host_shell(shell: &Value, ssh_host: &Value) -> String {
         .map(|key| format!("{} ({})", text(&key["name"]), text(&key["fingerprint"])))
         .collect();
     let mut line = format!(
-        "on: ssh {}@{}, as {} on this host",
+        "its own shell is on: ssh {}@{}, as {} on this server",
         super::host_shell::SSH_USER,
         text(ssh_host),
         text(&shell["user"])
@@ -669,8 +669,7 @@ fn render_host_shell(shell: &Value, ssh_host: &Value) -> String {
 
 /// Why a VM that is up is not asleep, from the gateway's idle accounting; `None` when it is not up.
 /// `now_ms` is the gateway's own time (`serverNow`): when it sleeps and in how long are both from
-/// its `sleepsAt` (5AS of QA pass 5: "in N min" left out the floor after a wake, and said 5 min
-/// when it was 8).
+/// its `sleepsAt`, so that "in N min" counts the floor after a wake as "at" does.
 pub(super) fn awake(
     idle: &Value,
     never: bool,
@@ -680,13 +679,13 @@ pub(super) fn awake(
     let limit = idle["limitMs"].as_u64()?;
     if let Some(silent) = idle["checkFailedMs"].as_u64().filter(|ms| *ms > 0) {
         return Some(format!(
-            "✗ the VM has not said for {} min whether anything runs; it stays awake until it does",
+            "✗ the devbox has not said for {}m whether anything runs; it stays awake until it does",
             silent / 60_000
         ));
     }
-    let running: Vec<&str> =
+    let found: Vec<&str> =
         idle["vmBusy"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
-    // Agents waiting for their owner, from a gateway that tells them apart.
+    // Agents waiting for the user, from a gateway that tells them apart.
     let waiting: Vec<String> = idle["agents"]
         .as_array()
         .into_iter()
@@ -704,6 +703,21 @@ pub(super) fn awake(
     } else {
         format!("; waiting for you, which does not keep it awake: {}", waiting.join(", "))
     };
+    // One state for each agent: its own word is newer than the VM's last look at what runs, so
+    // one that waits is not also running. And each cause once.
+    let waits: Vec<String> = idle["agents"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|agent| agent["state"] == "waiting")
+        .map(|agent| format!("{} on {}", text_of(&agent["name"]), text_of(&agent["terminal"])))
+        .collect();
+    let mut running: Vec<&str> = Vec::new();
+    for entry in found {
+        if !running.contains(&entry) && !waits.iter().any(|agent| agent == entry) {
+            running.push(entry);
+        }
+    }
     if !running.is_empty() {
         // An agent at work says why: what its hooks said, what it printed, what it runs.
         let running: Vec<String> = running
@@ -722,7 +736,7 @@ pub(super) fn awake(
         let after = if never {
             String::new()
         } else {
-            format!("; it sleeps {} min after that stops", limit.div_ceil(60_000))
+            format!("; it sleeps {}m after that stops", limit.div_ceil(60_000))
         };
         return Some(format!("running: {}{after}{waiting}", running.join(", ")));
     }
@@ -731,7 +745,7 @@ pub(super) fn awake(
     }
     let left = limit.saturating_sub(idle["idleMs"].as_u64().unwrap_or(0));
     let Some(at) = idle["sleepsAt"].as_i64() else {
-        return Some(format!("nothing runs; sleeps in about {} min", left.div_ceil(60_000)));
+        return Some(format!("nothing runs; sleeps in about {}m", left.div_ceil(60_000)));
     };
     // A gateway that says when, and what last restarted its countdown.
     let minutes = now_ms.map_or(left, |now| u64::try_from(at - now).unwrap_or(0)).div_ceil(60_000);
@@ -748,10 +762,17 @@ pub(super) fn awake(
 
 /// `status`'s Sleeps line: after how long, how, and the last day's sleeps.
 fn sleeps_line(status: &Value) -> String {
+    // The mode's names are the config's (`stateful`, `shutdown`, `off`); the line says what
+    // each does.
+    let how = match status["sleep"]["mode"].as_str() {
+        Some("stateful") => "its memory is saved",
+        Some("shutdown") => "it shuts down, and starts fresh at the wake",
+        Some("off") => "turned off: it never sleeps by itself",
+        _ => text_of(&status["sleep"]["mode"]),
+    };
     format!(
-        "after {} idle ({}){}",
+        "after {} idle ({how}){}",
         text_of(&status["sleep"]["idle"]),
-        text_of(&status["sleep"]["mode"]),
         sleeps_today(&status["sleeps"])
     )
 }
@@ -771,7 +792,7 @@ fn sleeps_today(sleeps: &Value) -> String {
     if bytes > SLEEP_WRITES_WARN {
         let _ = write!(
             line,
-            " — ⚠ more than {} a day: each sleep writes the VM's memory to the disk; a longer `--idle` writes less",
+            " — ⚠ more than {} a day: each sleep writes the devbox's memory to the disk; a longer `--idle` writes less",
             crate::pool::gib(SLEEP_WRITES_WARN)
         );
     }
@@ -787,7 +808,7 @@ fn leftover_lines(gateway: &Value, zone: &crate::zone::Zone, out: &mut String) {
         let at = |key: &str| zone.clock(left[key].as_i64().unwrap_or_default());
         let _ = writeln!(
             out,
-            "  Leftover    {} (from a Rex terminal closed at {}) stops at {}; in the VM, `devbox awake keep {}` keeps it",
+            "  Leftover    {} (from a Rex terminal closed at {}) stops at {}; in the devbox, `devbox awake keep {}` keeps it",
             text_of(&left["name"]),
             at("closed_at"),
             at("stops_at"),
@@ -822,7 +843,7 @@ struct Run {
 enum Place {
     /// On the server, as root.
     Server,
-    /// In the VM, as the owner's user there.
+    /// In the VM, as the VM user.
     Vm,
     /// In the VM, as root (the command as shown starts with `sudo`).
     VmRoot,
@@ -848,7 +869,7 @@ impl Fix {
     /// `more` after it; devbox can run it itself.
     fn run(place: Place, command: impl Into<String>, safe: bool, more: &str) -> Self {
         let command = command.into();
-        let at = if place == Place::Server { "on the server" } else { "in the VM" };
+        let at = if place == Place::Server { "on the server" } else { "in the devbox" };
         let text = if more.is_empty() {
             format!("{at}: `{command}`")
         } else {
@@ -943,8 +964,17 @@ if [ -d "$h/dotfiles/.git" ]; then
   d=$(as git -C "$h/dotfiles" symbolic-ref --quiet --short refs/remotes/origin/HEAD 2>/dev/null | sed 's#^origin/##')
   b=$(as git -C "$h/dotfiles" symbolic-ref --quiet --short HEAD 2>/dev/null)
   ab=$(as git -C "$h/dotfiles" rev-list --left-right --count "HEAD...refs/remotes/origin/${d:-main}" 2>/dev/null | tr '\t' ' ')
-  n=$(as git -C "$h/dotfiles" status --porcelain --ignored --untracked-files=all 2>/dev/null | grep -v -e __pycache__ -e '\.pyc$' -e node_modules/.cache -e .pytest_cache -e .mypy_cache -e .ruff_cache | wc -l | tr -d ' ')
+  # The file the editor's settings are linked to is written by the editor: named apart, not counted.
+  e=$(readlink -f "$h/.local/share/code-server/User/settings.json" 2>/dev/null)
+  case "$e" in "$h/dotfiles/"*) e=${e#"$h/dotfiles/"} ;; *) e= ;; esac
+  f=$(as git -C "$h/dotfiles" -c core.quotePath=false status --porcelain --ignored --untracked-files=all 2>/dev/null | grep -v -e __pycache__ -e '\.pyc$' -e node_modules/.cache -e .pytest_cache -e .mypy_cache -e .ruff_cache | cut -c4-)
+  if [ -n "$e" ] && printf '%s\n' "$f" | grep -qxF -- "$e"; then
+    echo "dotfiles_editor=$e"
+    f=$(printf '%s\n' "$f" | grep -vxF -- "$e")
+  fi
+  n=$(printf '%s' "$f" | grep -c .)
   echo "dotfiles_mirror=${d:-?} ${b:-?} ${ab:-? ?} $n"
+  [ "$n" -gt 0 ] && echo "dotfiles_files=$(printf '%s\n' "$f" | head -n 10 | tr '\n' '\037')"
   rules=$(sed -n 's/^ *instructions *= *"\([^"]*\)".*/\1/p' "$h/dotfiles/devbox.toml" 2>/dev/null | head -n 1)
   if [ -n "$rules" ]; then [ -s "$h/dotfiles/$rules" ] && grep -qsxF "@~/dotfiles/$rules" "$h/.claude/CLAUDE.md" && echo "agent_rules=yes" || echo "agent_rules=no"; fi
 fi
@@ -964,7 +994,7 @@ fn instance_checks(incus: &Incus, config: &Value, checks: &mut Checks) -> Option
     match &instance {
         None => checks.check(
             "instance",
-            "The VM exists",
+            "The devbox's VM exists",
             false,
             format!("there is no instance {name}"),
             Fix::up("", "creates it"),
@@ -972,7 +1002,7 @@ fn instance_checks(incus: &Incus, config: &Value, checks: &mut Checks) -> Option
         Some(found) => {
             checks.check(
                 "instance",
-                "The VM exists",
+                "The devbox's VM exists",
                 found.kind == "virtual-machine",
                 format!("{name}, {}", found.status.to_lowercase()),
                 format!("devbox needs a virtual machine, not a container: on the server, `devbox up --instance {name}-vm` creates one of devbox's beside it"),
@@ -985,16 +1015,16 @@ fn instance_checks(incus: &Incus, config: &Value, checks: &mut Checks) -> Option
                 "Its memory is saved when it sleeps",
                 setting("migration.stateful") == "true",
                 format!("migration.stateful = {}", setting("migration.stateful")),
-                Fix::up("", "sets it; it asks before it restarts the VM"),
+                Fix::up("", "sets it; it asks before it restarts the devbox"),
             );
             checks.check(
                 "autostart",
-                "It does not start with the host",
+                "It does not start with the server",
                 setting("boot.autostart") == "false",
                 format!("boot.autostart = {}", setting("boot.autostart")),
                 Fix::up(
                     "",
-                    "turns it off: a VM that starts by itself is awake with nobody using it",
+                    "turns it off: a devbox that starts by itself is awake with nobody using it",
                 ),
             );
             let memory = found
@@ -1020,7 +1050,7 @@ fn instance_checks(incus: &Incus, config: &Value, checks: &mut Checks) -> Option
             if let Some(needed) = needed.filter(|needed| state.as_ref() != Some(needed)) {
                 let _ = write!(
                     detail,
-                    " and a {} disk on btrfs, which needs {needed}: with less, the VM's disk can turn read-only before it is full",
+                    " and a {} disk on btrfs, which needs {needed}: with less, the devbox's disk can turn read-only before it is full",
                     disk.unwrap_or("10GiB")
                 );
             }
@@ -1029,10 +1059,10 @@ fn instance_checks(incus: &Incus, config: &Value, checks: &mut Checks) -> Option
                 "There is room on disk for its memory",
                 enough,
                 detail,
-                Fix::up("", "reserves it; it asks before it restarts the VM"),
+                Fix::up("", "reserves it; it asks before it restarts the devbox"),
             );
-            // For information: snapshots take room in the pool. devbox takes none (QA pass 5,
-            // 5K): those an earlier devbox took go at the next `up`, anyone else's stay.
+            // For information: snapshots take room in the pool. devbox takes none and deletes
+            // none.
             if let Ok(snapshots) = incus.snapshots(name) {
                 let schedule = setting("snapshots.schedule");
                 let schedule = if schedule.trim().is_empty() || schedule == "(unset)" {
@@ -1058,13 +1088,13 @@ fn pool_check(incus: &Incus, config: &Value, name: &str, found: &Instance, check
     let gib = crate::pool::gib;
     if pool.low() {
         let mut detail = format!(
-            "{}; nearly full: the VM's next sleep saves {} of memory and a day of building may write {}",
+            "{}; nearly full: the devbox's next sleep saves {} of memory and a day of building may write {}",
             pool.summary(),
             gib(pool.sleep),
             gib(pool.space.build())
         );
         if !pool.space.fits(pool.sleep) {
-            detail.push_str("\nthe VM is not put to sleep while its memory does not fit");
+            detail.push_str("\nthe devbox is not put to sleep while its memory does not fit");
         }
         let fix = pool_help(incus, name, &pool);
         checks.add("pool-space", TITLE, Err((detail, fix)));
@@ -1088,16 +1118,7 @@ fn pool_help(incus: &Incus, name: &str, pool: &crate::pool::Pool) -> Fix {
     };
     let mut lines = Vec::new();
     let snapshots = snapshots_of(incus, name);
-    let (ours, theirs): (Vec<_>, Vec<_>) =
-        snapshots.iter().cloned().partition(|s| s.name.starts_with(super::PRE_UP));
-    if !ours.is_empty() {
-        lines.push(format!(
-            "`devbox up` deletes the {} snapshot(s) of {name} an earlier devbox took ({}): devbox takes none any more",
-            ours.len(),
-            gib(ours.iter().filter_map(|s| s.size).sum())
-        ));
-    }
-    if let Some(list) = largest(sized_list(&theirs)) {
+    if let Some(list) = largest(sized_list(&snapshots)) {
         lines.push(format!(
             "the largest snapshots of {name} that devbox did not take: {list}; they are whoever took them, and devbox never deletes them"
         ));
@@ -1124,7 +1145,7 @@ fn pool_help(incus: &Incus, name: &str, pool: &crate::pool::Pool) -> Fix {
     let larger = (pool.space.total / crate::pool::GIB).saturating_add(20);
     lines.push(match (in_file, pool.driver.as_str()) {
         (Some(file), _) if pool.space.cap == Some(Cap::File) => format!(
-            "the pool is the file {file}, and the disk that file is on is what is full: make room on the host's disk"
+            "the pool is the file {file}, and the disk that file is on is what is full: make room on the server's disk"
         ),
         (Some(file), _) => format!(
             "to enlarge it: the pool is the file {file}, and on the server `incus storage set {} size={larger}GiB` grows it, if the disk that file is on has the room",
@@ -1163,34 +1184,18 @@ fn sized_list(snapshots: &[crate::incus::Snapshot]) -> Vec<(String, u64)> {
     snapshots.iter().filter_map(|s| Some((s.name.clone(), s.size?))).collect()
 }
 
-/// What `doctor` says of the VM's snapshots: devbox's own from before, which the next `up`
-/// deletes, and anyone else's, which devbox leaves alone.
+/// What `doctor` says of the VM's snapshots: devbox takes none, so each is somebody else's,
+/// which devbox leaves alone.
 fn snapshot_words(snapshots: &[crate::incus::Snapshot], schedule: &str) -> String {
-    let (ours, theirs): (Vec<_>, Vec<_>) =
-        snapshots.iter().partition(|s| s.name.starts_with(super::PRE_UP));
-    let size = |list: &[&crate::incus::Snapshot]| -> String {
-        let known: Option<u64> = list.iter().map(|s| s.size).sum();
-        known.map_or_else(|| "size not known".to_owned(), crate::pool::gib)
-    };
-    let mut parts = Vec::new();
-    if !ours.is_empty() {
-        parts.push(format!(
-            "{} taken by an earlier devbox ({}), which the next `devbox up` deletes: devbox takes none any more",
-            ours.len(),
-            size(&ours)
-        ));
-    }
-    if !theirs.is_empty() {
-        parts.push(format!(
-            "{} not devbox's ({}): somebody else's, which devbox never deletes",
-            theirs.len(),
-            size(&theirs)
-        ));
-    }
-    if parts.is_empty() {
+    if snapshots.is_empty() {
         return format!("none, {schedule}");
     }
-    format!("{}; {schedule}", parts.join("; "))
+    let known: Option<u64> = snapshots.iter().map(|s| s.size).sum();
+    let size = known.map_or_else(|| "size not known".to_owned(), crate::pool::gib);
+    format!(
+        "{} not devbox's ({size}): somebody else's, which devbox never deletes; {schedule}",
+        snapshots.len()
+    )
 }
 
 fn host_checks(
@@ -1215,7 +1220,7 @@ fn host_checks(
         Some(Ok(parsed)) => {
             checks.add(
                 "config",
-                "The host config is valid",
+                "The server's config is valid",
                 Ok(paths.config().display().to_string()),
             );
             serde_json::to_value(parsed.value).ok()
@@ -1223,7 +1228,7 @@ fn host_checks(
         Some(Err(error)) => {
             checks.add(
                 "config",
-                "The host config is valid",
+                "The server's config is valid",
                 Err((
                     error.to_string(),
                     Fix::up("", "asks for the settings again and writes the config anew"),
@@ -1234,10 +1239,10 @@ fn host_checks(
         None => {
             checks.add(
                 "config",
-                "The host config is valid",
+                "The server's config is valid",
                 Err((
                     format!("{} is missing", paths.config().display()),
-                    Fix::up("", "sets this host up, asking for the domain and the rest"),
+                    Fix::up("", "sets this server up, asking for the domain and the rest"),
                 )),
             );
             None
@@ -1276,7 +1281,7 @@ fn public_checks(
         config["hosts"]["ssh"].as_str().unwrap_or_default(),
     );
     let by = super::files::embedder(system, paths);
-    // V of QA pass 3: when the program that embeds devbox (moi) routes the editor's host itself,
+    // When the program that embeds devbox (moi) routes the editor's host itself,
     // the route is its, and devbox's own file beside it is an extra one, named.
     let theirs = |file: &str| -> Option<String> {
         let dir = Path::new(file).parent()?;
@@ -1317,7 +1322,7 @@ fn public_checks(
             "routing",
             "The editor's host is routed to the gateway",
             false,
-            format!("the route is {by}'s; devbox's {file} from before routes it too, an extra one Traefik must choose between"),
+            format!("the route is {by}'s; devbox's own {file} routes it too, an extra one Traefik must choose between"),
             Fix::up("--routing none", &format!("takes devbox's {file} out and leaves the route to {by}")),
         );
     } else {
@@ -1431,7 +1436,7 @@ pub(super) fn public_address(system: &dyn System) -> Option<String> {
 
 /// What only the internet sees (ARCHITECTURE.md § Setup): the SSH host's record points at this
 /// server's public address, and port 22 there is the gateway (the router forwards it to port
-/// 2222), which answers with the host key the owner's computers pin.
+/// 2222), which answers with the host key the user's computers pin.
 fn outside_checks(
     system: &dyn System,
     paths: &Paths,
@@ -1508,12 +1513,12 @@ fn outside_checks(
             Some(at) => checks.add(
                 "ssh-public",
                 &title_ssh,
-                Ok(format!("a connection from the internet reached the gateway at {}; {public}:22 does not answer from this server, which is what a router that does not let a host reach its own public address does", crate::zone::Zone::load(system).stamp(at / 1000))),
+                Ok(format!("a connection from the internet reached the gateway at {}; {public}:22 does not answer from this server, which is what a router that does not let a server reach its own public address does", crate::zone::Zone::load(system).stamp(at / 1000))),
             ),
             None => checks.skip(
                 "ssh-public",
                 &title_ssh,
-                &format!("{public}:22 does not answer from this server, which is what a router that does not let a host reach its own public address does, and no connection from the internet has reached the gateway since it started; check from elsewhere: `ssh-keyscan -p 22 {host}` on a computer off this network (a phone's hotspot) prints the gateway's key. {}", capital(&crate::router::shared_address(Some(&public)))),
+                &format!("{public}:22 does not answer from this server, which is what a router that does not let a server reach its own public address does, and no connection from the internet has reached the gateway since it started; check from elsewhere: `ssh-keyscan -p 22 {host}` on a computer off this network (a phone's hotspot) prints the gateway's key. {}", capital(&crate::router::shared_address(Some(&public)))),
             ),
         },
     }
@@ -1542,24 +1547,24 @@ fn ssh_checks(
         .unwrap_or_default();
     checks.check(
         "ssh-upstream",
-        "The VM lets the gateway's SSH key in",
+        "The devbox lets the gateway's SSH key in",
         !upstream.is_empty() && gateway_key == upstream,
         if gateway_key.is_empty() {
-            "the VM has no key of the gateway's"
+            "the devbox has no key of the gateway's"
         } else if gateway_key == upstream {
             "from the bridge only"
         } else {
-            "the VM has another key than the gateway's"
+            "the devbox has another key than the gateway's"
         },
-        Fix::up("", "puts the gateway's key into the VM"),
+        Fix::up("", "puts the gateway's key into the devbox"),
     );
     let recorded = config["vm"]["ssh_host_key"].as_str().unwrap_or_default();
     checks.check(
         "ssh-host-key",
-        "The VM's SSH host key is the one the gateway connects to",
+        "The devbox's SSH host key is the one the gateway connects to",
         !recorded.is_empty() && host_key == recorded,
-        if recorded.is_empty() { "none is recorded" } else if host_key == recorded { "recorded in the host config" } else { "the VM has another host key than the recorded one" },
-        Fix::up("", "records the VM's host key again, which is right when the VM was rebuilt; if it was not, find out first why its key changed (`journalctl -u ssh` in the VM)"),
+        if recorded.is_empty() { "none is recorded" } else if host_key == recorded { "recorded in the server's config" } else { "the devbox has another host key than the recorded one" },
+        Fix::up("", "records the devbox's host key again, which is right when the devbox was rebuilt; if it was not, find out first why its key changed (`journalctl -u ssh` in the devbox)"),
     );
 }
 
@@ -1599,7 +1604,7 @@ fn agent_checks<'a>(
                 "claude is signed in",
                 signed_in,
                 if signed_in { "yes" } else { "no" },
-                "in the VM: `claude auth login`, which shows a link to open on any device",
+                "in the devbox: `claude auth login`, which shows a link to open on any device",
             );
         }
     }
@@ -1613,12 +1618,15 @@ fn agent_checks<'a>(
         match (signed_in, shortcoming) {
             (true, None) => Ok("gh is signed in".to_owned()),
             (true, Some(why)) => Err((
-                format!("the host's GitHub token is not enough: {why}"),
-                Fix::up("", "asks for a new token and gives it to the VM"),
+                format!("the server's GitHub token is not enough: {why}"),
+                Fix::up("", "asks for a new token and gives it to the devbox"),
             )),
             (false, _) => Err((
                 "gh is not signed in".to_owned(),
-                Fix::up("", "asks for a token when the server has none, and gives it to the VM"),
+                Fix::up(
+                    "",
+                    "asks for a token when the server has none, and gives it to the devbox",
+                ),
             )),
         },
     );
@@ -1676,11 +1684,11 @@ fn vm_checks(
     let (name, user) = (config["instance"].as_str().unwrap_or_default(), user.as_deref());
     let (Some(user), true) = (user, instance.is_some_and(|found| found.status == "Running")) else {
         let why = if user.is_none() {
-            "the VM was not provisioned by `devbox up`"
+            "the devbox was not provisioned by `devbox up`"
         } else {
-            "the VM is asleep: open the editor to wake it, then run `devbox doctor` again"
+            "the devbox is asleep: open the editor to wake it, then run `devbox doctor` again"
         };
-        checks.skip("vm", "Inside the VM: services, agents, sync, context, dotfiles", why);
+        checks.skip("vm", "Inside the devbox: services, agents, sync, context, dotfiles", why);
         return;
     };
     let exec = Exec {
@@ -1700,8 +1708,8 @@ fn vm_checks(
     let Ok(ran) = Incus::new(system, &paths.incus_socket).exec(name, &exec) else {
         checks.skip(
             "vm",
-            "Inside the VM: services, agents, sync, context, dotfiles",
-            "no program can be run in the VM right now",
+            "Inside the devbox: services, agents, sync, context, dotfiles",
+            "no program can be run in the devbox right now",
         );
         return;
     };
@@ -1740,17 +1748,17 @@ fn vm_checks(
     let when = |key: &str| {
         if value(key).is_empty() { "never".to_owned() } else { zone.localize(value(key), now) }
     };
-    // The devbox the VM runs is the host's release (6M of QA pass 6), asked of the VM's own.
+    // The devbox the VM runs is the host's release, asked of the VM's own.
     let released = record["release"].as_str().is_some_and(|name| name.starts_with('v'));
     if let Some(release) = super::update::installed(system, paths).filter(|_| released) {
         let said = super::vm::said_version(value("devbox"));
         let differs = vm_runs_another(Some(&release), said.as_deref());
         checks.check(
             "vm-devbox",
-            "The VM runs the devbox this host runs",
+            "The devbox runs the release of devbox this server runs",
             said.is_some() && differs.is_none(),
             match (&said, &differs) {
-                (None, _) => "the devbox in the VM did not say which version it is".to_owned(),
+                (None, _) => "devbox in the devbox did not say which version it is".to_owned(),
                 (Some(_), Some(differs)) => {
                     differs.split_once(": ").map_or(differs.as_str(), |(what, _)| what).to_owned()
                 }
@@ -1760,7 +1768,7 @@ fn vm_checks(
                 Place::Server,
                 "devbox up",
                 false,
-                "installs the host's release in the VM; the gateway does the same when the VM next wakes",
+                "installs the server's release in the devbox; the gateway does the same when the devbox next wakes",
             ),
         );
     }
@@ -1780,9 +1788,13 @@ fn vm_checks(
     );
     let title = "~/dotfiles is the dotfiles repository's default branch";
     if value("dotfiles_mirror").is_empty() {
-        checks.skip("dotfiles", title, "there are no dotfiles in the VM");
+        checks.skip("dotfiles", title, "there are no dotfiles in the devbox");
     } else {
-        let (ok, detail) = mirror_state(value("dotfiles_mirror"));
+        let (ok, detail) = mirror_state(
+            value("dotfiles_mirror"),
+            value("dotfiles_files"),
+            value("dotfiles_editor"),
+        );
         let fix = Fix::run(
             Place::Vm,
             "devbox sync",
@@ -1799,8 +1811,10 @@ fn vm_checks(
 }
 
 /// Whether `~/dotfiles` is its repository's default branch as on GitHub, from the VM's
-/// `<default> <branch> <ahead> <behind> <files>`, and what it is otherwise.
-fn mirror_state(found: &str) -> (bool, String) {
+/// `<default> <branch> <ahead> <behind> <files>`, and what it is otherwise. `names` are the first
+/// of those files, which are the user's; `editor` is the file the editor's settings are linked
+/// to when it differs, which the editor wrote and which is not among them.
+fn mirror_state(found: &str, names: &str, editor: &str) -> (bool, String) {
     let fields: Vec<&str> = found.split_whitespace().collect();
     let [default, branch, ahead, behind, files] = fields[..] else {
         return (false, format!("could not be read: {found}"));
@@ -1808,6 +1822,9 @@ fn mirror_state(found: &str) -> (bool, String) {
     if default == "?" {
         return (false, "GitHub names no default branch for it".to_owned());
     }
+    let count = |n: &str, one: &str, many: &str| {
+        if n == "1" { format!("1 {one}") } else { format!("{n} {many}") }
+    };
     let mut off = Vec::new();
     if branch != default {
         off.push(if branch == "?" {
@@ -1816,24 +1833,41 @@ fn mirror_state(found: &str) -> (bool, String) {
             format!("on {branch}, not {default}")
         });
     }
-    for (n, what) in [
-        (ahead, "commit(s) GitHub does not have"),
-        (files, "file(s) git does not have"),
-        (behind, "commit(s) behind GitHub"),
-    ] {
-        if n != "0" {
-            off.push(format!("{n} {what}"));
-        }
+    if ahead != "0" {
+        off.push(count(ahead, "commit GitHub does not have", "commits GitHub does not have"));
     }
-    if off.is_empty() {
-        (true, format!("on {default}, as on GitHub"))
+    if files != "0" {
+        let listed: Vec<&str> = names.split('\u{1f}').filter(|name| !name.is_empty()).collect();
+        let more = files.parse::<usize>().map_or(0, |n| n.saturating_sub(listed.len()));
+        let mut line = count(files, "file git does not have", "files git does not have");
+        if !listed.is_empty() {
+            let _ = write!(line, ", yours: {}", listed.join(", "));
+            if more > 0 {
+                let _ = write!(line, " and {more} more");
+            }
+        }
+        off.push(line);
+    }
+    if behind != "0" {
+        off.push(count(behind, "commit behind GitHub", "commits behind GitHub"));
+    }
+    let editor = if editor.is_empty() {
+        String::new()
     } else {
-        (false, off.join("; "))
+        format!(
+            "; {editor} differs{} and is not counted: the editor writes its settings there, through the link devbox made",
+            if off.is_empty() { "" } else { " too" }
+        )
+    };
+    if off.is_empty() {
+        (true, format!("on {default}, as on GitHub{editor}"))
+    } else {
+        (false, off.join("; ") + &editor)
     }
 }
 
 /// The dotfiles and agents as the VM's checks found them: problems in the dotfiles, whether
-/// Claude Code reads the owner's instructions, what waits for `devbox up` on the server, and hook
+/// Claude Code reads the user's instructions, what waits for `devbox up` on the server, and hook
 /// entries that run a file that is gone (warnings).
 fn dotfiles_checks(
     config: &Value,
@@ -1848,7 +1882,7 @@ fn dotfiles_checks(
         checks.add(
             "dotfiles-check",
             "The dotfiles are as devbox reads them",
-            Err((problems.join("\n"), Fix::say("in the VM: `devbox dotfiles check` names each problem with its file; fix them in your dotfiles' clone in ~/code and merge the pull request: the next sync brings them into ~/dotfiles"))),
+            Err((problems.join("\n"), Fix::say("in the devbox: `devbox dotfiles check` names each problem with its file; fix them in your dotfiles' clone in ~/code and merge the pull request: the next sync brings them into ~/dotfiles"))),
         );
     }
     let rules = value("agent_rules");
@@ -1885,7 +1919,7 @@ fn dotfiles_checks(
             &fix,
         );
     }
-    // LL of QA pass 3: a unit that failed in the VM is named, with where to read why.
+    // A unit that failed in the VM is named, with where to read why.
     let failed: Vec<String> = value("failed_units")
         .split_whitespace()
         .map(str::to_owned)
@@ -1896,7 +1930,7 @@ fn dotfiles_checks(
         let user = if failed[0].ends_with(" (yours)") { " --user" } else { "" };
         checks.warn(
             "vm-units",
-            "No service in the VM has failed",
+            "No service in the devbox has failed",
             &format!("failed: {}", failed.join(", ")),
             &Fix::run(
                 Place::Vm,
@@ -1943,7 +1977,7 @@ fn kit_checks(state: &str, checks: &mut Checks) {
                 "kit",
                 &title,
                 &line,
-                &Fix::say("in the VM: `devbox dotfiles check` says why it cannot be fetched; fix its line under [kits] of devbox.toml in your dotfiles' clone in ~/code and merge the pull request: the next sync brings it into ~/dotfiles"),
+                &Fix::say("in the devbox: `devbox dotfiles check` says why it cannot be fetched; fix its line under [kits] of devbox.toml in your dotfiles' clone in ~/code and merge the pull request: the next sync brings it into ~/dotfiles"),
             ),
         }
     }
@@ -1954,7 +1988,7 @@ fn metrics_check(incus: &Incus, name: &str, key: &str, checks: &mut Checks) {
     use crate::metrics::{PORT, VERSION, banner_version};
     let title = format!("The metrics agent runs and answers as version {VERSION}");
     let Some(live) = super::vm::metrics_state(incus, name) else {
-        checks.skip("metrics", &title, "no program can be run in the VM right now");
+        checks.skip("metrics", &title, "no program can be run in the devbox right now");
         return;
     };
     let value = |name: &str| live.get(name).map_or("", String::as_str);
@@ -1968,7 +2002,7 @@ fn metrics_check(incus: &Incus, name: &str, key: &str, checks: &mut Checks) {
         ))
     } else if value("unit") != "yes" {
         Err((
-            "it is not installed in the VM".to_owned(),
+            "it is not installed in the devbox".to_owned(),
             Fix::say(format!(
                 "on the server: `devbox up --no-metrics`, then `devbox up --metrics-key '{key}'`: it installs the agent anew"
             )),
@@ -1986,7 +2020,7 @@ fn metrics_check(incus: &Incus, name: &str, key: &str, checks: &mut Checks) {
     } else if value("active") != "active" {
         Err((
             format!("devbox-metrics.service is {}", value("active")),
-            Fix::say("in the VM: `journalctl -u devbox-metrics` says why"),
+            Fix::say("in the devbox: `journalctl -u devbox-metrics` says why"),
         ))
     } else {
         match banner_version(value("banner")) {
@@ -1997,12 +2031,12 @@ fn metrics_check(incus: &Incus, name: &str, key: &str, checks: &mut Checks) {
                     Place::Vm,
                     "devbox maintain --force",
                     true,
-                    "brings it to this release's version at once; otherwise that happens when the VM next sleeps",
+                    "brings it to this release's version at once; otherwise that happens when the devbox next sleeps",
                 ),
             )),
             None => Err((
                 format!("it runs and does not answer on port {PORT}"),
-                Fix::say("in the VM: `journalctl -u devbox-metrics` says why"),
+                Fix::say("in the devbox: `journalctl -u devbox-metrics` says why"),
             )),
         }
     };
@@ -2044,7 +2078,7 @@ fn firewall_check(system: &dyn System, config: &Value, checks: &mut Checks) {
 }
 
 /// The host shell, while it is on: the host's sshd answers as recorded, it lets the gateway's
-/// key in, Rex's server is there for the owner, and some key may use it.
+/// key in, Rex's server is there for the user, and some key may use it.
 fn host_shell_checks(system: &dyn System, paths: &Paths, config: &Value, checks: &mut Checks) {
     use super::host_shell::{SSH_USER, account, authorized, rex_installed};
     let shell = &config["host_shell"];
@@ -2052,7 +2086,7 @@ fn host_shell_checks(system: &dyn System, paths: &Paths, config: &Value, checks:
     let address = shell["address"].as_str().unwrap_or(super::host_shell::ADDRESS);
     let (host, port) = address.rsplit_once(':').unwrap_or((address, "22"));
     let title =
-        format!("This host's sshd answers on {address} with the host key devbox up recorded");
+        format!("This server's sshd answers on {address} with the host key devbox up recorded");
     let pinned = shell["ssh_host_key"].as_str().unwrap_or_default();
     let scan = Command::new("ssh-keyscan", ["-T", "5", "-t", "ed25519", "-p", port, host])
         .timeout(Duration::from_secs(10));
@@ -2083,7 +2117,9 @@ fn host_shell_checks(system: &dyn System, paths: &Paths, config: &Value, checks:
                     Place::Server,
                     "systemctl enable --now ssh",
                     false,
-                    &format!("starts OpenSSH's server, which the host shell reaches on {address}"),
+                    &format!(
+                        "starts OpenSSH's server, which the server's own shell reaches on {address}"
+                    ),
                 ),
             )),
         ),
@@ -2091,7 +2127,7 @@ fn host_shell_checks(system: &dyn System, paths: &Paths, config: &Value, checks:
     let Some(account) = account(system, user) else {
         checks.add(
             "host-shell-user",
-            &format!("The user {user} is on this host"),
+            &format!("The user {user} is on this server"),
             Err((
                 "there is no such user".to_owned(),
                 match system.env("SUDO_USER").filter(|u| !u.is_empty() && u != "root") {
@@ -2105,7 +2141,7 @@ fn host_shell_checks(system: &dyn System, paths: &Paths, config: &Value, checks:
     let file = account.authorized_keys();
     checks.check(
         "host-shell-key",
-        &format!("The gateway's key may log in as {user} on this host"),
+        &format!("The gateway's key may log in as {user} on this server"),
         authorized(system, paths, &account),
         if authorized(system, paths, &account) {
             format!("devbox's block in {}", file.display())
@@ -2122,7 +2158,7 @@ fn host_shell_checks(system: &dyn System, paths: &Paths, config: &Value, checks:
         &format!("Rex's server is installed for {user}"),
         rex_installed(system, &account),
         if rex_installed(system, &account) {
-            "it starts with the host"
+            "it starts with the server"
         } else {
             "Rex or its server for this user is not there"
         },
@@ -2131,14 +2167,14 @@ fn host_shell_checks(system: &dyn System, paths: &Paths, config: &Value, checks:
     let keys = super::ssh::host_keys_listed(system, paths);
     checks.check(
         "host-shell-keys",
-        &format!("A key may reach this host as {SSH_USER}@"),
+        &format!("A key may reach this server as {SSH_USER}@"),
         !keys.is_empty(),
         format!("{} key(s) in {}", keys.len(), paths.host_authorized_keys().display()),
-        Fix::up("--host-shell", &format!("asks for the Rex app's key: in the Rex app, add a server with Host {}, Port 22, User {}, and copy its public key", config["hosts"]["ssh"].as_str().unwrap_or_default(), super::host_shell::SSH_USER)),
+        Fix::up("--host-shell", &format!("asks for the Rex app's key: in the Rex app, add a host with the Server Address {}, and copy its public key", crate::render::rex_address(super::host_shell::SSH_USER, config["hosts"]["ssh"].as_str().unwrap_or_default(), 22))),
     );
 }
 
-/// No address that could be the owner's is banned from the gateway's SSH server; the house's own
+/// No address that could be the user's is banned from the gateway's SSH server; the house's own
 /// address never should be. A stranger's ban is fine.
 fn ban_checks(system: &dyn System, config: &Value, checks: &mut Checks) {
     let title = "No address is banned from the gateway's SSH server";
@@ -2235,7 +2271,7 @@ fn key_checks(system: &dyn System, paths: &Paths, checks: &mut Checks) {
                 )),
             ),
             (true, Some(why), _) => checks.skip(&id, &title, &format!("not tested: {why}")),
-            // Offered by its device since it last logged in, and never signed with (5AO): the
+            // Offered by its device since it last logged in, and never signed with: the
             // device cannot log in, whatever the gateway takes.
             (true, None, Some(offered)) => checks.add(
                 &id,
@@ -2245,9 +2281,9 @@ fn key_checks(system: &dyn System, paths: &Paths, checks: &mut Checks) {
                     Fix::say("on that device, put the key back in its agent (on a Mac, `/usr/bin/ssh-add --apple-use-keychain ~/.ssh/id_ed25519`), or pair it again: on the server, `devbox pair`"),
                 )),
             ),
-            // Only what was asked is said (5AN of QA pass 5: "a login through the gateway works"
-            // was said of a Mac that could not log in): the gateway was asked about the public
-            // key, as a device's client asks before it signs, and only the device can sign.
+            // Only what was asked is said, never that a login works: the gateway was asked about
+            // the public key, as a device's client asks before it signs, and only the device can
+            // sign.
             (true, None, None) => checks.add(
                 &id,
                 &title,
@@ -2282,13 +2318,13 @@ pub fn doctor(system: &dyn System, options: &StatusOptions) -> DoctorReport {
 
 /// Runs the fix of one check of a [`DoctorReport`], when it has one devbox runs itself (`run`) and
 /// it is not `devbox up` (which [`crate::commands::doctor`] runs through its own flow): on the
-/// server as root, or in the VM as the owner's user or as root. `Ok` is the end of what it
+/// server as root, or in the VM as the VM user or as root. `Ok` is the end of what it
 /// printed; `Err` says why it did not work.
 ///
 /// # Errors
 ///
 /// When it cannot be run, or fails.
-pub fn run_fix(
+pub(crate) fn run_fix(
     system: &dyn System,
     options: &StatusOptions,
     check: &Value,
@@ -2309,9 +2345,10 @@ pub fn run_fix(
         }
         Some(place @ ("vm" | "vm-root")) => {
             let paths = &options.paths;
-            let config = existing_config(system, paths).ok_or("this host is not set up")?;
+            let config = existing_config(system, paths).ok_or("this server is not set up")?;
             let record = remembered(system, paths);
-            let user = super::vm_user(&config, &record).ok_or("the VM has no user of devbox's")?;
+            let user =
+                super::vm_user(&config, &record).ok_or("the devbox has no user of devbox's")?;
             let name = config["instance"].as_str().unwrap_or_default();
             let words = if place == "vm" {
                 ["sh", "-c", AS_USER, "sh", user.as_str(), command].map(str::to_owned).to_vec()
@@ -2326,7 +2363,7 @@ pub fn run_fix(
             };
             let ran = Incus::new(system, &paths.incus_socket)
                 .exec(name, &exec)
-                .map_err(|e| format!("nothing can be run in the VM right now: {e}"))?;
+                .map_err(|e| format!("nothing can be run in the devbox right now: {e}"))?;
             let said = tail(&ran.stdout, &ran.stderr);
             if ran.code == 0 { Ok(said) } else { Err(said) }
         }
@@ -2394,9 +2431,8 @@ fn capital(text: &str) -> String {
 mod tests {
     use super::{awake, json};
 
-    /// 5AS of QA pass 5: "it sleeps at 22:34 EST (in 5 min)" at 22:25, then "in under a minute"
-    /// for four minutes. A wake 2 minutes ago, an idle limit of 5: the floor after a wake (10 min)
-    /// holds it, "at" is 8 minutes away and "in" says 8, and why.
+    /// "At" and "in" never disagree. A wake 2 minutes ago, an idle limit of 5: the floor after a
+    /// wake (10m) holds it, "at" is 8 minutes away and "in" says 8, and why.
     #[test]
     fn when_and_in_how_long_it_sleeps_come_from_the_same_deadline() {
         let now = 1_790_000_000_000_i64;
@@ -2406,8 +2442,38 @@ mod tests {
         assert_eq!(
             awake(&idle, false, &utc, Some(now)).as_deref(),
             Some(
-                "nothing: it sleeps at 14:21 UTC (in 8 min): 10 minutes after its wake, unless you type, an agent works or a program runs"
+                "nothing: it sleeps at 14:21 UTC (in 8m): 10 minutes after its wake, unless you type, an agent works or a program runs"
             )
+        );
+    }
+
+    /// One state for each agent, and each cause once. The VM's last look said the agent ran; the
+    /// agent has said since that it waits: it waits, and is not also "running". What was found
+    /// twice is said once.
+    #[test]
+    fn an_agent_has_one_state_and_a_cause_is_said_once() {
+        let utc = crate::zone::Zone::utc();
+        let idle = json!({"gatewayIdleMs": 0, "idleMs": 0, "limitMs": 300_000,
+            "vmBusy": ["claude on pts/3", "cargo on pts/4", "cargo on pts/4"],
+            "agents": [{"name": "claude", "terminal": "pts/3", "state": "waiting"}]});
+        assert_eq!(
+            awake(&idle, false, &utc, None).as_deref(),
+            Some(
+                "running: cargo on pts/4; it sleeps 5m after that stops; waiting for you, which does not keep it awake: claude on pts/3"
+            )
+        );
+        // What kept it awake is not said again when the line names it already.
+        let status = json!({"serverNow": 1_790_000_060_000_i64,
+            "keptAwake": {"at": 1_790_000_000_000_i64, "why": "typing in a Rex terminal"}});
+        let line =
+            "nothing: it sleeps at 14:21 UTC; last activity 14:13 UTC, typing in a Rex terminal";
+        assert_eq!(
+            super::super::sleep::with_kept_awake(line, &status, &utc),
+            format!("{line} (kept awake at 14:13 UTC)")
+        );
+        assert_eq!(
+            super::super::sleep::with_kept_awake("awake", &status, &utc),
+            "awake (kept awake at 14:13 UTC: typing in a Rex terminal)"
         );
     }
 
@@ -2423,25 +2489,25 @@ mod tests {
         for (status, never, expected) in [
             (json!(null), false, None),
             (idle(json!({"vmBusy": ["claude on pts/3"]})), true, Some("running: claude on pts/3")),
-            (idle(json!({"idleMs": 270_000})), false, Some("nothing runs; sleeps in about 11 min")),
+            (idle(json!({"idleMs": 270_000})), false, Some("nothing runs; sleeps in about 11m")),
             (idle(json!({"idleMs": 270_000})), true, Some("nothing runs; sleeping is turned off")),
             (
                 idle(json!({
                     "idleMs": 120_000,
                     "sleepsAt": 1_790_001_000_000_i64,
-                    "lastActivity": {"at": 1_790_000_100_000_i64, "kind": "ssh-vm", "detail": "typing in a terminal of the VM (laptop)"},
+                    "lastActivity": {"at": 1_790_000_100_000_i64, "kind": "ssh-vm", "detail": "typing in a terminal of the devbox (laptop)"},
                     "agents": [{"name": "claude", "terminal": "pts/2", "state": "waiting", "waitingSince": 1_789_999_000_000_i64, "keepsAwake": false}],
                 })),
                 false,
                 Some(
-                    "nothing: it sleeps at 14:30 UTC (in 13 min), unless you type, an agent works or a program runs; last activity 14:15 UTC, typing in a terminal of the VM (laptop); waiting for you, which does not keep it awake: claude on pts/2 since 13:56 UTC",
+                    "nothing: it sleeps at 14:30 UTC (in 13m), unless you type, an agent works or a program runs; last activity 14:15 UTC, typing in a terminal of the devbox (laptop); waiting for you, which does not keep it awake: claude on pts/2 since 13:56 UTC",
                 ),
             ),
             (
                 idle(json!({"checkFailedMs": 1_200_000, "vmBusy": ["claude on pts/3"]})),
                 false,
                 Some(
-                    "✗ the VM has not said for 20 min whether anything runs; it stays awake until it does",
+                    "✗ the devbox has not said for 20m whether anything runs; it stays awake until it does",
                 ),
             ),
         ] {

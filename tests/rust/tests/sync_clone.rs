@@ -1,4 +1,4 @@
-//! `devbox sync` finds the owner's repositories on GitHub that are not on this machine and
+//! `devbox sync` finds the user's repositories on GitHub that are not on this machine and
 //! clones them: through a fake GitHub API, from local bare repositories.
 
 use std::process::ExitCode;
@@ -64,7 +64,7 @@ fn missing_repositories_are_cloned_and_existing_ones_synced() {
     assert!(!s.repo("attic").exists(), "archived repositories are left out");
     assert!(!s.repo("team-tool").exists(), "repositories of others are left out");
 
-    // One listing, asked the way the owner's own token allows, and nothing else.
+    // One listing, asked the way the user's own token allows, and nothing else.
     // What is left of the allowance first, which costs nothing, then the list.
     assert_eq!(
         github.targets(),
@@ -108,7 +108,7 @@ fn the_dotfiles_manifest_says_which_repositories_are_wanted() {
             ("team-tool", SyncStatus::Cloned)
         ]
     );
-    // Who "the owner" is had to be asked, because the manifest does not say.
+    // Who "the user" is had to be asked, because the manifest does not say.
     assert_eq!(
         github.targets(),
         [
@@ -269,7 +269,7 @@ fn syncing_one_repository_touches_no_other_and_clones_nothing() {
     assert_eq!((code, err.as_str()), (ExitCode::SUCCESS, ""));
     assert_eq!(
         s.scrub(&out),
-        "Syncing 1 repo in <sandbox>/home/code\n  ↓ app                            pulled 1 commit\n"
+        "Syncing 1 repository in <sandbox>/home/code\n  ↓ app                            pulled 1 commit\n"
     );
     assert_eq!(s.snapshot(&s.repo("docs")), docs_before);
     assert_eq!(s.git(&s.repo("docs"), &["rev-list", "--count", "HEAD..origin/main"]), "0");
@@ -295,7 +295,7 @@ fn the_dotfiles_are_synced_too_and_their_new_skills_linked() {
     s.push_upstream("dotfiles", "main", "agents/skills/one/SKILL.md", "one\n");
     s.push_upstream("dotfiles", "main", "agents/skills/two/SKILL.md", "two\n");
     s.write(&dotfiles, "bashrc", "not committed\n");
-    s.write(&s.home(), ".claude/skills/two/SKILL.md", "the owner's own\n");
+    s.write(&s.home(), ".claude/skills/two/SKILL.md", "the user's own\n");
 
     assert_eq!(
         summary(&s.sync()),
@@ -306,7 +306,7 @@ fn the_dotfiles_are_synced_too_and_their_new_skills_linked() {
     let skills = s.home().join(".claude/skills");
     assert_eq!(std::fs::read_link(skills.join("one")).unwrap(), dotfiles.join("agents/skills/one"));
     let theirs = std::fs::read_to_string(skills.join("two/SKILL.md")).unwrap();
-    assert_eq!(theirs, "the owner's own\n");
+    assert_eq!(theirs, "the user's own\n");
     assert!(s.home().join(".agents/skills/two").is_symlink());
 
     // A skill that is gone from the dotfiles is gone for the agents; the others stay.
@@ -323,7 +323,7 @@ fn the_dotfiles_are_synced_too_and_their_new_skills_linked() {
     assert!(!dotfiles.join("late.txt").exists());
 }
 
-/// GitHub's allowance used up (agents polling CI did it on the owner's VM): the list cannot be
+/// GitHub's allowance used up (agents polling CI can do it): the list cannot be
 /// had, and no repository is called gone for it; with little left, the list is not asked for;
 /// with the allowance back, a repository GitHub does not list and will not give is gone.
 #[test]
@@ -394,7 +394,7 @@ fn an_unchanged_listing_costs_nothing() {
 }
 
 /// The count the progress bar shows: every repository, `~/dotfiles` included, and nothing
-/// else. What GitHub said of its list is a result, and counted it made "20 of 19".
+/// else. What GitHub said of its list is a result, and counting it would make "20 of 19".
 #[test]
 fn the_count_is_of_the_repositories_and_the_dotfiles_and_nothing_else() {
     let mut s = Sandbox::new();
@@ -422,11 +422,9 @@ fn the_count_is_of_the_repositories_and_the_dotfiles_and_nothing_else() {
     assert_eq!((tally.done, tally.total), (3, 3), "app, ~/dotfiles and the new site: {events:?}");
 }
 
-/// 6N and 6P of QA pass 6: a repository GitHub no longer has was asked about at a terminal (a
-/// new repository, the archive, a typed name to delete, or leave it), and left for ever with
-/// nobody there. A sync of everything moves it, whole, to `~/archive/<name>` with no question:
-/// one change, whose undo is `devbox undo <number>`, which puts it back where the next sync
-/// leaves it.
+/// A repository GitHub no longer has is never asked about: a question would leave it for ever
+/// with nobody there. A sync of everything moves it, whole, to `~/archive/<name>`: one change,
+/// whose undo is `devbox undo <number>`, which puts it back where the next sync leaves it.
 #[test]
 fn a_repository_github_no_longer_has_moves_to_the_archive_with_no_question_and_undo_puts_it_back() {
     let mut s = Sandbox::new();

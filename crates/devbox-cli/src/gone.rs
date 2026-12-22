@@ -1,10 +1,8 @@
 //! Branches GitHub deleted: each goes by itself, at every sync of everything and in the
 //! maintenance, in every repository of the code directory and in `~/dotfiles`.
 //!
-//! The history: the checkout's own branch was asked about as it was (FF of QA pass 3), then
-//! every branch with work nowhere else in one list with one answer, deleted once `delete` was
-//! typed (4Y of QA pass 4, 5AJ of QA pass 5). The owner's decision in QA pass 6 (6N, 6P): no
-//! question and no typed word; nothing of a branch is lost, and its undo is one command.
+//! There is no question and no typed word: nothing of a branch is lost, and its undo is one
+//! command.
 //!
 //! - A branch is merged when its commits are on the default branch, when its changes all are
 //!   (merging it into `origin/<default>` changes nothing: a squash), or when GitHub merged its
@@ -12,7 +10,7 @@
 //! - Commits that are not on the default branch, merged or not, go into a bundle in the archive
 //!   before the branch is deleted: a squash-merged branch's own commits are on no remote.
 //! - The checkout's own branch is left for the default branch first (or for `origin/<default>`,
-//!   detached, when the default is checked out in another worktree, 4Y); uncommitted changes
+//!   detached, when the default is checked out in another worktree); uncommitted changes
 //!   are stashed first, with a ref of devbox's on the stash as a sync's backup has.
 //! - A checked-out branch with uncommitted changes or work of its own stays while a program
 //!   works in the checkout, and goes at a run after that stops.
@@ -112,6 +110,13 @@ impl Repo<'_> {
         let upstream = format!("origin/{}", self.default);
         self.text(&["cherry", &upstream, branch])
             .map_or(0, |text| text.lines().filter(|line| line.starts_with('+')).count() as u64)
+    }
+
+    /// How many of the branch's commits the default branch on GitHub does not have, as commits:
+    /// what a bundle of the branch holds.
+    fn not_on_default(&self, branch: &str) -> u64 {
+        let range = format!("origin/{}..refs/heads/{branch}", self.default);
+        self.text(&["rev-list", "--count", &range]).and_then(|n| n.trim().parse().ok()).unwrap_or(0)
     }
 
     /// Leaves the branch it is on for the default branch: `<default>`, or `origin/<default>`
@@ -252,9 +257,13 @@ pub fn would(system: &dyn System, options: &devbox_sync::Options) -> Vec<String>
                 "would delete the branch {} of {}: GitHub deleted it ({}){}",
                 gone.branch,
                 repo.shown,
-                match repo.only_here(&gone.branch) {
-                    0 => "its work is on the default branch".to_owned(),
-                    n => format!("{} not there go into a bundle in the archive first", commits(n)),
+                match repo.not_on_default(&gone.branch) {
+                    0 => format!("its work is on {} already", repo.default),
+                    n => format!(
+                        "{} not on {} go into a bundle in the archive first",
+                        commits(n),
+                        repo.default
+                    ),
                 },
                 if gone.checked_out { "; the checkout goes to the default branch" } else { "" }
             ));
@@ -408,17 +417,20 @@ fn take(gone: &Gone<'_>, state_dir: &Path, cleaned: &mut Cleaned) {
     if let Some((_, backup)) = &stash {
         let _ = write!(after, "; the uncommitted changes in a stash ({backup})");
     }
-    let why = if merged {
+    // "On main already" only of commits that are on it: what went into a bundle is said to be
+    // there, however its work reached the default branch (a squash, a rebase, or not at all).
+    let why = if bundle.is_some() {
         format!(
-            "{}: GitHub had deleted it, and its work is on {} already",
+            "{}: GitHub had deleted it; {} not on {}, kept in the bundle",
             cleanup::WHY,
+            commits(repo.not_on_default(branch).max(1)),
             repo.default
         )
     } else {
         format!(
-            "{}: GitHub had deleted it; its work that is nowhere else ({}) was kept first",
+            "{}: GitHub had deleted it, and its work is on {} already",
             cleanup::WHY,
-            commits(ahead.max(1))
+            repo.default
         )
     };
     cleaned.took(

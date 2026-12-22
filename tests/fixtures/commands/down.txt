@@ -11,30 +11,30 @@
   remove /etc/devbox/ssh-host.json
   remove the user devbox-gateway
 and would keep:
-  the VM devbox, with everything on it: a later `devbox up` uses it again
+  the devbox's VM devbox, with everything on it: a later `devbox up` uses it again
   /var/lib/devbox/gateway: the gateway's SSH keys, which your computers pin, and its wake history
   /etc/devbox/authorized_keys: the keys that are let in over SSH
   /etc/devbox/secrets.toml: the wake password's hash
   /etc/devbox/ntfy.toml: where pushes to your phone go
 
-The VM devbox, with everything on it
+The devbox's VM devbox, with everything on it
   Now:      your repositories, your agents' sessions and whatever else is in
             it are in it, and nowhere else unless pushed.
-  Typed:    the VM and its snapshots are deleted, for good.
+  Typed:    the devbox's VM and its snapshots are deleted, for good.
   If empty: it is kept, stopped, with everything on it.
-  Undo:     none: a deleted VM cannot be brought back.
+  Undo:     none: once deleted, the devbox's VM cannot be brought back.
 Type devbox to delete it: devbx
 
-The VM devbox, with everything on it
+The devbox's VM devbox, with everything on it
   Now:      devbx is not its name.
-  Typed:    the VM and its snapshots are deleted, for good.
+  Typed:    the devbox's VM and its snapshots are deleted, for good.
   If empty: it is kept, stopped, with everything on it.
-  Undo:     none: a deleted VM cannot be brought back.
+  Undo:     none: once deleted, the devbox's VM cannot be brought back.
 Type devbox to delete it: 
 
 Taking devbox down
   Now:      what is listed above is devbox's on this server.
-  If yes:   devbox removes it, and keeps the VM devbox.
+  If yes:   devbox removes it, and keeps the devbox's VM devbox.
   If no:    nothing changes.
   Undo:     `devbox up` sets it up again.
 Take devbox down? [y/N] y
@@ -51,7 +51,7 @@ Taken down:
   removed /etc/devbox/ssh-host.json
   removed the user devbox-gateway
 Kept:
-  the VM devbox, with everything on it: a later `devbox up` uses it again
+  the devbox's VM devbox, with everything on it: a later `devbox up` uses it again
   /var/lib/devbox/gateway: the gateway's SSH keys, which your computers pin, and its wake history
   /etc/devbox/authorized_keys: the keys that are let in over SSH
   /etc/devbox/secrets.toml: the wake password's hash

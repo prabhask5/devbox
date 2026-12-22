@@ -6,7 +6,7 @@
 //! A kit named in the dotfiles' `[kits]` is fetched with git into its own directory under
 //! [`HOME`], kept whole, and brought up to date with every sync; one pinned to a tag stays at it.
 //! Fetching runs nothing of the kit's: no hook of git runs (`core.hooksPath` is turned off for
-//! every command, which the owner's own `core.hooksPath = .githooks` would otherwise point into
+//! every command, which the user's own `core.hooksPath = .githooks` would otherwise point into
 //! the kit), and what was fetched is checked before it is checked out: its `agent-kit.toml` is
 //! version 1 and every path, symbolic links included, stays inside the kit. A kit that cannot be
 //! fetched, or whose new version is refused, keeps its last good copy and says why. A kit that
@@ -20,16 +20,16 @@ use serde_json::{Value, json};
 use crate::config::DotfilesKit;
 use crate::system::{Command, System, is_dir};
 
-/// Where kits are kept, in the owner's home: one directory each, by its name in `[kits]`.
+/// Where kits are kept, in the user's home: one directory each, by its name in `[kits]`.
 pub const HOME: &str = ".local/share/devbox/kits";
 /// What the last apply knew of every kit: version, problem, what it added.
 pub const STATE: &str = ".local/state/devbox/kits.json";
 /// The file at a kit's root that makes it one.
 pub const MANIFEST: &str = "agent-kit.toml";
 /// The version of the kit format devbox reads.
-pub const FORMAT_VERSION: i64 = 1;
+pub(crate) const FORMAT_VERSION: i64 = 1;
 /// Where `github:` sources are fetched from, unless `DEVBOX_GITHUB_GIT` says otherwise.
-pub const GITHUB: &str = "https://github.com/";
+pub(crate) const GITHUB: &str = "https://github.com/";
 
 /// Where a kit comes from: `github:<owner>/<repository>`, following its default branch, or
 /// `github:<owner>/<repository>@<tag>`, pinned.
@@ -331,7 +331,7 @@ impl Kit {
 
 /// The `name` of a `SKILL.md`'s front matter.
 #[must_use]
-pub fn skill_name(text: &str) -> Option<String> {
+pub(crate) fn skill_name(text: &str) -> Option<String> {
     let rest = text.strip_prefix("---\n")?;
     let front = &rest[..rest.find("\n---")?];
     front.lines().find_map(|line| {
@@ -563,7 +563,7 @@ pub fn report(kit: &Kit) -> Value {
 }
 
 /// Writes what is known of the kits for `status` and `doctor`; without kits, the file goes.
-pub fn write_state(system: &dyn System, home: &Path, kits: &[Kit]) {
+pub(crate) fn write_state(system: &dyn System, home: &Path, kits: &[Kit]) {
     let path = home.join(STATE);
     if kits.is_empty() {
         let _ = system.remove_file(&path);

@@ -16,7 +16,7 @@ import (
 	"golang.org/x/crypto/ssh"
 )
 
-// What the gateway runs in the VM, over its own SSH connection as the owner's user. Each
+// What the gateway runs in the VM, over its own SSH connection as the VM user. Each
 // command's output is held to the fixtures in tests/fixtures/contracts, which the Rust tests
 // hold `devbox` to.
 const (
@@ -31,7 +31,7 @@ const (
 	vmNudge  = vmDevbox + " nudge --wait "
 	vmAnswer = vmDevbox + " nudge --answer"
 	// vmTell writes the gateway's notice, on its stdin, on every terminal in the VM: the sleep's
-	// warning, that it was kept awake, that its memory is being saved (5AQ of QA pass 5).
+	// warning, that it was kept awake, that its memory is being saved.
 	vmTell = vmDevbox + " nudge --tell"
 	// vmTighten asks the VM to hold what its sessions share to half its limits: the pool is
 	// nearly full. Its output is for the log only.
@@ -43,7 +43,7 @@ const (
 // `current` there is the one ~/.local/bin/devbox runs.
 const vmReleases = ".local/lib/devbox"
 
-// releaseName is what a release's directory may be called: a tag such as v2.1.0.
+// releaseName is what a release's directory may be called: a tag such as v1.1.0.
 var releaseName = regexp.MustCompile(`^v[0-9][0-9A-Za-z.+-]*$`)
 
 // vmWrongRelease is what vmHasRelease exits with when the file under the release's name is not
@@ -51,8 +51,8 @@ var releaseName = regexp.MustCompile(`^v[0-9][0-9A-Za-z.+-]*$`)
 const vmWrongRelease = 5
 
 // vmHasRelease makes the VM's release tag current, if the VM has it: a devbox there whose
-// SHA-256 is sum, the host release's. That a file is there says nothing of what it is (6M of QA
-// pass 6: `up` had installed v2.31.0's under v2.33.0's name, and no wake replaced it).
+// SHA-256 is sum, the host release's. That a file is there says nothing of what it is: another
+// release's file under this one's name would never be replaced by a wake.
 func vmHasRelease(tag, sum string) string {
 	return fmt.Sprintf(`f=%[1]s/releases/%[2]s/devbox; test -x "$f" || exit 4; s=$(sha256sum "$f") || exit 4; s=${s%%%% *}; [ "$s" = %[3]s ] || { echo "$s"; exit %[4]d; }; ln -sfn releases/%[2]s %[1]s/current`, vmReleases, tag, sum, vmWrongRelease)
 }
@@ -118,7 +118,7 @@ func (g *Gateway) runInVMWith(ctx context.Context, command string, stdin io.Read
 
 	session, err := client.NewSession()
 	if err != nil {
-		return fmt.Errorf("no session in the VM: %w", err)
+		return fmt.Errorf("no session in the devbox: %w", err)
 	}
 	stdout, err := session.StdoutPipe()
 	if err != nil {
@@ -128,7 +128,7 @@ func (g *Gateway) runInVMWith(ctx context.Context, command string, stdin io.Read
 	session.Stderr = &limitedWriter{&stderr, 64 << 10}
 	session.Stdin = stdin
 	if err := session.Start(command); err != nil {
-		return fmt.Errorf("%s did not start in the VM: %w", command, err)
+		return fmt.Errorf("%s did not start in the devbox: %w", command, err)
 	}
 	lines := bufio.NewScanner(stdout)
 	lines.Buffer(make([]byte, 64<<10), 1<<20)
@@ -204,7 +204,7 @@ func (t Typed) String() string {
 	case "editor":
 		return "typing in a terminal of the editor (" + t.Terminal + ")"
 	}
-	return "typing in a terminal of the VM (" + t.Terminal + ")"
+	return "typing in a terminal of the devbox (" + t.Terminal + ")"
 }
 
 // VMDisk is the VM's own disk, in bytes.
@@ -222,7 +222,7 @@ func (d VMDisk) percent() int64 {
 	return (used*100 + d.Total - 1) / d.Total
 }
 
-// AwakeAlerts says when the owner wants to hear that leftovers keep the VM awake: after how
+// AwakeAlerts says when the user wants to hear that leftovers keep the VM awake: after how
 // long (0: never), and how often again.
 type AwakeAlerts struct {
 	AfterSecs int64 `json:"after_secs"`

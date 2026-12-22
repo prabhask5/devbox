@@ -55,7 +55,7 @@ func FuzzNothingWakesTheVMWithoutTheWakePassword(f *testing.F) {
 			t.Errorf("%s %s%s: %d", method, host, path, resp.StatusCode)
 		}
 		if changes := h.incus.StateChanges(); len(changes) != 0 {
-			t.Errorf("%s %s%s made Incus change the VM's state: %v", method, host, path, changes)
+			t.Errorf("%s %s%s made Incus change the devbox's state: %v", method, host, path, changes)
 		}
 	})
 }

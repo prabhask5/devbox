@@ -1,5 +1,14 @@
 import type { GatewayStatus, SyncState, Wake } from "./status.ts";
-import { estimateOf, phasesOf, progress, readyHow, seconds, spoken, waitedMs } from "./wake.ts";
+import {
+  estimateOf,
+  phasesOf,
+  progress,
+  readyHow,
+  rowsOf,
+  seconds,
+  spoken,
+  waitedMs,
+} from "./wake.ts";
 
 /** What the gateway tells the page about the request it answered with the boot screen. */
 export interface Boot {
@@ -46,7 +55,7 @@ interface Headline {
 /** What the page should do by itself once it shows a state. */
 export type Followup = "none" | "open" | "reconnect";
 
-/** Where a wake came from, in words; no device or address, which only the owner sees. */
+/** Where a wake came from, in words; no device or address, which only the user sees. */
 function startedFrom(reason: string): string {
   if (reason === "ssh") return "Rex or SSH";
   if (reason === "login") return "the wake password";
@@ -87,10 +96,9 @@ function sleepStep(status: GatewayStatus, now: number): string {
 }
 
 /**
- * The save, which cannot be stopped (5AQ of QA pass 5): that it sleeps then, with the one
- * estimate of a save every place gives (how long it has left by the last one's length), or, once
- * a wake was asked, at once "waking as soon as the save ends" (5AK: a click during the save
- * showed nothing for its whole length).
+ * The save, which cannot be stopped: that it sleeps then, with the one estimate of a save every
+ * place gives (how long it has left by the last one's length), or, once a wake was asked, at
+ * once "waking as soon as the save ends", so that a click during the save shows something.
  */
 function savingSays(status: GatewayStatus, now: number, asked = false): string | undefined {
   const sleeping = status.sleeping;
@@ -112,8 +120,8 @@ function sleptWhen(status: GatewayStatus): string {
 
 /**
  * The footer: the sleep under way, from when it began, while one is; "Went to sleep at …" only
- * once it has slept (5AL of QA pass 5: while the 21:30 sleep saved its memory it named the sleep
- * before, at 14:38). Both from the records `--why` reads: the sleep's own, then `lastStop`.
+ * once it has slept, or it would name the sleep before while this one saves its memory. Both
+ * from the records `--why` reads: the sleep's own, then `lastStop`.
  */
 function sleepFooter(status: GatewayStatus | undefined): string {
   const sleeping = status?.sleeping;
@@ -156,7 +164,7 @@ function headline(
     return {
       dot: "",
       title: "devbox is not set up yet",
-      sub: "Run devbox up on the host to finish setting it up.",
+      sub: "Run devbox up on the server to finish setting it up.",
     };
   }
   const live = shownWake(boot, status, followed);
@@ -291,8 +299,8 @@ function Check() {
 
 function syncLine(sync: SyncState | undefined): string {
   if (!sync || sync.total === 0) return "";
-  const current = sync.current === undefined ? "" : ` · ${sync.current}`;
-  return `${String(sync.done)} of ${String(sync.total)} repos${current}`;
+  const current = sync.current === undefined ? "" : ` · ${shownName(sync.current)}`;
+  return `${String(sync.done)} of ${String(sync.total)} repositories${current}`;
 }
 
 function Phases({ wake, now }: { wake: Wake; now: number }) {
@@ -313,7 +321,7 @@ function Phases({ wake, now }: { wake: Wake; now: number }) {
           <span class="t">{seconds(waited)}</span>
         </li>
       )}
-      {phasesOf(wake).map(({ id, label }) => {
+      {rowsOf(wake, now).map(({ id, label, folded }) => {
         const timing = wake.phases[id];
         const eta = estimateOf(wake, id);
         let state = "pending";
@@ -326,11 +334,12 @@ function Phases({ wake, now }: { wake: Wake; now: number }) {
         } else if (timing?.end !== undefined) {
           state = "done";
           icon = <Check />;
-          time = seconds(timing.end - timing.start);
+          // With the steps after it that took no time to speak of.
+          time = seconds(timing.end - timing.start + folded);
         } else if (timing && wake.current === id) {
           state = "active";
           icon = <span class="spin" />;
-          // Past its estimate a step never counts below zero: it says so (4AG of QA pass 4).
+          // Past its estimate a step never counts below zero: it says so.
           const running = now - timing.start;
           time =
             seconds(running) +
@@ -367,18 +376,53 @@ function Phases({ wake, now }: { wake: Wake; now: number }) {
   );
 }
 
+/** `~/dotfiles` as a sync names it: the copy shells and agents read, not the repository. */
+const MIRROR = "~/dotfiles";
+
+/** A repository's name as the page shows it: the live copy of the dotfiles says what it is. */
+function shownName(name: string): string {
+  return name === MIRROR ? "dotfiles (live copy)" : name;
+}
+
 const MARKS: Partial<Record<string, string>> = { updated: " ↓", conflict: " ⚠", error: " ✕" };
 
+/** What each chip's state is, said on hover: no chip is a colour alone. */
+const STATES: Record<string, string> = {
+  current: "up to date, nothing to do",
+  updated: "updated from GitHub",
+  cloned: "cloned",
+  conflict: "left as it was",
+  skipped: "skipped",
+  error: "failed",
+};
+
 function Repos({ sync }: { sync: SyncState | undefined }) {
+  // The one being synced is drawn until its result is there, never beside it.
+  const running =
+    sync?.current !== undefined && !sync.results.some((repo) => repo.name === sync.current)
+      ? sync.current
+      : undefined;
   return (
     <div class="repos">
-      {sync?.results.map((repo) => (
-        <span key={repo.name} class={`chip ${repo.status}`} title={repo.detail}>
-          {repo.name}
-          {MARKS[repo.status] ?? ""}
+      {sync?.results.map((repo) => {
+        const state = STATES[repo.status] ?? repo.status;
+        const said = repo.detail ? `${state}: ${repo.detail}` : state;
+        const what =
+          repo.name === MIRROR
+            ? `${MIRROR}, the copy of your dotfiles that shells and agents read: `
+            : "";
+        return (
+          <span key={repo.name} class={`chip ${repo.status}`} title={what + said}>
+            {shownName(repo.name)}
+            {MARKS[repo.status] ?? ""}
+          </span>
+        );
+      })}
+      {running !== undefined && (
+        <span class="chip syncing" title="being synced now">
+          {shownName(running)}…
         </span>
-      ))}
-      {sync?.current !== undefined && <span class="chip syncing">{sync.current}…</span>}
+      )}
     </div>
   );
 }
@@ -407,19 +451,22 @@ function WakeProgress({ wake, now, onSkip, onRetry, boot }: { wake: Wake } & App
         <span>{left}</span>
       </div>
       <Phases wake={wake} now={now} />
-      <Repos sync={wake.sync} />
+      {/* The buttons stand above the repositories, which grow below them and move nothing. */}
       <div class="row">
         {wake.current === "sync" && !wake.done && !boot.needsAuth && (
           <button type="button" class="ghost" onClick={onSkip}>
             Open now
           </button>
         )}
+        {/* Ready keeps the button's place for the moment before the editor opens. */}
+        {wake.done && !boot.needsAuth && <span class="kept" aria-hidden="true" />}
         {wake.error !== undefined && (
           <button type="button" onClick={onRetry}>
             Try again
           </button>
         )}
       </div>
+      <Repos sync={wake.sync} />
       <details>
         <summary>Details</summary>
         <pre>{wake.log.join("\n")}</pre>

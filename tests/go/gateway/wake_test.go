@@ -74,7 +74,7 @@ func TestWakeRestoresAStatefulVM(t *testing.T) {
 		t.Errorf("sync: %+v", wake.Sync)
 	}
 	if !slices.ContainsFunc(h.vm.Commands(), func(c string) bool { return strings.HasPrefix(c, "devbox wake --json --now ") }) {
-		t.Errorf("commands in the VM: %v", h.vm.Commands())
+		t.Errorf("commands in the devbox: %v", h.vm.Commands())
 	}
 	if got := kinds(h.incus.StateChanges()); !reflect.DeepEqual(got, []string{"start stateful=true"}) {
 		t.Errorf("Incus state changes: %v", got)
@@ -86,7 +86,7 @@ func TestWakeRestoresAStatefulVM(t *testing.T) {
 		t.Errorf("instance: %s stateful=%v", status, stateful)
 	}
 	log := strings.Join(wake.Log, "\n")
-	for _, line := range []string{"Restoring the VM from its saved memory", "VM is running", "Rex is up", "code-server is up", "Set the VM's clock, which was 60.0s off", "Ready in "} {
+	for _, line := range []string{"Restoring the devbox from its saved memory", "The devbox is running", "Rex is up", "code-server is up", "Set the devbox's clock, which was 60.0s off", "Ready in "} {
 		if !strings.Contains(log, line) {
 			t.Errorf("wake log lacks %q:\n%s", line, log)
 		}
@@ -123,7 +123,7 @@ func TestWakeBootsAStoppedVMCold(t *testing.T) {
 	if !wake.Done || wake.Kind != gateway.WakeCold {
 		t.Fatalf("wake: %+v", wake)
 	}
-	if !strings.Contains(strings.Join(wake.Log, "\n"), "Booting the VM") {
+	if !strings.Contains(strings.Join(wake.Log, "\n"), "Booting the devbox") {
 		t.Errorf("log: %v", wake.Log)
 	}
 	if records := history(t, h); len(records) != 1 || records[0]["kind"] != "cold" {
@@ -143,12 +143,12 @@ func TestWakeAttachesToARunningVM(t *testing.T) {
 		t.Fatalf("wake: %+v", wake)
 	}
 	if got := h.incus.StateChanges(); len(got) != 0 {
-		t.Errorf("attaching must not change the VM's state: %v", got)
+		t.Errorf("attaching must not change the devbox's state: %v", got)
 	}
 	if records := history(t, h); len(records) != 0 {
 		t.Errorf("an attach is not a measurement: %v", records)
 	}
-	if !strings.Contains(strings.Join(wake.Log, "\n"), "VM already running") {
+	if !strings.Contains(strings.Join(wake.Log, "\n"), "The devbox is already running") {
 		t.Errorf("log: %v", wake.Log)
 	}
 }
@@ -320,7 +320,7 @@ func TestAWakeDuringAStopWaitsThenStarts(t *testing.T) {
 	woken := h.gw.RequestWake("test", "a test")
 	select {
 	case <-woken:
-		t.Fatal("the wake finished while the VM was still stopping")
+		t.Fatal("the wake finished while the devbox was still stopping")
 	case <-stopped:
 	}
 	<-woken
@@ -338,18 +338,18 @@ func TestAWakeDuringAStopWaitsThenStarts(t *testing.T) {
 	<-h.gw.Sleep("must be ignored", false)
 	<-woken
 	if status, _ := h.incus.Instance("devbox"); status != "Running" {
-		t.Errorf("the VM is %s after a sleep request during a wake", status)
+		t.Errorf("the devbox is %s after a sleep request during a wake", status)
 	}
 }
 
 // ARCHITECTURE.md § Automatic updates: `devbox update` does not wake a sleeping VM, so the VM gets the devbox of the
 // new release at its next wake, before `devbox wake` runs, over the gateway's own SSH.
 func TestAVMThatSleptThroughAnUpdateGetsTheReleaseAtItsNextWake(t *testing.T) {
-	release := filepath.Join(t.TempDir(), "releases", "v2.1.0", "devbox")
+	release := filepath.Join(t.TempDir(), "releases", "v1.1.0", "devbox")
 	if err := os.MkdirAll(filepath.Dir(release), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	binary := strings.Repeat("FAKE devbox v2.1.0\n", 50000) // about a megabyte
+	binary := strings.Repeat("FAKE devbox v1.1.0\n", 50000) // about a megabyte
 	if err := os.WriteFile(release, []byte(binary), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -363,50 +363,50 @@ func TestAVMThatSleptThroughAnUpdateGetsTheReleaseAtItsNextWake(t *testing.T) {
 		return synced, 0
 	})
 	<-h.gw.RequestWake("test", "a test")
-	if wake := h.wakeDone(); !wake.Done || !slices.Contains(wake.Log, "Bringing the VM devbox v2.1.0") {
+	if wake := h.wakeDone(); !wake.Done || !slices.Contains(wake.Log, "Bringing devbox v1.1.0 into the devbox") {
 		t.Fatalf("wake: %+v", wake)
 	}
-	installed := filepath.Join(home, ".local/lib/devbox/releases/v2.1.0/devbox")
+	installed := filepath.Join(home, ".local/lib/devbox/releases/v1.1.0/devbox")
 	data, err := os.ReadFile(installed)
 	info, _ := os.Stat(installed)
 	if err != nil || string(data) != binary || info.Mode().Perm() != 0o755 {
-		t.Fatalf("in the VM: %v, %d bytes", err, len(data))
+		t.Fatalf("in the devbox: %v, %d bytes", err, len(data))
 	}
-	if target, _ := os.Readlink(filepath.Join(home, ".local/lib/devbox/current")); target != "releases/v2.1.0" {
+	if target, _ := os.Readlink(filepath.Join(home, ".local/lib/devbox/current")); target != "releases/v1.1.0" {
 		t.Errorf("current is %q", target)
 	}
 	// Before `devbox wake`, so the wake runs the new one: the stand-in for it finds it there.
 	if !slices.ContainsFunc(h.vm.Commands(), func(c string) bool { return strings.HasPrefix(c, "devbox wake --json") }) {
-		t.Errorf("commands in the VM: %v", h.vm.Commands())
+		t.Errorf("commands in the devbox: %v", h.vm.Commands())
 	}
 	if !found.Load() {
-		t.Error("devbox wake ran before the release was in the VM")
+		t.Error("devbox wake ran before the release was in the devbox")
 	}
-	if !strings.Contains(h.logs.String(), `msg="wake: brought devbox into the VM" release=v2.1.0`) {
+	if !strings.Contains(h.logs.String(), `msg="wake: brought devbox into the devbox" release=v1.1.0`) {
 		t.Errorf("log:\n%s", h.logs.String())
 	}
 }
 
 func TestAVMThatHasTheReleaseIsNotSentItAgain(t *testing.T) {
-	release := filepath.Join(t.TempDir(), "releases", "v2.1.0", "devbox")
+	release := filepath.Join(t.TempDir(), "releases", "v1.1.0", "devbox")
 	if err := os.MkdirAll(filepath.Dir(release), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(release, []byte("FAKE devbox v2.1.0\n"), 0o755); err != nil {
+	if err := os.WriteFile(release, []byte("FAKE devbox v1.1.0\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	h := start(t, stoppedVM(true), withVMDevbox(release))
 	home := h.vm.sshd.Dir
-	dir := filepath.Join(home, ".local/lib/devbox/releases/v2.1.0")
+	dir := filepath.Join(home, ".local/lib/devbox/releases/v1.1.0")
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		t.Fatal(err)
 	}
 	// The release's own file, as `up` or an earlier wake put it there.
-	if err := os.WriteFile(filepath.Join(dir, "devbox"), []byte("FAKE devbox v2.1.0\n"), 0o755); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "devbox"), []byte("FAKE devbox v1.1.0\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	<-h.gw.RequestWake("test", "a test")
-	if wake := h.wakeDone(); !wake.Done || slices.Contains(wake.Log, "Bringing the VM devbox v2.1.0") {
+	if wake := h.wakeDone(); !wake.Done || slices.Contains(wake.Log, "Bringing devbox v1.1.0 into the devbox") {
 		t.Fatalf("wake: %+v", wake)
 	}
 	for _, session := range h.vm.sshd.Sessions() {
@@ -414,50 +414,50 @@ func TestAVMThatHasTheReleaseIsNotSentItAgain(t *testing.T) {
 			t.Errorf("sent again: %s", session.Command)
 		}
 	}
-	if target, _ := os.Readlink(filepath.Join(home, ".local/lib/devbox/current")); target != "releases/v2.1.0" {
+	if target, _ := os.Readlink(filepath.Join(home, ".local/lib/devbox/current")); target != "releases/v1.1.0" {
 		t.Errorf("current is %q", target)
 	}
 }
 
-// 6M of QA pass 6: `up` had written v2.31.0's devbox as releases/v2.33.0/devbox, and no wake ever
-// replaced it: the gateway asked only whether a file was there. It asks for the file's checksum,
-// and a file that is not the host release's is replaced, and said.
+// Another release's devbox under this release's name is not taken for the release because a
+// file is there: the gateway asks for the file's checksum, and a file that is not the host
+// release's is replaced, and said.
 func TestAFileUnderTheReleasesNameThatIsNotTheReleaseIsReplacedAtTheWake(t *testing.T) {
-	release := filepath.Join(t.TempDir(), "releases", "v2.33.0", "devbox")
+	release := filepath.Join(t.TempDir(), "releases", "v1.3.0", "devbox")
 	if err := os.MkdirAll(filepath.Dir(release), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(release, []byte("FAKE devbox v2.33.0\n"), 0o755); err != nil {
+	if err := os.WriteFile(release, []byte("FAKE devbox v1.3.0\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	h := start(t, stoppedVM(true), withVMDevbox(release))
 	home := h.vm.sshd.Dir
-	dir := filepath.Join(home, ".local/lib/devbox/releases/v2.33.0")
+	dir := filepath.Join(home, ".local/lib/devbox/releases/v1.3.0")
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(dir, "devbox"), []byte("FAKE devbox v2.31.0\n"), 0o755); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "devbox"), []byte("FAKE devbox v1.2.0\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	<-h.gw.RequestWake("test", "a test")
-	if wake := h.wakeDone(); !wake.Done || !slices.Contains(wake.Log, "Replacing the VM's devbox v2.33.0: the file there was not that release's") {
+	if wake := h.wakeDone(); !wake.Done || !slices.Contains(wake.Log, "Replacing devbox v1.3.0 in the devbox: the file there was not that release's") {
 		t.Fatalf("wake: %+v", wake)
 	}
-	if data, _ := os.ReadFile(filepath.Join(dir, "devbox")); string(data) != "FAKE devbox v2.33.0\n" {
-		t.Errorf("in the VM: %q", data)
+	if data, _ := os.ReadFile(filepath.Join(dir, "devbox")); string(data) != "FAKE devbox v1.3.0\n" {
+		t.Errorf("in the devbox: %q", data)
 	}
-	if target, _ := os.Readlink(filepath.Join(home, ".local/lib/devbox/current")); target != "releases/v2.33.0" {
+	if target, _ := os.Readlink(filepath.Join(home, ".local/lib/devbox/current")); target != "releases/v1.3.0" {
 		t.Errorf("current is %q", target)
 	}
 	// Said with what was there and what is there now.
-	was, now := sha256.Sum256([]byte("FAKE devbox v2.31.0\n")), sha256.Sum256([]byte("FAKE devbox v2.33.0\n"))
-	want := `msg="wake: the VM's devbox was not its release's file, and was replaced" release=v2.33.0 was=` + hex.EncodeToString(was[:]) + " now=" + hex.EncodeToString(now[:])
+	was, now := sha256.Sum256([]byte("FAKE devbox v1.2.0\n")), sha256.Sum256([]byte("FAKE devbox v1.3.0\n"))
+	want := `msg="wake: devbox in the devbox was not its release's file, and was replaced" release=v1.3.0 was=` + hex.EncodeToString(was[:]) + " now=" + hex.EncodeToString(now[:])
 	if !strings.Contains(h.logs.String(), want) {
 		t.Errorf("log:\n%s", h.logs.String())
 	}
 }
 
-// 5AG of QA pass 5: a VM woken from its saved memory goes on from the time it went to sleep at.
+// A VM woken from its saved memory goes on from the time it went to sleep at.
 // The wake sets its clock to the host's first, before Rex, code-server and the sync, and with
 // the host's time at that moment, however long it slept.
 func TestAWakeFromSavedMemorySetsTheClockFirst(t *testing.T) {
@@ -479,7 +479,7 @@ func TestAWakeFromSavedMemorySetsTheClockFirst(t *testing.T) {
 		t.Fatalf("set to %q", commands[clock])
 	}
 	if drift := time.Since(time.Unix(seconds, 0)); drift < 0 || drift > time.Minute {
-		t.Errorf("set to %d, not the host's time", seconds)
+		t.Errorf("set to %d, not the server's time", seconds)
 	}
 	for _, later := range []string{"rex ", "devbox wake "} {
 		at := slices.IndexFunc(commands, func(c string) bool { return strings.HasPrefix(c, later) })
@@ -487,7 +487,7 @@ func TestAWakeFromSavedMemorySetsTheClockFirst(t *testing.T) {
 			t.Errorf("%q ran before the clock was set: %v", later, commands)
 		}
 	}
-	if log := strings.Join(wake.Log, "\n"); !strings.Contains(log, "Set the VM's clock to the host's") {
+	if log := strings.Join(wake.Log, "\n"); !strings.Contains(log, "Set the devbox's clock to the server's") {
 		t.Errorf("wake log:\n%s", log)
 	}
 	for _, problem := range h.health().Problems {
@@ -497,7 +497,7 @@ func TestAWakeFromSavedMemorySetsTheClockFirst(t *testing.T) {
 	}
 }
 
-// 5AG: a clock that cannot be set is said in the wake's log and in the health, never passed over.
+// A clock that cannot be set is said in the wake's log and in the health, never passed over.
 func TestAClockThatCannotBeSetIsSaid(t *testing.T) {
 	h := start(t, stoppedVM(true), withTimings(func(timings *gateway.Timings) { timings.RexTimeout = 200 * time.Millisecond }))
 	h.vm.sshd.Program("sudo", func(_ []string, _ io.Reader, _, stderr io.Writer) uint32 {
@@ -506,7 +506,7 @@ func TestAClockThatCannotBeSetIsSaid(t *testing.T) {
 	})
 	<-h.gw.RequestWake("test", "a test")
 	wake := h.wakeDone()
-	if log := strings.Join(wake.Log, "\n"); !strings.Contains(log, "The VM's clock could not be set: ") {
+	if log := strings.Join(wake.Log, "\n"); !strings.Contains(log, "The devbox's clock could not be set: ") {
 		t.Errorf("wake log:\n%s", log)
 	}
 	if !slices.ContainsFunc(h.health().Problems, func(p string) bool { return strings.HasPrefix(p, "VM clock not set after its wake: ") }) {

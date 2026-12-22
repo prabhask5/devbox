@@ -2,8 +2,8 @@
 //! limit. It is listed with its path and size, and a health problem past a threshold. Nothing
 //! here removes it: `devbox clean` and the maintenance take away the global installs, crontab
 //! lines, stopped containers and volumes of the lists once no terminal is open that could be
-//! using them (6N of QA pass 6, `devbox_cli::cleanup`); a path that grew and a user unit stay.
-//! The owner marks one as theirs with `devbox clean --keep <path>`.
+//! using them (`devbox_cli::cleanup`); a path that grew and a user unit stay.
+//! The user marks one as theirs with `devbox clean --keep <path>`.
 //!
 //! Measuring stays cheap: the lists (crontab, user units, global installs, Docker) every run, the
 //! sizes only when the disk's use grew by more than [`RESCAN`] since they were last measured, or a
@@ -73,13 +73,13 @@ impl Drift {
             } else {
                 format!(", most of it in {}", item.largest)
             };
-            let _ = writeln!(out, "drift: {} {}{size}{inside}", item.kind, item.name);
+            let _ = writeln!(out, "outside cleanup: {} {}{size}{inside}", item.kind, item.name);
         }
         if let Some(first) = self.items.first() {
             let _ = writeln!(
                 out,
-                "a global install, a crontab line, a container that does not run or a volume no session made goes at the next cleanup with no terminal open, each with its `devbox undo`; a path or a unit stays. To keep one: `devbox clean --keep` with its name, as in `devbox clean --keep {}`",
-                first.name
+                "a global install, a crontab line, a container that does not run or a volume no session made goes at the next cleanup with no terminal open, written down first (`devbox undo` lists what can be brought back); a path or a unit stays. To keep one: `devbox clean --keep {}`",
+                crate::setup::quoted(&first.name)
             );
         }
         out
@@ -100,8 +100,8 @@ fn baseline_path(home: &Path) -> PathBuf {
     home.join(".local/state/devbox/drift.json")
 }
 
-/// Where `dotfiles.sh` says that it is installing the owner's setup (`running`), and that it
-/// has (`done`): what its install script installs is the owner's, and never drift.
+/// Where `dotfiles.sh` says that it is installing the user's setup (`running`), and that it
+/// has (`done`): what its install script installs is the user's, and never drift.
 fn accept_path(home: &Path) -> PathBuf {
     home.join(".local/state/devbox/drift-accept")
 }
@@ -110,7 +110,7 @@ fn accept_path(home: &Path) -> PathBuf {
 const INSTALL_HOLDS: u64 = 2 * 3600;
 
 /// While the dotfiles are being installed, and once after: everything in the lists that was not
-/// drift already is the baseline's. Without this the cleanup would take away what the owner's
+/// drift already is the baseline's. Without this the cleanup would take away what the user's
 /// own install script had just installed, since no session made it.
 fn accept_the_install(
     system: &dyn System,
@@ -137,7 +137,7 @@ fn accept_the_install(
     }
 }
 
-/// The paths the owner keeps on purpose: `[clean] keep` and `devbox clean --keep`.
+/// The paths the user keeps on purpose: `[clean] keep` and `devbox clean --keep`.
 pub(super) fn kept(system: &dyn System, options: &CleanOptions) -> Vec<String> {
     let home = options.home.display().to_string();
     let mut kept: Vec<String> =
@@ -175,6 +175,15 @@ fn known(options: &CleanOptions, system: &dyn System) -> Vec<PathBuf> {
         ".local/share/mise",
         ".claude",
         ".codex",
+        // What devbox installs for the agents and the editor, and what they keep of their own.
+        ".local/share/claude",
+        ".local/bin/claude",
+        ".local/share/opencode",
+        ".config/opencode",
+        ".opencode",
+        ".local/share/code-server",
+        ".config/code-server",
+        ".config/rex",
         ".local/lib/node_modules",
     ]
     .iter()
@@ -310,7 +319,7 @@ fn lists(system: &dyn System, home: &Path) -> BTreeMap<String, Vec<String>> {
     found
 }
 
-/// What the lists hold now that they did not at the baseline, and the owner does not keep.
+/// What the lists hold now that they did not at the baseline, and the user does not keep.
 fn new_in_lists(
     system: &dyn System,
     before: &BTreeMap<String, Vec<String>>,
@@ -323,7 +332,7 @@ fn new_in_lists(
         for name in names.iter().filter(|n| !before.contains(n) && !kept(n)) {
             let sized = kind == "npm -g" || kind == "pip --user";
             let grown = if sized { du(system, Path::new(name)) } else { 0 };
-            // An install too small to show as more than 0.0 GiB is not worth the owner's look.
+            // An install too small to show as more than 0.0 GiB is not worth the user's look.
             if sized && crate::pool::gib(grown) == crate::pool::gib(0) {
                 continue;
             }

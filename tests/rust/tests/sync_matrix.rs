@@ -219,7 +219,7 @@ fn a_branch_whose_upstream_was_deleted_is_skipped() {
 }
 
 /// A checkout whose branch was merged and deleted on GitHub goes back to the default branch, as a
-/// change it says with its undo; the branch stays. On a real VM sync said for days what to type.
+/// change it says with its undo; the branch stays. Sync does it, and never says what to type.
 #[test]
 fn a_branch_merged_and_deleted_on_github_goes_back_to_the_default_branch() {
     let s = Sandbox::new();
@@ -267,7 +267,7 @@ fn a_rebase_or_merge_in_progress_is_skipped() {
     s.git(&dir, &["commit", "--quiet", "-am", "mine"]);
     s.git(&dir, &["fetch", "--quiet"]);
 
-    // The owner is in the middle of resolving a rebase by hand.
+    // The user is in the middle of resolving a rebase by hand.
     assert!(!s.try_git(&dir, &["rebase", "origin/main"]).0);
     let before = s.snapshot(&dir);
     let result = s.sync_one("app");
@@ -388,7 +388,7 @@ fn safety_refs_are_kept_for_thirty_days() {
 }
 
 #[test]
-fn an_older_stash_of_the_owner_is_left_in_place() {
+fn an_older_stash_of_the_user_is_left_in_place() {
     let s = Sandbox::new();
     let dir = s.repository("app");
     s.write(&dir, "README.md", "# app\nan old idea\n");
@@ -534,12 +534,11 @@ fn number(change: &devbox_core::talk::Change) -> String {
     number.to_owned()
 }
 
-/// 6N and 6P of QA pass 6 (the owner: "DELETE DELETE DELETE! … devbox is ephemeral"): the
-/// branches GitHub deleted were asked about at a terminal only, one list and a typed `delete`,
-/// and a deleted one's undo was a raw `git -C …` or "none: its commits are gone". Four branches
-/// GitHub deleted (merged, squash-merged, with commits that are nowhere else, and checked out)
-/// are all gone after one `devbox sync` with nobody there to ask, each a change whose undo is
-/// `devbox undo <number>`, and each comes back with it, at the commit it had.
+/// The VM is ephemeral, and cleaning it up is never the user's chore: branches GitHub deleted
+/// are never asked about, and no undo is a raw `git -C …` or "none: its commits are gone". Four
+/// branches GitHub deleted (merged, squash-merged, with commits that are nowhere else, and
+/// checked out) are all gone after one `devbox sync` with nobody there to ask, each a change
+/// whose undo is `devbox undo <number>`, and each comes back with it, at the commit it had.
 #[test]
 #[allow(clippy::too_many_lines)] // one repository, from the four branches to each one's undo
 fn four_branches_github_deleted_go_at_one_sync_with_no_question_and_each_comes_back_with_undo() {
@@ -608,7 +607,14 @@ fn four_branches_github_deleted_go_at_one_sync_with_no_question_and_each_comes_b
             .unwrap_or_else(|| panic!("no change for {branch}: {changes:#?}"))
     };
     assert_eq!(of("merged").after.as_deref(), Some("deleted here"));
-    assert!(of("squashed").why.ends_with("its work is on main already"), "{}", of("squashed").why);
+    // Only a branch whose commits are on main is said to be there already; one that went into a
+    // bundle says so, however its work got to main.
+    assert!(of("merged").why.ends_with("and its work is on main already"), "{}", of("merged").why);
+    assert!(
+        of("squashed").why.ends_with(" not on main, kept in the bundle"),
+        "{}",
+        of("squashed").why
+    );
     assert!(
         of("unpushed").before.as_deref().unwrap().ends_with(", 2 commits only here"),
         "{:?}",
@@ -634,7 +640,7 @@ fn four_branches_github_deleted_go_at_one_sync_with_no_question_and_each_comes_b
         assert_eq!(&s.git(&dir, &["rev-parse", branch]), tip, "{branch}: {out}");
     }
     assert_eq!(s.git(&dir, &["branch", "--show-current"]), "current");
-    // Brought back, a branch is the owner's: the next sync leaves all four.
+    // Brought back, a branch is the user's: the next sync leaves all four.
     let (_, out, _) = s.devbox(&["sync"]);
     assert!(!out.contains("cleaned up"), "{out}");
     for branch in branches {
@@ -654,13 +660,13 @@ fn four_branches_github_deleted_go_at_one_sync_with_no_question_and_each_comes_b
     // Nothing in the VM's cleanup asks: neither module has a question in it.
     for source in ["crates/devbox-cli/src/gone.rs", "crates/devbox-cli/src/cleanup.rs"] {
         let text = devbox_tests::read(source);
-        for asking in ["Question::", "ask_line", "ask_yes_no", "ask_choice"] {
+        for asking in ["Question::", "Choice::", "ask_line", "ask_yes_no", "ask_choice"] {
             assert!(!text.contains(asking), "{source} asks ({asking})");
         }
     }
 }
 
-/// 6N: a checked-out branch GitHub deleted that has uncommitted changes is kept whole: the
+/// A checked-out branch GitHub deleted that has uncommitted changes is kept whole: the
 /// changes go into a stash with devbox's ref on it, as a sync's backup does, the checkout goes
 /// to main, and `devbox undo` puts the checkout back on the branch with the changes as they were.
 #[test]
@@ -697,7 +703,7 @@ fn a_checked_out_gone_branch_with_uncommitted_changes_is_stashed_and_comes_back_
     assert_eq!((now.head, now.files, now.untracked), (before.head, before.files, before.untracked));
 }
 
-/// 6N, safety: a checked-out branch with work of its own stays while a program works in the
+/// A checked-out branch GitHub deleted, with work of its own, stays while a program works in the
 /// checkout (an agent mid-turn would commit onto main), is said, and goes at the sync after
 /// that stops.
 #[test]
@@ -724,7 +730,7 @@ fn a_checked_out_gone_branch_stays_while_a_program_works_in_the_checkout() {
     assert_eq!(s.git(&dir, &["branch", "--show-current"]), "main");
 }
 
-/// 5AJ of QA pass 5: a branch whose pull request GitHub merged at this very commit is merged,
+/// A branch whose pull request GitHub merged at this very commit is merged,
 /// whatever its commits say; one whose pull request was merged at an earlier commit has work of
 /// its own. Either way it goes, its commits in a bundle first, and the change says which it was.
 #[test]
@@ -750,17 +756,19 @@ fn a_branch_whose_pull_request_was_merged_is_merged() {
             .map(|change| change.why.clone())
             .unwrap()
     };
-    assert_eq!(
-        why("reviewed"),
-        "devbox's cleanup: GitHub had deleted it, and its work is on main already"
+    assert!(
+        why("reviewed").ends_with("commit not on main, kept in the bundle")
+            || why("reviewed").ends_with("commits not on main, kept in the bundle"),
+        "{}",
+        why("reviewed")
     );
     assert_eq!(
         why("amended"),
-        "devbox's cleanup: GitHub had deleted it; its work that is nowhere else (1 commit) was kept first"
+        "devbox's cleanup: GitHub had deleted it; 1 commit not on main, kept in the bundle"
     );
 }
 
-/// FF of QA pass 3 and 4Y of QA pass 4: the checkout's own branch, gone from GitHub, is left for
+/// The checkout's own branch, gone from GitHub, is left for
 /// the default branch, or for `origin/main`, detached, when `main` is checked out in another
 /// worktree, which git refuses to check out twice.
 #[test]

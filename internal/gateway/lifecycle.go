@@ -11,8 +11,8 @@ import (
 	"github.com/prabhask5/devbox/internal/config"
 )
 
-// The sleep's lifecycle, as ARCHITECTURE.md § Sleep and wake's table has it (5AQ of QA pass 5):
-// one word for the state every surface shows, and what the owner is told on the way.
+// The sleep's lifecycle, as ARCHITECTURE.md § Sleep and wake's table has it:
+// one word for the state every surface shows, and what the user is told on the way.
 const (
 	LifeAwake       = "awake"         // something keeps it awake, or it does not sleep
 	LifeCountdown   = "counting down" // nothing keeps it awake: it sleeps at idle.sleepsAt
@@ -24,7 +24,7 @@ const (
 	LifeWaking      = "waking"
 )
 
-// Warning is an idle sleep's warning: devbox sleeps at SleepsAt unless the owner does something.
+// Warning is an idle sleep's warning: devbox sleeps at SleepsAt unless the user does something.
 type Warning struct {
 	Began    int64  `json:"began"`    // Unix ms
 	SleepsAt int64  `json:"sleepsAt"` // Unix ms
@@ -35,11 +35,11 @@ type Warning struct {
 // KeptAwake is the last warning that activity cancelled.
 type KeptAwake struct {
 	At   int64  `json:"at"`  // Unix ms
-	Why  string `json:"why"` // what kept it awake: "typing in a terminal of the VM (…)"
+	Why  string `json:"why"` // what kept it awake: "typing in a terminal of the devbox (…)"
 	Text string `json:"text"`
 }
 
-// warnText is the warning every terminal and the page get (5AQ).
+// warnText is the warning every terminal and the page get.
 func warnText(left time.Duration, reason string) string {
 	return fmt.Sprintf("devbox goes to sleep in %ds (%s): press any key to keep it awake", int(left.Round(time.Second).Seconds()), reason)
 }
@@ -53,6 +53,15 @@ func savingText(left time.Duration) string {
 	return "devbox is saving its memory, then sleeps (about " + spoken(max(left, time.Second)) + ")"
 }
 
+// maintenanceText is what the shells in the VM say, where the warning was, while the maintenance
+// before an idle sleep runs. It is drawn only by a shell at its prompt, where one key counts.
+const maintenanceText = "devbox runs its maintenance, then sleeps: a key in this terminal calls it off"
+
+// maintenanceHolds is how long the VM goes on saying a key typed in a terminal after it was told
+// of the maintenance: longer than a maintenance takes. The save's own line, or "kept awake",
+// ends it before.
+const maintenanceHolds = time.Hour
+
 // closesText is what the shells in the VM are told with it: what becomes of their terminal.
 const closesText = ": this terminal closes then; reconnect to wake it"
 
@@ -63,7 +72,7 @@ func frozenText(agents []string) string {
 	if len(agents) > 1 {
 		was, goes = " were", "go"
 	}
-	return strings.Join(agents, ", ") + was + " at work: frozen with the VM, " + goes + " on after the wake"
+	return strings.Join(agents, ", ") + was + " at work: frozen with the devbox, " + goes + " on after the wake"
 }
 
 // wakeAfterText is what a click, a key or a login during the save is told at once.
@@ -126,8 +135,8 @@ func (g *Gateway) saveLeft() time.Duration {
 // agent's hook reads, and for a warning the seconds it holds, which the VM counts down where
 // the line is and during which it says a key typed in any terminal. A VM that does not answer,
 // or whose devbox is older, is told nothing: it is never waited for. It returns how many shells
-// drew it, and -1 when the VM did not say (6Q of QA pass 6: the gateway said "warned every
-// terminal" for a notice that reached none).
+// drew it, and -1 when the VM did not say, so that nothing says "warned every terminal" of a
+// notice that reached none.
 func (g *Gateway) tellTerminals(text, sleeping string, warning time.Duration) int {
 	command := vmTell
 	if sleeping != "" {
@@ -149,12 +158,12 @@ func (g *Gateway) tellTerminals(text, sleeping string, warning time.Duration) in
 	})
 	switch {
 	case err != nil:
-		g.log.Info("the terminals in the VM were not told", "text", text, "error", err)
+		g.log.Info("the terminals in the devbox were not told", "text", text, "error", err)
 		return -1
 	case told < 0:
-		g.log.Info("the VM did not say how many terminals it told", "text", text)
+		g.log.Info("the devbox did not say how many terminals it told", "text", text)
 	default:
-		g.log.Info("told the terminals in the VM", "terminals", told, "text", text)
+		g.log.Info("told the terminals in the devbox", "terminals", told, "text", text)
 	}
 	return told
 }
@@ -173,9 +182,9 @@ func (g *Gateway) tellTerminalsLater(text, sleeping string) {
 func warnedText(told int, text string) string {
 	switch {
 	case told < 0:
-		return "warned the page only: the VM did not say that it told its terminals: " + text
+		return "warned the page only: the devbox did not say that it told its terminals: " + text
 	case told == 0:
-		return "warned the page only: no terminal in the VM has a shell at its prompt: " + text
+		return "warned the page only: no terminal in the devbox has a shell at its prompt: " + text
 	case told == 1:
 		return "warned 1 terminal and the page: " + text
 	}
@@ -266,7 +275,7 @@ func (g *Gateway) personAtTerminal(who string) {
 	}
 }
 
-// ownerActive is the owner's activity (kind and detail as markActivity has them) against the
+// ownerActive is the user's activity (kind and detail as markActivity has them) against the
 // lifecycle: it cancels a warning, calls a sleep that has not begun its save off at once, and
 // during the save it is told the wake that follows.
 func (g *Gateway) ownerActive(detail string) {
@@ -280,7 +289,7 @@ func (g *Gateway) ownerActive(detail string) {
 
 // callOff calls the sleep under way off at once, when its memory is not being saved yet: the
 // state is awake again, and the sleep's own goroutine, at its next step, ends without one
-// (5AQ: maintenance included, which goes on in the VM to its end). It returns whether it did.
+// (the maintenance included, which goes on in the VM to its end). It returns whether it did.
 // The caller holds mu.
 func (g *Gateway) callOff(why string) bool {
 	if g.sleeping == nil || g.offCalled || g.sleeping.Step == "saving" {
@@ -317,7 +326,7 @@ func (g *Gateway) endIfCalledOff(done chan struct{}) bool {
 
 // savingBegins is what the shells in the VM are told, before their terminals close, as the
 // memory begins to be saved, with the step an agent's hook reads; when an agent was at work (a
-// sleep the owner forced), that it is frozen with the VM and goes on after the wake: nothing
+// sleep the user forced), that it is frozen with the VM and goes on after the wake: nothing
 // stops it. The caller holds mu.
 func (g *Gateway) savingBegins() (text, step string) {
 	text = savingText(g.saveLeft()) + closesText

@@ -4,30 +4,30 @@
  2. Gateway user and keys
     + create the system user devbox-gateway, which the gateway runs as
     + make the gateway's host key, which your computers pin (/var/lib/devbox/gateway/ssh/host_ed25519_key)
-    + make the gateway's own key, which lets it log in to the VM (/var/lib/devbox/gateway/ssh/upstream_ed25519_key)
+    + make the gateway's own key, which lets it log in to the devbox (/var/lib/devbox/gateway/ssh/upstream_ed25519_key)
  3. Secrets
     + write /etc/devbox/secrets.toml: wake password hash, cookie secret (mode 0600)
  4. Incus instance
-    + create devbox: images:ubuntu/26.04/cloud, 3 CPU, 5GiB memory, 60GiB disk, 10.77.0.10 on incusbr0, memory saved on sleep (6GiB of disk), not started with the host, user dev with 1 SSH key(s)
- 5. Provision the VM
-    + install as dev in devbox: base packages, Docker, code-server on :8080, claude, codex, opencode, devbox (v2.0.0, as on this host) and its timer, agent instructions
-    + let the gateway's SSH key into the VM, from 10.77.0.1 only, and record the VM's SSH host key
-    no GitHub token on this host: your repositories are not cloned or kept current. Run devbox up on a terminal to be asked for one, or sign in with `gh auth login`
+    + create devbox: images:ubuntu/26.04/cloud, 3 CPU, 5GiB memory, 60GiB disk, 10.77.0.10 on incusbr0, memory saved on sleep (6GiB of disk), not started with the server, user dev with 1 SSH key(s)
+ 5. Provision the devbox
+    + install as dev in devbox: base packages, Docker, code-server on :8080, claude, codex, opencode, devbox (v1.1.0, as on this server) and its timer, agent instructions
+    + let the gateway's SSH key into the devbox, from 10.77.0.1 only, and record the devbox's SSH host key
+    no GitHub token on this server: your repositories are not cloned or kept current. Run devbox up on a terminal to be asked for one, or sign in with `gh auth login`
  6. Dotfiles
     none given: `devbox up --dotfiles` followed by your dotfiles repository's clone URL (GitHub's Code button shows it) brings your shell, editor and agent setup
- 7. Host config
+ 7. Server config
     + write /etc/devbox/devbox.toml: code.example.com → devbox (10.77.0.10)
     + write /etc/devbox/gateway.toml: what the gateway reads of it
     + write /etc/devbox/ssh-host.json: the SSH host's name, for the gateway's SSH server
     + let 1 SSH key(s) of yours in through the gateway (/etc/devbox/authorized_keys)
     + write /etc/devbox/ntfy.toml: pushes to your phone through https://ntfy.sh, on a new unguessable topic (mode 0600)
-    + copy them into the VM as ~dev/.config/devbox/ntfy.toml, for agent alerts
+    + copy them into the devbox as ~dev/.config/devbox/ntfy.toml, for agent alerts
  8. Gateway
     + write /etc/systemd/system/devbox-gateway.service: the unit as this release has it
     + write /etc/systemd/system/devbox-update.service: the unit as this release has it
     + write /etc/systemd/system/devbox-update.timer: the unit as this release has it
     + systemctl daemon-reload
-    + start the gateway, and the daily update, now and with the host
+    + start the gateway, and the daily update, now and with the server
     check that it answers at http://172.20.0.1:8080/__devbox/health
  9. Routing
     + write /etc/traefik/dynamic/devbox.yml: code.example.com → http://172.20.0.1:8080

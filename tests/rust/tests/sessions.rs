@@ -369,12 +369,11 @@ fn an_interrupted_session_with_a_server_still_running_is_left_until_the_server_e
     assert_eq!(added(&before, &vm.picture()), [] as [String; 0]);
 }
 
-/// QA pass 3: `docker run -d --name qa-leftover …` in a Rex terminal, the terminal closed at
-/// 17:01, and the container was gone by 17:48. It runs in Docker's cgroup, not the terminal's, so
-/// the first run of the timer that found the terminal's cgroup empty took the terminal for over
-/// and removed it, 23 hours before its time. A container of a closed terminal that runs keeps the
-/// terminal lingering: it stops with the leftovers (`devbox awake`, `[idle] leftovers`), and only
-/// then is it removed.
+/// A container started with `docker run -d` in a Rex terminal runs in Docker's cgroup, not the
+/// terminal's, so the terminal's cgroup is empty once the terminal is closed, and a cleanup that
+/// took the terminal for over would remove the container a day before its time. A container of a
+/// closed terminal that runs keeps the terminal lingering: it stops with the leftovers
+/// (`devbox awake`, `[idle] leftovers`), and only then is it removed.
 #[test]
 fn a_closed_terminals_container_is_still_there_an_hour_later() {
     let mut vm = Vm::new();
@@ -477,7 +476,7 @@ fn a_misbehaving_session_ends_removed_under_a_limit_or_in_drift() {
     put(&vm.home("scratch/notes.txt"), 70 * MIB);
     put(&vm.home(".cache/thing/blob"), 2 * MIB);
     // The test's home is in memory on small machines: a file over the drift's notice (64 MiB)
-    // stands in for the brief's 2 GB, which is the same path through the code.
+    // stands in for one of 2 GB, which is the same path through the code.
     put(&vm.home("big.bin"), 80 * MIB);
     // docker run, docker build and a named volume, all through its socket and so labelled.
     let label = format!("--filter label=devbox.session={ONE}");
@@ -488,7 +487,7 @@ fn a_misbehaving_session_ends_removed_under_a_limit_or_in_drift() {
     vm.answer("crontab", "-l", "*/5 * * * * curl example.com\n");
     put(&vm.home(".config/systemd/user/poll.timer"), 50);
     // A global install large enough to show (0.1 GiB rounded) is drift; one that rounds to
-    // 0.0 GiB is not worth the owner's look, and is the one thing left unaccounted for below.
+    // 0.0 GiB is not worth the user's look, and is the one thing left unaccounted for below.
     put(&vm.home(".local/lib/node_modules/left-pad/index.js"), 60 * MIB);
     put(&vm.home(".local/lib/python3.12/site-packages/requests/__init__.py"), 1000);
     put(&PathBuf::from(&vars["TMPDIR"]).join("x"), 10);
@@ -554,7 +553,7 @@ fn a_misbehaving_session_ends_removed_under_a_limit_or_in_drift() {
     assert_eq!(left, [] as [String; 0]);
     assert!(vm.home(".cache/ms-playwright/chromium").exists(), "the browsers are kept");
 
-    // Past its threshold, drift is a health problem; a path the owner keeps is no longer drift.
+    // Past its threshold, drift is a health problem; a path the user keeps is no longer drift.
     let mut low = settings();
     low.drift_gib = 0;
     sessions::clean(&vm.sandbox.system, &vm.options(false, low));
@@ -577,9 +576,45 @@ fn a_misbehaving_session_ends_removed_under_a_limit_or_in_drift() {
     );
 }
 
-/// 6N of QA pass 6 (the owner: "DELETE DELETE DELETE! … devbox is ephemeral"): drift was listed
-/// for ever ("drift is never removed by devbox; remove it, or keep it"), so cleaning up was the
-/// owner's chore. What was installed outside a session (a global npm, pip and cargo install, a
+/// What devbox itself installs for an agent is devbox's own and never drift: Claude Code's
+/// install keeps its versions in `~/.local/share/claude/versions`, and of those the one that runs
+/// and the one before it stay, as a limit like the caches'.
+#[test]
+fn an_agents_own_install_is_never_drift_and_keeps_the_version_that_runs_and_the_one_before() {
+    let mut vm = Vm::new();
+    let first = vm.clean();
+    assert!(first.drift.items.is_empty() && first.drift.sizes_measured);
+    for version in ["2.1.352", "2.1.353", "2.1.354"] {
+        put(&vm.home(&format!(".local/share/claude/versions/{version}")), MIB);
+    }
+    put(&vm.home(".local/share/claude/versions/2.1.355"), 70 * MIB);
+    put(&vm.home(".local/share/opencode/bin/opencode"), 70 * MIB);
+    // Something beside them that nothing owns is drift, so the look is a real one.
+    put(&vm.home(".local/share/stray/blob"), 70 * MIB);
+    std::fs::create_dir_all(vm.home(".local/bin")).unwrap();
+    std::os::unix::fs::symlink(
+        vm.home(".local/share/claude/versions/2.1.355"),
+        vm.home(".local/bin/claude"),
+    )
+    .unwrap();
+
+    // Sizes are measured again once a day.
+    vm.later(Duration::from_hours(25));
+    let report = vm.clean();
+    assert!(report.drift.sizes_measured);
+    let drift: Vec<&str> = report.drift.items.iter().map(|item| item.name.as_str()).collect();
+    assert_eq!(drift, [vm.home(".local/share/stray").display().to_string()], "{drift:?}");
+    let kept: Vec<bool> = ["2.1.352", "2.1.353", "2.1.354", "2.1.355"]
+        .iter()
+        .map(|version| vm.home(&format!(".local/share/claude/versions/{version}")).exists())
+        .collect();
+    assert_eq!(kept, [false, false, true, true]);
+    let cap = report.caps.iter().find(|cap| cap.name == "claude").expect("a limit named claude");
+    assert_eq!(cap.pruned, 2 * MIB as u64, "{cap:?}");
+}
+
+/// The VM is ephemeral, and cleaning it up is never the user's chore: drift is not listed for
+/// ever. What was installed outside a session (a global npm, pip and cargo install, a
 /// crontab line, a container that does not run, a volume) stays while a terminal is open that
 /// could be using it, and goes at the next `devbox clean` with none open: each written down
 /// first, a change whose undo is `devbox undo <number>`, which brings it back and keeps it. A
@@ -672,7 +707,7 @@ fn drift_installed_outside_a_session_goes_with_no_terminal_open_and_stays_while_
     vm.open_terminal(ONE, &repo);
     let out = clean(&vm);
     assert!(
-        out.contains(&format!("drift: npm -g {}", modules.join("left-pad").display())),
+        out.contains(&format!("outside cleanup: npm -g {}", modules.join("left-pad").display())),
         "{out}"
     );
     assert!(!out.contains("cleaned up"), "{out}");
@@ -705,9 +740,12 @@ fn drift_installed_outside_a_session_goes_with_no_terminal_open_and_stays_while_
     assert_eq!(std::fs::read_to_string(&tab).unwrap(), "");
     assert!(!modules.join("left-pad").exists() && !site.join("requests").exists());
     // What stays is still listed: the unit, and the container that runs.
-    assert!(out.contains("drift: user unit poll.timer"), "{out}");
-    assert!(out.contains("drift: docker container serving"), "{out}");
-    assert!(!out.contains("left-pad") && !out.contains("drift: docker volume data"), "{out}");
+    assert!(out.contains("outside cleanup: user unit poll.timer"), "{out}");
+    assert!(out.contains("outside cleanup: docker container serving"), "{out}");
+    assert!(
+        !out.contains("left-pad") && !out.contains("outside cleanup: docker volume data"),
+        "{out}"
+    );
 
     // Each is a change whose undo is one devbox command, which brings it back and keeps it.
     let file = vm.sandbox.options().state_dir.join(devbox_core::kept::FILE);
@@ -715,7 +753,7 @@ fn drift_installed_outside_a_session_goes_with_no_terminal_open_and_stays_while_
         devbox_core::kept::read(&vm.sandbox.system, &file)
             .into_iter()
             .map(|kept| kept.change)
-            .filter(|change| change.what.starts_with("drift: "))
+            .filter(|change| change.what.starts_with("outside cleanup: "))
             .collect();
     assert_eq!(changes.len(), 7, "{changes:#?}");
     let undo = |what: &str| {
@@ -754,8 +792,8 @@ fn drift_installed_outside_a_session_goes_with_no_terminal_open_and_stays_while_
     assert!(vm.calls().contains("docker volume create data\n"));
 }
 
-/// 6N, what must not go: `devbox up` runs the dotfiles' own install script with no terminal
-/// open, and what that installs globally is the owner's setup. While the script runs
+/// What must not go: `devbox up` runs the dotfiles' own install script with no terminal
+/// open, and what that installs globally is the user's setup. While the script runs
 /// (`drift-accept` says `running`) and once after (`done`), what is new in the lists is the
 /// baseline's and not drift; what was drift before stays drift, and goes.
 #[test]
@@ -792,7 +830,7 @@ fn what_the_dotfiles_install_script_installs_is_never_taken_for_drift() {
     install("stray");
     vm.open_terminal(ONE, &repo);
     let out = clean(&vm);
-    assert!(out.contains("drift: npm -g ") && out.contains("/stray"), "{out}");
+    assert!(out.contains("outside cleanup: npm -g ") && out.contains("/stray"), "{out}");
     assert!(modules.join("stray").exists());
     vm.close(ONE, false);
     // `up` applies the dotfiles: their install script installs a tool while it runs.
@@ -815,7 +853,7 @@ fn what_the_dotfiles_install_script_installs_is_never_taken_for_drift() {
     assert!(modules.join("prettier").exists() && modules.join("eslint").exists(), "{out}");
 }
 
-/// 6N: the cleanup's timer has no `~/.cargo/bin` on its `PATH`. A thing whose own tool is not
+/// The cleanup's timer has no `~/.cargo/bin` on its `PATH`. A thing whose own tool is not
 /// to be found stays listed as drift and is said, which is no failed cleanup and no health
 /// problem; with rustup's cargo where a VM has it, it goes.
 #[test]
@@ -832,7 +870,7 @@ fn drift_whose_tool_is_not_there_stays_listed_and_is_no_failed_cleanup() {
 
     let (code, out, err) = clean(&vm);
     assert_eq!(code, std::process::ExitCode::SUCCESS, "{out}{err}");
-    assert!(out.contains("drift: cargo install ripgrep 14.1.0 "), "{out}");
+    assert!(out.contains("outside cleanup: cargo install ripgrep 14.1.0 "), "{out}");
     assert!(out.contains(" stays: cargo could not be run: "), "{out}");
     assert!(!out.contains("cleaned up") && !out.contains('✗'), "{out}");
     assert!(!vm.home(".local/state/devbox/cleanup-failed.json").exists());
@@ -875,8 +913,8 @@ fn what_a_node_install_ships_with_itself_is_not_drift() {
     assert!(human.contains("(+0.1 GiB)") && !human.contains("0.0 GiB"), "{human}");
 }
 
-/// What npm leaves of a global install that stopped partway (an agent's upgrade, on the owner's
-/// VM) is removed by cleanup, and is not drift; the packages next to it stay.
+/// What npm leaves of a global install that stopped partway (an agent's upgrade) is removed by
+/// cleanup, and is not drift; the packages next to it stay.
 #[test]
 fn npms_leftovers_are_removed_and_not_drift() {
     let vm = Vm::new();
@@ -999,8 +1037,8 @@ fn only_worktrees_whose_work_is_elsewhere_are_offered_and_none_goes_without_aski
     assert!(sb.git(&repo, &["stash", "list"]).contains("stashed"));
 }
 
-/// Build output in `~/code` is held under a limit (on 2026-12-14 Rust's `target` folders filled
-/// the VM's 58 GB disk and nothing said so): what was built least recently goes first, never
+/// Build output in `~/code` is held under a limit (Rust's `target` folders alone can fill the
+/// VM's disk, with nothing saying so): what was built least recently goes first, never
 /// that of a repository a build runs in, and never a folder git tracks.
 #[test]
 fn build_output_is_held_under_its_limit_and_what_runs_keeps_its_own() {
@@ -1078,8 +1116,8 @@ fn seen_in(proc: &Path, child: &std::process::Child, comm: &str) {
 }
 
 /// A repository's build output is in use while a build runs in it, and not while something only
-/// stands there: a terminal left open in a repository (a bash at its prompt) kept 25 GiB of
-/// `target` from ever being pruned, until the disk was at 89% and the health a 503. What is not
+/// stands there: a terminal left open in a repository (a bash at its prompt) would keep its
+/// `target` from ever being pruned, until the disk is nearly full. What is not
 /// pruned is named, and the health's line for a nearly full disk ends with it.
 #[test]
 fn a_shell_standing_in_a_repository_does_not_hold_its_build_output_and_a_build_does() {
@@ -1137,7 +1175,7 @@ fn a_shell_standing_in_a_repository_does_not_hold_its_build_output_and_a_build_d
             .unwrap();
     assert!(
         problem.starts_with(
-            "VM's disk is 90% full: 6.0 GiB free of 58.0 GiB; `devbox clean` in the VM shows what takes it; builds over its limit ("
+            "VM's disk is 90% full: 6.0 GiB free of 58.0 GiB; `devbox clean` in the devbox shows what takes it; builds over its limit ("
         ) && problem.ends_with(" of 0.0 GiB), not pruned: cargo build runs in building"),
         "{problem}"
     );
@@ -1159,7 +1197,7 @@ fn a_nearly_full_vm_disk_is_a_problem_with_what_to_do() {
     assert_eq!(
         sessions::disk_problem(58 * GIB, GIB / 2).as_deref(),
         Some(
-            "VM's disk is 100% full: 0.5 GiB free of 58.0 GiB; `devbox clean` in the VM shows what takes it"
+            "VM's disk is 100% full: 0.5 GiB free of 58.0 GiB; `devbox clean` in the devbox shows what takes it"
         )
     );
     assert_eq!(
@@ -1167,7 +1205,8 @@ fn a_nearly_full_vm_disk_is_a_problem_with_what_to_do() {
         "26.0 GiB used of 58.0 GiB (45%), 32.0 GiB free"
     );
     assert!(
-        sessions::disk_line(58 * GIB, 4 * GIB)
-            .ends_with(" ✗ nearly full: `devbox clean` in the VM frees build output and caches")
+        sessions::disk_line(58 * GIB, 4 * GIB).ends_with(
+            " ✗ nearly full: `devbox clean` in the devbox frees build output and caches"
+        )
     );
 }

@@ -14,7 +14,7 @@ use devbox_core::system::{Output, System};
 pub const HEALTH_OK: &str = r#"{"v":1,"status":"ok","problems":[],"vm":"running","phase":"idle","checkedAt":1790000000000}"#;
 
 /// What the checks inside a VM print when everything is as it should be.
-pub const VM_FINE: &str = "code_server=active\ncontext_timer=active\ngateway_key=ssh-ed25519 AAAAFAKEGATEWAYUPSTREAMKEY\nhost_key=ssh-ed25519 AAAAFAKEVMHOSTKEY\nagent_claude=yes\nversion_claude=2.1.332 (Claude Code)\nagent_codex=yes\nversion_codex=codex-cli 0.174.0\nagent_opencode=yes\nversion_opencode=1.4.2\nlogin_claude=yes\ngithub=yes\ngit_author=yes\ndocker=yes\nbrowser=yes\nsync=2026-09-21T14:00:00Z\ncontext=2026-09-21T12:00:00Z\ndotfiles_mirror=main main 0 0 0\nagent_rules=yes\ndevbox=devbox 2.0.0\n";
+pub const VM_FINE: &str = "code_server=active\ncontext_timer=active\ngateway_key=ssh-ed25519 AAAAFAKEGATEWAYUPSTREAMKEY\nhost_key=ssh-ed25519 AAAAFAKEVMHOSTKEY\nagent_claude=yes\nversion_claude=2.1.332 (Claude Code)\nagent_codex=yes\nversion_codex=codex-cli 0.174.0\nagent_opencode=yes\nversion_opencode=1.4.2\nlogin_claude=yes\ngithub=yes\ngit_author=yes\ndocker=yes\nbrowser=yes\nsync=2026-09-21T14:00:00Z\ncontext=2026-09-21T12:00:00Z\ndotfiles_mirror=main main 0 0 0\nagent_rules=yes\ndevbox=devbox 1.1.0\n";
 
 /// A program that succeeds and prints `text`.
 #[allow(clippy::unnecessary_wraps)] // the shape a program handler answers in
@@ -155,6 +155,18 @@ pub fn docker(system: &FakeSystem, host: &str) {
     });
 }
 
+/// The `SHA256SUMS` beside the release in use, of the two programs that are there, as install.sh
+/// and `devbox update` keep it: `up` sends the VM only a devbox that matches it.
+pub fn sums(system: &FakeSystem) {
+    let mut sums = String::new();
+    for name in ["devbox", "devbox-gateway"] {
+        let program = system.text(&format!("/usr/local/lib/devbox/current/{name}"));
+        let sum = devbox_core::sha256::hex(program.unwrap_or_default().as_bytes());
+        let _ = writeln!(sums, "{sum}  {name}-linux-amd64");
+    }
+    system.put("/usr/local/lib/devbox/current/SHA256SUMS", sums);
+}
+
 /// A server with Incus, devbox installed and the gateway's keys made, where `sudo devbox up`
 /// is run by the user `dev`. Nothing else is there: no instance, no routes, no firewall devbox
 /// knows.
@@ -170,8 +182,10 @@ pub fn host() -> FakeSystem {
     system.put("/usr/local/lib/devbox/current/devbox", "FAKE devbox binary");
     system.put("/usr/local/lib/devbox/current/devbox-gateway", "FAKE gateway binary");
     system
-        .symlink(Path::new("releases/v2.0.0"), Path::new("/usr/local/lib/devbox/current"))
+        .symlink(Path::new("releases/v1.1.0"), Path::new("/usr/local/lib/devbox/current"))
         .unwrap();
+    sums(&system);
+    system.prints("uname", "x86_64\n");
     system.program("getent", |command| {
         printed(&format!("203.0.113.7 {}\n", command.args.last().map_or_default(String::as_str)))
     });
@@ -354,14 +368,19 @@ thread_local! {
     pub static REACHED_FROM_OUTSIDE: std::cell::Cell<i64> = const { std::cell::Cell::new(0) };
 }
 
-/// The same server with Dokploy: its Traefik watches a directory of dynamic configuration.
+/// The same server with Dokploy: its Traefik's static configuration names the directory of
+/// dynamic configuration that it watches.
 pub fn dokploy() -> FakeSystem {
     let system = host();
+    system.put(
+        "/etc/dokploy/traefik/traefik.yml",
+        "providers:\n  file:\n    directory: /etc/dokploy/traefik/dynamic\n    watch: true\n",
+    );
     system.put("/etc/dokploy/traefik/dynamic/dokploy.yml", "http: {}\n");
     system
 }
 
-/// A VM somebody made by hand, as the host's owner had one before devbox: running, started with
+/// A VM somebody made by hand, as there was one on the host before devbox: running, started with
 /// the host, at the address devbox would give its own.
 pub fn hand_made() -> FakeInstance {
     FakeInstance::stopped()
@@ -390,14 +409,8 @@ pub fn stranger() -> FakeSystem {
     system
 }
 
-/// The server as release v2.12.0 left it (`tests/fixtures/hosts/v2.12.0/`): set up, with a VM
-/// that release took over rather than created, its `backup/` directory and the note of the
-/// snapshot it took. moi manages the firewall. The VM is asleep, as it is when the daily update
-/// runs.
-pub fn v2_12_0() -> FakeSystem {
-    let system = dokploy();
-    users(&system, true);
-    systemd(&system, &["devbox-gateway.service", "devbox-update.timer"]);
+/// moi on a host it manages, as devbox asks it about the firewall.
+pub fn moi(system: &FakeSystem) {
     system.program("moi", |command| match command.args.as_slice() {
         [firewall, status] if firewall == "firewall" && status == "status" => {
             printed("v4: in sync\n")
@@ -405,8 +418,18 @@ pub fn v2_12_0() -> FakeSystem {
         [firewall, apply] if firewall == "firewall" && apply == "apply" => printed("applied\n"),
         _ => None,
     });
+}
+
+/// The server as release v1.0.0 left it (`tests/fixtures/hosts/v1.0.0/`): set up, with the VM
+/// that release created. moi manages the firewall. The VM is asleep, as it is when the daily
+/// update runs.
+pub fn v1_0_0() -> FakeSystem {
+    let system = dokploy();
+    users(&system, true);
+    systemd(&system, &["devbox-gateway.service", "devbox-update.timer"]);
+    moi(&system);
     let state: serde_json::Value =
-        serde_json::from_str(&crate::read("tests/fixtures/hosts/v2.12.0/state.json")).unwrap();
+        serde_json::from_str(&crate::read("tests/fixtures/hosts/v1.0.0/state.json")).unwrap();
     for (path, file) in state["files"].as_object().unwrap() {
         system.put(path, file["text"].as_str().unwrap());
         system.set_mode_of(path, u32::from_str_radix(file["mode"].as_str().unwrap(), 8).unwrap());
@@ -418,7 +441,7 @@ pub fn v2_12_0() -> FakeSystem {
         system.set_owner(Path::new(dir), 998, 997).unwrap();
     }
     system
-        .symlink(Path::new("releases/v2.12.0"), Path::new("/usr/local/lib/devbox/current"))
+        .symlink(Path::new("releases/v1.0.0"), Path::new("/usr/local/lib/devbox/current"))
         .unwrap();
     let text = |value: &serde_json::Value| value.as_str().unwrap().to_owned();
     let mut vm = FakeInstance::stopped();
@@ -430,9 +453,6 @@ pub fn v2_12_0() -> FakeSystem {
     for (name, device) in recorded["devices"].as_object().unwrap() {
         let device = device.as_object().unwrap();
         vm.devices.insert(name.clone(), device.iter().map(|(k, v)| (k.clone(), text(v))).collect());
-    }
-    for (name, snapshot) in recorded["snapshots"].as_object().unwrap() {
-        vm.snapshots.insert(name.clone(), (text(&snapshot[0]), snapshot[1].as_u64().unwrap()));
     }
     system.incus(|incus| {
         incus.instances.insert("devbox".to_owned(), vm);

@@ -160,7 +160,7 @@ fn an_embedders_reason_not_to_apply_is_shown_and_stops_up_before_anything_change
 }
 
 #[test]
-fn what_a_command_tells_the_owner_to_run_is_typed_as_the_program_is() {
+fn what_a_command_tells_the_user_to_run_is_typed_as_the_program_is() {
     let system = dokploy();
     // The user, the dotfiles and the size as proposed: Enter; no GitHub token: Enter; apply: y;
     // the test push did not arrive: n; no Rex key: Enter.
@@ -240,7 +240,7 @@ fn a_public_path_that_does_not_answer_yet_still_lets_the_embedder_do_its_part() 
     );
 }
 
-/// A terminal as its owner sees it: what a command prints and what it asks, in order, with
+/// A terminal as its user sees it: what a command prints and what it asks, in order, with
 /// each answer where it was typed. The answers come from a list.
 #[derive(Clone, Default)]
 struct Screen {
@@ -338,14 +338,13 @@ fn the_first_up_asks_for_every_setting_before_the_plan() {
     up_on(&system, &screen, fresh());
     let said = String::from_utf8(screen.shown.borrow().clone()).unwrap();
     assert!(
-        said.starts_with("\n1 of 3 · The user in the VM\n") && !said.contains("The domain"),
+        said.starts_with("\n1 of 3 · The user in the devbox\n") && !said.contains("The domain"),
         "{said}"
     );
 }
 
 /// On a host that is set up, `up` says what is set on one line and asks nothing about it: a flag
-/// changes one. (On a real server it asked "Set: … Enter goes on" at every run, with nothing to
-/// change.)
+/// changes one. A question at every run, with nothing to change, would be noise.
 #[test]
 fn a_later_up_says_what_is_set_and_asks_only_for_what_is_missing() {
     let system = dokploy();
@@ -398,7 +397,7 @@ fn an_instance_in_the_way_is_asked_about_before_anything_else() {
     let said = screen.is("up-set-aside.txt");
     assert!(
         said.starts_with(
-            "\nAn instance named devbox is on this host, and devbox did not make it\n  Now:      "
+            "\nAn instance named devbox is on this server, and devbox did not make it\n  Now:      "
         ),
         "{said}"
     );
@@ -411,7 +410,7 @@ fn an_instance_in_the_way_is_asked_about_before_anything_else() {
     assert!(system.incus(|incus| incus.requests.iter().all(|request| request.starts_with("GET "))));
 }
 
-/// `down` as its owner sees it: the list, the question about the VM (asked again when what was
+/// `down` as its user sees it: the list, the question about the VM (asked again when what was
 /// typed is not its name), then the last question.
 #[test]
 fn down_shows_its_list_and_asks_about_the_vm_by_name() {
@@ -443,11 +442,11 @@ fn down_shows_its_list_and_asks_about_the_vm_by_name() {
     assert!(system.incus(|incus| incus.instances.is_empty()));
 }
 
-/// Under an embedder, every command a command prints or fails with is the one its owner types,
-/// wherever in the library the text was made: on a real server `moi devbox pair` printed
-/// `devbox pair` from the key list and from an error of `setup`.
+/// Under an embedder, every command a command prints or fails with is the one its user types,
+/// wherever in the library the text was made: `moi devbox pair` never prints `devbox pair`, from
+/// the key list or from an error of `setup`.
 #[test]
-fn an_embedders_owner_is_told_the_commands_as_they_type_them_in_what_is_printed_and_in_errors() {
+fn an_embedders_user_is_told_the_commands_as_they_type_them_in_what_is_printed_and_in_errors() {
     let system = dokploy();
     system.put("/etc/devbox/devbox.toml", devbox_tests::read("tests/fixtures/setup/devbox.toml"));
     system.prints("getent", "devbox-gateway:x:997:\n");
@@ -487,7 +486,7 @@ fn the_host_commands_an_embedder_lists_are_devboxs_own() {
             .find(|line| line.split_whitespace().next() == Some(command.name))
             .unwrap_or_else(|| panic!("{} is not in:\n{help}", command.name));
         assert_eq!(line.trim_start()[command.name.len()..].trim(), command.about, "{help}");
-        // And its flags, which an embedder's parity test reads from here (E of QA pass 3).
+        // And its flags, which an embedder's parity test reads from here.
         let (_, own, _) = devbox(&system, &[command.name, "--help"]);
         let flags: Vec<&str> = own
             .lines()
@@ -506,34 +505,32 @@ fn the_host_commands_an_embedder_lists_are_devboxs_own() {
     }
 }
 
-/// 4N of QA pass 4: what devbox keeps on the host before it removes or replaces something (the
-/// release before the one in use) is listed with its size, its
-/// date and the undo that needs it, and `archive clean` removes it for good once `delete` is
-/// typed: a dry run removes nothing, `--older-than` only what is older, every removal is a change
-/// whose undo says what stops working. Never an instance it did not make, and no snapshot of the
-/// VM: devbox takes none (5K of QA pass 5), and the next `up` deletes those it took.
+/// What devbox keeps on the host before it removes or replaces something (the release before the
+/// one in use) is listed with its size, its date and the undo that needs it, and `archive clean`
+/// removes it for good once `delete` is typed: a dry run removes nothing, `--older-than` only
+/// what is older, every removal is a change whose undo says what stops working. Never an instance
+/// it did not make, and no snapshot of the VM: devbox takes none.
 #[test]
 fn the_hosts_archive_is_listed_and_emptied_once_delete_is_typed() {
     use devbox_core::system::System as _;
     let system = dokploy();
     setup::up(&system, &fresh(), &mut Yes).unwrap();
     let releases = "/usr/local/lib/devbox/releases";
-    system.put(&format!("{releases}/v2.30.0/devbox"), "FAKE");
-    system.put(&format!("{releases}/v2.31.0/devbox"), "FAKE");
+    system.put(&format!("{releases}/v1.1.0/devbox"), "FAKE");
+    system.put(&format!("{releases}/v1.2.0/devbox"), "FAKE");
     let _ = system.remove_file(std::path::Path::new("/usr/local/lib/devbox/current"));
     system
         .symlink(
-            std::path::Path::new("releases/v2.31.0"),
+            std::path::Path::new("releases/v1.2.0"),
             std::path::Path::new("/usr/local/lib/devbox/current"),
         )
         .unwrap();
     system.incus(|incus| {
         let vm = incus.instances.get_mut("devbox").unwrap();
         vm.snapshots.insert(
-            "devbox-before-up-20260901-100000".to_owned(),
+            "before-upgrade".to_owned(),
             ("2026-09-01T10:00:00Z".to_owned(), 3 * 1024 * 1024 * 1024),
         );
-        vm.snapshots.insert("owners-own".to_owned(), ("2026-09-01T10:00:00Z".to_owned(), 1));
     });
     system.program("du", |c: &devbox_core::system::Command| {
         c.args.first().is_some_and(|a| a == "-sb").then(|| Output {
@@ -553,14 +550,17 @@ fn the_hosts_archive_is_listed_and_emptied_once_delete_is_typed() {
     assert_eq!(code, ExitCode::SUCCESS, "{err}");
     for said in [
         "The archive holds 50 MiB in 1 thing:",
-        "/usr/local/lib/devbox/releases/v2.30.0 (50 MiB, ",
-        "needed by `devbox update --release v2.30.0` going back at once: without it, it downloads v2.30.0 again",
+        "/usr/local/lib/devbox/releases/v1.1.0 (50 MiB, ",
+        "needed by `devbox update --release v1.1.0` going back at once: without it, it downloads v1.1.0 again",
     ] {
         assert!(out.contains(said), "{said:?} is not in:\n{out}");
     }
-    assert!(!out.contains("v2.31.0"), "the release in use is not archived: {out}");
-    assert!(!out.contains("owners-own"), "a snapshot devbox did not take is not its: {out}");
-    assert!(!out.contains("devbox-before-up-"), "no snapshot is in the archive: {out}");
+    // The server's archive is not the VM's, which this command never looks at: it says so
+    // wherever it answers, so that "nothing to remove" is not read as the VM's too.
+    let not_the_vms = "This is the server's archive. The devbox's own (work a sync put aside) is not looked at here: in the devbox, `devbox archive` lists it.\n";
+    assert!(out.ends_with(not_the_vms), "{out}");
+    assert!(!out.contains("v1.2.0"), "the release in use is not archived: {out}");
+    assert!(!out.contains("before-upgrade"), "no snapshot is in the archive: {out}");
     let (_, status, _) = devbox(&system, &["status"]);
     assert!(
         status.contains("  Archive     50 MiB in 1 thing (`devbox archive` lists it, `devbox archive clean` empties it)"),
@@ -570,9 +570,14 @@ fn the_hosts_archive_is_listed_and_emptied_once_delete_is_typed() {
     // A dry run, and one of what is older than a year: nothing goes.
     let (_, out, _) = devbox(&system, &["archive", "clean", "--dry-run"]);
     assert!(out.starts_with("Would remove from the archive, 50 MiB:\n"), "{out}");
-    assert!(out.ends_with("Nothing removed: a dry run.\n"), "{out}");
+    assert!(out.ends_with(&format!("Nothing removed: a dry run.\n{not_the_vms}")), "{out}");
     let (_, out, _) = devbox(&system, &["archive", "clean", "--older-than", "52w"]);
-    assert_eq!(out, "Nothing in the archive kept more than 52 weeks ago: nothing to remove.\n");
+    assert_eq!(
+        out,
+        format!(
+            "Nothing in the archive kept more than 52 weeks ago: nothing to remove.\n{not_the_vms}"
+        )
+    );
     let (code, _, err) = devbox(&system, &["archive", "clean", "--older-than", "soon"]);
     assert_ne!(code, ExitCode::SUCCESS);
     assert!(
@@ -581,7 +586,7 @@ fn the_hosts_archive_is_listed_and_emptied_once_delete_is_typed() {
     );
     let removed = |system: &FakeSystem| system.ran().iter().filter(|c| c.program == "rm").count();
     assert_eq!(removed(&system), 0);
-    assert_eq!(system.incus(|incus| incus.instances["devbox"].snapshots.len()), 2);
+    assert_eq!(system.incus(|incus| incus.instances["devbox"].snapshots.len()), 1);
 
     // Through moi: a word that is not delete is said and asked again; delete removes each.
     let person = Person::answering(&["remove", "delete"]);
@@ -594,17 +599,13 @@ fn the_hosts_archive_is_listed_and_emptied_once_delete_is_typed() {
     assert!(done.changed);
     let out = String::from_utf8(out).unwrap();
     assert!(out.contains("you typed remove, not delete: nothing is removed yet"), "{out}");
-    assert!(out.contains("`moi devbox update --release v2.30.0`"), "{out}");
+    assert!(out.contains("`moi devbox update --release v1.1.0`"), "{out}");
     assert!(out.ends_with("✓ removed 1 of 1 from the archive, freeing 50 MiB\n"), "{out}");
     assert!(person.asked.borrow()[0].contains("Type delete to remove them"));
     assert_eq!(removed(&system), 1);
     let left: Vec<String> =
         system.incus(|incus| incus.instances["devbox"].snapshots.keys().cloned().collect());
-    assert_eq!(
-        left,
-        ["devbox-before-up-20260901-100000", "owners-own"],
-        "archive clean deletes no snapshot"
-    );
+    assert_eq!(left, ["before-upgrade"], "archive clean deletes no snapshot");
     let changes = devbox_core::talk::Terminal::changes(&terminal).since(0);
     assert_eq!(changes.len(), 1, "{changes:?}");
     assert!(changes.iter().all(|change| {

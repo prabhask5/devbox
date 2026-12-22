@@ -89,7 +89,7 @@ fn home() -> Home {
         "2026-09-20T22:10:00Z",
         &format!("wip navigation, deploy with {}", secret[2]),
     );
-    // A stash and devbox sync's safety ref: commits of the owner's, but not history.
+    // A stash and devbox sync's safety ref: commits of the user's, but not history.
     s.write(&site, "src/index.ts", "export const title = 'stashed experiment';\n");
     s.git_on(
         "2026-09-20T23:00:00Z",
@@ -126,7 +126,7 @@ fn home() -> Home {
     // Not a repository: not in the context.
     s.write(&s.code(), "scratch/todo.txt", "x\n");
 
-    // What the owner asked agents, in the agents' own transcripts.
+    // The user's prompts to agents, in the agents' own transcripts.
     let user = |at: &str, cwd: &Path, content: Value, extra: Value| {
         let mut line = json!({"type": "user", "timestamp": at, "cwd": cwd, "message": {"role": "user", "content": content}});
         line.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
@@ -315,11 +315,11 @@ fn stashes_and_safety_refs_are_not_history() {
     let home = home();
     let _ = home.s.devbox(&["context", "--no-ai"]);
     let files = tree(&context_dir(&home));
-    // Five commits of the owner's in the last ninety days: three in site (one of them unpushed)
+    // Five commits of the user's in the last ninety days: three in site (one of them unpushed)
     // and two in engine (one on a branch that is not checked out) — and not the stash's two
-    // commits, although they are the owner's, recent, and kept alive by two refs.
+    // commits, although they are the user's, recent, and kept alive by two refs.
     assert!(
-        files["me.md"].contains("- 5 commits on 5 active days across 2 repos"),
+        files["me.md"].contains("- 5 commits on 5 active days across 2 repositories"),
         "{}",
         files["me.md"]
     );
@@ -336,7 +336,7 @@ fn stashes_and_safety_refs_are_not_history() {
         files["projects/site.md"]
             .contains("- Stashes: 1 (latest: On main: an experiment set aside)")
     );
-    // Commits of others are in the repository's history, and not in the owner's habits.
+    // Commits of others are in the repository's history, and not in the user's habits.
     assert!(files["projects/site.md"].contains("- 2026-09-19 (Robin) docs: how to build"));
     assert!(!files["me.md"].contains("docs: how to build"));
 }
@@ -466,7 +466,7 @@ fn pushed(home: &Home) -> String {
 fn committing_takes_only_the_context_and_leaves_other_changes_alone() {
     let home = home();
     let dir = dotfiles(&home);
-    // The owner is in the middle of something in their dotfiles.
+    // The user is in the middle of something in their dotfiles.
     home.s.write(&dir, "bashrc", "alias g=git\n");
     home.s.git(&dir, &["add", "bashrc"]);
     home.s.write(
@@ -525,7 +525,7 @@ fn a_push_that_fails_keeps_the_commit_for_the_next_run() {
 }
 
 #[test]
-fn the_owners_own_unpushed_commits_are_never_pushed_for_them() {
+fn the_users_own_unpushed_commits_are_never_pushed_for_them() {
     let mut home = home();
     let dir = dotfiles(&home);
     home.s.write(&dir, "bashrc", "alias g=git\n");
@@ -582,7 +582,7 @@ fn with_a_branch_of_its_own_the_context_is_committed_there_and_main_is_left_alon
     // The context's history so far is on main.
     let (_, out, _) = home.s.devbox(&["context", "--no-ai", "--commit"]);
     assert_eq!(out, "context updated and pushed\n");
-    // The owner gives it a branch of its own.
+    // The user gives it a branch of its own.
     home.s.write(
         &dir,
         "devbox.toml",
@@ -593,19 +593,12 @@ fn with_a_branch_of_its_own_the_context_is_committed_there_and_main_is_left_alon
     let main = home.s.git(&dir, &["rev-parse", "HEAD"]);
     let on_main = pushed(&home);
     home.s.repository("extra");
-    // What an earlier release left in the checkout, writing the context there and committing it
-    // elsewhere: a file over one of main's, and a new one. `doctor` counted them as uncommitted.
-    home.s.write(&dir, "context/me.md", "an older context\n");
-    home.s.write(&dir, "context/projects/extra.md", "# extra\n");
-    home.s.write(&dir, "context/notes-of-mine.txt", "the owner's own\n");
+    // A file of the user's own in the folder, which is not the context's.
+    home.s.write(&dir, "context/notes-of-mine.txt", "the user's own\n");
 
     let (code, out, err) = home.s.devbox(&["context", "--no-ai", "--commit"]);
     assert_eq!(code, ExitCode::SUCCESS, "{out}{err}");
-    assert_eq!(out, "context updated and pushed\n");
-    assert_eq!(
-        err,
-        "devbox context: took out of ~/dotfiles the context an earlier run wrote there and never committed: context/projects/extra.md, context/me.md\n"
-    );
+    assert_eq!((out.as_str(), err.as_str()), ("context updated and pushed\n", ""));
     // main, its index, its working tree and its upstream are as they were, but for what is not
     // the context's.
     assert_eq!(home.s.git(&dir, &["rev-parse", "HEAD"]), main);
@@ -639,7 +632,7 @@ fn with_a_branch_of_its_own_the_context_is_committed_there_and_main_is_left_alon
 
 /// `~/.gitconfig` of a devbox only includes the dotfiles' gitconfig.
 #[test]
-fn the_owner_is_known_from_a_gitconfig_that_is_included() {
+fn the_user_is_known_from_a_gitconfig_that_is_included() {
     let home = home();
     let own = home.s.home().join(".gitconfig");
     std::fs::rename(&own, home.s.home().join("included")).unwrap();
@@ -720,7 +713,7 @@ fn summary(home: &Home) -> Option<String> {
 const ANSWER: &str = "## Who I am as a developer\nA web and systems developer: Svelte with pnpm on the site, a Rust workspace for the engine.\n\n## What I'm working on right now\n- site: navigation, unpushed.\n- engine: price levels, on a branch.\n\n## How to work with me\nConventional commits; small changes.\n\n## Open threads\nThe deploy key, password=FAKEpasswordgggg, needs rotating.";
 
 #[test]
-fn the_summary_is_written_by_the_owners_claude_at_most_once_in_twenty_hours() {
+fn the_summary_is_written_by_the_users_claude_at_most_once_in_twenty_hours() {
     let mut home = home();
     claude(&home, ANSWER);
     let (code, out, err) = home.s.devbox(&["context"]);

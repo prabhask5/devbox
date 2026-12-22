@@ -1,6 +1,6 @@
 ---
 name: qa-mobile
-description: Run and look at a mobile app while you build it — Android in a lean emulator on this machine, iOS in the Simulator on a Mac the owner connected (or a macOS CI runner) — and a web app as phones show it. Use for every change to a native, React Native, Expo, Flutter or Capacitor app, or when something must be right on a phone.
+description: Run and look at a mobile app while you build it — Android in a lean emulator on this machine, iOS in the Simulator on a Mac the user connected (or a macOS CI runner) — and a web app as phones show it. Use for every change to a native, React Native, Expo, Flutter or Capacitor app, or when something must be right on a phone.
 ---
 
 # Seeing it on a phone
@@ -9,7 +9,7 @@ description: Run and look at a mobile app while you build it — Android in a le
 |---|---|
 | A web app or PWA on phones | no device needed: `qa-web`, with `--webkit` for iPhones and `playwright-cli open --device="iPhone 15"` to use it. Only what the browser does not have (the installed app, push, the share sheet) needs a simulator |
 | Android app | the emulator here |
-| iOS app | the Simulator on the owner's Mac: `mac status`. None connected: a macOS runner in CI |
+| iOS app | the Simulator on the user's Mac: `mac status`. None connected: a macOS runner in CI |
 
 Pictures go to `.qa/`. Read them: they are how you see it.
 
@@ -42,9 +42,9 @@ mac look .qa/home.png
 
 `simctl` does not tap. Reach a screen with a deep link (`mac run xcrun simctl openurl devbox myapp://settings`) or a launch argument, and write a flow as a UI test, which takes pictures too: `mac run xcodebuild test -scheme App -destination 'name=devbox' -only-testing:AppUITests/SettingsTests/testRename`. Its log: `mac run xcrun simctl spawn devbox log show --last 2m --predicate 'process == "App"'`.
 
-It is the owner's own computer. Work only through `mac run` in the copy, change no settings, install nothing without asking, touch no simulator but `devbox`, and `mac clean` at the end.
+It is the user's own computer. Work only through `mac run` in the copy, change no settings, install nothing without asking, touch no simulator but `devbox`, and `mac clean` at the end.
 
-**No Mac connected:** say so once, with the command `mac status` prints, and go on in CI. A CI job on a macOS runner builds the app, makes the same pictures with `xcrun simctl io booted screenshot`, and uploads them; push, `gh run watch`, `gh run download <id>`, and look. Standard macOS runners cost nothing in public repositories; in a private one ask the owner first.
+**No Mac connected:** say so once, with the command `mac status` prints, and go on in CI. A CI job on a macOS runner builds the app, makes the same pictures with `xcrun simctl io booted screenshot`, and uploads them; push, `gh run watch`, `gh run download <id>`, and look. Standard macOS runners cost nothing in public repositories; in a private one ask the user first.
 
 ## What to look at
 

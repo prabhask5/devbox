@@ -3,19 +3,19 @@
 devbox is public and the same for everyone. Your dotfiles can add to it and switch parts of it off, and where both have something, yours wins. **Everything personal** — your shell config, git identity, editor settings, extra tools, instructions for your coding agents, and the developer context devbox generates about you — lives in **your own private dotfiles repository**. Connecting the two is what makes rebuilding your exact machine a single command:
 
 ```bash
-sudo devbox up --domain example.com --dotfiles git@github.com:you/dotfiles
+devbox up --domain example.com --dotfiles git@github.com:you/dotfiles
 ```
 
 ## What devbox does with your dotfiles
 
-1. Clones the repo to `~/dotfiles` in the VM (with the VM user's GitHub credentials). A checkout that is there is made the default branch as on GitHub, as every sync does (step 5).
-2. Reads `devbox.toml` at its root (optional) and applies it: installs extra packages, links your shell and git config, your code-server settings and extensions, your agent instructions and skills, and your Rex actions. The VM's own commands (`devbox busy`, `alerts`, `maintain`) read their settings from it too.
+1. Clones the repository to `~/dotfiles` in the devbox (with the devbox user's GitHub credentials). A checkout that is there is made the default branch as on GitHub, as every sync does (step 5).
+2. Reads `devbox.toml` at its root (optional) and applies it: installs extra packages, links your shell and git config, your code-server settings and extensions, your agent instructions and skills, and your Rex actions. The devbox's own commands (`devbox busy`, `alerts`, `maintain`) read their settings from it too.
 3. Runs your `install` script (if you have one). Every command in `~/.local/bin` is then linked into `/usr/local/bin`, so that it is found from every shell, `ssh devbox '<command>'` included; a name the system has already, or that you put there yourself, is left alone.
 
-   Steps 1 to 3 happen on the first `devbox up`, whenever a later one installs more into the VM than a new devbox, and whenever you name the repository with `--dotfiles`. Everything of step 2 but the packages is applied by every sync as well (step 5). Packages and your `install` script need the server: when a sync finds a package that is not installed or an `install` script that changed since `up` last ran it, `devbox status` and `devbox doctor` say so with the command, your URL included (`sudo devbox up --dotfiles git@github.com:you/dotfiles.git`), and `devbox doctor --fix` runs it. The daily update never runs them, so a broken script cannot take an update back. Files that were in the place of your instructions or settings are kept in `~/.local/state/devbox/before-dotfiles/`.
+   Steps 1 to 3 happen on the first `devbox up`, whenever a later one installs more into the devbox than a new devbox, and whenever you name the repository with `--dotfiles`. Everything of step 2 but the packages is applied by every sync as well (step 5). Packages and your `install` script need the server: when a sync finds a package that is not installed or an `install` script that changed since `up` last ran it, `devbox status` and `devbox doctor` say so with the command, your URL included (`devbox up --dotfiles git@github.com:you/dotfiles.git`), and `devbox doctor --fix` runs it. The daily update never runs them, so a broken script cannot take an update back. Files that were in the place of your instructions or settings are kept in `~/.local/state/devbox/before-dotfiles/`.
 4. Writes your generated **developer context** into the folder you choose (default `context/`) every few hours and commits + pushes only that folder, to the branch checked out or to a branch of its own (`[context] branch`, below).
 
-5. Keeps `~/dotfiles` exactly your repository's default branch on GitHub: every `devbox sync` (so every wake, and every hour the VM is awake) and every `devbox up` makes it so, and the context job brings in what you pushed. Linked and imported files (shell, editor, agent instructions) are live at once; new links of `[links]` are made, new code-server extensions installed, the kits fetched again, the tools of `[vm] mise` and `rust` and `[agents.claude.settings]` applied, and new skills and hooks put in place. Each time, `devbox dotfiles check` runs on the checkout; `devbox status` and `devbox doctor` show what it found, and doctor says when Claude Code does not read your instructions.
+5. Keeps `~/dotfiles` exactly your repository's default branch on GitHub: every `devbox sync` (so every wake, and every hour the devbox is awake) and every `devbox up` makes it so, and the context job brings in what you pushed. Linked and imported files (shell, editor, agent instructions) are live at once; new links of `[links]` are made, new code-server extensions installed, the kits fetched again, the tools of `[vm] mise` and `rust` and `[agents.claude.settings]` applied, and new skills and hooks put in place. Each time, `devbox dotfiles check` runs on the checkout; `devbox status` and `devbox doctor` show what it found, and doctor says when Claude Code does not read your instructions.
 
 ## `~/dotfiles` is a copy, not a place to work
 
@@ -40,13 +40,13 @@ devbox never touches anything else in the repo.
 
 Without any dotfiles, every devbox has:
 
-- **Machine instructions** (`~/.config/devbox/AGENTS.md`): how much memory and disk the VM has, where temporary files and Docker things go so that they are removed, what is removed when. Every agent reads them **before** your `[agents] instructions`, so yours win where the two differ: Claude Code through `~/.claude/CLAUDE.md` (devbox's import, then yours, then your context summary), Codex through `~/.codex/AGENTS.md` (devbox writes it: its text, then yours), opencode through `~/.config/opencode/AGENTS.md` (devbox's) and `opencode.json`'s `instructions` (yours).
+- **Machine instructions** (`~/.config/devbox/AGENTS.md`): how much memory and disk the devbox has, where temporary files and Docker things go so that they are removed, what is removed when. Every agent reads them **before** your `[agents] instructions`, so yours win where the two differ: Claude Code through `~/.claude/CLAUDE.md` (devbox's import, then yours, then your context summary), Codex through `~/.codex/AGENTS.md` (devbox writes it: its text, then yours), opencode through `~/.config/opencode/AGENTS.md` (devbox's) and `opencode.json`'s `instructions` (yours).
 - **`qa`** on the PATH, which starts and stops what an agent tests against, and the skills **`dev-stack`, `qa-web`, `qa-backend`, `qa-cli` and `qa-mobile`**, linked where Claude Code, Codex and opencode look for skills.
 - **Session hooks** in Claude Code's and Codex's settings, which tell devbox when a session starts and ends, so that what it made is removed once its terminal is closed ([sleep and wake](sleep-and-wake.md#what-a-session-leaves)).
 - `~/.config/environment.d/10-devbox-path.conf`, so that your services find `~/.local/bin`, mise and cargo.
 - `.qa/`, `.playwright-cli/` and `.claude/worktrees/` ignored in every repository (in its `.git/info/exclude`; your `core.excludesFile` is yours).
 
-Your dotfiles should no longer do these: link `qa` or devbox's skills, write a PATH file for `environment.d`, register hooks with their own script, or ignore those three paths. A skill of yours with the same name as one of devbox's takes its place, and `[agents] skip` leaves out any of devbox's:
+Your dotfiles should not do these themselves: link `qa` or devbox's skills, write a PATH file for `environment.d`, register hooks with their own script, or ignore those three paths. A skill of yours with the same name as one of devbox's takes its place, and `[agents] skip` leaves out any of devbox's:
 
 ```toml
 [agents]
@@ -170,7 +170,7 @@ Without `<dir>`, it checks the current directory when it has a `devbox.toml`, an
 branch = "context"
 ```
 
-`devbox context --commit` then commits the context folder to that branch, and leaves the branch checked out, its index and your files as they are. The context is written outside your checkout, in `~/.local/share/devbox/context-branch/`, and committed from there, so nothing of it appears in `git status`; what an earlier version wrote into the checkout and never committed is taken out once, and said. The first run starts the branch from the history the context has so far. Without `branch`, the context is committed where it always was.
+`devbox context --commit` then commits the context folder to that branch, and leaves the branch checked out, its index and your files as they are. The context is written outside your checkout, in `~/.local/share/devbox/context-branch/`, and committed from there, so nothing of it appears in `git status`; what an earlier version wrote into the checkout and never committed is taken out once, and said. The first run starts the branch from the history the context has so far. Without `branch`, the context is committed to the branch checked out.
 
 ## `core.hooksPath`
 
@@ -178,7 +178,7 @@ A git setting for every repository, such as `core.hooksPath = .githooks`, stays 
 
 ## Minimal setup
 
-A dotfiles repo with nothing in it works: devbox uses its defaults, and your context goes into its `context/` folder. (Without a dotfiles repo at all, the context stays in the VM.) To get the benefits, add a `devbox.toml`:
+A dotfiles repository with nothing in it works: devbox uses its defaults, and your context goes into its `context/` folder. (Without a dotfiles repository at all, the context stays in the devbox.) To get the benefits, add a `devbox.toml`:
 
 ```toml
 version = 1
@@ -208,28 +208,28 @@ rust = { targets = [] }           # rustup, with these targets
 install = "install.sh"            # what is left to set up; must be safe to re-run
 
 [sync]
-exclude = ["old-*"]               # repos devbox should not clone/sync
+exclude = ["old-*"]               # repositories devbox should not clone/sync
 
-[idle]                            # what keeps the VM awake (devbox busy)
+[idle]                            # what keeps the devbox awake (devbox busy)
 shells = ["bash", "zsh", "fish", "sh", "dash"]  # in front of a terminal: waiting for you
 ignore = ["less", "man", "more", "top", "htop", "btop", "watch"]  # in front: not work either
-always_busy = []                  # programs that keep the VM awake wherever they run
+always_busy = []                  # programs that keep the devbox awake wherever they run
 load = 80                         # 1-minute load in percent of the CPUs above which it is busy; 0: never
-agents_waiting = "sleep"          # an agent waiting for your answer: "sleep" lets the VM sleep, "awake" keeps it awake
+agents_waiting = "sleep"          # an agent waiting for your answer: "sleep" lets the devbox sleep, "awake" keeps it awake
 leftovers = "24h"                 # a closed Rex terminal's programs stop this long after it closed; "0": never
 
 [alerts]                          # pushes to your phone (phone.md)
 min_work = "60s"                  # a task this long is worth a push when it ends
 cooldown = "2m"                   # at most one push about the same program this often
-awake = "2h"                      # leftovers that keep the VM awake this long are worth a push; 0s: never
+awake = "2h"                      # leftovers that keep the devbox awake this long are worth a push; 0s: never
 awake_again = "6h"                # and at most one such push this often
 
-[maintain]                        # the VM's upgrades (updates.md)
+[maintain]                        # the devbox's upgrades (updates.md)
 every = "24h"
 max_wait = "168h"
 
 [clean]                           # what sessions leave behind (sleep-and-wake.md)
-docker_gib = 20                   # limits; each defaults to a share of the VM's disk
+docker_gib = 20                   # limits; each defaults to a share of the devbox's disk
 cargo_gib = 5
 cache_gib = 5                     # ~/.cache
 pnpm_gib = 5
@@ -247,13 +247,13 @@ actions = "rex/actions.lua"       # your own Lua for Rex, loaded after devbox's 
 standards = "github:someone/standards"
 ```
 
-Every key is optional. Paths are relative to the repo root.
+Every key is optional. Paths are relative to the repository root.
 
-## Converting an existing dotfiles repo
+## Converting an existing dotfiles repository
 
-If your repo already has a bootstrap script that installs everything:
+If your repository already has a bootstrap script that installs everything:
 
-- Delete the parts devbox now does itself: installing code-server, gh, coding agents, cloning your repos, systemd units for anything devbox-related, and everything in "What devbox gives every agent itself" above.
+- Delete the parts devbox does itself: installing code-server, gh, coding agents, cloning your repositories, systemd units for anything devbox-related, and everything in "What devbox gives every agent itself" above.
 - Move language toolchains into `[vm] mise` and `rust`, settings of Claude Code into `[agents.claude.settings]`, shared agent rules, skills and hooks into a kit, and what remains (personal CLIs) into `install.sh`, keeping it idempotent.
 - Point `devbox.toml` at your existing config files.
 - Add an `agents/AGENTS.md`, and run `devbox dotfiles check --deep`.

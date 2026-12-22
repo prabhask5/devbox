@@ -1,6 +1,6 @@
 Set: domain example.com · user dev · dotfiles none. `devbox up` with --domain, --user, --dotfiles changes one.
 
-A GitHub token for the VM
+A GitHub token for the devbox
 
 At GitHub: make a token for devbox
   1. Open this page, which fills in the scopes:
@@ -11,12 +11,12 @@ At GitHub: make a token for devbox
   If not:     devbox says what it lacks; or run `gh auth login --scopes
               workflow` and then `devbox up` again.
 
-  Now:      there is no GitHub token on this host, so the VM would not clone
-            or sync your repositories, and agents could not open pull
+  Now:      there is no GitHub token on this server, so the devbox would not
+            clone or sync your repositories, and agents could not open pull
             requests.
-  Typed:    it is kept in /etc/devbox/github-token (mode 0600), and the VM
-            clones and syncs your repositories with it.
-  If empty: devbox goes on without one: the VM clones and syncs nothing.
+  Typed:    it is kept in /etc/devbox/github-token (mode 0600), and the
+            devbox clones and syncs your repositories with it.
+  If empty: devbox goes on without one: the devbox clones and syncs nothing.
 GitHub token: (not shown as you type) 
  1. Preflight
     ok: root, Incus 6.0.5, routes in /etc/dokploy/traefik/dynamic/devbox.yml, firewall: none
@@ -27,13 +27,13 @@ GitHub token: (not shown as you type)
     up to date: /etc/devbox/secrets.toml
  4. Incus instance
     up to date: devbox (running, 5GiB memory, 10.77.0.10)
- 5. Provision the VM
+ 5. Provision the devbox
     up to date: installed as dev in devbox
-    up to date: the VM lets the gateway's SSH key in, from 10.77.0.1 only
-    no GitHub token on this host: your repositories are not cloned or kept current. Run devbox up on a terminal to be asked for one, or sign in with `gh auth login`
+    up to date: the devbox lets the gateway's SSH key in, from 10.77.0.1 only
+    no GitHub token on this server: your repositories are not cloned or kept current. Run devbox up on a terminal to be asked for one, or sign in with `gh auth login`
  6. Dotfiles
     none given: `devbox up --dotfiles` followed by your dotfiles repository's clone URL (GitHub's Code button shows it) brings your shell, editor and agent setup
- 7. Host config
+ 7. Server config
     up to date: /etc/devbox/devbox.toml
     up to date: /etc/devbox/gateway.toml
     up to date: /etc/devbox/ssh-host.json
@@ -79,9 +79,9 @@ Your devbox
 
   Editor   https://code.example.com
   SSH      devbox.example.com
-  Repos    not cloned or synced: there is no GitHub token. `devbox up` on a terminal asks for one
+  Repositories    not cloned or synced: there is no GitHub token. `devbox up` on a terminal asks for one
 
-  A phone or a computer   `devbox pair`   a QR code to scan, or one block to paste: its key goes in by itself
+  A phone or a computer   `devbox pair`   a QR code for the phone's camera, or one block to paste: its key goes in by itself
 
-  The VM, in the Rex app: add a server
-    Host  devbox.example.com    Port  22    User  dev
+  In the Rex app, add a host for each line: paste it as the Server Address. A host Rex has already needs nothing.
+    The devbox          ssh://dev@devbox.example.com:22

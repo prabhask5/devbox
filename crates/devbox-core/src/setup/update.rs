@@ -26,7 +26,7 @@ const KEEP: usize = 2;
 /// does not.
 const WAIT: &str = "DEVBOX_UPDATE_WAIT";
 
-/// How long nothing must have run, and the owner been away, for a running VM to be updated.
+/// How long nothing must have run, and the user been away, for a running VM to be updated.
 const QUIET: Duration = Duration::from_secs(5 * 60);
 
 /// How often a waiting update looks again, and for how long: until before the timer's next run.
@@ -38,7 +38,7 @@ const WAIT_AT_MOST: Duration = Duration::from_secs(20 * 3600);
 pub struct UpdateOptions {
     /// Where devbox keeps its files on this host.
     pub paths: Paths,
-    /// A release to install instead of the newest (a tag such as `v2.3.0`), also to go back to
+    /// A release to install instead of the newest (a tag such as `v1.3.0`), also to go back to
     /// one.
     pub release: Option<String>,
     /// Say what would be done, and do nothing.
@@ -145,7 +145,7 @@ fn tell(system: &dyn System, options: &UpdateOptions, outcome: &Result<UpdateRep
 }
 
 /// Why this is no moment to change things in the VM; `None` when it is asleep, or when nothing has
-/// run in it for a while and its owner is away. Whoever does not answer is in the way: a VM that
+/// run in it for a while and the user is away. Whoever does not answer is in the way: a VM that
 /// cannot be asked may be at work.
 fn in_the_way(system: &dyn System, paths: &Paths) -> Option<String> {
     let config = existing_config(system, paths)?;
@@ -154,24 +154,24 @@ fn in_the_way(system: &dyn System, paths: &Paths) -> Option<String> {
         Ok(None) => return None,
         Ok(Some(found)) if found.status == "Stopped" => return None,
         Ok(Some(_)) => {}
-        Err(_) => return Some("Incus does not say how the VM is".to_owned()),
+        Err(_) => return Some("Incus does not say how the devbox is".to_owned()),
     }
     let Some(gateway) = local(config["gateway"]["listen"].as_str().unwrap_or_default())
         .and_then(|base| fetch_local(system, &format!("{base}/__devbox/status")))
     else {
-        return Some("the gateway does not say what runs in the VM".to_owned());
+        return Some("the gateway does not say what runs in the devbox".to_owned());
     };
     let idle = &gateway["idle"];
     let running: Vec<&str> =
         idle["vmBusy"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
     if gateway["phase"] != json!("idle") {
-        Some("the VM is waking up or going to sleep".to_owned())
+        Some("the devbox is waking up or going to sleep".to_owned())
     } else if !running.is_empty() {
         Some(format!("running: {}", running.join(", ")))
     } else if !idle["vmIdleMs"].is_u64() {
-        Some("the VM does not say whether anything runs".to_owned())
+        Some("the devbox does not say whether anything runs".to_owned())
     } else if idle["idleMs"].as_u64().is_none_or(|ms| u128::from(ms) < QUIET.as_millis()) {
-        Some("the VM was in use a moment ago".to_owned())
+        Some("the devbox was in use a moment ago".to_owned())
     } else {
         None
     }
@@ -183,7 +183,7 @@ fn summary(report: &UpdateReport) -> String {
         UpdateOutcome::UpToDate => format!("devbox {} is the newest", report.to),
         UpdateOutcome::Planned => format!("devbox {from} would be updated to {}", report.to),
         UpdateOutcome::Waiting => {
-            format!("devbox {} waits until nothing runs in the VM; {from} is in use", report.to)
+            format!("devbox {} waits until nothing runs in the devbox; {from} is in use", report.to)
         }
         UpdateOutcome::Updated => format!("devbox updated from {from} to {}", report.to),
         UpdateOutcome::RolledBack => {
@@ -197,7 +197,7 @@ fn run(system: &dyn System, options: &UpdateOptions) -> Result<UpdateReport, Set
     let from = installed(system, paths);
     let to = match &options.release {
         Some(tag) if tag_ok(tag) => tag.clone(),
-        Some(tag) => return fail(format!("{tag} is not the tag of a release, such as v2.3.0.")),
+        Some(tag) => return fail(format!("{tag} is not the tag of a release, such as v1.3.0.")),
         None => vm::latest_release(system, REPOSITORY)?,
     };
     let mut report = UpdateReport {
@@ -409,7 +409,7 @@ pub(crate) fn install(
     tag: &str,
 ) -> Result<Vec<String>, SetupError> {
     if !tag_ok(tag) {
-        return fail(format!("{tag} is not the tag of a release, such as v2.3.0."));
+        return fail(format!("{tag} is not the tag of a release, such as v1.3.0."));
     }
     let mut done = Vec::new();
     download(system, tag, &paths.lib.join("releases").join(tag), &mut done)?;
