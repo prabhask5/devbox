@@ -15,6 +15,7 @@ use serde_json::Value;
 const FRESH: [&str; 6] =
     ["up", "--domain", "example.com", "--wake-password-file", "/run/secrets/wake", "--yes"];
 const PHONE: &str = "ssh-ed25519 AAAAPHONEKEY rex@phone";
+const OTHER: &str = "ssh-ed25519 AAAAOTHERKEY rex@mac";
 const SSHD_KEY: &str = "ssh-ed25519 AAAAHOSTSSHDKEY";
 const OWNERS: &str = "/home/dev/.ssh/authorized_keys";
 const LIST: &str = "/etc/devbox/host_authorized_keys";
@@ -430,6 +431,27 @@ fn ups_apply_question_says_now_what_is_planned() {
     let words = apply.split_whitespace().collect::<Vec<_>>().join(" ");
     assert!(words.contains("Now: 5 changes are planned, listed above ("), "{apply}");
     assert!(words.contains("replace /etc/devbox/devbox.toml; and 2 more)."), "{apply}");
+}
+
+/// Adding a key to the server's list names the key that was added, as that list names it, and
+/// says whether the server's own shell is on.
+#[test]
+fn a_key_added_to_the_servers_list_is_named_as_added_and_the_shells_state_is_said() {
+    let system = host();
+    ok(&system, &["ssh", "keys", "add", PHONE, "--name", "one"]);
+    // The shell is off: the key reaches the server once it is on.
+    let off = ok(&system, &["ssh", "keys", "--host", "add", PHONE, "--name", "two"]);
+    assert!(
+        off.starts_with("Added two (ED25519 SHA256:PHONEKEY), which the devbox's list names one. It can reach this server as host@devbox.example.com once the server's own shell is on (`devbox up --host-shell`)\n"),
+        "{off}"
+    );
+    // The shell is on: it reaches the server now.
+    ok(&system, &["up", "--yes", "--host-shell", "--host-shell-key", PHONE]);
+    let on = ok(&system, &["ssh", "keys", "--host", "add", OTHER, "--name", "three"]);
+    assert!(
+        on.starts_with("Added three (ED25519 SHA256:OTHERKEY). It can reach this server as host@devbox.example.com now: the server's own shell is on\n"),
+        "{on}"
+    );
 }
 
 proptest::proptest! {

@@ -633,7 +633,14 @@ fn add_to(
     };
     store(system, &path, &all)?;
     let changed: Vec<Line> = all.into_iter().filter(|line| line.key == key).collect();
-    Ok(SshKeyChange { v: 1, change: change.to_owned(), keys: listed(system, paths, &changed), was })
+    let mut keys = listed(system, paths, &changed);
+    // What was added or renamed is named as this list has it now, not as another list does.
+    if change != "there" {
+        for (key, line) in keys.iter_mut().zip(&changed) {
+            key.name.clone_from(&line.name);
+        }
+    }
+    Ok(SshKeyChange { v: 1, change: change.to_owned(), keys, was })
 }
 
 /// `devbox ssh keys --host remove`: takes a key away from the host's shell. The gateway closes
@@ -1023,10 +1030,20 @@ pub(crate) fn render_change(report: &SshKeyChange) -> String {
     let mut out = String::new();
     for key in &report.keys {
         let line = match report.change.as_str() {
-            "added" => format!(
-                "Added {} ({} {}). It can log in now: ssh devbox\n",
-                key.name, key.kind, key.fingerprint
-            ),
+            "added" => {
+                // The other list's name for the same key, when it differs.
+                let elsewhere = key.names.as_ref().map_or_else(String::new, |names| {
+                    if names.server == key.name {
+                        format!(", which the devbox's list names {}", names.devbox)
+                    } else {
+                        format!(", which the server's list names {}", names.server)
+                    }
+                });
+                format!(
+                    "Added {} ({} {}){elsewhere}. It can log in now: ssh devbox\n",
+                    key.name, key.kind, key.fingerprint
+                )
+            }
             "renamed" => format!(
                 "That key was there already; it is now named {} ({}).\n",
                 key.name, key.fingerprint

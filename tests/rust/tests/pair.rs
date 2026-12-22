@@ -599,6 +599,18 @@ fn pairing_a_key_that_is_let_in_already_keeps_its_name_and_adds_where_it_reaches
         out.contains("Let in: atlas-ipad (ED25519 SHA256:phoneFAKEFAKE), to the devbox (dev@); it was named atlas-phone."),
         "{out}"
     );
+    // The change is a rename, and its undo names the key as it was: it never takes away the
+    // key, which would cut the phone off.
+    let kept =
+        devbox_core::kept::read(&system, std::path::Path::new("/var/lib/devbox/changes.jsonl"));
+    let renamed = &kept.last().unwrap().change;
+    assert_eq!(renamed.what, "SSH key SHA256:phoneFAKEFAKE renamed", "{renamed:?}");
+    assert_eq!(renamed.transition(), "atlas-phone → atlas-ipad", "{renamed:?}");
+    assert_eq!(
+        renamed.undo.as_deref(),
+        Some("`devbox ssh keys add 'ssh-ed25519 AAAAphoneFAKEFAKE' --name 'atlas-phone'`"),
+        "{renamed:?}"
+    );
 }
 
 /// doctor asks the gateway only about the public key, which does not show that a login works: a

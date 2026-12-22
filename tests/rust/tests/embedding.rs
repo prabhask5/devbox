@@ -564,7 +564,7 @@ fn the_users_keys_are_let_in_once_and_keys_are_listed_added_and_removed() {
     let kept =
         devbox_core::kept::read(&system, std::path::Path::new("/var/lib/devbox/changes.jsonl"));
     let renamed = &kept.last().unwrap().change;
-    assert_eq!(renamed.transition(), "named dev@desk → named desk");
+    assert_eq!(renamed.transition(), "dev@desk → desk");
     assert_eq!(
         renamed.undo.as_deref(),
         Some("`devbox ssh keys add 'ssh-ed25519 AAAAdeskFAKEFAKE' --name 'dev@desk'`")

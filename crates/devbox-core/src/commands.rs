@@ -797,6 +797,20 @@ fn planned_now(plan: &setup::Plan, total: usize) -> String {
     }
 }
 
+/// "Undo:" of the question that asks to apply a plan: a first setup is undone as a whole, a
+/// later run by each change's own way back.
+fn planned_undo(plan: &setup::Plan, program: &str) -> String {
+    let undos = plan.undos(program);
+    if plan.first {
+        format!("`{program} down` takes away what devbox added; nothing of yours goes")
+    } else if undos.is_empty() {
+        "none of these changes has a command that takes it back; each says why as it is made"
+            .to_owned()
+    } else {
+        format!("each change says its own as it is made: {}", undos.join("; "))
+    }
+}
+
 /// `up`: its questions, the plan, "Apply?", and the plan's application; on a first `up`, the
 /// phone's test push and the Rex app's key. With `--yes`, `--dry-run` or nobody at a terminal,
 /// nothing is asked.
@@ -874,8 +888,7 @@ fn up_here(
     }
     let needs_wake = planned.plan.needs_wake_password;
     let changes = planned.changes > 0 || needs_wake || shown.changes > 0;
-    let undo_said =
-        format!("`{} down` takes away what devbox added; nothing of yours goes", front.program);
+    let undo_said = planned_undo(&planned.plan, front.program);
     let apply = talk::Question::yes_no("The plan above", "Apply?", "nothing changes.")
         .now(planned_now(&planned.plan, planned.changes + shown.changes))
         .yes("each change in it is made, shown as it is done, and summed up at the end.")
@@ -2165,14 +2178,18 @@ fn key_changes(front: &Front<'_>, report: &setup::ssh::SshKeyChange, why: &str, 
             "renamed" => {
                 let host = if host_list { " --host" } else { "" };
                 let was = report.was.as_deref().unwrap_or("key");
-                talk::Change::new(talk::Place::Server, what, why)
-                    .before(format!("named {was}"))
-                    .after(format!("named {}", key.name))
-                    .undo(format!(
-                        "`{program} ssh keys{host} add {} --name {}`",
-                        setup::quoted(&key.key),
-                        setup::quoted(was)
-                    ))
+                talk::Change::new(
+                    talk::Place::Server,
+                    format!("SSH key {} renamed", key.fingerprint),
+                    why,
+                )
+                .before(was)
+                .after(key.name.as_str())
+                .undo(format!(
+                    "`{program} ssh keys{host} add {} --name {}`",
+                    setup::quoted(&key.key),
+                    setup::quoted(was)
+                ))
             }
             "there" => continue,
             _ => {
@@ -2360,13 +2377,23 @@ fn ssh_host_keys_with_here(
                 &format!("you added it with `{program} ssh keys --host add`"),
                 true,
             );
-            let host = setup::existing_config(system, &options.paths)
+            let config = setup::existing_config(system, &options.paths);
+            let host = config
+                .as_ref()
                 .and_then(|config| config["hosts"]["ssh"].as_str().map(str::to_owned))
                 .unwrap_or_default();
-            let text = shown(&change, json).replace(
-                "It can log in now: ssh devbox",
-                &format!("It can reach this server as {user}@{host} once the host shell is on (`{program} up --host-shell`)"),
-            );
+            // The shell's real state: a key added while it is on reaches the server now.
+            let on = config.is_some_and(|config| config["host_shell"].is_object());
+            let reach = if on {
+                format!(
+                    "It can reach this server as {user}@{host} now: the server's own shell is on"
+                )
+            } else {
+                format!(
+                    "It can reach this server as {user}@{host} once the server's own shell is on (`{program} up --host-shell`)"
+                )
+            };
+            let text = shown(&change, json).replace("It can log in now: ssh devbox", &reach);
             (text, true)
         }
         Keys::Remove { which, .. } => {
@@ -2665,20 +2692,75 @@ fn pair_here(
             let_in.known_as.iter().any(|(list, was)| *list == entry.list && *was == added.name)
         });
     if !unchanged {
-        talk::changed(
-            front.terminal,
-            talk::Change::new(
-                talk::Place::Server,
-                format!("SSH key {} ({})", added.name, added.fingerprint),
-                format!("the {} sent it through `{program} pair`'s link", device.word()),
-            )
-            .before(match let_in.known_as.first() {
-                Some((_, was)) => format!("let in as {was}"),
-                None => "not let in".to_owned(),
+        use setup::ssh::KeyList;
+        let why = format!("the {} sent it through `{program} pair`'s link", device.word());
+        let quoted = setup::quoted;
+        // A rename is said as one, and its undo names the key as it was: taking the key away
+        // would cut the device off.
+        let renamed: Vec<&(KeyList, String)> = let_in
+            .known_as
+            .iter()
+            .filter(|(list, was)| {
+                *was != added.name && entries.iter().any(|entry| entry.list == *list)
             })
-            .after(format!("let in, reaching {}", added.reaches.join(" and ")))
-            .undo(format!("`{program} ssh keys remove {}`", setup::quoted(&added.name))),
-        );
+            .collect();
+        if let Some((_, was)) = renamed.first() {
+            let back: Vec<String> = renamed
+                .iter()
+                .map(|(list, was)| {
+                    format!(
+                        "`{program} ssh keys{} add {} --name {}`",
+                        if *list == KeyList::Host { " --host" } else { "" },
+                        quoted(&added.key),
+                        quoted(was)
+                    )
+                })
+                .collect();
+            talk::changed(
+                front.terminal,
+                talk::Change::new(
+                    talk::Place::Server,
+                    format!("SSH key {} renamed", added.fingerprint),
+                    why.clone(),
+                )
+                .before(was.as_str())
+                .after(added.name.as_str())
+                .undo(back.join(" and ")),
+            );
+        }
+        // Where it reaches now and did not: its undo takes it away from there only.
+        let new: Vec<KeyList> = entries
+            .iter()
+            .map(|entry| entry.list)
+            .filter(|list| !let_in.known_as.iter().any(|(known, _)| known == list))
+            .collect();
+        if !new.is_empty() {
+            let name = quoted(&added.name);
+            let (before, undo) = if let_in.known_as.is_empty() {
+                ("not let in".to_owned(), format!("`{program} ssh keys remove {name}`"))
+            } else {
+                let reached: Vec<&str> =
+                    let_in.known_as.iter().map(|(list, _)| list.reaches()).collect();
+                let back: Vec<String> = new
+                    .iter()
+                    .map(|list| {
+                        format!("`{program} ssh keys remove {name} --from {}`", list.reaches())
+                    })
+                    .collect();
+                (format!("let in, reaching {}", reached.join(" and ")), back.join(" and "))
+            };
+            talk::changed(
+                front.terminal,
+                talk::Change::new(
+                    talk::Place::Server,
+                    format!("SSH key {} ({})", added.name, added.fingerprint),
+                    why,
+                )
+                .before(before)
+                .after(format!("let in, reaching {}", added.reaches.join(" and ")))
+                .undo(undo),
+            );
+        }
     }
     if !json {
         // A key that was let in already keeps its name: pair says where it reaches now.
