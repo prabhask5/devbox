@@ -96,7 +96,7 @@ fn human(found: &Busy, now: u64, zone: &Zone, idle: &str) -> String {
             }
         }
     }
-    // The first program's own id: no placeholder for the owner to fill in.
+    // The first program's own id: no placeholder for the user to fill in.
     let first = found.programs.first().map_or("", |program| program.id.as_str());
     let _ = writeln!(
         out,

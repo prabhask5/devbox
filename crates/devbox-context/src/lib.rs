@@ -1,7 +1,7 @@
-//! Developer context behind `devbox context`: a factual, current description of how the owner
+//! Developer context behind `devbox context`: a factual, current description of how the user
 //! works, written for AI agents to read.
 //!
-//! [`run`] gathers the facts (git, GitHub, agent transcripts, shell history, the editor), writes them as markdown into the owner's dotfiles, optionally has the owner's
+//! [`run`] gathers the facts (git, GitHub, agent transcripts, shell history, the editor), writes them as markdown into the user's dotfiles, optionally has the user's
 //! own Claude Code summarize them, and commits the result. Unchanged facts give byte-identical
 //! files, and nothing is written without passing through [`redact::redact`].
 
@@ -27,7 +27,7 @@ const COMMIT_MESSAGE: &str = "context: auto-update";
 /// Where a run works and what it may do.
 #[derive(Clone, Debug)]
 pub struct Options {
-    /// The owner's home directory.
+    /// The user's home directory.
     pub home: PathBuf,
     /// The directory whose subdirectories are the repositories.
     pub code_dir: PathBuf,
@@ -37,7 +37,7 @@ pub struct Options {
     pub dotfiles: PathBuf,
     /// Commit the context directory to the dotfiles repository and push it.
     pub commit: bool,
-    /// Let the owner's Claude Code write `summary.md`.
+    /// Let the user's Claude Code write `summary.md`.
     pub ai: bool,
     /// Return the files instead of writing them.
     pub print: bool,
@@ -92,7 +92,7 @@ pub struct Outcome {
     pub committed: Committed,
     /// The files by their path in the context directory, when printing was asked for.
     pub printed: Option<BTreeMap<String, String>>,
-    /// Things the owner should know that did not stop the run.
+    /// Things the user should know that did not stop the run.
     pub warnings: Vec<String>,
 }
 
@@ -279,7 +279,7 @@ fn remove_leftovers(system: &dyn System, dotfiles: &Path, context: &str) -> Vec<
     removed
 }
 
-/// The owner's Claude Code, headless, on the facts. `None` when it is not installed, fails, or
+/// The user's Claude Code, headless, on the facts. `None` when it is not installed, fails, or
 /// says too little to be a summary.
 fn summarize(system: &dyn System, files: &BTreeMap<String, String>) -> Option<String> {
     let mut input = format!("{}\n\n---\n\n{}", files.get("me.md")?, files.get("activity.md")?);
@@ -297,7 +297,7 @@ fn summarize(system: &dyn System, files: &BTreeMap<String, String>) -> Option<St
 }
 
 /// Commits the context directory, and only it, to the dotfiles repository and pushes — but only
-/// when the commits waiting to be pushed are all the context's own: the owner's unpushed work
+/// when the commits waiting to be pushed are all the context's own: the user's unpushed work
 /// in their dotfiles is theirs to push.
 fn commit(system: &dyn System, dotfiles: &Path, dir: &Path) -> Committed {
     let Ok(inside) = dir.strip_prefix(dotfiles) else { return Committed::NoRepository };

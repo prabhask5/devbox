@@ -481,7 +481,7 @@ func run(ctx context.Context, controlAddr, codeAddr string) error {
 		}()
 		_, _ = io.WriteString(w, "ok")
 	})
-	// GET /owner-status: /__devbox/status as the owner sees it, with a wake cookie the harness
+	// GET /owner-status: /__devbox/status as the user sees it, with a wake cookie the harness
 	// signs; a page's own cookies are left alone.
 	control.HandleFunc("GET /owner-status", func(w http.ResponseWriter, _ *http.Request) {
 		request, _ := http.NewRequest(http.MethodGet, "http://"+*gatewayAddr.Load()+"/__devbox/status", nil)

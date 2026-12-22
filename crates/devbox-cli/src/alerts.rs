@@ -1,4 +1,4 @@
-//! `devbox alerts`: pushes to the owner's phone when an agent needs them or a long task ends
+//! `devbox alerts`: pushes to the user's phone when an agent needs them or a long task ends
 //! (ARCHITECTURE.md § In the VM). A user service in the VM follows `rex events --all --json` and sends through
 //! ntfy when
 //!

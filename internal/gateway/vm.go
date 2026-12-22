@@ -16,7 +16,7 @@ import (
 	"golang.org/x/crypto/ssh"
 )
 
-// What the gateway runs in the VM, over its own SSH connection as the owner's user. Each
+// What the gateway runs in the VM, over its own SSH connection as the user's user. Each
 // command's output is held to the fixtures in tests/fixtures/contracts, which the Rust tests
 // hold `devbox` to.
 const (
@@ -222,7 +222,7 @@ func (d VMDisk) percent() int64 {
 	return (used*100 + d.Total - 1) / d.Total
 }
 
-// AwakeAlerts says when the owner wants to hear that leftovers keep the VM awake: after how
+// AwakeAlerts says when the user wants to hear that leftovers keep the VM awake: after how
 // long (0: never), and how often again.
 type AwakeAlerts struct {
 	AfterSecs int64 `json:"after_secs"`

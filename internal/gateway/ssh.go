@@ -19,7 +19,7 @@ import (
 )
 
 // The gateway's SSH server. It answers SSH itself on the TCP listener and on the
-// WebSocket of the SSH host: a connection is authenticated here, with a key the owner paired,
+// WebSocket of the SSH host: a connection is authenticated here, with a key the user paired,
 // and only then may it wake the VM. The session is relayed over a second SSH connection, from
 // the gateway to the VM, channel by channel and request by request, so that everything SSH
 // can do works without the gateway knowing it.
@@ -47,7 +47,7 @@ type sshServer struct {
 		rejectedAt     time.Time // the VM last refused the gateway's key
 		hostKeyChanged bool
 	}
-	notified map[string]time.Time // addresses whose ban was pushed to the owner, and when
+	notified map[string]time.Time // addresses whose ban was pushed to the user, and when
 	unsigned map[string]Unsigned  // the last time each key was accepted and never signed with, by fingerprint
 }
 
@@ -254,7 +254,7 @@ func (s *sshServer) serve(ctx context.Context, conn net.Conn, source string) {
 	}
 	s.g.log.Info("ssh: logged in", "from", source, "key", fingerprint, "name", s.keys.name(fingerprint))
 
-	// From here on the connection is the owner's: it may wake the VM, and ends when the VM is
+	// From here on the connection is the user's: it may wake the VM, and ends when the VM is
 	// put to sleep. Logging in is not activity (the Rex app logs in whenever it is opened);
 	// typing in a terminal is.
 	tracked := s.g.track(conn, false)
@@ -349,8 +349,8 @@ func (s *sshServer) notLoggedIn(ctx context.Context, source string, tried *login
 	s.pushBan(source, now, after)
 }
 
-// pushBan tells the owner's phone about a ban of an address that could be theirs, once a day for
-// each address, naming the command as the owner types it (`moi devbox` under moi).
+// pushBan tells the user's phone about a ban of an address that could be theirs, once a day for
+// each address, naming the command as the user types it (`moi devbox` under moi).
 func (s *sshServer) pushBan(source string, now time.Time, after string) {
 	settings := s.g.settings()
 	if settings == nil || settings.ntfy == nil {
@@ -1103,7 +1103,7 @@ func forward(to ssh.Channel, request *ssh.Request) {
 	}
 }
 
-// activity says what of a channel's input from the client is the owner using the devbox. The
+// activity says what of a channel's input from the client is the user using the devbox. The
 // Rex app's channels (commands without a terminal, or a forward of the Rex server's socket) are
 // not: an app left open must not keep the VM awake; the agents it runs do, through `devbox busy`.
 type activity int
@@ -1154,7 +1154,7 @@ func activityOf(channelType string, extra []byte) activity {
 // runtime directory: /run/user/<uid>, /run or /var/run). The Rex client of a computer reaches
 // the server that way, where the phone's app runs a command without a terminal, and it talks
 // there by itself: it sizes its terminals and makes its connections again whenever something
-// is drawn in one. That is the app's, never the owner working. Typing in a Rex terminal is
+// is drawn in one. That is the app's, never the user working. Typing in a Rex terminal is
 // counted in the VM, by `devbox busy` and the wait of `devbox nudge`.
 func toRex(extra []byte) bool {
 	var target struct {
@@ -1375,7 +1375,7 @@ func (s *sshServer) signed(fingerprint string) {
 }
 
 // unsignedKeys is the last time each key was accepted from a device that never signed with it,
-// newest first. Only the keys still let in: one the owner removed is no device's any more.
+// newest first. Only the keys still let in: one the user removed is no device's any more.
 func (s *sshServer) unsignedKeys() []Unsigned {
 	s.mu.Lock()
 	all := make([]Unsigned, 0, len(s.unsigned))

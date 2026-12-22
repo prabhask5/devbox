@@ -1,4 +1,4 @@
-//! Cleanup in the VM that asks nothing (the owner's decisions, 6N and 6P of QA pass 6:
+//! Cleanup in the VM that asks nothing (the user's decisions, 6N and 6P of QA pass 6:
 //! "DELETE DELETE DELETE! … devbox is ephemeral").
 //!
 //! What goes by itself: branches GitHub deleted (`crate::gone`), a repository GitHub no longer
@@ -134,7 +134,7 @@ fn now(system: &dyn System) -> u64 {
 }
 
 /// Writes down what brings `taken` back, before it is taken away, and returns its number: the
-/// next one after every number there is. `keep` is what the owner keeps once it is back (as
+/// next one after every number there is. `keep` is what the user keeps once it is back (as
 /// `devbox clean --keep` writes it), so that the next cleanup does not take it away again.
 pub(crate) fn record(
     system: &dyn System,
@@ -292,7 +292,7 @@ pub fn last(system: &dyn System, state_dir: &Path) -> Option<(String, String)> {
         .and_then(|kept| Some((kept.time, kept.change.after?)))
 }
 
-/// What the owner keeps on purpose: `[clean] keep` and `devbox clean --keep`.
+/// What the user keeps on purpose: `[clean] keep` and `devbox clean --keep`.
 fn keeps(system: &dyn System, home: &Path, path: &Path) -> bool {
     let manifest = crate::manifest(system, &mut std::io::sink());
     let home_text = home.display().to_string();
@@ -304,7 +304,7 @@ fn keeps(system: &dyn System, home: &Path, path: &Path) -> bool {
     kept.iter().any(|keep| !keep.is_empty() && path.starts_with(keep))
 }
 
-/// Marks `path` as the owner's, as `devbox clean --keep` does: the cleanup leaves it alone.
+/// Marks `path` as the user's, as `devbox clean --keep` does: the cleanup leaves it alone.
 pub(crate) fn keep(system: &dyn System, home: &Path, path: &str) {
     if keeps(system, home, Path::new(path)) {
         return;
@@ -354,7 +354,7 @@ fn tool(system: &dyn System, home: &Path, program: &str, prefix: Option<&str>) -
 
 /// After a sync of everything: each repository GitHub no longer has moves, whole, to
 /// `~/archive/<name>`, with nobody asked. One a program works in stays until a sync after that
-/// stops; one the owner put back (`devbox undo`, `devbox sync --restore`) or keeps stays.
+/// stops; one the user put back (`devbox undo`, `devbox sync --restore`) or keeps stays.
 pub fn repositories(
     system: &dyn System,
     options: &devbox_sync::Options,

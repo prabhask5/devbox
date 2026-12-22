@@ -302,9 +302,9 @@ func (h *harness) banFrom() {
 	eventually(h.t, "the ban", func() bool { return h.status().SSH.Banned == 1 })
 }
 
-// A ban goes to the owner's phone only when the address could be theirs; with the port open to
+// A ban goes to the user's phone only when the address could be theirs; with the port open to
 // the internet, scanners are banned several times a day, and a push that is almost always a
-// stranger teaches the owner to ignore pushes. A stranger's is counted.
+// stranger teaches the user to ignore pushes. A stranger's is counted.
 func TestAStrangersBanIsCountedAndNotPushed(t *testing.T) {
 	n := newNtfy(t)
 	h := start(t, withFakeClock(), withNtfy(n), withHouse("192.0.2.1"))
@@ -323,8 +323,8 @@ func TestAStrangersBanIsCountedAndNotPushed(t *testing.T) {
 	}
 }
 
-// An address that offered a key that is let in could be the owner's (a Mac whose agent is not
-// loaded, say): its ban is pushed, with the command as the owner types it, read from
+// An address that offered a key that is let in could be the user's (a Mac whose agent is not
+// loaded, say): its ban is pushed, with the command as the user types it, read from
 // ssh-host.json. `devbox ssh unban` writes ssh-unban.json; the gateway lifts the ban at its next
 // look at the config files. A ban that came after the request stands. The phone is told once a
 // day for the address.

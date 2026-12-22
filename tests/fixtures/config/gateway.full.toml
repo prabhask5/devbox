@@ -1,6 +1,6 @@
 version = 1
 instance = "devbox"                 # Incus instance name
-user = "dev"                        # the owner's user in the VM
+user = "dev"                        # the user's user in the VM
 [vm]
 address = "10.77.0.10"              # static address on the Incus bridge
 code_port = 8080

@@ -9,7 +9,7 @@ devbox.toml: context.dir: expected a path inside the repository, like dir/file
 devbox.toml: idle.load: expected an integer between 0 and 10000
 devbox.toml: idle.shells: expected a list
 devbox.toml: kits.Standards: expected a name of lowercase letters, digits and dashes
-devbox.toml: kits.plain: expected github: with the owner and the repository, like github:dev/agent-kit, and @ with a tag to pin it, like github:dev/agent-kit@v1
+devbox.toml: kits.plain: expected github: with the user and the repository, like github:dev/agent-kit, and @ with a tag to pin it, like github:dev/agent-kit@v1
 devbox.toml: maintain.every: expected a string
 devbox.toml: rex.actions: expected a path inside the repository, like dir/file
 devbox.toml: shell.bashrc: expected a path inside the repository, like dir/file

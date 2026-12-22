@@ -154,7 +154,7 @@ fn what_a_sync_kept_from_the_dotfiles_is_named_with_its_command() {
 }
 
 /// GitHub's allowance is shown only while less than a tenth of it is left and until it is whole
-/// again: agents polling CI used it up on the owner's VM, and then a sync could not look.
+/// again: agents polling CI used it up on the user's VM, and then a sync could not look.
 #[test]
 fn githubs_allowance_is_shown_when_little_of_it_is_left() {
     let system = vm();

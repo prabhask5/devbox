@@ -12,7 +12,7 @@ import (
 )
 
 // The sleep's lifecycle, as ARCHITECTURE.md § Sleep and wake's table has it (5AQ of QA pass 5):
-// one word for the state every surface shows, and what the owner is told on the way.
+// one word for the state every surface shows, and what the user is told on the way.
 const (
 	LifeAwake       = "awake"         // something keeps it awake, or it does not sleep
 	LifeCountdown   = "counting down" // nothing keeps it awake: it sleeps at idle.sleepsAt
@@ -24,7 +24,7 @@ const (
 	LifeWaking      = "waking"
 )
 
-// Warning is an idle sleep's warning: devbox sleeps at SleepsAt unless the owner does something.
+// Warning is an idle sleep's warning: devbox sleeps at SleepsAt unless the user does something.
 type Warning struct {
 	Began    int64  `json:"began"`    // Unix ms
 	SleepsAt int64  `json:"sleepsAt"` // Unix ms
@@ -266,7 +266,7 @@ func (g *Gateway) personAtTerminal(who string) {
 	}
 }
 
-// ownerActive is the owner's activity (kind and detail as markActivity has them) against the
+// ownerActive is the user's activity (kind and detail as markActivity has them) against the
 // lifecycle: it cancels a warning, calls a sleep that has not begun its save off at once, and
 // during the save it is told the wake that follows.
 func (g *Gateway) ownerActive(detail string) {
@@ -317,7 +317,7 @@ func (g *Gateway) endIfCalledOff(done chan struct{}) bool {
 
 // savingBegins is what the shells in the VM are told, before their terminals close, as the
 // memory begins to be saved, with the step an agent's hook reads; when an agent was at work (a
-// sleep the owner forced), that it is frozen with the VM and goes on after the wake: nothing
+// sleep the user forced), that it is frozen with the VM and goes on after the wake: nothing
 // stops it. The caller holds mu.
 func (g *Gateway) savingBegins() (text, step string) {
 	text = savingText(g.saveLeft()) + closesText

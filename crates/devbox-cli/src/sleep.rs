@@ -238,7 +238,7 @@ fn saving_begins(task: &mut Option<devbox_core::ui::Task>, stdout: &mut dyn Writ
 
 /// Follows the gateway's answers to the request made at `at` until the VM freezes: what it said,
 /// then each step with its time, as `moi devbox sleep` shows on the host (4AE of QA pass 4: it
-/// waited in silence, and the owner took it for hung). Once the memory is being saved, it says
+/// waited in silence, and the user took it for hung). Once the memory is being saved, it says
 /// that this terminal closes when the save is done ([`saving_begins`]). The request is removed
 /// once answered: it is for this time awake, never the next.
 fn follow(system: &dyn System, state_dir: &Path, at: i64, stdout: &mut dyn Write) -> ExitCode {

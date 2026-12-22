@@ -22,7 +22,7 @@ pub struct Asked {
     pub tight: bool,
     /// Print JSON.
     pub json: bool,
-    /// A path to mark as the owner's.
+    /// A path to mark as the user's.
     pub keep: Option<String>,
 }
 

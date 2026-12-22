@@ -28,11 +28,11 @@ func (g *Gateway) Sleep(reason string, maintain bool) <-chan struct{} {
 }
 
 // sleep is Sleep, with who asked for it ("you" for `devbox sleep`, "" for the gateway itself),
-// and force to sleep whatever runs in the VM: the owner was told what, and said so.
+// and force to sleep whatever runs in the VM: the user was told what, and said so.
 //
 // The last look at the VM is right before its memory is saved, never before the maintenance
-// only (4AA of QA pass 4: the owner began to work during the two minutes in between, and it
-// slept anyway). An idle sleep the owner turns out to want back while its memory is saved (they
+// only (4AA of QA pass 4: the user began to work during the two minutes in between, and it
+// slept anyway). An idle sleep the user turns out to want back while its memory is saved (they
 // type, use the editor, an agent or a program begins) cannot be cancelled in Incus, so the VM
 // is woken again the moment the save ends, and the history says why.
 func (g *Gateway) sleep(reason, by string, maintain, force bool) <-chan struct{} {
@@ -88,13 +88,13 @@ func (g *Gateway) sleep(reason, by string, maintain, force bool) <-chan struct{}
 			return g.endIfCalledOff(done)
 		}
 		if maintain && !g.maintainFirst(ctx, done) {
-			return // the owner arrived
+			return // the user arrived
 		}
 		if calledOff() || !g.roomToSleep(ctx, client, s, done) {
-			return // called off by the owner, or the pool has no room for the VM's memory
+			return // called off by the user, or the pool has no room for the VM's memory
 		}
 		if calledOff() || maintain && !g.stillIdle(ctx, done, by != "", force) {
-			return // something runs, or the owner is back
+			return // something runs, or the user is back
 		}
 		started := g.now()
 		g.mu.Lock()
@@ -102,7 +102,7 @@ func (g *Gateway) sleep(reason, by string, maintain, force bool) <-chan struct{}
 			g.mu.Unlock()
 			return
 		}
-		// From here the save cannot be stopped: the owner's activity wakes the VM as soon as it ends.
+		// From here the save cannot be stopped: the user's activity wakes the VM as soon as it ends.
 		if g.sleeping != nil {
 			g.sleeping.Step, g.sleeping.StepBegan = "saving", started.UnixMilli()
 		}
@@ -180,7 +180,7 @@ func (g *Gateway) sleep(reason, by string, maintain, force bool) <-chan struct{}
 
 // watchDuringSave asks the VM, while its memory is saved, whether an agent or a program began:
 // the VM still runs until the save ends, and for an idle sleep (wantBack) an agent's hook saying
-// "working" counts as the owner (4AA). Typing and the editor are counted by markActivity. A
+// "working" counts as the user (4AA). Typing and the editor are counted by markActivity. A
 // `devbox sleep` typed in the VM meanwhile joins this sleep (4AE). An answer that does not come
 // says nothing: the VM is busy saving.
 func (g *Gateway) watchDuringSave(ctx context.Context, wantBack bool) {
@@ -238,7 +238,7 @@ func (g *Gateway) maintainFirst(ctx context.Context, done chan struct{}) bool {
 	g.maintainDone = nil
 	g.maintenance = &maintenanceRun{at: g.now(), err: err, report: report}
 	if g.offCalled {
-		g.endIfCalledOff(done) // the owner came back during it: called off then, at once
+		g.endIfCalledOff(done) // the user came back during it: called off then, at once
 		return false
 	}
 	if g.wakeDone == nil {
@@ -249,7 +249,7 @@ func (g *Gateway) maintainFirst(ctx context.Context, done chan struct{}) bool {
 		g.publishLocked()
 		return true
 	}
-	g.log.Info("sleep: called off, the owner arrived during the maintenance")
+	g.log.Info("sleep: called off, the user arrived during the maintenance")
 	g.decide(DecisionCalledOff, "sleep called off: a wake was asked for during the maintenance")
 	g.answerAsk("called-off", "a wake was asked for during the maintenance")
 	g.stopDone, g.sleeping = nil, nil
@@ -261,7 +261,7 @@ func (g *Gateway) maintainFirst(ctx context.Context, done chan struct{}) bool {
 
 // reportMaintenance tells the updates monitor (`monitor.updates_url`, an Uptime Kuma push
 // monitor, the one `devbox update` reports to) how a maintenance that ran went, so that a
-// failure reaches the owner like any other alert. One that was not due is not reported.
+// failure reaches the user like any other alert. One that was not due is not reported.
 func (g *Gateway) reportMaintenance(err error, report maintainReport) {
 	s := g.settings()
 	if s == nil || s.host.Monitor.UpdatesURL == nil || (err == nil && !report.Ran) {
@@ -465,7 +465,7 @@ func (g *Gateway) poll(ctx context.Context) {
 		near := s.host.Sleep.Mode != config.SleepOff && !g.pool.blocked() && now.Add(g.t.Warn).Sub(g.upSince) >= s.minUp
 		switch {
 		case g.warning.Load() != nil && (!near || idle < s.idle-g.t.Warn):
-			why := "the owner is active"
+			why := "the user is active"
 			switch {
 			case g.pool.blocked():
 				why = "the sleep is not tried: " + g.pool.problem()

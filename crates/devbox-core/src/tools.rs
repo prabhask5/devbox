@@ -1,8 +1,8 @@
-//! What the dotfiles' manifest asks to have installed for the owner, without a script of their
+//! What the dotfiles' manifest asks to have installed for the user, without a script of their
 //! own: tools through mise (`[vm] mise`), Rust through rustup (`[vm] rust`), and keys of Claude
 //! Code's settings (`[agents.claude.settings]`) (ARCHITECTURE.md § Dotfiles).
 //!
-//! Each runs as the owner, in their home, and is idempotent: what was done is written down in
+//! Each runs as the user, in their home, and is idempotent: what was done is written down in
 //! [`STATE`], and is done again only when the manifest asks for more or the tool is gone. So the
 //! dotfiles' own `install.sh` may still do the same things (one from before the manifest had
 //! these keys): both together change nothing twice. Nothing is uninstalled when a tool leaves
@@ -17,13 +17,13 @@ use crate::agents::Applied;
 use crate::config::{DotfilesClaude, DotfilesVm};
 use crate::system::{Command, System};
 
-/// What devbox installed and set for the owner, so that it is not done again.
+/// What devbox installed and set for the user, so that it is not done again.
 pub const STATE: &str = ".local/state/devbox/tools.json";
-/// mise's installer, run as the owner: it puts `mise` into `~/.local/bin`.
+/// mise's installer, run as the user: it puts `mise` into `~/.local/bin`.
 pub const MISE_INSTALLER: &str = "https://mise.run";
-/// rustup's installer, run as the owner without changing their shell's files.
+/// rustup's installer, run as the user without changing their shell's files.
 pub const RUSTUP_INSTALLER: &str = "https://sh.rustup.rs";
-/// Where mise keeps its shims, in the owner's home.
+/// Where mise keeps its shims, in the user's home.
 pub const MISE_SHIMS: &str = ".local/share/mise/shims";
 
 /// Brings the tools and settings of the manifest up to date. Best effort: what fails is said in
@@ -56,7 +56,7 @@ fn strings(value: &Value) -> Vec<String> {
     value.as_array().into_iter().flatten().filter_map(|v| v.as_str().map(str::to_owned)).collect()
 }
 
-/// Runs a program of the owner's; what it printed on failure, in one line.
+/// Runs a program of the user's; what it printed on failure, in one line.
 fn run(system: &dyn System, program: &str, args: &[&str], limit: u64) -> Result<(), String> {
     let command = Command::new(program, args.iter().copied()).timeout(Duration::from_secs(limit));
     match system.run(&command) {
@@ -196,7 +196,7 @@ fn rust(
 }
 
 /// Puts the keys of `wanted` into Claude Code's settings where they are not set; one set to
-/// something else stays as it is, by Claude Code or by the owner. A key devbox put in and the
+/// something else stays as it is, by Claude Code or by the user. A key devbox put in and the
 /// manifest no longer has is taken out, when it still has the value devbox gave it.
 fn claude_settings(
     system: &dyn System,

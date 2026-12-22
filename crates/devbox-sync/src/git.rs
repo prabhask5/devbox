@@ -18,7 +18,7 @@ pub(crate) fn command(args: &[&str]) -> Command {
     Command::new("git", args.iter().copied())
         .env("GIT_TERMINAL_PROMPT", "0")
         .env("GIT_SSH_COMMAND", "ssh -o BatchMode=yes -o ConnectTimeout=15")
-        // Messages are parsed and quoted to the owner in one language.
+        // Messages are parsed and quoted to the user in one language.
         .env("LC_ALL", "C")
 }
 

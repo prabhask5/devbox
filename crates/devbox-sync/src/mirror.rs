@@ -1,6 +1,6 @@
 //! `~/dotfiles` as a mirror of the dotfiles repository's default branch on GitHub.
 //!
-//! The owner changes the dotfiles on GitHub, through pull requests, and devbox reads them live
+//! The user changes the dotfiles on GitHub, through pull requests, and devbox reads them live
 //! from `~/dotfiles`; nothing else is meant to be there. So after a sync the checkout is exactly
 //! the default branch: checked out, at the commit GitHub has, with no other branch, no local
 //! commit and no file git does not have. What was there and is not on GitHub is kept first:
@@ -507,7 +507,7 @@ fn files_in(git: Git, path: &str) -> u64 {
     u64::try_from(inside.len()).unwrap_or(u64::MAX).max(1)
 }
 
-/// A path as the owner reads it: under `~` when it is in the home.
+/// A path as the user reads it: under `~` when it is in the home.
 fn shown(system: &dyn System, path: &Path) -> String {
     let home = system.env("HOME").filter(|home| !home.is_empty());
     match home.and_then(|home| path.strip_prefix(&home).ok().map(Path::to_owned)) {

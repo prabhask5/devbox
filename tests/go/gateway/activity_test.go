@@ -57,7 +57,7 @@ func TestWhatABrowserFetchesByItselfNeverCountsWhateverItsPath(t *testing.T) {
 	h.get(codeHost, worker, owner)
 	settled()
 	if got := h.gatewayIdle(); got != 0 {
-		t.Errorf("a request of the owner did not count: idle %d ms", got)
+		t.Errorf("a request of the user did not count: idle %d ms", got)
 	}
 	cause := h.status().Idle.LastActivity
 	if cause == nil || cause.Kind != gateway.ActivityEditor || cause.Detail != "editor: GET "+worker {
@@ -137,7 +137,7 @@ func TestTheFloorAfterAWakeIsSaidWhenItIsWhatHoldsTheSleep(t *testing.T) {
 	}
 }
 
-// 5AR of QA pass 5 (the owner: "always button everywhere, this matches the ssh devbox where i have
+// 5AR of QA pass 5 (the user: "always button everywhere, this matches the ssh devbox where i have
 // to enter before it wakes"): Chrome on the Mac marks a load its user began (Sec-Fetch-User: ?1)
 // and woke the VM by itself; WebKit, every browser on iOS, never does. No page load wakes it, with
 // ?1, without it or without any fetch metadata: the page shows the button, and the button wakes.
@@ -355,7 +355,7 @@ func TestAWakeOverSSHSaysWhoseConnectionWokeIt(t *testing.T) {
 
 func TestDevboxSleepInTheVMReachesTheGatewayThroughBusy(t *testing.T) {
 	h := start(t, withFakeClock())
-	// Something runs, which the owner was shown and said to sleep anyway.
+	// Something runs, which the user was shown and said to sleep anyway.
 	busy := strings.Replace(busyWith(programJSON("1-1", "node vite", "pts/2", "")), `"v":1}`,
 		`"sleep_request":{"at":`+strconv.FormatInt(h.clock.Now().UnixMilli(), 10)+`,"force":true,"if_idle":false,"v":1},"v":1}`, 1)
 	h.runs(busy)
@@ -429,7 +429,7 @@ func TestWhoWokeTheVMAndWhatRunsIsTheOwnersAlone(t *testing.T) {
 		}
 		owner := cookie(signedCookie(t, time.Now().Add(24*time.Hour)))
 		if body := h.get(codeHost, path, viaProxy, owner).body; !strings.Contains(body, `"cause":"Rex (iPhone) reconnected"`) {
-			t.Errorf("the owner does not see who woke it: %s", body)
+			t.Errorf("the user does not see who woke it: %s", body)
 		}
 	}
 }

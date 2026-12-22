@@ -274,7 +274,7 @@ fn preflight(c: &Context) -> Result<(Step, Host), SetupError> {
             existing.as_ref().and_then(|config| config["instance"].as_str().map(str::to_owned))
         })
         .unwrap_or_else(|| "devbox".to_owned());
-    // An instance devbox did not make is never used: it is set aside when the owner agreed.
+    // An instance devbox did not make is never used: it is set aside when the user agreed.
     let found = c.incus.instance(&name)?;
     let (instance, aside) = match stranger(c, existing.as_ref(), &name, found.as_ref())? {
         Some(stranger) if !c.options.set_aside => return fail(stranger.refusal()),
@@ -1410,7 +1410,7 @@ pub(crate) fn key_of(line: &str) -> String {
     line.split_whitespace().take(2).collect::<Vec<_>>().join(" ")
 }
 
-/// The owner's own keys, let in through the gateway's SSH server the first time: the ones the
+/// The user's own keys, let in through the gateway's SSH server the first time: the ones the
 /// VM's user gets (`--ssh-keys`, or the invoking user's). Later, keys are paired and removed
 /// with `devbox ssh keys`, and `up` does not bring a removed one back.
 fn seed(c: &Context, host: &Host, step: &mut Step) {
@@ -1524,7 +1524,7 @@ pub(crate) fn differences(old: &str, new: &str) -> (String, String) {
     (side(&old), side(&new))
 }
 
-/// How the owner types devbox's commands: what this `up` was told, else what an embedder's `up`
+/// How the user types devbox's commands: what this `up` was told, else what an embedder's `up`
 /// recorded before. The daily update and `devbox up` on a host moi set up keep it: the host is
 /// still the embedder's.
 fn command(c: &Context) -> Option<String> {
@@ -1681,7 +1681,7 @@ fn owned_by_gateway(c: &Context, host: &Host, path: &Path) -> bool {
     true
 }
 
-/// Where pushes to the owner's phone go: kept as it is unless an option says otherwise; on
+/// Where pushes to the user's phone go: kept as it is unless an option says otherwise; on
 /// the first run, ntfy.sh with a new unguessable topic. The VM gets a copy for its alerts.
 fn ntfy(c: &Context, host: &Host, desired: &Desired, step: &mut Step) -> Result<(), SetupError> {
     let path = c.paths.ntfy();

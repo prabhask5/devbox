@@ -189,7 +189,7 @@ type SleepProgress struct {
 	Step      string `json:"step"`               // maintenance, looking (the last look before the save) or saving
 	StepBegan int64  `json:"stepBegan"`          // Unix ms
 	ExpectMs  int    `json:"expectMs,omitempty"` // how long saving its memory took the last time
-	// The owner's activity since the sleep began, when there was some: the VM wakes again as
+	// The user's activity since the sleep began, when there was some: the VM wakes again as
 	// soon as its memory is saved.
 	WakesAfter string `json:"wakesAfter,omitempty"`
 }
@@ -257,7 +257,7 @@ type SSHStats struct {
 	Banned          int      `json:"banned"`
 	BannedAddresses []SSHBan `json:"bannedAddresses"`
 	Bans            int      `json:"bans"`
-	// YoursBans: of Bans, those of addresses that could be the owner's; the rest are strangers'.
+	// YoursBans: of Bans, those of addresses that could be the user's; the rest are strangers'.
 	YoursBans int `json:"yoursBans"`
 	Failures  int `json:"failures"`
 	// When a connection last came from the internet, Unix ms; absent when none has since the

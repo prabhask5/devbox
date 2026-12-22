@@ -22,7 +22,7 @@ const HISTORY_DAYS: i64 = 120;
 /// Repositories looked at at the same time.
 const WORKERS: usize = 6;
 
-/// A commit of the owner's.
+/// A commit of the user's.
 pub(crate) struct Commit {
     pub repo: String,
     pub at: i64,
@@ -31,7 +31,7 @@ pub(crate) struct Commit {
     pub deletions: u64,
 }
 
-/// Something the owner asked an agent.
+/// Something the user asked an agent.
 pub(crate) struct Prompt {
     pub at: i64,
     pub agent: String,
@@ -102,7 +102,7 @@ pub(crate) struct Machine {
 pub(crate) struct Facts {
     /// Now, in seconds since the Unix epoch.
     pub now: i64,
-    /// Seconds the owner's clock is east of UTC, and what to call that.
+    /// Seconds the user's clock is east of UTC, and what to call that.
     pub offset: i64,
     pub zone: String,
     pub name: String,
@@ -365,7 +365,7 @@ fn track(text: &str) -> (u64, u64) {
     (number("ahead "), number("behind "))
 }
 
-/// The owner's commits of the last months in one repository, from its branches and remotes only:
+/// The user's commits of the last months in one repository, from its branches and remotes only:
 /// stashes and devbox's own safety refs are not history.
 fn commits(
     system: &dyn System,
@@ -484,7 +484,7 @@ fn repo(system: &dyn System, dir: &Path, name: &str) -> Repo {
 
 // ---------------------------------------------------------------- GitHub
 
-/// What GitHub knows about the owner's repositories, by name. Empty without a token or when
+/// What GitHub knows about the user's repositories, by name. Empty without a token or when
 /// GitHub does not answer: the context is then written from what is on the machine.
 fn github(system: &dyn System, local: &[String]) -> BTreeMap<String, Remote> {
     use devbox_core::github::{api, get, token};
@@ -556,7 +556,7 @@ fn github(system: &dyn System, local: &[String]) -> BTreeMap<String, Remote> {
 
 // ---------------------------------------------------------------- agents
 
-/// Text that is not something the owner asked: markup the agent's own interface wrote into the
+/// Text that is not something the user asked: markup the agent's own interface wrote into the
 /// transcript, and markers of interruptions.
 fn noise(text: &str) -> bool {
     let text = text.trim_start();
@@ -592,7 +592,7 @@ fn walk(
     }
 }
 
-/// What the owner typed, as the agents' own transcripts on disk have it: when, to which agent,
+/// What the user typed, as the agents' own transcripts on disk have it: when, to which agent,
 /// in which repository, and the text.
 fn transcripts(
     system: &dyn System,
@@ -657,7 +657,7 @@ fn transcripts(
     said_to
 }
 
-/// What the owner asked agents, from the transcripts the agents keep on disk, each prompt once.
+/// What the user asked agents, from the transcripts the agents keep on disk, each prompt once.
 fn prompts(system: &dyn System, options: &Options, now: i64) -> Vec<Prompt> {
     let since = now - HISTORY_DAYS * DAY;
     let mut found = Vec::new();
@@ -761,7 +761,7 @@ fn machine(system: &dyn System) -> Machine {
     }
 }
 
-/// The owner's clock: seconds east of UTC, and its name (`UTC`, `UTC+02:00`).
+/// The user's clock: seconds east of UTC, and its name (`UTC`, `UTC+02:00`).
 fn clock(system: &dyn System) -> (i64, String) {
     let zone = system
         .run(&Command::new("date", ["+%z"]).timeout(Duration::from_secs(5)))
@@ -792,7 +792,7 @@ pub(crate) fn facts(
     let (offset, zone) = clock(system);
 
     let git_config: BTreeMap<String, String> =
-        // `--includes`: the owner's settings are in the dotfiles' gitconfig, which ~/.gitconfig
+        // `--includes`: the user's settings are in the dotfiles' gitconfig, which ~/.gitconfig
         // includes, and git leaves includes out when it is told which file to read.
         git(system, &options.home, &["config", "--global", "--includes", "--list"])
             .lines()

@@ -1,6 +1,6 @@
 //! The host's own shell through the gateway (`devbox up --host-shell`): a client that logs in
 //! to the gateway's SSH server as `host`, with a key of `/etc/devbox/host_authorized_keys`, is
-//! relayed to the host's sshd on `127.0.0.1:22` as the owner's user on the host. For that the
+//! relayed to the host's sshd on `127.0.0.1:22` as the user's user on the host. For that the
 //! gateway has a key of its own (`host_shell_ed25519_key` in its state directory), which only
 //! that user lets in, through a block of their `~/.ssh/authorized_keys` that devbox marks as
 //! its own. Rex's server runs for that user, so that the Rex app finds their sessions.
@@ -26,7 +26,7 @@ const KEY_COMMENT: &str = "devbox-gateway host shell";
 pub(crate) const ADDRESS: &str = "127.0.0.1:22";
 /// The host's sshd's own ed25519 host key, which the gateway pins.
 pub(crate) const SSHD_HOST_KEY: &str = "/etc/ssh/ssh_host_ed25519_key.pub";
-/// The first and last lines of devbox's block in the owner's `authorized_keys`.
+/// The first and last lines of devbox's block in the user's `authorized_keys`.
 const BEGIN: &str =
     "# >>> devbox host shell: the gateway's key; `devbox up --no-host-shell` takes it out";
 const END: &str = "# <<< devbox host shell";
@@ -53,7 +53,7 @@ impl Paths {
     }
 }
 
-/// The owner's user on the host, as the system knows it.
+/// The user's user on the host, as the system knows it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Account {
     pub name: String,
@@ -125,7 +125,7 @@ fn public_key(system: &dyn System, paths: &Paths) -> Option<String> {
     key.contains(' ').then_some(key)
 }
 
-/// Whether the owner's `authorized_keys` holds devbox's block for the gateway's current key.
+/// Whether the user's `authorized_keys` holds devbox's block for the gateway's current key.
 pub(crate) fn authorized(system: &dyn System, paths: &Paths, account: &Account) -> bool {
     let (Some(key), Some(text)) =
         (public_key(system, paths), read(system, &account.authorized_keys()))
@@ -135,7 +135,7 @@ pub(crate) fn authorized(system: &dyn System, paths: &Paths, account: &Account) 
     text.starts_with(&block(&key))
 }
 
-/// Whether the owner's `authorized_keys` holds a block of devbox's.
+/// Whether the user's `authorized_keys` holds a block of devbox's.
 pub(crate) fn has_block(system: &dyn System, account: &Account) -> bool {
     read(system, &account.authorized_keys()).is_some_and(|text| text.lines().any(|l| l == BEGIN))
 }
@@ -146,7 +146,7 @@ pub(crate) fn rex_installed(system: &dyn System, account: &Account) -> bool {
 }
 
 /// The `[host_shell]` section of the host config, as the options say, else as it is: on, with
-/// the owner's user and the host's sshd host key read now; off, absent.
+/// the user's user and the host's sshd host key read now; off, absent.
 pub(crate) fn setting(
     c: &Context,
     existing: Option<&Value>,
@@ -214,7 +214,7 @@ fn checked(system: &dyn System, given: &str) -> Result<(String, String), SetupEr
 }
 
 /// The step of `up` for the host shell: on, the gateway's key for it, the keys that may use it,
-/// the block in the owner's `authorized_keys` and Rex's server for them; off, what is left of
+/// the block in the user's `authorized_keys` and Rex's server for them; off, what is left of
 /// it taken away. `None` when there is nothing to say.
 pub(crate) fn step(
     c: &Context,
@@ -311,7 +311,7 @@ fn on(c: &Context, user: &str, ssh_host: &str, step: &mut Step) -> Result<(), Se
     Ok(())
 }
 
-/// The host shell off: what was there of it goes; Rex's server stays unless the owner said
+/// The host shell off: what was there of it goes; Rex's server stays unless the user said
 /// otherwise.
 fn off(c: &Context, existing: Option<&Value>, step: &mut Step) {
     let paths = c.paths;
@@ -399,7 +399,7 @@ pub(crate) fn unauthorize(system: &dyn System, user: &str) -> Result<(), SetupEr
     system.set_owner(&file, meta.uid, meta.gid).map_err(io(&file))
 }
 
-/// `devbox down`, when the owner asked: stops their Rex server on the host and its start with the
+/// `devbox down`, when the user asked: stops their Rex server on the host and its start with the
 /// host. Rex's package stays.
 ///
 /// # Errors

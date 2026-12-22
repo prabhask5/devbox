@@ -1,4 +1,4 @@
-//! `devbox ntfy`: where pushes to the owner's phone go (`/etc/devbox/ntfy.toml`), how to
+//! `devbox ntfy`: where pushes to the user's phone go (`/etc/devbox/ntfy.toml`), how to
 //! subscribe to them, a test push, and a new topic when the old one got out.
 
 use std::fmt::Write as _;

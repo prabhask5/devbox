@@ -67,7 +67,7 @@ export interface GatewayStatus {
 interface SleepProgress {
   /** When it began (Unix time, ms). */
   began: number;
-  /** `you` when the owner asked for it. */
+  /** `you` when the user asked for it. */
   by?: string;
   reason: string;
   /** maintenance, looking (the last look at what runs) or saving (its memory). */
@@ -75,13 +75,13 @@ interface SleepProgress {
   stepBegan: number;
   /** How long saving its memory took the last time, in ms. */
   expectMs?: number;
-  /** The owner's activity since it began: the VM wakes again once its memory is saved. */
+  /** The user's activity since it began: the VM wakes again once its memory is saved. */
   wakesAfter?: string;
 }
 
 /** One sleep of the VM. */
 interface LastStop {
-  /** `you` when the owner asked for it. */
+  /** `you` when the user asked for it. */
   by?: string;
   /** When the VM stopped (Unix time, ms). */
   at: number;
@@ -100,7 +100,7 @@ export interface Wake {
   kind: WakeKind;
   /** What asked for the wake: `ssh`, `login`, `app`, `page load <host>`. */
   reason: string;
-  /** Who or what began it, like `Rex (iPhone) reconnected`; only for the owner. */
+  /** Who or what began it, like `Rex (iPhone) reconnected`; only for the user. */
   cause?: string;
   /** When the wake was requested (Unix time, ms). */
   requestedAt: number;
@@ -164,6 +164,6 @@ interface SyncResult {
   /** Repository directory name. */
   name: string;
   status: SyncStatus;
-  /** One line for the owner, e.g. `pulled 3`. */
+  /** One line for the user, e.g. `pulled 3`. */
   detail: string;
 }

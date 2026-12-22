@@ -240,7 +240,7 @@ func (g *Gateway) wakeSteps(ctx context.Context, w *wakeRun, note func(string), 
 		}
 		err := client.Start(ctx, w.kind == WakeRestore)
 		if err != nil && w.kind == WakeRestore && incus.IsKind(err, incus.API) {
-			// A broken saved state must never lock the owner out: boot fresh instead.
+			// A broken saved state must never lock the user out: boot fresh instead.
 			note(fmt.Sprintf("Restore failed (%v); booting fresh instead", err))
 			g.update(func() {
 				w.kind, w.fellBack = WakeCold, true
@@ -355,7 +355,7 @@ func (g *Gateway) skipped(w *wakeRun, id WakePhaseID) bool {
 	return timing != nil && timing.Skipped != nil && *timing.Skipped
 }
 
-// rexAnswers reports whether the owner's Rex server in the VM answers.
+// rexAnswers reports whether the user's Rex server in the VM answers.
 func (g *Gateway) rexAnswers(ctx context.Context) bool {
 	probe, cancel := context.WithTimeout(ctx, 4*g.t.ProbeTimeout)
 	defer cancel()

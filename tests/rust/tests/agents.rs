@@ -1,6 +1,6 @@
 //! What devbox gives every agent (`devbox_core::agents`), run for real in a temporary home: the
-//! machine instructions before the owner's, `qa` and the skills, the hooks, the services' PATH and
-//! what every repository ignores. With no dotfiles at all, with the owner's dotfiles, and in both
+//! machine instructions before the user's, `qa` and the skills, the hooks, the services' PATH and
+//! what every repository ignores. With no dotfiles at all, with the user's dotfiles, and in both
 //! orders against dotfiles from before devbox shipped these.
 
 use std::path::{Path, PathBuf};
@@ -183,8 +183,8 @@ fn without_dotfiles_every_agent_gets_the_machine_instructions_qa_the_skills_and_
 #[test]
 fn a_skill_of_the_dotfiles_takes_the_place_of_devbox_s_and_skip_switches_one_off() {
     let home = Home::new();
-    home.write("dotfiles/agents/skills/qa-web/SKILL.md", "the owner's\n");
-    home.write("dotfiles/agents/skills/mine/SKILL.md", "the owner's own\n");
+    home.write("dotfiles/agents/skills/qa-web/SKILL.md", "the user's\n");
+    home.write("dotfiles/agents/skills/mine/SKILL.md", "the user's own\n");
     let manifest = home
         .manifest("version = 1\n[agents]\nskills = \"agents/skills\"\nskip = [\"qa-mobile\"]\n");
     home.apply(&manifest);
@@ -204,7 +204,7 @@ fn a_skill_of_the_dotfiles_takes_the_place_of_devbox_s_and_skip_switches_one_off
         home.path(".local/share/devbox/skills/qa-mobile")
     );
 
-    // A folder of the owner's under a skill's name is never touched, and devbox's links in
+    // A folder of the user's under a skill's name is never touched, and devbox's links in
     // Codex's older place go, so that no skill is offered twice.
     std::fs::remove_file(home.path(".agents/skills/qa-cli")).unwrap();
     home.write(".agents/skills/qa-cli/SKILL.md", "made by hand\n");
@@ -238,7 +238,7 @@ fn qa_of_the_owner_s_own_stays_and_one_left_dangling_by_the_dotfiles_is_replaced
     home.apply(&no_dotfiles());
     assert_eq!(home.link(".local/bin/qa"), home.path(".local/share/devbox/bin/qa"));
 
-    // A qa the owner wrote themselves is never replaced; `skip` takes devbox's link away.
+    // A qa the user wrote themselves is never replaced; `skip` takes devbox's link away.
     let other = Home::new();
     other.write(".local/bin/qa", "#!/bin/sh\necho mine\n");
     other.apply(&no_dotfiles());
@@ -274,7 +274,7 @@ fn the_owner_s_hook_is_registered_once_in_either_order_and_their_own_entries_sta
     );
     assert_eq!(home.settings()["remoteControlAtStartup"], json!(true));
 
-    // The owner's old entry goes (their install.sh no longer adds it): devbox's takes its place.
+    // The user's old entry goes (their install.sh no longer adds it): devbox's takes its place.
     let mut settings = home.settings();
     settings["hooks"]["PreToolUse"].as_array_mut().unwrap().remove(0);
     home.write(".claude/settings.json", &settings.to_string());
@@ -333,18 +333,18 @@ fn the_machine_instructions_are_read_before_the_owner_s_by_every_agent() {
     let codex = home.read(".codex/AGENTS.md");
     let (machine, owner) =
         (codex.find("# This machine").unwrap(), codex.find("# How to work with me").unwrap());
-    assert!(machine < owner, "devbox's first, the owner's last: {codex}");
+    assert!(machine < owner, "devbox's first, the user's last: {codex}");
     assert_eq!(home.link(".config/opencode/AGENTS.md"), home.path(".config/devbox/AGENTS.md"));
     let opencode: Value =
         serde_json::from_str(&home.read(".config/opencode/opencode.json")).unwrap();
     assert_eq!(opencode["instructions"], json!(["~/dotfiles/agents/AGENTS.md"]));
 
-    // The owner changes their file: Codex's copy follows at the next run (every sync of the dotfiles).
+    // The user changes their file: Codex's copy follows at the next run (every sync of the dotfiles).
     home.write("dotfiles/agents/AGENTS.md", "# How to work with me, again\n");
     home.apply(&manifest);
     assert!(home.read(".codex/AGENTS.md").contains("again"));
 
-    // A CLAUDE.md the owner wrote by hand, with no instructions in the dotfiles: it stays.
+    // A CLAUDE.md the user wrote by hand, with no instructions in the dotfiles: it stays.
     let other = Home::new();
     other.write(".claude/CLAUDE.md", "my own\n");
     let applied = other.apply(&no_dotfiles());

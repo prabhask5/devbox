@@ -17,7 +17,7 @@ import (
 	"github.com/prabhask5/devbox/internal/gateway"
 )
 
-// QA pass 4's sleep path (4AA, 4AD, 4AE, 4AF): the last look before the memory is saved, the owner
+// QA pass 4's sleep path (4AA, 4AD, 4AE, 4AF): the last look before the memory is saved, the user
 // working during the save, `--if-idle` refused at once, a request from an earlier awake period,
 // and an editor page open through a sleep.
 
@@ -54,7 +54,7 @@ func busyNow(t *testing.T) *string {
 	return &out
 }
 
-// 4AA: the owner began to work while the VM's memory was saved (an agent said it works), and it
+// 4AA: the user began to work while the VM's memory was saved (an agent said it works), and it
 // slept anyway. Now it wakes again the moment the save ends, and the history says why.
 func TestAnIdleSleepTheOwnerWantsBackDuringTheSaveWakesAgainAtOnce(t *testing.T) {
 	h := start(t, withFakeClock(), withTimings(func(t *gateway.Timings) { t.SaveWatch = 50 * time.Millisecond }))
@@ -173,7 +173,7 @@ func TestASleepAskedInTheVMWhileOneIsUnderWayJoinsIt(t *testing.T) {
 	<-done
 }
 
-// 4AF: an editor tab open while the owner put the VM to sleep woke it 40 s later, and VS Code
+// 4AF: an editor tab open while the user put the VM to sleep woke it 40 s later, and VS Code
 // stayed on screen over the sleeping VM. Every editor page now carries the gateway's script, which
 // puts the gateway's page in its place when a sleep begins; a page load during the save shows
 // the sleep and queues no wake; after it, the VM stays asleep until a click or a key.

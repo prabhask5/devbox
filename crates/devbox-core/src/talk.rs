@@ -1,12 +1,12 @@
-//! How devbox and moi talk to the owner: one shape for every question ([`Question`]), one for every
-//! step the owner takes outside the server ([`Steps`]), and one record of every change made
+//! How devbox and moi talk to the user: one shape for every question ([`Question`]), one for every
+//! step the user takes outside the server ([`Steps`]), and one record of every change made
 //! ([`Change`], kept by the [`Record`] of the [`Terminal`]).
 //!
 //! Spec: ARCHITECTURE.md § The terminal, and moi's ARCHITECTURE.md § How moi talks. This is moi's
 //! `talk` module, moved here so that `devbox …` and `moi devbox …` talk alike and moi re-exports it:
 //! the same names, signatures and output. Whoever reads this text runs their own server and knows
 //! what it is for, but not our words for its parts; often they are on a phone. So every question says
-//! what is there now, what a yes changes and what a no keeps, in the names of the owner's own things,
+//! what is there now, what a yes changes and what a no keeps, in the names of the user's own things,
 //! and how to undo it; every change is shown as it happens, before → after and why, again at the end
 //! of the run, and later in `moi log` or `devbox log`.
 
@@ -321,7 +321,7 @@ pub enum Kind {
     Secret,
 }
 
-/// One question to the owner, rendered the same way everywhere:
+/// One question to the user, rendered the same way everywhere:
 ///
 /// ```text
 /// The catch-all record *.example.com
@@ -332,7 +332,7 @@ pub enum Kind {
 /// Change it? [y/N]
 /// ```
 ///
-/// `Now` and `If yes` name the owner's own things (names, containers, files, records, units), not
+/// `Now` and `If yes` name the user's own things (names, containers, files, records, units), not
 /// categories. `If no` is always there. `Undo` names the command, or the copy and how to put it back.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Question {
@@ -350,7 +350,7 @@ pub struct Question {
     pub prompt: String,
     /// What kind of answer it takes.
     pub kind: Kind,
-    /// What the owner does elsewhere before answering, shown under the subject.
+    /// What the user does elsewhere before answering, shown under the subject.
     pub steps: Option<Steps>,
 }
 
@@ -407,7 +407,7 @@ impl Question {
         self
     }
 
-    /// What the owner does elsewhere first (at Cloudflare, on the router): shown before the answers.
+    /// What the user does elsewhere first (at Cloudflare, on the router): shown before the answers.
     #[must_use]
     pub fn after_steps(mut self, steps: Steps) -> Self {
         self.steps = Some(steps);
@@ -595,7 +595,7 @@ pub fn ask_line(host: &dyn Terminal, question: &Question) -> Option<String> {
     answer.ok().flatten().map(|a| a.trim().to_string())
 }
 
-/// A line answered also where stdin is no terminal, within `limit`: a word the owner types to let
+/// A line answered also where stdin is no terminal, within `limit`: a word the user types to let
 /// something happen that `--yes` never answers (the rebuild's firewall and ports), which may come
 /// through a pipe (`echo yes | moi restore …`). `None` when nothing came in time.
 pub fn ask_line_within(
@@ -621,7 +621,7 @@ pub struct Step {
     pub careful: Option<String>,
 }
 
-/// What the owner does outside the server (at Cloudflare, on the router, on a phone, in another app),
+/// What the user does outside the server (at Cloudflare, on the router, on a phone, in another app),
 /// rendered the same way everywhere: numbered steps from the exact address, the exact clicks and
 /// values, how moi checks it afterwards and what to do when that check fails; the simplest way first,
 /// then another.
@@ -629,7 +629,7 @@ pub struct Step {
 pub struct Steps {
     /// What is done, and where: "At Cloudflare: give the token moi has one more permission".
     pub title: String,
-    /// Why it is needed, in the owner's words.
+    /// Why it is needed, in the user's words.
     pub why: Option<String>,
     /// The steps, in order.
     pub steps: Vec<Step>,
@@ -658,7 +658,7 @@ impl Steps {
         }
     }
 
-    /// Why it is needed, in the owner's words.
+    /// Why it is needed, in the user's words.
     #[must_use]
     pub fn why(mut self, text: impl Into<String>) -> Self {
         self.why = Some(text.into());

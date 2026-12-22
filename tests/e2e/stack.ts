@@ -69,7 +69,7 @@ export async function gatewayStatus(
   };
 }
 
-/** `/__devbox/status` as the owner sees it, read by the harness with a wake cookie of its own. */
+/** `/__devbox/status` as the user sees it, read by the harness with a wake cookie of its own. */
 export async function ownerStatus(request: APIRequestContext): Promise<{
   lifecycle?: string;
   idle?: { lastActivity?: { at: number; kind: string; detail: string } };

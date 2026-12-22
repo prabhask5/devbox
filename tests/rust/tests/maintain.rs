@@ -432,7 +432,7 @@ fn an_agent_that_cannot_be_upgraded_stays_and_is_said_once_a_day() {
     assert_eq!(pushed.lock().unwrap().len(), 1, "once a day");
 }
 
-/// `upgrade-agent.sh` itself, against an npm that stops partway as it did on the owner's VM:
+/// `upgrade-agent.sh` itself, against an npm that stops partway as it did on the user's VM:
 /// the old version stays and runs, and npm's staging directories are gone; then one that works
 /// takes its place.
 #[test]
@@ -854,7 +854,7 @@ fn a_run_ended_by_its_restart_keeps_what_it_did() {
 /// devbox's own entries were matched by their command alone, and one already there was left as
 /// it was; and nothing but a sync with a dotfiles checkout applied them at all. The maintenance
 /// puts devbox's own hooks right, whole (event, matcher, command, timeout), as a change that is
-/// kept; a second run changes nothing; the owner's own hook stays as it is.
+/// kept; a second run changes nothing; the user's own hook stays as it is.
 #[test]
 #[allow(clippy::too_many_lines)] // one settings file, from what an older release left to the change
 fn devboxs_own_hooks_with_an_older_releases_timeouts_are_put_right_by_the_maintenance() {
@@ -902,7 +902,7 @@ fn devboxs_own_hooks_with_an_older_releases_timeouts_are_put_right_by_the_mainte
         notification["matcher"], "permission_prompt|idle_prompt|elicitation_dialog",
         "{now:#}"
     );
-    // What is not devbox's stays: the owner's hook, and the rest of the file.
+    // What is not devbox's stays: the user's hook, and the rest of the file.
     assert_eq!(now["model"], "opus");
     assert!(
         now["hooks"]["UserPromptSubmit"]

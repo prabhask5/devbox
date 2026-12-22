@@ -23,7 +23,7 @@ local function terminal(dir, input)
   }
 end
 
--- The repository the owner picks, or nothing and why.
+-- The repository the user picks, or nothing and why.
 local function pick_repo()
   local listed = rex.exec({ devbox, "sync", "--list" })
   if not listed or not listed.ok then

@@ -123,7 +123,7 @@ func isPage(r *http.Request) bool {
 	return r.Method == http.MethodGet && strings.Contains(r.Header.Get("Accept"), "text/html")
 }
 
-// countsAsActivity reports whether a proxied request shows the owner is using the devbox.
+// countsAsActivity reports whether a proxied request shows the user is using the devbox.
 // Health checks do not, nor does what a browser asks for by itself, whatever its path: a service
 // worker and its update checks (code-server's is /_static/out/browser/serviceWorker.js, which a
 // browser fetches again whenever any page of the address is opened, the awake page included),
@@ -179,7 +179,7 @@ func (g *Gateway) serveHTTP(w http.ResponseWriter, r *http.Request) {
 	if isPage(r) && (!ready || v.phase == PhaseWaking && !g.skips(r, v.wakeID)) {
 		// A wake already under way is shown to anyone, live: the password starts a wake, and
 		// the boot screen follows one that runs without it.
-		// No page load wakes the VM (the owner's decision, 5AR of QA pass 5: "always button
+		// No page load wakes the VM (the user's decision, 5AR of QA pass 5: "always button
 		// everywhere", as `ssh devbox` waits for Enter). Chrome marks a load its user began and
 		// WebKit, every browser on iOS, never does, so the Mac's page woke the VM by itself and
 		// the phone's showed the button. The page's button, or a key on it, is the editor's only
@@ -298,7 +298,7 @@ func publicOfCodeServer(path string) bool {
 }
 
 // codeAnswer watches code-server's answer to a request without the wake cookie: one it answers
-// as to its own session (not a redirect to its login page, not 401, not an error) is the owner's
+// as to its own session (not a redirect to its login page, not 401, not an error) is the user's
 // use of the editor.
 type codeAnswer struct {
 	http.ResponseWriter

@@ -309,7 +309,7 @@ fn the_installer_puts_everything_in_its_place_and_can_be_run_again() {
         "only the agents that were asked for"
     );
 
-    // Cleanup is on unless the owner switched it off.
+    // Cleanup is on unless the user switched it off.
     assert!(!vm.home(".config/devbox/cleanup").exists());
     // A second provisioning: code-server keeps its password, and the session line is not added
     // again. Cleanup switched off is written down for the timer.
@@ -349,9 +349,9 @@ fn the_vm_gets_swap_once_where_it_can() {
     }
 }
 
-/// What an agent needs to take a task to a pull request, on a VM with nothing of the owner's: gh
+/// What an agent needs to take a task to a pull request, on a VM with nothing of the user's: gh
 /// from GitHub's repository, an author for commits, and git@github.com: addresses that work
-/// without an SSH key. What the owner has already is theirs and stays.
+/// without an SSH key. What the user has already is theirs and stays.
 #[test]
 fn agents_can_commit_and_push_and_what_the_owner_set_up_stays() {
     let github = "echo \"gh $*\" >> \"$CALLS\"\ncase \"$*\" in\n  'auth login'*) cat >/dev/null ;;\n  'api user --jq '*noreply*) echo 7+dev@users.noreply.github.com ;;\n  'api user --jq '*) echo 'Dev Example' ;;\nesac";
@@ -487,7 +487,7 @@ fn claude_sessions_connect_to_remote_control_and_shells_start_in_code() {
         // once, however many times it runs
         assert_eq!(vm.read(".bashrc").matches("# devbox: start in ~/code").count(), 1);
     }
-    // the owner's choice is kept, and the rest of their settings with it
+    // the user's choice is kept, and the rest of their settings with it
     vm.write(
         "home/.claude/settings.json",
         "{\"model\": \"opus\", \"remoteControlAtStartup\": false}\n",
@@ -565,7 +565,7 @@ fn the_example_dotfiles_are_applied_as_their_manifest_says() {
     assert_eq!(manifest.warnings, [] as [&str; 0]);
     vm.write("bundle/dotfiles.env", "PACKAGES='fd-find htop'\nINSTALL='install.sh'\nBASHRC='bashrc'\nGITCONFIG='gitconfig'\nSETTINGS='code-server/settings.json'\nKEYBINDINGS='code-server/keybindings.json'\nEXTENSIONS='code-server/extensions.txt'\nINSTRUCTIONS='agents/AGENTS.md'\nSKILLS='agents/skills'\nCONTEXT_DIR='context'\nREX_ACTIONS='rex/actions.lua'\n");
     std::fs::write(vm.home(".bashrc"), "# the distribution's own\n").unwrap();
-    // Commands of the owner's: one that is new, one the system has, one somebody put there.
+    // Commands of the user's: one that is new, one the system has, one somebody put there.
     for name in ["mine", "systems", "theirs"] {
         vm.write(&format!("home/.local/bin/{name}"), "#!/bin/sh\n");
         assert!(
@@ -596,7 +596,7 @@ fn the_example_dotfiles_are_applied_as_their_manifest_says() {
             out.contains("not.on-open-vsx is not on Open VSX; skipped") && out.ends_with("done\n"),
             "{out}"
         );
-        // What it installed is the owner's setup: it says so for the cleanup, which would
+        // What it installed is the user's setup: it says so for the cleanup, which would
         // otherwise take a global install nobody's terminal made for drift.
         assert_eq!(
             std::fs::read_to_string(vm.home(".local/state/devbox/drift-accept")).unwrap(),
@@ -625,13 +625,13 @@ fn the_example_dotfiles_are_applied_as_their_manifest_says() {
             "# the distribution's own\n[ -f ~/dotfiles/bashrc ] && . ~/dotfiles/bashrc\n"
         );
         assert_eq!(vm.read(".gitconfig").matches("dotfiles/gitconfig").count(), 1);
-        // The owner's Rex actions, loaded after devbox's.
+        // The user's Rex actions, loaded after devbox's.
         assert_eq!(
             std::fs::read_link(vm.home(".config/rex/dotfiles.lua")).unwrap(),
             dotfiles.join("rex/actions.lua")
         );
         assert_eq!(vm.read(".config/rex/init.lua"), "require(\"devbox\")\nrequire(\"dotfiles\")\n");
-        // The owner's commands are found from every shell, and nothing else is hidden by them.
+        // The user's commands are found from every shell, and nothing else is hidden by them.
         let pinned = vm.path("root/usr/local/bin");
         assert_eq!(std::fs::read_link(pinned.join("mine")).unwrap(), vm.home(".local/bin/mine"));
         assert!(!pinned.join("systems").exists());
@@ -999,7 +999,7 @@ fn an_agent_somebody_else_installed_on_the_port_is_named_and_nothing_is_changed(
     );
     assert_eq!(vm.calls(), "", "nothing was run");
 
-    // Once the owner said yes: the unit and its timer stopped and disabled, their files kept.
+    // Once the user said yes: the unit and its timer stopped and disabled, their files kept.
     let (ok, out) = vm.run_with(
         "metrics/metrics.sh",
         &["free", "beszel-agent.service", "812", "beszel-agent-update.timer"],
@@ -1014,7 +1014,7 @@ fn an_agent_somebody_else_installed_on_the_port_is_named_and_nothing_is_changed(
     vm.write("root/proc/812/cgroup", "0::/user.slice/user-1000.slice/session-3.scope\n");
     let (_, out) = vm.run_with("metrics/metrics.sh", &["state"]);
     assert_eq!(out, "unit=no\ntaken=- beszel-agent 812 -\n");
-    // One the owner said yes to stopping is ended by its pid.
+    // One the user said yes to stopping is ended by its pid.
     let mut child = Command::new("sleep").arg("30").spawn().unwrap();
     let pid = child.id().to_string();
     let (ok, out) = vm.run_with("metrics/metrics.sh", &["free", "-", &pid, "-"]);

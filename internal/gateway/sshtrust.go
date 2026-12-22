@@ -30,7 +30,7 @@ const (
 type SSHHostFile struct {
 	V    int    `json:"v"`
 	Host string `json:"host"`
-	// Command is how the owner types devbox's commands; absent: `devbox`.
+	// Command is how the user types devbox's commands; absent: `devbox`.
 	Command string `json:"command,omitempty"`
 }
 
@@ -44,7 +44,7 @@ func (g *Gateway) sshHost() SSHHostFile {
 	return file
 }
 
-// command is how the owner types devbox's commands, for what the gateway tells a person: `devbox`,
+// command is how the user types devbox's commands, for what the gateway tells a person: `devbox`,
 // or what ssh-host.json says (`moi devbox`).
 func (g *Gateway) command() string {
 	if command := g.sshHost().Command; command != "" {
@@ -83,7 +83,7 @@ func (t *sshTrust) hostName() string {
 	return t.host
 }
 
-// inRange reports whether addr is in the house's range, where a device of the owner's may be: an
+// inRange reports whether addr is in the house's range, where a device of the user's may be: an
 // address that is not from the internet (the home network, a tailnet, a provider's shared range),
 // but not the loopback, which is a program on the host itself; or one in the same /56 as an IPv6
 // address of the house, the prefix a provider delegates to a home. An IPv4 address of the house is

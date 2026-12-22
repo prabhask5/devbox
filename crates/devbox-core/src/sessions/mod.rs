@@ -11,7 +11,7 @@
 //! *Over* is: Rex no longer lists the terminal **and** its cgroup holds no process. Rex leaves a
 //! detached process running in the cgroup after the terminal closed (measured), so the terminal
 //! being gone is not enough; a cgroup that is empty while the terminal is open is a terminal whose
-//! command ended, which the owner may still be reading. A Rex that cannot be asked means not over.
+//! command ended, which the user may still be reading. A Rex that cannot be asked means not over.
 
 mod clean;
 mod drift;
@@ -34,7 +34,7 @@ use serde_json::Value;
 
 use crate::system::{Command, System};
 
-/// Where the records and the session directories are, under the owner's home.
+/// Where the records and the session directories are, under the user's home.
 pub const STATE: &str = ".local/state/devbox/sessions";
 /// The label devbox's Docker socket puts on what is made through it.
 pub const LABEL: &str = "devbox.session";

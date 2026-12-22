@@ -354,7 +354,7 @@ test("a page nobody may have been looking at asks before it wakes the VM", () =>
   expect(screen.queryByText("Wake it")).toBeNull();
 });
 
-// 4AF of QA pass 4: an editor page open while the owner puts the VM to sleep follows the sleep
+// 4AF of QA pass 4: an editor page open while the user puts the VM to sleep follows the sleep
 // (going to sleep, then asleep, by whom and when, in this device's zone) and wakes the VM only
 // when they click or press a key in it.
 test("a page that asks follows a sleep to the end and says who put it to sleep, and when", () => {

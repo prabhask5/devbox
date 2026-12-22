@@ -46,7 +46,7 @@ interface Headline {
 /** What the page should do by itself once it shows a state. */
 export type Followup = "none" | "open" | "reconnect";
 
-/** Where a wake came from, in words; no device or address, which only the owner sees. */
+/** Where a wake came from, in words; no device or address, which only the user sees. */
 function startedFrom(reason: string): string {
   if (reason === "ssh") return "Rex or SSH";
   if (reason === "login") return "the wake password";

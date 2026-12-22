@@ -170,10 +170,10 @@ fn claude_s_settings_keep_what_claude_code_or_the_owner_set() {
     std::fs::write(&path, json!({"remoteControlAtStartup": false}).to_string()).unwrap();
     apply(&s, &manifest("version = 1\n"));
     let now: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
-    assert_eq!(now, json!({"remoteControlAtStartup": false}), "the owner's choice stays");
+    assert_eq!(now, json!({"remoteControlAtStartup": false}), "the user's choice stays");
 }
 
-/// What the owner's `install.sh` did before the manifest had these keys, as it is in their
+/// What the user's `install.sh` did before the manifest had these keys, as it is in their
 /// dotfiles until they slim down: the same tools and the same key, each step checking first.
 const OLD_INSTALL: &str = r#"#!/usr/bin/env bash
 set -euo pipefail

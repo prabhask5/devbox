@@ -1,7 +1,7 @@
 //! The host's own shell through the gateway (ARCHITECTURE.md § The gateway's SSH server, The
-//! host shell): `devbox up --host-shell` lets the gateway's own key into the owner's
+//! host shell): `devbox up --host-shell` lets the gateway's own key into the user's
 //! `authorized_keys` in a block of devbox's, writes the keys that may use it apart from the VM's,
-//! and installs Rex's server for the owner; run again it changes nothing; `--no-host-shell` and
+//! and installs Rex's server for the user; run again it changes nothing; `--no-host-shell` and
 //! `down` leave `authorized_keys` as it was, byte for byte. The gateway's side is in
 //! `tests/go/gateway/hostshell_test.go`.
 
@@ -21,7 +21,7 @@ const LIST: &str = "/etc/devbox/host_authorized_keys";
 const KEY: &str = "/var/lib/devbox/gateway/ssh/host_shell_ed25519_key";
 const GATEWAY_TOML: &str = "/etc/devbox/gateway.toml";
 const REX_SOCKET: &str = "/home/dev/.config/systemd/user/sockets.target.wants/rex.socket";
-/// The owner's own keys, with no line ending at the end, which must stay so.
+/// The user's own keys, with no line ending at the end, which must stay so.
 const BEFORE: &str =
     "ssh-ed25519 FAKEkeyFAKEkeyFAKEkey dev@laptop\n# a comment\nssh-ed25519 AAAAOTHER other";
 
@@ -42,7 +42,7 @@ fn ok(system: &FakeSystem, args: &[&str]) -> String {
     out
 }
 
-/// A host set up for devbox by the user `dev`, with OpenSSH's server and the owner's own keys.
+/// A host set up for devbox by the user `dev`, with OpenSSH's server and the user's own keys.
 /// What the Rex script was asked to do is recorded; Rex is not there.
 fn host() -> FakeSystem {
     let system = dokploy();
@@ -128,7 +128,7 @@ fn host_shell_lets_the_gateway_in_writes_its_own_keys_and_twice_changes_nothing(
     );
     assert_eq!(system.metadata(std::path::Path::new(LIST)).unwrap().mode, 0o640);
 
-    // The owner's authorized_keys: devbox's block at the top, everything else as it was.
+    // The user's authorized_keys: devbox's block at the top, everything else as it was.
     let owners = system.text(OWNERS).unwrap();
     let gateway_key = system.text(&format!("{KEY}.pub")).unwrap();
     let gateway_key: Vec<&str> = gateway_key.split_whitespace().take(2).collect();
@@ -430,7 +430,7 @@ fn ups_apply_question_says_now_what_is_planned() {
 }
 
 proptest::proptest! {
-    /// Whatever the owner's authorized_keys holds (any lines, any line endings, with or without
+    /// Whatever the user's authorized_keys holds (any lines, any line endings, with or without
     /// one at the end), devbox's block in and out again leaves it byte for byte; put in twice,
     /// there is one block.
     #[test]

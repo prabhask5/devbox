@@ -26,7 +26,7 @@ const KEEP: usize = 2;
 /// does not.
 const WAIT: &str = "DEVBOX_UPDATE_WAIT";
 
-/// How long nothing must have run, and the owner been away, for a running VM to be updated.
+/// How long nothing must have run, and the user been away, for a running VM to be updated.
 const QUIET: Duration = Duration::from_secs(5 * 60);
 
 /// How often a waiting update looks again, and for how long: until before the timer's next run.

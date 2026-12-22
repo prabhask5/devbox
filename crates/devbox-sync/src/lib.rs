@@ -30,7 +30,7 @@ const FETCHES: usize = 6;
 /// Where a sync works.
 #[derive(Clone, Debug)]
 pub struct Options {
-    /// The owner's home directory: `dotfiles/devbox.toml` and `.ssh/known_hosts` are read there.
+    /// The user's home directory: `dotfiles/devbox.toml` and `.ssh/known_hosts` are read there.
     pub home: PathBuf,
     /// The directory whose subdirectories are the repositories.
     pub code_dir: PathBuf,
@@ -114,7 +114,7 @@ pub struct RepoResult {
     pub name: String,
     /// The outcome.
     pub status: SyncStatus,
-    /// One line for the owner.
+    /// One line for the user.
     pub detail: String,
 }
 
@@ -216,7 +216,7 @@ pub fn gone_branch(result: &RepoResult) -> Option<&str> {
 }
 
 /// Below this many requests left, a sync does not ask GitHub for the list: what is left is for
-/// the owner's and agents' own work.
+/// the user's and agents' own work.
 pub const KEEP_REQUESTS: u64 = 200;
 
 /// Where the allowance GitHub last said was left is kept, for `devbox status`.
@@ -551,7 +551,7 @@ pub fn sync(
         && let Some(manifest) = manifest(system, &dotfiles)
     {
         // What the agents read and run comes from the dotfiles as they are now: the kits, fetched
-        // again, the tools and settings the manifest asks for, and the owner's instructions,
+        // again, the tools and settings the manifest asks for, and the user's instructions,
         // skills and hooks with devbox's own (devbox_core::dotfiles::apply).
         let apply = devbox_core::dotfiles::Apply {
             home: &options.home,

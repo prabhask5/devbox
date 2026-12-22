@@ -73,10 +73,10 @@ func (e *env) decisions() string {
 	return strings.Join(lines, "\n")
 }
 
-// ARCHITECTURE.md § The gateway's SSH server, What counts as the owner: Rex on a computer
+// ARCHITECTURE.md § The gateway's SSH server, What counts as the user: Rex on a computer
 // reaches the Rex server through a forward of its socket, and what the client asks there by
 // itself (here: the size of its terminal, again and again, as an app does when something is
-// drawn in one) is never the owner working. Well over the threshold of a minute's traffic goes
+// drawn in one) is never the user working. Well over the threshold of a minute's traffic goes
 // through, and the countdown does not restart.
 func TestWhatTheRexClientOfAComputerSendsByItselfIsNotTheOwnerWorking(t *testing.T) {
 	e := start(t)

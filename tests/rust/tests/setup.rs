@@ -358,7 +358,7 @@ fn every_change_is_whole(kept: &[devbox_core::talk::Kept]) {
             "an undo that is not a whole command, or none and why: {change:?}"
         );
         undo_parses(undo);
-        // No `<…>` for the owner to fill in, in any part of it.
+        // No `<…>` for the user to fill in, in any part of it.
         for text in [
             Some(change.what.as_str()),
             change.before.as_deref(),
@@ -807,7 +807,7 @@ fn down_deletes_the_vm_only_when_its_name_is_typed() {
 }
 
 /// ARCHITECTURE.md § Setup: an instance with the name devbox wants, which devbox did not make,
-/// is never changed without the owner saying so on a terminal, and never deleted.
+/// is never changed without the user saying so on a terminal, and never deleted.
 #[test]
 fn an_instance_devbox_did_not_make_is_set_aside_only_when_the_owner_says_so() {
     let refusal = "an instance named devbox is on this host, and devbox did not make it. On a terminal, `devbox up` asks whether to set it aside (stopped and renamed devbox-old, never deleted); or run `devbox up --instance devbox-vm` to create devbox's own beside it, under that name. Nothing was changed.\n";
@@ -982,7 +982,7 @@ fn on_btrfs_twice_the_disk_is_reserved() {
     assert!(out.contains("    ~ root disk size.state: 6GiB → 120GiB (twice the disk, which btrfs needs so that its writes do not fail)"), "{out}");
     assert_eq!(reserved(&system), "120GiB");
 
-    // More than that is the owner's choice, and stays.
+    // More than that is the user's choice, and stays.
     system.incus(|incus| {
         let vm = incus.instances.get_mut("devbox").unwrap();
         vm.devices.get_mut("root").unwrap().insert("size.state".to_owned(), "200GiB".to_owned());
@@ -1590,7 +1590,7 @@ fn doctor_fix_runs_what_loses_nothing_and_asks_before_the_rest() {
     let out = String::from_utf8(out).unwrap();
     let ran = ran.lock().unwrap().join("\n");
 
-    // The timer was turned on, as the owner's user, without a question.
+    // The timer was turned on, as the user's user, without a question.
     assert!(out.contains("Fixing what loses nothing:\n  ✓ in the VM `systemctl --user enable --now devbox-context.timer`"), "{out}");
     assert!(ran.contains("systemctl --user enable --now devbox-context.timer"), "{ran}");
     // Docker was asked about, and not restarted.
@@ -1636,7 +1636,7 @@ impl devbox_core::commands::UpExtras for Moi {
     }
 }
 
-/// An agent that went missing in the VM (an upgrade that failed partway, on the owner's VM):
+/// An agent that went missing in the VM (an upgrade that failed partway, on the user's VM):
 /// `doctor` says so, `doctor --fix` runs `up`, whose plan puts back that agent and nothing
 /// else, and the check passes after.
 #[test]
@@ -1693,7 +1693,7 @@ fn an_agent_gone_from_the_vm_is_put_back_by_doctor_fix() {
     };
     let mut out = Vec::new();
     // Under moi the `up` it runs is moi's, with moi's own steps: on a real server it ran devbox's
-    // alone, whose plan told the owner to make by hand the DNS record and the route moi keeps.
+    // alone, whose plan told the user to make by hand the DNS record and the route moi keeps.
     let mut moi = Moi(0);
     commands::doctor_fix_with(&front, &mut moi, &mut out).unwrap();
     let out = String::from_utf8(out).unwrap();
@@ -1926,7 +1926,7 @@ fn traefiks_network_is_found_from_its_container() {
     }
 
     // Two bridges, each shared with one container Traefik routes to (a container whose labels
-    // turn Traefik off does not count): the owner says which.
+    // turn Traefik off does not count): the user says which.
     let tie = host();
     tie.put("/etc/traefik/dynamic/apps.yml", "http: {}\n");
     devbox_tests::hosts::docker(&tie, "two-bridges");
@@ -2164,7 +2164,7 @@ fn a_github_token_that_is_not_enough_is_asked_for_again() {
     }
 }
 
-/// 5K of QA pass 5 (the owner, 2026-12-18): devbox takes no VM snapshots. `up` and `update`
+/// 5K of QA pass 5 (the user, 2026-12-18): devbox takes no VM snapshots. `up` and `update`
 /// change a VM that is there without taking one; the snapshots an earlier devbox took are
 /// deleted once, as one change with its own reason; a snapshot devbox did not name is left
 /// alone, and `doctor` names it as somebody else's.
@@ -2307,7 +2307,7 @@ fn cleanup_switched_off_is_kept_by_the_unattended_update_until_it_is_switched_on
 
 /// On a host whose route a program that embeds devbox keeps (moi), `status` and `doctor` say the
 /// route is that program's, and name no routing file: on a real server under moi, `status` named
-/// the old routing file devbox wrote before, and `doctor` said routing was left to the owner.
+/// the old routing file devbox wrote before, and `doctor` said routing was left to the user.
 #[test]
 fn under_an_embedder_status_and_doctor_say_the_route_is_its_own() {
     let system = set_up();
@@ -2335,7 +2335,7 @@ fn under_an_embedder_status_and_doctor_say_the_route_is_its_own() {
     assert!(!out.contains("routing is left to you"), "{out}");
 
     // devbox's own up on that host, as the daily update runs it: the host stays moi's. Nothing
-    // in its plan is left to the owner for the route or the DNS record (the router is still the
+    // in its plan is left to the user for the route or the DNS record (the router is still the
     // owner's own), and nothing changes in
     // Traefik's dynamic folder or at Cloudflare (devbox has no way to Cloudflare at all).
     let dynamic = std::path::Path::new("/etc/dokploy/traefik/dynamic");
@@ -2366,7 +2366,7 @@ fn under_an_embedder_status_and_doctor_say_the_route_is_its_own() {
                 && !about.contains("routing")
                 && !about.contains("dns")
                 && !about.contains("record"),
-            "left to the owner under moi: {line}"
+            "left to the user under moi: {line}"
         );
     }
     assert_eq!(folder(&system), before, "Traefik's dynamic folder");

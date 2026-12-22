@@ -488,7 +488,7 @@ fn a_misbehaving_session_ends_removed_under_a_limit_or_in_drift() {
     vm.answer("crontab", "-l", "*/5 * * * * curl example.com\n");
     put(&vm.home(".config/systemd/user/poll.timer"), 50);
     // A global install large enough to show (0.1 GiB rounded) is drift; one that rounds to
-    // 0.0 GiB is not worth the owner's look, and is the one thing left unaccounted for below.
+    // 0.0 GiB is not worth the user's look, and is the one thing left unaccounted for below.
     put(&vm.home(".local/lib/node_modules/left-pad/index.js"), 60 * MIB);
     put(&vm.home(".local/lib/python3.12/site-packages/requests/__init__.py"), 1000);
     put(&PathBuf::from(&vars["TMPDIR"]).join("x"), 10);
@@ -554,7 +554,7 @@ fn a_misbehaving_session_ends_removed_under_a_limit_or_in_drift() {
     assert_eq!(left, [] as [String; 0]);
     assert!(vm.home(".cache/ms-playwright/chromium").exists(), "the browsers are kept");
 
-    // Past its threshold, drift is a health problem; a path the owner keeps is no longer drift.
+    // Past its threshold, drift is a health problem; a path the user keeps is no longer drift.
     let mut low = settings();
     low.drift_gib = 0;
     sessions::clean(&vm.sandbox.system, &vm.options(false, low));
@@ -577,7 +577,7 @@ fn a_misbehaving_session_ends_removed_under_a_limit_or_in_drift() {
     );
 }
 
-/// 6N of QA pass 6 (the owner: "DELETE DELETE DELETE! … devbox is ephemeral"): drift was listed
+/// 6N of QA pass 6 (the user: "DELETE DELETE DELETE! … devbox is ephemeral"): drift was listed
 /// for ever ("drift is never removed by devbox; remove it, or keep it"), so cleaning up was the
 /// owner's chore. What was installed outside a session (a global npm, pip and cargo install, a
 /// crontab line, a container that does not run, a volume) stays while a terminal is open that
@@ -755,7 +755,7 @@ fn drift_installed_outside_a_session_goes_with_no_terminal_open_and_stays_while_
 }
 
 /// 6N, what must not go: `devbox up` runs the dotfiles' own install script with no terminal
-/// open, and what that installs globally is the owner's setup. While the script runs
+/// open, and what that installs globally is the user's setup. While the script runs
 /// (`drift-accept` says `running`) and once after (`done`), what is new in the lists is the
 /// baseline's and not drift; what was drift before stays drift, and goes.
 #[test]
@@ -875,7 +875,7 @@ fn what_a_node_install_ships_with_itself_is_not_drift() {
     assert!(human.contains("(+0.1 GiB)") && !human.contains("0.0 GiB"), "{human}");
 }
 
-/// What npm leaves of a global install that stopped partway (an agent's upgrade, on the owner's
+/// What npm leaves of a global install that stopped partway (an agent's upgrade, on the user's
 /// VM) is removed by cleanup, and is not drift; the packages next to it stay.
 #[test]
 fn npms_leftovers_are_removed_and_not_drift() {

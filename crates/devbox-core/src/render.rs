@@ -89,7 +89,7 @@ pub fn outcome(report: &UpReport) -> String {
     }
 }
 
-/// `text` with each command in backquotes as the owner types it: `` `devbox pair` `` becomes
+/// `text` with each command in backquotes as the user types it: `` `devbox pair` `` becomes
 /// `` `moi devbox pair` `` when `program` is `moi devbox`.
 #[must_use]
 pub fn retyped(text: &str, program: &str) -> String {
@@ -119,7 +119,7 @@ pub fn rex_entries(config: &serde_json::Value, ssh_host: &str, user: &str) -> St
     out
 }
 
-/// `up`'s report as devbox shows it to its owner: what the owner does elsewhere (the router) as
+/// `up`'s report as devbox shows it to its owner: what the user does elsewhere (the router) as
 /// numbered steps ([`crate::talk::Steps`]) in place of the plan's lines that say it. An embedder
 /// gets [`human`], whose lines it reads (moi puts its own step in place of the router's line).
 #[must_use]

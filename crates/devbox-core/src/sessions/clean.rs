@@ -50,11 +50,11 @@ const CACHE_KEPT: &[&str] = &["devbox", "ms-playwright"];
 
 /// How `devbox clean` runs.
 pub struct CleanOptions {
-    /// The owner's home.
+    /// The user's home.
     pub home: PathBuf,
     /// Where cgroups are: `/sys/fs/cgroup`.
     pub cgroup_root: PathBuf,
-    /// The owner's user id (Claude Code's temporary directory is `claude-<uid>`).
+    /// The user's user id (Claude Code's temporary directory is `claude-<uid>`).
     pub uid: u32,
     /// The system's temporary directory: `/tmp`.
     pub tmp: PathBuf,
@@ -62,7 +62,7 @@ pub struct CleanOptions {
     pub var_tmp: PathBuf,
     /// Say what would go, and remove nothing.
     pub dry_run: bool,
-    /// Run by the timer or a wake: does nothing when the owner switched cleanup off.
+    /// Run by the timer or a wake: does nothing when the user switched cleanup off.
     pub auto: bool,
     /// Space is tight: the limits are halved.
     pub tight: bool,
@@ -117,7 +117,7 @@ pub struct Cap {
     /// Why it was not pruned, when it was over its limit and was not.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub skipped: Option<String>,
-    /// What went, by name, when the limit is over things the owner knows by name (a
+    /// What went, by name, when the limit is over things the user knows by name (a
     /// repository's build output).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub items: Vec<Removed>,
@@ -131,7 +131,7 @@ pub struct CleanReport {
     pub at: u64,
     /// Whether it removed nothing on purpose.
     pub dry_run: bool,
-    /// Whether the owner switched cleanup off (and the timer did nothing).
+    /// Whether the user switched cleanup off (and the timer did nothing).
     pub off: bool,
     /// Every terminal with a record.
     pub sessions: Vec<SessionOutcome>,
@@ -453,7 +453,7 @@ pub fn problems(system: &dyn System, home: &Path) -> Vec<String> {
 /// From how full the VM's own disk is a health problem, in percent; from `DISK_PUSH` the gateway
 /// pushes it too.
 pub const DISK_PROBLEM: u64 = 85;
-/// From how full the VM's own disk is pushed to the owner's phone, in percent.
+/// From how full the VM's own disk is pushed to the user's phone, in percent.
 pub const DISK_PUSH: u64 = 90;
 
 /// The VM's own disk (`/`): its size and free bytes, as `devbox busy --json` gives them to the
@@ -534,7 +534,7 @@ pub fn disk_line(total: u64, free: u64) -> String {
     line
 }
 
-/// Whether the owner switched the automatic cleanup off (`devbox up --cleanup off`).
+/// Whether the user switched the automatic cleanup off (`devbox up --cleanup off`).
 #[must_use]
 pub fn switched_off(system: &dyn System, home: &Path) -> bool {
     system
@@ -1247,7 +1247,7 @@ fn builds_running(system: &dyn System, outputs: &[PathBuf]) -> BTreeMap<PathBuf,
 }
 
 /// Build output in `~/code`, held under its limit: the output least recently built goes first,
-/// never one of a repository a build runs in ([`builds_running`]), nor a path the owner keeps.
+/// never one of a repository a build runs in ([`builds_running`]), nor a path the user keeps.
 fn builds_cap(
     system: &dyn System,
     options: &CleanOptions,

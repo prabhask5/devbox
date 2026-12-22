@@ -348,7 +348,7 @@ fn the_metrics_agent_being_asked_by_its_hub_keeps_nothing_awake() {
         (false.into(), serde_json::json!([]), serde_json::json!([])),
         "{found}"
     );
-    // Beside a waiting shell of the owner's it changes nothing either, and what does keep the
+    // Beside a waiting shell of the user's it changes nothing either, and what does keep the
     // VM awake is still the only thing named.
     rex_shell(&system, 1, 1000, 1000);
     assert_eq!(json(&system)["busy"], false);
@@ -751,7 +751,7 @@ fn an_agent_that_says_it_waits_waits_at_once_whatever_it_draws() {
     assert_eq!(claude["state"], "working", "{found}");
     assert_eq!(claude["why"], "a tool it began after it waited runs: cargo build");
     assert_eq!(found["busy"], true);
-    // A tool the owner allowed after the agent waited keeps it at work while it runs, however
+    // A tool the user allowed after the agent waited keeps it at work while it runs, however
     // quiet (QQ of QA pass 3: the waiting-then-tool path).
     let found = busy_at(&system, 3790 + 1800);
     assert_eq!(found["programs"][0]["state"], "working", "{found}");
@@ -1258,7 +1258,7 @@ fn clean(system: &FakeSystem) -> String {
 
 /// A closed terminal where only a container it started still runs (`docker run -d` and the
 /// terminal closed): the container is a leftover of its own, said in advance with its keep
-/// command, kept when the owner says so, and stopped with `docker stop` a day after the terminal
+/// command, kept when the user says so, and stopped with `docker stop` a day after the terminal
 /// closed, never before (QA pass 3, AA).
 #[test]
 fn a_closed_terminals_lone_container_stops_after_a_day_and_can_be_kept() {
@@ -1553,7 +1553,7 @@ fn codexs_daemon_is_part_of_codex_and_never_keeps_the_vm_awake_by_itself() {
     );
 }
 
-/// Z of QA pass 3: `devbox awake` said "Nothing keeps the VM awake: idle for 0s" while the owner
+/// Z of QA pass 3: `devbox awake` said "Nothing keeps the VM awake: idle for 0s" while the user
 /// typed, and not when it sleeps. The gateway says when (`busy --sleeps-at`, with its floor after a
 /// wake), and `awake` and `status` in the VM say it as the host's `status` does, in local time.
 #[test]
@@ -1793,7 +1793,7 @@ fn devbox(system: &FakeSystem, args: &[&str], stdin: &str) -> (ExitCode, String,
     (code, String::from_utf8(out).unwrap(), String::from_utf8(err).unwrap())
 }
 
-/// 5AQ of QA pass 5 (the owner's decision): while the gateway saves the VM's memory, which cannot
+/// 5AQ of QA pass 5 (the user's decision): while the gateway saves the VM's memory, which cannot
 /// be stopped, an agent's turn waits in its hook, saying so, until the VM is awake again, and
 /// then goes on: a turn that runs into the freeze breaks. The wake's first `devbox busy` takes
 /// the step away, which is what ends the wait.

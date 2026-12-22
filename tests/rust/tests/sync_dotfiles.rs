@@ -95,7 +95,7 @@ fn kept_lines(s: &Sandbox) -> Vec<String> {
     devbox_core::dotfiles::kept_lines(&text)
 }
 
-/// The day the owner hit: a session left `~/dotfiles` on `fix`, whose pull request was merged by
+/// The day the user hit: a session left `~/dotfiles` on `fix`, whose pull request was merged by
 /// squash and deleted, and the context committed itself there too. The sync makes it `main` as on
 /// GitHub, and the commits of `fix` that GitHub does not have are under a backup ref.
 #[test]
@@ -201,7 +201,7 @@ fn ignored_files_are_kept_and_caches_beside_them_are_not() {
     assert_eq!(archived(&s), ["secrets.local"]);
 }
 
-/// The owner's real VM: `agents/` and `tests/` were removed from `main` (with the `.gitignore` that
+/// The user's real VM: `agents/` and `tests/` were removed from `main` (with the `.gitignore` that
 /// hid their `__pycache__`), and stayed as untracked folders holding only caches. They go, without
 /// a line, and the sync says what it says for a checkout with nothing to do.
 #[test]
@@ -324,7 +324,7 @@ fn a_failed_fetch_leaves_it_as_it_is() {
 }
 
 /// A worktree whose pull request was merged by squash, with its branch tracking `origin/main`:
-/// rebasing its commits onto main only conflicts, and the owner saw "conflict" for days. It is
+/// rebasing its commits onto main only conflicts, and the user saw "conflict" for days. It is
 /// done, and the sync removes it, as `devbox clean --worktrees` would have after a question.
 #[test]
 fn a_squash_merged_worktree_is_removed_not_a_conflict() {
@@ -416,7 +416,7 @@ fn a_merged_dotfiles_change_is_applied_by_sync_and_what_needs_the_server_is_said
     assert_eq!(
         std::fs::read_to_string(kept).unwrap(),
         "{\"mine\": true}\n",
-        "the owner's file is kept"
+        "the user's file is kept"
     );
     assert_eq!(
         std::fs::read_link(home.join(".config/rex/dotfiles.lua")).unwrap(),

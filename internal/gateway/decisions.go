@@ -10,7 +10,7 @@ import (
 	"time"
 )
 
-// What the gateway decides about sleep and waking, and why, so that the owner can see it
+// What the gateway decides about sleep and waking, and why, so that the user can see it
 // (ARCHITECTURE.md § Gateway, Why it is awake): every restart of the idle countdown with its
 // cause, and every decision, each in the journal at info level and in a history of the last
 // 24 hours that /__devbox/history, the awake page and `devbox status --why` show.
@@ -101,7 +101,7 @@ func (g *Gateway) markActivity(kind, detail string) {
 	now := g.now()
 	g.lastActivity.Store(now.UnixMilli())
 	g.noteActivity(now, kind, detail)
-	// The owner working while an idle sleep saves the VM's memory wants it back. Their own
+	// The user working while an idle sleep saves the VM's memory wants it back. Their own
 	// activity around a sleep they asked for (typing `devbox sleep`) does not: only a wake does.
 	if kind != ActivityWake && g.sleepBegan.Load() != 0 && !g.sleepByOwner.Load() {
 		g.wantedBack.CompareAndSwap(nil, &detail)
@@ -248,7 +248,7 @@ func pathShown(path string) string {
 const SleepRequestFile = "sleep-request.json"
 
 // SleepRequest asks for a sleep now. At (Unix ms) tells one request from the next; Force sleeps
-// whatever runs (the owner was told what and said so), IfIdle only when nothing would stop an
+// whatever runs (the user was told what and said so), IfIdle only when nothing would stop an
 // idle sleep.
 type SleepRequest struct {
 	At     int64  `json:"at"`
@@ -367,7 +367,7 @@ func (g *Gateway) askedToSleep(request SleepRequest, fromVM bool) {
 	if fromVM {
 		g.answerVM(request.At, "The gateway began the sleep at "+clock(began)+": its maintenance first when it is due, then its memory is saved, and this terminal closes.", true, &SleepProgress{Began: began.UnixMilli(), Step: "maintenance", StepBegan: began.UnixMilli()})
 	}
-	// Without --if-idle, `devbox sleep` has listed what runs and the owner said to sleep: force.
+	// Without --if-idle, `devbox sleep` has listed what runs and the user said to sleep: force.
 	g.sleep("put to sleep by you", "you", true, request.Force || !request.IfIdle)
 }
 

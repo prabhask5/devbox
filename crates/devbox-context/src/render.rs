@@ -109,7 +109,7 @@ fn conventional(subject: &str) -> bool {
     CONVENTIONAL.contains(&kind)
 }
 
-/// The last time anything happened in a repository: a commit on its branch, one of the owner's
+/// The last time anything happened in a repository: a commit on its branch, one of the user's
 /// commits anywhere in it, or a prompt.
 fn last_activity(repo: &Repo, commits: &[&Commit], prompts: &[&Prompt]) -> i64 {
     let commit = commits.iter().map(|commit| commit.at).max().unwrap_or(0);
@@ -166,7 +166,7 @@ fn state(md: &mut String, repo: &Repo) {
     }
 }
 
-/// The latest commits of the checked-out branch, and how much of the last month is the owner's.
+/// The latest commits of the checked-out branch, and how much of the last month is the user's.
 fn history(md: &mut String, facts: &Facts, repo: &Repo, mine: &[&Commit]) {
     md.push_str("\n## Recent commits\n\n");
     if repo.recent.is_empty() {

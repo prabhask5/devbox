@@ -179,7 +179,7 @@ fn one_paste_sets_up_a_computer_and_pasting_again_changes_nothing() {
         said,
         "took the Host devbox block out of ~/.ssh/config\ndeleted ~/.ssh/known_hosts_devbox\nssh devbox is undone on this computer\n"
     );
-    assert_eq!(computer.file("config").unwrap(), OWN_CONFIG, "the owner's own lines stay");
+    assert_eq!(computer.file("config").unwrap(), OWN_CONFIG, "the user's own lines stay");
     assert!(computer.file("known_hosts_devbox").is_none());
     assert_eq!(
         computer.paste(undo),

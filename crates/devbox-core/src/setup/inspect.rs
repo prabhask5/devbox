@@ -63,7 +63,7 @@ pub(super) fn gateway_status_fresh(system: &dyn System, config: &Value) -> Optio
 }
 
 /// The gateway's `/__devbox/status`, asked where it listens on this host, twice before it gives
-/// up. Never the public status: the gateway gives that to anyone with what only the owner sees
+/// up. Never the public status: the gateway gives that to anyone with what only the user sees
 /// taken out (what runs, the answer to a sleep asked for), and a command that read it took "no
 /// answer" for "nothing runs" (4AD of QA pass 4: `sleep --if-idle` spun for 16 minutes).
 pub(super) fn gateway_status(system: &dyn System, config: &Value) -> Option<Value> {
@@ -500,7 +500,7 @@ fn dotfiles_lines(status: &Value, zone: &crate::zone::Zone, out: &mut String) {
 
 /// A status as the one screen people read.
 /// The SSH host, with what its SSH server turned away in the last day (it faces the internet), and
-/// how many of the day's bans could be the owner's.
+/// how many of the day's bans could be the user's.
 fn ssh_line(host: String, gateway: &Value) -> String {
     let mut ssh = host;
     let refused = &gateway["ssh"];
@@ -511,7 +511,7 @@ fn ssh_line(host: String, gateway: &Value) -> String {
             if failures == 1 { "" } else { "s" },
             if bans == 1 { "" } else { "es" }
         );
-        // Of them, those that could be the owner's; the rest are scanners on the internet.
+        // Of them, those that could be the user's; the rest are scanners on the internet.
         match refused["yoursBans"].as_u64() {
             Some(_) if bans == 0 => {}
             Some(0) => ssh.push_str(", none of them ever yours"),
@@ -822,7 +822,7 @@ struct Run {
 enum Place {
     /// On the server, as root.
     Server,
-    /// In the VM, as the owner's user there.
+    /// In the VM, as the user's user there.
     Vm,
     /// In the VM, as root (the command as shown starts with `sudo`).
     VmRoot,
@@ -1431,7 +1431,7 @@ pub(super) fn public_address(system: &dyn System) -> Option<String> {
 
 /// What only the internet sees (ARCHITECTURE.md § Setup): the SSH host's record points at this
 /// server's public address, and port 22 there is the gateway (the router forwards it to port
-/// 2222), which answers with the host key the owner's computers pin.
+/// 2222), which answers with the host key the user's computers pin.
 fn outside_checks(
     system: &dyn System,
     paths: &Paths,
@@ -1833,7 +1833,7 @@ fn mirror_state(found: &str) -> (bool, String) {
 }
 
 /// The dotfiles and agents as the VM's checks found them: problems in the dotfiles, whether
-/// Claude Code reads the owner's instructions, what waits for `devbox up` on the server, and hook
+/// Claude Code reads the user's instructions, what waits for `devbox up` on the server, and hook
 /// entries that run a file that is gone (warnings).
 fn dotfiles_checks(
     config: &Value,
@@ -2044,7 +2044,7 @@ fn firewall_check(system: &dyn System, config: &Value, checks: &mut Checks) {
 }
 
 /// The host shell, while it is on: the host's sshd answers as recorded, it lets the gateway's
-/// key in, Rex's server is there for the owner, and some key may use it.
+/// key in, Rex's server is there for the user, and some key may use it.
 fn host_shell_checks(system: &dyn System, paths: &Paths, config: &Value, checks: &mut Checks) {
     use super::host_shell::{SSH_USER, account, authorized, rex_installed};
     let shell = &config["host_shell"];
@@ -2138,7 +2138,7 @@ fn host_shell_checks(system: &dyn System, paths: &Paths, config: &Value, checks:
     );
 }
 
-/// No address that could be the owner's is banned from the gateway's SSH server; the house's own
+/// No address that could be the user's is banned from the gateway's SSH server; the house's own
 /// address never should be. A stranger's ban is fine.
 fn ban_checks(system: &dyn System, config: &Value, checks: &mut Checks) {
     let title = "No address is banned from the gateway's SSH server";
@@ -2282,7 +2282,7 @@ pub fn doctor(system: &dyn System, options: &StatusOptions) -> DoctorReport {
 
 /// Runs the fix of one check of a [`DoctorReport`], when it has one devbox runs itself (`run`) and
 /// it is not `devbox up` (which [`crate::commands::doctor`] runs through its own flow): on the
-/// server as root, or in the VM as the owner's user or as root. `Ok` is the end of what it
+/// server as root, or in the VM as the user's user or as root. `Ok` is the end of what it
 /// printed; `Err` says why it did not work.
 ///
 /// # Errors

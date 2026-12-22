@@ -170,7 +170,7 @@ pub struct Program {
     pub beside_agent: bool,
     /// For an agent: how long it has shown nothing, as one that waits for its owner.
     pub quiet_secs: Option<u64>,
-    /// Whether the owner said to keep it, and wants no alerts about it.
+    /// Whether the user said to keep it, and wants no alerts about it.
     pub kept: bool,
     /// Its processes, each with when it started.
     pub members: Vec<(u32, u64)>,
@@ -252,13 +252,13 @@ pub struct Busy {
     /// Seconds since the VM was last seen busy, by the VM's uptime: never the wall clock, which
     /// is behind after a restore.
     pub idle_secs: u64,
-    /// What the owner kept with `devbox awake keep`: programs' ids, and the names of a closed
+    /// What the user kept with `devbox awake keep`: programs' ids, and the names of a closed
     /// terminal's containers.
     pub kept: BTreeSet<String>,
 }
 
 impl Busy {
-    /// `devbox busy --json`, without the owner's alert settings.
+    /// `devbox busy --json`, without the user's alert settings.
     #[must_use]
     pub fn json(&self) -> Value {
         let reasons: Vec<Value> = self
@@ -1316,7 +1316,7 @@ impl Machine<'_> {
                     }
                 }
                 // It says it waits: from then on only what it runs makes it at work: a tool it
-                // began after that keeps it at work while the tool runs (a command the owner
+                // began after that keeps it at work while the tool runs (a command the user
                 // allowed), and what its tools do counts for `sleep.idle`. Not its output or CPU:
                 // an idle Claude Code redraws its prompt (seen on a real VM).
                 Some((AgentState::Waiting, at)) => {
@@ -1540,13 +1540,13 @@ fn kept_file(options: &Options) -> PathBuf {
     options.state_dir.join("awake-kept.json")
 }
 
-/// The programs the owner said to keep.
+/// The programs the user said to keep.
 fn kept(system: &dyn System, options: &Options) -> BTreeSet<String> {
     let data = system.read(&kept_file(options)).unwrap_or_default();
     serde_json::from_slice(&data).unwrap_or_default()
 }
 
-/// Says that the owner wants no alerts about a program (`keep`), or wants them again. Programs
+/// Says that the user wants no alerts about a program (`keep`), or wants them again. Programs
 /// that ended are forgotten.
 ///
 /// # Errors

@@ -64,7 +64,7 @@ max_wait = "336h"
 docker_gib = 20                               # limits; the defaults are a share of the VM's disk
 var_tmp_days = 3
 drift_gib = 4
-keep = ["~/notes"]                            # what grows here is the owner's, not drift
+keep = ["~/notes"]                            # what grows here is the user's, not drift
 
 [rex]
 actions = "rex/actions.lua"                   # your own Lua for Rex, loaded after devbox's

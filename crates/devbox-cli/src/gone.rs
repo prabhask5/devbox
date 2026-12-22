@@ -3,7 +3,7 @@
 //!
 //! The history: the checkout's own branch was asked about as it was (FF of QA pass 3), then
 //! every branch with work nowhere else in one list with one answer, deleted once `delete` was
-//! typed (4Y of QA pass 4, 5AJ of QA pass 5). The owner's decision in QA pass 6 (6N, 6P): no
+//! typed (4Y of QA pass 4, 5AJ of QA pass 5). The user's decision in QA pass 6 (6N, 6P): no
 //! question and no typed word; nothing of a branch is lost, and its undo is one command.
 //!
 //! - A branch is merged when its commits are on the default branch, when its changes all are

@@ -152,7 +152,7 @@ pub(crate) fn detect(system: &dyn System, watched: &Path) -> Result<Detected, St
         _ => match busiest(system, watched, &containers, traefik, &candidates) {
             Ok((network, why)) => Ok(found(network, Some(why))),
             Err(tied) => {
-                // Each network's own command, as typed: no name left for the owner to fill in.
+                // Each network's own command, as typed: no name left for the user to fill in.
                 let commands: Vec<String> = tied
                     .split(", ")
                     .filter_map(|network| network.split(" (").next())

@@ -1,5 +1,5 @@
 //! How devbox and moi talk (ARCHITECTURE.md § The terminal): every question through one type, every
-//! step the owner takes outside the server in one shape, every change shown, summed up and kept.
+//! step the user takes outside the server in one shape, every change shown, summed up and kept.
 //! `devbox_core::talk` is moi's `talk` module, moved here for both programs; these are moi's golden
 //! tests of it, brought over with it, unchanged but for the fake terminal moi's host was.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
@@ -318,7 +318,7 @@ fn source_files() -> Vec<(String, String)> {
 /// asks through `commands::ask_on_terminal` (that function is let through where it is defined).
 const ALLOWED: [&str; 2] = ["crates/devbox-core/src/talk.rs", "crates/devbox-cli/src/terminal.rs"];
 
-/// Every place in `files` that asks the owner something without a [`Question`]: a `[y/N]` of
+/// Every place in `files` that asks the user something without a [`Question`]: a `[y/N]` of
 /// its own, a call that puts a line to the terminal, or a line read from it.
 fn bypasses(files: &[(String, String)]) -> Vec<String> {
     let raw =
@@ -348,7 +348,7 @@ fn bypasses(files: &[(String, String)]) -> Vec<String> {
     faults
 }
 
-/// Every question devbox puts to the owner is a `talk::Question`, put by `talk`: a `[y/N]`, a
+/// Every question devbox puts to the user is a `talk::Question`, put by `talk`: a `[y/N]`, a
 /// prompt or a line read from the terminal anywhere else fails this test.
 #[test]
 fn every_question_devbox_asks_goes_through_talk() {
@@ -426,7 +426,7 @@ fn every_change_has_a_before_it_read() {
 }
 
 /// Sweep 2 of QA pass 5: every undo is one whole command of devbox's (`devbox …`, which an
-/// embedder types as its own), git's for the owner's own branches, or "none: …" and why; never
+/// embedder types as its own), git's for the user's own branches, or "none: …" and why; never
 /// `sudo`, a raw `incus` or `iptables-restore`, a `mv` that a command does, or "with the value".
 #[test]
 fn every_undo_is_a_whole_command() {

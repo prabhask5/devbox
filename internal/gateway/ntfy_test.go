@@ -46,7 +46,7 @@ func TestABlankPushIsRefusedAndTheLogNamesWhoTried(t *testing.T) {
 	}
 }
 
-// The house's range: where a device of the owner's may be.
+// The house's range: where a device of the user's may be.
 func TestTheHousesRange(t *testing.T) {
 	trust := &sshTrust{house: map[string]bool{"203.0.113.7": true, "2001:db8:aa:bb00::7": true}}
 	for addr, want := range map[string]bool{

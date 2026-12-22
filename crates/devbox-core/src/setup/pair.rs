@@ -1,4 +1,4 @@
-//! `devbox pair`: one command lets a device in, everywhere it should go. The owner chooses what
+//! `devbox pair`: one command lets a device in, everywhere it should go. The user chooses what
 //! the device reaches (the devbox, this server's own shell, or both) and which kind of device it
 //! is; the device hands its public key over a one-time link (a phone opens it, a computer pastes
 //! one block that sends it); the key goes into every list chosen; then each entry is tested the
@@ -21,7 +21,7 @@ use crate::system::{Command, System};
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Reach {
-    /// The devbox: the owner's user in the VM.
+    /// The devbox: the user's user in the VM.
     Devbox,
     /// This server's own shell, as `host@`.
     Server,
@@ -133,9 +133,9 @@ pub struct Entry {
 pub struct Place {
     /// The SSH host.
     pub host: String,
-    /// The owner's user in the VM.
+    /// The user's user in the VM.
     pub vm_user: String,
-    /// The owner's user on this server, whom the host shell logs in as (or would).
+    /// The user's user on this server, whom the host shell logs in as (or would).
     pub host_user: String,
     /// Whether the host shell is on.
     pub host_shell: bool,

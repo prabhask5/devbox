@@ -2,7 +2,7 @@
 """Nothing in the tree is a real person's, project's or server's (CLAUDE.md § 4, ARCHITECTURE.md § Testing and CI).
 
 PERSONAL_DENYLIST holds the words that must not be in any file or path: names, hostnames, addresses, ids, the
-names of the owner's own projects, one per line or separated by commas, compared without regard to case. The
+names of the user's own projects, one per line or separated by commas, compared without regard to case. The
 list is a CI secret, so that it is never committed; a run without it (a pull request from a fork, a
 contributor's machine) says so and passes. What is found is printed as file and line, never as the word.
 

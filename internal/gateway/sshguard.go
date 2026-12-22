@@ -20,10 +20,10 @@ import (
 // host's name points, which a DDNS updater keeps current), and an address a valid key logged in
 // from in the last day.
 //
-// A ban is pushed to the owner's phone only when the address could be the owner's: one a key
+// A ban is pushed to the user's phone only when the address could be the user's: one a key
 // logged in from, one that offered a key that is let in, or one in the house's range (yours).
 // With the port open to the internet, scanners are banned several times a day; a push that is
-// almost always a stranger teaches the owner to ignore pushes, so those are counted, not pushed.
+// almost always a stranger teaches the user to ignore pushes, so those are counted, not pushed.
 const (
 	sshAttemptsPerMin = 10 // connections an address may open in a minute
 	sshPendingPerAddr = 4  // of them in the middle of logging in at once
@@ -46,7 +46,7 @@ type sshGuard struct {
 	pending  int
 	failures []time.Time // the last 24 hours', for the status
 	bans     []time.Time
-	yours    []time.Time // the bans of addresses that could be the owner's, of the last 24 hours
+	yours    []time.Time // the bans of addresses that could be the user's, of the last 24 hours
 }
 
 type sshAddr struct {
@@ -127,7 +127,7 @@ func (g *sshGuard) loggedIn(addr string, now time.Time) {
 }
 
 // left ends an admitted connection that neither logged in nor failed: it only asked whether a
-// key may log in, and it may. The address offered a key that is let in: it could be the owner's.
+// key may log in, and it may. The address offered a key that is let in: it could be the user's.
 func (g *sshGuard) left(addr string, now time.Time) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
@@ -166,7 +166,7 @@ func (g *sshGuard) failed(addr string, now time.Time, what attempt) (banFor stri
 }
 
 // ban bans addr for sshBanFor, after what it did (as failed said it). inRange says whether the
-// address is in the house's range. It reports whether the address could be the owner's, which is
+// address is in the house's range. It reports whether the address could be the user's, which is
 // when the ban is worth a push.
 func (g *sshGuard) ban(addr string, now time.Time, after string, inRange bool) (yours bool) {
 	g.mu.Lock()
@@ -202,7 +202,7 @@ type SSHBan struct {
 	Until   int64  `json:"until"` // Unix ms
 	After   string `json:"after"` // what its connections did: "5 logins that failed: not a key of the host shell"
 	House   bool   `json:"house"` // it is where the SSH host's name points: the house's own address
-	// Yours: it could be the owner's (a key that is let in came from it, or it is in the house's
+	// Yours: it could be the user's (a key that is let in came from it, or it is in the house's
 	// range). A ban that is not is a stranger's: a scanner on the internet, and nothing to do.
 	Yours bool `json:"yours"`
 }

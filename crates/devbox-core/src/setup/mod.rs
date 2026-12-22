@@ -34,7 +34,7 @@ mod traefik;
 pub mod update;
 mod vm;
 
-/// A value as one word of a shell command, for an undo the owner pastes.
+/// A value as one word of a shell command, for an undo the user pastes.
 pub(crate) use steps::PRE_UP;
 pub(crate) use vm::quoted;
 pub use vm::{Taken, metrics_freed, metrics_question};
@@ -154,7 +154,7 @@ impl Paths {
         self.state.join("gateway/pair-received.json")
     }
 
-    /// The ntfy settings: where pushes to the owner's phone go.
+    /// The ntfy settings: where pushes to the user's phone go.
     #[must_use]
     pub fn ntfy(&self) -> PathBuf {
         self.etc.join("ntfy.toml")
@@ -210,7 +210,7 @@ pub struct UpOptions {
     /// The Incus instance.
     pub instance: Option<String>,
     /// Set aside an instance with that name which devbox did not make (stopped and renamed
-    /// `<name>-old`, never deleted): what the owner answered when asked. Without it, `up` stops
+    /// `<name>-old`, never deleted): what the user answered when asked. Without it, `up` stops
     /// at such an instance.
     pub set_aside: bool,
     /// vCPUs of a new instance.
@@ -223,7 +223,7 @@ pub struct UpOptions {
     pub image: Option<String>,
     /// The user in the VM.
     pub user: Option<String>,
-    /// The owner's dotfiles repository.
+    /// The user's dotfiles repository.
     pub dotfiles: Option<String>,
     /// Idle time before the VM sleeps.
     pub idle: Option<String>,
@@ -257,7 +257,7 @@ pub struct UpOptions {
     /// Without this, a token that is found is given anyway, and its absence is said.
     pub github_token: bool,
     /// A GitHub token to store in `/etc/devbox/github-token` (mode 0600) and use from then on:
-    /// what the owner answered when asked, because no token was found.
+    /// what the user answered when asked, because no token was found.
     pub new_github_token: Option<SecretString>,
     /// Do not install a release when the gateway is not installed: stop and say so instead.
     pub no_install: bool,
@@ -287,15 +287,15 @@ pub struct UpOptions {
     /// Public keys to let reach the host's shell, besides those that may already; never the
     /// VM's keys, which are a list of their own.
     pub host_shell_keys: Vec<String>,
-    /// The owner's user on the host, whom the host shell logs in as; else the one it was, else
+    /// The user's user on the host, whom the host shell logs in as; else the one it was, else
     /// the user who ran `sudo`.
     pub host_user: Option<String>,
-    /// When the host shell is turned off, also stop the owner's Rex server on the host (what the
+    /// When the host shell is turned off, also stop the user's Rex server on the host (what the
     /// owner answered when asked; kept otherwise).
     pub remove_host_rex: bool,
     /// Only plan: nothing is changed, and nobody is asked anything.
     pub dry_run: bool,
-    /// How the owner types devbox's commands, when a program embeds it (`moi devbox`): what the
+    /// How the user types devbox's commands, when a program embeds it (`moi devbox`): what the
     /// gateway tells a person names it. `commands::up` sets it from its `Front`.
     pub command: Option<String>,
 }
@@ -379,7 +379,7 @@ fn change_of(step: &Step, action: &Action, said: &str, program: &str) -> talk::C
     change.before(before).after(after).undo(undo)
 }
 
-/// How to undo a change of `up`'s: one whole command as the owner types it (`moi devbox …` when
+/// How to undo a change of `up`'s: one whole command as the user types it (`moi devbox …` when
 /// a program embeds devbox), or "none" and why (4K of QA pass 4: undos were bare `devbox`, and
 /// some were not commands at all).
 fn undo_of(title: &str, sign: &str, action: &Action, before: &str, program: &str) -> String {
@@ -446,7 +446,7 @@ fn arrow(line: &str) -> Option<(String, String)> {
     Some((before.trim().to_owned(), after.trim().to_owned()))
 }
 
-/// Why `up` makes the changes of a step, in the owner's words.
+/// Why `up` makes the changes of a step, in the user's words.
 fn step_why(title: &str) -> String {
     match title {
         "Gateway user and keys" => "the gateway runs as a user of its own, with its own keys",
@@ -518,7 +518,7 @@ pub(crate) enum Action {
     /// Let the gateway's SSH key (read when this is done: an earlier step may have made it) into
     /// the VM, from the bridge only, and read the VM's host key.
     Trust { from: String },
-    /// Let the owner's own keys in through the gateway's SSH server, once.
+    /// Let the user's own keys in through the gateway's SSH server, once.
     Seed(Vec<String>),
     /// Have the firewall manager put the rule in force.
     Firewall(Rule),
@@ -580,7 +580,7 @@ pub struct Step {
     /// The line that says each action, in the same order: what the change it makes is called.
     #[serde(skip)]
     pub(crate) said: Vec<String>,
-    /// What the owner does elsewhere for this step, as numbered steps: shown in place of its
+    /// What the user does elsewhere for this step, as numbered steps: shown in place of its
     /// lines that say the same ([`crate::render::up_steps`]).
     #[serde(skip)]
     pub(crate) owner: Option<crate::talk::Steps>,
@@ -685,7 +685,7 @@ pub struct Plan {
     pub needs_wake_password: bool,
     #[serde(skip)]
     pub(crate) desired: Desired,
-    /// Whether the VM has a GitHub token to clone and sync the owner's repositories with.
+    /// Whether the VM has a GitHub token to clone and sync the user's repositories with.
     #[serde(skip)]
     pub(crate) repo_sync: bool,
 }
@@ -737,7 +737,7 @@ pub enum Outcome {
 pub struct UpReport {
     /// The version of this report's shape.
     pub v: u32,
-    /// What the owner should know before anything else, one line each.
+    /// What the user should know before anything else, one line each.
     pub notices: Vec<String>,
     /// The plan.
     pub plan: Plan,
@@ -756,7 +756,7 @@ pub struct UpReport {
 }
 
 /// The key in an instance's own configuration that says devbox made it, or kept it at a `down`.
-/// Keys under `user.` are the owner's to use, and Incus changes them without a restart.
+/// Keys under `user.` are the user's to use, and Incus changes them without a restart.
 pub(crate) const MARK: &str = "user.devbox";
 
 /// What is said on a host that moi manages.
@@ -1390,7 +1390,7 @@ pub fn metrics_blocked(system: &dyn System, paths: &Paths) -> Option<Taken> {
     record["metrics"]["taken"].as_str().and_then(Taken::parse)
 }
 
-/// Stops what has the metrics agent's port, as the owner said yes to, then installs the agent:
+/// Stops what has the metrics agent's port, as the user said yes to, then installs the agent:
 /// what kept it from being installed, as `up` says it, or `None` once it is.
 ///
 /// # Errors

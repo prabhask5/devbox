@@ -247,7 +247,7 @@ func TestWebSocketTrafficCountsAsActivityOnlyAboveTheThreshold(t *testing.T) {
 		t.Errorf("the WebSocket is still open after the VM went to sleep (opcode %d)", opcode)
 	}
 
-	// The traffic log for tuning the threshold is kept and served to the owner.
+	// The traffic log for tuning the threshold is kept and served to the user.
 	var tuning struct {
 		History        []json.RawMessage
 		BytesPerMinute []struct{ At, Bytes int64 }
@@ -272,7 +272,7 @@ func TestWebSocketTrafficCountsAsActivityOnlyAboveTheThreshold(t *testing.T) {
 func TestRequestBodiesCountTowardsTheThreshold(t *testing.T) {
 	h := start(t, withFakeClock())
 	h.awake()
-	// Signed in: what someone not signed in sends is never the owner's activity.
+	// Signed in: what someone not signed in sends is never the user's activity.
 	h.do("POST", codeHost, "/upload", strings.Repeat("x", 30000), cookie(signedCookie(t, h.clock.Now().Add(time.Hour))))
 	var tuning struct{ BytesPerMinute []struct{ Bytes int64 } }
 	eventually(t, "the upload in the traffic log", func() bool {

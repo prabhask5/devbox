@@ -55,7 +55,7 @@ export DEBIAN_FRONTEND=noninteractive
 # distribution's is years behind GitHub's API. Without it, the distribution's does.
 keyring=/etc/apt/keyrings/githubcli-archive-keyring.gpg
 gh_list=${DEVBOX_ROOT:-}/etc/apt/sources.list.d/github-cli.list
-# One the owner added stays the only one: apt refuses the same repository with two keys.
+# One the user added stays the only one: apt refuses the same repository with two keys.
 if ! grep -rqsF cli.github.com "${DEVBOX_ROOT:-}/etc/apt/sources.list" "${DEVBOX_ROOT:-}/etc/apt/sources.list.d"; then
   mkdir -p "${DEVBOX_ROOT:-}/etc/apt/keyrings" "${DEVBOX_ROOT:-}/etc/apt/sources.list.d"
   if curl -fsSL https://cli.github.com/packages/githubcli-archive-keyring.gpg -o "${DEVBOX_ROOT:-}$keyring"; then
@@ -215,7 +215,7 @@ as_user ln -sfn "releases/$RELEASE" "$home/.local/lib/devbox/current"
 as_user ln -sf "$home/.local/lib/devbox/current/devbox" "$home/.local/bin/devbox"
 
 step "mac"
-# A Mac the owner connects, for the iOS Simulator: the command here, and the program for the Mac.
+# A Mac the user connects, for the iOS Simulator: the command here, and the program for the Mac.
 give -m 755 "$bundle/mac/mac" "$home/.local/bin/mac"
 pin mac
 give -m 644 "$bundle/mac/bridge" "$home/.local/lib/devbox/mac-bridge"
@@ -285,7 +285,7 @@ if [ -f "$bundle/github-token" ]; then
         as_user git config --global --add url.https://github.com/.insteadOf "$address"
     done
   fi
-  # Commits need an author. The owner's own (their dotfiles', say) wins; else GitHub's, with the
+  # Commits need an author. The user's own (their dotfiles', say) wins; else GitHub's, with the
   # address GitHub gives for this, which is nobody's mailbox.
   if ! as_user git config user.email >/dev/null; then
     email=$(as_user gh api user --jq '"\(.id)+\(.login)@users.noreply.github.com"' || true)
@@ -340,7 +340,7 @@ for name in devbox claude codex opencode; do
   pin "$name"
 done
 # Every Claude Code session connects to Remote Control, so the Claude app and claude.ai/code reach
-# it with nothing to start first. A choice of the owner's in the file (true or false) is kept, and so
+# it with nothing to start first. A choice of the user's in the file (true or false) is kept, and so
 # is a file that is not JSON.
 claude_settings=$home/.claude/settings.json
 as_user mkdir -p "$home/.claude"

@@ -95,7 +95,7 @@ func (g *Gateway) serveAwake(w http.ResponseWriter, r *http.Request, s *settings
 		// Not the request's context: a phone put away does not leave a program half stopped.
 		ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), awakeStopTimeout)
 		defer cancel()
-		g.log.Info("awake: the owner asked", "command", command)
+		g.log.Info("awake: the user asked", "command", command)
 		if err := g.runInVM(ctx, vmAwake+command, nil); err != nil {
 			g.log.Warn("awake: it did not work", "command", command, "error", err)
 			answer(http.StatusBadGateway, g.awakeNow(r.Context(), s, "That did not work: "+err.Error()))

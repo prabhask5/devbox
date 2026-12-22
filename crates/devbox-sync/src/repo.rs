@@ -483,7 +483,7 @@ fn default_branch(git: Git) -> Option<String> {
 
 /// Whether a fetch failed because the remote repository does not exist: GitHub says "ERROR:
 /// Repository not found." over SSH and "repository '…' not found" over HTTPS, for one that was
-/// deleted and for one the key cannot see alike. The local copy is the owner's work either way,
+/// deleted and for one the key cannot see alike. The local copy is the user's work either way,
 /// so it is not a sync failure: nothing is touched and nothing alerts.
 pub(crate) fn gone(error: &str) -> bool {
     let error = error.to_ascii_lowercase();

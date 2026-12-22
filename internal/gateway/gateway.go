@@ -117,8 +117,8 @@ type Gateway struct {
 	lastActivity atomic.Int64 // Unix time in ms
 	minuteBytes  atomic.Int64 // client bytes in the current activity bucket, from someone logged in
 	activity     activityLog  // what last restarted the idle countdown
-	// While a sleep is under way: when it began (Unix ms, 0 when none), whether the owner asked
-	// for it, and the first activity of the owner since, which wakes the VM again once its memory
+	// While a sleep is under way: when it began (Unix ms, 0 when none), whether the user asked
+	// for it, and the first activity of the user since, which wakes the VM again once its memory
 	// is saved (4AA of QA pass 4). Lock-free: markActivity is called with and without mu.
 	sleepBegan   atomic.Int64
 	sleepByOwner atomic.Bool

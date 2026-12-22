@@ -1,7 +1,7 @@
 //! `devbox down`: removes what `up` makes on the host, and puts nothing back. It works from
 //! `devbox.toml` and the places devbox always uses, so it needs no record of what an `up` did.
 //! What a later `up` needs to bring SSH back as it was stays: the gateway's keys, the keys let
-//! in, and the secrets. The VM stays unless the owner asks for it to be deleted.
+//! in, and the secrets. The VM stays unless the user asks for it to be deleted.
 //!
 //! Spec: ARCHITECTURE.md § Setup (What `down` removes).
 
@@ -27,7 +27,7 @@ const DOKPLOY_ROUTES: &str = "/etc/dokploy/traefik/dynamic/devbox.yml";
 pub struct DownOptions {
     /// Where devbox keeps its files on this host.
     pub paths: Paths,
-    /// Also delete the VM with everything on it: what the owner answered when asked.
+    /// Also delete the VM with everything on it: what the user answered when asked.
     pub delete_vm: bool,
     /// Only say what would be removed.
     pub dry_run: bool,
@@ -40,7 +40,7 @@ pub struct DownOptions {
 pub struct DownReport {
     /// The version of this report's shape.
     pub v: u32,
-    /// What the owner should know before anything else, one line each.
+    /// What the user should know before anything else, one line each.
     pub notices: Vec<String>,
     /// Whether this is only what would be done.
     pub dry_run: bool,
@@ -52,7 +52,7 @@ pub struct DownReport {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub vm: Option<String>,
     /// The user on the host whose Rex server the host shell installed, when it is there: it
-    /// stays unless the owner asks ([`super::host_shell::stop_rex`]).
+    /// stays unless the user asks ([`super::host_shell::stop_rex`]).
     #[serde(rename = "hostRex", skip_serializing_if = "Option::is_none")]
     pub host_rex: Option<String>,
 }
@@ -226,8 +226,8 @@ pub fn down(system: &dyn System, options: &DownOptions) -> Result<DownReport, Se
     })
 }
 
-/// The host shell: devbox's block out of the owner's `authorized_keys` and the gateway's key
-/// for the host's sshd deleted. Rex's server for the owner stays; its user is returned, for the
+/// The host shell: devbox's block out of the user's `authorized_keys` and the gateway's key
+/// for the host's sshd deleted. Rex's server for the user stays; its user is returned, for the
 /// question whether to stop it too.
 fn host_shell(
     pass: &mut Pass,
@@ -320,7 +320,7 @@ fn firewall_rule_out(
         (None, None) => firewall::detect(system),
     };
     let by = manager.describe().to_owned();
-    // Nobody manages the firewall here: what `up` left to the owner is the owner's to take back.
+    // Nobody manages the firewall here: what `up` left to the user is the user's to take back.
     if by == "none" {
         if config.is_some() {
             pass.done.push(format!("left to you: stop allowing {}", rule.what()));
@@ -340,7 +340,7 @@ fn firewall_rule_out(
     Ok(())
 }
 
-/// devbox's VM: deleted when the owner asked for that; else kept, and marked as devbox's so
+/// devbox's VM: deleted when the user asked for that; else kept, and marked as devbox's so
 /// that a later `up` uses it again, whoever first made it.
 fn the_vm(
     pass: &mut Pass,

@@ -1,4 +1,4 @@
-//! Finding the owner's repositories on GitHub that are not on this machine yet, and cloning them.
+//! Finding the user's repositories on GitHub that are not on this machine yet, and cloning them.
 
 use std::path::Path;
 use std::time::Duration;

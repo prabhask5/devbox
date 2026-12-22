@@ -267,7 +267,7 @@ fn a_rebase_or_merge_in_progress_is_skipped() {
     s.git(&dir, &["commit", "--quiet", "-am", "mine"]);
     s.git(&dir, &["fetch", "--quiet"]);
 
-    // The owner is in the middle of resolving a rebase by hand.
+    // The user is in the middle of resolving a rebase by hand.
     assert!(!s.try_git(&dir, &["rebase", "origin/main"]).0);
     let before = s.snapshot(&dir);
     let result = s.sync_one("app");
@@ -534,7 +534,7 @@ fn number(change: &devbox_core::talk::Change) -> String {
     number.to_owned()
 }
 
-/// 6N and 6P of QA pass 6 (the owner: "DELETE DELETE DELETE! … devbox is ephemeral"): the
+/// 6N and 6P of QA pass 6 (the user: "DELETE DELETE DELETE! … devbox is ephemeral"): the
 /// branches GitHub deleted were asked about at a terminal only, one list and a typed `delete`,
 /// and a deleted one's undo was a raw `git -C …` or "none: its commits are gone". Four branches
 /// GitHub deleted (merged, squash-merged, with commits that are nowhere else, and checked out)
@@ -634,7 +634,7 @@ fn four_branches_github_deleted_go_at_one_sync_with_no_question_and_each_comes_b
         assert_eq!(&s.git(&dir, &["rev-parse", branch]), tip, "{branch}: {out}");
     }
     assert_eq!(s.git(&dir, &["branch", "--show-current"]), "current");
-    // Brought back, a branch is the owner's: the next sync leaves all four.
+    // Brought back, a branch is the user's: the next sync leaves all four.
     let (_, out, _) = s.devbox(&["sync"]);
     assert!(!out.contains("cleaned up"), "{out}");
     for branch in branches {

@@ -49,7 +49,7 @@ func TestNoSecretOfTheHostReachesAnySurfaceOfTheGateway(t *testing.T) {
 	note("the login", h.do(http.MethodPost, codeHost, "/__devbox/login", `{"password": "`+wakePass+`"}`, jsonBody))
 	h.wakeDone()
 	h.awake()
-	ask("the owner, awake", wake)
+	ask("the user, awake", wake)
 	ask("a stranger, awake", "")
 	// A computer whose key is in logs in over SSH and runs a command.
 	client := h.mustSSH(h.pair())
@@ -96,7 +96,7 @@ func TestNoSecretOfTheHostReachesAnySurfaceOfTheGateway(t *testing.T) {
 	}
 
 	all := said.String()
-	if len(all) < 20_000 || !strings.Contains(all, "from the VM") || !strings.Contains(all, "== the owner, awake GET code.example.com/__devbox/status") {
+	if len(all) < 20_000 || !strings.Contains(all, "from the VM") || !strings.Contains(all, "== the user, awake GET code.example.com/__devbox/status") {
 		t.Fatalf("the surfaces were not driven: %d bytes", len(all))
 	}
 	secrets := map[string]string{

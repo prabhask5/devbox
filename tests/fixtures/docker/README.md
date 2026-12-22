@@ -9,5 +9,5 @@ They keep the shape and the fields devbox reads of Docker 29.1.3's answers as re
 | `dokploy` | Dokploy's, without Swarm | `dokploy-network` (bridge) |
 | `dokploy-swarm` | Dokploy's, under Swarm | `dokploy-network` (overlay), `homelab` (bridge) |
 | `overlay-only` | Dokploy's, under Swarm | `dokploy-network` (overlay) |
-| `traefik` | the owner's, `edge` | `proxy`, `apps` (bridges); the file provider routes to a container on `apps` |
-| `two-bridges` | the owner's, `proxy` | `front`, `back` (bridges), each with one labelled container |
+| `traefik` | the user's, `edge` | `proxy`, `apps` (bridges); the file provider routes to a container on `apps` |
+| `two-bridges` | the user's, `proxy` | `front`, `back` (bridges), each with one labelled container |

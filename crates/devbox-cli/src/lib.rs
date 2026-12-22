@@ -1010,7 +1010,7 @@ fn list_repos(
     ExitCode::SUCCESS
 }
 
-/// The owner's home, from `HOME`.
+/// The user's home, from `HOME`.
 fn home(system: &dyn System) -> PathBuf {
     PathBuf::from(system.env("HOME").filter(|h| !h.is_empty()).unwrap_or_else(|| "/".to_owned()))
 }
@@ -1660,7 +1660,7 @@ fn busy(
     let _ = if json {
         let mut answer = found.json();
         let secs = |value: &str| devbox_core::config::duration(value).unwrap_or_default().as_secs();
-        // The gateway sends the alerts; the owner's dotfiles, which only the VM has, say when.
+        // The gateway sends the alerts; the user's dotfiles, which only the VM has, say when.
         answer["alerts"] = serde_json::json!({
             "after_secs": secs(&manifest.alerts.awake),
             "again_secs": secs(&manifest.alerts.awake_again),
@@ -1734,7 +1734,7 @@ fn wake(
     let options = devbox_sync::Options::from_env(system);
     let code_dir = options.code_dir.display().to_string();
     let outcome = if wake::SyncLock::holder(system, &options.state_dir).is_some() {
-        // A sync runs already (the timer, the owner, an earlier wake): its results are this one's.
+        // A sync runs already (the timer, the user, an earlier wake): its results are this one's.
         if json {
             let _ =
                 writeln!(stdout, "{}", serde_json::json!({"type": "joined", "v": wake::VERSION}));
@@ -2297,7 +2297,7 @@ fn dotfiles_check(
     if checked.problems.is_empty() { ExitCode::SUCCESS } else { ExitCode::from(1) }
 }
 
-/// `devbox context`: the facts about how the owner works, written where agents read them.
+/// `devbox context`: the facts about how the user works, written where agents read them.
 fn context(
     system: &dyn System,
     (commit, no_ai, print): (bool, bool, bool),

@@ -213,14 +213,14 @@ fn sleep_asks_what_runs_now_not_what_ran_at_the_last_check() {
 /// 4AD of QA pass 4: the command read the gateway's public status, which has no answer to the
 /// request, waited, and took an idle sleep that began 16 minutes later for its own ("asleep",
 /// exit 0). Only this request's answer counts: a stop Incus reports, or one of the gateway's own
-/// that is not the owner's, is not it.
+/// that is not the user's, is not it.
 #[test]
 fn a_sleep_that_is_not_this_requests_is_never_taken_for_its_answer() {
     let system = set_up();
     system.program("curl", |command| {
         let url = command.args.last().map_or("", String::as_str);
         url.contains("/__devbox/status").then(|| {
-            // The gateway went to sleep by itself, idle: its stop is not the owner's.
+            // The gateway went to sleep by itself, idle: its stop is not the user's.
             let status = json!({"v": 1, "phase": "idle", "vm": "stopped", "state": "asleep",
                 "lastStop": {"at": (NOW + 600) * 1000, "reason": "idle 5m", "mode": "stateful", "ms": 4000},
                 "sleepAsked": {"at": 1, "state": "asleep"}});
@@ -473,7 +473,7 @@ fn a_sleep_under_way_is_said_with_its_step_by_status_and_awake() {
 }
 
 /// 5AQ of QA pass 5: the warning is a state that `status` and `status --why` say, with its seconds
-/// left; the save says that it cannot be stopped and, once the owner asked, that the VM wakes as
+/// left; the save says that it cannot be stopped and, once the user asked, that the VM wakes as
 /// soon as it ends; and a warning that was cancelled says what kept it awake, for ten minutes.
 #[test]
 fn the_warning_the_save_and_kept_awake_are_said_by_status_and_why() {

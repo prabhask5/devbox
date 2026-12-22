@@ -137,7 +137,7 @@ func startWith(t *testing.T, config string) *env {
 	e := &env{t: t, dir: t.TempDir(), logs: &lockedBuffer{}}
 	docker(t, "build", "-q", "-t", image, "vm")
 
-	// The VM: sshd in front, the owner's Rex server behind it, as `rex server install` runs it.
+	// The VM: sshd in front, the user's Rex server behind it, as `rex server install` runs it.
 	e.vm = randomName("devbox-vm-")
 	docker(t, "run", "-d", "--rm", "--name", e.vm, "-p", "127.0.0.1::22", "-p", "127.0.0.1::"+metricsPort, image, "sh", "-c",
 		"runuser -u dev -- env HOME=/home/dev rex server run >/tmp/rex.log 2>&1 & exec /usr/sbin/sshd -D -e")

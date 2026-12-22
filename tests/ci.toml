@@ -15,7 +15,7 @@ name = "static"
 retry = 0
 setup = ["go", "rust", "node", "pnpm"]
 tools = ["cargo-deny@0.22.1", "cargo-machete@0.10.1"]
-# Personal identifiers, and the owner's names, projects and servers (scripts/check-personal.py),
+# Personal identifiers, and the user's names, projects and servers (scripts/check-personal.py),
 # that must not be in the repository. A run without the secrets (a pull request from a fork) is
 # checked for everything else; a release needs HYGIENE_DENYLIST.
 secrets = ["HYGIENE_DENYLIST", "PERSONAL_DENYLIST"]

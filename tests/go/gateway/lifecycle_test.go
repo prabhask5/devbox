@@ -20,7 +20,7 @@ import (
 	incusfake "github.com/prabhask5/devbox/tests/fakes/incus"
 )
 
-// The sleep's lifecycle, held to ARCHITECTURE.md § Sleep and wake (5AQ of QA pass 5, the owner's
+// The sleep's lifecycle, held to ARCHITECTURE.md § Sleep and wake (5AQ of QA pass 5, the user's
 // decision): its table of states × events is read here, and each cell is one test. A cell reads
 //
 //	→ **state**[, then **state**]: prose with "texts in quotes"
@@ -300,7 +300,7 @@ func reach(t *testing.T, state, event string) *lifeRun {
 	}
 	h.awake()
 	h.pool("seen", func(p gateway.Pool) bool { return p.FreeBytes == int(60*gib) })
-	// A terminal of the VM, open before anything: typing in it is the owner's.
+	// A terminal of the VM, open before anything: typing in it is the user's.
 	session, err := h.mustSSH(h.pair()).NewSession()
 	if err != nil {
 		t.Fatal(err)
@@ -502,7 +502,7 @@ func (r *lifeRun) goesOn(state string) {
 	r.release("look")
 }
 
-// read reads everything the owner can read, now: the history (`status --why`), what the
+// read reads everything the user can read, now: the history (`status --why`), what the
 // terminals were told, the status (the page's, and `devbox status`'s) and health, and the
 // event's own client.
 func (r *lifeRun) read(client string) {
@@ -759,7 +759,7 @@ func TestAKeyInATerminalTheGatewayDoesNotRelayKeepsItAwakeAtOnce(t *testing.T) {
 	}
 }
 
-// 5AQ: the owner's own sleeps do not warn: they asked for it.
+// 5AQ: the user's own sleeps do not warn: they asked for it.
 func TestTheOwnersOwnSleepIsNotWarned(t *testing.T) {
 	h := start(t, withFakeClock(), withTimings(func(timings *gateway.Timings) { timings.Warn = time.Minute }))
 	h.awake()

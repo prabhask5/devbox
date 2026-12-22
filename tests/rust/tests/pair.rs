@@ -914,7 +914,7 @@ fn the_connect_block_ends_at_once_when_the_devbox_sleeps() {
 /// matches the host, while an option it does not know is an error in every entry. The line is
 /// the file's first, outside any `Host`, in marked lines of its own; the real ssh of this
 /// machine, which has no `UseKeychain` either, reads the file for both entries and for a host
-/// none of them matches. The undo takes the marked lines away and nothing of the owner's.
+/// none of them matches. The undo takes the marked lines away and nothing of the user's.
 #[test]
 fn the_real_ssh_reads_a_macs_config_for_every_host() {
     let computer = Computer::new(true, "ssh-ed25519 AAAAmacFAKE me@mac");
@@ -965,7 +965,7 @@ fn the_real_ssh_reads_a_macs_config_for_every_host() {
 
 /// 6I: after writing, the block asks the computer's own ssh whether it reads the file, for its
 /// entries and for a host none matches; when it does not, the file is put back byte for byte,
-/// the block says what ssh said, and stops. Here the owner's own `IgnoreUnknown` further down
+/// the block says what ssh said, and stops. Here the user's own `IgnoreUnknown` further down
 /// loses to devbox's first line (ssh keeps the first), so their `Frobnicate` is an error.
 #[test]
 fn a_config_ssh_cannot_read_with_devboxs_lines_is_put_back_and_the_block_stops() {
@@ -1150,7 +1150,7 @@ fn the_undo_block_takes_each_change_of_the_computer_block_away() {
     }
     assert!(
         std::fs::read_to_string(computer.ssh().join("id_ed25519")).is_ok(),
-        "the owner's key stays"
+        "the user's key stays"
     );
     // an agent-only key's copy goes too
     let computer = Computer::new(false, "ssh-ed25519 AAAAonlyFAKE 1password");

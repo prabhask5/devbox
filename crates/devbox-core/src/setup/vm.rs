@@ -1,5 +1,5 @@
 //! What `up` does inside the VM, through Incus: installing everything (`vm/install.sh` and the
-//! files next to it, which are part of this crate) and applying the owner's dotfiles.
+//! files next to it, which are part of this crate) and applying the user's dotfiles.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
@@ -488,9 +488,9 @@ pub(crate) fn latest_release(system: &dyn System, repo: &str) -> Result<String, 
 /// What the script that updates the dotfiles prints when it could not.
 const NOT_UPDATED: &str = "devbox-dotfiles-not-updated";
 
-/// Clones the owner's dotfiles into the VM (a checkout that is there is fast-forwarded when that
+/// Clones the user's dotfiles into the VM (a checkout that is there is fast-forwarded when that
 /// loses nothing, and otherwise left as it is), reads their manifest and applies it. `Some` is
-/// what the owner should know: that what was applied is not the newest.
+/// what the user should know: that what was applied is not the newest.
 pub(crate) fn dotfiles(
     system: &dyn System,
     paths: &Paths,
@@ -503,7 +503,7 @@ pub(crate) fn dotfiles(
     let user = inside.find_user(&desired.user)?;
     // A checkout that is there is made the default branch as on GitHub, as a sync does (`devbox
     // dotfiles pull`, the release just installed in the VM): what is not on GitHub kept first in
-    // a backup ref and an archive. Not `git pull`, which with the owner's `pull.rebase` refuses
+    // a backup ref and an archive. Not `git pull`, which with the user's `pull.rebase` refuses
     // over any uncommitted change, and fails on a gone branch with git's own words.
     let clone = format!(
         "if [ -d dotfiles/.git ]; then \"$HOME/.local/bin/devbox\" dotfiles pull >&2 || echo {NOT_UPDATED}; else git clone --quiet {} dotfiles; fi",
@@ -766,7 +766,7 @@ impl Taken {
 }
 
 /// What has the agent's port in the VM, from the script's line, and the command that asks what
-/// to do about it (never a command for the owner to type in the VM).
+/// to do about it (never a command for the user to type in the VM).
 pub(crate) fn metrics_taken(taken: &str) -> String {
     let port = crate::metrics::PORT;
     let Some(taken) = Taken::parse(taken) else {
@@ -886,7 +886,7 @@ pub fn metrics_freed(taken: &Taken) -> Vec<crate::talk::Change> {
     changes
 }
 
-/// Stops what has the port, as the owner said yes to.
+/// Stops what has the port, as the user said yes to.
 pub(crate) fn metrics_free(incus: &Incus, instance: &str, taken: &Taken) -> Result<(), SetupError> {
     let inside = Inside { incus, instance };
     let unit = taken.unit.as_deref().unwrap_or("-");
@@ -916,7 +916,7 @@ fn metrics_script(
 
 /// Installs the metrics agent in the VM for the hub's `key`: its user, the key, the unit and the
 /// pinned version, started and asked for its version. `Some` is what kept it from being
-/// installed, which the owner should know and which does not stop `up`: something else on its
+/// installed, which the user should know and which does not stop `up`: something else on its
 /// port (nothing is changed then), a download that failed (`devbox maintain` tries again), an
 /// agent that does not answer.
 pub(crate) fn metrics_on(
@@ -1120,7 +1120,7 @@ pub(crate) fn with_host_key(system: &dyn System, paths: &Paths, content: &[u8]) 
         .into_bytes()
 }
 
-/// Lets the owner's own keys in through the gateway's SSH server, and remembers that it did.
+/// Lets the user's own keys in through the gateway's SSH server, and remembers that it did.
 pub(crate) fn seed(system: &dyn System, paths: &Paths, lines: &[String]) -> Result<(), SetupError> {
     let mut text = read(system, &paths.authorized_keys()).unwrap_or_default();
     if !text.is_empty() && !text.ends_with('\n') {

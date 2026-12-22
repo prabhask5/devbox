@@ -29,13 +29,13 @@ pub struct Owner<'a> {
 }
 
 impl<'a> Owner<'a> {
-    /// The owner at the terminal of `system`.
+    /// The user at the terminal of `system`.
     #[must_use]
     pub fn new(system: &'a dyn System) -> Self {
         Self { system, record: Record::default(), journal: None }
     }
 
-    /// The owner at the terminal of `system`, each change written to `file` as it happens: a
+    /// The user at the terminal of `system`, each change written to `file` as it happens: a
     /// command killed halfway (its own restart, a dropped connection) keeps in `devbox log` what
     /// it did (sweep 5 of QA pass 4).
     #[must_use]

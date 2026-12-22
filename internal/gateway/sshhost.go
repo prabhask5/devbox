@@ -16,7 +16,7 @@ import (
 
 // The host's shell. A client that logs in as the SSH user `host`, with a key of the host
 // shell's own list (host_authorized_keys, apart from the VM's), is relayed to the host's own
-// sshd on 127.0.0.1:22 as the owner's user on the host, with a key of the gateway's own that
+// sshd on 127.0.0.1:22 as the user's user on the host, with a key of the gateway's own that
 // only that user lets in. It never wakes the VM, never counts as activity, does not end when
 // the VM sleeps, and forwards no ports: sessions only, with or without a terminal.
 
@@ -179,7 +179,7 @@ func (s *sshServer) hostChannel(upstream ssh.Conn, asked ssh.NewChannel) {
 }
 
 // hostRequests passes a session's requests on, except the agent's (auth-agent-req@openssh.com),
-// which is refused: the owner's keys are not lent to the host. (x11-req is refused by forward.)
+// which is refused: the user's keys are not lent to the host. (x11-req is refused by forward.)
 func hostRequests(requests <-chan *ssh.Request) <-chan *ssh.Request {
 	passed := make(chan *ssh.Request)
 	go func() {
@@ -198,7 +198,7 @@ func hostRequests(requests <-chan *ssh.Request) <-chan *ssh.Request {
 }
 
 // dialHost opens the gateway's own SSH connection to the host's sshd: to the address in the
-// config, to the host key recorded there and no other, as the owner's user on the host, with the
+// config, to the host key recorded there and no other, as the user's user on the host, with the
 // host shell's key.
 func (s *sshServer) dialHost(ctx context.Context) (ssh.Conn, <-chan ssh.NewChannel, <-chan *ssh.Request, error) {
 	settings := s.g.settings()

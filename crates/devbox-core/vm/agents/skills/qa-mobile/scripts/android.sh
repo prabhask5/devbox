@@ -67,7 +67,7 @@ PY
 case ${1:-} in
   start)
     if [ ! -e /dev/kvm ]; then
-      echo "android.sh: this machine has no /dev/kvm, so an emulator would be too slow to use. In the devbox VM it is there when the host allows nested virtualization (on the host: cat /sys/module/kvm_*/parameters/nested). Use the owner's Mac (mac status) or CI instead." >&2; exit 1
+      echo "android.sh: this machine has no /dev/kvm, so an emulator would be too slow to use. In the devbox VM it is there when the host allows nested virtualization (on the host: cat /sys/module/kvm_*/parameters/nested). Use the user's Mac (mac status) or CI instead." >&2; exit 1
     fi
     [ -w /dev/kvm ] || { echo "android.sh: $(id -un) may not use /dev/kvm yet: the kvm group takes effect when the VM next boots" >&2; exit 1; }
     install_sdk

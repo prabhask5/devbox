@@ -264,7 +264,7 @@ fn the_embedders_firewall_manager_is_the_only_thing_that_touches_the_firewall() 
         render::human(&planned)
             .starts_with("`devbox down` would:\n  stop the gateway and the daily update\n")
     );
-    // The VM is devbox's, and is kept unless the embedder passes the owner's answer.
+    // The VM is devbox's, and is kept unless the embedder passes the user's answer.
     assert_eq!(planned.vm.as_deref(), Some("devbox"));
     down.dry_run = false;
     let report = setup::down(&system, &down).unwrap();
@@ -491,7 +491,7 @@ fn the_owners_keys_are_let_in_once_and_keys_are_listed_added_and_removed() {
     // The group the gateway runs in, which may read the file.
     system.prints("getent", "devbox-gateway:x:997:\n");
     setup::up(&system, &fresh(), &mut Yes).unwrap();
-    // The key the owner logs in to the server with is the first one let in through the gateway.
+    // The key the user logs in to the server with is the first one let in through the gateway.
     assert_eq!(
         system.text(keys).unwrap(),
         "ssh-ed25519 FAKEkeyFAKEkeyFAKEkey devbox up paired 2026-09-21\n"
@@ -617,7 +617,7 @@ fn the_owners_keys_are_let_in_once_and_keys_are_listed_added_and_removed() {
     );
     assert_eq!(system.text(keys).unwrap(), "ssh-ed25519 AAAAdeskFAKEFAKE desk paired 2026-09-21\n");
 
-    // A key that was removed is not brought back by the next `up`: the owner's keys are let
+    // A key that was removed is not brought back by the next `up`: the user's keys are let
     // in the first time only.
     let again = setup::up(&system, &UpOptions::default(), &mut Yes).unwrap();
     assert_eq!(again.outcome, Outcome::Unchanged, "{}", render::human(&again));

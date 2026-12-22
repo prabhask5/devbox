@@ -6,7 +6,7 @@
 //! A kit named in the dotfiles' `[kits]` is fetched with git into its own directory under
 //! [`HOME`], kept whole, and brought up to date with every sync; one pinned to a tag stays at it.
 //! Fetching runs nothing of the kit's: no hook of git runs (`core.hooksPath` is turned off for
-//! every command, which the owner's own `core.hooksPath = .githooks` would otherwise point into
+//! every command, which the user's own `core.hooksPath = .githooks` would otherwise point into
 //! the kit), and what was fetched is checked before it is checked out: its `agent-kit.toml` is
 //! version 1 and every path, symbolic links included, stays inside the kit. A kit that cannot be
 //! fetched, or whose new version is refused, keeps its last good copy and says why. A kit that
@@ -20,7 +20,7 @@ use serde_json::{Value, json};
 use crate::config::DotfilesKit;
 use crate::system::{Command, System, is_dir};
 
-/// Where kits are kept, in the owner's home: one directory each, by its name in `[kits]`.
+/// Where kits are kept, in the user's home: one directory each, by its name in `[kits]`.
 pub const HOME: &str = ".local/share/devbox/kits";
 /// What the last apply knew of every kit: version, problem, what it added.
 pub const STATE: &str = ".local/state/devbox/kits.json";
@@ -52,7 +52,7 @@ impl Source {
     pub fn parse(text: &str) -> Result<Self, String> {
         let bad = || {
             format!(
-                "{text}: expected github: with the owner and the repository, like github:dev/agent-kit, and @ with a tag to pin it, like github:dev/agent-kit@v1"
+                "{text}: expected github: with the user and the repository, like github:dev/agent-kit, and @ with a tag to pin it, like github:dev/agent-kit@v1"
             )
         };
         let rest = text.strip_prefix("github:").ok_or_else(bad)?;

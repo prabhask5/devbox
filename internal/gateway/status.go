@@ -228,7 +228,7 @@ func (g *Gateway) idleNow() *Idle {
 }
 
 // forAnyone is the status as anyone may see it, logged in or not: without what names a device,
-// a key, a request or what runs in the VM, which only the owner, on a page or on this host, sees.
+// a key, a request or what runs in the VM, which only the user, on a page or on this host, sees.
 func (s Status) forAnyone() Status {
 	if s.Wake != nil {
 		wake := *s.Wake

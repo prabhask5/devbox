@@ -13,8 +13,8 @@ import (
 	"github.com/prabhask5/devbox/internal/config"
 )
 
-// Pushes to the owner's phone through ntfy (ARCHITECTURE.md § Pushes). A wake is never pushed:
-// the owner removed every wake push on 2026-12-15, because the Rex app on a computer reconnects
+// Pushes to the user's phone through ntfy (ARCHITECTURE.md § Pushes). A wake is never pushed:
+// the user removed every wake push on 2026-12-15, because the Rex app on a computer reconnects
 // after every sleep and made each of them about "computer".
 
 // push is one ntfy message.

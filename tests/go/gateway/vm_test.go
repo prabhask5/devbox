@@ -165,13 +165,13 @@ func (h *harness) checked(r *runs) {
 	eventually(h.t, "two more checks", func() bool { return count() >= before+2 })
 }
 
-// The VM of the owner ran out of memory under a test run for half a minute (2026-12-08). One
+// The VM of the user ran out of memory under a test run for half a minute (2026-12-08). One
 // check got no answer, the gateway took that for idle, and put the VM to sleep under the agent.
 func TestAVMThatDoesNotAnswerStaysAwake(t *testing.T) {
 	h := start(t, withFakeClock(), withConfig("[sleep]\nidle = \"15m\"\nmin_up = \"0s\""))
 	r := h.runs(readContract(t, "busy.busy.json"))
 	h.awake()
-	h.advance(157 * time.Minute) // the owner is away; the agent works
+	h.advance(157 * time.Minute) // the user is away; the agent works
 	h.checked(r)
 
 	for _, silence := range []struct {
@@ -444,7 +444,7 @@ func TestMaintenanceRunsBeforeAnIdleSleepAndNotBeforeOneAskedFor(t *testing.T) {
 		t.Errorf("health after a maintenance that went well: %+v", health)
 	}
 
-	// A sleep the owner asks for is for now: no maintenance.
+	// A sleep the user asks for is for now: no maintenance.
 	h.vm.mu.Lock()
 	h.vm.commands = nil
 	h.vm.mu.Unlock()
@@ -470,8 +470,8 @@ func TestAMaintenanceThatPutSomethingBackIsAHealthProblem(t *testing.T) {
 	})
 }
 
-// 5AQ of QA pass 5 (the owner's decision): before its memory is saved, a sleep is called off at
-// once by the owner, the maintenance included. It used to wait for the maintenance, minutes of
+// 5AQ of QA pass 5 (the user's decision): before its memory is saved, a sleep is called off at
+// once by the user, the maintenance included. It used to wait for the maintenance, minutes of
 // "Finishing maintenance…" for someone who wanted the editor. The maintenance itself is never
 // interrupted: it goes on in the VM to its end, and the VM is never stopped.
 func TestTheOwnerArrivingDuringMaintenanceCallsTheSleepOffAtOnceAndNeverInterruptsIt(t *testing.T) {
@@ -501,7 +501,7 @@ func TestTheOwnerArrivingDuringMaintenanceCallsTheSleepOffAtOnceAndNeverInterrup
 	}
 	status := h.status()
 	if status.Phase != gateway.PhaseIdle || status.State != gateway.StateAwake || status.Sleeping != nil || status.Lifecycle != gateway.LifeCountdown {
-		t.Errorf("after the owner arrived: phase %s, state %s, lifecycle %s, sleeping %+v", status.Phase, status.State, status.Lifecycle, status.Sleeping)
+		t.Errorf("after the user arrived: phase %s, state %s, lifecycle %s, sleeping %+v", status.Phase, status.State, status.Lifecycle, status.Sleeping)
 	}
 	if !hasDecision(h.decisions(), gateway.DecisionCalledOff, "sleep called off: a wake was asked for: a test") {
 		t.Errorf("the history: %+v", h.decisions())
@@ -639,7 +639,7 @@ func (h *harness) rexApp() {
 // is held at a sleeping devbox.
 const heldFor = 700 * time.Millisecond
 
-// 4AC of QA pass 4 (the owner's decision, 2026-12-15): no wake is ever pushed. The Rex app on
+// 4AC of QA pass 4 (the user's decision, 2026-12-15): no wake is ever pushed. The Rex app on
 // a computer reconnects after every sleep, so the offer, "Waking devbox", "devbox is ready" and
 // "devbox didn't wake" were all about it, every time. A held reconnect stays held without a
 // push, a terminal's Enter still wakes the devbox, and a failed wake is still said where the
@@ -698,7 +698,7 @@ func TestNoWakeIsEverPushedToThePhone(t *testing.T) {
 	}
 }
 
-// The addendum to 4AC (the owner, 2026-12-15 21:31): taking the wake pushes out changes nothing
+// The addendum to 4AC (the user, 2026-12-15 21:31): taking the wake pushes out changes nothing
 // of what keeps the VM awake. A program in a Rex terminal and an agent at work keep it awake as
 // before, for hours, with no push about it; once both end, it sleeps after its idle period.
 func TestAProgramInARexTerminalAndAnAgentAtWorkStillKeepTheVMAwake(t *testing.T) {
@@ -720,7 +720,7 @@ func TestAProgramInARexTerminalAndAnAgentAtWorkStillKeepTheVMAwake(t *testing.T)
 	}
 	r := h.runs(string(out) + "\n")
 	h.awake()
-	for range 8 { // two hours, the owner away
+	for range 8 { // two hours, the user away
 		h.checked(r)
 		h.advance(15 * time.Minute)
 		never(t, "a sleep while they work", h.asleep)

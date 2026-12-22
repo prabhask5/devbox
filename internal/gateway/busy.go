@@ -12,9 +12,9 @@ import (
 )
 
 // What runs in the VM, and what the gateway does about it: an idle VM sleeps, a busy one never,
-// and the owner hears when it is only leftovers that keep it awake (ARCHITECTURE.md § Gateway).
+// and the user hears when it is only leftovers that keep it awake (ARCHITECTURE.md § Gateway).
 
-// The owner's alert settings when the VM does not give them.
+// The user's alert settings when the VM does not give them.
 const (
 	awakeAlertAfter = 2 * time.Hour
 	awakeAlertAgain = 6 * time.Hour
@@ -30,8 +30,8 @@ type busyWatch struct {
 	err       error       // why
 
 	leftSince  time.Time // since when only leftovers keep the VM awake
-	leftTold   time.Time // when the owner was last told so
-	failedTold time.Time // when the owner was last told that checks fail
+	leftTold   time.Time // when the user was last told so
+	failedTold time.Time // when the user was last told that checks fail
 }
 
 // idleFor is how long the VM has been idle for certain.
@@ -177,7 +177,7 @@ func (g *Gateway) checkBusy(ctx context.Context) bool {
 		g.log.Info("sleep: the VM says again what runs", "after", g.now().Sub(b.failedAt).Round(time.Second).String())
 	}
 	b.last, b.err, b.failedAt = report, nil, time.Time{}
-	// A key in a terminal the gateway does not relay as a pty, during the warning: the owner's
+	// A key in a terminal the gateway does not relay as a pty, during the warning: the user's
 	// own activity, at once, as a key in `ssh devbox` is (6Q of QA pass 6).
 	if report.Typed != nil && g.warning.Load() != nil {
 		detail := report.Typed.String()
@@ -228,7 +228,7 @@ func (g *Gateway) checkBusy(ctx context.Context) bool {
 	return true
 }
 
-// The VM's own disk: from vmDiskPush percent full the owner's phone is told, once, until it is
+// The VM's own disk: from vmDiskPush percent full the user's phone is told, once, until it is
 // below vmDiskProblem again (the health problem, which `devbox busy` adds itself, starts there).
 const (
 	vmDiskProblem = 85
@@ -264,15 +264,15 @@ func gibText(bytes int64) string {
 }
 
 // stillIdle asks the VM one last time before an idle sleep stops it. When something runs, when
-// it does not answer, or when the owner was active meanwhile, it ends the sleep and returns false.
-// A sleep the owner asked for is not called off by their own activity (typing `devbox sleep`
+// it does not answer, or when the user was active meanwhile, it ends the sleep and returns false.
+// A sleep the user asked for is not called off by their own activity (typing `devbox sleep`
 // is some), and one forced is called off only by a wake.
 func (g *Gateway) stillIdle(ctx context.Context, done chan struct{}, asked, force bool) bool {
 	idle := force || g.checkBusy(ctx)
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	if g.endIfCalledOff(done) {
-		return false // the owner came back during the look: called off then, at once
+		return false // the user came back during the look: called off then, at once
 	}
 	s := g.settings()
 	why := ""
@@ -282,9 +282,9 @@ func (g *Gateway) stillIdle(ctx context.Context, done chan struct{}, asked, forc
 	case !idle:
 		why = "running: " + strings.Join(g.vmBusy.reasons(), ", ")
 	case g.wakeDone != nil:
-		why = "the owner arrived"
+		why = "the user arrived"
 	case !asked && s != nil && g.now().Sub(time.UnixMilli(g.lastActivity.Load())) < s.idle:
-		why = "the owner is active"
+		why = "the user is active"
 		if cause := g.lastCause(); cause != nil {
 			why += " (" + cause.Detail + ")"
 		}
@@ -301,7 +301,7 @@ func (g *Gateway) stillIdle(ctx context.Context, done chan struct{}, asked, forc
 	return false
 }
 
-// alertAwake tells the owner's phone when only leftovers have kept the VM awake for long, and
+// alertAwake tells the user's phone when only leftovers have kept the VM awake for long, and
 // when the VM has not said for long whether anything runs. The caller holds mu.
 func (g *Gateway) alertAwake(s *settings, now time.Time, gatewayIdle time.Duration) {
 	b := &g.vmBusy
@@ -330,7 +330,7 @@ func (g *Gateway) alertAwake(s *settings, now time.Time, gatewayIdle time.Durati
 		return // leftSince stays: what ran still runs, as far as anyone knows
 	}
 
-	// Leftovers are what keeps the VM awake when no agent is at work and the owner is away. An
+	// Leftovers are what keeps the VM awake when no agent is at work and the user is away. An
 	// agent that has waited for its owner for a whole idle period is one, for this and nothing else.
 	var left []Program
 	working := false

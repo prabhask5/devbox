@@ -1,4 +1,4 @@
-//! What devbox keeps before it removes or replaces something, and how the owner empties it.
+//! What devbox keeps before it removes or replaces something, and how the user empties it.
 //!
 //! devbox never deletes work without asking: a repository GitHub no longer has goes to
 //! `~/archive`, a branch GitHub deleted to a bundle there, what `~/dotfiles` had that GitHub
@@ -6,7 +6,7 @@
 //! takes no snapshots of the VM: QA pass 5, 5K). That grows. `devbox archive` lists it, each
 //! with its date, its size and the undo that needs it; `devbox archive clean` removes it for
 //! good, once the word `delete` is typed, and says every undo that stops working (4N of QA pass
-//! 4, the owner's decision of 2026-12-15). `moi devbox archive` runs the host's.
+//! 4, the user's decision of 2026-12-15). `moi devbox archive` runs the host's.
 //!
 //! Only what devbox made is here: an instance set aside by `up` is someone else's, and is never
 //! listed or removed.
@@ -322,7 +322,7 @@ pub fn clean(
 }
 
 /// How long the VM's archive keeps what it holds before the maintenance removes it by itself
-/// (the owner's decision, 6N of QA pass 6).
+/// (the user's decision, 6N of QA pass 6).
 pub const KEPT_FOR: u64 = 14 * 86_400;
 
 /// What the archive kept longer ago than `age` seconds is removed for good, with nobody asked:

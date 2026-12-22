@@ -1,4 +1,4 @@
-//! `devbox sync` finds the owner's repositories on GitHub that are not on this machine and
+//! `devbox sync` finds the user's repositories on GitHub that are not on this machine and
 //! clones them: through a fake GitHub API, from local bare repositories.
 
 use std::process::ExitCode;
@@ -64,7 +64,7 @@ fn missing_repositories_are_cloned_and_existing_ones_synced() {
     assert!(!s.repo("attic").exists(), "archived repositories are left out");
     assert!(!s.repo("team-tool").exists(), "repositories of others are left out");
 
-    // One listing, asked the way the owner's own token allows, and nothing else.
+    // One listing, asked the way the user's own token allows, and nothing else.
     // What is left of the allowance first, which costs nothing, then the list.
     assert_eq!(
         github.targets(),
@@ -108,7 +108,7 @@ fn the_dotfiles_manifest_says_which_repositories_are_wanted() {
             ("team-tool", SyncStatus::Cloned)
         ]
     );
-    // Who "the owner" is had to be asked, because the manifest does not say.
+    // Who "the user" is had to be asked, because the manifest does not say.
     assert_eq!(
         github.targets(),
         [
@@ -295,7 +295,7 @@ fn the_dotfiles_are_synced_too_and_their_new_skills_linked() {
     s.push_upstream("dotfiles", "main", "agents/skills/one/SKILL.md", "one\n");
     s.push_upstream("dotfiles", "main", "agents/skills/two/SKILL.md", "two\n");
     s.write(&dotfiles, "bashrc", "not committed\n");
-    s.write(&s.home(), ".claude/skills/two/SKILL.md", "the owner's own\n");
+    s.write(&s.home(), ".claude/skills/two/SKILL.md", "the user's own\n");
 
     assert_eq!(
         summary(&s.sync()),
@@ -306,7 +306,7 @@ fn the_dotfiles_are_synced_too_and_their_new_skills_linked() {
     let skills = s.home().join(".claude/skills");
     assert_eq!(std::fs::read_link(skills.join("one")).unwrap(), dotfiles.join("agents/skills/one"));
     let theirs = std::fs::read_to_string(skills.join("two/SKILL.md")).unwrap();
-    assert_eq!(theirs, "the owner's own\n");
+    assert_eq!(theirs, "the user's own\n");
     assert!(s.home().join(".agents/skills/two").is_symlink());
 
     // A skill that is gone from the dotfiles is gone for the agents; the others stay.
@@ -323,7 +323,7 @@ fn the_dotfiles_are_synced_too_and_their_new_skills_linked() {
     assert!(!dotfiles.join("late.txt").exists());
 }
 
-/// GitHub's allowance used up (agents polling CI did it on the owner's VM): the list cannot be
+/// GitHub's allowance used up (agents polling CI did it on the user's VM): the list cannot be
 /// had, and no repository is called gone for it; with little left, the list is not asked for;
 /// with the allowance back, a repository GitHub does not list and will not give is gone.
 #[test]

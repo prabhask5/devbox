@@ -1,5 +1,5 @@
 //! `devbox sleep` on the host, and `devbox status --why`: putting the VM to sleep now through the
-//! gateway, which records the stop as the owner's, and what the gateway decided about sleep and
+//! gateway, which records the stop as the user's, and what the gateway decided about sleep and
 //! waking in the last day.
 //!
 //! The request goes to the gateway as a file it reads every two seconds (`sleep-request.json`,
@@ -159,7 +159,7 @@ fn what_runs(idle: &Value, zone: &crate::zone::Zone) -> (Vec<String>, Vec<String
 }
 
 /// Asks the gateway for a sleep: `if_idle` only when nothing would stop an idle sleep; else
-/// whatever runs, which the owner was shown. Returns the request's time, Unix ms.
+/// whatever runs, which the user was shown. Returns the request's time, Unix ms.
 ///
 /// # Errors
 ///
@@ -194,7 +194,7 @@ pub fn gateway_version(system: &dyn System, paths: &Paths) -> Option<String> {
 
 /// The gateway's answer to the request made at `at`; `None` while it has not read it, or does not
 /// answer. Only this request's answer counts: the gateway's `sleepAsked` for it, or a stop the
-/// gateway records as the owner's since it was made. Another sleep (an idle one that began
+/// gateway records as the user's since it was made. Another sleep (an idle one that began
 /// meanwhile) is not this request's (4AD of QA pass 4 printed one as "asleep").
 #[must_use]
 pub fn answer(system: &dyn System, paths: &Paths, at: i64) -> Option<Answer> {
@@ -244,7 +244,7 @@ pub fn step(status: &Value) -> Option<String> {
 
 /// The sleep that is near or under way, as `status` and `--why` both say it (5AQ of QA pass 5):
 /// the warning with its seconds left, or the step, the save with "this can't be stopped" and,
-/// once the owner asked for it, the wake that follows it. `None` when neither is.
+/// once the user asked for it, the wake that follows it. `None` when neither is.
 #[must_use]
 pub fn going(status: &Value) -> Option<String> {
     let now = status["serverNow"].as_i64()?;

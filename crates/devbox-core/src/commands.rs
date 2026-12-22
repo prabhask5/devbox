@@ -31,7 +31,7 @@ use crate::{ask, render, talk};
 pub struct Front<'a> {
     /// The host the command runs on.
     pub system: &'a dyn System,
-    /// The command as the owner types it, in what a command tells them to run: `devbox`, or
+    /// The command as the user types it, in what a command tells them to run: `devbox`, or
     /// `moi devbox`.
     pub program: &'a str,
     /// Whoever answers the questions ([`talk::Question`]) and keeps the changes ([`talk::Change`])
@@ -145,7 +145,7 @@ impl Failed {
 }
 
 impl Failed {
-    /// The message with each command in backquotes as the owner types it ([`render::retyped`]).
+    /// The message with each command in backquotes as the user types it ([`render::retyped`]).
     #[must_use]
     pub fn retyped(self, program: &str) -> Self {
         Self { message: render::retyped(&self.message, program), ..self }
@@ -160,7 +160,7 @@ impl fmt::Display for Failed {
 
 impl std::error::Error for Failed {}
 
-/// Runs a command with what it writes and what it fails with as the owner types it: under an
+/// Runs a command with what it writes and what it fails with as the user types it: under an
 /// embedder, `` `devbox pair` `` is `` `moi devbox pair` ``, wherever deep in the library the text
 /// was made (an error of `setup`, a banner, a step). Line by line, so a live command shows what it
 /// says as it says it.
@@ -427,7 +427,7 @@ pub struct Shown {
 /// An embedder's own work around `up`. Every method has a default that does nothing, which is
 /// what `devbox up` uses ([`NoExtras`]).
 pub trait UpExtras {
-    /// Fills in options before the plan (`agreed` false) and once more after the owner agreed
+    /// Fills in options before the plan (`agreed` false) and once more after the user agreed
     /// to it (`agreed` true), when something may be created for it.
     fn prepare(&mut self, options: &mut UpOptions, agreed: bool, out: &mut dyn Write) {
         let _ = (options, agreed, out);
@@ -573,7 +573,7 @@ fn say_set(program: &str, asked: &[ask::Question], out: &mut dyn Write) {
     );
 }
 
-/// Asks whether to stop the owner's Rex server on the host as well, when the host shell goes.
+/// Asks whether to stop the user's Rex server on the host as well, when the host shell goes.
 fn ask_stop_rex(front: &Front<'_>, user: &str) -> bool {
     let question = talk::Question::yes_no(
         format!("Rex's server for {user} runs on this server"),
@@ -930,7 +930,7 @@ fn up_here(
 }
 
 /// Something else on the metrics agent's port in the VM, which kept `up` from installing it:
-/// at a terminal, the owner is asked whether devbox stops it (and the timer that updates it) and
+/// at a terminal, the user is asked whether devbox stops it (and the timer that updates it) and
 /// installs its agent; with `--yes` or nobody to answer, what would be asked is said, with the
 /// command that asks it. True when something changed.
 fn metrics_port(front: &Front<'_>, paths: &setup::Paths, yes: bool, out: &mut dyn Write) -> bool {
@@ -1003,7 +1003,7 @@ fn metrics_port(front: &Front<'_>, paths: &setup::Paths, yes: bool, out: &mut dy
 }
 
 /// What the host shell needs from a person: turned on without a key that may use it, the key
-/// (the Rex app's); turned off, whether the owner's Rex server on the host goes too (kept unless
+/// (the Rex app's); turned off, whether the user's Rex server on the host goes too (kept unless
 /// they say so).
 fn host_shell_questions(front: &Front<'_>, options: &mut UpOptions) {
     use setup::host_shell::{account, rex_installed};
@@ -1129,7 +1129,7 @@ fn welcome(front: &Front<'_>, paths: &Paths, yes: bool, out: &mut dyn Write) {
 // -------------------------------------------------------------------------- down and update
 
 /// `down`: what `up` made on the host is removed. On a terminal the list is shown first, then
-/// the owner is asked whether the VM goes too (by typing its name) and whether to go on. With
+/// the user is asked whether the VM goes too (by typing its name) and whether to go on. With
 /// `yes` nothing is asked and the VM is kept, unless `options.delete_vm` says otherwise; a dry
 /// run shows the list and asks nothing.
 ///
@@ -1153,7 +1153,7 @@ fn down_here(
 ) -> Result<Done, Failed> {
     let failed = |error: setup::SetupError| Failed::new(format!("devbox down stopped: {error}"));
     let mut options = options.clone();
-    // The owner's Rex server on the host stays unless they say otherwise.
+    // The user's Rex server on the host stays unless they say otherwise.
     let mut stop_rex: Option<String> = None;
     if options.dry_run || !yes {
         let listing = ui::current().task("Working out what to remove");
@@ -1487,12 +1487,12 @@ pub struct SleepAsked {
     pub if_idle: bool,
 }
 
-/// Exit code of `sleep` when the VM did not go to sleep: the owner said not now, `--if-idle`
+/// Exit code of `sleep` when the VM did not go to sleep: the user said not now, `--if-idle`
 /// found something, or the gateway refused or called it off.
 pub const EXIT_NOT_ASLEEP: u8 = 1;
 
 /// `sleep`: puts the VM to sleep now, through the gateway, which runs the maintenance when it is
-/// due, saves the memory and records the stop as the owner's. What would be frozen (agents at
+/// due, saves the memory and records the stop as the user's. What would be frozen (agents at
 /// work, programs in Rex terminals) is listed first, and asked about.
 ///
 /// # Errors
@@ -1768,7 +1768,7 @@ fn wait_for_sleep(
     (task, Err(Unanswered::TooLong))
 }
 
-/// Asks whether to sleep although what is `listed` runs: "not now" unless the owner says to,
+/// Asks whether to sleep although what is `listed` runs: "not now" unless the user says to,
 /// and when nobody is there to answer. `devbox sleep` in the VM asks it too.
 #[must_use]
 pub fn sleep_anyway(terminal: &dyn talk::Terminal, listed: &str) -> bool {
@@ -1843,7 +1843,7 @@ fn doctor_fix_with_here(
 ) -> Result<Done, Failed> {
     Ok(checked(front, (false, true), extras, out))
 }
-/// A doctor's report with its fixes in the words of the command the owner types (`moi devbox
+/// A doctor's report with its fixes in the words of the command the user types (`moi devbox
 /// up` under moi); what `--fix` runs (`run.command`) stays devbox's own.
 fn retyped_text(text: &str, program: &str) -> String {
     render::retyped(text, program)
@@ -1899,7 +1899,7 @@ fn checked(
     let _ = writeln!(out, "\nChecking again:");
     let after = setup::doctor(front.system, &options);
     let _ = write!(out, "{}", human(&retyped(&after, program)));
-    // A fix that ran and did not fix is said, never left for the owner to notice.
+    // A fix that ran and did not fix is said, never left for the user to notice.
     for before in can.iter().filter(|c| executed.iter().any(|e| c["run"]["command"] == e.as_str()))
     {
         let still = after.0["checks"].as_array().into_iter().flatten().find(|check| {
@@ -1945,7 +1945,7 @@ fn fix_them(
     out: &mut dyn Write,
 ) -> (bool, Vec<String>) {
     let mut executed: Vec<String> = Vec::new();
-    // A command as the owner types it: `moi devbox …` under moi.
+    // A command as the user types it: `moi devbox …` under moi.
     let typed = |command: &str| match command.strip_prefix("devbox ") {
         Some(rest) => format!("{} {rest}", front.program),
         None => command.to_owned(),
@@ -2023,7 +2023,7 @@ fn fix_them(
                 _ => {}
             }
         }
-        // `up` ran when it changed something or failed: a plan the owner said no to did not.
+        // `up` ran when it changed something or failed: a plan the user said no to did not.
         match up(front, up_options, &UpFlags::default(), extras, out) {
             Ok(done) => {
                 changed |= done.changed;
@@ -2051,7 +2051,7 @@ pub enum Ntfy {
     Rotate,
 }
 
-/// `ntfy show|test|rotate`: where pushes to the owner's phone go.
+/// `ntfy show|test|rotate`: where pushes to the user's phone go.
 ///
 /// # Errors
 ///
@@ -2436,7 +2436,7 @@ pub fn pair(
     typed(front, out, |out| pair_here(front, asked, extras, json, out))
 }
 
-#[allow(clippy::too_many_lines)] // one flow, in the order the owner sees it
+#[allow(clippy::too_many_lines)] // one flow, in the order the user sees it
 fn pair_here(
     front: &Front<'_>,
     asked: &PairAsk<'_>,
