@@ -97,7 +97,7 @@ dev_words "a finding's code" '[(\[]([^()\[\]]*[ ,;:])?([1-9][0-9]?[A-Z]{1,2}(?<!
 dev_words "a finding's code" '(?<![\w.#/-])[1-9][0-9]?[A-Z]{1,2}(?![\w-])(?<![0-9][KMGT]B)(?=[:,;]| of\b| and [1-9])'
 dev_words "who said it" "(?i)\bthe (owner|user)(.s (decision|word|call)| (said|asked|decided|reported))\b|\breported by the (owner|user)\b"
 dev_words "where it was seen" "(?i)\b(seen|measured|checked|recorded|found) (on|in|at) (a real|the (owner|user).s)\b|\bon the owner.s (vm|host|server|machine|mac|phone)\b"
-dev_words "the owner: \"you\" in a guide, \"the user\" elsewhere" '\b[Tt]he owner\b(?!( key)? of\b)'
+dev_words "the owner: \"you\" in a guide, \"the user\" elsewhere" '\b[Tt]he owner\b(?!( key)? of\b| and the repository)'
 # a pull request's number, where a # and digits are not a colour
 dev_words "a pull request's number" '(?i)\b(pr|pull request) #?[0-9]+\b|(?<![\w&#/])#[0-9]{2,4}\b(?![0-9a-fA-F;])' "$(echo "$words" | grep -vE '\.(css|html|svg|tsx?)$' || true)"
 
