@@ -160,6 +160,7 @@ type Gateway struct {
 	maintainDone chan struct{}
 	rexHold      chan struct{}   // closed when the wake running now has Rex up: what held channels wait for
 	vmBusy       busyWatch       // what `devbox busy` says
+	sleptWith    []string        // what the VM said last of itself that stays true while it sleeps
 	maintenance  *maintenanceRun // the last one before a sleep
 	pool         poolWatch       // how full the storage pool under the VM is
 	upSince      time.Time

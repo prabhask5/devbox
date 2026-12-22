@@ -80,6 +80,10 @@ func (g *Gateway) status() Status {
 	return status
 }
 
+// diskProblemBegins is how the VM's health string for a nearly full disk begins
+// (`devbox_core::sessions`): the one problem of the VM's own that stays while it sleeps.
+const diskProblemBegins = "VM's disk is "
+
 // health computes /__devbox/health from what the gateway already knows; it never touches the
 // VM. Asleep is healthy. The messages are stable: monitors match on them.
 func (g *Gateway) health() Health {
@@ -130,10 +134,15 @@ func (g *Gateway) health() Health {
 				add(problem)
 			}
 		}
-		// What the VM says about itself, from its last answer: only while it runs, since a
-		// sleeping VM does not sync or clean, and asleep is healthy.
+		// What the VM says about itself, from its last answer, while it runs. Asleep, what it
+		// said last that a sleep does not put right ([busyWatch.staysAsleep]): a monitor that went
+		// "up" at the sleep would say a full disk was over.
 		if b := g.vmBusy; g.vm == VMRunning && b.last != nil {
 			for _, problem := range b.last.Problems {
+				add(problem)
+			}
+		} else if g.vm != VMRunning {
+			for _, problem := range g.sleptWith {
 				add(problem)
 			}
 		}

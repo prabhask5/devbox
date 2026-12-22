@@ -931,3 +931,20 @@ func TestASyncCountsItsRepositoriesAndNothingElse(t *testing.T) {
 		t.Errorf("the count is %d of %d with %d results, want 2 of 2 with 3", sync.Done, sync.Total, len(sync.Results))
 	}
 }
+
+// A problem that sleeping does not fix stays a health problem while the VM sleeps: its disk is as
+// full asleep as it was awake, and a monitor that went "up" at the sleep would say it was over.
+// What a wake puts right (a sync that did not run) goes with the sleep.
+func TestAFullDiskIsAHealthProblemWhileTheVMSleepsToo(t *testing.T) {
+	h := start(t, withFakeClock(), withConfig("[sleep]\nidle = \"15m\"\nmin_up = \"0s\""))
+	const disk = "VM's disk is 90% full: 5.8 GiB free of 58.0 GiB; `devbox clean` in the VM shows what takes it"
+	const sync = "no sync has succeeded in 25 h while the VM was awake: example: fetch failed"
+	idle := readContract(t, "busy.idle.json")
+	withProblems := strings.Replace(idle, `"programs"`, `"problems":["`+disk+`","`+sync+`"],"programs"`, 1)
+	h.devbox("busy", func() (string, uint32) { return withProblems, 0 })
+	h.awake()
+	h.problems("the VM's own problems", disk, sync)
+	h.clock.Advance(16 * time.Minute)
+	h.stopRecorded()
+	h.problems("asleep, the disk is as full", disk)
+}

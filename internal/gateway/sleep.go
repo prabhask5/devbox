@@ -151,6 +151,7 @@ func (g *Gateway) sleep(reason, by string, maintain, force bool) <-chan struct{}
 			g.vm, g.vmStatus = VMStopped, "Stopped"
 			g.vmStateful = mode == string(config.SleepStateful)
 			g.upSince, g.codeOKAt = time.Time{}, time.Time{}
+			g.sleptWith = g.vmBusy.staysAsleep()
 			g.idle, g.stopErr, g.vmBusy = nil, "", busyWatch{}
 			g.found, g.refused, g.sleptBy = "", "", reason
 			g.lastStop = &LastStop{At: int(g.now().UnixMilli()), By: by, Reason: reason, Mode: mode, Ms: int(g.now().Sub(started).Milliseconds())}
@@ -410,6 +411,9 @@ func (g *Gateway) poll(ctx context.Context) {
 		if !running {
 			g.upSince, g.codeOKAt = time.Time{}, time.Time{}
 			g.idle = nil
+			if g.vmBusy.last != nil {
+				g.sleptWith = g.vmBusy.staysAsleep()
+			}
 			g.vmBusy = busyWatch{}
 		}
 	})

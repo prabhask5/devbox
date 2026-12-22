@@ -34,6 +34,21 @@ type busyWatch struct {
 	failedTold time.Time // when the user was last told that checks fail
 }
 
+// staysAsleep is what the VM last said of itself that a sleep does not put right: its disk is as
+// full asleep as it was awake. A sync that did not run and a cleanup that failed are tried again
+// at the wake, and are no problem of a sleeping VM.
+func (b *busyWatch) staysAsleep() []string {
+	var stays []string
+	if b.last != nil {
+		for _, problem := range b.last.Problems {
+			if strings.HasPrefix(problem, diskProblemBegins) {
+				stays = append(stays, problem)
+			}
+		}
+	}
+	return stays
+}
+
 // idleFor is how long the VM has been idle for certain.
 func (b *busyWatch) idleFor(now time.Time) time.Duration {
 	if b.idleSince.IsZero() {
