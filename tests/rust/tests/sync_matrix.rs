@@ -607,7 +607,14 @@ fn four_branches_github_deleted_go_at_one_sync_with_no_question_and_each_comes_b
             .unwrap_or_else(|| panic!("no change for {branch}: {changes:#?}"))
     };
     assert_eq!(of("merged").after.as_deref(), Some("deleted here"));
-    assert!(of("squashed").why.ends_with("its work is on main already"), "{}", of("squashed").why);
+    // Only a branch whose commits are on main is said to be there already; one that went into a
+    // bundle says so, however its work got to main.
+    assert!(of("merged").why.ends_with("and its work is on main already"), "{}", of("merged").why);
+    assert!(
+        of("squashed").why.ends_with(" not on main, kept in the bundle"),
+        "{}",
+        of("squashed").why
+    );
     assert!(
         of("unpushed").before.as_deref().unwrap().ends_with(", 2 commits only here"),
         "{:?}",
@@ -749,13 +756,15 @@ fn a_branch_whose_pull_request_was_merged_is_merged() {
             .map(|change| change.why.clone())
             .unwrap()
     };
-    assert_eq!(
-        why("reviewed"),
-        "devbox's cleanup: GitHub had deleted it, and its work is on main already"
+    assert!(
+        why("reviewed").ends_with("commit not on main, kept in the bundle")
+            || why("reviewed").ends_with("commits not on main, kept in the bundle"),
+        "{}",
+        why("reviewed")
     );
     assert_eq!(
         why("amended"),
-        "devbox's cleanup: GitHub had deleted it; its work that is nowhere else (1 commit) was kept first"
+        "devbox's cleanup: GitHub had deleted it; 1 commit not on main, kept in the bundle"
     );
 }
 
