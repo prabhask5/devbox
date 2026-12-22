@@ -262,6 +262,8 @@ func (s *Server) serve(conn net.Conn) {
 			}
 		case "direct-tcpip":
 			go connection.direct(asked)
+		case "direct-streamlocal@openssh.com":
+			go connection.directSocket(asked)
 		default:
 			_ = asked.Reject(ssh.UnknownChannelType, "the fake sshd has no "+asked.ChannelType()+" channels")
 		}
@@ -283,6 +285,34 @@ func (c *connection) close() {
 	for _, listener := range c.forwards {
 		_ = listener.Close()
 	}
+}
+
+// directSocket connects a channel to the Unix socket the client asked for: ssh -L with a path,
+// which is how the Rex client of a computer reaches the Rex server.
+func (c *connection) directSocket(asked ssh.NewChannel) {
+	var target struct {
+		Path     string
+		Reserved string
+		Zero     uint32
+	}
+	if err := ssh.Unmarshal(asked.ExtraData(), &target); err != nil {
+		_ = asked.Reject(ssh.ConnectionFailed, "not a direct-streamlocal request")
+		return
+	}
+	upstream, err := net.Dial("unix", target.Path)
+	if err != nil {
+		_ = asked.Reject(ssh.ConnectionFailed, err.Error())
+		return
+	}
+	defer upstream.Close()
+	channel, requests, err := asked.Accept()
+	if err != nil {
+		return
+	}
+	go ssh.DiscardRequests(requests)
+	go func() { _, _ = io.Copy(upstream, channel) }()
+	_, _ = io.Copy(channel, upstream)
+	_ = channel.Close()
 }
 
 // direct connects a channel to where the client asked: ssh -L and -D.
