@@ -196,7 +196,7 @@ func TestEverySleepAndWakeDecisionIsInTheJournalAndTheHistory(t *testing.T) {
 		{gateway.DecisionCheck, "nothing keeps the VM awake"},
 		{gateway.DecisionSleep, "going to sleep: idle 15m"},
 		{gateway.DecisionMaintain, "the maintenance before the sleep is not due"},
-		{gateway.DecisionSlept, "asleep (stateful): idle 15m"},
+		{gateway.DecisionSlept, "asleep (memory saved): idle 15m"},
 		{gateway.DecisionWake, "waking: Rex (iPhone) reconnected"},
 		{gateway.DecisionWake, "awake: Rex (iPhone) reconnected"},
 	}

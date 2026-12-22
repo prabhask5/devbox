@@ -179,7 +179,7 @@ func TestADevboxLeftAloneSleepsAndStaysAsleepForFiveMinutes(t *testing.T) {
 		return status == "Stopped" && docker(t, "inspect", "-f", "{{.State.Paused}}", e.vm) == "true"
 	}
 	waitFor(t, "the devbox to go to sleep by itself:\n"+e.decisions(), 6*time.Minute, func() bool {
-		return strings.Contains(e.logs.String(), "decision: asleep (stateful): idle") && asleep()
+		return strings.Contains(e.logs.String(), "decision: asleep (memory saved): idle") && asleep()
 	})
 	for began := time.Now(); time.Since(began) < 5*time.Minute; time.Sleep(time.Second) {
 		if !asleep() || strings.Contains(e.logs.String(), "it woke again") {

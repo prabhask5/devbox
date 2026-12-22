@@ -161,7 +161,7 @@ func (g *Gateway) sleep(reason, by string, maintain, force bool) <-chan struct{}
 			g.idle, g.stopErr, g.vmBusy = nil, "", busyWatch{}
 			g.found, g.refused, g.sleptBy = "", "", reason
 			g.lastStop = &LastStop{At: int(g.now().UnixMilli()), By: by, Reason: reason, Mode: mode, Ms: int(g.now().Sub(started).Milliseconds())}
-			g.decide(DecisionSlept, "asleep ("+mode+"): "+reason)
+			g.decide(DecisionSlept, "asleep ("+modeWords(mode)+"): "+reason)
 			g.answerAsk("asleep", "")
 			g.writeState(lastStopFile, g.lastStop)
 			if g.wake != nil && (g.wake.done || g.wake.err != "") {
@@ -517,4 +517,18 @@ func (g *Gateway) noticePresence(now time.Time) {
 		g.presenceAt = now
 		g.mu.Unlock()
 	}
+}
+
+// modeWords is how a sleep is said in the history: the mode's own names are Incus's and an
+// interface of the status (`lastStop.mode`), which a person does not read.
+func modeWords(mode string) string {
+	switch mode {
+	case string(config.SleepStateful):
+		return "memory saved"
+	case "shutdown (stateful failed)":
+		return "shut down: its memory could not be saved"
+	case string(config.SleepShutdown):
+		return "shut down"
+	}
+	return mode
 }

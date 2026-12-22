@@ -352,10 +352,10 @@ fn status_why_says_what_keeps_the_vm_awake_now_and_the_days_decisions() {
         out,
         "Now: awake, running: claude on pts/0 (its terminal printed 3.1 KB in the last 2 min); it sleeps 15 min after that stops\n\n\
          What the gateway decided about sleep and waking, newest first:\n\
-         \x20 14:28 UTC  sleep      idle for 5m0s: going to sleep\n\
-         \x20 14:23 UTC  check      nothing keeps the VM awake\n\
-         \x20 14:13 UTC  check      keeps the VM awake: claude on pts/0 (claude: its terminal printed 3.1 KB in the last 2 min) — found 40 times, until 14:23 UTC\n\
-         \x20 14:13 UTC  started    the gateway started and found the VM awake\n"
+         \x20 14:28 UTC  sleep       idle for 5m0s: going to sleep\n\
+         \x20 14:23 UTC  looked      nothing keeps the VM awake\n\
+         \x20 14:13 UTC  looked      keeps the VM awake: claude on pts/0 (claude: its terminal printed 3.1 KB in the last 2 min) — found 40 times, until 14:23 UTC\n\
+         \x20 14:13 UTC  started     the gateway started and found the VM awake\n"
     );
     let (_, json, _) = devbox(&system, &["status", "--why", "--json"]);
     let json: Value = serde_json::from_str(&json).unwrap();
@@ -377,7 +377,7 @@ fn status_counts_the_days_sleeps_and_what_they_wrote() {
     let system = set_up();
     let _read = gateway(&system, idle_with(&[], &json!([])), None);
     let slept: Vec<Value> = (0..30_u64)
-        .map(|n| json!({"at": (NOW - 3000 - n * 600) * 1000, "kind": "slept", "text": "asleep (stateful): idle 5m"}))
+        .map(|n| json!({"at": (NOW - 3000 - n * 600) * 1000, "kind": "slept", "text": "asleep (memory saved): idle 5m"}))
         .rev()
         .collect();
     system.put("/var/lib/devbox/gateway/decisions.json", serde_json::to_string(&slept).unwrap());

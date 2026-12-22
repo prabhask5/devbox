@@ -442,9 +442,9 @@ pub(crate) fn render_why(why: &Value, zone: &crate::zone::Zone, all: bool) -> St
         }
         let _ = writeln!(
             out,
-            "  {}  {:<10} {text}",
+            "  {}  {:<11} {text}",
             zone.near(at, now.unwrap_or(at)),
-            decision["kind"].as_str().unwrap_or("?"),
+            kind_word(decision["kind"].as_str().unwrap_or("?")),
         );
     }
     if earlier > 0 {
@@ -454,6 +454,21 @@ pub(crate) fn render_why(why: &Value, zone: &crate::zone::Zone, all: bool) -> St
         );
     }
     out
+}
+
+/// A decision's kind as the history prints it. The kinds are the gateway's own names, an
+/// interface of `--json`; what a person reads is a plain word for each.
+fn kind_word(kind: &str) -> &str {
+    match kind {
+        "check" => "looked",
+        "called-off" => "called off",
+        "kept-awake" => "kept awake",
+        "held" => "waited",
+        "frozen" => "paused",
+        "maintain" => "maintenance",
+        "refused" => "no sleep",
+        other => other,
+    }
 }
 
 /// How many decisions `status --why` shows without `--all`.
