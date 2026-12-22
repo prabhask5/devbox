@@ -1,6 +1,8 @@
 //! `devbox clean`: what an ended session made goes, its agent records after seven days, and what
 //! sessions share is held under a size limit, oldest first (ARCHITECTURE.md § Sessions).
 
+use std::collections::{BTreeMap, BTreeSet};
+use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -482,6 +484,36 @@ pub fn disk_problem(total: u64, free: u64) -> Option<String> {
             crate::pool::gib(total)
         )
     })
+}
+
+/// [`disk_problem`], with why a limit that is over was not held, when the last cleanup left one
+/// so (a build runs in the repository whose output would go): the same string, with an ending.
+#[must_use]
+pub fn disk_problem_with(
+    system: &dyn System,
+    home: &Path,
+    total: u64,
+    free: u64,
+) -> Option<String> {
+    let mut problem = disk_problem(total, free)?;
+    let report = last_report(system, home).unwrap_or_default();
+    for cap in report["caps"].as_array().into_iter().flatten() {
+        let (Some(used), Some(limit), Some(why)) =
+            (cap["used"].as_u64(), cap["limit"].as_u64(), cap["skipped"].as_str())
+        else {
+            continue;
+        };
+        if used > limit {
+            let _ = write!(
+                problem,
+                "; {} over its limit ({} of {}), not pruned: {why}",
+                cap["name"].as_str().unwrap_or_default(),
+                crate::pool::gib(used),
+                crate::pool::gib(limit)
+            );
+        }
+    }
+    Some(problem)
 }
 
 /// The VM's own disk in one line, the same in the VM's `status` and the host's: used of its size,
@@ -1083,23 +1115,139 @@ fn du_time(system: &dyn System, path: &Path) -> Option<(u64, u64)> {
     Some((parts.next()?.parse().ok()?, parts.next()?.parse().ok()?))
 }
 
-/// The working directories of every process: a repository one of them is in is in use (an
-/// agent, a terminal's shell, a build, a server).
-fn working_dirs(system: &dyn System) -> Vec<PathBuf> {
+/// More programs that write build output, beside [`BUILDERS`]: compilers and linkers as their
+/// drivers start them, Go's own tools, and what builds or serves a Node project.
+const BUILD_TOOLS: &[&str] = &[
+    "cc",
+    "gcc",
+    "g++",
+    "clang",
+    "clang++",
+    "collect2",
+    "ld.lld",
+    "ld.bfd",
+    "ld.gold",
+    "rust-lld",
+    "rustdoc",
+    "compile",
+    "link",
+    "asm",
+    "cgo",
+    "bun",
+    "bunx",
+    "tsc",
+    "vite",
+    "next",
+    "webpack",
+    "rollup",
+    "esbuild",
+    "turbo",
+    "parcel",
+    "astro",
+    "nuxt",
+    "svelte-kit",
+    "eleventy",
+    "wasm-pack",
+    "wasm-bindgen",
+    "trunk",
+];
+/// Programs that run another program's file: what builds is the file, by its name.
+const RUNNERS: &[&str] = &["node", "MainThread", "bun", "deno", "sh", "bash", "dash", "env"];
+
+fn build_tool(name: &str) -> bool {
+    BUILDERS.contains(&name) || BUILD_TOOLS.contains(&name) || name.starts_with("cargo-")
+}
+
+/// The build that runs in each of `outputs`' repositories, in words (`cargo build`), by the
+/// repository. A repository's build output is in use only while something writes it or runs
+/// from it, which is decided from what each process is and never from where it stands: a
+/// shell, an editor, a language server or an agent that waits in a repository held its output
+/// for as long as its terminal stayed open, and the disk filled. A build is
+///
+/// - a build tool ([`BUILDERS`], [`BUILD_TOOLS`]: by its name, or by the file a runner like
+///   Node runs) that stands in the repository or names a path in it (`--manifest-path`, a
+///   compiler's `--out-dir`), and
+/// - a program whose executable is inside the output itself: a build script, a test, something
+///   built there that runs.
+fn builds_running(system: &dyn System, outputs: &[PathBuf]) -> BTreeMap<PathBuf, String> {
     let proc =
         system.env("DEVBOX_PROC").filter(|p| !p.is_empty()).unwrap_or_else(|| "/proc".to_owned());
     let proc = Path::new(&proc);
-    system
-        .read_dir(proc)
-        .unwrap_or_default()
-        .into_iter()
-        .filter(|pid| pid.bytes().all(|b| b.is_ascii_digit()))
-        .filter_map(|pid| system.read_link(&proc.join(pid).join("cwd")).ok())
-        .collect()
+    let repos: BTreeSet<&Path> = outputs.iter().filter_map(|output| output.parent()).collect();
+    let mut found = BTreeMap::new();
+    for pid in system.read_dir(proc).unwrap_or_default() {
+        if pid.is_empty() || !pid.bytes().all(|b| b.is_ascii_digit()) {
+            continue;
+        }
+        let dir = proc.join(&pid);
+        let text = |name: &str| {
+            String::from_utf8_lossy(&system.read(&dir.join(name)).unwrap_or_default()).into_owned()
+        };
+        let cmdline = text("cmdline");
+        let arguments: Vec<&str> = cmdline.split('\0').filter(|a| !a.is_empty()).collect();
+        let file = |path: &str| {
+            let name = path.rsplit('/').next().unwrap_or(path);
+            [".mjs", ".cjs", ".js"]
+                .iter()
+                .find_map(|end| name.strip_suffix(end))
+                .unwrap_or(name)
+                .to_owned()
+        };
+        // Its name as the kernel has it (npm and its like put their arguments there too), as
+        // it was started, and for a runner the file it runs.
+        let comm = text("comm");
+        let mut names: Vec<(String, usize)> =
+            vec![(comm.split_whitespace().next().unwrap_or_default().to_owned(), 0)];
+        if let Some(first) = arguments.first() {
+            names.push((file(first), 0));
+        }
+        if names.iter().any(|(name, _)| RUNNERS.contains(&name.as_str()))
+            && let Some(at) = (1..arguments.len()).find(|at| !arguments[*at].starts_with('-'))
+        {
+            names.push((file(arguments[at]), at));
+        }
+        // Where the tool's own word is among the arguments: after a runner, and its flags.
+        let tool = names.iter().find(|(name, _)| build_tool(name)).map(|(name, _)| {
+            let at = arguments.iter().position(|a| file(a) == *name).unwrap_or(0);
+            (name.clone(), at)
+        });
+        let exe = system.read_link(&dir.join("exe")).ok();
+        let cwd = system.read_link(&dir.join("cwd")).ok();
+        for repo in &repos {
+            if found.contains_key(*repo) {
+                continue;
+            }
+            let from_output = exe.as_deref().is_some_and(|exe| {
+                outputs.iter().any(|o| o.parent() == Some(*repo) && exe.starts_with(o))
+            });
+            let inside = format!("{}/", repo.display());
+            let there = cwd.as_deref().is_some_and(|cwd| cwd.starts_with(repo))
+                || arguments
+                    .iter()
+                    .any(|a| a.contains(&inside) || Path::new(a.trim_end_matches('/')) == *repo);
+            let what = match &tool {
+                Some((name, at)) if there => {
+                    // `cargo build`, `go test`, `pnpm install`: the word after the tool's own.
+                    let word = arguments.get(at + 1).filter(|word| {
+                        word.len() <= 20
+                            && word.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+                            && !word.starts_with('-')
+                    });
+                    word.map_or_else(|| name.clone(), |word| format!("{name} {word}"))
+                }
+                _ if from_output => exe.as_deref().map_or_else(String::new, |exe| {
+                    exe.strip_prefix(repo).unwrap_or(exe).display().to_string()
+                }),
+                _ => continue,
+            };
+            found.insert(repo.to_path_buf(), what);
+        }
+    }
+    found
 }
 
 /// Build output in `~/code`, held under its limit: the output least recently built goes first,
-/// never one of a repository a program runs in, nor a path the owner keeps.
+/// never one of a repository a build runs in ([`builds_running`]), nor a path the owner keeps.
 fn builds_cap(
     system: &dyn System,
     options: &CleanOptions,
@@ -1122,7 +1270,8 @@ fn builds_cap(
     if used <= limit {
         return cap;
     }
-    let in_use = working_dirs(system);
+    let paths: Vec<PathBuf> = found.iter().map(|(path, _, _)| path.clone()).collect();
+    let building = builds_running(system, &paths);
     let keep = super::drift::kept(system, options);
     found.sort_by_key(|(_, _, newest)| *newest);
     let mut left = used;
@@ -1136,9 +1285,10 @@ fn builds_cap(
         if keep.iter().any(|k| path.starts_with(k)) {
             continue;
         }
-        if in_use.iter().any(|cwd| cwd.starts_with(repo)) {
-            if let Some(name) = repo_name.filter(|n| !busy.contains(n)) {
-                busy.push(name);
+        if let Some(what) = building.get(repo) {
+            let held = format!("{what} runs in {}", repo_name.unwrap_or_default());
+            if !busy.contains(&held) {
+                busy.push(held);
             }
             continue;
         }
@@ -1155,7 +1305,7 @@ fn builds_cap(
         }
     }
     if left > limit && !busy.is_empty() {
-        cap.skipped = Some(format!("a program runs in {}", busy.join(", ")));
+        cap.skipped = Some(busy.join("; "));
     }
     cap
 }

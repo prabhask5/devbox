@@ -1673,7 +1673,12 @@ fn busy(
         // from 85% (on 2026-12-14 build output filled it to 100% and nothing said so).
         if let Some((total, free)) = devbox_core::sessions::disk(system) {
             answer["disk"] = serde_json::json!({"total": total, "free": free});
-            problems.extend(devbox_core::sessions::disk_problem(total, free));
+            problems.extend(devbox_core::sessions::disk_problem_with(
+                system,
+                &home(system),
+                total,
+                free,
+            ));
         }
         if !problems.is_empty() {
             answer["problems"] = serde_json::json!(problems);
