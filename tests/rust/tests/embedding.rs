@@ -520,6 +520,21 @@ fn the_users_keys_are_let_in_once_and_keys_are_listed_added_and_removed() {
     let options = setup::ssh::SshOptions::default();
     assert_eq!(json, render::json(&setup::ssh::keys(&system, &options).unwrap()));
 
+    // Five weeks on, the laptop's key was not used: the table says so, with the whole command
+    // that takes it away, and the key is still let in. No key goes by itself.
+    system.set_now(
+        std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_790_000_000 + 36 * 86_400),
+    );
+    let (_, out, _) = ssh(&["keys"]);
+    assert!(
+        out.ends_with(
+            "Not used for 5 weeks: Ada's MacBook Pro. A key stays let in until you take it away: `devbox ssh keys remove 'Ada'\\''s MacBook Pro'`\n"
+        ),
+        "{out}"
+    );
+    assert!(system.text(keys).unwrap().contains("AAAAlaptopFAKEFAKEFAKE"));
+    system.set_now(std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_790_000_000));
+
     // Added without pairing: from a file, under the key's own comment; then renamed.
     system.put("/home/dev/desk.pub", "ssh-ed25519 AAAAdeskFAKEFAKE dev@desk\n");
     let (code, out, _) = ssh(&["keys", "add", "/home/dev/desk.pub"]);

@@ -67,6 +67,9 @@ pub struct SshKeysReport {
     /// The host's time zone, which "last used" is shown in; not in `--json`.
     #[serde(skip)]
     pub zone: crate::zone::Zone,
+    /// When the report was made (Unix time, s), which "not used for" counts from; not in `--json`.
+    #[serde(skip)]
+    pub now: i64,
 }
 
 /// A key that was added or removed.
@@ -400,6 +403,7 @@ pub fn keys(system: &dyn System, options: &SshOptions) -> Result<SshKeysReport, 
         host,
         keys: listed(system, &options.paths, &all),
         zone: crate::zone::Zone::load(system),
+        now: unix_now(system),
     })
 }
 
@@ -418,6 +422,7 @@ pub(crate) fn host_keys(
         host,
         keys: host_keys_listed(system, &options.paths),
         zone: crate::zone::Zone::load(system),
+        now: unix_now(system),
     })
 }
 
@@ -988,7 +993,29 @@ pub(crate) fn render_keys(report: &SshKeysReport) -> String {
         );
     }
     out.push_str("REACHES: devbox is the VM, server this server's own shell (host@).\n");
+    // A key that was not used for weeks is said, and stays: nothing removes a key but its user.
+    for key in &report.keys {
+        let weeks = key.last_used.map_or(0, |at| (report.now - at / 1000) / (7 * 86_400));
+        if weeks >= UNUSED_WEEKS {
+            let _ = writeln!(
+                out,
+                "Not used for {weeks} weeks: {}. A key stays let in until you take it away: `devbox ssh keys remove {}`",
+                key.name,
+                super::quoted(&key.name)
+            );
+        }
+    }
     out
+}
+
+/// From how many weeks without a login the keys' table says that a key was not used.
+const UNUSED_WEEKS: i64 = 3;
+
+fn unix_now(system: &dyn System) -> i64 {
+    system
+        .now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| i64::try_from(d.as_secs()).unwrap_or(i64::MAX))
 }
 
 /// What was done to a key, in a sentence.
