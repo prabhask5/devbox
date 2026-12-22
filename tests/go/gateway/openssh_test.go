@@ -13,6 +13,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/prabhask5/devbox/tests/go/repo"
 )
 
 // openssh is a computer with the real OpenSSH client and nothing else: `ssh devbox` goes
@@ -305,5 +307,54 @@ func TestOpenSSHIsShownTheWakeOfASleepingDevbox(t *testing.T) {
 	// One sleep, and one wake: the terminal's, which the held command shared.
 	if got := kinds(h.incus.StateChanges()); len(got) != 2 || got[len(got)-1] != "start stateful=true" {
 		t.Errorf("state changes: %v", got)
+	}
+}
+
+// ARCHITECTURE.md § The gateway's SSH server: the login test of the blocks a computer pastes
+// (`devbox pair`'s and `devbox ssh connect`'s: crates/devbox-core/src/setup/login.sh), run with
+// the real client. A login without a terminal to a sleeping devbox is held without a byte, so
+// the test logs in on a terminal: awake, it logs in; asleep, it ends at once on the gateway's
+// word that the devbox sleeps, and wakes nothing; a key that is not let in fails with ssh's words.
+func TestTheBlocksLoginTestNeverWaitsOnASleepingDevbox(t *testing.T) {
+	h := start(t)
+	o := newOpenSSH(t, h)
+	login, err := os.ReadFile(filepath.Join(repo.Root(t), "crates/devbox-core/src/setup/login.sh"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	script := "set -e\nssh() { command ssh -F '" + o.config + "' \"$@\"; }\n" + string(login) +
+		"if devbox_login \"$1\"; then echo \"in, asleep: $devbox_asleep\"; else echo \"out: $said\"; fi\n"
+	try := func(alias string) (string, time.Duration) {
+		began := time.Now()
+		cmd := exec.Command("sh", "-c", script, "sh", alias)
+		cmd.Env = append(os.Environ(), "SSH_AUTH_SOCK=")
+		out, _ := cmd.CombinedOutput()
+		return string(out), time.Since(began)
+	}
+	if said, _ := try("devbox"); said != "in, asleep: \n" {
+		t.Errorf("awake: %q", said)
+	}
+
+	<-h.gw.Sleep("test", false)
+	eventually(t, "the VM to be asleep", func() bool { status, _ := h.incus.Instance("devbox"); return status == "Stopped" })
+	changes := len(h.incus.StateChanges())
+	said, took := try("devbox")
+	if said != "in, asleep: 1\n" || took > 10*time.Second {
+		t.Errorf("asleep: %q after %s", said, took)
+	}
+	never(t, "the login test to wake the devbox", func() bool { return len(h.incus.StateChanges()) != changes })
+
+	// Another key, which the gateway does not let in.
+	other := filepath.Join(o.dir, "other")
+	if out, err := exec.Command("ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", other).CombinedOutput(); err != nil {
+		t.Fatalf("ssh-keygen: %v\n%s", err, out)
+	}
+	config, _ := os.ReadFile(o.config)
+	stranger := strings.ReplaceAll(strings.ReplaceAll(string(config), "Host devbox\n", "Host stranger\n"), filepath.Join(o.dir, "id_ed25519"), other)
+	if err := os.WriteFile(o.config, append(config, []byte(stranger)...), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if said, took := try("stranger"); !strings.HasPrefix(said, "out: ") || !strings.Contains(said, "Permission denied") || took > 10*time.Second {
+		t.Errorf("a key that is not let in: %q after %s", said, took)
 	}
 }

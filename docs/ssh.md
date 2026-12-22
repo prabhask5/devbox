@@ -55,7 +55,7 @@ it needs only `sh` and OpenSSH. It:
 
   `Match all` closes the block, so the lines that were at the top of your file still apply to every
   host;
-- runs `ssh devbox true` and says `ok`, or why not.
+- logs in once with `ssh devbox` and says `ok`, or why not. A sleeping devbox is not woken and not waited for: ``ok. The devbox is asleep: `ssh devbox` wakes it.``
 
 Pasting it again changes nothing. The port is 22, the one your router forwards to the gateway;
 `--port 443` for a router that forwards another. `--name` makes another block, for another alias.

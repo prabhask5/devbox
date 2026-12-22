@@ -421,12 +421,13 @@ pub fn computer_block(url: &str, entries: &[Entry], host_key: &str) -> String {
     // The host the link is on, as the block names it when something else answers for it.
     let code = url.split("://").nth(1).unwrap_or(url).split('/').next().unwrap_or_default();
     let aliases = entries.iter().map(|entry| entry.alias.as_str()).collect::<Vec<_>>().join(" ");
-    let mut tries = String::new();
+    // The login test, then one login with each entry: which one the gateway said sleeps.
+    let mut tries = format!("{}asleep=\n", super::ssh::LOGIN);
     let mut rex = String::new();
     for entry in entries {
         let _ = writeln!(
             tries,
-            "n=0; until ssh -o BatchMode=yes {alias} true </dev/null 2>/dev/null; do n=$((n+1)); if [ $n -ge 10 ]; then if ! ssh-add -L 2>/dev/null | grep -qF \"$key\" && [ ! -f \"${{id%.pub}}\" ]; then echo 'ssh {alias} does not log in: the agent has no key for this. Put it back in the agent, then paste this block again.' >&2; else echo 'ssh {alias} does not log in yet: on the server, `devbox pair` says why.' >&2; fi; break; fi; sleep 2; done",
+            "n=0; until devbox_login {alias}; do n=$((n+1)); if [ $n -ge 10 ]; then if ! ssh-add -L 2>/dev/null | grep -qF \"$key\" && [ ! -f \"${{id%.pub}}\" ]; then echo 'ssh {alias} does not log in: the agent has no key for this. Put it back in the agent, then paste this block again.' >&2; else echo 'ssh {alias} does not log in yet: on the server, `devbox pair` says why.' >&2; fi; break; fi; sleep 2; done; if [ -n \"$devbox_asleep\" ]; then asleep='{alias}'; fi",
             alias = entry.alias,
         );
         let _ = writeln!(
@@ -496,7 +497,7 @@ pub fn computer_block(url: &str, entries: &[Entry], host_key: &str) -> String {
          done\n\
          rm -f ~/.ssh/config.devbox-was\n\
          {tries}\
-         echo 'Done. In Rex on this computer (SSH agent: System), add a server for each:'\n\
+         if [ -n \"$asleep\" ]; then printf '%s\\n' \"Done. The devbox is asleep: \\`ssh $asleep\\` wakes it.\" 'In Rex on this computer (SSH agent: System), add a server for each:'; else echo 'Done. In Rex on this computer (SSH agent: System), add a server for each:'; fi\n\
          {rex}\
          DEVBOX\n",
     )
