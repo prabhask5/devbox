@@ -171,7 +171,7 @@ impl CleanReport {
         if self.off {
             out.push_str("cleanup is switched off (devbox up --cleanup on)\n");
         }
-        let verb = if self.dry_run { "would prune" } else { "pruned" };
+        let verb = if self.dry_run { "would remove" } else { "removed" };
         for session in &self.sessions {
             let short = &session.id[..8.min(session.id.len())];
             let place = if session.checkout.is_empty() {
@@ -239,7 +239,7 @@ impl CleanReport {
                 let _ = writeln!(
                     out,
                     "  {} {}{size}: the next build makes it again",
-                    if self.dry_run { "would prune" } else { "pruned" },
+                    if self.dry_run { "would remove" } else { "removed" },
                     item.name
                 );
             }
