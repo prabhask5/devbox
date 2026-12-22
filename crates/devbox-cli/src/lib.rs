@@ -516,7 +516,7 @@ struct UpArgs {
     /// Idle time before the VM sleeps [default: 5m]
     #[arg(long, value_name = "DURATION")]
     idle: Option<String>,
-    /// Agents not to install (claude, codex, opencode)
+    /// Agents not to install (claude, codex, opencode; `none` installs all three again)
     #[arg(long, value_name = "AGENTS", value_delimiter = ',')]
     no_agents: Vec<String>,
     /// How the hosts are routed to the gateway [default: traefik-file]

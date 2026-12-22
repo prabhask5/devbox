@@ -262,7 +262,7 @@ fn up_sums_up_what_it_changed_and_devbox_log_keeps_it() {
     let (code, log, _) = devbox(&system, &["log", "system user"]);
     assert_eq!(code, ExitCode::SUCCESS);
     assert!(
-        log.contains(" devbox up changed create the system user devbox-gateway, which the gateway runs as (This server)\n  not there → made\n  because the gateway runs as a user of its own, with its own keys\n  undo: `devbox down`, which takes away what `devbox up` set up on this host, this with it\n"),
+        log.contains(" devbox up changed create the system user devbox-gateway, which the gateway runs as (This server)\n  not there → made\n  because the gateway runs as a user of its own, with its own keys\n  undo: `devbox down`, which takes away what `devbox up` set up on this server, this with it\n"),
         "{log}"
     );
     assert!(!log.contains("create devbox:"), "only what says the word: {log}");
@@ -294,6 +294,100 @@ fn up_sums_up_what_it_changed_and_devbox_log_keeps_it() {
         .unwrap_or_else(|| panic!("{out}"));
     assert_eq!(gateway.change.transition(), "sleep.idle = \"5m\" → sleep.idle = \"20m\"");
     every_change_is_whole(&all);
+}
+
+/// A run that changes one setting gives that setting's own undo: no change of it is undone by
+/// taking the whole devbox down.
+#[test]
+fn a_change_to_one_setting_has_its_own_undo_and_never_down() {
+    let path = std::path::Path::new("/var/lib/devbox/changes.jsonl");
+    for setting in [
+        &["--idle", "20m"][..],
+        &["--ssh-port", "2200"],
+        &["--cleanup", "off"],
+        &["--metrics-key", devbox_tests::hosts::HUB_KEY],
+        &["--ntfy-url", "https://ntfy.example.com", "--ntfy-topic", "FAKEtopic"],
+        &["--no-agents", "codex"],
+    ] {
+        let system = dokploy();
+        let mut args = vec!["up"];
+        args.extend(FRESH);
+        args.push("--yes");
+        let (code, out, _) = devbox(&system, &args);
+        assert_eq!(code, ExitCode::SUCCESS, "{out}");
+        let before = devbox_core::kept::read(&system, path).len();
+        let config = system.text("/etc/devbox/devbox.toml");
+        args.extend(setting);
+        let (code, out, err) = devbox(&system, &args);
+        assert_eq!(code, ExitCode::SUCCESS, "{setting:?}: {out}{err}");
+        let kept = devbox_core::kept::read(&system, path);
+        let made = &kept[before..];
+        assert!(!made.is_empty(), "{setting:?} changed nothing: {out}");
+        for kept in made {
+            let undo = kept.change.undo.as_deref().unwrap_or_default();
+            assert!(!undo.contains(" down`"), "{setting:?}: {:?}", kept.change);
+        }
+        every_change_is_whole(made);
+        // The undo of the settings file's change is that one setting's, and running it puts
+        // the file back as it was.
+        let file = made
+            .iter()
+            .find(|kept| kept.change.what.starts_with("replace /etc/devbox/"))
+            .unwrap_or_else(|| panic!("{setting:?}: {made:?}"));
+        let undo = file.change.undo.clone().unwrap_or_default();
+        let command = undo.strip_prefix("`devbox ").and_then(|rest| rest.split_once('`'));
+        let Some((command, rest)) = command else { panic!("{setting:?}: {undo}") };
+        if rest.is_empty() {
+            let words = shell_words(command);
+            let mut back: Vec<&str> = words.iter().map(String::as_str).collect();
+            back.push("--yes");
+            let (code, out, err) = devbox(&system, &back);
+            assert_eq!(code, ExitCode::SUCCESS, "{undo}: {out}{err}");
+            assert_eq!(system.text("/etc/devbox/devbox.toml"), config, "{setting:?}, after {undo}");
+        }
+    }
+}
+
+/// The question that asks to apply a plan names `down` as its undo only at a first setup; a
+/// later run's names each change's own.
+#[test]
+fn the_plans_undo_is_down_only_at_a_first_setup() {
+    use devbox_core::commands::{self, Front, NoExtras, UpFlags};
+    use devbox_core::setup::UpOptions;
+    let system = dokploy();
+    let apply = |options: UpOptions| {
+        let asked = std::cell::RefCell::new(Vec::new());
+        let ask = |question: &str, _: bool| {
+            asked.borrow_mut().push(question.to_owned());
+            Some(if question.ends_with("Apply? [y/N] ") { "n" } else { "" }.to_owned())
+        };
+        let front = Front {
+            system: &system,
+            program: "devbox",
+            terminal: &devbox_core::talk::Answers::new(&ask),
+        };
+        let _ = commands::up(&front, options, &UpFlags::default(), &mut NoExtras, &mut Vec::new());
+        let asked = asked.borrow();
+        let apply = asked.iter().find(|q| q.ends_with("Apply? [y/N] ")).expect("asked to apply");
+        apply.split_whitespace().collect::<Vec<_>>().join(" ")
+    };
+    let domain = || UpOptions { domain: Some("example.com".to_owned()), ..UpOptions::default() };
+    let first = apply(domain());
+    assert!(
+        first.contains("Undo: `devbox down` takes away what devbox added; nothing of yours goes."),
+        "{first}"
+    );
+    let mut args = vec!["up"];
+    args.extend(FRESH);
+    args.push("--yes");
+    let (code, out, _) = devbox(&system, &args);
+    assert_eq!(code, ExitCode::SUCCESS, "{out}");
+    let later = apply(UpOptions { idle: Some("20m".to_owned()), ..domain() });
+    assert!(
+        later.contains("Undo: each change says its own as it is made: `devbox up --idle 5m`."),
+        "{later}"
+    );
+    assert!(!later.contains("devbox down"), "{later}");
 }
 
 /// `devbox log` lists newest first, as `moi log` does, and every entry names

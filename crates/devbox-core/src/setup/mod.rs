@@ -318,7 +318,7 @@ pub(crate) fn counts(action: &Action) -> bool {
 
 /// The change an action of `step` made, from the plan's line that said it: `+` made something,
 /// `~` changed it, `-` took it away.
-fn change_of(step: &Step, action: &Action, said: &str, program: &str) -> talk::Change {
+fn change_of(step: &Step, action: &Action, said: &str, program: &str, first: bool) -> talk::Change {
     let place = match action {
         Action::VmNtfy(_)
         | Action::VmZone(_)
@@ -368,48 +368,73 @@ fn change_of(step: &Step, action: &Action, said: &str, program: &str) -> talk::C
     } else {
         after
     };
-    let undo = undo_of(step.title, sign, action, &before, program);
+    // A change with no before of its own in a step that rewrote a settings file goes back
+    // with the flags that set that file's old values again.
+    let settings = step.detail.iter().find(|(line, _, _)| line.starts_with("~ replace "));
+    let undo = undo_of(
+        (step.title, sign),
+        action,
+        (&before, &after),
+        settings.map(|(_, before, _)| before.as_str()),
+        program,
+        first,
+    );
     change.before(before).after(after).undo(undo)
 }
 
 /// How to undo a change of `up`'s: one whole command as the user types it (`moi devbox …` when
 /// a program embeds devbox), or "none" and why: never a bare `devbox`, and never anything that is
-/// not a command.
-fn undo_of(title: &str, sign: &str, action: &Action, before: &str, program: &str) -> String {
-    let down = format!(
-        "`{program} down`, which takes away what `{program} up` set up on this host, this with it"
-    );
+/// not a command. A change says its own way back, the flag that sets the old value again; only
+/// what a first setup made is undone by `down`, which takes all of it away.
+fn undo_of(
+    (title, sign): (&str, &str),
+    action: &Action,
+    (before, after): (&str, &str),
+    settings: Option<&str>,
+    program: &str,
+    first: bool,
+) -> String {
+    let up = |flags: &str| format!("`{program} up {flags}`");
     match (sign, title) {
-        // The cleanup setting, in the VM and in the host's config: the flag that set it, with
-        // what it was.
-        ("~", _) if matches!(action, Action::Cleanup { .. }) => {
-            format!("`{program} up --cleanup {before}`")
-        }
-        ("~", "Host config") if before == "provision.cleanup not set" => {
-            format!("`{program} up --cleanup on`")
-        }
-        ("~", "Host config") if before == "provision.cleanup = false" => {
-            format!("`{program} up --cleanup off`")
-        }
+        // The cleanup setting, in the devbox and in the server's config: the flag that set it,
+        // with what it was.
+        ("~", _) if matches!(action, Action::Cleanup { .. }) => up(&format!("--cleanup {before}")),
+        ("~", "Host config") if before == "provision.cleanup not set" => up("--cleanup on"),
+        ("~", "Host config") if before == "provision.cleanup = false" => up("--cleanup off"),
         ("~", _) if matches!(action, Action::VmZone(_)) => format!(
-            "none: the VM follows the host's zone; it changes with the host's at the next `{program} up`"
+            "none: the devbox follows the server's zone; it changes with the server's at the next `{program} up`"
         ),
-        (_, "Release") | ("~", "Provision the VM") => match action {
+        (_, "Release") => match action {
             Action::Release(_) if before.starts_with('v') => {
                 format!("`{program} update --release {before}`")
             }
-            _ => "none: the VM gets the release this host has".to_owned(),
+            _ => "none: the devbox gets the release this server has".to_owned(),
         },
-        ("~", "Host config") => format!(
-            "none: the file is what this run's settings say; `{program} up` with the setting you want back ({before}) writes it again"
-        ),
+        // A settings file: the flags that set what it had.
+        ("~", _) if matches!(action, Action::Write { .. }) => flags_back(before, program)
+            .unwrap_or_else(|| {
+                "none: no setting of yours changed; the file follows from the others".to_owned()
+            }),
+        // What the devbox has installed: the agents it had.
+        (_, "Provision the VM") if matches!(action, Action::Provision(_)) && !first => {
+            let had = |text: &str| -> Vec<&str> {
+                crate::agents::programs().into_iter().filter(|agent| text.contains(agent)).collect()
+            };
+            if had(before) == had(after) {
+                "none: the devbox has what the server's settings say, installed again".to_owned()
+            } else {
+                up(&agents_flag(&had(before)))
+            }
+        }
+        ("~", "Provision the VM") => "none: the devbox gets the release this server has".to_owned(),
         ("~", "Incus instance") => {
-            "none: the VM needs these settings to sleep and to be reached at one address".to_owned()
+            "none: the devbox's VM needs these settings to sleep and to be reached at one address"
+                .to_owned()
         }
         ("~", "Gateway") => {
             "none: the gateway's unit and the files it owns are what it runs with".to_owned()
         }
-        ("-", "Host shell") => format!("`{program} up --host-shell`"),
+        ("-", "Host shell") => up("--host-shell"),
         ("-", "Metrics") => {
             "none: the metrics agent comes back when a hub's key is given again".to_owned()
         }
@@ -419,8 +444,119 @@ fn undo_of(title: &str, sign: &str, action: &Action, before: &str, program: &str
         }
         ("-", _) => format!("`{program} up` makes it again when its settings ask for it"),
         ("~", _) => "none: it is what this run's settings say".to_owned(),
-        _ => down,
+        // What a first setup made goes with everything else it made.
+        _ if first => format!(
+            "`{program} down`, which takes away what `{program} up` set up on this server, this with it"
+        ),
+        // Made by a later run: the flag that turns it off again, or the settings it follows.
+        _ => match action {
+            Action::Metrics(Some(_)) => up("--no-metrics"),
+            Action::HostKeys(_) | Action::HostAuthorize(_) | Action::HostRex { on: true, .. } => {
+                up("--no-host-shell")
+            }
+            _ if title == "Host shell" => up("--no-host-shell"),
+            _ => settings.and_then(|before| flags_back(before, program)).unwrap_or_else(|| {
+                format!(
+                    "none: devbox needs it for what is set up; `{program} up` keeps it as its settings say"
+                )
+            }),
+        },
     }
+}
+
+/// `--no-agents` for a devbox that had these agents: the others, or `none` when it had all.
+fn agents_flag(had: &[&str]) -> String {
+    let left_out: Vec<&str> =
+        crate::agents::programs().into_iter().filter(|agent| !had.contains(agent)).collect();
+    if left_out.is_empty() {
+        "--no-agents none".to_owned()
+    } else {
+        format!("--no-agents {}", left_out.join(","))
+    }
+}
+
+/// The command that sets a settings file's old values again, from what [`steps::differences`]
+/// said they were (`sleep.idle = "5m", metrics.key not set`): `up` with the flag of each. A
+/// value that is not shown is named by its flag after the command. `None` when no changed
+/// setting has a flag (it follows from others).
+fn flags_back(before: &str, program: &str) -> Option<String> {
+    let (mut flags, mut hidden): (Vec<String>, Vec<&str>) = (Vec::new(), Vec::new());
+    let mut add = |flag: String| {
+        if !flags.contains(&flag) {
+            flags.push(flag);
+        }
+    };
+    for part in before.split(", ") {
+        if let Some(key) = part.strip_suffix(" (not shown)") {
+            match key {
+                "url" => hidden.push("--ntfy-url"),
+                "monitor.updates_url" => hidden.push("--kuma-updates-url"),
+                _ => {}
+            }
+            continue;
+        }
+        if let Some(key) = part.strip_suffix(" not set") {
+            match key {
+                "metrics.key" => add("--no-metrics".to_owned()),
+                "host_shell.user" | "host_shell.host_key" => add("--no-host-shell".to_owned()),
+                _ => {}
+            }
+            continue;
+        }
+        let Some((key, value)) = part.split_once(" = ") else { continue };
+        let text = value.trim_matches('"');
+        let port = text.rsplit_once(':').map_or(text, |(_, port)| port);
+        let flag = match key {
+            "domain" => format!("--domain {}", word(text)),
+            "instance" => format!("--instance {}", word(text)),
+            "hosts.code" => format!("--code-host {}", word(text)),
+            "hosts.ssh" => format!("--ssh-host {}", word(text)),
+            "sleep.idle" => format!("--idle {}", word(text)),
+            "gateway.ssh_listen" | "ssh.listen" => format!("--ssh-port {port}"),
+            "gateway.listen" | "http.listen" => format!("--http-port {port}"),
+            "provision.cpu" => format!("--cpu {text}"),
+            "provision.memory" => format!("--memory {}", word(text)),
+            "provision.disk" => format!("--disk {}", word(text)),
+            "provision.dotfiles" => format!("--dotfiles {}", word(text)),
+            "provision.agents" => {
+                let had: Vec<&str> = crate::agents::programs()
+                    .into_iter()
+                    .filter(|agent| value.contains(&format!("\"{agent}\"")))
+                    .collect();
+                agents_flag(&had)
+            }
+            "routing.provider" => format!("--routing {text}"),
+            "routing.file" => format!("--traefik-file {}", word(text)),
+            "routing.network" => format!("--traefik-network {}", word(text)),
+            "firewall.manager" if ["ufw", "nftables", "moi", "none"].contains(&text) => {
+                format!("--firewall {text}")
+            }
+            "metrics.key" => format!("--metrics-key {}", word(text)),
+            "host_shell.user" => format!("--host-shell --host-user {}", word(text)),
+            "topic" => format!("--ntfy-topic {}", word(text)),
+            _ => continue,
+        };
+        add(flag);
+    }
+    if flags.is_empty() && hidden.is_empty() {
+        return None;
+    }
+    let also = match hidden.as_slice() {
+        [] => String::new(),
+        named => format!(
+            ", with {} and the value it had, which is not shown here",
+            named.iter().map(|flag| format!("`{flag}`")).collect::<Vec<_>>().join(" and ")
+        ),
+    };
+    let flags = if flags.is_empty() { String::new() } else { format!(" {}", flags.join(" ")) };
+    Some(format!("`{program} up{flags}`{also}"))
+}
+
+/// `value` as one word of a command: as it is when a shell takes it as one, else quoted.
+fn word(value: &str) -> String {
+    let plain = !value.is_empty()
+        && value.chars().all(|c| c.is_ascii_alphanumeric() || "._-/:@,+=".contains(c));
+    if plain { value.to_owned() } else { quoted(value) }
 }
 
 /// `<thing>: <before> → <after> (<why>)` in a plan's line: the before and the after.
@@ -670,6 +806,9 @@ pub struct Plan {
     /// Whether the VM has a GitHub token to clone and sync the user's repositories with.
     #[serde(skip)]
     pub(crate) repo_sync: bool,
+    /// Whether this is the first setup: the host had no valid `devbox.toml` when it was planned.
+    #[serde(skip)]
+    pub(crate) first: bool,
 }
 
 impl Plan {
@@ -688,6 +827,28 @@ impl Plan {
                 said.split_once(" (").map_or(said, |(what, _)| what).to_owned()
             })
             .collect()
+    }
+
+    /// The way back of each change of the plan, once each, in the order the changes are made:
+    /// the commands only, for "Undo:" of the question that asks to apply it.
+    #[must_use]
+    pub(crate) fn undos(&self, program: &str) -> Vec<String> {
+        let mut undos: Vec<String> = Vec::new();
+        for step in &self.steps {
+            for (action, said) in step.actions.iter().zip(step.said.iter()) {
+                if !counts(action) {
+                    continue;
+                }
+                let change = change_of(step, action, said, program, self.first);
+                let Some(undo) = change.undo.filter(|undo| undo.starts_with('`')) else {
+                    continue;
+                };
+                if !undos.contains(&undo) {
+                    undos.push(undo);
+                }
+            }
+        }
+        undos
     }
 
     /// How many things the plan changes. Checking that everything works is not a change.
@@ -994,6 +1155,7 @@ fn apply(
                     action,
                     step.said.get(n).map_or(step.title, String::as_str),
                     program,
+                    plan.first,
                 ));
             }
             // nothing after a failed check runs

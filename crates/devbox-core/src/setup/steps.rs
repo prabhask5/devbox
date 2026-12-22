@@ -473,9 +473,11 @@ fn built(c: &Context, host: &Host, user: &str, provision: &mut Value) -> Result<
         .options
         .no_agents
         .iter()
-        .find(|agent| !crate::agents::programs().contains(&agent.as_str()))
+        .find(|agent| *agent != "none" && !crate::agents::programs().contains(&agent.as_str()))
     {
-        return fail(format!("--no-agents {unknown}: the agents are claude, codex and opencode."));
+        return fail(format!(
+            "--no-agents {unknown}: the agents are claude, codex and opencode, and `none` leaves none out."
+        ));
     }
     if !c.options.no_agents.is_empty() {
         let kept: Vec<&str> = crate::agents::programs()
@@ -2019,7 +2021,8 @@ pub(crate) fn plan(c: &Context) -> Result<Plan, SetupError> {
     for (number, step) in (1..).zip(steps.iter_mut()) {
         step.number = number;
     }
-    Ok(Plan { steps, needs_wake_password, desired, repo_sync })
+    let first = host.existing.is_none();
+    Ok(Plan { steps, needs_wake_password, desired, repo_sync, first })
 }
 
 #[cfg(test)]
