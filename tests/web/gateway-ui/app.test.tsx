@@ -102,8 +102,8 @@ test("syncing: repo progress, the current repo and Open now", () => {
 
 test("syncing: a repository whose result is in is drawn once, not also as the one running", () => {
   const { boot, status, now } = fixture("syncing-results");
-  const sync = status.wake?.sync;
-  if (!sync) throw new Error("the fixture has no sync");
+  const sync = status?.wake?.sync;
+  if (!status || !sync) throw new Error("the fixture has no sync");
   const done = { ...sync, current: sync.results[1]?.name };
   render(
     <App
