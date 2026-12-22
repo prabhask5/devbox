@@ -42,7 +42,9 @@ Only three things keep it awake: **an agent at work**, **a program running in a 
 
 - what you type in the editor, logged in to the gateway (the wake password) or to the editor (code-server's own password): page loads you make, and what you send over its socket above `sleep.activity_bytes_per_min` (4096) a minute. Only messages of more than 32 bytes count toward it: the editor's own keep-alives and acknowledgements (13 bytes each, however many) never do, and neither does a tab opening its socket again. Without the wake password, a request counts once code-server has answered it as it answers you: not with its login page, `401` or an error. Its login page, static files and health, which it serves to anybody, never count;
 - an SSH terminal (`ssh devbox`) with your input;
+- typing in a terminal of the VM. At a shell's prompt one key counts. In a terminal with a program in front (an agent, an editor, a pager), and in the editor's own terminals, the second key counts: a single input there may be the terminal answering its program by itself (that its window lost the focus, say), which is never typing;
 - a port or a socket of the VM that you forward over SSH (`ssh -L`) and use, such as a dev server opened in your browser: its traffic above `sleep.activity_bytes_per_min` a minute;
+  - The Rex app on a computer reaches the VM through a forward of its own (to Rex's socket in the VM), and talks over it by itself all day. That forward never counts by its bytes: of Rex, what counts is what you type in its terminals and what runs in them (below);
 - a wake: `/__devbox/wake`, signing in at `/login`, a key pressed to wake it.
 - **what runs in the VM**: every 15 seconds the gateway asks `devbox busy`.
   - In a Rex terminal, everything you or an agent started counts for as long as it runs: in front, in the background, or detached from the terminal.
