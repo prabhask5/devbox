@@ -361,7 +361,7 @@ pub fn dokploy() -> FakeSystem {
     system
 }
 
-/// A VM somebody made by hand, as the host's owner had one before devbox: running, started with
+/// A VM somebody made by hand, as there was one on the host before devbox: running, started with
 /// the host, at the address devbox would give its own.
 pub fn hand_made() -> FakeInstance {
     FakeInstance::stopped()

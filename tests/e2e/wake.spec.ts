@@ -200,7 +200,7 @@ test("the awake page and the service worker never restart the countdown", async 
   }
 });
 
-// 5AQ of QA pass 5: a minute before an idle sleep (here ten seconds), the editor's page gets a bar
+// A minute before an idle sleep (here ten seconds), the editor's page gets a bar
 // with the warning and its seconds; a key on the page keeps the devbox awake, and the bar says so.
 test("the editor's page warns of an idle sleep, and a key on it keeps the devbox awake", async ({
   page,

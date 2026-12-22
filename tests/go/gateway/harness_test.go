@@ -73,7 +73,7 @@ type fakeVM struct {
 	codeHandler http.Handler
 }
 
-// People read the gateway's times in the host's zone, never UTC (QA pass 4, sweep 1): the tests
+// People read the gateway's times in the host's zone, never UTC: the tests
 // run in a zone of their own, so that a time printed in UTC shows.
 func init() { time.Local = time.FixedZone("EST", -5*60*60) }
 
@@ -565,7 +565,7 @@ func sshDefaults(extra string) string {
 }
 
 // sleepDefaults is the [sleep] table of a test's config, unless the test writes its own: the
-// times the tests were written for (the defaults are 5m and 10m since 0.9.12).
+// times the tests were written for (the defaults are 5m and 10m).
 func sleepDefaults(extra string) string {
 	if strings.Contains(extra, "[sleep]") {
 		return ""

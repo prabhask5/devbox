@@ -100,8 +100,8 @@ type loginAttempt struct {
 }
 
 // Unsigned is a key the gateway accepted from a device that then never signed with it: its SSH
-// agent offered the public half without the private one (5AO of QA pass 5: after the Mac
-// restarted, macOS's agent had forgotten the key, and nothing in the log said so).
+// agent offered the public half without the private one, as macOS's agent does after a restart
+// until the key is loaded again.
 type Unsigned struct {
 	Name        string `json:"name"` // the device it was paired under
 	Fingerprint string `json:"fingerprint"`
@@ -296,7 +296,7 @@ func (s *sshServer) notLoggedIn(ctx context.Context, source string, tried *login
 		return
 	case tried.accepted:
 		// A device offered a key that may log in and never signed with it: its agent has the
-		// public half only. Nothing was guessed; said once for the connection (5AO).
+		// public half only. Nothing was guessed; said once for the connection.
 		s.guard.left(source, now)
 		name := s.keys.name(tried.key)
 		if tried.toHost {
@@ -324,8 +324,7 @@ func (s *sshServer) notLoggedIn(ctx context.Context, source string, tried *login
 	}
 	if !tried.offered && !tried.asking && tried.asked == "" && s.houseNow(ctx, source) {
 		// A connection from the house that only read the banner: a check, such as doctor's own
-		// probe of port 22 through the router. Not a stranger, and not a failed login (QA pass
-		// 3 counted them: 112 → 123).
+		// probe of port 22 through the router. Not a stranger, and not a failed login.
 		s.guard.left(source, now)
 		s.g.log.Info("ssh: the house read the banner and left (a check)", "from", source)
 		return
@@ -556,7 +555,7 @@ func (s *sshSession) held(ctx context.Context) error {
 	s.g.mu.Unlock()
 	var pressed chan struct{}
 	if first != nil && first.hasPty() {
-		// Someone at a terminal, before the save: the sleep is called off at once (5AQ).
+		// Someone at a terminal, before the save: the sleep is called off at once.
 		s.g.mu.Lock()
 		calledOff := s.g.callOff("`ssh devbox` from " + s.who())
 		left := s.g.saveLeft()
@@ -887,9 +886,9 @@ func (s *sshSession) view(started time.Time, sshSince *time.Time, answers bool) 
 	case timing == nil:
 		view.VM = bootPhase{State: phaseActive, Elapsed: now.Sub(requested), ETA: estimate}
 	case timing.End == nil && answers:
-		// Its SSH answers before the start phase ends, which sets the VM's clock over that SSH
-		// (5AG): the VM is up. The screen ends with its Ready line before the session is the VM's
-		// (5AT of QA pass 5: the login banner ran into a VM line still drawn as under way).
+		// Its SSH answers before the start phase ends, which sets the VM's clock over that SSH:
+		// the VM is up. The screen ends with its Ready line before the session is the VM's, so
+		// that the login banner never runs into a VM line still drawn as under way.
 		view.VM = bootPhase{State: phaseDone, Elapsed: now.Sub(time.UnixMilli(int64(timing.Start)))}
 		view.Waited = max(0, time.UnixMilli(int64(timing.Start)).Sub(requested))
 		if sshSince.IsZero() {
@@ -918,7 +917,7 @@ func (s *sshSession) view(started time.Time, sshSince *time.Time, answers bool) 
 		if answers {
 			s.g.sshAnswered(wake.ID, elapsed)
 			view.SSH = bootPhase{State: phaseDone, Elapsed: elapsed}
-			// One clock from the request (4AG of QA pass 4): its parts add up to it.
+			// One clock from the request: its parts add up to it.
 			view.Ready, view.Total = true, now.Sub(requested)
 		}
 	} else if wake.Error != nil {

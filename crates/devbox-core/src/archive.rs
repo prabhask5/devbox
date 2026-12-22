@@ -3,10 +3,10 @@
 //! devbox never deletes work without asking: a repository GitHub no longer has goes to
 //! `~/archive`, a branch GitHub deleted to a bundle there, what `~/dotfiles` had that GitHub
 //! did not to `dotfiles-kept/`; on the host, the release before is kept to go back to (devbox
-//! takes no snapshots of the VM: QA pass 5, 5K). That grows. `devbox archive` lists it, each
-//! with its date, its size and the undo that needs it; `devbox archive clean` removes it for
-//! good, once the word `delete` is typed, and says every undo that stops working (4N of QA pass
-//! 4, the user's decision of 2026-12-15). `moi devbox archive` runs the host's.
+//! takes no snapshots of the VM). That grows. `devbox archive` lists it, each with its date,
+//! its size and the undo that needs it; `devbox archive clean` removes it for good, once the
+//! word `delete` is typed, and says every undo that stops working. `moi devbox archive` runs
+//! the host's.
 //!
 //! Only what devbox made is here: an instance set aside by `up` is someone else's, and is never
 //! listed or removed.

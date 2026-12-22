@@ -16,7 +16,7 @@ import (
 	"golang.org/x/crypto/ssh"
 )
 
-// What the gateway runs in the VM, over its own SSH connection as the user's user. Each
+// What the gateway runs in the VM, over its own SSH connection as the VM user. Each
 // command's output is held to the fixtures in tests/fixtures/contracts, which the Rust tests
 // hold `devbox` to.
 const (
@@ -31,7 +31,7 @@ const (
 	vmNudge  = vmDevbox + " nudge --wait "
 	vmAnswer = vmDevbox + " nudge --answer"
 	// vmTell writes the gateway's notice, on its stdin, on every terminal in the VM: the sleep's
-	// warning, that it was kept awake, that its memory is being saved (5AQ of QA pass 5).
+	// warning, that it was kept awake, that its memory is being saved.
 	vmTell = vmDevbox + " nudge --tell"
 	// vmTighten asks the VM to hold what its sessions share to half its limits: the pool is
 	// nearly full. Its output is for the log only.

@@ -80,10 +80,10 @@ pub struct HostConfig {
 
 /// The host's own shell through the gateway's SSH server (`devbox up --host-shell`): a client
 /// that logs in as `host`, with a key of `/etc/devbox/host_authorized_keys`, is relayed to the
-/// host's sshd as the user's user there.
+/// host's sshd as the host user.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
 pub struct HostShell {
-    /// The user's user on the host.
+    /// The host user, whom the host shell logs in as.
     pub user: String,
     /// The host's sshd, `127.0.0.1:22`.
     pub address: String,
@@ -241,7 +241,7 @@ pub struct GatewayConfig {
     pub version: i64,
     /// Incus instance name.
     pub instance: String,
-    /// The user's user in the VM, whom the gateway's SSH logs in as.
+    /// The VM user, whom the gateway's SSH logs in as.
     pub user: String,
     /// How the gateway reaches the VM.
     pub vm: Vm,
@@ -543,7 +543,7 @@ pub struct DotfilesIdle {
     /// The one-minute load, in percent of the CPUs, above which the VM is busy. 0: never.
     pub load: i64,
     /// What an agent waiting for its owner does to the VM: `sleep` (it does not keep the VM
-    /// awake: a sleep pauses it) or `awake` (it keeps the VM awake, as before 0.9.11).
+    /// awake: a sleep pauses it) or `awake` (it keeps the VM awake).
     #[serde(default = "agents_waiting_default")]
     pub agents_waiting: String,
     /// How long what a closed Rex terminal left running may run on before it is stopped; `0`

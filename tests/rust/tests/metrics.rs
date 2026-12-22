@@ -417,7 +417,7 @@ fn terminal(system: &FakeSystem, answers: &'static [(&'static str, &'static str)
 /// command that asks, `doctor --fix` at a terminal asks, and a yes stops and disables both, as
 /// changes whose undo is none and why, then installs devbox's agent. A no changes nothing.
 #[test]
-fn another_unit_on_the_port_is_stopped_once_the_owner_says_yes() {
+fn another_unit_on_the_port_is_stopped_once_the_user_says_yes() {
     const WITH_TIMER: &str = "beszel-agent.service beszel-agent 812 beszel-agent-update.timer";
     let (system, vm, out) = host(Agent { taken: Some(WITH_TIMER), ..Agent::default() });
     assert!(out.contains("port 45876 in the VM is taken by beszel-agent.service (beszel-agent, pid 812), which devbox did not install, and beszel-agent-update.timer updates it: `devbox doctor --fix` asks whether to stop and disable them.\n"), "{out}");

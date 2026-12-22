@@ -36,7 +36,7 @@ pub struct Agent {
 }
 
 /// Every agent devbox installs, the one list `up` (`--no-agent`), `doctor`, `busy` and `maintain`
-/// use (HH of QA pass 3: maintain left claude out of its list).
+/// use, so that none of them leaves an agent out.
 pub const AGENTS: [Agent; 3] = [
     Agent { program: "claude", name: "Claude Code", updates: Updates::Itself },
     Agent {
@@ -157,8 +157,8 @@ pub fn own_hooks(home: &Path, agent: &str) -> Vec<Hook> {
         // hook only writes down that the agent ended and leaves the work to the sweeper.
         hook("SessionEnd", "", "end", 5),
         // What it does: a prompt or a tool's end starts work, the end of a turn waits. While
-        // the VM's memory is being saved, these hold the turn until it is awake again (5AQ of
-        // QA pass 5), and only then: so they get the longest a save takes.
+        // the VM's memory is being saved, these hold the turn until it is awake again, and
+        // only then: so they get the longest a save takes.
         hook("UserPromptSubmit", "", "working", SAVE_WAIT_SECS),
         hook("PostToolUse", "", "working", SAVE_WAIT_SECS),
         hook("Stop", "", "waiting", 5),
@@ -261,7 +261,7 @@ pub struct Setup<'a> {
     /// branch of its own ([`crate::dotfiles::context_home`]).
     pub context_dir: &'a str,
     /// The agent kits, in the order of `[kits]`: each layer after devbox's and before the
-    /// owner's.
+    /// user's.
     pub kits: &'a [Kit],
 }
 
@@ -1097,7 +1097,7 @@ pub fn merge_hooks(
 /// agent fails on it at every turn), and one that runs, from the dotfiles, a script with the name
 /// of a kit's hook for the same event: an older install script's registration of what the kit
 /// now brings, which the kit's takes the place of ([`Merged::replaced`]). Any other entry of the
-/// owner's that runs the same program wins, and the wanted hook is not added.
+/// user's that runs the same program wins, and the wanted hook is not added.
 ///
 /// # Errors
 ///
@@ -1429,7 +1429,7 @@ pub fn exclude_block() -> String {
 }
 
 /// `.git/info/exclude` of every repository in `~/code`: git reads it besides `.gitignore` and the
-/// owner's `core.excludesFile`, which stays theirs. Worktrees share their repository's.
+/// user's `core.excludesFile`, which stays theirs. Worktrees share their repository's.
 fn ignore_everywhere(system: &dyn System, home: &Path, done: &mut Applied) {
     let code = home.join("code");
     for name in system.read_dir(&code).unwrap_or_default() {

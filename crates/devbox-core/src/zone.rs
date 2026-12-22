@@ -190,7 +190,7 @@ pub fn sleeps_at(zone: &Zone, at: i64, minutes: u64) -> String {
 
 /// [`sleeps_at`], saying when what holds the sleep is the floor after a wake (`sleep.min_up`,
 /// its minutes), not the idle limit: "it sleeps at 22:34 EST (in 8 min): 10 minutes after its
-/// wake, unless …" (5AS of QA pass 5).
+/// wake, unless …".
 #[must_use]
 pub fn sleeps_at_after(zone: &Zone, at: i64, minutes: u64, after_wake: Option<u64>) -> String {
     let when = match minutes {

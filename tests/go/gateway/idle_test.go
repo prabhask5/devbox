@@ -308,9 +308,9 @@ func TestAManualStartIsNoticedAndGetsAFullIdlePeriod(t *testing.T) {
 	}
 }
 
-// Seen on a real server: an editor tab nobody used restarted the countdown with "17603 bytes in
-// a minute". VS Code's remote protocol keeps itself alive by itself, with frames of 13 bytes;
-// only messages with something in them, as typing sends, count.
+// An editor tab nobody uses can send 17603 bytes in a minute: VS Code's remote protocol keeps
+// itself alive by itself, with frames of 13 bytes. Only messages with something in them, as
+// typing sends, count.
 func TestAnEditorTabsOwnKeepAlivesAreNotActivityHoweverMany(t *testing.T) {
 	h := start(t, withFakeClock(), withConfig("[sleep]\nidle = \"15m\"\nmin_up = \"5m\"\nactivity_bytes_per_min = 4096"))
 	h.awake()

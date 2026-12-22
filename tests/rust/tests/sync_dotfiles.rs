@@ -95,8 +95,8 @@ fn kept_lines(s: &Sandbox) -> Vec<String> {
     devbox_core::dotfiles::kept_lines(&text)
 }
 
-/// The day the user hit: a session left `~/dotfiles` on `fix`, whose pull request was merged by
-/// squash and deleted, and the context committed itself there too. The sync makes it `main` as on
+/// A session leaves `~/dotfiles` on `fix`, whose pull request is merged by squash and deleted,
+/// and the context has committed itself there too. The sync makes it `main` as on
 /// GitHub, and the commits of `fix` that GitHub does not have are under a backup ref.
 #[test]
 fn a_checkout_on_another_branch_becomes_the_default_branch_and_keeps_its_commits() {
@@ -124,8 +124,8 @@ fn a_checkout_on_another_branch_becomes_the_default_branch_and_keeps_its_commits
     assert_eq!(kept_lines(&s).len(), 1);
     assert!(kept_lines(&s)[0].contains("kept 2 local commits in"), "{:?}", kept_lines(&s));
     assert_eq!(archived(&s), Vec::<String>::new());
-    // 4Z of QA pass 4: the reset is a change in `devbox log`, from what it was to GitHub's
-    // default branch, with where its commits are kept.
+    // The reset is a change in `devbox log`, from what it was to GitHub's default branch, with
+    // where its commits are kept.
     let changes = devbox_core::kept::read(
         &devbox_core::system::Host::default(),
         &s.home().join(".local/state/devbox").join(devbox_core::kept::FILE),
@@ -201,9 +201,9 @@ fn ignored_files_are_kept_and_caches_beside_them_are_not() {
     assert_eq!(archived(&s), ["secrets.local"]);
 }
 
-/// The user's real VM: `agents/` and `tests/` were removed from `main` (with the `.gitignore` that
-/// hid their `__pycache__`), and stayed as untracked folders holding only caches. They go, without
-/// a line, and the sync says what it says for a checkout with nothing to do.
+/// `agents/` and `tests/` are removed from `main` (with the `.gitignore` that hid their
+/// `__pycache__`), and stay as untracked folders holding only caches. They go, without a line,
+/// and the sync says what it says for a checkout with nothing to do.
 #[test]
 fn folders_of_only_caches_go_without_a_line() {
     let (s, dotfiles) = with_dotfiles();
@@ -377,7 +377,7 @@ fn a_merged_dotfiles_change_is_applied_by_sync_and_what_needs_the_server_is_said
     s.program("rex", "exit 0");
     let home = s.home();
     // What `devbox up` applied before: the install script as it ran, and a settings file of the
-    // owner's own in the editor's place.
+    // user's own in the editor's place.
     s.write(&dotfiles, "install.sh", "echo first\n");
     s.git(&dotfiles, &["add", "."]);
     s.git(&dotfiles, &["commit", "--quiet", "-m", "install"]);

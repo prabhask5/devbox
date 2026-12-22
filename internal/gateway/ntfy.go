@@ -14,8 +14,8 @@ import (
 )
 
 // Pushes to the user's phone through ntfy (ARCHITECTURE.md § Pushes). A wake is never pushed:
-// the user removed every wake push on 2026-12-15, because the Rex app on a computer reconnects
-// after every sleep and made each of them about "computer".
+// the Rex app on a computer reconnects after every sleep, so every such push would be about
+// that computer.
 
 // push is one ntfy message.
 type push struct {
@@ -77,7 +77,7 @@ func (g *Gateway) sendPush(n *config.Ntfy, p push) {
 
 // sendPushes sends the messages one after another, in that order, in the background. One that
 // fails is logged and the next goes anyway. A push without a title or a text is refused: it would
-// reach the phone as a blank notice (seen 2026-12-12); the log names the code that tried.
+// reach the phone as a blank notice; the log names the code that tried.
 func (g *Gateway) sendPushes(n *config.Ntfy, messages ...pushing) {
 	kept := messages[:0]
 	for _, m := range messages {

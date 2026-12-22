@@ -508,8 +508,8 @@ fn without_an_answer_from_the_terminal_the_style_s_width_is_used() {
 
 /// With stdout on a pipe (`devbox status | less`) and the region on the terminal, what reads the
 /// pipe prints on that terminal whenever it likes: the region is cleared before stdout gets a byte
-/// and is not drawn again, so no spinner runs into what is printed. Seen on a real server, where
-/// `status | cat` showed the spinner's leftovers in the middle of the report.
+/// and is not drawn again, so no spinner runs into what is printed: `status | cat` never shows
+/// the spinner's leftovers in the middle of the report.
 #[test]
 fn with_stdout_on_a_pipe_the_region_is_gone_before_stdout_gets_a_byte_and_stays_gone() {
     let style = Style { stdout_piped: true, ..LIVE };

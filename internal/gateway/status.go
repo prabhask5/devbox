@@ -246,8 +246,8 @@ func (s Status) forAnyone() Status {
 		s.SSH = &ssh
 	}
 	// What became of a request stays, without why (it names what runs): a command on this host
-	// that the gateway does not take for this host's must still hear its answer (5AU of QA pass 5:
-	// it waited 14 minutes for a refusal it never saw).
+	// that the gateway does not take for this host's must still hear its answer, or
+	// it would wait for a refusal it never sees.
 	if s.SleepAsked != nil {
 		s.SleepAsked = &SleepAnswer{At: s.SleepAsked.At, State: s.SleepAsked.State}
 	}

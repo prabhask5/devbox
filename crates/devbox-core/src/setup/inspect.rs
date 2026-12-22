@@ -64,8 +64,8 @@ pub(super) fn gateway_status_fresh(system: &dyn System, config: &Value) -> Optio
 
 /// The gateway's `/__devbox/status`, asked where it listens on this host, twice before it gives
 /// up. Never the public status: the gateway gives that to anyone with what only the user sees
-/// taken out (what runs, the answer to a sleep asked for), and a command that read it took "no
-/// answer" for "nothing runs" (4AD of QA pass 4: `sleep --if-idle` spun for 16 minutes).
+/// taken out (what runs, the answer to a sleep asked for), and a command that reads it takes "no
+/// answer" for "nothing runs".
 pub(super) fn gateway_status(system: &dyn System, config: &Value) -> Option<Value> {
     gateway_status_or_why(system, config).ok()
 }
@@ -246,10 +246,10 @@ pub fn status(system: &dyn System, options: &StatusOptions) -> Result<StatusRepo
         report["vm"]["devbox"] = json!(runs);
     }
     // What keeps the VM awake, or when it sleeps: the line `status` prints, and its facts. While
-    // a sleep is under way, that, never a countdown that has ended (4AA of QA pass 4).
+    // a sleep is under way, that, never a countdown that has ended.
     let zone = crate::zone::Zone::load(system);
     if let Some(going) = super::sleep::going(&gateway) {
-        // The warning, which the step's words name, or the sleep under way (5AQ).
+        // The warning, which the step's words name, or the sleep under way.
         report["awake"] = json!({"text": going, "goingToSleep": gateway["lifecycle"] != "warning"});
     } else if let Some(text) = awake(
         &gateway["idle"],
@@ -566,7 +566,7 @@ pub(crate) fn render_status(status: &Value, zone: &crate::zone::Zone) -> String 
             if vm["state"] == "running" {
                 let _ = write!(line, " (the VM said at {when})");
             } else {
-                // Asleep: what it was when last seen awake (4E of QA pass 4).
+                // Asleep: what it was when last seen awake.
                 let _ = write!(line, " (when last seen awake, {when})");
             }
         }
@@ -669,8 +669,7 @@ fn render_host_shell(shell: &Value, ssh_host: &Value) -> String {
 
 /// Why a VM that is up is not asleep, from the gateway's idle accounting; `None` when it is not up.
 /// `now_ms` is the gateway's own time (`serverNow`): when it sleeps and in how long are both from
-/// its `sleepsAt` (5AS of QA pass 5: "in N min" left out the floor after a wake, and said 5 min
-/// when it was 8).
+/// its `sleepsAt`, so that "in N min" counts the floor after a wake as "at" does.
 pub(super) fn awake(
     idle: &Value,
     never: bool,
@@ -686,7 +685,7 @@ pub(super) fn awake(
     }
     let running: Vec<&str> =
         idle["vmBusy"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
-    // Agents waiting for their owner, from a gateway that tells them apart.
+    // Agents waiting for the user, from a gateway that tells them apart.
     let waiting: Vec<String> = idle["agents"]
         .as_array()
         .into_iter()
@@ -822,7 +821,7 @@ struct Run {
 enum Place {
     /// On the server, as root.
     Server,
-    /// In the VM, as the user's user there.
+    /// In the VM, as the VM user.
     Vm,
     /// In the VM, as root (the command as shown starts with `sudo`).
     VmRoot,
@@ -1276,7 +1275,7 @@ fn public_checks(
         config["hosts"]["ssh"].as_str().unwrap_or_default(),
     );
     let by = super::files::embedder(system, paths);
-    // V of QA pass 3: when the program that embeds devbox (moi) routes the editor's host itself,
+    // When the program that embeds devbox (moi) routes the editor's host itself,
     // the route is its, and devbox's own file beside it is an extra one, named.
     let theirs = |file: &str| -> Option<String> {
         let dir = Path::new(file).parent()?;
@@ -1885,7 +1884,7 @@ fn dotfiles_checks(
             &fix,
         );
     }
-    // LL of QA pass 3: a unit that failed in the VM is named, with where to read why.
+    // A unit that failed in the VM is named, with where to read why.
     let failed: Vec<String> = value("failed_units")
         .split_whitespace()
         .map(str::to_owned)
@@ -2235,7 +2234,7 @@ fn key_checks(system: &dyn System, paths: &Paths, checks: &mut Checks) {
                 )),
             ),
             (true, Some(why), _) => checks.skip(&id, &title, &format!("not tested: {why}")),
-            // Offered by its device since it last logged in, and never signed with (5AO): the
+            // Offered by its device since it last logged in, and never signed with: the
             // device cannot log in, whatever the gateway takes.
             (true, None, Some(offered)) => checks.add(
                 &id,
@@ -2245,9 +2244,9 @@ fn key_checks(system: &dyn System, paths: &Paths, checks: &mut Checks) {
                     Fix::say("on that device, put the key back in its agent (on a Mac, `/usr/bin/ssh-add --apple-use-keychain ~/.ssh/id_ed25519`), or pair it again: on the server, `devbox pair`"),
                 )),
             ),
-            // Only what was asked is said (5AN of QA pass 5: "a login through the gateway works"
-            // was said of a Mac that could not log in): the gateway was asked about the public
-            // key, as a device's client asks before it signs, and only the device can sign.
+            // Only what was asked is said, never that a login works: the gateway was asked about
+            // the public key, as a device's client asks before it signs, and only the device can
+            // sign.
             (true, None, None) => checks.add(
                 &id,
                 &title,
@@ -2282,7 +2281,7 @@ pub fn doctor(system: &dyn System, options: &StatusOptions) -> DoctorReport {
 
 /// Runs the fix of one check of a [`DoctorReport`], when it has one devbox runs itself (`run`) and
 /// it is not `devbox up` (which [`crate::commands::doctor`] runs through its own flow): on the
-/// server as root, or in the VM as the user's user or as root. `Ok` is the end of what it
+/// server as root, or in the VM as the VM user or as root. `Ok` is the end of what it
 /// printed; `Err` says why it did not work.
 ///
 /// # Errors
@@ -2394,9 +2393,8 @@ fn capital(text: &str) -> String {
 mod tests {
     use super::{awake, json};
 
-    /// 5AS of QA pass 5: "it sleeps at 22:34 EST (in 5 min)" at 22:25, then "in under a minute"
-    /// for four minutes. A wake 2 minutes ago, an idle limit of 5: the floor after a wake (10 min)
-    /// holds it, "at" is 8 minutes away and "in" says 8, and why.
+    /// "At" and "in" never disagree. A wake 2 minutes ago, an idle limit of 5: the floor after a
+    /// wake (10 min) holds it, "at" is 8 minutes away and "in" says 8, and why.
     #[test]
     fn when_and_in_how_long_it_sleeps_come_from_the_same_deadline() {
         let now = 1_790_000_000_000_i64;

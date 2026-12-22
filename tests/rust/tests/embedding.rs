@@ -484,7 +484,7 @@ fn golden(name: &str, actual: &str) {
 
 #[test]
 #[allow(clippy::too_many_lines)] // one list of keys, followed through every change to it
-fn the_owners_keys_are_let_in_once_and_keys_are_listed_added_and_removed() {
+fn the_users_keys_are_let_in_once_and_keys_are_listed_added_and_removed() {
     let system = dokploy();
     system.set_now(std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_790_000_000));
     let keys = "/etc/devbox/authorized_keys";
@@ -544,7 +544,7 @@ fn the_owners_keys_are_let_in_once_and_keys_are_listed_added_and_removed() {
             .ends_with("\nssh-ed25519 AAAAdeskFAKEFAKE desk paired 2026-09-21\n")
     );
     assert_eq!(system.owner(keys), Some((0, 997)));
-    // 4K of QA pass 4: the rename's undo is one whole command, naming it again as it was.
+    // The rename's undo is one whole command, naming it again as it was.
     let kept =
         devbox_core::kept::read(&system, std::path::Path::new("/var/lib/devbox/changes.jsonl"));
     let renamed = &kept.last().unwrap().change;
@@ -585,7 +585,7 @@ fn the_owners_keys_are_let_in_once_and_keys_are_listed_added_and_removed() {
         ),
         "{out}"
     );
-    // 4U of QA pass 4: the key is kept with the change, and its undo lets exactly it in again.
+    // The key is kept with the change, and its undo lets exactly it in again.
     let kept =
         devbox_core::kept::read(&system, std::path::Path::new("/var/lib/devbox/changes.jsonl"));
     let removed = &kept.last().unwrap().change;
@@ -888,8 +888,8 @@ fn the_vm_runs_the_release_the_host_runs_and_gets_the_next_one_with_it() {
     };
     let mut kept = Keeps(Vec::new());
     let report = setup::up(&system, &asleep, &mut kept).unwrap();
-    // 4K of QA pass 4: the release line has its own before and after, and its undo is a whole
-    // command as the embedder's owner types it.
+    // The release line has its own before and after, and its undo is a whole command as the
+    // embedder's user types it.
     let release = kept
         .0
         .iter()

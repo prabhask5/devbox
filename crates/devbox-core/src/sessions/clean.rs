@@ -560,8 +560,8 @@ pub fn clean(system: &dyn System, options: &CleanOptions) -> CleanReport {
         let mut state = terminals.state(record);
         // A container the terminal started runs in Docker's cgroup, not the terminal's: while
         // one runs, the terminal is not over, and its containers stop with its leftovers (after
-        // `[idle] leftovers`), never with an empty cgroup. (QA pass 3: a closed terminal's
-        // `docker run -d` was removed by the next run of the timer that found its cgroup empty.)
+        // `[idle] leftovers`), never with an empty cgroup: going by the cgroup alone, a closed
+        // terminal's `docker run -d` would be removed at the timer's next run.
         if state == State::Over && !running_containers(system, &record.id).is_empty() {
             state = State::Lingering;
         }
@@ -1066,7 +1066,7 @@ fn caps(
 }
 
 /// What a build leaves at the top of a repository, and the next build makes again. Rust's
-/// `target` alone filled a 58 GB disk on 2026-12-14.
+/// `target` alone can fill a 58 GB disk.
 pub const BUILD_OUTPUT: &[&str] = &["target", "node_modules", ".next", "dist"];
 
 /// The build output of every repository in `~/code`: its path, its size and the newest time of

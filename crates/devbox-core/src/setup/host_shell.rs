@@ -1,6 +1,6 @@
 //! The host's own shell through the gateway (`devbox up --host-shell`): a client that logs in
 //! to the gateway's SSH server as `host`, with a key of `/etc/devbox/host_authorized_keys`, is
-//! relayed to the host's sshd on `127.0.0.1:22` as the user's user on the host. For that the
+//! relayed to the host's sshd on `127.0.0.1:22` as the user's account on the host. For that the
 //! gateway has a key of its own (`host_shell_ed25519_key` in its state directory), which only
 //! that user lets in, through a block of their `~/.ssh/authorized_keys` that devbox marks as
 //! its own. Rex's server runs for that user, so that the Rex app finds their sessions.
@@ -53,7 +53,7 @@ impl Paths {
     }
 }
 
-/// The user's user on the host, as the system knows it.
+/// The user's account on the host, as the system knows it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Account {
     pub name: String,
@@ -146,7 +146,7 @@ pub(crate) fn rex_installed(system: &dyn System, account: &Account) -> bool {
 }
 
 /// The `[host_shell]` section of the host config, as the options say, else as it is: on, with
-/// the user's user and the host's sshd host key read now; off, absent.
+/// the user's account and the host's sshd host key read now; off, absent.
 pub(crate) fn setting(
     c: &Context,
     existing: Option<&Value>,
@@ -230,7 +230,7 @@ pub(crate) fn step(
 }
 
 /// The host shell on: the gateway's key for it, the keys that may use it, the block in the
-/// owner's `authorized_keys`, Rex's server for them.
+/// user's `authorized_keys`, Rex's server for them.
 fn on(c: &Context, user: &str, ssh_host: &str, step: &mut Step) -> Result<(), SetupError> {
     let paths = c.paths;
     {
@@ -311,8 +311,8 @@ fn on(c: &Context, user: &str, ssh_host: &str, step: &mut Step) -> Result<(), Se
     Ok(())
 }
 
-/// The host shell off: what was there of it goes; Rex's server stays unless the user said
-/// otherwise.
+/// The host shell off: what was there of it goes; Rex's server stays unless stopping
+/// it was asked for.
 fn off(c: &Context, existing: Option<&Value>, step: &mut Step) {
     let paths = c.paths;
     let was = existing.and_then(|config| config["host_shell"]["user"].as_str());
@@ -399,8 +399,8 @@ pub(crate) fn unauthorize(system: &dyn System, user: &str) -> Result<(), SetupEr
     system.set_owner(&file, meta.uid, meta.gid).map_err(io(&file))
 }
 
-/// `devbox down`, when the user asked: stops their Rex server on the host and its start with the
-/// host. Rex's package stays.
+/// `devbox down`, when that was asked for: stops the user's Rex server on the host and its start
+/// with the host. Rex's package stays.
 ///
 /// # Errors
 ///

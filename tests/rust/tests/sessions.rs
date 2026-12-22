@@ -369,12 +369,11 @@ fn an_interrupted_session_with_a_server_still_running_is_left_until_the_server_e
     assert_eq!(added(&before, &vm.picture()), [] as [String; 0]);
 }
 
-/// QA pass 3: `docker run -d --name qa-leftover …` in a Rex terminal, the terminal closed at
-/// 17:01, and the container was gone by 17:48. It runs in Docker's cgroup, not the terminal's, so
-/// the first run of the timer that found the terminal's cgroup empty took the terminal for over
-/// and removed it, 23 hours before its time. A container of a closed terminal that runs keeps the
-/// terminal lingering: it stops with the leftovers (`devbox awake`, `[idle] leftovers`), and only
-/// then is it removed.
+/// A container started with `docker run -d` in a Rex terminal runs in Docker's cgroup, not the
+/// terminal's, so the terminal's cgroup is empty once the terminal is closed, and a cleanup that
+/// took the terminal for over would remove the container a day before its time. A container of a
+/// closed terminal that runs keeps the terminal lingering: it stops with the leftovers
+/// (`devbox awake`, `[idle] leftovers`), and only then is it removed.
 #[test]
 fn a_closed_terminals_container_is_still_there_an_hour_later() {
     let mut vm = Vm::new();

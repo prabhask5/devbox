@@ -1,5 +1,5 @@
 //! The machine's time zone (`devbox_core::zone`), the one reader of it: every time devbox shows a
-//! person is in it, with the zone's name (Y of QA pass 3: times were in UTC, unmarked or not).
+//! person is in it, with the zone's name, never in UTC or unmarked.
 
 use devbox_core::fake::FakeSystem;
 use devbox_core::zone::{Zone, sleeps_at};

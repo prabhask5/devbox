@@ -43,8 +43,7 @@ const VERSION: &str = match option_env!("DEVBOX_VERSION") {
 
 /// A personal development machine on your own server.
 /// Whether `words` (the program first) is a command line devbox takes, with what is wrong when
-/// it is not. For the tests that every undo devbox prints is one whole command (sweep 8 of QA
-/// pass 4).
+/// it is not. For the tests that every undo devbox prints is one whole command.
 ///
 /// # Errors
 ///
@@ -1296,7 +1295,7 @@ fn dotfiles_state(system: &dyn System) -> DotfilesState {
 }
 
 /// What `status --json` in the VM has of the kits and the dotfiles: only with kits, problems or
-/// something kept, so that a VM without them prints what it always did.
+/// something kept, so that a VM without them prints none of these keys.
 fn add_dotfiles(value: &mut Value, state: &DotfilesState) {
     if !state.kits.is_empty() {
         value["kits"] = Value::Array(state.kits.clone());
@@ -1345,7 +1344,7 @@ fn with_failure(line: String, error: Option<&str>, last_ok: Option<String>) -> S
 }
 
 /// What `status --json` in the VM has of the sync's failure and the cleanup: only what there is,
-/// so that a VM without any of it prints what it always did.
+/// so that a VM without any of it prints none of these keys.
 fn add_cleanup(
     value: &mut Value,
     sync: (Option<&str>, Option<u64>),
@@ -1505,7 +1504,7 @@ fn keep_sleeping(system: &dyn System, said: Option<&str>) {
 }
 
 /// While the gateway says the VM's memory is being saved, an agent's turn waits in its hook
-/// until the VM is awake again, and then goes on (5AQ of QA pass 5): the save cannot be stopped,
+/// until the VM is awake again, and then goes on: the save cannot be stopped,
 /// and a turn cut by the freeze is a turn that breaks. The VM frozen, the wait is frozen with
 /// it; after the wake the first `devbox busy` takes the step away. Never longer than
 /// `agents::SAVE_WAIT_SECS`.
@@ -1594,7 +1593,7 @@ fn sleeping_now(system: &dyn System, state_dir: &std::path::Path) -> Option<Stri
 }
 
 /// What the VM says when nothing keeps it awake, the same in `awake` and `status`: that it is
-/// going to sleep now, while it is (4AA of QA pass 4); when it sleeps, as the gateway last said,
+/// going to sleep now, while it is; when it sleeps, as the gateway last said,
 /// in local time; or, without that, how long it has been idle.
 #[must_use]
 pub fn idle_sentence(
@@ -1670,7 +1669,7 @@ fn busy(
         problems
             .extend(wake::sync_problem(system, &devbox_sync::Options::from_env(system).state_dir));
         // The VM's own disk: the gateway shows it in the host's `status`, and it is a problem
-        // from 85% (on 2026-12-14 build output filled it to 100% and nothing said so).
+        // from 85%: build output can fill it to 100%, and something must say so before.
         if let Some((total, free)) = devbox_core::sessions::disk(system) {
             answer["disk"] = serde_json::json!({"total": total, "free": free});
             problems.extend(devbox_core::sessions::disk_problem_with(
@@ -2151,7 +2150,7 @@ fn update(
     let done = commands::update(&front(system, &owner), &options, (yes, json), stdout);
     terminal::finish(&owner, &kept::file(&options.paths), json, stdout, stderr);
     match done {
-        // `devbox update` has always exited 2 when it went back to the release before.
+        // `devbox update` exits 2 when it went back to the release before.
         Ok(done) if done.code != 0 => ExitCode::from(EXIT_FAILED),
         done => ended(done, stderr),
     }

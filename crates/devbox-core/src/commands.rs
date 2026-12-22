@@ -228,7 +228,7 @@ pub struct HostCommand {
     /// command that is quick or keeps the terminal for itself (it asks, or waits on a task of its own).
     pub activity: Option<(&'static str, Option<&'static str>)>,
     /// The flags its help lists, long names, in its help's order (`--help` and `--version` aside):
-    /// what an embedder's parity test holds its own against (E of QA pass 3).
+    /// what an embedder's parity test holds its own against.
     pub flags: &'static [&'static str],
 }
 
@@ -783,8 +783,7 @@ impl Confirm for Applying<'_> {
     }
 }
 
-/// What "Apply?" says is there now: how many changes are planned and what they are about (5AF
-/// of QA pass 5: the question had no Now).
+/// What "Apply?" says is there now: how many changes are planned and what they are about.
 fn planned_now(plan: &setup::Plan, total: usize) -> String {
     let names = plan.change_names();
     let listed = match names.len() {
@@ -1383,7 +1382,7 @@ fn status_here(front: &Front<'_>, json: bool, out: &mut dyn Write) -> Result<Don
     let options = StatusOptions { paths: paths(front) };
     let report = setup::status(front.system, &options).map_err(|e| Failed::of("status", e))?;
     let mut text = shown(&report, json);
-    // What the archive holds, once it holds something (4N of QA pass 4).
+    // What the archive holds, once it holds something.
     if !json {
         let entries = crate::archive::on_host(front.system, &options.paths, front.program);
         if let Some(line) = crate::archive::status_line(&entries, front.program) {
@@ -1487,7 +1486,7 @@ pub struct SleepAsked {
     pub if_idle: bool,
 }
 
-/// Exit code of `sleep` when the VM did not go to sleep: the user said not now, `--if-idle`
+/// Exit code of `sleep` when the VM did not go to sleep: the user answered no, `--if-idle`
 /// found something, or the gateway refused or called it off.
 pub const EXIT_NOT_ASLEEP: u8 = 1;
 
@@ -1549,7 +1548,7 @@ fn sleep_here(front: &Front<'_>, asked: SleepAsked, out: &mut dyn Write) -> Resu
             return Ok(Done { code: EXIT_NOT_ASLEEP, changed: false });
         }
         if !asked.yes && !front.terminal.at_terminal() {
-            // Nobody is there to say yes: refused at once, never waited on (5AU of QA pass 5).
+            // Nobody is there to say yes: refused at once, never waited on.
             say(
                 out,
                 &format!(
@@ -1597,7 +1596,7 @@ fn sleep_here(front: &Front<'_>, asked: SleepAsked, out: &mut dyn Write) -> Resu
     }
     // What runs was looked at a moment ago, from here. Without a terminal and without `--yes`
     // nobody said to sleep whatever runs: the gateway is asked to sleep only if nothing does, and
-    // refuses at once by name when something began (5AU of QA pass 5).
+    // refuses at once by name when something began.
     let if_idle = asked.if_idle || (!asked.yes && !front.terminal.at_terminal());
     let at = setup::sleep::ask(front.system, &paths, if_idle, &requester(front.program))
         .map_err(|e| Failed::of("sleep", e))?;
@@ -2023,7 +2022,7 @@ fn fix_them(
                 _ => {}
             }
         }
-        // `up` ran when it changed something or failed: a plan the user said no to did not.
+        // `up` ran when it changed something or failed: a plan the user refused did not.
         match up(front, up_options, &UpFlags::default(), extras, out) {
             Ok(done) => {
                 changed |= done.changed;
@@ -2097,8 +2096,8 @@ fn ntfy_here(
             )),
         );
     }
-    // `test` only sends, and says so: the topic and its QR code are `ntfy`'s to show (4U of QA
-    // pass 4: it printed the secret topic again).
+    // `test` only sends, and says so: the topic is a secret, and it and its QR code are `ntfy`'s
+    // to show.
     let text = if what == Ntfy::Test && !json {
         format!(
             "Sent a test push to {}: your phone shows it in a moment. `{} ntfy` shows the topic it subscribes to.\n",
@@ -2151,7 +2150,7 @@ fn key_changes(front: &Front<'_>, report: &setup::ssh::SshKeyChange, why: &str, 
                     if host_list { " --host" } else { "" },
                     key.fingerprint
                 )),
-            // Its undo names it again as it was, with the same key (4K of QA pass 4).
+            // Its undo names it again as it was, with the same key.
             "renamed" => {
                 let host = if host_list { " --host" } else { "" };
                 let was = report.was.as_deref().unwrap_or("key");
@@ -2167,7 +2166,7 @@ fn key_changes(front: &Front<'_>, report: &setup::ssh::SshKeyChange, why: &str, 
             "there" => continue,
             _ => {
                 // The public key is kept with the change, so that its undo lets exactly it in
-                // again, where it was (4U of QA pass 4).
+                // again, where it was.
                 let host =
                     if key.reaches.iter().any(|reach| reach == "server") { " --host" } else { "" };
                 let quoted = setup::quoted;

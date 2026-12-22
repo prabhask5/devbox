@@ -161,7 +161,7 @@ func TestAsleepPagesGetTheBootScreenAndRequestsGetTheStatus(t *testing.T) {
 	}
 	never(t, "a wake without a signed-in page load", func() bool { return len(h.incus.StateChanges()) > 0 })
 
-	// A signed-in page shows the button and wakes nothing either (5AR of QA pass 5): the button does.
+	// A signed-in page shows the button and wakes nothing either: the button does.
 	if boot := h.get(codeHost, "/", page, cookie(wakeCookie)).boot(t); boot["needsAuth"] != false || boot["askWake"] != true {
 		t.Errorf("signed-in page: %v", boot)
 	}

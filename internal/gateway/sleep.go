@@ -28,13 +28,13 @@ func (g *Gateway) Sleep(reason string, maintain bool) <-chan struct{} {
 }
 
 // sleep is Sleep, with who asked for it ("you" for `devbox sleep`, "" for the gateway itself),
-// and force to sleep whatever runs in the VM: the user was told what, and said so.
+// and force to sleep whatever runs in the VM: the user was told what, and confirmed.
 //
 // The last look at the VM is right before its memory is saved, never before the maintenance
-// only (4AA of QA pass 4: the user began to work during the two minutes in between, and it
-// slept anyway). An idle sleep the user turns out to want back while its memory is saved (they
-// type, use the editor, an agent or a program begins) cannot be cancelled in Incus, so the VM
-// is woken again the moment the save ends, and the history says why.
+// only: a look before the maintenance can be minutes old by then. An idle sleep the user turns
+// out to want back while its memory is saved (they type, use the editor, an agent or a program
+// begins) cannot be cancelled in Incus, so the VM is woken again the moment the save ends, and
+// the history says why.
 func (g *Gateway) sleep(reason, by string, maintain, force bool) <-chan struct{} {
 	g.mu.Lock()
 	defer g.mu.Unlock()
@@ -64,7 +64,7 @@ func (g *Gateway) sleep(reason, by string, maintain, force bool) <-chan struct{}
 		g.phase, g.maintainDone = PhaseMaintaining, make(chan struct{})
 		g.sleeping.Step = "maintenance"
 	}
-	// The countdown has ended: status says the sleep, not a countdown (4AA). A stop that fails
+	// The countdown has ended: status says the sleep, not a countdown. A stop that fails
 	// puts it back, so health still sees how long the VM has stayed awake.
 	idleBefore := g.idle
 	g.idle = nil
@@ -180,8 +180,8 @@ func (g *Gateway) sleep(reason, by string, maintain, force bool) <-chan struct{}
 
 // watchDuringSave asks the VM, while its memory is saved, whether an agent or a program began:
 // the VM still runs until the save ends, and for an idle sleep (wantBack) an agent's hook saying
-// "working" counts as the user (4AA). Typing and the editor are counted by markActivity. A
-// `devbox sleep` typed in the VM meanwhile joins this sleep (4AE). An answer that does not come
+// "working" counts as the user. Typing and the editor are counted by markActivity. A
+// `devbox sleep` typed in the VM meanwhile joins this sleep. An answer that does not come
 // says nothing: the VM is busy saving.
 func (g *Gateway) watchDuringSave(ctx context.Context, wantBack bool) {
 	for {
@@ -418,7 +418,7 @@ func (g *Gateway) poll(ctx context.Context) {
 	}
 	if maintaining && running {
 		// The maintenance before a sleep is the VM idle: an agent that begins calls it off at
-		// once (5AQ of QA pass 5), seen here as well as from its poke.
+		// once, seen here as well as from its poke.
 		g.askBusy(ctx)
 	}
 	if busy || !running {
@@ -461,7 +461,7 @@ func (g *Gateway) poll(ctx context.Context) {
 		// again every Timings.PoolPoll, and the VM sleeps once there is room.
 		due := s.host.Sleep.Mode != config.SleepOff && idle >= s.idle && now.Sub(g.upSince) >= s.minUp
 		// A minute before, every terminal and the page are told, and any activity keeps it
-		// awake (5AQ of QA pass 5); the sleep waits for that minute to pass.
+		// awake; the sleep waits for that minute to pass.
 		near := s.host.Sleep.Mode != config.SleepOff && !g.pool.blocked() && now.Add(g.t.Warn).Sub(g.upSince) >= s.minUp
 		switch {
 		case g.warning.Load() != nil && (!near || idle < s.idle-g.t.Warn):

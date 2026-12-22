@@ -117,7 +117,7 @@ func (s *bootScreen) line(label string, phase bootPhase, done string) string {
 		if !s.term.Unicode {
 			separator = " - "
 		}
-		// Past its estimate a step never counts below zero: it says so (4AG of QA pass 4).
+		// Past its estimate a step never counts below zero: it says so.
 		left := about(phase.ETA)
 		if phase.ETA <= 0 && phase.Elapsed > 0 {
 			left = "a few more seconds"
@@ -191,7 +191,7 @@ func (s *bootScreen) draw(view bootView) string {
 	if view.Ready {
 		s.ended = true
 		if s.open != "" {
-			// A line still drawn in place gets its end, whatever the terminal (5AT).
+			// A line still drawn in place gets its end, whatever the terminal.
 			out.WriteString("\r\n")
 			s.open = ""
 		}
@@ -202,7 +202,7 @@ func (s *bootScreen) draw(view bootView) string {
 }
 
 // readyHow is where the wait went, on one clock from the request, so that its parts add up to
-// the whole: "waiting to start 6s, memory restored 34s" (4AG of QA pass 4).
+// the whole: "waiting to start 6s, memory restored 34s".
 func readyHow(view bootView) string {
 	var parts []string
 	if w := view.Waited.Round(time.Second); w >= time.Second {

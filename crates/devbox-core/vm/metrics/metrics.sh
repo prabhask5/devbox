@@ -8,7 +8,7 @@
 #       Exit 3 when something else has the port (nothing is changed), 4 when the agent could not
 #       be downloaded (`devbox maintain` tries again), 5 when it is installed and does not answer.
 #   free <unit or -> <pid> <timer or ->
-#       what else has the port, which the user said yes to stopping: the unit and its timer
+#       what else has the port, once stopping it was agreed to: the unit and its timer
 #       stopped and disabled (their files stay), or the process, which no unit started, ended.
 #   off     removes all of it.
 #   state   says how it is.

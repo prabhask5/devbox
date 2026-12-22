@@ -73,7 +73,7 @@ struct Event<'a> {
 }
 
 fn text<'a>(value: &'a Value, key: &str) -> Option<&'a str> {
-    // Blank is missing: a title of spaces made a push with neither title nor text (2026-12-12).
+    // Blank is missing: a title of spaces would make a push with neither title nor text.
     value.get(key).and_then(Value::as_str).filter(|s| !s.trim().is_empty())
 }
 

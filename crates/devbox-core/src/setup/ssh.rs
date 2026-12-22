@@ -110,8 +110,8 @@ pub struct SshStatusReport {
     /// What to type into the Rex app, for people: [`crate::render::rex_entries`].
     #[serde(skip)]
     pub rex: String,
-    /// Each key a device offered and never signed with, the last time, newest first (5AO of QA
-    /// pass 5); empty when none has, or the gateway does not say.
+    /// Each key a device offered and never signed with, the last time, newest first; empty when
+    /// none has, or the gateway does not say.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub unsigned: Vec<Unsigned>,
     /// The host's time zone, which those times are shown in; not in `--json`.
@@ -359,8 +359,8 @@ fn listed(system: &dyn System, paths: &Paths, lines: &[Line]) -> Vec<SshKey> {
         .collect()
 }
 
-/// The one name of a key, in every list and every line that shows it (X of QA pass 3: `ssh keys`
-/// said `iphone-rex` and the host shell's line the key's own comment, `rex@iPhone`): the name it
+/// The one name of a key, in every list and every line that shows it, so that no key goes by two
+/// (`iphone-rex` in one list, the key's own comment `rex@iPhone` in another): the name it
 /// was paired under, in either list; else its name in the devbox's list; else its line's own.
 fn key_name(every: &[Line], line: &Line) -> String {
     let same = || every.iter().filter(|other| other.key == line.key);
@@ -513,8 +513,8 @@ pub fn add_host_key(
 }
 
 /// Lets a key in to the VM's list (`host`: the host shell's) under `name`; a key that is there
-/// already keeps its name unless `rename`, which only a name the person gave asks for. On a real
-/// server pairing again from the same computer renamed its key to pair's default without a word.
+/// already keeps its name unless `rename`, which only a name the person gave asks for: pairing
+/// again from the same computer does not rename its key to pair's default without a word.
 ///
 /// # Errors
 ///

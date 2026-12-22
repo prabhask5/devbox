@@ -47,8 +47,8 @@ pub fn keep(system: &dyn System, file: &Path, changes: &[Change]) -> std::io::Re
     let mut lines = String::new();
     for change in changes {
         let mut change = change.clone();
-        // Every entry names what made it (5AI of QA pass 5: one said no command before
-        // "changed"): a change kept outside a `Record` gets the command that runs.
+        // Every entry names what made it: a change kept outside a `Record` gets the command
+        // that runs.
         if change.by.trim().is_empty() {
             change.by = crate::talk::running_by().unwrap_or_else(|| "devbox".to_owned());
         }
@@ -127,10 +127,10 @@ pub fn notes(tag: &str) -> String {
     format!("https://github.com/{}/releases/tag/{tag}", crate::setup::update::REPOSITORY)
 }
 
-/// The changes in `kept` as `devbox log` shows them, newest first, as `moi log` does (5AI of QA
-/// pass 5): when (in `zone`, with its name; the file keeps UTC), who and what, then before →
-/// after and why. An entry kept without who made it says so rather than nothing. `word`, when given, keeps only those that say
-/// it (case ignored). `now` is Unix seconds, for "today" and "yesterday".
+/// The changes in `kept` as `devbox log` shows them, newest first, as `moi log` does: when (in
+/// `zone`, with its name; the file keeps UTC), who and what, then before → after and why. An
+/// entry kept without who made it says so rather than nothing. `word`, when given, keeps only
+/// those that say it (case ignored). `now` is Unix seconds, for "today" and "yesterday".
 #[must_use]
 pub fn render(kept: &[Kept], word: Option<&str>, zone: &crate::zone::Zone, now: i64) -> String {
     let word = word.map(str::to_lowercase);
@@ -145,7 +145,7 @@ pub fn render(kept: &[Kept], word: Option<&str>, zone: &crate::zone::Zone, now: 
         if word.as_ref().is_some_and(|word| !change.line().to_lowercase().contains(word.as_str())) {
             continue;
         }
-        // An update says so in its own words, with where its notes are (G of QA pass 3).
+        // An update says so in its own words, with where its notes are.
         if let Some(to) = change.after.as_deref().filter(|_| change.what == RELEASE) {
             let from = change
                 .before

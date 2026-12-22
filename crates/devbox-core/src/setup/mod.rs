@@ -287,11 +287,11 @@ pub struct UpOptions {
     /// Public keys to let reach the host's shell, besides those that may already; never the
     /// VM's keys, which are a list of their own.
     pub host_shell_keys: Vec<String>,
-    /// The user's user on the host, whom the host shell logs in as; else the one it was, else
+    /// The user's account on the host, which the host shell logs in as; else the one it was, else
     /// the user who ran `sudo`.
     pub host_user: Option<String>,
     /// When the host shell is turned off, also stop the user's Rex server on the host (what the
-    /// owner answered when asked; kept otherwise).
+    /// user answered when asked; kept otherwise).
     pub remove_host_rex: bool,
     /// Only plan: nothing is changed, and nobody is asked anything.
     pub dry_run: bool,
@@ -380,8 +380,8 @@ fn change_of(step: &Step, action: &Action, said: &str, program: &str) -> talk::C
 }
 
 /// How to undo a change of `up`'s: one whole command as the user types it (`moi devbox …` when
-/// a program embeds devbox), or "none" and why (4K of QA pass 4: undos were bare `devbox`, and
-/// some were not commands at all).
+/// a program embeds devbox), or "none" and why: never a bare `devbox`, and never anything that is
+/// not a command.
 fn undo_of(title: &str, sign: &str, action: &Action, before: &str, program: &str) -> String {
     let down = format!(
         "`{program} down`, which takes away what `{program} up` set up on this host, this with it"
@@ -587,8 +587,7 @@ pub struct Step {
     /// Before and after of the change a line said, when the step knows them better than the line.
     #[serde(skip)]
     pub(crate) detail: Vec<(String, String, String)>,
-    /// Why the change a line said is made, when it is not the step's own reason (QA pass 5, 5AE:
-    /// a snapshot's deletion gave the Verify step's reason).
+    /// Why the change a line said is made, when it is not the step's own reason.
     #[serde(skip)]
     pub(crate) reasons: Vec<(String, String)>,
 }
@@ -692,7 +691,7 @@ pub struct Plan {
 
 impl Plan {
     /// What each change of the plan is about, in the order it is made: its line's first words,
-    /// for "Now:" of the question that asks to apply it (5AF of QA pass 5).
+    /// for "Now:" of the question that asks to apply it.
     #[must_use]
     pub fn change_names(&self) -> Vec<String> {
         self.steps
@@ -1390,7 +1389,7 @@ pub fn metrics_blocked(system: &dyn System, paths: &Paths) -> Option<Taken> {
     record["metrics"]["taken"].as_str().and_then(Taken::parse)
 }
 
-/// Stops what has the metrics agent's port, as the user said yes to, then installs the agent:
+/// Stops what has the metrics agent's port, once that was agreed to, then installs the agent:
 /// what kept it from being installed, as `up` says it, or `None` once it is.
 ///
 /// # Errors

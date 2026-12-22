@@ -9,8 +9,8 @@ import (
 )
 
 // On a Dokploy host the gateway listens on the Docker bridge (172.18.0.1), and `devbox status`
-// on the host connects from that same address. Seen on a real server: taken for anyone, it was
-// shown neither the agents nor the leftovers, nor what last restarted the countdown.
+// on the host connects from that same address. Taken for anyone, it would be shown neither the
+// agents nor the leftovers, nor what last restarted the countdown.
 func TestARequestFromThisHostIsKnownOnTheBridgeAsOnTheLoopback(t *testing.T) {
 	request := func(remote, local, forwarded string) *http.Request {
 		r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/__devbox/status", nil)

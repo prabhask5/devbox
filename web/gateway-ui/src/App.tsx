@@ -112,8 +112,8 @@ function sleptWhen(status: GatewayStatus): string {
 
 /**
  * The footer: the sleep under way, from when it began, while one is; "Went to sleep at …" only
- * once it has slept (5AL of QA pass 5: while the 21:30 sleep saved its memory it named the sleep
- * before, at 14:38). Both from the records `--why` reads: the sleep's own, then `lastStop`.
+ * once it has slept, or it would name the sleep before while this one saves its memory. Both
+ * from the records `--why` reads: the sleep's own, then `lastStop`.
  */
 function sleepFooter(status: GatewayStatus | undefined): string {
   const sleeping = status?.sleeping;
@@ -330,7 +330,7 @@ function Phases({ wake, now }: { wake: Wake; now: number }) {
         } else if (timing && wake.current === id) {
           state = "active";
           icon = <span class="spin" />;
-          // Past its estimate a step never counts below zero: it says so (4AG of QA pass 4).
+          // Past its estimate a step never counts below zero: it says so.
           const running = now - timing.start;
           time =
             seconds(running) +

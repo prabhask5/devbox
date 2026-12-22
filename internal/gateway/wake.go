@@ -64,7 +64,7 @@ func (g *Gateway) RequestWake(reason, cause string) <-chan struct{} {
 		return g.wakeDone
 	}
 	// Before its save a sleep is called off at once, maintenance included; during the save, the
-	// wake that follows it is what every surface says from now (5AQ and 5AK of QA pass 5).
+	// wake that follows it is what every surface says from now.
 	if g.callOff("a wake was asked for: " + cause) {
 		return closedChan
 	}
@@ -300,7 +300,7 @@ func (g *Gateway) wakeSteps(ctx context.Context, w *wakeRun, note func(string), 
 
 // setClock steps the VM's clock to the host's, the first thing after a wake from saved memory,
 // before Rex, code-server or the sync go on: a restored VM goes on from the time it went to
-// sleep at until NTP catches up, minutes later (QA pass 5, 5AG: 21:50 in the VM at 23:10).
+// sleep at until NTP catches up, minutes later.
 // A failure is said in the wake's log and in the health, never passed over.
 func (g *Gateway) setClock(ctx context.Context, note func(string)) {
 	var err error

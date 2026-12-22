@@ -116,7 +116,7 @@ func TestTheStatusSaysTheCountdownAsOfNowNotAsOfTheLastPoll(t *testing.T) {
 	}
 }
 
-// 5AS of QA pass 5: a wake 2 minutes ago with an idle limit of 5 minutes sleeps 10 minutes after
+// A wake 2 minutes ago with an idle limit of 5 minutes sleeps 10 minutes after
 // the wake (sleep.min_up), 8 minutes from now, and the status says that floor is what holds it.
 func TestTheFloorAfterAWakeIsSaidWhenItIsWhatHoldsTheSleep(t *testing.T) {
 	h := start(t, withFakeClock(), withTimings(func(t *gateway.Timings) { t.Poll = time.Hour }),
@@ -137,10 +137,10 @@ func TestTheFloorAfterAWakeIsSaidWhenItIsWhatHoldsTheSleep(t *testing.T) {
 	}
 }
 
-// 5AR of QA pass 5 (the user: "always button everywhere, this matches the ssh devbox where i have
-// to enter before it wakes"): Chrome on the Mac marks a load its user began (Sec-Fetch-User: ?1)
-// and woke the VM by itself; WebKit, every browser on iOS, never does. No page load wakes it, with
-// ?1, without it or without any fetch metadata: the page shows the button, and the button wakes.
+// The editor's page wakes as `ssh devbox` does, by a button as that does by Enter. Chrome marks a
+// load its user began (Sec-Fetch-User: ?1); WebKit, every browser on iOS, never does. No page load
+// wakes the VM, with ?1, without it or without any fetch metadata: the page shows the button, and
+// the button wakes.
 func TestNoPageLoadWakesTheVMOnlyTheButton(t *testing.T) {
 	h := start(t, stoppedVM(true))
 	owner := cookie(signedCookie(t, time.Now().Add(24*time.Hour)))
@@ -355,7 +355,7 @@ func TestAWakeOverSSHSaysWhoseConnectionWokeIt(t *testing.T) {
 
 func TestDevboxSleepInTheVMReachesTheGatewayThroughBusy(t *testing.T) {
 	h := start(t, withFakeClock())
-	// Something runs, which the user was shown and said to sleep anyway.
+	// Something runs, which the user was shown and chose to sleep over.
 	busy := strings.Replace(busyWith(programJSON("1-1", "node vite", "pts/2", "")), `"v":1}`,
 		`"sleep_request":{"at":`+strconv.FormatInt(h.clock.Now().UnixMilli(), 10)+`,"force":true,"if_idle":false,"v":1},"v":1}`, 1)
 	h.runs(busy)
@@ -417,7 +417,7 @@ func TestTheAwakePageSaysWhatEachAgentDoesAndWhyTheCountdownRestarted(t *testing
 	}
 }
 
-func TestWhoWokeTheVMAndWhatRunsIsTheOwnersAlone(t *testing.T) {
+func TestWhoWokeTheVMAndWhatRunsIsTheUsersAlone(t *testing.T) {
 	h := start(t, stoppedVM(true))
 	<-h.gw.RequestWake("ssh", "Rex (iPhone) reconnected")
 	h.wakeDone()
@@ -557,8 +557,8 @@ func TestCodeServersLoginAndRefusalsAreNotUse(t *testing.T) {
 }
 
 // `devbox status --why` reads decisions.json on the host: the file has the shape of the shared
-// fixture, which the Rust tests read too. On a real server the two disagreed, and `--why` said
-// the gateway had decided nothing in a day it had decided all day.
+// fixture, which the Rust tests read too. Were the two to disagree, `--why` would say
+// the gateway decided nothing in a day it decided all day.
 func TestTheHistoryFileHasTheShapeTheCLIReads(t *testing.T) {
 	fixture := readContract(t, "decisions.json")
 	var decisions []gateway.Decision
@@ -605,7 +605,7 @@ func TestAnIdleCheckThatFindsTheSameAgainIsCountedAndSaysWhy(t *testing.T) {
 	}
 }
 
-// The VM says when it sleeps (Z of QA pass 3): the gateway tells `devbox busy` when that is, with
+// The VM says when it sleeps: the gateway tells `devbox busy` when that is, with
 // its floor after a wake, and an older devbox in the VM is asked as before.
 func TestTheVMIsToldWhenItSleeps(t *testing.T) {
 	h := start(t, withFakeClock(), withConfig("[sleep]\nidle = \"15m\"\nmin_up = \"10m\""))
@@ -630,10 +630,10 @@ func TestTheVMIsToldWhenItSleeps(t *testing.T) {
 	}
 }
 
-// 4F of QA pass 4: the Rex app on a computer retries all day while the devbox sleeps, and each
-// held reconnect was an entry of its own: 485 in a day pushed the sleeps and wakes out of the
-// history `status --why` shows. Now one device's reconnects are one entry a sleep, which counts
-// them and says from when to when.
+// The Rex app on a computer retries all day while the devbox sleeps. Were each held reconnect an
+// entry of its own, hundreds in a day would push the sleeps and wakes out of the history
+// `status --why` shows: one device's reconnects are one entry a sleep, which counts them and says
+// from when to when.
 func TestHeldReconnectsAreOneEntryASleepAndPushNoSleepOutOfTheHistory(t *testing.T) {
 	h := start(t, stoppedVM(true))
 	signer := h.pair()

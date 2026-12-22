@@ -201,7 +201,7 @@ func (g *Gateway) serveDevbox(w http.ResponseWriter, r *http.Request) {
 		route(http.MethodPost, false, false, func() { g.serveLogin(w, r, s) })
 	case keepAwakePath:
 		// A key or a click on the editor page while its bar says a sleep is near: the user's
-		// own answer to "press any key to keep it awake" (5AQ of QA pass 5). The editor's typing
+		// own answer to "press any key to keep it awake". The editor's typing
 		// counts only by its bytes in a minute, which can be after the sleep.
 		route(http.MethodPost, true, true, func() {
 			if g.warning.Load() != nil {
@@ -377,8 +377,8 @@ func (g *Gateway) minuteLoop(ctx context.Context) {
 		case <-ticker.C:
 		}
 		// What came before a sleep began was counted by the decision to sleep; what came since
-		// is the user's, and wants the VM back (4AF of QA pass 4: a minute's bytes from before
-		// a sleep restarted the countdown after it).
+		// is the user's, and wants the VM back. A minute's bytes from before a sleep never
+		// restart the countdown after it.
 		bytes := g.minuteBytes.Swap(0)
 		carried := g.carriedBytes.Swap(0)
 		if s := g.settings(); s != nil && bytes > 0 && bytes >= int64(s.host.Sleep.ActivityBytesPerMin) {

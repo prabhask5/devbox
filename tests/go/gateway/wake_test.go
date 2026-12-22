@@ -457,7 +457,7 @@ func TestAFileUnderTheReleasesNameThatIsNotTheReleaseIsReplacedAtTheWake(t *test
 	}
 }
 
-// 5AG of QA pass 5: a VM woken from its saved memory goes on from the time it went to sleep at.
+// A VM woken from its saved memory goes on from the time it went to sleep at.
 // The wake sets its clock to the host's first, before Rex, code-server and the sync, and with
 // the host's time at that moment, however long it slept.
 func TestAWakeFromSavedMemorySetsTheClockFirst(t *testing.T) {
@@ -497,7 +497,7 @@ func TestAWakeFromSavedMemorySetsTheClockFirst(t *testing.T) {
 	}
 }
 
-// 5AG: a clock that cannot be set is said in the wake's log and in the health, never passed over.
+// A clock that cannot be set is said in the wake's log and in the health, never passed over.
 func TestAClockThatCannotBeSetIsSaid(t *testing.T) {
 	h := start(t, stoppedVM(true), withTimings(func(timings *gateway.Timings) { timings.RexTimeout = 200 * time.Millisecond }))
 	h.vm.sshd.Program("sudo", func(_ []string, _ io.Reader, _, stderr io.Writer) uint32 {

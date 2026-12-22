@@ -75,7 +75,7 @@ export function waitedMs(wake: Wake): number {
 
 /**
  * Where a finished wake's time went, on one clock from the request, so that its parts add up to
- * the whole: "waiting to start 6s, memory restored 34s" (4AG of QA pass 4).
+ * the whole: "waiting to start 6s, memory restored 34s".
  */
 export function readyHow(wake: Wake): string {
   const parts: string[] = [];

@@ -220,7 +220,7 @@ impl Inside<'_> {
 
     /// Steps the VM's clock to the host's, first of all after a wake from saved memory: the VM
     /// goes on from the time it went to sleep at until NTP catches up, minutes later, and
-    /// everything it writes meanwhile has the wrong time (5AG of QA pass 5). A failure is said,
+    /// everything it writes meanwhile has the wrong time. A failure is said,
     /// never passed over.
     fn set_clock(&self, system: &dyn System) -> Result<(), SetupError> {
         let now = system.now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_secs();
@@ -634,7 +634,7 @@ pub(crate) fn ntfy(
 }
 
 /// Sets the VM's time zone to `name`, the host's, so that `date`, sshd's "Last login", its logs
-/// and its own `status` read like the host (4X of QA pass 4), and records it.
+/// and its own `status` read like the host, and records it.
 pub(crate) fn zone(
     system: &dyn System,
     paths: &Paths,
@@ -695,7 +695,7 @@ pub(crate) fn cleanup(
 }
 
 /// Records that the VM's time zone is `name`, read from it: what `up` knows of it while the VM
-/// sleeps (5AD of QA pass 5).
+/// sleeps.
 pub(crate) fn record_zone(
     system: &dyn System,
     paths: &Paths,
@@ -886,7 +886,7 @@ pub fn metrics_freed(taken: &Taken) -> Vec<crate::talk::Change> {
     changes
 }
 
-/// Stops what has the port, as the user said yes to.
+/// Stops what has the port, once that was agreed to.
 pub(crate) fn metrics_free(incus: &Incus, instance: &str, taken: &Taken) -> Result<(), SetupError> {
     let inside = Inside { incus, instance };
     let unit = taken.unit.as_deref().unwrap_or("-");

@@ -256,7 +256,7 @@ fn up_sums_up_what_it_changed_and_devbox_log_keeps_it() {
         .unwrap();
     assert_eq!(user.change.transition(), "not there → made");
     assert_eq!(user.change.why, "the gateway runs as a user of its own, with its own keys");
-    // F of QA pass 3: every change says before → after, why and its undo, never a placeholder.
+    // Every change says before → after, why and its undo, never a placeholder.
     every_change_is_whole(&kept);
 
     let (code, log, _) = devbox(&system, &["log", "system user"]);
@@ -296,7 +296,7 @@ fn up_sums_up_what_it_changed_and_devbox_log_keeps_it() {
     every_change_is_whole(&all);
 }
 
-/// 5AI of QA pass 5: `devbox log` lists newest first, as `moi log` does, and every entry names
+/// `devbox log` lists newest first, as `moi log` does, and every entry names
 /// what made it: a change kept outside a run's record gets the command that runs.
 #[test]
 fn devbox_log_is_newest_first_and_names_what_made_each() {
@@ -343,8 +343,8 @@ fn every_change_is_whole(kept: &[devbox_core::talk::Kept]) {
             );
         }
         assert!(change.before.is_some() || change.after.is_some(), "{change:?}");
-        // 4K of QA pass 4: never a placeholder for what it was, and the undo is one whole
-        // command or "none" and why.
+        // Never a placeholder for what it was, and the undo is one whole command or "none"
+        // and why.
         assert!(
             change
                 .before
@@ -387,8 +387,7 @@ fn has_placeholder(text: &str) -> bool {
     })
 }
 
-/// Sweep 8 of QA pass 4: an undo that is a devbox command is one devbox takes, as the shell
-/// gives it its words.
+/// An undo that is a devbox command is one devbox takes, as the shell gives it its words.
 pub(crate) fn undo_parses(undo: &str) {
     let Some(command) =
         undo.strip_prefix('`').and_then(|rest| rest.split_once('`')).map(|(c, _)| c)
@@ -809,7 +808,7 @@ fn down_deletes_the_vm_only_when_its_name_is_typed() {
 /// ARCHITECTURE.md § Setup: an instance with the name devbox wants, which devbox did not make,
 /// is never changed without the user saying so on a terminal, and never deleted.
 #[test]
-fn an_instance_devbox_did_not_make_is_set_aside_only_when_the_owner_says_so() {
+fn an_instance_devbox_did_not_make_is_set_aside_only_when_the_user_says_so() {
     let refusal = "an instance named devbox is on this host, and devbox did not make it. On a terminal, `devbox up` asks whether to set it aside (stopped and renamed devbox-old, never deleted); or run `devbox up --instance devbox-vm` to create devbox's own beside it, under that name. Nothing was changed.\n";
     let mut args = vec!["up"];
     args.extend(FRESH);
@@ -949,8 +948,8 @@ fn devboxs_own_vm_gets_only_what_sleeping_needs() {
 }
 
 /// On btrfs a VM's limit is its disk plus `size.state`, and rewritten blocks count twice: with room
-/// for the memory only, a disk that was not full reached it and turned read-only under three
-/// agents (2026-12-08).
+/// for the memory only, a disk that is not full reaches it and turns read-only under the agents
+/// at work.
 #[test]
 fn on_btrfs_twice_the_disk_is_reserved() {
     let mut args = vec!["up"];
@@ -975,7 +974,7 @@ fn on_btrfs_twice_the_disk_is_reserved() {
     let (_, out, _) = devbox(&system, &["doctor"]);
     assert!(out.contains("✗ There is room on disk for its memory — size.state = 6GiB for 5GiB of memory and a 60GiB disk on btrfs, which needs 120GiB"), "{out}");
     // With less free than the memory takes, the memory's room is not what stops up (it is
-    // reserved already), and devbox takes no snapshot (5K of QA pass 5): up raises the limit,
+    // reserved already), and devbox takes no snapshot: up raises the limit,
     // which takes no space; `doctor` and the health say the pool is nearly full.
     let (code, out, err) = devbox(&system, &["up", "--yes"]);
     assert_eq!((code, err.as_str()), (ExitCode::SUCCESS, ""), "{out}");
@@ -1209,7 +1208,7 @@ fn dotfiles_are_cloned_read_and_applied() {
 
 /// A checkout that cannot be updated is applied as it is, and that is said.
 #[test]
-fn dotfiles_that_could_not_be_updated_are_applied_and_the_owner_is_told() {
+fn dotfiles_that_could_not_be_updated_are_applied_and_the_user_is_told() {
     let system = set_up();
     system.incus(|incus| {
         incus.inside = Some(Box::new(|command: &[String]| {
@@ -1424,7 +1423,7 @@ fn what_waits_for_up_and_hooks_that_run_nothing_are_said_with_the_command() {
     let kept = "~/dotfiles, 2026-09-21T13:20:00Z: kept 2 files not on GitHub in ~/.local/state/devbox/dotfiles-kept/1790000000.tar.gz (`tar -tzvf ~/.local/state/devbox/dotfiles-kept/1790000000.tar.gz`)";
     system.incus(|incus| {
         let vm = incus.instances.get_mut("devbox").unwrap();
-        // Three archives kept (Y of QA pass 3): the latest and a count, not all three in full.
+        // Three archives kept: the latest and a count, not all three in full.
         let kept_record =
             format!("1789000000\tolder one\n1789500000\tolder two\n1790000000\t{kept}");
         for (file, text) in [
@@ -1636,7 +1635,7 @@ impl devbox_core::commands::UpExtras for Moi {
     }
 }
 
-/// An agent that went missing in the VM (an upgrade that failed partway, on the user's VM):
+/// An agent that went missing in the VM (an upgrade that failed partway):
 /// `doctor` says so, `doctor --fix` runs `up`, whose plan puts back that agent and nothing
 /// else, and the check passes after.
 #[test]
@@ -1682,7 +1681,7 @@ fn an_agent_gone_from_the_vm_is_put_back_by_doctor_fix() {
     assert!(planned.contains("    + agents: put back codex (missing in the VM)\n"), "{planned}");
     assert!(!planned.contains("up to date: installed as dev in devbox"), "{planned}");
 
-    // An owner who says yes to each yes-or-no question, and gives nothing else.
+    // A user who says yes to each yes-or-no question, and gives nothing else.
     let yes = |question: &str, _: bool| {
         Some(if question.contains("[y/N]") { "y" } else { "" }.to_owned())
     };
@@ -1692,8 +1691,8 @@ fn an_agent_gone_from_the_vm_is_put_back_by_doctor_fix() {
         terminal: &devbox_core::talk::Answers::new(&yes),
     };
     let mut out = Vec::new();
-    // Under moi the `up` it runs is moi's, with moi's own steps: on a real server it ran devbox's
-    // alone, whose plan told the user to make by hand the DNS record and the route moi keeps.
+    // Under moi the `up` it runs is moi's, with moi's own steps: devbox's alone has a plan that
+    // tells the user to make by hand the DNS record and the route moi keeps.
     let mut moi = Moi(0);
     commands::doctor_fix_with(&front, &mut moi, &mut out).unwrap();
     let out = String::from_utf8(out).unwrap();
@@ -2246,7 +2245,7 @@ fn up_takes_no_snapshot_and_deletes_devboxs_old_ones_once() {
     assert_eq!(snapshots(&fresh), Vec::<String>::new());
 }
 
-/// 5AE of QA pass 5: each change carries its own reason. The Verify and Monitors steps make no
+/// Each change carries its own reason. The Verify and Monitors steps make no
 /// change of their own, so no change says their reasons.
 #[test]
 fn no_change_gives_another_steps_reason() {
@@ -2264,7 +2263,7 @@ fn no_change_gives_another_steps_reason() {
     }
 }
 
-/// Sweep 2 of QA pass 5: nothing devbox prints names a raw `incus snapshot` command.
+/// Nothing devbox prints names a raw `incus snapshot` command.
 #[test]
 fn no_text_names_incus_snapshot() {
     for file in devbox_tests::files_under("crates") {
@@ -2306,8 +2305,8 @@ fn cleanup_switched_off_is_kept_by_the_unattended_update_until_it_is_switched_on
 }
 
 /// On a host whose route a program that embeds devbox keeps (moi), `status` and `doctor` say the
-/// route is that program's, and name no routing file: on a real server under moi, `status` named
-/// the old routing file devbox wrote before, and `doctor` said routing was left to the user.
+/// route is that program's, and name no routing file: `status` does not name a routing file
+/// devbox wrote before, and `doctor` does not say routing is left to the user.
 #[test]
 fn under_an_embedder_status_and_doctor_say_the_route_is_its_own() {
     let system = set_up();
@@ -2327,8 +2326,8 @@ fn under_an_embedder_status_and_doctor_say_the_route_is_its_own() {
     let (_, json, _) = devbox(&system, &["status", "--json"]);
     let json: serde_json::Value = serde_json::from_str(&json).unwrap();
     assert_eq!(json["routing"], serde_json::json!({"provider": "none", "file": null, "by": "moi"}));
-    // V of QA pass 3: devbox's own routing file from before is still there, an extra route
-    // beside moi's: doctor names it and how it goes.
+    // devbox's own routing file from before is still there, an extra route beside moi's: doctor
+    // names it and how it goes.
     let (_, out, _) = devbox(&system, &["doctor"]);
     assert!(out.contains("the route is moi's; devbox's /etc/dokploy/traefik/dynamic/devbox.yml from before routes it too"), "{out}");
     assert!(out.contains("`devbox up --routing none` takes devbox's /etc/dokploy/traefik/dynamic/devbox.yml out and leaves the route to moi"), "{out}");
@@ -2336,8 +2335,8 @@ fn under_an_embedder_status_and_doctor_say_the_route_is_its_own() {
 
     // devbox's own up on that host, as the daily update runs it: the host stays moi's. Nothing
     // in its plan is left to the user for the route or the DNS record (the router is still the
-    // owner's own), and nothing changes in
-    // Traefik's dynamic folder or at Cloudflare (devbox has no way to Cloudflare at all).
+    // user's own), and nothing changes in Traefik's dynamic folder or at Cloudflare (devbox has
+    // no way to Cloudflare at all).
     let dynamic = std::path::Path::new("/etc/dokploy/traefik/dynamic");
     let folder = |system: &FakeSystem| -> Vec<(String, Option<String>)> {
         let names = devbox_core::system::System::read_dir(system, dynamic).unwrap_or_default();
@@ -2393,8 +2392,8 @@ fn under_an_embedder_status_and_doctor_say_the_route_is_its_own() {
     assert!(out.contains("the route is moi's, which checks it"), "{out}");
 }
 
-/// W of QA pass 3: what was seen working is not "left to you". Once a connection from the internet
-/// reached the gateway, `up` says so with when, in place of the router's steps.
+/// What was seen working is not "left to you". Once a connection from the internet reached the
+/// gateway, `up` says so with when, in place of the router's steps.
 #[test]
 fn the_router_is_not_left_to_you_once_it_is_seen_working() {
     let system = dokploy();
@@ -2414,8 +2413,8 @@ fn the_router_is_not_left_to_you_once_it_is_seen_working() {
     assert!(!out.contains("left to you: on your router"), "{out}");
 }
 
-/// LL of QA pass 3: doctor found the VM degraded and did not say by what. A failed unit is named,
-/// with the command that shows why.
+/// When doctor finds the VM degraded it says by what: a failed unit is named, with the command
+/// that shows why.
 #[test]
 fn doctor_names_a_failed_unit_in_the_vm() {
     let system = set_up();
@@ -2434,7 +2433,7 @@ fn doctor_names_a_failed_unit_in_the_vm() {
         "{out}"
     );
     // The VM devbox installs masks it: it has no screen to log in on. And clears its failed
-    // state, which masking keeps (4W of QA pass 4), in the same script, which a VM set up
+    // state, which masking keeps, in the same script, which a VM set up
     // before runs again at its next `up`.
     let script = devbox_tests::read("crates/devbox-core/vm/install.sh");
     let masked = script.find("systemctl mask --now getty@tty1.service").expect("masked");
@@ -2442,7 +2441,7 @@ fn doctor_names_a_failed_unit_in_the_vm() {
     assert!(masked < reset, "the failed state is cleared after the mask");
 }
 
-/// 4X of QA pass 4: the VM's clock reads like the host's. `up` sets a new VM's time zone to the
+/// The VM's clock reads like the host's. `up` sets a new VM's time zone to the
 /// host's, as a change with before and after, and a second run leaves it.
 #[test]
 fn the_vm_gets_the_hosts_time_zone_as_a_change() {
@@ -2476,7 +2475,7 @@ fn the_vm_gets_the_hosts_time_zone_as_a_change() {
     );
 }
 
-/// 5AD of QA pass 5: the before of the zone is read, never assumed. A VM that runs is asked its
+/// The before of the zone is read, never assumed. A VM that runs is asked its
 /// zone when devbox has no record of one; a sleeping VM with no record is not checked, and `up`
 /// does not wake it for it. With the record, `up` twice on a sleeping VM plans nothing and
 /// leaves it asleep.
@@ -2543,7 +2542,7 @@ fn up_reads_the_vms_zone_and_never_wakes_it_for_one_it_has() {
     }
 }
 
-/// 4U of QA pass 4: `ntfy test` sends, and says only that: the topic, the secret on a public
+/// `ntfy test` sends, and says only that: the topic, the secret on a public
 /// server, is `ntfy`'s to show.
 #[test]
 fn ntfy_test_only_sends_and_says_so() {
@@ -2596,7 +2595,7 @@ fn up_takes_the_old_wake_push_setting_out_of_gateway_toml() {
     );
 }
 
-/// Sweep 5 of QA pass 4: a `devbox up` that is killed halfway (here at its last step, the check
+/// A `devbox up` that is killed halfway (here at its last step, the check
 /// through the public path) keeps in `devbox log` every change it made before: each is written
 /// down as it happens, not at the end of the run.
 #[test]

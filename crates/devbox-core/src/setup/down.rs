@@ -340,7 +340,7 @@ fn firewall_rule_out(
     Ok(())
 }
 
-/// devbox's VM: deleted when the user asked for that; else kept, and marked as devbox's so
+/// devbox's VM: deleted when that was asked for; else kept, and marked as devbox's so
 /// that a later `up` uses it again, whoever first made it.
 fn the_vm(
     pass: &mut Pass,

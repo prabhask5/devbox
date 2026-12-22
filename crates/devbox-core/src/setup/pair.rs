@@ -21,7 +21,7 @@ use crate::system::{Command, System};
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Reach {
-    /// The devbox: the user's user in the VM.
+    /// The devbox: the VM user.
     Devbox,
     /// This server's own shell, as `host@`.
     Server,
@@ -133,9 +133,9 @@ pub struct Entry {
 pub struct Place {
     /// The SSH host.
     pub host: String,
-    /// The user's user in the VM.
+    /// The VM user.
     pub vm_user: String,
-    /// The user's user on this server, whom the host shell logs in as (or would).
+    /// The user's account on this server, which the host shell logs in as (or would).
     pub host_user: String,
     /// Whether the host shell is on.
     pub host_shell: bool,
@@ -216,7 +216,7 @@ pub fn named(entries: &[Entry]) -> String {
         .join(", ")
 }
 
-/// Opens a one-time link where the device hands its key, as `devbox ssh keys pair` always did,
+/// Opens a one-time link where the device hands its key, as `devbox ssh keys pair` does,
 /// with what the page shows once it has: the entries to add in Rex.
 ///
 /// # Errors
@@ -373,7 +373,7 @@ pub fn first_login(
 
 /// The `LaunchAgent` the block installs on a Mac, which puts the keys of the Keychain back in the
 /// agent at every login (`ssh-add --apple-load-keychain`): macOS's agent forgets them at a restart,
-/// and the Rex app ("SSH agent: System") then has no key (5AP of QA pass 5).
+/// and the Rex app ("SSH agent: System") then has no key.
 pub const MAC_AGENT: &str = "~/Library/LaunchAgents/io.devbox.ssh-add.plist";
 
 /// The marked lines at the very top of a Mac's `~/.ssh/config`, outside any `Host`, that hold
@@ -390,8 +390,8 @@ const KEYCHAIN_END: &str = "# <<< devbox keychain";
 /// agent's key has its private file on the computer (an `~/.ssh/id_*` whose public half is the
 /// same), the `Host` entries use that file; only a key that lives in the agent alone (1Password,
 /// Secretive, a hardware key) gets a public-only copy, and the block says the computer logs in
-/// only while the agent holds it (5AP of QA pass 5: macOS's agent forgot the key at a restart,
-/// and the copy left ssh nothing to sign with). On a Mac, for a key with its file, it adds the
+/// only while the agent holds it (macOS's agent forgets a key at a restart, and a public-only
+/// copy leaves ssh nothing to sign with). On a Mac, for a key with its file, it adds the
 /// Keychain lines, puts the key in the Keychain once with Apple's own `/usr/bin/ssh-add`
 /// (Homebrew's has no `--apple-use-keychain`), and installs [`MAC_AGENT`]. It sends the key over
 /// the one-time link `url`, pins the gateway's `host_key` in `~/.ssh/known_hosts_devbox`, writes

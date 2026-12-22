@@ -395,7 +395,7 @@ pub(crate) fn dotfiles(
         return result(name, SyncStatus::Error, "couldn't read its state; left as it is");
     };
     // A branch GitHub squash- or rebase-merged has commits on no remote, but its work is on the
-    // default branch: nothing of it is only here (5AJ of QA pass 5).
+    // default branch: nothing of it is only here.
     for (other, commits) in &mut found.others {
         if *commits > 0 && merged_into(git, &format!("refs/heads/{other}"), &remote) {
             *commits = 0;
@@ -458,7 +458,7 @@ pub(crate) fn dotfiles(
         let _ = system.append(&state_dir.join(KEPT), record.as_bytes(), 0o644);
         said.push(line);
     }
-    // A change like any other, in `devbox log` (4Z of QA pass 4: only a record line said it).
+    // A change like any other, in `devbox log`, beside the record's line.
     let change = reset_change(&found, &default, &kept);
     let _ = devbox_core::kept::keep(system, &state_dir.join(devbox_core::kept::FILE), &[change]);
     result(name, SyncStatus::Updated, said.join("; "))

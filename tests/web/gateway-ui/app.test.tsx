@@ -149,7 +149,7 @@ test("ready: says what opens and reloads into it", () => {
   expect(screen.getByRole("heading").textContent).toBe("Ready");
   expect(text(".sub")).toEqual(["Opening VS Code…"]);
   expect(dot()).toBe("dot ok");
-  // Where the time went, on the clock above it (4AG of QA pass 4).
+  // Where the time went, on the clock above it.
   expect(text(".meta span")).toEqual(["3.5s", "done: memory restored 2.5s"]);
   expect(screen.getByRole("progressbar").getAttribute("aria-valuenow")).toBe("100");
   expect(then).toBe("open");
@@ -354,7 +354,7 @@ test("a page nobody may have been looking at asks before it wakes the VM", () =>
   expect(screen.queryByText("Wake it")).toBeNull();
 });
 
-// 4AF of QA pass 4: an editor page open while the user puts the VM to sleep follows the sleep
+// An editor page open while the user puts the VM to sleep follows the sleep
 // (going to sleep, then asleep, by whom and when, in this device's zone) and wakes the VM only
 // when they click or press a key in it.
 test("a page that asks follows a sleep to the end and says who put it to sleep, and when", () => {
@@ -385,7 +385,7 @@ test("a page that asks follows a sleep to the end and says who put it to sleep, 
     "Saving its memory, then it sleeps (about 50s): this can't be stopped. Press Wake it, or any key, to wake it as soon as the save ends.",
   );
   expect(then).toBe("none");
-  // 5AL of QA pass 5: while this sleep goes on, the footer is this sleep's, never the one before
+  // While this sleep goes on, the footer is this sleep's, never the one before
   expect(text("footer")[0]).toMatch(
     /^Going to sleep since \d\d:\d\d [A-Z]+ \(put to sleep by you\)$/,
   );
@@ -411,8 +411,8 @@ test("a page that asks follows a sleep to the end and says who put it to sleep, 
   expect(after.onWake).toHaveBeenCalledOnce();
 });
 
-// 5AK of QA pass 5: a click during the save showed nothing until the save had ended, a minute and
-// more. The gateway answers it in the status at once (`sleeping.wakesAfter`), and the page says so.
+// A click during the save is never left unanswered until the save ends, a minute and more: the
+// gateway answers it in the status at once (`sleeping.wakesAfter`), and the page says so.
 test("a click during the save is answered at once: waking as soon as the save ends", () => {
   const saving =
     (wakesAfter?: string) =>
@@ -437,7 +437,7 @@ test("a click during the save is answered at once: waking as soon as the save en
   expect(clicked.then).toBe("none");
 });
 
-// 5AQ: before its memory is saved, a sleep is called off by a click or a key, and the page says so.
+// Before its memory is saved, a sleep is called off by a click or a key, and the page says so.
 test("before the save, the page says that a click or a key keeps it awake", () => {
   const looking = (status: GatewayStatus): GatewayStatus => ({
     ...ended(status, "running"),

@@ -145,7 +145,7 @@ fn tell(system: &dyn System, options: &UpdateOptions, outcome: &Result<UpdateRep
 }
 
 /// Why this is no moment to change things in the VM; `None` when it is asleep, or when nothing has
-/// run in it for a while and its owner is away. Whoever does not answer is in the way: a VM that
+/// run in it for a while and the user is away. Whoever does not answer is in the way: a VM that
 /// cannot be asked may be at work.
 fn in_the_way(system: &dyn System, paths: &Paths) -> Option<String> {
     let config = existing_config(system, paths)?;

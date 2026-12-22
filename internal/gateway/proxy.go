@@ -60,8 +60,8 @@ func (g *Gateway) newForwarder(transport http.RoundTripper, target func(*setting
 
 // editorScript is what the gateway adds to each of code-server's pages: when the VM starts going
 // to sleep, the page turns into the gateway's, which says so and wakes the VM only on a click or
-// a key in it (4AF of QA pass 4: VS Code stayed on screen over a sleeping VM). The address is
-// the gateway's own, which code-server's policy allows as 'self'.
+// a key in it, so that the editor never stays on screen over a sleeping VM. The address is the
+// gateway's own, which code-server's policy allows as 'self'.
 const editorScript = `<script src="` + editorScriptPath + `" defer></script>`
 
 // pageMax is the largest page the gateway reads to add its script; a larger one goes untouched.
@@ -179,11 +179,11 @@ func (g *Gateway) serveHTTP(w http.ResponseWriter, r *http.Request) {
 	if isPage(r) && (!ready || v.phase == PhaseWaking && !g.skips(r, v.wakeID)) {
 		// A wake already under way is shown to anyone, live: the password starts a wake, and
 		// the boot screen follows one that runs without it.
-		// No page load wakes the VM (the user's decision, 5AR of QA pass 5: "always button
-		// everywhere", as `ssh devbox` waits for Enter). Chrome marks a load its user began and
-		// WebKit, every browser on iOS, never does, so the Mac's page woke the VM by itself and
-		// the phone's showed the button. The page's button, or a key on it, is the editor's only
-		// way to wake; a wake already under way shows its progress to every load.
+		// No page load wakes the VM, as `ssh devbox` waits for Enter. Chrome marks a load its
+		// user began and WebKit, every browser on iOS, never does, so a rule that trusted the
+		// mark would wake the VM by itself on one device and show the button on another. The
+		// page's button, or a key on it, is the editor's only way to wake; a wake already under
+		// way shows its progress to every load.
 		data := bootData{NeedsAuth: !authed, AskWake: authed && v.phase != PhaseWaking}
 		g.serveBoot(w, r, data, http.StatusOK)
 		return

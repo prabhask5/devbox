@@ -20,7 +20,7 @@ func (c *countingTransport) RoundTrip(*http.Request) (*http.Response, error) {
 }
 
 // Every push goes through sendPushes, which refuses one without a title or a text: it would reach
-// the phone as a blank notice with only its time (seen 2026-12-12). The log names who tried.
+// the phone as a blank notice with only its time. The log names who tried.
 func TestABlankPushIsRefusedAndTheLogNamesWhoTried(t *testing.T) {
 	var logs bytes.Buffer
 	transport := &countingTransport{}

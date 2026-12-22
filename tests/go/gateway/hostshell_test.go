@@ -17,7 +17,7 @@ import (
 	"github.com/prabhask5/devbox/tests/fakes/sshd"
 )
 
-// hostOwner is the user's user on the host, whom the host shell logs in as.
+// hostOwner is the user's account on the host, whom the host shell logs in as.
 const hostOwner = "owner"
 
 // hostShell is a gateway with the host shell on, the host's sshd stood in for by a fake one, and

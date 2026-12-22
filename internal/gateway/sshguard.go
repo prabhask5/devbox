@@ -14,7 +14,7 @@ import (
 //
 // A key the gateway does not know is not an attack: clients offer every key of their agent, one
 // after another, and the Rex app retries by itself. What counts towards a ban is what the
-// owner's devices never do: asking for a password or keyboard-interactive login instead of
+// user's devices never do: asking for a password or keyboard-interactive login instead of
 // offering a key, or connecting without trying to log in at all (a scan); and failing far more
 // often than any device retries. Never banned: the house's own public address (where the SSH
 // host's name points, which a DDNS updater keeps current), and an address a valid key logged in
@@ -63,7 +63,7 @@ type sshAddr struct {
 }
 
 // keyCame reports whether a key that is let in came from a within sshYoursFor: it could be the
-// owner's.
+// user's.
 func (a *sshAddr) keyCame(now time.Time) bool {
 	last := a.loggedIn
 	if a.letIn.After(last) {

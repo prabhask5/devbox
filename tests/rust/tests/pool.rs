@@ -1,7 +1,7 @@
 //! The storage pool under the VM (`devbox_core::pool`): the measure, which the gateway makes
 //! too (the cases in `tests/fixtures/pool` are run by both), what `devbox status` and
-//! `devbox doctor` say of it, and that `devbox up`, which takes no snapshot of the VM (5K of QA
-//! pass 5), is not stopped by a pool that is nearly full.
+//! `devbox doctor` say of it, and that `devbox up`, which takes no snapshot of the VM, is not
+//! stopped by a pool that is nearly full.
 
 use std::process::ExitCode;
 
@@ -345,7 +345,7 @@ fn about_to_change() -> FakeSystem {
     system
 }
 
-/// 5K of QA pass 5: `up` takes no snapshot, so a pool that is nearly full (one byte short of the
+/// `up` takes no snapshot, so a pool that is nearly full (one byte short of the
 /// next sleep and a day of building), measured or not, does not stop it, with nobody there or
 /// not; and it takes none.
 #[test]

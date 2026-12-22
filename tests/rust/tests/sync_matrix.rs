@@ -219,7 +219,7 @@ fn a_branch_whose_upstream_was_deleted_is_skipped() {
 }
 
 /// A checkout whose branch was merged and deleted on GitHub goes back to the default branch, as a
-/// change it says with its undo; the branch stays. On a real VM sync said for days what to type.
+/// change it says with its undo; the branch stays. Sync does it, and never says what to type.
 #[test]
 fn a_branch_merged_and_deleted_on_github_goes_back_to_the_default_branch() {
     let s = Sandbox::new();
@@ -388,7 +388,7 @@ fn safety_refs_are_kept_for_thirty_days() {
 }
 
 #[test]
-fn an_older_stash_of_the_owner_is_left_in_place() {
+fn an_older_stash_of_the_user_is_left_in_place() {
     let s = Sandbox::new();
     let dir = s.repository("app");
     s.write(&dir, "README.md", "# app\nan old idea\n");

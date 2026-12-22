@@ -1102,7 +1102,7 @@ fn inside(
         }
     } else if c.options.keep_asleep && asleep && only_the_release {
         let tag = host.release.clone().unwrap_or_default();
-        // Its own before and after (4K of QA pass 4): "v2.29.0 → v2.30.0, when it next wakes".
+        // Its own before and after: "v2.29.0 → v2.30.0, when it next wakes".
         let was = host.remembered["release"].as_str().unwrap_or("the release it had").to_owned();
         step.act_from(
             format!(
@@ -1221,9 +1221,9 @@ fn inside(
 
 /// What the plan says of agents that do not run: `+ agents: put back codex and opencode
 /// (missing in the VM)`, and those that are there but do not run.
-/// The VM's time zone, which follows the host's, so that its clock reads like the host's (4X of
-/// QA pass 4). The before is read, never assumed (5AD of QA pass 5: with no record, a VM set to
-/// the host's zone already was planned as UTC, the image's, and woken for it): devbox's
+/// The VM's time zone, which follows the host's, so that its clock reads like the host's.
+/// The before is read, never assumed (with no record, a VM set to the host's zone already
+/// would be planned as UTC, the image's, and woken for it): devbox's
 /// record of the zone it set, else the zone a running VM says it has. A sleeping VM with no
 /// record is not checked, and not woken for it.
 fn vm_zone(c: &Context, host: &Host, instance: &str, same_vm: bool, step: &mut Step) {
@@ -1463,7 +1463,7 @@ fn write_if_changed(c: &Context, step: &mut Step, path: &Path, content: &str, wh
             step.act_from(format!("+ write {}: {what}", path.display()), action, "not there", what);
         }
         Some(existing) => {
-            // What differs is said, so a rewrite is never a mystery (QA pass 3).
+            // What differs is said, so a rewrite is never a mystery.
             let (before, after) = differences(&existing, content);
             step.act_from(
                 format!("~ replace {}: {what}; {before} → {after}", path.display()),
@@ -1856,7 +1856,7 @@ fn outside(c: &Context, desired: &Desired) -> Step {
     };
     let lan = super::inspect::lan_address(system);
     let public = super::inspect::public_address(system);
-    // What was seen working is not left to anyone (W of QA pass 3): once a connection from the
+    // What was seen working is not left to anyone: once a connection from the
     // internet reached the gateway, the router's part is done.
     let reached = super::inspect::gateway_status(system, &desired.config)
         .as_ref()
@@ -1982,8 +1982,7 @@ fn in_the_vm(action: &Action) -> bool {
     )
 }
 
-/// A sleeping VM is woken only for a change that needs it, and the plan says so first (5AD of
-/// QA pass 5: `up` woke the VM for a zone it had).
+/// A sleeping VM is woken only for a change that needs it, and the plan says so first.
 fn wakes_the_vm(host: &Host, steps: [&Step; 4]) -> Option<String> {
     let asleep = host.instance.as_ref().is_some_and(|found| found.status != "Running");
     let inside: Vec<&str> = steps
@@ -2027,8 +2026,8 @@ pub(crate) fn plan(c: &Context) -> Result<Plan, SetupError> {
         (c.paths.gateway_config(), &gateway, "what the gateway reads of it"),
         (c.paths.ssh_host_file(), &ssh_host, "the SSH host's name, for the gateway's SSH server"),
     ] {
-        // ssh-host.json holds no host key: it is written only when what it says changes (QA pass 3
-        // saw it "replaced" in a run with nothing to change).
+        // ssh-host.json holds no host key: it is written only when what it says changes, never in
+        // a run with nothing to change.
         let holds_host_key = path != c.paths.ssh_host_file();
         if records_host_key
             && holds_host_key

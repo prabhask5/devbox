@@ -58,7 +58,7 @@ const (
 	StepSync        WakePhaseID = "sync"
 	// StepSSH is no step of the wake: how long the VM's SSH server took to answer once it
 	// started, as an SSH login saw it. Recorded so that the SSH screen's estimate is measured
-	// too (a fixed second said "about 1s" for a restore whose SSH took 24 s, 2026-12-14).
+	// too: the SSH server of a restored VM can take far longer to answer than a fixed second.
 	StepSSH WakePhaseID = "ssh"
 )
 
@@ -264,7 +264,7 @@ type SSHStats struct {
 	// gateway started. The proof that the router's forwarding works.
 	ReachedFromOutside int64 `json:"reachedFromOutside,omitempty"`
 	// Unsigned: each key a device offered and never signed with, the last time, newest first;
-	// absent when none has since the gateway started (5AO of QA pass 5).
+	// absent when none has since the gateway started.
 	Unsigned []Unsigned `json:"unsigned,omitempty"`
 }
 

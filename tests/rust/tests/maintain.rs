@@ -432,7 +432,7 @@ fn an_agent_that_cannot_be_upgraded_stays_and_is_said_once_a_day() {
     assert_eq!(pushed.lock().unwrap().len(), 1, "once a day");
 }
 
-/// `upgrade-agent.sh` itself, against an npm that stops partway as it did on the user's VM:
+/// `upgrade-agent.sh` itself, against an npm that stops partway:
 /// the old version stays and runs, and npm's staging directories are gone; then one that works
 /// takes its place.
 #[test]
@@ -526,9 +526,9 @@ fn nothing_newer_means_nothing_is_restarted() {
     assert!(!system.ran().iter().any(|c| c.program == "rex"));
 }
 
-/// Seen in QA pass 3: a run cut off after the new code-server was installed and before it was
-/// started again left the old one running, and every run after it saw no change and restarted
-/// nothing. What runs is the version last started onto, so the next run starts it.
+/// A run cut off after the new code-server is installed and before it is started again leaves
+/// the old one running, and a run that compared installed versions would see no change and
+/// restart nothing. What runs is the version last started onto, so the next run starts it.
 #[test]
 fn a_version_installed_but_never_started_is_started_by_the_next_run() {
     let (system, state) = machine(installed("1.0.1", "4.105.0"));
@@ -684,9 +684,9 @@ fn a_metrics_agent_that_cannot_be_downloaded_is_said_and_tried_again_next_time()
     assert_eq!(report["versions"]["beszel-agent"]["after"], devbox_core::metrics::VERSION);
 }
 
-/// HH of QA pass 3: maintain said "packages upgraded" and nothing of which, left Claude Code out,
-/// and kept nothing in the log. Now it names each package from → to, says the agents that update
-/// themselves with their version, checks the caches, and keeps each upgrade as a change.
+/// "packages upgraded" alone says nothing of which. maintain names each package from → to, says
+/// the agents that update themselves with their version, Claude Code among them, checks the
+/// caches, and keeps each upgrade as a change.
 #[test]
 fn what_maintain_upgrades_is_named_from_and_to_and_kept_and_claude_is_said() {
     let mut vm = installed("1.0.1", "4.104.1");
@@ -720,7 +720,7 @@ fn what_maintain_upgrades_is_named_from_and_to_and_kept_and_claude_is_said() {
     );
 }
 
-/// 4V of QA pass 4: an upgrade of Rex while a Rex terminal is open and an agent works restarts
+/// An upgrade of Rex while a Rex terminal is open and an agent works restarts
 /// nothing: the restart would end them, the maintenance's own terminal among them. It says
 /// when it restarts, and a later run with no terminal open does it.
 #[test]
@@ -770,7 +770,7 @@ fn an_upgrade_restarts_nothing_while_a_terminal_is_open() {
     let _ = state;
 }
 
-/// 5AH of QA pass 5: a restart of code-server ends the editor's own terminals, not Rex's. With
+/// A restart of code-server ends the editor's own terminals, not Rex's. With
 /// Rex terminals open and an agent at work in one, code-server restarts; with a terminal of the
 /// editor open, it waits, and says which terminal and what runs in it.
 #[test]
@@ -819,7 +819,7 @@ fn a_code_server_restart_names_the_editors_terminals_not_rexs() {
     );
 }
 
-/// 4V and 4Z of QA pass 4: a run that its own restart ends keeps what it did before it: the
+/// A run that its own restart ends keeps what it did before it: the
 /// upgrade reaches `devbox log`, and the record of what runs is written as it changes. Here
 /// `rex server stop` ends the run, as it ended the terminal the run was in.
 #[test]

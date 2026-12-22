@@ -323,7 +323,7 @@ fn the_dotfiles_are_synced_too_and_their_new_skills_linked() {
     assert!(!dotfiles.join("late.txt").exists());
 }
 
-/// GitHub's allowance used up (agents polling CI did it on the user's VM): the list cannot be
+/// GitHub's allowance used up (agents polling CI can do it): the list cannot be
 /// had, and no repository is called gone for it; with little left, the list is not asked for;
 /// with the allowance back, a repository GitHub does not list and will not give is gone.
 #[test]

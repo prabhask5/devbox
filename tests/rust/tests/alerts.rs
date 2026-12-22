@@ -215,8 +215,8 @@ fn notice(title: &str, body: &str) -> String {
     .to_string()
 }
 
-/// Every push devbox builds has a title and a text: a blank one reached the phone with only its
-/// time (2026-12-12), from a notice whose title was only spaces and whose session had no name.
+/// Every push devbox builds has a title and a text: a blank one would reach the phone with only
+/// its time, from a notice whose title is only spaces and whose session has no name.
 #[test]
 fn every_push_has_a_title_and_a_text_even_from_an_empty_notice() {
     let mut watcher = Watcher::new(rules());

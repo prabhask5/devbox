@@ -39,7 +39,7 @@ pub fn host_config(config: &Value) -> String {
 /// `ssh-host.json`, from the resolved host config: the SSH host's public name, which the
 /// gateway's SSH server puts in what it tells a refused client, and resolves to the house's own
 /// address (never banned). A file of its own, so that `gateway.toml` keeps the keys an older
-/// release reads. Under a program that embeds devbox, also how its owner types devbox's commands
+/// release reads. Under a program that embeds devbox, also how the user types devbox's commands
 /// (`command`), which the gateway names in what it tells a person; absent, it says `devbox`.
 #[must_use]
 pub fn ssh_host(config: &Value, command: Option<&str>) -> String {

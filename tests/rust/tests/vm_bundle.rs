@@ -353,7 +353,7 @@ fn the_vm_gets_swap_once_where_it_can() {
 /// from GitHub's repository, an author for commits, and git@github.com: addresses that work
 /// without an SSH key. What the user has already is theirs and stays.
 #[test]
-fn agents_can_commit_and_push_and_what_the_owner_set_up_stays() {
+fn agents_can_commit_and_push_and_what_the_user_set_up_stays() {
     let github = "echo \"gh $*\" >> \"$CALLS\"\ncase \"$*\" in\n  'auth login'*) cat >/dev/null ;;\n  'api user --jq '*noreply*) echo 7+dev@users.noreply.github.com ;;\n  'api user --jq '*) echo 'Dev Example' ;;\nesac";
     let git = |vm: &Vm, args: &[&str]| {
         let output = Command::new("git")
@@ -999,7 +999,7 @@ fn an_agent_somebody_else_installed_on_the_port_is_named_and_nothing_is_changed(
     );
     assert_eq!(vm.calls(), "", "nothing was run");
 
-    // Once the user said yes: the unit and its timer stopped and disabled, their files kept.
+    // After a yes from the user: the unit and its timer stopped and disabled, their files kept.
     let (ok, out) = vm.run_with(
         "metrics/metrics.sh",
         &["free", "beszel-agent.service", "812", "beszel-agent-update.timer"],
@@ -1014,7 +1014,7 @@ fn an_agent_somebody_else_installed_on_the_port_is_named_and_nothing_is_changed(
     vm.write("root/proc/812/cgroup", "0::/user.slice/user-1000.slice/session-3.scope\n");
     let (_, out) = vm.run_with("metrics/metrics.sh", &["state"]);
     assert_eq!(out, "unit=no\ntaken=- beszel-agent 812 -\n");
-    // One the user said yes to stopping is ended by its pid.
+    // One whose stopping the user agreed to is ended by its pid.
     let mut child = Command::new("sleep").arg("30").spawn().unwrap();
     let pid = child.id().to_string();
     let (ok, out) = vm.run_with("metrics/metrics.sh", &["free", "-", &pid, "-"]);

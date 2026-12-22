@@ -142,7 +142,7 @@ fn each_key_installs_once_and_a_second_run_changes_nothing() {
 }
 
 #[test]
-fn claude_s_settings_keep_what_claude_code_or_the_owner_set() {
+fn claude_s_settings_keep_what_claude_code_or_the_user_set() {
     let s = sandbox();
     let path = s.home().join(".claude/settings.json");
     let hooks = json!({"PreToolUse": [{"matcher": "Bash", "hooks": [{"type": "command", "command": "audit.sh"}]}]});

@@ -67,7 +67,7 @@ export interface GatewayStatus {
 interface SleepProgress {
   /** When it began (Unix time, ms). */
   began: number;
-  /** `you` when the user asked for it. */
+  /** `you` when the user requested it. */
   by?: string;
   reason: string;
   /** maintenance, looking (the last look at what runs) or saving (its memory). */
@@ -81,7 +81,7 @@ interface SleepProgress {
 
 /** One sleep of the VM. */
 interface LastStop {
-  /** `you` when the user asked for it. */
+  /** `you` when the user requested it. */
   by?: string;
   /** When the VM stopped (Unix time, ms). */
   at: number;

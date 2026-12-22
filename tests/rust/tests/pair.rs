@@ -367,7 +367,7 @@ fn a_strangers_ban_is_counted_and_fine_and_one_that_could_be_yours_is_a_warning(
 }
 
 /// What `devbox up` writes for the gateway's SSH server has the shape of the contract; under a
-/// program that embeds devbox, with the command its owner types.
+/// program that embeds devbox, with the command its user types.
 #[test]
 fn the_ssh_host_file_matches_its_contract() {
     let config: serde_json::Value = serde_json::json!({"hosts": {"ssh": "devbox.example.com"}});
@@ -527,8 +527,8 @@ fn the_computer_block_makes_a_key_when_there_is_none() {
 }
 
 /// Pairing a device whose key is let in already keeps the key's name, and only changes where it
-/// reaches: on a real server pairing the phone for this server renamed its key from the name the
-/// owner gave it to pair's default, and the host shell's list then called it another name again.
+/// reaches: pairing the phone for this server does not rename its key from the name the user gave
+/// it to pair's default, and the host shell's list calls it by that same name.
 #[test]
 fn pairing_a_key_that_is_let_in_already_keeps_its_name_and_adds_where_it_reaches() {
     let system = set_up(true);
@@ -567,10 +567,10 @@ fn pairing_a_key_that_is_let_in_already_keeps_its_name_and_adds_where_it_reaches
     );
 }
 
-/// 5AN of QA pass 5: doctor said "a login through the gateway works" of the Mac's key while the
-/// Mac could not log in: it had only asked about the public key. It says what it asked; and when
-/// the gateway saw the device offer the key and never sign with it since its last login (5AO), it
-/// fails, saying the agent has no key for this.
+/// doctor asks the gateway only about the public key, which does not show that a login works: a
+/// Mac whose agent lost the key cannot log in. It says what it asked; and when the gateway saw
+/// the device offer the key and never sign with it since its last login, it fails, saying the
+/// agent has no key for this.
 #[test]
 fn doctor_says_only_what_it_asked_and_names_a_key_never_signed_with() {
     let system = set_up(true);
@@ -722,11 +722,11 @@ fn devbox_only_block() -> String {
     )
 }
 
-/// 5AP of QA pass 5: after the Mac restarted, Rex and `ssh devbox` were refused. The block had
-/// paired the agent's key and written only its public half as `IdentityFile`, and macOS's agent
-/// forgets keys at a restart. A key in the agent whose private file is in ~/.ssh is used by its
-/// file; on a Mac the Host entries get the Keychain lines, the key goes into the Keychain with
-/// Apple's /usr/bin/ssh-add, and a login item puts it back in the agent after every restart.
+/// macOS's agent forgets keys at a restart, and an `IdentityFile` that is only the public half
+/// of an agent's key is then refused, for Rex and `ssh devbox` alike. A key in the agent whose
+/// private file is in ~/.ssh is used by its file; on a Mac the Host entries get the Keychain
+/// lines, the key goes into the Keychain with Apple's /usr/bin/ssh-add, and a login item puts it
+/// back in the agent after every restart.
 #[test]
 fn a_macs_key_in_the_agent_with_its_file_is_used_by_its_file_and_kept_in_the_keychain() {
     let computer = Computer::new(true, "ssh-ed25519 AAAAmacFAKE me@mac");
@@ -1110,7 +1110,7 @@ fn a_key_only_in_the_agent_keeps_its_public_half_and_says_so() {
     assert!(!computer.home.path().join("Library/LaunchAgents/io.devbox.ssh-add.plist").exists());
 }
 
-/// 5AP: the undo block takes each change away: the Host entries, the pinned key, the login item
+/// The undo block takes each change away: the Host entries, the pinned key, the login item
 /// and the key's place in the Keychain; and a public-only copy, where one was made.
 #[test]
 fn the_undo_block_takes_each_change_of_the_computer_block_away() {

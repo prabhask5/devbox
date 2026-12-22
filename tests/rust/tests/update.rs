@@ -513,13 +513,13 @@ fn the_unattended_up_after_an_update_leaves_a_v2_12_0_host_as_that_release_reads
     }
 }
 
-/// The same unattended run on the user's server, whose VM has a Beszel agent the user set up
+/// The same unattended run on a server whose VM has a Beszel agent the user set up
 /// by hand, on the port devbox's would take, and whose `devbox.toml` has no metrics setting:
 /// the metrics agent is not mentioned, nothing in the VM is asked about it, and the files know
 /// nothing of it. When moi then gives its hub's key, the other agent is named and left alone,
 /// and that `up` and the unattended ones after it still succeed.
 #[test]
-fn the_unattended_up_leaves_an_agent_the_owner_installed_alone() {
+fn the_unattended_up_leaves_an_agent_the_user_installed_alone() {
     use devbox_tests::hosts::{Agent, HUB_KEY, agent};
     let up = |system: &FakeSystem, args: &[&str]| {
         let (mut out, mut err) = (Vec::new(), Vec::new());

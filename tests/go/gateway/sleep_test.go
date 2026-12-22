@@ -17,9 +17,9 @@ import (
 	"github.com/prabhask5/devbox/internal/gateway"
 )
 
-// QA pass 4's sleep path (4AA, 4AD, 4AE, 4AF): the last look before the memory is saved, the user
-// working during the save, `--if-idle` refused at once, a request from an earlier awake period,
-// and an editor page open through a sleep.
+// The sleep's path: the last look before the memory is saved, the user working during the save,
+// `--if-idle` refused at once, a request from an earlier awake period, and an editor page open
+// through a sleep.
 
 // vmSays makes the fake VM's devbox answer busy with what busy holds (idle when it is empty),
 // keep each answer it is given, and say its maintenance is not due.
@@ -54,9 +54,9 @@ func busyNow(t *testing.T) *string {
 	return &out
 }
 
-// 4AA: the user began to work while the VM's memory was saved (an agent said it works), and it
-// slept anyway. Now it wakes again the moment the save ends, and the history says why.
-func TestAnIdleSleepTheOwnerWantsBackDuringTheSaveWakesAgainAtOnce(t *testing.T) {
+// The user begins to work while the VM's memory is saved (an agent says it works): the save
+// cannot be stopped, so the VM wakes again the moment it ends, and the history says why.
+func TestAnIdleSleepTheUserWantsBackDuringTheSaveWakesAgainAtOnce(t *testing.T) {
 	h := start(t, withFakeClock(), withTimings(func(t *gateway.Timings) { t.SaveWatch = 50 * time.Millisecond }))
 	var busy atomic.Pointer[string]
 	h.vmSays(&busy, nil)
@@ -79,7 +79,7 @@ func TestAnIdleSleepTheOwnerWantsBackDuringTheSaveWakesAgainAtOnce(t *testing.T)
 	eventually(t, "the VM awake again", func() bool { return h.status().State == gateway.StateAwake })
 }
 
-// 4AA: an idle sleep looks at the VM last right before the save, after the maintenance: what
+// An idle sleep looks at the VM last right before the save, after the maintenance: what
 // began meanwhile calls it off.
 func TestTheLastLookIsRightBeforeTheSave(t *testing.T) {
 	h := start(t, withTimings(func(t *gateway.Timings) { t.BusyPoll = time.Hour }))
@@ -96,8 +96,8 @@ func TestTheLastLookIsRightBeforeTheSave(t *testing.T) {
 	}
 }
 
-// 4AD: `devbox sleep --if-idle` with a program at work spun for 16 minutes, then printed someone
-// else's sleep. The gateway now asks what runs before anything else, and refuses at once by name.
+// `devbox sleep --if-idle` with a program at work never waits on it: the gateway asks what runs
+// before anything else, and refuses at once by name.
 func TestASleepAskedIfIdleWithAProgramAtWorkIsRefusedAtOnceByName(t *testing.T) {
 	h := start(t, withTimings(func(t *gateway.Timings) { t.BusyPoll = time.Hour }))
 	var busy atomic.Pointer[string]
@@ -124,9 +124,9 @@ func TestASleepAskedIfIdleWithAProgramAtWorkIsRefusedAtOnceByName(t *testing.T) 
 	}
 }
 
-// 4AE: a `devbox sleep` typed in the VM while it saved its memory was read after the next wake, and
-// put the VM to sleep again a second later. A request from before the VM's last sleep ended is
-// for another awake period: refused, and the VM stays awake.
+// A `devbox sleep` typed in the VM while it saves its memory is read after the next wake, and
+// would put the VM to sleep again a second later. A request from before the VM's last sleep ended
+// is for another awake period: refused, and the VM stays awake.
 func TestASleepRequestFromBeforeTheLastSleepIsDropped(t *testing.T) {
 	h := start(t, withTimings(func(t *gateway.Timings) { t.BusyPoll = 100 * time.Millisecond; t.Poll = 100 * time.Millisecond }))
 	var busy atomic.Pointer[string]
@@ -151,7 +151,7 @@ func TestASleepRequestFromBeforeTheLastSleepIsDropped(t *testing.T) {
 	never(t, "a sleep", func() bool { return h.status().Phase != gateway.PhaseIdle || h.asleep() })
 }
 
-// 4AE: a request while a sleep is under way joins it: the VM is told how far it is.
+// A request while a sleep is under way joins it: the VM is told how far it is.
 func TestASleepAskedInTheVMWhileOneIsUnderWayJoinsIt(t *testing.T) {
 	h := start(t, withTimings(func(t *gateway.Timings) { t.SaveWatch = 50 * time.Millisecond; t.BusyPoll = time.Hour }))
 	var busy atomic.Pointer[string]
@@ -173,11 +173,11 @@ func TestASleepAskedInTheVMWhileOneIsUnderWayJoinsIt(t *testing.T) {
 	<-done
 }
 
-// 4AF: an editor tab open while the user put the VM to sleep woke it 40 s later, and VS Code
-// stayed on screen over the sleeping VM. Every editor page now carries the gateway's script, which
-// puts the gateway's page in its place when a sleep begins; a page load during the save shows
-// the sleep and queues no wake; after it, the VM stays asleep until a click or a key.
-func TestAnEditorPageThroughASleepTheOwnerAskedForNeverWakesTheVM(t *testing.T) {
+// An editor tab open while the user puts the VM to sleep must not wake it again, nor stay on
+// screen over the sleeping VM. Every editor page carries the gateway's script, which puts the
+// gateway's page in its place when a sleep begins; a page load during the save shows the sleep
+// and queues no wake; after it, the VM stays asleep until a click or a key.
+func TestAnEditorPageThroughASleepTheUserRequestedNeverWakesTheVM(t *testing.T) {
 	h := start(t)
 	h.awake()
 	owner := cookie(h.login())
@@ -211,8 +211,8 @@ func TestAnEditorPageThroughASleepTheOwnerAskedForNeverWakesTheVM(t *testing.T) 
 		t.Errorf("the asleep page returns elsewhere:\n%s", away)
 	}
 	never(t, "a wake from the asleep page", func() bool { return h.status().Wake != nil })
-	// Nor does a page load after the sleep, whatever the browser says of how it began (5AR of QA
-	// pass 5): the page's button does.
+	// Nor does a page load after the sleep, whatever the browser says of how it began:
+	// the page's button does.
 	h.get(codeHost, "/", page, owner, header("Sec-Fetch-User", "?1"), header("Sec-Fetch-Mode", "navigate"))
 	never(t, "a wake from a page load", func() bool { return h.status().Wake != nil || !h.asleep() })
 	if resp := h.do("POST", codeHost, "/__devbox/wake", "{}", jsonBody, owner); resp.code/100 != 2 {
@@ -223,7 +223,7 @@ func TestAnEditorPageThroughASleepTheOwnerAskedForNeverWakesTheVM(t *testing.T) 
 	}
 }
 
-// 4AA: while a sleep is under way the gateway tells the VM its step with every look, so that
+// While a sleep is under way the gateway tells the VM its step with every look, so that
 // `devbox awake` and `status` there say "going to sleep now", never a countdown that ran out.
 func TestTheVMIsToldTheSleepUnderWayWithEachLook(t *testing.T) {
 	h := start(t, withFakeClock(), withTimings(func(t *gateway.Timings) { t.SaveWatch = 50 * time.Millisecond }))
@@ -259,10 +259,10 @@ func TestTheVMIsToldTheSleepUnderWayWithEachLook(t *testing.T) {
 	}
 }
 
-// 5AU of QA pass 5: `moi devbox sleep --if-idle` waited 14 minutes for a refusal the gateway had
-// made, because the status it got (the public one: the gateway did not take the request for this
-// host's) left the answer out. The public status keeps what became of the request, without why,
-// which names what runs.
+// A command on this host whose request the gateway does not take for this host's gets the public
+// status, and must still hear the refusal the gateway made, or it would wait for an answer that
+// never comes. The public status keeps what became of the request, without why, which names what
+// runs.
 func TestTheAnswerToASleepRequestIsInThePublicStatusWithoutWhy(t *testing.T) {
 	h := start(t, withTimings(func(t *gateway.Timings) { t.BusyPoll = time.Hour }))
 	var busy atomic.Pointer[string]

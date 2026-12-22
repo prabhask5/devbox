@@ -142,7 +142,7 @@ func TestLookingAtTheHostKeyIsAScanUnlessAKeyLoggedInFromThere(t *testing.T) {
 	}
 
 	// doctor's own probe of port 22 comes from the house: a check, not a failed login of a
-	// stranger (QA pass 3 counted them, 112 → 123).
+	// stranger.
 	t.Run("from the house", func(t *testing.T) {
 		h := start(t, withFakeClock(), withHouse("127.0.0.1"))
 		look(h, 6)
@@ -339,7 +339,7 @@ func TestABanOfAnAddressThatCouldBeYoursIsPushedAndLiftedWhenAsked(t *testing.T)
 		!strings.Contains(got, "after 5 connections that offered no key. A key that is let in came from it before. If it is yours, on the server: moi devbox ssh unban 127.0.0.1") {
 		t.Errorf("the push: %s", got)
 	}
-	// Its end in the host's time with the zone, as everywhere a person reads (QA pass 4, sweep 1).
+	// Its end in the host's time with the zone, as everywhere a person reads.
 	if !regexp.MustCompile(`may not connect until \d\d:\d\d EST, after`).MatchString(n.got()[0]) {
 		t.Errorf("the ban's end is not local with its zone: %s", n.got()[0])
 	}
@@ -517,10 +517,10 @@ func TestLoggedInConnectionsAreCapped(t *testing.T) {
 	})
 }
 
-// 5AO of QA pass 5: after the Mac restarted, its agent offered the paired key's public half and
-// never signed, and the log said only "a key that may log in was asked about", as for doctor's own
-// probe. A device that does so is said once for the connection, by the key's name, and the status
-// keeps the last time for each key; a probe from this host is still only a question.
+// After a Mac restarts, its agent offers the paired key's public half and never signs, which
+// must not read in the log as doctor's own probe does ("a key that may log in was asked about").
+// A device that does so is said once for the connection, by the key's name, and the status keeps
+// the last time for each key; a probe from this host is still only a question.
 func TestAKeyAcceptedAndNeverSignedWithIsSaidByName(t *testing.T) {
 	h := start(t, withFakeClock(), sshFrom("198.51.100.7"))
 	owner := h.pair()

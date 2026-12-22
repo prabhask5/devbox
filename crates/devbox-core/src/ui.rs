@@ -5,8 +5,8 @@
 //! change.** The live region is drawn on stderr, only when stderr is a terminal, and with
 //! stdout on a pipe only until stdout gets its first byte; colour is added to stdout only when
 //! stdout is a terminal. Piped, redirected, under CI, with
-//! `NO_COLOR`, `TERM=dumb` or `<PROGRAM>_PLAIN=1`, a command prints exactly what it printed
-//! before this module existed, so golden tests and `--json` are untouched.
+//! `NO_COLOR`, `TERM=dumb` or `<PROGRAM>_PLAIN=1`, a command prints its plain text and nothing
+//! of this module, so golden tests and `--json` are untouched.
 //!
 //! The pieces, in the order a command meets them:
 //!

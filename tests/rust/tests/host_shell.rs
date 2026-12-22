@@ -402,7 +402,7 @@ fn no_host_shell_at_a_terminal_asks_about_rex_and_keeps_it_on_enter() {
     assert_eq!(system.text(OWNERS).as_deref(), Some(BEFORE));
 }
 
-/// 5AF of QA pass 5: `up`'s "Apply?" is a question like every other, with its Now: how many
+/// `up`'s "Apply?" is a question like every other, with its Now: how many
 /// changes are planned and what they are about.
 #[test]
 fn ups_apply_question_says_now_what_is_planned() {

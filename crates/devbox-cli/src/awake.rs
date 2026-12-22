@@ -139,7 +139,7 @@ pub fn run(
             let zone = Zone::load(system);
             let mut text =
                 if lines { picker(&found, now, &zone) } else { human(&found, now, &zone, &idle) };
-            // A closed terminal's leftovers, with when they stop and how to keep them (AA).
+            // A closed terminal's leftovers, with when they stop and how to keep them.
             if !lines {
                 let home = std::path::Path::new(&options.home);
                 let after = options.idle.leftovers_for();

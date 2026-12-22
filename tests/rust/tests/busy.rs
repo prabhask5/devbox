@@ -262,7 +262,7 @@ fn the_dotfiles_can_have_waiting_agents_keep_the_vm_awake() {
     let _ = busy_at(&system, 3600);
     let found = busy_at(&system, 3600 + 3600);
     assert_eq!(found["programs"][0]["state"], "waiting");
-    assert_eq!(found["busy"], true, "the rule before 0.9.11: {found}");
+    assert_eq!(found["busy"], true, "a waiting agent keeps the VM awake: {found}");
     assert_eq!(found["reasons"][0]["comm"], "claude");
 }
 
@@ -627,13 +627,13 @@ fn an_agent_is_quiet_for_as_long_as_it_writes_nothing_much() {
     assert_eq!(quiet(3630, 52_000), 30, "one write, however large, is a redraw");
     assert_eq!(quiet(3660, 54_000), 0, "it writes over two looks: at work");
     assert_eq!(quiet(4260, 54_000), 600);
-    // The terminal changing is no longer a sign: the fake's terminal changes with the clock.
+    // The terminal changing is not a sign: the fake's terminal changes with the clock.
     system.set_now(UNIX_EPOCH + Duration::from_secs(2_000_000));
     assert_eq!(quiet(4320, 54_000), 660);
 }
 
-/// Seen on a real VM: an idle Claude Code at its prompt redrew its screen every 9 to 30 minutes,
-/// which kept the VM awake all day. A redraw now and then is not work.
+/// An idle Claude Code at its prompt redraws its screen every 9 to 30 minutes, which would keep
+/// the VM awake all day. A redraw now and then is not work.
 #[test]
 fn an_idle_agent_that_redraws_now_and_then_waits_and_the_vm_sleeps() {
     let system = vm();
@@ -752,7 +752,7 @@ fn an_agent_that_says_it_waits_waits_at_once_whatever_it_draws() {
     assert_eq!(claude["why"], "a tool it began after it waited runs: cargo build");
     assert_eq!(found["busy"], true);
     // A tool the user allowed after the agent waited keeps it at work while it runs, however
-    // quiet (QQ of QA pass 3: the waiting-then-tool path).
+    // quiet.
     let found = busy_at(&system, 3790 + 1800);
     assert_eq!(found["programs"][0]["state"], "working", "{found}");
     ended(&system, 1190);
@@ -822,9 +822,9 @@ fn io(system: &FakeSystem, pid: u32, read: u64, written: u64) {
     );
 }
 
-/// QQ of QA pass 3: the VM slept under Claude Code mid-turn while it thought. A model thinking
-/// fires no hook, prints a spinner and uses no CPU; its hooks said it works, and it is at work
-/// until they say it waits, whatever it prints or uses. Then the VM may sleep.
+/// A model thinking fires no hook, prints a spinner and uses no CPU, so the VM must not sleep
+/// under it mid-turn: its hooks said it works, and it is at work until they say it waits,
+/// whatever it prints or uses. Then the VM may sleep.
 #[test]
 fn an_agent_that_says_it_works_is_at_work_until_it_says_it_waits() {
     let system = vm();
@@ -1125,7 +1125,7 @@ fn devbox_sleep_in_the_vm_asks_the_gateway_through_busy() {
     assert_eq!(request["force"], true);
     assert_eq!(request["if_idle"], false);
     // The gateway, poked, answers the request it read: what it says is printed at once. Then
-    // the command follows the sleep (4AE of QA pass 4: it sat silent, and looked hung): the save
+    // the command follows the sleep, so that it never sits silent and looks hung: the save
     // is said, with what happens to this connection, until the VM freezes. It wakes an hour
     // later, and the command says so.
     let gateway_state = state.clone();
@@ -1259,7 +1259,7 @@ fn clean(system: &FakeSystem) -> String {
 /// A closed terminal where only a container it started still runs (`docker run -d` and the
 /// terminal closed): the container is a leftover of its own, said in advance with its keep
 /// command, kept when the user says so, and stopped with `docker stop` a day after the terminal
-/// closed, never before (QA pass 3, AA).
+/// closed, never before.
 #[test]
 fn a_closed_terminals_lone_container_stops_after_a_day_and_can_be_kept() {
     let setup = |now: u64| {
@@ -1401,8 +1401,8 @@ fn a_kept_leftover_and_one_beside_an_agent_at_work_stay() {
 }
 
 /// A program of a closed terminal is that terminal's by its Rex cgroup, also while it still holds
-/// the terminal's device: `devbox clean` and `devbox status` in the VM say when it stops. (On a
-/// real server neither said, though both were to show it in advance.)
+/// the terminal's device: `devbox clean` and `devbox status` in the VM say when it stops, in
+/// advance.
 #[test]
 fn a_leftover_that_still_holds_its_terminal_is_shown_with_when_it_stops() {
     let system = vm();
@@ -1436,7 +1436,7 @@ fn a_leftover_that_still_holds_its_terminal_is_shown_with_when_it_stops() {
     assert!(out.contains("  leftover      node qa-session (from a Rex terminal closed at 12:46 UTC) stops at tomorrow 12:46 UTC"), "{out}");
 }
 
-/// Codex 0.177 as seen in the VM on 2026-12-14: the interface on pts/5, and its app-server daemon
+/// A recorded Codex 0.177 process tree: the interface on pts/5, and its app-server daemon
 /// with a `pid-update-loop` and a `codex-code-mode-host`, children of the user's service manager
 /// with no terminal, in the terminal's cgroup. Its hooks run from the daemon.
 fn codex_0_177(system: &FakeSystem) {
@@ -1505,10 +1505,11 @@ fn codex_hook(system: &FakeSystem, what: &str) {
     let _ = system.remove_file(Path::new("/proc/self"));
 }
 
-/// JJ of QA pass 3: Codex 0.177's daemon kept the VM awake. devbox listed three Codex agents, gave
-/// the hook's "waiting" to the daemon, and judged the `pid-update-loop`, which has no terminal, by
-/// pts/5's output. One Codex is one entry; its word wins; a process with no terminal is never
-/// judged by a terminal's output; and the daemon left after Codex ends keeps nothing awake.
+/// Codex 0.177's daemon does not keep the VM awake. The interface, the daemon and its
+/// `pid-update-loop` are not three Codex agents, the hook's "waiting" is not the daemon's alone,
+/// and the `pid-update-loop`, which has no terminal, is not judged by pts/5's output. One Codex
+/// is one entry; its word wins; a process with no terminal is never judged by a terminal's
+/// output; and the daemon left after Codex ends keeps nothing awake.
 #[test]
 fn codexs_daemon_is_part_of_codex_and_never_keeps_the_vm_awake_by_itself() {
     let system = vm();
@@ -1553,9 +1554,9 @@ fn codexs_daemon_is_part_of_codex_and_never_keeps_the_vm_awake_by_itself() {
     );
 }
 
-/// Z of QA pass 3: `devbox awake` said "Nothing keeps the VM awake: idle for 0s" while the user
-/// typed, and not when it sleeps. The gateway says when (`busy --sleeps-at`, with its floor after a
-/// wake), and `awake` and `status` in the VM say it as the host's `status` does, in local time.
+/// "Nothing keeps the VM awake: idle for 0s" alone, while the user types, does not say when the
+/// VM sleeps. The gateway says when (`busy --sleeps-at`, with its floor after a wake), and `awake`
+/// and `status` in the VM say it as the host's `status` does, in local time.
 #[test]
 fn awake_says_when_the_vm_sleeps_as_the_gateway_said() {
     let system = vm();
@@ -1601,7 +1602,7 @@ fn a_closed_terminals_container_is_named_and_stops_only_after_its_day() {
     let said = "node qa-session and its container atlas-db-1 (from a Rex terminal closed at 12:46 UTC) stops at tomorrow 12:46 UTC; `devbox awake keep 3000-30000` keeps it";
     let out = clean(&system);
     assert!(out.contains(said), "{out}");
-    // 6b of QA pass 4: what still runs is named once, by the line above.
+    // What still runs is named once, by the line above.
     assert!(!out.contains("devbox awake names it"), "{out}");
     let (_, out) = awake(&system, &[]);
     assert!(out.contains(&format!("Left by closed terminals:\n  {said}\n")), "{out}");
@@ -1610,8 +1611,8 @@ fn a_closed_terminals_container_is_named_and_stops_only_after_its_day() {
     assert!(killed(&system).is_empty(), "{:?}", killed(&system));
 }
 
-/// An agent without hooks that an idle client's reads never keep at work (4AB of QA pass 4):
-/// 1.2 KB a look, and a refresh of 200 KB every fourth, as an idle Codex 0.178 read in the VM.
+/// An agent without hooks that an idle client's reads never keep at work: 1.2 KB a look, and a
+/// refresh of 200 KB every fourth, as an idle Codex 0.178 reads.
 #[test]
 fn an_idle_clients_reads_never_keep_an_agent_without_hooks_at_work() {
     let system = vm();
@@ -1631,10 +1632,10 @@ fn an_idle_clients_reads_never_keep_an_agent_without_hooks_at_work() {
     assert_eq!(found["busy"], false, "{found}");
 }
 
-/// Codex 0.178 as recorded in the VM on 2026-12-15 (4AB of QA pass 4): one `app-server` daemon
-/// (pid 3489993) serves every Codex session. Its `pid-update-loop` (3482323) is a child of the
-/// user's service manager (867), and both were started at 00:55 from a terminal long closed,
-/// before the Codex on pts/4 (3518934, 02:21). The hooks run from the daemon.
+/// A recorded Codex 0.178 process tree: one `app-server` daemon (pid 3489993) serves every Codex
+/// session. Its `pid-update-loop` (3482323) is a child of the user's service manager (867), and
+/// both were started at 00:55 from a terminal long closed, before the Codex on pts/4 (3518934,
+/// 02:21). The hooks run from the daemon.
 fn codex_0_178(system: &FakeSystem) {
     process(system, 867, "systemd", 867, 0, -1);
     in_rex(
@@ -1723,10 +1724,10 @@ fn daemon_hook(system: &FakeSystem, what: &str, session: &str, cwd: &str) {
     let _ = system.remove_file(Path::new("/proc/self"));
 }
 
-/// 4AB of QA pass 4: an idle Codex was "at work: it receives its model's stream" for ever. Its
-/// daemon, which is no terminal's, wrote "waiting" under its own pid, which no Codex on a
-/// terminal read; so reads of 1.2 KB a look, and 200 KB now and then, kept the VM awake. Now the
-/// daemon's word is the only Codex session's, reads with hooks are never work, and the VM sleeps.
+/// An idle Codex is not "at work: it receives its model's stream" for ever. Its daemon, which is
+/// no terminal's, writes "waiting" under its own pid, which no Codex on a terminal has, and an
+/// idle Codex reads 1.2 KB a look, and 200 KB now and then. So the daemon's word is the only
+/// Codex session's, reads with hooks are never work, and the VM sleeps.
 #[test]
 fn an_idle_codex_whose_daemon_says_it_waits_lets_the_vm_sleep() {
     let system = vm();
@@ -1756,7 +1757,7 @@ fn an_idle_codex_whose_daemon_says_it_waits_lets_the_vm_sleep() {
     assert_eq!(found["busy"], true, "{found}");
 }
 
-/// 4AB of QA pass 4: with two Codex sessions, one daemon runs the hooks of both; each session's
+/// With two Codex sessions, one daemon runs the hooks of both; each session's
 /// word goes to the Codex that runs where it said, never to the other.
 #[test]
 fn two_codex_sessions_each_get_their_own_word() {
@@ -1793,10 +1794,10 @@ fn devbox(system: &FakeSystem, args: &[&str], stdin: &str) -> (ExitCode, String,
     (code, String::from_utf8(out).unwrap(), String::from_utf8(err).unwrap())
 }
 
-/// 5AQ of QA pass 5 (the user's decision): while the gateway saves the VM's memory, which cannot
-/// be stopped, an agent's turn waits in its hook, saying so, until the VM is awake again, and
-/// then goes on: a turn that runs into the freeze breaks. The wake's first `devbox busy` takes
-/// the step away, which is what ends the wait.
+/// While the gateway saves the VM's memory, which cannot be stopped, an agent's turn waits in
+/// its hook, saying so, until the VM is awake again, and then goes on: a turn that runs into the
+/// freeze breaks. The wake's first `devbox busy` takes the step away, which is what ends the
+/// wait.
 #[test]
 fn an_agents_hook_waits_while_the_memory_is_saved_and_goes_on_after_the_wake() {
     use std::sync::atomic::{AtomicU32, Ordering};
@@ -1838,7 +1839,7 @@ fn an_agents_hook_waits_while_the_memory_is_saved_and_goes_on_after_the_wake() {
             }
         });
     }
-    // An agent that says it waits for its owner does not wait for the save.
+    // An agent that says it waits for its user does not wait for the save.
     let (code, _, err) = devbox(&system, &["devbox", "session", "hook", "claude", "waiting"], "{}");
     assert_eq!((code, err.as_str()), (ExitCode::SUCCESS, ""));
     assert_eq!(waited.load(Ordering::SeqCst), 0, "a waiting agent's hook waited");

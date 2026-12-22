@@ -130,7 +130,7 @@ fn without_dotfiles_every_agent_gets_the_machine_instructions_qa_the_skills_and_
     let codex_hooks: Value = serde_json::from_str(&home.read(".codex/hooks.json")).unwrap();
     assert!(codex_hooks["hooks"]["SessionStart"].to_string().contains("session hook codex start"));
 
-    // And the hooks that say when each works and when it waits for its owner, which decides
+    // And the hooks that say when each works and when it waits for its user, which decides
     // whether it keeps the VM awake.
     let said = |what: &str| format!("'{}' session hook claude {what}", devbox.display());
     for (event, what) in [
@@ -216,7 +216,7 @@ fn a_skill_of_the_dotfiles_takes_the_place_of_devbox_s_and_skip_switches_one_off
 }
 
 #[test]
-fn qa_of_the_owner_s_own_stays_and_one_left_dangling_by_the_dotfiles_is_replaced() {
+fn qa_of_the_user_s_own_stays_and_one_left_dangling_by_the_dotfiles_is_replaced() {
     // Before the dotfiles' pull request: their install.sh linked their qa. It stays theirs.
     let home = Home::new();
     home.write("dotfiles/agents/skills/dev-stack/scripts/qa", "#!/bin/sh\necho theirs\n");
@@ -249,7 +249,7 @@ fn qa_of_the_owner_s_own_stays_and_one_left_dangling_by_the_dotfiles_is_replaced
 }
 
 #[test]
-fn the_owner_s_hook_is_registered_once_in_either_order_and_their_own_entries_stay() {
+fn the_user_s_hook_is_registered_once_in_either_order_and_their_own_entries_stay() {
     let home = Home::new();
     let script = home.path("dotfiles/agents/hooks/tests-stay-in-ci.py");
     home.write("dotfiles/agents/hooks/tests-stay-in-ci.py", "#!/usr/bin/env python3\n");
@@ -306,7 +306,7 @@ fn the_owner_s_hook_is_registered_once_in_either_order_and_their_own_entries_sta
 }
 
 #[test]
-fn the_machine_instructions_are_read_before_the_owner_s_by_every_agent() {
+fn the_machine_instructions_are_read_before_the_user_s_by_every_agent() {
     let home = Home::new();
     home.write("dotfiles/agents/AGENTS.md", "# How to work with me\n");
     // From before: the dotfiles linked their file for Codex and opencode, and CLAUDE.md named it.

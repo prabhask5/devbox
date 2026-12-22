@@ -265,11 +265,9 @@ if [ ! -e "$state/apt-timers" ]; then
   mv "$state/apt-timers.new" "$state/apt-timers"
 fi
 systemctl disable --now apt-daily.timer apt-daily-upgrade.timer >/dev/null 2>&1 || true
-# The VM has no screen: a login prompt on its first console only fails and restarts, and was the
-# one failed unit `doctor` found (QA pass 3). Incus's console is the serial one, which stays.
-# Masking stops it but keeps its failed state, which `doctor` still found (4W of QA pass 4): that
-# is cleared too. A VM set up before gets this at its next `devbox up`, since this script is part
-# of what `up` compares.
+# The VM has no screen: a login prompt on its first console only fails and restarts, a failed
+# unit that `doctor` finds. Incus's console is the serial one, which stays. Masking stops it but
+# keeps its failed state, which `doctor` would still find: that is cleared too.
 systemctl mask --now getty@tty1.service >/dev/null 2>&1 || true
 systemctl reset-failed getty@tty1.service >/dev/null 2>&1 || true
 
@@ -309,7 +307,7 @@ as_user systemctl --user daemon-reload
 
 step "rex"
 # Rex from its own package repository, so `apt-get upgrade` (devbox maintain) updates it; then the
-# owner's personal server, which keeps their sessions and starts at boot.
+# user's personal server, which keeps their sessions and starts at boot.
 command -v rex >/dev/null || curl -fsSL https://pkgs.superlogical.com/rex/install.sh | sh >/dev/null
 as_user rex server install >/dev/null
 as_user mkdir -p "$home/.config/rex"

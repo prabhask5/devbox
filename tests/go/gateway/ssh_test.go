@@ -279,7 +279,7 @@ func TestAWaitingCommandGetsNothingButWhatTheVMSendsAndRunsWhenTheVMAnswers(t *t
 		t.Errorf("state changes: %v", got)
 	}
 	// The command, and the terminal that woke the devbox: the two are relayed side by side, and
-	// the command may end before the terminal's session reaches the VM (seen in CI).
+	// the command may end before the terminal's session reaches the VM.
 	eventually(t, "the terminal's session to reach the VM too", func() bool { return len(h.vm.sshd.Sessions()) == 2 })
 	if sessions := h.vm.sshd.Sessions(); !slices.ContainsFunc(sessions, func(s sshd.Session) bool { return s.Env["DEVBOX_TEST"] != "" }) {
 		t.Errorf("what reached the VM: %+v", sessions)
@@ -813,9 +813,9 @@ func wakeByKey(t testing.TB, client *ssh.Client) (*ssh.Session, *syncBuffer, io.
 	return session, screen, stdin
 }
 
-// On 2026-12-14 a terminal at the sleeping devbox was told "about 1s" by a restore whose SSH
-// server took 24 s to answer after the VM started: the wait for SSH was a fixed second. It is
-// measured like the other steps, recorded with each wake, and estimated from the last ones.
+// A restored VM's SSH server can take 24 s to answer after the VM started, which a fixed second
+// would call "about 1s". The wait for SSH is measured like the other steps, recorded with each
+// wake, and estimated from the last ones.
 func TestATerminalsEstimateIsMeasuredFromPastWakesSSHIncluded(t *testing.T) {
 	history := `[{"kind":"restore","at":1,"total":40000,"phases":{"start":10000,"rex":200,"code":10,"sync":2200,"ssh":24000}}]`
 	h := start(t, stoppedVM(true), withHistory(history))
@@ -841,11 +841,10 @@ func TestATerminalsEstimateIsMeasuredFromPastWakesSSHIncluded(t *testing.T) {
 	})
 }
 
-// 5AT of QA pass 5: in a Rex terminal on the Mac the wake showed "* VM 41.7s - a few more
-// seconds" and the VM's login banner ran into it: the VM's SSH answered while the start phase,
-// which sets the VM's clock over that SSH, had not ended, and the session was handed over with
-// the VM line still drawn as under way. Held at the clock, the bytes the client gets end with
-// "Ready in …\r\n" before the first byte from the VM.
+// The VM's SSH can answer while the start phase, which sets the VM's clock over that SSH, has
+// not ended. Handed over then, the session would run the VM's login banner into a VM line still
+// drawn as under way ("* VM 41.7s - a few more seconds"). Held at the clock, the bytes the client
+// gets end with "Ready in …\r\n" before the first byte from the VM.
 func TestTheWakeOnATerminalEndsWithItsReadyLineBeforeTheVMsFirstByte(t *testing.T) {
 	h := start(t, stoppedVM(true))
 	reached, release := h.logs.holdAt("Set the VM's clock")

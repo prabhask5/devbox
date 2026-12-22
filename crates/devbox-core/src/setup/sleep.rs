@@ -27,8 +27,7 @@ pub const ANSWER_WAIT_SECS: u64 = 20 * 60;
 
 /// How long the gateway has to take a request, in seconds: it reads the file every 2 s, and with
 /// `--if-idle` asks the VM what runs first. Past this the request has no answer, and `devbox
-/// sleep` says so instead of waiting (5AU of QA pass 5: it waited 14 minutes for a refusal it
-/// could not see).
+/// sleep` says so instead of waiting for a refusal it cannot see.
 pub const TAKEN_WITHIN_SECS: u64 = 15;
 
 /// How long the gateway may stop answering while a sleep it took is under way.
@@ -46,7 +45,7 @@ pub struct Found {
     pub asleep: Option<(i64, String)>,
     /// What keeps it awake and would be frozen: agents at work, programs in Rex terminals.
     pub stoppers: Vec<String>,
-    /// Agents waiting for their owner: listed, and no reason not to sleep.
+    /// Agents waiting for the user: listed, and no reason not to sleep.
     pub waiting: Vec<String>,
     /// The agents at work, each as "claude on pts/1": which of the stoppers are mid-turn.
     pub working: Vec<String>,
@@ -195,7 +194,7 @@ pub fn gateway_version(system: &dyn System, paths: &Paths) -> Option<String> {
 /// The gateway's answer to the request made at `at`; `None` while it has not read it, or does not
 /// answer. Only this request's answer counts: the gateway's `sleepAsked` for it, or a stop the
 /// gateway records as the user's since it was made. Another sleep (an idle one that began
-/// meanwhile) is not this request's (4AD of QA pass 4 printed one as "asleep").
+/// meanwhile) is not this request's, and is never said as its "asleep".
 #[must_use]
 pub fn answer(system: &dyn System, paths: &Paths, at: i64) -> Option<Answer> {
     let config = existing_config(system, paths)?;
@@ -242,9 +241,9 @@ pub fn step(status: &Value) -> Option<String> {
     Some(step_says(sleeping["step"].as_str()?, took, sleeping["expectMs"].as_u64()))
 }
 
-/// The sleep that is near or under way, as `status` and `--why` both say it (5AQ of QA pass 5):
+/// The sleep that is near or under way, as `status` and `--why` both say it:
 /// the warning with its seconds left, or the step, the save with "this can't be stopped" and,
-/// once the user asked for it, the wake that follows it. `None` when neither is.
+/// once one was asked for, the wake that follows it. `None` when neither is.
 #[must_use]
 pub fn going(status: &Value) -> Option<String> {
     let now = status["serverNow"].as_i64()?;
@@ -293,7 +292,7 @@ pub fn kept_awake(status: &Value, zone: &crate::zone::Zone) -> String {
 
 /// A sleep's step as people read it, the same on the host, in the VM and in the gateway's answer:
 /// "saving its memory, 40s of about 1m 30s"; past the estimate, "a few more seconds", never a
-/// countdown below zero (4AG of QA pass 4).
+/// countdown below zero.
 #[must_use]
 pub fn step_says(step: &str, took_ms: u64, expect_ms: Option<u64>) -> String {
     let took = crate::ui::duration(Duration::from_millis(took_ms));
@@ -402,7 +401,7 @@ pub fn render_why(why: &Value, zone: &crate::zone::Zone, all: bool) -> String {
         out.push_str("The gateway decided nothing about sleep or waking in the last 24 hours.\n");
         return out;
     }
-    // Newest first, so that the top of it is today (QA pass 3 read last night's with `head`).
+    // Newest first, so that the top of it is today, also through `head`.
     decisions.reverse();
     let earlier = if all { 0 } else { decisions.len().saturating_sub(WHY_SHOWN) };
     decisions.truncate(decisions.len() - earlier);
@@ -416,7 +415,7 @@ pub fn render_why(why: &Value, zone: &crate::zone::Zone, all: bool) -> String {
             if decision["kind"] == "check" {
                 let _ = write!(text, " — found {count} times, until {}", zone.clock(until / 1000));
             } else {
-                // Made again since the last sleep, as a device that retries all day (4F).
+                // Made again since the last sleep, as a device that retries all day.
                 let from = crate::time::hh_mm(zone.to_local(at));
                 let _ = write!(text, " — {count} times, {from}–{}", zone.clock(until / 1000));
             }

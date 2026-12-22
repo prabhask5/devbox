@@ -11,7 +11,7 @@ import (
 	"github.com/prabhask5/devbox/internal/config"
 )
 
-// The sleep's lifecycle, as ARCHITECTURE.md § Sleep and wake's table has it (5AQ of QA pass 5):
+// The sleep's lifecycle, as ARCHITECTURE.md § Sleep and wake's table has it:
 // one word for the state every surface shows, and what the user is told on the way.
 const (
 	LifeAwake       = "awake"         // something keeps it awake, or it does not sleep
@@ -39,7 +39,7 @@ type KeptAwake struct {
 	Text string `json:"text"`
 }
 
-// warnText is the warning every terminal and the page get (5AQ).
+// warnText is the warning every terminal and the page get.
 func warnText(left time.Duration, reason string) string {
 	return fmt.Sprintf("devbox goes to sleep in %ds (%s): press any key to keep it awake", int(left.Round(time.Second).Seconds()), reason)
 }
@@ -280,7 +280,7 @@ func (g *Gateway) ownerActive(detail string) {
 
 // callOff calls the sleep under way off at once, when its memory is not being saved yet: the
 // state is awake again, and the sleep's own goroutine, at its next step, ends without one
-// (5AQ: maintenance included, which goes on in the VM to its end). It returns whether it did.
+// (the maintenance included, which goes on in the VM to its end). It returns whether it did.
 // The caller holds mu.
 func (g *Gateway) callOff(why string) bool {
 	if g.sleeping == nil || g.offCalled || g.sleeping.Step == "saving" {

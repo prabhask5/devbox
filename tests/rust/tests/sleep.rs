@@ -189,9 +189,9 @@ fn only_waiting_agents_sleep_without_a_question() {
     );
 }
 
-/// Seen on a real server: right after Ctrl-C on `sleep 900` and closing its terminal, `sleep
-/// --if-idle` refused five times, naming `sleep on pts/0` from the gateway's last check, a minute
-/// old. It acts on what runs now.
+/// Right after Ctrl-C on `sleep 900` and closing its terminal, the gateway's last check, up to
+/// a minute old, still names `sleep on pts/0`: `sleep --if-idle` must not refuse on it. It acts
+/// on what runs now.
 #[test]
 fn sleep_asks_what_runs_now_not_what_ran_at_the_last_check() {
     let system = set_up();
@@ -210,10 +210,9 @@ fn sleep_asks_what_runs_now_not_what_ran_at_the_last_check() {
     );
 }
 
-/// 4AD of QA pass 4: the command read the gateway's public status, which has no answer to the
-/// request, waited, and took an idle sleep that began 16 minutes later for its own ("asleep",
-/// exit 0). Only this request's answer counts: a stop Incus reports, or one of the gateway's own
-/// that is not the user's, is not it.
+/// The gateway's public status has no answer to the request, and an idle sleep that begins
+/// minutes later is not the command's own ("asleep", exit 0). Only this request's answer counts:
+/// a stop Incus reports, or one of the gateway's own that is not the user's, is not it.
 #[test]
 fn a_sleep_that_is_not_this_requests_is_never_taken_for_its_answer() {
     let system = set_up();
@@ -331,9 +330,10 @@ fn devbox(system: &FakeSystem, args: &[&str]) -> (ExitCode, String, String) {
 }
 
 /// `status --why` begins with what keeps the VM awake now, then what the gateway decided in the
-/// last day, newest first and in local time (QA pass 3 read last night's with `| head`), read from the file the gateway writes: its shape is the shared fixture,
-/// which the gateway's tests hold too. (On a real server `--why` read another shape, and said the
-/// gateway had decided nothing in a day it had decided all day.)
+/// last day, newest first and in local time (so that `| head` shows the latest), read from the
+/// file the gateway writes: its shape is the shared fixture, which the gateway's tests hold too.
+/// (Reading another shape, `--why` would say the gateway had decided nothing in a day it had
+/// decided all day.)
 #[test]
 fn status_why_says_what_keeps_the_vm_awake_now_and_the_days_decisions() {
     let system = set_up();
@@ -416,8 +416,8 @@ fn status_why_shows_the_latest_and_all_of_them_with_all() {
 }
 
 /// While a sleep is under way, `status` and `awake` say so, with its step and how long it has
-/// taken, never a countdown that has run out (4AA of QA pass 4: the VM was saving its memory, and
-/// `status` said it "sleeps in 0 min"). Past the estimate it says a few more seconds.
+/// taken, never a countdown that has run out ("sleeps in 0 min" while the VM saves its memory).
+/// Past the estimate it says a few more seconds.
 #[test]
 fn a_sleep_under_way_is_said_with_its_step_by_status_and_awake() {
     let system = set_up();
@@ -472,9 +472,9 @@ fn a_sleep_under_way_is_said_with_its_step_by_status_and_awake() {
     );
 }
 
-/// 5AQ of QA pass 5: the warning is a state that `status` and `status --why` say, with its seconds
-/// left; the save says that it cannot be stopped and, once the user asked, that the VM wakes as
-/// soon as it ends; and a warning that was cancelled says what kept it awake, for ten minutes.
+/// The warning is a state that `status` and `status --why` say, with its seconds left; the save
+/// says that it cannot be stopped and, once the user has asked for it, that the VM wakes as soon
+/// as it ends; and a warning that was cancelled says what kept it awake, for ten minutes.
 #[test]
 fn the_warning_the_save_and_kept_awake_are_said_by_status_and_why() {
     let system = set_up();
@@ -724,9 +724,10 @@ fn took(system: &FakeSystem) -> u64 {
     system.monotonic().as_secs() - NOW
 }
 
-/// 5AU: `moi devbox sleep --if-idle` waited 14 minutes for a refusal the gateway had made, because
-/// the status it was given (the gateway's public one) left the answer out. The public status now
-/// keeps the answer's state without its why, and the refusal is printed within the deadline.
+/// `moi devbox sleep --if-idle` is given the gateway's public status. A status that left the
+/// answer out would have the command wait minutes for a refusal the gateway had made: the public
+/// status keeps the answer's state without its why, and the refusal is printed within the
+/// deadline.
 #[test]
 fn a_refusal_for_if_idle_reaches_the_command_within_its_deadline() {
     let system = set_up();
@@ -743,7 +744,7 @@ fn a_refusal_for_if_idle_reaches_the_command_within_its_deadline() {
     );
 }
 
-/// 5AU: an answer in a form the command does not read fails at once, naming both versions.
+/// An answer in a form the command does not read fails at once, naming both versions.
 #[test]
 fn an_answer_in_an_unknown_form_fails_at_once_with_both_versions() {
     let system = set_up();
@@ -764,7 +765,7 @@ fn an_answer_in_an_unknown_form_fails_at_once_with_both_versions() {
     assert!(took(&system) - started <= 2, "not at once: {}s", took(&system) - started);
 }
 
-/// 5AU: a gateway that never takes the request (an older one, or one that cannot read the file)
+/// A gateway that never takes the request (an older one, or one that cannot read the file)
 /// is said at the deadline, in seconds, with both versions.
 #[test]
 fn no_answer_at_all_fails_at_the_deadline() {
@@ -781,7 +782,7 @@ fn no_answer_at_all_fails_at_the_deadline() {
     assert_eq!(read.lock().unwrap().len(), 1);
 }
 
-/// 5AU: without a terminal, a sleep that would need a yes is refused at once, saying why; and
+/// Without a terminal, a sleep that would need a yes is refused at once, saying why; and
 /// one whose look found nothing is asked for only if nothing runs, so that what began since is
 /// refused by the gateway, by name, never slept on.
 #[test]

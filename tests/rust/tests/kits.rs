@@ -3,7 +3,7 @@
 //! `docs/agent-kit.md` (version 1 loaded, version 2 and paths leading out refused), a kit that
 //! cannot be fetched keeping its last copy, a pin staying at its tag, nothing of a kit's running
 //! while it is fetched, and the layers every agent reads: devbox's, the kits' in order, the
-//! owner's, with skills shadowed and hooks added, kept, removed with the kit, and not doubled.
+//! user's, with skills shadowed and hooks added, kept, removed with the kit, and not doubled.
 
 use std::path::{Path, PathBuf};
 
@@ -54,7 +54,7 @@ impl Kits {
         self.s.git(&seed, &["push", "--quiet", "origin", "main"]);
     }
 
-    /// The standard's kit, as standards #25 has it.
+    /// The standard's kit.
     fn standards(&self, name: &str) {
         self.kit(
             name,
@@ -126,7 +126,7 @@ fn kit_hook(dir: &Path) -> String {
 }
 
 #[test]
-fn a_kit_of_version_1_is_fetched_and_every_agent_reads_it_between_devbox_s_and_the_owner_s() {
+fn a_kit_of_version_1_is_fetched_and_every_agent_reads_it_between_devbox_s_and_the_user_s() {
     let k = Kits::new();
     k.standards("standards");
     k.write("dotfiles/agents/AGENTS.md", "# How to work with me\n");
@@ -438,12 +438,11 @@ fn hooks_are_added_kept_removed_with_the_kit_and_never_doubled() {
     assert_eq!(settings["remoteControlAtStartup"], json!(true));
 }
 
-/// The day the user hit: the dotfiles' old install.sh had registered
-/// `python3 '~/dotfiles/agents/hooks/tests-stay-in-ci.py'` by hand. devbox took it for the
-/// owner's own and kept it, so the kit's hook was never added; when the dotfiles removed the
-/// file, `python3` on a missing file exited 2 and Claude Code refused every Bash command. Now the
-/// kit's takes its place as soon as the kit comes, and a hook whose file is gone is never kept
-/// as devbox's.
+/// The dotfiles' old install.sh registered `python3 '~/dotfiles/agents/hooks/tests-stay-in-ci.py'`
+/// by hand. Taken for the user's own and kept, it would keep the kit's hook from being added;
+/// and once the dotfiles remove the file, `python3` on a missing file exits 2 and Claude Code
+/// refuses every Bash command. So the kit's takes its place as soon as the kit comes, and a hook
+/// whose file is gone is never kept as devbox's.
 #[test]
 fn an_old_install_sh_hook_gives_way_to_the_kits_and_a_missing_file_never_blocks_agents() {
     let k = Kits::new();
@@ -483,7 +482,7 @@ fn an_old_install_sh_hook_gives_way_to_the_kits_and_a_missing_file_never_blocks_
 /// and does not take it out by itself; it counts as absent, is said with the exact entry for
 /// `devbox doctor` and `devbox status`, and goes when the user asks.
 #[test]
-fn an_owners_hook_whose_file_is_gone_is_reported_and_removed_only_when_asked() {
+fn a_users_hook_whose_file_is_gone_is_reported_and_removed_only_when_asked() {
     let k = Kits::new();
     k.standards("standards");
     let dir = k.kit_dir("standards");

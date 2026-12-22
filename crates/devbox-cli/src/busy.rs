@@ -11,8 +11,8 @@
 //!   monitors), the helpers tools leave behind (`ssh-agent`), or a program stopped with ctrl-z.
 //! - An agent (Claude Code, Codex, `OpenCode`) counts while it is at work, and not while it waits
 //!   for its owner: a sleep saves the VM's memory, so it carries on after the wake where it was
-//!   (`[idle] agents_waiting = "awake"` makes a waiting one count, as before). What it started
-//!   that does not talk to it through its pipes (a dev server, a watcher) counts as itself.
+//!   (`[idle] agents_waiting = "awake"` makes a waiting one count). What it started that does
+//!   not talk to it through its pipes (a dev server, a watcher) counts as itself.
 //!
 //!   The agent says which itself where it can: devbox's hooks (Claude Code's and Codex's
 //!   `UserPromptSubmit`, `PostToolUse`, `Stop`, Claude Code's `Notification`, `OpenCode`'s plugin)
@@ -22,12 +22,12 @@
 //!   session-start hook ran and that has said nothing since has had no turn yet, and waits the
 //!   same way ([`started`]): what its terminal prints by itself is not work. After it says it
 //!   works, it is at work until it says it waits, whatever it prints or uses: a model thinking
-//!   fires no hook, prints a spinner and uses no CPU (QQ of QA pass 3). Only when nothing of it
-//!   moves for [`LOST_STOP_SECS`] (no reads, writes, CPU or tools) is its `Stop` taken as lost:
-//!   it waits, and the phone hears it once. Where it said nothing, it is judged by what it does: it
+//!   fires no hook, prints a spinner and uses no CPU. Only when nothing of it moves for
+//!   [`LOST_STOP_SECS`] (no reads, writes, CPU or tools) is its `Stop` taken as lost: it waits,
+//!   and the phone hears it once. Where it said nothing, it is judged by what it does: it
 //!   writes ([`PRINTED_BYTES`] over at least two looks within [`PRINTED_WINDOW_SECS`]; a redraw
-//!   now and then is not work, as seen on a real VM, where an idle Claude Code redrew every 9 to
-//!   30 minutes), it uses the CPU ([`AGENT_CPU_PERCENT`]), or what it runs through its pipes (a
+//!   now and then is not work: an idle Claude Code redraws its prompt every 9 to 30
+//!   minutes), it uses the CPU ([`AGENT_CPU_PERCENT`]), or what it runs through its pipes (a
 //!   tool, a test; its MCP servers) began or uses the CPU, or its model's stream comes in
 //!   ([`READ_BYTES`] read between two looks). One that has done none of that for
 //!   `sleep.idle` waits for its owner. Each agent carries `why`: the evidence, in words.
@@ -80,14 +80,14 @@ pub const PRINTED_BYTES: u64 = 2048;
 pub const PRINTED_WINDOW_SECS: u64 = 120;
 
 /// The share of one CPU an agent's own process must use between two looks to be at work by it. An
-/// idle Claude Code at its prompt used 0.7% (seen on a real VM).
+/// idle Claude Code at its prompt uses 0.7%.
 pub const AGENT_CPU_PERCENT: u64 = 10;
 
 /// What an agent must read between two looks (`rchar` of `/proc/<pid>/io`, its own and its
 /// daemons') for that to be a sign of life: its model's stream comes in while it thinks, which
-/// prints little and uses no CPU (QQ of QA pass 3). For an agent without hooks it is work only
-/// when two looks in a row read this much: an idle Codex 0.178 read 1.1 to 1.7 KB a look, and
-/// 181 to 206 KB in one look every few (a refresh), for ever (4AB of QA pass 4, seen in the VM).
+/// prints little and uses no CPU. For an agent without hooks it is work only when two looks in
+/// a row read this much: an idle Codex 0.178 reads 1.1 to 1.7 KB a look, and 181 to 206 KB in
+/// one look every few (a refresh), for ever.
 pub const READ_BYTES: u64 = 4096;
 
 /// How long an agent whose hooks said it works may show no sign of life (no reads, writes, CPU or
@@ -170,7 +170,7 @@ pub struct Program {
     pub beside_agent: bool,
     /// For an agent: how long it has shown nothing, as one that waits for its owner.
     pub quiet_secs: Option<u64>,
-    /// Whether the user said to keep it, and wants no alerts about it.
+    /// Whether the user keeps it (`devbox awake keep`), and wants no alerts about it.
     pub kept: bool,
     /// Its processes, each with when it started.
     pub members: Vec<(u32, u64)>,
@@ -414,8 +414,8 @@ fn say_as(
         if machine.agent(process).is_some() {
             #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
             let uptime = machine.uptime as u64;
-            // A daemon runs the hooks of every session of its agent (Codex 0.178's app-server,
-            // 4AB of QA pass 4): each session's word is its own, with where it runs.
+            // A daemon runs the hooks of every session of its agent (Codex 0.178's
+            // app-server): each session's word is its own, with where it runs.
             let session: String = hook
                 .session_id
                 .chars()
@@ -556,8 +556,7 @@ pub fn my_terminal(system: &dyn System, proc: &Path) -> Option<String> {
 }
 
 /// The terminals of code-server's editor that are open, each with the program in front of it:
-/// what restarting code-server ends (5AH of QA pass 5: its question named Rex's terminals,
-/// which it does not end).
+/// what restarting code-server ends. Rex's terminals are not among them: it does not end those.
 ///
 /// # Errors
 ///
@@ -836,7 +835,7 @@ impl Machine<'_> {
 
     /// Whether a process is an agent's own helper with no terminal: Codex 0.177's
     /// `codex app-server --managed-daemon` and its `pid-update-loop`, started from the terminal
-    /// and so in its cgroup, but children of the user's service manager (seen 2026-12-14).
+    /// and so in its cgroup, but children of the user's service manager.
     fn agent_daemon(&self, process: &Process) -> bool {
         // Only a daemon an agent says it is by what it runs (Codex 0.177's `app-server`): an agent
         // whose terminal closed has no terminal either, and is still an agent at work.
@@ -1050,8 +1049,8 @@ impl Machine<'_> {
     }
 
     /// Whether a process is the agent's own housekeeping, not work it was given: Claude Code's
-    /// shell snapshot (`source …/shell-snapshots/…`), which showed in `--why` as "started by
-    /// claude" (QA pass 3).
+    /// shell snapshot (`source …/shell-snapshots/…`), which would show in `--why` as "started by
+    /// claude".
     fn agent_internal(&self, process: &Process) -> bool {
         self.arguments(process.pid).iter().any(|a| a.contains("/shell-snapshots/"))
     }
@@ -1114,7 +1113,7 @@ impl Machine<'_> {
 
     /// What the hooks last said of an agent, its own or its daemons', and whether its hooks speak
     /// at all. A daemon that is no terminal's (Codex 0.178's app-server serves every session,
-    /// and was started before them: 4AB of QA pass 4) speaks for an agent of its kind when that
+    /// and was started before them) speaks for an agent of its kind when that
     /// agent is the only one on a terminal, or when the word came from where the agent runs.
     fn said(&self, agent: &Process, parts: &AgentParts) -> (Option<Said>, bool) {
         let kind = self.agent(agent);
@@ -1192,7 +1191,7 @@ impl Machine<'_> {
                 pids.filter_map(|pid| self.all.get(&pid)).map(|process| process.cpu_ticks).sum()
             };
             // What it printed is its terminal's output only when it has a terminal: a daemon's
-            // writes go to its sockets (318 KB in 2 min of an idle Codex, seen 2026-12-14).
+            // writes go to its sockets (318 KB in 2 min of an idle Codex 0.177).
             let wrote = (agent.tty_nr != 0).then(|| self.written(parts.agent)).flatten();
             let own = agent.cpu_ticks;
             let tools = cpu(&mut parts.piped.iter().copied());
@@ -1267,7 +1266,7 @@ impl Machine<'_> {
                 reading = read_now.filter(|bytes| *bytes >= READ_BYTES);
                 // Without hooks, its model's stream coming in is work, when two looks in a row
                 // read it: an idle client's refresh is one. With hooks it is only a sign of life,
-                // for a `Stop` that may have been lost (4AB of QA pass 4).
+                // for a `Stop` that may have been lost.
                 let streaming = number("read_last").is_some_and(|bytes| bytes >= READ_BYTES);
                 if let (None, false, Some(bytes), true) = (&evidence, hooked, reading, streaming) {
                     evidence = Some(format!(
@@ -1288,7 +1287,7 @@ impl Machine<'_> {
             let (state, quiet, why) = match said.map(|said| (said.state, said.at)) {
                 // It says it works: it is at work until its hooks say it waits, whatever it
                 // prints or uses (a model thinking fires no hook, prints a spinner and uses no
-                // CPU: QQ of QA pass 3, the VM slept under Claude Code mid-turn). Only when
+                // CPU: judged by those, the VM would sleep under an agent mid-turn). Only when
                 // nothing of it moved for an hour is its `Stop` taken as lost.
                 Some((AgentState::Working, at)) => {
                     let life = [Some(at), Some(active), read_at, tool_at]
@@ -1318,7 +1317,7 @@ impl Machine<'_> {
                 // It says it waits: from then on only what it runs makes it at work: a tool it
                 // began after that keeps it at work while the tool runs (a command the user
                 // allowed), and what its tools do counts for `sleep.idle`. Not its output or CPU:
-                // an idle Claude Code redraws its prompt (seen on a real VM).
+                // an idle Claude Code redraws its prompt.
                 Some((AgentState::Waiting, at)) => {
                     let running = parts
                         .piped
@@ -1540,7 +1539,7 @@ fn kept_file(options: &Options) -> PathBuf {
     options.state_dir.join("awake-kept.json")
 }
 
-/// The programs the user said to keep.
+/// The programs the user keeps.
 fn kept(system: &dyn System, options: &Options) -> BTreeSet<String> {
     let data = system.read(&kept_file(options)).unwrap_or_default();
     serde_json::from_slice(&data).unwrap_or_default()

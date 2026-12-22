@@ -91,7 +91,7 @@ func (g *Gateway) askVM(ctx context.Context) (*BusyReport, error) {
 		command += " --sleeps-at " + strconv.Itoa(*idle.SleepsAt/1000)
 	}
 	// A sleep under way: `devbox awake` and `status` in the VM say so, with its step, never a
-	// countdown that has run out (4AA of QA pass 4).
+	// countdown that has run out.
 	if p := g.sleeping; p != nil && !g.offCalled {
 		took := g.now().UnixMilli() - p.StepBegan
 		if took < 0 {
@@ -139,7 +139,7 @@ func (g *Gateway) askBusy(ctx context.Context) {
 // the status that follows is not a minute old.
 func (g *Gateway) checkNow(ctx context.Context) {
 	g.mu.Lock()
-	// During the maintenance before a sleep too: an agent that begins calls it off at once (5AQ).
+	// During the maintenance before a sleep too: an agent that begins calls it off at once.
 	awake := g.vm == VMRunning && (g.phase == PhaseIdle || g.phase == PhaseMaintaining)
 	if awake {
 		g.vmBusy.askedAt = g.now()
@@ -190,7 +190,7 @@ func (g *Gateway) checkBusy(ctx context.Context) bool {
 		found = "keeps the VM awake: " + strings.Join(b.reasons(), ", ")
 		g.noteActivity(g.now(), ActivityVMProgram, "in the VM: "+strings.Join(b.reasons(), ", "))
 		// An agent or a program that begins ends the warning; an agent at work calls off an idle
-		// sleep's maintenance at once (5AQ). The last look sees the rest itself.
+		// sleep's maintenance at once. The last look sees the rest itself.
 		g.keepAwake("in the VM: " + strings.Join(b.reasons(), ", "))
 		if p := g.sleeping; p != nil && p.Step == "maintenance" && !g.sleepByOwner.Load() {
 			for _, program := range report.Programs {
@@ -236,7 +236,7 @@ const (
 )
 
 // watchDisk keeps what the VM said of its disk, and tells the phone when it crosses
-// vmDiskPush: at 100% agents, git and builds fail (2026-12-14, and nothing said so). The caller
+// vmDiskPush: at 100% agents, git and builds fail, and nothing else says so. The caller
 // holds mu.
 func (g *Gateway) watchDisk(report *BusyReport) {
 	if report.Disk == nil {
@@ -265,7 +265,7 @@ func gibText(bytes int64) string {
 
 // stillIdle asks the VM one last time before an idle sleep stops it. When something runs, when
 // it does not answer, or when the user was active meanwhile, it ends the sleep and returns false.
-// A sleep the user asked for is not called off by their own activity (typing `devbox sleep`
+// A sleep the user requested is not called off by their own activity (typing `devbox sleep`
 // is some), and one forced is called off only by a wake.
 func (g *Gateway) stillIdle(ctx context.Context, done chan struct{}, asked, force bool) bool {
 	idle := force || g.checkBusy(ctx)

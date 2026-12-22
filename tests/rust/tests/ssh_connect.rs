@@ -168,8 +168,8 @@ fn one_paste_sets_up_a_computer_and_pasting_again_changes_nothing() {
     assert!(computer.file("config.devbox-new").is_none());
     assert_eq!(computer.file("config.before-devbox").unwrap(), OWN_CONFIG);
 
-    // 4U of QA pass 4: the undo is a block to paste too, which takes out exactly what the first
-    // one added and says so; pasted again, it changes nothing.
+    // The undo is a block to paste too, which takes out exactly what the first one added and
+    // says so; pasted again, it changes nothing.
     let (_, json, _) = devbox(&system, &["ssh", "connect", "--json"]);
     let report: serde_json::Value = serde_json::from_str(&json).unwrap();
     let undo = report["undo"].as_str().unwrap();
@@ -226,8 +226,8 @@ fn a_block_from_before_is_replaced_and_the_port_can_be_another() {
 fn a_computer_whose_key_is_not_let_in_is_told_what_to_do() {
     let system = set_up();
     let computer = Computer::new("dev@devbox.example.com: Permission denied (publickey).");
-    // A computer with no key in its agent and none in a file is told of the agent (5AP of QA
-    // pass 5: a Mac after a restart), never to paste a file it does not have.
+    // A computer with no key in its agent and none in a file, as a Mac after a restart, is told
+    // of the agent, never to paste a file it does not have.
     let (ok, _, err) = computer.paste(&block(&system, &[]));
     assert!(!ok);
     assert!(err.contains("The agent has no key for this: put the key back in the agent"), "{err}");

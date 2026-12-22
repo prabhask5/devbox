@@ -81,7 +81,7 @@ func TestTheTranscriptOfAColdBoot(t *testing.T) {
 		"  Ready in 22s (booted 18s).\r\n\r\n")
 }
 
-// 4AG of QA pass 4: the wait is one clock from the request, and its parts add up to it: the
+// The wait is one clock from the request, and its parts add up to it: the
 // time before the restore began (a sleep still being saved) is said, not left out.
 func TestTheReadyLineAddsUpFromTheRequest(t *testing.T) {
 	restore := WakeRestore

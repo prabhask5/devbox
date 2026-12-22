@@ -4,9 +4,9 @@
 //!
 //! Each runs as the user, in their home, and is idempotent: what was done is written down in
 //! [`STATE`], and is done again only when the manifest asks for more or the tool is gone. So the
-//! dotfiles' own `install.sh` may still do the same things (one from before the manifest had
-//! these keys): both together change nothing twice. Nothing is uninstalled when a tool leaves
-//! the manifest; a settings key devbox put in is taken out again, unless it was changed since.
+//! dotfiles' own `install.sh` may do the same things: both together change nothing twice.
+//! Nothing is uninstalled when a tool leaves the manifest; a settings key devbox put in is
+//! taken out again, unless it was changed since.
 
 use std::path::{Path, PathBuf};
 use std::time::Duration;

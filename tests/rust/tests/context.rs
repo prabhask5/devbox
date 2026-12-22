@@ -126,7 +126,7 @@ fn home() -> Home {
     // Not a repository: not in the context.
     s.write(&s.code(), "scratch/todo.txt", "x\n");
 
-    // What the user asked agents, in the agents' own transcripts.
+    // The user's prompts to agents, in the agents' own transcripts.
     let user = |at: &str, cwd: &Path, content: Value, extra: Value| {
         let mut line = json!({"type": "user", "timestamp": at, "cwd": cwd, "message": {"role": "user", "content": content}});
         line.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
@@ -525,7 +525,7 @@ fn a_push_that_fails_keeps_the_commit_for_the_next_run() {
 }
 
 #[test]
-fn the_owners_own_unpushed_commits_are_never_pushed_for_them() {
+fn the_users_own_unpushed_commits_are_never_pushed_for_them() {
     let mut home = home();
     let dir = dotfiles(&home);
     home.s.write(&dir, "bashrc", "alias g=git\n");
@@ -639,7 +639,7 @@ fn with_a_branch_of_its_own_the_context_is_committed_there_and_main_is_left_alon
 
 /// `~/.gitconfig` of a devbox only includes the dotfiles' gitconfig.
 #[test]
-fn the_owner_is_known_from_a_gitconfig_that_is_included() {
+fn the_user_is_known_from_a_gitconfig_that_is_included() {
     let home = home();
     let own = home.s.home().join(".gitconfig");
     std::fs::rename(&own, home.s.home().join("included")).unwrap();
@@ -720,7 +720,7 @@ fn summary(home: &Home) -> Option<String> {
 const ANSWER: &str = "## Who I am as a developer\nA web and systems developer: Svelte with pnpm on the site, a Rust workspace for the engine.\n\n## What I'm working on right now\n- site: navigation, unpushed.\n- engine: price levels, on a branch.\n\n## How to work with me\nConventional commits; small changes.\n\n## Open threads\nThe deploy key, password=FAKEpasswordgggg, needs rotating.";
 
 #[test]
-fn the_summary_is_written_by_the_owners_claude_at_most_once_in_twenty_hours() {
+fn the_summary_is_written_by_the_users_claude_at_most_once_in_twenty_hours() {
     let mut home = home();
     claude(&home, ANSWER);
     let (code, out, err) = home.s.devbox(&["context"]);

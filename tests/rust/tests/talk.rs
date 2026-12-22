@@ -400,7 +400,7 @@ fn expression(text: &str, at: usize) -> &str {
 /// The change's own before, set where the change is made from a variable (`up`'s plan lines).
 const BEFORE_LATER: [&str; 1] = ["crates/devbox-core/src/setup/mod.rs"];
 
-/// Sweep 1 of QA pass 5: every change devbox makes has a before it read. A `Change` with no
+/// Every change devbox makes has a before it read. A `Change` with no
 /// `.before` says "none" for what was there, which is right only when nothing was, and is
 /// then said in words ("not installed", "not let in"); and no before is a default put in for
 /// what was not read ("none", "UTC, as its image came").
@@ -425,9 +425,9 @@ fn every_change_has_a_before_it_read() {
     assert!(faults.is_empty(), "{}", faults.join("\n"));
 }
 
-/// Sweep 2 of QA pass 5: every undo is one whole command of devbox's (`devbox …`, which an
-/// embedder types as its own), git's for the user's own branches, or "none: …" and why; never
-/// `sudo`, a raw `incus` or `iptables-restore`, a `mv` that a command does, or "with the value".
+/// Every undo is one whole command of devbox's (`devbox …`, which an embedder types as its
+/// own), git's for the user's own branches, or "none: …" and why; never `sudo`, a raw `incus` or
+/// `iptables-restore`, a `mv` that a command does, or "with the value".
 #[test]
 fn every_undo_is_a_whole_command() {
     let mut faults = Vec::new();

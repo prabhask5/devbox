@@ -160,7 +160,7 @@ fn an_embedders_reason_not_to_apply_is_shown_and_stops_up_before_anything_change
 }
 
 #[test]
-fn what_a_command_tells_the_owner_to_run_is_typed_as_the_program_is() {
+fn what_a_command_tells_the_user_to_run_is_typed_as_the_program_is() {
     let system = dokploy();
     // The user, the dotfiles and the size as proposed: Enter; no GitHub token: Enter; apply: y;
     // the test push did not arrive: n; no Rex key: Enter.
@@ -240,7 +240,7 @@ fn a_public_path_that_does_not_answer_yet_still_lets_the_embedder_do_its_part() 
     );
 }
 
-/// A terminal as its owner sees it: what a command prints and what it asks, in order, with
+/// A terminal as its user sees it: what a command prints and what it asks, in order, with
 /// each answer where it was typed. The answers come from a list.
 #[derive(Clone, Default)]
 struct Screen {
@@ -344,8 +344,7 @@ fn the_first_up_asks_for_every_setting_before_the_plan() {
 }
 
 /// On a host that is set up, `up` says what is set on one line and asks nothing about it: a flag
-/// changes one. (On a real server it asked "Set: … Enter goes on" at every run, with nothing to
-/// change.)
+/// changes one. A question at every run, with nothing to change, would be noise.
 #[test]
 fn a_later_up_says_what_is_set_and_asks_only_for_what_is_missing() {
     let system = dokploy();
@@ -411,7 +410,7 @@ fn an_instance_in_the_way_is_asked_about_before_anything_else() {
     assert!(system.incus(|incus| incus.requests.iter().all(|request| request.starts_with("GET "))));
 }
 
-/// `down` as its owner sees it: the list, the question about the VM (asked again when what was
+/// `down` as its user sees it: the list, the question about the VM (asked again when what was
 /// typed is not its name), then the last question.
 #[test]
 fn down_shows_its_list_and_asks_about_the_vm_by_name() {
@@ -443,11 +442,11 @@ fn down_shows_its_list_and_asks_about_the_vm_by_name() {
     assert!(system.incus(|incus| incus.instances.is_empty()));
 }
 
-/// Under an embedder, every command a command prints or fails with is the one its owner types,
-/// wherever in the library the text was made: on a real server `moi devbox pair` printed
-/// `devbox pair` from the key list and from an error of `setup`.
+/// Under an embedder, every command a command prints or fails with is the one its user types,
+/// wherever in the library the text was made: `moi devbox pair` never prints `devbox pair`, from
+/// the key list or from an error of `setup`.
 #[test]
-fn an_embedders_owner_is_told_the_commands_as_they_type_them_in_what_is_printed_and_in_errors() {
+fn an_embedders_user_is_told_the_commands_as_they_type_them_in_what_is_printed_and_in_errors() {
     let system = dokploy();
     system.put("/etc/devbox/devbox.toml", devbox_tests::read("tests/fixtures/setup/devbox.toml"));
     system.prints("getent", "devbox-gateway:x:997:\n");
@@ -487,7 +486,7 @@ fn the_host_commands_an_embedder_lists_are_devboxs_own() {
             .find(|line| line.split_whitespace().next() == Some(command.name))
             .unwrap_or_else(|| panic!("{} is not in:\n{help}", command.name));
         assert_eq!(line.trim_start()[command.name.len()..].trim(), command.about, "{help}");
-        // And its flags, which an embedder's parity test reads from here (E of QA pass 3).
+        // And its flags, which an embedder's parity test reads from here.
         let (_, own, _) = devbox(&system, &[command.name, "--help"]);
         let flags: Vec<&str> = own
             .lines()
@@ -506,12 +505,12 @@ fn the_host_commands_an_embedder_lists_are_devboxs_own() {
     }
 }
 
-/// 4N of QA pass 4: what devbox keeps on the host before it removes or replaces something (the
-/// release before the one in use) is listed with its size, its
-/// date and the undo that needs it, and `archive clean` removes it for good once `delete` is
-/// typed: a dry run removes nothing, `--older-than` only what is older, every removal is a change
-/// whose undo says what stops working. Never an instance it did not make, and no snapshot of the
-/// VM: devbox takes none (5K of QA pass 5), and the next `up` deletes those it took.
+/// What devbox keeps on the host before it removes or replaces something (the release before the
+/// one in use) is listed with its size, its date and the undo that needs it, and `archive clean`
+/// removes it for good once `delete` is typed: a dry run removes nothing, `--older-than` only
+/// what is older, every removal is a change whose undo says what stops working. Never an instance
+/// it did not make, and no snapshot of the VM: devbox takes none, and the next `up` deletes those
+/// it took.
 #[test]
 fn the_hosts_archive_is_listed_and_emptied_once_delete_is_typed() {
     use devbox_core::system::System as _;

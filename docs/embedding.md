@@ -4,7 +4,7 @@ Everything the `devbox` command does on a host is a Rust library, published as t
 
 | Crate | What |
 |---|---|
-| `devbox-core` | `up`, `down`, `status`, `doctor`, `password`, `ssh keys`, `ssh status`; the same commands as a person runs them (`commands`), how they talk to the owner (`talk`: questions, steps on another site, changes), the settings `up` asks for (`ask`), the changes kept (`kept`) and the terminal they are shown on (`ui`); the config files; the Incus client |
+| `devbox-core` | `up`, `down`, `status`, `doctor`, `password`, `ssh keys`, `ssh status`; the same commands as a person runs them (`commands`), how they talk to the person at the terminal (`talk`: questions, steps on another site, changes), the settings `up` asks for (`ask`), the changes kept (`kept`) and the terminal they are shown on (`ui`); the config files; the Incus client |
 | `devbox-sync` | the repo sync ([sync.md](sync.md)) |
 | `devbox-context` | the developer context ([context.md](context.md)) |
 

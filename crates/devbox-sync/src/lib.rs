@@ -137,7 +137,7 @@ pub enum Event {
 }
 
 /// How far a sync is, from its events: repositories done of the total. Only the repositories
-/// count: what GitHub said of its list is a result too, and counted it made "20 of 19".
+/// count: what GitHub said of its list is a result too, and counting it would make "20 of 19".
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Tally {
     /// Repositories done.

@@ -149,7 +149,7 @@ thread_local! {
 
 /// The look of the terminal now. On a live terminal its width is asked at every call (through what
 /// the program gave [`crate::ui::Ui::measure`]), so that a phone turned or a window resized is drawn
-/// at its new width (a width learnt once left copies of lines behind); colour as `crate::ui` decided
+/// at its new width (a width learnt once leaves copies of lines behind); colour as `crate::ui` decided
 /// it (none with `NO_COLOR`, for a pipe, `TERM=dumb`). For pipes and tests: [`PLAIN_WIDTH`] columns
 /// and no colour, so that the output never depends on where it runs.
 #[must_use]
@@ -962,7 +962,7 @@ pub fn summary(changes: &[Change], width: usize) -> String {
 static LOG: Mutex<Option<String>> = Mutex::new(None);
 
 /// What [`summary`] names as the command that shows the changes kept: `devbox log` for devbox.
-/// Without it, `moi log`, as moi had it.
+/// Without it, `moi log`.
 pub fn log_with(command: &str) {
     *LOG.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(command.to_owned());
 }

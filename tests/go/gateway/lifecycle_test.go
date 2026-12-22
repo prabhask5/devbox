@@ -20,8 +20,8 @@ import (
 	incusfake "github.com/prabhask5/devbox/tests/fakes/incus"
 )
 
-// The sleep's lifecycle, held to ARCHITECTURE.md § Sleep and wake (5AQ of QA pass 5, the user's
-// decision): its table of states × events is read here, and each cell is one test. A cell reads
+// The sleep's lifecycle, held to ARCHITECTURE.md § Sleep and wake: its table of states × events is
+// read here, and each cell is one test. A cell reads
 //
 //	→ **state**[, then **state**]: prose with "texts in quotes"
 //
@@ -642,7 +642,7 @@ func warnedWith(t *testing.T, tellSays string, poke chan struct{}) (*harness, *a
 	return h, &busy, told, terminal
 }
 
-// 5AQ of QA pass 5: 60 s before an idle sleep every terminal and the page are told, with the
+// 60 s before an idle sleep every terminal and the page are told, with the
 // seconds and the reason, and it is a state of its own in the status. A key in a terminal, a
 // click on the page and an agent that begins each cancel it, and every surface says so.
 func TestAWarningIsCancelledByAKeyAClickAndAnAgent(t *testing.T) {
@@ -775,7 +775,7 @@ func TestTheOwnersOwnSleepIsNotWarned(t *testing.T) {
 	}
 }
 
-// 5AQ: typing in a terminal calls an idle sleep off during its maintenance, at once: the state is
+// Typing in a terminal calls an idle sleep off during its maintenance, at once: the state is
 // awake while the maintenance still runs, which nothing interrupts, and the VM is never stopped.
 func TestMaintenanceIsCalledOffByTypingAtOnce(t *testing.T) {
 	r := reach(t, gateway.LifeMaintenance, "")
@@ -793,9 +793,9 @@ func TestMaintenanceIsCalledOffByTypingAtOnce(t *testing.T) {
 	never(t, "a stop after the sleep was called off", func() bool { return r.h.asleep() || len(r.h.incus.StateChanges()) != 0 })
 }
 
-// 5AK of QA pass 5: a click on the page during the save showed nothing for the whole save (a
-// minute and more), then the page woke. The answer is in the status at once, which the page
-// shows as "Waking as soon as the save ends (about Ns)", and the VM wakes the moment it ends.
+// A click on the page during the save is never left unanswered for the length of the save (a
+// minute and more). The answer is in the status at once, which the page shows as "Waking as soon
+// as the save ends (about Ns)", and the VM wakes the moment it ends.
 func TestAClickDuringTheSaveIsAnsweredAtOnceAndWakesWhenTheSaveEnds(t *testing.T) {
 	r := reach(t, gateway.LifeSaving, "")
 	// The terminals hear it before they drop: the gateway asks Incus to stop only after it said so.
