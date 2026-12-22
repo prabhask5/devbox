@@ -67,7 +67,7 @@ test("waking: title by kind, typical duration, progress and the steps that take 
   // A step expected to take under half a second has no row of its own: Rex and code-server
   // start within the VM's step, and the repositories always have theirs.
   expect(text("li .lbl")).toEqual([
-    "Starting the VMRestoring saved memory — your sessions pick up where they left off",
+    "Starting the devboxRestoring saved memory — your sessions pick up where they left off",
     "Syncing repositories from GitHub",
   ]);
   expect([...document.querySelectorAll("li")].map((li) => li.className)).toEqual([

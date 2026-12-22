@@ -24,7 +24,7 @@ pub enum Action {
         #[arg(long, conflicts_with = "ids")]
         leftovers: bool,
     },
-    /// Get no alerts about a program; it still keeps the VM awake
+    /// Get no alerts about a program; it still keeps the devbox awake
     Keep {
         /// The program, by the id `devbox awake` shows
         #[arg(value_name = "ID")]

@@ -55,13 +55,13 @@ func TestTheTranscriptOfARestore(t *testing.T) {
 		bootView{Kind: restore, ETA: ms(6800), VM: done(5800), SSH: done(600), Ready: true, Total: ms(6400)}, // drawn once
 	)
 	check(t, got, "devbox is asleep — waking it up (about 7s)\r\n\r\n"+
-		"  "+dot+" VM           0.0s"+muted+" · about 6s"+normal+el+
-		"\r  "+dot+" VM           2.1s"+muted+" · about 4s"+normal+el+
-		"\r  "+ok+" VM           restored in 5.8s"+el+"\r\n"+
+		"  "+dot+" Devbox       0.0s"+muted+" · about 6s"+normal+el+
+		"\r  "+dot+" Devbox       2.1s"+muted+" · about 4s"+normal+el+
+		"\r  "+ok+" Devbox       restored in 5.8s"+el+"\r\n"+
 		"  "+dot+" SSH          0.0s"+muted+" · about 1s"+normal+el+
 		"\r  "+dot+" SSH          0.4s"+muted+" · about 1s"+normal+el+
 		"\r  "+ok+" SSH          answers after 0.6s"+el+"\r\n"+
-		"    Repos        "+muted+"sync continues in the background"+normal+"\r\n\r\n"+
+		"    Repositories "+muted+"sync continues in the background"+normal+"\r\n\r\n"+
 		"  Ready in 6s (memory restored 6s).\r\n\r\n")
 }
 
@@ -73,11 +73,11 @@ func TestTheTranscriptOfAColdBoot(t *testing.T) {
 		bootView{Kind: cold, ETA: ms(22000), VM: done(18200), SSH: done(3500), Ready: true, Total: ms(21700)},
 	)
 	check(t, got, "devbox is off — starting it (about 22s)\r\n\r\n"+
-		"  "+dot+" VM           0.1s"+muted+" · about 21s"+normal+el+
-		"\r  "+ok+" VM           started in 18.2s"+el+"\r\n"+
+		"  "+dot+" Devbox       0.1s"+muted+" · about 21s"+normal+el+
+		"\r  "+ok+" Devbox       started in 18.2s"+el+"\r\n"+
 		"  "+dot+" SSH          3.0s"+muted+" · a few more seconds"+normal+el+
 		"\r  "+ok+" SSH          answers after 3.5s"+el+"\r\n"+
-		"    Repos        "+muted+"sync continues in the background"+normal+"\r\n\r\n"+
+		"    Repositories "+muted+"sync continues in the background"+normal+"\r\n\r\n"+
 		"  Ready in 22s (booted 18s).\r\n\r\n")
 }
 
@@ -101,10 +101,10 @@ func TestTheTranscriptOfAWakeThatWasUnderWay(t *testing.T) {
 		bootView{Kind: restore, Joined: true, ETA: ms(1000), VM: done(0), SSH: done(700), Ready: true, Total: ms(700)},
 	)
 	check(t, got, "devbox is waking up (about 1s)\r\n\r\n"+
-		"  "+ok+" VM           running"+el+"\r\n"+
+		"  "+ok+" Devbox       running"+el+"\r\n"+
 		"  "+dot+" SSH          0.2s"+muted+" · about 1s"+normal+el+
 		"\r  "+ok+" SSH          answers after 0.7s"+el+"\r\n"+
-		"    Repos        "+muted+"sync continues in the background"+normal+"\r\n\r\n"+
+		"    Repositories "+muted+"sync continues in the background"+normal+"\r\n\r\n"+
 		"  Ready in 1s (it was running).\r\n\r\n")
 }
 
@@ -116,8 +116,8 @@ func TestTheTranscriptOfAFailureAndOfATimeout(t *testing.T) {
 		screen.failure("code.example.com") +
 		screen.draw(bootView{Kind: restore, VM: active(2000, 0)}) // nothing is drawn after the end
 	check(t, failed, "devbox is asleep — waking it up (about 7s)\r\n\r\n"+
-		"  "+dot+" VM           0.9s"+muted+" · about 5s"+normal+el+
-		"\r  "+cross+" VM           incus: Failed to start device \"eth0\""+el+"\r\n"+
+		"  "+dot+" Devbox       0.9s"+muted+" · about 5s"+normal+el+
+		"\r  "+cross+" Devbox       incus: Failed to start device \"eth0\""+el+"\r\n"+
 		"\r\nSee https://code.example.com for details.\r\n")
 
 	screen = &bootScreen{term: xterm}
@@ -125,7 +125,7 @@ func TestTheTranscriptOfAFailureAndOfATimeout(t *testing.T) {
 		screen.draw(bootView{Kind: restore, ETA: ms(6800), VM: done(5800), SSH: bootPhase{State: phaseFailed, Error: "the devbox's SSH server did not answer in 3 minutes"}}) +
 		screen.failure("code.example.com")
 	check(t, timedOut, "devbox is asleep — waking it up (about 7s)\r\n\r\n"+
-		"  "+ok+" VM           restored in 5.8s"+el+"\r\n"+
+		"  "+ok+" Devbox       restored in 5.8s"+el+"\r\n"+
 		"  "+dot+" SSH          170.0s"+muted+" · a few more seconds"+normal+el+
 		"\r  "+cross+" SSH          the devbox's SSH server did not answer in 3 minutes"+el+"\r\n"+
 		"\r\nSee https://code.example.com for details.\r\n")
@@ -145,9 +145,9 @@ func TestTheTranscriptOnADumbTerminal(t *testing.T) {
 		bootView{Kind: restore, ETA: ms(6800), VM: done(5800), SSH: done(600), Ready: true, Total: ms(6400)},
 	)
 	check(t, got, "devbox is asleep — waking it up (about 7s)\r\n\r\n"+
-		"  ✓ VM           restored in 5.8s\r\n"+
+		"  ✓ Devbox       restored in 5.8s\r\n"+
 		"  ✓ SSH          answers after 0.6s\r\n"+
-		"    Repositories        sync continues in the background\r\n\r\n"+
+		"    Repositories sync continues in the background\r\n\r\n"+
 		"  Ready in 6s (memory restored 6s).\r\n\r\n")
 	if strings.Contains(got, "\x1b") {
 		t.Error("an escape sequence on a dumb terminal")
@@ -163,15 +163,15 @@ func TestTheTranscriptWithoutUTF8(t *testing.T) {
 		bootView{Kind: restore, ETA: ms(6800), VM: bootPhase{State: phaseFailed, Error: "no room"}},
 	)
 	check(t, got, "devbox is asleep - waking it up (about 7s)\r\n\r\n"+
-		"  \x1b[38;5;75m*\x1b[0m VM           2.1s"+muted+" - about 4s"+normal+el+
-		"\r  \x1b[38;5;203m-\x1b[0m VM           no room"+el+"\r\n")
+		"  \x1b[38;5;75m*\x1b[0m Devbox       2.1s"+muted+" - about 4s"+normal+el+
+		"\r  \x1b[38;5;203m-\x1b[0m Devbox       no room"+el+"\r\n")
 	for _, r := range got {
 		if r > 127 {
 			t.Errorf("a character outside ASCII: %q", r)
 		}
 	}
 	plus := transcript(ascii, bootView{Kind: restore, ETA: ms(1000), VM: done(1000), SSH: done(100), Ready: true, Total: ms(1100)})
-	if !strings.Contains(plus, "\x1b[38;5;114m+\x1b[0m VM           restored in 1.0s") {
+	if !strings.Contains(plus, "\x1b[38;5;114m+\x1b[0m Devbox       restored in 1.0s") {
 		t.Errorf("a finished phase without UTF-8: %q", plus)
 	}
 }
@@ -217,8 +217,8 @@ func TestAStepUnderHalfASecondHasNoLineOfItsOwn(t *testing.T) {
 		bootView{Kind: restore, ETA: ms(6800), VM: done(5800), SSH: done(100), Ready: true, Total: ms(5900)},
 	)
 	check(t, got, "devbox is asleep — waking it up (about 7s)\r\n\r\n"+
-		"  "+dot+" VM           0.0s"+muted+" · about 6s"+normal+el+
-		"\r  "+ok+" VM           restored in 5.8s"+el+"\r\n"+
-		"    Repos        "+muted+"sync continues in the background"+normal+"\r\n\r\n"+
+		"  "+dot+" Devbox       0.0s"+muted+" · about 6s"+normal+el+
+		"\r  "+ok+" Devbox       restored in 5.8s"+el+"\r\n"+
+		"    Repositories "+muted+"sync continues in the background"+normal+"\r\n\r\n"+
 		"  Ready in 6s (memory restored 6s).\r\n\r\n")
 }

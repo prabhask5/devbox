@@ -184,7 +184,7 @@ fn the_timers_update_waits_until_nothing_runs_in_the_vm() {
     assert_eq!(
         told,
         [
-            "devbox%20v1.2.0%20waits%20until%20nothing%20runs%20in%20the%20VM%3B%20v1.1.0%20is%20in%20use",
+            "devbox%20v1.2.0%20waits%20until%20nothing%20runs%20in%20the%20devbox%3B%20v1.1.0%20is%20in%20use",
             "devbox%20updated%20from%20v1.1.0%20to%20v1.2.0"
         ]
     );

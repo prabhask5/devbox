@@ -62,14 +62,14 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
-    /// Set up or rebuild everything on this host
+    /// Set up or rebuild everything on this server
     Up(Box<UpArgs>),
-    /// Remove what `devbox up` set up on this host; the VM stays unless you ask for it to go
+    /// Remove what `devbox up` set up on this server; the devbox's VM stays unless you ask for it to go
     Down {
         /// Show what would be removed and change nothing
         #[arg(long)]
         dry_run: bool,
-        /// Do not ask: remove it, and keep the VM
+        /// Do not ask: remove it, and keep the devbox's VM
         #[arg(long)]
         yes: bool,
     },
@@ -88,7 +88,7 @@ enum Command {
         #[arg(long)]
         json: bool,
     },
-    /// Show the VM, gateway, routing and health on one screen
+    /// Show the devbox, gateway, routing and health on one screen
     Status {
         /// Print it as JSON
         #[arg(long)]
@@ -101,7 +101,7 @@ enum Command {
         #[arg(long, requires = "why")]
         all: bool,
     },
-    /// Put the VM to sleep now, its memory saved; it wakes when you open the editor or a terminal
+    /// Put the devbox to sleep now, its memory saved; it wakes when you open the editor or a terminal
     Sleep {
         /// Do not ask when an agent is at work or a program runs: sleep anyway
         #[arg(long, conflicts_with = "if_idle")]
@@ -156,7 +156,7 @@ enum Command {
         #[arg(long)]
         json: bool,
     },
-    /// Rotate the password that wakes the VM
+    /// Rotate the password that wakes the devbox
     Password {
         /// Which password to rotate
         which: PasswordKind,
@@ -179,25 +179,25 @@ enum Command {
         #[arg(long, value_name = "NAME", conflicts_with_all = ["repo", "list"])]
         restore: Option<String>,
     },
-    /// In the VM: whether anything runs that should keep it awake
+    /// In the devbox: whether anything runs that should keep it awake
     Busy {
         /// Print it as JSON
         #[arg(long)]
         json: bool,
         /// How long an agent must have done nothing to wait for you: the gateway's sleep.idle,
-        /// which it passes, and which the VM's other commands then use
+        /// which it passes, and which the devbox's other commands then use
         #[arg(long, value_name = "SECONDS", hide = true)]
         idle_secs: Option<u64>,
-        /// When the gateway puts the VM to sleep if nothing changes, in Unix seconds, which
-        /// `devbox awake` and `status` in the VM then say
+        /// When the gateway puts the devbox to sleep if nothing changes, in Unix seconds, which
+        /// `devbox awake` and `status` in the devbox then say
         #[arg(long, value_name = "UNIX_SECONDS", hide = true)]
         sleeps_at: Option<i64>,
         /// The sleep under way, as the gateway sees it: `STEP:MS_SO_FAR[:MS_EXPECTED]`, which
-        /// `devbox awake` and `status` in the VM then say
+        /// `devbox awake` and `status` in the devbox then say
         #[arg(long, value_name = "STEP:MS", hide = true)]
         sleeping: Option<String>,
     },
-    /// In the VM: what keeps it awake, and how to end it
+    /// In the devbox: what keeps it awake, and how to end it
     Awake {
         #[command(subcommand)]
         action: Option<awake::Action>,
@@ -205,16 +205,16 @@ enum Command {
         #[arg(long, hide = true)]
         lines: bool,
     },
-    /// In the VM, after it wakes: set the clock, then sync the repositories
+    /// In the devbox, after it wakes: set the clock, then sync the repositories
     Wake {
         /// Print progress as one JSON object per line
         #[arg(long)]
         json: bool,
-        /// The right time, in Unix seconds (the gateway sends the host's)
+        /// The right time, in Unix seconds (the gateway sends the server's)
         #[arg(long, value_name = "UNIX SECONDS")]
         now: Option<u64>,
     },
-    /// In the VM: upgrade packages, code-server and agents, if due
+    /// In the devbox: upgrade packages, code-server and agents, if due
     Maintain {
         /// Print the result as JSON
         #[arg(long)]
@@ -223,12 +223,12 @@ enum Command {
         #[arg(long)]
         force: bool,
     },
-    /// In the VM: push agent alerts to your phone (the devbox-alerts service runs this)
+    /// In the devbox: push agent alerts to your phone (the devbox-alerts service runs this)
     Alerts {
         #[command(subcommand)]
         command: Option<AlertsCommand>,
     },
-    /// Show every change devbox made on this host (or in this VM), with what made it and why
+    /// Show every change devbox made on this server (or in this devbox), with what made it and why
     Log {
         /// Only the changes that say this word
         word: Option<String>,
@@ -236,7 +236,7 @@ enum Command {
         #[arg(long)]
         json: bool,
     },
-    /// In the VM: remove what closed terminals left, hold shared caches to their limits, and
+    /// In the devbox: remove what closed terminals left, hold shared caches to their limits, and
     /// show what grew outside them
     Clean {
         /// Show what would go and why, and remove nothing
@@ -259,19 +259,19 @@ enum Command {
         #[arg(long, hide = true)]
         tight: bool,
     },
-    /// In the VM: bring back what the cleanup took away, by the number its change has in
+    /// In the devbox: bring back what the cleanup took away, by the number its change has in
     /// `devbox log clean`; without a number, list what there is
     Undo {
         /// The number
         number: Option<String>,
     },
-    /// In the VM: what a terminal's shell and its agents' hooks call
+    /// In the devbox: what a terminal's shell and its agents' hooks call
     #[command(hide = true)]
     Session {
         #[command(subcommand)]
         command: SessionCommand,
     },
-    /// In the VM: how the VM reaches the gateway at once. The gateway keeps `--wait` waiting;
+    /// In the devbox: how the devbox reaches the gateway at once. The gateway keeps `--wait` waiting;
     /// what asks it for something pokes it
     #[command(hide = true)]
     Nudge {
@@ -281,7 +281,7 @@ enum Command {
         /// The poke the gateway was told last: one since answers at once
         #[arg(long, value_name = "STAMP", requires = "wait")]
         after: Option<String>,
-        /// Keep the gateway's answer to a sleep the VM asked for, given on stdin
+        /// Keep the gateway's answer to a sleep the devbox asked for, given on stdin
         #[arg(long, conflicts_with = "wait")]
         answer: bool,
         /// Have every shell of this user that waits at its prompt draw the gateway's notice,
@@ -293,11 +293,11 @@ enum Command {
         #[arg(long, value_name = "STEP:MS[:EXPECT]", requires = "tell")]
         sleeping: Option<String>,
         /// With --tell: the notice is the warning of an idle sleep in this many seconds, counted
-        /// down where it is drawn, during which a key in any terminal keeps the VM awake
+        /// down where it is drawn, during which a key in any terminal keeps the devbox awake
         #[arg(long, value_name = "SECONDS", requires = "tell")]
         warning: Option<u64>,
     },
-    /// In the VM: fetch the kits, install the manifest's tools, and write the machine
+    /// In the devbox: fetch the kits, install the manifest's tools, and write the machine
     /// instructions, `qa`, the skills and the hooks for every agent
     #[command(hide = true)]
     Agents {
@@ -311,7 +311,7 @@ enum Command {
         #[command(subcommand)]
         command: DotfilesCommand,
     },
-    /// In the VM: the Docker socket of each terminal (devbox-docker-proxy.service runs this)
+    /// In the devbox: the Docker socket of each terminal (devbox-docker-proxy.service runs this)
     #[command(hide = true)]
     DockerProxy,
     /// Refresh the developer context for AI agents
@@ -409,7 +409,7 @@ enum SshCommand {
     Keys {
         #[command(subcommand)]
         action: Option<KeysAction>,
-        /// The keys that may reach this server's own shell as host@, a list apart from the VM's
+        /// The keys that may reach this server's own shell as host@, a list apart from the devbox's
         #[arg(long, global = true)]
         host: bool,
         /// Print it as JSON
@@ -429,7 +429,7 @@ enum SshCommand {
         #[arg(long)]
         json: bool,
     },
-    /// The SSH host, the gateway's host key and whether the VM lets the gateway in
+    /// The SSH host, the gateway's host key and whether the devbox lets the gateway in
     Status {
         /// Print it as JSON
         #[arg(long)]
@@ -495,25 +495,25 @@ struct UpArgs {
     /// The Incus instance [default: devbox]
     #[arg(long, value_name = "NAME")]
     instance: Option<String>,
-    /// vCPUs of a new VM [default: 3]
+    /// vCPUs of a new devbox's VM [default: 3]
     #[arg(long)]
     cpu: Option<u32>,
-    /// Memory of a new VM [default: 5GiB]
+    /// Memory of a new devbox's VM [default: 5GiB]
     #[arg(long)]
     memory: Option<String>,
-    /// Disk of a new VM [default: 60GiB]
+    /// Disk of a new devbox's VM [default: 60GiB]
     #[arg(long)]
     disk: Option<String>,
-    /// Image of a new VM [default: images:ubuntu/26.04/cloud]
+    /// Image of a new devbox's VM [default: images:ubuntu/26.04/cloud]
     #[arg(long)]
     image: Option<String>,
-    /// The user in the VM [default: the user who ran sudo]
+    /// The user in the devbox [default: the user who ran sudo]
     #[arg(long)]
     user: Option<String>,
-    /// Your dotfiles repository, cloned into the VM and applied
+    /// Your dotfiles repository, cloned into the devbox and applied
     #[arg(long, value_name = "GIT URL")]
     dotfiles: Option<String>,
-    /// Idle time before the VM sleeps [default: 5m]
+    /// Idle time before the devbox sleeps [default: 5m]
     #[arg(long, value_name = "DURATION")]
     idle: Option<String>,
     /// Agents not to install (claude, codex, opencode; `none` installs all three again)
@@ -525,7 +525,7 @@ struct UpArgs {
     /// The Traefik dynamic configuration file to write
     #[arg(long, value_name = "PATH")]
     traefik_file: Option<PathBuf>,
-    /// What manages this host's firewall [default: found out; moi where moi is installed]
+    /// What manages this server's firewall [default: found out; moi where moi is installed]
     #[arg(long)]
     firewall: Option<FirewallKind>,
     /// The Uptime Kuma monitor to point at the health URL
@@ -546,50 +546,50 @@ struct UpArgs {
     /// A file with an access token for the ntfy server, when it wants one
     #[arg(long, value_name = "FILE")]
     ntfy_token_file: Option<PathBuf>,
-    /// Give the VM this host's GitHub token: from gh, or from the environment
+    /// Give the devbox this server's GitHub token: from gh, or from the environment
     #[arg(long, value_name = "SOURCE")]
     github_token_from: Option<TokenSource>,
-    /// SSH public keys for a new VM's user [default: the keys you log in with]
+    /// SSH public keys for a new devbox's user [default: the keys you log in with]
     #[arg(long, value_name = "FILE")]
     ssh_keys: Option<PathBuf>,
-    /// A file with the password that wakes the VM
+    /// A file with the password that wakes the devbox
     #[arg(long, value_name = "FILE")]
     wake_password_file: Option<PathBuf>,
-    /// A directory with devbox built for the VM, instead of a release
+    /// A directory with devbox built for the devbox, instead of a release
     #[arg(long, value_name = "DIR")]
     binaries: Option<PathBuf>,
-    /// Leave a sleeping VM asleep when all it lacks is this host's new release; the gateway
+    /// Leave a sleeping devbox asleep when all it lacks is this server's new release; the gateway
     /// brings that in when it next wakes (what `devbox update` runs)
     #[arg(long, hide = true)]
     keep_asleep: bool,
-    /// The release to install, on this host when it has none and in the VM [default: the newest final release]
+    /// The release to install, on this server when it has none and in the devbox [default: the newest final release]
     #[arg(long, value_name = "TAG")]
     release: Option<String>,
-    /// Stop when devbox is not installed on this host, instead of installing a release
+    /// Stop when devbox is not installed on this server, instead of installing a release
     #[arg(long)]
     no_install: bool,
-    /// Install the metrics agent (Beszel's) in the VM for a hub: the hub's public key, one
+    /// Install the metrics agent (Beszel's) in the devbox for a hub: the hub's public key, one
     /// `ssh-ed25519 …` line
     #[arg(long, value_name = "PUBLIC KEY", conflicts_with = "no_metrics")]
     metrics_key: Option<String>,
-    /// Remove the metrics agent from the VM
+    /// Remove the metrics agent from the devbox
     #[arg(long)]
     no_metrics: bool,
     /// Let the Rex app and `ssh host@<SSH host>` into this server's own shell, through the
     /// gateway, as your user here [default: as it is; off at first]
     #[arg(long, conflicts_with = "no_host_shell")]
     host_shell: bool,
-    /// Turn the host shell off: the gateway's key leaves your `authorized_keys`
+    /// Turn the server's own shell off: the gateway's key leaves your `authorized_keys`
     #[arg(long)]
     no_host_shell: bool,
     /// A public key that may reach this server's shell (repeat for more); a list apart from the
-    /// VM's keys
+    /// devbox's keys
     #[arg(long, value_name = "PUBLIC KEY")]
     host_shell_key: Vec<String>,
-    /// Your user on this server, whom the host shell logs in as [default: the user who ran sudo]
+    /// Your user on this server, whom the server's own shell logs in as [default: the user who ran sudo]
     #[arg(long, value_name = "NAME")]
     host_user: Option<String>,
-    /// Remove what closed terminals in the VM left, automatically [default: as it is; on for a new VM]
+    /// Remove what closed terminals in the devbox left, automatically [default: as it is; on for a new devbox]
     #[arg(long, value_name = "ON|OFF")]
     cleanup: Option<OnOff>,
     /// The port the gateway's SSH server listens on [default: 2222]
@@ -631,7 +631,7 @@ enum TokenSource {
 
 #[derive(Clone, Copy, ValueEnum)]
 enum PasswordKind {
-    /// The password that wakes the VM
+    /// The password that wakes the devbox
     Wake,
 }
 
@@ -1018,7 +1018,7 @@ fn home(system: &dyn System) -> PathBuf {
 }
 
 /// The dotfiles manifest's settings, or the defaults when there is none. A manifest that cannot
-/// be read is said on `stderr` and the defaults are used: nothing in the VM stops for it.
+/// be read is said on `stderr` and the defaults are used: nothing in the devbox stops for it.
 fn manifest(system: &dyn System, stderr: &mut dyn Write) -> devbox_core::config::DotfilesManifest {
     let dir = system
         .env("DEVBOX_DOTFILES")
@@ -1042,14 +1042,14 @@ fn manifest(system: &dyn System, stderr: &mut dyn Write) -> devbox_core::config:
     }
 }
 
-/// Whether this is the VM: the program that does devbox's work as root there is installed, and
-/// the host's config is not.
+/// Whether this is the devbox: the program that does devbox's work as root there is installed, and
+/// the server's config is not.
 fn in_vm(system: &dyn System) -> bool {
     system.exists(std::path::Path::new(maintain::ROOT))
         && !system.exists(&Paths::from_env(system).etc.join("devbox.toml"))
 }
 
-/// `devbox archive` in the VM: `~/archive` and the dotfiles' archives; `archive clean` empties
+/// `devbox archive` in the devbox: `~/archive` and the dotfiles' archives; `archive clean` empties
 /// it once `delete` is typed, each removal a change in `devbox log`.
 fn vm_archive(
     system: &dyn System,
@@ -1086,7 +1086,7 @@ fn vm_archive(
     ExitCode::SUCCESS
 }
 
-/// `devbox status` in the VM: versions, the last sync and maintenance, what keeps it awake.
+/// `devbox status` in the devbox: versions, the last sync and maintenance, what keeps it awake.
 #[allow(clippy::too_many_lines)] // one screen, line by line
 fn vm_status(
     system: &dyn System,
@@ -1277,7 +1277,7 @@ fn maintenance_line(m: &Value, every: Duration, at: &dyn Fn(u64) -> String) -> O
     ))
 }
 
-/// What `status` in the VM says of the dotfiles: the kits as the last apply left them, the
+/// What `status` in the devbox says of the dotfiles: the kits as the last apply left them, the
 /// problems the last check found, and what a sync kept from `~/dotfiles` in the last 30 days.
 struct DotfilesState {
     kits: Vec<Value>,
@@ -1297,8 +1297,8 @@ fn dotfiles_state(system: &dyn System) -> DotfilesState {
     DotfilesState { kits: devbox_core::kits::read_state(system, &home), problems, kept }
 }
 
-/// What `status --json` in the VM has of the kits and the dotfiles: only with kits, problems or
-/// something kept, so that a VM without them prints none of these keys.
+/// What `status --json` in the devbox has of the kits and the dotfiles: only with kits, problems or
+/// something kept, so that a devbox without them prints none of these keys.
 fn add_dotfiles(value: &mut Value, state: &DotfilesState) {
     if !state.kits.is_empty() {
         value["kits"] = Value::Array(state.kits.clone());
@@ -1346,8 +1346,8 @@ fn with_failure(line: String, error: Option<&str>, last_ok: Option<String>) -> S
     }
 }
 
-/// What `status --json` in the VM has of the sync's failure and the cleanup: only what there is,
-/// so that a VM without any of it prints none of these keys.
+/// What `status --json` in the devbox has of the sync's failure and the cleanup: only what there is,
+/// so that a devbox without any of it prints none of these keys.
 fn add_cleanup(
     value: &mut Value,
     sync: (Option<&str>, Option<u64>),
@@ -1366,7 +1366,7 @@ fn add_cleanup(
     }
 }
 
-/// The lines `status` has for the cleanup in the VM, only for what is worth saying.
+/// The lines `status` has for the cleanup in the devbox, only for what is worth saying.
 fn cleanup_lines(
     report: Option<&Value>,
     ready: &[devbox_core::sessions::Worktree],
@@ -1429,7 +1429,7 @@ fn cleanup_lines(
     lines
 }
 
-/// `/proc`, or `DEVBOX_PROC` (for measuring on a machine that is not a VM).
+/// `/proc`, or `DEVBOX_PROC` (for measuring on a machine that is not a devbox).
 fn proc_dir(system: &dyn System) -> PathBuf {
     system
         .env("DEVBOX_PROC")
@@ -1455,12 +1455,12 @@ fn busy_options(system: &dyn System, idle: devbox_core::config::DotfilesIdle) ->
     }
 }
 
-/// Where the VM keeps when the gateway puts it to sleep if nothing changes (Unix seconds), as
+/// Where the devbox keeps when the gateway puts it to sleep if nothing changes (Unix seconds), as
 /// `devbox busy --sleeps-at` last said; absent when the gateway did not say (sleep is off, or
-/// something keeps the VM awake).
+/// something keeps the devbox awake).
 const SLEEPS_AT_FILE: &str = "sleeps-at";
 
-/// Keeps what the gateway said of when the VM sleeps, for `awake` and `status` in the VM.
+/// Keeps what the gateway said of when the devbox sleeps, for `awake` and `status` in the devbox.
 fn keep_sleeps_at(system: &dyn System, state_dir: &std::path::Path, at: Option<i64>) {
     let path = state_dir.join(SLEEPS_AT_FILE);
     match at {
@@ -1474,12 +1474,12 @@ fn keep_sleeps_at(system: &dyn System, state_dir: &std::path::Path, at: Option<i
     }
 }
 
-/// Where the VM keeps the sleep under way, as `devbox busy --sleeping` last said it: when it was
+/// Where the devbox keeps the sleep under way, as `devbox busy --sleeping` last said it: when it was
 /// said (Unix seconds), the step, its ms so far and the ms expected, tab-separated.
 const SLEEPING_FILE: &str = "sleeping";
 
 /// How long what the gateway said of a sleep under way holds: it asks again every few seconds,
-/// and a VM back from the sleep finds its clock well past this.
+/// and a devbox back from the sleep finds its clock well past this.
 const SLEEPING_HOLDS: i64 = 60;
 
 /// Keeps the sleep under way that the gateway said, or forgets it when it said none.
@@ -1506,9 +1506,9 @@ fn keep_sleeping(system: &dyn System, said: Option<&str>) {
     }
 }
 
-/// While the gateway says the VM's memory is being saved, an agent's turn waits in its hook
-/// until the VM is awake again, and then goes on: the save cannot be stopped,
-/// and a turn cut by the freeze is a turn that breaks. The VM frozen, the wait is frozen with
+/// While the gateway says the devbox's memory is being saved, an agent's turn waits in its hook
+/// until the devbox is awake again, and then goes on: the save cannot be stopped,
+/// and a turn cut by the freeze is a turn that breaks. The devbox frozen, the wait is frozen with
 /// it; after the wake the first `devbox busy` takes the step away. Never longer than
 /// `agents::SAVE_WAIT_SECS`.
 pub fn wait_while_saving(system: &dyn System, state_dir: &std::path::Path, stderr: &mut dyn Write) {
@@ -1557,12 +1557,12 @@ pub(crate) struct UnderWay {
     pub says: String,
     /// The step: maintenance, looking or saving.
     pub step: String,
-    /// When the sleep began, Unix seconds by the VM's clock.
+    /// When the sleep began, Unix seconds by the devbox's clock.
     pub began: i64,
 }
 
 /// The sleep under way: what the gateway said in the last minute, or, once the save began (after
-/// which it says nothing more: the VM freezes), for as long as an agent's hook waits for it.
+/// which it says nothing more: the devbox freezes), for as long as an agent's hook waits for it.
 pub(crate) fn under_way(system: &dyn System, state_dir: &std::path::Path) -> Option<UnderWay> {
     let text = system.read(&state_dir.join(SLEEPING_FILE)).ok()?;
     let text = String::from_utf8_lossy(&text);
@@ -1595,7 +1595,7 @@ fn sleeping_now(system: &dyn System, state_dir: &std::path::Path) -> Option<Stri
     under_way(system, state_dir).map(|sleep| sleep.says)
 }
 
-/// What the VM says when nothing keeps it awake, the same in `awake` and `status`: that it is
+/// What the devbox says when nothing keeps it awake, the same in `awake` and `status`: that it is
 /// going to sleep now, while it is; when it sleeps, as the gateway last said,
 /// in local time; or, without that, how long it has been idle.
 #[must_use]
@@ -1623,7 +1623,7 @@ pub fn idle_sentence(
     }
 }
 
-/// Where the VM keeps the gateway's `sleep.idle`, in seconds, as `devbox busy --idle-secs`
+/// Where the devbox keeps the gateway's `sleep.idle`, in seconds, as `devbox busy --idle-secs`
 /// last said it.
 const SLEEP_IDLE_FILE: &str = "sleep-idle-secs";
 
@@ -1917,7 +1917,7 @@ fn restart_question(name: &str, version: &str, held: &str) -> devbox_core::talk:
     .undo("none: a restart cannot be taken back, and what ran in the terminals it ended is gone.")
 }
 
-/// The ntfy settings in the VM.
+/// The ntfy settings in the devbox.
 pub(crate) fn ntfy_settings(
     system: &dyn System,
 ) -> Result<devbox_core::config::NtfySettings, String> {
@@ -2096,7 +2096,7 @@ fn up(
     ended(done, stderr)
 }
 
-/// `devbox log`: the changes kept on this host, or in this VM when there are none here.
+/// `devbox log`: the changes kept on this server, or in this devbox when there are none here.
 fn log(system: &dyn System, word: Option<&str>, json: bool, stdout: &mut dyn Write) -> ExitCode {
     let host = kept::file(&Paths::from_env(system));
     let file = if system.exists(&host) {
@@ -2122,7 +2122,7 @@ fn log(system: &dyn System, word: Option<&str>, json: bool, stdout: &mut dyn Wri
     ExitCode::SUCCESS
 }
 
-/// `devbox down`: what `up` made on the host is removed.
+/// `devbox down`: what `up` made on the server is removed.
 fn down(
     system: &dyn System,
     (dry_run, yes): (bool, bool),
@@ -2162,7 +2162,7 @@ fn update(
 /// Exit code of `devbox doctor` when a check failed.
 pub const EXIT_UNHEALTHY: u8 = commands::EXIT_UNHEALTHY;
 
-/// `devbox status`, `doctor`, `ssh`, `ntfy` and `password`: looking at a host that is set up,
+/// `devbox status`, `doctor`, `ssh`, `ntfy` and `password`: looking at a server that is set up,
 /// and changing what it lets in.
 fn inspect(
     system: &dyn System,
@@ -2351,7 +2351,7 @@ fn context(
 }
 
 /// Runs `devbox` with `args` (the first is the program name) on this machine, writing to
-/// `stdout` and `stderr`. A host command typed without `sudo` starts devbox again through sudo
+/// `stdout` and `stderr`. A server command typed without `sudo` starts devbox again through sudo
 /// ([`elevate`]) and passes its exit code on.
 pub fn run<I, T>(args: I, stdout: &mut dyn Write, stderr: &mut dyn Write) -> ExitCode
 where

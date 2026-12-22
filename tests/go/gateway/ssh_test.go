@@ -406,7 +406,7 @@ func TestATerminalIsShownTheWakeAndThenTheShell(t *testing.T) {
 	before, _, _ := strings.Cut(text, "Welcome to the fake VM")
 	// The SSH step has a line of its own only when it took half a second or more
 	// (TestAStepUnderHalfASecondHasNoLineOfItsOwn), so none is asked for here.
-	if !strings.HasPrefix(before, "devbox is asleep — waking it up (about ") || !strings.Contains(before, "\x1b[38;5;114m✓\x1b[0m VM ") ||
+	if !strings.HasPrefix(before, "devbox is asleep — waking it up (about ") || !strings.Contains(before, "\x1b[38;5;114m✓\x1b[0m Devbox ") ||
 		!regexp.MustCompile(`  Ready in \d+s \([^)]*memory restored \d+s\)\.\r\n\r\n$`).MatchString(before) {
 		t.Errorf("the screen before the shell:\n%q", before)
 	}
@@ -875,7 +875,7 @@ func TestTheWakeOnATerminalEndsWithItsReadyLineBeforeTheVMsFirstByte(t *testing.
 	if !regexp.MustCompile(`  Ready in \d+s \([^)]*\)\.\r\n\r\n$`).MatchString(before) || strings.Contains(before, "a few more seconds\x1b[K\x1b[0m\r\n  Ready") {
 		t.Errorf("the screen before the shell:\n%q", before)
 	}
-	if !strings.Contains(before, "\x1b[38;5;114m✓\x1b[0m VM ") {
+	if !strings.Contains(before, "\x1b[38;5;114m✓\x1b[0m Devbox ") {
 		t.Errorf("the devbox line did not end as done:\n%q", before)
 	}
 	release()

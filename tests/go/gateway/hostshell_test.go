@@ -132,14 +132,14 @@ func TestTheHostShellRelaysCommandsAndTerminalsToTheHostAndNeverWakesTheVM(t *te
 	_ = client.Close()
 	fingerprint := ssh.FingerprintSHA256(phone.PublicKey())
 	eventually(t, "the end of the server session in the log", func() bool {
-		return strings.Contains(h.logs.String(), "ssh: server's own shell session ended")
+		return strings.Contains(h.logs.String(), "ssh: a session of the server's own shell ended")
 	})
 	for _, line := range strings.Split(h.logs.String(), "\n") {
-		if strings.Contains(line, "server's own shell session") && (!strings.Contains(line, "key="+fingerprint) || !strings.Contains(line, "from=127.0.0.1") || !strings.Contains(line, "name=phone")) {
+		if strings.Contains(line, "session of the server's own shell") && (!strings.Contains(line, "key="+fingerprint) || !strings.Contains(line, "from=127.0.0.1") || !strings.Contains(line, "name=phone")) {
 			t.Errorf("a server session's log line without its key, address or name: %s", line)
 		}
 	}
-	if !strings.Contains(h.logs.String(), "ssh: server's own shell session started") || !strings.Contains(h.logs.String(), "lasted=") {
+	if !strings.Contains(h.logs.String(), "ssh: a session of the server's own shell started") || !strings.Contains(h.logs.String(), "lasted=") {
 		t.Errorf("the log of the server session:\n%s", h.logs.String())
 	}
 	eventually(t, "the session to be counted no more", func() bool { return h.status().HostShell.Open == 0 })
