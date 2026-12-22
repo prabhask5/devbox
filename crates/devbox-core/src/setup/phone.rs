@@ -168,7 +168,7 @@ pub fn render(report: &NtfyReport) -> String {
             );
         }
         None => {
-            out.push_str("(With qrencode installed, a QR code for the ntfy app is shown here.)\n")
+            out.push_str("(With qrencode installed, a QR code for the ntfy app is shown here.)\n");
         }
     }
     if report.server != "https://ntfy.sh" {

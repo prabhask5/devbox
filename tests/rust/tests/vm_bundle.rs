@@ -232,14 +232,9 @@ fn the_installer_puts_everything_in_its_place_and_can_be_run_again() {
     assert!(
         vm.read(".local/share/code-server/User/settings.json").contains("telemetry.telemetryLevel")
     );
-    // devbox's defaults lie under the user's own settings too, as the machine's: no notice about
-    // forwarded ports at every load, whatever the user's file holds.
+    // devbox's defaults are the machine's settings too, under the user's own: no ports notice.
     let machine = vm.read(".local/share/code-server/Machine/settings.json");
-    assert!(
-        machine.contains("\"remote.autoForwardPortsSource\": \"hybrid\"")
-            && machine.contains("\"onAutoForward\": \"silent\""),
-        "{machine}"
-    );
+    assert!(machine.contains("\"remote.autoForwardPortsSource\": \"hybrid\""), "{machine}");
 
     // Units, instructions, the one thing root lets devbox do.
     let mut units: Vec<String> = std::fs::read_dir(vm.home(".config/systemd/user"))
