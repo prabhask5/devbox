@@ -491,10 +491,11 @@ fn the_users_keys_are_let_in_once_and_keys_are_listed_added_and_removed() {
     // The group the gateway runs in, which may read the file.
     system.prints("getent", "devbox-gateway:x:997:\n");
     setup::up(&system, &fresh(), &mut Yes).unwrap();
-    // The key the user logs in to the server with is the first one let in through the gateway.
+    // The key the user logs in to the server with is the first one let in through the gateway,
+    // under the name it has there: the list says whose it is, not which command let it in.
     assert_eq!(
         system.text(keys).unwrap(),
-        "ssh-ed25519 FAKEkeyFAKEkeyFAKEkey devbox up paired 2026-09-21\n"
+        "ssh-ed25519 FAKEkeyFAKEkeyFAKEkey dev@laptop paired 2026-09-21\n"
     );
     assert_eq!(system.files()[keys].0, 0o640);
     assert_eq!(system.owner(keys), Some((0, 997)), "root's, readable by the gateway");

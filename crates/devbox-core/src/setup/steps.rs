@@ -1379,6 +1379,23 @@ pub(crate) fn key_of(line: &str) -> String {
     line.split_whitespace().take(2).collect::<Vec<_>>().join(" ")
 }
 
+/// The name a key of the user's own is let in under: its comment in the file it came from
+/// (`ada@laptop`), which is how its user knows it; without one, where it came from and the end of
+/// the key, so that two such keys have two names.
+fn seeded_name(line: &str) -> String {
+    let mut words = line.split_whitespace();
+    let blob = words.nth(1).unwrap_or_default();
+    let comment = words.collect::<Vec<_>>().join(" ");
+    // " paired " is how a line's date is found: a comment never carries it.
+    let comment = comment.replace(" paired ", " ");
+    if comment.is_empty() {
+        let end: String =
+            blob.chars().rev().take(8).collect::<Vec<_>>().into_iter().rev().collect();
+        return format!("from ~/.ssh/authorized_keys: …{end}");
+    }
+    comment
+}
+
 /// The user's own keys, let in through the gateway's SSH server the first time: the ones the
 /// VM's user gets (`--ssh-keys`, or the invoking user's). Later, keys are paired and removed
 /// with `devbox ssh keys`, and `up` does not bring a removed one back.
@@ -1397,9 +1414,9 @@ fn seed(c: &Context, host: &Host, step: &mut Step) {
     let lines: Vec<String> = ssh_keys(c)
         .unwrap_or_default()
         .iter()
-        .map(|line| line.split_whitespace().take(2).collect::<Vec<_>>().join(" "))
-        .filter(|key| key.contains(' ') && !has(key))
-        .map(|key| format!("{key} devbox up paired {today}"))
+        .map(|line| (key_of(line), seeded_name(line)))
+        .filter(|(key, _)| key.contains(' ') && !has(key))
+        .map(|(key, name)| format!("{key} {name} paired {today}"))
         .collect();
     if lines.is_empty() {
         return;
@@ -2003,4 +2020,20 @@ pub(crate) fn plan(c: &Context) -> Result<Plan, SetupError> {
         step.number = number;
     }
     Ok(Plan { steps, needs_wake_password, desired, repo_sync })
+}
+
+#[cfg(test)]
+mod seeded_tests {
+    use super::seeded_name;
+
+    #[test]
+    fn a_key_let_in_at_setup_is_named_by_its_comment_or_by_where_it_came_from() {
+        assert_eq!(seeded_name("ssh-ed25519 FAKEkeyFAKEkeyFAKEkey ada@laptop"), "ada@laptop");
+        assert_eq!(seeded_name("ssh-ed25519 FAKEkey Ada's  MacBook Pro"), "Ada's MacBook Pro");
+        assert_eq!(
+            seeded_name("ssh-ed25519 FAKEkeyFAKEkeyFAKEkey"),
+            "from ~/.ssh/authorized_keys: …yFAKEkey"
+        );
+        assert_eq!(seeded_name("ssh-rsa FAKE one paired 2026-01-01"), "one 2026-01-01");
+    }
 }

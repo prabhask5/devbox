@@ -24,6 +24,8 @@ devbox ssh unban <address>                       lift the gateway's ban of an ad
 devbox ssh status                                the SSH host, the gateway's host key, whether the VM lets the gateway in
 ```
 
+The keys you log in to the server with are let in the first time `devbox up` runs, each under the name it has in your `~/.ssh/authorized_keys` (`ada@laptop`); one without a name is listed as `from ~/.ssh/authorized_keys: …` with the end of the key. A key that was not used for two weeks or more is named under the list, with the command that takes it away. Nothing removes a key but you.
+
 ### A computer
 
 `devbox ssh connect` prints a block. Paste it into a terminal on each Mac or Linux computer;
