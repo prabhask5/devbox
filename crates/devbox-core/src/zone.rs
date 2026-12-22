@@ -215,7 +215,7 @@ pub(crate) fn sleeps_at_after(
 impl Zone {
     /// Coordinated Universal Time.
     #[must_use]
-    pub(crate) fn utc() -> Self {
+    pub fn utc() -> Self {
         Self { transitions: Vec::new(), initial: (0, "UTC".to_owned()), rule: None }
     }
 
@@ -342,7 +342,7 @@ impl Zone {
 
     /// Seconds east of UTC at this moment.
     #[must_use]
-    pub(crate) fn offset_at(&self, utc: i64) -> i64 {
+    pub fn offset_at(&self, utc: i64) -> i64 {
         self.at(utc).0
     }
 

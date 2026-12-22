@@ -819,6 +819,31 @@ fn the_release_for_a_new_vm_is_the_newest_devbox_release_whatever_else_was_relea
     );
 }
 
+/// The newest release is the first GitHub lists, whatever its number: no number is compared.
+/// v1.0.0, made after v2.37.0, is the one installed.
+#[test]
+fn the_newest_release_is_the_first_github_lists_whatever_its_number() {
+    let system = dokploy();
+    system.remove_file(std::path::Path::new("/usr/local/lib/devbox/current/devbox")).unwrap();
+    system.program("curl", |command| {
+        let url = command.args.last().map_or_default(String::as_str);
+        url.contains("/releases?").then(|| devbox_core::system::Output {
+            code: Some(0),
+            stdout:
+                br#"[{"tag_name": "v1.0.0"}, {"tag_name": "v2.37.0"}, {"tag_name": "v2.36.0"}]"#
+                    .to_vec(),
+            ..devbox_core::system::Output::default()
+        })
+    });
+    let report = setup::up(&system, &fresh(), &mut Yes).unwrap();
+    assert_eq!(report.outcome, Outcome::Applied, "{}", render::human(&report));
+    system.incus(|incus| {
+        let file = &incus.instances["devbox"].files["/var/lib/devbox-install/env"];
+        let env = String::from_utf8_lossy(&file.data).into_owned();
+        assert!(env.contains("RELEASE='v1.0.0'"), "{env}");
+    });
+}
+
 #[test]
 #[allow(clippy::too_many_lines)] // one host, followed through three releases
 fn the_vm_runs_the_release_the_host_runs_and_gets_the_next_one_with_it() {

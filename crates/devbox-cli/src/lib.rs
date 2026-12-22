@@ -513,7 +513,7 @@ struct UpArgs {
     /// Your dotfiles repository, cloned into the VM and applied
     #[arg(long, value_name = "GIT URL")]
     dotfiles: Option<String>,
-    /// Idle time before the VM sleeps [default: 15m]
+    /// Idle time before the VM sleeps [default: 5m]
     #[arg(long, value_name = "DURATION")]
     idle: Option<String>,
     /// Agents not to install (claude, codex, opencode)

@@ -151,7 +151,7 @@ func TestInstallScriptRefusesWhatItCannotInstallAndInstallsNothing(t *testing.T)
 			"no release yet":                           {"Linux", "x86_64", []string{"DEVBOX_RELEASES_URL=" + release.URL + "/none"}, "install.sh: there is no release yet. Set DEVBOX_VERSION to a tag, such as a release candidate.\n"},
 			"only an SSH client release":               {"Linux", "x86_64", []string{"DEVBOX_RELEASES_URL=" + release.URL + "/ssh"}, "install.sh: there is no release yet. Set DEVBOX_VERSION to a tag, such as a release candidate.\n"},
 			"releases that cannot be reached":          {"Linux", "x86_64", []string{"DEVBOX_RELEASES_URL=http://127.0.0.1:1"}, "install.sh: could not find the latest release at http://127.0.0.1:1/latest. Set DEVBOX_VERSION to a tag such as v1.0.0.\n"},
-			"a Mac":                                    {"Darwin", "arm64", at(release), "install.sh: devbox runs on a Linux server (this is Darwin). On your own computer you only need the SSH client: your server's `devbox connect` prints the command.\n"},
+			"a Mac":                                    {"Darwin", "arm64", at(release), "install.sh: devbox runs on a Linux server (this is Darwin). On your own computer you only need the SSH client: on your server, `devbox pair` gives you the block to paste.\n"},
 			"a machine there is no build for":          {"Linux", "riscv64", at(release), "install.sh: there is no build for riscv64: amd64 and arm64 are built.\n"},
 		} {
 			code, out, dir := install(t, shell, c.system, c.machine, c.env...)

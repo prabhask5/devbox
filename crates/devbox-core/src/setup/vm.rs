@@ -473,7 +473,8 @@ pub(crate) fn latest_release(system: &dyn System, repo: &str) -> Result<String, 
             "the releases of {repo} could not be read from GitHub. Check the network, name a release with --release, or give a directory of binaries built for the VM with --binaries."
         ));
     };
-    // GitHub lists the newest first.
+    // GitHub lists them by when each was made, the newest first: the first that is devbox's is
+    // taken, and no number is compared. So v1.0.0, made after v2.37.0, is the newest.
     let tag = releases.iter().find_map(|release| {
         let tag = release["tag_name"].as_str()?;
         let version = tag.strip_prefix('v')?;

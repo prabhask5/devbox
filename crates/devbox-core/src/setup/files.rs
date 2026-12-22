@@ -11,7 +11,7 @@ use crate::firewall::Allow;
 use crate::system::System;
 
 /// The comment that marks devbox's firewall rules, in every manager's format.
-pub(crate) const RULE_COMMENT: &str = "devbox: gateway";
+pub const RULE_COMMENT: &str = "devbox: gateway";
 
 /// A config as TOML: the top-level values, then one table per object. `config` is the resolved
 /// file as JSON, so every setting is written out and nothing depends on a default.
@@ -220,7 +220,7 @@ pub(crate) fn is_ours(line: &str) -> bool {
 
 /// One of devbox's rules in iptables-restore's format.
 #[must_use]
-pub(crate) fn iptables_line(allow: &Allow) -> String {
+pub fn iptables_line(allow: &Allow) -> String {
     let mut line = "-A INPUT".to_owned();
     if let Some(source) = &allow.source {
         let _ = write!(line, " -s {source}");
@@ -291,7 +291,7 @@ pub(crate) fn nftables_table(allow: &[Allow]) -> String {
 /// (checked against ufw on Ubuntu 24.04): `allow 2222/tcp …` for a port open to anyone,
 /// `allow from … to … port … proto tcp …` for the rest.
 #[must_use]
-pub(crate) fn ufw_args(allow: &Allow) -> Vec<String> {
+pub fn ufw_args(allow: &Allow) -> Vec<String> {
     let mut args = vec!["allow".to_owned()];
     if allow.source.is_none() && allow.address.is_none() {
         args.push(format!("{}/tcp", allow.port));
