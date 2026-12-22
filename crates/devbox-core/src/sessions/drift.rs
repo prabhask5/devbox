@@ -175,6 +175,15 @@ fn known(options: &CleanOptions, system: &dyn System) -> Vec<PathBuf> {
         ".local/share/mise",
         ".claude",
         ".codex",
+        // What devbox installs for the agents and the editor, and what they keep of their own.
+        ".local/share/claude",
+        ".local/bin/claude",
+        ".local/share/opencode",
+        ".config/opencode",
+        ".opencode",
+        ".local/share/code-server",
+        ".config/code-server",
+        ".config/rex",
         ".local/lib/node_modules",
     ]
     .iter()

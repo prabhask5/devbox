@@ -284,11 +284,17 @@ mod tests {
     #[test]
     fn a_command_of_the_vm_is_not_retyped() {
         assert_eq!(
-            retyped("On the server, `devbox pair` lets it in; `devbox up --yes` too.", "moi devbox"),
+            retyped(
+                "On the server, `devbox pair` lets it in; `devbox up --yes` too.",
+                "moi devbox"
+            ),
             "On the server, `moi devbox pair` lets it in; `moi devbox up --yes` too."
         );
         assert_eq!(
-            retyped("In the VM, `devbox clean` frees build output; `devbox sync` too.", "moi devbox"),
+            retyped(
+                "In the VM, `devbox clean` frees build output; `devbox sync` too.",
+                "moi devbox"
+            ),
             "In the VM, `devbox clean` frees build output; `devbox sync` too."
         );
         // A command both have is the VM's when the text says so just before it.

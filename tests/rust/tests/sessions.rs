@@ -576,6 +576,43 @@ fn a_misbehaving_session_ends_removed_under_a_limit_or_in_drift() {
     );
 }
 
+/// What devbox itself installs for an agent is devbox's own and never drift: Claude Code's
+/// install keeps its versions in `~/.local/share/claude/versions`, and of those the one that runs
+/// and the one before it stay, as a limit like the caches'.
+#[test]
+fn an_agents_own_install_is_never_drift_and_keeps_the_version_that_runs_and_the_one_before() {
+    let mut vm = Vm::new();
+    let first = vm.clean();
+    assert!(first.drift.items.is_empty() && first.drift.sizes_measured);
+    for version in ["2.1.352", "2.1.353", "2.1.354"] {
+        put(&vm.home(&format!(".local/share/claude/versions/{version}")), MIB);
+    }
+    put(&vm.home(".local/share/claude/versions/2.1.355"), 70 * MIB);
+    put(&vm.home(".local/share/opencode/bin/opencode"), 70 * MIB);
+    // Something beside them that nothing owns is drift, so the look is a real one.
+    put(&vm.home(".local/share/stray/blob"), 70 * MIB);
+    std::fs::create_dir_all(vm.home(".local/bin")).unwrap();
+    std::os::unix::fs::symlink(
+        vm.home(".local/share/claude/versions/2.1.355"),
+        vm.home(".local/bin/claude"),
+    )
+    .unwrap();
+
+    // Sizes are measured again once a day.
+    vm.later(Duration::from_secs(25 * 3600));
+    let report = vm.clean();
+    assert!(report.drift.sizes_measured);
+    let drift: Vec<&str> = report.drift.items.iter().map(|item| item.name.as_str()).collect();
+    assert_eq!(drift, [vm.home(".local/share/stray").display().to_string()], "{drift:?}");
+    let kept: Vec<bool> = ["2.1.352", "2.1.353", "2.1.354", "2.1.355"]
+        .iter()
+        .map(|version| vm.home(&format!(".local/share/claude/versions/{version}")).exists())
+        .collect();
+    assert_eq!(kept, [false, false, true, true]);
+    let cap = report.caps.iter().find(|cap| cap.name == "claude").expect("a limit named claude");
+    assert_eq!(cap.pruned, 2 * MIB as u64, "{cap:?}");
+}
+
 /// The VM is ephemeral, and cleaning it up is never the user's chore: drift is not listed for
 /// ever. What was installed outside a session (a global npm, pip and cargo install, a
 /// crontab line, a container that does not run, a volume) stays while a terminal is open that

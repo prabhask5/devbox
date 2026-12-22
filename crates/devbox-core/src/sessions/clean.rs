@@ -104,7 +104,7 @@ pub struct SessionOutcome {
 /// One limit on what sessions share.
 #[derive(Clone, Debug, Serialize, PartialEq, Eq)]
 pub struct Cap {
-    /// `docker`, `cargo`, `cache`, `pnpm`, `npm`, `journal`, `var-tmp`.
+    /// `docker`, `cargo`, `cache`, `pnpm`, `npm`, `journal`, `var-tmp`, `claude`.
     pub name: String,
     /// Where it is.
     pub path: String,
@@ -1059,8 +1059,53 @@ fn caps(
         gib(s.builds_gib, share(disk, 25, 4 * GIB, 40 * GIB)),
         problems,
     ));
+    caps.extend(agent_versions_cap(system, options));
     caps.extend(held_by_systemd(system, options, disk));
     caps
+}
+
+/// Claude Code's own install keeps every version it ever updated to
+/// (`~/.local/share/claude/versions/<version>`, some 200 MB each). The one that runs
+/// (`~/.local/bin/claude` links to it) and the newest of the others stay, to go back to; the rest
+/// go. Its limit is what those two take. `None` when there is no such install.
+fn agent_versions_cap(system: &dyn System, options: &CleanOptions) -> Option<Cap> {
+    let dir = options.home.join(".local/share/claude/versions");
+    let mut versions = system.read_dir(&dir).ok()?;
+    if versions.is_empty() {
+        return None;
+    }
+    let number = |name: &String| -> Vec<u64> {
+        name.split('.').map(|part| part.parse().unwrap_or(0)).collect()
+    };
+    versions.sort_by_key(number);
+    let running = system
+        .read_link(&options.home.join(".local/bin/claude"))
+        .ok()
+        .and_then(|target| target.file_name().map(|name| name.to_string_lossy().into_owned()))
+        .filter(|name| versions.contains(name))
+        .or_else(|| versions.last().cloned())?;
+    let before = versions.iter().rev().find(|name| **name != running).cloned();
+    let stays = |name: &String| *name == running || Some(name) == before.as_ref();
+    let size = |name: &String| du(system, &dir.join(name));
+    let limit: u64 = versions.iter().filter(|name| stays(name)).map(size).sum();
+    let used: u64 = versions.iter().map(size).sum();
+    let mut cap = Cap {
+        name: "claude".into(),
+        path: dir.display().to_string(),
+        used: Some(used),
+        limit,
+        pruned: 0,
+        skipped: None,
+        items: Vec::new(),
+    };
+    for name in versions.iter().filter(|name| !stays(name)) {
+        let path = dir.join(name);
+        let bytes = du(system, &path);
+        if options.dry_run || remove(system, &path) {
+            cap.pruned += bytes;
+        }
+    }
+    Some(cap)
 }
 
 /// What a build leaves at the top of a repository, and the next build makes again. Rust's
