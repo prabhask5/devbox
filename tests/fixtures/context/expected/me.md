@@ -10,59 +10,27 @@ _Facts gathered automatically from my devbox. Times are UTC._
 
 ## Languages across my repositories (tracked files)
 
-- Markdown: 5
-- Rust: 3
-- TypeScript: 2
+- Markdown: 6
+- Rust: 4
+- TypeScript: 3
 - Svelte: 1
 
 ## Git habits (last 90 days)
 
-- 5 commits on 5 active days across 2 repositories; average change 7 lines/commit
-- Conventional-commit prefixes: 80% of commits
+- 6 commits on 6 active days across 2 repositories; average change 6 lines/commit
+- Conventional-commit prefixes: 67% of commits
 - Recent commit messages (style reference):
   - site: wip navigation, deploy with <redacted-key>
   - site: fix(nav): close the menu on route change
   - engine: feat: price levels
   - site: feat: landing page
+  - engine: An order book (#4)
   - engine: refactor: split the matcher into a crate
-
-When I commit (hour of day):
-```
-08h ██████████████████████████████ 1
-09h ██████████████████████████████ 1
-10h
-11h
-12h
-13h
-14h
-15h ██████████████████████████████ 1
-16h
-17h
-18h
-19h ██████████████████████████████ 1
-20h
-21h
-22h ██████████████████████████████ 1
-23h
-```
-By weekday: Sun 2 · Mon 0 · Tue 1 · Wed 0 · Thu 1 · Fri 1 · Sat 0
 
 ## Coding agents
 
-- Prompts in the last 90 days: claude 4, codex 2
-- Repositories I use agents on most: site (3), engine (2)
-
-## Shell (most used commands)
-
-- `pnpm dev` ×3
-- `git status` ×2
-- `cargo test` ×1
-- `cd` ×1
-- `curl` ×1
-- `export` ×1
-- `gh pr` ×1
-- `git commit` ×1
-- `ls` ×1
+- Prompts in the last 90 days: claude 5, codex 2
+- Repositories I use agents on most: site (4), engine (2)
 
 ## Editor
 

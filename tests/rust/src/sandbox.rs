@@ -64,6 +64,8 @@ impl Drop for TempDir {
 /// `root` is looked for under `root/rootfs`, so `/etc/os-release` or `/proc/meminfo` are what
 /// the test put there and never what the machine running the test has.
 pub struct At {
+    /// What a command is given on standard input.
+    input: Vec<u8>,
     /// The machine.
     pub host: Host,
     /// What its clock says.
@@ -83,6 +85,9 @@ impl At {
 }
 
 impl System for At {
+    fn stdin(&self) -> Vec<u8> {
+        self.input.clone()
+    }
     fn run(&self, command: &system::Command) -> io::Result<Output> {
         self.host.run(command)
     }
@@ -238,7 +243,7 @@ impl Sandbox {
         }
         let now = SystemTime::UNIX_EPOCH + Duration::from_secs(1_790_000_000);
         let confined = root.path().to_owned();
-        Self { root, system: At { host, now, root: confined } }
+        Self { root, system: At { input: Vec::new(), host, now, root: confined } }
     }
 
     /// Sets a variable of the environment the sync and git see.
@@ -482,6 +487,11 @@ impl Sandbox {
             .into_iter()
             .find(|result| result.name == name)
             .unwrap_or_else(|| panic!("no result for {name}"))
+    }
+
+    /// Sets what the next commands are given on standard input.
+    pub fn set_stdin(&mut self, input: &str) {
+        self.system.input = input.as_bytes().to_vec();
     }
 
     /// Runs `devbox` with `args` in this sandbox and returns its exit code, output and errors.

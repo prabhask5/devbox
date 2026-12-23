@@ -2471,7 +2471,12 @@ static ON_THIS_MACHINE: std::sync::atomic::AtomicBool = std::sync::atomic::Atomi
 
 /// `devbox session hook <agent> <event>`: an agent's session starting or ending, or the agent
 /// saying it works or waits. Quick and quiet: the agent waits for its hook.
-fn session_hook(system: &dyn System, agent: &str, event: &str, stderr: &mut dyn Write) -> ExitCode {
+fn session_hook(
+    system: &dyn System,
+    (agent, event): (&str, &str),
+    stdout: &mut dyn Write,
+    stderr: &mut dyn Write,
+) -> ExitCode {
     // What the agent says of its session: its id and where it runs.
     let input = system.stdin();
     if event == "working" || event == "waiting" {
@@ -2491,6 +2496,17 @@ fn session_hook(system: &dyn System, agent: &str, event: &str, stderr: &mut dyn 
         let options = busy_options(system, manifest(system, &mut std::io::sink()).idle);
         if busy::started(system, &options, &input).unwrap_or(false) {
             nudge::poke(system, &options.state_dir);
+        }
+        // What a hook prints as a session starts is read by the agent (Claude Code and Codex).
+        let asked: serde_json::Value = serde_json::from_slice(&input).unwrap_or_default();
+        if let Some(cwd) = asked["cwd"].as_str()
+            && let Some(told) = devbox_context::toolbox(
+                system,
+                &devbox_context::Options::from_env(system),
+                std::path::Path::new(cwd),
+            )
+        {
+            let _ = write!(stdout, "{told}");
         }
     }
     clean::hook(system, agent, event == "end", &input)
@@ -2559,7 +2575,9 @@ fn session(
         SessionCommand::Env => clean::env(system, stdout),
         // The terminal it is typed on is not a `System`'s: `run` answers it on a real machine.
         SessionCommand::Redraw { .. } => ExitCode::SUCCESS,
-        SessionCommand::Hook { agent, event } => session_hook(system, agent, event, stderr),
+        SessionCommand::Hook { agent, event } => {
+            session_hook(system, (agent, event), stdout, stderr)
+        }
     }
 }
 

@@ -11,7 +11,7 @@
 
 ## 2026-09-16 (Wednesday)
 
-- codex · **engine** · “Benchmark the matcher”
+- codex · **engine** · “Benchmark the matcher, and don't change its public types”
 - codex · **engine** · “Use the JWT <redacted-jwt>”
 
 ## 2026-09-15 (Tuesday)
@@ -20,6 +20,7 @@
 
 ## 2026-09-14 (Monday)
 
+- claude · **site** · “No, never paginate the blog: one long page”
 - claude · ~ · “Why does my shell say AWS key <redacted-key> is invalid?”
 
 ## 2026-09-13 (Sunday)
@@ -32,4 +33,8 @@
 
 ## 2026-09-10 (Thursday)
 
-- commit · **site** · feat: landing page (+15/-0)
+- commit · **site** · feat: landing page (+19/-0)
+
+## 2026-09-08 (Tuesday)
+
+- commit · **engine** · An order book (#4) (+1/-0)

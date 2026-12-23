@@ -56,7 +56,13 @@ fn home() -> Home {
     s.write(&site, "pnpm-lock.yaml", "lockfileVersion: '9.0'\n");
     s.write(&site, "src/index.ts", "export const title = 'site';\n");
     s.write(&site, "src/routes/+page.svelte", "<h1>site</h1>\n");
-    s.write(&site, ".github/workflows/ci.yml", "name: ci\n");
+    s.write(
+        &site,
+        ".github/workflows/ci.yml",
+        "name: ci\njobs:\n  ci:\n    uses: dev/standards/.github/workflows/standards.yml@v2\n",
+    );
+    // The word where nothing is to do: a test of the rule against it.
+    s.write(&site, "tests/rules.test.ts", "// TODO: is refused in a comment\n");
     s.write(&site, "CLAUDE.md", "# site\nUse pnpm.\n");
     commit(&mut s, &site, "2026-09-10T09:00:00Z", "feat: landing page");
     s.write(
@@ -82,6 +88,9 @@ fn home() -> Home {
         ],
     );
     s.git(&site, &["push", "--quiet", "origin", "main"]);
+    // The same repository checked out a second time, on a branch: still one project.
+    s.git(&s.code(), &["clone", "--quiet", &s.remote("site").to_string_lossy(), "site-blog"]);
+    s.git(&s.repo("site-blog"), &["checkout", "--quiet", "-b", "blog"]);
     s.write(&site, "src/nav.ts", "export const nav = [];\n");
     commit(
         &mut s,
@@ -111,6 +120,15 @@ fn home() -> Home {
     );
     s.write(&engine, "Dockerfile", "FROM scratch\n");
     commit(&mut s, &engine, "2026-08-30T08:00:00Z", "refactor: split the matcher into a crate");
+    // A squash merge made on GitHub: the user's, under the name and the address GitHub gives it.
+    s.write(&engine, "crates/matcher/src/book.rs", "pub struct Book;\n");
+    s.git(&engine, &["add", "--all"]);
+    let on_github = ["user.name=dev-at-github", "user.email=4711+dev@users.noreply.github.com"];
+    s.git_on(
+        "2026-09-08T12:00:00Z",
+        &engine,
+        &["-c", on_github[0], "-c", on_github[1], "commit", "--quiet", "-m", "An order book (#4)"],
+    );
     s.git(&engine, &["push", "--quiet", "origin", "main"]);
     s.git(&engine, &["checkout", "--quiet", "-b", "feature/levels"]);
     s.write(&engine, "crates/matcher/src/levels.rs", "pub struct Level;\n");
@@ -123,6 +141,9 @@ fn home() -> Home {
     s.write(&notes, "ideas.md", "# Ideas\n");
     s.write(&notes, "2026/june.md", "# June\n");
     commit(&mut s, &notes, "2026-06-01T07:15:00Z", "Meeting notes for June");
+    // What devbox itself commits is nobody's work.
+    s.write(&notes, "context/me.md", "# How I work\n");
+    commit(&mut s, &notes, "2026-09-20T03:00:00Z", "context: auto-update");
     // Not a repository: not in the context.
     s.write(&s.code(), "scratch/todo.txt", "x\n");
 
@@ -139,6 +160,9 @@ fn home() -> Home {
         user("2026-09-13T14:06:00Z", &site, json!("[Request interrupted by user]"), json!({})),
         user("2026-09-13T14:07:00Z", &site, json!("injected by a hook"), json!({"isMeta": true})),
         user("2026-09-13T14:08:00Z", &site, json!("a subagent's task"), json!({"isSidechain": true})),
+        user("2026-09-13T14:08:10Z", &site, json!("hi"), json!({})),
+        user("2026-09-13T14:08:20Z", &site, json!("run sleep 60"), json!({})),
+        user("2026-09-14T09:00:00Z", &s.repo("site-blog"), json!("No, never paginate the blog: one long page"), json!({})),
         json!({"type": "assistant", "timestamp": "2026-09-13T14:09:00Z", "message": {"content": "Done."}}).to_string(),
         "not json at all".to_owned(),
         // Long ago: outside what is looked at.
@@ -161,7 +185,7 @@ fn home() -> Home {
     );
     let rollout = [
         json!({"timestamp": "2026-09-16T09:00:00Z", "type": "session_meta", "payload": {"cwd": engine}}).to_string(),
-        json!({"timestamp": "2026-09-16T09:00:05Z", "type": "response_item", "payload": {"type": "message", "role": "user", "content": [{"type": "input_text", "text": "Benchmark the matcher"}]}}).to_string(),
+        json!({"timestamp": "2026-09-16T09:00:05Z", "type": "response_item", "payload": {"type": "message", "role": "user", "content": [{"type": "input_text", "text": "Benchmark the matcher, and don't change its public types"}]}}).to_string(),
         json!({"timestamp": "2026-09-16T09:01:00Z", "type": "response_item", "payload": {"type": "message", "role": "assistant", "content": [{"type": "output_text", "text": "Running."}]}}).to_string(),
         json!({"timestamp": "2026-09-16T09:05:00Z", "type": "response_item", "payload": {"type": "message", "role": "user", "content": [{"type": "input_text", "text": format!("Use the JWT {}", secret[5])}]}}).to_string(),
     ];
@@ -210,6 +234,15 @@ fn home() -> Home {
             {"number": 12, "title": "Blog index", "draft": true, "updated_at": "2026-09-18T15:31:00Z", "labels": [], "pull_request": {"url": "x"}},
             {"number": 9, "title": "Images are not lazy-loaded", "updated_at": "2026-09-02T10:00:00Z", "labels": [{"name": "bug"}, {"name": "performance"}]},
             {"number": 7, "title": format!("Rotate the deploy key, token: {}", secret[1]), "updated_at": "2026-08-20T10:00:00Z", "labels": []},
+        ],
+        "dev/site/pulls": [{"number": 12, "head": {"sha": "b12"}}],
+        "dev/site/push": [
+            {"name": "CI", "head_sha": "a2", "status": "completed", "conclusion": "success"},
+            {"name": "CI", "head_sha": "a1", "status": "completed", "conclusion": "failure"},
+        ],
+        "dev/site/pull_request": [
+            {"name": "CI", "head_sha": "b12", "status": "completed", "conclusion": "failure"},
+            {"name": "CI", "head_sha": "b11", "status": "completed", "conclusion": "success"},
         ]}),
     );
     s.set_env("GITHUB_TOKEN", TOKEN);
@@ -283,12 +316,19 @@ fn the_context_of_the_fixture_home() {
         ]
     );
 
-    // Sources were asked the way they should be.
+    // Sources were asked the way they should be: one repository's questions are asked beside
+    // another's, so their order is not fixed.
+    let mut asked = home.github.targets();
+    asked.sort();
     assert_eq!(
-        home.github.targets(),
+        asked,
         [
+            "/repos/dev/engine/actions/runs?branch=main&event=push&per_page=10",
+            "/repos/dev/site/actions/runs?branch=main&event=push&per_page=10",
+            "/repos/dev/site/actions/runs?event=pull_request&per_page=50",
+            "/repos/dev/site/issues?state=open&per_page=20",
+            "/repos/dev/site/pulls?state=open&per_page=30",
             "/user/repos?affiliation=owner&per_page=100&page=1",
-            "/repos/dev/site/issues?state=open&per_page=20"
         ]
     );
     let marker =
@@ -315,11 +355,12 @@ fn stashes_and_safety_refs_are_not_history() {
     let home = home();
     let _ = home.s.devbox(&["context", "--no-ai"]);
     let files = tree(&context_dir(&home));
-    // Five commits of the user's in the last ninety days: three in site (one of them unpushed)
-    // and two in engine (one on a branch that is not checked out) — and not the stash's two
+    // Six commits of the user's in the last ninety days: three in site (one of them unpushed)
+    // and three in engine (one on a branch that is not checked out, one that GitHub made of a
+    // pull request) — and not the stash's two
     // commits, although they are the user's, recent, and kept alive by two refs.
     assert!(
-        files["me.md"].contains("- 5 commits on 5 active days across 2 repositories"),
+        files["me.md"].contains("- 6 commits on 6 active days across 2 repositories"),
         "{}",
         files["me.md"]
     );
@@ -366,20 +407,76 @@ fn no_secret_reaches_any_file() {
     ] {
         assert!(all.contains(kept), "{kept}\n{all}");
     }
-    // The shell history gives command heads and nothing typed after them.
-    let me = &files["me.md"];
-    assert!(me.contains("- `pnpm dev` ×3\n- `git status` ×2\n"), "{me}");
-    for typed in [
-        "checkpoint-zz",
-        "api.example.com",
-        "Authorization",
-        "API_PASSWORD",
-        "code/site",
-        "--workspace",
-        "-Zq",
-    ] {
-        assert!(!me.contains(typed), "{typed} of the shell history is in me.md");
+    // What is typed in the shell is not gathered at all.
+    assert!(!all.contains("checkpoint-zz") && !all.contains("most used commands"));
+}
+
+#[test]
+fn a_projects_file_opens_with_what_an_agent_needs_first() {
+    let home = home();
+    let _ = home.s.devbox(&["context", "--no-ai"]);
+    let files = tree(&context_dir(&home));
+    let site = &files["projects/site.md"];
+    let at = |part: &str| site.find(part).unwrap_or_else(|| panic!("{part}\n{site}"));
+    assert!(at("- Check it: `standards check` before a push") < at("## Stack"));
+    assert!(at("- Start it: `pnpm dev`") < at("## Stack"));
+    assert!(at("- Look at it with the skill: `qa-web`") < at("## Stack"));
+    assert!(at("CI on `main`: passed.") < at("- #12 Blog index (draft, CI failed, updated"));
+    assert!(at("- #12 Blog index") < at("## Stack"));
+    assert!(files["projects/engine.md"].contains("- Check it: `make test`"));
+}
+
+#[test]
+fn a_second_checkout_is_part_of_its_project() {
+    let home = home();
+    let _ = home.s.devbox(&["context", "--no-ai"]);
+    let files = tree(&context_dir(&home));
+    assert!(!files.contains_key("projects/site-blog.md"));
+    let site = &files["projects/site.md"];
+    assert!(
+        site.contains(
+            "- Also checked out in `~/code/site-blog`: Branch `blog` (no upstream), clean"
+        ),
+        "{site}"
+    );
+    // What was said there was said about the project.
+    assert!(site.contains("- 2026-09-14 No, never paginate the blog: one long page"), "{site}");
+}
+
+#[test]
+fn only_what_says_something_is_kept() {
+    let home = home();
+    let _ = home.s.devbox(&["context", "--no-ai"]);
+    let files = tree(&context_dir(&home));
+    let all = files.values().cloned().collect::<Vec<_>>().join("\n");
+    for noise in
+        ["context: auto-update", "“hi”", "sleep 60", "rules.test.ts:", "hour of day", "By weekday"]
+    {
+        assert!(!all.contains(noise), "{noise}");
     }
+    // A project's file has what was decided there; everything asked is in the two weeks' log.
+    assert!(!files["projects/site.md"].contains("Make the landing page hero responsive"));
+    assert!(files["activity.md"].contains("Make the landing page hero responsive"));
+    assert!(files["projects/engine.md"].contains("don't change its public types"));
+}
+
+#[test]
+fn an_agent_that_starts_in_a_repository_is_told_how_to_work_on_it() {
+    let mut home = home();
+    let _ = home.s.devbox(&["context", "--no-ai"]);
+    let start = |home: &mut Home, cwd: &Path| {
+        home.s.set_stdin(&json!({"session_id": "s1", "cwd": cwd}).to_string());
+        let (code, out, err) = home.s.devbox(&["session", "hook", "claude", "start"]);
+        assert_eq!((code, err.as_str()), (ExitCode::SUCCESS, ""));
+        home.s.scrub(&out)
+    };
+    let inside = home.s.repo("site").join("src");
+    assert_eq!(
+        start(&mut home, &inside),
+        "Working on site:\n- Check it: `standards check` before a push, `standards wait` after it\n- Start it: `pnpm dev`\n- Look at it with the skill: `qa-web`\n- More about it, with its CI and pull requests: `<sandbox>/home/dotfiles/context/projects/site.md`\n"
+    );
+    let nowhere = home.s.home();
+    assert_eq!(start(&mut home, &nowhere), "");
 }
 
 #[test]
@@ -423,7 +520,6 @@ fn without_dotfiles_or_github_the_context_is_still_written() {
         ["README.md", "activity.md", "me.md", "projects/solo.md"]
     );
     assert!(files["me.md"].contains("- No agent activity recorded yet."));
-    assert!(files["me.md"].contains("- (no history yet)"));
     assert!(files["activity.md"].contains("Nothing recorded yet."));
     assert!(s.scrub(&files["projects/solo.md"]).contains("- GitHub: <sandbox>/remotes/solo.git\n"));
 
@@ -710,7 +806,7 @@ fn summary(home: &Home) -> Option<String> {
     std::fs::read_to_string(context_dir(home).join("summary.md")).ok()
 }
 
-const ANSWER: &str = "## Who I am as a developer\nA web and systems developer: Svelte with pnpm on the site, a Rust workspace for the engine.\n\n## What I'm working on right now\n- site: navigation, unpushed.\n- engine: price levels, on a branch.\n\n## How to work with me\nConventional commits; small changes.\n\n## Open threads\nThe deploy key, password=FAKEpasswordgggg, needs rotating.";
+const ANSWER: &str = "## Who I am as a developer\nA web and systems developer: Svelte with pnpm on the site, a Rust workspace for the engine.\n\n## My projects\n- site: the marketing site and blog, SvelteKit.\n- engine: a matching engine, a Rust workspace.\n\n## What I decided, and what I had to correct more than once\n- site: the blog is one long page, never paginated.\n- site: the test login, password=FAKEpasswordgggg, goes.";
 
 #[test]
 fn the_summary_is_written_by_the_users_claude_at_most_once_in_twenty_hours() {
@@ -734,7 +830,7 @@ fn the_summary_is_written_by_the_users_claude_at_most_once_in_twenty_hours() {
     assert_eq!(calls.len(), 1);
     assert!(calls[0].starts_with("-p You are maintaining a context file"), "{}", calls[0]);
     let record = std::fs::read_to_string(home.s.root().join("claude-calls")).unwrap();
-    assert!(record.trim_end().ends_with("Under 600 words. --output-format text"), "{record}");
+    assert!(record.trim_end().ends_with("Under 450 words. --output-format text"), "{record}");
     let input = std::fs::read_to_string(home.s.root().join("claude-calls.input")).unwrap();
     for part in ["# How I work", "# Last 14 days", "# site\n", "# engine\n", "# notes\n"] {
         assert!(input.contains(part), "{part} is not in what Claude was given");
@@ -769,7 +865,7 @@ fn the_summary_is_written_by_the_users_claude_at_most_once_in_twenty_hours() {
     // And once the facts have changed again, a new summary.
     home.s.write(&site, "src/feed.ts", "export {};\n");
     commit(&mut home.s, &site, "2026-09-22T11:00:00Z", "feat: feed");
-    claude(&home, &ANSWER.replace("navigation, unpushed", "the blog and its feed"));
+    claude(&home, &ANSWER.replace("the marketing site and blog", "the blog and its feed"));
     let _ = home.s.devbox(&["context"]);
     let refreshed = summary(&home).unwrap();
     assert!(
