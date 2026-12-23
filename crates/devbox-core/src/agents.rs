@@ -793,28 +793,40 @@ fn kit_commands(system: &dyn System, setup: &Setup<'_>, done: &mut Applied) {
 /// line, for `devbox doctor` and `devbox status`: devbox does not remove what it did not add.
 pub const BROKEN_HOOKS: &str = ".local/state/devbox/broken-hooks";
 
-/// The kits' hooks, with the index of the kit each comes from: those whose file is there, and
-/// that no later kit and none of the dotfiles' (`theirs`) registers too.
+/// One hook a kit brings, for one agent.
+struct FromKit {
+    /// Which of [`Setup::kits`] it comes from.
+    kit: usize,
+    agent: String,
+    hook: Hook,
+}
+
+/// The kits' hooks: those whose file is there, and that no later kit and none of the dotfiles'
+/// (`theirs`) registers for the same agent too.
 fn kit_hooks(
     system: &dyn System,
     setup: &Setup<'_>,
     theirs: &[Hook],
     done: &mut Applied,
-) -> Vec<(usize, Hook)> {
-    // The kits' hooks, for Claude Code (the one agent version 1 of the format knows). One that
-    // the user's dotfiles register too, or a later kit, is left to them: it runs once.
+) -> Vec<FromKit> {
+    // One that the user's dotfiles register too, or a later kit, is left to them: it runs once.
+    // (The dotfiles' go to Claude Code and Codex.)
     let same = |a: &Hook, b: &Hook| {
         a.event == b.event
             && !base_name(&a.command).is_empty()
             && base_name(&a.command) == base_name(&b.command)
     };
-    let mut from_kits: Vec<(usize, Hook)> = Vec::new();
+    let mut from_kits: Vec<FromKit> = Vec::new();
     for (i, kit) in setup.kits.iter().enumerate() {
         for hook in kit.format.iter().flat_map(|f| &f.hooks) {
-            if hook.agent != "claude" {
+            let agent = hook.agent.clone();
+            // OpenCode's one event that is a hook here: its plugin is devbox's to write.
+            if !["claude", "codex"].contains(&agent.as_str())
+                && (agent.as_str(), hook.event.as_str()) != ("opencode", OPENCODE_BEFORE)
+            {
                 done.notes.push(format!(
-                    "the kit {}: a hook for {} is left out: devbox sets up kits' hooks for claude",
-                    kit.name, hook.agent
+                    "the kit {}: a hook for {agent} ({}) is left out: devbox sets up kits' hooks for claude and codex, and {OPENCODE_BEFORE} for opencode",
+                    kit.name, hook.event
                 ));
                 continue;
             }
@@ -833,13 +845,76 @@ fn kit_hooks(
                 ));
                 continue;
             }
-            from_kits.retain(|(_, earlier)| !same(earlier, &hook));
-            if !theirs.iter().any(|t| same(t, &hook)) {
-                from_kits.push((i, hook));
+            from_kits.retain(|e| e.agent != agent || !same(&e.hook, &hook));
+            if agent == "opencode" || !theirs.iter().any(|t| same(t, &hook)) {
+                from_kits.push(FromKit { kit: i, agent, hook });
             }
         }
     }
     from_kits
+}
+
+/// Writes down that a kit's hook is there, once whatever the number of agents it is for.
+fn note_hook(done: &mut Applied, one: &FromKit) {
+    let hooks = &mut done.kits[one.kit].hooks;
+    if !hooks.contains(&one.hook.command) {
+        hooks.push(one.hook.command.clone());
+    }
+}
+
+/// `OpenCode`'s event before a tool runs, which a kit's hook may name.
+const OPENCODE_BEFORE: &str = "tool.execute.before";
+
+/// The first line of the plugin that runs the kits' hooks: how its file is told apart.
+const OPENCODE_KITS_MARK: &str =
+    "// devbox: runs the hooks of your agent kits before a tool. Written by devbox.";
+
+/// Where that plugin is, under the home.
+const OPENCODE_KITS: &str = ".config/opencode/plugins/devbox-kits.js";
+
+/// The kits' hooks for `OpenCode`, which has plugins and no hooks: one plugin gives each command
+/// what the other agents give it, and refuses the tool when it ends with 2.
+fn opencode_kit_hooks(system: &dyn System, home: &Path, from_kits: &[FromKit], done: &mut Applied) {
+    let path = home.join(OPENCODE_KITS);
+    let ours = |data: &[u8]| data.starts_with(OPENCODE_KITS_MARK.as_bytes());
+    let there = system.read(&path).ok();
+    let wanted: Vec<&FromKit> = from_kits.iter().filter(|h| h.agent == "opencode").collect();
+    if wanted.is_empty() || !is_dir(system, &home.join(".config/opencode")) {
+        if there.as_deref().is_some_and(ours) && system.remove_file(&path).is_ok() {
+            done.changed.push(format!("removed {}", path.display()));
+        }
+        return;
+    }
+    if there.as_deref().is_some_and(|data| !ours(data)) {
+        keep(system, home, &path, done);
+    }
+    let hooks: Vec<Value> = wanted
+        .iter()
+        .map(|h| json!({"matcher": h.hook.matcher, "command": h.hook.command, "timeout": h.hook.timeout}))
+        .collect();
+    let text = format!(
+        r#"{OPENCODE_KITS_MARK}
+import {{ spawnSync }} from "node:child_process";
+
+const HOOKS = {hooks};
+
+export const DevboxKits = async ({{ directory }}) => ({{
+  "tool.execute.before": async (input, output) => {{
+    for (const {{ matcher, command, timeout }} of HOOKS) {{
+      if (matcher && matcher !== input.tool) continue;
+      const call = {{ tool_name: input.tool, tool_input: output.args, cwd: output.args?.workdir ?? directory }};
+      const said = spawnSync("bash", ["-c", command], {{ input: JSON.stringify(call), encoding: "utf8", timeout: timeout * 1000 }});
+      if (said.status === 2) throw new Error(said.stderr || `refused by ${{command}}`);
+    }}
+  }},
+}});
+"#,
+        hooks = serde_json::to_string_pretty(&hooks).unwrap_or_else(|_| "[]".into())
+    );
+    write_if_changed(system, &path, text.as_bytes(), 0o644, done);
+    for one in wanted {
+        note_hook(done, one);
+    }
 }
 
 /// The hooks devbox registers: its own for each agent with hooks, and the user's
@@ -869,7 +944,7 @@ fn hooks(system: &dyn System, setup: &Setup<'_>, done: &mut Applied) {
         ));
     }
     let from_kits = kit_hooks(system, setup, &theirs, done);
-    let kit_commands: Vec<String> = from_kits.iter().map(|(_, h)| h.command.clone()).collect();
+    opencode_kit_hooks(system, setup.home, &from_kits, done);
     let record_path = setup.home.join(".local/state/devbox/agent-hooks.json");
     let mut record: Value = system
         .read(&record_path)
@@ -886,9 +961,9 @@ fn hooks(system: &dyn System, setup: &Setup<'_>, done: &mut Applied) {
             continue;
         }
         let mut wanted = if skip_own { Vec::new() } else { own_hooks(setup.home, agent) };
-        if agent == "claude" {
-            wanted.extend(from_kits.iter().map(|(_, h)| h.clone()));
-        }
+        let of_kits: Vec<&FromKit> = from_kits.iter().filter(|h| h.agent == agent).collect();
+        wanted.extend(of_kits.iter().map(|h| h.hook.clone()));
+        let kit_commands: Vec<String> = of_kits.iter().map(|h| h.hook.command.clone()).collect();
         wanted.extend(theirs.iter().cloned());
         let before: Vec<String> = record[agent]
             .as_array()
@@ -898,7 +973,7 @@ fn hooks(system: &dyn System, setup: &Setup<'_>, done: &mut Applied) {
             home: setup.home,
             dotfiles: setup.dotfiles,
             before: &before,
-            kits: if agent == "claude" { &kit_commands } else { &[] },
+            kits: &kit_commands,
         };
         match merge_agent_hooks(system, &dir, &wanted, &merge) {
             Ok(merged) => {
@@ -936,11 +1011,9 @@ fn hooks(system: &dyn System, setup: &Setup<'_>, done: &mut Applied) {
                             .undo("none: devbox writes these entries as its release needs them, and puts them right again at every sync and maintenance"),
                     );
                 }
-                if agent == "claude" {
-                    for (i, hook) in &from_kits {
-                        if merged.added.contains(&hook.command) {
-                            done.kits[*i].hooks.push(hook.command.clone());
-                        }
+                for one in of_kits {
+                    if merged.added.contains(&one.hook.command) {
+                        note_hook(done, one);
                     }
                 }
                 broken.extend(merged.broken);

@@ -63,6 +63,27 @@ fn unix(system: &dyn System) -> u64 {
     system.now().duration_since(std::time::UNIX_EPOCH).map_or(0, |since| since.as_secs())
 }
 
+/// What a new notice is known by: the clock, and never the id of the notice before, even within
+/// one tick of it. A shell draws an id once, so a second notice with the same one would be
+/// taken for drawn and shown nowhere.
+fn id(system: &dyn System, state_dir: &Path) -> String {
+    let id = system
+        .now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |since| since.as_micros())
+        .to_string();
+    let before = system.read(&state_dir.join(FILE)).unwrap_or_default();
+    let before = String::from_utf8_lossy(&before);
+    let before = before.split('\t').next().unwrap_or_default();
+    match before.split_once('+') {
+        _ if before == id => format!("{id}+1"),
+        Some((same, count)) if same == id => {
+            format!("{id}+{}", count.parse::<u64>().unwrap_or(0) + 1)
+        }
+        _ => id,
+    }
+}
+
 /// One line of plain text: nothing the gateway sends moves the cursor or colours the screen.
 fn plain(text: &[u8]) -> String {
     String::from_utf8_lossy(text).trim().chars().filter(|c| !c.is_control()).take(400).collect()
@@ -138,7 +159,7 @@ pub fn tell(
     let mut told = 0;
     if !line.is_empty() {
         let now = unix(system);
-        let id = format!("{now}-{}", system.monotonic().as_nanos());
+        let id = id(system, state_dir);
         let countdown = state_dir.join(COUNTDOWN_FILE);
         let _ = system.remove_file(&countdown);
         if let Some(seconds) = warning {
@@ -246,9 +267,9 @@ pub fn redraw(state_dir: &Path, shell: u32) -> ExitCode {
         (one.ws_row, one.ws_col, one.ws_xpixel, one.ws_ypixel)
             == (other.ws_row, other.ws_col, other.ws_xpixel, other.ws_ypixel)
     };
-    // The rows the shell answered with; none for a shell whose hook is an older devbox's,
-    // which empties the file. The shell empties it before it writes as well, so what is empty
-    // is looked at once more.
+    // The rows the shell answered with, which are the file's last line; none for a shell whose
+    // hook is an older devbox's, which empties the file. One a little newer empties it before it
+    // writes, so what is empty is looked at once more.
     let answer = || {
         let said = || std::fs::read_to_string(&asked).ok();
         said()
@@ -260,7 +281,7 @@ pub fn redraw(state_dir: &Path, shell: u32) -> ExitCode {
                 Some(said_now)
             })
             .filter(|said| said != "asked\n")
-            .map(|said| said.trim().parse::<u16>().ok())
+            .map(|said| said.lines().last().and_then(|rows| rows.trim().parse::<u16>().ok()))
     };
     for _ in 0..REDRAW_TRIES {
         let Ok(size) = tcgetwinsize(&terminal) else { break };

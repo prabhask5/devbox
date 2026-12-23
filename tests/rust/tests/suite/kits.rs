@@ -482,6 +482,71 @@ fn hooks_are_added_kept_removed_with_the_kit_and_never_doubled() {
     assert_eq!(settings["remoteControlAtStartup"], json!(true));
 }
 
+#[test]
+fn codex_and_opencode_get_the_kits_hooks_too() {
+    let k = Kits::new();
+    let guard = |agent: &str, event: &str, matcher: &str| {
+        format!(
+            "  {{ agent = \"{agent}\", event = \"{event}\", matcher = \"{matcher}\", command = \"python3 {{kit}}/agents/hooks/tests-stay-in-ci.py\", timeout = 10 }},\n"
+        )
+    };
+    let manifest = format!(
+        "version = 1\nhooks = [\n{}{}{}{}]\n",
+        guard("claude", "PreToolUse", "Bash"),
+        guard("codex", "PreToolUse", "Bash"),
+        guard("opencode", "tool.execute.before", "bash"),
+        guard("somebody", "PreToolUse", "Bash"),
+    );
+    // A guard that refuses `cargo test`, in the way of the standard's.
+    let script = "import json, sys\ncall = json.load(sys.stdin)\nif call['tool_input'].get('command') == 'cargo test':\n    sys.stderr.write('one test at a time')\n    sys.exit(2)\n";
+    k.kit(
+        "standards",
+        &[("agent-kit.toml", &manifest), ("agents/hooks/tests-stay-in-ci.py", script)],
+    );
+    let with_kit = "version = 1\n[kits]\nstandards = \"github:someone/standards\"\n";
+    let applied = k.apply(&k.manifest(with_kit));
+    let hook = kit_hook(&k.kit_dir("standards"));
+
+    assert_eq!(k.hooks("PreToolUse"), std::slice::from_ref(&hook));
+    let codex: Value = serde_json::from_str(&k.read(".codex/hooks.json")).unwrap();
+    assert_eq!(
+        codex["hooks"]["PreToolUse"],
+        json!([{"matcher": "Bash", "hooks": [{"type": "command", "command": hook, "timeout": 10}]}])
+    );
+    assert!(
+        applied.agents.notes.iter().any(|n| n.contains("open /hooks in Codex")),
+        "{:?}",
+        applied.agents.notes
+    );
+    assert!(
+        applied.agents.notes.iter().any(|n| n.contains("a hook for somebody")),
+        "{:?}",
+        applied.agents.notes
+    );
+    assert_eq!(k.state()[0]["added"]["hooks"], json!([hook]), "the command once, whoever runs it");
+
+    // The plugin, called as OpenCode calls it.
+    let plugin = k.home().join(".config/opencode/plugins/devbox-kits.js");
+    let calls = format!(
+        "const {{ DevboxKits }} = await import('file://{}');\n\
+         const before = (await DevboxKits({{ directory: '/tmp' }}))['tool.execute.before'];\n\
+         const said = async (tool, args) => before({{ tool }}, {{ args }}).then(() => 'runs', (e) => e.message);\n\
+         console.log([await said('bash', {{ command: 'cargo test' }}), await said('bash', {{ command: 'ls' }}), await said('read', {{ command: 'cargo test' }})].join(' | '));",
+        plugin.display()
+    );
+    let out = std::process::Command::new("node")
+        .args(["--input-type=module", "-e", &calls])
+        .output()
+        .unwrap();
+    assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "one test at a time | runs | runs");
+
+    // Out of [kits]: it goes from each of them.
+    k.apply(&k.manifest("version = 1\n"));
+    assert!(!plugin.exists());
+    let codex: Value = serde_json::from_str(&k.read(".codex/hooks.json")).unwrap();
+    assert!(codex["hooks"].get("PreToolUse").is_none_or(|v| v == &json!([])), "{codex}");
+}
+
 /// An install.sh may have registered `python3 '~/dotfiles/agents/hooks/tests-stay-in-ci.py'`
 /// by hand. Taken for the user's own and kept, it would keep the kit's hook from being added;
 /// and once the dotfiles remove the file, `python3` on a missing file exits 2 and Claude Code
