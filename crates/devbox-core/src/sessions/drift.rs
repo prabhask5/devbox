@@ -420,8 +420,10 @@ pub(super) fn measure(system: &dyn System, options: &CleanOptions, report: &Clea
             }
         }
         // A path that shrank lowers its baseline; one that grew keeps it, so slow growth adds up.
+        // A new one started from nothing: with its size as the baseline it would be named once and
+        // forgotten at the next look.
         for (name, size) in now_sizes {
-            let entry = base.sizes.entry(name).or_insert(size);
+            let entry = base.sizes.entry(name).or_insert(0);
             *entry = (*entry).min(size);
         }
         base.sizes.retain(|name, _| system.exists(Path::new(name)));
