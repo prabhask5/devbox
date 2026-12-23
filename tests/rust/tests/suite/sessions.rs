@@ -458,6 +458,24 @@ fn two_sessions_in_one_checkout_are_cleaned_each_on_its_own() {
     assert_eq!(unsaved(&vm, &repo), work);
 }
 
+/// The disk of a machine that does other things as well grows at any moment, which makes the next
+/// look measure again: what it finds is named at every look after it too, until it goes.
+#[test]
+fn what_grew_is_named_until_it_goes_however_often_it_is_measured() {
+    let mut vm = Vm::new();
+    assert_eq!(vm.clean().drift.items, []);
+    put(&vm.home("scratch/big.bin"), 70 * MIB);
+    let named = |vm: &mut Vm| {
+        // A day later each time, when everything is measured again.
+        vm.later(Duration::from_hours(25));
+        let items = vm.clean().drift.items;
+        items.iter().any(|i| i.kind == "path" && i.name.ends_with("/scratch"))
+    };
+    assert!(named(&mut vm) && named(&mut vm) && named(&mut vm));
+    std::fs::remove_dir_all(vm.home("scratch")).unwrap();
+    assert!(!named(&mut vm));
+}
+
 #[test]
 fn a_misbehaving_session_ends_removed_under_a_limit_or_in_drift() {
     let mut vm = Vm::new();
