@@ -247,10 +247,18 @@ pub fn redraw(state_dir: &Path, shell: u32) -> ExitCode {
             == (other.ws_row, other.ws_col, other.ws_xpixel, other.ws_ypixel)
     };
     // The rows the shell answered with; none for a shell whose hook is an older devbox's,
-    // which empties the file.
+    // which empties the file. The shell empties it before it writes as well, so what is empty
+    // is looked at once more.
     let answer = || {
-        std::fs::read_to_string(&asked)
-            .ok()
+        let said = || std::fs::read_to_string(&asked).ok();
+        said()
+            .and_then(|said_now| {
+                if said_now.is_empty() {
+                    std::thread::sleep(10 * look);
+                    return said();
+                }
+                Some(said_now)
+            })
             .filter(|said| said != "asked\n")
             .map(|said| said.trim().parse::<u16>().ok())
     };

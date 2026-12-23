@@ -1,8 +1,6 @@
-# These tests look at every terminal of the machine, so they run one after another. (Each test is a
-# process of its own under nextest, where a lock inside the program holds nothing back.)
-[test-groups]
-terminals = { max-threads = 1 }
-
+# These tests look at every terminal of the machine and at what happens within milliseconds there, so
+# each has the machine to itself. (Every test is a process of its own under nextest, where a lock
+# inside the program holds nothing back.)
 [[profile.default.overrides]]
 filter = 'binary(notice) | binary(binary)'
-test-group = 'terminals'
+threads-required = "num-test-threads"
