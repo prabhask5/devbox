@@ -31,7 +31,7 @@ covers = ["tests/go/**/*_test.go", "internal/**/*_test.go"]
 name = "rust"
 setup = ["rust"]
 run = "scripts/ci.sh rust"
-covers = ["tests/rust/tests/*.rs"]
+covers = ["tests/rust/tests/suite/*.rs", "tests/rust/tests/*.rs"]
 
 [[stage]]
 name = "compat"

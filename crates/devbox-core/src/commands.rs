@@ -233,7 +233,7 @@ pub struct HostCommand {
 }
 
 /// devbox's host commands, in the order its help lists them. `devbox`'s own help and live titles
-/// are these (`tests/rust/tests/commands.rs` holds it); an embedder lists and shows the same.
+/// are these (`tests/rust/tests/suite/commands.rs` holds it); an embedder lists and shows the same.
 pub const HOST_COMMANDS: &[HostCommand] = &[
     HostCommand {
         name: "up",

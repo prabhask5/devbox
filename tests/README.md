@@ -75,7 +75,7 @@ The budgets are for Linux, where devbox runs, and are enforced there. On another
 
 ## Fuzzing
 
-Everything the gateway parses from outside itself has a fuzz target: request headers, cookies, config files (`go/fuzz`, `go/gateway/fuzz_test.go`; for the Rust config parsers, property tests in `rust/tests/config_property.rs`). Their seeds run with every `go test`. `scripts/fuzz.sh` runs each for a minute, which CI does every night.
+Everything the gateway parses from outside itself has a fuzz target: request headers, cookies, config files (`go/fuzz`, `go/gateway/fuzz_test.go`; for the Rust config parsers, property tests in `rust/tests/suite/config_property.rs`). Their seeds run with every `go test`. `scripts/fuzz.sh` runs each for a minute, which CI does every night.
 
 ## Adding a test
 

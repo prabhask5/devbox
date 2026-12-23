@@ -18,5 +18,5 @@ while IFS=: read -r file target; do
 done < <(grep -rHoE --include='*_test.go' '^func Fuzz[A-Za-z0-9_]+' tests internal cmd | sed -E 's/:func /:/' | sort)
 
 echo "==> the config parsers ($((seconds * 2000)) cases each)"
-PROPTEST_CASES=$((seconds * 2000)) cargo test --release --locked -p devbox-tests --test config_property || found=1
+PROPTEST_CASES=$((seconds * 2000)) cargo test --release --locked -p devbox-tests --test suite config_property:: || found=1
 exit $found

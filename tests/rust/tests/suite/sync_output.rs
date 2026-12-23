@@ -1,5 +1,5 @@
 //! What `devbox sync` prints and logs, against golden files in `tests/fixtures/sync/`
-//! (`UPDATE_GOLDEN=1 cargo test -p devbox-tests --test sync_output` rewrites them). Other
+//! (`UPDATE_GOLDEN=1 cargo test -p devbox-tests --test suite sync_output::` rewrites them). Other
 //! programs read the `--json` lines, so they are a contract.
 
 use std::process::ExitCode;

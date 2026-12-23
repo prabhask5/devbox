@@ -979,7 +979,7 @@ fn the_vm_runs_the_release_the_host_runs_and_gets_the_next_one_with_it() {
 /// release's devbox would go into the VM under this one's name.
 /// Every provision empties the bundle first; and the devbox it does push has a marker beside it,
 /// the release and the file's checksum, which is what the installer goes by
-/// (`tests/rust/tests/vm_bundle.rs`).
+/// (`tests/rust/tests/suite/vm_bundle.rs`).
 #[test]
 fn a_provision_leaves_nothing_of_the_one_before_in_the_bundle() {
     let system = dokploy();
@@ -1192,7 +1192,7 @@ fn switching_the_cleanup_writes_its_setting_in_the_vm_and_installs_nothing() {
 
 /// The same for every other setting: no flag of `up` that is not about what is installed in the
 /// VM installs it again. (`--metrics-key` and `--host-shell` have steps of their own, on the
-/// host and for the agent only: `tests/rust/tests/metrics.rs`, `host_shell.rs`.)
+/// host and for the agent only: `tests/rust/tests/suite/metrics.rs`, `host_shell.rs`.)
 #[test]
 fn a_setting_of_the_host_never_installs_the_vm_again() {
     let system = dokploy();

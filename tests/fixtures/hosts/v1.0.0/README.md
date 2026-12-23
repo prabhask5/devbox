@@ -5,6 +5,6 @@ VM it created: `state.json` holds every file `up` wrote, with its mode and owner
 Incus configuration and devices. Recorded by running v1.0.0's own `up` on the fake machine,
 with the fakes' values.
 
-`tests/rust/tests/update.rs` runs the unattended update's `devbox up --yes --keep-asleep` on
+`tests/rust/tests/suite/update.rs` runs the unattended update's `devbox up --yes --keep-asleep` on
 it and checks that nothing is asked, that the VM and the host's files are left alone, and that
 the files v1.0.0 reads hold no key it does not know, so that it can still go back.

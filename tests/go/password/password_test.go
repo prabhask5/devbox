@@ -13,7 +13,7 @@ import (
 	"github.com/prabhask5/devbox/tests/go/repo"
 )
 
-// vectors are shared with the Rust tests (tests/rust/tests/password.rs): both implementations
+// vectors are shared with the Rust tests (tests/rust/tests/suite/password.rs): both implementations
 // must derive the same hashes and accept and reject the same strings.
 type vectors struct {
 	Derive []struct{ Password, Salt, Hash string }
