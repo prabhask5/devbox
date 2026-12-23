@@ -325,7 +325,7 @@ What is gathered is what an agent can use:
 - **One repository is one project** (`gather::projects`): checkouts with the same origin are listed in the file of the one named like it, and what was asked of an agent in any of them was asked of the project.
 - **Left out**: `context: auto-update` commits, prompts that asked for no work (`gather::idle_words`), to-do words outside comments of the code itself, the shell history, the hours of commits.
 - **A project's file opens with how it is worked on** (`work.rs`: its check, its stack commands, the skills that fit, all read from its files), then CI. CI is asked of GitHub's workflow runs: one request for each repository, two more where pull requests are open. `session hook <agent> start` prints the same lines (`toolbox`), because what a session-start hook prints is read by Claude Code and Codex.
-- **What the user decided** is picked from the prompts by the words such sentences have (`render::decides`), so it is there without the AI too; the summary, which goes into every session, names only what stays true for weeks.
+- **Decisions and corrections** are picked from the prompts by the words such sentences have (`render::decides`), so they are there without the AI too; the summary, which goes into every session, names only what stays true for weeks.
  The summary runs the user's `claude -p` at most once in 20 h, and only when the facts changed.
 
 ## Setup

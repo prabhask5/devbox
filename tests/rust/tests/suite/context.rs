@@ -62,7 +62,11 @@ fn home() -> Home {
         "name: ci\njobs:\n  ci:\n    uses: dev/standards/.github/workflows/standards.yml@v2\n",
     );
     // The word where nothing is to do: a test of the rule against it.
-    s.write(&site, "tests/rules.test.ts", "// TODO: is refused in a comment\n");
+    s.write(
+        &site,
+        "tests/rules.test.ts",
+        devbox_tests::read("tests/fixtures/context/rules.test.ts.txt"),
+    );
     s.write(&site, "CLAUDE.md", "# site\nUse pnpm.\n");
     commit(&mut s, &site, "2026-09-10T09:00:00Z", "feat: landing page");
     s.write(
@@ -421,8 +425,8 @@ fn a_projects_file_opens_with_what_an_agent_needs_first() {
     assert!(at("- Check it: `standards check` before a push") < at("## Stack"));
     assert!(at("- Start it: `pnpm dev`") < at("## Stack"));
     assert!(at("- Look at it with the skill: `qa-web`") < at("## Stack"));
-    assert!(at("CI on `main`: passed.") < at("- #12 Blog index (draft, CI failed, updated"));
-    assert!(at("- #12 Blog index") < at("## Stack"));
+    assert!(at("CI on `main`: passed.") < at("Blog index (draft, CI failed, updated"));
+    assert!(at("Blog index (draft") < at("## Stack"));
     assert!(files["projects/engine.md"].contains("- Check it: `make test`"));
 }
 
