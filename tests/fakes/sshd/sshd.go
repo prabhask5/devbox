@@ -45,7 +45,6 @@ type Server struct {
 	user       string
 	sessions   []Session
 	conns      map[net.Conn]struct{}
-	received   atomic.Int64
 }
 
 // Program stands in for a command in the VM: it gets the command's arguments and its input,
@@ -181,9 +180,6 @@ func (s *Server) Sessions() []Session {
 	defer s.mu.Unlock()
 	return append([]Session{}, s.sessions...)
 }
-
-// Received is how many bytes clients sent on session channels.
-func (s *Server) Received() int64 { return s.received.Load() }
 
 // Connections is how many connections are open.
 func (s *Server) Connections() int {
@@ -509,7 +505,6 @@ func sftpServer() string {
 
 // run runs what a session asked for and returns its exit status.
 func (c *connection) run(channel ssh.Channel, requests <-chan *ssh.Request, session Session) uint32 {
-	counting := &counter{from: channel, total: &c.server.received}
 	words := strings.Fields(session.Command)
 	c.server.mu.Lock()
 	var program Program
@@ -525,7 +520,7 @@ func (c *connection) run(channel ssh.Channel, requests <-chan *ssh.Request, sess
 				}
 			}
 		}()
-		return program(words[1:], counting, channel, channel.Stderr())
+		return program(words[1:], channel, channel, channel.Stderr())
 	}
 	var cmd *exec.Cmd
 	switch {
@@ -536,10 +531,10 @@ func (c *connection) run(channel ssh.Channel, requests <-chan *ssh.Request, sess
 		return 1
 	case session.Command == "devbox-test-echo":
 		// What comes in goes back, byte for byte, with no program in between: for measuring.
-		_, _ = io.Copy(channel, counting)
+		_, _ = io.Copy(channel, channel)
 		return 0
 	case session.Command == "devbox-test-sink":
-		n, _ := io.Copy(io.Discard, counting)
+		n, _ := io.Copy(io.Discard, channel)
 		_, _ = fmt.Fprintf(channel, "%d\n", n)
 		return 0
 	case session.Command == "devbox-test-agent-keys":
@@ -590,7 +585,7 @@ func (c *connection) run(channel ssh.Channel, requests <-chan *ssh.Request, sess
 		return 127
 	}
 	go func() {
-		_, _ = io.Copy(stdin, counting)
+		_, _ = io.Copy(stdin, channel)
 		_ = stdin.Close()
 	}()
 	// Signals and window changes arrive while the command runs.
@@ -616,15 +611,4 @@ func (c *connection) run(channel ssh.Channel, requests <-chan *ssh.Request, sess
 	default:
 		return 255
 	}
-}
-
-type counter struct {
-	from  io.Reader
-	total *atomic.Int64
-}
-
-func (c *counter) Read(p []byte) (int, error) {
-	n, err := c.from.Read(p)
-	c.total.Add(int64(n))
-	return n, err
 }

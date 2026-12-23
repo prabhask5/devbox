@@ -43,6 +43,7 @@ tests = ["-tags=container", "./tests/container"]
 # moi's policy refuses.
 [suite.compat]
 runner = "nextest"
+tests = ["--no-default-features"]
 dir = "tests/compat/moi-consumer"
 
 [suite.compat-deny]

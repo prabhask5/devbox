@@ -1,0 +1,8 @@
+# These tests look at every terminal of the machine, so they run one after another. (Each test is a
+# process of its own under nextest, where a lock inside the program holds nothing back.)
+[test-groups]
+terminals = { max-threads = 1 }
+
+[[profile.default.overrides]]
+filter = 'binary(notice) | binary(binary)'
+test-group = 'terminals'
