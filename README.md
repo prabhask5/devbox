@@ -99,10 +99,10 @@ On a terminal, devbox shows what it is doing as it does it: a spinner, a progres
 ## Development
 
 ```bash
-scripts/ci.sh              # everything CI runs; `scripts/ci.sh static go` for single stages
-go test ./...              # Go
-cargo test --workspace     # Rust
-pnpm -C web test           # TypeScript; scripts/e2e.sh for the browser scenarios
+go test ./...                       # Go
+cargo test --workspace              # Rust
+pnpm -C web test                    # TypeScript; `pnpm -C web e2e` for the browser scenarios
+standards check                     # what CI would run for your change (docs/development.md)
 ```
 
 ```

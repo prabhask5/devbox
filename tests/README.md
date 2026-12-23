@@ -1,6 +1,6 @@
 # Tests
 
-Every test in the repository lives here, apart from small unit tests of pure functions next to the code (`*_test.go` in the same package, `#[cfg(test)]`). `scripts/check-tests-location.sh` fails on test files anywhere else.
+Every test in the repository lives here, apart from small unit tests of pure functions next to the code (`*_test.go` in the same package, `#[cfg(test)]`). CI's `sync` check fails on a test file that nothing would run.
 
 ```
 tests/
@@ -25,25 +25,25 @@ tests/
 | `go test ./...` | Go, git, OpenSSH | Go unit tests and `tests/go` (`-race -p 2` in CI) |
 | `cargo test --workspace` | Rust, git | Rust unit tests and `tests/rust` |
 | `pnpm -C web test` | Node, pnpm | `tests/web` |
-| `scripts/e2e.sh` | all three, and Playwright's browsers | `tests/e2e`; arguments go to Playwright: `scripts/e2e.sh --project chromium wake` |
-| `scripts/ci.sh` | all of it | every stage CI runs; `scripts/ci.sh static go` for some |
+| `pnpm -C web e2e` | all three, and Playwright's browsers | `tests/e2e`; arguments go to Playwright: `pnpm -C web e2e --project chromium wake` |
+| `standards check` | what the change needs | what CI would run for the change ([docs/development.md](../docs/development.md)) |
 
 Browsers, once: `pnpm -C web --filter devbox-e2e exec playwright install chromium webkit`.
 
-The stages of `scripts/ci.sh` are the stages of CI (`tests/ci.toml`, run by the shared pipeline): `static` (formatters, linters, unused code and dependencies, vulnerability checks, the committed boot screen up to date, repository hygiene, links in the docs), `go`, `rust`, `compat`, `web`, `e2e`, `agents`, `container`, `build`, `budgets`, nightly `fuzz`, and `agents-live` on a release or a change to what it runs. Every test file must be matched by a stage's `covers` in `tests/ci.toml`, or CI fails. A pull request merges when `ci / required` is green, which is all of them.
+CI is the shared pipeline ([prabhask5/standards](https://github.com/prabhask5/standards)): it finds these tests by itself, and `tests/ci.toml` names the suites it cannot see (`standards suites` lists them all). A pull request merges when `ci / required` is green.
 
 ## The fakes
 
 A fake is only worth something if it answers like the real thing, so each is held to a recording or a standard:
 
-- **Incus** (`fakes/incus`): the part of Incus's REST API devbox uses, on a unix socket, with delays and failures a test can switch on (a start that fails, a restore that fails, a socket that is gone) and a log of what it was asked. `fixtures/incus/` holds what a real Incus 6.0 answered in the nightly run; the fake is tested to answer with the same shapes. Like Incus, it restores saved memory only when a start asks for it. It has storage pools (`SetPool`: driver, source, total and used; `SilencePool` for one that cannot be measured); the host's `/proc`, `/sys` and disks beside it are `sys.FakeDisks`. The Rust fake Incus has the same (`pool_bytes`, `pool_driver`, `pool_source`, `pool_silent`). `fixtures/pool/cases.json` is the measure of a pool case by case, run by `go/pool` and `rust/tests/pool.rs`.
+- **Incus** (`fakes/incus`): the part of Incus's REST API devbox uses, on a unix socket, with delays and failures a test can switch on (a start that fails, a restore that fails, a socket that is gone) and a log of what it was asked. `fixtures/incus/` holds what a real Incus 6.0 answered; the fake is tested to answer with the same shapes. Like Incus, it restores saved memory only when a start asks for it. It has storage pools (`SetPool`: driver, source, total and used; `SilencePool` for one that cannot be measured); the host's `/proc`, `/sys` and disks beside it are `sys.FakeDisks`. The Rust fake Incus has the same (`pool_bytes`, `pool_driver`, `pool_source`, `pool_silent`). `fixtures/pool/cases.json` is the measure of a pool case by case, run by `go/pool` and `rust/tests/pool.rs`.
 - **The VM's services** (`fakes/sshd`, `fakes/wsecho` and the test harnesses): stand-ins for code-server and for sshd (a real SSH server with a shell, exec, sftp, forwards and agent forwarding).
 
 - **The host** (`rust/src/hosts.rs`): a `FakeSystem` that answers as a server with Incus, Dokploy's Traefik and Docker network, an installed release, `systemctl` that remembers what is on, and the outside view (`api.ipify.org`, `ssh-keyscan`) for `doctor`. `fixtures/hosts/` holds a host as a release left it (`v1.0.0/`: every file with mode and owner, and the VM's Incus settings), which the update's unattended `up` and `down` are run on.
 
 ## Real programs (`container/`)
 
-`scripts/ci.sh container` builds `container/vm/Dockerfile` (Ubuntu with OpenSSH and Rex, pinned by digest and by the `.deb`'s SHA-256) and runs the gateway in the test process in front of it, with the fake Incus pausing the container on a stop and unpausing it on a start. The host's OpenSSH client and, in a second container, the real Rex client (through `rex __internal dial-stdio` over `ssh devbox`) go through the gateway across wakes; one test puts the built `devbox` into the VM, and a shell in a Rex terminal draws the gateway's line and its prompt again across a wake. It needs Docker and the network; without `DEVBOX_CONTAINER_TESTS` set (`go test ./...`) it skips.
+`standards run container` builds `container/vm/Dockerfile` (Ubuntu with OpenSSH and Rex, pinned by digest and by the `.deb`'s SHA-256) and runs the gateway in the test process in front of it, with the fake Incus pausing the container on a stop and unpausing it on a start. The host's OpenSSH client and, in a second container, the real Rex client (through `rex __internal dial-stdio` over `ssh devbox`) go through the gateway across wakes; one test puts the built `devbox` into the VM, and a shell in a Rex terminal draws the gateway's line and its prompt again across a wake. It needs Docker and the network; without the build tag `container` (`go test ./...`) it is not there.
 
 ## End to end (`e2e/`)
 
@@ -62,20 +62,20 @@ Three Rust test files go through a real boundary, where two parts that are each 
 **The baselines are the design.** A change that alters them changes how devbox looks, and says so in its pull request. Baselines are per platform, and CI compares the Linux ones:
 
 ```bash
-scripts/e2e.sh --update-baselines     # rewrites them for the platform you are on
+pnpm -C web e2e --update-snapshots     # rewrites them for the platform you are on
 ```
 
-For Linux baselines from another system, run the CI workflow by hand with `update_baselines` and commit the artifact it uploads.
+For Linux baselines from another system, push the change and take the `-actual.png` files from the artifact of the failed `e2e` job.
 
 ## Budgets (`perf/`)
 
-Speed is tested like behaviour. `budgets.toml` at the root has a limit for each metric; the programs in `perf/` measure release builds against the fakes and write `metric = value` lines; `scripts/budgets.sh` compares them, prints a table, and fails when a metric is more than 10 % over its budget, or was not measured at all. Metrics ending in `_rps` or `_mbps` are minimums.
+Speed is tested like behaviour. `budgets.toml` at the root has a limit for each metric; the programs in `perf/` measure release builds against the fakes and write `metric = value` lines; `standards run budgets` holds them to it. A metric over its budget fails when the commit the change starts from, measured on the same machine, does better, so a slow runner is never what fails; so does one that was not measured at all. The metrics under `[[budget]]` with a `min` are minimums.
 
-The budgets are for Linux, where devbox runs, and are enforced there. On another system `scripts/ci.sh budgets` measures and prints, but does not fail: starting a process alone costs several milliseconds more on macOS.
+The budgets are for Linux, where devbox runs, and are enforced there: starting a process alone costs several milliseconds more on macOS.
 
 ## Fuzzing
 
-Everything the gateway parses from outside itself has a fuzz target: request headers, cookies, config files (`go/fuzz`, `go/gateway/fuzz_test.go`; for the Rust config parsers, property tests in `rust/tests/suite/config_property.rs`). Their seeds run with every `go test`. `scripts/fuzz.sh` runs each for a minute, which CI does every night.
+Everything the gateway parses from outside itself has a fuzz target: request headers, cookies, config files (`go/fuzz`, `go/gateway/fuzz_test.go`; for the Rust config parsers, property tests in `rust/tests/suite/config_property.rs`). Their seeds run with every `go test`. CI runs each for longer every night (`standards run fuzz`).
 
 ## Adding a test
 

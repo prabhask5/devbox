@@ -1,6 +1,6 @@
 // Command gateway measures the gateway's performance budgets on
 // loopback against a fake Incus and a fake VM, and appends the results to the file
-// scripts/budgets.sh reads. Each result is the median of five runs.
+// tests/perf/run.sh prints. Each result is the median of five runs.
 package main
 
 import (

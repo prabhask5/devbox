@@ -1,211 +1,98 @@
-# CI stages for the shared pipeline (github.com/prabhask5/standards, README "tests/ci.toml").
-# Each stage runs one stage of scripts/ci.sh, so `scripts/ci.sh` locally is the same as CI.
-# Releases are the [[release]] channels at the end.
-version = 1
+# What standards (github.com/prabhask5/standards) cannot see for itself. Found by it: the Go and Rust
+# tests, format, lint, unused code and dependencies, vulnerabilities, links, hygiene, the web's checks.
+# What each suite proves is in tests/README.md.
+version = 2
 
-[quick]
-run = ["scripts/check-hygiene.sh", "scripts/check-tests-location.sh", "python3 scripts/check-links.py"]
+# Every merge that changes what ships is the next minor release; devbox-update installs it.
+[release]
+when = "merge"
+binaries = ["devbox", "devbox-gateway"]
+crates = ["devbox-core", "devbox-sync", "devbox-context", "devbox-cli"]
+installer = "install.sh"
 
-[sync]
-# Small unit tests of pure functions may sit next to their Go package (CLAUDE.md, section 3).
-allow-outside = ["internal/**/*_test.go", "cmd/**/*_test.go"]
+[release.files]
+"devbox-linux-{arch}" = "devbox"
+"devbox-gateway-linux-{arch}" = "devbox-gateway"
+"devbox-vm-linux-{arch}.tar.gz" = "devbox"
+"devbox-vm-linux-{arch}.tar.gz.sha256" = "devbox"
 
-[[stage]]
-name = "static"
-retry = 0
-setup = ["go", "rust", "node", "pnpm"]
-tools = ["cargo-deny@0.22.1", "cargo-machete@0.10.1"]
-# Personal identifiers, and the author's names, projects and servers (scripts/check-personal.py),
-# that must not be in the repository. A run without the secrets (a pull request from a fork) is
-# checked for everything else; a release needs HYGIENE_DENYLIST.
-secrets = ["HYGIENE_DENYLIST", "PERSONAL_DENYLIST"]
-run = "scripts/ci.sh static"
+# The boot screen the gateway embeds is what its sources build.
+[generated]
+dir = "web"
+run = "pnpm run build:boot"
 
-[[stage]]
-name = "go"
-setup = ["go"]
-run = "scripts/ci.sh go"
-covers = ["tests/go/**/*_test.go", "internal/**/*_test.go"]
+[suite.web]
+runner = "vitest"
+dir = "tests/web"
 
-[[stage]]
-name = "rust"
-setup = ["rust"]
-run = "scripts/ci.sh rust"
-covers = ["tests/rust/tests/suite/*.rs", "tests/rust/tests/*.rs"]
+[suite.e2e]
+runner = "playwright"
+dir = "tests/e2e"
 
-[[stage]]
-name = "compat"
-setup = ["rust"]
-tools = ["cargo-deny@0.22.1"]
-run = "scripts/ci.sh compat"
-covers = ["tests/compat/moi-consumer/tests/*.rs"]
+# qa and the skills devbox gives every agent.
+[suite.agents]
+runner = "unittest"
+tests = "tests/agents"
 
-[[stage]]
-name = "web"
-setup = ["node", "pnpm"]
-run = "scripts/ci.sh web"
-covers = ["tests/web/**/*.test.{ts,tsx}"]
+# The gateway in front of the real sshd and the real Rex, in containers.
+[suite.container]
+runner = "go"
+tests = ["-tags=container", "./tests/container"]
 
-# `Run workflow` with args `update-baselines` rewrites the visual baselines and uploads them
-# (artifact visual-baselines) instead of comparing.
-[[stage]]
-name = "e2e"
-setup = ["go", "rust", "node", "pnpm"]
-before = [
-  "pnpm -C web install --frozen-lockfile",
-  "pnpm -C web --filter devbox-e2e exec playwright install --with-deps chromium webkit",
+# What moi needs of the library crates: they work through moi's host with moi's Rust, and bring nothing
+# moi's policy refuses.
+[suite.compat]
+runner = "nextest"
+tests = ["--no-default-features"]
+dir = "tests/compat/moi-consumer"
+
+[suite.compat-deny]
+runner = "cargo-deny"
+dir = "tests/compat/moi-consumer"
+
+[suite.compat-deps]
+run = "python3 tests/compat/deps.py"
+
+[suite.budgets]
+run = "tests/perf/run.sh"
+budgets = "budgets.toml"
+
+[suite.fuzz]
+runner = "go-fuzz"
+nightly = "only"
+
+# The Rust config parsers, with many more cases than the unit tests give them.
+[suite.config-parsers]
+run = "PROPTEST_CASES=200000 cargo test --release --locked -p devbox-tests --test suite config_property::"
+nightly = "only"
+
+[suite.agents-web]
+run = "tests/agents/live/web.sh"
+nightly = "only"
+
+[suite.agents-android]
+run = "tests/agents/live/android.sh"
+devices = "android"
+nightly = "only"
+
+[suite.mac]
+run = "tests/mac/bridge.sh"
+devices = "mac"
+nightly = "only"
+
+[hygiene]
+# These find and list such words in the user's repositories, or hold what an outside program said.
+allow = ["crates/devbox-context/src/gather.rs", "crates/devbox-context/src/render.rs", "tests/fixtures/context/*"]
+forbid = [
+  { match = '\bM[0-9]{1,2}\b|decided in|\(planned\)|\bspike\b|open question|\bTBD\b|^\s*- \[ \]', why = "provisional wording: the guides describe what is there", in = ["README.md", "CONTRIBUTING.md", "SECURITY.md", "CLAUDE.md", "docs/*.md", "*/README.md"] },
+  # What devbox prints and its guides name a command or a flag, never a file to change by hand.
+  { match = '(?i)\b(edit|change|set|fix|correct|adjust)\b[^.,;:]{0,40} in (the |your )?(file\b|`?/etc/devbox|`?(devbox|gateway|secrets|ntfy)\.toml)|(edit|fix|correct) (the|your|that|this) (file|config)\b|edit (one|it|them) by hand', why = "sends a person to a file: name the command or flag that sets it", in = ["crates/*.rs", "internal/*.go", "cmd/*.go", "install.sh", "README.md", "docs/*.md"], not-in = ["*_test.go"], unless = '^\s*(//|#)' },
+  # The code and the guides describe what is there and why, never how it was found.
+  { match = '\bQA (pass|round|run|finding)|\bof QA\b|(?i:\b(pass|sweep|round) [0-9]+\b)', why = "a test round: say what it does and why" },
+  { match = '[(\[]([^()\[\]]*[ ,;:])?([1-9][0-9]?[A-Z]{1,2}(?<![0-9][KMGT]B)|([A-Z])\3)([ ,;:][^()\[\]]*)?[)\]]|\b[1-9][A-Z]{1,2} of\b', why = "a finding's code: say what it does and why" },
+  { match = '(?<![\w.#/-])[1-9][0-9]?[A-Z]{1,2}(?![\w-])(?<![0-9][KMGT]B)(?=[:,;]| of\b| and [1-9])', why = "a finding's code: say what it does and why" },
+  { match = "(?i)\\bthe (owner|user)(.s (decision|word|call)| (said|asked|decided|reported))\\b|\\breported by the (owner|user)\\b", why = "who said it: say what it does and why" },
+  { match = "(?i)\\b(seen|measured|checked|recorded|found) (on|in|at) (a real|the (owner|user).s)\\b|\\bon the owner.s (vm|host|server|machine|mac|phone)\\b", why = "where it was seen: say what it does and why" },
+  { match = '\b[Tt]he owner\b(?!( key)? of\b| and the repository)', why = "\"you\" in a guide, \"the user\" elsewhere" },
+  { match = '(?i)\b(pr|pull request) #?[0-9]+\b|(?<![\w&#/])#[0-9]{2,4}\b(?![0-9a-fA-F;])', why = "a pull request's number", not-in = ["*.css", "*.html", "*.svg", "*.ts", "*.tsx", "*.lock", "*pnpm-lock.yaml", "go.sum"] },
 ]
-run = 'if [[ " ${CI_ARGS:-} " == *" update-baselines "* ]]; then scripts/e2e.sh --update-baselines; else scripts/ci.sh e2e; fi'
-upload = [
-  { name = "e2e-results", path = ["tests/e2e/test-results/", "tests/e2e/playwright-report/"], when = "failure" },
-  { name = "visual-baselines", path = "tests/e2e/visual/*-linux.png", when = "always" },
-]
-covers = ["tests/e2e/**/*.spec.ts"]
-
-# qa and the skills devbox puts in the VM (crates/devbox-core/vm/agents).
-[[stage]]
-name = "agents"
-setup = ["python", "node"]
-apt = ["shellcheck"]
-run = "scripts/ci.sh agents"
-covers = ["tests/agents/test_*.py"]
-
-# The skills with the real browsers and the real Android emulator: on a release, and on a pull
-# request that changes what they use.
-[[stage]]
-name = "agents-live"
-on = ["release"]
-paths = ["crates/devbox-core/vm/agents/**", "tests/agents/live/**"]
-timeout = 30
-retry = 0   # what passes only the second time would fail an agent the first
-matrix = { what = ["web", "android"] }
-before = ["sudo chmod 666 /dev/kvm"]
-run = 'LIVE_OUT="$PWD/live-{matrix.what}" bash tests/agents/live/{matrix.what}.sh'
-upload = { name = "live-{matrix.what}", path = "live-{matrix.what}/", when = "always" }
-covers = ["tests/agents/live/*.sh"]
-
-# The gateway in front of the real OpenSSH server and the real Rex, in Docker (tests/container).
-[[stage]]
-name = "container"
-setup = ["go", "rust"]   # the built devbox goes into the VM's container
-run = "scripts/ci.sh container"
-covers = ["tests/container/*_test.go"]
-
-[[stage]]
-name = "build"
-setup = ["go", "rust"]
-matrix = { include = [
-  { arch = "amd64", runner = "ubuntu-24.04", target = "x86_64-unknown-linux-musl" },
-  { arch = "arm64", runner = "ubuntu-24.04-arm", target = "aarch64-unknown-linux-musl" },
-] }
-runs-on = "{matrix.runner}"
-env = { DEVBOX_RUST_TARGET = "{matrix.target}" }
-run = [
-  # a release builds as the version of its tag
-  'if [[ ${GITHUB_REF_TYPE:-} == tag && $GITHUB_REF_NAME == v* ]]; then export DEVBOX_VERSION=${GITHUB_REF_NAME#v}; fi; scripts/ci.sh build',
-  # the binaries are static
-  "for f in bin/*; do file \"$f\"; file \"$f\" | grep -qE 'statically linked|static-pie linked'; done",
-]
-upload = { name = "bin-{matrix.arch}", path = "bin/", retention = 1 }
-
-[[stage]]
-name = "budgets"
-setup = ["go", "rust"]
-run = "scripts/ci.sh budgets"
-
-# The Mac bridge and the iOS Simulator, on a Mac; the screenshots are kept to be looked at.
-[[stage]]
-name = "mac"
-on = ["nightly"]
-paths = ["crates/devbox-core/vm/mac/**", "tests/mac/**"]
-runs-on = "macos-26"
-timeout = 30
-run = 'MAC_SHOTS="$PWD/mac-shots" bash tests/mac/bridge.sh'
-upload = { name = "mac-shots", path = "mac-shots/", when = "always" }
-covers = ["tests/mac/*.sh"]
-
-# Nightly, and on pull requests that change them. Not merge gates for anything else.
-# A minute of fuzzing for everything devbox parses from outside itself.
-[[stage]]
-name = "fuzz"
-on = ["nightly"]
-paths = ["scripts/fuzz.sh"]
-retry = 0
-timeout = 30
-setup = ["go", "rust"]
-run = "scripts/fuzz.sh 60"
-upload = { name = "fuzz-findings", path = "**/testdata/fuzz/**", when = "failure", retention = 14 }
-
-# Releases. CLAUDE.md §7 has the procedure.
-
-# A v* tag: hygiene with the personal-identifier denylist (required for a final tag) and a
-# full-history secret scan.
-[[stage]]
-name = "release-check"
-on = ["release"]
-retry = 0
-fetch-depth = 0
-setup = ["go"]
-secrets = ["HYGIENE_DENYLIST", "PERSONAL_DENYLIST"]
-run = [
-  'if [[ $GITHUB_REF_NAME != *-* ]]; then export HYGIENE_DENYLIST_REQUIRED=1; fi; scripts/check-hygiene.sh',
-  "python3 scripts/check-personal.py",
-  "go run github.com/zricethezav/gitleaks/v8@v8.30.1 git --config .github/gitleaks.toml --redact --verbose .",
-]
-
-# The files of a v* release from both builds (scripts/package-release.sh says what is in it).
-[[stage]]
-name = "package"
-on = ["release"]
-needs = ["build"]
-setup = ["go"]
-download = ["bin-amd64", "bin-arm64"]
-run = [
-  "mkdir bin && mv devbox-linux-* devbox-gateway-linux-* bin/",
-  'scripts/package-release.sh "$GITHUB_REF_NAME" bin dist',
-]
-upload = { name = "release", path = "dist/" }
-
-# After a final v* release: the command on crates.io, which keeps a version for ever.
-[[stage]]
-name = "crate"
-on = ["release"]
-environment = "crates-io"
-setup = ["rust"]
-secrets = ["CARGO_REGISTRY_TOKEN"]
-run = 'if [[ $GITHUB_REF_NAME == *-* ]]; then echo "pre-release: devbox-cli is not published"; else scripts/publish-crates.sh --cli "${GITHUB_REF_NAME#v}"; fi'
-
-# A crates-v* tag: the library crates moi embeds, in dependency order.
-[[stage]]
-name = "publish-crates"
-on = ["release"]
-environment = "crates-io"
-setup = ["rust"]
-secrets = ["CARGO_REGISTRY_TOKEN"]
-run = 'scripts/publish-crates.sh "${GITHUB_REF_NAME#crates-v}"'
-
-# Automatic releases, every minor after a major's first (v1.1.0, v1.2.0, …, which
-# .github/workflows/release-on-merge.yml tags on main): built and released as a v* tag is, without
-# the version in Cargo.toml (which only a tag made by hand changes) and without crates.io. Listed
-# first: the first channel that matches is used.
-[[release]]
-tag = "v[0-9]*.[1-9]*.0"
-stages = ["release-check", "build", "package"]
-artifacts = ["release"]
-assets = ["*"]
-title = "{tag}"
-
-[[release]]
-tag = "v*"
-version-from = "Cargo.toml"
-stages = ["release-check", "build", "package"]
-artifacts = ["release"]
-assets = ["*"]
-title = "{tag}"
-after = ["crate"]
-
-[[release]]
-tag = "crates-v*"
-stages = ["compat"]
-after = ["publish-crates"]
-github-release = false

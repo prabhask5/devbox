@@ -283,7 +283,7 @@ if [ -f "$bundle/github-token" ]; then
   # A VM without an SSH key of its own reaches git@github.com: addresses with gh's sign-in.
   if ! ls "$home"/.ssh/id_* >/dev/null 2>&1; then
     for address in git@github.com: ssh://git@github.com/; do
-      as_user git config --global --get-all url.https://github.com/.insteadOf | grep -qxF "$address" ||
+      as_user git config --global --get-all url.https://github.com/.insteadOf | grep -xF "$address" >/dev/null ||
         as_user git config --global --add url.https://github.com/.insteadOf "$address"
     done
   fi

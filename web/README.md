@@ -10,8 +10,8 @@ The status the page reads from the gateway is typed by hand in `gateway-ui/src/s
 pnpm -C web install
 pnpm -C web test          # the Vitest suites in tests/web
 pnpm -C web typecheck && pnpm -C web lint && pnpm -C web format:check
-pnpm -C web --filter @devbox/gateway-ui run build && cp web/gateway-ui/dist/index.html internal/gateway/boot.gen.html
-scripts/e2e.sh            # the browser scenarios and the visual comparison (tests/README.md)
+pnpm -C web run build:boot   # rebuilds the committed page
+pnpm -C web e2e           # the browser scenarios and the visual comparison (tests/README.md)
 ```
 
 ## The look is fixed
