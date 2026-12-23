@@ -1,4 +1,4 @@
-//! `devbox ntfy`: where pushes to the owner's phone go (`/etc/devbox/ntfy.toml`), how to
+//! `devbox ntfy`: where pushes to the user's phone go (`/etc/devbox/ntfy.toml`), how to
 //! subscribe to them, a test push, and a new topic when the old one got out.
 
 use std::fmt::Write as _;
@@ -42,7 +42,7 @@ pub struct NtfyReport {
 /// # Errors
 ///
 /// When the machine gives no random bytes.
-pub fn new_topic(system: &dyn System) -> Result<String, SetupError> {
+pub(crate) fn new_topic(system: &dyn System) -> Result<String, SetupError> {
     const ALPHABET: &[u8; 62] = b"0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
     const LENGTH: usize = 22;
     let mut topic = String::new();
@@ -162,9 +162,14 @@ pub fn render(report: &NtfyReport) -> String {
     );
     match &report.qr {
         Some(qr) => {
-            let _ = writeln!(out, "or scan this with the app's \"Subscribe to topic\":\n\n{qr}");
+            let _ = writeln!(
+                out,
+                "or scan this in the ntfy app, with its \"Subscribe to topic\" (not the phone's camera):\n\n{qr}"
+            );
         }
-        None => out.push_str("(With qrencode installed, a QR code to scan is shown here.)\n"),
+        None => {
+            out.push_str("(With qrencode installed, a QR code for the ntfy app is shown here.)\n");
+        }
     }
     if report.server != "https://ntfy.sh" {
         let _ = writeln!(out, "In the app, use the server {} for it.", report.server);

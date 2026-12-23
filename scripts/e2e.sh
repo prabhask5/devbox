@@ -9,7 +9,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 playwright() { pnpm -C web --filter devbox-e2e exec playwright test "$@"; }
 if [[ ${1:-} == --update-baselines ]]; then
-  # From the UI as it is: a changed baseline is a changed design, which the owner approves.
+  # From the UI as it is: a changed baseline is a changed design, which the user approves.
   playwright visual/ --update-snapshots
 else
   playwright "$@"

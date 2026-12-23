@@ -168,8 +168,8 @@ fn one_paste_sets_up_a_computer_and_pasting_again_changes_nothing() {
     assert!(computer.file("config.devbox-new").is_none());
     assert_eq!(computer.file("config.before-devbox").unwrap(), OWN_CONFIG);
 
-    // 4U of QA pass 4: the undo is a block to paste too, which takes out exactly what the first
-    // one added and says so; pasted again, it changes nothing.
+    // The undo is a block to paste too, which takes out exactly what the first one added and
+    // says so; pasted again, it changes nothing.
     let (_, json, _) = devbox(&system, &["ssh", "connect", "--json"]);
     let report: serde_json::Value = serde_json::from_str(&json).unwrap();
     let undo = report["undo"].as_str().unwrap();
@@ -179,7 +179,7 @@ fn one_paste_sets_up_a_computer_and_pasting_again_changes_nothing() {
         said,
         "took the Host devbox block out of ~/.ssh/config\ndeleted ~/.ssh/known_hosts_devbox\nssh devbox is undone on this computer\n"
     );
-    assert_eq!(computer.file("config").unwrap(), OWN_CONFIG, "the owner's own lines stay");
+    assert_eq!(computer.file("config").unwrap(), OWN_CONFIG, "the user's own lines stay");
     assert!(computer.file("known_hosts_devbox").is_none());
     assert_eq!(
         computer.paste(undo),
@@ -226,6 +226,18 @@ fn a_block_from_before_is_replaced_and_the_port_can_be_another() {
 fn a_computer_whose_key_is_not_let_in_is_told_what_to_do() {
     let system = set_up();
     let computer = Computer::new("dev@devbox.example.com: Permission denied (publickey).");
+    // A computer with no key in its agent and none in a file, as a Mac after a restart, is told
+    // of the agent, never to paste a file it does not have.
+    let (ok, _, err) = computer.paste(&block(&system, &[]));
+    assert!(!ok);
+    assert!(err.contains("The agent has no key for this: put the key back in the agent"), "{err}");
+    assert!(!err.contains("devbox ssh keys add"), "{err}");
+    // One with a key of its own, which the gateway does not let in.
+    std::fs::write(
+        computer.home.path().join(".ssh/id_ed25519.pub"),
+        "ssh-ed25519 AAAAFAKEFAKE dev@laptop\n",
+    )
+    .unwrap();
     let (ok, out, err) = computer.paste(&block(&system, &[]));
     assert!(!ok);
     assert_eq!(out, "");
@@ -260,9 +272,9 @@ fn a_key_is_added_from_standard_input() {
         out,
         "Added ipad (ED25519 SHA256:ipadFAKEFAKE). It can log in now: ssh devbox\n\n\
          What changed in this run (1 change):\n  This server\n    \
-         - SSH key ipad (SHA256:ipadFAKEFAKE): none → let in, reaching devbox;\n      \
-         because you added it with `devbox ssh keys add`; undo: `devbox ssh\n      \
-         keys remove SHA256:ipadFAKEFAKE`\n\
+         - SSH key ipad (SHA256:ipadFAKEFAKE): not let in → let in, reaching\n      \
+         devbox; because you added it with `devbox ssh keys add`; undo: `devbox\n      \
+         ssh keys remove SHA256:ipadFAKEFAKE`\n\
          Every change is kept: `devbox log` shows them again, with what made each.\n"
     );
     assert!(
@@ -355,8 +367,11 @@ fn a_pairing_link_expires_and_ignores_what_another_link_brought() {
     let (code, out, err) = devbox(&system, &["ssh", "keys", "pair", "--name", "Ada's iPhone"]);
     assert_ne!(code, ExitCode::SUCCESS);
     assert!(
-        out.contains("  1. Open this link (it works once, for 10 minutes):\n     https://code.example.com/__devbox/pair/")
-            && out.replace(char::is_whitespace, "").contains("devboxletsitinasAda'siPhone,oritkeepsitsnameifitisletinalready"),
+        out.contains("  1. Open the phone's Camera app and point it at the code below")
+            && out.contains("\n     https://code.example.com/__devbox/pair/")
+            && out
+                .replace(char::is_whitespace, "")
+                .contains("devboxletsitinasAda'siPhone,oritkeepsitsnameifitisletinalready"),
         "{out}"
     );
     assert!(out.contains("█▀▀▀█ FAKE QR"), "{out}");

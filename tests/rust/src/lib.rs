@@ -13,6 +13,57 @@ pub fn repo(path: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..").join(path)
 }
 
+/// The `devbox` program as it is built from this tree, built once for the tests that must go
+/// through the real program and not through `run_on`: its standard input, a real terminal
+/// (`run` is what gives a command its standard input, and no test of `run_on` goes through it).
+///
+/// # Panics
+///
+/// When cargo cannot build it.
+#[must_use]
+pub fn binary() -> PathBuf {
+    static BUILT: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+    BUILT
+        .get_or_init(|| {
+            let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".to_owned());
+            let built = std::process::Command::new(cargo)
+                .args(["build", "--locked", "--quiet", "-p", "devbox-cli", "--bin", "devbox"])
+                .current_dir(repo("."))
+                .status()
+                .expect("cargo runs");
+            assert!(built.success(), "cargo build -p devbox-cli --bin devbox failed");
+            // The build above is the `dev` profile's, whichever profile the tests are.
+            let dir = std::env::var_os("CARGO_TARGET_DIR")
+                .map_or_else(|| repo("target"), PathBuf::from)
+                .join("debug");
+            let program = dir.join("devbox");
+            assert!(program.exists(), "{} was not built", program.display());
+            program
+        })
+        .clone()
+}
+
+/// Starts `command`, a script a test has just written. Another test's thread that forks at that
+/// moment holds the script open for writing for an instant, and starting it then is refused as
+/// "Text file busy": it is started again.
+///
+/// # Panics
+///
+/// When it cannot be started.
+pub fn started(command: &mut std::process::Command) -> std::process::Child {
+    let mut tries = 0;
+    loop {
+        match command.spawn() {
+            Ok(child) => return child,
+            Err(err) if tries < 50 && err.kind() == std::io::ErrorKind::ExecutableFileBusy => {
+                tries += 1;
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            Err(err) => panic!("{command:?}: {err}"),
+        }
+    }
+}
+
 /// The text of a file inside the repository.
 ///
 /// # Panics
@@ -40,4 +91,29 @@ pub fn list(dir: &str, suffix: &str) -> Vec<String> {
         .collect();
     names.sort();
     names
+}
+
+/// Every file under a directory of the repository, its subdirectories' too, sorted.
+///
+/// # Panics
+///
+/// When a directory cannot be read.
+#[must_use]
+pub fn files_under(dir: &str) -> Vec<PathBuf> {
+    let mut found = Vec::new();
+    let mut todo = vec![repo(dir)];
+    while let Some(dir) = todo.pop() {
+        let entries =
+            std::fs::read_dir(&dir).unwrap_or_else(|err| panic!("{}: {err}", dir.display()));
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                todo.push(path);
+            } else {
+                found.push(path);
+            }
+        }
+    }
+    found.sort();
+    found
 }

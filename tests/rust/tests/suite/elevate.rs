@@ -87,7 +87,7 @@ fn the_vm_s_commands_never_ask() {
     {
         assert!(matches!(decide(&system, args, &[]), Ok(Decision::Run)), "{args:?}");
     }
-    // in the VM, even `status` is the owner's
+    // in the VM, even `status` is the user's
     system.put("/usr/local/sbin/devbox-root", "");
     assert!(matches!(decide(&system, &["status"], &[]), Ok(Decision::Run)));
 }

@@ -26,7 +26,7 @@ vmport=$((10000 + RANDOM % 9000))
 printf '#!/bin/sh\nexport HOME=%s; cd "$HOME"; PATH=$HOME/.local/bin:$PATH; exec sh -c "$SSH_ORIGINAL_COMMAND"\n' "$vm" >"$work/enter"; chmod 755 "$work/enter"
 printf '%s\n' "Port $vmport" "ListenAddress 127.0.0.1" "HostKey $work/vm_host" "PidFile none" "AuthorizedKeysFile $work/owners" "UsePAM no" "StrictModes no" "ForceCommand $work/enter" >"$work/vm_sshd"
 "$sshd" -D -e -f "$work/vm_sshd" 2>"$work/vm_sshd.log" & pids+=($!)
-# The owner's `ssh devbox`, which the bridge uses by name, and a health page that says "asleep".
+# The user's `ssh devbox`, which the bridge uses by name, and a health page that says "asleep".
 mkdir "$work/bin"
 printf '#!/bin/sh\nexec /usr/bin/ssh -F %s "$@"\n' "$work/ssh_config" >"$work/bin/ssh"; chmod 755 "$work/bin/ssh"
 printf 'Host devbox\n  HostName 127.0.0.1\n  Port %s\n  IdentityFile %s\n  IdentitiesOnly yes\n  StrictHostKeyChecking no\n  UserKnownHostsFile /dev/null\n  LogLevel ERROR\n' "$vmport" "$work/owner" >"$work/ssh_config"

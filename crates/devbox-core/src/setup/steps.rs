@@ -19,12 +19,9 @@ use crate::config;
 use crate::firewall::{self, Manager};
 use crate::incus::{Devices, Instance};
 
-const DOKPLOY_TRAEFIK: &str = "/etc/dokploy/traefik/dynamic";
 const DEFAULT_REPO: &str = "prabhask5/devbox";
-/// How the snapshot `up` takes before changing an existing VM is named, before its time.
-pub(crate) const PRE_UP: &str = "devbox-before-up-";
 /// What the plan says when there is no GitHub token.
-const NO_TOKEN: &str = "no GitHub token on this host: your repositories are not cloned or kept current. Run devbox up on a terminal to be asked for one, or sign in with `gh auth login`";
+const NO_TOKEN: &str = "no GitHub token on this server: your repositories are not cloned or kept current. Run devbox up on a terminal to be asked for one, or sign in with `gh auth login`";
 
 type Device = BTreeMap<String, String>;
 
@@ -106,17 +103,18 @@ fn firewall_manager(c: &Context, existing: Option<&Value>) -> Result<Arc<dyn Man
 /// Where the routes go: the file to write, or why there is none.
 fn routing_file(c: &Context, existing: Option<&Value>) -> Result<PathBuf, String> {
     let was = existing.and_then(|config| config["routing"]["file"].as_str().map(PathBuf::from));
-    let dokploy = Path::new(DOKPLOY_TRAEFIK);
-    let usual = c.system.exists(dokploy).then(|| dokploy.join("devbox.yml"));
-    match c.options.traefik_file.clone().or(was).or(usual) {
+    // Asked for, else the one before, else beside the files a running Traefik watches.
+    let found = || traefik::watched(c.system).map(|(dir, _)| dir.join("devbox.yml"));
+    match c.options.traefik_file.clone().or(was).or_else(found) {
         Some(file) if file.parent().is_some_and(|dir| c.system.exists(dir)) => Ok(file),
         Some(file) => Err(format!(
             "the directory of {} does not exist: --traefik-file must be a file in the directory Traefik watches for dynamic configuration.",
             file.display()
         )),
-        None => Err(format!(
-            "no Traefik found: {DOKPLOY_TRAEFIK} does not exist. Pass --traefik-file with a file in the directory your Traefik watches, or --routing none to route the hosts yourself."
-        )),
+        None => Err(
+            "no Traefik found: no running container of Traefik's image has a file provider with a directory on this server. Pass --traefik-file with a file in the directory your Traefik watches, or --routing none to route the hosts yourself."
+                .to_owned(),
+        ),
     }
 }
 
@@ -209,7 +207,7 @@ fn release_to_install(c: &Context, problems: &mut Vec<String>) -> Option<String>
             Ok(tag) => Some(tag),
             Err(error) => {
                 problems.push(format!(
-                    "devbox is not installed on this host, and {error} Or install it with its install.sh."
+                    "devbox is not installed on this server, and {error} Or install it with its install.sh."
                 ));
                 None
             }
@@ -273,7 +271,7 @@ fn preflight(c: &Context) -> Result<(Step, Host), SetupError> {
             existing.as_ref().and_then(|config| config["instance"].as_str().map(str::to_owned))
         })
         .unwrap_or_else(|| "devbox".to_owned());
-    // An instance devbox did not make is never used: it is set aside when the owner agreed.
+    // An instance devbox did not make is never used: it is set aside when the user agreed.
     let found = c.incus.instance(&name)?;
     let (instance, aside) = match stranger(c, existing.as_ref(), &name, found.as_ref())? {
         Some(stranger) if !c.options.set_aside => return fail(stranger.refusal()),
@@ -324,7 +322,7 @@ impl Stranger {
     pub(crate) fn refusal(&self) -> String {
         let Self { name, aside } = self;
         format!(
-            "an instance named {name} is on this host, and devbox did not make it. On a terminal, `devbox up` asks whether to set it aside (stopped and renamed {aside}, never deleted); or run `devbox up --instance devbox-vm` to create devbox's own beside it, under that name. Nothing was changed."
+            "an instance named {name} is on this server, and devbox did not make it. On a terminal, `devbox up` asks whether to set it aside (stopped and renamed {aside}, never deleted); or run `devbox up --instance devbox-vm` to create devbox's own beside it, under that name. Nothing was changed."
         )
     }
 }
@@ -346,7 +344,7 @@ fn stranger(
     let aside = format!("{name}-old");
     if c.incus.instance(&aside)?.is_some() {
         return fail(format!(
-            "an instance named {name} is on this host, and devbox did not make it; it cannot be set aside as {aside}, because an instance of that name is there too. Rename one of them with `incus rename {aside} {aside}-1` (on the server, while it is stopped), or run `devbox up --instance devbox-vm` to create devbox's own beside them. Nothing was changed."
+            "an instance named {name} is on this server, and devbox did not make it; it cannot be set aside as {aside}, because an instance of that name is there too. Rename one of them with `incus rename {aside} {aside}-1` (on the server, while it is stopped), or run `devbox up --instance devbox-vm` to create devbox's own beside them. Nothing was changed."
         ));
     }
     Ok(Some(Stranger { name: name.to_owned(), aside }))
@@ -450,7 +448,7 @@ fn address(c: &Context, host: &Host, instance: &str) -> Result<String, SetupErro
     on_bridge.map_or_else(
         || {
             fail(format!(
-                "the address of the VM cannot be worked out: the instance {instance} has no network device on a bridge Incus manages. Give it one (`incus config device add {instance} eth0 nic network=incusbr0`) and run devbox up again."
+                "the address of the devbox cannot be worked out: the instance {instance} has no network device on a bridge Incus manages. Give it one (`incus config device add {instance} eth0 nic network=incusbr0`) and run devbox up again."
             ))
         },
         Ok,
@@ -475,9 +473,11 @@ fn built(c: &Context, host: &Host, user: &str, provision: &mut Value) -> Result<
         .options
         .no_agents
         .iter()
-        .find(|agent| !crate::agents::programs().contains(&agent.as_str()))
+        .find(|agent| *agent != "none" && !crate::agents::programs().contains(&agent.as_str()))
     {
-        return fail(format!("--no-agents {unknown}: the agents are claude, codex and opencode."));
+        return fail(format!(
+            "--no-agents {unknown}: the agents are claude, codex and opencode, and `none` leaves none out."
+        ));
     }
     if !c.options.no_agents.is_empty() {
         let kept: Vec<&str> = crate::agents::programs()
@@ -529,16 +529,8 @@ fn gateway_settings(c: &Context, host: &Host, settings: &mut Value) {
     }
 }
 
-/// The `[metrics]` section: the hub's key as the options say, else as it is. A key that
-/// `devbox.toml` lacks and `up` remembers installing an agent for in this VM is written again:
-/// a release from before the metrics agent leaves it out when it writes the file.
-fn metrics_setting(
-    c: &Context,
-    host: &Host,
-    instance: &str,
-    user: &str,
-    settings: &mut Value,
-) -> Result<(), SetupError> {
+/// The `[metrics]` section: the hub's key as the options say, else as it is.
+fn metrics_setting(c: &Context, settings: &mut Value) -> Result<(), SetupError> {
     use crate::metrics::{Setting, public_key};
     match &c.options.metrics {
         Setting::On(given) => match public_key(given) {
@@ -550,37 +542,17 @@ fn metrics_setting(
                 settings.remove("metrics");
             }
         }
-        Setting::Keep => {
-            let record = &host.remembered;
-            let same_vm = record["instance"] == json!(instance) && record["user"] == json!(user);
-            let remembered = record["metrics"]["key"].as_str().filter(|_| same_vm);
-            if let Some(key) = remembered.filter(|key| public_key(key).as_deref() == Ok(*key))
-                && settings["metrics"]["key"].is_null()
-            {
-                settings["metrics"] = json!({"key": key});
-            }
-        }
+        Setting::Keep => {}
     }
     Ok(())
 }
 
-/// `sleep.idle` from `--idle`; and in place of the defaults before 0.9.12, which every earlier
-/// `up` wrote down whether or not anyone chose them, the new ones, shown in the plan (`--idle 15m`
-/// keeps the old).
+/// `sleep.idle` from `--idle`.
 fn sleep_settings(c: &Context, settings: &mut Value) {
     if let Some(idle) = &c.options.idle {
         settings["sleep"]["idle"] = json!(idle);
-    } else if settings["sleep"]["idle"] == json!(OLD_IDLE)
-        && settings["sleep"]["min_up"] == json!(OLD_MIN_UP)
-    {
-        settings["sleep"]["idle"] = json!(config::SLEEP_IDLE);
-        settings["sleep"]["min_up"] = json!(config::SLEEP_MIN_UP);
     }
 }
-
-/// `sleep.idle` and `sleep.min_up` as every `up` before 0.9.12 wrote them by default.
-const OLD_IDLE: &str = "15m";
-const OLD_MIN_UP: &str = "5m";
 
 /// What the host is to be like: the options, where given; else what is there; else the default.
 fn desired(c: &Context, host: &Host) -> Result<Desired, SetupError> {
@@ -615,7 +587,7 @@ fn desired(c: &Context, host: &Host) -> Result<Desired, SetupError> {
         super::vm_user(host.existing.as_ref().unwrap_or(&Value::Null), &host.remembered);
     let Some(user) = c.options.user.clone().or(remembered).or(invoking) else {
         return fail(
-            "which user in the VM? Run `devbox up` on a terminal and it asks, or pass --user followed by a name in lower case, such as --user dev: the user your repositories and agent sessions belong to.",
+            "which user in the devbox? Run `devbox up` on a terminal and it asks, or pass --user followed by a name in lower case, such as --user dev: the user your repositories and agent sessions belong to.",
         );
     };
 
@@ -660,7 +632,7 @@ fn desired(c: &Context, host: &Host) -> Result<Desired, SetupError> {
     }
     gateway_settings(c, host, &mut settings);
     built(c, host, &user, &mut settings["provision"])?;
-    metrics_setting(c, host, &instance, &user, &mut settings)?;
+    metrics_setting(c, &mut settings)?;
     super::host_shell::setting(c, host.existing.as_ref(), &user, &mut settings)?;
     let resolved = match config::host("devbox.toml", &files::host_config(&settings)) {
         Ok(parsed) => serde_json::to_value(parsed.value).unwrap_or(Value::Null),
@@ -727,7 +699,7 @@ fn check_space(c: &Context, pool: &str, state: &str) -> Result<(), SetupError> {
     };
     if free >> 30 < needed {
         return fail(format!(
-            "the storage pool {pool} has {} GiB free, and saving the VM's memory on sleep needs {state}. Free some space or grow the pool, then run devbox up again.",
+            "the storage pool {pool} has {} GiB free, and saving the devbox's memory on sleep needs {state}. Free some space or grow the pool, then run devbox up again.",
             free >> 30
         ));
     }
@@ -822,7 +794,7 @@ fn create(c: &Context, host: &Host, desired: &Desired, step: &mut Step) -> Resul
     });
     step.act(
         format!(
-            "+ create {name}: {image}, {cpu} CPU, {memory} memory, {disk} disk, {} on {bridge}, memory saved on sleep ({state} of disk), not started with the host, user {} with {} SSH key(s)",
+            "+ create {name}: {image}, {cpu} CPU, {memory} memory, {disk} disk, {} on {bridge}, memory saved on sleep ({state} of disk), not started with the server, user {} with {} SSH key(s)",
             desired.address,
             desired.user,
             keys.len()
@@ -950,9 +922,11 @@ struct Chosen {
     same_build: bool,
     /// The host release's devbox, when the VM runs it.
     vm_devbox: Option<String>,
+    /// The version the VM says it runs, when that is not the release the record names.
+    instead: Option<String>,
 }
 
-fn chosen_release(c: &Context, host: &Host, same_vm: bool) -> Chosen {
+fn chosen_release(c: &Context, host: &Host, same_vm: bool, runs: Option<&str>) -> Chosen {
     // The build that was asked for; without one, the build the VM has, and the latest release
     // for a VM that has none.
     let explicit = match (&c.options.binaries, &c.options.release) {
@@ -960,7 +934,14 @@ fn chosen_release(c: &Context, host: &Host, same_vm: bool) -> Chosen {
         (None, Some(tag)) => Some(Release::Tag(tag.clone())),
         (None, None) => None,
     };
-    let installed = host.remembered["release"].as_str().filter(|_| same_vm);
+    let recorded = host.remembered["release"].as_str().filter(|_| same_vm);
+    // What the record says the VM has is installed only while the VM does not say it runs
+    // another (`runs`, read from a VM that is awake): a release's name over another release's
+    // file is not that release.
+    let other = recorded
+        .zip(runs)
+        .is_some_and(|(name, runs)| name.starts_with('v') && !vm::is_release(name, runs));
+    let installed = recorded.filter(|_| !other);
     // Without one, the release installed on this host goes in when the VM has none, and again
     // whenever the host's changes (`devbox update`): the VM runs the devbox the host runs.
     let current = c.paths.current();
@@ -970,9 +951,14 @@ fn chosen_release(c: &Context, host: &Host, same_vm: bool) -> Chosen {
         .filter(|_| host.install.is_some() || c.system.exists(&current.join("devbox")))
         .map(|tag| Release::Host { dir: current.clone(), tag });
     let host_moved = host.remembered["host_release"] != json!(host.release);
-    let asked = explicit.or_else(|| from_host.filter(|_| installed.is_none() || host_moved));
-    let same_build =
-        asked.as_ref().is_none_or(|asked| host.remembered["asked"] == json!(format!("{asked:?}")));
+    let asked = explicit
+        .or_else(|| from_host.filter(|_| installed.is_none() || host_moved))
+        // Without a release on the host, the release the record names is installed again.
+        .or_else(|| recorded.filter(|_| other).map(|name| Release::Tag(name.to_owned())));
+    let same_build = !other
+        && asked
+            .as_ref()
+            .is_none_or(|asked| host.remembered["asked"] == json!(format!("{asked:?}")));
     let release = asked
         .clone()
         .or_else(|| installed.map(|name| Release::Installed(name.to_owned())))
@@ -990,7 +976,8 @@ fn chosen_release(c: &Context, host: &Host, same_vm: bool) -> Chosen {
                 && (host.install.is_some() || c.system.exists(&current.join("devbox")))
         })
         .map(|tag| c.paths.lib.join("releases").join(tag).join("devbox").display().to_string());
-    Chosen { asked, release, same_build, vm_devbox }
+    let instead = runs.filter(|_| other).map(str::to_owned);
+    Chosen { asked, release, same_build, vm_devbox, instead }
 }
 
 /// The GitHub token the VM gets: the one just given (stored for later runs, which the step
@@ -1018,7 +1005,7 @@ fn github_token(c: &Context, step: &mut Step) -> Result<Option<String>, SetupErr
     };
     if token.is_none() && c.options.github_token {
         return fail(
-            "--github-token-from: there is no GitHub token on this host. Sign in with `gh auth login`, or set GITHUB_TOKEN.",
+            "--github-token-from: there is no GitHub token on this server. Sign in with `gh auth login`, or set GITHUB_TOKEN.",
         );
     }
     Ok(token)
@@ -1027,13 +1014,14 @@ fn github_token(c: &Context, step: &mut Step) -> Result<Option<String>, SetupErr
 /// Steps 5 and 6: what is installed into the VM, and the dotfiles; and, when the VM runs the
 /// host's release, that release's devbox, for the gateway to bring into a VM that slept through
 /// an update.
+#[allow(clippy::too_many_lines)] // what is in the VM, part by part, in the order it is installed
 fn inside(
     c: &Context,
     host: &Host,
     desired: &Desired,
     created: bool,
 ) -> Result<(Step, Step, Option<String>), SetupError> {
-    let mut step = Step::new(5, "Provision the VM");
+    let mut step = Step::new(5, "Provision the devbox");
     let agents: Vec<String> = desired.config["provision"]["agents"]
         .as_array()
         .into_iter()
@@ -1043,22 +1031,33 @@ fn inside(
     let same_vm = !created
         && host.remembered["instance"] == json!(desired.instance)
         && host.remembered["user"] == json!(desired.user);
-    let Chosen { asked, release, same_build, vm_devbox } = chosen_release(c, host, same_vm);
+    // What the VM runs is read from it while it is awake, never taken from the record.
+    let awake = host.instance.as_ref().is_some_and(|found| found.status == "Running");
+    let runs =
+        (same_vm && awake).then(|| vm::runs(&c.incus, &desired.instance, &desired.user)).flatten();
+    let Chosen { asked, release, same_build, vm_devbox, instead } =
+        chosen_release(c, host, same_vm, runs.as_deref());
     let repo = DEFAULT_REPO.to_owned();
     let github_token = github_token(c, &mut step)?;
     let github_token_missing = github_token.is_none();
     let cleanup = desired.config["provision"]["cleanup"] != json!(false);
     let stamp = Provision::fingerprint(desired, &agents, github_token.as_deref(), cleanup);
+    // The same install but for the cleanup setting is the same install: the setting changes only
+    // what reads it, its file in the VM (`--cleanup off` does not install the whole VM
+    // again or apply the dotfiles again). The stamp keeps the setting in it, as the release
+    // before reads it.
+    let only_cleanup = same_vm
+        && host.remembered["stamp"]
+            == json!(Provision::fingerprint(desired, &agents, github_token.as_deref(), !cleanup));
+    let same_install = host.remembered["stamp"] == json!(stamp) || only_cleanup;
     let dotfiles_url = desired.config["provision"]["dotfiles"].as_str().map(str::to_owned);
     // The dotfiles are applied again when they are named, and when the VM gets more than a new
     // devbox. Not by the unattended update, which a failing install hook would take back.
-    let dotfiles_again = c.options.dotfiles.is_some()
-        || (!c.options.keep_asleep && host.remembered["stamp"] != json!(stamp));
+    let dotfiles_again = c.options.dotfiles.is_some() || (!c.options.keep_asleep && !same_install);
     let asleep = host.instance.as_ref().is_some_and(|found| found.status != "Running");
-    let only_the_release = same_vm
-        && host.remembered["stamp"] == json!(stamp)
-        && matches!(release, Release::Host { .. });
-    if same_vm && same_build && host.remembered["stamp"] == json!(stamp) {
+    let only_the_release = same_vm && same_install && matches!(release, Release::Host { .. });
+    let cleanup_stamp = stamp.clone();
+    if same_vm && same_build && same_install {
         // Up to date only when every agent there should be runs: an upgrade that failed
         // partway leaves none (npm removes the old one first), which nothing else here sees.
         let gone =
@@ -1074,7 +1073,7 @@ fn inside(
         }
     } else if c.options.keep_asleep && asleep && only_the_release {
         let tag = host.release.clone().unwrap_or_default();
-        // Its own before and after (4K of QA pass 4): "v2.29.0 → v2.30.0, when it next wakes".
+        // Its own before and after: "v1.3.0 → v1.4.0, when it next wakes".
         let was = host.remembered["release"].as_str().unwrap_or("the release it had").to_owned();
         step.act_from(
             format!(
@@ -1088,7 +1087,7 @@ fn inside(
     } else {
         let source = match &release {
             Release::Local(dir) => format!("from {}", dir.display()),
-            Release::Host { tag, .. } => format!("{tag}, as on this host"),
+            Release::Host { tag, .. } => format!("{tag}, as on this server"),
             Release::Tag(tag) => format!("release {tag} of {repo}"),
             Release::Installed(name) => format!("{name}, which is installed"),
             Release::Latest => format!("the latest release of {repo}"),
@@ -1101,6 +1100,33 @@ fn inside(
             desired.ports[0],
             if github_token.is_some() { ", GitHub sign-in" } else { "" }
         );
+        // What is there before, read (an install over one that is there never says
+        // "not there → made"): the record of the install, and the devbox the VM says it runs.
+        let before = host.remembered["stamp"].as_str().filter(|_| same_vm).map(|_| {
+            let was = host.remembered["release"].as_str().unwrap_or("a build without a name");
+            let had = host.remembered["agents"]
+                .as_array()
+                .map(|list| list.iter().filter_map(Value::as_str).collect::<Vec<_>>().join(", "))
+                .filter(|list| !list.is_empty())
+                .unwrap_or_else(|| "no agents".to_owned());
+            match &instead {
+                Some(runs) => {
+                    format!(
+                        "installed, with {had}; the devbox runs devbox {runs} under the name {was}"
+                    )
+                }
+                None => format!("installed, with {had} and devbox {was}"),
+            }
+        });
+        let after = match &release {
+            Release::Local(_) => {
+                format!("installed again, with {agent_list} and the devbox {source}")
+            }
+            Release::Host { tag, .. } | Release::Tag(tag) | Release::Installed(tag) => {
+                format!("installed again, with {agent_list} and devbox {tag}")
+            }
+            Release::Latest => format!("installed again, with {agent_list} and {source}"),
+        };
         let provision = Provision {
             agents,
             cleanup,
@@ -1111,10 +1137,35 @@ fn inside(
             github_token,
             stamp,
         };
-        step.act(line, Action::Provision(Box::new(provision)));
+        match before {
+            Some(before) => {
+                step.act_from(line, Action::Provision(Box::new(provision)), before, after);
+            }
+            None => step.act(line, Action::Provision(Box::new(provision))),
+        }
     }
 
-    vm_zone(c, host, same_vm, &mut step);
+    let installs = step.actions.iter().any(|action| matches!(action, Action::Provision(_)));
+    if only_cleanup && !installs {
+        let (before, after) = if cleanup { ("off", "on") } else { ("on", "off") };
+        if asleep && c.options.keep_asleep {
+            step.say(format!(
+                "the cleanup after closed terminals in the devbox: {before} → {after} at the next devbox up: the devbox is asleep, and is not woken for it"
+            ));
+        } else {
+            let wakes = if asleep { " (wakes the devbox to write it)" } else { "" };
+            step.act_from(
+                format!(
+                    "~ the cleanup after closed terminals in the devbox: {before} → {after}{wakes}"
+                ),
+                Action::Cleanup { on: cleanup, stamp: cleanup_stamp },
+                before,
+                after,
+            );
+            step.because("you switched the automatic cleanup after closed terminals");
+        }
+    }
+    vm_zone(c, host, &desired.instance, same_vm, &mut step);
     trust(c, host, same_vm, &mut step)?;
     if github_token_missing {
         step.say(NO_TOKEN);
@@ -1143,27 +1194,82 @@ fn inside(
 
 /// What the plan says of agents that do not run: `+ agents: put back codex and opencode
 /// (missing in the VM)`, and those that are there but do not run.
-/// The VM's time zone, which follows the host's, so that its clock reads like the host's (4X of
-/// QA pass 4): a change when the record says the VM was given another, or none (an image comes
-/// in UTC). Not for a VM `update` leaves asleep: it gets it at the next `up`.
-fn vm_zone(c: &Context, host: &Host, same_vm: bool, step: &mut Step) {
-    let asleep = host.instance.as_ref().is_some_and(|found| found.status != "Running");
-    if c.options.keep_asleep && asleep {
+/// The VM's time zone, which follows the host's, so that its clock reads like the host's.
+/// The before is read, never assumed (with no record, a VM set to the host's zone already
+/// would be planned as UTC, the image's, and woken for it): devbox's
+/// record of the zone it set, else the zone a running VM says it has. A sleeping VM with no
+/// record is not checked, and not woken for it.
+fn vm_zone(c: &Context, host: &Host, instance: &str, same_vm: bool, step: &mut Step) {
+    let Some(found) = host.instance.as_ref() else {
+        // A VM `up` creates now gets the host's zone.
+        if let Some(name) = crate::zone::Zone::name(c.system) {
+            step.act_from(
+                format!("+ set the new devbox's time zone to {name}, the server's"),
+                Action::VmZone(name.clone()),
+                "not set: the devbox is new",
+                name,
+            );
+            step.because("the devbox's clock reads in your zone, as the server's does");
+        }
         return;
-    }
+    };
     let Some(name) = crate::zone::Zone::name(c.system) else { return };
-    let had = host.remembered["timezone"].as_str().filter(|_| same_vm);
-    if had == Some(name.as_str()) {
-        step.say(format!("up to date: the VM's time zone is {name}, the host's"));
+    let asleep = found.status != "Running";
+    let recorded = host.remembered["timezone"].as_str().filter(|_| same_vm).map(str::to_owned);
+    let before = match recorded {
+        Some(zone) => zone,
+        None if asleep => {
+            step.say("the devbox's time zone: not checked: the devbox is asleep, and devbox has no record of the zone it set; the next devbox up while it is awake reads it");
+            return;
+        }
+        None => match read_vm_zone(c, instance) {
+            Ok(zone) => zone,
+            Err(why) => {
+                step.say(format!("the devbox's time zone: not checked: {why}"));
+                return;
+            }
+        },
+    };
+    if before == name {
+        step.say(format!("up to date: the devbox's time zone is {name}, the server's"));
+        if host.remembered["timezone"].as_str() != Some(name.as_str()) {
+            // Read from the VM: kept, so that a later plan knows it while the VM sleeps.
+            step.also("the devbox's time zone, recorded", Action::RecordZone(name));
+        }
         return;
     }
-    let before = had.map_or_else(|| "UTC, as its image came".to_owned(), str::to_owned);
+    if asleep && c.options.keep_asleep {
+        step.say(format!(
+            "the devbox's time zone: {before} → {name}, the server's, at the next devbox up: the devbox is asleep, and is not woken for it"
+        ));
+        return;
+    }
+    let wakes = if asleep { " (wakes the devbox to set it)" } else { "" };
     step.act_from(
-        format!("~ the VM's time zone: {before} → {name}, the host's"),
+        format!("~ the devbox's time zone: {before} → {name}, the server's{wakes}"),
         Action::VmZone(name.clone()),
         before,
         name,
     );
+    step.because("the devbox's clock reads in your zone, as the server's does");
+}
+
+/// The time zone a running VM says it has.
+fn read_vm_zone(c: &Context, instance: &str) -> Result<String, String> {
+    let exec = crate::incus::Exec {
+        command: ["timedatectl", "show", "--property=Timezone", "--value"]
+            .map(str::to_owned)
+            .to_vec(),
+        timeout: Some(std::time::Duration::from_secs(20)),
+        ..crate::incus::Exec::default()
+    };
+    match c.incus.exec(instance, &exec) {
+        Ok(out) if out.code == 0 && !out.stdout.trim().is_empty() => {
+            Ok(out.stdout.trim().to_owned())
+        }
+        Ok(out) => Err(format!("the devbox did not say its zone ({})", out.stderr.trim())),
+        Err(error) => Err(format!("the devbox could not be asked ({error})")),
+    }
 }
 
 fn agents_line(gone: &[(String, bool)]) -> String {
@@ -1178,7 +1284,7 @@ fn agents_line(gone: &[(String, bool)]) -> String {
     };
     let mut parts = Vec::new();
     if let Some(missing) = words(false) {
-        parts.push(format!("put back {missing} (missing in the VM)"));
+        parts.push(format!("put back {missing} (missing in the devbox)"));
     }
     if let Some(broken) = words(true) {
         parts.push(format!("install {broken} again (there, but `--version` does not run)"));
@@ -1186,7 +1292,7 @@ fn agents_line(gone: &[(String, bool)]) -> String {
     format!("+ agents: {}", parts.join("; "))
 }
 
-/// The rest of step 5: the metrics agent, when a hub's key is set (ARCHITECTURE.md § In the VM).
+/// The rest of step 5: the metrics agent, when a hub's key is set (ARCHITECTURE.md § In the devbox).
 /// Without a key and without an agent to remove, nothing is said.
 fn metrics(c: &Context, host: &Host, desired: &Desired, same_vm: bool, step: &mut Step) {
     use crate::metrics::{PORT, Setting, VERSION, short, stamp};
@@ -1253,7 +1359,7 @@ fn trust(c: &Context, host: &Host, same_vm: bool, step: &mut Step) -> Result<(),
         return Ok(());
     }
     let Some(from) = bridge_address(c, host)? else {
-        step.say("SSH: the VM is on no bridge Incus manages, so the gateway's key is not restricted to one address: left to you");
+        step.say("SSH: the devbox is on no bridge Incus manages, so the gateway's key is not restricted to one address: left to you");
         return Ok(());
     };
     let known = &host.remembered["ssh"];
@@ -1262,10 +1368,10 @@ fn trust(c: &Context, host: &Host, same_vm: bool, step: &mut Step) -> Result<(),
         && known["from"] == json!(from)
         && known["host_key"].is_string()
     {
-        step.say(format!("up to date: the VM lets the gateway's SSH key in, from {from} only"));
+        step.say(format!("up to date: the devbox lets the gateway's SSH key in, from {from} only"));
     } else {
         step.act(
-            format!("+ let the gateway's SSH key into the VM, from {from} only, and record the VM's SSH host key"),
+            format!("+ let the gateway's SSH key into the devbox, from {from} only, and record the devbox's SSH host key"),
             Action::Trust { from },
         );
     }
@@ -1277,7 +1383,24 @@ pub(crate) fn key_of(line: &str) -> String {
     line.split_whitespace().take(2).collect::<Vec<_>>().join(" ")
 }
 
-/// The owner's own keys, let in through the gateway's SSH server the first time: the ones the
+/// The name a key of the user's own is let in under: its comment in the file it came from
+/// (`ada@laptop`), which is how its user knows it; without one, where it came from and the end of
+/// the key, so that two such keys have two names.
+fn seeded_name(line: &str) -> String {
+    let mut words = line.split_whitespace();
+    let blob = words.nth(1).unwrap_or_default();
+    let comment = words.collect::<Vec<_>>().join(" ");
+    // " paired " is how a line's date is found: a comment never carries it.
+    let comment = comment.replace(" paired ", " ");
+    if comment.is_empty() {
+        let end: String =
+            blob.chars().rev().take(8).collect::<Vec<_>>().into_iter().rev().collect();
+        return format!("from ~/.ssh/authorized_keys: …{end}");
+    }
+    comment
+}
+
+/// The user's own keys, let in through the gateway's SSH server the first time: the ones the
 /// VM's user gets (`--ssh-keys`, or the invoking user's). Later, keys are paired and removed
 /// with `devbox ssh keys`, and `up` does not bring a removed one back.
 fn seed(c: &Context, host: &Host, step: &mut Step) {
@@ -1295,9 +1418,9 @@ fn seed(c: &Context, host: &Host, step: &mut Step) {
     let lines: Vec<String> = ssh_keys(c)
         .unwrap_or_default()
         .iter()
-        .map(|line| line.split_whitespace().take(2).collect::<Vec<_>>().join(" "))
-        .filter(|key| key.contains(' ') && !has(key))
-        .map(|key| format!("{key} devbox up paired {today}"))
+        .map(|line| (key_of(line), seeded_name(line)))
+        .filter(|(key, _)| key.contains(' ') && !has(key))
+        .map(|(key, name)| format!("{key} {name} paired {today}"))
         .collect();
     if lines.is_empty() {
         return;
@@ -1330,7 +1453,7 @@ fn write_if_changed(c: &Context, step: &mut Step, path: &Path, content: &str, wh
             step.act_from(format!("+ write {}: {what}", path.display()), action, "not there", what);
         }
         Some(existing) => {
-            // What differs is said, so a rewrite is never a mystery (QA pass 3).
+            // What differs is said, so a rewrite is never a mystery.
             let (before, after) = differences(&existing, content);
             step.act_from(
                 format!("~ replace {}: {what}; {before} → {after}", path.display()),
@@ -1391,7 +1514,7 @@ pub(crate) fn differences(old: &str, new: &str) -> (String, String) {
     (side(&old), side(&new))
 }
 
-/// How the owner types devbox's commands: what this `up` was told, else what an embedder's `up`
+/// How the user types devbox's commands: what this `up` was told, else what an embedder's `up`
 /// recorded before. The daily update and `devbox up` on a host moi set up keep it: the host is
 /// still the embedder's.
 fn command(c: &Context) -> Option<String> {
@@ -1518,7 +1641,7 @@ fn gateway_user(c: &Context, host: &Host) -> Step {
     let dir = c.paths.gateway_ssh();
     for (file, comment, what) in [
         ("host_ed25519_key", "devbox-gateway host key", "host key, which your computers pin"),
-        ("upstream_ed25519_key", "devbox-gateway", "own key, which lets it log in to the VM"),
+        ("upstream_ed25519_key", "devbox-gateway", "own key, which lets it log in to the devbox"),
     ] {
         let path = dir.join(file);
         if !c.system.exists(&path) {
@@ -1548,7 +1671,7 @@ fn owned_by_gateway(c: &Context, host: &Host, path: &Path) -> bool {
     true
 }
 
-/// Where pushes to the owner's phone go: kept as it is unless an option says otherwise; on
+/// Where pushes to the user's phone go: kept as it is unless an option says otherwise; on
 /// the first run, ntfy.sh with a new unguessable topic. The VM gets a copy for its alerts.
 fn ntfy(c: &Context, host: &Host, desired: &Desired, step: &mut Step) -> Result<(), SetupError> {
     let path = c.paths.ntfy();
@@ -1612,7 +1735,7 @@ fn ntfy(c: &Context, host: &Host, desired: &Desired, step: &mut Step) -> Result<
     if !(same_vm && host.remembered["ntfy"] == json!(files::fingerprint(&[content.as_bytes()]))) {
         step.act(
             format!(
-                "+ copy them into the VM as ~{}/.config/devbox/ntfy.toml, for agent alerts",
+                "+ copy them into the devbox as ~{}/.config/devbox/ntfy.toml, for agent alerts",
                 desired.user
             ),
             Action::VmNtfy(content.into_bytes()),
@@ -1678,7 +1801,7 @@ fn gateway_service(c: &Context, host: &Host, desired: &Desired, gateway_toml: &s
         let mut command = words(&["systemctl", "enable", "--now"]);
         command.extend(words(&units));
         step.act(
-            "+ start the gateway, and the daily update, now and with the host".to_owned(),
+            "+ start the gateway, and the daily update, now and with the server".to_owned(),
             Action::Run(command),
         );
         record(&mut step);
@@ -1718,12 +1841,12 @@ fn outside(c: &Context, desired: &Desired) -> Step {
         .as_str()
         .and_then(|listen| listen.rsplit_once(':').map(|(_, port)| port.to_owned()));
     let Some(port) = port else {
-        step.say("SSH is turned off on this host: nothing to forward. `devbox up --ssh-port 2222` turns it on");
+        step.say("SSH is turned off on this server: nothing to forward. `devbox up --ssh-port 2222` turns it on");
         return step;
     };
     let lan = super::inspect::lan_address(system);
     let public = super::inspect::public_address(system);
-    // What was seen working is not left to anyone (W of QA pass 3): once a connection from the
+    // What was seen working is not left to anyone: once a connection from the
     // internet reached the gateway, the router's part is done.
     let reached = super::inspect::gateway_status(system, &desired.config)
         .as_ref()
@@ -1766,35 +1889,6 @@ fn outside(c: &Context, desired: &Desired) -> Step {
     step
 }
 
-/// The snapshot an earlier `up` took and that is kept: its name and when it was taken (Unix ms).
-pub(crate) fn pending_snapshot(
-    system: &dyn crate::system::System,
-    paths: &super::Paths,
-    instance: &str,
-) -> Option<(String, i64)> {
-    let record: Value = serde_json::from_str(&read(system, &paths.pre_up_snapshot())?).ok()?;
-    if record["instance"] != json!(instance) {
-        return None;
-    }
-    Some((record["snapshot"].as_str()?.to_owned(), record["at"].as_i64()?))
-}
-
-/// Whether the gateway has woken the VM (or found it running for someone) since `at`, Unix ms:
-/// a wake in its history after then.
-fn woken_since(c: &Context, at: i64) -> bool {
-    let history = c.paths.state.join("gateway/history.json");
-    let Some(wakes) =
-        read(c.system, &history).and_then(|text| serde_json::from_str::<Value>(&text).ok())
-    else {
-        return false;
-    };
-    wakes
-        .as_array()
-        .into_iter()
-        .flatten()
-        .any(|wake| wake["at"].as_i64().is_some_and(|when| when > at))
-}
-
 /// The release step, first of all: devbox installed on a host that has none.
 fn release_step(c: &Context, host: &Host) -> Option<Step> {
     let tag = host.install.as_ref()?;
@@ -1810,75 +1904,37 @@ fn release_step(c: &Context, host: &Host) -> Option<Step> {
     Some(step)
 }
 
-/// The snapshots step, before anything changes a VM that is there: a snapshot to go back to.
-/// It protects work in the VM that is not pushed yet.
-fn snapshots_step(c: &Context, host: &Host, desired: &Desired, changes_vm: bool) -> Step {
-    let mut step = Step::new(0, "Snapshots");
-    let name = &desired.instance;
-    if host.instance.is_none() || !changes_vm {
-        return step;
-    }
-    match pending_snapshot(c.system, c.paths, name) {
-        Some((snapshot, at)) if !woken_since(c, at) => step.say(format!(
-            "kept: {snapshot}, taken before an earlier devbox up, is the way back until the VM has woken once"
-        )),
-        _ => {
-            let t = crate::time::civil(super::now(c.system));
-            let snapshot = format!(
-                "{PRE_UP}{:04}{:02}{:02}-{:02}{:02}{:02}",
-                t.year, t.month, t.day, t.hour, t.minute, t.second
-            );
-            step.act(
-                format!(
-                    "+ snapshot {name} as {snapshot} before changing it: `incus snapshot restore {name} {snapshot}` puts it back. It is deleted when a later devbox up or update succeeds after the VM has woken"
-                ),
-                Action::Snapshot(snapshot),
-            );
-        }
-    }
-    step
+/// Whether `action` is done inside the VM, which then has to be awake.
+fn in_the_vm(action: &Action) -> bool {
+    matches!(
+        action,
+        Action::VmNtfy(_)
+            | Action::VmZone(_)
+            | Action::Cleanup { .. }
+            | Action::Trust { .. }
+            | Action::Provision(_)
+            | Action::Agents(_)
+            | Action::Dotfiles(_)
+            | Action::Metrics(_)
+    )
 }
 
-/// Refuses when the pool has no room for the snapshot `up` takes before it changes the VM, so
-/// that `up` stops with nothing changed, asked at a terminal or not. A snapshot takes nothing
-/// when it is taken on a pool that copies on write, and then keeps the old copy of everything
-/// the VM rewrites, which is the day of building [`crate::pool::Space::low`] keeps free; in a
-/// `dir` pool it is a whole copy of the disk. What is not known is not refused.
-fn room_for_snapshot(
-    c: &Context,
-    desired: &Desired,
-    found: &crate::incus::Instance,
-) -> Result<(), SetupError> {
-    let saves_memory = desired.config["sleep"]["mode"] == json!("stateful");
-    let pool = crate::pool::look(c.system, &c.incus, found, saves_memory);
-    let copy = (pool.driver == "dir").then(|| {
-        let root = found
-            .expanded_devices
-            .values()
-            .find(|device| device.get("path").is_some_and(|path| path == "/"));
-        root.and_then(|root| root.get("size"))
-            .and_then(|size| crate::pool::bytes(size))
-            .unwrap_or(10 << 30)
-    });
-    let short = match copy {
-        Some(copy) => !pool.space.fits(pool.sleep.saturating_add(copy)),
-        None => pool.low(),
-    };
-    if !short {
-        return Ok(());
-    }
-    let name = &desired.instance;
-    let needs = match copy {
-        Some(copy) => format!(
-            "in a dir pool it is a whole copy of the VM's disk ({})",
-            crate::pool::gib(copy)
-        ),
-        None => "while it is there, everything the VM rewrites is kept twice".to_owned(),
-    };
-    fail(format!(
-        "the storage pool has no room for the snapshot devbox up takes of {name} before it changes it: {}. Nothing was changed. The snapshot is the way back, so devbox up does not go on without it; {needs}, and a pool that fills up stops every write in the VM. `devbox doctor` shows what uses the pool and how it is enlarged; then run devbox up again.",
-        pool.summary()
-    ))
+/// A sleeping VM is woken only for a change that needs it, and the plan says so first.
+fn wakes_the_vm(host: &Host, steps: [&Step; 4]) -> Option<String> {
+    let asleep = host.instance.as_ref().is_some_and(|found| found.status != "Running");
+    let inside: Vec<&str> = steps
+        .iter()
+        .flat_map(|step| step.actions.iter().zip(step.said.iter()))
+        .filter(|(action, _)| in_the_vm(action))
+        .map(|(_, said)| said.trim_start_matches(['+', '~', '-', ' ']))
+        .collect();
+    (asleep && !inside.is_empty()).then(|| {
+        let what: Vec<&str> = inside
+            .iter()
+            .map(|said| said.split_once(':').map_or(*said, |(what, _)| what))
+            .collect();
+        format!("the devbox is asleep: applying this wakes it, to {}", what.join("; "))
+    })
 }
 
 /// Works out the whole plan.
@@ -1893,7 +1949,7 @@ pub(crate) fn plan(c: &Context) -> Result<Plan, SetupError> {
         desired.config["vm"]["devbox"] = json!(path);
     }
 
-    let mut config = Step::new(7, "Host config");
+    let mut config = Step::new(7, "Server config");
     let content = files::host_config(&desired.config);
     let what = format!("{} → {} ({})", desired.code_host, desired.instance, desired.address);
     let gateway = files::gateway_config(&desired.config);
@@ -1907,23 +1963,23 @@ pub(crate) fn plan(c: &Context) -> Result<Plan, SetupError> {
         (c.paths.gateway_config(), &gateway, "what the gateway reads of it"),
         (c.paths.ssh_host_file(), &ssh_host, "the SSH host's name, for the gateway's SSH server"),
     ] {
-        // ssh-host.json holds no host key: it is written only when what it says changes (QA pass 3
-        // saw it "replaced" in a run with nothing to change).
+        // ssh-host.json holds no host key: it is written only when what it says changes, never in
+        // a run with nothing to change.
         let holds_host_key = path != c.paths.ssh_host_file();
         if records_host_key
             && holds_host_key
             && read(c.system, &path).as_deref() == Some(content.as_str())
         {
             config.act_from(
-                format!("~ write the VM's SSH host key into {}", path.display()),
+                format!("~ write the devbox's SSH host key into {}", path.display()),
                 Action::Write {
                     path,
                     content: content.clone().into_bytes(),
                     mode: 0o644,
                     gateway: false,
                 },
-                "without the VM's SSH host key",
-                "with the VM's SSH host key, which the gateway checks the VM by",
+                "without the devbox's SSH host key",
+                "with the devbox's SSH host key, which the gateway checks the devbox by",
             );
         } else {
             write_if_changed(c, &mut config, &path, content, what);
@@ -1954,36 +2010,35 @@ pub(crate) fn plan(c: &Context) -> Result<Plan, SetupError> {
         format!("ask {health} through the public path, as a browser would"),
         Action::Verify(health),
     );
-    // The snapshot taken before this run is not needed once the VM has woken after it and
-    // this run, which ends here, succeeded.
-    if let Some((snapshot, _)) = pending_snapshot(c.system, c.paths, &desired.instance)
-        .filter(|(_, at)| host.instance.is_some() && woken_since(c, *at))
-    {
-        verify.act(
-            format!("- delete the snapshot {snapshot}, taken before an earlier devbox up: the VM has woken since"),
-            Action::DeleteSnapshot(snapshot),
-        );
-    }
-    let changes_vm = [&instance, &provision, &dotfiles].iter().any(|step| {
-        step.actions.iter().any(|action| {
-            matches!(action, Action::Configure { .. } | Action::Provision(_) | Action::Dotfiles(_))
-        })
-    });
-    let snapshots = snapshots_step(c, &host, &desired, changes_vm);
-    if let (Some(found), true) = (&host.instance, !snapshots.actions.is_empty()) {
-        room_for_snapshot(c, &desired, found)?;
+    let mut provision = provision;
+    if let Some(line) = wakes_the_vm(&host, [&instance, &provision, &dotfiles, &config]) {
+        provision.lines.insert(0, line);
     }
     let repo_sync = !provision.lines.iter().any(|line| line == NO_TOKEN);
     let mut steps = vec![preflight];
     steps.extend(release_step(c, &host));
-    if !snapshots.lines.is_empty() {
-        steps.push(snapshots);
-    }
     steps.extend([user, secrets, instance, provision, dotfiles, config]);
     steps.extend(shell);
     steps.extend([service, routing, firewall, outside, monitor, verify]);
     for (number, step) in (1..).zip(steps.iter_mut()) {
         step.number = number;
     }
-    Ok(Plan { steps, needs_wake_password, desired, repo_sync })
+    let first = host.existing.is_none();
+    Ok(Plan { steps, needs_wake_password, desired, repo_sync, first })
+}
+
+#[cfg(test)]
+mod seeded_tests {
+    use super::seeded_name;
+
+    #[test]
+    fn a_key_let_in_at_setup_is_named_by_its_comment_or_by_where_it_came_from() {
+        assert_eq!(seeded_name("ssh-ed25519 FAKEkeyFAKEkeyFAKEkey ada@laptop"), "ada@laptop");
+        assert_eq!(seeded_name("ssh-ed25519 FAKEkey Ada's  MacBook Pro"), "Ada's MacBook Pro");
+        assert_eq!(
+            seeded_name("ssh-ed25519 FAKEkeyFAKEkeyFAKEkey"),
+            "from ~/.ssh/authorized_keys: …yFAKEkey"
+        );
+        assert_eq!(seeded_name("ssh-rsa FAKE one paired 2026-01-01"), "one 2026-01-01");
+    }
 }

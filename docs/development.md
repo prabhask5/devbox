@@ -4,7 +4,7 @@ How to build devbox, test it and change it. How each part works is in [ARCHITECT
 
 ## Setup
 
-Go, Rust (through rustup) and Node with pnpm, at the versions pinned in `go.mod`, `rust-toolchain.toml`, `.node-version` and `web/package.json`; git and an OpenSSH client for the tests. devbox's own dotfiles set this up (Node and pnpm through mise, Rust through rustup).
+Go, Rust (through rustup) and Node with pnpm, at the versions pinned in `go.mod`, `rust-toolchain.toml`, `.node-version` and `web/package.json`; git and an OpenSSH client for the tests. In a devbox, your dotfiles' `[vm] mise` and `rust` set this up ([dotfiles.md](dotfiles.md)).
 
 ```bash
 pnpm -C web install
@@ -33,11 +33,11 @@ scripts/ci.sh static go               # two stages of CI
 
 ## How a command looks
 
-`devbox_core::ui` (`crates/devbox-core/src/ui.rs`) draws the spinners, bars and colour (ARCHITECTURE.md § The terminal), for devbox and for moi. A host command's questions, steps and text are in `devbox_core::commands`, which both run; the CLI only maps flags to options. To make a new command look right: a row in `Command::activity`, a `ui::current().task("…").explain("…")` around each long step (`.expect(Duration)` when you know about how long it takes, `.count(done, total)` when you know how many things), `human()` for its report. To see it, run the binary on a terminal; `DEVBOX_PLAIN=1`, `NO_COLOR=1` or a pipe (`| cat`) show the plain output that the tests hold. `cargo test -p devbox-tests --test suite ui::` tests the module.
+`devbox_core::ui` (`crates/devbox-core/src/ui.rs`) draws the spinners, bars and colour (ARCHITECTURE.md § The terminal), for devbox and for moi. A server command's questions, steps and text are in `devbox_core::commands`, which both run; the CLI only maps flags to options. To make a new command look right: a row in `Command::activity`, a `ui::current().task("…").explain("…")` around each long step (`.expect(Duration)` when you know about how long it takes, `.count(done, total)` when you know how many things), `human()` for its report. To see it, run the binary on a terminal; `DEVBOX_PLAIN=1`, `NO_COLOR=1` or a pipe (`| cat`) show the plain output that the tests hold. `cargo test -p devbox-tests --test suite ui::` tests the module.
 
 ## CI
 
-CI is the shared pipeline ([prabhask5/standards](https://github.com/prabhask5/standards)). Each stage in [`tests/ci.toml`](../tests/ci.toml) runs one stage of `scripts/ci.sh`, so what CI runs is what you run. `build` runs on an amd64 and an arm64 runner. Nightly, and on pull requests that change its script: `fuzz`. To rewrite the visual baselines, use *Run workflow* with mode `ci` and args `update-baselines` (they are uploaded as the `visual-baselines` artifact). No stage runs a real Incus VM (ARCHITECTURE.md § Limits).
+CI is the shared pipeline ([prabhask5/standards](https://github.com/prabhask5/standards)). Each stage in [`tests/ci.toml`](../tests/ci.toml) runs one stage of `scripts/ci.sh`, so what CI runs is what you run. `build` runs on an amd64 and an arm64 runner. Nightly, and on pull requests that change its script: `fuzz`. To rewrite the visual baselines, use *Run workflow* with mode `ci` and args `update-baselines` (they are uploaded as the `visual-baselines` artifact). No stage runs a real Incus instance (ARCHITECTURE.md § Limits).
 
 Every test file must be matched by a stage's `covers`, or CI fails. A stage that passes on its retry is reported as flaky, in the run summary and the notification. The pre-push hook runs the `[quick]` list; `git push --no-verify` skips it once.
 

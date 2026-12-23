@@ -39,11 +39,11 @@ A fake is only worth something if it answers like the real thing, so each is hel
 - **Incus** (`fakes/incus`): the part of Incus's REST API devbox uses, on a unix socket, with delays and failures a test can switch on (a start that fails, a restore that fails, a socket that is gone) and a log of what it was asked. `fixtures/incus/` holds what a real Incus 6.0 answered in the nightly run; the fake is tested to answer with the same shapes. Like Incus, it restores saved memory only when a start asks for it. It has storage pools (`SetPool`: driver, source, total and used; `SilencePool` for one that cannot be measured); the host's `/proc`, `/sys` and disks beside it are `sys.FakeDisks`. The Rust fake Incus has the same (`pool_bytes`, `pool_driver`, `pool_source`, `pool_silent`). `fixtures/pool/cases.json` is the measure of a pool case by case, run by `go/pool` and `rust/tests/pool.rs`.
 - **The VM's services** (`fakes/sshd`, `fakes/wsecho` and the test harnesses): stand-ins for code-server and for sshd (a real SSH server with a shell, exec, sftp, forwards and agent forwarding).
 
-- **The host** (`rust/src/hosts.rs`): a `FakeSystem` that answers as a server with Incus, Dokploy's Traefik and Docker network, an installed release, `systemctl` that remembers what is on, and the outside view (`api.ipify.org`, `ssh-keyscan`) for `doctor`. `fixtures/hosts/` holds a host as an earlier release left it (`v2.12.0/`: every file with mode and owner, and the VM's Incus settings), which the update's unattended `up` and `down` are run on.
+- **The host** (`rust/src/hosts.rs`): a `FakeSystem` that answers as a server with Incus, Dokploy's Traefik and Docker network, an installed release, `systemctl` that remembers what is on, and the outside view (`api.ipify.org`, `ssh-keyscan`) for `doctor`. `fixtures/hosts/` holds a host as a release left it (`v1.0.0/`: every file with mode and owner, and the VM's Incus settings), which the update's unattended `up` and `down` are run on.
 
 ## Real programs (`container/`)
 
-`scripts/ci.sh container` builds `container/vm/Dockerfile` (Ubuntu with OpenSSH and Rex, pinned by digest and by the `.deb`'s SHA-256) and runs the gateway in the test process in front of it, with the fake Incus pausing the container on a stop and unpausing it on a start. The host's OpenSSH client and, in a second container, the real Rex client (through `rex __internal dial-stdio` over `ssh devbox`) go through the gateway across wakes. It needs Docker and the network; without `DEVBOX_CONTAINER_TESTS` set (`go test ./...`) it skips.
+`scripts/ci.sh container` builds `container/vm/Dockerfile` (Ubuntu with OpenSSH and Rex, pinned by digest and by the `.deb`'s SHA-256) and runs the gateway in the test process in front of it, with the fake Incus pausing the container on a stop and unpausing it on a start. The host's OpenSSH client and, in a second container, the real Rex client (through `rex __internal dial-stdio` over `ssh devbox`) go through the gateway across wakes; one test puts the built `devbox` into the VM, and a shell in a Rex terminal draws the gateway's line and its prompt again across a wake. It needs Docker and the network; without `DEVBOX_CONTAINER_TESTS` set (`go test ./...`) it skips.
 
 ## End to end (`e2e/`)
 
@@ -52,6 +52,8 @@ Playwright starts `go run ./tests/e2e/harness`: a fake Incus, the real gateway b
 Every scenario runs in two projects: WebKit with an iPhone profile, and desktop Chromium.
 
 SSH is tested with the real OpenSSH client in `go/gateway/openssh_test.go`, because it needs no browser.
+
+Three Rust test files go through a real boundary, where two parts that are each tested alone meet, and need the program on the machine: `rust/tests/binary.rs` runs the built `devbox` on a real pty and with a real pipe (`script`, from util-linux); `rust/tests/pair.rs` has OpenSSH's own `ssh -G` read the `~/.ssh/config` the pair block wrote, and the real `curl` post the key to a listener of the test's; `rust/tests/sync_matrix.rs` and `sessions.rs` run the cleanup on real git repositories.
 
 ### The look of the UI
 
@@ -80,6 +82,6 @@ Everything the gateway parses from outside itself has a fuzz target: request hea
 - Put it in the folder for its language; it is picked up by its name.
 - Name it for the behaviour it holds (`TestAPageLoadWithoutACookieNeverWakesTheVM`), not for the function it calls.
 - Output that another program reads (JSON, health strings, the files of a release) is compared with a golden file in `fixtures/`. Go and Rust tests rewrite theirs with `UPDATE_GOLDEN=1`; read the diff before committing it.
-- Wait for a state, never for a time. A test that fails now and then is a bug until shown otherwise, and several of the ones this project had were races in devbox itself.
+- Wait for a state, never for a time. A test that fails now and then is a bug until shown otherwise: it may be a race in devbox itself.
 - A skipped test says why (`t.Skip("reason")`, `#[ignore = "reason"]`); `.only` and `.skip` fail the build.
 - Fixtures use `example.com`, the user `dev`, and secrets that start with `FAKE`.

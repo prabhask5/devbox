@@ -1,8 +1,8 @@
 //! `devbox sleep` in the VM: the request is written where `devbox busy --json` hands it to the
 //! gateway (`sleep_request`), and the gateway is poked ([`crate::nudge`]), so that it asks
-//! `devbox busy` at once and answers within seconds; the answer is printed. A gateway older than
-//! the poke reads the request at its next look, within 15 seconds. What would be frozen is listed
-//! and asked about first, as on the host (`devbox_core::commands::sleep`).
+//! `devbox busy` at once and answers within seconds; the answer is printed. A gateway that
+//! misses the poke reads the request at its next look, within 15 seconds. What would be frozen is
+//! listed and asked about first, as on the host (`devbox_core::commands::sleep`).
 
 use std::fmt::Write as _;
 use std::io::Write;
@@ -30,6 +30,9 @@ const FOLLOW_MAX: std::time::Duration = std::time::Duration::from_mins(30);
 /// How long `devbox sleep` waits for the gateway's answer.
 const ANSWER_WAIT: std::time::Duration = std::time::Duration::from_secs(10);
 
+/// Where the last sleep asked for in the VM was asked from: `<the request's at, ms>\t<pts/N>`.
+const ASKED_FILE: &str = "sleep-asked";
+
 /// The request to hand to the gateway in `devbox busy --json`, while it is fresh.
 #[must_use]
 pub fn request(system: &dyn System, state_dir: &Path, now_ms: i64) -> Option<Value> {
@@ -50,6 +53,12 @@ pub fn run(
     stdout: &mut dyn Write,
     stderr: &mut dyn Write,
 ) -> ExitCode {
+    // A sleep is under way already: nothing is asked and no second request is made.
+    // During the save the gateway asks the VM nothing, so a request then would not even be read
+    // before the VM freezes.
+    if let Some(sleep) = crate::under_way(system, &options.state_dir) {
+        return join(system, &options.state_dir, &sleep, stdout);
+    }
     let found = match busy::check(system, options) {
         Ok(found) => found,
         Err(error) => {
@@ -57,8 +66,9 @@ pub fn run(
             return ExitCode::from(crate::EXIT_FAILED);
         }
     };
-    // Said first: whoever typed it in a Rex terminal is frozen with the rest.
-    let _ = writeln!(stdout, "This terminal freezes too; Rex reconnects after the wake.");
+    // Said first: what becomes of the terminal it was typed in.
+    let _ =
+        writeln!(stdout, "This terminal closes when the memory is saved; reconnect to wake it.");
     let mut listed = String::new();
     for program in &found.programs {
         if let (Some(busy::AgentState::Waiting), false) = (program.state, program.keeps_awake) {
@@ -88,13 +98,23 @@ pub fn run(
         if if_idle {
             let _ = write!(
                 stdout,
-                "Not asleep: this keeps the VM awake, and --if-idle sleeps only when nothing does.\n{listed}"
+                "Not asleep: this keeps the devbox awake, and --if-idle sleeps only when nothing does.\n{listed}"
             );
             return ExitCode::from(NOT_ASLEEP);
         }
         if !yes && !devbox_core::commands::sleep_anyway(terminal, &listed) {
             let _ = writeln!(stdout, "Not now: nothing was changed.");
             return ExitCode::from(NOT_ASLEEP);
+        }
+        if yes {
+            // `--yes` answers the question; what it would have said is still said: a
+            // sleep that freezes an agent mid-turn names it.
+            for stopper in &stoppers {
+                let _ = writeln!(
+                    stdout,
+                    "  {stopper}: it is frozen with the devbox and goes on after the wake"
+                );
+            }
         }
     }
     let at = i64::try_from(now).unwrap_or(0).saturating_mul(1000);
@@ -108,15 +128,119 @@ pub fn run(
         let _ = writeln!(stderr, "devbox: the request could not be written: {error}");
         return ExitCode::from(crate::EXIT_FAILED);
     }
+    // Where it was asked from, for a `devbox sleep` typed elsewhere while this one goes on.
+    let from = busy::my_terminal(system, &options.proc).unwrap_or_default();
+    let _ = system.write(
+        &options.state_dir.join(ASKED_FILE),
+        format!("{at}\t{from}\n").as_bytes(),
+        0o644,
+    );
     crate::nudge::poke(system, &options.state_dir);
     follow(system, &options.state_dir, at, stdout)
 }
 
+/// The terminal the sleep that began at `began` (Unix seconds) was asked from, when it was
+/// asked in the VM: the last request made here, if it was made in the five minutes a request
+/// holds before the sleep began, or since.
+fn asked_from(system: &dyn System, state_dir: &Path, began: i64) -> Option<String> {
+    let kept = system.read(&state_dir.join(ASKED_FILE)).ok()?;
+    let kept = String::from_utf8_lossy(&kept).trim().to_owned();
+    let (at, from) = kept.split_once('\t')?;
+    let at = at.parse::<i64>().ok()? / 1000;
+    (at >= began - FRESH_MS / 1000 && !from.is_empty()).then(|| from.to_owned())
+}
+
+/// `devbox sleep` while a sleep is under way: says which, and follows it until the VM freezes,
+/// or until the sleep ends without one (called off, or the save failed).
+fn join(
+    system: &dyn System,
+    state_dir: &Path,
+    sleep: &crate::UnderWay,
+    stdout: &mut dyn Write,
+) -> ExitCode {
+    let zone = devbox_core::zone::Zone::load(system);
+    let from = asked_from(system, state_dir, sleep.began)
+        .map_or_else(String::new, |from| format!(" (asked from {from})"));
+    let _ = writeln!(
+        stdout,
+        "A sleep is under way since {}{from}: {}.",
+        zone.clock(sleep.began),
+        sleep.says
+    );
+    let mut step = sleep.step.clone();
+    let mut task = Some(devbox_core::ui::current().task("Going to sleep").explain(
+        "The gateway runs the maintenance when it is due, looks at what runs, then saves the devbox's memory",
+    ));
+    if let Some(task) = &task {
+        task.say(&sleep.says);
+    }
+    if step == "saving" {
+        saving_begins(&mut task, stdout);
+    }
+    let look = std::time::Duration::from_millis(200);
+    let mut last_look = system.now();
+    let mut followed = std::time::Duration::ZERO;
+    loop {
+        system.sleep(look);
+        followed += look;
+        let now = system.now();
+        let gap = now.duration_since(last_look).unwrap_or_default();
+        last_look = now;
+        // Back from the freeze: the clock, set again at the wake, moved on by the time asleep.
+        if gap > look + std::time::Duration::from_secs(30) {
+            if let Some(task) = task.take() {
+                task.done(Some("asleep, and awake again"));
+            }
+            let _ = writeln!(
+                stdout,
+                "Awake again: it slept for {}.",
+                devbox_core::ui::duration(gap.saturating_sub(look))
+            );
+            return ExitCode::SUCCESS;
+        }
+        let Some(now) = crate::under_way(system, state_dir).filter(|_| followed < FOLLOW_MAX)
+        else {
+            if let Some(task) = task.take() {
+                task.fail("not asleep");
+            }
+            let _ = writeln!(
+                stdout,
+                "The sleep ended and the devbox is awake: `devbox status --why` says what kept it awake."
+            );
+            return ExitCode::from(NOT_ASLEEP);
+        };
+        if now.step != step {
+            let _ = writeln!(stdout, "Now: {}.", now.says);
+            if now.step == "saving" {
+                saving_begins(&mut task, stdout);
+            }
+            step.clone_from(&now.step);
+        }
+        if let Some(task) = &task {
+            task.say(&now.says);
+        }
+    }
+}
+
+/// What `devbox sleep` says as the memory begins to be saved, wherever it follows the sleep from:
+/// what becomes of this terminal, in the one sentence every place has. It is its last word: the
+/// connection drops when the save is done, at a moment nothing in the VM sees coming, so the
+/// live line ends here, with a line of its own, and whatever the terminal's program prints when
+/// the connection closes is not glued onto a line still being drawn.
+fn saving_begins(task: &mut Option<devbox_core::ui::Task>, stdout: &mut dyn Write) {
+    let _ = writeln!(
+        stdout,
+        "Asleep once its memory is saved: this terminal closes then; reconnect to wake it."
+    );
+    drop(task.take());
+    devbox_core::ui::current().note(devbox_core::ui::Tone::Good, "asleep: reconnect to wake it");
+}
+
 /// Follows the gateway's answers to the request made at `at` until the VM freezes: what it said,
-/// then each step with its time, as `moi devbox sleep` shows on the host (4AE of QA pass 4: it
-/// waited in silence, and the owner took it for hung). Once the memory is being saved, it says
-/// that this connection closes when the save is done. The request is removed once answered: it
-/// is for this time awake, never the next.
+/// then each step with its time, as `moi devbox sleep` shows on the host (a wait in
+/// silence is taken for hung). Once the memory is being saved, it says
+/// that this terminal closes when the save is done ([`saving_begins`]). The request is removed
+/// once answered: it is for this time awake, never the next.
 fn follow(system: &dyn System, state_dir: &Path, at: i64, stdout: &mut dyn Write) -> ExitCode {
     let began = system.monotonic();
     let mut said = String::new();
@@ -140,10 +264,7 @@ fn follow(system: &dyn System, state_dir: &Path, at: i64, stdout: &mut dyn Write
             if answer.text != said {
                 let _ = writeln!(stdout, "{}", answer.text);
                 if answer.step.as_deref() == Some("saving") {
-                    let _ = writeln!(
-                        stdout,
-                        "Asleep once its memory is saved: this connection closes then, and the devbox wakes when you connect again."
-                    );
+                    saving_begins(&mut task, stdout);
                     saving = true;
                 }
                 said.clone_from(&answer.text);
@@ -151,18 +272,28 @@ fn follow(system: &dyn System, state_dir: &Path, at: i64, stdout: &mut dyn Write
             }
         }
         match &seen {
+            // The live line ended when the save began: its last line is said.
+            Some(_) if saving => {}
             Some((answer, read_at)) => {
                 let task = task.get_or_insert_with(|| {
                     devbox_core::ui::current()
                         .task("Going to sleep")
-                        .explain("The gateway looks at what runs, runs the maintenance when it is due, then saves the VM's memory")
+                        .explain("The gateway looks at what runs, runs the maintenance when it is due, then saves the devbox's memory")
                 });
                 let ms = answer.step_ms
                     + u64::try_from(system.monotonic().saturating_sub(*read_at).as_millis())
                         .unwrap_or(0);
                 task.say(&step_line(answer.step.as_deref(), ms, answer.expect_ms));
             }
-            None if system.monotonic().saturating_sub(began) >= ANSWER_WAIT => break,
+            None if system.monotonic().saturating_sub(began) >= ANSWER_WAIT => {
+                // No answer, and a sleep is under way: the gateway asks the VM nothing while
+                // it saves the memory. This request is not for the next time awake.
+                if let Some(sleep) = crate::under_way(system, state_dir) {
+                    let _ = system.remove_file(&state_dir.join(REQUEST_FILE));
+                    return join(system, state_dir, &sleep, stdout);
+                }
+                break;
+            }
             None => {}
         }
         if seen.is_some() && followed >= FOLLOW_MAX {
@@ -171,7 +302,7 @@ fn follow(system: &dyn System, state_dir: &Path, at: i64, stdout: &mut dyn Write
             }
             let _ = writeln!(
                 stdout,
-                "The gateway has said nothing more for {} min: `devbox status` on the server says how it stands.",
+                "The gateway has said nothing more for {}m: `devbox status` on the server says how it stands.",
                 FOLLOW_MAX.as_secs() / 60
             );
             return ExitCode::from(crate::EXIT_FAILED);
@@ -198,7 +329,7 @@ fn follow(system: &dyn System, state_dir: &Path, at: i64, stdout: &mut dyn Write
     }
     let _ = writeln!(
         stdout,
-        "Asked the gateway, which has not answered in {} s: it reads the request when it next asks the VM what runs, within 15 seconds, and the sleep begins then.",
+        "Asked the gateway, which has not answered in {} s: it reads the request when it next asks the devbox what runs, within 15 seconds, and the sleep begins then.",
         ANSWER_WAIT.as_secs()
     );
     ExitCode::SUCCESS

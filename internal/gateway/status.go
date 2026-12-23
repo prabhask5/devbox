@@ -33,7 +33,8 @@ func (g *Gateway) status() Status {
 		seen := *d
 		status.VMDisk = &seen
 	}
-	if p := g.sleeping; p != nil {
+	status.Lifecycle, status.Warning, status.KeptAwake = g.lifeWord(), g.warning.Load(), g.keptAwake
+	if p := g.sleeping; p != nil && !g.offCalled {
 		progress := *p
 		if back := g.wantedBack.Load(); back != nil {
 			progress.WakesAfter = *back
@@ -46,6 +47,9 @@ func (g *Gateway) status() Status {
 	if sshd := g.sshd.Load(); sshd != nil {
 		stats := sshd.guard.stats(g.now(), sshd.trust.isHouse, sshd.trust.inRange)
 		stats.ReachedFromOutside = sshd.outsideAt.Load()
+		if unsigned := sshd.unsignedKeys(); len(unsigned) > 0 {
+			stats.Unsigned = unsigned
+		}
 		status.SSH = &stats
 		status.HostShell = sshd.hostShellStats()
 	}
@@ -75,6 +79,10 @@ func (g *Gateway) status() Status {
 	}
 	return status
 }
+
+// diskProblemBegins is how the VM's health string for a nearly full disk begins
+// (`devbox_core::sessions`): the one problem of the VM's own that stays while it sleeps.
+const diskProblemBegins = "VM's disk is "
 
 // health computes /__devbox/health from what the gateway already knows; it never touches the
 // VM. Asleep is healthy. The messages are stable: monitors match on them.
@@ -106,6 +114,9 @@ func (g *Gateway) health() Health {
 		if g.wake != nil && g.wake.err != "" && now.Sub(g.wake.requestedAt) < g.t.WakeFailedFor {
 			add("last wake failed: " + g.wake.err)
 		}
+		if g.clockErr != "" && g.vm == VMRunning && now.Sub(g.clockErrAt) < g.t.WakeFailedFor {
+			add("VM clock not set after its wake: " + g.clockErr)
+		}
 		if g.stopErr != "" && now.Sub(g.stopErrAt) < g.t.StopFailedFor {
 			add("last sleep failed: " + g.stopErr)
 		}
@@ -123,10 +134,15 @@ func (g *Gateway) health() Health {
 				add(problem)
 			}
 		}
-		// What the VM says about itself, from its last answer: only while it runs, since a
-		// sleeping VM does not sync or clean, and asleep is healthy.
+		// What the VM says about itself, from its last answer, while it runs. Asleep, what it
+		// said last that a sleep does not put right ([busyWatch.staysAsleep]): a monitor that went
+		// "up" at the sleep would say a full disk was over.
 		if b := g.vmBusy; g.vm == VMRunning && b.last != nil {
 			for _, problem := range b.last.Problems {
+				add(problem)
+			}
+		} else if g.vm != VMRunning {
+			for _, problem := range g.sleptWith {
 				add(problem)
 			}
 		}
@@ -191,9 +207,14 @@ func (g *Gateway) idleNow() *Idle {
 	idle.IdleMs = int(total.Milliseconds())
 	idle.LastActivity = g.lastCause()
 	if s := g.settings(); s != nil && s.host.Sleep.Mode != config.SleepOff && len(idle.VMBusy) == 0 && idle.CheckFailedMs == 0 {
-		left := max(s.idle-total, s.minUp-now.Sub(g.upSince), 0)
+		floor := s.minUp - now.Sub(g.upSince)
+		left := max(s.idle-total, floor, 0)
 		at := int(now.Add(left).UnixMilli())
 		idle.SleepsAt = &at
+		if floor > s.idle-total && floor > 0 {
+			ms := int(s.minUp.Milliseconds())
+			idle.AfterWakeMs = &ms
+		}
 	}
 	if last := g.vmBusy.last; last != nil {
 		idle.Leftovers = last.Leftovers
@@ -216,7 +237,7 @@ func (g *Gateway) idleNow() *Idle {
 }
 
 // forAnyone is the status as anyone may see it, logged in or not: without what names a device,
-// a key, a request or what runs in the VM, which only the owner, on a page or on this host, sees.
+// a key, a request or what runs in the VM, which only the user, on a page or on this host, sees.
 func (s Status) forAnyone() Status {
 	if s.Wake != nil {
 		wake := *s.Wake
@@ -228,15 +249,32 @@ func (s Status) forAnyone() Status {
 		idle.LastActivity, idle.Agents, idle.Leftovers = nil, nil, nil
 		s.Idle = &idle
 	}
-	s.SleepAsked = nil
+	if s.SSH != nil && s.SSH.Unsigned != nil {
+		ssh := *s.SSH
+		ssh.Unsigned = nil // names a device and its address
+		s.SSH = &ssh
+	}
+	// What became of a request stays, without why (it names what runs): a command on this host
+	// that the gateway does not take for this host's must still hear its answer, or
+	// it would wait for a refusal it never sees.
+	if s.SleepAsked != nil {
+		s.SleepAsked = &SleepAnswer{At: s.SleepAsked.At, State: s.SleepAsked.State}
+	}
+	// That it was kept awake stays, without what did it (a device, a program).
+	if s.KeptAwake != nil {
+		s.KeptAwake = &KeptAwake{At: s.KeptAwake.At, Text: keptText("you came back")}
+	}
 	return s
 }
 
 // fromThisHost reports whether the request came from this host itself, not through the proxy in
 // front of the gateway: `devbox status` asks where the gateway listens, which is the loopback, or
-// on a Dokploy host the Docker bridge's address (172.18.0.1), from which this host connects to
-// itself with that same address. Traefik's container connects from an address of its own, and says
-// whom it forwards.
+// on a Dokploy host the Docker bridge's address (172.18.0.1). A connection from the host to its
+// own bridge does not come from the bridge's address: Docker's masquerade rule gives it another
+// address of the host (Docker 29.x: to 172.17.0.1 from the host's LAN address), and the host's
+// own commands would be taken for anyone, and told no reason. So it is this host's when it comes
+// from any address that is this host's own. Traefik's container connects from an address of its
+// own, and says whom it forwards.
 func fromThisHost(r *http.Request) bool {
 	host, _, err := net.SplitHostPort(r.RemoteAddr)
 	if err != nil || r.Header.Get("X-Forwarded-For") != "" {
@@ -249,10 +287,25 @@ func fromThisHost(r *http.Request) bool {
 	if ip.IsLoopback() {
 		return true
 	}
-	local, ok := r.Context().Value(http.LocalAddrContextKey).(net.Addr)
-	if !ok {
+	if local, ok := r.Context().Value(http.LocalAddrContextKey).(net.Addr); ok {
+		if at, _, err := net.SplitHostPort(local.String()); err == nil && net.ParseIP(at).Equal(ip) {
+			return true
+		}
+	}
+	return ownAddress(ip)
+}
+
+// ownAddress reports whether ip is an address of this host. The kernel is asked which address
+// it would send to ip from (a UDP socket connected to it, which sends nothing): to an address of
+// its own it sends from that address, to any other from the interface toward it. Not by binding
+// to it, which `net.ipv4.ip_nonlocal_bind` allows for any address, and not by listing the
+// interfaces, which needs a netlink socket the gateway's unit does not allow.
+func ownAddress(ip net.IP) bool {
+	conn, err := net.DialUDP("udp", nil, &net.UDPAddr{IP: ip, Port: 9})
+	if err != nil {
 		return false
 	}
-	at, _, err := net.SplitHostPort(local.String())
-	return err == nil && net.ParseIP(at).Equal(ip)
+	defer conn.Close() //nolint:errcheck // nothing was sent
+	local, ok := conn.LocalAddr().(*net.UDPAddr)
+	return ok && local.IP.Equal(ip)
 }

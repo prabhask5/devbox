@@ -2,11 +2,11 @@ import type { PhaseTiming, Wake, WakePhaseId } from "./status.ts";
 
 /** The phases of a wake, in order, with what the boot screen calls them. */
 const ALL_PHASES: readonly { id: WakePhaseId; label: string }[] = [
-  { id: "maintenance", label: "Finishing the VM's maintenance" },
-  { id: "start", label: "Starting the VM" },
+  { id: "maintenance", label: "Finishing the devbox's maintenance" },
+  { id: "start", label: "Starting the devbox" },
   { id: "rex", label: "Starting Rex" },
   { id: "code", label: "Waiting for code-server" },
-  { id: "sync", label: "Syncing repos from GitHub" },
+  { id: "sync", label: "Syncing repositories from GitHub" },
 ];
 
 /** The phases this wake has: maintenance only when it had to wait for it. */
@@ -14,6 +14,38 @@ export function phasesOf(wake: Wake): readonly { id: WakePhaseId; label: string 
   return ALL_PHASES.filter(
     ({ id }) => id !== "maintenance" || wake.phases.maintenance !== undefined,
   );
+}
+
+/** The least a step takes to have a row of its own, here and on a terminal. */
+const FOLD_UNDER_MS = 500;
+
+/** The steps that always have a row: the others are part of the VM's start when they are quick. */
+const OWN_ROW: readonly WakePhaseId[] = ["maintenance", "start", "sync"];
+
+/**
+ * The rows a wake is drawn as at `now`. A step that takes under half a second (as expected
+ * before it ran, or as it took) has no row of its own: once done, its time is in the row before
+ * it (`folded`), so that the rows still add up to the clock above them.
+ */
+export function rowsOf(
+  wake: Wake,
+  now: number,
+): readonly { id: WakePhaseId; label: string; folded: number }[] {
+  const rows: { id: WakePhaseId; label: string; folded: number }[] = [];
+  for (const { id, label } of phasesOf(wake)) {
+    const timing = wake.phases[id];
+    const took =
+      timing === undefined || timing.skipped === true
+        ? estimateOf(wake, id)
+        : (timing.end ?? Math.max(now, timing.start + estimateOf(wake, id))) - timing.start;
+    const last = rows.at(-1);
+    if (OWN_ROW.includes(id) || timing?.skipped === true || took >= FOLD_UNDER_MS || !last) {
+      rows.push({ id, label, folded: 0 });
+    } else if (timing?.end !== undefined) {
+      last.folded += timing.end - timing.start;
+    }
+  }
+  return rows;
 }
 
 /** The expected duration of a phase; maintenance has no estimate. */
@@ -75,7 +107,7 @@ export function waitedMs(wake: Wake): number {
 
 /**
  * Where a finished wake's time went, on one clock from the request, so that its parts add up to
- * the whole: "waiting to start 6s, memory restored 34s" (4AG of QA pass 4).
+ * the whole: "waiting to start 6s, memory restored 34s".
  */
 export function readyHow(wake: Wake): string {
   const parts: string[] = [];
@@ -87,6 +119,15 @@ export function readyHow(wake: Wake): string {
     parts.push(wake.kind === "cold" ? `booted ${took}` : `memory restored ${took}`);
   }
   return parts.join(", ");
+}
+
+/** A span as devbox says it everywhere: 40s, 1m 19s, 2h 03m. */
+export function spoken(ms: number): string {
+  const secs = Math.max(0, Math.floor(ms / 1000));
+  if (secs < 60) return `${String(secs)}s`;
+  const two = (n: number): string => String(n).padStart(2, "0");
+  if (secs < 3600) return `${String(Math.floor(secs / 60))}m ${two(secs % 60)}s`;
+  return `${String(Math.floor(secs / 3600))}h ${two(Math.floor(secs / 60) % 60)}m`;
 }
 
 /** A duration for display: one decimal below ten seconds, whole seconds from there. */

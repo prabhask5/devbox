@@ -38,6 +38,14 @@ func Install(s *sshd.Server, ran func(string)) error {
 			ran(command)
 		}
 	}
+	s.Program("sudo", func(args []string, _ io.Reader, _, stderr io.Writer) uint32 {
+		record("sudo " + strings.Join(args, " "))
+		if len(args) == 3 && args[0] == "-n" && args[1] == "/usr/local/sbin/devbox-set-clock" {
+			return 0
+		}
+		_, _ = fmt.Fprintf(stderr, "sudo: a password is required\n")
+		return 1
+	})
 	s.Program("rex", func(args []string, _ io.Reader, _, _ io.Writer) uint32 {
 		record("rex " + strings.Join(args, " "))
 		return 0

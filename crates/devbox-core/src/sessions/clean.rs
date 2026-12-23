@@ -1,6 +1,8 @@
 //! `devbox clean`: what an ended session made goes, its agent records after seven days, and what
 //! sessions share is held under a size limit, oldest first (ARCHITECTURE.md § Sessions).
 
+use std::collections::{BTreeMap, BTreeSet};
+use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -48,11 +50,11 @@ const CACHE_KEPT: &[&str] = &["devbox", "ms-playwright"];
 
 /// How `devbox clean` runs.
 pub struct CleanOptions {
-    /// The owner's home.
+    /// The user's home.
     pub home: PathBuf,
     /// Where cgroups are: `/sys/fs/cgroup`.
     pub cgroup_root: PathBuf,
-    /// The owner's user id (Claude Code's temporary directory is `claude-<uid>`).
+    /// The user's user id (Claude Code's temporary directory is `claude-<uid>`).
     pub uid: u32,
     /// The system's temporary directory: `/tmp`.
     pub tmp: PathBuf,
@@ -60,7 +62,7 @@ pub struct CleanOptions {
     pub var_tmp: PathBuf,
     /// Say what would go, and remove nothing.
     pub dry_run: bool,
-    /// Run by the timer or a wake: does nothing when the owner switched cleanup off.
+    /// Run by the timer or a wake: does nothing when the user switched cleanup off.
     pub auto: bool,
     /// Space is tight: the limits are halved.
     pub tight: bool,
@@ -102,7 +104,7 @@ pub struct SessionOutcome {
 /// One limit on what sessions share.
 #[derive(Clone, Debug, Serialize, PartialEq, Eq)]
 pub struct Cap {
-    /// `docker`, `cargo`, `cache`, `pnpm`, `npm`, `journal`, `var-tmp`.
+    /// `docker`, `cargo`, `cache`, `pnpm`, `npm`, `journal`, `var-tmp`, `claude`.
     pub name: String,
     /// Where it is.
     pub path: String,
@@ -115,7 +117,7 @@ pub struct Cap {
     /// Why it was not pruned, when it was over its limit and was not.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub skipped: Option<String>,
-    /// What went, by name, when the limit is over things the owner knows by name (a
+    /// What went, by name, when the limit is over things the user knows by name (a
     /// repository's build output).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub items: Vec<Removed>,
@@ -129,7 +131,7 @@ pub struct CleanReport {
     pub at: u64,
     /// Whether it removed nothing on purpose.
     pub dry_run: bool,
-    /// Whether the owner switched cleanup off (and the timer did nothing).
+    /// Whether the user switched cleanup off (and the timer did nothing).
     pub off: bool,
     /// Every terminal with a record.
     pub sessions: Vec<SessionOutcome>,
@@ -181,14 +183,14 @@ impl CleanReport {
                 "open" => {
                     let _ = writeln!(
                         out,
-                        "terminal {short}{place}: open, holds {}",
+                        "terminal {short}{place}: open, takes {}",
                         gib(session.holds)
                     );
                 }
                 "lingering" => {
                     let _ = writeln!(
                         out,
-                        "terminal {short}{place}: closed, with something it started still running; holds {}",
+                        "terminal {short}{place}: closed, with something it started still running; takes {}",
                         gib(session.holds)
                     );
                 }
@@ -401,6 +403,13 @@ fn report_path(home: &Path) -> PathBuf {
     home.join(".local/state/devbox/clean.json")
 }
 
+/// Where what the cleanup could not do is kept, by the kind of run (`sync`, `clean`,
+/// `maintain`), for [`problems`].
+#[must_use]
+pub fn cleanup_failed_path(home: &Path) -> PathBuf {
+    home.join(".local/state/devbox/cleanup-failed.json")
+}
+
 /// The last report, as JSON; `None` before the first run.
 #[must_use]
 pub fn last_report(system: &dyn System, home: &Path) -> Option<Value> {
@@ -411,8 +420,19 @@ pub fn last_report(system: &dyn System, home: &Path) -> Option<Value> {
 /// a cleanup that failed, and drift past its threshold. Their beginnings are an interface.
 #[must_use]
 pub fn problems(system: &dyn System, home: &Path) -> Vec<String> {
-    let Some(report) = last_report(system, home) else { return Vec::new() };
     let mut found = Vec::new();
+    // What the cleanup that asks nothing could not do (a branch GitHub deleted, drift, the
+    // archive): the first of each kind of run, until a run of that kind works.
+    if let Some(failed) = system
+        .read(&cleanup_failed_path(home))
+        .ok()
+        .and_then(|data| serde_json::from_slice::<Value>(&data).ok())
+        .and_then(|failed| failed.as_object().and_then(|runs| runs.values().next().cloned()))
+        .and_then(|first| first.as_str().map(str::to_owned))
+    {
+        found.push(format!("cleanup failed: {failed}"));
+    }
+    let Some(report) = last_report(system, home) else { return found };
     if let Some(first) =
         report["problems"].as_array().and_then(|p| p.first()).and_then(Value::as_str)
     {
@@ -422,7 +442,7 @@ pub fn problems(system: &dyn System, home: &Path) -> Vec<String> {
     let threshold = report["drift"]["threshold"].as_u64().unwrap_or(u64::MAX);
     if grown > threshold {
         found.push(format!(
-            "disk use grew outside cleanup and its limits: {} in {} places (devbox status in the VM lists them)",
+            "disk use grew outside cleanup and its limits: {} in {} places (devbox status in the devbox lists them)",
             crate::pool::gib(grown),
             report["drift"]["items"].as_array().map_or(0, Vec::len)
         ));
@@ -432,9 +452,7 @@ pub fn problems(system: &dyn System, home: &Path) -> Vec<String> {
 
 /// From how full the VM's own disk is a health problem, in percent; from `DISK_PUSH` the gateway
 /// pushes it too.
-pub const DISK_PROBLEM: u64 = 85;
-/// From how full the VM's own disk is pushed to the owner's phone, in percent.
-pub const DISK_PUSH: u64 = 90;
+pub(crate) const DISK_PROBLEM: u64 = 85;
 
 /// The VM's own disk (`/`): its size and free bytes, as `devbox busy --json` gives them to the
 /// gateway (`disk`), which shows them in the host's `status`.
@@ -459,11 +477,41 @@ pub fn disk_problem(total: u64, free: u64) -> Option<String> {
     let percent = percent_used(total, free);
     (percent >= DISK_PROBLEM).then(|| {
         format!(
-            "VM's disk is {percent}% full: {} free of {}; `devbox clean` in the VM shows what takes it",
+            "VM's disk is {percent}% full: {} free of {}; `devbox clean` in the devbox shows what takes it",
             crate::pool::gib(free),
             crate::pool::gib(total)
         )
     })
+}
+
+/// [`disk_problem`], with why a limit that is over was not held, when the last cleanup left one
+/// so (a build runs in the repository whose output would go): the same string, with an ending.
+#[must_use]
+pub fn disk_problem_with(
+    system: &dyn System,
+    home: &Path,
+    total: u64,
+    free: u64,
+) -> Option<String> {
+    let mut problem = disk_problem(total, free)?;
+    let report = last_report(system, home).unwrap_or_default();
+    for cap in report["caps"].as_array().into_iter().flatten() {
+        let (Some(used), Some(limit), Some(why)) =
+            (cap["used"].as_u64(), cap["limit"].as_u64(), cap["skipped"].as_str())
+        else {
+            continue;
+        };
+        if used > limit {
+            let _ = write!(
+                problem,
+                "; {} over its limit ({} of {}), not pruned: {why}",
+                cap["name"].as_str().unwrap_or_default(),
+                crate::pool::gib(used),
+                crate::pool::gib(limit)
+            );
+        }
+    }
+    Some(problem)
 }
 
 /// The VM's own disk in one line, the same in the VM's `status` and the host's: used of its size,
@@ -479,12 +527,12 @@ pub fn disk_line(total: u64, free: u64) -> String {
         gib(free)
     );
     if percent >= DISK_PROBLEM {
-        line.push_str(" ✗ nearly full: `devbox clean` in the VM frees build output and caches");
+        line.push_str(" ✗ nearly full: `devbox clean` in the devbox frees build output and caches");
     }
     line
 }
 
-/// Whether the owner switched the automatic cleanup off (`devbox up --cleanup off`).
+/// Whether the user switched the automatic cleanup off (`devbox up --cleanup off`).
 #[must_use]
 pub fn switched_off(system: &dyn System, home: &Path) -> bool {
     system
@@ -510,8 +558,8 @@ pub fn clean(system: &dyn System, options: &CleanOptions) -> CleanReport {
         let mut state = terminals.state(record);
         // A container the terminal started runs in Docker's cgroup, not the terminal's: while
         // one runs, the terminal is not over, and its containers stop with its leftovers (after
-        // `[idle] leftovers`), never with an empty cgroup. (QA pass 3: a closed terminal's
-        // `docker run -d` was removed by the next run of the timer that found its cgroup empty.)
+        // `[idle] leftovers`), never with an empty cgroup: going by the cgroup alone, a closed
+        // terminal's `docker run -d` would be removed at the timer's next run.
         if state == State::Over && !running_containers(system, &record.id).is_empty() {
             state = State::Lingering;
         }
@@ -782,7 +830,7 @@ fn volume_sizes(system: &dyn System) -> Value {
 
 /// A size as Docker prints one: `1.5GB`, `120MB`, `0B` (powers of 1000).
 #[must_use]
-pub fn docker_bytes(text: &str) -> Option<u64> {
+pub(crate) fn docker_bytes(text: &str) -> Option<u64> {
     let text = text.trim();
     let split = text.find(|c: char| !(c.is_ascii_digit() || c == '.'))?;
     let number: f64 = text[..split].parse().ok()?;
@@ -844,7 +892,7 @@ fn expire_records(
 /// What an agent keeps for one of its sessions (measured for Claude Code 2.1, from Codex's
 /// source for Codex): never its memory, settings, hooks or skills.
 #[must_use]
-pub fn agent_files(system: &dyn System, home: &Path, agent: &str, id: &str) -> Vec<PathBuf> {
+pub(crate) fn agent_files(system: &dyn System, home: &Path, agent: &str, id: &str) -> Vec<PathBuf> {
     let mut found = Vec::new();
     match agent {
         "claude" => {
@@ -1011,13 +1059,58 @@ fn caps(
         gib(s.builds_gib, share(disk, 25, 4 * GIB, 40 * GIB)),
         problems,
     ));
+    caps.extend(agent_versions_cap(system, options));
     caps.extend(held_by_systemd(system, options, disk));
     caps
 }
 
+/// Claude Code's own install keeps every version it ever updated to
+/// (`~/.local/share/claude/versions/<version>`, some 200 MB each). The one that runs
+/// (`~/.local/bin/claude` links to it) and the newest of the others stay, to go back to; the rest
+/// go. Its limit is what those two take. `None` when there is no such install.
+fn agent_versions_cap(system: &dyn System, options: &CleanOptions) -> Option<Cap> {
+    let dir = options.home.join(".local/share/claude/versions");
+    let mut versions = system.read_dir(&dir).ok()?;
+    if versions.is_empty() {
+        return None;
+    }
+    let number = |name: &String| -> Vec<u64> {
+        name.split('.').map(|part| part.parse().unwrap_or(0)).collect()
+    };
+    versions.sort_by_key(number);
+    let running = system
+        .read_link(&options.home.join(".local/bin/claude"))
+        .ok()
+        .and_then(|target| target.file_name().map(|name| name.to_string_lossy().into_owned()))
+        .filter(|name| versions.contains(name))
+        .or_else(|| versions.last().cloned())?;
+    let before = versions.iter().rev().find(|name| **name != running).cloned();
+    let stays = |name: &String| *name == running || Some(name) == before.as_ref();
+    let size = |name: &String| du(system, &dir.join(name));
+    let limit: u64 = versions.iter().filter(|name| stays(name)).map(size).sum();
+    let used: u64 = versions.iter().map(size).sum();
+    let mut cap = Cap {
+        name: "claude".into(),
+        path: dir.display().to_string(),
+        used: Some(used),
+        limit,
+        pruned: 0,
+        skipped: None,
+        items: Vec::new(),
+    };
+    for name in versions.iter().filter(|name| !stays(name)) {
+        let path = dir.join(name);
+        let bytes = du(system, &path);
+        if options.dry_run || remove(system, &path) {
+            cap.pruned += bytes;
+        }
+    }
+    Some(cap)
+}
+
 /// What a build leaves at the top of a repository, and the next build makes again. Rust's
-/// `target` alone filled a 58 GB disk on 2026-12-14.
-pub const BUILD_OUTPUT: &[&str] = &["target", "node_modules", ".next", "dist"];
+/// `target` alone can fill a 58 GB disk.
+pub(crate) const BUILD_OUTPUT: &[&str] = &["target", "node_modules", ".next", "dist"];
 
 /// The build output of every repository in `~/code`: its path, its size and the newest time of
 /// anything in it. One that git tracks is source, not output, and is not listed.
@@ -1065,23 +1158,139 @@ fn du_time(system: &dyn System, path: &Path) -> Option<(u64, u64)> {
     Some((parts.next()?.parse().ok()?, parts.next()?.parse().ok()?))
 }
 
-/// The working directories of every process: a repository one of them is in is in use (an
-/// agent, a terminal's shell, a build, a server).
-fn working_dirs(system: &dyn System) -> Vec<PathBuf> {
+/// More programs that write build output, beside [`BUILDERS`]: compilers and linkers as their
+/// drivers start them, Go's own tools, and what builds or serves a Node project.
+const BUILD_TOOLS: &[&str] = &[
+    "cc",
+    "gcc",
+    "g++",
+    "clang",
+    "clang++",
+    "collect2",
+    "ld.lld",
+    "ld.bfd",
+    "ld.gold",
+    "rust-lld",
+    "rustdoc",
+    "compile",
+    "link",
+    "asm",
+    "cgo",
+    "bun",
+    "bunx",
+    "tsc",
+    "vite",
+    "next",
+    "webpack",
+    "rollup",
+    "esbuild",
+    "turbo",
+    "parcel",
+    "astro",
+    "nuxt",
+    "svelte-kit",
+    "eleventy",
+    "wasm-pack",
+    "wasm-bindgen",
+    "trunk",
+];
+/// Programs that run another program's file: what builds is the file, by its name.
+const RUNNERS: &[&str] = &["node", "MainThread", "bun", "deno", "sh", "bash", "dash", "env"];
+
+fn build_tool(name: &str) -> bool {
+    BUILDERS.contains(&name) || BUILD_TOOLS.contains(&name) || name.starts_with("cargo-")
+}
+
+/// The build that runs in each of `outputs`' repositories, in words (`cargo build`), by the
+/// repository. A repository's build output is in use only while something writes it or runs
+/// from it, which is decided from what each process is and never from where it stands: a
+/// shell, an editor, a language server or an agent that waits in a repository held its output
+/// for as long as its terminal stayed open, and the disk filled. A build is
+///
+/// - a build tool ([`BUILDERS`], [`BUILD_TOOLS`]: by its name, or by the file a runner like
+///   Node runs) that stands in the repository or names a path in it (`--manifest-path`, a
+///   compiler's `--out-dir`), and
+/// - a program whose executable is inside the output itself: a build script, a test, something
+///   built there that runs.
+fn builds_running(system: &dyn System, outputs: &[PathBuf]) -> BTreeMap<PathBuf, String> {
     let proc =
         system.env("DEVBOX_PROC").filter(|p| !p.is_empty()).unwrap_or_else(|| "/proc".to_owned());
     let proc = Path::new(&proc);
-    system
-        .read_dir(proc)
-        .unwrap_or_default()
-        .into_iter()
-        .filter(|pid| pid.bytes().all(|b| b.is_ascii_digit()))
-        .filter_map(|pid| system.read_link(&proc.join(pid).join("cwd")).ok())
-        .collect()
+    let repos: BTreeSet<&Path> = outputs.iter().filter_map(|output| output.parent()).collect();
+    let mut found = BTreeMap::new();
+    for pid in system.read_dir(proc).unwrap_or_default() {
+        if pid.is_empty() || !pid.bytes().all(|b| b.is_ascii_digit()) {
+            continue;
+        }
+        let dir = proc.join(&pid);
+        let text = |name: &str| {
+            String::from_utf8_lossy(&system.read(&dir.join(name)).unwrap_or_default()).into_owned()
+        };
+        let cmdline = text("cmdline");
+        let arguments: Vec<&str> = cmdline.split('\0').filter(|a| !a.is_empty()).collect();
+        let file = |path: &str| {
+            let name = path.rsplit('/').next().unwrap_or(path);
+            [".mjs", ".cjs", ".js"]
+                .iter()
+                .find_map(|end| name.strip_suffix(end))
+                .unwrap_or(name)
+                .to_owned()
+        };
+        // Its name as the kernel has it (npm and its like put their arguments there too), as
+        // it was started, and for a runner the file it runs.
+        let comm = text("comm");
+        let mut names: Vec<(String, usize)> =
+            vec![(comm.split_whitespace().next().unwrap_or_default().to_owned(), 0)];
+        if let Some(first) = arguments.first() {
+            names.push((file(first), 0));
+        }
+        if names.iter().any(|(name, _)| RUNNERS.contains(&name.as_str()))
+            && let Some(at) = (1..arguments.len()).find(|at| !arguments[*at].starts_with('-'))
+        {
+            names.push((file(arguments[at]), at));
+        }
+        // Where the tool's own word is among the arguments: after a runner, and its flags.
+        let tool = names.iter().find(|(name, _)| build_tool(name)).map(|(name, _)| {
+            let at = arguments.iter().position(|a| file(a) == *name).unwrap_or(0);
+            (name.clone(), at)
+        });
+        let exe = system.read_link(&dir.join("exe")).ok();
+        let cwd = system.read_link(&dir.join("cwd")).ok();
+        for repo in &repos {
+            if found.contains_key(*repo) {
+                continue;
+            }
+            let from_output = exe.as_deref().is_some_and(|exe| {
+                outputs.iter().any(|o| o.parent() == Some(*repo) && exe.starts_with(o))
+            });
+            let inside = format!("{}/", repo.display());
+            let there = cwd.as_deref().is_some_and(|cwd| cwd.starts_with(repo))
+                || arguments
+                    .iter()
+                    .any(|a| a.contains(&inside) || Path::new(a.trim_end_matches('/')) == *repo);
+            let what = match &tool {
+                Some((name, at)) if there => {
+                    // `cargo build`, `go test`, `pnpm install`: the word after the tool's own.
+                    let word = arguments.get(at + 1).filter(|word| {
+                        word.len() <= 20
+                            && word.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+                            && !word.starts_with('-')
+                    });
+                    word.map_or_else(|| name.clone(), |word| format!("{name} {word}"))
+                }
+                _ if from_output => exe.as_deref().map_or_else(String::new, |exe| {
+                    exe.strip_prefix(repo).unwrap_or(exe).display().to_string()
+                }),
+                _ => continue,
+            };
+            found.insert(repo.to_path_buf(), what);
+        }
+    }
+    found
 }
 
 /// Build output in `~/code`, held under its limit: the output least recently built goes first,
-/// never one of a repository a program runs in, nor a path the owner keeps.
+/// never one of a repository a build runs in ([`builds_running`]), nor a path the user keeps.
 fn builds_cap(
     system: &dyn System,
     options: &CleanOptions,
@@ -1104,7 +1313,8 @@ fn builds_cap(
     if used <= limit {
         return cap;
     }
-    let in_use = working_dirs(system);
+    let paths: Vec<PathBuf> = found.iter().map(|(path, _, _)| path.clone()).collect();
+    let building = builds_running(system, &paths);
     let keep = super::drift::kept(system, options);
     found.sort_by_key(|(_, _, newest)| *newest);
     let mut left = used;
@@ -1118,9 +1328,10 @@ fn builds_cap(
         if keep.iter().any(|k| path.starts_with(k)) {
             continue;
         }
-        if in_use.iter().any(|cwd| cwd.starts_with(repo)) {
-            if let Some(name) = repo_name.filter(|n| !busy.contains(n)) {
-                busy.push(name);
+        if let Some(what) = building.get(repo) {
+            let held = format!("{what} runs in {}", repo_name.unwrap_or_default());
+            if !busy.contains(&held) {
+                busy.push(held);
             }
             continue;
         }
@@ -1137,7 +1348,7 @@ fn builds_cap(
         }
     }
     if left > limit && !busy.is_empty() {
-        cap.skipped = Some(format!("a program runs in {}", busy.join(", ")));
+        cap.skipped = Some(busy.join("; "));
     }
     cap
 }

@@ -1,12 +1,12 @@
-//! What devbox keeps before it removes or replaces something, and how the owner empties it.
+//! What devbox keeps before it removes or replaces something, and how the user empties it.
 //!
 //! devbox never deletes work without asking: a repository GitHub no longer has goes to
 //! `~/archive`, a branch GitHub deleted to a bundle there, what `~/dotfiles` had that GitHub
-//! did not to `dotfiles-kept/`; on the host, the release before is kept to go back to, and `up`
-//! takes a snapshot of the VM before it changes it. That grows. `devbox archive` lists it, each
-//! with its date, its size and the undo that needs it; `devbox archive clean` removes it for
-//! good, once the word `delete` is typed, and says every undo that stops working (4N of QA pass
-//! 4, the owner's decision of 2026-12-15). `moi devbox archive` runs the host's.
+//! did not to `dotfiles-kept/`; on the host, the release before is kept to go back to (devbox
+//! takes no snapshots of the VM). That grows. `devbox archive` lists it, each with its date,
+//! its size and the undo that needs it; `devbox archive clean` removes it for good, once the
+//! word `delete` is typed, and says every undo that stops working. `moi devbox archive` runs
+//! the host's.
 //!
 //! Only what devbox made is here: an instance set aside by `up` is someone else's, and is never
 //! listed or removed.
@@ -30,7 +30,7 @@ pub const HOME_ARCHIVE: &str = "archive";
 pub struct Entry {
     /// What it is, as people read it: "a repository GitHub no longer has".
     pub what: String,
-    /// Where it is: a path, or the VM's snapshot.
+    /// Where it is.
     pub name: String,
     /// When it was kept, in Unix seconds; `None` when it cannot be told.
     pub at: Option<i64>,
@@ -46,7 +46,6 @@ pub struct Entry {
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Gone {
     Path(PathBuf),
-    Snapshot { instance: String, socket: PathBuf },
 }
 
 /// What `devbox archive clean` was asked.
@@ -86,9 +85,7 @@ pub fn in_vm(system: &dyn System, home: &Path) -> Vec<Entry> {
                 what: "a branch GitHub deleted, kept in a bundle".to_owned(),
                 at: stamped(stem.rsplit('-').next()).or_else(|| modified(system, &path)),
                 bytes: size(system, &path),
-                needed_by: format!(
-                    "bringing the branch back: `git bundle list-heads {shown}` names it, and `git fetch {shown}` with that name brings it"
-                ),
+                needed_by: "bringing the branch back: `devbox undo` with the number its change has in `devbox log clean`".to_owned(),
                 name: shown,
                 gone: Gone::Path(path),
             }
@@ -97,7 +94,9 @@ pub fn in_vm(system: &dyn System, home: &Path) -> Vec<Entry> {
                 what: "a repository GitHub no longer has".to_owned(),
                 at: modified(system, &path),
                 bytes: size(system, &path),
-                needed_by: format!("`devbox sync --restore {name}`"),
+                needed_by: format!(
+                    "putting it back: `devbox undo` with the number its change has in `devbox log clean`, or `devbox sync --restore {name}`"
+                ),
                 name: shown,
                 gone: Gone::Path(path),
             }
@@ -127,8 +126,8 @@ fn stamped(part: Option<&str>) -> Option<i64> {
     part.and_then(|stamp| stamp.parse::<i64>().ok()).filter(|&stamp| stamp >= 1_000_000_000)
 }
 
-/// What the host's archive holds: the releases before the one in use, and the snapshots of the
-/// VM that `up` took. `program` is how devbox is typed: `devbox`, or `moi devbox`.
+/// What the host's archive holds: the releases before the one in use. devbox takes no snapshots
+/// of the VM, so none is listed here. `program` is how devbox is typed: `devbox`, or `moi devbox`.
 #[must_use]
 pub fn on_host(system: &dyn System, paths: &crate::setup::Paths, program: &str) -> Vec<Entry> {
     let mut entries = Vec::new();
@@ -152,30 +151,6 @@ pub fn on_host(system: &dyn System, paths: &crate::setup::Paths, program: &str) 
             name: path.display().to_string(),
             gone: Gone::Path(path),
         });
-    }
-    let instance = crate::setup::existing_config(system, paths)
-        .and_then(|config| config["instance"].as_str().map(str::to_owned));
-    if let Some(instance) = instance {
-        let incus = crate::incus::Incus::new(system, &paths.incus_socket);
-        for snapshot in incus.snapshots(&instance).unwrap_or_default() {
-            if !snapshot.name.starts_with(crate::setup::PRE_UP) {
-                continue;
-            }
-            entries.push(Entry {
-                what: format!("a snapshot of {instance}, taken before `{program} up` changed it"),
-                at: crate::time::parse_rfc3339(&snapshot.created_at),
-                bytes: snapshot.size,
-                needed_by: format!(
-                    "going back to the VM as it was then: `incus snapshot restore {instance} {}`",
-                    snapshot.name
-                ),
-                name: format!("{instance}/{}", snapshot.name),
-                gone: Gone::Snapshot {
-                    instance: instance.clone(),
-                    socket: paths.incus_socket.clone(),
-                },
-            });
-        }
     }
     entries
 }
@@ -345,6 +320,50 @@ pub fn clean(
     removed > 0
 }
 
+/// How long the VM's archive keeps what it holds before the maintenance removes it by itself.
+pub const KEPT_FOR: u64 = 14 * 86_400;
+
+/// What the archive kept longer ago than `age` seconds is removed for good, with nobody asked:
+/// each removal a change, and what could not be removed with why. What has no date to tell
+/// stays, as with `archive clean --older-than`.
+#[must_use]
+pub fn expire(
+    system: &dyn System,
+    entries: &[Entry],
+    age: u64,
+    place: Place,
+) -> (Vec<Change>, Vec<String>) {
+    let limit = crate::time::now_secs(system) - i64::try_from(age).unwrap_or(i64::MAX / 2);
+    let (mut changes, mut failed) = (Vec::new(), Vec::new());
+    for entry in entries.iter().filter(|entry| entry.at.is_some_and(|at| at <= limit)) {
+        match remove(system, entry) {
+            Ok(()) => {
+                let size = entry.bytes.map_or_else(|| "its size not known".to_owned(), size_words);
+                changes.push(
+                    Change::new(
+                        place,
+                        format!("the archive: {}", entry.name),
+                        format!(
+                            "devbox's cleanup: the archive keeps what it holds for {}",
+                            age_words(age)
+                        ),
+                    )
+                    .before(format!("kept, {size}: {}", entry.what))
+                    .after("removed for good")
+                    .undo(format!(
+                        "none: removed for good; this no longer works: {}",
+                        entry.needed_by
+                    )),
+                );
+            }
+            Err(why) => {
+                failed.push(format!("couldn't remove {} from the archive: {why}", entry.name));
+            }
+        }
+    }
+    (changes, failed)
+}
+
 /// Asks for `delete`, typed: a word that is not it is said and asked again, three times at most;
 /// Enter or no answer keeps everything.
 fn typed_delete(terminal: &dyn Terminal, question: &Question, out: &mut dyn Write) -> bool {
@@ -375,13 +394,6 @@ fn remove(system: &dyn System, entry: &Entry) -> Result<(), String> {
             } else {
                 Err(String::from_utf8_lossy(&output.stderr).trim().to_owned())
             }
-        }
-        Gone::Snapshot { instance, socket } => {
-            let snapshot = entry.name.rsplit('/').next().unwrap_or_default();
-            crate::incus::Incus::new(system, socket)
-                .delete_snapshot(instance, snapshot)
-                .map(|_| ())
-                .map_err(|error| error.to_string())
         }
     }
 }

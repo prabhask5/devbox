@@ -73,7 +73,7 @@ type fakeVM struct {
 	codeHandler http.Handler
 }
 
-// People read the gateway's times in the host's zone, never UTC (QA pass 4, sweep 1): the tests
+// People read the gateway's times in the host's zone, never UTC: the tests
 // run in a zone of their own, so that a time printed in UTC shows.
 func init() { time.Local = time.FixedZone("EST", -5*60*60) }
 
@@ -247,6 +247,7 @@ type harness struct {
 	disks *sys.FakeDisks // the host's /proc, /sys and disks, as far as a test put them there
 	// vmDevbox is vm.devbox of the gateway's config: the host release's devbox for the VM.
 	vmDevbox string
+	sshFrom  string
 	// vmForgetsGateway leaves the gateway's key out of the VM, as before `devbox up` put it there.
 	vmForgetsGateway bool
 	resolve          func(context.Context, string) ([]string, error)
@@ -267,24 +268,54 @@ type setup struct {
 	configured bool
 	timings    func(*gateway.Timings)
 	history    string // content of history.json before the gateway starts
+	unsigned   string // keys-unsigned.json, as an earlier run of the gateway left it
 	codeDown   bool   // code-server does not answer until the test says so
 	codeLogin  bool   // code-server asks for its own session (fakeVM.codeLogin)
 	ntfy       string // content of ntfy.toml; "" for none
 	vmDevbox   string // vm.devbox of gateway.toml; "" for none
 	resolve    func(context.Context, string) ([]string, error)
+	sshFrom    string // the address every SSH connection comes from, as the gateway sees it
 }
 
 type option func(*setup)
 
+// sshFrom has every SSH connection come from addr, a device elsewhere, not this host.
+func sshFrom(addr string) option { return func(s *setup) { s.sshFrom = addr } }
+
+// fromListener is a listener whose connections come from another address.
+type fromListener struct {
+	net.Listener
+	from net.Addr
+}
+
+type fromConn struct {
+	net.Conn
+	from net.Addr
+}
+
+func (c fromConn) RemoteAddr() net.Addr { return c.from }
+
+func (l fromListener) Accept() (net.Conn, error) {
+	conn, err := l.Listener.Accept()
+	if err != nil {
+		return nil, err
+	}
+	return fromConn{conn, l.from}, nil
+}
+
 func stoppedVM(stateful bool) option {
 	return func(s *setup) { s.vmStatus, s.stateful = "Stopped", stateful }
 }
-func withConfig(toml string) option               { return func(s *setup) { s.config += toml + "\n" } }
-func withCodeServerLogin() option                 { return func(s *setup) { s.codeLogin = true } }
-func withCodeDown() option                        { return func(s *setup) { s.codeDown = true } }
-func withFakeClock() option                       { return func(s *setup) { s.fakeClock = true } }
-func unconfigured() option                        { return func(s *setup) { s.configured = false } }
-func withHistory(json string) option              { return func(s *setup) { s.history = json } }
+func withConfig(toml string) option  { return func(s *setup) { s.config += toml + "\n" } }
+func withCodeServerLogin() option    { return func(s *setup) { s.codeLogin = true } }
+func withCodeDown() option           { return func(s *setup) { s.codeDown = true } }
+func withFakeClock() option          { return func(s *setup) { s.fakeClock = true } }
+func unconfigured() option           { return func(s *setup) { s.configured = false } }
+func withHistory(json string) option { return func(s *setup) { s.history = json } }
+
+// withUnsigned starts the gateway with this keys-unsigned.json in its state, as a gateway that
+// was restarted finds it.
+func withUnsigned(json string) option             { return func(s *setup) { s.unsigned = json } }
 func withTimings(f func(*gateway.Timings)) option { return func(s *setup) { s.timings = f } }
 func withNtfyFile(toml string) option             { return func(s *setup) { s.ntfy = toml } }
 func withVMDevbox(path string) option             { return func(s *setup) { s.vmDevbox = path } }
@@ -316,6 +347,7 @@ func testTimings() gateway.Timings {
 	t.RexTimeout = 400 * time.Millisecond
 	t.BusyPoll = 0 // every poll
 	t.PoolPoll = 0 // every poll
+	t.Warn = 0     // no warning before an idle sleep: the tests of the lifecycle turn it on
 	return t
 }
 
@@ -395,6 +427,7 @@ func start(t testing.TB, options ...option) *harness {
 	h.vm.codeUp.Store(!s.codeDown)
 	h.vm.codeLogin.Store(s.codeLogin)
 	h.vmDevbox = s.vmDevbox
+	h.sshFrom = s.sshFrom
 	h.resolve = s.resolve
 	if h.resolve == nil {
 		// Nothing the tests look up is on the internet.
@@ -408,6 +441,14 @@ func start(t testing.TB, options ...option) *harness {
 	}
 	if s.ntfy != "" {
 		h.writeFile(filepath.Join(h.configDir, "ntfy.toml"), s.ntfy, 0o600)
+	}
+	if s.unsigned != "" {
+		if err := os.MkdirAll(filepath.Join(h.stateDir, "ssh"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(h.stateDir, "ssh", "keys-unsigned.json"), []byte(s.unsigned), 0o600); err != nil {
+			t.Fatal(err)
+		}
 	}
 	if s.history != "" {
 		if err := os.WriteFile(filepath.Join(h.stateDir, "history.json"), []byte(s.history), 0o644); err != nil {
@@ -439,6 +480,9 @@ func (h *harness) run(clock sys.Clock, timings gateway.Timings) {
 		h.t.Fatal(err)
 	}
 	h.base, h.sshAddr = "http://"+httpListener.Addr().String(), sshListener.Addr().String()
+	if h.sshFrom != "" {
+		sshListener = fromListener{sshListener, &net.TCPAddr{IP: net.ParseIP(h.sshFrom), Port: 50123}}
+	}
 	// What `devbox up` does before the gateway starts: the VM lets the gateway's own key in.
 	// The gateway asks the VM whether it is busy on its first poll.
 	if !h.vmForgetsGateway {
@@ -512,7 +556,7 @@ func sshDefaults(extra string) string {
 }
 
 // sleepDefaults is the [sleep] table of a test's config, unless the test writes its own: the
-// times the tests were written for (the defaults are 5m and 10m since 0.9.12).
+// times the tests were written for (the defaults are 5m and 10m).
 func sleepDefaults(extra string) string {
 	if strings.Contains(extra, "[sleep]") {
 		return ""

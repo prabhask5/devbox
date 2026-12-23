@@ -80,10 +80,10 @@ pub struct HostConfig {
 
 /// The host's own shell through the gateway's SSH server (`devbox up --host-shell`): a client
 /// that logs in as `host`, with a key of `/etc/devbox/host_authorized_keys`, is relayed to the
-/// host's sshd as the owner's user there.
+/// host's sshd as the host user.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
 pub struct HostShell {
-    /// The owner's user on the host.
+    /// The host user, whom the host shell logs in as.
     pub user: String,
     /// The host's sshd, `127.0.0.1:22`.
     pub address: String,
@@ -178,8 +178,9 @@ pub struct Gateway {
 pub struct Routing {
     /// What routes it.
     pub provider: RoutingProvider,
-    /// The Traefik dynamic file devbox owns.
-    pub file: String,
+    /// The Traefik dynamic file devbox owns: the one `up` found or was given.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub file: Option<String>,
     /// Traefik entrypoint for the routes.
     pub entrypoint: String,
     /// URL Traefik uses to reach the gateway.
@@ -195,7 +196,7 @@ pub enum RoutingProvider {
     /// A Traefik dynamic file that `devbox up` writes.
     #[serde(rename = "traefik-file")]
     TraefikFile,
-    /// The owner.
+    /// The user.
     #[serde(rename = "none")]
     None,
 }
@@ -224,10 +225,10 @@ pub struct Provision {
     pub image: String,
     /// Coding agents installed in the VM.
     pub agents: Vec<String>,
-    /// The owner's dotfiles repository.
+    /// The user's dotfiles repository.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub dotfiles: Option<String>,
-    /// `false` when the owner switched the automatic session cleanup off; absent (on) otherwise,
+    /// `false` when the user switched the automatic session cleanup off; absent (on) otherwise,
     /// so that a release from before it reads the file without an unknown key.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cleanup: Option<bool>,
@@ -241,7 +242,7 @@ pub struct GatewayConfig {
     pub version: i64,
     /// Incus instance name.
     pub instance: String,
-    /// The owner's user in the VM, whom the gateway's SSH logs in as.
+    /// The VM user, whom the gateway's SSH logs in as.
     pub user: String,
     /// How the gateway reaches the VM.
     pub vm: Vm,
@@ -297,7 +298,7 @@ pub struct HostSecrets {
     pub cookie_secret: Secret,
 }
 
-/// Where pushes to the owner's phone go: an ntfy server and topic. `/etc/devbox/ntfy.toml` on the
+/// Where pushes to the user's phone go: an ntfy server and topic. `/etc/devbox/ntfy.toml` on the
 /// host, copied into the VM as `~/.config/devbox/ntfy.toml`; both mode 0600, because on a public
 /// server the topic is the secret.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
@@ -417,7 +418,7 @@ pub struct DotfilesAgents {
     /// `instructions` (the machine instructions) or `sessions` (its session hooks).
     #[serde(default)]
     pub skip: Vec<String>,
-    /// The owner's own hooks, registered in each agent's settings next to devbox's.
+    /// The user's own hooks, registered in each agent's settings next to devbox's.
     #[serde(default)]
     pub hooks: Vec<DotfilesHook>,
     /// Claude Code's own settings (`[agents.claude]`).
@@ -442,7 +443,7 @@ impl DotfilesClaude {
     }
 }
 
-/// One hook of the owner's (`[[agents.hooks]]`).
+/// One hook of the user's (`[[agents.hooks]]`).
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 pub struct DotfilesHook {
     /// The agent's event, such as `PreToolUse` or `SessionStart`.
@@ -491,7 +492,7 @@ pub struct DotfilesClean {
     pub var_tmp_days: i64,
     /// How much may grow outside cleanup and the limits before it is a health problem, in GiB.
     pub drift_gib: i64,
-    /// Paths the owner keeps on purpose: never drift.
+    /// Paths the user keeps on purpose: never drift.
     pub keep: Vec<String>,
 }
 
@@ -526,9 +527,9 @@ pub struct DotfilesSync {
 
 /// How long nothing may keep the VM awake before it sleeps, by default.
 pub const SLEEP_IDLE: &str = "5m";
-/// How long the VM stays awake after a wake at least, by default, unless the owner puts it to
+/// How long the VM stays awake after a wake at least, by default, unless the user puts it to
 /// sleep: so that it does not go up and down, each sleep writing its memory to the disk.
-pub const SLEEP_MIN_UP: &str = "10m";
+pub(crate) const SLEEP_MIN_UP: &str = "10m";
 
 /// What keeps the VM awake: a terminal whose foreground program is not a shell and not ignored,
 /// a program that is always busy, or the load.
@@ -543,7 +544,7 @@ pub struct DotfilesIdle {
     /// The one-minute load, in percent of the CPUs, above which the VM is busy. 0: never.
     pub load: i64,
     /// What an agent waiting for its owner does to the VM: `sleep` (it does not keep the VM
-    /// awake: a sleep pauses it) or `awake` (it keeps the VM awake, as before 0.9.11).
+    /// awake: a sleep pauses it) or `awake` (it keeps the VM awake).
     #[serde(default = "agents_waiting_default")]
     pub agents_waiting: String,
     /// How long what a closed Rex terminal left running may run on before it is stopped; `0`
@@ -664,7 +665,7 @@ const HOST: Kind = Kind::Table(&[
         "routing",
         Kind::Table(&[
             Field::or("provider", Kind::Enum(&["traefik-file", "none"]), D::Str("traefik-file")),
-            Field::or("file", string(&ABSPATH), D::Str("/etc/dokploy/traefik/dynamic/devbox.yml")),
+            Field::optional("file", string(&ABSPATH)),
             Field::or("entrypoint", string(&NONEMPTY), D::Str("websecure")),
             Field::or("service_url", string(&URL), D::Str("http://127.0.0.1:8080")),
             Field::optional("network", string(&NONEMPTY)),

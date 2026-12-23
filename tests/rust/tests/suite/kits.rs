@@ -3,7 +3,7 @@
 //! `docs/agent-kit.md` (version 1 loaded, version 2 and paths leading out refused), a kit that
 //! cannot be fetched keeping its last copy, a pin staying at its tag, nothing of a kit's running
 //! while it is fetched, and the layers every agent reads: devbox's, the kits' in order, the
-//! owner's, with skills shadowed and hooks added, kept, removed with the kit, and not doubled.
+//! user's, with skills shadowed and hooks added, kept, removed with the kit, and not doubled.
 
 use std::path::{Path, PathBuf};
 
@@ -26,6 +26,9 @@ impl Kits {
         let mut s = Sandbox::new();
         let github = format!("file://{}/", s.root().join("remotes").display());
         s.set_env("DEVBOX_GITHUB_GIT", &github);
+        // The machine file says how much disk is free, and the real disk's changes while the
+        // tests run: one that asks whether anything was written again gets a disk of its own.
+        s.program("df", "printf '%s\\n' 'size avail' '64424509440 21474836480'");
         for dir in [".claude", ".codex", ".config/opencode", "dotfiles"] {
             std::fs::create_dir_all(s.home().join(dir)).unwrap();
         }
@@ -54,7 +57,7 @@ impl Kits {
         self.s.git(&seed, &["push", "--quiet", "origin", "main"]);
     }
 
-    /// The standard's kit, as standards #25 has it.
+    /// The standard's kit.
     fn standards(&self, name: &str) {
         self.kit(
             name,
@@ -126,7 +129,7 @@ fn kit_hook(dir: &Path) -> String {
 }
 
 #[test]
-fn a_kit_of_version_1_is_fetched_and_every_agent_reads_it_between_devbox_s_and_the_owner_s() {
+fn a_kit_of_version_1_is_fetched_and_every_agent_reads_it_between_devbox_s_and_the_user_s() {
     let k = Kits::new();
     k.standards("standards");
     k.write("dotfiles/agents/AGENTS.md", "# How to work with me\n");
@@ -146,7 +149,7 @@ fn a_kit_of_version_1_is_fetched_and_every_agent_reads_it_between_devbox_s_and_t
             kits::HOME
         )
     );
-    // Codex: one file, devbox's text, then the kit's, then the owner's.
+    // Codex: one file, devbox's text, then the kit's, then the user's.
     let codex = k.read(".codex/AGENTS.md");
     let (machine, kit, owner) = (
         codex.find("# This machine").unwrap_or(0),
@@ -154,7 +157,7 @@ fn a_kit_of_version_1_is_fetched_and_every_agent_reads_it_between_devbox_s_and_t
         codex.find("# How to work with me").unwrap(),
     );
     assert!(machine < kit && kit < owner, "{codex}");
-    // opencode: the kit's file before the owner's in `instructions`.
+    // opencode: the kit's file before the user's in `instructions`.
     let opencode: Value = serde_json::from_str(&k.read(".config/opencode/opencode.json")).unwrap();
     assert_eq!(
         opencode["instructions"],
@@ -273,7 +276,7 @@ fn a_kit_that_cannot_be_fetched_keeps_its_last_copy_and_a_pin_stays_at_its_tag()
 #[test]
 fn fetching_a_kit_runs_nothing_of_it() {
     let k = Kits::new();
-    // The owner's gitconfig turns on every repository's .githooks, as the standard asks.
+    // The user's gitconfig turns on every repository's .githooks, as the standard asks.
     let gitconfig = k.home().join(".gitconfig");
     let mut text = std::fs::read_to_string(&gitconfig).unwrap();
     text.push_str("[core]\n\thooksPath = .githooks\n");
@@ -384,7 +387,7 @@ fn hooks_are_added_kept_removed_with_the_kit_and_never_doubled() {
     k.write(".claude/settings.json", &theirs.to_string());
     let with_kit = "version = 1\n[kits]\nstandards = \"github:someone/standards\"\n";
 
-    // The owner's dotfiles from before they slimmed down register the same script themselves.
+    // Dotfiles that register the same script themselves.
     let script = k.home().join("dotfiles/agents/hooks/tests-stay-in-ci.py");
     k.write("dotfiles/agents/hooks/tests-stay-in-ci.py", "#!/usr/bin/env python3\n");
     let owners = format!(
@@ -392,17 +395,17 @@ fn hooks_are_added_kept_removed_with_the_kit_and_never_doubled() {
     );
     k.apply(&k.manifest(&owners));
     k.apply(&k.manifest(&owners));
-    assert_eq!(k.hooks("PreToolUse"), [format!("'{}'", script.display())], "once: the owner's");
-    assert_eq!(k.hooks("Stop"), ["say done"], "the owner's own entries stay");
+    assert_eq!(k.hooks("PreToolUse"), [format!("'{}'", script.display())], "once: the user's");
+    assert_eq!(k.hooks("Stop"), ["say done"], "the user's own entries stay");
 
-    // An older install.sh registered it by hand: the kit's takes its place, once.
+    // An install.sh of the dotfiles registered it by hand: the kit's takes its place, once.
     let mut settings: Value = serde_json::from_str(&k.read(".claude/settings.json")).unwrap();
     settings["hooks"]["PreToolUse"] = json!([{"matcher": "Bash", "hooks": [{"type": "command", "command": format!("python3 '{}'", script.display())}]}]);
     k.write(".claude/settings.json", &settings.to_string());
     k.apply(&k.manifest(with_kit));
     assert_eq!(k.hooks("PreToolUse"), [kit_hook(&dir)]);
 
-    // The dotfiles slimmed down: the kit's takes its place, once, applied again or not.
+    // The dotfiles register nothing: the kit's takes its place, once, applied again or not.
     settings["hooks"]["PreToolUse"] = json!([]);
     k.write(".claude/settings.json", &settings.to_string());
     k.apply(&k.manifest(with_kit));
@@ -422,7 +425,7 @@ fn hooks_are_added_kept_removed_with_the_kit_and_never_doubled() {
     assert_eq!(k.hooks("PreToolUse"), Vec::<String>::new());
     assert!(k.link(".claude/skills/repo-standards").is_some());
 
-    // The kit back with its hook, then out of [kits]: everything it added goes, the owner's stays.
+    // The kit back with its hook, then out of [kits]: everything it added goes, the user's stays.
     k.push("standards", &[("agent-kit.toml", KIT)]);
     k.apply(&k.manifest(with_kit));
     assert_eq!(k.hooks("PreToolUse"), [kit_hook(&dir)]);
@@ -438,12 +441,11 @@ fn hooks_are_added_kept_removed_with_the_kit_and_never_doubled() {
     assert_eq!(settings["remoteControlAtStartup"], json!(true));
 }
 
-/// The day the owner hit: the dotfiles' old install.sh had registered
-/// `python3 '~/dotfiles/agents/hooks/tests-stay-in-ci.py'` by hand. devbox took it for the
-/// owner's own and kept it, so the kit's hook was never added; when the dotfiles removed the
-/// file, `python3` on a missing file exited 2 and Claude Code refused every Bash command. Now the
-/// kit's takes its place as soon as the kit comes, and a hook whose file is gone is never kept
-/// as devbox's.
+/// An install.sh may have registered `python3 '~/dotfiles/agents/hooks/tests-stay-in-ci.py'`
+/// by hand. Taken for the user's own and kept, it would keep the kit's hook from being added;
+/// and once the dotfiles remove the file, `python3` on a missing file exits 2 and Claude Code
+/// refuses every Bash command. So the kit's takes its place as soon as the kit comes, and a hook
+/// whose file is gone is never kept as devbox's.
 #[test]
 fn an_old_install_sh_hook_gives_way_to_the_kits_and_a_missing_file_never_blocks_agents() {
     let k = Kits::new();
@@ -455,7 +457,7 @@ fn an_old_install_sh_hook_gives_way_to_the_kits_and_a_missing_file_never_blocks_
     let by_hand = json!({"hooks": {"PreToolUse": [{"matcher": "Bash", "hooks": [{"type": "command", "command": old}]}]}});
     k.write(".claude/settings.json", &by_hand.to_string());
 
-    // Before the kit, it is the owner's and it works: it stays.
+    // Before the kit, it is the user's and it works: it stays.
     k.apply(&k.manifest("version = 1\n"));
     assert_eq!(k.hooks("PreToolUse"), std::slice::from_ref(&old));
 
@@ -479,11 +481,11 @@ fn an_old_install_sh_hook_gives_way_to_the_kits_and_a_missing_file_never_blocks_
     assert_eq!(k.hooks("PreToolUse"), [kit_hook(&dir)]);
 }
 
-/// An entry of the owner's own, outside the dotfiles, whose script is gone: devbox did not add it
+/// An entry of the user's own, outside the dotfiles, whose script is gone: devbox did not add it
 /// and does not take it out by itself; it counts as absent, is said with the exact entry for
-/// `devbox doctor` and `devbox status`, and goes when the owner asks.
+/// `devbox doctor` and `devbox status`, and goes when the user asks.
 #[test]
-fn an_owners_hook_whose_file_is_gone_is_reported_and_removed_only_when_asked() {
+fn a_users_hook_whose_file_is_gone_is_reported_and_removed_only_when_asked() {
     let k = Kits::new();
     k.standards("standards");
     let dir = k.kit_dir("standards");
@@ -498,7 +500,7 @@ fn an_owners_hook_whose_file_is_gone_is_reported_and_removed_only_when_asked() {
     let with_kit = "version = 1\n[kits]\nstandards = \"github:someone/standards\"\n";
     k.apply(&k.manifest(with_kit));
 
-    // The broken entry stays (it is the owner's), and does not keep the kit's out.
+    // The broken entry stays (it is the user's), and does not keep the kit's out.
     assert_eq!(k.hooks("PreToolUse"), [gone.clone(), kit_hook(&dir)]);
     let broken = k.read(devbox_core::agents::BROKEN_HOOKS);
     assert_eq!(

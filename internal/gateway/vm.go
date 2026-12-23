@@ -16,7 +16,7 @@ import (
 	"golang.org/x/crypto/ssh"
 )
 
-// What the gateway runs in the VM, over its own SSH connection as the owner's user. Each
+// What the gateway runs in the VM, over its own SSH connection as the VM user. Each
 // command's output is held to the fixtures in tests/fixtures/contracts, which the Rust tests
 // hold `devbox` to.
 const (
@@ -30,6 +30,9 @@ const (
 	// `devbox sleep` in the VM what became of its request (crates/devbox-cli/src/nudge.rs).
 	vmNudge  = vmDevbox + " nudge --wait "
 	vmAnswer = vmDevbox + " nudge --answer"
+	// vmTell writes the gateway's notice, on its stdin, on every terminal in the VM: the sleep's
+	// warning, that it was kept awake, that its memory is being saved.
+	vmTell = vmDevbox + " nudge --tell"
 	// vmTighten asks the VM to hold what its sessions share to half its limits: the pool is
 	// nearly full. Its output is for the log only.
 	vmTighten = vmDevbox + " clean --auto --tight"
@@ -40,18 +43,30 @@ const (
 // `current` there is the one ~/.local/bin/devbox runs.
 const vmReleases = ".local/lib/devbox"
 
-// releaseName is what a release's directory may be called: a tag such as v2.1.0.
+// releaseName is what a release's directory may be called: a tag such as v1.1.0.
 var releaseName = regexp.MustCompile(`^v[0-9][0-9A-Za-z.+-]*$`)
 
-// vmHasRelease makes the VM's release tag current, if the VM has it.
-func vmHasRelease(tag string) string {
-	return fmt.Sprintf("test -x %[1]s/releases/%[2]s/devbox && ln -sfn releases/%[2]s %[1]s/current", vmReleases, tag)
+// vmWrongRelease is what vmHasRelease exits with when the file under the release's name is not
+// the release's: its checksum, which the command printed, is another.
+const vmWrongRelease = 5
+
+// vmHasRelease makes the VM's release tag current, if the VM has it: a devbox there whose
+// SHA-256 is sum, the host release's. That a file is there says nothing of what it is: another
+// release's file under this one's name would never be replaced by a wake.
+func vmHasRelease(tag, sum string) string {
+	return fmt.Sprintf(`f=%[1]s/releases/%[2]s/devbox; test -x "$f" || exit 4; s=$(sha256sum "$f") || exit 4; s=${s%%%% *}; [ "$s" = %[3]s ] || { echo "$s"; exit %[4]d; }; ln -sfn releases/%[2]s %[1]s/current`, vmReleases, tag, sum, vmWrongRelease)
 }
 
 // vmInstallRelease puts the devbox command it reads into the VM as release tag, and makes it
 // current: written beside the old one and moved into place, so it is never half a file.
 func vmInstallRelease(tag string) string {
 	return fmt.Sprintf(`d=%[1]s/releases/%[2]s && mkdir -p "$d" && cat >"$d/.devbox.new" && chmod 755 "$d/.devbox.new" && mv -f "$d/.devbox.new" "$d/devbox" && ln -sfn releases/%[2]s %[1]s/current`, vmReleases, tag)
+}
+
+// vmSetClock sets the VM's clock to the host's time, through the one program its user may run
+// as root for it (install.sh).
+func vmSetClock(now time.Time) string {
+	return "sudo -n /usr/local/sbin/devbox-set-clock " + strconv.FormatInt(now.Unix(), 10)
 }
 
 // vmWake is `devbox wake` with the host's time, which a restored VM's clock lags behind.
@@ -103,7 +118,7 @@ func (g *Gateway) runInVMWith(ctx context.Context, command string, stdin io.Read
 
 	session, err := client.NewSession()
 	if err != nil {
-		return fmt.Errorf("no session in the VM: %w", err)
+		return fmt.Errorf("no session in the devbox: %w", err)
 	}
 	stdout, err := session.StdoutPipe()
 	if err != nil {
@@ -113,7 +128,7 @@ func (g *Gateway) runInVMWith(ctx context.Context, command string, stdin io.Read
 	session.Stderr = &limitedWriter{&stderr, 64 << 10}
 	session.Stdin = stdin
 	if err := session.Start(command); err != nil {
-		return fmt.Errorf("%s did not start in the VM: %w", command, err)
+		return fmt.Errorf("%s did not start in the devbox: %w", command, err)
 	}
 	lines := bufio.NewScanner(stdout)
 	lines.Buffer(make([]byte, 64<<10), 1<<20)
@@ -168,7 +183,28 @@ type BusyReport struct {
 	LeftoversStopped []Leftover `json:"leftovers_stopped,omitempty"`
 	// A sleep `devbox sleep` in the VM asked for; absent when none.
 	SleepRequest *SleepRequest `json:"sleep_request,omitempty"`
-	V            int           `json:"v"`
+	// A key typed in a terminal of the VM since the gateway's warning; absent when none.
+	Typed *Typed `json:"typed,omitempty"`
+	V     int    `json:"v"`
+}
+
+// Typed is a key in a terminal of the VM while a warning is said, as the VM saw it by the
+// terminal's input time: the gateway sees no key of a terminal it does not relay as a pty (Rex's,
+// the editor's, Mosh's).
+type Typed struct {
+	Terminal string `json:"terminal"` // pts/3
+	Of       string `json:"of"`       // rex, editor or terminal
+}
+
+// String is the activity's name: "typing in a Rex terminal (pts/3)".
+func (t Typed) String() string {
+	switch t.Of {
+	case "rex":
+		return "typing in a Rex terminal (" + t.Terminal + ")"
+	case "editor":
+		return "typing in a terminal of the editor (" + t.Terminal + ")"
+	}
+	return "typing in a terminal of the devbox (" + t.Terminal + ")"
 }
 
 // VMDisk is the VM's own disk, in bytes.
@@ -186,7 +222,7 @@ func (d VMDisk) percent() int64 {
 	return (used*100 + d.Total - 1) / d.Total
 }
 
-// AwakeAlerts says when the owner wants to hear that leftovers keep the VM awake: after how
+// AwakeAlerts says when the user wants to hear that leftovers keep the VM awake: after how
 // long (0: never), and how often again.
 type AwakeAlerts struct {
 	AfterSecs int64 `json:"after_secs"`

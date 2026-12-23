@@ -9,13 +9,14 @@ body {
   color: var(--text);
   font: 15px/1.45 var(--font-sans);
 }
+/* The page hangs from the top: what grows below (the repositories) never moves what is above. */
 body {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   justify-content: center;
   min-height: 100vh;
   min-height: 100dvh;
-  padding: max(24px, env(safe-area-inset-top)) max(20px, env(safe-area-inset-right))
+  padding: max(24px, 12vh, env(safe-area-inset-top)) max(20px, env(safe-area-inset-right))
     max(24px, env(safe-area-inset-bottom)) max(20px, env(safe-area-inset-left));
 }
 main {
@@ -225,6 +226,10 @@ button.ghost {
   gap: 10px;
   margin-top: 18px;
   flex-wrap: wrap;
+}
+/* The place of a button that is gone, as high as one. */
+.kept {
+  height: calc(24px + 1.45 * 15px + 2px);
 }
 .err {
   color: var(--bad);

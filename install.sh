@@ -22,7 +22,7 @@ releases=${DEVBOX_RELEASES_URL:-https://github.com/$REPOSITORY/releases}
 dir=${DEVBOX_INSTALL_DIR:-/usr/local/bin}
 lib=${DEVBOX_LIB_DIR:-/usr/local/lib/devbox}
 
-[ "$(uname -s)" = Linux ] || die "devbox runs on a Linux server (this is $(uname -s)). On your own computer you only need the SSH client: your server's \`devbox connect\` prints the command."
+[ "$(uname -s)" = Linux ] || die "devbox runs on a Linux server (this is $(uname -s)). On your own computer you only need the SSH client: on your server, \`devbox pair\` gives you the block to paste."
 case $(uname -m) in
   x86_64 | amd64) arch=amd64 ;;
   aarch64 | arm64) arch=arm64 ;;
@@ -73,6 +73,9 @@ release=$lib/releases/$version
 rm -rf "$release.new"
 mkdir -p "$release.new"
 for program in devbox devbox-gateway; do cp "$tmp/$program-linux-$arch" "$release.new/$program"; done
+# The release's checksums stay beside its programs: `devbox up` checks the devbox it sends into
+# the VM against them.
+cp "$tmp/SHA256SUMS" "$release.new/SHA256SUMS"
 rm -rf "$release"
 mv "$release.new" "$release"
 ln -sfn "releases/$version" "$lib/.current.new"
@@ -80,4 +83,4 @@ mv -T "$lib/.current.new" "$lib/current" 2>/dev/null || { rm -f "$lib/.current.n
 ln -sfn "$lib/current/devbox" "$dir/.devbox.new"
 mv -f "$dir/.devbox.new" "$dir/devbox"
 say "Installed $release ($("$dir/devbox" --version 2>/dev/null || echo "$version")); $dir/devbox runs it."
-say "Next: \`sudo devbox up --domain <your domain>\`."
+say "Next: run \`devbox up\`. It asks for what it needs and sets everything up."

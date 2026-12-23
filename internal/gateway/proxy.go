@@ -16,8 +16,6 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
-
-	"github.com/prabhask5/devbox/internal/httpx"
 )
 
 // newForwarder returns a reverse proxy to one of the VM's services. The target is read from
@@ -62,9 +60,16 @@ func (g *Gateway) newForwarder(transport http.RoundTripper, target func(*setting
 
 // editorScript is what the gateway adds to each of code-server's pages: when the VM starts going
 // to sleep, the page turns into the gateway's, which says so and wakes the VM only on a click or
-// a key in it (4AF of QA pass 4: VS Code stayed on screen over a sleeping VM). The address is
-// the gateway's own, which code-server's policy allows as 'self'.
-const editorScript = `<script src="` + editorScriptPath + `" defer></script>`
+// a key in it, so that the editor never stays on screen over a sleeping VM. The address is the
+// gateway's own, which code-server's policy allows as 'self'.
+//
+// Before it, the boot page's background ([bootBackground]) for the document: the editor draws
+// nothing until its scripts ran, and a white page between the dark boot page and the editor is a
+// flash. The editor paints over it with its own theme, light or dark.
+const editorScript = `<style>html{background:` + bootBackground + `}</style><script src="` + editorScriptPath + `" defer></script>`
+
+// bootBackground is the boot page's background, `bg` in web/gateway-ui/tokens.json.
+const bootBackground = "#0b0d10"
 
 // pageMax is the largest page the gateway reads to add its script; a larger one goes untouched.
 const pageMax = 4 << 20
@@ -125,7 +130,7 @@ func isPage(r *http.Request) bool {
 	return r.Method == http.MethodGet && strings.Contains(r.Header.Get("Accept"), "text/html")
 }
 
-// countsAsActivity reports whether a proxied request shows the owner is using the devbox.
+// countsAsActivity reports whether a proxied request shows the user is using the devbox.
 // Health checks do not, nor does what a browser asks for by itself, whatever its path: a service
 // worker and its update checks (code-server's is /_static/out/browser/serviceWorker.js, which a
 // browser fetches again whenever any page of the address is opened, the awake page included),
@@ -148,29 +153,6 @@ func byItself(r *http.Request) bool {
 		return r.Header.Get("Sec-Fetch-User") != "?1"
 	}
 	return false
-}
-
-// inFront reports whether a page load comes from a person: one the browser marks as begun by
-// its user (typed, clicked, reloaded by hand), or one without the browser's fetch metadata at all
-// (an older browser, a tool). A browser restoring its tabs, or a phone reloading a tab in the
-// background, sends neither.
-func inFront(r *http.Request) bool {
-	return r.Header.Get("Sec-Fetch-User") == "?1" || r.Header.Get("Sec-Fetch-Mode") == ""
-}
-
-// fetchedHow is what a browser said of how a page load began, for the history: which of its
-// Sec-Fetch headers made it a person's (4AF of QA pass 4 could not tell).
-func fetchedHow(r *http.Request) string {
-	var parts []string
-	for _, name := range []string{"Sec-Fetch-User", "Sec-Fetch-Mode", "Sec-Fetch-Dest", "Sec-Fetch-Site"} {
-		if value := r.Header.Get(name); value != "" {
-			parts = append(parts, name+": "+pathShown(value))
-		}
-	}
-	if len(parts) == 0 {
-		return "no Sec-Fetch headers"
-	}
-	return strings.Join(parts, ", ")
 }
 
 func (g *Gateway) serveHTTP(w http.ResponseWriter, r *http.Request) {
@@ -204,19 +186,12 @@ func (g *Gateway) serveHTTP(w http.ResponseWriter, r *http.Request) {
 	if isPage(r) && (!ready || v.phase == PhaseWaking && !g.skips(r, v.wakeID)) {
 		// A wake already under way is shown to anyone, live: the password starts a wake, and
 		// the boot screen follows one that runs without it.
-		data := bootData{NeedsAuth: !authed}
-		switch {
-		case authed && (v.phase == PhaseStopping || v.phase == PhaseMaintaining):
-			// Going to sleep: a page load never queues a wake behind it (4AF of QA pass 4: an
-			// editor tab left open woke the VM 40 s after the owner put it to sleep). The page
-			// shows the sleep, and a click or a key in it wakes the VM.
-			data.AskWake = true
-		case authed && v.phase != PhaseWaking && !inFront(r):
-			// Nobody may be looking: a restored tab, a reload in the background.
-			data.AskWake = true
-		case authed:
-			g.RequestWake("page load "+httpx.RequestHost(r), "the editor ("+httpx.RequestHost(r)+", "+fetchedHow(r)+")")
-		}
+		// No page load wakes the VM, as `ssh devbox` waits for Enter. Chrome marks a load its
+		// user began and WebKit, every browser on iOS, never does, so a rule that trusted the
+		// mark would wake the VM by itself on one device and show the button on another. The
+		// page's button, or a key on it, is the editor's only way to wake; a wake already under
+		// way shows its progress to every load.
+		data := bootData{NeedsAuth: !authed, AskWake: authed && v.phase != PhaseWaking}
 		g.serveBoot(w, r, data, http.StatusOK)
 		return
 	}
@@ -330,7 +305,7 @@ func publicOfCodeServer(path string) bool {
 }
 
 // codeAnswer watches code-server's answer to a request without the wake cookie: one it answers
-// as to its own session (not a redirect to its login page, not 401, not an error) is the owner's
+// as to its own session (not a redirect to its login page, not 401, not an error) is the user's
 // use of the editor.
 type codeAnswer struct {
 	http.ResponseWriter

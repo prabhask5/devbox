@@ -103,10 +103,10 @@ func TestAFullPoolIsAProblemWhileTheVMSleepsAndNeverWakesIt(t *testing.T) {
 		t.Errorf("pool: %+v", pool)
 	}
 	if health := h.health(); health.VM != gateway.VMStopped {
-		t.Errorf("the VM: %s", health.VM)
+		t.Errorf("the devbox: %s", health.VM)
 	}
 	if changes := h.incus.StateChanges(); len(changes) != 0 || len(h.vm.Commands()) != 0 {
-		t.Errorf("the VM was touched: %v %v", changes, h.vm.Commands())
+		t.Errorf("the devbox was touched: %v %v", changes, h.vm.Commands())
 	}
 }
 
@@ -127,12 +127,12 @@ func TestASleepThatWouldNotFitIsNotTried(t *testing.T) {
 		t.Errorf("a sleep asked for: HTTP %d %s", resp.code, resp.body)
 	}
 	if h.asleep() {
-		t.Error("the VM was stopped")
+		t.Error("the devbox was stopped")
 	}
 
 	// Exactly the memory fits.
 	h.incus.SetPool("default", "zfs", "", 100*gib, 92*gib)
-	eventually(t, "the VM to sleep once its memory fits", h.asleep)
+	eventually(t, "the devbox to sleep once its memory fits", h.asleep)
 	if got := kinds(h.incus.StateChanges()); !reflect.DeepEqual(got, []string{"stop stateful=true"}) {
 		t.Errorf("state changes: %v", got)
 	}
@@ -164,7 +164,7 @@ func TestAShutdownNeedsNoRoom(t *testing.T) {
 	h.incus.SetPool("default", "zfs", "", 100*gib, 95*gib)
 	h.problems("only the day of building is missing", "storage pool is nearly full: default has 5.0 GiB free of 100.0 GiB")
 	h.clock.Advance(16 * time.Minute)
-	eventually(t, "the VM to be shut down", h.asleep)
+	eventually(t, "the devbox to be shut down", h.asleep)
 }
 
 func TestAPoolIncusCannotMeasureIsUnknownAndNotAProblem(t *testing.T) {
@@ -180,7 +180,7 @@ func TestAPoolIncusCannotMeasureIsUnknownAndNotAProblem(t *testing.T) {
 	h.problems("unknown")
 	// What is not known keeps nothing awake.
 	h.clock.Advance(16 * time.Minute)
-	eventually(t, "the VM to sleep", h.asleep)
+	eventually(t, "the devbox to sleep", h.asleep)
 }
 
 // btrfs as it was measured (ARCHITECTURE.md § Outside programs): no metadata left and nothing
@@ -236,7 +236,7 @@ func TestANearlyFullPoolAsksTheRunningVMToPruneItsCachesOnce(t *testing.T) {
 		}
 		return n
 	}
-	eventually(t, "the VM asked to prune", func() bool { return tightened() == 1 })
+	eventually(t, "the devbox asked to prune", func() bool { return tightened() == 1 })
 	h.incus.SetPool("default", "zfs", "", 100*gib, 86*gib)
 	h.pool("measured again", func(p gateway.Pool) bool { return p.FreeBytes == int(14*gib) })
 	never(t, "a second ask within six hours", func() bool { return tightened() > 1 })

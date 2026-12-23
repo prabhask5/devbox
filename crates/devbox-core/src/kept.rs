@@ -21,6 +21,9 @@ pub const FILE: &str = "changes.jsonl";
 /// What an update of devbox changes: [`Change::what`] of the change an update records.
 pub const RELEASE: &str = "devbox's release";
 
+/// The before of the first release a host gets.
+const NOT_INSTALLED: &str = "not installed";
+
 /// The file on the host.
 #[must_use]
 pub fn file(paths: &crate::setup::Paths) -> PathBuf {
@@ -43,7 +46,13 @@ pub fn keep(system: &dyn System, file: &Path, changes: &[Change]) -> std::io::Re
     let time = crate::time::rfc3339(secs);
     let mut lines = String::new();
     for change in changes {
-        let kept = Kept { time: time.clone(), change: change.clone() };
+        let mut change = change.clone();
+        // Every entry names what made it: a change kept outside a `Record` gets the command
+        // that runs.
+        if change.by.trim().is_empty() {
+            change.by = crate::talk::running_by().unwrap_or_else(|| "devbox".to_owned());
+        }
+        let kept = Kept { time: time.clone(), change };
         if let Ok(line) = serde_json::to_string(&kept) {
             lines.push_str(&line);
             lines.push('\n');
@@ -86,7 +95,12 @@ pub fn updates(kept: &[Kept]) -> Vec<Update> {
         .filter_map(|kept| {
             Some(Update {
                 time: kept.time.clone(),
-                from: kept.change.before.clone().unwrap_or_default(),
+                from: kept
+                    .change
+                    .before
+                    .clone()
+                    .filter(|from| from != NOT_INSTALLED)
+                    .unwrap_or_default(),
                 to: kept.change.after.clone()?,
                 by: kept.change.by.clone(),
             })
@@ -97,9 +111,12 @@ pub fn updates(kept: &[Kept]) -> Vec<Update> {
 /// The change an update from `from` to `to` records.
 #[must_use]
 pub fn update(from: Option<&str>, to: &str, why: &str, program: &str) -> Change {
-    let change = Change::new(crate::talk::Place::Server, RELEASE, why).after(to);
-    match from.filter(|from| !from.is_empty()) {
-        Some(from) => change.before(from).undo(format!("`{program} update --release {from}`")),
+    let from = from.filter(|from| !from.is_empty());
+    let change = Change::new(crate::talk::Place::Server, RELEASE, why)
+        .before(from.unwrap_or(NOT_INSTALLED))
+        .after(to);
+    match from {
+        Some(from) => change.undo(format!("`{program} update --release {from}`")),
         None => change,
     }
 }
@@ -110,27 +127,36 @@ pub fn notes(tag: &str) -> String {
     format!("https://github.com/{}/releases/tag/{tag}", crate::setup::update::REPOSITORY)
 }
 
-/// The changes in `kept` as `devbox log` shows them: when (in `zone`, with its name; the file keeps
-/// UTC), who and what, then before → after and why. `word`, when given, keeps only those that say
-/// it (case ignored). `now` is Unix seconds, for "today" and "yesterday".
+/// The changes in `kept` as `devbox log` shows them, newest first, as `moi log` does: when (in
+/// `zone`, with its name; the file keeps UTC), who and what, then before → after and why. An
+/// entry kept without who made it says so rather than nothing. `word`, when given, keeps only
+/// those that say it (case ignored). `now` is Unix seconds, for "today" and "yesterday".
 #[must_use]
 pub fn render(kept: &[Kept], word: Option<&str>, zone: &crate::zone::Zone, now: i64) -> String {
     let word = word.map(str::to_lowercase);
     let mut out = String::new();
-    for kept in kept {
+    for kept in kept.iter().rev() {
         let change = &kept.change;
+        let by = if change.by.trim().is_empty() {
+            "a command it did not name"
+        } else {
+            change.by.as_str()
+        };
         if word.as_ref().is_some_and(|word| !change.line().to_lowercase().contains(word.as_str())) {
             continue;
         }
-        // An update says so in its own words, with where its notes are (G of QA pass 3).
+        // An update says so in its own words, with where its notes are.
         if let Some(to) = change.after.as_deref().filter(|_| change.what == RELEASE) {
-            let from =
-                change.before.as_deref().map_or_else(String::new, |from| format!(" from {from}"));
+            let from = change
+                .before
+                .as_deref()
+                .filter(|from| *from != NOT_INSTALLED)
+                .map_or_else(String::new, |from| format!(" from {from}"));
             let _ = write!(
                 out,
                 "{} devbox updated{from} to {to}, by {} ({})\n  what is new: {}\n  because {}\n",
                 zone.localize(&kept.time, now),
-                change.by,
+                by,
                 change.place.title(),
                 notes(to),
                 change.why
@@ -140,7 +166,7 @@ pub fn render(kept: &[Kept], word: Option<&str>, zone: &crate::zone::Zone, now: 
                 out,
                 "{} {} changed {} ({})\n  {}\n  because {}\n",
                 zone.localize(&kept.time, now),
-                change.by,
+                by,
                 change.what,
                 change.place.title(),
                 change.transition(),

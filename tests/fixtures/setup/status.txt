@@ -1,13 +1,13 @@
 devbox — example.com
 
-  VM          devbox: running, 10.77.0.10
+  Devbox's VM devbox: running, 10.77.0.10
   Storage     40.0 GiB used of 100.0 GiB, 60.0 GiB free (pool default, zfs)
   Gateway     version 3f9c2d1
-  Release     v2.0.0
+  Release     v1.1.0
   Health      ok
   Editor      https://code.example.com
   SSH         devbox.example.com (14 failed logins, 2 addresses banned in 24 h, none of them ever yours; 1 banned now)
   Routing     /etc/dokploy/traefik/dynamic/devbox.yml
-  Sleeps      after 5m idle (stateful)
-  Awake       running: claude on pts/3, node vite; it sleeps 15 min after that stops
+  Sleeps      after 5m idle (its memory is saved)
+  Awake       running: claude on pts/3, node vite; it sleeps 15m after that stops
   Last sleep  11:26 UTC (idle)

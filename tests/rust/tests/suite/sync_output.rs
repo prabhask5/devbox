@@ -83,7 +83,7 @@ fn the_places_come_from_the_environment() {
     s.set_env("XDG_STATE_HOME", &elsewhere.join("state").to_string_lossy());
     let (code, out, _) = s.devbox(&["sync"]);
     assert_eq!(code, ExitCode::SUCCESS);
-    assert_eq!(s.scrub(&out), "Syncing 0 repos in <sandbox>/home/elsewhere/src\n");
+    assert_eq!(s.scrub(&out), "Syncing 0 repositories in <sandbox>/home/elsewhere/src\n");
     assert!(elsewhere.join("src").is_dir(), "the code directory is created");
     assert!(elsewhere.join("state/devbox/sync.log").is_file());
 

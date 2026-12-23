@@ -11,7 +11,7 @@ usage: mac <command>
   look <file.png>          a screenshot of it
   get <path> [to]          bring a file or directory of the copy back
   clean                    delete the simulator and this repository's copy with all it built
-  bridge                   print the program the owner runs on the Mac to connect it
+  bridge                   print the program the user runs on the Mac to connect it
 TEXT
 }
 state=$HOME/.local/state/devbox/mac
@@ -23,7 +23,7 @@ on_mac() { ssh -F /dev/null -i "$key" -p "$port" -l "$(cat "$state/user")" -o Id
 connected() {
   [ -s "$state/user" ] && on_mac 127.0.0.1 true 2>/dev/null </dev/null && return
   cat >&2 <<'TEXT'
-no Mac is connected. The owner connects one that has `ssh devbox`, in a terminal there:
+no Mac is connected. The user connects one that has `ssh devbox`, in a terminal there:
   bash <(ssh devbox mac bridge)
 TEXT
   exit 3

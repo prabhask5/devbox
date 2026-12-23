@@ -87,7 +87,7 @@ fn durations_and_time_left_read_like_people_say_them() {
     assert_eq!(ui::duration(Duration::from_mins(123)), "2h 03m");
     assert_eq!(ui::remaining(Duration::from_secs(4)), "a few seconds left");
     assert_eq!(ui::remaining(Duration::from_secs(22)), "about 25s left");
-    assert_eq!(ui::remaining(Duration::from_secs(150)), "about 3 min left");
+    assert_eq!(ui::remaining(Duration::from_secs(150)), "about 3m left");
 }
 
 #[test]
@@ -110,7 +110,7 @@ fn a_count_gives_a_bar_and_the_time_left_at_the_rate_so_far() {
 #[test]
 fn an_expected_duration_that_ran_out_says_so_instead_of_a_full_bar() {
     let status = Status {
-        title: "Provision the VM".to_owned(),
+        title: "Provision the devbox".to_owned(),
         explain: Some("Installing Rex".to_owned()),
         expect: Some(Duration::from_mins(1)),
         step: Some((5, 13)),
@@ -118,7 +118,7 @@ fn an_expected_duration_that_ran_out_says_so_instead_of_a_full_bar() {
     };
     let early = strip(&ui::status_lines(LIVE, &status, Duration::from_secs(15))[0]);
     assert!(
-        early.contains("[5/13] Provision the VM") && early.contains("about 45s left"),
+        early.contains("[5/13] Provision the devbox") && early.contains("about 45s left"),
         "{early}"
     );
     let late = ui::status_lines(LIVE, &status, Duration::from_secs(90));
@@ -130,15 +130,15 @@ fn an_expected_duration_that_ran_out_says_so_instead_of_a_full_bar() {
 fn a_task_draws_on_the_live_terminal_and_ends_with_a_permanent_line() {
     let screen = Screen::default();
     let ui = Ui::manual(LIVE, Box::new(screen.clone()));
-    let task = ui.task("Creating the VM").explain("Incus is downloading the image");
+    let task = ui.task("Creating the devbox").explain("Incus is downloading the image");
     task.say("image 40 %");
     ui.redraw();
     let drawn = strip(&screen.text());
-    assert!(drawn.contains("Creating the VM") && drawn.contains("image 40 %"), "{drawn}");
+    assert!(drawn.contains("Creating the devbox") && drawn.contains("image 40 %"), "{drawn}");
     task.done(None);
     let text = strip(&screen.text());
     let last = text.rsplit('\r').next().unwrap();
-    assert!(last.contains("✓ Creating the VM"), "{text:?}");
+    assert!(last.contains("✓ Creating the devbox"), "{text:?}");
     assert!(last.ends_with('\n'), "the region is gone after the last line: {text:?}");
 }
 
@@ -508,8 +508,8 @@ fn without_an_answer_from_the_terminal_the_style_s_width_is_used() {
 
 /// With stdout on a pipe (`devbox status | less`) and the region on the terminal, what reads the
 /// pipe prints on that terminal whenever it likes: the region is cleared before stdout gets a byte
-/// and is not drawn again, so no spinner runs into what is printed. Seen on a real server, where
-/// `status | cat` showed the spinner's leftovers in the middle of the report.
+/// and is not drawn again, so no spinner runs into what is printed: `status | cat` never shows
+/// the spinner's leftovers in the middle of the report.
 #[test]
 fn with_stdout_on_a_pipe_the_region_is_gone_before_stdout_gets_a_byte_and_stays_gone() {
     let style = Style { stdout_piped: true, ..LIVE };

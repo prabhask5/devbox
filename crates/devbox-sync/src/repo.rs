@@ -12,9 +12,9 @@ use crate::{RepoResult, SyncStatus};
 use devbox_core::time::rfc3339;
 
 /// What a sync says of a repository GitHub no longer has: which case it is, as far as GitHub says,
-/// and that `devbox sync` at a terminal offers to archive the copy (it begins the same way since
-/// the first release, and monitors and the CLI's question match its beginning).
-pub const GONE: &str = "not on GitHub any more: deleted, or moved where this key cannot see it (GitHub's list of your repositories does not name it). The copy here is the only one: left as it is, and `devbox sync` at a terminal offers to archive it";
+/// and what becomes of the copy (its beginning never changes: monitors
+/// match it).
+pub const GONE: &str = "not on GitHub any more: deleted, or moved where this key cannot see it (GitHub's list of your repositories does not name it). The copy here is the only one: a sync of everything moves it, whole, to ~/archive, and `devbox undo` puts it back";
 
 /// How long a safety ref to a stash is kept.
 const BACKUP_SECONDS: i64 = 30 * 86400;
@@ -330,7 +330,7 @@ fn finished_worktree(git: Git, name: &str, current: &Branch) -> Option<RepoResul
 }
 
 /// A main checkout whose branch GitHub deleted: when its work is merged and nothing in it is only
-/// here, it goes back to the default branch (the branch stays, so it can be switched back to);
+/// here, it goes back to the default branch (the branch stays for the cleanup, which deletes it with an undo);
 /// otherwise it is left as it is.
 fn gone_branch(git: Git, name: &str, current: &Branch) -> RepoResult {
     let branch = &current.name;
@@ -361,7 +361,7 @@ fn gone_branch(git: Git, name: &str, current: &Branch) -> RepoResult {
         name,
         SyncStatus::Updated,
         format!(
-            "the branch {branch} is {why} and gone from GitHub: switched to {default}{pulled}. `git -C {} switch {branch}` goes back; the branch stays",
+            "the branch {branch} is {why} and gone from GitHub: switched to {default}{pulled}. `git -C {} switch {branch}` goes back while the branch is here: the cleanup after a sync of everything deletes it, and its `devbox undo` brings it back",
             git.dir.display()
         ),
     )
@@ -483,7 +483,7 @@ fn default_branch(git: Git) -> Option<String> {
 
 /// Whether a fetch failed because the remote repository does not exist: GitHub says "ERROR:
 /// Repository not found." over SSH and "repository '…' not found" over HTTPS, for one that was
-/// deleted and for one the key cannot see alike. The local copy is the owner's work either way,
+/// deleted and for one the key cannot see alike. The local copy is the user's work either way,
 /// so it is not a sync failure: nothing is touched and nothing alerts.
 pub(crate) fn gone(error: &str) -> bool {
     let error = error.to_ascii_lowercase();

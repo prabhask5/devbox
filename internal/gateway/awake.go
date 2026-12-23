@@ -95,7 +95,7 @@ func (g *Gateway) serveAwake(w http.ResponseWriter, r *http.Request, s *settings
 		// Not the request's context: a phone put away does not leave a program half stopped.
 		ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), awakeStopTimeout)
 		defer cancel()
-		g.log.Info("awake: the owner asked", "command", command)
+		g.log.Info("awake: asked for", "command", command)
 		if err := g.runInVM(ctx, vmAwake+command, nil); err != nil {
 			g.log.Warn("awake: it did not work", "command", command, "error", err)
 			answer(http.StatusBadGateway, g.awakeNow(r.Context(), s, "That did not work: "+err.Error()))
@@ -133,7 +133,7 @@ func (g *Gateway) awakeNow(ctx context.Context, s *settings, problem string) str
 	}
 	report, err := g.askVM(ctx)
 	if err != nil {
-		b.WriteString(`<p class="error">The VM does not say what runs, so it stays awake: ` + html.EscapeString(err.Error()) + `</p>` + awakeAgain)
+		b.WriteString(`<p class="error">The devbox does not say what runs, so it stays awake: ` + html.EscapeString(err.Error()) + `</p>` + awakeAgain)
 		b.WriteString(g.awakeWhy())
 		return awakeFrame("devbox is awake", b.String())
 	}
@@ -210,7 +210,7 @@ func awakeNotUp(vm VMState, phase Phase, lastStop *LastStop, now time.Time) stri
 	case vm == VMStopped:
 		return `<p>devbox is asleep.</p>`
 	}
-	return `<p class="error">The VM is not running as it should.</p>` + awakeAgain
+	return `<p class="error">The devbox is not running as it should.</p>` + awakeAgain
 }
 
 // sleepsIn says when an idle VM sleeps.

@@ -7,7 +7,7 @@
       "node vite"
     ],
     "sleepsAt": null,
-    "text": "running: claude on pts/3, node vite; it sleeps 15 min after that stops"
+    "text": "running: claude on pts/3, node vite; it sleeps 15m after that stops"
   },
   "domain": "example.com",
   "dotfiles": null,
@@ -57,7 +57,7 @@
     "totalBytes": 107374182400,
     "usedBytes": 42949672960
   },
-  "release": "v2.0.0",
+  "release": "v1.1.0",
   "routing": {
     "file": "/etc/dokploy/traefik/dynamic/devbox.yml",
     "provider": "traefik-file"

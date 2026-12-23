@@ -15,7 +15,7 @@ Marketing site and blog
 - Scripts: `build` (vite build), `dev` (vite dev), `test` (vitest run)
 - Dependencies: @sveltejs/kit, svelte
 - CI: GitHub Actions (ci.yml)
-- Agent instructions in repo: CLAUDE.md
+- Agent instructions in the repository: CLAUDE.md
 
 ## Layout
 

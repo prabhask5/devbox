@@ -432,7 +432,7 @@ fn an_agent_that_cannot_be_upgraded_stays_and_is_said_once_a_day() {
     assert_eq!(pushed.lock().unwrap().len(), 1, "once a day");
 }
 
-/// `upgrade-agent.sh` itself, against an npm that stops partway as it did on the owner's VM:
+/// `upgrade-agent.sh` itself, against an npm that stops partway:
 /// the old version stays and runs, and npm's staging directories are gone; then one that works
 /// takes its place.
 #[test]
@@ -526,9 +526,9 @@ fn nothing_newer_means_nothing_is_restarted() {
     assert!(!system.ran().iter().any(|c| c.program == "rex"));
 }
 
-/// Seen in QA pass 3: a run cut off after the new code-server was installed and before it was
-/// started again left the old one running, and every run after it saw no change and restarted
-/// nothing. What runs is the version last started onto, so the next run starts it.
+/// A run cut off after the new code-server is installed and before it is started again leaves
+/// the old one running, and a run that compared installed versions would see no change and
+/// restart nothing. What runs is the version last started onto, so the next run starts it.
 #[test]
 fn a_version_installed_but_never_started_is_started_by_the_next_run() {
     let (system, state) = machine(installed("1.0.1", "4.105.0"));
@@ -546,9 +546,9 @@ fn a_version_installed_but_never_started_is_started_by_the_next_run() {
     // the next run has nothing to start
     assert_eq!(maintain(&system, &["--force"]).0, ExitCode::SUCCESS);
     assert_eq!(state.lock().unwrap().root_calls, ["upgrade", "code-server-restart", "upgrade"]);
-    // A VM from before the record (4V of QA pass 4): what answers runs what is installed, as
-    // far as anything tells. It is recorded, and nothing is restarted: the first run with the
-    // record restarted both, and ended every terminal, for nothing.
+    // A VM without the record: what answers runs what is installed, as far as anything tells.
+    // It is recorded, and nothing is restarted: restarting both would end every terminal, for
+    // nothing.
     let (system, state) = machine(installed("1.0.1", "4.105.0"));
     devbox_core::system::System::remove_file(&system, std::path::Path::new(&record)).unwrap();
     assert_eq!(maintain(&system, &[]).0, ExitCode::SUCCESS);
@@ -684,9 +684,9 @@ fn a_metrics_agent_that_cannot_be_downloaded_is_said_and_tried_again_next_time()
     assert_eq!(report["versions"]["beszel-agent"]["after"], devbox_core::metrics::VERSION);
 }
 
-/// HH of QA pass 3: maintain said "packages upgraded" and nothing of which, left Claude Code out,
-/// and kept nothing in the log. Now it names each package from → to, says the agents that update
-/// themselves with their version, checks the caches, and keeps each upgrade as a change.
+/// "packages upgraded" alone says nothing of which. maintain names each package from → to, says
+/// the agents that update themselves with their version, Claude Code among them, checks the
+/// caches, and keeps each upgrade as a change.
 #[test]
 fn what_maintain_upgrades_is_named_from_and_to_and_kept_and_claude_is_said() {
     let mut vm = installed("1.0.1", "4.104.1");
@@ -711,7 +711,7 @@ fn what_maintain_upgrades_is_named_from_and_to_and_kept_and_claude_is_said() {
     );
     assert!(change["undo"].as_str().is_some_and(|undo| !undo.is_empty()));
 
-    // GG: not due says when it last ran and when it runs next, in local time, and the command.
+    // Not due says when it last ran and when it runs next, in local time, and the command.
     let (mut out, mut err) = (Vec::new(), Vec::new());
     let _ = devbox_cli::run_on(&system, ["devbox", "maintain"], &mut out, &mut err);
     assert_eq!(
@@ -720,7 +720,7 @@ fn what_maintain_upgrades_is_named_from_and_to_and_kept_and_claude_is_said() {
     );
 }
 
-/// 4V of QA pass 4: an upgrade of Rex while a Rex terminal is open and an agent works restarts
+/// An upgrade of Rex while a Rex terminal is open and an agent works restarts
 /// nothing: the restart would end them, the maintenance's own terminal among them. It says
 /// when it restarts, and a later run with no terminal open does it.
 #[test]
@@ -770,7 +770,56 @@ fn an_upgrade_restarts_nothing_while_a_terminal_is_open() {
     let _ = state;
 }
 
-/// 4V and 4Z of QA pass 4: a run that its own restart ends keeps what it did before it: the
+/// A restart of code-server ends the editor's own terminals, not Rex's. With
+/// Rex terminals open and an agent at work in one, code-server restarts; with a terminal of the
+/// editor open, it waits, and says which terminal and what runs in it.
+#[test]
+fn a_code_server_restart_names_the_editors_terminals_not_rexs() {
+    let mut vm = installed("1.0.1", "4.104.1");
+    vm.latest_code_server = "4.105.0".to_owned();
+    let (system, state) = machine(vm);
+    let rex = "0::/user.slice/user-1000.slice/user@1000.service/app.slice/rex.service/terminal-7\n";
+    process(&system, 3001, "bash", rex);
+    process(&system, 3002, "claude", rex);
+    let (code, report) = maintain(&system, &[]);
+    assert_eq!(code, ExitCode::SUCCESS, "{report:#}");
+    let calls = state.lock().unwrap().root_calls.clone();
+    assert!(
+        calls.iter().any(|c| c == "code-server-restart"),
+        "Rex's terminals do not hold it: {calls:?}"
+    );
+
+    // A terminal of the editor, on pts/4 (136 << 8 | 4), with `htop` in front of its shell.
+    let (system, state) = machine({
+        let mut vm = installed("1.0.1", "4.104.1");
+        vm.latest_code_server = "4.105.0".to_owned();
+        vm
+    });
+    let editor = "0::/system.slice/system-code\\x2dserver.slice/code-server@dev.service\n";
+    for (pid, comm, pgrp) in [(4001, "bash", 4001), (4002, "htop", 4002)] {
+        system.put(
+            &format!("/proc/{pid}/stat"),
+            format!("{pid} ({comm}) S 1 {pgrp} 4001 34820 4002 4194560 100 0 0 0 1 2 0 0 20 0 1 0 100 1000 100\n"),
+        );
+        system.put(&format!("/proc/{pid}/cgroup"), editor);
+    }
+    let (code, report) = maintain(&system, &[]);
+    assert_eq!(code, ExitCode::SUCCESS, "{report:#}");
+    let calls = state.lock().unwrap().root_calls.clone();
+    assert!(!calls.iter().any(|c| c == "code-server-restart"), "{calls:?}");
+    let held = report["steps"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|s| s["name"] == "code-server restart")
+        .unwrap();
+    assert_eq!(
+        held["detail"],
+        "4.105.0 is installed and starts at a later maintenance with no terminal open; now 1 terminal of the editor is open, which it would end (htop)"
+    );
+}
+
+/// A run that its own restart ends keeps what it did before it: the
 /// upgrade reaches `devbox log`, and the record of what runs is written as it changes. Here
 /// `rex server stop` ends the run, as it ended the terminal the run was in.
 #[test]
@@ -797,5 +846,184 @@ fn a_run_ended_by_its_restart_keeps_what_it_did() {
         started,
         serde_json::json!({"code-server": "4.105.0", "rex": "1.0.1"}),
         "code-server, restarted first, is recorded; Rex, ended on, is not"
+    );
+}
+
+/// A `~/.claude/settings.json` with devbox's hooks at other timeouts than are wanted (10 and 5,
+/// none at 1800) cannot hold a turn through a sleep. devbox's own entries are matched
+/// whole, never by their command alone, and without a dotfiles checkout too: the maintenance
+/// puts devbox's own hooks right, whole (event, matcher, command, timeout), as a change that is
+/// kept; a second run changes nothing; the user's own hook stays as it is.
+#[test]
+#[allow(clippy::too_many_lines)] // one settings file, from the entries as they were to the change
+fn devboxs_own_hooks_with_other_timeouts_are_put_right_by_the_maintenance() {
+    let (system, _) = machine(installed("1.0.1", "4.104.1"));
+    let hook = |what: &str| format!("'{HOME}/.local/bin/devbox' session hook claude {what}");
+    let entry = |what: &str, timeout: u64| serde_json::json!({"hooks": [{"type": "command", "command": hook(what), "timeout": timeout}]});
+    // Every hook of devbox's is there, the two that hold a turn at 10 s.
+    let settings = serde_json::json!({
+        "model": "opus",
+        "hooks": {
+            "SessionStart": [entry("start", 10)],
+            "SessionEnd": [entry("end", 5)],
+            "UserPromptSubmit": [entry("working", 10), {"hooks": [{"type": "command", "command": "true", "timeout": 3}]}],
+            "PostToolUse": [entry("working", 10)],
+            "Stop": [entry("waiting", 5)],
+            "Notification": [{"matcher": "permission_prompt", "hooks": [{"type": "command", "command": hook("waiting"), "timeout": 5}]}],
+        },
+    });
+    let path = format!("{HOME}/.claude/settings.json");
+    system.put(&path, &(serde_json::to_string_pretty(&settings).unwrap() + "\n"));
+    system.put(
+        &format!("{STATE}/agent-hooks.json"),
+        serde_json::json!({"claude": [hook("start"), hook("end"), hook("working"), hook("waiting")]}).to_string(),
+    );
+
+    let (code, report) = maintain(&system, &["--force"]);
+    assert_eq!(code, ExitCode::SUCCESS, "{report:#}");
+    let now: Value = serde_json::from_str(&system.text(&path).unwrap()).unwrap();
+    let wait = devbox_core::agents::SAVE_WAIT_SECS;
+    assert_eq!(wait, 1800);
+    for event in ["UserPromptSubmit", "PostToolUse"] {
+        let ours: Vec<&Value> = now["hooks"][event]
+            .as_array()
+            .unwrap()
+            .iter()
+            .flat_map(|group| group["hooks"].as_array().unwrap())
+            .filter(|h| h["command"] == hook("working").as_str())
+            .collect();
+        assert_eq!(ours.len(), 1, "{event}: {now:#}");
+        assert_eq!(ours[0]["timeout"], wait, "{event}: {now:#}");
+    }
+    // The matcher is devbox's too, and is put right with it.
+    let notification = &now["hooks"]["Notification"][0];
+    assert_eq!(
+        notification["matcher"], "permission_prompt|idle_prompt|elicitation_dialog",
+        "{now:#}"
+    );
+    // What is not devbox's stays: the user's hook, and the rest of the file.
+    assert_eq!(now["model"], "opus");
+    assert!(
+        now["hooks"]["UserPromptSubmit"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(
+                |group| group["hooks"][0]["command"] == "true" && group["hooks"][0]["timeout"] == 3
+            ),
+        "{now:#}"
+    );
+    assert_eq!(now["hooks"]["SessionStart"], settings["hooks"]["SessionStart"]);
+    // Each one put right is a change, kept, with what it was and an undo.
+    let kept = system.text(&format!("{STATE}/changes.jsonl")).unwrap_or_default();
+    let changes: Vec<Value> = kept
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .filter(|c: &Value| c["what"].as_str().is_some_and(|what| what.contains("hook")))
+        .collect();
+    let said: Vec<(String, String, String)> = changes
+        .iter()
+        .map(|c| {
+            (
+                c["what"].as_str().unwrap().to_owned(),
+                c["before"].as_str().unwrap().to_owned(),
+                c["after"].as_str().unwrap().to_owned(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        said,
+        [
+            (
+                "devbox's UserPromptSubmit hook in ~/.claude/settings.json".to_owned(),
+                "timeout 10 s".to_owned(),
+                "timeout 1800 s".to_owned()
+            ),
+            (
+                "devbox's PostToolUse hook in ~/.claude/settings.json".to_owned(),
+                "timeout 10 s".to_owned(),
+                "timeout 1800 s".to_owned()
+            ),
+            (
+                "devbox's Notification hook in ~/.claude/settings.json".to_owned(),
+                "matcher permission_prompt".to_owned(),
+                "matcher permission_prompt|idle_prompt|elicitation_dialog".to_owned()
+            ),
+        ],
+        "{kept}"
+    );
+    assert!(
+        changes.iter().all(|c| c["undo"].as_str().is_some_and(|undo| undo.starts_with("none: "))),
+        "{kept}"
+    );
+
+    // A second run changes nothing.
+    let (written, lines) = (system.text(&path).unwrap(), kept.lines().count());
+    let (code, _) = maintain(&system, &["--force"]);
+    assert_eq!(code, ExitCode::SUCCESS);
+    assert_eq!(system.text(&path).unwrap(), written);
+    let after = system.text(&format!("{STATE}/changes.jsonl")).unwrap_or_default();
+    assert_eq!(after.lines().filter(|line| line.contains("hook in")).count(), 3, "{after}");
+    let _ = lines;
+}
+
+/// The archive does not grow until someone types `delete` at `devbox archive clean`: the
+/// maintenance lets go of what it held for 14 days, with nobody asked: each a change that
+/// is kept, one line for the run in its report, and what is newer stays.
+#[test]
+fn the_maintenance_removes_what_the_archive_held_for_14_days_and_keeps_what_is_newer() {
+    let (system, _) = machine(installed("1.0.1", "4.104.1"));
+    let old = format!("{HOME}/archive/app-feature-{}.bundle", NOW - 15 * 86_400);
+    let new = format!("{HOME}/archive/app-other-{}.bundle", NOW - 13 * 86_400);
+    system.put(&old, "FAKE bundle\n");
+    system.put(&new, "FAKE bundle\n");
+    system.prints("rm", "");
+
+    let (code, report) = maintain(&system, &["--force"]);
+    assert_eq!(code, ExitCode::SUCCESS, "{report:#}");
+    let removed: Vec<Vec<String>> = system
+        .ran()
+        .into_iter()
+        .filter(|command| {
+            command.program == "rm" && command.args.iter().any(|a| a.contains("/archive/"))
+        })
+        .map(|command| command.args)
+        .collect();
+    assert_eq!(removed, [["-rf".to_owned(), "--".to_owned(), old.clone()]]);
+    let step = report["steps"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|step| step["name"] == "cleanup")
+        .unwrap_or_else(|| panic!("{report:#}"));
+    assert_eq!(
+        step["detail"],
+        "cleaned up: 1 thing the archive held for 14 days; `devbox log clean` lists them",
+        "{report:#}"
+    );
+    let kept = system.text(&format!("{STATE}/changes.jsonl")).unwrap_or_default();
+    assert!(kept.contains(&format!("the archive: {old}")), "{kept}");
+    assert!(
+        kept.contains("devbox's cleanup: the archive keeps what it holds for 2 weeks"),
+        "{kept}"
+    );
+    assert!(!kept.contains("app-other"), "{kept}");
+    // The run's one line is in `devbox log clean` and in `devbox status`.
+    let said = |args: &[&str]| {
+        let (mut out, mut err) = (Vec::new(), Vec::new());
+        let all: Vec<&str> = std::iter::once("devbox").chain(args.iter().copied()).collect();
+        let _ = devbox_cli::run_on(&system, all, &mut out, &mut err);
+        String::from_utf8(out).unwrap() + &String::from_utf8_lossy(&err)
+    };
+    let log = said(&["log", "clean"]);
+    assert!(log.contains("devbox's cleanup: "), "{log}");
+    assert!(log.contains("cleaned up: 1 thing the archive held for 14 days"), "{log}");
+    system.put("/usr/local/sbin/devbox-root", "#!/bin/sh\n");
+    let status = said(&["status"]);
+    assert!(
+        status.contains(
+            ": cleaned up: 1 thing the archive held for 14 days; `devbox log clean` lists them\n"
+        ),
+        "{status}"
     );
 }

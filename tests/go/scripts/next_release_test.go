@@ -8,10 +8,16 @@ import (
 	"testing"
 )
 
-// ARCHITECTURE.md § Automatic updates: after v2.0.0, every merge to main that changes shipped code is released as
-// the next v2.<n>.0; a merge of only tests or docs is not.
+// ARCHITECTURE.md § Automatic updates: after v1.0.0, every merge to main that changes shipped code is released as
+// the next v1.<n>.0; a merge of only tests or docs is not. The major is the workspace's.
 func TestTheNextReleaseIsTheNextNumberWhenShippedCodeChanged(t *testing.T) {
-	root := fixtureRepo(t, "next-release.sh", file{path: "internal/gateway/gateway.go", content: "package gateway\n"}, file{path: "docs/a.md", content: "a\n"})
+	workspace := func(version string) string {
+		return "[workspace]\nmembers = []\n\n[workspace.package]\nversion = \"" + version + "\"\nedition = \"2024\"\n\n[workspace.dependencies]\ndevbox-core = { path = \"crates/devbox-core\", version = \"9.9.9\" }\n"
+	}
+	root := fixtureRepo(t, "next-release.sh",
+		file{path: "internal/gateway/gateway.go", content: "package gateway\n"},
+		file{path: "docs/a.md", content: "a\n"},
+		file{path: "Cargo.toml", content: workspace("1.0.0")})
 	git := func(args ...string) {
 		t.Helper()
 		cmd := exec.Command("git", args...)
@@ -44,16 +50,17 @@ func TestTheNextReleaseIsTheNextNumberWhenShippedCodeChanged(t *testing.T) {
 	}
 	git("commit", "-q", "-m", "first")
 
-	// Before v2.0.0 (and with only v1 tags and pre-releases): none.
+	// Before v1.0.0, with only pre-releases and another major's releases: none.
 	git("tag", "v1.0.0-rc.4")
-	git("tag", "v2.0.0-rc.1")
-	if out, why := next(); out != "" || !strings.Contains(why, "the first, v2.0.0, is tagged by hand") {
-		t.Errorf("before v2.0.0: %q %q", out, why)
+	git("tag", "v2.7.0")
+	git("tag", "v0.9.0")
+	if out, why := next(); out != "" || !strings.Contains(why, "the first, v1.0.0, is tagged by hand") {
+		t.Errorf("before v1.0.0: %q %q", out, why)
 	}
 
-	git("tag", "v2.0.0")
-	if out, why := next(); out != "" || why != "nothing that ships changed since v2.0.0\n" {
-		t.Errorf("at v2.0.0: %q %q", out, why)
+	git("tag", "v1.0.0")
+	if out, why := next(); out != "" || why != "nothing that ships changed since v1.0.0\n" {
+		t.Errorf("at v1.0.0: %q %q", out, why)
 	}
 	change("docs/a.md", "b\n")
 	change("tests/go/x_test.go", "package x\n")
@@ -61,19 +68,37 @@ func TestTheNextReleaseIsTheNextNumberWhenShippedCodeChanged(t *testing.T) {
 		t.Errorf("after docs and tests: %q", out)
 	}
 	change("internal/gateway/gateway.go", "package gateway // changed\n")
-	if out, _ := next(); out != "v2.1.0\n" {
+	if out, _ := next(); out != "v1.1.0\n" {
 		t.Errorf("after the gateway changed: %q", out)
 	}
 
-	// Numbers, not text: v2.10.0 comes after v2.9.0.
-	git("tag", "v2.9.0")
+	// Numbers, not text: v1.10.0 comes after v1.9.0.
+	git("tag", "v1.9.0")
 	change("crates/devbox-cli/src/lib.rs", "// changed\n")
-	if out, _ := next(); out != "v2.10.0\n" {
-		t.Errorf("after v2.9.0: %q", out)
+	if out, _ := next(); out != "v1.10.0\n" {
+		t.Errorf("after v1.9.0: %q", out)
 	}
-	git("tag", "v2.10.0")
+	git("tag", "v1.10.0")
 	change("Cargo.lock", "# changed\n")
-	if out, _ := next(); out != "v2.11.0\n" {
-		t.Errorf("after v2.10.0: %q", out)
+	if out, _ := next(); out != "v1.11.0\n" {
+		t.Errorf("after v1.10.0: %q", out)
+	}
+
+	// A patch made by hand is a release like any: the next automatic one is the next minor.
+	git("tag", "v1.11.2")
+	change("install.sh", "# changed\n")
+	if out, _ := next(); out != "v1.12.0\n" {
+		t.Errorf("after v1.11.2: %q", out)
+	}
+
+	// The next major begins by hand, as the first did, and then counts by itself.
+	change("Cargo.toml", workspace("3.0.0"))
+	if out, why := next(); out != "" || !strings.Contains(why, "the first, v3.0.0, is tagged by hand") {
+		t.Errorf("at the next major: %q %q", out, why)
+	}
+	git("tag", "v3.0.0")
+	change("internal/gateway/gateway.go", "package gateway // changed again\n")
+	if out, _ := next(); out != "v3.1.0\n" {
+		t.Errorf("after v3.0.0: %q", out)
 	}
 }

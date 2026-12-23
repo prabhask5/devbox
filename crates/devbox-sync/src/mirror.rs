@@ -1,6 +1,6 @@
 //! `~/dotfiles` as a mirror of the dotfiles repository's default branch on GitHub.
 //!
-//! The owner changes the dotfiles on GitHub, through pull requests, and devbox reads them live
+//! The user changes the dotfiles on GitHub, through pull requests, and devbox reads them live
 //! from `~/dotfiles`; nothing else is meant to be there. So after a sync the checkout is exactly
 //! the default branch: checked out, at the commit GitHub has, with no other branch, no local
 //! commit and no file git does not have. What was there and is not on GitHub is kept first:
@@ -24,7 +24,7 @@ const KEEP_SECONDS: i64 = 30 * 86400;
 const BACKUP_PREFIX: &str = "refs/devbox-sync/backup-";
 
 /// Where the archives of files are, in the state directory.
-pub const ARCHIVES: &str = "dotfiles-kept";
+pub(crate) const ARCHIVES: &str = "dotfiles-kept";
 
 fn result(name: &str, status: SyncStatus, detail: impl Into<String>) -> RepoResult {
     RepoResult { name: name.to_owned(), status, detail: detail.into() }
@@ -115,6 +115,16 @@ fn unpushed(git: Git, rev: &str) -> u64 {
     git.text(&["rev-list", "--count", rev, "--not", "--remotes"])
         .and_then(|n| n.parse().ok())
         .unwrap_or(0)
+}
+
+/// Whether all of `rev`'s changes are in `remote` already: merging it there changes nothing,
+/// which is what a squash or a rebase merge leaves.
+fn merged_into(git: Git, rev: &str, remote: &str) -> bool {
+    let tree = git.text(&["rev-parse", &format!("{remote}^{{tree}}")]);
+    let merged = git
+        .text(&["merge-tree", "--write-tree", remote, rev])
+        .and_then(|text| text.lines().next().map(str::to_owned));
+    tree.is_some() && tree == merged
 }
 
 /// What is in the checkout that the default branch on GitHub does not have.
@@ -381,9 +391,16 @@ pub(crate) fn dotfiles(
         );
     };
     let busy = in_progress(system, &git_dir);
-    let Some(found) = look(git, busy) else {
+    let Some(mut found) = look(git, busy) else {
         return result(name, SyncStatus::Error, "couldn't read its state; left as it is");
     };
+    // A branch GitHub squash- or rebase-merged has commits on no remote, but its work is on the
+    // default branch: nothing of it is only here.
+    for (other, commits) in &mut found.others {
+        if *commits > 0 && merged_into(git, &format!("refs/heads/{other}"), &remote) {
+            *commits = 0;
+        }
+    }
     let tracks = git.text(&["rev-parse", "--quiet", "--abbrev-ref", &format!("{default}@{{u}}")]);
     let on_default = found.branch.as_deref() == Some(default.as_str())
         && tracks.as_deref() == Some(format!("origin/{default}").as_str());
@@ -441,7 +458,7 @@ pub(crate) fn dotfiles(
         let _ = system.append(&state_dir.join(KEPT), record.as_bytes(), 0o644);
         said.push(line);
     }
-    // A change like any other, in `devbox log` (4Z of QA pass 4: only a record line said it).
+    // A change like any other, in `devbox log`, beside the record's line.
     let change = reset_change(&found, &default, &kept);
     let _ = devbox_core::kept::keep(system, &state_dir.join(devbox_core::kept::FILE), &[change]);
     result(name, SyncStatus::Updated, said.join("; "))
@@ -490,7 +507,7 @@ fn files_in(git: Git, path: &str) -> u64 {
     u64::try_from(inside.len()).unwrap_or(u64::MAX).max(1)
 }
 
-/// A path as the owner reads it: under `~` when it is in the home.
+/// A path as the user reads it: under `~` when it is in the home.
 fn shown(system: &dyn System, path: &Path) -> String {
     let home = system.env("HOME").filter(|home| !home.is_empty());
     match home.and_then(|home| path.strip_prefix(&home).ok().map(Path::to_owned)) {

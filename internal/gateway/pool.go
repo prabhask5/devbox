@@ -144,10 +144,10 @@ func (g *Gateway) tighten(parent context.Context) {
 	ctx, cancel := context.WithTimeout(parent, 15*time.Minute)
 	defer cancel()
 	if err := g.runInVM(ctx, vmTighten, func([]byte) {}); err != nil {
-		g.log.Warn("pool: the VM could not prune its caches", "err", err)
+		g.log.Warn("pool: the devbox could not prune its caches", "err", err)
 		return
 	}
-	g.log.Info("pool: the VM pruned its caches to half their limits")
+	g.log.Info("pool: the devbox pruned its caches to half their limits")
 }
 
 // roomToSleep measures the pool just before a stop that saves the VM's memory. When the memory
@@ -160,6 +160,7 @@ func (g *Gateway) roomToSleep(ctx context.Context, client *incus.Client, s *sett
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	g.log.Warn("sleep: called off", "why", g.pool.problem())
+	g.decide(DecisionRefused, "the sleep was called off before the save: "+g.pool.problem())
 	g.answerAsk("refused", g.pool.problem())
 	g.phase, g.stopDone, g.sleeping = PhaseIdle, nil, nil
 	g.transitions++

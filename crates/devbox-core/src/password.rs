@@ -1,4 +1,4 @@
-//! Hashes and verifies the owner's passwords with argon2id. Hashes are PHC strings
+//! Hashes and verifies the user's passwords with argon2id. Hashes are PHC strings
 //! (`$argon2id$v=19$m=65536,t=3,p=1$<salt>$<hash>`, unpadded base64), the same format the Go
 //! services write, so either side verifies what the other produced.
 

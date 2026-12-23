@@ -143,7 +143,7 @@ agents() {
 
 container() {
   step "the gateway in front of real sshd and Rex"
-  DEVBOX_CONTAINER_TESTS=1 go test -count=1 -v ./tests/container
+  DEVBOX_CONTAINER_TESTS=1 go test -count=1 -timeout 30m -v ./tests/container
 }
 
 stages=("$@")

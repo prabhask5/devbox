@@ -1,7 +1,7 @@
-//! Developer context behind `devbox context`: a factual, current description of how the owner
+//! Developer context behind `devbox context`: a factual, current description of how the user
 //! works, written for AI agents to read.
 //!
-//! [`run`] gathers the facts (git, GitHub, agent transcripts, shell history, the editor), writes them as markdown into the owner's dotfiles, optionally has the owner's
+//! [`run`] gathers the facts (git, GitHub, agent transcripts, shell history, the editor), writes them as markdown into the user's dotfiles, optionally has the user's
 //! own Claude Code summarize them, and commits the result. Unchanged facts give byte-identical
 //! files, and nothing is written without passing through [`redact::redact`].
 
@@ -27,7 +27,7 @@ const COMMIT_MESSAGE: &str = "context: auto-update";
 /// Where a run works and what it may do.
 #[derive(Clone, Debug)]
 pub struct Options {
-    /// The owner's home directory.
+    /// The user's home directory.
     pub home: PathBuf,
     /// The directory whose subdirectories are the repositories.
     pub code_dir: PathBuf,
@@ -37,7 +37,7 @@ pub struct Options {
     pub dotfiles: PathBuf,
     /// Commit the context directory to the dotfiles repository and push it.
     pub commit: bool,
-    /// Let the owner's Claude Code write `summary.md`.
+    /// Let the user's Claude Code write `summary.md`.
     pub ai: bool,
     /// Return the files instead of writing them.
     pub print: bool,
@@ -92,7 +92,7 @@ pub struct Outcome {
     pub committed: Committed,
     /// The files by their path in the context directory, when printing was asked for.
     pub printed: Option<BTreeMap<String, String>>,
-    /// Things the owner should know that did not stop the run.
+    /// Things the user should know that did not stop the run.
     pub warnings: Vec<String>,
 }
 
@@ -223,63 +223,7 @@ fn commit_to_branch(system: &dyn System, dotfiles: &Path, dir: &Path, branch: &s
     }
 }
 
-/// The files the context writes, by their path in its folder: what an earlier release left in
-/// the dotfiles' checkout, and nothing else, is taken away.
-fn context_file(name: &str) -> bool {
-    matches!(name, "README.md" | "me.md" | "activity.md" | "summary.md")
-        || name.strip_prefix("projects/").is_some_and(|rest| {
-            !rest.contains('/') && Path::new(rest).extension().is_some_and(|e| e == "md")
-        })
-}
-
-/// While the context has a branch of its own, an earlier release wrote it into the dotfiles'
-/// checkout too, where it showed as files that are not committed. What it wrote goes: only the
-/// files the context writes; untracked ones are removed, and tracked ones of the context's own
-/// history that it wrote over are put back as committed.
-fn remove_leftovers(system: &dyn System, dotfiles: &Path, context: &str) -> Vec<String> {
-    let Some(untracked) =
-        git(system, dotfiles, 20, &["ls-files", "--others", "--full-name", "-z", "--", context])
-    else {
-        return Vec::new();
-    };
-    let mut removed = Vec::new();
-    for file in untracked.split('\0').filter(|f| !f.is_empty()) {
-        let Some(name) = file.strip_prefix(&format!("{context}/")) else { continue };
-        if context_file(name) && system.remove_file(&dotfiles.join(file)).is_ok() {
-            removed.push(file.to_owned());
-        }
-    }
-    // A file of the context's history on this branch (its last commit is the context's own) that
-    // an earlier run wrote over: it is put back as committed. A change that is staged is someone's
-    // doing, and stays.
-    let changed = git(system, dotfiles, 20, &["diff", "--name-only", "-z", "--", context])
-        .unwrap_or_default();
-    let staged =
-        git(system, dotfiles, 20, &["diff", "--cached", "--name-only", "-z", "--", context])
-            .unwrap_or_default();
-    for file in changed.split('\0').filter(|f| !f.is_empty()) {
-        let Some(name) = file.strip_prefix(&format!("{context}/")) else { continue };
-        let last = git(system, dotfiles, 20, &["log", "-1", "--format=%s", "--", file]);
-        if context_file(name)
-            && !staged.split('\0').any(|s| s == file)
-            && last.as_deref() == Some(COMMIT_MESSAGE)
-            && git(system, dotfiles, 20, &["checkout", "--quiet", "--", file]).is_some()
-        {
-            removed.push(file.to_owned());
-        }
-    }
-    // Folders it leaves empty go too; one with anything else in it stays.
-    for folder in [format!("{context}/projects"), context.to_owned()] {
-        let path = dotfiles.join(&folder);
-        if system.read_dir(&path).is_ok_and(|names| names.is_empty()) {
-            // `rmdir` takes away an empty folder only.
-            let _ = system.run(&Command::new("rmdir", ["--", &path.to_string_lossy()]));
-        }
-    }
-    removed
-}
-
-/// The owner's Claude Code, headless, on the facts. `None` when it is not installed, fails, or
+/// The user's Claude Code, headless, on the facts. `None` when it is not installed, fails, or
 /// says too little to be a summary.
 fn summarize(system: &dyn System, files: &BTreeMap<String, String>) -> Option<String> {
     let mut input = format!("{}\n\n---\n\n{}", files.get("me.md")?, files.get("activity.md")?);
@@ -297,7 +241,7 @@ fn summarize(system: &dyn System, files: &BTreeMap<String, String>) -> Option<St
 }
 
 /// Commits the context directory, and only it, to the dotfiles repository and pushes — but only
-/// when the commits waiting to be pushed are all the context's own: the owner's unpushed work
+/// when the commits waiting to be pushed are all the context's own: the user's unpushed work
 /// in their dotfiles is theirs to push.
 fn commit(system: &dyn System, dotfiles: &Path, dir: &Path) -> Committed {
     let Ok(inside) = dir.strip_prefix(dotfiles) else { return Committed::NoRepository };
@@ -391,7 +335,7 @@ pub fn run(system: &dyn System, options: &Options) -> Result<Outcome, Error> {
         let path = path.to_owned();
         move |source| Error::Io { path, source }
     };
-    let (manifest, mut warnings) = manifest(system, options)?;
+    let (manifest, warnings) = manifest(system, options)?;
     let name = manifest.context.dir.as_deref().unwrap_or("context");
     let own_branch =
         manifest.context.branch.is_some() && system.exists(&options.dotfiles.join(".git"));
@@ -403,16 +347,6 @@ pub fn run(system: &dyn System, options: &Options) -> Result<Outcome, Error> {
     } else {
         options.home.join(".local/share/devbox/context")
     };
-    if own_branch && !options.print {
-        let removed = remove_leftovers(system, &options.dotfiles, name);
-        if !removed.is_empty() {
-            warnings.push(format!(
-                "took out of ~/dotfiles the context an earlier run wrote there and never committed: {}",
-                removed.join(", ")
-            ));
-        }
-    }
-
     let facts = gather::facts(system, options, &manifest);
     let (rendered, rows) = render::files(&facts);
     let files: BTreeMap<String, String> =

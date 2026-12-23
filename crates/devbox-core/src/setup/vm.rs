@@ -1,5 +1,5 @@
 //! What `up` does inside the VM, through Incus: installing everything (`vm/install.sh` and the
-//! files next to it, which are part of this crate) and applying the owner's dotfiles.
+//! files next to it, which are part of this crate) and applying the user's dotfiles.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
@@ -181,6 +181,7 @@ impl Inside<'_> {
     /// Starts the VM if it is not running and waits until programs can be run in it.
     fn ready(&self, system: &dyn System) -> Result<(), SetupError> {
         let status = self.incus.instance(self.instance)?.map(|instance| instance.status);
+        let mut restored = false;
         match status.as_deref() {
             None => return fail(format!("there is no instance {}", self.instance)),
             Some("Running") => {}
@@ -189,6 +190,7 @@ impl Inside<'_> {
                 // only when the start asks for it, and throws the memory away otherwise.
                 let asleep =
                     self.incus.instance(self.instance)?.is_some_and(|found| found.stateful);
+                restored = asleep;
                 self.incus.change_state(
                     self.instance,
                     "start",
@@ -203,14 +205,35 @@ impl Inside<'_> {
                 // packages of a new VM are there only once cloud-init is done.
                 let done = "if command -v cloud-init >/dev/null; then cloud-init status --wait >/dev/null 2>&1; fi; true";
                 self.root(&["sh", "-c", done], Duration::from_secs(900))?;
+                if restored {
+                    self.set_clock(system)?;
+                }
                 return Ok(());
             }
             system.sleep(Duration::from_secs(2));
         }
         fail(format!(
-            "the VM {} runs, but no program can be run in it: its Incus agent does not answer. A VM made from a cloud image has the agent; for another image, install `incus-agent` in it.",
+            "the devbox's VM {} runs, but no program can be run in it: its Incus agent does not answer. One made from a cloud image has the agent; for another image, install `incus-agent` in it.",
             self.instance
         ))
+    }
+
+    /// Steps the VM's clock to the host's, first of all after a wake from saved memory: the VM
+    /// goes on from the time it went to sleep at until NTP catches up, minutes later, and
+    /// everything it writes meanwhile has the wrong time. A failure is said,
+    /// never passed over.
+    fn set_clock(&self, system: &dyn System) -> Result<(), SetupError> {
+        let now = system.now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_secs();
+        let set = self.root(&["date", "-u", "-s", &format!("@{now}")], Duration::from_secs(30))?;
+        if set.code != 0 {
+            return fail(format!(
+                "the devbox {} woke from its saved memory, but its clock could not be set to the server's (exit code {}): it is behind by as long as it slept until its time service catches up.\n{}",
+                self.instance,
+                set.code,
+                tail(&set)
+            ));
+        }
+        Ok(())
     }
 
     fn find_user(&self, name: &str) -> Result<User, SetupError> {
@@ -222,12 +245,12 @@ impl Inside<'_> {
             (0, [uid, gid, home]) => match (uid.parse(), gid.parse()) {
                 (Ok(uid), Ok(gid)) => Ok(User { ids: (uid, gid), home: (*home).to_owned() }),
                 _ => fail(format!(
-                    "the VM answered something unexpected about the user {name}: {}",
+                    "the devbox answered something unexpected about the user {name}: {}",
                     found.stdout.trim()
                 )),
             },
             _ => fail(format!(
-                "there is no user {name} in the VM {}. Pass the user your work is under with --user, or create it in the VM.",
+                "there is no user {name} in the devbox {}. Pass the user your work is under with --user, or create it in the devbox.",
                 self.instance
             )),
         }
@@ -262,13 +285,24 @@ pub(crate) fn provision(
     let clock = inside.root(&["date", "-u", "-s", &format!("@{now}")], Duration::from_secs(30))?;
     if clock.code != 0 {
         return fail(format!(
-            "setting the VM's clock to the host's failed (exit code {})",
+            "setting the devbox's clock to the server's failed (exit code {})",
             clock.code
         ));
     }
     // The installer runs as root for the user: there must be one.
     inside.find_user(&desired.user)?;
 
+    // Nothing of an earlier provision is ever read: the bundle is emptied before anything is
+    // pushed (a `bin/devbox` an earlier provision pushed would otherwise still be there when
+    // one that pushes none runs the installer, which would install it under the new name).
+    let emptied = inside.root(&["rm", "-rf", BUNDLE], Duration::from_secs(60))?;
+    if emptied.code != 0 {
+        return fail(format!(
+            "what the last install left in the devbox ({BUNDLE}) could not be removed (exit code {}), so nothing was installed:\n{}",
+            emptied.code,
+            tail(&emptied)
+        ));
+    }
     let release = match &provision.release {
         Release::Local(dir) | Release::Host { dir, .. } => {
             let local = match &provision.release {
@@ -279,8 +313,15 @@ pub(crate) fn provision(
             let data = system
                 .read(&path)
                 .map_err(|err| SetupError(format!("{}: {err}", path.display())))?;
+            let sum = crate::sha256::hex(&data);
+            if let Release::Host { tag, .. } = &provision.release {
+                host_release_is(system, dir, tag, &sum)?;
+            }
             inside.root(&["mkdir", "-p", &format!("{BUNDLE}/bin")], Duration::from_secs(30))?;
             inside.push("bin/devbox", &data, 0o755)?;
+            // Which release it is and its checksum, beside it: the installer takes the file only
+            // with this, and checks both.
+            inside.push("bin/devbox.release", format!("{local} {sum}\n").as_bytes(), 0o644)?;
             local
         }
         Release::Tag(tag) | Release::Installed(tag) => tag.clone(),
@@ -316,7 +357,7 @@ pub(crate) fn provision(
         inside.root(&["bash", &format!("{BUNDLE}/install.sh")], Duration::from_secs(2400))?;
     if installed.code != 0 {
         return fail(format!(
-            "installing into the VM failed (exit code {}). The end of what it printed:\n{}\nFix what it complains about and run `devbox up` again; what is installed already is not installed twice.",
+            "installing into the devbox failed (exit code {}). The end of what it printed:\n{}\nFix what it complains about and run `devbox up` again; what is installed already is not installed twice.",
             installed.code,
             tail(&installed)
         ));
@@ -332,6 +373,61 @@ pub(crate) fn provision(
             record["asked"] = json!(asked);
         }
     })
+}
+
+/// The version the devbox in a running VM says it is ("1.4.0" of `devbox 1.4.0`), read from
+/// it; `None` when it cannot be asked or does not say. What a record or a directory's name says
+/// the VM has is not what it runs (one release's devbox can be in the VM under another's
+/// name).
+pub(crate) fn runs(incus: &Incus, instance: &str, user: &str) -> Option<String> {
+    const ASK: &str = r#"h=$(getent passwd "$1" | cut -d: -f6) && exec sudo -u "$1" -H "$h/.local/bin/devbox" --version"#;
+    let exec = Exec {
+        command: ["sh", "-c", ASK, "sh", user].map(str::to_owned).to_vec(),
+        timeout: Some(Duration::from_secs(20)),
+        ..Exec::default()
+    };
+    let ran = incus.exec(instance, &exec).ok().filter(|ran| ran.code == 0)?;
+    said_version(&ran.stdout)
+}
+
+/// "1.4.0" of what `devbox --version` printed, "devbox 1.4.0".
+pub(crate) fn said_version(printed: &str) -> Option<String> {
+    let version = printed.lines().next()?.strip_prefix("devbox ")?.trim();
+    (!version.is_empty() && !version.contains(' ')).then(|| version.to_owned())
+}
+
+/// Whether a devbox that says it is `runs` is the release `tag` ("v1.4.0" and "1.4.0").
+pub(crate) fn is_release(tag: &str, runs: &str) -> bool {
+    tag.strip_prefix('v') == Some(runs)
+}
+
+/// Checks that the host release's devbox, whose SHA-256 is `sum`, is the file of release `tag`:
+/// against the release's `SHA256SUMS`, which `devbox update` and `install.sh` keep beside it.
+/// Without a sum to check it against, nothing is sent.
+fn host_release_is(
+    system: &dyn System,
+    dir: &std::path::Path,
+    tag: &str,
+    sum: &str,
+) -> Result<(), SetupError> {
+    let name = format!("devbox-linux-{}", super::update::arch(system)?);
+    let sums = system.read(&dir.join("SHA256SUMS")).unwrap_or_default();
+    let sums = String::from_utf8_lossy(&sums);
+    let want = sums.lines().find_map(|line| {
+        let (want, file) = line.split_once("  ")?;
+        (file.trim() == name).then(|| want.trim().to_owned())
+    });
+    match want {
+        Some(want) if want == sum => Ok(()),
+        Some(want) => fail(format!(
+            "{} is not the devbox of release {tag}: its SHA256SUMS says {want}, and the file is {sum}. Nothing was sent to the devbox. `devbox update --release {tag}` installs the release again.",
+            dir.join("devbox").display()
+        )),
+        None => fail(format!(
+            "{} could not be checked: release {tag} has no SHA256SUMS beside it that lists {name}. Nothing was sent to the devbox. `devbox update --release {tag}` installs the release again.",
+            dir.join("devbox").display()
+        )),
+    }
 }
 
 /// Records that the VM runs the host's release `tag`, which the gateway brings in at its next
@@ -374,10 +470,11 @@ pub(crate) fn latest_release(system: &dyn System, repo: &str) -> Result<String, 
         .unwrap_or(Value::Null);
     let Some(releases) = answer.as_array() else {
         return fail(format!(
-            "the releases of {repo} could not be read from GitHub. Check the network, name a release with --release, or give a directory of binaries built for the VM with --binaries."
+            "the releases of {repo} could not be read from GitHub. Check the network, name a release with --release, or give a directory of binaries built for the devbox with --binaries."
         ));
     };
-    // GitHub lists the newest first.
+    // GitHub lists them by when each was made, the newest first: the first that is devbox's is
+    // taken, and no number is compared. So v1.0.0, made after v2.37.0, is the newest.
     let tag = releases.iter().find_map(|release| {
         let tag = release["tag_name"].as_str()?;
         let version = tag.strip_prefix('v')?;
@@ -388,7 +485,7 @@ pub(crate) fn latest_release(system: &dyn System, repo: &str) -> Result<String, 
     match tag {
         Some(tag) => Ok(tag),
         None => fail(format!(
-            "{repo} has no release of devbox yet. Name one with --release (a pre-release, say), or give a directory of binaries built for the VM with --binaries."
+            "{repo} has no release of devbox yet. Name one with --release (a pre-release, say), or give a directory of binaries built for the devbox with --binaries."
         )),
     }
 }
@@ -396,9 +493,9 @@ pub(crate) fn latest_release(system: &dyn System, repo: &str) -> Result<String, 
 /// What the script that updates the dotfiles prints when it could not.
 const NOT_UPDATED: &str = "devbox-dotfiles-not-updated";
 
-/// Clones the owner's dotfiles into the VM (a checkout that is there is fast-forwarded when that
+/// Clones the user's dotfiles into the VM (a checkout that is there is fast-forwarded when that
 /// loses nothing, and otherwise left as it is), reads their manifest and applies it. `Some` is
-/// what the owner should know: that what was applied is not the newest.
+/// what the user should know: that what was applied is not the newest.
 pub(crate) fn dotfiles(
     system: &dyn System,
     paths: &Paths,
@@ -411,7 +508,7 @@ pub(crate) fn dotfiles(
     let user = inside.find_user(&desired.user)?;
     // A checkout that is there is made the default branch as on GitHub, as a sync does (`devbox
     // dotfiles pull`, the release just installed in the VM): what is not on GitHub kept first in
-    // a backup ref and an archive. Not `git pull`, which with the owner's `pull.rebase` refuses
+    // a backup ref and an archive. Not `git pull`, which with the user's `pull.rebase` refuses
     // over any uncommitted change, and fails on a gone branch with git's own words.
     let clone = format!(
         "if [ -d dotfiles/.git ]; then \"$HOME/.local/bin/devbox\" dotfiles pull >&2 || echo {NOT_UPDATED}; else git clone --quiet {} dotfiles; fi",
@@ -420,7 +517,7 @@ pub(crate) fn dotfiles(
     let cloned = inside.user(&user, &clone, Duration::from_secs(600))?;
     if cloned.code != 0 {
         return fail(format!(
-            "the dotfiles could not be cloned into the VM:\n{}\nThe VM needs access to the repository: pass --github-token-from gh (or env) so that `gh` in the VM is signed in, or add the VM user's SSH key to GitHub.",
+            "the dotfiles could not be cloned into the devbox:\n{}\nThe devbox needs access to the repository: pass --github-token-from gh (or env) so that `gh` in the devbox is signed in, or add the devbox user's SSH key to GitHub.",
             tail(&cloned)
         ));
     }
@@ -433,7 +530,7 @@ pub(crate) fn dotfiles(
             .filter(|(head, _)| head.starts_with("~/dotfiles "))
             .map_or(said.as_str(), |(_, why)| why);
         format!(
-            "the dotfiles in the VM could not be updated, so what was there is applied: {}",
+            "the dotfiles in the devbox could not be updated, so what was there is applied: {}",
             why.chars().take(600).collect::<String>()
         )
     });
@@ -507,7 +604,7 @@ pub(crate) fn trust(
     let host_key: Vec<&str> = ran.stdout.split_whitespace().take(2).collect();
     if ran.code != 0 || host_key.len() != 2 || !host_key[0].starts_with("ssh-") {
         return fail(format!(
-            "the gateway's SSH key could not be put into the VM, or the VM has no SSH host key to read:\n{}\nIs an SSH server installed in the VM? `devbox up` installs one into a VM it creates; in a VM you brought, install openssh-server and run this again.",
+            "the gateway's SSH key could not be put into the devbox, or the devbox has no SSH host key to read:\n{}\nIs an SSH server installed in the devbox? `devbox up` installs one into the devbox's VM when it creates it; in an instance you brought, install openssh-server and run this again.",
             tail(&ran)
         ));
     }
@@ -532,7 +629,7 @@ pub(crate) fn ntfy(
     let user = inside.find_user(user)?;
     let made = inside.user(&user, "mkdir -p \"$HOME/.config/devbox\"", Duration::from_secs(30))?;
     if made.code != 0 {
-        return fail(format!("~/.config/devbox could not be made in the VM:\n{}", tail(&made)));
+        return fail(format!("~/.config/devbox could not be made in the devbox:\n{}", tail(&made)));
     }
     let path = format!("{}/.config/devbox/ntfy.toml", user.home);
     incus.push_file(instance, &path, content, 0o600, user.ids)?;
@@ -542,7 +639,7 @@ pub(crate) fn ntfy(
 }
 
 /// Sets the VM's time zone to `name`, the host's, so that `date`, sshd's "Last login", its logs
-/// and its own `status` read like the host (4X of QA pass 4), and records it.
+/// and its own `status` read like the host, and records it.
 pub(crate) fn zone(
     system: &dyn System,
     paths: &Paths,
@@ -554,8 +651,61 @@ pub(crate) fn zone(
     inside.ready(system)?;
     let set = inside.root(&["timedatectl", "set-timezone", name], Duration::from_secs(30))?;
     if set.code != 0 {
-        return fail(format!("the VM's time zone could not be set to {name}:\n{}", tail(&set)));
+        return fail(format!("the devbox's time zone could not be set to {name}:\n{}", tail(&set)));
     }
+    remember(system, paths, |record| record["timezone"] = json!(name))
+}
+
+/// Switches the automatic cleanup after closed terminals in the VM: its setting is the file the
+/// installer writes, `~/.config/devbox/cleanup` ("off"; on without it), which every cleanup run
+/// reads. Nothing else is installed; `stamp` is the install's fingerprint with the setting.
+pub(crate) fn cleanup(
+    system: &dyn System,
+    paths: &Paths,
+    incus: &Incus,
+    (instance, user): (&str, &str),
+    (on, stamp): (bool, &str),
+) -> Result<(), SetupError> {
+    let inside = Inside { incus, instance };
+    inside.ready(system)?;
+    let user = inside.find_user(user)?;
+    let script = if on {
+        "rm -f \"$HOME/.config/devbox/cleanup\""
+    } else {
+        "mkdir -p \"$HOME/.config/devbox\" && printf 'off\\n' > \"$HOME/.config/devbox/cleanup\""
+    };
+    let set = inside.user(&user, script, Duration::from_secs(30))?;
+    if set.code != 0 {
+        return fail(format!(
+            "the cleanup setting could not be written in the devbox (exit code {}):\n{}",
+            set.code,
+            tail(&set)
+        ));
+    }
+    // The installer's own settings say the same, so that running it again from the bundle (a
+    // `doctor` fix does) does not put the setting back to what the last install had.
+    let env = format!("{BUNDLE}/env");
+    if let Some(had) = incus.pull_file(instance, &env)? {
+        let mut now = String::new();
+        for line in String::from_utf8_lossy(&had).lines().filter(|l| !l.starts_with("CLEANUP=")) {
+            now.push_str(line);
+            now.push('\n');
+        }
+        if !on {
+            now.push_str("CLEANUP=off\n");
+        }
+        incus.push_file(instance, &env, now.as_bytes(), 0o600, (0, 0))?;
+    }
+    remember(system, paths, |record| record["stamp"] = json!(stamp))
+}
+
+/// Records that the VM's time zone is `name`, read from it: what `up` knows of it while the VM
+/// sleeps.
+pub(crate) fn record_zone(
+    system: &dyn System,
+    paths: &Paths,
+    name: &str,
+) -> Result<(), SetupError> {
     remember(system, paths, |record| record["timezone"] = json!(name))
 }
 
@@ -621,22 +771,22 @@ impl Taken {
 }
 
 /// What has the agent's port in the VM, from the script's line, and the command that asks what
-/// to do about it (never a command for the owner to type in the VM).
+/// to do about it (never a command for the user to type in the VM).
 pub(crate) fn metrics_taken(taken: &str) -> String {
     let port = crate::metrics::PORT;
     let Some(taken) = Taken::parse(taken) else {
-        return format!("port {port} in the VM is taken");
+        return format!("port {port} in the devbox is taken");
     };
     if taken.unit.is_none() {
         return format!(
-            "port {port} in the VM is taken by {}, which no systemd unit started: `devbox doctor --fix` asks whether to stop it",
+            "port {port} in the devbox is taken by {}, which no systemd unit started: `devbox doctor --fix` asks whether to stop it",
             taken.who()
         );
     }
     let timer =
         taken.timer.as_ref().map_or_else(String::new, |timer| format!(", and {timer} updates it"));
     format!(
-        "port {port} in the VM is taken by {}, which devbox did not install{timer}: `devbox doctor --fix` asks whether to stop and disable {}",
+        "port {port} in the devbox is taken by {}, which devbox did not install{timer}: `devbox doctor --fix` asks whether to stop and disable {}",
         taken.who(),
         if taken.timer.is_some() { "them" } else { "it" }
     )
@@ -658,7 +808,7 @@ fn freed_undo(taken: &Taken) -> String {
 
 /// The question `up` puts at a terminal when something else has the agent's port.
 #[must_use]
-pub fn metrics_question(taken: &Taken) -> crate::talk::Question {
+pub(crate) fn metrics_question(taken: &Taken) -> crate::talk::Question {
     let port = crate::metrics::PORT;
     let (now, yes, ask) = match &taken.unit {
         Some(unit) => (
@@ -672,7 +822,7 @@ pub fn metrics_question(taken: &Taken) -> crate::talk::Question {
                 if taken.timer.is_some() { "them" } else { "it" }
             ),
             format!(
-                "devbox stops and disables {} in the VM ({} files stay), then installs its metrics agent on the port.",
+                "devbox stops and disables {} in the devbox ({} files stay), then installs its metrics agent on the port.",
                 taken.units(),
                 if taken.two() { "their" } else { "its" }
             ),
@@ -681,14 +831,14 @@ pub fn metrics_question(taken: &Taken) -> crate::talk::Question {
         None => (
             format!("{} has it, and no systemd unit started it.", taken.who()),
             format!(
-                "devbox ends {} in the VM, then installs its metrics agent on the port.",
+                "devbox ends {} in the devbox, then installs its metrics agent on the port.",
                 taken.who()
             ),
             format!("Stop {} and install devbox's agent?", taken.program),
         ),
     };
     crate::talk::Question::yes_no(
-        format!("Port {port} in the VM, which devbox's metrics agent needs"),
+        format!("Port {port} in the devbox, which devbox's metrics agent needs"),
         ask,
         "the metrics stay off; `devbox doctor` says so, and `devbox doctor --fix` asks again.",
     )
@@ -699,7 +849,7 @@ pub fn metrics_question(taken: &Taken) -> crate::talk::Question {
 
 /// What stopping it changed, one change per unit, or the process.
 #[must_use]
-pub fn metrics_freed(taken: &Taken) -> Vec<crate::talk::Change> {
+pub(crate) fn metrics_freed(taken: &Taken) -> Vec<crate::talk::Change> {
     use crate::talk::{Change, Place};
     let port = crate::metrics::PORT;
     let why = format!("it had port {port}, which devbox's metrics agent needs, and you said yes");
@@ -708,7 +858,7 @@ pub fn metrics_freed(taken: &Taken) -> Vec<crate::talk::Change> {
         return vec![
             Change::new(
                 Place::Devbox,
-                format!("{} in the VM, which no unit started", taken.who()),
+                format!("{} in the devbox, which no unit started", taken.who()),
                 why,
             )
             .before("running")
@@ -719,7 +869,7 @@ pub fn metrics_freed(taken: &Taken) -> Vec<crate::talk::Change> {
     let mut changes = vec![
         Change::new(
             Place::Devbox,
-            format!("{unit} in the VM ({}, pid {})", taken.program, taken.pid),
+            format!("{unit} in the devbox ({}, pid {})", taken.program, taken.pid),
             &why,
         )
         .before(format!("enabled, running on port {port}"))
@@ -730,7 +880,7 @@ pub fn metrics_freed(taken: &Taken) -> Vec<crate::talk::Change> {
         changes.push(
             Change::new(
                 Place::Devbox,
-                format!("{timer} in the VM, which updated {unit}"),
+                format!("{timer} in the devbox, which updated {unit}"),
                 format!("it would have started {unit} again on port {port}, and you said yes"),
             )
             .before("enabled")
@@ -741,7 +891,7 @@ pub fn metrics_freed(taken: &Taken) -> Vec<crate::talk::Change> {
     changes
 }
 
-/// Stops what has the port, as the owner said yes to.
+/// Stops what has the port, once that was agreed to.
 pub(crate) fn metrics_free(incus: &Incus, instance: &str, taken: &Taken) -> Result<(), SetupError> {
     let inside = Inside { incus, instance };
     let unit = taken.unit.as_deref().unwrap_or("-");
@@ -749,7 +899,7 @@ pub(crate) fn metrics_free(incus: &Incus, instance: &str, taken: &Taken) -> Resu
     let ran = metrics_script(&inside, &["free", unit, &taken.pid, timer], Duration::from_secs(60))?;
     if ran.code != 0 {
         return fail(format!(
-            "{} could not be stopped in the VM (exit code {}):\n{}",
+            "{} could not be stopped in the devbox (exit code {}):\n{}",
             taken.units(),
             ran.code,
             tail(&ran)
@@ -771,7 +921,7 @@ fn metrics_script(
 
 /// Installs the metrics agent in the VM for the hub's `key`: its user, the key, the unit and the
 /// pinned version, started and asked for its version. `Some` is what kept it from being
-/// installed, which the owner should know and which does not stop `up`: something else on its
+/// installed, which the user should know and which does not stop `up`: something else on its
 /// port (nothing is changed then), a download that failed (`devbox maintain` tries again), an
 /// agent that does not answer.
 pub(crate) fn metrics_on(
@@ -804,19 +954,19 @@ pub(crate) fn metrics_on(
         4 => (
             "pending",
             Some(format!(
-                "metrics: Beszel's agent {VERSION} could not be downloaded ({}); everything else of it is in place, and `devbox maintain` in the VM tries again",
+                "metrics: Beszel's agent {VERSION} could not be downloaded ({}); everything else of it is in place, and `devbox maintain` in the devbox tries again",
                 last_line(&ran.stderr)
             )),
         ),
         5 => (
             "pending",
             Some(format!(
-                "metrics: the agent is installed and does not answer on port {PORT} in the VM. There: `journalctl -u devbox-metrics`"
+                "metrics: the agent is installed and does not answer on port {PORT} in the devbox. There: `journalctl -u devbox-metrics`"
             )),
         ),
         code => {
             return fail(format!(
-                "the metrics agent could not be set up in the VM (exit code {code}):\n{}\n`devbox up --no-metrics` goes on without it.",
+                "the metrics agent could not be set up in the devbox (exit code {code}):\n{}\n`devbox up --no-metrics` goes on without it.",
                 tail(&ran)
             ));
         }
@@ -850,7 +1000,7 @@ pub(crate) fn metrics_off(
     let ran = metrics_script(&inside, &["off"], Duration::from_secs(120))?;
     if ran.code != 0 {
         return fail(format!(
-            "the metrics agent could not be removed from the VM (exit code {}):\n{}",
+            "the metrics agent could not be removed from the devbox (exit code {}):\n{}",
             ran.code,
             tail(&ran)
         ));
@@ -975,7 +1125,7 @@ pub(crate) fn with_host_key(system: &dyn System, paths: &Paths, content: &[u8]) 
         .into_bytes()
 }
 
-/// Lets the owner's own keys in through the gateway's SSH server, and remembers that it did.
+/// Lets the user's own keys in through the gateway's SSH server, and remembers that it did.
 pub(crate) fn seed(system: &dyn System, paths: &Paths, lines: &[String]) -> Result<(), SetupError> {
     let mut text = read(system, &paths.authorized_keys()).unwrap_or_default();
     if !text.is_empty() && !text.ends_with('\n') {

@@ -15,8 +15,8 @@ fn vm() -> FakeSystem {
     // What makes it the VM: devbox's root helper, and no host config.
     system.put("/usr/local/sbin/devbox-root", "#!/bin/sh\n");
     system.put("/proc/uptime", "120.00 200.00\n");
-    // The VM is in New York, as `devbox up` gives it the host's zone: every time is shown in it
-    // (4X of QA pass 4: the VM's status was in UTC).
+    // The VM is in New York, as `devbox up` gives it the host's zone: every time is shown in
+    // it, never in UTC.
     system.put("/etc/timezone", "America/New_York\n");
     let zone = std::fs::read(devbox_tests::repo("tests/fixtures/zone/New_York")).unwrap();
     system.put("/usr/share/zoneinfo/America/New_York", zone);
@@ -49,7 +49,7 @@ fn a_fresh_vm_says_what_it_has_and_that_nothing_ran_yet() {
     assert_eq!(
         out,
         format!(
-            "devbox {}, in the VM\n  rex           1.0.1 (the server answers)\n  code-server   4.104.1\n  last sync     never\n  maintenance   never\n  activity      nothing keeps it awake: idle for 2m 0s\n",
+            "devbox {}, in the devbox\n  rex           1.0.1 (the server answers)\n  code-server   4.104.1\n  last sync     never\n  maintenance   never\n  activity      nothing keeps it awake: idle for 2m 0s\n",
             env!("CARGO_PKG_VERSION")
         )
     );
@@ -67,8 +67,8 @@ fn the_last_sync_and_maintenance_are_shown() {
         r#"{"finished_at":1790003600,"ok":false,"steps":[{"name":"apt","ok":true,"detail":"3 upgraded"},{"name":"code-server","ok":false,"detail":"the new version did not answer: put back 4.104.1"}],"v":1}"#,
     );
     let out = status(&system);
-    assert!(out.contains("  last sync     10:13 EDT · 2 repos, 1 conflict\n"), "{out}");
-    // What failed is named, with when it is tried again: on a real VM it said "had problems".
+    assert!(out.contains("  last sync     10:13 EDT · 2 repositories, 1 conflict\n"), "{out}");
+    // What failed is named, with when it is tried again: "had problems" alone says neither.
     assert!(
         out.contains("  maintenance   11:13 EDT · code-server failed: the new version did not answer: put back 4.104.1. Tried again from tomorrow 11:13 EDT, at the next maintenance\n"),
         "{out}"
@@ -132,7 +132,7 @@ fn what_a_sync_kept_from_the_dotfiles_is_named_with_its_command() {
     // The time the record keeps in UTC is shown local.
     let shown = line.replace("2026-12-10T03:00:00Z", "2026-12-09 22:00 EST");
     assert!(out.ends_with(&format!("  dotfiles      {shown}\n")), "{out}");
-    // Several: the latest, and how many more, on one line; on a real VM they filled the screen.
+    // Several: the latest, and how many more, on one line; in full they would fill the screen.
     let latest = line.replace("1790000000", "1790086400").replace("2026-12-10", "2026-12-11");
     system.put(
         &format!("{STATE}/dotfiles-kept.txt"),
@@ -154,7 +154,7 @@ fn what_a_sync_kept_from_the_dotfiles_is_named_with_its_command() {
 }
 
 /// GitHub's allowance is shown only while less than a tenth of it is left and until it is whole
-/// again: agents polling CI used it up on the owner's VM, and then a sync could not look.
+/// again: agents polling CI can use it up, and then a sync cannot look.
 #[test]
 fn githubs_allowance_is_shown_when_little_of_it_is_left() {
     let system = vm();
@@ -190,7 +190,7 @@ fn githubs_allowance_is_shown_when_little_of_it_is_left() {
 
 /// In the VM, `awake` and `status` say a sleep under way as the gateway said it with `devbox busy
 /// --sleeping`, moved on by the time since, and stop saying it once that is a minute old: the VM
-/// is back from the sleep, its clock well past (4AA of QA pass 4).
+/// is back from the sleep, its clock well past.
 #[test]
 fn in_the_vm_a_sleep_under_way_is_said_until_it_is_over() {
     const NOW: u64 = 1_790_000_000;
@@ -224,10 +224,10 @@ fn in_the_vm_a_sleep_under_way_is_said_until_it_is_over() {
     assert!(!run(&["devbox", "awake"]).contains("going to sleep"));
 }
 
-/// 4N of QA pass 4: in the VM, `devbox archive` lists `~/archive` (a repository GitHub no longer
-/// has, a branch kept in a bundle) and the dotfiles' archives, with each one's undo; status
-/// shows its size; `archive clean --older-than` removes only what is older, once `delete` is
-/// typed, and each removal is in `devbox log`.
+/// In the VM, `devbox archive` lists `~/archive` (a repository GitHub no longer has, a branch
+/// kept in a bundle) and the dotfiles' archives, with each one's undo; status shows its size;
+/// `archive clean --older-than` removes only what is older, once `delete` is typed, and each
+/// removal is in `devbox log`.
 #[test]
 fn the_vms_archive_is_listed_and_emptied_once_delete_is_typed() {
     let system = vm();
@@ -268,7 +268,7 @@ fn the_vms_archive_is_listed_and_emptied_once_delete_is_typed() {
     for said in [
         "The archive holds 6 MiB in 3 things:",
         "A repository GitHub no longer has:\n  /home/dev/archive/old-app (2 MiB, ",
-        "needed by `devbox sync --restore old-app`",
+        "needed by putting it back: `devbox undo` with the number its change has in `devbox log clean`, or `devbox sync --restore old-app`",
         "A branch GitHub deleted, kept in a bundle:\n  /home/dev/archive/feed-fix-1789000000.bundle (2 MiB, ",
         "needed by bringing them back: `tar -xzf /home/dev/.local/state/devbox/dotfiles-kept/1780000000.tar.gz -C ~/dotfiles`",
     ] {

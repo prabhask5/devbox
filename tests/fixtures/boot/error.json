@@ -68,8 +68,8 @@
         "samples": 7
       },
       "log": [
-        "Restoring the VM from its saved memory",
-        "VM is running"
+        "Restoring the devbox from its saved memory",
+        "The devbox is running"
       ],
       "error": "code-server did not come up within 3m0s"
     }

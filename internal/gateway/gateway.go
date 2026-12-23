@@ -41,6 +41,7 @@ type Timings struct {
 	PushTimeout   time.Duration // for one push to ntfy
 	PoolPoll      time.Duration // between looks at how full the VM's storage pool is
 	SaveWatch     time.Duration // while the VM's memory is saved, between asks whether an agent or program began
+	Warn          time.Duration // an idle sleep is said this long before, on every terminal and the page; 0: never
 	// the VM up this long has not had its maintenance, which runs only before a sleep
 	MaintainMaxWait time.Duration
 	SSHPending      int           // SSH connections that may be in the middle of logging in at once
@@ -71,6 +72,7 @@ func DefaultTimings() Timings {
 		BusyFailedFor:   15 * time.Minute,
 		PushTimeout:     15 * time.Second,
 		PoolPoll:        5 * time.Minute,
+		Warn:            60 * time.Second,
 		SaveWatch:       5 * time.Second,
 		MaintainMaxWait: 7 * 24 * time.Hour,
 		SSHPending:      128,
@@ -115,13 +117,15 @@ type Gateway struct {
 	lastActivity atomic.Int64 // Unix time in ms
 	minuteBytes  atomic.Int64 // client bytes in the current activity bucket, from someone logged in
 	activity     activityLog  // what last restarted the idle countdown
-	// While a sleep is under way: when it began (Unix ms, 0 when none), whether the owner asked
-	// for it, and the first activity of the owner since, which wakes the VM again once its memory
-	// is saved (4AA of QA pass 4). Lock-free: markActivity is called with and without mu.
+	// While a sleep is under way: when it began (Unix ms, 0 when none), whether the user
+	// requested it, and the first activity of the user since, which wakes the VM again once its
+	// memory is saved. Lock-free: markActivity is called with and without mu.
 	sleepBegan   atomic.Int64
 	sleepByOwner atomic.Bool
 	wantedBack   atomic.Pointer[string]
 	carriedBytes atomic.Int64 // the minute's traffic from before the sleep began: counted, never as activity
+	// The idle sleep's warning while one is said; lock-free for the same reason.
+	warning atomic.Pointer[Warning]
 
 	proxy     *http.Server
 	transport *http.Transport // the connection pool to the VM
@@ -156,6 +160,7 @@ type Gateway struct {
 	maintainDone chan struct{}
 	rexHold      chan struct{}   // closed when the wake running now has Rex up: what held channels wait for
 	vmBusy       busyWatch       // what `devbox busy` says
+	sleptWith    []string        // what the VM said last of itself that stays true while it sleeps
 	maintenance  *maintenanceRun // the last one before a sleep
 	pool         poolWatch       // how full the storage pool under the VM is
 	upSince      time.Time
@@ -169,6 +174,8 @@ type Gateway struct {
 	lastStop    *LastStop
 	stopErr     string
 	stopErrAt   time.Time
+	clockErr    string // why the VM's clock was not set after its last wake from saved memory
+	clockErrAt  time.Time
 	history     []wakeRecord
 	traffic     []trafficMinute
 	subs        map[chan struct{}]struct{}
@@ -182,6 +189,8 @@ type Gateway struct {
 	safetyTold  time.Time      // when the phone was last told the VM stays awake with nobody there
 	sleepAsked  *sleepAsk      // a sleep `devbox sleep` asked for, until it is done
 	sleeping    *SleepProgress // the sleep under way: what it does now, for status, the page and the VM
+	offCalled   bool           // the sleep under way was called off before its save: its goroutine ends at its next step
+	keptAwake   *KeptAwake     // the last warning or sleep before its save that activity ended
 	// What was said of a closed terminal's leftovers: "warn <id>" and "stopped <id>".
 	leftoversTold map[string]bool
 	vmDisk        *VMDiskSeen // the VM's own disk, as it last said
@@ -192,6 +201,7 @@ type Gateway struct {
 type view struct {
 	running   bool // the VM is running
 	phase     Phase
+	saving    bool   // its memory is being saved
 	codeReady bool   // during a wake: code-server answered
 	wakeID    string // the wake in progress, for the skip cookie
 }
@@ -357,7 +367,7 @@ func (g *Gateway) publish() {
 }
 
 func (g *Gateway) publishLocked() {
-	v := &view{running: g.vm == VMRunning, phase: g.phase}
+	v := &view{running: g.vm == VMRunning, phase: g.phase, saving: g.sleeping != nil && !g.offCalled && g.sleeping.Step == "saving"}
 	if g.wake != nil && g.phase == PhaseWaking {
 		v.wakeID = g.wake.id
 		v.codeReady = g.wake.finished(StepCode)

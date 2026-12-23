@@ -34,13 +34,14 @@ mod traefik;
 pub mod update;
 mod vm;
 
-/// A value as one word of a shell command, for an undo the owner pastes.
-pub(crate) use steps::PRE_UP;
+pub use vm::Taken;
+/// A value as one word of a shell command, for an undo the user pastes.
 pub(crate) use vm::quoted;
-pub use vm::{Taken, metrics_freed, metrics_question};
+pub(crate) use vm::{metrics_freed, metrics_question};
 
 pub use down::{DownOptions, DownReport, down};
-pub use inspect::{DoctorReport, StatusOptions, StatusReport, doctor, run_fix, status};
+pub(crate) use inspect::run_fix;
+pub use inspect::{DoctorReport, StatusOptions, StatusReport, doctor, status};
 pub(crate) use inspect::{render_doctor, render_status};
 pub use rotate::{PasswordKind, PasswordOptions, PasswordReport, password};
 
@@ -105,7 +106,7 @@ impl Paths {
 
     /// The gateway's config.
     #[must_use]
-    pub fn gateway_config(&self) -> PathBuf {
+    pub(crate) fn gateway_config(&self) -> PathBuf {
         self.etc.join("gateway.toml")
     }
 
@@ -138,7 +139,7 @@ impl Paths {
     /// The SSH host's public name, for the gateway's SSH server: in what a refused client is
     /// told, and resolved to the house's own address, which is never banned. Written by `devbox up`.
     #[must_use]
-    pub fn ssh_host_file(&self) -> PathBuf {
+    pub(crate) fn ssh_host_file(&self) -> PathBuf {
         self.etc.join("ssh-host.json")
     }
 
@@ -150,11 +151,11 @@ impl Paths {
 
     /// The key a pairing link brought: written by the gateway, read by `devbox ssh keys pair`.
     #[must_use]
-    pub fn pair_received(&self) -> PathBuf {
+    pub(crate) fn pair_received(&self) -> PathBuf {
         self.state.join("gateway/pair-received.json")
     }
 
-    /// The ntfy settings: where pushes to the owner's phone go.
+    /// The ntfy settings: where pushes to the user's phone go.
     #[must_use]
     pub fn ntfy(&self) -> PathBuf {
         self.etc.join("ntfy.toml")
@@ -164,12 +165,6 @@ impl Paths {
     #[must_use]
     pub fn github_token(&self) -> PathBuf {
         self.etc.join("github-token")
-    }
-
-    /// The snapshot `up` took of the VM before changing it, until it is no longer needed.
-    #[must_use]
-    pub fn pre_up_snapshot(&self) -> PathBuf {
-        self.state.join("pre-up-snapshot.json")
     }
 
     /// The release in use: a link to `releases/<tag>`.
@@ -209,7 +204,7 @@ pub struct UpOptions {
     /// The Incus instance.
     pub instance: Option<String>,
     /// Set aside an instance with that name which devbox did not make (stopped and renamed
-    /// `<name>-old`, never deleted): what the owner answered when asked. Without it, `up` stops
+    /// `<name>-old`, never deleted): what the user answered when asked. Without it, `up` stops
     /// at such an instance.
     pub set_aside: bool,
     /// vCPUs of a new instance.
@@ -222,7 +217,7 @@ pub struct UpOptions {
     pub image: Option<String>,
     /// The user in the VM.
     pub user: Option<String>,
-    /// The owner's dotfiles repository.
+    /// The user's dotfiles repository.
     pub dotfiles: Option<String>,
     /// Idle time before the VM sleeps.
     pub idle: Option<String>,
@@ -244,7 +239,7 @@ pub struct UpOptions {
     pub kuma_monitor: Option<String>,
     /// An Uptime Kuma push monitor's URL, which every `devbox update` reports to.
     pub kuma_updates_url: Option<String>,
-    /// The Docker network Traefik is on; found out on a host with Dokploy.
+    /// The Docker network Traefik is on; found from Traefik's container.
     pub traefik_network: Option<String>,
     /// The ntfy server pushes go to; `https://ntfy.sh` the first time.
     pub ntfy_url: Option<String>,
@@ -256,7 +251,7 @@ pub struct UpOptions {
     /// Without this, a token that is found is given anyway, and its absence is said.
     pub github_token: bool,
     /// A GitHub token to store in `/etc/devbox/github-token` (mode 0600) and use from then on:
-    /// what the owner answered when asked, because no token was found.
+    /// what the user answered when asked, because no token was found.
     pub new_github_token: Option<SecretString>,
     /// Do not install a release when the gateway is not installed: stop and say so instead.
     pub no_install: bool,
@@ -286,15 +281,15 @@ pub struct UpOptions {
     /// Public keys to let reach the host's shell, besides those that may already; never the
     /// VM's keys, which are a list of their own.
     pub host_shell_keys: Vec<String>,
-    /// The owner's user on the host, whom the host shell logs in as; else the one it was, else
+    /// The user's account on the host, which the host shell logs in as; else the one it was, else
     /// the user who ran `sudo`.
     pub host_user: Option<String>,
-    /// When the host shell is turned off, also stop the owner's Rex server on the host (what the
-    /// owner answered when asked; kept otherwise).
+    /// When the host shell is turned off, also stop the user's Rex server on the host (what the
+    /// user answered when asked; kept otherwise).
     pub remove_host_rex: bool,
     /// Only plan: nothing is changed, and nobody is asked anything.
     pub dry_run: bool,
-    /// How the owner types devbox's commands, when a program embeds it (`moi devbox`): what the
+    /// How the user types devbox's commands, when a program embeds it (`moi devbox`): what the
     /// gateway tells a person names it. `commands::up` sets it from its `Front`.
     pub command: Option<String>,
 }
@@ -314,16 +309,20 @@ pub trait Confirm {
 }
 
 /// Whether `action` changes something (checking that everything works does not).
-fn counts(action: &Action) -> bool {
-    !matches!(action, Action::Verify(_) | Action::Health(_) | Action::GatewayRelease(_))
+pub(crate) fn counts(action: &Action) -> bool {
+    !matches!(
+        action,
+        Action::Verify(_) | Action::Health(_) | Action::GatewayRelease(_) | Action::RecordZone(_)
+    )
 }
 
 /// The change an action of `step` made, from the plan's line that said it: `+` made something,
 /// `~` changed it, `-` took it away.
-fn change_of(step: &Step, action: &Action, said: &str, program: &str) -> talk::Change {
+fn change_of(step: &Step, action: &Action, said: &str, program: &str, first: bool) -> talk::Change {
     let place = match action {
         Action::VmNtfy(_)
         | Action::VmZone(_)
+        | Action::Cleanup { .. }
         | Action::Trust { .. }
         | Action::SetAside { .. }
         | Action::Create(_)
@@ -331,9 +330,7 @@ fn change_of(step: &Step, action: &Action, said: &str, program: &str) -> talk::C
         | Action::Provision(_)
         | Action::Agents(_)
         | Action::Dotfiles(_)
-        | Action::Metrics(_)
-        | Action::Snapshot(_)
-        | Action::DeleteSnapshot(_) => talk::Place::Devbox,
+        | Action::Metrics(_) => talk::Place::Devbox,
         _ => talk::Place::Server,
     };
     let (sign, what) = said
@@ -341,7 +338,8 @@ fn change_of(step: &Step, action: &Action, said: &str, program: &str) -> talk::C
         .filter(|(sign, _)| ["+", "~", "-"].contains(sign))
         .unwrap_or(("+", said));
     let what = what.trim();
-    let change = talk::Change::new(place, what, step_why(step.title));
+    let why = step.why_of(said).unwrap_or_else(|| step_why(step.title));
+    let change = talk::Change::new(place, what, why.clone());
     // What it was and is: the step's own words when it has them, else from the line, which says
     // `<thing>: <before> → <after>` when something changed in place.
     let (before, after) = match step.detail_of(said) {
@@ -361,7 +359,7 @@ fn change_of(step: &Step, action: &Action, said: &str, program: &str) -> talk::C
     let change = match what.find(transition.as_str()).map(|at| &what[..at]) {
         Some(thing) if !thing.trim().is_empty() => {
             let thing = thing.trim_end().trim_end_matches([';', ':', ',']).trim_end();
-            talk::Change::new(place, thing, step_why(step.title))
+            talk::Change::new(place, thing, why)
         }
         _ => change,
     };
@@ -370,40 +368,73 @@ fn change_of(step: &Step, action: &Action, said: &str, program: &str) -> talk::C
     } else {
         after
     };
-    let undo = undo_of(step.title, sign, action, &before, program);
+    // A change with no before of its own in a step that rewrote a settings file goes back
+    // with the flags that set that file's old values again.
+    let settings = step.detail.iter().find(|(line, _, _)| line.starts_with("~ replace "));
+    let undo = undo_of(
+        (step.title, sign),
+        action,
+        (&before, &after),
+        settings.map(|(_, before, _)| before.as_str()),
+        program,
+        first,
+    );
     change.before(before).after(after).undo(undo)
 }
 
-/// How to undo a change of `up`'s: one whole command as the owner types it (`moi devbox …` when
-/// a program embeds devbox), or "none" and why (4K of QA pass 4: undos were bare `devbox`, and
-/// some were not commands at all).
-fn undo_of(title: &str, sign: &str, action: &Action, before: &str, program: &str) -> String {
-    let down = format!(
-        "`{program} down`, which takes away what `{program} up` set up on this host, this with it"
-    );
+/// How to undo a change of `up`'s: one whole command as the user types it (`moi devbox …` when
+/// a program embeds devbox), or "none" and why: never a bare `devbox`, and never anything that is
+/// not a command. A change says its own way back, the flag that sets the old value again; only
+/// what a first setup made is undone by `down`, which takes all of it away.
+fn undo_of(
+    (title, sign): (&str, &str),
+    action: &Action,
+    (before, after): (&str, &str),
+    settings: Option<&str>,
+    program: &str,
+    first: bool,
+) -> String {
+    let up = |flags: &str| format!("`{program} up {flags}`");
     match (sign, title) {
+        // The cleanup setting, in the devbox and in the server's config: the flag that set it,
+        // with what it was.
+        ("~", _) if matches!(action, Action::Cleanup { .. }) => up(&format!("--cleanup {before}")),
+        ("~", "Server config") if before == "provision.cleanup not set" => up("--cleanup on"),
+        ("~", "Server config") if before == "provision.cleanup = false" => up("--cleanup off"),
         ("~", _) if matches!(action, Action::VmZone(_)) => format!(
-            "none: the VM follows the host's zone; it changes with the host's at the next `{program} up`"
+            "none: the devbox follows the server's zone; it changes with the server's at the next `{program} up`"
         ),
-        (_, "Release") | ("~", "Provision the VM") => match action {
-            Action::Release(_) if before.starts_with('v') => {
-                format!("`{program} update --release {before}`")
-            }
-            _ => "none: the VM gets the release this host has".to_owned(),
-        },
-        ("~", "Host config") if before.starts_with("ntfy.wake") => {
-            "none: the gateway pushes no wake any more, and nothing reads ntfy.wake".to_owned()
+        // A release, on the server or brought into the devbox: the command that installs the one
+        // before.
+        _ if matches!(action, Action::Release(_)) && before.starts_with('v') => {
+            format!("`{program} update --release {before}`")
         }
-        ("~", "Host config") => format!(
-            "none: the file is what this run's settings say; `{program} up` with the setting you want back ({before}) writes it again"
-        ),
+        (_, "Release") => "none: the devbox gets the release this server has".to_owned(),
+        // A settings file: the flags that set what it had.
+        ("~", _) if matches!(action, Action::Write { .. }) => flags_back(before, program)
+            .unwrap_or_else(|| {
+                "none: no setting of yours changed; the file follows from the others".to_owned()
+            }),
+        // What the devbox has installed: the agents it had.
+        (_, "Provision the devbox") if matches!(action, Action::Provision(_)) && !first => {
+            let had = |text: &str| -> Vec<&str> {
+                crate::agents::programs().into_iter().filter(|agent| text.contains(agent)).collect()
+            };
+            if had(before) == had(after) {
+                "none: the devbox has what the server's settings say, installed again".to_owned()
+            } else {
+                up(&agents_flag(&had(before)))
+            }
+        }
+        ("~", "Provision the devbox") => "none: the devbox gets the release this server has".to_owned(),
         ("~", "Incus instance") => {
-            "none: the VM needs these settings to sleep and to be reached at one address".to_owned()
+            "none: the devbox's VM needs these settings to sleep and to be reached at one address"
+                .to_owned()
         }
         ("~", "Gateway") => {
             "none: the gateway's unit and the files it owns are what it runs with".to_owned()
         }
-        ("-", "Host shell") => format!("`{program} up --host-shell`"),
+        ("-", "Server's own shell") => up("--host-shell"),
         ("-", "Metrics") => {
             "none: the metrics agent comes back when a hub's key is given again".to_owned()
         }
@@ -411,13 +442,121 @@ fn undo_of(title: &str, sign: &str, action: &Action, before: &str, program: &str
         ("-", "Incus instance") => {
             "none: nothing in it was deleted; it is kept under its new name".to_owned()
         }
-        ("-", _) if matches!(action, Action::DeleteSnapshot(_)) => {
-            "none: the VM has woken since, so the snapshot no longer matched it".to_owned()
-        }
         ("-", _) => format!("`{program} up` makes it again when its settings ask for it"),
         ("~", _) => "none: it is what this run's settings say".to_owned(),
-        _ => down,
+        // What a first setup made goes with everything else it made.
+        _ if first => format!(
+            "`{program} down`, which takes away what `{program} up` set up on this server, this with it"
+        ),
+        // Made by a later run: the flag that turns it off again, or the settings it follows.
+        _ => match action {
+            Action::Metrics(Some(_)) => up("--no-metrics"),
+            Action::HostKeys(_) | Action::HostAuthorize(_) | Action::HostRex { on: true, .. } => {
+                up("--no-host-shell")
+            }
+            _ if title == "Server's own shell" => up("--no-host-shell"),
+            _ => settings.and_then(|before| flags_back(before, program)).unwrap_or_else(|| {
+                format!(
+                    "none: devbox needs it for what is set up; `{program} up` keeps it as its settings say"
+                )
+            }),
+        },
     }
+}
+
+/// `--no-agents` for a devbox that had these agents: the others, or `none` when it had all.
+fn agents_flag(had: &[&str]) -> String {
+    let left_out: Vec<&str> =
+        crate::agents::programs().into_iter().filter(|agent| !had.contains(agent)).collect();
+    if left_out.is_empty() {
+        "--no-agents none".to_owned()
+    } else {
+        format!("--no-agents {}", left_out.join(","))
+    }
+}
+
+/// The command that sets a settings file's old values again, from what [`steps::differences`]
+/// said they were (`sleep.idle = "5m", metrics.key not set`): `up` with the flag of each. A
+/// value that is not shown is named by its flag after the command. `None` when no changed
+/// setting has a flag (it follows from others).
+fn flags_back(before: &str, program: &str) -> Option<String> {
+    let (mut flags, mut hidden): (Vec<String>, Vec<&str>) = (Vec::new(), Vec::new());
+    let mut add = |flag: String| {
+        if !flags.contains(&flag) {
+            flags.push(flag);
+        }
+    };
+    for part in before.split(", ") {
+        if let Some(key) = part.strip_suffix(" (not shown)") {
+            match key {
+                "url" => hidden.push("--ntfy-url"),
+                "monitor.updates_url" => hidden.push("--kuma-updates-url"),
+                _ => {}
+            }
+            continue;
+        }
+        if let Some(key) = part.strip_suffix(" not set") {
+            match key {
+                "metrics.key" => add("--no-metrics".to_owned()),
+                "host_shell.user" | "host_shell.host_key" => add("--no-host-shell".to_owned()),
+                _ => {}
+            }
+            continue;
+        }
+        let Some((key, value)) = part.split_once(" = ") else { continue };
+        let text = value.trim_matches('"');
+        let port = text.rsplit_once(':').map_or(text, |(_, port)| port);
+        let flag = match key {
+            "domain" => format!("--domain {}", word(text)),
+            "instance" => format!("--instance {}", word(text)),
+            "hosts.code" => format!("--code-host {}", word(text)),
+            "hosts.ssh" => format!("--ssh-host {}", word(text)),
+            "sleep.idle" => format!("--idle {}", word(text)),
+            "gateway.ssh_listen" | "ssh.listen" => format!("--ssh-port {port}"),
+            "gateway.listen" | "http.listen" => format!("--http-port {port}"),
+            "provision.cpu" => format!("--cpu {text}"),
+            "provision.memory" => format!("--memory {}", word(text)),
+            "provision.disk" => format!("--disk {}", word(text)),
+            "provision.dotfiles" => format!("--dotfiles {}", word(text)),
+            "provision.agents" => {
+                let had: Vec<&str> = crate::agents::programs()
+                    .into_iter()
+                    .filter(|agent| value.contains(&format!("\"{agent}\"")))
+                    .collect();
+                agents_flag(&had)
+            }
+            "routing.provider" => format!("--routing {text}"),
+            "routing.file" => format!("--traefik-file {}", word(text)),
+            "routing.network" => format!("--traefik-network {}", word(text)),
+            "firewall.manager" if ["ufw", "nftables", "moi", "none"].contains(&text) => {
+                format!("--firewall {text}")
+            }
+            "metrics.key" => format!("--metrics-key {}", word(text)),
+            "host_shell.user" => format!("--host-shell --host-user {}", word(text)),
+            "topic" => format!("--ntfy-topic {}", word(text)),
+            _ => continue,
+        };
+        add(flag);
+    }
+    if flags.is_empty() && hidden.is_empty() {
+        return None;
+    }
+    let also = match hidden.as_slice() {
+        [] => String::new(),
+        named => format!(
+            ", with {} and the value it had, which is not shown here",
+            named.iter().map(|flag| format!("`{flag}`")).collect::<Vec<_>>().join(" and ")
+        ),
+    };
+    let flags = if flags.is_empty() { String::new() } else { format!(" {}", flags.join(" ")) };
+    Some(format!("`{program} up{flags}`{also}"))
+}
+
+/// `value` as one word of a command: as it is when a shell takes it as one, else quoted.
+fn word(value: &str) -> String {
+    let plain = !value.is_empty()
+        && value.chars().all(|c| c.is_ascii_alphanumeric() || "._-/:@,+=".contains(c));
+    if plain { value.to_owned() } else { quoted(value) }
 }
 
 /// `<thing>: <before> → <after> (<why>)` in a plan's line: the before and the after.
@@ -429,21 +568,20 @@ fn arrow(line: &str) -> Option<(String, String)> {
     Some((before.trim().to_owned(), after.trim().to_owned()))
 }
 
-/// Why `up` makes the changes of a step, in the owner's words.
+/// Why `up` makes the changes of a step, in the user's words.
 fn step_why(title: &str) -> String {
     match title {
         "Gateway user and keys" => "the gateway runs as a user of its own, with its own keys",
         "Secrets" => "the wake password and the gateway's cookies need them",
-        "Incus instance" => "the devbox is this VM, set up as `devbox up` was asked",
-        "Provision the VM" => "the VM gets what the devbox needs in it",
+        "Incus instance" => "this instance is the devbox's VM, set up as `devbox up` was asked",
+        "Provision the devbox" => "the devbox gets the programs it needs",
         "Dotfiles" => "your dotfiles bring your shell, editor and agent setup",
-        "Host config" => "the gateway and the next `devbox up` read these settings",
-        "Gateway" => "the gateway is how the editor, SSH and wakes reach the VM",
+        "Server config" => "the gateway and the next `devbox up` read these settings",
+        "Gateway" => "the gateway is how the editor, SSH and wakes reach the devbox",
         "Routing" => "your domain's editor address leads to the gateway",
         "Firewall" => "the gateway's ports must be reachable and nothing else",
-        "Host shell" => "you asked for the host's shell through the gateway, or not",
-        "Release" => "the VM runs the devbox release the host has",
-        "Snapshots" => "a snapshot keeps the VM as it was before `devbox up` changed it",
+        "Server's own shell" => "you asked for the server's own shell through the gateway, or not",
+        "Release" => "the devbox runs the release of devbox the server has",
         "Monitors" => "your monitors are told how devbox is",
         "Verify" => "devbox checks it works from outside",
         other => return format!("`devbox up` sets up {}", other.to_lowercase()),
@@ -501,7 +639,7 @@ pub(crate) enum Action {
     /// Let the gateway's SSH key (read when this is done: an earlier step may have made it) into
     /// the VM, from the bridge only, and read the VM's host key.
     Trust { from: String },
-    /// Let the owner's own keys in through the gateway's SSH server, once.
+    /// Let the user's own keys in through the gateway's SSH server, once.
     Seed(Vec<String>),
     /// Have the firewall manager put the rule in force.
     Firewall(Rule),
@@ -524,6 +662,11 @@ pub(crate) enum Action {
     Dotfiles(String),
     /// Set the VM's time zone to this one, the host's.
     VmZone(String),
+    /// Record the VM's time zone, read from it, which is the host's already: not a change.
+    RecordZone(String),
+    /// Writes the cleanup setting where the VM's cleanup reads it, and records the install's
+    /// stamp with it: nothing else is installed.
+    Cleanup { on: bool, stamp: String },
     /// Install the metrics agent in the VM for this key (`Some`), or remove it (`None`).
     Metrics(Option<String>),
     /// Write the keys that may reach the host's shell, readable by the gateway's group.
@@ -540,10 +683,6 @@ pub(crate) enum Action {
     Verify(String),
     /// Install a release on the host, which has none.
     InstallRelease(String),
-    /// Snapshot the instance before changing it, and remember the snapshot.
-    Snapshot(String),
-    /// Delete the snapshot an earlier run took, and forget it.
-    DeleteSnapshot(String),
 }
 
 /// A step of the plan.
@@ -560,13 +699,16 @@ pub struct Step {
     /// The line that says each action, in the same order: what the change it makes is called.
     #[serde(skip)]
     pub(crate) said: Vec<String>,
-    /// What the owner does elsewhere for this step, as numbered steps: shown in place of its
+    /// What the user does elsewhere for this step, as numbered steps: shown in place of its
     /// lines that say the same ([`crate::render::up_steps`]).
     #[serde(skip)]
     pub(crate) owner: Option<crate::talk::Steps>,
     /// Before and after of the change a line said, when the step knows them better than the line.
     #[serde(skip)]
     pub(crate) detail: Vec<(String, String, String)>,
+    /// Why the change a line said is made, when it is not the step's own reason.
+    #[serde(skip)]
+    pub(crate) reasons: Vec<(String, String)>,
 }
 
 impl Step {
@@ -579,7 +721,20 @@ impl Step {
             said: Vec::new(),
             owner: None,
             detail: Vec::new(),
+            reasons: Vec::new(),
         }
+    }
+
+    /// Why the change of the action just added is made, in its own words.
+    fn because(&mut self, why: impl Into<String>) {
+        if let Some(said) = self.said.last() {
+            self.reasons.push((said.clone(), why.into()));
+        }
+    }
+
+    /// The reason given to the change `said` names, when it has one of its own.
+    pub(crate) fn why_of(&self, said: &str) -> Option<String> {
+        self.reasons.iter().find(|(line, _)| line == said).map(|(_, why)| why.clone())
     }
 
     /// An action whose change has a known before and after.
@@ -648,12 +803,54 @@ pub struct Plan {
     pub needs_wake_password: bool,
     #[serde(skip)]
     pub(crate) desired: Desired,
-    /// Whether the VM has a GitHub token to clone and sync the owner's repositories with.
+    /// Whether the VM has a GitHub token to clone and sync the user's repositories with.
     #[serde(skip)]
     pub(crate) repo_sync: bool,
+    /// Whether this is the first setup: the host had no valid `devbox.toml` when it was planned.
+    #[serde(skip)]
+    pub(crate) first: bool,
 }
 
 impl Plan {
+    /// What each change of the plan is about, in the order it is made: its line's first words,
+    /// for "Now:" of the question that asks to apply it.
+    #[must_use]
+    pub(crate) fn change_names(&self) -> Vec<String> {
+        self.steps
+            .iter()
+            .flat_map(|step| step.actions.iter().zip(step.said.iter()))
+            .filter(|(action, _)| counts(action))
+            .map(|(_, said)| {
+                let said = said.trim_start_matches(['+', '~', '-', ' ']);
+                let said = said.split_once(": ").map_or(said, |(what, _)| what);
+                let said = said.split_once(", which ").map_or(said, |(what, _)| what);
+                said.split_once(" (").map_or(said, |(what, _)| what).to_owned()
+            })
+            .collect()
+    }
+
+    /// The way back of each change of the plan, once each, in the order the changes are made:
+    /// the commands only, for "Undo:" of the question that asks to apply it.
+    #[must_use]
+    pub(crate) fn undos(&self, program: &str) -> Vec<String> {
+        let mut undos: Vec<String> = Vec::new();
+        for step in &self.steps {
+            for (action, said) in step.actions.iter().zip(step.said.iter()) {
+                if !counts(action) {
+                    continue;
+                }
+                let change = change_of(step, action, said, program, self.first);
+                let Some(undo) = change.undo.filter(|undo| undo.starts_with('`')) else {
+                    continue;
+                };
+                if !undos.contains(&undo) {
+                    undos.push(undo);
+                }
+            }
+        }
+        undos
+    }
+
     /// How many things the plan changes. Checking that everything works is not a change.
     #[must_use]
     pub fn changes(&self) -> usize {
@@ -683,7 +880,7 @@ pub enum Outcome {
 pub struct UpReport {
     /// The version of this report's shape.
     pub v: u32,
-    /// What the owner should know before anything else, one line each.
+    /// What the user should know before anything else, one line each.
     pub notices: Vec<String>,
     /// The plan.
     pub plan: Plan,
@@ -702,11 +899,11 @@ pub struct UpReport {
 }
 
 /// The key in an instance's own configuration that says devbox made it, or kept it at a `down`.
-/// Keys under `user.` are the owner's to use, and Incus changes them without a restart.
+/// Keys under `user.` are the user's to use, and Incus changes them without a restart.
 pub(crate) const MARK: &str = "user.devbox";
 
 /// What is said on a host that moi manages.
-pub const MOI_NOTICE: &str =
+pub(crate) const MOI_NOTICE: &str =
     "moi manages this server; `moi devbox up` does the same and keeps moi's records current";
 
 /// The notices for a command that changes the host.
@@ -716,32 +913,6 @@ pub(crate) fn notices(system: &dyn System, embedded: bool) -> Vec<String> {
     } else {
         Vec::new()
     }
-}
-
-/// What is said when a hub's key is given on a host whose installed release does not know the
-/// metrics agent: that release writes `devbox.toml` without the key the next time it runs `up`
-/// (after an update that is taken back, say), and its `devbox maintain` does not look after the
-/// agent. An embedder (moi) may be ahead of the release on the host.
-fn metrics_notice(system: &dyn System, options: &UpOptions) -> Option<String> {
-    if !matches!(options.metrics, crate::metrics::Setting::On(_)) {
-        return None;
-    }
-    let installed = options.paths.current().join("devbox");
-    if !system.exists(&installed) {
-        return None;
-    }
-    let help = run(system, &installed.to_string_lossy(), &["up", "--help"])?;
-    if help.contains("--metrics-key") {
-        return None;
-    }
-    let tag = system
-        .read_link(&options.paths.current())
-        .ok()
-        .and_then(|target| target.file_name().map(|name| name.to_string_lossy().into_owned()))
-        .unwrap_or_else(|| "installed on this host".to_owned());
-    Some(format!(
-        "the devbox release {tag} on this host does not know the metrics agent yet: it would leave the key out of devbox.toml when it next sets this host up, and it does not keep the agent current. Run `devbox update` first."
-    ))
 }
 
 /// What a plan is made from.
@@ -816,8 +987,7 @@ pub fn up(
     confirm: &mut dyn Confirm,
 ) -> Result<UpReport, SetupError> {
     let plan = plan(system, options)?;
-    let mut notices = notices(system, options.firewall_manager.is_some());
-    notices.extend(metrics_notice(system, options));
+    let notices = notices(system, options.firewall_manager.is_some());
     let mut report = UpReport {
         v: 1,
         notices,
@@ -833,7 +1003,7 @@ pub fn up(
     }
     if report.plan.needs_wake_password {
         return fail(
-            "devbox up needs a password to wake the VM with: this host has none stored. Run `devbox up` without --yes on a terminal and it asks for one; or put one in a file only root can read and pass that file with --wake-password-file.",
+            "devbox up needs a password to wake the devbox with: this server has none stored. Run `devbox up` without --yes on a terminal and it asks for one; or put one in a file only root can read and pass that file with --wake-password-file.",
         );
     }
     if report.changes == 0 {
@@ -877,6 +1047,7 @@ fn write_planned(
 }
 
 /// Does what the plan says, step by step, telling `progress` each step as it starts.
+#[allow(clippy::too_many_lines)] // the steps in their order, each a few lines
 fn apply(
     system: &dyn System,
     paths: &Paths,
@@ -902,6 +1073,14 @@ fn apply(
                 Action::Keygen { path, comment } => keygen(system, path, comment),
                 Action::Run(command) => run_checked(system, command),
                 Action::VmZone(name) => vm::zone(system, paths, &incus, instance, name),
+                Action::RecordZone(name) => vm::record_zone(system, paths, name),
+                Action::Cleanup { on, stamp } => vm::cleanup(
+                    system,
+                    paths,
+                    &incus,
+                    (&plan.desired.instance, &plan.desired.user),
+                    (*on, stamp),
+                ),
                 Action::VmNtfy(content) => vm::ntfy(
                     system,
                     paths,
@@ -968,10 +1147,6 @@ fn apply(
                     Ok(())
                 }
                 Action::InstallRelease(tag) => update::install(system, paths, tag).map(|_| ()),
-                Action::Snapshot(snapshot) => take_snapshot(system, paths, &incus, instance, snapshot),
-                Action::DeleteSnapshot(snapshot) => {
-                    forget_snapshot(system, paths, &incus, instance, snapshot)
-                }
             };
             done?;
             if counts(action) && !metrics_blocked_now(system, paths, action) {
@@ -980,9 +1155,10 @@ fn apply(
                     action,
                     step.said.get(n).map_or(step.title, String::as_str),
                     program,
+                    plan.first,
                 ));
             }
-            // nothing after a failed check runs: the snapshot taken before this run stays the way back
+            // nothing after a failed check runs
             if unverified.is_some() {
                 return Ok(unverified);
             }
@@ -1132,43 +1308,6 @@ fn configure(
     Ok(())
 }
 
-/// Snapshots the instance before `up` changes it, and remembers the snapshot.
-fn take_snapshot(
-    system: &dyn System,
-    paths: &Paths,
-    incus: &Incus,
-    instance: &str,
-    snapshot: &str,
-) -> Result<(), SetupError> {
-    incus.create_snapshot(instance, snapshot)?;
-    let at = system
-        .now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |since| i64::try_from(since.as_millis()).unwrap_or(0));
-    let record = serde_json::json!({"v": 1, "instance": instance, "snapshot": snapshot, "at": at});
-    write(system, &paths.pre_up_snapshot(), format!("{record}\n").as_bytes(), 0o644)
-}
-
-/// Deletes a snapshot an earlier `up` took, and forgets it if it is the one remembered.
-fn forget_snapshot(
-    system: &dyn System,
-    paths: &Paths,
-    incus: &Incus,
-    instance: &str,
-    snapshot: &str,
-) -> Result<(), SetupError> {
-    incus.delete_snapshot(instance, snapshot)?;
-    let ours =
-        steps::pending_snapshot(system, paths, instance).is_some_and(|(kept, _)| kept == snapshot);
-    if ours {
-        let path = paths.pre_up_snapshot();
-        system
-            .remove_file(&path)
-            .map_err(|err| SetupError(format!("{}: {err}", path.display())))?;
-    }
-    Ok(())
-}
-
 /// Sets aside an instance devbox did not make, so that devbox can create its own under that
 /// name: shut down, the fixed address devbox wants taken off the device `free`, and renamed.
 /// Its disk, its snapshots and everything else of it stay as they are.
@@ -1196,8 +1335,9 @@ fn set_aside(incus: &Incus, name: &str, to: &str, free: Option<&str>) -> Result<
 /// What the gateway's health says about the VM rather than about the gateway: what a wake, a
 /// sleep or a maintenance went through, or how long the VM has run. They do not mean that
 /// setting the gateway up failed. Health's strings are an interface, so these stay the same.
-const VM_PROBLEMS: [&str; 7] = [
+const VM_PROBLEMS: [&str; 8] = [
     "last wake failed",
+    "VM clock not set after its wake",
     "last sleep failed",
     "last maintenance",
     "VM has not slept",
@@ -1225,7 +1365,7 @@ fn verify_once(system: &dyn System, url: &str) -> Result<Option<String>, SetupEr
         .timeout(std::time::Duration::from_secs(30));
     let unreachable = |why: String| {
         fail(format!(
-            "{url} does not answer ({why}).\nEverything is set up, but the public path to the gateway does not work yet: check that DNS for the host points at this server and that Traefik reaches the gateway. Then run `devbox doctor`."
+            "{url} does not answer ({why}).\nEverything is set up, but the public path to the gateway does not work yet: check that DNS for the editor's address points at this server and that Traefik reaches the gateway. Then run `devbox doctor`."
         ))
     };
     let output = match system.run(&curl) {
@@ -1336,7 +1476,7 @@ pub(crate) fn now(system: &dyn System) -> i64 {
 /// What has the metrics agent's port in the VM, when that kept the last `up` from installing the
 /// agent; `None` otherwise.
 #[must_use]
-pub fn metrics_blocked(system: &dyn System, paths: &Paths) -> Option<Taken> {
+pub(crate) fn metrics_blocked(system: &dyn System, paths: &Paths) -> Option<Taken> {
     let record = vm::remembered(system, paths);
     if record["metrics"]["state"] != "blocked" {
         return None;
@@ -1344,13 +1484,13 @@ pub fn metrics_blocked(system: &dyn System, paths: &Paths) -> Option<Taken> {
     record["metrics"]["taken"].as_str().and_then(Taken::parse)
 }
 
-/// Stops what has the metrics agent's port, as the owner said yes to, then installs the agent:
+/// Stops what has the metrics agent's port, once that was agreed to, then installs the agent:
 /// what kept it from being installed, as `up` says it, or `None` once it is.
 ///
 /// # Errors
 ///
 /// When it could not be stopped, or the VM could not be asked.
-pub fn metrics_free(
+pub(crate) fn metrics_free(
     system: &dyn System,
     paths: &Paths,
     taken: &Taken,
@@ -1366,5 +1506,5 @@ pub fn metrics_free(
 }
 
 fn not_set_up_yet<T>(paths: &Paths) -> Result<T, SetupError> {
-    fail(format!("{} is not there: this host is not set up", paths.config().display()))
+    fail(format!("{} is not there: this server is not set up", paths.config().display()))
 }

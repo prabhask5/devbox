@@ -94,7 +94,7 @@ func TestAnAddressThatAsksForPasswordsIsBannedForAWhile(t *testing.T) {
 		t.Errorf("the ban: %+v", ban)
 	}
 	if got := kinds(h.incus.StateChanges()); len(got) != 0 {
-		t.Errorf("a refused connection changed the VM: %v", got)
+		t.Errorf("a refused connection changed the devbox: %v", got)
 	}
 
 	// Fifteen minutes later it may try again.
@@ -142,7 +142,7 @@ func TestLookingAtTheHostKeyIsAScanUnlessAKeyLoggedInFromThere(t *testing.T) {
 	}
 
 	// doctor's own probe of port 22 comes from the house: a check, not a failed login of a
-	// stranger (QA pass 3 counted them, 112 → 123).
+	// stranger.
 	t.Run("from the house", func(t *testing.T) {
 		h := start(t, withFakeClock(), withHouse("127.0.0.1"))
 		look(h, 6)
@@ -204,15 +204,15 @@ func TestARefusedKeyIsToldWhyAndRetryingIsNotAnAttack(t *testing.T) {
 	eventually(t, "the SSH host's name read", func() bool {
 		return strings.Contains(try(vmUser, device), "devbox.example.com")
 	})
-	if banner, want := try(vmUser, device), "This key may not reach dev@devbox.example.com (not a key of the VM). On the server: devbox pair\n"; banner != want {
+	if banner, want := try(vmUser, device), "This key may not reach dev@devbox.example.com (not a key of the devbox). On the server: devbox pair\n"; banner != want {
 		t.Errorf("the banner:\n got %q\nwant %q", banner, want)
 	}
 	// Once a connection: the second unknown key is not told again.
 	if banner := try(vmUser, device, stranger(t)); strings.Count(banner, "This key") != 1 {
 		t.Errorf("two banners in one connection: %q", banner)
 	}
-	if banner := try(hostShellUser, device); banner != "This key may not reach host@devbox.example.com (the host shell is off). On the server: devbox pair\n" {
-		t.Errorf("the host shell's banner: %q", banner)
+	if banner := try(hostShellUser, device); banner != "This key may not reach host@devbox.example.com (the server's own shell is off). On the server: devbox pair\n" {
+		t.Errorf("the server's own shell's banner: %q", banner)
 	}
 	if banner := try("root", device); !strings.Contains(banner, "(not the devbox user, which is dev@ (and host@ for the server itself))") {
 		t.Errorf("another user's banner: %q", banner)
@@ -231,7 +231,7 @@ func TestARefusedKeyIsToldWhyAndRetryingIsNotAnAttack(t *testing.T) {
 	}
 	try(vmUser, device)
 	stats := h.status().SSH
-	if stats.Banned != 1 || stats.BannedAddresses[0].After != "21 logins that failed: not a key of the VM" {
+	if stats.Banned != 1 || stats.BannedAddresses[0].After != "21 logins that failed: not a key of the devbox" {
 		t.Errorf("the 21st: %+v", stats)
 	}
 }
@@ -302,9 +302,9 @@ func (h *harness) banFrom() {
 	eventually(h.t, "the ban", func() bool { return h.status().SSH.Banned == 1 })
 }
 
-// A ban goes to the owner's phone only when the address could be theirs; with the port open to
+// A ban goes to the user's phone only when the address could be theirs; with the port open to
 // the internet, scanners are banned several times a day, and a push that is almost always a
-// stranger teaches the owner to ignore pushes. A stranger's is counted.
+// stranger teaches the user to ignore pushes. A stranger's is counted.
 func TestAStrangersBanIsCountedAndNotPushed(t *testing.T) {
 	n := newNtfy(t)
 	h := start(t, withFakeClock(), withNtfy(n), withHouse("192.0.2.1"))
@@ -323,8 +323,8 @@ func TestAStrangersBanIsCountedAndNotPushed(t *testing.T) {
 	}
 }
 
-// An address that offered a key that is let in could be the owner's (a Mac whose agent is not
-// loaded, say): its ban is pushed, with the command as the owner types it, read from
+// An address that offered a key that is let in could be the user's (a Mac whose agent is not
+// loaded, say): its ban is pushed, with the command as the user types it, read from
 // ssh-host.json. `devbox ssh unban` writes ssh-unban.json; the gateway lifts the ban at its next
 // look at the config files. A ban that came after the request stands. The phone is told once a
 // day for the address.
@@ -339,7 +339,7 @@ func TestABanOfAnAddressThatCouldBeYoursIsPushedAndLiftedWhenAsked(t *testing.T)
 		!strings.Contains(got, "after 5 connections that offered no key. A key that is let in came from it before. If it is yours, on the server: moi devbox ssh unban 127.0.0.1") {
 		t.Errorf("the push: %s", got)
 	}
-	// Its end in the host's time with the zone, as everywhere a person reads (QA pass 4, sweep 1).
+	// Its end in the host's time with the zone, as everywhere a person reads.
 	if !regexp.MustCompile(`may not connect until \d\d:\d\d EST, after`).MatchString(n.got()[0]) {
 		t.Errorf("the ban's end is not local with its zone: %s", n.got()[0])
 	}
@@ -515,4 +515,89 @@ func TestLoggedInConnectionsAreCapped(t *testing.T) {
 		_ = client.Close()
 		return err == nil
 	})
+}
+
+// After a Mac restarts, its agent offers the paired key's public half and never signs, which
+// must not read in the log as doctor's own probe does ("a key that may log in was asked about").
+// A device that does so is said once for the connection, by the key's name, and the status keeps
+// the last time for each key; a probe from this host is still only a question.
+func TestAKeyAcceptedAndNeverSignedWithIsSaidByName(t *testing.T) {
+	h := start(t, withFakeClock(), sshFrom("198.51.100.7"))
+	owner := h.pair()
+	h.probe(owner.PublicKey()) // from "elsewhere": the agent that has the public half only
+	want := `msg="ssh: the key laptop was accepted, but the client never signed with it (its SSH agent may not hold the private key)" from=198.51.100.7`
+	// The gateway says it when the connection has ended, which is after the client saw it end.
+	eventually(t, "the key that was never signed with to be said", func() bool { return strings.Contains(h.logs.String(), want) })
+	if logs := h.logs.String(); strings.Count(logs, want) != 1 {
+		t.Errorf("said %d times:\n%s", strings.Count(logs, want), logs)
+	}
+	unsigned := h.status().SSH.Unsigned
+	if len(unsigned) != 1 || unsigned[0].Name != "laptop" || unsigned[0].From != "198.51.100.7" || unsigned[0].At != h.clock.Now().UnixMilli() {
+		t.Errorf("the status: %+v", unsigned)
+	}
+	if stats := h.status().SSH; stats.Banned != 0 || stats.Failures != 0 {
+		t.Errorf("counted as a failure: %+v", stats)
+	}
+	var public gateway.Status
+	h.get(codeHost, "/__devbox/status", header("X-Forwarded-For", "203.0.113.9")).json(t, &public)
+	if public.SSH != nil && public.SSH.Unsigned != nil {
+		t.Errorf("the public status names the device: %+v", public.SSH.Unsigned)
+	}
+}
+
+// A key that was accepted and never signed with is named by `ssh status` and doctor for as long
+// as the device cannot log in: kept in memory only, a restart of the gateway (every release)
+// would forget it. A client that offers and quits is kept in keys-unsigned.json, read again by the next gateway, and
+// gone only when a login with that key works.
+func TestAKeyNeverSignedWithIsKeptUntilALoginWithItWorks(t *testing.T) {
+	h := start(t, withFakeClock(), sshFrom("198.51.100.7"))
+	owner := h.pair()
+	fingerprint := ssh.FingerprintSHA256(owner.PublicKey())
+	h.probe(owner.PublicKey()) // offers the key, is told it would be let in, and quits
+	eventually(t, "the offer in the status", func() bool { return len(h.status().SSH.Unsigned) == 1 })
+	kept := func() string {
+		data, _ := os.ReadFile(h.sshFile("keys-unsigned.json"))
+		return string(data)
+	}
+	eventually(t, "the offer on disk", func() bool {
+		return strings.Contains(kept(), fingerprint) && strings.Contains(kept(), `"from": "198.51.100.7"`) && strings.Contains(kept(), `"name": "laptop"`)
+	})
+	if info, err := os.Stat(h.sshFile("keys-unsigned.json")); err != nil || info.Mode().Perm() != 0o600 {
+		t.Errorf("keys-unsigned.json: %v %v", info, err)
+	}
+	client, err := h.ssh(vmUser, owner)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer client.Close()
+	eventually(t, "a login to clear it", func() bool {
+		return len(h.status().SSH.Unsigned) == 0 && !strings.Contains(kept(), fingerprint)
+	})
+}
+
+// A gateway that starts finds the offers the one before it kept, and says them for as long as
+// the key is let in.
+func TestTheKeysNeverSignedWithAreReadAgainByTheNextGateway(t *testing.T) {
+	signer, line := newKey(t)
+	fingerprint := ssh.FingerprintSHA256(signer.PublicKey())
+	h := start(t, withUnsigned(`{"v":1,"keys":[{"name":"laptop","fingerprint":"`+fingerprint+`","from":"198.51.100.7","at":1790000000000}]}`))
+	h.authorize(line + " laptop paired 2026-03-04")
+	eventually(t, "the offer the gateway before kept", func() bool {
+		unsigned := h.status().SSH.Unsigned
+		return len(unsigned) == 1 && unsigned[0] == gateway.Unsigned{Name: "laptop", Fingerprint: fingerprint, From: "198.51.100.7", At: 1790000000000}
+	})
+	h.authorize()
+	eventually(t, "a removed key to be no device's", func() bool { return len(h.status().SSH.Unsigned) == 0 })
+}
+
+// The same from this host is `pair` or `doctor` asking, and leaves no record.
+func TestAKeyAskedAboutFromThisHostIsNoUnsignedRecord(t *testing.T) {
+	h := start(t, withFakeClock())
+	h.probe(h.pair().PublicKey())
+	if unsigned := h.status().SSH.Unsigned; unsigned != nil {
+		t.Errorf("a probe was recorded: %+v", unsigned)
+	}
+	if !strings.Contains(h.logs.String(), `msg="ssh: a key that may log in was asked about"`) {
+		t.Error("the probe was not logged as one")
+	}
 }

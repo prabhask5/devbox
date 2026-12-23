@@ -1,4 +1,4 @@
-//! Pushes to the owner's phone through ntfy (<https://ntfy.sh>). A push is one `curl`, whose
+//! Pushes to the user's phone through ntfy (<https://ntfy.sh>). A push is one `curl`, whose
 //! whole request (the URL with the topic, the token, the message) goes in on standard input as a
 //! curl config, so no secret is ever on a command line.
 
@@ -18,7 +18,7 @@ pub enum Priority {
     Low,
     /// The usual.
     Default,
-    /// Something needs the owner.
+    /// Something needs the user.
     High,
 }
 

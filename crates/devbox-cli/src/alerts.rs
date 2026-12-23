@@ -1,5 +1,5 @@
-//! `devbox alerts`: pushes to the owner's phone when an agent needs them or a long task ends
-//! (ARCHITECTURE.md § In the VM). A user service in the VM follows `rex events --all --json` and sends through
+//! `devbox alerts`: pushes to the user's phone when an agent needs them or a long task ends
+//! (ARCHITECTURE.md § In the devbox). A user service in the VM follows `rex events --all --json` and sends through
 //! ntfy when
 //!
 //! - a program's status becomes `blocked` (it asks a question or for permission): priority high;
@@ -73,7 +73,7 @@ struct Event<'a> {
 }
 
 fn text<'a>(value: &'a Value, key: &str) -> Option<&'a str> {
-    // Blank is missing: a title of spaces made a push with neither title nor text (2026-12-12).
+    // Blank is missing: a title of spaces would make a push with neither title nor text.
     value.get(key).and_then(Value::as_str).filter(|s| !s.trim().is_empty())
 }
 
@@ -221,7 +221,7 @@ impl Watcher {
                     .join("\n");
                 // A notice with only a title still says where it came from.
                 let body =
-                    if body.is_empty() { "from a terminal of the VM".to_owned() } else { body };
+                    if body.is_empty() { "from a terminal of the devbox".to_owned() } else { body };
                 vec![Message::new(one_line(title, 120), body)]
             }
             "program_status_changed" => self.status(&event, now).into_iter().collect(),
@@ -306,7 +306,7 @@ fn lines(parts: &[&str]) -> String {
 }
 
 fn minutes(secs: u64) -> String {
-    if secs < 120 { format!("{secs}s") } else { format!("{} min", secs / 60) }
+    if secs < 120 { format!("{secs}s") } else { format!("{}m", secs / 60) }
 }
 
 fn percent_decoded(path: &str) -> String {

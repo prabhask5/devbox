@@ -1,5 +1,14 @@
 import type { GatewayStatus, SyncState, Wake } from "./status.ts";
-import { estimateOf, phasesOf, progress, readyHow, seconds, waitedMs } from "./wake.ts";
+import {
+  estimateOf,
+  phasesOf,
+  progress,
+  readyHow,
+  rowsOf,
+  seconds,
+  spoken,
+  waitedMs,
+} from "./wake.ts";
 
 /** What the gateway tells the page about the request it answered with the boot screen. */
 export interface Boot {
@@ -46,7 +55,7 @@ interface Headline {
 /** What the page should do by itself once it shows a state. */
 export type Followup = "none" | "open" | "reconnect";
 
-/** Where a wake came from, in words; no device or address, which only the owner sees. */
+/** Where a wake came from, in words; no device or address, which only the user sees. */
 function startedFrom(reason: string): string {
   if (reason === "ssh") return "Rex or SSH";
   if (reason === "login") return "the wake password";
@@ -76,11 +85,29 @@ function sleepStep(status: GatewayStatus, now: number): string {
       return `Its maintenance first (${took}), then its memory is saved.`;
     case "looking":
       return "A last look at what runs, then its memory is saved.";
-    case "saving":
+    case "saving": {
+      // A save's spans as every other place says them.
+      const saved = spoken(Math.max(0, now - sleeping.stepBegan));
       return sleeping.expectMs !== undefined
-        ? `Saving its memory: ${took} of about ${seconds(sleeping.expectMs)}.`
-        : `Saving its memory: ${took}.`;
+        ? `Saving its memory: ${saved} of about ${spoken(sleeping.expectMs)}.`
+        : `Saving its memory: ${saved}.`;
+    }
   }
+}
+
+/**
+ * The save, which cannot be stopped: that it sleeps then, with the one estimate of a save every
+ * place gives (how long it has left by the last one's length), or, once a wake was asked, at
+ * once "waking as soon as the save ends", so that a click during the save shows something.
+ */
+function savingSays(status: GatewayStatus, now: number, asked = false): string | undefined {
+  const sleeping = status.sleeping;
+  if (sleeping?.step !== "saving") return undefined;
+  const took = Math.max(0, now - sleeping.stepBegan);
+  const left = sleeping.expectMs !== undefined ? Math.max(0, sleeping.expectMs - took) : 30000;
+  const about = spoken(Math.max(1000, left));
+  if (asked || sleeping.wakesAfter) return `Waking as soon as the save ends (about ${about}).`;
+  return `Saving its memory, then it sleeps (about ${about}): this can't be stopped. Press Wake it, or any key, to wake it as soon as the save ends.`;
 }
 
 /** Who put it to sleep and when: "put to sleep by you at 20:35 EST". */
@@ -89,6 +116,25 @@ function sleptWhen(status: GatewayStatus): string {
   if (!stop) return "";
   const who = stop.by === "you" ? "put to sleep by you" : `asleep since it was ${stop.reason}`;
   return stop.by === "you" ? `${who} at ${clock(stop.at)}` : `${who}, at ${clock(stop.at)}`;
+}
+
+/**
+ * The footer: the sleep under way, from when it began, while one is; "Went to sleep at …" only
+ * once it has slept, or it would name the sleep before while this one saves its memory. Both
+ * from the records `--why` reads: the sleep's own, then `lastStop`.
+ */
+function sleepFooter(status: GatewayStatus | undefined): string {
+  const sleeping = status?.sleeping;
+  if (sleeping) return `Going to sleep since ${clock(sleeping.began)} (${sleeping.reason})`;
+  const stop = status?.lastStop;
+  if (
+    !stop ||
+    status.state === "awake" ||
+    status.phase === "stopping" ||
+    status.phase === "maintaining"
+  )
+    return "";
+  return `Went to sleep at ${clock(stop.at)} (${stop.reason})`;
 }
 
 /**
@@ -118,7 +164,7 @@ function headline(
     return {
       dot: "",
       title: "devbox is not set up yet",
-      sub: "Run devbox up on the host to finish setting it up.",
+      sub: "Run devbox up on the server to finish setting it up.",
     };
   }
   const live = shownWake(boot, status, followed);
@@ -142,21 +188,23 @@ function headline(
       return {
         dot: "live",
         title: "Going to sleep…",
-        sub: `${sleepStep(status, now)} Click Wake it, or press a key, to wake it again.`,
+        sub:
+          savingSays(status, now) ??
+          `${sleepStep(status, now)} Press Wake it, or any key, to keep it awake.`,
       };
     }
     if (status?.state === "awake") {
       return {
         dot: "",
         title: "Devbox is awake",
-        sub: "Click Wake it, or press a key, to open it.",
+        sub: "Press Wake it, or any key, to open it.",
       };
     }
     const when = status ? sleptWhen(status) : "";
     return {
       dot: "",
       title: "Devbox is asleep",
-      sub: `${when ? `It was ${when}. ` : ""}It stays asleep until you click Wake it or press a key here.`,
+      sub: `${when ? `It was ${when}. ` : ""}Press Wake it, or any key, to wake it: opening this page never does.`,
     };
   }
   if (!status) return { dot: "", title: "Connecting…", sub: "" };
@@ -172,7 +220,9 @@ function headline(
     return {
       dot: "live",
       title: "Going to sleep…",
-      sub: `${sleepStep(status, now)} You asked to wake it: it wakes as soon as that is done.`,
+      sub:
+        savingSays(status, now, true) ??
+        `${sleepStep(status, now)} You asked to wake it: it wakes as soon as that is done.`,
     };
   }
   if (status.phase === "maintaining" && !wake) {
@@ -249,8 +299,8 @@ function Check() {
 
 function syncLine(sync: SyncState | undefined): string {
   if (!sync || sync.total === 0) return "";
-  const current = sync.current === undefined ? "" : ` · ${sync.current}`;
-  return `${String(sync.done)} of ${String(sync.total)} repos${current}`;
+  const current = sync.current === undefined ? "" : ` · ${shownName(sync.current)}`;
+  return `${String(sync.done)} of ${String(sync.total)} repositories${current}`;
 }
 
 function Phases({ wake, now }: { wake: Wake; now: number }) {
@@ -271,7 +321,7 @@ function Phases({ wake, now }: { wake: Wake; now: number }) {
           <span class="t">{seconds(waited)}</span>
         </li>
       )}
-      {phasesOf(wake).map(({ id, label }) => {
+      {rowsOf(wake, now).map(({ id, label, folded }) => {
         const timing = wake.phases[id];
         const eta = estimateOf(wake, id);
         let state = "pending";
@@ -284,11 +334,12 @@ function Phases({ wake, now }: { wake: Wake; now: number }) {
         } else if (timing?.end !== undefined) {
           state = "done";
           icon = <Check />;
-          time = seconds(timing.end - timing.start);
+          // With the steps after it that took no time to speak of.
+          time = seconds(timing.end - timing.start + folded);
         } else if (timing && wake.current === id) {
           state = "active";
           icon = <span class="spin" />;
-          // Past its estimate a step never counts below zero: it says so (4AG of QA pass 4).
+          // Past its estimate a step never counts below zero: it says so.
           const running = now - timing.start;
           time =
             seconds(running) +
@@ -325,18 +376,53 @@ function Phases({ wake, now }: { wake: Wake; now: number }) {
   );
 }
 
+/** `~/dotfiles` as a sync names it: the copy shells and agents read, not the repository. */
+const MIRROR = "~/dotfiles";
+
+/** A repository's name as the page shows it: the live copy of the dotfiles says what it is. */
+function shownName(name: string): string {
+  return name === MIRROR ? "dotfiles (live copy)" : name;
+}
+
 const MARKS: Partial<Record<string, string>> = { updated: " ↓", conflict: " ⚠", error: " ✕" };
 
+/** What each chip's state is, said on hover: no chip is a colour alone. */
+const STATES: Record<string, string> = {
+  current: "up to date, nothing to do",
+  updated: "updated from GitHub",
+  cloned: "cloned",
+  conflict: "left as it was",
+  skipped: "skipped",
+  error: "failed",
+};
+
 function Repos({ sync }: { sync: SyncState | undefined }) {
+  // The one being synced is drawn until its result is there, never beside it.
+  const running =
+    sync?.current !== undefined && !sync.results.some((repo) => repo.name === sync.current)
+      ? sync.current
+      : undefined;
   return (
     <div class="repos">
-      {sync?.results.map((repo) => (
-        <span key={repo.name} class={`chip ${repo.status}`} title={repo.detail}>
-          {repo.name}
-          {MARKS[repo.status] ?? ""}
+      {sync?.results.map((repo) => {
+        const state = STATES[repo.status] ?? repo.status;
+        const said = repo.detail ? `${state}: ${repo.detail}` : state;
+        const what =
+          repo.name === MIRROR
+            ? `${MIRROR}, the copy of your dotfiles that shells and agents read: `
+            : "";
+        return (
+          <span key={repo.name} class={`chip ${repo.status}`} title={what + said}>
+            {shownName(repo.name)}
+            {MARKS[repo.status] ?? ""}
+          </span>
+        );
+      })}
+      {running !== undefined && (
+        <span class="chip syncing" title="being synced now">
+          {shownName(running)}…
         </span>
-      ))}
-      {sync?.current !== undefined && <span class="chip syncing">{sync.current}…</span>}
+      )}
     </div>
   );
 }
@@ -365,19 +451,22 @@ function WakeProgress({ wake, now, onSkip, onRetry, boot }: { wake: Wake } & App
         <span>{left}</span>
       </div>
       <Phases wake={wake} now={now} />
-      <Repos sync={wake.sync} />
+      {/* The buttons stand above the repositories, which grow below them and move nothing. */}
       <div class="row">
         {wake.current === "sync" && !wake.done && !boot.needsAuth && (
           <button type="button" class="ghost" onClick={onSkip}>
             Open now
           </button>
         )}
+        {/* Ready keeps the button's place for the moment before the editor opens. */}
+        {wake.done && !boot.needsAuth && <span class="kept" aria-hidden="true" />}
         {wake.error !== undefined && (
           <button type="button" onClick={onRetry}>
             Try again
           </button>
         )}
       </div>
+      <Repos sync={wake.sync} />
       <details>
         <summary>Details</summary>
         <pre>{wake.log.join("\n")}</pre>
@@ -392,7 +481,6 @@ export function App(props: AppProps) {
   const followed = props.followed ?? false;
   const { dot, title, sub } = headline(boot, status, followed, props.now);
   const wake = shownWake(boot, status, followed);
-  const lastStop = status?.lastStop;
   return (
     <>
       <div class="brand">
@@ -435,11 +523,7 @@ export function App(props: AppProps) {
         </section>
       )}
       {wake && <WakeProgress {...props} wake={wake} />}
-      <footer>
-        {lastStop &&
-          !boot.needsAuth &&
-          `Went to sleep at ${clock(lastStop.at)} (${lastStop.reason})`}
-      </footer>
+      <footer>{boot.needsAuth ? "" : sleepFooter(status)}</footer>
     </>
   );
 }

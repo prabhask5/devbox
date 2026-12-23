@@ -72,11 +72,11 @@
         "samples": 7
       },
       "log": [
-        "Restoring the VM from its saved memory",
-        "VM is running",
+        "Restoring the devbox from its saved memory",
+        "The devbox is running",
         "code-server is up",
-        "Syncing repos",
-        "Repos synced",
+        "Syncing repositories",
+        "Repositories synced",
         "Ready in 3.5s"
       ]
     }

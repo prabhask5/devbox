@@ -201,10 +201,10 @@ func TestOnlyAPairedKeyOfTheVMUserGetsInAndNothingElseWakesTheVM(t *testing.T) {
 
 	time.Sleep(150 * time.Millisecond)
 	if changes := h.incus.StateChanges(); len(changes) != 0 || h.status().Wake != nil {
-		t.Fatalf("a connection that did not authenticate woke the VM: %v", changes)
+		t.Fatalf("a connection that did not authenticate woke the devbox: %v", changes)
 	}
 	if h.vm.sshd.Connections() != 0 {
-		t.Error("a connection that did not authenticate reached the VM")
+		t.Error("a connection that did not authenticate reached the devbox")
 	}
 
 	// The paired key gets in, and a key pressed in its terminal is what wakes the VM.
@@ -247,20 +247,20 @@ func TestAWaitingCommandGetsNothingButWhatTheVMSendsAndRunsWhenTheVMAnswers(t *t
 	defer session.Close()
 	var out, errOut syncBuffer
 	session.Stdout, session.Stderr = &out, &errOut
-	_ = session.Setenv("DEVBOX_TEST", "sent before the VM was there")
+	_ = session.Setenv("DEVBOX_TEST", "sent before the devbox was there")
 	if err := session.Start(`printf '%s' "$DEVBOX_TEST"; exit 4`); err != nil {
 		t.Fatal(err)
 	}
 	// Opened and asked for, with nothing behind it yet, and nothing said on it: a login without a
 	// terminal does not wake the devbox (a client reconnecting by itself), and is held.
 	never(t, "a login without a terminal to wake the devbox", func() bool { return h.status().Wake != nil })
-	if !hasDecision(h.decisions(), gateway.DecisionHeld, "a reconnect from laptop was held: the devbox stays asleep") {
+	if !hasDecision(h.decisions(), gateway.DecisionHeld, "laptop tried to reconnect: it stays asleep until you open a terminal or the editor") {
 		t.Errorf("decisions: %+v", h.decisions())
 	}
 	// Someone at a terminal wakes it with a key; the held command goes on with the wake.
 	wakeByKey(t, h.mustSSH(signer))
 	eventually(t, "the wake", func() bool { return h.status().Wake != nil })
-	never(t, "a byte on a channel without a terminal before the VM sends one", func() bool { return out.String()+errOut.String() != "" })
+	never(t, "a byte on a channel without a terminal before the devbox sends one", func() bool { return out.String()+errOut.String() != "" })
 	if h.vm.sshd.Connections() != 0 {
 		t.Fatalf("before sshd answers: %d connections to it", h.vm.sshd.Connections())
 	}
@@ -269,7 +269,7 @@ func TestAWaitingCommandGetsNothingButWhatTheVMSendsAndRunsWhenTheVMAnswers(t *t
 	if err := session.Wait(); !errors.As(err, &exit) || exit.ExitStatus() != 4 {
 		t.Fatalf("exit: %v", err)
 	}
-	if out.String() != "sent before the VM was there" {
+	if out.String() != "sent before the devbox was there" {
 		t.Errorf("stdout: %q", out.String())
 	}
 	if errOut.String() != "" {
@@ -279,10 +279,10 @@ func TestAWaitingCommandGetsNothingButWhatTheVMSendsAndRunsWhenTheVMAnswers(t *t
 		t.Errorf("state changes: %v", got)
 	}
 	// The command, and the terminal that woke the devbox: the two are relayed side by side, and
-	// the command may end before the terminal's session reaches the VM (seen in CI).
-	eventually(t, "the terminal's session to reach the VM too", func() bool { return len(h.vm.sshd.Sessions()) == 2 })
+	// the command may end before the terminal's session reaches the VM.
+	eventually(t, "the terminal's session to reach the devbox too", func() bool { return len(h.vm.sshd.Sessions()) == 2 })
 	if sessions := h.vm.sshd.Sessions(); !slices.ContainsFunc(sessions, func(s sshd.Session) bool { return s.Env["DEVBOX_TEST"] != "" }) {
-		t.Errorf("what reached the VM: %+v", sessions)
+		t.Errorf("what reached the devbox: %+v", sessions)
 	}
 
 	// A second session on the same connection goes straight through, with nothing added.
@@ -351,7 +351,7 @@ func TestTheRexAppsChannelsAreHeldUntilRexAnswersAndReleasedTogether(t *testing.
 	})
 	eventually(t, "the terminal's shell during the wait for Rex", func() bool { return strings.Contains(screen.String(), "Welcome to the fake VM") })
 	_, _ = io.WriteString(typed, "exit\n")
-	never(t, "a held channel to reach the VM before Rex answers", func() bool { return dials() > 0 })
+	never(t, "a held channel to reach the devbox before Rex answers", func() bool { return dials() > 0 })
 
 	rexUp.Store(true)
 	for range 4 {
@@ -401,11 +401,13 @@ func TestATerminalIsShownTheWakeAndThenTheShell(t *testing.T) {
 	eventually(t, "the gateway to say the devbox is asleep", func() bool { return screen.String() == asleepSaid })
 	never(t, "a terminal to wake the devbox before a key", func() bool { return h.status().Wake != nil })
 	fmt.Fprint(stdin, "\r")
-	eventually(t, "the shell of the VM", func() bool { return strings.Contains(screen.String(), "Welcome to the fake VM") })
+	eventually(t, "the shell of the devbox", func() bool { return strings.Contains(screen.String(), "Welcome to the fake VM") })
 	text := strings.TrimPrefix(screen.String(), asleepSaid)
 	before, _, _ := strings.Cut(text, "Welcome to the fake VM")
-	if !strings.HasPrefix(before, "devbox is asleep — waking it up (about ") || !strings.Contains(before, "\x1b[38;5;114m✓\x1b[0m VM ") ||
-		!strings.Contains(before, " SSH ") || !regexp.MustCompile(`  Ready in \d+s \([^)]*memory restored \d+s\)\.\r\n\r\n$`).MatchString(before) {
+	// The SSH step has a line of its own only when it took half a second or more
+	// (TestAStepUnderHalfASecondHasNoLineOfItsOwn), so none is asked for here.
+	if !strings.HasPrefix(before, "devbox is asleep — waking it up (about ") || !strings.Contains(before, "\x1b[38;5;114m✓\x1b[0m Devbox ") ||
+		!regexp.MustCompile(`  Ready in \d+s \([^)]*memory restored \d+s\)\.\r\n\r\n$`).MatchString(before) {
 		t.Errorf("the screen before the shell:\n%q", before)
 	}
 	fmt.Fprintln(stdin, "echo typed after the wake")
@@ -415,7 +417,7 @@ func TestATerminalIsShownTheWakeAndThenTheShell(t *testing.T) {
 		t.Errorf("the end of the shell: %v", err)
 	}
 	if sessions := h.vm.sshd.Sessions(); len(sessions) != 1 || sessions[0].Term != "xterm-256color" || sessions[0].Cols != 120 || sessions[0].Env["LANG"] != "en_US.UTF-8" {
-		t.Errorf("the pty that reached the VM: %+v", sessions)
+		t.Errorf("the pty that reached the devbox: %+v", sessions)
 	}
 
 	// Awake: the same again shows the shell and not one byte of the gateway's.
@@ -429,7 +431,7 @@ func TestATerminalIsShownTheWakeAndThenTheShell(t *testing.T) {
 	fmt.Fprintln(stdin, "exit")
 	_ = session.Wait()
 	if awake.String() != "Welcome to the fake VM\n" {
-		t.Errorf("an awake VM's screen: %q", awake.String())
+		t.Errorf("an awake devbox's screen: %q", awake.String())
 	}
 }
 
@@ -456,7 +458,7 @@ func TestAVMThatRefusesTheGatewayOrChangedItsKeyIsAHealthProblem(t *testing.T) {
 	upstream, _ := os.ReadFile(h.sshFile("upstream_ed25519_key.pub"))
 	h.vm.sshd.Forget()
 	_, stderr, status := run(t, h.mustSSH(signer), "echo no")
-	if status != 255 || stderr != "" || !strings.Contains(h.logs.String(), "the VM rejected the gateway's SSH key; run `devbox up` on the server") {
+	if status != 255 || stderr != "" || !strings.Contains(h.logs.String(), "the devbox rejected the gateway's SSH key; run `devbox up` on the server") {
 		t.Errorf("stderr %q, exit %d", stderr, status)
 	}
 	if got := problems(); len(got) != 1 || got[0] != "the VM rejected the gateway's SSH key" {
@@ -471,14 +473,14 @@ func TestAVMThatRefusesTheGatewayOrChangedItsKeyIsAHealthProblem(t *testing.T) {
 	// The VM answers with another host key than the one `devbox up` recorded.
 	h.vm.sshd.NewHostKey()
 	_, stderr, status = run(t, h.mustSSH(signer), "echo no")
-	if status != 255 || stderr != "" || !strings.Contains(h.logs.String(), "the VM's SSH host key is not the one `devbox up` recorded") {
+	if status != 255 || stderr != "" || !strings.Contains(h.logs.String(), "the devbox's SSH host key is not the one `devbox up` recorded") {
 		t.Errorf("stderr %q, exit %d", stderr, status)
 	}
 	if got := problems(); len(got) != 1 || got[0] != "the VM's SSH host key changed" {
 		t.Errorf("health: %v", got)
 	}
 	if h.vm.sshd.Sessions()[len(h.vm.sshd.Sessions())-1].Command == "echo no" {
-		t.Error("a session reached a VM whose host key is not the recorded one")
+		t.Error("a session reached a devbox whose host key is not the recorded one")
 	}
 }
 
@@ -506,9 +508,9 @@ func TestForwardsAndTheAgentGoThroughTheRelay(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	fmt.Fprint(local, "through the VM")
-	reply := make([]byte, 14)
-	if _, err := io.ReadFull(local, reply); err != nil || string(reply) != "through the VM" {
+	fmt.Fprint(local, "through the devbox")
+	reply := make([]byte, len("through the devbox"))
+	if _, err := io.ReadFull(local, reply); err != nil || string(reply) != "through the devbox" {
 		t.Errorf("direct-tcpip: %q, %v", reply, err)
 	}
 	_ = local.Close()
@@ -558,7 +560,7 @@ func TestForwardsAndTheAgentGoThroughTheRelay(t *testing.T) {
 	}
 	listed, err := session.Output("devbox-test-agent-keys")
 	if err != nil || !strings.HasSuffix(string(listed), " a key in the client's agent\n") {
-		t.Errorf("the agent from the VM: %q, %v", listed, err)
+		t.Errorf("the agent from the devbox: %q, %v", listed, err)
 	}
 
 	// X11 is not relayed.
@@ -615,10 +617,10 @@ func TestATerminalIsActivityAndTheRexAppIsNotAndSleepEndsBoth(t *testing.T) {
 		return idle != nil && idle.GatewayIdleMs < int(time.Minute.Milliseconds()) &&
 			idle.LastActivity != nil && idle.LastActivity.Kind == gateway.ActivitySSHVM
 	})
-	if cause := h.status().Idle.LastActivity; cause == nil || cause.Kind != gateway.ActivitySSHVM || !strings.HasPrefix(cause.Detail, "typing in a terminal of the VM (") {
+	if cause := h.status().Idle.LastActivity; cause == nil || cause.Kind != gateway.ActivitySSHVM || !strings.HasPrefix(cause.Detail, "typing in a terminal of the devbox (") {
 		t.Errorf("the countdown's cause: %+v", cause)
 	}
-	if !strings.Contains(h.logs.String(), "idle countdown restarted: typing in a terminal of the VM") {
+	if !strings.Contains(h.logs.String(), "idle countdown restarted: typing in a terminal of the devbox") {
 		t.Errorf("the journal does not say why the countdown restarted")
 	}
 
@@ -629,7 +631,7 @@ func TestATerminalIsActivityAndTheRexAppIsNotAndSleepEndsBoth(t *testing.T) {
 	select {
 	case <-gone:
 	case <-time.After(5 * time.Second):
-		t.Error("the SSH connection survived the VM going to sleep")
+		t.Error("the SSH connection survived the devbox going to sleep")
 	}
 }
 
@@ -813,9 +815,9 @@ func wakeByKey(t testing.TB, client *ssh.Client) (*ssh.Session, *syncBuffer, io.
 	return session, screen, stdin
 }
 
-// On 2026-12-14 a terminal at the sleeping devbox was told "about 1s" by a restore whose SSH
-// server took 24 s to answer after the VM started: the wait for SSH was a fixed second. It is
-// measured like the other steps, recorded with each wake, and estimated from the last ones.
+// A restored VM's SSH server can take 24 s to answer after the VM started, which a fixed second
+// would call "about 1s". The wait for SSH is measured like the other steps, recorded with each
+// wake, and estimated from the last ones.
 func TestATerminalsEstimateIsMeasuredFromPastWakesSSHIncluded(t *testing.T) {
 	history := `[{"kind":"restore","at":1,"total":40000,"phases":{"start":10000,"rex":200,"code":10,"sync":2200,"ssh":24000}}]`
 	h := start(t, stoppedVM(true), withHistory(history))
@@ -839,4 +841,44 @@ func TestATerminalsEstimateIsMeasuredFromPastWakesSSHIncluded(t *testing.T) {
 		}
 		return records[len(records)-1].Phases["ssh"] > 0
 	})
+}
+
+// The VM's SSH can answer while the start phase, which sets the VM's clock over that SSH, has
+// not ended. Handed over then, the session would run the VM's login banner into a VM line still
+// drawn as under way ("* VM 41.7s - a few more seconds"). Held at the clock, the bytes the client
+// gets end with "Ready in …\r\n" before the first byte from the VM.
+func TestTheWakeOnATerminalEndsWithItsReadyLineBeforeTheVMsFirstByte(t *testing.T) {
+	h := start(t, stoppedVM(true))
+	reached, release := h.logs.holdAt("Set the devbox's clock")
+	defer release()
+	client := h.mustSSH(h.pair())
+	session, err := client.NewSession()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer session.Close()
+	var screen syncBuffer
+	session.Stdout = &screen
+	stdin, _ := session.StdinPipe()
+	_ = session.Setenv("LANG", "en_US.UTF-8")
+	if err := session.RequestPty("xterm-256color", 40, 120, ssh.TerminalModes{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := session.Shell(); err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, "the gateway to say the devbox is asleep", func() bool { return screen.String() == asleepSaid })
+	fmt.Fprint(stdin, "\r")
+	<-reached // the VM's SSH answers; its start phase has not ended
+	eventually(t, "the shell of the devbox", func() bool { return strings.Contains(screen.String(), "Welcome to the fake VM") })
+	before, _, _ := strings.Cut(strings.TrimPrefix(screen.String(), asleepSaid), "Welcome to the fake VM")
+	if !regexp.MustCompile(`  Ready in \d+s \([^)]*\)\.\r\n\r\n$`).MatchString(before) || strings.Contains(before, "a few more seconds\x1b[K\x1b[0m\r\n  Ready") {
+		t.Errorf("the screen before the shell:\n%q", before)
+	}
+	if !strings.Contains(before, "\x1b[38;5;114m✓\x1b[0m Devbox ") {
+		t.Errorf("the devbox line did not end as done:\n%q", before)
+	}
+	release()
+	fmt.Fprintln(stdin, "exit")
+	_ = session.Wait()
 }

@@ -1,4 +1,4 @@
-Syncing 6 repos in <sandbox>/home/code, cloning 1
+Syncing 6 repositories in <sandbox>/home/code, cloning 1
   ↓ brand-new                      new on GitHub
   ✓ current                        up to date on main
   · detached                       detached HEAD

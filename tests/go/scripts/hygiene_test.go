@@ -94,6 +94,16 @@ func TestHygieneRejectsEachViolation(t *testing.T) {
 		{name: "a guide that sends a person to a file", violation: file{path: "docs/a.md", content: "To move the port, edit the file and restart.\n"}, want: "wording that sends a person to a file"},
 		{name: "personal identifier", violation: file{path: "docs/a.md", content: "Ask JDoe about it.\n"}, want: "personal identifier found"},
 		{name: "unexpected top-level path", violation: file{path: "notes.md", content: "x\n"}, want: "unexpected top-level paths:\nnotes.md"},
+
+		{name: "a test round", violation: file{path: "internal/a/a.go", content: "package a\n\n// Looks again before the save (QA pass 4).\n"}, want: "development words (a test round)"},
+		{name: "a test round by its number", violation: file{path: "docs/a.md", content: "Since pass 5 it warns first.\n"}, want: "development words (a test round)"},
+		{name: "a finding's code", violation: file{path: "crates/a/src/lib.rs", content: "// The warning every terminal gets (5AQ).\n"}, want: "development words (a finding's code)"},
+		{name: "a finding's code standing alone", violation: file{path: "tests/go/a/a_test.go", content: "package a\n\n// 6K: a ban is lifted at once.\n"}, want: "development words (a finding's code)"},
+		{name: "a finding's doubled letters", violation: file{path: "tests/rust/tests/a.rs", content: "// [MM] a working holds until a waiting.\n"}, want: "development words (a finding's code)"},
+		{name: "who said it", violation: file{path: "ARCHITECTURE.md", content: "Only a person wakes it (the user's decision).\n"}, want: "development words (who said it)"},
+		{name: "where it was seen", violation: file{path: "internal/a/a.go", content: "package a\n\n// Seen on a real server: the save takes a minute.\n"}, want: "development words (where it was seen)"},
+		{name: "the owner", violation: file{path: "docs/a.md", content: "Then the owner presses Enter.\n"}, want: "development words (the owner"},
+		{name: "a pull request's number", violation: file{path: "internal/a/a.go", content: "package a\n\n// Starts what was never started (#121).\n"}, want: "development words (a pull request's number)"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -130,6 +140,24 @@ func TestHygieneWithoutTheDenylistSaysSoAndFailsOnlyWhereItIsRequired(t *testing
 	urls := file{path: "docs/a.md", content: "Clone https://github.com/jdoe/devbox, or pull ghcr.io/jdoe/devbox-gateway; the default is `jdoe/devbox`.\n"}
 	if code, out := hygiene(t, []string{denylist}, urls); code != 0 {
 		t.Errorf("repository URLs: exit %d\n%s", code, out)
+	}
+}
+
+// What reads like a development word and is not one passes: a size, a colour, the owner of a
+// file. Anything else is let through one line at a time, with the reason on the line.
+func TestHygieneDevelopmentWordsLetThroughWhatIsNotOne(t *testing.T) {
+	fine := []file{
+		{path: "internal/a/a.go", content: "package a\n\n// The state file (2GB at most) belongs to the owner of the instance.\n"},
+		{path: "web/a/src/a.css", content: "a { color: #123; }\n"},
+		{path: "docs/a.md", content: "A compiler makes one pass over the file (pass 2 is the linker's). <!-- hygiene: allow (a compiler's pass) -->\n"},
+	}
+	if code, out := hygiene(t, []string{denylist}, fine...); code != 0 || out != "ok\n" {
+		t.Errorf("exit %d\n%s", code, out)
+	}
+	// The marker needs its reason.
+	bare := file{path: "docs/a.md", content: "Since pass 5 it warns first. <!-- hygiene: allow -->\n"}
+	if code, out := hygiene(t, []string{denylist}, bare); code != 1 || !strings.Contains(out, "development words (a test round)") {
+		t.Errorf("a marker without a reason: exit %d\n%s", code, out)
 	}
 }
 

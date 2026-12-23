@@ -4,7 +4,7 @@
 //! A host command (`up`, `down`, `update`, `status`, `doctor`, `ssh`, `ntfy`, `password`) started by
 //! another user is started again through `sudo` with the same arguments: sudo asks for the password,
 //! and the command runs as if it had been typed after `sudo`. In the VM nothing is ever elevated: its
-//! commands run as the owner. devbox's own variables (`DEVBOX_*`) and the GitHub token
+//! commands run as the user. devbox's own variables (`DEVBOX_*`) and the GitHub token
 //! (`GITHUB_TOKEN`, `GH_TOKEN`) go along by name, and so do the terminal's settings
 //! ([`devbox_core::ui::VARIABLES`]: `NO_COLOR`, `COLUMNS`, …); nothing else does.
 

@@ -1,10 +1,10 @@
-//! What devbox gives every coding agent in the VM, with or without the owner's dotfiles: the
-//! machine instructions (written from the VM's real memory and disk, and read before the owner's
+//! What devbox gives every coding agent in the VM, with or without the user's dotfiles: the
+//! machine instructions (written from the VM's real memory and disk, and read before the user's
 //! own), the `qa` command and the skills that use it, the session hooks, the `PATH` the user's
-//! services start with, and the paths every repository ignores (ARCHITECTURE.md § In the VM,
+//! services start with, and the paths every repository ignores (ARCHITECTURE.md § In the devbox,
 //! Agents).
 //!
-//! The owner's dotfiles add to it and win: a skill of theirs with a name of devbox's takes its
+//! The user's dotfiles add to it and win: a skill of theirs with a name of devbox's takes its
 //! place, `[agents] skip` switches parts of devbox's off, and `[agents] hooks` registers their own
 //! hooks next to devbox's. What is there and is not devbox's (a `qa` of their own, a hook they
 //! registered themselves, a `CLAUDE.md` they wrote) is left as it is.
@@ -27,7 +27,7 @@ pub enum Updates {
 /// An agent devbox installs in the VM.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Agent {
-    /// Its program, and the name devbox and the owner use for it.
+    /// Its program, and the name devbox and the user use for it.
     pub program: &'static str,
     /// What people call it.
     pub name: &'static str,
@@ -36,7 +36,7 @@ pub struct Agent {
 }
 
 /// Every agent devbox installs, the one list `up` (`--no-agent`), `doctor`, `busy` and `maintain`
-/// use (HH of QA pass 3: maintain left claude out of its list).
+/// use, so that none of them leaves an agent out.
 pub const AGENTS: [Agent; 3] = [
     Agent { program: "claude", name: "Claude Code", updates: Updates::Itself },
     Agent {
@@ -68,7 +68,7 @@ use crate::system::{Command, FileKind, System, is_dir};
 
 /// The skills devbox ships: each a folder of files, written to [`SKILLS_HOME`] and linked to
 /// where agents look for skills.
-pub const SKILLS: &[(&str, &[(&str, &str)])] = &[
+pub(crate) const SKILLS: &[(&str, &[(&str, &str)])] = &[
     ("dev-stack", &[("SKILL.md", include_str!("../vm/agents/skills/dev-stack/SKILL.md"))]),
     ("qa-backend", &[("SKILL.md", include_str!("../vm/agents/skills/qa-backend/SKILL.md"))]),
     ("qa-cli", &[("SKILL.md", include_str!("../vm/agents/skills/qa-cli/SKILL.md"))]),
@@ -92,32 +92,32 @@ pub const SKILLS: &[(&str, &[(&str, &str)])] = &[
 ];
 
 /// `qa`: starts what an agent runs for a test and makes sure it ends (`vm/agents/qa`).
-pub const QA: &str = include_str!("../vm/agents/qa");
+pub(crate) const QA: &str = include_str!("../vm/agents/qa");
 
 /// The machine instructions, with `{memory}`, `{disk}` and `{free}` to fill in.
-pub const INSTRUCTIONS: &str = include_str!("../vm/agents/AGENTS.md");
+pub(crate) const INSTRUCTIONS: &str = include_str!("../vm/agents/AGENTS.md");
 
-/// Where devbox's skills are written, in the owner's home.
+/// Where devbox's skills are written, in the user's home.
 pub const SKILLS_HOME: &str = ".local/share/devbox/skills";
-/// Where devbox's `qa` is written, in the owner's home; `~/.local/bin/qa` links to it.
-pub const QA_HOME: &str = ".local/share/devbox/bin/qa";
-/// The machine instructions, in the owner's home.
-pub const INSTRUCTIONS_HOME: &str = ".config/devbox/AGENTS.md";
+/// Where devbox's `qa` is written, in the user's home; `~/.local/bin/qa` links to it.
+pub(crate) const QA_HOME: &str = ".local/share/devbox/bin/qa";
+/// The machine instructions, in the user's home.
+pub(crate) const INSTRUCTIONS_HOME: &str = ".config/devbox/AGENTS.md";
 /// The paths devbox's tools and agents leave in a repository, ignored in every one.
 pub const IGNORED: [&str; 3] = [".qa/", ".playwright-cli/", ".claude/worktrees/"];
 
 /// Where agents look for skills: Claude Code (and opencode) in the first, Codex (and opencode) in
-/// the second. `~/.codex/skills` is Codex's older place, which it still reads: devbox's links
-/// there are taken away so that a skill is not offered twice.
+/// the second.
 const SKILL_DIRS: [&str; 2] = [".claude/skills", ".agents/skills"];
-const OLD_SKILL_DIR: &str = ".codex/skills";
 
 const EXCLUDE_BEGIN: &str = "# >>> devbox: what devbox's tools and agents leave";
 const EXCLUDE_END: &str = "# <<< devbox";
-/// The first line of the Codex instructions devbox writes: how a file of devbox's is told apart.
 /// How much of `~/.codex/AGENTS.md` Codex reads.
 const CODEX_LIMIT: usize = 32 * 1024;
-const CODEX_MARK: &str = "<!-- devbox: machine instructions, then the owner's. Written by devbox; edit the owner's file in the dotfiles. -->";
+/// The first line of the Codex instructions devbox writes.
+const CODEX_MARK: &str = "<!-- devbox: machine instructions, then the user's. Written by devbox; edit the user's file in the dotfiles. -->";
+/// How a file of devbox's is told apart: by how its first line begins, whatever the rest says.
+const CODEX_MARK_START: &str = "<!-- devbox: machine instructions";
 
 /// What one hook runs, as an agent's settings hold it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -132,12 +132,15 @@ pub struct Hook {
     pub timeout: u64,
 }
 
+/// The longest an agent's hook holds a turn while the VM's memory is saved, in seconds.
+pub const SAVE_WAIT_SECS: u64 = 1800;
+
 /// devbox's own hooks, for the agents with hooks: they hand each session to devbox, which keeps
 /// a record of it and cleans up after its terminal (ARCHITECTURE.md § Sessions), and they say
 /// when the agent works and when it waits for its owner, which is what keeps the VM awake or not
-/// (ARCHITECTURE.md § In the VM).
+/// (ARCHITECTURE.md § In the devbox).
 #[must_use]
-pub fn own_hooks(home: &Path, agent: &str) -> Vec<Hook> {
+pub(crate) fn own_hooks(home: &Path, agent: &str) -> Vec<Hook> {
     let devbox = home.join(".local/bin/devbox");
     let run = |what: &str| format!("'{}' session hook {agent} {what}", devbox.display());
     let hook = |event: &str, matcher: &str, what: &str, timeout: u64| Hook {
@@ -151,9 +154,11 @@ pub fn own_hooks(home: &Path, agent: &str) -> Vec<Hook> {
         // Claude Code gives every SessionEnd hook together 1.5 s unless one asks for more; the
         // hook only writes down that the agent ended and leaves the work to the sweeper.
         hook("SessionEnd", "", "end", 5),
-        // What it does: a prompt or a tool's end starts work, the end of a turn waits.
-        hook("UserPromptSubmit", "", "working", 5),
-        hook("PostToolUse", "", "working", 5),
+        // What it does: a prompt or a tool's end starts work, the end of a turn waits. While
+        // the VM's memory is being saved, these hold the turn until it is awake again, and
+        // only then: so they get the longest a save takes.
+        hook("UserPromptSubmit", "", "working", SAVE_WAIT_SECS),
+        hook("PostToolUse", "", "working", SAVE_WAIT_SECS),
         hook("Stop", "", "waiting", 5),
     ];
     match agent {
@@ -177,12 +182,12 @@ const OPENCODE_PLUGIN_MARK: &str =
     "// devbox: tells devbox when OpenCode works and when it waits for you. Written by devbox.";
 
 /// Where `OpenCode` loads the plugins of every project from, under the home.
-pub const OPENCODE_PLUGIN: &str = ".config/opencode/plugins/devbox.js";
+pub(crate) const OPENCODE_PLUGIN: &str = ".config/opencode/plugins/devbox.js";
 
 /// The plugin for `OpenCode`, which has no hooks: on its events it runs devbox as the hooks of the
 /// others do.
 #[must_use]
-pub fn opencode_plugin(home: &Path) -> String {
+pub(crate) fn opencode_plugin(home: &Path) -> String {
     let devbox = home.join(".local/bin/devbox");
     format!(
         "{OPENCODE_PLUGIN_MARK}\n\
@@ -206,7 +211,7 @@ pub fn opencode_plugin(home: &Path) -> String {
     )
 }
 
-/// Writes the plugin of [`opencode_plugin`] where `OpenCode` is set up; a file of the owner's of
+/// Writes the plugin of [`opencode_plugin`] where `OpenCode` is set up; a file of the user's of
 /// the same name is kept first.
 fn opencode_hooks(system: &dyn System, home: &Path, skip: bool, done: &mut Applied) {
     let path = home.join(OPENCODE_PLUGIN);
@@ -233,15 +238,18 @@ fn opencode_hooks(system: &dyn System, home: &Path, skip: bool, done: &mut Appli
 pub struct Applied {
     /// What changed.
     pub changed: Vec<String>,
-    /// What was left as it is and why, when the owner may want to know.
+    /// What was left as it is and why, when the user may want to know.
     pub notes: Vec<String>,
     /// What each kit of [`Setup::kits`] added, in their order.
     pub kits: Vec<kits::Added>,
+    /// The hooks that were put right, each a change for the VM's log of changes
+    /// ([`crate::kept`]), which whoever applies keeps.
+    pub righted: Vec<crate::talk::Change>,
 }
 
 /// Everything [`apply`] needs to know.
 pub struct Setup<'a> {
-    /// The owner's home.
+    /// The user's home.
     pub home: &'a Path,
     /// The dotfiles checkout (`~/dotfiles`), whether or not there is one.
     pub dotfiles: &'a Path,
@@ -251,7 +259,7 @@ pub struct Setup<'a> {
     /// branch of its own ([`crate::dotfiles::context_home`]).
     pub context_dir: &'a str,
     /// The agent kits, in the order of `[kits]`: each layer after devbox's and before the
-    /// owner's.
+    /// user's.
     pub kits: &'a [Kit],
 }
 
@@ -374,7 +382,7 @@ fn write_if_changed(
     }
 }
 
-/// Keeps a file of the owner's that devbox takes the place of, as `dotfiles.sh` does: the first
+/// Keeps a file of the user's that devbox takes the place of, as `dotfiles.sh` does: the first
 /// one kept is the original and is never written over.
 pub(crate) fn keep(system: &dyn System, home: &Path, path: &Path, done: &mut Applied) {
     let Ok(relative) = path.strip_prefix(home) else { return };
@@ -392,7 +400,7 @@ pub(crate) fn keep(system: &dyn System, home: &Path, path: &Path, done: &mut App
     }
 }
 
-/// `~/.claude/CLAUDE.md`: imports devbox's machine instructions first, then the owner's and their
+/// `~/.claude/CLAUDE.md`: imports devbox's machine instructions first, then the user's and their
 /// context. Claude Code reads the imports in order, and the later text is what it reads last.
 fn claude_instructions(
     system: &dyn System,
@@ -448,7 +456,7 @@ fn claude_instructions(
 }
 
 /// `~/.codex/AGENTS.md`: Codex reads one file at this level, so devbox writes one with its part
-/// first and the owner's after it, and writes it again whenever the dotfiles change.
+/// first and the user's after it, and writes it again whenever the dotfiles change.
 fn codex_instructions(
     system: &dyn System,
     setup: &Setup<'_>,
@@ -463,7 +471,7 @@ fn codex_instructions(
         .as_ref()
         .is_some_and(|t| t.starts_with(setup.dotfiles) || t == &setup.home.join(INSTRUCTIONS_HOME));
     let now = system.read(&path).map(|b| String::from_utf8_lossy(&b).into_owned());
-    let ours_file = now.as_ref().is_ok_and(|t| t.starts_with(CODEX_MARK));
+    let ours_file = now.as_ref().is_ok_and(|t| t.starts_with(CODEX_MARK_START));
     let mut text = String::new();
     if !off {
         text.push_str(devbox_text);
@@ -498,7 +506,7 @@ fn codex_instructions(
             .map(|b| String::from_utf8_lossy(&b).into_owned())
             .unwrap_or_default();
         if !text.is_empty() {
-            text.push_str("\n\n# The owner's instructions (these win where they differ)\n\n");
+            text.push_str("\n\n# The user's instructions (these win where they differ)\n\n");
         }
         text.push_str(&theirs);
     }
@@ -526,7 +534,7 @@ fn codex_instructions(
 }
 
 /// opencode reads `~/.config/opencode/AGENTS.md` first and the files of `instructions` in its
-/// config after it: devbox's there, the owner's in the list.
+/// config after it: devbox's there, the user's in the list.
 fn opencode_instructions(
     system: &dyn System,
     setup: &Setup<'_>,
@@ -575,7 +583,7 @@ fn opencode_instructions(
         Ok(data) => {
             let Ok(value @ Value::Object(_)) = serde_json::from_slice(&data) else {
                 done.notes.push(format!(
-                    "{} is not a JSON object: the owner's instructions are not added to it",
+                    "{} is not a JSON object: the user's instructions are not added to it",
                     config.display()
                 ));
                 return;
@@ -584,7 +592,7 @@ fn opencode_instructions(
         }
         Err(_) => json!({"$schema": "https://opencode.ai/config.json"}),
     };
-    // The owner's own entries stay where they are; devbox's come after them, in layer order.
+    // The user's own entries stay where they are; devbox's come after them, in layer order.
     let list = settings["instructions"].as_array().cloned().unwrap_or_default();
     let ours = |v: &Value| v.as_str().is_some_and(|v| before.iter().chain(&wanted).any(|w| w == v));
     let mut list: Vec<Value> = list.into_iter().filter(|v| !ours(v)).collect();
@@ -668,13 +676,6 @@ fn skills(system: &dyn System, setup: &Setup<'_>, done: &mut Applied) {
             || target.starts_with(&kits_home)
             || theirs_dir.as_ref().is_some_and(|d| target.parent() == Some(d.as_path()))
     };
-    // A link of devbox's in the place Codex no longer prefers goes, so it is not offered twice.
-    let old = setup.home.join(OLD_SKILL_DIR);
-    for name in system.read_dir(&old).unwrap_or_default() {
-        if system.read_link(&old.join(&name)).is_ok_and(|t| ours(&t)) {
-            let _ = system.remove_file(&old.join(&name));
-        }
-    }
     for dir in SKILL_DIRS.map(|d| setup.home.join(d)) {
         for name in system.read_dir(&dir).unwrap_or_default() {
             let link = dir.join(&name);
@@ -699,7 +700,7 @@ fn skills(system: &dyn System, setup: &Setup<'_>, done: &mut Applied) {
     }
 }
 
-/// `qa` in `~/.local/bin`, unless the owner has one of their own there. A link that is left
+/// `qa` in `~/.local/bin`, unless the user has one of their own there. A link that is left
 /// dangling into the dotfiles (theirs, from before devbox shipped `qa`) is devbox's to replace.
 fn qa(system: &dyn System, home: &Path, off: bool, done: &mut Applied) {
     let own = home.join(QA_HOME);
@@ -740,7 +741,7 @@ fn qa(system: &dyn System, home: &Path, off: bool, done: &mut Applied) {
     }
 }
 
-/// Where the hook entries of the owner's whose program or script is gone are written, one a
+/// Where the hook entries of the user's whose program or script is gone are written, one a
 /// line, for `devbox doctor` and `devbox status`: devbox does not remove what it did not add.
 pub const BROKEN_HOOKS: &str = ".local/state/devbox/broken-hooks";
 
@@ -753,7 +754,7 @@ fn kit_hooks(
     done: &mut Applied,
 ) -> Vec<(usize, Hook)> {
     // The kits' hooks, for Claude Code (the one agent version 1 of the format knows). One that
-    // the owner's dotfiles register too, or a later kit, is left to them: it runs once.
+    // the user's dotfiles register too, or a later kit, is left to them: it runs once.
     let same = |a: &Hook, b: &Hook| {
         a.event == b.event
             && !base_name(&a.command).is_empty()
@@ -793,8 +794,9 @@ fn kit_hooks(
     from_kits
 }
 
-/// The hooks devbox registers: its own for each agent with hooks, and the owner's
+/// The hooks devbox registers: its own for each agent with hooks, and the user's
 /// `[agents] hooks`, merged into each agent's settings next to what is there.
+#[allow(clippy::too_many_lines)] // one agent after the other, each a few lines
 fn hooks(system: &dyn System, setup: &Setup<'_>, done: &mut Applied) {
     let theirs: Vec<Hook> = setup
         .agents
@@ -859,6 +861,33 @@ fn hooks(system: &dyn System, setup: &Setup<'_>, done: &mut Applied) {
                     }
                 }
                 done.changed.extend(merged.replaced);
+                let own: Vec<String> =
+                    own_hooks(setup.home, agent).into_iter().map(|h| h.command).collect();
+                let shown = match dir.strip_prefix(setup.home) {
+                    Ok(rest) => format!("~/{}", rest.display()),
+                    Err(_) => dir.display().to_string(),
+                };
+                for righted in merged.righted {
+                    let (what, why) = if own.contains(&righted.command) {
+                        (
+                            format!("devbox's {} hook in {shown}", righted.event),
+                            "the entry was not as devbox writes it: its hooks hold a turn while the devbox's memory is saved, and say when an agent works or waits",
+                        )
+                    } else {
+                        (
+                            format!("the {} hook {} in {shown}", righted.event, righted.command),
+                            "the entry was not as the dotfiles or the kit that brings the hook say it now",
+                        )
+                    };
+                    done.changed
+                        .push(format!("put right {what}: {} → {}", righted.before, righted.after));
+                    done.righted.push(
+                        crate::talk::Change::new(crate::talk::Place::Devbox, what, why)
+                            .before(righted.before)
+                            .after(righted.after)
+                            .undo("none: devbox writes these entries as its release needs them, and puts them right again at every sync and maintenance"),
+                    );
+                }
                 if agent == "claude" {
                     for (i, hook) in &from_kits {
                         if merged.added.contains(&hook.command) {
@@ -885,11 +914,11 @@ fn hooks(system: &dyn System, setup: &Setup<'_>, done: &mut Applied) {
 
 /// What [`merge_agent_hooks`] needs besides the hooks: whose entries are whose, and where files are.
 #[derive(Debug, Clone, Copy)]
-pub struct Merge<'a> {
-    /// The owner's home: `~` and `$HOME` in a command.
+pub(crate) struct Merge<'a> {
+    /// The user's home: `~` and `$HOME` in a command.
     pub home: &'a Path,
-    /// The dotfiles checkout: an entry of the owner's that runs a script from there with the
-    /// name of a kit's hook is that hook, registered by an older install script.
+    /// The dotfiles checkout: an entry of the user's that runs a script from there with the
+    /// name of a kit's hook is that hook, registered by the dotfiles' install script.
     pub dotfiles: &'a Path,
     /// The commands devbox added before.
     pub before: &'a [String],
@@ -904,14 +933,82 @@ pub struct Merged {
     pub changed: bool,
     /// The commands devbox has in it now.
     pub added: Vec<String>,
-    /// Entries of the owner's that a kit's hook took the place of, one line each, for people.
+    /// Entries of the user's that a kit's hook took the place of, one line each, for people.
     pub replaced: Vec<String>,
-    /// Entries of the owner's whose program or script is gone, with the file they are in: left
+    /// Entries of the user's whose program or script is gone, with the file they are in: left
     /// as they are, and said.
     pub broken: Vec<String>,
+    /// Entries devbox wrote before that were not as they are wanted now, and were put right.
+    pub righted: Vec<Righted>,
 }
 
-/// The owner's hook entries (`event`, `matcher`, `command`) whose program or script is gone,
+/// A hook devbox wrote that was put right: an entry for its command that had another matcher or
+/// timeout than is wanted now, or stood under an event it is not wanted for (the
+/// hooks that hold a turn through a sleep need their whole timeout).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Righted {
+    /// The agent's event.
+    pub event: String,
+    /// The hook's command.
+    pub command: String,
+    /// What was there: "timeout 10 s".
+    pub before: String,
+    /// What is there now: "timeout 1800 s", or "gone".
+    pub after: String,
+}
+
+/// The matcher and timeout of every entry for `command` under `event`, as they are in the file.
+fn entries_of(hooks: &Value, event: &str, command: &str) -> Vec<(String, Option<u64>)> {
+    let mut found = Vec::new();
+    for group in hooks[event].as_array().into_iter().flatten() {
+        let matcher = group["matcher"].as_str().unwrap_or_default();
+        for h in group["hooks"].as_array().into_iter().flatten() {
+            if h["command"] == json!(command) {
+                found.push((matcher.to_owned(), h["timeout"].as_u64()));
+            }
+        }
+    }
+    found
+}
+
+/// What differs between an entry there and the one wanted, each side in words.
+fn differing(
+    there: &[(String, Option<u64>)],
+    wanted: &[(String, Option<u64>)],
+) -> (String, String) {
+    let matchers = |side: &[(String, Option<u64>)]| {
+        side.iter().map(|(matcher, _)| matcher.clone()).collect::<Vec<_>>()
+    };
+    let timeouts =
+        |side: &[(String, Option<u64>)]| side.iter().map(|(_, t)| *t).collect::<Vec<_>>();
+    let words = |side: &[(String, Option<u64>)]| {
+        let mut said = Vec::new();
+        if there.len() != wanted.len() {
+            said.push(match side.len() {
+                1 => "1 entry".to_owned(),
+                n => format!("{n} entries"),
+            });
+        }
+        if matchers(there) != matchers(wanted) {
+            said.extend(side.iter().map(|(matcher, _)| {
+                if matcher.is_empty() {
+                    "no matcher".to_owned()
+                } else {
+                    format!("matcher {matcher}")
+                }
+            }));
+        }
+        if timeouts(there) != timeouts(wanted) {
+            said.extend(side.iter().map(|(_, timeout)| {
+                timeout.map_or_else(|| "no timeout".to_owned(), |t| format!("timeout {t} s"))
+            }));
+        }
+        said.join(", ")
+    };
+    (words(there), words(wanted))
+}
+
+/// The user's hook entries (`event`, `matcher`, `command`) whose program or script is gone,
 /// said for people.
 fn broken_of(
     path: &Path,
@@ -964,39 +1061,21 @@ fn add_hook(hooks: &mut Value, hook: &Hook) {
     }
 }
 
-/// [`merge_agent_hooks`] as it was before kits' hooks could replace the owner's: the home is the
-/// folder above the agent's (`~/.claude/settings.json` is in `~`), and no entry is a kit's.
-/// Whether the file changed, and the commands devbox's entries now run.
-///
-/// # Errors
-///
-/// A file that is there and is not a JSON object, which is left as it is.
-pub fn merge_hooks(
-    system: &dyn System,
-    path: &Path,
-    wanted: &[Hook],
-    before: &[String],
-) -> Result<(bool, Vec<String>), String> {
-    let home = path.parent().and_then(Path::parent).unwrap_or_else(|| Path::new("/"));
-    let dotfiles = home.join("dotfiles");
-    let merge = Merge { home, dotfiles: &dotfiles, before, kits: &[] };
-    merge_agent_hooks(system, path, wanted, &merge).map(|merged| (merged.changed, merged.added))
-}
-
 /// Merges `wanted` into the hooks of the settings at `path` (Claude Code's and Codex's have the
 /// same shape: event, then `matcher` and `hooks`). An entry devbox added before
 /// (`merge.before`) that is no longer wanted goes (the caller does not want a hook whose program
-/// or script is gone). The owner's entries stay, with two exceptions that count as
+/// or script is gone). The user's entries stay, with two exceptions that count as
 /// absent: one whose program or script is gone (it is reported in [`Merged::broken`], since an
 /// agent fails on it at every turn), and one that runs, from the dotfiles, a script with the name
-/// of a kit's hook for the same event: an older install script's registration of what the kit
-/// now brings, which the kit's takes the place of ([`Merged::replaced`]). Any other entry of the
-/// owner's that runs the same program wins, and the wanted hook is not added.
+/// of a kit's hook for the same event: the dotfiles' install script's registration of what the
+/// kit brings, which the kit's takes the place of ([`Merged::replaced`]). Any other entry of the
+/// user's that runs the same program wins, and the wanted hook is not added.
 ///
 /// # Errors
 ///
 /// A file that is there and is not a JSON object, which is left as it is.
-pub fn merge_agent_hooks(
+#[allow(clippy::too_many_lines)] // one file, from what is there to what is written
+pub(crate) fn merge_agent_hooks(
     system: &dyn System,
     path: &Path,
     wanted: &[Hook],
@@ -1015,7 +1094,7 @@ pub fn merge_agent_hooks(
     }
     drop_unwanted(&mut hooks, before, &wanted_commands);
     let mut merged = Merged::default();
-    // The owner's entries (neither devbox's before nor wanted now), with what each runs.
+    // The user's entries (neither devbox's before nor wanted now), with what each runs.
     let theirs = |hooks: &Value| -> Vec<(String, String, String)> {
         let mut found = Vec::new();
         for (event, groups) in hooks.as_object().into_iter().flatten() {
@@ -1031,7 +1110,7 @@ pub fn merge_agent_hooks(
         }
         found
     };
-    // An older install script's entry for a script a kit now brings: the kit's takes its place.
+    // The dotfiles' install script's entry for a script a kit brings: the kit's takes its place.
     let from_dotfiles = |command: &str| {
         program_of_script(command, merge.home).is_some_and(|file| file.starts_with(merge.dotfiles))
     };
@@ -1055,14 +1134,34 @@ pub fn merge_agent_hooks(
     let owners = theirs(&hooks);
     let gone = |command: &str| missing_file(system, merge.home, command);
     merged.broken = broken_of(path, &owners, &gone);
-    // The owner's entries that work: one that runs the same program is the same hook.
+    // The user's entries that work: one that runs the same program is the same hook.
     let working: Vec<&(String, String, String)> =
         owners.iter().filter(|(_, _, command)| gone(command).is_none()).collect();
+    // A command devbox wrote before, under an event it is not wanted for any more, goes from
+    // there: the entry is devbox's whole, its event too.
+    let events: Vec<String> =
+        hooks.as_object().into_iter().flatten().map(|(e, _)| e.clone()).collect();
+    for command in before.iter().filter(|b| wanted_commands.contains(&b.as_str())) {
+        for event in &events {
+            let wanted_here = wanted.iter().any(|w| w.event == *event && w.command == *command);
+            let there = entries_of(&hooks, event, command);
+            if !wanted_here && !there.is_empty() {
+                remove_command(&mut hooks, event, command);
+                merged.righted.push(Righted {
+                    event: event.clone(),
+                    command: command.clone(),
+                    before: "there".to_owned(),
+                    after: "gone".to_owned(),
+                });
+            }
+        }
+    }
+    let mut seen: Vec<(String, String)> = Vec::new();
     for hook in wanted {
         let program = program_of(&hook.command);
         let name = base_name(&hook.command);
         // A program of the same name that someone else registered for the same event is the
-        // same hook in another place (the owner's copy of a kit's script): it is not run twice.
+        // same hook in another place (the user's copy of a kit's script): it is not run twice.
         let same_name = working.iter().any(|(event, _, command)| {
             *event == hook.event && !name.is_empty() && base_name(command) == name
         });
@@ -1076,6 +1175,31 @@ pub fn merge_agent_hooks(
             })
         });
         if ours_there {
+            // devbox's entry is compared whole, and put right when it is not as wanted now.
+            let key = (hook.event.clone(), hook.command.clone());
+            if !seen.contains(&key) {
+                let wants: Vec<&Hook> = wanted
+                    .iter()
+                    .filter(|w| w.event == hook.event && w.command == hook.command)
+                    .collect();
+                let wanted_so: Vec<(String, Option<u64>)> =
+                    wants.iter().map(|w| (w.matcher.clone(), Some(w.timeout))).collect();
+                let there = entries_of(&hooks, &hook.event, &hook.command);
+                if there != wanted_so {
+                    let (before, after) = differing(&there, &wanted_so);
+                    remove_command(&mut hooks, &hook.event, &hook.command);
+                    for want in wants {
+                        add_hook(&mut hooks, want);
+                    }
+                    merged.righted.push(Righted {
+                        event: hook.event.clone(),
+                        command: hook.command.clone(),
+                        before,
+                        after,
+                    });
+                }
+                seen.push(key);
+            }
             merged.added.push(hook.command.clone());
             continue;
         }
@@ -1173,8 +1297,8 @@ fn missing_file(system: &dyn System, home: &Path, command: &str) -> Option<PathB
     [program, script].into_iter().flatten().find(|file| !system.exists(file))
 }
 
-/// Takes out of the agents' settings the owner's hook entries whose program or script is gone
-/// ([`Merged::broken`]): what `devbox agents --remove-broken-hooks` does when the owner asks
+/// Takes out of the agents' settings the user's hook entries whose program or script is gone
+/// ([`Merged::broken`]): what `devbox agents --remove-broken-hooks` does when the user asks
 /// (`devbox doctor --fix` asks). Returns the lines of what went.
 pub fn remove_broken_hooks(system: &dyn System, home: &Path) -> Vec<String> {
     let mut removed = Vec::new();
@@ -1264,7 +1388,7 @@ fn path_for_services(system: &dyn System, home: &Path, done: &mut Applied) {
 
 /// The block devbox keeps in a repository's `.git/info/exclude`.
 #[must_use]
-pub fn exclude_block() -> String {
+pub(crate) fn exclude_block() -> String {
     let mut text = format!("{EXCLUDE_BEGIN}\n");
     for path in IGNORED {
         text.push_str(path);
@@ -1276,7 +1400,7 @@ pub fn exclude_block() -> String {
 }
 
 /// `.git/info/exclude` of every repository in `~/code`: git reads it besides `.gitignore` and the
-/// owner's `core.excludesFile`, which stays theirs. Worktrees share their repository's.
+/// user's `core.excludesFile`, which stays theirs. Worktrees share their repository's.
 fn ignore_everywhere(system: &dyn System, home: &Path, done: &mut Applied) {
     let code = home.join("code");
     for name in system.read_dir(&code).unwrap_or_default() {
@@ -1293,7 +1417,11 @@ fn ignore_everywhere(system: &dyn System, home: &Path, done: &mut Applied) {
 /// # Errors
 ///
 /// When the file cannot be written.
-pub fn exclude_in(system: &dyn System, git_dir: &Path, done: &mut Applied) -> std::io::Result<()> {
+pub(crate) fn exclude_in(
+    system: &dyn System,
+    git_dir: &Path,
+    done: &mut Applied,
+) -> std::io::Result<()> {
     let path = git_dir.join("info/exclude");
     let now =
         system.read(&path).map(|b| String::from_utf8_lossy(&b).into_owned()).unwrap_or_default();

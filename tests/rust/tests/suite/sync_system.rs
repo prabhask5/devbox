@@ -64,6 +64,8 @@ impl System for Machine {
                 )
             }
             ("git", ["clone", ..]) => ok(""),
+            // What every agent gets is written at every sync, and says how large the disk is.
+            ("df", _) => failed("no df here"),
             other => panic!("unexpected command: {other:?}"),
         })
     }
@@ -219,8 +221,8 @@ fn git_can_never_stop_to_ask_and_the_token_is_never_on_a_command_line() {
 
 #[test]
 fn the_real_host_runs_programs_with_input_environment_and_a_deadline() {
-    let host = Host::new().with_env("DEVBOX_TEST_VALUE", "from the host");
-    assert_eq!(host.env("DEVBOX_TEST_VALUE").as_deref(), Some("from the host"));
+    let host = Host::new().with_env("DEVBOX_TEST_VALUE", "from the server");
+    assert_eq!(host.env("DEVBOX_TEST_VALUE").as_deref(), Some("from the server"));
 
     let shell = |script: &str| Command::new("sh", ["-c", script]);
     let output = host
@@ -232,7 +234,7 @@ fn the_real_host_runs_programs_with_input_environment_and_a_deadline() {
         .unwrap();
     assert_eq!(output.code, Some(3));
     assert!(!output.success() && !output.timed_out);
-    assert_eq!(output.text(), "typed in\nfrom the host/from the command");
+    assert_eq!(output.text(), "typed in\nfrom the server/from the command");
     assert_eq!(output.error_text(), "oops");
 
     let dir = std::env::temp_dir();

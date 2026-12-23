@@ -1,4 +1,4 @@
-//! `devbox pair`: one command lets a device in, everywhere it should go. The owner chooses what
+//! `devbox pair`: one command lets a device in, everywhere it should go. The user chooses what
 //! the device reaches (the devbox, this server's own shell, or both) and which kind of device it
 //! is; the device hands its public key over a one-time link (a phone opens it, a computer pastes
 //! one block that sends it); the key goes into every list chosen; then each entry is tested the
@@ -21,7 +21,7 @@ use crate::system::{Command, System};
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Reach {
-    /// The devbox: the owner's user in the VM.
+    /// The devbox: the VM user.
     Devbox,
     /// This server's own shell, as `host@`.
     Server,
@@ -133,9 +133,9 @@ pub struct Entry {
 pub struct Place {
     /// The SSH host.
     pub host: String,
-    /// The owner's user in the VM.
+    /// The VM user.
     pub vm_user: String,
-    /// The owner's user on this server, whom the host shell logs in as (or would).
+    /// The user's account on this server, which the host shell logs in as (or would).
     pub host_user: String,
     /// Whether the host shell is on.
     pub host_shell: bool,
@@ -151,7 +151,7 @@ pub struct Place {
 pub fn place(system: &dyn System, paths: &Paths) -> Result<Place, SetupError> {
     let Some(config) = existing_config(system, paths) else {
         return fail(format!(
-            "this host is not set up: {} is missing or not valid. On the server, `devbox up` sets it up.",
+            "this server is not set up: {} is missing or not valid. On the server, `devbox up` sets it up.",
             paths.config().display()
         ));
     };
@@ -216,7 +216,7 @@ pub fn named(entries: &[Entry]) -> String {
         .join(", ")
 }
 
-/// Opens a one-time link where the device hands its key, as `devbox ssh keys pair` always did,
+/// Opens a one-time link where the device hands its key, as `devbox ssh keys pair` does,
 /// with what the page shows once it has: the entries to add in Rex.
 ///
 /// # Errors
@@ -253,8 +253,26 @@ pub fn let_in(
     system: &dyn System,
     paths: &Paths,
     key: &str,
+    named: (&str, bool),
+    entries: &[Entry],
+) -> Result<LetIn, SetupError> {
+    let_in_each(system, paths, key, named, entries, &mut |_, _| {})
+}
+
+/// [`let_in`], telling `told` of each list the key was let in to as it happens (the list, and
+/// the key as it is there), before the next list is touched: when a later list fails, what was
+/// let in before it is known, and can be recorded.
+///
+/// # Errors
+///
+/// As [`let_in`].
+pub(crate) fn let_in_each(
+    system: &dyn System,
+    paths: &Paths,
+    key: &str,
     (name, rename): (&str, bool),
     entries: &[Entry],
+    told: &mut dyn FnMut(KeyList, &SshKey),
 ) -> Result<LetIn, SetupError> {
     let options = SshOptions { paths: paths.clone() };
     let mut added = None;
@@ -262,6 +280,9 @@ pub fn let_in(
     let known_as = ssh::known_as(system, paths, key);
     for entry in entries {
         let change = ssh::let_key_in(system, &options, entry.list, key, name, rename)?;
+        if let Some(key) = change.keys.first() {
+            told(entry.list, key);
+        }
         added = added.or_else(|| change.keys.into_iter().next());
     }
     let Some(mut added) = added else { return fail("nothing was chosen for the key to reach.") };
@@ -324,12 +345,12 @@ pub fn probe(system: &dyn System, paths: &Paths, user: &str, key: &str) -> Probe
 }
 
 /// How long `devbox pair` waits for the device's first login.
-pub const FIRST_LOGIN_WITHIN: Duration = Duration::from_secs(5 * 60);
+pub(crate) const FIRST_LOGIN_WITHIN: Duration = Duration::from_secs(5 * 60);
 
 /// When the key with `fingerprint` first logged in at or after `since` (Unix ms), as the gateway
 /// records it, waiting up to `within`. `None` when it did not.
 #[must_use]
-pub fn first_login(
+pub(crate) fn first_login(
     system: &dyn System,
     paths: &Paths,
     fingerprint: &str,
@@ -350,13 +371,33 @@ pub fn first_login(
     }
 }
 
+/// The `LaunchAgent` the block installs on a Mac, which puts the keys of the Keychain back in the
+/// agent at every login (`ssh-add --apple-load-keychain`): macOS's agent forgets them at a restart,
+/// and the Rex app ("SSH agent: System") then has no key.
+pub(crate) const MAC_AGENT: &str = "~/Library/LaunchAgents/io.devbox.ssh-add.plist";
+
+/// The marked lines at the very top of a Mac's `~/.ssh/config`, outside any `Host`, that hold
+/// `IgnoreUnknown UseKeychain`: only Apple's ssh knows `UseKeychain`, an option ssh does not
+/// know is an error in every `Host` entry, matching or not, and `IgnoreUnknown` counts only
+/// where it applies to the host asked for (written inside devbox's entries, it
+/// would leave an ssh that is not Apple's refusing the file for every other host).
+const KEYCHAIN_BEGIN: &str = "# >>> devbox keychain";
+const KEYCHAIN_END: &str = "# <<< devbox keychain";
+
 /// The block a computer pastes into its terminal: POSIX `sh` and OpenSSH, nothing of devbox.
-/// It finds the computer's key (the SSH agent's, for Rex on a Mac with the system agent and for
-/// every client that uses the agent; else `~/.ssh/id_ed25519.pub`; else it makes one), sends it
-/// over the one-time link `url`, pins the gateway's `host_key` in `~/.ssh/known_hosts_devbox`,
-/// writes a `Host` block for each entry at the top of `~/.ssh/config` (as `devbox ssh connect`
-/// does, and replacing what an earlier block wrote), logs in once with each, and says what to
-/// type into Rex. Run again, it changes nothing but the link, which works once.
+/// It finds the computer's key: the SSH agent's (for Rex on a Mac with the system agent and for
+/// every client that uses the agent), else `~/.ssh/id_ed25519`, else it makes one. When the
+/// agent's key has its private file on the computer (an `~/.ssh/id_*` whose public half is the
+/// same), the `Host` entries use that file; only a key that lives in the agent alone (1Password,
+/// Secretive, a hardware key) gets a public-only copy, and the block says the computer logs in
+/// only while the agent holds it (macOS's agent forgets a key at a restart, and a public-only
+/// copy leaves ssh nothing to sign with). On a Mac, for a key with its file, it adds the
+/// Keychain lines, puts the key in the Keychain once with Apple's own `/usr/bin/ssh-add`
+/// (Homebrew's has no `--apple-use-keychain`), and installs [`MAC_AGENT`]. It sends the key over
+/// the one-time link `url`, pins the gateway's `host_key` in `~/.ssh/known_hosts_devbox`, writes
+/// a `Host` block for each entry at the top of `~/.ssh/config` (replacing what an earlier block
+/// wrote), logs in once with each, and says what to type into Rex. Run again, it changes nothing
+/// but the link, which works once. [`computer_undo_block`] takes each of these away.
 #[must_use]
 pub fn computer_block(url: &str, entries: &[Entry], host_key: &str) -> String {
     let (begin, end) = ("# >>> devbox pair", "# <<< devbox pair");
@@ -370,28 +411,30 @@ pub fn computer_block(url: &str, entries: &[Entry], host_key: &str) -> String {
     for entry in entries {
         let _ = writeln!(
             hosts,
-            "printf '%s\\n' 'Host {alias}' '  HostName {host}' '  Port {port}' '  User {user}' \"  IdentityFile $id\" '  IdentitiesOnly yes' '  AddKeysToAgent yes' '  UserKnownHostsFile ~/.ssh/known_hosts_devbox' '  StrictHostKeyChecking yes' '  ConnectTimeout 15' '  ServerAliveInterval 15' '  ServerAliveCountMax 3' '  SendEnv COLORTERM'",
+            "printf '%s\\n' 'Host {alias}' '  HostName {host}' '  Port {port}' '  User {user}' \"  IdentityFile $id\" '  IdentitiesOnly yes'; keep; printf '%s\\n' '  UserKnownHostsFile ~/.ssh/known_hosts_devbox' '  StrictHostKeyChecking yes' '  ConnectTimeout 15' '  ServerAliveInterval 15' '  ServerAliveCountMax 3' '  SendEnv COLORTERM'",
             alias = entry.alias,
             host = entry.host,
             port = entry.port,
             user = entry.user,
         );
     }
-    let mut tries = String::new();
+    // The host the link is on, as the block names it when something else answers for it.
+    let code = url.split("://").nth(1).unwrap_or(url).split('/').next().unwrap_or_default();
+    let aliases = entries.iter().map(|entry| entry.alias.as_str()).collect::<Vec<_>>().join(" ");
+    // The login test, then one login with each entry: which one the gateway said sleeps.
+    let mut tries = format!("{}asleep=\n", super::ssh::LOGIN);
     let mut rex = String::new();
     for entry in entries {
         let _ = writeln!(
             tries,
-            "n=0; until ssh -o BatchMode=yes {alias} true </dev/null 2>/dev/null; do n=$((n+1)); if [ $n -ge 10 ]; then echo 'ssh {alias} does not log in yet: on the server, `devbox pair` says why.' >&2; break; fi; sleep 2; done",
+            "n=0; until devbox_login {alias}; do n=$((n+1)); if [ $n -ge 10 ]; then if ! ssh-add -L 2>/dev/null | grep -qF \"$key\" && [ ! -f \"${{id%.pub}}\" ]; then echo 'ssh {alias} does not log in: the agent has no key for this. Put it back in the agent, then paste this block again.' >&2; else echo 'ssh {alias} does not log in yet: on the server, `devbox pair` says why.' >&2; fi; break; fi; sleep 2; done; if [ -n \"$devbox_asleep\" ]; then asleep='{alias}'; fi",
             alias = entry.alias,
         );
         let _ = writeln!(
             rex,
-            "echo '  {label}: Host {host}  Port {port}  User {user}   (or: ssh {alias})'",
+            "echo '  {label}: {address}   (or: ssh {alias})'",
             label = entry.label,
-            host = entry.host,
-            port = entry.port,
-            user = entry.user,
+            address = crate::render::rex_address(&entry.user, &entry.host, entry.port),
             alias = entry.alias,
         );
     }
@@ -400,26 +443,81 @@ pub fn computer_block(url: &str, entries: &[Entry], host_key: &str) -> String {
          set -e\n\
          umask 077\n\
          mkdir -p ~/.ssh && chmod 700 ~/.ssh && touch ~/.ssh/config\n\
-         key=$(ssh-add -L 2>/dev/null | grep -m 1 '^ssh-ed25519 ' || ssh-add -L 2>/dev/null | grep -m 1 '^ecdsa-sha2-' || true)\n\
-         if [ -n \"$key\" ]; then id=~/.ssh/devbox_agent_key.pub; printf '%s\\n' \"$key\" > \"$id\"; else\n\
+         mac=; if [ \"$(uname -s)\" = Darwin ]; then mac=1; fi\n\
+         line=$(ssh-add -L 2>/dev/null | grep -m 1 '^ssh-ed25519 ' || ssh-add -L 2>/dev/null | grep -m 1 '^ecdsa-sha2-' || true)\n\
+         key=$(printf '%s' \"$line\" | cut -d' ' -f1,2); id=\n\
+         if [ -n \"$key\" ]; then\n\
+         \x20 for pub in ~/.ssh/id_*.pub; do if [ -f \"$pub\" ] && [ -f \"${{pub%.pub}}\" ] && [ \"$(cut -d' ' -f1,2 \"$pub\")\" = \"$key\" ]; then id=${{pub%.pub}}; break; fi; done\n\
+         \x20 if [ -z \"$id\" ]; then id=~/.ssh/devbox_agent_key.pub; printf '%s\\n' \"$line\" > \"$id\"; fi\n\
+         else\n\
          \x20 [ -f ~/.ssh/id_ed25519.pub ] || ssh-keygen -q -t ed25519 -N '' -C \"$(whoami)@$(hostname -s)\" -f ~/.ssh/id_ed25519\n\
-         \x20 key=$(cat ~/.ssh/id_ed25519.pub); id=~/.ssh/id_ed25519\n\
+         \x20 key=$(cut -d' ' -f1,2 ~/.ssh/id_ed25519.pub); id=~/.ssh/id_ed25519\n\
          fi\n\
-         key=$(printf '%s' \"$key\" | cut -d' ' -f1,2)\n\
-         curl -fsS -H 'Content-Type: application/json' -H 'Accept: application/json' --data \"{{\\\"key\\\":\\\"$key\\\"}}\" '{url}' >/dev/null\n\
+         keep() {{ case $id in *.pub) ;; *) printf '%s\\n' '  AddKeysToAgent yes'; if [ -n \"$mac\" ]; then printf '%s\\n' '  UseKeychain yes'; fi ;; esac; }}\n\
+         answer=$(curl -sS -H 'Content-Type: application/json' -H 'Accept: application/json' -w '\\n%{{http_code}} %{{redirect_url}}' --data \"{{\\\"key\\\":\\\"$key\\\"}}\" '{url}') || {{ echo 'The key did not reach the devbox: {code} could not be asked (curl says why, above). Nothing was written to ~/.ssh/config.' >&2; exit 1; }}\n\
+         status=$(printf '%s\\n' \"$answer\" | tail -n 1); body=$(printf '%s\\n' \"$answer\" | sed '$d'); to=${{status#* }}\n\
+         case $body in\n\
+         \x20 *'\"ok\":true'*) ;;\n\
+         \x20 *'\"error\":\"'*) said=${{body#*\\\"error\\\":\\\"}}; printf '%s\\n' \"The key did not reach the devbox: it said: ${{said%%\\\"*}}\" 'Nothing was written to ~/.ssh/config.' >&2; exit 1 ;;\n\
+         \x20 *) case $status in 30*) said=\"a sign-in or a redirect answered in its place (HTTP ${{status%% *}}, to ${{to%%\\?*}})\" ;; *) said=\"HTTP ${{status%% *}} answered, and not with the devbox's own answer\" ;; esac\n\
+         \x20   printf '%s\\n' \"The key did not reach the devbox: $said.\" 'Whatever is in front of {code} (Cloudflare Access, another sign-in) has to let the path __devbox/pair through without a sign-in: the link is the secret, works once and for ten minutes, and takes only a public key. In Cloudflare Zero Trust, Access, Applications: add a self-hosted application for {code} with the path __devbox/pair, and give it a policy with the action Bypass for Everyone; the editor stays behind Access. Then paste this block again, or after ten minutes the new one `devbox pair` gives on the server.' 'Nothing was written to ~/.ssh/config.' >&2; exit 1 ;;\n\
+         esac\n\
          echo \"Sent this computer's key: $key\"\n\
+         case $id in\n\
+         \x20 *.pub) case ${{SSH_AUTH_SOCK:-}} in *1password*|*1Password*) agent=1Password ;; *ecretive*) agent=Secretive ;; *) agent='its SSH agent' ;; esac\n\
+         \x20   echo \"This computer logs in only while $agent holds the key: its private half is not in ~/.ssh.\" ;;\n\
+         \x20 *) if [ -n \"$mac\" ]; then\n\
+         \x20     if /usr/bin/ssh-add --apple-use-keychain \"$id\" </dev/tty; then printf '%s\\n' \"$id\" > ~/.ssh/devbox_keychain_key; else echo \"The key was not put in the Keychain: /usr/bin/ssh-add --apple-use-keychain $id does it.\" >&2; fi\n\
+         \x20     mkdir -p ~/Library/LaunchAgents\n\
+         \x20     printf '%s\\n' '<?xml version=\"1.0\" encoding=\"UTF-8\"?>' '<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">' '<plist version=\"1.0\"><dict>' '<key>Label</key><string>io.devbox.ssh-add</string>' '<key>ProgramArguments</key><array><string>/usr/bin/ssh-add</string><string>--apple-load-keychain</string></array>' '<key>RunAtLoad</key><true/>' '</dict></plist>' > {MAC_AGENT}\n\
+         \x20     launchctl bootout \"gui/$(id -u)\" {MAC_AGENT} 2>/dev/null || true\n\
+         \x20     launchctl bootstrap \"gui/$(id -u)\" {MAC_AGENT} || echo 'The login item was not loaded: it loads at the next login.' >&2\n\
+         \x20     echo \"The key is in the Keychain, and put back in the agent at every login ({MAC_AGENT}).\"\n\
+         \x20   fi ;;\n\
+         esac\n\
          printf '%s\\n' '{pinned} {host_key}' > ~/.ssh/known_hosts_devbox.new && mv ~/.ssh/known_hosts_devbox.new ~/.ssh/known_hosts_devbox\n\
-         {{ echo '{begin}'\n\
+         {{ if [ -n \"$mac\" ]; then case $id in *.pub) ;; *) printf '%s\\n' '{KEYCHAIN_BEGIN}' 'IgnoreUnknown UseKeychain' '{KEYCHAIN_END}' ;; esac; fi\n\
+         echo '{begin}'\n\
          {hosts}\
          echo 'Match all'\n\
          echo '{end}'\n\
-         sed '/^{begin}$/,/^{end}$/d' ~/.ssh/config; }} > ~/.ssh/config.devbox-new\n\
+         sed -e '/^{KEYCHAIN_BEGIN}$/,/^{KEYCHAIN_END}$/d' -e '/^{begin}$/,/^{end}$/d' ~/.ssh/config; }} > ~/.ssh/config.devbox-new\n\
          if [ -s ~/.ssh/config ] && [ ! -e ~/.ssh/config.before-devbox ] && ! grep -q '^# >>> devbox ' ~/.ssh/config; then cp -p ~/.ssh/config ~/.ssh/config.before-devbox; fi\n\
+         cp -p ~/.ssh/config ~/.ssh/config.devbox-was\n\
          cat ~/.ssh/config.devbox-new > ~/.ssh/config && rm ~/.ssh/config.devbox-new\n\
+         for h in {aliases} example.invalid; do\n\
+         \x20 if ! why=$(ssh -G \"$h\" 2>&1 >/dev/null </dev/null); then\n\
+         \x20   cat ~/.ssh/config.devbox-was > ~/.ssh/config && rm ~/.ssh/config.devbox-was\n\
+         \x20   printf '%s\\n' \"ssh does not read ~/.ssh/config with devbox's entries in it, so the file was put back as it was. For ssh $h it said:\" \"$why\" >&2\n\
+         \x20   if ssh -G example.invalid >/dev/null 2>&1 </dev/null; then echo 'The key was sent, and this computer has no entry to log in with yet. Take the line ssh names out of ~/.ssh/config, or put it under the Host it is for; then on the server `devbox pair` gives a new block to paste (this one works once).' >&2; else echo 'ssh does not read the file as it was either. Take the line it names out of ~/.ssh/config; then on the server `devbox pair` gives a new block to paste (this one works once).' >&2; fi\n\
+         \x20   exit 1\n\
+         \x20 fi\n\
+         done\n\
+         rm -f ~/.ssh/config.devbox-was\n\
          {tries}\
-         echo 'Done. In Rex on this computer (SSH agent: System), add a server for each:'\n\
+         if [ -n \"$asleep\" ]; then printf '%s\\n' \"Done. The devbox is asleep: \\`ssh $asleep\\` wakes it.\" 'In Rex on this computer (SSH agent: System), add a host for each line, pasted as its Server Address (a host Rex has already needs nothing):'; else echo 'Done. In Rex on this computer (SSH agent: System), add a host for each line, pasted as its Server Address (a host Rex has already needs nothing):'; fi\n\
          {rex}\
-         DEVBOX\n"
+         DEVBOX\n",
+    )
+}
+
+/// The block that undoes [`computer_block`] on the computer, each of its changes on a line of its
+/// own: the `Host` entries, the pinned host key, the public-only copy of an agent's key, and on a
+/// Mac the login item and the key's place in the Keychain. Run again, it changes nothing.
+#[must_use]
+pub fn computer_undo_block() -> String {
+    let (begin, end) = ("# >>> devbox pair", "# <<< devbox pair");
+    format!(
+        "sh <<'DEVBOX'\n\
+         set -e\n\
+         if [ -f ~/.ssh/config ] && grep -qx '{begin}' ~/.ssh/config; then sed '/^{begin}$/,/^{end}$/d' ~/.ssh/config > ~/.ssh/config.devbox-new && cat ~/.ssh/config.devbox-new > ~/.ssh/config && rm ~/.ssh/config.devbox-new && echo 'took the devbox Host entries out of ~/.ssh/config'; fi\n\
+         if [ -f ~/.ssh/config ] && grep -qx '{KEYCHAIN_BEGIN}' ~/.ssh/config; then sed '/^{KEYCHAIN_BEGIN}$/,/^{KEYCHAIN_END}$/d' ~/.ssh/config > ~/.ssh/config.devbox-new && cat ~/.ssh/config.devbox-new > ~/.ssh/config && rm ~/.ssh/config.devbox-new && echo 'took the IgnoreUnknown UseKeychain line devbox wrote out of ~/.ssh/config'; fi\n\
+         if [ -e ~/.ssh/known_hosts_devbox ]; then rm ~/.ssh/known_hosts_devbox && echo 'deleted ~/.ssh/known_hosts_devbox'; fi\n\
+         if [ -e ~/.ssh/devbox_agent_key.pub ]; then rm ~/.ssh/devbox_agent_key.pub && echo 'deleted ~/.ssh/devbox_agent_key.pub'; fi\n\
+         if [ -e {MAC_AGENT} ]; then launchctl bootout \"gui/$(id -u)\" {MAC_AGENT} 2>/dev/null || true; rm {MAC_AGENT} && echo 'deleted the login item {MAC_AGENT}'; fi\n\
+         if [ -f ~/.ssh/devbox_keychain_key ]; then k=$(cat ~/.ssh/devbox_keychain_key); /usr/bin/ssh-add -d --apple-use-keychain \"$k\" 2>/dev/null && echo \"took $k out of the Keychain\" || true; rm ~/.ssh/devbox_keychain_key; fi\n\
+         echo 'devbox pair is undone on this computer'\n\
+         DEVBOX\n",
     )
 }
 

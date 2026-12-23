@@ -46,7 +46,7 @@ fn a_clock_that_is_right_is_left_alone() {
     let system = vm(1_790_000_000);
     let (code, out, _) = wake(&system, &["--now", "1790000001"]);
     assert_eq!(code, ExitCode::SUCCESS);
-    assert!(out.starts_with("clock: right\nSyncing 0 repos in /home/dev/code\n"), "{out}");
+    assert!(out.starts_with("clock: right\nSyncing 0 repositories in /home/dev/code\n"), "{out}");
     assert_eq!(sets_clock(&system), [] as [std::string::String; 0]);
     // Without the host's time there is nothing to compare with.
     let (_, out, _) = wake(&system, &[]);

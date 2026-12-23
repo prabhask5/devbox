@@ -2,19 +2,19 @@
 //!
 //! The gateway's HTTP listener is the host's address on one of Traefik's networks: there
 //! Traefik's container reaches the host, and the internet does not. Only a `bridge` network
-//! gives the host an address (its IPAM gateway); an overlay, such as Dokploy's
-//! `dokploy-network` under Docker Swarm, or the `host` network, does not.
+//! gives the host an address (its IPAM gateway); an overlay, as under Docker
+//! Swarm, or the `host` network, does not.
+//!
+//! Which directory Traefik's file provider watches is found the same way: from the container
+//! that runs Traefik's image, by its arguments or its static configuration.
 
 use std::collections::BTreeSet;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use serde_json::Value;
 
 use super::{Network, run};
 use crate::system::System;
-
-/// The container Dokploy runs its Traefik as.
-const DOKPLOY_TRAEFIK: &str = "dokploy-traefik";
 
 /// Traefik's network as detected, with what it was detected from.
 pub(crate) struct Detected {
@@ -29,7 +29,10 @@ pub(crate) struct Detected {
 struct Container {
     name: String,
     image: String,
-    mounts: Vec<String>,
+    /// What it was started with: its entrypoint's arguments.
+    args: Vec<String>,
+    /// Its mounts: the path on this host, and the path inside it.
+    mounts: Vec<(String, String)>,
     /// Its networks, each with its address there.
     networks: Vec<(String, String)>,
     /// Whether its Docker labels give Traefik a route to it.
@@ -51,11 +54,12 @@ impl Container {
         Self {
             name: text(&value["Name"]).trim_start_matches('/').to_owned(),
             image: text(&value["Config"]["Image"]),
+            args: value["Args"].as_array().into_iter().flatten().map(text).collect(),
             mounts: value["Mounts"]
                 .as_array()
                 .into_iter()
                 .flatten()
-                .map(|mount| text(&mount["Source"]))
+                .map(|mount| (text(&mount["Source"]), text(&mount["Destination"])))
                 .collect(),
             networks: value["NetworkSettings"]["Networks"]
                 .as_object()
@@ -73,6 +77,79 @@ impl Container {
         let last = image.rsplit('/').next().unwrap_or_default();
         last.split(':').next() == Some("traefik")
     }
+
+    /// Where on this host a path inside the container is, when a mount holds it: the longest
+    /// mount that does.
+    fn on_host(&self, inside: &Path) -> Option<PathBuf> {
+        self.mounts
+            .iter()
+            .filter(|(source, inside_at)| !source.is_empty() && inside.starts_with(inside_at))
+            .max_by_key(|(_, inside_at)| inside_at.len())
+            .and_then(|(source, inside_at)| {
+                Some(Path::new(source).join(inside.strip_prefix(inside_at).ok()?))
+            })
+    }
+
+    /// The directory its file provider watches, as a path inside the container: from
+    /// `--providers.file.directory`, else from the static configuration it was given
+    /// (`--configFile`, else a mounted `traefik.yml`, `traefik.yaml` or `traefik.toml`).
+    fn watched_inside(&self, system: &dyn System) -> Option<PathBuf> {
+        let argument = |name: &str| {
+            let mut args = self.args.iter();
+            while let Some(arg) = args.next() {
+                let arg = arg.trim_start_matches('-');
+                if let Some(value) = arg.strip_prefix(name).and_then(|v| v.strip_prefix('=')) {
+                    return Some(value.to_owned());
+                }
+                if arg.eq_ignore_ascii_case(name) {
+                    return args.next().cloned();
+                }
+            }
+            None
+        };
+        if let Some(directory) = argument("providers.file.directory") {
+            return Some(PathBuf::from(directory));
+        }
+        let named = argument("configFile").or_else(|| argument("configfile"));
+        let files: Vec<PathBuf> = match named {
+            Some(file) => self.on_host(Path::new(&file)).into_iter().collect(),
+            None => self
+                .mounts
+                .iter()
+                .filter(|(_, inside)| {
+                    ["traefik.yml", "traefik.yaml", "traefik.toml"]
+                        .iter()
+                        .any(|name| Path::new(inside).file_name().is_some_and(|f| f == *name))
+                })
+                .map(|(source, _)| PathBuf::from(source))
+                .collect(),
+        };
+        files.iter().find_map(|file| {
+            let bytes = system.read(file).ok()?;
+            file_provider_directory(&String::from_utf8_lossy(&bytes))
+        })
+    }
+}
+
+/// The file provider's `directory` in Traefik's static configuration, YAML or TOML: the one
+/// setting of that name it has.
+fn file_provider_directory(text: &str) -> Option<PathBuf> {
+    text.lines().find_map(|line| {
+        let rest = line.trim_start().strip_prefix("directory")?.trim_start();
+        let value = rest.strip_prefix([':', '='])?.trim();
+        let value = value.trim_matches(['"', '\'']);
+        value.starts_with('/').then(|| PathBuf::from(value))
+    })
+}
+
+/// The directory on this host that a running Traefik's file provider watches, and the container
+/// it was found from. `None` when Docker cannot be asked, no container runs Traefik's image, or
+/// its file provider has no directory that is on this host.
+pub(crate) fn watched(system: &dyn System) -> Option<(PathBuf, String)> {
+    containers(system)?.iter().filter(|container| container.runs_traefik()).find_map(|traefik| {
+        let inside = traefik.watched_inside(system)?;
+        Some((traefik.on_host(&inside)?, traefik.name.clone()))
+    })
 }
 
 /// The hosts that the file provider's routes go to: every `scheme://host` in the files of the
@@ -115,22 +192,23 @@ pub(crate) fn detect(system: &dyn System, watched: &Path) -> Result<Detected, St
         "pass --traefik-network with the name of the bridge network your Traefik container is on";
     let Some(containers) = containers(system) else {
         return Err(format!(
-            "which Docker network is Traefik on? Docker could not be asked (`docker ps`): {pass}. The gateway listens on that network's address on this host, where Traefik reaches it and the internet does not."
+            "which Docker network is Traefik on? Docker could not be asked (`docker ps`): {pass}. The gateway listens on that network's address on this server, where Traefik reaches it and the internet does not."
         ));
     };
-    // Dokploy's, else one running Traefik's image, else one that mounts the watched directory.
+    // One running Traefik's image (the one that mounts the watched directory, when several
+    // do), else any that mounts the watched directory.
+    let mounts = |container: &&Container| {
+        container.mounts.iter().any(|(source, _)| !source.is_empty() && watched.starts_with(source))
+    };
     let traefik = containers
         .iter()
-        .find(|container| container.name == DOKPLOY_TRAEFIK)
+        .filter(|container| container.runs_traefik())
+        .find(mounts)
         .or_else(|| containers.iter().find(|container| container.runs_traefik()))
-        .or_else(|| {
-            containers
-                .iter()
-                .find(|container| container.mounts.iter().any(|source| watched.starts_with(source)))
-        });
+        .or_else(|| containers.iter().find(mounts));
     let Some(traefik) = traefik else {
         return Err(format!(
-            "no Traefik container found (none named {DOKPLOY_TRAEFIK}, none running a traefik image, none mounting {}): {pass}.",
+            "no Traefik container found (none running a traefik image, none mounting {}): {pass}.",
             watched.display()
         ));
     };
@@ -143,7 +221,7 @@ pub(crate) fn detect(system: &dyn System, watched: &Path) -> Result<Detected, St
     };
     match candidates.len() {
         0 => Err(format!(
-            "Traefik (the container {}) is on no bridge network{}, and this host has an address only on a bridge network. Attach it to one: `docker network create devbox-traefik && docker network connect devbox-traefik {}`, then run devbox up again; or {pass}.",
+            "Traefik (the container {}) is on no bridge network{}, and this server has an address only on a bridge network. Attach it to one: `docker network create devbox-traefik && docker network connect devbox-traefik {}`, then run devbox up again; or {pass}.",
             traefik.name,
             if others.is_empty() { String::new() } else { format!(" ({})", others.join(", ")) },
             traefik.name,
@@ -152,7 +230,7 @@ pub(crate) fn detect(system: &dyn System, watched: &Path) -> Result<Detected, St
         _ => match busiest(system, watched, &containers, traefik, &candidates) {
             Ok((network, why)) => Ok(found(network, Some(why))),
             Err(tied) => {
-                // Each network's own command, as typed: no name left for the owner to fill in.
+                // Each network's own command, as typed: no name left for the user to fill in.
                 let commands: Vec<String> = tied
                     .split(", ")
                     .filter_map(|network| network.split(" (").next())

@@ -57,47 +57,127 @@ test("asleep: shows why signing in failed", () => {
   expect(screen.getByRole("alert").textContent).toBe("Wrong password.");
 });
 
-test("waking: title by kind, typical duration, progress and the four phases", () => {
+test("waking: title by kind, typical duration, progress and the steps that take time", () => {
   const { then } = show("waking");
   expect(screen.getByRole("heading").textContent).toBe("Waking your devbox");
   expect(text(".sub")).toEqual(["Usually takes about 3.4s (median of last 7)"]);
   expect(dot()).toBe("dot live");
   expect(text(".meta span")).toEqual(["1.9s", "about 1.5s left"]);
   expect(screen.getByRole("progressbar").getAttribute("aria-valuenow")).toBe("56");
+  // A step expected to take under half a second has no row of its own: Rex and code-server
+  // start within the VM's step, and the repositories always have theirs.
   expect(text("li .lbl")).toEqual([
-    "Starting the VMRestoring saved memory — your sessions pick up where they left off",
-    "Starting RexYour terminals and agents in the Rex app",
-    "Waiting for code-server",
-    "Syncing repos from GitHub",
+    "Starting the devboxRestoring saved memory — your sessions pick up where they left off",
+    "Syncing repositories from GitHub",
   ]);
   expect([...document.querySelectorAll("li")].map((li) => li.className)).toEqual([
     "active",
     "pending",
-    "pending",
-    "pending",
   ]);
-  expect(text("li .t")).toEqual(["1.9s / ~2.4s", "~0.4s", "~0.3s", "~0.3s"]);
-  expect(screen.queryByText("Open now")).toBeNull();
+  expect(text("li .t")).toEqual(["1.9s / ~2.4s", "~0.3s"]);
+  expect(screen.queryByRole("button", { name: "Open now" })).toBeNull();
   expect(text("footer")[0]).toMatch(/^Went to sleep .+ \(idle 15m\)$/);
-  expect(text("pre")).toEqual(["Restoring the VM from its saved memory"]);
+  expect(text("pre")).toEqual(["Restoring the devbox from its saved memory"]);
   expect(then).toBe("none");
 });
 
-test("syncing: repo progress, the current repo and Open now", () => {
+test("syncing: repository progress, the current repository and Open now", () => {
   const onSkip = vi.fn();
   show("syncing", { onSkip });
   expect(text(".meta span")).toEqual(["6.8s", "about 0.8s left"]);
+  // Rex started in no time: it has no row, and a step that took longer than expected has one.
+  expect(text("li .lbl").map((label) => label.slice(0, 12))).toEqual([
+    "Starting the",
+    "Waiting for ",
+    "Syncing repo",
+  ]);
   expect([...document.querySelectorAll("li")].map((li) => li.className)).toEqual([
-    "done",
     "done",
     "done",
     "active",
   ]);
-  expect(text("li .t")).toEqual(["2.5s", "0.0s", "2.4s", "0.6s / ~1.4s"]);
-  expect(text("li small").at(-1)).toBe("0 of 3 repos · lantern");
+  expect(text("li .t")).toEqual(["2.5s", "2.4s", "0.6s / ~1.4s"]);
+  expect(text("li small").at(-1)).toBe("0 of 3 repositories · lantern");
   expect(text(".chip")).toEqual(["lantern…"]);
   screen.getByText("Open now").click();
   expect(onSkip).toHaveBeenCalledOnce();
+});
+
+test("syncing: a repository whose result is in is drawn once, not also as the one running", () => {
+  const { boot, status, now } = fixture("syncing-results");
+  const sync = status?.wake?.sync;
+  if (!status || !sync) throw new Error("the fixture has no sync");
+  const done = { ...sync, current: sync.results[1]?.name };
+  render(
+    <App
+      boot={boot}
+      status={{ ...status, wake: { ...status.wake, sync: done } } as typeof status}
+      now={now ?? 0}
+      next="/"
+      onSkip={() => undefined}
+      onRetry={() => undefined}
+    />,
+  );
+  expect(text(".chip")).toEqual(["dotfiles", "devbox ↓", "website", "moi ⚠", "old-api ✕"]);
+});
+
+test("a step that took under half a second is in the step before it", () => {
+  const { boot, status, now } = fixture("syncing");
+  const wake = status?.wake;
+  if (!status || !wake) throw new Error("the fixture has no wake");
+  const start = wake.phases.start?.end ?? 0;
+  const phases = {
+    ...wake.phases,
+    rex: { start, end: start + 300 },
+    code: { start: start + 300, end: start + 700 },
+  };
+  render(
+    <App
+      boot={boot}
+      status={{ ...status, wake: { ...wake, phases } }}
+      now={now ?? 0}
+      next="/"
+      onSkip={() => undefined}
+      onRetry={() => undefined}
+    />,
+  );
+  // 2.5s of the VM, 0.3s of Rex and 0.4s of code-server: one row, 3.2s.
+  expect(text("li .t")).toEqual(["3.2s", "0.6s / ~1.4s"]);
+});
+
+test("the live copy of the dotfiles is named as what it is, apart from the repository", () => {
+  const { boot, status, now } = fixture("syncing-results");
+  const sync = status?.wake?.sync;
+  if (!status || !sync) throw new Error("the fixture has no sync");
+  const mirror = { name: "~/dotfiles", status: "current", detail: "up to date on main" };
+  const withMirror = { ...sync, results: [...sync.results, mirror], current: "~/dotfiles" };
+  render(
+    <App
+      boot={boot}
+      status={{ ...status, wake: { ...status.wake, sync: withMirror } } as typeof status}
+      now={now ?? 0}
+      next="/"
+      onSkip={() => undefined}
+      onRetry={() => undefined}
+    />,
+  );
+  expect(text(".chip").at(-1)).toBe("dotfiles (live copy)");
+  expect(document.querySelector(".chip:last-child")?.getAttribute("title")).toBe(
+    "~/dotfiles, the copy of your dotfiles that shells and agents read: up to date, nothing to do: up to date on main",
+  );
+  expect(text("li small").at(-1)).toMatch(/ · dotfiles \(live copy\)$/);
+});
+
+test("Open now stands above the repositories, and Ready keeps its place", () => {
+  show("syncing-results");
+  const button = screen.getByRole("button", { name: "Open now" });
+  const repos = document.querySelector(".repos");
+  if (!repos) throw new Error("no repositories are drawn");
+  expect(button.compareDocumentPosition(repos) & Node.DOCUMENT_POSITION_FOLLOWING).not.toBe(0);
+  cleanup();
+  show("ready");
+  expect(screen.queryByRole("button", { name: "Open now" })).toBeNull();
+  expect(document.querySelector(".row .kept")).not.toBeNull();
 });
 
 test("syncing: every result is a chip marked by its outcome", () => {
@@ -121,6 +201,13 @@ test("syncing: every result is a chip marked by its outcome", () => {
   expect(document.querySelector(".chip.conflict")?.getAttribute("title")).toContain(
     "left exactly as it was",
   );
+  // No chip is a colour alone: each says what its state is.
+  expect([...document.querySelectorAll(".chip")].map((chip) => chip.getAttribute("title"))).toEqual(
+    expect.arrayContaining([
+      expect.stringMatching(/^up to date, nothing to do/),
+      "being synced now",
+    ]),
+  );
   expect(text(".meta span")[1]).toBe("a few more seconds");
 });
 
@@ -129,19 +216,14 @@ test("cold boot without history: says it is learning", () => {
   expect(screen.getByRole("heading").textContent).toBe("Booting your devbox");
   expect(text(".sub")).toEqual(["First wake — learning how long this takes"]);
   expect(text(".brand")).toEqual(["code.example.com"]);
-  expect(text("li small")).toEqual(["Fresh boot", "Your terminals and agents in the Rex app"]);
+  expect(text("li small")[0]).toBe("Fresh boot");
   expect(text("footer")).toEqual([""]);
 });
 
 test("a skipped phase is struck through", () => {
   show("sync-skipped");
-  expect([...document.querySelectorAll("li")].map((li) => li.className)).toEqual([
-    "done",
-    "done",
-    "done",
-    "skipped",
-  ]);
-  expect(text("li .t")[3]).toBe("skipped");
+  expect([...document.querySelectorAll("li")].map((li) => li.className).at(-1)).toBe("skipped");
+  expect(text("li .t").at(-1)).toBe("skipped");
 });
 
 test("ready: says what opens and reloads into it", () => {
@@ -149,7 +231,7 @@ test("ready: says what opens and reloads into it", () => {
   expect(screen.getByRole("heading").textContent).toBe("Ready");
   expect(text(".sub")).toEqual(["Opening VS Code…"]);
   expect(dot()).toBe("dot ok");
-  // Where the time went, on the clock above it (4AG of QA pass 4).
+  // Where the time went, on the clock above it.
   expect(text(".meta span")).toEqual(["3.5s", "done: memory restored 2.5s"]);
   expect(screen.getByRole("progressbar").getAttribute("aria-valuenow")).toBe("100");
   expect(then).toBe("open");
@@ -187,7 +269,7 @@ test("reconnecting: names the service that is not answering and retries", () => 
 test("unconfigured: how to set it up, and nothing to sign in to", () => {
   const { then } = show("unconfigured");
   expect(screen.getByRole("heading").textContent).toBe("devbox is not set up yet");
-  expect(text(".sub")).toEqual(["Run devbox up on the host to finish setting it up."]);
+  expect(text(".sub")).toEqual(["Run devbox up on the server to finish setting it up."]);
   expect(document.querySelector("form")).toBeNull();
   expect(then).toBe("none");
 });
@@ -237,13 +319,11 @@ test("a wake that came during maintenance waits for it first", () => {
     />,
   );
   expect(text("li .lbl")[0]).toBe(
-    "Finishing the VM's maintenanceUpdates run while nobody uses the devbox; never stopped half-way",
+    "Finishing the devbox's maintenanceUpdates run while nobody uses the devbox; never stopped half-way",
   );
   expect(text("li .t")[0]).toBe("1.9s");
   expect([...document.querySelectorAll("li")].map((li) => li.className)).toEqual([
     "active",
-    "pending",
-    "pending",
     "pending",
     "pending",
   ]);
@@ -280,7 +360,10 @@ function asOther(
   const waking = fixture("waking");
   if (!waking.status?.wake) throw new Error("the waking fixture has a wake");
   const shown = { ...waking.boot, ...boot };
-  const status = change({ ...waking.status, wake: { ...waking.status.wake, reason: "ssh" } });
+  const status = change({
+    ...waking.status,
+    wake: { ...waking.status.wake, reason: "ssh" },
+  });
   const onWake = vi.fn();
   render(
     <App
@@ -304,7 +387,8 @@ test("without the cookie, a wake started elsewhere shows live, without the form"
   );
   expect(text(".sub")).toEqual(["It opens by itself when it is ready."]);
   expect(screen.getByRole("progressbar")).not.toBeNull();
-  expect(text("li .lbl").length).toBe(4);
+  // Rex and code-server are expected in under half a second here: part of the VM's row.
+  expect(text("li .lbl").length).toBe(2);
   expect(text(".meta span")).toEqual(["1.9s", "about 1.5s left"]);
   expect(document.querySelector("form")).toBeNull();
   expect(then).toBe("none");
@@ -323,7 +407,7 @@ test("without the cookie, the wake it followed opens the editor when it is done"
   expect(before.then).toBe("none");
 });
 
-test("without the cookie, the form comes back when the VM goes to sleep", () => {
+test("without the cookie, the form comes back when the devbox goes to sleep", () => {
   const { then } = asOther({ needsAuth: true }, (status) => ({
     ...status,
     phase: "stopping",
@@ -334,7 +418,7 @@ test("without the cookie, the form comes back when the VM goes to sleep", () => 
   expect(then).toBe("none");
 });
 
-test("a page nobody may have been looking at asks before it wakes the VM", () => {
+test("a page nobody may have been looking at asks before it wakes the devbox", () => {
   const asleep = (status: GatewayStatus) => ended(status, "stopped");
   const { then, onWake } = asOther({ askWake: true }, asleep);
   expect(screen.getByRole("heading").textContent).toBe("Devbox is asleep");
@@ -351,12 +435,19 @@ test("a page nobody may have been looking at asks before it wakes the VM", () =>
   expect(screen.queryByText("Wake it")).toBeNull();
 });
 
-// 4AF of QA pass 4: an editor page open while the owner puts the VM to sleep follows the sleep
+// An editor page open while the user puts the VM to sleep follows the sleep
 // (going to sleep, then asleep, by whom and when, in this device's zone) and wakes the VM only
 // when they click or press a key in it.
 test("a page that asks follows a sleep to the end and says who put it to sleep, and when", () => {
   const saving = (status: GatewayStatus): GatewayStatus => ({
     ...ended(status, "running"),
+    // the sleep before this one, which the footer must not name while this one goes on
+    lastStop: {
+      at: Date.UTC(2026, 11, 15, 19, 38),
+      reason: "idle 5m",
+      mode: "stateful",
+      ms: 78000,
+    },
     phase: "stopping",
     sleeping: {
       began: status.serverNow - 30000,
@@ -369,10 +460,16 @@ test("a page that asks follows a sleep to the end and says who put it to sleep, 
   });
   const { then } = asOther({ askWake: true }, saving, false);
   expect(screen.getByRole("heading").textContent).toBe("Going to sleep…");
-  expect(text(".sub")[0]).toMatch(
-    /^Saving its memory: \d+s of about 90s\. Click Wake it, or press a key, to wake it again\.$/,
+  // The save cannot be stopped, and the page says so. It says how long the save
+  // has left, as every other place does, and never when it is "back": it is asleep then.
+  expect(text(".sub")[0]).toBe(
+    "Saving its memory, then it sleeps (about 50s): this can't be stopped. Press Wake it, or any key, to wake it as soon as the save ends.",
   );
   expect(then).toBe("none");
+  // While this sleep goes on, the footer is this sleep's, never the one before
+  expect(text("footer")[0]).toMatch(
+    /^Going to sleep since \d\d:\d\d [A-Z]+ \(put to sleep by you\)$/,
+  );
   cleanup();
   const asleep = (status: GatewayStatus): GatewayStatus => ({
     ...ended(status, "stopped"),
@@ -388,11 +485,55 @@ test("a page that asks follows a sleep to the end and says who put it to sleep, 
   const after = asOther({ askWake: true }, asleep, false);
   expect(screen.getByRole("heading").textContent).toBe("Devbox is asleep");
   expect(text(".sub")).toEqual([
-    "It was put to sleep by you at 20:35 EST. It stays asleep until you click Wake it or press a key here.",
+    "It was put to sleep by you at 20:35 EST. Press Wake it, or any key, to wake it: opening this page never does.",
   ]);
   expect(after.then).toBe("none");
   screen.getByText("Wake it").click();
   expect(after.onWake).toHaveBeenCalledOnce();
+});
+
+// A click during the save is never left unanswered until the save ends, a minute and more: the
+// gateway answers it in the status at once (`sleeping.wakesAfter`), and the page says so.
+test("a click during the save is answered at once: waking as soon as the save ends", () => {
+  const saving =
+    (wakesAfter?: string) =>
+    (status: GatewayStatus): GatewayStatus => ({
+      ...ended(status, "running"),
+      phase: "stopping",
+      sleeping: {
+        began: status.serverNow - 60000,
+        reason: "idle 5m",
+        step: "saving",
+        stepBegan: status.serverNow - 40000,
+        expectMs: 90000,
+        ...(wakesAfter ? { wakesAfter } : {}),
+      },
+    });
+  asOther({ askWake: true }, saving(), false);
+  expect(text(".sub")[0]).toMatch(/^Saving its memory, then it sleeps \(about 50s\): /);
+  cleanup();
+  const clicked = asOther({ askWake: true }, saving("the boot screen's button"), false);
+  expect(screen.getByRole("heading").textContent).toBe("Going to sleep…");
+  expect(text(".sub")).toEqual(["Waking as soon as the save ends (about 50s)."]);
+  expect(clicked.then).toBe("none");
+});
+
+// Before its memory is saved, a sleep is called off by a click or a key, and the page says so.
+test("before the save, the page says that a click or a key keeps it awake", () => {
+  const looking = (status: GatewayStatus): GatewayStatus => ({
+    ...ended(status, "running"),
+    phase: "stopping",
+    sleeping: {
+      began: status.serverNow - 5000,
+      reason: "idle 5m",
+      step: "looking",
+      stepBegan: status.serverNow - 1000,
+    },
+  });
+  asOther({ askWake: true }, looking, false);
+  expect(text(".sub")).toEqual([
+    "A last look at what runs, then its memory is saved. Press Wake it, or any key, to keep it awake.",
+  ]);
 });
 
 test("a wake that waited for the last sleep to be saved says so, and its parts add up", () => {

@@ -61,8 +61,8 @@
         "samples": 0
       },
       "log": [
-        "Booting the VM",
-        "VM is running"
+        "Booting the devbox",
+        "The devbox is running"
       ],
       "current": "code"
     }

@@ -57,7 +57,7 @@ func TestWhatABrowserFetchesByItselfNeverCountsWhateverItsPath(t *testing.T) {
 	h.get(codeHost, worker, owner)
 	settled()
 	if got := h.gatewayIdle(); got != 0 {
-		t.Errorf("a request of the owner did not count: idle %d ms", got)
+		t.Errorf("a request of the user did not count: idle %d ms", got)
 	}
 	cause := h.status().Idle.LastActivity
 	if cause == nil || cause.Kind != gateway.ActivityEditor || cause.Detail != "editor: GET "+worker {
@@ -84,7 +84,7 @@ func TestRequestsOfSomeoneNotLoggedInAreNeverActivity(t *testing.T) {
 		}
 	}
 	h.clock.Advance(30 * time.Second)
-	eventually(t, "the VM to sleep on time", h.asleep)
+	eventually(t, "the devbox to sleep on time", h.asleep)
 }
 
 func TestTheGatewaysOwnPagesAreNeverActivity(t *testing.T) {
@@ -116,23 +116,51 @@ func TestTheStatusSaysTheCountdownAsOfNowNotAsOfTheLastPoll(t *testing.T) {
 	}
 }
 
-func TestAPageLoadNobodyMayBeLookingAtDoesNotWakeTheVM(t *testing.T) {
+// A wake 2 minutes ago with an idle limit of 5 minutes sleeps 10 minutes after
+// the wake (sleep.min_up), 8 minutes from now, and the status says that floor is what holds it.
+func TestTheFloorAfterAWakeIsSaidWhenItIsWhatHoldsTheSleep(t *testing.T) {
+	h := start(t, withFakeClock(), withTimings(func(t *gateway.Timings) { t.Poll = time.Hour }),
+		withConfig("[sleep]\nidle = \"5m\"\nmin_up = \"10m\""))
+	h.awake()
+	h.clock.Advance(2 * time.Minute)
+	idle := h.status().Idle
+	if idle.SleepsAt == nil || *idle.SleepsAt != int(h.clock.Now().Add(8*time.Minute).UnixMilli()) {
+		t.Errorf("when it sleeps: %v", idle.SleepsAt)
+	}
+	if idle.AfterWakeMs == nil || *idle.AfterWakeMs != 10*60000 {
+		t.Errorf("the floor is not said: %v", idle.AfterWakeMs)
+	}
+	// past the floor, the idle limit holds it, and the floor is not said
+	h.clock.Advance(9 * time.Minute)
+	if idle := h.status().Idle; idle.AfterWakeMs != nil {
+		t.Errorf("the floor is said past it: %v", *idle.AfterWakeMs)
+	}
+}
+
+// The editor's page wakes as `ssh devbox` does, by a button as that does by Enter. Chrome marks a
+// load its user began (Sec-Fetch-User: ?1); WebKit, every browser on iOS, never does. No page load
+// wakes the VM, with ?1, without it or without any fetch metadata: the page shows the button, and
+// the button wakes.
+func TestNoPageLoadWakesTheVMOnlyTheButton(t *testing.T) {
 	h := start(t, stoppedVM(true))
 	owner := cookie(signedCookie(t, time.Now().Add(24*time.Hour)))
-	// A browser restoring its tabs, a phone reloading one in the background: a navigation the
-	// user did not begin.
-	resp := h.get(codeHost, "/", page, owner, header("Sec-Fetch-Mode", "navigate"), header("Sec-Fetch-Dest", "document"))
-	boot := resp.boot(t)
-	if boot["askWake"] != true || boot["needsAuth"] != false {
-		t.Errorf("the boot screen: %v", boot)
+	for name, how := range map[string][]requestOption{
+		"begun by its user (?1)": {header("Sec-Fetch-Mode", "navigate"), header("Sec-Fetch-User", "?1")},
+		"not begun by its user":  {header("Sec-Fetch-Mode", "navigate"), header("Sec-Fetch-Dest", "document")},
+		"no fetch metadata":      nil,
+	} {
+		boot := h.get(codeHost, "/", append([]requestOption{page, owner}, how...)...).boot(t)
+		if boot["askWake"] != true || boot["needsAuth"] != false {
+			t.Errorf("%s: the boot screen: %v", name, boot)
+		}
 	}
-	never(t, "a wake for a page nobody may be looking at", func() bool { return h.status().Phase == gateway.PhaseWaking })
-	// The owner opens it: a wake, and what began it is on record.
-	h.get(codeHost, "/", page, owner, header("Sec-Fetch-Mode", "navigate"), header("Sec-Fetch-User", "?1"))
-	wake := h.wakeDone()
-	// The cause says how the browser marked it a person's (4AF of QA pass 4).
-	if wake.Cause != "the editor ("+codeHost+", Sec-Fetch-User: ?1, Sec-Fetch-Mode: navigate)" || wake.Reason != "page load "+codeHost {
-		t.Errorf("the wake: cause %q, reason %q", wake.Cause, wake.Reason)
+	never(t, "a wake for a page load", func() bool { return len(h.incus.StateChanges()) > 0 })
+	// The page's button (a key on the page posts the same)
+	if resp := h.do("POST", codeHost, "/__devbox/wake", "{}", jsonBody, owner); resp.code/100 != 2 {
+		t.Fatalf("the button: HTTP %d %s", resp.code, resp.body)
+	}
+	if wake := h.wakeDone(); !wake.Done || wake.Cause != "the boot screen's button" {
+		t.Errorf("the wake: %+v", wake)
 	}
 }
 
@@ -165,10 +193,10 @@ func TestEverySleepAndWakeDecisionIsInTheJournalAndTheHistory(t *testing.T) {
 	h.wakeDone()
 
 	want := []struct{ kind, text string }{
-		{gateway.DecisionCheck, "nothing keeps the VM awake"},
+		{gateway.DecisionCheck, "nothing keeps the devbox awake"},
 		{gateway.DecisionSleep, "going to sleep: idle 15m"},
 		{gateway.DecisionMaintain, "the maintenance before the sleep is not due"},
-		{gateway.DecisionSlept, "asleep (stateful): idle 15m"},
+		{gateway.DecisionSlept, "asleep (memory saved): idle 15m"},
 		{gateway.DecisionWake, "waking: Rex (iPhone) reconnected"},
 		{gateway.DecisionWake, "awake: Rex (iPhone) reconnected"},
 	}
@@ -205,8 +233,8 @@ func TestEveryPlaceSaysAsleepAfterASleepAndAwakeAfterAStartByHand(t *testing.T) 
 	eventually(t, "the gateway to see it awake", func() bool {
 		return h.status().State == gateway.StateAwake && h.health().State == gateway.StateAwake
 	})
-	if !strings.Contains(h.logs.String(), "the VM was started outside the gateway") {
-		t.Errorf("the journal does not say the VM was started outside the gateway:\n%s", h.logs)
+	if !strings.Contains(h.logs.String(), "the devbox was started outside the gateway") {
+		t.Errorf("the journal does not say the devbox was started outside the gateway:\n%s", h.logs)
 	}
 	if !hasDecision(h.decisions(), gateway.DecisionStarted, "started outside the gateway") {
 		t.Errorf("decisions: %+v", h.decisions())
@@ -232,7 +260,7 @@ func TestDevboxSleepOnTheHostPutsTheVMToSleepAsYours(t *testing.T) {
 	h.writeFile(filepath.Join(h.configDir, gateway.SleepRequestFile), string(data), 0o644)
 	eventually(t, "the second request to be answered", func() bool {
 		asked := h.status().SleepAsked
-		return asked != nil && asked.At == request.At && asked.State == "refused" && asked.Why == "the VM is not awake"
+		return asked != nil && asked.At == request.At && asked.State == "refused" && asked.Why == "the devbox is not awake"
 	})
 }
 
@@ -327,7 +355,7 @@ func TestAWakeOverSSHSaysWhoseConnectionWokeIt(t *testing.T) {
 
 func TestDevboxSleepInTheVMReachesTheGatewayThroughBusy(t *testing.T) {
 	h := start(t, withFakeClock())
-	// Something runs, which the owner was shown and said to sleep anyway.
+	// Something runs, which the user was shown and chose to sleep over.
 	busy := strings.Replace(busyWith(programJSON("1-1", "node vite", "pts/2", "")), `"v":1}`,
 		`"sleep_request":{"at":`+strconv.FormatInt(h.clock.Now().UnixMilli(), 10)+`,"force":true,"if_idle":false,"v":1},"v":1}`, 1)
 	h.runs(busy)
@@ -378,10 +406,10 @@ func TestTheAwakePageSaysWhatEachAgentDoesAndWhyTheCountdownRestarted(t *testing
 	page := h.get(codeHost, "/__devbox/awake", owner).body
 	for _, want := range []string{
 		"<title>1 program keeps devbox awake</title>",
-		"Agent waiting for you for 20 min; it does not keep devbox awake",
+		"Agent waiting for you for 20m; it does not keep devbox awake",
 		"Agent at work: running cargo test",
-		"The countdown restarted at 00:06 EST: in the VM: x.",
-		"<li>00:06 EST keeps the VM awake: x — found ",
+		"The countdown restarted at 00:06 EST: in the devbox: x.",
+		"<li>00:06 EST keeps the devbox awake: x — found ",
 	} {
 		if !strings.Contains(page, want) {
 			t.Errorf("the page has no %q:\n%s", want, page)
@@ -389,7 +417,7 @@ func TestTheAwakePageSaysWhatEachAgentDoesAndWhyTheCountdownRestarted(t *testing
 	}
 }
 
-func TestWhoWokeTheVMAndWhatRunsIsTheOwnersAlone(t *testing.T) {
+func TestWhoWokeTheVMAndWhatRunsIsTheUsersAlone(t *testing.T) {
 	h := start(t, stoppedVM(true))
 	<-h.gw.RequestWake("ssh", "Rex (iPhone) reconnected")
 	h.wakeDone()
@@ -401,7 +429,7 @@ func TestWhoWokeTheVMAndWhatRunsIsTheOwnersAlone(t *testing.T) {
 		}
 		owner := cookie(signedCookie(t, time.Now().Add(24*time.Hour)))
 		if body := h.get(codeHost, path, viaProxy, owner).body; !strings.Contains(body, `"cause":"Rex (iPhone) reconnected"`) {
-			t.Errorf("the owner does not see who woke it: %s", body)
+			t.Errorf("the user does not see who woke it: %s", body)
 		}
 	}
 }
@@ -529,8 +557,8 @@ func TestCodeServersLoginAndRefusalsAreNotUse(t *testing.T) {
 }
 
 // `devbox status --why` reads decisions.json on the host: the file has the shape of the shared
-// fixture, which the Rust tests read too. On a real server the two disagreed, and `--why` said
-// the gateway had decided nothing in a day it had decided all day.
+// fixture, which the Rust tests read too. Were the two to disagree, `--why` would say
+// the gateway decided nothing in a day it decided all day.
 func TestTheHistoryFileHasTheShapeTheCLIReads(t *testing.T) {
 	fixture := readContract(t, "decisions.json")
 	var decisions []gateway.Decision
@@ -572,12 +600,12 @@ func TestAnIdleCheckThatFindsTheSameAgainIsCountedAndSaysWhy(t *testing.T) {
 	if len(checks) != 1 {
 		t.Fatalf("checks: %+v", checks)
 	}
-	if got := checks[0]; got.Count < 3 || got.Until <= got.At || got.Text != "keeps the VM awake: claude on pts/3 (claude: just seen)" {
+	if got := checks[0]; got.Count < 3 || got.Until <= got.At || got.Text != "keeps the devbox awake: claude on pts/3 (claude: just seen)" {
 		t.Errorf("the check: %+v", got)
 	}
 }
 
-// The VM says when it sleeps (Z of QA pass 3): the gateway tells `devbox busy` when that is, with
+// The VM says when it sleeps: the gateway tells `devbox busy` when that is, with
 // its floor after a wake, and an older devbox in the VM is asked as before.
 func TestTheVMIsToldWhenItSleeps(t *testing.T) {
 	h := start(t, withFakeClock(), withConfig("[sleep]\nidle = \"15m\"\nmin_up = \"10m\""))
@@ -602,10 +630,10 @@ func TestTheVMIsToldWhenItSleeps(t *testing.T) {
 	}
 }
 
-// 4F of QA pass 4: the Rex app on a computer retries all day while the devbox sleeps, and each
-// held reconnect was an entry of its own: 485 in a day pushed the sleeps and wakes out of the
-// history `status --why` shows. Now one device's reconnects are one entry a sleep, which counts
-// them and says from when to when.
+// The Rex app on a computer retries all day while the devbox sleeps. Were each held reconnect an
+// entry of its own, hundreds in a day would push the sleeps and wakes out of the history
+// `status --why` shows: one device's reconnects are one entry a sleep, which counts them and says
+// from when to when.
 func TestHeldReconnectsAreOneEntryASleepAndPushNoSleepOutOfTheHistory(t *testing.T) {
 	h := start(t, stoppedVM(true))
 	signer := h.pair()

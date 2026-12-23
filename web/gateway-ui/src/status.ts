@@ -52,6 +52,12 @@ export interface GatewayStatus {
   lastStop?: LastStop;
   /** The sleep under way, while one is. */
   sleeping?: SleepProgress;
+  /** The state of the sleep's lifecycle: awake, counting down, warning, maintenance, last look, saving, asleep or waking. */
+  lifecycle?: string;
+  /** An idle sleep's warning, while it is said. */
+  warning?: { began: number; sleepsAt: number; reason: string; text: string };
+  /** The last warning, or sleep before its save, that activity ended. */
+  keptAwake?: { at: number; why?: string; text: string };
   wake?: Wake;
   /** Typical phase durations, from past wakes. */
   typical: { restore: WakeEstimate; cold: WakeEstimate };
@@ -61,7 +67,7 @@ export interface GatewayStatus {
 interface SleepProgress {
   /** When it began (Unix time, ms). */
   began: number;
-  /** `you` when the owner asked for it. */
+  /** `you` when the user requested it. */
   by?: string;
   reason: string;
   /** maintenance, looking (the last look at what runs) or saving (its memory). */
@@ -69,13 +75,13 @@ interface SleepProgress {
   stepBegan: number;
   /** How long saving its memory took the last time, in ms. */
   expectMs?: number;
-  /** The owner's activity since it began: the VM wakes again once its memory is saved. */
+  /** The user's activity since it began: the VM wakes again once its memory is saved. */
   wakesAfter?: string;
 }
 
 /** One sleep of the VM. */
 interface LastStop {
-  /** `you` when the owner asked for it. */
+  /** `you` when the user requested it. */
   by?: string;
   /** When the VM stopped (Unix time, ms). */
   at: number;
@@ -94,7 +100,7 @@ export interface Wake {
   kind: WakeKind;
   /** What asked for the wake: `ssh`, `login`, `app`, `page load <host>`. */
   reason: string;
-  /** Who or what began it, like `Rex (iPhone) reconnected`; only for the owner. */
+  /** Who or what began it, like `Rex (iPhone) reconnected`; only for the user. */
   cause?: string;
   /** When the wake was requested (Unix time, ms). */
   requestedAt: number;
@@ -158,6 +164,6 @@ interface SyncResult {
   /** Repository directory name. */
   name: string;
   status: SyncStatus;
-  /** One line for the owner, e.g. `pulled 3`. */
+  /** One line for the user, e.g. `pulled 3`. */
   detail: string;
 }

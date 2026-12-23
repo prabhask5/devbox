@@ -41,6 +41,9 @@ import (
 
 const image = "devbox-test-vm"
 
+// metricsPort is where the metrics agent listens in the VM (devbox_core::metrics::PORT).
+const metricsPort = "45876"
+
 // docker runs a docker command and returns its standard output.
 func docker(t testing.TB, args ...string) string {
 	t.Helper()
@@ -65,6 +68,7 @@ type env struct {
 	sshPort   string
 	sshConfig string // an OpenSSH client config for `ssh devbox` from the host
 	httpAddr  string
+	etc       string // the gateway's configuration directory
 	logs      *lockedBuffer
 }
 
@@ -123,16 +127,19 @@ func waitFor(t testing.TB, what string, within time.Duration, ready func() bool)
 	}
 }
 
-func start(t *testing.T) *env {
+func start(t *testing.T) *env { return startWith(t, "") }
+
+// startWith is start with more of gateway.toml: the settings of a test's own.
+func startWith(t *testing.T, config string) *env {
 	if os.Getenv("DEVBOX_CONTAINER_TESTS") == "" {
 		t.Skip("needs Docker and the network: run it with scripts/ci.sh container")
 	}
 	e := &env{t: t, dir: t.TempDir(), logs: &lockedBuffer{}}
 	docker(t, "build", "-q", "-t", image, "vm")
 
-	// The VM: sshd in front, the owner's Rex server behind it, as `rex server install` runs it.
+	// The VM: sshd in front, the user's Rex server behind it, as `rex server install` runs it.
 	e.vm = randomName("devbox-vm-")
-	docker(t, "run", "-d", "--rm", "--name", e.vm, "-p", "127.0.0.1::22", image, "sh", "-c",
+	docker(t, "run", "-d", "--rm", "--name", e.vm, "-p", "127.0.0.1::22", "-p", "127.0.0.1::"+metricsPort, image, "sh", "-c",
 		"runuser -u dev -- env HOME=/home/dev rex server run >/tmp/rex.log 2>&1 & exec /usr/sbin/sshd -D -e")
 	t.Cleanup(func() { _ = exec.Command("docker", "rm", "-f", e.vm).Run() })
 	_, vmPort, _ := net.SplitHostPort(docker(t, "port", e.vm, "22/tcp"))
@@ -147,7 +154,14 @@ func start(t *testing.T) *env {
 		return exec.Command("docker", verb, e.vm).Run()
 	})
 	// code-server: not in the container, and always healthy.
-	code := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, "ok") }))
+	// Nobody here is logged in to it: it sends every page to its login, as code-server does.
+	code := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/healthz" && r.URL.Path != "/login" {
+			http.Redirect(w, r, "./login", http.StatusFound)
+			return
+		}
+		_, _ = io.WriteString(w, "ok")
+	}))
 	t.Cleanup(code.Close)
 	_, codePort, _ := net.SplitHostPort(strings.TrimPrefix(code.URL, "http://"))
 
@@ -175,7 +189,7 @@ ssh_host_key = %q
 host = "code.example.com"
 [ssh]
 wake_timeout = "60s"
-`, codePort, vmPort, hostKey), 0o644)
+%s`, codePort, vmPort, hostKey, config), 0o644)
 	write(filepath.Join(etc, "secrets.toml"), "version = 1\nwake_password_hash = '$argon2id$v=19$m=64,t=1,p=1$RkFLRXNhbHRGQUtFc2FsdA$RkFLRWhhc2hGQUtFaGFzaEZBS0VoYXNoRkFLRWhhc2g'\ncookie_secret = \"FAKE-cookie-secret\"\n", 0o600)
 	write(filepath.Join(etc, "authorized_keys"), owner+"\n", 0o640)
 
@@ -196,6 +210,7 @@ wake_timeout = "60s"
 	}
 	_, e.sshPort, _ = net.SplitHostPort(sshListener.Addr().String())
 	e.httpAddr = httpListener.Addr().String()
+	e.etc = etc
 	e.sshAddr = "127.0.0.1:" + e.sshPort
 	timings := gateway.DefaultTimings()
 	timings.Poll, timings.Probe = 200*time.Millisecond, 100*time.Millisecond
@@ -223,7 +238,7 @@ wake_timeout = "60s"
 	write(filepath.Join(e.dir, "client", "known_hosts"), fmt.Sprintf("[127.0.0.1]:%s %s\n[host.docker.internal]:%s %s\n", e.sshPort, pinnedKey, e.sshPort, pinnedKey), 0o644)
 	e.sshConfig = filepath.Join(e.dir, "client", "config")
 	write(e.sshConfig, clientConfig("127.0.0.1", e.sshPort, filepath.Join(e.dir, "client"), false), 0o644)
-	waitFor(t, "the VM's sshd", 20*time.Second, func() bool {
+	waitFor(t, "the devbox's sshd", 20*time.Second, func() bool {
 		out, err := exec.Command("ssh", "-F", e.sshConfig, "devbox", "true").CombinedOutput()
 		return err == nil && len(out) == 0
 	})
@@ -297,7 +312,7 @@ func (e *env) sleep() {
 	// the wake's last phases): wait for it first, as a person would.
 	waitFor(e.t, "the wake to finish", 30*time.Second, func() bool { return e.status().Phase != gateway.PhaseWaking })
 	<-e.gw.Sleep("test", false)
-	waitFor(e.t, "the VM to sleep", 30*time.Second, func() bool {
+	waitFor(e.t, "the devbox to sleep", 30*time.Second, func() bool {
 		status, _ := e.incus.Instance("devbox")
 		return status == "Stopped" && docker(e.t, "inspect", "-f", "{{.State.Paused}}", e.vm) == "true"
 	})
@@ -369,7 +384,7 @@ func TestOpenSSHThroughTheGatewayToARealSSHD(t *testing.T) {
 	case <-time.After(3 * time.Second):
 	}
 	if status, _ := e.incus.Instance("devbox"); status == "Running" {
-		t.Errorf("a command without a terminal woke the VM")
+		t.Errorf("a command without a terminal woke the devbox")
 	}
 	e.wakeFromTerminal()
 	if got := <-done; got.stdout != "woken\n" || got.stderr != "" || got.code != 0 {
@@ -425,5 +440,86 @@ func TestTheRealRexClientThroughTheGatewayAcrossAWake(t *testing.T) {
 	out, err := e.rex("session", "ls")
 	if err != nil || !strings.Contains(out, made[len(made)-6:]) { // listed by its last six digits
 		t.Errorf("after another sleep: %q, %v (made %q)", out, err, id)
+	}
+}
+
+// devbox puts the built `devbox` into the VM, where `devbox up` installs it, and the line into
+// the user's ~/.bashrc that has every interactive shell draw the gateway's notices itself; and
+// stand-ins for sudo and the clock's setter, which a wake waits for (a container has one clock).
+func (e *env) devbox() {
+	e.t.Helper()
+	build := exec.Command("cargo", "build", "--quiet", "-p", "devbox-cli")
+	build.Dir = filepath.Join("..", "..")
+	if out, err := build.CombinedOutput(); err != nil {
+		e.t.Fatalf("building devbox: %v\n%s", err, out)
+	}
+	docker(e.t, "exec", "-u", "dev", e.vm, "mkdir", "-p", "/home/dev/.local/bin")
+	docker(e.t, "cp", filepath.Join("..", "..", "target", "debug", "devbox"), e.vm+":/home/dev/.local/bin/devbox")
+	docker(e.t, "exec", e.vm, "chown", "dev:dev", "/home/dev/.local/bin/devbox")
+	docker(e.t, "exec", e.vm, "sh", "-c", `printf '#!/bin/sh\n[ "$1" != -n ] || shift\nexec "$@"\n' > /usr/local/bin/sudo && printf '#!/bin/sh\n' > /usr/local/sbin/devbox-set-clock && chmod 755 /usr/local/bin/sudo /usr/local/sbin/devbox-set-clock`)
+	docker(e.t, "exec", "-u", "dev", e.vm, "sh", "-c", `printf '%s\n' 'PS1="dev\$ "' 'case $- in *i*) eval "$("$HOME/.local/bin/devbox" session env 2>/dev/null)" ;; esac # devbox: session' >> /home/dev/.bashrc`)
+}
+
+// shows is the end of what a Rex terminal shows, as the app would draw it: its rows, without
+// the empty ones under the cursor.
+func (e *env) shows(block string) []string {
+	out, err := e.rex("capture", "-b", block, "--trim")
+	if err != nil {
+		return []string{"rex capture: " + err.Error() + ": " + out}
+	}
+	return strings.Split(strings.TrimRight(out, "\n"), "\n")
+}
+
+// ARCHITECTURE.md § Sleep and wake, How the terminals are told: a shell in a Rex terminal with
+// a line half typed, across a sleep and a wake. After the wake it shows that the devbox is
+// awake again, and under it its prompt with what was typed, with no key pressed: the client is
+// attached and sizes its terminal again while the line is drawn.
+func TestARexShellShowsItsPromptAgainUnderTheAwakeLine(t *testing.T) {
+	e := start(t)
+	e.devbox()
+	e.rexClient()
+	out, err := e.rex("new", "--json")
+	if err != nil {
+		t.Fatalf("rex new: %q, %v", out, err)
+	}
+	var made struct {
+		Session string `json:"session_id"`
+		Windows []struct {
+			Blocks []string `json:"block_ids"`
+		} `json:"initial_windows"`
+	}
+	if err := json.Unmarshal([]byte(out), &made); err != nil || len(made.Windows) != 1 || len(made.Windows[0].Blocks) != 1 {
+		t.Fatalf("rex new: %q, %v", out, err)
+	}
+	block := made.Windows[0].Blocks[0]
+	last := func() string { rows := e.shows(block); return rows[len(rows)-1] }
+	// The app's size for its terminal, which it asks for whenever it attaches.
+	size := func() {
+		args := fmt.Sprintf(`{"session_id":%q,"block_id":%q,"args":{"columns":100,"rows":30}}`, made.Session, block)
+		if out, err := e.rex("api", "call", "-s", made.Session, "com.superlogical.terminal.resize", args); err != nil {
+			t.Errorf("the client's size: %q, %v", out, err)
+		}
+	}
+	size()
+	waitFor(t, "the shell's prompt", 20*time.Second, func() bool { return last() == "dev$" })
+	if out, err := e.rex("send", "-b", block, "echo hel"); err != nil {
+		t.Fatalf("rex send: %q, %v", out, err)
+	}
+	waitFor(t, "the typed line", 10*time.Second, func() bool { return last() == "dev$ echo hel" })
+
+	e.sleep()
+	e.wakeFromTerminal()
+	// The app is back the moment the devbox is, and sizes its terminal as it attaches.
+	size()
+	waitFor(t, "the awake line", 30*time.Second, func() bool {
+		return strings.Contains(strings.Join(e.shows(block), "\n"), "devbox is awake again")
+	})
+	time.Sleep(2 * time.Second) // everything a shell does for a line is done by now
+	rows := e.shows(block)
+	if len(rows) < 2 || !strings.Contains(rows[len(rows)-2], "devbox is awake again") || rows[len(rows)-1] != "dev$ echo hel" {
+		t.Errorf("after the wake the terminal ends with:\n%s\nwant the awake line, and under it the prompt with what was typed", strings.Join(rows[max(0, len(rows)-4):], "\n"))
+	}
+	if n := strings.Count(strings.Join(rows, "\n"), "devbox is awake again"); n != 1 {
+		t.Errorf("the awake line is there %d times", n)
 	}
 }

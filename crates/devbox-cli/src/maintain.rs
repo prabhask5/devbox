@@ -44,10 +44,14 @@ pub struct Options {
     pub every: Duration,
     /// Run even when not due.
     pub force: bool,
-    /// Why Rex's server and code-server may not be restarted now: the terminals that are open,
-    /// or what is at work (4V of QA pass 4: a restart ended every terminal, the maintenance's
-    /// own among them, and relaunched every agent). `None` when nothing would be ended.
+    /// Why Rex's server may not be restarted now: the Rex terminals that are open, or what is
+    /// at work: a restart ends every terminal, the maintenance's own among them, and relaunches
+    /// every agent. `None` when nothing would be ended.
     pub held: Option<String>,
+    /// Why code-server may not be restarted now: the editor's own terminals that are open, and
+    /// what runs in them (never Rex's, which a restart of code-server does not end). `None` when
+    /// nothing would be ended.
+    pub held_editor: Option<String>,
 }
 
 /// One step and how it went.
@@ -135,7 +139,8 @@ impl Report {
         }
         for (name, before, after) in &self.versions {
             if before != after {
-                let show = |v: &Option<String>| v.clone().unwrap_or_else(|| "none".to_owned());
+                let show =
+                    |v: &Option<String>| v.clone().unwrap_or_else(|| "not installed".to_owned());
                 let _ = writeln!(text, "  {name}: {} → {}", show(before), show(after));
             }
         }
@@ -288,7 +293,7 @@ fn upgrade_metrics(
         return Err(format!("Beszel's agent is not pinned for {arch}"));
     };
     root(system, &["metrics-install", pinned, arch, checksum], Duration::from_secs(600))?;
-    Ok(format!("{} → {pinned}", installed.unwrap_or("none")))
+    Ok(format!("{} → {pinned}", installed.unwrap_or("not installed")))
 }
 
 fn latest_code_server(system: &dyn System) -> Result<String, String> {
@@ -383,9 +388,9 @@ fn self_updating(
 }
 
 /// Why the maintenance changes what it changes.
-const MAINTENANCE_WHY: &str = "the VM's maintenance found a newer version";
+const MAINTENANCE_WHY: &str = "the devbox's maintenance found a newer version";
 /// The way back from a package's upgrade: apt keeps no older version to go back to.
-const NO_PACKAGE_UNDO: &str = "none by devbox: apt keeps no older version; the snapshot `devbox up` takes before it changes the VM is the way back";
+const NO_PACKAGE_UNDO: &str = "none: apt keeps no older version of a package";
 
 /// Every installed Debian package and its version.
 fn installed_packages(system: &dyn System) -> std::collections::BTreeMap<String, String> {
@@ -419,12 +424,43 @@ fn packages_line(moved: &[(String, String, String)]) -> String {
 
 /// The caches and build output, held under their limits by `devbox clean`'s own rules: a step
 /// that names what was over its limit and what was freed, or says each is within it.
-fn caches(system: &dyn System, report: &mut Report) {
+fn caches(system: &dyn System, options: &Options, report: &mut Report) {
     let manifest = crate::manifest(system, &mut std::io::sink());
-    let clean = devbox_core::sessions::clean(
-        system,
-        &crate::clean::options(system, &manifest, false, true, false),
-    );
+    let clean_options = crate::clean::options(system, &manifest, false, true, false);
+    let clean = devbox_core::sessions::clean(system, &clean_options);
+    // The cleanup that asks nothing: drift no open terminal could be using,
+    // the branches GitHub deleted, and what the archive held for its 14 days.
+    if !clean.off {
+        let mut cleaned = crate::cleanup::Cleaned::default();
+        crate::cleanup::drift(system, &clean_options, &clean, &options.state_dir, &mut cleaned);
+        {
+            let sync_options = devbox_sync::Options::from_env(system);
+            let _lock = crate::wake::SyncLock::take(system, &options.state_dir);
+            crate::gone::clean(system, &sync_options, &mut cleaned);
+        }
+        let archive = devbox_core::archive::in_vm(system, &options.home);
+        let (expired, failed) = devbox_core::archive::expire(
+            system,
+            &archive,
+            devbox_core::archive::KEPT_FOR,
+            talk::Place::Devbox,
+        );
+        cleaned.also(
+            "thing the archive held for 14 days",
+            "things the archive held for 14 days",
+            expired,
+        );
+        cleaned.failed.extend(failed);
+        let failed = cleaned.failed.first().cloned();
+        let said = cleaned.finish(system, &options.state_dir, "maintain");
+        match (failed, said.first()) {
+            (Some(failed), _) => step(report, "cleanup", Err(failed)),
+            (None, Some(line)) if line.starts_with("cleaned up: ") => {
+                step(report, "cleanup", Ok(line.clone()));
+            }
+            _ => {}
+        }
+    }
     let gib = devbox_core::pool::gib;
     let mut over = Vec::new();
     for cap in clean.caps.iter().filter(|cap| cap.name != "var-tmp" && cap.name != "journal") {
@@ -493,7 +529,7 @@ fn upgrade_agent(system: &dyn System, options: &Options, agent: &NpmAgent, repor
                         .before(*from)
                         .after(*to)
                         .undo(format!(
-                            "in the VM, `npm install -g --prefix ~/.local {}@{from}`",
+                            "in the devbox, `npm install -g --prefix ~/.local {}@{from}`",
                             agent.package
                         )),
                     );
@@ -584,6 +620,36 @@ fn npm_versions(report: &mut Report, before: Packages, after: Packages) {
     }
 }
 
+/// Applies what every agent gets (`devbox_core::dotfiles::apply`, without fetching the kits
+/// again: the hourly sync does), and names the hooks of devbox's it put right, each a change.
+fn agents(system: &dyn System, options: &Options, report: &mut Report) {
+    let manifest = crate::manifest(system, &mut std::io::sink());
+    let dotfiles = system
+        .env("DEVBOX_DOTFILES")
+        .filter(|d| !d.is_empty())
+        .map_or_else(|| options.home.join("dotfiles"), PathBuf::from);
+    let apply = devbox_core::dotfiles::Apply {
+        home: &options.home,
+        dotfiles: &dotfiles,
+        manifest: &manifest,
+        fetch: false,
+    };
+    let righted = devbox_core::dotfiles::apply(system, &apply).agents.righted;
+    if righted.is_empty() {
+        return;
+    }
+    let hooks = match righted.len() {
+        1 => "1 hook".to_owned(),
+        n => format!("{n} hooks"),
+    };
+    report.changes.extend(righted);
+    step(
+        report,
+        "agents",
+        Ok(format!("put right {hooks} as this release writes them; `devbox log` lists them")),
+    );
+}
+
 fn step(report: &mut Report, name: &str, outcome: Result<String, String>) {
     let (ok, detail) = match outcome {
         Ok(detail) => (true, detail),
@@ -641,8 +707,8 @@ fn started(system: &dyn System, state_dir: &Path) -> BTreeMap<String, String> {
 /// Whether `name` must be started again: the version installed is not the one it was last started
 /// onto. A run cut off between the install and the restart left the old version running, and the
 /// next run sees no change of its own. With no record yet, nothing tells, and it is not restarted:
-/// [`maintain`] records what is installed when the service answers (4V of QA pass 4: the first
-/// run with the record restarted both, and ended every terminal, for nothing).
+/// [`maintain`] records what is installed when the service answers, since a restart for nothing
+/// ends every terminal.
 fn to_restart(started: &BTreeMap<String, String>, name: &str, installed: Option<&str>) -> bool {
     installed.is_some_and(|installed| {
         started.get(name).is_some_and(|started| started.as_str() != installed)
@@ -657,9 +723,8 @@ fn record(system: &dyn System, state_dir: &Path, started: &BTreeMap<String, Stri
     }
 }
 
-/// Keeps the changes made since the last call, at once: a run that a restart ends keeps them
-/// (4Z of QA pass 4: an upgrade never reached `devbox log`, because the run that made it was
-/// ended before its end, where it kept them).
+/// Keeps the changes made since the last call, at once: a run that a restart ends keeps them,
+/// so its upgrade still reaches `devbox log`.
 fn keep_new(system: &dyn System, options: &Options, report: &Report, kept: &mut usize) {
     let new = &report.changes[(*kept).min(report.changes.len())..];
     if new.is_empty() {
@@ -808,7 +873,8 @@ pub fn maintain(
     // A restart ends what runs in it: only when nothing would be ended, or when asked at a
     // terminal; otherwise at a later run, before a sleep with no terminal open.
     let mut may_restart = |name: &str, version: &str, report: &mut Report| {
-        let Some(held) = &options.held else { return true };
+        let held = if name == "rex" { &options.held } else { &options.held_editor };
+        let Some(held) = held else { return true };
         if ask(name, version) {
             return true;
         }
@@ -866,7 +932,11 @@ pub fn maintain(
     metrics.check(system, &mut report);
 
     // 6. The caches and build output, each held under its limit, as `devbox clean` does.
-    caches(system, &mut report);
+    caches(system, options, &mut report);
+
+    // 7. What every agent gets, as this release writes it: its own hooks above all, put right
+    // when they differ. A step only when something was.
+    agents(system, options, &mut report);
 
     report.versions.push((
         "code-server".to_owned(),

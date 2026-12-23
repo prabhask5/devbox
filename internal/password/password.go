@@ -1,4 +1,4 @@
-// Package password hashes and verifies the owner's passwords with argon2id. Hashes are PHC
+// Package password hashes and verifies the user's passwords with argon2id. Hashes are PHC
 // strings ("$argon2id$v=19$m=65536,t=3,p=1$<salt>$<hash>", unpadded base64), the same format
 // the Rust CLI writes, so either side verifies what the other produced.
 package password

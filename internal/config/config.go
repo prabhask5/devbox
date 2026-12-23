@@ -30,7 +30,7 @@ const (
 type Gateway struct {
 	Version  int     `json:"version"`
 	Instance string  `json:"instance"` // the Incus instance
-	User     string  `json:"user"`     // the owner's user in the VM, whom SSH logs in as
+	User     string  `json:"user"`     // the VM user, whom SSH logs in as
 	VM       VM      `json:"vm"`
 	HTTP     HTTP    `json:"http"`
 	SSH      SSH     `json:"ssh"`
@@ -42,9 +42,9 @@ type Gateway struct {
 }
 
 // HostShell is how the gateway reaches the host's own sshd for the SSH user `host`: as the
-// owner's user on the host, with a key of the gateway's own that only that user lets in.
+// user's account on the host, with a key of the gateway's own that only that user lets in.
 type HostShell struct {
-	User       string `json:"user"`         // the owner's user on the host
+	User       string `json:"user"`         // the user's account on the host
 	Address    string `json:"address"`      // the host's sshd, 127.0.0.1:22
 	SSHHostKey string `json:"ssh_host_key"` // recorded by `devbox up`; the only key accepted
 }
@@ -108,7 +108,7 @@ type HostSecrets struct {
 	CookieSecret     secret.Secret `json:"cookie_secret"`      // signs wake cookies
 }
 
-// Ntfy is /etc/devbox/ntfy.toml (mode 0600): where pushes to the owner's phone go. On a public
+// Ntfy is /etc/devbox/ntfy.toml (mode 0600): where pushes to the user's phone go. On a public
 // server the topic is the secret.
 type Ntfy struct {
 	Version int            `json:"version"`

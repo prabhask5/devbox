@@ -12,9 +12,9 @@ import (
 )
 
 // What runs in the VM, and what the gateway does about it: an idle VM sleeps, a busy one never,
-// and the owner hears when it is only leftovers that keep it awake (ARCHITECTURE.md § Gateway).
+// and the user hears when it is only leftovers that keep it awake (ARCHITECTURE.md § Gateway).
 
-// The owner's alert settings when the VM does not give them.
+// The user's alert settings when the VM does not give them.
 const (
 	awakeAlertAfter = 2 * time.Hour
 	awakeAlertAgain = 6 * time.Hour
@@ -30,8 +30,23 @@ type busyWatch struct {
 	err       error       // why
 
 	leftSince  time.Time // since when only leftovers keep the VM awake
-	leftTold   time.Time // when the owner was last told so
-	failedTold time.Time // when the owner was last told that checks fail
+	leftTold   time.Time // when the user was last told so
+	failedTold time.Time // when the user was last told that checks fail
+}
+
+// staysAsleep is what the VM last said of itself that a sleep does not put right: its disk is as
+// full asleep as it was awake. A sync that did not run and a cleanup that failed are tried again
+// at the wake, and are no problem of a sleeping VM.
+func (b *busyWatch) staysAsleep() []string {
+	var stays []string
+	if b.last != nil {
+		for _, problem := range b.last.Problems {
+			if strings.HasPrefix(problem, diskProblemBegins) {
+				stays = append(stays, problem)
+			}
+		}
+	}
+	return stays
 }
 
 // idleFor is how long the VM has been idle for certain.
@@ -54,7 +69,7 @@ func (b *busyWatch) reasons() []string {
 }
 
 // evidence is why each agent that keeps the VM awake is at work, as `devbox busy` saw it:
-// "claude: its terminal printed 3.1 KB in the last 2 min".
+// "claude: its terminal printed 3.1 KB in the last 2m".
 func (b *busyWatch) evidence() string {
 	if b.last == nil {
 		return ""
@@ -91,16 +106,15 @@ func (g *Gateway) askVM(ctx context.Context) (*BusyReport, error) {
 		command += " --sleeps-at " + strconv.Itoa(*idle.SleepsAt/1000)
 	}
 	// A sleep under way: `devbox awake` and `status` in the VM say so, with its step, never a
-	// countdown that has run out (4AA of QA pass 4).
-	if p := g.sleeping; p != nil {
+	// countdown that has run out.
+	if p := g.sleeping; p != nil && !g.offCalled {
 		took := g.now().UnixMilli() - p.StepBegan
 		if took < 0 {
 			took = 0
 		}
-		command += fmt.Sprintf(" --sleeping %s:%d", p.Step, took)
-		if p.ExpectMs > 0 {
-			command += ":" + strconv.Itoa(p.ExpectMs)
-		}
+		// The step, how long it has run, how long the last one took (0: not known) and how long
+		// the whole sleep has run, which a `devbox sleep` typed in the VM meanwhile says.
+		command += fmt.Sprintf(" --sleeping %s:%d:%d:%d", p.Step, took, p.ExpectMs, max(0, g.now().UnixMilli()-p.Began))
 	}
 	g.mu.Unlock()
 	err := g.runInVM(probe, command, read)
@@ -140,7 +154,8 @@ func (g *Gateway) askBusy(ctx context.Context) {
 // the status that follows is not a minute old.
 func (g *Gateway) checkNow(ctx context.Context) {
 	g.mu.Lock()
-	awake := g.vm == VMRunning && g.phase == PhaseIdle
+	// During the maintenance before a sleep too: an agent that begins calls it off at once.
+	awake := g.vm == VMRunning && (g.phase == PhaseIdle || g.phase == PhaseMaintaining)
 	if awake {
 		g.vmBusy.askedAt = g.now()
 	}
@@ -169,18 +184,43 @@ func (g *Gateway) checkBusy(ctx context.Context) bool {
 		b.idleSince, b.err = time.Time{}, err
 		if b.failedAt.IsZero() {
 			b.failedAt = g.now()
-			g.log.Warn("sleep: the VM did not say whether anything runs; it stays awake", "error", err)
+			g.log.Warn("sleep: the devbox did not say whether anything runs; it stays awake", "error", err)
 		}
 		return false
 	}
 	if !b.failedAt.IsZero() {
-		g.log.Info("sleep: the VM says again what runs", "after", g.now().Sub(b.failedAt).Round(time.Second).String())
+		g.log.Info("sleep: the devbox says again what runs", "after", g.now().Sub(b.failedAt).Round(time.Second).String())
 	}
 	b.last, b.err, b.failedAt = report, nil, time.Time{}
-	found := "nothing keeps the VM awake"
+	// A key in a terminal the gateway does not relay as a pty, during the warning: the user's
+	// own activity, at once, as a key in `ssh devbox` is.
+	// Before the save of an idle sleep too (its maintenance, its last look): the sleep is called
+	// off, as a key in `ssh devbox` calls it off. Never the user's own sleep, which they typed.
+	beforeSave := g.sleeping != nil && g.sleeping.Step != "saving" && !g.sleepByOwner.Load()
+	if report.Typed != nil && (g.warning.Load() != nil || beforeSave) {
+		detail := report.Typed.String()
+		g.lastActivity.Store(g.now().UnixMilli())
+		g.noteActivity(g.now(), ActivitySSHVM, detail)
+		g.keepAwake(detail)
+		if beforeSave {
+			g.callOff("you came back: " + detail)
+		}
+	}
+	found := "nothing keeps the devbox awake"
 	if report.Busy {
-		found = "keeps the VM awake: " + strings.Join(b.reasons(), ", ")
-		g.noteActivity(g.now(), ActivityVMProgram, "in the VM: "+strings.Join(b.reasons(), ", "))
+		found = "keeps the devbox awake: " + strings.Join(b.reasons(), ", ")
+		g.noteActivity(g.now(), ActivityVMProgram, "in the devbox: "+strings.Join(b.reasons(), ", "))
+		// An agent or a program that begins ends the warning; an agent at work calls off an idle
+		// sleep's maintenance at once. The last look sees the rest itself.
+		g.keepAwake("in the devbox: " + strings.Join(b.reasons(), ", "))
+		if p := g.sleeping; p != nil && p.Step == "maintenance" && !g.sleepByOwner.Load() {
+			for _, program := range report.Programs {
+				if program.Agent && program.State == "working" {
+					g.callOff("in the devbox: " + program.Name + " began working")
+					break
+				}
+			}
+		}
 	}
 	if found != g.found {
 		text := found
@@ -209,7 +249,7 @@ func (g *Gateway) checkBusy(ctx context.Context) bool {
 	return true
 }
 
-// The VM's own disk: from vmDiskPush percent full the owner's phone is told, once, until it is
+// The VM's own disk: from vmDiskPush percent full the user's phone is told, once, until it is
 // below vmDiskProblem again (the health problem, which `devbox busy` adds itself, starts there).
 const (
 	vmDiskProblem = 85
@@ -217,7 +257,7 @@ const (
 )
 
 // watchDisk keeps what the VM said of its disk, and tells the phone when it crosses
-// vmDiskPush: at 100% agents, git and builds fail (2026-12-14, and nothing said so). The caller
+// vmDiskPush: at 100% agents, git and builds fail, and nothing else says so. The caller
 // holds mu.
 func (g *Gateway) watchDisk(report *BusyReport) {
 	if report.Disk == nil {
@@ -230,8 +270,8 @@ func (g *Gateway) watchDisk(report *BusyReport) {
 		g.vmDiskTold = false
 	case percent >= vmDiskPush && !g.vmDiskTold:
 		g.vmDiskTold = true
-		text := fmt.Sprintf("%d%% full, %s free. At 100%% agents, git and builds fail. In the VM, `devbox clean` frees build output and caches, and lists what takes the rest.", percent, gibText(report.Disk.Free))
-		g.decide(DecisionCheck, "the phone was told: the VM's disk is "+text)
+		text := fmt.Sprintf("%d%% full, %s free. At 100%% agents, git and builds fail. In the devbox, `devbox clean` frees build output and caches, and lists what takes the rest.", percent, gibText(report.Disk.Free))
+		g.decide(DecisionCheck, "the phone was told: the devbox's disk is "+text)
 		if s := g.settings(); s != nil && s.ntfy != nil {
 			g.sendPush(s.ntfy, push{title: "The devbox's disk is nearly full", body: text, priority: 4, tags: []string{"floppy_disk"}})
 		}
@@ -245,24 +285,27 @@ func gibText(bytes int64) string {
 }
 
 // stillIdle asks the VM one last time before an idle sleep stops it. When something runs, when
-// it does not answer, or when the owner was active meanwhile, it ends the sleep and returns false.
-// A sleep the owner asked for is not called off by their own activity (typing `devbox sleep`
+// it does not answer, or when the user was active meanwhile, it ends the sleep and returns false.
+// A sleep the user requested is not called off by their own activity (typing `devbox sleep`
 // is some), and one forced is called off only by a wake.
 func (g *Gateway) stillIdle(ctx context.Context, done chan struct{}, asked, force bool) bool {
 	idle := force || g.checkBusy(ctx)
 	g.mu.Lock()
 	defer g.mu.Unlock()
+	if g.endIfCalledOff(done) {
+		return false // the user came back during the look: called off then, at once
+	}
 	s := g.settings()
 	why := ""
 	switch {
 	case !idle && g.vmBusy.err != nil:
-		why = "the VM does not say whether anything runs"
+		why = "the devbox does not say whether anything runs"
 	case !idle:
 		why = "running: " + strings.Join(g.vmBusy.reasons(), ", ")
 	case g.wakeDone != nil:
-		why = "the owner arrived"
+		why = "the user arrived"
 	case !asked && s != nil && g.now().Sub(time.UnixMilli(g.lastActivity.Load())) < s.idle:
-		why = "the owner is active"
+		why = "the user is active"
 		if cause := g.lastCause(); cause != nil {
 			why += " (" + cause.Detail + ")"
 		}
@@ -279,7 +322,7 @@ func (g *Gateway) stillIdle(ctx context.Context, done chan struct{}, asked, forc
 	return false
 }
 
-// alertAwake tells the owner's phone when only leftovers have kept the VM awake for long, and
+// alertAwake tells the user's phone when only leftovers have kept the VM awake for long, and
 // when the VM has not said for long whether anything runs. The caller holds mu.
 func (g *Gateway) alertAwake(s *settings, now time.Time, gatewayIdle time.Duration) {
 	b := &g.vmBusy
@@ -301,14 +344,14 @@ func (g *Gateway) alertAwake(s *settings, now time.Time, gatewayIdle time.Durati
 		if now.Sub(b.failedAt) >= g.t.BusyFailedFor && due(b.failedTold) {
 			b.failedTold = now
 			g.sendPush(s.ntfy, push{
-				title: "devbox can't tell if anything is running", body: "It stays awake until it can. The VM may be out of memory or stuck.",
+				title: "devbox can't tell if anything is running", body: "It stays awake until it can. The devbox may be out of memory or stuck.",
 				priority: 4, tags: []string{"warning"}, click: page,
 			})
 		}
 		return // leftSince stays: what ran still runs, as far as anyone knows
 	}
 
-	// Leftovers are what keeps the VM awake when no agent is at work and the owner is away. An
+	// Leftovers are what keeps the VM awake when no agent is at work and the user is away. An
 	// agent that has waited for its owner for a whole idle period is one, for this and nothing else.
 	var left []Program
 	working := false
@@ -343,7 +386,7 @@ func (g *Gateway) alertAwake(s *settings, now time.Time, gatewayIdle time.Durati
 	if len(left) > 1 {
 		what = fmt.Sprintf("%d programs are", len(left))
 	}
-	g.log.Info("sleep: leftovers keep the VM awake", "programs", strings.Join(lines, "; "))
+	g.log.Info("sleep: leftovers keep the devbox awake", "programs", strings.Join(lines, "; "))
 	g.sendPush(s.ntfy, push{
 		title: "devbox is still awake: " + what + " running", body: strings.Join(lines, "\n") + "\nTap to stop.",
 		priority: 3, tags: []string{"bulb"}, click: page,
@@ -408,13 +451,13 @@ func (p Program) summary() string {
 func ago(secs int64) string {
 	switch {
 	case secs < 60:
-		return fmt.Sprintf("%d s", secs)
+		return fmt.Sprintf("%ds", secs)
 	case secs < 3600:
-		return fmt.Sprintf("%d min", secs/60)
+		return fmt.Sprintf("%dm", secs/60)
 	case secs%3600 < 60:
-		return fmt.Sprintf("%d h", secs/3600)
+		return fmt.Sprintf("%dh", secs/3600)
 	}
-	return fmt.Sprintf("%d h %d min", secs/3600, secs%3600/60)
+	return fmt.Sprintf("%dh %02dm", secs/3600, secs%3600/60)
 }
 
 // Leftover is a program of a closed Rex terminal that stops at StopsAt, or was stopped at
@@ -489,7 +532,7 @@ func (g *Gateway) answerVM(at int64, text string, began bool, progress *SleepPro
 	ctx, cancel := context.WithTimeout(context.Background(), 2*g.t.ProbeTimeout)
 	defer cancel()
 	if err := g.runInVMWith(ctx, vmAnswer, bytes.NewReader(answer), nil); err != nil {
-		g.log.Info("sleep: the VM was not told the answer to its request", "error", err)
+		g.log.Info("sleep: the devbox was not told the answer to its request", "error", err)
 	}
 }
 
@@ -503,7 +546,7 @@ func (g *Gateway) heedLoop(ctx context.Context) {
 	var unknownAt uint64 // one more than the transitions count at which the VM's devbox did not know the poke
 	for ctx.Err() == nil {
 		g.mu.Lock()
-		awake, at := g.vm == VMRunning && g.phase == PhaseIdle, g.transitions
+		awake, at := g.vm == VMRunning && (g.phase == PhaseIdle || g.phase == PhaseMaintaining), g.transitions
 		g.mu.Unlock()
 		if !awake || g.sshd.Load() == nil || at+1 == unknownAt {
 			pause(ctx, max(g.t.Probe, g.t.Poll))

@@ -365,7 +365,7 @@ impl<'a> Incus<'a> {
     /// # Errors
     ///
     /// When Incus cannot be reached, refuses, or the stop fails.
-    pub fn stop_now(&self, name: &str) -> Result<(), Error> {
+    pub(crate) fn stop_now(&self, name: &str) -> Result<(), Error> {
         self.put_state(name, "stop", false, true, Duration::from_secs(120))
     }
 
@@ -488,7 +488,7 @@ impl<'a> Incus<'a> {
     /// # Errors
     ///
     /// When Incus cannot be reached or refuses.
-    pub fn profile_devices(&self, name: &str) -> Result<Option<Devices>, Error> {
+    pub(crate) fn profile_devices(&self, name: &str) -> Result<Option<Devices>, Error> {
         let answer =
             self.call("GET", &format!("/1.0/profiles/{name}"), None, Duration::from_secs(10))?;
         Ok(answer.map(|answer| devices(&answer["metadata"]["devices"])))
@@ -500,7 +500,7 @@ impl<'a> Incus<'a> {
     /// # Errors
     ///
     /// When Incus cannot be reached or refuses.
-    pub fn pool_free(&self, pool: &str) -> Result<Option<u64>, Error> {
+    pub(crate) fn pool_free(&self, pool: &str) -> Result<Option<u64>, Error> {
         let path = format!("/1.0/storage-pools/{pool}/resources");
         let answer = self.call("GET", &path, None, Duration::from_secs(10))?;
         Ok(answer.and_then(|answer| {
@@ -552,7 +552,7 @@ impl<'a> Incus<'a> {
     /// # Errors
     ///
     /// When Incus cannot be reached or refuses.
-    pub fn disk_usage(&self) -> Result<Vec<(String, String, Option<u64>)>, Error> {
+    pub(crate) fn disk_usage(&self) -> Result<Vec<(String, String, Option<u64>)>, Error> {
         let answer = self
             .call("GET", "/1.0/instances?recursion=2", None, Duration::from_secs(60))?
             .unwrap_or(Value::Null);
@@ -592,32 +592,6 @@ impl<'a> Incus<'a> {
             .collect();
         found.sort_by(|a, b| a.created_at.cmp(&b.created_at));
         Ok(found)
-    }
-
-    /// Takes a snapshot of the instance's disk (not of its memory) called `snapshot`.
-    ///
-    /// # Errors
-    ///
-    /// When Incus cannot be reached, refuses, or the snapshot fails.
-    pub fn create_snapshot(&self, name: &str, snapshot: &str) -> Result<(), Error> {
-        let path = format!("/1.0/instances/{name}/snapshots");
-        let body = json!({"name": snapshot, "stateful": false});
-        let answer =
-            self.call("POST", &path, Some(&body), Duration::from_secs(60))?.unwrap_or(Value::Null);
-        self.finished(&answer, Duration::from_secs(600)).map(|_| ())
-    }
-
-    /// Deletes the instance's snapshot `snapshot`; `false` when there was none.
-    ///
-    /// # Errors
-    ///
-    /// When Incus cannot be reached, refuses, or the deletion fails.
-    pub fn delete_snapshot(&self, name: &str, snapshot: &str) -> Result<bool, Error> {
-        let path = format!("/1.0/instances/{name}/snapshots/{}", query(snapshot));
-        let Some(answer) = self.call("DELETE", &path, None, Duration::from_secs(60))? else {
-            return Ok(false);
-        };
-        self.finished(&answer, Duration::from_secs(600)).map(|_| true)
     }
 
     /// A managed network's configuration (`ipv4.address` is its gateway address with the prefix

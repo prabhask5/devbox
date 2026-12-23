@@ -1,5 +1,5 @@
 #!/bin/sh
-# Rex for the owner's user on the host, for the host shell (`devbox up --host-shell`): run as root
+# Rex for the user's account on the host, for the host shell (`devbox up --host-shell`): run as root
 # by devbox as `sh -c <this> sh on|off <user>`.
 #   on   installs Rex from its own apt repository when it is not there, exactly as the VM gets it
 #        (so `apt-get upgrade` keeps it current), then starts the user's Rex server, which keeps

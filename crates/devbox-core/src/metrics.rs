@@ -4,7 +4,7 @@
 //!
 //! It is optional: a host without a hub key has no agent, and nothing here runs for it.
 //!
-//! Spec: ARCHITECTURE.md § In the VM (The metrics agent).
+//! Spec: ARCHITECTURE.md § In the devbox (The metrics agent).
 
 use crate::setup::Paths;
 use crate::system::System;
@@ -19,7 +19,7 @@ pub const VERSION: &str = "0.21.2";
 /// The SHA-256 of `beszel-agent_linux_<arch>.tar.gz` of [`VERSION`], by Debian architecture: what
 /// a download must be before it is unpacked. Computed from the release's files, not read from the
 /// checksum list beside them.
-pub const CHECKSUMS: [(&str, &str); 2] = [
+pub(crate) const CHECKSUMS: [(&str, &str); 2] = [
     ("amd64", "0359a4c3b9d800ba865b2be4081c7f0df8ba29a8c5c0ac76e72f490f28496909"),
     ("arm64", "4f5dcea27c3f9e2ba30218e7d7039f4df548ded1c470df9eefe00975722aad13"),
 ];

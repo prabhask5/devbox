@@ -2,19 +2,19 @@
  {
   "at": 1790000000000,
   "kind": "started",
-  "text": "the gateway started and found the VM awake"
+  "text": "the gateway started and found the devbox awake"
  },
  {
   "at": 1790000015000,
   "count": 40,
   "kind": "check",
-  "text": "keeps the VM awake: claude on pts/0 (claude: its terminal printed 3.1 KB in the last 2 min)",
+  "text": "keeps the devbox awake: claude on pts/0 (claude: its terminal printed 3.1 KB in the last 2m)",
   "until": 1790000600000
  },
  {
   "at": 1790000615000,
   "kind": "check",
-  "text": "nothing keeps the VM awake"
+  "text": "nothing keeps the devbox awake"
  },
  {
   "at": 1790000915000,

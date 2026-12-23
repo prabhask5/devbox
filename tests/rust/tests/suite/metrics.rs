@@ -1,4 +1,4 @@
-//! The metrics agent in the VM (ARCHITECTURE.md § In the VM, The metrics agent): `devbox up
+//! The metrics agent in the VM (ARCHITECTURE.md § In the devbox, The metrics agent): `devbox up
 //! --metrics-key` installs it, `--no-metrics` and `down` remove it, neither leaves it as it is,
 //! and a host without a hub's key hears nothing of it. The VM is a stand-in that answers as
 //! `vm/metrics/metrics.sh` does; the script itself runs in `vm_bundle.rs`.
@@ -197,13 +197,13 @@ fn a_rebuilt_vm_gets_the_agent_back() {
 #[test]
 fn something_else_on_the_port_is_named_and_left_alone_and_up_goes_on() {
     let (system, vm, out) = host(Agent { taken: Some(HAND_MADE), ..Agent::default() });
-    let said = "    metrics: no agent was installed: port 45876 in the VM is taken by beszel-agent.service (beszel-agent, pid 812), which devbox did not install: `devbox doctor --fix` asks whether to stop and disable it.\n";
+    let said = "    metrics: no agent was installed: port 45876 in the devbox is taken by beszel-agent.service (beszel-agent, pid 812), which devbox did not install: `devbox doctor --fix` asks whether to stop and disable it.\n";
     assert!(out.contains(said), "{out}");
     // `--yes` answers no question about another program's: what would be asked is said, with
     // the command that asks it, and nothing of it is changed.
     assert!(out.contains("metrics: not installed. With nobody to answer, nothing of it was changed; `devbox doctor --fix` at a terminal asks this:\n"), "{out}");
     let words = out.split_whitespace().collect::<Vec<_>>().join(" ");
-    assert!(words.contains("Port 45876 in the VM, which devbox's metrics agent needs Now: beszel-agent.service (beszel-agent, pid 812) has it; devbox did not install it. If yes: devbox stops and disables beszel-agent.service in the VM (its files stay), then installs its metrics agent on the port. If no: the metrics stay off; `devbox doctor` says so, and `devbox doctor --fix` asks again. Undo: none: devbox puts back nothing of another program's, it only adds and removes its own; beszel-agent.service stays installed, disabled"), "{out}");
+    assert!(words.contains("Port 45876 in the devbox, which devbox's metrics agent needs Now: beszel-agent.service (beszel-agent, pid 812) has it; devbox did not install it. If yes: devbox stops and disables beszel-agent.service in the devbox (its files stay), then installs its metrics agent on the port. If no: the metrics stay off; `devbox doctor` says so, and `devbox doctor --fix` asks again. Undo: none: devbox puts back nothing of another program's, it only adds and removes its own; beszel-agent.service stays installed, disabled"), "{out}");
     assert!(out.contains("Stop beszel-agent.service and install devbox's agent? [y/N]"), "{out}");
     assert!(!out.contains("sudo"), "{out}");
     assert_eq!(vm.lock().unwrap().freed, None);
@@ -213,18 +213,18 @@ fn something_else_on_the_port_is_named_and_left_alone_and_up_goes_on() {
     assert_eq!((calls(&vm), vm.lock().unwrap().key.clone()), (vec!["on".to_owned()], None));
     assert_eq!(record(&system)["metrics"]["state"], "blocked");
     let status = ok(&system, &["status"]);
-    assert!(status.contains("  Metrics     ✗ not installed in the VM\n              ✗ port 45876 in the VM is taken by beszel-agent.service (beszel-agent, pid 812)"), "{status}");
+    assert!(status.contains("  Metrics     ✗ not installed in the devbox\n              ✗ port 45876 in the devbox is taken by beszel-agent.service (beszel-agent, pid 812)"), "{status}");
 
     // The unattended run does not wake a sleeping VM every morning to look again.
     let asked = calls(&vm).len();
     sleep(&system);
     let out = ok(&system, &["up", "--yes", "--keep-asleep"]);
-    assert!(out.contains("    metrics: the agent is not installed yet (no agent was installed: port 45876 in the VM is taken by beszel-agent.service"), "{out}");
+    assert!(out.contains("    metrics: the agent is not installed yet (no agent was installed: port 45876 in the devbox is taken by beszel-agent.service"), "{out}");
     assert!(out.contains("devbox sleeps and is not woken for another try\n"), "{out}");
     assert!(out.contains("\nEverything is already up to date.\n"), "{out}");
     assert_eq!((state(&system).as_str(), calls(&vm).len()), ("Stopped", asked));
     let status = ok(&system, &["status"]);
-    assert!(status.contains("  Metrics     ✗ not installed; the VM sleeps\n              ✗ no agent was installed: port 45876"), "{status}");
+    assert!(status.contains("  Metrics     ✗ not installed; the devbox sleeps\n              ✗ no agent was installed: port 45876"), "{status}");
     assert_eq!(calls(&vm).len(), asked, "status asked a sleeping VM");
 
     // Once the other agent is gone, a run with somebody there installs devbox's.
@@ -238,7 +238,7 @@ fn something_else_on_the_port_is_named_and_left_alone_and_up_goes_on() {
 #[test]
 fn a_download_that_fails_does_not_fail_up() {
     let (system, vm, out) = host(Agent { no_download: true, ..Agent::default() });
-    assert!(out.contains(&format!("    metrics: Beszel's agent {} could not be downloaded (curl: (6) Could not resolve host: github.com); everything else of it is in place, and `devbox maintain` in the VM tries again\n", metrics::VERSION)), "{out}");
+    assert!(out.contains(&format!("    metrics: Beszel's agent {} could not be downloaded (curl: (6) Could not resolve host: github.com); everything else of it is in place, and `devbox maintain` in the devbox tries again\n", metrics::VERSION)), "{out}");
     assert!(out.contains("\nDone.\n"), "{out}");
     assert_eq!(vm.lock().unwrap().key.as_deref(), Some(HUB_KEY), "the unit is there for maintain");
     assert_eq!(
@@ -258,7 +258,7 @@ fn a_download_that_fails_does_not_fail_up() {
             Some("fail"),
             Some("the agent has not been downloaded yet"),
             Some(
-                "in the VM: `devbox maintain --force` downloads it again and says why when it cannot"
+                "in the devbox: `devbox maintain --force` downloads it again and says why when it cannot"
             )
         )
     );
@@ -267,7 +267,7 @@ fn a_download_that_fails_does_not_fail_up() {
 #[test]
 fn an_agent_that_does_not_answer_is_said_and_is_not_what_stops_up() {
     let (system, _, out) = host(Agent { silent: true, ..Agent::default() });
-    assert!(out.contains("    metrics: the agent is installed and does not answer on port 45876 in the VM. There: `journalctl -u devbox-metrics`\n"), "{out}");
+    assert!(out.contains("    metrics: the agent is installed and does not answer on port 45876 in the devbox. There: `journalctl -u devbox-metrics`\n"), "{out}");
     assert!(out.contains("\nDone.\n"), "{out}");
     let status = ok(&system, &["status"]);
     assert!(status.contains(&format!("  Metrics     ✗ Beszel's agent {}\n              ✗ it runs and does not answer on port 45876\n", metrics::VERSION)), "{status}");
@@ -327,7 +327,7 @@ fn status_and_doctor_tell_how_the_agent_is() {
     let status = ok(&system, &["status"]);
     assert!(
         status.contains(&format!(
-            "  Metrics     Beszel's agent {version} when `devbox up` last looked; the VM sleeps\n"
+            "  Metrics     Beszel's agent {version} when `devbox up` last looked; the devbox sleeps\n"
         )),
         "{status}"
     );
@@ -362,42 +362,6 @@ fn down_removes_the_agent_from_a_vm_that_runs_and_leaves_a_sleeping_one_asleep()
     assert_eq!(vm.lock().unwrap().key.as_deref(), Some(HUB_KEY));
 }
 
-/// An embedder (moi) may be ahead of the release installed on the host, whose own `up` knows no
-/// `[metrics]`: it reads the key with a warning and writes the file without it.
-#[test]
-fn a_release_from_before_the_agent_is_named_and_a_key_it_dropped_comes_back() {
-    let system = dokploy();
-    let vm = agent(&system, Agent::default());
-    system.program("/usr/local/lib/devbox/current/devbox", |command| {
-        assert_eq!(command.args, ["up", "--help"]);
-        printed("Usage: devbox up [OPTIONS]\n\n      --domain <DOMAIN>\n      --dry-run\n")
-    });
-    let mut args = FRESH.to_vec();
-    args.extend(["--metrics-key", HUB_KEY]);
-    let out = ok(&system, &args);
-    assert!(out.starts_with("the devbox release v2.0.0 on this host does not know the metrics agent yet: it would leave the key out of devbox.toml when it next sets this host up, and it does not keep the agent current. Run `devbox update` first.\n\n 1. Preflight\n"), "{out}");
-    assert_eq!(calls(&vm), ["on"], "said, and done all the same");
-
-    // What that release's `up` leaves: devbox.toml without the section it does not know.
-    let toml = system.text(TOML).unwrap();
-    let without = toml.replace(&format!("\n[metrics]\nkey = \"{HUB_KEY}\"\n"), "");
-    assert_ne!(without, toml);
-    system.put(TOML, &without);
-    assert_eq!(metrics::configured(&system, &Paths::default()), None, "moi can tell");
-    // The next `up` that knows the agent finds the key in what `up` remembers, with nobody there.
-    system.program("/usr/local/lib/devbox/current/devbox", |_| {
-        printed("      --metrics-key <PUBLIC KEY>\n")
-    });
-    let out = ok(&system, &["up", "--yes", "--keep-asleep"]);
-    assert!(out.contains("~ replace /etc/devbox/devbox.toml"), "{out}");
-    assert!(!out.contains("does not know the metrics agent"), "{out}");
-    assert_eq!(system.text(TOML).unwrap(), toml);
-    assert_eq!(calls(&vm), ["on"], "the agent was there all along");
-    // With the newer release installed, a key given says nothing of the release.
-    let out = ok(&system, &["up", "--yes", "--metrics-key", HUB_KEY]);
-    assert!(out.starts_with(" 1. Preflight\n"), "{out}");
-}
-
 /// The terminal, as `devbox` asks on it: each question answered by the first answer whose key it
 /// contains; one nobody answers ends like an empty line.
 fn terminal(system: &FakeSystem, answers: &'static [(&'static str, &'static str)]) {
@@ -417,10 +381,10 @@ fn terminal(system: &FakeSystem, answers: &'static [(&'static str, &'static str)
 /// command that asks, `doctor --fix` at a terminal asks, and a yes stops and disables both, as
 /// changes whose undo is none and why, then installs devbox's agent. A no changes nothing.
 #[test]
-fn another_unit_on_the_port_is_stopped_once_the_owner_says_yes() {
+fn another_unit_on_the_port_is_stopped_once_the_user_says_yes() {
     const WITH_TIMER: &str = "beszel-agent.service beszel-agent 812 beszel-agent-update.timer";
     let (system, vm, out) = host(Agent { taken: Some(WITH_TIMER), ..Agent::default() });
-    assert!(out.contains("port 45876 in the VM is taken by beszel-agent.service (beszel-agent, pid 812), which devbox did not install, and beszel-agent-update.timer updates it: `devbox doctor --fix` asks whether to stop and disable them.\n"), "{out}");
+    assert!(out.contains("port 45876 in the devbox is taken by beszel-agent.service (beszel-agent, pid 812), which devbox did not install, and beszel-agent-update.timer updates it: `devbox doctor --fix` asks whether to stop and disable them.\n"), "{out}");
 
     // doctor says what has the port and the command that asks; never a command to type in the VM.
     let (_, doctor, _) = devbox(&system, &["doctor"]);
@@ -450,7 +414,7 @@ fn another_unit_on_the_port_is_stopped_once_the_owner_says_yes() {
     );
     assert!(
         out.contains(&format!(
-            "  ✓ metrics: Beszel's agent {} runs in the VM on port 45876\n",
+            "  ✓ metrics: Beszel's agent {} runs in the devbox on port 45876\n",
             metrics::VERSION
         )),
         "{out}"
@@ -463,7 +427,7 @@ fn another_unit_on_the_port_is_stopped_once_the_owner_says_yes() {
     let unit = kept
         .iter()
         .map(|kept| &kept.change)
-        .find(|change| change.what == "beszel-agent.service in the VM (beszel-agent, pid 812)")
+        .find(|change| change.what == "beszel-agent.service in the devbox (beszel-agent, pid 812)")
         .unwrap();
     assert_eq!(unit.transition(), "enabled, running on port 45876 → stopped and disabled");
     assert_eq!(unit.undo.as_deref(), Some(undo));
@@ -471,7 +435,8 @@ fn another_unit_on_the_port_is_stopped_once_the_owner_says_yes() {
         .iter()
         .map(|kept| &kept.change)
         .find(|change| {
-            change.what == "beszel-agent-update.timer in the VM, which updated beszel-agent.service"
+            change.what
+                == "beszel-agent-update.timer in the devbox, which updated beszel-agent.service"
         })
         .unwrap();
     assert_eq!(timer.transition(), "enabled → stopped and disabled");
@@ -486,5 +451,5 @@ fn another_unit_on_the_port_is_stopped_once_the_owner_says_yes() {
 
     // Nothing is asked again.
     let out = ok(&system, &["up", "--yes"]);
-    assert!(!out.contains("45876 in the VM is taken"), "{out}");
+    assert!(!out.contains("45876 in the devbox is taken"), "{out}");
 }

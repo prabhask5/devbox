@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Applies the owner's dotfiles to the devbox VM, after `install.sh`. `devbox up` clones the
+# Applies the user's dotfiles to the devbox VM, after `install.sh`. `devbox up` clones the
 # repository, reads its `devbox.toml`, writes what it says into `dotfiles.env` next to this
 # script, and runs it as root. Paths in `dotfiles.env` are relative to the dotfiles' root.
 set -euo pipefail
@@ -12,6 +12,12 @@ bundle=$(cd "$(dirname "$0")" && pwd)
 home=$(getent passwd "$DEVBOX_USER" | cut -d: -f6)
 uid=$(id -u "$DEVBOX_USER")
 dotfiles=$home/dotfiles
+# What this run installs is the user's setup, and never drift for the cleanup to take away: it
+# says so while it runs and once it is over (`devbox_core::sessions::drift`).
+accept=$home/.local/state/devbox/drift-accept
+accepting() { sudo -u "$DEVBOX_USER" -H sh -c 'mkdir -p "${2%/*}" && echo "$1" > "$2"' sh "$1" "$accept" 2>/dev/null || true; }
+accepting running
+trap 'accepting done' EXIT
 as_user() {
   sudo -u "$DEVBOX_USER" -H env "XDG_RUNTIME_DIR=/run/user/$uid" "PATH=$home/.local/bin:/usr/local/bin:/usr/bin:/bin" "$@"
 }
@@ -29,7 +35,7 @@ pin() { # pin <name>
   mkdir -p "${link%/*}"
   ln -sfn "$home/.local/bin/$1" "$link"
 }
-# Keeps a file of the owner's that the dotfiles take the place of. The first one kept is the
+# Keeps a file of the user's that the dotfiles take the place of. The first one kept is the
 # original, so it is never written over.
 keep() { # keep <file>
   local kept=$home/.local/state/devbox/before-dotfiles/${1#"$home"/}
@@ -90,7 +96,7 @@ if [ -n "${INSTALL:-}" ] && [ -f "$dotfiles/$INSTALL" ]; then
 fi
 # Everything the dotfiles ask for is applied now: nothing waits for `devbox up`.
 rm -f "$home/.local/state/devbox/dotfiles-waiting"
-# The commands the owner's setup put into ~/.local/bin, all of them, without naming any.
+# The commands the user's setup put into ~/.local/bin, all of them, without naming any.
 for command in "$home"/.local/bin/*; do
   pin "${command##*/}"
 done

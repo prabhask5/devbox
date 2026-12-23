@@ -58,7 +58,7 @@ const (
 	StepSync        WakePhaseID = "sync"
 	// StepSSH is no step of the wake: how long the VM's SSH server took to answer once it
 	// started, as an SSH login saw it. Recorded so that the SSH screen's estimate is measured
-	// too (a fixed second said "about 1s" for a restore whose SSH took 24 s, 2026-12-14).
+	// too: the SSH server of a restored VM can take far longer to answer than a fixed second.
 	StepSSH WakePhaseID = "ssh"
 )
 
@@ -153,9 +153,10 @@ type Idle struct {
 	LastActivity  *ActivityCause `json:"lastActivity,omitempty"` // what last restarted the countdown
 	Leftovers     []Leftover     `json:"leftovers,omitempty"`    // a closed terminal's programs that stop at a time
 	LimitMs       int            `json:"limitMs"`
-	SleepsAt      *int           `json:"sleepsAt,omitempty"` // when it sleeps if nothing changes, Unix ms; absent when it does not
-	VMBusy        []string       `json:"vmBusy,omitempty"`   // what `devbox busy` last said keeps the VM awake
-	VMIdleMs      *int           `json:"vmIdleMs,omitempty"` // how long every `devbox busy` has found nothing running; absent when the VM did not answer
+	SleepsAt      *int           `json:"sleepsAt,omitempty"`    // when it sleeps if nothing changes, Unix ms; absent when it does not
+	AfterWakeMs   *int           `json:"afterWakeMs,omitempty"` // sleep.min_up, when that floor after a wake, not the idle limit, is what sleepsAt waits for
+	VMBusy        []string       `json:"vmBusy,omitempty"`      // what `devbox busy` last said keeps the VM awake
+	VMIdleMs      *int           `json:"vmIdleMs,omitempty"`    // how long every `devbox busy` has found nothing running; absent when the VM did not answer
 }
 
 // AgentNow is one agent in the VM, as `devbox busy` last said.
@@ -166,7 +167,7 @@ type AgentNow struct {
 	State        string `json:"state"`                  // "working" or "waiting"
 	Terminal     string `json:"terminal"`               // "pts/2"
 	WaitingSince *int   `json:"waitingSince,omitempty"` // Unix ms, by the gateway's clock, when waiting
-	Why          string `json:"why,omitempty"`          // the evidence: "its terminal printed 3.1 KB in the last 2 min"
+	Why          string `json:"why,omitempty"`          // the evidence: "its terminal printed 3.1 KB in the last 2m"
 }
 
 // LastStop is the last time the VM was put to sleep.
@@ -180,7 +181,7 @@ type LastStop struct {
 
 // SleepProgress is a sleep under way, in /__devbox/status as "sleeping": what it does now, so
 // that `status`, the editor's page and `devbox sleep` (on the host and in the VM) say "going to
-// sleep now: saving its memory (about 2 min)", never an idle countdown that has ended.
+// sleep now: saving its memory (about 2m)", never an idle countdown that has ended.
 type SleepProgress struct {
 	Began     int64  `json:"began"`        // Unix ms
 	By        string `json:"by,omitempty"` // "you" when `devbox sleep` asked for it
@@ -188,7 +189,7 @@ type SleepProgress struct {
 	Step      string `json:"step"`               // maintenance, looking (the last look before the save) or saving
 	StepBegan int64  `json:"stepBegan"`          // Unix ms
 	ExpectMs  int    `json:"expectMs,omitempty"` // how long saving its memory took the last time
-	// The owner's activity since the sleep began, when there was some: the VM wakes again as
+	// The user's activity since the sleep began, when there was some: the VM wakes again as
 	// soon as its memory is saved.
 	WakesAfter string `json:"wakesAfter,omitempty"`
 }
@@ -210,6 +211,9 @@ type Status struct {
 	ServerNow  int             `json:"serverNow"`
 	SleepAsked *SleepAnswer    `json:"sleepAsked,omitempty"` // what became of the last sleep `devbox sleep` asked for
 	Sleeping   *SleepProgress  `json:"sleeping,omitempty"`   // the sleep under way, while one is
+	Lifecycle  string          `json:"lifecycle,omitempty"`  // the state of ARCHITECTURE.md § Sleep and wake's table: awake, counting down, warning, …
+	Warning    *Warning        `json:"warning,omitempty"`    // the idle sleep's warning, while it is said
+	KeptAwake  *KeptAwake      `json:"keptAwake,omitempty"`  // the last warning or sleep before its save that activity ended
 	SSH        *SSHStats       `json:"ssh,omitempty"`
 	State      string          `json:"state,omitempty"`     // asleep, stopped, waking or awake: the same word everywhere
 	HostShell  *HostShellStats `json:"hostShell,omitempty"` // only while the host shell is on
@@ -253,12 +257,15 @@ type SSHStats struct {
 	Banned          int      `json:"banned"`
 	BannedAddresses []SSHBan `json:"bannedAddresses"`
 	Bans            int      `json:"bans"`
-	// YoursBans: of Bans, those of addresses that could be the owner's; the rest are strangers'.
+	// YoursBans: of Bans, those of addresses that could be the user's; the rest are strangers'.
 	YoursBans int `json:"yoursBans"`
 	Failures  int `json:"failures"`
 	// When a connection last came from the internet, Unix ms; absent when none has since the
 	// gateway started. The proof that the router's forwarding works.
 	ReachedFromOutside int64 `json:"reachedFromOutside,omitempty"`
+	// Unsigned: each key a device offered and never signed with, the last time, newest first;
+	// absent when none has since the gateway started.
+	Unsigned []Unsigned `json:"unsigned,omitempty"`
 }
 
 // HostShellStats is the host's shell, while it is on: how many sessions of it are open.

@@ -1,11 +1,11 @@
   ✓ Incus answers — Incus 6.0.5
-  ✓ The host config is valid — /etc/devbox/devbox.toml
+  ✓ The server's config is valid — /etc/devbox/devbox.toml
   ✓ The secrets are valid and private — /etc/devbox/secrets.toml
-  ✓ The VM exists — devbox, running
+  ✓ The devbox's VM exists — devbox, running
   ✓ Its memory is saved when it sleeps — migration.stateful = true
-  ✓ It does not start with the host — boot.autostart = false
+  ✓ It does not start with the server — boot.autostart = false
   ✓ There is room on disk for its memory — size.state = 6GiB for 5GiB of memory
-  ✓ Its snapshots — 0 (0.0 GiB), none scheduled
+  ✓ Its snapshots — none, none scheduled
   · The firewall lets in the gateway's SSH port, and Traefik to the gateway — no firewall manager is used here: the rule is left to you
   ✓ The editor's host is routed to the gateway — /etc/dokploy/traefik/dynamic/devbox.yml
   ✓ code.example.com resolves — 203.0.113.7
@@ -23,8 +23,9 @@
   ✓ Commits have an author — set
   ✓ Docker runs, without sudo — yes
   ✓ Agents can open and look at web pages — playwright-cli is installed
-  ✓ The VM lets the gateway's SSH key in — from the bridge only
-  ✓ The VM's SSH host key is the one the gateway connects to — recorded in the host config
+  ✓ The devbox lets the gateway's SSH key in — from the bridge only
+  ✓ The devbox's SSH host key is the one the gateway connects to — recorded in the server's config
+  ✓ The devbox runs the release of devbox this server runs — devbox 1.1.0
   ✓ The repositories have been synced — 14:00 UTC
   ✓ The developer context has been written — 12:00 UTC
   ✓ ~/dotfiles is the dotfiles repository's default branch — on main, as on GitHub
