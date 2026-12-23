@@ -9,7 +9,7 @@
   "devDependencies": {
     "@devbox/gateway-ui": "workspace:*",
     "@testing-library/preact": "^3.2.6",
-    "@types/node": "^24.19.4",
+    "@types/node": "^24.19.5",
     "happy-dom": "^21.0.4",
     "preact": "^11.3.0",
     "typescript": "~6.0.3",
