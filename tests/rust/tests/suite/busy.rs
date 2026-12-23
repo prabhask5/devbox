@@ -1947,6 +1947,18 @@ fn a_notice_goes_to_the_shells_at_their_prompt_and_is_written_into_no_terminal()
         "{kept}"
     );
 
+    // One more within the same tick of the clock is still another notice: a shell draws an id
+    // once, and would take it for drawn.
+    let mut ids = vec![fields[0].to_owned(), kept.split('\t').next().unwrap().to_owned()];
+    for text in ["one more", "and one more"] {
+        devbox(&system, &["devbox", "nudge", "--tell"], text);
+        let notice = system.text(&format!("{state}/notice")).unwrap();
+        ids.push(notice.split('\t').next().unwrap().to_owned());
+    }
+    let kept = system.text(&format!("{state}/notice")).unwrap();
+    let different: std::collections::BTreeSet<&String> = ids.iter().collect();
+    assert_eq!(different.len(), 4, "{ids:?}");
+
     // Nothing to say is nothing written, and nobody is signalled.
     system.program("kill", |command| panic!("signalled for nothing: {command:?}"));
     let (_, out, _) = devbox(&system, &["devbox", "nudge", "--tell"], "\n");

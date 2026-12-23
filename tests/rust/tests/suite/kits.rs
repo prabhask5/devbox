@@ -507,7 +507,7 @@ fn codex_and_opencode_get_the_kits_hooks_too() {
     let applied = k.apply(&k.manifest(with_kit));
     let hook = kit_hook(&k.kit_dir("standards"));
 
-    assert_eq!(k.hooks("PreToolUse"), [hook.clone()]);
+    assert_eq!(k.hooks("PreToolUse"), std::slice::from_ref(&hook));
     let codex: Value = serde_json::from_str(&k.read(".codex/hooks.json")).unwrap();
     assert_eq!(
         codex["hooks"]["PreToolUse"],

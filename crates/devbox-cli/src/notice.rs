@@ -63,6 +63,27 @@ fn unix(system: &dyn System) -> u64 {
     system.now().duration_since(std::time::UNIX_EPOCH).map_or(0, |since| since.as_secs())
 }
 
+/// What a new notice is known by: the clock, and never the id of the notice before, even within
+/// one tick of it. A shell draws an id once, so a second notice with the same one would be
+/// taken for drawn and shown nowhere.
+fn id(system: &dyn System, state_dir: &Path) -> String {
+    let id = system
+        .now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |since| since.as_micros())
+        .to_string();
+    let before = system.read(&state_dir.join(FILE)).unwrap_or_default();
+    let before = String::from_utf8_lossy(&before);
+    let before = before.split('\t').next().unwrap_or_default();
+    match before.split_once('+') {
+        _ if before == id => format!("{id}+1"),
+        Some((same, count)) if same == id => {
+            format!("{id}+{}", count.parse::<u64>().unwrap_or(0) + 1)
+        }
+        _ => id,
+    }
+}
+
 /// One line of plain text: nothing the gateway sends moves the cursor or colours the screen.
 fn plain(text: &[u8]) -> String {
     String::from_utf8_lossy(text).trim().chars().filter(|c| !c.is_control()).take(400).collect()
@@ -138,7 +159,7 @@ pub fn tell(
     let mut told = 0;
     if !line.is_empty() {
         let now = unix(system);
-        let id = format!("{now}-{}", system.monotonic().as_nanos());
+        let id = id(system, state_dir);
         let countdown = state_dir.join(COUNTDOWN_FILE);
         let _ = system.remove_file(&countdown);
         if let Some(seconds) = warning {
