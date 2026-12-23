@@ -118,6 +118,7 @@ The name (lowercase letters, digits and dashes) is yours; the source is `github:
 version = 1
 instructions = "agents/RULES.md"            # a file every agent reads
 skills = "agents/skills"                    # a folder of skills, one folder each with a SKILL.md
+commands = "agents/bin"                     # a folder of programs
 
 [[hooks]]
 agent = "claude"                            # version 1 has hooks for Claude Code
@@ -132,6 +133,7 @@ Every path stays inside the kit; a version other than 1 is refused, and a key de
 - **Fetching.** Each kit is kept whole in `~/.local/share/devbox/kits/<name>`, and fetched again at every sync of the dotfiles. A pinned kit stays at its tag. Fetching runs nothing of the kit and sets no git config. A kit that cannot be fetched, or whose new version is not one devbox loads, keeps its last good copy: `devbox doctor` warns, and nothing fails.
 - **Instructions** are read in layers, later ones winning where they differ: devbox's machine instructions, each kit's in the order of `[kits]`, then your `[agents] instructions`, then a repository's own `CLAUDE.md` or `AGENTS.md`. Claude Code imports them in that order, Codex's one file holds them in that order, opencode's `instructions` lists them in that order.
 - **Skills** go by the same layers: a kit's skill takes the place of devbox's of the same name, a later kit's the place of an earlier one's, and yours the place of all. `[agents] skip` leaves out any of devbox's or a kit's by name.
+- **Commands** are on your `PATH`: each program of the folder is linked into `~/.local/bin` under its own name. A program of yours that is there stays, and `[agents] skip` leaves one out. They go with the kit.
 - **Hooks** are merged into Claude Code's settings like `[[agents.hooks]]`, marked as the kit's. They go when the kit drops them or leaves `[kits]`; your own entries stay. A hook you register yourself for the same event and the same program is not added a second time.
 - `devbox status` and `devbox doctor` list the kits, the commit or tag each is at, and what each added. Removing a kit from `[kits]` removes its folder and all it added.
 

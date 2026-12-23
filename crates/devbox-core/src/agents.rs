@@ -310,6 +310,7 @@ pub fn apply(system: &dyn System, setup: &Setup<'_>) -> Applied {
     opencode_instructions(system, setup, owner.as_deref(), skip("instructions"), &mut done);
     skills(system, setup, &mut done);
     qa(system, setup.home, skip("qa"), &mut done);
+    kit_commands(system, setup, &mut done);
     hooks(system, setup, &mut done);
     opencode_hooks(
         system,
@@ -738,6 +739,53 @@ fn qa(system: &dyn System, home: &Path, off: bool, done: &mut Applied) {
     let _ = system.create_dir_all(&home.join(".local/bin"), 0o755);
     if system.symlink(&own, &link).is_ok() {
         done.changed.push(format!("linked {}", link.display()));
+    }
+}
+
+/// The kits' commands in `~/.local/bin`, a later kit's before an earlier one's of the same name.
+/// A program that is there and no kit's stays, and is said; a link into a kit that no longer has
+/// the command goes.
+fn kit_commands(system: &dyn System, setup: &Setup<'_>, done: &mut Applied) {
+    let bin = setup.home.join(".local/bin");
+    let kits_home = setup.home.join(kits::HOME);
+    let mut wanted: Vec<(String, PathBuf, usize)> = Vec::new();
+    for (i, kit) in setup.kits.iter().enumerate() {
+        for (name, path) in kit.commands(system) {
+            if setup.agents.skip.contains(&name) {
+                continue;
+            }
+            wanted.retain(|(n, _, _)| *n != name);
+            wanted.push((name, path, i));
+        }
+    }
+    for name in system.read_dir(&bin).unwrap_or_default() {
+        let link = bin.join(&name);
+        let Ok(target) = system.read_link(&link) else { continue };
+        if target.starts_with(&kits_home)
+            && !wanted.iter().any(|(n, path, _)| *n == name && *path == target)
+        {
+            let _ = system.remove_file(&link);
+        }
+    }
+    for (name, path, i) in wanted {
+        let link = bin.join(&name);
+        if system.read_link(&link).is_ok_and(|target| target == path) {
+            done.kits[i].commands.push(name);
+            continue;
+        }
+        if system.read_link(&link).is_ok() || system.exists(&link) {
+            done.notes.push(format!(
+                "the kit {}: its command {name} is left out: {} is there and not a kit's",
+                setup.kits[i].name,
+                link.display()
+            ));
+            continue;
+        }
+        let _ = system.create_dir_all(&bin, 0o755);
+        if system.symlink(&path, &link).is_ok() {
+            done.changed.push(format!("linked {}", link.display()));
+            done.kits[i].commands.push(name);
+        }
     }
 }
 
