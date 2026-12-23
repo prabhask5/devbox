@@ -49,17 +49,17 @@ type lifeCell struct {
 	never        string   // why it cannot happen, for a cell that is no test
 }
 
-// lifeTable reads the table between the lifecycle markers of ARCHITECTURE.md.
+// lifeTable reads the table between the lifecycle markers of docs/architecture/sleep-and-wake.md.
 func lifeTable(t *testing.T) []lifeCell {
 	t.Helper()
-	data, err := os.ReadFile(filepath.Join("..", "..", "..", "ARCHITECTURE.md"))
+	data, err := os.ReadFile(filepath.Join("..", "..", "..", "docs", "architecture", "sleep-and-wake.md"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	_, after, found := strings.Cut(string(data), "<!-- lifecycle:events -->")
 	table, _, closed := strings.Cut(after, "<!-- /lifecycle:events -->")
 	if !found || !closed {
-		t.Fatal("ARCHITECTURE.md has no lifecycle:events table")
+		t.Fatal("docs/architecture/sleep-and-wake.md has no lifecycle:events table")
 	}
 	cell := regexp.MustCompile(`^→ \*\*([a-z ]+)\*\*(?:, then \*\*([a-z ]+)\*\*)?: (.+)$`)
 	quoted := regexp.MustCompile(`"([^"]+)"`)

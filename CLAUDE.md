@@ -55,7 +55,7 @@ UPDATE_GOLDEN=1 cargo test -p devbox-tests --test suite <file>::<test> -- --exac
 
 How a change goes:
 
-1. Read the section of ARCHITECTURE.md for what you touch. Decide what the behaviour should be before writing code; design to the measured facts in its § Outside programs, as measured.
+1. Read the file in `docs/architecture/` of what you touch (ARCHITECTURE.md is their index: "ARCHITECTURE.md § Sync" is `docs/architecture/sync.md`). Decide what the behaviour should be before writing code; design to the measured facts in its § Outside programs, as measured.
 2. Write the test first, in `tests/`, against the fakes. Then make it pass.
 3. Update `README.md`, `docs/` and ARCHITECTURE.md for what changed, and this file for what the next developer must know.
 
@@ -102,7 +102,7 @@ Rules:
 
 ## 5. What outside programs do
 
-In [ARCHITECTURE.md § What the code leans on](ARCHITECTURE.md#what-the-code-leans-on), each with its version and how it was checked. Read what it says of a program before you change what depends on it, and write down there what you find out; a wrong assumption about one is a bug no test of ours catches.
+In [ARCHITECTURE.md § What the code leans on](docs/architecture/outside-programs-as-measured.md#what-the-code-leans-on), each with its version and how it was checked. Read what it says of a program before you change what depends on it, and write down there what you find out; a wrong assumption about one is a bug no test of ours catches.
 
 ## 6. Dependencies, and why each
 

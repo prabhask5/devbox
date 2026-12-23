@@ -91,7 +91,7 @@ The time is the same one everywhere: how long the save has left, by how long the
 
 **After the wake**, a shell that was there before the sleep draws `✓ devbox is awake again (asleep 21:31–21:40 EST)` in the place of the save's line, with its prompt under it.
 
-The devbox then wakes the moment the save ends. What each of these does in every state of a sleep is one table, in [ARCHITECTURE.md § Sleep and wake](../ARCHITECTURE.md#sleep-and-wake).
+The devbox then wakes the moment the save ends. What each of these does in every state of a sleep is one table, in [ARCHITECTURE.md § Sleep and wake](architecture/sleep-and-wake.md).
 
 Sleeping then stops the devbox with its memory saved to disk (`mode = "stateful"`). If that fails, the devbox is shut down cleanly instead, and the next wake is a fresh boot. Every relayed connection is closed.
 
