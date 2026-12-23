@@ -1951,7 +1951,8 @@ fn a_notice_goes_to_the_shells_at_their_prompt_and_is_written_into_no_terminal()
     // once, and would take it for drawn.
     let mut ids = vec![fields[0].to_owned(), kept.split('\t').next().unwrap().to_owned()];
     for text in ["one more", "and one more"] {
-        devbox(&system, &["devbox", "nudge", "--tell"], text);
+        let (code, _, _) = devbox(&system, &["devbox", "nudge", "--tell"], text);
+        assert_eq!(code, ExitCode::SUCCESS);
         let notice = system.text(&format!("{state}/notice")).unwrap();
         ids.push(notice.split('\t').next().unwrap().to_owned());
     }
