@@ -70,10 +70,22 @@ fn answer(login: &str, repos: &[Value], issues: &Value, request: &Request) -> (u
                 visible.into_iter().skip(per_page * (page.max(1) - 1)).take(per_page).collect();
             (200, json!(listed))
         }
-        // GET /repos/<owner>/<name>/issues: open issues and pull requests in one list.
-        _ => match path.strip_prefix("/repos/").and_then(|rest| rest.strip_suffix("/issues")) {
-            Some(full_name) => (200, issues.get(full_name).cloned().unwrap_or_else(|| json!([]))),
-            None => (404, json!({"message": "Not Found"})),
+        _ => match path.strip_prefix("/repos/") {
+            // GET /repos/<owner>/<name>/issues: open issues and pull requests in one list.
+            Some(rest) if rest.ends_with("/issues") => {
+                let of = rest.trim_end_matches("/issues");
+                (200, issues.get(of).cloned().unwrap_or_else(|| json!([])))
+            }
+            // Open pull requests, and the workflow runs of an event (`<repository>/push`).
+            Some(rest) if rest.ends_with("/pulls") => {
+                (200, issues.get(rest).cloned().unwrap_or_else(|| json!([])))
+            }
+            Some(rest) if rest.ends_with("/actions/runs") => {
+                let of = format!("{}/{}", rest.trim_end_matches("/actions/runs"), param("event"));
+                let runs = issues.get(&of).cloned().unwrap_or_else(|| json!([]));
+                (200, json!({"workflow_runs": runs}))
+            }
+            _ => (404, json!({"message": "Not Found"})),
         },
     }
 }
@@ -151,7 +163,8 @@ impl FakeGitHub {
     }
 
     /// Starts a GitHub on which `login` is signed in, `repos` exist and `issues` maps a
-    /// repository's full name to its open issues and pull requests.
+    /// repository's full name to its open issues and pull requests, `<full name>/pulls` to its
+    /// open pull requests, and `<full name>/<event>` to that event's workflow runs.
     #[must_use]
     pub fn with_issues(login: &str, repos: Vec<Value>, issues: Value) -> Self {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap_or_else(|err| panic!("{err}"));

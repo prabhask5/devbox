@@ -1,7 +1,7 @@
 //! Developer context behind `devbox context`: a factual, current description of how the user
 //! works, written for AI agents to read.
 //!
-//! [`run`] gathers the facts (git, GitHub, agent transcripts, shell history, the editor), writes them as markdown into the user's dotfiles, optionally has the user's
+//! [`run`] gathers the facts (git, GitHub, agent transcripts, the editor), writes them as markdown into the user's dotfiles, optionally has the user's
 //! own Claude Code summarize them, and commits the result. Unchanged facts give byte-identical
 //! files, and nothing is written without passing through [`redact::redact`].
 
@@ -17,6 +17,9 @@ mod gather;
 pub mod redact;
 mod render;
 mod text;
+mod work;
+
+pub use work::toolbox;
 
 /// The least time between two AI summaries.
 const SUMMARY_EVERY: i64 = 20 * 3600;
@@ -324,6 +327,19 @@ fn manifest(
     Ok((manifest, warnings))
 }
 
+/// Where the context is: in the dotfiles, beside them when it has a branch of its own (the branch
+/// checked out there then never shows it), or in devbox's own folder without dotfiles.
+fn context_dir(system: &dyn System, options: &Options, manifest: &DotfilesManifest) -> PathBuf {
+    let name = manifest.context.dir.as_deref().unwrap_or("context");
+    if manifest.context.branch.is_some() && system.exists(&options.dotfiles.join(".git")) {
+        options.home.join(devbox_core::dotfiles::CONTEXT_BRANCH_HOME).join(name)
+    } else if system.read_dir(&options.dotfiles).is_ok() {
+        options.dotfiles.join(name)
+    } else {
+        options.home.join(".local/share/devbox/context")
+    }
+}
+
 /// Refreshes the developer context.
 ///
 /// # Errors
@@ -336,17 +352,7 @@ pub fn run(system: &dyn System, options: &Options) -> Result<Outcome, Error> {
         move |source| Error::Io { path, source }
     };
     let (manifest, warnings) = manifest(system, options)?;
-    let name = manifest.context.dir.as_deref().unwrap_or("context");
-    let own_branch =
-        manifest.context.branch.is_some() && system.exists(&options.dotfiles.join(".git"));
-    let dir = if own_branch {
-        // Outside the checkout: the branch checked out there never shows the context.
-        options.home.join(devbox_core::dotfiles::CONTEXT_BRANCH_HOME).join(name)
-    } else if system.read_dir(&options.dotfiles).is_ok() {
-        options.dotfiles.join(name)
-    } else {
-        options.home.join(".local/share/devbox/context")
-    };
+    let dir = context_dir(system, options, &manifest);
     let facts = gather::facts(system, options, &manifest);
     let (rendered, rows) = render::files(&facts);
     let files: BTreeMap<String, String> =

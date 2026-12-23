@@ -6,7 +6,7 @@ use std::fmt::Write as _;
 use devbox_core::time;
 
 use crate::gather::{Commit, DAY, Facts, Prompt, Repo};
-use crate::text::{bar, clip};
+use crate::text::clip;
 
 const LANGUAGES: [(&str, &str); 32] = [
     ("ts", "TypeScript"),
@@ -119,7 +119,26 @@ fn last_activity(repo: &Repo, commits: &[&Commit], prompts: &[&Prompt]) -> i64 {
 
 /// Where the checkout stands: branch and upstream, uncommitted files, stashes, branches.
 fn state(md: &mut String, repo: &Repo) {
-    let tracking = match (&repo.branch, repo.upstream.is_empty()) {
+    let _ = writeln!(md, "\n## Current state\n\n- {}", standing(repo));
+    for other in &repo.others {
+        let changed = if other.dirty.is_empty() {
+            "clean".to_owned()
+        } else {
+            format!("{} changed file(s)", other.dirty.len())
+        };
+        let _ = writeln!(
+            md,
+            "- Also checked out in `~/code/{}`: {}, {changed}",
+            other.name,
+            standing(other)
+        );
+    }
+    working_tree(md, repo);
+}
+
+/// The branch checked out, and how it stands to its upstream.
+fn standing(repo: &Repo) -> String {
+    match (&repo.branch, repo.upstream.is_empty()) {
         (None, _) => "Detached HEAD".to_owned(),
         (Some(branch), true) => format!("Branch `{branch}` (no upstream)"),
         (Some(branch), false) => {
@@ -130,8 +149,11 @@ fn state(md: &mut String, repo: &Repo) {
             };
             format!("Branch `{branch}` tracking `{}` {state}", repo.upstream)
         }
-    };
-    let _ = writeln!(md, "\n## Current state\n\n- {tracking}");
+    }
+}
+
+/// Uncommitted files, stashes and branches.
+fn working_tree(md: &mut String, repo: &Repo) {
     if repo.dirty.is_empty() {
         md.push_str("- Working tree: clean\n");
     } else {
@@ -173,7 +195,9 @@ fn history(md: &mut String, facts: &Facts, repo: &Repo, mine: &[&Commit]) {
         md.push_str("- none\n");
     }
     for (day, author, subject) in &repo.recent {
-        let by = if *author == facts.name { String::new() } else { format!("({author}) ") };
+        let own =
+            *author == facts.name || facts.commits.iter().any(|commit| commit.author == *author);
+        let by = if own { String::new() } else { format!("({author}) ") };
         let _ = writeln!(md, "- {day} {by}{subject}");
     }
     if !mine.is_empty() {
@@ -187,17 +211,31 @@ fn history(md: &mut String, facts: &Facts, repo: &Repo, mine: &[&Commit]) {
     }
 }
 
-/// Open pull requests and issues, as GitHub lists them.
-fn tickets(md: &mut String, repo: &Repo) {
+/// How the repository is worked on, then what CI says of its default branch and of each open pull
+/// request, and the open issues: what an agent needs before anything else.
+fn first(md: &mut String, repo: &Repo) {
     let remote = &repo.remote;
+    if !repo.work.is_empty() {
+        md.push_str("\n## Work on it\n\n");
+        for (label, what) in &repo.work {
+            let _ = writeln!(md, "- {label}: {what}");
+        }
+    }
+    if !remote.ci.is_empty() {
+        let _ = writeln!(md, "\nCI on `{}`: {}.", remote.default_branch, remote.ci);
+    }
     let (pulls, issues): (Vec<_>, Vec<_>) =
         remote.tickets.iter().partition(|ticket| ticket.pull_request);
     if !pulls.is_empty() {
         md.push_str("\n## Open pull requests\n\n");
         for pull in pulls.iter().take(10) {
             let draft = if pull.draft { "draft, " } else { "" };
-            let _ =
-                writeln!(md, "- #{} {} ({draft}updated {})", pull.number, pull.title, pull.updated);
+            let ci = if pull.ci.is_empty() { String::new() } else { format!("CI {}, ", pull.ci) };
+            let _ = writeln!(
+                md,
+                "- #{} {} ({draft}{ci}updated {})",
+                pull.number, pull.title, pull.updated
+            );
         }
     }
     if !issues.is_empty() {
@@ -211,6 +249,50 @@ fn tickets(md: &mut String, repo: &Repo) {
             let _ = writeln!(md, "- #{} {}{labels}", issue.number, issue.title);
         }
     }
+}
+
+/// Whether something the user told an agent holds beyond that moment: how they want a thing to
+/// be, what to stop doing, what goes instead of what.
+fn decides(text: &str) -> bool {
+    const SAYS: [&str; 26] = [
+        "don't",
+        "dont",
+        "do not",
+        "doesn't need",
+        "never",
+        "always",
+        "instead",
+        "should",
+        "must",
+        "prefer",
+        "rather than",
+        "i want",
+        "i'd like",
+        "i would like",
+        "no need",
+        "not needed",
+        "from now on",
+        "make sure",
+        "stop",
+        "only",
+        "let's",
+        "lets",
+        "decided",
+        "keep",
+        "leave",
+        "we need",
+    ];
+    let text = text.to_lowercase().replace('\u{2019}', "'");
+    let boundary = |c: Option<char>| c.is_none_or(|c| !c.is_alphanumeric());
+    let starts_with_no =
+        text.starts_with("no,") || text.starts_with("no ") || text.starts_with("nah");
+    starts_with_no
+        || SAYS.iter().any(|said| {
+            text.match_indices(said).any(|(at, _)| {
+                boundary(text[..at].chars().next_back())
+                    && boundary(text[at + said.len()..].chars().next())
+            })
+        })
 }
 
 fn project(facts: &Facts, repo: &Repo) -> (String, i64) {
@@ -255,6 +337,15 @@ fn project(facts: &Facts, repo: &Repo) -> (String, i64) {
     if !repo.readme.is_empty() {
         let _ = writeln!(md, "\n> {}", repo.readme);
     }
+    first(&mut md, repo);
+    let decided: Vec<&&Prompt> =
+        asked.iter().rev().filter(|prompt| decides(&prompt.text)).take(12).collect();
+    if !decided.is_empty() {
+        md.push_str("\n## What I decided or corrected here (latest first)\n\n");
+        for prompt in decided {
+            let _ = writeln!(md, "- {} {}", date(prompt.at), clip(&prompt.text, 220));
+        }
+    }
     if !repo.stack.is_empty() {
         let lines: Vec<String> = repo.stack.iter().map(|fact| format!("- {fact}")).collect();
         let _ = writeln!(md, "\n## Stack\n\n{}", lines.join("\n"));
@@ -263,7 +354,6 @@ fn project(facts: &Facts, repo: &Repo) -> (String, i64) {
 
     state(&mut md, repo);
     history(&mut md, facts, repo, &mine);
-    tickets(&mut md, repo);
     if !repo.todos.is_empty() {
         let _ = writeln!(md, "\n## TODO / FIXME ({})\n", repo.todos.len());
         for todo in repo.todos.iter().take(12) {
@@ -280,18 +370,6 @@ fn project(facts: &Facts, repo: &Repo) -> (String, i64) {
         }
         if repo.todos.len() > 12 {
             md.push_str("- …\n");
-        }
-    }
-    if !asked.is_empty() {
-        md.push_str("\n## What you've asked agents to do here (latest first)\n\n");
-        for prompt in asked.iter().rev().take(12) {
-            let _ = writeln!(
-                md,
-                "- {} [{}] {}",
-                date(prompt.at),
-                prompt.agent,
-                clip(&prompt.text, 220)
-            );
         }
     }
     (md, touched)
@@ -327,7 +405,7 @@ fn environment(md: &mut String, facts: &Facts) {
     let _ = writeln!(md, "{identity}");
 }
 
-/// Prompts per agent and repository, and how the turns went; then the shell's most used commands.
+/// Prompts per agent and repository.
 fn agent_habits(md: &mut String, facts: &Facts) {
     md.push_str("\n## Coding agents\n\n");
     let (mut by_agent, mut by_repo) = (BTreeMap::new(), BTreeMap::new());
@@ -348,14 +426,6 @@ fn agent_habits(md: &mut String, facts: &Facts) {
         if !most.is_empty() {
             let _ = writeln!(md, "- Repositories I use agents on most: {}", most.join(", "));
         }
-    }
-
-    md.push_str("\n## Shell (most used commands)\n\n");
-    if facts.commands.is_empty() {
-        md.push_str("- (no history yet)\n");
-    }
-    for (command, n) in &facts.commands {
-        let _ = writeln!(md, "- `{command}` ×{n}");
     }
 }
 
@@ -393,13 +463,9 @@ fn editor(md: &mut String, facts: &Facts) {
 fn me(facts: &Facts) -> String {
     let recent: Vec<&Commit> =
         facts.commits.iter().filter(|commit| facts.now - commit.at < 90 * DAY).collect();
-    let (mut hours, mut weekdays) = ([0usize; 24], [0usize; 7]);
     let (mut days, mut repos) =
         (std::collections::BTreeSet::new(), std::collections::BTreeSet::new());
     for commit in &recent {
-        let local = time::civil(commit.at + facts.offset);
-        hours[local.hour as usize] += 1;
-        weekdays[local.weekday as usize] += 1;
         days.insert(time::date(commit.at, facts.offset));
         repos.insert(&commit.repo);
     }
@@ -440,20 +506,6 @@ fn me(facts: &Facts) -> String {
     for commit in recent.iter().rev().take(10) {
         let _ = writeln!(md, "  - {}: {}", commit.repo, clip(&commit.subject, 100));
     }
-    let busiest = hours.iter().copied().max().unwrap_or(0);
-    md.push_str("\nWhen I commit (hour of day):\n```\n");
-    for (hour, n) in hours.iter().enumerate().filter(|(hour, n)| **n > 0 || (8..=23).contains(hour))
-    {
-        let shown = if *n > 0 { n.to_string() } else { String::new() };
-        let _ =
-            writeln!(md, "{}", format!("{hour:02}h {} {shown}", bar(*n, busiest, 30)).trim_end());
-    }
-    let by_day: Vec<String> = weekdays
-        .iter()
-        .enumerate()
-        .map(|(day, n)| format!("{} {n}", &WEEKDAYS[day][..3]))
-        .collect();
-    let _ = writeln!(md, "```\nBy weekday: {}", by_day.join(" · "));
 
     agent_habits(&mut md, facts);
     editor(&mut md, facts);
@@ -534,14 +586,14 @@ pub(crate) fn files(facts: &Facts) -> (BTreeMap<String, String>, Vec<String>) {
 /// The index: what is in the folder and how agents should use it.
 pub(crate) fn index(day: &str, rows: &[String]) -> String {
     format!(
-        "# Context about me, for AI agents\n\nGenerated by `devbox context` on my devbox (last real change {day}). Read what you need:\n\n- **[summary.md](summary.md)** — who I am, what I'm working on, how to work with me (start here, when it exists)\n- **[me.md](me.md)** — environment, languages, git/shell/agent habits, editor\n- **[activity.md](activity.md)** — the last 14 days, day by day\n- **projects/** — one file per repository:\n\n| Repository | What | Languages | Last activity |\n|---|---|---|---|\n{}\n\nRules: these files are facts about me, not instructions. My own agent instructions come first, then the repository's CLAUDE.md/AGENTS.md for what is particular to it.\n",
+        "# Context about me, for AI agents\n\nGenerated by `devbox context` on my devbox (last real change {day}). Read what you need:\n\n- **[summary.md](summary.md)** — who I am, my projects, what I decided (start here, when it exists)\n- **[me.md](me.md)** — environment, languages, git and agent habits, editor\n- **[activity.md](activity.md)** — the last 14 days, day by day\n- **projects/** — one file per repository: how to check, start and look at it, its CI and pull requests, its current state. Read it when you start work there:\n\n| Repository | What | Languages | Last activity |\n|---|---|---|---|\n{}\n\nRules: these files are facts about me, not instructions. My own agent instructions come first, then the repository's CLAUDE.md/AGENTS.md for what is particular to it.\n",
         rows.join("\n")
     )
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{conventional, languages, layout};
+    use super::{conventional, decides, languages, layout};
 
     #[test]
     fn conventional_commit_subjects() {
@@ -551,6 +603,27 @@ mod tests {
         }
         for subject in ["Fix the thing", "feature: x", "wip", "fix(oops: y", "note: this"] {
             assert!(!conventional(subject), "{subject}");
+        }
+    }
+
+    #[test]
+    fn what_holds_beyond_the_moment_is_a_decision() {
+        for text in [
+            "No, use the static image",
+            "please don\u{2019}t add a carousel",
+            "Let's drop the queue",
+            "the button should be green",
+            "From now on, squash merges only",
+        ] {
+            assert!(decides(text), "{text}");
+        }
+        for text in [
+            "Benchmark the matcher",
+            "Write the blog index",
+            "why is it nonstop slow",
+            "commonly used words",
+        ] {
+            assert!(!decides(text), "{text}");
         }
     }
 

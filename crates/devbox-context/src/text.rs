@@ -11,16 +11,9 @@ pub(crate) fn clip(text: &str, limit: usize) -> String {
     cut
 }
 
-/// A bar of a histogram: `n` of `max` as up to `width` blocks; a sliver for a count too small
-/// to show as a block.
-pub(crate) fn bar(n: usize, max: usize, width: usize) -> String {
-    let blocks = (n * width * 2 + max.max(1)) / (max.max(1) * 2);
-    if blocks == 0 && n > 0 { "▏".to_owned() } else { "█".repeat(blocks) }
-}
-
 #[cfg(test)]
 mod tests {
-    use super::{bar, clip};
+    use super::clip;
 
     #[test]
     fn clipping_keeps_one_line_within_the_limit() {
@@ -28,14 +21,5 @@ mod tests {
         assert_eq!(clip("abcdef", 4), "abc…");
         assert_eq!(clip("abcd", 4), "abcd");
         assert_eq!(clip("äöüß€", 3), "äö…");
-    }
-
-    #[test]
-    fn bars_are_proportional() {
-        assert_eq!(bar(10, 10, 4), "████");
-        assert_eq!(bar(5, 10, 4), "██");
-        assert_eq!(bar(1, 100, 4), "▏");
-        assert_eq!(bar(0, 10, 4), "");
-        assert_eq!(bar(0, 0, 4), "");
     }
 }

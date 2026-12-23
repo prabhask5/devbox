@@ -1,5 +1,5 @@
 //! Gathering the facts: the repositories and what git knows about them, GitHub, agent
-//! transcripts, shell history, the machine and the editor. Everything is read; nothing
+//! transcripts, the machine and the editor. Everything is read; nothing
 //! here changes anything.
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -14,6 +14,7 @@ use serde_json::Value;
 
 use crate::Options;
 use crate::text::clip;
+use crate::{COMMIT_MESSAGE, work};
 
 /// Seconds in a day.
 pub(crate) const DAY: i64 = 86400;
@@ -25,6 +26,8 @@ const WORKERS: usize = 6;
 /// A commit of the user's.
 pub(crate) struct Commit {
     pub repo: String,
+    /// The name it was made under.
+    pub author: String,
     pub at: i64,
     pub subject: String,
     pub insertions: u64,
@@ -47,6 +50,8 @@ pub(crate) struct Ticket {
     pub draft: bool,
     pub updated: String,
     pub pull_request: bool,
+    /// What CI says of its last commit; empty when unknown.
+    pub ci: String,
 }
 
 /// What GitHub says about a repository.
@@ -58,6 +63,9 @@ pub(crate) struct Remote {
     pub homepage: String,
     pub topics: Vec<String>,
     pub tickets: Vec<Ticket>,
+    pub default_branch: String,
+    /// What CI says of the default branch; empty when unknown.
+    pub ci: String,
 }
 
 /// A local branch.
@@ -70,7 +78,12 @@ pub(crate) struct Branch {
 /// A repository of the code directory.
 #[derive(Default)]
 pub(crate) struct Repo {
+    /// The directory it is checked out in, below the code directory.
     pub name: String,
+    /// Its other checkouts there: one repository is one project.
+    pub others: Vec<Repo>,
+    /// How it is worked on: a label and what to run.
+    pub work: Vec<(&'static str, String)>,
     pub branch: Option<String>,
     pub upstream: String,
     pub ahead: u64,
@@ -111,8 +124,6 @@ pub(crate) struct Facts {
     pub repos: Vec<Repo>,
     pub commits: Vec<Commit>,
     pub prompts: Vec<Prompt>,
-    /// Command heads of the shell history with how often each was run, most used first.
-    pub commands: Vec<(String, usize)>,
     pub machine: Machine,
     pub settings: Value,
     pub extensions: Vec<String>,
@@ -199,7 +210,6 @@ fn has_extension(name: &str, extension: &str) -> bool {
 
 /// What `package.json` says: the package manager, known frameworks, scripts and dependencies.
 fn node(system: &dyn System, dir: &Path, facts: &mut Vec<String>) {
-    let has = |file: &str| system.exists(&dir.join(file));
     let Ok(package) =
         serde_json::from_str::<Value>(&text(system, &dir.join("package.json"), 1 << 20))
     else {
@@ -210,15 +220,7 @@ fn node(system: &dyn System, dir: &Path, facts: &mut Vec<String>) {
         dependencies.iter().cloned().chain(keys(&package["devDependencies"])).collect();
     let frameworks: Vec<&str> =
         FRAMEWORKS.iter().copied().filter(|name| all.contains(*name)).collect();
-    let manager = if has("pnpm-lock.yaml") {
-        "pnpm"
-    } else if has("bun.lockb") || has("bun.lock") {
-        "bun"
-    } else if has("yarn.lock") {
-        "yarn"
-    } else {
-        "npm"
-    };
+    let manager = work::manager(system, dir);
     let mut line = format!("**Node/JS** ({manager})");
     if !frameworks.is_empty() {
         line = format!("{line}: {}", frameworks.join(", "));
@@ -371,32 +373,34 @@ fn commits(
     system: &dyn System,
     dir: &Path,
     name: &str,
-    author: &str,
+    authors: &[String],
     since: i64,
 ) -> Vec<(String, Commit)> {
-    let log = git(
-        system,
-        dir,
-        &[
-            "log",
-            "--branches",
-            "--remotes",
-            "--no-merges",
-            &format!("--since={}", time::rfc3339(since)),
-            &format!("--author={author}"),
-            "--pretty=format:@@%H|%at|%s",
-            "--shortstat",
-        ],
-    );
+    let since = format!("--since={}", time::rfc3339(since));
+    let authors: Vec<String> = authors.iter().map(|who| format!("--author={who}")).collect();
+    let mut args = vec![
+        "log",
+        "--branches",
+        "--remotes",
+        "--no-merges",
+        "--fixed-strings",
+        &since,
+        "--pretty=format:@@%H|%at|%an|%s",
+        "--shortstat",
+    ];
+    args.extend(authors.iter().map(String::as_str));
+    let log = git(system, dir, &args);
     let mut found: Vec<(String, Commit)> = Vec::new();
     for line in log.lines() {
         if let Some(header) = line.strip_prefix("@@") {
-            let mut fields = header.splitn(3, '|');
-            let (hash, at, subject) = (fields.next(), fields.next(), fields.next());
+            let mut fields = header.splitn(4, '|');
+            let (hash, at, author, subject) =
+                (fields.next(), fields.next(), fields.next(), fields.next());
             found.push((
                 hash.unwrap_or_default().to_owned(),
                 Commit {
                     repo: name.to_owned(),
+                    author: author.unwrap_or_default().to_owned(),
                     at: at.and_then(|at| at.parse().ok()).unwrap_or(0),
                     subject: subject.unwrap_or_default().to_owned(),
                     insertions: 0,
@@ -416,6 +420,8 @@ fn commits(
             commit.deletions = count("deletion");
         }
     }
+    // devbox's own commits of the context are not something the user did.
+    found.retain(|(_, commit)| commit.subject != COMMIT_MESSAGE);
     found
 }
 
@@ -444,9 +450,10 @@ fn repo(system: &dyn System, dir: &Path, name: &str) -> Repo {
         .map(|line| line.get(3..).unwrap_or_default().to_owned())
         .collect();
     repo.stashes = lines(git(system, dir, &["stash", "list", "--format=%gs"]));
-    for line in
-        git(system, dir, &["log", "-15", "--pretty=format:%ad|%an|%ct|%s", "--date=short"]).lines()
-    {
+    let own = format!("--grep=^{COMMIT_MESSAGE}$");
+    let latest =
+        ["log", "-15", "--invert-grep", &own, "--pretty=format:%ad|%an|%ct|%s", "--date=short"];
+    for line in git(system, dir, &latest).lines() {
         let mut fields = line.splitn(4, '|');
         let (date, author, at, subject) =
             (fields.next(), fields.next(), fields.next(), fields.next());
@@ -459,6 +466,8 @@ fn repo(system: &dyn System, dir: &Path, name: &str) -> Repo {
             subject.unwrap_or_default().to_owned(),
         ));
     }
+    // What is left to do is written in a comment, in the code itself: tests, fixtures, documents
+    // and the rules that forbid such words are full of the word and of nothing to do.
     repo.todos = lines(git(
         system,
         dir,
@@ -466,17 +475,23 @@ fn repo(system: &dyn System, dir: &Path, name: &str) -> Repo {
             "grep",
             "-n",
             "-I",
-            "-w",
             "-E",
-            "TODO|FIXME|HACK|XXX",
+            r"(//|#|/\*|<!--|--|^[[:space:]]*\*)[[:space:]]*(TODO|FIXME|HACK|XXX)([:( ]|$)",
             "--",
             ".",
             ":!*.lock",
             ":!*lock.json",
             ":!*.min.*",
+            ":!*.md",
+            ":(exclude,glob)**/test*/**",
+            ":(exclude,glob)**/__tests__/**",
+            ":(exclude,glob)**/*fixture*/**",
+            ":(exclude,glob)**/*hygiene*",
+            ":(exclude,glob)**/ci.toml",
         ],
     ));
     repo.origin = git(system, dir, &["config", "--get", "remote.origin.url"]);
+    repo.work = work::work(system, dir);
     repo.stack = stack(system, dir);
     repo.readme = readme(system, dir);
     repo
@@ -484,55 +499,76 @@ fn repo(system: &dyn System, dir: &Path, name: &str) -> Repo {
 
 // ---------------------------------------------------------------- GitHub
 
-/// What GitHub knows about the user's repositories, by name. Empty without a token or when
-/// GitHub does not answer: the context is then written from what is on the machine.
-fn github(system: &dyn System, local: &[String]) -> BTreeMap<String, Remote> {
-    use devbox_core::github::{api, get, token};
-    let mut remotes = BTreeMap::new();
-    let Some(token) = token(system) else { return remotes };
-    let api = api(system);
-    let mut with_tickets: Vec<(String, String)> = Vec::new();
-    for page in 1..=10 {
-        let path = format!("/user/repos?affiliation=owner&per_page=100&page={page}");
-        let Ok(listing) = get(system, &api, &token, &path) else { return remotes };
-        let Some(repos) = listing.as_array() else { return remotes };
-        for repo in repos {
-            let field = |key: &str| repo[key].as_str().unwrap_or_default().to_owned();
-            let name = field("name");
-            if !local.contains(&name) {
-                continue;
-            }
-            if repo["open_issues_count"].as_u64().unwrap_or(0) > 0 {
-                with_tickets.push((name.clone(), field("full_name")));
-            }
-            let topics = repo["topics"].as_array().map_or_else(Vec::new, |topics| {
-                topics.iter().filter_map(|topic| topic.as_str().map(str::to_owned)).collect()
-            });
-            remotes.insert(
-                name,
-                Remote {
-                    description: field("description"),
-                    url: field("html_url"),
-                    private: repo["private"].as_bool().unwrap_or(false),
-                    homepage: field("homepage"),
-                    topics,
-                    tickets: Vec::new(),
-                },
-            );
-        }
-        if repos.len() < 100 {
-            break;
-        }
+/// `owner/name` of an address at GitHub, in small letters; `None` for any other.
+fn full_name(origin: &str) -> Option<String> {
+    let (_, path) = origin.split_once("github.com")?;
+    let path = path.trim_start_matches([':', '/']).trim_end_matches('/');
+    let path = path.strip_suffix(".git").unwrap_or(path).to_lowercase();
+    (path.split('/').count() == 2).then_some(path)
+}
+
+/// What a list of workflow runs, newest first, says of one commit in a word: each workflow's
+/// newest run counts.
+fn ci_of(runs: &[&Value]) -> String {
+    let mut seen = BTreeSet::new();
+    let newest: Vec<&&Value> =
+        runs.iter().filter(|run| seen.insert(run["name"].as_str().unwrap_or_default())).collect();
+    let ended = |run: &Value, how: &[&str]| {
+        run["conclusion"].as_str().is_some_and(|conclusion| how.contains(&conclusion))
+    };
+    if newest.is_empty() {
+        ""
+    } else if newest.iter().any(|run| ended(run, &["failure", "timed_out", "startup_failure"])) {
+        "failed"
+    } else if newest.iter().any(|run| run["status"] != "completed") {
+        "running"
+    } else if newest.iter().any(|run| ended(run, &["success"])) {
+        "passed"
+    } else {
+        ""
     }
-    // Open pull requests and issues come in one list per repository.
-    let tickets = in_parallel(&with_tickets, |(_, full_name)| {
-        let path = format!("/repos/{full_name}/issues?state=open&per_page=20");
-        let listing = get(system, &api, &token, &path).unwrap_or(Value::Null);
-        let items = listing.as_array().cloned().unwrap_or_default();
-        items
-            .iter()
-            .map(|item| Ticket {
-                number: item["number"].as_u64().unwrap_or(0),
+    .to_owned()
+}
+
+/// The open pull requests and issues of one repository, and what CI says of its default branch
+/// and of each pull request.
+fn standing(
+    ask: &dyn Fn(&str) -> Value,
+    full_name: &str,
+    branch: &str,
+    open: bool,
+) -> (Vec<Ticket>, String) {
+    let list = |value: &Value| value.as_array().cloned().unwrap_or_default();
+    let runs = |query: &str| {
+        list(&ask(&format!("/repos/{full_name}/actions/runs?{query}"))["workflow_runs"])
+    };
+    let on_main = runs(&format!("branch={branch}&event=push&per_page=10"));
+    let newest = on_main.first().map(|run| run["head_sha"].clone()).unwrap_or_default();
+    let main = ci_of(&on_main.iter().filter(|run| run["head_sha"] == newest).collect::<Vec<_>>());
+    let items = if open {
+        list(&ask(&format!("/repos/{full_name}/issues?state=open&per_page=20")))
+    } else {
+        Vec::new()
+    };
+    let is_pull = |item: &Value| item.get("pull_request").is_some_and(|value| !value.is_null());
+    let mut heads: BTreeMap<u64, Value> = BTreeMap::new();
+    let mut pull_runs = Vec::new();
+    if items.iter().any(is_pull) {
+        for pull in list(&ask(&format!("/repos/{full_name}/pulls?state=open&per_page=30"))) {
+            heads.insert(pull["number"].as_u64().unwrap_or(0), pull["head"]["sha"].clone());
+        }
+        pull_runs = runs("event=pull_request&per_page=50");
+    }
+    let tickets = items
+        .iter()
+        .map(|item| {
+            let number = item["number"].as_u64().unwrap_or(0);
+            let of_head: Vec<&Value> = heads
+                .get(&number)
+                .map(|head| pull_runs.iter().filter(|run| run["head_sha"] == *head).collect())
+                .unwrap_or_default();
+            Ticket {
+                number,
                 title: item["title"].as_str().unwrap_or_default().to_owned(),
                 labels: item["labels"].as_array().map_or_else(Vec::new, |labels| {
                     labels
@@ -542,16 +578,77 @@ fn github(system: &dyn System, local: &[String]) -> BTreeMap<String, Remote> {
                 }),
                 draft: item["draft"].as_bool().unwrap_or(false),
                 updated: item["updated_at"].as_str().unwrap_or_default().chars().take(10).collect(),
-                pull_request: item.get("pull_request").is_some_and(|value| !value.is_null()),
-            })
-            .collect::<Vec<_>>()
-    });
-    for ((name, _), tickets) in with_tickets.iter().zip(tickets) {
-        if let Some(remote) = remotes.get_mut(name) {
-            remote.tickets = tickets;
+                pull_request: is_pull(item),
+                ci: ci_of(&of_head),
+            }
+        })
+        .collect();
+    (tickets, main)
+}
+
+/// What GitHub knows about the user's repositories, by the name of their directory, and the
+/// user's name there. Empty without a token or when GitHub does not answer: the context is then
+/// written from what is on the machine.
+fn github(system: &dyn System, local: &[(String, String)]) -> (BTreeMap<String, Remote>, String) {
+    use devbox_core::github::{api, get, token};
+    let (mut remotes, mut login) = (BTreeMap::new(), String::new());
+    let Some(token) = token(system) else { return (remotes, login) };
+    let api = api(system);
+    // The directory a repository is in: the one whose origin it is, else the one of its name.
+    let directory = |name: &str, full: &str| {
+        let full = full.to_lowercase();
+        let of = |(_, origin): &&(String, String)| full_name(origin).as_deref() == Some(&full);
+        local.iter().find(of).map(|(directory, _)| directory.clone()).or_else(|| {
+            let named = |(directory, origin): &&(String, String)| {
+                directory == name && full_name(origin).is_none()
+            };
+            local.iter().find(named).map(|(directory, _)| directory.clone())
+        })
+    };
+    let mut known: Vec<(String, String, String, bool)> = Vec::new();
+    for page in 1..=10 {
+        let path = format!("/user/repos?affiliation=owner&per_page=100&page={page}");
+        let Ok(listing) = get(system, &api, &token, &path) else { break };
+        let Some(repos) = listing.as_array() else { break };
+        for repo in repos {
+            let field = |key: &str| repo[key].as_str().unwrap_or_default().to_owned();
+            if login.is_empty() {
+                repo["owner"]["login"].as_str().unwrap_or_default().clone_into(&mut login);
+            }
+            let Some(directory) = directory(&field("name"), &field("full_name")) else { continue };
+            let branch = repo["default_branch"].as_str().unwrap_or("main").to_owned();
+            let open = repo["open_issues_count"].as_u64().unwrap_or(0) > 0;
+            known.push((directory.clone(), field("full_name"), branch.clone(), open));
+            let topics = repo["topics"].as_array().map_or_else(Vec::new, |topics| {
+                topics.iter().filter_map(|topic| topic.as_str().map(str::to_owned)).collect()
+            });
+            remotes.insert(
+                directory,
+                Remote {
+                    description: field("description"),
+                    url: field("html_url"),
+                    private: repo["private"].as_bool().unwrap_or(false),
+                    homepage: field("homepage"),
+                    topics,
+                    default_branch: branch,
+                    ..Remote::default()
+                },
+            );
+        }
+        if repos.len() < 100 {
+            break;
         }
     }
-    remotes
+    let ask = |path: &str| get(system, &api, &token, path).unwrap_or(Value::Null);
+    let found = in_parallel(&known, |(_, full_name, branch, open)| {
+        standing(&ask, full_name, branch, *open)
+    });
+    for ((directory, ..), (tickets, ci)) in known.iter().zip(found) {
+        if let Some(remote) = remotes.get_mut(directory) {
+            (remote.tickets, remote.ci) = (tickets, ci);
+        }
+    }
+    (remotes, login)
 }
 
 // ---------------------------------------------------------------- agents
@@ -564,6 +661,23 @@ fn noise(text: &str) -> bool {
         || text.starts_with('<')
         || text.starts_with("Caveat:")
         || text.starts_with("[Request interrupted")
+}
+
+/// Words that asked for no work: a greeting, an answer, a trial of the terminal.
+fn idle_words(text: &str) -> bool {
+    const FILLER: [&str; 14] = [
+        "hi", "hello", "hey", "thanks", "thank", "ok", "okay", "yes", "yep", "no", "nope", "ping",
+        "test", "continue",
+    ];
+    let words: Vec<String> = text
+        .split_whitespace()
+        .map(|word| word.trim_matches(|c: char| !c.is_alphanumeric()).to_lowercase())
+        .collect();
+    let trial = words.iter().any(|word| word == "sleep")
+        && words.iter().any(|word| word.parse::<u32>().is_ok());
+    words.len() < 3
+        || (words.len() < 5 && FILLER.contains(&words[0].as_str()))
+        || (words.len() < 7 && trial)
 }
 
 /// The repository a working directory belongs to: the first directory under the code directory.
@@ -664,7 +778,11 @@ fn prompts(system: &dyn System, options: &Options, now: i64) -> Vec<Prompt> {
     let mut seen: BTreeSet<String> = BTreeSet::new();
 
     for (at, agent, repo, said) in transcripts(system, options) {
-        if noise(&said) || at < since || !seen.insert(format!("{agent}:{}", clip(&said, 80))) {
+        if noise(&said)
+            || idle_words(&said)
+            || at < since
+            || !seen.insert(format!("{agent}:{}", clip(&said, 80)))
+        {
             continue;
         }
         found.push(Prompt { at, agent: agent.to_owned(), repo, text: said });
@@ -673,61 +791,7 @@ fn prompts(system: &dyn System, options: &Options, now: i64) -> Vec<Prompt> {
     found
 }
 
-// ---------------------------------------------------------------- shell, machine, editor
-
-const WITH_SUBCOMMAND: [&str; 14] = [
-    "git",
-    "npm",
-    "pnpm",
-    "cargo",
-    "docker",
-    "gh",
-    "mise",
-    "systemctl",
-    "incus",
-    "agent",
-    "bun",
-    "uv",
-    "make",
-    "devbox",
-];
-
-/// The heads of the commands in the shell history — `git commit`, `pnpm dev`, never an argument,
-/// which is where secrets are typed — with how often each was run, most used first.
-fn commands(history: &str) -> Vec<(String, usize)> {
-    let mut counts: BTreeMap<String, usize> = BTreeMap::new();
-    for line in history.lines().filter(|line| !line.is_empty() && !line.starts_with('#')) {
-        let mut words = line.split_whitespace().peekable();
-        // What comes before the command proper: sudo, time, and variables set for it.
-        while words
-            .peek()
-            .is_some_and(|word| matches!(*word, "sudo" | "time" | "env") || word.contains('='))
-        {
-            words.next();
-        }
-        let Some(command) = words.next() else { continue };
-        let simple = |word: &str| {
-            !word.is_empty()
-                && word.chars().all(|c| c.is_ascii_alphanumeric() || "._-/".contains(c))
-        };
-        if !simple(command) {
-            continue;
-        }
-        let head = match words.next() {
-            Some(sub)
-                if WITH_SUBCOMMAND.contains(&command) && simple(sub) && !sub.starts_with('-') =>
-            {
-                format!("{command} {sub}")
-            }
-            _ => command.to_owned(),
-        };
-        *counts.entry(head).or_default() += 1;
-    }
-    let mut counted: Vec<(String, usize)> = counts.into_iter().collect();
-    counted.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
-    counted.truncate(25);
-    counted
-}
+// ---------------------------------------------------------------- machine, editor
 
 const TOOLS: [&str; 10] =
     ["git", "node", "pnpm", "rustc", "go", "gh", "docker", "claude", "codex", "opencode"];
@@ -779,6 +843,45 @@ fn clock(system: &dyn System) -> (i64, String) {
     (if sign == '-' { -offset } else { offset }, format!("UTC{sign}{hours:02}:{minutes:02}"))
 }
 
+/// The user, by every address a commit of theirs can have: a squash merge made on GitHub has the
+/// name and the address GitHub gives it, which is not always the one git is set to here.
+fn authors(name: &str, email: &str, login: &str) -> Vec<String> {
+    let mut authors: Vec<String> = Vec::new();
+    if !email.is_empty() {
+        authors.push(format!("<{email}>"));
+    }
+    if !name.is_empty() {
+        authors.push(format!("{name} <"));
+    }
+    if !login.is_empty() {
+        authors.push(format!("<{login}@users.noreply.github.com>"));
+        authors.push(format!("+{login}@users.noreply.github.com>"));
+    }
+    authors
+}
+
+/// The checkouts that are another one's repository, with the directory that stands for both: the
+/// one named like the repository, else the first.
+fn projects(origins: &[(String, String)]) -> BTreeMap<String, String> {
+    let mut by_repository: BTreeMap<String, Vec<&str>> = BTreeMap::new();
+    for (directory, origin) in origins.iter().filter(|(_, origin)| !origin.is_empty()) {
+        let repository = full_name(origin).unwrap_or_else(|| origin.clone());
+        by_repository.entry(repository).or_default().push(directory);
+    }
+    let mut of = BTreeMap::new();
+    for (repository, directories) in by_repository {
+        let name = repository.trim_end_matches(".git").rsplit('/').next().unwrap_or_default();
+        let named = |directory: &&&str| directory.eq_ignore_ascii_case(name);
+        let Some(main) = directories.iter().find(named).or(directories.first()).copied() else {
+            continue;
+        };
+        for directory in directories.iter().filter(|directory| **directory != main) {
+            of.insert((*directory).to_owned(), main.to_owned());
+        }
+    }
+    of
+}
+
 /// Gathers everything the context files are written from.
 pub(crate) fn facts(
     system: &dyn System,
@@ -801,7 +904,6 @@ pub(crate) fn facts(
             .collect();
     let setting = |key: &str| git_config.get(key).cloned().unwrap_or_default();
     let (name, email) = (setting("user.name"), setting("user.email"));
-    let author = [&email, &name].into_iter().find(|value| !value.is_empty()).cloned();
 
     let names: Vec<String> = system
         .read_dir(&options.code_dir)
@@ -811,26 +913,52 @@ pub(crate) fn facts(
         .filter(|name| system.exists(&options.code_dir.join(name).join(".git")))
         .collect();
     let since = now - HISTORY_DAYS * DAY;
+    let origins: Vec<(String, String)> = in_parallel(&names, |name| {
+        let dir = options.code_dir.join(name);
+        (name.clone(), git(system, &dir, &["config", "--get", "remote.origin.url"]))
+    });
+    let (mut remotes, login) = github(system, &origins);
+    let authors = authors(&name, &email, &login);
     let gathered = in_parallel(&names, |name| {
         let dir = options.code_dir.join(name);
-        let mine = author.as_ref().map(|author| commits(system, &dir, name, author, since));
-        (repo(system, &dir, name), mine.unwrap_or_default())
+        let mine = if authors.is_empty() {
+            Vec::new()
+        } else {
+            commits(system, &dir, name, &authors, since)
+        };
+        (repo(system, &dir, name), mine)
     });
-    let mut remotes = github(system, &names);
+    let projects = projects(&origins);
     let (mut repos, mut commits, mut seen) = (Vec::new(), Vec::new(), BTreeSet::new());
+    let mut others: BTreeMap<String, Vec<Repo>> = BTreeMap::new();
     for (mut repo, mine) in gathered {
-        repo.remote = remotes.remove(&repo.name).unwrap_or_default();
-        repos.push(repo);
         // A commit that is in two checkouts (a fork, a copy) is one commit.
-        commits.extend(
-            mine.into_iter()
-                .filter(|(hash, _)| seen.insert(hash.clone()))
-                .map(|(_, commit)| commit),
-        );
+        commits.extend(mine.into_iter().filter(|(hash, _)| seen.insert(hash.clone())).map(
+            |(_, mut commit)| {
+                if let Some(project) = projects.get(&commit.repo) {
+                    project.clone_into(&mut commit.repo);
+                }
+                commit
+            },
+        ));
+        if let Some(project) = projects.get(&repo.name) {
+            others.entry(project.clone()).or_default().push(repo);
+        } else {
+            repo.remote = remotes.remove(&repo.name).unwrap_or_default();
+            repos.push(repo);
+        }
+    }
+    for repo in &mut repos {
+        repo.others = others.remove(&repo.name).unwrap_or_default();
     }
     commits.sort_by(|a, b| a.at.cmp(&b.at).then_with(|| a.subject.cmp(&b.subject)));
 
-    let prompts = prompts(system, options, now);
+    let mut prompts = prompts(system, options, now);
+    for prompt in &mut prompts {
+        if let Some(project) = prompt.repo.as_ref().and_then(|repo| projects.get(repo)) {
+            prompt.repo = Some(project.clone());
+        }
+    }
     let dotfile =
         |relative: Option<&str>, usual: &str| options.dotfiles.join(relative.unwrap_or(usual));
     let settings = text(
@@ -853,7 +981,6 @@ pub(crate) fn facts(
         repos,
         commits,
         prompts,
-        commands: commands(&text(system, &options.home.join(".bash_history"), 5 << 20)),
         machine: machine(system),
         settings: serde_json::from_str(&settings).unwrap_or(Value::Null),
         extensions: extensions
@@ -867,26 +994,9 @@ pub(crate) fn facts(
 
 #[cfg(test)]
 mod tests {
-    use super::{commands, noise, repo_of, track};
+    use super::{ci_of, full_name, idle_words, noise, projects, repo_of, track};
+    use serde_json::json;
     use std::path::Path;
-
-    #[test]
-    fn history_keeps_command_heads_only() {
-        let history = "#1790000000\ngit commit -m 'secret plan'\ngit commit --amend\nsudo systemctl restart nginx\nGITHUB_TOKEN=FAKE gh pr create\ncurl -H 'Authorization: Bearer FAKE' https://example.com\npnpm dev\npnpm dev\ngit -C /x status\necho $(cat ~/.ssh/id_ed25519)\nls\n";
-        assert_eq!(
-            commands(history),
-            [
-                ("git commit".to_owned(), 2),
-                ("pnpm dev".to_owned(), 2),
-                ("curl".to_owned(), 1),
-                ("echo".to_owned(), 1),
-                ("gh pr".to_owned(), 1),
-                ("git".to_owned(), 1),
-                ("ls".to_owned(), 1),
-                ("systemctl restart".to_owned(), 1),
-            ]
-        );
-    }
 
     #[test]
     fn noise_is_not_a_prompt() {
@@ -897,6 +1007,68 @@ mod tests {
         );
         assert!(noise("[Request interrupted by user]"));
         assert!(!noise("fix the flaky test"));
+    }
+
+    #[test]
+    fn a_greeting_or_a_trial_asked_for_no_work() {
+        for text in [
+            "hi",
+            "Hello there!",
+            "ok thanks",
+            "yes, go on",
+            "run sleep 60",
+            "please run sleep 60 now",
+        ] {
+            assert!(idle_words(text), "{text}");
+        }
+        for text in [
+            "Add dark mode",
+            "fix the flaky test",
+            "No, keep the old layout for now",
+            "why does it sleep so early",
+        ] {
+            assert!(!idle_words(text), "{text}");
+        }
+    }
+
+    #[test]
+    fn addresses_at_github_name_a_repository() {
+        for origin in [
+            "https://github.com/Dev/Site.git",
+            "git@github.com:dev/site.git",
+            "ssh://git@github.com/dev/site",
+            "https://github.com/dev/site/",
+        ] {
+            assert_eq!(full_name(origin).as_deref(), Some("dev/site"), "{origin}");
+        }
+        assert_eq!(full_name("/srv/git/site.git"), None);
+        assert_eq!(full_name("https://github.com/dev"), None);
+    }
+
+    #[test]
+    fn two_checkouts_of_a_repository_are_one_project() {
+        let at = |directory: &str, origin: &str| (directory.to_owned(), origin.to_owned());
+        let found = projects(&[
+            at("engine", "git@github.com:dev/engine.git"),
+            at("engine-apps", "https://github.com/dev/engine"),
+            at("fork", "https://github.com/dev/other"),
+            at("notes", ""),
+            at("scratch", ""),
+        ]);
+        assert_eq!(found.into_iter().collect::<Vec<_>>(), [at("engine-apps", "engine")]);
+    }
+
+    #[test]
+    fn a_commit_passed_when_the_newest_run_of_each_workflow_did() {
+        let run = |name: &str, status: &str, conclusion: Option<&str>| json!({"name": name, "status": status, "conclusion": conclusion});
+        let failed = run("CI", "completed", Some("failure"));
+        let passed = run("CI", "completed", Some("success"));
+        let running = run("Other", "in_progress", None);
+        assert_eq!(ci_of(&[]), "");
+        assert_eq!(ci_of(&[&passed, &failed]), "passed");
+        assert_eq!(ci_of(&[&failed, &passed]), "failed");
+        assert_eq!(ci_of(&[&running, &passed]), "running");
+        assert_eq!(ci_of(&[&running, &failed]), "failed");
     }
 
     #[test]

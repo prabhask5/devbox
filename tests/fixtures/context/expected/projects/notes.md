@@ -2,12 +2,13 @@
 
 - GitHub: none (local only)
 - Local: `~/code/notes` · last activity 2026-06-01
-- Languages (files): Markdown 2
+- Languages (files): Markdown 3
 
 ## Layout
 
 ```
 2026/  (1 files: june.md)
+context/  (1 files: me.md)
 ideas.md
 ```
 
