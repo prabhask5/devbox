@@ -637,24 +637,6 @@ func TestTheVMIsToldWhenItSleeps(t *testing.T) {
 func TestHeldReconnectsAreOneEntryASleepAndPushNoSleepOutOfTheHistory(t *testing.T) {
 	h := start(t, stoppedVM(true))
 	signer := h.pair()
-	held := func(n int) {
-		var wg sync.WaitGroup
-		for batch := 0; batch < n; batch += 50 {
-			for range min(50, n-batch) {
-				wg.Add(1)
-				go func() {
-					defer wg.Done()
-					client := h.mustSSH(signer)
-					defer func() { _ = client.Close() }()
-					if session, err := client.NewSession(); err == nil {
-						_ = session.Start("rex __internal dial-stdio")
-						time.Sleep(50 * time.Millisecond) // long enough to be held
-					}
-				}()
-			}
-			wg.Wait()
-		}
-	}
 	count := func() (entries, total int) {
 		for _, d := range h.decisions() {
 			if d.Kind == gateway.DecisionHeld {
@@ -663,6 +645,29 @@ func TestHeldReconnectsAreOneEntryASleepAndPushNoSleepOutOfTheHistory(t *testing
 			}
 		}
 		return entries, total
+	}
+	// Each stays connected until the gateway has counted it: one that hangs up before its request
+	// was looked at was never held. The gateway serves 32 at a time, so a batch and the one before
+	// it, which is still hanging up, fit together.
+	held := func(n int) {
+		for batch := 0; batch < n; batch += 16 {
+			size := min(16, n-batch)
+			_, before := count()
+			clients := make(chan *ssh.Client, size)
+			for range size {
+				go func() {
+					client := h.mustSSH(signer)
+					if session, err := client.NewSession(); err == nil {
+						_ = session.Start("rex __internal dial-stdio")
+					}
+					clients <- client
+				}()
+			}
+			eventually(t, "the batch to be held", func() bool { _, total := count(); return total == before+size })
+			for range size {
+				_ = (<-clients).Close()
+			}
+		}
 	}
 	held(600)
 	eventually(t, "600 held reconnects", func() bool { _, total := count(); return total == 600 })

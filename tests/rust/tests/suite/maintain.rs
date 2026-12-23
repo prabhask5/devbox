@@ -526,6 +526,23 @@ fn nothing_newer_means_nothing_is_restarted() {
     assert!(!system.ran().iter().any(|c| c.program == "rex"));
 }
 
+/// Build output nobody uses any more goes with the maintenance, where a kit brought the command
+/// that knows it; one that fails is said and is no trouble for the rest.
+#[test]
+fn build_output_is_tidied_where_a_kit_brings_the_command() {
+    let (system, _) = machine(installed("1.0.1", "4.104.1"));
+    system.put("/home/dev/.local/bin/standards", "#!/bin/sh\n");
+    system.program("/home/dev/.local/bin/standards", |c: &Command| {
+        assert_eq!(c.args, ["tidy", "/home/dev/code"]);
+        ok("freed  1.2 GB  /home/dev/code/a/target (nobody built it for 20 days)\nfreed  300 MB  /home/dev/code/b/target (an older version's)\n")
+    });
+    let (code, report) = maintain(&system, &[]);
+    assert_eq!(code, ExitCode::SUCCESS, "{report:#}");
+    let steps = report["steps"].as_array().unwrap();
+    let said = steps.iter().find(|s| s["name"] == "build output").expect("the step");
+    assert_eq!(said["detail"], "removed in 2 places", "{said}");
+}
+
 /// A run cut off after the new code-server is installed and before it is started again leaves
 /// the old one running, and a run that compared installed versions would see no change and
 /// restart nothing. What runs is the version last started onto, so the next run starts it.

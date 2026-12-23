@@ -187,6 +187,47 @@ fn a_kit_of_version_1_is_fetched_and_every_agent_reads_it_between_devbox_s_and_t
     assert!(again.agents.changed.is_empty(), "{:?}", again.agents.changed);
 }
 
+/// A kit's programs are on the `PATH` under their own names; what is not a program is not, a
+/// program of the user's with the name stays, and a command the kit no longer has goes.
+#[test]
+fn a_kits_commands_are_linked_beside_the_users_own() {
+    let k = Kits::new();
+    let format = "version = 1\ncommands = \"bin\"\n";
+    k.kit("tools", &[("agent-kit.toml", format), ("bin/README.md", "words\n")]);
+    let seed = k.s.seed("someone/tools");
+    for name in ["check", "mine", "old"] {
+        k.s.write(&seed, &format!("bin/{name}"), "#!/bin/sh\n");
+        k.s.git(&seed, &["add", &format!("bin/{name}")]);
+        k.s.git(&seed, &["update-index", "--chmod=+x", &format!("bin/{name}")]);
+    }
+    k.s.git(&seed, &["commit", "--quiet", "-m", "programs"]);
+    k.s.git(&seed, &["push", "--quiet", "origin", "main"]);
+    k.write(".local/bin/mine", "the user's\n");
+    let manifest = k.manifest("version = 1\n[kits]\ntools = \"github:someone/tools\"\n");
+
+    let applied = k.apply(&manifest);
+    let dir = k.kit_dir("tools");
+    assert_eq!(k.link(".local/bin/check"), Some(dir.join("bin/check")));
+    assert_eq!(k.link(".local/bin/old"), Some(dir.join("bin/old")));
+    assert!(!k.home().join(".local/bin/README.md").exists());
+    assert_eq!(k.read(".local/bin/mine"), "the user's\n");
+    assert!(applied.agents.notes.iter().any(|n| n.contains("its command mine is left out")));
+    assert_eq!(k.state()[0]["added"]["commands"], json!(["check", "old"]));
+    assert_eq!(k.state()[0]["summary"], json!("2 commands (check, old)"));
+    assert!(k.apply(&manifest).agents.changed.is_empty(), "applied again, nothing changes");
+
+    k.s.git(&seed, &["rm", "--quiet", "-f", "bin/old"]);
+    k.s.git(&seed, &["commit", "--quiet", "-m", "one less"]);
+    k.s.git(&seed, &["push", "--quiet", "origin", "main"]);
+    k.apply(&manifest);
+    assert_eq!(k.link(".local/bin/old"), None);
+    assert_eq!(k.link(".local/bin/check"), Some(dir.join("bin/check")));
+
+    k.apply(&k.manifest("version = 1\n"));
+    assert_eq!(k.link(".local/bin/check"), None, "the kit left, and its command with it");
+    assert_eq!(k.read(".local/bin/mine"), "the user's\n");
+}
+
 #[test]
 fn version_2_and_paths_leading_out_are_refused_and_the_last_good_copy_stays() {
     let k = Kits::new();

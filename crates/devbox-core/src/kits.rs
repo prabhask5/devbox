@@ -1,7 +1,7 @@
 //! Agent kits: repositories that give coding agents the instructions, skills and hooks that go
 //! with something shared, such as a repository standard. The format is the one of standards'
 //! `docs/agent-kit.md`, version 1: an `agent-kit.toml` at the kit's root with `version`,
-//! `instructions`, `skills` and `hooks` (ARCHITECTURE.md § Agents, Kits).
+//! `instructions`, `skills`, `commands` and `hooks` (ARCHITECTURE.md § Agents, Kits).
 //!
 //! A kit named in the dotfiles' `[kits]` is fetched with git into its own directory under
 //! [`HOME`], kept whole, and brought up to date with every sync; one pinned to a tag stays at it.
@@ -103,6 +103,8 @@ pub struct Format {
     pub instructions: Option<String>,
     /// A folder whose folders holding a `SKILL.md` are skills.
     pub skills: Option<String>,
+    /// A folder of programs, each put on the `PATH` under its own name.
+    pub commands: Option<String>,
     /// Hooks, for the agents they name.
     pub hooks: Vec<KitHook>,
     /// Keys this version does not know, which are ignored.
@@ -157,8 +159,9 @@ pub fn parse(text: &str) -> Result<Format, String> {
     };
     format.instructions = path("instructions", table.get("instructions"))?;
     format.skills = path("skills", table.get("skills"))?;
+    format.commands = path("commands", table.get("commands"))?;
     for key in table.keys() {
-        if !["version", "instructions", "skills", "hooks"].contains(&key.as_str()) {
+        if !["version", "instructions", "skills", "commands", "hooks"].contains(&key.as_str()) {
             format.warnings.push(format!("{MANIFEST}: {key}: unknown key, ignored"));
         }
     }
@@ -232,6 +235,8 @@ pub struct Added {
     pub instructions: bool,
     /// The skills of the kit's that are linked (a later layer's of the same name wins).
     pub skills: Vec<String>,
+    /// The commands of the kit's that are linked into `~/.local/bin`.
+    pub commands: Vec<String>,
     /// The hook commands of the kit's that are registered.
     pub hooks: Vec<String>,
 }
@@ -251,6 +256,13 @@ impl Added {
                 "{} ({})",
                 count(self.skills.len(), "skill", "skills"),
                 self.skills.join(", ")
+            ));
+        }
+        if !self.commands.is_empty() {
+            parts.push(format!(
+                "{} ({})",
+                count(self.commands.len(), "command", "commands"),
+                self.commands.join(", ")
             ));
         }
         if !self.hooks.is_empty() {
@@ -326,6 +338,27 @@ impl Kit {
             }
         }
         (skills, left_out)
+    }
+
+    /// Its commands: each program of its `commands` folder, by its name, with where it is.
+    #[must_use]
+    pub fn commands(&self, system: &dyn System) -> Vec<(String, PathBuf)> {
+        let Some(dir) = self.format.as_ref().and_then(|f| f.commands.as_ref()) else {
+            return Vec::new();
+        };
+        let dir = self.dir.join(dir);
+        let mut names = system.read_dir(&dir).unwrap_or_default();
+        names.sort();
+        names
+            .into_iter()
+            .map(|name| (dir.join(&name), name))
+            .filter(|(path, name)| {
+                !name.starts_with('.')
+                    && !is_dir(system, path)
+                    && system.metadata(path).is_ok_and(|m| m.mode & 0o111 != 0)
+            })
+            .map(|(path, name)| (name, path))
+            .collect()
     }
 }
 
@@ -492,6 +525,11 @@ fn check_tree(system: &dyn System, dir: &Path, commit: &str) -> Result<(), Strin
     {
         return Err(refused(format!("its skills, {path}, are not a folder in it")));
     }
+    if let Some(path) = &format.commands
+        && kind(path).as_deref() != Some("tree")
+    {
+        return Err(refused(format!("its commands, {path}, are not a folder in it")));
+    }
     let tree = git(system, dir, &["ls-tree", "-r", "--full-tree", commit], 60).map_err(refused)?;
     for line in tree.lines() {
         let Some((meta, path)) = line.split_once('\t') else { continue };
@@ -556,6 +594,7 @@ pub fn report(kit: &Kit) -> Value {
         "added": {
             "instructions": kit.added.instructions,
             "skills": kit.added.skills,
+            "commands": kit.added.commands,
             "hooks": kit.added.hooks,
         },
         "summary": kit.added.summary(),
