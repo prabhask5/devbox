@@ -40,6 +40,14 @@ print_stdout = "deny"
 print_stderr = "deny"
 
 # argon2id with production parameters takes seconds per hash when unoptimized.
+# A panic still names its line, and a test build is less than half the size: there are many checkouts
+# on a development machine, each with a target/ of its own.
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false
+
 [profile.dev.package.argon2]
 opt-level = 3
 
