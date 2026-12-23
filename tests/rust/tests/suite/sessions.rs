@@ -463,7 +463,7 @@ fn two_sessions_in_one_checkout_are_cleaned_each_on_its_own() {
 #[test]
 fn what_grew_is_named_until_it_goes_however_often_it_is_measured() {
     let mut vm = Vm::new();
-    assert!(vm.clean().drift.items.is_empty());
+    assert_eq!(vm.clean().drift.items, []);
     put(&vm.home("scratch/big.bin"), 70 * MIB);
     let named = |vm: &mut Vm| {
         // A day later each time, when everything is measured again.
