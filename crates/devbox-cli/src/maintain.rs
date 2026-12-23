@@ -489,6 +489,32 @@ fn caches(system: &dyn System, options: &Options, report: &mut Report) {
         Ok(over.join("; "))
     };
     step(report, "caches", outcome);
+    if !clean.off {
+        build_output(system, options, report);
+    }
+}
+
+/// Build output that an older version left, or that nobody has built for two weeks, in every
+/// repository: `standards tidy`, where the user's kits bring that command. It removes only what
+/// a build tool marked as its own output.
+fn build_output(system: &dyn System, options: &Options, report: &mut Report) {
+    let standards = options.home.join(".local/bin/standards");
+    if !system.exists(&standards) {
+        return;
+    }
+    let code = devbox_sync::Options::from_env(system).code_dir;
+    let args = ["tidy", &code.to_string_lossy()];
+    let tidied = run(system, &standards.to_string_lossy(), &args, Duration::from_secs(600));
+    let outcome = tidied.map(|said| {
+        let text = said.text();
+        let freed = text.lines().filter(|line| line.starts_with("freed ")).count();
+        match freed {
+            0 => "nothing to remove".to_owned(),
+            1 => text.trim().to_owned(),
+            many => format!("removed in {many} places"),
+        }
+    });
+    step(report, "build output", outcome);
 }
 
 /// The staged upgrade of one agent (`upgrade-agent.sh`).

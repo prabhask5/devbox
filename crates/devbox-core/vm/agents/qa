@@ -5,6 +5,7 @@
   qa status            what runs, from every repository, with its memory
   qa logs <name>       the end of its output
   qa stop <name>       one thing of this repository
+  qa tried <what> [--result R]   writes down what you tried and how it went, for the pull request
   qa clean [--all]     everything this repository started, its browsers, .qa/ and .playwright-cli/
 
 `start` refuses when less than --needs MB of memory is free, runs the command in the background in
@@ -216,6 +217,7 @@ def start(args):
             fail(f"{args.name} ended instead of starting\n{output}".rstrip())
         done = about.get("code") == 0 if args.stop else "session" in about and time.monotonic() - began > 1
         if done and (not args.url or answers(args.url)):
+            note(f"started {args.name}: {' '.join(command)}", args.url and f"{args.url} answers")
             print(f"{args.name} is up; qa clean stops it, or it stops by itself in {args.for_ // 60} min")
             return
         time.sleep(0.2)
@@ -237,6 +239,22 @@ def status(_):
     print(f"free: {'?' if free is None else free} MB of memory, {disk} GB of disk")
 
 
+KEPT = ("log.json", "review.json")  # in .qa/: what `standards wait` puts on the pull request
+
+
+def note(what, result=None):
+    """One more line of .qa/log.json, which `standards wait` shows on the pull request."""
+    log = Path(root()) / ".qa/log.json"
+    try:
+        lines = json.loads(log.read_text())
+    except (OSError, ValueError):
+        lines = []
+    log.parent.mkdir(exist_ok=True)
+    new = log.with_name("log.new")
+    new.write_text(json.dumps([*lines, {"what": what, **({"result": result} if result else {})}], indent=1))
+    new.rename(log)
+
+
 def mine(name):
     thing = place(name, root())
     return thing, read(thing) or fail(f"there is no {name} here (qa status)")
@@ -250,8 +268,15 @@ def clean(args):
             print(f"stopped {about['name']}")
     if shutil.which("playwright-cli"):
         subprocess.run(["playwright-cli", "close-all"], cwd=here, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    for folder in (".qa", ".playwright-cli"):
-        shutil.rmtree(Path(here) / folder, ignore_errors=True)
+    shutil.rmtree(Path(here) / ".playwright-cli", ignore_errors=True)
+    folder = Path(here) / ".qa"
+    for made in list(folder.iterdir()) if folder.is_dir() else []:
+        if made.is_dir() and not made.is_symlink():
+            shutil.rmtree(made, ignore_errors=True)
+        elif made.name not in KEPT:
+            made.unlink(missing_ok=True)
+    if folder.is_dir() and not any(folder.iterdir()):
+        folder.rmdir()
     status(None)
 
 
@@ -269,6 +294,10 @@ def main():
     one.add_argument("--wait", type=int, default=180, metavar="SECONDS")
     one.set_defaults(run=start)
     commands.add_parser("status").set_defaults(run=status)
+    one = commands.add_parser("tried")
+    one.add_argument("what")
+    one.add_argument("--result")
+    one.set_defaults(run=lambda a: note(a.what, a.result))
     for name, run in (("logs", lambda a: print(tail(mine(a.name)[0], 100))), ("stop", lambda a: stop(*mine(a.name)))):
         one = commands.add_parser(name)
         one.add_argument("name")

@@ -61,7 +61,7 @@ class Qa(unittest.TestCase):
         self.assertTrue(self.up())
         self.assertIn("web: ", self.qa("status").stdout)
         self.assertIn("runs already", self.server().stderr)
-        (self.repo / ".qa").mkdir()
+        (self.repo / ".qa").mkdir(exist_ok=True)
         # Another repository's clean does not touch it.
         other = self.home / "other"
         other.mkdir()
@@ -69,7 +69,12 @@ class Qa(unittest.TestCase):
         self.assertTrue(self.up())
         self.assertEqual(self.qa("clean").returncode, 0)
         self.assertTrue(self.gone())
-        self.assertFalse((self.repo / ".qa").exists())
+        self.assertEqual([p.name for p in (self.repo / ".qa").iterdir()], ["log.json"], "what was tried stays, for the pull request")
+
+    def test_what_was_tried_is_written_down(self):
+        self.qa("tried", "signed in on a phone", "--result", "works")
+        self.qa("tried", "the same in the dark")
+        self.assertEqual(json.loads((self.repo / ".qa/log.json").read_text()), [{"what": "signed in on a phone", "result": "works"}, {"what": "the same in the dark"}])
 
     def test_what_it_starts_in_a_terminal_is_written_down_as_that_terminal_s(self):
         # devbox's cleanup stops and removes it once the terminal's session is over.
