@@ -114,7 +114,7 @@ pub struct Format {
 /// One hook of a kit.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct KitHook {
-    /// The agent it is for: version 1 knows `claude`.
+    /// The agent it is for: `claude`, `codex` or `opencode`.
     pub agent: String,
     /// The agent's event (`PreToolUse`).
     pub event: String,
