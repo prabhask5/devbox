@@ -8,10 +8,10 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
-    "preact": "^11.2.0"
+    "preact": "^11.3.0"
   },
   "devDependencies": {
-    "vite": "^8.3.8",
+    "vite": "^8.4.2",
     "@types/node": "^24"
   },
   "exports": {
