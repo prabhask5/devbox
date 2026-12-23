@@ -737,7 +737,7 @@ fn the_release_is_downloaded_checked_and_unpacked_when_the_host_brought_no_binar
         "bundle/env",
         "DEVBOX_USER='dev'\nCODE_PORT=8080\nAGENTS=''\nRELEASE='v1.2.3'\nREPO='example/devbox'\n",
     );
-    // The release, as scripts/package-release.sh makes it: a devbox that says which it is,
+    // The release, as it is packaged: a devbox that says which it is,
     // which is how a second install knows it has it.
     vm.write("release/devbox", "#!/bin/sh\necho 'devbox 1.2.3'\n");
     let packed = |args: &[&str]| {

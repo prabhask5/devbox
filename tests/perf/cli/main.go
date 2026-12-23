@@ -1,5 +1,5 @@
 // Command cli measures the budgets of the `devbox` command itself
-// and appends the results to the file scripts/budgets.sh reads: how long `devbox --version`
+// and appends the results to the file tests/perf/run.sh prints: how long `devbox --version`
 // takes — what every shell prompt hook or script pays for asking — and how long `devbox status`
 // takes on a host that is set up, with a fake Incus and stand-ins for `docker` and `curl`.
 package main

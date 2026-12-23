@@ -18,7 +18,7 @@ adb shell cmd uimode night yes
 adb shell am start -W -a android.settings.SETTINGS
 sleep 5
 "$android" look "$out/settings-dark.png"
-adb shell uiautomator dump /sdcard/ui.xml; adb shell cat /sdcard/ui.xml | grep -q 'bounds='
+adb shell uiautomator dump /sdcard/ui.xml; adb shell cat /sdcard/ui.xml | grep 'bounds=' >/dev/null
 qa status
 for shot in "$out/home.png" "$out/settings-dark.png"; do
   python3 - "$shot" <<'PY'

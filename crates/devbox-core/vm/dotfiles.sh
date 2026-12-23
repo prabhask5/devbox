@@ -64,7 +64,7 @@ if [ -n "${BASHRC:-}" ] && ! grep -qF "dotfiles/$BASHRC" "$home/.bashrc" 2>/dev/
   as_user sh -c "printf '%s\n' '[ -f ~/dotfiles/$BASHRC ] && . ~/dotfiles/$BASHRC' >> '$home/.bashrc'"
 fi
 if [ -n "${GITCONFIG:-}" ]; then
-  as_user git config --global --get-all include.path | grep -qxF "$dotfiles/$GITCONFIG" ||
+  as_user git config --global --get-all include.path | grep -xF "$dotfiles/$GITCONFIG" >/dev/null ||
     as_user git config --global --add include.path "$dotfiles/$GITCONFIG"
 fi
 link "${SETTINGS:-}" "$home/.local/share/code-server/User/settings.json"

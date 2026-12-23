@@ -85,7 +85,7 @@ if [ "$(uname)" = Darwin ]; then
 fi
 in_vm clean
 [ -z "$(ls "$work/mac/work")" ] || fail "clean left the copy"
-[ "$(uname)" != Darwin ] || ! xcrun simctl list devices | grep -q '^ *devbox (' || fail "clean left the simulator"
+[ "$(uname)" != Darwin ] || ! xcrun simctl list devices | grep '^ *devbox (' >/dev/null || fail "clean left the simulator"
 
 # When it stops, the way in is gone.
 kill "$first"; wait "$first" 2>/dev/null || true

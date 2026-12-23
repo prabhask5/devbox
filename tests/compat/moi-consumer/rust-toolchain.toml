@@ -1,0 +1,3 @@
+# moi's Rust: what the library crates have to build with.
+[toolchain]
+channel = "1.88"

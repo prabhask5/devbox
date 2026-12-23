@@ -14,7 +14,7 @@
 //! left for a later run; nothing is found by its name or its age, only by what git, GitHub,
 //! Docker and the lists say of it.
 //!
-//! Spec: ARCHITECTURE.md § Sessions (Cleanup that asks nothing).
+//! Spec: ARCHITECTURE.md § Sync (Cleanup that asks nothing).
 
 use std::fmt::Write as _;
 use std::io::Write;

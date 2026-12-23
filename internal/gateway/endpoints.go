@@ -29,7 +29,7 @@ type bootData struct {
 }
 
 // bootPage is the boot screen: one self-contained HTML file built from web/gateway-ui by
-// scripts/gen.sh. The data for a request goes into its devbox-boot script element.
+// `pnpm -C web run build:boot`. The data for a request goes into its devbox-boot script element.
 //
 //go:embed boot.gen.html
 var bootPage string
@@ -39,7 +39,7 @@ var bootBefore, bootAfter = func() (string, string) {
 	const open = `<script id="devbox-boot" type="application/json">`
 	slot := regexp.MustCompile(open + `\s*\{\}\s*</script>`).FindStringIndex(bootPage)
 	if slot == nil {
-		panic("boot.gen.html has no empty devbox-boot element; run scripts/gen.sh")
+		panic("boot.gen.html has no empty devbox-boot element; run `pnpm -C web run build:boot`")
 	}
 	return bootPage[:slot[0]] + open, "</script>" + bootPage[slot[1]:]
 }()

@@ -1,11 +1,13 @@
+//go:build container
+
 // Package container_test runs the gateway against a "VM" that is a container with the real
 // OpenSSH server and the real Rex (vm/Dockerfile), and reaches it with the real OpenSSH client and
 // the real Rex client. The fakes elsewhere are checked against these programs here. Asleep is a
 // paused container: the fake Incus pauses it on a stop and unpauses it on a start, so that a
 // wake restores a machine whose processes kept their memory, as a stateful stop does.
 //
-// It needs Docker and the network (to build the image once), so it runs in its own CI stage:
-// `scripts/ci.sh container`, which sets DEVBOX_CONTAINER_TESTS.
+// It needs Docker and the network (to build the image once), so it is behind a build tag:
+// `standards run container`, or `go test -tags=container ./tests/container`.
 package container_test
 
 import (
@@ -131,9 +133,6 @@ func start(t *testing.T) *env { return startWith(t, "") }
 
 // startWith is start with more of gateway.toml: the settings of a test's own.
 func startWith(t *testing.T, config string) *env {
-	if os.Getenv("DEVBOX_CONTAINER_TESTS") == "" {
-		t.Skip("needs Docker and the network: run it with scripts/ci.sh container")
-	}
 	e := &env{t: t, dir: t.TempDir(), logs: &lockedBuffer{}}
 	docker(t, "build", "-q", "-t", image, "vm")
 

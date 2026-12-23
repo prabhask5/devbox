@@ -12,15 +12,15 @@ import (
 	"github.com/prabhask5/devbox/internal/incus"
 )
 
-// TestTheClientAgainstARealIncus runs in the nightly real-VM run only (scripts/nightly.sh),
-// which names the socket of a real Incus and a running instance: the client reads the
+// TestTheClientAgainstARealIncus runs by hand only, with two variables in the environment
+// that name the socket of a real Incus and a running instance: the client reads the
 // instance as the gateway does, an instance that is not there is the typed error, and what
 // Incus answered is written to DEVBOX_RECORD_DIR — the recordings tests/fixtures/incus is
 // made from.
 func TestTheClientAgainstARealIncus(t *testing.T) {
 	socket, name := os.Getenv("DEVBOX_REAL_INCUS"), os.Getenv("DEVBOX_REAL_INSTANCE")
 	if socket == "" || name == "" {
-		t.Skip("no real Incus: DEVBOX_REAL_INCUS and DEVBOX_REAL_INSTANCE are set by the nightly run")
+		t.Skip("no real Incus: DEVBOX_REAL_INCUS and DEVBOX_REAL_INSTANCE name them")
 	}
 	client := incus.New(socket, name)
 	t.Cleanup(client.Close)
