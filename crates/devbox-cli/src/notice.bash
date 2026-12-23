@@ -112,9 +112,10 @@ if [ -n "${BASH_VERSION-}" ] && [ -t 0 ] && [ "${TERM_PROGRAM-}" != vscode ] &&
           __devbox_redraw
         fi
       fi
-      # Answers `devbox session redraw`: the rows readline takes the window to have.
+      # Answers `devbox session redraw`: the rows readline takes the window to have. Added to the
+      # file, never over it: a file that is emptied first is empty for as long as the disk takes.
       [ ! -e "$__devbox_dir/shells/$$.redraw" ] ||
-        printf '%s\n' "${LINES-}" 2>/dev/null >"$__devbox_dir/shells/$$.redraw"
+        printf '%s\n' "${LINES-}" 2>/dev/null >>"$__devbox_dir/shells/$$.redraw"
       return "$kept"
     }
 

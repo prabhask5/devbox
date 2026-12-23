@@ -267,9 +267,9 @@ pub fn redraw(state_dir: &Path, shell: u32) -> ExitCode {
         (one.ws_row, one.ws_col, one.ws_xpixel, one.ws_ypixel)
             == (other.ws_row, other.ws_col, other.ws_xpixel, other.ws_ypixel)
     };
-    // The rows the shell answered with; none for a shell whose hook is an older devbox's,
-    // which empties the file. The shell empties it before it writes as well, so what is empty
-    // is looked at once more.
+    // The rows the shell answered with, which are the file's last line; none for a shell whose
+    // hook is an older devbox's, which empties the file. One a little newer empties it before it
+    // writes, so what is empty is looked at once more.
     let answer = || {
         let said = || std::fs::read_to_string(&asked).ok();
         said()
@@ -281,7 +281,7 @@ pub fn redraw(state_dir: &Path, shell: u32) -> ExitCode {
                 Some(said_now)
             })
             .filter(|said| said != "asked\n")
-            .map(|said| said.trim().parse::<u16>().ok())
+            .map(|said| said.lines().last().and_then(|rows| rows.trim().parse::<u16>().ok()))
     };
     for _ in 0..REDRAW_TRIES {
         let Ok(size) = tcgetwinsize(&terminal) else { break };

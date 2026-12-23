@@ -491,6 +491,35 @@ fn the_prompt_comes_back_under_the_awake_line_when_the_shell_was_held_past_the_r
     });
 }
 
+/// The shell's answer to the redraw is added to the file and never written over it. A file that
+/// is emptied first is empty until the disk is done, and the redraw takes an empty one for the
+/// answer of a shell with an older hook: it stopped there, and the prompt never came back.
+#[test]
+fn the_shells_answer_to_the_redraw_leaves_the_file_as_it_was() {
+    let home = home("answer");
+    let _terminal = Terminal::open(&home, &[]);
+    let shells = home.join(".local/state/devbox/shells");
+    let shell = std::fs::read_dir(&shells)
+        .unwrap()
+        .filter_map(|entry| entry.ok()?.file_name().into_string().ok())
+        .find(|name| name.parse::<u32>().is_ok())
+        .expect("the shell wrote itself down");
+    let pts = std::fs::read_link(format!("/proc/{shell}/fd/0")).unwrap();
+    let asked = shells.join(format!("{shell}.redraw"));
+    std::fs::write(&asked, "asked\n").unwrap();
+    ran("stty", &["-F", pts.to_str().unwrap(), "rows", "31", "cols", "80"]);
+    let began = Instant::now();
+    loop {
+        let kept = std::fs::read_to_string(&asked).unwrap();
+        assert!(kept.starts_with("asked\n"), "{kept:?}");
+        if kept.ends_with("31\n") {
+            return;
+        }
+        assert!(began.elapsed() < Duration::from_secs(10), "the shell gave no answer: {kept:?}");
+        std::thread::sleep(Duration::from_millis(2));
+    }
+}
+
 /// Nothing at all is written under a full-screen program: here `less`, in front of a shell
 /// that would draw. Not the warning, not its countdown, not what follows it.
 #[test]
