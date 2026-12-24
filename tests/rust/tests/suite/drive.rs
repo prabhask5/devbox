@@ -102,12 +102,12 @@ fn the_rate_is_what_was_written_since_a_note_of_a_week_ago() {
             .and_then(|kept| kept["notes"].as_array().cloned())
             .unwrap_or_default()
     };
-    devbox(&system, &["update", "--yes"]);
+    let (_, out, _) = devbox(&system, &["update", "--yes"]);
     let kept = notes(&system);
-    assert_eq!(kept.len(), 1, "{kept:?}");
+    assert_eq!(kept.len(), 1, "{kept:?}\n{out}");
     assert_eq!((&kept[0]["name"], &kept[0]["worn"]), (&json!("nvme0n1"), &json!(6)));
     // Twice in a night is one note.
-    devbox(&system, &["update", "--yes"]);
+    let _ = devbox(&system, &["update", "--yes"]);
     assert_eq!(notes(&system).len(), 1);
 
     // Ten days later 5 TB more: 500 GB a day, and the drive lasts two and a half years.
