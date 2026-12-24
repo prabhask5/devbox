@@ -141,10 +141,12 @@ fn a_new_size_waits_for_the_next_sleep() {
     assert_eq!(asked_for(&system), None);
 
     // Once the gateway has dealt with it, nothing waits any more.
-    devbox(&system, &["up", "--cpu", "4", "--yes"]);
+    let (code, out, _) = devbox(&system, &["up", "--cpu", "4", "--yes"]);
+    assert_eq!(code, ExitCode::SUCCESS, "{out}");
     let asked = asked_for(&system).unwrap()["asked"].clone();
     system.put("/var/lib/devbox/gateway/resized.json", json!({"v": 1, "asked": asked}).to_string());
-    assert!(!devbox(&system, &["status"]).1.contains("its next sleep shuts it down"));
+    let (_, status, _) = devbox(&system, &["status"]);
+    assert!(!status.contains("its next sleep shuts it down"), "{status}");
 }
 
 /// `--now` restarts a devbox that runs, wakes and shuts down one that sleeps, whose memory would
@@ -182,7 +184,7 @@ fn now_gives_the_size_at_once_and_loses_no_saved_memory() {
     // Off, with nothing saved: at once, whatever was said of when.
     let system = server(200);
     system.incus(|incus| {
-        "Stopped".clone_into(&mut incus.instances.get_mut("devbox").unwrap().status)
+        "Stopped".clone_into(&mut incus.instances.get_mut("devbox").unwrap().status);
     });
     let (code, out, _) = devbox(&system, &["up", "--cpu", "4", "--yes"]);
     assert_eq!(code, ExitCode::SUCCESS, "{out}");
