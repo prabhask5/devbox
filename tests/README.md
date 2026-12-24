@@ -57,7 +57,7 @@ Three Rust test files go through a real boundary, where two parts that are each 
 
 ### The look of the UI
 
-`e2e/visual/` compares a screenshot of every state of the boot screen (390×844 at 2x, clock stopped, animations off, fixed data from `fixtures/boot/`) with a baseline, `<screen>-<project>-<platform>.png`. More than 2 % of pixels differing fails.
+`e2e/visual/` compares a screenshot of every state of the boot screen (390×844 at 2x, clock stopped, animations off, fixed data from `fixtures/boot/`) with a baseline, `<screen>-<project>-<platform>.png`. More than 0.1 % of pixels differing fails: one changed word is more than that, and the same picture taken on another of CI's machines is a hundredth of it.
 
 **The baselines are the design.** A change that alters them changes how devbox looks, and says so in its pull request. Baselines are per platform, and CI compares the Linux ones:
 

@@ -13,7 +13,7 @@ export default defineConfig({
   reporter: ci ? [["list"], ["html", { open: "never" }]] : "list",
   snapshotPathTemplate: "{testDir}/visual/{arg}-{projectName}-{platform}{ext}",
   expect: {
-    toHaveScreenshot: { maxDiffPixelRatio: 0.02, animations: "disabled", scale: "device" },
+    toHaveScreenshot: { maxDiffPixelRatio: 0.001, animations: "disabled", scale: "device" },
   },
   use: {
     ignoreHTTPSErrors: true, // the harness's TLS front has a self-signed certificate
