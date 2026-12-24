@@ -128,13 +128,13 @@ No WebSocket library (the proxy is a byte copy), no git library, no UI framework
 
 - **Major** (`v2.0.0`): someone has to change something to keep working. A command, flag, config key, `--json` field, health string, `/__devbox/*` endpoint or release file is removed or means something else (§ 4, "Interfaces do not change casually"), or the library crates lose or change something public.
 - **Minor** (`v1.4.0`): anything else that ships, a feature or a fix. Every automatic release is the next minor.
-- **Patch** (`v1.4.1`): a fix to a release that is already out, made on top of its tag, when `main` cannot be released as it is.
+- **Patch** (`v1.4.1`): a release asked for as one, when it holds a fix and nothing else.
 
 Nobody writes a version down: standards works it out from the tags and stamps it into what it builds. The version in `Cargo.toml` is the lowest the next release may have, so a **new major is started by raising it** (`2.0.0`) in the pull request that breaks something.
 
 How each is made (`[release]` in `tests/ci.toml`; ARCHITECTURE.md § Releases):
 
-- **Every merge to `main` that changes what ships** is the next minor, once its tests passed: the binaries, `install.sh`, and on crates.io each of the four crates whose files changed since it was last published (or that needs one that did). The host's `devbox-update.timer` installs it once nothing runs in the VM. `standards release minor` makes one by hand.
-- **A patch**: a branch from the tag, the fix, then a tag `v1.N.P` pushed on it, which is released as it is. A suffix (`v1.5.0-rc.1`) makes a pre-release, which no server installs and which publishes no crate.
+- **Every merge to `main` that changes what ships** is the next minor, once its tests passed: the binaries, `install.sh`, and on crates.io each of the four crates whose files changed since it was last published (or that needs one that did). The host's `devbox-update.timer` installs it once nothing runs in the VM. *Release* on the standards dashboard makes one without a merge, of any size.
+- **A release that is bad** is withdrawn on the dashboard, which makes the one before it the latest again, and mended by merging its fix (or its revert): that is the next minor. `main` is always releasable, so nothing is ever built on top of an old tag. A pre-release (*pre* on the dashboard) is one no server installs and which publishes no crate.
 - crates.io keeps a version for ever. Publishing needs `CARGO_REGISTRY_TOKEN` in the `crates-io` environment.
 - **Order with moi**: devbox's release first, then moi takes the crates it published.
