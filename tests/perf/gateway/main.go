@@ -26,6 +26,7 @@ import (
 	"time"
 
 	"github.com/prabhask5/devbox/internal/gateway"
+	"github.com/prabhask5/devbox/internal/httpx"
 	"github.com/prabhask5/devbox/internal/sys"
 	incusfake "github.com/prabhask5/devbox/tests/fakes/incus"
 	"github.com/prabhask5/devbox/tests/fakes/sshd"
@@ -158,14 +159,40 @@ type environment struct {
 	closed      bool
 }
 
-// fakeVM answers as code-server: a health check, a 1 KiB page and a WebSocket echo.
+// fakeVM answers as code-server: a health check, a login, a 1 KiB page and a WebSocket echo.
 func fakeVM() http.Handler {
 	page := []byte(strings.Repeat("x", 1024))
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, "ok") })
 	mux.HandleFunc("GET /page", func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write(page) })
 	mux.HandleFunc("GET /ws", wsecho.ServeEcho)
+	mux.HandleFunc("POST /login", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Set-Cookie", "code-server-session=FAKE-session")
+		w.WriteHeader(http.StatusFound)
+	})
 	return mux
+}
+
+const cookieSecret = "FAKE-cookie-secret"
+
+// signedIn is the cookie of somebody who gave the gateway the wake password.
+func signedIn() string {
+	return "devbox_wake=" + httpx.Sign(cookieSecret, time.Now().Add(time.Hour), "")
+}
+
+// get loads path as somebody signed in, and reads the answer to its end.
+func get(client *http.Client, address, cookie string) (int, error) {
+	req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, address, http.NoBody)
+	if err != nil {
+		return 0, err
+	}
+	req.Header.Set("Cookie", cookie)
+	resp, err := client.Do(req)
+	if err != nil {
+		return 0, err
+	}
+	_, _ = io.Copy(io.Discard, resp.Body)
+	return resp.StatusCode, resp.Body.Close()
 }
 
 // writeConfig writes the gateway's files; vmSSH is the VM's sshd, or nil for none.
@@ -177,7 +204,7 @@ func writeConfig(dir, vmAddr string, vmSSH *sshd.Server) error {
 		config = strings.Replace(config, "[http]", fmt.Sprintf("ssh_port = %s\nssh_host_key = %q\n[http]", sshPort, vmSSH.HostKey()), 1)
 	}
 	secrets := "version = 1\nwake_password_hash = '$argon2id$v=19$m=64,t=1,p=1$RkFLRXNhbHRGQUtFc2FsdA$RkFLRWhhc2hGQUtFaGFzaEZBS0VoYXNoRkFLRWhhc2g'\n" +
-		"cookie_secret = \"FAKE-cookie-secret\"\n"
+		"cookie_secret = \"" + cookieSecret + "\"\n"
 	if err := os.MkdirAll(filepath.Join(dir, "etc"), 0o755); err != nil {
 		return err
 	}
@@ -242,11 +269,8 @@ func newEnvironment() (*environment, error) {
 	// Wait until the gateway has seen the running VM and proxies.
 	deadline := time.Now().Add(10 * time.Second)
 	for time.Now().Before(deadline) {
-		if resp, err := http.Get("http://" + env.gatewayAddr + "/page"); err == nil {
-			_ = resp.Body.Close()
-			if resp.StatusCode == http.StatusOK {
-				return env, nil
-			}
+		if code, err := get(http.DefaultClient, "http://"+env.gatewayAddr+"/page", signedIn()); err == nil && code == http.StatusOK {
+			return env, nil
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
@@ -271,21 +295,15 @@ func (e *environment) close() {
 func latencies(addr string, n int) []time.Duration {
 	client := &http.Client{Transport: &http.Transport{MaxIdleConnsPerHost: 1}}
 	defer client.CloseIdleConnections()
-	get := func() {
-		resp, err := client.Get("http://" + addr + "/page")
-		if err != nil {
-			return
-		}
-		_, _ = io.Copy(io.Discard, resp.Body)
-		_ = resp.Body.Close()
-	}
+	cookie := signedIn()
+	load := func() { _, _ = get(client, "http://"+addr+"/page", cookie) }
 	for range 200 { // warm the connection and the caches
-		get()
+		load()
 	}
 	times := make([]time.Duration, n)
 	for i := range times {
 		began := time.Now()
-		get()
+		load()
 		times[i] = time.Since(began)
 	}
 	slices.Sort(times)
@@ -299,7 +317,7 @@ func echoLatencies(addr string, n int) ([]time.Duration, error) {
 		return nil, err
 	}
 	defer conn.Close()
-	if _, err := io.WriteString(conn, wsecho.Handshake("code.example.com", "/ws")); err != nil {
+	if _, err := io.WriteString(conn, strings.TrimSuffix(wsecho.Handshake("code.example.com", "/ws"), "\r\n")+"Cookie: "+signedIn()+"\r\n\r\n"); err != nil {
 		return nil, err
 	}
 	reader := bufio.NewReader(conn)
@@ -339,6 +357,7 @@ func echoLatencies(addr string, n int) ([]time.Duration, error) {
 func requestsPerSecond(addr string, connections int, duration time.Duration) float64 {
 	client := &http.Client{Transport: &http.Transport{MaxIdleConnsPerHost: connections}}
 	defer client.CloseIdleConnections()
+	cookie := signedIn()
 	var done atomic.Int64
 	var workers sync.WaitGroup
 	deadline := time.Now().Add(duration)
@@ -348,13 +367,9 @@ func requestsPerSecond(addr string, connections int, duration time.Duration) flo
 		go func() {
 			defer workers.Done()
 			for time.Now().Before(deadline) {
-				resp, err := client.Get("http://" + addr + "/page")
-				if err != nil {
-					continue
+				if code, err := get(client, "http://"+addr+"/page", cookie); err == nil && code == http.StatusOK {
+					done.Add(1)
 				}
-				_, _ = io.Copy(io.Discard, resp.Body)
-				_ = resp.Body.Close()
-				done.Add(1)
 			}
 		}()
 	}

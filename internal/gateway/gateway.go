@@ -131,6 +131,7 @@ type Gateway struct {
 	transport *http.Transport // the connection pool to the VM
 	toCode    http.Handler
 	probes    *http.Client
+	editor    editorSession
 	pushes    *http.Client // to ntfy
 	login     *httpx.LoginLimiter
 	pairLimit *httpx.LoginLimiter // guesses at a pairing link

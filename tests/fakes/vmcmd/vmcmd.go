@@ -21,9 +21,13 @@ func Contracts() string {
 	return filepath.Join(filepath.Dir(file), "..", "..", "fixtures", "contracts")
 }
 
+// EditorPassword is code-server's password in the fake VM.
+const EditorPassword = "FAKE-editor-password"
+
 // Install makes s answer the gateway's commands: Rex's server answers, nothing keeps the VM
 // busy, a wake's sync has nothing to do, and maintenance is not due. ran, when not nil, is
-// told each command. A test replaces one with s.Program.
+// told each command. A test replaces one with s.Program. code-server's configuration has
+// EditorPassword.
 func Install(s *sshd.Server, ran func(string)) error {
 	idle, err := os.ReadFile(filepath.Join(Contracts(), "busy.idle.json"))
 	if err != nil {
@@ -48,6 +52,11 @@ func Install(s *sshd.Server, ran func(string)) error {
 	})
 	s.Program("rex", func(args []string, _ io.Reader, _, _ io.Writer) uint32 {
 		record("rex " + strings.Join(args, " "))
+		return 0
+	})
+	// The only file the gateway reads in the VM: how code-server wants to be logged in to.
+	s.Program("sed", func(_ []string, _ io.Reader, stdout, _ io.Writer) uint32 {
+		_, _ = fmt.Fprintf(stdout, "auth password\npassword %s\n", EditorPassword)
 		return 0
 	})
 	s.Program(".local/bin/devbox", func(args []string, _ io.Reader, stdout, stderr io.Writer) uint32 {

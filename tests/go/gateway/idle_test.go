@@ -155,7 +155,7 @@ func TestAFailedStopIsAHealthProblemForAnHour(t *testing.T) {
 	if health := h.health(); !reflect.DeepEqual(health.Problems, []string{problem}) {
 		t.Errorf("health: %+v", health)
 	}
-	if resp := h.get(codeHost, "/", page); resp.body != "<html>code-server</html>" {
+	if resp := h.get(codeHost, "/", page, h.in); resp.body != "<html>code-server</html>" {
 		t.Errorf("the devbox still serves: %s", resp.body)
 	}
 	h.clock.Advance(61 * time.Minute)
@@ -292,7 +292,7 @@ func TestAManualStartIsNoticedAndGetsAFullIdlePeriod(t *testing.T) {
 	h.clock.Advance(5 * time.Hour)
 	h.incus.SetInstance("devbox", "Running", false) // `incus start devbox` on the host
 	h.awake()
-	if resp := h.get(codeHost, "/headers"); resp.code != 200 {
+	if resp := h.get(codeHost, "/headers", h.in); resp.code != 200 {
 		t.Errorf("after a manual start: HTTP %d", resp.code)
 	}
 	never(t, "sleeping right after a manual start", h.asleep)

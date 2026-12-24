@@ -21,6 +21,7 @@ type bootData struct {
 	Host         string `json:"host"`
 	App          string `json:"app"` // always "code": the editor is the only app behind the gateway
 	NeedsAuth    bool   `json:"needsAuth"`
+	Awake        bool   `json:"awake,omitempty"`   // the VM is up: signing in opens the editor and wakes nothing
 	AskWake      bool   `json:"askWake,omitempty"` // logged in, but the page may be in the background: a button wakes the VM
 	Error        string `json:"error,omitempty"`
 	Next         string `json:"next,omitempty"` // after a failed sign-in: the page still to return to
@@ -110,6 +111,9 @@ const editorScriptBody = `(() => {
 // serveBoot answers a page load with the boot screen.
 func (g *Gateway) serveBoot(w http.ResponseWriter, r *http.Request, data bootData, code int) {
 	data.Host, data.App = httpx.RequestHost(r), "code"
+	if v := g.view.Load(); v.running && v.phase == PhaseIdle {
+		data.Awake = data.NeedsAuth
+	}
 	// encoding/json escapes <, > and &, so the data cannot end the script element.
 	injected, _ := json.Marshal(data) //nolint:errchkjson // strings and booleans
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")

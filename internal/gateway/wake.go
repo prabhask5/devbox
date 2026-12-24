@@ -288,6 +288,7 @@ func (g *Gateway) wakeSteps(ctx context.Context, w *wakeRun, note func(string), 
 		return err
 	}
 	note("code-server is up")
+	g.operations.Go(func() { g.signInEarly(ctx, s) })
 
 	_ = phase(StepSync, func() error {
 		if w.kind == WakeAttach {

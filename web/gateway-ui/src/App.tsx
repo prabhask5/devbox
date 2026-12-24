@@ -16,6 +16,8 @@ export interface Boot {
   /** The app the request was for; code-server is the only one. */
   app: "code";
   needsAuth: boolean;
+  /** The devbox was awake when the page was served, before the first status arrives. */
+  awake?: boolean;
   error?: string;
   /** After a failed sign-in: the page the form should still return to. */
   next?: string;
@@ -154,6 +156,11 @@ export function shownWake(
   return underWay || followed ? wake : undefined;
 }
 
+/** The devbox is awake, so that signing in opens the editor and wakes nothing. */
+function opens(boot: Boot, status: GatewayStatus | undefined): boolean {
+  return status ? status.vm === "running" && status.phase === "idle" : boot.awake === true;
+}
+
 function headline(
   boot: Boot,
   status: GatewayStatus | undefined,
@@ -168,11 +175,25 @@ function headline(
     };
   }
   const live = shownWake(boot, status, followed);
-  if ((boot.needsAuth || boot.askWake) && live && !live.done && live.error === undefined) {
+  if (boot.needsAuth && live && !live.done && live.error === undefined) {
+    return {
+      dot: "live",
+      title: `Waking: started from ${startedFrom(live.reason)} at ${clock(live.requestedAt)}`,
+      sub: "It asks for your wake password when it is ready.",
+    };
+  }
+  if (boot.askWake && live && !live.done && live.error === undefined) {
     return {
       dot: "live",
       title: `Waking: started from ${startedFrom(live.reason)} at ${clock(live.requestedAt)}`,
       sub: "It opens by itself when it is ready.",
+    };
+  }
+  if (boot.needsAuth && !live && opens(boot, status)) {
+    return {
+      dot: "",
+      title: "Devbox is awake",
+      sub: "Enter your wake password to open it. This device will be remembered.",
     };
   }
   if (boot.needsAuth && !live) {
@@ -246,7 +267,7 @@ function headline(
     return {
       dot: "ok",
       title: "Ready",
-      sub: "Opening VS Code…",
+      sub: boot.needsAuth ? "It asks for your wake password next." : "Opening VS Code…",
     };
   }
   const titles = {
@@ -513,7 +534,7 @@ export function App(props: AppProps) {
               required
             />
             <input type="hidden" name="next" value={next} />
-            <button type="submit">Wake</button>
+            <button type="submit">{opens(boot, status) ? "Open" : "Wake"}</button>
           </form>
           {boot.error && (
             <p class="err" role="alert">
