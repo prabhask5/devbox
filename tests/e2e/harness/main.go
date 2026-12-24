@@ -54,8 +54,10 @@ const (
 )
 
 func main() {
-	control := flag.String("control", "127.0.0.1:47100", "address of the control API (plain HTTP)")
-	code := flag.String("code", "127.0.0.1:47101", "HTTPS address that is the editor's host")
+	// Below 32768: above it Linux picks the ports of outgoing connections, and one that holds one of
+	// these, Playwright's own question whether the harness is ready included, would keep it from starting.
+	control := flag.String("control", "127.0.0.1:27100", "address of the control API (plain HTTP)")
+	code := flag.String("code", "127.0.0.1:27101", "HTTPS address that is the editor's host")
 	flag.Parse()
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
 	err := run(ctx, *control, *code)

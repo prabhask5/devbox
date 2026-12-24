@@ -47,7 +47,7 @@ A fake is only worth something if it answers like the real thing, so each is hel
 
 ## End to end (`e2e/`)
 
-Playwright starts `go run ./tests/e2e/harness`: a fake Incus, the real gateway behind a TLS front that plays Traefik, and a fake code-server and sshd, all in one process. The editor is `https://127.0.0.1:47101`, and a control API on `:47100` resets the stack and injects faults (`POST /reset`, `POST /set?…`, `GET /incus`); `e2e/stack.ts` wraps it.
+Playwright starts `go run ./tests/e2e/harness`: a fake Incus, the real gateway behind a TLS front that plays Traefik, and a fake code-server and sshd, all in one process. The editor is `https://127.0.0.1:27101`, and a control API on `:27100` resets the stack and injects faults (`POST /reset`, `POST /set?…`, `GET /incus`); `e2e/stack.ts` wraps it.
 
 Every scenario runs in two projects: WebKit with an iPhone profile, and desktop Chromium.
 

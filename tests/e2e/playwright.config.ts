@@ -40,7 +40,7 @@ export default defineConfig({
   webServer: {
     command: "go run ./tests/e2e/harness",
     cwd: "../..",
-    url: "http://127.0.0.1:47100/ready",
+    url: "http://127.0.0.1:27100/ready",
     reuseExistingServer: !ci,
     timeout: 180_000,
     stdout: "ignore",
