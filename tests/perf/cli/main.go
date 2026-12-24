@@ -110,7 +110,8 @@ func measure(out, binary string) error {
 	if err := fakeProc(proc); err != nil {
 		return err
 	}
-	busyEnv := append(slices.Clone(env), "DEVBOX_PROC="+proc, "HOME="+dir)
+	// The VM has no config of a server's: `busy` is one of the devbox's own commands.
+	busyEnv := append(slices.Clone(env), "DEVBOX_PROC="+proc, "HOME="+dir, "DEVBOX_CONFIG_DIR="+filepath.Join(dir, "none"))
 	busy, err := median(21, busyEnv, `"busy":true`, binary, "busy", "--json")
 	if err != nil {
 		return err
