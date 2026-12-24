@@ -154,7 +154,8 @@ step "code-server"
 command -v code-server >/dev/null || curl -fsSL https://code-server.dev/install.sh | sh >/dev/null
 as_user mkdir -p "$home/.config/code-server" "$home/.local/share/code-server/User"
 config=$home/.config/code-server/config.yaml
-# The password is made once and kept: the gateway is what guards the door, this is the lock behind it.
+# The password is made once and kept, and nobody is asked for it: the gateway guards the door and
+# logs in with it, and it holds off what else can reach the port.
 password=$(sed -n 's/^password: //p' "$config" 2>/dev/null || true)
 [ -n "$password" ] || password=$(head -c 24 /dev/urandom | base64 | tr -d '/+=')
 as_user tee "$config" >/dev/null <<CONFIG

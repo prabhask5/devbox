@@ -306,7 +306,7 @@ func TestAHundredPageLoadsStartTheVMOnce(t *testing.T) {
 	if got := kinds(h.incus.StateChanges()); !reflect.DeepEqual(got, []string{"start stateful=true"}) {
 		t.Errorf("100 page loads caused these state changes: %v", got)
 	}
-	if resp := h.get(codeHost, "/", page); resp.body != "<html>code-server</html>" {
+	if resp := h.get(codeHost, "/", page, h.in); resp.body != "<html>code-server</html>" {
 		t.Errorf("after the wake: %d %s", resp.code, resp.body)
 	}
 }

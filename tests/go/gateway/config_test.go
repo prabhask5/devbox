@@ -109,7 +109,7 @@ func TestInvalidConfigAtStartup(t *testing.T) {
 func TestConfigReloadKeepsConnectionsAndAppliesChanges(t *testing.T) {
 	h := start(t)
 	h.awake()
-	socket, code := h.dialWS(codeHost, "/ws")
+	socket, code := h.dialWS(codeHost, "/ws", "Cookie: "+h.cookie())
 	if code != 101 {
 		t.Fatal(code)
 	}

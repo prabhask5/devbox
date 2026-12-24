@@ -62,10 +62,10 @@ type fakeVM struct {
 	sshd *sshd.Server // a real SSH server; with Up off its port accepts and sends no banner
 
 	codeUp atomic.Bool
-	// codeLogin makes code-server ask for its own session, as the real one does: without the
-	// cookie codeSession, a page is redirected to its login, anything else gets 401, and its
-	// login page, static files and health are served to anybody.
-	codeLogin atomic.Bool
+	// codePassword is what code-server's login takes. Without the session it gives, a page is
+	// redirected to that login and anything else gets 401; its login page, static files and
+	// health are served to anybody. A new password ends the sessions of the one before.
+	codePassword atomic.Pointer[string]
 
 	mu          sync.Mutex
 	requests    []string // "METHOD host path" of every proxied request seen by a service
@@ -114,6 +114,7 @@ func (vm *fakeVM) seen(request string) int {
 func newFakeVM(t testing.TB, incus *incusfake.Server) *fakeVM {
 	vm := &fakeVM{t: t, incus: incus}
 	vm.codeUp.Store(true)
+	vm.setCodePassword(vmcmd.EditorPassword)
 
 	code := http.NewServeMux()
 	code.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { fmt.Fprint(w, `{"status":"alive"}`) })
@@ -172,10 +173,24 @@ func newFakeVM(t testing.TB, incus *incusfake.Server) *fakeVM {
 	})
 	code.HandleFunc("/__devbox/health", func(w http.ResponseWriter, _ *http.Request) { fmt.Fprint(w, "the upstream must never see this") })
 	vm.codeHandler = code
+	code.HandleFunc("POST /login", func(w http.ResponseWriter, r *http.Request) {
+		if r.PostFormValue("password") != *vm.codePassword.Load() {
+			fmt.Fprint(w, "<html>code-server's login: Incorrect password</html>")
+			return
+		}
+		w.Header().Set("Set-Cookie", "code-server-session="+codeSession(r.PostFormValue("password"))+"; Path=/; HttpOnly; SameSite=Lax")
+		w.Header().Set("Location", "./")
+		w.WriteHeader(http.StatusFound)
+	})
+	// An app of the user's behind the editor's port forwarding, with a login of its own.
+	code.HandleFunc("GET /proxy/3000/", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Location", "/proxy/3000/login")
+		w.WriteHeader(http.StatusFound)
+	})
 	code.HandleFunc("GET /login", func(w http.ResponseWriter, _ *http.Request) { fmt.Fprint(w, "<html>code-server's login</html>") })
 	loggedIn := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if vm.codeLogin.Load() && !publicOfCodeServer(r.URL.Path) {
-			if c, err := r.Cookie("code-server-session"); err != nil || c.Value != codeSession {
+		if !publicOfCodeServer(r.URL.Path) {
+			if c, err := r.Cookie("code-server-session"); err != nil || c.Value != codeSession(*vm.codePassword.Load()) {
 				if r.Method == http.MethodGet && r.Header.Get("Upgrade") == "" {
 					http.Redirect(w, r, "./login?to="+url.QueryEscape(r.URL.Path), http.StatusFound)
 					return
@@ -197,6 +212,9 @@ func newFakeVM(t testing.TB, incus *incusfake.Server) *fakeVM {
 	})
 	return vm
 }
+
+// setCodePassword gives code-server another password, as a VM made again does.
+func (vm *fakeVM) setCodePassword(password string) { vm.codePassword.Store(&password) }
 
 // standIns installs what the gateway runs in the VM (tests/fakes/vmcmd).
 func (vm *fakeVM) standIns(t testing.TB) {
@@ -270,7 +288,6 @@ type setup struct {
 	history    string // content of history.json before the gateway starts
 	unsigned   string // keys-unsigned.json, as an earlier run of the gateway left it
 	codeDown   bool   // code-server does not answer until the test says so
-	codeLogin  bool   // code-server asks for its own session (fakeVM.codeLogin)
 	ntfy       string // content of ntfy.toml; "" for none
 	vmDevbox   string // vm.devbox of gateway.toml; "" for none
 	resolve    func(context.Context, string) ([]string, error)
@@ -307,7 +324,6 @@ func stoppedVM(stateful bool) option {
 	return func(s *setup) { s.vmStatus, s.stateful = "Stopped", stateful }
 }
 func withConfig(toml string) option  { return func(s *setup) { s.config += toml + "\n" } }
-func withCodeServerLogin() option    { return func(s *setup) { s.codeLogin = true } }
 func withCodeDown() option           { return func(s *setup) { s.codeDown = true } }
 func withFakeClock() option          { return func(s *setup) { s.fakeClock = true } }
 func unconfigured() option           { return func(s *setup) { s.configured = false } }
@@ -425,7 +441,6 @@ func start(t testing.TB, options ...option) *harness {
 	h.incus.SetInstance("devbox", s.vmStatus, s.stateful)
 	h.vm = newFakeVM(t, h.incus)
 	h.vm.codeUp.Store(!s.codeDown)
-	h.vm.codeLogin.Store(s.codeLogin)
 	h.vmDevbox = s.vmDevbox
 	h.sshFrom = s.sshFrom
 	h.resolve = s.resolve
@@ -623,6 +638,13 @@ func cookie(value string) requestOption {
 func header(name, value string) requestOption {
 	return func(r *http.Request) { r.Header.Set(name, value) }
 }
+
+// in signs a request in to the gateway, as a browser that gave the wake password.
+func (h *harness) in(r *http.Request) { r.Header.Add("Cookie", h.cookie()) }
+
+// cookie is a wake cookie that holds for a day, by the gateway's clock.
+func (h *harness) cookie() string { return signedCookie(h.t, h.now().Add(24*time.Hour)) }
+
 func jsonBody(r *http.Request) { r.Header.Set("Content-Type", "application/json") }
 
 var client = &http.Client{
@@ -835,8 +857,8 @@ func (h *harness) now() time.Time {
 	return time.Now()
 }
 
-// codeSession is code-server's own session cookie in the fake, once logged in to it.
-const codeSession = "FAKE-code-server-session"
+// codeSession is code-server's own session cookie in the fake, once logged in with password.
+func codeSession(password string) string { return "FAKE-session-of-" + password }
 
 // publicOfCodeServer is what code-server serves to anybody.
 func publicOfCodeServer(path string) bool {

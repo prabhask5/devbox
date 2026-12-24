@@ -15,14 +15,14 @@ import (
 func TestProxiesToTheEditor(t *testing.T) {
 	h := start(t)
 	h.awake()
-	if resp := h.get(codeHost, "/", page); resp.code != 200 || resp.body != "<html>code-server</html>" {
+	if resp := h.get(codeHost, "/", page, h.in); resp.code != 200 || resp.body != "<html>code-server</html>" {
 		t.Errorf("code host: %d %s", resp.code, resp.body)
 	}
 	// The editor is the only app behind the gateway: any host reaches it.
-	if resp := h.get("anything.example.com", "/", page); resp.body != "<html>code-server</html>" {
+	if resp := h.get("anything.example.com", "/", page, h.in); resp.body != "<html>code-server</html>" {
 		t.Errorf("unknown host: %s", resp.body)
 	}
-	if resp := h.do("POST", codeHost, "/upload", strings.Repeat("x", 100000)); resp.body != "received 100000" {
+	if resp := h.do("POST", codeHost, "/upload", strings.Repeat("x", 100000), h.in); resp.body != "received 100000" {
 		t.Errorf("request body: %s", resp.body)
 	}
 }
@@ -47,13 +47,13 @@ func TestForwardedHeaders(t *testing.T) {
 	h := start(t)
 	h.awake()
 	var seen map[string][]string
-	h.get(codeHost, "/headers", header("X-Custom", "kept")).json(t, &seen)
+	h.get(codeHost, "/headers", h.in, header("X-Custom", "kept")).json(t, &seen)
 	if seen["Host"][0] != codeHost || seen["X-Forwarded-Host"][0] != codeHost || seen["X-Forwarded-Proto"][0] != "https" ||
 		seen["X-Forwarded-For"][0] != "127.0.0.1" || seen["X-Custom"][0] != "kept" {
 		t.Errorf("direct request: %v", seen)
 	}
 	// Behind Traefik: what it reported is kept, and this hop is added to the chain.
-	h.get("devbox-gateway:8080", "/headers", header("X-Forwarded-Host", codeHost), header("X-Forwarded-Proto", "http"),
+	h.get("devbox-gateway:8080", "/headers", h.in, header("X-Forwarded-Host", codeHost), header("X-Forwarded-Proto", "http"),
 		header("X-Forwarded-For", "203.0.113.9, 198.51.100.2")).json(t, &seen)
 	if seen["X-Forwarded-Host"][0] != codeHost || seen["X-Forwarded-Proto"][0] != "http" || seen["X-Forwarded-For"][0] != "203.0.113.9, 198.51.100.2, 127.0.0.1" {
 		t.Errorf("behind a proxy: %v", seen)
@@ -63,7 +63,7 @@ func TestForwardedHeaders(t *testing.T) {
 func TestDuplicateResponseHeadersAndStatusSurvive(t *testing.T) {
 	h := start(t)
 	h.awake()
-	resp := h.get(codeHost, "/cookies")
+	resp := h.get(codeHost, "/cookies", h.in)
 	if resp.code != http.StatusTeapot || !reflect.DeepEqual(resp.header.Values("Set-Cookie"), []string{"a=1; Path=/", "b=2; Path=/"}) ||
 		!reflect.DeepEqual(resp.header.Values("X-Custom"), []string{"one", "two"}) {
 		t.Errorf("HTTP %d, headers %v", resp.code, resp.header)
@@ -75,6 +75,7 @@ func TestEventStreamsAreNotBuffered(t *testing.T) {
 	h.awake()
 	req, _ := http.NewRequest("GET", h.base+"/stream", nil)
 	req.Host = codeHost
+	h.in(req)
 	resp, err := client.Do(req)
 	if err != nil {
 		t.Fatal(err)
@@ -100,7 +101,7 @@ func TestEventStreamsAreNotBuffered(t *testing.T) {
 func TestWebSocketEcho(t *testing.T) {
 	h := start(t)
 	h.awake()
-	socket, code := h.dialWS(codeHost, "/ws")
+	socket, code := h.dialWS(codeHost, "/ws", "Cookie: "+h.cookie())
 	if code != http.StatusSwitchingProtocols {
 		t.Fatalf("upgrade: HTTP %d", code)
 	}
@@ -116,19 +117,19 @@ func TestUpstreamDown(t *testing.T) {
 	h := start(t)
 	h.awake()
 	h.vm.codeUp.Store(false)
-	resp := h.get(codeHost, "/", page)
+	resp := h.get(codeHost, "/", page, h.in)
 	if boot := resp.boot(t); resp.code != http.StatusBadGateway || boot["upstreamDown"] != true || boot["app"] != "code" {
 		t.Errorf("page: HTTP %d %v", resp.code, boot)
 	}
-	if resp := h.get(codeHost, "/headers"); resp.code != http.StatusBadGateway || resp.body != "{\"error\":\"devbox upstream not responding\"}\n" {
+	if resp := h.get(codeHost, "/headers", h.in); resp.code != http.StatusBadGateway || resp.body != "{\"error\":\"devbox upstream not responding\"}\n" {
 		t.Errorf("request: HTTP %d %q", resp.code, resp.body)
 	}
-	if _, code := h.dialWS(codeHost, "/ws"); code != http.StatusBadGateway {
+	if _, code := h.dialWS(codeHost, "/ws", "Cookie: "+h.cookie()); code != http.StatusBadGateway {
 		t.Errorf("websocket: HTTP %d", code)
 	}
 	// The editor is back as soon as it answers.
 	h.vm.codeUp.Store(true)
-	if resp := h.get(codeHost, "/", page); resp.body != "<html>code-server</html>" {
+	if resp := h.get(codeHost, "/", page, h.in); resp.body != "<html>code-server</html>" {
 		t.Errorf("after code-server came back: %d %s", resp.code, resp.body)
 	}
 }
@@ -186,10 +187,10 @@ func TestDuringAWakePagesWaitButAssetsFlow(t *testing.T) {
 	wakeID := w.ID
 
 	// Requests and WebSockets reach code-server; pages still show the boot screen.
-	if resp := h.get(codeHost, "/headers"); resp.code != 200 {
+	if resp := h.get(codeHost, "/headers", h.in); resp.code != 200 {
 		t.Errorf("asset during the wake: HTTP %d", resp.code)
 	}
-	if socket, code := h.dialWS(codeHost, "/ws"); code != http.StatusSwitchingProtocols {
+	if socket, code := h.dialWS(codeHost, "/ws", "Cookie: "+h.cookie()); code != http.StatusSwitchingProtocols {
 		t.Errorf("websocket during the wake: HTTP %d", code)
 	} else {
 		socket.echo(t, "hello")
@@ -204,16 +205,16 @@ func TestDuringAWakePagesWaitButAssetsFlow(t *testing.T) {
 	if resp.code != 200 || skip != "devbox_skip="+wakeID || !strings.Contains(resp.header.Get("Set-Cookie"), "Max-Age=3600") {
 		t.Errorf("skip: HTTP %d %v", resp.code, resp.header)
 	}
-	if resp := h.get(codeHost, "/", page, cookie(skip)); resp.body != "<html>code-server</html>" {
+	if resp := h.get(codeHost, "/", page, h.in, cookie(skip)); resp.body != "<html>code-server</html>" {
 		t.Errorf("page with the skip cookie: %s", resp.body)
 	}
-	if resp := h.get(codeHost, "/", page, cookie("devbox_skip=another-wake")); !strings.Contains(resp.body, "devbox-boot") {
+	if resp := h.get(codeHost, "/", page, h.in, cookie("devbox_skip=another-wake")); !strings.Contains(resp.body, "devbox-boot") {
 		t.Errorf("a skip cookie from another wake must not skip: %s", resp.body)
 	}
 
 	release()
 	h.wakeDone()
-	if resp := h.get(codeHost, "/", page); resp.body != "<html>code-server</html>" {
+	if resp := h.get(codeHost, "/", page, h.in); resp.body != "<html>code-server</html>" {
 		t.Errorf("page after the wake: %s", resp.body)
 	}
 }
@@ -225,7 +226,7 @@ func TestBeforeCodeServerIsUpDuringAWakeRequestsGet503(t *testing.T) {
 		w := h.status().Wake
 		return w != nil && w.Current != nil && *w.Current == gateway.StepCode
 	})
-	resp := h.get(codeHost, "/headers")
+	resp := h.get(codeHost, "/headers", h.in)
 	var status gateway.Status
 	resp.json(t, &status)
 	if resp.code != http.StatusServiceUnavailable || status.Phase != gateway.PhaseWaking || status.Wake == nil {
@@ -235,7 +236,7 @@ func TestBeforeCodeServerIsUpDuringAWakeRequestsGet503(t *testing.T) {
 	if wake := h.wakeDone(); !wake.Done {
 		t.Errorf("wake: %+v", wake)
 	}
-	if resp := h.get(codeHost, "/headers"); resp.code != 200 {
+	if resp := h.get(codeHost, "/headers", h.in); resp.code != 200 {
 		t.Errorf("after the wake: HTTP %d", resp.code)
 	}
 }
@@ -260,6 +261,7 @@ func TestOpenStreamsEndWhenTheVMIsPutToSleep(t *testing.T) {
 	h.awake()
 	req, _ := http.NewRequest("GET", h.base+"/forever", nil)
 	req.Host = codeHost
+	h.in(req)
 	resp, err := client.Do(req)
 	if err != nil {
 		t.Fatal(err)

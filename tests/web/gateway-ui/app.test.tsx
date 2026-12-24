@@ -385,7 +385,7 @@ test("without the cookie, a wake started elsewhere shows live, without the form"
   expect(screen.getByRole("heading").textContent).toBe(
     "Waking: started from Rex or SSH at 04:53 EDT",
   );
-  expect(text(".sub")).toEqual(["It opens by itself when it is ready."]);
+  expect(text(".sub")).toEqual(["It asks for your wake password when it is ready."]);
   expect(screen.getByRole("progressbar")).not.toBeNull();
   // Rex and code-server are expected in under half a second here: part of the VM's row.
   expect(text("li .lbl").length).toBe(2);
@@ -394,16 +394,22 @@ test("without the cookie, a wake started elsewhere shows live, without the form"
   expect(then).toBe("none");
 });
 
-test("without the cookie, the wake it followed opens the editor when it is done", () => {
+test("without the cookie, the wake it followed ends at the form of an awake devbox", () => {
   const done = (status: GatewayStatus) => ended(status, "running");
   const { then } = asOther({ needsAuth: true }, done, true);
   expect(screen.getByRole("heading").textContent).toBe("Ready");
+  expect(text(".sub")).toEqual(["It asks for your wake password next."]);
   expect(then).toBe("open");
   cleanup();
-  // A wake that ended before the page was there is not followed: the form, and it stays.
+  // Loaded again, or loaded after the wake: the form, and it stays. The devbox is awake, so
+  // signing in opens the editor and wakes nothing.
   const before = asOther({ needsAuth: true }, done, false);
-  expect(screen.getByRole("heading").textContent).toBe("Devbox is asleep");
+  expect(screen.getByRole("heading").textContent).toBe("Devbox is awake");
+  expect(text(".sub")).toEqual([
+    "Enter your wake password to open it. This device will be remembered.",
+  ]);
   expect(document.querySelector("form")).not.toBeNull();
+  expect(screen.getByRole("button").textContent).toBe("Open");
   expect(before.then).toBe("none");
 });
 

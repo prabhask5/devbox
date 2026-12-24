@@ -339,13 +339,13 @@ func TestStateSurvivesARestart(t *testing.T) {
 func TestGracefulShutdown(t *testing.T) {
 	h := start(t)
 	h.awake()
-	socket, code := h.dialWS(codeHost, "/ws")
+	socket, code := h.dialWS(codeHost, "/ws", "Cookie: "+h.cookie())
 	if code != 101 {
 		t.Fatal(code)
 	}
 	socket.echo(t, "before")
 	slow := make(chan response, 1)
-	go func() { slow <- h.get(codeHost, "/slow") }()
+	go func() { slow <- h.get(codeHost, "/slow", h.in) }()
 	eventually(t, "the slow request to reach the upstream", func() bool { return h.vm.seen("GET code /slow") == 1 })
 
 	stopped := make(chan struct{})

@@ -20,6 +20,13 @@ async function signIn(page: Page, password: string) {
   await page.getByRole("button", { name: "Wake" }).click();
 }
 
+/** Signs in on the page of a devbox that is awake, which opens the editor. */
+async function signInAwake(page: Page) {
+  await page.getByLabel("Wake password").fill(WAKE_PASSWORD);
+  await page.getByRole("button", { name: "Open" }).click();
+  await expect(page.getByRole("heading")).toHaveText("code-server");
+}
+
 // Scenario 1: asleep → visit the editor → password → phases → the page.
 test("an asleep devbox wakes on sign-in and opens the page that was asked for", async ({
   page,
@@ -103,8 +110,9 @@ test("the sign-in form works from the keyboard alone", async ({ page }) => {
   await expect(live.getByRole("heading")).toBeVisible(); // state changes are announced
 });
 
-// A wake started anywhere shows on a page without the cookie, live, and opens the editor.
-test("a page without the cookie follows a wake started over SSH into the editor", async ({
+// A wake started anywhere shows on a page without the cookie, live; the wake password then opens
+// the editor, and code-server's own login is never seen.
+test("a page without the cookie follows a wake started over SSH and then asks to sign in", async ({
   page,
   request,
 }) => {
@@ -120,44 +128,15 @@ test("a page without the cookie follows a wake started over SSH into the editor"
   );
   await expect(page.getByLabel("Wake password")).toHaveCount(0);
   await expect(page.getByRole("progressbar")).toBeVisible();
-  await expect(page.getByRole("heading")).toHaveText("code-server", {
+  await expect(page.getByRole("heading")).toHaveText("Devbox is awake", {
     timeout: 20_000,
   });
-  await expect(page.locator("#url")).toHaveText("/workspace");
-});
-
-// Without the wake password, logged in to code-server only: typing in the editor is someone using
-// the devbox, and the countdown restarts.
-test("someone who followed a wake into the editor and logged in to code-server alone keeps it awake by typing", async ({
-  page,
-  request,
-}) => {
-  await set(request, { codeLogin: "on" });
-  await page.goto(`${CODE}/workspace`);
-  await sshWake(request);
-  await expect(page.getByRole("heading")).toHaveText("code-server's login", {
-    timeout: 20_000,
-  });
-  await page.getByLabel("Password").fill("FAKE-code-server-password");
-  await page.getByRole("button", { name: "Submit" }).click();
-  await expect(page.getByRole("heading")).toHaveText("code-server");
+  await signInAwake(page);
   await expect(page.locator("#url")).toHaveText("/workspace");
   await expect(page.locator("#socket")).toHaveText("open");
-
-  const before = (await ownerStatus(request)).idle?.lastActivity?.at ?? 0;
-  await page.getByLabel("Editor").fill("x".repeat(5000));
-  await expect
-    .poll(async () => (await ownerStatus(request)).idle?.lastActivity, {
-      timeout: 10_000,
-    })
-    .toMatchObject({
-      kind: "editor",
-      detail: expect.stringMatching(/ bytes in a minute$/),
-    });
-  expect((await ownerStatus(request)).idle?.lastActivity?.at).toBeGreaterThan(before);
 });
 
-test("a page loaded while the devbox is awake opens the editor without the form", async ({
+test("a page loaded while the devbox is awake asks for the wake password once", async ({
   page,
   request,
 }) => {
@@ -167,8 +146,11 @@ test("a page loaded while the devbox is awake opens the editor without the form"
     .toBe("awake");
   await expect.poll(async () => (await gatewayStatus(request)).phase).toBe("idle");
   await page.goto(`${CODE}/workspace`);
+  await expect(page.getByRole("heading")).toHaveText("Devbox is awake");
+  await signInAwake(page);
+  await expect(page.locator("#url")).toHaveText("/workspace");
+  await page.reload();
   await expect(page.getByRole("heading")).toHaveText("code-server");
-  await expect(page.getByLabel("Wake password")).toHaveCount(0);
 });
 
 // The awake page, loaded again and again after code-server's service worker is registered, is

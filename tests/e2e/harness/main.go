@@ -72,20 +72,15 @@ type vm struct {
 
 	mu     sync.Mutex
 	codeUp bool
-	// codeLogin makes code-server ask for its own session, as the real one does: a page without
-	// it is sent to its login, anything else gets 401.
-	codeLogin bool
 }
 
 // codeSession is code-server's session cookie in the fake.
 const codeSession = "FAKE-code-server-session"
 
-// loggedIn reports whether code-server lets r in: always, unless it asks for its login.
-func (v *vm) loggedIn(r *http.Request) bool {
-	v.mu.Lock()
-	asks := v.codeLogin
-	v.mu.Unlock()
-	if !asks || r.URL.Path == "/login" || r.URL.Path == "/healthz" || strings.HasPrefix(r.URL.Path, "/_static/") {
+// loggedIn reports whether code-server lets r in. As the real one does, it sends a page without
+// its session to its login and answers anything else with 401.
+func loggedIn(r *http.Request) bool {
+	if r.URL.Path == "/login" || r.URL.Path == "/healthz" || strings.HasPrefix(r.URL.Path, "/_static/") {
 		return true
 	}
 	c, err := r.Cookie("code-server-session")
@@ -124,13 +119,17 @@ func (v *vm) codeServer() http.Handler {
 		_, _ = io.WriteString(w, `<!doctype html><title>code-server</title><h1>code-server</h1><p id="worker">registering</p>`+
 			`<script>navigator.serviceWorker.register("/_static/out/browser/serviceWorker.js", {scope: "/"}).then(() => navigator.serviceWorker.ready).then(() => { document.getElementById("worker").textContent = "ready"; })</script>`)
 	})
-	// code-server's own login, when it asks for one: any password lets in.
+	// code-server's own login, when it asks for one: the gateway knows the password.
 	mux.HandleFunc("GET /login", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		fmt.Fprintf(w, `<!doctype html><title>code-server</title><h1>code-server's login</h1><form method="post"><input type="hidden" name="to" value="%s"><label>Password <input name="password" type="password"></label><button>Submit</button></form>`,
 			strings.ReplaceAll(r.URL.Query().Get("to"), `"`, ""))
 	})
 	mux.HandleFunc("POST /login", func(w http.ResponseWriter, r *http.Request) {
+		if r.PostFormValue("password") != vmcmd.EditorPassword {
+			_, _ = io.WriteString(w, "Incorrect password")
+			return
+		}
 		http.SetCookie(w, &http.Cookie{Name: "code-server-session", Value: codeSession, Path: "/", HttpOnly: true, Secure: true})
 		to := r.FormValue("to")
 		if !strings.HasPrefix(to, "/") || strings.HasPrefix(to, "//") {
@@ -154,7 +153,7 @@ func (v *vm) codeServer() http.Handler {
 			refuse(w)
 			return
 		}
-		if !v.loggedIn(r) {
+		if !loggedIn(r) {
 			if r.Method == http.MethodGet && r.Header.Get("Upgrade") == "" {
 				http.Redirect(w, r, "/login?to="+url.QueryEscape(r.URL.RequestURI()), http.StatusFound)
 				return
@@ -356,7 +355,6 @@ func run(ctx context.Context, controlAddr, codeAddr string) error {
 		incus.ForgetRequests()
 		machine.mu.Lock()
 		machine.codeUp = true
-		machine.codeLogin = false
 		machine.mu.Unlock()
 		var err error
 		stopGateway, err = startGateway()
@@ -397,9 +395,6 @@ func run(ctx context.Context, controlAddr, codeAddr string) error {
 		machine.mu.Lock()
 		if value := query.Get("code"); value != "" {
 			machine.codeUp = value == "up"
-		}
-		if value := query.Get("codeLogin"); value != "" {
-			machine.codeLogin = value == "on"
 		}
 		machine.mu.Unlock()
 		switch query.Get("incus") {

@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"log/slog"
 	"net"
@@ -14,8 +15,9 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"time"
+
+	"github.com/prabhask5/devbox/internal/httpx"
 )
 
 // newForwarder returns a reverse proxy to one of the VM's services. The target is read from
@@ -44,17 +46,28 @@ func (g *Gateway) newForwarder(transport http.RoundTripper, target func(*setting
 				peer = strings.Join(prior, ", ") + ", " + peer
 			}
 			header.Set("X-Forwarded-For", peer)
+			// code-server's session is the gateway's, whatever the browser sends of one.
+			if session, ours := pr.In.Context().Value(sessionKey{}).(string); ours {
+				if cookies := withSession(header.Values("Cookie"), session); cookies != "" {
+					header.Set("Cookie", cookies)
+				} else {
+					header.Del("Cookie")
+				}
+			}
 			// A page is asked for unencoded, so that the gateway can add its script to it.
 			if isPage(pr.In) {
 				header.Del("Accept-Encoding")
 			}
 		},
-		ModifyResponse: addEditorScript,
-		Transport:      transport,
-		FlushInterval:  -1, // event streams reach the client as they are written
-		BufferPool:     copyBuffers{},
-		ErrorLog:       slog.NewLogLogger(slog.DiscardHandler, 0),
-		ErrorHandler:   g.upstreamFailed,
+		ModifyResponse: func(resp *http.Response) error {
+			g.checkSession(resp)
+			return addEditorScript(resp)
+		},
+		Transport:     transport,
+		FlushInterval: -1, // event streams reach the client as they are written
+		BufferPool:    copyBuffers{},
+		ErrorLog:      slog.NewLogLogger(slog.DiscardHandler, 0),
+		ErrorHandler:  g.upstreamFailed,
 	}
 }
 
@@ -200,33 +213,45 @@ func (g *Gateway) serveHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Only someone logged in uses the devbox, to the gateway (the wake cookie) or to code-server
-	// (it answered as it does only to its own session): an internet scanner, a crawler or a link
-	// preview of the address is not activity. Without the cookie, it is known once code-server
-	// has answered.
-	if countsAsActivity(r) {
-		what := "editor: " + r.Method + " " + pathShown(r.URL.Path)
-		switch {
-		case authed && r.Header.Get("Upgrade") != "":
-			// A tab opening its socket again (after a wake, a lost network) is not someone at
-			// work: what is typed over it is, counted by its frames.
-		case authed:
-			g.markActivity(ActivityEditor, what)
-			if r.ContentLength != 0 {
-				r.Body = &countedBody{ReadCloser: r.Body, g: g}
-			}
-		case !publicOfCodeServer(r.URL.Path) && r.Header.Get("Upgrade") == "":
-			answer := &codeAnswer{ResponseWriter: w, g: g, what: what}
-			if r.ContentLength != 0 {
-				r.Body = &countedBody{ReadCloser: r.Body, g: g, answer: answer}
-			}
-			w = answer
+	// The wake password is the editor's one lock: past it, the gateway logs in to code-server.
+	if !authed && !openToAnyone(r) {
+		if isPage(r) {
+			g.serveBoot(w, r, bootData{NeedsAuth: true}, http.StatusOK)
+			return
+		}
+		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "login required"})
+		return
+	}
+	if authed {
+		if r.URL.Path == "/logout" {
+			// The editor's "Sign out": out of the gateway, which is what let them in.
+			httpx.SetCookie(w, wakeCookie, "", -time.Second)
+			http.Redirect(w, r, "/", http.StatusFound)
+			return
+		}
+		session, err := g.signIn(r.Context(), s)
+		if errors.Is(err, errEditorDown) {
+			g.upstreamFailed(w, r, err)
+			return
+		}
+		if err == nil {
+			r = r.WithContext(context.WithValue(r.Context(), sessionKey{}, session))
+		}
+	}
+
+	// Only someone signed in uses the devbox: an internet scanner, a crawler or a link preview of
+	// the address is not activity.
+	counts := authed && countsAsActivity(r)
+	if counts && r.Header.Get("Upgrade") == "" {
+		// A tab opening its socket again (after a wake, a lost network) is not someone at work: what
+		// is typed over it is, counted by its frames.
+		g.markActivity(ActivityEditor, "editor: "+r.Method+" "+pathShown(r.URL.Path))
+		if r.ContentLength != 0 {
+			r.Body = &countedBody{ReadCloser: r.Body, g: g}
 		}
 	}
 	if r.Header.Get("Upgrade") != "" {
-		// The reverse proxy takes the connection over only when code-server answered 101, which
-		// it does only to someone logged in to it, or with the wake cookie.
-		w = &upgradeWriter{ResponseWriter: w, g: g, websocket: strings.EqualFold(r.Header.Get("Upgrade"), "websocket"), counts: countsAsActivity(r), authed: authed, what: "editor: WebSocket " + pathShown(r.URL.Path)}
+		w = &upgradeWriter{ResponseWriter: w, g: g, websocket: strings.EqualFold(r.Header.Get("Upgrade"), "websocket"), counts: counts}
 	}
 	ctx, cancel := context.WithCancel(r.Context())
 	g.connMu.Lock()
@@ -272,91 +297,16 @@ func writeJSON(w http.ResponseWriter, code int, value any) {
 	_ = json.NewEncoder(w).Encode(value)
 }
 
-// countedBody counts the bytes of a request body as client activity. With an answer still to
-// come from code-server, they are kept until it says whether its sender was logged in.
+// countedBody counts the bytes of a request body as client activity.
 type countedBody struct {
 	io.ReadCloser
-	g      *Gateway
-	answer *codeAnswer
+	g *Gateway
 }
 
 func (b *countedBody) Read(p []byte) (int, error) {
 	n, err := b.ReadCloser.Read(p)
-	if b.answer != nil && !b.answer.accepted.Load() {
-		b.answer.pending.Add(int64(n))
-		if b.answer.accepted.Load() { // accepted meanwhile: these bytes count too
-			b.g.minuteBytes.Add(b.answer.pending.Swap(0))
-		}
-		return n, err
-	}
 	b.g.minuteBytes.Add(int64(n))
 	return n, err
-}
-
-// publicOfCodeServer reports whether code-server serves path to anybody, logged in or not: its
-// login and logout, its static files and manifest, its health. An answer there says nothing of
-// who asked.
-func publicOfCodeServer(path string) bool {
-	switch path {
-	case "/login", "/logout", "/healthz", "/manifest.json", "/robots.txt", "/favicon.ico":
-		return true
-	}
-	return strings.HasPrefix(path, "/_static/") || strings.HasPrefix(path, "/login/")
-}
-
-// codeAnswer watches code-server's answer to a request without the wake cookie: one it answers
-// as to its own session (not a redirect to its login page, not 401, not an error) is the user's
-// use of the editor.
-type codeAnswer struct {
-	http.ResponseWriter
-	g        *Gateway
-	what     string
-	answered bool
-	accepted atomic.Bool
-	pending  atomic.Int64 // body bytes read before the answer
-}
-
-// Unwrap lets http.ResponseController reach the real writer.
-func (a *codeAnswer) Unwrap() http.ResponseWriter { return a.ResponseWriter }
-
-// WriteHeader implements [http.ResponseWriter].
-func (a *codeAnswer) WriteHeader(code int) {
-	a.see(code)
-	a.ResponseWriter.WriteHeader(code)
-}
-
-func (a *codeAnswer) Write(p []byte) (int, error) {
-	a.see(http.StatusOK)
-	return a.ResponseWriter.Write(p)
-}
-
-func (a *codeAnswer) see(code int) {
-	if a.answered {
-		return
-	}
-	a.answered = true
-	if !codeServersOwn(code, a.Header().Get("Location")) {
-		return
-	}
-	a.accepted.Store(true)
-	a.g.markActivity(ActivityEditor, a.what)
-	a.g.minuteBytes.Add(a.pending.Swap(0))
-}
-
-// codeServersOwn reports whether code-server answered as it does to someone logged in to it:
-// not with its login page (a redirect there, or 401) and not with an error.
-func codeServersOwn(code int, location string) bool {
-	switch {
-	case code == http.StatusUnauthorized, code >= 400:
-		return false
-	case code >= 300 && code < 400:
-		target := location
-		if i := strings.IndexAny(target, "?#"); i >= 0 {
-			target = target[:i]
-		}
-		return !strings.HasSuffix(target, "/login") && target != "login" && !strings.HasSuffix(target, "/login/")
-	}
-	return true
 }
 
 // upgradeWriter hands the reverse proxy a tracked connection when it takes over the client
@@ -365,9 +315,7 @@ type upgradeWriter struct {
 	http.ResponseWriter
 	g         *Gateway
 	websocket bool
-	counts    bool // its bytes count as activity once code-server answered 101
-	authed    bool // the wake cookie: marked when the request came
-	what      string
+	counts    bool // its bytes count as activity
 }
 
 // Unwrap lets http.ResponseController reach the real writer for everything but Hijack.

@@ -6,10 +6,10 @@ devbox puts a machine with your code, your credentials and your agents on the in
 
 | Surface | Reachable from | Protected by |
 |---|---|---|
-| Gateway, HTTP (`code.<domain>`) | the internet, through your Traefik; the listener itself only from Traefik's network | Health, status and the event stream are open and hold no secrets. Waking needs the wake password. Everything passed on to the devbox needs code-server's own password |
+| Gateway, HTTP (`code.<domain>`) | the internet, through your Traefik; the listener itself only from Traefik's network | Health, status and the event stream are open and hold no secrets. Waking the devbox, and everything passed on to it, needs the wake password. Without it only the static files of code-server's release and what browsers fetch without cookies (manifest, icon, health) are served, by a plain read |
 | Gateway, SSH (port 2222 on the server) | the internet, through your router's forward | SSH public-key authentication against `/etc/devbox/authorized_keys`, with deadlines, rate limits and bans before it; only an authenticated connection wakes or reaches the devbox ([ssh.md](ssh.md)) |
 | The server's own sshd, through the gateway, only with `devbox up --host-shell` | the gateway's SSH server, for the user name `host` | SSH public-key authentication against `/etc/devbox/host_authorized_keys`, a list apart from the devbox's, with the same limits before it; then the gateway's own key, which your account on the server accepts from the server itself only, without forwarding ([below](#the-servers-own-shell)) |
-| The devbox: code-server, sshd | the gateway only; the server firewall allows nothing else in | code-server's password; for sshd, the gateway's key, accepted only from the server's bridge address |
+| The devbox: code-server, sshd | the gateway only; the server firewall allows nothing else in | code-server's own password, which the gateway logs in with and nobody is asked for; for sshd, the gateway's key, accepted only from the server's bridge address |
 | The devbox: the metrics agent (port 45876), only with `devbox up --metrics-key` | whatever on the server can reach the devbox's address; devbox opens nothing for it | Beszel's agent is an SSH server that lets in one key, the hub's, whose public half you gave; to anybody else it says its version and nothing more. Its user is in the `docker` group, and so as good as root **in the devbox**, as your own user is; the program, its unit and the key are root's files, which that user cannot change |
 | Incus socket | the gateway | It is as good as root on the server, so the gateway's Incus client refuses every call but the few it needs: read the instance, read and change its state, wait for an operation |
 
@@ -19,7 +19,8 @@ devbox puts a machine with your code, your credentials and your agents on the in
 
 - The **wake** password is stored as an argon2id hash (64 MiB, 3 passes); `devbox password` changes it.
 - Signing in is limited to 6 attempts a minute per address, and after 50 wrong passwords in an hour nobody can sign in for 30 minutes.
-- The wake cookie is signed with HMAC-SHA256, `HttpOnly`, `Secure` and `SameSite=Lax`, lasts a year, and can only wake the devbox.
+- The wake cookie is signed with HMAC-SHA256, `HttpOnly`, `Secure` and `SameSite=Lax`, lasts a year, and is the editor's one lock: whoever has it can wake the devbox and use the editor, terminals included. `devbox password wake` ends every such cookie.
+- code-server keeps a random password of its own, made in the devbox and readable by its user alone. The gateway reads it over its SSH connection, logs in to code-server with it and keeps the session in its memory: code-server's session cookie never reaches a browser, and one that a browser sends is dropped. So a container in the devbox that reaches code-server's port meets a login, and when the gateway cannot log in, code-server's own login is what the user sees, never an open editor.
 - Requests that change something must be JSON (or the sign-in form from the same site), which another site cannot send from your browser. After signing in, you are only ever sent to a path on the same host.
 
 ## Secrets
