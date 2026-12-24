@@ -91,9 +91,11 @@ func TestTheGatewaysOwnPagesAreNeverActivity(t *testing.T) {
 	h.awake()
 	owner := cookie(signedCookie(t, h.clock.Now().Add(24*time.Hour)))
 	h.advance(7 * time.Minute)
+	// Health is 200 only once a look at the new time has found code-server too, after Incus.
+	eventually(t, "a healthy devbox at the new time", func() bool { return h.health().Status == gateway.HealthOK })
 	for _, path := range []string{"/__devbox/awake", "/__devbox/status", "/__devbox/health", "/__devbox/history"} {
 		if resp := h.get(codeHost, path, owner, page); resp.code != 200 {
-			t.Fatalf("%s: HTTP %d", path, resp.code)
+			t.Fatalf("%s: HTTP %d: %s", path, resp.code, resp.body)
 		}
 	}
 	settled()

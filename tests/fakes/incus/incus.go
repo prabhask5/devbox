@@ -52,6 +52,7 @@ type Server struct {
 	failures   map[Failure]string
 	startDelay time.Duration
 	stopDelay  time.Duration
+	stopHeld   <-chan struct{}
 	onChange   func(name, action string, stateful bool) error
 }
 
@@ -191,6 +192,14 @@ func (s *Server) SetDelays(start, stop time.Duration) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.startDelay, s.stopDelay = start, stop
+}
+
+// HoldStops keeps every stop that begins from now on under way until released is closed: a save as
+// long as the test needs, on a machine of any speed.
+func (s *Server) HoldStops(released <-chan struct{}) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.stopHeld = released
 }
 
 // Requests returns every request received so far.
@@ -387,15 +396,18 @@ func (s *Server) putState(w http.ResponseWriter, name string, body map[string]an
 	op := &operation{id: uuid(), instance: name, created: time.Now(), done: make(chan struct{})}
 	op.description = map[string]string{"start": "Starting instance", "stop": "Stopping instance"}[action]
 	s.operations[op.id] = op
-	delay := s.startDelay
+	delay, held := s.startDelay, (<-chan struct{})(nil)
 	if action == "stop" {
-		delay = s.stopDelay
+		delay, held = s.stopDelay, s.stopHeld
 	}
 	created := op.metadata()
 	s.mu.Unlock()
 
 	go func() {
 		time.Sleep(delay)
+		if held != nil {
+			<-held
+		}
 		s.mu.Lock()
 		op.err = s.apply(i, action, body)
 		change, failed := s.onChange, op.err != ""

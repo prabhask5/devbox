@@ -79,7 +79,8 @@ if [ "$(uname)" = Darwin ]; then
   shots=${MAC_SHOTS:-$work/shots}; mkdir -p "$shots"
   in_vm sim; in_vm look "$shots/home.png"
   in_vm run xcrun simctl ui devbox appearance dark
-  in_vm run xcrun simctl openurl devbox https://example.com; sleep 15
+  # (A simulator that has just started says so a moment before it can open an address.)
+  eventually in_vm run xcrun simctl openurl devbox https://example.com; sleep 15
   in_vm look "$shots/safari-dark.png"
   for shot in "$shots"/*.png; do [ "$(head -c 4 "$shot" | tail -c 3)" = PNG ] && [ "$(wc -c <"$shot")" -gt 50000 ] || fail "$shot shows nothing"; done
 fi

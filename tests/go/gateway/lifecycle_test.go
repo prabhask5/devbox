@@ -114,6 +114,7 @@ type lifeRun struct {
 	told     syncBuffer             // what `devbox nudge --tell` wrote on the terminals
 	maintain chan struct{}          // closed: the maintenance ends
 	look     chan struct{}          // closed: the last look is answered
+	save     chan struct{}          // closed: Incus ends the save, for a cell that acts during it
 	once     map[string]*sync.Once
 	looking  atomic.Bool // the maintenance ended: `busy` is held while the last look lasts
 	asked    atomic.Bool // a held `busy` arrived
@@ -138,6 +139,8 @@ func (r *lifeRun) release(gate string) {
 			close(r.maintain)
 		case "look":
 			close(r.look)
+		case "save":
+			close(r.save)
 		}
 	})
 }
@@ -219,11 +222,11 @@ func (r *lifeRun) all() string {
 // it begins).
 func reach(t *testing.T, state, event string) *lifeRun {
 	t.Helper()
-	r := &lifeRun{t: t, maintain: make(chan struct{}), look: make(chan struct{}), once: map[string]*sync.Once{"maintain": {}, "look": {}}, seen: map[string]struct{}{}}
+	r := &lifeRun{t: t, maintain: make(chan struct{}), look: make(chan struct{}), save: make(chan struct{}), once: map[string]*sync.Once{"maintain": {}, "look": {}, "save": {}}, seen: map[string]struct{}{}}
 	r.timings = func(timings *gateway.Timings) {
 		timings.Warn = time.Minute
 		timings.SaveWatch = 30 * time.Millisecond
-		timings.ProbeTimeout = 3 * time.Second // a held look is not a VM that does not answer
+		timings.ProbeTimeout = 8 * time.Second // a held look is not a VM that does not answer, however slow the machine
 	}
 	options := []option{withFakeClock(), withTimings(r.timings)}
 	asleep := state == gateway.LifeAsleep || state == gateway.LifeWaking
@@ -240,6 +243,7 @@ func reach(t *testing.T, state, event string) *lifeRun {
 		}
 		r.release("maintain")
 		r.release("look")
+		r.release("save")
 		if r.stopped {
 			r.h.shutdown() // the new gateway first: it writes its state as long as it runs
 			r.settled()
@@ -338,8 +342,19 @@ func reach(t *testing.T, state, event string) *lifeRun {
 	if state == gateway.LifeMaintenance {
 		return r
 	}
+	measured := func() (n int) {
+		for _, request := range h.incus.Requests() {
+			if strings.HasPrefix(request.Path, "/1.0/storage-pools/") && strings.HasSuffix(request.Path, "/resources") {
+				n++
+			}
+		}
+		return n
+	}
+	before := measured()
 	r.release("maintain")
 	r.reached(gateway.LifeLastLook)
+	// The room for the save is measured first, and only then is the devbox asked.
+	eventually(t, "the room for the save to be measured", func() bool { return measured() > before })
 	eventually(t, "the last look to ask the devbox", func() bool { return r.asked.Load() })
 	if state == gateway.LifeLastLook {
 		return r
@@ -349,6 +364,8 @@ func reach(t *testing.T, state, event string) *lifeRun {
 		r.release("look")
 		return r
 	}
+	h.incus.SetDelays(0, 0)
+	h.incus.HoldStops(r.save)
 	r.release("look")
 	r.reached(gateway.LifeSaving)
 	return r
@@ -427,6 +444,7 @@ func (r *lifeRun) restart() {
 	r.stopped = true
 	r.h.shutdown()
 	r.release("look") // the old gateway's look is gone with it
+	r.release("save") // Incus ends it by itself
 	r.h.run(r.h.clock, func() gateway.Timings { timings := testTimings(); r.timings(&timings); return timings }())
 }
 
@@ -474,6 +492,7 @@ func (r *lifeRun) event(event string) string {
 		if status, _ := h.incus.Instance("devbox"); status == "Running" {
 			h.incus.SetInstance("devbox", "Stopped", false)
 		}
+		r.release("save")
 		h.run(h.clock, func() gateway.Timings { timings := testTimings(); r.timings(&timings); return timings }())
 	case "the pool full":
 		h.incus.SetPool("default", "zfs", "", 100*gib, 99*gib)
@@ -493,20 +512,34 @@ func (r *lifeRun) event(event string) string {
 
 // goesOn lets what was held go on, so that the state ends where it does when nothing else
 // happens.
-func (r *lifeRun) goesOn(state string) {
+func (r *lifeRun) goesOn(cell lifeCell) {
 	if r.stopped {
 		return
 	}
-	switch state {
+	switch cell.state {
 	case gateway.LifeWarning:
 		if r.life() == gateway.LifeWarning {
 			r.h.clock.Advance(61 * time.Second)
 		}
 	case gateway.LifeWaking:
 		r.clock()
+	case gateway.LifeSaving:
+		// The save goes on until the gateway has taken the event up: what it says of it, or the
+		// wake it promises for after the save.
+		if cell.then == gateway.LifeAsleep {
+			// (That the request is asleep is said when it is.)
+			r.says(slices.DeleteFunc(slices.Clone(cell.said), func(text string) bool { return text == "asked: asleep" }))
+		} else {
+			eventually(r.t, "the wake after the save to be promised", func() bool {
+				sleeping := r.h.status().Sleeping
+				return sleeping != nil && sleeping.WakesAfter != ""
+			})
+			r.read("")
+		}
 	}
 	r.release("maintain")
 	r.release("look")
+	r.release("save")
 }
 
 // read reads everything the user can read, now: the history (`status --why`), what the
@@ -578,7 +611,7 @@ func TestTheSleepsLifecycleIsItsTableInTheArchitecture(t *testing.T) {
 			r.read(client)
 			r.reached(cell.first)
 			if cell.then != "" {
-				r.goesOn(cell.state)
+				r.goesOn(cell)
 				r.reached(cell.then)
 			}
 			r.says(cell.said)
