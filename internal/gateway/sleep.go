@@ -163,6 +163,9 @@ func (g *Gateway) sleep(reason, by string, maintain, force bool) <-chan struct{}
 		} else {
 			g.vm, g.vmStatus = VMStopped, "Stopped"
 			g.vmStateful = mode == string(config.SleepStateful)
+			if g.vmStateful {
+				g.countSave(s)
+			}
 			g.upSince, g.codeOKAt = time.Time{}, time.Time{}
 			g.sleptWith = g.vmBusy.staysAsleep()
 			g.idle, g.stopErr, g.vmBusy = nil, "", busyWatch{}
@@ -448,8 +451,10 @@ func (g *Gateway) poll(ctx context.Context) {
 	now := g.now()
 	gatewayIdle := now.Sub(time.UnixMilli(g.lastActivity.Load()))
 	idle := gatewayIdle
-	report := &Idle{IdleMs: int(idle.Milliseconds()), GatewayIdleMs: int(gatewayIdle.Milliseconds()), LimitMs: int(s.idle.Milliseconds())}
+	report := &Idle{IdleMs: int(idle.Milliseconds()), GatewayIdleMs: int(gatewayIdle.Milliseconds())}
 	g.mu.Lock()
+	limit := g.idleLimit(s)
+	report.LimitMs = int(limit.Milliseconds())
 	// Only a VM that has said every time, for as long as sleep.idle, that nothing runs may sleep.
 	// One that does not answer may be too busy to: it counts as busy.
 	vmIdle := g.vmBusy.idleFor(now)
@@ -476,12 +481,12 @@ func (g *Gateway) poll(ctx context.Context) {
 		g.idle = report
 		// A sleep that would not fit in the storage pool is not tried: the pool is looked at
 		// again every Timings.PoolPoll, and the VM sleeps once there is room.
-		due := s.host.Sleep.Mode != config.SleepOff && idle >= s.idle && now.Sub(g.upSince) >= s.minUp
+		due := s.host.Sleep.Mode != config.SleepOff && idle >= limit && now.Sub(g.upSince) >= s.minUp
 		// A minute before, every terminal and the page are told, and any activity keeps it
 		// awake; the sleep waits for that minute to pass.
 		near := s.host.Sleep.Mode != config.SleepOff && !g.pool.blocked() && now.Add(g.t.Warn).Sub(g.upSince) >= s.minUp
 		switch {
-		case g.warning.Load() != nil && (!near || idle < s.idle-g.t.Warn):
+		case g.warning.Load() != nil && (!near || idle < limit-g.t.Warn):
 			why := "the user is active"
 			switch {
 			case g.pool.blocked():
@@ -495,7 +500,7 @@ func (g *Gateway) poll(ctx context.Context) {
 			}
 			g.keepAwake(why)
 		case near:
-			due = g.warnOrSleep(now, idle, s.idle, due)
+			due = g.warnOrSleep(now, idle, limit, due)
 		}
 		sleep = due && !g.pool.blocked()
 		if refused := ""; due && !sleep {

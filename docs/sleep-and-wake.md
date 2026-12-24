@@ -64,6 +64,10 @@ Only three things keep it awake: **an agent at work**, **a program running in a 
 
 **What sleeping writes.** Each sleep writes the devbox's memory to the storage pool. `devbox status` has a Sleeps line with the day's count and about how much they wrote (`--json`: `sleeps.day`, `sleeps.bytesWritten`); past 100 GiB a day it warns, since an SSD wears with what is written, and a longer `--idle` writes less.
 
+- **Once the sleeps of a day wrote 100 GiB, the devbox sleeps after twice `sleep.idle` until midnight.** The Sleeps line and the history (`devbox status --why`) say so.
+- Where the drive says it (SMART, through `smartctl`), `devbox status` has a Drive line: how worn it is, what was written to it, and how long it lasts at that rate. The rate is measured over a week or more, from a note `devbox update` makes each night; before that it is the average of the drive's life.
+- `devbox doctor` warns when the drive would wear out within five years, with the sleeps' part of it.
+
 **Nobody there for six hours.** When the devbox has been awake six hours with nobody connected, your phone gets one push a day that names what keeps it awake and opens the awake page.
 
 **A devbox that does not answer stays awake.** It may be too busy to: only `sleep.idle` of checks that were all answered, and all found nothing, puts it to sleep. After 15 minutes without an answer the health says so, and your phone gets a push.

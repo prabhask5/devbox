@@ -1018,7 +1018,7 @@ pub(crate) fn render_keys(report: &SshKeysReport) -> String {
 /// From how many weeks without a login the keys' table says that a key was not used.
 const UNUSED_WEEKS: i64 = 2;
 
-fn unix_now(system: &dyn System) -> i64 {
+pub(super) fn unix_now(system: &dyn System) -> i64 {
     system
         .now()
         .duration_since(std::time::UNIX_EPOCH)

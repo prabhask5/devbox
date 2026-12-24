@@ -242,6 +242,20 @@ pub fn status(system: &dyn System, options: &StatusOptions) -> Result<StatusRepo
         0
     };
     report["sleeps"] = json!({"day": slept, "bytesWritten": slept * per_sleep});
+    // The longer idle time of a day whose sleeps wrote a lot, from the gateway, which counts them.
+    if let Some(longer) = gateway["sleepWrites"]["longerIdleMs"].as_u64() {
+        report["sleeps"]["longerIdleMs"] = json!(longer);
+        report["sleeps"]["today"] = gateway["sleepWrites"]["bytes"].clone();
+    }
+    // The drive they are written to, where it says how worn it is.
+    if let Some(drive) = pool.as_ref().and_then(|pool| super::drive::under(system, pool)) {
+        let pace = super::drive::pace(system, paths, &drive, now);
+        report["drive"] = json!({
+            "name": drive.name, "wornPercent": drive.worn, "bytesWritten": drive.written,
+            "yearsLeft": pace.map(|pace| (pace.years * 10.0).round() / 10.0),
+            "line": super::drive::line(&drive, pace),
+        });
+    }
     if let Some(runs) = vm_devbox {
         report["vm"]["devbox"] = json!(runs);
     }
@@ -625,6 +639,9 @@ pub(crate) fn render_status(status: &Value, zone: &crate::zone::Zone) -> String 
     };
     let _ = writeln!(out, "  Routing     {routing}");
     let _ = writeln!(out, "  Sleeps      {}", sleeps_line(status));
+    if let Some(line) = status["drive"]["line"].as_str() {
+        let _ = writeln!(out, "  Drive       {line}");
+    }
     if let Some(awake) = status["awake"]["text"].as_str() {
         let _ = writeln!(out, "  Awake       {awake}");
     }
@@ -802,6 +819,14 @@ fn sleeps_today(sleeps: &Value) -> String {
     let mut line = format!("; {day} in the last day");
     if bytes > 0 {
         let _ = write!(line, ", about {} written", crate::pool::gib(bytes));
+    }
+    if let Some(ms) = sleeps["longerIdleMs"].as_u64() {
+        let _ = write!(
+            line,
+            "; {} of it today, so until midnight it sleeps after {}m idle",
+            crate::pool::gib(sleeps["today"].as_u64().unwrap_or(0)),
+            ms / 60_000
+        );
     }
     if bytes > SLEEP_WRITES_WARN {
         let _ = write!(
@@ -1300,8 +1325,52 @@ fn host_checks(
     let instance = instance_checks(&incus, &config, checks);
     if let Some(found) = &instance {
         disk_check(system, &incus, &config, found, checks);
+        drive_check(system, (&config, paths), &incus, found, checks);
     }
     Some((config, instance))
+}
+
+/// The server's drive, when it wears out within five years at the rate it is written: with what
+/// the devbox's sleeps have to do with it. One that lasts longer adds no line.
+fn drive_check(
+    system: &dyn System,
+    (config, paths): (&Value, &Paths),
+    incus: &Incus,
+    instance: &Instance,
+    checks: &mut Checks,
+) {
+    let saves = config["sleep"]["mode"] == json!("stateful");
+    let pool = crate::pool::look(system, incus, instance, saves);
+    let Some(drive) = super::drive::under(system, &pool) else { return };
+    let now = super::ssh::unix_now(system);
+    let Some(pace) = super::drive::pace(system, paths, &drive, now)
+        .filter(|pace| pace.years < super::drive::SOON)
+    else {
+        return;
+    };
+    let memory = instance.expanded_config.get("limits.memory").and_then(|m| crate::pool::bytes(m));
+    let each = if saves { memory.unwrap_or(0) } else { 0 };
+    let sleeps = super::sleep::slept_in_a_day(system, paths) * each;
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss, clippy::cast_precision_loss)]
+    let (a_day, much) = (pace.bytes_a_day as u64, sleeps as f64 > pace.bytes_a_day / 5.0);
+    let detail = format!(
+        "{}; about {} is written to it a day, and the devbox's sleeps wrote about {} in the last day",
+        super::drive::line(&drive, Some(pace)),
+        crate::pool::gib(a_day),
+        crate::pool::gib(sleeps)
+    );
+    let idle = config["sleep"]["idle"].as_str().unwrap_or_default();
+    let twice = crate::config::duration(idle).map(|idle| idle.as_secs() * 2 / 60);
+    let fix = match twice.filter(|_| much) {
+        Some(minutes) => Fix::up(
+            &format!("--idle {minutes}m"),
+            "makes it sleep less often: each sleep writes its memory to the drive",
+        ),
+        None => Fix::say(
+            "the devbox's sleeps are a small part of that: on the server, `sudo iotop --only --accumulated` shows what writes. Plan for another drive, and see that the backups work",
+        ),
+    };
+    checks.add("drive", "The server's drive lasts", Err((detail, fix)));
 }
 
 /// The devbox's own disk, when it is nearly full after the cleanup did what it may: the size that
