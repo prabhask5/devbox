@@ -329,10 +329,12 @@ func (g *Gateway) endIfCalledOff(done chan struct{}) bool {
 // memory begins to be saved, with the step an agent's hook reads; when an agent was at work (a
 // sleep the user forced), that it is frozen with the VM and goes on after the wake: nothing
 // stops it. The caller holds mu.
-func (g *Gateway) savingBegins() (text, step string) {
+func (g *Gateway) savingBegins(size *resizeAsk) (text, step string) {
 	text = savingText(g.saveLeft()) + stopsText
 	var frozen []string
-	if last := g.vmBusy.last; last != nil {
+	if size != nil {
+		text = resizeText(size) // nothing is frozen: what runs ends
+	} else if last := g.vmBusy.last; last != nil {
 		for _, program := range last.Programs {
 			if program.Agent && program.State == "working" {
 				frozen = append(frozen, program.Name+" on "+program.Terminal)

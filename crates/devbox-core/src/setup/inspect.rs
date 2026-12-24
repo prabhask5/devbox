@@ -245,6 +245,9 @@ pub fn status(system: &dyn System, options: &StatusOptions) -> Result<StatusRepo
     if let Some(runs) = vm_devbox {
         report["vm"]["devbox"] = json!(runs);
     }
+    if let Some(size) = super::resize::pending(system, paths) {
+        report["vm"]["nextSize"] = json!(size.words());
+    }
     // What keeps the VM awake, or when it sleeps: the line `status` prints, and its facts. While
     // a sleep is under way, that, never a countdown that has ended.
     let zone = crate::zone::Zone::load(system);
@@ -561,6 +564,12 @@ pub(crate) fn render_status(status: &Value, zone: &crate::zone::Zone) -> String 
         Some(name) => format!("{name}, "),
     };
     let _ = writeln!(out, "  VM          {named}{state}, {}", text(&vm["address"]));
+    if let Some(size) = vm["nextSize"].as_str() {
+        let _ = writeln!(
+            out,
+            "              its next sleep shuts it down for a new size: {size} (`devbox up` with the size it has takes that back)"
+        );
+    }
     let _ = writeln!(out, "  Storage     {}", render_pool(&status["pool"]));
     if let (Some(total), Some(free)) =
         (gateway["vmDisk"]["total"].as_u64(), gateway["vmDisk"]["free"].as_u64())
@@ -1289,7 +1298,44 @@ fn host_checks(
     checks.check("secrets", "The secrets are valid and private", valid && private, secrets, fix);
     let config = config?;
     let instance = instance_checks(&incus, &config, checks);
+    if let Some(found) = &instance {
+        disk_check(system, &incus, &config, found, checks);
+    }
     Some((config, instance))
+}
+
+/// The devbox's own disk, when it is nearly full after the cleanup did what it may: the size that
+/// would do, when the server has the room. A disk with room adds no line.
+fn disk_check(
+    system: &dyn System,
+    incus: &Incus,
+    config: &Value,
+    instance: &Instance,
+    checks: &mut Checks,
+) {
+    let gateway = gateway_status(system, config).unwrap_or(Value::Null);
+    let (Some(total), Some(free)) =
+        (gateway["vmDisk"]["total"].as_u64(), gateway["vmDisk"]["free"].as_u64())
+    else {
+        return;
+    };
+    if crate::sessions::disk_problem(total, free).is_none() {
+        return;
+    }
+    let fix = match super::resize::larger_disk(system, incus, instance) {
+        Some(gib) => Fix::up(
+            &format!("--disk {gib}GiB"),
+            "makes it larger, which this server has the room for; it asks whether the devbox restarts for that now or gets it at its next sleep",
+        ),
+        None => Fix::say(
+            "this server's disk has no room for a larger one: `devbox clean` in the devbox shows what takes the room there",
+        ),
+    };
+    checks.add(
+        "vm-disk",
+        "The devbox's disk has room",
+        Err((crate::sessions::disk_line(total, free), fix)),
+    );
 }
 
 #[allow(clippy::too_many_lines)] // the checks of the public side, in the order doctor shows them

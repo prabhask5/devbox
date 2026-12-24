@@ -29,6 +29,7 @@ const (
 	FailRestore                     // a start that restores saved state; a fresh boot still works
 	FailStop                        // every stop
 	FailStatefulStop                // a stop that saves state; a clean stop still works
+	FailResize                      // another size for an instance
 )
 
 // Request is one request the server received.
@@ -65,6 +66,8 @@ type instance struct {
 	status   string
 	stateful bool
 	pool     string // the pool of its root disk; "" for an instance without one
+	// size is what a resize gave it: CPUs, memory and the root disk's size; empty before one.
+	size [3]string
 	// discarded counts the starts that threw saved memory away.
 	discarded int
 }
@@ -228,6 +231,8 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case len(parts) == 3 && parts[0] == "1.0" && parts[1] == "instances" && r.Method == http.MethodGet:
 		s.getInstance(w, parts[2])
+	case len(parts) == 3 && parts[1] == "instances" && r.Method == http.MethodPatch:
+		s.resize(w, parts[2], body)
 	case len(parts) == 4 && parts[1] == "instances" && parts[3] == "state" && r.Method == http.MethodGet:
 		s.getState(w, parts[2])
 	case len(parts) == 4 && parts[1] == "instances" && parts[3] == "state" && r.Method == http.MethodPut:
@@ -239,6 +244,41 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 	default:
 		respondError(w, http.StatusNotFound, "not found")
 	}
+}
+
+// Size returns what the last resize gave an instance: CPUs, memory and the root disk's size.
+func (s *Server) Size(name string) (cpu, memory, disk string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if i := s.instances[name]; i != nil {
+		return i.size[0], i.size[1], i.size[2]
+	}
+	return "", "", ""
+}
+
+// resize answers a PATCH of an instance's size. As Incus does, it refuses more memory for an
+// instance that runs.
+func (s *Server) resize(w http.ResponseWriter, name string, body map[string]any) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	i := s.instances[name]
+	if i == nil {
+		respondError(w, http.StatusNotFound, notFound(name))
+		return
+	}
+	if message := s.failures[FailResize]; message != "" {
+		respondError(w, http.StatusBadRequest, message)
+		return
+	}
+	if i.status != "Stopped" || i.stateful {
+		respondError(w, http.StatusBadRequest, "Cannot increase memory size beyond boot time size when VM is running")
+		return
+	}
+	config, _ := body["config"].(map[string]any)
+	devices, _ := body["devices"].(map[string]any)
+	root, _ := devices["root"].(map[string]any)
+	i.size = [3]string{fmt.Sprint(config["limits.cpu"]), fmt.Sprint(config["limits.memory"]), fmt.Sprint(root["size"])}
+	respondSync(w, map[string]any{})
 }
 
 func (s *Server) getInstance(w http.ResponseWriter, name string) {

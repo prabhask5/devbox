@@ -23,6 +23,7 @@ mod metrics;
 mod pair;
 mod password;
 mod pool;
+mod resize;
 mod schema_formats;
 mod secret;
 mod secrets_sweep;

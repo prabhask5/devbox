@@ -8,6 +8,7 @@ use std::sync::Arc;
 use serde_json::{Value, json};
 
 use super::host::{GATEWAY_USER, UNITS};
+use super::resize::{Resize, When};
 use super::traefik;
 use super::vm::{self, CLOUD_INIT, Provision, Release, remembered};
 use super::{
@@ -47,6 +48,8 @@ struct Host {
     release: Option<String>,
     /// The release `up` installs first, because none is.
     install: Option<String>,
+    /// Another size for the instance that is there, when the options ask for one.
+    resize: Option<Resize>,
 }
 
 fn words(line: &[&str]) -> Vec<String> {
@@ -278,6 +281,7 @@ fn preflight(c: &Context) -> Result<(Step, Host), SetupError> {
         Some(stranger) => (None, found.map(|found| (stranger, found))),
         None => (found, None),
     };
+    let resize = another_size(c, existing.as_ref(), instance.as_ref())?;
     let host = Host {
         firewall: manager,
         routing,
@@ -291,6 +295,7 @@ fn preflight(c: &Context) -> Result<(Step, Host), SetupError> {
         gateway: gateway_ids(c.system),
         release: installed_release(c).or_else(|| install.clone()),
         install,
+        resize,
     };
     let mut step = Step::new(1, "Preflight");
     let routes = match (routing, embedder(c)) {
@@ -306,6 +311,26 @@ fn preflight(c: &Context) -> Result<(Step, Host), SetupError> {
         step.say(format!("Traefik network: {} ({why})", network.name));
     }
     Ok((step, host))
+}
+
+/// Another size for the instance that is there, when the options ask for one it can be given.
+fn another_size(
+    c: &Context,
+    existing: Option<&Value>,
+    instance: Option<&Instance>,
+) -> Result<Option<Resize>, SetupError> {
+    let Some(found) = instance.filter(|found| found.kind == "virtual-machine") else {
+        return Ok(None);
+    };
+    let resize = super::resize::wanted(c.system, &c.incus, c.options, found)?;
+    if resize.as_ref().is_some_and(|resize| resize.when == When::NextSleep)
+        && existing.is_some_and(|config| config["sleep"]["mode"] == json!("off"))
+    {
+        return fail(
+            "the devbox never sleeps (sleep.mode is off), so it would never get its new size: add --now, which shuts it down for that and starts it again.",
+        );
+    }
+    Ok(resize)
 }
 
 /// An instance with the name devbox wants, which devbox did not make.
@@ -363,6 +388,9 @@ pub(crate) struct Found {
     pub dotfiles: Option<String>,
     /// When `up` will create a VM: the vCPUs, memory and disk it would get.
     pub new_vm: Option<(u64, String, String)>,
+    /// Another size the options ask for, which the VM can only be given shut down: in words, what
+    /// becomes what.
+    pub resize: Option<(String, String)>,
     /// An instance in the way of devbox's.
     pub stranger: Option<Stranger>,
 }
@@ -391,6 +419,12 @@ pub(crate) fn found(c: &Context) -> Result<Found, SetupError> {
         let set = &settings["provision"][key];
         if set.is_null() { usual["provision"][key].clone() } else { set.clone() }
     };
+    let resize = match &instance {
+        Some(found) if stranger.is_none() => {
+            super::resize::wanted(c.system, &c.incus, c.options, found)?
+        }
+        _ => None,
+    };
     let size = |key: &str| built(key).as_str().unwrap_or_default().to_owned();
     let invoking = c.system.env("SUDO_USER").filter(|user| !user.is_empty() && user != "root");
     Ok(Found {
@@ -403,11 +437,17 @@ pub(crate) fn found(c: &Context) -> Result<Found, SetupError> {
             .map(str::to_owned),
         new_vm: (instance.is_none() || stranger.is_some())
             .then(|| (built("cpu").as_u64().unwrap_or(1), size("memory"), size("disk"))),
+        resize: resize
+            .filter(|resize| resize.when == When::NextSleep)
+            .map(|resize| (resize.from.words(), resize.to.words())),
         stranger,
     })
 }
 
-fn device_of(devices: &Devices, wanted: fn(&Device) -> bool) -> Option<(&String, &Device)> {
+pub(super) fn device_of(
+    devices: &Devices,
+    wanted: fn(&Device) -> bool,
+) -> Option<(&String, &Device)> {
     devices.iter().find(|(_, device)| wanted(device))
 }
 
@@ -415,7 +455,7 @@ fn is_nic(device: &Device) -> bool {
     device.get("type").is_some_and(|kind| kind == "nic")
 }
 
-fn is_root(device: &Device) -> bool {
+pub(super) fn is_root(device: &Device) -> bool {
     device.get("type").is_some_and(|kind| kind == "disk")
         && device.get("path").is_some_and(|path| path == "/")
 }
@@ -468,6 +508,23 @@ fn built(c: &Context, host: &Host, user: &str, provision: &mut Value) -> Result<
         if let Some(given) = given {
             provision[key] = json!(given);
         }
+    }
+    if c.options.disk.as_deref() == Some("auto") {
+        provision["disk"] = json!(match &host.resize {
+            Some(resize) => resize.to.disk.clone(),
+            // The size it has is what fits.
+            None if host.instance.is_some() => host
+                .instance
+                .as_ref()
+                .map(|found| super::resize::Size::of(found).disk)
+                .unwrap_or_default(),
+            None => {
+                let pool =
+                    device_of(&host.profile, is_root).map_or("default", |(_, root)| pool_of(root));
+                let memory = provision["memory"].as_str().unwrap_or("5GiB");
+                super::resize::auto_disk(c.system, &c.incus, pool, memory)?
+            }
+        });
     }
     if let Some(unknown) = c
         .options
@@ -683,7 +740,7 @@ fn shown(device: &Device, key: &str) -> String {
 }
 
 /// The pool a root disk is in.
-fn pool_of(root: &Device) -> &str {
+pub(super) fn pool_of(root: &Device) -> &str {
     root.get("pool").map_or("default", String::as_str)
 }
 
@@ -755,7 +812,13 @@ fn create(c: &Context, host: &Host, desired: &Desired, step: &mut Step) -> Resul
             "the default Incus profile has no root disk or no network device: run `incus admin init` first.",
         );
     };
-    check_space(c, pool_of(root), &state)?;
+    if let Some(pool) =
+        super::resize::pool_for_new(c.system, &c.incus, pool_of(root), &disk, &memory)
+    {
+        grown(step, &pool);
+    } else {
+        check_space(c, pool_of(root), &state)?;
+    }
     let driver = c.incus.pool_driver(pool_of(root))?;
     let reserved = files::reserved_size(&memory, Some(&disk), driver.as_deref())
         .unwrap_or_else(|| state.clone());
@@ -808,6 +871,16 @@ fn create(c: &Context, host: &Host, desired: &Desired, step: &mut Step) -> Resul
 /// not make is set aside; devbox's own keeps its disk and everything in it, and gets only what
 /// sleeping needs. Returns whether it is new.
 fn instance(c: &Context, host: &Host, desired: &Desired) -> Result<(Step, bool), SetupError> {
+    let (mut step, new) = instance_as_wanted(c, host, desired)?;
+    resized(host, &mut step);
+    Ok((step, new))
+}
+
+fn instance_as_wanted(
+    c: &Context,
+    host: &Host,
+    desired: &Desired,
+) -> Result<(Step, bool), SetupError> {
     let mut step = Step::new(4, "Incus instance");
     let name = &desired.instance;
     let Some(found) = &host.instance else {
@@ -910,6 +983,41 @@ fn instance(c: &Context, host: &Host, desired: &Desired) -> Result<(Step, bool),
     );
     step.also(said, Action::Configure { config, devices });
     Ok((step, false))
+}
+
+/// The line for a storage pool whose file has to grow for the devbox's disk.
+fn grown(step: &mut Step, pool: &(String, u64, u64)) {
+    let (name, now, needed) = pool;
+    let (now, needed) = (crate::pool::gib(*now), needed / crate::pool::GIB);
+    step.act_from(
+        format!("~ the storage pool {name}: {now} → {needed}GiB, so that the devbox's disk can fill; its file takes room on the server's disk only as it does"),
+        Action::GrowPool { pool: name.clone(), gib: needed },
+        now,
+        format!("{needed}GiB"),
+    );
+}
+
+/// The lines for another size of the devbox that is there.
+fn resized(host: &Host, step: &mut Step) {
+    let Some(resize) = &host.resize else { return };
+    if let Some(pool) = &resize.pool {
+        grown(step, pool);
+    }
+    let action = Action::Resize(Box::new(resize.clone()));
+    if resize.when == When::TakenBack {
+        step.act(format!("- {}", resize.line()), action);
+        return;
+    }
+    let after = if resize.when == When::NextSleep {
+        format!("{}, from its next sleep on", resize.to.words())
+    } else {
+        resize.to.words()
+    };
+    step.act_from(format!("~ {}", resize.line()), action, resize.from.words(), after);
+    step.because("you asked for it");
+    if let Some(note) = resize.note() {
+        step.say(note);
+    }
 }
 
 /// The devbox that goes into the VM, and what was asked for.

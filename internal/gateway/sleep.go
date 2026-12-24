@@ -96,7 +96,8 @@ func (g *Gateway) sleep(reason, by string, maintain, force bool) <-chan struct{}
 		if maintain && !g.maintainFirst(ctx, done) {
 			return // the user arrived
 		}
-		if calledOff() || !g.roomToSleep(ctx, client, s, done) {
+		size := g.sizeAsked()
+		if calledOff() || size == nil && !g.roomToSleep(ctx, client, s, done) {
 			return // called off by the user, or the pool has no room for the VM's memory
 		}
 		if calledOff() || maintain && !g.stillIdle(ctx, done, by != "", force) {
@@ -112,7 +113,7 @@ func (g *Gateway) sleep(reason, by string, maintain, force bool) <-chan struct{}
 		if g.sleeping != nil {
 			g.sleeping.Step, g.sleeping.StepBegan = "saving", started.UnixMilli()
 		}
-		told, step := g.savingBegins()
+		told, step := g.savingBegins(size)
 		g.publishLocked()
 		g.mu.Unlock()
 		g.tellTerminals(told, step, 0) // waited for: the terminals hear it before the VM freezes
@@ -126,13 +127,19 @@ func (g *Gateway) sleep(reason, by string, maintain, force bool) <-chan struct{}
 		go g.watchDuringSave(watching, by == "" && !force)
 
 		var err error
-		if s.host.Sleep.Mode == config.SleepStateful {
+		switch {
+		case size != nil:
+			mode = modeResized
+			if err = client.Stop(ctx, false, timeout); err == nil {
+				g.resize(ctx, client, size)
+			}
+		case s.host.Sleep.Mode == config.SleepStateful:
 			if err = client.Stop(ctx, true, timeout); err != nil {
 				g.log.Warn("sleep: stateful stop failed, shutting down cleanly instead", "error", err)
 				mode = "shutdown (stateful failed)"
 				err = client.Stop(ctx, false, timeout)
 			}
-		} else {
+		default:
 			mode = string(config.SleepShutdown)
 			err = client.Stop(ctx, false, timeout)
 		}
@@ -527,6 +534,8 @@ func modeWords(mode string) string {
 		return "memory saved"
 	case "shutdown (stateful failed)":
 		return "shut down: its memory could not be saved"
+	case modeResized:
+		return "shut down for its new size"
 	case string(config.SleepShutdown):
 		return "shut down"
 	}

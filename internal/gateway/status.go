@@ -120,6 +120,9 @@ func (g *Gateway) health() Health {
 		if g.stopErr != "" && now.Sub(g.stopErrAt) < g.t.StopFailedFor {
 			add("last sleep failed: " + g.stopErr)
 		}
+		if problem := g.resizeProblem(); problem != "" {
+			add(problem)
+		}
 		if problem := g.maintenance.problem(); problem != "" && now.Sub(g.maintenance.at) < g.t.StopFailedFor {
 			add(problem)
 		}

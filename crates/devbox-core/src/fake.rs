@@ -135,8 +135,8 @@ pub struct FakeIncus {
     pub pool_silent: bool,
     /// What programs run inside instances answer; without one, every program succeeds silently.
     pub inside: Option<InsideProgram>,
-    /// Actions (`start`, `stop`, `create`, `exec`, `configure`, `rename`) that fail, with the
-    /// error.
+    /// Actions (`start`, `stop`, `create`, `exec`, `configure`, `rename`, `grow`) that fail, with
+    /// the error.
     pub failures: BTreeMap<String, String>,
     /// Every request: method and path.
     pub requests: Vec<String>,
@@ -289,6 +289,16 @@ impl FakeIncus {
                     config["source"] = json!(source);
                 }
                 ok(json!({"name": name, "driver": self.pool_driver, "status": "Created", "config": config}))
+            }
+            ("PATCH", ["1.0", "storage-pools", _]) => {
+                if let Some(why) = self.failures.get("grow") {
+                    error(400, why)
+                } else {
+                    let size = body["config"]["size"].as_str().and_then(crate::pool::bytes);
+                    let more = size.unwrap_or(0).saturating_sub(self.pool_bytes.0);
+                    self.pool_bytes = (self.pool_bytes.0 + more, self.pool_bytes.1 + more);
+                    ok(json!({}))
+                }
             }
             ("GET", ["1.0", "storage-pools", _, "resources"]) if self.pool_silent => {
                 error(500, "Failed to get the storage pool's resources: not supported")
