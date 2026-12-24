@@ -16,7 +16,7 @@ use std::time::{Duration, Instant};
 const BASHRC_LINE: &str = r#"case $- in *i*) [ -x "$HOME/.local/bin/devbox" ] && eval "$("$HOME/.local/bin/devbox" session env 2>/dev/null)" ;; esac # devbox: session"#;
 
 const WARNING: &str = "devbox goes to sleep in 60s (idle 5m): press any key to keep it awake";
-const SAVING: &str = "devbox is saving its memory, then sleeps (about 1m 19s): this terminal closes then; reconnect to wake it";
+const SAVING: &str = "devbox is saving its memory, then sleeps (about 1m 19s): its terminals stop then; ssh devbox or the editor wakes it";
 const AWAKE: &str = "✓ devbox is awake again (asleep 18:04–18:12 EST)";
 
 /// What a terminal of `columns` by 24 shows after `bytes`: the cursor's moves, erasing, and
@@ -220,6 +220,26 @@ impl Terminal {
         kept[header..].to_vec()
     }
 
+    /// What devbox and the shell wrote down about the notice, for a failure to say: the notice, its
+    /// countdown, and what each shell says it drew.
+    fn kept(&self) -> String {
+        use std::fmt::Write as _;
+        let state = self.home.join(".local/state/devbox");
+        let read = |path: &Path| {
+            std::fs::read_to_string(path).unwrap_or_else(|error| format!("<{error}>"))
+        };
+        let mut kept = format!(
+            "the notice {:?}, its countdown {:?}, the shells",
+            read(&state.join("notice")),
+            read(&state.join("notice-countdown"))
+        );
+        for entry in std::fs::read_dir(state.join("shells")).into_iter().flatten().flatten() {
+            let path = entry.path();
+            let _ = write!(kept, " {} {:?}", entry.file_name().display(), read(&path));
+        }
+        kept
+    }
+
     /// Waits until what was written on the terminal is as `ready` wants it.
     fn until(&self, what: &str, ready: impl Fn(&[u8]) -> bool) -> Vec<u8> {
         let began = Instant::now();
@@ -230,8 +250,9 @@ impl Terminal {
             }
             assert!(
                 began.elapsed() < Duration::from_secs(10),
-                "waited for {what}; the terminal has: {:?}",
-                String::from_utf8_lossy(&bytes)
+                "waited for {what}; the terminal has: {:?}; {}",
+                String::from_utf8_lossy(&bytes),
+                self.kept()
             );
             std::thread::sleep(Duration::from_millis(20));
         }
@@ -253,8 +274,9 @@ impl Terminal {
             }
             assert!(
                 began.elapsed() < Duration::from_secs(10),
-                "waited for {what}; the terminal shows {shown:#?}, from these bytes: {:?}",
-                String::from_utf8_lossy(&bytes)
+                "waited for {what}; the terminal shows {shown:#?}, from these bytes: {:?}; {}",
+                String::from_utf8_lossy(&bytes),
+                self.kept()
             );
             std::thread::sleep(Duration::from_millis(20));
         }
@@ -364,7 +386,7 @@ fn a_shell_at_its_prompt_draws_the_warning_over_it_and_counts_it_down_in_place()
         .shows("the command typed around the notices", &[kept, "dev$ echo hello", "hello", "dev$"]);
 }
 
-/// The save's line, and after the wake the same shell is told that it is awake again, once,
+/// The save's line, counted down in its place, and after the wake the same shell is told that it is awake again, once,
 /// in that line's place, with the prompt under it: the line of before the sleep is not left as
 /// the last word.
 #[test]
@@ -377,9 +399,23 @@ fn after_the_wake_the_shell_draws_that_it_is_awake_again_once_with_its_prompt() 
         terminal.devbox(&["nudge", "--tell", "--sleeping", "saving:0:79000"], SAVING),
         "{\"told\":1,\"v\":1}\n"
     );
-    // 104 columns on a terminal of 80: two rows, and the prompt under them.
+    // More than 80 columns on a terminal of 80: two rows, and the prompt under them.
     let (first, second) = SAVING.split_at(80);
     terminal.shows("the save's line over the prompt", &[first, second, "dev$ git sta"]);
+
+    // The gateway looks at the devbox while it is saved, and the line counts in its place; past
+    // the last save's length it is shorter, over the same prompt.
+    for (step, left) in
+        [("saving:20000:79000", "about 5"), ("saving:90000:79000", "a few more seconds")]
+    {
+        terminal.until(left, |bytes| {
+            let _ = terminal.devbox(&["busy", "--json", "--sleeping", step], "");
+            let shown = Screen::of(bytes, 80).shown();
+            shown.last().is_some_and(|row| row == "dev$ git sta")
+                && shown.iter().filter(|row| row.contains("saving its memory")).count() == 1
+                && shown.iter().any(|row| row.contains(&format!("then sleeps ({left}")))
+        });
+    }
 
     assert_eq!(terminal.tell(AWAKE, false), "{\"told\":1,\"v\":1}\n");
     let shown = terminal.shows("awake again over the prompt", &[AWAKE, "dev$ git sta"]);

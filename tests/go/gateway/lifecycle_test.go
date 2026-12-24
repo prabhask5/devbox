@@ -837,7 +837,7 @@ func TestAClickDuringTheSaveIsAnsweredAtOnceAndWakesWhenTheSaveEnds(t *testing.T
 	r := reach(t, gateway.LifeSaving, "")
 	// The terminals hear it before they drop: the gateway asks Incus to stop only after it said so.
 	eventually(t, "the terminals to be told of the save", func() bool {
-		return strings.Contains(r.told.String(), "devbox is saving its memory, then sleeps (about 30s): this terminal closes then; reconnect to wake it")
+		return strings.Contains(r.told.String(), "devbox is saving its memory, then sleeps (about 30s): its terminals stop then; ssh devbox or the editor wakes it")
 	})
 	if asked := r.stopsWhenTold.Load(); asked != 1 {
 		t.Errorf("Incus had been asked %d things when the terminals were told", asked-1)
@@ -900,7 +900,7 @@ func TestAnAgentAtWorkWhenAForcedSleepSavesIsFrozenAndNeverCalledCut(t *testing.
 	if !hasDecision(decisions, gateway.DecisionFrozen, frozen) || gateway.DecisionFrozen != "frozen" {
 		t.Errorf("the history has no %q %q: %+v", gateway.DecisionFrozen, frozen, decisions)
 	}
-	if want := "devbox is saving its memory, then sleeps (about 30s): this terminal closes then; reconnect to wake it; " + frozen + "\n"; told.String() != want {
+	if want := "devbox is saving its memory, then sleeps (about 30s): its terminals stop then; ssh devbox or the editor wakes it; " + frozen + "\n"; told.String() != want {
 		t.Errorf("the shells were told\n%q, want\n%q", told.String(), want)
 	}
 	status, _ := json.Marshal(h.status())

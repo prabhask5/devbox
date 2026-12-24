@@ -62,8 +62,9 @@ const maintenanceText = "devbox runs its maintenance, then sleeps: a key in this
 // ends it before.
 const maintenanceHolds = time.Hour
 
-// closesText is what the shells in the VM are told with it: what becomes of their terminal.
-const closesText = ": this terminal closes then; reconnect to wake it"
+// stopsText is what the shells in the VM are told with it: what becomes of their terminal, which
+// closes, or, in an app that connects again by itself, stands still with what it showed last.
+const stopsText = ": its terminals stop then; ssh devbox or the editor wakes it"
 
 // frozenText is what the sleep does to agents (each "claude on pts/3") that were at work when
 // their memory began to be saved: they are frozen with the VM, and go on.
@@ -329,7 +330,7 @@ func (g *Gateway) endIfCalledOff(done chan struct{}) bool {
 // sleep the user forced), that it is frozen with the VM and goes on after the wake: nothing
 // stops it. The caller holds mu.
 func (g *Gateway) savingBegins() (text, step string) {
-	text = savingText(g.saveLeft()) + closesText
+	text = savingText(g.saveLeft()) + stopsText
 	var frozen []string
 	if last := g.vmBusy.last; last != nil {
 		for _, program := range last.Programs {

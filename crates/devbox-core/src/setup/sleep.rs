@@ -244,7 +244,7 @@ pub fn step(status: &Value) -> Option<String> {
 }
 
 /// The sleep that is near or under way, as `status` and `--why` both say it:
-/// the warning with its seconds left, or the step, the save with "this can't be stopped" and,
+/// the warning with its seconds left (`now` once it is due), or the step, the save with "this can't be stopped" and,
 /// once one was asked for, the wake that follows it. `None` when neither is.
 #[must_use]
 pub fn going(status: &Value) -> Option<String> {
@@ -252,9 +252,10 @@ pub fn going(status: &Value) -> Option<String> {
     if status["lifecycle"] == "warning" {
         let warning = &status["warning"];
         let left = (warning["sleepsAt"].as_i64()? - now).max(0) / 1000;
+        let when = if left == 0 { "now".to_owned() } else { format!("in {left}s") };
         let reason = warning["reason"].as_str().unwrap_or("idle");
         return Some(format!(
-            "warning: goes to sleep in {left}s ({reason}) unless you do something: a key in any terminal or the editor keeps it awake"
+            "warning: goes to sleep {when} ({reason}) unless you do something: a key in any terminal or the editor keeps it awake"
         ));
     }
     let says = format!("going to sleep now: {}", step(status)?);

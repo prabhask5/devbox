@@ -495,7 +495,12 @@ func TestLoggedInConnectionsAreCapped(t *testing.T) {
 		}
 	}()
 	for range 32 {
-		open = append(open, h.mustSSH(signer))
+		client := h.mustSSH(signer)
+		// The client knows that it logged in before the gateway counts it; an answer comes after.
+		if _, _, err := client.SendRequest("keepalive@openssh.com", true, nil); err != nil {
+			t.Fatalf("connection %d was not kept: %v", len(open)+1, err)
+		}
+		open = append(open, client)
 	}
 	if client, err := ssh.Dial("tcp", h.sshAddr, h.clientConfig(vmUser, signer)); err == nil {
 		// The handshake succeeds; the server closes the connection right after it.
@@ -515,6 +520,63 @@ func TestLoggedInConnectionsAreCapped(t *testing.T) {
 		_ = client.Close()
 		return err == nil
 	})
+}
+
+// Logins that come at the same moment share what room is left, and no more: each is counted
+// where the room is checked.
+func TestLoginsAtOnceNeverPassTheCap(t *testing.T) {
+	h := start(t)
+	signer := h.pair()
+	answers := func(client *ssh.Client) bool {
+		_, _, err := client.SendRequest("keepalive@openssh.com", true, nil)
+		return err == nil
+	}
+	for n := range 30 {
+		if !answers(h.mustSSH(signer)) {
+			t.Fatalf("connection %d was not kept", n+1)
+		}
+	}
+	const at = 4 // as many as one address may have in the middle of logging in
+	for round := range 5 {
+		clients := make(chan *ssh.Client, at)
+		for range at {
+			go func() {
+				client, err := ssh.Dial("tcp", h.sshAddr, h.clientConfig(vmUser, signer))
+				if err != nil {
+					client = nil
+				}
+				clients <- client
+			}()
+		}
+		var kept []*ssh.Client
+		for range at {
+			if client := <-clients; client != nil && answers(client) {
+				kept = append(kept, client)
+			} else if client != nil {
+				_ = client.Close()
+			}
+		}
+		if len(kept) > 2 {
+			t.Fatalf("round %d: %d more were kept beside 30 of 32", round+1, len(kept))
+		}
+		for _, client := range kept {
+			_ = client.Close()
+		}
+		// The gateway has seen them go once there is room for two again.
+		eventually(t, "the room of the round to be free again", func() bool {
+			one, err := h.ssh(vmUser, signer)
+			if err != nil {
+				return false
+			}
+			defer one.Close()
+			two, err := h.ssh(vmUser, signer)
+			if err != nil {
+				return false
+			}
+			defer two.Close()
+			return answers(one) && answers(two)
+		})
+	}
 }
 
 // After a Mac restarts, its agent offers the paired key's public half and never signs, which

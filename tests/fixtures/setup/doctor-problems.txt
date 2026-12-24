@@ -17,6 +17,7 @@
   ✗ devbox.example.com points at this server's public address — it has no address
       fix: at your DNS provider: an A record for devbox.example.com with the address 203.0.113.7, DNS only (not proxied); if that address changes, a DDNS updater keeps the record current
   ✓ devbox.example.com port 22 is the gateway, from the internet — 203.0.113.7:22 answers with the gateway's host key
+  · Updates check who built the release — only its SHA256SUMS: the build attestations take gh, installed and signed in (`sudo gh auth login` on the server)
   ✓ code-server runs — active
   ✗ The developer context is refreshed on a timer — inactive
       fix: in the devbox: `systemctl --user enable --now devbox-context.timer`
@@ -40,8 +41,8 @@
   ✓ The developer context has been written — 12:00 UTC
   ✗ ~/dotfiles is the dotfiles repository's default branch — on fix, not main; 1 commit GitHub does not have; 2 files git does not have, yours: notes.txt, bin/old tool; 3 commits behind GitHub; code-server/settings.json differs too and is not counted: the editor writes its settings there, through the link devbox made
       fix: in the devbox: `devbox sync` makes it the default branch as on GitHub; what is not on GitHub is kept first, and `devbox status` names where
-  ✗ Claude Code reads your agent instructions — ~/.claude/CLAUDE.md does not name them
-      fix: in the devbox: `devbox agents` writes ~/.claude/CLAUDE.md with them
+  ✗ Every agent reads your instructions and the context — codex does not read the context; opencode does not read your instructions; opencode does not read the context
+      fix: in the devbox: `devbox agents` writes each agent's instructions again
 
 12 checks failed.
 `devbox doctor --fix` would fix 8 of these: it does what loses nothing at once, and asks before the rest.

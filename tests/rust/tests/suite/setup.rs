@@ -1351,9 +1351,7 @@ fn status_on_a_host_that_is_set_up() {
     });
     let (_, out, _) = devbox(&system, &["status"]);
     assert!(
-        out.contains(
-            "  Devbox's VM devbox: asleep since 11:26 UTC, its memory saved, 10.77.0.10\n"
-        ),
+        out.contains("  VM          asleep since 11:26 UTC, its memory saved, 10.77.0.10\n"),
         "{out}"
     );
     assert!(out.contains("  Health      problem\n              ✗ the last wake failed: incus: Failed to start device \"eth0\"\n"), "{out}");
@@ -1521,7 +1519,7 @@ fn doctor_checks_every_part_and_says_how_to_fix_what_fails() {
                     "dotfiles_mirror=main main 0 0 0",
                     "dotfiles_mirror=main fix 1 3 2\ndotfiles_files=notes.txt\u{1f}bin/old tool\ndotfiles_editor=code-server/settings.json",
                 )
-                .replace("agent_rules=yes", "agent_rules=no")
+                .replace("agent_rules=yes", "agent_rules=codex:context opencode:rules opencode:context ")
                 .replace("login_claude=yes", "login_claude=no")
                 .replace("github=yes", "github=no")
                 .replace("git_author=yes", "git_author=no")

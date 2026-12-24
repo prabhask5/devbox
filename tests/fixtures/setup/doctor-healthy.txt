@@ -13,6 +13,7 @@
   ✓ The gateway is healthy, asked through the public host — ok
   ✓ devbox.example.com points at this server's public address — 203.0.113.7
   ✓ devbox.example.com port 22 is the gateway, from the internet — 203.0.113.7:22 answers with the gateway's host key
+  · Updates check who built the release — only its SHA256SUMS: the build attestations take gh, installed and signed in (`sudo gh auth login` on the server)
   ✓ code-server runs — active
   ✓ The developer context is refreshed on a timer — active
   ✓ claude runs — yes, 2.1.332 (Claude Code)
@@ -29,6 +30,6 @@
   ✓ The repositories have been synced — 14:00 UTC
   ✓ The developer context has been written — 12:00 UTC
   ✓ ~/dotfiles is the dotfiles repository's default branch — on main, as on GitHub
-  ✓ Claude Code reads your agent instructions — from the dotfiles
+  ✓ Every agent reads your instructions and the context — from the dotfiles
 
 Everything checks out.

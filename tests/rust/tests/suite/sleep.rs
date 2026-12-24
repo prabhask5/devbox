@@ -185,7 +185,9 @@ fn only_waiting_agents_sleep_without_a_question() {
     // Asleep now: `status` says since when and that it was yours.
     let (_, status, _) = devbox(&system, &["status"]);
     assert!(
-        status.contains("devbox: asleep since 14:13 UTC, put to sleep by you, its memory saved"),
+        status.contains(
+            "  VM          asleep since 14:13 UTC, put to sleep by you, its memory saved"
+        ),
         "{status}"
     );
 }
@@ -518,6 +520,15 @@ fn the_warning_the_save_and_kept_awake_are_said_by_status_and_why() {
     );
     let json: Value = serde_json::from_str(&run(&["devbox", "status", "--json"])).unwrap();
     assert_eq!(json["gateway"]["lifecycle"], "warning", "{json}");
+    let warning = said.lock().unwrap().clone();
+    // Due, and the gateway's last look not begun yet: never "in 0s" for as long as that takes.
+    for past in [0, 400, 13_000] {
+        said.lock().unwrap()["warning"]["sleepsAt"] = json!(now - past);
+        both(
+            "warning: goes to sleep now (idle 5m) unless you do something: a key in any terminal or the editor keeps it awake",
+        );
+    }
+    *said.lock().unwrap() = warning;
     assert_eq!(json["awake"]["goingToSleep"], false, "{json}");
 
     *said.lock().unwrap() = json!({"lifecycle": "saving", "phase": "stopping",

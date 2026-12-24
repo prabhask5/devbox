@@ -232,8 +232,10 @@ pub struct HostCommand {
     pub flags: &'static [&'static str],
 }
 
-/// devbox's host commands, in the order its help lists them. `devbox`'s own help and live titles
-/// are these (`tests/rust/tests/suite/commands.rs` holds it); an embedder lists and shows the same.
+/// The commands that run on the server, in the order devbox's help lists them there: all of them,
+/// and nothing that only runs in the devbox ([`DEVBOX_COMMANDS`]). `devbox`'s own help and live
+/// titles are these (`tests/rust/tests/suite/commands.rs` holds it, and that every command is on
+/// one of the two lists or on both); an embedder lists and shows the same.
 pub const HOST_COMMANDS: &[HostCommand] = &[
     HostCommand {
         name: "up",
@@ -348,6 +350,19 @@ pub const HOST_COMMANDS: &[HostCommand] = &[
         activity: None,
         flags: &["--password-file"],
     },
+    HostCommand {
+        name: "log",
+        about: "Show every change devbox made here, with what made it and why",
+        activity: None,
+        flags: &["--json"],
+    },
+];
+
+/// The commands that run in the devbox, in the order its help lists them there. The ones on both
+/// lists (`status`, `sleep`, `archive`, `log`) run in both places, each about where it runs.
+pub const DEVBOX_COMMANDS: &[&str] = &[
+    "status", "sleep", "archive", "log", "sync", "busy", "awake", "wake", "maintain", "alerts",
+    "clean", "undo", "dotfiles", "context",
 ];
 
 /// The host command of that name ([`HOST_COMMANDS`]).
@@ -1469,6 +1484,35 @@ pub fn archive(
                 Ok(if removed { Done::CHANGED } else { Done::NOTHING })
             }
         }
+    })
+}
+
+/// `log`: every change kept on this server ([`crate::kept`]), with what made it and why, newest
+/// first; only the ones that say `word`, when one is given. `more` are the changes an embedder
+/// keeps itself for the devbox commands it runs; devbox passes none.
+///
+/// # Errors
+///
+/// None today; the signature matches the other commands.
+pub fn log(
+    front: &Front<'_>,
+    more: Vec<talk::Kept>,
+    (word, json): (Option<&str>, bool),
+    out: &mut dyn Write,
+) -> Result<Done, Failed> {
+    typed(front, out, |out| {
+        let mut changes = crate::kept::read(front.system, &crate::kept::file(&paths(front)));
+        changes.extend(more);
+        // RFC 3339 in UTC: the order of the text is the order in time.
+        changes.sort_by(|one, other| one.time.cmp(&other.time));
+        let _ = if json {
+            writeln!(out, "{}", serde_json::to_string_pretty(&changes).unwrap_or_default())
+        } else {
+            let zone = crate::zone::Zone::load(front.system);
+            let now = crate::time::now_secs(front.system);
+            write!(out, "{}", crate::kept::render(&changes, word, &zone, now))
+        };
+        Ok(Done::NOTHING)
     })
 }
 

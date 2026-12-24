@@ -133,6 +133,7 @@ fn a_kit_of_version_1_is_fetched_and_every_agent_reads_it_between_devbox_s_and_t
     let k = Kits::new();
     k.standards("standards");
     k.write("dotfiles/agents/AGENTS.md", "# How to work with me\n");
+    k.write("dotfiles/context/summary.md", "# About Alex\n");
     let manifest = k.manifest(
         "version = 1\n[agents]\ninstructions = \"agents/AGENTS.md\"\n[kits]\nstandards = \"github:someone/standards\"\n",
     );
@@ -156,14 +157,16 @@ fn a_kit_of_version_1_is_fetched_and_every_agent_reads_it_between_devbox_s_and_t
         codex.find(RULES.trim()).unwrap(),
         codex.find("# How to work with me").unwrap(),
     );
-    assert!(machine < kit && kit < owner, "{codex}");
-    // opencode: the kit's file before the user's in `instructions`.
+    let context = codex.find("# About Alex").unwrap();
+    assert!(machine < kit && kit < owner && owner < context, "{codex}");
+    // opencode: the kit's file before the user's in `instructions`, and the context last.
     let opencode: Value = serde_json::from_str(&k.read(".config/opencode/opencode.json")).unwrap();
     assert_eq!(
         opencode["instructions"],
         json!([
             format!("~/{}/standards/agents/RULES.md", kits::HOME),
-            "~/dotfiles/agents/AGENTS.md"
+            "~/dotfiles/agents/AGENTS.md",
+            "~/dotfiles/context/summary.md"
         ])
     );
     // The skill, and the hook with {kit} replaced.

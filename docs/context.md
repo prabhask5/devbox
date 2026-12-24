@@ -54,4 +54,4 @@ The command says which it was: `context unchanged`, `context written to <dir>`, 
 
 ## How agents find it
 
-`devbox up` makes each agent's global instructions point at the `agents/AGENTS.md` of your dotfiles, and Claude Code's at `summary.md` as well, so a session starts knowing it. A session of Claude Code or Codex that starts in a repository is also told how that repository is checked, started and looked at, and where its file is. Point your `AGENTS.md` at the context folder for the others.
+Every agent reads `summary.md` at the start of a session, after the machine instructions and your `[agents] instructions`: Claude Code imports it, Codex's one file holds its text (or, when that would be more than Codex reads, says to read it), and opencode's `instructions` list it. devbox writes that at each `devbox up`, at each sync and whenever the context was written, wherever it is (also with `[context] branch`), and `devbox doctor` says when an agent does not read it. A session of Claude Code or Codex that starts in a repository is also told how that repository is checked, started and looked at, and where its file is.

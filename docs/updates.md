@@ -14,7 +14,7 @@ What updates by itself:
 
 `devbox update` installs the newest release of devbox on the server:
 
-1. It downloads the release's `SHA256SUMS`, `devbox` and `devbox-gateway` for this machine, and refuses them unless each matches its checksum; when `gh` is signed in, their build provenance is checked too (`gh attestation verify`).
+1. It downloads the release's `SHA256SUMS`, `devbox` and `devbox-gateway` for this machine, and refuses them unless each matches its checksum; when `gh` is signed in, their build provenance is checked too (`gh attestation verify`); `devbox doctor` says whether it is.
 2. It puts them in `/usr/local/lib/devbox/releases/<tag>/` beside the release in use, and points `/usr/local/lib/devbox/current` at the new one (`/usr/local/bin/devbox` runs `current/devbox`).
 3. It runs the new release's `devbox up --yes`, which restarts the gateway on the new binary and puts the same `devbox` in the devbox. A devbox that is asleep is not woken for it: the gateway brings the new `devbox` into the devbox at its next wake, before the sync. At every wake the gateway compares the devbox's `devbox` with the server's by checksum and replaces one that is not the release's; `devbox status` and `devbox doctor` say when the devbox runs another devbox than the server, and `devbox up` puts it right.
 4. If that fails, or the gateway is not healthy afterwards, it goes back: `current` points at the release before, the gateway restarts on it, that release's `up` runs, and the new release is removed. The result says `rolled-back`, with why.

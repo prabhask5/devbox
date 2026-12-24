@@ -148,6 +148,15 @@ li:first-child {
   font-size: 13px;
   font-variant-numeric: tabular-nums;
 }
+.t .more::before {
+  content: " · ";
+}
+/* On a phone the label needs the width: the line above the list says the same words. */
+@media (max-width: 480px) {
+  .t .more {
+    display: none;
+  }
+}
 li.pending .lbl {
   color: var(--dim);
 }

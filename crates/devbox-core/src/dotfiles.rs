@@ -148,6 +148,30 @@ pub fn apply(system: &dyn System, apply: &Apply<'_>) -> Applied {
     Applied { agents: done, kits, problems }
 }
 
+/// Writes again what the agents read at the start of a session, and nothing else: the context has
+/// just been written, and Codex's one file holds its text. With the copies of the kits there are.
+pub fn instructions(
+    system: &dyn System,
+    home: &Path,
+    dotfiles: &Path,
+    manifest: &crate::config::DotfilesManifest,
+) {
+    let kits = crate::kits::update(system, home, &manifest.kits, false);
+    let context = context_home(&manifest.context);
+    let setup = crate::agents::Setup {
+        home,
+        dotfiles,
+        agents: &manifest.agents,
+        context_dir: &context,
+        kits: &kits,
+    };
+    let mut done = crate::agents::Applied {
+        kits: vec![crate::kits::Added::default(); kits.len()],
+        ..crate::agents::Applied::default()
+    };
+    crate::agents::instructions(system, &setup, &mut done);
+}
+
 /// Links a file of the dotfiles to where a program reads it, as `dotfiles.sh` does, so that an
 /// edit in either place is the same file. A file of the user's that was there is kept first
 /// (`~/.local/state/devbox/before-dotfiles`); a folder there is left alone, and said.

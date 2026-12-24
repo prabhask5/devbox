@@ -278,6 +278,15 @@ fn kit_instructions(system: &dyn System, setup: &Setup<'_>) -> Vec<(usize, Strin
         .collect()
 }
 
+/// The developer context's summary, once there is one: its path from the home, and its text. Every
+/// agent reads it after the user's instructions, and none is pointed at a file that is not there.
+fn context_summary(system: &dyn System, setup: &Setup<'_>) -> Option<(String, String)> {
+    let from_home = format!("{}/summary.md", setup.context_dir);
+    let text =
+        String::from_utf8_lossy(&system.read(&setup.home.join(&from_home)).ok()?).into_owned();
+    (!text.trim().is_empty()).then_some((from_home, text))
+}
+
 /// Brings everything devbox gives agents up to date. Idempotent and best effort: what cannot be
 /// done is said in [`Applied::notes`] and tried again the next time.
 pub fn apply(system: &dyn System, setup: &Setup<'_>) -> Applied {
@@ -287,27 +296,7 @@ pub fn apply(system: &dyn System, setup: &Setup<'_>) -> Applied {
         done.kits[i].instructions = true;
     }
     let skip = |name: &str| setup.agents.skip.iter().any(|s| s == name);
-    let devbox_text = render(system);
-    let devbox_file = setup.home.join(INSTRUCTIONS_HOME);
-    if !skip("instructions") {
-        write_if_changed(system, &devbox_file, devbox_text.as_bytes(), 0o644, &mut done);
-    }
-    let owner = setup
-        .agents
-        .instructions
-        .as_ref()
-        .map(|rel| setup.dotfiles.join(rel))
-        .filter(|path| system.exists(path));
-    claude_instructions(system, setup, owner.as_deref(), skip("instructions"), &mut done);
-    codex_instructions(
-        system,
-        setup,
-        owner.as_deref(),
-        &devbox_text,
-        skip("instructions"),
-        &mut done,
-    );
-    opencode_instructions(system, setup, owner.as_deref(), skip("instructions"), &mut done);
+    instructions(system, setup, &mut done);
     skills(system, setup, &mut done);
     qa(system, setup.home, skip("qa"), &mut done);
     kit_commands(system, setup, &mut done);
@@ -321,6 +310,27 @@ pub fn apply(system: &dyn System, setup: &Setup<'_>) -> Applied {
     path_for_services(system, setup.home, &mut done);
     ignore_everywhere(system, setup.home, &mut done);
     done
+}
+
+/// What each agent reads at the start of every session, in one order for all of them: devbox's
+/// machine instructions, each kit's, the user's, and the developer context. A part of [`apply`],
+/// also done alone once the context was written ([`crate::dotfiles::instructions`]).
+pub(crate) fn instructions(system: &dyn System, setup: &Setup<'_>, done: &mut Applied) {
+    let off = setup.agents.skip.iter().any(|s| s == "instructions");
+    let devbox_text = render(system);
+    let devbox_file = setup.home.join(INSTRUCTIONS_HOME);
+    if !off {
+        write_if_changed(system, &devbox_file, devbox_text.as_bytes(), 0o644, done);
+    }
+    let owner = setup
+        .agents
+        .instructions
+        .as_ref()
+        .map(|rel| setup.dotfiles.join(rel))
+        .filter(|path| system.exists(path));
+    claude_instructions(system, setup, owner.as_deref(), off, done);
+    codex_instructions(system, setup, owner.as_deref(), &devbox_text, off, done);
+    opencode_instructions(system, setup, owner.as_deref(), off, done);
 }
 
 /// The machine instructions, with this VM's memory and disk.
@@ -420,7 +430,9 @@ fn claude_instructions(
     }
     if let (Some(rel), Some(_)) = (&setup.agents.instructions, owner) {
         lines.push(format!("@~/dotfiles/{rel}"));
-        lines.push(format!("@~/{}/summary.md", setup.context_dir));
+    }
+    if let Some((from_home, _)) = context_summary(system, setup) {
+        lines.push(format!("@~/{from_home}"));
     }
     if lines.is_empty() {
         return;
@@ -511,6 +523,21 @@ fn codex_instructions(
         }
         text.push_str(&theirs);
     }
+    if let Some((from_home, summary)) = context_summary(system, setup) {
+        if !text.is_empty() {
+            text.push_str("\n\n");
+        }
+        let _ = write!(
+            text,
+            "# The developer context: who the user is and what they work on (`~/{from_home}`)\n\n"
+        );
+        // Codex cuts its file at the limit: what would not fit is named, not cut.
+        if text.len() + summary.len() + CODEX_MARK.len() < CODEX_LIMIT {
+            text.push_str(&summary);
+        } else {
+            let _ = writeln!(text, "It does not fit here: read `~/{from_home}` before you start.");
+        }
+    }
     if text.is_empty() {
         return;
     }
@@ -570,6 +597,9 @@ fn opencode_instructions(
             "~/dotfiles/{}",
             setup.agents.instructions.as_deref().unwrap_or_default()
         ));
+    }
+    if let Some((from_home, _)) = context_summary(system, setup) {
+        wanted.push(format!("~/{from_home}"));
     }
     let record = setup.home.join(".local/state/devbox/opencode-instructions");
     let before: Vec<String> = system

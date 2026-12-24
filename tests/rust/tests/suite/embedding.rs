@@ -820,29 +820,40 @@ fn the_release_for_a_new_vm_is_the_newest_devbox_release_whatever_else_was_relea
     );
 }
 
-/// The newest release is the first GitHub lists, whatever its number: no number is compared.
-/// v1.0.0, made after v2.37.0, is the one installed.
+/// The newest release is the one with the highest number, wherever GitHub lists it: numbers are
+/// compared as numbers (1.10 is after 1.9), and drafts, pre-releases and what is not devbox's
+/// never count, whatever their number.
 #[test]
-fn the_newest_release_is_the_first_github_lists_whatever_its_number() {
-    let system = dokploy();
-    system.remove_file(std::path::Path::new("/usr/local/lib/devbox/current/devbox")).unwrap();
-    system.program("curl", |command| {
-        let url = command.args.last().map_or_default(String::as_str);
-        url.contains("/releases?").then(|| devbox_core::system::Output {
-            code: Some(0),
-            stdout:
-                br#"[{"tag_name": "v1.0.0"}, {"tag_name": "v2.37.0"}, {"tag_name": "v2.36.0"}]"#
-                    .to_vec(),
-            ..devbox_core::system::Output::default()
-        })
-    });
-    let report = setup::up(&system, &fresh(), &mut Yes).unwrap();
-    assert_eq!(report.outcome, Outcome::Applied, "{}", render::human(&report));
-    system.incus(|incus| {
-        let file = &incus.instances["devbox"].files["/var/lib/devbox-install/env"];
-        let env = String::from_utf8_lossy(&file.data).into_owned();
-        assert!(env.contains("RELEASE='v1.0.0'"), "{env}");
-    });
+fn the_newest_release_is_the_highest_number_wherever_github_lists_it() {
+    for (listed, newest) in [
+        (r#"[{"tag_name": "v1.0.0"}, {"tag_name": "v1.7.0"}, {"tag_name": "v1.6.2"}]"#, "v1.7.0"),
+        (
+            r#"[{"tag_name": "v1.9.0"}, {"tag_name": "v1.9.10"}, {"tag_name": "v1.10.0"}]"#,
+            "v1.10.0",
+        ),
+        (
+            r#"[{"tag_name": "ssh-v9.0.0"}, {"tag_name": "v3.0.0", "draft": true}, {"tag_name": "v2.0.0-rc.1", "prerelease": true}, {"tag_name": "v2.0.0-rc.2"}, {"tag_name": "vnext"}, {"tag_name": "v1.2.0"}]"#,
+            "v1.2.0",
+        ),
+    ] {
+        let system = dokploy();
+        system.remove_file(std::path::Path::new("/usr/local/lib/devbox/current/devbox")).unwrap();
+        system.program("curl", move |command| {
+            let url = command.args.last().map_or_default(String::as_str);
+            url.contains("/releases?").then(|| devbox_core::system::Output {
+                code: Some(0),
+                stdout: listed.as_bytes().to_vec(),
+                ..devbox_core::system::Output::default()
+            })
+        });
+        let report = setup::up(&system, &fresh(), &mut Yes).unwrap();
+        assert_eq!(report.outcome, Outcome::Applied, "{}", render::human(&report));
+        system.incus(|incus| {
+            let file = &incus.instances["devbox"].files["/var/lib/devbox-install/env"];
+            let env = String::from_utf8_lossy(&file.data).into_owned();
+            assert!(env.contains(&format!("RELEASE='{newest}'")), "{listed}\n{env}");
+        });
+    }
 }
 
 #[test]
