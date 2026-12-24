@@ -555,7 +555,12 @@ pub(crate) fn render_status(status: &Value, zone: &crate::zone::Zone) -> String 
         let _ = write!(health, "\n              ✗ {problem}");
     }
     let mut out = format!("devbox — {}\n\n", text(&status["domain"]));
-    let _ = writeln!(out, "  Devbox's VM {}: {state}, {}", text(&vm["name"]), text(&vm["address"]));
+    // The instance is named only when it is not the `devbox` everyone has.
+    let named = match vm["name"].as_str() {
+        None | Some("devbox") => String::new(),
+        Some(name) => format!("{name}, "),
+    };
+    let _ = writeln!(out, "  VM          {named}{state}, {}", text(&vm["address"]));
     let _ = writeln!(out, "  Storage     {}", render_pool(&status["pool"]));
     if let (Some(total), Some(free)) =
         (gateway["vmDisk"]["total"].as_u64(), gateway["vmDisk"]["free"].as_u64())
@@ -976,7 +981,25 @@ if [ -d "$h/dotfiles/.git" ]; then
   echo "dotfiles_mirror=${d:-?} ${b:-?} ${ab:-? ?} $n"
   [ "$n" -gt 0 ] && echo "dotfiles_files=$(printf '%s\n' "$f" | head -n 10 | tr '\n' '\037')"
   rules=$(sed -n 's/^ *instructions *= *"\([^"]*\)".*/\1/p' "$h/dotfiles/devbox.toml" 2>/dev/null | head -n 1)
-  if [ -n "$rules" ]; then [ -s "$h/dotfiles/$rules" ] && grep -qsxF "@~/dotfiles/$rules" "$h/.claude/CLAUDE.md" && echo "agent_rules=yes" || echo "agent_rules=no"; fi
+  l=
+  if [ -n "$rules" ] && [ ! -s "$h/dotfiles/$rules" ]; then l="missing "; rules=; fi
+  # The context's summary, where devbox writes it (dotfiles.rs, `context_home`).
+  t() { sed -n '/^\[context\]/,/^\[/s/^ *'"$1"' *= *"\([^"]*\)".*/\1/p' "$h/dotfiles/devbox.toml" 2>/dev/null | head -n 1; }
+  c=$(t dir); c="${c:-context}/summary.md"
+  if [ -n "$(t branch)" ]; then c=".local/share/devbox/context-branch/$c"; else c="dotfiles/$c"; fi
+  grep -qs '[^[:space:]]' "$h/$c" || c=
+  has() { grep -qsF -- "$3" "$h/$2" || l="$l$1 "; }
+  if [ -n "$rules" ]; then
+    has "claude:rules" .claude/CLAUDE.md "@~/dotfiles/$rules"
+    has "codex:rules" .codex/AGENTS.md "$(grep -m 1 '[^[:space:]]' "$h/dotfiles/$rules")"
+    has "opencode:rules" .config/opencode/opencode.json "~/dotfiles/$rules"
+  fi
+  if [ -n "$c" ]; then
+    has "claude:context" .claude/CLAUDE.md "@~/$c"
+    has "codex:context" .codex/AGENTS.md "~/$c"
+    has "opencode:context" .config/opencode/opencode.json "~/$c"
+  fi
+  if [ -n "$l" ]; then echo "agent_rules=$l"; elif [ -n "$rules$c" ]; then echo "agent_rules=yes"; fi
 fi
 [ -s "$h/.local/state/devbox/kits.json" ] && echo "kits=$(head -c 65536 "$h/.local/state/devbox/kits.json" | tr -d '\n')"
 [ -s "$h/.local/state/devbox/dotfiles-check" ] && echo "dotfiles_check=$(head -n 20 "$h/.local/state/devbox/dotfiles-check" | tr '\n' '\037')"
@@ -1866,8 +1889,22 @@ fn mirror_state(found: &str, names: &str, editor: &str) -> (bool, String) {
     }
 }
 
+/// Which agents do not read what, from what the VM's checks print: pairs (`codex:context`), and
+/// `missing` when the file the dotfiles name is not there.
+fn agents_lack(rules: &str) -> String {
+    let said: Vec<String> = rules
+        .split_whitespace()
+        .map(|lack| match lack.split_once(':') {
+            Some((agent, "rules")) => format!("{agent} does not read your instructions"),
+            Some((agent, _)) => format!("{agent} does not read the context"),
+            None => "the file `[agents] instructions` names is not in the dotfiles".to_owned(),
+        })
+        .collect();
+    said.join("; ")
+}
+
 /// The dotfiles and agents as the VM's checks found them: problems in the dotfiles, whether
-/// Claude Code reads the user's instructions, what waits for `devbox up` on the server, and hook
+/// every agent reads the user's instructions and the context, what waits for `devbox up` on the server, and hook
 /// entries that run a file that is gone (warnings).
 fn dotfiles_checks(
     config: &Value,
@@ -1889,14 +1926,10 @@ fn dotfiles_checks(
     if !rules.is_empty() {
         checks.check(
             "agent-rules",
-            "Claude Code reads your agent instructions",
+            "Every agent reads your instructions and the context",
             rules == "yes",
-            if rules == "yes" {
-                "from the dotfiles"
-            } else {
-                "~/.claude/CLAUDE.md does not name them"
-            },
-            Fix::run(Place::Vm, "devbox agents", true, "writes ~/.claude/CLAUDE.md with them"),
+            if rules == "yes" { "from the dotfiles".to_owned() } else { agents_lack(rules) },
+            Fix::run(Place::Vm, "devbox agents", true, "writes each agent's instructions again"),
         );
     }
     let waiting: Vec<&str> =
@@ -2293,6 +2326,21 @@ fn key_checks(system: &dyn System, paths: &Paths, checks: &mut Checks) {
     }
 }
 
+/// Whether an update also checks who built the release: said here, where it can be put right, and
+/// not at every update, which checks the checksums either way.
+fn attestation_check(system: &dyn System, checks: &mut Checks) {
+    let (id, title) = ("attestations", "Updates check who built the release");
+    if super::update::attestations(system) {
+        checks.add(id, title, Ok("gh verifies each release's build attestations".to_owned()));
+    } else {
+        checks.skip(
+            id,
+            title,
+            "only its SHA256SUMS: the build attestations take gh, installed and signed in (`sudo gh auth login` on the server)",
+        );
+    }
+}
+
 /// `devbox doctor`: every check, with the fix for each one that fails.
 #[must_use]
 pub fn doctor(system: &dyn System, options: &StatusOptions) -> DoctorReport {
@@ -2310,6 +2358,7 @@ pub fn doctor(system: &dyn System, options: &StatusOptions) -> DoctorReport {
             ban_checks(system, &config, &mut checks);
             key_checks(system, paths, &mut checks);
         }
+        attestation_check(system, &mut checks);
         vm_checks(system, paths, &config, instance.as_ref(), &mut checks);
     }
     let ok = !checks.0.iter().any(|check| check["result"] == json!("fail"));

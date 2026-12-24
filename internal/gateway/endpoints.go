@@ -77,7 +77,10 @@ const editorScriptBody = `(() => {
   const follow = (s) => {
     clearInterval(tick); tick = null;
     if (s.warning) {
-      const draw = () => show(s.warning.text.replace(/in \d+s/, "in " + Math.max(0, Math.round((s.warning.sleepsAt - Date.now()) / 1000)) + "s"));
+      const draw = () => {
+        const left = Math.round((s.warning.sleepsAt - Date.now()) / 1000);
+        show(s.warning.text.replace(/in \d+s/, left > 0 ? "in " + left + "s" : "now"));
+      };
       draw();
       tick = setInterval(draw, 1000);
     } else if (s.keptAwake && s.keptAwake.at > kept) {

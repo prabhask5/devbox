@@ -65,7 +65,7 @@ The crates count as devbox's releases do, and follow semantic versioning: depend
 
 | Module | What |
 |---|---|
-| `setup`, `commands`, `render` | the commands as functions, as a person runs them, and their text (above). `commands::HOST_COMMANDS` has each server command with its help, live title and flags, for an embedder to list the same |
+| `setup`, `commands`, `render` | the commands as functions, as a person runs them, and their text (above). `commands::HOST_COMMANDS` has each command that runs on the server with its help, live title and flags, for an embedder to list the same; `commands::DEVBOX_COMMANDS` names the ones that run in the devbox. `commands::log` takes the changes the embedder keeps itself and shows them among devbox's |
 | `setup::pair`, `setup::ssh`, `setup::host_shell`, `setup::sleep` | `devbox pair`; the keys let in, the gateway's bans and `ssh status`; the server's own shell through the gateway; `devbox sleep` and what `status --why` says |
 | `talk`, `ask`, `kept`, `ui` | questions, steps and changes; the settings `up` asks for; the changes kept in `changes.jsonl`; the terminal (above) |
 | `system`, `fake` | `System` and `Host`; `FakeSystem` and `FakeIncus`, for tests without a machine |

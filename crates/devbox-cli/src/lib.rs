@@ -53,6 +53,17 @@ pub fn parses(words: &[String]) -> Result<(), String> {
     Cli::try_parse_from(words).map(|_| ()).map_err(|error| error.to_string())
 }
 
+/// Every command there is, and whether it is one a person types (the others are what devbox calls
+/// itself, which no help lists). For the test that each has its place.
+#[doc(hidden)]
+#[must_use]
+pub fn every_command() -> Vec<(String, bool)> {
+    <Cli as clap::CommandFactory>::command()
+        .get_subcommands()
+        .map(|command| (command.get_name().to_owned(), !command.is_hide_set()))
+        .collect()
+}
+
 #[derive(Parser)]
 #[command(name = "devbox", version = VERSION, propagate_version = true)]
 struct Cli {
@@ -164,6 +175,14 @@ enum Command {
         #[arg(long, value_name = "FILE")]
         password_file: Option<PathBuf>,
     },
+    /// Show every change devbox made here, with what made it and why
+    Log {
+        /// Only the changes that say this word
+        word: Option<String>,
+        /// Print them as JSON
+        #[arg(long)]
+        json: bool,
+    },
     /// Clone and update every repository without losing local work
     Sync {
         /// Print progress as one JSON object per line
@@ -179,7 +198,7 @@ enum Command {
         #[arg(long, value_name = "NAME", conflicts_with_all = ["repo", "list"])]
         restore: Option<String>,
     },
-    /// In the devbox: whether anything runs that should keep it awake
+    /// Whether anything runs that should keep it awake
     Busy {
         /// Print it as JSON
         #[arg(long)]
@@ -197,7 +216,7 @@ enum Command {
         #[arg(long, value_name = "STEP:MS", hide = true)]
         sleeping: Option<String>,
     },
-    /// In the devbox: what keeps it awake, and how to end it
+    /// What keeps it awake, and how to end it
     Awake {
         #[command(subcommand)]
         action: Option<awake::Action>,
@@ -205,7 +224,7 @@ enum Command {
         #[arg(long, hide = true)]
         lines: bool,
     },
-    /// In the devbox, after it wakes: set the clock, then sync the repositories
+    /// After the devbox wakes: set the clock, then sync the repositories
     Wake {
         /// Print progress as one JSON object per line
         #[arg(long)]
@@ -214,7 +233,7 @@ enum Command {
         #[arg(long, value_name = "UNIX SECONDS")]
         now: Option<u64>,
     },
-    /// In the devbox: upgrade packages, code-server and agents, if due
+    /// Upgrade packages, code-server and agents, if due
     Maintain {
         /// Print the result as JSON
         #[arg(long)]
@@ -223,20 +242,12 @@ enum Command {
         #[arg(long)]
         force: bool,
     },
-    /// In the devbox: push agent alerts to your phone (the devbox-alerts service runs this)
+    /// Push agent alerts to your phone (the devbox-alerts service runs this)
     Alerts {
         #[command(subcommand)]
         command: Option<AlertsCommand>,
     },
-    /// Show every change devbox made on this server (or in this devbox), with what made it and why
-    Log {
-        /// Only the changes that say this word
-        word: Option<String>,
-        /// Print them as JSON
-        #[arg(long)]
-        json: bool,
-    },
-    /// In the devbox: remove what closed terminals left, hold shared caches to their limits, and
+    /// Remove what closed terminals left, hold shared caches to their limits, and
     /// show what grew outside them
     Clean {
         /// Show what would go and why, and remove nothing
@@ -259,19 +270,19 @@ enum Command {
         #[arg(long, hide = true)]
         tight: bool,
     },
-    /// In the devbox: bring back what the cleanup took away, by the number its change has in
+    /// Bring back what the cleanup took away, by the number its change has in
     /// `devbox log clean`; without a number, list what there is
     Undo {
         /// The number
         number: Option<String>,
     },
-    /// In the devbox: what a terminal's shell and its agents' hooks call
+    /// What a terminal's shell and its agents' hooks call
     #[command(hide = true)]
     Session {
         #[command(subcommand)]
         command: SessionCommand,
     },
-    /// In the devbox: how the devbox reaches the gateway at once. The gateway keeps `--wait` waiting;
+    /// How the devbox reaches the gateway at once. The gateway keeps `--wait` waiting;
     /// what asks it for something pokes it
     #[command(hide = true)]
     Nudge {
@@ -297,7 +308,7 @@ enum Command {
         #[arg(long, value_name = "SECONDS", requires = "tell")]
         warning: Option<u64>,
     },
-    /// In the devbox: fetch the kits, install the manifest's tools, and write the machine
+    /// Fetch the kits, install the manifest's tools, and write the machine
     /// instructions, `qa`, the skills and the hooks for every agent
     #[command(hide = true)]
     Agents {
@@ -311,7 +322,7 @@ enum Command {
         #[command(subcommand)]
         command: DotfilesCommand,
     },
-    /// In the devbox: the Docker socket of each terminal (devbox-docker-proxy.service runs this)
+    /// The Docker socket of each terminal (devbox-docker-proxy.service runs this)
     #[command(hide = true)]
     DockerProxy,
     /// Refresh the developer context for AI agents
@@ -1017,15 +1028,20 @@ fn home(system: &dyn System) -> PathBuf {
     PathBuf::from(system.env("HOME").filter(|h| !h.is_empty()).unwrap_or_else(|| "/".to_owned()))
 }
 
+/// The dotfiles' checkout: `~/dotfiles`, or where `DEVBOX_DOTFILES` says.
+fn dotfiles_dir(system: &dyn System) -> PathBuf {
+    system
+        .env("DEVBOX_DOTFILES")
+        .filter(|d| !d.is_empty())
+        .map_or_else(|| home(system).join("dotfiles"), PathBuf::from)
+}
+
 /// The dotfiles manifest's settings, or the defaults when there is none. A manifest that cannot
 /// be read is said on `stderr` and the defaults are used: nothing in the devbox stops for it.
 fn manifest(system: &dyn System, stderr: &mut dyn Write) -> devbox_core::config::DotfilesManifest {
-    let dir = system
-        .env("DEVBOX_DOTFILES")
-        .filter(|d| !d.is_empty())
-        .map_or_else(|| home(system).join("dotfiles"), PathBuf::from);
-    let text =
-        system.read(&dir.join("devbox.toml")).map(|b| String::from_utf8_lossy(&b).into_owned());
+    let text = system
+        .read(&dotfiles_dir(system).join("devbox.toml"))
+        .map(|b| String::from_utf8_lossy(&b).into_owned());
     let text = match text {
         Ok(text) => text,
         Err(_) => "version = 1\n".to_owned(),
@@ -1047,6 +1063,80 @@ fn manifest(system: &dyn System, stderr: &mut dyn Write) -> devbox_core::config:
 fn in_vm(system: &dyn System) -> bool {
     system.exists(std::path::Path::new(maintain::ROOT))
         && !system.exists(&Paths::from_env(system).etc.join("devbox.toml"))
+}
+
+/// Where this runs, which decides what the help lists and what is refused.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Here {
+    /// The devbox ([`in_vm`]).
+    Devbox,
+    /// A server devbox is set up on: its config is there.
+    Server,
+    /// Neither says so: a server before its first `devbox up`, or a computer with a checkout of
+    /// the dotfiles. The help is the server's, and nothing is refused.
+    Unknown,
+}
+
+impl Here {
+    fn of(system: &dyn System) -> Self {
+        if in_vm(system) {
+            Self::Devbox
+        } else if system.exists(&Paths::from_env(system).etc.join("devbox.toml")) {
+            Self::Server
+        } else {
+            Self::Unknown
+        }
+    }
+
+    /// Whether the help lists the command here: it runs here.
+    fn lists(self, name: &str) -> bool {
+        match self {
+            Self::Devbox => commands::DEVBOX_COMMANDS.contains(&name),
+            Self::Server | Self::Unknown => commands::host_command(name).is_some(),
+        }
+    }
+
+    /// What to do instead when the command runs only in the other place; `None` when it runs
+    /// here. What devbox calls itself (`devbox session`) is on neither list, and never refused.
+    fn elsewhere(self, name: &str) -> Option<String> {
+        if self.lists(name) {
+            return None;
+        }
+        match self {
+            Self::Devbox => commands::host_command(name).map(|_| {
+                format!("`devbox {name}` runs on the server, not in the devbox: type it there")
+            }),
+            Self::Server => commands::DEVBOX_COMMANDS.contains(&name).then(|| {
+                format!("`devbox {name}` runs in the devbox, not on the server: `ssh devbox`, then type it there")
+            }),
+            Self::Unknown => None,
+        }
+    }
+}
+
+/// The command line as its help says it `here`: every command that runs here, and no other. The
+/// rest still parses, so that it can be told where it runs, and its own `--help` answers.
+fn command_line(here: Here) -> clap::Command {
+    let line = <Cli as clap::CommandFactory>::command().mut_subcommands(|command| {
+        let hidden = command.is_hide_set() || !here.lists(command.get_name());
+        let status = here == Here::Devbox && command.get_name() == "status";
+        let command = command.hide(hidden);
+        if status {
+            command.about(
+                "Show the devbox's versions, its last sync and maintenance, and what keeps it awake",
+            )
+        } else {
+            command
+        }
+    });
+    line.after_help(match here {
+        Here::Devbox => {
+            "These are the devbox's commands. `devbox --help` on the server lists the server's."
+        }
+        Here::Server | Here::Unknown => {
+            "These are the server's commands. `devbox --help` in the devbox lists the devbox's."
+        }
+    })
 }
 
 /// `devbox archive` in the devbox: `~/archive` and the dotfiles' archives; `archive clean` empties
@@ -1503,6 +1593,16 @@ fn keep_sleeping(system: &dyn System, said: Option<&str>) {
         None => {
             let _ = system.remove_file(&path);
         }
+    }
+}
+
+/// At a look of the gateway's during a save, the shells that say how long it has left say it as
+/// of now.
+fn count_the_save(system: &dyn System) {
+    let state_dir = devbox_sync::Options::from_env(system).state_dir;
+    if let Some((took, Some(expect))) = saving_now(system, &state_dir) {
+        let left = expect.saturating_sub(took) / 1000;
+        notice::tick(system, &state_dir, &proc_dir(system), Some(left));
     }
 }
 
@@ -2096,28 +2196,30 @@ fn up(
     ended(done, stderr)
 }
 
-/// `devbox log`: the changes kept on this server, or in this devbox when there are none here.
-fn log(system: &dyn System, word: Option<&str>, json: bool, stdout: &mut dyn Write) -> ExitCode {
+/// `devbox log`: the changes kept on this server, or in this devbox.
+fn log(
+    system: &dyn System,
+    word: Option<&str>,
+    json: bool,
+    stdout: &mut dyn Write,
+    stderr: &mut dyn Write,
+) -> ExitCode {
+    let owner = terminal::Owner::new(system);
     let host = kept::file(&Paths::from_env(system));
-    let file = if system.exists(&host) {
-        host
-    } else {
-        devbox_sync::Options::from_env(system).state_dir.join(kept::FILE)
-    };
+    if !in_vm(system) && system.exists(&host) {
+        return ended(
+            commands::log(&front(system, &owner), Vec::new(), (word, json), stdout),
+            stderr,
+        );
+    }
+    let file = devbox_sync::Options::from_env(system).state_dir.join(kept::FILE);
     let changes = kept::read(system, &file);
     let _ = if json {
         writeln!(stdout, "{}", serde_json::to_string_pretty(&changes).unwrap_or_default())
     } else {
-        write!(
-            stdout,
-            "{}",
-            kept::render(
-                &changes,
-                word,
-                &devbox_core::zone::Zone::load(system),
-                i64::try_from(unix_now(system)).unwrap_or(0)
-            )
-        )
+        let zone = devbox_core::zone::Zone::load(system);
+        let now = i64::try_from(unix_now(system)).unwrap_or(0);
+        write!(stdout, "{}", kept::render(&changes, word, &zone, now))
     };
     ExitCode::SUCCESS
 }
@@ -2337,6 +2439,12 @@ fn context(
     }
     let dir = outcome.dir.display();
     let changed = outcome.changed || outcome.summarized;
+    // Only in the devbox, whose agents' files devbox writes: never on another computer.
+    if in_vm(system) {
+        let home = home(system);
+        let dotfiles = dotfiles_dir(system);
+        devbox_core::dotfiles::instructions(system, &home, &dotfiles, &manifest(system, stderr));
+    }
     let _ = match &outcome.committed {
         Committed::Pushed => writeln!(stdout, "context updated and pushed"),
         Committed::Kept(why) => writeln!(stdout, "context committed in {dir}, not pushed: {why}"),
@@ -2439,8 +2547,19 @@ where
     I: IntoIterator<Item = T>,
     T: Into<OsString> + Clone,
 {
-    let cli = match Cli::try_parse_from(args) {
-        Ok(cli) => cli,
+    let here = Here::of(system);
+    let parsed = command_line(here).try_get_matches_from(args).and_then(|given| {
+        if let Some(why) = given.subcommand_name().and_then(|name| here.elsewhere(name)) {
+            return Ok(Err(why));
+        }
+        <Cli as clap::FromArgMatches>::from_arg_matches(&given).map(Ok)
+    });
+    let cli = match parsed {
+        Ok(Ok(cli)) => cli,
+        Ok(Err(elsewhere)) => {
+            let _ = writeln!(stderr, "devbox: {elsewhere}");
+            return ExitCode::from(EXIT_FAILED);
+        }
         Err(err) => {
             // Help and version are "errors" that belong on stdout and exit 0. A failed write has
             // nowhere to be reported, so it is ignored.
@@ -2526,7 +2645,11 @@ fn tell(
     // A warning holds until the gateway says anything else: it was kept awake, or it is saving.
     let state_dir = devbox_sync::Options::from_env(system).state_dir;
     nudge::warned(system, &state_dir, warning);
-    notice::tell(system, (&state_dir, &proc_dir(system)), &system.stdin(), warning, stdout)
+    let counts = warning.map(notice::Counts::Warning).or_else(|| {
+        let (took, expect) = saving_now(system, &state_dir).filter(|_| sleeping.is_some())?;
+        Some(notice::Counts::Save((expect?.saturating_sub(took) / 1000).max(1)))
+    });
+    notice::tell(system, (&state_dir, &proc_dir(system)), &system.stdin(), counts, stdout)
 }
 
 /// `devbox nudge`: a poke, a wait for one (`--wait`), or the gateway's answer (`--answer`).
@@ -2589,7 +2712,7 @@ fn dispatch(
 ) -> ExitCode {
     match cli.command {
         Command::Up(args) => up(system, &args, stdout, stderr),
-        Command::Log { word, json } => log(system, word.as_deref(), json, stdout),
+        Command::Log { word, json } => log(system, word.as_deref(), json, stdout, stderr),
         Command::Down { dry_run, yes } => down(system, (dry_run, yes), stdout, stderr),
         Command::Update { release, dry_run, yes, json } => {
             update(system, release, (dry_run, yes, json), stdout, stderr)
@@ -2609,6 +2732,7 @@ fn dispatch(
         }
         Command::Busy { json, idle_secs, sleeps_at, sleeping } => {
             keep_sleeping(system, sleeping.as_deref());
+            count_the_save(system);
             busy(system, (json, idle_secs, sleeps_at), stdout, stderr)
         }
         Command::Awake { action, lines } => {

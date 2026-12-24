@@ -1,6 +1,6 @@
 devbox — example.com
 
-  Devbox's VM devbox: running, 10.77.0.10
+  VM          running, 10.77.0.10
   Storage     40.0 GiB used of 100.0 GiB, 60.0 GiB free (pool default, zfs)
   Gateway     version 3f9c2d1
   Release     v1.1.0

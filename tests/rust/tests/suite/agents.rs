@@ -324,7 +324,7 @@ fn the_machine_instructions_are_read_before_the_user_s_by_every_agent() {
     home.apply(&manifest);
     assert_eq!(
         home.read(".claude/CLAUDE.md"),
-        "@~/.config/devbox/AGENTS.md\n@~/dotfiles/agents/AGENTS.md\n@~/dotfiles/context/summary.md\n"
+        "@~/.config/devbox/AGENTS.md\n@~/dotfiles/agents/AGENTS.md\n"
     );
     let codex = home.read(".codex/AGENTS.md");
     let (machine, owner) =
@@ -356,4 +356,88 @@ fn the_machine_instructions_are_read_before_the_user_s_by_every_agent() {
     other.apply(&manifest);
     assert_eq!(other.read(".local/state/devbox/before-dotfiles/.claude/CLAUDE.md"), "my own\n");
     assert!(other.read(".claude/CLAUDE.md").starts_with("@~/.config/devbox/AGENTS.md\n"));
+}
+
+/// The developer context reaches every agent, wherever it is written (in the dotfiles, or in
+/// devbox's folder while it has a branch of its own), with instructions in the dotfiles and
+/// without: after the machine's and the user's, and only once there is one.
+#[test]
+fn every_agent_reads_the_context_after_the_user_s_instructions_once_there_is_one() {
+    let named = "version = 1\n[agents]\ninstructions = \"agents/AGENTS.md\"\n";
+    for (branch, at) in [
+        ("", "dotfiles/notes"),
+        ("branch = \"context\"\n", ".local/share/devbox/context-branch/notes"),
+    ] {
+        for instructions in [true, false] {
+            let home = Home::new();
+            let mut manifest = format!("version = 1\n[context]\ndir = \"notes\"\n{branch}");
+            if instructions {
+                home.write("dotfiles/agents/AGENTS.md", "# How to work with me\n");
+                manifest = format!("{named}[context]\ndir = \"notes\"\n{branch}");
+            }
+            let manifest = home.manifest(&manifest);
+            let write = || {
+                devbox_core::dotfiles::instructions(
+                    &Host::new(),
+                    home.dir.path(),
+                    &home.path("dotfiles"),
+                    &manifest,
+                );
+            };
+            let summary = format!("{at}/summary.md");
+
+            // No context yet: nothing names one.
+            write();
+            assert!(!home.read(".claude/CLAUDE.md").contains("summary.md"), "{at}");
+            assert!(!home.read(".codex/AGENTS.md").contains("summary.md"), "{at}");
+            assert!(
+                !std::fs::read_to_string(home.path(".config/opencode/opencode.json"))
+                    .unwrap_or_default()
+                    .contains("summary.md"),
+                "{at}"
+            );
+
+            home.write(&summary, "# About Alex\n\nBuilds atlas.\n");
+            write();
+            let own = if instructions { "@~/dotfiles/agents/AGENTS.md\n" } else { "" };
+            assert_eq!(
+                home.read(".claude/CLAUDE.md"),
+                format!("@~/.config/devbox/AGENTS.md\n{own}@~/{summary}\n")
+            );
+            let codex = home.read(".codex/AGENTS.md");
+            let at_of = |text: &str| codex.find(text).unwrap_or_else(|| panic!("{text}: {codex}"));
+            assert!(at_of("# This machine") < at_of(&format!("`~/{summary}`")));
+            assert!(at_of(&format!("`~/{summary}`")) < at_of("Builds atlas."));
+            if instructions {
+                assert!(at_of("# How to work with me") < at_of(&format!("`~/{summary}`")));
+            }
+            let opencode: Value =
+                serde_json::from_str(&home.read(".config/opencode/opencode.json")).unwrap();
+            let mut listed = vec![format!("~/{summary}")];
+            if instructions {
+                listed.insert(0, "~/dotfiles/agents/AGENTS.md".to_owned());
+            }
+            assert_eq!(opencode["instructions"], json!(listed));
+
+            // It changes, and Codex, whose one file holds its text, has the new one.
+            home.write(&summary, "# About Alex\n\nBuilds borealis.\n");
+            write();
+            let codex = home.read(".codex/AGENTS.md");
+            assert!(codex.contains("Builds borealis.") && !codex.contains("atlas"), "{codex}");
+
+            // Longer than what Codex reads: named to be read, never cut.
+            home.write(&summary, &"All about Alex. ".repeat(3000));
+            write();
+            let codex = home.read(".codex/AGENTS.md");
+            assert!(codex.contains(&format!("read `~/{summary}` before you start")), "{codex}");
+            assert!(codex.len() < 32 * 1024 && !codex.contains("All about Alex."));
+
+            // And gone again: nothing names it.
+            std::fs::remove_file(home.path(&summary)).unwrap();
+            write();
+            assert!(!home.read(".claude/CLAUDE.md").contains("summary.md"));
+            assert!(!home.read(".codex/AGENTS.md").contains("summary.md"));
+            assert!(!home.read(".config/opencode/opencode.json").contains("summary.md"));
+        }
+    }
 }

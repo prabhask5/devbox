@@ -43,6 +43,7 @@ type sshServer struct {
 	mu       sync.Mutex
 	sessions map[*sshSession]string // open sessions and the key each came in with
 	hosts    map[*hostSession]bool  // open sessions of the host's shell
+	loggedIn int                    // connections that logged in and have not ended: at most sshSessionsMax
 	health   struct {
 		rejectedAt     time.Time // the VM last refused the gateway's key
 		hostKeyChanged bool
@@ -236,14 +237,24 @@ func (s *sshServer) serve(ctx context.Context, conn net.Conn, source string) {
 	}
 	s.guard.loggedIn(source, s.g.now())
 	_ = conn.SetDeadline(time.Time{})
+	// Counted where it is checked: what comes before the session is in its map writes to the disk,
+	// and a second login meanwhile would find the same room.
 	s.mu.Lock()
-	full := len(s.sessions)+len(s.hosts) >= sshSessionsMax
+	full := s.loggedIn >= sshSessionsMax
+	if !full {
+		s.loggedIn++
+	}
 	s.mu.Unlock()
 	if full {
 		s.g.log.Warn("ssh: turned away a connection that logged in", "from", source, "reason", fmt.Sprintf("%d are open already", sshSessionsMax))
 		_ = client.Close()
 		return
 	}
+	defer func() {
+		s.mu.Lock()
+		s.loggedIn--
+		s.mu.Unlock()
+	}()
 	fingerprint := client.Permissions.Extensions["fingerprint"]
 	if client.Permissions.Extensions["to"] == "host" {
 		// When a key was last used is the same record for both lists: `devbox pair` waits on it.

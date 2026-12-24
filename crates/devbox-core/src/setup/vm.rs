@@ -452,8 +452,18 @@ pub(crate) fn record_gateway_release(
     remember(system, paths, |record| record["gateway_release"] = json!(tag))
 }
 
-/// The tag of the repository's latest release of devbox itself: the newest `v…` release that is
-/// neither a draft nor a pre-release. The repository has other releases (the SSH client's, tagged
+/// A release's number, `v1.2.3` as `(1, 2, 3)`: what says which of two is the newer. `None` for
+/// a tag that is no release of devbox (`ssh-v0.1.0`) and for a pre-release (`v1.2.0-rc.1`).
+fn number(tag: &str) -> Option<(u64, u64, u64)> {
+    let mut parts = tag.strip_prefix('v')?.split('.').map(|part| {
+        part.bytes().all(|b| b.is_ascii_digit()).then(|| part.parse::<u64>().ok()).flatten()
+    });
+    let number = (parts.next()??, parts.next()??, parts.next()??);
+    parts.next().is_none().then_some(number)
+}
+
+/// The tag of the repository's latest release of devbox itself: the `v…` release with the
+/// highest number that is neither a draft nor a pre-release. The repository has other releases (the SSH client's, tagged
 /// `ssh-v…`), so what GitHub calls its latest release is not asked for.
 pub(crate) fn latest_release(system: &dyn System, repo: &str) -> Result<String, SetupError> {
     let url = format!("{}/repos/{repo}/releases?per_page=100", crate::github::api(system));
@@ -473,17 +483,16 @@ pub(crate) fn latest_release(system: &dyn System, repo: &str) -> Result<String, 
             "the releases of {repo} could not be read from GitHub. Check the network, name a release with --release, or give a directory of binaries built for the devbox with --binaries."
         ));
     };
-    // GitHub lists them by when each was made, the newest first: the first that is devbox's is
-    // taken, and no number is compared. So v1.0.0, made after v2.37.0, is the newest.
-    let tag = releases.iter().find_map(|release| {
-        let tag = release["tag_name"].as_str()?;
-        let version = tag.strip_prefix('v')?;
-        let devbox = version.starts_with(|first: char| first.is_ascii_digit());
-        let published = release["draft"] != true && release["prerelease"] != true;
-        (devbox && published).then(|| tag.to_owned())
-    });
-    match tag {
-        Some(tag) => Ok(tag),
+    // By number, never by place: GitHub does not list them by when each was made (a release made
+    // again, or two of the same day, come in another order), so the first can be an older one.
+    let newest = releases
+        .iter()
+        .filter(|release| release["draft"] != true && release["prerelease"] != true)
+        .filter_map(|release| release["tag_name"].as_str())
+        .max_by_key(|tag| number(tag))
+        .filter(|tag| number(tag).is_some());
+    match newest {
+        Some(tag) => Ok(tag.to_owned()),
         None => fail(format!(
             "{repo} has no release of devbox yet. Name one with --release (a pre-release, say), or give a directory of binaries built for the devbox with --binaries."
         )),

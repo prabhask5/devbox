@@ -327,6 +327,7 @@ function Phases({ wake, now }: { wake: Wake; now: number }) {
         let state = "pending";
         let icon = <span class="ring" />;
         let time = eta > 0 ? `~${seconds(eta)}` : "";
+        let more = "";
         if (timing?.skipped) {
           state = "skipped";
           icon = <span class="dash">–</span>;
@@ -341,13 +342,9 @@ function Phases({ wake, now }: { wake: Wake; now: number }) {
           icon = <span class="spin" />;
           // Past its estimate a step never counts below zero: it says so.
           const running = now - timing.start;
-          time =
-            seconds(running) +
-            (eta > 0 && running > eta
-              ? " · a few more seconds"
-              : eta > 0
-                ? ` / ~${seconds(eta)}`
-                : "");
+          time = seconds(running);
+          if (eta > 0 && running > eta) more = "a few more seconds";
+          else if (eta > 0) time += ` / ~${seconds(eta)}`;
         }
         let detail = "";
         if (id === "start" && wake.kind === "restore") {
@@ -368,7 +365,10 @@ function Phases({ wake, now }: { wake: Wake; now: number }) {
               {label}
               {detail && <small>{detail}</small>}
             </span>
-            <span class="t">{time}</span>
+            <span class="t">
+              {time}
+              {more && <span class="more">{more}</span>}
+            </span>
           </li>
         );
       })}

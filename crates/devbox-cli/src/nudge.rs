@@ -90,7 +90,7 @@ pub fn wait(
         }
         if warned && looked.is_none_or(|looked| since.saturating_sub(looked) >= TYPED_LOOK) {
             looked = Some(since);
-            crate::notice::tick(system, state_dir, proc);
+            crate::notice::tick(system, state_dir, proc, None);
             if typed(system, state_dir, home, at_prompt, Some(&mut *watch))
                 .is_some_and(|typed| typed.new)
             {

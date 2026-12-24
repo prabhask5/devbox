@@ -1101,7 +1101,7 @@ fn devbox_sleep_in_the_vm_asks_the_gateway_through_busy() {
         );
         (code, String::from_utf8(out).unwrap(), String::from_utf8(err).unwrap())
     };
-    let freezes = "This terminal closes when the memory is saved; reconnect to wake it.\n";
+    let freezes = "Terminals stop when the memory is saved; ssh devbox or the editor wakes it.\n";
     let (code, out, err) = sleep(&["--if-idle"]);
     assert_eq!((code, err.as_str()), (ExitCode::from(1), ""), "{out}");
     assert!(out.starts_with(freezes), "{out}");
@@ -1158,7 +1158,7 @@ fn devbox_sleep_in_the_vm_asks_the_gateway_through_busy() {
         "{out}{err}{:?}",
         system.text(&format!("{state}/gateway-answer.json"))
     );
-    assert!(out.contains("\nThe gateway began the sleep at 16:40 EST: its maintenance first when it is due, then its memory is saved, and this terminal closes.\nSaving its memory now: saving its memory, 0s of about 1m 30s.\nAsleep once its memory is saved: this terminal closes then; reconnect to wake it.\n"), "{out}");
+    assert!(out.contains("\nThe gateway began the sleep at 16:40 EST: its maintenance first when it is due, then its memory is saved, and this terminal closes.\nSaving its memory now: saving its memory, 0s of about 1m 30s.\nAsleep once its memory is saved: its terminals stop then; ssh devbox or the editor wakes it.\n"), "{out}");
     assert!(
         out.ends_with("Awake again: it slept for 1h 0m.\n")
             || out.contains("\nAwake again: it slept for 1h"),
@@ -1817,7 +1817,7 @@ fn an_agents_hook_waits_while_the_memory_is_saved_and_goes_on_after_the_wake() {
     let (code, ..) = devbox(
         &system,
         &["devbox", "nudge", "--tell", "--sleeping", "saving:0:90000"],
-        "devbox is saving its memory, then sleeps (about 1m 30s): this terminal closes then; reconnect to wake it\n",
+        "devbox is saving its memory, then sleeps (about 1m 30s): its terminals stop then; ssh devbox or the editor wakes it\n",
     );
     assert_eq!(code, ExitCode::SUCCESS);
     // The VM freezes and is restored; five seconds of its own time later the wake's first look
@@ -2059,6 +2059,76 @@ fn a_warnings_seconds_are_counted_down_by_the_gateways_wait() {
     assert_eq!(system.text(&format!("{state}/notice")), Some(kept));
 }
 
+/// Once the warning's time is over, until the gateway's last look begins, the line says "now",
+/// not "in 0s"; a key keeps the devbox awake then as before.
+#[test]
+fn a_warning_that_is_due_says_now() {
+    const NOW: u64 = 1_790_000_000;
+    let system = vm();
+    system.set_now(UNIX_EPOCH + Duration::from_secs(NOW));
+    let state = format!("{HOME}/.local/state/devbox");
+    let warning = "devbox goes to sleep in 60s (idle 5m): press any key to keep it awake";
+    let (code, ..) = devbox(&system, &["devbox", "nudge", "--tell", "--warning", "60"], warning);
+    assert_eq!(code, ExitCode::SUCCESS);
+    for late in [60, 72] {
+        system.set_now(UNIX_EPOCH + Duration::from_secs(NOW + late));
+        devbox(&system, &["devbox", "nudge", "--wait", "1"], "");
+        let notice = system.text(&format!("{state}/notice")).unwrap();
+        assert_eq!(
+            notice.lines().nth(1),
+            Some("devbox goes to sleep now (idle 5m): press any key to keep it awake"),
+            "{notice}"
+        );
+    }
+}
+
+/// The devbox runs until its save ends, and the gateway looks at it every few seconds meanwhile:
+/// at each look the line of the save says how long it has left, in place, and past the last
+/// save's length that it is a few more seconds. The wake's first look, without a step, leaves
+/// the line to the notice that it is awake again.
+#[test]
+fn the_time_a_save_has_left_is_counted_down_at_the_gateways_looks() {
+    const NOW: u64 = 1_790_000_000;
+    const ENDS: &str = "its terminals stop then; ssh devbox or the editor wakes it";
+    let system = vm();
+    system.set_now(UNIX_EPOCH + Duration::from_secs(NOW));
+    let state = format!("{HOME}/.local/state/devbox");
+    terminal(&system, 0, 1000, None);
+    draws(&system, 1000);
+    system.program("kill", |_| Some(Output { code: Some(0), ..Output::default() }));
+    // The gateway's words are a second older than what the clock says by now: the time is found
+    // by where it stands in the line.
+    let said = format!("devbox is saving its memory, then sleeps (about 1m 14s): {ENDS}\n");
+    let (code, ..) = devbox(
+        &system,
+        &["devbox", "nudge", "--tell", "--sleeping", "saving:0:73000:73000"],
+        &said,
+    );
+    assert_eq!(code, ExitCode::SUCCESS);
+    let first = system.text(&format!("{state}/notice")).unwrap();
+    let id = first.split('\t').next().unwrap().to_owned();
+    assert_eq!(first.lines().nth(1), Some(said.trim_end()), "{first}");
+    let kills = || system.ran().iter().filter(|c| c.program == "kill").count();
+
+    for (after, left) in [(5, "about 1m 08s"), (30, "about 43s"), (80, "a few more seconds")] {
+        let before = kills();
+        system.set_now(UNIX_EPOCH + Duration::from_secs(NOW + after));
+        let step = format!("saving:{}:73000:73000", after * 1000);
+        devbox(&system, &["devbox", "busy", "--json", "--sleeping", &step], "");
+        let notice = system.text(&format!("{state}/notice")).unwrap();
+        assert_eq!(notice.split('\t').next(), Some(id.as_str()), "the same notice: {notice}");
+        assert_eq!(
+            notice.lines().nth(1),
+            Some(format!("devbox is saving its memory, then sleeps ({left}): {ENDS}").as_str())
+        );
+        assert_eq!(kills(), before + 1, "the shell draws it once at {after}s");
+    }
+    let last = system.text(&format!("{state}/notice"));
+    system.set_now(UNIX_EPOCH + Duration::from_secs(NOW + 90));
+    devbox(&system, &["devbox", "busy", "--json"], "");
+    assert_eq!(system.text(&format!("{state}/notice")), last, "no save: nothing is counted");
+}
+
 /// Rex's connection has no pty at the gateway, so a key in a Rex tab during the warning would
 /// be counted only at the gateway's next byte count, which can be seconds before the sleep.
 /// So the VM says it: the warning is kept (`nudge --tell --warning`), a key in any terminal of
@@ -2256,7 +2326,7 @@ fn devbox_sleep_during_a_sleep_asks_nothing_and_follows_the_one_under_way() {
         out,
         format!(
             "A sleep is under way since {since} (asked from pts/1): saving its memory, 12s of about 1m 30s.\n\
-             Asleep once its memory is saved: this terminal closes then; reconnect to wake it.\n\
+             Asleep once its memory is saved: its terminals stop then; ssh devbox or the editor wakes it.\n\
              Awake again: it slept for 1h 00m.\n"
         )
     );

@@ -391,11 +391,9 @@ fn download(
         }
     }
     done.push(format!("downloaded devbox {tag} ({arch}); it matches its SHA256SUMS"));
-    done.push(if attest {
-        "its build attestations verify (gh attestation verify)".to_owned()
-    } else {
-        "its build attestations were not checked: that takes gh, installed and signed in".to_owned()
-    });
+    if attest {
+        done.push("its build attestations verify (gh attestation verify)".to_owned());
+    }
     done.push(format!("installed it in {}", release.display()));
     Ok(())
 }
@@ -437,7 +435,7 @@ pub(crate) fn command_link(system: &dyn System) -> PathBuf {
 }
 
 /// Whether `gh` is there and signed in, so it can verify attestations.
-fn attestations(system: &dyn System) -> bool {
+pub(super) fn attestations(system: &dyn System) -> bool {
     system
         .run(&Command::new("gh", ["auth", "status"]).timeout(Duration::from_secs(30)))
         .is_ok_and(|output| output.success())

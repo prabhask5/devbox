@@ -30,9 +30,62 @@ pub const FILE: &str = "notice";
 /// The shells that draw notices, one file each, named by the shell's process: when the process
 /// started (as `/proc/<pid>/stat` says it), and the notice it drew last.
 pub const SHELLS: &str = "shells";
-/// The warning whose seconds are counted down on the terminals: its notice, when the sleep is
-/// due and until when it is drawn (Unix seconds), and the line before and after the seconds.
+/// The time that is counted down on the terminals ([`Counts`]): the notice it is in, when it is
+/// over and until when it is drawn (Unix seconds), the line before and after it, and `save` when
+/// it is a save's.
 const COUNTDOWN_FILE: &str = "notice-countdown";
+
+/// What a notice's line counts down, with the seconds it has left.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Counts {
+    /// The warning of an idle sleep: ` in 60s`, and ` now` once it is due.
+    Warning(u64),
+    /// The save of the memory, by the last one's length: `about 1m 13s`, and `a few more
+    /// seconds` past it.
+    Save(u64),
+}
+
+impl Counts {
+    fn left(self) -> u64 {
+        match self {
+            Self::Warning(left) | Self::Save(left) => left,
+        }
+    }
+
+    /// The time as the line says it.
+    fn says(self) -> String {
+        match self {
+            Self::Warning(0) => " now".to_owned(),
+            Self::Warning(left) => format!(" in {left}s"),
+            Self::Save(0) => "a few more seconds".to_owned(),
+            Self::Save(left) => {
+                format!("about {}", devbox_core::ui::duration(Duration::from_secs(left)))
+            }
+        }
+    }
+
+    /// The line before and after its time. The save's is found by where it stands, not by its
+    /// number: the clock can be a second further than when the gateway wrote it.
+    fn around(self, line: &str) -> Option<(&str, &str)> {
+        match self {
+            Self::Warning(_) => line.split_once(&self.says()),
+            Self::Save(_) => {
+                let (before, rest) = line.split_once("(about ")?;
+                let (_, after) = rest.split_once(')')?;
+                Some((&line[..=before.len()], &line[line.len() - after.len() - 1..]))
+            }
+        }
+    }
+
+    /// How long past its end the line is still counted: the gateway goes on at its next look,
+    /// and a save can take longer than the last one.
+    fn past(self) -> u64 {
+        match self {
+            Self::Warning(_) => 30,
+            Self::Save(_) => 600,
+        }
+    }
+}
 
 /// How long a line that is not a warning is still drawn by a shell that comes to its prompt.
 const HOLDS: u64 = 20;
@@ -146,13 +199,13 @@ fn drew(system: &dyn System, state_dir: &Path, pid: u32, id: &str) -> bool {
 }
 
 /// `devbox nudge --tell`: the gateway's notice, drawn by every shell of the user that waits at
-/// its prompt, and by nothing else. With `warning`, the notice is the warning of an idle sleep
-/// in that many seconds, which [`tick`] counts down in place. Prints how many shells drew it.
+/// its prompt, and by nothing else. With `counts`, [`tick`] counts the time the line says down in
+/// place. Prints how many shells drew it.
 pub fn tell(
     system: &dyn System,
     (state_dir, proc): (&Path, &Path),
     text: &[u8],
-    warning: Option<u64>,
+    counts: Option<Counts>,
     stdout: &mut dyn Write,
 ) -> ExitCode {
     let line = plain(text);
@@ -162,12 +215,15 @@ pub fn tell(
         let id = id(system, state_dir);
         let countdown = state_dir.join(COUNTDOWN_FILE);
         let _ = system.remove_file(&countdown);
-        if let Some(seconds) = warning {
-            let until = now + seconds + 30;
+        if let Some(counts) = counts {
+            let seconds = counts.left();
+            let until = now + seconds + counts.past();
+            // `warning` is what the shells call a line they draw again in place.
             write(system, state_dir, (&id, seconds, "warning", until), &line);
-            // The seconds are counted where the line says them, when it does.
-            if let Some((before, after)) = line.split_once(&format!(" in {seconds}s")) {
-                let kept = format!("{id}\t{}\t{until}\t{before} in \t{after}\n", now + seconds);
+            // The time is counted where the line says it, when it does.
+            if let Some((before, after)) = counts.around(&line) {
+                let save = if matches!(counts, Counts::Save(_)) { "save" } else { "" };
+                let kept = format!("{id}\t{}\t{until}\t{before}\t{after}\t{save}\n", now + seconds);
                 let _ = system.write(&countdown, kept.as_bytes(), 0o600);
             }
         } else {
@@ -199,10 +255,12 @@ pub fn tell(
     ExitCode::SUCCESS
 }
 
-/// Counts a warning's seconds down on the shells that show it: called while the gateway's wait
-/// runs in the VM, it writes the line again when its second has changed, and the shells draw
-/// it in the place of the one before.
-pub fn tick(system: &dyn System, state_dir: &Path, proc: &Path) {
+/// Counts the time of a warning or a save down on the shells that show it: called while the
+/// gateway's wait runs in the VM, and at each of its looks during a save (the VM runs until the
+/// save ends), it writes the line again when the time has changed, and the shells draw it in the
+/// place of the one before. `save` is what the gateway says a save has left at that look;
+/// without it, a warning's own clock counts.
+pub fn tick(system: &dyn System, state_dir: &Path, proc: &Path, save: Option<u64>) {
     let Ok(kept) = system.read(&state_dir.join(COUNTDOWN_FILE)) else { return };
     let kept = String::from_utf8_lossy(&kept);
     let mut parts = kept.trim_end_matches('\n').split('\t');
@@ -211,20 +269,32 @@ pub fn tick(system: &dyn System, state_dir: &Path, proc: &Path) {
     else {
         return;
     };
+    if save.is_some() != (parts.next() == Some("save")) {
+        return;
+    }
     let (Ok(at), Ok(until)) = (at.parse::<u64>(), until.parse::<u64>()) else { return };
     let now = unix(system);
     if now > until {
         return;
     }
-    let left = at.saturating_sub(now);
+    let left = save.unwrap_or(at.saturating_sub(now));
     // Only the notice the countdown is of, and only a second it does not show yet.
     let shown = system.read(&state_dir.join(FILE)).unwrap_or_default();
     let shown = String::from_utf8_lossy(&shown);
     let mut header = shown.lines().next().unwrap_or_default().split('\t');
-    if header.next() != Some(id) || header.next() == Some(left.to_string().as_str()) {
+    if header.next() != Some(id) {
         return;
     }
-    write(system, state_dir, (id, left, "warning", until), &format!("{before}{left}s{after}"));
+    if header.next() == Some(left.to_string().as_str()) {
+        // A signal that reaches bash just before it waits for a key is seen at the next one: a
+        // save's looks are seconds apart, so each sends one. A shell that drew this does nothing.
+        if save.is_some() {
+            signal(system, &shells(system, state_dir, proc));
+        }
+        return;
+    }
+    let says = save.map_or(Counts::Warning(left), Counts::Save).says();
+    write(system, state_dir, (id, left, "warning", until), &format!("{before}{says}{after}"));
     signal(system, &shells(system, state_dir, proc));
 }
 

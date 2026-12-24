@@ -89,7 +89,6 @@ fn the_newest_release_is_checked_installed_beside_the_old_one_and_set_up() {
     assert_eq!(
         devbox_core::render::human(&report),
         "downloaded devbox v1.2.0 (amd64); it matches its SHA256SUMS\n\
-         its build attestations were not checked: that takes gh, installed and signed in\n\
          installed it in /usr/local/lib/devbox/releases/v1.2.0\n\
          /usr/local/lib/devbox/releases/v1.2.0 is now current\n\
          devbox up ran with v1.2.0, and the gateway is healthy\n\
