@@ -44,6 +44,8 @@ func TestADayOfManySleepsMakesTheIdleTimeLongerUntilMidnight(t *testing.T) {
 	never(t, "a sleep before the longer time", h.asleep)
 	h.advance(15 * time.Minute)
 	eventually(t, "the sleep after it", h.asleep)
+	// Incus says that it sleeps a moment before the gateway counts it, and it belongs to this day.
+	eventually(t, "that sleep to be counted", func() bool { w := h.status().Writes; return w != nil && w.Sleeps == 14 })
 
 	// The next day.
 	h.clock.Advance(24 * time.Hour)
