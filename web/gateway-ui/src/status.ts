@@ -87,7 +87,7 @@ interface LastStop {
   at: number;
   /** Why, e.g. `idle 15m`. */
   reason: string;
-  /** How: `stateful`, `shutdown`, or `shutdown (stateful failed)`. */
+  /** How: `stateful`, `shutdown`, `shutdown (stateful failed)`, or `shutdown (new size)`. */
   mode: string;
   /** How long stopping took, in ms. */
   ms: number;

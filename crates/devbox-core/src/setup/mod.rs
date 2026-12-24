@@ -26,6 +26,7 @@ pub mod host_shell;
 mod inspect;
 pub mod pair;
 pub mod phone;
+mod resize;
 mod rotate;
 pub mod sleep;
 pub mod ssh;
@@ -102,6 +103,18 @@ impl Paths {
     #[must_use]
     pub fn config(&self) -> PathBuf {
         self.etc.join("devbox.toml")
+    }
+
+    /// The size asked for at the devbox's next sleep: written by `devbox up`, read by the gateway.
+    #[must_use]
+    pub(crate) fn resize(&self) -> PathBuf {
+        self.etc.join("resize.json")
+    }
+
+    /// What became of the last size asked for: written by the gateway.
+    #[must_use]
+    pub(crate) fn resized(&self) -> PathBuf {
+        self.state.join("gateway/resized.json")
     }
 
     /// The gateway's config.
@@ -207,12 +220,14 @@ pub struct UpOptions {
     /// `<name>-old`, never deleted): what the user answered when asked. Without it, `up` stops
     /// at such an instance.
     pub set_aside: bool,
-    /// vCPUs of a new instance.
+    /// vCPUs, of a new instance or for the one that is there.
     pub cpu: Option<u32>,
-    /// Memory of a new instance.
+    /// Memory, of a new instance or for the one that is there.
     pub memory: Option<String>,
-    /// Root disk of a new instance.
+    /// The root disk, of a new instance or for the one that is there: a size, or `auto`.
     pub disk: Option<String>,
+    /// Shut the devbox down now for another size, instead of at its next sleep.
+    pub now: bool,
     /// Image of a new instance, as `remote:alias`.
     pub image: Option<String>,
     /// The user in the VM.
@@ -327,6 +342,7 @@ fn change_of(step: &Step, action: &Action, said: &str, program: &str, first: boo
         | Action::SetAside { .. }
         | Action::Create(_)
         | Action::Configure { .. }
+        | Action::Resize(_)
         | Action::Provision(_)
         | Action::Agents(_)
         | Action::Dotfiles(_)
@@ -395,7 +411,13 @@ fn undo_of(
     first: bool,
 ) -> String {
     let up = |flags: &str| format!("`{program} up {flags}`");
+    if let Action::Resize(resize) = action {
+        return resize.undo(program);
+    }
     match (sign, title) {
+        _ if matches!(action, Action::GrowPool { .. }) => {
+            "none: a storage pool's file is never made smaller".to_owned()
+        }
         // The cleanup setting, in the devbox and in the server's config: the flag that set it,
         // with what it was.
         ("~", _) if matches!(action, Action::Cleanup { .. }) => up(&format!("--cleanup {before}")),
@@ -516,7 +538,7 @@ fn flags_back(before: &str, program: &str) -> Option<String> {
             "gateway.listen" | "http.listen" => format!("--http-port {port}"),
             "provision.cpu" => format!("--cpu {text}"),
             "provision.memory" => format!("--memory {}", word(text)),
-            "provision.disk" => format!("--disk {}", word(text)),
+            // Not provision.disk: a disk is never made smaller, so nothing puts its old size back.
             "provision.dotfiles" => format!("--dotfiles {}", word(text)),
             "provision.agents" => {
                 let had: Vec<&str> = crate::agents::programs()
@@ -650,6 +672,10 @@ pub(crate) enum Action {
     Create(Value),
     /// Set the instance's own configuration and devices.
     Configure { config: BTreeMap<String, String>, devices: Devices },
+    /// Give the instance another size, now or at its next sleep.
+    Resize(Box<resize::Resize>),
+    /// Make the storage pool's file this many GiB large.
+    GrowPool { pool: String, gib: u64 },
     /// Install everything into the VM.
     Provision(Box<vm::Provision>),
     /// Put back the agents that do not run in the VM, and nothing else.
@@ -1106,6 +1132,10 @@ fn apply(
                 Action::Configure { config, devices } => {
                     configure(&incus, instance, config, devices)
                 }
+                Action::Resize(resize) => resize.apply(system, paths, &incus, instance),
+                Action::GrowPool { pool, gib } => {
+                    incus.grow_pool(pool, *gib).map_err(SetupError::from)
+                }
                 Action::Provision(provision) => {
                     vm::provision(system, paths, &incus, &plan.desired, provision)
                 }
@@ -1335,11 +1365,12 @@ fn set_aside(incus: &Incus, name: &str, to: &str, free: Option<&str>) -> Result<
 /// What the gateway's health says about the VM rather than about the gateway: what a wake, a
 /// sleep or a maintenance went through, or how long the VM has run. They do not mean that
 /// setting the gateway up failed. Health's strings are an interface, so these stay the same.
-const VM_PROBLEMS: [&str; 8] = [
+const VM_PROBLEMS: [&str; 9] = [
     "last wake failed",
     "VM clock not set after its wake",
     "last sleep failed",
     "last maintenance",
+    "the devbox's new size was not set",
     "VM has not slept",
     "VM is up but code-server",
     "VM stayed awake",

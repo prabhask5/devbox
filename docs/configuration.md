@@ -79,7 +79,8 @@ Options:
 | `--domain` | asked for the first time | |
 | `--code-host`, `--ssh-host` | `code.`, `devbox.` + domain | |
 | `--instance` | `devbox` | the Incus instance |
-| `--cpu`, `--memory`, `--disk` | `3`, `5GiB`, `60GiB` | |
+| `--cpu`, `--memory`, `--disk` | `3`, `5GiB`, `60GiB` | the size of the devbox, a new one's or another for the one that is there ([below](#another-size)) |
+| `--now` | at the next sleep | restart the devbox now for another size |
 | `--image` | `images:ubuntu/26.04/cloud` | |
 | `--user` | the user who ran `sudo` | the devbox's user |
 | `--dotfiles <git url>` | | |
@@ -115,6 +116,16 @@ What decides how the devbox is built (user, CPU, memory, disk, image, agents, do
 - If the agent cannot be downloaded, `up` says so and goes on; `devbox maintain` in the devbox tries again.
 - The hub's questions do not keep the devbox awake. While the devbox sleeps the agent does not answer, and answers again after the wake.
 
+#### Another size
+
+`devbox up --cpu 4 --memory 8GiB --disk 100GiB` gives the devbox that is there another size; name only what should change.
+
+- **When.** Incus gives a VM its size when it starts, and memory that was saved cannot be restored into another size. So the devbox is shut down for it: at its next sleep, or at once with `--now`. At a terminal `up` asks which. Terminals and agents end with a shutdown; until then nothing changes, `devbox status` says what waits, and `devbox up` with the size it has takes it back.
+- **`--disk auto`** works out the disk with which the server's own disk is 85% full when the devbox's is.
+- **Checked first:** the server's CPUs, the memory its own programs leave, and the room on its disk; what does not fit is refused with what does. When the storage pool is a file and too small, `up` makes it larger, as a line of the plan.
+- **A disk is never made smaller.** More memory means that each sleep writes more to the server's disk.
+- `devbox doctor` names a size when the devbox's disk is over 85% full.
+
 ### `devbox down`
 
 Removes what `up` made on the server, and puts nothing back. It shows the list first:
@@ -149,6 +160,7 @@ Each fix says where to type it, on the server or in the devbox, and the whole co
 | `/etc/devbox/authorized_keys` | the keys the gateway's SSH server lets in, written by `devbox ssh keys` ([ssh.md](ssh.md)). Root's, mode 0640, readable by the gateway's group |
 | `/etc/devbox/host_authorized_keys` | with the server's own shell: the keys that may reach the server as `host@`, written by `devbox ssh keys --host`. Root's, mode 0640, as the devbox's list |
 | `/etc/devbox/ntfy.toml` | where pushes to your phone go ([phone.md](phone.md)), optional. Mode 0600: on a public ntfy server the topic is the secret |
+| `/etc/devbox/resize.json` | another size for the devbox, which the gateway gives it at its next sleep ([above](#another-size)). Root's, mode 0640 |
 | `/var/lib/devbox/gateway/` | the gateway's state: wake history, the last stop, traffic of the last hour, and `ssh/` (its own SSH keys and when each of yours was last used) |
 | `/var/lib/devbox/provisioned.json` | what `up` installed into the devbox, so an unchanged run installs nothing |
 | `/var/lib/devbox/update.json` | the last `devbox update`: when, from and to which release, and how it went |

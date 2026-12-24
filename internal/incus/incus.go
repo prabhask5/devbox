@@ -93,7 +93,8 @@ var (
 
 // Allowed reports whether the client may send method to path for the named instance: reading
 // the instance and its state, changing its state, waiting for an operation, and reading a
-// storage pool and how full it is.
+// storage pool and how full it is. Changing the instance itself is none of them: only
+// [Client.Resize] does, with a body it has checked.
 func Allowed(instance, method, path string) bool {
 	base := "/1.0/instances/" + url.PathEscape(instance)
 	switch method {
@@ -198,6 +199,45 @@ func (c *Client) Stop(ctx context.Context, stateful bool, timeout int) error {
 	return c.changeState(ctx, body)
 }
 
+// Size is how large an instance is to be. Root is its root disk's device as a whole, with the
+// size in it: Incus replaces a device, it does not merge one.
+type Size struct {
+	CPU      string            `json:"cpu"`
+	Memory   string            `json:"memory"`
+	RootName string            `json:"root_name"`
+	Root     map[string]string `json:"root"`
+}
+
+var (
+	cpuCount   = regexp.MustCompile(`^[1-9][0-9]{0,3}$`)
+	memorySize = regexp.MustCompile(`^[1-9][0-9]{0,8}(GiB|MiB)$`)
+)
+
+// valid reports whether a size changes nothing but how large the instance is: the root disk
+// stays a volume of a pool, and names nothing of the host.
+func (s Size) valid() bool {
+	for key := range s.Root {
+		if key == "source" || strings.HasPrefix(key, "raw.") {
+			return false
+		}
+	}
+	return cpuCount.MatchString(s.CPU) && memorySize.MatchString(s.Memory) && s.RootName != "" &&
+		s.Root["type"] == "disk" && s.Root["path"] == "/" && s.Root["pool"] != ""
+}
+
+// Resize gives the instance, which must be stopped with no memory saved, another size. It is the
+// one change the client can make to the instance, and sends nothing but the size.
+func (c *Client) Resize(ctx context.Context, size Size) error {
+	if !size.valid() {
+		return &Error{Forbidden, "incus: not a size: nothing was sent"}
+	}
+	body := map[string]any{
+		"config":  map[string]string{"limits.cpu": size.CPU, "limits.memory": size.Memory},
+		"devices": map[string]map[string]string{size.RootName: size.Root},
+	}
+	return c.send(ctx, http.MethodPatch, "/1.0/instances/"+url.PathEscape(c.instance), "", body, 2*time.Minute, nil)
+}
+
 type operation struct {
 	ID         string `json:"id"`
 	StatusCode int    `json:"status_code"`
@@ -233,6 +273,11 @@ func (c *Client) call(ctx context.Context, method, path, query string, body any,
 	if !Allowed(c.instance, method, path) {
 		return &Error{Forbidden, fmt.Sprintf("incus: %s %s is not a call the gateway may make", method, path)}
 	}
+	return c.send(ctx, method, path, query, body, timeout, out)
+}
+
+// send is call past the list of what may be sent. A nil out drops the answer's metadata.
+func (c *Client) send(ctx context.Context, method, path, query string, body any, timeout time.Duration, out any) error {
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	var payload []byte
@@ -275,6 +320,9 @@ func (c *Client) call(ctx context.Context, method, path, query string, body any,
 			envelope.Error = resp.Status
 		}
 		return &Error{API, "incus: " + envelope.Error}
+	}
+	if out == nil {
+		return nil
 	}
 	if err := json.Unmarshal(envelope.Metadata, out); err != nil {
 		return &Error{API, "incus: bad response metadata"}

@@ -249,6 +249,7 @@ pub const HOST_COMMANDS: &[HostCommand] = &[
             "--cpu",
             "--memory",
             "--disk",
+            "--now",
             "--image",
             "--user",
             "--dotfiles",
@@ -553,8 +554,11 @@ fn check_dotfiles(given: &str) -> Result<String, String> {
 
 /// The size of a new VM, as `3 5GiB 60GiB`: vCPUs, memory, disk. A bare number is GiB.
 fn check_size(given: &str) -> Result<String, String> {
-    let wrong =
-        || format!("{given} is not a size: give vCPUs, memory and disk, such as 3 5GiB 60GiB");
+    let wrong = || {
+        format!(
+            "{given} is not a size: give vCPUs, memory and disk, such as 3 5GiB 60GiB, or 3 5GiB auto"
+        )
+    };
     let parts: Vec<&str> = given.split([' ', ',']).filter(|part| !part.is_empty()).collect();
     let [cpu, memory, disk] = parts.as_slice() else { return Err(wrong()) };
     let cpu = cpu.parse::<u32>().ok().filter(|cpu| *cpu > 0).ok_or_else(wrong)?;
@@ -566,7 +570,9 @@ fn check_size(given: &str) -> Result<String, String> {
         }
     };
     let (memory, disk) = (gib(memory), gib(disk));
-    if setup::files::state_size(&memory).is_none() || setup::files::gib(&disk).is_none() {
+    if setup::files::state_size(&memory).is_none()
+        || disk != "auto" && setup::files::gib(&disk).is_none()
+    {
         return Err(wrong());
     }
     Ok(format!("{cpu} {memory} {disk}"))
@@ -624,6 +630,20 @@ fn set_aside(front: &Front<'_>, name: &str, aside: &str, refusal: &str) -> Resul
     }
 }
 
+/// Asks whether a devbox that is there gets its new size now or at its next sleep.
+fn resize_now(front: &Front<'_>, (from, to): &(String, String)) -> bool {
+    // Its default is the one that ends nothing now.
+    let question = talk::Question::yes_no(
+        format!("Another size for the devbox: {to}"),
+        "Restart it now for that?",
+        "the devbox gets it at its next sleep, which then shuts it down instead of saving its memory.",
+    )
+    .now(format!("it has {from}. A new size needs a shutdown: memory that was saved cannot be restored into another size."))
+    .yes("it is shut down once the plan is agreed to, gets the new size and starts again; its terminals and agents end.")
+    .undo(format!("`{} up` with the size it had; a disk stays as large as it became.", front.program));
+    talk::ask_yes_no(front.terminal, &question, false) == Some(true)
+}
+
 /// What `up` asks before it plans, at a terminal, where no flag says it: whether to set aside
 /// an instance devbox did not make, then the domain, the user in the VM, the dotfiles and the
 /// size of a new VM. On a first `up` one question after the other; later only what is missing (the
@@ -636,6 +656,7 @@ fn settle(front: &Front<'_>, options: &mut UpOptions, out: &mut dyn Write) -> Re
         set_aside(front, &stranger.name, &stranger.aside, &stranger.refusal())?;
         options.set_aside = true;
     }
+    options.now |= found.resize.as_ref().is_some_and(|size| resize_now(front, size));
     let size = found.new_vm.as_ref().map(|(cpu, memory, disk)| format!("{cpu} {memory} {disk}"));
     let program = front.program;
     let dotfiles_off = format!(
@@ -689,8 +710,8 @@ fn settle(front: &Front<'_>, options: &mut UpOptions, out: &mut dyn Write) -> Re
             ask::Question {
                 name: "size",
                 title: "The size of the devbox's VM",
-                what: "vCPUs, memory and disk, in that order. The memory is taken from this server while the devbox is awake; the disk only as it fills.",
-                found: "`nproc`, `free -h` and `df -h` show what this server has.",
+                what: "vCPUs, memory and disk, in that order. The memory is taken from this server while the devbox is awake, and each sleep writes it to the disk; the disk is taken only as it fills. `auto` for the disk is one with which this server's is 85% full when the devbox's is.",
+                found: "`nproc`, `free -h` and `df -h` show what this server has. A later `up` with --cpu, --memory or --disk changes it.",
                 value: size.as_deref(),
                 skipped: None,
                 secret: false,

@@ -352,3 +352,38 @@ func TestAllowlist(t *testing.T) {
 		t.Error("instance names are escaped into one path segment")
 	}
 }
+
+// The one change to the instance is its size, and the body is held to that before it is sent.
+func TestResizeSendsASizeAndNothingElse(t *testing.T) {
+	server := incusfake.StartT(t)
+	server.SetInstance("devbox", "Stopped", false)
+	client := incus.New(server.Socket(), "devbox")
+	root := func(more ...string) map[string]string {
+		device := map[string]string{"type": "disk", "path": "/", "pool": "default", "size": "100GiB"}
+		for i := 0; i < len(more); i += 2 {
+			device[more[i]] = more[i+1]
+		}
+		return device
+	}
+	if err := client.Resize(t.Context(), incus.Size{CPU: "4", Memory: "8GiB", RootName: "root", Root: root()}); err != nil {
+		t.Fatal(err)
+	}
+	server.ForgetRequests()
+	for name, size := range map[string]incus.Size{
+		"no CPUs":              {CPU: "0", Memory: "8GiB", RootName: "root", Root: root()},
+		"CPUs that are pinned": {CPU: "0-3", Memory: "8GiB", RootName: "root", Root: root()},
+		"a share of memory":    {CPU: "4", Memory: "80%", RootName: "root", Root: root()},
+		"no root disk":         {CPU: "4", Memory: "8GiB", RootName: "root"},
+		"a path of the host":   {CPU: "4", Memory: "8GiB", RootName: "root", Root: root("source", "/")},
+		"raw mount options":    {CPU: "4", Memory: "8GiB", RootName: "root", Root: root("raw.mount.options", "x")},
+		"another place":        {CPU: "4", Memory: "8GiB", RootName: "root", Root: root("path", "/mnt")},
+		"another device":       {CPU: "4", Memory: "8GiB", RootName: "root", Root: root("type", "nic")},
+	} {
+		if err := client.Resize(t.Context(), size); !incus.IsKind(err, incus.Forbidden) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	if sent := server.Requests(); len(sent) != 0 {
+		t.Errorf("sent: %+v", sent)
+	}
+}

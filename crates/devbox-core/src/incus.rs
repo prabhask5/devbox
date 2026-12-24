@@ -343,6 +343,24 @@ impl<'a> Incus<'a> {
         self.finished(&answer, Duration::from_secs(120)).map(|_| ())
     }
 
+    /// Makes a storage pool that is a file `gib` GiB large. Incus grows one while it is used, and
+    /// refuses to make one smaller.
+    ///
+    /// # Errors
+    ///
+    /// When Incus cannot be reached or refuses.
+    pub(crate) fn grow_pool(&self, pool: &str, gib: u64) -> Result<(), Error> {
+        let path = format!("/1.0/storage-pools/{pool}");
+        let body = json!({"config": {"size": format!("{gib}GiB")}});
+        let answer = self
+            .call("PATCH", &path, Some(&body), Duration::from_secs(300))?
+            .ok_or_else(|| Error::Refused(format!("there is no storage pool {pool}")))?;
+        if answer["type"] == "async" {
+            self.finished(&answer, Duration::from_secs(300))?;
+        }
+        Ok(())
+    }
+
     /// Changes an instance's state: `start`, `stop` (with `stateful` to save its memory),
     /// `restart`.
     ///

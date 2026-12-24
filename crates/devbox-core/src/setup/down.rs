@@ -181,6 +181,7 @@ pub fn down(system: &dyn System, options: &DownOptions) -> Result<DownReport, Se
         (paths.pair(), ": a pairing link that was open"),
         (paths.ssh_host_file(), ""),
         (paths.ssh_unban(), ": the SSH bans lifted by hand"),
+        (paths.resize(), ": the size asked for at the devbox's next sleep"),
     ] {
         pass.remove(&path, what)?;
     }

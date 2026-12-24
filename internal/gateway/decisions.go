@@ -45,6 +45,7 @@ const (
 	DecisionStopped   = "stopped"    // a program a closed terminal left was stopped
 	DecisionWarned    = "warned"     // an idle sleep was said a minute before, on every terminal and the page
 	DecisionKeptAwake = "kept-awake" // activity cancelled that warning
+	DecisionResized   = "resized"    // the VM was given another size, or Incus refused it
 	DecisionFrozen    = "frozen"     // an agent at work when the memory began to be saved: it goes on after the wake
 )
 

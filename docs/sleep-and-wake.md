@@ -99,6 +99,10 @@ Sleeping then stops the devbox with its memory saved to disk (`mode = "stateful"
 
 **Tuning.** `https://<code host>/__devbox/history` (signed in) shows the last 30 wakes and the bytes per minute of the last hour next to the threshold. `mode = "off"` never sleeps; `mode = "shutdown"` shuts down instead of saving memory. A signed-in browser can put it to sleep at once with `POST /__devbox/sleep`.
 
+### When the devbox gets another size
+
+A size asked for with `devbox up --cpu`, `--memory` or `--disk` is given at the next sleep ([configuration.md](configuration.md#another-size)). That sleep shuts the devbox down instead of saving its memory: every terminal is told, terminals and agents end, and the next wake boots it. The history says `shut down for its new size` and the size. If Incus refuses the size, health says so and the devbox goes on with the one it had.
+
 ## What keeps it awake
 
 A dev server you forgot keeps the devbox awake like anything else. `https://<code host>/__devbox/awake` (signed in) shows every program that does, by terminal, with its directory, how long it has run and its memory:
@@ -132,6 +136,7 @@ When no agent is at work, you are away, and such programs have kept the devbox a
 | `VM is up but code-server is not responding` | for more than a minute, on a devbox up at least 3 minutes |
 | `the VM rejected the gateway's SSH key` | in the last 30 minutes, and no login has worked since |
 | `the VM's SSH host key changed` | it is not the one `devbox up` recorded |
+| `the devbox's new size was not set: <error>` | Incus refused the size asked for with `devbox up`; until another is asked for, or this one is taken back |
 | `last maintenance failed: <error>` | the maintenance before the last sleep failed, in the last hour |
 | `last maintenance put back <what> after a failed upgrade` | an upgrade did not pass its check and the previous version is back, in the last hour |
 | `VM has not slept in 7 days, so its maintenance has not run` | the devbox has been kept awake that long |

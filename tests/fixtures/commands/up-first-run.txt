@@ -78,19 +78,25 @@ Your dotfiles repository: git@github.com:dev/dotfiles
 4 of 4 · The size of the devbox's VM
   Now:      3 5GiB 60GiB
   Typed:    vCPUs, memory and disk, in that order. The memory is taken from
-            this server while the devbox is awake; the disk only as it
-            fills. Where it comes from: `nproc`, `free -h` and `df -h` show
-            what this server has.
+            this server while the devbox is awake, and each sleep writes it
+            to the disk; the disk is taken only as it fills. `auto` for the
+            disk is one with which this server's is 85% full when the
+            devbox's is. Where it comes from: `nproc`, `free -h` and `df -h`
+            show what this server has. A later `up` with --cpu, --memory or
+            --disk changes it.
   If empty: it stays 3 5GiB 60GiB. `back` returns to the question before.
 The size of the devbox's VM: 2 4
 
 4 of 4 · The size of the devbox's VM
   Now:      That one does not work: 2 4 is not a size: give vCPUs, memory
-            and disk, such as 3 5GiB 60GiB.
+            and disk, such as 3 5GiB 60GiB, or 3 5GiB auto.
   Typed:    vCPUs, memory and disk, in that order. The memory is taken from
-            this server while the devbox is awake; the disk only as it
-            fills. Where it comes from: `nproc`, `free -h` and `df -h` show
-            what this server has.
+            this server while the devbox is awake, and each sleep writes it
+            to the disk; the disk is taken only as it fills. `auto` for the
+            disk is one with which this server's is 85% full when the
+            devbox's is. Where it comes from: `nproc`, `free -h` and `df -h`
+            show what this server has. A later `up` with --cpu, --memory or
+            --disk changes it.
   If empty: it stays 3 5GiB 60GiB. `back` returns to the question before.
 The size of the devbox's VM: 2 4 40
 

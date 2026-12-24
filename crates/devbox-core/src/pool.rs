@@ -316,10 +316,16 @@ pub fn name_of(instance: &Instance) -> &str {
 /// (`sleep.mode = "stateful"`). Nothing is changed, and the VM is not asked.
 #[must_use]
 pub fn look(system: &dyn System, incus: &Incus, instance: &Instance, saves_memory: bool) -> Pool {
-    let name = name_of(instance).to_owned();
     let saved = instance.status == "Stopped" && instance.stateful;
     let memory = instance.expanded_config.get("limits.memory").and_then(|size| bytes(size));
     let sleep = if saves_memory && !saved { memory.unwrap_or(0) } else { 0 };
+    Pool { sleep, ..look_at(system, incus, name_of(instance)) }
+}
+
+/// [`look`] at the pool named `name`, with no instance whose sleep would write to it.
+#[must_use]
+pub(crate) fn look_at(system: &dyn System, incus: &Incus, name: &str) -> Pool {
+    let name = name.to_owned();
     let mut input = Input::default();
     let mut source = None;
     let mut error = None;
@@ -336,7 +342,7 @@ pub fn look(system: &dyn System, incus: &Incus, instance: &Instance, saves_memor
         Ok(None) => error = Some(format!("Incus has no storage pool {name}")),
         Err(problem) => error = Some(problem.to_string()),
     }
-    Pool { driver: input.driver.clone(), space: measure(&input), name, source, sleep, error }
+    Pool { driver: input.driver.clone(), space: measure(&input), name, source, sleep: 0, error }
 }
 
 fn text(system: &dyn System, path: &Path) -> Option<String> {
@@ -383,6 +389,14 @@ fn stat(system: &dyn System, args: &[&str]) -> Option<Vec<u64>> {
     let command = Command::new("stat", args.iter().copied()).timeout(Duration::from_secs(10));
     let output = system.run(&command).ok().filter(crate::system::Output::success)?;
     output.text().split_whitespace().map(|number| number.parse().ok()).collect()
+}
+
+/// The size of the disk under a pool that is a file, with what [`File`] says of it.
+pub(crate) fn disk_under(system: &dyn System, source: &str) -> Option<(u64, File)> {
+    let file = file_under(system, source)?;
+    let dir = Path::new(source).parent()?.to_string_lossy().into_owned();
+    let sizes = stat(system, &["--file-system", "--format", "%S %b", &dir])?;
+    Some((sizes.first()?.checked_mul(*sizes.get(1)?)?, file))
 }
 
 /// The disk under a pool that is a file (Incus's default: a sparse file under its own

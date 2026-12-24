@@ -174,7 +174,7 @@ type AgentNow struct {
 type LastStop struct {
 	At     int    `json:"at"`           // Unix ms
 	By     string `json:"by,omitempty"` // "you" when `devbox sleep` asked for it
-	Mode   string `json:"mode"`         // stateful, shutdown, or shutdown (stateful failed)
+	Mode   string `json:"mode"`         // stateful, shutdown, shutdown (stateful failed), or shutdown (new size)
 	Ms     int    `json:"ms"`
 	Reason string `json:"reason"`
 }
