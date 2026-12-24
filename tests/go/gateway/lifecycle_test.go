@@ -219,7 +219,7 @@ func (r *lifeRun) all() string {
 }
 
 // reach starts a gateway and brings it to state, for event (a save that fails is told to before
-// it begins).
+// it begins). A save goes on until it is released.
 func reach(t *testing.T, state, event string) *lifeRun {
 	t.Helper()
 	r := &lifeRun{t: t, maintain: make(chan struct{}), look: make(chan struct{}), save: make(chan struct{}), once: map[string]*sync.Once{"maintain": {}, "look": {}, "save": {}}, seen: map[string]struct{}{}}
@@ -889,6 +889,7 @@ func TestAClickDuringTheSaveIsAnsweredAtOnceAndWakesWhenTheSaveEnds(t *testing.T
 	if status.Lifecycle != gateway.LifeSaving {
 		t.Errorf("the save was stopped: %s", status.Lifecycle)
 	}
+	r.release("save")
 	r.reached(gateway.LifeCountdown) // awake again
 	if got := kinds(r.h.incus.StateChanges()); !slices.Equal(got, []string{"stop stateful=true", "start stateful=true"}) {
 		t.Errorf("state changes: %v", got)
@@ -956,6 +957,7 @@ func TestAnAgentAtWorkWhenAForcedSleepSavesIsFrozenAndNeverCalledCut(t *testing.
 // that the devbox is awake again, and from when to when it slept.
 func TestAfterAWakeFromSavedMemoryTheShellsAreToldItIsAwakeAgain(t *testing.T) {
 	r := reach(t, gateway.LifeSaving, "")
+	r.release("save")
 	eventually(t, "the devbox asleep", r.h.asleep)
 	r.h.clock.Advance(8 * time.Minute)
 	r.click()
