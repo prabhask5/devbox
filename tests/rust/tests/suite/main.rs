@@ -12,6 +12,7 @@ mod config_property;
 mod context;
 mod docker_proxy;
 mod dotfiles_check;
+mod drive;
 mod elevate;
 mod embedding;
 mod host_shell;

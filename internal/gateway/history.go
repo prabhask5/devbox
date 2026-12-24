@@ -92,6 +92,7 @@ func (g *Gateway) loadState() {
 	defer g.mu.Unlock()
 	g.readState(historyFile, &g.history)
 	g.readState(lastStopFile, &g.lastStop)
+	g.readState(writesFile, &g.writes)
 	g.readState(trafficFile, &g.traffic)
 	g.readState(decisionsFile, &g.decisions)
 }

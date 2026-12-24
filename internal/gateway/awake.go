@@ -180,7 +180,7 @@ func (g *Gateway) awakeNow(ctx context.Context, s *settings, problem string) str
 		b.WriteString(`<form method="post"><input type="hidden" name="action" value="leftovers"><button class="all">Stop everything except agents</button></form>` +
 			`<p class="dim">What runs in a terminal with an agent is left alone too.</p>`)
 	}
-	b.WriteString(`<p class="dim">devbox sleeps ` + html.EscapeString(waited(s.idle)) + ` after the last of these ends.</p>` + awakeAgain)
+	b.WriteString(`<p class="dim">devbox sleeps ` + html.EscapeString(waited(g.idleLimitNow(s))) + ` after the last of these ends.</p>` + awakeAgain)
 	b.WriteString(g.awakeWhy())
 	keeping := 0
 	for _, program := range report.Programs {
@@ -222,7 +222,7 @@ func (g *Gateway) sleepsIn(s *settings) string {
 	defer g.mu.Unlock()
 	now := g.now()
 	idle := min(g.vmBusy.idleFor(now), now.Sub(time.UnixMilli(g.lastActivity.Load())))
-	left := max(s.idle-idle, s.minUp-now.Sub(g.upSince))
+	left := max(g.idleLimit(s)-idle, s.minUp-now.Sub(g.upSince))
 	if left <= 0 {
 		return "devbox sleeps any moment now."
 	}

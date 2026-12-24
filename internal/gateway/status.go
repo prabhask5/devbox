@@ -24,6 +24,7 @@ func (g *Gateway) status() Status {
 		Idle:       g.idleNow(),
 		LastStop:   g.lastStop,
 		Pool:       g.pool.report(),
+		Writes:     g.sleepWrites(),
 		Typical: Typical{
 			Restore: estimate(g.history, WakeRestore),
 			Cold:    estimate(g.history, WakeCold),
@@ -156,7 +157,7 @@ func (g *Gateway) health() Health {
 			if b := g.vmBusy; !b.failedAt.IsZero() && now.Sub(b.failedAt) >= g.t.BusyFailedFor {
 				add("VM does not say whether anything runs, so it stays awake: " + b.err.Error())
 			}
-			if s.host.Sleep.Mode != config.SleepOff && g.idle != nil && g.idle.IdleMs > int((s.idle+g.t.OverIdleBy).Milliseconds()) {
+			if s.host.Sleep.Mode != config.SleepOff && g.idle != nil && g.idle.IdleMs > int((g.idleLimit(s)+g.t.OverIdleBy).Milliseconds()) {
 				add("VM stayed awake long past the idle limit")
 			}
 		}
@@ -211,10 +212,11 @@ func (g *Gateway) idleNow() *Idle {
 	idle.LastActivity = g.lastCause()
 	if s := g.settings(); s != nil && s.host.Sleep.Mode != config.SleepOff && len(idle.VMBusy) == 0 && idle.CheckFailedMs == 0 {
 		floor := s.minUp - now.Sub(g.upSince)
-		left := max(s.idle-total, floor, 0)
+		limit := g.idleLimit(s)
+		left := max(limit-total, floor, 0)
 		at := int(now.Add(left).UnixMilli())
 		idle.SleepsAt = &at
-		if floor > s.idle-total && floor > 0 {
+		if floor > limit-total && floor > 0 {
 			ms := int(s.minUp.Milliseconds())
 			idle.AfterWakeMs = &ms
 		}

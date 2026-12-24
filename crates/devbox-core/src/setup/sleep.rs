@@ -470,6 +470,7 @@ fn kind_word(kind: &str) -> &str {
         "frozen" => "paused",
         "maintain" => "maintenance",
         "resized" => "new size",
+        "longer" => "sleeps later",
         "refused" => "no sleep",
         other => other,
     }

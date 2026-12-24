@@ -137,6 +137,7 @@ fn tell(system: &dyn System, options: &UpdateOptions, outcome: &Result<UpdateRep
         Err(error) => ("down", error.to_string()),
     };
     keep(system, &options.paths, status, &message, outcome.as_ref().ok());
+    note_drive(system, &options.paths);
     if let Some(url) = existing_config(system, &options.paths)
         .and_then(|config| config["monitor"]["updates_url"].as_str().map(str::to_owned))
     {
@@ -504,6 +505,21 @@ fn keep(
     });
     let text = serde_json::to_string_pretty(&record).unwrap_or_default() + "\n";
     let _ = system.write(&paths.state.join("update.json"), text.as_bytes(), 0o644);
+}
+
+/// Notes how much was written to the drive under the devbox's pool, which `status` and `doctor`
+/// read its pace from.
+fn note_drive(system: &dyn System, paths: &Paths) {
+    let Some(config) = existing_config(system, paths) else { return };
+    let incus = Incus::new(system, &paths.incus_socket);
+    let Ok(Some(found)) = incus.instance(config["instance"].as_str().unwrap_or_default()) else {
+        return;
+    };
+    let pool = crate::pool::look(system, &incus, &found, true);
+    let now = system.now().duration_since(UNIX_EPOCH).map_or(0, |since| since.as_secs());
+    if let Some(drive) = super::drive::under(system, &pool) {
+        super::drive::note(system, paths, &drive, i64::try_from(now).unwrap_or(0));
+    }
 }
 
 /// The last update's result, as `keep` left it.

@@ -20,6 +20,7 @@ use crate::talk;
 use crate::{config, password};
 
 mod down;
+mod drive;
 pub mod files;
 pub mod host;
 pub mod host_shell;
@@ -109,6 +110,12 @@ impl Paths {
     #[must_use]
     pub(crate) fn resize(&self) -> PathBuf {
         self.etc.join("resize.json")
+    }
+
+    /// How much was written to the server's drive, night by night: written by `devbox update`.
+    #[must_use]
+    pub(crate) fn drive(&self) -> PathBuf {
+        self.state.join("drive.json")
     }
 
     /// What became of the last size asked for: written by the gateway.
