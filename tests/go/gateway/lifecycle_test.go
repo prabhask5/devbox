@@ -568,6 +568,13 @@ func TestTheSleepsLifecycleIsItsTableInTheArchitecture(t *testing.T) {
 				}
 				r.release("look") // the look's answer, with the event in it
 			}
+			if cell.state == gateway.LifeAwake && cell.event == "typing in an open terminal" {
+				// A program is at work, and each look at it is the newest cause of the countdown a few
+				// milliseconds later: `devbox status` may never be seen to name the key. The journal does.
+				const key = "idle countdown restarted: typing in a terminal of the devbox"
+				eventually(t, "the journal to name the key", func() bool { return strings.Contains(r.h.logs.String(), key) })
+				r.seen[key] = struct{}{}
+			}
 			r.read(client)
 			r.reached(cell.first)
 			if cell.then != "" {
