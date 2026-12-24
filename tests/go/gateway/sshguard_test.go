@@ -568,12 +568,12 @@ func TestLoginsAtOnceNeverPassTheCap(t *testing.T) {
 			if err != nil {
 				return false
 			}
-			defer one.Close() //nolint:errcheck // a finished connection
+			defer one.Close()
 			two, err := h.ssh(vmUser, signer)
 			if err != nil {
 				return false
 			}
-			defer two.Close() //nolint:errcheck // a finished connection
+			defer two.Close()
 			return answers(one) && answers(two)
 		})
 	}

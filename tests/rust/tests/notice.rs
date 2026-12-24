@@ -223,6 +223,7 @@ impl Terminal {
     /// What devbox and the shell wrote down about the notice, for a failure to say: the notice, its
     /// countdown, and what each shell says it drew.
     fn kept(&self) -> String {
+        use std::fmt::Write as _;
         let state = self.home.join(".local/state/devbox");
         let read = |path: &Path| {
             std::fs::read_to_string(path).unwrap_or_else(|error| format!("<{error}>"))
@@ -234,7 +235,7 @@ impl Terminal {
         );
         for entry in std::fs::read_dir(state.join("shells")).into_iter().flatten().flatten() {
             let path = entry.path();
-            kept.push_str(&format!(" {:?} {:?}", entry.file_name(), read(&path)));
+            let _ = write!(kept, " {} {:?}", entry.file_name().display(), read(&path));
         }
         kept
     }

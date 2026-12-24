@@ -2072,7 +2072,7 @@ fn a_warning_that_is_due_says_now() {
     assert_eq!(code, ExitCode::SUCCESS);
     for late in [60, 72] {
         system.set_now(UNIX_EPOCH + Duration::from_secs(NOW + late));
-        devbox(&system, &["devbox", "nudge", "--wait", "1"], "");
+        let _ = devbox(&system, &["devbox", "nudge", "--wait", "1"], "");
         let notice = system.text(&format!("{state}/notice")).unwrap();
         assert_eq!(
             notice.lines().nth(1),
@@ -2114,7 +2114,7 @@ fn the_time_a_save_has_left_is_counted_down_at_the_gateways_looks() {
         let before = kills();
         system.set_now(UNIX_EPOCH + Duration::from_secs(NOW + after));
         let step = format!("saving:{}:73000:73000", after * 1000);
-        devbox(&system, &["devbox", "busy", "--json", "--sleeping", &step], "");
+        let _ = devbox(&system, &["devbox", "busy", "--json", "--sleeping", &step], "");
         let notice = system.text(&format!("{state}/notice")).unwrap();
         assert_eq!(notice.split('\t').next(), Some(id.as_str()), "the same notice: {notice}");
         assert_eq!(
@@ -2125,7 +2125,7 @@ fn the_time_a_save_has_left_is_counted_down_at_the_gateways_looks() {
     }
     let last = system.text(&format!("{state}/notice"));
     system.set_now(UNIX_EPOCH + Duration::from_secs(NOW + 90));
-    devbox(&system, &["devbox", "busy", "--json"], "");
+    let _ = devbox(&system, &["devbox", "busy", "--json"], "");
     assert_eq!(system.text(&format!("{state}/notice")), last, "no save: nothing is counted");
 }
 
