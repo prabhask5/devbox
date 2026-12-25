@@ -1,0 +1,147 @@
+import type { JSX } from "preact";
+import { useEffect, useRef, useState } from "preact/hooks";
+import { useNow, usePart, useUi } from "../context.ts";
+import { useFlip } from "../motion.ts";
+import { day, plural, span, tokens } from "../text.ts";
+import { Avatar, ICON } from "../ui/icons.tsx";
+import { Block, Head, Page, ShapeCard, ShapeHead } from "../ui/kit.tsx";
+
+export function History(): JSX.Element {
+  const { backend } = useUi();
+  const list = usePart((s) => s.history);
+  useEffect(() => {
+    backend.need("history");
+  }, []);
+  return (
+    <Page
+      ready={list !== undefined}
+      shape={
+        <>
+          <ShapeHead />
+          <ListShape />
+        </>
+      }
+    >
+      <Head title="History" about="Ended sessions. Search them, or pick one up where it stopped." />
+      <Ended />
+    </Page>
+  );
+}
+
+export const ListShape = (): JSX.Element => (
+  <>
+    <Block w="100%" h={44} style={{ borderRadius: "14px", marginBottom: "22px" }} />
+    {[0, 1, 2, 3].map((i) => (
+      <ShapeCard key={i} i={i} style={{ marginBottom: "8px" }}>
+        <div class="skr" style={{ height: "62px" }}>
+          <span class="sk" />
+          <span style={{ display: "grid", gap: "9px" }}>
+            <Block w="38%" h={13} />
+            <Block w="74%" h={11} />
+          </span>
+          <span class="sk" />
+        </div>
+      </ShapeCard>
+    ))}
+  </>
+);
+
+/** Ended sessions by day, with the search over their prompts and transcripts. */
+export function Ended(): JSX.Element {
+  const { backend, toast } = useUi();
+  const list = usePart((s) => s.history) ?? [];
+  const now = useNow(60_000);
+  const [words, type] = useState("");
+  const [found, find] = useState<string[]>();
+  const box = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    backend.need("history");
+  }, []);
+  useEffect(() => {
+    if (words.trim() === "") {
+      find(undefined);
+      return;
+    }
+    let on = true;
+    backend.searchHistory(words.trim()).then(
+      (ids) => {
+        if (on) find(ids);
+      },
+      () => {
+        if (on) toast("The search did not answer");
+      },
+    );
+    return () => {
+      on = false;
+    };
+  }, [words]);
+  const shown = found === undefined ? list : list.filter((h) => found.includes(h.id));
+  useFlip(box, shown.map((h) => h.id).join());
+  let had = "";
+  return (
+    <>
+      <label class="search it">
+        {ICON.search}
+        <input
+          type="search"
+          value={words}
+          placeholder="Search prompts and transcripts"
+          aria-label="Search prompts and transcripts"
+          onInput={(e) => {
+            type(e.currentTarget.value);
+          }}
+        />
+      </label>
+      <div class="hs2" ref={box} data-flip="">
+        {shown.map((h) => {
+          const d = day(h.ended, now);
+          const first = d !== had;
+          had = d;
+          return (
+            <div key={h.id}>
+              {first ? <h2 class="day it">{d}</h2> : <div style={{ height: "8px" }} />}
+              <article class="hc it" data-key={h.id}>
+                <Avatar kind={h.agent} />
+                <b>{h.title}</b>
+                <button
+                  type="button"
+                  class="btn"
+                  onClick={() => {
+                    backend.act({ do: "resume", ended: h.id }).then(
+                      () => {
+                        toast(`${h.title} goes on`, { tick: true });
+                      },
+                      () => {
+                        toast("It could not be resumed");
+                      },
+                    );
+                  }}
+                >
+                  Resume
+                </button>
+                <span />
+                <div>
+                  <p>{h.summary}</p>
+                  <div class="mt">
+                    <span>{span(h.took)}</span>
+                    <span>
+                      {h.files} {plural(h.files, "file")}
+                    </span>
+                    <span>{tokens(h.tokens)} tokens</span>
+                  </div>
+                </div>
+              </article>
+            </div>
+          );
+        })}
+        {shown.length === 0 ? (
+          <div class="emp">
+            <p>
+              {words === "" ? "No session has ended yet." : "Nothing matches. Try fewer words."}
+            </p>
+          </div>
+        ) : null}
+      </div>
+    </>
+  );
+}

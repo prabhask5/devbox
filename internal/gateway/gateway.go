@@ -15,6 +15,7 @@ import (
 
 	"github.com/prabhask5/devbox/internal/httpx"
 	"github.com/prabhask5/devbox/internal/incus"
+	"github.com/prabhask5/devbox/internal/site"
 	"github.com/prabhask5/devbox/internal/sys"
 )
 
@@ -130,6 +131,8 @@ type Gateway struct {
 	proxy     *http.Server
 	transport *http.Transport // the connection pool to the VM
 	toCode    http.Handler
+	site      http.Handler           // the DevRex web app
+	devHost   atomic.Pointer[string] // the host it answers at; nil when there is none
 	probes    *http.Client
 	editor    editorSession
 	pushes    *http.Client // to ntfy
@@ -237,10 +240,12 @@ func New(opt Options) *Gateway {
 	g.pushes = &http.Client{Timeout: g.t.PushTimeout}
 	g.transport = newTransport()
 	g.toCode = g.newForwarder(g.transport, func(s *settings) *url.URL { return s.code })
+	g.site = site.New()
 	g.proxy = &http.Server{Handler: http.HandlerFunc(g.serveHTTP), ReadHeaderTimeout: 30 * time.Second, ErrorLog: slog.NewLogLogger(slog.DiscardHandler, 0)}
 	g.proxy.RegisterOnShutdown(func() { close(g.closing) })
 	g.lastActivity.Store(g.clock.Now().UnixMilli())
 	g.reload()
+	g.readDev()
 	g.loadState()
 	g.publish()
 	return g
@@ -345,6 +350,7 @@ func (g *Gateway) configLoop(ctx context.Context) {
 			return
 		case <-ticker.C:
 			g.reload()
+			g.readDev()
 			g.readSleepRequest()
 			if sshd := g.sshd.Load(); sshd != nil {
 				sshd.reloadKeys()

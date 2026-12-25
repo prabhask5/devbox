@@ -16,10 +16,10 @@ installer = "install.sh"
 "devbox-vm-linux-{arch}.tar.gz" = "devbox"
 "devbox-vm-linux-{arch}.tar.gz.sha256" = "devbox"
 
-# The boot screen the gateway embeds is what its sources build.
+# The boot screen and the DevRex app, which the gateway embeds, are what their sources build.
 [generated]
 dir = "web"
-run = "pnpm run build:boot"
+run = "pnpm run build:embedded"
 
 [suite.web]
 runner = "vitest"
@@ -94,5 +94,5 @@ forbid = [
   { match = "(?i)\\bthe (owner|user)(.s (decision|word|call)| (said|asked|decided|reported))\\b|\\breported by the (owner|user)\\b", why = "who said it: say what it does and why" },
   { match = "(?i)\\b(seen|measured|checked|recorded|found) (on|in|at) (a real|the (owner|user).s)\\b|\\bon the owner.s (vm|host|server|machine|mac|phone)\\b", why = "where it was seen: say what it does and why" },
   { match = '\b[Tt]he owner\b(?!( key)? of\b| and the repository)', why = "\"you\" in a guide, \"the user\" elsewhere" },
-  { match = '(?i)\b(pr|pull request) #?[0-9]+\b|(?<![\w&#/])#[0-9]{2,4}\b(?![0-9a-fA-F;])', why = "a pull request's number", not-in = ["*.css", "*.html", "*.svg", "*.ts", "*.tsx", "*.lock", "*pnpm-lock.yaml", "go.sum"] },
+  { match = '(?i)\b(pr|pull request) #?[0-9]+\b|(?<![\w&#/])#[0-9]{2,4}\b(?![0-9a-fA-F;])', why = "a pull request's number", not-in = ["*.css", "*.html", "*.svg", "*.ts", "*.tsx", "internal/site/app.gen/*", "*.lock", "*pnpm-lock.yaml", "go.sum"] },
 ]

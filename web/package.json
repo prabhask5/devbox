@@ -9,6 +9,8 @@
   "scripts": {
     "build": "pnpm -r run build",
     "build:boot": "pnpm --filter @devbox/gateway-ui run build && cp gateway-ui/dist/index.html ../internal/gateway/boot.gen.html",
+    "build:app": "pnpm --filter @devbox/devrex run build && rm -rf ../internal/site/app.gen && cp -r devrex/dist ../internal/site/app.gen",
+    "build:embedded": "pnpm run build:boot && pnpm run build:app",
     "test": "pnpm -r run test",
     "typecheck": "pnpm -r run typecheck",
     "lint": "cd .. && eslint --config web/eslint.config.js --max-warnings 0 web tests/web tests/e2e",

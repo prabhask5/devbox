@@ -292,6 +292,7 @@ type setup struct {
 	vmDevbox   string // vm.devbox of gateway.toml; "" for none
 	resolve    func(context.Context, string) ([]string, error)
 	sshFrom    string // the address every SSH connection comes from, as the gateway sees it
+	dev        bool   // DevRex has an address (dev.json)
 }
 
 type option func(*setup)
@@ -450,6 +451,9 @@ func start(t testing.TB, options ...option) *harness {
 	}
 	// What `devbox up` writes for the SSH server: the SSH host's public name.
 	h.writeFile(filepath.Join(h.configDir, "ssh-host.json"), `{"v":1,"host":"devbox.example.com"}`+"\n", 0o644)
+	if s.dev {
+		writeDev(h)
+	}
 	if s.configured {
 		h.writeConfig(s.config)
 		h.writeSecrets(cheapHash, 0o600)

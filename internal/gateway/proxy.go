@@ -173,6 +173,10 @@ func (g *Gateway) serveHTTP(w http.ResponseWriter, r *http.Request) {
 		g.serveDevbox(w, r)
 		return
 	}
+	if g.forDev(r) {
+		g.serveDev(w, r)
+		return
+	}
 	s := g.settings()
 	if s == nil {
 		if isPage(r) {

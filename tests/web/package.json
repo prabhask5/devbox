@@ -7,6 +7,7 @@
     "typecheck": "tsc --noEmit"
   },
   "devDependencies": {
+    "@devbox/devrex": "workspace:*",
     "@devbox/gateway-ui": "workspace:*",
     "@testing-library/preact": "^3.2.6",
     "@types/node": "^24.19.5",
