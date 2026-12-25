@@ -106,7 +106,7 @@ export const sessions = (): Session[] => [
     id: "logs",
     agent: "tm",
     title: "logs",
-    place: "moi host",
+    place: "devbox",
     note: "tail -f",
     state: "run",
     status: "Streaming",
@@ -114,9 +114,9 @@ export const sessions = (): Session[] => [
     activity: wave(5),
     docs: [],
     preview: [
-      [["00:41:07", "dim"], [" route dev. ok"]],
-      [["00:41:09", "dim"], [" backup "], ["done", "ok"], [" 1.2 GB"]],
-      [["00:41:12", "dim"], [" heal: nothing to do"]],
+      [["00:41:07", "dim"], [" GET /planner 200"]],
+      [["00:41:09", "dim"], [" build "], ["done", "ok"], [" 0.4 s"]],
+      [["00:41:12", "dim"], [" GET /api/day 200"]],
     ],
   },
   {
@@ -361,12 +361,24 @@ const SHELL_SCREEN = [
   `${G}test result: ok.${X} 412 passed; 0 failed`,
   "",
   `${G}~/code/moi${X} docker ps --format "{{.Names}}"`,
-  "moi-kuma",
-  "moi-homepage",
-  "moi-adguard",
+  "stellar-dev",
+  "stellar-db",
+  "feed-dev",
   "",
   `${G}~/code/moi${X} `,
 ];
+
+const LOG_SCREEN = [
+  `${G}~/code/stellar${X} tail -f dev.log`,
+  `${D}00:40:58${X} dev server on :5173`,
+  `${D}00:41:02${X} GET / 200`,
+  `${D}00:41:07${X} GET /planner 200`,
+  `${D}00:41:08${X} src/Day.tsx changed`,
+  `${D}00:41:09${X} build ${G}done${X} 0.4 s`,
+  `${D}00:41:12${X} GET /api/day 200`,
+  "",
+];
+const SCREENS: Record<string, string[]> = { code: SHELL_SCREEN, logs: LOG_SCREEN };
 
 const awake = (): State => ({
   ...EMPTY,
@@ -596,7 +608,7 @@ export class World implements Backend {
   }
 
   terminal(session: string, sink: TerminalSink): TerminalLine {
-    const lines = session === "code" || session === "logs" ? SHELL_SCREEN : AGENT_SCREEN;
+    const lines = SCREENS[session] ?? AGENT_SCREEN;
     const stops: ReturnType<typeof setTimeout>[] = [];
     lines.forEach((l, i) =>
       stops.push(
