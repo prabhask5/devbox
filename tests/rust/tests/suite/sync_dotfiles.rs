@@ -353,6 +353,61 @@ fn a_squash_merged_worktree_is_removed_not_a_conflict() {
     assert!(!tree.exists());
     assert_eq!(s.git(&app, &["branch", "--list", "feature"]), "");
 }
+
+/// A worktree that is on no branch, as the cleanup leaves one whose branch GitHub deleted while the
+/// default branch is checked out elsewhere: a day later it is removed where the default branch has
+/// its commit, and stays while anything in it is only there.
+#[test]
+fn a_worktree_left_on_no_branch_is_removed_a_day_later() {
+    let s = Sandbox::new();
+    let app = s.repository("app");
+    s.git(&app, &["remote", "set-head", "origin", "--auto"]);
+    let head = s.git(&app, &["rev-parse", "HEAD"]);
+    let add = |name: &str| {
+        let tree = s.repo(name);
+        s.git(&app, &["worktree", "add", "--quiet", "--detach", &tree.to_string_lossy(), "main"]);
+        tree
+    };
+    let age = |tree: &std::path::Path, hours: u64| {
+        let own = s.git(tree, &["rev-parse", "--absolute-git-dir"]);
+        let past = s.system.now - std::time::Duration::from_hours(hours);
+        let file = std::fs::File::options().write(true).open(format!("{own}/HEAD")).unwrap();
+        file.set_modified(past).unwrap();
+    };
+    let skipped = |name: &str| {
+        let result = s.sync_one(name);
+        assert_eq!((result.status, result.detail.as_str()), (SyncStatus::Skipped, "detached HEAD"));
+        assert!(s.repo(name).exists());
+    };
+
+    // Just made, for a look at a commit.
+    let left = add("app-left");
+    age(&left, 23);
+    skipped("app-left");
+
+    // A commit of its own, and a file of its own.
+    let work = add("app-work");
+    s.write(&work, "new.txt", "new\n");
+    age(&work, 25);
+    skipped("app-work");
+    s.git(&work, &["add", "."]);
+    s.git(&work, &["commit", "--quiet", "-m", "new"]);
+    age(&work, 25);
+    skipped("app-work");
+
+    // Left behind.
+    age(&left, 25);
+    s.push_upstream("app", "main", "more.txt", "more\n");
+    let result = s.sync_one("app-left");
+    let said = format!(
+        "on no branch, and merged: removed this worktree. `git -C {} worktree add --detach {} {head}` puts it back",
+        app.display(),
+        left.display()
+    );
+    assert_eq!((result.status, result.detail.as_str()), (SyncStatus::Updated, said.as_str()));
+    assert!(!left.exists() && app.exists());
+}
+
 /// A dotfiles change merged on GitHub takes effect at the next sync, without `devbox up`: the
 /// shell's file, the gitconfig, the editor's settings and Rex's actions are linked. What only
 /// `devbox up` can do (packages, the install script) is written down for `doctor` and `status`.

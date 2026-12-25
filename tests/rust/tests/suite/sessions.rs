@@ -1043,12 +1043,21 @@ fn only_worktrees_whose_work_is_elsewhere_are_offered_and_none_goes_without_aski
     sb.write(&tree("changed"), "c.txt", "c\n");
     sb.write(&tree("stashed"), "README.md", "stashed\n");
     sb.git(&tree("stashed"), &["stash"]);
+    // On no branch: one since two days ago, one just made.
+    for (name, hours) in [("left", 48), ("looked", 0)] {
+        let dir = tree(name);
+        sb.git(&repo, &["worktree", "add", "-q", "--detach", &dir.display().to_string()]);
+        let own = sb.git(&dir, &["rev-parse", "--absolute-git-dir"]);
+        let head = std::fs::File::options().write(true).open(format!("{own}/HEAD")).unwrap();
+        head.set_modified(sb.system.now - Duration::from_hours(hours)).unwrap();
+    }
     let ready = sessions::ready_worktrees(&sb.system, &sb.home().join("code"));
-    let names: Vec<&str> = ready.iter().map(|w| w.branch.as_str()).collect();
-    assert_eq!(names, ["merged"], "{ready:?}");
+    let mut names: Vec<&str> = ready.iter().map(|w| w.branch.as_str()).collect();
+    names.sort_unstable();
+    assert_eq!(names, ["", "merged"], "{ready:?}");
     let (gone, kept) = sessions::remove_worktrees(&sb.system, &ready);
-    assert_eq!((gone.len(), kept.len()), (1, 0), "{gone:?} {kept:?}");
-    assert!(!tree("merged").exists());
+    assert_eq!((gone.len(), kept.len()), (2, 0), "{gone:?} {kept:?}");
+    assert!(!tree("merged").exists() && !tree("left").exists() && tree("looked").exists());
     for name in ["unpushed", "changed", "stashed"] {
         assert!(tree(name).exists(), "{name}");
     }

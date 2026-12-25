@@ -261,7 +261,9 @@ fn assess(
     let Some(current) = branches.iter().find(|branch| branch.head) else {
         return match git.text(&["symbolic-ref", "--quiet", "--short", "HEAD"]) {
             Some(unborn) => skipped(format!("branch {unborn} has no commits yet")),
-            None => skipped("detached HEAD".to_owned()),
+            // A worktree left on no branch at a commit the default branch has is done as well.
+            None => finished_worktree(git, name, "")
+                .map_or_else(|| skipped("detached HEAD".to_owned()), Err),
         };
     };
     if current.upstream.is_empty() {
@@ -270,7 +272,7 @@ fn assess(
     // A worktree whose pull request was merged has nothing left to bring in: it is removed, not
     // updated (rebasing a branch merged by squash only conflicts), once no program works in it.
     if (current.gone || current.ahead > 0 && current.behind > 0)
-        && let Some(done) = finished_worktree(git, name, current)
+        && let Some(done) = finished_worktree(git, name, &current.name)
     {
         return Err(done);
     }
@@ -295,7 +297,8 @@ fn assess(
 
 /// A linked worktree whose work is merged: removed with its branch, when no program works in it,
 /// and how to put it back; `None` for a main checkout or a worktree with work of its own.
-fn finished_worktree(git: Git, name: &str, current: &Branch) -> Option<RepoResult> {
+/// `branch` is empty for one that is on none.
+fn finished_worktree(git: Git, name: &str, branch: &str) -> Option<RepoResult> {
     let why = devbox_core::sessions::worktree_done(git.system, git.dir)?;
     let path = git.dir.display().to_string();
     if devbox_core::sessions::in_use(git.system, git.dir) {
@@ -307,23 +310,32 @@ fn finished_worktree(git: Git, name: &str, current: &Branch) -> Option<RepoResul
     }
     let common = git.text(&["rev-parse", "--path-format=absolute", "--git-common-dir"])?;
     let repo = Path::new(common.trim()).parent()?.display().to_string();
+    let head = git.text(&["rev-parse", "HEAD"])?;
+    let head = head.trim();
     let tree = devbox_core::sessions::Worktree {
         path: path.clone(),
         repo: repo.clone(),
-        branch: current.name.clone(),
+        branch: branch.to_owned(),
         why: why.clone(),
         bytes: 0,
     };
     let (gone, kept) = devbox_core::sessions::remove_worktrees(git.system, &[tree]);
     Some(if gone.is_empty() {
         result(name, SyncStatus::Skipped, format!("{why}, but it stays: {}", kept.join("; ")))
+    } else if branch.is_empty() {
+        result(
+            name,
+            SyncStatus::Updated,
+            format!(
+                "on no branch, and {why}: removed this worktree. `git -C {repo} worktree add --detach {path} {head}` puts it back"
+            ),
+        )
     } else {
         result(
             name,
             SyncStatus::Updated,
             format!(
-                "{why}: removed this worktree and its branch {0}. `git -C {repo} worktree add {path} -b {0} {1}` puts it back",
-                current.name, current.commit
+                "{why}: removed this worktree and its branch {branch}. `git -C {repo} worktree add {path} -b {branch} {head}` puts it back"
             ),
         )
     })

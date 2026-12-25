@@ -226,7 +226,7 @@ fn worktrees(system: &dyn System, home: &Path, asked: &Asked, stdout: &mut dyn W
                 stdout,
                 "{}  {} ({}), {}",
                 tree.path,
-                tree.branch,
+                if tree.branch.is_empty() { "on no branch" } else { &tree.branch },
                 tree.why,
                 devbox_core::pool::gib(tree.bytes)
             );
