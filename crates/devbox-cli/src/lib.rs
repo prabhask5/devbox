@@ -65,7 +65,7 @@ pub fn every_command() -> Vec<(String, bool)> {
 }
 
 #[derive(Parser)]
-#[command(name = "devbox", version = VERSION, propagate_version = true)]
+#[command(name = "devbox", version = VERSION, propagate_version = true, disable_help_subcommand = true)]
 struct Cli {
     #[command(subcommand)]
     command: Command,
@@ -2553,7 +2553,8 @@ where
     T: Into<OsString> + Clone,
 {
     let here = Here::of(system);
-    let parsed = command_line(here).try_get_matches_from(args).and_then(|given| {
+    let args = args.into_iter().map(Into::into).collect();
+    let parsed = devbox_core::help::parse(&command_line(here), args).and_then(|given| {
         if let Some(why) = given.subcommand_name().and_then(|name| here.elsewhere(name)) {
             return Ok(Err(why));
         }

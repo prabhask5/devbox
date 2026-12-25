@@ -90,7 +90,7 @@ On a terminal, devbox shows what it is doing as it does it: a spinner, a progres
 | `devbox sleep`, `devbox status`, `devbox log` | as on the server |
 | `devbox maintain`, `devbox clean` | upgrade what does not update itself; remove what closed sessions left |
 
-`devbox <command> --help` has every option.
+`devbox --help` lists the commands and `devbox <command> --help` has every option.
 
 ## Guides
 

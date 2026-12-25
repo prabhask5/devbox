@@ -17,6 +17,7 @@ pub mod dotfiles;
 pub mod fake;
 pub mod firewall;
 pub mod github;
+pub mod help;
 pub mod incus;
 pub mod kept;
 pub mod kits;

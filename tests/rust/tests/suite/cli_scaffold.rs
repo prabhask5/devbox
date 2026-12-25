@@ -14,7 +14,7 @@ fn devbox(args: &[&str]) -> (ExitCode, String, String) {
     (code, String::from_utf8(out).unwrap(), String::from_utf8(err).unwrap())
 }
 
-/// The commands a help lists, in its order (clap's own `help` aside).
+/// The commands a help lists, in its order.
 fn listed(system: &FakeSystem, args: &[&str]) -> Vec<String> {
     let (code, out, err) = on(system, args);
     assert_eq!((code, err.as_str()), (ExitCode::SUCCESS, ""), "{out}");
@@ -23,7 +23,6 @@ fn listed(system: &FakeSystem, args: &[&str]) -> Vec<String> {
         .lines()
         .filter(|line| line.starts_with("  ") && !line.starts_with("   "))
         .filter_map(|line| line.split_whitespace().next())
-        .filter(|name| *name != "help")
         .map(str::to_owned)
         .collect()
 }
@@ -52,16 +51,68 @@ fn places() -> (FakeSystem, FakeSystem, FakeSystem) {
 fn the_help_lists_every_command_that_runs_here_and_no_other() {
     let (server, vm, neither) = places();
     let of_server: Vec<&str> = commands::HOST_COMMANDS.iter().map(|command| command.name).collect();
-    for help in [&["--help"][..], &["help"]] {
-        assert_eq!(listed(&server, help), of_server);
-        assert_eq!(listed(&neither, help), of_server);
-        assert_eq!(listed(&vm, help), commands::DEVBOX_COMMANDS);
+    for help in ["--help", "-h"] {
+        assert_eq!(listed(&server, &[help]), of_server);
+        assert_eq!(listed(&neither, &[help]), of_server);
+        assert_eq!(listed(&vm, &[help]), commands::DEVBOX_COMMANDS);
     }
     for (name, typed) in devbox_cli::every_command() {
         let placed = of_server.contains(&name.as_str())
             || commands::DEVBOX_COMMANDS.contains(&name.as_str());
         assert_eq!(placed, typed, "{name}: which of the two lists is it on?");
     }
+}
+
+/// Every command at any depth, as it is typed after `devbox`, with what its help says.
+fn every_help(system: &FakeSystem) -> Vec<(Vec<String>, String)> {
+    let mut all = Vec::new();
+    let mut open: Vec<Vec<String>> =
+        devbox_cli::every_command().into_iter().map(|(name, _)| vec![name]).collect();
+    while let Some(path) = open.pop() {
+        let words: Vec<&str> = path.iter().map(String::as_str).chain(["--help"]).collect();
+        let (code, out, err) = on(system, &words);
+        assert_eq!((code, err.as_str()), (ExitCode::SUCCESS, ""), "{path:?}");
+        if out.contains("\nCommands:\n") {
+            open.extend(listed(system, &words).into_iter().map(|sub| [&path[..], &[sub]].concat()));
+        }
+        all.push((path, out));
+    }
+    all
+}
+
+/// `--help` is the one way to ask, for every command at any depth: also before the command. The
+/// word `help` is no command, and is refused with the line that works, wherever a name could not
+/// stand; a name may be `help`.
+#[test]
+fn help_is_asked_for_with_the_flag_alone() {
+    let (server, _, _) = places();
+    let every = every_help(&server);
+    assert!(every.iter().any(|(path, _)| path.join(" ") == "ssh keys add"), "nothing nested");
+    for (path, help) in &every {
+        let words: Vec<&str> = path.iter().map(String::as_str).collect();
+        let typed = format!("devbox {}", path.join(" "));
+        assert!(help.contains(&format!("Usage: {typed}")), "{typed}: {help}");
+        assert!(!help.contains("\n  help "), "{typed} lists a help command: {help}");
+
+        let (code, first, _) = on(&server, &[&["--help"], &words[..]].concat());
+        assert_eq!((code, &first), (ExitCode::SUCCESS, help), "devbox --help {}", path.join(" "));
+
+        let refused = format!("error: there is no `help` command: type `{typed} --help`\n");
+        let (code, out, err) = on(&server, &[&["help"], &words[..]].concat());
+        assert_eq!((code, out.as_str(), &err), (ExitCode::from(2), "", &refused));
+        if !help.contains("\nArguments:\n") {
+            let (code, out, err) = on(&server, &[&words[..], &["help"]].concat());
+            assert_eq!((code, out.as_str(), &err), (ExitCode::from(2), "", &refused));
+        }
+    }
+    let says = |args: &[&str]| on(&server, args).2;
+    assert_eq!(says(&["help"]), "error: there is no `help` command: type `devbox --help`\n");
+    // One of two words, and `help` is neither.
+    assert!(says(&["password", "help"]).contains("type `devbox password --help`"));
+    // A name: no change holds the word, which is an answer and not a refusal.
+    assert_eq!(on(&server, &["log", "help"]).0, ExitCode::SUCCESS);
+    // A command that is not there is said to be missing, with the flag before it too.
+    assert!(says(&["--help", "statsu"]).contains("unrecognized subcommand 'statsu'"));
 }
 
 /// A command typed in the other place is told where it runs, whatever its arguments, and nothing

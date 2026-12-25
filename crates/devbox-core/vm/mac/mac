@@ -55,6 +55,7 @@ send() {
 }
 
 command=${1:-}; [ $# -eq 0 ] || shift
+case ${1:-} in -h | --help) command=--help ;; esac
 case $command in
   bridge)
     [ -s "$key" ] || { mkdir -p "$HOME/.ssh"; chmod 700 "$HOME/.ssh"; ssh-keygen -q -t ed25519 -N '' -C devbox-mac -f "$key"; }
@@ -101,6 +102,7 @@ case $command in
     # shellcheck disable=SC2016
     there 'if command -v xcrun >/dev/null; then xcrun simctl shutdown devbox 2>/dev/null; xcrun simctl delete devbox 2>/dev/null; fi; rm -rf "$1"' "$copy" </dev/null
     echo "the Mac is as it was" ;;
-  -h | --help | help) usage ;;
+  -h | --help) usage ;;
+  help) echo 'there is no help command: mac --help' >&2; exit 2 ;;
   *) usage >&2; exit 2 ;;
 esac
