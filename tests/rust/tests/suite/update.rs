@@ -306,7 +306,12 @@ fn with_gh_signed_in_the_build_attestations_are_verified() {
     let answer = Arc::clone(&verified);
     system.program("gh", move |command| match command.args.first().map(String::as_str) {
         Some("auth") => printed("Logged in to github.com\n"),
-        Some("attestation") if *answer.lock().unwrap() => printed("Verification succeeded!\n"),
+        // As gh does: who signed is the workflow that ran, not the repository that called it.
+        Some("attestation")
+            if *answer.lock().unwrap() && command.args.iter().any(|a| a == "--signer-workflow") =>
+        {
+            printed("Verification succeeded!\n")
+        }
         Some("attestation") => failed(1, "no attestations found"),
         _ => None,
     });
@@ -324,14 +329,18 @@ fn with_gh_signed_in_the_build_attestations_are_verified() {
                 "verify",
                 "/usr/local/lib/devbox/releases/v1.2.0/devbox",
                 "--repo",
-                "prabhask5/devbox"
+                "prabhask5/devbox",
+                "--signer-workflow",
+                "prabhask5/standards/.github/workflows/standards.yml"
             ],
             [
                 "attestation",
                 "verify",
                 "/usr/local/lib/devbox/releases/v1.2.0/devbox-gateway",
                 "--repo",
-                "prabhask5/devbox"
+                "prabhask5/devbox",
+                "--signer-workflow",
+                "prabhask5/standards/.github/workflows/standards.yml"
             ]
         ]
     );
