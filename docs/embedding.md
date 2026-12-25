@@ -55,7 +55,7 @@ status / doctor / ntfy / ssh_keys / ssh_connect / ssh_status / password
 
 ## Dependencies
 
-Besides the standard library: `serde`, `serde_json`, `toml`, `thiserror` and `argon2`. `rust-version` is 1.88. Licenses are permissive, and everything comes from crates.io.
+Besides the standard library: `serde`, `serde_json`, `toml`, `thiserror`, `argon2` and `clap`. `rust-version` is 1.88. Licenses are permissive, and everything comes from crates.io.
 
 ## Versions
 
@@ -67,6 +67,7 @@ The crates count as devbox's releases do, and follow semantic versioning: depend
 |---|---|
 | `setup`, `commands`, `render` | the commands as functions, as a person runs them, and their text (above). `commands::HOST_COMMANDS` has each command that runs on the server with its help, live title and flags, for an embedder to list the same; `commands::DEVBOX_COMMANDS` names the ones that run in the devbox. `commands::log` takes the changes the embedder keeps itself and shows them among devbox's |
 | `setup::pair`, `setup::ssh`, `setup::host_shell`, `setup::sleep` | `devbox pair`; the keys let in, the gateway's bans and `ssh status`; the server's own shell through the gateway; `devbox sleep` and what `status --why` says |
+| `help` | an embedder's command line parsed as devbox's is: `--help` everywhere, before a command or after it, and no `help` command |
 | `talk`, `ask`, `kept`, `ui` | questions, steps and changes; the settings `up` asks for; the changes kept in `changes.jsonl`; the terminal (above) |
 | `system`, `fake` | `System` and `Host`; `FakeSystem` and `FakeIncus`, for tests without a machine |
 | `config` | the types of the config files ([configuration.md](configuration.md)) and of the dotfiles' `devbox.toml` |

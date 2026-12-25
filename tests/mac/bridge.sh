@@ -58,6 +58,14 @@ port=$(sed -n 's/^Port //p' "$work/mac/sshd_config")
 ssh -F /dev/null -i "$work/owner" -o IdentitiesOnly=yes -o BatchMode=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -p "$port" 127.0.0.1 true 2>/dev/null && fail "another key was let in"
 grep -qx 'ListenAddress 127.0.0.1' "$work/mac/sshd_config" || fail "it listens elsewhere"
 
+# Help is asked for with the flag, after any command too; the word is no command.
+for asked in "--help" "sim --help"; do
+  # shellcheck disable=SC2086 # two words
+  [[ "$(in_vm $asked)" = "usage: mac"* ]] || fail "mac $asked"
+done
+in_vm help >/dev/null 2>"$work/help" && fail "help was taken as a command"
+grep -q 'mac --help' "$work/help" || fail "help does not name the flag"
+
 # A repository goes over as it is: uncommitted work too, ignored files and deleted ones not.
 app=$vm/app; mkdir -p "$app/sub dir"; cd "$app"; git init -q; echo 'secret.env' >.gitignore; echo one >"sub dir/a file"; echo gone >old; git add -A
 git -c user.name=t -c user.email=t@example.com commit -qm x; echo FAKE >secret.env; echo new >untracked
