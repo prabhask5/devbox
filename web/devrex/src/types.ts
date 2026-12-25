@@ -22,7 +22,7 @@ export interface Session {
   id: string;
   agent: AgentKind;
   title: string;
-  /** The repository, or the machine for a terminal of the server. */
+  /** The repository, or devbox for a plain terminal. */
   place: string;
   /** What stands beside the place in a list ("tail -f", "zsh"); a session's age when absent. */
   note?: string;
