@@ -1,1 +1,0 @@
-import{r as e}from"./stages-BQhZQ4h_.js";import{t}from"./index-DKI7EOcq.js";var n=()=>t(`div`,{class:`app`,"data-night":`1`,children:t(e,{clip:`watch`,title:`DevRex`,about:`Your devbox's sessions, terminals and docs, in one place.`,children:t(`div`,{class:`pk`,children:t(`a`,{class:`btn p`,href:`/demo`,children:`Open the demo`})})})});export{n as Front};

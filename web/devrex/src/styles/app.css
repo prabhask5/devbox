@@ -2447,10 +2447,10 @@
     transparent 70%
   );
   transform: translateX(-100%);
-  animation: sweep 1.6s var(--e) infinite;
+  animation: shine 1.6s var(--e) infinite;
   animation-delay: calc(var(--i, 0) * 120ms);
 }
-@keyframes sweep {
+@keyframes shine {
   to {
     transform: translateX(100%);
   }

@@ -61,12 +61,13 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		name = "index.html"
 	}
-	if name == "index.html" {
+	switch {
+	case name == "index.html":
 		header.Set("Content-Security-Policy", policy)
 		header.Set("Cache-Control", "no-cache")
-	} else if strings.HasPrefix(name, "assets/") {
+	case strings.HasPrefix(name, "assets/"):
 		header.Set("Cache-Control", "public, max-age=31536000, immutable")
-	} else {
+	default:
 		header.Set("Cache-Control", "no-cache")
 	}
 	kind := mime.TypeByExtension(path.Ext(name))
