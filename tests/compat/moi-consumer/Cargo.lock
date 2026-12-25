@@ -346,6 +346,7 @@ name = "devbox-core"
 version = "1.0.0"
 dependencies = [
  "argon2",
+ "clap",
  "serde",
  "serde_json",
  "thiserror",
