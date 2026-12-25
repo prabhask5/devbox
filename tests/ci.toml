@@ -16,10 +16,10 @@ installer = "install.sh"
 "devbox-vm-linux-{arch}.tar.gz" = "devbox"
 "devbox-vm-linux-{arch}.tar.gz.sha256" = "devbox"
 
-# The boot screen the gateway embeds is what its sources build.
+# The boot screen and the DevRex app, which the gateway embeds, are what their sources build.
 [generated]
 dir = "web"
-run = "pnpm run build:boot"
+run = "pnpm run build:embedded"
 
 [suite.web]
 runner = "vitest"

@@ -3,6 +3,7 @@ import type { APIRequestContext } from "@playwright/test";
 /** The stack tests/e2e/harness runs: where it listens and what the tests know about it. */
 const CONTROL = "http://127.0.0.1:27100";
 export const CODE = "https://127.0.0.1:27101";
+export const DEV = "https://127.0.0.1:27102";
 export const WAKE_PASSWORD = "FAKE-password";
 
 /**

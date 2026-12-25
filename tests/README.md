@@ -49,6 +49,8 @@ A fake is only worth something if it answers like the real thing, so each is hel
 
 Playwright starts `go run ./tests/e2e/harness`: a fake Incus, the real gateway behind a TLS front that plays Traefik, and a fake code-server and sshd, all in one process. The editor is `https://127.0.0.1:27101`, and a control API on `:27100` resets the stack and injects faults (`POST /reset`, `POST /set?…`, `GET /incus`); `e2e/stack.ts` wraps it.
 
+DevRex is at `https://127.0.0.1:27102` in the same stack. `demo.spec.ts` plays every moment of its demo (ARCHITECTURE.md § DevRex, *Demo mode*).
+
 Every scenario runs in two projects: WebKit with an iPhone profile, and desktop Chromium.
 
 SSH is tested with the real OpenSSH client in `go/gateway/openssh_test.go`, because it needs no browser.

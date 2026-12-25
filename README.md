@@ -110,6 +110,7 @@ cmd/devbox-gateway/   the gateway
 internal/             its packages
 crates/               the devbox command and its libraries; crates/devbox-core/vm/ is what goes into the devbox
 web/gateway-ui/       the boot screen (Preact), embedded in the gateway
+web/devrex/           DevRex, devbox's own app (Preact), embedded in the gateway
 tests/                every test, the fakes and the fixtures
 docs/                 the guides
 ```

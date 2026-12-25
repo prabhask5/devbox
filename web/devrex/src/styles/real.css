@@ -1,0 +1,443 @@
+/* What the app needs beyond the drawn screens: it scrolls, it is as large as its window, and its
+   controls are real ones. */
+* {
+  box-sizing: border-box;
+}
+.boxc .bar {
+  display: block;
+  width: 100%;
+}
+html,
+body {
+  margin: 0;
+  height: 100%;
+  overscroll-behavior: none;
+  background: #0e1225;
+}
+html[data-night="0"],
+html[data-night="0"] body {
+  background: #eceef6;
+}
+#app {
+  height: 100%;
+  --sat: env(safe-area-inset-top, 0px);
+  --sab: env(safe-area-inset-bottom, 0px);
+  --bar: 0px;
+}
+.app {
+  position: fixed;
+  inset: var(--bar) 0 0;
+}
+.app.over {
+  z-index: 20;
+  pointer-events: none;
+  background: none;
+  display: block;
+}
+.app.over::before {
+  display: none;
+}
+.app.over > *,
+.app.over .toast,
+.app.over .ov {
+  pointer-events: auto;
+}
+:where(.app) :where(button, a) {
+  color: inherit;
+  text-decoration: none;
+  cursor: pointer;
+  margin: 0;
+  font: inherit;
+  -webkit-tap-highlight-color: transparent;
+}
+:where(.app) :where(button:disabled) {
+  cursor: default;
+}
+.app :focus-visible {
+  outline: 2px solid var(--acc);
+  outline-offset: 2px;
+}
+.nav[aria-current] {
+  color: var(--ink);
+}
+.nav[aria-current] svg {
+  color: var(--acc);
+}
+.tab[aria-current] {
+  color: var(--ink);
+  background: color-mix(in srgb, var(--ink) 9%, transparent);
+}
+.tab[aria-current] svg {
+  color: var(--acc);
+}
+/* pages scroll by themselves, edge to edge */
+.main {
+  padding: 0;
+}
+.ph .main {
+  padding: 0;
+}
+.views {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+}
+.view {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+}
+.view.layer {
+  background: var(--pg);
+}
+.pg {
+  padding: 24px 28px 26px 22px;
+  overflow-y: auto;
+  overflow-x: hidden;
+  scrollbar-width: none;
+  overscroll-behavior: contain;
+}
+.pg::-webkit-scrollbar,
+.msgs::-webkit-scrollbar {
+  display: none;
+}
+.pg.fixed {
+  overflow: hidden;
+}
+.ph .pg {
+  padding: 0 18px calc(120px + var(--sab));
+}
+.ph .pg.fixed {
+  padding-bottom: calc(24px + var(--sab));
+}
+.ph .detail .pg,
+.ph.detail .pg {
+  padding-bottom: calc(30px + var(--sab));
+}
+.ph .nb {
+  padding-top: calc(var(--sat) + 8px);
+}
+.skh {
+  padding: calc(var(--sat) + 14px) 0 22px;
+}
+.ph .charge {
+  top: var(--sat);
+}
+.main > .banner {
+  margin: 24px 28px 0 22px;
+}
+.ph .main > .banner {
+  margin: calc(var(--sat) + 10px) 18px 0;
+}
+.ph .main > .banner ~ .views .nb {
+  padding-top: 14px;
+}
+.drop {
+  animation: drop2 0.5s var(--sp) both;
+}
+.tabs {
+  grid-template-columns: repeat(var(--n), 1fr);
+  bottom: max(18px, calc(var(--sab) - 8px));
+}
+.fab {
+  bottom: max(18px, calc(var(--sab) - 8px));
+}
+.opens {
+  animation: opens 0.5s cubic-bezier(0.5, 0, 0.8, 0.4) 1.7s both;
+  position: absolute;
+  inset: 0;
+  z-index: 11;
+}
+@keyframes opens {
+  to {
+    opacity: 0;
+    transform: scale(1.08);
+  }
+}
+/* controls that look like the parts they are */
+.plain {
+  border: 0;
+  background: none;
+  padding: 0;
+  text-align: left;
+  min-width: 0;
+}
+button.row {
+  width: 100%;
+  border: 0;
+  background: none;
+  text-align: left;
+}
+button.row > span:nth-child(2) {
+  min-width: 0;
+}
+button.sc,
+button.runc,
+button.rx {
+  border: 0;
+  text-align: left;
+  width: 100%;
+  padding: 0;
+  color: inherit;
+  align-content: start;
+}
+button.runc {
+  padding: 14px 16px 15px;
+}
+button.rx {
+  padding: 14px 18px 16px;
+  align-content: space-between;
+}
+.nt,
+.runc .t,
+.sc .t {
+  min-width: 0;
+}
+.gauge,
+.gl,
+.duo {
+  display: block;
+}
+.gl {
+  display: flex;
+}
+.duo {
+  display: grid;
+}
+.duo > span {
+  display: grid;
+  gap: 7px;
+}
+.duo .p {
+  display: flex;
+  justify-content: space-between;
+}
+.card.rx {
+  cursor: pointer;
+}
+.bar {
+  display: block;
+}
+.parts > .sec:first-child,
+.ph .pg .nb + div > .sec:first-child {
+  margin-top: 0;
+}
+.srow .btn {
+  flex: none;
+}
+.kinds button {
+  border: 0;
+  border-radius: 16px;
+  padding: 12px 6px 10px;
+  background: var(--c2);
+  display: grid;
+  gap: 8px;
+  justify-items: center;
+  box-shadow: inset 0 0 0 2px transparent;
+  transition: box-shadow 0.3s;
+  white-space: nowrap;
+}
+.app .kinds button {
+  font-size: 12.5px;
+  font-weight: 550;
+  color: var(--qt);
+}
+.app .kinds button.on {
+  box-shadow: inset 0 0 0 2px var(--acc);
+  color: var(--ink);
+}
+.app.ph .kinds button {
+  font-size: 11.5px;
+  letter-spacing: -0.015em;
+  padding: 12px 1px 10px;
+}
+.app textarea,
+.app input {
+  font: inherit;
+  color: var(--ink);
+  caret-color: var(--acc);
+}
+.app textarea::placeholder,
+.app input::placeholder {
+  color: var(--fa);
+  opacity: 1;
+}
+textarea.prompt {
+  display: block;
+  width: 100%;
+  border: 0;
+  resize: none;
+  outline: 0;
+}
+.app textarea.prompt {
+  font-size: 15px;
+}
+.app.ph textarea,
+.app.ph input {
+  font-size: 16px;
+}
+.pickc {
+  position: relative;
+}
+.pickc select {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  width: 100%;
+}
+.app button.hit {
+  width: 100%;
+  border: 0;
+  background: none;
+  font-size: 14.5px;
+  text-align: left;
+}
+.app button.hit.sel {
+  background: var(--c2);
+}
+.none {
+  color: var(--fa);
+  padding: 0 12px;
+}
+.search input {
+  flex: 1;
+  border: 0;
+  background: none;
+  outline: 0;
+  min-width: 0;
+  padding: 0;
+}
+.search input::-webkit-search-cancel-button {
+  appearance: none;
+}
+/* chat */
+.comp textarea {
+  border: 0;
+  background: none;
+  resize: none;
+  outline: 0;
+  padding: 0;
+  width: 100%;
+  line-height: 1.45;
+}
+.msgs {
+  overflow-y: auto;
+  scrollbar-width: none;
+  justify-content: flex-start;
+  overscroll-behavior: contain;
+}
+.msgs .push {
+  margin-top: auto;
+}
+.msg,
+.say {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+.say code {
+  font: 0.88em var(--fm);
+  background: var(--c2);
+  padding: 2px 6px;
+  border-radius: 6px;
+}
+.tool button.th {
+  width: 100%;
+  border: 0;
+  background: none;
+  text-align: left;
+}
+.tool .diff {
+  overflow-x: auto;
+}
+.ck.bad {
+  color: var(--cor);
+}
+/* terminal */
+.term {
+  padding: 14px 16px;
+}
+.term .xt {
+  position: absolute;
+  inset: 14px 6px 14px 16px;
+}
+.ph .term .xt {
+  inset: 12px 6px 56px 12px;
+}
+.term .xterm {
+  height: 100%;
+}
+.term .xterm-viewport {
+  background: transparent !important;
+}
+.term {
+  transition: opacity 0.3s;
+}
+.term.waits {
+  opacity: 0.45;
+}
+.keys {
+  display: flex;
+}
+.keys button {
+  flex: 1;
+  border: 0;
+  height: 38px;
+  border-radius: 10px;
+  background: rgb(255 255 255 / 0.1);
+  padding: 0;
+}
+.app .keys button {
+  font: 500 12px var(--fm);
+  color: #dbe3f5;
+}
+.app .keys button[aria-pressed="true"] {
+  background: #8fe8cf;
+  color: #0b1a17;
+}
+.tfind {
+  position: absolute;
+  right: 14px;
+  top: 12px;
+  z-index: 3;
+}
+.tfind input {
+  height: 36px;
+  border: 0;
+  border-radius: 18px;
+  padding: 0 16px;
+  background: var(--c2);
+  outline: 0;
+  width: 240px;
+}
+.over .toast {
+  left: calc(50% + 109px);
+}
+.over.ph .toast {
+  left: 50%;
+  bottom: calc(96px + var(--sab));
+}
+.app .flip {
+  position: absolute;
+}
+@media (prefers-reduced-motion: reduce) {
+  .app *,
+  .app *::before,
+  .app *::after {
+    animation-duration: 0.01ms !important;
+    animation-delay: 0ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+/* awake, the wrapper that greys the last known state adds nothing of its own */
+.lastk.wake {
+  --amb: inherit;
+  --pch: inherit;
+  --blu: inherit;
+  --lil: inherit;
+  --cor: inherit;
+  --acc: inherit;
+  pointer-events: auto;
+}

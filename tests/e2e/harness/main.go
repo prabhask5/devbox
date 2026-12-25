@@ -50,6 +50,7 @@ import (
 // What the tests know about the stack.
 const (
 	codeHost     = "code.example.com"
+	devHost      = "dev.example.com"
 	wakePassword = "FAKE-password"
 )
 
@@ -58,9 +59,10 @@ func main() {
 	// these, Playwright's own question whether the harness is ready included, would keep it from starting.
 	control := flag.String("control", "127.0.0.1:27100", "address of the control API (plain HTTP)")
 	code := flag.String("code", "127.0.0.1:27101", "HTTPS address that is the editor's host")
+	dev := flag.String("dev", "127.0.0.1:27102", "HTTPS address that is DevRex's host")
 	flag.Parse()
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
-	err := run(ctx, *control, *code)
+	err := run(ctx, *control, *code, *dev)
 	stop()
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "harness:", err)
@@ -215,7 +217,7 @@ func front(gatewayAddr *atomic.Pointer[string], host string) http.Handler {
 	}
 }
 
-func run(ctx context.Context, controlAddr, codeAddr string) error {
+func run(ctx context.Context, controlAddr, codeAddr, devAddr string) error {
 	dir, err := os.MkdirTemp("", "dbx-e2e-")
 	if err != nil {
 		return err
@@ -267,6 +269,9 @@ func run(ctx context.Context, controlAddr, codeAddr string) error {
 		return err
 	}
 	if err := os.WriteFile(filepath.Join(dir, "etc", "secrets.toml"), []byte(secrets), 0o600); err != nil {
+		return err
+	}
+	if err := os.WriteFile(filepath.Join(dir, "etc", "dev.json"), []byte(`{"v":1,"host":"`+devHost+`"}`), 0o644); err != nil {
 		return err
 	}
 
@@ -376,6 +381,13 @@ func run(ctx context.Context, controlAddr, codeAddr string) error {
 	}
 	server := &http.Server{Handler: front(&gatewayAddr, codeHost), ReadHeaderTimeout: time.Minute}
 	go server.Serve(tls.NewListener(codeListenerTLS, &tls.Config{Certificates: []tls.Certificate{certificate}, MinVersion: tls.VersionTLS12}))
+
+	devListener, err := listen(devAddr)
+	if err != nil {
+		return err
+	}
+	devServer := &http.Server{Handler: front(&gatewayAddr, devHost), ReadHeaderTimeout: time.Minute}
+	go devServer.Serve(tls.NewListener(devListener, &tls.Config{Certificates: []tls.Certificate{certificate}, MinVersion: tls.VersionTLS12}))
 
 	control := http.NewServeMux()
 	control.HandleFunc("GET /ready", func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, "ok") })

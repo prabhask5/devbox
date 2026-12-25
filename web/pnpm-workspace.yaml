@@ -1,4 +1,5 @@
 packages:
   - gateway-ui
+  - devrex
   - ../tests/web
   - ../tests/e2e

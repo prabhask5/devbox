@@ -12,6 +12,7 @@ Each area has a file of its own in [`docs/architecture/`](docs/architecture/): r
 - [The system at a glance](#the-system-at-a-glance)
 - [Gateway](docs/architecture/gateway.md): state, wake, routing, idle sleep, notifications, config, Incus, auth, health
 - [Sleep and wake](docs/architecture/sleep-and-wake.md): the lifecycle as one table of states × events, and what every surface shows
+- [DevRex](docs/architecture/devrex.md): devbox's own app in the browser and on the phone, its address, and its demo mode
 - [The gateway's SSH server](docs/architecture/the-gateways-ssh-server.md), and [the server's own shell](docs/architecture/the-gateways-ssh-server.md#the-servers-own-shell): the server's own shell, for the Rex app
 - [In the devbox](docs/architecture/in-the-devbox.md): installer, root helpers, `busy`, `wake`, `maintain`, `alerts`, Rex actions
 - [Agents](docs/architecture/agents.md): the machine instructions, `qa` and the skills, hooks, what every repository ignores; [kits](docs/architecture/agents.md#agent-kits), [declared tools](docs/architecture/agents.md#declared-tools-and-settings) and [the dotfiles check](docs/architecture/agents.md#the-dotfiles-check)

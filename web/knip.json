@@ -4,6 +4,10 @@
   "workspaces": {
     "gateway-ui": {
       "entry": ["index.html"]
+    },
+    "devrex": {
+      "entry": ["index.html"],
+      "ignoreDependencies": ["@fontsource-variable/.+"]
     }
   }
 }
