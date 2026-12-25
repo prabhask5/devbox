@@ -88,7 +88,8 @@ func (g *Gateway) watchPool(ctx context.Context, client *incus.Client, s *settin
 // measurePool asks Incus how full the pool is and records it. It returns whether a sleep fits.
 func (g *Gateway) measurePool(ctx context.Context, client *incus.Client, s *settings) bool {
 	g.mu.Lock()
-	name, memory, saved := g.pool.name, g.pool.memory, g.pool.saved
+	// (a VM that was just woken has nothing saved any more, whatever the last look at it found)
+	name, memory, saved := g.pool.name, g.pool.memory, g.pool.saved && g.vm != VMRunning
 	g.mu.Unlock()
 	if name == "" {
 		g.update(func() { g.pool = poolWatch{} })
@@ -117,6 +118,9 @@ func (g *Gateway) measurePool(ctx context.Context, client *incus.Client, s *sett
 			p.err = err.Error()
 		}
 		p.low = space.Low(need, wasLow)
+		if saved && err == nil {
+			g.settleSave()
+		}
 		fits = !p.blocked()
 		switch {
 		case p.low && !wasLow:

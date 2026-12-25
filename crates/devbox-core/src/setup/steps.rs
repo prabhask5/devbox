@@ -1005,7 +1005,13 @@ fn resized(host: &Host, step: &mut Step) {
     }
     let action = Action::Resize(Box::new(resize.clone()));
     if resize.when == When::TakenBack {
-        step.act(format!("- {}", resize.line()), action);
+        step.act_from(
+            format!("- {}", resize.line()),
+            action,
+            "waiting for its next sleep".to_owned(),
+            "taken back".to_owned(),
+        );
+        step.because("you asked for the size it has");
         return;
     }
     let after = if resize.when == When::NextSleep {

@@ -87,6 +87,8 @@ interface LastStop {
   at: number;
   /** Why, e.g. `idle 15m`. */
   reason: string;
+  /** What a save took in the storage pool, in bytes, once one was measured. */
+  wrote?: number;
   /** How: `stateful`, `shutdown`, `shutdown (stateful failed)`, or `shutdown (new size)`. */
   mode: string;
   /** How long stopping took, in ms. */

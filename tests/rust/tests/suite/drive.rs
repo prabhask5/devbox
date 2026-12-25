@@ -140,6 +140,23 @@ fn the_rate_is_what_was_written_since_a_note_of_a_week_ago() {
     );
 }
 
+/// What the gateway measured of the last save is what each is taken for, not the devbox's memory.
+#[test]
+fn the_sleeps_wrote_what_a_save_was_measured_to_write() {
+    let (system, _) = server(6, 31.0);
+    let slept: Vec<Value> = (0..21)
+        .map(|n| json!({"at": (now(&system) - 600 * n) * 1000, "kind": "slept", "text": "asleep (memory saved): idle 5m"}))
+        .collect();
+    system.put("/var/lib/devbox/gateway/decisions.json", json!(slept).to_string());
+    system.program("curl", |command: &Command| {
+        command.args.last()?.ends_with("/__devbox/status").then(|| {
+            printed(&json!({"v": 1, "lastStop": {"at": 1, "mode": "stateful", "ms": 1, "reason": "idle 5m", "wrote": 2 * GIB}}).to_string()).unwrap()
+        })
+    });
+    let (_, out, _) = devbox(&system, &["status"]);
+    assert!(out.contains("; 21 in the last day, about 42.0 GiB written\n"), "{out}");
+}
+
 /// The Sleeps line says the longer idle time of a day whose sleeps wrote a lot.
 #[test]
 fn status_says_that_the_devbox_sleeps_later_today() {

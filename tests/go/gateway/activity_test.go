@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -239,6 +240,12 @@ func TestEveryPlaceSaysAsleepAfterASleepAndAwakeAfterAStartByHand(t *testing.T) 
 	}
 	if !hasDecision(h.decisions(), gateway.DecisionStarted, "started outside the gateway") {
 		t.Errorf("decisions: %+v", h.decisions())
+	}
+	// Nothing of the gateway's woke it, so what a wake does last is still to do.
+	for _, command := range []string{"sudo -n /usr/local/sbin/devbox-set-clock ", "devbox wake --json --now "} {
+		eventually(t, "the devbox to be asked for "+command, func() bool {
+			return slices.ContainsFunc(h.vm.Commands(), func(c string) bool { return strings.HasPrefix(c, command) })
+		})
 	}
 }
 

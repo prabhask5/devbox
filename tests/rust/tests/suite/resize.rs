@@ -119,6 +119,10 @@ fn a_new_size_waits_for_the_next_sleep() {
         log.contains("undo: `devbox up --cpu 3 --memory 5GiB`; the disk stays as large as it is"),
         "{log}"
     );
+    assert!(
+        log.contains("changed the devbox's size (The devbox) 3 CPUs, 5GiB of memory, 60GiB of disk → 4 CPUs, 8GiB of memory, 100GiB of disk, from its next sleep on"),
+        "each size once: {log}"
+    );
 
     // `status` says what waits, and the nightly `up` leaves it as it is.
     let (_, status, _) = devbox(&system, &["status"]);
@@ -139,6 +143,13 @@ fn a_new_size_waits_for_the_next_sleep() {
         devbox(&system, &["up", "--cpu", "3", "--memory", "5GiB", "--disk", "60GiB", "--yes"]);
     assert!(out.contains("    - the size asked for at the devbox's next sleep: it stays as it is, 3 CPUs, 5GiB of memory, 60GiB of disk\n"), "{out}{err}");
     assert_eq!(asked_for(&system), None);
+    let (_, log, _) = devbox(&system, &["log"]);
+    let log = log.split_whitespace().collect::<Vec<_>>().join(" ");
+    assert!(
+        log.contains("waiting for its next sleep → taken back")
+            && log.contains("because you asked for the size it has"),
+        "{log}"
+    );
 
     // Once the gateway has dealt with it, nothing waits any more.
     let (code, out, _) = devbox(&system, &["up", "--cpu", "4", "--yes"]);
