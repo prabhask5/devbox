@@ -1127,7 +1127,9 @@ fn seen_in(proc: &Path, child: &std::process::Child, comm: &str) {
     let real = PathBuf::from(format!("/proc/{}", child.id()));
     let name = || std::fs::read_to_string(real.join("comm")).unwrap_or_default();
     let began = std::time::Instant::now();
-    while name().trim() != comm {
+    // The kernel gives a program that starts its name first and its arguments a moment later.
+    let arguments = || std::fs::read(real.join("cmdline")).unwrap_or_default();
+    while name().trim() != comm || arguments().is_empty() {
         assert!(began.elapsed() < Duration::from_secs(10), "{comm} never ran: {:?}", name());
         std::thread::sleep(Duration::from_millis(10));
     }
