@@ -377,8 +377,9 @@ fn change_of(step: &Step, action: &Action, said: &str, program: &str, first: boo
         },
     };
     // Each word once: a line that says its own before → after keeps only the thing, and
-    // what a line made is "made" when the line already says it.
-    let transition = format!("{before} → {after}");
+    // what a line made is "made" when the line already says it. (An after may say more than the
+    // line's: when it comes to be.)
+    let transition = format!("{before} → {}", after.split(", from ").next().unwrap_or_default());
     let change = match what.find(transition.as_str()).map(|at| &what[..at]) {
         Some(thing) if !thing.trim().is_empty() => {
             let thing = thing.trim_end().trim_end_matches([';', ':', ',']).trim_end();

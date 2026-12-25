@@ -174,6 +174,7 @@ type Gateway struct {
 	idle        *Idle
 	lastStop    *LastStop
 	writes      SleepWrites // what the sleeps of a day wrote to the server's disk
+	saved       lastSave    // the save of the sleep the VM is in
 	stopErr     string
 	stopErrAt   time.Time
 	clockErr    string // why the VM's clock was not set after its last wake from saved memory

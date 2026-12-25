@@ -177,6 +177,9 @@ type LastStop struct {
 	Mode   string `json:"mode"`         // stateful, shutdown, shutdown (stateful failed), or shutdown (new size)
 	Ms     int    `json:"ms"`
 	Reason string `json:"reason"`
+	// Wrote is what the save took in the storage pool, in bytes, once a save was measured there:
+	// this one's, or until then the one's before it.
+	Wrote uint64 `json:"wrote,omitempty"`
 }
 
 // SleepProgress is a sleep under way, in /__devbox/status as "sleeping": what it does now, so

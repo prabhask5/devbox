@@ -493,7 +493,29 @@ func (g *Gateway) setRunning() {
 	g.vm, g.vmStatus = VMRunning, "Running"
 	if g.upSince.IsZero() {
 		g.upSince = g.now()
+		if s := g.settings(); s != nil {
+			g.sayLonger(s)
+		}
 	}
+}
+
+// catchUp is what a wake does last, for a VM that somebody else started (`devbox update`, `devbox
+// up`, `incus start`): no wake of the gateway's follows, and who comes next finds it running. Its
+// clock is set, and its repositories are synced.
+func (g *Gateway) catchUp() {
+	ctx := context.Background()
+	note := func(line string) { g.log.Info("started outside the gateway: " + line) }
+	g.setClock(ctx, note)
+	err := g.runInVM(ctx, vmWake(g.now()), func(data []byte) {
+		if _, err := ParseWakeLine(data); err != nil {
+			g.log.Warn("started outside the gateway: unexpected line from devbox wake", "error", err)
+		}
+	})
+	if err != nil {
+		note("the sync did not run: " + err.Error())
+		return
+	}
+	note("synced")
 }
 
 // waitFor calls ready every interval until it returns true or timeout passes.

@@ -164,13 +164,13 @@ func (g *Gateway) sleep(reason, by string, maintain, force bool) <-chan struct{}
 			g.vm, g.vmStatus = VMStopped, "Stopped"
 			g.vmStateful = mode == string(config.SleepStateful)
 			if g.vmStateful {
-				g.countSave(s)
+				g.countSave()
 			}
 			g.upSince, g.codeOKAt = time.Time{}, time.Time{}
 			g.sleptWith = g.vmBusy.staysAsleep()
 			g.idle, g.stopErr, g.vmBusy = nil, "", busyWatch{}
 			g.found, g.refused, g.sleptBy = "", "", reason
-			g.lastStop = &LastStop{At: int(g.now().UnixMilli()), By: by, Reason: reason, Mode: mode, Ms: int(g.now().Sub(started).Milliseconds())}
+			g.lastStop = &LastStop{At: int(g.now().UnixMilli()), By: by, Reason: reason, Mode: mode, Ms: int(g.now().Sub(started).Milliseconds()), Wrote: g.wroteLast()}
 			g.decide(DecisionSlept, "asleep ("+modeWords(mode)+"): "+reason)
 			g.answerAsk("asleep", "")
 			g.writeState(lastStopFile, g.lastStop)
@@ -412,6 +412,7 @@ func (g *Gateway) poll(ctx context.Context) {
 				g.markActivity(ActivityWake, "the devbox was started outside the gateway")
 				g.decide(DecisionStarted, "the devbox was started outside the gateway (found running at "+at+"): it gets a whole idle period")
 				g.wokeBy = "started outside the gateway at " + at
+				g.operations.Go(g.catchUp)
 			case g.vm != VMRunning:
 				// The gateway's first look since it started.
 				g.markActivity(ActivityWake, "the gateway started and found the devbox awake")

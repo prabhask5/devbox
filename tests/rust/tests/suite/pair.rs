@@ -357,10 +357,14 @@ fn a_strangers_ban_is_counted_and_fine_and_one_that_could_be_yours_is_a_warning(
     );
     assert!(!out.contains("198.51.100.4"), "a stranger is not listed: {out}");
     let (_, out, _) = devbox(&system, &["doctor"]);
-    let line =
-        out.lines().find(|l| l.contains("No address is banned")).unwrap_or_default().to_owned();
+    let line = out
+        .lines()
+        .find(|l| l.contains("No address of yours is banned"))
+        .unwrap_or_default()
+        .to_owned();
     assert!(
-        line.contains("1 address, never yours: a scanner on the internet") && !line.contains('⚠'),
+        line.contains("1 address is banned, never one of yours: a scanner on the internet")
+            && !line.contains('⚠'),
         "{out}"
     );
 

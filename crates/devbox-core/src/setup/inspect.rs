@@ -234,10 +234,13 @@ pub fn status(system: &dyn System, options: &StatusOptions) -> Result<StatusRepo
         "pool": pool.as_ref().map(crate::pool::Pool::report),
     });
     // How often the VM slept in the last day, and about how much that wrote: each sleep writes its
-    // memory to the disk, an SSD on most servers.
+    // memory to the disk, an SSD on most servers. As much as the gateway measured of the last save;
+    // until it has, all of the memory, which is the most one writes.
     let slept = super::sleep::slept_in_a_day(system, paths);
     let per_sleep = if config["sleep"]["mode"] == json!("stateful") {
-        pool.as_ref().map_or(0, |pool| pool.sleep)
+        gateway["lastStop"]["wrote"]
+            .as_u64()
+            .unwrap_or_else(|| pool.as_ref().map_or(0, |pool| pool.sleep))
     } else {
         0
     };
@@ -2325,7 +2328,7 @@ fn host_shell_checks(system: &dyn System, paths: &Paths, config: &Value, checks:
 /// No address that could be the user's is banned from the gateway's SSH server; the house's own
 /// address never should be. A stranger's ban is fine.
 fn ban_checks(system: &dyn System, config: &Value, checks: &mut Checks) {
-    let title = "No address is banned from the gateway's SSH server";
+    let title = "No address of yours is banned from the gateway's SSH server";
     // A gateway that is not running, or from before bans were reported, says nothing here: the
     // gateway's own checks say so.
     let Some(bans) = gateway_status(system, config).as_ref().and_then(super::ssh::bans_in) else {
@@ -2337,8 +2340,10 @@ fn ban_checks(system: &dyn System, config: &Value, checks: &mut Checks) {
     if bans.is_empty() {
         let said = match strangers.len() {
             0 => "none".to_owned(),
-            1 => "1 address, never yours: a scanner on the internet".to_owned(),
-            n => format!("{n} addresses, none of them ever yours: scanners on the internet"),
+            1 => "1 address is banned, never one of yours: a scanner on the internet".to_owned(),
+            n => format!(
+                "{n} addresses are banned, none of them ever yours: scanners on the internet"
+            ),
         };
         checks.add("ssh-bans", title, Ok(said));
     }
