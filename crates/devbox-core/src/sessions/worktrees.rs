@@ -1,9 +1,11 @@
-//! Worktrees whose work is done: their branch merged or gone, and nothing in them that is not
+//! Worktrees whose work is done: their branch merged or gone, or none at all (a detached HEAD) for
+//! a day at a commit the default branch has, and nothing in them that is not
 //! somewhere else. They are listed with their size; `devbox clean --worktrees` removes them after
 //! one question, and a sync removes one it meets once no program works in it. Never one with
 //! unsaved work.
 
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use serde::Serialize;
 
@@ -17,7 +19,7 @@ pub struct Worktree {
     pub path: String,
     /// The repository it belongs to.
     pub repo: String,
-    /// Its branch.
+    /// Its branch; empty for one that is on none.
     pub branch: String,
     /// Why its work is done: `merged`, or `merged on GitHub` for a pull request merged by squash.
     pub why: String,
@@ -32,9 +34,14 @@ fn git(system: &dyn System, dir: &Path, args: &[&str]) -> Option<String> {
     run_text(system, "git", &all, 60)
 }
 
+/// How long a worktree is on no branch before its work counts as done: one that was just made for a
+/// look at a commit looks the same as one that was left behind.
+const LEFT_DETACHED: Duration = Duration::from_secs(24 * 60 * 60);
+
 /// What git says of one linked worktree.
 struct Linked {
     path: PathBuf,
+    /// Empty for one that is on no branch.
     branch: String,
 }
 
@@ -52,6 +59,8 @@ fn linked(system: &dyn System, repo: &Path) -> Vec<Linked> {
                 path = Some(PathBuf::from(p));
             } else if let Some(b) = line.strip_prefix("branch refs/heads/") {
                 branch = Some(b.to_owned());
+            } else if line == "detached" {
+                branch = Some(String::new());
             } else if line == "locked"
                 || line.starts_with("locked ")
                 || line.starts_with("prunable")
@@ -69,17 +78,20 @@ fn linked(system: &dyn System, repo: &Path) -> Vec<Linked> {
 
 /// Why the work of a worktree is done, or `None` while anything in it is only there: changes,
 /// untracked files, a stash of its branch, a commit no remote has unless a merged pull request
-/// ends at it.
+/// ends at it. One that is on no branch must have been so for [`LEFT_DETACHED`].
 fn done(system: &dyn System, repo: &Path, tree: &Linked) -> Option<String> {
     let status = git(system, &tree.path, &["status", "--porcelain", "--untracked-files=all"])?;
     if !status.trim().is_empty() {
         return None;
     }
     let stashes = git(system, repo, &["stash", "list", "--format=%gs"])?;
+    let named = if tree.branch.is_empty() { "(no branch)" } else { tree.branch.as_str() };
     if stashes.lines().any(|s| {
-        s.starts_with(&format!("WIP on {}:", tree.branch))
-            || s.starts_with(&format!("On {}:", tree.branch))
+        s.starts_with(&format!("WIP on {named}:")) || s.starts_with(&format!("On {named}:"))
     }) {
+        return None;
+    }
+    if tree.branch.is_empty() && !left(system, &tree.path) {
         return None;
     }
     let head = git(system, &tree.path, &["rev-parse", "HEAD"])?.trim().to_owned();
@@ -90,6 +102,9 @@ fn done(system: &dyn System, repo: &Path, tree: &Linked) -> Option<String> {
             .is_some()
     {
         return Some("merged".to_owned());
+    }
+    if tree.branch.is_empty() {
+        return None; // a pull request is found by its branch
     }
     // A pull request merged by squash leaves the branch's commits on no remote once its branch is
     // deleted: GitHub knows the commit the merged pull request ended at.
@@ -111,7 +126,7 @@ fn done(system: &dyn System, repo: &Path, tree: &Linked) -> Option<String> {
                 ],
             )
             .in_dir(&tree.path)
-            .timeout(std::time::Duration::from_secs(30)),
+            .timeout(Duration::from_secs(30)),
         )
         .ok()
         .filter(crate::system::Output::success)
@@ -119,10 +134,18 @@ fn done(system: &dyn System, repo: &Path, tree: &Linked) -> Option<String> {
     merged.then(|| "merged on GitHub".to_owned())
 }
 
+/// Whether the HEAD of the worktree at `dir` was last moved more than [`LEFT_DETACHED`] ago.
+fn left(system: &dyn System, dir: &Path) -> bool {
+    git(system, dir, &["rev-parse", "--absolute-git-dir"])
+        .and_then(|own| system.metadata(&Path::new(own.trim()).join("HEAD")).ok())
+        .and_then(|head| system.now().duration_since(head.mtime).ok())
+        .is_some_and(|age| age >= LEFT_DETACHED)
+}
+
 /// Why the work of the linked worktree at `dir` is done, as `devbox clean --worktrees` decides it
 /// (its branch merged, or a pull request merged by squash, and nothing in it that is only there);
 /// `None` for a main checkout and for a worktree with work of its own. A sync asks it of a
-/// worktree it would otherwise report as a conflict.
+/// worktree it would otherwise report as a conflict, or as on no branch.
 #[must_use]
 pub fn worktree_done(system: &dyn System, dir: &Path) -> Option<String> {
     // A linked worktree's `.git` is a file that says where its repository is.
@@ -132,7 +155,8 @@ pub fn worktree_done(system: &dyn System, dir: &Path) -> Option<String> {
     }
     let common = git(system, dir, &["rev-parse", "--path-format=absolute", "--git-common-dir"])?;
     let repo = Path::new(common.trim()).parent()?.to_path_buf();
-    let branch = git(system, dir, &["symbolic-ref", "--quiet", "--short", "HEAD"])?;
+    let branch =
+        git(system, dir, &["symbolic-ref", "--quiet", "--short", "HEAD"]).unwrap_or_default();
     done(system, &repo, &Linked { path: dir.to_path_buf(), branch: branch.trim().to_owned() })
 }
 
@@ -181,7 +205,7 @@ pub fn ready_worktrees(system: &dyn System, code: &Path) -> Vec<Worktree> {
 }
 
 /// Removes worktrees that are ready, each checked again just before: `git worktree remove`
-/// (which refuses changes and untracked files itself), then its branch. Returns what went, and
+/// (which refuses changes and untracked files itself), then its branch, where it is on one. Returns what went, and
 /// what did not with why.
 pub fn remove_worktrees(system: &dyn System, ready: &[Worktree]) -> (Vec<String>, Vec<String>) {
     let mut gone = Vec::new();
@@ -198,7 +222,9 @@ pub fn remove_worktrees(system: &dyn System, ready: &[Worktree]) -> (Vec<String>
             kept.push(format!("{}: git worktree remove refused", tree.path));
             continue;
         }
-        let _ = git(system, &repo, &["branch", "-D", tree.branch.as_str()]);
+        if !tree.branch.is_empty() {
+            let _ = git(system, &repo, &["branch", "-D", tree.branch.as_str()]);
+        }
         gone.push(tree.path.clone());
     }
     (gone, kept)
