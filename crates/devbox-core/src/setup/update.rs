@@ -19,6 +19,10 @@ use crate::system::{Command, System};
 /// The repository releases come from.
 pub const REPOSITORY: &str = "prabhask5/devbox";
 
+/// The workflow that builds and signs the releases: the shared pipeline's, which devbox's own calls. `gh`
+/// takes the caller for the signer unless it is told, and then refuses every release.
+const SIGNER: &str = "prabhask5/standards/.github/workflows/standards.yml";
+
 /// How many releases are kept: the one in use and the one before, to go back to.
 const KEEP: usize = 2;
 
@@ -378,6 +382,8 @@ fn download(
                     path.display().to_string(),
                     "--repo".to_owned(),
                     REPOSITORY.to_owned(),
+                    "--signer-workflow".to_owned(),
+                    SIGNER.to_owned(),
                 ],
             )
             .timeout(Duration::from_secs(120));

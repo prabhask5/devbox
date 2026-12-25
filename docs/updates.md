@@ -52,7 +52,9 @@ Each release has:
 | `devbox-linux-<arch>` | the command |
 | `devbox-gateway-linux-<arch>` | the gateway |
 | `devbox-vm-linux-<arch>.tar.gz` | the `devbox` that goes into the devbox |
-| `SHA256SUMS` | of all of it; every file also has a build provenance attestation (`gh attestation verify <file> -R prabhask5/devbox`) |
+| `SHA256SUMS` | of all of it; every file also has a build provenance attestation (`gh attestation verify <file> -R prabhask5/devbox --signer-workflow prabhask5/standards/.github/workflows/standards.yml`) |
+
+The workflow that signs is [standards](https://github.com/prabhask5/standards)', the pipeline devbox's releases are built by, which is why the command names it.
 
 `install.sh` puts a release where `devbox update` keeps them: `/usr/local/lib/devbox/releases/<tag>/` with both programs, `current` pointing at it, and `/usr/local/bin/devbox` running `current/devbox`. A release installed before is kept, to go back to. `devbox up` on a server with no release installs one the same way, with the same code and checks as `devbox update`, so `moi devbox up` needs no install.sh.
 
