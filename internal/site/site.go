@@ -73,8 +73,11 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		header.Set("Cache-Control", "no-cache")
 	}
 	kind := mime.TypeByExtension(path.Ext(name))
-	if path.Ext(name) == ".woff2" {
+	switch path.Ext(name) { // which not every system's own list has
+	case ".woff2":
 		kind = "font/woff2"
+	case ".webmanifest":
+		kind = "application/manifest+json"
 	}
 	header.Set("Content-Type", kind)
 	body, err := fs.ReadFile(h.files, name)

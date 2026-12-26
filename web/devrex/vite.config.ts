@@ -1,33 +1,52 @@
+import { createHash } from "node:crypto";
 import { build, defineConfig } from "vite";
-import type { Plugin } from "vite";
+import type { Plugin, Rolldown } from "vite";
 
-/** The editor's script: one file of its own, under a name that stays, for the gateway to add to
- * code-server's pages. */
-const editor: Plugin = {
-  name: "editor",
+/** A script of one file, under a name that stays. */
+const alone = (entry: string, name: string): Promise<unknown> =>
+  build({
+    configFile: false,
+    root: import.meta.dirname,
+    logLevel: "warn",
+    publicDir: false,
+    build: {
+      target: "es2023",
+      emptyOutDir: false,
+      lib: { entry, formats: ["iife"], name: "devrex", fileName: () => name },
+    },
+  });
+
+/** The page changes without its files changing, too. */
+const hash = (page: Rolldown.OutputAsset | Rolldown.OutputChunk | undefined): string => {
+  if (page?.type !== "asset") throw new Error("the app has no page");
+  return createHash("sha256").update(page.source).digest("hex").slice(0, 12);
+};
+
+const others: Plugin = {
+  name: "others",
   apply: "build",
-  async closeBundle() {
-    await build({
-      configFile: false,
-      root: import.meta.dirname,
-      logLevel: "warn",
-      build: {
-        target: "es2023",
-        emptyOutDir: false,
-        copyPublicDir: false,
-        lib: {
-          entry: "src/editor.ts",
-          formats: ["iife"],
-          name: "devrex",
-          fileName: () => "editor.js",
-        },
-      },
+  enforce: "post",
+  /** What the service worker keeps: the app's files, without the demo's. */
+  generateBundle(_, bundle) {
+    const files = Object.keys(bundle)
+      .filter((f) => f.startsWith("assets/") && !/\/(Demo|shots)-/.test(f))
+      .map((f) => `/${f}`)
+      .toSorted();
+    this.emitFile({
+      type: "asset",
+      fileName: "files.json",
+      source: JSON.stringify({ files, page: hash(bundle["index.html"]) }),
     });
+  },
+  async closeBundle() {
+    // For the gateway to add to code-server's pages; and the service worker.
+    await alone("src/editor.ts", "editor.js");
+    await alone("sw/worker.ts", "sw.js");
   },
 };
 
 export default defineConfig({
-  plugins: [editor],
+  plugins: [others],
   // Every file has a name of its own content's hash, so that the gateway lets browsers keep it for
   // good; no data: URLs, which the page's policy refuses.
   build: { target: "es2023", sourcemap: false, assetsInlineLimit: 0, chunkSizeWarningLimit: 700 },

@@ -842,6 +842,10 @@ export class World implements Backend {
   need(): () => void {
     return () => undefined;
   }
+  look(): void {
+    // No notification of the demo's comes from outside it.
+  }
+
   upload(file: File): Promise<string> {
     return Promise.resolve(file.name);
   }

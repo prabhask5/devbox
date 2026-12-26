@@ -37,6 +37,8 @@ export class Line {
   private saying: ReturnType<typeof setTimeout> | undefined;
   private hiding: ReturnType<typeof setTimeout> | undefined;
   private on = false;
+  private up = false;
+  private looks = "";
   private readonly stops: (() => void)[] = [];
 
   constructor(private readonly o: LineOptions) {}
@@ -59,6 +61,7 @@ export class Line {
     });
     listen(document, "visibilitychange", () => {
       clearTimeout(this.hiding);
+      this.tell();
       if (document.visibilityState === "visible") this.now();
       else
         this.hiding = setTimeout(() => {
@@ -76,6 +79,20 @@ export class Line {
     this.saying = undefined;
   }
 
+  /** What the user looks at: devbox sends no notification of that. */
+  look(path: string): void {
+    if (this.looks === path) return;
+    this.looks = path;
+    this.tell();
+  }
+
+  private tell(): void {
+    if (this.up)
+      this.socket?.send(
+        JSON.stringify({ look: document.visibilityState === "visible" ? this.looks : "" }),
+      );
+  }
+
   /** Tries at once, when it is not up and not on its way. */
   private now(): void {
     if (!this.on || this.socket !== undefined) return;
@@ -89,6 +106,7 @@ export class Line {
     clearTimeout(this.silence);
     const s = this.socket;
     this.socket = undefined;
+    this.up = false;
     s?.close();
   }
 
@@ -121,6 +139,8 @@ export class Line {
         this.wait = FIRST;
         clearTimeout(this.saying);
         this.saying = undefined;
+        this.up = true;
+        this.tell();
         this.o.state("live");
         return;
       }
@@ -133,6 +153,7 @@ export class Line {
     s.onclose = (c) => {
       if (this.socket !== s) return;
       this.socket = undefined;
+      this.up = false;
       clearTimeout(this.silence);
       if (c.code === 4001) {
         this.stop();

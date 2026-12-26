@@ -98,6 +98,8 @@ export interface Backend {
   read<T>(path: string): Promise<T>;
   /** Holds a session's chat open until the returned function is called. */
   chat(session: string): () => void;
+  /** Says which page the user looks at. */
+  look(path: string): void;
   terminal(session: string, sink: TerminalSink): TerminalLine;
   /** Keeps a picture or a file for a message, and says where it is. */
   upload(file: File): Promise<string>;

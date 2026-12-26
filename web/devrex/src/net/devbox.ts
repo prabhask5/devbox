@@ -11,6 +11,7 @@ import { Line } from "./line.ts";
 import type { Event } from "./line.ts";
 import { makePasskey, usePasskey } from "./passkey.ts";
 import { subscribe } from "./push.ts";
+import { seen } from "./worker.ts";
 import { Wire } from "./wire.ts";
 
 interface Me {
@@ -497,6 +498,11 @@ export class Devbox implements Backend {
   }
   /** Messages the agent's own transcript does not have yet. */
   private readonly sent = new Set<string>();
+
+  look(path: string): void {
+    this.line.look(path);
+    void seen(path);
+  }
 
   terminal(session: string, sink: TerminalSink): TerminalLine {
     let size: [number, number] = [80, 24];

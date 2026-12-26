@@ -235,6 +235,10 @@ export function App({
   useEffect(() => {
     onUi?.(ui);
   }, [ui]);
+  const path = shown.find(staying)?.path ?? "/";
+  useEffect(() => {
+    backend.look(path.split("?")[0] ?? "/");
+  }, [backend, path]);
   useEffect(() => {
     const move = (): void => {
       const to = here();
@@ -258,13 +262,7 @@ export function App({
 
   return (
     <UiContext.Provider value={ui}>
-      <Frame
-        phone={phone}
-        night={night}
-        look={look}
-        path={shown.find(staying)?.path ?? "/"}
-        shown={shown}
-      />
+      <Frame phone={phone} night={night} look={look} path={path} shown={shown} />
       <div class={`app over ${phone ? "ph" : ""}`} data-night={nightOf(look, night)}>
         <NewSession
           first={first}
