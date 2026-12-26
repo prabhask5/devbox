@@ -6,21 +6,15 @@ package main
 import (
 	"context"
 	"crypto/ecdsa"
-	"crypto/ed25519"
 	"crypto/elliptic"
 	"crypto/rand"
-	"crypto/sha256"
 	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
-	"encoding/base64"
-	"encoding/hex"
 	"encoding/json"
-	"errors"
 	"flag"
 	"fmt"
 	"io"
-	"io/fs"
 	"log/slog"
 	"math/big"
 	"net"
@@ -37,16 +31,12 @@ import (
 	"syscall"
 	"time"
 
-	"golang.org/x/crypto/argon2"
-	"golang.org/x/crypto/ssh"
-
 	"github.com/prabhask5/devbox/internal/gateway"
-	"github.com/prabhask5/devbox/internal/httpx"
 	"github.com/prabhask5/devbox/internal/sys"
-	"github.com/prabhask5/devbox/tests/fakes/authenticator"
 	"github.com/prabhask5/devbox/tests/fakes/box"
 	"github.com/prabhask5/devbox/tests/fakes/ci"
 	incusfake "github.com/prabhask5/devbox/tests/fakes/incus"
+	"github.com/prabhask5/devbox/tests/fakes/owner"
 	"github.com/prabhask5/devbox/tests/fakes/sshd"
 	"github.com/prabhask5/devbox/tests/fakes/vmcmd"
 	"github.com/prabhask5/devbox/tests/fakes/wsecho"
@@ -54,9 +44,8 @@ import (
 
 // What the tests know about the stack.
 const (
-	codeHost     = "code.example.com"
-	devHost      = "dev.example.com"
-	wakePassword = "FAKE-password"
+	codeHost = "code.example.com"
+	devHost  = "dev.example.com"
 )
 
 func main() {
@@ -257,9 +246,6 @@ func run(ctx context.Context, controlAddr, codeAddr, devAddr string) error {
 	}
 	go http.Serve(codeListener, machine.codeServer()) // ends with the process
 
-	salt := []byte("FAKEsaltFAKEsalt")
-	hash := fmt.Sprintf("$argon2id$v=19$m=64,t=1,p=1$%s$%s", base64.RawStdEncoding.EncodeToString(salt),
-		base64.RawStdEncoding.EncodeToString(argon2.IDKey([]byte(wakePassword), salt, 1, 64, 1, 32)))
 	writeConfig := func(idle string) error {
 		config := fmt.Sprintf("version = 1\nuser = \"dev\"\n[vm]\naddress = \"127.0.0.1\"\ncode_port = %d\nssh_port = %s\nssh_host_key = %q\n[http]\nhost = %q\n[sleep]\nidle = %q\nmin_up = \"0s\"\n",
 			portOf(codeListener), vmSSH.Addr()[strings.LastIndexByte(vmSSH.Addr(), ':')+1:], vmSSH.HostKey(), codeHost, idle)
@@ -269,14 +255,14 @@ func run(ctx context.Context, controlAddr, codeAddr, devAddr string) error {
 		}
 		return os.Rename(tmp, filepath.Join(dir, "etc", "gateway.toml"))
 	}
-	secrets := fmt.Sprintf("version = 1\nwake_password_hash = '%s'\ncookie_secret = \"FAKE-cookie-secret\"\n", hash)
 	if err := os.MkdirAll(filepath.Join(dir, "etc"), 0o755); err != nil {
 		return err
 	}
 	if err := writeConfig("15m"); err != nil {
 		return err
 	}
-	if err := os.WriteFile(filepath.Join(dir, "etc", "secrets.toml"), []byte(secrets), 0o600); err != nil {
+	file, _ := json.Marshal(gateway.DevFile{V: 1, Host: devHost, Code: codeHost, Party: "example.com"})
+	if err := os.WriteFile(filepath.Join(dir, "etc", "dev.json"), file, 0o644); err != nil {
 		return err
 	}
 
@@ -317,7 +303,7 @@ func run(ctx context.Context, controlAddr, codeAddr, devAddr string) error {
 	// startGateway runs a fresh gateway with empty state and returns how to stop it.
 	var gatewayAddr, sshAddr atomic.Pointer[string]
 	generation := 0
-	var inside *box.Box // the devrexd of the devbox, for the tests that ask for one
+	var inside *box.Box // the devrexd of the devbox
 	startGateway := func() (stop func(), err error) {
 		generation++
 		httpListener, err := listen("127.0.0.1:0")
@@ -333,12 +319,8 @@ func run(ctx context.Context, controlAddr, codeAddr, devAddr string) error {
 		if err := vmSSH.AuthorizeGateway(filepath.Join(state, "ssh")); err != nil {
 			return nil, err
 		}
-		devrexd := ""
-		if inside != nil {
-			devrexd = inside.Socket
-		}
 		gw := gateway.New(gateway.Options{
-			Devrexd: devrexd, Web: roundTrip(internet),
+			Devrexd: inside.Socket, Web: roundTrip(internet),
 			ConfigDir: filepath.Join(dir, "etc"), StateDir: state,
 			IncusSocket: incus.Socket(), Version: "e2e", HTTP: httpListener, SSH: sshProxy,
 			FS: sys.OS(), Clock: sys.SystemClock(), Timings: timings, Log: slog.New(slog.NewTextHandler(os.Stderr, nil)),
@@ -376,7 +358,7 @@ func run(ctx context.Context, controlAddr, codeAddr, devAddr string) error {
 	// reset puts everything back to "asleep with saved memory, all services fine" behind a
 	// gateway that remembers nothing.
 	var stopGateway func()
-	reset := func(warn time.Duration, withSite, withDevRex bool) error {
+	reset := func(warn time.Duration) error {
 		timings.Warn = warn
 		if stopGateway != nil {
 			stopGateway()
@@ -390,23 +372,8 @@ func run(ctx context.Context, controlAddr, codeAddr, devAddr string) error {
 			return err
 		}
 		web.Store(dashboard)
-		devFile := filepath.Join(dir, "etc", "dev.json")
-		if withSite || withDevRex {
-			dev := gateway.DevFile{V: 1, Host: devHost}
-			if withDevRex {
-				dev.Code, dev.Party = codeHost, "example.com"
-			}
-			file, _ := json.Marshal(dev)
-			if err := os.WriteFile(devFile, file, 0o644); err != nil {
-				return err
-			}
-		} else if err := os.Remove(devFile); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		if inside, err = box.Open(slog.New(slog.NewTextHandler(os.Stderr, nil)), "atlas", "harbor"); err != nil {
 			return err
-		}
-		if withDevRex {
-			if inside, err = box.Open(slog.New(slog.NewTextHandler(os.Stderr, nil)), "atlas", "harbor"); err != nil {
-				return err
-			}
 		}
 		if err := writeConfig("15m"); err != nil {
 			return err
@@ -424,7 +391,7 @@ func run(ctx context.Context, controlAddr, codeAddr, devAddr string) error {
 		stopGateway, err = startGateway()
 		return err
 	}
-	if err := reset(0, true, false); err != nil {
+	if err := reset(0); err != nil {
 		return err
 	}
 
@@ -449,13 +416,12 @@ func run(ctx context.Context, controlAddr, codeAddr, devAddr string) error {
 	control := http.NewServeMux()
 	control.HandleFunc("GET /ready", func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, "ok") })
 	var resetting sync.Mutex
-	// POST /reset[?warn=<duration>][&site=1][&devrex=1]: with the warning an idle sleep gives, that long
-	// before it; with DevRex's address, for its demo; with a whole devrexd in the devbox (tests/fakes/box).
+	// POST /reset[?warn=<duration>]: with the warning an idle sleep gives, that long before it.
 	control.HandleFunc("POST /reset", func(w http.ResponseWriter, r *http.Request) {
 		resetting.Lock()
 		defer resetting.Unlock()
 		warn, _ := time.ParseDuration(r.URL.Query().Get("warn"))
-		if err := reset(warn, r.URL.Query().Get("site") != "", r.URL.Query().Get("devrex") != ""); err != nil {
+		if err := reset(warn); err != nil {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return
 		}
@@ -494,7 +460,7 @@ func run(ctx context.Context, controlAddr, codeAddr, devAddr string) error {
 	})
 	// POST /link: what `devbox passkey` writes for the gateway. It answers with the link's path.
 	control.HandleFunc("POST /link", func(w http.ResponseWriter, _ *http.Request) {
-		link, err := makeLink(filepath.Join(dir, "etc", "passkey.json"), "http://"+*gatewayAddr.Load())
+		link, err := owner.Link(filepath.Join(dir, "etc", "passkey.json"), "http://"+*gatewayAddr.Load())
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return
@@ -512,83 +478,12 @@ func run(ctx context.Context, controlAddr, codeAddr, devAddr string) error {
 	// POST /session: a browser that signed in with the passkey, as the cookie it has. The passkey is
 	// made with a link of `devbox passkey` by a stand-in for the system's.
 	control.HandleFunc("POST /session", func(w http.ResponseWriter, _ *http.Request) {
-		cookie, err := signIn(filepath.Join(dir, "etc", "passkey.json"), "http://"+*gatewayAddr.Load())
+		cookie, err := owner.SignIn(filepath.Join(dir, "etc", "passkey.json"), "http://"+*gatewayAddr.Load())
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return
 		}
 		_, _ = io.WriteString(w, cookie)
-	})
-	// POST /pair?token=<t>&name=<n>: what `devbox pair` writes for the gateway, a link
-	// that works for ten minutes. GET /pair-received: what the gateway kept of the key it got.
-	control.HandleFunc("POST /pair", func(w http.ResponseWriter, r *http.Request) {
-		sum := sha256.Sum256([]byte(r.URL.Query().Get("token")))
-		request, _ := json.Marshal(map[string]any{
-			"v": 1, "tokenSha256": hex.EncodeToString(sum[:]), "name": r.URL.Query().Get("name"),
-			"expires": time.Now().Add(10 * time.Minute).UnixMilli(),
-		})
-		if err := os.WriteFile(filepath.Join(dir, "etc", "pair.json"), request, 0o644); err != nil {
-			http.Error(w, err.Error(), http.StatusInternalServerError)
-			return
-		}
-		_, _ = io.WriteString(w, "ok")
-	})
-	control.HandleFunc("GET /pair-received", func(w http.ResponseWriter, _ *http.Request) {
-		resetting.Lock()
-		defer resetting.Unlock()
-		data, err := os.ReadFile(filepath.Join(dir, "state", strconv.Itoa(generation), "pair-received.json"))
-		if err != nil {
-			http.Error(w, err.Error(), http.StatusNotFound)
-			return
-		}
-		_, _ = w.Write(data)
-	})
-	// POST /ssh-wake: a paired device logs in over the gateway's SSH to a terminal, is told the
-	// devbox is asleep, and presses Enter: that wakes the VM. It answers at once; the login waits
-	// for the wake.
-	control.HandleFunc("POST /ssh-wake", func(w http.ResponseWriter, _ *http.Request) {
-		public, private, err := ed25519.GenerateKey(rand.Reader)
-		if err != nil {
-			http.Error(w, err.Error(), http.StatusInternalServerError)
-			return
-		}
-		signer, _ := ssh.NewSignerFromKey(private)
-		line, _ := ssh.NewPublicKey(public)
-		keys := strings.TrimSpace(string(ssh.MarshalAuthorizedKey(line))) + " phone\n"
-		if err := os.WriteFile(filepath.Join(dir, "etc", "authorized_keys"), []byte(keys), 0o644); err != nil {
-			http.Error(w, err.Error(), http.StatusInternalServerError)
-			return
-		}
-		go func() {
-			config := &ssh.ClientConfig{User: "dev", Auth: []ssh.AuthMethod{ssh.PublicKeys(signer)}, HostKeyCallback: ssh.InsecureIgnoreHostKey(), Timeout: 10 * time.Second}
-			for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); time.Sleep(50 * time.Millisecond) {
-				client, err := ssh.Dial("tcp", *sshAddr.Load(), config)
-				if err != nil {
-					continue // the key is read within a poll
-				}
-				if session, err := client.NewSession(); err == nil {
-					pressEnter(session)
-				}
-				_ = client.Close()
-				return
-			}
-		}()
-		_, _ = io.WriteString(w, "ok")
-	})
-	// GET /owner-status: /__devbox/status as the user sees it, with a wake cookie the harness
-	// signs; a page's own cookies are left alone.
-	control.HandleFunc("GET /owner-status", func(w http.ResponseWriter, _ *http.Request) {
-		request, _ := http.NewRequest(http.MethodGet, "http://"+*gatewayAddr.Load()+"/__devbox/status", nil)
-		request.Host = codeHost
-		request.AddCookie(&http.Cookie{Name: "devbox_wake", Value: httpx.Sign("FAKE-cookie-secret", time.Now().Add(time.Hour), "")})
-		answer, err := http.DefaultClient.Do(request)
-		if err != nil {
-			http.Error(w, err.Error(), http.StatusBadGateway)
-			return
-		}
-		defer answer.Body.Close()
-		w.Header().Set("Content-Type", "application/json")
-		_, _ = io.Copy(w, answer.Body)
 	})
 	control.HandleFunc("GET /incus", func(w http.ResponseWriter, _ *http.Request) {
 		status, stateful := incus.Instance("devbox")
@@ -612,104 +507,6 @@ func run(ctx context.Context, controlAddr, codeAddr, devAddr string) error {
 	return nil
 }
 
-// api asks DevRex's API as a page of its own does.
-func api(base, method, path string, body any, cookies ...*http.Cookie) (*http.Response, error) {
-	data, _ := json.Marshal(body)
-	r, err := http.NewRequest(method, base+"/api/v1/"+path, strings.NewReader(string(data)))
-	if err != nil {
-		return nil, err
-	}
-	r.Host = devHost
-	r.Header.Set("Origin", "https://"+devHost)
-	r.Header.Set("Content-Type", "application/json")
-	r.Header.Set("User-Agent", "Mozilla/5.0 (Macintosh) Version/26.0 Safari/605.1.15")
-	for _, c := range cookies {
-		r.AddCookie(c)
-	}
-	return http.DefaultClient.Do(r)
-}
-
-// makeLink writes a one-time link for the gateway, and returns its key once the gateway has it.
-func makeLink(file, base string) (string, error) {
-	link := make([]byte, 24)
-	_, _ = rand.Read(link)
-	text := hex.EncodeToString(link)
-	sum := sha256.Sum256([]byte(text))
-	data, _ := json.Marshal(gateway.PasskeyLink{V: 1, Hash: hex.EncodeToString(sum[:]), Until: time.Now().Add(10 * time.Minute).UnixMilli()})
-	if err := os.WriteFile(file, data, 0o644); err != nil {
-		return "", err
-	}
-	for end := time.Now().Add(5 * time.Second); time.Now().Before(end); time.Sleep(20 * time.Millisecond) {
-		answer, err := api(base, http.MethodGet, "auth/link/"+text, nil)
-		if err != nil {
-			return "", err
-		}
-		body, _ := io.ReadAll(answer.Body)
-		_ = answer.Body.Close()
-		if strings.Contains(string(body), `"new"`) {
-			return text, nil
-		}
-	}
-	return "", errors.New("the gateway did not take the link")
-}
-
-// signIn makes a passkey and returns the cookie of who is in.
-func signIn(file, base string) (string, error) {
-	link, err := makeLink(file, base)
-	if err != nil {
-		return "", err
-	}
-	opened, err := api(base, http.MethodPost, "auth/link/"+link, struct{}{})
-	if err != nil {
-		return "", err
-	}
-	_ = opened.Body.Close()
-	asked, err := api(base, http.MethodGet, "auth/passkey", nil)
-	if err != nil {
-		return "", err
-	}
-	defer asked.Body.Close()
-	var ask struct{ Challenge string }
-	if err := json.NewDecoder(asked.Body).Decode(&ask); err != nil {
-		return "", err
-	}
-	made := authenticator.New(authenticator.ES256, "example.com", "https://"+devHost).Create(ask.Challenge)
-	made["challenge"] = ask.Challenge
-	done, err := api(base, http.MethodPut, "auth/passkey", made, opened.Cookies()...)
-	if err != nil {
-		return "", err
-	}
-	_ = done.Body.Close()
-	for _, c := range done.Cookies() {
-		if c.Name == "devbox_in" {
-			return c.Value, nil
-		}
-	}
-	return "", fmt.Errorf("signing in answered %s", done.Status)
-}
-
 type roundTrip func(*http.Request) (*http.Response, error)
 
 func (f roundTrip) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
-
-// pressEnter runs a command in a terminal, and presses Enter once the gateway says the devbox is
-// asleep, as its owner does to wake it.
-func pressEnter(session *ssh.Session) {
-	stdout, _ := session.StdoutPipe()
-	stdin, _ := session.StdinPipe()
-	if session.RequestPty("xterm-256color", 24, 80, ssh.TerminalModes{}) != nil || session.Start("true") != nil {
-		return
-	}
-	seen := make([]byte, 0, 256)
-	buf := make([]byte, 256)
-	for !strings.Contains(string(seen), "Press Enter") {
-		n, err := stdout.Read(buf)
-		if err != nil {
-			return
-		}
-		seen = append(seen, buf[:n]...)
-	}
-	_, _ = io.WriteString(stdin, "\r")
-	go func() { _, _ = io.Copy(io.Discard, stdout) }()
-	_ = session.Wait()
-}

@@ -28,8 +28,6 @@ const (
 	sshAuthorizedFile  = "authorized_keys"
 	sshKeysUsedFile    = "keys-used.json"
 	sshUnsignedFile    = "keys-unsigned.json"
-	hostShellKeyFile   = "host_shell_ed25519_key" // made by `devbox up --host-shell`, never by the gateway
-	hostAuthorizedFile = "host_authorized_keys"
 )
 
 // keysUsed is keys-used.json: when each key last logged in.
@@ -81,14 +79,12 @@ func saveUnsigned(dir string, list []Unsigned) {
 	}
 }
 
-// sshKeys is what the SSH server knows keys by: its own two, the ones it lets into the VM, and
-// the ones it lets into the host's shell, a list of its own.
+// sshKeys is what the SSH server knows keys by: its own two, and the ones it lets into the VM.
 type sshKeys struct {
-	dir       string     // ssh/ in the state directory
-	host      ssh.Signer // what clients pin
-	upstream  ssh.Signer // what the gateway logs in to the VM with
-	*keyList             // authorized_keys: who may reach the VM
-	hostShell *keyList   // host_authorized_keys: who may reach the host
+	dir      string     // ssh/ in the state directory
+	host     ssh.Signer // what clients pin
+	upstream ssh.Signer // what the gateway logs in to the VM with
+	*keyList            // authorized_keys: who may reach the VM
 
 	mu   sync.Mutex
 	used map[string]int64 // fingerprint → last use, Unix ms
@@ -106,13 +102,12 @@ type keyList struct {
 func newKeyList(path string) *keyList { return &keyList{path: path, allowedBy: map[string]string{}} }
 
 // loadSSHKeys reads the keys in dir, creating the two key pairs when they are missing, and
-// lets in the keys of authorizedKeys, and those of hostAuthorized into the host's shell. The
-// private keys never leave the directory.
-func loadSSHKeys(dir, authorizedKeys, hostAuthorized string) (*sshKeys, error) {
+// lets in the keys of authorizedKeys. The private keys never leave the directory.
+func loadSSHKeys(dir, authorizedKeys string) (*sshKeys, error) {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return nil, err
 	}
-	keys := &sshKeys{dir: dir, keyList: newKeyList(authorizedKeys), hostShell: newKeyList(hostAuthorized), used: map[string]int64{}}
+	keys := &sshKeys{dir: dir, keyList: newKeyList(authorizedKeys), used: map[string]int64{}}
 	var err error
 	if keys.host, err = loadOrCreateKey(filepath.Join(dir, sshHostKeyFile), "devbox-gateway host key"); err != nil {
 		return nil, err
@@ -233,22 +228,14 @@ func (k *keyList) reload() (warnings []string, changed bool) {
 	return warnings, true
 }
 
-// allowed reports whether a key may log in.
-func (k *keyList) allowed(key ssh.PublicKey) bool {
-	k.mu.Lock()
-	defer k.mu.Unlock()
-	_, ok := k.allowedBy[ssh.FingerprintSHA256(key)]
-	return ok
-}
-
-// name is the device name a key was paired under.
+// name is the device a key is of.
 func (k *keyList) name(fingerprint string) string {
 	k.mu.Lock()
 	defer k.mu.Unlock()
 	return k.allowedBy[fingerprint]
 }
 
-// allowedFingerprint is allowed for a key that is known by its fingerprint.
+// allowedFingerprint reports whether the key with this fingerprint may log in.
 func (k *keyList) allowedFingerprint(fingerprint string) bool {
 	k.mu.Lock()
 	defer k.mu.Unlock()

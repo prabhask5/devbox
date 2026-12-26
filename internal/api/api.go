@@ -83,7 +83,7 @@ type Timings struct {
 
 // DefaultTimings are the production values.
 func DefaultTimings() Timings {
-	return Timings{Beat: 15 * time.Second, Again: 250 * time.Millisecond, Longest: 5 * time.Second, Answer: 30 * time.Second, Look: time.Second, Push: 2 * time.Second}
+	return Timings{Beat: 15 * time.Second, Again: 250 * time.Millisecond, Longest: 5 * time.Second, Answer: 30 * time.Second, Look: 5 * time.Second, Push: 2 * time.Second}
 }
 
 // Schema are the API's tables in gateway.db.
@@ -113,6 +113,7 @@ type API struct {
 	setup atomic.Pointer[Setup]
 	mux   http.Handler
 	tries *httpx.LoginLimiter
+	in    signIns
 	box   *box
 
 	dashboard *dashboard
@@ -179,12 +180,17 @@ func (a *API) Run(ctx context.Context) {
 	all.Go(func() {
 		tick := time.NewTicker(5 * time.Second)
 		defer tick.Stop()
-		for {
+		for n := 1; ; n++ {
 			select {
 			case <-ctx.Done():
 				return
 			case <-tick.C:
-				a.tidy(ctx)
+				if err := a.hub.Keep(ctx); err != nil && ctx.Err() == nil {
+					a.log.Warn("the live events were not kept", "error", err)
+				}
+				if n%12 == 0 {
+					a.tidy(ctx)
+				}
 			}
 		}
 	})
@@ -212,11 +218,8 @@ func (a *API) Run(ctx context.Context) {
 	}
 }
 
-// tidy writes the events that came and forgets what is over.
+// tidy forgets what is over.
 func (a *API) tidy(ctx context.Context) {
-	if err := a.hub.Keep(ctx); err != nil && ctx.Err() == nil {
-		a.log.Warn("the live events were not kept", "error", err)
-	}
 	now := a.now()
 	a.tries.Prune(now)
 	a.mu.Lock()

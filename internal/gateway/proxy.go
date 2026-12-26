@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"html"
 	"io"
 	"log/slog"
@@ -17,8 +18,6 @@ import (
 	"strings"
 	"sync"
 	"time"
-
-	"github.com/prabhask5/devbox/internal/httpx"
 
 	"github.com/prabhask5/devbox/internal/devapi"
 )
@@ -74,18 +73,14 @@ func (g *Gateway) newForwarder(transport http.RoundTripper, target func(*setting
 	}
 }
 
-// editorScript is what the gateway adds to each of code-server's pages: when the VM starts going
-// to sleep, the page turns into the gateway's, which says so and wakes the VM only on a click or
-// a key in it, so that the editor never stays on screen over a sleeping VM. The address is the
-// gateway's own, which code-server's policy allows as 'self'.
+// editorScript is what the gateway adds to each of code-server's pages: the app's part in them,
+// which says when a sleep is near, keeps devbox awake on a key, and turns the page into the boot
+// screen when the VM goes to sleep, so that the editor never stays on screen over a sleeping VM.
 //
-// Before it, the boot page's background ([bootBackground]) for the document: the editor draws
-// nothing until its scripts ran, and a white page between the dark boot page and the editor is a
-// flash. The editor paints over it with its own theme, light or dark.
-const editorScript = `<style>html{background:` + bootBackground + `}</style><script src="` + editorScriptPath + `" defer></script>`
-
-// bootBackground is the boot page's background, `bg` in web/gateway-ui/tokens.json.
-const bootBackground = "#0b0d10"
+// Before it, the boot screen's background for the document: the editor draws nothing until its
+// scripts ran, and a white page between the dark boot screen and the editor is a flash. The editor
+// paints over it with its own theme, light or dark.
+const editorScript = `<style>html{background:#0e1225}@media(prefers-color-scheme:light){html{background:#eceef6}}</style><script src="` + editorScriptPath + `" data-api="%s" defer></script>`
 
 // pageMax is the largest page the gateway reads to add its script; a larger one goes untouched.
 const pageMax = 4 << 20
@@ -95,10 +90,8 @@ type apiKey struct{}
 
 // addEditorScript adds [editorScript] to an HTML page of code-server's, before </head>.
 func addEditorScript(resp *http.Response) error {
-	script := editorScript
-	if api, ok := resp.Request.Context().Value(apiKey{}).(string); ok {
-		script = strings.Replace(script, `" defer>`, `" data-api="`+html.EscapeString(api)+`" defer>`, 1)
-	}
+	api, _ := resp.Request.Context().Value(apiKey{}).(string)
+	script := fmt.Sprintf(editorScript, html.EscapeString(api))
 	if !isPage(resp.Request) || resp.StatusCode != http.StatusOK ||
 		!strings.HasPrefix(resp.Header.Get("Content-Type"), "text/html") || resp.Header.Get("Content-Encoding") != "" {
 		return nil
@@ -139,11 +132,11 @@ func (copyBuffers) Get() []byte { return bufferPool.Get().(*[32 << 10]byte)[:] }
 func (copyBuffers) Put(buffer []byte) { bufferPool.Put((*[32 << 10]byte)(buffer)) }
 
 // upstreamFailed answers a request whose upstream connection failed: pages get the boot
-// screen in its reconnecting state, everything else a 502. The VM is polled again at once.
+// screen, which waits for it and comes back, everything else a 502. The VM is polled again at once.
 func (g *Gateway) upstreamFailed(w http.ResponseWriter, r *http.Request, _ error) {
 	g.requestPoll()
-	if isPage(r) {
-		g.serveBoot(w, r, bootData{UpstreamDown: true}, http.StatusBadGateway)
+	if place, ok := g.front(r); ok && isPage(r) {
+		g.site.ServeAt(w, "https://"+place.Host)
 		return
 	}
 	writeJSON(w, http.StatusBadGateway, map[string]string{"error": "devbox upstream not responding"})
@@ -156,7 +149,7 @@ func isPage(r *http.Request) bool {
 // countsAsActivity reports whether a proxied request shows the user is using the devbox.
 // Health checks do not, nor does what a browser asks for by itself, whatever its path: a service
 // worker and its update checks (code-server's is /_static/out/browser/serviceWorker.js, which a
-// browser fetches again whenever any page of the address is opened, the awake page included),
+// browser fetches again whenever any page of the address is opened),
 // a shared worker, a web manifest, and a fetch no person started. Only the request's own headers
 // say so, and a browser sets them itself.
 func countsAsActivity(r *http.Request) bool {
@@ -187,77 +180,45 @@ func (g *Gateway) serveHTTP(w http.ResponseWriter, r *http.Request) {
 		g.serveDev(w, r)
 		return
 	}
-	place, front := g.front(r)
-	if front && (g.site.Has(r.URL.Path) || strings.HasPrefix(r.URL.Path, devapi.Version+"/auth/ticket/")) {
-		if g.site.Has(r.URL.Path) {
-			g.site.ServeHTTP(w, r)
-		} else {
-			g.api.ServeHTTP(w, r)
-		}
+	place, ok := g.front(r)
+	if !ok {
+		g.serveNowhere(w, r)
 		return
 	}
-	s := g.settings()
-	if s == nil {
-		if isPage(r) {
-			g.serveBoot(w, r, bootData{Unconfigured: true}, http.StatusServiceUnavailable)
-			return
-		}
-		g.serveUnavailable(w, r, nil)
+	switch {
+	case g.site.Has(r.URL.Path):
+		g.site.ServeHTTP(w, r)
+		return
+	case strings.HasPrefix(r.URL.Path, devapi.Version+"/auth/ticket/"):
+		g.api.ServeHTTP(w, r)
 		return
 	}
 
-	ready := false
-	v := g.view.Load()
-	if v.running {
-		switch v.phase {
-		case PhaseIdle:
-			ready = true
-		case PhaseWaking:
-			// Assets and WebSockets flow as soon as code-server answers, while pages still
-			// show the boot screen until the wake (repo sync included) is done.
-			ready = v.codeReady
-		}
-	}
-	authed := g.authed(r, s)
-	if front {
-		authed = g.api.SignedIn(r)
-		if isPage(r) && (!ready || v.phase == PhaseWaking || !authed) {
-			// The boot screen: DevRex's own, which signs in, powers up and then comes back here.
-			g.site.ServeAt(w, "https://"+place.Host)
-			return
-		}
-		r = r.WithContext(context.WithValue(r.Context(), apiKey{}, "https://"+place.Host))
-	}
-	if isPage(r) && (!ready || v.phase == PhaseWaking && !g.skips(r, v.wakeID)) {
-		// A wake already under way is shown to anyone, live: the password starts a wake, and
-		// the boot screen follows one that runs without it.
-		// No page load wakes the VM, as `ssh devbox` waits for Enter. Chrome marks a load its
-		// user began and WebKit, every browser on iOS, never does, so a rule that trusted the
-		// mark would wake the VM by itself on one device and show the button on another. The
-		// page's button, or a key on it, is the editor's only way to wake; a wake already under
-		// way shows its progress to every load.
-		data := bootData{NeedsAuth: !authed, AskWake: authed && v.phase != PhaseWaking}
-		g.serveBoot(w, r, data, http.StatusOK)
+	s, v := g.settings(), g.view.Load()
+	// Assets and WebSockets flow as soon as code-server answers, while pages still show the boot
+	// screen until the wake (repo sync included) is done.
+	ready := s != nil && v.running && (v.phase == PhaseIdle || v.phase == PhaseWaking && v.codeReady)
+	authed := g.api.SignedIn(r)
+	if isPage(r) && (!ready || v.phase == PhaseWaking || !authed) {
+		// The boot screen: DevRex's own, which signs in, powers up and then comes back here. No page
+		// load wakes the VM, as `ssh devbox` waits for Enter: Chrome marks a load its user began and
+		// WebKit, every browser on iOS, never does, so a rule that trusted the mark would wake the
+		// VM by itself on one device and show the button on another.
+		g.site.ServeAt(w, "https://"+place.Host)
 		return
 	}
 	if !ready {
-		g.serveUnavailable(w, r, s)
+		writeJSON(w, http.StatusServiceUnavailable, g.status().forAnyone())
 		return
 	}
-
-	// The wake password is the editor's one lock: past it, the gateway logs in to code-server.
 	if !authed && !openToAnyone(r) {
-		if isPage(r) {
-			g.serveBoot(w, r, bootData{NeedsAuth: true}, http.StatusOK)
-			return
-		}
 		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "login required"})
 		return
 	}
 	if authed {
 		if r.URL.Path == "/logout" {
-			// The editor's "Sign out": out of the gateway, which is what let them in.
-			httpx.SetCookie(w, wakeCookie, "", -time.Second)
+			// The editor's "Sign out": of DevRex, which is what let them in.
+			g.api.SignOut(w, r)
 			http.Redirect(w, r, "/", http.StatusFound)
 			return
 		}
@@ -270,6 +231,7 @@ func (g *Gateway) serveHTTP(w http.ResponseWriter, r *http.Request) {
 			r = r.WithContext(context.WithValue(r.Context(), sessionKey{}, session))
 		}
 	}
+	r = r.WithContext(context.WithValue(r.Context(), apiKey{}, "https://"+place.Host))
 
 	// Only someone signed in uses the devbox: an internet scanner, a crawler or a link preview of
 	// the address is not activity.
@@ -309,17 +271,22 @@ func (g *Gateway) endFlights() {
 	}
 }
 
-func (g *Gateway) skips(r *http.Request, wakeID string) bool {
-	cookie, err := r.Cookie(skipCookie)
-	return err == nil && cookie.Value == wakeID
-}
-
-// serveUnavailable answers a request that cannot be proxied with the gateway status.
-func (g *Gateway) serveUnavailable(w http.ResponseWriter, r *http.Request, s *settings) {
-	status := g.status()
-	authed := g.authed(r, s)
-	status.Authed = &authed
-	writeJSON(w, http.StatusServiceUnavailable, status)
+// serveNowhere answers at a name that is neither DevRex's nor the editor's, and at any name
+// before `devbox up` gave them out.
+func (g *Gateway) serveNowhere(w http.ResponseWriter, r *http.Request) {
+	code, text := http.StatusMisdirectedRequest, "Nothing of devbox is at this address."
+	switch {
+	case g.devHost.Load() == nil:
+		code, text = http.StatusServiceUnavailable, "devbox is not set up yet. On the server: "+g.command()+" up"
+	case g.api == nil:
+		code, text = http.StatusServiceUnavailable, "DevRex could not open its database. The gateway's log says why."
+	}
+	if isPage(r) {
+		w.Header().Set("Cache-Control", "no-store")
+		http.Error(w, text, code)
+		return
+	}
+	writeJSON(w, code, map[string]string{"error": text})
 }
 
 func writeJSON(w http.ResponseWriter, code int, value any) {

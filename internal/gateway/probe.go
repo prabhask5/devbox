@@ -14,8 +14,8 @@ import (
 )
 
 // Whether the gateway's SSH server would let a key in as a user, asked the way a client asks
-// before it signs (RFC 4252 § 7, a public key without a signature): `devbox pair` checks each
-// entry it hands to the Rex app with it, and `devbox doctor` each key. Only the public key is
+// before it signs (RFC 4252 § 7, a public key without a signature): `devbox doctor` asks it of
+// each key. Only the public key is
 // needed, so it works for a device's key, whose private half never leaves the device. The
 // gateway counts such a connection neither as a login nor as a failure.
 

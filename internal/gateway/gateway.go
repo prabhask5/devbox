@@ -15,7 +15,6 @@ import (
 
 	"github.com/prabhask5/devbox/internal/api"
 	"github.com/prabhask5/devbox/internal/devapi"
-	"github.com/prabhask5/devbox/internal/httpx"
 	"github.com/prabhask5/devbox/internal/incus"
 	"github.com/prabhask5/devbox/internal/site"
 	"github.com/prabhask5/devbox/internal/sys"
@@ -32,7 +31,6 @@ type Timings struct {
 	IncusWait     time.Duration // for an Incus start or stop operation
 	Shutdown      time.Duration // for in-flight requests when the gateway stops
 	Minute        time.Duration // length of one activity bucket
-	EventsPing    time.Duration // between keep-alive comments on the event stream
 	WakeFailedFor time.Duration // a failed wake is a health problem this long
 	StopFailedFor time.Duration // a failed sleep is a health problem this long
 	SettleFor     time.Duration // a running VM has this long before unanswered services are a problem
@@ -41,7 +39,7 @@ type Timings struct {
 	BusyPoll      time.Duration // between asking the VM whether it is busy, while it runs
 	NudgeWait     time.Duration // the longest `devbox nudge --wait` waits in the VM for a poke
 	BusyFailedFor time.Duration // a VM that has not said this long whether it is busy is a problem
-	PushTimeout   time.Duration // for one push to ntfy
+	ReportTimeout time.Duration // for one report to the user's monitor
 	PoolPoll      time.Duration // between looks at how full the VM's storage pool is
 	SaveWatch     time.Duration // while the VM's memory is saved, between asks whether an agent or program began
 	Warn          time.Duration // an idle sleep is said this long before, on every terminal and the page; 0: never
@@ -65,7 +63,6 @@ func DefaultTimings() Timings {
 		IncusWait:       10 * time.Minute,
 		Shutdown:        10 * time.Second,
 		Minute:          time.Minute,
-		EventsPing:      20 * time.Second,
 		WakeFailedFor:   30 * time.Minute,
 		StopFailedFor:   time.Hour,
 		SettleFor:       3 * time.Minute,
@@ -74,7 +71,7 @@ func DefaultTimings() Timings {
 		BusyPoll:        15 * time.Second,
 		NudgeWait:       5 * time.Minute,
 		BusyFailedFor:   15 * time.Minute,
-		PushTimeout:     15 * time.Second,
+		ReportTimeout:   15 * time.Second,
 		PoolPoll:        5 * time.Minute,
 		Warn:            60 * time.Second,
 		SaveWatch:       5 * time.Second,
@@ -88,7 +85,7 @@ func DefaultTimings() Timings {
 
 // Options configure a [Gateway].
 type Options struct {
-	ConfigDir   string // holds gateway.toml, secrets.toml and ntfy.toml
+	ConfigDir   string // holds gateway.toml and dev.json
 	StateDir    string // holds wake history, the last stop and traffic counts
 	IncusSocket string // the Incus unix socket
 	Version     string // commit the binary was built from
@@ -145,18 +142,15 @@ type Gateway struct {
 	site      *site.Handler            // the DevRex web app
 	devHost   atomic.Pointer[[]string] // the hosts it answers at; nil when there is none
 	// DevRex's API: set once, by New or by the config loop when dev.json comes, before devHost is.
-	api       *api.API
-	apiReady  chan struct{} // closed when api is there
-	devrexd   devrexdLink   // the way to devrexd in the VM
-	brought   brought       // where it listens there
-	linkRead  string        // the last passkey.json that was taken
-	probes    *http.Client
-	editor    editorSession
-	pushes    *http.Client // to ntfy
-	login     *httpx.LoginLimiter
-	pairLimit *httpx.LoginLimiter // guesses at a pairing link
-	pollNow   chan struct{}       // asks the poll loop to run without waiting for its tick
-	closing   chan struct{}       // closed when the gateway stops, to end event streams
+	api      *api.API
+	apiReady chan struct{} // closed when api is there
+	devrexd  devrexdLink   // the way to devrexd in the VM
+	brought  brought       // where it listens there
+	linkRead string        // the last passkey.json that was taken
+	probes   *http.Client
+	editor   editorSession
+	reports  *http.Client  // to the user's monitor of updates
+	pollNow  chan struct{} // asks the poll loop to run without waiting for its tick
 
 	operations sync.WaitGroup // wakes and stops in progress
 
@@ -227,9 +221,8 @@ type Gateway struct {
 type view struct {
 	running   bool // the VM is running
 	phase     Phase
-	saving    bool   // its memory is being saved
-	codeReady bool   // during a wake: code-server answered
-	wakeID    string // the wake in progress, for the skip cookie
+	saving    bool // its memory is being saved
+	codeReady bool // during a wake: code-server answered
 }
 
 // New creates a gateway. It reads the config and state directories but starts nothing until
@@ -238,14 +231,11 @@ func New(opt Options) *Gateway {
 	g := &Gateway{
 		opt: opt, t: opt.Timings, clock: opt.Clock, fs: opt.FS, log: opt.Log,
 		vm: VMUnknown, phase: PhaseIdle,
-		pollNow:   make(chan struct{}, 1),
-		closing:   make(chan struct{}),
-		conns:     map[*trackedConn]struct{}{},
-		flights:   map[uint64]context.CancelFunc{},
-		subs:      map[chan struct{}]struct{}{},
-		login:     httpx.NewLoginLimiter(),
-		pairLimit: httpx.NewLoginLimiter(),
-		apiReady:  make(chan struct{}),
+		pollNow:  make(chan struct{}, 1),
+		conns:    map[*trackedConn]struct{}{},
+		flights:  map[uint64]context.CancelFunc{},
+		subs:     map[chan struct{}]struct{}{},
+		apiReady: make(chan struct{}),
 	}
 	if g.disks = opt.Disks; g.disks == nil {
 		g.disks = sys.OSDisks()
@@ -258,12 +248,11 @@ func New(opt Options) *Gateway {
 			IdleConnTimeout:     time.Minute,
 		},
 	}
-	g.pushes = &http.Client{Timeout: g.t.PushTimeout}
+	g.reports = &http.Client{Transport: opt.Web, Timeout: g.t.ReportTimeout}
 	g.transport = newTransport()
 	g.toCode = g.newForwarder(g.transport, func(s *settings) *url.URL { return s.code })
 	g.site = site.New()
 	g.proxy = &http.Server{Handler: http.HandlerFunc(g.serveHTTP), ReadHeaderTimeout: 30 * time.Second, ErrorLog: slog.NewLogLogger(slog.DiscardHandler, 0)}
-	g.proxy.RegisterOnShutdown(func() { close(g.closing) })
 	g.lastActivity.Store(g.clock.Now().UnixMilli())
 	g.reload()
 	g.loadState()
@@ -399,7 +388,6 @@ func (g *Gateway) publish() {
 func (g *Gateway) publishLocked() {
 	v := &view{running: g.vm == VMRunning, phase: g.phase, saving: g.sleeping != nil && !g.offCalled && g.sleeping.Step == "saving"}
 	if g.wake != nil && g.phase == PhaseWaking {
-		v.wakeID = g.wake.id
 		v.codeReady = g.wake.finished(StepCode)
 	}
 	g.view.Store(v)

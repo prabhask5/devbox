@@ -16,9 +16,7 @@ import (
 
 // Names of the files in the config directory.
 const (
-	gatewayFile     = "gateway.toml"
-	hostSecretsFile = "secrets.toml"
-	ntfyFile        = "ntfy.toml" // optional: without it nothing is pushed
+	gatewayFile = "gateway.toml"
 )
 
 // Health strings for a gateway without a usable config.
@@ -27,12 +25,10 @@ const (
 	problemConfigInvalid = "config invalid: "
 )
 
-// settings is one valid load of the gateway's config, the host secrets and the ntfy settings,
-// with what the gateway derives from them. It is immutable; a reload swaps the whole value.
+// settings is one valid load of the gateway's config, with what the gateway derives from it. It is
+// immutable; a reload swaps the whole value.
 type settings struct {
-	host    *config.Gateway
-	secrets *config.HostSecrets
-	ntfy    *config.Ntfy // nil: no pushes
+	host *config.Gateway
 
 	idle, minUp, syncWait, wakeTimeout time.Duration
 	code                               *url.URL // where the VM serves code-server
@@ -44,26 +40,20 @@ type settings struct {
 type loaded struct {
 	settings *settings
 	problem  string
-	stamp    string // identifies the files' contents on disk, to notice changes
+	stamp    string // identifies the file's contents on disk, to notice changes
 }
 
-// stampOf describes the two files well enough to notice a change: size and modification time,
-// or that a file is missing.
+// stampOf describes the file well enough to notice a change: size, modification time and mode, or
+// that it is missing.
 func stampOf(fsys sys.FS, dir string) string {
-	stamp := ""
-	for _, name := range []string{gatewayFile, hostSecretsFile, ntfyFile} {
-		info, err := fsys.Stat(filepath.Join(dir, name))
-		if err != nil {
-			stamp += name + ":missing;"
-			continue
-		}
-		stamp += fmt.Sprintf("%s:%d:%d:%o;", name, info.Size(), info.ModTime().UnixNano(), info.Mode().Perm())
+	info, err := fsys.Stat(filepath.Join(dir, gatewayFile))
+	if err != nil {
+		return "missing"
 	}
-	return stamp
+	return fmt.Sprintf("%d:%d:%o", info.Size(), info.ModTime().UnixNano(), info.Mode().Perm())
 }
 
-// loadSettings reads and validates the files. It returns either settings or the problem to
-// report.
+// loadSettings reads and validates the file. It returns either settings or the problem to report.
 func loadSettings(fsys sys.FS, dir string) (*settings, string) {
 	hostData, err := fsys.ReadFile(filepath.Join(dir, gatewayFile))
 	if errors.Is(err, fs.ErrNotExist) {
@@ -76,23 +66,7 @@ func loadSettings(fsys sys.FS, dir string) (*settings, string) {
 		return nil, problemConfigInvalid + summarize(err)
 	}
 
-	secretsData, problem := readPrivate(fsys, dir, hostSecretsFile)
-	if secretsData == nil {
-		return nil, problemConfigInvalid + hostSecretsFile + ": " + cmpOr(problem, "missing")
-	}
-	secrets, _, err := config.HostSecretsFile(hostSecretsFile, secretsData)
-	if err != nil {
-		return nil, problemConfigInvalid + summarize(err)
-	}
-
-	s := &settings{host: host, secrets: secrets}
-	if ntfyData, problem := readPrivate(fsys, dir, ntfyFile); problem != "" {
-		return nil, problemConfigInvalid + ntfyFile + ": " + problem
-	} else if ntfyData != nil {
-		if s.ntfy, _, err = config.NtfyFile(ntfyFile, ntfyData); err != nil {
-			return nil, problemConfigInvalid + summarize(err)
-		}
-	}
+	s := &settings{host: host}
 	// The formats were validated, so these conversions cannot fail.
 	s.idle, _ = config.Duration(host.Sleep.Idle)
 	s.minUp, _ = config.Duration(host.Sleep.MinUp)
@@ -101,33 +75,6 @@ func loadSettings(fsys sys.FS, dir string) (*settings, string) {
 	s.code = &url.URL{Scheme: "http", Host: net.JoinHostPort(host.VM.Address.String(), strconv.Itoa(host.VM.CodePort))}
 	s.ssh = net.JoinHostPort(host.VM.Address.String(), strconv.Itoa(host.VM.SSHPort))
 	return s, ""
-}
-
-// readPrivate reads a file only its owner may read. It returns nil and no problem when the
-// file does not exist.
-func readPrivate(fsys sys.FS, dir, name string) ([]byte, string) {
-	path := filepath.Join(dir, name)
-	info, err := fsys.Stat(path)
-	if errors.Is(err, fs.ErrNotExist) {
-		return nil, ""
-	} else if err != nil {
-		return nil, err.Error()
-	}
-	if mode := info.Mode().Perm(); mode&0o077 != 0 {
-		return nil, fmt.Sprintf("readable by group or others (mode %04o); run chmod 600", mode)
-	}
-	data, err := fsys.ReadFile(path)
-	if err != nil {
-		return nil, err.Error()
-	}
-	return data, ""
-}
-
-func cmpOr(a, b string) string {
-	if a != "" {
-		return a
-	}
-	return b
 }
 
 // summarize shortens a config error to its first problem and a count of the rest.

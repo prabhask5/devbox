@@ -291,7 +291,7 @@ func TestAWaitingCommandGetsNothingButWhatTheVMSendsAndRunsWhenTheVMAnswers(t *t
 	}
 }
 
-// ARCHITECTURE.md § The gateway's SSH server and § Outside programs: the Rex app opens a connection with exec channels that have no
+// ARCHITECTURE.md § The gateway's SSH server and § Outside programs: a program over SSH opens a connection with exec channels that have no
 // terminal, and retries a slow one. They are held until Rex answers in the VM and then all go
 // at one moment; a terminal on the same wake does not wait for Rex; a channel after that
 // moment does not wait at all.
@@ -340,8 +340,8 @@ func TestTheRexAppsChannelsAreHeldUntilRexAnswersAndReleasedTogether(t *testing.
 		go dial(client)
 		go dial(client)
 	}
-	// The Rex app reconnecting does not wake the devbox: its channels are held, without a byte.
-	never(t, "the Rex app's reconnect to wake the devbox", func() bool { return h.status().Wake != nil })
+	// A program over SSH reconnecting does not wake the devbox: its channels are held, without a byte.
+	never(t, "a program's reconnect to wake the devbox", func() bool { return h.status().Wake != nil })
 
 	// A terminal wakes it with a key, and goes as soon as the VM's SSH server answers.
 	_, screen, typed := wakeByKey(t, h.mustSSH(signer))
@@ -571,7 +571,7 @@ func TestForwardsAndTheAgentGoThroughTheRelay(t *testing.T) {
 	}
 }
 
-// ARCHITECTURE.md § Gateway: typing in a terminal is activity; the Rex app's channels (commands without a
+// ARCHITECTURE.md § Gateway: typing in a terminal is activity; a program's channels (commands without a
 // terminal) are not, so an app left open does not keep the VM awake. Logging in is not either:
 // the app logs in whenever it is opened.
 func TestATerminalIsActivityAndTheRexAppIsNotAndSleepEndsBoth(t *testing.T) {
@@ -587,7 +587,7 @@ func TestATerminalIsActivityAndTheRexAppIsNotAndSleepEndsBoth(t *testing.T) {
 	}
 	eventually(t, "ten idle minutes", idleFor(10*time.Minute))
 
-	// A command without a terminal, as the Rex app runs, sending plenty.
+	// A command without a terminal, as a program over SSH runs, sending plenty.
 	if stdout, _, _ := run(t, client, "cat >/dev/null; echo done"); stdout != "done\n" {
 		t.Fatal(stdout)
 	}
@@ -598,7 +598,7 @@ func TestATerminalIsActivityAndTheRexAppIsNotAndSleepEndsBoth(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, _ = appIn.Write(bytes.Repeat([]byte("x"), 6000))
-	never(t, "the Rex app's traffic counted as activity", func() bool { return !idleFor(10 * time.Minute)() })
+	never(t, "a program's traffic counted as activity", func() bool { return !idleFor(10 * time.Minute)() })
 
 	// A terminal: one keystroke is activity.
 	terminal, _ := client.NewSession()

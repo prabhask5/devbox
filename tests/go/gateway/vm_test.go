@@ -1,14 +1,11 @@
 package gateway_test
 
 import (
-	"bufio"
 	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
-	"os"
-	"path/filepath"
 	"reflect"
 	"slices"
 	"strings"
@@ -256,8 +253,8 @@ func busyWith(programs ...string) string {
 }
 
 func TestThePhoneHearsThatLeftoversKeepTheVMAwake(t *testing.T) {
-	n := newNtfy(t)
-	h := start(t, withFakeClock(), withNtfy(n))
+	h := start(t, withFakeClock())
+	h.takesPushes()
 	agent := func(quiet int) string {
 		return programJSON("9-9", "claude", "pts/7", fmt.Sprintf(`,"agent":true,"quiet_secs":%d`, quiet))
 	}
@@ -266,8 +263,8 @@ func TestThePhoneHearsThatLeftoversKeepTheVMAwake(t *testing.T) {
 	// The alerts about leftovers, not the day's safety net (TestTheSafetyNetTellsThePhoneOnceADayWhenNobodyIsThere).
 	still := func() []string {
 		var alerts []string
-		for _, push := range n.got() {
-			if strings.Contains(push, "Title: devbox is still awake") {
+		for _, push := range h.onPhone() {
+			if strings.Contains(push, "devbox is still awake") {
 				alerts = append(alerts, push)
 			}
 		}
@@ -290,8 +287,7 @@ func TestThePhoneHearsThatLeftoversKeepTheVMAwake(t *testing.T) {
 	never(t, "an alert before two hours", func() bool { return len(still()) > 0 })
 	pass(time.Minute)
 	eventually(t, "the alert", func() bool { return len(still()) == 1 })
-	want := "POST /" + ntfyTopic + " | Authorization: Bearer FAKE-ntfy-token | Title: devbox is still awake: 2 programs are running | Priority: 3 | Tags: bulb | Click: https://" + codeHost + "/__devbox/awake | " +
-		"node vite (~/code/feed), running for 2h 05m\npostgres (~/code/feed), running for 2h 05m\nTap to stop."
+	want := "devbox is still awake: 2 programs are running | node vite (~/code/feed), running for 2h 05m\npostgres (~/code/feed), running for 2h 05m | /devbox"
 	if got := still()[0]; got != want {
 		t.Errorf("alert:\n got %s\nwant %s", got, want)
 	}
@@ -308,7 +304,7 @@ func TestThePhoneHearsThatLeftoversKeepTheVMAwake(t *testing.T) {
 	r.set(busyWith(kept, agent(7300)), 0)
 	pass(2 * time.Hour)
 	eventually(t, "the alert about the waiting agent", func() bool { return len(still()) == 3 })
-	if got := still()[2]; !strings.Contains(got, "1 program is running") || !strings.Contains(got, "claude (~/code/feed), waiting for you for 2h 01m\n") || strings.Contains(got, "vite") {
+	if got := still()[2]; !strings.Contains(got, "1 program is running") || !strings.Contains(got, "claude (~/code/feed), waiting for you for 2h 01m |") || strings.Contains(got, "vite") {
 		t.Errorf("alert: %s", got)
 	}
 	// Turned off in the dotfiles.
@@ -319,113 +315,22 @@ func TestThePhoneHearsThatLeftoversKeepTheVMAwake(t *testing.T) {
 }
 
 func TestThePhoneHearsThatTheVMDoesNotSayWhatRuns(t *testing.T) {
-	n := newNtfy(t)
-	h := start(t, withFakeClock(), withNtfy(n))
+	h := start(t, withFakeClock())
+	h.takesPushes()
 	r := h.runs(readContract(t, "busy.busy.json"))
 	h.awake()
 	r.set("", 1)
 	h.checked(r)
 	h.advance(14 * time.Minute)
 	h.checked(r)
-	never(t, "an alert at once", func() bool { return len(n.got()) > 0 })
+	never(t, "an alert at once", func() bool { return len(h.onPhone()) > 0 })
 	h.advance(time.Minute)
 	eventually(t, "the alert", func() bool {
-		got := n.got()
-		return len(got) == 1 && strings.Contains(got[0], "Title: devbox can't tell if anything is running | Priority: 4")
+		got := h.onPhone()
+		return len(got) == 1 && strings.Contains(got[0], "devbox can't tell if anything is running | ")
 	})
 	h.advance(time.Hour)
-	never(t, "another", func() bool { return len(n.got()) > 1 })
-}
-
-func TestTheAwakePageStopsAndKeepsPrograms(t *testing.T) {
-	h := start(t, withFakeClock())
-	r := h.runs(busyWith(
-		programJSON("1-10", "node <vite>", "pts/2", ""),
-		programJSON("2-20", "claude", "pts/5", `,"agent":true,"quiet_secs":7300`),
-		programJSON("3-30", "redis", "pts/5", `,"beside_agent":true,"kept":true`),
-	))
-	h.awake()
-	const path = "/__devbox/awake"
-	noFollow := func(form string, options ...requestOption) response {
-		options = append([]requestOption{header("Content-Type", "application/x-www-form-urlencoded"), header("Origin", "https://"+codeHost), header("X-Forwarded-Proto", "https")}, options...)
-		return h.do("POST", codeHost, path, form, options...)
-	}
-	asked := func() []string {
-		r.mu.Lock()
-		defer r.mu.Unlock()
-		return append([]string{}, r.actual...)
-	}
-
-	// Without the wake cookie: the password first, and nothing of what runs.
-	for _, resp := range []response{h.get(codeHost, path), noFollow("action=leftovers")} {
-		if resp.code != 401 || strings.Contains(resp.body, "redis") || !strings.Contains(resp.body, `"next":"/__devbox/awake"`) {
-			t.Errorf("without a cookie: HTTP %d\n%s", resp.code, resp.body[:min(len(resp.body), 300)])
-		}
-	}
-	in := cookie(h.login())
-	shown := h.get(codeHost, path, in)
-	for _, want := range []string{
-		"<h1>3 programs keep devbox awake</h1>", "Terminal 2", "node &lt;vite&gt;", "~/code/feed · 2h 05m · 420 MB",
-		"Agent, quiet for 2h 01m", "An agent in this terminal may be using it. No alerts about it", "Alert me again",
-		"Stop everything except agents", "devbox sleeps 15 minutes after the last of these ends",
-	} {
-		if !strings.Contains(shown.body, want) {
-			t.Errorf("the page has no %q:\n%s", want, shown.body)
-		}
-	}
-	if csp := shown.header.Get("Content-Security-Policy"); !strings.Contains(csp, "default-src 'none'") || shown.header.Get("X-Frame-Options") != "DENY" {
-		t.Errorf("headers: %v", shown.header)
-	}
-
-	// A leftover is stopped at once; an agent, and what is beside one, after a question.
-	if resp := noFollow("action=stop&id=1-10", in); resp.code != 303 || resp.header.Get("Location") != path {
-		t.Errorf("stop: HTTP %d %v", resp.code, resp.header)
-	}
-	for id, why := range map[string]string{"2-20": "what it is doing ends with it", "3-30": "may be using it"} {
-		if resp := noFollow("action=stop&id="+id, in); resp.code != 200 || !strings.Contains(resp.body, why) {
-			t.Errorf("stop %s: HTTP %d\n%s", id, resp.code, resp.body)
-		}
-	}
-	noFollow("action=stop&sure=yes&id=2-20", in)
-	noFollow("action=keep&id=1-10", in)
-	noFollow("action=unkeep&id=3-30", in)
-	noFollow("action=leftovers", in)
-	want := []string{"stop 1-10", "stop 2-20", "keep 1-10", "keep 3-30 --undo", "stop --leftovers"}
-	if got := asked(); !slices.Equal(got, want) {
-		t.Errorf("asked of the devbox:\n got %q\nwant %q", got, want)
-	}
-
-	// Nothing but an id gets into the VM's command line, and nothing from another site does.
-	for _, id := range []string{"", "1", "1-10;reboot", "1-10%0Areboot", "--leftovers", "$(id)-1"} {
-		if resp := noFollow("action=stop&sure=yes&id="+id, in); resp.code != 400 {
-			t.Errorf("id %q: HTTP %d", id, resp.code)
-		}
-	}
-	if resp := noFollow("action=leftovers", in, header("Origin", "https://evil.example")); resp.code != 403 {
-		t.Errorf("from another site: HTTP %d", resp.code)
-	}
-	if got := asked(); len(got) != len(want) {
-		t.Errorf("asked of the devbox: %q", got[len(want):])
-	}
-
-	r.set(readContract(t, "busy.idle.json"), 0)
-	h.checked(r)
-	if body := h.get(codeHost, path, in).body; !strings.Contains(body, "Nothing is running. devbox sleeps in 15m if it stays that way.") {
-		t.Errorf("idle:\n%s", body)
-	}
-	r.set("", 1)
-	if body := h.get(codeHost, path, in).body; !strings.Contains(body, "The devbox does not say what runs, so it stays awake") {
-		t.Errorf("no answer:\n%s", body)
-	}
-	// Asleep: it says so, and wakes nothing.
-	<-h.gw.Sleep("requested", false)
-	h.clock.Advance(2 * time.Hour)
-	if body := h.get(codeHost, path, in).body; !strings.Contains(body, "devbox fell asleep 2h ago (requested)") {
-		t.Errorf("asleep:\n%s", body)
-	}
-	if !h.asleep() {
-		t.Error("looking at the page woke the devbox")
-	}
+	never(t, "another", func() bool { return len(h.onPhone()) > 1 })
 }
 
 func TestMaintenanceRunsBeforeAnIdleSleepAndNotBeforeOneAskedFor(t *testing.T) {
@@ -559,59 +464,14 @@ func TestAWakeGoesOnWhenRexDoesNotAnswer(t *testing.T) {
 	}
 }
 
-// ntfyServer is a fake ntfy that keeps every request it gets.
-type ntfyServer struct {
-	*httptest.Server
-	mu       sync.Mutex
-	requests []string // "METHOD path | header: value | … | body"
-	status   int
-}
-
-func newNtfy(t *testing.T) *ntfyServer {
-	n := &ntfyServer{status: http.StatusOK}
-	n.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		body, _ := io.ReadAll(r.Body)
-		line := r.Method + " " + r.URL.Path
-		for _, name := range []string{"Authorization", "Title", "Priority", "Tags", "X-Sequence-Id", "Click", "Actions"} {
-			if value := r.Header.Get(name); value != "" {
-				line += " | " + name + ": " + value
-			}
-		}
-		if len(body) > 0 {
-			line += " | " + string(body)
-		}
-		n.mu.Lock()
-		n.requests = append(n.requests, line)
-		status := n.status
-		n.mu.Unlock()
-		w.WriteHeader(status)
-	}))
-	t.Cleanup(n.Close)
-	return n
-}
-
-func (n *ntfyServer) got() []string {
-	n.mu.Lock()
-	defer n.mu.Unlock()
-	return append([]string{}, n.requests...)
-}
-
-const ntfyTopic = "devbox-FAKEtopicFAKEtopic12"
-
-// withNtfy has the gateway push to n. A wake there takes as long as a restore, in
-// proportion: long enough for the Rex app's channel to be held.
-func withNtfy(n *ntfyServer) option {
-	return withNtfyFile(fmt.Sprintf("version = 1\nurl = %q\ntopic = %q\ntoken = \"FAKE-ntfy-token\"\n", n.URL, ntfyTopic))
-}
-
 // slowStart makes a start take as long as a restore, in proportion: long enough for the Rex
 // app's channel to be held.
 func (h *harness) slowStart() { h.incus.SetDelays(300*time.Millisecond, 0) }
 
-// rexApp connects as the Rex app does: an exec channel without a terminal. On a sleeping
+// remote connects as an editor's remote does: an exec channel without a terminal. On a sleeping
 // devbox that is held, and does not wake it: then someone at a terminal on the same key wakes it
 // with Enter, which is the wake these tests are about.
-func (h *harness) rexApp() {
+func (h *harness) remote() {
 	h.t.Helper()
 	signer := h.pair()
 	client := h.mustSSH(signer)
@@ -639,46 +499,46 @@ func (h *harness) rexApp() {
 // is held at a sleeping devbox.
 const heldFor = 700 * time.Millisecond
 
-// No wake is ever pushed. The Rex app on a computer reconnects after every sleep, so a push
+// No wake is ever pushed. A program over SSH on a computer reconnects after every sleep, so a push
 // about a wake would be about that computer, every time. A held reconnect stays held without a
 // push, a terminal's Enter still wakes the devbox, and a failed wake is still said where the
 // user is: on the editor's page and in the terminal.
 func TestNoWakeIsEverPushedToThePhone(t *testing.T) {
-	t.Run("a wake the Rex app rides along on", func(t *testing.T) {
-		n := newNtfy(t)
-		h := start(t, stoppedVM(true), withNtfy(n))
+	t.Run("a wake a program rides along on", func(t *testing.T) {
+		h := start(t, stoppedVM(true))
+		h.takesPushes()
 		h.slowStart()
-		h.rexApp()
+		h.remote()
 		if wake := h.wakeDone(); !wake.Done {
 			t.Fatalf("wake: %+v", wake)
 		}
-		never(t, "a push", func() bool { return len(n.got()) > 0 })
+		never(t, "a push", func() bool { return len(h.onPhone()) > 0 })
 	})
 	t.Run("a wake from the editor's page", func(t *testing.T) {
-		n := newNtfy(t)
-		h := start(t, stoppedVM(true), withNtfy(n))
-		h.get(codeHost, "/", page, cookie(h.login()))
+		h := start(t, stoppedVM(true))
+		h.takesPushes()
+		h.press("wake")
 		h.wakeDone()
-		never(t, "a push", func() bool { return len(n.got()) > 0 })
+		never(t, "a push", func() bool { return len(h.onPhone()) > 0 })
 	})
 	t.Run("a wake that fails", func(t *testing.T) {
-		n := newNtfy(t)
-		h := start(t, stoppedVM(true), withNtfy(n))
+		h := start(t, stoppedVM(true))
+		h.takesPushes()
 		eventually(t, "the first poll", func() bool { return h.status().VM == gateway.VMStopped })
 		h.incus.Fail(incusfake.FailStart, "Failed to start device \"eth0\"")
 		<-h.gw.RequestWake("test", "a test")
 		if wake := h.wakeDone(); wake.Error == nil {
 			t.Fatalf("wake: %+v", wake)
 		}
-		never(t, "a push", func() bool { return len(n.got()) > 0 })
+		never(t, "a push", func() bool { return len(h.onPhone()) > 0 })
 	})
 	for _, client := range []struct{ name, command string }{
-		{"the Rex app, held", "rex __internal dial-stdio"},
+		{"Rex's own protocol, held", "rex __internal dial-stdio"},
 		{"VS Code Remote, held", "bash"},
 	} {
 		t.Run(client.name, func(t *testing.T) {
-			n := newNtfy(t)
-			h := start(t, stoppedVM(true), withNtfy(n))
+			h := start(t, stoppedVM(true))
+			h.takesPushes()
 			signer := h.pair()
 			for range 2 { // the app comes back again
 				go func(c *ssh.Client) {
@@ -691,7 +551,7 @@ func TestNoWakeIsEverPushedToThePhone(t *testing.T) {
 				return hasDecision(h.decisions(), gateway.DecisionHeld, " tried to reconnect: it stays asleep")
 			})
 			never(t, "a push, or a wake nobody asked for", func() bool {
-				return len(n.got()) > 0 || h.status().Wake != nil
+				return len(h.onPhone()) > 0 || h.status().Wake != nil
 			})
 		})
 	}
@@ -701,8 +561,8 @@ func TestNoWakeIsEverPushedToThePhone(t *testing.T) {
 // and an agent at work keep it awake, for hours, with no push about it; once both end, it sleeps
 // after its idle period.
 func TestAProgramInARexTerminalAndAnAgentAtWorkStillKeepTheVMAwake(t *testing.T) {
-	n := newNtfy(t)
-	h := start(t, withFakeClock(), withNtfy(n), withConfig("[sleep]\nidle = \"15m\"\nmin_up = \"0s\""))
+	h := start(t, withFakeClock(), withConfig("[sleep]\nidle = \"15m\"\nmin_up = \"0s\""))
+	h.takesPushes()
 	var busy map[string]any
 	if err := json.Unmarshal([]byte(readContract(t, "busy.busy.json")), &busy); err != nil {
 		t.Fatal(err)
@@ -730,7 +590,7 @@ func TestAProgramInARexTerminalAndAnAgentAtWorkStillKeepTheVMAwake(t *testing.T)
 			t.Errorf("what keeps it awake does not name %s: %s", want, reasons)
 		}
 	}
-	for _, push := range n.got() {
+	for _, push := range h.onPhone() {
 		if strings.Contains(push, "Waking devbox") || strings.Contains(push, "devbox is ready") || strings.Contains(push, "The devbox is asleep") {
 			t.Errorf("a wake push: %s", push)
 		}
@@ -741,38 +601,6 @@ func TestAProgramInARexTerminalAndAnAgentAtWorkStillKeepTheVMAwake(t *testing.T)
 	h.advance(16 * time.Minute)
 	// No count of checks here: the sleep may begin at the first one, and a sleep asks nothing.
 	eventually(t, "the sleep once nothing runs", h.asleep)
-}
-
-func TestAPushThatFailsDelaysNothingAndKeepsTheTopicOutOfTheLog(t *testing.T) {
-	n := newNtfy(t)
-	n.status = http.StatusForbidden
-	h := start(t, withFakeClock(), withNtfy(n))
-	r := h.runs(readContract(t, "busy.busy.json"))
-	h.awake()
-	h.checked(r)
-	h.advance(6 * time.Hour)
-	h.checked(r)
-	eventually(t, "the failure in the log", func() bool {
-		return strings.Contains(h.logs.String(), `msg="ntfy: push failed"`) && strings.Contains(h.logs.String(), "403 Forbidden")
-	})
-	scanner := bufio.NewScanner(strings.NewReader(h.logs.String()))
-	for scanner.Scan() {
-		if strings.Contains(scanner.Text(), ntfyTopic) {
-			t.Errorf("the topic is in the log: %s", scanner.Text())
-		}
-	}
-}
-
-func TestNtfySettingsOthersCanReadAreRefused(t *testing.T) {
-	n := newNtfy(t)
-	h := start(t)
-	h.writeFile(filepath.Join(h.configDir, "ntfy.toml"), fmt.Sprintf("version = 1\nurl = %q\ntopic = %q\n", n.URL, ntfyTopic), 0o644)
-	eventually(t, "the problem in health", func() bool {
-		return slices.Contains(h.health().Problems, "config invalid: ntfy.toml: readable by group or others (mode 0644); run chmod 600")
-	})
-	if err := os.Chmod(filepath.Join(h.configDir, "ntfy.toml"), 0o600); err != nil {
-		t.Fatal(err)
-	}
 }
 
 // kumaPushes records what reaches an Uptime Kuma push monitor: path and query of each request.

@@ -276,7 +276,7 @@ func TestOpenSSHIsShownTheWakeOfASleepingDevbox(t *testing.T) {
 	}
 
 	// Without a terminal: the command does not wake the devbox, waits, and gets nothing but what
-	// the VM sends (ARCHITECTURE.md § The gateway's SSH server: the Rex app speaks its own
+	// the VM sends (ARCHITECTURE.md § The gateway's SSH server: a program over SSH speaks its own
 	// protocol on such a channel).
 	put()
 	stopped := len(h.incus.StateChanges())

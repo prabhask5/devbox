@@ -13,7 +13,7 @@ import (
 // What the gateway decides about sleep and waking, and why, so that the user can see it
 // (ARCHITECTURE.md § Gateway, Why it is awake): every restart of the idle countdown with its
 // cause, and every decision, each in the journal at info level and in a history of the last
-// 24 hours that /__devbox/history, the awake page and `devbox status --why` show.
+// 24 hours that /__devbox/history, DevRex and `devbox status --why` show.
 
 // The kinds of activity that restart the idle countdown.
 const (
@@ -61,20 +61,6 @@ type Decision struct {
 	Until int    `json:"until,omitempty"` // Unix ms: the last check that found the same
 }
 
-// repeats is how a decision made again reads after its text: " — 487 times, 06:02–18:16 EST"
-// for one made again since the last sleep, " — found 12 times, until 18:16 EST" for a check
-// that found the same again; "" for one made once.
-func (d Decision) repeats() string {
-	if d.Count < 2 || d.Until == 0 {
-		return ""
-	}
-	if d.Kind == DecisionCheck {
-		return fmt.Sprintf(" — found %d times, until %s", d.Count, clockMs(d.Until))
-	}
-	from := time.UnixMilli(int64(d.At)).Local().Format("15:04")
-	return fmt.Sprintf(" — %d times, %s–%s", d.Count, from, clockMs(d.Until))
-}
-
 // last is when the decision was last made: its Until, when it was made again.
 func (d Decision) last() time.Time {
 	return time.UnixMilli(int64(max(d.At, d.Until)))
@@ -99,7 +85,7 @@ type activityLog struct {
 }
 
 // markActivity restarts the idle countdown, for kind and detail: the cause is kept for
-// /__devbox/status and the awake page, and written to the journal at most once a minute.
+// /__devbox/status and DevRex, and written to the journal at most once a minute.
 func (g *Gateway) markActivity(kind, detail string) {
 	now := g.now()
 	g.lastActivity.Store(now.UnixMilli())
@@ -191,7 +177,7 @@ func (g *Gateway) sameAgain(kind string) {
 
 // decideOncePerSleep records a decision the first time it is made since the VM last went to
 // sleep; each time after that, the entry counts it and says until when, so that a client that
-// retries all day (the Rex app on a computer, every few minutes) is one entry and never pushes
+// retries all day (an editor's remote, every few minutes) is one entry and never pushes
 // sleeps and wakes out of the history. The caller holds mu.
 func (g *Gateway) decideOncePerSleep(kind, text string) {
 	for i := len(g.decisions) - 1; i >= 0; i-- {

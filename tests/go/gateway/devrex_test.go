@@ -35,7 +35,14 @@ func (h *harness) serveDevrexd() {
 			return
 		}
 		defer c.CloseNow()
-		<-c.CloseRead(r.Context()).Done()
+		over := c.CloseRead(r.Context())
+		for over.Err() == nil {
+			_ = c.Write(over, websocket.MessageText, []byte(`{"k":"beat"}`))
+			select {
+			case <-over.Done():
+			case <-time.After(30 * time.Millisecond):
+			}
+		}
 	})
 	server := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if !h.vm.running() {
@@ -94,7 +101,7 @@ func TestThePasskeyFileMatchesItsContract(t *testing.T) {
 }
 
 func TestPowerUpFromDevRex(t *testing.T) {
-	h := start(t, stoppedVM(true), withDev())
+	h := start(t, stoppedVM(true))
 	in := h.signedIn()
 	eventually(t, "devbox to be seen asleep", func() bool { return h.power(in).State == "asleep" })
 	h.incus.SetDelays(60*time.Millisecond, 0)
@@ -123,7 +130,7 @@ func TestPowerUpFromDevRex(t *testing.T) {
 }
 
 func TestAWakeThatFailedStaysAndSaysWhy(t *testing.T) {
-	h := start(t, stoppedVM(true), withDev())
+	h := start(t, stoppedVM(true))
 	in := h.signedIn()
 	h.incus.Fail(incusfake.FailStart, "no space left on device")
 	h.do("POST", devHost, "/api/v1/power/wake", "", in)
@@ -138,7 +145,7 @@ func TestAWakeThatFailedStaysAndSaysWhy(t *testing.T) {
 }
 
 func TestPutToSleepFromDevRexAndWakeRightAfter(t *testing.T) {
-	h := start(t, withDev())
+	h := start(t)
 	h.awake()
 	in := h.signedIn()
 	h.incus.SetDelays(0, 250*time.Millisecond)
@@ -154,7 +161,7 @@ func TestPutToSleepFromDevRexAndWakeRightAfter(t *testing.T) {
 }
 
 func TestTheEditorsAddressIsBehindTheSameSignIn(t *testing.T) {
-	h := start(t, withDev())
+	h := start(t)
 	h.awake()
 	gate := h.get(codeHost, "/?folder=/x", page)
 	if gate.code != 200 || !strings.Contains(gate.body, `<meta name="devrex-api" content="https://dev.example.com"`) {
@@ -166,9 +173,9 @@ func TestTheEditorsAddressIsBehindTheSameSignIn(t *testing.T) {
 	if resp := h.get(codeHost, "/headers"); resp.code != 401 {
 		t.Errorf("signed out, not a page: %d", resp.code)
 	}
-	// The old password opens nothing here any more.
-	if resp := h.get(codeHost, "/", page, h.in); strings.Contains(resp.body, "code-server") {
-		t.Error("a cookie of the wake password opens the editor")
+	// A cookie of 1.x opens nothing.
+	if resp := h.get(codeHost, "/", page, cookie("devbox_wake=9999999999999.FAKE")); !resp.boots() {
+		t.Errorf("an old cookie: %d %.200s", resp.code, resp.body)
 	}
 	in := h.signedIn()
 	var ticket struct{ URL string }
@@ -192,7 +199,7 @@ func TestTheEditorsAddressIsBehindTheSameSignIn(t *testing.T) {
 }
 
 func TestAPageOfDevRexNeverKeepsItAwakeAndTypingDoes(t *testing.T) {
-	h := start(t, withDev(), withFakeClock())
+	h := start(t, withFakeClock())
 	h.devrexd.HandleFunc("GET /sessions", func(w http.ResponseWriter, _ *http.Request) { fmt.Fprint(w, "[]") })
 	h.awake()
 	in := h.signedIn()

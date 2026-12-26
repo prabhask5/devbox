@@ -4,9 +4,6 @@ import (
 	"bufio"
 	"bytes"
 	"context"
-	"crypto/hmac"
-	"crypto/sha256"
-	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -25,11 +22,10 @@ import (
 	"testing"
 	"time"
 
-	"golang.org/x/crypto/argon2"
-
 	"github.com/prabhask5/devbox/internal/gateway"
 	"github.com/prabhask5/devbox/internal/sys"
 	incusfake "github.com/prabhask5/devbox/tests/fakes/incus"
+	"github.com/prabhask5/devbox/tests/fakes/push"
 	"github.com/prabhask5/devbox/tests/fakes/sshd"
 	"github.com/prabhask5/devbox/tests/fakes/vmcmd"
 	"github.com/prabhask5/devbox/tests/fakes/wsecho"
@@ -39,18 +35,9 @@ import (
 const vmUser = "dev"
 
 const (
-	codeHost  = "code.example.com"
-	wakePass  = "FAKE-password"
-	cookieKey = "FAKE-cookie-secret"
+	codeHost = "code.example.com"
+	devHost  = "dev.example.com"
 )
-
-// cheapHash is an argon2id hash of the wake password with parameters small enough that tests
-// can log in many times; the gateway verifies with whatever parameters the hash names.
-var cheapHash = func() string {
-	salt := []byte("FAKEsaltFAKEsalt")
-	hash := argon2.IDKey([]byte(wakePass), salt, 1, 64, 1, 32)
-	return fmt.Sprintf("$argon2id$v=19$m=64,t=1,p=1$%s$%s", base64.RawStdEncoding.EncodeToString(salt), base64.RawStdEncoding.EncodeToString(hash))
-}()
 
 // fakeVM stands in for what runs inside the VM: code-server and sshd. Its services
 // answer only while the fake Incus says the instance is running, and only when switched on.
@@ -275,9 +262,11 @@ type harness struct {
 	sshAddr             string
 	stop                context.CancelFunc
 	stopped             chan error
-	devrexd             *http.ServeMux // what devrexd in the VM answers, when DevRex has an address
+	devrexd             *http.ServeMux // what devrexd in the VM answers
 	devrexdAt           string
 	self                string // the gateway's own program
+	phone               *push.Services
+	owner               *owner // who is signed in, once somebody is
 	logs                *syncBuffer
 }
 
@@ -291,12 +280,11 @@ type setup struct {
 	history    string // content of history.json before the gateway starts
 	unsigned   string // keys-unsigned.json, as an earlier run of the gateway left it
 	codeDown   bool   // code-server does not answer until the test says so
-	ntfy       string // content of ntfy.toml; "" for none
 	vmDevbox   string // vm.devbox of gateway.toml; "" for none
 	resolve    func(context.Context, string) ([]string, error)
 	sshFrom    string // the address every SSH connection comes from, as the gateway sees it
-	dev        bool
-	self       string // DevRex has an address (dev.json)
+	noDev      bool   // without dev.json: before `devbox up` gave the addresses out
+	self       string // the gateway's own program
 }
 
 type option func(*setup)
@@ -338,7 +326,6 @@ func withHistory(json string) option { return func(s *setup) { s.history = json 
 // was restarted finds it.
 func withUnsigned(json string) option             { return func(s *setup) { s.unsigned = json } }
 func withTimings(f func(*gateway.Timings)) option { return func(s *setup) { s.timings = f } }
-func withNtfyFile(toml string) option             { return func(s *setup) { s.ntfy = toml } }
 func withVMDevbox(path string) option             { return func(s *setup) { s.vmDevbox = path } }
 
 // withHouse has the SSH host's name, devbox.example.com, resolve to addrs: the house's own.
@@ -364,11 +351,12 @@ func testTimings() gateway.Timings {
 	t.IncusWait = 5 * time.Second
 	t.Shutdown = 2 * time.Second
 	t.Minute = 40 * time.Millisecond
-	t.EventsPing = 30 * time.Millisecond
 	t.RexTimeout = 400 * time.Millisecond
 	t.BusyPoll = 0 // every poll
 	t.PoolPoll = 0 // every poll
-	t.Warn = 0     // no warning before an idle sleep: the tests of the lifecycle turn it on
+	t.API.Beat, t.API.Again, t.API.Longest = 50*time.Millisecond, 5*time.Millisecond, 20*time.Millisecond
+	t.API.Push = 5 * time.Millisecond
+	t.Warn = 0 // no warning before an idle sleep: the tests of the lifecycle turn it on
 	return t
 }
 
@@ -456,16 +444,13 @@ func start(t testing.TB, options ...option) *harness {
 	}
 	// What `devbox up` writes for the SSH server: the SSH host's public name.
 	h.writeFile(filepath.Join(h.configDir, "ssh-host.json"), `{"v":1,"host":"devbox.example.com"}`+"\n", 0o644)
-	if s.dev {
+	h.phone = &push.Services{T: t, Sender: devHost, Else: http.DefaultTransport}
+	if !s.noDev {
 		writeDev(h)
 		h.serveDevrexd()
 	}
 	if s.configured {
 		h.writeConfig(s.config)
-		h.writeSecrets(cheapHash, 0o600)
-	}
-	if s.ntfy != "" {
-		h.writeFile(filepath.Join(h.configDir, "ntfy.toml"), s.ntfy, 0o600)
 	}
 	if s.unsigned != "" {
 		if err := os.MkdirAll(filepath.Join(h.stateDir, "ssh"), 0o700); err != nil {
@@ -517,7 +502,7 @@ func (h *harness) run(clock sys.Clock, timings gateway.Timings) {
 	}
 	h.gw = gateway.New(gateway.Options{
 		ConfigDir: h.configDir, StateDir: h.stateDir, IncusSocket: h.incus.Socket(), Version: "test-commit",
-		HTTP: httpListener, SSH: sshListener, FS: sys.OS(), Disks: h.disks, Clock: clock, Timings: timings, Self: h.self, Devrexd: h.devrexdAt,
+		HTTP: httpListener, SSH: sshListener, FS: sys.OS(), Disks: h.disks, Clock: clock, Timings: timings, Self: h.self, Devrexd: h.devrexdAt, Web: h.phone,
 		Log: slog.New(holdingHandler{slog.NewTextHandler(h.logs, nil), h.logs}), Resolve: h.resolve,
 	})
 	ctx, cancel := context.WithCancel(context.Background())
@@ -589,12 +574,6 @@ func sleepDefaults(extra string) string {
 	return "[sleep]\nidle = \"15m\"\nmin_up = \"5m\"\n"
 }
 
-func (h *harness) writeSecrets(hash string, mode os.FileMode) {
-	h.t.Helper()
-	secrets := fmt.Sprintf("version = 1\nwake_password_hash = '%s'\ncookie_secret = %q\n", hash, cookieKey)
-	h.writeFile(filepath.Join(h.configDir, "secrets.toml"), secrets, mode)
-}
-
 // writeFile replaces a file the way an editor or `devbox up` does: write aside, then rename.
 func (h *harness) writeFile(path, content string, mode os.FileMode) {
 	h.t.Helper()
@@ -624,19 +603,9 @@ func (r response) json(t testing.TB, into any) {
 	}
 }
 
-// boot returns the data the gateway injected into a boot screen.
-func (r response) boot(t testing.TB) map[string]any {
-	t.Helper()
-	_, rest, found := strings.Cut(r.body, `<script id="devbox-boot" type="application/json">`)
-	if !found || !strings.HasPrefix(r.body, "<!doctype html>") || r.header.Get("Content-Type") != "text/html; charset=utf-8" {
-		t.Fatalf("not a boot screen (HTTP %d, %s): %.300s", r.code, r.header.Get("Content-Type"), r.body)
-	}
-	data, _, _ := strings.Cut(rest, "</script>")
-	var boot map[string]any
-	if err := json.Unmarshal([]byte(data), &boot); err != nil {
-		t.Fatal(err)
-	}
-	return boot
+// boots says whether a page is the boot screen: DevRex's own, told where its API is.
+func (r response) boots() bool {
+	return r.code == http.StatusOK && strings.Contains(r.body, `<meta name="devrex-api" content="https://`+devHost+`"`)
 }
 
 type requestOption func(*http.Request)
@@ -649,11 +618,57 @@ func header(name, value string) requestOption {
 	return func(r *http.Request) { r.Header.Set(name, value) }
 }
 
-// in signs a request in to the gateway, as a browser that gave the wake password.
+// owner is somebody who is signed in: at DevRex's address, and at the editor's.
+type owner struct {
+	dev requestOption
+	key string // the editor's cookie
+}
+
+// signIn makes the first passkey and a ticket for the editor, once.
+func (h *harness) signIn() *owner {
+	h.t.Helper()
+	if h.owner != nil {
+		return h.owner
+	}
+	in := h.signedIn()
+	var ticket struct{ URL string }
+	h.do("POST", devHost, "/api/v1/auth/ticket", `{"next":"/"}`, in, jsonBody).json(h.t, &ticket)
+	handed := h.get(codeHost, strings.TrimPrefix(ticket.URL, "https://"+codeHost))
+	h.owner = &owner{dev: in, key: cookieFrom(h.t, handed, "devbox_in")}
+	return h.owner
+}
+
+// in signs a request in at the editor's address.
 func (h *harness) in(r *http.Request) { r.Header.Add("Cookie", h.cookie()) }
 
-// cookie is a wake cookie that holds for a day, by the gateway's clock.
-func (h *harness) cookie() string { return signedCookie(h.t, h.now().Add(24*time.Hour)) }
+// cookie is the cookie of somebody who is signed in at the editor's address.
+func (h *harness) cookie() string { return h.signIn().key }
+
+// press is a person's own press in DevRex: "wake", "sleep" or "stay".
+func (h *harness) press(what string) response {
+	h.t.Helper()
+	return h.do("POST", devHost, "/api/v1/power/"+what, "", h.signIn().dev)
+}
+
+// onPhone is what the phone was told, once it takes notifications.
+func (h *harness) onPhone() []string { return h.phone.Got(phoneAt) }
+
+const phoneAt = "https://web.push.apple.com/QPhone"
+
+// takesPushes has the phone take notifications, quiet hours or not.
+func (h *harness) takesPushes() {
+	h.t.Helper()
+	in := h.signIn().dev
+	var server struct{ Key string }
+	h.get(devHost, "/api/v1/push", in).json(h.t, &server)
+	device, _ := json.Marshal(h.phone.Device(phoneAt, server.Key))
+	if resp := h.do("PUT", devHost, "/api/v1/push", string(device), in, jsonBody); resp.code != 200 {
+		h.t.Fatalf("notifications: %d %s", resp.code, resp.body)
+	}
+	if resp := h.do("PATCH", devHost, "/api/v1/settings", `{"quiet":{"on":false,"from":"22:00","to":"07:00","zone":"UTC"}}`, in, jsonBody); resp.code != 200 {
+		h.t.Fatalf("quiet hours: %d %s", resp.code, resp.body)
+	}
+}
 
 func jsonBody(r *http.Request) { r.Header.Set("Content-Type", "application/json") }
 
@@ -685,16 +700,6 @@ func (h *harness) do(method, host, path, body string, options ...requestOption) 
 func (h *harness) get(host, path string, options ...requestOption) response {
 	h.t.Helper()
 	return h.do(http.MethodGet, host, path, "", options...)
-}
-
-// login signs in with the wake password and returns the wake cookie as a Cookie header value.
-func (h *harness) login() string {
-	h.t.Helper()
-	resp := h.do(http.MethodPost, codeHost, "/__devbox/login", `{"password": "`+wakePass+`"}`, jsonBody)
-	if resp.code != http.StatusAccepted {
-		h.t.Fatalf("login: HTTP %d: %s", resp.code, resp.body)
-	}
-	return cookieFrom(h.t, resp, "devbox_wake")
 }
 
 func cookieFrom(t testing.TB, resp response, name string) string {
@@ -778,7 +783,7 @@ type socket struct {
 }
 
 // dialWS opens a WebSocket to host through the gateway. It returns the HTTP status when the
-// gateway refuses the upgrade. headers are more header lines, like "Cookie: devbox_wake=…".
+// gateway refuses the upgrade. headers are more header lines, like "Cookie: devbox_in=…".
 func (h *harness) dialWS(host, path string, headers ...string) (*socket, int) {
 	h.t.Helper()
 	conn, err := net.Dial("tcp", strings.TrimPrefix(h.base, "http://"))
@@ -831,16 +836,6 @@ func (s *socket) echo(t testing.TB, text string) {
 func itoa(n int) string { return strconv.Itoa(n) }
 
 type gatewayTimings = gateway.Timings
-
-// signedCookie returns a wake cookie signed with the test secret, the way the gateway signs
-// them: "<expiry in Unix ms>.<base64url HMAC-SHA256 of the expiry>".
-func signedCookie(t testing.TB, expiry time.Time) string {
-	t.Helper()
-	stamp := strconv.FormatInt(expiry.UnixMilli(), 10)
-	mac := hmac.New(sha256.New, []byte(cookieKey))
-	mac.Write([]byte(stamp))
-	return "devbox_wake=" + stamp + "." + base64.RawURLEncoding.EncodeToString(mac.Sum(nil))
-}
 
 func sysClock() sys.Clock { return sys.SystemClock() }
 

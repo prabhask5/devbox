@@ -97,12 +97,12 @@ func TestWakeRestoresAStatefulVM(t *testing.T) {
 		t.Fatalf("history.json: %v", records)
 	}
 	phases := records[0]["phases"].(map[string]any)
-	for _, phase := range []string{"start", "memory", "rex", "code", "sync"} {
+	for _, phase := range []string{"start", "memory", "rex", "devrexd", "code", "sync"} {
 		if _, recorded := phases[phase]; !recorded {
 			t.Errorf("history lacks the duration of %s: %v", phase, phases)
 		}
 	}
-	if len(phases) != 5 {
+	if len(phases) != 6 {
 		t.Errorf("history records more than the phases: %v", phases)
 	}
 	if status := h.status(); status.Typical.Restore.Samples != 1 || status.Typical.Cold.Samples != 0 {
@@ -288,13 +288,13 @@ func TestHistoryKeepsTheLastHundredWakes(t *testing.T) {
 func TestAHundredPageLoadsStartTheVMOnce(t *testing.T) {
 	h := start(t, stoppedVM(true))
 	h.incus.SetDelays(150*time.Millisecond, 0)
-	wakeCookie := h.login() // logging in already starts the wake
+	h.press("wake")
 	var loads sync.WaitGroup
 	for range 100 {
 		loads.Add(1)
 		go func() {
 			defer loads.Done()
-			if resp := h.get(codeHost, "/", page, cookie(wakeCookie)); resp.code != 200 || resp.boot(t)["needsAuth"] != false {
+			if resp := h.get(codeHost, "/", page, h.in); !resp.boots() {
 				t.Errorf("page load during the wake: HTTP %d %s", resp.code, resp.body)
 			}
 		}()

@@ -59,8 +59,8 @@ var closedChan = func() chan struct{} {
 // for the stop, then starts. One requested during the maintenance before a sleep calls the
 // sleep off and waits for the maintenance, which is never interrupted.
 //
-// cause says for people what began it ("Rex (iPhone) reconnected"): the history, the journal,
-// the awake page and the boot screen show it.
+// cause says for people what began it ("an SSH login (laptop)"): the history, the journal,
+// `devbox status` and DevRex show it.
 func (g *Gateway) RequestWake(reason, cause string) <-chan struct{} {
 	g.mu.Lock()
 	defer g.mu.Unlock()
@@ -268,15 +268,15 @@ func (g *Gateway) wakeSteps(ctx context.Context, w *wakeRun, note func(string), 
 	}
 	note("The devbox is running")
 
-	// Rex before code-server: the Rex app waits for nothing else.
+	// Rex before code-server: what is held over SSH waits for nothing else.
 	rexErr := phase(StepRex, func() error {
 		if g.waitFor(ctx, g.t.RexTimeout, g.t.Probe, func() bool { return g.rexAnswers(ctx) }) {
 			return nil
 		}
 		return errSkipped
 	})
-	// The channels the Rex app opened during the wake go now, all together (ARCHITECTURE.md § The gateway's SSH server):
-	// the app opens several in a row and retries a slow one, so they must not each wait.
+	// The channels that programs opened during the wake go now, all together (ARCHITECTURE.md § The
+	// gateway's SSH server): one opens several in a row and retries a slow one, so they must not each wait.
 	g.releaseHeld()
 	if rexErr == nil && w.finished(StepRex) && !g.skipped(w, StepRex) {
 		note("Rex is up")

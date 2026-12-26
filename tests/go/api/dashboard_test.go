@@ -131,11 +131,11 @@ func TestPullRequestsAndRunsAreTheDashboards(t *testing.T) {
 	d := &dashboard{names: make(chan string), notices: `{"last":4,"notices":[{"id":4,"kind":"ci","mood":"bad","what":"main","title":"old news","text":"x","repo":"dev/feed"}]}`}
 	far := httptest.NewTLSServer(d)
 	t.Cleanup(far.Close)
-	w.services.far = far
+	w.services.Else = at(far)
 	b := w.browser(ios)
 	b.arrive("KEY")
 	server := b.want(200, "GET", "push", nil)["key"].(string)
-	b.want(200, "PUT", "push", w.services.device(onPhone, server))
+	b.want(200, "PUT", "push", w.services.Device(onPhone, server))
 	b.want(200, "PATCH", "settings", map[string]any{"quiet": map[string]any{"on": false, "from": "22:00", "to": "07:00", "zone": "UTC"}})
 
 	if v := b.want(409, "GET", "pulls", nil); v["code"] != "not-connected" {
@@ -209,8 +209,8 @@ func TestPullRequestsAndRunsAreTheDashboards(t *testing.T) {
 		{"id":7,"kind":"ci","mood":"bad","what":"nightly","title":"The nightly failed","text":"x","repo":"dev/feed","run":11}]}`
 	d.mu.Unlock()
 	d.names <- "notice"
-	eventually(t, "the notifications", func() bool { return len(w.services.got(onPhone)) == 2 })
-	if got := strings.Join(w.services.got(onPhone), "; "); !strings.Contains(got, "#7 failed twice | 3 tests | /pulls/feed/7") || !strings.Contains(got, "The nightly failed | x | /runs/feed/11") {
+	eventually(t, "the notifications", func() bool { return len(w.services.Got(onPhone)) == 2 })
+	if got := strings.Join(w.services.Got(onPhone), "; "); !strings.Contains(got, "#7 failed twice | 3 tests | /pulls/feed/7") || !strings.Contains(got, "The nightly failed | x | /runs/feed/11") {
 		t.Errorf("notifications: %s", got)
 	}
 
@@ -237,7 +237,7 @@ func TestADashboardThatIsAwayIsSaid(t *testing.T) {
 	w := start(t)
 	d := &dashboard{names: make(chan string), notices: `{"last":0,"notices":[]}`, yes: true}
 	far := httptest.NewTLSServer(d)
-	w.services.far = far
+	w.services.Else = at(far)
 	b := w.browser(ios)
 	b.arrive("KEY")
 	b.want(200, "GET", "dashboard/pair", nil)
@@ -262,3 +262,19 @@ func TestADashboardThatIsAwayIsSaid(t *testing.T) {
 		t.Errorf("after a quarter of an hour: %v", got)
 	}
 }
+
+// at reaches the standards dashboard at ci.example.com, which a test runs; elsewhere there is a page.
+func at(far *httptest.Server) http.RoundTripper {
+	return internet(func(r *http.Request) (*http.Response, error) {
+		if r.URL.Host != "ci.example.com" {
+			return &http.Response{StatusCode: 200, Header: http.Header{"Content-Type": {"text/html"}}, Body: io.NopCloser(strings.NewReader("<h1>Sign in")), Request: r}, nil
+		}
+		out := r.Clone(r.Context())
+		out.URL.Host = far.Listener.Addr().String()
+		return far.Client().Transport.RoundTrip(out)
+	})
+}
+
+type internet func(*http.Request) (*http.Response, error)
+
+func (f internet) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }

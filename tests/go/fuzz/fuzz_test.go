@@ -121,9 +121,5 @@ func FuzzConfig(f *testing.F) {
 		}
 		gateway, _, err := config.GatewayFile("gateway.toml", data)
 		check("gateway", gateway == nil, err)
-		hostSecrets, _, err := config.HostSecretsFile("secrets.toml", data)
-		check("host secrets", hostSecrets == nil, err)
-		ntfy, _, err := config.NtfyFile("ntfy.toml", data)
-		check("ntfy", ntfy == nil, err)
 	})
 }

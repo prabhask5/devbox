@@ -71,6 +71,12 @@ func (g *Gateway) apiLoop(ctx context.Context) {
 	tick := time.NewTicker(time.Second)
 	defer tick.Stop()
 	var bringing atomic.Bool
+	bring := func() {
+		if !bringing.Swap(true) {
+			running.Go(func() { defer bringing.Store(false); g.keepDevrexd(ctx) })
+		}
+	}
+	bring()
 	for {
 		select {
 		case <-ctx.Done():
@@ -83,9 +89,7 @@ func (g *Gateway) apiLoop(ctx context.Context) {
 				g.watchSave(ctx)
 				g.api.PowerChanged()
 			}
-			if !bringing.Swap(true) {
-				running.Go(func() { defer bringing.Store(false); g.keepDevrexd(ctx) })
-			}
+			bring()
 		}
 	}
 }

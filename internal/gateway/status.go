@@ -52,7 +52,6 @@ func (g *Gateway) status() Status {
 			stats.Unsigned = unsigned
 		}
 		status.SSH = &stats
-		status.HostShell = sshd.hostShellStats()
 	}
 	if w := g.wake; w != nil {
 		// The wake keeps writing to its timings; hand out copies made under the lock.
@@ -97,6 +96,8 @@ func (g *Gateway) health() Health {
 
 	if loaded.problem != "" {
 		add(loaded.problem)
+	} else if g.devHost.Load() == nil {
+		add(problemNotConfigured)
 	}
 	if s := loaded.settings; s != nil {
 		// A few polls without an answer, and never less than a second: a machine that is busy
@@ -159,10 +160,8 @@ func (g *Gateway) health() Health {
 			if now.Sub(g.codeOKAt) > stale {
 				add("VM is up but code-server is not responding")
 			}
-			if g.api != nil && g.devHost.Load() != nil {
-				if g.api.Linked() {
-					g.devrexdOKAt = now
-				} else if now.Sub(g.devrexdOKAt) >= time.Minute {
+			if g.devrexOn() {
+				if !g.api.Linked() && now.Sub(g.devrexdOKAt) >= time.Minute {
 					add("devrexd is not responding")
 				}
 			}

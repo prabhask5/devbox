@@ -299,12 +299,12 @@ func (g *Gateway) reportMaintenance(err error, report maintainReport) {
 	g.operations.Add(1)
 	go func() {
 		defer g.operations.Done()
-		ctx, cancel := context.WithTimeout(context.Background(), g.t.PushTimeout)
+		ctx, cancel := context.WithTimeout(context.Background(), g.t.ReportTimeout)
 		defer cancel()
 		req, err := http.NewRequestWithContext(ctx, http.MethodGet, target, http.NoBody)
 		if err == nil {
 			var resp *http.Response
-			if resp, err = g.pushes.Do(req); err == nil {
+			if resp, err = g.reports.Do(req); err == nil {
 				_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 64<<10))
 				_ = resp.Body.Close()
 				if resp.StatusCode/100 != 2 {
@@ -471,13 +471,16 @@ func (g *Gateway) poll(ctx context.Context) {
 		report.CheckFailedMs = int(now.Sub(g.vmBusy.failedAt).Milliseconds())
 	}
 	g.alertAwake(s, now, gatewayIdle)
-	g.safetyNet(s, now)
+	g.safetyNet(now)
 	g.mu.Unlock()
 
 	sleep := false
 	g.update(func() {
 		if g.phase != PhaseIdle || g.vm != VMRunning {
 			return // a wake or stop began while probing
+		}
+		if g.devrexOn() && g.api.Linked() {
+			g.devrexdOKAt = now
 		}
 		if codeOK {
 			g.codeOKAt = now

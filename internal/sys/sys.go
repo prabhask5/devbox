@@ -19,6 +19,8 @@ type Clock interface {
 // FS reads and writes whole files.
 type FS interface {
 	ReadFile(name string) ([]byte, error)
+	// Open reads a file as it goes, for one that is too large to hold.
+	Open(name string) (fs.File, error)
 	// WriteFile replaces name atomically: readers see the old content or the new, never a part.
 	WriteFile(name string, data []byte, perm fs.FileMode) error
 	Stat(name string) (fs.FileInfo, error)
@@ -38,6 +40,10 @@ type osFS struct{}
 
 func (osFS) ReadFile(name string) ([]byte, error) {
 	return os.ReadFile(name) //nolint:gosec // reading the file the caller names is this type's job
+}
+
+func (osFS) Open(name string) (fs.File, error) {
+	return os.Open(name) //nolint:gosec // as above
 }
 
 func (osFS) Stat(name string) (fs.FileInfo, error) { return os.Stat(name) }

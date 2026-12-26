@@ -4,7 +4,6 @@ import type { APIRequestContext } from "@playwright/test";
 const CONTROL = "http://127.0.0.1:27100";
 export const CODE = "https://127.0.0.1:27101";
 export const DEV = "https://127.0.0.1:27102";
-export const WAKE_PASSWORD = "FAKE-password";
 
 /**
  * Back to "asleep with saved memory, every service fine" behind a gateway that remembers nothing.
@@ -37,60 +36,24 @@ export async function incus(request: APIRequestContext): Promise<IncusState> {
   return (await (await request.get(`${CONTROL}/incus`)).json()) as IncusState;
 }
 
-/** Plays `devbox pair`: a pairing link with this token, for a key named `name`. */
-export async function pair(request: APIRequestContext, token: string, name: string): Promise<void> {
-  const response = await request.post(`${CONTROL}/pair`, {
-    params: { token, name },
-  });
-  if (!response.ok()) throw new Error(`pair: ${await response.text()}`);
-}
-
-/** What the gateway kept of the key a pairing link brought, or null. */
-export async function pairReceived(
-  request: APIRequestContext,
-): Promise<{ key: string; fingerprint: string } | null> {
-  const response = await request.get(`${CONTROL}/pair-received`);
-  return response.ok() ? ((await response.json()) as { key: string; fingerprint: string }) : null;
-}
-
-/** A paired device logs in over the gateway's SSH, as Rex does when it is opened: a wake. */
-export async function sshWake(request: APIRequestContext): Promise<void> {
-  const response = await request.post(`${CONTROL}/ssh-wake`);
-  if (!response.ok()) throw new Error(`ssh-wake: ${await response.text()}`);
-}
-
 /** The gateway's status, as this host asks for it. */
 export async function gatewayStatus(
   request: APIRequestContext,
-): Promise<{ phase: string; vm: string; state?: string }> {
+): Promise<{ phase: string; vm: string; lifecycle?: string }> {
   return (await (await request.get(`${CODE}/__devbox/status`)).json()) as {
     phase: string;
     vm: string;
-    state?: string;
-  };
-}
-
-/** `/__devbox/status` as the user sees it, read by the harness with a wake cookie of its own. */
-export async function ownerStatus(request: APIRequestContext): Promise<{
-  lifecycle?: string;
-  idle?: { lastActivity?: { at: number; kind: string; detail: string } };
-}> {
-  return (await (await request.get(`${CONTROL}/owner-status`)).json()) as {
     lifecycle?: string;
-    idle?: { lastActivity?: { at: number; kind: string; detail: string } };
   };
 }
 
-/** DevRex's address, for its demo: no devrexd, and a devbox that sleeps. */
-export async function site(request: APIRequestContext): Promise<void> {
-  const response = await request.post(`${CONTROL}/reset`, { params: { site: "1" } });
-  if (!response.ok()) throw new Error(`reset: ${await response.text()}`);
-}
-
-/** A devbox with a whole devrexd in it, awake, and the cookie of somebody who is signed in. */
-export async function devrex(request: APIRequestContext, awake = true): Promise<string> {
-  const response = await request.post(`${CONTROL}/reset`, { params: { devrex: "1" } });
-  if (!response.ok()) throw new Error(`reset: ${await response.text()}`);
+/** A devbox that starts anew, awake, and the cookie of somebody who is signed in. */
+export async function devrex(
+  request: APIRequestContext,
+  awake = true,
+  warn?: string,
+): Promise<string> {
+  await reset(request, warn);
   const session = await request.post(`${CONTROL}/session`);
   if (!session.ok()) throw new Error(`session: ${await session.text()}`);
   const cookie = await session.text();

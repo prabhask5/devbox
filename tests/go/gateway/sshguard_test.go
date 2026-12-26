@@ -48,9 +48,6 @@ func (h *harness) keyTry(user string, signers ...ssh.Signer) (bool, string) {
 	return err == nil, banner.String()
 }
 
-// hostShellUser is the SSH user that asks for the host instead of the VM.
-const hostShellUser = "host"
-
 // failuresAre waits until the gateway has counted n connections that did not log in: it counts
 // one once it has seen it end, a moment after the client did.
 func (h *harness) failuresAre(n int) {
@@ -186,7 +183,7 @@ func TestAnAgentThatOffersUnknownKeysFirstLogsIn(t *testing.T) {
 	}
 }
 
-// A device whose key is not let in retries by itself (the Rex app ten times): that is not an
+// A device whose key is not let in retries by itself (a program over SSH ten times): that is not an
 // attack, and the device is told why in a banner. Only far more failures than any device
 // retries ban the address.
 func TestARefusedKeyIsToldWhyAndRetryingIsNotAnAttack(t *testing.T) {
@@ -204,23 +201,15 @@ func TestARefusedKeyIsToldWhyAndRetryingIsNotAnAttack(t *testing.T) {
 	eventually(t, "the SSH host's name read", func() bool {
 		return strings.Contains(try(vmUser, device), "devbox.example.com")
 	})
-	if banner, want := try(vmUser, device), "This key may not reach dev@devbox.example.com (not a key of the devbox). On the server: devbox pair\n"; banner != want {
+	if banner, want := try(vmUser, device), "This key may not reach dev@devbox.example.com (not a key of the devbox). Let it in at https://dev.example.com/settings\n"; banner != want {
 		t.Errorf("the banner:\n got %q\nwant %q", banner, want)
 	}
 	// Once a connection: the second unknown key is not told again.
 	if banner := try(vmUser, device, stranger(t)); strings.Count(banner, "This key") != 1 {
 		t.Errorf("two banners in one connection: %q", banner)
 	}
-	if banner := try(hostShellUser, device); banner != "This key may not reach host@devbox.example.com (the server's own shell is off). On the server: devbox pair\n" {
-		t.Errorf("the server's own shell's banner: %q", banner)
-	}
-	if banner := try("root", device); !strings.Contains(banner, "(not the devbox user, which is dev@ (and host@ for the server itself))") {
+	if banner := try("root", device); !strings.Contains(banner, "(not the devbox user, which is dev@)") {
 		t.Errorf("another user's banner: %q", banner)
-	}
-	// Under a program that embeds devbox, the command named is the one its owner types.
-	h.writeFile(filepath.Join(h.configDir, "ssh-host.json"), readContract(t, "ssh-host.embedded.json"), 0o644)
-	if banner := try(vmUser, device); !strings.HasSuffix(banner, "On the server: moi devbox pair\n") {
-		t.Errorf("the banner under an embedder: %q", banner)
 	}
 	// Up to twenty in ten minutes: not banned.
 	for tries < 20 {
@@ -306,8 +295,8 @@ func (h *harness) banFrom() {
 // the internet, scanners are banned several times a day, and a push that is almost always a
 // stranger teaches the user to ignore pushes. A stranger's is counted.
 func TestAStrangersBanIsCountedAndNotPushed(t *testing.T) {
-	n := newNtfy(t)
-	h := start(t, withFakeClock(), withNtfy(n), withHouse("192.0.2.1"))
+	h := start(t, withFakeClock(), withHouse("192.0.2.1"))
+	h.takesPushes()
 	h.banFrom()
 	stats := h.status().SSH
 	if stats.Bans != 1 || stats.YoursBans != 0 || len(stats.BannedAddresses) != 1 || stats.BannedAddresses[0].Yours {
@@ -315,7 +304,7 @@ func TestAStrangersBanIsCountedAndNotPushed(t *testing.T) {
 	}
 	h.clock.Advance(time.Second)
 	time.Sleep(100 * time.Millisecond) // a push would have gone by now
-	if got := n.got(); len(got) != 0 {
+	if got := h.onPhone(); len(got) != 0 {
 		t.Errorf("a stranger's ban was pushed: %v", got)
 	}
 	if !strings.Contains(h.logs.String(), `msg="ssh: banned an address" from=127.0.0.1 for=15m0s after="5 connections that offered no key" yours=false`) {
@@ -329,22 +318,22 @@ func TestAStrangersBanIsCountedAndNotPushed(t *testing.T) {
 // look at the config files. A ban that came after the request stands. The phone is told once a
 // day for the address.
 func TestABanOfAnAddressThatCouldBeYoursIsPushedAndLiftedWhenAsked(t *testing.T) {
-	n := newNtfy(t)
-	h := start(t, withFakeClock(), withNtfy(n), withHouse("192.0.2.1"))
+	h := start(t, withFakeClock(), withHouse("192.0.2.1"))
+	h.takesPushes()
 	h.writeFile(filepath.Join(h.configDir, "ssh-host.json"), readContract(t, "ssh-host.embedded.json"), 0o644)
 	h.probe(h.pair().PublicKey())
 	h.banFrom()
-	eventually(t, "the push", func() bool { return len(n.got()) == 1 })
-	if got := n.got()[0]; !strings.Contains(got, "Title: SSH: banned 127.0.0.1") ||
+	eventually(t, "the push", func() bool { return len(h.onPhone()) == 1 })
+	if got := h.onPhone()[0]; !strings.Contains(got, "SSH: banned 127.0.0.1 | ") ||
 		!strings.Contains(got, "after 5 connections that offered no key. A key that is let in came from it before. If it is yours, on the server: moi devbox ssh unban 127.0.0.1") {
 		t.Errorf("the push: %s", got)
 	}
 	// Its end in the host's time with the zone, as everywhere a person reads.
-	if !regexp.MustCompile(`may not connect until \d\d:\d\d EST, after`).MatchString(n.got()[0]) {
-		t.Errorf("the ban's end is not local with its zone: %s", n.got()[0])
+	if !regexp.MustCompile(`may not connect until \d\d:\d\d EST, after`).MatchString(h.onPhone()[0]) {
+		t.Errorf("the ban's end is not local with its zone: %s", h.onPhone()[0])
 	}
-	if strings.Contains(n.got()[0], ": devbox ssh") {
-		t.Errorf("a bare devbox command under moi: %s", n.got()[0])
+	if strings.Contains(h.onPhone()[0], ": devbox ssh") {
+		t.Errorf("a bare devbox command under moi: %s", h.onPhone()[0])
 	}
 	if stats := h.status().SSH; stats.YoursBans != 1 || !stats.BannedAddresses[0].Yours {
 		t.Errorf("the ban: %+v", stats)
@@ -366,15 +355,15 @@ func TestABanOfAnAddressThatCouldBeYoursIsPushedAndLiftedWhenAsked(t *testing.T)
 	if h.status().SSH.Banned != 1 {
 		t.Error("a request from before the ban lifted it")
 	}
-	if len(n.got()) != 1 {
-		t.Errorf("pushed again: %v", n.got())
+	if len(h.onPhone()) != 1 {
+		t.Errorf("pushed again: %v", h.onPhone())
 	}
 }
 
 // An address a key logged in from is not banned at all, so nothing is pushed or counted.
 func TestAnAddressAKeyLoggedInFromIsNeitherBannedNorPushed(t *testing.T) {
-	n := newNtfy(t)
-	h := start(t, withFakeClock(), withNtfy(n), withHouse("192.0.2.1"))
+	h := start(t, withFakeClock(), withHouse("192.0.2.1"))
+	h.takesPushes()
 	_ = h.mustSSH(h.pair()).Close()
 	for range 5 {
 		h.clock.Advance(7 * time.Second)
@@ -384,7 +373,7 @@ func TestAnAddressAKeyLoggedInFromIsNeitherBannedNorPushed(t *testing.T) {
 	if stats := h.status().SSH; stats.Banned != 0 || stats.Bans != 0 {
 		t.Errorf("an address a key logged in from: %+v", stats)
 	}
-	if got := n.got(); len(got) != 0 {
+	if got := h.onPhone(); len(got) != 0 {
 		t.Errorf("pushed: %v", got)
 	}
 }
@@ -409,7 +398,7 @@ func TestTheGatewayIsAskedWhetherItWouldLetAKeyIn(t *testing.T) {
 		return accepted
 	}
 	eventually(t, "the paired key", func() bool { return ask(owner.PublicKey(), vmUser) })
-	if ask(other.PublicKey(), vmUser) || ask(owner.PublicKey(), hostShellUser) || ask(owner.PublicKey(), "root") {
+	if ask(other.PublicKey(), vmUser) || ask(owner.PublicKey(), "root") {
 		t.Error("a key was taken where it may not go")
 	}
 	for range 12 {

@@ -29,6 +29,7 @@ import (
 	"github.com/prabhask5/devbox/internal/store"
 	"github.com/prabhask5/devbox/internal/sys"
 	"github.com/prabhask5/devbox/tests/fakes/authenticator"
+	"github.com/prabhask5/devbox/tests/fakes/push"
 )
 
 const (
@@ -89,7 +90,7 @@ func (b *box) done() string {
 }
 
 type world struct {
-	services *pushServices
+	services *push.Services
 	t        *testing.T
 	api      *api.API
 	box      *box
@@ -101,7 +102,7 @@ type world struct {
 func start(t *testing.T) *world {
 	t.Helper()
 	w := &world{t: t, clock: sys.NewFakeClock(time.Now().Truncate(time.Second)), inner: http.NewServeMux()}
-	w.services = &pushServices{t: t, devices: map[string]*pushDevice{}}
+	w.services = &push.Services{T: t, Sender: dev}
 	w.box = &box{power: devapi.Power{State: "asleep", Since: 5}, inner: httptest.NewServer(w.inner)}
 	t.Cleanup(w.box.inner.Close)
 	db, err := store.Open(t.Context(), filepath.Join(t.TempDir(), "gateway.db"), api.Schema)

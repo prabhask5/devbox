@@ -50,7 +50,7 @@ func run(args []string) int {
 		args = args[1:]
 	}
 	flags := flag.NewFlagSet("devbox-gateway", flag.ContinueOnError)
-	configDir := flags.String("config-dir", "/etc/devbox", "directory holding gateway.toml, secrets.toml and ntfy.toml")
+	configDir := flags.String("config-dir", "/etc/devbox", "directory holding gateway.toml and dev.json")
 	stateDir := flags.String("state-dir", "/var/lib/devbox/gateway", "directory for wake history and other state")
 	incusSocket := flags.String("incus-socket", "/var/lib/incus/unix.socket", "the Incus unix socket")
 	listen := flags.String("listen", "", "HTTP listen address (default: http.listen from the config, or 127.0.0.1:8080)")

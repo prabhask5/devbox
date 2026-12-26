@@ -175,9 +175,7 @@ var (
 	listenOptionalFormat = &format{func(s string) bool { return s == "" || listen(s) }, "expected a listen address like :2222, or \"\" to turn it off"}
 	nameFormat           = &format{name, "expected a name of lowercase letters, digits and dashes"}
 	urlFormat            = &format{url, "expected an http:// or https:// URL"}
-	phcFormat            = &format{func(s string) bool { return strings.HasPrefix(s, "$argon2id$") }, "expected an argon2id hash; set it with `devbox password`"}
 	nonEmptyFormat       = &format{func(s string) bool { return s != "" }, "must not be empty"}
-	topicFormat          = &format{topic, "expected an ntfy topic of letters, digits, dashes and underscores"}
 	absPathFormat        = &format{func(s string) bool { return strings.HasPrefix(s, "/") }, "expected an absolute path"}
 )
 
@@ -195,12 +193,6 @@ func lowerOrDigit(c byte) bool { return c >= 'a' && c <= 'z' || c >= '0' && c <=
 func name(s string) bool {
 	return s != "" && len(s) <= 63 && lowerOrDigit(s[0]) && lowerOrDigit(s[len(s)-1]) &&
 		all(s, func(c byte) bool { return lowerOrDigit(c) || c == '-' })
-}
-
-func topic(s string) bool {
-	return s != "" && len(s) <= 64 && all(s, func(c byte) bool {
-		return lowerOrDigit(c) || c >= 'A' && c <= 'Z' || c == '-' || c == '_'
-	})
 }
 
 func hostname(s string) bool {
@@ -306,24 +298,4 @@ var gatewaySpec = &field{kind: table, required: []string{"version", "user", "vm"
 	"monitor": {kind: table, def: map[string]any{}, fields: map[string]*field{
 		"updates_url": str(urlFormat, nil),
 	}},
-	"host_shell": {kind: table, required: []string{"user", "ssh_host_key"}, fields: map[string]*field{
-		"user":         str(nameFormat, nil),
-		"address":      str(listenFormat, "127.0.0.1:22"),
-		"ssh_host_key": str(nonEmptyFormat, nil),
-	}},
-}}
-
-// secretsSpec describes /etc/devbox/secrets.toml.
-var secretsSpec = &field{kind: table, required: []string{"version", "wake_password_hash", "cookie_secret"}, fields: map[string]*field{
-	"version":            {kind: integer},
-	"wake_password_hash": str(phcFormat, nil),
-	"cookie_secret":      str(nonEmptyFormat, nil),
-}}
-
-// ntfySpec describes /etc/devbox/ntfy.toml, and the copy in the VM.
-var ntfySpec = &field{kind: table, required: []string{"version", "topic"}, fields: map[string]*field{
-	"version": {kind: integer},
-	"url":     str(urlFormat, "https://ntfy.sh"),
-	"topic":   str(topicFormat, nil),
-	"token":   str(nonEmptyFormat, nil),
 }}

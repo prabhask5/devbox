@@ -2,10 +2,9 @@ package gateway
 
 import "slices"
 
-// The JSON the gateway serves (fields in the order of their JSON names, which is the order
-// they are written in, as v1 wrote them): /__devbox/status (and its event stream) for the boot screen,
-// and /__devbox/health for monitors. The boot screen's types (web/gateway-ui/src/status.ts)
-// are written to match; the boot fixtures in tests/fixtures/boot hold both to the same shape.
+// The JSON the gateway serves of itself (fields in the order of their JSON names, which is the
+// order they are written in): /__devbox/status for the devbox command on this host, and
+// /__devbox/health for monitors. What DevRex's pages get is internal/devapi's.
 
 // Versions of what the gateway serves.
 const (
@@ -136,7 +135,7 @@ func (s *SyncState) snapshot() *SyncState {
 
 // Wake is one wake, in progress or finished.
 type Wake struct {
-	Cause       string       `json:"cause,omitempty"` // what began it, for people: "Rex (iPhone) reconnected", "the editor (code.example.com)"
+	Cause       string       `json:"cause,omitempty"` // what began it, for people: "an SSH login (laptop)", "You, on Mac"
 	Current     *WakePhaseID `json:"current,omitempty"`
 	Done        bool         `json:"done"`
 	Error       *string      `json:"error,omitempty"`
@@ -211,26 +210,24 @@ type Typical struct {
 
 // Status is /__devbox/status.
 type Status struct {
-	Authed     *bool           `json:"authed,omitempty"` // only on /__devbox/status
-	Configured bool            `json:"configured"`
-	Idle       *Idle           `json:"idle,omitempty"`
-	LastStop   *LastStop       `json:"lastStop,omitempty"`
-	Phase      Phase           `json:"phase"`
-	Pool       *Pool           `json:"pool,omitempty"` // the storage pool under the VM, once Incus has been asked
-	ServerNow  int             `json:"serverNow"`
-	Writes     *SleepWrites    `json:"sleepWrites,omitempty"` // what the sleeps since midnight wrote to the server's disk
-	SleepAsked *SleepAnswer    `json:"sleepAsked,omitempty"`  // what became of the last sleep `devbox sleep` asked for
-	Sleeping   *SleepProgress  `json:"sleeping,omitempty"`    // the sleep under way, while one is
-	Lifecycle  string          `json:"lifecycle,omitempty"`   // the state of ARCHITECTURE.md § Sleep and wake's table: awake, counting down, warning, …
-	Warning    *Warning        `json:"warning,omitempty"`     // the idle sleep's warning, while it is said
-	KeptAwake  *KeptAwake      `json:"keptAwake,omitempty"`   // the last warning or sleep before its save that activity ended
-	SSH        *SSHStats       `json:"ssh,omitempty"`
-	State      string          `json:"state,omitempty"`     // asleep, stopped, waking or awake: the same word everywhere
-	HostShell  *HostShellStats `json:"hostShell,omitempty"` // only while the host shell is on
-	Typical    Typical         `json:"typical"`
-	V          int             `json:"v"`
-	Version    string          `json:"version"`
-	VM         VMState         `json:"vm"`
+	Configured bool           `json:"configured"`
+	Idle       *Idle          `json:"idle,omitempty"`
+	LastStop   *LastStop      `json:"lastStop,omitempty"`
+	Phase      Phase          `json:"phase"`
+	Pool       *Pool          `json:"pool,omitempty"` // the storage pool under the VM, once Incus has been asked
+	ServerNow  int            `json:"serverNow"`
+	Writes     *SleepWrites   `json:"sleepWrites,omitempty"` // what the sleeps since midnight wrote to the server's disk
+	SleepAsked *SleepAnswer   `json:"sleepAsked,omitempty"`  // what became of the last sleep `devbox sleep` asked for
+	Sleeping   *SleepProgress `json:"sleeping,omitempty"`    // the sleep under way, while one is
+	Lifecycle  string         `json:"lifecycle,omitempty"`   // the state of ARCHITECTURE.md § Sleep and wake's table: awake, counting down, warning, …
+	Warning    *Warning       `json:"warning,omitempty"`     // the idle sleep's warning, while it is said
+	KeptAwake  *KeptAwake     `json:"keptAwake,omitempty"`   // the last warning or sleep before its save that activity ended
+	SSH        *SSHStats      `json:"ssh,omitempty"`
+	State      string         `json:"state,omitempty"` // asleep, stopped, waking or awake: the same word everywhere
+	Typical    Typical        `json:"typical"`
+	V          int            `json:"v"`
+	Version    string         `json:"version"`
+	VM         VMState        `json:"vm"`
 	// The VM's own disk as it last said, kept while it sleeps; absent before it first did.
 	VMDisk *VMDiskSeen `json:"vmDisk,omitempty"`
 	Wake   *Wake       `json:"wake,omitempty"`
@@ -276,11 +273,6 @@ type SSHStats struct {
 	// Unsigned: each key a device offered and never signed with, the last time, newest first;
 	// absent when none has since the gateway started.
 	Unsigned []Unsigned `json:"unsigned,omitempty"`
-}
-
-// HostShellStats is the host's shell, while it is on: how many sessions of it are open.
-type HostShellStats struct {
-	Open int `json:"open"`
 }
 
 // Health is /__devbox/health: "ok", or "problem" with one stable sentence per problem.

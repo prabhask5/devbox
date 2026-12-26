@@ -1,6 +1,7 @@
 package sys
 
 import (
+	"bytes"
 	"io/fs"
 	"slices"
 	"strings"
@@ -56,6 +57,27 @@ func (m *MemFS) ReadFile(name string) ([]byte, error) {
 	}
 	return append([]byte(nil), f.data...), nil
 }
+
+// Open implements [FS].
+func (m *MemFS) Open(name string) (fs.File, error) {
+	info, err := m.Stat(name)
+	if err != nil {
+		return nil, err
+	}
+	data, err := m.ReadFile(name)
+	if err != nil {
+		return nil, err
+	}
+	return &memOpen{bytes.NewReader(data), info}, nil
+}
+
+type memOpen struct {
+	*bytes.Reader
+	info fs.FileInfo
+}
+
+func (m *memOpen) Stat() (fs.FileInfo, error) { return m.info, nil }
+func (m *memOpen) Close() error               { return nil }
 
 // WriteFile implements [FS].
 func (m *MemFS) WriteFile(name string, data []byte, perm fs.FileMode) error {

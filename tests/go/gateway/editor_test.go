@@ -9,20 +9,18 @@ import (
 	"strings"
 	"testing"
 	"time"
-
-	"github.com/prabhask5/devbox/internal/gateway"
 )
 
-// The wake password is the editor's one lock: without the cookie it opens nothing, whatever the
-// browser says of code-server's own session, and an awake devbox asks for it as a sleeping one does.
-func TestWithoutTheWakePasswordTheEditorIsClosed(t *testing.T) {
+// Signing in to DevRex is the editor's one lock: without its cookie nothing opens, whatever the
+// browser says of code-server's own session, and an awake devbox asks as a sleeping one does.
+func TestSignedOutTheEditorIsClosed(t *testing.T) {
 	h := start(t, withFakeClock(), withConfig("[sleep]\nidle = \"15m\"\nmin_up = \"5m\"\nactivity_bytes_per_min = 4096"))
 	h.awake()
 	h.advance(5 * time.Minute)
-	for _, session := range []string{"other=1", "code-server-session=" + codeSession("FAKE-editor-password"), "devbox_wake=" + "1.FAKE", signedCookie(t, h.now().Add(-time.Hour))} {
+	for _, session := range []string{"other=1", "code-server-session=" + codeSession("FAKE-editor-password"), "devbox_in=FAKE", "devbox_wake=1.FAKE"} {
 		resp := h.get(codeHost, "/workbench", page, cookie(session))
-		if boot := resp.boot(t); resp.code != 200 || boot["needsAuth"] != true || boot["awake"] != true || resp.header.Get("Cache-Control") != "no-store" {
-			t.Errorf("a page with %s: HTTP %d %v", session, resp.code, boot)
+		if !resp.boots() || resp.header.Get("Cache-Control") != "no-store" {
+			t.Errorf("a page with %s: HTTP %d %.200s", session, resp.code, resp.body)
 		}
 		if resp := h.do("POST", codeHost, "/upload", strings.Repeat("x", 30000), cookie(session)); resp.code != http.StatusUnauthorized {
 			t.Errorf("an upload with %s: HTTP %d", session, resp.code)
@@ -80,7 +78,7 @@ func TestTheEditorsStaticFilesNeedNoSignIn(t *testing.T) {
 	}
 }
 
-// Signed in to the gateway, the user never meets code-server's login: the gateway logs in with
+// Signed in, the user never meets code-server's login: the gateway logs in with
 // the password code-server has in the VM, once, and keeps the session from the browser.
 func TestTheGatewayLogsInToCodeServerForItsUser(t *testing.T) {
 	h := start(t)
@@ -160,8 +158,8 @@ func TestTheLoginOfAnAppBehindTheEditorIsItsOwn(t *testing.T) {
 	}
 }
 
-// When the gateway cannot log in, code-server's own login is the way in, for whoever gave the
-// wake password; and the gateway tries again by itself.
+// When the gateway cannot log in, code-server's own login is the way in, for whoever is
+// signed in; and the gateway tries again by itself.
 func TestCodeServersLoginIsTheWayInWhenTheGatewayCannotLogIn(t *testing.T) {
 	h := start(t, withFakeClock())
 	h.program("sed", func([]string) (string, uint32) { return "", 2 })
@@ -200,33 +198,18 @@ func TestAPasswordCodeServerRefusesIsNotTriedByEveryRequest(t *testing.T) {
 	}
 }
 
-// The editor's "Sign out" signs out of the gateway: the next page asks for the wake password.
-func TestSigningOutOfTheEditorSignsOutOfTheGateway(t *testing.T) {
+// The editor's "Sign out" signs out of DevRex: the next page asks to sign in.
+func TestSigningOutOfTheEditorSignsOutOfDevRex(t *testing.T) {
 	h := start(t)
 	h.awake()
 	resp := h.get(codeHost, "/logout?base=.&href=x", page, h.in)
-	if resp.code != http.StatusFound || resp.header.Get("Location") != "/" || !strings.Contains(resp.header.Get("Set-Cookie"), "devbox_wake=; Path=/; Max-Age=0") {
+	if resp.code != http.StatusFound || resp.header.Get("Location") != "/" || !strings.Contains(resp.header.Get("Set-Cookie"), "devbox_in=; Path=/; Max-Age=0") {
 		t.Errorf("sign out: HTTP %d %v", resp.code, resp.header)
 	}
 	if got := h.vm.seen("GET code /logout"); got != 0 {
 		t.Error("code-server saw the sign out, which would end the gateway's session")
 	}
-}
-
-// Signed in while the devbox is awake, the browser goes on to the page it asked for, and that
-// is no wake.
-func TestSigningInToAnAwakeDevboxOpensTheEditor(t *testing.T) {
-	h := start(t)
-	h.awake()
-	resp := h.do("POST", codeHost, "/__devbox/login", "password="+wakePass+"&next=/workbench", header("Content-Type", "application/x-www-form-urlencoded"))
-	if resp.code != http.StatusSeeOther || resp.header.Get("Location") != "/workbench" {
-		t.Fatalf("sign in: HTTP %d %v %s", resp.code, resp.header, resp.body)
-	}
-	in := cookieFrom(t, resp, "devbox_wake")
-	if resp := h.get(codeHost, "/workbench", page, cookie(in)); resp.code != 200 || !strings.Contains(resp.body, "workbench") {
-		t.Errorf("after signing in: HTTP %d %s", resp.code, resp.body)
-	}
-	if status := h.status(); status.Wake != nil || status.Phase != gateway.PhaseIdle {
-		t.Errorf("signing in began a wake: %+v", status.Wake)
+	if resp := h.get(codeHost, "/", page, h.in); !resp.boots() {
+		t.Errorf("still signed in: %d %.200s", resp.code, resp.body)
 	}
 }
