@@ -91,7 +91,7 @@ export const CATALOG = [
     kind: "Loading",
     title: "Loads",
     note: "The page's own shape appears first, with a mint light sweeping it and a charge line along the top. When the data lands, each part condenses out of a blur in turn, the reactor ring fills slice by slice, and the numbers count up.",
-    timing: ["sweep 1.6 s", "arrive 700 ms, 60 ms apart", "ring slices 130 ms apart"],
+    timing: ["light 1.6 s", "arrive 700 ms, 60 ms apart", "ring slices 130 ms apart"],
   },
   {
     id: "dash-needs",
@@ -468,7 +468,7 @@ export const CATALOG = [
     kind: "Loading",
     title: "A doc loads",
     note: "A long doc shows its own shape while it is read from devbox: a title, a drawing, some steps.",
-    timing: ["sweep 1.6 s", "arrive 700 ms"],
+    timing: ["light 1.6 s", "arrive 700 ms"],
   },
   {
     id: "art-blank",
@@ -596,7 +596,7 @@ export const CATALOG = [
     kind: "Loading",
     title: "One loads",
     note: "Its title, how it stands, three tabs and a page of words, as shapes.",
-    timing: ["sweep 1.6 s"],
+    timing: ["light 1.6 s"],
     only: "phone",
   },
   {
@@ -668,7 +668,7 @@ export const CATALOG = [
     kind: "State",
     title: "One part cannot be read",
     note: "Each tab loads by itself, in its own shape. If GitHub doesn't give one of them, only that tab says so, and Try again reads it once more.",
-    timing: ["sweep 1.6 s", "condense 700 ms"],
+    timing: ["light 1.6 s", "condense 700 ms"],
     only: "phone",
   },
   {
@@ -767,7 +767,7 @@ export const CATALOG = [
     kind: "Loading",
     title: "One loads",
     note: "Its jobs grow as shapes first, then draw themselves over the run's time.",
-    timing: ["sweep 1.6 s", "bars 800 ms, 70 ms apart"],
+    timing: ["light 1.6 s", "bars 800 ms, 70 ms apart"],
     only: "phone",
   },
   {
@@ -803,7 +803,7 @@ export const CATALOG = [
     kind: "Transition",
     title: "Open a suite, read its log",
     note: "A suite opens on its tests. The log is read from GitHub when you ask, which can take it a few seconds.",
-    timing: ["open 460 ms", "sweep 1.4 s"],
+    timing: ["open 460 ms", "light 1.4 s"],
     only: "phone",
   },
   {

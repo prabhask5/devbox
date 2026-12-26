@@ -65,8 +65,8 @@ func lastLines(s string, n int) string {
 	return strings.TrimSpace(strings.Join(lines[max(0, len(lines)-n):], "\n"))
 }
 
-func (d *Daemon) run(ctx context.Context, dir string, args ...string) (string, error) {
-	return d.o.Run.Run(ctx, Command{Dir: dir, Args: args})
+func (d *Daemon) run(ctx context.Context, args ...string) (string, error) {
+	return d.o.Run.Run(ctx, Command{Args: args})
 }
 
 func (d *Daemon) git(ctx context.Context, dir string, args ...string) (string, error) {

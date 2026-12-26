@@ -203,7 +203,7 @@ func lineCount(path string) int {
 	if err != nil || info.Size() > 1<<20 {
 		return 0
 	}
-	data, err := os.ReadFile(path) //nolint:gosec // a file of the session's
+	data, err := os.ReadFile(path)
 	if err != nil || strings.ContainsRune(string(data[:min(len(data), 8000)]), 0) {
 		return 0
 	}
@@ -237,7 +237,7 @@ func (d *Daemon) changes(w http.ResponseWriter, r *http.Request) error {
 		one := devapi.FileDiff{Path: f.Path, Added: f.Added, Removed: f.Removed}
 		text, _ := d.git(r.Context(), k.Dir, "diff", "--no-color", "--no-ext-diff", "--no-renames", since, "--", f.Path)
 		if text == "" && f.Fresh {
-			data, _ := os.ReadFile(filepath.Join(k.Dir, f.Path)) //nolint:gosec // a file of the session's, as git names it
+			data, _ := os.ReadFile(filepath.Join(k.Dir, f.Path))
 			if len(data) < 1<<18 {
 				one.Lines = lines("+", string(data))
 			}
@@ -337,7 +337,7 @@ func (d *Daemon) uploadedFile(w http.ResponseWriter, r *http.Request) error {
 
 // serveFile gives a file that never changes, as nothing a browser would run.
 func serveFile(w http.ResponseWriter, r *http.Request, path, what string) error {
-	f, err := os.Open(path) //nolint:gosec // the caller checked its name
+	f, err := os.Open(path)
 	if err != nil {
 		return gone(what)
 	}
@@ -418,7 +418,7 @@ func (d *Daemon) commands(k kept) []devapi.Command {
 }
 
 func front(file string) (name, about string) {
-	data, err := os.ReadFile(file) //nolint:gosec // a skill of the user's
+	data, err := os.ReadFile(file)
 	if err != nil {
 		return "", ""
 	}
@@ -573,7 +573,7 @@ func (d *Daemon) historyFind(w http.ResponseWriter, r *http.Request, q string) e
 		query += ` AND text LIKE ? ESCAPE '\'`
 		args = append(args, "%"+strings.NewReplacer(`\`, `\\`, "%", `\%`, "_", `\_`).Replace(word)+"%")
 	}
-	rows, err := d.db.QueryContext(r.Context(), query+` LIMIT 500`, args...) //nolint:gosec // only placeholders are added
+	rows, err := d.db.QueryContext(r.Context(), query+` LIMIT 500`, args...)
 	if err != nil {
 		return err
 	}

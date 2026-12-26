@@ -118,7 +118,7 @@ func (d *Daemon) connections(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	out := []shown{{ID: "github", Name: "GitHub", State: "in", BuiltIn: "Built in, with your token"}}
-	if _, err := d.run(r.Context(), "", "gh", "auth", "status"); err != nil {
+	if _, err := d.run(r.Context(), "gh", "auth", "status"); err != nil {
 		out[0].State = "out"
 	}
 	d.conns.mu.Lock()
@@ -221,7 +221,7 @@ func mcpPost(ctx context.Context, address, key, session string, data []byte) (*h
 	if session != "" {
 		req.Header.Set("Mcp-Session-Id", session)
 	}
-	return (&http.Client{}).Do(req) //nolint:gosec // the server the user connected
+	return (&http.Client{}).Do(req)
 }
 
 type authServer struct {

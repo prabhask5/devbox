@@ -136,7 +136,7 @@ func moveScript(from, to string) error {
 	if from == to || from == "" {
 		return nil
 	}
-	data, err := os.ReadFile(from) //nolint:gosec // the transcript it wrote
+	data, err := os.ReadFile(from)
 	if err != nil {
 		return errors.New("its transcript is not there any more")
 	}
@@ -155,7 +155,7 @@ func trustClaude(home string, dirs []string) error {
 	defer trusting.Unlock()
 	path := filepath.Join(home, ".claude.json")
 	all := map[string]json.RawMessage{}
-	data, err := os.ReadFile(path) //nolint:gosec // Claude Code's own
+	data, err := os.ReadFile(path)
 	if err == nil {
 		if err := json.Unmarshal(data, &all); err != nil {
 			return err
@@ -858,7 +858,7 @@ func (c *claude) subagent(_ context.Context, id string) ([]devapi.Item, error) {
 	if own == "" || filepath.Base(own) != own {
 		return []devapi.Item{}, nil
 	}
-	data, err := os.ReadFile(filepath.Join(dir, "subagents", "agent-"+own+".jsonl")) //nolint:gosec // its own transcript
+	data, err := os.ReadFile(filepath.Join(dir, "subagents", "agent-"+own+".jsonl"))
 	if err != nil {
 		return []devapi.Item{}, nil //nolint:nilerr // it has said nothing yet
 	}

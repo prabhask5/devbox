@@ -720,9 +720,7 @@ func (s *session) loses(ctx context.Context) devapi.Closing {
 			_, _ = fmt.Sscan(text, &out.Commits)
 		}
 	}
-	for _, p := range s.d.beside(k) {
-		out.Started = append(out.Started, p)
-	}
+	out.Started = append(out.Started, s.d.beside(k)...)
 	return out
 }
 
@@ -813,7 +811,7 @@ func (d *Daemon) removeAll(ctx context.Context, id string) error {
 	if err := os.RemoveAll(d.dir(id)); err == nil {
 		return nil
 	}
-	_, err := d.run(ctx, "", "sudo", "-n", root, "session-remove", id)
+	_, err := d.run(ctx, "sudo", "-n", root, "session-remove", id)
 	return err
 }
 

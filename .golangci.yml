@@ -27,6 +27,11 @@ linters:
       # unread body cannot make a test pass wrongly.
       - path: ^tests/
         linters: [gosec, noctx, errcheck, bodyclose, unparam]
+      # devrexd is the user, in the user's own devbox: the files it opens are theirs, the addresses it
+      # asks are its own socket and the agents', and the secrets it writes are in files only they read.
+      - path: ^internal/devrexd/
+        linters: [gosec]
+        text: "G(117|304|703|704):"
 formatters:
   enable:
     - gofmt

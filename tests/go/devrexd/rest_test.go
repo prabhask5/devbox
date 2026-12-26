@@ -78,7 +78,9 @@ func (l *line) types(text string) {
 func TestAPlainTerminal(t *testing.T) {
 	h := start(t)
 	id := h.begin(devapi.Start{Agent: devapi.Plain})
-	h.until("its terminal", 10e9, func() bool { return h.call(http.MethodGet, "sessions/"+id, nil, nil) == nil && h.session(id).Note == "bash" })
+	h.until("its terminal", 10e9, func() bool {
+		return h.call(http.MethodGet, "sessions/"+id, nil, nil) == nil && h.session(id).Note == "bash"
+	})
 	l := h.terminal(id, "cols=100&rows=30")
 	l.types("stty size; echo it''works\r")
 	h.until("its output", 10e9, func() bool { return strings.Contains(l.text(), "itworks") && strings.Contains(l.text(), "30 100") })
@@ -466,7 +468,9 @@ func TestDocsAreKeptOnGitHub(t *testing.T) {
 	h := start(t)
 	far := filepath.Join(h.home, "github", "docs.git")
 	command(t, h.home, "git", "init", "-q", "--bare", "-b", "main", far)
-	h.until("its repository", 10e9, func() bool { return exec.Command("git", "-C", filepath.Join(h.home, "artifacts"), "rev-parse", "--git-dir").Run() == nil })
+	h.until("its repository", 10e9, func() bool {
+		return exec.Command("git", "-C", filepath.Join(h.home, "artifacts"), "rev-parse", "--git-dir").Run() == nil
+	})
 	command(t, filepath.Join(h.home, "artifacts"), "git", "remote", "add", "origin", far)
 	h.makeDoc("Kept", "# Kept\n\nWords.\n")
 	h.until("GitHub to have it", 20e9, func() bool {
@@ -479,7 +483,10 @@ func TestDocsAreKeptOnGitHub(t *testing.T) {
 			Waiting int
 		} `json:"docsRepo"`
 	}
-	h.until("nothing to wait", 10e9, func() bool { h.must(http.MethodGet, "repos", nil, &repos); return repos.Docs != nil && repos.Docs.Waiting == 0 })
+	h.until("nothing to wait", 10e9, func() bool {
+		h.must(http.MethodGet, "repos", nil, &repos)
+		return repos.Docs != nil && repos.Docs.Waiting == 0
+	})
 	// GitHub is not there for a while.
 	if err := os.Rename(far, far+".away"); err != nil {
 		t.Fatal(err)
@@ -495,7 +502,9 @@ func TestDocsAreKeptOnGitHub(t *testing.T) {
 	}
 	h.close()
 	other := start(t)
-	other.until("its repository", 10e9, func() bool { return exec.Command("git", "-C", filepath.Join(other.home, "artifacts"), "rev-parse", "--git-dir").Run() == nil })
+	other.until("its repository", 10e9, func() bool {
+		return exec.Command("git", "-C", filepath.Join(other.home, "artifacts"), "rev-parse", "--git-dir").Run() == nil
+	})
 	other.close()
 	command(t, filepath.Join(other.home, "artifacts"), "git", "remote", "add", "origin", far)
 	command(t, filepath.Join(other.home, "artifacts"), "git", "fetch", "-q", "origin")

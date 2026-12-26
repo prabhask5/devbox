@@ -103,13 +103,13 @@ func serve(version string) int {
 }
 
 // asks calls devrexd from a session and gives its answer, or what it refused with.
-func asks(method, path string, v, into any) error {
+func asks(path string, v, into any) error {
 	runtime := cmp.Or(os.Getenv("XDG_RUNTIME_DIR"), fmt.Sprintf("/run/user/%d", os.Getuid()))
 	data, err := json.Marshal(v)
 	if err != nil {
 		return err
 	}
-	req, err := http.NewRequest(method, "http://devrexd"+path, bytes.NewReader(data)) //nolint:noctx // a question waits for as long as its user takes
+	req, err := http.NewRequest(http.MethodPost, "http://devrexd"+path, bytes.NewReader(data)) //nolint:noctx // a question waits for as long as its user takes
 	if err != nil {
 		return err
 	}
@@ -238,7 +238,7 @@ func docCLI(args []string) int {
 	var got struct {
 		Text string `json:"text"`
 	}
-	if err := asks(http.MethodPost, "/doc/"+do, a, &got); err != nil {
+	if err := asks("/doc/"+do, a, &got); err != nil {
 		return complain(err)
 	}
 	fmt.Print(got.Text)
@@ -302,7 +302,7 @@ func askCLI(args []string) int {
 	var got struct {
 		Answers [][]string `json:"answers"`
 	}
-	if err := asks(http.MethodPost, "/sessions/"+id+"/ask", map[string]any{"questions": qs}, &got); err != nil {
+	if err := asks("/sessions/"+id+"/ask", map[string]any{"questions": qs}, &got); err != nil {
 		return complain(err)
 	}
 	for _, a := range got.Answers {
@@ -331,7 +331,7 @@ func showCLI(args []string) int {
 	var got struct {
 		Text string `json:"text"`
 	}
-	if err := asks(http.MethodPost, "/sessions/"+id+"/shots", map[string]any{"shots": shots}, &got); err != nil {
+	if err := asks("/sessions/"+id+"/shots", map[string]any{"shots": shots}, &got); err != nil {
 		return complain(err)
 	}
 	fmt.Print(got.Text)
@@ -389,7 +389,7 @@ func scheduleCLI(args []string) int {
 	var got struct {
 		Text string `json:"text"`
 	}
-	if err := asks(http.MethodPost, "/schedule/"+args[0], v, &got); err != nil {
+	if err := asks("/schedule/"+args[0], v, &got); err != nil {
 		return complain(err)
 	}
 	fmt.Print(got.Text)

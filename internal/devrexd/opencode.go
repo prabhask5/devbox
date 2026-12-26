@@ -782,7 +782,7 @@ func (c *openCode) send(ctx context.Context, m message) error {
 		if name == "compact" {
 			return c.s.paste(ctx, "/compact")
 		}
-		go func() { //nolint:gosec // it answers only when the command's whole turn is over, which its events say
+		go func() {
 			_ = c.call(c.s.d.ctx, http.MethodPost, "/session/"+thread+"/command", map[string]string{"command": name, "arguments": args}, nil) //nolint:contextcheck // as above
 		}()
 		return nil

@@ -140,13 +140,13 @@ func (s *docs) look() (changed []string) {
 		if m != nil && m.stamp == stamp {
 			continue
 		}
-		data, err := os.ReadFile(file) //nolint:gosec // a doc of the user's
+		data, err := os.ReadFile(file)
 		if err != nil {
 			continue
 		}
 		if m == nil {
 			m = &doc{typed: map[string]time.Time{}, mine: map[string]bool{}}
-			if side, err := os.ReadFile(filepath.Join(s.d.o.Artifacts, "."+id+".json")); err == nil { //nolint:gosec // devrexd's own
+			if side, err := os.ReadFile(filepath.Join(s.d.o.Artifacts, "."+id+".json")); err == nil {
 				_ = json.Unmarshal(side, &m.docMeta)
 			}
 			m.ID = id
@@ -1024,7 +1024,7 @@ var imageName = regexp.MustCompile(`^[0-9a-f]{12}\.(png|jpe?g|gif|webp|svg|avif)
 
 func (s *docs) image(file string) (string, error) {
 	ext := strings.ToLower(filepath.Ext(file))
-	data, err := os.ReadFile(file) //nolint:gosec // the user's own file, as its command names it
+	data, err := os.ReadFile(file)
 	if err != nil {
 		return "", wrong("That file cannot be read.")
 	}
@@ -1066,6 +1066,7 @@ func (s *docs) keep(ctx context.Context) {
 			push.Reset(min(pushAfter, 50*s.d.o.Quick))
 		case <-push.C:
 			push.Reset(cmp.Or(s.push(ctx), 10*time.Minute))
+			s.d.wrote()
 		case <-look.C:
 			s.mu.Lock()
 			for _, id := range s.look() {
@@ -1120,14 +1121,14 @@ func (s *docs) connect(ctx context.Context) bool {
 		s.named(url)
 		return true
 	}
-	login, err := s.d.run(ctx, "", "gh", "api", "user", "--jq", ".login")
+	login, err := s.d.run(ctx, "gh", "api", "user", "--jq", ".login")
 	if err != nil {
 		s.failed(err)
 		return false
 	}
 	name := strings.TrimSpace(login) + "/devbox-docs"
-	if _, err := s.d.run(ctx, "", "gh", "repo", "view", name, "--json", "name"); err != nil {
-		if _, err := s.d.run(ctx, "", "gh", "repo", "create", name, "--private", "--description", "The docs of my devbox, kept by DevRex"); err != nil {
+	if _, err := s.d.run(ctx, "gh", "repo", "view", name, "--json", "name"); err != nil {
+		if _, err := s.d.run(ctx, "gh", "repo", "create", name, "--private", "--description", "The docs of my devbox, kept by DevRex"); err != nil {
 			s.failed(err)
 			return false
 		}
@@ -1265,11 +1266,11 @@ func (s *docs) reached(n int) {
 }
 
 // ill says why the docs are not backed up, once that has been so for an hour.
-func (s *docs) ill() string {
+func (s *docs) ill() []string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.problem != "" && s.d.o.Now().Sub(s.since) > time.Hour {
-		return "docs are not backed up: " + s.problem
+		return []string{"docs are not backed up: " + s.problem}
 	}
-	return ""
+	return []string{}
 }

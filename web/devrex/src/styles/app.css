@@ -2561,10 +2561,10 @@
     transparent 70%
   );
   transform: translateX(-100%);
-  animation: sweep 1.6s var(--e) infinite;
+  animation: light 1.6s var(--e) infinite;
   animation-delay: calc(var(--i, 0) * 120ms);
 }
-@keyframes sweep {
+@keyframes light {
   to {
     transform: translateX(100%);
   }
@@ -4898,7 +4898,7 @@ ins .w {
   position: absolute;
   inset: 0;
   background: linear-gradient(90deg, transparent, rgba(143, 232, 207, 0.3), transparent);
-  animation: sweep 1.4s var(--e) infinite;
+  animation: light 1.4s var(--e) infinite;
   transform: translateX(-100%);
 }
 /* conversation */

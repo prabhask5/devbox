@@ -1,6 +1,7 @@
 package devrexd
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -10,6 +11,7 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -46,7 +48,7 @@ func Session(args []string) int {
 		return usage()
 	}
 	dir := args[0]
-	data, err := os.ReadFile(filepath.Join(dir, planFile)) //nolint:gosec // the session's own
+	data, err := os.ReadFile(filepath.Join(dir, planFile))
 	if err != nil {
 		return complain(err)
 	}
@@ -66,7 +68,7 @@ func Session(args []string) int {
 	if err != nil {
 		return complain(err)
 	}
-	argv := append(p.Enter, self, "session", dir, "in")
+	argv := slices.Concat(p.Enter, []string{self, "session", dir, "in"})
 	path, err := exec.LookPath(argv[0])
 	if err != nil {
 		return complain(err)
@@ -89,7 +91,7 @@ func complain(err error) int {
 
 func inside(dir string, p plan, shell bool) int {
 	var environ []string
-	if data, err := os.ReadFile(filepath.Join(dir, envFile)); err == nil { //nolint:gosec // the session's own
+	if data, err := os.ReadFile(filepath.Join(dir, envFile)); err == nil {
 		_ = json.Unmarshal(data, &environ)
 	}
 	for _, line := range environ {
@@ -130,7 +132,7 @@ func together(dir string, p plan, path string) int {
 	}
 	up := func() bool {
 		if p.Port > 0 {
-			c, err := net.DialTimeout("tcp", fmt.Sprintf("127.0.0.1:%d", p.Port), time.Second)
+			c, err := (&net.Dialer{Timeout: time.Second}).DialContext(context.Background(), "tcp", fmt.Sprintf("127.0.0.1:%d", p.Port))
 			if err == nil {
 				_ = c.Close()
 			}
@@ -158,7 +160,7 @@ func together(dir string, p plan, path string) int {
 		}
 		select {
 		case <-ended:
-			data, _ := os.ReadFile(said) //nolint:gosec // the session's own
+			data, _ := os.ReadFile(said)
 			fmt.Fprintln(os.Stderr, lastLines(string(data), 10))
 			return 1
 		case <-time.After(50 * time.Millisecond):
@@ -168,7 +170,7 @@ func together(dir string, p plan, path string) int {
 		}
 	}
 	if p.Thread != "" {
-		resp, err := client(os.Getenv("DEVREXD_SOCKET"), time.Minute).Get("http://devrexd/sessions/" + os.Getenv("DEVREX_SESSION") + "/thread")
+		resp, err := client(os.Getenv("DEVREXD_SOCKET"), time.Minute).Get("http://devrexd/sessions/" + os.Getenv("DEVREX_SESSION") + "/thread") //nolint:noctx // the client has its time
 		if err != nil {
 			return complain(err)
 		}
@@ -208,7 +210,7 @@ func Hook() int {
 	if err != nil {
 		return 0
 	}
-	resp, err := client(socket, 3*time.Second).Post("http://devrexd/sessions/"+id+"/hook", "application/json", strings.NewReader(string(data)))
+	resp, err := client(socket, 3*time.Second).Post("http://devrexd/sessions/"+id+"/hook", "application/json", strings.NewReader(string(data))) //nolint:noctx // the client has its time
 	if err == nil {
 		_ = resp.Body.Close()
 	}
@@ -217,5 +219,7 @@ func Hook() int {
 
 // client talks to devrexd from inside a session: its socket is a file, which every network sees.
 func client(socket string, most time.Duration) *http.Client {
-	return &http.Client{Timeout: most, Transport: &http.Transport{Dial: func(_, _ string) (net.Conn, error) { return net.Dial("unix", socket) }}} //nolint:noctx // the whole call has its time
+	return &http.Client{Timeout: most, Transport: &http.Transport{DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+		return (&net.Dialer{}).DialContext(ctx, "unix", socket)
+	}}}
 }

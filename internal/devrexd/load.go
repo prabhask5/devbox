@@ -153,7 +153,7 @@ func (d *Daemon) askBusy(ctx context.Context) busy {
 	}
 	l.busyAt = d.o.Now()
 	l.mu.Unlock()
-	out, err := d.run(ctx, "", "devbox", "busy", "--json")
+	out, err := d.run(ctx, "devbox", "busy", "--json")
 	var b busy
 	if err == nil {
 		err = json.Unmarshal([]byte(out), &b)
@@ -358,7 +358,7 @@ func (d *Daemon) stopKeeper(w http.ResponseWriter, r *http.Request) error {
 	if r.PathValue("id") == "" {
 		args = []string{"devbox", "awake", "stop", "--leftovers"}
 	}
-	if _, err := d.run(r.Context(), "", args...); err != nil {
+	if _, err := d.run(r.Context(), args...); err != nil {
 		return refused("It did not stop: " + err.Error())
 	}
 	d.stale()
@@ -366,7 +366,7 @@ func (d *Daemon) stopKeeper(w http.ResponseWriter, r *http.Request) error {
 }
 
 func (d *Daemon) keepKeeper(w http.ResponseWriter, r *http.Request) error {
-	if _, err := d.run(r.Context(), "", "devbox", "awake", "keep", r.PathValue("id")); err != nil {
+	if _, err := d.run(r.Context(), "devbox", "awake", "keep", r.PathValue("id")); err != nil {
 		return refused("It was not kept: " + err.Error())
 	}
 	d.stale()

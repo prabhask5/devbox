@@ -336,12 +336,11 @@ func (d *Daemon) ready(w http.ResponseWriter, _ *http.Request) error {
 	return ok(w, answer)
 }
 
-func (d *Daemon) fact(name string, into any) bool {
+func (d *Daemon) fact(name string, into any) {
 	var data string
-	if d.db.QueryRowContext(d.ctx, `SELECT body FROM facts WHERE name = ?`, name).Scan(&data) != nil {
-		return false
+	if d.db.QueryRowContext(d.ctx, `SELECT body FROM facts WHERE name = ?`, name).Scan(&data) == nil {
+		_ = json.Unmarshal([]byte(data), into)
 	}
-	return json.Unmarshal([]byte(data), into) == nil
 }
 
 func (d *Daemon) setFact(name string, v any) error {

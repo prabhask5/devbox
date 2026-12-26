@@ -37,7 +37,6 @@ type codex struct {
 	diff   map[string]bool
 	subs   map[string]string // a subagent's thread, by what the chat calls it
 	models []devapi.Model
-	plan   string
 }
 
 type codexAnswer struct {
@@ -121,7 +120,7 @@ func (c *codex) listen(ctx context.Context) error {
 		defer c.mu.Unlock()
 		c.ws = nil
 		for id, ch := range c.calls {
-			ch <- codexAnswer{err: errors.New("Codex's server went away")}
+			ch <- codexAnswer{err: errors.New("the server of Codex went away")}
 			delete(c.calls, id)
 		}
 	}()
@@ -160,7 +159,7 @@ func (c *codex) read(ctx context.Context, ws *websocket.Conn) error {
 		}
 		switch {
 		case m.Method != "" && len(m.ID) > 0:
-			c.request(ctx, m.ID, m.Method, m.Params)
+			c.request(m.ID, m.Method, m.Params)
 		case m.Method != "":
 			c.said(ctx, m.Method, m.Params)
 		default:
@@ -787,7 +786,7 @@ func (c *codex) child(method, thread string, it codexItem) {
 }
 
 // request is something the server wants of its user.
-func (c *codex) request(ctx context.Context, id json.RawMessage, method string, params json.RawMessage) {
+func (c *codex) request(id json.RawMessage, method string, params json.RawMessage) {
 	if method != "item/tool/requestUserInput" {
 		// Everything else is the terminal's to answer; nothing asks for permission.
 		return

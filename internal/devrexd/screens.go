@@ -213,7 +213,7 @@ func (d *Daemon) shotsChanged(ctx context.Context, s *session, changed int) {
 }
 
 func narrow(file string) bool {
-	f, err := os.Open(file) //nolint:gosec // devrexd's own copy
+	f, err := os.Open(file)
 	if err != nil {
 		return false
 	}
@@ -251,7 +251,7 @@ func differ(a, b string) bool {
 func far(a, b uint32) bool { return max(a, b)-min(a, b) > 12<<8 }
 
 func picture(file string) (image.Image, error) {
-	f, err := os.Open(file) //nolint:gosec // devrexd's own copy
+	f, err := os.Open(file)
 	if err != nil {
 		return nil, err
 	}

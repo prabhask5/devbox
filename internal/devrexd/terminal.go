@@ -536,7 +536,7 @@ func (d *Daemon) wrote() {
 		}
 		words = append(words, w)
 	}
-	data, _ := json.Marshal(map[string]any{"sessions": words})
+	data, _ := json.Marshal(map[string]any{"sessions": words, "problems": d.docs.ill()})
 	path := filepath.Join(d.o.State, "devrexd.json")
 	if err := os.WriteFile(path+".new", data, 0o600); err == nil {
 		_ = os.Rename(path+".new", path)

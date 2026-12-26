@@ -33,6 +33,7 @@ import (
 const sessionLabel = "devbox.session"
 
 type dockers struct {
+	d        *Daemon
 	upstream string
 	dir      string // of the sockets
 	self     string
@@ -56,7 +57,7 @@ type dockerOf struct {
 }
 
 func newDockers(d *Daemon) *dockers {
-	return &dockers{upstream: d.o.Docker, dir: filepath.Join(d.o.Runtime, "devrex"), self: d.o.Self, world: d.o.World, log: d.log, open: map[string]*dockerOf{}}
+	return &dockers{d: d, upstream: d.o.Docker, dir: filepath.Join(d.o.Runtime, "devrex"), self: d.o.Self, world: d.o.World, log: d.log, open: map[string]*dockerOf{}}
 }
 
 func (x *dockers) socket(id string) string { return filepath.Join(x.dir, id[:8]+".sock") }
@@ -466,7 +467,9 @@ func (o *dockerOf) pass(w http.ResponseWriter, r *http.Request, path string, q u
 	}
 	defer resp.Body.Close() //nolint:errcheck // copied below
 	if upgrade && (resp.StatusCode == http.StatusSwitchingProtocols || resp.StatusCode == http.StatusOK && resp.ContentLength < 0) {
-		<-sent
+		if <-sent != nil {
+			return
+		}
 		o.both(w, resp, up, in)
 		return
 	}
@@ -481,7 +484,7 @@ func (o *dockerOf) pass(w http.ResponseWriter, r *http.Request, path string, q u
 		w.WriteHeader(resp.StatusCode)
 		_, _ = w.Write(data)
 		if r.Method == http.MethodPost {
-			go o.look(context.Background())
+			go o.look(o.d.d.ctx)
 		}
 		return
 	}
@@ -501,7 +504,7 @@ func (o *dockerOf) pass(w http.ResponseWriter, r *http.Request, path string, q u
 		}
 	}
 	if r.Method != http.MethodGet {
-		go o.look(context.Background())
+		go o.look(o.d.d.ctx)
 	}
 }
 
@@ -751,7 +754,7 @@ func (r *relayed) serve() {
 			if strings.HasPrefix(to, "/") {
 				network = "unix"
 			}
-			far, err := net.DialTimeout(network, address, 10*time.Second)
+			far, err := (&net.Dialer{Timeout: 10 * time.Second}).DialContext(context.Background(), network, address)
 			if err != nil {
 				_ = c.Close()
 				return

@@ -128,7 +128,7 @@ func start(t *testing.T) *world {
 	return w
 }
 
-// browser is one of the owner's: it keeps cookies by host, and says where its pages are from.
+// browser is one of the user's: it keeps cookies by host, and says where its pages are from.
 type browser struct {
 	w      *world
 	c      *http.Client

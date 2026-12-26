@@ -55,7 +55,7 @@ func (d *Daemon) signedIn(ctx context.Context, kind string) (in bool, plan strin
 	defer done()
 	switch kind {
 	case devapi.Claude:
-		text, _ := d.run(ctx, "", "claude", "auth", "status")
+		text, _ := d.run(ctx, "claude", "auth", "status")
 		var v struct {
 			In   bool   `json:"loggedIn"`
 			Plan string `json:"subscriptionType"`
@@ -66,10 +66,10 @@ func (d *Daemon) signedIn(ctx context.Context, kind string) (in bool, plan strin
 		}
 		return v.In, plan
 	case devapi.Codex:
-		_, err := d.run(ctx, "", "codex", "login", "status")
+		_, err := d.run(ctx, "codex", "login", "status")
 		return err == nil, ""
 	case devapi.OpenCode:
-		data, err := os.ReadFile(filepath.Join(d.o.Home, ".local", "share", "opencode", "auth.json")) //nolint:gosec // opencode's own
+		data, err := os.ReadFile(filepath.Join(d.o.Home, ".local", "share", "opencode", "auth.json"))
 		var v map[string]json.RawMessage
 		return err == nil && json.Unmarshal(data, &v) == nil && len(v) > 0, ""
 	}
@@ -170,7 +170,7 @@ func (d *Daemon) repos(w http.ResponseWriter, _ *http.Request) error {
 }
 
 func (d *Daemon) sync(w http.ResponseWriter, r *http.Request) error {
-	_, err := d.run(r.Context(), "", "devbox", "sync")
+	_, err := d.run(r.Context(), "devbox", "sync")
 	d.say("repo", map[string]string{"id": "~"})
 	if err != nil {
 		return refused("The sync did not finish: " + err.Error())
