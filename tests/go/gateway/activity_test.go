@@ -513,7 +513,8 @@ func TestAnIdleCheckThatFindsTheSameAgainIsCountedAndSaysWhy(t *testing.T) {
 	h.checked(r)
 	var checks []gateway.Decision
 	for _, decision := range h.decisions() {
-		if decision.Kind == gateway.DecisionCheck {
+		// The gateway may have looked once before anything ran.
+		if decision.Kind == gateway.DecisionCheck && !strings.HasPrefix(decision.Text, "nothing ") {
 			checks = append(checks, decision)
 		}
 	}

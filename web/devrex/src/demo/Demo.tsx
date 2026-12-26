@@ -131,6 +131,17 @@ function Stage({ ready }: { ready: (p: Player) => void }): JSX.Element {
         e.dispatchEvent(new PointerEvent("pointerup", { bubbles: true, ...at(e) }));
         e.click();
       },
+      choose: (selector, value) => {
+        const e = find(selector);
+        if (!(e instanceof HTMLSelectElement)) {
+          missed(selector, value);
+          return;
+        }
+        // The list itself is the system's: only what comes of it can be shown.
+        press(e.parentElement ?? e);
+        e.value = value;
+        e.dispatchEvent(new Event("change", { bubbles: true }));
+      },
       drag: async (selector, by, ms) => {
         const e = find(selector);
         if (e === undefined) {

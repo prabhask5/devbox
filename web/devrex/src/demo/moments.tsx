@@ -27,6 +27,8 @@ export interface Stagehand {
   put: (path: string) => void;
   /** Presses something, as a finger or a mouse would. */
   tap: (selector: string, text?: string) => void;
+  /** Takes one of a list's values, where the list is the phone's own. */
+  choose: (selector: string, value: string) => void;
   drag: (selector: string, by: { x: number; y: number }, ms: number) => Promise<void>;
   type: (selector: string, text: string, fast?: number) => Promise<void>;
   /** Scrolls so that something is seen. */
@@ -1583,12 +1585,13 @@ export const PLAYS: Record<Id, Play> = {
   },
 
   // Settings
-  "set-toggle": async ({ put, wait, tap }) => {
+  "set-toggle": async ({ put, wait, tap, choose, phone }) => {
     put("/settings/notifications");
     await wait(1000);
     tap(".sw");
     await wait(1700);
-    tap(".srow:nth-of-type(2) .fl button", "Batched");
+    if (phone) choose('select[aria-label="System"]', "batched");
+    else tap(".srow:nth-of-type(2) .fl button", "Batched");
     await wait(1700);
   },
   "set-open": async ({ put, wait, tap, ui }) => {
