@@ -71,8 +71,11 @@ function Stage({ ready }: { ready: (p: Player) => void }): JSX.Element {
     if (id === undefined) return;
     // Says when a moment is over, for whoever watches them one after another.
     document.documentElement.dataset.demo = "plays";
-    const wait = (ms: number): Promise<void> =>
-      new Promise((yes, no) => {
+    // A press whose button is not there yet, in a browser under load: the moment waits for it.
+    let pressing: Promise<void> = Promise.resolve();
+    const wait = async (ms: number): Promise<void> => {
+      await pressing;
+      await new Promise<void>((yes, no) => {
         setTimeout(() => {
           // What was done before is on the page by the next frame, however fast this plays.
           requestAnimationFrame(() => {
@@ -81,6 +84,7 @@ function Stage({ ready }: { ready: (p: Player) => void }): JSX.Element {
           });
         }, ms / rate.current);
       });
+    };
     const find = (selector: string, text?: string): HTMLElement | undefined =>
       [...document.querySelectorAll<HTMLElement>(selector)].find(
         (e) =>
@@ -110,21 +114,22 @@ function Stage({ ready }: { ready: (p: Player) => void }): JSX.Element {
         ui.current?.go(path, "none");
       },
       tap: (selector, text) => {
-        // A browser under load may be a few frames behind the moment.
-        const look = (left: number): void => {
-          if (run.current !== mine) return;
-          const e = find(selector, text);
-          if (e === undefined) {
-            if (left > 0) setTimeout(look, 50, left - 1);
-            else missed(selector, text);
-            return;
-          }
-          press(e);
-          e.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, ...at(e) }));
-          e.dispatchEvent(new PointerEvent("pointerup", { bubbles: true, ...at(e) }));
-          e.click();
-        };
-        look(10);
+        const e = find(selector, text);
+        if (e === undefined) {
+          pressing = pressing.then(async () => {
+            for (let i = 0; i < 100 && find(selector, text) === undefined; i++) {
+              if (run.current !== mine) return;
+              await new Promise((yes) => setTimeout(yes, 50));
+            }
+            if (find(selector, text) === undefined) missed(selector, text);
+            else hand.tap(selector, text);
+          });
+          return;
+        }
+        press(e);
+        e.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, ...at(e) }));
+        e.dispatchEvent(new PointerEvent("pointerup", { bubbles: true, ...at(e) }));
+        e.click();
       },
       drag: async (selector, by, ms) => {
         const e = find(selector);
