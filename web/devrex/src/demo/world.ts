@@ -535,6 +535,8 @@ export class World implements Backend {
   refuse: string | undefined;
   /** How long GitHub takes to answer. */
   slow = 700;
+  /** How fast the demo plays: what takes time here takes it at that speed too. */
+  rate = 1;
   /** Called with each act, so that a moment can play what comes of it. */
   onAct: ((a: Act) => void) | undefined;
   /** What a page is given instead of what the world has; undefined waits. */
@@ -710,7 +712,7 @@ export class World implements Backend {
       setTimeout(() => {
         if (v === undefined) no(new Error("It is not there"));
         else done(v as T);
-      }, wait);
+      }, wait / this.rate);
     });
   }
 
@@ -850,14 +852,14 @@ export class World implements Backend {
       return new Promise((_done, no) => {
         setTimeout(() => {
           no(new Error(why));
-        }, 500);
+        }, 500 / this.rate);
       });
     }
     const soon = (ms: number, f: () => void): void => {
       const mine = this.waking;
       setTimeout(() => {
         if (this.waking === mine) f();
-      }, ms);
+      }, ms / this.rate);
     };
     switch (a.do) {
       case "answer":
@@ -953,7 +955,7 @@ export class World implements Backend {
         return new Promise((done) => {
           setTimeout(() => {
             done({ id });
-          }, 520);
+          }, 520 / this.rate);
         });
       }
       case "spot":
@@ -1073,7 +1075,7 @@ export class World implements Backend {
           return new Promise((done) => {
             setTimeout(() => {
               done({});
-            }, 1200);
+            }, 1200 / this.rate);
           });
         break;
       case "doc-new": {
@@ -1218,7 +1220,7 @@ export class World implements Backend {
           this.pulls = this.pulls.filter((p) => p.state !== "merged");
           this.tell("pulls?");
           for (const h of [...this.hears]) if (h.path === "pulls") this.answer(h);
-        }, 400);
+        }, 400 / this.rate);
         break;
       case "close":
         this.pull(repo, n, { state: "closed", ended: now() });
@@ -1334,7 +1336,7 @@ export class World implements Backend {
           () => {
             sink.data(l + (i < lines.length - 1 ? "\r\n" : ""));
           },
-          200 + i * 110,
+          (200 + i * 110) / this.rate,
         ),
       ),
     );
