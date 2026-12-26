@@ -1120,6 +1120,9 @@ fn vm_status(
     let rex_answers = system
         .run(&devbox_core::system::Command::new("rex", ["server", "status"]))
         .is_ok_and(|o| o.success());
+    let devrexd = system
+        .run(&devbox_core::system::Command::new("systemctl", ["--user", "is-active", "devrexd"]))
+        .is_ok_and(|o| o.success());
     let results = wake::last_results(system, &state_dir);
     let synced = wake::last_sync_at(system, &state_dir);
     let maintenance: Option<Value> = system
@@ -1175,6 +1178,7 @@ fn vm_status(
                 "devbox": VERSION,
                 "rex": package("rex"),
             },
+            "devrexd": devrexd,
             "rex_server": rex_answers,
         });
         if let Some((total, free)) = devbox_core::sessions::disk(system) {
@@ -1197,6 +1201,12 @@ fn vm_status(
             if rex_answers { "the server answers" } else { "the server does not answer" }
         )
     });
+    let runs = if devrexd {
+        "runs"
+    } else {
+        "does not run; `systemctl --user restart devrexd` starts it, and every session goes on"
+    };
+    let _ = writeln!(text, "  DevRex        {runs}");
     let _ = writeln!(text, "  rex           {rex}");
     let _ = writeln!(text, "  code-server   {}", package("code-server").unwrap_or_else(none));
     if let Some(line) =

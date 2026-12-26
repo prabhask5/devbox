@@ -116,6 +116,12 @@
     },
     {
       "detail": "active",
+      "id": "devrexd",
+      "result": "ok",
+      "title": "DevRex runs in the devbox"
+    },
+    {
+      "detail": "active",
       "id": "context-timer",
       "result": "ok",
       "title": "The developer context is refreshed on a timer"

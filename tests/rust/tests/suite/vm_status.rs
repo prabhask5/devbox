@@ -1,5 +1,4 @@
-//! `devbox status` in the VM, as the Rex app's "Devbox status" action shows it: versions, the
-//! last sync and maintenance, and what keeps the VM awake.
+//! `devbox status` in the VM, versions, whether DevRex runs, the last sync and maintenance, and what keeps the VM awake.
 
 use std::process::ExitCode;
 use std::time::{Duration, UNIX_EPOCH};
@@ -32,6 +31,13 @@ fn vm() -> FakeSystem {
         };
         Some(Output { code: Some(0), stdout: version.as_bytes().to_vec(), ..Output::default() })
     });
+    system.program("systemctl", |c: &Command| {
+        (c.args == ["--user", "is-active", "devrexd"]).then(|| Output {
+            code: Some(0),
+            stdout: b"active\n".to_vec(),
+            ..Output::default()
+        })
+    });
     system.program("rex", |_| Some(Output { code: Some(0), ..Output::default() }));
     system
 }
@@ -49,10 +55,28 @@ fn a_fresh_vm_says_what_it_has_and_that_nothing_ran_yet() {
     assert_eq!(
         out,
         format!(
-            "devbox {}, in the devbox\n  rex           1.0.1 (the server answers)\n  code-server   4.104.1\n  last sync     never\n  maintenance   never\n  activity      nothing keeps it awake: idle for 2m 0s\n",
+            "devbox {}, in the devbox\n  DevRex        runs\n  rex           1.0.1 (the server answers)\n  code-server   4.104.1\n  last sync     never\n  maintenance   never\n  activity      nothing keeps it awake: idle for 2m 0s\n",
             env!("CARGO_PKG_VERSION")
         )
     );
+}
+
+#[test]
+fn a_devrexd_that_stopped_is_said_with_what_starts_it() {
+    let system = vm();
+    system.program("systemctl", |_| {
+        Some(Output { code: Some(3), stdout: b"failed\n".to_vec(), ..Output::default() })
+    });
+    let out = status(&system);
+    assert!(
+        out.contains("\n  DevRex        does not run; `systemctl --user restart devrexd` starts it, and every session goes on\n"),
+        "{out}"
+    );
+    let (mut out, mut err) = (Vec::new(), Vec::new());
+    let code = devbox_cli::run_on(&system, ["devbox", "status", "--json"], &mut out, &mut err);
+    assert_eq!(code, ExitCode::SUCCESS);
+    let said: serde_json::Value = serde_json::from_slice(&out).unwrap();
+    assert_eq!(said["devrexd"], false);
 }
 
 #[test]
