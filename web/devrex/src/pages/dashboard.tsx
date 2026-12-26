@@ -1,12 +1,12 @@
 import type { CSSProperties, JSX } from "preact";
-import { useEffect, useRef } from "preact/hooks";
+import { useEffect, useRef, useState } from "preact/hooks";
 import { inUse } from "../backend.ts";
 import { useNow, usePart, useUi } from "../context.ts";
 import type { ClipName } from "../mech/clips.ts";
 import { Mech } from "../mech/Mech.tsx";
 import { useFlip, usePresence } from "../motion.ts";
 import { few, gib, plural, span, wholeGib } from "../text.ts";
-import type { Load, Session } from "../types.ts";
+import type { Load, Session, Waits } from "../types.ts";
 import { Gauge } from "../ui/gauge.tsx";
 import { Avatar, Dot, ICON } from "../ui/icons.tsx";
 import {
@@ -24,6 +24,7 @@ import {
 import { WhileAsleep } from "../ui/shell.tsx";
 import { Activity, Need, SessionRow, Status } from "./cards.tsx";
 import type { Asking } from "./cards.tsx";
+import { PullTile, usePullActs } from "./pulls.tsx";
 
 const TONE = { cc: "--pch", cx: "--blu", oc: "--lil", tm: "--gray" } as const;
 const asks = (s: Session): s is Asking => s.ask !== undefined;
@@ -66,12 +67,95 @@ export function Dashboard(): JSX.Element {
   useEffect(() => {
     backend.need("sessions");
     backend.need("load");
-  }, []);
+    if (phone) backend.need("waits");
+  }, [phone]);
   const ready = sessions !== undefined && load !== undefined;
   return (
     <Page ready={ready} shape={<Shape phone={phone} />}>
       {ready ? <Full sessions={sessions} load={load} /> : null}
     </Page>
+  );
+}
+
+/** On the phone: what waits on GitHub. */
+function Waiting({ waits }: { waits: Waits[] }): JSX.Element | null {
+  const { go } = useUi();
+  const now = useNow();
+  const act = usePullActs();
+  const shown = usePresence(waits, (w) =>
+    w.k === "ready" ? `${w.pull.repo}${String(w.pull.number)}` : String(w.run.id),
+  );
+  const [busy, set] = useState<number>();
+  if (shown.length === 0) return null;
+  return (
+    <>
+      <Section>On GitHub</Section>
+      <div class="card it">
+        {shown.map(({ item: w, is }) =>
+          w.k === "ready" ? (
+            <div class={`prw mid8 ${is}`} key={`p${w.pull.repo}${String(w.pull.number)}`}>
+              <PullTile p={w.pull} />
+              <button
+                type="button"
+                class="plain"
+                onClick={() => {
+                  go(`/pulls/${w.pull.repo}/${String(w.pull.number)}`, "push");
+                }}
+              >
+                <b>
+                  {w.pull.repo}: {w.pull.title.charAt(0).toLowerCase() + w.pull.title.slice(1)}
+                </b>
+                <small>
+                  {w.pull.repo} #{w.pull.number}, ready to merge
+                </small>
+              </button>
+              <button
+                type="button"
+                class="btn p"
+                disabled={busy === w.pull.number}
+                onClick={() => {
+                  set(w.pull.number);
+                  void act.merge(w.pull).finally(() => {
+                    set(undefined);
+                  });
+                }}
+              >
+                Merge
+              </button>
+            </div>
+          ) : (
+            <div class={`prw mid8 ${is}`} key={`r${String(w.run.id)}`}>
+              <span class="pt t-r">{ICON.cross}</span>
+              <button
+                type="button"
+                class="plain"
+                onClick={() => {
+                  go(`/runs/${w.run.repo}/${String(w.run.id)}`, "push");
+                }}
+              >
+                <b>
+                  {w.run.repo}:{" "}
+                  {w.run.branch === "main" ? "main is red" : w.run.title.toLowerCase()}
+                </b>
+                <small>
+                  {String(w.run.failures ?? 1)} {plural(w.run.failures ?? 1, "failure")},{" "}
+                  {span(now - (w.run.ended ?? w.run.began))} ago
+                </small>
+              </button>
+              <button
+                type="button"
+                class="btn"
+                onClick={() => {
+                  go(`/runs/${w.run.repo}/${String(w.run.id)}`, "push");
+                }}
+              >
+                See it
+              </button>
+            </div>
+          ),
+        )}
+      </div>
+    </>
   );
 }
 
@@ -89,8 +173,10 @@ function Full({ sessions, load }: { sessions: Session[]; load: Load }): JSX.Elem
   const lead = shown.findIndex((x) => x.is !== "gone");
   useFlip(box, shown.map((x) => x.item.id + x.is).join());
   const now = useNow();
-  const n = list.length;
-  if (shown.length === 0) {
+  const asleep = usePart((s) => s.power.state === "asleep" || s.power.state === "stopped");
+  const waits = usePart((s) => s.waits) ?? [];
+  const n = list.length + (phone ? waits.length : 0);
+  if (shown.length === 0 && (!phone || waits.length === 0)) {
     const agents = running.filter((s) => s.agent !== "tm").length;
     return (
       <>
@@ -135,7 +221,8 @@ function Full({ sessions, load }: { sessions: Session[]; load: Load }): JSX.Elem
   if (phone) {
     const all = (
       <>
-        {needs}
+        {shown.length === 0 ? null : needs}
+        {asleep ? null : <Waiting waits={waits} />}
         <Section>Running</Section>
         <div class="card it">
           {running.map((s) => (
@@ -158,7 +245,18 @@ function Full({ sessions, load }: { sessions: Session[]; load: Load }): JSX.Elem
     return (
       <>
         <Head title={title} right={<Gear />} />
-        <WhileAsleep>{all}</WhileAsleep>
+        <WhileAsleep
+          live={
+            waits.length === 0 ? null : (
+              <>
+                <Waiting waits={waits} />
+                <Section>On devbox</Section>
+              </>
+            )
+          }
+        >
+          {all}
+        </WhileAsleep>
       </>
     );
   }

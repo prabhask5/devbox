@@ -1,18 +1,20 @@
 import type { JSX } from "preact";
 import { useEffect, useMemo, useRef, useState } from "preact/hooks";
-import { usePart, useUi } from "../context.ts";
+import { useNow, usePart, useUi } from "../context.ts";
 import { useFlip, usePresence } from "../motion.ts";
-import { few } from "../text.ts";
-import type { Session } from "../types.ts";
+import { clock, few } from "../text.ts";
+import type { Schedule, Session } from "../types.ts";
 import { Avatar, Dot, ICON } from "../ui/icons.tsx";
-import { Block, Choice, Head, Page, ShapeCard, ShapeHead, ShapeRows } from "../ui/kit.tsx";
+import { Block, Choice, Head, Page, ShapeCard, ShapeHead, ShapeRows, Switch } from "../ui/kit.tsx";
 import { WhileAsleep } from "../ui/shell.tsx";
 import { Preview, SessionRow, Status } from "./cards.tsx";
+import { AsleepPill } from "./artifacts.tsx";
 import { NewButton } from "./dashboard.tsx";
 import { Ended } from "./history.tsx";
+import { ScheduleSheet } from "./sheets.tsx";
 
-const WEB = ["All", "Running", "Needs you", "Agents", "Terminals"] as const;
-const PHONE = ["All", "Running", "Needs you", "Terminals", "History"] as const;
+const WEB = ["All", "Running", "Needs you", "Agents", "Terminals", "Scheduled"] as const;
+const PHONE = ["All", "Running", "Needs you", "Scheduled", "History", "Terminals"] as const;
 export type Filter = (typeof WEB)[number] | (typeof PHONE)[number];
 
 const MATCH: Record<Filter, (s: Session) => boolean> = {
@@ -22,6 +24,7 @@ const MATCH: Record<Filter, (s: Session) => boolean> = {
   Agents: (s) => s.agent !== "tm",
   Terminals: (s) => s.agent === "tm",
   History: () => false,
+  Scheduled: () => false,
 };
 
 export function Sessions({ first = "All" }: { first?: Filter }): JSX.Element {
@@ -57,15 +60,15 @@ function List({
   const paused = all.find((s) => s.resumes !== undefined);
   const about = [
     `${String(all.length)} open`,
-    `${String(running)} running`,
+    ...(running > 0 ? [`${String(running)} running`] : []),
     ...(waiting > 0 ? [`${String(waiting)} waiting on you`] : []),
   ].join(", ");
   return (
     <>
-      <Head title="Sessions" {...(phone ? {} : { about, right: <NewButton /> })} />
-      <div class="it" style={{ marginBottom: "14px", flexShrink: 0 }} data-fl="">
-        <Choice<Filter> options={phone ? PHONE : WEB} value={filter} pick={pick} />
-      </div>
+      <Head
+        title="Sessions"
+        {...(phone ? { right: <AsleepPill short /> } : { about, right: <NewButton /> })}
+      />
       {paused?.resumes === undefined ? null : (
         <div class="banner a drop" role="status">
           {ICON.clock}
@@ -81,7 +84,15 @@ function List({
         </div>
       )}
       <WhileAsleep>
-        {filter === "History" ? <Ended /> : <Cards list={list} filter={filter} />}
+        <div class="it" style={{ marginBottom: "14px", flexShrink: 0 }}>
+          <Choice<Filter> options={phone ? PHONE : WEB} value={filter} pick={pick} />
+        </div>
+        {filter === "History" ? (
+          <Ended />
+        ) : filter === "Scheduled" ? null : (
+          <Cards list={list} filter={filter} />
+        )}
+        {filter === "Scheduled" ? <Scheduled /> : null}
       </WhileAsleep>
     </>
   );
@@ -146,6 +157,114 @@ function Cards({ list, filter }: { list: Session[]; filter: Filter }): JSX.Eleme
         </button>
       ))}
     </div>
+  );
+}
+
+const REPEATS = { daily: "Every day", weekdays: "Weekdays" } as const;
+const WEEK = ["Sundays", "Mondays", "Tuesdays", "Wednesdays", "Thursdays", "Fridays", "Saturdays"];
+const when = (s: Schedule): string =>
+  `${s.repeat === "once" ? "Once" : s.repeat === "weekly" ? (WEEK[s.day ?? 1] ?? "") : REPEATS[s.repeat]}, ${s.at}`;
+
+/** The day and the time of what comes: "Tomorrow 07:00", "Mon 28 Dec". */
+function coming(t: number, now: number): string {
+  const days = Math.round(
+    (new Date(t).setHours(0, 0, 0, 0) - new Date(now).setHours(0, 0, 0, 0)) / 86_400_000,
+  );
+  if (days <= 0) return `today ${clock(t)}`;
+  if (days === 1) return `tomorrow ${clock(t)}`;
+  return new Date(t)
+    .toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short" })
+    .replace(",", "");
+}
+
+/** What runs by itself, with its next time and a switch. */
+function Scheduled(): JSX.Element {
+  const { phone, backend, toast, sheet, begin } = useUi();
+  const list = usePart((s) => s.schedules);
+  const now = useNow();
+  useEffect(() => {
+    backend.need("schedules");
+  }, []);
+  if (list === undefined)
+    return (
+      <ShapeCard i={0} style={{ padding: "0 14px" }}>
+        <ShapeRows n={3} />
+      </ShapeCard>
+    );
+  if (list.length === 0)
+    return (
+      <div class="emp it">
+        <p>Nothing runs by itself yet. Make one here, or ask an agent to.</p>
+        <button
+          type="button"
+          class="btn p"
+          onClick={() => {
+            begin({ later: true });
+          }}
+        >
+          {ICON.clock}New schedule
+        </button>
+      </div>
+    );
+  return (
+    <>
+      <div class="card sl it">
+        {list.map((s) => (
+          <div class="row" key={s.id} data-key={s.id}>
+            <Avatar kind={s.agent} />
+            <button
+              type="button"
+              class="plain"
+              onClick={() => {
+                sheet(
+                  (close) => <ScheduleSheet close={close} first={s} />,
+                  "Change the schedule",
+                  500,
+                );
+              }}
+            >
+              <b>{s.title}</b>
+              <small>
+                {when(s)} ·{" "}
+                {s.on ? `next ${s.next === undefined ? "soon" : coming(s.next, now)}` : "off"}
+              </small>
+            </button>
+            <div class="rt">
+              {phone ? null : (
+                <button
+                  type="button"
+                  class="btn"
+                  onClick={() => {
+                    backend.act({ do: "schedule-run", id: s.id }).then(
+                      () => {
+                        toast(`${s.title} starts`, { tick: true });
+                      },
+                      () => {
+                        toast("It did not start");
+                      },
+                    );
+                  }}
+                >
+                  Run now
+                </button>
+              )}
+              <Switch
+                label={`${s.title} is on`}
+                on={s.on}
+                set={(on) => {
+                  backend.act({ do: "schedule", schedule: { ...s, on } }).catch(() => {
+                    toast("It was not saved");
+                  });
+                }}
+              />
+            </div>
+          </div>
+        ))}
+      </div>
+      <p class="note2 it">
+        Each run is a session of its own. It wakes devbox, works, and lets it sleep again.
+      </p>
+    </>
   );
 }
 

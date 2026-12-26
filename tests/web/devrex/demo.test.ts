@@ -1,6 +1,9 @@
+// @vitest-environment happy-dom
 import { expect, test } from "vitest";
+import { CATALOG } from "@devbox/devrex/demo/catalog.ts";
 import { isDemo, twin } from "@devbox/devrex/demo/on.ts";
-import { day, short, size, span } from "@devbox/devrex/text.ts";
+import { words } from "@devbox/devrex/motion.ts";
+import { ago, day, short, size, span, when } from "@devbox/devrex/text.ts";
 
 test("while the demo is on every page has its twin under /demo", () => {
   expect(twin("/", true)).toBe("/demo");
@@ -26,4 +29,45 @@ test("times are said the way a person would", () => {
 test("sizes are said in the unit that reads best", () => {
   expect(size(1.1 * 1024 ** 3)).toBe("1.1 GiB");
   expect(size(740 * 1024 ** 2)).toBe("740 MiB");
+});
+
+test("how long ago is said as a list and as a sentence say it", () => {
+  const now = at(24, 14);
+  const of = (say: typeof ago, d: number, h: number, m = 0): string =>
+    say(now - at(d, h, m), at(d, h, m));
+  expect(of(ago, 24, 13, 58)).toBe("2 min");
+  expect(of(when, 24, 13, 58)).toBe("2 min ago");
+  expect(of(when, 24, 14)).toBe("just now");
+  expect(of(when, 23, 9)).toBe("yesterday");
+  expect(of(when, 22, 9)).toBe("on Tuesday");
+});
+
+test("a changed sentence is told by its words, and what stays is said once", () => {
+  expect(words("PIN: three tries, then locked", "PIN: five tries, then locked")).toEqual([
+    { op: " ", text: "PIN: " },
+    { op: "-", text: "three " },
+    { op: "+", text: "five " },
+    { op: " ", text: "tries, then locked" },
+  ]);
+  const twice = words("a b c", "b c d e");
+  expect(
+    twice
+      .filter((p) => p.op !== "+")
+      .map((p) => p.text)
+      .join(""),
+  ).toBe("a b c");
+  expect(
+    twice
+      .filter((p) => p.op !== "-")
+      .map((p) => p.text)
+      .join(""),
+  ).toBe("b c d e");
+});
+
+test("every moment of the demo has a name of its own, and says what to look at", () => {
+  expect(new Set(CATALOG.map((m) => m.id)).size).toBe(CATALOG.length);
+  for (const m of CATALOG) {
+    expect(m.title, m.id).not.toBe("");
+    expect(m.note, m.id).not.toBe("");
+  }
 });

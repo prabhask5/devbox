@@ -22,10 +22,11 @@ import (
 var built embed.FS
 
 // policy lets the page load only its own files and talk only to its own address. Styles may be
-// inline because the app moves things by setting them.
+// inline because the app moves things by setting them. The demo shows the phone in a window of its own,
+// so the app may stand in a page of its own address and in no other.
 const policy = "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; " +
 	"img-src 'self' data: blob:; connect-src 'self'; manifest-src 'self'; worker-src 'self'; " +
-	"base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
+	"base-uri 'none'; form-action 'self'; frame-src 'self'; frame-ancestors 'self'"
 
 // Handler serves the app.
 type Handler struct {

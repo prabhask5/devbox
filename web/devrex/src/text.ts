@@ -17,7 +17,7 @@ export function span(ms: number): string {
   const min = Math.floor(ms / MINUTE);
   return min < 60
     ? `${String(min)} min`
-    : `${String(Math.floor(min / 60))} h ${String(min % 60)} min`;
+    : `${String(Math.floor(min / 60))} h${min % 60 === 0 ? "" : ` ${String(min % 60)} min`}`;
 }
 
 /** How long, in the one largest unit: "2 min", "1 h", "3 days". */
@@ -39,6 +39,26 @@ export function day(t: number, now: number): string {
   if (days < 7) return new Date(t).toLocaleDateString("en-GB", { weekday: "long" });
   return new Date(t).toLocaleDateString("en-GB", { day: "numeric", month: "short" });
 }
+
+/** How long ago, as a list says it: "2 min", "1 h", "yesterday", "Tuesday", "20 Dec". */
+export function ago(ms: number, t: number): string {
+  if (ms < MINUTE) return "now";
+  const d = day(t, t + ms);
+  if (d === "Today") return short(ms);
+  return d === "Yesterday" ? "yesterday" : d;
+}
+
+/** The same in a sentence: "2 min ago", "just now", "yesterday", "on Tuesday". */
+export function when(ms: number, t: number): string {
+  const s = ago(ms, t);
+  if (s === "now") return "just now";
+  if (/ (min|h)$/.test(s)) return `${s} ago`;
+  return s === "yesterday" ? s : `on ${s}`;
+}
+
+/** The time of day: "14:06". */
+export const clock = (t: number): string =>
+  new Date(t).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
 
 const GIB = 1024 ** 3;
 const MIB = 1024 ** 2;

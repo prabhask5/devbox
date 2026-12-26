@@ -15,6 +15,21 @@ const line = (d: string, width = 1.7): JSX.Element => (
   </svg>
 );
 
+const two = (d: string, dot: string, width: number): JSX.Element => (
+  <svg
+    viewBox="0 0 20 20"
+    fill="none"
+    stroke="currentColor"
+    stroke-width="1.7"
+    stroke-linecap="round"
+    stroke-linejoin="round"
+    aria-hidden="true"
+  >
+    <path d={d} />
+    <path d={dot} stroke-width={width} />
+  </svg>
+);
+
 export const ICON = {
   home: line("M3.5 8.8L10 3.5l6.5 5.3V16a1 1 0 0 1-1 1h-11a1 1 0 0 1-1-1zM8 17v-4.5h4V17"),
   sessions: line(
@@ -58,6 +73,7 @@ export const ICON = {
     "M4.600 3h2.600a1.600 1.600 0 0 1 1.600 1.600v2.600a1.600 1.600 0 0 1-1.600 1.600H4.600A1.600 1.600 0 0 1 3 7.200V4.600A1.600 1.600 0 0 1 4.600 3zM12.800 3h2.600A1.600 1.600 0 0 1 17 4.600v2.600a1.600 1.600 0 0 1-1.600 1.600h-2.600a1.600 1.600 0 0 1-1.600-1.600V4.600A1.600 1.600 0 0 1 12.800 3zM4.600 11.200h2.600a1.600 1.600 0 0 1 1.600 1.600v2.600A1.600 1.600 0 0 1 7.200 17H4.600A1.600 1.600 0 0 1 3 15.400v-2.600a1.600 1.600 0 0 1 1.600-1.600zM12.800 11.200h2.600a1.600 1.600 0 0 1 1.600 1.600v2.600a1.600 1.600 0 0 1-1.600 1.600h-2.600a1.600 1.600 0 0 1-1.600-1.600v-2.600a1.600 1.600 0 0 1 1.600-1.600z",
   ),
   raw: line("M6.500 5.500L2.500 10l4 4.500M13.500 5.500l4 4.500-4 4.500", 1.9),
+  /** Three dots, for what else can be done. */
   more: (
     <svg viewBox="0 0 20 20" fill="currentColor" aria-hidden="true">
       <circle cx="4.5" cy="10" r="1.6" />
@@ -76,6 +92,49 @@ export const ICON = {
   ),
   moon: line("M16 11.800A6.800 6.800 0 1 1 8.200 4a5.400 5.400 0 0 0 7.800 7.800z"),
   power: line("M10 3v6.500M6 5.700a6 6 0 1 0 8 0", 2),
+  plan: two("M6 4.5h8.5M6 10h8.5M6 15.5h5", "M3 4.5h.01M3 10h.01M3 15.5h.01", 2.6),
+  model: line("M10 2.8l1.9 5.3 5.3 1.9-5.3 1.9L10 17.2l-1.9-5.3L2.800 10l5.3-1.900z"),
+  image: line(
+    "M5.8 4h8.4a3 3 0 0 1 3 3v6a3 3 0 0 1 -3 3h-8.4a3 3 0 0 1 -3 -3v-6a3 3 0 0 1 3 -3zM4 14l3.600-3.600 2.600 2.400 2.600-3 3.600 3.800M7 7.600h.01",
+  ),
+  file: line("M5 2.800h6l4 4V17.200H5zM11 2.800v4h4"),
+  command: line("M12.500 3.500l-5 13", 2),
+  cloud: line(
+    "M6 15.500a3.700 3.700 0 0 1-.4-7.400 5 5 0 0 1 9.600 1.200 3.200 3.200 0 0 1-.7 6.200z",
+  ),
+  mac: line(
+    "M5.3 4h9.4a1.8 1.8 0 0 1 1.8 1.8v5.4a1.8 1.8 0 0 1 -1.8 1.8h-9.4a1.8 1.8 0 0 1 -1.8 -1.8v-5.4a1.8 1.8 0 0 1 1.8 -1.8zM1.800 16h16.400",
+  ),
+  subs: line(
+    "M7.8 4.8a2.2 2.2 0 1 0 4.4 0 2.2 2.2 0 1 0 -4.4 0zM2.6 15a2.2 2.2 0 1 0 4.4 0 2.2 2.2 0 1 0 -4.4 0zM13 15a2.2 2.2 0 1 0 4.4 0 2.2 2.2 0 1 0 -4.4 0zM10 7v3M4.800 12.800c0-3 10.400-3 10.400 0",
+  ),
+  branch: line(
+    "M4 4.5a2 2 0 1 0 4 0 2 2 0 1 0 -4 0zM4 15.5a2 2 0 1 0 4 0 2 2 0 1 0 -4 0zM12 6.5a2 2 0 1 0 4 0 2 2 0 1 0 -4 0zM6 6.500v7M14 8.500c0 3-4 3-7 4.500",
+  ),
+  bolt: line("M11 2.800L4.500 11.500H10l-1 5.700 6.500-8.700H10z"),
+  plug: line("M7 3v4M13 3v4M5 7h10v2.500a5 5 0 0 1-10 0zM10 14.500V17.500"),
+  key: line(
+    "M3.3 13a3.2 3.2 0 1 0 6.4 0 3.2 3.2 0 1 0 -6.4 0zM8.900 10.700L16 3.600M13 6.600l2.400 2.400",
+  ),
+  link: line(
+    "M10 3.200a6.800 6.800 0 1 0 0 13.600 6.800 6.800 0 0 0 0-13.600zM3.200 10h13.600M10 3.200c2.400 2.200 3 4.500 3 6.800s-.6 4.600-3 6.800c-2.400-2.200-3-4.500-3-6.800s.6-4.600 3-6.800z",
+  ),
+  lock: line("M5.500 9h9v7h-9zM7.500 9V6.500a2.500 2.500 0 0 1 5 0V9", 2),
+  merge: line(
+    "M3.5 4.8a2 2 0 1 0 4 0 2 2 0 1 0 -4 0zM3.5 15.2a2 2 0 1 0 4 0 2 2 0 1 0 -4 0zM12.5 11a2 2 0 1 0 4 0 2 2 0 1 0 -4 0zM5.500 6.800v6.400M5.500 6.800c.4 3 3 4.200 7 4.200",
+  ),
+  runs: line(
+    "M3 5h5M3 10h9M3 15h5M10.2 5a1.8 1.8 0 1 0 3.6 0 1.8 1.8 0 1 0 -3.6 0zM13.7 10a1.8 1.8 0 1 0 3.6 0 1.8 1.8 0 1 0 -3.6 0zM10.2 15a1.8 1.8 0 1 0 3.6 0 1.8 1.8 0 1 0 -3.6 0z",
+  ),
+  bot: line(
+    "M4 8.500h12V15a1.500 1.500 0 0 1-1.500 1.500h-9A1.500 1.500 0 0 1 4 15zM10 8.500V5M7.500 12h.01M12.500 12h.01",
+    2,
+  ),
+  standards: line("M5 17V3.500h9l-2 3 2 3H5"),
+  pull: line(
+    "M3.5 5a2 2 0 1 0 4 0 2 2 0 1 0 -4 0zM3.5 15a2 2 0 1 0 4 0 2 2 0 1 0 -4 0zM12.5 15a2 2 0 1 0 4 0 2 2 0 1 0 -4 0zM5.5 7v6M14.5 13V8.5A3.5 3.5 0 0 0 11 5H9.5M11.3 3L9.3 5l2 2",
+  ),
+  cross: line("M5.5 5.5l9 9M14.5 5.5l-9 9", 2.1),
 } as const;
 
 const GLYPH: Record<AgentKind | "warn", JSX.Element> = {
@@ -97,14 +156,13 @@ const GLYPH: Record<AgentKind | "warn", JSX.Element> = {
 export const Avatar = ({
   kind,
   small,
+  glyph = kind,
 }: {
-  kind: AgentKind | "warn";
+  kind: AgentKind;
   small?: boolean;
-}): JSX.Element => (
-  <span class={`av ${kind === "warn" ? "wn" : kind} ${small === true ? "s" : ""}`}>
-    {GLYPH[kind]}
-  </span>
-);
+  /** Another sign in the same tile. */
+  glyph?: AgentKind | "warn";
+}): JSX.Element => <span class={`av ${kind} ${small === true ? "s" : ""}`}>{GLYPH[glyph]}</span>;
 
 /** DevRex's head, cut from one shape. */
 export const Mark = ({

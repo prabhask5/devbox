@@ -39,6 +39,10 @@ html[data-night="0"] body {
 }
 .app.over > *,
 .app.over .toast,
+.app.over .lock,
+.app.over .bsh,
+.app.over .full,
+.app.over .ed,
 .app.over .ov {
   pointer-events: auto;
 }
@@ -156,7 +160,7 @@ html[data-night="0"] body {
   }
 }
 /* controls that look like the parts they are */
-.plain {
+:where(.plain) {
   border: 0;
   background: none;
   padding: 0;
@@ -360,7 +364,7 @@ textarea.prompt {
 }
 .term .xt {
   position: absolute;
-  inset: 14px 6px 14px 16px;
+  inset: 16px 8px 14px 20px;
 }
 .ph .term .xt {
   inset: 12px 6px 56px 12px;
@@ -440,4 +444,957 @@ textarea.prompt {
   --cor: inherit;
   --acc: inherit;
   pointer-events: auto;
+}
+
+/* choices and rows that are pressed */
+:is(.cmenu, .menu, .goes) button,
+.sub,
+.ask .opt,
+button.su,
+button.prw,
+button.srow,
+button.fileh,
+.strip,
+.tapbar button,
+.kcap button,
+.kpick button,
+.box8,
+.pic {
+  border: 0;
+  background: none;
+  text-align: left;
+}
+.app :is(.cmenu, .menu) button {
+  width: 100%;
+  font-size: 14px;
+  font-weight: 550;
+}
+.app .cmenu button b {
+  font-weight: 550;
+}
+.app .cmenu .acc svg {
+  color: var(--acc);
+}
+.app .cmenu .fl button {
+  width: auto;
+  display: block;
+  padding: 0;
+  height: 34px;
+  text-align: center;
+  font-size: 13px;
+  color: var(--qt);
+}
+.app .cmenu .fl button[aria-pressed="true"] {
+  color: var(--ink);
+}
+.app .goes button {
+  width: 100%;
+  display: grid;
+  grid-template-columns: 20px 1fr;
+  gap: 12px;
+  padding: 12px 15px;
+  font-size: 14px;
+  line-height: 1.4;
+}
+.app .goes button:hover,
+.app .goes button.on {
+  background: color-mix(in srgb, var(--ink) 7%, transparent);
+}
+.goes.pick8 {
+  max-height: 260px;
+  overflow-y: auto;
+  margin-bottom: 12px;
+}
+.app .goes.pick8 button {
+  grid-template-columns: 26px 1fr;
+  align-items: center;
+}
+.goes.pick8 .av svg {
+  color: inherit;
+  margin: 0;
+  width: 16px;
+  height: 16px;
+}
+.menu .on svg:last-child {
+  margin-left: auto;
+}
+.menu.sel {
+  top: 42px;
+  left: 0;
+  right: auto;
+  width: auto;
+  min-width: 200px;
+  transform-origin: 10% 0;
+}
+.app .menu.sel button {
+  justify-content: space-between;
+  text-align: left;
+}
+.selw,
+.menuw {
+  position: relative;
+}
+.dtl {
+  position: relative;
+}
+.dtl .menu {
+  top: 42px;
+  right: 0;
+}
+.menuw .cmenu {
+  left: 0;
+  width: 330px;
+}
+.ph .menuw {
+  position: static;
+}
+.sheet {
+  position: relative;
+}
+.ph .menuw .cmenu {
+  left: 14px;
+  right: 14px;
+  width: auto;
+  bottom: 118px;
+}
+/* the message box */
+.comp .r .chip {
+  border: 0;
+}
+.comp .field {
+  position: relative;
+}
+.app .comp .under {
+  color: var(--ink);
+  position: absolute;
+  inset: 0;
+  margin: 0;
+  overflow: hidden;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  pointer-events: none;
+  line-height: 1.45;
+  font-size: inherit;
+}
+.comp .under u {
+  text-decoration: none;
+  color: var(--acc);
+}
+.app .comp textarea {
+  position: relative;
+  display: block;
+  color: transparent;
+}
+.ph .comp .under {
+  font-size: 16px;
+}
+.atts img,
+.pic img,
+.ba img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.atts .x {
+  border: 0;
+  padding: 0;
+}
+.msg .atts {
+  margin: 0 0 8px;
+}
+.msg .atts > span {
+  width: 74px;
+  height: 58px;
+  border-radius: 12px;
+  overflow: hidden;
+}
+.nw .atts {
+  margin: 0 0 12px;
+}
+.opts8 {
+  margin-bottom: 0;
+}
+.app .nw .chip {
+  border: 0;
+}
+/* chat */
+.msg code {
+  font: 12px var(--fm);
+  padding-left: 24px;
+  color: var(--qt);
+}
+.say.faint {
+  color: var(--fa);
+}
+.app .sub {
+  width: 100%;
+  font-size: 13.5px;
+}
+.sub > span:nth-child(2) {
+  min-width: 0;
+}
+.ask .opt {
+  width: 100%;
+}
+.app .ask .opt {
+  background: color-mix(in srgb, var(--k) 7%, transparent);
+}
+.app .ask .opt.on {
+  background: color-mix(in srgb, var(--k) 15%, transparent);
+}
+.app .ask input.own {
+  width: 100%;
+  border: 0;
+  outline: 0;
+  color: var(--k);
+  caret-color: var(--k);
+}
+.app .ask input.own::placeholder {
+  color: color-mix(in srgb, var(--k) 66%, transparent);
+}
+.ask {
+  position: relative;
+}
+.ask .cde {
+  margin: 0 0 12px;
+}
+.app .strip {
+  width: 100%;
+}
+.pic {
+  display: block;
+  width: 100%;
+  padding: 0;
+  border-radius: 12px;
+  overflow: hidden;
+  aspect-ratio: 1.5;
+}
+.pic.p {
+  aspect-ratio: 0.5;
+}
+.stopd {
+  color: var(--fa);
+  width: 16px;
+}
+.subbar button {
+  padding: 0;
+}
+.side8 {
+  display: contents;
+}
+.ph .vp > .d8 {
+  display: contents;
+}
+.files.plain {
+  width: 100%;
+  text-align: left;
+}
+.files .p {
+  display: flex;
+  justify-content: space-between;
+}
+.fl[data-fl] {
+  position: relative;
+}
+.ph .fl[data-fl] {
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.fl[data-fl]::-webkit-scrollbar {
+  display: none;
+}
+/* pictures */
+.shg figcaption {
+  text-align: left;
+}
+.ba {
+  cursor: crosshair;
+}
+.ba .hd2 {
+  cursor: ew-resize;
+  touch-action: none;
+}
+.ba.p {
+  max-width: 300px;
+}
+.vw.p {
+  grid-template-columns: 300px 262px;
+}
+.ba .cpin {
+  left: var(--l) !important;
+  top: var(--t) !important;
+  margin: -26px 0 0;
+}
+.own8,
+.cm textarea {
+  display: block;
+  width: 100%;
+  border: 0;
+  outline: 0;
+  background: none;
+  resize: none;
+  padding: 0;
+  line-height: 1.45;
+}
+.filec {
+  margin-bottom: 10px;
+}
+.app .filec .srow,
+.app .card > .srow.plain {
+  width: 100%;
+}
+.app .filec .srow {
+  padding: 0 16px;
+}
+.fold8,
+.grown8 {
+  display: grid;
+  grid-template-rows: 0fr;
+  transition: grid-template-rows 0.42s var(--e);
+}
+.fold8 > div,
+.grown8 > div {
+  overflow: hidden;
+  min-height: 0;
+}
+.on > .fold8,
+.fold8.on {
+  grid-template-rows: 1fr;
+}
+.grown8 {
+  grid-template-rows: 1fr;
+  animation: grown8 0.42s var(--e);
+}
+@keyframes grown8 {
+  from {
+    grid-template-rows: 0fr;
+    opacity: 0;
+    filter: blur(6px);
+  }
+}
+.filec .diff {
+  padding: 2px 0 14px;
+  font-size: 12.5px;
+}
+.in8 {
+  animation: in8 0.42s var(--e) both;
+}
+@keyframes in8 {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+}
+.out8 {
+  animation: out8 0.42s var(--e) both;
+}
+@keyframes out8 {
+  from {
+    opacity: 0;
+    transform: scale(1.06);
+    filter: blur(6px);
+  }
+}
+.opens8 {
+  animation: grown8 0.42s var(--e);
+  overflow: hidden;
+}
+/* docs */
+.dsc {
+  overflow-y: auto;
+  scrollbar-width: none;
+  overscroll-behavior: contain;
+}
+.dsc::-webkit-scrollbar {
+  display: none;
+}
+.app .wl {
+  border: 0;
+  background: none;
+  padding: 0;
+  font-weight: 550;
+  color: var(--acc);
+}
+.bk .box8 {
+  padding: 0;
+  flex: none;
+}
+.bk.tk .r > .box8 {
+  color: #0b1a17;
+}
+.bk.li .tx {
+  display: list-item;
+  margin-left: 20px;
+}
+.bk.qt {
+  border-left: 3px solid var(--c3);
+  padding-left: 14px;
+  color: var(--qt);
+}
+.bk hr {
+  border: 0;
+  border-top: 1px solid var(--ln);
+}
+.dimg {
+  display: block;
+  max-width: 100%;
+  border-radius: 14px;
+}
+.bk a {
+  color: var(--acc);
+}
+.cb.hover8 {
+  opacity: 0;
+  animation: none;
+  transition: opacity 0.2s;
+}
+.bk:hover > .cb.hover8,
+.bk.hov > .cb.hover8,
+.cb.hover8:focus-visible {
+  opacity: 1;
+}
+.ph .cb.hover8 {
+  display: none;
+}
+.app:not(.ph) .bk:not(.me, .sel):hover::after {
+  background: color-mix(in srgb, var(--ink) 5%, transparent);
+}
+.edit8 {
+  display: block;
+  position: relative;
+  z-index: 1;
+  width: 100%;
+  border: 0;
+  outline: 0;
+  background: none;
+  resize: none;
+  overflow: hidden;
+  padding: 0;
+}
+.app .edit8 {
+  font: inherit;
+  letter-spacing: inherit;
+}
+.app .edit8.h1 {
+  font: 700 25px/1.15 var(--fh);
+}
+.app .edit8.h2 {
+  font: 600 17px/1.3 var(--fh);
+}
+.app .cm textarea,
+.app .cm input {
+  font: 450 13.5px/1.45 var(--ft);
+}
+.app.ph .cm textarea,
+.app.ph .cm input {
+  font-size: 16px;
+}
+.cm.fold button {
+  margin-left: auto;
+  color: var(--fa);
+  font-size: 12.5px;
+  white-space: nowrap;
+}
+.cm .x8 {
+  position: absolute;
+  right: 6px;
+  top: 6px;
+  width: 24px;
+  height: 24px;
+  border: 0;
+  background: none;
+  padding: 5px;
+  color: var(--fa);
+  opacity: 0;
+  transition: opacity 0.2s;
+}
+.cm:hover .x8,
+.ph .cm .x8 {
+  opacity: 1;
+}
+.cm .reply8 {
+  display: block;
+  width: 100%;
+  border: 0;
+  outline: 0;
+  background: none;
+  padding: 0;
+  margin-top: 9px;
+}
+.cm .mine8 {
+  margin-top: 9px;
+}
+.trk {
+  cursor: pointer;
+  touch-action: none;
+}
+.dvd {
+  cursor: col-resize;
+  touch-action: none;
+}
+.dcard.plain {
+  width: 100%;
+  padding: 0;
+  text-align: left;
+}
+.app .dcard {
+  background: var(--cd);
+}
+.app .dp .dcard {
+  background: var(--c2);
+}
+.dcard .t {
+  display: block;
+  min-width: 0;
+}
+.arow {
+  position: relative;
+}
+.cover8 {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+}
+.arow > :not(.cover8) {
+  position: relative;
+  pointer-events: none;
+}
+.arow button.av,
+.arow .rt button {
+  pointer-events: auto;
+  border: 0;
+}
+.arow button.av svg:last-child {
+  position: absolute;
+  opacity: 0;
+}
+.arow button.av:hover svg:first-child,
+.arow button.av:focus-visible svg:first-child {
+  opacity: 0;
+}
+.arow button.av:hover svg:last-child,
+.arow button.av:focus-visible svg:last-child {
+  opacity: 1;
+}
+.app .del8 {
+  width: 30px;
+  height: 30px;
+  background: none;
+  color: var(--fa);
+  opacity: 0;
+  position: absolute;
+  right: 0;
+}
+.arow:hover .del8,
+.del8:focus-visible {
+  opacity: 1;
+}
+.arow:hover .rt em {
+  opacity: 0;
+}
+.ph .arow .del8 {
+  display: none;
+}
+.said8 {
+  color: var(--fa);
+  font-size: 13px;
+}
+.app .btn.sm8 {
+  height: 36px;
+  font-size: 14px;
+  padding: 0 14px;
+}
+.up8 {
+  margin-bottom: 12px;
+}
+.app .btn.up8 {
+  height: 32px;
+  font-size: 13px;
+  padding: 0 13px 0 9px;
+}
+.banner.back8 {
+  background: #8fe8cf;
+  color: #14182e;
+  animation: goes8 0.4s 1.3s both;
+}
+.banner.back8 .ck {
+  color: inherit;
+}
+@keyframes goes8 {
+  to {
+    opacity: 0;
+    height: 0;
+    padding-block: 0;
+    margin: 0;
+  }
+}
+/* sheets */
+.app .two {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+.app .sheet .two .btn {
+  height: 44px;
+}
+.app.ph .sheet .two .btn {
+  height: 50px;
+  font-size: 16px;
+}
+.app .sheet .btn.dg {
+  background: #f2b0a9;
+  color: var(--k);
+}
+label.fld {
+  cursor: text;
+}
+.fld :is(input, select) {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  outline: 0;
+  background: none;
+  color: var(--ink);
+  font: inherit;
+  appearance: none;
+}
+.fld option {
+  color: #14182e;
+}
+.x8 textarea.prompt {
+  margin-bottom: 9px;
+}
+.fld:has(.time9) {
+  position: relative;
+}
+.time9 {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+}
+.app :is(textarea, input):focus-visible {
+  outline: none;
+}
+.app .pal input {
+  font-size: 17px;
+}
+/* settings */
+.app button.srow {
+  width: 100%;
+  padding: 0 16px;
+}
+.app.ph button.srow {
+  padding: 9px 16px;
+}
+.srow > span:not(.av, .val, .fl) {
+  min-width: 0;
+  flex: 1;
+}
+.plain.quiet8:hover {
+  color: var(--ink);
+}
+.srow .val {
+  position: relative;
+}
+.ph .srow .val svg {
+  width: 16px;
+}
+.app .cp.plain {
+  width: 100%;
+  text-align: left;
+  color: #dbe3f5;
+  font: 12px/1.5 var(--fm);
+}
+.app .srow .cp {
+  background: var(--term);
+  padding: 9px 12px;
+}
+.time8 {
+  position: relative;
+}
+.time8 input {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  width: 100%;
+}
+.kcap {
+  touch-action: none;
+}
+.app .kcap button {
+  font: 500 13.5px var(--fm);
+  background: var(--c2);
+  text-align: center;
+  transition:
+    transform 0.25s var(--sp),
+    background 0.2s;
+}
+.app .kcap .held {
+  transform: scale(1.12);
+  background: var(--c3);
+}
+.app .kcap .over {
+  box-shadow: inset 0 0 0 2px var(--acc);
+}
+.kpick {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 0 16px 16px;
+}
+.app .kpick button {
+  height: 38px;
+  min-width: 46px;
+  border-radius: 12px;
+  background: var(--c2);
+  font: 500 13.5px var(--fm);
+  text-align: center;
+}
+.only8 > .sec:first-child {
+  display: none;
+}
+.srow .fl {
+  flex: none;
+}
+.ph .srow:has(> .fl) {
+  display: grid;
+  gap: 10px;
+}
+.ph .srow > .fl {
+  justify-self: start;
+}
+.gone9 {
+  font-style: normal;
+  color: var(--fa);
+  font-size: 12.5px;
+}
+.dayl p {
+  text-align: left;
+}
+/* pull requests and runs */
+button.prw,
+button.su,
+.app .fileh {
+  width: 100%;
+}
+.prw > .plain {
+  text-align: left;
+  min-width: 0;
+}
+.prw .plain b,
+.prw > span b {
+  display: block;
+}
+.app .prw :is(.plain, span) small {
+  display: block;
+}
+.nb8 {
+  white-space: nowrap;
+}
+.prw.mid8 {
+  align-items: center;
+}
+.nothing {
+  padding: 20px 18px;
+}
+.nothing b {
+  font: 600 17px var(--fh);
+}
+.nothing p {
+  margin: 6px 0 0;
+  color: var(--qt);
+  font-size: 15px;
+  text-wrap: pretty;
+}
+.nothing .btn {
+  margin-top: 14px;
+}
+.app .lk1 {
+  border: 0;
+  background: none;
+  padding: 0;
+  color: var(--acc);
+  font-weight: 550;
+}
+.html8 {
+  display: grid;
+  gap: 10px;
+  overflow-wrap: anywhere;
+}
+.html8 a {
+  color: var(--acc);
+  font-weight: 550;
+  text-decoration: none;
+}
+.html8 img {
+  max-width: 100%;
+  border-radius: 14px;
+}
+.html8 pre {
+  overflow-x: auto;
+}
+.sd .html8 p {
+  margin: 0;
+}
+.sd .html8 code {
+  font: 13px var(--fm);
+}
+.once8 {
+  margin: 8px 2px 0;
+  font-size: 13.5px;
+  color: var(--fa);
+}
+.mins8 {
+  color: var(--fa);
+  font-size: 13.5px;
+}
+.ptabs [aria-pressed] {
+  white-space: nowrap;
+}
+.fromr {
+  animation: fromr 0.44s cubic-bezier(0.2, 0.9, 0.25, 1) both;
+}
+.froml {
+  animation: froml 0.44s cubic-bezier(0.2, 0.9, 0.25, 1) both;
+}
+@keyframes fromr {
+  from {
+    transform: translateX(70%);
+    opacity: 0;
+  }
+}
+@keyframes froml {
+  from {
+    transform: translateX(-70%);
+    opacity: 0;
+  }
+}
+.ph .pg .nb.pin {
+  position: sticky;
+  top: 0;
+}
+.ph .pg:has(> .abar) {
+  padding-bottom: 0;
+}
+.ph .pg > .abar {
+  position: fixed;
+  bottom: max(20px, calc(var(--sab) + 6px));
+}
+.view.push-in,
+.view.pop-out {
+  overflow: hidden;
+}
+.act1 {
+  margin-left: auto;
+}
+.log8 {
+  max-height: 60vh;
+  overflow: auto;
+}
+.adr input {
+  border: 0;
+  outline: 0;
+  background: none;
+  width: 190px;
+}
+.app .adr input {
+  font-weight: 550;
+}
+.tabb .it {
+  opacity: 1;
+  animation: none;
+}
+/* what stands before the app */
+.app .pins {
+  position: relative;
+}
+.pins input {
+  position: absolute;
+  inset: -10px;
+  opacity: 0;
+  width: calc(100% + 20px);
+}
+.app .full .pins input {
+  font-size: 16px;
+}
+.sheet .pins i {
+  box-shadow: inset 0 0 0 2px var(--c3);
+}
+.sheet .pins .on {
+  background: var(--acc);
+  box-shadow: none;
+}
+.sheet .pins {
+  display: flex;
+  justify-content: center;
+  margin: 8px 0 22px;
+}
+.qr svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+.app .qr {
+  display: block;
+}
+.fades8 {
+  animation: in8 0.35s ease-out both;
+}
+.what8 {
+  max-width: min(640px, 86vw);
+  margin: 22px auto 0;
+  padding: 12px 16px;
+  border-radius: 14px;
+  background: rgb(255 255 255 / 0.07);
+  color: #aab1d0;
+  font: 12px/1.6 var(--fm);
+  white-space: pre-wrap;
+  text-align: left;
+}
+.app .lnk {
+  border: 0;
+  background: none;
+}
+.shakes .app {
+  animation: shake 0.9s linear;
+}
+@media (prefers-reduced-motion: reduce) {
+  *,
+  ::before,
+  ::after {
+    animation-duration: 0.01ms !important;
+    animation-delay: 0s !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+.sec {
+  white-space: nowrap;
+}
+.fcard {
+  grid-template-columns: minmax(0, 1fr);
+}
+.fileh em {
+  font-style: normal;
+}
+.dcard.plain,
+.cover8.plain {
+  padding: 0;
+}
+.pill {
+  white-space: nowrap;
+}
+.pill svg {
+  width: 14px;
+  height: 14px;
+}
+.zz .tab[data-p="/artifacts"] {
+  opacity: 0.38;
+}
+.app:not(.ph) .full:has(.t3) > p {
+  max-width: none;
+}
+.bk:first-child > .tapbar {
+  top: auto;
+  bottom: -46px;
 }

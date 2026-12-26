@@ -1,18 +1,20 @@
 import type { JSX } from "preact";
 import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import { useNow, usePart, useUi } from "../context.ts";
+import { Mech } from "../mech/Mech.tsx";
 import { after } from "../motion.ts";
-import { AGENT, span } from "../text.ts";
-import type { Chat as ChatData, ChatItem, Session as SessionData, Tool } from "../types.ts";
-import { Avatar, Dot, ICON, Tick } from "../ui/icons.tsx";
+import { useLive } from "../store.ts";
+import { plural, span, wholeGib } from "../text.ts";
+import type { Chat as ChatData, Doc, DocInfo, Session as SessionData } from "../types.ts";
+import { Avatar, Dot, ICON } from "../ui/icons.tsx";
 import { Block, Choice, Head, Page, ShapeCard, ShapeHead } from "../ui/kit.tsx";
+import { Card } from "./artifacts.tsx";
+import { Chat, Strip } from "./chat.tsx";
+import { Send, Turned, Versions, useTools } from "./doc.tsx";
+import { useDetails } from "./sheets.tsx";
 import { Terminal } from "./terminal.tsx";
 
-type View = "chat" | "term";
-const VIEWS = [
-  { value: "chat", label: "Chat" },
-  { value: "term", label: "Terminal" },
-] as const;
+type View = "chat" | "term" | "doc";
 
 export function Session({ id }: { id: string }): JSX.Element {
   const { backend, phone, go } = useUi();
@@ -22,18 +24,20 @@ export function Session({ id }: { id: string }): JSX.Element {
   const agent = s !== undefined && s.agent !== "tm";
   useEffect(() => {
     backend.need("sessions");
+    backend.need("docs");
   }, []);
   useEffect(() => (agent ? backend.chat(id) : undefined), [id, agent]);
   if (sessions !== undefined && s === undefined) {
     return (
       <Page ready shape={null}>
         <Head
-          title="Session"
+          title={phone ? "Session" : ""}
           {...(phone ? { back: { to: "/sessions", label: "Sessions" } } : {})}
         />
         <div class="emp it">
-          <h2>That session is over</h2>
-          <p>Look for it in History: it can be picked up where it stopped.</p>
+          <Mech clip="watch" />
+          <h2>That session is closed</h2>
+          <p>Look for it in History: for 7 days it can be picked up where it stopped.</p>
           <button
             type="button"
             class="btn"
@@ -61,6 +65,8 @@ export function Session({ id }: { id: string }): JSX.Element {
 
 function Plain({ s }: { s: SessionData }): JSX.Element {
   const { phone } = useUi();
+  const [finding, find] = useState(false);
+  const details = useDetails(s);
   return (
     <>
       {phone ? (
@@ -68,23 +74,56 @@ function Plain({ s }: { s: SessionData }): JSX.Element {
           title={s.title}
           back={{ to: "/sessions", label: "Sessions" }}
           right={
-            <span class="pill">
-              <Dot state="run" />
-              {s.note ?? "shell"}
+            <span class="chips" style={{ flexWrap: "nowrap" }}>
+              <span class="pill">
+                <Dot state={s.state} />
+                {s.note ?? "shell"}
+              </span>
+              <More open={details} />
             </span>
           }
         />
       ) : (
-        <Title s={s} about={`${s.note ?? "A shell"} on ${s.place}`} />
+        <Title
+          s={s}
+          about={`${s.note ?? "A shell"} on ${s.place}`}
+          right={
+            <div class="chips">
+              <button
+                type="button"
+                class="btn"
+                onClick={() => {
+                  find(!finding);
+                }}
+              >
+                {ICON.search}Search scrollback
+              </button>
+              <More open={details} />
+            </div>
+          }
+        />
       )}
       <div class="sess solo fillx it">
         <div class="vp t">
-          <Terminal session={s.id} on search />
+          <Terminal
+            session={s.id}
+            on
+            find={finding}
+            found={() => {
+              find(false);
+            }}
+          />
         </div>
       </div>
     </>
   );
 }
+
+const More = ({ open }: { open: () => void }): JSX.Element => (
+  <button type="button" class="ib" aria-label="Session details" onClick={open}>
+    {ICON.more}
+  </button>
+);
 
 function Title({
   s,
@@ -126,12 +165,26 @@ function Title({
 
 function Agent({ s, chat }: { s: SessionData; chat: ChatData }): JSX.Element {
   const { phone } = useUi();
+  const details = useDetails(s);
+  const all = usePart((st) => st.docs?.list);
+  const docs = s.docs.flatMap((id) => all?.find((d) => d.id === id) ?? []);
+  const has = s.docs.length > 0;
   const [view, see] = useState<View>("chat");
   // The switch is a set piece: the chat tilts away, the terminal wipes in behind a line of light.
   const [turn, set] = useState<"" | "tilt" | "back">("");
+  const [slide, move] = useState<{ from: View; to: View }>();
   const flip = (to: View): void => {
     if (to === view) return;
+    const from = view;
     see(to);
+    if (phone && has) {
+      // With a doc there are three views side by side, and the finger moves them.
+      move({ from, to });
+      after(450, () => {
+        move(undefined);
+      });
+      return;
+    }
     set(to === "term" ? "tilt" : "back");
     after(to === "term" ? 700 : 560, () => {
       set("");
@@ -149,28 +202,364 @@ function Agent({ s, chat }: { s: SessionData; chat: ChatData }): JSX.Element {
       removeEventListener("keydown", key);
     };
   }, [view]);
-  const pick = <Choice<View> class="tog" options={VIEWS} value={view} pick={flip} />;
+  const swipe = useSwipe(phone && has, (by) => {
+    const order: View[] = ["chat", "term", "doc"];
+    const to = order[order.indexOf(view) + by];
+    if (to !== undefined) flip(to);
+  });
+
+  // An agent that touches a doc lights it up; it stays lit until it is looked at.
+  const [lit, light] = useState<string>();
+  const last = s.doc;
+  const seen = useRef(last);
+  const [chosen, choose] = useState<string | null | undefined>(
+    s.docs.length === 1 ? s.docs[0] : undefined,
+  );
+  const open = chosen === undefined ? s.docs[0] : chosen;
+  useEffect(() => {
+    if (last === undefined || last === seen.current) return;
+    seen.current = last;
+    if (open === last && (view === "doc" || !phone)) return;
+    if (!has || s.docs.length === 1) choose(last);
+    light(last);
+  }, [last]);
+  useEffect(() => {
+    if (lit !== undefined && open === lit && (!phone || view === "doc")) light(undefined);
+  }, [open, view, lit]);
+  useEffect(() => {
+    if (!has && view === "doc") see("chat");
+  }, [has]);
+
+  const pick = (
+    <Choice<View>
+      class="tog"
+      options={[
+        { value: "chat", label: "Chat" },
+        { value: "term", label: "Terminal" },
+        ...(phone && has ? [{ value: "doc" as const, label: "Doc" }] : []),
+      ]}
+      value={view}
+      pick={flip}
+      lit={lit === undefined ? undefined : "doc"}
+    />
+  );
+  const O: View[] = ["chat", "term", "doc"];
+  const back = slide !== undefined && O.indexOf(slide.to) < O.indexOf(slide.from) ? "rev" : "";
+  const as = (v: View): string =>
+    slide?.from === v ? `slA ${back}` : slide?.to === v ? `slB ${back}` : "";
+  const shows = slide === undefined ? view : slide.from;
+  const panel = <DocSide s={s} chat={chat} docs={docs} open={open} choose={choose} lit={lit} />;
+  const sess = useRef<HTMLDivElement>(null);
   return (
     <>
       {phone ? (
-        <Head title={s.title} back={{ to: "/sessions", label: "Sessions" }} right={pick} />
+        <Head
+          title={s.title}
+          back={{ to: "/sessions", label: "Sessions" }}
+          right={
+            <span class="chips" style={{ flexWrap: "nowrap" }}>
+              {pick}
+              {has ? null : <More open={details} />}
+            </span>
+          }
+        />
       ) : (
-        <Title s={s} right={pick} />
+        <Title
+          s={s}
+          right={
+            <div class="chips">
+              {pick}
+              <More open={details} />
+            </div>
+          }
+        />
       )}
-      <div class="sess fillx it">
-        <div class={`vp ${view === "term" && turn !== "tilt" ? "t" : ""} ${turn}`}>
+      <div class={`sess fillx it ${has && !phone ? "two" : ""}`} ref={sess}>
+        <div
+          class={`vp ${shows === "term" && turn !== "tilt" ? "t" : shows === "doc" ? "dv" : ""} ${turn}`}
+          {...swipe}
+        >
           <i class="sline" />
-          <Chat s={s} chat={chat} />
-          <Terminal session={s.id} on={view === "term"} />
+          <div class={`side8 ${as("chat")}`}>
+            <Chat s={s} chat={chat} />
+          </div>
+          <Terminal session={s.id} on={view === "term"} as={as("term")} />
+          {phone && has ? <div class={`side8 d8 ${as("doc")}`}>{panel}</div> : null}
         </div>
-        {phone ? null : <Panel chat={chat} />}
+        {phone ? null : has ? (
+          <>
+            <Divider box={sess} />
+            {panel}
+          </>
+        ) : (
+          <Panel s={s} chat={chat} />
+        )}
       </div>
     </>
   );
 }
 
-function Panel({ chat }: { chat: ChatData }): JSX.Element {
+/** A finger that moves across, further than it moves up or down. */
+function useSwipe(
+  on: boolean,
+  go: (by: 1 | -1) => void,
+): { onTouchStart?: (e: TouchEvent) => void; onTouchEnd?: (e: TouchEvent) => void } {
+  const from = useRef<{ x: number; y: number }>(undefined);
+  if (!on) return {};
+  return {
+    onTouchStart: (e) => {
+      const t = e.touches[0];
+      from.current = t === undefined ? undefined : { x: t.clientX, y: t.clientY };
+    },
+    onTouchEnd: (e) => {
+      const t = e.changedTouches[0];
+      const a = from.current;
+      if (t === undefined || a === undefined) return;
+      const dx = t.clientX - a.x;
+      if (Math.abs(dx) > 60 && Math.abs(dx) > 2 * Math.abs(t.clientY - a.y)) go(dx < 0 ? 1 : -1);
+    },
+  };
+}
+
+const WIDE = "devrex-panel";
+/** Between the session and its doc; it keeps the width it is given. */
+function Divider({ box }: { box: { current: HTMLDivElement | null } }): JSX.Element {
+  const [held, hold] = useState(false);
+  const put = (w: number): void => {
+    const e = box.current;
+    if (e === null) return;
+    const at = Math.min(e.offsetWidth * 0.68, Math.max(320, w));
+    e.style.setProperty("--pw", `${String(Math.round(at))}px`);
+    try {
+      localStorage.setItem(WIDE, String(at / e.offsetWidth));
+    } catch {
+      // Without storage it is half the page again next time.
+    }
+  };
+  useLayoutEffect(() => {
+    let part = NaN;
+    try {
+      part = Number(localStorage.getItem(WIDE) ?? "x");
+    } catch {
+      // As above.
+    }
+    if (!Number.isNaN(part) && box.current !== null) put(part * box.current.offsetWidth);
+  }, []);
+  return (
+    <i
+      class={`dvd ${held ? "on" : ""}`}
+      role="separator"
+      tabIndex={0}
+      aria-label="The width of the doc"
+      aria-orientation="vertical"
+      onKeyDown={(e) => {
+        const d = box.current?.querySelector<HTMLElement>(".dp");
+        if (d == null) return;
+        if (e.key === "ArrowLeft") put(d.offsetWidth + 24);
+        if (e.key === "ArrowRight") put(d.offsetWidth - 24);
+      }}
+      onPointerDown={(e) => {
+        e.currentTarget.setPointerCapture(e.pointerId);
+        hold(true);
+        box.current?.classList.add("drag");
+      }}
+      onPointerMove={(e) => {
+        if (held && box.current !== null)
+          put(box.current.getBoundingClientRect().right - e.clientX);
+      }}
+      onPointerUp={() => {
+        hold(false);
+        box.current?.classList.remove("drag");
+      }}
+    />
+  );
+}
+
+const TABS = ["Docs", "To-dos", "Files"] as const;
+
+/** What the session has written: its docs, and beside them its to-dos and files. */
+function DocSide({
+  s,
+  chat,
+  docs,
+  open,
+  choose,
+  lit,
+}: {
+  s: SessionData;
+  chat: ChatData;
+  docs: DocInfo[];
+  open: string | null | undefined;
+  choose: (id: string | null) => void;
+  lit: string | undefined;
+}): JSX.Element {
+  const { backend, phone } = useUi();
+  const [tab, turn] = useState<(typeof TABS)[number]>("Docs");
+  const { value: doc } = useLive<Doc>(backend, open == null ? undefined : `docs/${open}`);
+  const gone = (doc?.deleted ?? 0) > 0;
+  const { tools, raw, at, see } = useTools(gone ? undefined : doc);
+  const names = open == null ? [] : [open, ...s.docs.filter((d) => d !== open)];
+  const nameOf = (id: string): string =>
+    docs.find((d) => d.id === id)?.title ?? (doc?.id === id ? doc.title : "");
+  const right =
+    tab !== "Docs" && !phone ? null : doc?.writing !== undefined ? (
+      <span class="wr">
+        <Avatar kind={doc.writing} small />
+        Writing
+      </span>
+    ) : (
+      tools
+    );
+  return (
+    <div class="dp">
+      <div class="dph">
+        {phone ? null : <Choice options={TABS} value={tab} pick={turn} />}
+        {right}
+      </div>
+      {tab === "To-dos" ? (
+        <div class="panel in8" style={{ paddingTop: "20px" }}>
+          <Todos chat={chat} />
+        </div>
+      ) : tab === "Files" ? (
+        <div class="panel in8" style={{ paddingTop: "20px" }}>
+          <Files s={s} chat={chat} />
+        </div>
+      ) : (
+        <>
+          {s.docs.length < 2 ? null : (
+            <div class="dsw">
+              <button
+                type="button"
+                class="dall"
+                aria-pressed={open === null}
+                aria-label="All the docs in this session"
+                onClick={() => {
+                  choose(null);
+                }}
+              >
+                {ICON.all}
+                {s.docs.length}
+              </button>
+              {open === null ? (
+                <span class="dchip" style={{ color: "var(--fa)" }}>
+                  All the docs in this session
+                </span>
+              ) : (
+                names.map((id) => (
+                  <button
+                    type="button"
+                    key={id}
+                    class={`dchip ${id === open ? "on" : ""} ${id === lit ? "lit fresh" : ""}`}
+                    onClick={() => {
+                      choose(id);
+                    }}
+                  >
+                    {nameOf(id)}
+                  </button>
+                ))
+              )}
+            </div>
+          )}
+          {gone && doc !== undefined ? (
+            <div class="dgone in8">
+              {ICON.bin}
+              <b>This doc was deleted</b>
+              <p>You deleted it from Artifacts just now. It can come back for 30 days.</p>
+              <button
+                type="button"
+                class="btn p"
+                onClick={() => {
+                  void backend.act({ do: "doc-restore", doc: doc.id });
+                }}
+              >
+                Put it back
+              </button>
+            </div>
+          ) : open === null ? (
+            <div class="dsc out8">
+              <div class="dgrid">
+                {docs.map((d) => (
+                  <Card
+                    key={d.id}
+                    d={d}
+                    lit={d.id === lit}
+                    open={() => {
+                      choose(d.id);
+                    }}
+                  />
+                ))}
+              </div>
+            </div>
+          ) : doc === undefined ? (
+            <div class="dsc" />
+          ) : (
+            <Turned key={doc.id} doc={doc} raw={raw} {...(at === undefined ? {} : { at })} />
+          )}
+          {doc === undefined || gone || open === null ? null : (
+            <>
+              <Send doc={doc} to={s.id} />
+              {at === undefined ? null : (
+                <Versions
+                  doc={doc}
+                  at={at}
+                  see={see}
+                  restored={() => {
+                    see(undefined);
+                  }}
+                />
+              )}
+            </>
+          )}
+        </>
+      )}
+    </div>
+  );
+}
+
+const Todos = ({ chat }: { chat: ChatData }): JSX.Element => (
+  <div class="todo">
+    {chat.todos.map((t) => (
+      <div key={t.text} class={t.state === "done" ? "ok" : t.state === "now" ? "on" : ""}>
+        <i>{t.state === "done" ? ICON.tick : null}</i>
+        {t.text}
+      </div>
+    ))}
+    {chat.todos.length === 0 ? <p class="none">Its agent keeps no list for this.</p> : null}
+  </div>
+);
+
+function Files({ s, chat }: { s: SessionData; chat: ChatData }): JSX.Element {
+  const { go, phone } = useUi();
+  return (
+    <button
+      type="button"
+      class="files plain"
+      aria-label="See the changes"
+      onClick={() => {
+        go(`/sessions/${s.id}/changes`, phone ? "push" : "swap");
+      }}
+    >
+      {chat.files.map((f) => (
+        <span class="p" key={f.path}>
+          <span>{f.path.split("/").at(-1)}</span>
+          <em>{f.fresh ? "new" : counts(f.added, f.removed)}</em>
+        </span>
+      ))}
+    </button>
+  );
+}
+
+export const counts = (added: number, removed: number): string =>
+  [added > 0 ? `+${String(added)}` : "", removed > 0 ? `−${String(removed)}` : ""]
+    .filter(Boolean)
+    .join(" ");
+
+/** Beside the chat: the to-dos, the files, the pictures and the machine. */
+function Panel({ s, chat }: { s: SessionData; chat: ChatData }): JSX.Element {
+  const { go } = useUi();
+  const now = useNow();
   const done = chat.todos.filter((t) => t.state === "done").length;
+  const m = chat.machine;
   return (
     <aside class="card panel">
       <h3>
@@ -179,291 +568,44 @@ function Panel({ chat }: { chat: ChatData }): JSX.Element {
           {chat.todos.length === 0 ? "none" : `${String(done)} of ${String(chat.todos.length)}`}
         </span>
       </h3>
-      <div class="todo">
-        {chat.todos.map((t) => (
-          <div key={t.text} class={t.state === "done" ? "ok" : t.state === "now" ? "on" : ""}>
-            <i>{t.state === "done" ? ICON.tick : null}</i>
-            {t.text}
-          </div>
-        ))}
-      </div>
+      <Todos chat={chat} />
       <hr />
       <h3>
-        Files <span>{chat.files.length} changed</span>
+        Files{" "}
+        <span>{chat.files.length === 0 ? "none" : `${String(chat.files.length)} changed`}</span>
       </h3>
-      <div class="files">
-        {chat.files.map((f) => (
-          <p key={f.path}>
-            <span>{f.path.split("/").at(-1)}</span>
-            <em>
-              {f.fresh
-                ? "new"
-                : [
-                    f.added > 0 ? `+${String(f.added)}` : "",
-                    f.removed > 0 ? `−${String(f.removed)}` : "",
-                  ]
-                    .filter(Boolean)
-                    .join(" ")}
-            </em>
-          </p>
-        ))}
-      </div>
-    </aside>
-  );
-}
-
-function Chat({ s, chat }: { s: SessionData; chat: ChatData }): JSX.Element {
-  const { backend, toast } = useUi();
-  const [text, type] = useState("");
-  const [mine, sent] = useState<{ id: string; text: string }[]>([]);
-  const list = useRef<HTMLDivElement>(null);
-  const low = useRef(true);
-  const waits = s.state !== "run";
-  const known = new Set(chat.items.filter((i) => i.k === "you").map((i) => i.text));
-  const pending = mine.filter((m) => !known.has(m.text));
-  // Stays at the end while the user is there, and leaves the page alone when they read further up.
-  useLayoutEffect(() => {
-    const e = list.current;
-    if (e !== null && low.current) e.scrollTop = e.scrollHeight;
-  });
-  const send = (): void => {
-    const words = text.trim();
-    if (words === "") return;
-    const id = crypto.randomUUID();
-    sent((l) => [...l, { id, text: words }]);
-    type("");
-    low.current = true;
-    backend.act({ do: "send", session: s.id, text: words, id }).catch(() => {
-      sent((l) => l.filter((m) => m.id !== id));
-      type(words);
-      toast("devbox did not take the message");
-    });
-  };
-  return (
-    <div class="chat">
-      <div
-        class="msgs"
-        ref={list}
-        onScroll={(e) => {
-          const t = e.currentTarget;
-          low.current = t.scrollHeight - t.scrollTop - t.clientHeight < 60;
-        }}
-      >
-        <span class="push" />
-        {chat.items.map((i) => (
-          <Item key={i.id} item={i} s={s} />
-        ))}
-        {pending.map((m) => (
-          <div class="msg" key={m.id}>
-            {m.text}
-          </div>
-        ))}
-      </div>
-      <form
-        class="comp"
-        onSubmit={(e) => {
-          e.preventDefault();
-          send();
-        }}
-      >
-        <textarea
-          rows={1}
-          value={text}
-          aria-label={`Message ${AGENT[s.agent]}`}
-          placeholder={`Message ${AGENT[s.agent]}`}
-          onInput={(e) => {
-            type(e.currentTarget.value);
-            const t = e.currentTarget;
-            t.style.height = "auto";
-            t.style.height = `${String(Math.min(160, t.scrollHeight))}px`;
-          }}
-          onKeyDown={(e) => {
-            if (e.key === "Enter" && !e.shiftKey && !e.isComposing) {
-              e.preventDefault();
-              send();
-            }
-          }}
-        />
-        <div class="r">
-          <span class="chip">{chat.model}</span>
-          <span class="chip">{chat.effort}</span>
-          {waits || text !== "" ? (
-            <button type="submit" class="ib p" aria-label="Send">
-              {ICON.up}
-            </button>
-          ) : (
-            <button
-              type="button"
-              class="ib"
-              aria-label="Stop"
-              onClick={() => {
-                void backend.act({ do: "interrupt", session: s.id }).catch(() => {
-                  toast("It did not stop");
-                });
-              }}
-            >
-              {ICON.stop}
-            </button>
-          )}
-        </div>
-      </form>
-    </div>
-  );
-}
-
-function Item({ item, s }: { item: ChatItem; s: SessionData }): JSX.Element {
-  const { backend, toast } = useUi();
-  const [sent, send] = useState(false);
-  const old = useRef(performance.now());
-  switch (item.k) {
-    case "you":
-      return <div class="msg">{item.text}</div>;
-    case "comments":
-      return (
-        <div class="msg mc">
-          <b>
-            {ICON.comment}
-            {item.texts.length} comments on {item.doc}
-          </b>
-          {item.texts.map((t) => (
-            <span key={t}>{t}</span>
-          ))}
-        </div>
-      );
-    case "say":
-      return <Say text={item.text} streaming={item.streaming === true} />;
-    case "tools":
-      return (
-        <div class="tools">
-          {item.tools.map((t) => (
-            <ToolRow key={t.id} t={t} />
-          ))}
-        </div>
-      );
-    case "ask":
-      return (
-        <div
-          class={`ask ${performance.now() - old.current < 50 ? "new" : ""}`}
-          style={{ position: "relative" }}
-        >
-          <b>{item.ask.text}</b>
-          <div class="chips">
-            {item.ask.options.map((o, i) => (
-              <button
-                key={o}
-                type="button"
-                disabled={sent}
-                class={`btn ${i === 0 ? "p" : ""}`}
-                onClick={() => {
-                  send(true);
-                  backend
-                    .act({ do: "answer", session: s.id, ask: item.ask.id, text: o })
-                    .catch(() => {
-                      send(false);
-                      toast("devbox did not take the answer");
-                    });
-                }}
-              >
-                {o}
-              </button>
-            ))}
-          </div>
-        </div>
-      );
-  }
-}
-
-/** What the agent says. Words that come while it is on screen fade in one after another. */
-function Say({ text, streaming }: { text: string; streaming: boolean }): JSX.Element {
-  const [live] = useState(streaming);
-  const had = useRef(0);
-  const words = live ? text.split(/(?<=\s)/) : [];
-  const from = had.current;
-  useEffect(() => {
-    had.current = words.length;
-  });
-  if (!live) return <div class="say">{rich(text)}</div>;
-  return (
-    <div class="say">
-      {words.map((w, i) => (
-        <span
-          class="w"
-          key={i}
-          style={i >= from ? { animationDelay: `${String(Math.min(i - from, 40) * 70)}ms` } : {}}
-        >
-          {w}
-        </span>
-      ))}
-      {streaming ? <span class="caret" /> : null}
-    </div>
-  );
-}
-
-/** Code and bold in an agent's words; everything else as it is. */
-function rich(text: string): (JSX.Element | string)[] {
-  return text.split(/(`[^`\n]+`|\*\*[^*\n]+\*\*)/).map((p, i) => {
-    if (p.startsWith("`") && p.endsWith("`") && p.length > 2)
-      return <code key={i}>{p.slice(1, -1)}</code>;
-    if (p.startsWith("**") && p.length > 4) return <strong key={i}>{p.slice(2, -2)}</strong>;
-    return p;
-  });
-}
-
-const took = (ms: number): string => (ms < 60_000 ? `${(ms / 1000).toFixed(1)} s` : span(ms));
-
-function ToolRow({ t }: { t: Tool }): JSX.Element {
-  const [open, set] = useState(t.diff !== undefined && t.ms !== undefined);
-  const was = useRef(t.ms);
-  // A diff opens by itself when its tool ends.
-  useEffect(() => {
-    if (was.current === undefined && t.ms !== undefined && t.diff !== undefined) set(true);
-    was.current = t.ms;
-  }, [t.ms]);
-  const running = t.ms === undefined && t.failed !== true;
-  const head = (
-    <>
-      {running ? (
-        <span class="spin" />
-      ) : t.failed === true ? (
-        <span class="ck bad">{ICON.warn}</span>
-      ) : (
-        <Tick />
+      <Files s={s} chat={chat} />
+      {chat.shots === undefined ? null : (
+        <>
+          <hr />
+          <h3>
+            Screens <span>{chat.shots.count}</span>
+          </h3>
+          <Strip
+            shots={chat.shots.first.slice(0, 3)}
+            open={() => {
+              go(`/sessions/${s.id}/screens`, "swap");
+            }}
+          />
+        </>
       )}
-      <b>{t.name}</b>
-      <span>{t.arg}</span>
-      <em>{t.said ?? (t.ms === undefined ? "" : took(t.ms))}</em>
-    </>
-  );
-  if (t.diff === undefined)
-    return (
-      <div class="tool">
-        <div class="th">{head}</div>
-      </div>
-    );
-  return (
-    <div class={`tool ${open ? "open" : ""}`}>
-      <button
-        type="button"
-        class="th"
-        aria-expanded={open}
-        onClick={() => {
-          set(!open);
-        }}
-      >
-        {head}
-      </button>
-      <div class="tb">
-        <div>
-          <div class="diff">
-            {t.diff.map(([op, line], i) => (
-              <span key={i} class={op === "+" ? "p" : op === "-" ? "m" : ""}>
-                {op} {line}
-              </span>
-            ))}
+      {m === undefined ? null : (
+        <>
+          <hr />
+          <h3>Machine</h3>
+          <div class="mc">
+            <b>
+              {ICON.cloud}GitHub, {m.system}
+            </b>
+            <span>
+              {m.cpus === undefined ? "" : `${String(m.cpus)} ${plural(m.cpus, "CPU")}, `}
+              {m.memory === undefined ? "" : `${wholeGib(m.memory).replace("GiB", "GB")}, `}
+              {m.state === "starting" ? "starting" : `up ${span(now - m.since)}`}
+            </span>
           </div>
-        </div>
-      </div>
-    </div>
+        </>
+      )}
+    </aside>
   );
 }
 
