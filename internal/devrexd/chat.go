@@ -32,8 +32,9 @@ type chat struct {
 	views map[*view]bool
 	moved func() // something changed: for the session's list
 
-	sent   []sent // messages the agent's transcript does not have yet
-	output int    // how much came since it was asked last, for the list's little curve
+	sent   []sent            // messages the agent's transcript does not have yet
+	known  map[string]string // the page's ids of those it has, by its own
+	output int               // how much came since it was asked last, for the list's little curve
 }
 
 // sent is a message on its way: its id is the page's, so that the page finds it again when the
@@ -49,7 +50,7 @@ type view struct {
 func (v *view) end() { v.once.Do(func() { close(v.gone) }) }
 
 func newChat(moved func()) *chat {
-	c := &chat{views: map[*view]bool{}, moved: moved}
+	c := &chat{views: map[*view]bool{}, moved: moved, known: map[string]string{}}
 	c.clear()
 	c.head = devapi.Chat{Todos: []devapi.Todo{}, Files: []devapi.Changed{}, Models: []devapi.Model{}, Commands: []devapi.Command{}}
 	return c
@@ -362,10 +363,14 @@ func (c *chat) sends(id, text string) {
 func (c *chat) took(text, own string) string {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	if id, ok := c.known[own]; ok {
+		return id
+	}
 	text = squeeze(text)
 	for i, s := range c.sent {
 		if s.text == text {
 			c.sent = slices.Delete(c.sent, i, i+1)
+			c.known[own] = s.id
 			return s.id
 		}
 	}

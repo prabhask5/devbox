@@ -93,7 +93,7 @@ func newID() string {
 }
 
 func (d *Daemon) newSession(k kept) *session {
-	s := &session{d: d, k: k}
+	s := &session{d: d, k: k, turn: k.Started}
 	s.chat = newChat(s.changed)
 	switch k.Agent {
 	case devapi.Claude:
@@ -538,6 +538,8 @@ func (s *session) launch(ctx context.Context, first message, resume bool) error 
 		return err
 	}
 	if k.Terminal.Session != "" {
+		// The old terminal's end is not this session's any more.
+		s.keep(func(k *kept) { k.Terminal = rex.Terminal{} })
 		_ = c.Destroy(ctx, k.Terminal.Session)
 	}
 	t, err := c.New(ctx, rex.Start{

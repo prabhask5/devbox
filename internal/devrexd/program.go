@@ -33,6 +33,9 @@ type plan struct {
 	Beside []string `json:"beside,omitempty"`
 	Wait   string   `json:"wait,omitempty"`
 	Port   int      `json:"port,omitempty"`
+	// Thread is the flag that says which conversation it opens, which devrexd makes once the
+	// program beside it is there.
+	Thread string `json:"thread,omitempty"`
 
 	servers map[string][]string // the user's connections, as programs an agent runs
 }
@@ -163,6 +166,18 @@ func together(dir string, p plan, path string) int {
 		if i > 600 {
 			return complain(fmt.Errorf("%s did not start in 30 s", p.Beside[0]))
 		}
+	}
+	if p.Thread != "" {
+		resp, err := client(os.Getenv("DEVREXD_SOCKET"), time.Minute).Get("http://devrexd/sessions/" + os.Getenv("DEVREX_SESSION") + "/thread")
+		if err != nil {
+			return complain(err)
+		}
+		id, _ := io.ReadAll(io.LimitReader(resp.Body, 200))
+		_ = resp.Body.Close()
+		if resp.StatusCode != http.StatusOK {
+			return complain(fmt.Errorf("%s did not open its conversation", p.Beside[0]))
+		}
+		p.Args = append(p.Args, p.Thread, string(id))
 	}
 	// The keys of the terminal are the agent's, and not this program's.
 	signal.Ignore(syscall.SIGINT, syscall.SIGQUIT, syscall.SIGTSTP)

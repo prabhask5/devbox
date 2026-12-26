@@ -51,7 +51,7 @@ func (c *codex) start(_ context.Context, p *plan, first message, resume bool) er
 	k := c.s.now()
 	options := []string{
 		"-c", `approval_policy="never"`, "-c", `sandbox_mode="danger-full-access"`, "-c", "check_for_update_on_startup=false",
-		"-c", "features.default_mode_request_user_input=true", "-c", fmt.Sprintf(`projects.%q.trust_level="trusted"`, k.Dir),
+		"--enable", "default_mode_request_user_input", "-c", fmt.Sprintf(`projects.%q.trust_level="trusted"`, k.Dir),
 	}
 	if k.Model != "" {
 		options = append(options, "-c", fmt.Sprintf("model=%q", k.Model))
@@ -67,7 +67,7 @@ func (c *codex) start(_ context.Context, p *plan, first message, resume bool) er
 	at := "unix://" + c.socket()
 	p.Beside = append([]string{"codex", "app-server", "--listen", at}, options...)
 	p.Wait = c.socket()
-	p.Args = append([]string{"codex"}, "--remote", at, "--dangerously-bypass-approvals-and-sandbox")
+	p.Args = []string{"codex", "--remote", at} // what it may do is its server's to say
 	if resume && k.Thread != "" {
 		p.Args = append(p.Args, "resume", k.Thread)
 	} else {

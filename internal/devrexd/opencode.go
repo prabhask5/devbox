@@ -69,11 +69,11 @@ func (c *openCode) start(_ context.Context, p *plan, first message, resume bool)
 	p.Beside = []string{"opencode", "serve", "--port", strconv.Itoa(port), "--hostname", host}
 	p.Port = port
 	p.Args = []string{"opencode", "attach", "http://127.0.0.1:" + strconv.Itoa(port), "--dir", k.Dir}
+	p.Thread = "--session"
 	c.mu.Lock()
 	c.up = false
 	c.mu.Unlock()
 	if resume && k.Thread != "" {
-		p.Args = append(p.Args, "--session", k.Thread)
 		return nil
 	}
 	c.s.keep(func(k *kept) { k.Thread = "" })
@@ -230,9 +230,6 @@ func (c *openCode) enter(ctx context.Context) error {
 		}
 		k.Thread = made.ID
 		c.s.keep(func(k *kept) { k.Thread = made.ID })
-		if err := c.call(ctx, http.MethodPost, "/tui/select-session", map[string]string{"sessionID": made.ID}, nil); err != nil {
-			return err
-		}
 	}
 	c.mu.Lock()
 	c.thread, c.up = k.Thread, true
@@ -580,8 +577,12 @@ func (c *openCode) tool(p ocPart) {
 		ms := max(0, p.State.Time.End-p.State.Time.Start)
 		t.Ms = &ms
 		t.Failed = p.State.Status == "error" || p.State.Meta.Exit != nil && *p.State.Meta.Exit != 0
-		if p.State.Error == "Tool execution aborted" {
+		if p.State.Error == "Tool execution aborted" || strings.Contains(p.State.Out, "User aborted the command") {
 			t.Failed, t.Stopped, t.Ms = false, true, nil
+		}
+		if t.Stopped {
+			c.s.chat.step(t)
+			return
 		}
 		if p.Tool == "bash" {
 			t.Out = strings.TrimRight(cmp.Or(p.State.Meta.Out, p.State.Out), "\n")
@@ -695,14 +696,14 @@ func (c *openCode) said(ctx context.Context, data []byte) {
 		}
 	case "question.replied", "question.rejected":
 		c.s.chat.drop("ask-" + p.Request)
+		var own []string
+		for _, a := range p.Answers {
+			own = append(own, strings.Join(a, ", "))
+		}
+		if len(own) > 0 {
+			c.s.chat.put(devapi.Item{ID: "said-" + p.Request, K: "you", Text: strings.Join(own, "\n")})
+		}
 		if a := c.s.asked(); a != nil && a.ID == p.Request {
-			var own []string
-			for _, a := range p.Answers {
-				own = append(own, strings.Join(a, ", "))
-			}
-			if len(own) > 0 {
-				c.s.chat.put(devapi.Item{ID: "said-" + p.Request, K: "you", Text: strings.Join(own, "\n")})
-			}
 			c.s.answered(nil)
 		}
 	case "session.status":
@@ -717,12 +718,12 @@ func (c *openCode) said(ctx context.Context, data []byte) {
 			if p.Status.Next-c.s.d.now() > 60_000 {
 				c.s.pauses(ctx, p.Status.Next, p.Status.Message)
 			}
-		case "idle":
-			c.busy = false
 		}
 	case "session.idle":
+		// One that was stopped says so first, and its rest may come after the next message.
+		was := c.busy
 		c.busy = false
-		if c.s.now().State == devapi.Working {
+		if was && c.s.now().State == devapi.Working {
 			c.s.rests(ctx)
 		}
 	case "session.error":

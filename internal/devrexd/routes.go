@@ -24,6 +24,7 @@ func (d *Daemon) routes() {
 	h("GET /sessions/{id}/changes", d.changes)
 	h("GET /sessions/{id}/subagents/{sub}", d.subagentOf)
 	h("POST /sessions/{id}/hook", d.hookOf)
+	h("GET /sessions/{id}/thread", d.threadOf)
 	h("POST /sessions/{id}/ask", d.askFor)
 	h("GET /sessions/{id}/screens", d.shots)
 	h("POST /sessions/{id}/screens", d.takeShots)

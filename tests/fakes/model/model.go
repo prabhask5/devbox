@@ -203,6 +203,9 @@ func tool(body map[string]any, s step) (name string, args map[string]any) {
 				return n
 			}
 		}
+		if body["input"] != nil {
+			return names[len(names)-1] // Codex, which offers some only once they are looked for
+		}
 		return names[0]
 	}
 	switch s.do {
@@ -252,7 +255,24 @@ func tool(body map[string]any, s step) (name string, args map[string]any) {
 		}
 		return name, map[string]any{"description": "A small task", "prompt": with, "subagent_type": map[bool]string{true: "general", false: "general-purpose"}[name == "task"]}
 	case "ask":
-		name = pick("AskUserQuestion", "question", "request_user_input")
+		if body["input"] != nil {
+			// Codex's own question tool is not there in every mode: devbox has one for all.
+			line := "devbox ask"
+			for i, one := range strings.Split(with, " ;; ") {
+				one, many := strings.CutPrefix(one, "many ")
+				if i > 0 {
+					line += " --and"
+				}
+				for _, part := range strings.Split(one, " | ") {
+					line += " '" + part + "'"
+				}
+				if many {
+					line += " --many"
+				}
+			}
+			return tool(body, step{"run", line})
+		}
+		name = pick("AskUserQuestion", "question")
 		var questions []any
 		for i, one := range strings.Split(with, " ;; ") {
 			one, many := strings.CutPrefix(one, "many ")
@@ -265,16 +285,31 @@ func tool(body map[string]any, s step) (name string, args map[string]any) {
 			switch name {
 			case "AskUserQuestion":
 				q["multiSelect"] = many
-			case "question":
-				q["multiple"] = many
 			default:
-				q["id"] = "choice_" + strconv.Itoa(i+1)
+				q["multiple"] = many
 			}
 			questions = append(questions, q)
 		}
 		return name, map[string]any{"questions": questions}
 	}
 	return "", nil
+}
+
+// found are the tools of a search's answer, which may be in groups.
+func found(v any, group string) []any {
+	var out []any
+	for _, t := range list(v) {
+		o := object(t)
+		if inner := list(o["tools"]); len(inner) > 0 {
+			out = append(out, found(inner, str(o["name"]))...)
+			continue
+		}
+		if group != "" {
+			o["of"] = group
+		}
+		out = append(out, o)
+	}
+	return out
 }
 
 func before(s step) string {
@@ -374,9 +409,14 @@ func pause(r *http.Request, d time.Duration) bool {
 // responses is OpenAI's newer API, which Codex speaks.
 func (m *Model) responses(w http.ResponseWriter, r *http.Request, body map[string]any) {
 	user, answered := str(body["input"]), 0
+	searched := false
 	for _, x := range list(body["input"]) {
 		item := object(x)
 		switch kind := str(item["type"]); {
+		case kind == "tool_search_output":
+			// Tools that were not offered at first, and were looked for.
+			searched = true
+			body["tools"] = append(list(body["tools"]), found(item["tools"], "")...)
 		case strings.HasSuffix(kind, "_output"):
 			answered++
 		case str(item["role"]) == "user":
@@ -424,8 +464,18 @@ func (m *Model) responses(w http.ResponseWriter, r *http.Request, body map[strin
 			say(said)
 		}
 		name, args := tool(body, now)
-		data, _ := json.Marshal(args)
-		e.send("response.output_item.done", map[string]any{"type": "response.output_item.done", "item": map[string]any{"type": "function_call", "id": m.id("fc_"), "call_id": m.id("call_"), "name": name, "arguments": string(data)}})
+		if !has(body, name) && !searched {
+			e.send("response.output_item.done", map[string]any{"type": "response.output_item.done", "item": map[string]any{"type": "tool_search_call", "id": m.id("ts_"), "call_id": m.id("call_"), "execution": "client", "arguments": map[string]any{"query": strings.ReplaceAll(name, "_", " "), "limit": 20}}})
+		} else {
+			data, _ := json.Marshal(args)
+			call := map[string]any{"type": "function_call", "id": m.id("fc_"), "call_id": m.id("call_"), "name": name, "arguments": string(data)}
+			for _, t := range list(body["tools"]) {
+				if o := object(t); str(o["name"]) == name && str(o["of"]) != "" {
+					call["namespace"] = o["of"]
+				}
+			}
+			e.send("response.output_item.done", map[string]any{"type": "response.output_item.done", "item": call})
+		}
 	}
 	e.send("response.completed", map[string]any{"type": "response.completed", "response": map[string]any{"id": id, "usage": map[string]any{"input_tokens": 100, "input_tokens_details": nil, "output_tokens": 10, "output_tokens_details": nil, "total_tokens": 110}}})
 }

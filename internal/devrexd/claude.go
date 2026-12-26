@@ -247,7 +247,24 @@ func (c *claude) answer(ctx context.Context, a devapi.Ask, answers [][]string) e
 			return ctx.Err()
 		}
 	}
+	// Nothing is pressed before the question stands there: until then the keys would go into the
+	// next message.
+	stands := func(text string) error {
+		for range 40 {
+			screen := c.s.screenText(ctx)
+			if i := strings.LastIndex(screen, "───"); i >= 0 && strings.Contains(screen[i:], "esc to cancel") && strings.Contains(squeeze(screen[i:]), squeeze(text)) {
+				return nil
+			}
+			if err := pause(ctx, 100*time.Millisecond); err != nil {
+				return err
+			}
+		}
+		return refused("Claude Code does not show the question. Open its terminal to answer it there.")
+	}
 	for i, q := range a.Questions {
+		if err := stands(strings.TrimSuffix(short(q.Text, 60), "…")); err != nil {
+			return err
+		}
 		var given []string
 		if i < len(answers) {
 			given = answers[i]
@@ -292,7 +309,10 @@ func (c *claude) answer(ctx context.Context, a devapi.Ask, answers [][]string) e
 		}
 	}
 	if len(a.Questions) > 1 {
-		return press("\r") // Submit answers
+		if err := stands("Submit answers"); err != nil {
+			return err
+		}
+		return press("\r")
 	}
 	return nil
 }
@@ -768,6 +788,9 @@ func (c *claude) ended(p claudePart, l claudeLine) {
 		where(&t)
 	} else if p.Bad {
 		t.Out = text.String()
+	}
+	if p.Bad && strings.HasPrefix(text.String(), "The user doesn't want to") {
+		t.Ms, t.Failed, t.Stopped, t.Out = nil, false, true, ""
 	}
 	if patch, ok := result["structuredPatch"].([]any); ok && len(patch) > 0 {
 		t.Diff = hunks(patch)

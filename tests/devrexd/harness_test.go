@@ -19,6 +19,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -77,16 +78,21 @@ func start(t *testing.T) *harness {
 	h := &harness{t: t, home: home, model: model.Serve()}
 	t.Cleanup(h.model.Close)
 	h.setUpAgents()
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The commands of devbox's that agents use are devrexd's.
+	h.write(".local/bin/devbox", "#!/bin/sh\nexec '"+self+"' \"$@\"\n")
+	if err := os.Chmod(filepath.Join(home, ".local/bin/devbox"), 0o700); err != nil {
+		t.Fatal(err)
+	}
 	h.repo("app")
 	runtime := filepath.Join(home, "run")
 	if err := os.MkdirAll(runtime, 0o700); err != nil {
 		t.Fatal(err)
 	}
 	h.rex(runtime)
-	self, err := os.Executable()
-	if err != nil {
-		t.Fatal(err)
-	}
 	h.o = devrexd.Options{
 		Home: home, Data: filepath.Join(home, "data"), State: filepath.Join(home, "state"), Runtime: runtime, Code: filepath.Join(home, "code"), Work: filepath.Join(home, "work"),
 		Artifacts: filepath.Join(home, "artifacts"), Rex: filepath.Join(runtime, "rex", "server.sock"), Socket: filepath.Join(runtime, "devrexd.sock"), Self: self,
@@ -156,6 +162,7 @@ func (h *harness) rex(runtime string) {
 			cmd.Env = append(cmd.Env, name+"="+v, "NO_PROXY=127.0.0.1,localhost")
 		}
 	}
+	cmd.SysProcAttr = &syscall.SysProcAttr{Pdeathsig: syscall.SIGKILL}
 	if err := cmd.Start(); err != nil {
 		h.t.Skipf("Rex is not here: %v", err)
 	}
@@ -180,6 +187,13 @@ func (h *harness) open() {
 }
 
 func (h *harness) close() {
+	// Nothing of a session outlives its test.
+	var all []devapi.Session
+	if h.call(http.MethodGet, "sessions", nil, &all) == nil {
+		for _, s := range all {
+			_ = h.call(http.MethodDelete, "sessions/"+s.ID, nil, nil)
+		}
+	}
 	h.stop()
 	<-h.done
 	h.http.CloseIdleConnections()

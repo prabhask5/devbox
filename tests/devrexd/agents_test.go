@@ -89,3 +89,172 @@ func TestAnAgentWorks(t *testing.T) {
 		}
 	})
 }
+
+func (h *harness) send(id, message, text string) {
+	h.t.Helper()
+	h.must(http.MethodPost, "sessions/"+id+"/messages", map[string]any{"id": message, "text": text}, nil)
+}
+
+func TestAnAgentAsks(t *testing.T) {
+	each(t, func(t *testing.T, agent string) {
+		h := start(t)
+		id := h.begin(devapi.Start{Agent: agent, Repo: "app", Text: "ask Which colour? | Red | Blue\nsay It is decided"})
+		s := h.stands(id, devapi.Asking)
+		if s.Ask == nil || len(s.Ask.Questions) != 1 || s.Ask.Questions[0].Text != "Which colour?" || len(s.Ask.Questions[0].Options) != 2 || s.Ask.Questions[0].Options[1].Label != "Blue" {
+			t.Fatalf("it asks %+v", s.Ask)
+		}
+		h.must(http.MethodPost, "sessions/"+id+"/answer", map[string]any{"ask": s.Ask.ID, "answers": [][]string{{"Blue"}}}, nil)
+		h.stands(id, devapi.Idle)
+		if c := h.chat(id); !said(c, "you", "Blue") || !said(c, "say", "It is decided") || slices.ContainsFunc(c.Items, func(i devapi.Item) bool { return i.K == "ask" }) {
+			t.Errorf("after the answer:\n%s", c)
+		}
+		// Several at once, with more than one answer and with words of one's own.
+		h.send(id, "m2", "ask Which colour? | Red | Blue ;; many Which sizes? | Small | Mid | Large\nsay Both are decided")
+		s = h.stands(id, devapi.Asking)
+		if len(s.Ask.Questions) != 2 {
+			t.Fatalf("it asks %+v", s.Ask)
+		}
+		sizes := []string{"Small", "Large"}
+		h.must(http.MethodPost, "sessions/"+id+"/answer", map[string]any{"ask": s.Ask.ID, "answers": [][]string{{"Green, please"}, sizes}}, nil)
+		h.stands(id, devapi.Idle)
+		if c := h.chat(id); !said(c, "you", "Green, please\n"+strings.Join(sizes, ", ")) || !said(c, "say", "Both are decided") {
+			t.Errorf("after the answers:\n%s\n%s", c, h.screen(id))
+		}
+	})
+}
+
+func TestAnAgentIsStopped(t *testing.T) {
+	each(t, func(t *testing.T, agent string) {
+		h := start(t)
+		id := h.begin(devapi.Start{Agent: agent, Repo: "app", Text: "run sleep 60\nsay never"})
+		h.until("the step", 60e9, func() bool { return step(h.chat(id), "Run", "sleep 60") != nil })
+		if s := h.session(id); s.State != devapi.Working || !strings.HasPrefix(s.Status, "Running sleep") {
+			t.Errorf("while it runs: %s, %s", s.State, s.Status)
+		}
+		h.must(http.MethodPost, "sessions/"+id+"/stop", nil, nil)
+		h.stands(id, devapi.Asking)
+		c := h.chat(id)
+		if t1 := step(c, "Run", "sleep 60"); t1 == nil || !t1.Stopped && !t1.Failed || !said(c, "note", "You stopped it after") {
+			t.Errorf("after the stop: %+v\n%s", t1, c)
+		}
+		h.send(id, "m2", "say Going on")
+		h.stands(id, devapi.Idle)
+		if c := h.chat(id); !said(c, "say", "Going on") {
+			t.Errorf("it did not go on:\n%s", c)
+		}
+	})
+}
+
+func TestTheModelFails(t *testing.T) {
+	each(t, func(t *testing.T, agent string) {
+		h := start(t)
+		id := h.begin(devapi.Start{Agent: agent, Repo: "app", Text: "say hello"})
+		h.stands(id, devapi.Idle)
+		h.send(id, "m2", "fail")
+		s := h.stands(id, devapi.Failed)
+		if s.Ask == nil || !s.Ask.Stopped {
+			t.Errorf("Home is not told: %+v", s.Ask)
+		}
+		if c := h.chat(id); !said(c, "note", "the model failed") {
+			t.Errorf("the chat does not say why:\n%s", c)
+		}
+		h.send(id, "m3", "say It works again")
+		h.stands(id, devapi.Idle)
+	})
+}
+
+func TestAnAgentStartsOthers(t *testing.T) {
+	each(t, func(t *testing.T, agent string) {
+		h := start(t)
+		id := h.begin(devapi.Start{Agent: agent, Repo: "app", Text: "task run echo from below\nsay The other one is on it"})
+		var sub devapi.Sub
+		h.until("the subagent to end", 60e9, func() bool {
+			for _, i := range h.chat(id).Items {
+				if len(i.Subs) > 0 {
+					sub = i.Subs[0]
+				}
+			}
+			return sub.Ended != 0
+		})
+		var items []devapi.Item
+		h.must(http.MethodGet, "sessions/"+id+"/subagents/"+sub.ID, nil, &items)
+		if step(look{devapi.Chat{Items: items}}, "Run", "echo from below") == nil {
+			t.Errorf("what it did: %+v, of %+v", items, sub)
+		}
+		h.stands(id, devapi.Idle)
+	})
+}
+
+// The agent's own program ends, however: the session says so, and goes on from there.
+func TestAnAgentThatDiedIsResumed(t *testing.T) {
+	each(t, func(t *testing.T, agent string) {
+		h := start(t)
+		id := h.begin(devapi.Start{Agent: agent, Repo: "app", Text: "say Remember the blue door"})
+		h.stands(id, devapi.Idle)
+		if out := command(t, h.home, "pkill", "-KILL", "-f", map[string]string{devapi.Claude: "claude --dangerously", devapi.Codex: "codex --remote", devapi.OpenCode: "opencode attach"}[agent]); out != "" {
+			t.Log(out)
+		}
+		s := h.stands(id, devapi.Stopped)
+		if s.Ended == 0 || !slices.ContainsFunc(h.chat(id).Items, func(i devapi.Item) bool { return i.K == "dead" }) {
+			t.Errorf("it does not say that it ended: %+v\n%s", s, h.chat(id))
+		}
+		if err := h.call(http.MethodPost, "sessions/"+id+"/messages", map[string]any{"id": "m", "text": "say no"}, nil); err == nil {
+			t.Error("a stopped agent took a message")
+		}
+		h.must(http.MethodPost, "sessions/"+id+"/resume", nil, nil)
+		h.stands(id, devapi.Idle)
+		h.send(id, "m2", "say The door again")
+		h.until("the answer", 40e9, func() bool { return said(h.chat(id), "say", "The door again") })
+		if c := h.chat(id); !said(c, "say", "Remember the blue door") {
+			t.Errorf("it forgot what came before:\n%s", c)
+		}
+	})
+}
+
+// devrexd ends and starts again, as at an update: every session is as it was.
+func TestDevrexdStartsAgain(t *testing.T) {
+	each(t, func(t *testing.T, agent string) {
+		h := start(t)
+		id := h.begin(devapi.Start{Agent: agent, Repo: "app", Text: "say Before\nrun echo one\nsay Still before"})
+		h.stands(id, devapi.Idle)
+		was := h.chat(id)
+		h.stop()
+		<-h.done
+		h.open()
+		h.until("the chat to be back", 30e9, func() bool { return said(h.chat(id), "say", "Still before") })
+		if c := h.chat(id); len(c.Items) != len(was.Items) {
+			t.Errorf("before:\n%s\nafter:\n%s", was, c)
+		}
+		h.send(id, "m2", "say After")
+		h.until("the answer", 40e9, func() bool { return said(h.chat(id), "say", "After") })
+		h.stands(id, devapi.Idle)
+	})
+}
+
+func TestTheModelChanges(t *testing.T) {
+	each(t, func(t *testing.T, agent string) {
+		if agent == devapi.OpenCode {
+			t.Skip("the test's opencode has one model")
+		}
+		h := start(t)
+		id := h.begin(devapi.Start{Agent: agent, Repo: "app", Text: "say hello"})
+		h.stands(id, devapi.Idle)
+		c := h.chat(id)
+		to := c.Models[1]
+		h.must(http.MethodPost, "sessions/"+id+"/model", map[string]any{"model": to.Name, "effort": "Low"}, nil)
+		h.send(id, "m2", "say hello again")
+		h.until("the answer", 40e9, func() bool { return said(h.chat(id), "say", "hello again") })
+		last := ""
+		for _, r := range h.model.Seen() {
+			if m, _ := r.Body["model"].(string); m != "" {
+				last = m
+			}
+		}
+		if !strings.Contains(last, to.ID) {
+			t.Errorf("the model was asked for as %q, not %q\n%s", last, to.ID, h.screen(id))
+		}
+		if c := h.chat(id); c.Model != to.Name || c.Effort != "Low" {
+			t.Errorf("the chat says %s, %s", c.Model, c.Effort)
+		}
+	})
+}

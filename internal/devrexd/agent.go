@@ -98,9 +98,6 @@ func (s *session) tells(ctx context.Context, m message, shown []string) error {
 		return nil
 	}
 	s.chat.sends(m.id, m.text)
-	if err := s.bot.send(ctx, m); err != nil {
-		return err
-	}
 	if len(shown) > 0 {
 		s.mu.Lock()
 		if s.pictures == nil {
@@ -109,8 +106,14 @@ func (s *session) tells(ctx context.Context, m message, shown []string) error {
 		s.pictures[m.id] = shown
 		s.mu.Unlock()
 	}
-	if s.now().State != devapi.Working {
+	was := s.now()
+	if was.State != devapi.Working {
+		s.asks(nil)
 		s.stands(devapi.Working, "Thinking")
+	}
+	if err := s.bot.send(ctx, m); err != nil {
+		s.stands(was.State, was.Status)
+		return err
 	}
 	return nil
 }
@@ -132,10 +135,12 @@ func (d *Daemon) answerTo(w http.ResponseWriter, r *http.Request) error {
 			s.answered(a.Answers)
 			return nil
 		}
+		// Before it has the answer: it may be done with it the moment it has.
+		s.answered(a.Answers)
 		if err := s.bot.answer(r.Context(), *ask, a.Answers); err != nil {
+			s.asks(ask)
 			return err
 		}
-		s.answered(a.Answers)
 		return nil
 	})
 }
@@ -199,6 +204,23 @@ func (d *Daemon) hookOf(w http.ResponseWriter, r *http.Request) error {
 		s.bot.hook(d.ctx, data) //nolint:contextcheck // what it begins goes on after the hook
 	}
 	return ok(w, nil)
+}
+
+// threadOf is what the session's agent calls its conversation, once there is one.
+func (d *Daemon) threadOf(w http.ResponseWriter, r *http.Request) error {
+	s, err := d.session(r.PathValue("id"))
+	if err != nil {
+		return err
+	}
+	for {
+		if k := s.now(); k.Thread != "" {
+			_, _ = w.Write([]byte(k.Thread))
+			return nil
+		}
+		if err := pause(r.Context(), d.o.Quick); err != nil {
+			return err
+		}
+	}
 }
 
 func (d *Daemon) chatOf(w http.ResponseWriter, r *http.Request) error {
@@ -285,7 +307,7 @@ func (s *session) stoppedAt(id string) {
 	s.chat.halt()
 	s.chat.put(devapi.Item{ID: id, K: "note", Icon: "stop", Text: text})
 	s.asks(nil)
-	s.stands(devapi.Idle, "Waiting on you")
+	s.stands(devapi.Asking, "Waiting on you")
 }
 
 func span(d time.Duration) string {
