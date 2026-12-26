@@ -4,7 +4,7 @@
 set -eu
 cache=/var/cache/devbox
 usage() {
-  echo "usage: devbox-root upgrade | code-server-fetch <version> <arch> | code-server-install <version> <arch> | code-server-restart | rex-install <version> | metrics-install <version> <arch> <sha256> | metrics-use <version> | metrics-restart | session-remove <terminal id> | limits <journal MiB> <var-tmp days>" >&2
+  echo "usage: devbox-root upgrade | code-server-fetch <version> <arch> | code-server-install <version> <arch> | code-server-restart | rex-install <version> | metrics-install <version> <arch> <sha256> | metrics-use <version> | metrics-restart | session-remove <terminal id> | session-net <n> | session-net-remove <n> | session-enter <n> <program> [argument…] | limits <journal MiB> <var-tmp days>" >&2
   exit 2
 }
 version() { case "${1:-}" in '' | -* | *[!0-9A-Za-z.~+-]*) echo "devbox-root: not a version: ${1:-}" >&2; exit 2 ;; esac; }
@@ -17,7 +17,74 @@ release() { version "${1:-}"; case "$1" in [0-9]*) ;; *) echo "devbox-root: not 
 sha256() { case "${1:-}" in *[!0-9a-f]*) ;; ????????????????????????????????????????????????????????????????) return 0 ;; esac; echo "devbox-root: not a SHA-256: ${1:-}" >&2; exit 2; }
 export DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=l
 number() { case "${1:-}" in '' | *[!0-9]*) echo "devbox-root: not a number: ${1:-}" >&2; exit 2 ;; esac; }
+# A session's network (DevRex): a namespace `dv<n>` with a localhost of its own, one cable to the
+# devbox, and the way out through it. Sessions do not reach each other.
+network() {
+  number "${1:-}"
+  [ "$1" = 0 ] || case "$1" in 0* | ??????*) echo "devbox-root: not a session's network: $1" >&2; exit 2 ;; esac
+  [ "$1" -lt 16384 ] || { echo "devbox-root: not a session's network: $1" >&2; exit 2; }
+  ns=dv$1 cable=dvo$1 net=10.201.$(($1 / 64)) at=$(($1 % 64 * 4))
+}
+# Adds a rule of the firewall once. rule <table> <where> <chain> <rule…>
+rule() {
+  table=$1 where=$2 chain=$3; shift 3
+  iptables -w 10 -t "$table" -C "$chain" "$@" 2>/dev/null || iptables -w 10 -t "$table" "$where" "$chain" "$@"
+}
 case "${1:-}" in
+  session-net)
+    network "${2:-}"
+    # Two sessions may begin at once: one makes its network after the other.
+    exec 9>/run/devbox-net.lock; flock 9
+    if [ -e "/run/netns/$ns" ] && ip link show "$cable" >/dev/null 2>&1; then exit 0; fi
+    ip netns del "$ns" 2>/dev/null || true
+    ip link del "$cable" 2>/dev/null || true
+    ip netns add "$ns"
+    ip link add "$cable" type veth peer name eth0 netns "$ns"
+    ip addr add "$net.$((at + 1))/30" dev "$cable"
+    ip link set "$cable" up
+    ip -n "$ns" addr add "$net.$((at + 2))/30" dev eth0
+    ip -n "$ns" link set lo up
+    ip -n "$ns" link set eth0 up
+    ip -n "$ns" route add default via "$net.$((at + 1))"
+    sysctl -q -w net.ipv4.ip_forward=1
+    # Docker's own rules drop what is forwarded and not its own.
+    rule filter -I FORWARD -s 10.201.0.0/16 -j ACCEPT
+    rule filter -I FORWARD -d 10.201.0.0/16 -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT
+    rule filter -I FORWARD -s 10.201.0.0/16 -d 10.201.0.0/16 -j DROP
+    rule nat -A POSTROUTING -s 10.201.0.0/16 ! -d 10.201.0.0/16 -j MASQUERADE
+    ;;
+  session-net-remove)
+    network "${2:-}"
+    [ -e "/run/netns/$ns" ] || exit 0
+    # What still runs there is the session's, which is closed.
+    left=$(ip netns pids "$ns" || true)
+    if [ -n "$left" ]; then
+      # shellcheck disable=SC2086 # a list of processes
+      kill $left 2>/dev/null || true
+      for _ in 1 2 3 4 5 6 7 8 9 10; do
+        [ -n "$(ip netns pids "$ns")" ] || break
+        sleep 0.2
+      done
+      # shellcheck disable=SC2046 # as above
+      kill -9 $(ip netns pids "$ns") 2>/dev/null || true
+    fi
+    ip netns del "$ns"
+    ip link del "$cable" 2>/dev/null || true
+    ;;
+  session-enter)
+    # Runs a program in the session's network as the user who asked, with nothing of root's. Names
+    # are asked of the servers the devbox itself asks: its own resolver listens on its own localhost.
+    network "${2:-}"; shift 2
+    [ "$#" -gt 0 ] || usage
+    names=/run/systemd/resolve/resolv.conf
+    grep -qs '^nameserver' "$names" || names=
+    export names
+    # shellcheck disable=SC2016 # the inner shell's own
+    exec nsenter "--net=/run/netns/$ns" -- unshare --mount --propagation slave -- sh -c '
+      [ -z "$names" ] || mount --bind "$names" "$(readlink -f /etc/resolv.conf)"
+      unset names
+      exec setpriv --reuid "$SUDO_UID" --regid "$SUDO_GID" --init-groups --inh-caps=-all -- "$@"' sh "$@"
+    ;;
   session-remove)
     # A closed terminal's own directory, with what a container wrote into it as root. The path is
     # made here from the user's home and an id that is checked to be one, never taken whole.

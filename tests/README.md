@@ -6,13 +6,13 @@ Every test in the repository lives here, apart from small unit tests of pure fun
 tests/
   go/<package>/     Go tests, as external test packages (package <name>_test)
   rust/             the devbox-tests crate: the CLI, setup plans, update, sync, context, config; src/hosts.rs is the fake server
-  web/              Vitest suites for the boot screen
+  web/              Vitest suites for the boot screen and DevRex
   e2e/              Playwright scenarios, the full-stack harness, the visual baselines
   container/        the gateway in front of the real OpenSSH server and the real Rex, in Docker
   agents/           qa and the skills devbox puts in the VM (Python); live/ runs them with real browsers and the Android emulator
   compat/           a consumer crate outside the workspace: the library crates as an embedder sees them
   perf/             the measurements behind budgets.toml
-  fakes/            fake Incus and VM services
+  fakes/            fake Incus and VM services, Rex, Claude Code, a model, a standards dashboard, a system's passkeys
   fixtures/         golden files and recorded answers
 ```
 
@@ -39,6 +39,8 @@ A fake is only worth something if it answers like the real thing, so each is hel
 - **Incus** (`fakes/incus`): the part of Incus's REST API devbox uses, on a unix socket, with delays and failures a test can switch on (a start that fails, a restore that fails, a socket that is gone) and a log of what it was asked. `fixtures/incus/` holds what a real Incus 6.0 answered; the fake is tested to answer with the same shapes. Like Incus, it restores saved memory only when a start asks for it. It has storage pools (`SetPool`: driver, source, total and used; `SilencePool` for one that cannot be measured); the host's `/proc`, `/sys` and disks beside it are `sys.FakeDisks`. The Rust fake Incus has the same (`pool_bytes`, `pool_driver`, `pool_source`, `pool_silent`). `fixtures/pool/cases.json` is the measure of a pool case by case, run by `go/pool` and `rust/tests/pool.rs`.
 - **The VM's services** (`fakes/sshd`, `fakes/wsecho` and the test harnesses): stand-ins for code-server and for sshd (a real SSH server with a shell, exec, sftp, forwards and agent forwarding).
 
+- **What runs in DevRex's sessions**: `fakes/rex` speaks Rex's own protocol with real terminals, `fakes/claude` writes the transcript and runs the hooks that Claude Code does, and `fakes/model` is a model that does what its message says (`run`, `ask`, `write`…), for the three real agents. The tests of `go/devrexd` hold the first two to the real programs: with `DEVREX_REAL=1` the same tests run with Rex, Claude Code, Codex and opencode themselves. `fakes/box` is a whole devrexd on them, for the browser.
+- **The internet** (`fakes/ci`): a standards dashboard with the answers a real one gives for its own demo (`fixtures/dashboard/`), its pairing and its stream.
 - **The host** (`rust/src/hosts.rs`): a `FakeSystem` that answers as a server with Incus, Dokploy's Traefik and Docker network, an installed release, `systemctl` that remembers what is on, and the outside view (`api.ipify.org`, `ssh-keyscan`) for `doctor`. `fixtures/hosts/` holds a host as a release left it (`v1.0.0/`: every file with mode and owner, and the VM's Incus settings), which the update's unattended `up` and `down` are run on.
 
 ## Real programs (`container/`)
@@ -49,7 +51,7 @@ A fake is only worth something if it answers like the real thing, so each is hel
 
 Playwright starts `go run ./tests/e2e/harness`: a fake Incus, the real gateway behind a TLS front that plays Traefik, and a fake code-server and sshd, all in one process. The editor is `https://127.0.0.1:27101`, and a control API on `:27100` resets the stack and injects faults (`POST /reset`, `POST /set?…`, `GET /incus`); `e2e/stack.ts` wraps it.
 
-DevRex is at `https://127.0.0.1:27102` in the same stack. `demo.spec.ts` plays every moment of its demo (ARCHITECTURE.md § DevRex, *Demo mode*).
+DevRex is at `https://127.0.0.1:27102` in the same stack. `demo.spec.ts` plays every moment of its demo (ARCHITECTURE.md § DevRex, *Demo mode*). `devrex.spec.ts` uses the app as a person does, on the real gateway and the real devrexd: `POST /reset?devrex=1` puts one in the devbox, `POST /session` gives the cookie of somebody who signed in, and `POST /link` the link of `devbox passkey`.
 
 Every scenario runs in two projects: WebKit with an iPhone profile, and desktop Chromium.
 

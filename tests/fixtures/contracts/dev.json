@@ -1,1 +1,1 @@
-{"v":1,"host":"dev.example.com"}
+{"v":1,"host":"dev.example.com","code":"code.example.com","party":"example.com","home":[{"host":"dev.home","code":"code.home"}]}

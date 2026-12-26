@@ -258,7 +258,6 @@ export const load = (left = false): Load => ({
     },
   ],
   awake: "Claude Code is working.",
-  sleepsAfter: 5 * M,
   room: 2,
 });
 
@@ -504,7 +503,7 @@ const SCREENS: Record<string, string[]> = { code: SHELL_SCREEN, logs: LOG_SCREEN
 const awake = (): State => ({
   ...EMPTY,
   seen: START,
-  power: { state: "awake", since: START - 134 * M - 5 * S },
+  power: { state: "awake", since: START - 134 * M - 5 * S, after: 5 * M },
   sessions: sessions(),
   load: load(),
   history: history(),
@@ -585,7 +584,8 @@ export class World implements Backend {
   }
 
   set(change: Partial<State>): void {
-    this.store.set(change);
+    const { power } = change;
+    this.store.set(power === undefined ? change : { ...change, power: { after: 5 * M, ...power } });
   }
 
   session(id: string, change: Partial<Session> | "gone"): void {
@@ -838,9 +838,14 @@ export class World implements Backend {
     this.tell(`runs/${p.repo}/${String(p.id)}`);
   }
 
-  need(): void {
-    /* everything is there, or a moment hides it */
+  /** Everything is there, or a moment hides it. */
+  need(): () => void {
+    return () => undefined;
   }
+  look(): void {
+    // No notification of the demo's comes from outside it.
+  }
+
   upload(file: File): Promise<string> {
     return Promise.resolve(file.name);
   }

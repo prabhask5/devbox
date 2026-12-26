@@ -1,5 +1,5 @@
 import type { JSX } from "preact";
-import { useEffect, useMemo, useRef, useState } from "preact/hooks";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
 import { encode } from "uqr";
 import { usePart, useUi } from "../context.ts";
 import { Mech } from "../mech/Mech.tsx";
@@ -26,12 +26,16 @@ export function Gate({ at }: { at: At }): JSX.Element {
 
 function Setup(): JSX.Element {
   const { toast } = useUi();
+  const link = usePart((s) => s.link);
   return (
     <Stage
       look="standby"
       clip="off"
       title="Set up your passkey"
-      about="devbox opens with a passkey, and there isn't one yet. Run this on your server and open the link it prints."
+      about={
+        link ??
+        "devbox opens with a passkey, and there isn't one yet. Run this on your server and open the link it prints."
+      }
     >
       <div class="cmdl">
         devbox passkey
@@ -83,7 +87,7 @@ function SignIn({ at }: { at: At & { is: "out" } }): JSX.Element {
   const [face, show] = useState<"" | "on" | "ok">("");
   const [pad, pin] = useState(false);
   const [digits, type] = useState("");
-  const [bad, say] = useState("");
+  const [bad, say] = useState(usePart((s) => s.link) ?? "");
   const input = useRef<HTMLInputElement>(null);
   const over = (wake: boolean, to?: string): void => {
     show("ok");
@@ -107,8 +111,8 @@ function SignIn({ at }: { at: At & { is: "out" } }): JSX.Element {
       },
     );
   };
-  useEffect(() => {
-    if (pad) input.current?.focus();
+  useLayoutEffect(() => {
+    if (pad) input.current?.focus({ preventScroll: true });
   }, [pad]);
   useEffect(() => {
     if (digits.length !== 6) return;
@@ -136,7 +140,7 @@ function SignIn({ at }: { at: At & { is: "out" } }): JSX.Element {
             : pad
               ? "Six digits."
               : asleep
-                ? `It went to sleep ${span(now() - power.since).replace(/ min$/, " minutes")} ago, with nothing running.`
+                ? `It went to sleep ${span(now() - power.since).replace(/ min$/, " minutes")} ago, ${power.why ?? "with nothing running"}.`
                 : "Your devbox's sessions, terminals and docs."
       }
     >
@@ -206,8 +210,21 @@ function First({ at }: { at: At & { is: "first" } }): JSX.Element {
   useEffect(() => {
     if (at.step !== undefined) go(at.step);
   }, [at.step]);
+  useLayoutEffect(() => {
+    if (step === 1) input.current?.focus({ preventScroll: true });
+  }, [step]);
+  // The phone comes in with a link of its own.
+  const [link, find] = useState(at.phone);
   useEffect(() => {
-    if (step === 1) input.current?.focus();
+    if (step === 2 && !phone && link === undefined)
+      backend.act({ do: "set", key: "device.add", value: true }).then(
+        ({ id }) => {
+          find(id);
+        },
+        (e: unknown) => {
+          toast(e instanceof Error ? e.message : "devbox did not answer");
+        },
+      );
   }, [step]);
   const done = useRise((step + 1) / 3, step / 3);
   const end = (): void => {
@@ -238,7 +255,7 @@ function First({ at }: { at: At & { is: "first" } }): JSX.Element {
                 show("ok");
                 after(700, () => {
                   show("");
-                  go(1);
+                  go(at.pin === true ? 2 : 1);
                 });
               }, no);
             }}
@@ -322,7 +339,7 @@ function First({ at }: { at: At & { is: "first" } }): JSX.Element {
       title="Pair your iPhone"
       about="Point its camera at this code."
     >
-      <Qr text={at.phone} />
+      <Qr text={link} />
       <div class="pk fades8">
         <button type="button" class="btn" onClick={end}>
           Later
@@ -346,8 +363,9 @@ function useRise(to: number, from: number): number {
 }
 
 /** A link as a code for a camera. */
-function Qr({ text }: { text: string }): JSX.Element {
-  const code = useMemo(() => encode(text, { ecc: "M", border: 0 }), [text]);
+function Qr({ text }: { text: string | undefined }): JSX.Element {
+  // Until there is a link, its room is there.
+  const code = useMemo(() => encode(text ?? "devbox", { ecc: "M", border: 0 }), [text]);
   const d = useMemo(
     () =>
       code.data
@@ -365,7 +383,7 @@ function Qr({ text }: { text: string }): JSX.Element {
         aria-label="A code for your iPhone's camera"
         shape-rendering="crispEdges"
       >
-        <path d={d} fill="#14182e" />
+        {text === undefined ? null : <path d={d} fill="#14182e" />}
       </svg>
     </div>
   );

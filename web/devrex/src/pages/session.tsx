@@ -22,10 +22,7 @@ export function Session({ id }: { id: string }): JSX.Element {
   const chat = usePart((s) => s.chats[id]);
   const s = sessions?.find((x) => x.id === id);
   const agent = s !== undefined && s.agent !== "tm";
-  useEffect(() => {
-    backend.need("sessions");
-    backend.need("docs");
-  }, []);
+  useEffect(() => backend.need("sessions", "docs"), []);
   useEffect(() => (agent ? backend.chat(id) : undefined), [id, agent]);
   if (sessions !== undefined && s === undefined) {
     return (

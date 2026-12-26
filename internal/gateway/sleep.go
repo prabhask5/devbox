@@ -113,6 +113,7 @@ func (g *Gateway) sleep(reason, by string, maintain, force bool) <-chan struct{}
 		if g.sleeping != nil {
 			g.sleeping.Step, g.sleeping.StepBegan = "saving", started.UnixMilli()
 		}
+		g.savedNow = 0
 		told, step := g.savingBegins(size)
 		g.publishLocked()
 		g.mu.Unlock()
@@ -148,6 +149,7 @@ func (g *Gateway) sleep(reason, by string, maintain, force bool) <-chan struct{}
 		if err == nil {
 			g.closeConns(false)
 			g.endFlights()
+			g.devrexd.drop()
 			g.transport.CloseIdleConnections()
 		}
 		back := g.wantedBack.Swap(nil)
@@ -174,6 +176,7 @@ func (g *Gateway) sleep(reason, by string, maintain, force bool) <-chan struct{}
 			g.decide(DecisionSlept, "asleep ("+modeWords(mode)+"): "+reason)
 			g.answerAsk("asleep", "")
 			g.writeState(lastStopFile, g.lastStop)
+			g.noteSlept(reason, by, mode)
 			if g.wake != nil && (g.wake.done || g.wake.err != "") {
 				g.wake = nil
 			}

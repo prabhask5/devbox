@@ -49,6 +49,9 @@ fn linked(system: &dyn System, repo: &Path) -> Vec<Linked> {
     let Some(text) = git(system, repo, &["worktree", "list", "--porcelain"]) else {
         return Vec::new();
     };
+    // DevRex's sessions work in copies of their own, `~/work/<session>/`: devrexd makes and removes
+    // them, and one that was just made is not one whose work is done.
+    let devrex = repo.parent().and_then(Path::parent).map(|home| home.join("work"));
     let mut found = Vec::new();
     // The first block is the main checkout; it never goes.
     for block in text.split("\n\n").skip(1) {
@@ -69,7 +72,9 @@ fn linked(system: &dyn System, repo: &Path) -> Vec<Linked> {
                 break;
             }
         }
-        if let (Some(path), Some(branch)) = (path, branch) {
+        if let (Some(path), Some(branch)) = (path, branch)
+            && !devrex.as_ref().is_some_and(|devrex| path.starts_with(devrex))
+        {
             found.push(Linked { path, branch });
         }
     }

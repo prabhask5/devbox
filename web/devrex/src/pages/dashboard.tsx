@@ -64,11 +64,10 @@ export function Dashboard(): JSX.Element {
   const { phone, backend } = useUi();
   const sessions = usePart((s) => s.sessions);
   const load = usePart((s) => s.load);
-  useEffect(() => {
-    backend.need("sessions");
-    backend.need("load");
-    if (phone) backend.need("waits");
-  }, [phone]);
+  useEffect(
+    () => backend.need("sessions", "load", ...(phone ? (["waits"] as const) : [])),
+    [phone],
+  );
   const ready = sessions !== undefined && load !== undefined;
   return (
     <Page ready={ready} shape={<Shape phone={phone} />}>

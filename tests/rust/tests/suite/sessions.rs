@@ -1051,6 +1051,9 @@ fn only_worktrees_whose_work_is_elsewhere_are_offered_and_none_goes_without_aski
         let head = std::fs::File::options().write(true).open(format!("{own}/HEAD")).unwrap();
         head.set_modified(sb.system.now - Duration::from_hours(hours)).unwrap();
     }
+    // A copy a session of DevRex's works in is devrexd's, however finished it looks.
+    let devrex = sb.home().join("work/01a26005/app");
+    sb.git(&repo, &["worktree", "add", "-q", "-b", "fix-it", &devrex.display().to_string()]);
     let ready = sessions::ready_worktrees(&sb.system, &sb.home().join("code"));
     let mut names: Vec<&str> = ready.iter().map(|w| w.branch.as_str()).collect();
     names.sort_unstable();
@@ -1061,6 +1064,7 @@ fn only_worktrees_whose_work_is_elsewhere_are_offered_and_none_goes_without_aski
     for name in ["unpushed", "changed", "stashed"] {
         assert!(tree(name).exists(), "{name}");
     }
+    assert!(devrex.exists());
     assert!(sb.git(&repo, &["stash", "list"]).contains("stashed"));
 }
 

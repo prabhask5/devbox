@@ -5,6 +5,7 @@ import (
 	"crypto/ed25519"
 	"crypto/rand"
 	"crypto/rsa"
+	"crypto/sha256"
 	"encoding/json"
 	"encoding/pem"
 	"fmt"
@@ -184,7 +185,10 @@ func (k *keyList) reload() (warnings []string, changed bool) {
 	info, err := os.Stat(path)
 	stamp := "missing"
 	if err == nil {
-		stamp = fmt.Sprintf("%d:%d:%o:%d", info.Size(), info.ModTime().UnixNano(), info.Mode().Perm(), ownerOf(info))
+		// What is in it, and not when it was written: two keys are as long as each other, and two
+		// writes in one tick of the file system's clock have the same time.
+		data, _ := os.ReadFile(path) //nolint:gosec // devbox's own config
+		stamp = fmt.Sprintf("%x:%o:%d", sha256.Sum256(data), info.Mode().Perm(), ownerOf(info))
 	}
 	k.mu.Lock()
 	defer k.mu.Unlock()

@@ -133,6 +133,11 @@ func (g *Gateway) health() Health {
 		if g.pool.low {
 			add(g.pool.problem())
 		}
+		if g.devrexOn() {
+			for _, problem := range g.api.Trouble() {
+				add(problem)
+			}
+		}
 		if sshd := g.sshd.Load(); sshd != nil {
 			for _, problem := range sshd.problems(now, g.t.WakeFailedFor) {
 				add(problem)
@@ -153,6 +158,13 @@ func (g *Gateway) health() Health {
 		if g.vm == VMRunning && g.phase == PhaseIdle && !g.upSince.IsZero() && now.Sub(g.upSince) >= g.t.SettleFor {
 			if now.Sub(g.codeOKAt) > stale {
 				add("VM is up but code-server is not responding")
+			}
+			if g.api != nil && g.devHost.Load() != nil {
+				if g.api.Linked() {
+					g.devrexdOKAt = now
+				} else if now.Sub(g.devrexdOKAt) >= time.Minute {
+					add("devrexd is not responding")
+				}
 			}
 			if b := g.vmBusy; !b.failedAt.IsZero() && now.Sub(b.failedAt) >= g.t.BusyFailedFor {
 				add("VM does not say whether anything runs, so it stays awake: " + b.err.Error())

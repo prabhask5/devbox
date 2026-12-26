@@ -14,10 +14,7 @@ import { useAsk } from "./sheets.tsx";
 export function Devbox(): JSX.Element {
   const { phone, backend } = useUi();
   const load = usePart((s) => s.load);
-  useEffect(() => {
-    backend.need("load");
-    backend.need("log");
-  }, []);
+  useEffect(() => backend.need("load", "log"), []);
   return (
     <Page ready={load !== undefined} shape={<Shape phone={phone} />}>
       {load === undefined ? null : <Full load={load} />}
@@ -37,7 +34,26 @@ function Full({ load }: { load: Load }): JSX.Element {
   const of = gib(total).replace(".0", "");
   const [stopping, stop] = useState<string[]>([]);
   const keepers = usePresence(load.keeping, (k) => k.id);
-  const minutes = Math.round(load.sleepsAfter / 60_000);
+  const sleeps = (last: string): string =>
+    power.after === undefined
+      ? "It sleeps only when you put it to sleep."
+      : `It sleeps ${span(power.after).replace(/ min$/, " minutes")} after ${last} stops.`;
+  const rest = (): void => {
+    const sleep = (): void => {
+      backend.act({ do: "sleep" }).catch((e: unknown) => {
+        toast(e instanceof Error ? e.message : "devbox stays awake");
+      });
+    };
+    const busy = load.keeping.map((k) => k.name);
+    if (busy.length === 0 && load.awake === undefined) sleep();
+    else
+      ask({
+        title: "Put devbox to sleep",
+        text: `${[...(load.awake === undefined ? [] : [load.awake.replace(/\.$/, "")]), ...busy].join(", ")}. It is frozen with its memory, and goes on after the wake.`,
+        yes: "Put to sleep",
+        go: sleep,
+      });
+  };
   return (
     <>
       <Head
@@ -45,35 +61,16 @@ function Full({ load }: { load: Load }): JSX.Element {
         {...(phone
           ? {
               right: (
-                <span class="pill">
+                <button type="button" class="plain pill" aria-label="Put to sleep" onClick={rest}>
                   <Dot state="run" />
                   {power.state}
-                </span>
+                </button>
               ),
             }
           : {
               about: `${String(load.cpus)} CPUs, ${of} GiB of memory, ${wholeGib(load.disk.total)} of disk`,
               right: (
-                <button
-                  type="button"
-                  class="btn"
-                  onClick={() => {
-                    const sleep = (): void => {
-                      backend.act({ do: "sleep" }).catch((e: unknown) => {
-                        toast(e instanceof Error ? e.message : "devbox stays awake");
-                      });
-                    };
-                    const busy = load.keeping.map((k) => k.name);
-                    if (busy.length === 0 && load.awake === undefined) sleep();
-                    else
-                      ask({
-                        title: "Put devbox to sleep",
-                        text: `${[...(load.awake === undefined ? [] : [load.awake.replace(/\.$/, "")]), ...busy].join(", ")}. It is frozen with its memory, and goes on after the wake.`,
-                        yes: "Put to sleep",
-                        go: sleep,
-                      });
-                  }}
-                >
+                <button type="button" class="btn" onClick={rest}>
                   Put to sleep
                 </button>
               ),
@@ -111,8 +108,8 @@ function Full({ load }: { load: Load }): JSX.Element {
             <div>
               <b>Awake for {span(now - power.since)}</b>
               <p>
-                {load.awake === undefined ? "" : `${load.awake} `}It sleeps {minutes} minutes after
-                the last agent stops.
+                {load.awake === undefined ? "" : `${load.awake} `}
+                {sleeps("the last agent")}
               </p>
             </div>
           </div>
@@ -232,9 +229,7 @@ function Full({ load }: { load: Load }): JSX.Element {
         {keepers.length === 0 ? (
           <div class="srow">
             <div>
-              <small>
-                Only agents at work. It sleeps {minutes} minutes after the last one stops.
-              </small>
+              <small>Only agents at work. {sleeps("the last one")}</small>
             </div>
           </div>
         ) : null}

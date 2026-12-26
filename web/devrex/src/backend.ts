@@ -32,6 +32,8 @@ export type Act =
   | { do: "doc-new" }
   | { do: "doc-title"; doc: string; title: string }
   | { do: "doc-edit"; doc: string; block: string; markdown: string }
+  /** The user is in an element, or left it: what others change in it waits meanwhile. */
+  | { do: "doc-hold"; doc: string; block: string; on: boolean }
   | { do: "doc-check"; doc: string; block: string; done: boolean }
   | { do: "doc-pin"; doc: string; pinned: boolean }
   | { do: "doc-delete"; doc: string }
@@ -41,7 +43,7 @@ export type Act =
   | { do: "comment-drop"; doc: string; id: string }
   | { do: "comment-reply"; doc: string; id: string; text: string }
   | { do: "comments-send"; doc: string; to: string }
-  | { do: "pull"; repo: string; number: number; what: PullAct }
+  | { do: "pull"; repo: string; number: number; commit: string; what: PullAct }
   | { do: "run"; repo: string; id: number; what: RunAct };
 
 export type PullAct =
@@ -85,8 +87,8 @@ export interface Problem {
 /** Where the app's data comes from: devbox, or the demo. */
 export interface Backend {
   readonly demo: boolean;
-  /** Reads a part of the store; its page asks when it opens. */
-  need(part: Part): void;
+  /** Reads parts of the store, and keeps them read until the returned function is called. */
+  need(...parts: Part[]): () => void;
   act(a: Act): Promise<{ id?: string }>;
   /**
    * Reads what one page shows, by its path in the API, and gives it again whenever it changes,
@@ -98,6 +100,8 @@ export interface Backend {
   read<T>(path: string): Promise<T>;
   /** Holds a session's chat open until the returned function is called. */
   chat(session: string): () => void;
+  /** Says which page the user looks at. */
+  look(path: string): void;
   terminal(session: string, sink: TerminalSink): TerminalLine;
   /** Keeps a picture or a file for a message, and says where it is. */
   upload(file: File): Promise<string>;

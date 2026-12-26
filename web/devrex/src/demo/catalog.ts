@@ -958,6 +958,14 @@ export const CATALOG = [
     timing: ["sheet 500 ms spring", "blur 250 ms"],
   },
   {
+    id: "new-out",
+    group: "New session",
+    kind: "State",
+    title: "An agent that isn't signed in",
+    note: "The sheet says so where it says what fits, and its button leads to the agent's own sign-in.",
+    timing: [],
+  },
+  {
     id: "pal-open",
     group: "⌘K",
     kind: "Transition",

@@ -83,7 +83,7 @@ nightly = "only"
 [hygiene]
 # These find and list such words in the user's repositories, hold what an outside program said, or
 # are what checked sources build, minified.
-allow = ["crates/devbox-context/src/gather.rs", "crates/devbox-context/src/render.rs", "tests/fixtures/context/*", "internal/site/app.gen/*"]
+allow = ["crates/devbox-context/src/gather.rs", "crates/devbox-context/src/render.rs", "tests/fixtures/context/*", "tests/fixtures/dashboard/*", "internal/site/app.gen/*"]
 forbid = [
   { match = '\bM[0-9]{1,2}\b|decided in|\(planned\)|\bspike\b|open question|\bTBD\b|^\s*- \[ \]', why = "provisional wording: the guides describe what is there", in = ["README.md", "CONTRIBUTING.md", "SECURITY.md", "CLAUDE.md", "docs/*.md", "*/README.md"] },
   # What devbox prints and its guides name a command or a flag, never a file to change by hand.

@@ -216,3 +216,22 @@ fn the_start_hook_of_a_real_agent_process_says_it_has_had_no_turn_yet() {
     assert_eq!(working["state"], "working", "{working}");
     assert!(working["fresh"].is_null(), "a start hook in a turn is no new beginning: {working}");
 }
+
+/// What DevRex answers goes to its own program as it was typed, its help too, with the input and
+/// the exit code its own.
+#[test]
+fn devrexs_commands_are_answered_by_its_own_program() {
+    use std::os::unix::fs::PermissionsExt;
+    let home = home("devrexd");
+    let dir = home.join(".local/lib/devbox/devrexd");
+    std::fs::create_dir_all(&dir).unwrap();
+    let program = dir.join("devrexd");
+    std::fs::write(&program, "#!/bin/sh\nprintf '%s|' \"$@\"\ncat\nexit 7\n").unwrap();
+    std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let (code, out, err) = devbox(&home, &["doc", "new", "--plan", "A plan", "--help"], "# It\n");
+    assert_eq!(
+        (code, out.as_str(), err.as_str()),
+        (Some(7), "doc|new|--plan|A plan|--help|# It\n", "")
+    );
+    let _ = std::fs::remove_dir_all(&home);
+}

@@ -1,0 +1,469 @@
+package api
+
+import (
+	"bytes"
+	"context"
+	"crypto/aes"
+	"crypto/cipher"
+	"crypto/ecdh"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/hkdf"
+	"crypto/rand"
+	"crypto/sha256"
+	"database/sql"
+	"encoding/base64"
+	"encoding/binary"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/prabhask5/devbox/internal/devapi"
+)
+
+// Notifications go out from here, so that they come with every page closed and devbox asleep.
+// Web Push: a browser gives an address at its maker's service and a key; what is sent there is
+// encrypted to that key (RFC 8291) and signed with the gateway's own (RFC 8292).
+
+// The kinds of a notification, as Settings has them.
+const (
+	NoticeNeeds  = "needs"  // an agent asks, finished or stopped
+	NoticeCI     = "ci"     // a pull request failed twice, main is red; phones only
+	NoticeSystem = "system" // devbox itself
+)
+
+// Notice is one notification.
+type Notice struct {
+	Kind  string `json:"kind"`
+	Title string `json:"title"`
+	Body  string `json:"body"`
+	Path  string `json:"path"` // what a tap opens
+	Tag   string `json:"tag"`  // a later one with the same takes its place
+}
+
+const (
+	noticeEvery = 30 * time.Minute // for the kinds that are sent together
+	pushTries   = 3
+	pushLasts   = 12 * time.Hour // how long a push service keeps it for a device that is off
+)
+
+// pushServices are where a browser's address may be: the gateway calls no other.
+var pushServices = []string{"fcm.googleapis.com", "updates.push.services.mozilla.com", "push.apple.com", "notify.windows.com"}
+
+type subscription struct {
+	Endpoint string `json:"endpoint"`
+	Keys     struct {
+		P256dh string `json:"p256dh"`
+		Auth   string `json:"auth"`
+	} `json:"keys"`
+}
+
+func (s subscription) check() error {
+	u, err := url.Parse(s.Endpoint)
+	if err != nil || u.Scheme != "https" || u.User != nil || u.Port() != "" || len(s.Endpoint) > 2000 {
+		return errors.New("not a push address")
+	}
+	if !slices.ContainsFunc(pushServices, func(name string) bool {
+		return u.Hostname() == name || strings.HasSuffix(u.Hostname(), "."+name)
+	}) {
+		return fmt.Errorf("%s is no push service that is known", u.Hostname())
+	}
+	if _, err := s.key(); err != nil {
+		return err
+	}
+	if secret, err := unbase64(s.Keys.Auth); err != nil || len(secret) != 16 {
+		return errors.New("its secret is not one")
+	}
+	return nil
+}
+
+func unbase64(s string) ([]byte, error) {
+	return base64.RawURLEncoding.DecodeString(strings.TrimRight(s, "="))
+}
+
+func (s subscription) key() (*ecdh.PublicKey, error) {
+	raw, err := unbase64(s.Keys.P256dh)
+	if err != nil {
+		return nil, err
+	}
+	return ecdh.P256().NewPublicKey(raw)
+}
+
+// seal encrypts text to a subscription as one aes128gcm record (RFC 8188, 8291).
+func (s subscription) seal(text []byte) ([]byte, error) {
+	theirs, err := s.key()
+	if err != nil {
+		return nil, err
+	}
+	secret, err := unbase64(s.Keys.Auth)
+	if err != nil {
+		return nil, err
+	}
+	ours, err := ecdh.P256().GenerateKey(rand.Reader)
+	if err != nil {
+		return nil, err
+	}
+	shared, err := ours.ECDH(theirs)
+	if err != nil {
+		return nil, err
+	}
+	salt := make([]byte, 16)
+	_, _ = rand.Read(salt)
+	info := "WebPush: info\x00" + string(theirs.Bytes()) + string(ours.PublicKey().Bytes())
+	ikm, err := hkdf.Key(sha256.New, shared, secret, info, 32)
+	if err != nil {
+		return nil, err
+	}
+	key, err := hkdf.Key(sha256.New, ikm, salt, "Content-Encoding: aes128gcm\x00", 16)
+	if err != nil {
+		return nil, err
+	}
+	nonce, err := hkdf.Key(sha256.New, ikm, salt, "Content-Encoding: nonce\x00", 12)
+	if err != nil {
+		return nil, err
+	}
+	block, err := aes.NewCipher(key)
+	if err != nil {
+		return nil, err
+	}
+	gcm, err := cipher.NewGCM(block)
+	if err != nil {
+		return nil, err
+	}
+	out := append([]byte{}, salt...)
+	out = binary.BigEndian.AppendUint32(out, 4096)
+	out = append(out, 65) // the length of the key after it, which is a point as it is written out
+	out = append(out, ours.PublicKey().Bytes()...)
+	return gcm.Seal(out, nonce, append(slices.Clone(text), 2), nil), nil
+}
+
+// pushKey is the gateway's own key for push services, made once.
+func (a *API) pushKey(ctx context.Context) (*ecdsa.PrivateKey, error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.vapid != nil {
+		return a.vapid, nil
+	}
+	var raw []byte
+	err := a.db.QueryRowContext(ctx, `SELECT v FROM keys WHERE name = 'push'`).Scan(&raw)
+	if errors.Is(err, sql.ErrNoRows) {
+		made, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+		if err != nil {
+			return nil, err
+		}
+		if raw, err = made.Bytes(); err != nil {
+			return nil, err
+		}
+		if _, err := a.db.ExecContext(ctx, `INSERT INTO keys (name, v) VALUES ('push', ?)`, raw); err != nil {
+			return nil, err
+		}
+	} else if err != nil {
+		return nil, err
+	}
+	key, err := ecdsa.ParseRawPrivateKey(elliptic.P256(), raw)
+	if err != nil {
+		return nil, err
+	}
+	a.vapid = key
+	return key, nil
+}
+
+// proof is what tells a push service who sends (RFC 8292).
+func (a *API) proof(ctx context.Context, endpoint string) (string, error) {
+	key, err := a.pushKey(ctx)
+	if err != nil {
+		return "", err
+	}
+	u, err := url.Parse(endpoint)
+	if err != nil {
+		return "", err
+	}
+	contact := "https://github.com/prabhask5/devbox"
+	if s := a.setup.Load(); s != nil && len(s.Places) > 0 {
+		contact = "https://" + s.Places[0].Host
+	}
+	claims, _ := json.Marshal(map[string]any{"aud": u.Scheme + "://" + u.Host, "exp": a.now().Add(12 * time.Hour).Unix(), "sub": contact})
+	enc := base64.RawURLEncoding.EncodeToString
+	text := enc([]byte(`{"typ":"JWT","alg":"ES256"}`)) + "." + enc(claims)
+	sum := sha256.Sum256([]byte(text))
+	r, s, err := ecdsa.Sign(rand.Reader, key, sum[:])
+	if err != nil {
+		return "", err
+	}
+	sig := append(r.FillBytes(make([]byte, 32)), s.FillBytes(make([]byte, 32))...)
+	public, err := key.PublicKey.Bytes()
+	if err != nil {
+		return "", err
+	}
+	return "vapid t=" + text + "." + enc(sig) + ", k=" + enc(public), nil
+}
+
+func (a *API) getPush(w http.ResponseWriter, r *http.Request, _ *visitor) {
+	key, err := a.pushKey(r.Context())
+	if err != nil {
+		a.failed(w, r, err)
+		return
+	}
+	public, err := key.PublicKey.Bytes()
+	if err != nil {
+		a.failed(w, r, err)
+		return
+	}
+	devapi.Write(w, http.StatusOK, map[string]string{"key": base64.RawURLEncoding.EncodeToString(public)})
+}
+
+func (a *API) setPush(w http.ResponseWriter, r *http.Request, v *visitor) {
+	s, ok := read[subscription](w, r)
+	if !ok {
+		return
+	}
+	if err := s.check(); err != nil {
+		devapi.Refuse(w, http.StatusBadRequest, devapi.CodeWrong, "This browser gave no address that notifications can go to: "+err.Error()+".")
+		return
+	}
+	data, _ := json.Marshal(s)
+	// A browser that signed in again is another device with the same address.
+	if _, err := a.db.ExecContext(r.Context(), `UPDATE devices SET push = '' WHERE push = ?`, string(data)); err != nil {
+		a.failed(w, r, err)
+		return
+	}
+	if _, err := a.db.ExecContext(r.Context(), `UPDATE devices SET push = ? WHERE id = ?`, string(data), v.device); err != nil {
+		a.failed(w, r, err)
+		return
+	}
+	devapi.Write(w, http.StatusOK, struct{}{})
+}
+
+func (a *API) dropPush(w http.ResponseWriter, r *http.Request, v *visitor) {
+	if _, err := a.db.ExecContext(r.Context(), `UPDATE devices SET push = '' WHERE id = ?`, v.device); err != nil {
+		a.failed(w, r, err)
+		return
+	}
+	devapi.Write(w, http.StatusOK, struct{}{})
+}
+
+// Notify sends a notification as the settings say: at once, with others of its kind, or not at
+// all. One about what somebody has open on a screen is not sent.
+func (a *API) Notify(n Notice) {
+	ctx, done := context.WithTimeout(context.Background(), 10*time.Second)
+	defer done()
+	if strings.TrimSpace(n.Title) == "" || strings.TrimSpace(n.Body) == "" {
+		a.log.Warn("a notification without a title or a text was not sent", "path", n.Path)
+		return
+	}
+	if a.shown(n) {
+		return
+	}
+	var kinds map[string]string
+	if err := a.setting(ctx, "notify", &kinds); err != nil {
+		a.log.Warn("the settings cannot be read", "error", err)
+	}
+	how := kinds[n.Kind]
+	if how == "off" {
+		return
+	}
+	if how == "batch" || n.Kind != NoticeNeeds && a.quiet(ctx) {
+		data, _ := json.Marshal(n)
+		if _, err := a.db.ExecContext(ctx, `INSERT INTO notices (at, kind, body) VALUES (?, ?, ?)`, a.now().UnixMilli(), n.Kind, string(data)); err != nil {
+			a.log.Warn("a notification was not kept for later", "error", err)
+		}
+		return
+	}
+	a.pushes.Go(func() { a.push(n) })
+}
+
+// quiet says whether it is in the user's quiet hours now.
+func (a *API) quiet(ctx context.Context) bool {
+	var q struct {
+		On   bool   `json:"on"`
+		From string `json:"from"`
+		To   string `json:"to"`
+		Zone string `json:"zone"`
+	}
+	if a.setting(ctx, "quiet", &q) != nil || !q.On || q.From == q.To {
+		return false
+	}
+	_, where := a.zone(ctx, q.Zone)
+	now := a.now().In(where).Format("15:04")
+	if q.From < q.To {
+		return now >= q.From && now < q.To
+	}
+	return now >= q.From || now < q.To
+}
+
+// flush sends what waited: a kind that comes together every 30 minutes, and after the quiet hours
+// one summary of each.
+func (a *API) flush(ctx context.Context) {
+	rows, err := a.db.QueryContext(ctx, `SELECT at, kind, body FROM notices ORDER BY at`)
+	if err != nil {
+		return
+	}
+	first := map[string]int64{}
+	all := map[string][]Notice{}
+	for rows.Next() {
+		var at int64
+		var kind, body string
+		var n Notice
+		if rows.Scan(&at, &kind, &body) != nil || json.Unmarshal([]byte(body), &n) != nil {
+			continue
+		}
+		if _, ok := first[kind]; !ok {
+			first[kind] = at
+		}
+		all[kind] = append(all[kind], n)
+	}
+	_ = rows.Close()
+	if rows.Err() != nil || len(all) == 0 {
+		return
+	}
+	quiet := a.quiet(ctx)
+	var kinds map[string]string
+	_ = a.setting(ctx, "notify", &kinds)
+	for kind, list := range all {
+		if quiet && kind != NoticeNeeds || kinds[kind] == "batch" && a.now().UnixMilli()-first[kind] < noticeEvery.Milliseconds() {
+			continue
+		}
+		if _, err := a.db.ExecContext(ctx, `DELETE FROM notices WHERE kind = ?`, kind); err != nil {
+			a.log.Warn("the notifications that waited were not cleared", "error", err)
+			continue
+		}
+		n := summary(kind, list)
+		a.pushes.Go(func() { a.push(n) })
+	}
+}
+
+// summary is one notification for several. The last word on each thing counts.
+func summary(kind string, list []Notice) Notice {
+	last := map[string]int{}
+	for i, n := range list {
+		last[n.Tag+"\x00"+n.Path] = i
+	}
+	var kept []Notice
+	for i, n := range list {
+		if last[n.Tag+"\x00"+n.Path] == i {
+			kept = append(kept, n)
+		}
+	}
+	if len(kept) == 1 {
+		return kept[0]
+	}
+	what := map[string]string{NoticeNeeds: "sessions need you", NoticeCI: "things on GitHub", NoticeSystem: "notices from devbox"}[kind]
+	path := map[string]string{NoticeNeeds: "/", NoticeCI: "/pulls", NoticeSystem: "/devbox"}[kind]
+	var lines []string
+	for _, n := range kept[:min(len(kept), 4)] {
+		lines = append(lines, n.Title)
+	}
+	if more := len(kept) - 4; more > 0 {
+		lines = append(lines, fmt.Sprintf("and %d more", more))
+	}
+	return Notice{Kind: kind, Title: fmt.Sprintf("%d %s", len(kept), what), Body: strings.Join(lines, "\n"), Path: path, Tag: "summary-" + kind}
+}
+
+// push sends a notification to every device that takes them.
+func (a *API) push(n Notice) {
+	ctx, done := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer done()
+	rows, err := a.db.QueryContext(ctx, `SELECT id, kind, push FROM devices WHERE push <> ''`)
+	if err != nil {
+		a.log.Warn("a notification was not sent", "title", n.Title, "error", err)
+		return
+	}
+	type to struct {
+		id string
+		s  subscription
+	}
+	var all []to
+	for rows.Next() {
+		var t to
+		var kind, data string
+		if rows.Scan(&t.id, &kind, &data) == nil && json.Unmarshal([]byte(data), &t.s) == nil && (n.Kind != NoticeCI || kind == "phone") {
+			all = append(all, t)
+		}
+	}
+	_ = rows.Close()
+	if err := rows.Err(); err != nil {
+		a.log.Warn("a notification was not sent", "title", n.Title, "error", err)
+	}
+	for _, t := range all {
+		err := a.deliver(ctx, t.s, n)
+		switch {
+		case errors.Is(err, errPushGone):
+			// Its user turned notifications off, or removed the app.
+			_, _ = a.db.ExecContext(ctx, `UPDATE devices SET push = '' WHERE id = ?`, t.id)
+			a.log.Info("a device takes no more notifications", "device", t.id)
+		case err != nil:
+			a.log.Warn("a notification was not sent", "title", n.Title, "device", t.id, "error", err)
+		}
+	}
+	if len(all) > 0 {
+		a.log.Info("a notification was sent", "kind", n.Kind, "title", n.Title, "devices", len(all))
+	}
+}
+
+var errPushGone = errors.New("the address is gone")
+
+func (a *API) deliver(ctx context.Context, s subscription, n Notice) error {
+	text, err := json.Marshal(n)
+	if err != nil {
+		return err
+	}
+	if len(text) > 3000 {
+		n.Body = string([]rune(n.Body)[:500]) + "…"
+		text, _ = json.Marshal(n)
+	}
+	var last error
+	for try := range pushTries {
+		if try > 0 {
+			select {
+			case <-ctx.Done():
+				return ctx.Err()
+			case <-time.After(time.Duration(try) * a.o.Timings.Push):
+			}
+		}
+		body, err := s.seal(text)
+		if err != nil {
+			return err
+		}
+		proof, err := a.proof(ctx, s.Endpoint)
+		if err != nil {
+			return err
+		}
+		req, err := http.NewRequestWithContext(ctx, http.MethodPost, s.Endpoint, bytes.NewReader(body))
+		if err != nil {
+			return err
+		}
+		req.Header.Set("Authorization", proof)
+		req.Header.Set("Content-Encoding", "aes128gcm")
+		req.Header.Set("Content-Type", "application/octet-stream")
+		req.Header.Set("TTL", fmt.Sprint(int(pushLasts.Seconds())))
+		req.Header.Set("Urgency", map[bool]string{true: "high", false: "normal"}[n.Kind == NoticeNeeds])
+		if n.Tag != "" {
+			sum := sha256.Sum256([]byte(n.Tag))
+			req.Header.Set("Topic", base64.RawURLEncoding.EncodeToString(sum[:18]))
+		}
+		resp, err := a.web.Do(req)
+		if err != nil {
+			last = err
+			continue
+		}
+		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4<<10))
+		_ = resp.Body.Close()
+		switch {
+		case resp.StatusCode/100 == 2:
+			return nil
+		case resp.StatusCode == http.StatusNotFound || resp.StatusCode == http.StatusGone:
+			return errPushGone
+		}
+		last = fmt.Errorf("the push service answered %s", resp.Status)
+		if resp.StatusCode/100 == 4 && resp.StatusCode != http.StatusTooManyRequests {
+			return last
+		}
+	}
+	return last
+}

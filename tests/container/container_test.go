@@ -58,6 +58,15 @@ func docker(t testing.TB, args ...string) string {
 	return strings.TrimSpace(out.String())
 }
 
+// buildVM makes the image, unless one that is there is to be used: behind a proxy, say, that the
+// Dockerfile knows nothing of.
+func buildVM(t testing.TB) {
+	t.Helper()
+	if os.Getenv("DEVBOX_TEST_VM") != "built" {
+		docker(t, "build", "-q", "-t", image, "vm")
+	}
+}
+
 // env is the gateway in this process in front of the container.
 type env struct {
 	t         *testing.T
@@ -132,13 +141,16 @@ func waitFor(t testing.TB, what string, within time.Duration, ready func() bool)
 func start(t *testing.T) *env { return startWith(t, "") }
 
 // startWith is start with more of gateway.toml: the settings of a test's own.
-func startWith(t *testing.T, config string) *env {
+func startWith(t *testing.T, config string) *env { return startFor(t, config, "") }
+
+// startFor is startWith, and with the gateway's own program given, with DevRex.
+func startFor(t *testing.T, config, self string) *env {
 	e := &env{t: t, dir: t.TempDir(), logs: &lockedBuffer{}}
-	docker(t, "build", "-q", "-t", image, "vm")
+	buildVM(t)
 
 	// The VM: sshd in front, the user's Rex server behind it, as `rex server install` runs it.
 	e.vm = randomName("devbox-vm-")
-	docker(t, "run", "-d", "--rm", "--name", e.vm, "-p", "127.0.0.1::22", "-p", "127.0.0.1::"+metricsPort, image, "sh", "-c",
+	docker(t, "run", "-d", "--rm", "--privileged", "--name", e.vm, "-p", "127.0.0.1::22", "-p", "127.0.0.1::"+metricsPort, image, "sh", "-c",
 		"runuser -u dev -- env HOME=/home/dev rex server run >/tmp/rex.log 2>&1 & exec /usr/sbin/sshd -D -e")
 	t.Cleanup(func() { _ = exec.Command("docker", "rm", "-f", e.vm).Run() })
 	_, vmPort, _ := net.SplitHostPort(docker(t, "port", e.vm, "22/tcp"))
@@ -192,6 +204,11 @@ wake_timeout = "60s"
 	write(filepath.Join(etc, "secrets.toml"), "version = 1\nwake_password_hash = '$argon2id$v=19$m=64,t=1,p=1$RkFLRXNhbHRGQUtFc2FsdA$RkFLRWhhc2hGQUtFaGFzaEZBS0VoYXNoRkFLRWhhc2g'\ncookie_secret = \"FAKE-cookie-secret\"\n", 0o600)
 	write(filepath.Join(etc, "authorized_keys"), owner+"\n", 0o640)
 
+	if self != "" {
+		write(filepath.Join(etc, "dev.json"), `{"v":1,"host":"dev.example.com","code":"code.example.com","party":"example.com"}`, 0o644)
+		giveRoot(t, e.vm)
+	}
+
 	// The gateway's SSH server. The client container reaches the host through Docker's gateway
 	// address, so on Linux it listens on every address; Docker Desktop forwards to loopback.
 	listen := "127.0.0.1:0"
@@ -214,7 +231,7 @@ wake_timeout = "60s"
 	timings := gateway.DefaultTimings()
 	timings.Poll, timings.Probe = 200*time.Millisecond, 100*time.Millisecond
 	e.gw = gateway.New(gateway.Options{
-		ConfigDir: etc, StateDir: state, IncusSocket: e.incus.Socket(), Version: "container",
+		ConfigDir: etc, StateDir: state, Self: self, IncusSocket: e.incus.Socket(), Version: "container",
 		HTTP: httpListener, SSH: sshListener, FS: sys.OS(), Clock: sys.SystemClock(), Timings: timings,
 		Log: slog.New(slog.NewTextHandler(e.logs, nil)),
 	})

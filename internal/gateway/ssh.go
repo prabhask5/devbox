@@ -78,7 +78,7 @@ func (s *sshServer) reloadKeys() {
 	s.mu.Lock()
 	var revoked []*sshSession
 	for session, fingerprint := range s.sessions {
-		if !s.keys.allowedFingerprint(fingerprint) {
+		if !s.lets(fingerprint) {
 			revoked = append(revoked, session)
 		}
 	}
@@ -180,15 +180,16 @@ func (s *sshServer) publicKey(user string, key ssh.PublicKey) (*ssh.Permissions,
 	if settings == nil || user != settings.host.User {
 		return nil, errors.New(refusedNotUser)
 	}
-	if !s.keys.allowed(key) {
-		// A computer that was paired a moment ago logs in at once, not at the next
-		// look at the file.
+	fingerprint := ssh.FingerprintSHA256(key)
+	if !strongKey(key) || !s.lets(fingerprint) {
+		// A computer that was let in a moment ago logs in at once, not at the next look at
+		// the file.
 		s.reloadKeys()
-		if !s.keys.allowed(key) {
+		if !strongKey(key) || !s.lets(fingerprint) {
 			return nil, errors.New(refusedNotVMKey)
 		}
 	}
-	return &ssh.Permissions{Extensions: map[string]string{"fingerprint": ssh.FingerprintSHA256(key)}}, nil
+	return &ssh.Permissions{Extensions: map[string]string{"fingerprint": fingerprint}}, nil
 }
 
 // refusedBanner is the one line a client is sent when its key is refused: where it may not go,
@@ -263,7 +264,7 @@ func (s *sshServer) serve(ctx context.Context, conn net.Conn, source string) {
 		s.serveHost(ctx, client, channels, requests, source)
 		return
 	}
-	s.g.log.Info("ssh: logged in", "from", source, "key", fingerprint, "name", s.keys.name(fingerprint))
+	s.g.log.Info("ssh: logged in", "from", source, "key", fingerprint, "name", s.nameOf(fingerprint))
 
 	// From here on the connection is the user's: it may wake the VM, and ends when the VM is
 	// put to sleep. Logging in is not activity (the Rex app logs in whenever it is opened);
@@ -287,6 +288,9 @@ func (s *sshServer) serve(ctx context.Context, conn net.Conn, source string) {
 		s.mu.Lock()
 		delete(s.sessions, session)
 		s.mu.Unlock()
+		if a := s.g.apiNow(); session.mac && a != nil {
+			a.Say("computer", nil)
+		}
 	}()
 	session.run(ctx, channels, requests)
 }
@@ -309,7 +313,7 @@ func (s *sshServer) notLoggedIn(ctx context.Context, source string, tried *login
 		// A device offered a key that may log in and never signed with it: its agent has the
 		// public half only. Nothing was guessed; said once for the connection.
 		s.guard.left(source, now)
-		name := s.keys.name(tried.key)
+		name := s.nameOf(tried.key)
 		if tried.toHost {
 			name = s.keys.hostShell.name(tried.key)
 		}
@@ -363,7 +367,7 @@ func (s *sshServer) notLoggedIn(ctx context.Context, source string, tried *login
 // each address, naming the command as the user types it (`moi devbox` under moi).
 func (s *sshServer) pushBan(source string, now time.Time, after string) {
 	settings := s.g.settings()
-	if settings == nil || settings.ntfy == nil {
+	if settings == nil || !s.g.pushesTo(settings) {
 		return
 	}
 	s.mu.Lock()
@@ -417,6 +421,8 @@ type sshSession struct {
 	gone     chan struct{}   // closed when the client's connection ends
 	ready    chan struct{}   // closed when upstream is set
 	failed   chan struct{}   // closed when there will be no upstream
+	mac      bool            // it offers a Mac to the agents (computers.go)
+	about    string          // what that Mac says it has
 	once     sync.Once
 }
 
@@ -773,7 +779,7 @@ func (d *wakeDisplay) failed(reason string) {
 
 // who is the name the session's key was paired under, or its fingerprint.
 func (s *sshSession) who() string {
-	if name := s.server.keys.name(s.fingerprint); name != "" {
+	if name := s.server.nameOf(s.fingerprint); name != "" {
 		return name
 	}
 	return s.fingerprint
@@ -967,6 +973,7 @@ func (g *Gateway) sshAnswered(id string, after time.Duration) {
 // clientChannel relays a channel the client opens. Before the VM is ready the channel is
 // accepted here and its requests wait; they are replayed, in order, when the VM answers.
 func (s *sshSession) clientChannel(asked ssh.NewChannel) {
+	asked = macChannel{asked, s}
 	s.mu.Lock()
 	upstream := s.upstream
 	s.mu.Unlock()
@@ -1286,9 +1293,17 @@ func (s *sshSession) clientRequests(requests <-chan *ssh.Request) {
 				continue
 			}
 		}
+		mac := offersMac(request)
+		if mac && !s.mayOfferMac() {
+			_ = request.Reply(false, nil)
+			continue
+		}
 		ok, answer, err := upstream.SendRequest(request.Type, request.WantReply, request.Payload)
 		if request.WantReply {
 			_ = request.Reply(ok && err == nil, answer)
+		}
+		if mac && ok && err == nil {
+			s.isMac(true, "")
 		}
 	}
 }
@@ -1395,7 +1410,7 @@ func (s *sshServer) unsignedKeys() []Unsigned {
 	s.mu.Unlock()
 	list := make([]Unsigned, 0, len(all))
 	for _, u := range all {
-		if s.keys.allowedFingerprint(u.Fingerprint) || s.keys.hostShell.allowedFingerprint(u.Fingerprint) {
+		if s.lets(u.Fingerprint) || s.keys.hostShell.allowedFingerprint(u.Fingerprint) {
 			list = append(list, u)
 		}
 	}

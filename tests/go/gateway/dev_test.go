@@ -33,10 +33,7 @@ func TestDevRexAnswersAtItsOwnHostOnly(t *testing.T) {
 	if resp := h.get(devHost+":443", "/", page); !strings.Contains(resp.body, "<title>DevRex</title>") {
 		t.Errorf("with a port: %d", resp.code)
 	}
-	if resp := h.get(codeHost, "/", page); strings.Contains(resp.body, "<title>DevRex</title>") {
-		t.Error("the editor's host shows DevRex")
-	}
-	if resp := h.get(devHost, "/api/v1/live"); resp.code != 404 || !strings.Contains(resp.body, "error") {
+	if resp := h.get(devHost, "/api/v1/live"); resp.code != 401 || !strings.Contains(resp.body, `"code":"sign-in"`) {
 		t.Errorf("api: %d %s", resp.code, resp.body)
 	}
 	if resp := h.get(devHost, "/__devbox/health"); resp.code != 200 {

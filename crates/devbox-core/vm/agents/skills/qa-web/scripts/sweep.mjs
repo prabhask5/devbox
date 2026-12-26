@@ -127,7 +127,7 @@ for (let at = 0; at < queue.length; at += 1) {
       } catch (error) {
         add("page", error.message.split("\n")[0]);
       }
-      results.push({ url: url.href, screen, scheme: colorScheme, shot: existsSync(shot) ? shot : null, findings });
+      results.push({ url: url.href, screen, scheme: colorScheme, engine: args.values.webkit ? "WebKit" : "Chromium", shot: existsSync(shot) ? shot : null, findings });
       await context.close();
     }
   }

@@ -35,7 +35,7 @@ type trafficMinute struct {
 
 // phaseOrder is the steps a wake records, in order. The time spent waiting for maintenance is
 // not a measure of a wake.
-var phaseOrder = []WakePhaseID{StepStart, StepRex, StepCode, StepSync}
+var phaseOrder = []WakePhaseID{StepStart, StepMemory, StepRex, StepDevrexd, StepCode, StepSync}
 
 // defaultETA is what a wake is expected to take before there is history, in ms. The start of a
 // restore (9.4 to 10 s) and of a cold boot (11.4 s) are measured values (ARCHITECTURE.md §
@@ -95,6 +95,7 @@ func (g *Gateway) loadState() {
 	g.readState(writesFile, &g.writes)
 	g.readState(trafficFile, &g.traffic)
 	g.readState(decisionsFile, &g.decisions)
+	g.readState(powerLogFile, &g.powerLog)
 }
 
 func (g *Gateway) readState(name string, into any) {

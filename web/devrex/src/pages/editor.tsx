@@ -1,0 +1,90 @@
+import type { JSX } from "preact";
+import { useMemo, useState } from "preact/hooks";
+import { Power } from "../App.tsx";
+import { UiContext } from "../context.ts";
+import type { Ui } from "../context.ts";
+import type { Devbox } from "../net/devbox.ts";
+import { Stage } from "./stages.tsx";
+
+const KEY = "devrex-editor";
+
+/** How often this page sent the browser on to the editor in the last half minute. */
+function tries(now: number): number[] {
+  try {
+    const had = JSON.parse(sessionStorage.getItem(KEY) ?? "[]") as number[];
+    return had.filter((t) => now - t < 30_000);
+  } catch {
+    return [];
+  }
+}
+
+/** What stands at the editor's address while the editor can't: signing in, powering up, and then
+ * the page that was asked for, with a cookie of this address handed over by DevRex's. */
+export function Editor({ backend }: { backend: Devbox }): JSX.Element {
+  const [bad, say] = useState<string>();
+  const ui = useMemo<Ui>(
+    () => ({
+      store: backend.store,
+      backend,
+      phone: matchMedia("(max-width: 760px)").matches,
+      now: Date.now,
+      go: () => undefined,
+      toast: say,
+      begin: () => undefined,
+      sheet: () => undefined,
+      roar: () => Promise.resolve(false),
+      find: () => undefined,
+    }),
+    [backend],
+  );
+  const open = (): void => {
+    const now = Date.now();
+    const had = tries(now);
+    if (had.length >= 3) {
+      say("The editor did not open. It may still be starting.");
+      return;
+    }
+    try {
+      sessionStorage.setItem(KEY, JSON.stringify([...had, now]));
+    } catch {
+      // Without storage it is tried each time.
+    }
+    const next = location.pathname + location.search + location.hash;
+    backend.http.call("POST", "auth/ticket", { next }).then(
+      (v) => {
+        location.replace((v as { url: string }).url);
+      },
+      (e: unknown) => {
+        say(e instanceof Error ? e.message : "The editor did not open.");
+      },
+    );
+  };
+  return (
+    <UiContext.Provider value={ui}>
+      <div class={`app ${ui.phone ? "ph" : ""}`} data-night="1">
+        {bad === undefined ? (
+          <Power editor={open} />
+        ) : (
+          <Stage clip="fault" look="bad" title="The editor is not open" about={bad}>
+            <div class="pk">
+              <button
+                type="button"
+                class="btn p"
+                onClick={() => {
+                  try {
+                    sessionStorage.removeItem(KEY);
+                  } catch {
+                    // As above.
+                  }
+                  location.reload();
+                }}
+              >
+                Try again
+              </button>
+            </div>
+          </Stage>
+        )}
+      </div>
+    </UiContext.Provider>
+  );
+}

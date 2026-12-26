@@ -38,12 +38,14 @@ TEXT
 
 # Whether the devbox is awake, asked of its health page, which never wakes it.
 awake() {
-  local host url=${DEVBOX_HEALTH:-}
-  if [ -z "$url" ]; then
-    host=$(ssh -G "$DEVBOX" | sed -n 's/^hostname //p')
-    url=https://code.${host#*.}/__devbox/health
-  fi
-  curl -fsS --max-time 10 "$url" 2>/dev/null | grep -Eq '"vm": *"running"'
+  local host url said
+  host=$(ssh -G "$DEVBOX" | sed -n 's/^hostname //p')
+  # At DevRex's address, or the editor's on a server that has no DevRex.
+  for url in ${DEVBOX_HEALTH:-"https://dev.${host#*.}/api/v1/health" "https://code.${host#*.}/__devbox/health"}; do
+    said=$(curl -sS --max-time 10 "$url" 2>/dev/null) || continue
+    case $said in *'"vm"'*) printf '%s' "$said" | grep -Eq '"vm": *"running"'; return ;; esac
+  done
+  return 1
 }
 
 serve() { # serve now|when-awake
@@ -77,7 +79,9 @@ CONFIG
   while kill -0 "$sshd" 2>/dev/null; do
     if [ "$first" = now ] || awake; then
       first=
-      ssh -T -o BatchMode=yes -o ExitOnForwardFailure=yes -o ServerAliveInterval=15 -o ServerAliveCountMax=3 \
+      # What this Mac has now, for Settings: it changes with every update of either.
+      about="macOS $(sw_vers -productVersion 2>/dev/null || true), $(xcodebuild -version 2>/dev/null | sed -n 1p || true)"
+      ssh -T -o "SetEnv=DEVBOX_MAC=\"${about%, }\"" -o BatchMode=yes -o ExitOnForwardFailure=yes -o ServerAliveInterval=15 -o ServerAliveCountMax=3 \
         -R "127.0.0.1:$PORT:127.0.0.1:$port" "$DEVBOX" \
         "mac hold '$(id -un)' '$DIR' '$(cut -d' ' -f1,2 "$DIR/host_key.pub")'" <&3 >&2 &
       link=$!

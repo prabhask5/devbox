@@ -1,5 +1,5 @@
 import type { JSX } from "preact";
-import { useEffect, useRef, useState } from "preact/hooks";
+import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import { useNow, usePart, useUi } from "../context.ts";
 import { useLive } from "../store.ts";
 import { AGENT, plural } from "../text.ts";
@@ -233,8 +233,8 @@ export function Screen({ id, shot }: { id: string; shot: string }): JSX.Element 
 function Say({ add, close }: { add: (t: string) => void; close: () => void }): JSX.Element {
   const [text, type] = useState("");
   const area = useRef<HTMLTextAreaElement>(null);
-  useEffect(() => {
-    area.current?.focus();
+  useLayoutEffect(() => {
+    area.current?.focus({ preventScroll: true });
   }, []);
   return (
     <div class="cmt in8">

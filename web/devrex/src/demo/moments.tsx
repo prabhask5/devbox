@@ -1553,6 +1553,14 @@ export const PLAYS: Record<Id, Play> = {
     tap(".nw [data-start]");
     await wait(2600);
   },
+  "new-out": async ({ put, ui, wait, tap }) => {
+    put("/");
+    await wait(700);
+    ui().begin();
+    await wait(700);
+    tap(".nw .kinds button:nth-child(3)");
+    await wait(2200);
+  },
   "pal-open": async ({ put, ui, wait, type }) => {
     put("/");
     await wait(700);

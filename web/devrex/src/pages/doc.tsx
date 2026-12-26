@@ -420,6 +420,12 @@ function Page({
                 save={(markdown) => {
                   backend.act({ do: "doc-edit", doc: doc.id, block: b.id, markdown }).catch(refuse);
                 }}
+                hold={(on) => {
+                  // Without it the last to write wins, as ever.
+                  backend
+                    .act({ do: "doc-hold", doc: doc.id, block: b.id, on })
+                    .catch(() => undefined);
+                }}
                 close={() => {
                   edit(undefined);
                 }}
@@ -537,13 +543,18 @@ function Marked({ b, words }: { b: BlockData & { md: string }; words: string }):
 }
 
 /** An element as its markdown, in its own shape; it is saved as it is typed. */
+/** How often devbox hears that somebody is still in an element: it forgets one it hears nothing of. */
+const HOLD = 10_000;
+
 function Editing({
   b,
   save,
+  hold,
   close,
 }: {
   b: BlockData;
   save: (markdown: string) => void;
+  hold: (on: boolean) => void;
   close: () => void;
 }): JSX.Element {
   const [text, type] = useState(() => source(b));
@@ -563,11 +574,19 @@ function Editing({
     saved.current = now.current;
     save(now.current);
   };
-  useEffect(() => {
+  useLayoutEffect(() => {
     const t = area.current;
     t?.focus({ preventScroll: true });
     t?.setSelectionRange(t.value.length, t.value.length);
-    return keep; // leaving the element saves what was typed last
+    hold(true);
+    const still = setInterval(() => {
+      hold(true);
+    }, HOLD);
+    return () => {
+      clearInterval(still);
+      keep(); // leaving the element saves what was typed last
+      hold(false);
+    };
   }, []);
   useEffect(() => {
     const id = setTimeout(keep, 400);
@@ -600,7 +619,7 @@ function Write({ add, close }: { add: (text: string) => void; close: () => void 
   const [text, type] = useState("");
   const box = useRef<HTMLDivElement>(null);
   const area = useRef<HTMLTextAreaElement>(null);
-  useEffect(() => {
+  useLayoutEffect(() => {
     area.current?.focus({ preventScroll: true });
     box.current?.scrollIntoView({ block: "nearest", behavior: "smooth" });
   }, []);

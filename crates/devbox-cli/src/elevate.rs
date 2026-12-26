@@ -128,8 +128,16 @@ pub fn with_width(mut command: Run, width: Option<usize>) -> Run {
     command.env("COLUMNS", &width.to_string())
 }
 
-/// Runs `command` attached to this terminal and returns its exit code. The one place the CLI
-/// starts a process outside [`System`]: `System::run` captures output, and sudo needs the terminal
+/// Becomes `command`, with this process's terminal and input: DevRex's own program answers its
+/// commands. Returns only when it cannot be started, with why.
+#[must_use]
+pub fn instead(command: &Run) -> std::io::Error {
+    use std::os::unix::process::CommandExt;
+    std::process::Command::new(&command.program).args(&command.args).exec()
+}
+
+/// Runs `command` attached to this terminal and returns its exit code. The one place, with
+/// [`instead`], the CLI starts a process outside [`System`]: `System::run` captures output, and sudo needs the terminal
 /// to ask for the password. Only [`crate::run`], the real machine's entry, gets here.
 ///
 /// # Errors

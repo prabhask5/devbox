@@ -58,7 +58,7 @@ export function usePullActs(): {
 } {
   const { backend, toast, roar } = useUi();
   const send = (p: Pull, what: PullAct): Promise<unknown> =>
-    backend.act({ do: "pull", repo: p.repo, number: p.number, what });
+    backend.act({ do: "pull", repo: p.repo, number: p.number, commit: p.commit, what });
   const no = (e: unknown): void => {
     toast(e instanceof Error ? e.message : "GitHub did not take that", { ms: 2600 });
   };

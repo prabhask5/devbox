@@ -16,7 +16,7 @@ import { Session } from "./pages/session.tsx";
 import { ScheduleSheet } from "./pages/sheets.tsx";
 import { Sessions } from "./pages/sessions.tsx";
 import { Settings } from "./pages/settings.tsx";
-import { GoingDown, Mismatch, PowerUp, Standby } from "./pages/stages.tsx";
+import { GoingDown, Mismatch, PowerUp, Stage, Standby } from "./pages/stages.tsx";
 import type { Store } from "./store.ts";
 import { span } from "./text.ts";
 import { NewSession } from "./ui/begin.tsx";
@@ -132,16 +132,18 @@ export function App({
 
   const last = useRef(here());
 
+  // Which turn of the pages is the last: what one that was overtaken still had to do is not done.
+  const turns = useRef(0);
   const turn = useCallback((path: string, how: How) => {
     last.current = path;
-    const id = ++count.current;
-    if (how === "none") {
-      show([{ path, id, as: "" }]);
-      return;
-    }
     if (how === "still") {
       // The same page with another part of it open.
       show((l) => l.map((p) => (staying(p) ? { ...p, path } : p)));
+      return;
+    }
+    const id = ++turns.current;
+    if (how === "none") {
+      show([{ path, id, as: "" }]);
       return;
     }
     if (phoneNow.current && (how === "push" || how === "pop")) {
@@ -155,13 +157,14 @@ export function App({
           : [next, { ...old, as: "layer pop-out" }];
       });
       after(how === "push" ? 480 : 440, () => {
+        if (turns.current !== id) return;
         show((l) => l.filter((p) => p.id === id).map((p) => ({ ...p, as: "" })));
       });
       return;
     }
     show((l) => l.filter(staying).map((p) => ({ ...p, as: "leave" })));
     after(300, () => {
-      if (count.current === id) show([{ path, id, as: "" }]);
+      if (turns.current === id) show([{ path: last.current, id, as: "" }]);
     });
   }, []);
 
@@ -235,6 +238,10 @@ export function App({
   useEffect(() => {
     onUi?.(ui);
   }, [ui]);
+  const path = shown.find(staying)?.path ?? "/";
+  useEffect(() => {
+    backend.look(path.split("?")[0] ?? "/");
+  }, [backend, path]);
   useEffect(() => {
     const move = (): void => {
       const to = here();
@@ -258,13 +265,7 @@ export function App({
 
   return (
     <UiContext.Provider value={ui}>
-      <Frame
-        phone={phone}
-        night={night}
-        look={look}
-        path={shown.find(staying)?.path ?? "/"}
-        shown={shown}
-      />
+      <Frame phone={phone} night={night} look={look} path={path} shown={shown} />
       <div class={`app over ${phone ? "ph" : ""}`} data-night={nightOf(look, night)}>
         <NewSession
           first={first}
@@ -397,7 +398,7 @@ function Frame({
 }
 
 /** The full screens over the app: asleep, powering up, and a Rex that DevRex was not tested with. */
-function Power(): JSX.Element | null {
+export function Power({ editor }: { editor?: () => void }): JSX.Element | null {
   const power = usePart((s) => s.power);
   const gate = usePart((s) => s.gate);
   const { backend, phone } = useUi();
@@ -421,7 +422,7 @@ function Power(): JSX.Element | null {
   if (gate !== undefined) return <Gate at={gate} />;
   if (power.mismatch !== undefined) return <Mismatch {...power.mismatch} />;
   if (power.state === "waking" && power.wake !== undefined)
-    return <PowerUp wake={power.wake} retry={wake} />;
+    return <PowerUp wake={power.wake} retry={wake} editor={editor !== undefined} />;
   if (power.state === "stopping" && power.down !== undefined)
     return <GoingDown down={power.down} wake={wake} />;
   if (stay && last.current !== undefined)
@@ -430,9 +431,16 @@ function Power(): JSX.Element | null {
         <PowerUp wake={{ ...last.current, phase: 5, part: 0 }} retry={wake} />
       </div>
     );
-  if (!phone && (power.state === "asleep" || power.state === "stopped"))
+  if (editor !== undefined && power.state === "awake") return <Opens open={editor} />;
+  if ((!phone || editor !== undefined) && (power.state === "asleep" || power.state === "stopped"))
     return <Standby power={power} wake={wake} />;
   return null;
+}
+
+/** devbox is awake and somebody is in: on to the editor. */
+function Opens({ open }: { open: () => void }): JSX.Element {
+  useEffect(open, []);
+  return <Stage clip="ready" title="Opening the editor" about="One moment." done={1} />;
 }
 
 /** The card that was pressed grows into the page. */

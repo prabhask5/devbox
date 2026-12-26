@@ -97,12 +97,12 @@ func TestWakeRestoresAStatefulVM(t *testing.T) {
 		t.Fatalf("history.json: %v", records)
 	}
 	phases := records[0]["phases"].(map[string]any)
-	for _, phase := range []string{"start", "rex", "code", "sync"} {
+	for _, phase := range []string{"start", "memory", "rex", "code", "sync"} {
 		if _, recorded := phases[phase]; !recorded {
 			t.Errorf("history lacks the duration of %s: %v", phase, phases)
 		}
 	}
-	if len(phases) != 4 {
+	if len(phases) != 5 {
 		t.Errorf("history records more than the phases: %v", phases)
 	}
 	if status := h.status(); status.Typical.Restore.Samples != 1 || status.Typical.Cold.Samples != 0 {
@@ -517,8 +517,7 @@ func TestAClockThatCannotBeSetIsSaid(t *testing.T) {
 // A VM that was running is not woken, and its clock is its own: nothing is set.
 func TestAnAttachSetsNoClock(t *testing.T) {
 	h := start(t)
-	<-h.gw.RequestWake("test", "a test")
-	h.wakeDone()
+	<-h.gw.RequestWake("test", "a test") // over at once when the gateway has seen that all of it is up
 	if slices.ContainsFunc(h.vm.Commands(), func(c string) bool { return strings.HasPrefix(c, "sudo ") }) {
 		t.Errorf("commands: %v", h.vm.Commands())
 	}

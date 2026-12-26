@@ -229,7 +229,7 @@ func TestClientReadsStartsAndStops(t *testing.T) {
 	if got, err := client.Get(ctx); err != nil || got != (incus.Instance{Status: "Stopped", Stateful: true, Memory: 8 << 30}) {
 		t.Fatalf("Get: %+v, %v", got, err)
 	}
-	if err := client.Start(ctx, true); err != nil {
+	if err := client.Start(ctx, true, nil); err != nil {
 		t.Fatal(err)
 	}
 	if fake.Discarded("devbox") != 0 {
@@ -244,7 +244,7 @@ func TestClientReadsStartsAndStops(t *testing.T) {
 	if got, _ := client.Get(ctx); got != (incus.Instance{Status: "Stopped", Stateful: true, Memory: 8 << 30}) {
 		t.Errorf("after stateful stop: %+v", got)
 	}
-	if err := client.Start(ctx, false); err != nil {
+	if err := client.Start(ctx, false, nil); err != nil {
 		t.Fatal(err)
 	}
 	if fake.Discarded("devbox") != 1 {
@@ -274,14 +274,14 @@ func TestClientErrorsAreTyped(t *testing.T) {
 	fake, client := setup(t, "Stopped", true)
 
 	fake.Fail(incusfake.FailRestore, "Failed to restore instance state")
-	err := client.Start(ctx, true)
+	err := client.Start(ctx, true, nil)
 	if !incus.IsKind(err, incus.API) || err.Error() != "incus: Failed to restore instance state" {
 		t.Errorf("failed operation: %v", err)
 	}
-	if err := client.Start(ctx, false); err != nil {
+	if err := client.Start(ctx, false, nil); err != nil {
 		t.Errorf("a fresh boot after a failed restore: %v", err)
 	}
-	if err := client.Start(ctx, true); !incus.IsKind(err, incus.API) || err.Error() != "incus: The instance is already running" {
+	if err := client.Start(ctx, true, nil); !incus.IsKind(err, incus.API) || err.Error() != "incus: The instance is already running" {
 		t.Errorf("starting a running instance: %v", err)
 	}
 

@@ -1,5 +1,5 @@
 import type { ComponentChildren, JSX } from "preact";
-import { useEffect, useRef, useState } from "preact/hooks";
+import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import { useNow, usePart, useUi } from "../context.ts";
 import { AGENT, gib, plural, span, wholeGib } from "../text.ts";
 import type { AgentKind, Settings as All, When } from "../types.ts";
@@ -31,9 +31,7 @@ const whenOf = (w: When): string => WHEN.find((x) => x.value === w)?.label ?? ""
 export function Settings({ at }: { at?: string }): JSX.Element {
   const { phone, backend, go } = useUi();
   const all = usePart((s) => s.settings);
-  useEffect(() => {
-    backend.need("settings");
-  }, []);
+  useEffect(() => backend.need("settings"), []);
   const section = SECTIONS.find((s) => s.id === at) ?? (phone ? undefined : SECTIONS[0]);
   const shape = (
     <>
@@ -211,10 +209,12 @@ function Part({ id, all }: { id: Id; all: All }): JSX.Element {
   const open = (key: string, value: unknown): void => {
     backend.act({ do: "set", key, value }).then(
       ({ id: to }) => {
-        if (to !== undefined) window.open(to, "_blank", "noopener");
+        // An agent signs in in a terminal of its own; a connection on its own page, which comes back.
+        if (to?.startsWith("/") === true) go(to, "push");
+        else if (to !== undefined) location.assign(to);
       },
-      () => {
-        toast("devbox did not answer");
+      (e: unknown) => {
+        toast(e instanceof Error ? e.message : "devbox did not answer");
       },
     );
   };
@@ -736,8 +736,8 @@ function AddConnection({ close }: { close: () => void }): JSX.Element {
   const [address, type] = useState("");
   const [name, call] = useState("");
   const box = useRef<HTMLInputElement>(null);
-  useEffect(() => {
-    box.current?.focus();
+  useLayoutEffect(() => {
+    box.current?.focus({ preventScroll: true });
   }, []);
   const good = /^https:\/\/[^\s/]+/.test(address.trim());
   // "https://mcp.example.com" is called Example until it is called something else.
@@ -787,7 +787,7 @@ function AddConnection({ close }: { close: () => void }): JSX.Element {
               ({ id }) => {
                 close();
                 if (id === undefined) toast(`${value.name} was added`, { tick: true });
-                else window.open(id, "_blank", "noopener");
+                else location.assign(id);
               },
               (e: unknown) => {
                 toast(e instanceof Error ? e.message : "It was not added");
@@ -949,8 +949,8 @@ function PinSheet({ close, set }: { close: () => void; set: boolean }): JSX.Elem
   const { backend, toast } = useUi();
   const [pin, type] = useState("");
   const box = useRef<HTMLInputElement>(null);
-  useEffect(() => {
-    box.current?.focus();
+  useLayoutEffect(() => {
+    box.current?.focus({ preventScroll: true });
   }, []);
   return (
     <>
@@ -1051,10 +1051,9 @@ const AddDevice = ({ close }: { close: () => void }): JSX.Element => (
 
 function Box({ version }: { version: string }): JSX.Element {
   const { backend } = useUi();
+  const { after } = usePart((s) => s.power);
   const load = usePart((s) => s.load);
-  useEffect(() => {
-    backend.need("load");
-  }, []);
+  useEffect(() => backend.need("load"), []);
   return (
     <Card title="devbox">
       <Row
@@ -1066,7 +1065,7 @@ function Box({ version }: { version: string }): JSX.Element {
         }
       />
       <Row title="Sleeps after" about="Nothing runs, with a warning a minute before">
-        <span class="val">5 min</span>
+        <span class="val">{after === undefined ? "Never" : span(after)}</span>
       </Row>
       <Row title="Version" about="Installs updates at night, while nothing runs">
         <span class="val">{version}</span>

@@ -1,4 +1,4 @@
-// What devbox says to the app. The Go side (internal/devapi) writes these shapes; the fixtures in
+// What devbox says to the app. The Go side (internal/devapi, and devrexd) writes these shapes; the fixtures in
 // tests/fixtures/devapi hold the two together. Times are milliseconds since 1970, sizes are bytes.
 
 export type AgentKind = "cc" | "cx" | "oc" | "tm";
@@ -72,6 +72,8 @@ export interface Wake {
   took: number[];
   /** How long the whole wake usually takes. */
   usual: number;
+  /** How long each phase usually takes. */
+  each?: number[];
   repos: RepoSync[];
   /** Why it did not wake, for a person. */
   error?: string;
@@ -87,6 +89,8 @@ export interface Down {
   upkeep?: number;
   saved: number;
   total: number;
+  /** What the save took the last time. */
+  usual?: number;
   left: number;
   /** It wakes again right after. */
   again: boolean;
@@ -95,10 +99,14 @@ export interface Down {
 export interface Power {
   state: PowerState;
   since: number;
+  /** What it went to sleep for: "with nothing running". */
+  why?: string;
   wake?: Wake;
   down?: Down;
   /** It goes to sleep at this time unless somebody is there. */
   sleeps?: number;
+  /** How long nothing runs before it sleeps; absent when it never does by itself. */
+  after?: number;
   /** Rex speaks an API DevRex was not tested with. */
   mismatch?: { speaks: number; tested: number };
 }
@@ -131,7 +139,6 @@ export interface Load {
   history: number[];
   keeping: Keeper[];
   /** Milliseconds without an agent after which devbox sleeps. */
-  sleepsAfter: number;
   /** How many more agents fit. */
   room: number;
 }
@@ -195,7 +202,7 @@ export type When = "now" | "batched" | "off";
 
 export interface Settings {
   notify: { needs: When; ci: When; system: When };
-  quiet: { on: boolean; from: string; to: string };
+  quiet: { on: boolean; from: string; to: string; zone?: string };
   agents: { kind: AgentKind; signedIn: boolean; plan?: string; models: Model[] }[];
   /** What new sessions start with. */
   start: { agent: AgentKind | "last"; model: string; effort: string };
@@ -544,5 +551,6 @@ export type Gate =
       /** The PIN is locked until then. */
       locked?: number;
     }
-  | { is: "first"; phone: string; step?: number; typed?: string }
+  /** The first time: `phone` is the link for the phone, when it is known already; there may be a PIN. */
+  | { is: "first"; phone?: string; pin?: boolean; step?: number; typed?: string }
   | { is: "removed" };

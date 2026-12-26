@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"html"
 	"io"
 	"log/slog"
 	"net"
@@ -18,6 +19,8 @@ import (
 	"time"
 
 	"github.com/prabhask5/devbox/internal/httpx"
+
+	"github.com/prabhask5/devbox/internal/devapi"
 )
 
 // newForwarder returns a reverse proxy to one of the VM's services. The target is read from
@@ -87,9 +90,16 @@ const bootBackground = "#0b0d10"
 // pageMax is the largest page the gateway reads to add its script; a larger one goes untouched.
 const pageMax = 4 << 20
 
+// apiKey is the request context's key for the address of DevRex beside the editor's.
+type apiKey struct{}
+
 // addEditorScript adds [editorScript] to an HTML page of code-server's, before </head>.
 func addEditorScript(resp *http.Response) error {
-	if resp.Request == nil || !isPage(resp.Request) || resp.StatusCode != http.StatusOK ||
+	script := editorScript
+	if api, ok := resp.Request.Context().Value(apiKey{}).(string); ok {
+		script = strings.Replace(script, `" defer>`, `" data-api="`+html.EscapeString(api)+`" defer>`, 1)
+	}
+	if !isPage(resp.Request) || resp.StatusCode != http.StatusOK ||
 		!strings.HasPrefix(resp.Header.Get("Content-Type"), "text/html") || resp.Header.Get("Content-Encoding") != "" {
 		return nil
 	}
@@ -99,7 +109,7 @@ func addEditorScript(resp *http.Response) error {
 		return err
 	}
 	if at := strings.Index(strings.ToLower(string(body)), "</head>"); at >= 0 && len(body) <= pageMax {
-		body = append(body[:at:at], append([]byte(editorScript), body[at:]...)...)
+		body = append(body[:at:at], append([]byte(script), body[at:]...)...)
 	}
 	resp.Body = io.NopCloser(bytes.NewReader(body))
 	resp.ContentLength = int64(len(body))
@@ -177,6 +187,15 @@ func (g *Gateway) serveHTTP(w http.ResponseWriter, r *http.Request) {
 		g.serveDev(w, r)
 		return
 	}
+	place, front := g.front(r)
+	if front && (g.site.Has(r.URL.Path) || strings.HasPrefix(r.URL.Path, devapi.Version+"/auth/ticket/")) {
+		if g.site.Has(r.URL.Path) {
+			g.site.ServeHTTP(w, r)
+		} else {
+			g.api.ServeHTTP(w, r)
+		}
+		return
+	}
 	s := g.settings()
 	if s == nil {
 		if isPage(r) {
@@ -200,6 +219,15 @@ func (g *Gateway) serveHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	authed := g.authed(r, s)
+	if front {
+		authed = g.api.SignedIn(r)
+		if isPage(r) && (!ready || v.phase == PhaseWaking || !authed) {
+			// The boot screen: DevRex's own, which signs in, powers up and then comes back here.
+			g.site.ServeAt(w, "https://"+place.Host)
+			return
+		}
+		r = r.WithContext(context.WithValue(r.Context(), apiKey{}, "https://"+place.Host))
+	}
 	if isPage(r) && (!ready || v.phase == PhaseWaking && !g.skips(r, v.wakeID)) {
 		// A wake already under way is shown to anyone, live: the password starts a wake, and
 		// the boot screen follows one that runs without it.

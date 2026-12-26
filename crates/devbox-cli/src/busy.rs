@@ -105,6 +105,14 @@ const AGENT_DAEMON: &str = "agent daemon";
 /// (`<pid>-<start>-<session>`).
 const SAID_DIR: &str = "agents-said";
 
+/// What devrexd says of its sessions, and of itself: DevRex's service in the VM, which follows its
+/// agents by their own words and events (`internal/devrexd`, `wrote`). It is written whenever a
+/// session begins or ends its turn.
+pub const DEVREXD_FILE: &str = "devrexd.json";
+
+/// The name of DevRex's program: the service, and the parent of what runs in each of its terminals.
+const DEVREXD: &str = "devrexd";
+
 /// What an agent is doing.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AgentState {
@@ -800,7 +808,7 @@ impl Machine<'_> {
         for (terminal, processes) in terminals {
             let working: BTreeMap<u32, &Process> = processes
                 .iter()
-                .filter(|process| !self.prompt(process))
+                .filter(|process| !self.prompt(process) && process.comm != DEVREXD)
                 .map(|process| (process.pid, *process))
                 .collect();
             let name = processes
@@ -1163,6 +1171,35 @@ impl Machine<'_> {
         (said, hooked)
     }
 
+    /// What devrexd says of its sessions' agents, by their terminal: nothing when it does not run,
+    /// for then its last word may be old, and what an agent does decides.
+    fn devrex(&self) -> BTreeMap<String, Value> {
+        let path = self.options.state_dir.join(DEVREXD_FILE);
+        let Some(said) = self
+            .system
+            .read(&path)
+            .ok()
+            .and_then(|data| serde_json::from_slice::<Value>(&data).ok())
+            .filter(|said| {
+                said["pid"]
+                    .as_u64()
+                    .and_then(|pid| u32::try_from(pid).ok())
+                    .and_then(|pid| self.all.get(&pid))
+                    .is_some_and(|process| process.comm == DEVREXD)
+            })
+        else {
+            return BTreeMap::new();
+        };
+        said["sessions"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|word| {
+                Some((format!("terminal-{}", word["terminal"].as_str()?), word.clone()))
+            })
+            .collect()
+    }
+
     #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
     fn uptime_secs(&self) -> u64 {
         self.uptime as u64
@@ -1185,7 +1222,12 @@ impl Machine<'_> {
         let limit = self.options.sleep_idle_secs.max(1);
         let waiting_counts = self.options.idle.waiting_agents_keep_awake();
         let mut seen = serde_json::Map::new();
+        let devrex = self.devrex();
         for program in programs.iter_mut().filter(|program| program.agent) {
+            if let Some(word) = program.rex.as_ref().and_then(|terminal| devrex.get(terminal)) {
+                self.as_devrex_says(program, word, waiting_counts);
+                continue;
+            }
             let Some(parts) = self.agent_parts(program) else { continue };
             let Some(agent) = self.all.get(&parts.agent) else { continue };
             let cpu = |pids: &mut dyn Iterator<Item = u32>| -> u64 {
@@ -1450,6 +1492,28 @@ impl Machine<'_> {
         let _ = self.system.remove_file(&self.options.state_dir.join("agents-quiet.json"));
     }
 
+    /// An agent of DevRex's: devrexd follows it, so its word is what it does. What it started that
+    /// runs on by itself keeps the VM awake as anything else does.
+    fn as_devrex_says(&self, program: &mut Program, word: &Value, waiting_counts: bool) {
+        let since = word["uptime"].as_u64().unwrap_or(0).min(self.uptime_secs());
+        program.quiet_secs = Some(self.uptime_secs() - since);
+        if word["state"] == "working" {
+            program.quiet_secs = Some(0);
+            program.state = Some(AgentState::Working);
+            program.why = Some(format!("DevRex says it is working (since {})", self.since(since)));
+            return;
+        }
+        program.state = Some(AgentState::Waiting);
+        program.why = Some("DevRex says it waits for you".to_owned());
+        program.started = self
+            .agent_parts(program)
+            .map_or_default(|parts| parts.started)
+            .into_iter()
+            .filter_map(|pid| self.all.get(&pid).map(|process| (pid, self.command(process))))
+            .collect();
+        program.keeps_awake = waiting_counts || !program.started.is_empty();
+    }
+
     /// A process's command as people typed it, short: `cargo test`, not `bash -c cargo test`.
     fn command(&self, process: &Process) -> String {
         let arguments = self.arguments(process.pid);
@@ -1582,6 +1646,17 @@ fn labelled_containers(system: &dyn System) -> BTreeSet<String> {
         .map_or_else(BTreeSet::new, |o| {
             o.text().lines().map(str::trim).filter(|l| !l.is_empty()).map(str::to_owned).collect()
         })
+}
+
+/// What devrexd has to say of itself: the docs that are not on GitHub, say.
+#[must_use]
+pub fn devrex_problems(system: &dyn System, state_dir: &Path) -> Vec<String> {
+    let said: Value = system
+        .read(&state_dir.join(DEVREXD_FILE))
+        .ok()
+        .and_then(|data| serde_json::from_slice(&data).ok())
+        .unwrap_or_default();
+    serde_json::from_value(said["problems"].clone()).unwrap_or_default()
 }
 
 /// Looks at the machine.

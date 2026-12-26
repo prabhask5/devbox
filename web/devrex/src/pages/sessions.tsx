@@ -31,9 +31,7 @@ export function Sessions({ first = "All" }: { first?: Filter }): JSX.Element {
   const { phone, backend } = useUi();
   const all = usePart((s) => s.sessions);
   const [filter, pick] = useState<Filter>(first);
-  useEffect(() => {
-    backend.need("sessions");
-  }, []);
+  useEffect(() => backend.need("sessions"), []);
   useEffect(() => {
     pick(first);
   }, [first]);
@@ -182,9 +180,7 @@ function Scheduled(): JSX.Element {
   const { phone, backend, toast, sheet, begin } = useUi();
   const list = usePart((s) => s.schedules);
   const now = useNow();
-  useEffect(() => {
-    backend.need("schedules");
-  }, []);
+  useEffect(() => backend.need("schedules"), []);
   if (list === undefined)
     return (
       <ShapeCard i={0} style={{ padding: "0 14px" }}>

@@ -21,6 +21,7 @@ import (
 	"golang.org/x/crypto/ssh"
 
 	"github.com/prabhask5/devbox/internal/config"
+	"github.com/prabhask5/devbox/internal/devrexd"
 	"github.com/prabhask5/devbox/internal/gateway"
 	"github.com/prabhask5/devbox/internal/sys"
 )
@@ -32,6 +33,11 @@ const exitUsage = 2
 var version = "dev"
 
 func main() {
+	// In devbox the same program is devrexd, by the name of its file: what Rex starts in a terminal
+	// is told another name ("-devrexd", as a login shell is).
+	if filepath.Base(self()) == devrexd.Name {
+		os.Exit(devrexd.Main(version, os.Args[1:]))
+	}
 	os.Exit(run(os.Args[1:]))
 }
 
@@ -81,7 +87,7 @@ func run(args []string) int {
 	log := slog.New(slog.NewTextHandler(os.Stderr, nil))
 
 	options := gateway.Options{
-		ConfigDir: *configDir, StateDir: *stateDir, IncusSocket: *incusSocket, Version: buildVersion(),
+		ConfigDir: *configDir, StateDir: *stateDir, IncusSocket: *incusSocket, Self: self(), Version: buildVersion(),
 		FS: sys.OS(), Clock: sys.SystemClock(), Timings: gateway.DefaultTimings(), Log: log,
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
@@ -107,6 +113,15 @@ func run(args []string) int {
 	}
 	log.Info("devbox-gateway stopped")
 	return 0
+}
+
+// self is this program's file: in the VM it is devrexd.
+func self() string {
+	path, err := os.Executable()
+	if err != nil {
+		return ""
+	}
+	return path
 }
 
 // buildVersion is the commit the binary was built from: the version set at build time, else

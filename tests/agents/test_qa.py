@@ -84,6 +84,53 @@ class Qa(unittest.TestCase):
         about = json.loads(next((self.home / "state/qa").glob("*/about.json")).read_text())
         self.assertEqual(about["terminal"], "01a26005-0000-7000-8000-000000000001")
 
+    def devbox(self):
+        """A session of DevRex, whose `devbox` writes down what it was asked and runs a command as a machine would."""
+        there = self.home / "bin"
+        there.mkdir()
+        (there / "devbox").write_text(
+            "#!/bin/bash\nprintf '%s\\n' \"$*\" >>\"$HOME/asked\"\n"
+            'case "$2" in where) echo github ;; run) while [ "$1" != -- ]; do shift; done; shift; exec bash -c "$*" ;; esac\n'
+        )
+        (there / "devbox").chmod(0o755)
+        self.env |= {"DEVREX_SESSION": "s1", "PATH": f"{there}:{os.environ['PATH']}"}
+        return lambda: (self.home / "asked").read_text().splitlines()
+
+    def test_a_command_goes_where_it_fits(self):
+        done = self.qa("run", "--", "echo here && exit 3")
+        self.assertEqual((done.returncode, done.stdout), (3, "here\n"))
+        self.assertIn("for a session of DevRex", self.qa("run", "--on", "github", "--", "true").stderr)
+        asked = self.devbox()
+        self.assertEqual(self.qa("run", "--", "echo", "far away").stdout, "far away\n")
+        self.qa("run", "--on", "mac", "--", "true")
+        self.assertEqual(asked(), ["machine run -- echo far away", "machine run --on mac -- true"])
+
+    def test_a_stack_that_is_too_much_for_devbox_goes_to_a_machine_with_its_end(self):
+        asked = self.devbox()
+        up = f"setsid python3 -m http.server {self.port} --bind 127.0.0.1 >/dev/null 2>&1 & echo $! >pid"
+        down = "kill $(cat pid) && rm pid && echo undone >undone"
+        done = self.qa("start", "web", "--url", self.url, "--needs", "1", "--stop", down, "--", up)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertTrue(self.up())
+        self.qa("clean")
+        self.assertTrue(self.gone())
+        self.assertEqual((self.repo / "undone").read_text(), "undone\n")
+        self.assertTrue(asked()[0].startswith("machine where -- setsid"))
+        self.assertEqual(asked()[-1], f"machine run --on github -- {down}")
+
+    def test_pages_are_photographed_in_both_engines_and_shown(self):
+        asked = self.devbox()
+        script = self.home / ".claude/skills/qa-web/scripts/sweep.mjs"
+        script.parent.mkdir(parents=True)
+        script.write_text("console.log(process.argv.slice(2).join(' '))")
+        self.assertIn("say which address", self.qa("shots", "/settings").stderr)
+        self.server("--on", "devbox")
+        done = self.qa("shots", "/settings", "--state", "in.json")
+        self.assertEqual(done.returncode, 0, done.stderr)
+        out = [f"{self.url} /settings --out {self.repo}/.qa/{engine} --state in.json{more}" for engine, more in (("chromium", ""), ("webkit", " --webkit"))]
+        self.assertEqual(done.stdout.splitlines()[:2], out)
+        self.assertEqual(asked(), [f"show --sweep {self.repo}/.qa/{engine}/report.json" for engine in ("chromium", "webkit")])
+
     def test_it_stops_by_itself_when_the_time_is_up(self):
         self.assertEqual(self.server("--for", "3s").returncode, 0)
         self.assertTrue(self.gone())

@@ -296,9 +296,7 @@ export function ScheduleSheet({
   const [at, set] = useState(first.at ?? "07:00");
   const [day, pick] = useState(first.day ?? 1);
   const [agent, take] = useState(first.agent ?? "cc");
-  useEffect(() => {
-    backend.need("settings");
-  }, []);
+  useEffect(() => backend.need("settings"), []);
   const kinds = settings?.agents.filter((a) => a.signedIn) ?? [];
   const names = { cc: "Claude Code", cx: "Codex", oc: "opencode", tm: "Terminal" };
   const model = first.model ?? settings?.start.model ?? "";

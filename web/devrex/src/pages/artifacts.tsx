@@ -16,9 +16,7 @@ export function Artifacts(): JSX.Element {
   const { backend, phone } = useUi();
   const docs = usePart((s) => s.docs);
   const asleep = usePart((s) => s.power.state === "asleep" || s.power.state === "stopped");
-  useEffect(() => {
-    if (!asleep) backend.need("docs");
-  }, [asleep]);
+  useEffect(() => backend.need("docs"), []);
   if (phone && asleep) return <Asleep />;
   return (
     <Page ready={docs !== undefined} shape={<Shape phone={phone} />}>

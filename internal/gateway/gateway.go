@@ -13,6 +13,8 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/prabhask5/devbox/internal/api"
+	"github.com/prabhask5/devbox/internal/devapi"
 	"github.com/prabhask5/devbox/internal/httpx"
 	"github.com/prabhask5/devbox/internal/incus"
 	"github.com/prabhask5/devbox/internal/site"
@@ -48,6 +50,7 @@ type Timings struct {
 	SSHPending      int           // SSH connections that may be in the middle of logging in at once
 	SSHHandshake    time.Duration // for a new SSH connection to finish its key exchange
 	SSHAuthIdle     time.Duration // between its attempts to log in, once that is done
+	API             api.Timings   // DevRex's own
 }
 
 // DefaultTimings are the production values.
@@ -79,6 +82,7 @@ func DefaultTimings() Timings {
 		SSHPending:      128,
 		SSHHandshake:    10 * time.Second,
 		SSHAuthIdle:     20 * time.Second,
+		API:             api.DefaultTimings(),
 	}
 }
 
@@ -97,6 +101,13 @@ type Options struct {
 	Clock   sys.Clock
 	Timings Timings
 	Log     *slog.Logger
+	// Self is the gateway's own program, which is devrexd in the VM.
+	Self string
+	// Devrexd is where devrexd listens in the VM, for tests that run their own; "" is what the VM
+	// says once the gateway put it there.
+	Devrexd string
+	// Web is how DevRex reaches the internet: push services, the standards dashboard. Nil is directly.
+	Web http.RoundTripper
 	// Resolve looks a host name up, for the house's own address (sshtrust.go); nil is the
 	// system's resolver.
 	Resolve func(ctx context.Context, host string) ([]string, error)
@@ -131,8 +142,14 @@ type Gateway struct {
 	proxy     *http.Server
 	transport *http.Transport // the connection pool to the VM
 	toCode    http.Handler
-	site      http.Handler           // the DevRex web app
-	devHost   atomic.Pointer[string] // the host it answers at; nil when there is none
+	site      *site.Handler            // the DevRex web app
+	devHost   atomic.Pointer[[]string] // the hosts it answers at; nil when there is none
+	// DevRex's API: set once, by New or by the config loop when dev.json comes, before devHost is.
+	api       *api.API
+	apiReady  chan struct{} // closed when api is there
+	devrexd   devrexdLink   // the way to devrexd in the VM
+	brought   brought       // where it listens there
+	linkRead  string        // the last passkey.json that was taken
 	probes    *http.Client
 	editor    editorSession
 	pushes    *http.Client // to ntfy
@@ -199,8 +216,11 @@ type Gateway struct {
 	keptAwake   *KeptAwake     // the last warning or sleep before its save that activity ended
 	// What was said of a closed terminal's leftovers: "warn <id>" and "stopped <id>".
 	leftoversTold map[string]bool
-	vmDisk        *VMDiskSeen // the VM's own disk, as it last said
-	vmDiskTold    bool        // the phone was told it is nearly full, and it has not been below vmDiskProblem since
+	vmDisk        *VMDiskSeen        // the VM's own disk, as it last said
+	powerLog      []devapi.PowerNote // every sleep and wake of 30 days, for DevRex
+	devrexdOKAt   time.Time
+	savedNow      uint64 // while its memory is saved: what is in the pool already
+	vmDiskTold    bool   // the phone was told it is nearly full, and it has not been below vmDiskProblem since
 }
 
 // view is the part of the state the proxy needs for every request.
@@ -225,6 +245,7 @@ func New(opt Options) *Gateway {
 		subs:      map[chan struct{}]struct{}{},
 		login:     httpx.NewLoginLimiter(),
 		pairLimit: httpx.NewLoginLimiter(),
+		apiReady:  make(chan struct{}),
 	}
 	if g.disks = opt.Disks; g.disks == nil {
 		g.disks = sys.OSDisks()
@@ -245,8 +266,8 @@ func New(opt Options) *Gateway {
 	g.proxy.RegisterOnShutdown(func() { close(g.closing) })
 	g.lastActivity.Store(g.clock.Now().UnixMilli())
 	g.reload()
-	g.readDev()
 	g.loadState()
+	g.readDev()
 	g.publish()
 	return g
 }
@@ -262,7 +283,7 @@ func (g *Gateway) Run(ctx context.Context) error {
 		g.sshd.Store(sshd)
 		sshd.refreshTrust(ctx)
 	}
-	loops := []func(context.Context){g.pollLoop, g.configLoop, g.minuteLoop, g.heedLoop}
+	loops := []func(context.Context){g.pollLoop, g.configLoop, g.minuteLoop, g.heedLoop, g.apiLoop}
 	if g.opt.SSH != nil {
 		loops = append(loops, g.sshLoop)
 	}

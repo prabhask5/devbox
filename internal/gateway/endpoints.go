@@ -153,6 +153,10 @@ func (g *Gateway) serveDevbox(w http.ResponseWriter, r *http.Request) {
 		route(http.MethodGet, false, false, func() {
 			w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
 			w.Header().Set("Cache-Control", "no-cache")
+			if _, front := g.front(r); front {
+				_, _ = w.Write(g.site.Script())
+				return
+			}
 			_, _ = io.WriteString(w, editorScriptBody)
 		})
 	case asleepPath:
@@ -175,17 +179,7 @@ func (g *Gateway) serveDevbox(w http.ResponseWriter, r *http.Request) {
 			method = http.MethodHead
 		}
 		route(method, false, false, func() {
-			health := g.health()
-			code := http.StatusOK
-			if health.Status != HealthOK {
-				code = http.StatusServiceUnavailable
-			}
-			body, _ := json.Marshal(health) //nolint:errchkjson // strings and numbers
-			w.Header().Set("Content-Length", strconv.Itoa(len(body)+1))
-			w.Header().Set("Content-Type", "application/json")
-			w.Header().Set("Cache-Control", "no-store")
-			w.WriteHeader(code)
-			_, _ = w.Write(append(body, '\n'))
+			g.serveHealth(w)
 		})
 	case "/__devbox/status":
 		route(http.MethodGet, false, false, func() {
@@ -402,4 +396,19 @@ func (g *Gateway) minuteLoop(ctx context.Context) {
 		g.writeState(trafficFile, g.traffic)
 		g.mu.Unlock()
 	}
+}
+
+// serveHealth says how the gateway and the devbox stand, for any monitor. It touches nothing.
+func (g *Gateway) serveHealth(w http.ResponseWriter) {
+	health := g.health()
+	code := http.StatusOK
+	if health.Status != HealthOK {
+		code = http.StatusServiceUnavailable
+	}
+	body, _ := json.Marshal(health) //nolint:errchkjson // strings and numbers
+	w.Header().Set("Content-Length", strconv.Itoa(len(body)+1))
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(code)
+	_, _ = w.Write(append(body, '\n'))
 }

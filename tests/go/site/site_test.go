@@ -2,6 +2,7 @@ package site_test
 
 import (
 	"compress/gzip"
+	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -76,5 +77,39 @@ func TestOnlyReading(t *testing.T) {
 	}
 	if w := ask("GET", "/../../etc/passwd"); !strings.Contains(w.Body.String(), "<title>DevRex</title>") {
 		t.Errorf("%d %.60s", w.Code, w.Body)
+	}
+}
+
+func TestTheAppCanBeInstalled(t *testing.T) {
+	index := ask("GET", "/").Body.String()
+	// Behind a sign-in of its own, only a manifest asked for with cookies arrives.
+	if !strings.Contains(index, `href="/manifest.webmanifest" crossorigin="use-credentials"`) {
+		t.Errorf("the page has no manifest: %s", index)
+	}
+	for path, kind := range map[string]string{
+		"/manifest.webmanifest": "application/manifest+json",
+		"/icon.svg":             "image/svg+xml",
+		"/apple-touch-icon.png": "image/png",
+		"/icon-maskable.png":    "image/png",
+		"/sw.js":                "text/javascript",
+		"/files.json":           "application/json",
+	} {
+		w := ask("GET", path)
+		if w.Code != 200 || !strings.HasPrefix(w.Header().Get("Content-Type"), kind) || w.Header().Get("Cache-Control") != "no-cache" {
+			t.Errorf("%s: %d %v", path, w.Code, w.Header())
+		}
+	}
+	// What a browser keeps is there, all of it, and the demo is not part of it.
+	var kept struct {
+		Files []string `json:"files"`
+		Page  string   `json:"page"`
+	}
+	if err := json.Unmarshal(ask("GET", "/files.json").Body.Bytes(), &kept); err != nil || len(kept.Files) < 5 || kept.Page == "" {
+		t.Fatalf("%v %+v", err, kept)
+	}
+	for _, name := range kept.Files {
+		if ask("GET", name).Code != 200 || strings.Contains(name, "Demo") {
+			t.Errorf("%s", name)
+		}
 	}
 }

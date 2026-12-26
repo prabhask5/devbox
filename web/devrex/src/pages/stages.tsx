@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from "preact/hooks";
 import { useNow } from "../context.ts";
 import type { ClipName } from "../mech/clips.ts";
 import { Mech } from "../mech/Mech.tsx";
-import { span } from "../text.ts";
+import { short, span } from "../text.ts";
 import type { Down, Power, RepoSync, Wake } from "../types.ts";
 import { Dock } from "../ui/dock.tsx";
 import { ICON, Tick } from "../ui/icons.tsx";
@@ -75,7 +75,7 @@ export function PowerUp({
       clearInterval(id);
     };
   }, [wake.phase, wake.error]);
-  const each = Math.max(500, wake.usual / 5);
+  const each = Math.max(500, wake.each?.[wake.phase] ?? wake.usual / 5);
   const part =
     wake.phase >= 5
       ? 0
@@ -211,6 +211,10 @@ export function GoingDown({ down, wake }: { down: Down; wake: () => void }): JSX
   );
 }
 
+/** "12 minutes", "3 h 20 minutes"; from two days on, days. */
+const long = (ms: number): string =>
+  ms < 2 * 86_400_000 ? span(ms).replace(/ min$/, " minutes") : short(ms);
+
 /** devbox sleeps and somebody signed in is here: only their press wakes it. */
 export function Standby({ power, wake }: { power: Power; wake: () => void }): JSX.Element {
   const now = useNow();
@@ -219,7 +223,11 @@ export function Standby({ power, wake }: { power: Power; wake: () => void }): JS
       look="standby"
       clip="off"
       title="devbox is powered down"
-      about={`It went to sleep ${span(now - power.since).replace(/ min$/, " minutes")} ago, with nothing running.`}
+      about={
+        power.since === 0
+          ? "Its memory is saved. Everything goes on where it was."
+          : `It went to sleep ${long(now - power.since)} ago, ${power.why ?? "with nothing running"}.`
+      }
     >
       <div class="pk">
         <button type="button" class="btn p" onClick={wake}>

@@ -20,6 +20,7 @@ const (
 	ActivityEditor    = "editor"     // a request or traffic of the editor, from someone logged in
 	ActivitySSHVM     = "ssh-vm"     // typing in a terminal of the VM over the gateway's SSH
 	ActivityVMProgram = "vm-program" // something that runs in the VM, as `devbox busy` says
+	ActivityDevRex    = "devrex"     // somebody typing in DevRex, or pressing something while a sleep is near
 	ActivityWake      = "wake"       // a wake, which gives the VM a whole idle period
 	ActivityKept      = "kept-awake" // a warning that was cancelled, or a sleep called off before its save: a whole idle period
 )

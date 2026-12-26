@@ -1,0 +1,13 @@
+#!/bin/sh
+# The VM user's service manager, for the one service the gateway brings.
+unit=$HOME/.config/systemd/user/devrexd.service
+[ "$1" = --user ] && shift
+case "$1" in
+  enable) touch "$unit.enabled" ;;
+  is-enabled) [ -e "$unit.enabled" ] ;;
+  start | restart)
+    [ "$1" = start ] && pgrep -x devrexd >/dev/null && exit 0
+    pkill -x -f "$HOME/.local/lib/devbox/devrexd/devrexd" || true
+    setsid sh -c 'while [ -e "$0.enabled" ]; do "$HOME/.local/lib/devbox/devrexd/devrexd"; sleep 0.2; done' "$unit" >/tmp/devrexd.log 2>&1 </dev/null &
+    ;;
+esac
