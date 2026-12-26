@@ -293,7 +293,12 @@ func TestAPictureInAMessage(t *testing.T) {
 		}
 		src := "/api/v1/uploads/" + up.ID
 		h.must(http.MethodPost, "sessions/"+id+"/messages", map[string]any{"id": "m2", "text": "say I see it", "images": []string{src}}, nil)
-		h.until("the answer", 60e9, func() bool { return said(h.chat(id), "say", "I see it") })
+		defer func() {
+			if t.Failed() {
+				t.Logf("%s\n%s", h.chat(id), h.screen(id))
+			}
+		}()
+		h.until("the answer", 20e9, func() bool { return said(h.chat(id), "say", "I see it") })
 		var mine *devapi.Item
 		for _, i := range h.chat(id).Items {
 			if i.ID == "m2" {

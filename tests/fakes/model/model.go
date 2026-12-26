@@ -421,7 +421,7 @@ func (m *Model) responses(w http.ResponseWriter, r *http.Request, body map[strin
 			answered++
 		case str(item["role"]) == "user":
 			for _, c := range list(item["content"]) {
-				if t := str(object(c)["text"]); asked(t) || !strings.HasPrefix(t, "<") {
+				if t := str(object(c)["text"]); t != "" && (asked(t) || !strings.HasPrefix(t, "<")) {
 					user, answered = t, 0
 				}
 			}

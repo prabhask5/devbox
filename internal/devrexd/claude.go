@@ -200,7 +200,14 @@ func (c *claude) words(m message) string {
 	return strings.TrimSpace(text)
 }
 
-func (c *claude) send(ctx context.Context, m message) error { return c.s.paste(ctx, c.words(m)) }
+func (c *claude) send(ctx context.Context, m message) error {
+	text := c.words(m)
+	if words := strings.Fields(text); len(words) > 0 && strings.HasPrefix(words[len(words)-1], "@") {
+		// Behind a file's name the list of files is open, and Enter would choose from it.
+		text += " "
+	}
+	return c.s.paste(ctx, text)
+}
 
 func (c *claude) interrupt(ctx context.Context) error { return c.s.write(ctx, "\x1b") }
 

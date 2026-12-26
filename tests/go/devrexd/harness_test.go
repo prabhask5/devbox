@@ -151,7 +151,7 @@ base_url = "%s/v1"
 wire_api = "responses"
 env_key = "FAKE_KEY"
 `, h.model.URL))
-	h.write(".config/opencode/opencode.json", fmt.Sprintf(`{"model":"fake/fake","small_model":"fake/fake","provider":{"fake":{"npm":"@ai-sdk/openai-compatible","name":"Fake","options":{"baseURL":"%s/v1","apiKey":"FAKE"},"models":{"fake":{"name":"Fake"}}}}}`, h.model.URL))
+	h.write(".config/opencode/opencode.json", fmt.Sprintf(`{"model":"fake/fake","small_model":"fake/fake","provider":{"fake":{"npm":"@ai-sdk/openai-compatible","name":"Fake","options":{"baseURL":"%s/v1","apiKey":"FAKE"},"models":{"fake":{"name":"Fake","attachment":true,"modalities":{"input":["text","image"],"output":["text"]}}}}}}`, h.model.URL))
 }
 
 // repo makes a repository with a commit on GitHub's side and here.
