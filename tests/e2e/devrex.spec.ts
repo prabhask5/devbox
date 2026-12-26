@@ -175,6 +175,7 @@ test("the app opens without a line, once it was open", async ({ page, context, b
   test.skip(browserName !== "chromium", "Playwright's WebKit takes no line away from a worker");
   await signedIn(page);
   await page.goto(DEV);
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Nothing needs you");
   await page.evaluate(() => navigator.serviceWorker.ready);
   await expect
     .poll(() => page.evaluate(async () => (await (await caches.open("app")).keys()).length))
