@@ -38,12 +38,14 @@ TEXT
 
 # Whether the devbox is awake, asked of its health page, which never wakes it.
 awake() {
-  local host url=${DEVBOX_HEALTH:-}
-  if [ -z "$url" ]; then
-    host=$(ssh -G "$DEVBOX" | sed -n 's/^hostname //p')
-    url=https://dev.${host#*.}/api/v1/health
-  fi
-  curl -fsS --max-time 10 "$url" 2>/dev/null | grep -Eq '"vm": *"running"'
+  local host url said
+  host=$(ssh -G "$DEVBOX" | sed -n 's/^hostname //p')
+  # At DevRex's address, or the editor's on a server that has no DevRex.
+  for url in ${DEVBOX_HEALTH:-"https://dev.${host#*.}/api/v1/health" "https://code.${host#*.}/__devbox/health"}; do
+    said=$(curl -sS --max-time 10 "$url" 2>/dev/null) || continue
+    case $said in *'"vm"'*) printf '%s' "$said" | grep -Eq '"vm": *"running"'; return ;; esac
+  done
+  return 1
 }
 
 serve() { # serve now|when-awake

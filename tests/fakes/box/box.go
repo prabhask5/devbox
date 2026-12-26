@@ -83,7 +83,7 @@ func Open(log *slog.Logger, repos ...string) (*Box, error) {
 		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 			return fail(err)
 		}
-		if err := os.WriteFile(path, []byte(text), 0o700); err != nil { //nolint:gosec // two of them are programs
+		if err := os.WriteFile(path, []byte(text), 0o700); err != nil {
 			return fail(err)
 		}
 	}

@@ -30,6 +30,7 @@ The user-facing docs (`README.md`, `docs/`) describe what the tree does now, and
 | `devbox-gateway` | host, systemd service | Go + embedded boot screen | The only way into the VM: HTTP proxy for code-server, its own SSH server and relay, wake, boot screen with ETA, idle sleep, health, pushes for an agent, a ban or a VM that stays awake |
 | `devbox` | host and VM | Rust | Host: `up`, `down`, `status`, `doctor`, `pair`, `ssh keys`, `ssh unban`, `ntfy`, `update`, `sleep`, `archive`. VM: `sync`, `context`, `busy`, `awake`, `wake`, `maintain`, `alerts`, `clean`, `sleep`, `archive` (and, hidden, `agents`, `session`, `docker-proxy`). The crate is `devbox-cli` |
 | `devbox-core`, `devbox-sync`, `devbox-context` | | Rust | The libraries behind the CLI, on crates.io so that moi can embed them (`docs/embedding.md`) |
+| `devrexd` | VM, the user's systemd | Go, the gateway's own binary under this name | DevRex's sessions: agents and terminals, their copies of a repository, their networks, the docs (ARCHITECTURE.md § DevRex, *devrexd*). The gateway brings it into the VM and passes the app's requests on to it |
 | `devrex` | browser | TypeScript, Preact, Vite | DevRex, devbox's own app and its demo, built by `pnpm -C web run build:app` into `internal/site/app.gen`, which is committed and embedded (ARCHITECTURE.md § DevRex) |
 | `gateway-ui` | browser | TypeScript, Preact, Vite | The boot screen, built by `pnpm -C web run build:boot` into `internal/gateway/boot.gen.html`, which is committed and embedded |
 
@@ -37,7 +38,7 @@ Nine shapes cross Go and Rust: `devbox nudge`'s lines (`nudged <stamp>`, `quiet`
 
 ```
 cmd/devbox-gateway/   the gateway's main
-internal/             gateway, incus, pool, config, sys, httpx, password, secret (the SSH relay moves to sshrelay)
+internal/             gateway, incus, pool, config, sys, httpx, password, secret; DevRex: api (/api/v1), devapi (its shapes), live, store, passkey, devrexd, rex (Rex's protocol), site (the embedded app)
 crates/               devbox-cli (the `devbox` binary), devbox-core, devbox-sync, devbox-context
 crates/devbox-core/vm/   what is installed into the VM, embedded in the CLI: installer, units, cloud-init; vm/metrics is the metrics agent's, outside the bundle; vm/agents is what every agent gets (qa, the skills, the machine instructions), written by `devbox agents`
 web/gateway-ui/       the boot screen
@@ -114,6 +115,8 @@ A new dependency needs a reason of this kind, written here.
 |---|---|---|
 | Go | `golang.org/x/crypto` | argon2, the SSH server and client |
 | Go | `github.com/BurntSushi/toml` | config files |
+| Go | `modernc.org/sqlite` | `gateway.db` and `devrex.db`: many small changes that must outlast a crash, and full-text search over sessions. SQLite in Go, so the binaries stay static, without cgo |
+| Go | `github.com/coder/websocket` | the live line, the chat and terminal lines, Rex's own protocol: the server and the client side of WebSocket, with contexts. No dependencies of its own |
 | Rust | `clap`, `serde`, `serde_json`, `toml`, `thiserror` | CLI, config, JSON output; the same majors as moi |
 | Rust | `argon2` | password hashing |
 | Rust | `rustix` (CLI only, `termios` and `fs`) | the terminal's width (`tcgetwinsize`), and the watch on the terminals while a warning is said (`fs::inotify`), without `unsafe`; the same crate moi uses, and the libraries stay without it |
@@ -125,7 +128,7 @@ A new dependency needs a reason of this kind, written here.
 | Web | `@fontsource-variable/*` | DevRex's typefaces, served by the gateway like the rest of the app |
 | Web (dev) | `eslint`, `typescript-eslint`, `prettier`, `knip`, `@testing-library/preact`, `happy-dom` | lint, unused code, rendering in unit tests |
 
-No WebSocket library (the proxy is a byte copy), no git library, no UI framework beyond Preact. The tools of CI are standards', at the versions it pins.
+The proxy in front of the editor is a byte copy and uses no WebSocket library. No git library, no UI framework beyond Preact. The tools of CI are standards', at the versions it pins.
 
 ## 7. Releasing and versions
 
