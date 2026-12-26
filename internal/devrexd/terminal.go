@@ -34,8 +34,14 @@ func (d *Daemon) terminal(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	t := s.now().Terminal
-	if t.Block == "" {
-		return problem{http.StatusConflict, devapi.CodeLine, "Its terminal is still being made."}
+	for wait := 0; t.Block == ""; wait++ {
+		if wait > 100 {
+			return problem{http.StatusConflict, devapi.CodeLine, "Its terminal is still being made."}
+		}
+		if err := pause(r.Context(), d.o.Quick); err != nil {
+			return err
+		}
+		t = s.now().Terminal
 	}
 	c, err := d.rexNow(r.Context())
 	if err != nil {

@@ -1,7 +1,7 @@
-//go:build agents
-
-// Package devrexd_test runs devrexd with the real Rex and the three real agents, each talking to
-// a model that does what its message says (tests/fakes/model). It runs in tests/container.
+// Package devrexd_test runs devrexd whole, over its socket. With DEVREX_REAL=1 it is with the
+// real Rex and the three real agents, each talking to a model that does what its message says
+// (tests/fakes/model): so it runs in tests/container. Otherwise Rex and Claude Code are the ones
+// of tests/fakes, which the same tests hold to the real ones.
 package devrexd_test
 
 import (
@@ -27,13 +27,19 @@ import (
 
 	"github.com/prabhask5/devbox/internal/devapi"
 	"github.com/prabhask5/devbox/internal/devrexd"
+	"github.com/prabhask5/devbox/tests/fakes/claude"
 	"github.com/prabhask5/devbox/tests/fakes/model"
+	"github.com/prabhask5/devbox/tests/fakes/rex"
 )
+
+var real = os.Getenv("DEVREX_REAL") != ""
 
 func TestMain(m *testing.M) {
 	// The test is also the program that runs in a session.
 	if len(os.Args) > 1 {
 		switch os.Args[1] {
+		case "fake-claude":
+			os.Exit(claude.Main(os.Args[2:]))
 		case "session", "hook", "relay", "mcp", "doc", "ask", "show", "schedule":
 			os.Exit(devrexd.Main("test", os.Args[1:]))
 		}
@@ -83,9 +89,9 @@ func start(t *testing.T) *harness {
 		t.Fatal(err)
 	}
 	// The commands of devbox's that agents use are devrexd's.
-	h.write(".local/bin/devbox", "#!/bin/sh\nexec '"+self+"' \"$@\"\n")
-	if err := os.Chmod(filepath.Join(home, ".local/bin/devbox"), 0o700); err != nil {
-		t.Fatal(err)
+	h.program("devbox", "exec '"+self+"' \"$@\"")
+	if !real {
+		h.program("claude", "exec '"+self+"' fake-claude \"$@\"")
 	}
 	h.repo("app")
 	runtime := filepath.Join(home, "run")
@@ -125,6 +131,15 @@ func (h *harness) write(path, text string) {
 	}
 }
 
+// program puts a command on the path of everything that runs in the test.
+func (h *harness) program(name, text string) {
+	h.t.Helper()
+	h.write(".local/bin/"+name, "#!/bin/sh\n"+text+"\n")
+	if err := os.Chmod(filepath.Join(h.home, ".local/bin", name), 0o700); err != nil {
+		h.t.Fatal(err)
+	}
+}
+
 func (h *harness) setUpAgents() {
 	h.write(".gitconfig", "[user]\n\tname = dev\n\temail = dev@example.com\n")
 	h.write(".claude.json", `{"theme":"dark","customApiKeyResponses":{"approved":["FAKEFAKEFAKEFAKEFAKE"],"rejected":[]}}`)
@@ -153,21 +168,30 @@ func (h *harness) repo(name string) {
 }
 
 func (h *harness) rex(runtime string) {
-	cmd := exec.Command("rex", "server", "run")
-	cmd.Dir = h.home
 	// Nothing of whoever runs the tests reaches the agents.
-	cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "HOME=" + h.home, "XDG_RUNTIME_DIR=" + runtime, "SHELL=/bin/bash", "LANG=C.UTF-8", "USER=dev"}
+	env := []string{"PATH=" + os.Getenv("PATH"), "HOME=" + h.home, "XDG_RUNTIME_DIR=" + runtime, "SHELL=/bin/bash", "LANG=C.UTF-8", "USER=dev"}
 	for _, name := range []string{"HTTPS_PROXY", "NODE_EXTRA_CA_CERTS", "SSL_CERT_FILE"} { // the way out, where there is one
 		if v := os.Getenv(name); v != "" {
-			cmd.Env = append(cmd.Env, name+"="+v, "NO_PROXY=127.0.0.1,localhost")
+			env = append(env, name+"="+v, "NO_PROXY=127.0.0.1,localhost")
 		}
 	}
+	socket := filepath.Join(runtime, "rex", "server.sock")
+	if !real {
+		s, err := rex.Serve(socket, env)
+		if err != nil {
+			h.t.Fatal(err)
+		}
+		h.t.Cleanup(s.Close)
+		return
+	}
+	cmd := exec.Command("rex", "server", "run")
+	cmd.Dir, cmd.Env = h.home, env
 	cmd.SysProcAttr = &syscall.SysProcAttr{Pdeathsig: syscall.SIGKILL}
 	if err := cmd.Start(); err != nil {
-		h.t.Skipf("Rex is not here: %v", err)
+		h.t.Fatal(err)
 	}
 	h.t.Cleanup(func() { _ = cmd.Process.Kill(); _ = cmd.Wait() })
-	h.until("Rex to start", 10*time.Second, func() bool { _, err := os.Stat(filepath.Join(runtime, "rex", "server.sock")); return err == nil })
+	h.until("Rex to start", 10*time.Second, func() bool { _, err := os.Stat(socket); return err == nil })
 }
 
 func (h *harness) open() {

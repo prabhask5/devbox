@@ -1,5 +1,3 @@
-//go:build agents
-
 package devrexd_test
 
 import (
@@ -14,7 +12,12 @@ import (
 )
 
 func each(t *testing.T, f func(t *testing.T, agent string)) {
-	for _, agent := range []string{devapi.Claude, devapi.Codex, devapi.OpenCode} {
+	t.Helper()
+	agents := []string{devapi.Claude}
+	if real {
+		agents = append(agents, devapi.Codex, devapi.OpenCode)
+	}
+	for _, agent := range agents {
 		t.Run(agent, func(t *testing.T) { f(t, agent) })
 	}
 }
@@ -164,6 +167,9 @@ func TestTheModelFails(t *testing.T) {
 }
 
 func TestAnAgentStartsOthers(t *testing.T) {
+	if !real {
+		t.Skip("only the real agents start others")
+	}
 	each(t, func(t *testing.T, agent string) {
 		h := start(t)
 		id := h.begin(devapi.Start{Agent: agent, Repo: "app", Text: "task run echo from below\nsay The other one is on it"})
@@ -191,7 +197,7 @@ func TestAnAgentThatDiedIsResumed(t *testing.T) {
 		h := start(t)
 		id := h.begin(devapi.Start{Agent: agent, Repo: "app", Text: "say Remember the blue door"})
 		h.stands(id, devapi.Idle)
-		if out := command(t, h.home, "pkill", "-KILL", "-f", map[string]string{devapi.Claude: "claude --dangerously", devapi.Codex: "codex --remote", devapi.OpenCode: "opencode attach"}[agent]); out != "" {
+		if out := command(t, h.home, "pkill", "-KILL", "-f", map[string]string{devapi.Claude: map[bool]string{true: "claude --dangerously", false: "fake-claude --dangerously"}[real], devapi.Codex: "codex --remote", devapi.OpenCode: "opencode attach"}[agent]); out != "" {
 			t.Log(out)
 		}
 		s := h.stands(id, devapi.Stopped)
@@ -250,7 +256,7 @@ func TestTheModelChanges(t *testing.T) {
 				last = m
 			}
 		}
-		if !strings.Contains(last, to.ID) {
+		if real && !strings.Contains(last, to.ID) {
 			t.Errorf("the model was asked for as %q, not %q\n%s", last, to.ID, h.screen(id))
 		}
 		if c := h.chat(id); c.Model != to.Name || c.Effort != "Low" {

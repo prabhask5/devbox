@@ -47,7 +47,7 @@ type docVersion struct {
 	By   string `json:"by"`
 	Note string `json:"note"`
 	At   int64  `json:"at"`
-	Blob string `json:"blob"` // git's name for the text
+	Blob string `json:"blob"` // the name of its text in .versions
 }
 
 type docSession struct {
@@ -168,7 +168,7 @@ func (s *docs) look() (changed []string) {
 				m.Title = cmp.Or(firstHeading(blocks), id)
 			}
 			s.m[id] = m
-			if n := len(m.Versions); n == 0 || m.Versions[n-1].Blob != blob(string(data)) {
+			if n := len(m.Versions); n == 0 || m.Versions[n-1].Blob != hash(string(data)) {
 				s.version(m, cmp.Or(m.By, "you"), map[bool]string{true: "First draft", false: "Changed outside DevRex"}[n == 0], string(data), info.ModTime().UnixMilli())
 				_ = s.write(m)
 			}
@@ -200,20 +200,25 @@ func firstHeading(blocks []block) string {
 	return ""
 }
 
-// blob is git's own name for a text.
-func blob(text string) string {
-	return gitHash(text)
-}
-
 // version adds one, or goes on with the last when the user still types.
 func (s *docs) version(m *doc, by, note, text string, at int64) {
-	name := blob(text)
+	name := hash(text)
+	path := s.past(m, name)
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err == nil {
+		err = os.WriteFile(path, []byte(text), 0o600)
+		if err != nil {
+			s.d.log.Warn("a version of a doc was not kept", "doc", m.ID, "error", err)
+		}
+	}
 	if n := len(m.Versions); n > 0 {
 		last := &m.Versions[n-1]
 		if last.Blob == name {
 			return
 		}
 		if by == "you" && last.By == "you" && n > 1 && at-last.At < sameEdit.Milliseconds() && last.Note == note {
+			if !slices.ContainsFunc(m.Versions[:n-1], func(v docVersion) bool { return v.Blob == last.Blob }) {
+				_ = os.Remove(s.past(m, last.Blob))
+			}
 			last.Blob, last.At = name, at
 			m.Changed = at
 			return
@@ -577,21 +582,21 @@ func (s *docs) bin(w http.ResponseWriter, r *http.Request) error {
 	return ok(w, nil)
 }
 
-func (s *docs) textOf(ctx context.Context, m *doc, n int) (string, *docVersion, error) {
-	for i := range m.Versions {
-		if m.Versions[i].N == n {
-			v := m.Versions[i]
-			if v.Blob == blob(join(m.head, m.blocks)) {
-				return join(m.head, m.blocks), &v, nil
-			}
-			text, err := s.d.o.Run.Run(ctx, Command{Dir: s.d.o.Artifacts, Args: []string{"git", "cat-file", "blob", v.Blob}})
-			if err != nil {
-				return "", nil, gone("That version")
-			}
-			return text, &v, nil
-		}
+// past is where the text of a version lies: beside the docs, in git and on GitHub with them.
+func (s *docs) past(m *doc, name string) string {
+	return filepath.Join(s.d.o.Artifacts, ".versions", m.ID, name+".md")
+}
+
+func (s *docs) textOf(m *doc, n int) (string, error) {
+	i := slices.IndexFunc(m.Versions, func(v docVersion) bool { return v.N == n })
+	if i < 0 {
+		return "", gone("That version")
 	}
-	return "", nil, gone("That version")
+	data, err := os.ReadFile(s.past(m, m.Versions[i].Blob))
+	if err != nil {
+		return "", gone("That version")
+	}
+	return string(data), nil
 }
 
 func versionOf(r *http.Request) int {
@@ -602,14 +607,13 @@ func versionOf(r *http.Request) int {
 
 // old is a doc as it was at one of its versions.
 func (s *docs) old(w http.ResponseWriter, r *http.Request) error {
-	s.commit(r.Context())
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	m := s.m[r.PathValue("id")]
 	if m == nil {
 		return gone("The doc")
 	}
-	text, _, err := s.textOf(r.Context(), m, versionOf(r))
+	text, err := s.textOf(m, versionOf(r))
 	if err != nil {
 		return err
 	}
@@ -621,13 +625,12 @@ func (s *docs) old(w http.ResponseWriter, r *http.Request) error {
 }
 
 func (s *docs) restore(w http.ResponseWriter, r *http.Request) error {
-	s.commit(r.Context())
 	err := s.on(r.PathValue("id"), func(m *doc) error {
-		text, v, err := s.textOf(r.Context(), m, versionOf(r))
+		text, err := s.textOf(m, versionOf(r))
 		if err != nil {
 			return err
 		}
-		s.becomes(m, text, "you", fmt.Sprintf("Version %d again", v.N))
+		s.becomes(m, text, "you", fmt.Sprintf("Version %d again", versionOf(r)))
 		return nil
 	})
 	if err != nil {
@@ -1078,13 +1081,14 @@ func (s *docs) keep(ctx context.Context) {
 	}
 }
 
-// empty removes what was deleted 30 days ago. Its versions stay in git.
+// empty removes what was deleted 30 days ago.
 func (s *docs) empty() {
 	old := s.d.o.Now().Add(-binDays).UnixMilli()
 	for id, m := range s.m {
 		if m.Deleted != 0 && m.Deleted < old {
 			_ = os.Remove(s.file(m))
 			_ = os.Remove(s.side(m))
+			_ = os.RemoveAll(filepath.Join(s.d.o.Artifacts, ".versions", id))
 			delete(s.m, id)
 			select {
 			case s.dirty <- struct{}{}:
@@ -1212,10 +1216,10 @@ func (s *docs) commit(ctx context.Context) {
 
 // push gives GitHub what it does not have, and says when to try again.
 func (s *docs) push(ctx context.Context) time.Duration {
-	if _, err := s.git(ctx, "remote", "get-url", "origin"); err != nil {
-		if !s.connect(ctx) {
-			return time.Minute
-		}
+	if url, err := s.git(ctx, "remote", "get-url", "origin"); err == nil {
+		s.named(url)
+	} else if !s.connect(ctx) {
+		return time.Minute
 	}
 	count := func() int {
 		n := 0

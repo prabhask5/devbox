@@ -3,8 +3,6 @@ package devrexd
 import (
 	"bytes"
 	"context"
-	"crypto/sha1" //nolint:gosec // git names its objects with it
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"os/exec"
@@ -127,10 +125,3 @@ func (Shared) Enter(_ int, argv []string) []string { return argv }
 
 // Address implements [World].
 func (Shared) Address(int) string { return "127.0.0.1" }
-
-// gitHash is git's own name for a text.
-func gitHash(text string) string {
-	h := sha1.New() //nolint:gosec // git's own, no secret
-	_, _ = fmt.Fprintf(h, "blob %d\x00%s", len(text), text)
-	return hex.EncodeToString(h.Sum(nil))
-}
