@@ -596,6 +596,9 @@ func TestAConnection(t *testing.T) {
 		t.Fatalf("its sign-in page: %s", made.URL)
 	}
 	h.http.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	if back, err := h.http.Get("http://devrexd/connections/back?code=x&state=unknown"); err != nil || back.Header.Get("Location") != "/settings/connections?refused" {
+		t.Errorf("a sign-in nobody began: %v %v", back, err)
+	}
 	back, err := h.http.Get("http://devrexd/connections/back?code=the-code&state=" + url.QueryEscape(q.Get("state")))
 	if err != nil || back.StatusCode != http.StatusSeeOther {
 		t.Fatalf("back from it: %v %v", back, err)
