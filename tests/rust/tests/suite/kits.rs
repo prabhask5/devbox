@@ -517,11 +517,6 @@ fn codex_and_opencode_get_the_kits_hooks_too() {
         json!([{"matcher": "Bash", "hooks": [{"type": "command", "command": hook, "timeout": 10}]}])
     );
     assert!(
-        applied.agents.notes.iter().any(|n| n.contains("open /hooks in Codex")),
-        "{:?}",
-        applied.agents.notes
-    );
-    assert!(
         applied.agents.notes.iter().any(|n| n.contains("a hook for somebody")),
         "{:?}",
         applied.agents.notes

@@ -129,7 +129,7 @@ A new dependency needs a reason of this kind, written here.
 | Web | `@xterm/xterm`, `@xterm/addon-webgl`, `@xterm/addon-search` | the terminals in DevRex |
 | Web | `uqr` | the code a phone's camera reads; no dependencies of its own |
 | Web | `@fontsource-variable/*` | DevRex's typefaces, served by the gateway like the rest of the app |
-| Web (dev) | `eslint`, `typescript-eslint`, `prettier`, `knip`, `@testing-library/preact`, `happy-dom` | lint, unused code, rendering in unit tests |
+| Web (dev) | `eslint`, `typescript-eslint`, `prettier`, `knip`, `happy-dom` | lint, unused code, a page in unit tests |
 
 The proxy in front of the editor is a byte copy and uses no WebSocket library. No git library, no UI framework beyond Preact. The tools of CI are standards', at the versions it pins.
 

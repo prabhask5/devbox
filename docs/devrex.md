@@ -7,11 +7,11 @@ DevRex is the app you use your devbox through: agent sessions with a chat and a 
 ## Getting in
 
 1. On the server, `devbox passkey` shows a link, and its QR code. The end of the first `devbox up` does the same.
-2. Open it on your computer or your phone and press **Make my passkey**. The link works once, for ten minutes.
+2. Open it on your computer or your phone and press **Create a passkey**. The link works once, for ten minutes.
 
 From then on the passkey signs you in, at `dev.<domain>` and at `code.<domain>` alike. A device stays signed in for 30 days after you last used it.
 
-- **Another device**: *Settings, Devices, Add a device* shows a link and its code for it. A passkey that your phone and your computer share (iCloud Keychain, 1Password) needs no such link.
+- **Another device**: open `dev.<domain>` on it. Where your devices share their passkeys (iCloud Keychain, 1Password), that is all; else choose the passkey of another device and scan the code it shows, or run `devbox passkey` again. *Settings, Devices, Add a device* says the same.
 - **A PIN** is for a browser that has no passkeys: *Settings, Devices, PIN*. Five wrong tries lock it for 15 minutes.
 - **Every passkey lost**: `devbox passkey` on the server again.
 

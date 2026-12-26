@@ -67,10 +67,8 @@ pub fn run(
         }
     };
     // Said first: what becomes of the terminal it was typed in.
-    let _ = writeln!(
-        stdout,
-        "Terminals stop when the memory is saved; ssh devbox or DevRex wakes it."
-    );
+    let _ =
+        writeln!(stdout, "Terminals stop when the memory is saved; ssh devbox or DevRex wakes it.");
     let mut listed = String::new();
     for program in &found.programs {
         if let (Some(busy::AgentState::Waiting), false) = (program.state, program.keeps_awake) {

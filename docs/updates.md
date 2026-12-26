@@ -57,7 +57,7 @@ Each release has:
 | `install.sh` | installs that release's `devbox` on a server, after checking it against `SHA256SUMS` |
 | `devbox-linux-<arch>` | the command |
 | `devbox-gateway-linux-<arch>` | the gateway, with DevRex in it; the devbox gets the same file as devrexd |
-| `devbox-machine-<os>-<arch>` | what runs on a machine of GitHub's for a session |
+| `devbox-machine-linux-<arch>` | what runs on a machine of GitHub's for a session; a Mac there builds it from the release's source |
 | `devbox-vm-linux-<arch>.tar.gz` | the `devbox` that goes into the devbox |
 | `SHA256SUMS` | of all of it; every file also has a build provenance attestation (`gh attestation verify <file> -R prabhask5/devbox --signer-workflow prabhask5/standards/.github/workflows/standards.yml`) |
 

@@ -291,7 +291,7 @@ dependencies = [
 
 [[package]]
 name = "devbox-context"
-version = "1.0.0"
+version = "2.0.0"
 dependencies = [
  "devbox-core",
  "serde_json",
@@ -301,7 +301,7 @@ dependencies = [
 
 [[package]]
 name = "devbox-core"
-version = "1.0.0"
+version = "2.0.0"
 dependencies = [
  "clap",
  "qrcodegen",
@@ -313,7 +313,7 @@ dependencies = [
 
 [[package]]
 name = "devbox-sync"
-version = "1.0.0"
+version = "2.0.0"
 dependencies = [
  "devbox-core",
  "serde_json",

@@ -6,13 +6,14 @@ version = 2
 # Every merge that changes what ships is the next minor release; devbox-update installs it.
 [release]
 when = "merge"
-binaries = ["devbox", "devbox-gateway"]
+binaries = ["devbox", "devbox-gateway", "devbox-machine"]
 crates = ["devbox-core", "devbox-sync", "devbox-context", "devbox-cli"]
 installer = "install.sh"
 
 [release.files]
 "devbox-linux-{arch}" = "devbox"
 "devbox-gateway-linux-{arch}" = "devbox-gateway"
+"devbox-machine-linux-{arch}" = "devbox-machine"
 "devbox-vm-linux-{arch}.tar.gz" = "devbox"
 "devbox-vm-linux-{arch}.tar.gz.sha256" = "devbox"
 

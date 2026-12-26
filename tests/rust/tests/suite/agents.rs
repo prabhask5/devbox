@@ -152,7 +152,13 @@ fn without_dotfiles_every_agent_gets_the_machine_instructions_qa_the_skills_and_
     // OpenCode has no hooks: a plugin of devbox's runs the same command on its events.
     let plugin = home.read(".config/opencode/plugins/devbox.js");
     assert!(plugin.starts_with("// devbox: tells devbox when OpenCode works"), "{plugin}");
-    for part in ["session.idle", "\"waiting\"", "\"working\"", "session hook opencode lines", "output.system.push(lines)"] {
+    for part in [
+        "session.idle",
+        "\"waiting\"",
+        "\"working\"",
+        "session hook opencode lines",
+        "output.system.push(lines)",
+    ] {
         assert!(plugin.contains(part), "{part}: {plugin}");
     }
     assert!(plugin.contains(&format!("{:?}", devbox.display().to_string())), "{plugin}");

@@ -1096,15 +1096,13 @@ fn a_step_that_fails_says_why_and_the_next_run_goes_on() {
     // The public path that does not answer is the last thing that can go wrong.
     let unreachable = dokploy();
     unreachable.program("curl", |command| {
-        command
-            .args
-            .last()
-            .is_some_and(|url| url == "https://dev.example.com/api/v1/health")
-            .then(|| Output {
+        command.args.last().is_some_and(|url| url == "https://dev.example.com/api/v1/health").then(
+            || Output {
                 code: Some(6),
                 stderr: b"curl: (6) Could not resolve host: dev.example.com\n".to_vec(),
                 ..Output::default()
-            })
+            },
+        )
     });
     let (code, _, err) = devbox(&unreachable, &args);
     assert_eq!(code, ExitCode::from(2));

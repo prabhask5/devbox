@@ -9,7 +9,7 @@ export const DEV = "https://127.0.0.1:27102";
  * Back to "asleep with saved memory, every service fine" behind a gateway that remembers nothing.
  * `warn` is how long before an idle sleep its warning is given: none unless a test asks.
  */
-export async function reset(request: APIRequestContext, warn?: string): Promise<void> {
+async function reset(request: APIRequestContext, warn?: string): Promise<void> {
   const response = await request.post(`${CONTROL}/reset`, {
     params: warn ? { warn } : {},
   });

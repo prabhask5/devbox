@@ -133,10 +133,7 @@ fn an_agent_at_work_is_asked_about_and_not_now_changes_nothing() {
     // Answered "sleep": asked for, and asleep.
     let (code, out, _) = sleep(&system, SleepAsked::default(), "sleep");
     assert_eq!(code, 0, "{out}");
-    assert_eq!(
-        out,
-        "✓ asleep at 14:13 UTC; it wakes from DevRex or a terminal, never by itself\n"
-    );
+    assert_eq!(out, "✓ asleep at 14:13 UTC; it wakes from DevRex or a terminal, never by itself\n");
     let request = read.lock().unwrap()[0].clone();
     let contract: Value =
         serde_json::from_str(&devbox_tests::read("tests/fixtures/contracts/sleep-request.json"))
