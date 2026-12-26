@@ -71,6 +71,11 @@ nightly = "only"
 run = "tests/agents/live/web.sh"
 nightly = "only"
 
+# DevRex's sessions with the real Rex and the newest of each agent.
+[suite.agents-devrexd]
+run = "tests/agents/live/devrexd.sh"
+nightly = "only"
+
 [suite.agents-android]
 run = "tests/agents/live/android.sh"
 devices = "android"

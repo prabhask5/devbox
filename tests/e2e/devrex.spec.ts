@@ -244,7 +244,7 @@ test("a closed session says what is lost, is found in History, and goes on from 
   await expect(page).toHaveURL(/\/sessions$/);
   await page.goto(`${DEV}/history`);
   await page.getByPlaceholder("Search prompts and transcripts").fill("quokka");
-  await expect(page.locator("mark").first()).toBeVisible();
+  await expect(page.getByRole("button", { name: "Resume" })).toHaveCount(1);
   await page.getByPlaceholder("Search prompts and transcripts").fill("nothing like it");
   await expect(page.getByRole("button", { name: "Resume" })).toHaveCount(0);
   await page.getByPlaceholder("Search prompts and transcripts").fill("");
@@ -285,8 +285,7 @@ test("a PIN opens it where a passkey does not", async ({ page }) => {
   await expect(page.getByText("The new PIN works now")).toBeVisible();
   await page.getByRole("button", { name: "Sign out" }).first().click();
   await page.getByRole("button", { name: "Sign out" }).last().click();
-  const pin = page.getByRole("button", { name: /PIN/ });
-  if (await pin.isVisible().catch(() => false)) await pin.click();
+  await page.getByRole("button", { name: "Use a PIN" }).click();
   await page.getByLabel("Six digits").fill("111111");
   await expect(page.getByText("That is not the PIN.")).toBeVisible();
   await page.getByLabel("Six digits").fill("482915");
@@ -309,15 +308,19 @@ test("the pictures an agent took are looked at, commented on and sent back", asy
   await start(page, `${took("40")}\n${took("200")}\nsay Look`);
   await expect(page.getByText("Look", { exact: true })).toBeVisible();
   await page.goto(`${page.url()}/screens`);
-  const picture = page.getByRole("button", { name: "/library, phone" });
-  await expect(picture).toBeVisible();
+  const picture = page.getByRole("button", { name: /library, phone/i });
+  await expect(picture).toBeVisible(); // of a page by night, which is what it opens on
   await picture.click();
   await expect(page.getByLabel("Before and after")).toBeVisible();
-  await page.getByRole("button", { name: "After", exact: true }).click();
+  if (!phone(page)) await page.getByRole("button", { name: "After", exact: true }).click();
   await page.locator(".ba").click({ position: { x: 60, y: 90 } });
   await page.getByLabel("Comment", { exact: true }).fill("say Lighter it is");
   await page.getByRole("button", { name: "Add", exact: true }).click();
+  const pin = await page.locator(".cpin").boundingBox();
+  const all = await page.locator(".ba").boundingBox();
+  expect(Math.abs((pin?.y ?? 0) - (all?.y ?? 0) - 90)).toBeLessThan(40);
   await page.getByRole("button", { name: /^Send/ }).click();
+  await page.goto(page.url().replace(/\/screens.*/, ""));
   await expect(page.getByText("Lighter it is", { exact: true })).toBeVisible();
   expect(said).toEqual([]);
 });

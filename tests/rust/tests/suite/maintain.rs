@@ -489,6 +489,7 @@ ln -sfn ../lib/node_modules/@openai/codex/bin/codex.js "$p/bin/codex"
             .args(["@openai/codex", "codex", ""])
             .arg(&staging)
             .env("PATH", format!("{}:{}", stubs.display(), std::env::var("PATH").unwrap()))
+            .env("HOME", root.join("home"))
             .env("NPM_WORKS", if works { "1" } else { "" })
             .output()
             .unwrap();
@@ -504,6 +505,16 @@ ln -sfn ../lib/node_modules/@openai/codex/bin/codex.js "$p/bin/codex"
     assert_eq!(runs(), "codex-cli 0.50.0");
     assert!(!modules.join("@openai/.codex-TQiprg2w").exists(), "npm's leftover is gone");
     assert!(!staging.exists(), "the staging prefix is gone");
+
+    // devrexd says whether DevRex can use the new one, and one it cannot is not taken.
+    let devrexd = root.join("home/.local/lib/devbox/devrexd/devrexd");
+    write(&devrexd, "#!/bin/sh\necho \"devrexd: no answer to $1 $2\" >&2\nexit 1\n", 0o755);
+    assert_eq!(
+        upgrade(true),
+        "kept 0.50.0 0.51.0 DevRex cannot use the new one yet: devrexd: no answer to check codex"
+    );
+    assert_eq!(runs(), "codex-cli 0.50.0");
+    write(&devrexd, "#!/bin/sh\n[ \"$1 $2\" = \"check codex\" ] && \"$3\"\n", 0o755);
 
     assert_eq!(upgrade(true), "upgraded 0.50.0 0.51.0");
     assert_eq!(runs(), "codex-cli 0.51.0");

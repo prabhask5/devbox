@@ -723,7 +723,7 @@ func (s *docs) sendComments(w http.ResponseWriter, r *http.Request) error {
 		if i := slices.IndexFunc(m.blocks, func(x block) bool { return x.ID == c.Block }); about == "" && i >= 0 {
 			about = short(cmp.Or(m.blocks[i].MD, m.blocks[i].Raw), 120)
 		}
-		fmt.Fprintf(&b, "- %s, on %q: %s\n", c.ID[:min(8, len(c.ID))], about, text)
+		comment(&b, fmt.Sprintf("%s, on %q", c.ID[:min(8, len(c.ID))], about), text)
 	}
 	title, repo := m.Title, m.Repo
 	agent := devapi.Claude
@@ -750,8 +750,9 @@ func (s *docs) sendComments(w http.ResponseWriter, r *http.Request) error {
 		if o.bot == nil {
 			return refused("A terminal takes no comments.")
 		}
-		o.chat.put(devapi.Item{ID: "c-" + newID()[:8], K: "comments", Doc: title, Texts: texts})
-		if err := o.bot.send(r.Context(), message{id: newID(), text: text}); err != nil {
+		m := message{id: newID(), text: text}
+		o.chat.put(devapi.Item{ID: m.id, K: "you", Text: plainly(text)})
+		if err := o.bot.send(r.Context(), m); err != nil {
 			return err
 		}
 	}

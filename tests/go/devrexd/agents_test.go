@@ -3,6 +3,7 @@ package devrexd_test
 import (
 	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -287,4 +288,23 @@ func TestTheUsersHooksRun(t *testing.T) {
 			}
 		}
 	})
+}
+
+// What the maintenance asks of a new version before it takes the old one's place.
+func TestAnAgentIsCheckedBeforeItIsUsed(t *testing.T) {
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out, err := exec.CommandContext(t.Context(), self, "check", "codex", "/bin/false").CombinedOutput(); err == nil || !strings.Contains(string(out), "does not answer") {
+		t.Errorf("a program that ends at once: %v %s", err, out)
+	}
+	if !real {
+		return
+	}
+	for _, agent := range []string{"codex", "opencode"} {
+		if out, err := exec.CommandContext(t.Context(), self, "check", agent, agent).CombinedOutput(); err != nil {
+			t.Errorf("%s: %v %s", agent, err, out)
+		}
+	}
 }

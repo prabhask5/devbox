@@ -270,7 +270,11 @@ func TestPictures(t *testing.T) {
 	if n := all.List[0].Notes; len(n) != 1 || !n[0].Sent || n[0].X != 0.5 {
 		t.Errorf("the comment: %+v", n)
 	}
+	h.until("the answer", 10e9, func() bool { return said(h.chat(id), "say", "Too dark") })
 	c := h.chat(id)
+	if i := slices.IndexFunc(c.Items, func(i devapi.Item) bool { return strings.Contains(i.Text, "I commented") }); i >= 0 {
+		t.Errorf("the comments are there twice:\n%s", c)
+	}
 	if c.Shots == nil || c.Shots.Count != 1 || !slices.ContainsFunc(c.Items, func(i devapi.Item) bool { return i.K == "comments" && slices.Equal(i.Texts, []string{"say Too dark"}) }) {
 		t.Errorf("the chat: %+v\n%s", c.Shots, c)
 	}
@@ -374,6 +378,9 @@ func TestADocFromAnAgent(t *testing.T) {
 		}
 		h.must(http.MethodPost, "docs/speed-plan/comments/send", map[string]string{"to": id}, nil)
 		h.stands(id, devapi.Idle)
+		if c := h.chat(id); strings.Count(c.String(), "How fast?") != 1 || strings.Contains(c.String(), "I commented") {
+			t.Errorf("the comment in the chat:\n%s", c)
+		}
 		h.send(id, "m2", `run devbox doc edit speed-plan --old 'Make it fast.' --new 'Make it 120 fps.' && devbox doc resolve speed-plan c1 --note 'Said how fast'`+"\nsay Changed it")
 		h.until("the change", 60e9, func() bool { return said(h.chat(id), "say", "Changed it") })
 		d = h.doc("speed-plan")

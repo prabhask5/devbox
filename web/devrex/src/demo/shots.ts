@@ -99,7 +99,15 @@ export const shots = (): Shot[] =>
       ...(kind === 1 ? { before: picture(1, phone, night, true) } : {}),
       notes:
         kind === 1 && !phone && !night
-          ? [{ id: "s1", x: 70, y: 58, text: "The rows are too close to the button.", sent: false }]
+          ? [
+              {
+                id: "s1",
+                x: 0.7,
+                y: 0.58,
+                text: "The rows are too close to the button.",
+                sent: false,
+              },
+            ]
           : [],
     })),
   );

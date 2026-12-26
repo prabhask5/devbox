@@ -40,7 +40,7 @@ func TestMain(m *testing.M) {
 		switch os.Args[1] {
 		case "fake-claude":
 			os.Exit(claude.Main(os.Args[2:]))
-		case "session", "hook", "relay", "mcp", "doc", "ask", "show", "schedule", "machine", "mac":
+		case "session", "hook", "relay", "mcp", "doc", "ask", "show", "schedule", "machine", "mac", "check":
 			os.Exit(devrexd.Main("test", os.Args[1:]))
 		}
 	}
