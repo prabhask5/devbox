@@ -21,6 +21,7 @@ import (
 	"golang.org/x/crypto/ssh"
 
 	"github.com/prabhask5/devbox/internal/config"
+	"github.com/prabhask5/devbox/internal/devrexd"
 	"github.com/prabhask5/devbox/internal/gateway"
 	"github.com/prabhask5/devbox/internal/sys"
 )
@@ -32,6 +33,10 @@ const exitUsage = 2
 var version = "dev"
 
 func main() {
+	// In devbox the same program is devrexd, by the name it is started under.
+	if filepath.Base(os.Args[0]) == devrexd.Name {
+		os.Exit(devrexd.Main(version, os.Args[1:]))
+	}
 	os.Exit(run(os.Args[1:]))
 }
 
