@@ -248,7 +248,13 @@ fn the_vms_archive_is_listed_and_emptied_once_delete_is_typed() {
     system.program("sh", move |c: &Command| {
         c.args.iter().any(|a| a.contains("/dev/tty")).then(|| Output {
             code: Some(0),
-            stdout: left.lock().unwrap().pop().unwrap_or_default().as_bytes().to_vec(),
+            // Whether there is a terminal is asked without a question.
+            stdout: (c.args.len() > 2)
+                .then(|| left.lock().unwrap().pop())
+                .flatten()
+                .unwrap_or_default()
+                .as_bytes()
+                .to_vec(),
             ..Output::default()
         })
     });

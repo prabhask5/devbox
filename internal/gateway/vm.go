@@ -176,8 +176,11 @@ type BusyReport struct {
 	Programs []Program `json:"programs"` // nil from a devbox older than this gateway
 	// Problems the VM reports about itself while it runs: a session cleanup that failed, disk use
 	// that grew outside it, repositories that have not synced for a day. Health while it runs.
-	Problems []string     `json:"problems,omitempty"`
-	Reasons  []BusyReason `json:"reasons"`
+	Problems []string `json:"problems,omitempty"`
+	// Notices are what the VM has for the user's phone, of the last quarter of an hour; each is
+	// pushed once.
+	Notices []VMNotice   `json:"notices,omitempty"`
+	Reasons []BusyReason `json:"reasons"`
 	// A closed terminal's programs that stop at a time, and those stopped in the last day.
 	Leftovers        []Leftover `json:"leftovers,omitempty"`
 	LeftoversStopped []Leftover `json:"leftovers_stopped,omitempty"`
@@ -186,6 +189,13 @@ type BusyReport struct {
 	// A key typed in a terminal of the VM since the gateway's warning; absent when none.
 	Typed *Typed `json:"typed,omitempty"`
 	V     int    `json:"v"`
+}
+
+// VMNotice is one push the VM asks for.
+type VMNotice struct {
+	ID    string `json:"id"`
+	Title string `json:"title"`
+	Text  string `json:"text"`
 }
 
 // Typed is a key in a terminal of the VM while a warning is said, as the VM saw it by the

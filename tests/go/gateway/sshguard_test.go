@@ -276,7 +276,7 @@ func (h *harness) probe(key ssh.PublicKey) {
 	}
 	hostKey, _, _, _, _ := ssh.ParseAuthorizedKey(data)
 	eventually(h.t, "the key let in", func() bool {
-		accepted, err := gateway.ProbeKey(context.Background(), h.sshAddr, hostKey, key, vmUser, 5*time.Second)
+		accepted, err := probeKey(context.Background(), h.sshAddr, hostKey, key, vmUser, 5*time.Second)
 		return err == nil && accepted
 	})
 }
@@ -391,7 +391,7 @@ func TestTheGatewayIsAskedWhetherItWouldLetAKeyIn(t *testing.T) {
 	hostKey, _, _, _, _ := ssh.ParseAuthorizedKey(data)
 	ask := func(key ssh.PublicKey, user string) bool {
 		t.Helper()
-		accepted, err := gateway.ProbeKey(context.Background(), h.sshAddr, hostKey, key, user, 5*time.Second)
+		accepted, err := probeKey(context.Background(), h.sshAddr, hostKey, key, user, 5*time.Second)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -411,7 +411,7 @@ func TestTheGatewayIsAskedWhetherItWouldLetAKeyIn(t *testing.T) {
 	if strings.Contains(h.logs.String(), `msg="ssh: logged in"`) {
 		t.Error("asking was a login")
 	}
-	if _, err := gateway.ProbeKey(context.Background(), h.sshAddr, other.PublicKey(), owner.PublicKey(), vmUser, 5*time.Second); err == nil {
+	if _, err := probeKey(context.Background(), h.sshAddr, other.PublicKey(), owner.PublicKey(), vmUser, 5*time.Second); err == nil {
 		t.Error("a gateway with another host key was asked")
 	}
 }

@@ -24,7 +24,7 @@ archived = 1
 shells = "bash"
 load = -1
 [alerts]
-min_work = "soon"
+awake = "soon"
 [maintain]
 every = 24
 [rex]

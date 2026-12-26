@@ -24,9 +24,7 @@
   },
   "alerts": {
     "awake": "3h",
-    "awake_again": "12h",
-    "cooldown": "5m",
-    "min_work": "2m"
+    "awake_again": "12h"
   },
   "clean": {
     "docker_gib": 20,

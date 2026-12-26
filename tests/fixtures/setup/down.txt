@@ -8,17 +8,16 @@ Taken down:
   took the gateway's SSH key out of devbox
   removed /etc/devbox/devbox.toml
   removed /etc/devbox/gateway.toml
+  removed /etc/devbox/dev.json
   removed /etc/devbox/ssh-host.json
   removed the user devbox-gateway
 Kept:
   the devbox's VM devbox, with everything on it: a later `devbox up` uses it again
-  /var/lib/devbox/gateway: the gateway's SSH keys, which your computers pin, and its wake history
+  /var/lib/devbox/gateway: the gateway's SSH keys, which your computers pin, your passkeys, and what DevRex keeps
   /etc/devbox/authorized_keys: the keys that are let in over SSH
-  /etc/devbox/secrets.toml: the wake password's hash
-  /etc/devbox/ntfy.toml: where pushes to your phone go
   /var/lib/devbox/changes.jsonl: every change devbox made here, which `devbox log` shows
 
-What changed in this run (10 changes):
+What changed in this run (11 changes):
   This server
     - the gateway and the daily update: running → stopped; because you took
       devbox down; undo: `devbox up`
@@ -35,6 +34,8 @@ What changed in this run (10 changes):
     - /etc/devbox/devbox.toml: there → gone; because you took devbox down;
       undo: `devbox up`
     - /etc/devbox/gateway.toml: there → gone; because you took devbox down;
+      undo: `devbox up`
+    - /etc/devbox/dev.json: there → gone; because you took devbox down;
       undo: `devbox up`
     - /etc/devbox/ssh-host.json: there → gone; because you took devbox down;
       undo: `devbox up`

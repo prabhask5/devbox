@@ -1,7 +1,7 @@
 devbox.toml: agents.claude.settings: expected a table
 devbox.toml: agents.instructions: expected a path inside the repository, like dir/file
 devbox.toml: agents.skills: expected a path inside the repository, like dir/file
-devbox.toml: alerts.min_work: expected a duration like 15m or 90s
+devbox.toml: alerts.awake: expected a duration like 15m or 90s
 devbox.toml: code_server.extensions: expected a string
 devbox.toml: context.ai: expected true or false
 devbox.toml: context.branch: expected a branch name, like context

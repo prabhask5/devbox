@@ -1,5 +1,5 @@
-//! The host commands as a person runs them: `up`, `down`, `update`, `status`, `doctor`, `ntfy`,
-//! `ssh` and `password`, with their questions, their live progress on the terminal ([`crate::ui`])
+//! The host commands as a person runs them: `up`, `down`, `passkey`, `update`, `status`, `doctor`
+//! and `ssh`, with their questions, their live progress on the terminal ([`crate::ui`])
 //! and the text they print. `devbox` runs them, and so does every program that embeds devbox
 //! (`moi devbox …`): one copy of each flow, so both say and show the same.
 //!
@@ -12,16 +12,13 @@
 use std::fmt;
 use std::fmt::Write as _;
 use std::io::Write;
-use std::path::PathBuf;
 use std::time::Duration;
 
-use crate::setup::pair::{Device, Entry, Probe, Reach};
-use crate::setup::phone::NtfyOptions;
+use crate::setup::passkey::{self, LinkState};
 use crate::setup::ssh::SshOptions;
 use crate::setup::update::{UpdateOptions, UpdateOutcome};
 use crate::setup::{
-    self, Confirm, DownOptions, PasswordKind, PasswordOptions, Paths, Plan, SecretString,
-    StatusOptions, UpOptions, UpReport, Yes,
+    self, Confirm, DownOptions, Paths, Plan, SecretString, StatusOptions, UpOptions, UpReport, Yes,
 };
 use crate::system::System;
 use crate::ui::{self, Tone};
@@ -43,52 +40,6 @@ pub struct Front<'a> {
 impl fmt::Debug for Front<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("Front").field("program", &self.program).finish_non_exhaustive()
-    }
-}
-
-impl Front<'_> {
-    /// A secret from a file (its first line), or asked for twice when `may_ask`.
-    fn secret(
-        &self,
-        file: Option<&PathBuf>,
-        what: &str,
-        may_ask: bool,
-    ) -> Result<Option<SecretString>, String> {
-        if let Some(file) = file {
-            let text =
-                self.system.read(file).map_err(|err| format!("{}: {err}", file.display()))?;
-            let line = String::from_utf8_lossy(&text).lines().next().unwrap_or_default().to_owned();
-            if line.is_empty() {
-                return Err(format!("{} is empty", file.display()));
-            }
-            return Ok(Some(SecretString::new(line)));
-        }
-        if !may_ask {
-            return Ok(None);
-        }
-        let question = talk::Question::secret(
-            what,
-            "It:",
-            "nothing is set, and the command stops.",
-        )
-        .yes("it is kept as a hash only root can read; it is asked a second time, to check it.")
-        .undo(format!("`{} password wake` sets another.", self.program));
-        let first = talk::ask_line(self.terminal, &question).ok_or_else(|| {
-            format!("{what} is needed and there is no terminal to ask on: pass it in a file")
-        })?;
-        if first.is_empty() {
-            return Err(format!("{what} must not be empty"));
-        }
-        let again = talk::Question::secret(
-            format!("{what}, again"),
-            "Again:",
-            "nothing is set, and the command stops.",
-        )
-        .yes("when it is the same, it is the one kept.");
-        if talk::ask_line(self.terminal, &again).as_deref() != Some(first.as_str()) {
-            return Err("the two do not match".to_owned());
-        }
-        Ok(Some(SecretString::new(first)))
     }
 }
 
@@ -161,7 +112,7 @@ impl fmt::Display for Failed {
 impl std::error::Error for Failed {}
 
 /// Runs a command with what it writes and what it fails with as the user types it: under an
-/// embedder, `` `devbox pair` `` is `` `moi devbox pair` ``, wherever deep in the library the text
+/// embedder, `` `devbox passkey` `` is `` `moi devbox passkey` ``, wherever deep in the library the text
 /// was made (an error of `setup`, a banner, a step). Line by line, so a live command shows what it
 /// says as it says it.
 fn typed<T>(
@@ -243,6 +194,7 @@ pub const HOST_COMMANDS: &[HostCommand] = &[
         activity: Some(("Setting up devbox", None)),
         flags: &[
             "--domain",
+            "--dev-host",
             "--code-host",
             "--ssh-host",
             "--instance",
@@ -261,21 +213,13 @@ pub const HOST_COMMANDS: &[HostCommand] = &[
             "--kuma-monitor",
             "--kuma-updates-url",
             "--traefik-network",
-            "--ntfy-url",
-            "--ntfy-topic",
-            "--ntfy-token-file",
             "--github-token-from",
             "--ssh-keys",
-            "--wake-password-file",
             "--binaries",
             "--release",
             "--no-install",
             "--metrics-key",
             "--no-metrics",
-            "--host-shell",
-            "--no-host-shell",
-            "--host-shell-key",
-            "--host-user",
             "--cleanup",
             "--ssh-port",
             "--http-port",
@@ -322,34 +266,22 @@ pub const HOST_COMMANDS: &[HostCommand] = &[
         flags: &["--json", "--fix"],
     },
     HostCommand {
-        name: "pair",
-        about: "Let a phone or a computer in: to the devbox, to this server's shell, or both",
+        name: "passkey",
+        about: "Give the link that makes a passkey, which signs you in to DevRex; once, for 10 minutes",
         activity: None,
-        flags: &["--to", "--device", "--name", "--json"],
+        flags: &["--json"],
     },
     HostCommand {
         name: "ssh",
-        about: "The keys that may log in over SSH, and how SSH stands",
+        about: "The computers that may `ssh devbox`, and how SSH stands",
         activity: None,
         flags: &[],
-    },
-    HostCommand {
-        name: "ntfy",
-        about: "Where pushes to your phone go: how to subscribe, a test push, a new topic",
-        activity: Some(("Working on phone notifications", None)),
-        flags: &["--json"],
     },
     HostCommand {
         name: "archive",
         about: "What devbox kept before it removed or replaced something, and emptying it",
         activity: None,
         flags: &["--json"],
-    },
-    HostCommand {
-        name: "password",
-        about: "Rotate the password that wakes the devbox",
-        activity: None,
-        flags: &["--password-file"],
     },
     HostCommand {
         name: "log",
@@ -362,8 +294,8 @@ pub const HOST_COMMANDS: &[HostCommand] = &[
 /// The commands that run in the devbox, in the order its help lists them there. The ones on both
 /// lists (`status`, `sleep`, `archive`, `log`) run in both places, each about where it runs.
 pub const DEVBOX_COMMANDS: &[&str] = &[
-    "status", "sleep", "archive", "log", "sync", "busy", "awake", "wake", "maintain", "alerts",
-    "clean", "undo", "doc", "ask", "show", "schedule", "machine", "dotfiles", "context",
+    "status", "sleep", "archive", "log", "sync", "busy", "awake", "wake", "maintain", "clean",
+    "undo", "doc", "ask", "show", "schedule", "machine", "dotfiles", "context",
 ];
 
 /// The host command of that name ([`HOST_COMMANDS`]).
@@ -392,7 +324,6 @@ pub(crate) fn step_story(title: &str) -> (&'static str, u64) {
         "Preflight" => ("Checking that this server has what devbox needs", 3),
         "Release" => ("Downloading devbox's release and installing it on this server", 30),
         "Gateway user and keys" => ("Making the gateway's own user and its SSH keys", 3),
-        "Secrets" => ("Storing the wake password and tokens, readable by root only", 2),
         "Incus instance" => (
             "Creating or adjusting the devbox's VM in Incus; a new one downloads its Ubuntu image first, which takes a few minutes",
             90,
@@ -406,27 +337,24 @@ pub(crate) fn step_story(title: &str) -> (&'static str, u64) {
         "Gateway" => {
             ("Installing and starting the gateway service, then checking that it answers", 15)
         }
-        "Routing" => ("Pointing Traefik at the gateway for the editor's address", 3),
+        "Routing" => ("Pointing Traefik at the gateway for DevRex's address and the editor's", 3),
         "Firewall" => ("Opening the gateway's SSH port, and nothing else", 3),
         "From the internet" => ("Checking that the devbox can be reached from outside", 10),
+        "Devbox 1" => ("Taking away what devbox 1 left and nothing uses", 2),
         "Monitors" => ("Setting up the Uptime Kuma monitors", 5),
-        "Verify" => ("Checking end to end that the editor and SSH answer", 20),
+        "Verify" => ("Checking end to end that DevRex answers", 20),
         _ => ("", 10),
     }
 }
 
 // ------------------------------------------------------------------------------------------ up
 
-/// What `up` takes besides devbox's [`UpOptions`]: where secrets come from, and how far to go.
+/// What `up` takes besides devbox's [`UpOptions`]: how far to go.
 #[derive(Debug, Clone, Default)]
 pub struct UpFlags {
-    /// `--wake-password-file`.
-    pub wake_password_file: Option<PathBuf>,
-    /// `--ntfy-token-file`.
-    pub ntfy_token_file: Option<PathBuf>,
     /// `--dry-run`: the plan, nothing changed.
     pub dry_run: bool,
-    /// `--yes`: the plan is agreed to; nothing is asked (and no password is made up).
+    /// `--yes`: the plan is agreed to; nothing is asked.
     pub yes: bool,
 }
 
@@ -595,19 +523,6 @@ fn say_set(program: &str, asked: &[ask::Question], out: &mut dyn Write) {
     );
 }
 
-/// Asks whether to stop the user's Rex server on the host as well, when the host shell goes.
-fn ask_stop_rex(front: &Front<'_>, user: &str) -> bool {
-    let question = talk::Question::yes_no(
-        format!("Rex's server for {user} runs on this server"),
-        "Also stop Rex's server?",
-        "it keeps running.",
-    )
-    .now("its sessions there go on while it runs.")
-    .yes("it is stopped, and its sessions there end.")
-    .undo("`rex server install` starts it again.");
-    talk::ask_yes_no(front.terminal, &question, false) == Some(true)
-}
-
 /// Asks whether an instance devbox did not make may be set aside; anything but yes stops `up`.
 fn set_aside(front: &Front<'_>, name: &str, aside: &str, refusal: &str) -> Result<(), Failed> {
     let now_said = format!("{name} is someone else's: devbox does not change it without asking");
@@ -668,7 +583,7 @@ fn settle(front: &Front<'_>, options: &mut UpOptions, out: &mut dyn Write) -> Re
             ask::Question {
                 name: "domain",
                 title: "The domain",
-                what: "With the domain example.com, the editor is at code.example.com and SSH at devbox.example.com.",
+                what: "With the domain example.com, DevRex is at dev.example.com, the editor at code.example.com and SSH at devbox.example.com.",
                 found: "a domain of yours whose DNS you can change, such as example.com.",
                 value: found.domain.as_deref(),
                 skipped: None,
@@ -829,7 +744,7 @@ fn planned_now(plan: &setup::Plan, total: usize) -> String {
         n => format!(" ({}; and {} more)", names[..3].join("; "), n - 3),
     };
     match total {
-        0 => "nothing is planned to change, but the wake password is asked for.".to_owned(),
+        0 => "nothing is planned to change.".to_owned(),
         1 => format!("1 change is planned, listed above{listed}."),
         n => format!("{n} changes are planned, listed above{listed}."),
     }
@@ -849,8 +764,8 @@ fn planned_undo(plan: &setup::Plan, program: &str) -> String {
     }
 }
 
-/// `up`: its questions, the plan, "Apply?", and the plan's application; on a first `up`, the
-/// phone's test push and the Rex app's key. With `--yes`, `--dry-run` or nobody at a terminal,
+/// `up`: its questions, the plan, "Apply?", and the plan's application; at its end, while nobody
+/// can sign in to DevRex, the passkey. With `--yes`, `--dry-run` or nobody at a terminal,
 /// nothing is asked.
 ///
 /// # Errors
@@ -878,21 +793,10 @@ fn up_here(
     }
     let system = front.system;
     options.dry_run = true;
-    // A file given wins over what the options already hold.
-    let wake = front
-        .secret(flags.wake_password_file.as_ref(), "the wake password", false)
-        .map_err(|why| Failed::of("up", why))?;
-    options.wake_password = wake.or(options.wake_password);
-    let token = front
-        .secret(flags.ntfy_token_file.as_ref(), "the ntfy token", false)
-        .map_err(|why| Failed::of("up", why))?;
-    options.ntfy_token = token.or(options.ntfy_token);
     extras.prepare(&mut options, false, out);
-    let first = !system.exists(&options.paths.ntfy());
     // Everything is asked before the plan, so that the plan shows the answers.
     if !flags.dry_run && !flags.yes {
         settle(front, &mut options, out)?;
-        host_shell_questions(front, &mut options);
         // Without a GitHub token the VM syncs no repositories, and with a weak one agents cannot
         // open every pull request: one is asked for.
         if let Some(question) = github_token_needed(system, front.program)
@@ -924,8 +828,7 @@ fn up_here(
     if let Some(why) = shown.stop {
         return Err(Failed::of("up", format!("{why}\nNothing was changed.")));
     }
-    let needs_wake = planned.plan.needs_wake_password;
-    let changes = planned.changes > 0 || needs_wake || shown.changes > 0;
+    let changes = planned.changes > 0 || shown.changes > 0;
     let undo_said = planned_undo(&planned.plan, front.program);
     let apply = talk::Question::yes_no("The plan above", "Apply?", "nothing changes.")
         .now(planned_now(&planned.plan, planned.changes + shown.changes))
@@ -934,13 +837,6 @@ fn up_here(
     if changes && !flags.yes && talk::ask_yes_no(front.terminal, &apply, false) != Some(true) {
         let _ = writeln!(out, "Nothing was changed.");
         return Ok(Done::NOTHING);
-    }
-    // `--yes` agrees to the plan; it never makes up a password.
-    if needs_wake {
-        let wake = front
-            .secret(None, "The password that wakes the devbox", !flags.yes)
-            .map_err(|why| Failed::of("up", why))?;
-        options.wake_password = options.wake_password.or(wake);
     }
     extras.prepare(&mut options, true, out);
     options.dry_run = false;
@@ -972,8 +868,11 @@ fn up_here(
     if let Some(why) = &report.unverified {
         return Err(Failed { message: format!("devbox up stopped: {why}"), after_steps: true });
     }
-    if first && report.outcome == setup::Outcome::Applied {
-        welcome(front, &options.paths, flags.yes, out);
+    // Asked only when something was set up: an `up` with nothing to do stays quick.
+    if report.outcome == setup::Outcome::Applied
+        && passkey::made(system, &options.paths) == Some(false)
+    {
+        first_passkey(front, flags.yes, out)?;
     }
     Ok(Done { code: 0, changed: report.changes > 0 || theirs || freed })
 }
@@ -1051,131 +950,108 @@ fn metrics_port(front: &Front<'_>, paths: &setup::Paths, yes: bool, out: &mut dy
     }
 }
 
-/// What the host shell needs from a person: turned on without a key that may use it, the key
-/// (the Rex app's); turned off, whether the user's Rex server on the host goes too (kept unless
-/// they say so).
-fn host_shell_questions(front: &Front<'_>, options: &mut UpOptions) {
-    use setup::host_shell::{account, rex_installed};
-    let system = front.system;
-    match options.host_shell {
-        Some(true) if options.host_shell_keys.is_empty() => {
-            let listed = setup::ssh::host_keys_listed(system, &options.paths);
-            if !listed.is_empty() {
-                return;
-            }
-            let host = options
-                .ssh_host
-                .clone()
-                .or_else(|| {
-                    setup::existing_config(system, &options.paths)
-                        .and_then(|config| config["hosts"]["ssh"].as_str().map(str::to_owned))
-                })
-                .or_else(|| options.domain.as_ref().map(|domain| format!("devbox.{domain}")));
-            let entry = host.map_or_else(
-                || "add a host with the Server Address ssh://host@ and your devbox's SSH host, then :22".to_owned(),
-                |host| format!("add a host with the Server Address {}", render::rex_address("host", &host, 22)),
-            );
-            let steps = talk::Steps::new(
-                "In the Rex app: the key that reaches this server",
-                "devbox checks that it is a public key before it lets it in.",
-                "devbox says what is wrong with it, and asks again.",
-            )
-            .step(format!(
-                "{entry}, and copy its public key (the host's settings, Copy Public Key)."
-            ));
-            let question = talk::Question::text(
-                "The public key that may reach this server as host@",
-                "Public key:",
-                "no key is let in, and the server's own shell stays as it is.",
-            )
-            .after_steps(steps)
-            .yes("it may reach the server only, not the devbox.")
-            .undo(format!(
-                "`{program} ssh keys --host` lists it by name, and `{program} ssh keys --host remove` with that name takes it away.",
-                program = front.program
-            ));
-            let mut asked = question.clone();
-            // A question that gets a wrong answer five times is given up as unanswered.
-            for _ in 0..5 {
-                let Some(answer) =
-                    talk::ask_line(front.terminal, &asked).filter(|answer| !answer.is_empty())
-                else {
-                    return;
-                };
-                match setup::ssh::accepted(system, &answer) {
-                    Ok(_) => {
-                        options.host_shell_keys.push(answer);
-                        return;
-                    }
-                    Err(why) => {
-                        asked = question.clone().now(format!("That one does not work: {why}."));
-                    }
-                }
-            }
-        }
-        Some(false) => {
-            let config = setup::existing_config(system, &options.paths).unwrap_or_default();
-            let Some(account) =
-                config["host_shell"]["user"].as_str().and_then(|user| account(system, user))
-            else {
-                return;
-            };
-            if rex_installed(system, &account) {
-                options.remove_host_rex = ask_stop_rex(front, &account.name);
-            }
-        }
-        _ => {}
-    }
-}
-
-/// The end of a first `up`: the phone subscribes to the pushes, a test push checks it, and the
-/// Rex app's key is let in.
-fn welcome(front: &Front<'_>, paths: &Paths, yes: bool, out: &mut dyn Write) {
-    let program = front.program;
-    let options = NtfyOptions { paths: paths.clone() };
-    let sending = ui::current().task("Sending a test push to your phone");
-    let sent = setup::phone::test(front.system, &options);
-    drop(sending);
-    match sent {
-        Ok(report) => {
-            let _ = write!(out, "\n{}", human(&report));
-        }
-        Err(error) => {
-            let _ = writeln!(out, "\nThe test push was not sent: {error}");
-            return;
-        }
-    }
-    if yes {
-        return;
-    }
-    let got = talk::Question::yes_no(
-        "The test push",
-        "Did your phone get it?",
-        "devbox says what to check on the phone.",
-    )
-    .now("sent to the address above.")
-    .yes("setup goes on.");
-    if talk::ask_yes_no(front.terminal, &got, true) != Some(true) {
+/// The end of an `up` on a server where nobody can sign in to DevRex yet: the link that makes the
+/// passkey, waited for; with `--yes`, or nobody at a terminal, the command that gives it.
+fn first_passkey(front: &Front<'_>, yes: bool, out: &mut dyn Write) -> Result<(), Failed> {
+    if yes || !front.terminal.at_terminal() {
         let _ = writeln!(
             out,
-            "Check that the ntfy app is subscribed to the address above (on that server), and that notifications are allowed for it in the phone's settings. Then `{program} ntfy test` sends another."
+            "\nNobody can sign in to DevRex yet: `devbox passkey` on this server gives the link that makes your passkey."
         );
+        return Ok(());
     }
-    let question = talk::Question::text(
-        "The Rex app's public key",
-        "Public key:",
-        format!("no key is let in now; `{program} pair` lets one in later."),
+    let _ = writeln!(out);
+    if passkey_waited(front, out)? {
+        let _ = writeln!(out, "Your devbox is ready.");
+    }
+    Ok(())
+}
+
+// ------------------------------------------------------------------------------------- passkey
+
+/// `passkey`: a link that makes a passkey for DevRex, once, for 10 minutes. At a terminal it comes
+/// with a code for the phone's camera, and the command ends once the passkey is made; anywhere
+/// else only the link is printed.
+///
+/// # Errors
+///
+/// Why it failed, as it is printed.
+pub fn passkey(front: &Front<'_>, json: bool, out: &mut dyn Write) -> Result<Done, Failed> {
+    typed(front, out, |out| {
+        if json || !front.terminal.at_terminal() {
+            let link = passkey::link(front.system, &paths(front))
+                .map_err(|error| Failed::of("passkey", error))?;
+            let _ = write!(out, "{}", shown(&link, json));
+            return Ok(Done::CHANGED);
+        }
+        let made = passkey_waited(front, out)?;
+        Ok(Done { code: if made { 0 } else { EXIT_UNHEALTHY }, changed: made })
+    })
+}
+
+/// How often the gateway is asked what became of the link, and for how long it may say that it
+/// knows of none: it reads the file `passkey` writes every two seconds.
+const ASK_EVERY: Duration = Duration::from_secs(2);
+const TAKEN_WITHIN: u32 = 5;
+
+/// Gives a link and waits until it made a passkey, or holds no longer; whether it did.
+fn passkey_waited(front: &Front<'_>, out: &mut dyn Write) -> Result<bool, Failed> {
+    let (system, paths) = (front.system, paths(front));
+    let link = passkey::link(system, &paths).map_err(|error| Failed::of("passkey", error))?;
+    let steps = talk::Steps::new(
+        "On your phone or your computer: make your passkey",
+        "Face ID or Touch ID opens DevRex and the editor from then on, on every device your passkeys sync to.",
+        "the page says why; `devbox passkey` gives another link.",
     )
-    .yes("it is let in through the gateway, so that Rex reaches the devbox (in Rex: the host's settings, Copy Public Key).")
-    .undo(format!("`{program} ssh keys remove rex` takes it away."));
-    if let Some(key) = talk::ask_line(front.terminal, &question).filter(|key| !key.is_empty()) {
-        let ssh = SshOptions { paths: paths.clone() };
-        let said = match setup::ssh::add_key(front.system, &ssh, &key, Some("rex")) {
-            Ok(change) => human(&change),
-            Err(error) => format!("{error}\nLet it in later with `{program} ssh keys add`.\n"),
-        };
-        let _ = write!(out, "{said}");
+    .at(
+        "Open this link, or point the phone's camera at the code below. It works once, for 10 minutes.",
+        link.url.clone(),
+    )
+    .step("Tap Create passkey, and confirm with your face or your finger.");
+    let _ =
+        write!(out, "{}\n{}\n", steps.render(talk::width()).trim_start_matches('\n'), link.code());
+    let _ = out.flush();
+    let waiting = ui::current().task("Waiting for the passkey").explain(
+        "This ends by itself once it is made; Ctrl-C ends it now, and the link still holds",
+    );
+    let mut unknown = 0;
+    let made = loop {
+        system.sleep(ASK_EVERY);
+        match passkey::state(system, &paths, &link) {
+            LinkState::Used => break true,
+            LinkState::Open => waiting.say("the link is open on a device"),
+            LinkState::New => {}
+            // Not taken yet, or the gateway is not there to say.
+            LinkState::Gone | LinkState::Unknown => unknown += 1,
+        }
+        if setup::now(system).saturating_mul(1000) >= link.until {
+            break false;
+        }
+        if unknown > TAKEN_WITHIN {
+            waiting.end(false, "the gateway does not know the link");
+            return Err(Failed::of(
+                "passkey",
+                "the gateway does not take the link: `devbox doctor` says what is wrong with it.",
+            ));
+        }
+    };
+    waiting.end(made, "nobody used the link");
+    if made {
+        talk::changed(
+            front.terminal,
+            talk::Change::new(
+                talk::Place::Server,
+                "a passkey for DevRex",
+                format!("you made it with the link of `{} passkey`", front.program),
+            )
+            .before("not there")
+            .after("made")
+            .undo("none here: DevRex, Settings, Passkeys removes it"),
+        );
+    } else {
+        let _ = writeln!(out, "Nobody used the link. `devbox passkey` gives another.");
     }
+    Ok(made)
 }
 
 // -------------------------------------------------------------------------- down and update
@@ -1205,8 +1081,6 @@ fn down_here(
 ) -> Result<Done, Failed> {
     let failed = |error: setup::SetupError| Failed::new(format!("devbox down stopped: {error}"));
     let mut options = options.clone();
-    // The user's Rex server on the host stays unless they say otherwise.
-    let mut stop_rex: Option<String> = None;
     if options.dry_run || !yes {
         let listing = ui::current().task("Working out what to remove");
         let listed = setup::down(front.system, &DownOptions { dry_run: true, ..options.clone() });
@@ -1246,9 +1120,6 @@ fn down_here(
                 format!(", and keeps the devbox's VM {name}")
             };
         }
-        if let Some(user) = &listed.host_rex {
-            stop_rex = ask_stop_rex(front, user).then(|| user.clone());
-        }
         let yes_said = format!("devbox removes it{also}");
         let undo_said = format!("`{} up` sets it up again", front.program);
         let down =
@@ -1270,28 +1141,6 @@ fn down_here(
     let report = removed.map_err(failed)?;
     let _ = write!(out, "{}", human(&report));
     down_changes(front, &report.done);
-    if let Some(user) = stop_rex {
-        let _ = match setup::host_shell::stop_rex(front.system, &user) {
-            Ok(()) => {
-                talk::changed(
-                    front.terminal,
-                    talk::Change::new(
-                        talk::Place::Server,
-                        format!("Rex's server for {user}"),
-                        "you said yes to stopping it",
-                    )
-                    .before("running")
-                    .after("stopped")
-                    .undo("`rex server install`"),
-                );
-                writeln!(
-                    out,
-                    "Stopped Rex's server for {user} on this server; Rex itself stays installed."
-                )
-            }
-            Err(error) => writeln!(out, "{error}"),
-        };
-    }
     Ok(Done { code: 0, changed: !report.done.is_empty() })
 }
 
@@ -2112,8 +1961,11 @@ fn fix_them(
         while let Some(word) = words.next() {
             match word {
                 "--dotfiles" => up_options.dotfiles = words.next().map(str::to_owned),
-                "--host-shell" => up_options.host_shell = Some(true),
-                "--host-user" => up_options.host_user = words.next().map(str::to_owned),
+                "--idle" => up_options.idle = words.next().map(str::to_owned),
+                "--disk" => up_options.disk = words.next().map(str::to_owned),
+                "--routing" if words.next() == Some("none") => {
+                    up_options.routing = Some(setup::Routing::None);
+                }
                 _ => {}
             }
         }
@@ -2134,77 +1986,6 @@ fn fix_them(
     (changed, executed)
 }
 
-/// What `ntfy` is asked to do.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Ntfy {
-    /// How to subscribe.
-    Show,
-    /// A test push.
-    Test,
-    /// A new topic.
-    Rotate,
-}
-
-/// `ntfy show|test|rotate`: where pushes to the user's phone go.
-///
-/// # Errors
-///
-/// Why it failed, as it is printed.
-pub fn ntfy(
-    front: &Front<'_>,
-    what: Ntfy,
-    json: bool,
-    out: &mut dyn Write,
-) -> Result<Done, Failed> {
-    typed(front, out, |out| ntfy_here(front, what, json, out))
-}
-
-fn ntfy_here(
-    front: &Front<'_>,
-    what: Ntfy,
-    json: bool,
-    out: &mut dyn Write,
-) -> Result<Done, Failed> {
-    let options = NtfyOptions { paths: paths(front) };
-    let report = match what {
-        Ntfy::Show => setup::phone::show(front.system, &options),
-        Ntfy::Test => {
-            let _sending = ui::current().task("Sending a test push");
-            setup::phone::test(front.system, &options)
-        }
-        Ntfy::Rotate => setup::phone::rotate(front.system, &options),
-    }
-    .map_err(|e| Failed::of("ntfy", e))?;
-    if what == Ntfy::Rotate {
-        talk::changed(
-            front.terminal,
-            talk::Change::new(
-                talk::Place::Server,
-                format!("the ntfy topic in {}", options.paths.ntfy().display()),
-                format!("you asked for a new one with `{} ntfy rotate`", front.program),
-            )
-            .before("the old topic (not shown)")
-            .after("a new unguessable topic (not shown)")
-            .undo(format!(
-                "none: the old topic is not kept; `{} ntfy show` has the QR code that subscribes your phone to the new one",
-                front.program
-            )),
-        );
-    }
-    // `test` only sends, and says so: the topic is a secret, and it and its QR code are `ntfy`'s
-    // to show.
-    let text = if what == Ntfy::Test && !json {
-        format!(
-            "Sent a test push to {}: your phone shows it in a moment. `{} ntfy` shows the topic it subscribes to.\n",
-            report.server, front.program
-        )
-    } else {
-        shown(&report, json)
-    };
-    let _ = write!(out, "{text}");
-    Ok(Done { code: 0, changed: what == Ntfy::Rotate })
-}
-
 /// What `ssh keys` is asked to do.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Keys<'a> {
@@ -2218,36 +1999,26 @@ pub enum Keys<'a> {
         /// The name it is let in under.
         name: Option<&'a str>,
     },
-    /// A name or a fingerprint, and the lists to take it from: `None` asks, when it is in both,
-    /// and takes it from every list without a terminal.
-    Remove {
-        /// The name or the fingerprint.
-        which: &'a str,
-        /// The lists to take it from.
-        from: Option<Reach>,
-    },
-    /// `devbox pair` under its older name: the name the key gets.
-    Pair(&'a str),
+    /// A name or a fingerprint.
+    Remove(&'a str),
 }
 
 /// The change a key's report says: let in, renamed, or taken away.
-fn key_changes(front: &Front<'_>, report: &setup::ssh::SshKeyChange, why: &str, host_list: bool) {
+fn key_changes(front: &Front<'_>, report: &setup::ssh::SshKeyChange, why: &str) {
     let program = front.program;
     for key in &report.keys {
         let what = format!("SSH key {} ({})", key.name, key.fingerprint);
-        let reaches = key.reaches.join(" and ");
+        let again = |name: &str| {
+            let quoted = setup::quoted;
+            format!("`{program} ssh keys add {} --name {}`", quoted(&key.key), quoted(name))
+        };
         let change = match report.change.as_str() {
             "added" => talk::Change::new(talk::Place::Server, what, why)
                 .before("not let in")
-                .after(format!("let in, reaching {reaches}"))
-                .undo(format!(
-                    "`{program} ssh keys{} remove {}`",
-                    if host_list { " --host" } else { "" },
-                    key.fingerprint
-                )),
+                .after("let in")
+                .undo(format!("`{program} ssh keys remove {}`", key.fingerprint)),
             // Its undo names it again as it was, with the same key.
             "renamed" => {
-                let host = if host_list { " --host" } else { "" };
                 let was = report.was.as_deref().unwrap_or("key");
                 talk::Change::new(
                     talk::Place::Server,
@@ -2256,36 +2027,21 @@ fn key_changes(front: &Front<'_>, report: &setup::ssh::SshKeyChange, why: &str, 
                 )
                 .before(was)
                 .after(key.name.as_str())
-                .undo(format!(
-                    "`{program} ssh keys{host} add {} --name {}`",
-                    setup::quoted(&key.key),
-                    setup::quoted(was)
-                ))
+                .undo(again(was))
             }
             "there" => continue,
-            _ => {
-                // The public key is kept with the change, so that its undo lets exactly it in
-                // again, where it was.
-                let host =
-                    if key.reaches.iter().any(|reach| reach == "server") { " --host" } else { "" };
-                let quoted = setup::quoted;
-                talk::Change::new(talk::Place::Server, what, why)
-                    .before(format!("let in, reaching {reaches}"))
-                    .after("taken away")
-                    .undo(format!(
-                        "`{program} ssh keys{host} add {} --name {}`",
-                        quoted(&key.key),
-                        quoted(&key.name)
-                    ))
-            }
+            // The public key is kept with the change, so that its undo lets exactly it in again.
+            _ => talk::Change::new(talk::Place::Server, what, why)
+                .before("let in")
+                .after("taken away")
+                .undo(again(&key.name)),
         };
         talk::changed(front.terminal, change);
     }
 }
 
-/// `ssh keys [add|remove|pair]`: the keys that may log in through the gateway's SSH server. The
-/// list is every key, with where each may go; `add` lets a key into the VM; `remove` asks which
-/// lists to take it from when it is in both; `pair` is [`pair`].
+/// `ssh keys [add|remove]`: the computers that may log in through the gateway's SSH server, let in
+/// here or in DevRex's settings.
 ///
 /// # Errors
 ///
@@ -2296,657 +2052,34 @@ pub fn ssh_keys(
     json: bool,
     out: &mut dyn Write,
 ) -> Result<Done, Failed> {
-    ssh_keys_with(front, keys, &mut NoExtras, json, out)
-}
-
-/// [`ssh_keys`] for an embedder: pairing goes through its [`UpExtras`], as its `pair` does.
-///
-/// # Errors
-///
-/// Why it failed, as it is printed.
-pub fn ssh_keys_with(
-    front: &Front<'_>,
-    keys: Keys<'_>,
-    extras: &mut dyn UpExtras,
-    json: bool,
-    out: &mut dyn Write,
-) -> Result<Done, Failed> {
-    typed(front, out, |out| ssh_keys_with_here(front, keys, extras, json, out))
-}
-
-fn ssh_keys_with_here(
-    front: &Front<'_>,
-    keys: Keys<'_>,
-    extras: &mut dyn UpExtras,
-    json: bool,
-    out: &mut dyn Write,
-) -> Result<Done, Failed> {
-    use setup::ssh;
-    let options = SshOptions { paths: paths(front) };
-    let system = front.system;
-    let failed = |error: setup::SetupError| Failed::of("ssh", error);
-    let (text, changed) = match keys {
-        Keys::List => (shown(&ssh::keys(system, &options).map_err(failed)?, json), false),
-        Keys::Add { key, name } => {
-            let change = ssh::add_key(system, &options, key, name).map_err(failed)?;
-            key_changes(
-                front,
-                &change,
-                &format!("you added it with `{} ssh keys add`", front.program),
-                false,
-            );
-            (shown(&change, json), true)
-        }
-        Keys::Remove { which, from } => {
-            let having = ssh::lists_with(system, &options.paths, which);
-            let from = match from {
-                Some(from) => from,
-                None if having.len() > 1 => {
-                    let choice = talk::Choice::new(
-                        format!("Take {which} away from"),
-                        [
-                            ("Devbox", "it reaches only this server"),
-                            ("Server", "it reaches only the devbox"),
-                            ("Both", "it reaches neither"),
-                        ],
-                        2,
-                    )
-                    .now("it may reach the devbox and this server")
-                    .undo(format!(
-                        "`{} ssh keys add` with its public key line lets it in again.",
-                        front.program
-                    ));
-                    match talk::ask_choice(front.terminal, &choice) {
-                        Some(0) => Reach::Devbox,
-                        Some(1) => Reach::Server,
-                        _ => Reach::Both,
-                    }
-                }
-                None => Reach::Both,
-            };
-            // Each list's removal is a change as it happens, with the name the key had there:
-            // one that fails afterwards does not take the first's record with it.
-            let why = format!("you removed it with `{} ssh keys remove`", front.program);
-            let change = ssh::remove_each(system, &options, which, &from.lists(), &mut |each| {
-                key_changes(front, each, &why, false);
-            })
-            .map_err(failed)?;
-            (shown(&change, json), true)
-        }
-        Keys::Pair(name) => {
-            let asked = PairAsk { name: Some(name), ..PairAsk::default() };
-            return pair(front, &asked, extras, json, out);
-        }
-    };
-    let _ = write!(out, "{text}");
-    Ok(Done { code: 0, changed })
-}
-
-/// `ssh keys --host [add|remove]`: the keys that may reach the host's own shell, as
-/// `host@<SSH host>`: a list of its own, apart from the VM's. Pairing is the VM's alone.
-///
-/// # Errors
-///
-/// Why it failed, as it is printed.
-pub fn ssh_host_keys(
-    front: &Front<'_>,
-    keys: Keys<'_>,
-    json: bool,
-    out: &mut dyn Write,
-) -> Result<Done, Failed> {
-    ssh_host_keys_with(front, keys, &mut NoExtras, json, out)
-}
-
-/// [`ssh_host_keys`] for an embedder: pairing goes through its [`UpExtras`], as its `pair` does.
-///
-/// # Errors
-///
-/// Why it failed, as it is printed.
-pub fn ssh_host_keys_with(
-    front: &Front<'_>,
-    keys: Keys<'_>,
-    extras: &mut dyn UpExtras,
-    json: bool,
-    out: &mut dyn Write,
-) -> Result<Done, Failed> {
-    typed(front, out, |out| ssh_host_keys_with_here(front, keys, extras, json, out))
-}
-
-fn ssh_host_keys_with_here(
-    front: &Front<'_>,
-    keys: Keys<'_>,
-    extras: &mut dyn UpExtras,
-    json: bool,
-    out: &mut dyn Write,
-) -> Result<Done, Failed> {
-    use setup::ssh;
-    let options = SshOptions { paths: paths(front) };
-    let system = front.system;
-    let failed = |error: setup::SetupError| Failed::of("ssh", error);
-    let user = setup::host_shell::SSH_USER;
-    let program = front.program;
-    let (text, changed) = match keys {
-        Keys::List => {
-            let report = ssh::host_keys(system, &options).map_err(failed)?;
-            let text = if json {
-                render::json(&report)
-            } else if report.keys.is_empty() {
-                format!(
-                    "No key may reach this server as {user}@{0} yet. In the Rex app, add a host with the Server Address ssh://{user}@{0}:22, and copy its public key; then on the server, `{program} up --host-shell` asks for it.\n",
-                    report.host
-                )
-            } else {
-                human(&report)
-            };
-            (text, false)
-        }
-        Keys::Add { key, name } => {
-            let change = ssh::add_host_key(system, &options, key, name).map_err(failed)?;
-            key_changes(
-                front,
-                &change,
-                &format!("you added it with `{program} ssh keys --host add`"),
-                true,
-            );
-            let config = setup::existing_config(system, &options.paths);
-            let host = config
-                .as_ref()
-                .and_then(|config| config["hosts"]["ssh"].as_str().map(str::to_owned))
-                .unwrap_or_default();
-            // The shell's real state: a key added while it is on reaches the server now.
-            let on = config.is_some_and(|config| config["host_shell"].is_object());
-            let reach = if on {
-                format!(
-                    "It can reach this server as {user}@{host} now: the server's own shell is on"
-                )
-            } else {
-                format!(
-                    "It can reach this server as {user}@{host} once the server's own shell is on (`{program} up --host-shell`)"
-                )
-            };
-            let text = shown(&change, json).replace("It can log in now: ssh devbox", &reach);
-            (text, true)
-        }
-        Keys::Remove { which, .. } => {
-            let change = ssh::remove_host_key(system, &options, which).map_err(failed)?;
-            key_changes(
-                front,
-                &change,
-                &format!("you removed it with `{program} ssh keys --host remove`"),
-                true,
-            );
-            (shown(&change, json), true)
-        }
-        Keys::Pair(name) => {
-            let asked = PairAsk { name: Some(name), to: Some(Reach::Server), ..PairAsk::default() };
-            return pair(front, &asked, extras, json, out);
-        }
-    };
-    let _ = write!(out, "{text}");
-    Ok(Done { code: 0, changed })
-}
-
-// ---------------------------------------------------------------------------------------- pair
-
-/// What `pair` was told on its command line; what is `None` is asked for.
-#[derive(Debug, Clone, Copy, Default)]
-pub struct PairAsk<'a> {
-    /// What the device may reach (`--to`).
-    pub to: Option<Reach>,
-    /// Which kind of device (`--device`).
-    pub device: Option<Device>,
-    /// The name its key gets (`--name`): the kind of device when not given.
-    pub name: Option<&'a str>,
-}
-
-/// What `pair` did, for `--json`.
-#[derive(Debug, Clone, serde::Serialize)]
-pub(crate) struct PairReport {
-    /// The version of this report's shape.
-    pub v: u32,
-    /// The key, with where it may go now.
-    pub key: setup::ssh::SshKey,
-    /// Each entry the device adds, and what the gateway said when asked whether it lets the key
-    /// in there.
-    pub entries: Vec<PairedEntry>,
-    /// When the device first logged in (Unix ms); `None` when it did not within five minutes.
-    #[serde(rename = "firstLogin")]
-    pub first_login: Option<i64>,
-}
-
-/// One entry of [`PairReport`].
-#[derive(Debug, Clone, serde::Serialize)]
-pub(crate) struct PairedEntry {
-    /// The entry.
-    #[serde(flatten)]
-    pub entry: Entry,
-    /// What the gateway said.
-    pub probe: Probe,
-}
-
-impl render::Report for PairReport {
-    fn human(&self) -> String {
-        String::new()
-    }
-}
-
-/// `pair` (and `ssh keys pair`): lets a device in, everywhere it should go, in one command. It
-/// asks what the device should reach (the devbox, this server, or both; turning the host shell
-/// on through [`up`] after a question when it is off) and which kind of device it is; shows a
-/// QR code for a phone or one block for a computer; lets the key that comes into every list
-/// chosen; tests each entry through the gateway as the device will reach it; and waits up to
-/// five minutes for the device's first login.
-///
-/// # Errors
-///
-/// Why it failed, as it is printed.
-pub fn pair(
-    front: &Front<'_>,
-    asked: &PairAsk<'_>,
-    extras: &mut dyn UpExtras,
-    json: bool,
-    out: &mut dyn Write,
-) -> Result<Done, Failed> {
-    typed(front, out, |out| pair_here(front, asked, extras, json, out))
-}
-
-#[allow(clippy::too_many_lines)] // one flow, in the order the user sees it
-fn pair_here(
-    front: &Front<'_>,
-    asked: &PairAsk<'_>,
-    extras: &mut dyn UpExtras,
-    json: bool,
-    out: &mut dyn Write,
-) -> Result<Done, Failed> {
-    use setup::pair as p;
-    let system = front.system;
-    let program = front.program;
-    let paths = paths(front);
-    let options = SshOptions { paths: paths.clone() };
-    let failed = |error: setup::SetupError| Failed::of("pair", error);
-    let mut place = p::place(system, &paths).map_err(failed)?;
-
-    // The questions, for what the command line did not say.
-    // Nobody to ask: the devbox, and this server too when its shell is on; a phone.
-    let reach_options = ["Devbox", "Server", "Both"];
-    let reach_asked = asked.to.is_none().then(|| {
-        let choice = talk::Choice::new(
-            "What should this device reach?",
-            [
-                (
-                    reach_options[0],
-                    format!("{}@ in the devbox, where your code and agents are", place.vm_user),
-                ),
-                (
-                    reach_options[1],
-                    format!(
-                        "a shell on {server} itself, as {host}{off}",
-                        server = place.server,
-                        host =
-                            if place.host_user.is_empty() { "your user" } else { &place.host_user },
-                        off = if place.host_shell {
-                            ""
-                        } else {
-                            " (off now: it is turned on after a question)"
-                        },
-                    ),
-                ),
-                (reach_options[2], "the two".to_string()),
-            ],
-            2,
-        );
-        talk::ask_choice(front.terminal, &choice)
-            .and_then(|at| Reach::parse(&reach_options[at].to_lowercase()).ok())
-    });
-    let device_options = ["Phone", "Computer"];
-    let device_asked = asked.device.is_none().then(|| {
-        let choice = talk::Choice::new(
-            "Which device?",
-            [
-                (device_options[0], "a phone or tablet: its camera opens a link"),
-                (device_options[1], "Rex on a Mac, Terminal or VS Code, which pastes one block"),
-            ],
-            0,
-        );
-        talk::ask_choice(front.terminal, &choice)
-            .and_then(|at| Device::parse(&device_options[at].to_lowercase()).ok())
-    });
-    let mut reach = asked.to.or(reach_asked.flatten()).unwrap_or(if place.host_shell {
-        Reach::Both
-    } else {
-        Reach::Devbox
-    });
-    let device = asked.device.or(device_asked.flatten()).unwrap_or(Device::Phone);
-
-    // The host shell, when this server is to be reached and it is off.
-    let mut turn_on = false;
-    if reach != Reach::Devbox && !place.host_shell {
-        let user = if place.host_user.is_empty() { "your user" } else { &place.host_user };
-        let now_said = format!("no device reaches a shell on {} as {user}", place.server);
-        let yes_said = format!(
-            "`{program} up --host-shell` turns it on, showing what it changes first, and this device reaches it"
-        );
-        let undo_said = format!("`{program} up --no-host-shell` turns it off");
-        let question = talk::Question::yes_no(
-            "This server's shell is off",
-            "Turn it on?",
-            if reach == Reach::Server {
-                "nothing changes, and pairing stops."
-            } else {
-                "the device reaches the devbox only."
-            },
-        )
-        .now(now_said + ".")
-        .yes(yes_said + ".")
-        .undo(undo_said + ".");
-        turn_on = talk::ask_yes_no(front.terminal, &question, true) == Some(true);
-        if !turn_on {
-            if reach == Reach::Server {
-                return Err(Failed::of(
-                    "pair",
-                    format!(
-                        "this server's shell is off, so there is nothing to reach. `{program} up --host-shell` turns it on."
-                    ),
-                ));
-            }
-            let _ =
-                writeln!(out, "This server's shell stays off: the device reaches the devbox only.");
-            reach = Reach::Devbox;
-        }
-    }
-
-    // A name the person gave renames a key that is let in already; pair's default never does.
-    let given = asked.name.map(str::trim).filter(|name| !name.is_empty());
-    let (name, named) = (given.unwrap_or(device.word()), given.is_some());
-    let mut entries = p::entries(&place, reach);
-    let link = p::open(system, &paths, name, device, &entries).map_err(failed)?;
-    if json {
-        let _ = writeln!(out, "{}", render::json(&link).trim_end());
-    } else {
-        match device {
-            Device::Phone => {
-                let _ = write!(out, "{}", human(&link));
-            }
-            Device::Computer => {
-                let host_key = setup::ssh::gateway_host_key(system, &paths).map_err(failed)?;
-                let steps = talk::Steps::new(
-                    "On the computer: let its key in",
-                    "the block says Done, and devbox says here what it let in.",
-                    format!("the block says why; it works once, for 10 minutes: `{program} pair` makes another."),
-                )
-                .step(format!(
-                    "Open a terminal and paste the block below. It sends the computer's key, the SSH agent's or ~/.ssh/id_ed25519's, and writes ssh's settings for {}.",
-                    p::named(&entries)
-                ));
-                let _ = write!(
-                    out,
-                    "{}\n{}\nTo undo it on that computer, paste this: each line takes one of its changes away.\n\n{}\n",
-                    steps.render(talk::width()).trim_start_matches('\n'),
-                    p::computer_block(&link.url, &entries, &host_key),
-                    p::computer_undo_block()
-                );
-            }
-        }
-    }
-    let _ = out.flush();
-
-    let waiting = ui::current().task(&format!("Waiting for the {}'s key", device.word())).explain(
-        match device {
-            Device::Phone => "Point the phone's Camera app at the code, or open the link on the phone; this ends by itself once Rex's key arrives",
-            Device::Computer => "Paste the block into the computer's terminal; this ends by itself once its key arrives",
-        },
-    );
-    let key = setup::ssh::pair_key(system, &options, &link);
-    waiting.end(key.is_ok(), "no key came");
-    let key = key.map_err(failed)?;
-    let since = setup::now(system).saturating_mul(1000);
-
-    // The host shell first, which lets the key reach it as it turns it on.
-    if turn_on {
-        let options = setup::UpOptions {
-            paths: paths.clone(),
-            host_shell: Some(true),
-            host_shell_keys: vec![key.clone()],
-            ..setup::UpOptions::default()
+    typed(front, out, |out| {
+        use setup::ssh;
+        let options = SshOptions { paths: paths(front) };
+        let system = front.system;
+        let failed = |error: setup::SetupError| Failed::of("ssh", error);
+        let why = |verb: &str, name: &str| {
+            format!("you {verb} it with `{} ssh keys {name}`", front.program)
         };
-        up(front, options, &UpFlags::default(), extras, out)?;
-        place = p::place(system, &paths).map_err(failed)?;
-        if !place.host_shell {
-            let _ = writeln!(
-                out,
-                "This server's shell is still off: the device reaches the devbox only."
-            );
-            entries.retain(|entry| entry.list != setup::ssh::KeyList::Host);
-            if entries.is_empty() {
-                return Err(Failed::of("pair", "nothing was let in: this server's shell is off."));
+        let change = match keys {
+            Keys::List => {
+                let report = ssh::keys(system, &options).map_err(failed)?;
+                let _ = write!(out, "{}", shown(&report, json));
+                return Ok(Done::NOTHING);
             }
-        }
-    }
-    // Each list as it is written: when a later one fails, the key is let in where it was
-    // written before, and that is a change, recorded before the failure is said (a
-    // failure on the second list would otherwise lose the record of the first).
-    let mut reached: Vec<(setup::ssh::KeyList, setup::ssh::SshKey)> = Vec::new();
-    let let_in = p::let_in_each(system, &paths, &key, (name, named), &entries, &mut |list, key| {
-        reached.push((list, key.clone()));
-    });
-    let let_in = match let_in {
-        Ok(let_in) => let_in,
-        Err(error) => {
-            for (list, key) in reached {
-                talk::changed(
-                    front.terminal,
-                    talk::Change::new(
-                        talk::Place::Server,
-                        format!("SSH key {} ({})", key.name, key.fingerprint),
-                        format!(
-                            "the {} sent it through `{program} pair`'s link, and letting it in stopped partway",
-                            device.word()
-                        ),
-                    )
-                    .before("as it was")
-                    .after(format!("let in, reaching {}", list.reaches()))
-                    .undo(format!(
-                        "`{program} ssh keys remove {} --from {}`",
-                        key.fingerprint,
-                        list.reaches()
-                    )),
-                );
+            Keys::Add { key, name } => {
+                let change = ssh::add_key(system, &options, key, name).map_err(failed)?;
+                key_changes(front, &change, &why("added", "add"));
+                change
             }
-            return Err(failed(error));
-        }
-    };
-    let added = let_in.key;
-    // The same key, under the same name, reaching what it reached: nothing changed, so nothing
-    // is recorded, and no undo is offered that would take away a key that was there before.
-    let unchanged = let_in.known_as.len() == entries.len()
-        && entries.iter().all(|entry| {
-            let_in.known_as.iter().any(|(list, was)| *list == entry.list && *was == added.name)
-        });
-    if !unchanged {
-        use setup::ssh::KeyList;
-        let why = format!("the {} sent it through `{program} pair`'s link", device.word());
-        let quoted = setup::quoted;
-        // A rename is said as one, and its undo names the key as it was: taking the key away
-        // would cut the device off.
-        let renamed: Vec<&(KeyList, String)> = let_in
-            .known_as
-            .iter()
-            .filter(|(list, was)| {
-                *was != added.name && entries.iter().any(|entry| entry.list == *list)
-            })
-            .collect();
-        if let Some((_, was)) = renamed.first() {
-            let back: Vec<String> = renamed
-                .iter()
-                .map(|(list, was)| {
-                    format!(
-                        "`{program} ssh keys{} add {} --name {}`",
-                        if *list == KeyList::Host { " --host" } else { "" },
-                        quoted(&added.key),
-                        quoted(was)
-                    )
-                })
-                .collect();
-            talk::changed(
-                front.terminal,
-                talk::Change::new(
-                    talk::Place::Server,
-                    format!("SSH key {} renamed", added.fingerprint),
-                    why.clone(),
-                )
-                .before(was.as_str())
-                .after(added.name.as_str())
-                .undo(back.join(" and ")),
-            );
-        }
-        // Where it reaches now and did not: its undo takes it away from there only.
-        let new: Vec<KeyList> = entries
-            .iter()
-            .map(|entry| entry.list)
-            .filter(|list| !let_in.known_as.iter().any(|(known, _)| known == list))
-            .collect();
-        if !new.is_empty() {
-            let name = quoted(&added.name);
-            let (before, undo) = if let_in.known_as.is_empty() {
-                ("not let in".to_owned(), format!("`{program} ssh keys remove {name}`"))
-            } else {
-                let reached: Vec<&str> =
-                    let_in.known_as.iter().map(|(list, _)| list.reaches()).collect();
-                let back: Vec<String> = new
-                    .iter()
-                    .map(|list| {
-                        format!("`{program} ssh keys remove {name} --from {}`", list.reaches())
-                    })
-                    .collect();
-                (format!("let in, reaching {}", reached.join(" and ")), back.join(" and "))
-            };
-            talk::changed(
-                front.terminal,
-                talk::Change::new(
-                    talk::Place::Server,
-                    format!("SSH key {} ({})", added.name, added.fingerprint),
-                    why,
-                )
-                .before(before)
-                .after(format!("let in, reaching {}", added.reaches.join(" and ")))
-                .undo(undo),
-            );
-        }
-    }
-    if !json {
-        // A key that was let in already keeps its name: pair says where it reaches now.
-        let said = match let_in.known_as.first() {
-            Some((_, was)) if unchanged => format!(
-                "\nThis {}'s key is already let in as {was} ({} {}), reaching {}: nothing changed.",
-                device.word(),
-                added.kind,
-                added.fingerprint,
-                p::named(&entries)
-            ),
-            Some((_, was)) if *was == added.name || !named => format!(
-                "\nThis {}'s key is already let in as {was} ({} {}), to {}; now to {}.",
-                device.word(),
-                added.kind,
-                added.fingerprint,
-                let_in
-                    .known_as
-                    .iter()
-                    .map(|(list, _)| match list {
-                        setup::ssh::KeyList::Vm => "the devbox",
-                        setup::ssh::KeyList::Host => "this server",
-                    })
-                    .collect::<Vec<_>>()
-                    .join(" and "),
-                p::named(&entries)
-            ),
-            Some((_, was)) => format!(
-                "\nLet in: {} ({} {}), to {}; it was named {was}.",
-                added.name,
-                added.kind,
-                added.fingerprint,
-                p::named(&entries)
-            ),
-            None => format!(
-                "\nLet in: {} ({} {}), to {}.",
-                added.name,
-                added.kind,
-                added.fingerprint,
-                p::named(&entries)
-            ),
+            Keys::Remove(which) => {
+                let change = ssh::remove_key(system, &options, which).map_err(failed)?;
+                key_changes(front, &change, &why("removed", "remove"));
+                change
+            }
         };
-        let _ = writeln!(out, "{said}");
-    }
-
-    // Each entry, as the device will reach it.
-    let testing = ui::current()
-        .task("Testing each entry through the gateway")
-        .explain("Asking the gateway's SSH server whether it lets this key in as each user, as Rex asks before it logs in");
-    let results: Vec<(Entry, Probe)> = entries
-        .iter()
-        .map(|entry| {
-            // The gateway reads the key lists again every two seconds.
-            let mut result = p::probe(system, &paths, &entry.user, &key);
-            for _ in 0..3 {
-                if result != Probe::Refused {
-                    break;
-                }
-                system.sleep(Duration::from_secs(1));
-                result = p::probe(system, &paths, &entry.user, &key);
-            }
-            (entry.clone(), result)
-        })
-        .collect();
-    testing.end(results.iter().all(|(_, probe)| *probe != Probe::Refused), "");
-    if !json {
-        let _ = write!(out, "{}", ui::current().highlight(&p::tested(&results, program)));
-        if device == Device::Phone {
-            let _ = writeln!(
-                out,
-                "In Rex, add a host for each line, pasted as its Server Address (the page on the phone shows the same; a host Rex has already needs nothing):"
-            );
-            for entry in &entries {
-                let _ = writeln!(
-                    out,
-                    "  {:<12}  {}",
-                    entry.label,
-                    render::rex_address(&entry.user, &entry.host, entry.port)
-                );
-            }
-        }
-    }
-    let _ = out.flush();
-
-    // The first login, which says the device has it all.
-    let first = ui::current()
-        .task(&format!("Waiting for the {}'s first login", device.word()))
-        .explain("Connect from it now; this ends by itself, or after five minutes")
-        .expect(p::FIRST_LOGIN_WITHIN);
-    let first_login =
-        p::first_login(system, &paths, &added.fingerprint, since, p::FIRST_LOGIN_WITHIN);
-    first.end(first_login.is_some(), "no login yet");
-    let report = PairReport {
-        v: 1,
-        key: setup::ssh::SshKey { last_used: first_login.or(added.last_used), ..added },
-        entries: results.into_iter().map(|(entry, probe)| PairedEntry { entry, probe }).collect(),
-        first_login,
-    };
-    if json {
-        let _ = write!(out, "{}", render::json(&report));
-    } else {
-        match first_login {
-            Some(at) => {
-                let at = crate::zone::Zone::load(system).clock(at / 1000);
-                let _ = writeln!(out, "✓ {} logged in at {at}. It is paired.", report.key.name);
-            }
-            None => {
-                let _ = writeln!(
-                    out,
-                    "No login from it in five minutes. Its key is let in all the same: add the entries above in Rex.\n`{program} ssh keys` shows when it first logs in."
-                );
-            }
-        }
-    }
-    Ok(Done::CHANGED)
+        let _ = write!(out, "{}", shown(&change, json));
+        Ok(Done::CHANGED)
+    })
 }
 
 /// `ssh unban <address>`: lifts the gateway's SSH ban of an address.
@@ -2998,26 +2131,6 @@ fn ssh_unban_here(
     Ok(Done { code: 0, changed: report.was.is_some() })
 }
 
-/// `ssh connect`: the block to paste on a computer. It changes nothing here.
-///
-/// # Errors
-///
-/// Why it failed, as it is printed.
-pub fn ssh_connect(
-    front: &Front<'_>,
-    (name, port): (&str, u16),
-    json: bool,
-    out: &mut dyn Write,
-) -> Result<Done, Failed> {
-    typed(front, out, |out| {
-        let options = SshOptions { paths: paths(front) };
-        let report = setup::ssh::connect(front.system, &options, Some(name), Some(port))
-            .map_err(|e| Failed::of("ssh", e))?;
-        let _ = write!(out, "{}", shown(&report, json));
-        Ok(Done::NOTHING)
-    })
-}
-
 /// `ssh status`.
 ///
 /// # Errors
@@ -3032,48 +2145,4 @@ fn ssh_status_here(front: &Front<'_>, json: bool, out: &mut dyn Write) -> Result
     let report = setup::ssh::status(front.system, &options).map_err(|e| Failed::of("ssh", e))?;
     let _ = write!(out, "{}", shown(&report, json));
     Ok(Done::NOTHING)
-}
-
-/// `password <kind>`: a new password, from a file or asked for twice.
-///
-/// # Errors
-///
-/// Why it failed, as it is printed.
-pub fn password(
-    front: &Front<'_>,
-    kind: PasswordKind,
-    file: Option<&PathBuf>,
-    out: &mut dyn Write,
-) -> Result<Done, Failed> {
-    typed(front, out, |out| password_here(front, kind, file, out))
-}
-
-fn password_here(
-    front: &Front<'_>,
-    kind: PasswordKind,
-    file: Option<&PathBuf>,
-    out: &mut dyn Write,
-) -> Result<Done, Failed> {
-    let what = match kind {
-        PasswordKind::Wake => "The new password that wakes the devbox",
-    };
-    let new = front
-        .secret(file, what, true)
-        .map_err(|why| Failed::of("password", why))?
-        .unwrap_or_else(|| SecretString::new(""));
-    let options = PasswordOptions { paths: paths(front), kind, new };
-    let report = setup::password(front.system, &options).map_err(|e| Failed::of("password", e))?;
-    talk::changed(
-        front.terminal,
-        talk::Change::new(
-            talk::Place::Server,
-            format!("the wake password's hash in {}", options.paths.secrets().display()),
-            format!("you set a new one with `{} password wake`", front.program),
-        )
-        .before("the old password (not shown)")
-        .after("the new password (not shown)")
-        .undo(format!("`{} password wake` sets another; the old one is not kept", front.program)),
-    );
-    let _ = write!(out, "{}", human(&report));
-    Ok(Done::CHANGED)
 }

@@ -8,7 +8,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use devbox_core::commands;
-use devbox_core::system::System;
+use devbox_core::system::{Command, System};
 use devbox_core::talk::{self, Record};
 
 /// Whether the arrow keys can be used: set by [`crate::run`], the real machine's entry, when
@@ -55,10 +55,10 @@ impl talk::Terminal for Owner<'_> {
         Ok(commands::ask_on_terminal(self.system, prompt, false))
     }
 
-    /// Asked on the controlling terminal, which a pipe is not: without one, the question gets
-    /// no answer, which is nobody's.
+    /// Whether there is a controlling terminal, which a pipe is not and a timer does not have.
     fn at_terminal(&self) -> bool {
-        true
+        let open = Command::new("sh", ["-c", "true 2>/dev/null >/dev/tty"]);
+        self.system.run(&open).is_ok_and(|output| output.success())
     }
 
     fn can_choose(&self) -> bool {

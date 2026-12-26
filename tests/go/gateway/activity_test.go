@@ -576,3 +576,21 @@ func TestHeldReconnectsAreOneEntryASleepAndPushNoSleepOutOfTheHistory(t *testing
 		}
 	}
 }
+
+// What the VM has for the phone (`devbox busy --json`, "notices") is pushed once, however often the
+// VM is asked while it still says it.
+func TestAVMsNoticeIsPushedOnce(t *testing.T) {
+	h := start(t, withFakeClock())
+	h.takesPushes()
+	notice := `"notices":[{"id":"codex@1790000000","title":"codex was not upgraded","text":"codex 0.51.0 couldn't be upgraded; 0.50.0 stays"},{"id":"empty@1","title":"","text":"x"}],"v":1}`
+	r := h.runs(strings.Replace(busyWith(), `"v":1}`, notice, 1))
+	h.awake()
+	h.checked(r)
+	h.checked(r)
+	eventually(t, "the push", func() bool { return len(h.onPhone()) == 1 })
+	h.checked(r)
+	never(t, "another", func() bool { return len(h.onPhone()) > 1 })
+	if got := h.onPhone()[0]; got != "codex was not upgraded | codex 0.51.0 couldn't be upgraded; 0.50.0 stays" {
+		t.Errorf("the push: %s", got)
+	}
+}

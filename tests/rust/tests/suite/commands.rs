@@ -8,16 +8,12 @@ use std::rc::Rc;
 
 use devbox_core::commands::{self, Front, NoExtras, Shown, UpExtras, UpFlags};
 use devbox_core::fake::FakeSystem;
-use devbox_core::setup::{self, DownOptions, SecretString, UpOptions, UpReport, Yes};
+use devbox_core::setup::{self, DownOptions, UpOptions, UpReport, Yes};
 use devbox_core::system::Output;
 use devbox_tests::hosts::{dokploy, stranger};
 
 fn fresh() -> UpOptions {
-    UpOptions {
-        domain: Some("example.com".to_owned()),
-        wake_password: Some(SecretString::new("FAKE-wake-password")),
-        ..UpOptions::default()
-    }
+    UpOptions { domain: Some("example.com".to_owned()), ..UpOptions::default() }
 }
 
 fn devbox(system: &FakeSystem, args: &[&str]) -> (ExitCode, String, String) {
@@ -102,9 +98,7 @@ fn devbox_up_is_the_shared_flow_with_nothing_added() {
     };
     let flags = UpFlags { dry_run: true, ..UpFlags::default() };
     let mut out = Vec::new();
-    // As `devbox up --dry-run --domain example.com` is given: no wake password yet.
-    let options = UpOptions { wake_password: None, ..fresh() };
-    let done = commands::up(&front, options, &flags, &mut NoExtras, &mut out).unwrap();
+    let done = commands::up(&front, fresh(), &flags, &mut NoExtras, &mut out).unwrap();
     assert_eq!(done, commands::Done { code: 0, changed: false });
     let cli = devbox(&system, &["up", "--dry-run", "--domain", "example.com"]).1;
     assert_eq!(String::from_utf8(out).unwrap(), cli);
@@ -162,9 +156,8 @@ fn an_embedders_reason_not_to_apply_is_shown_and_stops_up_before_anything_change
 #[test]
 fn what_a_command_tells_the_user_to_run_is_typed_as_the_program_is() {
     let system = dokploy();
-    // The user, the dotfiles and the size as proposed: Enter; no GitHub token: Enter; apply: y;
-    // the test push did not arrive: n; no Rex key: Enter.
-    let person = Person::answering(&["", "", "", "", "y", "n", ""]);
+    // The user, the dotfiles and the size as proposed: Enter; no GitHub token: Enter; apply: y.
+    let person = Person::answering(&["", "", "", "", "y"]);
     let ask = |question: &str, secret: bool| person.ask(question, secret);
     let front = Front {
         system: &system,
@@ -177,7 +170,7 @@ fn what_a_command_tells_the_user_to_run_is_typed_as_the_program_is() {
     let asked = person.asked.borrow().join("\n");
     let flat = asked.split_whitespace().collect::<Vec<_>>().join(" ");
     assert!(flat.contains("and then `moi devbox up` again."), "{asked}");
-    assert!(said.contains("Then `moi devbox ntfy test` sends another."), "{said}");
+    let _ = said;
     // The questions went to the embedder, never to a terminal of devbox's own.
     assert!(!system.ran().iter().any(|command| command.program == "sh"
         && command.args.iter().any(|arg| arg.contains("/dev/tty"))));
@@ -187,7 +180,7 @@ fn what_a_command_tells_the_user_to_run_is_typed_as_the_program_is() {
 fn behind_access(system: &FakeSystem) {
     system.program("curl", |command| {
         let url = command.args.last()?;
-        if url != "https://code.example.com/__devbox/health" {
+        if url != "https://dev.example.com/api/v1/health" {
             return None;
         }
         let asks_where = command.args.iter().any(|arg| arg == "%{redirect_url}");
@@ -227,7 +220,7 @@ fn a_public_path_that_does_not_answer_yet_still_lets_the_embedder_do_its_part() 
     assert!(said.ends_with("the embedder's part is done\n"), "{said}");
     assert!(failed.after_steps);
     assert!(
-        failed.message.starts_with("devbox up stopped: https://code.example.com/__devbox/health is behind Cloudflare Access: its sign-in page answers, not the gateway.\nEverything is set up. In Cloudflare Zero Trust, add an Access application for code.example.com/__devbox/health with a Bypass policy"),
+        failed.message.starts_with("devbox up stopped: https://dev.example.com/api/v1/health is behind Cloudflare Access: its sign-in page answers, not the gateway.\nEverything is set up. In Cloudflare Zero Trust, add two Access applications with a Bypass policy (Everyone), for dev.example.com/api and for dev.example.com/demo"),
         "{}",
         failed.message
     );
@@ -235,7 +228,7 @@ fn a_public_path_that_does_not_answer_yet_still_lets_the_embedder_do_its_part() 
     // `devbox doctor` says the same
     let (_, report, _) = devbox(&system, &["doctor"]);
     assert!(
-        report.contains("https://code.example.com/__devbox/health is behind Cloudflare Access: its sign-in page answers"),
+        report.contains("https://dev.example.com/api/v1/health is behind Cloudflare Access: its sign-in page answers"),
         "{report}"
     );
 }
@@ -443,7 +436,7 @@ fn down_shows_its_list_and_asks_about_the_vm_by_name() {
 }
 
 /// Under an embedder, every command a command prints or fails with is the one its user types,
-/// wherever in the library the text was made: `moi devbox pair` never prints `devbox pair`, from
+/// wherever in the library the text was made: `moi devbox ssh keys` never prints `devbox ssh keys`, from
 /// the key list or from an error of `setup`.
 #[test]
 fn an_embedders_user_is_told_the_commands_as_they_type_them_in_what_is_printed_and_in_errors() {
@@ -459,18 +452,13 @@ fn an_embedders_user_is_told_the_commands_as_they_type_them_in_what_is_printed_a
     let mut out = Vec::new();
     commands::ssh_keys(&front, commands::Keys::List, false, &mut out).unwrap();
     let out = String::from_utf8(out).unwrap();
-    assert!(out.contains("`moi devbox pair` lets a phone or a computer in"), "{out}");
+    assert!(out.contains("on the server, `moi devbox ssh keys add`"), "{out}");
     assert!(!out.contains("`devbox "), "{out}");
 
     let mut out = Vec::new();
-    let failed = commands::ssh_keys(
-        &front,
-        commands::Keys::Remove { which: "atlas-phone", from: None },
-        false,
-        &mut out,
-    )
-    .unwrap_err()
-    .to_string();
+    let failed = commands::ssh_keys(&front, commands::Keys::Remove("atlas-phone"), false, &mut out)
+        .unwrap_err()
+        .to_string();
     assert!(failed.contains("`moi devbox ssh keys` lists them"), "{failed}");
 }
 

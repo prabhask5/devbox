@@ -5,10 +5,8 @@ use std::fmt::Write as _;
 
 use serde::Serialize;
 
-use crate::setup::ssh::{PairLink, SshConnectReport, SshKeyChange, SshKeysReport, SshStatusReport};
-use crate::setup::{
-    DoctorReport, DownReport, Outcome, PasswordKind, PasswordReport, Plan, StatusReport, UpReport,
-};
+use crate::setup::ssh::{SshKeyChange, SshKeysReport, SshStatusReport};
+use crate::setup::{DoctorReport, DownReport, Outcome, Plan, StatusReport, UpReport};
 
 /// What a command returns: data that can be shown to people or to programs.
 pub trait Report: Serialize {
@@ -64,20 +62,15 @@ fn counted(plan: &Plan) -> String {
 #[must_use]
 pub fn outcome(report: &UpReport) -> String {
     let mut reach = format!(
-        "Your devbox\n\n  Editor   https://{}\n  SSH      {}\n",
-        report.code_host, report.ssh_host
+        "Your devbox\n\n  DevRex   https://{}\n  Editor   https://{}\n  SSH      {}\n",
+        report.dev_host, report.code_host, report.ssh_host
     );
     if !report.plan.repo_sync {
         reach.push_str("  Repositories    not cloned or synced: there is no GitHub token. `devbox up` on a terminal asks for one\n");
     }
     reach.push_str(
-        "\n  A phone or a computer   `devbox pair`   a QR code for the phone's camera, or one block to paste: its key goes in by itself\n",
+        "\n  A computer   in DevRex, Settings, Computers: one block to paste, and `ssh devbox` works there\n",
     );
-    reach.push_str(&rex_entries(
-        &report.plan.desired.config,
-        &report.ssh_host,
-        &report.plan.desired.user,
-    ));
     match report.outcome {
         Outcome::Planned => String::new(),
         Outcome::Unchanged => format!("\n{reach}"),
@@ -89,8 +82,8 @@ pub fn outcome(report: &UpReport) -> String {
     }
 }
 
-/// `text` with each command in backquotes as the user types it: `` `devbox pair` `` becomes
-/// `` `moi devbox pair` `` when `program` is `moi devbox`.
+/// `text` with each command in backquotes as the user types it: `` `devbox passkey` `` becomes
+/// `` `moi devbox passkey` `` when `program` is `moi devbox`.
 #[must_use]
 pub fn retyped(text: &str, program: &str) -> String {
     const MARK: &str = "`devbox ";
@@ -117,35 +110,6 @@ pub fn retyped(text: &str, program: &str) -> String {
         rest = after;
     }
     out.push_str(rest);
-    out
-}
-
-/// What the Rex app's "Add Host" takes in its one field, "Server Address": with `ssh://`, without
-/// which Rex speaks its own protocol to the port.
-#[must_use]
-pub(crate) fn rex_address(user: &str, host: &str, port: u16) -> String {
-    format!("ssh://{user}@{host}:{port}")
-}
-
-/// What to paste into the Rex app to add the devbox, and the server itself while the host shell
-/// is on: one line each ([`rex_address`]). Nothing while the
-/// gateway's SSH server is off. The port is 22, which the router forwards to the gateway.
-#[must_use]
-pub(crate) fn rex_entries(config: &serde_json::Value, ssh_host: &str, user: &str) -> String {
-    if !config["gateway"]["ssh_listen"].is_string() {
-        return String::new();
-    }
-    let mut out = String::from(
-        "\n  In the Rex app, add a host for each line: paste it as the Server Address. A host Rex has already needs nothing.\n",
-    );
-    let _ = writeln!(out, "    The devbox          {}", rex_address(user, ssh_host, 22));
-    if config["host_shell"].is_object() {
-        let _ = writeln!(
-            out,
-            "    The server itself   {}",
-            rex_address(crate::setup::host_shell::SSH_USER, ssh_host, 22)
-        );
-    }
     out
 }
 
@@ -218,15 +182,6 @@ impl Report for DoctorReport {
     }
 }
 
-impl Report for PasswordReport {
-    fn human(&self) -> String {
-        let which = match self.changed {
-            PasswordKind::Wake => "The password that wakes the devbox",
-        };
-        format!("{which} is changed. Every device that was signed in has to sign in again.\n")
-    }
-}
-
 impl Report for SshKeysReport {
     fn human(&self) -> String {
         crate::setup::ssh::render_keys(self)
@@ -245,27 +200,15 @@ impl Report for SshStatusReport {
     }
 }
 
-impl Report for SshConnectReport {
-    fn human(&self) -> String {
-        crate::setup::ssh::render_connect(self)
-    }
-}
-
 impl Report for crate::setup::ssh::UnbanReport {
     fn human(&self) -> String {
         crate::setup::ssh::render_unban(self, "devbox")
     }
 }
 
-impl Report for PairLink {
+impl Report for crate::setup::passkey::PasskeyLink {
     fn human(&self) -> String {
-        crate::setup::ssh::render_pair(self)
-    }
-}
-
-impl Report for crate::setup::phone::NtfyReport {
-    fn human(&self) -> String {
-        crate::setup::phone::render(self)
+        format!("{}\n", self.url)
     }
 }
 
@@ -285,10 +228,10 @@ mod tests {
     fn a_command_of_the_vm_is_not_retyped() {
         assert_eq!(
             retyped(
-                "On the server, `devbox pair` lets it in; `devbox up --yes` too.",
+                "On the server, `devbox passkey` makes one; `devbox up --yes` too.",
                 "moi devbox"
             ),
-            "On the server, `moi devbox pair` lets it in; `moi devbox up --yes` too."
+            "On the server, `moi devbox passkey` makes one; `moi devbox up --yes` too."
         );
         assert_eq!(
             retyped(
@@ -305,6 +248,6 @@ mod tests {
             ),
             "in the devbox: `devbox status` says more; here, `moi devbox status`"
         );
-        assert_eq!(retyped("`devbox pair`", "devbox"), "`devbox pair`");
+        assert_eq!(retyped("`devbox passkey`", "devbox"), "`devbox passkey`");
     }
 }

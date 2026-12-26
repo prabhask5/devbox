@@ -83,10 +83,6 @@ pub(crate) fn gateway_config(config: &Value) -> String {
     if let Some(url) = config["monitor"]["updates_url"].as_str() {
         gateway["monitor"] = serde_json::json!({"updates_url": url});
     }
-    // The host's own shell, for the SSH user `host`: absent while it is off.
-    if config["host_shell"].is_object() {
-        gateway["host_shell"] = config["host_shell"].clone();
-    }
     host_config(&gateway).replacen(
         "# Written by `devbox up`. The gateway picks up changes to this file by itself;\n# run `devbox up` again after changing what it set up (hosts, the VM's address, routing).\n",
         "# Written by `devbox up` from devbox.toml. The gateway picks up changes to this file by\n# itself, except to the listen addresses, which take a restart of devbox-gateway.service.\n",
@@ -179,17 +175,30 @@ pub(crate) fn existing_router(yaml: &str, host: &str) -> Option<RouterSettings> 
 /// How the routing file `up` writes begins, which is how one devbox wrote is known.
 pub(crate) const ROUTES_MARK: &str = "# Written by `devbox up`";
 
-/// The Traefik dynamic file that routes the editor's host to the gateway. SSH does not go
-/// through Traefik: it reaches the gateway's own port.
+/// The Traefik dynamic file that routes DevRex's host and the editor's to the gateway. SSH does
+/// not go through Traefik: it reaches the gateway's own port.
 #[must_use]
 pub(crate) fn traefik_routes(
-    code_host: &str,
+    (dev_host, code_host): (&str, &str),
     service_url: &str,
     settings: &RouterSettings,
 ) -> String {
-    let mut out =
-        format!("{ROUTES_MARK}: the editor, through the devbox gateway.\nhttp:\n  routers:\n");
-    let _ = writeln!(out, "    devbox-code:\n      rule: Host(`{code_host}`)\n      entryPoints:");
+    let mut out = format!(
+        "{ROUTES_MARK}: DevRex and the editor, through the devbox gateway.\nhttp:\n  routers:\n"
+    );
+    for (name, host) in [("dev", dev_host), ("code", code_host)] {
+        router(&mut out, name, host, settings);
+    }
+    let _ = writeln!(
+        out,
+        "  services:\n    devbox-gateway:\n      loadBalancer:\n        servers:\n          - url: {service_url}"
+    );
+    out
+}
+
+/// One router of the file.
+fn router(out: &mut String, name: &str, host: &str, settings: &RouterSettings) {
+    let _ = writeln!(out, "    devbox-{name}:\n      rule: Host(`{host}`)\n      entryPoints:");
     for entry_point in &settings.entry_points {
         let _ = writeln!(out, "        - {entry_point}");
     }
@@ -205,11 +214,6 @@ pub(crate) fn traefik_routes(
             }
         }
     }
-    let _ = writeln!(
-        out,
-        "  services:\n    devbox-gateway:\n      loadBalancer:\n        servers:\n          - url: {service_url}"
-    );
-    out
 }
 
 /// Whether a line of a rules file is devbox's.
@@ -328,18 +332,6 @@ pub(crate) fn ufw_parse(line: &str) -> Option<Vec<String>> {
     Some(args)
 }
 
-/// The ntfy settings file, which the gateway and the VM's alerts read.
-#[must_use]
-pub(crate) fn ntfy_file(url: &str, topic: &str, token: Option<&str>) -> String {
-    let mut out = format!(
-        "# Written by `devbox up`: where pushes to your phone go. `devbox ntfy show` says how to\n# subscribe. On a public server the topic is the secret: keep this file private.\nversion = 1\nurl = {url:?}\ntopic = {topic:?}\n"
-    );
-    if let Some(token) = token {
-        let _ = writeln!(out, "token = {token:?}");
-    }
-    out
-}
-
 /// A size like `5GiB` plus one gibibyte: what a VM with that much memory needs to save its
 /// state. `None` when the size is not in whole GiB or MiB.
 #[must_use]
@@ -438,11 +430,19 @@ mod tests {
             tls: vec!["{}".to_owned()],
         };
         assert_eq!(
-            traefik_routes("code.example.com", "http://devbox-gateway:8080", &simple),
-            "# Written by `devbox up`: the editor, through the devbox gateway.\nhttp:\n  routers:\n    devbox-code:\n      rule: Host(`code.example.com`)\n      entryPoints:\n        - websecure\n      service: devbox-gateway\n      tls: {}\n  services:\n    devbox-gateway:\n      loadBalancer:\n        servers:\n          - url: http://devbox-gateway:8080\n"
+            traefik_routes(
+                ("dev.example.com", "code.example.com"),
+                "http://devbox-gateway:8080",
+                &simple
+            ),
+            "# Written by `devbox up`: DevRex and the editor, through the devbox gateway.\nhttp:\n  routers:\n    devbox-dev:\n      rule: Host(`dev.example.com`)\n      entryPoints:\n        - websecure\n      service: devbox-gateway\n      tls: {}\n    devbox-code:\n      rule: Host(`code.example.com`)\n      entryPoints:\n        - websecure\n      service: devbox-gateway\n      tls: {}\n  services:\n    devbox-gateway:\n      loadBalancer:\n        servers:\n          - url: http://devbox-gateway:8080\n"
         );
         let resolver = existing_router(BEFORE, "code.example.com").unwrap();
-        let routes = traefik_routes("code.example.com", "http://devbox-gateway:8080", &resolver);
+        let routes = traefik_routes(
+            ("dev.example.com", "code.example.com"),
+            "http://devbox-gateway:8080",
+            &resolver,
+        );
         assert!(routes.contains("      tls:\n        certResolver: letsencrypt\n        domains:\n          - main: example.com\n  services:"), "{routes}");
         // What was written is read back the same.
         assert_eq!(existing_router(&routes, "code.example.com").unwrap(), resolver);

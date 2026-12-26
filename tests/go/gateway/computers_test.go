@@ -2,6 +2,7 @@ package gateway_test
 
 import (
 	"net"
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -187,6 +188,13 @@ func TestAComputerLetInOnTheServerIsRemovedFromThePage(t *testing.T) {
 		t.Fatalf("Settings: %+v", now)
 	}
 	h.do("DELETE", devHost, "/api/v1/computers/"+strings.ReplaceAll(now.Computers[at].ID, "/", "%2F"), "", in)
+	// The server's own commands see whose word is the last; nobody else does.
+	if known := h.status().SSH.Computers; len(known) != 1 || known[0].Name != "laptop" || !known[0].Out {
+		t.Errorf("this server is told: %+v", known)
+	}
+	if body := h.do("GET", codeHost, "/__devbox/status", "", in, func(r *http.Request) { r.Header.Set("X-Forwarded-For", "203.0.113.9") }).body; strings.Contains(body, "laptop") {
+		t.Errorf("anyone is told: %s", body)
+	}
 	if _, stderr, code := o.run("", "ssh", "-o", "BatchMode=yes", "devbox", "true"); code == 0 || !strings.Contains(stderr, "Permission denied") {
 		t.Errorf("it is still let in: %d %s", code, stderr)
 	}

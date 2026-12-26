@@ -10,8 +10,7 @@ use devbox_core::fake::FakeSystem;
 use devbox_core::firewall::{self, Change, Manager, Rule};
 use devbox_core::render;
 use devbox_core::setup::{
-    self, Confirm, DownOptions, Outcome, PasswordKind, PasswordOptions, Plan, SecretString,
-    StatusOptions, UpOptions, Yes,
+    self, Confirm, DownOptions, Outcome, Plan, StatusOptions, UpOptions, Yes,
 };
 use devbox_core::system::System;
 use devbox_tests::hosts::dokploy;
@@ -47,11 +46,7 @@ fn titled<'a>(steps: &'a [setup::Step], title: &str) -> &'a setup::Step {
 }
 
 fn fresh() -> UpOptions {
-    UpOptions {
-        domain: Some("example.com".to_owned()),
-        wake_password: Some(SecretString::new("FAKE-wake-password")),
-        ..UpOptions::default()
-    }
+    UpOptions { domain: Some("example.com".to_owned()), ..UpOptions::default() }
 }
 
 fn devbox(system: &FakeSystem, args: &[&str]) -> (ExitCode, String, String) {
@@ -90,7 +85,7 @@ fn up_is_a_function_that_asks_through_confirm_and_returns_a_report() {
     let report = setup::up(&system, &fresh(), &mut yes).unwrap();
     assert_eq!((report.outcome, yes.asked), (Outcome::Applied, 1));
     assert_eq!(yes.steps.first().map(String::as_str), Some(" 2. Gateway user and keys"));
-    assert_eq!(yes.steps.last().map(String::as_str), Some("13. Verify"));
+    assert_eq!(yes.steps.last().map(String::as_str), Some("12. Verify"));
     assert!(system.text("/etc/devbox/devbox.toml").is_some());
     assert_eq!(
         (report.code_host.as_str(), report.ssh_host.as_str()),
@@ -99,7 +94,7 @@ fn up_is_a_function_that_asks_through_confirm_and_returns_a_report() {
     let said = render::human(&report);
     assert!(said.contains("\nDone.\n\nYour devbox\n"), "{said}");
 
-    // The report is data: passwords are not in it, in any form.
+    // The report is data: no secret is in it, in any form.
     let json = render::json(&report);
     assert!(json.contains("\"outcome\": \"applied\"") && !json.contains("FAKE-"), "{json}");
 
@@ -110,20 +105,7 @@ fn up_is_a_function_that_asks_through_confirm_and_returns_a_report() {
 }
 
 #[test]
-fn without_a_password_and_without_a_stored_hash_up_fails_and_says_what_it_needs() {
-    let system = dokploy();
-    let before = system.files();
-    let options = UpOptions { wake_password: None, ..fresh() };
-    let error = setup::up(&system, &options, &mut Yes).unwrap_err().to_string();
-    assert!(error.starts_with("devbox up needs a password to wake the devbox with"), "{error}");
-    assert_eq!(system.files(), before, "nothing is started without what it needs");
-    // The library never asks: no terminal was touched.
-    assert!(!system.ran().iter().any(|command| command.program == "sh"
-        && command.args.iter().any(|arg| arg.contains("/dev/tty"))));
-}
-
-#[test]
-fn a_host_with_config_and_secrets_is_rebuilt_without_any_input() {
+fn a_host_with_its_config_is_rebuilt_without_any_input() {
     let system = dokploy();
     let first = UpOptions {
         cpu: Some(2),
@@ -138,8 +120,7 @@ fn a_host_with_config_and_secrets_is_rebuilt_without_any_input() {
         config.contains("[provision]\nagents = [\"claude\",\"opencode\"]\ncpu = 2\ndisk = \"60GiB\"\ndotfiles = \"git@github.com:dev/dotfiles\"\nimage = \"images:ubuntu/26.04/cloud\"\nmemory = \"4GiB\"\nuser = \"dev\"\n"),
         "{config}"
     );
-    let secrets = system.text("/etc/devbox/secrets.toml").unwrap();
-    assert!(secrets.contains("\nwake_password_hash = '$argon2id$"), "{secrets}");
+    let devrex = system.text("/etc/devbox/dev.json").unwrap();
 
     // The server is lost and restored from a backup: /etc/devbox is back, the VM and what
     // devbox remembered about it are not. Nobody is asked anything and nothing is passed.
@@ -165,7 +146,7 @@ fn a_host_with_config_and_secrets_is_rebuilt_without_any_input() {
         assert!(vm.files.contains_key("/var/lib/devbox-install/dotfiles.env"));
     });
     assert_eq!(system.text("/etc/devbox/devbox.toml").unwrap(), config);
-    assert_eq!(system.text("/etc/devbox/secrets.toml").unwrap(), secrets);
+    assert_eq!(system.text("/etc/devbox/dev.json").unwrap(), devrex);
 }
 
 /// A firewall manager that stands in for an embedder's: it records what it is asked.
@@ -303,8 +284,7 @@ fn on_a_host_that_moi_manages_devbox_says_so_once_and_asks_moi_for_the_rule() {
             _ => None,
         }
     });
-    let args =
-        ["up", "--domain", "example.com", "--wake-password-file", "/run/secrets/wake", "--yes"];
+    let args = ["up", "--domain", "example.com", "--yes"];
     let (code, out, err) = devbox(&system, &args);
     assert_eq!((code, err.as_str()), (ExitCode::SUCCESS, ""), "{out}");
     let notice =
@@ -358,22 +338,6 @@ fn what_the_cli_prints_is_what_the_renderers_return_byte_for_byte() {
     let dry = UpOptions { dry_run: true, ..UpOptions::default() };
     let plan = setup::up(&system, &dry, &mut Yes).unwrap();
     assert_eq!(devbox(&system, &["up", "--dry-run"]).1, render::up_steps(&plan));
-
-    // Passwords are changed through the same kind of function.
-    let options = PasswordOptions {
-        paths: setup::Paths::default(),
-        kind: PasswordKind::Wake,
-        new: SecretString::new("FAKE-new-password"),
-    };
-    let before = system.text("/etc/devbox/secrets.toml").unwrap();
-    let report = setup::password(&system, &options).unwrap();
-    assert_eq!(render::json(&report), "{\n  \"v\": 1,\n  \"changed\": \"wake\"\n}\n");
-    assert_ne!(system.text("/etc/devbox/secrets.toml").unwrap(), before);
-    let empty = PasswordOptions { new: SecretString::new(""), ..options };
-    assert_eq!(
-        setup::password(&system, &empty).unwrap_err().to_string(),
-        "the new password must not be empty."
-    );
 }
 
 #[test]
@@ -612,7 +576,7 @@ fn the_users_keys_are_let_in_once_and_keys_are_listed_added_and_removed() {
         ),
         "{out}"
     );
-    assert_eq!(removed.transition(), "let in, reaching devbox → taken away");
+    assert_eq!(removed.transition(), "let in → taken away");
     let (code, _, _) =
         ssh(&["keys", "add", "ssh-ed25519 AAAAlaptopFAKEFAKEFAKE", "--name", "Ada's MacBook Pro"]);
     assert_eq!(code, ExitCode::SUCCESS);
@@ -651,111 +615,7 @@ fn the_users_keys_are_let_in_once_and_keys_are_listed_added_and_removed() {
     let (_, out, _) = ssh(&["keys"]);
     assert_eq!(
         out,
-        "No key is let in to devbox.example.com yet. On the server, `devbox pair` lets a phone or a computer in, with one question for each.\n"
-    );
-}
-
-/// A key may be `iphone-rex` in the devbox's list and `rex@iPhone` in the server's. The lists
-/// show one name for a key (the devbox's), and once its line there is gone the server's line is
-/// `rex@iPhone` again, which the name asked for does not match: a removal by name from each list
-/// in turn would fail on the second. The key is found once, by its fingerprint, and
-/// taken from every list chosen whatever it is named there; each removal is a change as it
-/// happens, with an undo that lets exactly that line in again; the list shows the other name.
-#[test]
-fn a_key_named_differently_in_each_list_is_removed_from_both_with_a_change_each() {
-    let system = dokploy();
-    system.set_now(std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_790_000_000));
-    system.prints("getent", "devbox-gateway:x:997:\n");
-    setup::up(&system, &fresh(), &mut Yes).unwrap();
-    let (vm, host) = ("/etc/devbox/authorized_keys", "/etc/devbox/host_authorized_keys");
-    let put = |system: &FakeSystem| {
-        system.put(
-            vm,
-            "ssh-ed25519 AAAAphoneFAKEFAKE iphone-rex\nssh-ed25519 AAAAdeskFAKEFAKE desk\n",
-        );
-        system.put(host, "ssh-ed25519 AAAAphoneFAKEFAKE rex@iPhone\n");
-        for list in [vm, host] {
-            system.set_owner_of(list, (0, 997));
-        }
-    };
-    put(&system);
-    let ssh = |args: &[&str]| {
-        let mut all = vec!["ssh"];
-        all.extend(args);
-        devbox(&system, &all)
-    };
-    // The list says what the key is named in the server's list, where that is another name.
-    let (_, listed, _) = ssh(&["keys"]);
-    assert!(listed.contains("iphone-rex (rex@iPhone in the server's list)"), "{listed}");
-    let (_, json, _) = ssh(&["keys", "--json"]);
-    let json: serde_json::Value = serde_json::from_str(&json).unwrap();
-    assert_eq!(
-        json["keys"][0]["names"],
-        serde_json::json!({"devbox": "iphone-rex", "server": "rex@iPhone"}),
-        "{json}"
-    );
-    assert!(json["keys"][1].get("names").is_none(), "one name is no list of names: {json}");
-
-    // Without a terminal the default is both.
-    let (code, out, err) = ssh(&["keys", "remove", "iphone-rex"]);
-    assert_eq!((code, err.as_str()), (ExitCode::SUCCESS, ""), "{out}");
-    assert_eq!(system.text(vm).unwrap(), "ssh-ed25519 AAAAdeskFAKEFAKE desk\n");
-    assert_eq!(system.text(host).unwrap(), "", "the server's list still has it");
-    assert!(out.starts_with("Removed iphone-rex (ED25519 SHA256:phoneFAKEFAKE) from the devbox and this server (rex@iPhone there). Connections that came in with it are closed within two seconds.\n"), "{out}");
-    let kept =
-        devbox_core::kept::read(&system, std::path::Path::new("/var/lib/devbox/changes.jsonl"));
-    let removals: Vec<_> = kept
-        .iter()
-        .map(|kept| &kept.change)
-        .filter(|change| change.what.contains("SHA256:phoneFAKEFAKE"))
-        .collect();
-    let said: Vec<(String, Option<&str>)> =
-        removals.iter().map(|change| (change.transition(), change.undo.as_deref())).collect();
-    assert_eq!(
-        said,
-        [
-            (
-                "let in, reaching devbox → taken away".to_owned(),
-                Some("`devbox ssh keys add 'ssh-ed25519 AAAAphoneFAKEFAKE' --name 'iphone-rex'`")
-            ),
-            (
-                "let in, reaching server → taken away".to_owned(),
-                Some(
-                    "`devbox ssh keys --host add 'ssh-ed25519 AAAAphoneFAKEFAKE' --name 'rex@iPhone'`"
-                )
-            ),
-        ]
-    );
-
-    // By the name it has in the server's list, and from one list only.
-    put(&system);
-    let (code, out, _) = ssh(&["keys", "remove", "rex@iPhone", "--from", "server"]);
-    assert_eq!(code, ExitCode::SUCCESS, "{out}");
-    assert!(system.text(vm).unwrap().contains("iphone-rex"));
-    assert_eq!(system.text(host).unwrap(), "");
-
-    // Each removal is told as it happens, before the next list is touched: one that fails
-    // afterwards leaves the first a change that is kept.
-    put(&system);
-    let options = setup::ssh::SshOptions::default();
-    let mut seen = Vec::new();
-    let both = [setup::ssh::KeyList::Vm, setup::ssh::KeyList::Host];
-    setup::ssh::remove_each(&system, &options, "iphone-rex", &both, &mut |change| {
-        let key = &change.keys[0];
-        seen.push((
-            key.name.clone(),
-            key.reaches.clone(),
-            system.text(vm).unwrap().contains("AAAAphoneFAKEFAKE"),
-            system.text(host).unwrap().contains("AAAAphoneFAKEFAKE"),
-        ));
-    })
-    .unwrap();
-    assert_eq!(
-        seen,
-        [
-            ("iphone-rex".to_owned(), vec!["devbox".to_owned()], false, true),
-            ("rex@iPhone".to_owned(), vec!["server".to_owned()], false, false),
-        ]
+        "No computer is let in to devbox.example.com yet. In DevRex, Settings, Computers lets one in; or on the server, `devbox ssh keys add`.\n"
     );
 }
 

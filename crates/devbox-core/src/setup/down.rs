@@ -1,7 +1,7 @@
 //! `devbox down`: removes what `up` makes on the host, and puts nothing back. It works from
 //! `devbox.toml` and the places devbox always uses, so it needs no record of what an `up` did.
-//! What a later `up` needs to bring SSH back as it was stays: the gateway's keys, the keys let
-//! in, and the secrets. The VM stays unless the user asks for it to be deleted.
+//! What a later `up` needs to bring devbox back as it was stays: the gateway's keys, the passkeys
+//! and the computers let in. The VM stays unless the user asks for it to be deleted.
 //!
 //! Spec: ARCHITECTURE.md § Setup (What `down` removes).
 
@@ -48,10 +48,6 @@ pub struct DownReport {
     /// devbox's VM, when it is there: the one `delete_vm` deletes.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub vm: Option<String>,
-    /// The user on the host whose Rex server the host shell installed, when it is there: it
-    /// stays unless the user asks ([`super::host_shell::stop_rex`]).
-    #[serde(rename = "hostRex", skip_serializing_if = "Option::is_none")]
-    pub host_rex: Option<String>,
 }
 
 /// One pass over what `up` makes: looked at, and removed unless this is a dry run.
@@ -169,7 +165,7 @@ pub fn down(system: &dyn System, options: &DownOptions) -> Result<DownReport, Se
         }
     }
 
-    let host_rex = host_shell(&mut pass, paths, settings)?;
+    earlier(&mut pass, paths)?;
 
     // Before the config goes, which is what says that the VM is devbox's.
     if let Some((name, instance)) = ours {
@@ -178,7 +174,8 @@ pub fn down(system: &dyn System, options: &DownOptions) -> Result<DownReport, Se
     for (path, what) in [
         (paths.config(), ""),
         (paths.gateway_config(), ""),
-        (paths.pair(), ": a pairing link that was open"),
+        (paths.devrex(), ""),
+        (paths.passkey(), ": the last link that made a passkey"),
         (paths.ssh_host_file(), ""),
         (paths.ssh_unban(), ": the SSH bans lifted by hand"),
         (paths.resize(), ": the size asked for at the devbox's next sleep"),
@@ -196,11 +193,9 @@ pub fn down(system: &dyn System, options: &DownOptions) -> Result<DownReport, Se
     if !pass.done.is_empty() {
         pass.keep(
             &paths.state.join("gateway"),
-            "the gateway's SSH keys, which your computers pin, and its wake history",
+            "the gateway's SSH keys, which your computers pin, your passkeys, and what DevRex keeps",
         );
         pass.keep(&paths.authorized_keys(), "the keys that are let in over SSH");
-        pass.keep(&paths.secrets(), "the wake password's hash");
-        pass.keep(&paths.ntfy(), "where pushes to your phone go");
         pass.keep(&paths.github_token(), "the GitHub token you gave");
         pass.keep(
             &crate::kept::file(paths),
@@ -214,53 +209,26 @@ pub fn down(system: &dyn System, options: &DownOptions) -> Result<DownReport, Se
         vm: ours.filter(|_| !pass.done.is_empty()).map(|(name, _)| (*name).to_owned()),
         kept: if pass.done.is_empty() { Vec::new() } else { pass.kept },
         done: pass.done,
-        host_rex,
     })
 }
 
-/// The host shell: devbox's block out of the user's `authorized_keys` and the gateway's key
-/// for the host's sshd deleted. Rex's server for the user stays; its user is returned, for the
-/// question whether to stop it too.
-fn host_shell(
-    pass: &mut Pass,
-    paths: &Paths,
-    settings: &Value,
-) -> Result<Option<String>, SetupError> {
-    use super::host_shell::{account, has_block, rex_installed, unauthorize};
-    let account =
-        settings["host_shell"]["user"].as_str().and_then(|user| account(pass.system, user));
-    let mut rex = None;
-    if let Some(account) = &account {
-        if has_block(pass.system, account) {
-            if pass.real {
-                unauthorize(pass.system, &account.name)?;
-            }
-            pass.did(
-                "took",
-                "take",
-                &format!(
-                    "the gateway's key out of {}: devbox's block, nothing else",
-                    account.authorized_keys().display()
-                ),
-            );
+/// What devbox 1 left here, when no `up` has taken it away yet.
+fn earlier(pass: &mut Pass, paths: &Paths) -> Result<(), SetupError> {
+    use super::earlier::{block_of, files, unblock};
+    for file in files(paths) {
+        pass.remove(&file, ": devbox 1's")?;
+    }
+    if let Some(file) = block_of(pass.system) {
+        if pass.real {
+            unblock(pass.system, &file)?;
         }
-        if rex_installed(pass.system, account) {
-            pass.kept.push(format!(
-                "Rex's server for {} on this server, with their sessions",
-                account.name
-            ));
-            rex = Some(account.name.clone());
-        }
+        pass.did(
+            "took",
+            "take",
+            &format!("the gateway's key out of {}: devbox's block, nothing else", file.display()),
+        );
     }
-    let key = paths.host_shell_key();
-    pass.remove(&key, ": the gateway's key for this server's sshd")?;
-    if pass.real {
-        let _ = pass.system.remove_file(&key.with_extension("pub"));
-    }
-    if account.is_some() {
-        pass.keep(&paths.host_authorized_keys(), "the keys that may reach the server's own shell");
-    }
-    Ok(rex)
+    Ok(())
 }
 
 /// The gateway and the daily update: stopped, and their units gone.

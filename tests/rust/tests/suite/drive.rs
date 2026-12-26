@@ -30,8 +30,7 @@ type Says = Arc<Mutex<(u64, f64)>>;
 /// A devbox whose pool is a file on `/dev/nvme0n1p2`.
 fn server(worn: u64, tera: f64) -> (FakeSystem, Says) {
     let system = dokploy();
-    let up =
-        ["up", "--domain", "example.com", "--wake-password-file", "/run/secrets/wake", "--yes"];
+    let up = ["up", "--domain", "example.com", "--yes"];
     assert_eq!(devbox(&system, &up).0, ExitCode::SUCCESS);
     system.incus(|incus| {
         incus.pool_source = Some("/var/lib/incus/disks/default.img".to_owned());

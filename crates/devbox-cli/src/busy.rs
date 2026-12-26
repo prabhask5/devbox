@@ -1078,18 +1078,19 @@ impl Machine<'_> {
         zone.near(now - i64::try_from(ago).unwrap_or(0), now)
     }
 
-    /// One push when an agent that said it works is taken as waiting: its `Stop` was lost, or it
+    /// One notice to the phone when an agent that said it works is taken as waiting: its `Stop` was lost, or it
     /// hangs, and the VM may now sleep under it.
     fn lost_stop(&self, name: &str, program: &Program) {
-        let Ok(settings) = crate::ntfy_settings(self.system) else { return };
-        let message = devbox_core::ntfy::Message::new(
-            format!("devbox: {name} looks stuck"),
-            format!(
+        crate::phone::tell(
+            self.system,
+            &self.options.state_dir,
+            (&format!("{name} in {}", program.dir), 0),
+            &format!("{name} looks stuck"),
+            &format!(
                 "{name} in {} said it was working, but nothing of it has moved for an hour, so it no longer keeps the devbox awake. If it is still at work, look at its terminal.",
                 program.dir
             ),
         );
-        let _ = devbox_core::ntfy::publish(self.system, &settings, &message);
     }
 
     /// The bytes a process has read, from `/proc/<pid>/io` (`rchar`): its model's stream, its

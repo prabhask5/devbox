@@ -12,8 +12,7 @@ use devbox_core::setup::Paths;
 use devbox_tests::hosts::{Agent, HUB_KEY, OTHER_HUB_KEY, agent, dokploy, printed};
 use serde_json::{Value, json};
 
-const FRESH: [&str; 6] =
-    ["up", "--domain", "example.com", "--wake-password-file", "/run/secrets/wake", "--yes"];
+const FRESH: [&str; 4] = ["up", "--domain", "example.com", "--yes"];
 const TOML: &str = "/etc/devbox/devbox.toml";
 const RECORD: &str = "/var/lib/devbox/provisioned.json";
 const HAND_MADE: &str = "beszel-agent.service beszel-agent 812";

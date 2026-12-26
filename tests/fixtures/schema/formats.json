@@ -166,17 +166,6 @@
       "https://github.com/you/devbox"
     ]
   },
-  "devbox-phc": {
-    "valid": [
-      "$argon2id$v=19$m=65536,t=3,p=1$RkFLRXNhbHRGQUtFc2FsdA$RkFLRWhhc2g"
-    ],
-    "invalid": [
-      "",
-      "FAKE-password",
-      "$argon2i$v=19$m=65536,t=3,p=1$RkFLRXNhbHRGQUtFc2FsdA$RkFLRWhhc2g",
-      "$2b$12$FAKEbcrypt"
-    ]
-  },
   "devbox-nonempty": {
     "valid": [
       "x",
@@ -184,20 +173,6 @@
     ],
     "invalid": [
       ""
-    ]
-  },
-  "devbox-topic": {
-    "valid": [
-      "devbox-Ab3dEf9hIjKlMnOpQrStUv",
-      "alerts",
-      "a_b-C"
-    ],
-    "invalid": [
-      "",
-      "devbox topic",
-      "a/b",
-      "ä",
-      "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
     ]
   },
   "devbox-duration-or-zero": {

@@ -114,17 +114,6 @@ pub(crate) const RELPATH: Format =
     Format { valid: relpath, message: "expected a path inside the repository, like dir/file" };
 pub(crate) const URL: Format =
     Format { valid: url, message: "expected an http:// or https:// URL" };
-pub(crate) const PHC: Format = Format {
-    valid: |s| s.starts_with("$argon2id$"),
-    message: "expected an argon2id hash; set it with `devbox password`",
-};
-pub(crate) const TOPIC: Format = Format {
-    valid: |s| {
-        (1..=64).contains(&s.len())
-            && s.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'-' || c == b'_')
-    },
-    message: "expected an ntfy topic of letters, digits, dashes and underscores",
-};
 pub(crate) const NONEMPTY: Format =
     Format { valid: |s| !s.is_empty(), message: "must not be empty" };
 pub(crate) const KIT_SOURCE: Format = Format {
@@ -144,7 +133,7 @@ pub(crate) const BRANCH: Format = Format {
 };
 
 /// Every format by the name the shared fixture `tests/fixtures/schema/formats.json` gives it.
-pub(crate) const FORMATS: [(&str, &Format); 13] = [
+pub(crate) const FORMATS: [(&str, &Format); 11] = [
     ("hostname", &HOSTNAME),
     ("ipv4", &IPV4),
     ("devbox-duration", &DURATION),
@@ -155,9 +144,7 @@ pub(crate) const FORMATS: [(&str, &Format); 13] = [
     ("devbox-abspath", &ABSPATH),
     ("devbox-relpath", &RELPATH),
     ("devbox-url", &URL),
-    ("devbox-phc", &PHC),
     ("devbox-nonempty", &NONEMPTY),
-    ("devbox-topic", &TOPIC),
 ];
 
 impl Format {
@@ -329,7 +316,7 @@ fn name(s: &str) -> bool {
     }
 }
 
-fn hostname(s: &str) -> bool {
+pub(crate) fn hostname(s: &str) -> bool {
     !s.is_empty() && s.len() <= 253 && s.split('.').all(name)
 }
 

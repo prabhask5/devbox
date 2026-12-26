@@ -17,7 +17,7 @@ fn formats() {
     let fixture: BTreeMap<String, Cases> =
         serde_json::from_str(&devbox_tests::read("tests/fixtures/schema/formats.json")).unwrap();
     let names = config::format_names();
-    assert!(names.len() > 10, "formats: {names:?}");
+    assert!(names.len() >= 10, "formats: {names:?}");
     for name in names {
         let cases =
             fixture.get(name).unwrap_or_else(|| panic!("{name} has no cases in formats.json"));

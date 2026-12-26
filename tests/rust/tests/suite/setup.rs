@@ -46,12 +46,12 @@ fn plan(system: &FakeSystem, name: &str, args: &[&str]) -> String {
     out
 }
 
-const FRESH: [&str; 4] = ["--domain", "example.com", "--wake-password-file", "/run/secrets/wake"];
+const FRESH: [&str; 2] = ["--domain", "example.com"];
 
 #[test]
 fn the_plan_for_a_fresh_host_with_dokploy() {
     let out = plan(&dokploy(), "plan-fresh.txt", &["--domain", "example.com"]);
-    assert!(out.contains(" 4. Incus instance\n    + create devbox: images:ubuntu/26.04/cloud, 3 CPU, 5GiB memory, 60GiB disk, 10.77.0.10 on incusbr0"), "{out}");
+    assert!(out.contains(" 3. Incus instance\n    + create devbox: images:ubuntu/26.04/cloud, 3 CPU, 5GiB memory, 60GiB disk, 10.77.0.10 on incusbr0"), "{out}");
 }
 
 #[test]
@@ -81,7 +81,7 @@ fn plans_for_other_ways_to_route_and_to_firewall() {
     );
     assert!(
         out.contains(
-            "+ write /etc/traefik/dynamic/devbox.yml: code.example.com → http://172.20.0.1:8080"
+            "+ write /etc/traefik/dynamic/devbox.yml: dev.example.com and code.example.com → http://172.20.0.1:8080"
         ),
         "{out}"
     );
@@ -89,7 +89,7 @@ fn plans_for_other_ways_to_route_and_to_firewall() {
     let out =
         plan(&host(), "plan-routing-none.txt", &["--domain", "example.com", "--routing", "none"]);
     assert!(
-        out.contains("left to you: route https://code.example.com to http://127.0.0.1:8080"),
+        out.contains("left to you: route https://dev.example.com and https://code.example.com to http://127.0.0.1:8080"),
         "{out}"
     );
 
@@ -163,7 +163,7 @@ fn what_is_missing_or_in_the_way_is_said_with_what_to_do() {
     );
     assert_eq!(
         ask(&routed, &["up", "--domain", "example.com", "--dry-run"]),
-        "/etc/dokploy/traefik/dynamic/devbox.yml is there, and devbox did not write it. Move it away (a router in it for code.example.com must go, or Traefik has two), or have devbox write its routes elsewhere with `devbox up --traefik-file /etc/dokploy/traefik/dynamic/devbox-gateway.yml`. Nothing was changed.\n"
+        "/etc/dokploy/traefik/dynamic/devbox.yml is there, and devbox did not write it. Move it away (a router in it for dev.example.com or code.example.com must go, or Traefik has two), or have devbox write its routes elsewhere with `devbox up --traefik-file /etc/dokploy/traefik/dynamic/devbox-gateway.yml`. Nothing was changed.\n"
     );
     // A port of the gateway's that something else has is said with the flag that moves it.
     let taken = dokploy();
@@ -195,31 +195,6 @@ fn what_is_missing_or_in_the_way_is_said_with_what_to_do() {
     assert_eq!(
         ask(&full, &["up", "--domain", "example.com", "--dry-run"]),
         "the storage pool default has 3 GiB free, and saving the devbox's memory on sleep needs 6GiB. Free some space or grow the pool, then run devbox up again.\n"
-    );
-    // Without a terminal and without files there are no passwords, and nothing is started.
-    let (code, _, err) = devbox(&dokploy(), &["up", "--domain", "example.com", "--yes"]);
-    assert_eq!(
-        (code, err.as_str()),
-        (
-            ExitCode::from(2),
-            "devbox up needs a password to wake the devbox with: this server has none stored. Run `devbox up` without --yes on a terminal and it asks for one; or put one in a file only root can read and pass that file with --wake-password-file.\n"
-        )
-    );
-    let empty = dokploy();
-    empty.put("/run/secrets/wake", "\n");
-    assert_eq!(
-        ask(
-            &empty,
-            &[
-                "up",
-                "--domain",
-                "example.com",
-                "--wake-password-file",
-                "/run/secrets/wake",
-                "--yes"
-            ]
-        ),
-        "devbox up: /run/secrets/wake is empty\n"
     );
 }
 
@@ -303,7 +278,7 @@ fn a_change_to_one_setting_has_its_own_undo_and_never_down() {
         &["--ssh-port", "2200"],
         &["--cleanup", "off"],
         &["--metrics-key", devbox_tests::hosts::HUB_KEY],
-        &["--ntfy-url", "https://ntfy.example.com", "--ntfy-topic", "FAKEtopic"],
+        &["--dev-host", "agents.example.com"],
         &["--no-agents", "codex"],
     ] {
         let system = dokploy();
@@ -541,7 +516,7 @@ fn a_fresh_host_is_set_up_and_a_second_run_changes_nothing() {
     args.push("--yes");
     let (code, out, err) = devbox(&system, &args);
     assert_eq!((code, err.as_str()), (ExitCode::SUCCESS, ""), "{out}");
-    assert!(out.contains("\nDone.\n\nYour devbox\n\n  Editor   https://code.example.com\n  SSH      devbox.example.com\n  Repositories    not cloned or synced: there is no GitHub token. `devbox up` on a terminal asks for one\n\n  A phone or a computer   `devbox pair`   a QR code for the phone's camera, or one block to paste: its key goes in by itself\n\n  In the Rex app, add a host for each line: paste it as the Server Address. A host Rex has already needs nothing.\n    The devbox          ssh://dev@devbox.example.com:22\n\nsent a test push to https://ntfy.sh\n\nPushes to your phone go through ntfy. In the ntfy app, subscribe to:\n\n  https://ntfy.sh/devbox-"), "{out}");
+    assert!(out.contains("\nDone.\n\nYour devbox\n\n  DevRex   https://dev.example.com\n  Editor   https://code.example.com\n  SSH      devbox.example.com\n  Repositories    not cloned or synced: there is no GitHub token. `devbox up` on a terminal asks for one\n\n  A computer   in DevRex, Settings, Computers: one block to paste, and `ssh devbox` works there\n"), "{out}");
 
     // The instance, exactly as asked of Incus.
     let created = system.incus(|incus| incus.instances["devbox"].created_from.clone());
@@ -580,26 +555,16 @@ fn a_fresh_host_is_set_up_and_a_second_run_changes_nothing() {
 
     // The host's files, with their modes.
     let files = system.files();
-    let (mode, secrets) = &files["/etc/devbox/secrets.toml"];
-    assert_eq!(*mode, 0o600);
-    let parsed = devbox_core::config::host_secrets("secrets.toml", secrets).unwrap().value;
-    assert!(
-        devbox_core::password::verify(parsed.wake_password_hash.expose(), "FAKE-wake-password")
-            .unwrap()
+    // The gateway's own, which reads only files of its own.
+    assert_eq!(system.owner("/var/lib/devbox/gateway/ssh/upstream_ed25519_key"), Some((998, 997)));
+    // Where DevRex is, in a file of its own that the gateway reads (Go).
+    let (mode, devrex) = &files["/etc/devbox/dev.json"];
+    assert_eq!(*mode, 0o644);
+    assert_eq!(
+        devrex,
+        "{\"v\":1,\"host\":\"dev.example.com\",\"code\":\"code.example.com\",\"party\":\"example.com\"}\n"
     );
-    assert_eq!(parsed.cookie_secret.expose().len(), 64);
-    // The gateway's, which reads only files of its own; and so are its keys and the ntfy settings.
-    for path in [
-        "/etc/devbox/secrets.toml",
-        "/etc/devbox/ntfy.toml",
-        "/var/lib/devbox/gateway/ssh/upstream_ed25519_key",
-    ] {
-        assert_eq!(system.owner(path), Some((998, 997)), "{path}");
-    }
-    let (mode, ntfy) = &files["/etc/devbox/ntfy.toml"];
-    assert_eq!(*mode, 0o600);
-    let topic = devbox_core::config::ntfy("ntfy.toml", ntfy).unwrap().value.topic;
-    assert!(topic.expose().starts_with("devbox-") && topic.expose().len() == 29, "{ntfy}");
+    assert!(!files.contains_key("/etc/devbox/secrets.toml"));
     // The gateway runs, and updates daily, as units of the host.
     for unit in ["devbox-gateway.service", "devbox-update.service", "devbox-update.timer"] {
         assert_eq!(files[&format!("/etc/systemd/system/{unit}")].0, 0o644, "{unit}");
@@ -635,7 +600,6 @@ fn a_fresh_host_is_set_up_and_a_second_run_changes_nothing() {
         let vm = &incus.instances["devbox"];
         let pushed: Vec<(&str, u32)> = vm.files.iter().map(|(path, file)| (path.as_str(), file.mode)).collect();
         assert_eq!(pushed, [
-            ("/home/dev/.config/devbox/ntfy.toml", 0o600),
             ("/var/lib/devbox-install/agents.sh", 0o644),
             ("/var/lib/devbox-install/bin/devbox", 0o755),
             // Which release that file is, and its checksum: the installer takes it only with this.
@@ -647,9 +611,7 @@ fn a_fresh_host_is_set_up_and_a_second_run_changes_nothing() {
             ("/var/lib/devbox-install/mac/bridge", 0o644),
             ("/var/lib/devbox-install/mac/mac", 0o644),
             ("/var/lib/devbox-install/packages.txt", 0o644),
-            ("/var/lib/devbox-install/rex/devbox.lua", 0o644),
             ("/var/lib/devbox-install/root/devbox-root", 0o644),
-            ("/var/lib/devbox-install/units/devbox-alerts.service", 0o644),
             ("/var/lib/devbox-install/units/devbox-clean.service", 0o644),
             ("/var/lib/devbox-install/units/devbox-clean.timer", 0o644),
             ("/var/lib/devbox-install/units/devbox-context.service", 0o644),
@@ -699,8 +661,6 @@ fn a_fresh_host_is_set_up_and_a_second_run_changes_nothing() {
         left,
         [
             "/etc/devbox/authorized_keys",
-            "/etc/devbox/ntfy.toml",
-            "/etc/devbox/secrets.toml",
             "/etc/dokploy/traefik/dynamic/dokploy.yml",
             "/etc/dokploy/traefik/traefik.yml",
             "/var/lib/devbox/changes.jsonl",
@@ -717,7 +677,7 @@ fn a_fresh_host_is_set_up_and_a_second_run_changes_nothing() {
     );
 
     // Up again: the VM is devbox's still and is used as it is; the computers' keys, the
-    // gateway's host key and the wake password are what they were.
+    // gateway's host key are what they were.
     let created = |system: &FakeSystem| {
         system.incus(|incus| {
             incus.requests.iter().filter(|request| *request == "POST /1.0/instances").count()
@@ -729,8 +689,7 @@ fn a_fresh_host_is_set_up_and_a_second_run_changes_nothing() {
     assert_eq!(created(&system), 1);
     for (path, was) in &before.0 {
         let kept = path.starts_with("/var/lib/devbox/gateway/ssh/")
-            || ["/etc/devbox/authorized_keys", "/etc/devbox/secrets.toml", "/etc/devbox/ntfy.toml"]
-                .contains(&path.as_str());
+            || path == "/etc/devbox/authorized_keys";
         if kept {
             assert_eq!(system.files().get(path), Some(was), "{path}");
         }
@@ -937,7 +896,10 @@ fn an_instance_devbox_did_not_make_is_set_aside_only_when_the_user_says_so() {
             "{more:?}"
         );
         untouched(&system);
-        assert_eq!(asked(&system, "Set devbox aside?"), usize::from(more.is_empty()));
+        assert_eq!(
+            asked(&system, "Set devbox aside?"),
+            usize::from(more.is_empty() && answers.is_some())
+        );
     }
 
     // Another name: devbox's own is created beside it, and it is as it was.
@@ -956,7 +918,7 @@ fn an_instance_devbox_did_not_make_is_set_aside_only_when_the_user_says_so() {
     terminal(&system, &[("Set devbox aside?", "y"), ("Apply?", "y")]);
     let (code, out, err) = devbox(&system, &args);
     assert_eq!((code, err.as_str()), (ExitCode::SUCCESS, ""), "{out}");
-    assert!(out.contains(" 4. Incus instance\n    - set aside devbox, which devbox did not make: shut down and renamed devbox-old, and its fixed address 10.77.0.10 given up. Nothing in it is deleted\n    + create devbox: images:ubuntu/26.04/cloud, 3 CPU, 5GiB memory, 60GiB disk, 10.77.0.10 on incusbr0"), "{out}");
+    assert!(out.contains(" 3. Incus instance\n    - set aside devbox, which devbox did not make: shut down and renamed devbox-old, and its fixed address 10.77.0.10 given up. Nothing in it is deleted\n    + create devbox: images:ubuntu/26.04/cloud, 3 CPU, 5GiB memory, 60GiB disk, 10.77.0.10 on incusbr0"), "{out}");
     let (config, devices) = instance(&system, "devbox-old");
     let (was, mut had) = instance(&stranger(), "devbox");
     had["eth0"].as_object_mut().unwrap().remove("ipv4.address");
@@ -1116,7 +1078,7 @@ fn a_step_that_fails_says_why_and_the_next_run_goes_on() {
     // What was done before the step that failed is said, summed up and kept all the same.
     assert!(
         out.contains(
-            " 2. Gateway user and keys\n 3. Secrets\n 4. Incus instance\n 5. Provision the devbox\n\nWhat changed in this run ("
+            " 2. Gateway user and keys\n 3. Incus instance\n 4. Provision the devbox\n\nWhat changed in this run ("
         ),
         "{out}"
     );
@@ -1127,10 +1089,9 @@ fn a_step_that_fails_says_why_and_the_next_run_goes_on() {
     );
     // What was done stays done, and the VM that was created is devbox's: the next run, with
     // nothing said about it, starts where this one stopped.
-    assert!(system.files().contains_key("/etc/devbox/secrets.toml"));
     assert!(!system.files().contains_key("/etc/devbox/devbox.toml"));
     let (_, plan, err) = devbox(&system, &["up", "--domain", "example.com", "--dry-run"]);
-    assert!(plan.contains(" 2. Gateway user and keys\n    up to date: the user devbox-gateway\n 3. Secrets\n    up to date: /etc/devbox/secrets.toml\n 4. Incus instance\n    up to date: devbox (running, 5GiB memory, 10.77.0.10)\n 5. Provision the devbox\n    + install as dev in devbox"), "{plan}{err}");
+    assert!(plan.contains(" 2. Gateway user and keys\n    up to date: the user devbox-gateway\n 3. Incus instance\n    up to date: devbox (running, 5GiB memory, 10.77.0.10)\n 4. Provision the devbox\n    + install as dev in devbox"), "{plan}{err}");
 
     // The public path that does not answer is the last thing that can go wrong.
     let unreachable = dokploy();
@@ -1138,16 +1099,16 @@ fn a_step_that_fails_says_why_and_the_next_run_goes_on() {
         command
             .args
             .last()
-            .is_some_and(|url| url == "https://code.example.com/__devbox/health")
+            .is_some_and(|url| url == "https://dev.example.com/api/v1/health")
             .then(|| Output {
                 code: Some(6),
-                stderr: b"curl: (6) Could not resolve host: code.example.com\n".to_vec(),
+                stderr: b"curl: (6) Could not resolve host: dev.example.com\n".to_vec(),
                 ..Output::default()
             })
     });
     let (code, _, err) = devbox(&unreachable, &args);
     assert_eq!(code, ExitCode::from(2));
-    assert!(err.starts_with("\ndevbox up stopped: https://code.example.com/__devbox/health does not answer (curl: (6) Could not resolve host: code.example.com).\nEverything is set up, but the public path"), "{err}");
+    assert!(err.starts_with("\ndevbox up stopped: https://dev.example.com/api/v1/health does not answer (curl: (6) Could not resolve host: dev.example.com).\nEverything is set up, but the public path"), "{err}");
 }
 
 #[test]
@@ -1204,14 +1165,14 @@ fn dotfiles_are_cloned_read_and_applied() {
         assert_eq!(text("/var/lib/devbox-install/github-token"), "FAKE-github-token");
         // Without a devbox.toml in the checkout, the defaults are applied.
         assert_eq!(text("/var/lib/devbox-install/dotfiles.env"), "PACKAGES=''\nINSTALL=''\nBASHRC=''\nGITCONFIG=''\nSETTINGS=''\nKEYBINDINGS=''\nEXTENSIONS=''\nINSTRUCTIONS=''\nSKILLS=''\nCONTEXT_DIR='context'\nREX_ACTIONS=''\n");
-        // As the user: the clone, and the directory for the ntfy settings.
+        // As the user: the clone.
         let as_user: Vec<&str> = vm.executed.iter().filter(|(_, user)| *user == Some(1000)).map(|(command, _)| command[2].as_str()).collect();
-        assert_eq!(as_user, ["if [ -d dotfiles/.git ]; then \"$HOME/.local/bin/devbox\" dotfiles pull >&2 || echo devbox-dotfiles-not-updated; else git clone --quiet 'git@github.com:dev/dotfiles' dotfiles; fi", "mkdir -p \"$HOME/.config/devbox\""]);
+        assert_eq!(as_user, ["if [ -d dotfiles/.git ]; then \"$HOME/.local/bin/devbox\" dotfiles pull >&2 || echo devbox-dotfiles-not-updated; else git clone --quiet 'git@github.com:dev/dotfiles' dotfiles; fi"]);
         let applied = vm.executed.iter().position(|(command, _)| command == &["bash", "/var/lib/devbox-install/dotfiles.sh"]);
         let cloned = vm.executed.iter().position(|(_, user)| *user == Some(1000));
         assert!(applied > cloned, "{:?}", vm.executed);
     });
-    for secret in ["FAKE-github-token", "FAKE-wake-password"] {
+    for secret in ["FAKE-github-token"] {
         for command in system.ran() {
             assert!(
                 !command.args.iter().any(|arg| arg.contains(secret)),
@@ -1343,7 +1304,7 @@ fn status_on_a_host_that_is_set_up() {
         vm.stateful = true;
     });
     system.program("curl", |command| {
-        command.args.last().is_some_and(|url| url.ends_with("/__devbox/health")).then(|| Output {
+        command.args.last().is_some_and(|url| url.ends_with("/health")).then(|| Output {
             code: Some(0),
             stdout: br#"{"v":1,"status":"problem","problems":["the last wake failed: incus: Failed to start device \"eth0\""],"vm":"stopped","phase":"idle","checkedAt":1}"#.to_vec(),
             ..Output::default()
@@ -1541,7 +1502,6 @@ fn doctor_checks_every_part_and_says_how_to_fix_what_fails() {
             ..Output::default()
         })
     });
-    system.set_mode_of("/etc/devbox/secrets.toml", 0o644);
     let (code, out, _) = devbox(&system, &["doctor"]);
     assert_eq!(code, ExitCode::from(1));
     golden("doctor-problems.txt", &out);
@@ -1559,7 +1519,6 @@ fn doctor_checks_every_part_and_says_how_to_fix_what_fails() {
     assert_eq!(
         failed,
         [
-            "secrets",
             "autostart",
             "dns-ssh",
             "dns-public",
@@ -1759,72 +1718,13 @@ fn an_agent_gone_from_the_vm_is_put_back_by_doctor_fix() {
     assert!(!out.contains("still fails"), "{out}");
 }
 
-#[test]
-fn the_wake_password_is_rotated_and_everybody_is_signed_out() {
-    let system = set_up();
-    system.put("/run/secrets/new", "FAKE-new-password\n");
-    let secrets = |system: &FakeSystem| {
-        devbox_core::config::host_secrets(
-            "secrets.toml",
-            &system.text("/etc/devbox/secrets.toml").unwrap(),
-        )
-        .unwrap()
-        .value
-    };
-    let before = secrets(&system);
-    let (code, out, err) =
-        devbox(&system, &["password", "wake", "--password-file", "/run/secrets/new"]);
-    assert_eq!((code, err.as_str()), (ExitCode::SUCCESS, ""));
-    assert_eq!(
-        out,
-        "The password that wakes the devbox is changed. Every device that was signed in has to sign in again.\n\n\
-         What changed in this run (1 change):\n  This server\n    \
-         - the wake password's hash in /etc/devbox/secrets.toml: the old password\n      \
-         (not shown) → the new password (not shown); because you set a new one\n      \
-         with `devbox password wake`; undo: `devbox password wake` sets\n      \
-         another; the old one is not kept\n\
-         Every change is kept: `devbox log` shows them again, with what made each.\n"
-    );
-    let after = secrets(&system);
-    assert!(
-        devbox_core::password::verify(after.wake_password_hash.expose(), "FAKE-new-password")
-            .unwrap()
-    );
-    assert!(
-        !devbox_core::password::verify(after.wake_password_hash.expose(), "FAKE-wake-password")
-            .unwrap()
-    );
-    assert_ne!(
-        after.cookie_secret.expose(),
-        before.cookie_secret.expose(),
-        "old cookies must stop working"
-    );
-    assert_eq!(system.files()["/etc/devbox/secrets.toml"].0, 0o600);
-    // There is no other password.
-    assert_eq!(devbox(&system, &["password", "app"]).0, ExitCode::from(2));
-    assert_eq!(
-        devbox(&dokploy(), &["password", "wake", "--password-file", "/run/secrets/wake"]).2,
-        "devbox password: /etc/devbox/secrets.toml is missing: run `devbox up` first.\n"
-    );
-}
-
 /// What `devbox doctor` sees of the way in from the internet: whether the SSH host's record is
 /// this server's public address, and whether port 22 there is the gateway.
 #[test]
 fn doctor_checks_the_way_in_from_the_internet() {
     let outside = |dns: &'static str, keyscan: Option<&'static str>| {
         let system = dokploy();
-        let (code, out, _) = devbox(
-            &system,
-            &[
-                "up",
-                "--domain",
-                "example.com",
-                "--wake-password-file",
-                "/run/secrets/wake",
-                "--yes",
-            ],
-        );
+        let (code, out, _) = devbox(&system, &["up", "--domain", "example.com", "--yes"]);
         assert_eq!(code, ExitCode::SUCCESS, "{out}");
         system.program("getent", move |command| {
             (command.args.last().map(String::as_str) == Some("devbox.example.com"))
@@ -1881,7 +1781,7 @@ fn doctor_checks_the_way_in_from_the_internet() {
 /// The gateway answers health with `problems`, as JSON.
 fn health_says(system: &FakeSystem, problems: &'static [&'static str]) {
     system.program("curl", move |command| {
-        command.args.last().is_some_and(|url| url.ends_with("/__devbox/health")).then(|| {
+        command.args.last().is_some_and(|url| url.ends_with("/api/v1/health")).then(|| {
             let body = serde_json::json!({"v": 1, "status": "problem", "problems": problems, "vm": "stopped", "phase": "idle", "checkedAt": 1});
             Output { code: Some(0), stdout: body.to_string().into_bytes(), ..Output::default() }
         })
@@ -2156,7 +2056,7 @@ fn terminal(system: &FakeSystem, answers: &'static [(&'static str, &'static str)
 /// so.
 #[test]
 fn without_a_github_token_up_asks_for_one() {
-    let args = ["up", "--domain", "example.com", "--wake-password-file", "/run/secrets/wake"];
+    let args = ["up", "--domain", "example.com"];
     let system = dokploy();
     terminal(&system, &[("GitHub token", "FAKEgithubTOKEN\n"), ("Apply?", "y")]);
     let (code, out, err) = devbox(&system, &args);
@@ -2200,7 +2100,7 @@ fn without_a_github_token_up_asks_for_one() {
 /// stored and given to the VM. GitHub saying nothing about it is not a reason to ask.
 #[test]
 fn a_github_token_that_is_not_enough_is_asked_for_again() {
-    let args = ["up", "--domain", "example.com", "--wake-password-file", "/run/secrets/wake"];
+    let args = ["up", "--domain", "example.com"];
     let run = |answer: &'static str| {
         let system = dokploy();
         system.put("/etc/devbox/github-token", "FAKEoldTOKEN\n");
@@ -2399,7 +2299,10 @@ fn under_an_embedder_status_and_doctor_say_the_route_is_its_own() {
     let ran_before = system.ran().len();
     let (code, out, err) = devbox(&system, &["up", "--yes", "--keep-asleep"]);
     assert_eq!(code, ExitCode::SUCCESS, "{out}{err}");
-    assert!(out.contains("moi's route: https://code.example.com to "), "{out}");
+    assert!(
+        out.contains("moi's routes: https://dev.example.com and https://code.example.com to "),
+        "{out}"
+    );
     assert!(out.contains("routing by moi"), "{out}");
     assert!(
         out.contains("moi's: the DNS record of devbox.example.com, which `moi devbox up` sets and moi keeps current"),
@@ -2592,25 +2495,6 @@ fn up_reads_the_vms_zone_and_never_wakes_it_for_one_it_has() {
     }
 }
 
-/// `ntfy test` sends, and says only that: the topic, the secret on a public
-/// server, is `ntfy`'s to show.
-#[test]
-fn ntfy_test_only_sends_and_says_so() {
-    let system = dokploy();
-    let mut args = vec!["up"];
-    args.extend(FRESH);
-    args.push("--yes");
-    let (code, out, _) = devbox(&system, &args);
-    assert_eq!(code, ExitCode::SUCCESS, "{out}");
-    let (code, out, err) = devbox(&system, &["ntfy", "test"]);
-    assert_eq!((code, err.as_str()), (ExitCode::SUCCESS, ""), "{out}");
-    assert_eq!(
-        out,
-        "Sent a test push to https://ntfy.sh: your phone shows it in a moment. `devbox ntfy` shows the topic it subscribes to.\n"
-    );
-    assert!(!out.contains("devbox-"), "the topic: {out}");
-}
-
 /// A `devbox up` that is killed halfway (here at its last step, the check
 /// through the public path) keeps in `devbox log` every change it made before: each is written
 /// down as it happens, not at the end of the run.
@@ -2618,7 +2502,10 @@ fn ntfy_test_only_sends_and_says_so() {
 fn an_up_killed_halfway_keeps_what_it_changed_in_devbox_log() {
     let system = dokploy();
     system.program("curl", |c: &devbox_core::system::Command| {
-        assert!(!c.args.iter().any(|a| a.ends_with("/__devbox/health")), "killed here");
+        assert!(
+            !c.args.iter().any(|a| a == "https://dev.example.com/api/v1/health"),
+            "killed here"
+        );
         None
     });
     let mut args = vec!["up"];

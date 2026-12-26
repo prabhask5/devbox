@@ -23,8 +23,7 @@ fn devbox(system: &FakeSystem, args: &[&str]) -> (ExitCode, String, String) {
 /// it available) and a pool of `pool` GiB with 20 GiB in it, 18 of them the devbox's.
 fn server(pool: u64) -> FakeSystem {
     let system = dokploy();
-    let up =
-        ["up", "--domain", "example.com", "--wake-password-file", "/run/secrets/wake", "--yes"];
+    let up = ["up", "--domain", "example.com", "--yes"];
     let (code, out, err) = devbox(&system, &up);
     assert_eq!(code, ExitCode::SUCCESS, "{out}{err}");
     system.put("/sys/devices/system/cpu/online", "0-5\n");
@@ -337,16 +336,7 @@ fn auto_is_the_disk_with_which_the_servers_is_85_percent_full() {
     let system = dokploy();
     system.incus(|incus| incus.pool_bytes = (30 * GIB, 29 * GIB));
     in_a_file(&system, 500, 460);
-    let up = [
-        "up",
-        "--domain",
-        "example.com",
-        "--wake-password-file",
-        "/run/secrets/wake",
-        "--disk",
-        "auto",
-        "--yes",
-    ];
+    let up = ["up", "--domain", "example.com", "--disk", "auto", "--yes"];
     let (code, out, err) = devbox(&system, &up);
     assert_eq!(code, ExitCode::SUCCESS, "{out}{err}");
     assert_eq!(size(&system).2, "360GiB", "{out}");

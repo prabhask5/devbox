@@ -3,32 +3,32 @@
     Traefik network: dokploy-network (172.18.0.1; from the last run)
  2. Gateway user and keys
     up to date: the user devbox-gateway
- 3. Secrets
-    up to date: /etc/devbox/secrets.toml
- 4. Incus instance
+ 3. Incus instance
     up to date: devbox (running, 5GiB memory, 10.77.0.10)
- 5. Provision the devbox
+ 4. Provision the devbox
     up to date: installed as dev in devbox
     up to date: the devbox lets the gateway's SSH key in, from 10.77.0.1 only
     no GitHub token on this server: your repositories are not cloned or kept current. Run devbox up on a terminal to be asked for one, or sign in with `gh auth login`
- 6. Dotfiles
+ 5. Dotfiles
     none given: `devbox up --dotfiles` followed by your dotfiles repository's clone URL (GitHub's Code button shows it) brings your shell, editor and agent setup
- 7. Server config
+ 6. Server config
     up to date: /etc/devbox/devbox.toml
     up to date: /etc/devbox/gateway.toml
     up to date: /etc/devbox/ssh-host.json
-    up to date: /etc/devbox/ntfy.toml (pushes to your phone through https://ntfy.sh)
- 8. Gateway
+    up to date: /etc/devbox/dev.json
+ 7. Gateway
     up to date: /etc/systemd/system/devbox-gateway.service
     up to date: /etc/systemd/system/devbox-update.service
     up to date: /etc/systemd/system/devbox-update.timer
     up to date: the gateway runs, and updates daily
     check that it answers at http://172.18.0.1:8080/__devbox/health
- 9. Routing
+ 8. Routing
     up to date: /etc/dokploy/traefik/dynamic/devbox.yml
-10. Firewall
+ 9. Firewall
     left to you: allow tcp 2222 from anywhere, tcp 172.18.0.1:8080 from 172.18.0.0/16
-11. From the internet
+10. From the internet
+    ok: dev.example.com and code.example.com resolve
+    with Cloudflare Access in front: let https://dev.example.com/api and https://dev.example.com/demo past it (a Bypass policy for Everyone, for each path); DevRex signs you in there itself
     On your router: let SSH from the internet reach this server
       1. On your router's DHCP page ("address reservation", "static lease"
          or "DHCP binding"), reserve 192.168.1.20 for this server, so that
@@ -47,21 +47,19 @@
                   server: ask them for a public IPv4 address
     left to you: at your DNS provider: an A record for devbox.example.com with the address 203.0.113.7, DNS only (not proxied); if that address changes, a DDNS updater keeps the record current
     the port counts as open once a connection from the internet reaches the gateway, which `devbox status` shows; `devbox doctor` checks both from outside, and `devbox ssh status` shows the host key your computers pin
-12. Monitors
-    the health URL for a monitor is https://code.example.com/__devbox/health
+11. Monitors
+    the health URL for a monitor is https://dev.example.com/api/v1/health
     left to you: an Uptime Kuma push monitor "Devbox updates" (heartbeat interval 26 h); pass its URL with --kuma-updates-url, and every update reports to it
-13. Verify
-    ask https://code.example.com/__devbox/health through the public path, as a browser would
+12. Verify
+    ask https://dev.example.com/api/v1/health through the public path, as a browser would
 
 Everything is already up to date.
 
 Your devbox
 
+  DevRex   https://dev.example.com
   Editor   https://code.example.com
   SSH      devbox.example.com
   Repositories    not cloned or synced: there is no GitHub token. `devbox up` on a terminal asks for one
 
-  A phone or a computer   `devbox pair`   a QR code for the phone's camera, or one block to paste: its key goes in by itself
-
-  In the Rex app, add a host for each line: paste it as the Server Address. A host Rex has already needs nothing.
-    The devbox          ssh://dev@devbox.example.com:22
+  A computer   in DevRex, Settings, Computers: one block to paste, and `ssh devbox` works there

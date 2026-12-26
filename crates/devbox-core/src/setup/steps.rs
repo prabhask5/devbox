@@ -12,9 +12,8 @@ use super::resize::{Resize, When};
 use super::traefik;
 use super::vm::{self, CLOUD_INIT, Provision, Release, remembered};
 use super::{
-    Action, Context, Desired, Network, Plan, Routing, SetupError, Step, docker_network,
-    existing_config, existing_secrets, fail, files, firewall_rule, gateway_ids, read, run, secret,
-    secrets_file,
+    Action, Context, Desired, Network, Plan, Routing, SetupError, Step, docker_network, earlier,
+    existing_config, fail, files, firewall_rule, gateway_ids, passkey, read, run,
 };
 use crate::config;
 use crate::firewall::{self, Manager};
@@ -622,7 +621,7 @@ fn desired(c: &Context, host: &Host) -> Result<Desired, SetupError> {
     };
     let Some(domain) = c.options.domain.clone().or_else(|| was(&["domain"])) else {
         return fail(
-            "which domain? Pass --domain example.com: the editor will be at code.example.com and SSH at devbox.example.com.",
+            "which domain? Pass --domain example.com: DevRex will be at dev.example.com, the editor at code.example.com and SSH at devbox.example.com.",
         );
     };
     let same_domain = was(&["domain"]).as_deref() == Some(domain.as_str());
@@ -690,7 +689,6 @@ fn desired(c: &Context, host: &Host) -> Result<Desired, SetupError> {
     gateway_settings(c, host, &mut settings);
     built(c, host, &user, &mut settings["provision"])?;
     metrics_setting(c, &mut settings)?;
-    super::host_shell::setting(c, host.existing.as_ref(), &user, &mut settings)?;
     let resolved = match config::host("devbox.toml", &files::host_config(&settings)) {
         Ok(parsed) => serde_json::to_value(parsed.value).unwrap_or(Value::Null),
         Err(error) => {
@@ -700,9 +698,11 @@ fn desired(c: &Context, host: &Host) -> Result<Desired, SetupError> {
     let port = |name: &str| {
         resolved["vm"][name].as_u64().and_then(|port| u16::try_from(port).ok()).unwrap_or(0)
     };
+    let code_host = resolved["hosts"]["code"].as_str().unwrap_or_default().to_owned();
     Ok(Desired {
         instance,
-        code_host: resolved["hosts"]["code"].as_str().unwrap_or_default().to_owned(),
+        devrex: devrex(c, &domain, same_domain, &code_host)?,
+        code_host,
         ssh_host: resolved["hosts"]["ssh"].as_str().unwrap_or_default().to_owned(),
         address,
         ports: [port("code_port"), port("ssh_port")],
@@ -713,26 +713,71 @@ fn desired(c: &Context, host: &Host) -> Result<Desired, SetupError> {
     })
 }
 
-/// Step 2: the host's secrets. What is there is kept; a password is changed with
-/// `devbox password`. Returns whether the wake password is needed and was not given.
-fn secrets(c: &Context) -> Result<(Step, bool), SetupError> {
-    let mut step = Step::new(3, "Secrets");
-    let path = c.paths.secrets();
-    if existing_secrets(c.system, c.paths).is_some() {
-        step.say(format!("up to date: {}", path.display()));
-        return Ok((step, false));
+/// Where DevRex is: as asked, else as it was, else at `dev.` of the domain. A passkey belongs to the
+/// domain, so that one opens DevRex and the editor both.
+fn devrex(
+    c: &Context,
+    domain: &str,
+    same_domain: bool,
+    code_host: &str,
+) -> Result<passkey::DevRex, SetupError> {
+    let was = passkey::devrex(c.system, c.paths);
+    let host = c
+        .options
+        .dev_host
+        .clone()
+        .or_else(|| was.as_ref().filter(|_| same_domain).map(|was| was.host.clone()))
+        .unwrap_or_else(|| format!("dev.{domain}"));
+    if !config::is_hostname(&host) {
+        return fail(format!(
+            "--dev-host {host} is not a host name: it takes a lowercase name like dev.example.com."
+        ));
     }
-    let line = format!("+ write {}: wake password hash, cookie secret (mode 0600)", path.display());
-    let Some(wake) = &c.options.wake_password else {
-        step.say(line);
-        return Ok((step, true));
-    };
-    let content = secrets_file(c.system, wake, &secret(c.system)?)?;
-    step.act(
-        line,
-        Action::Write { path, content: content.into_bytes(), mode: 0o600, gateway: true },
-    );
-    Ok((step, false))
+    let under = |host: &str| host.ends_with(&format!(".{domain}"));
+    Ok(passkey::DevRex {
+        v: 1,
+        party: if under(&host) { domain.to_owned() } else { host.clone() },
+        host,
+        code: code_host.to_owned(),
+        home: c.options.home.clone().or(was.map(|was| was.home)).unwrap_or_default(),
+    })
+}
+
+/// A server that ran devbox 1 has its editor and its computers on their addresses already: nothing
+/// is changed there before DevRex's own address leads here too, so that the daily update, which
+/// asks nobody, leaves devbox 1 running until it does.
+fn reachable(c: &Context, host: &Host, desired: &Desired) -> Result<(), SetupError> {
+    if host.existing.is_none() || c.system.exists(&c.paths.devrex()) {
+        return Ok(());
+    }
+    let dev = &desired.devrex.host;
+    if host.routing == Routing::TraefikFile {
+        // The route is written here; the name is the user's.
+        if super::inspect::resolves(c.system, dev).is_some() {
+            return Ok(());
+        }
+        return fail(format!(
+            "DevRex gets an address of its own, {dev}, and that name does not resolve yet: {}. Then run `devbox up`. Nothing was changed.",
+            super::inspect::web_record_words(
+                dev,
+                super::inspect::public_address(c.system).as_deref()
+            )
+        ));
+    }
+    let url = format!("https://{dev}/__devbox/health");
+    if super::answers(c.system, &url) || super::behind_access(c.system, &url) {
+        return Ok(());
+    }
+    let service = desired.config["routing"]["service_url"].as_str().unwrap_or_default();
+    fail(match embedder(c) {
+        Some(by) => format!(
+            "DevRex gets an address of its own, https://{dev}, and {by} does not route it to the gateway yet: update {by}, which adds the route, then run `devbox up`. Nothing was changed."
+        ),
+        None => format!(
+            "DevRex gets an address of its own: route https://{dev} to {service}, as https://{} is, then run `devbox up`. Nothing was changed.",
+            desired.code_host
+        ),
+    })
 }
 
 fn shown(device: &Device, key: &str) -> String {
@@ -1649,11 +1694,12 @@ fn embedder(c: &Context) -> Option<String> {
 fn routing(c: &Context, host: &Host, desired: &Desired) -> Result<Step, SetupError> {
     let mut step = Step::new(9, "Routing");
     let service_url = desired.config["routing"]["service_url"].as_str().unwrap_or_default();
+    let (dev, code) = (&desired.devrex.host, &desired.code_host);
     if host.routing == Routing::None {
         // Under a program that embeds devbox (moi), the route is that program's.
         step.say(match embedder(c) {
-            Some(by) => format!("{by}'s route: https://{} to {service_url}", desired.code_host),
-            None => format!("left to you: route https://{} to {service_url}", desired.code_host),
+            Some(by) => format!("{by}'s routes: https://{dev} and https://{code} to {service_url}"),
+            None => format!("left to you: route https://{dev} and https://{code} to {service_url}"),
         });
         // devbox's own routing file from before is taken out when `--routing none` is asked for
         // (doctor's fix): Traefik would have two routes. The daily update leaves it.
@@ -1676,9 +1722,8 @@ fn routing(c: &Context, host: &Host, desired: &Desired) -> Result<Step, SetupErr
     let file = &host.routing_file;
     if read(c.system, file).is_some_and(|text| !text.starts_with(files::ROUTES_MARK)) {
         return fail(format!(
-            "{} is there, and devbox did not write it. Move it away (a router in it for {} must go, or Traefik has two), or have devbox write its routes elsewhere with `devbox up --traefik-file {}`. Nothing was changed.",
+            "{} is there, and devbox did not write it. Move it away (a router in it for {dev} or {code} must go, or Traefik has two), or have devbox write its routes elsewhere with `devbox up --traefik-file {}`. Nothing was changed.",
             file.display(),
-            desired.code_host,
             file.with_file_name("devbox-gateway.yml").display()
         ));
     }
@@ -1694,10 +1739,9 @@ fn routing(c: &Context, host: &Host, desired: &Desired) -> Result<Step, SetupErr
             candidates.push(dir.join(entry));
         }
     }
-    let found = candidates
-        .iter()
-        .filter_map(|file| read(c.system, file))
-        .find_map(|yaml| files::existing_router(&yaml, &desired.code_host));
+    let found = candidates.iter().filter_map(|file| read(c.system, file)).find_map(|yaml| {
+        files::existing_router(&yaml, code).or_else(|| files::existing_router(&yaml, dev))
+    });
     let entrypoint = desired.config["routing"]["entrypoint"].as_str().unwrap_or("websecure");
     let mut settings =
         found.unwrap_or(files::RouterSettings { entry_points: Vec::new(), tls: Vec::new() });
@@ -1707,8 +1751,8 @@ fn routing(c: &Context, host: &Host, desired: &Desired) -> Result<Step, SetupErr
     if settings.tls.is_empty() {
         settings.tls = vec!["{}".to_owned()];
     }
-    let content = files::traefik_routes(&desired.code_host, service_url, &settings);
-    let what = format!("{} → {service_url}", desired.code_host);
+    let content = files::traefik_routes((dev, code), service_url, &settings);
+    let what = format!("{dev} and {code} → {service_url}");
     write_if_changed(c, &mut step, &host.routing_file, &content, &what);
     Ok(step)
 }
@@ -1785,84 +1829,11 @@ fn owned_by_gateway(c: &Context, host: &Host, path: &Path) -> bool {
     true
 }
 
-/// Where pushes to the user's phone go: kept as it is unless an option says otherwise; on
-/// the first run, ntfy.sh with a new unguessable topic. The VM gets a copy for its alerts.
-fn ntfy(c: &Context, host: &Host, desired: &Desired, step: &mut Step) -> Result<(), SetupError> {
-    let path = c.paths.ntfy();
-    let existing = read(c.system, &path)
-        .and_then(|text| config::ntfy("ntfy.toml", &text).ok())
-        .map(|parsed| parsed.value);
-    let url = c
-        .options
-        .ntfy_url
-        .clone()
-        .or_else(|| existing.as_ref().map(|settings| settings.url.clone()))
-        .unwrap_or_else(|| "https://ntfy.sh".to_owned());
-    let topic = match (&c.options.ntfy_topic, &existing) {
-        (Some(topic), _) => topic.expose().to_owned(),
-        (None, Some(settings)) => settings.topic.expose().to_owned(),
-        (None, None) => super::phone::new_topic(c.system)?,
-    };
-    let token =
-        c.options.ntfy_token.as_ref().map(|token| token.expose().to_owned()).or_else(|| {
-            existing
-                .as_ref()
-                .and_then(|settings| settings.token.as_ref())
-                .map(|token| token.expose().to_owned())
-        });
-    let content = files::ntfy_file(&url, &topic, token.as_deref());
-    if let Err(error) = config::ntfy("ntfy.toml", &content) {
-        return fail(format!("these ntfy settings are not valid:\n{error}"));
-    }
-    let written = read(c.system, &path).as_deref() == Some(content.as_str());
-    if written {
-        step.say(format!("up to date: {} (pushes to your phone through {url})", path.display()));
-    } else {
-        let what = if existing.is_some() { "~ replace" } else { "+ write" };
-        let topic = if existing.is_none() && c.options.ntfy_topic.is_none() {
-            "on a new unguessable topic"
-        } else {
-            "on your topic"
-        };
-        // What differs, setting by setting, a token named without its value.
-        let (before, after) = read(c.system, &path).map_or_else(
-            || ("not there".to_owned(), format!("pushes through {url}, {topic}")),
-            |existing| differences(&existing, &content),
-        );
-        step.act_from(
-            format!(
-                "{what} {}: pushes to your phone through {url}, {topic} (mode 0600)",
-                path.display()
-            ),
-            Action::Write {
-                path,
-                content: content.clone().into_bytes(),
-                mode: 0o600,
-                gateway: true,
-            },
-            before,
-            after,
-        );
-    }
-    let same_vm = host.remembered["instance"] == json!(desired.instance)
-        && host.remembered["user"] == json!(desired.user);
-    if !(same_vm && host.remembered["ntfy"] == json!(files::fingerprint(&[content.as_bytes()]))) {
-        step.act(
-            format!(
-                "+ copy them into the devbox as ~{}/.config/devbox/ntfy.toml, for agent alerts",
-                desired.user
-            ),
-            Action::VmNtfy(content.into_bytes()),
-        );
-    }
-    Ok(())
-}
-
 /// The gateway as a service of the host: its units, enabled and running, and healthy.
 fn gateway_service(c: &Context, host: &Host, desired: &Desired, gateway_toml: &str) -> Step {
     let mut step = Step::new(8, "Gateway");
     // Files from before that the gateway reads must be its own: it reads no other.
-    let own: Vec<PathBuf> = [c.paths.secrets(), c.paths.ntfy(), c.paths.state.join("gateway")]
+    let own: Vec<PathBuf> = [c.paths.state.join("gateway")]
         .into_iter()
         .filter(|path| c.system.exists(path) && !owned_by_gateway(c, host, path))
         .collect();
@@ -1947,10 +1918,12 @@ fn gateway_service(c: &Context, host: &Host, desired: &Desired, gateway_toml: &s
     step
 }
 
-/// What devbox cannot do itself: the router and DNS. `devbox doctor` checks both from outside.
+/// What devbox cannot do itself: DNS, what stands in front of DevRex, and the router. `devbox
+/// doctor` checks each from outside.
 fn outside(c: &Context, desired: &Desired) -> Step {
     let system = c.system;
     let mut step = Step::new(11, "From the internet");
+    web(c, desired, &mut step);
     let port = desired.config["gateway"]["ssh_listen"]
         .as_str()
         .and_then(|listen| listen.rsplit_once(':').map(|(_, port)| port.to_owned()));
@@ -2003,6 +1976,35 @@ fn outside(c: &Context, desired: &Desired) -> Step {
     step
 }
 
+/// The names DevRex and the editor are at, and what may stand in front of them.
+fn web(c: &Context, desired: &Desired, step: &mut Step) {
+    if let Some(by) = embedder(c) {
+        step.say(format!(
+            "{by}'s: the DNS records of {} and {}, their routes, and what stands in front of them",
+            desired.devrex.host, desired.code_host
+        ));
+        return;
+    }
+    let hosts = [&desired.devrex.host, &desired.code_host];
+    let missing: Vec<&String> = hosts
+        .into_iter()
+        .filter(|host| super::inspect::resolves(c.system, host).is_none())
+        .collect();
+    if missing.is_empty() {
+        step.say(format!("ok: {} and {} resolve", hosts[0], hosts[1]));
+    } else {
+        let public = super::inspect::public_address(c.system);
+        for host in missing {
+            let words = super::inspect::web_record_words(host, public.as_deref());
+            step.say(format!("left to you: {words}"));
+        }
+    }
+    step.say(format!(
+        "with Cloudflare Access in front: let https://{0}/api and https://{0}/demo past it (a Bypass policy for Everyone, for each path); DevRex signs you in there itself",
+        desired.devrex.host
+    ));
+}
+
 /// The release step, first of all: devbox installed on a host that has none.
 fn release_step(c: &Context, host: &Host) -> Option<Step> {
     let tag = host.install.as_ref()?;
@@ -2022,8 +2024,7 @@ fn release_step(c: &Context, host: &Host) -> Option<Step> {
 fn in_the_vm(action: &Action) -> bool {
     matches!(
         action,
-        Action::VmNtfy(_)
-            | Action::VmZone(_)
+        Action::VmZone(_)
             | Action::Cleanup { .. }
             | Action::Trust { .. }
             | Action::Provision(_)
@@ -2055,8 +2056,8 @@ fn wakes_the_vm(host: &Host, steps: [&Step; 4]) -> Option<String> {
 pub(crate) fn plan(c: &Context) -> Result<Plan, SetupError> {
     let (preflight, host) = preflight(c)?;
     let mut desired = desired(c, &host)?;
+    reachable(c, &host, &desired)?;
     let user = gateway_user(c, &host);
-    let (secrets, needs_wake_password) = secrets(c)?;
     let (instance, created) = instance(c, &host, &desired)?;
     let (provision, dotfiles, vm_devbox) = inside(c, &host, &desired, created)?;
     if let Some(path) = vm_devbox {
@@ -2064,7 +2065,8 @@ pub(crate) fn plan(c: &Context) -> Result<Plan, SetupError> {
     }
 
     let mut config = Step::new(7, "Server config");
-    let content = files::host_config(&desired.config);
+    let content = files::host_config(&desired.config) + &earlier::kept(c, &host.remembered);
+    let devrex = desired.devrex.text();
     let what = format!("{} → {} ({})", desired.code_host, desired.instance, desired.address);
     let gateway = files::gateway_config(&desired.config);
     let ssh_host = files::ssh_host(&desired.config, command(c).as_deref());
@@ -2076,10 +2078,11 @@ pub(crate) fn plan(c: &Context) -> Result<Plan, SetupError> {
         (c.paths.config(), &content, what.as_str()),
         (c.paths.gateway_config(), &gateway, "what the gateway reads of it"),
         (c.paths.ssh_host_file(), &ssh_host, "the SSH host's name, for the gateway's SSH server"),
+        (c.paths.devrex(), &devrex, "where DevRex and the editor are"),
     ] {
-        // ssh-host.json holds no host key: it is written only when what it says changes, never in
-        // a run with nothing to change.
-        let holds_host_key = path != c.paths.ssh_host_file();
+        // The two JSON files hold no host key: they are written only when what they say changes,
+        // never in a run with nothing to change.
+        let holds_host_key = path != c.paths.ssh_host_file() && path != c.paths.devrex();
         if records_host_key
             && holds_host_key
             && read(c.system, &path).as_deref() == Some(content.as_str())
@@ -2100,14 +2103,13 @@ pub(crate) fn plan(c: &Context) -> Result<Plan, SetupError> {
         }
     }
     seed(c, &host, &mut config);
-    ntfy(c, &host, &desired, &mut config)?;
-    let shell = super::host_shell::step(c, host.existing.as_ref(), &desired.config)?;
+    let earlier = earlier::step(c, &host.remembered);
     let service = gateway_service(c, &host, &desired, &gateway);
     let routing = routing(c, &host, &desired)?;
     let firewall = firewall(c, &host, &desired)?;
     let outside = outside(c, &desired);
 
-    let health = format!("https://{}/__devbox/health", desired.code_host);
+    let health = format!("https://{}/api/v1/health", desired.devrex.host);
     let mut monitor = Step::new(12, "Monitors");
     match &c.options.kuma_monitor {
         Some(name) => monitor.say(format!(
@@ -2131,14 +2133,14 @@ pub(crate) fn plan(c: &Context) -> Result<Plan, SetupError> {
     let repo_sync = !provision.lines.iter().any(|line| line == NO_TOKEN);
     let mut steps = vec![preflight];
     steps.extend(release_step(c, &host));
-    steps.extend([user, secrets, instance, provision, dotfiles, config]);
-    steps.extend(shell);
+    steps.extend([user, instance, provision, dotfiles, config]);
+    steps.extend(earlier);
     steps.extend([service, routing, firewall, outside, monitor, verify]);
     for (number, step) in (1..).zip(steps.iter_mut()) {
         step.number = number;
     }
     let first = host.existing.is_none();
-    Ok(Plan { steps, needs_wake_password, desired, repo_sync, first })
+    Ok(Plan { steps, desired, repo_sync, first })
 }
 
 #[cfg(test)]

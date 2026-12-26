@@ -54,9 +54,7 @@ fn every_host_command_needs_root() {
         &["status"],
         &["doctor"],
         &["ssh", "keys"],
-        &["ssh", "connect"],
-        &["ntfy", "show"],
-        &["password", "wake"],
+        &["passkey"],
     ] {
         assert!(matches!(decide(&system, args, &[]), Ok(Decision::Sudo(_))), "{args:?}");
     }
@@ -82,9 +80,7 @@ fn the_terminal_s_settings_go_along_so_that_it_looks_the_same_as_root() {
 #[test]
 fn the_vm_s_commands_never_ask() {
     let system = host(1000, true);
-    for args in
-        [&["sync"][..], &["busy"], &["context", "--print"], &["alerts", "test"], &["maintain"]]
-    {
+    for args in [&["sync"][..], &["busy"], &["context", "--print"], &["maintain"]] {
         assert!(matches!(decide(&system, args, &[]), Ok(Decision::Run)), "{args:?}");
     }
     // in the VM, even `status` is the user's

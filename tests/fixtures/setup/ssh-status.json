@@ -5,6 +5,5 @@
   "vmAcceptsGateway": true,
   "vmHostKeyRecorded": true,
   "paired": 1,
-  "user": "dev",
-  "hostShell": false
+  "user": "dev"
 }

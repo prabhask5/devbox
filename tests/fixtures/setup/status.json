@@ -41,9 +41,11 @@
   },
   "hosts": {
     "code": "code.example.com",
+    "dev": "dev.example.com",
     "ssh": "devbox.example.com"
   },
   "now": 1790000000,
+  "passkey": true,
   "pool": {
     "cap": null,
     "driver": "zfs",

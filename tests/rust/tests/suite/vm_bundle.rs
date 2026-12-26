@@ -169,26 +169,43 @@ fn provisioned() -> Vm {
         &format!("local-abc {}\n", sum(&vm.path("bundle/bin/devbox"))),
     );
     vm.write("bundle/github-token", "FAKE-github-token\n");
-    vm.write("bundle/ntfy.toml", "version = 1\ntopic = \"devbox-FAKEtopicFAKEtopic12\"\n");
     vm
 }
 
+/// What devbox 1 left in the devbox and nothing uses goes with the first install of this release,
+/// and what is the user's in the same files stays.
 #[test]
-fn rex_takes_every_keywords_of_devbox_s_actions() {
+fn what_devbox_1_left_in_the_devbox_goes() {
     let vm = provisioned();
+    vm.write(
+        "home/.config/systemd/user/devbox-alerts.service",
+        "[Service]\nExecStart=devbox alerts\n",
+    );
+    vm.write("home/.config/devbox/ntfy.toml", "topic = \"FAKE\"\n");
+    vm.write("home/.config/rex/devbox.lua", "-- devbox's\n");
+    vm.write("home/.config/rex/init.lua", "require(\"devbox\")\nrequire(\"dotfiles\")\n");
+    vm.write(
+        "home/.claude/settings.json",
+        "{\"model\": \"opus\", \"remoteControlAtStartup\": true}\n",
+    );
     let (ok, out) = vm.run("install.sh");
     assert!(ok, "{out}");
-    // Rex takes an action's `keywords` as one string of words, and refuses the whole file for a
-    // table (Rex 1.0.1: `field "keywords" must be a string, got table`)
-    let lua = vm.read(".config/rex/devbox.lua");
-    for line in lua.lines().filter(|line| line.trim_start().starts_with("keywords")) {
-        let value =
-            line.split_once('=').map_or("", |(_, value)| value.trim().trim_end_matches(','));
-        assert!(
-            value.starts_with('"') && value.ends_with('"'),
-            "keywords must be a string: {line}"
-        );
+    for gone in [
+        ".config/systemd/user/devbox-alerts.service",
+        ".config/devbox/ntfy.toml",
+        ".config/rex/devbox.lua",
+    ] {
+        assert!(!vm.home(gone).exists(), "{gone}");
     }
+    assert_eq!(vm.read(".config/rex/init.lua"), "require(\"dotfiles\")\n");
+    let settings: serde_json::Value =
+        serde_json::from_str(&vm.read(".claude/settings.json")).unwrap();
+    assert_eq!(settings, serde_json::json!({"model": "opus"}));
+
+    // Turned on again by the user: the next install leaves it.
+    vm.write("home/.claude/settings.json", "{\"remoteControlAtStartup\": true}\n");
+    assert!(vm.run("install.sh").0);
+    assert!(vm.read(".claude/settings.json").contains("remoteControlAtStartup"));
 }
 
 #[test]
@@ -243,16 +260,10 @@ fn the_installer_puts_everything_in_its_place_and_can_be_run_again() {
         .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
         .collect();
     units.sort();
-    let want = "devbox-alerts.service devbox-clean.service devbox-clean.timer devbox-context.service devbox-context.timer devbox-docker-proxy.service devbox-sync.service devbox-sync.timer";
+    let want = "devbox-clean.service devbox-clean.timer devbox-context.service devbox-context.timer devbox-docker-proxy.service devbox-sync.service devbox-sync.timer";
     assert_eq!(units.join(" "), want);
-    // The ntfy settings, the user's alone, and not left in the bundle.
-    assert_eq!(mode(&vm.home(".config/devbox/ntfy.toml")), 0o600);
-    assert!(!vm.path("bundle/ntfy.toml").exists());
     assert_eq!(mode(&vm.home(".local/bin/mac")), 0o755);
     assert!(vm.home(".local/lib/devbox/mac-bridge").exists());
-    // Rex: devbox's actions, loaded from the init file once.
-    assert!(vm.read(".config/rex/devbox.lua").contains("rex.action"));
-    assert_eq!(vm.read(".config/rex/init.lua"), "require(\"devbox\")\n");
     // Each Rex terminal is a session: its line in ~/.bashrc, once.
     assert_eq!(vm.read(".bashrc").matches("# devbox: session").count(), 1);
     let sudoers = std::fs::read_to_string(vm.path("root/etc/sudoers.d/devbox")).unwrap();
@@ -313,7 +324,6 @@ fn the_installer_puts_everything_in_its_place_and_can_be_run_again() {
         "systemctl --user enable --now devbox-context.timer",
         "systemctl --user enable --now devbox-clean.timer devbox-sync.timer devbox-docker-proxy.service",
         "devbox agents",
-        "systemctl --user enable devbox-alerts.service",
         "systemctl disable --now apt-daily.timer apt-daily-upgrade.timer",
         "rex server install",
     ] {
@@ -334,7 +344,6 @@ fn the_installer_puts_everything_in_its_place_and_can_be_run_again() {
     assert!(ok, "{out}");
     assert_eq!(vm.read(".config/devbox/cleanup"), "off\n");
     assert_eq!(vm.read(".bashrc").matches("# devbox: session").count(), 1);
-    assert_eq!(vm.read(".config/rex/init.lua"), "require(\"devbox\")\n", "loaded once");
     assert_eq!(vm.read(".config/code-server/config.yaml"), config);
 }
 
@@ -492,35 +501,14 @@ fn the_distribution_s_docker_from_before_buildx_gets_buildx_and_another_docker_i
 }
 
 #[test]
-fn claude_sessions_connect_to_remote_control_and_shells_start_in_code() {
+fn shells_start_in_code() {
     let vm = provisioned();
     for _ in 0..2 {
         let (ok, out) = vm.run("install.sh");
         assert!(ok, "{out}");
-        let settings: serde_json::Value =
-            serde_json::from_str(&vm.read(".claude/settings.json")).unwrap();
-        assert_eq!(settings["remoteControlAtStartup"], true);
         // once, however many times it runs
         assert_eq!(vm.read(".bashrc").matches("# devbox: start in ~/code").count(), 1);
     }
-    // the user's choice is kept, and the rest of their settings with it
-    vm.write(
-        "home/.claude/settings.json",
-        "{\"model\": \"opus\", \"remoteControlAtStartup\": false}\n",
-    );
-    let (ok, out) = vm.run("install.sh");
-    assert!(ok, "{out}");
-    let settings: serde_json::Value =
-        serde_json::from_str(&vm.read(".claude/settings.json")).unwrap();
-    assert_eq!(
-        (settings["remoteControlAtStartup"].as_bool(), settings["model"].as_str()),
-        (Some(false), Some("opus"))
-    );
-    // a file that is not JSON is left as it is
-    vm.write("home/.claude/settings.json", "not json\n");
-    let (ok, out) = vm.run("install.sh");
-    assert!(ok, "{out}");
-    assert_eq!(vm.read(".claude/settings.json"), "not json\n");
 }
 
 #[test]
@@ -641,12 +629,12 @@ fn the_example_dotfiles_are_applied_as_their_manifest_says() {
             "# the distribution's own\n[ -f ~/dotfiles/bashrc ] && . ~/dotfiles/bashrc\n"
         );
         assert_eq!(vm.read(".gitconfig").matches("dotfiles/gitconfig").count(), 1);
-        // The user's Rex actions, loaded after devbox's.
+        // The user's Rex actions.
         assert_eq!(
             std::fs::read_link(vm.home(".config/rex/dotfiles.lua")).unwrap(),
             dotfiles.join("rex/actions.lua")
         );
-        assert_eq!(vm.read(".config/rex/init.lua"), "require(\"devbox\")\nrequire(\"dotfiles\")\n");
+        assert_eq!(vm.read(".config/rex/init.lua"), "require(\"dotfiles\")\n");
         // The user's commands are found from every shell, and nothing else is hidden by them.
         let pinned = vm.path("root/usr/local/bin");
         assert_eq!(std::fs::read_link(pinned.join("mine")).unwrap(), vm.home(".local/bin/mine"));

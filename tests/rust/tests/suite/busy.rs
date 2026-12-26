@@ -856,16 +856,6 @@ fn an_agent_that_says_it_works_is_at_work_until_it_says_it_waits() {
 fn an_agent_whose_stop_was_lost_waits_after_an_hour_without_a_sign_of_life() {
     let system = vm();
     agent(&system, &[], &[]);
-    system.put(
-        &format!("{HOME}/.config/devbox/ntfy.toml"),
-        "version = 1\ntopic = \"devbox-FAKEtopicFAKEtopic12\"\n",
-    );
-    let pushed = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
-    let seen = std::sync::Arc::clone(&pushed);
-    system.program("curl", move |c: &devbox_core::system::Command| {
-        seen.lock().unwrap().push(String::from_utf8(c.stdin.clone()?).unwrap());
-        Some(Output { code: Some(0), ..Output::default() })
-    });
     io(&system, 1100, 1000, 0);
     let _ = busy_at(&system, 3000);
     system.put("/proc/uptime", "3600.00 1.00\n");
@@ -876,7 +866,7 @@ fn an_agent_whose_stop_was_lost_waits_after_an_hour_without_a_sign_of_life() {
     assert_eq!(busy_at(&system, 3600 + 1800)["programs"][0]["state"], "working");
     let found = busy_at(&system, 3600 + 1800 + 3599);
     assert_eq!(found["programs"][0]["state"], "working", "{found}");
-    assert!(pushed.lock().unwrap().is_empty());
+    assert!(found.get("notices").is_none(), "{found}");
     // An hour after the last sign of life.
     let found = busy_at(&system, 3600 + 1800 + 3600);
     let claude = &found["programs"][0];
@@ -886,10 +876,12 @@ fn an_agent_whose_stop_was_lost_waits_after_an_hour_without_a_sign_of_life() {
         "Claude Code said it was working, but nothing of it has moved for 1h 0m: taken as waiting"
     );
     assert_eq!(found["busy"], false);
-    let _ = busy_at(&system, 3600 + 1800 + 3660);
-    let pushed = pushed.lock().unwrap();
-    assert_eq!(pushed.len(), 1, "one push: {pushed:?}");
-    assert!(pushed[0].contains("looks stuck"), "{}", pushed[0]);
+    let told = found["notices"].clone();
+    assert_eq!(told.as_array().map(Vec::len), Some(1), "one push: {told}");
+    assert_eq!(told[0]["title"], "Claude Code looks stuck");
+    assert!(told[0]["text"].as_str().unwrap().contains("nothing of it has moved for an hour"));
+    // Asked again: the same notice, which the gateway pushes once.
+    assert_eq!(busy_at(&system, 3600 + 1800 + 3660)["notices"], told);
 }
 
 /// An agent without hooks (or before its first) whose model's stream comes in is at work: it

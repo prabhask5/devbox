@@ -46,7 +46,7 @@ SystemCallArchitectures=native
 SystemCallFilter=@system-service
 SystemCallFilter=~@privileged @resources
 RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
-# What it writes. It reads /etc/devbox (gateway.toml, secrets.toml, ntfy.toml) and connects to
+# What it writes. It reads /etc/devbox (gateway.toml, dev.json and the rest) and connects to
 # the Incus socket, which a read-only /var allows: connecting is not writing the file.
 ReadWritePaths=/var/lib/devbox/gateway
 

@@ -22,8 +22,6 @@ pub mod incus;
 pub mod kept;
 pub mod kits;
 pub mod metrics;
-pub mod ntfy;
-pub mod password;
 pub mod pool;
 pub mod render;
 pub mod router;

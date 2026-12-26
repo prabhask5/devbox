@@ -11,7 +11,7 @@ use devbox_tests::hosts::{dokploy, failed, hand_made, printed};
 use serde_json::{Value, json};
 
 const GIB: u64 = 1 << 30;
-const FRESH: [&str; 4] = ["--domain", "example.com", "--wake-password-file", "/run/secrets/wake"];
+const FRESH: [&str; 2] = ["--domain", "example.com"];
 
 fn devbox(system: &FakeSystem, args: &[&str]) -> (ExitCode, String, String) {
     let (mut out, mut err) = (Vec::new(), Vec::new());

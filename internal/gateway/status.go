@@ -48,6 +48,11 @@ func (g *Gateway) status() Status {
 	if sshd := g.sshd.Load(); sshd != nil {
 		stats := sshd.guard.stats(g.now(), sshd.trust.isHouse, sshd.trust.inRange)
 		stats.ReachedFromOutside = sshd.outsideAt.Load()
+		if a := g.apiNow(); a != nil {
+			for _, c := range a.Computers() {
+				stats.Computers = append(stats.Computers, KnownComputer{Name: c.Name, Fingerprint: c.Fingerprint, Out: c.Out})
+			}
+		}
 		if unsigned := sshd.unsignedKeys(); len(unsigned) > 0 {
 			stats.Unsigned = unsigned
 		}
@@ -265,9 +270,9 @@ func (s Status) forAnyone() Status {
 		idle.LastActivity, idle.Agents, idle.Leftovers = nil, nil, nil
 		s.Idle = &idle
 	}
-	if s.SSH != nil && s.SSH.Unsigned != nil {
+	if s.SSH != nil {
 		ssh := *s.SSH
-		ssh.Unsigned = nil // names a device and its address
+		ssh.Unsigned, ssh.Computers = nil, nil // they name a device and its address
 		s.SSH = &ssh
 	}
 	// What became of a request stays, without why (it names what runs): a command on this host

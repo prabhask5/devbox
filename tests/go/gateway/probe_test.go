@@ -1,4 +1,4 @@
-package gateway
+package gateway_test
 
 import (
 	"bytes"
@@ -13,19 +13,8 @@ import (
 	"golang.org/x/crypto/ssh"
 )
 
-// Whether the gateway's SSH server would let a key in as a user, asked the way a client asks
-// before it signs (RFC 4252 § 7, a public key without a signature): `devbox doctor` asks it of
-// each key. Only the public key is
-// needed, so it works for a device's key, whose private half never leaves the device. The
-// gateway counts such a connection neither as a login nor as a failure.
-
-// ProbeResult is what `devbox-gateway probe-key` prints, one JSON object.
-type ProbeResult struct {
-	V        int    `json:"v"`
-	User     string `json:"user"`
-	Accepted bool   `json:"accepted"`
-	Error    string `json:"error,omitempty"` // when the gateway could not be asked
-}
+// A client that offers a public key and does not sign with it, as one does whose agent has no
+// private half (RFC 4252 § 7): the gateway says whether it would take the key.
 
 // errProbed ends the probe once the server has said it would take the key: nothing is signed.
 var errProbed = errors.New("the server would take the key; nothing is signed")
@@ -56,9 +45,9 @@ func (p probeSigner) Algorithms() []string {
 	return []string{p.key.Type()}
 }
 
-// ProbeKey asks the SSH server at address, whose host key must be hostKey, whether it would let
+// probeKey asks the SSH server at address, whose host key must be hostKey, whether it would let
 // key log in as user. An error says the server could not be asked.
-func ProbeKey(ctx context.Context, address string, hostKey, key ssh.PublicKey, user string, timeout time.Duration) (bool, error) {
+func probeKey(ctx context.Context, address string, hostKey, key ssh.PublicKey, user string, timeout time.Duration) (bool, error) {
 	signed := false
 	config := &ssh.ClientConfig{
 		User:              user,

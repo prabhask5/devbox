@@ -273,6 +273,16 @@ type SSHStats struct {
 	// Unsigned: each key a device offered and never signed with, the last time, newest first;
 	// absent when none has since the gateway started.
 	Unsigned []Unsigned `json:"unsigned,omitempty"`
+	// Computers are what DevRex's settings say of the computers that may log in, whose word is the
+	// last; only this server sees them.
+	Computers []KnownComputer `json:"computers,omitempty"`
+}
+
+// KnownComputer is a computer DevRex's settings know, let in there or put out (`out`).
+type KnownComputer struct {
+	Name        string `json:"name"`
+	Fingerprint string `json:"fingerprint"`
+	Out         bool   `json:"out,omitempty"`
 }
 
 // Health is /__devbox/health: "ok", or "problem" with one stable sentence per problem.

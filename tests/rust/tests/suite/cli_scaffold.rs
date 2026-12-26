@@ -108,7 +108,7 @@ fn help_is_asked_for_with_the_flag_alone() {
     let says = |args: &[&str]| on(&server, args).2;
     assert_eq!(says(&["help"]), "error: there is no `help` command: type `devbox --help`\n");
     // One of two words, and `help` is neither.
-    assert!(says(&["password", "help"]).contains("type `devbox password --help`"));
+    assert!(says(&["passkey", "help"]).contains("type `devbox passkey --help`"));
     // A name: no change holds the word, which is an answer and not a refusal.
     assert_eq!(on(&server, &["log", "help"]).0, ExitCode::SUCCESS);
     // A command that is not there is said to be missing, with the flag before it too.
@@ -214,7 +214,7 @@ fn version_prints_on_stdout() {
 
 #[test]
 fn unknown_commands_are_usage_errors_on_stderr() {
-    for args in [&["bogus"][..], &[], &["password", "root"]] {
+    for args in [&["bogus"][..], &[], &["passkey", "root"]] {
         let (code, out, err) = devbox(args);
         assert_eq!(code, ExitCode::from(2), "{args:?}");
         assert_eq!(out, "", "{args:?}");

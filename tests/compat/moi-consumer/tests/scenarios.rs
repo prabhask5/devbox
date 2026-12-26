@@ -11,7 +11,7 @@ use std::sync::{Arc, Mutex};
 use devbox_core::commands::{self, Front, Shown, UpExtras, UpFlags};
 use devbox_core::fake::FakeSystem;
 use devbox_core::render;
-use devbox_core::setup::{self, DownOptions, Outcome, SecretString, StatusOptions, UpOptions, Yes};
+use devbox_core::setup::{self, DownOptions, Outcome, StatusOptions, UpOptions, Yes};
 use devbox_core::system::{Output, System};
 use devbox_core::ui::{self, Style};
 use moi_consumer::host::Host;
@@ -119,10 +119,11 @@ fn server() -> FixtureHost {
     machine.program("curl", |command| {
         let url = command.args.last().map(String::as_str).unwrap_or_default();
         if url == "-" {
-            printed("{}")
+            // DevRex's API, asked who may come in: there is a passkey.
+            printed(r#"{"gate":{"is":"out"}}"#)
         } else if url == "https://api.ipify.org" {
             printed("203.0.113.7")
-        } else if url.ends_with("/__devbox/health") {
+        } else if url.ends_with("/__devbox/health") || url.ends_with("/api/v1/health") {
             printed(HEALTH_OK)
         } else if url.ends_with("/__devbox/status") {
             printed(GATEWAY_STATUS)
@@ -177,13 +178,12 @@ fn moi_drives_up_status_doctor_and_down_through_its_own_host() {
     let system = OnMoi(host);
     let options = UpOptions {
         domain: Some("example.com".to_owned()),
-        wake_password: Some(SecretString::new("FAKE-wake-password")),
         ..UpOptions::default()
     };
 
     // The plan, with nothing changed.
     let before = moi.machine.files();
-    let dry = UpOptions { dry_run: true, wake_password: None, ..options.clone() };
+    let dry = UpOptions { dry_run: true, ..options.clone() };
     let planned = setup::up(&system, &dry, &mut Yes).unwrap();
     assert_eq!(planned.outcome, Outcome::Planned);
     // devbox draws the router as numbered steps; moi gets the plan's lines, which it reads by
@@ -200,11 +200,10 @@ fn moi_drives_up_status_doctor_and_down_through_its_own_host() {
     let applied = setup::up(&system, &options, &mut Yes).unwrap();
     assert_eq!(applied.outcome, Outcome::Applied);
     let files = moi.machine.files();
-    assert_eq!(files["/etc/devbox/secrets.toml"].0, 0o600);
     assert_eq!(files["/etc/devbox/devbox.toml"].1, golden("devbox.toml"));
     assert!(moi.machine.incus(|incus| incus.instances.contains_key("devbox")));
 
-    // What a restore does: the same call with no passwords and no options changes nothing.
+    // What a restore does: the same call with no options changes nothing.
     let again = setup::up(&system, &UpOptions::default(), &mut Yes).unwrap();
     assert_eq!((again.outcome, again.changes), (Outcome::Unchanged, 0));
     assert_eq!((&planned.code_host, &planned.ssh_host), (&again.code_host, &again.ssh_host));
@@ -230,7 +229,7 @@ fn moi_drives_up_status_doctor_and_down_through_its_own_host() {
         "",
     );
     assert_eq!(render::human(&down), without_devboxs_log);
-    assert_eq!((down.vm.as_deref(), down.kept.len()), (Some("devbox"), 5));
+    assert_eq!((down.vm.as_deref(), down.kept.len()), (Some("devbox"), 3));
     assert_eq!(moi.machine.files(), before);
 }
 
@@ -246,7 +245,6 @@ fn moi_turns_the_metrics_agent_on_for_its_hub_and_off_again() {
     let paths = setup::Paths::default();
     let options = UpOptions {
         domain: Some("example.com".to_owned()),
-        wake_password: Some(SecretString::new("FAKE-wake-password")),
         ..UpOptions::default()
     };
     assert_eq!(options.metrics, Setting::Keep, "as it is, unless moi says otherwise");
@@ -324,12 +322,21 @@ fn moi_runs_devboxs_own_commands_and_terminal_with_its_questions_and_its_part() 
     };
     let options = UpOptions {
         domain: Some("example.com".to_owned()),
-        wake_password: Some(SecretString::new("FAKE-wake-password")),
         ..UpOptions::default()
+    };
+    // moi has names in the house for DevRex and the editor.
+    let options = UpOptions {
+        home: Some(vec![setup::passkey::HomeAddress {
+            host: "dev.home".to_owned(),
+            code: "code.home".to_owned(),
+        }]),
+        ..options
     };
     let flags = UpFlags { yes: true, ..UpFlags::default() };
     let mut out = Vec::new();
     let done = commands::up(&front, options, &flags, &mut MoiExtras, &mut out).unwrap();
+    let place = setup::passkey::devrex(&system, &setup::Paths::default()).unwrap();
+    assert_eq!((place.host.as_str(), place.home[0].host.as_str()), ("dev.example.com", "dev.home"));
     let said = String::from_utf8(out).unwrap();
     assert!(said.contains("    DNS: devbox.example.com → 203.0.113.7\n"), "{said}");
     assert!(said.contains("DNS: created devbox.example.com\n"), "{said}");

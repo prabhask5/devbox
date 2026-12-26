@@ -233,6 +233,7 @@ func (g *Gateway) checkBusy(ctx context.Context) bool {
 		g.sameAgain(DecisionCheck)
 	}
 	g.leftovers(report)
+	g.notices(report)
 	g.watchDisk(report)
 	if report.SleepRequest != nil {
 		request := *report.SleepRequest
@@ -483,6 +484,17 @@ func (g *Gateway) leftovers(report *BusyReport) {
 		}
 		g.leftoversTold[key] = true
 		g.decide(DecisionStopped, "stopped "+left.Name+", left running by a terminal closed at "+at(left.ClosedAt)+"; devbox clean removes what it made")
+	}
+}
+
+// notices pushes what the VM has for the phone, each once. The caller holds mu.
+func (g *Gateway) notices(report *BusyReport) {
+	for _, notice := range report.Notices {
+		if notice.ID == "" || notice.Title == "" || notice.Text == "" || g.leftoversTold["notice "+notice.ID] {
+			continue
+		}
+		g.leftoversTold["notice "+notice.ID] = true
+		g.push(notice.Title, notice.Text)
 	}
 }
 

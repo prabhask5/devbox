@@ -3,8 +3,8 @@
 # as root; running it again changes nothing that is already as it should be.
 #
 # Next to it: `env` (what to install, written by `devbox up`), `units/`, `code-server/`,
-# `agents/`, `mac/`, `rex/`, `root/`, optionally `bin/` (devbox, when it comes from the host instead of a
-# release), `github-token` and `ntfy.toml`. `DEVBOX_ROOT` is put in
+# `agents/`, `mac/`, `root/`, optionally `bin/` (devbox, when it comes from the host instead of a
+# release), and `github-token`. `DEVBOX_ROOT` is put in
 # front of the paths outside the user's home, for the tests.
 set -euo pipefail
 bundle=$(cd "$(dirname "$0")" && pwd)
@@ -318,11 +318,6 @@ step "rex"
 # user's personal server, which keeps their sessions and starts at boot.
 command -v rex >/dev/null || curl -fsSL https://pkgs.superlogical.com/rex/install.sh | sh >/dev/null
 as_user rex server install >/dev/null
-as_user mkdir -p "$home/.config/rex"
-give -m 644 "$bundle/rex/devbox.lua" "$home/.config/rex/devbox.lua"
-grep -qxF 'require("devbox")' "$home/.config/rex/init.lua" 2>/dev/null ||
-  as_user sh -c "printf '%s\n' 'require(\"devbox\")' >> '$home/.config/rex/init.lua'"
-as_user rex config reload >/dev/null 2>&1 || true
 
 as_user systemctl --user enable --now devbox-context.timer >/dev/null 2>&1
 # Sessions that leave nothing behind: the sweeper, the Docker socket of each terminal, and the
@@ -335,27 +330,23 @@ if [ "${CLEANUP:-on}" = off ]; then
 else
   as_user rm -f "$home/.config/devbox/cleanup"
 fi
-if [ -f "$bundle/ntfy.toml" ]; then
-  give -m 600 "$bundle/ntfy.toml" "$home/.config/devbox/ntfy.toml"
-  rm -f "$bundle/ntfy.toml"
+# What devbox 1 kept here and nothing uses: its alerts, its actions for Rex's own apps, and Claude
+# Code's Remote Control, which it turned on for every session.
+if [ -e "$home/.config/systemd/user/devbox-alerts.service" ]; then
+  as_user systemctl --user disable --now devbox-alerts.service >/dev/null 2>&1 || true
+  rm -f "$home/.config/systemd/user/devbox-alerts.service" "$home/.config/devbox/ntfy.toml" "$home/.config/rex/devbox.lua"
+  as_user systemctl --user daemon-reload
+  if [ -f "$home/.config/rex/init.lua" ]; then
+    as_user sed -i '/^require("devbox")$/d' "$home/.config/rex/init.lua"
+  fi
+  as_user sh -c 'jq "del(.remoteControlAtStartup)" "$1" > "$1.new" && mv -f "$1.new" "$1"' sh "$home/.claude/settings.json" 2>/dev/null || true
 fi
-as_user systemctl --user enable devbox-alerts.service >/dev/null 2>&1
-as_user systemctl --user restart devbox-alerts.service >/dev/null 2>&1 || true
 # devbox and the agents in ~/.local/bin are found from every shell too (`pin`, above).
 for name in devbox claude codex opencode; do
   pin "$name"
 done
-# Every Claude Code session connects to Remote Control, so the Claude app and claude.ai/code reach
-# it with nothing to start first. A choice of the user's in the file (true or false) is kept, and so
-# is a file that is not JSON.
-claude_settings=$home/.claude/settings.json
-as_user mkdir -p "$home/.claude"
-[ -s "$claude_settings" ] || as_user sh -c 'printf "{}\n" > "$1"' sh "$claude_settings"
-if jq -e 'type == "object" and (has("remoteControlAtStartup") | not)' "$claude_settings" >/dev/null 2>&1; then
-  as_user sh -c 'jq ".remoteControlAtStartup = true" "$1" > "$1.new" && mv -f "$1.new" "$1"' sh "$claude_settings"
-fi
 # A new interactive shell that would start in the home folder starts in ~/code, where the editor
-# opens: Rex's terminals and `ssh devbox`. A command run over SSH, and a shell opened elsewhere, are
+# opens: `ssh devbox` and the editor's terminals. A command run over SSH, and a shell opened elsewhere, are
 # left where they are.
 start='case $- in *i*) [ "$PWD" = "$HOME" ] && [ -d "$HOME/code" ] && cd "$HOME/code" ;; esac # devbox: start in ~/code'
 grep -qF '# devbox: start in ~/code' "$home/.bashrc" 2>/dev/null \

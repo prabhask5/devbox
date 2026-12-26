@@ -573,23 +573,15 @@ fn upgrade_agent(system: &dyn System, options: &Options, agent: &NpmAgent, repor
     step(report, name, outcome);
 }
 
-/// Pushes `said` to the phone, at most once a day for `name`, when ntfy is set up in the VM.
+/// Tells the phone, at most once a day for `name`.
 fn tell_once_a_day(system: &dyn System, options: &Options, name: &str, said: &str) {
-    let marker = options.state_dir.join(format!("maintain-told-{name}"));
-    let now = unix_now(system);
-    let told = system
-        .read(&marker)
-        .ok()
-        .and_then(|text| String::from_utf8_lossy(&text).trim().parse::<u64>().ok());
-    if told.is_some_and(|at| now.saturating_sub(at) < 24 * 60 * 60) {
-        return;
-    }
-    let Ok(settings) = crate::ntfy_settings(system) else { return };
-    let message = devbox_core::ntfy::Message::new(format!("devbox: {name} was not upgraded"), said);
-    if devbox_core::ntfy::publish(system, &settings, &message).is_ok() {
-        let _ = system.create_dir_all(&options.state_dir, 0o755);
-        let _ = system.write(&marker, format!("{now}\n").as_bytes(), 0o644);
-    }
+    crate::phone::tell(
+        system,
+        &options.state_dir,
+        (name, 24 * 60 * 60),
+        &format!("{name} was not upgraded"),
+        said,
+    );
 }
 
 /// The npm packages installed in the user's prefix, with their versions.

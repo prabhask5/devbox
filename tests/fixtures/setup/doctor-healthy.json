@@ -13,12 +13,6 @@
       "title": "The server's config is valid"
     },
     {
-      "detail": "/etc/devbox/secrets.toml",
-      "id": "secrets",
-      "result": "ok",
-      "title": "The secrets are valid and private"
-    },
-    {
       "detail": "devbox, running",
       "id": "instance",
       "result": "ok",
@@ -62,6 +56,12 @@
     },
     {
       "detail": "203.0.113.7",
+      "id": "dns-dev",
+      "result": "ok",
+      "title": "dev.example.com resolves"
+    },
+    {
+      "detail": "203.0.113.7",
       "id": "dns-code",
       "result": "ok",
       "title": "code.example.com resolves"
@@ -89,6 +89,18 @@
       "id": "ssh-public",
       "result": "ok",
       "title": "devbox.example.com port 22 is the gateway, from the internet"
+    },
+    {
+      "detail": "a passkey is made",
+      "id": "passkey",
+      "result": "ok",
+      "title": "Somebody can sign in to DevRex"
+    },
+    {
+      "detail": "1 let in (`devbox ssh keys` lists them)",
+      "id": "ssh-keys",
+      "result": "ok",
+      "title": "The computers that may `ssh devbox` hold their keys"
     },
     {
       "detail": "only its SHA256SUMS: the build attestations take gh, installed and signed in (`sudo gh auth login` on the server)",

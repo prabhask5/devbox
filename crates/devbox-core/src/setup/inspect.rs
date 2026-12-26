@@ -8,7 +8,7 @@ use std::time::Duration;
 use serde_json::{Value, json};
 
 use super::vm::remembered;
-use super::{Paths, SetupError, existing_config, existing_secrets, fail, files, read, run};
+use super::{Paths, SetupError, existing_config, fail, files, passkey, read, run, ssh};
 use crate::incus::{Exec, Incus, Instance};
 use crate::system::{Command, System};
 
@@ -165,7 +165,7 @@ pub fn status(system: &dyn System, options: &StatusOptions) -> Result<StatusRepo
     let paths = &options.paths;
     let Some(config) = existing_config(system, paths) else { return not_set_up(paths) };
     let name = config["instance"].as_str().unwrap_or_default();
-    let code_host = config["hosts"]["code"].as_str().unwrap_or_default();
+    let dev = dev_host(&config, passkey::devrex(system, paths));
     let incus = Incus::new(system, &paths.incus_socket);
     let instance = incus.instance(name);
     // Asked of Incus and the host only: a sleeping VM is not woken for it.
@@ -181,7 +181,7 @@ pub fn status(system: &dyn System, options: &StatusOptions) -> Result<StatusRepo
             json!({"name": name, "state": "unknown", "memorySaved": false, "error": error.to_string()})
         }
     };
-    let health = fetch(system, &format!("https://{code_host}/__devbox/health"));
+    let health = fetch(system, &format!("https://{dev}/api/v1/health"));
     // The gateway's own state is asked where it listens, on this host: the public path may have
     // something in front of it (Cloudflare Access) that lets only the health through. Health
     // itself is asked publicly, because that is what it reports on.
@@ -215,7 +215,7 @@ pub fn status(system: &dyn System, options: &StatusOptions) -> Result<StatusRepo
         "v": 1,
         "now": now,
         "domain": config["domain"],
-        "hosts": config["hosts"],
+        "hosts": {"dev": dev, "code": config["hosts"]["code"], "ssh": config["hosts"]["ssh"]},
         "vm": {"name": vm["name"], "state": vm["state"], "memorySaved": vm["memorySaved"], "address": config["vm"]["address"], "user": user},
         "gateway": {
             "version": gateway["version"],
@@ -298,11 +298,9 @@ pub fn status(system: &dyn System, options: &StatusOptions) -> Result<StatusRepo
     if let Some(metrics) = metrics {
         report["metrics"] = metrics;
     }
-    // Only while the host shell is on, for the same reason.
-    if config["host_shell"].is_object() {
-        let mut shell = super::host_shell::status(system, paths, &config);
-        shell["open"] = gateway["hostShell"]["open"].clone();
-        report["hostShell"] = shell;
+    // Whether anybody can sign in to DevRex; absent when the gateway cannot be asked.
+    if let Some(made) = passkey::made(system, paths) {
+        report["passkey"] = json!(made);
     }
     // The dotfiles' agent kits, as the VM last applied them; only in a VM that runs and has
     // kits, so that the report is otherwise what it always was.
@@ -618,6 +616,13 @@ pub(crate) fn render_status(status: &Value, zone: &crate::zone::Zone) -> String 
         let _ = writeln!(out, "              ✗ {differs}");
     }
     let _ = writeln!(out, "  Health      {health}");
+    let _ = writeln!(out, "  DevRex      https://{}", text(&status["hosts"]["dev"]));
+    if status["passkey"] == false {
+        let _ = writeln!(
+            out,
+            "              ✗ nobody can sign in yet: `devbox passkey` gives the link that makes your passkey"
+        );
+    }
     let _ = writeln!(out, "  Editor      https://{}", text(&status["hosts"]["code"]));
     let ssh = ssh_line(text(&status["hosts"]["ssh"]), gateway);
     let _ = writeln!(out, "  SSH         {ssh}");
@@ -661,44 +666,11 @@ pub(crate) fn render_status(status: &Value, zone: &crate::zone::Zone) -> String 
     if status["metrics"].is_object() {
         let _ = writeln!(out, "  Metrics     {}", render_metrics(&status["metrics"]));
     }
-    if status["hostShell"]["on"] == true {
-        let _ = writeln!(
-            out,
-            "  Server      {}",
-            render_host_shell(&status["hostShell"], &status["hosts"]["ssh"])
-        );
-    }
     for (i, kit) in status["kits"].as_array().into_iter().flatten().enumerate() {
         let label = if i == 0 { "Kits" } else { "" };
         let _ = writeln!(out, "  {label:<12}{}", crate::kits::line(kit));
     }
     out
-}
-
-/// The host shell's line of `status`: how to reach it, as whom, and the keys that may.
-fn render_host_shell(shell: &Value, ssh_host: &Value) -> String {
-    let text = |value: &Value| value.as_str().unwrap_or("?").to_owned();
-    let keys: Vec<String> = shell["keys"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .map(|key| format!("{} ({})", text(&key["name"]), text(&key["fingerprint"])))
-        .collect();
-    let mut line = format!(
-        "its own shell is on: ssh {}@{}, as {} on this server",
-        super::host_shell::SSH_USER,
-        text(ssh_host),
-        text(&shell["user"])
-    );
-    if keys.is_empty() {
-        line.push_str("; no key may use it: on the server, `devbox up --host-shell` asks for the Rex app's key");
-    } else {
-        let _ = write!(line, "; keys: {}", keys.join(", "));
-    }
-    if let Some(open) = shell["open"].as_u64().filter(|open| *open > 0) {
-        let _ = write!(line, "; {open} open");
-    }
-    line
 }
 
 /// Why a VM that is up is not asleep, from the gateway's idle accounting; `None` when it is not up.
@@ -1308,22 +1280,6 @@ fn host_checks(
             None
         }
     };
-    let private =
-        system.metadata(&paths.secrets()).is_ok_and(|meta| meta.mode.trailing_zeros() >= 6);
-    let valid = existing_secrets(system, paths).is_some();
-    let secrets = paths.secrets().display().to_string();
-    let fix = if valid {
-        // Only the gateway, which owns the file, reads it.
-        Fix::run(
-            Place::Server,
-            format!("chmod 600 {secrets}"),
-            true,
-            "makes it private to the gateway again",
-        )
-    } else {
-        Fix::up("", "writes them; it asks for the wake password")
-    };
-    checks.check("secrets", "The secrets are valid and private", valid && private, secrets, fix);
     let config = config?;
     let instance = instance_checks(&incus, &config, checks);
     if let Some(found) = &instance {
@@ -1417,6 +1373,7 @@ fn public_checks(
     public: Option<&str>,
     checks: &mut Checks,
 ) {
+    let dev = dev_host(config, passkey::devrex(system, paths));
     let (code, ssh) = (
         config["hosts"]["code"].as_str().unwrap_or_default(),
         config["hosts"]["ssh"].as_str().unwrap_or_default(),
@@ -1449,7 +1406,9 @@ fn public_checks(
             _ => checks.check(
                 "routing",
                 "The editor's host is routed to the gateway",
-                files::existing_router(&routes, code).is_some(),
+                [dev.as_str(), code]
+                    .iter()
+                    .all(|host| files::existing_router(&routes, host).is_some()),
                 file,
                 Fix::up("", "writes the route"),
             ),
@@ -1476,20 +1435,22 @@ fn public_checks(
             ),
         );
     }
-    for (id, host) in [("dns-code", code), ("dns-ssh", ssh)] {
-        let resolved = run(system, "getent", &["hosts", host]).filter(|answer| !answer.is_empty());
+    for (id, host) in [("dns-dev", dev.as_str()), ("dns-code", code), ("dns-ssh", ssh)] {
+        let resolved = resolves(system, host);
         checks.check(
             id,
             &format!("{host} resolves"),
             resolved.is_some(),
-            resolved.map_or_else(
-                || "no address".to_owned(),
-                |answer| answer.split_whitespace().next().unwrap_or_default().to_owned(),
-            ),
-            record_fix(host, public),
+            resolved.unwrap_or_else(|| "no address".to_owned()),
+            if host == ssh {
+                record_fix(host, public)
+            } else {
+                Fix::say(web_record_words(host, public))
+            },
         );
     }
-    match fetch(system, &format!("https://{code}/__devbox/health")) {
+    let url = format!("https://{dev}/api/v1/health");
+    match fetch(system, &url) {
         Some(health) if health["status"] == json!("ok") => checks.add(
             "health",
             "The gateway is healthy, asked through the public host",
@@ -1508,21 +1469,21 @@ fn public_checks(
                 Err((problems.join("; "), Fix::say("each problem names its part; `devbox status` on the server shows them too"))),
             );
         }
-        None if super::behind_access(system, &format!("https://{code}/__devbox/health")) => checks.add(
+        None if super::behind_access(system, &url) => checks.add(
             "health",
             "The gateway is healthy, asked through the public host",
             Err((
-                format!("https://{code}/__devbox/health is behind Cloudflare Access: its sign-in page answers"),
-                Fix::say(format!("in Cloudflare Zero Trust, Access, Applications: add a self-hosted application for {code} with the path __devbox/health, and give it a policy with the action Bypass for Everyone; the editor stays behind Access")),
+                format!("{url} is behind Cloudflare Access: its sign-in page answers"),
+                Fix::say(format!("in Cloudflare Zero Trust, Access, Applications: add a self-hosted application for {dev} with the path api, and another with the path demo, each with a policy whose action is Bypass for Everyone; DevRex signs you in there itself, and its page stays behind Access")),
             )),
         ),
         None => checks.add(
             "health",
             "The gateway is healthy, asked through the public host",
             Err((
-                format!("https://{code}/__devbox/health does not answer"),
+                format!("{url} does not answer"),
                 Fix::say(format!(
-                    "the checks above say whether {code} resolves and is routed; on the server, `curl {}/__devbox/health` answers when the gateway runs, and then Traefik does not reach it",
+                    "the checks above say whether {dev} resolves and is routed; on the server, `curl {}/__devbox/health` answers when the gateway runs, and then Traefik does not reach it",
                     local(config["gateway"]["listen"].as_str().unwrap_or_default()).unwrap_or_else(|| "http://127.0.0.1:8080".to_owned())
                 )),
             )),
@@ -1533,6 +1494,31 @@ fn public_checks(
 /// What to add at the DNS provider for `host`, with the address when it is known.
 fn record_fix(host: &str, public: Option<&str>) -> Fix {
     Fix::say(record_words(host, public))
+}
+
+/// Where DevRex is: as `up` wrote it, else where it will be.
+fn dev_host(config: &Value, place: Option<passkey::DevRex>) -> String {
+    place.map_or_else(
+        || format!("dev.{}", config["domain"].as_str().unwrap_or_default()),
+        |place| place.host,
+    )
+}
+
+/// The address `host` has here, when it has one.
+pub(super) fn resolves(system: &dyn System, host: &str) -> Option<String> {
+    run(system, "getent", &["hosts", host])
+        .and_then(|answer| answer.split_whitespace().next().map(str::to_owned))
+}
+
+/// What to add at the DNS provider for a name a browser opens, in words: it may be proxied.
+pub(super) fn web_record_words(host: &str, public: Option<&str>) -> String {
+    let address = public.map_or_else(
+        || "this server's public address (https://api.ipify.org, opened on the server's network, shows it)".to_owned(),
+        |address| format!("the address {address}"),
+    );
+    format!(
+        "at your DNS provider: an A record for {host} with {address}; through Cloudflare's proxy or not, as you like"
+    )
 }
 
 /// What to add at the DNS provider for `host`, in words.
@@ -2228,103 +2214,6 @@ fn firewall_check(system: &dyn System, config: &Value, checks: &mut Checks) {
     }
 }
 
-/// The host shell, while it is on: the host's sshd answers as recorded, it lets the gateway's
-/// key in, Rex's server is there for the user, and some key may use it.
-fn host_shell_checks(system: &dyn System, paths: &Paths, config: &Value, checks: &mut Checks) {
-    use super::host_shell::{SSH_USER, account, authorized, rex_installed};
-    let shell = &config["host_shell"];
-    let user = shell["user"].as_str().unwrap_or_default();
-    let address = shell["address"].as_str().unwrap_or(super::host_shell::ADDRESS);
-    let (host, port) = address.rsplit_once(':').unwrap_or((address, "22"));
-    let title =
-        format!("This server's sshd answers on {address} with the host key devbox up recorded");
-    let pinned = shell["ssh_host_key"].as_str().unwrap_or_default();
-    let scan = Command::new("ssh-keyscan", ["-T", "5", "-t", "ed25519", "-p", port, host])
-        .timeout(Duration::from_secs(10));
-    let answered = system.run(&scan).ok().and_then(|output| {
-        output.text().lines().find_map(|line| {
-            let key = line.split_whitespace().skip(1).take(2).collect::<Vec<_>>().join(" ");
-            key.starts_with("ssh-ed25519 ").then_some(key)
-        })
-    });
-    match answered {
-        Some(key) if key == pinned => {
-            checks.add("host-shell-sshd", &title, Ok(format!("{address} answers")));
-        }
-        Some(_) => checks.add(
-            "host-shell-sshd",
-            &title,
-            Err((
-                format!("{address} answers with another host key"),
-                Fix::up("--host-shell", "records this server's key again"),
-            )),
-        ),
-        None => checks.add(
-            "host-shell-sshd",
-            &title,
-            Err((
-                format!("nothing answers SSH on {address}"),
-                Fix::run(
-                    Place::Server,
-                    "systemctl enable --now ssh",
-                    false,
-                    &format!(
-                        "starts OpenSSH's server, which the server's own shell reaches on {address}"
-                    ),
-                ),
-            )),
-        ),
-    }
-    let Some(account) = account(system, user) else {
-        checks.add(
-            "host-shell-user",
-            &format!("The user {user} is on this server"),
-            Err((
-                "there is no such user".to_owned(),
-                match system.env("SUDO_USER").filter(|u| !u.is_empty() && u != "root") {
-                    Some(you) => Fix::up(&format!("--host-shell --host-user {you}"), "logs in as you, the user who ran it"),
-                    None => Fix::say("on the server: `devbox up --host-shell --host-user` followed by the user you log in to the server with (`whoami` shows it), never root"),
-                },
-            )),
-        );
-        return;
-    };
-    let file = account.authorized_keys();
-    checks.check(
-        "host-shell-key",
-        &format!("The gateway's key may log in as {user} on this server"),
-        authorized(system, paths, &account),
-        if authorized(system, paths, &account) {
-            format!("devbox's block in {}", file.display())
-        } else {
-            format!(
-                "devbox's block is not at the top of {}, or not for the gateway's key",
-                file.display()
-            )
-        },
-        Fix::up("--host-shell", "puts the block back"),
-    );
-    checks.check(
-        "host-shell-rex",
-        &format!("Rex's server is installed for {user}"),
-        rex_installed(system, &account),
-        if rex_installed(system, &account) {
-            "it starts with the server"
-        } else {
-            "Rex or its server for this user is not there"
-        },
-        Fix::up("--host-shell", "installs Rex and starts its server"),
-    );
-    let keys = super::ssh::host_keys_listed(system, paths);
-    checks.check(
-        "host-shell-keys",
-        &format!("A key may reach this server as {SSH_USER}@"),
-        !keys.is_empty(),
-        format!("{} key(s) in {}", keys.len(), paths.host_authorized_keys().display()),
-        Fix::up("--host-shell", &format!("asks for the Rex app's key: in the Rex app, add a host with the Server Address {}, and copy its public key", crate::render::rex_address(super::host_shell::SSH_USER, config["hosts"]["ssh"].as_str().unwrap_or_default(), 22))),
-    );
-}
-
 /// No address that could be the user's is banned from the gateway's SSH server; the house's own
 /// address never should be. A stranger's ban is fine.
 fn ban_checks(system: &dyn System, config: &Value, checks: &mut Checks) {
@@ -2363,86 +2252,55 @@ fn ban_checks(system: &dyn System, config: &Value, checks: &mut Checks) {
     }
 }
 
-/// Each key that is let in: where it may go, and whether the gateway lets it in there, asked the
-/// way a device asks before it logs in.
-fn key_checks(system: &dyn System, paths: &Paths, checks: &mut Checks) {
-    use super::pair::{Probe, entries, named, place, probe};
-    use super::ssh::{self, KeyList, SshOptions};
-    let (Ok(place), Ok(report)) =
-        (place(system, paths), ssh::keys(system, &SshOptions { paths: paths.clone() }))
-    else {
+/// The computers that are let in, and each key a device offered since it last logged in and never
+/// signed with: that device cannot log in, whatever the gateway takes.
+fn key_checks(system: &dyn System, paths: &Paths, config: &Value, checks: &mut Checks) {
+    let Ok(report) = ssh::keys(system, &ssh::SshOptions { paths: paths.clone() }) else { return };
+    let title = "The computers that may `ssh devbox` hold their keys";
+    if report.keys.is_empty() {
+        checks.skip("ssh-keys", title, "no computer is let in yet: DevRex's settings let one in");
         return;
-    };
+    }
     let zone = crate::zone::Zone::load(system);
-    let unsigned = existing_config(system, paths)
-        .and_then(|config| gateway_status(system, &config))
-        .map(|status| ssh::unsigned_in(&status))
-        .unwrap_or_default();
-    for key in &report.keys {
-        let reach = key.reaches.iter().filter_map(|word| match word.as_str() {
-            "devbox" => Some(KeyList::Vm),
-            "server" => Some(KeyList::Host),
-            _ => None,
-        });
-        let lists: Vec<KeyList> = reach.collect();
-        let Some(reach) = super::pair::Reach::of(&lists) else { continue };
-        let entries = entries(&place, reach);
-        let title = format!("The key {} may reach {}", key.name, named(&entries));
-        let id = format!("ssh-key-{}", key.fingerprint.trim_start_matches("SHA256:"));
-        let mut refused = Vec::new();
-        let mut unknown = None;
-        let mut tested = 0;
-        for entry in &entries {
-            let Some(public) = ssh::public_key(system, paths, entry.list, &key.fingerprint) else {
-                continue;
-            };
-            if entry.list == KeyList::Host && !place.host_shell {
-                continue;
-            }
-            tested += 1;
-            match probe(system, paths, &entry.user, &public) {
-                Probe::Accepted => {}
-                Probe::Refused => refused.push(format!("{} ({}@)", entry.label, entry.user)),
-                Probe::Unknown { why } => unknown = Some(why),
-            }
-        }
-        // Only what was asked of the gateway is said: a key whose line cannot be read again
-        // was not tested, and is no line of its own.
-        if tested == 0 {
-            continue;
-        }
-        let offered = unsigned.iter().find(|u| {
-            u.fingerprint == key.fingerprint && key.last_used.is_none_or(|used| used < u.at)
-        });
-        match (refused.is_empty(), unknown, offered) {
-            (false, ..) => checks.add(
-                &id,
-                &title,
-                Err((
-                    format!("the gateway does not let it reach {}", refused.join(", ")),
-                    Fix::say("on the server: `devbox pair` lets the device in again, or `journalctl -u devbox-gateway` says why it refused"),
-                )),
-            ),
-            (true, Some(why), _) => checks.skip(&id, &title, &format!("not tested: {why}")),
-            // Offered by its device since it last logged in, and never signed with: the
-            // device cannot log in, whatever the gateway takes.
-            (true, None, Some(offered)) => checks.add(
-                &id,
-                &title,
-                Err((
-                    format!("the gateway takes this key, but {}", offered.sentence(&zone)),
-                    Fix::say("on that device, put the key back in its agent (on a Mac, `/usr/bin/ssh-add --apple-use-keychain ~/.ssh/id_ed25519`), or pair it again: on the server, `devbox pair`"),
-                )),
-            ),
-            // Only what was asked is said, never that a login works: the gateway was asked about
-            // the public key, as a device's client asks before it signs, and only the device can
-            // sign.
-            (true, None, None) => checks.add(
-                &id,
-                &title,
-                Ok("the gateway takes this key and lets it reach where it should; a login needs its private half, which only the device holds, and was not tried".to_owned()),
-            ),
-        }
+    let unsigned =
+        gateway_status(system, config).map(|status| ssh::unsigned_in(&status)).unwrap_or_default();
+    let cannot: Vec<String> = unsigned
+        .iter()
+        .filter(|offered| {
+            report.keys.iter().any(|key| {
+                key.fingerprint == offered.fingerprint
+                    && key.last_used.is_none_or(|used| used < offered.at)
+            })
+        })
+        .map(|offered| offered.sentence(&zone))
+        .collect();
+    checks.check(
+        "ssh-keys",
+        title,
+        cannot.is_empty(),
+        if cannot.is_empty() {
+            format!("{} let in (`devbox ssh keys` lists them)", report.keys.len())
+        } else {
+            cannot.join("; ")
+        },
+        Fix::say("on that computer, put the key back in its agent (on a Mac, `/usr/bin/ssh-add --apple-use-keychain ~/.ssh/id_ed25519`), or let it in again: in DevRex, Settings, Computers"),
+    );
+}
+
+/// Whether somebody can sign in to DevRex.
+fn passkey_check(system: &dyn System, paths: &Paths, checks: &mut Checks) {
+    let title = "Somebody can sign in to DevRex";
+    match passkey::made(system, paths) {
+        Some(true) => checks.add("passkey", title, Ok("a passkey is made".to_owned())),
+        Some(false) => checks.add(
+            "passkey",
+            title,
+            Err((
+                "no passkey is made yet".to_owned(),
+                Fix::say("on the server: `devbox passkey` gives a link that makes one, once, for 10 minutes"),
+            )),
+        ),
+        None => checks.skip("passkey", title, "the gateway does not say"),
     }
 }
 
@@ -2471,12 +2329,10 @@ pub fn doctor(system: &dyn System, options: &StatusOptions) -> DoctorReport {
         let public = public_address(system);
         public_checks(system, (&config, paths), public.as_deref(), &mut checks);
         outside_checks(system, paths, &config, public.as_deref(), &mut checks);
-        if config["host_shell"].is_object() {
-            host_shell_checks(system, paths, &config, &mut checks);
-        }
+        passkey_check(system, paths, &mut checks);
         if config["gateway"]["ssh_listen"].is_string() {
             ban_checks(system, &config, &mut checks);
-            key_checks(system, paths, &mut checks);
+            key_checks(system, paths, &config, &mut checks);
         }
         attestation_check(system, &mut checks);
         vm_checks(system, paths, &config, instance.as_ref(), &mut checks);

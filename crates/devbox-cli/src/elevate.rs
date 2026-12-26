@@ -1,7 +1,7 @@
 //! Running the host commands as root without typing `sudo` (ARCHITECTURE.md § Setup, Running as
 //! root).
 //!
-//! A host command (`up`, `down`, `update`, `status`, `doctor`, `ssh`, `ntfy`, `password`) started by
+//! A host command (`up`, `down`, `update`, `status`, `doctor`, `ssh`, `passkey`) started by
 //! another user is started again through `sudo` with the same arguments: sudo asks for the password,
 //! and the command runs as if it had been typed after `sudo`. In the VM nothing is ever elevated: its
 //! commands run as the user. devbox's own variables (`DEVBOX_*`) and the GitHub token
@@ -47,9 +47,7 @@ fn needs_root(system: &dyn System, command: &Command) -> bool {
                 | Command::Sleep { .. }
                 | Command::Doctor { .. }
                 | Command::Ssh { .. }
-                | Command::Pair { .. }
-                | Command::Ntfy { .. }
-                | Command::Password { .. }
+                | Command::Passkey { .. }
                 | Command::Archive { .. }
         )
 }

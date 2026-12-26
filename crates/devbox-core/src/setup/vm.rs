@@ -16,14 +16,13 @@ use crate::system::System;
 const BUNDLE: &str = "/var/lib/devbox-install";
 
 /// The files of the bundle that are the same for every VM: path in the bundle and content.
-const FILES: [(&str, &str); 18] = [
+const FILES: [(&str, &str); 16] = [
     ("install.sh", include_str!("../../vm/install.sh")),
     ("agents.sh", AGENTS_SCRIPT),
     ("packages.txt", include_str!("../../vm/packages.txt")),
     ("dotfiles.sh", include_str!("../../vm/dotfiles.sh")),
     ("units/devbox-context.service", include_str!("../../vm/units/devbox-context.service")),
     ("units/devbox-context.timer", include_str!("../../vm/units/devbox-context.timer")),
-    ("units/devbox-alerts.service", include_str!("../../vm/units/devbox-alerts.service")),
     ("units/devbox-clean.service", include_str!("../../vm/units/devbox-clean.service")),
     ("units/devbox-clean.timer", include_str!("../../vm/units/devbox-clean.timer")),
     ("units/devbox-sync.service", include_str!("../../vm/units/devbox-sync.service")),
@@ -33,7 +32,6 @@ const FILES: [(&str, &str); 18] = [
         include_str!("../../vm/units/devbox-docker-proxy.service"),
     ),
     ("root/devbox-root", include_str!("../../vm/root/devbox-root")),
-    ("rex/devbox.lua", include_str!("../../vm/rex/devbox.lua")),
     ("mac/mac", include_str!("../../vm/mac/mac")),
     ("mac/bridge", include_str!("../../vm/mac/bridge")),
     ("code-server/settings.json", include_str!("../../vm/code-server/settings.json")),
@@ -624,29 +622,6 @@ pub(crate) fn trust(
     })
 }
 
-/// Puts the ntfy settings into the VM, where `devbox alerts` reads them: the user's
-/// `~/.config/devbox/ntfy.toml`, mode 0600.
-pub(crate) fn ntfy(
-    system: &dyn System,
-    paths: &Paths,
-    incus: &Incus,
-    (instance, user): (&str, &str),
-    content: &[u8],
-) -> Result<(), SetupError> {
-    let inside = Inside { incus, instance };
-    inside.ready(system)?;
-    let user = inside.find_user(user)?;
-    let made = inside.user(&user, "mkdir -p \"$HOME/.config/devbox\"", Duration::from_secs(30))?;
-    if made.code != 0 {
-        return fail(format!("~/.config/devbox could not be made in the devbox:\n{}", tail(&made)));
-    }
-    let path = format!("{}/.config/devbox/ntfy.toml", user.home);
-    incus.push_file(instance, &path, content, 0o600, user.ids)?;
-    remember(system, paths, |record| {
-        record["ntfy"] = json!(super::files::fingerprint(&[content]));
-    })
-}
-
 /// Sets the VM's time zone to `name`, the host's, so that `date`, sshd's "Last login", its logs
 /// and its own `status` read like the host, and records it.
 pub(crate) fn zone(
@@ -1117,8 +1092,8 @@ pub(crate) fn with_host_key(system: &dyn System, paths: &Paths, content: &[u8]) 
     let text = String::from_utf8_lossy(content);
     let record = remembered(system, paths);
     let Some(key) = record["ssh"]["host_key"].as_str() else { return content.to_vec() };
-    // One recorded before gives way to the key the VM has now: in [vm] only, since
-    // [host_shell] has a key of the same name, the host's own.
+    // One recorded before gives way to the key the VM has now: in [vm] only, since a file of
+    // devbox 1's may have a key of the same name in another table.
     let mut table = String::new();
     let text: String = text
         .split_inclusive('\n')
