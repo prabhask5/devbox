@@ -197,6 +197,7 @@ function Stage({ ready }: { ready: (p: Player) => void }): JSX.Element {
       play,
       slow: (r) => {
         rate.current = r;
+        world.rate = r;
         setRate(r);
       },
       look: pick,
