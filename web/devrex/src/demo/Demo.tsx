@@ -74,8 +74,11 @@ function Stage({ ready }: { ready: (p: Player) => void }): JSX.Element {
     const wait = (ms: number): Promise<void> =>
       new Promise((yes, no) => {
         setTimeout(() => {
-          if (run.current === mine) yes();
-          else no(over);
+          // What was done before is on the page by the next frame, however fast this plays.
+          requestAnimationFrame(() => {
+            if (run.current === mine) yes();
+            else no(over);
+          });
         }, ms / rate.current);
       });
     const find = (selector: string, text?: string): HTMLElement | undefined =>
@@ -145,7 +148,11 @@ function Stage({ ready }: { ready: (p: Player) => void }): JSX.Element {
         send("pointerup", 1);
       },
       type: async (selector, text, fast = 30) => {
-        const e = find(selector);
+        let e = find(selector);
+        for (let i = 0; e === undefined && i < 20; i++) {
+          await wait(50);
+          e = find(selector);
+        }
         if (!(e instanceof HTMLInputElement || e instanceof HTMLTextAreaElement)) {
           missed(selector);
           return;

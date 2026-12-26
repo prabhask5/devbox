@@ -409,7 +409,8 @@ function Page({
                 return;
               }
               if (mine === b.id) return;
-              if (phone) choose({ id: b.id, write: false });
+              // With nothing in it yet there is nothing to comment on.
+              if (phone && !("md" in b && b.md === "")) choose({ id: b.id, write: false });
               else edit(b.id);
             }}
           >

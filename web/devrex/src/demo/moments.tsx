@@ -390,8 +390,9 @@ export const PLAYS: Record<Id, Play> = {
     const area = document.querySelector(".comp");
     const files = new DataTransfer();
     for (const n of [0, 1]) {
-      const picture = await (await fetch(pasted(n))).blob();
-      files.items.add(new File([picture], `shot${String(n)}.svg`, { type: "image/svg+xml" }));
+      const picture = pasted(n);
+      const drawn = decodeURIComponent(picture.slice(picture.indexOf(",") + 1));
+      files.items.add(new File([drawn], `shot${String(n)}.svg`, { type: "image/svg+xml" }));
     }
     area?.dispatchEvent(
       new ClipboardEvent("paste", { clipboardData: files, bubbles: true, cancelable: true }),
@@ -1310,11 +1311,12 @@ export const PLAYS: Record<Id, Play> = {
     };
     show({});
     s.put("/runs/feed/902");
+    await wait(200);
     s.see(".su", 250);
     s.tap(".su:nth-of-type(3)");
     const log = "runs/feed/902/jobs/3/log";
     const none = undefined as unknown as number;
-    for (const step of [
+    const steps: (() => unknown)[] = [
       () => {
         show({ state: "queued", started: none, ended: none });
       },
@@ -1324,29 +1326,28 @@ export const PLAYS: Record<Id, Play> = {
       () => {
         show({ state: "cancelled", started: none, ended: none });
       },
-      () => {
+      async () => {
         world.force(log, { v: { text: "" } });
         show({ state: "passed" });
-        setTimeout(() => {
-          s.tap(".sux .btn");
-        }, 60);
+        await wait(200);
+        s.tap(".sux .btn");
       },
       () => {
         show({ state: "standards" });
       },
-      () => {
+      async () => {
         world.force(log, { bad: { code: "slow", text: "" } });
         show({ state: "failed" });
+        await wait(100);
         s.tap(".su.on");
-        setTimeout(() => {
-          s.tap(".su:nth-of-type(3)");
-          setTimeout(() => {
-            s.tap(".sux .btn");
-          }, 60);
-        }, 60);
+        await wait(200);
+        s.tap(".su:nth-of-type(3)");
+        await wait(200);
+        s.tap(".sux .btn");
       },
-    ]) {
-      step();
+    ];
+    for (const step of steps) {
+      await step();
       await wait(2300);
     }
   },

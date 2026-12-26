@@ -1394,3 +1394,7 @@ button.su,
 .app:not(.ph) .full:has(.t3) > p {
   max-width: none;
 }
+.bk:first-child > .tapbar {
+  top: auto;
+  bottom: -46px;
+}

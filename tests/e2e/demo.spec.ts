@@ -19,9 +19,7 @@ function quiet(page: Page): string[] {
 
 const phone = (page: Page): boolean => (page.viewportSize()?.width ?? 0) < 760;
 
-test("the demo opens for anyone, and Show… lists what DevRex can look like", async ({
-  page,
-}) => {
+test("the demo opens for anyone, and Show… lists what DevRex can look like", async ({ page }) => {
   const said = quiet(page);
   await page.goto(`${DEV}/demo`);
   await page.getByRole("button", { name: "Show…" }).click();
@@ -31,9 +29,7 @@ test("the demo opens for anyone, and Show… lists what DevRex can look like", a
   expect(said).toEqual([]);
 });
 
-test("on a computer the demo shows the phone too, in a window of its own", async ({
-  page,
-}) => {
+test("on a computer the demo shows the phone too, in a window of its own", async ({ page }) => {
   test.skip(phone(page), "a phone has one layout");
   const said = quiet(page);
   await page.goto(`${DEV}/demo`);
@@ -45,9 +41,7 @@ test("on a computer the demo shows the phone too, in a window of its own", async
   expect(said).toEqual([]);
 });
 
-test("Play all goes from one moment to the next by itself", async ({
-  page,
-}) => {
+test("Play all goes from one moment to the next by itself", async ({ page }) => {
   await page.goto(`${DEV}/demo`);
   const name = page.locator(".demobar .dn8");
   await page.getByRole("button", { name: "Play all" }).click();
@@ -60,9 +54,7 @@ test("Play all goes from one moment to the next by itself", async ({
   await expect(page.getByRole("button", { name: "Play all" })).toBeVisible();
 });
 
-test("while the demo is on, every other page is its twin; Exit ends it", async ({
-  page,
-}) => {
+test("while the demo is on, every other page is its twin; Exit ends it", async ({ page }) => {
   await page.goto(`${DEV}/demo`);
   await page.goto(`${DEV}/sessions`);
   await expect(page).toHaveURL(`${DEV}/demo/sessions`);
@@ -91,34 +83,24 @@ test("every moment plays to its end", async ({ page }) => {
       devrexDemo.slow(4);
       devrexDemo.play(m);
     }, id);
-    await page.waitForFunction(
-      () => document.documentElement.dataset.demo === "over",
-      undefined,
-      {
-        timeout: 30_000,
-      },
-    );
+    await expect(page.locator("html"), id).toHaveAttribute("data-demo", "over", {
+      timeout: 30_000,
+    });
     // A press on what is not there, an error, a file that is missing: the console has each.
     expect(said, id).toEqual([]);
     expect(
-      await page.evaluate(
-        () => document.documentElement.scrollWidth - innerWidth,
-      ),
+      await page.evaluate(() => document.documentElement.scrollWidth - innerWidth),
       `${id} is wider than the screen`,
     ).toBeLessThanOrEqual(0);
   }
 });
 
-test("a question is answered in place, and the next one takes its room", async ({
-  page,
-}) => {
+test("a question is answered in place, and the next one takes its room", async ({ page }) => {
   await page.goto(`${DEV}/demo`);
   const title = page.getByRole("heading", { level: 1 });
   const n = Number.parseInt((await title.textContent()) ?? "", 10);
   await page.getByRole("button", { name: "30 days" }).click();
-  await expect(title).toHaveText(
-    new RegExp(`${String(n - 1)} things need you`),
-  );
+  await expect(title).toHaveText(new RegExp(`${String(n - 1)} things need you`));
   await expect(page.locator(".need.lead .q")).toHaveText(/real btrfs pool/);
 });
 
