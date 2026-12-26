@@ -31,6 +31,7 @@ The user-facing docs (`README.md`, `docs/`) describe what the tree does now, and
 | `devbox` | host and VM | Rust | Host: `up`, `down`, `status`, `doctor`, `pair`, `ssh keys`, `ssh unban`, `ntfy`, `update`, `sleep`, `archive`. VM: `sync`, `context`, `busy`, `awake`, `wake`, `maintain`, `alerts`, `clean`, `sleep`, `archive` (and, hidden, `agents`, `session`, `docker-proxy`). The crate is `devbox-cli` |
 | `devbox-core`, `devbox-sync`, `devbox-context` | | Rust | The libraries behind the CLI, on crates.io so that moi can embed them (`docs/embedding.md`) |
 | `devrexd` | VM, the user's systemd | Go, the gateway's own binary under this name | DevRex's sessions: agents and terminals, their copies of a repository, their networks, the docs (ARCHITECTURE.md § DevRex, *devrexd*). The gateway brings it into the VM and passes the app's requests on to it |
+| `devbox-machine` | a runner of GitHub's, Linux or macOS | Go | A session's heavy work: takes its files, runs its commands (ARCHITECTURE.md § DevRex, *devrexd*). Built for a release beside the gateway |
 | `devrex` | browser | TypeScript, Preact, Vite | DevRex, devbox's own app and its demo, built by `pnpm -C web run build:app` into `internal/site/app.gen`, which is committed and embedded (ARCHITECTURE.md § DevRex) |
 | `gateway-ui` | browser | TypeScript, Preact, Vite | The boot screen, built by `pnpm -C web run build:boot` into `internal/gateway/boot.gen.html`, which is committed and embedded |
 
@@ -38,7 +39,8 @@ Nine shapes cross Go and Rust: `devbox nudge`'s lines (`nudged <stamp>`, `quiet`
 
 ```
 cmd/devbox-gateway/   the gateway's main
-internal/             gateway, incus, pool, config, sys, httpx, password, secret; DevRex: api (/api/v1), devapi (its shapes), live, store, passkey, devrexd, rex (Rex's protocol), site (the embedded app)
+cmd/devbox-machine/   what runs on a machine of GitHub's
+internal/             gateway, incus, pool, config, sys, httpx, password, secret; DevRex: api (/api/v1), devapi (its shapes), live, store, passkey, devrexd, machine, rex (Rex's protocol), site (the embedded app)
 crates/               devbox-cli (the `devbox` binary), devbox-core, devbox-sync, devbox-context
 crates/devbox-core/vm/   what is installed into the VM, embedded in the CLI: installer, units, cloud-init; vm/metrics is the metrics agent's, outside the bundle; vm/agents is what every agent gets (qa, the skills, the machine instructions), written by `devbox agents`
 web/gateway-ui/       the boot screen

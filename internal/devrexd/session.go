@@ -67,12 +67,14 @@ type session struct {
 	preview [][]devapi.Piece
 	curve   [curveLong]int
 	stop    context.CancelFunc // ends what follows its agent
-	closing bool
-	turn    int64  // when the agent's turn began
-	pending bool   // its change is told soon
-	files   string // a plain terminal's: what runs in it
-	word    string // what devbox was last told it does, and at which uptime that began
-	wordAt  int64
+	// closed when what followed its agent last has ended
+	followed chan struct{}
+	closing  bool
+	turn     int64  // when the agent's turn began
+	pending  bool   // its change is told soon
+	files    string // a plain terminal's: what runs in it
+	word     string // what devbox was last told it does, and at which uptime that began
+	wordAt   int64
 
 	first    *message            // what is said once its agent is there
 	size     [2]int              // of its terminal
@@ -380,11 +382,19 @@ func (s *session) attach(ctx context.Context) {
 		s.stop()
 	}
 	s.stop = stop
+	before, over := s.followed, make(chan struct{})
+	s.followed = over
 	s.mu.Unlock()
 	s.d.wg.Go(func() { s.watch(ctx) })
-	if s.bot != nil {
-		s.d.wg.Go(func() { s.bot.follow(ctx) })
-	}
+	s.d.wg.Go(func() {
+		defer close(over)
+		if before != nil {
+			<-before // one follows an agent at a time, also after a resume
+		}
+		if s.bot != nil {
+			s.bot.follow(ctx)
+		}
+	})
 }
 
 func (s *session) detach() {

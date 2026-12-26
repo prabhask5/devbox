@@ -12,6 +12,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -323,6 +324,12 @@ func showCLI(args []string) int {
 		return 2
 	}
 	var shots []map[string]any
+	if args[0] == "--sweep" && len(args) == 2 { // what `qa shots` photographed, with what each is of
+		if shots, err = swept(args[1]); err != nil {
+			return complain(err)
+		}
+		args = nil
+	}
 	for _, a := range args {
 		path, err := filepath.Abs(a)
 		if err != nil {
@@ -338,6 +345,36 @@ func showCLI(args []string) int {
 	}
 	fmt.Print(got.Text)
 	return 0
+}
+
+// swept are the pictures of a sweep's report.
+func swept(report string) ([]map[string]any, error) {
+	data, err := os.ReadFile(report)
+	if err != nil {
+		return nil, err
+	}
+	var all []struct {
+		URL    string `json:"url"`
+		Screen string `json:"screen"`
+		Scheme string `json:"scheme"`
+		Engine string `json:"engine"`
+		Shot   string `json:"shot"`
+	}
+	if err := json.Unmarshal(data, &all); err != nil {
+		return nil, err
+	}
+	var shots []map[string]any
+	for _, one := range all {
+		if one.Shot == "" {
+			continue
+		}
+		u, err := url.Parse(one.URL)
+		if err != nil {
+			return nil, err
+		}
+		shots = append(shots, map[string]any{"file": one.Shot, "name": u.RequestURI(), "phone": one.Screen == "phone", "night": one.Scheme == "dark", "engine": one.Engine})
+	}
+	return shots, nil
 }
 
 const scheduleHelp = `usage:

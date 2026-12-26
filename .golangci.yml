@@ -36,6 +36,11 @@ linters:
       - path: ^internal/api/(dashboard|push|schedules)\.go$
         linters: [gosec]
         text: "G704:"
+      # The log is lines of JSON, in which what a page says is quoted. Here and not at the lines:
+      # whether the analysis finds a way from a request to them differs between two runs.
+      - path: ^internal/gateway/
+        linters: [gosec]
+        text: "G706:"
 formatters:
   enable:
     - gofmt
