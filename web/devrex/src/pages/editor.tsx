@@ -49,6 +49,11 @@ export function Editor({ backend }: { backend: Devbox }): JSX.Element {
     } catch {
       // Without storage it is tried each time.
     }
+    // Asked at this address, the cookie is this address's already.
+    if (backend.http.place.origin === "") {
+      location.reload();
+      return;
+    }
     const next = location.pathname + location.search + location.hash;
     backend.http.call("POST", "auth/ticket", { next }).then(
       (v) => {

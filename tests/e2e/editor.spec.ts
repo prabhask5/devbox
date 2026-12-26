@@ -57,6 +57,18 @@ test("a wake that fails says why, and is tried again from there", async ({ page 
   await expect(editor(page)).toBeVisible({ timeout: 30_000 });
 });
 
+test("it opens where DevRex's own address can't be reached", async ({ page }) => {
+  await signedIn(page, true);
+  await page.goto(EDITOR);
+  await expect(editor(page)).toBeVisible();
+  await page.context().route(`${DEVREX}/**`, (r) => r.abort());
+  await set(page.request, { idle: "1s" });
+  await expect(page.getByRole("button", { name: "Power up" })).toBeVisible({ timeout: 30_000 });
+  await set(page.request, { idle: "15m" });
+  await page.getByRole("button", { name: "Power up" }).click();
+  await expect(editor(page)).toBeVisible({ timeout: 30_000 });
+});
+
 test("a key keeps devbox awake when a sleep is near, and the page makes room when it goes", async ({
   page,
 }) => {

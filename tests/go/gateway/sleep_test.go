@@ -182,7 +182,7 @@ func TestAnEditorPageThroughASleepTheUserRequestedNeverWakesTheVM(t *testing.T) 
 	h.awake()
 	owner := requestOption(h.in)
 	workbench := h.get(codeHost, "/workbench", page, owner).body
-	if !strings.Contains(workbench, `<script src="/__devbox/editor.js" data-api="https://dev.example.com" defer></script></head>`) {
+	if !strings.Contains(workbench, `<script src="/__devbox/editor.js" defer></script></head>`) {
 		t.Errorf("the editor's page has no script of the gateway's:\n%s", workbench)
 	}
 	// The editor's page keeps the boot screen's background until the editor draws: no white between.

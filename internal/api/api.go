@@ -370,8 +370,23 @@ func at(pattern string) string {
 
 const bodyLimit = 1 << 20
 
-// ServeHTTP answers at a place's /api/v1. The editor's address has the one path that hands its
-// cookie over; everything its boot screen asks goes to DevRex's address, across origins.
+// editors says whether the editor's pages may ask for something, at DevRex's address or at their
+// own: what the boot screen and the warning of a sleep need, and no more. Any page may run at the
+// editor's address, an app behind its port forwarding too.
+func editors(r *http.Request) bool {
+	what := strings.TrimPrefix(r.URL.Path, devapi.Version+"/")
+	switch r.Method {
+	case http.MethodGet:
+		return what == "me" || what == "health" || what == "power" || what == "live" || what == "auth/passkey"
+	case http.MethodPost:
+		return what == "auth/passkey" || what == "auth/pin" || what == "auth/ticket" || what == "power/wake" || what == "power/stay"
+	}
+	return r.Method == http.MethodOptions
+}
+
+// ServeHTTP answers at a place's /api/v1. The boot screen at the editor's address asks at DevRex's,
+// across origins, so that signing in there opens both; and at its own where DevRex's can't be
+// reached.
 func (a *API) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	p, code, ok := a.Place(httpx.RequestHost(r))
 	if !ok {
@@ -387,12 +402,17 @@ func (a *API) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			a.useTicket(w, r, key)
 			return
 		}
-		devapi.Refuse(w, http.StatusNotFound, devapi.CodeGone, "The API is at DevRex's own address.")
-		return
+		if !editors(r) {
+			devapi.Refuse(w, http.StatusNotFound, devapi.CodeGone, "That is at DevRex's own address.")
+			return
+		}
 	}
-	origin := originHost(r)
-	if origin != "" && !strings.EqualFold(origin, p.Host) {
-		if p.Code == "" || !strings.EqualFold(origin, p.Code) {
+	origin, here := originHost(r), p.Host
+	if code {
+		here = p.Code
+	}
+	if origin != "" && !strings.EqualFold(origin, here) {
+		if code || p.Code == "" || !strings.EqualFold(origin, p.Code) || !editors(r) {
 			devapi.Refuse(w, http.StatusForbidden, devapi.CodeRefused, "Another site asked for this.")
 			return
 		}

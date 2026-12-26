@@ -15,7 +15,22 @@ else if (root !== null && api === "" && isDemo(location.pathname)) {
     render(<Demo />, root);
   });
 } else if (root !== null) {
-  void import("./pages/front.tsx").then(({ Front }) => {
-    render(<Front api={api} />, root);
+  void Promise.all([import("./pages/front.tsx"), asked()]).then(([{ Front }, at]) => {
+    render(<Front api={at} beside={api !== ""} />, root);
   });
+}
+
+/** Which address is asked. Beside the editor it is DevRex's, so that signing in opens both; where
+ * that can't be reached (its name leads nowhere yet), this page's own. */
+async function asked(): Promise<string> {
+  if (api === "") return "";
+  try {
+    const r = await fetch(`${api}/api/v1/me`, {
+      credentials: "include",
+      signal: AbortSignal.timeout(4000),
+    });
+    return r.headers.get("Content-Type")?.includes("json") === true ? api : "";
+  } catch {
+    return "";
+  }
 }

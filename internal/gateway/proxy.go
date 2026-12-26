@@ -6,8 +6,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
-	"html"
 	"io"
 	"log/slog"
 	"net"
@@ -80,18 +78,13 @@ func (g *Gateway) newForwarder(transport http.RoundTripper, target func(*setting
 // Before it, the boot screen's background for the document: the editor draws nothing until its
 // scripts ran, and a white page between the dark boot screen and the editor is a flash. The editor
 // paints over it with its own theme, light or dark.
-const editorScript = `<style>html{background:#0e1225}@media(prefers-color-scheme:light){html{background:#eceef6}}</style><script src="` + editorScriptPath + `" data-api="%s" defer></script>`
+const editorScript = `<style>html{background:#0e1225}@media(prefers-color-scheme:light){html{background:#eceef6}}</style><script src="` + editorScriptPath + `" defer></script>`
 
 // pageMax is the largest page the gateway reads to add its script; a larger one goes untouched.
 const pageMax = 4 << 20
 
-// apiKey is the request context's key for the address of DevRex beside the editor's.
-type apiKey struct{}
-
 // addEditorScript adds [editorScript] to an HTML page of code-server's, before </head>.
 func addEditorScript(resp *http.Response) error {
-	api, _ := resp.Request.Context().Value(apiKey{}).(string)
-	script := fmt.Sprintf(editorScript, html.EscapeString(api))
 	if !isPage(resp.Request) || resp.StatusCode != http.StatusOK ||
 		!strings.HasPrefix(resp.Header.Get("Content-Type"), "text/html") || resp.Header.Get("Content-Encoding") != "" {
 		return nil
@@ -102,7 +95,7 @@ func addEditorScript(resp *http.Response) error {
 		return err
 	}
 	if at := strings.Index(strings.ToLower(string(body)), "</head>"); at >= 0 && len(body) <= pageMax {
-		body = append(body[:at:at], append([]byte(script), body[at:]...)...)
+		body = append(body[:at:at], append([]byte(editorScript), body[at:]...)...)
 	}
 	resp.Body = io.NopCloser(bytes.NewReader(body))
 	resp.ContentLength = int64(len(body))
@@ -189,7 +182,7 @@ func (g *Gateway) serveHTTP(w http.ResponseWriter, r *http.Request) {
 	case g.site.Has(r.URL.Path):
 		g.site.ServeHTTP(w, r)
 		return
-	case strings.HasPrefix(r.URL.Path, devapi.Version+"/auth/ticket/"):
+	case strings.HasPrefix(r.URL.Path, devapi.Version+"/"):
 		g.api.ServeHTTP(w, r)
 		return
 	}
@@ -231,7 +224,6 @@ func (g *Gateway) serveHTTP(w http.ResponseWriter, r *http.Request) {
 			r = r.WithContext(context.WithValue(r.Context(), sessionKey{}, session))
 		}
 	}
-	r = r.WithContext(context.WithValue(r.Context(), apiKey{}, "https://"+place.Host))
 
 	// Only someone signed in uses the devbox: an internet scanner, a crawler or a link preview of
 	// the address is not activity.

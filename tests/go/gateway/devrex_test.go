@@ -186,7 +186,7 @@ func TestTheEditorsAddressIsBehindTheSameSignIn(t *testing.T) {
 	}
 	editor := cookie(cookieFrom(t, handed, "devbox_in"))
 	resp := h.get(codeHost, "/workbench", page, editor)
-	if !strings.Contains(resp.body, "workbench</body>") || !strings.Contains(resp.body, `data-api="https://dev.example.com"`) {
+	if !strings.Contains(resp.body, "workbench</body>") || !strings.Contains(resp.body, `/__devbox/editor.js`) {
 		t.Errorf("%d %s", resp.code, resp.body)
 	}
 	// While devbox sleeps the page is the boot screen, and nothing wakes it.

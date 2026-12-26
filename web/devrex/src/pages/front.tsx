@@ -8,25 +8,25 @@ import { startWorker } from "../net/worker.ts";
 import { Editor } from "./editor.tsx";
 
 /** DevRex, over devbox's API: the app at its own address, and the way in at the editor's. */
-export function Front({ api }: { api: string }): JSX.Element {
+export function Front({ api, beside }: { api: string; beside: boolean }): JSX.Element {
   const backend = useMemo(
     () =>
-      new Devbox(new Http({ origin: api }), api !== "", (path) => {
+      new Devbox(new Http({ origin: api }), beside, (path) => {
         location.assign(path);
       }),
-    [api],
+    [api, beside],
   );
   const ui = useRef<Ui | undefined>(undefined);
   useEffect(() => {
     void backend.open();
   }, [backend]);
   useEffect(() => {
-    if (api === "")
+    if (!beside)
       startWorker((path) => {
         ui.current?.go(path);
       });
-  }, [api]);
-  if (api !== "") return <Editor backend={backend} />;
+  }, [beside]);
+  if (beside) return <Editor backend={backend} />;
   return (
     <App
       store={backend.store}
