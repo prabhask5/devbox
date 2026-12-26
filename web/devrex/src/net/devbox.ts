@@ -2,7 +2,8 @@ import type { Act, Backend, Part, Problem, TerminalLine, TerminalSink } from "..
 import { EMPTY, Store } from "../store.ts";
 import type { State } from "../store.ts";
 import type { Chat, ChatItem, Gate, Power, Session, Settings } from "../types.ts";
-import type { Http } from "./http.ts";
+import { Github, outdates } from "./github.ts";
+import type { Answer, Http } from "./http.ts";
 import { Refused } from "./http.ts";
 import { forget, keep, readKept } from "./kept.ts";
 import type { Kept } from "./kept.ts";
@@ -42,23 +43,24 @@ const SETTINGS = [
   "dashboard",
 ] as const;
 
-/** Which reads an event makes old, by the start of their path. */
-function touches(e: Event): string[] {
+/** Whether an event makes a path old. */
+function old(e: Event, path: string): boolean {
   const id = typeof e.v === "string" ? e.v : ((e.v as { id?: string } | null)?.id ?? "");
+  const under = (p: string): boolean =>
+    path === p || path.startsWith(`${p}/`) || path.startsWith(`${p}?`);
   switch (e.k) {
     case "session":
-      return [`sessions/${id}`];
+      return under(`sessions/${id}`);
     case "screens":
-      return [`sessions/${id}/screens`];
+      return under(`sessions/${id}/screens`);
     case "doc":
-      return [`docs/${id}`, "docs/~"];
+      return under(`docs/${id}`) || path.startsWith("docs/~");
     case "pull":
-      return ["pulls"];
     case "run":
     case "live":
-      return ["runs", "pulls"];
+      return outdates(e.k, id, path);
     default:
-      return [];
+      return false;
   }
 }
 
@@ -81,6 +83,7 @@ export class Devbox implements Backend {
   readonly demo = false;
   readonly store = new Store();
   private readonly line: Line;
+  private readonly github: Github;
   private readonly readers = new Set<Reader>();
   private readonly wanted = new Map<Part, number>();
   private readonly reading = new Map<string, Promise<void>>();
@@ -95,6 +98,7 @@ export class Devbox implements Backend {
     private readonly gate: boolean,
     private readonly go: (path: string) => void = () => undefined,
   ) {
+    this.github = new Github(http);
     this.line = new Line({
       url: (after) => http.url(`live?after=${String(after)}`, "ws"),
       on: (e) => {
@@ -222,7 +226,7 @@ export class Devbox implements Backend {
       try {
         do {
           this.stale.delete(path);
-          const { value, asOf } = await this.http.get<unknown>(path);
+          const { value, asOf } = await this.ask(path);
           const at = asOf ?? Date.now();
           this.kept.set(path, { value, at });
           void keep(path, value, at);
@@ -236,6 +240,13 @@ export class Devbox implements Backend {
     })();
     this.reading.set(path, run);
     return run;
+  }
+
+  /** One path as the page knows it: GitHub's come from the dashboard, in its own shapes. */
+  private async ask(path: string): Promise<Answer<unknown>> {
+    return Github.has(path)
+      ? { value: await this.github.read(path) }
+      : this.http.get<unknown>(path);
   }
 
   private show(path: string, value: unknown): void {
@@ -348,7 +359,7 @@ export class Devbox implements Backend {
   }
 
   async read<T>(path: string): Promise<T> {
-    return (await this.http.get<T>(path)).value;
+    return (await this.ask(path)).value as T;
   }
 
   // What changed
@@ -395,19 +406,8 @@ export class Devbox implements Backend {
         if (this.wanted.has("waits")) void this.fetch("waits");
         break;
     }
-    const paths = touches(e);
-    if (paths.length === 0) return;
     for (const path of new Set([...this.readers].map((r) => r.path)))
-      if (
-        paths.some(
-          (p) =>
-            path === p ||
-            path.startsWith(`${p}/`) ||
-            path.startsWith(`${p}?`) ||
-            (p.endsWith("~") && path.startsWith(p)),
-        )
-      )
-        void this.fetch(path);
+      if (old(e, path)) void this.fetch(path);
   }
 
   private session(s: Session | { id: string; gone: true }): void {
@@ -756,10 +756,21 @@ export class Devbox implements Backend {
       case "comments-send":
         return call("POST", `docs/${a.doc}/comments/send`, { to: a.to });
       case "pull":
-        return call("POST", `pulls/${a.repo}/${String(a.number)}/${a.what}`);
+        await this.at(none, () => this.github.actOnPull(a.repo, a.number, a.what, a.commit));
+        this.actedOn(`pulls/${a.repo}/${String(a.number)}`);
+        return {};
       case "run":
-        return call("POST", `runs/${a.repo}/${String(a.id)}/${a.what}`);
+        await this.at(none, () => this.github.actOnRun(a.repo, a.id, a.what));
+        this.actedOn(`runs/${a.repo}/${String(a.id)}`);
+        return {};
     }
+  }
+
+  /** What was acted on is read again at once; the rest follows with the dashboard's own word. */
+  private actedOn(path: string): void {
+    for (const p of new Set([...this.readers].map((r) => r.path)))
+      if (p === path || /^(pulls|runs)(\?|$)/.test(p)) void this.fetch(p);
+    if (this.wanted.has("waits")) void this.fetch("waits");
   }
 
   private async thenLoad(done: Promise<{ id?: string }>): Promise<{ id?: string }> {

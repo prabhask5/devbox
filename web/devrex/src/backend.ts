@@ -41,7 +41,7 @@ export type Act =
   | { do: "comment-drop"; doc: string; id: string }
   | { do: "comment-reply"; doc: string; id: string; text: string }
   | { do: "comments-send"; doc: string; to: string }
-  | { do: "pull"; repo: string; number: number; what: PullAct }
+  | { do: "pull"; repo: string; number: number; commit: string; what: PullAct }
   | { do: "run"; repo: string; id: number; what: RunAct };
 
 export type PullAct =

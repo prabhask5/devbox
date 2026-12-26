@@ -1,0 +1,2754 @@
+{
+ "waits": {
+  "needs": [
+   {
+    "kind": "red",
+    "repo": "alex/lantern",
+    "title": "Main is red",
+    "text": "The last run on the default branch failed.",
+    "link": "/runs/alex/lantern/7670",
+    "at": "2026-12-25T20:24:00Z"
+   },
+   {
+    "kind": "merge",
+    "repo": "alex/harbor",
+    "title": "Retries wait longer each time",
+    "text": "Everything passed.",
+    "link": "/pulls/alex/harbor/41",
+    "pull": {
+     "repo": "alex/harbor",
+     "number": 41,
+     "title": "Retries wait longer each time",
+     "author": "alex",
+     "bot": false,
+     "draft": false,
+     "state": "open",
+     "branch": "backoff",
+     "base": "main",
+     "commit": "34a5e13b229663f5f8e667337f80572567ebde69",
+     "created": "2026-12-25T19:02:00Z",
+     "updated": "2026-12-25T21:02:00Z",
+     "added": 7,
+     "removed": 4,
+     "files": 2,
+     "url": "https://github.com/alex/harbor/pull/41",
+     "merge": "ready",
+     "ci": "passed",
+     "review": "reviewed",
+     "checks": [
+      {
+       "id": 90689,
+       "name": "ci / static",
+       "state": "passed",
+       "url": "https://github.com/alex/harbor",
+       "ended": "2026-12-25T20:57:01.917103528Z"
+      },
+      {
+       "id": 90690,
+       "name": "ci / unit",
+       "state": "passed",
+       "url": "https://github.com/alex/harbor",
+       "ended": "2026-12-25T20:57:07.446019438Z"
+      },
+      {
+       "id": 90691,
+       "name": "ci / required",
+       "state": "passed",
+       "url": "https://github.com/alex/harbor",
+       "ended": "2026-12-25T20:57:16.446019438Z"
+      }
+     ],
+     "how": "clean"
+    },
+    "at": "2026-12-25T21:02:00Z"
+   },
+   {
+    "kind": "standards",
+    "repo": "alex/atlas",
+    "title": "Bump serde from 1.0.219 to 1.0.221",
+    "text": "Nothing of the change failed; standards could not finish.",
+    "link": "/pulls/alex/atlas/211",
+    "pull": {
+     "repo": "alex/atlas",
+     "number": 211,
+     "title": "Bump serde from 1.0.219 to 1.0.221",
+     "author": "dependabot[bot]",
+     "bot": true,
+     "draft": false,
+     "state": "open",
+     "branch": "dependabot/cargo/serde-1.0.221",
+     "base": "main",
+     "commit": "a14649f7d1b9f713c85815bb35c4379823051661",
+     "created": "2026-12-25T16:24:00Z",
+     "updated": "2026-12-25T18:24:00Z",
+     "added": 7,
+     "removed": 4,
+     "files": 2,
+     "url": "https://github.com/alex/atlas/pull/211",
+     "merge": "standards",
+     "ci": "standards",
+     "review": "none",
+     "checks": [
+      {
+       "id": 90693,
+       "name": "ci / static",
+       "state": "passed",
+       "url": "https://github.com/alex/atlas",
+       "ended": "2026-12-25T18:14:53.587038947Z"
+      },
+      {
+       "id": 90694,
+       "name": "ci / unit",
+       "state": "passed",
+       "url": "https://github.com/alex/atlas",
+       "ended": "2026-12-25T18:16:26.933434934Z"
+      },
+      {
+       "id": 90695,
+       "name": "ci / image",
+       "state": "passed",
+       "url": "https://github.com/alex/atlas",
+       "ended": "2026-12-25T18:17:06.650574946Z"
+      },
+      {
+       "id": 90696,
+       "name": "ci / e2e",
+       "state": "passed",
+       "url": "https://github.com/alex/atlas",
+       "ended": "2026-12-25T18:19:31.597381083Z"
+      },
+      {
+       "id": 90697,
+       "name": "ci / required",
+       "state": "failed",
+       "url": "https://github.com/alex/atlas",
+       "ended": "2026-12-25T18:19:40.597381083Z"
+      }
+     ],
+     "how": "blocked"
+    },
+    "at": "2026-12-25T18:24:00Z"
+   }
+  ],
+  "repos": [
+   {
+    "name": "alex/atlas",
+    "private": false,
+    "default": "main",
+    "pushed": "2026-12-25T20:14:00Z",
+    "pipeline": "standards",
+    "main": "passed",
+    "main_run": 7675,
+    "nightly": "passed",
+    "night_run": 7656,
+    "release": {
+     "id": 77,
+     "tag": "v1.4.0",
+     "published": "2026-12-20T21:14:00Z",
+     "url": "https://github.com/alex/atlas/releases/tag/v1.4.0",
+     "draft": false,
+     "pre": false
+    },
+    "since": 4,
+    "issues": [],
+    "suites": [
+     {
+      "name": "static",
+      "tier": 1,
+      "tests": 4,
+      "seconds": 35.769918791416636
+     },
+     {
+      "name": "unit",
+      "tier": 1,
+      "tests": 6,
+      "seconds": 86.20170636726579
+     },
+     {
+      "name": "image",
+      "tier": 2,
+      "tests": 3,
+      "seconds": 134.58115427079832
+     },
+     {
+      "name": "e2e",
+      "tier": 2,
+      "tests": 4,
+      "seconds": 299.0564561788297
+     },
+     {
+      "name": "fuzz",
+      "tier": 3,
+      "tests": 2,
+      "seconds": 518.4110377595732
+     },
+     {
+      "systems": [
+       "ubuntu",
+       "fedora",
+       "arch"
+      ],
+      "name": "restore",
+      "tier": 3,
+      "tests": 12,
+      "seconds": 1675.6851534926814
+     }
+    ],
+    "releases": true,
+    "open_pulls": 3,
+    "standard": [
+     {
+      "name": "How pull requests are merged",
+      "ok": true
+     },
+     {
+      "name": "Alerts and secret scanning",
+      "ok": true
+     },
+     {
+      "name": "What the default branch takes",
+      "ok": true
+     },
+     {
+      "name": "The files every repository has",
+      "ok": false,
+      "says": ".githooks/pre-push: pull request #210 brings it",
+      "pulls": [
+       210
+      ]
+     },
+     {
+      "name": "README.md",
+      "ok": true
+     },
+     {
+      "name": "LICENSE",
+      "ok": true
+     },
+     {
+      "name": "SECURITY.md",
+      "ok": false,
+      "says": "missing"
+     },
+     {
+      "name": "ARCHITECTURE.md",
+      "ok": true
+     },
+     {
+      "name": "tests/ci.toml",
+      "ok": true
+     }
+    ]
+   },
+   {
+    "name": "alex/lantern",
+    "private": false,
+    "default": "main",
+    "pushed": "2026-12-25T13:14:00Z",
+    "pipeline": "standards",
+    "main": "failed",
+    "main_run": 7670,
+    "since": 0,
+    "issues": [
+     {
+      "repo": "alex/lantern",
+      "number": 88,
+      "title": "CI on main: 1 failure",
+      "url": "https://github.com/alex/lantern/issues/88",
+      "created": "2026-12-25T20:30:00Z"
+     }
+    ],
+    "suites": [
+     {
+      "name": "static",
+      "tier": 1,
+      "tests": 4,
+      "seconds": 20.26711275534491
+     },
+     {
+      "name": "unit",
+      "tier": 1,
+      "tests": 3,
+      "seconds": 20.24600133735413
+     },
+     {
+      "name": "e2e",
+      "tier": 2,
+      "tests": 3,
+      "seconds": 221.00454241906655
+     }
+    ],
+    "releases": false,
+    "open_pulls": 0,
+    "standard": []
+   },
+   {
+    "name": "alex/harbor",
+    "private": false,
+    "default": "main",
+    "pushed": "2026-12-24T16:14:00Z",
+    "pipeline": "standards",
+    "main": "passed",
+    "main_run": 7666,
+    "since": 0,
+    "issues": [],
+    "suites": [
+     {
+      "name": "static",
+      "tier": 1,
+      "tests": 2,
+      "seconds": 13.12259778213264
+     },
+     {
+      "name": "unit",
+      "tier": 1,
+      "tests": 3,
+      "seconds": 29.06643620549928
+     }
+    ],
+    "releases": false,
+    "open_pulls": 1,
+    "standard": []
+   },
+   {
+    "name": "alex/standards",
+    "private": false,
+    "default": "main",
+    "pushed": "2026-12-23T05:14:00Z",
+    "pipeline": "standards",
+    "main": "",
+    "since": 0,
+    "issues": [],
+    "suites": [],
+    "releases": false,
+    "open_pulls": 0,
+    "standard": []
+   },
+   {
+    "name": "alex/recipes",
+    "private": true,
+    "default": "main",
+    "pushed": "2026-12-21T04:14:00Z",
+    "pipeline": "none",
+    "main": "",
+    "since": 0,
+    "issues": [],
+    "suites": [],
+    "releases": false,
+    "open_pulls": 0,
+    "standard": []
+   }
+  ]
+ },
+ "pulls": [
+  {
+   "repo": "alex/atlas",
+   "number": 213,
+   "title": "A legend for the map",
+   "author": "alex",
+   "bot": false,
+   "draft": false,
+   "state": "open",
+   "branch": "legend",
+   "base": "main",
+   "commit": "744dde017b06c99aac5617b0457dc529a6812df1",
+   "created": "2026-12-25T19:12:00Z",
+   "updated": "2026-12-25T21:12:00Z",
+   "added": 7,
+   "removed": 4,
+   "files": 2,
+   "url": "https://github.com/alex/atlas/pull/213",
+   "merge": "waiting",
+   "ci": "running",
+   "review": "none",
+   "checks": [
+    {
+     "id": 90699,
+     "name": "ci / static",
+     "state": "passed",
+     "url": "https://github.com/alex/atlas",
+     "ended": "2026-12-25T21:12:17.696769051Z"
+    },
+    {
+     "id": 90700,
+     "name": "ci / unit",
+     "state": "running",
+     "url": "https://github.com/alex/atlas"
+    },
+    {
+     "id": 90701,
+     "name": "ci / image",
+     "state": "running",
+     "url": "https://github.com/alex/atlas"
+    },
+    {
+     "id": 90702,
+     "name": "ci / e2e",
+     "state": "running",
+     "url": "https://github.com/alex/atlas"
+    }
+   ],
+   "how": "blocked"
+  },
+  {
+   "repo": "alex/harbor",
+   "number": 41,
+   "title": "Retries wait longer each time",
+   "author": "alex",
+   "bot": false,
+   "draft": false,
+   "state": "open",
+   "branch": "backoff",
+   "base": "main",
+   "commit": "34a5e13b229663f5f8e667337f80572567ebde69",
+   "created": "2026-12-25T19:02:00Z",
+   "updated": "2026-12-25T21:02:00Z",
+   "added": 7,
+   "removed": 4,
+   "files": 2,
+   "url": "https://github.com/alex/harbor/pull/41",
+   "merge": "ready",
+   "ci": "passed",
+   "review": "reviewed",
+   "checks": [
+    {
+     "id": 90689,
+     "name": "ci / static",
+     "state": "passed",
+     "url": "https://github.com/alex/harbor",
+     "ended": "2026-12-25T20:57:01.917103528Z"
+    },
+    {
+     "id": 90690,
+     "name": "ci / unit",
+     "state": "passed",
+     "url": "https://github.com/alex/harbor",
+     "ended": "2026-12-25T20:57:07.446019438Z"
+    },
+    {
+     "id": 90691,
+     "name": "ci / required",
+     "state": "passed",
+     "url": "https://github.com/alex/harbor",
+     "ended": "2026-12-25T20:57:16.446019438Z"
+    }
+   ],
+   "how": "clean"
+  },
+  {
+   "repo": "alex/atlas",
+   "number": 212,
+   "title": "Import rows on every core",
+   "author": "alex",
+   "bot": false,
+   "draft": false,
+   "state": "open",
+   "branch": "faster-import",
+   "base": "main",
+   "commit": "fdcf8790d5f1ae361473995a36f1d824cb3df8e0",
+   "created": "2026-12-25T18:54:00Z",
+   "updated": "2026-12-25T20:54:00Z",
+   "added": 7,
+   "removed": 4,
+   "files": 2,
+   "url": "https://github.com/alex/atlas/pull/212",
+   "merge": "failing",
+   "ci": "failed",
+   "review": "due",
+   "checks": [
+    {
+     "id": 90683,
+     "name": "ci / static",
+     "state": "passed",
+     "url": "https://github.com/alex/atlas",
+     "ended": "2026-12-25T20:39:48.795986038Z"
+    },
+    {
+     "id": 90684,
+     "name": "ci / unit",
+     "state": "failed",
+     "url": "https://github.com/alex/atlas",
+     "ended": "2026-12-25T20:41:21.135265624Z"
+    },
+    {
+     "id": 90685,
+     "name": "ci / image",
+     "state": "passed",
+     "url": "https://github.com/alex/atlas",
+     "ended": "2026-12-25T20:41:58.103511465Z"
+    },
+    {
+     "id": 90686,
+     "name": "ci / e2e",
+     "state": "passed",
+     "url": "https://github.com/alex/atlas",
+     "ended": "2026-12-25T20:44:24.504663113Z"
+    },
+    {
+     "id": 90687,
+     "name": "ci / required",
+     "state": "failed",
+     "url": "https://github.com/alex/atlas",
+     "ended": "2026-12-25T20:44:33.504663113Z"
+    }
+   ],
+   "how": "blocked"
+  },
+  {
+   "repo": "alex/atlas",
+   "number": 211,
+   "title": "Bump serde from 1.0.219 to 1.0.221",
+   "author": "dependabot[bot]",
+   "bot": true,
+   "draft": false,
+   "state": "open",
+   "branch": "dependabot/cargo/serde-1.0.221",
+   "base": "main",
+   "commit": "a14649f7d1b9f713c85815bb35c4379823051661",
+   "created": "2026-12-25T16:24:00Z",
+   "updated": "2026-12-25T18:24:00Z",
+   "added": 7,
+   "removed": 4,
+   "files": 2,
+   "url": "https://github.com/alex/atlas/pull/211",
+   "merge": "standards",
+   "ci": "standards",
+   "review": "none",
+   "checks": [
+    {
+     "id": 90693,
+     "name": "ci / static",
+     "state": "passed",
+     "url": "https://github.com/alex/atlas",
+     "ended": "2026-12-25T18:14:53.587038947Z"
+    },
+    {
+     "id": 90694,
+     "name": "ci / unit",
+     "state": "passed",
+     "url": "https://github.com/alex/atlas",
+     "ended": "2026-12-25T18:16:26.933434934Z"
+    },
+    {
+     "id": 90695,
+     "name": "ci / image",
+     "state": "passed",
+     "url": "https://github.com/alex/atlas",
+     "ended": "2026-12-25T18:17:06.650574946Z"
+    },
+    {
+     "id": 90696,
+     "name": "ci / e2e",
+     "state": "passed",
+     "url": "https://github.com/alex/atlas",
+     "ended": "2026-12-25T18:19:31.597381083Z"
+    },
+    {
+     "id": 90697,
+     "name": "ci / required",
+     "state": "failed",
+     "url": "https://github.com/alex/atlas",
+     "ended": "2026-12-25T18:19:40.597381083Z"
+    }
+   ],
+   "how": "blocked"
+  }
+ ],
+ "pulls/past?repo=&most=40": {
+  "total": 6,
+  "pulls": [
+   {
+    "repo": "alex/lantern",
+    "number": 87,
+    "title": "Drafts are kept offline",
+    "author": "alex",
+    "bot": false,
+    "draft": false,
+    "state": "merged",
+    "branch": "change",
+    "base": "main",
+    "commit": "cabda2c226b118bf09d60db5778179a5253f6db4",
+    "created": "2026-12-25T15:24:00Z",
+    "updated": "2026-12-25T20:24:00Z",
+    "ended": "2026-12-25T20:24:00Z",
+    "added": 0,
+    "removed": 0,
+    "files": 0,
+    "url": "https://github.com/alex/lantern/pull/87",
+    "merge": "",
+    "ci": "",
+    "review": ""
+   },
+   {
+    "repo": "alex/atlas",
+    "number": 210,
+    "title": "Tiles are read once",
+    "author": "alex",
+    "bot": false,
+    "draft": false,
+    "state": "merged",
+    "branch": "change",
+    "base": "main",
+    "commit": "3e7978325e60a115fd5408b54772fc49405f3042",
+    "created": "2026-12-25T14:14:00Z",
+    "updated": "2026-12-25T19:14:00Z",
+    "ended": "2026-12-25T19:14:00Z",
+    "added": 0,
+    "removed": 0,
+    "files": 0,
+    "url": "https://github.com/alex/atlas/pull/210",
+    "merge": "",
+    "ci": "",
+    "review": ""
+   },
+   {
+    "repo": "alex/harbor",
+    "number": 40,
+    "title": "Workers stop when they are told",
+    "author": "alex",
+    "bot": false,
+    "draft": false,
+    "state": "merged",
+    "branch": "change",
+    "base": "main",
+    "commit": "3a83089baec7bf420b4445cd69bd4c3c6458c7c7",
+    "created": "2026-12-24T10:14:00Z",
+    "updated": "2026-12-24T15:14:00Z",
+    "ended": "2026-12-24T15:14:00Z",
+    "added": 0,
+    "removed": 0,
+    "files": 0,
+    "url": "https://github.com/alex/harbor/pull/40",
+    "merge": "",
+    "ci": "",
+    "review": ""
+   },
+   {
+    "repo": "alex/standards",
+    "number": 12,
+    "title": "One issue for each kind of run",
+    "author": "alex",
+    "bot": false,
+    "draft": false,
+    "state": "merged",
+    "branch": "change",
+    "base": "main",
+    "commit": "54bb3086247585c8b923a4bc950801372d14ce23",
+    "created": "2026-12-23T21:14:00Z",
+    "updated": "2026-12-24T02:14:00Z",
+    "ended": "2026-12-24T02:14:00Z",
+    "added": 0,
+    "removed": 0,
+    "files": 0,
+    "url": "https://github.com/alex/standards/pull/12",
+    "merge": "",
+    "ci": "",
+    "review": ""
+   },
+   {
+    "repo": "alex/atlas",
+    "number": 207,
+    "title": "Bump rayon from 1.10.0 to 1.11.0",
+    "author": "dependabot[bot]",
+    "bot": true,
+    "draft": false,
+    "state": "closed",
+    "branch": "change",
+    "base": "main",
+    "commit": "307c43529e004618c72f8c40d22aef3123203dc4",
+    "created": "2026-12-21T16:14:00Z",
+    "updated": "2026-12-21T21:14:00Z",
+    "ended": "2026-12-21T21:14:00Z",
+    "added": 0,
+    "removed": 0,
+    "files": 0,
+    "url": "https://github.com/alex/atlas/pull/207",
+    "merge": "",
+    "ci": "",
+    "review": ""
+   },
+   {
+    "repo": "alex/atlas",
+    "number": 150,
+    "title": "Roads that are closed are avoided",
+    "author": "alex",
+    "bot": false,
+    "draft": false,
+    "state": "merged",
+    "branch": "change",
+    "base": "main",
+    "commit": "cefe0b83750741842c7dbbbaa37b284e5d2eb050",
+    "created": "2026-11-15T16:14:00Z",
+    "updated": "2026-12-24T21:14:00Z",
+    "ended": "2026-11-15T21:14:00Z",
+    "added": 0,
+    "removed": 0,
+    "files": 0,
+    "url": "https://github.com/alex/atlas/pull/150",
+    "merge": "",
+    "ci": "",
+    "review": ""
+   }
+  ],
+  "repos": [
+   "alex/atlas",
+   "alex/harbor",
+   "alex/lantern",
+   "alex/standards"
+  ]
+ },
+ "pulls/alex/atlas/212": {
+  "pull": {
+   "repo": "alex/atlas",
+   "number": 212,
+   "title": "Import rows on every core",
+   "author": "alex",
+   "bot": false,
+   "draft": false,
+   "state": "open",
+   "branch": "faster-import",
+   "base": "main",
+   "commit": "fdcf8790d5f1ae361473995a36f1d824cb3df8e0",
+   "created": "2026-12-25T18:54:00Z",
+   "updated": "2026-12-25T20:54:00Z",
+   "added": 7,
+   "removed": 4,
+   "files": 2,
+   "url": "https://github.com/alex/atlas/pull/212",
+   "merge": "failing",
+   "ci": "failed",
+   "review": "due",
+   "checks": [
+    {
+     "id": 90683,
+     "name": "ci / static",
+     "state": "passed",
+     "url": "https://github.com/alex/atlas",
+     "ended": "2026-12-25T20:39:48.795986038Z"
+    },
+    {
+     "id": 90684,
+     "name": "ci / unit",
+     "state": "failed",
+     "url": "https://github.com/alex/atlas",
+     "ended": "2026-12-25T20:41:21.135265624Z"
+    },
+    {
+     "id": 90685,
+     "name": "ci / image",
+     "state": "passed",
+     "url": "https://github.com/alex/atlas",
+     "ended": "2026-12-25T20:41:58.103511465Z"
+    },
+    {
+     "id": 90686,
+     "name": "ci / e2e",
+     "state": "passed",
+     "url": "https://github.com/alex/atlas",
+     "ended": "2026-12-25T20:44:24.504663113Z"
+    },
+    {
+     "id": 90687,
+     "name": "ci / required",
+     "state": "failed",
+     "url": "https://github.com/alex/atlas",
+     "ended": "2026-12-25T20:44:33.504663113Z"
+    }
+   ],
+   "how": "blocked"
+  },
+  "body": "<p dir=\"auto\">Rows are cleaned on every core, so an import of a whole country takes a quarter of the time. Follows <a class=\"issue-link js-issue-link\" href=\"https://ci.example.com/pulls/alex/atlas/210\">#210</a>, for <a class=\"issue-link js-issue-link\" href=\"https://github.com/alex/atlas/issues/198\">#198</a>.</p>\n<h3 dir=\"auto\">What changed</h3>\n<ul dir=\"auto\">\n<li><code class=\"notranslate\">Import::read</code> hands rows to <a href=\"https://github.com/rayon-rs/rayon\">rayon</a></li>\n<li>doubled rows are dropped by their id</li>\n</ul>\n<p dir=\"auto\"><img src=\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='520' height='120'%3E%3Crect width='520' height='120' rx='8' fill='%23dfe8e4'/%3E%3Crect x='20' y='28' width='440' height='22' rx='4' fill='%238a9893'/%3E%3Crect x='20' y='68' width='116' height='22' rx='4' fill='%231c7d4d'/%3E%3C/svg%3E\" alt=\"Seconds an import takes, before and after\" style=\"max-width: 100%;\"></p>\n<ul class=\"contains-task-list\">\n<li class=\"task-list-item\"><input type=\"checkbox\" class=\"task-list-item-checkbox\" disabled=\"\" checked=\"\"> measured on a whole country</li>\n<li class=\"task-list-item\"><input type=\"checkbox\" class=\"task-list-item-checkbox\" disabled=\"\"> the export reads the new order</li>\n</ul>",
+  "talk": [
+   {
+    "author": "github-actions[bot]",
+    "avatar": "",
+    "kind": "standards",
+    "body": "<p>❌ <strong>1 test failed</strong> of 17 checks.</p><p><code>import::keeps_the_order</code> in <code>tests/import.rs:58</code></p><p><sub><a class=\"commit-link\" href=\"https://github.com/alex/atlas/commit/fdcf8790d5f1ae361473995a36f1d824cb3df8e0\"><tt>fdcf879</tt></a> · <a href=\"https://ci.example.com/runs/alex/atlas/7682\">run</a></sub></p>",
+    "at": "2026-12-25T20:46:00Z",
+    "url": "https://github.com/alex/atlas/pull/212#1"
+   },
+   {
+    "author": "alex",
+    "avatar": "",
+    "kind": "comment",
+    "body": "<p>The order matters to the export. Collect into slots instead of a list?</p>",
+    "at": "2026-12-25T20:54:00Z",
+    "url": "https://github.com/alex/atlas/pull/212#2"
+   },
+   {
+    "author": "alex",
+    "avatar": "",
+    "kind": "line",
+    "body": "<p><code>dedup_by_key</code> only drops neighbours.</p>",
+    "file": "src/import.rs",
+    "line": 48,
+    "at": "2026-12-25T20:55:00Z",
+    "url": "https://github.com/alex/atlas/pull/212#3"
+   }
+  ],
+  "run": {
+   "repo": "alex/atlas",
+   "id": 7682,
+   "attempt": 1,
+   "title": "Import rows on every core",
+   "branch": "faster-import",
+   "commit": "fdcf8790d5f1ae361473995a36f1d824cb3df8e0",
+   "event": "pull_request",
+   "mode": "pr",
+   "state": "failed",
+   "created": "2026-12-25T20:39:00Z",
+   "started": "2026-12-25T20:39:00Z",
+   "ended": "2026-12-25T20:44:36.504663113Z",
+   "url": "https://github.com/alex/atlas/actions/runs/7682",
+   "pull": 212,
+   "recorded": true,
+   "tests": 17,
+   "failed": 1,
+   "flaky": 1,
+   "minutes": 8.692323770711596,
+   "first_fail": 2.3522544270666668,
+   "sums": {
+    "queue": 43,
+    "hits": 4,
+    "suites": {
+     "e2e": 4.525077718564324,
+     "image": 2.201725191096115,
+     "static": 0.5465997673165324,
+     "unit": 1.4189210937346255
+    },
+    "tiers": {
+     "1": 2.3522544270666668,
+     "2": 5.408411051883333
+    }
+   },
+   "jobs": [
+    {
+     "id": 90683,
+     "name": "ci / static",
+     "state": "passed",
+     "queued": "2026-12-25T20:39:10Z",
+     "started": "2026-12-25T20:39:16Z",
+     "ended": "2026-12-25T20:39:48.795986038Z",
+     "url": "https://github.com/alex/atlas",
+     "suites": [
+      {
+       "id": "static",
+       "suite": "static",
+       "tier": 1,
+       "runner_seconds": 32.79598603899194,
+       "tests": [
+        {
+         "id": "cargo fmt",
+         "name": "cargo fmt",
+         "seconds": 11.07,
+         "verdict": "passed",
+         "attempts": 1
+        },
+        {
+         "id": "cargo clippy",
+         "name": "cargo clippy",
+         "seconds": 10.49,
+         "verdict": "passed",
+         "attempts": 1
+        },
+        {
+         "id": "no leftovers",
+         "name": "no leftovers",
+         "seconds": 10.21,
+         "verdict": "passed",
+         "attempts": 1
+        },
+        {
+         "id": "no secrets",
+         "name": "no secrets",
+         "seconds": 8.52,
+         "verdict": "passed",
+         "attempts": 1
+        }
+       ],
+       "steps": [
+        {
+         "name": "set up the toolchain",
+         "seconds": 6.2,
+         "ok": true
+        }
+       ],
+       "queue_seconds": 6,
+       "ended_seconds": 48.795986038,
+       "cache_hits": 1
+      }
+     ]
+    },
+    {
+     "id": 90684,
+     "name": "ci / unit",
+     "state": "failed",
+     "queued": "2026-12-25T20:39:13Z",
+     "started": "2026-12-25T20:39:56Z",
+     "ended": "2026-12-25T20:41:21.135265624Z",
+     "url": "https://github.com/alex/atlas",
+     "suites": [
+      {
+       "id": "unit",
+       "suite": "unit",
+       "tier": 1,
+       "runner_seconds": 85.13526562407753,
+       "tests": [
+        {
+         "id": "import::keeps_the_order",
+         "name": "import::keeps_the_order",
+         "seconds": 5.98,
+         "verdict": "failed",
+         "attempts": 1,
+         "file": "tests/import.rs",
+         "line": 58,
+         "message": "assertion failed: the rows come back in the order they were given\n  left:  [\"Harbour Street\", \"Mill Lane\", \"Abbey Road\"]\n right: [\"Abbey Road\", \"Harbour Street\", \"Mill Lane\"]",
+         "command": "standards run unit 'import::keeps_the_order'"
+        },
+        {
+         "id": "route::finds_the_shortest_way",
+         "name": "route::finds_the_shortest_way",
+         "seconds": 6.8,
+         "verdict": "passed",
+         "attempts": 1
+        },
+        {
+         "id": "route::a_closed_road_is_avoided",
+         "name": "route::a_closed_road_is_avoided",
+         "seconds": 15.03,
+         "verdict": "passed",
+         "attempts": 1
+        },
+        {
+         "id": "tiles::a_tile_is_read_once",
+         "name": "tiles::a_tile_is_read_once",
+         "seconds": 12.47,
+         "verdict": "passed",
+         "attempts": 1
+        }
+       ],
+       "steps": [
+        {
+         "name": "set up the toolchain",
+         "seconds": 6.2,
+         "ok": true
+        }
+       ],
+       "queue_seconds": 43,
+       "ended_seconds": 141.135265624,
+       "cache_hits": 1
+      }
+     ]
+    },
+    {
+     "id": 90685,
+     "name": "ci / image",
+     "state": "passed",
+     "queued": "2026-12-25T20:39:16Z",
+     "started": "2026-12-25T20:39:46Z",
+     "ended": "2026-12-25T20:41:58.103511465Z",
+     "url": "https://github.com/alex/atlas",
+     "suites": [
+      {
+       "id": "image",
+       "suite": "image",
+       "tier": 2,
+       "runner_seconds": 132.1035114657669,
+       "tests": [
+        {
+         "id": "it starts with nothing configured",
+         "name": "it starts with nothing configured",
+         "seconds": 23.04,
+         "verdict": "passed",
+         "attempts": 1
+        },
+        {
+         "id": "GET /health",
+         "name": "GET /health",
+         "seconds": 60.88,
+         "verdict": "passed",
+         "attempts": 1
+        },
+        {
+         "id": "GET /tiles/0/0/0",
+         "name": "GET /tiles/0/0/0",
+         "seconds": 49.55,
+         "verdict": "passed",
+         "attempts": 1
+        }
+       ],
+       "steps": [
+        {
+         "name": "set up the toolchain",
+         "seconds": 6.2,
+         "ok": true
+        }
+       ],
+       "queue_seconds": 30,
+       "ended_seconds": 178.103511465,
+       "cache_hits": 1
+      }
+     ]
+    },
+    {
+     "id": 90686,
+     "name": "ci / e2e",
+     "state": "passed",
+     "queued": "2026-12-25T20:39:19Z",
+     "started": "2026-12-25T20:39:53Z",
+     "ended": "2026-12-25T20:44:24.504663113Z",
+     "url": "https://github.com/alex/atlas",
+     "suites": [
+      {
+       "id": "e2e",
+       "suite": "e2e",
+       "tier": 2,
+       "runner_seconds": 271.50466311385946,
+       "tests": [
+        {
+         "id": "search > finds a street",
+         "name": "search > finds a street",
+         "seconds": 54.89,
+         "verdict": "flaky",
+         "attempts": 2,
+         "message": "timed out after 5 s: the tile was not drawn"
+        },
+        {
+         "id": "search > says when nothing is found",
+         "name": "search > says when nothing is found",
+         "seconds": 65.11,
+         "verdict": "passed",
+         "attempts": 1
+        },
+        {
+         "id": "map > zooms where the pointer is",
+         "name": "map > zooms where the pointer is",
+         "seconds": 58.26,
+         "verdict": "passed",
+         "attempts": 1
+        },
+        {
+         "id": "map > keeps its place after a reload",
+         "name": "map > keeps its place after a reload",
+         "seconds": 34.64,
+         "verdict": "passed",
+         "attempts": 1
+        }
+       ],
+       "steps": [
+        {
+         "name": "set up the toolchain",
+         "seconds": 6.2,
+         "ok": true
+        }
+       ],
+       "queue_seconds": 34,
+       "ended_seconds": 324.504663113,
+       "cache_hits": 1
+      }
+     ]
+    },
+    {
+     "id": 90687,
+     "name": "ci / required",
+     "state": "failed",
+     "queued": "2026-12-25T20:44:24.504663113Z",
+     "started": "2026-12-25T20:44:28.504663113Z",
+     "ended": "2026-12-25T20:44:33.504663113Z",
+     "url": "https://github.com/alex/atlas"
+    }
+   ],
+   "failures": [
+    {
+     "suite": "unit",
+     "id": "import::keeps_the_order",
+     "name": "import::keeps_the_order",
+     "seconds": 5.98,
+     "verdict": "failed",
+     "attempts": 1,
+     "file": "tests/import.rs",
+     "line": 58,
+     "message": "assertion failed: the rows come back in the order they were given\n  left:  [\"Harbour Street\", \"Mill Lane\", \"Abbey Road\"]\n right: [\"Abbey Road\", \"Harbour Street\", \"Mill Lane\"]",
+     "output": "reading 3 rows\nworker 2 took row 0\nworker 0 took row 1\nassertion failed: the rows come back in the order they were given\n  left:  [\"Harbour Street\", \"Mill Lane\", \"Abbey Road\"]\n right: [\"Abbey Road\", \"Harbour Street\", \"Mill Lane\"]",
+     "command": "standards run unit 'import::keeps_the_order'"
+    }
+   ],
+   "flakes": [
+    {
+     "suite": "e2e",
+     "id": "search > finds a street",
+     "name": "search > finds a street",
+     "seconds": 54.89,
+     "verdict": "flaky",
+     "attempts": 2,
+     "message": "timed out after 5 s: the tile was not drawn"
+    }
+   ],
+   "broken": []
+  }
+ },
+ "pulls/alex/atlas/212/files": [
+  {
+   "filename": "src/import.rs",
+   "status": "modified",
+   "additions": 5,
+   "deletions": 4,
+   "patch": "@@ -41,9 +41,12 @@ impl Import {\n     pub fn read(&mut self, rows: impl Iterator<Item = Row>) -> Result<Vec<Row>> {\n-        let mut out = Vec::new();\n-        for row in rows {\n-            out.push(self.clean(row)?);\n-        }\n+        let mut out: Vec<Row> = rows\n+            .par_bridge()\n+            .map(|row| self.clean(row))\n+            .collect::<Result<_>>()?;\n+        out.dedup_by_key(|row| row.id);\n         Ok(out)\n     }\n "
+  },
+  {
+   "filename": "assets/pin.png",
+   "status": "added",
+   "additions": 0,
+   "deletions": 0,
+   "patch": ""
+  }
+ ],
+ "runs?repo=&state=&most=40": {
+  "total": 133,
+  "runs": [
+   {
+    "repo": "alex/atlas",
+    "id": 7698,
+    "attempt": 1,
+    "title": "A legend for the map",
+    "branch": "legend",
+    "commit": "744dde017b06c99aac5617b0457dc529a6812df1",
+    "event": "pull_request",
+    "mode": "pr",
+    "state": "running",
+    "created": "2026-12-25T21:11:30Z",
+    "started": "2026-12-25T21:11:30Z",
+    "url": "https://github.com/alex/atlas/actions/runs/7698",
+    "pull": 213,
+    "recorded": false
+   },
+   {
+    "repo": "alex/harbor",
+    "id": 7688,
+    "attempt": 1,
+    "title": "Retries wait longer each time",
+    "branch": "backoff",
+    "commit": "34a5e13b229663f5f8e667337f80572567ebde69",
+    "event": "pull_request",
+    "mode": "pr",
+    "state": "passed",
+    "created": "2026-12-25T20:56:00Z",
+    "started": "2026-12-25T20:56:00Z",
+    "ended": "2026-12-25T20:57:19.446019438Z",
+    "url": "https://github.com/alex/harbor/actions/runs/7688",
+    "pull": 41,
+    "recorded": true,
+    "tests": 5,
+    "minutes": 0.6060520494539903,
+    "sums": {
+     "queue": 41,
+     "hits": 2,
+     "suites": {
+      "static": 0.1819517254772863,
+      "unit": 0.42410032397670394
+     },
+     "tiers": {
+      "1": 1.1241003239666665
+     }
+    }
+   },
+   {
+    "repo": "alex/atlas",
+    "id": 7682,
+    "attempt": 1,
+    "title": "Import rows on every core",
+    "branch": "faster-import",
+    "commit": "fdcf8790d5f1ae361473995a36f1d824cb3df8e0",
+    "event": "pull_request",
+    "mode": "pr",
+    "state": "failed",
+    "created": "2026-12-25T20:39:00Z",
+    "started": "2026-12-25T20:39:00Z",
+    "ended": "2026-12-25T20:44:36.504663113Z",
+    "url": "https://github.com/alex/atlas/actions/runs/7682",
+    "pull": 212,
+    "recorded": true,
+    "tests": 17,
+    "failed": 1,
+    "flaky": 1,
+    "minutes": 8.692323770711596,
+    "first_fail": 2.3522544270666668,
+    "sums": {
+     "queue": 43,
+     "hits": 4,
+     "suites": {
+      "e2e": 4.525077718564324,
+      "image": 2.201725191096115,
+      "static": 0.5465997673165324,
+      "unit": 1.4189210937346255
+     },
+     "tiers": {
+      "1": 2.3522544270666668,
+      "2": 5.408411051883333
+     }
+    }
+   },
+   {
+    "repo": "alex/lantern",
+    "id": 7670,
+    "attempt": 1,
+    "title": "Drafts are kept offline",
+    "branch": "main",
+    "commit": "0e3cd43635c9b53130e83d5d2910d5ffd0d84f24",
+    "event": "push",
+    "mode": "main",
+    "state": "failed",
+    "created": "2026-12-25T20:24:00Z",
+    "started": "2026-12-25T20:24:00Z",
+    "ended": "2026-12-25T20:28:21.004542419Z",
+    "url": "https://github.com/alex/lantern/actions/runs/7670",
+    "recorded": true,
+    "tests": 10,
+    "failed": 1,
+    "minutes": 4.358627608529426,
+    "sums": {
+     "queue": 31,
+     "hits": 2,
+     "misses": 1,
+     "suites": {
+      "e2e": 3.683409040317776,
+      "static": 0.33778521258908184,
+      "unit": 0.3374333556225688
+     },
+     "tiers": {
+      "1": 1.0541000222833334,
+      "2": 4.150075706983333
+     }
+    }
+   },
+   {
+    "repo": "alex/atlas",
+    "id": 7675,
+    "attempt": 1,
+    "title": "Tiles are read once (#210)",
+    "branch": "main",
+    "commit": "98ae24ff02505dcf688eb05cfec64c2edf82179c",
+    "event": "push",
+    "mode": "main",
+    "state": "passed",
+    "created": "2026-12-25T19:14:00Z",
+    "started": "2026-12-25T19:14:00Z",
+    "ended": "2026-12-25T19:23:49.411037759Z",
+    "url": "https://github.com/alex/atlas/actions/runs/7675",
+    "recorded": true,
+    "tests": 19,
+    "minutes": 17.90033788946473,
+    "sums": {
+     "queue": 37,
+     "hits": 3,
+     "misses": 2,
+     "suites": {
+      "e2e": 4.984274269647162,
+      "fuzz": 8.640183962659554,
+      "image": 2.2430192378466387,
+      "static": 0.5961653131902772,
+      "unit": 1.4366951061210964
+     },
+     "tiers": {
+      "1": 1.9866951061166667,
+      "2": 5.7342742696333335,
+      "3": 9.623517295983333
+     }
+    }
+   },
+   {
+    "repo": "alex/atlas",
+    "id": 7692,
+    "attempt": 1,
+    "title": "Bump serde from 1.0.219 to 1.0.221",
+    "branch": "dependabot/cargo/serde-1.0.221",
+    "commit": "a14649f7d1b9f713c85815bb35c4379823051661",
+    "event": "pull_request",
+    "mode": "pr",
+    "state": "standards",
+    "created": "2026-12-25T18:14:00Z",
+    "started": "2026-12-25T18:14:00Z",
+    "ended": "2026-12-25T18:19:43.597381083Z",
+    "url": "https://github.com/alex/atlas/actions/runs/7692",
+    "pull": 211,
+    "recorded": true,
+    "tests": 14,
+    "minutes": 9.412807165196153,
+    "incidents": [
+     "download base images"
+    ],
+    "sums": {
+     "queue": 42,
+     "hits": 4,
+     "again": {
+      "download base images": 1
+     },
+     "suites": {
+      "e2e": 5.043289684728443,
+      "image": 2.1441762491029244,
+      "static": 0.49311731578633106,
+      "unit": 1.7322239155784538
+     },
+     "tiers": {
+      "1": 2.448890582233333,
+      "2": 5.5266230180500004
+     }
+    }
+   },
+   {
+    "repo": "alex/atlas",
+    "id": 7656,
+    "attempt": 1,
+    "title": "Nightly",
+    "branch": "main",
+    "commit": "94a751cc356c79b8d1cc052b390fb719b52c86a8",
+    "event": "schedule",
+    "mode": "nightly",
+    "state": "passed",
+    "created": "2026-12-25T12:14:00Z",
+    "started": "2026-12-25T12:14:00Z",
+    "ended": "2026-12-25T12:25:09.649779028Z",
+    "url": "https://github.com/alex/atlas/actions/runs/7656",
+    "recorded": true,
+    "tests": 31,
+    "flaky": 1,
+    "minutes": 46.957210121701294,
+    "sums": {
+     "queue": 43,
+     "hits": 8,
+     "suites": {
+      "e2e": 4.283406823773968,
+      "fuzz": 10.342473585584647,
+      "image": 2.131395304787821,
+      "restore": 27.92808589154469,
+      "static": 0.6738270167510568,
+      "unit": 1.5980214992591035
+     },
+     "tiers": {
+      "1": 1.9813548325833332,
+      "2": 4.850073490433333,
+      "3": 10.960829650466668
+     }
+    }
+   },
+   {
+    "repo": "alex/harbor",
+    "id": 7666,
+    "attempt": 1,
+    "title": "Workers stop when they are told",
+    "branch": "main",
+    "commit": "ab452b39bbbd642563e4c8bf747099d47c678f90",
+    "event": "push",
+    "mode": "main",
+    "state": "passed",
+    "created": "2026-12-24T15:14:00Z",
+    "started": "2026-12-24T15:14:00Z",
+    "ended": "2026-12-24T15:15:12.066436205Z",
+    "url": "https://github.com/alex/harbor/actions/runs/7666",
+    "recorded": true,
+    "tests": 5,
+    "minutes": 0.703150566460532,
+    "sums": {
+     "queue": 31,
+     "hits": 1,
+     "misses": 1,
+     "again": {
+      "JavaScript packages": 1
+     },
+     "suites": {
+      "static": 0.218709963035544,
+      "unit": 0.484440603424988
+     },
+     "tiers": {
+      "1": 1.0011072700833334
+     }
+    }
+   }
+  ]
+ },
+ "runs/alex/atlas/7682": {
+  "repo": "alex/atlas",
+  "id": 7682,
+  "attempt": 1,
+  "title": "Import rows on every core",
+  "branch": "faster-import",
+  "commit": "fdcf8790d5f1ae361473995a36f1d824cb3df8e0",
+  "event": "pull_request",
+  "mode": "pr",
+  "state": "failed",
+  "created": "2026-12-25T20:39:00Z",
+  "started": "2026-12-25T20:39:00Z",
+  "ended": "2026-12-25T20:44:36.504663113Z",
+  "url": "https://github.com/alex/atlas/actions/runs/7682",
+  "pull": 212,
+  "recorded": true,
+  "tests": 17,
+  "failed": 1,
+  "flaky": 1,
+  "minutes": 8.692323770711596,
+  "first_fail": 2.3522544270666668,
+  "sums": {
+   "queue": 43,
+   "hits": 4,
+   "suites": {
+    "e2e": 4.525077718564324,
+    "image": 2.201725191096115,
+    "static": 0.5465997673165324,
+    "unit": 1.4189210937346255
+   },
+   "tiers": {
+    "1": 2.3522544270666668,
+    "2": 5.408411051883333
+   }
+  },
+  "jobs": [
+   {
+    "id": 90683,
+    "name": "ci / static",
+    "state": "passed",
+    "queued": "2026-12-25T20:39:10Z",
+    "started": "2026-12-25T20:39:16Z",
+    "ended": "2026-12-25T20:39:48.795986038Z",
+    "url": "https://github.com/alex/atlas",
+    "suites": [
+     {
+      "id": "static",
+      "suite": "static",
+      "tier": 1,
+      "runner_seconds": 32.79598603899194,
+      "tests": [
+       {
+        "id": "cargo fmt",
+        "name": "cargo fmt",
+        "seconds": 11.07,
+        "verdict": "passed",
+        "attempts": 1
+       },
+       {
+        "id": "cargo clippy",
+        "name": "cargo clippy",
+        "seconds": 10.49,
+        "verdict": "passed",
+        "attempts": 1
+       },
+       {
+        "id": "no leftovers",
+        "name": "no leftovers",
+        "seconds": 10.21,
+        "verdict": "passed",
+        "attempts": 1
+       },
+       {
+        "id": "no secrets",
+        "name": "no secrets",
+        "seconds": 8.52,
+        "verdict": "passed",
+        "attempts": 1
+       }
+      ],
+      "steps": [
+       {
+        "name": "set up the toolchain",
+        "seconds": 6.2,
+        "ok": true
+       }
+      ],
+      "queue_seconds": 6,
+      "ended_seconds": 48.795986038,
+      "cache_hits": 1
+     }
+    ]
+   },
+   {
+    "id": 90684,
+    "name": "ci / unit",
+    "state": "failed",
+    "queued": "2026-12-25T20:39:13Z",
+    "started": "2026-12-25T20:39:56Z",
+    "ended": "2026-12-25T20:41:21.135265624Z",
+    "url": "https://github.com/alex/atlas",
+    "suites": [
+     {
+      "id": "unit",
+      "suite": "unit",
+      "tier": 1,
+      "runner_seconds": 85.13526562407753,
+      "tests": [
+       {
+        "id": "import::keeps_the_order",
+        "name": "import::keeps_the_order",
+        "seconds": 5.98,
+        "verdict": "failed",
+        "attempts": 1,
+        "file": "tests/import.rs",
+        "line": 58,
+        "message": "assertion failed: the rows come back in the order they were given\n  left:  [\"Harbour Street\", \"Mill Lane\", \"Abbey Road\"]\n right: [\"Abbey Road\", \"Harbour Street\", \"Mill Lane\"]",
+        "command": "standards run unit 'import::keeps_the_order'"
+       },
+       {
+        "id": "route::finds_the_shortest_way",
+        "name": "route::finds_the_shortest_way",
+        "seconds": 6.8,
+        "verdict": "passed",
+        "attempts": 1
+       },
+       {
+        "id": "route::a_closed_road_is_avoided",
+        "name": "route::a_closed_road_is_avoided",
+        "seconds": 15.03,
+        "verdict": "passed",
+        "attempts": 1
+       },
+       {
+        "id": "tiles::a_tile_is_read_once",
+        "name": "tiles::a_tile_is_read_once",
+        "seconds": 12.47,
+        "verdict": "passed",
+        "attempts": 1
+       }
+      ],
+      "steps": [
+       {
+        "name": "set up the toolchain",
+        "seconds": 6.2,
+        "ok": true
+       }
+      ],
+      "queue_seconds": 43,
+      "ended_seconds": 141.135265624,
+      "cache_hits": 1
+     }
+    ]
+   },
+   {
+    "id": 90685,
+    "name": "ci / image",
+    "state": "passed",
+    "queued": "2026-12-25T20:39:16Z",
+    "started": "2026-12-25T20:39:46Z",
+    "ended": "2026-12-25T20:41:58.103511465Z",
+    "url": "https://github.com/alex/atlas",
+    "suites": [
+     {
+      "id": "image",
+      "suite": "image",
+      "tier": 2,
+      "runner_seconds": 132.1035114657669,
+      "tests": [
+       {
+        "id": "it starts with nothing configured",
+        "name": "it starts with nothing configured",
+        "seconds": 23.04,
+        "verdict": "passed",
+        "attempts": 1
+       },
+       {
+        "id": "GET /health",
+        "name": "GET /health",
+        "seconds": 60.88,
+        "verdict": "passed",
+        "attempts": 1
+       },
+       {
+        "id": "GET /tiles/0/0/0",
+        "name": "GET /tiles/0/0/0",
+        "seconds": 49.55,
+        "verdict": "passed",
+        "attempts": 1
+       }
+      ],
+      "steps": [
+       {
+        "name": "set up the toolchain",
+        "seconds": 6.2,
+        "ok": true
+       }
+      ],
+      "queue_seconds": 30,
+      "ended_seconds": 178.103511465,
+      "cache_hits": 1
+     }
+    ]
+   },
+   {
+    "id": 90686,
+    "name": "ci / e2e",
+    "state": "passed",
+    "queued": "2026-12-25T20:39:19Z",
+    "started": "2026-12-25T20:39:53Z",
+    "ended": "2026-12-25T20:44:24.504663113Z",
+    "url": "https://github.com/alex/atlas",
+    "suites": [
+     {
+      "id": "e2e",
+      "suite": "e2e",
+      "tier": 2,
+      "runner_seconds": 271.50466311385946,
+      "tests": [
+       {
+        "id": "search > finds a street",
+        "name": "search > finds a street",
+        "seconds": 54.89,
+        "verdict": "flaky",
+        "attempts": 2,
+        "message": "timed out after 5 s: the tile was not drawn"
+       },
+       {
+        "id": "search > says when nothing is found",
+        "name": "search > says when nothing is found",
+        "seconds": 65.11,
+        "verdict": "passed",
+        "attempts": 1
+       },
+       {
+        "id": "map > zooms where the pointer is",
+        "name": "map > zooms where the pointer is",
+        "seconds": 58.26,
+        "verdict": "passed",
+        "attempts": 1
+       },
+       {
+        "id": "map > keeps its place after a reload",
+        "name": "map > keeps its place after a reload",
+        "seconds": 34.64,
+        "verdict": "passed",
+        "attempts": 1
+       }
+      ],
+      "steps": [
+       {
+        "name": "set up the toolchain",
+        "seconds": 6.2,
+        "ok": true
+       }
+      ],
+      "queue_seconds": 34,
+      "ended_seconds": 324.504663113,
+      "cache_hits": 1
+     }
+    ]
+   },
+   {
+    "id": 90687,
+    "name": "ci / required",
+    "state": "failed",
+    "queued": "2026-12-25T20:44:24.504663113Z",
+    "started": "2026-12-25T20:44:28.504663113Z",
+    "ended": "2026-12-25T20:44:33.504663113Z",
+    "url": "https://github.com/alex/atlas"
+   }
+  ],
+  "failures": [
+   {
+    "suite": "unit",
+    "id": "import::keeps_the_order",
+    "name": "import::keeps_the_order",
+    "seconds": 5.98,
+    "verdict": "failed",
+    "attempts": 1,
+    "file": "tests/import.rs",
+    "line": 58,
+    "message": "assertion failed: the rows come back in the order they were given\n  left:  [\"Harbour Street\", \"Mill Lane\", \"Abbey Road\"]\n right: [\"Abbey Road\", \"Harbour Street\", \"Mill Lane\"]",
+    "output": "reading 3 rows\nworker 2 took row 0\nworker 0 took row 1\nassertion failed: the rows come back in the order they were given\n  left:  [\"Harbour Street\", \"Mill Lane\", \"Abbey Road\"]\n right: [\"Abbey Road\", \"Harbour Street\", \"Mill Lane\"]",
+    "command": "standards run unit 'import::keeps_the_order'"
+   }
+  ],
+  "flakes": [
+   {
+    "suite": "e2e",
+    "id": "search > finds a street",
+    "name": "search > finds a street",
+    "seconds": 54.89,
+    "verdict": "flaky",
+    "attempts": 2,
+    "message": "timed out after 5 s: the tile was not drawn"
+   }
+  ],
+  "broken": []
+ },
+ "runs/alex/atlas/7698": {
+  "repo": "alex/atlas",
+  "id": 7698,
+  "attempt": 1,
+  "title": "A legend for the map",
+  "branch": "legend",
+  "commit": "744dde017b06c99aac5617b0457dc529a6812df1",
+  "event": "pull_request",
+  "mode": "pr",
+  "state": "running",
+  "created": "2026-12-25T21:11:30Z",
+  "started": "2026-12-25T21:11:30Z",
+  "url": "https://github.com/alex/atlas/actions/runs/7698",
+  "pull": 213,
+  "recorded": false,
+  "jobs": [
+   {
+    "id": 90699,
+    "name": "ci / static",
+    "state": "passed",
+    "queued": "2026-12-25T21:11:40Z",
+    "started": "2026-12-25T21:11:48Z",
+    "ended": "2026-12-25T21:12:17.696769051Z",
+    "url": "https://github.com/alex/atlas",
+    "suites": [
+     {
+      "id": "static",
+      "suite": "static",
+      "tier": 1,
+      "runner_seconds": 29.696769051773103,
+      "tests": [
+       {
+        "id": "cargo fmt",
+        "name": "cargo fmt",
+        "seconds": 9.64,
+        "verdict": "passed",
+        "attempts": 1
+       },
+       {
+        "id": "cargo clippy",
+        "name": "cargo clippy",
+        "seconds": 4.96,
+        "verdict": "passed",
+        "attempts": 1
+       },
+       {
+        "id": "no leftovers",
+        "name": "no leftovers",
+        "seconds": 5.51,
+        "verdict": "passed",
+        "attempts": 1
+       },
+       {
+        "id": "no secrets",
+        "name": "no secrets",
+        "seconds": 7.64,
+        "verdict": "passed",
+        "attempts": 1
+       }
+      ],
+      "steps": [
+       {
+        "name": "set up the toolchain",
+        "seconds": 6.2,
+        "ok": true
+       }
+      ],
+      "queue_seconds": 8,
+      "ended_seconds": 47.696769051,
+      "cache_hits": 1
+     }
+    ]
+   },
+   {
+    "id": 90700,
+    "name": "ci / unit",
+    "state": "running",
+    "queued": "2026-12-25T21:11:43Z",
+    "started": "2026-12-25T21:12:14Z",
+    "url": "https://github.com/alex/atlas"
+   },
+   {
+    "id": 90701,
+    "name": "ci / image",
+    "state": "running",
+    "queued": "2026-12-25T21:11:46Z",
+    "started": "2026-12-25T21:12:02Z",
+    "url": "https://github.com/alex/atlas"
+   },
+   {
+    "id": 90702,
+    "name": "ci / e2e",
+    "state": "running",
+    "queued": "2026-12-25T21:11:49Z",
+    "started": "2026-12-25T21:12:06Z",
+    "url": "https://github.com/alex/atlas"
+   }
+  ],
+  "failures": [],
+  "flakes": [],
+  "broken": []
+ },
+ "runs/alex/atlas/7692": {
+  "repo": "alex/atlas",
+  "id": 7692,
+  "attempt": 1,
+  "title": "Bump serde from 1.0.219 to 1.0.221",
+  "branch": "dependabot/cargo/serde-1.0.221",
+  "commit": "a14649f7d1b9f713c85815bb35c4379823051661",
+  "event": "pull_request",
+  "mode": "pr",
+  "state": "standards",
+  "created": "2026-12-25T18:14:00Z",
+  "started": "2026-12-25T18:14:00Z",
+  "ended": "2026-12-25T18:19:43.597381083Z",
+  "url": "https://github.com/alex/atlas/actions/runs/7692",
+  "pull": 211,
+  "recorded": true,
+  "tests": 14,
+  "minutes": 9.412807165196153,
+  "incidents": [
+   "download base images"
+  ],
+  "sums": {
+   "queue": 42,
+   "hits": 4,
+   "again": {
+    "download base images": 1
+   },
+   "suites": {
+    "e2e": 5.043289684728443,
+    "image": 2.1441762491029244,
+    "static": 0.49311731578633106,
+    "unit": 1.7322239155784538
+   },
+   "tiers": {
+    "1": 2.448890582233333,
+    "2": 5.5266230180500004
+   }
+  },
+  "jobs": [
+   {
+    "id": 90693,
+    "name": "ci / static",
+    "state": "passed",
+    "queued": "2026-12-25T18:14:10Z",
+    "started": "2026-12-25T18:14:24Z",
+    "ended": "2026-12-25T18:14:53.587038947Z",
+    "url": "https://github.com/alex/atlas",
+    "suites": [
+     {
+      "id": "static",
+      "suite": "static",
+      "tier": 1,
+      "runner_seconds": 29.587038947179863,
+      "tests": [
+       {
+        "id": "cargo fmt",
+        "name": "cargo fmt",
+        "seconds": 7.12,
+        "verdict": "passed",
+        "attempts": 1
+       },
+       {
+        "id": "cargo clippy",
+        "name": "cargo clippy",
+        "seconds": 8.59,
+        "verdict": "passed",
+        "attempts": 1
+       },
+       {
+        "id": "no leftovers",
+        "name": "no leftovers",
+        "seconds": 7.06,
+        "verdict": "passed",
+        "attempts": 1
+       },
+       {
+        "id": "no secrets",
+        "name": "no secrets",
+        "seconds": 7.03,
+        "verdict": "passed",
+        "attempts": 1
+       }
+      ],
+      "steps": [
+       {
+        "name": "set up the toolchain",
+        "seconds": 6.2,
+        "ok": true
+       }
+      ],
+      "queue_seconds": 14,
+      "ended_seconds": 53.587038947,
+      "cache_hits": 1
+     }
+    ]
+   },
+   {
+    "id": 90694,
+    "name": "ci / unit",
+    "state": "passed",
+    "queued": "2026-12-25T18:14:13Z",
+    "started": "2026-12-25T18:14:43Z",
+    "ended": "2026-12-25T18:16:26.933434934Z",
+    "url": "https://github.com/alex/atlas",
+    "suites": [
+     {
+      "id": "unit",
+      "suite": "unit",
+      "tier": 1,
+      "runner_seconds": 103.93343493470722,
+      "tests": [
+       {
+        "id": "route::finds_the_shortest_way",
+        "name": "route::finds_the_shortest_way",
+        "seconds": 14.52,
+        "verdict": "passed",
+        "attempts": 1
+       },
+       {
+        "id": "route::a_closed_road_is_avoided",
+        "name": "route::a_closed_road_is_avoided",
+        "seconds": 7.68,
+        "verdict": "passed",
+        "attempts": 1
+       },
+       {
+        "id": "tiles::a_tile_is_read_once",
+        "name": "tiles::a_tile_is_read_once",
+        "seconds": 9.72,
+        "verdict": "passed",
+        "attempts": 1
+       },
+       {
+        "id": "tiles::the_cache_gives_up_the_oldest",
+        "name": "tiles::the_cache_gives_up_the_oldest",
+        "seconds": 19.64,
+        "verdict": "passed",
+        "attempts": 1
+       }
+      ],
+      "steps": [
+       {
+        "name": "set up the toolchain",
+        "seconds": 6.2,
+        "ok": true
+       }
+      ],
+      "queue_seconds": 30,
+      "ended_seconds": 146.933434934,
+      "cache_hits": 1
+     }
+    ]
+   },
+   {
+    "id": 90695,
+    "name": "ci / image",
+    "state": "passed",
+    "queued": "2026-12-25T18:14:16Z",
+    "started": "2026-12-25T18:14:58Z",
+    "ended": "2026-12-25T18:17:06.650574946Z",
+    "url": "https://github.com/alex/atlas",
+    "suites": [
+     {
+      "id": "image",
+      "suite": "image",
+      "tier": 2,
+      "runner_seconds": 128.65057494617545,
+      "tests": [],
+      "steps": [
+       {
+        "name": "set up the toolchain",
+        "seconds": 6.2,
+        "ok": true
+       },
+       {
+        "name": "download base images",
+        "seconds": 61,
+        "ok": false,
+        "error": "registry-1.docker.io answered 503 four times in 60 s"
+       }
+      ],
+      "queue_seconds": 42,
+      "ended_seconds": 186.650574946,
+      "cache_hits": 1
+     }
+    ]
+   },
+   {
+    "id": 90696,
+    "name": "ci / e2e",
+    "state": "passed",
+    "queued": "2026-12-25T18:14:19Z",
+    "started": "2026-12-25T18:14:29Z",
+    "ended": "2026-12-25T18:19:31.597381083Z",
+    "url": "https://github.com/alex/atlas",
+    "suites": [
+     {
+      "id": "e2e",
+      "suite": "e2e",
+      "tier": 2,
+      "runner_seconds": 302.5973810837066,
+      "tests": [
+       {
+        "id": "search > finds a street",
+        "name": "search > finds a street",
+        "seconds": 89.09,
+        "verdict": "passed",
+        "attempts": 1
+       },
+       {
+        "id": "search > says when nothing is found",
+        "name": "search > says when nothing is found",
+        "seconds": 37.29,
+        "verdict": "passed",
+        "attempts": 1
+       },
+       {
+        "id": "map > zooms where the pointer is",
+        "name": "map > zooms where the pointer is",
+        "seconds": 37.84,
+        "verdict": "passed",
+        "attempts": 1
+       },
+       {
+        "id": "map > keeps its place after a reload",
+        "name": "map > keeps its place after a reload",
+        "seconds": 31.03,
+        "verdict": "passed",
+        "attempts": 1
+       }
+      ],
+      "steps": [
+       {
+        "name": "set up the toolchain",
+        "seconds": 6.2,
+        "ok": true
+       }
+      ],
+      "queue_seconds": 10,
+      "ended_seconds": 331.597381083,
+      "cache_hits": 1
+     }
+    ]
+   },
+   {
+    "id": 90697,
+    "name": "ci / required",
+    "state": "failed",
+    "queued": "2026-12-25T18:19:31.597381083Z",
+    "started": "2026-12-25T18:19:35.597381083Z",
+    "ended": "2026-12-25T18:19:40.597381083Z",
+    "url": "https://github.com/alex/atlas"
+   }
+  ],
+  "failures": [],
+  "flakes": [],
+  "broken": [
+   {
+    "name": "download base images",
+    "seconds": 61,
+    "ok": false,
+    "error": "registry-1.docker.io answered 503 four times in 60 s"
+   }
+  ]
+ },
+ "runs/alex/atlas/7656": {
+  "repo": "alex/atlas",
+  "id": 7656,
+  "attempt": 1,
+  "title": "Nightly",
+  "branch": "main",
+  "commit": "94a751cc356c79b8d1cc052b390fb719b52c86a8",
+  "event": "schedule",
+  "mode": "nightly",
+  "state": "passed",
+  "created": "2026-12-25T12:14:00Z",
+  "started": "2026-12-25T12:14:00Z",
+  "ended": "2026-12-25T12:25:09.649779028Z",
+  "url": "https://github.com/alex/atlas/actions/runs/7656",
+  "recorded": true,
+  "tests": 31,
+  "flaky": 1,
+  "minutes": 46.957210121701294,
+  "sums": {
+   "queue": 43,
+   "hits": 8,
+   "suites": {
+    "e2e": 4.283406823773968,
+    "fuzz": 10.342473585584647,
+    "image": 2.131395304787821,
+    "restore": 27.92808589154469,
+    "static": 0.6738270167510568,
+    "unit": 1.5980214992591035
+   },
+   "tiers": {
+    "1": 1.9813548325833332,
+    "2": 4.850073490433333,
+    "3": 10.960829650466668
+   }
+  },
+  "jobs": [
+   {
+    "id": 90657,
+    "name": "ci / static",
+    "state": "passed",
+    "queued": "2026-12-25T12:14:10Z",
+    "started": "2026-12-25T12:14:47Z",
+    "ended": "2026-12-25T12:15:27.429621005Z",
+    "url": "https://github.com/alex/atlas",
+    "suites": [
+     {
+      "id": "static",
+      "suite": "static",
+      "tier": 1,
+      "runner_seconds": 40.42962100506341,
+      "tests": [
+       {
+        "id": "cargo fmt",
+        "name": "cargo fmt",
+        "seconds": 5.33,
+        "verdict": "passed",
+        "attempts": 1
+       },
+       {
+        "id": "cargo clippy",
+        "name": "cargo clippy",
+        "seconds": 6.85,
+        "verdict": "passed",
+        "attempts": 1
+       },
+       {
+        "id": "no leftovers",
+        "name": "no leftovers",
+        "seconds": 7.86,
+        "verdict": "passed",
+        "attempts": 1
+       },
+       {
+        "id": "no secrets",
+        "name": "no secrets",
+        "seconds": 5.31,
+        "verdict": "passed",
+        "attempts": 1
+       }
+      ],
+      "steps": [
+       {
+        "name": "set up the toolchain",
+        "seconds": 6.2,
+        "ok": true
+       }
+      ],
+      "queue_seconds": 37,
+      "ended_seconds": 87.429621005,
+      "cache_hits": 1
+     }
+    ]
+   },
+   {
+    "id": 90658,
+    "name": "ci / unit",
+    "state": "passed",
+    "queued": "2026-12-25T12:14:13Z",
+    "started": "2026-12-25T12:14:23Z",
+    "ended": "2026-12-25T12:15:58.881289955Z",
+    "url": "https://github.com/alex/atlas",
+    "suites": [
+     {
+      "id": "unit",
+      "suite": "unit",
+      "tier": 1,
+      "runner_seconds": 95.88128995554621,
+      "tests": [
+       {
+        "id": "route::finds_the_shortest_way",
+        "name": "route::finds_the_shortest_way",
+        "seconds": 8.13,
+        "verdict": "passed",
+        "attempts": 1
+       },
+       {
+        "id": "route::a_closed_road_is_avoided",
+        "name": "route::a_closed_road_is_avoided",
+        "seconds": 15.18,
+        "verdict": "passed",
+        "attempts": 1
+       },
+       {
+        "id": "tiles::a_tile_is_read_once",
+        "name": "tiles::a_tile_is_read_once",
+        "seconds": 13.41,
+        "verdict": "passed",
+        "attempts": 1
+       },
+       {
+        "id": "tiles::the_cache_gives_up_the_oldest",
+        "name": "tiles::the_cache_gives_up_the_oldest",
+        "seconds": 17.47,
+        "verdict": "passed",
+        "attempts": 1
+       }
+      ],
+      "steps": [
+       {
+        "name": "set up the toolchain",
+        "seconds": 6.2,
+        "ok": true
+       }
+      ],
+      "queue_seconds": 10,
+      "ended_seconds": 118.881289955,
+      "cache_hits": 1
+     }
+    ]
+   },
+   {
+    "id": 90659,
+    "name": "ci / image",
+    "state": "passed",
+    "queued": "2026-12-25T12:14:16Z",
+    "started": "2026-12-25T12:14:58Z",
+    "ended": "2026-12-25T12:17:05.883718287Z",
+    "url": "https://github.com/alex/atlas",
+    "suites": [
+     {
+      "id": "image",
+      "suite": "image",
+      "tier": 2,
+      "runner_seconds": 127.88371828726926,
+      "tests": [
+       {
+        "id": "it starts with nothing configured",
+        "name": "it starts with nothing configured",
+        "seconds": 25.67,
+        "verdict": "passed",
+        "attempts": 1
+       },
+       {
+        "id": "GET /health",
+        "name": "GET /health",
+        "seconds": 31.49,
+        "verdict": "passed",
+        "attempts": 1
+       },
+       {
+        "id": "GET /tiles/0/0/0",
+        "name": "GET /tiles/0/0/0",
+        "seconds": 35.37,
+        "verdict": "passed",
+        "attempts": 1
+       }
+      ],
+      "steps": [
+       {
+        "name": "set up the toolchain",
+        "seconds": 6.2,
+        "ok": true
+       }
+      ],
+      "queue_seconds": 42,
+      "ended_seconds": 185.883718287,
+      "cache_hits": 1
+     }
+    ]
+   },
+   {
+    "id": 90660,
+    "name": "ci / e2e",
+    "state": "passed",
+    "queued": "2026-12-25T12:14:19Z",
+    "started": "2026-12-25T12:14:34Z",
+    "ended": "2026-12-25T12:18:51.004409426Z",
+    "url": "https://github.com/alex/atlas",
+    "suites": [
+     {
+      "id": "e2e",
+      "suite": "e2e",
+      "tier": 2,
+      "runner_seconds": 257.0044094264381,
+      "tests": [
+       {
+        "id": "map > zooms where the pointer is",
+        "name": "map > zooms where the pointer is",
+        "seconds": 72.24,
+        "verdict": "flaky",
+        "attempts": 2,
+        "message": "timed out after 5 s: the tile was not drawn"
+       },
+       {
+        "id": "search > finds a street",
+        "name": "search > finds a street",
+        "seconds": 37.34,
+        "verdict": "passed",
+        "attempts": 1
+       },
+       {
+        "id": "search > says when nothing is found",
+        "name": "search > says when nothing is found",
+        "seconds": 40.36,
+        "verdict": "passed",
+        "attempts": 1
+       },
+       {
+        "id": "map > keeps its place after a reload",
+        "name": "map > keeps its place after a reload",
+        "seconds": 56,
+        "verdict": "passed",
+        "attempts": 1
+       }
+      ],
+      "steps": [
+       {
+        "name": "set up the toolchain",
+        "seconds": 6.2,
+        "ok": true
+       }
+      ],
+      "queue_seconds": 15,
+      "ended_seconds": 291.004409426,
+      "cache_hits": 1
+     }
+    ]
+   },
+   {
+    "id": 90661,
+    "name": "ci / fuzz",
+    "state": "passed",
+    "queued": "2026-12-25T12:14:22Z",
+    "started": "2026-12-25T12:14:30Z",
+    "ended": "2026-12-25T12:24:50.548415135Z",
+    "url": "https://github.com/alex/atlas",
+    "suites": [
+     {
+      "id": "fuzz",
+      "suite": "fuzz",
+      "tier": 3,
+      "runner_seconds": 620.5484151350788,
+      "tests": [
+       {
+        "id": "tile_decode",
+        "name": "tile_decode",
+        "seconds": 366.77,
+        "verdict": "passed",
+        "attempts": 1
+       },
+       {
+        "id": "import",
+        "name": "import",
+        "seconds": 217,
+        "verdict": "passed",
+        "attempts": 1
+       }
+      ],
+      "steps": [
+       {
+        "name": "set up the toolchain",
+        "seconds": 6.2,
+        "ok": true
+       }
+      ],
+      "queue_seconds": 8,
+      "ended_seconds": 650.548415135,
+      "cache_hits": 1
+     }
+    ]
+   },
+   {
+    "id": 90662,
+    "name": "ci / restore-ubuntu",
+    "state": "passed",
+    "queued": "2026-12-25T12:14:25Z",
+    "started": "2026-12-25T12:15:08Z",
+    "ended": "2026-12-25T12:24:33.987346869Z",
+    "url": "https://github.com/alex/atlas",
+    "suites": [
+     {
+      "id": "restore-ubuntu",
+      "suite": "restore",
+      "tier": 3,
+      "runner_seconds": 565.98734686905,
+      "tests": [
+       {
+        "id": "old: a server is built",
+        "name": "old: a server is built",
+        "seconds": 183.77,
+        "verdict": "passed",
+        "attempts": 1
+       },
+       {
+        "id": "new: it is rebuilt",
+        "name": "new: it is rebuilt",
+        "seconds": 177.61,
+        "verdict": "passed",
+        "attempts": 1
+       },
+       {
+        "id": "new: reboots and comes back",
+        "name": "new: reboots and comes back",
+        "seconds": 70.11,
+        "verdict": "passed",
+        "attempts": 1
+       },
+       {
+        "id": "new: everything is as it was",
+        "name": "new: everything is as it was",
+        "seconds": 82.36,
+        "verdict": "passed",
+        "attempts": 1
+       }
+      ],
+      "steps": [
+       {
+        "name": "set up the toolchain",
+        "seconds": 6.2,
+        "ok": true
+       }
+      ],
+      "queue_seconds": 43,
+      "ended_seconds": 633.987346869,
+      "cache_hits": 1
+     }
+    ]
+   },
+   {
+    "id": 90663,
+    "name": "ci / restore-fedora",
+    "state": "passed",
+    "queued": "2026-12-25T12:14:28Z",
+    "started": "2026-12-25T12:14:57Z",
+    "ended": "2026-12-25T12:23:14.048027595Z",
+    "url": "https://github.com/alex/atlas",
+    "suites": [
+     {
+      "id": "restore-fedora",
+      "suite": "restore",
+      "tier": 3,
+      "runner_seconds": 497.04802759554264,
+      "tests": [
+       {
+        "id": "old: a server is built",
+        "name": "old: a server is built",
+        "seconds": 71.29,
+        "verdict": "passed",
+        "attempts": 1
+       },
+       {
+        "id": "new: it is rebuilt",
+        "name": "new: it is rebuilt",
+        "seconds": 140.08,
+        "verdict": "passed",
+        "attempts": 1
+       },
+       {
+        "id": "new: reboots and comes back",
+        "name": "new: reboots and comes back",
+        "seconds": 159.57,
+        "verdict": "passed",
+        "attempts": 1
+       },
+       {
+        "id": "new: everything is as it was",
+        "name": "new: everything is as it was",
+        "seconds": 56.96,
+        "verdict": "passed",
+        "attempts": 1
+       }
+      ],
+      "steps": [
+       {
+        "name": "set up the toolchain",
+        "seconds": 6.2,
+        "ok": true
+       }
+      ],
+      "queue_seconds": 29,
+      "ended_seconds": 554.048027595,
+      "cache_hits": 1
+     }
+    ]
+   },
+   {
+    "id": 90664,
+    "name": "ci / restore-arch",
+    "state": "passed",
+    "queued": "2026-12-25T12:14:31Z",
+    "started": "2026-12-25T12:14:45Z",
+    "ended": "2026-12-25T12:24:57.649779028Z",
+    "url": "https://github.com/alex/atlas",
+    "suites": [
+     {
+      "id": "restore-arch",
+      "suite": "restore",
+      "tier": 3,
+      "runner_seconds": 612.6497790280888,
+      "tests": [
+       {
+        "id": "old: a server is built",
+        "name": "old: a server is built",
+        "seconds": 79.82,
+        "verdict": "passed",
+        "attempts": 1
+       },
+       {
+        "id": "new: it is rebuilt",
+        "name": "new: it is rebuilt",
+        "seconds": 175.39,
+        "verdict": "passed",
+        "attempts": 1
+       },
+       {
+        "id": "new: reboots and comes back",
+        "name": "new: reboots and comes back",
+        "seconds": 107.15,
+        "verdict": "passed",
+        "attempts": 1
+       },
+       {
+        "id": "new: everything is as it was",
+        "name": "new: everything is as it was",
+        "seconds": 100.61,
+        "verdict": "passed",
+        "attempts": 1
+       }
+      ],
+      "steps": [
+       {
+        "name": "set up the toolchain",
+        "seconds": 6.2,
+        "ok": true
+       }
+      ],
+      "queue_seconds": 14,
+      "ended_seconds": 657.649779028,
+      "cache_hits": 1
+     }
+    ]
+   },
+   {
+    "id": 90665,
+    "name": "ci / required",
+    "state": "passed",
+    "queued": "2026-12-25T12:24:57.649779028Z",
+    "started": "2026-12-25T12:25:01.649779028Z",
+    "ended": "2026-12-25T12:25:06.649779028Z",
+    "url": "https://github.com/alex/atlas"
+   }
+  ],
+  "failures": [],
+  "flakes": [
+   {
+    "suite": "e2e",
+    "id": "map > zooms where the pointer is",
+    "name": "map > zooms where the pointer is",
+    "seconds": 72.24,
+    "verdict": "flaky",
+    "attempts": 2,
+    "message": "timed out after 5 s: the tile was not drawn"
+   }
+  ],
+  "broken": []
+ },
+ "runs/alex/lantern/7670": {
+  "repo": "alex/lantern",
+  "id": 7670,
+  "attempt": 1,
+  "title": "Drafts are kept offline",
+  "branch": "main",
+  "commit": "0e3cd43635c9b53130e83d5d2910d5ffd0d84f24",
+  "event": "push",
+  "mode": "main",
+  "state": "failed",
+  "created": "2026-12-25T20:24:00Z",
+  "started": "2026-12-25T20:24:00Z",
+  "ended": "2026-12-25T20:28:21.004542419Z",
+  "url": "https://github.com/alex/lantern/actions/runs/7670",
+  "recorded": true,
+  "tests": 10,
+  "failed": 1,
+  "minutes": 4.358627608529426,
+  "sums": {
+   "queue": 31,
+   "hits": 2,
+   "misses": 1,
+   "suites": {
+    "e2e": 3.683409040317776,
+    "static": 0.33778521258908184,
+    "unit": 0.3374333556225688
+   },
+   "tiers": {
+    "1": 1.0541000222833334,
+    "2": 4.150075706983333
+   }
+  },
+  "jobs": [
+   {
+    "id": 90671,
+    "name": "ci / static",
+    "state": "passed",
+    "queued": "2026-12-25T20:24:10Z",
+    "started": "2026-12-25T20:24:41Z",
+    "ended": "2026-12-25T20:25:01.267112755Z",
+    "url": "https://github.com/alex/lantern",
+    "suites": [
+     {
+      "id": "static",
+      "suite": "static",
+      "tier": 1,
+      "runner_seconds": 20.26711275534491,
+      "tests": [
+       {
+        "id": "prettier",
+        "name": "prettier",
+        "seconds": 4.64,
+        "verdict": "passed",
+        "attempts": 1
+       },
+       {
+        "id": "eslint",
+        "name": "eslint",
+        "seconds": 2.36,
+        "verdict": "passed",
+        "attempts": 1
+       },
+       {
+        "id": "tsc",
+        "name": "tsc",
+        "seconds": 4.97,
+        "verdict": "passed",
+        "attempts": 1
+       },
+       {
+        "id": "no leftovers",
+        "name": "no leftovers",
+        "seconds": 3.6,
+        "verdict": "passed",
+        "attempts": 1
+       }
+      ],
+      "steps": [
+       {
+        "name": "set up the toolchain",
+        "seconds": 6.2,
+        "ok": true
+       }
+      ],
+      "queue_seconds": 31,
+      "ended_seconds": 61.267112755,
+      "cache_misses": 1
+     }
+    ]
+   },
+   {
+    "id": 90672,
+    "name": "ci / unit",
+    "state": "passed",
+    "queued": "2026-12-25T20:24:13Z",
+    "started": "2026-12-25T20:24:43Z",
+    "ended": "2026-12-25T20:25:03.246001337Z",
+    "url": "https://github.com/alex/lantern",
+    "suites": [
+     {
+      "id": "unit",
+      "suite": "unit",
+      "tier": 1,
+      "runner_seconds": 20.24600133735413,
+      "tests": [
+       {
+        "id": "lists sort by date",
+        "name": "lists sort by date",
+        "seconds": 8.06,
+        "verdict": "passed",
+        "attempts": 1
+       },
+       {
+        "id": "a draft is kept offline",
+        "name": "a draft is kept offline",
+        "seconds": 6.4,
+        "verdict": "passed",
+        "attempts": 1
+       },
+       {
+        "id": "times are in the reader's zone",
+        "name": "times are in the reader's zone",
+        "seconds": 4.84,
+        "verdict": "passed",
+        "attempts": 1
+       }
+      ],
+      "steps": [
+       {
+        "name": "set up the toolchain",
+        "seconds": 6.2,
+        "ok": true
+       }
+      ],
+      "queue_seconds": 30,
+      "ended_seconds": 63.246001337,
+      "cache_hits": 1
+     }
+    ]
+   },
+   {
+    "id": 90673,
+    "name": "ci / e2e",
+    "state": "failed",
+    "queued": "2026-12-25T20:24:16Z",
+    "started": "2026-12-25T20:24:28Z",
+    "ended": "2026-12-25T20:28:09.004542419Z",
+    "url": "https://github.com/alex/lantern",
+    "suites": [
+     {
+      "id": "e2e",
+      "suite": "e2e",
+      "tier": 2,
+      "runner_seconds": 221.00454241906655,
+      "tests": [
+       {
+        "id": "reading > goes on offline",
+        "name": "reading > goes on offline",
+        "seconds": 32.18,
+        "verdict": "failed",
+        "attempts": 1,
+        "file": "tests/import.rs",
+        "line": 58,
+        "message": "assertion failed: the rows come back in the order they were given\n  left:  [\"Harbour Street\", \"Mill Lane\", \"Abbey Road\"]\n right: [\"Abbey Road\", \"Harbour Street\", \"Mill Lane\"]",
+        "command": "standards run e2e 'reading > goes on offline'"
+       },
+       {
+        "id": "sign in > a wrong passcode says so",
+        "name": "sign in > a wrong passcode says so",
+        "seconds": 46.81,
+        "verdict": "passed",
+        "attempts": 1
+       },
+       {
+        "id": "reading > the place is kept",
+        "name": "reading > the place is kept",
+        "seconds": 33.54,
+        "verdict": "passed",
+        "attempts": 1
+       }
+      ],
+      "steps": [
+       {
+        "name": "set up the toolchain",
+        "seconds": 6.2,
+        "ok": true
+       }
+      ],
+      "queue_seconds": 12,
+      "ended_seconds": 249.004542419,
+      "cache_hits": 1
+     }
+    ]
+   },
+   {
+    "id": 90674,
+    "name": "ci / required",
+    "state": "failed",
+    "queued": "2026-12-25T20:28:09.004542419Z",
+    "started": "2026-12-25T20:28:13.004542419Z",
+    "ended": "2026-12-25T20:28:18.004542419Z",
+    "url": "https://github.com/alex/lantern"
+   }
+  ],
+  "failures": [
+   {
+    "suite": "e2e",
+    "id": "reading > goes on offline",
+    "name": "reading > goes on offline",
+    "seconds": 32.18,
+    "verdict": "failed",
+    "attempts": 1,
+    "file": "tests/import.rs",
+    "line": 58,
+    "message": "assertion failed: the rows come back in the order they were given\n  left:  [\"Harbour Street\", \"Mill Lane\", \"Abbey Road\"]\n right: [\"Abbey Road\", \"Harbour Street\", \"Mill Lane\"]",
+    "output": "reading 3 rows\nworker 2 took row 0\nworker 0 took row 1\nassertion failed: the rows come back in the order they were given\n  left:  [\"Harbour Street\", \"Mill Lane\", \"Abbey Road\"]\n right: [\"Abbey Road\", \"Harbour Street\", \"Mill Lane\"]",
+    "command": "standards run e2e 'reading > goes on offline'"
+   }
+  ],
+  "flakes": [],
+  "broken": []
+ }
+}
