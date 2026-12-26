@@ -9,6 +9,7 @@ import (
 	"bytes"
 	"compress/gzip"
 	"embed"
+	"html"
 	"io/fs"
 	"mime"
 	"net/http"
@@ -89,6 +90,43 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	http.ServeContent(w, r, "", time.Time{}, bytes.NewReader(body))
+}
+
+// slot is where the page learns which address its API is at, when that is not its own.
+const slot = `<meta name="devrex-api" content=""`
+
+// ServeAt answers a page load at another address (the editor's, while the editor can't show) with
+// the app, which asks everything of the API at api ("https://dev.example.com").
+func (h *Handler) ServeAt(w http.ResponseWriter, api string) {
+	body, err := fs.ReadFile(h.files, "index.html")
+	if err != nil {
+		http.Error(w, "not readable", http.StatusInternalServerError)
+		return
+	}
+	socket := "wss" + strings.TrimPrefix(api, "https")
+	header := w.Header()
+	header.Set("X-Content-Type-Options", "nosniff")
+	header.Set("Referrer-Policy", "same-origin")
+	header.Set("Content-Security-Policy", strings.Replace(policy, "connect-src 'self'", "connect-src 'self' "+api+" "+socket, 1))
+	header.Set("Cache-Control", "no-store")
+	header.Set("Content-Type", "text/html; charset=utf-8")
+	_, _ = w.Write(bytes.Replace(body, []byte(slot), []byte(slot[:len(slot)-1]+html.EscapeString(api)+`"`), 1))
+}
+
+// Has says whether a path is one of the app's built files, which have names of their own content.
+func (h *Handler) Has(name string) bool {
+	name = strings.TrimPrefix(name, "/")
+	if !strings.HasPrefix(name, "assets/") {
+		return false
+	}
+	info, err := fs.Stat(h.files, name)
+	return err == nil && !info.IsDir()
+}
+
+// Script is the app's part in the editor's pages (web/devrex/src/editor.ts).
+func (h *Handler) Script() []byte {
+	body, _ := fs.ReadFile(h.files, "editor.js")
+	return body
 }
 
 func compresses(name string) bool {

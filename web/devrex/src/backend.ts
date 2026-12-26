@@ -85,8 +85,8 @@ export interface Problem {
 /** Where the app's data comes from: devbox, or the demo. */
 export interface Backend {
   readonly demo: boolean;
-  /** Reads a part of the store; its page asks when it opens. */
-  need(part: Part): void;
+  /** Reads parts of the store, and keeps them read until the returned function is called. */
+  need(...parts: Part[]): () => void;
   act(a: Act): Promise<{ id?: string }>;
   /**
    * Reads what one page shows, by its path in the API, and gives it again whenever it changes,

@@ -14,10 +14,7 @@ import { useAsk } from "./sheets.tsx";
 export function Devbox(): JSX.Element {
   const { phone, backend } = useUi();
   const load = usePart((s) => s.load);
-  useEffect(() => {
-    backend.need("load");
-    backend.need("log");
-  }, []);
+  useEffect(() => backend.need("load", "log"), []);
   return (
     <Page ready={load !== undefined} shape={<Shape phone={phone} />}>
       {load === undefined ? null : <Full load={load} />}

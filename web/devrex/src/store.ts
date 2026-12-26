@@ -23,6 +23,8 @@ export interface State {
   power: Power;
   /** What stands before the app; absent when somebody is in it. */
   gate?: Gate;
+  /** Why the link that was opened let nobody in. */
+  link?: string;
   sessions?: Session[];
   load?: Load;
   docs?: Docs;
@@ -50,6 +52,13 @@ export class Store {
   set(change: Partial<State>): void {
     this.state = { ...this.state, ...change };
     for (const r of [...this.readers]) r();
+  }
+
+  drop(part: "gate" | "link"): void {
+    const next = { ...this.state };
+    // eslint-disable-next-line @typescript-eslint/no-dynamic-delete -- one of the two above
+    delete next[part];
+    this.reset(next);
   }
 
   reset(state: State): void {

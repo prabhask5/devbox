@@ -243,6 +243,7 @@ func (g *Gateway) keepAwake(why string) {
 	g.keptAwake = &KeptAwake{At: g.now().UnixMilli(), Why: why, Text: keptText(why)}
 	g.restartCountdown(why)
 	g.decide(DecisionKeptAwake, "kept awake: "+why)
+	g.notePower("off", "Sleep called off", why)
 	g.transitions++
 	g.publishLocked()
 	g.tellTerminalsLater(g.keptAwake.Text, "")
@@ -298,6 +299,7 @@ func (g *Gateway) callOff(why string) bool {
 	}
 	g.log.Info("sleep: called off", "why", why)
 	g.decide(DecisionCalledOff, "sleep called off: "+why)
+	g.notePower("off", "Sleep called off", why)
 	g.answerAsk("called-off", why)
 	g.offCalled = true
 	g.restartCountdown(why)

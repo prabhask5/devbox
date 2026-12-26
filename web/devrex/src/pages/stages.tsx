@@ -75,7 +75,7 @@ export function PowerUp({
       clearInterval(id);
     };
   }, [wake.phase, wake.error]);
-  const each = Math.max(500, wake.usual / 5);
+  const each = Math.max(500, wake.each?.[wake.phase] ?? wake.usual / 5);
   const part =
     wake.phase >= 5
       ? 0
@@ -219,7 +219,7 @@ export function Standby({ power, wake }: { power: Power; wake: () => void }): JS
       look="standby"
       clip="off"
       title="devbox is powered down"
-      about={`It went to sleep ${span(now - power.since).replace(/ min$/, " minutes")} ago, with nothing running.`}
+      about={`It went to sleep ${span(now - power.since).replace(/ min$/, " minutes")} ago, ${power.why ?? "with nothing running"}.`}
     >
       <div class="pk">
         <button type="button" class="btn p" onClick={wake}>

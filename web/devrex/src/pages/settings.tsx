@@ -31,9 +31,7 @@ const whenOf = (w: When): string => WHEN.find((x) => x.value === w)?.label ?? ""
 export function Settings({ at }: { at?: string }): JSX.Element {
   const { phone, backend, go } = useUi();
   const all = usePart((s) => s.settings);
-  useEffect(() => {
-    backend.need("settings");
-  }, []);
+  useEffect(() => backend.need("settings"), []);
   const section = SECTIONS.find((s) => s.id === at) ?? (phone ? undefined : SECTIONS[0]);
   const shape = (
     <>
@@ -1052,9 +1050,7 @@ const AddDevice = ({ close }: { close: () => void }): JSX.Element => (
 function Box({ version }: { version: string }): JSX.Element {
   const { backend } = useUi();
   const load = usePart((s) => s.load);
-  useEffect(() => {
-    backend.need("load");
-  }, []);
+  useEffect(() => backend.need("load"), []);
   return (
     <Card title="devbox">
       <Row

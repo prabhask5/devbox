@@ -275,6 +275,8 @@ type harness struct {
 	sshAddr             string
 	stop                context.CancelFunc
 	stopped             chan error
+	devrexd             *http.ServeMux // what devrexd in the VM answers, when DevRex has an address
+	devrexdAt           string
 	logs                *syncBuffer
 }
 
@@ -453,6 +455,7 @@ func start(t testing.TB, options ...option) *harness {
 	h.writeFile(filepath.Join(h.configDir, "ssh-host.json"), `{"v":1,"host":"devbox.example.com"}`+"\n", 0o644)
 	if s.dev {
 		writeDev(h)
+		h.serveDevrexd()
 	}
 	if s.configured {
 		h.writeConfig(s.config)
@@ -511,7 +514,7 @@ func (h *harness) run(clock sys.Clock, timings gateway.Timings) {
 	}
 	h.gw = gateway.New(gateway.Options{
 		ConfigDir: h.configDir, StateDir: h.stateDir, IncusSocket: h.incus.Socket(), Version: "test-commit",
-		HTTP: httpListener, SSH: sshListener, FS: sys.OS(), Disks: h.disks, Clock: clock, Timings: timings,
+		HTTP: httpListener, SSH: sshListener, FS: sys.OS(), Disks: h.disks, Clock: clock, Timings: timings, Devrexd: h.devrexdAt,
 		Log: slog.New(holdingHandler{slog.NewTextHandler(h.logs, nil), h.logs}), Resolve: h.resolve,
 	})
 	ctx, cancel := context.WithCancel(context.Background())

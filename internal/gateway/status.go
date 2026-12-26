@@ -154,6 +154,13 @@ func (g *Gateway) health() Health {
 			if now.Sub(g.codeOKAt) > stale {
 				add("VM is up but code-server is not responding")
 			}
+			if g.api != nil && g.devHost.Load() != nil {
+				if g.api.Linked() {
+					g.devrexdOKAt = now
+				} else if now.Sub(g.devrexdOKAt) >= time.Minute {
+					add("devrexd is not responding")
+				}
+			}
 			if b := g.vmBusy; !b.failedAt.IsZero() && now.Sub(b.failedAt) >= g.t.BusyFailedFor {
 				add("VM does not say whether anything runs, so it stays awake: " + b.err.Error())
 			}

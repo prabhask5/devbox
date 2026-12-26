@@ -1,19 +1,22 @@
 import type { JSX } from "preact";
-import { Stage } from "./stages.tsx";
+import { useEffect, useMemo } from "preact/hooks";
+import { App } from "../App.tsx";
+import { Devbox } from "../net/devbox.ts";
+import { Http } from "../net/http.ts";
+import { Editor } from "./editor.tsx";
 
-/** What stands at the address for somebody who is not signed in and has no way to be yet. */
-export const Front = (): JSX.Element => (
-  <div class="app" data-night="1">
-    <Stage
-      clip="watch"
-      title="DevRex"
-      about="Your devbox's sessions, terminals and docs, in one place."
-    >
-      <div class="pk">
-        <a class="btn p" href="/demo">
-          Open the demo
-        </a>
-      </div>
-    </Stage>
-  </div>
-);
+/** DevRex, over devbox's API: the app at its own address, and the way in at the editor's. */
+export function Front({ api }: { api: string }): JSX.Element {
+  const backend = useMemo(
+    () =>
+      new Devbox(new Http({ origin: api }), api !== "", (path) => {
+        location.assign(path);
+      }),
+    [api],
+  );
+  useEffect(() => {
+    void backend.open();
+  }, [backend]);
+  if (api !== "") return <Editor backend={backend} />;
+  return <App store={backend.store} backend={backend} base="" />;
+}

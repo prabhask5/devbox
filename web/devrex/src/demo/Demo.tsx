@@ -110,15 +110,21 @@ function Stage({ ready }: { ready: (p: Player) => void }): JSX.Element {
         ui.current?.go(path, "none");
       },
       tap: (selector, text) => {
-        const e = find(selector, text);
-        if (e === undefined) {
-          missed(selector, text);
-          return;
-        }
-        press(e);
-        e.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, ...at(e) }));
-        e.dispatchEvent(new PointerEvent("pointerup", { bubbles: true, ...at(e) }));
-        e.click();
+        // A browser under load may be a few frames behind the moment.
+        const look = (left: number): void => {
+          if (run.current !== mine) return;
+          const e = find(selector, text);
+          if (e === undefined) {
+            if (left > 0) setTimeout(look, 50, left - 1);
+            else missed(selector, text);
+            return;
+          }
+          press(e);
+          e.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, ...at(e) }));
+          e.dispatchEvent(new PointerEvent("pointerup", { bubbles: true, ...at(e) }));
+          e.click();
+        };
+        look(10);
       },
       drag: async (selector, by, ms) => {
         const e = find(selector);

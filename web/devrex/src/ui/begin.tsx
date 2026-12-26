@@ -76,9 +76,8 @@ function Sheet({ o, close }: { o: Begin; close: () => void }): JSX.Element {
   const [branches, know] = useState<string[]>([]);
   const area = useRef<HTMLTextAreaElement>(null);
   useEffect(() => {
-    backend.need("settings");
-    if (!asleep) backend.need("load");
     area.current?.focus({ preventScroll: true });
+    return backend.need("settings", "load");
   }, []);
   const repos = settings?.repos ?? [];
   const place = repo === "" ? (repos[0]?.name ?? "") : repo;

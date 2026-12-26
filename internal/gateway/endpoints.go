@@ -153,6 +153,10 @@ func (g *Gateway) serveDevbox(w http.ResponseWriter, r *http.Request) {
 		route(http.MethodGet, false, false, func() {
 			w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
 			w.Header().Set("Cache-Control", "no-cache")
+			if _, front := g.front(r); front {
+				_, _ = w.Write(g.site.Script())
+				return
+			}
 			_, _ = io.WriteString(w, editorScriptBody)
 		})
 	case asleepPath:

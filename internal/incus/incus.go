@@ -184,9 +184,10 @@ func Bytes(size string) uint64 {
 // Start starts the instance and waits for it. With restore, an instance with saved memory
 // resumes where it was; without, it boots fresh and saved memory is thrown away. Incus
 // restores only when asked to, so the request always says which it is.
-func (c *Client) Start(ctx context.Context, restore bool) error {
+// begun, when there is one, is called once Incus has taken the start on.
+func (c *Client) Start(ctx context.Context, restore bool, begun func()) error {
 	body := map[string]any{"action": "start", "timeout": -1, "stateful": restore}
-	return c.changeState(ctx, body)
+	return c.changeState(ctx, body, begun)
 }
 
 // Stop stops the instance and waits for it. stateful saves its memory so the next start
@@ -196,7 +197,7 @@ func (c *Client) Stop(ctx context.Context, stateful bool, timeout int) error {
 	if stateful {
 		body["stateful"] = true
 	}
-	return c.changeState(ctx, body)
+	return c.changeState(ctx, body, nil)
 }
 
 // Size is how large an instance is to be. Root is its root disk's device as a whole, with the
@@ -245,11 +246,14 @@ type operation struct {
 	Err        string `json:"err"`
 }
 
-func (c *Client) changeState(ctx context.Context, body map[string]any) error {
+func (c *Client) changeState(ctx context.Context, body map[string]any, begun func()) error {
 	var started operation
 	path := "/1.0/instances/" + url.PathEscape(c.instance) + "/state"
 	if err := c.call(ctx, http.MethodPut, path, "", body, 30*time.Second, &started); err != nil {
 		return err
+	}
+	if begun != nil {
+		begun()
 	}
 	var finished operation
 	wait := "/1.0/operations/" + started.ID + "/wait"

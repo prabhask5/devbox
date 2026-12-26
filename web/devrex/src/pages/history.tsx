@@ -9,9 +9,7 @@ import { Block, Head, Page, ShapeCard, ShapeHead } from "../ui/kit.tsx";
 export function History(): JSX.Element {
   const { backend } = useUi();
   const list = usePart((s) => s.history);
-  useEffect(() => {
-    backend.need("history");
-  }, []);
+  useEffect(() => backend.need("history"), []);
   return (
     <Page
       ready={list !== undefined}
@@ -54,9 +52,7 @@ export function Ended(): JSX.Element {
   const [words, type] = useState("");
   const [found, find] = useState<string[]>();
   const box = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    backend.need("history");
-  }, []);
+  useEffect(() => backend.need("history"), []);
   useEffect(() => {
     if (words.trim() === "") {
       find(undefined);

@@ -307,6 +307,11 @@ type WakeLine struct {
 	Name   string     `json:"name,omitempty"`   // begin, repo
 	Status SyncStatus `json:"status,omitempty"` // repo
 	Detail string     `json:"detail,omitempty"` // repo
+	// Since devbox 2: the repositories in the order they are synced (start), how far a fetch is
+	// (progress), and how many commits came (repo).
+	Names   []string `json:"names,omitempty"`
+	Part    float64  `json:"part,omitempty"`
+	Commits int      `json:"commits,omitempty"`
 
 	OK     bool  `json:"ok,omitempty"`      // result
 	TookMs int64 `json:"took_ms,omitempty"` // result

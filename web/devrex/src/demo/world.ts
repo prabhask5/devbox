@@ -836,8 +836,9 @@ export class World implements Backend {
     this.tell(`runs/${p.repo}/${String(p.id)}`);
   }
 
-  need(): void {
-    /* everything is there, or a moment hides it */
+  /** Everything is there, or a moment hides it. */
+  need(): () => void {
+    return () => undefined;
   }
   upload(file: File): Promise<string> {
     return Promise.resolve(file.name);

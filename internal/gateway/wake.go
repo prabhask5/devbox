@@ -11,6 +11,7 @@ import (
 	"io"
 	"net/http"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
@@ -33,10 +34,12 @@ type wakeRun struct {
 	eta         WakeEstimate
 	log         []string
 	sync        *SyncState
-	syncJoined  bool // the sync was already running: its results come alone, without a begin each
-	known       bool // Incus said what kind of wake it is, which the estimate depends on
-	fellBack    bool // the restore failed and the VM was booted fresh instead
-	sshAfter    int  // ms from the VM's start to its SSH server answering, as the first SSH login saw it; 0 before
+	syncJoined  bool               // the sync was already running: its results come alone, without a begin each
+	known       bool               // Incus said what kind of wake it is, which the estimate depends on
+	fellBack    bool               // the restore failed and the VM was booted fresh instead
+	names       []string           // the repositories of its sync, in their order
+	parts       map[string]float64 // how far the fetch of each is
+	sshAfter    int                // ms from the VM's start to its SSH server answering, as the first SSH login saw it; 0 before
 }
 
 func (w *wakeRun) finished(id WakePhaseID) bool {
@@ -130,6 +133,7 @@ func (g *Gateway) runWake(reason, cause string, maintaining <-chan struct{}) {
 			g.decide(DecisionWake, "the wake failed: "+err.Error())
 		} else {
 			g.decide(DecisionWake, "awake: "+cause)
+			g.notePower("woke", "Woke in "+strconv.Itoa(max(1, int(g.now().Sub(w.requestedAt).Round(time.Second).Seconds())))+" s", cause)
 		}
 		if err != nil {
 			w.err = err.Error()
@@ -239,7 +243,8 @@ func (g *Gateway) wakeSteps(ctx context.Context, w *wakeRun, note func(string), 
 			g.update(func() { g.setRunning() })
 			return errSkipped
 		}
-		err := client.Start(ctx, w.kind == WakeRestore)
+		begun := func() { g.stepBegins(w, StepMemory) }
+		err := client.Start(ctx, w.kind == WakeRestore, begun)
 		if err != nil && w.kind == WakeRestore && incus.IsKind(err, incus.API) {
 			// A broken saved state must never lock the user out: boot fresh instead.
 			note(fmt.Sprintf("Restore failed (%v); booting fresh instead", err))
@@ -247,7 +252,7 @@ func (g *Gateway) wakeSteps(ctx context.Context, w *wakeRun, note func(string), 
 				w.kind, w.fellBack = WakeCold, true
 				w.eta = estimate(g.history, w.kind)
 			})
-			err = client.Start(ctx, false)
+			err = client.Start(ctx, false, begun)
 		}
 		if err != nil {
 			return err
@@ -256,6 +261,7 @@ func (g *Gateway) wakeSteps(ctx context.Context, w *wakeRun, note func(string), 
 		if w.kind == WakeRestore {
 			g.setClock(ctx, note)
 		}
+		g.stepEnds(w, StepMemory)
 		return nil
 	}); err != nil {
 		return err
@@ -278,6 +284,14 @@ func (g *Gateway) wakeSteps(ctx context.Context, w *wakeRun, note func(string), 
 		note(fmt.Sprintf("Rex did not answer within %s; going on without it", g.t.RexTimeout))
 	}
 
+	if g.api != nil && g.devHost.Load() != nil {
+		_ = phase(StepDevrexd, func() error {
+			if g.waitFor(ctx, g.t.RexTimeout, g.t.Probe, func() bool { return g.devrexdAnswers(ctx) }) {
+				return nil
+			}
+			return errSkipped
+		})
+	}
 	if err := phase(StepCode, func() error {
 		if !g.waitFor(ctx, g.t.CodeTimeout, g.t.Probe, func() bool { return g.codeHealthy(ctx, s) }) {
 			return fmt.Errorf("code-server did not come up within %s", g.t.CodeTimeout)
@@ -298,6 +312,20 @@ func (g *Gateway) wakeSteps(ctx context.Context, w *wakeRun, note func(string), 
 		return g.syncOnWake(w, s, note)
 	})
 	return nil
+}
+
+// stepBegins and stepEnds time a step that is part of another.
+func (g *Gateway) stepBegins(w *wakeRun, id WakePhaseID) {
+	g.update(func() { w.phases[id] = &PhaseTiming{Start: int(g.now().UnixMilli())} })
+}
+
+func (g *Gateway) stepEnds(w *wakeRun, id WakePhaseID) {
+	g.update(func() {
+		if timing := w.phases[id]; timing != nil {
+			end := int(g.now().UnixMilli())
+			timing.End = &end
+		}
+	})
 }
 
 // setClock steps the VM's clock to the host's, the first thing after a wake from saved memory,
@@ -470,11 +498,16 @@ func (g *Gateway) applyWakeLine(w *wakeRun, line *WakeLine) string {
 		w.syncJoined = true
 	case "start":
 		sync.Total, sync.StartedAt = line.Total, &now
+		w.names, w.parts = line.Names, map[string]float64{}
+	case "progress":
+		if w.parts != nil {
+			w.parts[line.Name] = min(1, max(0, line.Part))
+		}
 	case "begin":
 		name := line.Name
 		sync.Current = &name
 	case "repo":
-		sync.Results = append(sync.Results, SyncResult{Name: line.Name, Status: line.Status, Detail: line.Detail})
+		sync.Results = append(sync.Results, SyncResult{Name: line.Name, Status: line.Status, Detail: line.Detail, Commits: line.Commits})
 		// Only the repositories count, as `devbox sync` counts them: what GitHub said of its list
 		// is a result too, and counting it says "14 of 14" while the last one is still synced. A
 		// repository's result follows its begin; a sync that was joined gives its results alone.

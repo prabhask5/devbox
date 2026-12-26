@@ -922,7 +922,7 @@ func TestAnAgentAtWorkWhenAForcedSleepSavesIsFrozenAndNeverCalledCut(t *testing.
 	})
 	h.awake()
 	eventually(t, "the agent found at work", func() bool {
-		return hasDecision(h.decisions(), gateway.DecisionCheck, "keeps the devbox awake")
+		return hasDecision(h.decisions(), gateway.DecisionCheck, "keeps the devbox awake: ")
 	})
 	request := gateway.SleepRequest{V: 1, At: h.now().UnixMilli(), Force: true, By: "devbox sleep (a test)"}
 	data, _ := json.Marshal(request)

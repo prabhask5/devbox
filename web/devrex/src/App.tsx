@@ -16,7 +16,7 @@ import { Session } from "./pages/session.tsx";
 import { ScheduleSheet } from "./pages/sheets.tsx";
 import { Sessions } from "./pages/sessions.tsx";
 import { Settings } from "./pages/settings.tsx";
-import { GoingDown, Mismatch, PowerUp, Standby } from "./pages/stages.tsx";
+import { GoingDown, Mismatch, PowerUp, Stage, Standby } from "./pages/stages.tsx";
 import type { Store } from "./store.ts";
 import { span } from "./text.ts";
 import { NewSession } from "./ui/begin.tsx";
@@ -397,7 +397,7 @@ function Frame({
 }
 
 /** The full screens over the app: asleep, powering up, and a Rex that DevRex was not tested with. */
-function Power(): JSX.Element | null {
+export function Power({ editor }: { editor?: () => void }): JSX.Element | null {
   const power = usePart((s) => s.power);
   const gate = usePart((s) => s.gate);
   const { backend, phone } = useUi();
@@ -421,7 +421,7 @@ function Power(): JSX.Element | null {
   if (gate !== undefined) return <Gate at={gate} />;
   if (power.mismatch !== undefined) return <Mismatch {...power.mismatch} />;
   if (power.state === "waking" && power.wake !== undefined)
-    return <PowerUp wake={power.wake} retry={wake} />;
+    return <PowerUp wake={power.wake} retry={wake} editor={editor !== undefined} />;
   if (power.state === "stopping" && power.down !== undefined)
     return <GoingDown down={power.down} wake={wake} />;
   if (stay && last.current !== undefined)
@@ -430,9 +430,16 @@ function Power(): JSX.Element | null {
         <PowerUp wake={{ ...last.current, phase: 5, part: 0 }} retry={wake} />
       </div>
     );
-  if (!phone && (power.state === "asleep" || power.state === "stopped"))
+  if (editor !== undefined && power.state === "awake") return <Opens open={editor} />;
+  if ((!phone || editor !== undefined) && (power.state === "asleep" || power.state === "stopped"))
     return <Standby power={power} wake={wake} />;
   return null;
+}
+
+/** devbox is awake and somebody is in: on to the editor. */
+function Opens({ open }: { open: () => void }): JSX.Element {
+  useEffect(open, []);
+  return <Stage clip="ready" title="Opening the editor" about="One moment." done={1} />;
 }
 
 /** The card that was pressed grows into the page. */

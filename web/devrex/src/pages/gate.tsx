@@ -26,12 +26,16 @@ export function Gate({ at }: { at: At }): JSX.Element {
 
 function Setup(): JSX.Element {
   const { toast } = useUi();
+  const link = usePart((s) => s.link);
   return (
     <Stage
       look="standby"
       clip="off"
       title="Set up your passkey"
-      about="devbox opens with a passkey, and there isn't one yet. Run this on your server and open the link it prints."
+      about={
+        link ??
+        "devbox opens with a passkey, and there isn't one yet. Run this on your server and open the link it prints."
+      }
     >
       <div class="cmdl">
         devbox passkey
@@ -83,7 +87,7 @@ function SignIn({ at }: { at: At & { is: "out" } }): JSX.Element {
   const [face, show] = useState<"" | "on" | "ok">("");
   const [pad, pin] = useState(false);
   const [digits, type] = useState("");
-  const [bad, say] = useState("");
+  const [bad, say] = useState(usePart((s) => s.link) ?? "");
   const input = useRef<HTMLInputElement>(null);
   const over = (wake: boolean, to?: string): void => {
     show("ok");
@@ -136,7 +140,7 @@ function SignIn({ at }: { at: At & { is: "out" } }): JSX.Element {
             : pad
               ? "Six digits."
               : asleep
-                ? `It went to sleep ${span(now() - power.since).replace(/ min$/, " minutes")} ago, with nothing running.`
+                ? `It went to sleep ${span(now() - power.since).replace(/ min$/, " minutes")} ago, ${power.why ?? "with nothing running"}.`
                 : "Your devbox's sessions, terminals and docs."
       }
     >

@@ -1,0 +1,332 @@
+// Package api is DevRex's API as the gateway serves it: who may come in, whether devbox is
+// awake, the one line of live events, and what is passed on to devrexd in the devbox and to the
+// standards dashboard. Nothing here wakes devbox by itself or counts as somebody being there:
+// only a person's own press does, and says so.
+package api
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"log/slog"
+	"net"
+	"net/http"
+	"net/url"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"github.com/prabhask5/devbox/internal/devapi"
+	"github.com/prabhask5/devbox/internal/httpx"
+	"github.com/prabhask5/devbox/internal/live"
+	"github.com/prabhask5/devbox/internal/sys"
+)
+
+// Place is an address DevRex answers at, with the editor's beside it. Both names of a place are
+// one sign-in; a cookie never leaves the name it was set for.
+type Place struct {
+	Host string // dev.example.com
+	Code string // code.example.com; "" when this place has no editor
+}
+
+// Setup is what `devbox up` told the gateway of DevRex.
+type Setup struct {
+	Places []Place
+	Party  string // what passkeys are bound to: "example.com"; a place outside it has the PIN only
+}
+
+// Devbox is what the gateway does with the VM, as the API needs it.
+type Devbox interface {
+	// Power is whether devbox is there; Log is every sleep and wake kept, the newest first.
+	Power() devapi.Power
+	Log() []devapi.PowerNote
+	// Wake, Sleep and Stay are a person's own presses, cause what the history says of them.
+	Wake(cause string)
+	Sleep(cause string) error
+	Stay(cause string)
+	// Active is a person typing in DevRex, which keeps devbox awake.
+	Active(detail string)
+	// Dial reaches devrexd. It fails while devbox sleeps, and never wakes it.
+	Dial(ctx context.Context) (net.Conn, error)
+}
+
+// Options are what an [API] is made of.
+type Options struct {
+	DB      *sql.DB
+	Clock   sys.Clock
+	Log     *slog.Logger
+	Devbox  Devbox
+	Version string
+	Timings Timings
+}
+
+// Timings are the API's intervals; tests shorten them.
+type Timings struct {
+	Beat    time.Duration // between heartbeats of the live line
+	Again   time.Duration // before the first try to reach devrexd again; it doubles
+	Longest time.Duration // between such tries
+	Answer  time.Duration // for devrexd to answer a request that is no stream
+}
+
+// DefaultTimings are the production values.
+func DefaultTimings() Timings {
+	return Timings{Beat: 15 * time.Second, Again: 250 * time.Millisecond, Longest: 5 * time.Second, Answer: 30 * time.Second}
+}
+
+// Schema are the API's tables in gateway.db.
+var Schema = append([]string{
+	`CREATE TABLE IF NOT EXISTS passkeys (id BLOB PRIMARY KEY, public BLOB NOT NULL, count INTEGER NOT NULL, name TEXT NOT NULL, made INTEGER NOT NULL, seen INTEGER NOT NULL)`,
+	`CREATE TABLE IF NOT EXISTS pin (one INTEGER PRIMARY KEY CHECK (one = 1), hash TEXT NOT NULL DEFAULT '', wrong INTEGER NOT NULL DEFAULT 0, locked INTEGER NOT NULL DEFAULT 0)`,
+	`CREATE TABLE IF NOT EXISTS links (hash TEXT PRIMARY KEY, until INTEGER NOT NULL, opened INTEGER NOT NULL DEFAULT 0, used INTEGER NOT NULL DEFAULT 0, holder TEXT NOT NULL DEFAULT '')`,
+	`CREATE TABLE IF NOT EXISTS tickets (hash TEXT PRIMARY KEY, device TEXT NOT NULL, host TEXT NOT NULL, until INTEGER NOT NULL)`,
+	`CREATE TABLE IF NOT EXISTS devices (id TEXT PRIMARY KEY, name TEXT NOT NULL, kind TEXT NOT NULL, how TEXT NOT NULL, passkey BLOB, made INTEGER NOT NULL, seen INTEGER NOT NULL, push TEXT NOT NULL DEFAULT '')`,
+	`CREATE TABLE IF NOT EXISTS tokens (hash TEXT PRIMARY KEY, device TEXT NOT NULL REFERENCES devices(id) ON DELETE CASCADE, host TEXT NOT NULL, until INTEGER NOT NULL)`,
+	`CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, v TEXT NOT NULL)`,
+	`CREATE TABLE IF NOT EXISTS kept (path TEXT PRIMARY KEY, at INTEGER NOT NULL, body BLOB NOT NULL)`,
+}, live.Schema...)
+
+// API serves /api/v1.
+type API struct {
+	o     Options
+	db    *sql.DB
+	hub   *live.Hub
+	log   *slog.Logger
+	setup atomic.Pointer[Setup]
+	mux   http.Handler
+	tries *httpx.LoginLimiter
+	box   *box
+
+	mu         sync.Mutex
+	challenges map[string]time.Time
+	// What is open for each device, ended when it is removed.
+	open     map[string]map[*context.CancelCauseFunc]struct{}
+	power    string // the last power event, so that nothing is said twice
+	closing  context.Context
+	endLines context.CancelFunc
+}
+
+// New makes the API. It answers nothing until [API.SetUp] says where it is.
+func New(ctx context.Context, o Options) (*API, error) {
+	hub, err := live.Open(ctx, o.DB, o.Clock)
+	if err != nil {
+		return nil, err
+	}
+	a := &API{
+		o: o, db: o.DB, hub: hub, log: o.Log, tries: httpx.NewLoginLimiter(),
+		challenges: map[string]time.Time{}, open: map[string]map[*context.CancelCauseFunc]struct{}{},
+	}
+	a.closing, a.endLines = context.WithCancel(context.Background())
+	a.box = newBox(a)
+	a.routes()
+	return a, nil
+}
+
+// SetUp says where DevRex is.
+func (a *API) SetUp(s *Setup) { a.setup.Store(s) }
+
+// Run keeps the live line's sources connected and what must outlast a restart written, until
+// ctx ends. Then the open lines are ended, so that clients come again to the next gateway.
+func (a *API) Run(ctx context.Context) {
+	var all sync.WaitGroup
+	all.Go(func() { a.box.follow(ctx) })
+	all.Go(func() {
+		tick := time.NewTicker(5 * time.Second)
+		defer tick.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-tick.C:
+				a.tidy(ctx)
+			}
+		}
+	})
+	<-ctx.Done()
+	a.endLines()
+	all.Wait()
+	last, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
+	if err := a.hub.Keep(last); err != nil {
+		a.log.Warn("the live events were not kept", "error", err)
+	}
+}
+
+// tidy writes the events that came and forgets what is over.
+func (a *API) tidy(ctx context.Context) {
+	if err := a.hub.Keep(ctx); err != nil && ctx.Err() == nil {
+		a.log.Warn("the live events were not kept", "error", err)
+	}
+	now := a.now()
+	a.tries.Prune(now)
+	a.mu.Lock()
+	for c, until := range a.challenges {
+		if now.After(until) {
+			delete(a.challenges, c)
+		}
+	}
+	a.mu.Unlock()
+	for _, q := range []string{
+		`DELETE FROM tickets WHERE until < ?1`,
+		`DELETE FROM links WHERE until < ?1 - 3600000`,
+		`DELETE FROM tokens WHERE until < ?1`,
+		`DELETE FROM devices WHERE made < ?1 - 60000 AND id NOT IN (SELECT device FROM tokens)`,
+	} {
+		if _, err := a.db.ExecContext(ctx, q, now.UnixMilli()); err != nil && ctx.Err() == nil {
+			a.log.Warn("what is over was not cleared", "error", err)
+			return
+		}
+	}
+}
+
+func (a *API) now() time.Time { return a.o.Clock.Now() }
+
+// Say adds an event to the live line.
+func (a *API) Say(kind string, v any) { a.hub.Say(kind, v) }
+
+// Place is the place a request is for, by the host it was sent to: DevRex's own or its editor's.
+func (a *API) Place(host string) (p Place, code, ok bool) {
+	s := a.setup.Load()
+	if s == nil {
+		return Place{}, false, false
+	}
+	for _, p := range s.Places {
+		if strings.EqualFold(host, p.Host) {
+			return p, false, true
+		}
+		if p.Code != "" && strings.EqualFold(host, p.Code) {
+			return p, true, true
+		}
+	}
+	return Place{}, false, false
+}
+
+// routes ties each path to what answers it.
+func (a *API) routes() {
+	m := http.NewServeMux()
+	open := func(pattern string, h http.HandlerFunc) { m.HandleFunc(at(pattern), h) }
+	in := func(pattern string, h func(http.ResponseWriter, *http.Request, *visitor)) {
+		m.HandleFunc(at(pattern), func(w http.ResponseWriter, r *http.Request) {
+			v := a.visitor(r)
+			if v == nil {
+				devapi.Refuse(w, http.StatusUnauthorized, devapi.CodeSignIn, "Sign in first.")
+				return
+			}
+			a.seen(w, r, v)
+			h(w, r, v)
+		})
+	}
+
+	open("GET me", a.getMe)
+	open("GET auth/passkey", a.askPasskey)
+	open("POST auth/passkey", a.usePasskey)
+	open("PUT auth/passkey", a.makePasskey)
+	open("POST auth/pin", a.usePIN)
+	in("PUT auth/pin", a.setPIN)
+	in("DELETE auth/pin", a.dropPIN)
+	open("GET auth/link/{key}", a.linkState)
+	open("POST auth/link/{key}", a.openLink)
+	in("POST auth/ticket", a.makeTicket)
+	in("POST auth/out", a.signOut)
+	in("GET devices", a.getDevices)
+	in("POST devices", a.addDevice)
+	in("DELETE devices/{id}", a.dropDevice)
+
+	open("GET power", a.getPower)
+	in("GET power/log", a.getLog)
+	in("POST power/wake", a.wake)
+	in("POST power/sleep", a.sleep)
+	in("POST power/stay", a.stay)
+	in("GET live", a.serveLive)
+
+	in("GET settings", a.getSettings)
+	in("PATCH settings", a.setSettings)
+
+	// Everything else that devrexd knows.
+	for _, part := range boxParts {
+		in(part, a.box.serve)
+		in(part+"/{rest...}", a.box.serve)
+	}
+	m.HandleFunc("/", func(w http.ResponseWriter, _ *http.Request) {
+		devapi.Refuse(w, http.StatusNotFound, devapi.CodeGone, "There is nothing at this address.")
+	})
+	a.mux = devapi.Tagged(m)
+}
+
+// at puts a route's path under /api/v1: "GET me" is "GET /api/v1/me".
+func at(pattern string) string {
+	method, path, ok := strings.Cut(pattern, " ")
+	if !ok {
+		return devapi.Version + "/" + pattern
+	}
+	return method + " " + devapi.Version + "/" + path
+}
+
+const bodyLimit = 1 << 20
+
+// ServeHTTP answers at a place's /api/v1. The editor's address has the one path that hands its
+// cookie over; everything its boot screen asks goes to DevRex's address, across origins.
+func (a *API) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	p, code, ok := a.Place(httpx.RequestHost(r))
+	if !ok {
+		devapi.Refuse(w, http.StatusNotFound, devapi.CodeGone, "DevRex is not at this address.")
+		return
+	}
+	h := w.Header()
+	h.Set("X-Content-Type-Options", "nosniff")
+	h.Set("Referrer-Policy", "same-origin")
+	h.Add("Vary", "Origin")
+	if code {
+		if key, ok := strings.CutPrefix(r.URL.Path, devapi.Version+"/auth/ticket/"); ok && r.Method == http.MethodGet {
+			a.useTicket(w, r, key)
+			return
+		}
+		devapi.Refuse(w, http.StatusNotFound, devapi.CodeGone, "The API is at DevRex's own address.")
+		return
+	}
+	origin := originHost(r)
+	if origin != "" && !strings.EqualFold(origin, p.Host) {
+		if p.Code == "" || !strings.EqualFold(origin, p.Code) {
+			devapi.Refuse(w, http.StatusForbidden, devapi.CodeRefused, "Another site asked for this.")
+			return
+		}
+		h.Set("Access-Control-Allow-Origin", r.Header.Get("Origin"))
+		h.Set("Access-Control-Allow-Credentials", "true")
+		if r.Method == http.MethodOptions {
+			h.Set("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE")
+			h.Set("Access-Control-Allow-Headers", "Content-Type, If-None-Match")
+			h.Set("Access-Control-Max-Age", "600")
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+	}
+	// A browser names the page a change comes from; a program that has a token has none.
+	if r.Method != http.MethodGet && r.Method != http.MethodHead && origin == "" && bearer(r) == "" {
+		devapi.Refuse(w, http.StatusForbidden, devapi.CodeRefused, "The request does not say which page it comes from.")
+		return
+	}
+	a.mux.ServeHTTP(w, r)
+}
+
+// originHost is the host of the page a request comes from, "null" for a page without one, and ""
+// when it does not say.
+func originHost(r *http.Request) string {
+	origin := r.Header.Get("Origin")
+	if origin == "" {
+		return ""
+	}
+	u, err := url.Parse(origin)
+	if err != nil || u.Host == "" {
+		return "null"
+	}
+	return u.Hostname()
+}
+
+// failed answers for an error of devbox's own, which the journal has and a person does not need.
+func (a *API) failed(w http.ResponseWriter, r *http.Request, err error) {
+	if errors.Is(err, context.Canceled) {
+		return
+	}
+	a.log.Error("the API failed", "path", r.URL.Path, "error", err)
+	devapi.Refuse(w, http.StatusInternalServerError, devapi.CodeRefused, "Something went wrong on the server. Its log says what.")
+}

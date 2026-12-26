@@ -55,7 +55,12 @@ const (
 	StepStart       WakePhaseID = "start"
 	StepRex         WakePhaseID = "rex"
 	StepCode        WakePhaseID = "code"
-	StepSync        WakePhaseID = "sync"
+	// StepMemory is the part of StepStart after Incus took the start on: the VM's memory is read
+	// back, or it boots. DevRex shows it as a phase of its own.
+	StepMemory WakePhaseID = "memory"
+	// StepDevrexd is devrexd answering, DevRex's own service in the VM.
+	StepDevrexd WakePhaseID = "devrexd"
+	StepSync    WakePhaseID = "sync"
 	// StepSSH is no step of the wake: how long the VM's SSH server took to answer once it
 	// started, as an SSH login saw it. Recorded so that the SSH screen's estimate is measured
 	// too: the SSH server of a restored VM can take far longer to answer than a fixed second.
@@ -98,9 +103,10 @@ type SyncStatus string
 
 // SyncResult is one repository's outcome in a sync run.
 type SyncResult struct {
-	Detail string     `json:"detail"`
-	Name   string     `json:"name"`
-	Status SyncStatus `json:"status"` // cloned, updated, current, skipped, conflict or error
+	Commits int        `json:"-"` // how many it got, for DevRex
+	Detail  string     `json:"detail"`
+	Name    string     `json:"name"`
+	Status  SyncStatus `json:"status"` // cloned, updated, current, skipped, conflict or error
 }
 
 // SyncState is the progress of a repo sync during a wake.
