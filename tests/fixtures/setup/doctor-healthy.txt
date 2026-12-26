@@ -17,6 +17,7 @@
   ✓ The computers that may `ssh devbox` hold their keys — 1 let in (`devbox ssh keys` lists them)
   · Updates check who built the release — only its SHA256SUMS: the build attestations take gh, installed and signed in (`sudo gh auth login` on the server)
   ✓ code-server runs — active
+  ✓ DevRex runs in the devbox — active
   ✓ The developer context is refreshed on a timer — active
   ✓ claude runs — yes, 2.1.332 (Claude Code)
   ✓ claude is signed in — yes

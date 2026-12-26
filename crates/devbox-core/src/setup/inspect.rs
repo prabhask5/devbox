@@ -957,6 +957,7 @@ fn failed(id: &str, title: &str, result: &str, detail: &str, fix: &Fix) -> Value
 const VM_CHECKS: &str = r#"u="$1"; h=$(getent passwd "$u" | cut -d: -f6); uid=$(id -u "$u")
 as() { sudo -u "$u" -H env "XDG_RUNTIME_DIR=/run/user/$uid" "PATH=$h/.local/bin:/usr/local/bin:/usr/bin:/bin" "$@"; }
 echo "code_server=$(systemctl is-active "code-server@$u" 2>/dev/null)"
+echo "devrexd=$(as systemctl --user is-active devrexd 2>/dev/null)"
 echo "context_timer=$(as systemctl --user is-active devbox-context.timer 2>/dev/null)"
 echo "gateway_key=$(grep -s ' devbox-gateway$' "$h/.ssh/authorized_keys" | tail -n 1 | sed 's/^[^ ]* //; s/ devbox-gateway$//')"
 echo "host_key=$(cut -d' ' -f1,2 /etc/ssh/ssh_host_ed25519_key.pub 2>/dev/null)"
@@ -1855,6 +1856,18 @@ fn vm_checks(
             &format!(
                 "starts it again; `sudo systemctl status code-server@{user}` says why it stopped"
             ),
+        ),
+    );
+    checks.check(
+        "devrexd",
+        "DevRex runs in the devbox",
+        value("devrexd") == "active",
+        value("devrexd"),
+        Fix::run(
+            Place::Vm,
+            "systemctl --user restart devrexd",
+            true,
+            "starts it again, and every session goes on; `journalctl --user -u devrexd -n 50` says why it stopped",
         ),
     );
     checks.check(
