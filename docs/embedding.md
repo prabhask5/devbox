@@ -4,7 +4,7 @@ Everything the `devbox` command does on a server is a Rust library, published as
 
 | Crate | What |
 |---|---|
-| `devbox-core` | `up`, `down`, `status`, `doctor`, `password`, `ssh keys`, `ssh status`; the same commands as a person runs them (`commands`), how they talk to the person at the terminal (`talk`: questions, steps on another site, changes), the settings `up` asks for (`ask`), the changes kept (`kept`) and the terminal they are shown on (`ui`); the config files; the Incus client |
+| `devbox-core` | `up`, `down`, `status`, `doctor`, `passkey`, `ssh keys`, `ssh status`; the same commands as a person runs them (`commands`), how they talk to the person at the terminal (`talk`: questions, steps on another site, changes), the settings `up` asks for (`ask`), the changes kept (`kept`) and the terminal they are shown on (`ui`); the config files; the Incus client |
 | `devbox-sync` | the repository sync ([sync.md](sync.md)) |
 | `devbox-context` | the developer context ([context.md](context.md)) |
 
@@ -17,19 +17,19 @@ up(sys, &UpOptions, &mut dyn Confirm) -> Result<UpReport>
 down(sys, &DownOptions) -> Result<DownReport>          // with dry_run: what would be removed, and what stays
 status(sys, &StatusOptions) -> Result<StatusReport>
 doctor(sys, &StatusOptions) -> DoctorReport            // a check that fails is a result, not an error
-password(sys, &PasswordOptions) -> Result<PasswordReport>
+passkey::link(sys, &Paths) -> Result<PasskeyLink>     // the one-time link that makes a passkey
 ```
 
 Reports are plain data (`serde::Serialize`). `render::human(&report)` and `render::json(&report)` make the text the `devbox` command prints, so an embedder's output is byte-identical; `render::plan` and `render::outcome` are the two halves of an `up` for a caller that shows the plan before applying it. Neither the library nor the renderers print, read standard input, parse arguments or exit.
 
-**Nothing in `setup` prompts.** Passwords are fields of `UpOptions` (`None` keeps the stored hash, or fails with "needs a password" when there is none). Agreement to a plan goes through the `Confirm` trait (`confirm(&mut self, &Plan) -> bool`, and `progress(&mut self, step)` as each step starts); `setup::Yes` agrees to everything, and a plan that changes nothing is not put to it. When `/etc/devbox` already holds config and secrets, `up` needs no input at all and rebuilds the devbox from the `[provision]` section. That is how a restored server gets its devbox back. `down` removes what `up` made and keeps the devbox; `DownOptions::delete_vm` deletes it too, and `DownReport::vm` names it, so that your command can ask the person first. An instance with devbox's name that devbox did not make stops `up`; `UpOptions::set_aside` is the person's agreement to have it renamed `<name>-old`, which only an answer at a terminal should set.
+**Nothing in `setup` prompts.** Agreement to a plan goes through the `Confirm` trait (`confirm(&mut self, &Plan) -> bool`, and `progress(&mut self, step)` as each step starts); `setup::Yes` agrees to everything, and a plan that changes nothing is not put to it. When `/etc/devbox` already holds the config, `up` needs no input at all and rebuilds the devbox from the `[provision]` section. That is how a restored server gets its devbox back. `down` removes what `up` made and keeps the devbox; `DownOptions::delete_vm` deletes it too, and `DownReport::vm` names it, so that your command can ask the person first. An instance with devbox's name that devbox did not make stops `up`; `UpOptions::set_aside` is the person's agreement to have it renamed `<name>-old`, which only an answer at a terminal should set.
 
 **The commands as a person runs them** are in `devbox_core::commands`, so an embedder offers exactly what `devbox` offers, questions, live progress and text included:
 
 ```rust
 up(&Front, UpOptions, &UpFlags, &mut dyn UpExtras, out) -> Result<Done, Failed>
 down(&Front, &DownOptions, yes, out)     update(&Front, &UpdateOptions, (yes, json), out)
-status / doctor / ntfy / ssh_keys / ssh_connect / ssh_status / password
+passkey(&Front, json, out)               status / doctor / ssh_keys / ssh_unban / ssh_status
 ```
 
 `Front` is the `System`, the command as it is typed (`"moi devbox"`, in every "run …" the commands print) and the `talk::Terminal` that answers its questions and keeps its changes (devbox's asks on the controlling terminal; moi's host is one; `talk::Answers` answers from a function, for tests). `commands::up` asks for the settings no option gave (domain, user, dotfiles, the size of a new devbox) and whether to set a foreign instance aside, and `commands::down` asks about the devbox by name, all through that terminal; with `yes` or a dry run nothing is asked. Every change a command makes is told to the terminal as a `talk::Change` (`Record::add`), and shown, summed up (`talk::summary`) and kept by you: devbox keeps its own in `/var/lib/devbox/changes.jsonl` (`kept`), which `devbox log` shows. An update of devbox is kept there as a change of `kept::RELEASE` from one release to the next, and `kept::updates(&kept::read(sys, &kept::file(&paths)))` lists them, for a daily job that takes its snapshot after one. `UpExtras` is your part around `up`: `prepare` (options before the plan and after agreement), `plan` (change the shown plan, add your own changes, or a reason not to apply) and `applied` (after devbox's part); `NoExtras` adds nothing. `Done { code, changed }` says whether the server changed. To look like `devbox` on a terminal, install `devbox_core::ui` once at your real entry: `ui::install(Ui::new(Style::detect("<your program>", …), Box::new(stderr)))`; `<YOUR PROGRAM>_PLAIN=1` then turns it off. Without that nothing is drawn, so tests stay plain.
@@ -53,20 +53,22 @@ status / doctor / ntfy / ssh_keys / ssh_connect / ssh_status / password
 
 **Errors** are `thiserror` enums, `Send + Sync + 'static`, and every message a person may see says what to do next. No `anyhow`, no panics on bad input.
 
+**An address of your own at home.** `UpOptions::home` takes the names under which your program also serves DevRex and the editor on the home network (`HomeAddress`); `up` writes them beside the public ones, and the gateway answers there with the same sign-in, by PIN where a passkey does not work.
+
 ## Dependencies
 
-Besides the standard library: `serde`, `serde_json`, `toml`, `thiserror`, `argon2` and `clap`. `rust-version` is 1.88. Licenses are permissive, and everything comes from crates.io.
+Besides the standard library: `serde`, `serde_json`, `toml`, `thiserror`, `qrcodegen` and `clap`. `rust-version` is 1.88. Licenses are permissive, and everything comes from crates.io.
 
 ## Versions
 
-The crates count as devbox's releases do, and follow semantic versioning: depend on `devbox-core = "1.0.0"`. A change that breaks the API is a new major version, and is named in the release notes. `devbox_core::CORE_VERSION` is the version your program carries. Build the option and config structs with `..Default::default()`, so that a new field breaks nothing of yours.
+The crates count as devbox's releases do, and follow semantic versioning: depend on `devbox-core = "2.0.0"`. A change that breaks the API is a new major version, and is named in the release notes. `devbox_core::CORE_VERSION` is the version your program carries. Build the option and config structs with `..Default::default()`, so that a new field breaks nothing of yours.
 
 ## The modules of `devbox-core`
 
 | Module | What |
 |---|---|
 | `setup`, `commands`, `render` | the commands as functions, as a person runs them, and their text (above). `commands::HOST_COMMANDS` has each command that runs on the server with its help, live title and flags, for an embedder to list the same; `commands::DEVBOX_COMMANDS` names the ones that run in the devbox. `commands::log` takes the changes the embedder keeps itself and shows them among devbox's |
-| `setup::pair`, `setup::ssh`, `setup::host_shell`, `setup::sleep` | `devbox pair`; the keys let in, the gateway's bans and `ssh status`; the server's own shell through the gateway; `devbox sleep` and what `status --why` says |
+| `setup::passkey`, `setup::ssh`, `setup::sleep` | DevRex's address and the link of `devbox passkey`; the keys let in, the gateway's bans and `ssh status`; `devbox sleep` and what `status --why` says |
 | `help` | an embedder's command line parsed as devbox's is: `--help` everywhere, before a command or after it, and no `help` command |
 | `talk`, `ask`, `kept`, `ui` | questions, steps and changes; the settings `up` asks for; the changes kept in `changes.jsonl`; the terminal (above) |
 | `system`, `fake` | `System` and `Host`; `FakeSystem` and `FakeIncus`, for tests without a machine |
@@ -74,10 +76,10 @@ The crates count as devbox's releases do, and follow semantic versioning: depend
 | `incus`, `pool` | the Incus client; how full the storage pool under the devbox is |
 | `firewall`, `router` | the firewall managers; the router's steps for `up`, `doctor` and an embedder's plan |
 | `agents`, `kits`, `tools`, `dotfiles` | what every agent in the devbox gets; agent kits; `[vm] mise`, `rust` and `[agents.claude.settings]`; everything the dotfiles say, applied in order, and `devbox dotfiles check` |
-| `sessions` | a record per Rex terminal, and the cleanup once it is over |
+| `sessions` | a record per terminal, and the cleanup once it is over |
 | `archive` | what devbox keeps before it removes something, and how it is emptied |
 | `metrics` | Beszel's agent in the devbox, as `devbox-metrics.service` |
-| `ntfy`, `github` | pushes to the phone; GitHub's API through `curl`, with its allowance |
+| `github` | GitHub's API through `curl`, with its allowance |
 | `zone`, `time` | the machine's time zone, which every time shown to a person goes through |
 
 Each item is described in the crate's own documentation.
@@ -86,8 +88,8 @@ Each item is described in the crate's own documentation.
 
 Without embedding anything:
 
-- `https://<code host>/__devbox/health` and `/__devbox/status` ([sleep-and-wake.md](sleep-and-wake.md)); the health strings do not change.
+- `https://dev.<domain>/api/v1/health`, and `/__devbox/health` and `/__devbox/status` at any of the gateway's names ([sleep-and-wake.md](sleep-and-wake.md)); the health strings do not change.
 - `devbox status --json` and `devbox doctor --json`.
 - With a metrics agent (`devbox up --metrics-key`): Beszel's agent on TCP 45876 of the devbox's address (`vm.address` in `devbox.toml`), which lets in the hub whose public key is `metrics.key` there. It does not answer while the devbox sleeps.
 - The config files ([configuration.md](configuration.md)), with their types in `devbox_core::config`.
-- For backups: `/etc/devbox/` and `/var/lib/devbox/gateway/` are what identifies a devbox (config, secrets, the SSH host key and the keys let in). The devbox's disk can be rebuilt with `devbox up`; what is in it is yours to back up.
+- For backups: `/etc/devbox/` and `/var/lib/devbox/gateway/` are what identifies a devbox (config, the SSH host key, the computers let in, DevRex's sign-ins and settings). The devbox's disk can be rebuilt with `devbox up`; what is in it is yours to back up.

@@ -255,7 +255,7 @@ pub fn going(status: &Value) -> Option<String> {
         let when = if left == 0 { "now".to_owned() } else { format!("in {left}s") };
         let reason = warning["reason"].as_str().unwrap_or("idle");
         return Some(format!(
-            "warning: goes to sleep {when} ({reason}) unless you do something: a key in any terminal or the editor keeps it awake"
+            "warning: goes to sleep {when} ({reason}) unless you do something: a key in any terminal or on DevRex keeps it awake"
         ));
     }
     let says = format!("going to sleep now: {}", step(status)?);

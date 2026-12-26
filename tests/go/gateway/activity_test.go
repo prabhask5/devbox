@@ -590,7 +590,7 @@ func TestAVMsNoticeIsPushedOnce(t *testing.T) {
 	eventually(t, "the push", func() bool { return len(h.onPhone()) == 1 })
 	h.checked(r)
 	never(t, "another", func() bool { return len(h.onPhone()) > 1 })
-	if got := h.onPhone()[0]; got != "codex was not upgraded | codex 0.51.0 couldn't be upgraded; 0.50.0 stays" {
+	if got := h.onPhone()[0]; got != "codex was not upgraded | codex 0.51.0 couldn't be upgraded; 0.50.0 stays | /devbox" {
 		t.Errorf("the push: %s", got)
 	}
 }

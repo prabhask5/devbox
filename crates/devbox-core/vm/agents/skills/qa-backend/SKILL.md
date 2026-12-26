@@ -24,6 +24,6 @@ When it works, go through what applies to the change:
 
 What breaks gets a test that fails because of it, with the real database where the fault is in the database, and then the fix. Never edit a migration that was released; add one.
 
-Another person's data shown to the wrong one, or a secret in a log: tell me at once, and do not describe it in public before it is fixed.
+Another person's data shown to the wrong one, or a secret in a log: tell the user at once, and do not describe it in public before it is fixed.
 
 `qa clean` at the end.

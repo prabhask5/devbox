@@ -16,7 +16,7 @@ use std::time::{Duration, Instant};
 const BASHRC_LINE: &str = r#"case $- in *i*) [ -x "$HOME/.local/bin/devbox" ] && eval "$("$HOME/.local/bin/devbox" session env 2>/dev/null)" ;; esac # devbox: session"#;
 
 const WARNING: &str = "devbox goes to sleep in 60s (idle 5m): press any key to keep it awake";
-const SAVING: &str = "devbox is saving its memory, then sleeps (about 1m 19s): its terminals stop then; ssh devbox or the editor wakes it";
+const SAVING: &str = "devbox is saving its memory, then sleeps (about 1m 19s): its terminals stop then; ssh devbox or DevRex wakes it";
 const AWAKE: &str = "✓ devbox is awake again (asleep 18:04–18:12 EST)";
 
 /// What a terminal of `columns` by 24 shows after `bytes`: the cursor's moves, erasing, and

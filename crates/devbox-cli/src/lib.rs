@@ -112,7 +112,7 @@ enum Command {
         #[arg(long, requires = "why")]
         all: bool,
     },
-    /// Put the devbox to sleep now, its memory saved; it wakes when you open the editor or a terminal
+    /// Put the devbox to sleep now, its memory saved; it wakes from DevRex or a terminal
     Sleep {
         /// Do not ask when an agent is at work or a program runs: sleep anyway
         #[arg(long, conflicts_with = "if_idle")]
@@ -357,7 +357,8 @@ enum SessionCommand {
     Hook {
         /// The agent: claude, codex or opencode
         agent: String,
-        /// start or end (its session), working or waiting (what it says it does)
+        /// start or end (its session), working or waiting (what it says it does), or lines (how the
+        /// repository is checked and started)
         event: String,
     },
 }
@@ -2432,6 +2433,20 @@ static ON_THIS_MACHINE: std::sync::atomic::AtomicBool = std::sync::atomic::Atomi
 /// The session of DevRex's a program runs in, for every program in it.
 const DEVREX_SESSION: &str = "DEVREX_SESSION";
 
+/// How the repository an agent starts in is checked and started, for the agent to read.
+fn start_lines(system: &dyn System, input: &[u8], stdout: &mut dyn Write) {
+    let asked: serde_json::Value = serde_json::from_slice(input).unwrap_or_default();
+    if let Some(cwd) = asked["cwd"].as_str()
+        && let Some(told) = devbox_context::toolbox(
+            system,
+            &devbox_context::Options::from_env(system),
+            std::path::Path::new(cwd),
+        )
+    {
+        let _ = write!(stdout, "{told}");
+    }
+}
+
 /// `devbox session hook <agent> <event>`: an agent's session starting or ending, or the agent
 /// saying it works or waits. Quick and quiet: the agent waits for its hook.
 fn session_hook(
@@ -2444,7 +2459,12 @@ fn session_hook(
     let input = system.stdin();
     // In a session of DevRex's, devrexd follows the agent and clears up after it.
     let devrex = system.env(DEVREX_SESSION).is_some_and(|id| !id.is_empty());
-    if devrex && event != "start" {
+    if devrex && event != "start" && event != "lines" {
+        return ExitCode::SUCCESS;
+    }
+    // OpenCode's plugin asks for the lines alone: it has no hook that prints them as it starts.
+    if event == "lines" {
+        start_lines(system, &input, stdout);
         return ExitCode::SUCCESS;
     }
     if event == "working" || event == "waiting" {
@@ -2466,16 +2486,7 @@ fn session_hook(
             nudge::poke(system, &options.state_dir);
         }
         // What a hook prints as a session starts is read by the agent (Claude Code and Codex).
-        let asked: serde_json::Value = serde_json::from_slice(&input).unwrap_or_default();
-        if let Some(cwd) = asked["cwd"].as_str()
-            && let Some(told) = devbox_context::toolbox(
-                system,
-                &devbox_context::Options::from_env(system),
-                std::path::Path::new(cwd),
-            )
-        {
-            let _ = write!(stdout, "{told}");
-        }
+        start_lines(system, &input, stdout);
     }
     if devrex {
         return ExitCode::SUCCESS;

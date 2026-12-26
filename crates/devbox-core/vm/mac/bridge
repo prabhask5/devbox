@@ -34,6 +34,11 @@ TEXT
     case $answer in y | Y | yes) ;; *) echo "Nothing was changed." >&2; exit 1 ;; esac
   fi
   mkdir -p "$DIR" && chmod 700 "$DIR" && touch "$DIR/agreed"
+  # What taps and reads the Simulator's screen, which Apple's own tools cannot.
+  if ! command -v axe >/dev/null && command -v brew >/dev/null && command -v xcrun >/dev/null; then
+    say "installing AXe with Homebrew, for the agents to tap in the Simulator"
+    brew install --quiet cameroncooke/axe/axe >&2 || say "AXe was not installed: agents see the Simulator and cannot tap in it"
+  fi
 }
 
 # Whether the devbox is awake, asked of its health page, which never wakes it.

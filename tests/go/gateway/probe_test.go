@@ -65,7 +65,7 @@ func probeKey(ctx context.Context, address string, hostKey, key ssh.PublicKey, u
 	if err != nil {
 		return false, fmt.Errorf("the gateway's SSH server does not answer at %s: %w", address, err)
 	}
-	defer conn.Close() //nolint:errcheck // a probe's connection
+	defer conn.Close()
 	_ = conn.SetDeadline(time.Now().Add(timeout))
 	client, _, _, err := ssh.NewClientConn(conn, address, config)
 	if client != nil {

@@ -1540,7 +1540,7 @@ fn doctor_checks_every_part_and_says_how_to_fix_what_fails() {
     });
     let (code, out, _) = devbox(&asleep, &["doctor"]);
     assert_eq!(code, ExitCode::SUCCESS, "{out}");
-    assert!(out.contains("  · Inside the devbox: services, agents, sync, context, dotfiles — the devbox is asleep: open the editor to wake it, then run `devbox doctor` again\n"), "{out}");
+    assert!(out.contains("  · Inside the devbox: services, agents, sync, context, dotfiles — the devbox is asleep: wake it in DevRex, or with `ssh devbox`, then run `devbox doctor` again\n"), "{out}");
 
     // Nothing set up at all: the two things to start with.
     let (code, out, _) = devbox(&dokploy(), &["doctor"]);

@@ -40,6 +40,7 @@ type Options struct {
 	Env    map[string]string // more for every session, for the tests
 	Proc   string            // /proc, or the one of the tests
 	Docker string            // Docker's own socket
+	Mac    string            // the port the user's Mac is at; 2299 when empty
 	Now    func() time.Time
 	Log    *slog.Logger
 

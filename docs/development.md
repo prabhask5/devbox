@@ -25,7 +25,6 @@ standards check                       # what CI would run for your change
 | `go test ./...`, `cargo test --workspace`, `pnpm -C web test` | Go, Rust, TypeScript |
 | `pnpm -C web e2e` | The browser scenarios; arguments go to Playwright (`--project chromium wake`) |
 | `standards run budgets` | The budgets in `budgets.toml` |
-| `pnpm -C web run build:boot` | After changing `web/gateway-ui`: rebuild the committed boot screen |
 | `pnpm -C web run build:app` | After changing `web/devrex`: rebuild the committed app |
 | `standards wait`, `standards why` | After a push: wait for CI and say what failed, with the lines that say why |
 

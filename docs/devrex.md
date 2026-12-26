@@ -1,0 +1,100 @@
+# DevRex
+
+DevRex is the app you use your devbox through: agent sessions with a chat and a live terminal, plain terminals, docs you write together with agents, and what the devbox is doing. It is a website at `dev.<domain>`, and the same website installed on your phone. `devbox up` sets it up; there is nothing else to install.
+
+`https://dev.<domain>/demo` is DevRex with invented work, for anyone to look at. **Show…** in its bar lists every screen, state and transition, and *Play all* goes through them like a film.
+
+## Getting in
+
+1. On the server, `devbox passkey` shows a link, and its QR code. The end of the first `devbox up` does the same.
+2. Open it on your computer or your phone and press **Make my passkey**. The link works once, for ten minutes.
+
+From then on the passkey signs you in, at `dev.<domain>` and at `code.<domain>` alike. A device stays signed in for 30 days after you last used it.
+
+- **Another device**: *Settings, Devices, Add a device* shows a link and its code for it. A passkey that your phone and your computer share (iCloud Keychain, 1Password) needs no such link.
+- **A PIN** is for a browser that has no passkeys: *Settings, Devices, PIN*. Five wrong tries lock it for 15 minutes.
+- **Every passkey lost**: `devbox passkey` on the server again.
+
+### On your phone
+
+Open `dev.<domain>` in Safari, then *Share*, **Add to Home Screen**. It opens like an app, keeps what it last showed for when there is no line, and can notify you: *Settings, Notifications* asks for the permission. On Android, Chrome's *Install app* does the same.
+
+## While it sleeps
+
+Opening DevRex never wakes the devbox. It shows how things stood, and since when; pull requests, runs and settings go on working. **Power up** wakes it, with the phases of the wake and how long each takes. A minute before it falls asleep every page says so and counts down; any key, click or tap keeps it awake for five minutes more ([sleep-and-wake.md](sleep-and-wake.md)).
+
+## Sessions
+
+**New** starts one: Claude Code, Codex or OpenCode, or a terminal. Say what you want, pick the repository, a new branch or one that is there, the model and its effort, and press start.
+
+- **Each agent works alone.** It gets its own copy of the repository on its own branch, its own `localhost` with every port free, its own Docker names, its own scratch space. Two sessions in one repository never meet.
+- **Chat and Terminal** are two views of the same session: the agent's own program runs in the terminal, and what you type in one shows in the other. Steps open to their output or their changes, and a subagent to all it said. Attach pictures, name files and docs with `@`, and use the agent's own commands with `/`.
+- **When it needs you** it is at the top of your dashboard with a card to answer, and on your phone as a notification.
+- **What it built, in pictures**: *Screens* has every screen it changed, on a phone and a computer, by day and by night, beside how it was before. Click a spot, write, and press Send: the comments go to the agent as one message.
+- **Changes** has what it changed in the repository, line by line.
+- **Closing** a session removes its copy, its branch on the devbox, its servers, its containers and its files. The sheet counts what is not on GitHub yet, which is then gone. *History* keeps the transcript for seven days, and *Resume* goes on from it; a summary stays for good.
+
+A **terminal** is a plain shell in `~/code`, without a copy of its own.
+
+**On a schedule**: *When* in New session starts one at a set time, once, daily, on weekdays or weekly. It wakes the devbox, and the devbox sleeps again after it. *Scheduled* in Sessions lists them, with *Run now*. Agents make one with `devbox schedule`.
+
+## Docs
+
+*Artifacts* has your docs: plans, designs, notes. Ask an agent for a plan ("make a plan for…", or **Plan** in the message box) and it writes a doc, which opens beside the chat. You both write in it at once. Mark a passage or click a picture to comment; **Send** gives all your comments to an agent, which changes the doc and answers each. *Build it* starts the work.
+
+A doc is a Markdown file in `~/artifacts` on the devbox, with every version of it. They are backed up by themselves to a private repository of yours on GitHub, named in *Settings, Repositories*.
+
+## Pull requests and runs, on the phone
+
+With the [standards](https://github.com/prabhask5/standards) dashboard connected (*Settings, Connections, Standards dashboard*), the phone also has every pull request and CI run: how each stands, its conversation, CI and changes, **Merge**, and *Ask an agent*, which starts a session with what failed. They are live and need the devbox neither awake nor woken. On a computer the dashboard itself has them.
+
+## Notifications
+
+| Kind | When |
+|---|---|
+| **Needs you** | an agent asks something, finished or stopped while you were away |
+| **CI**, to the phone only | a pull request failed twice, main is red, a nightly run or a release failed |
+| **System** | the devbox is nearly full, cannot sleep, was kept awake for hours by a program; an agent hit a usage limit; an update failed; a device signed in |
+
+Each kind comes at once, batched every 30 minutes, or not at all. In the quiet hours, 22:00 to 07:00 unless you change them, only what needs you rings; the rest comes as one summary after. Nothing is sent about what is in front of you on a screen.
+
+## Settings
+
+| | |
+|---|---|
+| **Agents** | signs each agent in through its own page; which agent, model and effort new sessions start with |
+| **Connections** | MCP servers for all three agents, added by their address and signed in to on their own page. Agents use them and never see their keys |
+| **Your Mac** | connects a computer for `ssh devbox` ([ssh.md](ssh.md)), and says whether agents may use your Mac for iPhone apps ([mac.md](mac.md)) |
+| **Machines** | the computers of GitHub's that sessions use for heavy work, and how much of the month's free minutes is left |
+| **Repositories** | each with its last sync, *Sync now*, and where docs are backed up |
+| **Devices** | who is signed in, with *Remove*; passkeys, the PIN |
+| **Terminal keys** | the eight keys above the phone's keyboard |
+| **devbox** | its size, when it sleeps, its version |
+
+## Where heavy work runs
+
+The devbox's memory is for agents. A whole build, a test suite, an app with its databases or an emulator goes to a machine of GitHub's that the session has to itself, and its output, ports and results come back as if it had run on the devbox. It needs the workflow `session.yml` in the repository, which repositories of the standard have; without it, and once a private repository's free minutes are used up, the work runs on the devbox, one heavy thing at a time. Files that git ignores stay on the devbox, so secrets in them do not travel. Nothing is ever paid for: public repositories cost nothing, and private ones stop at the free minutes.
+
+## What an agent has to work with
+
+| | |
+|---|---|
+| Agents | `claude`, `codex`, `opencode` (fewer with `--no-agents`). Each signs in once, in *Settings, Agents* |
+| GitHub | `gh`, from GitHub's own package repository, and `git` over HTTPS, signed in with the server's token. The token needs the scopes `repo`, `workflow` and `read:org`; on a terminal `devbox up` asks for a new one when it lacks them or has expired. Without an SSH key in the devbox, `git@github.com:` addresses go over HTTPS too |
+| Commits | the author from your dotfiles' git config, else your GitHub name and `noreply` address |
+| Docker | with Compose and Buildx, without `sudo`. One that is there is kept; Ubuntu's own Docker gets whichever of Compose and Buildx it lacks |
+| Eyes | [`playwright-cli`](https://playwright.dev/docs/getting-started-cli) with Chromium and WebKit, and `qa shots`: they open a page, click through it and look at pictures of it. A repository's own `npx playwright install` needs no root |
+| Phones | an Android emulator on a machine of GitHub's, and the iOS Simulator on your Mac or one of GitHub's: build, tap, type, record ([mac.md](mac.md)) |
+| Words for you | `devbox ask`, `devbox show`, `devbox doc`, `devbox schedule` |
+| Tools | compilers, Node, Python, search, database clients: [`packages.txt`](../crates/devbox-core/vm/packages.txt). Other toolchains come from your dotfiles ([dotfiles.md](dotfiles.md)) |
+
+They are told to check their own work and never to ask you to: a test first, then using what they built, then looking at it. `devbox doctor` checks the sign-ins, the author, Docker and the browser, with the fix for each.
+
+## Behind Cloudflare Access
+
+A sign-in in front of `dev.<domain>` is fine, and is one more lock. Leave two paths open, each as an application of its own with a policy whose action is **Bypass** for **Everyone**:
+
+- `dev.<domain>/api`, which has a sign-in of its own and which GitHub's machines and your computers' set-up call;
+- `dev.<domain>/demo`, if anyone should see the demo.
+
+`code.<domain>` needs nothing open.

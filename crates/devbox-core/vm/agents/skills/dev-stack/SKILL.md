@@ -1,28 +1,28 @@
 ---
 name: dev-stack
-description: Run the application you are changing for real on this small machine — its backend in Docker (Postgres, Supabase, Redis, stand-ins for outside services), seeded data and a dev server — and leave nothing running afterwards. Use while developing, before testing a feature in the browser, an app or an API, to reproduce a bug, or when a repository has no local stack yet.
+description: Run the application you are changing for real — its backend in Docker (Postgres, Supabase, Redis, stand-ins for outside services), seeded data and a dev server — and leave nothing running afterwards. Use while developing, before testing a feature in the browser, an app or an API, to reproduce a bug, or when a repository has no local stack yet.
 ---
 
 # A lean local environment
 
 The real application, as close to production as matters for the change, on a backend that can be thrown away. Never a production or shared database, never real credentials.
 
-**The machine is small** (its memory and disk are in devbox's machine instructions, agents included in them), and forgotten servers are what fills it. So start everything that stays running with `qa`, which refuses when there is no room, knows when a thing is ready, and stops it with all its children on `qa clean`, or by itself after two hours.
+Start everything that stays running with `qa`. It runs it here when there is room and else on a machine of GitHub's that this session has to itself, with the ports on your localhost either way; it knows when a thing is ready, and stops it with all its children on `qa clean`, or by itself after two hours. Seeds and scripts that talk to a stack go where the stack is: `qa run -- pnpm dev:seed`.
 
 ## Start only what the change needs
 
 ```bash
 qa status                                                          # what runs already, what is free
 qa start stack --stop 'pnpm stack:down' --needs 900 -- pnpm stack:up
-pnpm dev:seed
+qa run -- pnpm dev:seed
 qa start web --url http://localhost:3000 --needs 700 -- pnpm dev
 ```
 
 - Find the commands in `docs/development.md`, `dev/README.md`, `package.json` and the compose files. Keys for local use are in the repository (`dev/**/dev.env`).
 - A change to a component needs the dev server, not the database. A change to a query needs the database, not a browser. `docker compose up -d --wait db` starts one service.
-- One heavy thing at a time: end the dev server before a production build, the browser before an emulator.
-- No room? Stop what you no longer need. What another repository started is somebody else's work: leave it, and say that it is in the way.
-- In a second worktree: `export COMPOSE_PROJECT_NAME=<repo>-<branch>`, so two copies never share a volume, and other ports.
+- Use the usual ports and names: in a session of DevRex's localhost and Docker's names are yours alone.
+- No machine, or none any more (it goes after ten quiet minutes)? The next `qa` command gets a new one: start the stack again, which is why its seed is the same every time.
+- When it all has to run here, one heavy thing at a time: end the dev server before a production build, the browser before an emulator.
 
 ## When a repository has no stack
 
@@ -32,8 +32,8 @@ An outside service becomes a small server in `dev/` that answers from redacted e
 
 ## Works here, works there
 
-What differs between this machine and production is what breaks later. Use the production's versions of the runtime and the database. Before the last push of a change to the build, the configuration, the Dockerfile or the start-up, run what is shipped, not the dev server: the production build, or the image (`docker build`, then `docker run --rm` with an empty volume). The time zone, the locale, an empty cache and a first start without data are free to try: `TZ=Pacific/Auckland`.
+What differs between this machine and production is what breaks later. Use the production's versions of the runtime and the database. Before the last push of a change to the build, the configuration, the Dockerfile or the start-up, run what is shipped, not the dev server: the production build, or the image (`qa run -- docker build …`, then `docker run --rm` with an empty volume). The time zone, the locale, an empty cache and a first start without data are free to try: `TZ=Pacific/Auckland`.
 
 ## Leave nothing
 
-`qa clean` when you are done, also when the work failed or you stop to ask: it ends everything this repository started, the browsers too, and deletes `.playwright-cli/` and what is in `.qa/`, but what was tried (`qa tried`) and the review. Then remove what you built that nobody needs (a second `node_modules`, `target/` in a copy), and check with `qa status` that the memory is back. What Docker made for this terminal (containers, networks, volumes, images it built) devbox removes once the terminal is closed and nothing of it runs; images you pulled are kept under a size limit. Only what you made: no `docker system prune`.
+`qa clean` when you are done, also when the work failed or you stop to ask: it ends everything this repository started, the browsers too, and deletes `.playwright-cli/` and what is in `.qa/`, but what was tried (`qa tried`) and the review. Then remove what you built that nobody needs (a second `node_modules`, `target/` in a copy), and check with `qa status` that the memory is back. What Docker made for this session (containers, networks, volumes, images it built) devbox removes with it; images you pulled are kept under a size limit. Only what you made: no `docker system prune`.

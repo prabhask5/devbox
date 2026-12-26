@@ -23,10 +23,12 @@ Signing in, once: `playwright-cli state-save .qa/state.json`. Before you change 
 ## When it works: the pages of this change
 
 ```bash
-node ~/.claude/skills/qa-web/scripts/sweep.mjs http://localhost:3000 /settings /settings/devices --state .qa/state.json
+qa shots /settings /settings/devices --state .qa/state.json
 ```
 
-It opens each path on a phone and a desktop, in light and dark, and prints what a machine can tell: console errors, exceptions, failed requests, broken images, overflow, serious accessibility violations. Name the pages the change touches, and the others that use a component you changed. Then the same with `--webkit`, the engine of every iPhone. (Codex: the script is in this skill's folder.)
+It opens each path on a phone and a computer, by day and by night, in Chromium and in WebKit, the engine of every iPhone, and prints what a machine can tell: console errors, exceptions, failed requests, broken images, overflow, serious accessibility violations. The pictures are in `.qa/chromium/shots` and `.qa/webkit/shots`, and on DevRex, where the user looks at them and comments: what they mark comes to you as a message. Name the pages the change touches, and the others that use a component you changed, and take them again after each fix. A state that needs a click or data gets an address of its own (a demo mode, a query), or a picture of its own with `playwright-cli` and `devbox show`.
+
+An app with many pages: `node ~/.claude/skills/qa-web/scripts/sweep.mjs <address> --crawl 30 --out .qa/all` follows its links (Codex: the script is in this skill's folder).
 
 **Read the screenshots**, the phone's first, against the repository's design documents, tokens and neighbouring screens:
 

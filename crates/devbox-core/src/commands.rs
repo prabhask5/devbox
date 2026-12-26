@@ -250,7 +250,7 @@ pub const HOST_COMMANDS: &[HostCommand] = &[
     },
     HostCommand {
         name: "sleep",
-        about: "Put the devbox to sleep now, its memory saved; it wakes when you open the editor or a terminal",
+        about: "Put the devbox to sleep now, its memory saved; it wakes from DevRex or a terminal",
         activity: None,
         flags: &["--yes", "--if-idle"],
     },
@@ -1604,7 +1604,7 @@ fn said(
             say(
                 out,
                 &format!(
-                    "✓ asleep at {}; it wakes when you open the editor or a terminal, never by itself\n",
+                    "✓ asleep at {}; it wakes from DevRex or a terminal, never by itself\n",
                     crate::zone::Zone::load(front.system).clock(when)
                 ),
             );

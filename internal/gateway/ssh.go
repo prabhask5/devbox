@@ -538,7 +538,7 @@ func (s *sshSession) asleep() bool {
 // and wakes it with a key. Anything else (a client that reconnects by itself) gets no byte, and waits until the devbox wakes for another reason, or it leaves.
 func (s *sshSession) held(ctx context.Context) error {
 	first := s.started(ctx)
-	said := s.who() + " tried to reconnect: it stays asleep until you open a terminal or the editor"
+	said := s.who() + " tried to reconnect: it stays asleep until you wake it, in a terminal or DevRex"
 	s.g.mu.Lock()
 	s.g.decideOncePerSleep(DecisionHeld, said)
 	s.g.mu.Unlock()

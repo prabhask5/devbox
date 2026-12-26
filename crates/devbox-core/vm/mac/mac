@@ -1,27 +1,42 @@
 #!/usr/bin/env bash
-# A Mac that its owner connected to this devbox, for what Linux cannot do: Xcode, the iOS Simulator.
+# A Mac for what Linux cannot do: Xcode, the iOS Simulator. The user's own, when they connected one;
+# else, in a session of DevRex's, one of GitHub's that the session has to itself.
 set -euo pipefail
 usage() {
   cat <<'TEXT'
 usage: mac <command>
-  status                   which Mac is connected, its Xcode and what runs on it for you
+  status                   which Mac there is, its Xcode and what runs on it for you
   run <command…>           copy this repository there as it is now (what git ignores stays here)
                            and run the command in the same directory of the copy
   sim [device type]        boot a simulator named "devbox" (default: the newest iPhone), and only that
   look <file.png>          a screenshot of it
+  record <file.mp4> [seconds]   a recording of it (default 10)
+  ui [x,y]                 what is on its screen: every element with its label, id and frame
+  tap <label> | tap '#id' | tap <x> <y>
+  swipe <x> <y> <to x> <to y>
+  type <text>              into the field that has the cursor
   get <path> [to]          bring a file or directory of the copy back
   clean                    delete the simulator and this repository's copy with all it built
-  bridge                   print the program the user runs on the Mac to connect it
+  bridge                   print the program the user runs on their Mac to connect it
+Coordinates are points, as `ui` says them.
 TEXT
 }
 state=$HOME/.local/state/devbox/mac
 key=$HOME/.ssh/devbox_mac
 port=${DEVBOX_MAC_PORT:-2299}
+# A session of DevRex's has a localhost of its own, and reaches the Mac through devrexd.
+through=(); [ -z "${DEVREX_SESSION:-}" ] || through=(-o "ProxyCommand=${DEVREXD:-$HOME/.local/lib/devbox/devrexd/devrexd} mac")
 
 on_mac() { ssh -F /dev/null -i "$key" -p "$port" -l "$(cat "$state/user")" -o IdentitiesOnly=yes -o BatchMode=yes \
-  -o UserKnownHostsFile="$state/known_hosts" -o HostKeyAlias=devbox-mac -o StrictHostKeyChecking=yes -o ConnectTimeout=10 -o LogLevel=ERROR "$@"; }
+  -o UserKnownHostsFile="$state/known_hosts" -o HostKeyAlias=devbox-mac -o StrictHostKeyChecking=yes -o ConnectTimeout=10 -o LogLevel=ERROR \
+  ${through[@]+"${through[@]}"} "$@"; }
+# Sets where: user, or github, a machine that `devbox machine` starts for this session. With
+# neither it says how the user connects one.
 connected() {
+  where=user
   [ -s "$state/user" ] && on_mac 127.0.0.1 true 2>/dev/null </dev/null && return
+  where=github
+  [ -z "${DEVREX_SESSION:-}" ] || return 0
   cat >&2 <<'TEXT'
 no Mac is connected. The user connects one that has `ssh devbox`, in a terminal there:
   bash <(ssh devbox mac bridge)
@@ -29,9 +44,15 @@ TEXT
   exit 3
 }
 quote() { local word; for word; do printf "'%s' " "$(printf %s "$word" | sed "s/'/'\\\\''/g")"; done; }
-# The Mac's login shell, for the PATH its owner set up; awake while the command runs.
+# The Mac's login shell, for the PATH its owner set up; awake while the command runs. A Mac of
+# GitHub's gets the repository by itself, and runs in the same directory of its copy.
 there() { # there [-t] <script> [argument…]
   local tty=-T; [ "$1" != -t ] || { tty=-t; shift; }
+  if [ "$where" = github ]; then
+    local own=$1; shift
+    devbox machine run --on mac -- bash -c "$own" mac "$@"
+    return
+  fi
   local script='command -v caffeinate >/dev/null && caffeinate -i -w $$ & '$1; shift
   # shellcheck disable=SC2016 # $SHELL is the Mac's
   on_mac "$tty" 127.0.0.1 'exec "${SHELL:-/bin/sh}" -lc '"$(quote "exec bash -c $(quote "$script" mac "$@")")"
@@ -39,9 +60,11 @@ there() { # there [-t] <script> [argument…]
 repository() { # sets root, inside and copy
   root=$(git rev-parse --show-toplevel)
   inside=$(git rev-parse --show-prefix)
+  [ "$where" = user ] || { copy=. inside=; return; }
   copy=$(cat "$state/dir")/work/$(basename "$root")-$(printf %s "$root" | sha256sum | cut -c1-8)
 }
 send() {
+  [ "$where" = user ] || return 0
   local tmp; tmp=$(mktemp -d)
   # What git knows or would add, without what was deleted. The list goes along: what it no longer
   # names is deleted there, and what the Mac built stays, so the next build is a small one.
@@ -53,6 +76,28 @@ send() {
       LC_ALL=C comm -23 .devbox-before .devbox-files | while IFS= read -r old; do rm -f "$old"; done; rm -f .devbox-before' "$copy"
   rm -rf "$tmp"
 }
+# A file that a script on the Mac prints, in letters, since a line to a machine carries text.
+fetch() { # fetch <to> <script> [argument…]
+  local to=$1; shift
+  if ! there "$@" </dev/null >"$to.part" 2>"$to.why" || [ ! -s "$to.part" ]; then
+    cat "$to.why" >&2; rm -f "$to.part" "$to.why"
+    return 1
+  fi
+  base64 -d <"$to.part" >"$to"; rm -f "$to.part" "$to.why"; echo "$to"
+}
+# AXe (github.com/cameroncooke/AXe) reads and touches a simulator's screen, which Apple's simctl
+# does not. A Mac of GitHub's gets it when it is first needed; on the user's, the bridge does it.
+axe() { # axe <command> [argument…]
+  connected
+  # shellcheck disable=SC2016
+  there 'set -e
+    command -v axe >/dev/null || { [ "$GITHUB_ACTIONS" = true ] && brew install --quiet cameroncooke/axe/axe >&2; } ||
+      { echo "AXe is not on this Mac: connect it again (mac bridge), or its user runs: brew install cameroncooke/axe/axe" >&2; exit 4; }
+    udid=$(xcrun simctl list devices | sed -n "s/^ *devbox (\([0-9A-F-]*\)).*/\1/p" | head -1)
+    [ -n "$udid" ] || { echo "no simulator yet: mac sim" >&2; exit 1; }
+    axe "$@" --udid "$udid"' "$@" </dev/null
+}
+number() { [[ ${1:-} =~ ^[0-9]+(\.[0-9]+)?$ ]]; }
 
 command=${1:-}; [ $# -eq 0 ] || shift
 case ${1:-} in -h | --help) command=--help ;; esac
@@ -67,13 +112,19 @@ case $command in
     exec cat >/dev/null ;;
   status)
     connected
+    if [ "$where" = github ]; then
+      echo "no Mac of the user's is connected: the next mac command gets one of GitHub's for this session, which takes a minute or two"
+      exit 0
+    fi
     # shellcheck disable=SC2016
     there 'echo "$(id -un)@$(hostname -s): $(sw_vers -productName 2>/dev/null || uname -s) $(sw_vers -productVersion 2>/dev/null)"
       xcodebuild -version 2>/dev/null | head -1 || echo "no Xcode"; xcrun simctl list devices booted 2>/dev/null | grep Booted || true; du -sh "$1"/work/* 2>/dev/null || true' "$(cat "$state/dir")" ;;
   run)
     [ $# -gt 0 ] || { usage >&2; exit 2; }
     [ "$1" != -- ] || shift
-    connected; repository; send
+    connected
+    [ "$where" = user ] || exec devbox machine run --on mac -- "$@"
+    repository; send
     # shellcheck disable=SC2016
     if [ -t 0 ] && [ -t 1 ]; then there -t 'cd "$1" && shift && exec "$@"' "$copy/$inside" "$@"
     else there 'cd "$1" && shift && exec "$@"' "$copy/$inside" "$@" </dev/null; fi ;;
@@ -87,18 +138,41 @@ case $command in
   look)
     [ $# -eq 1 ] || { usage >&2; exit 2; }
     connected
-    there 'file=$(mktemp -d)/look.png; xcrun simctl io devbox screenshot --type=png "$file" >&2 && cat "$file"; code=$?; rm -rf "$(dirname "$file")"; exit $code' </dev/null >"$1.part" 2>"$1.why" ||
-      { cat "$1.why" >&2; rm -f "$1.part" "$1.why"; echo "no screenshot: is the simulator up? (mac sim)" >&2; exit 1; }
-    rm -f "$1.why"; mv "$1.part" "$1"; echo "$1" ;;
+    # shellcheck disable=SC2016
+    fetch "$1" 'file=$(mktemp -d)/look.png; xcrun simctl io devbox screenshot --type=png "$file" >&2 && base64 <"$file"; code=$?; rm -rf "$(dirname "$file")"; exit $code' ||
+      { echo "no screenshot: is the simulator up? (mac sim)" >&2; exit 1; } ;;
+  record)
+    if [ $# -lt 1 ] || ! number "${2:-10}"; then usage >&2; exit 2; fi
+    connected
+    # shellcheck disable=SC2016
+    fetch "$1" 'dir=$(mktemp -d); xcrun simctl io devbox recordVideo --codec=h264 "$dir/record.mp4" >&2 & sleep "$1"; kill -INT $!; wait $!
+      [ -s "$dir/record.mp4" ] && base64 <"$dir/record.mp4"; code=$?; rm -rf "$dir"; exit $code' "${2:-10}" ||
+      { echo "no recording: is the simulator up? (mac sim)" >&2; exit 1; } ;;
+  ui)
+    [ $# -eq 0 ] && { axe describe-ui; exit; }
+    axe describe-ui --point "$1" ;;
+  tap)
+    if [ $# -eq 2 ] && number "$1" && number "$2"; then axe tap -x "$1" -y "$2"
+    elif [ $# -eq 1 ] && [ -n "$1" ]; then
+      case $1 in '#'*) axe tap --id "${1#\#}" --wait-timeout 5 ;; *) axe tap --label "$1" --wait-timeout 5 ;; esac
+    else usage >&2; exit 2; fi ;;
+  swipe)
+    if [ $# -ne 4 ] || ! { number "$1" && number "$2" && number "$3" && number "$4"; }; then usage >&2; exit 2; fi
+    axe swipe --start-x "$1" --start-y "$2" --end-x "$3" --end-y "$4" ;;
+  type)
+    [ $# -eq 1 ] || { usage >&2; exit 2; }
+    axe type "$1" ;;
   get)
     [ $# -ge 1 ] || { usage >&2; exit 2; }
     connected; repository
     mkdir -p "${2:-.}"
     # gzip by itself: the Mac's tar pads what it compresses, which the one here calls garbage.
     # shellcheck disable=SC2016
-    there 'cd "$1" && tar -cf - -- "$2" | gzip -c' "$copy/$inside" "$1" </dev/null | tar -xzf - -C "${2:-.}" ;;
+    there 'cd "$1" && tar -cf - -- "$2" | gzip -c | base64' "$copy/$inside" "$1" </dev/null | base64 -d | tar -xzf - -C "${2:-.}" ;;
   clean)
-    connected; repository
+    connected
+    if [ "$where" = github ]; then echo "GitHub's Mac goes with the session"; exit 0; fi
+    repository
     # shellcheck disable=SC2016
     there 'if command -v xcrun >/dev/null; then xcrun simctl shutdown devbox 2>/dev/null; xcrun simctl delete devbox 2>/dev/null; fi; rm -rf "$1"' "$copy" </dev/null
     echo "the Mac is as it was" ;;

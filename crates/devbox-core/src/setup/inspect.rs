@@ -1813,7 +1813,7 @@ fn vm_checks(
         let why = if user.is_none() {
             "the devbox was not provisioned by `devbox up`"
         } else {
-            "the devbox is asleep: open the editor to wake it, then run `devbox doctor` again"
+            "the devbox is asleep: wake it in DevRex, or with `ssh devbox`, then run `devbox doctor` again"
         };
         checks.skip("vm", "Inside the devbox: services, agents, sync, context, dotfiles", why);
         return;

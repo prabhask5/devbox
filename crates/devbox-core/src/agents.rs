@@ -70,6 +70,7 @@ use crate::system::{Command, FileKind, System, is_dir};
 /// where agents look for skills.
 pub(crate) const SKILLS: &[(&str, &[(&str, &str)])] = &[
     ("dev-stack", &[("SKILL.md", include_str!("../vm/agents/skills/dev-stack/SKILL.md"))]),
+    ("docs", &[("SKILL.md", include_str!("../vm/agents/skills/docs/SKILL.md"))]),
     ("qa-backend", &[("SKILL.md", include_str!("../vm/agents/skills/qa-backend/SKILL.md"))]),
     ("qa-cli", &[("SKILL.md", include_str!("../vm/agents/skills/qa-cli/SKILL.md"))]),
     (
@@ -195,7 +196,13 @@ pub(crate) fn opencode_plugin(home: &Path) -> String {
          const say = async ($, what) => {{\n\
          \x20 try {{ await $`${{devbox}} session hook opencode ${{what}}`.quiet().nothrow(); }} catch {{}}\n\
          }};\n\
-         export const DevboxAwake = async ({{ $ }}) => ({{\n\
+         export const DevboxAwake = async ({{ $, directory }}) => ({{\n\
+         \x20 \"experimental.chat.system.transform\": async (_, output) => {{\n\
+         \x20   try {{\n\
+         \x20     const lines = await $`echo ${{JSON.stringify({{ cwd: directory }})}} | ${{devbox}} session hook opencode lines`.quiet().nothrow().text();\n\
+         \x20     if (lines.trim()) output.system.push(lines);\n\
+         \x20   }} catch {{}}\n\
+         \x20 }},\n\
          \x20 \"chat.message\": async () => say($, \"working\"),\n\
          \x20 event: async ({{ event }}) => {{\n\
          \x20   if (event.type === \"session.idle\") return say($, \"waiting\");\n\
@@ -1009,9 +1016,6 @@ fn hooks(system: &dyn System, setup: &Setup<'_>, done: &mut Applied) {
             Ok(merged) => {
                 if merged.changed {
                     done.changed.push(format!("registered devbox's hooks in {}", dir.display()));
-                    if agent == "codex" {
-                        done.notes.push("Codex runs a new hook only once it is trusted: open /hooks in Codex once".to_owned());
-                    }
                 }
                 done.changed.extend(merged.replaced);
                 let own: Vec<String> =

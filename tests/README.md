@@ -6,7 +6,7 @@ Every test in the repository lives here, apart from small unit tests of pure fun
 tests/
   go/<package>/     Go tests, as external test packages (package <name>_test)
   rust/             the devbox-tests crate: the CLI, setup plans, update, sync, context, config; src/hosts.rs is the fake server
-  web/              Vitest suites for the boot screen and DevRex
+  web/              Vitest suites for DevRex
   e2e/              Playwright scenarios, the full-stack harness, the visual baselines
   container/        the gateway in front of the real OpenSSH server and the real Rex, in Docker
   agents/           qa and the skills devbox puts in the VM (Python); live/ runs them with real browsers and the Android emulator
@@ -57,7 +57,7 @@ Every scenario runs in two projects: WebKit with an iPhone profile, and desktop 
 
 SSH is tested with the real OpenSSH client in `go/gateway/openssh_test.go`, because it needs no browser.
 
-Three Rust test files go through a real boundary, where two parts that are each tested alone meet, and need the program on the machine: `rust/tests/binary.rs` runs the built `devbox` on a real pty and with a real pipe (`script`, from util-linux); `rust/tests/pair.rs` has OpenSSH's own `ssh -G` read the `~/.ssh/config` the pair block wrote, and the real `curl` post the key to a listener of the test's; `rust/tests/sync_matrix.rs` and `sessions.rs` run the cleanup on real git repositories.
+Two Rust test files go through a real boundary, where two parts that are each tested alone meet, and need the program on the machine: `rust/tests/binary.rs` runs the built `devbox` on a real pty and with a real pipe (`script`, from util-linux); `rust/tests/sync_matrix.rs` and `sessions.rs` run the cleanup on real git repositories.
 
 ### The look of the UI
 
