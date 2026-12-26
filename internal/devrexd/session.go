@@ -220,6 +220,9 @@ func (s *session) asks(a *devapi.Ask) {
 	s.ask = a
 	s.mu.Unlock()
 	if a != nil && !a.Stopped {
+		if s.now().State != devapi.Asking && len(a.Questions) > 0 {
+			s.needs(a.Questions[0].Text)
+		}
 		s.stands(devapi.Asking, "Waiting on you")
 	}
 	s.changed()

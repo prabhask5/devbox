@@ -52,9 +52,13 @@ func (a *API) serveLive(w http.ResponseWriter, r *http.Request, v *visitor) {
 	defer c.CloseNow() //nolint:errcheck // closed below when it can be
 	ctx, let := a.hold(r.Context(), v.device)
 	defer let()
-	// Nothing is said on it by the client but that it is there. A read that is cancelled ends the
-	// line without a word, so it has a context of its own.
-	left := c.CloseRead(context.WithoutCancel(ctx))
+	// The client says only what is open on its screen. A read that is cancelled ends the line
+	// without a word, so it has a context of its own.
+	left, over := context.WithCancel(context.WithoutCancel(ctx))
+	go func() {
+		defer over()
+		a.follow(left, c)
+	}()
 
 	send := func(e devapi.Event) error {
 		data, err := json.Marshal(e)
@@ -111,4 +115,41 @@ func (a *API) serveLive(w http.ResponseWriter, r *http.Request, v *visitor) {
 			return
 		}
 	}
+}
+
+// follow hears what is open on a page's screen: a path while somebody looks at it, "" while it is in
+// the background. No notification is sent about that.
+func (a *API) follow(ctx context.Context, c *websocket.Conn) {
+	c.SetReadLimit(4 << 10)
+	defer func() {
+		a.mu.Lock()
+		delete(a.looks, c)
+		a.mu.Unlock()
+	}()
+	for {
+		_, data, err := c.Read(ctx)
+		if err != nil {
+			return
+		}
+		var m struct {
+			Look *string `json:"look"`
+		}
+		if json.Unmarshal(data, &m) == nil && m.Look != nil {
+			a.mu.Lock()
+			a.looks[c] = *m.Look
+			a.mu.Unlock()
+		}
+	}
+}
+
+// shown says whether a page that shows path is in front of somebody. Home shows every question.
+func (a *API) shown(n Notice) bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	for _, look := range a.looks {
+		if look != "" && (look == n.Path || look == "/" && n.Kind == NoticeNeeds) {
+			return true
+		}
+	}
+	return false
 }

@@ -10,6 +10,7 @@ import (
 	"runtime"
 	"strings"
 
+	"github.com/prabhask5/devbox/internal/api"
 	"github.com/prabhask5/devbox/internal/config"
 )
 
@@ -64,6 +65,12 @@ func ntfyRequest(ctx context.Context, n *config.Ntfy, p push, clear bool) (*http
 	return req, nil
 }
 
+// devrexOn says whether DevRex is set up here: its notifications take ntfy's place.
+func (g *Gateway) devrexOn() bool { return g.devHost.Load() != nil && g.api != nil }
+
+// pushesTo says whether there is a phone that hears of devbox.
+func (g *Gateway) pushesTo(s *settings) bool { return s.ntfy != nil || g.devrexOn() }
+
 // pushing is one message to send: a push, or the clear of its sequence id.
 type pushing struct {
 	push
@@ -89,6 +96,17 @@ func (g *Gateway) sendPushes(n *config.Ntfy, messages ...pushing) {
 	}
 	messages = kept
 	if len(messages) == 0 {
+		return
+	}
+	if g.devrexOn() {
+		// Whoever sends holds the gateway's lock, and a notification may wait for the database.
+		for _, m := range messages {
+			if !m.clear {
+				g.operations.Go(func() {
+					g.api.Notify(api.Notice{Kind: api.NoticeSystem, Title: m.title, Body: strings.TrimSuffix(m.body, "\nTap to stop."), Path: "/devbox", Tag: m.title})
+				})
+			}
+		}
 		return
 	}
 	g.operations.Add(1)

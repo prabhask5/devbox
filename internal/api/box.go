@@ -273,6 +273,16 @@ func (b *box) listen(ctx context.Context) bool {
 			}
 			_ = json.Unmarshal(e.V, &said)
 			b.a.o.Devbox.Active(said.Text)
+		case "needs":
+			var n struct{ ID, Title, Text string }
+			if json.Unmarshal(e.V, &n) == nil {
+				b.a.Notify(Notice{Kind: NoticeNeeds, Title: n.Title, Body: n.Text, Path: "/sessions/" + n.ID, Tag: n.ID})
+			}
+		case "limit":
+			var n struct{ ID, Title, Text string }
+			if json.Unmarshal(e.V, &n) == nil {
+				b.a.Notify(Notice{Kind: NoticeSystem, Title: "Usage limit reached", Body: n.Title + ": " + n.Text, Path: "/sessions/" + n.ID, Tag: "limit"})
+			}
 		case "ask-gateway":
 			go b.a.asked(ctx, e.V)
 		default:

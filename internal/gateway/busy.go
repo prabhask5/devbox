@@ -272,7 +272,7 @@ func (g *Gateway) watchDisk(report *BusyReport) {
 		g.vmDiskTold = true
 		text := fmt.Sprintf("%d%% full, %s free. At 100%% agents, git and builds fail. In the devbox, `devbox clean` frees build output and caches, and lists what takes the rest.", percent, gibText(report.Disk.Free))
 		g.decide(DecisionCheck, "the phone was told: the devbox's disk is "+text)
-		if s := g.settings(); s != nil && s.ntfy != nil {
+		if s := g.settings(); s != nil && g.pushesTo(s) {
 			g.sendPush(s.ntfy, push{title: "The devbox's disk is nearly full", body: text, priority: 4, tags: []string{"floppy_disk"}})
 		}
 	}
@@ -326,7 +326,7 @@ func (g *Gateway) stillIdle(ctx context.Context, done chan struct{}, asked, forc
 // when the VM has not said for long whether anything runs. The caller holds mu.
 func (g *Gateway) alertAwake(s *settings, now time.Time, gatewayIdle time.Duration) {
 	b := &g.vmBusy
-	if s.ntfy == nil || g.phase != PhaseIdle || g.vm != VMRunning {
+	if !g.pushesTo(s) || g.phase != PhaseIdle || g.vm != VMRunning {
 		return
 	}
 	after, again := awakeAlertAfter, awakeAlertAgain
@@ -397,7 +397,7 @@ func (g *Gateway) alertAwake(s *settings, now time.Time, gatewayIdle time.Durati
 // nobody connected (no session of the VM, no editor): whatever keeps it awake that devbox cannot
 // tell from work. The caller holds mu.
 func (g *Gateway) safetyNet(s *settings, now time.Time) {
-	if s.ntfy == nil || g.phase != PhaseIdle || g.vm != VMRunning || g.upSince.IsZero() {
+	if !g.pushesTo(s) || g.phase != PhaseIdle || g.vm != VMRunning || g.upSince.IsZero() {
 		return
 	}
 	since := g.presenceAt
@@ -494,7 +494,7 @@ func (g *Gateway) leftovers(report *BusyReport) {
 		}
 		text := left.Name + " (from a Rex terminal closed " + closed + ") stops at " + at(left.StopsAt) + ". Keep it: `devbox awake keep " + left.ID + "`"
 		g.decide(DecisionCheck, "the phone was told: "+text)
-		if s := g.settings(); s != nil && s.ntfy != nil {
+		if s := g.settings(); s != nil && g.pushesTo(s) {
 			page := ""
 			if host := s.host.HTTP.Host; host != nil {
 				page = "https://" + *host + awakePath

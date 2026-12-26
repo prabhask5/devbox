@@ -32,7 +32,7 @@ func (s *session) fails(ctx context.Context, kind, text string) {
 	}
 	s.asks(&devapi.Ask{ID: "stopped-" + newID()[:8], At: s.d.now(), Stopped: true, Questions: []devapi.Question{{Text: "Stopped: " + short(text, 120), Options: []devapi.Option{}}}})
 	s.stands(devapi.Failed, "Stopped with an error")
-	s.d.say("needs", map[string]string{"id": s.now().ID, "text": "Stopped: " + short(text, 120)})
+	s.needs("Stopped: " + text)
 }
 
 // noReset is how long a limit is waited out when nobody says how long it lasts.
@@ -52,7 +52,7 @@ func (s *session) pauses(ctx context.Context, until int64, text string) {
 		k.State, k.Status, k.Resumes = devapi.Paused, "Paused", until
 	})
 	s.d.wrote()
-	s.d.say("limit", map[string]any{"id": s.now().ID, "until": until, "text": short(text, 120)})
+	s.d.say("limit", map[string]any{"id": s.now().ID, "title": s.now().Title, "until": until, "text": said})
 	s.d.wg.Go(func() { s.goesOn(ctx, until) })
 }
 

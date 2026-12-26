@@ -6,6 +6,7 @@ package api
 
 import (
 	"context"
+	"crypto/ecdsa"
 	"database/sql"
 	"errors"
 	"log/slog"
@@ -16,6 +17,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/coder/websocket"
 
 	"github.com/prabhask5/devbox/internal/devapi"
 	"github.com/prabhask5/devbox/internal/httpx"
@@ -59,6 +62,8 @@ type Options struct {
 	Devbox  Devbox
 	Version string
 	Timings Timings
+	// Web is how the gateway reaches the internet: push services, GitHub. Nil is directly.
+	Web http.RoundTripper
 }
 
 // Timings are the API's intervals; tests shorten them.
@@ -68,11 +73,12 @@ type Timings struct {
 	Longest time.Duration // between such tries
 	Answer  time.Duration // for devrexd to answer a request that is no stream
 	Look    time.Duration // between looks at what is due
+	Push    time.Duration // before a push service is asked again
 }
 
 // DefaultTimings are the production values.
 func DefaultTimings() Timings {
-	return Timings{Beat: 15 * time.Second, Again: 250 * time.Millisecond, Longest: 5 * time.Second, Answer: 30 * time.Second, Look: time.Second}
+	return Timings{Beat: 15 * time.Second, Again: 250 * time.Millisecond, Longest: 5 * time.Second, Answer: 30 * time.Second, Look: time.Second, Push: 2 * time.Second}
 }
 
 // Schema are the API's tables in gateway.db.
@@ -85,6 +91,8 @@ var Schema = append([]string{
 	`CREATE TABLE IF NOT EXISTS tokens (hash TEXT PRIMARY KEY, device TEXT NOT NULL REFERENCES devices(id) ON DELETE CASCADE, host TEXT NOT NULL, until INTEGER NOT NULL)`,
 	`CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, v TEXT NOT NULL)`,
 	`CREATE TABLE IF NOT EXISTS schedules (id TEXT PRIMARY KEY, made INTEGER NOT NULL, body TEXT NOT NULL, zone TEXT NOT NULL, next INTEGER NOT NULL DEFAULT 0, last INTEGER NOT NULL DEFAULT 0, owed INTEGER NOT NULL DEFAULT 0)`,
+	`CREATE TABLE IF NOT EXISTS keys (name TEXT PRIMARY KEY, v BLOB NOT NULL)`,
+	`CREATE TABLE IF NOT EXISTS notices (at INTEGER NOT NULL, kind TEXT NOT NULL, body TEXT NOT NULL)`,
 	`CREATE TABLE IF NOT EXISTS kept (path TEXT PRIMARY KEY, at INTEGER NOT NULL, body BLOB NOT NULL)`,
 }, live.Schema...)
 
@@ -109,6 +117,11 @@ type API struct {
 
 	// One look at what is due at a time; when devbox was woken for a schedule, and when devrexd was
 	// last asked to start it.
+	web    *http.Client
+	vapid  *ecdsa.PrivateKey // of its push notifications
+	looks  map[*websocket.Conn]string
+	pushes sync.WaitGroup
+
 	dueNow            sync.Mutex
 	wokeFor, triedFor map[string]time.Time
 }
@@ -122,6 +135,7 @@ func New(ctx context.Context, o Options) (*API, error) {
 	a := &API{
 		o: o, db: o.DB, hub: hub, log: o.Log, tries: httpx.NewLoginLimiter(),
 		challenges: map[string]time.Time{}, open: map[string]map[*context.CancelCauseFunc]struct{}{},
+		looks: map[*websocket.Conn]string{}, web: &http.Client{Transport: o.Web, Timeout: 30 * time.Second},
 		wokeFor: map[string]time.Time{}, triedFor: map[string]time.Time{},
 	}
 	a.closing, a.endLines = context.WithCancel(context.Background())
@@ -159,12 +173,14 @@ func (a *API) Run(ctx context.Context) {
 				return
 			case <-tick.C:
 				a.due(ctx)
+				a.flush(ctx)
 			}
 		}
 	})
 	<-ctx.Done()
 	a.endLines()
 	all.Wait()
+	a.pushes.Wait()
 	last, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 	defer cancel()
 	if err := a.hub.Keep(last); err != nil {
@@ -261,6 +277,10 @@ func (a *API) routes() {
 
 	in("GET settings", a.getSettings)
 	in("PATCH settings", a.setSettings)
+
+	in("GET push", a.getPush)
+	in("PUT push", a.setPush)
+	in("DELETE push", a.dropPush)
 
 	in("GET schedules", a.getSchedules)
 	in("POST schedules", a.putSchedule)

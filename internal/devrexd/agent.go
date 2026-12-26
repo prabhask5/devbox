@@ -291,8 +291,21 @@ func (s *session) works() {
 // rests is the end of a turn.
 func (s *session) rests(ctx context.Context) {
 	s.asks(nil)
+	if s.now().State == devapi.Working {
+		if last, ok := s.chat.last("say"); ok {
+			s.needs(lastLine(last.Text))
+		} else {
+			s.needs("Finished")
+		}
+	}
 	s.stands(devapi.Idle, "Finished")
 	s.d.wg.Go(func() { s.counts(ctx) })
+}
+
+// needs is what a notification of the session says: its agent asks, finished or stopped.
+func (s *session) needs(text string) {
+	k := s.now()
+	s.d.say("needs", map[string]string{"id": k.ID, "title": k.Title, "text": short(text, 200)})
 }
 
 // stoppedAt is the note under a turn the user stopped.

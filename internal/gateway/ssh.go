@@ -363,7 +363,7 @@ func (s *sshServer) notLoggedIn(ctx context.Context, source string, tried *login
 // each address, naming the command as the user types it (`moi devbox` under moi).
 func (s *sshServer) pushBan(source string, now time.Time, after string) {
 	settings := s.g.settings()
-	if settings == nil || settings.ntfy == nil {
+	if settings == nil || !s.g.pushesTo(settings) {
 		return
 	}
 	s.mu.Lock()

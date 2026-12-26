@@ -118,8 +118,9 @@ func (a *API) signIn(w http.ResponseWriter, r *http.Request, how string, key []b
 	}
 	defer tx.Rollback() //nolint:errcheck // after a commit it does nothing
 	// The same browser signing in again is not another device.
+	fresh := true
 	if v := a.visitor(r); v != nil {
-		id = v.device
+		id, fresh = v.device, false
 		_, err = tx.ExecContext(r.Context(), `UPDATE devices SET how = ?, passkey = ?, seen = ? WHERE id = ?`, how, key, now.UnixMilli(), id)
 	} else {
 		_, err = tx.ExecContext(r.Context(), `INSERT INTO devices (id, name, kind, how, passkey, made, seen) VALUES (?, ?, ?, ?, ?, ?, ?)`,
@@ -137,6 +138,9 @@ func (a *API) signIn(w http.ResponseWriter, r *http.Request, how string, key []b
 	}
 	httpx.SetCookie(w, cookieIn, secret, signedInFor)
 	a.Say("device", map[string]string{"id": id, "what": "added", "name": name})
+	if fresh {
+		a.Notify(Notice{Kind: NoticeSystem, Title: "New sign-in", Body: name + " signed in to DevRex. If that was not you, remove it in Settings.", Path: "/settings", Tag: "device-" + id})
+	}
 	return nil
 }
 

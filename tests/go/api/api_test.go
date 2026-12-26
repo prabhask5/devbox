@@ -89,6 +89,7 @@ func (b *box) done() string {
 }
 
 type world struct {
+	services *pushServices
 	t     *testing.T
 	api   *api.API
 	box   *box
@@ -100,6 +101,7 @@ type world struct {
 func start(t *testing.T) *world {
 	t.Helper()
 	w := &world{t: t, clock: sys.NewFakeClock(time.Now().Truncate(time.Second)), inner: http.NewServeMux()}
+	w.services = &pushServices{t: t, devices: map[string]*pushDevice{}}
 	w.box = &box{power: devapi.Power{State: "asleep", Since: 5}, inner: httptest.NewServer(w.inner)}
 	t.Cleanup(w.box.inner.Close)
 	db, err := store.Open(t.Context(), filepath.Join(t.TempDir(), "gateway.db"), api.Schema)
@@ -108,7 +110,7 @@ func start(t *testing.T) *world {
 	}
 	w.api, err = api.New(t.Context(), api.Options{
 		DB: db, Clock: w.clock, Log: slog.New(slog.DiscardHandler), Devbox: w.box, Version: "2.0.0",
-		Timings: api.Timings{Beat: 50 * time.Millisecond, Again: 5 * time.Millisecond, Longest: 20 * time.Millisecond, Answer: 2 * time.Second, Look: 10 * time.Millisecond},
+		Timings: api.Timings{Beat: 50 * time.Millisecond, Again: 5 * time.Millisecond, Longest: 20 * time.Millisecond, Answer: 2 * time.Second, Look: 10 * time.Millisecond, Push: 5 * time.Millisecond}, Web: w.services,
 	})
 	if err != nil {
 		t.Fatal(err)
