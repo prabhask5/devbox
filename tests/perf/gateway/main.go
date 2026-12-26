@@ -139,7 +139,7 @@ func bootScreen(dir string) (float64, error) {
 		return 0, err
 	}
 	files := []string{"index.html"}
-	for _, found := range regexp.MustCompile(`(?:src|href)="/(assets/[^"]+)"`).FindAllStringSubmatch(string(page), -1) {
+	for _, found := range regexp.MustCompile(`(?:src|href)="\./(assets/[^"]+)"`).FindAllStringSubmatch(string(page), -1) {
 		files = append(files, found[1])
 	}
 	front, _ := filepath.Glob(filepath.Join(dir, "assets", "front-*.js"))
