@@ -78,6 +78,8 @@ type Daemon struct {
 	mismatch int           // the revision of a Rex that speaks another
 	sessions map[string]*session
 	writing  sync.Mutex // devrexd.json
+	early    []rex.Event
+	trees    sync.Map // a repository's directory: *sync.Mutex, for its branches and copies
 	order    []string
 	wg       sync.WaitGroup
 
@@ -320,6 +322,8 @@ func (d *Daemon) rexNow(ctx context.Context) (*rex.Client, error) {
 		}
 		select {
 		case <-up:
+		case <-d.ctx.Done():
+			return nil, d.ctx.Err()
 		case <-ctx.Done():
 			return nil, problem{http.StatusBadGateway, devapi.CodeLine, "Rex, which keeps the terminals, does not answer. It is tried again by itself."}
 		}

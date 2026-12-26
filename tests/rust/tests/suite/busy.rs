@@ -2438,7 +2438,7 @@ fn devboxs_hooks_stay_out_of_devrexs_sessions() {
         assert_eq!((code, out.as_slice()), (ExitCode::SUCCESS, &b""[..]), "{words:?}");
     }
     let state = format!("{HOME}/.local/state/devbox");
-    assert!(system.read_dir(Path::new(&state)).unwrap_or_default().is_empty());
+    assert_eq!(system.read_dir(Path::new(&state)).unwrap_or_default(), Vec::<String>::new());
 }
 
 /// Without DevRex its commands say so, whatever they were given.

@@ -102,7 +102,9 @@ func dial(ctx context.Context, socket, path, protocol string) (*websocket.Conn, 
 	return c, nil
 }
 
-// Dial connects to the Rex server at socket, and hears every session's events from then on.
+// Dial connects to the Rex server at socket, and hears every session's events from then on. Without
+// on it hears none: a connection for one terminal, since Rex gives each connection a terminal's
+// output once.
 func Dial(ctx context.Context, socket, version string, on func(Event)) (*Client, error) {
 	ws, err := dial(ctx, socket, "/api/control", control)
 	if err != nil {
@@ -138,6 +140,10 @@ func Dial(ctx context.Context, socket, version string, on func(Event)) (*Client,
 	}
 	c.Revision = welcome.Server
 	go c.read()
+	if on == nil {
+		c.on = func(Event) {}
+		return c, nil
+	}
 	if err := c.call(ctx, "session.attach_all", map[string]string{"event_scope": "all"}, nil); err != nil {
 		c.Close()
 		return nil, err
@@ -484,10 +490,14 @@ type Stream struct {
 	in *Filter
 }
 
-// Open follows a terminal's output from now. The connection's session has to be attached to
-// first, which this does.
+// Attach makes the connection one of a session's, which its terminal's output needs.
+func (c *Client) Attach(ctx context.Context, t Terminal) error {
+	return c.call(ctx, "session.attach", map[string]string{"session_id": t.Session}, nil)
+}
+
+// Open follows a terminal's output from now, once for a connection.
 func (c *Client) Open(ctx context.Context, t Terminal) (*Stream, error) {
-	if err := c.call(ctx, "session.attach", map[string]string{"session_id": t.Session}, nil); err != nil {
+	if err := c.Attach(ctx, t); err != nil {
 		return nil, err
 	}
 	var got struct {

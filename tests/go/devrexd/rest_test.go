@@ -136,6 +136,18 @@ func TestTwoSessionsDoNotNoticeEachOther(t *testing.T) {
 	h := start(t)
 	a := h.begin(devapi.Start{Agent: devapi.Claude, Repo: "app", Text: "write a.txt one\nsay done"})
 	b := h.begin(devapi.Start{Agent: devapi.Claude, Repo: "app", Text: "write a.txt two\nsay done"})
+	// Four more with the same words, at the same moment: each has a branch of its own.
+	var same []string
+	for range 4 {
+		same = append(same, h.begin(devapi.Start{Agent: devapi.Claude, Repo: "app", Text: "say hi"}))
+	}
+	branches := map[string]bool{}
+	for _, id := range same {
+		branches[h.stands(id, devapi.Idle).Branch] = true
+	}
+	if len(branches) != 4 {
+		t.Errorf("their branches: %v", branches)
+	}
 	one, two := h.stands(a, devapi.Idle), h.stands(b, devapi.Idle)
 	if one.Branch == two.Branch {
 		t.Errorf("both work on %s", one.Branch)
@@ -154,10 +166,10 @@ func TestTwoSessionsDoNotNoticeEachOther(t *testing.T) {
 	if s := h.stands(c, devapi.Idle); s.Branch != one.Branch {
 		t.Errorf("it is on %s", s.Branch)
 	}
-	var branches []string
-	h.must(http.MethodGet, "repos/app/branches", nil, &branches)
-	if !slices.Contains(branches, "main") || !slices.Contains(branches, one.Branch) || slices.Contains(branches, "HEAD") {
-		t.Errorf("branches: %v", branches)
+	var all []string
+	h.must(http.MethodGet, "repos/app/branches", nil, &all)
+	if !slices.Contains(all, "main") || !slices.Contains(all, one.Branch) || slices.Contains(all, "HEAD") {
+		t.Errorf("branches: %v", all)
 	}
 }
 

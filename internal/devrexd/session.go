@@ -552,6 +552,7 @@ func (s *session) launch(ctx context.Context, first message, resume bool) error 
 		return err
 	}
 	s.keep(func(k *kept) { k.Terminal, k.Ended = t, 0 })
+	s.d.caughtUp(t.Block)
 	s.attach(s.d.ctx) //nolint:contextcheck // it is followed as long as devrexd runs
 	return nil
 }
@@ -587,6 +588,14 @@ func composeName(k kept) string {
 	return strings.Trim(branchSafe.ReplaceAllString(strings.ToLower(cmp.Or(k.Repo, "work")), "-"), "-")
 }
 
+// alone waits for its turn in a repository, and gives what ends it: two sessions that begin at once
+// would find the same name for their branch free.
+func (d *Daemon) alone(repo string) func() {
+	turn, _ := d.trees.LoadOrStore(repo, &sync.Mutex{})
+	turn.(*sync.Mutex).Lock()
+	return turn.(*sync.Mutex).Unlock
+}
+
 // copy gives the session its own worktree of its repository.
 func (s *session) copy(ctx context.Context, branch string) error {
 	k := s.now()
@@ -602,6 +611,7 @@ func (s *session) copy(ctx context.Context, branch string) error {
 	if err := os.MkdirAll(place, 0o700); err != nil {
 		return err
 	}
+	defer s.d.alone(repo)()
 	fresh := branch == ""
 	if fresh {
 		from, err := s.d.git(ctx, repo, "rev-parse", "--verify", "--quiet", "origin/HEAD")
@@ -800,6 +810,7 @@ func (d *Daemon) clear(ctx context.Context, k kept) {
 	}
 	if k.Repo != "" {
 		repo := filepath.Join(d.o.Code, k.Repo)
+		end := d.alone(repo)
 		if _, err := d.git(ctx, repo, "worktree", "remove", "--force", "--force", k.Dir); err != nil && isDir(k.Dir) {
 			note("its copy", err)
 		}
@@ -807,6 +818,7 @@ func (d *Daemon) clear(ctx context.Context, k kept) {
 		if k.New && k.Branch != "" {
 			_, _ = d.git(ctx, repo, "branch", "-D", k.Branch)
 		}
+		end()
 	}
 	if place := filepath.Join(d.o.Work, k.ID[:8]); isDir(place) {
 		note("its files", os.RemoveAll(place))

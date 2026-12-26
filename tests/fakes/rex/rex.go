@@ -33,7 +33,8 @@ type Server struct {
 	n        int
 	sessions map[string]*block // each has one terminal
 	clients  map[chan []byte]bool
-	tickets  map[string]*block
+	tickets  map[string]ticket
+	active   map[ticket]bool
 	http     *http.Server
 }
 
@@ -58,7 +59,7 @@ func Serve(socket string, env []string) (*Server, error) {
 	if err != nil {
 		return nil, err
 	}
-	s := &Server{Env: env, sessions: map[string]*block{}, clients: map[chan []byte]bool{}, tickets: map[string]*block{}}
+	s := &Server{Env: env, sessions: map[string]*block{}, clients: map[chan []byte]bool{}, tickets: map[string]ticket{}, active: map[ticket]bool{}}
 	mux := http.NewServeMux()
 	mux.HandleFunc("/api/control", s.control)
 	mux.HandleFunc("/api/data", s.data)
@@ -86,6 +87,12 @@ func (s *Server) id(kind string) string {
 	defer s.mu.Unlock()
 	s.n++
 	return fmt.Sprintf("%s:%08x-0000-4000-8000-%012x", kind, os.Getpid(), s.n)
+}
+
+// ticket is for one stream of a terminal's output, for the connection that asked for it.
+type ticket struct {
+	block *block
+	of    chan []byte
 }
 
 func (s *Server) event(b *block, name string, payload any) {
@@ -158,7 +165,7 @@ func (s *Server) control(w http.ResponseWriter, r *http.Request) {
 		if json.Unmarshal(data, &m) != nil {
 			continue
 		}
-		got, bad := s.call(m.Method, m.Payload)
+		got, bad := s.call(out, m.Method, m.Payload)
 		answer := map[string]any{"type": "response", "id": m.ID, "seq": 0}
 		if bad != nil {
 			answer["error"] = bad
@@ -170,7 +177,7 @@ func (s *Server) control(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-func (s *Server) call(method string, payload json.RawMessage) (any, *problem) {
+func (s *Server) call(of chan []byte, method string, payload json.RawMessage) (any, *problem) {
 	var a struct {
 		Session string `json:"session_id"`
 		Block   string `json:"block_id"`
@@ -226,7 +233,7 @@ func (s *Server) call(method string, payload json.RawMessage) (any, *problem) {
 		var t [16]byte
 		_, _ = rand.Read(t[:])
 		s.mu.Lock()
-		s.tickets[string(t[:])] = b
+		s.tickets[string(t[:])] = ticket{b, of}
 		s.mu.Unlock()
 		return map[string]any{"ticket": base64.RawURLEncoding.EncodeToString(t[:]), "expires_in_ms": 10000}, nil
 	case "write":
@@ -249,10 +256,10 @@ func (s *Server) call(method string, payload json.RawMessage) (any, *problem) {
 		}
 		return map[string]any{"content": text, "eof": true}, nil
 	case "process":
-		child := map[string]any{"pid": b.cmd.Process.Pid, "name": filepath.Base(b.cmd.Path), "cwd": link(b.cmd.Process.Pid, "cwd")}
+		child := map[string]any{"pid": b.cmd.Process.Pid, "name": comm(b.cmd.Process.Pid), "cwd": link(b.cmd.Process.Pid, "cwd")}
 		front := child
 		if pid := b.front(); pid > 0 && pid != b.cmd.Process.Pid {
-			front = map[string]any{"pid": pid, "name": filepath.Base(link(pid, "exe")), "cwd": link(pid, "cwd")}
+			front = map[string]any{"pid": pid, "name": comm(pid), "cwd": link(pid, "cwd")}
 		}
 		out := map[string]any{"child": child, "foreground": front}
 		if b.exit != nil {
@@ -339,8 +346,25 @@ func (s *Server) run(b *block, o options) error {
 			}
 		}
 	}()
+	over := make(chan struct{})
+	go func() {
+		// Rex looks at what stands in front, and tells when it is another.
+		for was := ""; ; {
+			select {
+			case <-over:
+				return
+			case <-time.After(50 * time.Millisecond):
+			}
+			pid := b.front()
+			if now := fmt.Sprint(pid, comm(pid)); now != was {
+				was = now
+				s.event(b, "process_changed", map[string]any{})
+			}
+		}
+	}()
 	go func() {
 		_ = b.cmd.Wait()
+		close(over)
 		select {
 		case <-read:
 		case <-time.After(200 * time.Millisecond): // something it left holds the terminal open
@@ -411,13 +435,23 @@ func (s *Server) data(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.mu.Lock()
-	b := s.tickets[string(hello[1:])]
+	t := s.tickets[string(hello[1:])]
+	b := t.block
 	delete(s.tickets, string(hello[1:]))
+	active := s.active[t]
+	if !active {
+		s.active[t] = true
+	}
 	s.mu.Unlock()
-	if b == nil {
-		_ = ws.Write(ctx, websocket.MessageBinary, []byte{0x82, 1})
+	if b == nil || active { // "data channel already active": one for a connection and a terminal
+		_ = ws.Write(ctx, websocket.MessageBinary, []byte{0x82, 2})
 		return
 	}
+	defer func() {
+		s.mu.Lock()
+		delete(s.active, t)
+		s.mu.Unlock()
+	}()
 	const nonce = 4242
 	hi := make([]byte, 32)
 	hi[0] = 0x81
@@ -489,4 +523,10 @@ func plain(s string) string {
 		}
 	}
 	return b.String()
+}
+
+// comm is a program's name as the kernel has it: another once it runs another in its place.
+func comm(pid int) string {
+	name, _ := os.ReadFile(fmt.Sprintf("/proc/%d/comm", pid))
+	return strings.TrimSpace(string(name))
 }

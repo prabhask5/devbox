@@ -205,6 +205,7 @@ fn the_upgrade_brings_packages_that_need_a_new_one_and_removes_none() {
 }
 
 #[test]
+#[allow(clippy::too_many_lines)] // everything the installer leaves, read top to bottom
 fn the_installer_puts_everything_in_its_place_and_can_be_run_again() {
     let vm = provisioned();
     let (ok, out) = vm.run("install.sh");

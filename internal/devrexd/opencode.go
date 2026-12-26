@@ -36,6 +36,15 @@ type openCode struct {
 	models []devapi.Model
 	busy   bool
 	up     bool
+	owed   owed
+}
+
+// owed is the user's last message, until opencode takes it up. One that comes while a turn is just
+// ending in an error is written down and never answered (1.19.6): its loop ends without another look.
+type owed struct {
+	id    string
+	parts []json.RawMessage
+	tries int
 }
 
 func (c *openCode) start(_ context.Context, p *plan, first message, resume bool) error {
@@ -654,18 +663,32 @@ func (c *openCode) said(ctx context.Context, data []byte) {
 				Out int64 `json:"output"`
 			} `json:"tokens"`
 			Finish string `json:"finish"`
+			To     string `json:"parentID"`
 			Time   struct {
 				Completed int64 `json:"completed"`
 			} `json:"time"`
 		}
 		_ = json.Unmarshal(p.Info, &info)
+		_, known := c.roles[info.ID]
 		c.roles[info.ID] = info.Role
+		if info.Role == "user" && !known {
+			c.owed = owed{id: info.ID}
+		} else if info.To == c.owed.id {
+			c.owed = owed{}
+		}
 		if info.Time.Completed > 0 && info.Tokens.Out > 0 {
 			c.s.mu.Lock()
 			c.s.k.Tokens += info.Tokens.In + info.Tokens.Out
 			c.s.mu.Unlock()
 		}
 	case "message.part.updated":
+		if p.Part.Message == c.owed.id && c.owed.tries == 0 {
+			var whole struct {
+				Part json.RawMessage `json:"part"`
+			}
+			_ = json.Unmarshal(e.V, &whole)
+			c.owed.parts = append(c.owed.parts, whole.Part)
+		}
 		c.part(p.Part, false)
 		if p.Part.Type == "tool" {
 			go c.works()
@@ -723,6 +746,9 @@ func (c *openCode) said(ctx context.Context, data []byte) {
 		// One that was stopped says so first, and its rest may come after the next message.
 		was := c.busy
 		c.busy = false
+		if id := c.owed.id; id != "" {
+			go c.remind(ctx, id)
+		}
 		if was && c.s.now().State == devapi.Working {
 			c.s.rests(ctx)
 		}
@@ -732,6 +758,7 @@ func (c *openCode) said(ctx context.Context, data []byte) {
 			return
 		}
 		if p.Error.Name == "MessageAbortedError" {
+			c.owed = owed{}
 			c.s.stoppedAt("stop-" + newID()[:8])
 			return
 		}
@@ -740,6 +767,28 @@ func (c *openCode) said(ctx context.Context, data []byte) {
 			kind = "rate_limit"
 		}
 		c.s.fails(ctx, kind, cmp.Or(p.Error.Data.Message, p.Error.Name))
+	}
+}
+
+// remind gives opencode a message again that it rests without having taken up: the same one, by its
+// own names, so that it is there once.
+func (c *openCode) remind(ctx context.Context, id string) {
+	if pause(ctx, 5*c.s.d.o.Quick) != nil {
+		return
+	}
+	c.mu.Lock()
+	o, thread := c.owed, c.thread
+	due := o.id == id && !c.busy && o.tries < 3 && len(o.parts) > 0
+	if due {
+		c.owed.tries++
+	}
+	c.mu.Unlock()
+	if !due {
+		return
+	}
+	v := c.as(map[string]any{"messageID": id, "parts": o.parts})
+	if err := c.call(ctx, http.MethodPost, "/session/"+thread+"/prompt_async", v, nil); err != nil {
+		c.s.d.log.Warn("opencode did not take a message up", "session", c.s.k.ID, "error", err)
 	}
 }
 
@@ -787,7 +836,11 @@ func (c *openCode) send(ctx context.Context, m message) error {
 		}()
 		return nil
 	}
-	v := map[string]any{"parts": c.input(m)}
+	return c.call(ctx, http.MethodPost, "/session/"+thread+"/prompt_async", c.as(map[string]any{"parts": c.input(m)}), nil)
+}
+
+// as adds the model and the effort the user chose to a message.
+func (c *openCode) as(v map[string]any) map[string]any {
 	k := c.s.now()
 	if k.Model != "" {
 		c.mu.Lock()
@@ -800,7 +853,7 @@ func (c *openCode) send(ctx context.Context, m message) error {
 	if k.Effort != "" {
 		v["variant"] = strings.ToLower(k.Effort)
 	}
-	return c.call(ctx, http.MethodPost, "/session/"+thread+"/prompt_async", v, nil)
+	return v
 }
 
 func (c *openCode) input(m message) []any {

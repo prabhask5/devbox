@@ -925,7 +925,6 @@ func (c *claude) hook(ctx context.Context, data []byte) {
 		c.s.stands(devapi.Working, "Thinking")
 	case "Stop":
 		if len(h.Tasks) == 0 {
-			c.live = ""
 			go func() {
 				// Its last words are written a moment after this hook.
 				time.Sleep(3 * c.s.d.o.Quick)
@@ -937,8 +936,6 @@ func (c *claude) hook(ctx context.Context, data []byte) {
 				}
 			}()
 		}
-	case "Interrupt":
-		c.live = ""
 	case "StopFailure":
 		c.s.fails(ctx, h.Error, h.Last)
 	}

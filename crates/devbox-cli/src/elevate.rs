@@ -130,6 +130,7 @@ pub fn with_width(mut command: Run, width: Option<usize>) -> Run {
 
 /// Becomes `command`, with this process's terminal and input: DevRex's own program answers its
 /// commands. Returns only when it cannot be started, with why.
+#[must_use]
 pub fn instead(command: &Run) -> std::io::Error {
     use std::os::unix::process::CommandExt;
     std::process::Command::new(&command.program).args(&command.args).exec()

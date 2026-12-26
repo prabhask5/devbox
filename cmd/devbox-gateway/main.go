@@ -33,8 +33,9 @@ const exitUsage = 2
 var version = "dev"
 
 func main() {
-	// In devbox the same program is devrexd, by the name it is started under.
-	if filepath.Base(os.Args[0]) == devrexd.Name {
+	// In devbox the same program is devrexd, by the name of its file: what Rex starts in a terminal
+	// is told another name ("-devrexd", as a login shell is).
+	if filepath.Base(self()) == devrexd.Name {
 		os.Exit(devrexd.Main(version, os.Args[1:]))
 	}
 	os.Exit(run(os.Args[1:]))

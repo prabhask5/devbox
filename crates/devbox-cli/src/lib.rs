@@ -2563,6 +2563,11 @@ where
     }
 }
 
+fn no_devrex(stderr: &mut dyn Write) -> ExitCode {
+    let _ = writeln!(stderr, "devbox: DevRex does not run in this devbox yet");
+    ExitCode::from(EXIT_FAILED)
+}
+
 /// What devrexd's program answers, by the first word.
 const DEVREXS: [&str; 5] = ["doc", "ask", "show", "schedule", "mcp"];
 
@@ -2824,10 +2829,7 @@ fn dispatch(
         }
         Command::Session { command } => session(system, &command, stdout, stderr),
         // On a machine with DevRex, `run` gave them on before this.
-        Command::DevRex(_) => {
-            let _ = writeln!(stderr, "devbox: DevRex does not run in this devbox yet");
-            ExitCode::from(EXIT_FAILED)
-        }
+        Command::DevRex(_) => no_devrex(stderr),
         Command::Agents { remove_broken_hooks: true } => {
             let removed = devbox_core::agents::remove_broken_hooks(system, &home(system));
             if removed.is_empty() {

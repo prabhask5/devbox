@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -44,9 +45,16 @@ func (d *Daemon) terminal(w http.ResponseWriter, r *http.Request) error {
 		}
 		t = s.now().Terminal
 	}
-	c, err := d.rexNow(r.Context())
-	if err != nil {
+	if _, err := d.rexNow(r.Context()); err != nil {
 		return err
+	}
+	c, err := rex.Dial(r.Context(), d.o.Rex, d.o.Version, nil)
+	if err != nil {
+		return problem{http.StatusBadGateway, devapi.CodeLine, "Rex, which keeps the terminals, does not answer. It is tried again by itself."}
+	}
+	defer c.Close()
+	if err := c.Attach(r.Context(), t); err != nil {
+		return gone("Its terminal")
 	}
 	ws, err := accept(w, r)
 	if err != nil {
@@ -343,15 +351,17 @@ func (s *session) peek(ctx context.Context, t rex.Terminal) {
 			s.chat.mu.Unlock()
 			due.Reset(max(5*s.d.o.Quick, 50*time.Millisecond))
 		case <-due.C:
-			s.glance(ctx, c, t)
+			if !s.glance(ctx, c, t) {
+				due.Reset(max(5*s.d.o.Quick, 50*time.Millisecond))
+			}
 		}
 	}
 }
 
-func (s *session) glance(ctx context.Context, c *rex.Client, t rex.Terminal) {
+func (s *session) glance(ctx context.Context, c *rex.Client, t rex.Terminal) bool {
 	text, err := c.Text(ctx, t)
 	if err != nil {
-		return
+		return true
 	}
 	var lines [][]devapi.Piece
 	all := strings.Split(strings.TrimRight(text, " \n\r\t"), "\n")
@@ -362,7 +372,10 @@ func (s *session) glance(ctx context.Context, c *rex.Client, t rex.Terminal) {
 	}
 	child, front, _, err := c.Front(ctx, t)
 	if err != nil {
-		return
+		return true
+	}
+	if child != nil && child.Name == Name {
+		return false // its shell is about to take this program's place, which Rex does not tell of
 	}
 	state, status, name, title := devapi.Idle, "Idle", "bash", ""
 	if child != nil {
@@ -384,6 +397,7 @@ func (s *session) glance(ctx context.Context, c *rex.Client, t rex.Terminal) {
 		s.keep(func(k *kept) { k.Title = title })
 	}
 	s.changed()
+	return true
 }
 
 func homely(home, dir string) string {
@@ -407,6 +421,10 @@ func (d *Daemon) rexSaid(e rex.Event) {
 		if o.terminalIs(e.Block) {
 			s = o
 		}
+	}
+	if s == nil {
+		// Of nobody's terminal, or of one Rex has made and not named yet.
+		d.early = append(d.early[max(0, len(d.early)-earlyKept):], e)
 	}
 	d.mu.Unlock()
 	if s == nil {
@@ -439,6 +457,26 @@ func (d *Daemon) rexSaid(e rex.Event) {
 				}
 			}()
 		}
+	}
+}
+
+// earlyKept is how many of the last events of unknown terminals are kept.
+const earlyKept = 200
+
+// caughtUp gives a terminal that just became a session's what Rex said of it before that: its
+// program may have ended already.
+func (d *Daemon) caughtUp(block string) {
+	d.mu.Lock()
+	var its []rex.Event
+	d.early = slices.DeleteFunc(d.early, func(e rex.Event) bool {
+		if e.Block == block {
+			its = append(its, e)
+		}
+		return e.Block == block
+	})
+	d.mu.Unlock()
+	for _, e := range its {
+		d.rexSaid(e)
 	}
 }
 
