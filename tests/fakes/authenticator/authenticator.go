@@ -63,7 +63,7 @@ func New(kind, party, origin string) *Device {
 
 // Create answers a request for a new passkey, as the app sends it.
 func (d *Device) Create(challenge string) map[string]any {
-	id := binary.BigEndian.AppendUint16(make([]byte, 16), uint16(len(d.ID))) //nolint:gosec // 20
+	id := binary.BigEndian.AppendUint16(make([]byte, 16), uint16(len(d.ID)))
 	data := append(append(append(d.data(1<<6), id...), d.ID...), d.cose...)
 	object := cbor(pairs{{"fmt", "none"}, {"attStmt", pairs{}}, {"authData", data}})
 	return map[string]any{"client": encode(d.client("webauthn.create", challenge)), "attestation": encode(object)}
@@ -128,7 +128,7 @@ func cbor(v any) []byte {
 		case n < 256:
 			return []byte{kind<<5 | 24, byte(n)}
 		}
-		return binary.BigEndian.AppendUint16([]byte{kind<<5 | 25}, uint16(n)) //nolint:gosec // short
+		return binary.BigEndian.AppendUint16([]byte{kind<<5 | 25}, uint16(n))
 	}
 	switch v := v.(type) {
 	case int:

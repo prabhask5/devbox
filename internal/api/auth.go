@@ -592,7 +592,7 @@ func (a *API) useTicket(w http.ResponseWriter, r *http.Request, key string) {
 		a.log.Error("a ticket was not taken", "error", err)
 	}
 	// Taken or not, the page says what is next: the editor, or signing in.
-	http.Redirect(w, r, safeNext(r.URL.Query().Get("next")), http.StatusSeeOther)
+	http.Redirect(w, r, safeNext(r.URL.Query().Get("next")), http.StatusSeeOther) //nolint:gosec // safeNext lets only a path of this address through
 }
 
 // safeNext returns next if it is a path on this origin, else "/". Browsers treat "//host" and

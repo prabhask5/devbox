@@ -36,9 +36,9 @@ func decode(data []byte, depth int) (value any, rest []byte, err error) {
 	}
 	switch kind {
 	case 0:
-		return int64(n), data, nil //nolint:gosec // bounded above
+		return int64(n), data, nil
 	case 1:
-		return -1 - int64(n), data, nil //nolint:gosec // bounded above
+		return -1 - int64(n), data, nil
 	case 2, 3:
 		if n > uint64(len(data)) {
 			return nil, nil, errCBOR

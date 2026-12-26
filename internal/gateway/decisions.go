@@ -142,7 +142,7 @@ func (g *Gateway) noteActivity(now time.Time, kind, detail string) {
 	}
 	a.mu.Unlock()
 	if due {
-		g.log.Info("idle countdown restarted: "+detail, "kind", kind)
+		g.log.Info("idle countdown restarted: "+detail, "kind", kind) //nolint:gosec // a log line of JSON: what a page says is quoted in it
 	}
 }
 
@@ -161,7 +161,7 @@ func (g *Gateway) lastCause() *ActivityCause {
 // holds mu.
 func (g *Gateway) decide(kind, text string) {
 	now := g.now()
-	g.log.Info("decision: "+text, "kind", kind)
+	g.log.Info("decision: "+text, "kind", kind) //nolint:gosec // as above
 	g.decisions = append(g.decisions, Decision{At: int(now.UnixMilli()), Kind: kind, Text: text})
 	cut := 0
 	for cut < len(g.decisions) && now.Sub(g.decisions[cut].last()) > decisionsKept {

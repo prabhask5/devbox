@@ -165,7 +165,7 @@ func (d *devbox) Sleep(string) error {
 	blocked, why := g.pool.blocked(), g.pool.problem()
 	g.mu.Unlock()
 	if blocked {
-		return errors.New("There is no room on the server's disk for its memory: " + why) //nolint:staticcheck // a sentence for a person
+		return errors.New("There is no room on the server's disk for its memory: " + why)
 	}
 	g.sleep("put to sleep by you", "you", true, true)
 	return nil
