@@ -108,7 +108,7 @@ func start(t *testing.T) *world {
 	}
 	w.api, err = api.New(t.Context(), api.Options{
 		DB: db, Clock: w.clock, Log: slog.New(slog.DiscardHandler), Devbox: w.box, Version: "2.0.0",
-		Timings: api.Timings{Beat: 50 * time.Millisecond, Again: 5 * time.Millisecond, Longest: 20 * time.Millisecond, Answer: 2 * time.Second},
+		Timings: api.Timings{Beat: 50 * time.Millisecond, Again: 5 * time.Millisecond, Longest: 20 * time.Millisecond, Answer: 2 * time.Second, Look: 10 * time.Millisecond},
 	})
 	if err != nil {
 		t.Fatal(err)

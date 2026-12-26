@@ -20,6 +20,14 @@ type Problem struct {
 	Text string `json:"text"`
 }
 
+// Error makes a refusal an error, with its sentence.
+func (p *Problem) Error() string { return p.Text }
+
+// Said is an answer that is words for a terminal.
+type Said struct {
+	Text string `json:"text"`
+}
+
 // The codes a page acts on.
 const (
 	CodeSignIn       = "sign-in"       // nobody is signed in here

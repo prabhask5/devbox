@@ -61,7 +61,8 @@ func (a *API) serveLive(w http.ResponseWriter, r *http.Request, v *visitor) {
 		if err != nil {
 			return err
 		}
-		wctx, cancel := context.WithTimeout(ctx, writeWait)
+		// Not cut by what ends the line, which says so itself.
+		wctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), writeWait)
 		defer cancel()
 		return c.Write(wctx, websocket.MessageText, data)
 	}

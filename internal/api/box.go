@@ -273,6 +273,8 @@ func (b *box) listen(ctx context.Context) bool {
 			}
 			_ = json.Unmarshal(e.V, &said)
 			b.a.o.Devbox.Active(said.Text)
+		case "ask-gateway":
+			go b.a.asked(ctx, e.V)
 		default:
 			b.a.Say(e.Kind, e.V)
 		}

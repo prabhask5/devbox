@@ -669,7 +669,8 @@ export class Devbox implements Backend {
       case "machine-stop":
         return call("DELETE", `machines/${a.machine}`);
       case "schedule": {
-        const { id, ...schedule } = a.schedule;
+        const { id, ...rest } = a.schedule;
+        const schedule = { ...rest, zone: Intl.DateTimeFormat().resolvedOptions().timeZone };
         const done = await (id === undefined
           ? call("POST", "schedules", schedule)
           : call("PUT", `schedules/${id}`, schedule));

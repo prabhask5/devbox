@@ -307,3 +307,20 @@ type From struct {
 	Lines   []string `json:"lines"`
 	Command string   `json:"command,omitempty"`
 }
+
+// Schedule is a session that begins at a set time.
+type Schedule struct {
+	ID     string `json:"id"`
+	Agent  string `json:"agent"`
+	Title  string `json:"title"`
+	Repeat string `json:"repeat"` // once, daily, weekdays or weekly
+	At     string `json:"at"`     // hours and minutes in the user's own time zone
+	Day    *int   `json:"day,omitempty"`
+	On     bool   `json:"on"`
+	Next   int64  `json:"next,omitempty"`
+	Last   int64  `json:"last,omitempty"`
+	Text   string `json:"text"`
+	Repo   string `json:"repo,omitempty"`
+	Model  string `json:"model,omitempty"`
+	Effort string `json:"effort,omitempty"`
+}

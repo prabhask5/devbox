@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -19,12 +20,10 @@ var defaults = map[string]string{
 	"look":   `"system"`,
 }
 
-// Setting reads one of the settings into v.
-func (a *API) Setting(r interface {
-	QueryRow(query string, args ...any) *sql.Row
-}, key string, v any) error {
+// setting reads one of the settings into v.
+func (a *API) setting(ctx context.Context, key string, v any) error {
 	text := defaults[key]
-	err := r.QueryRow(`SELECT v FROM settings WHERE key = ?`, key).Scan(&text)
+	err := a.db.QueryRowContext(ctx, `SELECT v FROM settings WHERE key = ?`, key).Scan(&text)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return err
 	}

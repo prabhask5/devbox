@@ -67,11 +67,12 @@ type Timings struct {
 	Again   time.Duration // before the first try to reach devrexd again; it doubles
 	Longest time.Duration // between such tries
 	Answer  time.Duration // for devrexd to answer a request that is no stream
+	Look    time.Duration // between looks at what is due
 }
 
 // DefaultTimings are the production values.
 func DefaultTimings() Timings {
-	return Timings{Beat: 15 * time.Second, Again: 250 * time.Millisecond, Longest: 5 * time.Second, Answer: 30 * time.Second}
+	return Timings{Beat: 15 * time.Second, Again: 250 * time.Millisecond, Longest: 5 * time.Second, Answer: 30 * time.Second, Look: time.Second}
 }
 
 // Schema are the API's tables in gateway.db.
@@ -83,6 +84,7 @@ var Schema = append([]string{
 	`CREATE TABLE IF NOT EXISTS devices (id TEXT PRIMARY KEY, name TEXT NOT NULL, kind TEXT NOT NULL, how TEXT NOT NULL, passkey BLOB, made INTEGER NOT NULL, seen INTEGER NOT NULL, push TEXT NOT NULL DEFAULT '')`,
 	`CREATE TABLE IF NOT EXISTS tokens (hash TEXT PRIMARY KEY, device TEXT NOT NULL REFERENCES devices(id) ON DELETE CASCADE, host TEXT NOT NULL, until INTEGER NOT NULL)`,
 	`CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, v TEXT NOT NULL)`,
+	`CREATE TABLE IF NOT EXISTS schedules (id TEXT PRIMARY KEY, made INTEGER NOT NULL, body TEXT NOT NULL, zone TEXT NOT NULL, next INTEGER NOT NULL DEFAULT 0, last INTEGER NOT NULL DEFAULT 0, owed INTEGER NOT NULL DEFAULT 0)`,
 	`CREATE TABLE IF NOT EXISTS kept (path TEXT PRIMARY KEY, at INTEGER NOT NULL, body BLOB NOT NULL)`,
 }, live.Schema...)
 
@@ -104,6 +106,11 @@ type API struct {
 	power    string // the last power event, so that nothing is said twice
 	closing  context.Context
 	endLines context.CancelFunc
+
+	// One look at what is due at a time; when devbox was woken for a schedule, and when devrexd was
+	// last asked to start it.
+	dueNow            sync.Mutex
+	wokeFor, triedFor map[string]time.Time
 }
 
 // New makes the API. It answers nothing until [API.SetUp] says where it is.
@@ -115,6 +122,7 @@ func New(ctx context.Context, o Options) (*API, error) {
 	a := &API{
 		o: o, db: o.DB, hub: hub, log: o.Log, tries: httpx.NewLoginLimiter(),
 		challenges: map[string]time.Time{}, open: map[string]map[*context.CancelCauseFunc]struct{}{},
+		wokeFor: map[string]time.Time{}, triedFor: map[string]time.Time{},
 	}
 	a.closing, a.endLines = context.WithCancel(context.Background())
 	a.box = newBox(a)
@@ -139,6 +147,18 @@ func (a *API) Run(ctx context.Context) {
 				return
 			case <-tick.C:
 				a.tidy(ctx)
+			}
+		}
+	})
+	all.Go(func() {
+		tick := time.NewTicker(a.o.Timings.Look)
+		defer tick.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-tick.C:
+				a.due(ctx)
 			}
 		}
 	})
@@ -241,6 +261,12 @@ func (a *API) routes() {
 
 	in("GET settings", a.getSettings)
 	in("PATCH settings", a.setSettings)
+
+	in("GET schedules", a.getSchedules)
+	in("POST schedules", a.putSchedule)
+	in("PUT schedules/{id}", a.putSchedule)
+	in("DELETE schedules/{id}", a.dropSchedule)
+	in("POST schedules/{id}/run", a.runSchedule)
 
 	// Everything else that devrexd knows.
 	for _, part := range boxParts {

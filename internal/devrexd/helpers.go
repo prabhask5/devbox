@@ -155,9 +155,20 @@ func (d *Daemon) fromGateway(w http.ResponseWriter, r *http.Request) error {
 
 // scheduleBy is `devbox schedule`.
 func (d *Daemon) scheduleBy(w http.ResponseWriter, r *http.Request) error {
-	var v json.RawMessage
+	v := map[string]any{}
 	if err := body(r, &v); err != nil {
 		return err
+	}
+	// The agent and the repository of whoever asks, unless it says others.
+	id, _ := v["session"].(string)
+	if s, err := d.session(id); err == nil && s.bot != nil {
+		k := s.now()
+		if v["agent"] == nil || v["agent"] == "" {
+			v["agent"] = k.Agent
+		}
+		if v["repo"] == nil || v["repo"] == "" {
+			v["repo"] = k.Repo
+		}
 	}
 	got, err := d.viaGateway(r.Context(), "schedule-"+r.PathValue("do"), v)
 	if err != nil {
