@@ -32,8 +32,8 @@ linters:
       - path: ^internal/devrexd/
         linters: [gosec]
         text: "G(117|304|703|704):"
-      # The gateway asks what the user told it to: their own dashboard, and the push services it knows.
-      - path: ^internal/api/(dashboard|push)\.go$
+      # The gateway asks what the user told it to: their own dashboard, and the push services it knows; and devrexd, over its socket.
+      - path: ^internal/api/(dashboard|push|schedules)\.go$
         linters: [gosec]
         text: "G704:"
 formatters:

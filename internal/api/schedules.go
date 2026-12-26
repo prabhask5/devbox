@@ -395,6 +395,9 @@ func (a *API) asked(ctx context.Context, v json.RawMessage) {
 }
 
 func (a *API) answer(ctx context.Context, what string, v json.RawMessage) (any, error) {
+	if do, ok := strings.CutPrefix(what, "machine-"); ok {
+		return a.machineAnswer(ctx, do, v)
+	}
 	do, ok := strings.CutPrefix(what, "schedule-")
 	if !ok {
 		return nil, &devapi.Problem{Code: devapi.CodeWrong, Text: "The server does not know how to do that. It may need an update."}

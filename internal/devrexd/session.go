@@ -781,7 +781,7 @@ func (d *Daemon) close(ctx context.Context, s *session) {
 	}
 	d.say("session", map[string]any{"id": k.ID, "gone": true})
 	d.wrote()
-	d.wg.Go(func() { d.clear(ctx, k) })
+	d.wg.Go(func() { d.endMachines(k.ID); d.clear(ctx, k) })
 }
 
 // clear removes what a session made.

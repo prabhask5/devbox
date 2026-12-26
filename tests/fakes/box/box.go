@@ -31,7 +31,7 @@ func Program(args []string) (code int, done bool) {
 	switch args[0] {
 	case "fake-claude":
 		return claude.Main(args[1:]), true
-	case "session", "hook", "relay", "mcp", "doc", "ask", "show", "schedule":
+	case "session", "hook", "relay", "mcp", "doc", "ask", "show", "schedule", "machine":
 		return devrexd.Main("test", args), true
 	}
 	return 0, false
@@ -47,8 +47,11 @@ type Box struct {
 // Close ends everything in it.
 func (b *Box) Close() { b.stop() }
 
-// Open makes one in a directory of its own.
-func Open(log *slog.Logger, repos ...string) (*Box, error) {
+// Open makes one in a directory of its own, with these repositories.
+func Open(log *slog.Logger, repos ...string) (*Box, error) { return OpenWith(log, nil, repos...) }
+
+// OpenWith is Open with more programs on the path of everything in it: their scripts, by name.
+func OpenWith(log *slog.Logger, programs map[string]string, repos ...string) (*Box, error) {
 	home, err := os.MkdirTemp("", "box")
 	if err != nil {
 		return nil, err
@@ -73,12 +76,16 @@ func Open(log *slog.Logger, repos ...string) (*Box, error) {
 	ends = append(ends, talks.Close)
 	runtime := filepath.Join(home, "run")
 	b.Socket = filepath.Join(runtime, "devrexd.sock")
-	for path, text := range map[string]string{
+	files := map[string]string{
 		".gitconfig":        "[user]\n\tname = dev\n\temail = dev@example.com\n",
 		".local/bin/devbox": "#!/bin/sh\nexec '" + self + "' \"$@\"\n",
 		".local/bin/claude": "#!/bin/sh\nexec '" + self + "' fake-claude \"$@\"\n",
 		"run/.keep":         "",
-	} {
+	}
+	for name, script := range programs {
+		files[filepath.Join(".local", "bin", name)] = "#!/bin/sh\n" + script + "\n"
+	}
+	for path, text := range files {
 		path = filepath.Join(home, path)
 		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 			return fail(err)

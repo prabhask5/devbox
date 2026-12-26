@@ -39,6 +39,8 @@ type Server struct {
 }
 
 type block struct {
+	tty                sync.Mutex // its terminal may be asked, until it is shut
+	shut               bool
 	session, id, label string
 	mu                 sync.Mutex
 	pty                *os.File
@@ -387,6 +389,11 @@ func (s *Server) run(b *block, o options) error {
 
 // front is the program in front in the terminal.
 func (b *block) front() int {
+	b.tty.Lock()
+	defer b.tty.Unlock()
+	if b.shut {
+		return 0
+	}
 	var pgrp int32
 	if _, _, e := syscall.Syscall(syscall.SYS_IOCTL, b.pty.Fd(), syscall.TIOCGPGRP, uintptr(unsafe.Pointer(&pgrp))); e != 0 {
 		return 0
@@ -419,7 +426,10 @@ func (s *Server) destroy(b *block) {
 	s.mu.Unlock()
 	_ = syscall.Kill(-b.cmd.Process.Pid, syscall.SIGHUP)
 	_ = b.cmd.Process.Kill()
+	b.tty.Lock()
+	b.shut = true
 	_ = b.pty.Close()
+	b.tty.Unlock()
 	s.event(b, "block_closed", map[string]string{"block_id": b.id})
 }
 

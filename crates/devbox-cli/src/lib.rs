@@ -352,6 +352,8 @@ enum DevRexCommand {
     Show(Passed),
     /// List, add and remove what DevRex starts at a set time
     Schedule(Passed),
+    /// Run a command where it fits: on devbox, or on a machine of GitHub's
+    Machine(Passed),
     /// A connection of DevRex's, as an agent's MCP server
     #[command(hide = true)]
     Mcp(Passed),
@@ -2569,7 +2571,7 @@ fn no_devrex(stderr: &mut dyn Write) -> ExitCode {
 }
 
 /// What devrexd's program answers, by the first word.
-const DEVREXS: [&str; 5] = ["doc", "ask", "show", "schedule", "mcp"];
+const DEVREXS: [&str; 6] = ["doc", "ask", "show", "schedule", "machine", "mcp"];
 
 /// The command of DevRex's own program that answers `args` (the program name first), its help too,
 /// where that program is: the gateway puts it in the VM. Decided before the command line is read,

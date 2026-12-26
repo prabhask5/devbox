@@ -55,8 +55,10 @@ func Main(version string, args []string) int {
 		return showCLI(args[1:])
 	case "schedule":
 		return scheduleCLI(args[1:])
+	case "machine":
+		return machineCLI(args[1:])
 	}
-	fmt.Fprintln(os.Stderr, "usage: devrexd [session | hook | relay | mcp | doc | ask | show | schedule]")
+	fmt.Fprintln(os.Stderr, "usage: devrexd [session | hook | relay | mcp | doc | ask | show | schedule | machine]")
 	return 2
 }
 
