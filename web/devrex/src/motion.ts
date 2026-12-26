@@ -236,3 +236,41 @@ export function useSize(
     };
   }, deps);
 }
+
+interface Piece {
+  op: " " | "-" | "+";
+  text: string;
+}
+
+/** What turns one text into another, word by word: what stays, what goes, what comes. */
+export function words(from: string, to: string): Piece[] {
+  const a = from.split(/(?<=\s)/);
+  const b = to.split(/(?<=\s)/);
+  const n = a.length;
+  const m = b.length;
+  const long = Array.from({ length: n + 1 }, () => new Uint16Array(m + 1));
+  const get = (i: number, j: number): number => long[i]?.[j] ?? 0;
+  for (let i = n - 1; i >= 0; i--) {
+    const row = long[i];
+    if (row === undefined) continue;
+    for (let j = m - 1; j >= 0; j--)
+      row[j] = a[i] === b[j] ? get(i + 1, j + 1) + 1 : Math.max(get(i + 1, j), get(i, j + 1));
+  }
+  const out: Piece[] = [];
+  const add = (op: Piece["op"], text: string): void => {
+    const last = out.at(-1);
+    if (last?.op === op) last.text += text;
+    else out.push({ op, text });
+  };
+  let i = 0;
+  let j = 0;
+  while (i < n || j < m) {
+    if (i < n && j < m && a[i] === b[j]) {
+      add(" ", a[i] ?? "");
+      i++;
+      j++;
+    } else if (i < n && (j >= m || get(i + 1, j) >= get(i, j + 1))) add("-", a[i++] ?? "");
+    else add("+", b[j++] ?? "");
+  }
+  return out;
+}

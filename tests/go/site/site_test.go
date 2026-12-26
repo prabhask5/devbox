@@ -27,7 +27,7 @@ var script = regexp.MustCompile(`src="(/assets/[^"]+\.js)"`)
 func TestThePageLoadsItsOwnFilesAndNothingElse(t *testing.T) {
 	index := ask("GET", "/sessions/any")
 	policy := index.Header().Get("Content-Security-Policy")
-	for _, want := range []string{"default-src 'none'", "script-src 'self'", "connect-src 'self'", "frame-ancestors 'none'"} {
+	for _, want := range []string{"default-src 'none'", "script-src 'self'", "connect-src 'self'", "frame-src 'self'", "frame-ancestors 'self'"} {
 		if !strings.Contains(policy, want) {
 			t.Errorf("the policy lacks %q: %s", want, policy)
 		}

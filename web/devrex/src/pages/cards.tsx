@@ -16,13 +16,18 @@ export function Need({ s, lead, is }: { s: Asking; lead: boolean; is: Presence }
   const open = (): void => {
     go(`/sessions/${s.id}`, "push");
   };
+  const [q] = s.ask.questions;
+  // Several questions, or several answers, are for the session's own card.
+  const quick = s.ask.questions.length === 1 && q?.many !== true ? (q?.options ?? []) : [];
   const answer = (text: string): void => {
     if (sent) return;
     send(true);
-    backend.act({ do: "answer", session: s.id, ask: s.ask.id, text }).catch((e: unknown) => {
-      send(false);
-      toast(e instanceof Error ? e.message : "devbox did not take the answer");
-    });
+    backend
+      .act({ do: "answer", session: s.id, ask: s.ask.id, answers: [[text]] })
+      .catch((e: unknown) => {
+        send(false);
+        toast(e instanceof Error ? e.message : "devbox did not take the answer");
+      });
   };
   const stopped = s.ask.stopped === true;
   return (
@@ -36,7 +41,7 @@ export function Need({ s, lead, is }: { s: Asking; lead: boolean; is: Presence }
         <Avatar kind={s.agent} />
         <button type="button" class="nt plain" onClick={open}>
           <b>{s.title}</b>
-          <small>{lead ? `${s.place} · ${AGENT[s.agent]}` : s.ask.text}</small>
+          <small>{lead ? `${s.place} · ${AGENT[s.agent]}` : q?.text}</small>
         </button>
         <div class="rt">
           <span>{short(now - s.ask.at)}</span>
@@ -45,7 +50,7 @@ export function Need({ s, lead, is }: { s: Asking; lead: boolean; is: Presence }
           </button>
         </div>
       </div>
-      <p class="q">{s.ask.text}</p>
+      <p class="q">{q?.text}</p>
       <div class="ans">
         {stopped ? (
           <button type="button" class="btn p" onClick={open}>
@@ -53,7 +58,7 @@ export function Need({ s, lead, is }: { s: Asking; lead: boolean; is: Presence }
           </button>
         ) : (
           <>
-            {s.ask.options.map((o, i) => (
+            {quick.map(({ label: o }, i) => (
               <button
                 key={o}
                 type="button"
@@ -66,7 +71,7 @@ export function Need({ s, lead, is }: { s: Asking; lead: boolean; is: Presence }
                 {o}
               </button>
             ))}
-            <button type="button" class="btn" onClick={open}>
+            <button type="button" class={`btn ${quick.length === 0 ? "p" : ""}`} onClick={open}>
               Reply
             </button>
           </>

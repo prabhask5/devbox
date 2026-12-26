@@ -28,10 +28,18 @@ export function Choice<T extends string>({
   const box = useRef<HTMLSpanElement>(null);
   const thumb = useRef<HTMLElement>(null);
   const placed = useRef(false);
+  // Many choices do not fit a phone: the row scrolls, and the one chosen comes into view.
+  const many = options.length > 5;
   const place = (): void => {
     const on = box.current?.querySelector<HTMLElement>("[aria-pressed=true]");
     const i = thumb.current;
     if (on === null || on === undefined || i === null) return;
+    const b = box.current;
+    if (many && b !== null && b.scrollWidth > b.clientWidth + 4)
+      b.scrollTo({
+        left: on.offsetLeft - b.clientWidth / 2 + on.offsetWidth / 2,
+        behavior: placed.current ? "smooth" : "instant",
+      });
     if (!placed.current) i.style.transition = "none";
     i.style.width = `${String(on.offsetWidth)}px`;
     i.style.transform = `translateX(${String(on.offsetLeft)}px)`;
@@ -44,7 +52,7 @@ export function Choice<T extends string>({
   useLayoutEffect(place, [value]);
   useSize(box, place);
   return (
-    <span class={name} ref={box}>
+    <span class={name} ref={box} data-fl={many ? "" : undefined}>
       {options.map((o) => {
         const v = typeof o === "string" ? o : o.value;
         return (
@@ -154,8 +162,11 @@ export function Head({
   about,
   right,
   back,
+  bare = false,
 }: {
   title: ComponentChildren;
+  /** Only the bar: what is under it has the title. */
+  bare?: boolean;
   about?: ComponentChildren;
   right?: ComponentChildren;
   back?: { to: string; label: string };
@@ -185,7 +196,7 @@ export function Head({
             <Back to={back.to} label={back.label} go={go} />
             {right}
           </div>
-          <h1 class="h">{title}</h1>
+          {bare ? null : <h1 class="h">{title}</h1>}
         </>
       )}
       {about !== undefined && about !== "" ? <p class="hs">{about}</p> : null}
@@ -354,6 +365,41 @@ export function ShapeHead(): JSX.Element {
   );
 }
 
+/** A small list of what can be done; it closes with a choice, Escape or a tap beside it. */
+export function Menu({
+  close,
+  children,
+  class: name = "",
+  style = {},
+}: Kids & { close: () => void; class?: string; style?: Css }): JSX.Element {
+  const box = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const away = (e: PointerEvent): void => {
+      if (e.target instanceof Node && box.current?.contains(e.target) !== true) close();
+    };
+    const key = (e: KeyboardEvent): void => {
+      if (e.key !== "Escape") return;
+      e.stopPropagation();
+      close();
+    };
+    // The press that opened it is not one beside it.
+    const id = setTimeout(() => {
+      addEventListener("pointerdown", away);
+    });
+    addEventListener("keydown", key, true);
+    return () => {
+      clearTimeout(id);
+      removeEventListener("pointerdown", away);
+      removeEventListener("keydown", key, true);
+    };
+  }, []);
+  return (
+    <div class={`menu ${name}`} ref={box} style={style}>
+      {children}
+    </div>
+  );
+}
+
 /** Something that floats over the page and closes with Escape or a tap beside it. */
 export function Overlay({
   open,
@@ -361,11 +407,13 @@ export function Overlay({
   class: name,
   children,
   label,
+  width,
 }: Kids & {
   open: boolean;
   close: () => void;
   class: string;
   label: string;
+  width?: number | undefined;
 }): JSX.Element | null {
   const [is, set] = useState(open);
   const [out, leave] = useState(false);
@@ -410,7 +458,9 @@ export function Overlay({
         if (e.target === box.current) close();
       }}
     >
-      <div class="sheet">{children}</div>
+      <div class="sheet" style={width === undefined ? {} : { width: `${String(width)}px` }}>
+        {children}
+      </div>
     </div>
   );
 }

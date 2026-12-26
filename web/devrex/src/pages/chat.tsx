@@ -1,0 +1,571 @@
+import type { JSX } from "preact";
+import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
+import { useNow, useUi } from "../context.ts";
+import { useLive } from "../store.ts";
+import { AGENT, plural, span } from "../text.ts";
+import type { Ask, Chat as ChatData, ChatItem, Question, Session, Shot, Tool } from "../types.ts";
+import { ICON, Tick } from "../ui/icons.tsx";
+import { Composer } from "./composer.tsx";
+
+/** A session's conversation, or one of its subagents'. */
+export function Chat({ s, chat }: { s: Session; chat: ChatData }): JSX.Element {
+  const [sub, open] = useState<string>();
+  const [mine, sent] = useState<{ id: string; text: string }[]>([]);
+  const known = new Set(chat.items.map((i) => i.id));
+  const pending = mine.filter((m) => !known.has(m.id));
+  const parent = chat.items
+    .flatMap((i) => (i.k === "subs" ? i.subs : []))
+    .find((x) => x.id === sub);
+  if (parent !== undefined) {
+    return (
+      <Sub
+        s={s}
+        sub={parent}
+        back={() => {
+          open(undefined);
+        }}
+      />
+    );
+  }
+  return (
+    <div class="chat">
+      <Messages items={chat.items} s={s} sub={open} more={pending} />
+      <Composer
+        s={s}
+        chat={chat}
+        dead={s.state === "stop"}
+        sent={(id, text) => {
+          sent((l) => [...l, { id, text }]);
+          return () => {
+            sent((l) => l.filter((m) => m.id !== id));
+          };
+        }}
+      />
+    </div>
+  );
+}
+
+function Sub({
+  s,
+  sub,
+  back,
+}: {
+  s: Session;
+  sub: { id: string; title: string; since: number; ended?: number };
+  back: () => void;
+}): JSX.Element {
+  const { backend } = useUi();
+  const now = useNow(1000);
+  const { value } = useLive<ChatItem[]>(backend, `sessions/${s.id}/subagents/${sub.id}`);
+  return (
+    <div class="chat in8">
+      <div class="subbar">
+        <button type="button" onClick={back}>
+          {ICON.back}
+          {s.title}
+        </button>
+        <b>{sub.title}</b>
+        <span>{span((sub.ended ?? now) - sub.since)}</span>
+      </div>
+      <Messages items={value ?? []} s={s} />
+      <div class="repb">It reports back to {AGENT[s.agent]}</div>
+    </div>
+  );
+}
+
+function Messages({
+  items,
+  s,
+  sub,
+  more = [],
+}: {
+  items: ChatItem[];
+  s: Session;
+  sub?: (id: string) => void;
+  more?: { id: string; text: string }[];
+}): JSX.Element {
+  const list = useRef<HTMLDivElement>(null);
+  const low = useRef(true);
+  // Stays at the end while the user is there, and leaves the page alone when they read further up.
+  useLayoutEffect(() => {
+    const e = list.current;
+    if (e !== null && low.current) e.scrollTop = e.scrollHeight;
+  });
+  useEffect(() => {
+    low.current = true;
+  }, [more.length]);
+  return (
+    <div
+      class="msgs"
+      ref={list}
+      onScroll={(e) => {
+        const t = e.currentTarget;
+        low.current = t.scrollHeight - t.scrollTop - t.clientHeight < 60;
+      }}
+    >
+      <span class="push" />
+      {items.map((i) => (
+        <Item key={i.id} item={i} s={s} sub={sub} />
+      ))}
+      {more.map((m) => (
+        <div class="msg" key={m.id}>
+          {m.text}
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function Item({
+  item,
+  s,
+  sub,
+}: {
+  item: ChatItem;
+  s: Session;
+  sub: ((id: string) => void) | undefined;
+}): JSX.Element {
+  const { go, phone } = useUi();
+  switch (item.k) {
+    case "you":
+      return (
+        <div class="msg">
+          {(item.images ?? []).length === 0 ? null : (
+            <span class="atts">
+              {(item.images ?? []).map((src) => (
+                <span key={src}>
+                  <img src={src} alt="" />
+                </span>
+              ))}
+            </span>
+          )}
+          {item.text}
+        </div>
+      );
+    case "comments":
+      return (
+        <div class={`msg mc ${item.fresh === true ? "in" : ""}`}>
+          <b>
+            {ICON.comment}
+            {item.texts.length} {plural(item.texts.length, "comment")} on {item.doc}
+          </b>
+          {item.texts.map((t) => (
+            <span key={t}>{t}</span>
+          ))}
+        </div>
+      );
+    case "from":
+      return (
+        <div class="msg mc wide8">
+          <b>
+            {ICON.pull}
+            {item.title}
+          </b>
+          {item.lines.map((t) => (
+            <span key={t}>{t}</span>
+          ))}
+          {item.command === undefined ? null : <code>{item.command}</code>}
+        </div>
+      );
+    case "say":
+      return (
+        <Say text={item.text} streaming={item.streaming === true} quiet={item.quiet === true} />
+      );
+    case "tools":
+      return (
+        <div class="tools">
+          {item.tools.map((t) => (
+            <ToolRow key={t.id} t={t} />
+          ))}
+        </div>
+      );
+    case "ask":
+      return <Asked ask={item.ask} s={s} />;
+    case "subs":
+      return <Subs subs={item.subs} open={sub} />;
+    case "shots":
+      return (
+        <>
+          <Strip
+            shots={item.first}
+            open={() => {
+              go(`/sessions/${s.id}/screens`, phone ? "push" : "swap");
+            }}
+          />
+          <button
+            type="button"
+            class="nowr plain"
+            style={{ alignSelf: "flex-start" }}
+            onClick={() => {
+              go(`/sessions/${s.id}/screens`, phone ? "push" : "swap");
+            }}
+          >
+            {ICON.image}
+            {item.count} {plural(item.count, "screen")}
+            {item.changed === 0 ? "" : `, ${String(item.changed)} changed since last time`}
+          </button>
+        </>
+      );
+    case "note":
+      return (
+        <div class="nowr">
+          {item.icon === "stop" ? ICON.stop : ICON.clock}
+          {item.text}
+        </div>
+      );
+    case "dead":
+      return <Dead item={item} s={s} />;
+  }
+}
+
+export const Strip = ({ shots, open }: { shots: Shot[]; open: () => void }): JSX.Element => (
+  <button type="button" class="strip plain" onClick={open} aria-label="See the screens">
+    {shots.map((x) => (
+      <span key={x.id} class="pic">
+        <img src={x.src} alt={x.name} loading="lazy" />
+      </span>
+    ))}
+  </button>
+);
+
+function Dead({ item, s }: { item: ChatItem & { k: "dead" }; s: Session }): JSX.Element {
+  const { backend, toast } = useUi();
+  const [busy, set] = useState(false);
+  const [last, show] = useState(false);
+  const old = useRef(performance.now());
+  const at = new Date(item.at).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
+  return (
+    <div class={`ask dead ${performance.now() - old.current < 50 ? "new" : ""}`}>
+      <b>{AGENT[item.agent]} stopped unexpectedly</b>
+      <p>
+        Its program ended at {at}
+        {item.text === "" ? " with no error" : ""}. Everything it wrote is still here, and it can go
+        on from its last message.
+      </p>
+      {last ? <pre class="cde">{item.text === "" ? "It printed nothing." : item.text}</pre> : null}
+      <div class="chips">
+        <button
+          type="button"
+          class="btn p"
+          disabled={busy}
+          onClick={() => {
+            set(true);
+            backend.act({ do: "resume", session: s.id }).catch(() => {
+              set(false);
+              toast("It could not be resumed");
+            });
+          }}
+        >
+          Resume
+        </button>
+        <button
+          type="button"
+          class="btn"
+          aria-expanded={last}
+          onClick={() => {
+            show(!last);
+          }}
+        >
+          Its last output
+        </button>
+      </div>
+    </div>
+  );
+}
+
+function Subs({
+  subs,
+  open,
+}: {
+  subs: (ChatItem & { k: "subs" })["subs"];
+  open: ((id: string) => void) | undefined;
+}): JSX.Element {
+  const now = useNow(1000);
+  const done = subs.filter((x) => x.ended !== undefined).length;
+  return (
+    <div class="subs">
+      <div class="sh">
+        {subs.length} {plural(subs.length, "subagent")}
+        <span>{done} done</span>
+      </div>
+      {subs.map((x) => (
+        <button
+          type="button"
+          class="sub"
+          key={x.id}
+          onClick={() => {
+            open?.(x.id);
+          }}
+        >
+          {x.ended === undefined ? <span class="spin" /> : <Tick />}
+          <span>
+            <b>{x.title}</b>
+            <small>{x.now}</small>
+          </span>
+          <em>{took((x.ended ?? now) - x.since)}</em>
+          {ICON.forward}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+/** Questions of an agent, one card after another; the answers go together. */
+function Asked({ ask, s }: { ask: Ask; s: Session }): JSX.Element {
+  const { backend, toast } = useUi();
+  const [at, step] = useState(0);
+  const [answers, set] = useState<string[][]>(() => ask.questions.map(() => []));
+  const [own, write] = useState("");
+  const [sent, send] = useState(false);
+  const old = useRef(performance.now());
+  const q: Question | undefined = ask.questions[at];
+  if (q === undefined) return <></>;
+  const chosen = answers[at] ?? [];
+  const next = (mine: string[]): void => {
+    const all = answers.map((a, i) => (i === at ? mine : a));
+    set(all);
+    write("");
+    if (at + 1 < ask.questions.length) {
+      step(at + 1);
+      return;
+    }
+    send(true);
+    backend.act({ do: "answer", session: s.id, ask: ask.id, answers: all }).catch(() => {
+      send(false);
+      toast("devbox did not take the answer");
+    });
+  };
+  const fresh = performance.now() - old.current < 50 ? "new" : "";
+  const plain =
+    ask.questions.length === 1 && q.many !== true && q.options.every((o) => o.note === undefined);
+  if (plain) {
+    return (
+      <div class={`ask ${fresh}`}>
+        <b>{q.text}</b>
+        <div class="chips">
+          {q.options.map((o, i) => (
+            <button
+              key={o.label}
+              type="button"
+              disabled={sent}
+              class={`btn ${i === 0 ? "p" : ""}`}
+              onClick={() => {
+                next([o.label]);
+              }}
+            >
+              {o.label}
+            </button>
+          ))}
+        </div>
+      </div>
+    );
+  }
+  return (
+    <div class={`ask ${fresh}`} key={at}>
+      <b>{q.text}</b>
+      <div class="opts" role={q.many === true ? "group" : "radiogroup"}>
+        {q.options.map((o) => {
+          const on = chosen.includes(o.label);
+          return (
+            <button
+              type="button"
+              key={o.label}
+              role={q.many === true ? "checkbox" : "radio"}
+              aria-checked={on}
+              class={`opt ${on ? "on" : ""} ${q.many === true ? "" : "o1"}`}
+              onClick={() => {
+                set((l) =>
+                  l.map((a, i) =>
+                    i !== at
+                      ? a
+                      : q.many === true
+                        ? on
+                          ? a.filter((x) => x !== o.label)
+                          : [...a, o.label]
+                        : [o.label],
+                  ),
+                );
+              }}
+            >
+              <i>{on ? ICON.tick : null}</i>
+              <span>
+                {o.label}
+                {o.note === undefined ? null : <small>{o.note}</small>}
+              </span>
+            </button>
+          );
+        })}
+      </div>
+      <input
+        class="own"
+        value={own}
+        placeholder="Something else…"
+        aria-label="Something else"
+        onInput={(e) => {
+          write(e.currentTarget.value);
+        }}
+      />
+      <div class="ft">
+        <span>
+          {ask.questions.length === 1 ? "" : `${String(at + 1)} of ${String(ask.questions.length)}`}
+        </span>
+        <button
+          type="button"
+          class="btn p"
+          disabled={sent || (chosen.length === 0 && own.trim() === "")}
+          onClick={() => {
+            next(own.trim() === "" ? chosen : [...(q.many === true ? chosen : []), own.trim()]);
+          }}
+        >
+          {at + 1 < ask.questions.length ? "Next" : "Send"}
+        </button>
+      </div>
+    </div>
+  );
+}
+
+/** What the agent says. Words that come while it is on screen fade in one after another. */
+function Say({
+  text,
+  streaming,
+  quiet,
+}: {
+  text: string;
+  streaming: boolean;
+  quiet: boolean;
+}): JSX.Element {
+  const [live] = useState(streaming);
+  const had = useRef(0);
+  const words = live ? text.split(/(?<=\s)/) : [];
+  const from = had.current;
+  useEffect(() => {
+    had.current = words.length;
+  });
+  if (!live) return <div class={`say ${quiet ? "faint" : ""}`}>{rich(text)}</div>;
+  return (
+    <div class="say">
+      {words.map((w, i) => (
+        <span
+          class="w"
+          key={i}
+          style={i >= from ? { animationDelay: `${String(Math.min(i - from, 40) * 70)}ms` } : {}}
+        >
+          {w}
+        </span>
+      ))}
+      {streaming ? <span class="caret" /> : null}
+    </div>
+  );
+}
+
+/** Code and bold in an agent's words; everything else as it is. */
+function rich(text: string): (JSX.Element | string)[] {
+  return text.split(/(`[^`\n]+`|\*\*[^*\n]+\*\*)/).map((p, i) => {
+    if (p.startsWith("`") && p.endsWith("`") && p.length > 2)
+      return <code key={i}>{p.slice(1, -1)}</code>;
+    if (p.startsWith("**") && p.length > 4) return <strong key={i}>{p.slice(2, -2)}</strong>;
+    return p;
+  });
+}
+
+const took = (ms: number): string => {
+  if (ms < 10_000) return `${(ms / 1000).toFixed(1).replace(/\.0$/, "")} s`;
+  const s = Math.round(ms / 1000);
+  if (s < 60) return `${String(s)} s`;
+  return `${String(Math.floor(s / 60))} min${s % 60 === 0 ? "" : ` ${String(s % 60)} s`}`;
+};
+
+export const DiffLines = ({ lines }: { lines: [op: string, text: string][] }): JSX.Element => (
+  <div class="diff">
+    {lines.map(([op, line], i) => (
+      <span key={i} class={op === "+" ? "p" : op === "-" ? "m" : ""}>
+        {op === "@" ? line : `${op} ${line}`}
+      </span>
+    ))}
+  </div>
+);
+
+function ToolRow({ t }: { t: Tool }): JSX.Element {
+  const { go } = useUi();
+  const [open, set] = useState(t.diff !== undefined && t.ms !== undefined);
+  const was = useRef(t.ms);
+  // A diff opens by itself when its tool ends.
+  useEffect(() => {
+    if (was.current === undefined && t.ms !== undefined && t.diff !== undefined) set(true);
+    was.current = t.ms;
+  }, [t.ms]);
+  const running =
+    t.ms === undefined && t.failed !== true && t.stopped !== true && t.said === undefined;
+  const time = t.ms === undefined ? "" : took(t.ms);
+  const head = (
+    <>
+      {running ? (
+        <span class="spin" />
+      ) : t.stopped === true ? (
+        <span class="stopd">{ICON.stop}</span>
+      ) : t.failed === true ? (
+        <span class="ck bad">{ICON.cross}</span>
+      ) : (
+        <Tick />
+      )}
+      <b>{t.name}</b>
+      <span>
+        {t.where === undefined ? null : (
+          <span class="where">
+            {t.where === "github" ? ICON.cloud : ICON.mac}
+            {t.where === "github" ? "GitHub" : "Your Mac"}
+          </span>
+        )}
+        {t.doc === undefined ? t.arg : <span class="dl">{t.arg}</span>}
+      </span>
+      <em>
+        {t.stopped === true
+          ? "stopped"
+          : t.failed === true
+            ? `failed${time === "" ? "" : `, ${time}`}`
+            : (t.said ?? time)}
+      </em>
+    </>
+  );
+  const doc = t.doc;
+  if (doc !== undefined) {
+    return (
+      <div class="tool">
+        <button
+          type="button"
+          class="th"
+          onClick={() => {
+            go(`/artifacts/${doc}`, "push");
+          }}
+        >
+          {head}
+        </button>
+      </div>
+    );
+  }
+  if (t.diff === undefined)
+    return (
+      <div class="tool">
+        <div class="th">{head}</div>
+      </div>
+    );
+  return (
+    <div class={`tool ${open ? "open" : ""}`}>
+      <button
+        type="button"
+        class="th"
+        aria-expanded={open}
+        onClick={() => {
+          set(!open);
+        }}
+      >
+        {head}
+      </button>
+      <div class="tb">
+        <div>
+          <DiffLines lines={t.diff} />
+        </div>
+      </div>
+    </div>
+  );
+}

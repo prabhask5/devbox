@@ -1,5 +1,7 @@
 import { expect, test } from "@playwright/test";
 import type { Page } from "@playwright/test";
+import { CATALOG } from "../../web/devrex/src/demo/catalog.ts";
+import type { Entry } from "../../web/devrex/src/demo/catalog.ts";
 import { DEV } from "./stack.ts";
 
 // The demo is the app with invented work, so what holds here holds for the app: every screen,
@@ -17,10 +19,11 @@ function quiet(page: Page): string[] {
 
 const phone = (page: Page): boolean => (page.viewportSize()?.width ?? 0) < 760;
 
-test("the demo opens for anyone, and Show… lists what DevRex can look like", async ({ page }) => {
+test("the demo opens for anyone, and Show… lists what DevRex can look like", async ({
+  page,
+}) => {
   const said = quiet(page);
   await page.goto(`${DEV}/demo`);
-  await expect(page.getByRole("heading", { level: 1 })).toHaveText(/3 things need you/);
   await page.getByRole("button", { name: "Show…" }).click();
   await expect(
     page.getByRole("navigation", { name: "Everything DevRex can look like" }),
@@ -28,7 +31,38 @@ test("the demo opens for anyone, and Show… lists what DevRex can look like", a
   expect(said).toEqual([]);
 });
 
-test("while the demo is on, every other page is its twin; Exit ends it", async ({ page }) => {
+test("on a computer the demo shows the phone too, in a window of its own", async ({
+  page,
+}) => {
+  test.skip(phone(page), "a phone has one layout");
+  const said = quiet(page);
+  await page.goto(`${DEV}/demo`);
+  await page.getByRole("button", { name: "Phone", exact: true }).click();
+  const inside = page.frameLocator("iframe");
+  await expect(inside.locator(".tabs .tab")).toHaveCount(5);
+  await page.getByRole("button", { name: "Website", exact: true }).click();
+  await expect(page.locator("iframe")).toHaveCount(0);
+  expect(said).toEqual([]);
+});
+
+test("Play all goes from one moment to the next by itself", async ({
+  page,
+}) => {
+  await page.goto(`${DEV}/demo`);
+  const name = page.locator(".demobar .dn8");
+  await page.getByRole("button", { name: "Play all" }).click();
+  await page.evaluate(() => {
+    (window as unknown as Player).devrexDemo.slow(8);
+  });
+  const first = await name.textContent();
+  await expect(name).not.toHaveText(first ?? "", { timeout: 20_000 });
+  await page.getByRole("button", { name: "Stop", exact: true }).click();
+  await expect(page.getByRole("button", { name: "Play all" })).toBeVisible();
+});
+
+test("while the demo is on, every other page is its twin; Exit ends it", async ({
+  page,
+}) => {
   await page.goto(`${DEV}/demo`);
   await page.goto(`${DEV}/sessions`);
   await expect(page).toHaveURL(`${DEV}/demo/sessions`);
@@ -37,41 +71,54 @@ test("while the demo is on, every other page is its twin; Exit ends it", async (
   await expect(page.locator(".demobar")).toHaveCount(0);
 });
 
+/** What the demo gives the tests: any moment, at any speed. */
+interface Player {
+  devrexDemo: { play: (id: string) => void; slow: (rate: number) => void };
+}
+
 test("every moment plays to its end", async ({ page }) => {
-  test.setTimeout(420_000);
+  test.setTimeout(900_000);
   const said = quiet(page);
-  await page.goto(`${DEV}/demo`);
-  await page.getByRole("button", { name: "Show…" }).click();
-  const names = await page.locator(".demolist section button").evaluateAll(
-    (all, small) =>
-      all
-        .map((b) => ({
-          title: b.querySelector("b")?.textContent ?? "",
-          on: b.querySelector("em")?.textContent ?? "",
-        }))
-        .filter((m) => !m.on.endsWith(small ? "website" : "phone")),
-    phone(page),
-  );
-  expect(names.length).toBeGreaterThan(25);
-  await page.getByRole("button", { name: "Show…" }).click();
-  for (const { title } of names) {
-    await page.getByRole("button", { name: "The next one" }).click();
-    await expect(page.locator(".demobar .dn8")).toContainText(title);
-    await page.waitForFunction(() => document.documentElement.dataset.demo === "over", undefined, {
-      timeout: 20_000,
-    });
-    expect(said, title).toEqual([]);
+  await page.goto(`${DEV}/demo?frame`);
+  const ids = CATALOG.filter(
+    (m: Entry) => m.only === undefined || (m.only === "phone") === phone(page),
+  ).map((m) => m.id);
+  expect(ids.length).toBeGreaterThan(80);
+  await page.waitForFunction(() => "devrexDemo" in window);
+  for (const id of ids) {
+    await page.evaluate((m) => {
+      const { devrexDemo } = window as unknown as Player;
+      devrexDemo.slow(4);
+      devrexDemo.play(m);
+    }, id);
+    await page.waitForFunction(
+      () => document.documentElement.dataset.demo === "over",
+      undefined,
+      {
+        timeout: 30_000,
+      },
+    );
+    // A press on what is not there, an error, a file that is missing: the console has each.
+    expect(said, id).toEqual([]);
     expect(
-      await page.evaluate(() => document.documentElement.scrollWidth - innerWidth),
-      `${title} is wider than the screen`,
+      await page.evaluate(
+        () => document.documentElement.scrollWidth - innerWidth,
+      ),
+      `${id} is wider than the screen`,
     ).toBeLessThanOrEqual(0);
   }
 });
 
-test("a question is answered in place, and the next one takes its room", async ({ page }) => {
+test("a question is answered in place, and the next one takes its room", async ({
+  page,
+}) => {
   await page.goto(`${DEV}/demo`);
+  const title = page.getByRole("heading", { level: 1 });
+  const n = Number.parseInt((await title.textContent()) ?? "", 10);
   await page.getByRole("button", { name: "30 days" }).click();
-  await expect(page.getByRole("heading", { level: 1 })).toHaveText(/2 things need you/);
+  await expect(title).toHaveText(
+    new RegExp(`${String(n - 1)} things need you`),
+  );
   await expect(page.locator(".need.lead .q")).toHaveText(/real btrfs pool/);
 });
 

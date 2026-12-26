@@ -1,5 +1,19 @@
 import { useEffect, useState } from "preact/hooks";
-import type { Chat, Docs, Ended, LineState, Load, Power, Session, Settings } from "./types.ts";
+import type { Backend, Problem } from "./backend.ts";
+import type {
+  Chat,
+  Docs,
+  Ended,
+  Gate,
+  LineState,
+  Load,
+  Power,
+  PowerNote,
+  Schedule,
+  Session,
+  Settings,
+  Waits,
+} from "./types.ts";
 
 /** Everything the app knows. A part that was never read is absent, and its page shows its shape. */
 export interface State {
@@ -7,11 +21,18 @@ export interface State {
   /** When the parts below were true, while the line is down. */
   seen: number;
   power: Power;
+  /** What stands before the app; absent when somebody is in it. */
+  gate?: Gate;
   sessions?: Session[];
   load?: Load;
   docs?: Docs;
   history?: Ended[];
   settings?: Settings;
+  schedules?: Schedule[];
+  /** What waits on GitHub. */
+  waits?: Waits[];
+  /** What devbox did in the last days, newest first. */
+  log?: PowerNote[];
   chats: Record<string, Chat>;
 }
 
@@ -59,4 +80,40 @@ export function useStore<T>(store: Store, pick: (s: State) => T): T {
     return store.on(look);
   }, [store]);
   return value;
+}
+
+/** What a page reads by its path: absent until it came, and kept while it is read again. */
+export interface Live<T> {
+  value: T | undefined;
+  bad: Problem | undefined;
+  /** The value is of the path before. */
+  old: boolean;
+  again: () => void;
+}
+
+export function useLive<T>(backend: Backend, path: string | undefined, keep = false): Live<T> {
+  const [at, set] = useState<{ path?: string; value?: T; bad?: Problem }>({});
+  const [turn, again] = useState(0);
+  useEffect(() => {
+    if (path === undefined) return;
+    return backend.live<T>(
+      path,
+      (value) => {
+        set({ path, value });
+      },
+      (bad) => {
+        set((had) => ({ ...(had.value === undefined ? {} : { value: had.value }), path, bad }));
+      },
+    );
+  }, [backend, path, turn]);
+  const same = at.path === path;
+  return {
+    value: same || keep ? at.value : undefined,
+    bad: same ? at.bad : undefined,
+    old: !same,
+    again: () => {
+      set((had) => (had.value === undefined ? {} : { value: had.value }));
+      again((n) => n + 1);
+    },
+  };
 }

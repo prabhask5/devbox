@@ -6,7 +6,6 @@ import type { JSX } from "preact";
 import { useEffect, useRef, useState } from "preact/hooks";
 import type { TerminalLine } from "../backend.ts";
 import { usePart, useUi } from "../context.ts";
-import { ICON } from "../ui/icons.tsx";
 
 const THEME = {
   background: "#090c1a",
@@ -31,6 +30,12 @@ const THEME = {
   brightCyan: "#c6e8f7",
   brightWhite: "#f1f2fb",
 };
+const MARKS = {
+  matchBackground: "#2b3460",
+  matchOverviewRuler: "#f3d596",
+  activeMatchBackground: "#7a6a35",
+  activeMatchColorOverviewRuler: "#f3d596",
+};
 const KEYS: Record<string, string> = {
   esc: "\u001b",
   tab: "\t",
@@ -44,11 +49,17 @@ const KEYS: Record<string, string> = {
 export function Terminal({
   session,
   on,
-  search = false,
+  as = "",
+  find: finding = false,
+  found,
 }: {
   session: string;
   on: boolean;
-  search?: boolean;
+  /** How it moves now, beside the chat and the doc. */
+  as?: string;
+  /** The search over what scrolled by is open. */
+  find?: boolean;
+  found?: () => void;
 }): JSX.Element {
   const { backend, phone } = useUi();
   const keys = usePart((s) => s.settings?.keys) ?? ["esc", "tab", "ctrl", "↑", "↓", "|", "~", "/"];
@@ -59,7 +70,7 @@ export function Terminal({
   const [seen, see] = useState(on);
   const [up, live] = useState(true);
   const [ctrl, hold] = useState(false);
-  const [find, look] = useState<string>();
+  const [find, look] = useState("");
   const held = useRef(false);
   held.current = ctrl;
   useEffect(() => {
@@ -73,8 +84,9 @@ export function Terminal({
       theme: THEME,
       fontFamily: '"JetBrains Mono Variable","JetBrains Mono",ui-monospace,monospace',
       fontSize: phone ? 12 : 13,
-      lineHeight: 1.35,
+      lineHeight: 1.45,
       cursorBlink: true,
+      cursorInactiveStyle: "block",
       scrollback: 10_000,
       allowProposedApi: true,
       macOptionIsMeta: true,
@@ -145,46 +157,38 @@ export function Terminal({
   }, [on, seen]);
 
   return (
-    <div class={`term ${up ? "" : "waits"}`} aria-label="Terminal">
+    <div class={`term ${up ? "" : "waits"} ${as}`} aria-label="Terminal">
       <div class="xt" ref={host} />
-      {search && !phone ? (
+      {finding ? (
         <div class="tfind">
-          {find === undefined ? (
-            <button
-              type="button"
-              class="btn"
-              onClick={() => {
+          <input
+            ref={(e) => {
+              if (find === "") e?.focus();
+            }}
+            type="search"
+            value={find}
+            placeholder="Search scrollback"
+            aria-label="Search scrollback"
+            onInput={(e) => {
+              look(e.currentTarget.value);
+              finder.current?.findPrevious(e.currentTarget.value, {
+                incremental: true,
+                decorations: MARKS,
+              });
+            }}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") {
+                if (e.shiftKey) finder.current?.findNext(find, { decorations: MARKS });
+                else finder.current?.findPrevious(find, { decorations: MARKS });
+              }
+              if (e.key === "Escape") {
                 look("");
-              }}
-            >
-              {ICON.search}Search scrollback
-            </button>
-          ) : (
-            <input
-              ref={(e) => {
-                if (find === "") e?.focus();
-              }}
-              type="search"
-              value={find}
-              placeholder="Search scrollback"
-              aria-label="Search scrollback"
-              onInput={(e) => {
-                look(e.currentTarget.value);
-                finder.current?.findPrevious(e.currentTarget.value, { incremental: true });
-              }}
-              onKeyDown={(e) => {
-                if (e.key === "Enter") {
-                  if (e.shiftKey) finder.current?.findNext(find);
-                  else finder.current?.findPrevious(find);
-                }
-                if (e.key === "Escape") {
-                  look(undefined);
-                  finder.current?.clearDecorations();
-                  term.current?.focus();
-                }
-              }}
-            />
-          )}
+                finder.current?.clearDecorations();
+                found?.();
+                term.current?.focus();
+              }
+            }}
+          />
         </div>
       ) : null}
       {phone ? (

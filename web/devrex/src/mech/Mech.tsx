@@ -15,15 +15,20 @@ let made = 0;
 export function Mech({
   clip,
   progress,
+  held = false,
   class: name = "",
 }: {
   clip: ClipName;
   progress?: number;
+  /** Stands where it is until this is taken away. */
+  held?: boolean;
   class?: string;
 }): JSX.Element {
   const host = useRef<HTMLDivElement>(null);
   const now = useRef<{ clip: ClipName; t: number; hold?: number }>({ clip, t: 0 });
   const rig = useRef<Rig>(undefined);
+  const stands = useRef(held);
+  stands.current = held;
 
   useLayoutEffect(() => {
     if (host.current === null) return;
@@ -63,7 +68,7 @@ export function Mech({
     draw();
     return frames((ms) => {
       const s = now.current;
-      if (s.hold === undefined && !reduced()) {
+      if (s.hold === undefined && !stands.current && !reduced()) {
         s.t += Math.min(0.1, ms / 1000);
         const c = CLIPS[s.clip];
         if (s.t >= c.d) {

@@ -48,7 +48,7 @@ export const ListShape = (): JSX.Element => (
 
 /** Ended sessions by day, with the search over their prompts and transcripts. */
 export function Ended(): JSX.Element {
-  const { backend, toast } = useUi();
+  const { backend, toast, go } = useUi();
   const list = usePart((s) => s.history) ?? [];
   const now = useNow(60_000);
   const [words, type] = useState("");
@@ -63,7 +63,7 @@ export function Ended(): JSX.Element {
       return;
     }
     let on = true;
-    backend.searchHistory(words.trim()).then(
+    backend.read<string[]>(`history?q=${encodeURIComponent(words.trim())}`).then(
       (ids) => {
         if (on) find(ids);
       },
@@ -103,22 +103,27 @@ export function Ended(): JSX.Element {
               <article class="hc it" data-key={h.id}>
                 <Avatar kind={h.agent} />
                 <b>{h.title}</b>
-                <button
-                  type="button"
-                  class="btn"
-                  onClick={() => {
-                    backend.act({ do: "resume", ended: h.id }).then(
-                      () => {
-                        toast(`${h.title} goes on`, { tick: true });
-                      },
-                      () => {
-                        toast("It could not be resumed");
-                      },
-                    );
-                  }}
-                >
-                  Resume
-                </button>
+                {h.gone === true ? (
+                  <em class="gone9">Transcript gone</em>
+                ) : (
+                  <button
+                    type="button"
+                    class="btn"
+                    onClick={() => {
+                      backend.act({ do: "resume", session: h.id }).then(
+                        () => {
+                          toast(`${h.title} goes on`, { tick: true });
+                          go(`/sessions/${h.id}`, "push");
+                        },
+                        () => {
+                          toast("It could not be resumed");
+                        },
+                      );
+                    }}
+                  >
+                    Resume
+                  </button>
+                )}
                 <span />
                 <div>
                   <p>{h.summary}</p>
