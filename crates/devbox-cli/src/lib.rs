@@ -1979,6 +1979,7 @@ fn up_options(system: &dyn System, args: &UpArgs) -> UpOptions {
         domain: args.domain.clone(),
         dev_host: args.dev_host.clone(),
         home: None,
+        routes_follow: false,
         code_host: args.code_host.clone(),
         ssh_host: args.ssh_host.clone(),
         instance: args.instance.clone(),

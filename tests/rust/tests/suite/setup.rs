@@ -516,7 +516,7 @@ fn a_fresh_host_is_set_up_and_a_second_run_changes_nothing() {
     args.push("--yes");
     let (code, out, err) = devbox(&system, &args);
     assert_eq!((code, err.as_str()), (ExitCode::SUCCESS, ""), "{out}");
-    assert!(out.contains("\nDone.\n\nYour devbox\n\n  DevRex   https://dev.example.com\n  Editor   https://code.example.com\n  SSH      devbox.example.com\n  Repositories    not cloned or synced: there is no GitHub token. `devbox up` on a terminal asks for one\n\n  A computer   in DevRex, Settings, Computers: one block to paste, and `ssh devbox` works there\n"), "{out}");
+    assert!(out.contains("\nDone.\n\nYour devbox\n\n  DevRex   https://dev.example.com\n  Editor   https://code.example.com\n  SSH      devbox.example.com\n  Repositories    not cloned or synced: there is no GitHub token. `devbox up` on a terminal asks for one\n\n  A computer   in DevRex, Settings, Your Mac: one block to paste, and `ssh devbox` works there\n"), "{out}");
 
     // The instance, exactly as asked of Incus.
     let created = system.incus(|incus| incus.instances["devbox"].created_from.clone());

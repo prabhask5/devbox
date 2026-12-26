@@ -96,6 +96,19 @@ pub fn installed(system: &dyn System, paths: &Paths) -> Option<String> {
     tag_ok(&tag).then_some(tag)
 }
 
+/// The major of a version or a tag: 1 of `v1.23.0`.
+fn major(version: &str) -> Option<u64> {
+    version.trim_start_matches('v').split('.').next()?.parse().ok()
+}
+
+/// The release in use, when it is of an earlier major than this library: an embedder that carries a
+/// newer devbox than the server runs has [`update`] install the release first, which goes back when
+/// that fails, and only then runs its own `up`.
+#[must_use]
+pub fn behind(system: &dyn System, paths: &Paths) -> Option<String> {
+    installed(system, paths).filter(|tag| major(tag) < major(crate::CORE_VERSION))
+}
+
 /// What a release's directory may be called.
 fn tag_ok(tag: &str) -> bool {
     tag.starts_with('v')

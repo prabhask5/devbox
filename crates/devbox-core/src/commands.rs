@@ -1187,58 +1187,87 @@ pub fn update(
     (yes, json): (bool, bool),
     out: &mut dyn Write,
 ) -> Result<Done, Failed> {
-    typed(front, out, |out| update_here(front, options, (yes, json), out))
+    update_with(front, options, (yes, json), &mut NoExtras, out)
+}
+
+/// An embedder's own work around `update`: what a new release needs of it before that release sets
+/// itself up. Every method has a default that does nothing ([`NoExtras`]).
+pub trait UpdateExtras {
+    /// What it does before the update, as a clause for the question that asks for it and for a dry run
+    /// ("your program routes dev.example.com"); `None`: nothing.
+    fn before_said(&mut self, planned: &setup::update::UpdateReport) -> Option<String> {
+        let _ = planned;
+        None
+    }
+
+    /// Does it, once the update is agreed to.
+    ///
+    /// # Errors
+    ///
+    /// Why it failed: the update is not made then.
+    fn before(
+        &mut self,
+        planned: &setup::update::UpdateReport,
+        out: &mut dyn Write,
+    ) -> Result<(), String> {
+        let _ = (planned, out);
+        Ok(())
+    }
+
+    /// After the new release is in use, and before the first passkey is waited for.
+    fn after(&mut self, updated: &setup::update::UpdateReport, out: &mut dyn Write) {
+        let _ = (updated, out);
+    }
+}
+
+impl UpdateExtras for NoExtras {}
+
+/// [`update`], with an embedder's own work before it.
+///
+/// # Errors
+///
+/// Why it stopped, as it is printed.
+pub fn update_with(
+    front: &Front<'_>,
+    options: &UpdateOptions,
+    (yes, json): (bool, bool),
+    extras: &mut dyn UpdateExtras,
+    out: &mut dyn Write,
+) -> Result<Done, Failed> {
+    typed(front, out, |out| update_here(front, options, (yes, json), extras, out))
 }
 
 fn update_here(
     front: &Front<'_>,
     options: &UpdateOptions,
     (yes, json): (bool, bool),
+    extras: &mut dyn UpdateExtras,
     out: &mut dyn Write,
 ) -> Result<Done, Failed> {
     let system = front.system;
-    if !yes && !options.dry_run {
+    // Looked at first where somebody is asked, or an embedder may have work to do before it.
+    if !options.dry_run && (!yes || front.program != "devbox") {
         let plan = UpdateOptions { dry_run: true, ..options.clone() };
         let checking = ui::current()
             .task("Checking for a new release")
             .explain("Asking GitHub for devbox's releases");
         let checked = setup::update::update(system, &plan);
         drop(checking);
-        let report = checked.map_err(|error| Failed::of("update", error))?;
-        if report.outcome == UpdateOutcome::UpToDate {
-            let _ = write!(out, "{}", shown(&report, json));
-            return Ok(Done::NOTHING);
-        }
-        let _ = write!(
-            out,
-            "{}",
-            human(&report)
-                .replace("Nothing was changed: run it without --dry-run to update.\n", "")
-        );
-        let from = report.from.clone().unwrap_or_default();
-        let back = format!("`{} update --release {from}` goes back", front.program);
-        let yes_said = format!(
-            "{} is installed and set up; if that fails, the one before comes back",
-            report.to
-        );
-        let now_said = if from.is_empty() {
-            "no release of devbox is installed".to_owned()
-        } else {
-            format!("{from} is installed")
-        };
-        let mut update = talk::Question::yes_no(
-            format!("devbox {}", report.to),
-            "Update devbox?",
-            "nothing changes.",
-        )
-        .now(now_said + ".")
-        .yes(yes_said + ".");
-        if !from.is_empty() {
-            update = update.undo(format!("{back}."));
-        }
-        if talk::ask_yes_no(front.terminal, &update, false) != Some(true) {
-            let _ = writeln!(out, "Nothing was changed.");
-            return Ok(Done::NOTHING);
+        match checked {
+            Ok(report) if report.outcome == UpdateOutcome::Planned => {
+                if !yes && !agreed_to(front, &report, extras, out) {
+                    let _ = writeln!(out, "Nothing was changed.");
+                    return Ok(Done::NOTHING);
+                }
+                extras.before(&report, out).map_err(|why| Failed::of("update", why))?;
+            }
+            Ok(report) if !yes => {
+                let _ = write!(out, "{}", shown(&report, json));
+                return Ok(Done::NOTHING);
+            }
+            // With --yes the update itself says it, to the monitor too.
+            Err(error) if !yes => return Err(Failed::of("update", error)),
+            _ => {}
         }
     }
     let task = ui::current()
@@ -1265,8 +1294,62 @@ fn update_here(
         );
     }
     let _ = write!(out, "{}", shown(&report, json));
+    if options.dry_run
+        && !json
+        && report.outcome == UpdateOutcome::Planned
+        && let Some(does) = extras.before_said(&report)
+    {
+        let _ = writeln!(out, "Before that, {does}.");
+    }
+    let paths = &options.paths;
+    if report.outcome == UpdateOutcome::Updated {
+        extras.after(&report, out);
+    }
+    if report.outcome == UpdateOutcome::Updated
+        && !json
+        && passkey::devrex(system, paths).is_some()
+        && passkey::made(system, paths) == Some(false)
+    {
+        first_passkey(front, yes, out)?;
+    }
     let changed = matches!(report.outcome, UpdateOutcome::Updated | UpdateOutcome::RolledBack);
     Ok(Done { code: if report.ok() { 0 } else { EXIT_UNHEALTHY }, changed })
+}
+
+/// Shows what the update does and asks for it.
+fn agreed_to(
+    front: &Front<'_>,
+    report: &setup::update::UpdateReport,
+    extras: &mut dyn UpdateExtras,
+    out: &mut dyn Write,
+) -> bool {
+    let _ = write!(
+        out,
+        "{}",
+        human(report).replace("Nothing was changed: run it without --dry-run to update.\n", "")
+    );
+    let first =
+        extras.before_said(report).map(|does| format!("first, {does}. Then ")).unwrap_or_default();
+    let from = report.from.clone().unwrap_or_default();
+    let now_said = if from.is_empty() {
+        "no release of devbox is installed.".to_owned()
+    } else {
+        format!("{from} is installed.")
+    };
+    let mut update = talk::Question::yes_no(
+        format!("devbox {}", report.to),
+        "Update devbox?",
+        "nothing changes.",
+    )
+    .now(now_said)
+    .yes(format!(
+        "{first}{} is installed and set up; if that fails, the one before comes back.",
+        report.to
+    ));
+    if !from.is_empty() {
+        update = update.undo(format!("`{} update --release {from}` goes back.", front.program));
+    }
+    talk::ask_yes_no(front.terminal, &update, false) == Some(true)
 }
 
 // ------------------------------------------------------------------- looking and letting in

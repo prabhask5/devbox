@@ -402,7 +402,7 @@ pub(crate) fn remove_key(
             report.keys.iter().any(|key| key.name == which || key.fingerprint == which)
         });
         return fail(if in_settings {
-            format!("{which} was let in by DevRex: remove it there, in Settings, Computers.")
+            format!("{which} was let in by DevRex: remove it there, in Settings, Your Mac.")
         } else {
             format!(
                 "no key is named {which} or has that fingerprint: `devbox ssh keys` lists them."
@@ -650,7 +650,7 @@ pub(crate) fn render_unban(report: &UnbanReport, program: &str) -> String {
 pub(crate) fn render_keys(report: &SshKeysReport) -> String {
     if report.keys.is_empty() {
         return format!(
-            "No computer is let in to {} yet. In DevRex, Settings, Computers lets one in; or on the server, `devbox ssh keys add`.\n",
+            "No computer is let in to {} yet. In DevRex, Settings, Your Mac lets one in; or on the server, `devbox ssh keys add`.\n",
             report.host
         );
     }
@@ -677,7 +677,7 @@ pub(crate) fn render_keys(report: &SshKeysReport) -> String {
         let weeks = key.last_used.map_or(0, |at| (report.now - at / 1000) / (7 * 86_400));
         if weeks >= UNUSED_WEEKS {
             let how = if key.let_in_by == "devrex" {
-                "in DevRex, Settings, Computers".to_owned()
+                "in DevRex, Settings, Your Mac".to_owned()
             } else {
                 format!("`devbox ssh keys remove {}`", super::quoted(&key.name))
             };

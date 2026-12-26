@@ -615,7 +615,7 @@ fn the_users_keys_are_let_in_once_and_keys_are_listed_added_and_removed() {
     let (_, out, _) = ssh(&["keys"]);
     assert_eq!(
         out,
-        "No computer is let in to devbox.example.com yet. In DevRex, Settings, Computers lets one in; or on the server, `devbox ssh keys add`.\n"
+        "No computer is let in to devbox.example.com yet. In DevRex, Settings, Your Mac lets one in; or on the server, `devbox ssh keys add`.\n"
     );
 }
 

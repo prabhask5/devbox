@@ -6,6 +6,8 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"testing"
@@ -111,5 +113,48 @@ func TestTheAppCanBeInstalled(t *testing.T) {
 		if ask("GET", name).Code != 200 || strings.Contains(name, "Demo") {
 			t.Errorf("%s", name)
 		}
+	}
+}
+
+// Where a sign-in stands in front of DevRex, /demo alone is left open: everything the demo loads has
+// to be under it.
+func TestAllOfTheDemoIsUnderDemo(t *testing.T) {
+	for _, path := range []string{"/demo", "/demo/", "/demo/sessions/s1"} {
+		page := ask("GET", path).Body.String()
+		named := regexp.MustCompile(`(?:src|href)="([^"]+)"`).FindAllStringSubmatch(page, -1)
+		if len(named) < 5 {
+			t.Fatalf("%s: %s", path, page)
+		}
+		for _, m := range named {
+			if w := ask("GET", m[1]); !strings.HasPrefix(m[1], "/demo/") || w.Code != 200 || strings.HasPrefix(w.Header().Get("Content-Type"), "text/html") {
+				t.Errorf("%s loads %s: %d %v", path, m[1], w.Code, w.Header())
+			}
+		}
+	}
+	if manifest := ask("GET", "/demo/manifest.webmanifest").Body.String(); strings.Contains(manifest, `: "/"`) || !strings.Contains(manifest, `"start_url": "/demo/"`) || !strings.Contains(manifest, `"/demo/icon-512.png"`) {
+		t.Errorf("%s", manifest)
+	}
+	// The scripts and styles name their files beside themselves, never from the root.
+	files, err := os.ReadDir("../../../internal/site/app.gen/assets")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, file := range files {
+		if ext := filepath.Ext(file.Name()); ext != ".js" && ext != ".css" {
+			continue
+		}
+		body, err := os.ReadFile(filepath.Join("../../../internal/site/app.gen/assets", file.Name()))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if found := regexp.MustCompile("[\"'`(]/assets/").Find(body); found != nil {
+			t.Errorf("%s names a file from the root", file.Name())
+		}
+	}
+	if w := ask("GET", "/demo/assets/index-older.js"); w.Code != 404 {
+		t.Errorf("%d", w.Code)
+	}
+	if page := ask("GET", "/demolition").Body.String(); strings.Contains(page, "/demo/assets/") {
+		t.Error("another page's files are the demo's")
 	}
 }

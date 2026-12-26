@@ -41,7 +41,7 @@
 
 ## Demo mode
 
-`/demo` is the app itself with a backend of invented work in the page (`demo/world.ts`), open to anyone. It is a way to see every screen, state and transition, and what the browser tests go through.
+`/demo` is the app itself with a backend of invented work in the page (`demo/world.ts`), open to anyone. All it loads is under `/demo` too (`internal/site`: the build names its files relative to each other), so that one path can be left open where a sign-in stands in front of the rest. It is a way to see every screen, state and transition, and what the browser tests go through.
 
 - **On and off**: opening `/demo` turns it on in that browser until *Exit* in the bar at the top, or for a day. While it is on, every other page opens as its twin under `/demo`.
 - **Show…** lists everything DevRex can look like (`demo/catalog.ts` has its words, `demo/moments.tsx` what it does). A moment sets the invented world, goes to a page and presses what a person would press: it plays the app, never a copy of it. The arrows go from one to the next, *Play all* shows them one after another like a film, *Slow* plays at a quarter of the speed, and `#<name>` in the address opens one. On a computer, *Phone* shows the phone's layout in a window of its own.

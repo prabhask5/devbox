@@ -69,7 +69,7 @@ pub fn outcome(report: &UpReport) -> String {
         reach.push_str("  Repositories    not cloned or synced: there is no GitHub token. `devbox up` on a terminal asks for one\n");
     }
     reach.push_str(
-        "\n  A computer   in DevRex, Settings, Computers: one block to paste, and `ssh devbox` works there\n",
+        "\n  A computer   in DevRex, Settings, Your Mac: one block to paste, and `ssh devbox` works there\n",
     );
     match report.outcome {
         Outcome::Planned => String::new(),

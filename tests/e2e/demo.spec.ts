@@ -7,12 +7,18 @@ import { DEV } from "./stack.ts";
 // The demo is the app with invented work, so what holds here holds for the app: every screen,
 // state and transition plays to its end, on the website and the phone, with nothing in the console.
 
-/** Fails the test on anything the page complains about. */
+/** Fails the test on anything the page complains about, and on anything it loads from outside /demo,
+ * the one path that is open where a sign-in stands in front of the rest. */
 function quiet(page: Page): string[] {
   const said: string[] = [];
   page.on("pageerror", (e) => said.push(`error: ${e.message}`));
   page.on("console", (m) => {
     if (m.type() === "error") said.push(`console: ${m.text()}`);
+  });
+  page.on("request", (r) => {
+    const at = new URL(r.url());
+    if (at.protocol.startsWith("http") && !/^\/demo(\/|$)/.test(at.pathname))
+      said.push(`outside /demo: ${r.url()}`);
   });
   return said;
 }
