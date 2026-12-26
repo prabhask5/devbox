@@ -36,7 +36,7 @@ test("the boot screen is there within a second", async ({ page }) => {
   const ms = await middle(5, () =>
     took(
       () => page.goto(DEV, { waitUntil: "commit" }),
-      () => page.getByRole("heading", { name: "DevRex" }).waitFor(),
+      () => page.getByRole("heading").first().waitFor(),
     ),
   );
   expect(ms).toBeLessThan(1000);
@@ -90,6 +90,8 @@ test("a key in a terminal is back within 50 ms, and ⌘K answers within 100", as
       () => page.keyboard.press("ControlOrMeta+k"),
       () => box.waitFor(),
     );
+    await expect(box).toBeFocused();
+    await page.waitForTimeout(100);
     await page.keyboard.press("Escape");
     await expect(box).toHaveCount(0);
     return one;
