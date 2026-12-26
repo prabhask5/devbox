@@ -181,6 +181,9 @@ func (d *devbox) Power() devapi.Power {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	p := devapi.Power{State: StateAwake}
+	if s := g.settings(); s != nil && s.host.Sleep.Mode != config.SleepOff {
+		p.After = s.idle.Milliseconds()
+	}
 	switch {
 	case g.phase == PhaseWaking || g.wake != nil && g.wake.err != "" && g.vm != VMRunning:
 		p.State, p.Since, p.Wake = StateWaking, g.wake.requestedAt.UnixMilli(), g.wakeNow(g.wake)

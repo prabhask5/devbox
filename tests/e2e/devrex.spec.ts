@@ -1,0 +1,227 @@
+import { expect, test } from "@playwright/test";
+import type { Page } from "@playwright/test";
+import { DEV, devrex, letIn, link } from "./stack.ts";
+
+// The app against the real gateway and the real devrexd, with agents that do what they are told
+// (tests/fakes/model says how a message is a script). How it looks is the demo's to show.
+
+/** What went wrong in the page: nothing may. */
+function quiet(page: Page): string[] {
+  const said: string[] = [];
+  page.on("pageerror", (e) => said.push(`error: ${e.message}`));
+  return said;
+}
+
+const phone = (page: Page): boolean => (page.viewportSize()?.width ?? 0) < 760;
+
+async function signedIn(page: Page, awake = true): Promise<void> {
+  const value = await devrex(page.request, awake);
+  await page
+    .context()
+    .addCookies([
+      { name: "devbox_in", value, url: DEV, secure: true, httpOnly: true, sameSite: "Lax" },
+    ]);
+}
+
+/** Starts Claude Code on a script, from wherever the page is, and opens the session. */
+async function start(page: Page, script: string): Promise<void> {
+  await page.getByRole("button", { name: "New session" }).first().click();
+  await page.locator(".nw textarea").fill(script);
+  await page.locator(".nw [data-start]").click();
+  await page.locator(".sl [data-key]").first().click();
+  await expect(page).toHaveURL(/\/sessions\/[\w-]+$/);
+}
+
+test("an agent's question is answered on Home, and it goes on", async ({ page }) => {
+  const said = quiet(page);
+  await signedIn(page);
+  await page.goto(DEV);
+  const calm = page.getByRole("heading", { name: "Nothing needs you" });
+  await expect(calm).toBeVisible();
+  await start(page, "say Looking at it now\nask Which way? | Left | Right\nsay Going there");
+  await expect(page.getByText("Looking at it now").first()).toBeVisible();
+  await page.goto(DEV);
+  await expect(page.getByText("Which way?").first()).toBeVisible();
+  await page.getByRole("button", { name: "Left" }).click();
+  await expect(calm).toBeVisible();
+  await page.goBack();
+  await expect(page.getByText("Going there", { exact: true })).toBeVisible();
+  expect(said).toEqual([]);
+});
+
+test("a message is written, sent and answered, and the terminal is the same session", async ({
+  page,
+}) => {
+  const said = quiet(page);
+  await signedIn(page);
+  await page.goto(DEV);
+  await start(page, "say First");
+  await expect(page.getByText("First", { exact: true })).toBeVisible();
+  const box = page.getByPlaceholder("Message Claude Code");
+  await box.fill("run echo one-$((1+1))\nsay Second");
+  await page.getByRole("button", { name: "Send" }).click();
+  await expect(page.getByText("Second", { exact: true })).toBeVisible();
+  await expect(page.getByText("echo one-$((1+1))").first()).toBeVisible();
+  await page.getByRole("button", { name: "Terminal", exact: true }).click();
+  await expect(page.getByLabel("Terminal", { exact: true }).last()).toBeVisible();
+  expect(said).toEqual([]);
+});
+
+test("a terminal takes what is typed", async ({ page }) => {
+  test.skip(phone(page), "a phone types on its own keyboard");
+  await signedIn(page);
+  await page.goto(DEV);
+  await page.getByRole("button", { name: "New session" }).first().click();
+  await page.locator(".nw .kinds button", { hasText: "Terminal" }).click();
+  await page.locator(".nw [data-start]").click();
+  await page.locator(".sl [data-key]").first().click();
+  await expect(page.locator(".term .xterm")).toBeVisible();
+  await page.locator(".term").click();
+  await page.keyboard.type("echo typed-$((40+2))\n");
+  // What the terminal says is in the session's picture, too.
+  await page.goto(`${DEV}/sessions`);
+  await expect(page.locator(".sl [data-key]").first()).toContainText("typed-42");
+});
+
+test("a doc an agent writes opens beside its session, and what is typed in it is kept", async ({
+  page,
+}) => {
+  const said = quiet(page);
+  await signedIn(page);
+  await page.goto(DEV);
+  const plan = "printf '# Passkey plan\\n\\nWhy we do it.\\n\\n- [ ] First step\\n'";
+  await start(page, `run ${plan} | devbox doc new "Passkey plan"\nsay Written`);
+  await expect(page.getByText("Written", { exact: true })).toBeVisible();
+  await page.goto(`${DEV}/artifacts`);
+  await page.getByRole("button", { name: "Passkey plan", exact: true }).click();
+  const part = page.locator("[data-doc] [data-b]", { hasText: "Why we do it." });
+  await expect(part).toBeVisible();
+  await page.locator("[data-doc] input[type=checkbox], [data-doc] [role=checkbox]").first().click();
+  if (!phone(page)) {
+    await part.click();
+    await page.keyboard.type(" It is simple.");
+    await page.keyboard.press("Escape");
+    await expect(page.locator("[data-doc]")).toContainText("Why we do it. It is simple.");
+  }
+  await page.reload();
+  await expect(page.locator("[data-doc]")).toContainText("Passkey plan");
+  if (!phone(page)) await expect(page.locator("[data-doc]")).toContainText("It is simple.");
+  await expect(page.locator("[data-doc] .ok")).toHaveCount(1);
+  expect(said).toEqual([]);
+});
+
+test("pull requests and runs come from the dashboard, once it let DevRex in", async ({ page }) => {
+  test.skip(!phone(page), "on a computer there is the dashboard itself");
+  const said = quiet(page);
+  await signedIn(page, false); // none of it needs devbox
+  await page.goto(`${DEV}/pulls`);
+  await expect(page.getByText("Connect your standards dashboard")).toBeVisible();
+  await page.context().route("https://ci.example.com/**", (r) => r.fulfill({ body: "Let in?" }));
+  await page.getByLabel("The dashboard's address").fill("ci.example.com");
+  const opened = page.waitForEvent("popup");
+  await page.getByRole("button", { name: "Connect" }).click();
+  const popup = await opened;
+  await popup.waitForURL(/ci\.example\.com\/pair/);
+  await letIn(page.request, popup.url());
+  await expect(page.locator("[data-key=harbor41]")).toBeVisible({ timeout: 15_000 });
+  await page.locator("[data-key=atlas212]").getByRole("button").first().click();
+  await expect(page.getByText("Rows are cleaned on every core")).toBeVisible();
+  await page.goBack();
+  await page
+    .locator("[data-key=harbor41]")
+    .getByRole("button", { name: "Merge", exact: true })
+    .click();
+  await expect(page.locator("[data-key=harbor41]")).toHaveCount(0, { timeout: 15_000 });
+  await page.goto(`${DEV}/runs`);
+  await page.locator('[data-key="7682"]').click();
+  await expect(page.getByText("import::keeps_the_order").first()).toBeVisible();
+  expect(said).toEqual([]);
+});
+
+test("a schedule is made, and what is changed on one page is on the other", async ({
+  page,
+  context,
+}) => {
+  test.skip(phone(page), "one layout is enough");
+  await signedIn(page);
+  const other = await context.newPage();
+  await other.goto(`${DEV}/scheduled`);
+  await page.goto(`${DEV}/scheduled`);
+  await page.getByRole("button", { name: "New schedule" }).click();
+  await page.locator("[role=dialog] textarea").fill("say Good morning");
+  await page.locator("[role=dialog] .btn.p").click();
+  await expect(page.getByText("say Good morning").first()).toBeVisible();
+  await expect(other.getByText("say Good morning").first()).toBeVisible();
+});
+
+test("devbox is put to sleep and woken, and what was read last stays without it", async ({
+  page,
+}) => {
+  const said = quiet(page);
+  await signedIn(page);
+  await page.goto(DEV);
+  await start(page, "say Before the night");
+  await expect(page.getByText("Before the night", { exact: true })).toBeVisible();
+  await page.goto(`${DEV}/devbox`);
+  // Nothing is at work, so it is not asked twice.
+  await page.getByRole("button", { name: "Put to sleep" }).click();
+  await expect(page.getByRole("button", { name: "Power up" })).toBeVisible({ timeout: 20_000 });
+  await page.goto(`${DEV}/sessions`);
+  await expect(page.locator(".sl [data-key]").first()).toContainText("Before the night");
+  expect(said).toEqual([]);
+});
+
+test("the app opens without a line, once it was open", async ({ page, context, browserName }) => {
+  test.skip(browserName !== "chromium", "Playwright's WebKit takes no line away from a worker");
+  await signedIn(page);
+  await page.goto(DEV);
+  await page.evaluate(() => navigator.serviceWorker.ready);
+  await expect
+    .poll(() => page.evaluate(async () => (await (await caches.open("app")).keys()).length))
+    .toBeGreaterThan(5);
+  await context.setOffline(true);
+  await page.reload();
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Nothing needs you");
+  await expect(page.getByText(/offline/i).first()).toBeVisible();
+  await context.setOffline(false);
+  await expect(page.getByText(/offline/i)).toHaveCount(0, { timeout: 15_000 });
+});
+
+test("the first passkey is made from the server's link", async ({ page, browserName }) => {
+  test.skip(browserName !== "chromium", "only Chromium has a stand-in for the system's passkeys");
+  const said = quiet(page);
+  await devrex(page.request, false);
+  const there = await link(page.request);
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send("WebAuthn.enable");
+  await cdp.send("WebAuthn.addVirtualAuthenticator", {
+    options: {
+      protocol: "ctap2",
+      transport: "internal",
+      hasResidentKey: true,
+      hasUserVerification: true,
+      isUserVerified: true,
+      automaticPresenceSimulation: true,
+    },
+  });
+  const at = "https://dev.example.com";
+  await page.goto(at + there);
+  await page.getByRole("button", { name: "Create a passkey" }).click();
+  await expect(page.getByRole("heading", { name: "Set a PIN" })).toBeVisible();
+  await page.keyboard.type("123456");
+  await page.getByRole("button", { name: "Set the PIN" }).click();
+  await expect(page.getByRole("heading", { name: "Pair your iPhone" })).toBeVisible();
+  await expect(page.getByRole("img", { name: "A code for your iPhone's camera" })).toBeVisible();
+  await page.getByRole("button", { name: "Later" }).click();
+  await page.getByRole("button", { name: "Power up" }).click();
+  await expect(page.getByRole("heading", { name: "Nothing needs you" })).toBeVisible({
+    timeout: 30_000,
+  });
+  // Signed out, the passkey opens it again.
+  await page.goto(`${at}/settings/devices`);
+  await page.getByRole("button", { name: "Sign out" }).click();
+  await page.getByRole("button", { name: "Sign out" }).last().click();
+  await page.getByRole("button", { name: /passkey/ }).click();
+  await expect(page.getByRole("heading", { name: "Nothing needs you" })).toBeVisible();
+  expect(said).toEqual([]);
+});

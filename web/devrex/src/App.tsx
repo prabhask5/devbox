@@ -132,16 +132,18 @@ export function App({
 
   const last = useRef(here());
 
+  // Which turn of the pages is the last: what one that was overtaken still had to do is not done.
+  const turns = useRef(0);
   const turn = useCallback((path: string, how: How) => {
     last.current = path;
-    const id = ++count.current;
-    if (how === "none") {
-      show([{ path, id, as: "" }]);
-      return;
-    }
     if (how === "still") {
       // The same page with another part of it open.
       show((l) => l.map((p) => (staying(p) ? { ...p, path } : p)));
+      return;
+    }
+    const id = ++turns.current;
+    if (how === "none") {
+      show([{ path, id, as: "" }]);
       return;
     }
     if (phoneNow.current && (how === "push" || how === "pop")) {
@@ -155,13 +157,14 @@ export function App({
           : [next, { ...old, as: "layer pop-out" }];
       });
       after(how === "push" ? 480 : 440, () => {
+        if (turns.current !== id) return;
         show((l) => l.filter((p) => p.id === id).map((p) => ({ ...p, as: "" })));
       });
       return;
     }
     show((l) => l.filter(staying).map((p) => ({ ...p, as: "leave" })));
     after(300, () => {
-      if (count.current === id) show([{ path, id, as: "" }]);
+      if (turns.current === id) show([{ path: last.current, id, as: "" }]);
     });
   }, []);
 

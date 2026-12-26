@@ -72,6 +72,7 @@ type Power struct {
 	Wake     *Wake     `json:"wake,omitempty"`   // the wake under way, or the one that failed
 	Down     *Down     `json:"down,omitempty"`   // the sleep under way
 	Sleeps   int64     `json:"sleeps,omitempty"` // the warning: it sleeps at this time unless somebody is there
+	After    int64     `json:"after,omitempty"`  // how long nothing runs before it sleeps, in ms; 0 when it never does by itself
 	Mismatch *Mismatch `json:"mismatch,omitempty"`
 }
 

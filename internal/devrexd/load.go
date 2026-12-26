@@ -203,7 +203,7 @@ func (d *Daemon) loadOf(ctx context.Context) map[string]any {
 	parts = append(parts, map[string]any{"name": "devbox itself", "bytes": max(0, rest), "kind": "system"})
 	out := map[string]any{
 		"memory": map[string]any{"total": total, "parts": parts}, "cpus": runtime.NumCPU(), "cpu": d.processors(), "disk": d.disk(),
-		"history": d.curve(used), "keeping": d.keeping(b, titles, agents), "sleepsAfter": (5 * time.Minute).Milliseconds(),
+		"history": d.curve(used), "keeping": d.keeping(b, titles, agents),
 		"room": int(max(0, total-used-total/20) / agentNeeds),
 	}
 	if line := awakeLine(b, d.open()); line != "" {

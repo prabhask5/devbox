@@ -80,3 +80,35 @@ export async function ownerStatus(request: APIRequestContext): Promise<{
     idle?: { lastActivity?: { at: number; kind: string; detail: string } };
   };
 }
+
+/** A devbox with a whole devrexd in it, awake, and the cookie of somebody who is signed in. */
+export async function devrex(request: APIRequestContext, awake = true): Promise<string> {
+  const response = await request.post(`${CONTROL}/reset`, { params: { devrex: "1" } });
+  if (!response.ok()) throw new Error(`reset: ${await response.text()}`);
+  const session = await request.post(`${CONTROL}/session`);
+  if (!session.ok()) throw new Error(`session: ${await session.text()}`);
+  const cookie = await session.text();
+  if (awake) {
+    const api = { headers: { Cookie: `devbox_in=${cookie}`, Origin: DEV } };
+    await request.post(`${DEV}/api/v1/power/wake`, api);
+    for (;;) {
+      const power = (await (await request.get(`${DEV}/api/v1/power`, api)).json()) as {
+        state: string;
+      };
+      // devrexd answers a moment after the devbox does.
+      if (power.state === "awake" && (await request.get(`${DEV}/api/v1/sessions`, api)).ok()) break;
+      await new Promise((yes) => setTimeout(yes, 100));
+    }
+  }
+  return cookie;
+}
+
+/** The link that `devbox passkey` prints, as a path. */
+export async function link(request: APIRequestContext): Promise<string> {
+  return (await request.post(`${CONTROL}/link`)).text();
+}
+
+/** Whoever the standards dashboard belongs to says yes on its page, which is at `url`. */
+export async function letIn(request: APIRequestContext, url: string): Promise<void> {
+  await request.post(`${CONTROL}/let-in`, { params: { page: url } });
+}

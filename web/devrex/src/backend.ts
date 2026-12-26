@@ -32,6 +32,8 @@ export type Act =
   | { do: "doc-new" }
   | { do: "doc-title"; doc: string; title: string }
   | { do: "doc-edit"; doc: string; block: string; markdown: string }
+  /** The user is in an element, or left it: what others change in it waits meanwhile. */
+  | { do: "doc-hold"; doc: string; block: string; on: boolean }
   | { do: "doc-check"; doc: string; block: string; done: boolean }
   | { do: "doc-pin"; doc: string; pinned: boolean }
   | { do: "doc-delete"; doc: string }

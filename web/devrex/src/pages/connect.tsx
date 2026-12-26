@@ -35,7 +35,7 @@ export function Connect({
       (p) => {
         if (!on) return;
         set(p);
-        type(p.address);
+        type((typed) => (typed === "" ? p.address : typed));
       },
       () => undefined,
     );

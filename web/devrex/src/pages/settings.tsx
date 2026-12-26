@@ -1051,6 +1051,7 @@ const AddDevice = ({ close }: { close: () => void }): JSX.Element => (
 
 function Box({ version }: { version: string }): JSX.Element {
   const { backend } = useUi();
+  const { after } = usePart((s) => s.power);
   const load = usePart((s) => s.load);
   useEffect(() => backend.need("load"), []);
   return (
@@ -1064,7 +1065,7 @@ function Box({ version }: { version: string }): JSX.Element {
         }
       />
       <Row title="Sleeps after" about="Nothing runs, with a warning a minute before">
-        <span class="val">5 min</span>
+        <span class="val">{after === undefined ? "Never" : span(after)}</span>
       </Row>
       <Row title="Version" about="Installs updates at night, while nothing runs">
         <span class="val">{version}</span>

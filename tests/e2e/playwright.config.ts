@@ -33,7 +33,18 @@ export default defineConfig({
       use: {
         ...devices["Desktop Chrome"],
         // Chromium registers a service worker only from an origin whose certificate it trusts.
-        launchOptions: { args: ["--ignore-certificate-errors"] },
+        // It finds the names a passkey is bound to at the harness, and by no proxy on the way.
+        launchOptions: {
+          args: [
+            "--ignore-certificate-errors",
+            "--host-resolver-rules=MAP dev.example.com:443 127.0.0.1:27102,MAP code.example.com:443 127.0.0.1:27101",
+          ],
+          env: Object.fromEntries(
+            Object.entries(process.env).filter(
+              (e): e is [string, string] => e[1] !== undefined && !/_proxy$/i.test(e[0]),
+            ),
+          ),
+        },
       },
     },
   ],

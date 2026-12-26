@@ -743,6 +743,8 @@ export class Devbox implements Backend {
         });
       case "doc-edit":
         return call("PUT", `docs/${a.doc}/blocks/${a.block}`, { markdown: a.markdown });
+      case "doc-hold":
+        return call(a.on ? "POST" : "DELETE", `docs/${a.doc}/blocks/${a.block}/hold`);
       case "doc-check":
         return call("PUT", `docs/${a.doc}/blocks/${a.block}`, { done: a.done });
       case "doc-delete":
@@ -849,8 +851,9 @@ export class Devbox implements Backend {
         void this.fetch("repos");
         return {};
       case "dashboard":
-        if (name === "remove") await http.call("DELETE", "dashboard");
-        else await http.call("POST", "dashboard/pair", { address: value });
+        if (name !== "remove")
+          return open(await http.call("POST", "dashboard/pair", { address: value }));
+        await http.call("DELETE", "dashboard");
         void this.fetch("dashboard");
         return {};
     }

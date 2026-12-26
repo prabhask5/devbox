@@ -105,6 +105,8 @@ export interface Power {
   down?: Down;
   /** It goes to sleep at this time unless somebody is there. */
   sleeps?: number;
+  /** How long nothing runs before it sleeps; absent when it never does by itself. */
+  after?: number;
   /** Rex speaks an API DevRex was not tested with. */
   mismatch?: { speaks: number; tested: number };
 }
@@ -137,7 +139,6 @@ export interface Load {
   history: number[];
   keeping: Keeper[];
   /** Milliseconds without an agent after which devbox sleeps. */
-  sleepsAfter: number;
   /** How many more agents fit. */
   room: number;
 }
