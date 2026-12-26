@@ -399,17 +399,12 @@ fn an_agent_that_cannot_be_upgraded_stays_and_is_said_once_a_day() {
     vm.npm_upgrade = BTreeMap::from([("@openai/codex", "0.51.0".to_owned())]);
     vm.broken = vec!["0.51.0".to_owned()];
     let (system, state) = machine(vm);
-    system.put(
-        &format!("{HOME}/.config/devbox/ntfy.toml"),
-        "version = 1\ntopic = \"devbox-FAKEtopicFAKEtopic12\"\n",
-    );
-    let pushed = Arc::new(Mutex::new(Vec::new()));
-    let seen = Arc::clone(&pushed);
-    system.program("curl", move |c: &Command| {
-        let config = String::from_utf8(c.stdin.clone()?).unwrap();
-        seen.lock().unwrap().push(config);
-        ok("")
-    });
+    let notices = |system: &FakeSystem| -> serde_json::Value {
+        serde_json::from_str(
+            &system.text(&format!("{HOME}/.local/state/devbox/notices.json")).unwrap(),
+        )
+        .unwrap()
+    };
     let (_, report) = maintain(&system, &[]);
     let step = report["steps"].as_array().unwrap().iter().find(|s| s["name"] == "codex").unwrap();
     assert_eq!(step["ok"], false);
@@ -417,7 +412,9 @@ fn an_agent_that_cannot_be_upgraded_stays_and_is_said_once_a_day() {
         step["detail"],
         "codex 0.51.0 couldn't be upgraded (npm: ERR! code EINTEGRITY); 0.50.0 stays"
     );
-    assert_eq!(pushed.lock().unwrap().len(), 1, "said on the phone");
+    let said = notices(&system);
+    assert_eq!(said.as_array().map(Vec::len), Some(1), "said on the phone: {said}");
+    assert_eq!(said[0]["title"], "codex was not upgraded");
 
     // The next run within the day says it again in its result, but not on the phone.
     state.lock().unwrap().npm_upgrade = BTreeMap::from([("@openai/codex", "0.51.0".to_owned())]);
@@ -429,7 +426,7 @@ fn an_agent_that_cannot_be_upgraded_stays_and_is_said_once_a_day() {
             .iter()
             .any(|s| s["name"] == "codex" && s["ok"] == false)
     );
-    assert_eq!(pushed.lock().unwrap().len(), 1, "once a day");
+    assert_eq!(notices(&system), said, "once a day");
 }
 
 /// `upgrade-agent.sh` itself, against an npm that stops partway:
@@ -492,6 +489,7 @@ ln -sfn ../lib/node_modules/@openai/codex/bin/codex.js "$p/bin/codex"
             .args(["@openai/codex", "codex", ""])
             .arg(&staging)
             .env("PATH", format!("{}:{}", stubs.display(), std::env::var("PATH").unwrap()))
+            .env("HOME", root.join("home"))
             .env("NPM_WORKS", if works { "1" } else { "" })
             .output()
             .unwrap();
@@ -507,6 +505,16 @@ ln -sfn ../lib/node_modules/@openai/codex/bin/codex.js "$p/bin/codex"
     assert_eq!(runs(), "codex-cli 0.50.0");
     assert!(!modules.join("@openai/.codex-TQiprg2w").exists(), "npm's leftover is gone");
     assert!(!staging.exists(), "the staging prefix is gone");
+
+    // devrexd says whether DevRex can use the new one, and one it cannot is not taken.
+    let devrexd = root.join("home/.local/lib/devbox/devrexd/devrexd");
+    write(&devrexd, "#!/bin/sh\necho \"devrexd: no answer to $1 $2\" >&2\nexit 1\n", 0o755);
+    assert_eq!(
+        upgrade(true),
+        "kept 0.50.0 0.51.0 DevRex cannot use the new one yet: devrexd: no answer to check codex"
+    );
+    assert_eq!(runs(), "codex-cli 0.50.0");
+    write(&devrexd, "#!/bin/sh\n[ \"$1 $2\" = \"check codex\" ] && \"$3\"\n", 0o755);
 
     assert_eq!(upgrade(true), "upgraded 0.50.0 0.51.0");
     assert_eq!(runs(), "codex-cli 0.51.0");

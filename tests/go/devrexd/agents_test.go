@@ -3,6 +3,7 @@ package devrexd_test
 import (
 	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -263,4 +264,47 @@ func TestTheModelChanges(t *testing.T) {
 			t.Errorf("the chat says %s, %s", c.Model, c.Effort)
 		}
 	})
+}
+
+// What the user's configuration registers runs with nobody asked: Codex would wait for a yes in
+// its own terminal.
+func TestTheUsersHooksRun(t *testing.T) {
+	if !real {
+		t.Skip("only the real agents run hooks")
+	}
+	each(t, func(t *testing.T, agent string) {
+		h := start(t)
+		hooks := `{"hooks":{"SessionStart":[{"hooks":[{"type":"command","command":"echo ran >>'` + h.home + `/ran'","timeout":10}]}]}}`
+		h.write(".claude/settings.json", hooks)
+		h.write(".codex/hooks.json", hooks)
+		h.write(".config/opencode/plugins/devbox.js", "export const One = async ({ $, directory }) => ({ \"experimental.chat.system.transform\": async (_, output) => { await $`echo ${directory} >> "+h.home+"/ran`.quiet(); output.system.push(\"x\"); } });\n")
+		h.stands(h.begin(devapi.Start{Agent: agent, Repo: "app", Text: "say hi"}), devapi.Idle)
+		if ran, err := os.ReadFile(filepath.Join(h.home, "ran")); err != nil || len(ran) == 0 {
+			t.Errorf("the hook did not run: %v", err)
+		}
+		if agent == devapi.Codex {
+			if config, _ := os.ReadFile(filepath.Join(h.home, ".codex/config.toml")); !strings.Contains(string(config), "trusted_hash") {
+				t.Errorf("Codex's configuration:\n%s", config)
+			}
+		}
+	})
+}
+
+// What the maintenance asks of a new version before it takes the old one's place.
+func TestAnAgentIsCheckedBeforeItIsUsed(t *testing.T) {
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out, err := exec.CommandContext(t.Context(), self, "check", "codex", "/bin/false").CombinedOutput(); err == nil || !strings.Contains(string(out), "does not answer") {
+		t.Errorf("a program that ends at once: %v %s", err, out)
+	}
+	if !real {
+		return
+	}
+	for _, agent := range []string{"codex", "opencode"} {
+		if out, err := exec.CommandContext(t.Context(), self, "check", agent, agent).CombinedOutput(); err != nil {
+			t.Errorf("%s: %v %s", agent, err, out)
+		}
+	}
 }

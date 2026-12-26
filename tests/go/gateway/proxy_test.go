@@ -18,9 +18,9 @@ func TestProxiesToTheEditor(t *testing.T) {
 	if resp := h.get(codeHost, "/", page, h.in); resp.code != 200 || resp.body != "<html>code-server</html>" {
 		t.Errorf("code host: %d %s", resp.code, resp.body)
 	}
-	// The editor is the only app behind the gateway: any host reaches it.
-	if resp := h.get("anything.example.com", "/", page, h.in); resp.body != "<html>code-server</html>" {
-		t.Errorf("unknown host: %s", resp.body)
+	// At a name that is not devbox's there is nothing, signed in or not.
+	if resp := h.get("anything.example.com", "/", page, h.in); resp.code != http.StatusMisdirectedRequest {
+		t.Errorf("unknown host: %d %s", resp.code, resp.body)
 	}
 	if resp := h.do("POST", codeHost, "/upload", strings.Repeat("x", 100000), h.in); resp.body != "received 100000" {
 		t.Errorf("request body: %s", resp.body)
@@ -118,8 +118,8 @@ func TestUpstreamDown(t *testing.T) {
 	h.awake()
 	h.vm.codeUp.Store(false)
 	resp := h.get(codeHost, "/", page, h.in)
-	if boot := resp.boot(t); resp.code != http.StatusBadGateway || boot["upstreamDown"] != true || boot["app"] != "code" {
-		t.Errorf("page: HTTP %d %v", resp.code, boot)
+	if !resp.boots() {
+		t.Errorf("page: HTTP %d %.200s", resp.code, resp.body)
 	}
 	if resp := h.get(codeHost, "/headers", h.in); resp.code != http.StatusBadGateway || resp.body != "{\"error\":\"devbox upstream not responding\"}\n" {
 		t.Errorf("request: HTTP %d %q", resp.code, resp.body)
@@ -139,36 +139,31 @@ func TestAsleepPagesGetTheBootScreenAndRequestsGetTheStatus(t *testing.T) {
 	eventually(t, "the first poll", func() bool { return h.status().VM == gateway.VMStopped })
 
 	resp := h.get(codeHost, "/some/path?q=1", page)
-	boot := resp.boot(t)
-	if resp.code != 200 || boot["needsAuth"] != true || boot["host"] != codeHost || boot["app"] != "code" || resp.header.Get("Cache-Control") != "no-store" {
-		t.Errorf("page: HTTP %d %v %v", resp.code, boot, resp.header)
+	if !resp.boots() || resp.header.Get("Cache-Control") != "no-store" {
+		t.Errorf("page: HTTP %d %v", resp.code, resp.header)
 	}
 	resp = h.get(codeHost, "/api/state")
 	var status gateway.Status
 	resp.json(t, &status)
-	if resp.code != http.StatusServiceUnavailable || status.VM != gateway.VMStopped || status.Authed == nil || *status.Authed || status.V != 1 {
+	if resp.code != http.StatusServiceUnavailable || status.VM != gateway.VMStopped || status.V != 1 {
 		t.Errorf("request: HTTP %d %+v", resp.code, status)
 	}
 	if _, code := h.dialWS(codeHost, "/ws"); code != http.StatusServiceUnavailable {
 		t.Errorf("websocket while asleep: HTTP %d", code)
 	}
 
-	// None of that woke the VM: only a signed-in page load, or the wake endpoint, does.
-	wakeCookie := signedCookie(t, time.Now().Add(time.Hour))
-	resp = h.get(codeHost, "/api/state", cookie(wakeCookie))
+	// None of that woke the VM, signed in or not: a press does.
+	resp = h.get(codeHost, "/api/state", h.in)
 	resp.json(t, &status)
-	if resp.code != http.StatusServiceUnavailable || !*status.Authed {
+	if resp.code != http.StatusServiceUnavailable {
 		t.Errorf("signed-in request: HTTP %d %+v", resp.code, status)
 	}
-	never(t, "a wake without a signed-in page load", func() bool { return len(h.incus.StateChanges()) > 0 })
-
-	// A signed-in page shows the button and wakes nothing either: the button does.
-	if boot := h.get(codeHost, "/", page, cookie(wakeCookie)).boot(t); boot["needsAuth"] != false || boot["askWake"] != true {
-		t.Errorf("signed-in page: %v", boot)
+	if resp := h.get(codeHost, "/", page, h.in); !resp.boots() {
+		t.Errorf("signed-in page: %d", resp.code)
 	}
 	never(t, "a wake for a signed-in page load", func() bool { return len(h.incus.StateChanges()) > 0 })
-	h.do("POST", codeHost, "/__devbox/wake", "{}", jsonBody, cookie(wakeCookie))
-	if wake := h.wakeDone(); !wake.Done || wake.Cause != "the boot screen's button" {
+	h.press("wake")
+	if wake := h.wakeDone(); !wake.Done || wake.Cause != "You, on Mac" {
 		t.Errorf("wake: %+v", wake)
 	}
 }
@@ -178,13 +173,12 @@ func TestDuringAWakePagesWaitButAssetsFlow(t *testing.T) {
 	// The wake stops right after code-server answered, before it is done.
 	reached, release := h.logs.holdAt("code-server is up")
 	defer release()
-	wakeCookie := h.login()
+	h.press("wake")
 	<-reached
 	w := h.status().Wake
 	if w == nil || !finished(w.Phases.Code) || w.Done {
 		t.Fatalf("wake: %+v", w)
 	}
-	wakeID := w.ID
 
 	// Requests and WebSockets reach code-server; pages still show the boot screen.
 	if resp := h.get(codeHost, "/headers", h.in); resp.code != 200 {
@@ -195,21 +189,8 @@ func TestDuringAWakePagesWaitButAssetsFlow(t *testing.T) {
 	} else {
 		socket.echo(t, "hello")
 	}
-	if resp := h.get(codeHost, "/", page, cookie(wakeCookie)); resp.boot(t)["needsAuth"] != false {
+	if resp := h.get(codeHost, "/", page, h.in); !resp.boots() {
 		t.Errorf("page during the wake: %s", resp.body)
-	}
-
-	// "Open now": the skip cookie for this wake lets pages through.
-	resp := h.do("POST", codeHost, "/__devbox/skip", "{}", jsonBody)
-	skip := cookieFrom(t, resp, "devbox_skip")
-	if resp.code != 200 || skip != "devbox_skip="+wakeID || !strings.Contains(resp.header.Get("Set-Cookie"), "Max-Age=3600") {
-		t.Errorf("skip: HTTP %d %v", resp.code, resp.header)
-	}
-	if resp := h.get(codeHost, "/", page, h.in, cookie(skip)); resp.body != "<html>code-server</html>" {
-		t.Errorf("page with the skip cookie: %s", resp.body)
-	}
-	if resp := h.get(codeHost, "/", page, h.in, cookie("devbox_skip=another-wake")); !strings.Contains(resp.body, "devbox-boot") {
-		t.Errorf("a skip cookie from another wake must not skip: %s", resp.body)
 	}
 
 	release()
@@ -250,7 +231,7 @@ func TestPagesAreRefusedWhileStopping(t *testing.T) {
 	if resp := h.get(codeHost, "/headers"); resp.code != http.StatusServiceUnavailable {
 		t.Errorf("request while stopping: HTTP %d", resp.code)
 	}
-	if resp := h.get(codeHost, "/", page); !strings.Contains(resp.body, "devbox-boot") {
+	if resp := h.get(codeHost, "/", page); !resp.boots() {
 		t.Errorf("page while stopping: %s", resp.body)
 	}
 	<-stopped

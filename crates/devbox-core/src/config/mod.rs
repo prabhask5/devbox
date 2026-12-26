@@ -1,7 +1,7 @@
-//! Parses devbox's TOML files: the host config and secrets, and the dotfiles manifest. Parsing
+//! Parses devbox's TOML files: the host config and the dotfiles manifest. Parsing
 //! checks the whole file against its shape (`shape.rs`, written by hand) and reports every
-//! problem at once. The gateway's own parser (Go) reads `gateway.toml`, the host secrets and the
-//! ntfy settings the same way, and both are held to `tests/fixtures/config/`.
+//! problem at once. The gateway's own parser (Go) reads `gateway.toml` the same way, and both are
+//! held to `tests/fixtures/config/`.
 
 use std::net::Ipv4Addr;
 use std::num::NonZeroU16;
@@ -11,17 +11,21 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
-use crate::secret::Secret;
-
 mod shape;
 
 use shape::{
     ABSPATH, BRANCH, DURATION, DURATION_OR_ZERO, Default as D, Field, HOSTNAME, IPV4, KIT_SOURCE,
-    Kind, LISTEN, LISTEN_OPTIONAL, NAME, NONEMPTY, PHC, PORT, Problem, RELPATH, TOOL, TOPIC, URL,
+    Kind, LISTEN, LISTEN_OPTIONAL, NAME, NONEMPTY, PORT, Problem, RELPATH, TOOL, URL,
 };
 
-/// The version of the host config, the host secrets and the dotfiles manifest this build reads.
+/// The version of the host config and the dotfiles manifest this build reads.
 pub const VERSION: i64 = 1;
+
+/// Whether `text` is a host name, in lower case.
+#[must_use]
+pub(crate) fn is_hostname(text: &str) -> bool {
+    shape::hostname(text)
+}
 
 /// A parsed file.
 #[derive(Debug, Clone, PartialEq)]
@@ -72,24 +76,6 @@ pub struct HostConfig {
     /// The metrics agent in the VM; absent when there is none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub metrics: Option<Metrics>,
-    /// The host's own shell through the gateway, for the SSH user `host`; absent while it is
-    /// off (`devbox up --host-shell`).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub host_shell: Option<HostShell>,
-}
-
-/// The host's own shell through the gateway's SSH server (`devbox up --host-shell`): a client
-/// that logs in as `host`, with a key of `/etc/devbox/host_authorized_keys`, is relayed to the
-/// host's sshd as the host user.
-#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
-pub struct HostShell {
-    /// The host user, whom the host shell logs in as.
-    pub user: String,
-    /// The host's sshd, `127.0.0.1:22`.
-    pub address: String,
-    /// The host's SSH host key, as one `ssh-ed25519 AAAA…` line, recorded by `devbox up`; the
-    /// gateway accepts no other.
-    pub ssh_host_key: String,
 }
 
 /// The metrics agent in the VM (Beszel's, `devbox-metrics.service`), set with
@@ -256,9 +242,6 @@ pub struct GatewayConfig {
     pub wake: GatewayWake,
     /// Where the gateway reports the VM's maintenance: the same push monitor as `devbox update`.
     pub monitor: Monitor,
-    /// The host's own shell, for the SSH user `host`; absent while it is off.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub host_shell: Option<HostShell>,
 }
 
 /// The gateway's HTTP listener.
@@ -287,33 +270,6 @@ pub struct GatewayWake {
     pub sync_wait: String,
 }
 
-/// Host secrets, `/etc/devbox/secrets.toml` (mode 0600).
-#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
-pub struct HostSecrets {
-    /// Version of this file's format.
-    pub version: i64,
-    /// argon2id hash (PHC string) of the password that wakes the VM.
-    pub wake_password_hash: Secret,
-    /// Key that signs wake cookies.
-    pub cookie_secret: Secret,
-}
-
-/// Where pushes to the user's phone go: an ntfy server and topic. `/etc/devbox/ntfy.toml` on the
-/// host, copied into the VM as `~/.config/devbox/ntfy.toml`; both mode 0600, because on a public
-/// server the topic is the secret.
-#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
-pub struct NtfySettings {
-    /// Version of this file's format.
-    pub version: i64,
-    /// The server, like `https://ntfy.sh`.
-    pub url: String,
-    /// The topic.
-    pub topic: Secret,
-    /// An access token, for a server that wants one.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub token: Option<Secret>,
-}
-
 /// `devbox.toml` at the root of a dotfiles repository: what devbox installs from it. Paths are
 /// relative to the repository root.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
@@ -334,7 +290,7 @@ pub struct DotfilesManifest {
     pub sync: DotfilesSync,
     /// What keeps the VM awake (`devbox busy`).
     pub idle: DotfilesIdle,
-    /// Agent alerts to the phone (`devbox alerts`).
+    /// When the phone hears that something keeps the VM awake.
     pub alerts: DotfilesAlerts,
     /// Upgrades of the VM (`devbox maintain`).
     pub maintain: DotfilesMaintain,
@@ -579,13 +535,9 @@ impl DotfilesIdle {
     }
 }
 
-/// Agent alerts to the phone.
+/// When the phone hears that something keeps the VM awake.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 pub struct DotfilesAlerts {
-    /// How long a program must have worked for its end to be worth a push.
-    pub min_work: String,
-    /// The shortest time between two pushes about the same program.
-    pub cooldown: String,
     /// How long programs without an agent at work may keep the VM awake before a push says so;
     /// `0s` for never.
     pub awake: String,
@@ -693,13 +645,6 @@ const HOST: Kind = Kind::Table(&[
     ),
     Field::or("monitor", Kind::Table(&[Field::optional("updates_url", string(&URL))]), D::Table),
     Field::optional("metrics", Kind::Table(&[Field::required("key", string(&NONEMPTY))])),
-    Field::optional("host_shell", HOST_SHELL),
-]);
-
-const HOST_SHELL: Kind = Kind::Table(&[
-    Field::required("user", string(&NAME)),
-    Field::or("address", string(&LISTEN), D::Str("127.0.0.1:22")),
-    Field::required("ssh_host_key", string(&NONEMPTY)),
 ]);
 
 const GATEWAY: Kind = Kind::Table(&[
@@ -752,20 +697,6 @@ const GATEWAY: Kind = Kind::Table(&[
         D::Table,
     ),
     Field::or("monitor", Kind::Table(&[Field::optional("updates_url", string(&URL))]), D::Table),
-    Field::optional("host_shell", HOST_SHELL),
-]);
-
-const SECRETS: Kind = Kind::Table(&[
-    VERSION_FIELD,
-    Field::required("wake_password_hash", string(&PHC)),
-    Field::required("cookie_secret", string(&NONEMPTY)),
-]);
-
-const NTFY: Kind = Kind::Table(&[
-    VERSION_FIELD,
-    Field::or("url", string(&URL), D::Str("https://ntfy.sh")),
-    Field::required("topic", string(&TOPIC)),
-    Field::optional("token", string(&NONEMPTY)),
 ]);
 
 const DOTFILES: Kind = Kind::Table(&[
@@ -863,8 +794,6 @@ const DOTFILES: Kind = Kind::Table(&[
     Field::or(
         "alerts",
         Kind::Table(&[
-            Field::or("min_work", string(&DURATION), D::Str("60s")),
-            Field::or("cooldown", string(&DURATION), D::Str("2m")),
             Field::or("awake", string(&DURATION), D::Str("2h")),
             Field::or("awake_again", string(&DURATION), D::Str("6h")),
         ]),
@@ -938,24 +867,6 @@ pub fn host(name: &str, text: &str) -> Result<Parsed<HostConfig>, ConfigError> {
 /// [`ConfigError::Invalid`] with every problem in the file.
 pub fn gateway(name: &str, text: &str) -> Result<Parsed<GatewayConfig>, ConfigError> {
     parse(name, text, &GATEWAY, |_| Vec::new())
-}
-
-/// Parses the host secrets, `/etc/devbox/secrets.toml`.
-///
-/// # Errors
-///
-/// [`ConfigError::Invalid`] with every problem in the file.
-pub fn host_secrets(name: &str, text: &str) -> Result<Parsed<HostSecrets>, ConfigError> {
-    parse(name, text, &SECRETS, |_| Vec::new())
-}
-
-/// Parses the ntfy settings, `ntfy.toml`.
-///
-/// # Errors
-///
-/// [`ConfigError::Invalid`] with every problem in the file.
-pub fn ntfy(name: &str, text: &str) -> Result<Parsed<NtfySettings>, ConfigError> {
-    parse(name, text, &NTFY, |_| Vec::new())
 }
 
 /// Parses `devbox.toml` from the root of a dotfiles repository.

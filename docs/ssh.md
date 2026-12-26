@@ -1,85 +1,32 @@
 # SSH
 
-The gateway answers SSH itself, on a TCP port of the server (`ssh.listen` in `gateway.toml`,
-`:2222` by default), and relays every authenticated connection to the devbox's sshd. Enter in a
-terminal connected to a sleeping devbox wakes it. Plain OpenSSH is the client: no ProxyCommand, nothing to install. The
-Rex iPhone app connects the same way ([phone.md](phone.md)).
+The gateway answers SSH itself, on a TCP port of the server (`:2222`; `--ssh-port` for another), and relays every authenticated connection to the devbox's sshd. Plain OpenSSH is the client: nothing to install, in Terminal, in VS Code's Remote-SSH, for `scp` and for `git`.
 
 The port is built to face the internet (see below), so your router may forward it.
 
-## Setting it up
+## Letting a computer in
 
-`devbox up` lets in the keys of `--ssh-keys` (by default your `authorized_keys` on the server). They
-are kept in `/etc/devbox/authorized_keys`, which belongs to root and which the gateway only reads.
-Then, on the server:
+In DevRex, *Settings, Your Mac, Connect a computer* has one line to copy ([devrex.md](devrex.md)). Paste it into a terminal of the computer; it works once, for ten minutes, on macOS and Linux. It:
+
+- makes a key for this alone, `~/.ssh/devbox_ed25519`, and sends its public half;
+- writes the gateway's host key to `~/.ssh/known_hosts_devbox`, so that the first connection already checks it;
+- puts `Host devbox` at the top of `~/.ssh/config`, between `# >>> devbox` and `# <<< devbox`, and leaves the rest as it is (the file from before is `~/.ssh/config.before-devbox`). If ssh cannot read the file with it, the file is put back;
+- on a Mac, asks whether your agents may use it for iPhone apps ([mac.md](mac.md));
+- logs in once and says that it worked. A sleeping devbox is not woken for it.
+
+The page then lists the computer, with when it was last there and **Remove**, which closes its open connections too.
+
+On the server, the keys of `/etc/devbox/authorized_keys` are let in as well. `devbox up` puts there the keys you log in to the server with (or those of `--ssh-keys`), the first time it runs:
 
 ```
-devbox pair                                      let a phone or a computer in, to the devbox, the server or both (rex.md)
-devbox ssh connect [--name devbox] [--port 22]   one block to paste on a computer whose key is let in already
-devbox ssh keys                                  every key, with where it may go and when it was last used
-devbox ssh keys add <line, file or ->            let a key into the devbox: a public key line, a file that holds one, or - for standard input
-devbox ssh keys remove <name|fp> [--from W]      take a key away, by its name or its fingerprint; asks where from when it may go to both (whatever it is named in each list)
-devbox ssh keys --host [add|remove]              the keys that may reach the server's own shell (phone.md)
-devbox ssh unban <address>                       lift the gateway's ban of an address
-devbox ssh status                                the SSH host, the gateway's host key, whether the devbox lets the gateway in
+devbox ssh keys                          every key, who let it in and when it was last used
+devbox ssh keys add <line, file or ->    let a key in: a public key line, a file that holds one, or - for standard input
+devbox ssh keys remove <name|fp>         take a key away, by its name or its fingerprint
+devbox ssh unban <address>               lift the gateway's ban of an address
+devbox ssh status                        the SSH host, the gateway's host key, whether the devbox lets the gateway in
 ```
 
-The keys you log in to the server with are let in the first time `devbox up` runs, each under the name it has in your `~/.ssh/authorized_keys` (`ada@laptop`); one without a name is listed as `from ~/.ssh/authorized_keys: …` with the end of the key. A key that was not used for two weeks or more is named under the list, with the command that takes it away. Nothing removes a key but you.
-
-### A computer
-
-`devbox ssh connect` prints a block. Paste it into a terminal on each Mac or Linux computer;
-it needs only `sh` and OpenSSH. It:
-
-- writes the gateway's host key to `~/.ssh/known_hosts_devbox`, so the first connection already
-  checks it;
-- puts this at the top of `~/.ssh/config`, between `# >>> devbox devbox` and `# <<< devbox devbox`,
-  replacing the block an earlier paste wrote (the file is copied to `~/.ssh/config.before-devbox`
-  before devbox first changes it):
-
-  ```
-  Host devbox
-    HostName devbox.<domain>
-    Port 22
-    User <you>
-    UserKnownHostsFile ~/.ssh/known_hosts_devbox
-    StrictHostKeyChecking yes
-    ConnectTimeout 15
-    ServerAliveInterval 15
-    ServerAliveCountMax 3
-    SendEnv COLORTERM
-  Match all
-  ```
-
-  It gives up after 15 seconds when the server cannot be reached, keeps a quiet session open, ends
-  a dead one after about a minute instead of freezing the terminal, and tells programs in the devbox
-  when your terminal has full colour.
-
-  `Match all` closes the block, so the lines that were at the top of your file still apply to every
-  host;
-- logs in once with `ssh devbox` and says `ok`, or why not. A sleeping devbox is not woken and not waited for: ``ok. The devbox is asleep: `ssh devbox` wakes it.``
-
-Pasting it again changes nothing. The port is 22, the one your router forwards to the gateway;
-`--port 443` for a router that forwards another. `--name` makes another block, for another alias.
-To undo, delete the block and `~/.ssh/known_hosts_devbox`.
-
-A computer whose key is not let in yet: `devbox pair`, then answer `computer`. Its block sends
-the computer's key itself and writes `Host devbox` and `Host devbox-host` ([rex.md](rex.md#from-a-mac)).
-
-### The phone
-
-`devbox pair` shows a QR code of a link on your editor's host,
-`https://code.<domain>/__devbox/pair/<token>`. Point the phone's Camera app at it (not Rex's own
-*Pair via QR Code*, which is for Rex's servers), paste the key Rex gives with
-*Copy Public Key*, and send. The key is let in as `phone` (`--name` for another) everywhere you
-chose, each entry is tested through the gateway, and the command waits for the phone's first login
-([rex.md](rex.md)). The link works once and for ten minutes; it takes only a public key of a kind
-the gateway accepts. Every use is in the gateway's log. Without `qrencode` on the server, the link
-is printed alone.
-
-### The server's own shell
-
-With `devbox up --host-shell`, the user name `host` (`ssh host@devbox.<domain>`) reaches a shell on the server itself instead of the devbox, for the keys in `devbox ssh keys --host` only. It is meant for the Rex app ([phone.md](phone.md#the-servers-own-shell)), and plain OpenSSH works the same way, without port forwards. It never wakes the devbox.
+A key that was not used for two weeks or more is named under the list, with the command that takes it away. Nothing removes a key but you.
 
 ## Waking
 
@@ -105,13 +52,12 @@ when you mean it:
   shell: the session is the devbox's only then, even when its SSH answers before the wake's start is
   over (it sets the devbox's clock over that SSH).
 
-- **A command without a terminal** (`ssh devbox make`, `scp`, the Rex app) does not wake it: a
+- **A command without a terminal** (`ssh devbox make`, `scp`, an editor's remote) does not wake it: a
   client that reconnects by itself looks the same. It waits, and gets nothing but what the devbox
-  sends: no line on standard output or standard error, because the Rex app speaks its own protocol
-  over such a channel and one stray byte breaks it. Once the devbox wakes (the editor, Enter in a
-  terminal), it starts as soon as Rex in the devbox answers, together with every other command that
-  was waiting. `devbox status --why` records each one held. If the devbox cannot be started, it ends
-  with status 255; the reason is in the gateway's log and on the boot screen.
+  sends, because programs speak protocols of their own over such a channel and one stray byte breaks
+  them. Once the devbox wakes, it starts together with every other command that was waiting.
+  `devbox status --why` records each one held. If the devbox cannot be started, it ends with status
+  255; the reason is in the gateway's log and in DevRex.
 
 Only an authenticated connection can wake the devbox. Putting the devbox to sleep closes its SSH
 connections.
@@ -129,19 +75,17 @@ The gateway answers SSH itself. It is not a tunnel to the devbox's sshd.
   minute, with 4 of them logging in at once, and 128 may be logging in in all. At most 32
   connections are logged in at once.
 - **A key the gateway does not know is not an attack.** Clients offer every key of their agent, one
-  after another, and the Rex app retries by itself, so a refused key is told why in one line (an
-  SSH banner: `This key may not reach dev@devbox.<domain> (not a key of the devbox). On the server:
-  devbox pair`) and counts only towards a far limit. An address is banned for 15 minutes, your
-  keys included, after 5 connections in 10 minutes that offer no key (a scanner that wants a
-  password) or do not try to log in at all (a scan), or after more than 20 that did not log in.
-  Never banned: your home's own address, where the SSH host's name points (the gateway looks it up
-  every five minutes), and an address a key logged in from in the last day. A login forgives what
-  the address got wrong before. Asking whether a key would be let in, without the proof (`devbox
-  pair` and `devbox doctor` do), is neither a login nor a failure.
+  after another, so a refused key is told why in one line (an SSH banner: `This key may not reach
+  dev@devbox.<domain> (not a key of the devbox). Let it in at https://dev.<domain>/settings`) and
+  counts only towards a far limit. An address is banned for 15 minutes, your keys included, after 5
+  connections in 10 minutes that offer no key (a scanner that wants a password) or do not try to log
+  in at all (a scan), or after more than 20 that did not log in. Never banned: your home's own
+  address, where the SSH host's name points (the gateway looks it up every five minutes), and an
+  address a key logged in from in the last day. A login forgives what the address got wrong before.
 - **A ban is visible and can be lifted.** Every failure and ban is in the gateway's log;
   `devbox status` shows the counts of the last day and each address banned now, with when its ban
-  ends and why, and `devbox doctor` warns about it (fails, for your home's address). The ban goes
-  to your phone through ntfy, once a day for each address. `devbox ssh unban <address>` lifts it.
+  ends and why, and `devbox doctor` warns about it (fails, for your home's address). One that could
+  be yours is a notification, once a day for each address. `devbox ssh unban <address>` lifts it.
 - Then the gateway opens **its own SSH connection to the devbox**, as your user, with a key the devbox
   accepts only from the gateway's address, and checks the devbox's host key against the one
   `devbox up` recorded. Every channel and request is relayed between the two connections: shells,
@@ -150,6 +94,5 @@ The gateway answers SSH itself. It is not a tunnel to the devbox's sshd.
   rebuilt devbox does not change it.
 - The gateway sees what goes through a session, because it terminates SSH. That adds no trust: it
   already controls the devbox through Incus.
-- **`host@`, with the server's own shell on**, goes to the server's own sshd on `127.0.0.1:22` instead of the devbox, as your user on the server, with a key of the gateway's that `up` put in that user's `authorized_keys` (accepted from the server itself only) and the server's sshd host key that `up` recorded. Only the keys of `devbox ssh keys --host` are let in as `host`; session channels pass (shells, `exec`), forwards and agent forwarding do not. Every such session is in the gateway's log twice: when it starts and when it ends, with the key's fingerprint and the address.
 - Authorized keys are in OpenSSH's format, one per line. Lines with options (`command=`, `from=`)
   are refused. If the file can be written by anyone but root, nobody gets in.

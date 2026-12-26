@@ -133,10 +133,7 @@ fn an_agent_at_work_is_asked_about_and_not_now_changes_nothing() {
     // Answered "sleep": asked for, and asleep.
     let (code, out, _) = sleep(&system, SleepAsked::default(), "sleep");
     assert_eq!(code, 0, "{out}");
-    assert_eq!(
-        out,
-        "✓ asleep at 14:13 UTC; it wakes when you open the editor or a terminal, never by itself\n"
-    );
+    assert_eq!(out, "✓ asleep at 14:13 UTC; it wakes from DevRex or a terminal, never by itself\n");
     let request = read.lock().unwrap()[0].clone();
     let contract: Value =
         serde_json::from_str(&devbox_tests::read("tests/fixtures/contracts/sleep-request.json"))
@@ -163,7 +160,7 @@ fn sleep_with_yes_names_what_it_freezes_mid_turn() {
     assert_eq!((code, asked.as_str()), (0, ""), "{out}");
     assert_eq!(
         out,
-        "  claude on pts/1, at work: its turn waits and goes on after the wake\n  sleep on pts/5: it is frozen with the devbox and goes on after the wake\n✓ asleep at 14:13 UTC; it wakes when you open the editor or a terminal, never by itself\n"
+        "  claude on pts/1, at work: its turn waits and goes on after the wake\n  sleep on pts/5: it is frozen with the devbox and goes on after the wake\n✓ asleep at 14:13 UTC; it wakes from DevRex or a terminal, never by itself\n"
     );
 }
 
@@ -178,7 +175,7 @@ fn only_waiting_agents_sleep_without_a_question() {
     assert_eq!((code, asked.as_str()), (0, ""), "{out}");
     assert_eq!(
         out,
-        "  claude on pts/2, waiting for you since 14:03 UTC: it does not stop a sleep\n✓ asleep at 14:13 UTC; it wakes when you open the editor or a terminal, never by itself\n"
+        "  claude on pts/2, waiting for you since 14:03 UTC: it does not stop a sleep\n✓ asleep at 14:13 UTC; it wakes from DevRex or a terminal, never by itself\n"
     );
     assert_eq!(read.lock().unwrap().len(), 1);
 
@@ -516,7 +513,7 @@ fn the_warning_the_save_and_kept_awake_are_said_by_status_and_why() {
     *said.lock().unwrap() = json!({"lifecycle": "warning", "warning": {"began": now - 18_000, "sleepsAt": now + 42_000, "reason": "idle 5m",
         "text": "devbox goes to sleep in 60s (idle 5m): press any key to keep it awake"}});
     both(
-        "warning: goes to sleep in 42s (idle 5m) unless you do something: a key in any terminal or the editor keeps it awake",
+        "warning: goes to sleep in 42s (idle 5m) unless you do something: a key in any terminal or on DevRex keeps it awake",
     );
     let json: Value = serde_json::from_str(&run(&["devbox", "status", "--json"])).unwrap();
     assert_eq!(json["gateway"]["lifecycle"], "warning", "{json}");
@@ -525,7 +522,7 @@ fn the_warning_the_save_and_kept_awake_are_said_by_status_and_why() {
     for past in [0, 400, 13_000] {
         said.lock().unwrap()["warning"]["sleepsAt"] = json!(now - past);
         both(
-            "warning: goes to sleep now (idle 5m) unless you do something: a key in any terminal or the editor keeps it awake",
+            "warning: goes to sleep now (idle 5m) unless you do something: a key in any terminal or on DevRex keeps it awake",
         );
     }
     *said.lock().unwrap() = warning;

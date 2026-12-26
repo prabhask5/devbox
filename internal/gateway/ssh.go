@@ -19,7 +19,7 @@ import (
 )
 
 // The gateway's SSH server. It answers SSH itself on the TCP listener and on the
-// WebSocket of the SSH host: a connection is authenticated here, with a key the user paired,
+// WebSocket of the SSH host: a connection is authenticated here, with a key the user let in,
 // and only then may it wake the VM. The session is relayed over a second SSH connection, from
 // the gateway to the VM, channel by channel and request by request, so that everything SSH
 // can do works without the gateway knowing it.
@@ -42,7 +42,6 @@ type sshServer struct {
 
 	mu       sync.Mutex
 	sessions map[*sshSession]string // open sessions and the key each came in with
-	hosts    map[*hostSession]bool  // open sessions of the host's shell
 	loggedIn int                    // connections that logged in and have not ended: at most sshSessionsMax
 	health   struct {
 		rejectedAt     time.Time // the VM last refused the gateway's key
@@ -55,19 +54,18 @@ type sshServer struct {
 const sshRedraw = 100 * time.Millisecond // between frames of the wake on a terminal
 
 func newSSHServer(g *Gateway) (*sshServer, error) {
-	keys, err := loadSSHKeys(filepath.Join(g.opt.StateDir, "ssh"), filepath.Join(g.opt.ConfigDir, sshAuthorizedFile), filepath.Join(g.opt.ConfigDir, hostAuthorizedFile))
+	keys, err := loadSSHKeys(filepath.Join(g.opt.StateDir, "ssh"), filepath.Join(g.opt.ConfigDir, sshAuthorizedFile))
 	if err != nil {
 		return nil, err
 	}
-	server := &sshServer{g: g, keys: keys, guard: newSSHGuard(), sessions: map[*sshSession]string{}, hosts: map[*hostSession]bool{}, notified: map[string]time.Time{}, unsigned: loadUnsigned(keys.dir)}
+	server := &sshServer{g: g, keys: keys, guard: newSSHGuard(), sessions: map[*sshSession]string{}, notified: map[string]time.Time{}, unsigned: loadUnsigned(keys.dir)}
 	server.reloadKeys()
 	return server, nil
 }
 
-// reloadKeys reads authorized_keys and host_authorized_keys again when they changed, and ends
-// the sessions of keys that are no longer in them.
+// reloadKeys reads authorized_keys again when it changed, and ends the sessions of keys that are
+// no longer in it.
 func (s *sshServer) reloadKeys() {
-	s.reloadHostKeys()
 	warnings, changed := s.keys.reload()
 	for _, warning := range warnings {
 		s.g.log.Warn(warning)
@@ -95,8 +93,7 @@ type loginAttempt struct {
 	offered  bool   // a key
 	asked    string // "a password" or "a keyboard-interactive login", asked for instead of a key
 	accepted bool   // a key that may log in, which the client then did not prove it holds
-	key      string // the fingerprint of the last key accepted, and whether it was the host shell's
-	toHost   bool
+	key      string // the fingerprint of the last key accepted
 	refusal  string // why the first key was refused, as the log says it; the client is told it once
 }
 
@@ -104,7 +101,7 @@ type loginAttempt struct {
 // agent offered the public half without the private one, as macOS's agent does after a restart
 // until the key is loaded again.
 type Unsigned struct {
-	Name        string `json:"name"` // the device it was paired under
+	Name        string `json:"name"` // the device it is
 	Fingerprint string `json:"fingerprint"`
 	From        string `json:"from"`
 	At          int64  `json:"at"` // Unix ms
@@ -137,14 +134,13 @@ func (s *sshServer) config(conn net.Conn, tried *loginAttempt) *ssh.ServerConfig
 			permissions, err := s.publicKey(meta.User(), key)
 			if err == nil {
 				tried.accepted = true
-				tried.key, tried.toHost = permissions.Extensions["fingerprint"], permissions.Extensions["to"] == "host"
+				tried.key = permissions.Extensions["fingerprint"]
 				return permissions, nil
 			}
 			if tried.refusal != "" {
 				return nil, err
 			}
-			// The first key refused tells the client why, once: OpenSSH shows it, and so does
-			// the Rex app when it shows banners. Clients offer every key they have, so a later
+			// The first key refused tells the client why, once: OpenSSH shows it. Clients offer every key they have, so a later
 			// key may still log in.
 			tried.refusal = err.Error()
 			return nil, &ssh.BannerError{Err: err, Message: s.refusedBanner(meta.User(), err.Error())}
@@ -162,21 +158,13 @@ func (s *sshServer) config(conn net.Conn, tried *loginAttempt) *ssh.ServerConfig
 
 // The reasons a key is refused, as the log and the client's banner say them.
 const (
-	refusedNotVMKey     = "not a key of the devbox"
-	refusedNotHostKey   = "not a key of the server's own shell"
-	refusedHostShellOff = "the server's own shell is off"
-	refusedNotUser      = "not the devbox user"
+	refusedNotVMKey = "not a key of the devbox"
+	refusedNotUser  = "not the devbox user"
 )
 
 // publicKey decides on a key offered for user.
 func (s *sshServer) publicKey(user string, key ssh.PublicKey) (*ssh.Permissions, error) {
 	settings := s.g.settings()
-	if settings != nil && user == hostShellUser {
-		if settings.host.HostShell == nil {
-			return nil, errors.New(refusedHostShellOff)
-		}
-		return s.hostShellKey(key)
-	}
 	if settings == nil || user != settings.host.User {
 		return nil, errors.New(refusedNotUser)
 	}
@@ -203,10 +191,14 @@ func (s *sshServer) refusedBanner(user, reason string) string {
 	}
 	if reason == refusedNotUser {
 		if settings := s.g.settings(); settings != nil {
-			reason += ", which is " + settings.host.User + "@ (and host@ for the server itself)"
+			reason += ", which is " + settings.host.User + "@"
 		}
 	}
-	return "This key may not reach " + where + " (" + reason + "). On the server: " + s.g.command() + " pair\n"
+	let := "On the server: " + s.g.command() + " ssh keys"
+	if hosts := s.g.devHost.Load(); hosts != nil {
+		let = "Let it in at https://" + (*hosts)[0] + "/settings"
+	}
+	return "This key may not reach " + where + " (" + reason + "). " + let + "\n"
 }
 
 // serve handles one connection from its first byte to its end.
@@ -257,17 +249,10 @@ func (s *sshServer) serve(ctx context.Context, conn net.Conn, source string) {
 		s.mu.Unlock()
 	}()
 	fingerprint := client.Permissions.Extensions["fingerprint"]
-	if client.Permissions.Extensions["to"] == "host" {
-		// When a key was last used is the same record for both lists: `devbox pair` waits on it.
-		s.keys.markUsed(fingerprint, s.g.now())
-		s.signed(fingerprint)
-		s.serveHost(ctx, client, channels, requests, source)
-		return
-	}
 	s.g.log.Info("ssh: logged in", "from", source, "key", fingerprint, "name", s.nameOf(fingerprint))
 
 	// From here on the connection is the user's: it may wake the VM, and ends when the VM is
-	// put to sleep. Logging in is not activity (the Rex app logs in whenever it is opened);
+	// put to sleep. Logging in is not activity (an editor's remote and the Mac bridge log in by themselves);
 	// typing in a terminal is.
 	tracked := s.g.track(conn, false)
 	defer tracked.Close() //nolint:errcheck // closing a finished connection
@@ -298,13 +283,13 @@ func (s *sshServer) serve(ctx context.Context, conn net.Conn, source string) {
 // notLoggedIn ends a connection that did not log in: it is logged and counted, and its address
 // banned when what it and those before it did looks like an attack, unless it is the house's.
 //
-// local is a connection from this host itself: `devbox pair` and `doctor` asking about a key.
+// local is a connection from this host itself: `doctor` asking about a key.
 func (s *sshServer) notLoggedIn(ctx context.Context, source string, tried *loginAttempt, err error, local bool) {
 	now := s.g.now()
 	what := attempt{reason: tried.refusal}
 	switch {
 	case tried.accepted && local:
-		// A key that may log in, without the proof that the client holds it: `devbox pair` and
+		// A key that may log in, without the proof that the client holds it:
 		// `doctor` asking whether the gateway would let a key in. Nothing was guessed.
 		s.guard.left(source, now)
 		s.g.log.Info("ssh: a key that may log in was asked about", "from", source)
@@ -314,9 +299,6 @@ func (s *sshServer) notLoggedIn(ctx context.Context, source string, tried *login
 		// public half only. Nothing was guessed; said once for the connection.
 		s.guard.left(source, now)
 		name := s.nameOf(tried.key)
-		if tried.toHost {
-			name = s.keys.hostShell.name(tried.key)
-		}
 		if name == "" {
 			name = tried.key
 		}
@@ -366,10 +348,6 @@ func (s *sshServer) notLoggedIn(ctx context.Context, source string, tried *login
 // pushBan tells the user's phone about a ban of an address that could be theirs, once a day for
 // each address, naming the command as the user types it (`moi devbox` under moi).
 func (s *sshServer) pushBan(source string, now time.Time, after string) {
-	settings := s.g.settings()
-	if settings == nil || !s.g.pushesTo(settings) {
-		return
-	}
 	s.mu.Lock()
 	last, told := s.notified[source]
 	if told && now.Sub(last) < 24*time.Hour {
@@ -383,12 +361,7 @@ func (s *sshServer) pushBan(source string, now time.Time, after string) {
 	}
 	s.notified[source] = now
 	s.mu.Unlock()
-	s.g.sendPush(settings.ntfy, push{
-		title:    "SSH: banned " + source,
-		body:     fmt.Sprintf("%s may not connect until %s, after %s. A key that is let in came from it before. If it is yours, on the server: %s ssh unban %s", source, clock(now.Add(sshBanFor)), after, s.g.command(), source),
-		priority: 3,
-		tags:     []string{"no_entry"},
-	})
+	s.g.push("SSH: banned "+source, fmt.Sprintf("%s may not connect until %s, after %s. A key that is let in came from it before. If it is yours, on the server: %s ssh unban %s", source, clock(now.Add(sshBanFor)), after, s.g.command(), source))
 }
 
 // problems are the SSH server's health problems, for /__devbox/health.
@@ -562,11 +535,10 @@ func (s *sshSession) asleep() bool {
 
 // held keeps a login to the sleeping devbox from waking it: only someone at a terminal does,
 // with a key (ARCHITECTURE.md § The gateway's SSH server). A session with a terminal is told so
-// and wakes it with a key. Anything else (the Rex app back in front, a client that reconnects by
-// itself) gets no byte, and waits until the devbox wakes for another reason, or it leaves.
+// and wakes it with a key. Anything else (a client that reconnects by itself) gets no byte, and waits until the devbox wakes for another reason, or it leaves.
 func (s *sshSession) held(ctx context.Context) error {
 	first := s.started(ctx)
-	said := s.who() + " tried to reconnect: it stays asleep until you open a terminal or the editor"
+	said := s.who() + " tried to reconnect: it stays asleep until you wake it, in a terminal or DevRex"
 	s.g.mu.Lock()
 	s.g.decideOncePerSleep(DecisionHeld, said)
 	s.g.mu.Unlock()
@@ -747,8 +719,8 @@ func (s *sshSession) tell(what func(*wakeDisplay)) {
 }
 
 // wakeDisplay writes the wake to the client's first session when it has a terminal. A
-// session without one gets no byte the VM did not send: the Rex app speaks its own protocol
-// over it, and one stray byte breaks it.
+// session without one gets no byte the VM did not send: programs speak their own protocols
+// over it, and one stray byte breaks them.
 type wakeDisplay struct {
 	channel     ssh.Channel
 	interactive bool
@@ -777,7 +749,7 @@ func (d *wakeDisplay) failed(reason string) {
 	_ = d.channel.Close()
 }
 
-// who is the name the session's key was paired under, or its fingerprint.
+// who is the name the session's key has, or its fingerprint.
 func (s *sshSession) who() string {
 	if name := s.server.nameOf(s.fingerprint); name != "" {
 		return name
@@ -785,16 +757,8 @@ func (s *sshSession) who() string {
 	return s.fingerprint
 }
 
-// wakeCause is what the history and the awake page say began a wake from this login: the
-// Rex app reconnecting, by itself in the background too, or another SSH client, with the name
-// its key was paired under.
-func (s *sshSession) wakeCause() string {
-	name := s.who()
-	if strings.Contains(strings.ToLower(string(s.client.ClientVersion())), "rex") {
-		return "Rex (" + name + ") reconnected"
-	}
-	return "an SSH login (" + name + ")"
-}
+// wakeCause is what the history says began a wake from this login.
+func (s *sshSession) wakeCause() string { return "an SSH login (" + s.who() + ")" }
 
 // wait wakes the VM and waits until its SSH server answers, drawing the wake for the client.
 func (s *sshSession) wait(ctx context.Context) error {
@@ -1005,8 +969,8 @@ func (s *sshSession) clientChannel(asked ssh.NewChannel) {
 		}
 		s.mu.Unlock()
 	}
-	// Held until the VM's SSH server answers; a session without a terminal (the Rex app's
-	// channels) until Rex answers as well, released with every other held channel at once.
+	// Held until the VM's SSH server answers; a session without a terminal (a program's
+	// channel) until Rex answers as well, released with every other held channel at once.
 	var queued []*ssh.Request
 	var held <-chan struct{}
 	for {
@@ -1120,9 +1084,9 @@ func forward(to ssh.Channel, request *ssh.Request) {
 	}
 }
 
-// activity says what of a channel's input from the client is the user using the devbox. The
-// Rex app's channels (commands without a terminal, or a forward of the Rex server's socket) are
-// not: an app left open must not keep the VM awake; the agents it runs do, through `devbox busy`.
+// activity says what of a channel's input from the client is the user using the devbox. A
+// program's channels (commands without a terminal, or a forward of a socket) are
+// not: an editor left open must not keep the VM awake; the agents it runs do, through `devbox busy`.
 type activity int
 
 const (
@@ -1410,7 +1374,7 @@ func (s *sshServer) unsignedKeys() []Unsigned {
 	s.mu.Unlock()
 	list := make([]Unsigned, 0, len(all))
 	for _, u := range all {
-		if s.lets(u.Fingerprint) || s.keys.hostShell.allowedFingerprint(u.Fingerprint) {
+		if s.lets(u.Fingerprint) {
 			list = append(list, u)
 		}
 	}

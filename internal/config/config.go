@@ -1,7 +1,7 @@
-// Package config parses the host's TOML files the gateway reads: its config, the host
-// secrets and the ntfy settings. Parsing checks the whole file and reports every problem at once.
+// Package config parses the gateway's config. Parsing checks the whole file and reports every
+// problem at once.
 //
-// The Rust side (devbox-core) writes and reads the same files. Both parsers are held to the
+// The Rust side (devbox-core) writes and reads the same file. Both parsers are held to the
 // golden files in tests/fixtures/config, so they agree on every message and resolved value.
 package config
 
@@ -15,16 +15,10 @@ import (
 	"time"
 
 	"github.com/BurntSushi/toml"
-
-	"github.com/prabhask5/devbox/internal/secret"
 )
 
-// The versions of the files this build reads.
-const (
-	GatewayVersion     = 1
-	HostSecretsVersion = 1
-	NtfyVersion        = 1
-)
+// GatewayVersion is the version of the file this build reads.
+const GatewayVersion = 1
 
 // Gateway is /etc/devbox/gateway.toml: written by `devbox up`, read by the gateway.
 type Gateway struct {
@@ -37,16 +31,6 @@ type Gateway struct {
 	Sleep    Sleep   `json:"sleep"`
 	Wake     Wake    `json:"wake"`
 	Monitor  Monitor `json:"monitor"`
-	// HostShell lets the SSH user `host` into the host itself; absent, the host shell is off.
-	HostShell *HostShell `json:"host_shell,omitempty"`
-}
-
-// HostShell is how the gateway reaches the host's own sshd for the SSH user `host`: as the
-// user's account on the host, with a key of the gateway's own that only that user lets in.
-type HostShell struct {
-	User       string `json:"user"`         // the user's account on the host
-	Address    string `json:"address"`      // the host's sshd, 127.0.0.1:22
-	SSHHostKey string `json:"ssh_host_key"` // recorded by `devbox up`; the only key accepted
 }
 
 // Monitor is where the gateway reports the VM's maintenance: an Uptime Kuma push monitor, the
@@ -101,22 +85,6 @@ type Wake struct {
 	SyncWait string `json:"sync_wait"` // how long a wake waits for the repo sync before going on without it
 }
 
-// HostSecrets is /etc/devbox/secrets.toml (mode 0600).
-type HostSecrets struct {
-	Version          int           `json:"version"`
-	WakePasswordHash secret.Secret `json:"wake_password_hash"` // argon2id PHC string
-	CookieSecret     secret.Secret `json:"cookie_secret"`      // signs wake cookies
-}
-
-// Ntfy is /etc/devbox/ntfy.toml (mode 0600): where pushes to the user's phone go. On a public
-// server the topic is the secret.
-type Ntfy struct {
-	Version int            `json:"version"`
-	URL     string         `json:"url"`
-	Topic   secret.Secret  `json:"topic"`
-	Token   *secret.Secret `json:"token,omitempty"`
-}
-
 // Error lists everything wrong with a file, one problem per line, each starting with the
 // file's name and, where there is one, the key ("gateway.toml: vm.code_port: expected …").
 type Error struct{ Problems []string }
@@ -127,16 +95,6 @@ func (e *Error) Error() string { return strings.Join(e.Problems, "\n") }
 // are keys this version does not know and ignores.
 func GatewayFile(name string, data []byte) (*Gateway, []string, error) {
 	return parse[Gateway](name, data, gatewaySpec, GatewayVersion, nil)
-}
-
-// HostSecretsFile parses the host secrets.
-func HostSecretsFile(name string, data []byte) (*HostSecrets, []string, error) {
-	return parse[HostSecrets](name, data, secretsSpec, HostSecretsVersion, nil)
-}
-
-// NtfyFile parses the ntfy settings.
-func NtfyFile(name string, data []byte) (*Ntfy, []string, error) {
-	return parse[Ntfy](name, data, ntfySpec, NtfyVersion, nil)
 }
 
 // Duration converts a duration that passed validation ("15m", "90s", "1h30m").

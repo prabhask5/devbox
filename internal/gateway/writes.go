@@ -113,13 +113,6 @@ func (g *Gateway) idleLimit(s *settings) time.Duration {
 	return s.idle
 }
 
-// idleLimitNow is [Gateway.idleLimit] for a caller that does not hold mu.
-func (g *Gateway) idleLimitNow(s *settings) time.Duration {
-	g.mu.Lock()
-	defer g.mu.Unlock()
-	return g.idleLimit(s)
-}
-
 // sleepWrites is the day's writes for the status, or nil before the first sleep of a day; the
 // caller holds mu.
 func (g *Gateway) sleepWrites() *SleepWrites {

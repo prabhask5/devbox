@@ -276,7 +276,7 @@ func TestOpenSSHIsShownTheWakeOfASleepingDevbox(t *testing.T) {
 	}
 
 	// Without a terminal: the command does not wake the devbox, waits, and gets nothing but what
-	// the VM sends (ARCHITECTURE.md § The gateway's SSH server: the Rex app speaks its own
+	// the VM sends (ARCHITECTURE.md § The gateway's SSH server: a program over SSH speaks its own
 	// protocol on such a channel).
 	put()
 	stopped := len(h.incus.StateChanges())
@@ -311,14 +311,14 @@ func TestOpenSSHIsShownTheWakeOfASleepingDevbox(t *testing.T) {
 }
 
 // ARCHITECTURE.md § The gateway's SSH server: the login test of the blocks a computer pastes
-// (`devbox pair`'s and `devbox ssh connect`'s: crates/devbox-core/src/setup/login.sh), run with
+// (DevRex's line for a new computer: internal/api/login.sh), run with
 // the real client. A login without a terminal to a sleeping devbox is held without a byte, so
 // the test logs in on a terminal: awake, it logs in; asleep, it ends at once on the gateway's
 // word that the devbox sleeps, and wakes nothing; a key that is not let in fails with ssh's words.
 func TestTheBlocksLoginTestNeverWaitsOnASleepingDevbox(t *testing.T) {
 	h := start(t)
 	o := newOpenSSH(t, h)
-	login, err := os.ReadFile(filepath.Join(repo.Root(t), "crates/devbox-core/src/setup/login.sh"))
+	login, err := os.ReadFile(filepath.Join(repo.Root(t), "internal/api/login.sh"))
 	if err != nil {
 		t.Fatal(err)
 	}

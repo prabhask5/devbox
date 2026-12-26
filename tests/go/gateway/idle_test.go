@@ -101,9 +101,7 @@ func TestMinUpAndModeOffKeepTheVMAwake(t *testing.T) {
 		h.awake()
 		h.clock.Advance(10 * time.Hour)
 		never(t, "sleeping with sleep.mode = off", h.asleep)
-		if health := h.health(); health.Status != gateway.HealthOK {
-			t.Errorf("a devbox that never sleeps by choice is healthy: %+v", health)
-		}
+		eventually(t, "a devbox that never sleeps by choice to be healthy", func() bool { return h.health().Status == gateway.HealthOK })
 	})
 	t.Run("mode shutdown", func(t *testing.T) {
 		h := start(t, withFakeClock(), withConfig("[sleep]\nidle = \"15m\"\nmin_up = \"5m\"\nmode = \"shutdown\""))
@@ -166,7 +164,7 @@ func TestProxiedRequestsCountAsActivityExceptStreamsAndHealthChecks(t *testing.T
 	h := start(t, withFakeClock())
 	h.awake()
 	// Only someone logged in uses the devbox.
-	owner := cookie(signedCookie(t, h.clock.Now().Add(24*time.Hour)))
+	owner := cookie(h.cookie())
 	idleMs := func() int {
 		h.t.Helper()
 		before := h.status().ServerNow
@@ -214,7 +212,7 @@ func TestProxiedRequestsCountAsActivityExceptStreamsAndHealthChecks(t *testing.T
 func TestWebSocketTrafficCountsAsActivityOnlyAboveTheThreshold(t *testing.T) {
 	h := start(t, withFakeClock(), withConfig("[sleep]\nidle = \"15m\"\nmin_up = \"5m\"\nactivity_bytes_per_min = 4096"))
 	h.awake()
-	socket, code := h.dialWS(codeHost, "/ws", "Cookie: "+signedCookie(t, h.clock.Now().Add(24*time.Hour)))
+	socket, code := h.dialWS(codeHost, "/ws", "Cookie: "+h.cookie())
 	if code != 101 {
 		t.Fatal(code)
 	}
@@ -228,7 +226,7 @@ func TestWebSocketTrafficCountsAsActivityOnlyAboveTheThreshold(t *testing.T) {
 	}
 	eventually(t, "the idle report", func() bool { return gatewayIdle() == 14*60000 })
 	// A tab opening its socket again (after a wake, on a phone back in signal) is not activity.
-	again, code := h.dialWS(codeHost, "/ws", "Cookie: "+signedCookie(t, h.clock.Now().Add(24*time.Hour)))
+	again, code := h.dialWS(codeHost, "/ws", "Cookie: "+h.cookie())
 	if code != 101 {
 		t.Fatal(code)
 	}
@@ -253,16 +251,13 @@ func TestWebSocketTrafficCountsAsActivityOnlyAboveTheThreshold(t *testing.T) {
 		BytesPerMinute []struct{ At, Bytes int64 }
 		Threshold      int
 	}
-	h.get(codeHost, "/__devbox/history", cookie(signedCookie(t, h.clock.Now().Add(time.Hour)))).json(t, &tuning)
+	h.get(codeHost, "/__devbox/history").json(t, &tuning)
 	var most int64
 	for _, minute := range tuning.BytesPerMinute {
 		most = max(most, minute.Bytes)
 	}
 	if tuning.Threshold != 4096 || most < 5000 || most > 5100 || len(tuning.BytesPerMinute) > 60 {
 		t.Errorf("history: threshold %d, busiest minute %d bytes, %d minutes", tuning.Threshold, most, len(tuning.BytesPerMinute))
-	}
-	if resp := h.get(codeHost, "/__devbox/history"); resp.code != 401 {
-		t.Errorf("history without the wake cookie: HTTP %d", resp.code)
 	}
 	if _, err := os.Stat(filepath.Join(h.stateDir, "traffic.json")); err != nil {
 		t.Errorf("traffic.json: %v", err)
@@ -273,10 +268,10 @@ func TestRequestBodiesCountTowardsTheThreshold(t *testing.T) {
 	h := start(t, withFakeClock())
 	h.awake()
 	// Signed in: what someone not signed in sends is never the user's activity.
-	h.do("POST", codeHost, "/upload", strings.Repeat("x", 30000), cookie(signedCookie(t, h.clock.Now().Add(time.Hour))))
+	h.do("POST", codeHost, "/upload", strings.Repeat("x", 30000), cookie(h.cookie()))
 	var tuning struct{ BytesPerMinute []struct{ Bytes int64 } }
 	eventually(t, "the upload in the traffic log", func() bool {
-		h.get(codeHost, "/__devbox/history", cookie(signedCookie(t, h.clock.Now().Add(time.Hour)))).json(t, &tuning)
+		h.get(codeHost, "/__devbox/history").json(t, &tuning)
 		for _, minute := range tuning.BytesPerMinute {
 			if minute.Bytes == 30000 {
 				return true
@@ -314,7 +309,7 @@ func TestAManualStartIsNoticedAndGetsAFullIdlePeriod(t *testing.T) {
 func TestAnEditorTabsOwnKeepAlivesAreNotActivityHoweverMany(t *testing.T) {
 	h := start(t, withFakeClock(), withConfig("[sleep]\nidle = \"15m\"\nmin_up = \"5m\"\nactivity_bytes_per_min = 4096"))
 	h.awake()
-	socket, code := h.dialWS(codeHost, "/ws", "Cookie: "+signedCookie(t, h.clock.Now().Add(24*time.Hour)))
+	socket, code := h.dialWS(codeHost, "/ws", "Cookie: "+h.cookie())
 	if code != 101 {
 		t.Fatal(code)
 	}

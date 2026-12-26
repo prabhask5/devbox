@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/prabhask5/devbox/internal/devapi"
@@ -78,15 +79,60 @@ func (a *API) visitor(r *http.Request) *visitor {
 		key, host, cookie = c.Value, httpx.RequestHost(r), true
 	}
 	v := &visitor{hash: digest(key), host: host, cookie: cookie}
-	var until int64
-	err := a.db.QueryRowContext(r.Context(), `SELECT device, until FROM tokens WHERE hash = ? AND host = ?`, v.hash, host).Scan(&v.device, &until)
-	if err != nil {
-		return nil
-	}
-	if v.until = time.UnixMilli(until); !v.until.After(a.now()) {
+	v.device, v.until = a.in.find(v.hash+" "+host, func() (device string, until int64, err error) {
+		err = a.db.QueryRowContext(r.Context(), `SELECT device, until FROM tokens WHERE hash = ? AND host = ?`, v.hash, host).Scan(&device, &until)
+		return device, until, err
+	})
+	if !v.until.After(a.now()) {
 		return nil
 	}
 	return v
+}
+
+// signIns remembers who is in, so that the editor's every request does not ask the database.
+type signIns struct {
+	mu   sync.Mutex
+	turn int // counts what made it forget: an answer from before one of those is not kept
+	all  map[string]signedIn
+}
+
+type signedIn struct {
+	device string
+	until  time.Time
+}
+
+const signInsMax = 256
+
+func (s *signIns) find(key string, ask func() (string, int64, error)) (string, time.Time) {
+	s.mu.Lock()
+	is, ok := s.all[key]
+	turn := s.turn
+	s.mu.Unlock()
+	if ok {
+		return is.device, is.until
+	}
+	device, until, err := ask()
+	if err != nil {
+		return "", time.Time{}
+	}
+	is = signedIn{device, time.UnixMilli(until)}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.turn == turn {
+		if s.all == nil || len(s.all) >= signInsMax {
+			s.all = map[string]signedIn{}
+		}
+		s.all[key] = is
+	}
+	return is.device, is.until
+}
+
+// forget has everybody looked up again: a device was removed, or a sign-in renewed.
+func (s *signIns) forget() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.turn++
+	s.all = nil
 }
 
 // SignedIn says whether a request, at DevRex's address or the editor's, is somebody's who is in.
@@ -100,7 +146,11 @@ func (a *API) seen(w http.ResponseWriter, r *http.Request, v *visitor) {
 		return
 	}
 	until := now.Add(signedInFor)
-	if _, err := a.db.ExecContext(r.Context(), `UPDATE tokens SET until = ? WHERE hash = ?`, until.UnixMilli(), v.hash); err != nil || !v.cookie {
+	if _, err := a.db.ExecContext(r.Context(), `UPDATE tokens SET until = ? WHERE hash = ?`, until.UnixMilli(), v.hash); err != nil {
+		return
+	}
+	a.in.forget()
+	if !v.cookie {
 		return
 	}
 	if c, err := r.Cookie(cookieIn); err == nil {
@@ -611,6 +661,16 @@ func safeNext(next string) string {
 		}
 	}
 	return next
+}
+
+// SignOut signs out whoever makes a request at the editor's address: code-server's own "Sign out".
+func (a *API) SignOut(w http.ResponseWriter, r *http.Request) {
+	if v := a.visitor(r); v != nil {
+		if err := a.remove(r.Context(), v.device); err != nil {
+			a.log.Warn("a device could not be signed out", "error", err)
+		}
+	}
+	clearCookie(w, cookieIn)
 }
 
 func (a *API) signOut(w http.ResponseWriter, r *http.Request, v *visitor) {

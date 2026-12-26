@@ -8,6 +8,8 @@ import (
 	"image"
 	"image/color"
 	"image/png"
+	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -268,7 +270,11 @@ func TestPictures(t *testing.T) {
 	if n := all.List[0].Notes; len(n) != 1 || !n[0].Sent || n[0].X != 0.5 {
 		t.Errorf("the comment: %+v", n)
 	}
+	h.until("the answer", 10e9, func() bool { return said(h.chat(id), "say", "Too dark") })
 	c := h.chat(id)
+	if i := slices.IndexFunc(c.Items, func(i devapi.Item) bool { return strings.Contains(i.Text, "I commented") }); i >= 0 {
+		t.Errorf("the comments are there twice:\n%s", c)
+	}
 	if c.Shots == nil || c.Shots.Count != 1 || !slices.ContainsFunc(c.Items, func(i devapi.Item) bool { return i.K == "comments" && slices.Equal(i.Texts, []string{"say Too dark"}) }) {
 		t.Errorf("the chat: %+v\n%s", c.Shots, c)
 	}
@@ -298,7 +304,8 @@ func TestAPictureInAMessage(t *testing.T) {
 				t.Logf("%s\n%s", h.chat(id), h.screen(id))
 			}
 		}()
-		h.until("the answer", 20e9, func() bool { return said(h.chat(id), "say", "I see it") })
+		// What the model says is there as it streams, a moment before the agent wrote down the message.
+		h.until("the message and its answer", 20e9, func() bool { c := h.chat(id); return said(c, "say", "I see it") && said(c, "you", "I see it") })
 		var mine *devapi.Item
 		for _, i := range h.chat(id).Items {
 			if i.ID == "m2" {
@@ -371,6 +378,9 @@ func TestADocFromAnAgent(t *testing.T) {
 		}
 		h.must(http.MethodPost, "docs/speed-plan/comments/send", map[string]string{"to": id}, nil)
 		h.stands(id, devapi.Idle)
+		if c := h.chat(id); strings.Count(c.String(), "How fast?") != 1 || strings.Contains(c.String(), "I commented") {
+			t.Errorf("the comment in the chat:\n%s", c)
+		}
 		h.send(id, "m2", `run devbox doc edit speed-plan --old 'Make it fast.' --new 'Make it 120 fps.' && devbox doc resolve speed-plan c1 --note 'Said how fast'`+"\nsay Changed it")
 		h.until("the change", 60e9, func() bool { return said(h.chat(id), "say", "Changed it") })
 		d = h.doc("speed-plan")
@@ -586,6 +596,9 @@ func TestAConnection(t *testing.T) {
 		t.Fatalf("its sign-in page: %s", made.URL)
 	}
 	h.http.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	if back, err := h.http.Get("http://devrexd/connections/back?code=x&state=unknown"); err != nil || back.Header.Get("Location") != "/settings/connections?refused" {
+		t.Errorf("a sign-in nobody began: %v %v", back, err)
+	}
 	back, err := h.http.Get("http://devrexd/connections/back?code=the-code&state=" + url.QueryEscape(q.Get("state")))
 	if err != nil || back.StatusCode != http.StatusSeeOther {
 		t.Fatalf("back from it: %v %v", back, err)
@@ -614,5 +627,53 @@ func TestAConnection(t *testing.T) {
 	plan, _ := os.ReadFile(filepath.Join(h.home, "state", "sessions", id, "start.json"))
 	if !strings.Contains(string(plan), `\"notes\"`) || strings.Contains(string(plan), "FAKE-access") {
 		t.Errorf("what the agent is told: %s", plan)
+	}
+}
+
+// `devrexd mac` is a session's way to the user's Mac, which is on devbox's localhost and not on
+// the session's: both ways, whole, and over once the Mac's end is.
+func TestASessionReachesTheUsersMac(t *testing.T) {
+	h := start(t)
+	h.close()
+	mac, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer mac.Close()
+	_, h.o.Mac, _ = net.SplitHostPort(mac.Addr().String())
+	h.open()
+	go func() {
+		for {
+			c, err := mac.Accept()
+			if err != nil {
+				return
+			}
+			go func() {
+				defer c.Close()
+				_, _ = io.WriteString(c, "SSH-2.0-mac\r\n")
+				_, _ = io.CopyN(c, c, 1<<20)
+			}()
+		}
+	}()
+	run := func(in io.Reader) (string, error) {
+		cmd := exec.CommandContext(t.Context(), h.o.Self, "mac")
+		cmd.Env = []string{"DEVREXD_SOCKET=" + h.o.Socket}
+		cmd.Stdin = in
+		out, err := cmd.Output()
+		return string(out), err
+	}
+	sent := strings.Repeat("0123456789abcdef", 1<<16)
+	hold, more, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer more.Close()
+	go func() { _, _ = io.WriteString(more, sent) }()
+	if out, err := run(hold); err != nil || out != "SSH-2.0-mac\r\n"+sent {
+		t.Errorf("%d bytes came back: %v", len(out), err)
+	}
+	_ = mac.Close()
+	if out, err := run(strings.NewReader("")); err == nil || out != "" {
+		t.Errorf("without a Mac: %q, %v", out, err)
 	}
 }

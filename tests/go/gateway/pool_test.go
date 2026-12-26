@@ -122,7 +122,7 @@ func TestASleepThatWouldNotFitIsNotTried(t *testing.T) {
 	if pool := h.status().Pool; pool.SleepFits || !pool.Low {
 		t.Errorf("pool: %+v", pool)
 	}
-	resp := h.do("POST", codeHost, "/__devbox/sleep", "{}", jsonBody, cookie(h.login()))
+	resp := h.press("sleep")
 	if resp.code != http.StatusConflict || !strings.Contains(resp.body, "so it stays awake") {
 		t.Errorf("a sleep asked for: HTTP %d %s", resp.code, resp.body)
 	}

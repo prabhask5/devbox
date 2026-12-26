@@ -64,7 +64,7 @@ const maintenanceHolds = time.Hour
 
 // stopsText is what the shells in the VM are told with it: what becomes of their terminal, which
 // closes, or, in an app that connects again by itself, stands still with what it showed last.
-const stopsText = ": its terminals stop then; ssh devbox or the editor wakes it"
+const stopsText = ": its terminals stop then; ssh devbox or DevRex wakes it"
 
 // frozenText is what the sleep does to agents (each "claude on pts/3") that were at work when
 // their memory began to be saved: they are frozen with the VM, and go on.

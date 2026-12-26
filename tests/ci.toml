@@ -6,20 +6,21 @@ version = 2
 # Every merge that changes what ships is the next minor release; devbox-update installs it.
 [release]
 when = "merge"
-binaries = ["devbox", "devbox-gateway"]
+binaries = ["devbox", "devbox-gateway", "devbox-machine"]
 crates = ["devbox-core", "devbox-sync", "devbox-context", "devbox-cli"]
 installer = "install.sh"
 
 [release.files]
 "devbox-linux-{arch}" = "devbox"
 "devbox-gateway-linux-{arch}" = "devbox-gateway"
+"devbox-machine-linux-{arch}" = "devbox-machine"
 "devbox-vm-linux-{arch}.tar.gz" = "devbox"
 "devbox-vm-linux-{arch}.tar.gz.sha256" = "devbox"
 
-# The boot screen and the DevRex app, which the gateway embeds, are what their sources build.
+# The DevRex app, which the gateway embeds, is what its sources build.
 [generated]
 dir = "web"
-run = "pnpm run build:embedded"
+run = "pnpm run build:app"
 
 [suite.web]
 runner = "vitest"
@@ -68,6 +69,11 @@ nightly = "only"
 
 [suite.agents-web]
 run = "tests/agents/live/web.sh"
+nightly = "only"
+
+# DevRex's sessions with the real Rex and the newest of each agent.
+[suite.agents-devrexd]
+run = "tests/agents/live/devrexd.sh"
 nightly = "only"
 
 [suite.agents-android]

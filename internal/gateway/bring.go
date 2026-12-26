@@ -1,13 +1,13 @@
 package gateway
 
 import (
-	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
 	"strings"
 	"sync"
 	"time"
@@ -58,6 +58,7 @@ func vmInstallDevrexd() string {
 type brought struct {
 	mu     sync.Mutex
 	socket string
+	sum    string // of the program that is brought
 	tried  time.Time
 	failed error
 }
@@ -86,21 +87,25 @@ func (g *Gateway) bringDevrexd(ctx context.Context) (err error) {
 		return b.failed
 	}
 	defer func() { b.tried, b.failed = g.now(), err }()
-	data, err := g.fs.ReadFile(g.opt.Self)
+	sum, err := g.sumOfSelf()
 	if err != nil {
 		return fmt.Errorf("the gateway's own program can't be read: %w", err)
 	}
-	sum := sha256.Sum256(data)
 	var said string
 	line := func(text []byte) { said = strings.TrimSpace(string(text)) }
-	err = g.runInVMWith(ctx, vmHasDevrexd(hex.EncodeToString(sum[:])), strings.NewReader(devrexdUnit), line)
+	err = g.runInVMWith(ctx, vmHasDevrexd(sum), strings.NewReader(devrexdUnit), line)
 	var failed *vmError
 	if errors.As(err, &failed) && failed.code == vmDevrexdMissing {
-		if err = g.runInVMWith(ctx, vmInstallDevrexd(), bytes.NewReader(data), line); err == nil {
-			g.log.Info("devrexd was put into the devbox", "release", g.opt.Version)
+		program, err := g.fs.Open(g.opt.Self)
+		if err != nil {
+			return err
 		}
-	}
-	if err != nil {
+		defer program.Close() //nolint:errcheck // only read
+		if err = g.runInVMWith(ctx, vmInstallDevrexd(), program, line); err != nil {
+			return err
+		}
+		g.log.Info("devrexd was put into the devbox", "release", g.opt.Version)
+	} else if err != nil {
 		return err
 	}
 	if !strings.HasPrefix(said, "/") {
@@ -108,6 +113,25 @@ func (g *Gateway) bringDevrexd(ctx context.Context) (err error) {
 	}
 	b.socket = said
 	return nil
+}
+
+// sumOfSelf is the SHA-256 of the gateway's own program, read once: the file of a running release
+// does not change.
+func (g *Gateway) sumOfSelf() (string, error) {
+	if b := &g.brought; b.sum != "" {
+		return b.sum, nil
+	}
+	program, err := g.fs.Open(g.opt.Self)
+	if err != nil {
+		return "", err
+	}
+	defer program.Close() //nolint:errcheck // only read
+	hash := sha256.New()
+	if _, err := io.Copy(hash, program); err != nil {
+		return "", err
+	}
+	g.brought.sum = hex.EncodeToString(hash.Sum(nil))
+	return g.brought.sum, nil
 }
 
 // lookForDevrexd lets the next look ask the VM again.

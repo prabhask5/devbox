@@ -1,13 +1,15 @@
 """The skills devbox gives every agent (crates/devbox-core/vm/agents/skills): each says what it is
 for, names only files it has, and its sweep never looks past this machine."""
 
+import os
 import re
 import subprocess
+import tempfile
 import unittest
 from pathlib import Path
 
 SKILLS = Path(__file__).resolve().parents[2] / "crates/devbox-core/vm/agents/skills"
-SHIPPED = {"dev-stack", "qa-web", "qa-backend", "qa-cli", "qa-mobile"}
+SHIPPED = {"dev-stack", "docs", "qa-web", "qa-backend", "qa-cli", "qa-mobile"}
 
 
 class Skills(unittest.TestCase):
@@ -45,6 +47,22 @@ class Skills(unittest.TestCase):
                 ran = subprocess.run(["node", sweep, url], capture_output=True, text=True)
                 self.assertEqual(ran.returncode, 2)
                 self.assertIn("is not this machine", ran.stderr)
+
+    def test_android_goes_to_a_machine_in_a_session(self):
+        with tempfile.TemporaryDirectory() as home:
+            fake = Path(home) / "devbox"
+            fake.write_text(f"#!/bin/sh\nprintf '%s\\n' \"$@\" >{home}/asked\nprintf picture\n")
+            fake.chmod(0o755)
+            env = {"PATH": f"{home}:{os.environ['PATH']}", "HOME": home, "DEVREX_SESSION": "s1"}
+            android = str(SKILLS / "qa-mobile/scripts/android.sh")
+            subprocess.run(["bash", android, "adb", "shell", "input text 'a b'"], env=env, check=True)
+            asked = (Path(home) / "asked").read_text()
+            self.assertTrue(asked.startswith("machine\nrun\n--on\ngithub\n--\nenv\nANDROID_THERE=1\n"), asked[:80])
+            self.assertTrue(asked.endswith("\nandroid.sh\nadb\nshell\ninput text 'a b'\n"), asked[-80:])
+            self.assertIn(Path(android).read_text().strip(), asked)
+            shot = Path(home) / "home.png"
+            said = subprocess.run(["bash", android, "look", str(shot)], env=env, check=True, capture_output=True, text=True)
+            self.assertEqual((said.stdout, shot.read_text()), (f"{shot}\n", "picture"))
 
 
 if __name__ == "__main__":

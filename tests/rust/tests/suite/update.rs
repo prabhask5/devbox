@@ -21,7 +21,6 @@ fn host(setup: fn(&str) -> Option<Output>) -> (FakeSystem, Arc<Mutex<Vec<String>
     let system = dokploy();
     let options = UpOptions {
         domain: Some("example.com".to_owned()),
-        wake_password: Some(devbox_core::setup::SecretString::new("FAKE-wake-password")),
         kuma_updates_url: Some(KUMA.to_owned()),
         ..UpOptions::default()
     };
@@ -465,11 +464,11 @@ fn the_unattended_up_after_an_update_leaves_a_v1_0_0_host_as_that_release_reads_
         let kept = path.starts_with("/var/lib/devbox/gateway/")
             || path.starts_with("/etc/moi/")
             || [
-                "/etc/devbox/secrets.toml",
-                "/etc/devbox/ntfy.toml",
                 "/etc/devbox/authorized_keys",
                 "/etc/devbox/ssh-host.json",
-                "/etc/dokploy/traefik/dynamic/devbox.yml",
+                // What that release reads when it is put back: its secrets, its pushes.
+                "/etc/devbox/secrets.toml",
+                "/etc/devbox/ntfy.toml",
             ]
             .contains(&path.as_str());
         if kept {
@@ -577,4 +576,133 @@ fn the_unattended_up_leaves_an_agent_the_user_installed_alone() {
     assert_eq!(system.incus(|incus| incus.instances["devbox"].status.clone()), "Stopped");
     assert_eq!(vm.lock().unwrap().calls.len(), 1);
     assert!(!system.ran().iter().any(|c| c.args.iter().any(|arg| arg.contains("/dev/tty"))));
+}
+
+/// The night devbox 2 comes to a server of devbox 1: the first `up` leaves what devbox 1 needs to come
+/// back where it is, and says so; the next one, of any later release, takes it away, and nothing
+/// that was around it.
+#[test]
+fn what_devbox_1_used_stays_for_one_release_and_then_goes() {
+    let up = |system: &FakeSystem| {
+        let (mut out, mut err) = (Vec::new(), Vec::new());
+        let args = ["devbox", "up", "--yes", "--keep-asleep"];
+        let code = devbox_cli::run_on(system, args, &mut out, &mut err);
+        let out = String::from_utf8(out).unwrap();
+        assert_eq!(
+            (code, String::from_utf8(err).unwrap().as_str()),
+            (ExitCode::SUCCESS, ""),
+            "{out}"
+        );
+        out
+    };
+    let release = |system: &FakeSystem, tag: &str| {
+        system
+            .symlink(&Path::new("releases").join(tag), Path::new("/usr/local/lib/devbox/current"))
+            .unwrap();
+    };
+    let system = v1_0_0();
+    // Its server's own shell was on.
+    let shell = "\n[host_shell]\naddress = \"127.0.0.1:22\"\nssh_host_key = \"ssh-ed25519 AAAAFAKESSHD\"\nuser = \"dev\"\n";
+    let config = system.text("/etc/devbox/devbox.toml").unwrap() + shell;
+    system.put("/etc/devbox/devbox.toml", config);
+    system.put("/etc/devbox/host_authorized_keys", "ssh-ed25519 AAAAphoneFAKE iphone\n");
+    system.put("/var/lib/devbox/gateway/ssh/host_shell_ed25519_key", "FAKE key\n");
+    let block = "# >>> devbox host shell: the gateway's key; `devbox up --no-host-shell` takes it out\nfrom=\"127.0.0.1\" ssh-ed25519 AAAAFAKE devbox-gateway host shell\n# <<< devbox host shell\n";
+    let mine = "ssh-ed25519 FAKEkeyFAKEkeyFAKEkey dev@laptop\n";
+    system.put("/home/dev/.ssh/authorized_keys", format!("{block}{mine}"));
+    let was = [
+        "/etc/devbox/secrets.toml",
+        "/etc/devbox/ntfy.toml",
+        "/etc/devbox/host_authorized_keys",
+        "/var/lib/devbox/gateway/ssh/host_shell_ed25519_key",
+    ];
+
+    release(&system, "v2.0.0");
+    let out = up(&system);
+    assert!(
+        out.contains("Devbox 1\n    its wake password, pushes and pairing are not used any more"),
+        "{out}"
+    );
+    for file in was {
+        assert!(system.text(file).is_some(), "{file} is gone, and devbox 1 needs it");
+    }
+    assert!(system.text("/etc/devbox/devbox.toml").unwrap().ends_with(shell));
+    assert!(!system.text("/etc/devbox/gateway.toml").unwrap().contains("host_shell"));
+    assert_eq!(system.text("/home/dev/.ssh/authorized_keys").unwrap(), format!("{block}{mine}"));
+    assert!(system.text("/etc/devbox/dev.json").unwrap().contains("\"host\":\"dev.example.com\""));
+
+    release(&system, "v2.1.0");
+    let out = up(&system);
+    assert!(out.contains("- delete what devbox 1 used and nothing reads now: "), "{out}");
+    for file in was {
+        assert!(system.text(file).is_none(), "{file} is there");
+    }
+    assert!(!system.text("/etc/devbox/devbox.toml").unwrap().contains("host_shell"));
+    assert_eq!(system.text("/home/dev/.ssh/authorized_keys").unwrap(), mine);
+    // Nothing of it is said again.
+    let out = up(&system);
+    assert!(!out.contains("evbox 1"), "{out}");
+    assert!(out.contains("\nEverything is already up to date.\n"), "{out}");
+}
+
+/// DevRex has an address of its own, which a server of devbox 1 does not have yet: until it leads
+/// here, `up` stops before it changes anything, so that the update goes back to devbox 1.
+#[test]
+fn a_server_of_devbox_1_is_left_alone_until_dev_leads_to_it() {
+    let up = |system: &FakeSystem| {
+        let (mut out, mut err) = (Vec::new(), Vec::new());
+        let args = ["devbox", "up", "--yes", "--keep-asleep"];
+        let code = devbox_cli::run_on(system, args, &mut out, &mut err);
+        (code, String::from_utf8(out).unwrap() + &String::from_utf8(err).unwrap())
+    };
+    // devbox writes the route itself: the name must resolve.
+    let system = v1_0_0();
+    system.program("getent", |command| {
+        (command.args.last()? == "dev.example.com").then(|| failed(2, ""))?
+    });
+    let before = system.files();
+    let (code, said) = up(&system);
+    assert_eq!(code, ExitCode::from(2), "{said}");
+    assert!(
+        said.contains("DevRex gets an address of its own, dev.example.com, and that name does not resolve yet: at your DNS provider: an A record for dev.example.com with the address 203.0.113.7"),
+        "{said}"
+    );
+    assert_eq!(system.files(), before);
+
+    // The route is moi's: the address must answer as this gateway, or be behind Access.
+    let moi = || {
+        let system = v1_0_0();
+        let config = system.text("/etc/devbox/devbox.toml").unwrap();
+        system.put(
+            "/etc/devbox/devbox.toml",
+            config.replace("provider = \"traefik-file\"", "provider = \"none\""),
+        );
+        system.put(
+            "/etc/devbox/ssh-host.json",
+            "{\"command\":\"moi devbox\",\"host\":\"devbox.example.com\",\"v\":1}\n",
+        );
+        system
+    };
+    let system = moi();
+    system.program("curl", |command| {
+        command
+            .args
+            .last()?
+            .starts_with("https://dev.example.com/")
+            .then(|| printed("404 page not found\n"))?
+    });
+    let before = system.files();
+    let (code, said) = up(&system);
+    assert_eq!(code, ExitCode::from(2), "{said}");
+    assert!(said.contains("moi does not route it to the gateway yet: update moi, which adds the route, then run `devbox up`. Nothing was changed."), "{said}");
+    assert_eq!(system.files(), before);
+
+    // It answers: devbox 2 is set up.
+    let system = moi();
+    let (code, said) = up(&system);
+    assert_eq!(code, ExitCode::SUCCESS, "{said}");
+    assert!(
+        said.contains("moi's routes: https://dev.example.com and https://code.example.com to "),
+        "{said}"
+    );
 }

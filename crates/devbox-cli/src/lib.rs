@@ -8,7 +8,6 @@ use std::process::ExitCode;
 
 use std::path::PathBuf;
 
-pub mod alerts;
 pub mod awake;
 pub mod busy;
 pub mod clean;
@@ -20,6 +19,7 @@ pub mod leftovers;
 pub mod maintain;
 pub mod notice;
 pub mod nudge;
+mod phone;
 pub mod sleep;
 pub mod terminal;
 pub mod wake;
@@ -27,7 +27,7 @@ pub mod wake;
 use clap::{Args, Parser, Subcommand, ValueEnum};
 use devbox_core::commands::{self, Front, Keys};
 use devbox_core::kept;
-use devbox_core::setup::{self, DownOptions, Paths, Routing, SecretString, UpOptions, pair};
+use devbox_core::setup::{self, DownOptions, Paths, Routing, UpOptions};
 use devbox_core::system::{Host, System};
 use devbox_core::ui;
 use devbox_sync::{Event, SyncStatus};
@@ -112,7 +112,7 @@ enum Command {
         #[arg(long, requires = "why")]
         all: bool,
     },
-    /// Put the devbox to sleep now, its memory saved; it wakes when you open the editor or a terminal
+    /// Put the devbox to sleep now, its memory saved; it wakes from DevRex or a terminal
     Sleep {
         /// Do not ask when an agent is at work or a program runs: sleep anyway
         #[arg(long, conflicts_with = "if_idle")]
@@ -131,33 +131,16 @@ enum Command {
         #[arg(long, conflicts_with = "json")]
         fix: bool,
     },
-    /// Let a phone or a computer in: to the devbox, to this server's shell, or both
-    Pair {
-        /// What the device may reach: devbox, server or both [asked]
-        #[arg(long, value_name = "WHERE", value_parser = parse_reach)]
-        to: Option<pair::Reach>,
-        /// Which kind of device: phone (or tablet) or computer [asked]
-        #[arg(long, value_parser = parse_device)]
-        device: Option<pair::Device>,
-        /// The name its key gets [default: phone or computer]
-        #[arg(long)]
-        name: Option<String>,
-        /// Print the link and the result as JSON
+    /// Give the link that makes a passkey, which signs you in to DevRex; once, for 10 minutes
+    Passkey {
+        /// Print the link as JSON, and do not wait
         #[arg(long)]
         json: bool,
     },
-    /// The keys that may log in over SSH, and how SSH stands
+    /// The computers that may `ssh devbox`, and how SSH stands
     Ssh {
         #[command(subcommand)]
         command: SshCommand,
-    },
-    /// Where pushes to your phone go: how to subscribe, a test push, a new topic
-    Ntfy {
-        #[command(subcommand)]
-        command: NtfyCommand,
-        /// Print it as JSON
-        #[arg(long, global = true)]
-        json: bool,
     },
     /// What devbox kept before it removed or replaced something, and emptying it
     Archive {
@@ -166,14 +149,6 @@ enum Command {
         /// Print it as JSON
         #[arg(long)]
         json: bool,
-    },
-    /// Rotate the password that wakes the devbox
-    Password {
-        /// Which password to rotate
-        which: PasswordKind,
-        /// A file with the new password, instead of being asked for it
-        #[arg(long, value_name = "FILE")]
-        password_file: Option<PathBuf>,
     },
     /// Show every change devbox made here, with what made it and why
     Log {
@@ -241,11 +216,6 @@ enum Command {
         /// Run even when the last maintenance was recent
         #[arg(long)]
         force: bool,
-    },
-    /// Push agent alerts to your phone (the devbox-alerts service runs this)
-    Alerts {
-        #[command(subcommand)]
-        command: Option<AlertsCommand>,
     },
     /// Remove what closed terminals left, hold shared caches to their limits, and
     /// show what grew outside them
@@ -387,25 +357,10 @@ enum SessionCommand {
     Hook {
         /// The agent: claude, codex or opencode
         agent: String,
-        /// start or end (its session), working or waiting (what it says it does)
+        /// start or end (its session), working or waiting (what it says it does), or lines (how the
+        /// repository is checked and started)
         event: String,
     },
-}
-
-#[derive(Subcommand)]
-enum AlertsCommand {
-    /// Send a test push
-    Test,
-}
-
-#[derive(Subcommand, Clone, Copy)]
-enum NtfyCommand {
-    /// How to subscribe your phone
-    Show,
-    /// Send a test push
-    Test,
-    /// Make a new topic, for when the old one got out
-    Rotate,
 }
 
 #[derive(Subcommand)]
@@ -448,22 +403,6 @@ enum SshCommand {
     Keys {
         #[command(subcommand)]
         action: Option<KeysAction>,
-        /// The keys that may reach this server's own shell as host@, a list apart from the devbox's
-        #[arg(long, global = true)]
-        host: bool,
-        /// Print it as JSON
-        #[arg(long)]
-        json: bool,
-    },
-    /// Print one block to paste on a computer: it pins the gateway's host key and writes
-    /// `Host <name>` into ~/.ssh/config
-    Connect {
-        /// The name the computer connects with: `ssh <name>`
-        #[arg(long, default_value = "devbox")]
-        name: String,
-        /// The port the router forwards to the gateway's SSH port
-        #[arg(long, default_value_t = 22)]
-        port: u16,
         /// Print it as JSON
         #[arg(long)]
         json: bool,
@@ -484,14 +423,6 @@ enum SshCommand {
     },
 }
 
-fn parse_reach(given: &str) -> Result<pair::Reach, String> {
-    pair::Reach::parse(given)
-}
-
-fn parse_device(given: &str) -> Result<pair::Device, String> {
-    pair::Device::parse(given)
-}
-
 #[derive(Subcommand)]
 enum KeysAction {
     /// Let a key in: a public key line, a file that holds one, or - to read it from standard input
@@ -503,28 +434,22 @@ enum KeysAction {
         #[arg(long)]
         name: Option<String>,
     },
-    /// Let a device in: the same as `devbox pair`
-    Pair {
-        /// The name the key gets [default: phone or computer]
-        #[arg(long)]
-        name: Option<String>,
-    },
     /// Take a key away, by its name or its fingerprint
     Remove {
         /// The name or the fingerprint
         which: String,
-        /// Where to take it away from: devbox, server or both [asked when it is in both]
-        #[arg(long, value_name = "WHERE", value_parser = parse_reach)]
-        from: Option<pair::Reach>,
     },
 }
 
 #[allow(clippy::struct_excessive_bools)] // one for each switch of `devbox up`
 #[derive(Args)]
 struct UpArgs {
-    /// The domain: the editor is at code.<domain>, SSH at devbox.<domain>
+    /// The domain: DevRex is at dev.<domain>, the editor at code.<domain>, SSH at devbox.<domain>
     #[arg(long)]
     domain: Option<String>,
+    /// DevRex's host, when it is not dev.<domain>
+    #[arg(long, value_name = "HOST")]
+    dev_host: Option<String>,
     /// The editor's host, when it is not code.<domain>
     #[arg(long, value_name = "HOST")]
     code_host: Option<String>,
@@ -580,24 +505,12 @@ struct UpArgs {
     /// The Docker network Traefik is on [default: the bridge network found on its container]
     #[arg(long, value_name = "NAME")]
     traefik_network: Option<String>,
-    /// The ntfy server pushes to your phone go through [default: ntfy.sh]
-    #[arg(long, value_name = "URL")]
-    ntfy_url: Option<String>,
-    /// The ntfy topic [default: a new unguessable one]
-    #[arg(long, value_name = "TOPIC")]
-    ntfy_topic: Option<String>,
-    /// A file with an access token for the ntfy server, when it wants one
-    #[arg(long, value_name = "FILE")]
-    ntfy_token_file: Option<PathBuf>,
     /// Give the devbox this server's GitHub token: from gh, or from the environment
     #[arg(long, value_name = "SOURCE")]
     github_token_from: Option<TokenSource>,
     /// SSH public keys for a new devbox's user [default: the keys you log in with]
     #[arg(long, value_name = "FILE")]
     ssh_keys: Option<PathBuf>,
-    /// A file with the password that wakes the devbox
-    #[arg(long, value_name = "FILE")]
-    wake_password_file: Option<PathBuf>,
     /// A directory with devbox built for the devbox, instead of a release
     #[arg(long, value_name = "DIR")]
     binaries: Option<PathBuf>,
@@ -618,20 +531,6 @@ struct UpArgs {
     /// Remove the metrics agent from the devbox
     #[arg(long)]
     no_metrics: bool,
-    /// Let the Rex app and `ssh host@<SSH host>` into this server's own shell, through the
-    /// gateway, as your user here [default: as it is; off at first]
-    #[arg(long, conflicts_with = "no_host_shell")]
-    host_shell: bool,
-    /// Turn the server's own shell off: the gateway's key leaves your `authorized_keys`
-    #[arg(long)]
-    no_host_shell: bool,
-    /// A public key that may reach this server's shell (repeat for more); a list apart from the
-    /// devbox's keys
-    #[arg(long, value_name = "PUBLIC KEY")]
-    host_shell_key: Vec<String>,
-    /// Your user on this server, whom the server's own shell logs in as [default: the user who ran sudo]
-    #[arg(long, value_name = "NAME")]
-    host_user: Option<String>,
     /// Remove what closed terminals in the devbox left, automatically [default: as it is; on for a new devbox]
     #[arg(long, value_name = "ON|OFF")]
     cleanup: Option<OnOff>,
@@ -672,12 +571,6 @@ enum TokenSource {
     Env,
 }
 
-#[derive(Clone, Copy, ValueEnum)]
-enum PasswordKind {
-    /// The password that wakes the devbox
-    Wake,
-}
-
 #[derive(Subcommand)]
 enum DotfilesCommand {
     /// Check dotfiles: the manifest, the paths it names, the files' syntax, credentials, the
@@ -709,9 +602,7 @@ impl Command {
             Self::Down { .. } => "down",
             Self::Update { .. } => "update",
             Self::Sync { .. } => "sync",
-            Self::Pair { .. } => "pair",
-            Self::Password { .. } => "password",
-            Self::Ntfy { command: NtfyCommand::Rotate, .. } => "ntfy rotate",
+            Self::Passkey { .. } => "passkey",
             Self::Ssh {
                 command: SshCommand::Keys { action: Some(KeysAction::Add { .. }), .. },
             } => "ssh keys add",
@@ -753,7 +644,6 @@ impl Command {
             Self::Update { .. } => return host("update"),
             Self::Status { .. } => return host("status"),
             Self::Doctor { .. } => return host("doctor"),
-            Self::Ntfy { .. } => return host("ntfy"),
             Self::Sync { list: false, .. } => ("Syncing repositories", None),
             Self::Context { print: false, .. } => ("Writing the context", None),
             Self::Wake { .. } => {
@@ -783,8 +673,7 @@ impl Command {
             Self::Ssh { .. }
             | Self::Sleep { .. }
             | Self::Archive { .. }
-            | Self::Pair { .. }
-            | Self::Password { .. }
+            | Self::Passkey { .. }
             | Self::Sync { .. }
             | Self::Context { .. }
             | Self::Busy { .. }
@@ -797,8 +686,7 @@ impl Command {
             | Self::Dotfiles { .. }
             | Self::DockerProxy
             | Self::DevRex(_)
-            | Self::Awake { action: None | Some(awake::Action::Keep { .. }), .. }
-            | Self::Alerts { .. } => return None,
+            | Self::Awake { action: None | Some(awake::Action::Keep { .. }), .. } => return None,
         })
     }
 }
@@ -1795,7 +1683,7 @@ fn busy(
     let _ = if json {
         let mut answer = found.json();
         let secs = |value: &str| devbox_core::config::duration(value).unwrap_or_default().as_secs();
-        // The gateway sends the alerts; the user's dotfiles, which only the VM has, say when.
+        // The gateway pushes; the user's dotfiles, which only the VM has, say when.
         answer["alerts"] = serde_json::json!({
             "after_secs": secs(&manifest.alerts.awake),
             "again_secs": secs(&manifest.alerts.awake_again),
@@ -1818,6 +1706,10 @@ fn busy(
         }
         if !problems.is_empty() {
             answer["problems"] = serde_json::json!(problems);
+        }
+        let notices = phone::recent(system, &options.state_dir);
+        if !notices.is_empty() {
+            answer["notices"] = serde_json::json!(notices);
         }
         // A closed terminal's leftovers: what stops when, for the push an hour before, and what
         // was stopped, for the gateway's history.
@@ -2051,74 +1943,6 @@ fn restart_question(name: &str, version: &str, held: &str) -> devbox_core::talk:
     .undo("none: a restart cannot be taken back, and what ran in the terminals it ended is gone.")
 }
 
-/// The ntfy settings in the devbox.
-pub(crate) fn ntfy_settings(
-    system: &dyn System,
-) -> Result<devbox_core::config::NtfySettings, String> {
-    let path = system
-        .env("DEVBOX_NTFY")
-        .filter(|p| !p.is_empty())
-        .map_or_else(|| home(system).join(".config/devbox/ntfy.toml"), PathBuf::from);
-    let data = system
-        .read(&path)
-        .map_err(|error| format!("{}: {error}; `devbox up` writes it", path.display()))?;
-    devbox_core::config::ntfy("ntfy.toml", &String::from_utf8_lossy(&data))
-        .map(|parsed| parsed.value)
-        .map_err(|error| error.to_string())
-}
-
-/// `devbox alerts`: follows Rex's events and pushes; `devbox alerts test`: one push.
-fn alerts(
-    system: &dyn System,
-    test: bool,
-    stdout: &mut dyn Write,
-    stderr: &mut dyn Write,
-) -> ExitCode {
-    let settings = match ntfy_settings(system) {
-        Ok(settings) => settings,
-        Err(why) => {
-            let _ = writeln!(stderr, "devbox alerts: {why}");
-            return ExitCode::from(EXIT_FAILED);
-        }
-    };
-    if test {
-        let mut message = devbox_core::ntfy::Message::new(
-            "devbox alerts work",
-            "Agent alerts from your devbox will look like this.",
-        );
-        message.tags = vec!["tada".to_owned()];
-        return match devbox_core::ntfy::publish(system, &settings, &message) {
-            Ok(()) => {
-                let _ = writeln!(stdout, "sent a test push to {}", settings.url);
-                ExitCode::SUCCESS
-            }
-            Err(error) => {
-                let _ = writeln!(stderr, "devbox alerts: {error}");
-                ExitCode::from(EXIT_FAILED)
-            }
-        };
-    }
-    let home = home(system);
-    let rules = alerts::Rules::from(&manifest(system, stderr).alerts, &home.display().to_string());
-    let mut watcher = alerts::Watcher::new(rules);
-    let mut open = || -> std::io::Result<Box<dyn std::io::BufRead>> {
-        let child = std::process::Command::new("rex")
-            .args(["events", "--all", "--json"])
-            .stdin(std::process::Stdio::null())
-            .stdout(std::process::Stdio::piped())
-            .spawn()?;
-        let out = child.stdout.ok_or_else(|| std::io::Error::other("no output"))?;
-        Ok(Box::new(std::io::BufReader::new(out)))
-    };
-    let mut log = |line: &str| {
-        let _ = writeln!(stderr, "devbox alerts: {line}");
-        let _ = stderr.flush();
-    };
-    let _ = writeln!(stdout, "devbox alerts: following rex's events, pushing to {}", settings.url);
-    alerts::follow(system, &settings, &mut watcher, &mut open, &|| false, &mut log);
-    ExitCode::SUCCESS
-}
-
 /// Asks a question on the terminal and returns the line typed; `secret` hides what is typed.
 /// The terminal is the one the command was started from, whatever its input and output are.
 /// What the shared host commands ([`commands`]) need of `devbox`: this machine, and questions
@@ -2143,6 +1967,8 @@ fn up_options(system: &dyn System, args: &UpArgs) -> UpOptions {
     UpOptions {
         paths: Paths::from_env(system),
         domain: args.domain.clone(),
+        dev_host: args.dev_host.clone(),
+        home: None,
         code_host: args.code_host.clone(),
         ssh_host: args.ssh_host.clone(),
         instance: args.instance.clone(),
@@ -2171,13 +1997,9 @@ fn up_options(system: &dyn System, args: &UpArgs) -> UpOptions {
             .to_owned()
         }),
         firewall_manager: None,
-        wake_password: None,
         kuma_monitor: args.kuma_monitor.clone(),
         kuma_updates_url: args.kuma_updates_url.clone(),
         traefik_network: args.traefik_network.clone(),
-        ntfy_url: args.ntfy_url.clone(),
-        ntfy_topic: args.ntfy_topic.clone().map(SecretString::new),
-        ntfy_token: None,
         github_token: args.github_token_from.is_some(),
         new_github_token: None,
         no_install: args.no_install,
@@ -2188,14 +2010,6 @@ fn up_options(system: &dyn System, args: &UpArgs) -> UpOptions {
         binaries: args.binaries.clone(),
         release: args.release.clone(),
         cleanup: args.cleanup.map(|c| c == OnOff::On),
-        host_shell: match (args.host_shell, args.no_host_shell) {
-            (true, _) => Some(true),
-            (_, true) => Some(false),
-            _ => None,
-        },
-        host_shell_keys: args.host_shell_key.clone(),
-        host_user: args.host_user.clone(),
-        remove_host_rex: false,
         metrics: match (&args.metrics_key, args.no_metrics) {
             (Some(key), _) => devbox_core::metrics::Setting::On(key.clone()),
             (None, true) => devbox_core::metrics::Setting::Off,
@@ -2214,12 +2028,7 @@ fn up(
     stderr: &mut dyn Write,
 ) -> ExitCode {
     let owner = terminal::Owner::keeping(system, kept::file(&Paths::from_env(system)));
-    let flags = commands::UpFlags {
-        wake_password_file: args.wake_password_file.clone(),
-        ntfy_token_file: args.ntfy_token_file.clone(),
-        dry_run: args.dry_run,
-        yes: args.yes,
-    };
+    let flags = commands::UpFlags { dry_run: args.dry_run, yes: args.yes };
     let done = commands::up(
         &front(system, &owner),
         up_options(system, args),
@@ -2299,7 +2108,7 @@ fn update(
 /// Exit code of `devbox doctor` when a check failed.
 pub const EXIT_UNHEALTHY: u8 = commands::EXIT_UNHEALTHY;
 
-/// `devbox status`, `doctor`, `ssh`, `ntfy` and `password`: looking at a server that is set up,
+/// `devbox status`, `doctor`, `ssh` and `passkey`: looking at a server that is set up,
 /// and changing what it lets in.
 fn inspect(
     system: &dyn System,
@@ -2320,7 +2129,7 @@ fn inspect(
         Command::Doctor { json, fix: false } => commands::doctor(&front, *json, stdout),
         Command::Doctor { fix: true, .. } => commands::doctor_fix(&front, stdout),
         Command::Ssh { command } => match command {
-            SshCommand::Keys { action, host, json } => {
+            SshCommand::Keys { action, json } => {
                 let keys = match action {
                     None => Keys::List,
                     Some(KeysAction::Add { key, name }) => {
@@ -2332,41 +2141,16 @@ fn inspect(
                         }
                         Keys::Add { key, name: name.as_deref() }
                     }
-                    Some(KeysAction::Pair { name }) => Keys::Pair(name.as_deref().unwrap_or("")),
-                    Some(KeysAction::Remove { which, from }) => Keys::Remove { which, from: *from },
+                    Some(KeysAction::Remove { which }) => Keys::Remove(which),
                 };
-                if *host {
-                    commands::ssh_host_keys(&front, keys, *json, stdout)
-                } else {
-                    commands::ssh_keys(&front, keys, *json, stdout)
-                }
-            }
-            SshCommand::Connect { name, port, json } => {
-                commands::ssh_connect(&front, (name, *port), *json, stdout)
+                commands::ssh_keys(&front, keys, *json, stdout)
             }
             SshCommand::Status { json } => commands::ssh_status(&front, *json, stdout),
             SshCommand::Unban { address, json } => {
                 commands::ssh_unban(&front, address, *json, stdout)
             }
         },
-        Command::Pair { to, device, name, json } => {
-            let asked = commands::PairAsk { to: *to, device: *device, name: name.as_deref() };
-            commands::pair(&front, &asked, &mut commands::NoExtras, *json, stdout)
-        }
-        Command::Ntfy { command, json } => {
-            let what = match command {
-                NtfyCommand::Show => commands::Ntfy::Show,
-                NtfyCommand::Test => commands::Ntfy::Test,
-                NtfyCommand::Rotate => commands::Ntfy::Rotate,
-            };
-            commands::ntfy(&front, what, *json, stdout)
-        }
-        Command::Password { which, password_file } => {
-            let kind = match which {
-                PasswordKind::Wake => setup::PasswordKind::Wake,
-            };
-            commands::password(&front, kind, password_file.as_ref(), stdout)
-        }
+        Command::Passkey { json } => commands::passkey(&front, *json, stdout),
         Command::Archive { action, json } => {
             commands::archive(&front, ArchiveCommand::asked(action.as_ref()), *json, stdout)
         }
@@ -2376,12 +2160,10 @@ fn inspect(
         command,
         Command::Status { json: true, .. }
             | Command::Doctor { json: true, .. }
-            | Command::Pair { json: true, .. }
-            | Command::Ntfy { json: true, .. }
+            | Command::Passkey { json: true }
             | Command::Archive { json: true, .. }
             | Command::Ssh {
                 command: SshCommand::Keys { json: true, .. }
-                    | SshCommand::Connect { json: true, .. }
                     | SshCommand::Status { json: true }
                     | SshCommand::Unban { json: true, .. }
             }
@@ -2651,6 +2433,20 @@ static ON_THIS_MACHINE: std::sync::atomic::AtomicBool = std::sync::atomic::Atomi
 /// The session of DevRex's a program runs in, for every program in it.
 const DEVREX_SESSION: &str = "DEVREX_SESSION";
 
+/// How the repository an agent starts in is checked and started, for the agent to read.
+fn start_lines(system: &dyn System, input: &[u8], stdout: &mut dyn Write) {
+    let asked: serde_json::Value = serde_json::from_slice(input).unwrap_or_default();
+    if let Some(cwd) = asked["cwd"].as_str()
+        && let Some(told) = devbox_context::toolbox(
+            system,
+            &devbox_context::Options::from_env(system),
+            std::path::Path::new(cwd),
+        )
+    {
+        let _ = write!(stdout, "{told}");
+    }
+}
+
 /// `devbox session hook <agent> <event>`: an agent's session starting or ending, or the agent
 /// saying it works or waits. Quick and quiet: the agent waits for its hook.
 fn session_hook(
@@ -2663,7 +2459,12 @@ fn session_hook(
     let input = system.stdin();
     // In a session of DevRex's, devrexd follows the agent and clears up after it.
     let devrex = system.env(DEVREX_SESSION).is_some_and(|id| !id.is_empty());
-    if devrex && event != "start" {
+    if devrex && event != "start" && event != "lines" {
+        return ExitCode::SUCCESS;
+    }
+    // OpenCode's plugin asks for the lines alone: it has no hook that prints them as it starts.
+    if event == "lines" {
+        start_lines(system, &input, stdout);
         return ExitCode::SUCCESS;
     }
     if event == "working" || event == "waiting" {
@@ -2685,16 +2486,7 @@ fn session_hook(
             nudge::poke(system, &options.state_dir);
         }
         // What a hook prints as a session starts is read by the agent (Claude Code and Codex).
-        let asked: serde_json::Value = serde_json::from_slice(&input).unwrap_or_default();
-        if let Some(cwd) = asked["cwd"].as_str()
-            && let Some(told) = devbox_context::toolbox(
-                system,
-                &devbox_context::Options::from_env(system),
-                std::path::Path::new(cwd),
-            )
-        {
-            let _ = write!(stdout, "{told}");
-        }
+        start_lines(system, &input, stdout);
     }
     if devrex {
         return ExitCode::SUCCESS;
@@ -2816,7 +2608,6 @@ fn dispatch(
         }
         Command::Wake { json, now } => wake(system, json, now, stdout, stderr),
         Command::Maintain { json, force } => maintain(system, json, force, stdout, stderr),
-        Command::Alerts { command } => alerts(system, command.is_some(), stdout, stderr),
         Command::Clean { dry_run, worktrees, keep, json, auto, tight } => {
             let manifest = manifest(system, stderr);
             let asked = clean::Asked { dry_run, worktrees, auto, tight, json, keep };

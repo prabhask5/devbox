@@ -235,6 +235,7 @@ func (c *codex) enter(ctx context.Context) error {
 	if err := c.tell(ctx, map[string]string{"method": "initialized"}); err != nil {
 		return err
 	}
+	c.trust(ctx)
 	c.offers(ctx)
 	thread := c.s.now().Thread
 	for thread == "" {
@@ -308,6 +309,39 @@ type codexError struct {
 }
 
 // offers asks what models there are.
+// trust has Codex run the hooks the user's own configuration registers: devbox's, their dotfiles'
+// and the kits'. Codex runs a new one only once somebody said yes to it in its /hooks, a question
+// nobody sees here. A repository's own hooks are left for the user to trust.
+func (c *codex) trust(ctx context.Context) {
+	var got struct {
+		Data []struct {
+			Hooks []struct {
+				Key    string `json:"key"`
+				Hash   string `json:"currentHash"`
+				Source string `json:"source"`
+				Trust  string `json:"trustStatus"`
+			} `json:"hooks"`
+		} `json:"data"`
+	}
+	if c.call(ctx, "hooks/list", map[string]any{"cwds": []string{c.s.now().Dir}}, &got) != nil {
+		return
+	}
+	edits := []map[string]any{}
+	for _, at := range got.Data {
+		for _, h := range at.Hooks {
+			if h.Source == "user" && h.Trust != "trusted" {
+				edits = append(edits, map[string]any{"keyPath": fmt.Sprintf("hooks.state.%q.trusted_hash", h.Key), "value": h.Hash, "mergeStrategy": "upsert"})
+			}
+		}
+	}
+	if len(edits) == 0 {
+		return
+	}
+	if err := c.call(ctx, "config/batchWrite", map[string]any{"edits": edits, "reloadUserConfig": true}, nil); err != nil {
+		c.s.d.log.Warn("Codex runs its hooks only once they are trusted in its /hooks", "error", err)
+	}
+}
+
 func (c *codex) offers(ctx context.Context) {
 	var got struct {
 		Data []struct {

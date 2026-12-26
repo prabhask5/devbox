@@ -111,6 +111,7 @@ func (a *API) remove(ctx context.Context, id string) error {
 	if _, err := a.db.ExecContext(ctx, `DELETE FROM devices WHERE id = ?`, id); err != nil {
 		return err
 	}
+	a.in.forget()
 	a.mu.Lock()
 	for end := range a.open[id] {
 		(*end)(errRemoved)

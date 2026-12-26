@@ -36,9 +36,10 @@ tmux -L qa kill-server
 
 ## Works here, works there
 
-- **Distributions**, for anything that installs or calls system tools: `install.sh` and one real command in clean `ubuntu:24.04`, `debian:stable-slim`, `fedora:latest` and `alpine:latest` (no bash, no glibc), those that the README names. One after the other, `--rm`, then `docker rmi` the ones you pulled.
+- **Distributions**, for anything that installs or calls system tools: `install.sh` and one real command in clean `ubuntu:24.04`, `debian:stable-slim`, `fedora:latest` and `alpine:latest` (no bash, no glibc), those that the README names. `qa run -- docker run --rm …`, so that the images need not fit here.
 - **Shells:** a `#!/bin/sh` script runs in `dash`; `shellcheck` is clean.
-- **macOS:** BSD `sed`, `date`, `tar` and bash 3.2 differ. With a Mac connected, `mac run …` (the `qa-mobile` skill has its rules); otherwise CI.
+- **macOS:** BSD `sed`, `date`, `tar` and bash 3.2 differ: `mac run …` (the `qa-mobile` skill has its rules).
+- **A whole system** (systemd, a firewall, a reboot): a virtual machine on a machine of GitHub's, `qa run --on github -- …`, which has root and KVM and is thrown away.
 - **arm64** is CI's.
 
 A service: start it with `qa start`, stop it with TERM and see that it ends cleanly, then restart it and see that it goes on. `qa clean` at the end, and no container, image or temporary directory of yours left.

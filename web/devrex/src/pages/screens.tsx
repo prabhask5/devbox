@@ -48,11 +48,14 @@ export function Screens({ id }: { id: string }): JSX.Element {
   const title = titleOf(id);
   const { value } = useLive<Shots>(backend, `sessions/${id}/screens`);
   const [size, sized] = useState<"All" | "Phone" | "Computer">("All");
-  const [light, lit] = useState<"Day" | "Night">("Day");
+  const [asks, lit] = useState<"Day" | "Night">();
   const [asked, ask] = useState(false);
   const back = { to: `/sessions/${id}`, label: title };
   useEscape(back.to);
-  const list = (value?.list ?? []).filter(
+  const all = value?.list ?? [];
+  // It opens where there is something to see.
+  const light = asks ?? (all.length > 0 && all.every((x) => x.night) ? "Night" : "Day");
+  const list = all.filter(
     (x) => x.night === (light === "Night") && (size === "All" || x.phone === (size === "Phone")),
   );
   const mins = Math.max(0, Math.round((now - (value?.taken ?? now)) / 60_000));
@@ -87,7 +90,7 @@ export function Screens({ id }: { id: string }): JSX.Element {
           : {
               about: (
                 <>
-                  <Up id={id} title={title} />, {value?.list.length ?? 0} pictures taken{" "}
+                  <Up id={id} title={title} />, {all.length} {plural(all.length, "picture")} taken{" "}
                   {mins === 0 ? "just now" : `${String(mins)} ${plural(mins, "minute")} ago`}
                 </>
               ),
@@ -289,10 +292,11 @@ function Compare({
   const part = (e: PointerEvent | MouseEvent): { x: number; y: number } => {
     const r = box.current?.getBoundingClientRect();
     if (r === undefined) return { x: 0, y: 0 };
-    const p = (v: number): number => Math.round(Math.min(100, Math.max(0, v)) * 10) / 10;
+    // In parts of its width and height, as the API has it.
+    const p = (v: number): number => Math.round(Math.min(1, Math.max(0, v)) * 1000) / 1000;
     return {
-      x: p(((e.clientX - r.left) / r.width) * 100),
-      y: p(((e.clientY - r.top) / r.height) * 100),
+      x: p((e.clientX - r.left) / r.width),
+      y: p((e.clientY - r.top) / r.height),
     };
   };
   return (
@@ -328,7 +332,7 @@ function Compare({
               hold(true);
             }}
             onPointerMove={(e) => {
-              if (held) move(part(e).x);
+              if (held) move(part(e).x * 100);
             }}
             onPointerUp={() => {
               hold(false);
@@ -344,7 +348,7 @@ function Compare({
         <span
           class="cpin"
           key={n.id}
-          style={{ "--l": `${String(n.x)}%`, "--t": `${String(n.y)}%` }}
+          style={{ "--l": `${String(n.x * 100)}%`, "--t": `${String(n.y * 100)}%` }}
         >
           {i + 1}
         </span>

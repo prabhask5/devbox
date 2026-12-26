@@ -42,7 +42,7 @@ func TestTheGatewayBringsDevrexd(t *testing.T) {
 	}
 	read := func(path string) string { data, _ := os.ReadFile(path); return string(data) }
 	write(program)
-	h := start(t, func(s *setup) { s.self = self })
+	h := start(t, func(s *setup) { s.self, s.noDev = self, true })
 	there := filepath.Join(home, ".local/lib/devbox/devrexd/devrexd")
 	if read(there) != "" {
 		t.Fatal("it is there with DevRex off")

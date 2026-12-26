@@ -856,16 +856,6 @@ fn an_agent_that_says_it_works_is_at_work_until_it_says_it_waits() {
 fn an_agent_whose_stop_was_lost_waits_after_an_hour_without_a_sign_of_life() {
     let system = vm();
     agent(&system, &[], &[]);
-    system.put(
-        &format!("{HOME}/.config/devbox/ntfy.toml"),
-        "version = 1\ntopic = \"devbox-FAKEtopicFAKEtopic12\"\n",
-    );
-    let pushed = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
-    let seen = std::sync::Arc::clone(&pushed);
-    system.program("curl", move |c: &devbox_core::system::Command| {
-        seen.lock().unwrap().push(String::from_utf8(c.stdin.clone()?).unwrap());
-        Some(Output { code: Some(0), ..Output::default() })
-    });
     io(&system, 1100, 1000, 0);
     let _ = busy_at(&system, 3000);
     system.put("/proc/uptime", "3600.00 1.00\n");
@@ -876,7 +866,7 @@ fn an_agent_whose_stop_was_lost_waits_after_an_hour_without_a_sign_of_life() {
     assert_eq!(busy_at(&system, 3600 + 1800)["programs"][0]["state"], "working");
     let found = busy_at(&system, 3600 + 1800 + 3599);
     assert_eq!(found["programs"][0]["state"], "working", "{found}");
-    assert!(pushed.lock().unwrap().is_empty());
+    assert!(found.get("notices").is_none(), "{found}");
     // An hour after the last sign of life.
     let found = busy_at(&system, 3600 + 1800 + 3600);
     let claude = &found["programs"][0];
@@ -886,10 +876,12 @@ fn an_agent_whose_stop_was_lost_waits_after_an_hour_without_a_sign_of_life() {
         "Claude Code said it was working, but nothing of it has moved for 1h 0m: taken as waiting"
     );
     assert_eq!(found["busy"], false);
-    let _ = busy_at(&system, 3600 + 1800 + 3660);
-    let pushed = pushed.lock().unwrap();
-    assert_eq!(pushed.len(), 1, "one push: {pushed:?}");
-    assert!(pushed[0].contains("looks stuck"), "{}", pushed[0]);
+    let told = found["notices"].clone();
+    assert_eq!(told.as_array().map(Vec::len), Some(1), "one push: {told}");
+    assert_eq!(told[0]["title"], "Claude Code looks stuck");
+    assert!(told[0]["text"].as_str().unwrap().contains("nothing of it has moved for an hour"));
+    // Asked again: the same notice, which the gateway pushes once.
+    assert_eq!(busy_at(&system, 3600 + 1800 + 3660)["notices"], told);
 }
 
 /// An agent without hooks (or before its first) whose model's stream comes in is at work: it
@@ -1101,7 +1093,7 @@ fn devbox_sleep_in_the_vm_asks_the_gateway_through_busy() {
         );
         (code, String::from_utf8(out).unwrap(), String::from_utf8(err).unwrap())
     };
-    let freezes = "Terminals stop when the memory is saved; ssh devbox or the editor wakes it.\n";
+    let freezes = "Terminals stop when the memory is saved; ssh devbox or DevRex wakes it.\n";
     let (code, out, err) = sleep(&["--if-idle"]);
     assert_eq!((code, err.as_str()), (ExitCode::from(1), ""), "{out}");
     assert!(out.starts_with(freezes), "{out}");
@@ -1158,7 +1150,7 @@ fn devbox_sleep_in_the_vm_asks_the_gateway_through_busy() {
         "{out}{err}{:?}",
         system.text(&format!("{state}/gateway-answer.json"))
     );
-    assert!(out.contains("\nThe gateway began the sleep at 16:40 EST: its maintenance first when it is due, then its memory is saved, and this terminal closes.\nSaving its memory now: saving its memory, 0s of about 1m 30s.\nAsleep once its memory is saved: its terminals stop then; ssh devbox or the editor wakes it.\n"), "{out}");
+    assert!(out.contains("\nThe gateway began the sleep at 16:40 EST: its maintenance first when it is due, then its memory is saved, and this terminal closes.\nSaving its memory now: saving its memory, 0s of about 1m 30s.\nAsleep once its memory is saved: its terminals stop then; ssh devbox or DevRex wakes it.\n"), "{out}");
     assert!(
         out.ends_with("Awake again: it slept for 1h 0m.\n")
             || out.contains("\nAwake again: it slept for 1h"),
@@ -1817,7 +1809,7 @@ fn an_agents_hook_waits_while_the_memory_is_saved_and_goes_on_after_the_wake() {
     let (code, ..) = devbox(
         &system,
         &["devbox", "nudge", "--tell", "--sleeping", "saving:0:90000"],
-        "devbox is saving its memory, then sleeps (about 1m 30s): its terminals stop then; ssh devbox or the editor wakes it\n",
+        "devbox is saving its memory, then sleeps (about 1m 30s): its terminals stop then; ssh devbox or DevRex wakes it\n",
     );
     assert_eq!(code, ExitCode::SUCCESS);
     // The VM freezes and is restored; five seconds of its own time later the wake's first look
@@ -2089,7 +2081,7 @@ fn a_warning_that_is_due_says_now() {
 #[test]
 fn the_time_a_save_has_left_is_counted_down_at_the_gateways_looks() {
     const NOW: u64 = 1_790_000_000;
-    const ENDS: &str = "its terminals stop then; ssh devbox or the editor wakes it";
+    const ENDS: &str = "its terminals stop then; ssh devbox or DevRex wakes it";
     let system = vm();
     system.set_now(UNIX_EPOCH + Duration::from_secs(NOW));
     let state = format!("{HOME}/.local/state/devbox");
@@ -2326,7 +2318,7 @@ fn devbox_sleep_during_a_sleep_asks_nothing_and_follows_the_one_under_way() {
         out,
         format!(
             "A sleep is under way since {since} (asked from pts/1): saving its memory, 12s of about 1m 30s.\n\
-             Asleep once its memory is saved: its terminals stop then; ssh devbox or the editor wakes it.\n\
+             Asleep once its memory is saved: its terminals stop then; ssh devbox or DevRex wakes it.\n\
              Awake again: it slept for 1h 00m.\n"
         )
     );

@@ -431,7 +431,7 @@ export function Overlay({
       leave(false);
     });
   }, [open]);
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!open) return;
     const had = document.activeElement;
     const key = (e: KeyboardEvent): void => {

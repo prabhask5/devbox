@@ -62,7 +62,7 @@ func idleSleepSaving(t *testing.T, h *harness) {
 // ARCHITECTURE.md § The gateway's SSH server, What counts as the user: the Rex client of a
 // computer reaches the Rex server through an SSH forward of its socket, and what it sends there
 // by itself (its requests when a terminal's size changes, its data connections made again) is
-// the app's, like the Rex app's commands without a terminal. A devbox with two Rex tabs open on
+// the app's, like a program's commands without a terminal. A devbox with two Rex tabs open on
 // a Mac woke itself after every idle sleep: the app's 8323 bytes in the first minute of the
 // save were "the editor or a forwarded port".
 func TestWhatTheRexClientSendsOverItsForwardedSocketIsNeverTheOwnerWorking(t *testing.T) {

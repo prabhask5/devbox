@@ -1352,10 +1352,17 @@
   font-size: 12.5px;
   font-variant-numeric: tabular-nums;
 }
-.ph .hc {
-  grid-template-columns: 34px minmax(0, 1fr);
+.ph .hc b {
+  align-self: center;
+  line-height: 1.3;
 }
-.ph .hc .btn {
+.ph .hc div {
+  grid-column: 2 / -1;
+}
+.ph .hc .mt {
+  grid-column: auto;
+}
+.ph .hc > span:empty {
   display: none;
 }
 .day {

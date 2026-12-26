@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # One agent installed with npm, upgraded without ever leaving it missing (`devbox maintain`):
-# the new version is installed into a staging prefix of its own, must run there, and only then
+# the new version is installed into a staging prefix of its own, must run there and answer DevRex, and only then
 # takes the old one's place, by renaming; if it does not run in its place, the old one is put
 # back. npm's own `install --global` removes the old version first, and an install that stops
 # partway leaves no agent at all and a `.<name>-XXXXXXXX` staging directory behind.
@@ -33,6 +33,9 @@ if ! npm "$@" "$package@$latest" >"$staging.log" 2>&1; then
 fi
 rm -f "$staging.log"
 "$staging/bin/$program" --version >/dev/null 2>&1 || kept "the new one does not run"
+# DevRex follows each agent through what it answers, so a version that answers otherwise waits.
+devrexd=$HOME/.local/lib/devbox/devrexd/devrexd
+[ ! -x "$devrexd" ] || why=$("$devrexd" check "$program" "$staging/bin/$program" 2>&1) || kept "DevRex cannot use the new one yet: $(printf '%s\n' "$why" | tail -n 1)"
 
 # The switch: the old one aside, the new one in its place, the link to its program as npm made
 # it (relative, so the same in both prefixes).

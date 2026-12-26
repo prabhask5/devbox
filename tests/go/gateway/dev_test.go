@@ -1,6 +1,7 @@
 package gateway_test
 
 import (
+	"net/http"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -8,22 +9,32 @@ import (
 	"github.com/prabhask5/devbox/internal/gateway"
 )
 
-const devHost = "dev.example.com"
-
 func TestTheDevFileMatchesItsContract(t *testing.T) {
 	matchesContract[gateway.DevFile](t, readContract(t, "dev.json"))
 }
 
-func TestWithoutADevFileEveryHostIsTheEditors(t *testing.T) {
-	h := start(t)
+func TestWithoutADevFileEveryPageSaysWhatToRun(t *testing.T) {
+	h := start(t, func(s *setup) { s.noDev = true })
 	h.awake()
-	if resp := h.get(devHost, "/", page, h.in); resp.body != "<html>code-server</html>" {
-		t.Errorf("%d %s", resp.code, resp.body)
+	for _, host := range []string{devHost, codeHost} {
+		if resp := h.get(host, "/", page); resp.code != 503 || resp.body != "devbox is not set up yet. On the server: devbox up\n" {
+			t.Errorf("%s: %d %s", host, resp.code, resp.body)
+		}
+	}
+	if resp := h.get(codeHost, "/__devbox/health"); resp.code != 503 || !strings.Contains(resp.body, `"not configured"`) {
+		t.Errorf("health: %d %s", resp.code, resp.body)
+	}
+	// devbox up gives the addresses out.
+	h.serveDevrexd()
+	writeDev(h)
+	eventually(t, "DevRex", func() bool { return h.get(devHost, "/", page).code == 200 })
+	if resp := h.get("evil.example.com", "/", page); resp.code != http.StatusMisdirectedRequest {
+		t.Errorf("another name: %d", resp.code)
 	}
 }
 
 func TestDevRexAnswersAtItsOwnHostOnly(t *testing.T) {
-	h := start(t, stoppedVM(true), withDev())
+	h := start(t, stoppedVM(true))
 	for _, path := range []string{"/", "/sessions", "/demo", "/demo/sessions/list"} {
 		resp := h.get(devHost, path, page)
 		if resp.code != 200 || !strings.Contains(resp.body, "<title>DevRex</title>") {
@@ -42,7 +53,7 @@ func TestDevRexAnswersAtItsOwnHostOnly(t *testing.T) {
 }
 
 func TestNothingAtDevRexsAddressWakesTheVMOrCounts(t *testing.T) {
-	h := start(t, stoppedVM(true), withDev())
+	h := start(t, stoppedVM(true))
 	for _, path := range []string{"/", "/demo", "/api/v1/live", "/assets/none.js"} {
 		h.get(devHost, path, page, h.in)
 		h.do("POST", devHost, path, "x", h.in)
@@ -50,10 +61,6 @@ func TestNothingAtDevRexsAddressWakesTheVMOrCounts(t *testing.T) {
 	if status := h.status(); status.VM != gateway.VMStopped || status.Phase != gateway.PhaseIdle {
 		t.Errorf("the VM is %s, %s", status.VM, status.Phase)
 	}
-}
-
-func withDev() option {
-	return func(s *setup) { s.dev = true }
 }
 
 func writeDev(h *harness) {

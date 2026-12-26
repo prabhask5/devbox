@@ -48,11 +48,15 @@ func (g *Gateway) status() Status {
 	if sshd := g.sshd.Load(); sshd != nil {
 		stats := sshd.guard.stats(g.now(), sshd.trust.isHouse, sshd.trust.inRange)
 		stats.ReachedFromOutside = sshd.outsideAt.Load()
+		if a := g.apiNow(); a != nil {
+			for _, c := range a.Computers() {
+				stats.Computers = append(stats.Computers, KnownComputer{Name: c.Name, Fingerprint: c.Fingerprint, Out: c.Out})
+			}
+		}
 		if unsigned := sshd.unsignedKeys(); len(unsigned) > 0 {
 			stats.Unsigned = unsigned
 		}
 		status.SSH = &stats
-		status.HostShell = sshd.hostShellStats()
 	}
 	if w := g.wake; w != nil {
 		// The wake keeps writing to its timings; hand out copies made under the lock.
@@ -97,6 +101,8 @@ func (g *Gateway) health() Health {
 
 	if loaded.problem != "" {
 		add(loaded.problem)
+	} else if g.devHost.Load() == nil {
+		add(problemNotConfigured)
 	}
 	if s := loaded.settings; s != nil {
 		// A few polls without an answer, and never less than a second: a machine that is busy
@@ -159,10 +165,8 @@ func (g *Gateway) health() Health {
 			if now.Sub(g.codeOKAt) > stale {
 				add("VM is up but code-server is not responding")
 			}
-			if g.api != nil && g.devHost.Load() != nil {
-				if g.api.Linked() {
-					g.devrexdOKAt = now
-				} else if now.Sub(g.devrexdOKAt) >= time.Minute {
+			if g.devrexOn() {
+				if !g.api.Linked() && now.Sub(g.devrexdOKAt) >= time.Minute {
 					add("devrexd is not responding")
 				}
 			}
@@ -266,9 +270,9 @@ func (s Status) forAnyone() Status {
 		idle.LastActivity, idle.Agents, idle.Leftovers = nil, nil, nil
 		s.Idle = &idle
 	}
-	if s.SSH != nil && s.SSH.Unsigned != nil {
+	if s.SSH != nil {
 		ssh := *s.SSH
-		ssh.Unsigned = nil // names a device and its address
+		ssh.Unsigned, ssh.Computers = nil, nil // they name a device and its address
 		s.SSH = &ssh
 	}
 	// What became of a request stays, without why (it names what runs): a command on this host

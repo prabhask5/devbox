@@ -1,19 +1,16 @@
 # A Mac for your agents
 
-The devbox runs Linux, and Apple's iOS Simulator runs only on a Mac. Connect a Mac, and agents on the devbox build there, run the app in a simulator and look at it. Any Mac with Xcode that has `ssh devbox` ([ssh.md](ssh.md)) will do, yours or somebody else's.
+The devbox runs Linux, and Apple's iOS Simulator runs only on a Mac. Connect a Mac, and agents on the devbox build there, run the app in a simulator, tap through it and look at it. While none is connected, a session of DevRex's uses a Mac of GitHub's that it has to itself, for as long as the month's free minutes last (a private repository's count ten times).
 
 ## Connecting it
 
-In a terminal on the Mac:
+In DevRex, *Settings, Your Mac, Connect a computer* has a line to paste into a terminal on the Mac. It asks whether your agents may use the Mac; with a yes it is connected from now on, whenever both are awake. *Agents may use it* on the same page closes the way and opens it again.
+
+By hand, on a Mac that has `ssh devbox` already ([ssh.md](ssh.md)):
 
 ```bash
-bash <(ssh devbox mac bridge)
-```
-
-That connects it until Ctrl-C. To connect it from now on, whenever both are awake:
-
-```bash
-bash <(ssh devbox mac bridge) install
+bash <(ssh devbox mac bridge)            # until Ctrl-C
+bash <(ssh devbox mac bridge) install    # from now on
 ```
 
 To disconnect it and remove everything it made:
@@ -22,7 +19,7 @@ To disconnect it and remove everything it made:
 bash <(ssh devbox mac bridge) uninstall
 ```
 
-The first time it says what it gives away and asks. Remote Login can stay off, and the Mac can be on any network: it calls the devbox, not the other way round. A devbox that sleeps is left asleep; the Mac connects again when it is awake (it asks the health page at `code.<domain>`; `DEVBOX_HEALTH=<url>` if yours is elsewhere).
+The first time it says what it gives away and asks. It then installs [AXe](https://github.com/cameroncooke/AXe) with Homebrew, if the Mac has that: it taps and reads the Simulator's screen, which Apple's own tools cannot. Remote Login can stay off, and the Mac can be on any network: it calls the devbox, not the other way round. A devbox that sleeps is left asleep; the Mac connects again when it is awake (it asks the health page at `dev.<domain>`; `DEVBOX_HEALTH=<url>` if yours is elsewhere).
 
 ## What agents do with it
 
@@ -31,7 +28,9 @@ The first time it says what it gives away and asks. Remote Login can stay off, a
 | `mac status` | which Mac is connected, its Xcode, what is on it |
 | `mac run <command…>` | copies the repository there as it is, uncommitted work included, and runs the command in the copy. What git ignores stays in the devbox, so secrets in ignored files do not go over; what was built stays there, so the next build is quick |
 | `mac sim [type]` | makes and boots one simulator, named `devbox`. Yours are not touched |
-| `mac look <file.png>` | a screenshot of it, for the agent to look at |
+| `mac look <file.png>`, `mac record <file.mp4> [seconds]` | a screenshot of it, or a recording, for the agent to look at |
+| `mac ui` | every element on its screen, with its label and where it is |
+| `mac tap`, `mac swipe`, `mac type` | uses the app as a person would |
 | `mac get <path> [to]` | brings a file back |
 | `mac clean` | deletes the simulator and the copy with all it built |
 

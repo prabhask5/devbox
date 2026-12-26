@@ -289,21 +289,21 @@ fn a_choice_shows_each_offer_with_what_it_does_and_no_yes_or_no() {
         "Where alerts go",
         [
             ("Email", "one mail for each alert"),
-            ("Phone", "a push through ntfy"),
+            ("Phone", "a push to it"),
             ("Both", "the two"),
             ("Not now", "no alerts are sent"),
         ],
         3,
     )
     .now("nowhere")
-    .undo("`devbox ntfy` asks again.");
+    .undo("`devbox up` asks again.");
     let host = Typed::new("phone");
     assert_eq!(talk::ask_choice(&host, &choice), Some(1));
     let asked = host.asked.lock().unwrap().join("");
     assert_eq!(
         asked,
-        "\nWhere alerts go\n  Now:      nowhere\n  Undo:     `devbox ntfy` asks again.\n  \
-         1. Email      one mail for each alert\n  2. Phone      a push through ntfy\n  \
+        "\nWhere alerts go\n  Now:      nowhere\n  Undo:     `devbox up` asks again.\n  \
+         1. Email      one mail for each alert\n  2. Phone      a push to it\n  \
          3. Both       the two\n  4. Not now    no alerts are sent (Enter)\nNumber or name [4] "
     );
     assert!(!asked.contains("If yes") && !asked.contains("If no"), "{asked}");

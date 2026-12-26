@@ -110,6 +110,7 @@ func (c *chat) put(it devapi.Item) {
 }
 
 func (c *chat) putHeld(it devapi.Item) {
+	it = commented(it)
 	if i, ok := c.at[it.ID]; ok {
 		c.items[i] = it
 	} else {
@@ -334,6 +335,7 @@ func (c *chat) again(items []devapi.Item) {
 	c.mu.Lock()
 	c.clear()
 	for _, it := range items {
+		it = commented(it)
 		c.at[it.ID] = len(c.items)
 		c.items = append(c.items, it)
 		for _, t := range it.Tools {

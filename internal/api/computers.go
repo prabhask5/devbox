@@ -6,6 +6,7 @@ import (
 	_ "embed" // the script a new computer runs
 	"encoding/json"
 	"io"
+	"maps"
 	"net/http"
 	"slices"
 	"strings"
@@ -87,6 +88,17 @@ func (a *API) Computer(fingerprint string) (c Computer, ok bool) {
 	defer a.mu.Unlock()
 	c, ok = a.computers[fingerprint]
 	return c, ok
+}
+
+// Computers are all that are known here, by name.
+func (a *API) Computers() []Computer {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	all := slices.Collect(maps.Values(a.computers))
+	slices.SortFunc(all, func(x, y Computer) int {
+		return cmp.Or(strings.Compare(x.Name, y.Name), strings.Compare(x.Fingerprint, y.Fingerprint))
+	})
+	return all
 }
 
 // changed tells everybody that the computers changed, the SSH server first.

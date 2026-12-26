@@ -188,7 +188,7 @@ func TestADevboxLeftAloneSleepsAndStaysAsleepForFiveMinutes(t *testing.T) {
 			t.Fatalf("the devbox did not stay asleep (%s after it slept):\n%s", time.Since(began).Round(time.Second), e.decisions())
 		}
 	}
-	held := strings.Count(e.logs.String(), "tried to reconnect: it stays asleep until you open a terminal or the editor")
+	held := strings.Count(e.logs.String(), "tried to reconnect: it stays asleep until you wake it, in a terminal or DevRex")
 	if held == 0 {
 		t.Errorf("no reconnect of Rex was held while it slept:\n%s", e.decisions())
 	}

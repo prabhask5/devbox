@@ -25,7 +25,13 @@ Only the release in use and the one before it are kept. `--release v1.3.0` insta
 
 `devbox-update.timer`, which `devbox up` installs and turns on, runs `devbox update --yes` once a day. Setting a release up changes things in a running devbox, so this run waits until the devbox sleeps, or until nothing has run in it for five minutes and you are away: an agent at work is never updated under. It looks every minute for up to 20 hours, then leaves it to the next day; `devbox status` says that it waits. A devbox that does not say what runs is waited for too. `devbox update` by hand does not wait. The last result, with when and from which release to which, is kept in `/var/lib/devbox/update.json` and shown by `devbox status`; every update, with what the new release's `devbox up` changed after it, is kept among devbox's changes, which `devbox log release` shows as "devbox updated from vX to vY" with the release's notes (and moi reads, to take its snapshot after an update and say "devbox updated from vX to vY"). With `--kuma-updates-url <push url>` given to `devbox up` (an Uptime Kuma push monitor), every update reports up or down there, so a failed update reaches you like any other alert. The gateway reports each maintenance that ran there too (below), so the monitor goes down for whichever of the two failed last.
 
-Releases are cut on their own: every merge to `main` that changes what is shipped (the programs, the devbox's installer, the boot screen) is released as the next `v1.N.0`, so the timer has it the next morning.
+Releases are cut on their own: every merge to `main` that changes what is shipped (the programs, the devbox's installer, DevRex) is released as the next minor version, so the timer has it the next morning.
+
+### From devbox 1
+
+devbox 2 needs one thing devbox 1 did not have: `dev.<domain>`, with a DNS record like the editor's. Until that name leads to the server, the nightly update leaves a server of devbox 1 as it is, and `devbox status` says what it waits for. Then it installs itself like any update. What to do once: `devbox passkey` on the server, and open its link.
+
+Gone with devbox 1: the Rex iPhone app's connection and `devbox pair`, ntfy, the wake password, the server's own shell through the gateway, and Claude's Remote Control set by devbox. DevRex does what they did. The files they used stay for one release, so that going back works, and are removed by the next update. The devbox's VM, everything in it, and the computers that may `ssh devbox` stay as they are.
 
 ## The devbox's maintenance
 
@@ -33,7 +39,7 @@ Releases are cut on their own: every merge to `main` that changes what is shippe
 
 1. the system's packages (`apt-get upgrade`, with the new packages an update needs, such as a kernel; nothing is removed), which covers Rex from its own repository. A new kernel is used from the next restart of the devbox: waking from sleep goes on with the one that was running;
 2. code-server, when its latest release on GitHub is newer: the installed package is kept in `/var/cache/devbox/` first;
-3. the agents installed with npm (`codex`, `opencode`; the list is devbox's one list of agents, which `up` and `busy` use too), each without ever leaving it missing: the new version is installed apart, must run (`codex --version`), and only then takes the old one's place. One that cannot be upgraded keeps the version it had, and says so in the result and on your phone, once a day at most: "codex 0.51.0 couldn't be upgraded (npm: …); 0.50.0 stays";
+3. the agents installed with npm (`codex`, `opencode`; the list is devbox's one list of agents, which `up` and `busy` use too), each without ever leaving it missing: the new version is installed apart, must run (`codex --version`) and answer what DevRex asks of it, and only then takes the old one's place. One that cannot be upgraded keeps the version it had, and says so in the result and on your phone, once a day at most: "codex 0.51.0 couldn't be upgraded (npm: …); 0.50.0 stays";
 4. the metrics agent, in a devbox that has one (`devbox up --metrics-key`): to the version of Beszel's agent that this release of devbox names, when the devbox has an older one or the download failed during `up`. The file is checked against the SHA-256 that devbox holds for it, and the version before is kept.
 
 Claude Code updates itself: `maintain` says its version, and that it does. Then it holds the caches and build output under their limits, as `devbox clean` does, and says what it freed or that each is within its limit. Where an agent kit of yours brings the `standards` command, `standards tidy` then removes build output in `~/code` that an older version left or that nobody has built for two weeks. It also runs the cleanup that asks nothing ([sync.md](sync.md#cleanup-with-nothing-asked)): the branches GitHub deleted, what was installed outside a session, and what the archive has held for 14 days. Each package it upgrades is named, from → to, and every upgrade and trim is kept with devbox's other changes, which `devbox log` in the devbox shows. When it is not due it says when it last ran and when it runs next, in the devbox's local time, and that `devbox maintain --force` runs it now.
@@ -50,7 +56,8 @@ Each release has:
 |---|---|
 | `install.sh` | installs that release's `devbox` on a server, after checking it against `SHA256SUMS` |
 | `devbox-linux-<arch>` | the command |
-| `devbox-gateway-linux-<arch>` | the gateway |
+| `devbox-gateway-linux-<arch>` | the gateway, with DevRex in it; the devbox gets the same file as devrexd |
+| `devbox-machine-linux-<arch>` | what runs on a machine of GitHub's for a session; a Mac there builds it from the release's source |
 | `devbox-vm-linux-<arch>.tar.gz` | the `devbox` that goes into the devbox |
 | `SHA256SUMS` | of all of it; every file also has a build provenance attestation (`gh attestation verify <file> -R prabhask5/devbox --signer-workflow prabhask5/standards/.github/workflows/standards.yml`) |
 

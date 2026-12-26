@@ -22,7 +22,7 @@ releases=${DEVBOX_RELEASES_URL:-https://github.com/$REPOSITORY/releases}
 dir=${DEVBOX_INSTALL_DIR:-/usr/local/bin}
 lib=${DEVBOX_LIB_DIR:-/usr/local/lib/devbox}
 
-[ "$(uname -s)" = Linux ] || die "devbox runs on a Linux server (this is $(uname -s)). On your own computer you only need the SSH client: on your server, \`devbox pair\` gives you the block to paste."
+[ "$(uname -s)" = Linux ] || die "devbox runs on a Linux server (this is $(uname -s)). On your own computer you only need the SSH client: DevRex, your devbox's page, gives you the line to paste, in Settings, Computers."
 case $(uname -m) in
   x86_64 | amd64) arch=amd64 ;;
   aarch64 | arm64) arch=arm64 ;;

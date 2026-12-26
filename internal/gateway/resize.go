@@ -74,7 +74,7 @@ func (g *Gateway) resize(ctx context.Context, client *incus.Client, ask *resizeA
 
 // resizeText is what a shell in the VM reads before it is shut down for its new size.
 func resizeText(ask *resizeAsk) string {
-	return "devbox shuts down now for its new size (" + ask.Said + "): its terminals and agents end; ssh devbox or the editor starts it again"
+	return "devbox shuts down now for its new size (" + ask.Said + "): its terminals and agents end; ssh devbox or DevRex starts it again"
 }
 
 // resizeProblem is what health says of the last new size, or "": gone with the next ask, which

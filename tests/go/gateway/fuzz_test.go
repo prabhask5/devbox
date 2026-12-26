@@ -9,18 +9,18 @@ import (
 	"time"
 )
 
-// FuzzNothingWakesTheVMWithoutTheWakePassword sends a sleeping devbox whatever a stranger
+// FuzzNoStrangerWakesTheVM sends a sleeping devbox whatever a stranger
 // might: any method, host, path, cookie and forwarding headers. The gateway answers every one
 // of them itself, without an error of its own, and Incus is never asked to start the VM.
-func FuzzNothingWakesTheVMWithoutTheWakePassword(f *testing.F) {
+func FuzzNoStrangerWakesTheVM(f *testing.F) {
 	f.Add("GET", "code.example.com", "/", "", "", "", "")
-	f.Add("POST", "code.example.com", "/__devbox/wake", "devbox_wake=9999999999999.AAAA", "", "", "{}")
-	f.Add("POST", "agents.example.com", "/__devbox/login", "", "agents.example.com", "https://agents.example.com", "password=FAKE-wrong")
+	f.Add("POST", "code.example.com", "/api/v1/power/wake", "devbox_in=FAKE", "", "", "{}")
+	f.Add("POST", "dev.example.com", "/api/v1/power/wake", "devbox_in=FAKE", "", "https://dev.example.com", "")
+	f.Add("POST", "dev.example.com", "/api/v1/auth/pin", "", "dev.example.com", "https://dev.example.com", `{"pin":"000000"}`)
+	f.Add("PUT", "dev.example.com", "/api/v1/auth/passkey", "devbox_link=FAKE", "", "https://dev.example.com", `{"challenge":"x"}`)
+	f.Add("GET", "code.example.com", "/api/v1/auth/ticket/FAKE", "", "", "", "")
 	f.Add("GET", "devbox.example.com", "/setup", "", "", "", "")
-	f.Add("GET", "code.example.com", "/__devbox/events", "devbox_wake=", "code.example.com, evil.example", "null", "")
-	f.Add("POST", "evil.example", "/__devbox/skip", "devbox_wake=1.2.3", "", "https://evil.example", "")
-	f.Add("DELETE", "CODE.EXAMPLE.COM:443", "/%2e%2e/__devbox/wake?next=//evil.example", "a=b; devbox_wake=x", "", "", "")
-	f.Add("POST", "devbox.example.com", "/__devbox/ssh/pair", "", "", "https://devbox.example.com", `{"password": "FAKE-wrong", "key": "ssh-ed25519 AAAA", "name": "x"}`)
+	f.Add("DELETE", "CODE.EXAMPLE.COM:443", "/%2e%2e/api/v1/power/wake?next=//evil.example", "a=b; devbox_in=x", "", "", "")
 	f.Add("GET", "", "/__devbox/history", "", "", "", "")
 	// One sleeping devbox for all of them: nothing here may change it.
 	h := start(f, stoppedVM(true))

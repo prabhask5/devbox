@@ -35,7 +35,7 @@ func settled() { time.Sleep(60 * time.Millisecond) }
 func TestWhatABrowserFetchesByItselfNeverCountsWhateverItsPath(t *testing.T) {
 	h := start(t, withFakeClock())
 	h.awake()
-	owner := cookie(signedCookie(t, h.clock.Now().Add(24*time.Hour)))
+	owner := cookie(h.cookie())
 	const worker = "/_static/out/browser/serviceWorker.js"
 	h.clock.Advance(5 * time.Minute)
 	for _, by := range []requestOption{
@@ -90,11 +90,11 @@ func TestRequestsOfSomeoneNotLoggedInAreNeverActivity(t *testing.T) {
 func TestTheGatewaysOwnPagesAreNeverActivity(t *testing.T) {
 	h := start(t, withFakeClock())
 	h.awake()
-	owner := cookie(signedCookie(t, h.clock.Now().Add(24*time.Hour)))
+	owner := cookie(h.cookie())
 	h.advance(7 * time.Minute)
 	// Health is 200 only once a look at the new time has found code-server too, after Incus.
 	eventually(t, "a healthy devbox at the new time", func() bool { return h.health().Status == gateway.HealthOK })
-	for _, path := range []string{"/__devbox/awake", "/__devbox/status", "/__devbox/health", "/__devbox/history"} {
+	for _, path := range []string{"/__devbox/status", "/__devbox/health", "/__devbox/history"} {
 		if resp := h.get(codeHost, path, owner, page); resp.code != 200 {
 			t.Fatalf("%s: HTTP %d: %s", path, resp.code, resp.body)
 		}
@@ -145,23 +145,21 @@ func TestTheFloorAfterAWakeIsSaidWhenItIsWhatHoldsTheSleep(t *testing.T) {
 // the button wakes.
 func TestNoPageLoadWakesTheVMOnlyTheButton(t *testing.T) {
 	h := start(t, stoppedVM(true))
-	owner := cookie(signedCookie(t, time.Now().Add(24*time.Hour)))
+	owner := cookie(h.cookie())
 	for name, how := range map[string][]requestOption{
 		"begun by its user (?1)": {header("Sec-Fetch-Mode", "navigate"), header("Sec-Fetch-User", "?1")},
 		"not begun by its user":  {header("Sec-Fetch-Mode", "navigate"), header("Sec-Fetch-Dest", "document")},
 		"no fetch metadata":      nil,
 	} {
-		boot := h.get(codeHost, "/", append([]requestOption{page, owner}, how...)...).boot(t)
-		if boot["askWake"] != true || boot["needsAuth"] != false {
-			t.Errorf("%s: the boot screen: %v", name, boot)
+		if resp := h.get(codeHost, "/", append([]requestOption{page, owner}, how...)...); !resp.boots() {
+			t.Errorf("%s: %d %.200s", name, resp.code, resp.body)
 		}
 	}
 	never(t, "a wake for a page load", func() bool { return len(h.incus.StateChanges()) > 0 })
-	// The page's button (a key on the page posts the same)
-	if resp := h.do("POST", codeHost, "/__devbox/wake", "{}", jsonBody, owner); resp.code/100 != 2 {
+	if resp := h.press("wake"); resp.code/100 != 2 {
 		t.Fatalf("the button: HTTP %d %s", resp.code, resp.body)
 	}
-	if wake := h.wakeDone(); !wake.Done || wake.Cause != "the boot screen's button" {
+	if wake := h.wakeDone(); !wake.Done || wake.Cause != "You, on Mac" {
 		t.Errorf("the wake: %+v", wake)
 	}
 }
@@ -169,7 +167,7 @@ func TestNoPageLoadWakesTheVMOnlyTheButton(t *testing.T) {
 // decisionsOf is /__devbox/history's decisions.
 func (h *harness) decisions() []gateway.Decision {
 	h.t.Helper()
-	resp := h.get(codeHost, "/__devbox/history", cookie(signedCookie(h.t, h.now().Add(24*time.Hour))))
+	resp := h.get(codeHost, "/__devbox/history")
 	var history struct {
 		Decisions []gateway.Decision `json:"decisions"`
 	}
@@ -191,7 +189,7 @@ func TestEverySleepAndWakeDecisionIsInTheJournalAndTheHistory(t *testing.T) {
 	h.awake()
 	h.clock.Advance(15 * time.Minute)
 	h.stopRecorded()
-	<-h.gw.RequestWake("ssh", "Rex (iPhone) reconnected")
+	<-h.gw.RequestWake("ssh", "an SSH login (laptop)")
 	h.wakeDone()
 
 	want := []struct{ kind, text string }{
@@ -199,8 +197,8 @@ func TestEverySleepAndWakeDecisionIsInTheJournalAndTheHistory(t *testing.T) {
 		{gateway.DecisionSleep, "going to sleep: idle 15m"},
 		{gateway.DecisionMaintain, "the maintenance before the sleep is not due"},
 		{gateway.DecisionSlept, "asleep (memory saved): idle 15m"},
-		{gateway.DecisionWake, "waking: Rex (iPhone) reconnected"},
-		{gateway.DecisionWake, "awake: Rex (iPhone) reconnected"},
+		{gateway.DecisionWake, "waking: an SSH login (laptop)"},
+		{gateway.DecisionWake, "awake: an SSH login (laptop)"},
 	}
 	decisions := h.decisions()
 	journal := h.logs.String()
@@ -214,7 +212,7 @@ func TestEverySleepAndWakeDecisionIsInTheJournalAndTheHistory(t *testing.T) {
 	}
 	// Kept across a restart of the gateway.
 	data, err := os.ReadFile(filepath.Join(h.stateDir, "decisions.json"))
-	if err != nil || !strings.Contains(string(data), "Rex (iPhone) reconnected") {
+	if err != nil || !strings.Contains(string(data), "an SSH login (laptop)") {
 		t.Errorf("decisions.json: %s %v", data, err)
 	}
 }
@@ -301,13 +299,13 @@ func TestRefusedSSHConnectionsAreNeverActivity(t *testing.T) {
 }
 
 func TestTheSafetyNetTellsThePhoneOnceADayWhenNobodyIsThere(t *testing.T) {
-	n := newNtfy(t)
-	h := start(t, withFakeClock(), withNtfy(n))
+	h := start(t, withFakeClock())
+	h.takesPushes()
 	r := h.runs(readContract(t, "busy.busy.json"))
 	h.awake()
 	safety := func() []string {
 		var said []string
-		for _, push := range n.got() {
+		for _, push := range h.onPhone() {
 			if strings.Contains(push, "with nobody connected") {
 				said = append(said, push)
 			}
@@ -323,7 +321,7 @@ func TestTheSafetyNetTellsThePhoneOnceADayWhenNobodyIsThere(t *testing.T) {
 	h.advance(time.Minute)
 	h.checked(r)
 	eventually(t, "the push", func() bool { return len(safety()) == 1 })
-	if got := safety()[0]; !strings.Contains(got, "Click: https://"+codeHost+"/__devbox/awake") || !strings.Contains(got, "claude on pts/3") {
+	if got := safety()[0]; !strings.Contains(got, "claude on pts/3") {
 		t.Errorf("the push: %s", got)
 	}
 	h.advance(23 * time.Hour)
@@ -335,29 +333,15 @@ func TestTheSafetyNetTellsThePhoneOnceADayWhenNobodyIsThere(t *testing.T) {
 }
 
 func TestAWakeOverSSHSaysWhoseConnectionWokeIt(t *testing.T) {
-	for _, c := range []struct{ client, cause string }{
-		{"SSH-2.0-rex_1.0.1", "Rex (laptop) reconnected"},
-		{"SSH-2.0-OpenSSH_9.6", "an SSH login (laptop)"},
-	} {
-		t.Run(c.client, func(t *testing.T) {
-			h := start(t, stoppedVM(true))
-			config := h.clientConfig(vmUser, h.pair())
-			config.ClientVersion = c.client
-			var client *ssh.Client
-			eventually(t, "a login", func() bool {
-				var err error
-				client, err = ssh.Dial("tcp", h.sshAddr, config)
-				return err == nil
-			})
-			defer client.Close()
-			wakeByKey(t, client)
-			if wake := h.wakeDone(); wake.Cause != c.cause || wake.Reason != "ssh" {
-				t.Errorf("the wake: cause %q, reason %q", wake.Cause, wake.Reason)
-			}
-			if !hasDecision(h.decisions(), gateway.DecisionWake, "waking: "+c.cause) {
-				t.Errorf("decisions: %+v", h.decisions())
-			}
-		})
+	h := start(t, stoppedVM(true))
+	client := h.mustSSH(h.pair())
+	defer client.Close()
+	wakeByKey(t, client)
+	if wake := h.wakeDone(); wake.Cause != "an SSH login (laptop)" || wake.Reason != "ssh" {
+		t.Errorf("the wake: cause %q, reason %q", wake.Cause, wake.Reason)
+	}
+	if !hasDecision(h.decisions(), gateway.DecisionWake, "waking: an SSH login (laptop)") {
+		t.Errorf("decisions: %+v", h.decisions())
 	}
 }
 
@@ -367,7 +351,6 @@ func TestDevboxSleepInTheVMReachesTheGatewayThroughBusy(t *testing.T) {
 	busy := strings.Replace(busyWith(programJSON("1-1", "node vite", "pts/2", "")), `"v":1}`,
 		`"sleep_request":{"at":`+strconv.FormatInt(h.clock.Now().UnixMilli(), 10)+`,"force":true,"if_idle":false,"v":1},"v":1}`, 1)
 	h.runs(busy)
-	h.awake()
 	stop := h.stopRecorded()
 	if stop.By != "you" || stop.Reason != "put to sleep by you" {
 		t.Errorf("the stop: %+v", stop)
@@ -403,48 +386,25 @@ func TestAnOlderDevboxInTheVMIsAskedAsBefore(t *testing.T) {
 	}
 }
 
-func TestTheAwakePageSaysWhatEachAgentDoesAndWhyTheCountdownRestarted(t *testing.T) {
-	h := start(t, withFakeClock())
-	waiting := programJSON("9-9", "claude", "pts/2", `,"agent":true,"quiet_secs":1200,"state":"waiting","keeps_awake":false`)
-	working := programJSON("8-8", "codex", "pts/4", `,"agent":true,"quiet_secs":3,"state":"working","doing":"cargo test","keeps_awake":true`)
-	r := h.runs(busyWith(waiting, working))
-	h.awake()
-	h.checked(r)
-	owner := cookie(signedCookie(t, h.clock.Now().Add(24*time.Hour)))
-	page := h.get(codeHost, "/__devbox/awake", owner).body
-	for _, want := range []string{
-		"<title>1 program keeps devbox awake</title>",
-		"Agent waiting for you for 20m; it does not keep devbox awake",
-		"Agent at work: running cargo test",
-		"The countdown restarted at 00:06 EST: in the devbox: x.",
-		"<li>00:06 EST keeps the devbox awake: x — found ",
-	} {
-		if !strings.Contains(page, want) {
-			t.Errorf("the page has no %q:\n%s", want, page)
-		}
-	}
-}
-
 func TestWhoWokeTheVMAndWhatRunsIsTheUsersAlone(t *testing.T) {
 	h := start(t, stoppedVM(true))
-	<-h.gw.RequestWake("ssh", "Rex (iPhone) reconnected")
+	<-h.gw.RequestWake("ssh", "an SSH login (laptop)")
 	h.wakeDone()
-	viaProxy := header("X-Forwarded-For", "198.51.100.7")
-	for _, path := range []string{"/__devbox/status"} {
-		body := h.get(codeHost, path, viaProxy).body
-		if strings.Contains(body, "iPhone") || strings.Contains(body, "lastActivity") || strings.Contains(body, `"cause"`) {
-			t.Errorf("someone not logged in sees: %s", body)
-		}
-		owner := cookie(signedCookie(t, time.Now().Add(24*time.Hour)))
-		if body := h.get(codeHost, path, viaProxy, owner).body; !strings.Contains(body, `"cause":"Rex (iPhone) reconnected"`) {
-			t.Errorf("the user does not see who woke it: %s", body)
-		}
+	body := h.get(codeHost, "/__devbox/status", header("X-Forwarded-For", "198.51.100.7")).body
+	if strings.Contains(body, "laptop") || strings.Contains(body, "lastActivity") || strings.Contains(body, `"cause"`) {
+		t.Errorf("a stranger sees: %s", body)
+	}
+	if resp := h.get(codeHost, "/__devbox/history", header("X-Forwarded-For", "198.51.100.7")); resp.code != 404 {
+		t.Errorf("a stranger sees the history: %d", resp.code)
+	}
+	if body := h.get(codeHost, "/__devbox/status").body; !strings.Contains(body, `"cause":"an SSH login (laptop)"`) {
+		t.Errorf("this server does not see who woke it: %s", body)
 	}
 }
 
 func TestThePhoneHearsOnceAnHourBeforeAClosedTerminalsProgramStops(t *testing.T) {
-	n := newNtfy(t)
-	h := start(t, withFakeClock(), withNtfy(n))
+	h := start(t, withFakeClock())
+	h.takesPushes()
 	now := h.clock.Now().Unix()
 	closedAt := now - 23*3600 - 30*60
 	leftover := func(stopsAt int64, stopped string) string {
@@ -457,7 +417,7 @@ func TestThePhoneHearsOnceAnHourBeforeAClosedTerminalsProgramStops(t *testing.T)
 	h.checked(r)
 	told := func() []string {
 		var said []string
-		for _, push := range n.got() {
+		for _, push := range h.onPhone() {
 			if strings.Contains(push, "stops in an hour") {
 				said = append(said, push)
 			}
@@ -465,13 +425,13 @@ func TestThePhoneHearsOnceAnHourBeforeAClosedTerminalsProgramStops(t *testing.T)
 		return said
 	}
 	eventually(t, "the push", func() bool { return len(told()) == 1 })
-	if got := told()[0]; !strings.Contains(got, "node qa-session (from a Rex terminal closed yesterday at 00:36 EST) stops at 00:36 EST. Keep it: `devbox awake keep 3000-30000`") {
+	if got := told()[0]; !strings.Contains(got, "node qa-session (from a terminal closed yesterday at 00:36 EST) stops at 00:36 EST. Keep it: `devbox awake keep 3000-30000`") {
 		t.Errorf("the push: %s", got)
 	}
 	never(t, "a second push", func() bool { return len(told()) > 1 })
 	r.set(strings.Replace(busyWith(), `"v":1}`, `"leftovers_stopped":[{"id":"3000-30000","name":"node qa-session","closed_at":`+strconv.FormatInt(closedAt, 10)+`,"stopped_at":`+strconv.FormatInt(now, 10)+`}],"v":1}`, 1), 0)
 	h.checked(r)
-	if !hasDecision(h.decisions(), gateway.DecisionStopped, "stopped node qa-session, left running by a Rex terminal closed at 00:36 EST") {
+	if !hasDecision(h.decisions(), gateway.DecisionStopped, "stopped node qa-session, left running by a terminal closed at 00:36 EST") {
 		t.Errorf("decisions: %+v", h.decisions())
 	}
 }
@@ -551,7 +511,7 @@ func TestTheVMIsToldWhenItSleeps(t *testing.T) {
 	}
 }
 
-// The Rex app on a computer retries all day while the devbox sleeps. Were each held reconnect an
+// An editor's remote on a computer retries all day while the devbox sleeps. Were each held reconnect an
 // entry of its own, hundreds in a day would push the sleeps and wakes out of the history
 // `status --why` shows: one device's reconnects are one entry a sleep, which counts them and says
 // from when to when.
@@ -614,5 +574,23 @@ func TestHeldReconnectsAreOneEntryASleepAndPushNoSleepOutOfTheHistory(t *testing
 		if d.Kind == gateway.DecisionHeld && d.Count == 600 && d.Until < d.At {
 			t.Errorf("the entry says no end: %+v", d)
 		}
+	}
+}
+
+// What the VM has for the phone (`devbox busy --json`, "notices") is pushed once, however often the
+// VM is asked while it still says it.
+func TestAVMsNoticeIsPushedOnce(t *testing.T) {
+	h := start(t, withFakeClock())
+	h.takesPushes()
+	notice := `"notices":[{"id":"codex@1790000000","title":"codex was not upgraded","text":"codex 0.51.0 couldn't be upgraded; 0.50.0 stays"},{"id":"empty@1","title":"","text":"x"}],"v":1}`
+	r := h.runs(strings.Replace(busyWith(), `"v":1}`, notice, 1))
+	h.awake()
+	h.checked(r)
+	h.checked(r)
+	eventually(t, "the push", func() bool { return len(h.onPhone()) == 1 })
+	h.checked(r)
+	never(t, "another", func() bool { return len(h.onPhone()) > 1 })
+	if got := h.onPhone()[0]; got != "codex was not upgraded | codex 0.51.0 couldn't be upgraded; 0.50.0 stays | /devbox" {
+		t.Errorf("the push: %s", got)
 	}
 }

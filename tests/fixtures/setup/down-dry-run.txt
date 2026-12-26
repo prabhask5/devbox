@@ -8,12 +8,11 @@
   take the gateway's SSH key out of devbox
   remove /etc/devbox/devbox.toml
   remove /etc/devbox/gateway.toml
+  remove /etc/devbox/dev.json
   remove /etc/devbox/ssh-host.json
   remove the user devbox-gateway
 and would keep:
   the devbox's VM devbox, with everything on it: a later `devbox up` uses it again
-  /var/lib/devbox/gateway: the gateway's SSH keys, which your computers pin, and its wake history
+  /var/lib/devbox/gateway: the gateway's SSH keys, which your computers pin, your passkeys, and what DevRex keeps
   /etc/devbox/authorized_keys: the keys that are let in over SSH
-  /etc/devbox/secrets.toml: the wake password's hash
-  /etc/devbox/ntfy.toml: where pushes to your phone go
   /var/lib/devbox/changes.jsonl: every change devbox made here, which `devbox log` shows

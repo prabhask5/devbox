@@ -13,22 +13,20 @@ use std::time::UNIX_EPOCH;
 use serde::Serialize;
 use serde_json::Value;
 
+use crate::config;
 use crate::firewall::{self, Manager, Rule};
 use crate::incus::{Devices, Incus};
 use crate::system::{Command, System};
 use crate::talk;
-use crate::{config, password};
 
 mod down;
 mod drive;
+mod earlier;
 pub mod files;
 pub mod host;
-pub mod host_shell;
 mod inspect;
-pub mod pair;
-pub mod phone;
+pub mod passkey;
 mod resize;
-mod rotate;
 pub mod sleep;
 pub mod ssh;
 mod steps;
@@ -45,9 +43,8 @@ pub use down::{DownOptions, DownReport, down};
 pub(crate) use inspect::run_fix;
 pub use inspect::{DoctorReport, StatusOptions, StatusReport, doctor, status};
 pub(crate) use inspect::{render_doctor, render_status};
-pub use rotate::{PasswordKind, PasswordOptions, PasswordReport, password};
 
-/// A password on its way to being hashed: never printed, logged or serialized.
+/// A token on its way to where it is used: never printed, logged or serialized.
 pub type SecretString = crate::secret::Secret;
 
 /// Where devbox keeps its files on the host.
@@ -130,12 +127,6 @@ impl Paths {
         self.etc.join("gateway.toml")
     }
 
-    /// The host secrets.
-    #[must_use]
-    pub fn secrets(&self) -> PathBuf {
-        self.etc.join("secrets.toml")
-    }
-
     /// Where the gateway keeps its own SSH keys and when each of yours was last used.
     #[must_use]
     pub fn gateway_ssh(&self) -> PathBuf {
@@ -149,13 +140,6 @@ impl Paths {
         self.etc.join("authorized_keys")
     }
 
-    /// A pairing link that is open: the SHA-256 of its token, the name and when it expires.
-    /// Written by `devbox ssh keys pair`, read by the gateway.
-    #[must_use]
-    pub fn pair(&self) -> PathBuf {
-        self.etc.join("pair.json")
-    }
-
     /// The SSH host's public name, for the gateway's SSH server: in what a refused client is
     /// told, and resolved to the house's own address, which is never banned. Written by `devbox up`.
     #[must_use]
@@ -167,18 +151,6 @@ impl Paths {
     #[must_use]
     pub fn ssh_unban(&self) -> PathBuf {
         self.etc.join("ssh-unban.json")
-    }
-
-    /// The key a pairing link brought: written by the gateway, read by `devbox ssh keys pair`.
-    #[must_use]
-    pub(crate) fn pair_received(&self) -> PathBuf {
-        self.state.join("gateway/pair-received.json")
-    }
-
-    /// The ntfy settings: where pushes to the user's phone go.
-    #[must_use]
-    pub fn ntfy(&self) -> PathBuf {
-        self.etc.join("ntfy.toml")
     }
 
     /// The GitHub token `devbox up` asked for, when neither the environment nor `gh` had one.
@@ -219,6 +191,11 @@ pub struct UpOptions {
     pub domain: Option<String>,
     /// The editor's host, when it is not `code.<domain>`.
     pub code_host: Option<String>,
+    /// DevRex's host, when it is not `dev.<domain>`.
+    pub dev_host: Option<String>,
+    /// DevRex's address and the editor's under names of the house (`dev.home`, `code.home`), on a
+    /// server whose embedder gives it some; `None` keeps the ones there are.
+    pub home: Option<Vec<passkey::HomeAddress>>,
     /// The SSH host, when it is not `devbox.<domain>`.
     pub ssh_host: Option<String>,
     /// The Incus instance.
@@ -254,21 +231,12 @@ pub struct UpOptions {
     pub firewall: Option<String>,
     /// The embedder's own firewall manager, used instead of a built-in one.
     pub firewall_manager: Option<Arc<dyn Manager>>,
-    /// The password that wakes the VM. `None` keeps the hash that is stored; with none stored,
-    /// `up` fails and says that it needs one.
-    pub wake_password: Option<SecretString>,
     /// The Uptime Kuma monitor to point at the health URL.
     pub kuma_monitor: Option<String>,
     /// An Uptime Kuma push monitor's URL, which every `devbox update` reports to.
     pub kuma_updates_url: Option<String>,
     /// The Docker network Traefik is on; found from Traefik's container.
     pub traefik_network: Option<String>,
-    /// The ntfy server pushes go to; `https://ntfy.sh` the first time.
-    pub ntfy_url: Option<String>,
-    /// The ntfy topic; an unguessable one is made the first time.
-    pub ntfy_topic: Option<SecretString>,
-    /// An access token for the ntfy server, when it wants one.
-    pub ntfy_token: Option<SecretString>,
     /// Give the VM the host's GitHub token (`gh` or the environment), and fail without one.
     /// Without this, a token that is found is given anyway, and its absence is said.
     pub github_token: bool,
@@ -297,18 +265,6 @@ pub struct UpOptions {
     /// The automatic cleanup after closed terminals in the VM: `None` as it is (the default, so an
     /// unattended `up` keeps what was chosen), `Some(false)` off, `Some(true)` on.
     pub cleanup: Option<bool>,
-    /// The host's own shell through the gateway, for the SSH user `host`: `None` as it is (the
-    /// default, so an unattended `up` keeps what was chosen), `Some(true)` on, `Some(false)` off.
-    pub host_shell: Option<bool>,
-    /// Public keys to let reach the host's shell, besides those that may already; never the
-    /// VM's keys, which are a list of their own.
-    pub host_shell_keys: Vec<String>,
-    /// The user's account on the host, which the host shell logs in as; else the one it was, else
-    /// the user who ran `sudo`.
-    pub host_user: Option<String>,
-    /// When the host shell is turned off, also stop the user's Rex server on the host (what the
-    /// user answered when asked; kept otherwise).
-    pub remove_host_rex: bool,
     /// Only plan: nothing is changed, and nobody is asked anything.
     pub dry_run: bool,
     /// How the user types devbox's commands, when a program embeds it (`moi devbox`): what the
@@ -342,8 +298,7 @@ pub(crate) fn counts(action: &Action) -> bool {
 /// `~` changed it, `-` took it away.
 fn change_of(step: &Step, action: &Action, said: &str, program: &str, first: bool) -> talk::Change {
     let place = match action {
-        Action::VmNtfy(_)
-        | Action::VmZone(_)
+        Action::VmZone(_)
         | Action::Cleanup { .. }
         | Action::Trust { .. }
         | Action::SetAside { .. }
@@ -464,7 +419,7 @@ fn undo_of(
         ("~", "Gateway") => {
             "none: the gateway's unit and the files it owns are what it runs with".to_owned()
         }
-        ("-", "Server's own shell") => up("--host-shell"),
+        ("-", "Devbox 1") => "none: devbox has no use for it".to_owned(),
         ("-", "Metrics") => {
             "none: the metrics agent comes back when a hub's key is given again".to_owned()
         }
@@ -481,10 +436,6 @@ fn undo_of(
         // Made by a later run: the flag that turns it off again, or the settings it follows.
         _ => match action {
             Action::Metrics(Some(_)) => up("--no-metrics"),
-            Action::HostKeys(_) | Action::HostAuthorize(_) | Action::HostRex { on: true, .. } => {
-                up("--no-host-shell")
-            }
-            _ if title == "Server's own shell" => up("--no-host-shell"),
             _ => settings.and_then(|before| flags_back(before, program)).unwrap_or_else(|| {
                 format!(
                     "none: devbox needs it for what is set up; `{program} up` keeps it as its settings say"
@@ -518,18 +469,14 @@ fn flags_back(before: &str, program: &str) -> Option<String> {
     };
     for part in before.split(", ") {
         if let Some(key) = part.strip_suffix(" (not shown)") {
-            match key {
-                "url" => hidden.push("--ntfy-url"),
-                "monitor.updates_url" => hidden.push("--kuma-updates-url"),
-                _ => {}
+            if key == "monitor.updates_url" {
+                hidden.push("--kuma-updates-url");
             }
             continue;
         }
         if let Some(key) = part.strip_suffix(" not set") {
-            match key {
-                "metrics.key" => add("--no-metrics".to_owned()),
-                "host_shell.user" | "host_shell.host_key" => add("--no-host-shell".to_owned()),
-                _ => {}
+            if key == "metrics.key" {
+                add("--no-metrics".to_owned());
             }
             continue;
         }
@@ -562,8 +509,7 @@ fn flags_back(before: &str, program: &str) -> Option<String> {
                 format!("--firewall {text}")
             }
             "metrics.key" => format!("--metrics-key {}", word(text)),
-            "host_shell.user" => format!("--host-shell --host-user {}", word(text)),
-            "topic" => format!("--ntfy-topic {}", word(text)),
+            "host" => format!("--dev-host {}", word(text)),
             _ => continue,
         };
         add(flag);
@@ -602,15 +548,14 @@ fn arrow(line: &str) -> Option<(String, String)> {
 fn step_why(title: &str) -> String {
     match title {
         "Gateway user and keys" => "the gateway runs as a user of its own, with its own keys",
-        "Secrets" => "the wake password and the gateway's cookies need them",
         "Incus instance" => "this instance is the devbox's VM, set up as `devbox up` was asked",
         "Provision the devbox" => "the devbox gets the programs it needs",
         "Dotfiles" => "your dotfiles bring your shell, editor and agent setup",
         "Server config" => "the gateway and the next `devbox up` read these settings",
         "Gateway" => "the gateway is how the editor, SSH and wakes reach the devbox",
-        "Routing" => "your domain's editor address leads to the gateway",
+        "Routing" => "your domain's addresses for DevRex and the editor lead to the gateway",
         "Firewall" => "the gateway's ports must be reachable and nothing else",
-        "Server's own shell" => "you asked for the server's own shell through the gateway, or not",
+        "Devbox 1" => "devbox 2 signs you in with a passkey and pushes by itself",
         "Release" => "the devbox runs the release of devbox the server has",
         "Monitors" => "your monitors are told how devbox is",
         "Verify" => "devbox checks it works from outside",
@@ -662,8 +607,6 @@ pub(crate) enum Action {
     Keygen { path: PathBuf, comment: String },
     /// Run a command.
     Run(Vec<String>),
-    /// Put the ntfy settings into the VM, for `devbox alerts`.
-    VmNtfy(Vec<u8>),
     /// Ask the gateway on this host whether it is healthy, once it has started.
     Health(String),
     /// Let the gateway's SSH key (read when this is done: an earlier step may have made it) into
@@ -703,14 +646,8 @@ pub(crate) enum Action {
     Cleanup { on: bool, stamp: String },
     /// Install the metrics agent in the VM for this key (`Some`), or remove it (`None`).
     Metrics(Option<String>),
-    /// Write the keys that may reach the host's shell, readable by the gateway's group.
-    HostKeys(String),
-    /// Put devbox's block with the gateway's key into this host user's `authorized_keys`.
-    HostAuthorize(String),
-    /// Take devbox's block out of this host user's `authorized_keys`.
-    HostUnauthorize(String),
-    /// Install Rex and start the user's Rex server on the host (`on`), or stop it.
-    HostRex { user: String, on: bool },
+    /// Take devbox 1's block out of this `authorized_keys` of a user of the server.
+    Unblock(PathBuf),
     /// Delete files of devbox's own.
     Remove(Vec<PathBuf>),
     /// Ask the gateway, through the public host, whether everything works.
@@ -816,6 +753,8 @@ pub(crate) struct Desired {
     pub instance: String,
     pub code_host: String,
     pub ssh_host: String,
+    /// Where DevRex is.
+    pub devrex: passkey::DevRex,
     pub address: String,
     /// The ports of code-server and sshd in the VM.
     pub ports: [u16; 2],
@@ -833,8 +772,6 @@ pub(crate) struct Desired {
 pub struct Plan {
     /// The steps, in order.
     pub steps: Vec<Step>,
-    /// Whether applying needs the wake password, which was not given.
-    pub needs_wake_password: bool,
     #[serde(skip)]
     pub(crate) desired: Desired,
     /// Whether the VM has a GitHub token to clone and sync the user's repositories with.
@@ -922,6 +859,8 @@ pub struct UpReport {
     pub changes: usize,
     /// What became of it.
     pub outcome: Outcome,
+    /// DevRex's host.
+    pub dev_host: String,
     /// The editor's host.
     pub code_host: String,
     /// The SSH host.
@@ -1008,12 +947,11 @@ pub(crate) fn found(system: &dyn System, options: &UpOptions) -> Result<steps::F
 }
 
 /// `devbox up`: plans, asks `confirm`, and applies. With `dry_run` it only plans. On a host
-/// whose config and secrets are there already it needs no password and, with [`Yes`], no
-/// answer from anybody.
+/// whose config is there already it needs, with [`Yes`], no answer from anybody.
 ///
 /// # Errors
 ///
-/// When the host is not ready, a password is needed and none was given, or a step fails; the
+/// When the host is not ready, or a step fails; the
 /// steps before it stay done, and running `up` again goes on from there.
 pub fn up(
     system: &dyn System,
@@ -1027,6 +965,7 @@ pub fn up(
         notices,
         changes: plan.changes(),
         outcome: Outcome::Planned,
+        dev_host: plan.desired.devrex.host.clone(),
         code_host: plan.desired.code_host.clone(),
         ssh_host: plan.desired.ssh_host.clone(),
         unverified: None,
@@ -1034,11 +973,6 @@ pub fn up(
     };
     if options.dry_run {
         return Ok(report);
-    }
-    if report.plan.needs_wake_password {
-        return fail(
-            "devbox up needs a password to wake the devbox with: this server has none stored. Run `devbox up` without --yes on a terminal and it asks for one; or put one in a file only root can read and pass that file with --wake-password-file.",
-        );
     }
     if report.changes == 0 {
         report.outcome = Outcome::Unchanged;
@@ -1115,13 +1049,6 @@ fn apply(
                     (&plan.desired.instance, &plan.desired.user),
                     (*on, stamp),
                 ),
-                Action::VmNtfy(content) => vm::ntfy(
-                    system,
-                    paths,
-                    &incus,
-                    (&plan.desired.instance, &plan.desired.user),
-                    content,
-                ),
                 Action::Health(url) => verify(system, url).map(|note| note.map_or((), |note| progress(&note))).map_err(|error| {
                     SetupError(format!(
                         "the gateway was started, and does not answer as it should at {url}: {error}\nSee what it says with `journalctl -u devbox-gateway`, then run devbox up again."
@@ -1161,12 +1088,7 @@ fn apply(
                         .map(|note| note.iter().for_each(|note| progress(&format!("    {note}"))))
                 }
                 Action::Metrics(None) => vm::metrics_off(system, paths, &incus, &plan.desired),
-                Action::HostKeys(text) => {
-                    ssh::write_for_gateway(system, &paths.host_authorized_keys(), text)
-                }
-                Action::HostAuthorize(user) => host_shell::authorize(system, paths, user),
-                Action::HostUnauthorize(user) => host_shell::unauthorize(system, user),
-                Action::HostRex { user, on } => host_shell::rex(system, user, *on),
+                Action::Unblock(file) => earlier::unblock(system, file),
                 Action::Remove(files) => files
                     .iter()
                     .filter(|path| system.exists(path))
@@ -1404,7 +1326,8 @@ fn verify_once(system: &dyn System, url: &str) -> Result<Option<String>, SetupEr
         .timeout(std::time::Duration::from_secs(30));
     let unreachable = |why: String| {
         fail(format!(
-            "{url} does not answer ({why}).\nEverything is set up, but the public path to the gateway does not work yet: check that DNS for the editor's address points at this server and that Traefik reaches the gateway. Then run `devbox doctor`."
+            "{url} does not answer ({why}).\nEverything is set up, but the public path to the gateway does not work yet: check that DNS for {} points at this server and that Traefik reaches the gateway. Then run `devbox doctor`.",
+            host_of(url)
         ))
     };
     let output = match system.run(&curl) {
@@ -1436,11 +1359,21 @@ fn verify_once(system: &dyn System, url: &str) -> Result<Option<String>, SetupEr
             ))
         }
         None if behind_access(system, url) => fail(format!(
-            "{url} is behind Cloudflare Access: its sign-in page answers, not the gateway.\nEverything is set up. In Cloudflare Zero Trust, add an Access application for {}/__devbox/health with a Bypass policy (Everyone), so this check and uptime monitors reach the gateway; the editor stays behind Access. Then run `devbox doctor`.",
+            "{url} is behind Cloudflare Access: its sign-in page answers, not the gateway.\nEverything is set up. In Cloudflare Zero Trust, add two Access applications with a Bypass policy (Everyone), for {0}/api and for {0}/demo: DevRex signs you in there itself, and the demo is open to anyone. The page itself stays behind Access. Then run `devbox doctor`.",
             host_of(url)
         )),
         None => unreachable("the answer is not the gateway's".to_owned()),
     }
+}
+
+/// Whether the gateway answers at `url`, whatever it says of itself.
+pub(crate) fn answers(system: &dyn System, url: &str) -> bool {
+    let curl = Command::new("curl", ["--silent", "--max-time", "15", url])
+        .timeout(std::time::Duration::from_secs(20));
+    system.run(&curl).is_ok_and(|output| {
+        serde_json::from_slice::<Value>(&output.stdout)
+            .is_ok_and(|health| health["status"].is_string())
+    })
 }
 
 /// Whether `url` answers with Cloudflare Access's sign-in redirect: Access in front of the host
@@ -1476,27 +1409,6 @@ pub(crate) fn existing_config(system: &dyn System, paths: &Paths) -> Option<Valu
     let text = read(system, &paths.config())?;
     let parsed = config::host("devbox.toml", &text).ok()?;
     serde_json::to_value(parsed.value).ok()
-}
-
-/// The host secrets that are there; `None` when there are none or they are not valid.
-pub(crate) fn existing_secrets(system: &dyn System, paths: &Paths) -> Option<Value> {
-    let text = read(system, &paths.secrets())?;
-    config::host_secrets("secrets.toml", &text).ok()?;
-    let table: toml::Table = text.parse().ok()?;
-    serde_json::to_value(table).ok()
-}
-
-/// The secrets file: the wake password's hash and the secret cookies are signed with.
-pub(crate) fn secrets_file(
-    system: &dyn System,
-    wake_password: &SecretString,
-    cookie_secret: &str,
-) -> Result<String, SetupError> {
-    let hash = password::hash(system, wake_password.expose())
-        .map_err(|err| SetupError(format!("the wake password could not be hashed: {err}")))?;
-    Ok(format!(
-        "# Written by `devbox up`. Rotate the password with `devbox password`.\nversion = 1\nwake_password_hash = '{hash}'\ncookie_secret = \"{cookie_secret}\"\n"
-    ))
 }
 
 /// The user in the VM: what the config's `[provision]` says, else what `up` remembers.

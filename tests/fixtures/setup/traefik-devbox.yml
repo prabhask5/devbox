@@ -1,6 +1,12 @@
-# Written by `devbox up`: the editor, through the devbox gateway.
+# Written by `devbox up`: DevRex and the editor, through the devbox gateway.
 http:
   routers:
+    devbox-dev:
+      rule: Host(`dev.example.com`)
+      entryPoints:
+        - websecure
+      service: devbox-gateway
+      tls: {}
     devbox-code:
       rule: Host(`code.example.com`)
       entryPoints:

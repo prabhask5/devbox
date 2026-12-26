@@ -1,6 +1,6 @@
 //! The secrets of a host never leave their files. This runs every
-//! host command of the CLI on a host that is set up — with passwords, a GitHub token and the
-//! secrets `devbox up` makes itself — and looks for each of them in everything the commands
+//! host command of the CLI on a host that is set up — with a GitHub token
+//! and the link that makes a passkey — and looks for each of them in everything the commands
 //! print, in the arguments and environment of every program they run (which other users of
 //! the machine can read), and in every file that is not a secrets file.
 
@@ -10,12 +10,10 @@ use std::process::ExitCode;
 use devbox_core::fake::FakeSystem;
 use devbox_tests::hosts::dokploy;
 
-const UP: [&str; 9] = [
+const UP: [&str; 7] = [
     "up",
     "--domain",
     "example.com",
-    "--wake-password-file",
-    "/run/secrets/wake",
     "--github-token-from",
     "env",
     "--dotfiles",
@@ -53,23 +51,19 @@ fn commands(system: &FakeSystem) -> String {
         &["ssh", "keys", "--json"],
         &["ssh", "status"],
         &["ssh", "status", "--json"],
-        &["password", "wake", "--password-file", "/run/secrets/new"],
         &["down", "--dry-run"],
     ] {
         run(system, &mut said, command, true);
     }
     // Commands that fail say why, and not with what they were given.
-    run(system, &mut said, &["password", "wake", "--password-file", "/run/secrets/none"], false);
-    run(system, &mut said, &["ssh", "keys", "add", "FAKE-wake-password"], false);
+    run(system, &mut said, &["ssh", "keys", "add", "FAKE-not-a-key"], false);
     assert!(said.contains("== devbox doctor --json\n{") && said.contains("\nDone.\n"), "{said}");
     said
 }
 
 /// The files that hold secrets: on the host, and what is handed to the VM's installer.
 fn secrets_file(path: &str) -> bool {
-    path.starts_with("/run/secrets/")
-        || path == "/etc/devbox/secrets.toml"
-        || path.ends_with("/github-token")
+    path.ends_with("/github-token")
 }
 
 /// Everything else that was written, on the host and into the VM, and every program run.
@@ -119,22 +113,18 @@ fn traces(system: &FakeSystem) -> String {
 fn no_secret_of_the_host_is_printed_passed_as_an_argument_or_written_outside_its_files() {
     let system = dokploy();
     system.set_env("GITHUB_TOKEN", "FAKE-github-token");
-    system.put("/run/secrets/new", "FAKE-new-password\n");
     let mut said = commands(&system);
     said.push_str(&traces(&system));
 
-    // What the host's secrets are, read from where they belong.
-    let file = &system.files()["/etc/devbox/secrets.toml"].1;
-    let host = devbox_core::config::host_secrets("secrets.toml", file).unwrap().value;
-    let mut secrets = vec![
-        ("the wake password", "FAKE-wake-password".to_owned()),
-        ("the new password", "FAKE-new-password".to_owned()),
+    // The link's key is printed for the user, once, and is in no file and no argument.
+    let link = devbox_core::setup::passkey::link(&system, &devbox_core::setup::Paths::default())
+        .unwrap()
+        .url;
+    said.push_str(&traces(&system));
+    let secrets = [
         ("the GitHub token", "FAKE-github-token".to_owned()),
-        ("the cookie secret", host.cookie_secret.expose().to_owned()),
-        ("a password hash", "$argon2id$".to_owned()),
+        ("the key of a passkey's link", link.rsplit('/').next().unwrap().to_owned()),
     ];
-    let hash = host.wake_password_hash.expose();
-    secrets.push(("the tail of a password hash", hash.rsplit('$').next().unwrap().to_owned()));
     assert!(secrets.iter().all(|(_, secret)| secret.len() >= 10), "{secrets:?}");
 
     for (name, secret) in &secrets {

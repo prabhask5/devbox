@@ -31,6 +31,7 @@ func (d *Daemon) routes() {
 	h("POST /sessions/{id}/needed", d.needed)
 	h("GET /machines/{id}/line", d.machineLine)
 	h("DELETE /machines/{id}", d.dropMachine)
+	h("GET /mac", d.macLine)
 	h("GET /sessions/{id}/screens", d.shots)
 	h("POST /sessions/{id}/screens", d.takeShots)
 	h("POST /sessions/{id}/shots", d.addShots)

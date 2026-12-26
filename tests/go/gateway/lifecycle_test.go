@@ -236,7 +236,7 @@ func reach(t *testing.T, state, event string) *lifeRun {
 	h := start(t, options...)
 	r.h = h
 	h.incus.SetPool("default", "zfs", "", 100*gib, 40*gib)
-	r.owner = cookie(signedCookie(t, h.now().Add(24*time.Hour)))
+	r.owner = cookie(h.cookie())
 	t.Cleanup(func() {
 		if r.clock != nil {
 			r.clock()
@@ -378,9 +378,9 @@ func (r *lifeRun) click() string {
 	switch r.life() {
 	case gateway.LifeAwake, gateway.LifeCountdown, gateway.LifeWarning:
 		h.get(codeHost, "/", page, r.owner)
-		return h.do("POST", codeHost, "/__devbox/keep-awake", "{}", jsonBody, r.owner).body
+		return h.press("stay").body
 	}
-	return h.do("POST", codeHost, "/__devbox/wake", "{}", jsonBody, r.owner).body
+	return h.press("wake").body
 }
 
 // session opens a session on a new connection, with a terminal or without, presses Enter when
@@ -700,11 +700,10 @@ func TestAWarningIsCancelledByAKeyAClickAndAnAgent(t *testing.T) {
 			return "typing in a terminal of the devbox (laptop)"
 		},
 		"a click on the page": func(t *testing.T, h *harness, _ *atomic.Pointer[string], _ io.Writer) string {
-			owner := cookie(signedCookie(t, h.now().Add(24*time.Hour)))
-			if resp := h.do("POST", codeHost, "/__devbox/keep-awake", "{}", jsonBody, owner); resp.code/100 != 2 {
+			if resp := h.press("stay"); resp.code/100 != 2 {
 				t.Fatalf("the bar's answer: HTTP %d %s", resp.code, resp.body)
 			}
-			return "a key or a click on the editor page"
+			return "You, on Mac"
 		},
 		"an agent that begins": func(t *testing.T, _ *harness, busy *atomic.Pointer[string], _ io.Writer) string {
 			busy.Store(busyNow(t))
@@ -870,17 +869,17 @@ func TestAClickDuringTheSaveIsAnsweredAtOnceAndWakesWhenTheSaveEnds(t *testing.T
 	r := reach(t, gateway.LifeSaving, "")
 	// The terminals hear it before they drop: the gateway asks Incus to stop only after it said so.
 	eventually(t, "the terminals to be told of the save", func() bool {
-		return strings.Contains(r.told.String(), "devbox is saving its memory, then sleeps (about 30s): its terminals stop then; ssh devbox or the editor wakes it")
+		return strings.Contains(r.told.String(), "devbox is saving its memory, then sleeps (about 30s): its terminals stop then; ssh devbox or DevRex wakes it")
 	})
 	if asked := r.stopsWhenTold.Load(); asked != 1 {
 		t.Errorf("Incus had been asked %d things when the terminals were told", asked-1)
 	}
 	clicked := time.Now()
-	if resp := r.h.do("POST", codeHost, "/__devbox/wake", "{}", jsonBody, r.owner); resp.code/100 != 2 {
+	if resp := r.h.press("wake"); resp.code/100 != 2 {
 		t.Fatalf("the button: HTTP %d %s", resp.code, resp.body)
 	}
 	status := r.h.status() // the first status after the click
-	if status.Sleeping == nil || status.Sleeping.Step != "saving" || status.Sleeping.WakesAfter != "the boot screen's button" {
+	if status.Sleeping == nil || status.Sleeping.Step != "saving" || status.Sleeping.WakesAfter != "You, on Mac" {
 		t.Fatalf("the status after the click: %+v", status.Sleeping)
 	}
 	if took := time.Since(clicked); took > time.Second {
@@ -894,7 +893,7 @@ func TestAClickDuringTheSaveIsAnsweredAtOnceAndWakesWhenTheSaveEnds(t *testing.T
 	if got := kinds(r.h.incus.StateChanges()); !slices.Equal(got, []string{"stop stateful=true", "start stateful=true"}) {
 		t.Errorf("state changes: %v", got)
 	}
-	if wake := r.h.wakeDone(); !wake.Done || wake.Cause != "the boot screen's button" {
+	if wake := r.h.wakeDone(); !wake.Done || wake.Cause != "You, on Mac" {
 		t.Errorf("the wake: %+v", wake)
 	}
 }
@@ -934,7 +933,7 @@ func TestAnAgentAtWorkWhenAForcedSleepSavesIsFrozenAndNeverCalledCut(t *testing.
 	if !hasDecision(decisions, gateway.DecisionFrozen, frozen) || gateway.DecisionFrozen != "frozen" {
 		t.Errorf("the history has no %q %q: %+v", gateway.DecisionFrozen, frozen, decisions)
 	}
-	if want := "devbox is saving its memory, then sleeps (about 30s): its terminals stop then; ssh devbox or the editor wakes it; " + frozen + "\n"; told.String() != want {
+	if want := "devbox is saving its memory, then sleeps (about 30s): its terminals stop then; ssh devbox or DevRex wakes it; " + frozen + "\n"; told.String() != want {
 		t.Errorf("the shells were told\n%q, want\n%q", told.String(), want)
 	}
 	status, _ := json.Marshal(h.status())

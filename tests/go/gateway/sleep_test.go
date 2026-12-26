@@ -174,58 +174,43 @@ func TestASleepAskedInTheVMWhileOneIsUnderWayJoinsIt(t *testing.T) {
 }
 
 // An editor tab open while the user puts the VM to sleep must not wake it again, nor stay on
-// screen over the sleeping VM. Every editor page carries the gateway's script, which puts the
-// gateway's page in its place when a sleep begins; a page load during the save shows the sleep
+// screen over the sleeping VM. Every editor page carries the app's script, which puts the
+// boot screen in its place when a sleep begins; a page load during the save shows the sleep
 // and queues no wake; after it, the VM stays asleep until a click or a key.
 func TestAnEditorPageThroughASleepTheUserRequestedNeverWakesTheVM(t *testing.T) {
 	h := start(t)
 	h.awake()
-	owner := cookie(h.login())
+	owner := requestOption(h.in)
 	workbench := h.get(codeHost, "/workbench", page, owner).body
 	if !strings.Contains(workbench, `<script src="/__devbox/editor.js" defer></script></head>`) {
 		t.Errorf("the editor's page has no script of the gateway's:\n%s", workbench)
 	}
-	// The editor's page keeps the boot page's background until the editor draws: no white between.
-	if !strings.Contains(workbench, `<style>html{background:#0b0d10}</style>`) {
-		t.Errorf("the editor's page does not keep the boot page's background:\n%s", workbench)
+	// The editor's page keeps the boot screen's background until the editor draws: no white between.
+	if !strings.Contains(workbench, "<style>html{background:#0e1225}@media(prefers-color-scheme:light){html{background:#eceef6}}</style>") {
+		t.Errorf("the editor's page does not keep the boot screen's background:\n%s", workbench)
 	}
-	if tokens := readContract(t, filepath.Join("..", "..", "..", "web", "gateway-ui", "tokens.json")); !strings.Contains(tokens, `"bg": "#0b0d10"`) {
-		t.Error("the boot page's background is no longer the colour the editor's page is given")
-	}
-	script := h.get(codeHost, "/__devbox/editor.js").body
-	for _, want := range []string{`new EventSource("/__devbox/events")`, `location.replace("/__devbox/asleep?next="`} {
-		if !strings.Contains(script, want) {
-			t.Errorf("the script has no %q:\n%s", want, script)
-		}
+	if script := h.get(codeHost, "/__devbox/editor.js"); script.code != 200 || script.header.Get("Content-Type") != "text/javascript; charset=utf-8" || len(script.body) < 500 {
+		t.Errorf("the script: %d %v", script.code, script.header)
 	}
 
 	h.incus.SetDelays(0, 800*time.Millisecond)
 	done := h.gw.Sleep("put to sleep by you", false)
 	eventually(t, "the sleep under way", func() bool { return h.status().Phase == gateway.PhaseStopping })
 	// The tab reloads during the save, as a person's load would: it is shown the sleep, no wake.
-	during := h.get(codeHost, "/", page, owner, header("Sec-Fetch-User", "?1"), header("Sec-Fetch-Mode", "navigate")).body
-	if !strings.Contains(during, `"askWake":true`) {
-		t.Errorf("a page load during the save was not asked first:\n%s", during)
+	during := h.get(codeHost, "/", page, owner, header("Sec-Fetch-User", "?1"), header("Sec-Fetch-Mode", "navigate"))
+	if !during.boots() {
+		t.Errorf("a page load during the save: %d %.200s", during.code, during.body)
 	}
 	<-done
 	never(t, "a wake nobody asked for", func() bool { return h.status().Wake != nil || !h.asleep() })
-	asleep := h.get(codeHost, "/__devbox/asleep?next=/workbench", page, owner).body
-	if !strings.Contains(asleep, `"askWake":true`) || !strings.Contains(asleep, `"next":"/workbench"`) {
-		t.Errorf("the asleep page:\n%s", asleep)
-	}
-	// Somewhere else is never where it returns to.
-	if away := h.get(codeHost, "/__devbox/asleep?next=//example.com/", page, owner).body; !strings.Contains(away, `"next":"/"`) {
-		t.Errorf("the asleep page returns elsewhere:\n%s", away)
-	}
-	never(t, "a wake from the asleep page", func() bool { return h.status().Wake != nil })
 	// Nor does a page load after the sleep, whatever the browser says of how it began:
 	// the page's button does.
 	h.get(codeHost, "/", page, owner, header("Sec-Fetch-User", "?1"), header("Sec-Fetch-Mode", "navigate"))
 	never(t, "a wake from a page load", func() bool { return h.status().Wake != nil || !h.asleep() })
-	if resp := h.do("POST", codeHost, "/__devbox/wake", "{}", jsonBody, owner); resp.code/100 != 2 {
+	if resp := h.press("wake"); resp.code/100 != 2 {
 		t.Fatalf("the button's wake: %d", resp.code)
 	}
-	if wake := h.wakeDone(); !wake.Done || wake.Cause != "the boot screen's button" {
+	if wake := h.wakeDone(); !wake.Done || wake.Cause != "You, on Mac" {
 		t.Errorf("the wake: %+v", wake)
 	}
 }

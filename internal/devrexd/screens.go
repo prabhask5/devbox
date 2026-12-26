@@ -290,22 +290,21 @@ func (d *Daemon) sendSpots(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	var b strings.Builder
-	var texts []string
 	for _, shot := range all.List {
 		for _, n := range shot.Notes {
 			if n.Sent {
 				continue
 			}
 			kind := []string{"computer", "phone"}[btoi(shot.Phone)] + ", " + []string{"day", "night"}[btoi(shot.Night)]
-			fmt.Fprintf(&b, "- %s (%s), at %d%% from the left and %d%% from the top: %s\n  %s\n", shot.Name, kind, int(n.X*100), int(n.Y*100), n.Text, filepath.Join(d.shotDir(id), filepath.Base(shot.Src)))
-			texts = append(texts, n.Text)
+			comment(&b, fmt.Sprintf("%s (%s), at %d%% from the left and %d%% from the top of %s", shot.Name, kind, int(n.X*100), int(n.Y*100), filepath.Join(d.shotDir(id), filepath.Base(shot.Src))), n.Text)
 		}
 	}
-	if len(texts) == 0 {
+	if b.Len() == 0 {
 		return wrong("No comment waits to be sent.")
 	}
-	s.chat.put(devapi.Item{ID: "c-" + newID()[:8], K: "comments", Doc: "your screens", Texts: texts})
-	if err := s.bot.send(r.Context(), message{id: newID(), text: "I commented on the pictures of the screens:\n" + b.String() + "\n<devbox>\nLook at each picture, change what the comment asks, and take them again with `qa shots`.\n</devbox>"}); err != nil {
+	m := message{id: newID(), text: onScreens + "\n" + b.String() + "\n<devbox>\nLook at each picture, change what the comment asks, and take them again with `qa shots`.\n</devbox>"}
+	s.chat.put(devapi.Item{ID: m.id, K: "you", Text: plainly(m.text)})
+	if err := s.bot.send(r.Context(), m); err != nil {
 		return err
 	}
 	if _, err := d.db.ExecContext(r.Context(), `UPDATE spots SET sent = 1 WHERE session = ?`, id); err != nil {

@@ -13,6 +13,8 @@ import (
 	"mime"
 	"net"
 	"net/http"
+	"os"
+	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -47,7 +49,51 @@ type owed struct {
 	tries int
 }
 
-func (c *openCode) start(_ context.Context, p *plan, first message, resume bool) error {
+// plugging is one installation at a time.
+var plugging sync.Mutex
+
+// plugins installs what opencode loads its plugins with. It does so itself, the first time and
+// after each new version, and nothing of it answers until that is done: opencode 1.19.6 took 60 to
+// 100 seconds, its server and its terminal waiting for each other, where npm takes two.
+func (c *openCode) plugins(ctx context.Context) {
+	dir := filepath.Join(c.s.d.o.Home, ".config", "opencode")
+	there := false
+	for _, at := range []string{"plugins", "plugin"} {
+		all, _ := filepath.Glob(filepath.Join(dir, at, "*.[jt]s"))
+		there = there || len(all) > 0
+	}
+	program, err := exec.LookPath("opencode")
+	if err != nil || !there {
+		return
+	}
+	program, err = filepath.EvalSymlinks(program)
+	if err != nil {
+		return
+	}
+	version := func(file string) string {
+		var about struct {
+			Version string `json:"version"`
+		}
+		data, _ := os.ReadFile(file)
+		_ = json.Unmarshal(data, &about)
+		return about.Version
+	}
+	want := version(filepath.Join(filepath.Dir(filepath.Dir(program)), "package.json"))
+	plugging.Lock()
+	defer plugging.Unlock()
+	if want == "" || version(filepath.Join(dir, "node_modules", "@opencode-ai", "plugin", "package.json")) == want {
+		return
+	}
+	ctx, done := context.WithTimeout(ctx, 30*time.Second)
+	defer done()
+	_, err = c.s.d.o.Run.Run(ctx, Command{Dir: dir, Args: []string{"npm", "install", "--no-audit", "--no-fund", "--ignore-scripts", "--save-exact", "@opencode-ai/plugin@" + want}})
+	if err != nil {
+		c.s.d.log.Warn("opencode installs what its plugins need by itself, which takes a minute", "error", err)
+	}
+}
+
+func (c *openCode) start(ctx context.Context, p *plan, first message, resume bool) error {
+	c.plugins(ctx)
 	k := c.s.now()
 	port := 4096
 	host := "0.0.0.0"

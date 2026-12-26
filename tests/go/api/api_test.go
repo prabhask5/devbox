@@ -29,6 +29,7 @@ import (
 	"github.com/prabhask5/devbox/internal/store"
 	"github.com/prabhask5/devbox/internal/sys"
 	"github.com/prabhask5/devbox/tests/fakes/authenticator"
+	"github.com/prabhask5/devbox/tests/fakes/push"
 )
 
 const (
@@ -89,7 +90,7 @@ func (b *box) done() string {
 }
 
 type world struct {
-	services *pushServices
+	services *push.Services
 	t        *testing.T
 	api      *api.API
 	box      *box
@@ -101,7 +102,7 @@ type world struct {
 func start(t *testing.T) *world {
 	t.Helper()
 	w := &world{t: t, clock: sys.NewFakeClock(time.Now().Truncate(time.Second)), inner: http.NewServeMux()}
-	w.services = &pushServices{t: t, devices: map[string]*pushDevice{}}
+	w.services = &push.Services{T: t, Sender: dev}
 	w.box = &box{power: devapi.Power{State: "asleep", Since: 5}, inner: httptest.NewServer(w.inner)}
 	t.Cleanup(w.box.inner.Close)
 	db, err := store.Open(t.Context(), filepath.Join(t.TempDir(), "gateway.db"), api.Schema)
@@ -338,7 +339,7 @@ func TestTriesFromOneAddressAreLimited(t *testing.T) {
 func TestTheEditorsAddressGetsACookieOfItsOwnByATicket(t *testing.T) {
 	w := start(t)
 	b := w.browser(mac)
-	b.arrive("KEY")
+	passkey := b.arrive("KEY")
 	at := &browser{w: w, c: b.c, agent: mac, host: code, origin: "https://" + code}
 	// The editor's page asks at DevRex's address, across origins, with the cookie it has there.
 	cross := &browser{w: w, c: b.c, agent: mac, host: dev, origin: "https://" + code}
@@ -368,13 +369,27 @@ func TestTheEditorsAddressGetsACookieOfItsOwnByATicket(t *testing.T) {
 	if w.api.SignedIn(req) {
 		t.Fatal("the editor's cookie opens DevRex")
 	}
-	// Once only, and nothing else of the API is there.
+	// Once only, and little else of the API is there: any page may run at the editor's address.
 	again := w.browser(mac)
 	again.host = code
 	if _, _, h := again.raw("GET", path, nil); h.Get("Set-Cookie") != "" {
 		t.Fatal("the ticket worked twice")
 	}
-	at.want(404, "GET", "me", nil)
+	for _, x := range []*browser{at, cross} {
+		x.want(200, "GET", "me", nil)
+		x.want(200, "GET", "power", nil)
+		x.want(202, "POST", "power/wake", nil)
+	}
+	for path, method := range map[string]string{"sessions": "GET", "devices": "GET", "settings": "PATCH", "power/sleep": "POST", "auth/link/x": "GET", "auth/pin": "DELETE"} {
+		at.want(404, method, path, nil)
+		cross.want(403, method, path, nil)
+	}
+	// Signed out there, the passkey opens it there too, also when DevRex's address can't be reached.
+	alone := w.browser(mac)
+	alone.host, alone.origin = code, "https://"+code
+	alone.want(401, "POST", "power/wake", nil)
+	alone.use(passkey)
+	alone.want(202, "POST", "power/wake", nil)
 	// A page it goes to next is a page of the editor.
 	v := b.want(200, "POST", "auth/ticket", map[string]string{"next": "//evil.net/"})
 	u, _ = url.Parse(v["url"].(string))

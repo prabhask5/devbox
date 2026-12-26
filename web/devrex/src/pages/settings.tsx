@@ -28,10 +28,18 @@ const WHEN: { value: When; label: string }[] = [
 ];
 const whenOf = (w: When): string => WHEN.find((x) => x.value === w)?.label ?? "";
 
+/** What is said when a server's own sign-in page came back without letting DevRex in. */
+export const REFUSED = "It did not let DevRex in. Sign in again from here";
+
 export function Settings({ at }: { at?: string }): JSX.Element {
-  const { phone, backend, go } = useUi();
+  const { phone, backend, go, toast } = useUi();
   const all = usePart((s) => s.settings);
   useEffect(() => backend.need("settings"), []);
+  useEffect(() => {
+    if (location.search !== "?refused") return;
+    history.replaceState(history.state, "", location.pathname);
+    toast(REFUSED);
+  }, []);
   const section = SECTIONS.find((s) => s.id === at) ?? (phone ? undefined : SECTIONS[0]);
   const shape = (
     <>

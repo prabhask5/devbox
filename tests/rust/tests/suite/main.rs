@@ -3,7 +3,6 @@
 //! gets a line here.
 
 mod agents;
-mod alerts;
 mod busy;
 mod cli_scaffold;
 mod commands;
@@ -15,14 +14,12 @@ mod dotfiles_check;
 mod drive;
 mod elevate;
 mod embedding;
-mod host_shell;
 mod host_units;
 mod incus;
 mod kits;
 mod maintain;
 mod metrics;
-mod pair;
-mod password;
+mod passkey;
 mod pool;
 mod resize;
 mod schema_formats;
@@ -31,7 +28,6 @@ mod secrets_sweep;
 mod sessions;
 mod setup;
 mod sleep;
-mod ssh_connect;
 mod sync_clone;
 mod sync_dotfiles;
 mod sync_matrix;

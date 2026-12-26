@@ -95,8 +95,10 @@ export function Terminal({
     t.loadAddon(s);
     t.open(el);
     // The graphics card draws the website's large terminal where there is one. The phone's few
-    // cells are drawn by the browser, which keeps them sharp at every density.
-    if (!phone) {
+    // cells are drawn by the browser, which keeps them sharp at every density. Setting the card up
+    // takes a tenth of a second, so it waits until the page that brought the terminal stands still.
+    const card = setTimeout(() => {
+      if (phone) return;
       try {
         const gl = new WebglAddon();
         gl.onContextLoss(() => {
@@ -106,7 +108,7 @@ export function Terminal({
       } catch {
         /* drawn by the browser */
       }
-    }
+    }, 700);
     term.current = t;
     finder.current = s;
     const l = backend.terminal(session, {
@@ -146,6 +148,7 @@ export function Terminal({
       fit();
     });
     return () => {
+      clearTimeout(card);
       o.disconnect();
       l.close();
       t.dispose();

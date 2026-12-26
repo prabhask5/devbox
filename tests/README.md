@@ -6,7 +6,7 @@ Every test in the repository lives here, apart from small unit tests of pure fun
 tests/
   go/<package>/     Go tests, as external test packages (package <name>_test)
   rust/             the devbox-tests crate: the CLI, setup plans, update, sync, context, config; src/hosts.rs is the fake server
-  web/              Vitest suites for the boot screen and DevRex
+  web/              Vitest suites for DevRex
   e2e/              Playwright scenarios, the full-stack harness, the visual baselines
   container/        the gateway in front of the real OpenSSH server and the real Rex, in Docker
   agents/           qa and the skills devbox puts in the VM (Python); live/ runs them with real browsers and the Android emulator
@@ -39,7 +39,7 @@ A fake is only worth something if it answers like the real thing, so each is hel
 - **Incus** (`fakes/incus`): the part of Incus's REST API devbox uses, on a unix socket, with delays and failures a test can switch on (a start that fails, a restore that fails, a socket that is gone) and a log of what it was asked. `fixtures/incus/` holds what a real Incus 6.0 answered; the fake is tested to answer with the same shapes. Like Incus, it restores saved memory only when a start asks for it. It has storage pools (`SetPool`: driver, source, total and used; `SilencePool` for one that cannot be measured); the host's `/proc`, `/sys` and disks beside it are `sys.FakeDisks`. The Rust fake Incus has the same (`pool_bytes`, `pool_driver`, `pool_source`, `pool_silent`). `fixtures/pool/cases.json` is the measure of a pool case by case, run by `go/pool` and `rust/tests/pool.rs`.
 - **The VM's services** (`fakes/sshd`, `fakes/wsecho` and the test harnesses): stand-ins for code-server and for sshd (a real SSH server with a shell, exec, sftp, forwards and agent forwarding).
 
-- **What runs in DevRex's sessions**: `fakes/rex` speaks Rex's own protocol with real terminals, `fakes/claude` writes the transcript and runs the hooks that Claude Code does, and `fakes/model` is a model that does what its message says (`run`, `ask`, `write`…), for the three real agents. The tests of `go/devrexd` hold the first two to the real programs: with `DEVREX_REAL=1` the same tests run with Rex, Claude Code, Codex and opencode themselves. `fakes/box` is a whole devrexd on them, for the browser.
+- **What runs in DevRex's sessions**: `fakes/rex` speaks Rex's own protocol with real terminals, `fakes/claude` writes the transcript and runs the hooks that Claude Code does, and `fakes/model` is a model that does what its message says (`run`, `ask`, `write`…), for the three real agents. The tests of `go/devrexd` hold the first two to the real programs: with `DEVREX_REAL=1` the same tests run with Rex, Claude Code, Codex and opencode themselves, which `agents/live/devrexd.sh` does every night with the newest of each. `fakes/box` is a whole devrexd on them, for the browser.
 - **The internet** (`fakes/ci`): a standards dashboard with the answers a real one gives for its own demo (`fixtures/dashboard/`), its pairing and its stream.
 - **The host** (`rust/src/hosts.rs`): a `FakeSystem` that answers as a server with Incus, Dokploy's Traefik and Docker network, an installed release, `systemctl` that remembers what is on, and the outside view (`api.ipify.org`, `ssh-keyscan`) for `doctor`. `fixtures/hosts/` holds a host as a release left it (`v1.0.0/`: every file with mode and owner, and the VM's Incus settings), which the update's unattended `up` and `down` are run on.
 
@@ -57,7 +57,7 @@ Every scenario runs in two projects: WebKit with an iPhone profile, and desktop 
 
 SSH is tested with the real OpenSSH client in `go/gateway/openssh_test.go`, because it needs no browser.
 
-Three Rust test files go through a real boundary, where two parts that are each tested alone meet, and need the program on the machine: `rust/tests/binary.rs` runs the built `devbox` on a real pty and with a real pipe (`script`, from util-linux); `rust/tests/pair.rs` has OpenSSH's own `ssh -G` read the `~/.ssh/config` the pair block wrote, and the real `curl` post the key to a listener of the test's; `rust/tests/sync_matrix.rs` and `sessions.rs` run the cleanup on real git repositories.
+Two Rust test files go through a real boundary, where two parts that are each tested alone meet, and need the program on the machine: `rust/tests/binary.rs` runs the built `devbox` on a real pty and with a real pipe (`script`, from util-linux); `rust/tests/sync_matrix.rs` and `sessions.rs` run the cleanup on real git repositories.
 
 ### The look of the UI
 

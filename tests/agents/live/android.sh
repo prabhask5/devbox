@@ -11,14 +11,14 @@ export QA_ANDROID_HOME=$tmp/sdk; cp "$agents/skills/qa-mobile/scripts/android.sh
 cd "$tmp"; trap '"$android" remove; rm -rf "$tmp" "$bin"' EXIT
 "$android" start
 qa status
-eval "$("$android" env)"
-[ "$(adb shell getprop ro.build.version.sdk | tr -d '\r')" = 35 ]
+[ "$("$android" run sh -c 'adb shell getprop ro.build.version.sdk' | tr -d '\r')" = 35 ]
+[ "$("$android" adb shell getprop ro.build.version.sdk | tr -d '\r')" = 35 ]
 "$android" look "$out/home.png"
-adb shell cmd uimode night yes
-adb shell am start -W -a android.settings.SETTINGS
+"$android" adb shell cmd uimode night yes
+"$android" adb shell am start -W -a android.settings.SETTINGS
 sleep 5
 "$android" look "$out/settings-dark.png"
-adb shell uiautomator dump /sdcard/ui.xml; adb shell cat /sdcard/ui.xml | grep 'bounds=' >/dev/null
+"$android" adb shell uiautomator dump /sdcard/ui.xml; "$android" adb shell cat /sdcard/ui.xml | grep 'bounds=' >/dev/null
 qa status
 for shot in "$out/home.png" "$out/settings-dark.png"; do
   python3 - "$shot" <<'PY'

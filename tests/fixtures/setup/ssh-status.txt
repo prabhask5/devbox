@@ -1,9 +1,6 @@
 SSH — devbox.example.com
 
-  Host key     SHA256:FAKEGATEWAYHOSTKEY (what Rex and ssh are asked to trust the first time)
+  Host key     SHA256:FAKEGATEWAYHOSTKEY (what ssh is asked to trust the first time)
   Devbox       lets the gateway's key in
                its host key is recorded for the gateway
   Keys         1 (`devbox ssh keys`)
-
-  In the Rex app, add a host for each line: paste it as the Server Address. A host Rex has already needs nothing.
-    The devbox          ssh://dev@devbox.example.com:22

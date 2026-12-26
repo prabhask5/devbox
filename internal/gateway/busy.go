@@ -233,6 +233,7 @@ func (g *Gateway) checkBusy(ctx context.Context) bool {
 		g.sameAgain(DecisionCheck)
 	}
 	g.leftovers(report)
+	g.notices(report)
 	g.watchDisk(report)
 	if report.SleepRequest != nil {
 		request := *report.SleepRequest
@@ -272,9 +273,7 @@ func (g *Gateway) watchDisk(report *BusyReport) {
 		g.vmDiskTold = true
 		text := fmt.Sprintf("%d%% full, %s free. At 100%% agents, git and builds fail. In the devbox, `devbox clean` frees build output and caches, and lists what takes the rest.", percent, gibText(report.Disk.Free))
 		g.decide(DecisionCheck, "the phone was told: the devbox's disk is "+text)
-		if s := g.settings(); s != nil && g.pushesTo(s) {
-			g.sendPush(s.ntfy, push{title: "The devbox's disk is nearly full", body: text, priority: 4, tags: []string{"floppy_disk"}})
-		}
+		g.push("devbox's disk is nearly full", text)
 	}
 }
 
@@ -326,7 +325,7 @@ func (g *Gateway) stillIdle(ctx context.Context, done chan struct{}, asked, forc
 // when the VM has not said for long whether anything runs. The caller holds mu.
 func (g *Gateway) alertAwake(s *settings, now time.Time, gatewayIdle time.Duration) {
 	b := &g.vmBusy
-	if !g.pushesTo(s) || g.phase != PhaseIdle || g.vm != VMRunning {
+	if g.phase != PhaseIdle || g.vm != VMRunning {
 		return
 	}
 	after, again := awakeAlertAfter, awakeAlertAgain
@@ -334,19 +333,12 @@ func (g *Gateway) alertAwake(s *settings, now time.Time, gatewayIdle time.Durati
 		after = time.Duration(b.last.Alerts.AfterSecs) * time.Second
 		again = time.Duration(b.last.Alerts.AgainSecs) * time.Second
 	}
-	page := ""
-	if host := s.host.HTTP.Host; host != nil {
-		page = "https://" + *host + awakePath
-	}
 	due := func(told time.Time) bool { return told.IsZero() || now.Sub(told) >= again }
 
 	if !b.failedAt.IsZero() {
 		if now.Sub(b.failedAt) >= g.t.BusyFailedFor && due(b.failedTold) {
 			b.failedTold = now
-			g.sendPush(s.ntfy, push{
-				title: "devbox can't tell if anything is running", body: "It stays awake until it can. The devbox may be out of memory or stuck.",
-				priority: 4, tags: []string{"warning"}, click: page,
-			})
+			g.push("devbox can't tell if anything is running", "It stays awake until it can. It may be out of memory or stuck.")
 		}
 		return // leftSince stays: what ran still runs, as far as anyone knows
 	}
@@ -387,17 +379,14 @@ func (g *Gateway) alertAwake(s *settings, now time.Time, gatewayIdle time.Durati
 		what = fmt.Sprintf("%d programs are", len(left))
 	}
 	g.log.Info("sleep: leftovers keep the devbox awake", "programs", strings.Join(lines, "; "))
-	g.sendPush(s.ntfy, push{
-		title: "devbox is still awake: " + what + " running", body: strings.Join(lines, "\n") + "\nTap to stop.",
-		priority: 3, tags: []string{"bulb"}, click: page,
-	})
+	g.push("devbox is still awake: "+what+" running", strings.Join(lines, "\n"))
 }
 
 // safetyNet tells the phone, at most once a day, when the VM has been awake for 6 hours with
 // nobody connected (no session of the VM, no editor): whatever keeps it awake that devbox cannot
 // tell from work. The caller holds mu.
-func (g *Gateway) safetyNet(s *settings, now time.Time) {
-	if !g.pushesTo(s) || g.phase != PhaseIdle || g.vm != VMRunning || g.upSince.IsZero() {
+func (g *Gateway) safetyNet(now time.Time) {
+	if g.phase != PhaseIdle || g.vm != VMRunning || g.upSince.IsZero() {
 		return
 	}
 	since := g.presenceAt
@@ -414,16 +403,8 @@ func (g *Gateway) safetyNet(s *settings, now time.Time) {
 	} else if cause := g.lastCause(); cause != nil {
 		what = cause.Detail
 	}
-	page := ""
-	if host := s.host.HTTP.Host; host != nil {
-		page = "https://" + *host + awakePath
-	}
 	g.decide(DecisionCheck, "awake "+ago(int64(now.Sub(since).Seconds()))+" with nobody connected; the phone was told: "+what)
-	g.sendPush(s.ntfy, push{
-		title:    "devbox has been awake " + waited(now.Sub(since)) + " with nobody connected",
-		body:     "What keeps it awake: " + what + "\nTap to see it and stop it.",
-		priority: 3, tags: []string{"zzz"}, click: page,
-	})
+	g.push("devbox has been awake "+waited(now.Sub(since))+" with nobody connected", "What keeps it awake: "+what)
 }
 
 // The safety net: awake this long with nobody connected is said, at most this often.
@@ -492,15 +473,9 @@ func (g *Gateway) leftovers(report *BusyReport) {
 		if time.Unix(left.ClosedAt, 0).Local().YearDay() != stops.Local().YearDay() {
 			closed = "yesterday at " + at(left.ClosedAt)
 		}
-		text := left.Name + " (from a Rex terminal closed " + closed + ") stops at " + at(left.StopsAt) + ". Keep it: `devbox awake keep " + left.ID + "`"
+		text := left.Name + " (from a terminal closed " + closed + ") stops at " + at(left.StopsAt) + ". Keep it: `devbox awake keep " + left.ID + "`"
 		g.decide(DecisionCheck, "the phone was told: "+text)
-		if s := g.settings(); s != nil && g.pushesTo(s) {
-			page := ""
-			if host := s.host.HTTP.Host; host != nil {
-				page = "https://" + *host + awakePath
-			}
-			g.sendPush(s.ntfy, push{title: "A closed terminal's program stops in an hour", body: text, priority: 3, tags: []string{"hourglass"}, click: page})
-		}
+		g.push("A closed terminal's program stops in an hour", text)
 	}
 	for _, left := range report.LeftoversStopped {
 		key := "stopped " + left.ID
@@ -508,7 +483,18 @@ func (g *Gateway) leftovers(report *BusyReport) {
 			continue
 		}
 		g.leftoversTold[key] = true
-		g.decide(DecisionStopped, "stopped "+left.Name+", left running by a Rex terminal closed at "+at(left.ClosedAt)+"; devbox clean removes what it made")
+		g.decide(DecisionStopped, "stopped "+left.Name+", left running by a terminal closed at "+at(left.ClosedAt)+"; devbox clean removes what it made")
+	}
+}
+
+// notices pushes what the VM has for the phone, each once. The caller holds mu.
+func (g *Gateway) notices(report *BusyReport) {
+	for _, notice := range report.Notices {
+		if notice.ID == "" || notice.Title == "" || notice.Text == "" || g.leftoversTold["notice "+notice.ID] {
+			continue
+		}
+		g.leftoversTold["notice "+notice.ID] = true
+		g.push(notice.Title, notice.Text)
 	}
 }
 

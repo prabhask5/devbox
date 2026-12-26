@@ -25,9 +25,7 @@ var kinds = map[string]struct {
 	name  string
 	parse func(name string, data []byte) (any, []string, error)
 }{
-	"gateway":      {"gateway.toml", func(n string, d []byte) (any, []string, error) { return config.GatewayFile(n, d) }},
-	"ntfy":         {"ntfy.toml", func(n string, d []byte) (any, []string, error) { return config.NtfyFile(n, d) }},
-	"host-secrets": {"secrets.toml", func(n string, d []byte) (any, []string, error) { return config.HostSecretsFile(n, d) }},
+	"gateway": {"gateway.toml", func(n string, d []byte) (any, []string, error) { return config.GatewayFile(n, d) }},
 }
 
 // TestGolden parses every tests/fixtures/config/<kind>.<case>.toml of the files the gateway reads. <case>.out holds "ok"
@@ -43,7 +41,7 @@ func TestGolden(t *testing.T) {
 		found, _ := filepath.Glob(filepath.Join(dir, kind+".*.toml"))
 		fixtures = append(fixtures, found...)
 	}
-	if len(fixtures) < 13 {
+	if len(fixtures) < 8 {
 		t.Fatalf("only %d fixtures in %s", len(fixtures), dir)
 	}
 	for _, fixture := range fixtures {
@@ -124,29 +122,6 @@ func golden(t *testing.T, path, got string) {
 	}
 	if string(want) != got {
 		t.Errorf("%s:\nwant:\n%s\ngot:\n%s", path, want, got)
-	}
-}
-
-func TestSecretsAreUsableButNeverSerialized(t *testing.T) {
-	data, err := os.ReadFile(filepath.Join(repo.Root(t), "tests/fixtures/config/host-secrets.valid.toml"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	secrets, _, err := config.HostSecretsFile("secrets.toml", data)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got := secrets.CookieSecret.Expose(); got != "FAKE-cookie-secret" {
-		t.Errorf("cookie secret: %q", got)
-	}
-	if got := secrets.WakePasswordHash.Expose(); !strings.HasPrefix(got, "$argon2id$") {
-		t.Errorf("wake password hash: %q", got)
-	}
-	encoded, _ := json.Marshal(secrets)
-	for _, leak := range []string{"FAKE-cookie-secret", "argon2id"} {
-		if strings.Contains(string(encoded), leak) {
-			t.Errorf("serialized secrets contain %q: %s", leak, encoded)
-		}
 	}
 }
 

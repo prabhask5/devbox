@@ -1016,6 +1016,14 @@ export const CATALOG = [
     timing: ["cross-fade 300 ms"],
   },
   {
+    id: "set-refused",
+    group: "Settings",
+    kind: "State",
+    title: "A server did not let DevRex in",
+    note: "Its own sign-in page comes back here, and the note says that it did not work.",
+    timing: ["note 2 s"],
+  },
+  {
     id: "box-load",
     group: "devbox",
     kind: "Loading",

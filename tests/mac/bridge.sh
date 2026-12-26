@@ -78,6 +78,22 @@ built" ] || fail "a change and a deletion go over, and what was built stays"
 in_vm run sh -c 'exit 7' && fail "exit code"; [ $? = 7 ] || [ "$(in_vm run sh -c 'exit 7'; echo $?)" = 7 ] || fail "exit code"
 in_vm get product "$work/back" && [ "$(cat "$work/back/product")" = built ] || fail "get"
 
+# In a session of DevRex's, whose localhost is its own, the way there is devrexd's.
+printf '#!/bin/sh\n[ "$1" = mac ] || exit 9\necho asked >>%s\nexec %s 127.0.0.1 2299\n' "$work/asked" "$(command -v nc)" >"$work/devrexd"; chmod 755 "$work/devrexd"
+session() { DEVREX_SESSION=FAKE-session DEVREXD="$work/devrexd" DEVBOX_MAC_PORT=1 in_vm "$@"; }
+[ "$(session run cat "sub dir/a file")" = two ] && [ -s "$work/asked" ] || fail "a session does not reach the Mac through devrexd"
+# And without the user's Mac, one of GitHub's: `devbox machine` runs it in its own copy.
+printf '#!/bin/sh\nshift 5; echo "github: $*" | head -1\n' >"$work/linux/devbox"; chmod 755 "$work/linux/devbox"
+mv "$vm/.local/state/devbox/mac/user" "$work/user"
+grep -q "one of GitHub's" <<<"$(session status)" || fail "status names no Mac of GitHub's"
+[ "$(session run xcodebuild -version)" = "github: xcodebuild -version" ] || fail "a Mac of GitHub's"
+mv "$work/user" "$vm/.local/state/devbox/mac/user"
+for wrong in "tap" "tap 1" "swipe 1 2 3" "swipe a b c d" "record" "record x.mp4 soon" "type"; do
+  # shellcheck disable=SC2086 # words
+  code=0; in_vm $wrong >/dev/null 2>&1 || code=$?
+  [ "$wrong" = "tap 1" ] || [ $code = 2 ] || fail "mac $wrong: exit $code"
+done
+
 # A connection that breaks comes back while the devbox is awake.
 pkill -f "$work/mac/host_key" 2>/dev/null || true
 pkill -f "127.0.0.1:2299:127.0.0.1:$port" || fail "no connection to break"
@@ -90,6 +106,14 @@ if [ "$(uname)" = Darwin ]; then
   # (A simulator that has just started says so a moment before it can open an address.)
   eventually in_vm run xcrun simctl openurl devbox https://example.com; sleep 15
   in_vm look "$shots/safari-dark.png"
+  # What is on its screen, and a finger on it.
+  if command -v axe >/dev/null || brew install --quiet cameroncooke/axe/axe; then
+    in_vm run xcrun simctl launch devbox com.apple.Preferences; sleep 5
+    in_vm ui | grep -q '"General"' || fail "ui does not show Settings"
+    in_vm tap General; sleep 2; in_vm ui | grep -q '"About"' || fail "tap opened nothing"
+    in_vm swipe 200 600 200 200
+    in_vm record "$shots/settings.mp4" 3; [ "$(wc -c <"$shots/settings.mp4")" -gt 10000 ] || fail "the recording shows nothing"
+  fi
   for shot in "$shots"/*.png; do [ "$(head -c 4 "$shot" | tail -c 3)" = PNG ] && [ "$(wc -c <"$shot")" -gt 50000 ] || fail "$shot shows nothing"; done
 fi
 in_vm clean

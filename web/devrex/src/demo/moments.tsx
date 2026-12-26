@@ -1,5 +1,6 @@
 import type { JSX } from "preact";
 import type { Ui } from "../context.ts";
+import { REFUSED } from "../pages/settings.tsx";
 import { PowerUp } from "../pages/stages.tsx";
 import type { ChatItem, Doc, Gate, Session, Tool, Wake } from "../types.ts";
 import type { ClipName } from "../mech/clips.ts";
@@ -1609,6 +1610,12 @@ export const PLAYS: Record<Id, Play> = {
     await wait(2300);
     ui().go("/", "pop");
     await wait(1400);
+  },
+  "set-refused": async ({ put, wait, ui }) => {
+    put("/settings/connections");
+    await wait(1100);
+    ui().toast(REFUSED);
+    await wait(2400);
   },
   "set-all": async ({ put, wait, phone, ui }) => {
     put("/settings");

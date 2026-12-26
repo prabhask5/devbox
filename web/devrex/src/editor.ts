@@ -4,8 +4,7 @@
 import { Line } from "./net/line.ts";
 import type { Power } from "./types.ts";
 
-const api = (document.currentScript as HTMLScriptElement | null)?.dataset.api ?? "";
-const url = (path: string): string => `${api}/api/v1/${path}`;
+const url = (path: string): string => `${location.origin}/api/v1/${path}`;
 
 let card: HTMLElement | undefined;
 let ticks: ReturnType<typeof setInterval> | undefined;
@@ -26,7 +25,7 @@ button:focus-visible{outline:2px solid #14182c;outline-offset:2px}
 const stay = (): void => {
   if (card === undefined) return;
   hide();
-  void fetch(url("power/stay"), { method: "POST", credentials: "include" }).catch(() => undefined);
+  void fetch(url("power/stay"), { method: "POST" }).catch(() => undefined);
 };
 
 function hide(): void {
@@ -74,7 +73,7 @@ function hear(p: Power): void {
 }
 
 const read = (): void => {
-  fetch(url("power"), { credentials: "include" })
+  fetch(url("power"))
     .then((r) => r.json())
     .then((p: Power) => {
       hear(p);
@@ -82,19 +81,17 @@ const read = (): void => {
     .catch(() => undefined);
 };
 
-if (api !== "") {
-  addEventListener("keydown", stay, true);
-  addEventListener("pointerdown", stay, true);
-  new Line({
-    url: (after) => `${url("live").replace(/^http/, "ws")}?after=${String(after)}`,
-    on: (e) => {
-      if (e.k === "power") hear(e.v as Power);
-    },
-    again: read,
-    state: () => undefined,
-    removed: () => {
-      location.reload();
-    },
-  }).start();
-  read();
-}
+addEventListener("keydown", stay, true);
+addEventListener("pointerdown", stay, true);
+new Line({
+  url: (after) => `${url("live").replace(/^http/, "ws")}?after=${String(after)}`,
+  on: (e) => {
+    if (e.k === "power") hear(e.v as Power);
+  },
+  again: read,
+  state: () => undefined,
+  removed: () => {
+    location.reload();
+  },
+}).start();
+read();

@@ -1,5 +1,5 @@
-//! The config parsers against `tests/fixtures/config/`. The golden files of the files the gateway
-//! reads (`gateway`, `host-secrets`, `ntfy`) are written by the Go tests (`go test
+//! The config parsers against `tests/fixtures/config/`. The golden files of the file the gateway
+//! reads (`gateway`) are written by the Go tests (`go test
 //! ./tests/go/config -update`), so both parsers must produce the same messages and the same
 //! resolved values; those of the files only Rust reads (`host`, `dotfiles`) are checked by hand.
 
@@ -33,9 +33,7 @@ fn golden() {
         let (mut out, resolved) = match kind {
             "host" => outcome(config::host("devbox.toml", &text)),
             "gateway" => outcome(config::gateway("gateway.toml", &text)),
-            "host-secrets" => outcome(config::host_secrets("secrets.toml", &text)),
             "dotfiles" => outcome(config::dotfiles_manifest("devbox.toml", &text)),
-            "ntfy" => outcome(config::ntfy("ntfy.toml", &text)),
             _ => panic!("{fixture}: unknown kind"),
         };
         if case == "syntax" {
@@ -56,18 +54,6 @@ fn golden() {
             }
             None => assert!(!golden.exists(), "{base}.json exists but the file is invalid"),
         }
-    }
-}
-
-#[test]
-fn secrets_are_usable_but_never_serialized() {
-    let text = devbox_tests::read("tests/fixtures/config/host-secrets.valid.toml");
-    let secrets = config::host_secrets("secrets.toml", &text).unwrap().value;
-    assert_eq!(secrets.cookie_secret.expose(), "FAKE-cookie-secret");
-    assert!(secrets.wake_password_hash.expose().starts_with("$argon2id$"));
-    let printed = format!("{secrets:?} {secrets:#?} {}", serde_json::to_string(&secrets).unwrap());
-    for leak in ["FAKE-cookie-secret", "argon2id"] {
-        assert!(!printed.contains(leak), "{leak} leaks: {printed}");
     }
 }
 

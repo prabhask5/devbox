@@ -9,7 +9,7 @@ devbox up --domain example.com --dotfiles git@github.com:you/dotfiles
 ## What devbox does with your dotfiles
 
 1. Clones the repository to `~/dotfiles` in the devbox (with the devbox user's GitHub credentials). A checkout that is there is made the default branch as on GitHub, as every sync does (step 5).
-2. Reads `devbox.toml` at its root (optional) and applies it: installs extra packages, links your shell and git config, your code-server settings and extensions, your agent instructions and skills, and your Rex actions. The devbox's own commands (`devbox busy`, `alerts`, `maintain`) read their settings from it too.
+2. Reads `devbox.toml` at its root (optional) and applies it: installs extra packages, links your shell and git config, your code-server settings and extensions, your agent instructions and skills, and your Lua for Rex. The devbox's own commands (`devbox busy`, `awake`, `maintain`) read their settings from it too.
 3. Runs your `install` script (if you have one). Every command in `~/.local/bin` is then linked into `/usr/local/bin`, so that it is found from every shell, `ssh devbox '<command>'` included; a name the system has already, or that you put there yourself, is left alone.
 
    Steps 1 to 3 happen on the first `devbox up`, whenever a later one installs more into the devbox than a new devbox, and whenever you name the repository with `--dotfiles`. Everything of step 2 but the packages is applied by every sync as well (step 5). Packages and your `install` script need the server: when a sync finds a package that is not installed or an `install` script that changed since `up` last ran it, `devbox status` and `devbox doctor` say so with the command, your URL included (`devbox up --dotfiles git@github.com:you/dotfiles.git`), and `devbox doctor --fix` runs it. The daily update never runs them, so a broken script cannot take an update back. Files that were in the place of your instructions or settings are kept in `~/.local/state/devbox/before-dotfiles/`.
@@ -91,7 +91,7 @@ mise = ["node@lts", "pnpm@latest", "go@latest", "uv@latest"]
 rust = { targets = ["wasm32-unknown-unknown"] }
 
 [agents.claude.settings]
-remoteControlAtStartup = true
+alwaysThinkingEnabled = true
 
 [context]
 branch = "context"
@@ -145,7 +145,7 @@ mise = ["node@lts", "pnpm@latest"]          # mise for you, and `mise use -g` fo
 rust = { targets = ["wasm32-unknown-unknown"] }   # rustup with these targets; `rust = {}` for Rust alone
 
 [agents.claude.settings]                    # keys merged into ~/.claude/settings.json
-remoteControlAtStartup = true
+alwaysThinkingEnabled = true
 ```
 
 mise's shims are linked into `~/.local/bin`, so that shells, services and `ssh devbox '<command>'` find them. Each key does its work once: a tool already in place is not installed again, and an install script that still does the same is not undone. A key of `[agents.claude.settings]` that Claude Code or you set to something else in `settings.json` is kept; one devbox set is taken out again when you remove it from `devbox.toml`.
@@ -218,13 +218,11 @@ ignore = ["less", "man", "more", "top", "htop", "btop", "watch"]  # in front: no
 always_busy = []                  # programs that keep the devbox awake wherever they run
 load = 80                         # 1-minute load in percent of the CPUs above which it is busy; 0: never
 agents_waiting = "sleep"          # an agent waiting for your answer: "sleep" lets the devbox sleep, "awake" keeps it awake
-leftovers = "24h"                 # a closed Rex terminal's programs stop this long after it closed; "0": never
+leftovers = "24h"                 # a closed terminal's programs stop this long after it closed; "0": never
 
-[alerts]                          # pushes to your phone (phone.md)
-min_work = "60s"                  # a task this long is worth a push when it ends
-cooldown = "2m"                   # at most one push about the same program this often
-awake = "2h"                      # leftovers that keep the devbox awake this long are worth a push; 0s: never
-awake_again = "6h"                # and at most one such push this often
+[alerts]                          # notifications about what keeps the devbox awake (devrex.md)
+awake = "2h"                      # leftovers that keep the devbox awake this long are worth one; 0s: never
+awake_again = "6h"                # and at most one such notification this often
 
 [maintain]                        # the devbox's upgrades (updates.md)
 every = "24h"
@@ -243,7 +241,7 @@ drift_gib = 2                     # growth outside cleanup past this is a health
 keep = ["~/notes"]                # paths whose growth is yours, not drift
 
 [rex]
-actions = "rex/actions.lua"       # your own Lua for Rex, loaded after devbox's actions
+actions = "rex/actions.lua"       # your own Lua for Rex, the program that keeps the terminals
 
 [kits]                            # agent kits, later ones winning
 standards = "github:someone/standards"

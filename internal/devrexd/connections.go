@@ -386,29 +386,28 @@ func (d *Daemon) connectIn(w http.ResponseWriter, r *http.Request) error {
 	return ok(w, map[string]string{"url": page})
 }
 
-// connectBack is where a sign-in ends.
+// connectBack is where a sign-in ends. A browser came to it, so whatever happened it goes on to the
+// page of the connections, which says when one did not work.
 func (d *Daemon) connectBack(w http.ResponseWriter, r *http.Request) error {
 	q := r.URL.Query()
 	d.conns.mu.Lock()
 	in, known := d.conns.began[q.Get("state")]
 	delete(d.conns.began, q.Get("state"))
 	d.conns.mu.Unlock()
-	if !known {
-		return gone("This sign-in")
-	}
-	if q.Get("code") == "" {
-		http.Redirect(w, r, "/settings/connections", http.StatusSeeOther)
+	goes := func(where string) error {
+		http.Redirect(w, r, "/settings/connections"+where, http.StatusSeeOther)
 		return nil
 	}
 	c, err := d.connectionOf(r.Context(), in.id)
-	if err != nil {
-		return err
+	if !known || q.Get("code") == "" || err != nil {
+		return goes("?refused")
 	}
 	key, err := exchange(r.Context(), in.key, url.Values{
 		"grant_type": {"authorization_code"}, "code": {q.Get("code")}, "redirect_uri": {in.redirect}, "code_verifier": {in.verifier}, "resource": {c.Address},
 	}, d.o.Now())
 	if err != nil {
-		return refused(c.Name + " did not let DevRex in: " + err.Error())
+		d.log.Warn("a connection did not let DevRex in", "connection", c.Name, "error", err)
+		return goes("?refused")
 	}
 	d.conns.mu.Lock()
 	err = d.setKey(in.id, &key)
@@ -417,8 +416,7 @@ func (d *Daemon) connectBack(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	d.say("connection", in.id)
-	http.Redirect(w, r, "/settings/connections", http.StatusSeeOther)
-	return nil
+	return goes("")
 }
 
 func exchange(ctx context.Context, k connKey, v url.Values, now time.Time) (connKey, error) {

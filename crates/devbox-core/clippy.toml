@@ -53,3 +53,4 @@ disallowed-methods = [
     { path = "std::io::stdout", reason = "the caller prints" },
     { path = "std::io::stderr", reason = "the caller prints" },
 ]
+doc-valid-idents = ["DevRex", ".."]

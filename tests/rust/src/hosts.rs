@@ -218,16 +218,30 @@ pub fn host() -> FakeSystem {
         let url = command.args.last().map_or_default(String::as_str);
         if url == "https://api.ipify.org" {
             printed("203.0.113.7")
-        } else if url.ends_with("/__devbox/health") {
+        } else if url.ends_with("/__devbox/health") || url.ends_with("/api/v1/health") {
             printed(HEALTH_OK)
         } else if url.ends_with("/__devbox/status") {
             let reached = REACHED_FROM_OUTSIDE.with(std::cell::Cell::get);
             let reached = if reached > 0 { format!(r#","reachedFromOutside":{reached}"#) } else { String::new() };
             printed(&format!(r#"{{"v":1,"version":"3f9c2d1","phase":"idle","vm":"running","idle":{{"gatewayIdleMs":240000,"idleMs":0,"limitMs":900000,"vmBusy":["claude on pts/3","node vite"],"vmIdleMs":0}},"lastStop":{{"at":1789990000000,"reason":"idle","mode":"stateful","ms":4200}},"ssh":{{"banned":1,"bans":2,"failures":14,"yoursBans":0{reached}}}}}"#))
         } else if url == "-" {
-            // A push to ntfy, whose request is on standard input.
+            // DevRex's API, asked at its own name, the address on standard input.
             let config = String::from_utf8_lossy(command.stdin.as_deref().unwrap_or_default()).into_owned();
-            config.contains("url = \"https://ntfy.sh/devbox-").then(|| printed("{}")).flatten()
+            if !config.contains("header = \"Host: dev.") {
+                None
+            } else if config.contains("/api/v1/me\"") {
+                let gate = if NO_PASSKEY.with(std::cell::Cell::get) { "setup" } else { "out" };
+                printed(&format!(r#"{{"gate":{{"is":"{gate}"}},"signedIn":false}}"#))
+            } else if config.contains("/api/v1/auth/link/") {
+                // What became of the link, one answer after the other; then the last one again.
+                let state = LINK.with_borrow_mut(|link| if link.len() > 1 { link.remove(0) } else { link.first().copied().unwrap_or("gone") });
+                if state == "used" {
+                    NO_PASSKEY.set(false);
+                }
+                printed(&format!(r#"{{"state":"{state}"}}"#))
+            } else {
+                None
+            }
         } else if url.ends_with("/releases?per_page=100") {
             // The newest first, as GitHub lists them: another kind of tag, a pre-release, a release.
             printed(r#"[{"tag_name": "ssh-v0.3.0"}, {"tag_name": "v1.3.0-rc.1", "prerelease": true}, {"tag_name": "v1.2.3"}, {"tag_name": "v1.2.2"}]"#)
@@ -243,7 +257,6 @@ pub fn host() -> FakeSystem {
         "/home/dev/.ssh/authorized_keys",
         "ssh-ed25519 FAKEkeyFAKEkeyFAKEkey dev@laptop\n# a comment\n",
     );
-    system.put("/run/secrets/wake", "FAKE-wake-password\n");
     system.incus(|incus| incus.inside = Some(Box::new(inside)));
     system
 }
@@ -366,6 +379,10 @@ thread_local! {
     /// When the gateway's status says a connection from the internet reached it (Unix ms; 0: never),
     /// for the test on this thread.
     pub static REACHED_FROM_OUTSIDE: std::cell::Cell<i64> = const { std::cell::Cell::new(0) };
+    /// Whether nobody can sign in to DevRex yet.
+    pub static NO_PASSKEY: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// What the gateway says of the link of `devbox passkey`, in the order it is asked.
+    pub static LINK: std::cell::RefCell<Vec<&'static str>> = const { std::cell::RefCell::new(Vec::new()) };
 }
 
 /// The same server with Dokploy: its Traefik's static configuration names the directory of

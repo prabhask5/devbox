@@ -45,32 +45,6 @@ func matchesContract[T any](t testing.TB, body string) {
 	}
 }
 
-// TestBootFixturesMatchTheStatus holds the boot screen's fixtures, which its tests render, to
-// what the gateway serves.
-func TestBootFixturesMatchTheStatus(t *testing.T) {
-	paths, _ := filepath.Glob(filepath.Join(repo.Root(t), "tests/fixtures/boot/*.json"))
-	if len(paths) == 0 {
-		t.Fatal("no boot fixtures")
-	}
-	for _, path := range paths {
-		t.Run(filepath.Base(path), func(t *testing.T) {
-			data, err := os.ReadFile(path)
-			if err != nil {
-				t.Fatal(err)
-			}
-			var fixture struct {
-				Status json.RawMessage `json:"status"`
-			}
-			if err := json.Unmarshal(data, &fixture); err != nil {
-				t.Fatal(err)
-			}
-			if fixture.Status != nil && string(fixture.Status) != "null" {
-				matchesContract[gateway.Status](t, string(fixture.Status))
-			}
-		})
-	}
-}
-
 func TestStatusAndHealthMatchTheirContracts(t *testing.T) {
 	h := start(t, stoppedVM(true), withFakeClock())
 	eventually(t, "the first poll", func() bool { return h.status().VM == gateway.VMStopped })
@@ -87,7 +61,7 @@ func TestStatusAndHealthMatchTheirContracts(t *testing.T) {
 	matchesContract[gateway.Status](t, status.body)
 	var asleep gateway.Status
 	status.json(t, &asleep)
-	if asleep.V != 1 || asleep.Version != "test-commit" || !asleep.Configured || asleep.ServerNow != 1772600767000 || *asleep.Authed || asleep.Wake != nil {
+	if asleep.V != 1 || asleep.Version != "test-commit" || !asleep.Configured || asleep.ServerNow != 1772600767000 || asleep.Wake != nil {
 		t.Errorf("status asleep: %s", status.body)
 	}
 
@@ -100,7 +74,7 @@ func TestStatusAndHealthMatchTheirContracts(t *testing.T) {
 	if status := h.status(); status.Wake == nil || status.Idle == nil || status.Wake.ID == "" {
 		t.Errorf("status awake: %+v", status)
 	}
-	for _, leak := range []string{cookieKey, "argon2id", wakePass} {
+	for _, leak := range []string{"argon2id", "devbox_in"} {
 		if strings.Contains(status.body, leak) {
 			t.Errorf("the status contains %q", leak)
 		}
@@ -209,100 +183,6 @@ func TestHealthReportsEveryProblem(t *testing.T) {
 			t.Errorf("problems: %v", got)
 		}
 	})
-}
-
-func TestEventStream(t *testing.T) {
-	h := start(t, stoppedVM(true))
-	eventually(t, "the first poll", func() bool { return h.status().VM == gateway.VMStopped })
-	req, _ := http.NewRequest("GET", h.base+"/__devbox/events", nil)
-	req.Host = codeHost
-	resp, err := client.Do(req)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer resp.Body.Close()
-	if resp.Header.Get("Content-Type") != "text/event-stream" || resp.Header.Get("Cache-Control") != "no-store" || resp.Header.Get("X-Accel-Buffering") != "no" {
-		t.Errorf("headers: %v", resp.Header)
-	}
-	lines := make(chan string, 1000)
-	go func() {
-		scanner := bufio.NewScanner(resp.Body)
-		scanner.Buffer(nil, 1<<20)
-		for scanner.Scan() {
-			lines <- scanner.Text()
-		}
-		close(lines)
-	}()
-	next := func() (gateway.Status, bool) {
-		for {
-			select {
-			case line, open := <-lines:
-				if !open {
-					return gateway.Status{}, false
-				}
-				if data, isEvent := strings.CutPrefix(line, "data: "); isEvent {
-					matchesContract[gateway.Status](t, data)
-					var event gateway.Status
-					_ = json.Unmarshal([]byte(data), &event)
-					return event, true
-				}
-				if line != "" && line != ": ping" {
-					t.Errorf("unexpected line: %q", line)
-				}
-			case <-time.After(5 * time.Second):
-				t.Fatal("no event")
-			}
-		}
-	}
-
-	first, _ := next()
-	if first.VM != gateway.VMStopped || first.Phase != gateway.PhaseIdle || first.Authed != nil {
-		t.Errorf("first event: %+v", first)
-	}
-	// The start takes long enough to be seen as the current phase, however busy the machine.
-	h.incus.SetDelays(200*time.Millisecond, 0)
-	h.gw.RequestWake("test", "a test")
-	seen := map[gateway.WakePhaseID]bool{}
-	for {
-		event, open := next()
-		if !open {
-			t.Fatal("the stream ended")
-		}
-		if event.Wake != nil && event.Wake.Current != nil {
-			seen[*event.Wake.Current] = true
-		}
-		if event.Wake != nil && event.Wake.Done && event.Phase == gateway.PhaseIdle {
-			break
-		}
-	}
-	// Changes that follow each other within a write are sent as one event, so a phase that
-	// takes no time may never be seen as the current one: only the start is sure to be.
-	if !seen[gateway.StepStart] {
-		t.Errorf("the stream showed these phases as current: %v", seen)
-	}
-
-	// Without changes the stream is kept alive with comments.
-	pings := 0
-	deadline := time.After(3 * time.Second)
-	for pings < 2 {
-		select {
-		case line := <-lines:
-			if line == ": ping" {
-				pings++
-			}
-		case <-deadline:
-			t.Fatalf("%d pings", pings)
-		}
-	}
-
-	// Stopping the gateway ends the stream instead of holding the shutdown.
-	began := time.Now()
-	h.shutdown()
-	for range lines {
-	}
-	if took := time.Since(began); took > time.Second {
-		t.Errorf("shutdown with an open event stream took %v", took)
-	}
 }
 
 func TestStateSurvivesARestart(t *testing.T) {
@@ -423,7 +303,7 @@ func TestBinary(t *testing.T) {
 	}
 	body, _ := io.ReadAll(resp.Body)
 	resp.Body.Close()
-	if resp.StatusCode != 503 || !strings.Contains(string(body), `"unconfigured":true`) || !strings.Contains(string(body), "devbox is not set up yet") {
+	if resp.StatusCode != 503 || string(body) != "devbox is not set up yet. On the server: devbox up\n" {
 		t.Errorf("page: HTTP %d %.300s", resp.StatusCode, body)
 	}
 	var status gateway.Status

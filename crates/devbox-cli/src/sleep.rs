@@ -67,10 +67,8 @@ pub fn run(
         }
     };
     // Said first: what becomes of the terminal it was typed in.
-    let _ = writeln!(
-        stdout,
-        "Terminals stop when the memory is saved; ssh devbox or the editor wakes it."
-    );
+    let _ =
+        writeln!(stdout, "Terminals stop when the memory is saved; ssh devbox or DevRex wakes it.");
     let mut listed = String::new();
     for program in &found.programs {
         if let (Some(busy::AgentState::Waiting), false) = (program.state, program.keeps_awake) {
@@ -232,11 +230,11 @@ fn join(
 fn saving_begins(task: &mut Option<devbox_core::ui::Task>, stdout: &mut dyn Write) {
     let _ = writeln!(
         stdout,
-        "Asleep once its memory is saved: its terminals stop then; ssh devbox or the editor wakes it."
+        "Asleep once its memory is saved: its terminals stop then; ssh devbox or DevRex wakes it."
     );
     drop(task.take());
     devbox_core::ui::current()
-        .note(devbox_core::ui::Tone::Good, "asleep: ssh devbox or the editor wakes it");
+        .note(devbox_core::ui::Tone::Good, "asleep: ssh devbox or DevRex wakes it");
 }
 
 /// Follows the gateway's answers to the request made at `at` until the VM freezes: what it said,

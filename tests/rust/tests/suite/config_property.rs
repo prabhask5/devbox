@@ -12,7 +12,6 @@ const SEEDS: &[&str] = &[
     "host.minimal.toml",
     "host.custom.toml",
     "host.dates.toml",
-    "host-secrets.valid.toml",
     "dotfiles.full.toml",
     "dotfiles.partial.toml",
 ];
@@ -21,7 +20,6 @@ const SEEDS: &[&str] = &[
 fn check(text: &str) -> Result<(), TestCaseError> {
     let results = [
         config::host("devbox.toml", text).map(drop),
-        config::host_secrets("secrets.toml", text).map(drop),
         config::dotfiles_manifest("devbox.toml", text).map(drop),
     ];
     for result in results {

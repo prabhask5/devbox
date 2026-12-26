@@ -13,7 +13,7 @@ import (
 // is banned for a while; and the server takes only so many connections at once.
 //
 // A key the gateway does not know is not an attack: clients offer every key of their agent, one
-// after another, and the Rex app retries by itself. What counts towards a ban is what the
+// after another, and some retry by themselves. What counts towards a ban is what the
 // user's devices never do: asking for a password or keyboard-interactive login instead of
 // offering a key, or connecting without trying to log in at all (a scan); and failing far more
 // often than any device retries. Never banned: the house's own public address (where the SSH
@@ -32,7 +32,7 @@ const (
 	sshBanWindow      = 10 * time.Minute
 	sshBanFor         = 15 * time.Minute
 	sshTrustedFor     = 24 * time.Hour // after a login from an address
-	sshSessionsMax    = 32             // logged-in connections at once: the Rex app holds one
+	sshSessionsMax    = 32             // logged-in connections at once
 	sshStatsFor       = 24 * time.Hour
 	sshAddrsKept      = 4096                // addresses remembered; past it the oldest are forgotten
 	sshYoursFor       = 30 * 24 * time.Hour // an address a let-in key came from stays "could be yours"
@@ -87,7 +87,7 @@ type attempt struct {
 	// suspicious: it asked for a password or keyboard-interactive login without offering a key,
 	// or did not try to log in at all.
 	suspicious bool
-	// reason is what the log says of it: "not a key of the server's own shell", "asked for a password".
+	// reason is what the log says of it: "not a key of the devbox", "asked for a password".
 	reason string
 }
 
@@ -200,7 +200,7 @@ func (g *sshGuard) unban(addr string, now, asked time.Time) bool {
 type SSHBan struct {
 	Address string `json:"address"`
 	Until   int64  `json:"until"` // Unix ms
-	After   string `json:"after"` // what its connections did: "5 logins that failed: not a key of the server's own shell"
+	After   string `json:"after"` // what its connections did: "5 logins that failed: not a key of the devbox"
 	House   bool   `json:"house"` // it is where the SSH host's name points: the house's own address
 	// Yours: it could be the user's (a key that is let in came from it, or it is in the house's
 	// range). A ban that is not is a stranger's: a scanner on the internet, and nothing to do.

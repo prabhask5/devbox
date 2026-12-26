@@ -126,7 +126,7 @@ func TestShellsAreToldThatTheNewSizeEndsThem(t *testing.T) {
 	h.awake()
 	h.askSize(1, "8GiB")
 	<-h.gw.Sleep("test", false)
-	want := "devbox shuts down now for its new size (4 CPUs, 8GiB of memory, 100GiB of disk): its terminals and agents end; ssh devbox or the editor starts it again\n"
+	want := "devbox shuts down now for its new size (4 CPUs, 8GiB of memory, 100GiB of disk): its terminals and agents end; ssh devbox or DevRex starts it again\n"
 	if told.String() != want {
 		t.Errorf("the shells were told\n%q, want\n%q", told.String(), want)
 	}

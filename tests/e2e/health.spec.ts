@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 import type { APIRequestContext } from "@playwright/test";
-import { CODE, WAKE_PASSWORD, reset, set } from "./stack.ts";
+import { CODE, DEV, devrex, set } from "./stack.ts";
 
 interface Health {
   status: "ok" | "problem";
@@ -17,7 +17,13 @@ const problems = (request: APIRequestContext) => async () => (await health(reque
 
 // Scenario 7: the gateway's health follows the faults injected around it.
 test("health follows Incus, a failed wake and the devbox's services", async ({ request }) => {
-  await reset(request);
+  const cookie = await devrex(request, false);
+  const press = async (what: "wake" | "sleep"): Promise<void> => {
+    const answer = await request.post(`${DEV}/api/v1/power/${what}`, {
+      headers: { Cookie: `devbox_in=${cookie}`, Origin: DEV },
+    });
+    expect(answer.status()).toBe(202);
+  };
   await expect.poll(async () => (await health(request)).body.vm).toBe("stopped");
   expect(await health(request)).toMatchObject({ code: 200, body: { status: "ok", problems: [] } });
 
@@ -32,13 +38,12 @@ test("health follows Incus, a failed wake and the devbox's services", async ({ r
 
   // A wake that fails is a problem until one succeeds.
   await set(request, { start: "fail" });
-  const login = await request.post(`${CODE}/__devbox/login`, { data: { password: WAKE_PASSWORD } });
-  expect(login.status()).toBe(202);
+  await press("wake");
   await expect
     .poll(problems(request))
     .toEqual(['last wake failed: incus: Failed to start device "eth0"']);
   await set(request, { start: "ok", startMs: "0" });
-  expect((await request.post(`${CODE}/__devbox/wake`, { data: {} })).status()).toBe(202);
+  await press("wake");
   await expect.poll(problems(request)).toEqual([]);
   // The wake has to be over before the next faults.
   await expect
@@ -58,7 +63,7 @@ test("health follows Incus, a failed wake and the devbox's services", async ({ r
   await expect.poll(problems(request)).toEqual([]);
 
   // Asleep is healthy.
-  expect((await request.post(`${CODE}/__devbox/sleep`, { data: {} })).status()).toBe(202);
+  await press("sleep");
   await expect.poll(async () => (await health(request)).body.vm).toBe("stopped");
   expect(await health(request)).toMatchObject({ code: 200, body: { status: "ok", problems: [] } });
 });

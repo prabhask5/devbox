@@ -3,9 +3,11 @@ package devrexd
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
@@ -53,6 +55,44 @@ func (m message) words() string {
 }
 
 func plainly(text string) string { return strings.TrimSpace(aside.ReplaceAllString(text, "\n")) }
+
+// comment is one of the comments of a message, as the agent reads it: where it stands, and on
+// lines of their own what the user wrote.
+func comment(b *strings.Builder, where, text string) {
+	fmt.Fprintf(b, "- %s:\n  %s\n", where, strings.ReplaceAll(text, "\n", "\n  "))
+}
+
+const onScreens = "I commented on the pictures of the screens:"
+
+var onDoc = regexp.MustCompile(`^I commented on the doc ("(?:[^"\\]|\\.)*"):$`)
+
+// commented has a message that is comments on a doc or on pictures stand in the chat as what they
+// are: the agent's own record of the session has only the text they went to it as.
+func commented(it devapi.Item) devapi.Item {
+	if it.K != "you" {
+		return it
+	}
+	lines := strings.Split(it.Text, "\n")
+	doc := "your screens"
+	if m := onDoc.FindStringSubmatch(lines[0]); m != nil {
+		doc, _ = strconv.Unquote(m[1])
+	} else if lines[0] != onScreens {
+		return it
+	}
+	var texts []string
+	for _, l := range lines[1:] {
+		switch {
+		case strings.HasPrefix(l, "- "):
+			texts = append(texts, "")
+		case len(texts) > 0:
+			texts[len(texts)-1] += "\n" + strings.TrimPrefix(l, "  ")
+		}
+	}
+	for i := range texts {
+		texts[i] = strings.TrimSpace(texts[i])
+	}
+	return devapi.Item{ID: it.ID, K: "comments", Doc: doc, Texts: texts}
+}
 
 func (d *Daemon) say2(w http.ResponseWriter, r *http.Request, f func(s *session) error) error {
 	s, err := d.session(r.PathValue("id"))
