@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -517,13 +518,17 @@ func (s *session) screenText(ctx context.Context) string {
 // wrote writes down for `devbox busy` what each session's agent says of itself: an agent's own
 // word comes before any other evidence.
 func (d *Daemon) wrote() {
+	d.writing.Lock()
+	defer d.writing.Unlock()
 	type word struct {
 		Terminal string `json:"terminal"`
 		Agent    string `json:"agent"`
 		State    string `json:"state"` // working or waiting
 		Doing    string `json:"doing,omitempty"`
 		Title    string `json:"title"`
+		Uptime   int64  `json:"uptime"` // of the VM, in seconds, when that began: its clock jumps at a wake
 	}
+	up := d.uptime()
 	words := []word{}
 	for _, s := range d.open() {
 		k := s.now()
@@ -534,11 +539,30 @@ func (d *Daemon) wrote() {
 		if k.State == devapi.Working {
 			w.State, w.Doing = "working", k.Status
 		}
+		w.Uptime = s.since(w.State, up)
 		words = append(words, w)
 	}
-	data, _ := json.Marshal(map[string]any{"sessions": words, "problems": d.docs.ill()})
+	data, _ := json.Marshal(map[string]any{"pid": os.Getpid(), "sessions": words, "problems": d.docs.ill()})
 	path := filepath.Join(d.o.State, "devrexd.json")
 	if err := os.WriteFile(path+".new", data, 0o600); err == nil {
 		_ = os.Rename(path+".new", path)
 	}
+}
+
+// uptime is the devbox's, in seconds.
+func (d *Daemon) uptime() int64 {
+	data, _ := os.ReadFile(d.proc("uptime"))
+	var up float64
+	_, _ = fmt.Sscan(string(data), &up)
+	return int64(up)
+}
+
+// since is the uptime at which the session began to do what it does.
+func (s *session) since(word string, up int64) int64 {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.word != word || s.wordAt > up {
+		s.word, s.wordAt = word, up
+	}
+	return s.wordAt
 }

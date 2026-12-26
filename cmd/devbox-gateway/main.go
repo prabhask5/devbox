@@ -86,7 +86,7 @@ func run(args []string) int {
 	log := slog.New(slog.NewTextHandler(os.Stderr, nil))
 
 	options := gateway.Options{
-		ConfigDir: *configDir, StateDir: *stateDir, IncusSocket: *incusSocket, Version: buildVersion(),
+		ConfigDir: *configDir, StateDir: *stateDir, IncusSocket: *incusSocket, Self: self(), Version: buildVersion(),
 		FS: sys.OS(), Clock: sys.SystemClock(), Timings: gateway.DefaultTimings(), Log: log,
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
@@ -112,6 +112,15 @@ func run(args []string) int {
 	}
 	log.Info("devbox-gateway stopped")
 	return 0
+}
+
+// self is this program's file: in the VM it is devrexd.
+func self() string {
+	path, err := os.Executable()
+	if err != nil {
+		return ""
+	}
+	return path
 }
 
 // buildVersion is the commit the binary was built from: the version set at build time, else

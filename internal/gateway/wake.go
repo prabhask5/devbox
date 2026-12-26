@@ -286,9 +286,14 @@ func (g *Gateway) wakeSteps(ctx context.Context, w *wakeRun, note func(string), 
 
 	if g.api != nil && g.devHost.Load() != nil {
 		_ = phase(StepDevrexd, func() error {
-			if g.waitFor(ctx, g.t.RexTimeout, g.t.Probe, func() bool { return g.devrexdAnswers(ctx) }) {
+			var err error
+			if g.waitFor(ctx, g.t.RexTimeout, g.t.Probe, func() bool {
+				err = g.bringDevrexd(ctx)
+				return err == nil && g.devrexdAnswers(ctx)
+			}) {
 				return nil
 			}
+			g.log.Warn("wake: devrexd does not answer", "error", err)
 			return errSkipped
 		})
 	}

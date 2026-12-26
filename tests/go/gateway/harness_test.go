@@ -277,6 +277,7 @@ type harness struct {
 	stopped             chan error
 	devrexd             *http.ServeMux // what devrexd in the VM answers, when DevRex has an address
 	devrexdAt           string
+	self                string // the gateway's own program
 	logs                *syncBuffer
 }
 
@@ -294,7 +295,8 @@ type setup struct {
 	vmDevbox   string // vm.devbox of gateway.toml; "" for none
 	resolve    func(context.Context, string) ([]string, error)
 	sshFrom    string // the address every SSH connection comes from, as the gateway sees it
-	dev        bool   // DevRex has an address (dev.json)
+	dev        bool
+	self       string // DevRex has an address (dev.json)
 }
 
 type option func(*setup)
@@ -445,6 +447,7 @@ func start(t testing.TB, options ...option) *harness {
 	h.vm = newFakeVM(t, h.incus)
 	h.vm.codeUp.Store(!s.codeDown)
 	h.vmDevbox = s.vmDevbox
+	h.self = s.self
 	h.sshFrom = s.sshFrom
 	h.resolve = s.resolve
 	if h.resolve == nil {
@@ -514,7 +517,7 @@ func (h *harness) run(clock sys.Clock, timings gateway.Timings) {
 	}
 	h.gw = gateway.New(gateway.Options{
 		ConfigDir: h.configDir, StateDir: h.stateDir, IncusSocket: h.incus.Socket(), Version: "test-commit",
-		HTTP: httpListener, SSH: sshListener, FS: sys.OS(), Disks: h.disks, Clock: clock, Timings: timings, Devrexd: h.devrexdAt,
+		HTTP: httpListener, SSH: sshListener, FS: sys.OS(), Disks: h.disks, Clock: clock, Timings: timings, Self: h.self, Devrexd: h.devrexdAt,
 		Log: slog.New(holdingHandler{slog.NewTextHandler(h.logs, nil), h.logs}), Resolve: h.resolve,
 	})
 	ctx, cancel := context.WithCancel(context.Background())

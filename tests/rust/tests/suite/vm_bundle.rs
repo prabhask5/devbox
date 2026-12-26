@@ -255,9 +255,17 @@ fn the_installer_puts_everything_in_its_place_and_can_be_run_again() {
     // Each Rex terminal is a session: its line in ~/.bashrc, once.
     assert_eq!(vm.read(".bashrc").matches("# devbox: session").count(), 1);
     let sudoers = std::fs::read_to_string(vm.path("root/etc/sudoers.d/devbox")).unwrap();
+    // A session of DevRex's enters its network through it: sudo gives way to the program.
+    let (defaults, may) = sudoers.split_once("\ndev ").unwrap();
+    assert!(
+        defaults.ends_with(
+            "\nDefaults!/usr/local/sbin/devbox-root !use_pty, !pam_session, !pam_setcred"
+        ),
+        "{sudoers}"
+    );
     assert_eq!(
-        sudoers,
-        "dev ALL=(root) NOPASSWD: /usr/local/sbin/devbox-set-clock, /usr/local/sbin/devbox-root\n"
+        may,
+        "ALL=(root) NOPASSWD: /usr/local/sbin/devbox-set-clock, /usr/local/sbin/devbox-root\n"
     );
     // The other one does a few fixed things, with arguments it checks.
     let root = vm.path("root/usr/local/sbin/devbox-root");
@@ -267,6 +275,10 @@ fn the_installer_puts_everything_in_its_place_and_can_be_run_again() {
         &["rex-install", "1.0; reboot"],
         &["rex-install", "--purge"],
         &["code-server-fetch", "4.1.0", "../x"],
+        &["session-net", "16384"],
+        &["session-net", "1; reboot"],
+        &["session-net-remove", "07"],
+        &["session-enter", "3"],
         &[],
     ] {
         let refused = std::process::Command::new("sh").arg(&root).args(args).output().unwrap();

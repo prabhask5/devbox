@@ -1,7 +1,6 @@
 package gateway
 
 import (
-	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -11,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"golang.org/x/crypto/ssh"
@@ -69,6 +69,7 @@ func (g *Gateway) apiLoop(ctx context.Context) {
 	// While its memory is saved, how much is there is said each second.
 	tick := time.NewTicker(time.Second)
 	defer tick.Stop()
+	var bringing atomic.Bool
 	for {
 		select {
 		case <-ctx.Done():
@@ -80,6 +81,9 @@ func (g *Gateway) apiLoop(ctx context.Context) {
 			if v := g.view.Load(); v.saving {
 				g.watchSave(ctx)
 				g.api.PowerChanged()
+			}
+			if !bringing.Swap(true) {
+				running.Go(func() { defer bringing.Store(false); g.keepDevrexd(ctx) })
 			}
 		}
 	}
@@ -423,10 +427,6 @@ func (g *Gateway) noteSlept(reason, by, mode string) {
 	g.notePower("slept", "Went to sleep", why)
 }
 
-// devrexdSocket is where devrexd listens in the VM: for its own user, who is whom the gateway
-// logs in as, and nobody else.
-const devrexdSocket = "/run/devrexd/devrexd.sock"
-
 // devrexdLink is the gateway's SSH connection for devrexd: one, for everything DevRex asks.
 type devrexdLink struct {
 	mu     sync.Mutex
@@ -442,7 +442,10 @@ func (l *devrexdLink) drop() {
 	}
 }
 
-var errAsleep = errors.New("devbox is asleep")
+var (
+	errAsleep     = errors.New("devbox is asleep")
+	errNotBrought = errors.New("devrexd is not in the devbox yet")
+)
 
 // Dial opens a connection to devrexd over SSH, which is the only way into the VM.
 func (d *devbox) Dial(ctx context.Context) (net.Conn, error) {
@@ -453,6 +456,10 @@ func (d *devbox) Dial(ctx context.Context) (net.Conn, error) {
 	sshd := g.sshd.Load()
 	if sshd == nil {
 		return nil, errNoVMSSH
+	}
+	socket := g.brought.at()
+	if socket == "" {
+		return nil, errNotBrought
 	}
 	l := &g.devrexd
 	for again := false; ; again = true {
@@ -476,10 +483,13 @@ func (d *devbox) Dial(ctx context.Context) (net.Conn, error) {
 			}()
 		}
 		l.mu.Unlock()
-		conn, err := client.DialContext(ctx, "unix", cmp.Or(g.opt.Devrexd, devrexdSocket))
+		conn, err := client.DialContext(ctx, "unix", socket)
 		var refused *ssh.OpenChannelError
 		if err == nil || errors.As(err, &refused) || again || ctx.Err() != nil {
 			if err != nil {
+				if refused != nil {
+					g.lookForDevrexd()
+				}
 				return nil, fmt.Errorf("devrexd cannot be reached: %w", err)
 			}
 			return conn, nil

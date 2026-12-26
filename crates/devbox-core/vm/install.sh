@@ -253,6 +253,9 @@ install -m 755 "$bundle/root/devbox-root" "${DEVBOX_ROOT:-}/usr/local/sbin/devbo
 sudoers=${DEVBOX_ROOT:-}/etc/sudoers.d/devbox
 rm -f "$sudoers"
 cat >"$sudoers" <<SUDO
+# A session's programs are entered through it: sudo gives way to them, with no terminal and no
+# login of its own in between.
+Defaults!/usr/local/sbin/devbox-root !use_pty, !pam_session, !pam_setcred
 $DEVBOX_USER ALL=(root) NOPASSWD: $set_clock, /usr/local/sbin/devbox-root
 SUDO
 chmod 440 "$sudoers"

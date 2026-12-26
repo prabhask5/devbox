@@ -276,6 +276,9 @@ enum Command {
         /// The number
         number: Option<String>,
     },
+    /// What DevRex's own program answers
+    #[command(flatten)]
+    DevRex(DevRexCommand),
     /// What a terminal's shell and its agents' hooks call
     #[command(hide = true)]
     Session {
@@ -337,6 +340,29 @@ enum Command {
         #[arg(long)]
         print: bool,
     },
+}
+
+#[derive(Subcommand)]
+enum DevRexCommand {
+    /// Write and change the docs of DevRex
+    Doc(Passed),
+    /// Ask a question on DevRex, and print the answer
+    Ask(Passed),
+    /// Show pictures and recordings in this session on DevRex
+    Show(Passed),
+    /// List, add and remove what DevRex starts at a set time
+    Schedule(Passed),
+    /// A connection of DevRex's, as an agent's MCP server
+    #[command(hide = true)]
+    Mcp(Passed),
+}
+
+/// What goes to devrexd's program as it was typed.
+#[derive(clap::Args)]
+struct Passed {
+    /// What DevRex is asked: its own `--help` says it in a devbox that has DevRex
+    #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+    words: Vec<String>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, ValueEnum)]
@@ -768,6 +794,7 @@ impl Command {
             | Self::Agents { .. }
             | Self::Dotfiles { .. }
             | Self::DockerProxy
+            | Self::DevRex(_)
             | Self::Awake { action: None | Some(awake::Action::Keep { .. }), .. }
             | Self::Alerts { .. } => return None,
         })
@@ -1775,6 +1802,7 @@ fn busy(
         let mut problems = devbox_core::sessions::problems(system, &home(system));
         problems
             .extend(wake::sync_problem(system, &devbox_sync::Options::from_env(system).state_dir));
+        problems.extend(busy::devrex_problems(system, &options.state_dir));
         // The VM's own disk: the gateway shows it in the host's `status`, and it is a problem
         // from 85%: build output can fill it to 100%, and something must say so before.
         if let Some((total, free)) = devbox_core::sessions::disk(system) {
@@ -2495,6 +2523,11 @@ where
     // is `Command::input` (a command left out of it gets nothing: the gateway's notice for the
     // terminals would arrive empty, and no terminal would be told).
     let mut host = Host::new();
+    if let Some(command) = devrexd(&host, &args) {
+        let error = elevate::instead(&command);
+        let _ = writeln!(stderr, "devbox: DevRex's program does not start: {error}");
+        return ExitCode::from(EXIT_FAILED);
+    }
     ON_THIS_MACHINE.store(true, std::sync::atomic::Ordering::Relaxed);
     let cli = Cli::try_parse_from(&args).ok();
     if let Some(Command::Session { command: SessionCommand::Redraw { shell } }) =
@@ -2528,6 +2561,20 @@ where
             ExitCode::from(EXIT_FAILED)
         }
     }
+}
+
+/// What devrexd's program answers, by the first word.
+const DEVREXS: [&str; 5] = ["doc", "ask", "show", "schedule", "mcp"];
+
+/// The command of DevRex's own program that answers `args` (the program name first), its help too,
+/// where that program is: the gateway puts it in the VM. Decided before the command line is read,
+/// since what follows the word is devrexd's to read.
+fn devrexd(system: &dyn System, args: &[OsString]) -> Option<devbox_core::system::Command> {
+    let words: Vec<String> =
+        args.iter().skip(1).map(|word| word.to_string_lossy().into_owned()).collect();
+    let program = home(system).join(".local/lib/devbox/devrexd/devrexd");
+    (words.first().is_some_and(|word| DEVREXS.contains(&word.as_str())) && system.exists(&program))
+        .then(|| devbox_core::system::Command::new(&program.display().to_string(), words))
 }
 
 /// The columns of the terminal on stderr, asked of the terminal itself (`$COLUMNS` is not
@@ -2594,6 +2641,9 @@ where
 /// reaches past a `System` (the watch on the terminals, [`nudge::Watch`]) is only for it.
 static ON_THIS_MACHINE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
+/// The session of DevRex's a program runs in, for every program in it.
+const DEVREX_SESSION: &str = "DEVREX_SESSION";
+
 /// `devbox session hook <agent> <event>`: an agent's session starting or ending, or the agent
 /// saying it works or waits. Quick and quiet: the agent waits for its hook.
 fn session_hook(
@@ -2604,6 +2654,11 @@ fn session_hook(
 ) -> ExitCode {
     // What the agent says of its session: its id and where it runs.
     let input = system.stdin();
+    // In a session of DevRex's, devrexd follows the agent and clears up after it.
+    let devrex = system.env(DEVREX_SESSION).is_some_and(|id| !id.is_empty());
+    if devrex && event != "start" {
+        return ExitCode::SUCCESS;
+    }
     if event == "working" || event == "waiting" {
         let state =
             if event == "working" { busy::AgentState::Working } else { busy::AgentState::Waiting };
@@ -2619,7 +2674,7 @@ fn session_hook(
     if event == "start" {
         // An agent that has said nothing yet has had no turn: it waits for its owner.
         let options = busy_options(system, manifest(system, &mut std::io::sink()).idle);
-        if busy::started(system, &options, &input).unwrap_or(false) {
+        if !devrex && busy::started(system, &options, &input).unwrap_or(false) {
             nudge::poke(system, &options.state_dir);
         }
         // What a hook prints as a session starts is read by the agent (Claude Code and Codex).
@@ -2633,6 +2688,9 @@ fn session_hook(
         {
             let _ = write!(stdout, "{told}");
         }
+    }
+    if devrex {
+        return ExitCode::SUCCESS;
     }
     clean::hook(system, agent, event == "end", &input)
 }
@@ -2701,6 +2759,10 @@ fn session(
     stderr: &mut dyn Write,
 ) -> ExitCode {
     match command {
+        // A shell in a session of DevRex's has everything from devrexd.
+        SessionCommand::Env if system.env(DEVREX_SESSION).is_some_and(|id| !id.is_empty()) => {
+            ExitCode::SUCCESS
+        }
         SessionCommand::Env => clean::env(system, stdout),
         // The terminal it is typed on is not a `System`'s: `run` answers it on a real machine.
         SessionCommand::Redraw { .. } => ExitCode::SUCCESS,
@@ -2761,6 +2823,11 @@ fn dispatch(
             nudge_command(system, (wait, after.as_deref(), answer), stdout, stderr)
         }
         Command::Session { command } => session(system, &command, stdout, stderr),
+        // On a machine with DevRex, `run` gave them on before this.
+        Command::DevRex(_) => {
+            let _ = writeln!(stderr, "devbox: DevRex does not run in this devbox yet");
+            ExitCode::from(EXIT_FAILED)
+        }
         Command::Agents { remove_broken_hooks: true } => {
             let removed = devbox_core::agents::remove_broken_hooks(system, &home(system));
             if removed.is_empty() {

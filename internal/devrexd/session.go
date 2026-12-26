@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -70,6 +71,8 @@ type session struct {
 	turn    int64  // when the agent's turn began
 	pending bool   // its change is told soon
 	files   string // a plain terminal's: what runs in it
+	word    string // what devbox was last told it does, and at which uptime that began
+	wordAt  int64
 
 	first    *message            // what is said once its agent is there
 	size     [2]int              // of its terminal
@@ -555,22 +558,28 @@ func (s *session) launch(ctx context.Context, first message, resume bool) error 
 
 // env is what every program of a session finds.
 func (s *session) env(k kept) map[string]string {
+	if s.bot == nil {
+		// A plain terminal is one of the user's own: its shell makes it a session of devbox's
+		// (`devbox session env`), with its temporary files, its cleanup and the sleep's warning.
+		env := maps.Clone(s.d.o.Env)
+		if env == nil {
+			env = map[string]string{}
+		}
+		env["DEVREXD_SOCKET"] = s.d.o.Socket
+		return env
+	}
 	dir := s.d.dir(k.ID)
 	tmp := filepath.Join(dir, "tmp")
 	env := map[string]string{
 		"DEVREX_SESSION": k.ID, "DEVREXD_SOCKET": s.d.o.Socket,
 		"DEVBOX_SESSION": k.ID, "DEVBOX_SESSION_DIR": dir,
 		"TMPDIR": tmp, "TMP": tmp, "TEMP": tmp, "PYTHONPYCACHEPREFIX": filepath.Join(dir, "pycache"),
+		"COMPOSE_PROJECT_NAME": composeName(k),
 	}
-	if s.bot != nil {
-		env["COMPOSE_PROJECT_NAME"] = composeName(k)
-		if s.d.docker != nil {
-			env["DOCKER_HOST"] = "unix://" + s.d.docker.socket(k.ID)
-		}
+	if s.d.docker != nil {
+		env["DOCKER_HOST"] = "unix://" + s.d.docker.socket(k.ID)
 	}
-	for name, v := range s.d.o.Env {
-		env[name] = v
-	}
+	maps.Copy(env, s.d.o.Env)
 	return env
 }
 

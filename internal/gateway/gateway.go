@@ -101,7 +101,10 @@ type Options struct {
 	Clock   sys.Clock
 	Timings Timings
 	Log     *slog.Logger
-	// Devrexd is where devrexd listens in the VM; "" is the address it has there.
+	// Self is the gateway's own program, which is devrexd in the VM.
+	Self string
+	// Devrexd is where devrexd listens in the VM, for tests that run their own; "" is what the VM
+	// says once the gateway put it there.
 	Devrexd string
 	// Resolve looks a host name up, for the house's own address (sshtrust.go); nil is the
 	// system's resolver.
@@ -143,6 +146,7 @@ type Gateway struct {
 	api       *api.API
 	apiReady  chan struct{} // closed when api is there
 	devrexd   devrexdLink   // the way to devrexd in the VM
+	brought   brought       // where it listens there
 	linkRead  string        // the last passkey.json that was taken
 	probes    *http.Client
 	editor    editorSession

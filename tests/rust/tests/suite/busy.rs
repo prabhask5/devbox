@@ -2358,3 +2358,105 @@ fn devbox_sleep_during_a_sleep_asks_nothing_and_follows_the_one_under_way() {
         "{out}"
     );
 }
+
+/// A terminal of a DevRex session: `devrexd session` with an agent under it, and what it started.
+fn devrex_terminal(system: &FakeSystem, n: u32, agent: u32) {
+    let terminal = format!("terminal-{n}");
+    let (wrapper, tty) = (agent - 1, (pts(n), i64::from(agent - 1)));
+    let own = (wrapper, wrapper);
+    in_rex(system, &terminal, wrapper, &["devrexd", "session"], "devrexd", 900, own, tty);
+    in_rex(system, &terminal, agent, &["claude", "--model"], "claude", wrapper, own, tty);
+}
+
+fn devrexd_says(system: &FakeSystem, pid: u32, state: &str) {
+    system.put(
+        &format!("{HOME}/.local/state/devbox/devrexd.json"),
+        format!(
+            r#"{{"pid":{pid},"problems":["docs are not backed up: no network"],"sessions":[{{"agent":"cc","state":"{state}","terminal":"3","title":"Fix it","uptime":3000}}]}}"#
+        ),
+    );
+}
+
+/// devrexd follows DevRex's agents, so its word is what keeps the devbox awake or lets it sleep; its
+/// own programs never do, and when it does not run, what the agent does decides.
+#[test]
+fn an_agent_of_devrex_is_at_work_when_devrexd_says_so() {
+    let system = vm();
+    process(&system, 700, "devrexd", 700, 0, -1);
+    devrex_terminal(&system, 3, 1100);
+    devrexd_says(&system, 700, "working");
+    let found = json(&system);
+    assert_eq!(found["busy"], true);
+    assert_eq!(names(&found), ["claude"]);
+    let agent = &found["programs"][0];
+    assert_eq!((&agent["state"], &agent["pid"]), (&Value::from("working"), &Value::from(1100)));
+    assert!(agent["why"].as_str().unwrap().starts_with("DevRex says it is working (since "));
+    assert_eq!(found["problems"][0], "docs are not backed up: no network");
+
+    devrexd_says(&system, 700, "waiting");
+    let found = json(&system);
+    assert_eq!(
+        (&found["busy"], &found["programs"][0]["quiet_secs"]),
+        (&Value::from(false), &Value::from(600))
+    );
+    // A server it left running keeps the devbox awake, as anybody's does.
+    in_rex(&system, "terminal-3", 1300, &["vite"], "vite", 1100, (1300, 1300), (0, -1));
+    let found = json(&system);
+    assert_eq!(
+        (&found["busy"], &found["programs"][0]["started"][0]),
+        (&Value::from(true), &Value::from("vite"))
+    );
+    ended(&system, 1300);
+
+    // It does not run: its last word says nothing.
+    ended(&system, 700);
+    let agent = json(&system)["programs"][0].clone();
+    assert!(!agent["why"].as_str().unwrap().contains("DevRex"), "{agent}");
+}
+
+/// A plain terminal of DevRex's is a shell at its prompt like any other.
+#[test]
+fn a_plain_terminal_of_devrex_is_idle() {
+    let system = vm();
+    process(&system, 700, "devrexd", 700, 0, -1);
+    let (own, tty) = ((1099, 1099), (pts(4), 1100));
+    in_rex(&system, "terminal-4", 1099, &["devrexd", "session"], "devrexd", 900, own, tty);
+    in_rex(&system, "terminal-4", 1100, &["-bash"], "bash", 1099, (1100, 1099), tty);
+    assert_eq!(json(&system)["busy"], false);
+}
+
+/// In a session of DevRex's, devrexd gives a shell its variables and follows the agent: devbox's own
+/// hooks say nothing there and write nothing down.
+#[test]
+fn devboxs_hooks_stay_out_of_devrexs_sessions() {
+    let system = vm();
+    system.set_env("DEVREX_SESSION", "01a26005-0000-7000-8000-000000000001");
+    for words in [&["env"][..], &["hook", "claude", "working"], &["hook", "claude", "end"]] {
+        let mut out = Vec::new();
+        let args = [&["devbox", "session"], words].concat();
+        let code = devbox_cli::run_on(&system, args, &mut out, &mut Vec::new());
+        assert_eq!((code, out.as_slice()), (ExitCode::SUCCESS, &b""[..]), "{words:?}");
+    }
+    let state = format!("{HOME}/.local/state/devbox");
+    assert!(system.read_dir(Path::new(&state)).unwrap_or_default().is_empty());
+}
+
+/// Without DevRex its commands say so, whatever they were given.
+#[test]
+fn devrexs_commands_say_that_it_is_not_here() {
+    let system = vm();
+    for words in [
+        &["doc", "new", "--plan", "A plan"][..],
+        &["ask", "Which?", "A", "--many"],
+        &["show", "a.png"],
+    ] {
+        let mut err = Vec::new();
+        let args = [&["devbox"], words].concat();
+        let code = devbox_cli::run_on(&system, args, &mut Vec::new(), &mut err);
+        assert_eq!(code, ExitCode::from(2));
+        assert_eq!(
+            String::from_utf8(err).unwrap(),
+            "devbox: DevRex does not run in this devbox yet\n"
+        );
+    }
+}

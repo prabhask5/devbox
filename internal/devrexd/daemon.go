@@ -77,6 +77,7 @@ type Daemon struct {
 	rexUp    chan struct{} // closed while Rex answers
 	mismatch int           // the revision of a Rex that speaks another
 	sessions map[string]*session
+	writing  sync.Mutex // devrexd.json
 	order    []string
 	wg       sync.WaitGroup
 

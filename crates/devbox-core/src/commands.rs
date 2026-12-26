@@ -363,7 +363,7 @@ pub const HOST_COMMANDS: &[HostCommand] = &[
 /// lists (`status`, `sleep`, `archive`, `log`) run in both places, each about where it runs.
 pub const DEVBOX_COMMANDS: &[&str] = &[
     "status", "sleep", "archive", "log", "sync", "busy", "awake", "wake", "maintain", "alerts",
-    "clean", "undo", "dotfiles", "context",
+    "clean", "undo", "doc", "ask", "show", "schedule", "dotfiles", "context",
 ];
 
 /// The host command of that name ([`HOST_COMMANDS`]).
