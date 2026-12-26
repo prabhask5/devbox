@@ -574,7 +574,7 @@ function Editing({
     saved.current = now.current;
     save(now.current);
   };
-  useEffect(() => {
+  useLayoutEffect(() => {
     const t = area.current;
     t?.focus({ preventScroll: true });
     t?.setSelectionRange(t.value.length, t.value.length);
@@ -619,7 +619,7 @@ function Write({ add, close }: { add: (text: string) => void; close: () => void 
   const [text, type] = useState("");
   const box = useRef<HTMLDivElement>(null);
   const area = useRef<HTMLTextAreaElement>(null);
-  useEffect(() => {
+  useLayoutEffect(() => {
     area.current?.focus({ preventScroll: true });
     box.current?.scrollIntoView({ block: "nearest", behavior: "smooth" });
   }, []);

@@ -1,5 +1,5 @@
 import type { ComponentChildren, JSX } from "preact";
-import { useEffect, useRef, useState } from "preact/hooks";
+import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import { inUse } from "../backend.ts";
 import { useNow, usePart, useUi } from "../context.ts";
 import type { Toast } from "../context.ts";
@@ -187,11 +187,11 @@ export function Palette({ open, close }: { open: boolean; close: () => void }): 
   const [q, type] = useState("");
   const [at, point] = useState(0);
   const input = useRef<HTMLInputElement>(null);
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (open) {
       type("");
       point(0);
-      input.current?.focus();
+      input.current?.focus({ preventScroll: true });
     }
   }, [open]);
   const icon = (i: JSX.Element): JSX.Element => <span class="av s i">{i}</span>;

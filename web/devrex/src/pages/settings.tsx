@@ -1,5 +1,5 @@
 import type { ComponentChildren, JSX } from "preact";
-import { useEffect, useRef, useState } from "preact/hooks";
+import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import { useNow, usePart, useUi } from "../context.ts";
 import { AGENT, gib, plural, span, wholeGib } from "../text.ts";
 import type { AgentKind, Settings as All, When } from "../types.ts";
@@ -736,8 +736,8 @@ function AddConnection({ close }: { close: () => void }): JSX.Element {
   const [address, type] = useState("");
   const [name, call] = useState("");
   const box = useRef<HTMLInputElement>(null);
-  useEffect(() => {
-    box.current?.focus();
+  useLayoutEffect(() => {
+    box.current?.focus({ preventScroll: true });
   }, []);
   const good = /^https:\/\/[^\s/]+/.test(address.trim());
   // "https://mcp.example.com" is called Example until it is called something else.
@@ -949,8 +949,8 @@ function PinSheet({ close, set }: { close: () => void; set: boolean }): JSX.Elem
   const { backend, toast } = useUi();
   const [pin, type] = useState("");
   const box = useRef<HTMLInputElement>(null);
-  useEffect(() => {
-    box.current?.focus();
+  useLayoutEffect(() => {
+    box.current?.focus({ preventScroll: true });
   }, []);
   return (
     <>

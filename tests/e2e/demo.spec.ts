@@ -2,10 +2,14 @@ import { expect, test } from "@playwright/test";
 import type { Page } from "@playwright/test";
 import { CATALOG } from "../../web/devrex/src/demo/catalog.ts";
 import type { Entry } from "../../web/devrex/src/demo/catalog.ts";
-import { DEV } from "./stack.ts";
+import { DEV, site } from "./stack.ts";
 
 // The demo is the app with invented work, so what holds here holds for the app: every screen,
 // state and transition plays to its end, on the website and the phone, with nothing in the console.
+
+test.beforeAll(async ({ request }) => {
+  await site(request);
+});
 
 /** Fails the test on anything the page complains about. */
 function quiet(page: Page): string[] {

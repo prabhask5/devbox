@@ -20,6 +20,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"io/fs"
 	"log/slog"
 	"math/big"
 	"net"
@@ -375,7 +376,7 @@ func run(ctx context.Context, controlAddr, codeAddr, devAddr string) error {
 	// reset puts everything back to "asleep with saved memory, all services fine" behind a
 	// gateway that remembers nothing.
 	var stopGateway func()
-	reset := func(warn time.Duration, withDevRex bool) error {
+	reset := func(warn time.Duration, withSite, withDevRex bool) error {
 		timings.Warn = warn
 		if stopGateway != nil {
 			stopGateway()
@@ -389,12 +390,17 @@ func run(ctx context.Context, controlAddr, codeAddr, devAddr string) error {
 			return err
 		}
 		web.Store(dashboard)
-		dev := gateway.DevFile{V: 1, Host: devHost}
-		if withDevRex {
-			dev.Code, dev.Party = codeHost, "example.com"
-		}
-		file, _ := json.Marshal(dev)
-		if err := os.WriteFile(filepath.Join(dir, "etc", "dev.json"), file, 0o644); err != nil {
+		devFile := filepath.Join(dir, "etc", "dev.json")
+		if withSite || withDevRex {
+			dev := gateway.DevFile{V: 1, Host: devHost}
+			if withDevRex {
+				dev.Code, dev.Party = codeHost, "example.com"
+			}
+			file, _ := json.Marshal(dev)
+			if err := os.WriteFile(devFile, file, 0o644); err != nil {
+				return err
+			}
+		} else if err := os.Remove(devFile); err != nil && !errors.Is(err, fs.ErrNotExist) {
 			return err
 		}
 		if withDevRex {
@@ -418,7 +424,7 @@ func run(ctx context.Context, controlAddr, codeAddr, devAddr string) error {
 		stopGateway, err = startGateway()
 		return err
 	}
-	if err := reset(0, false); err != nil {
+	if err := reset(0, true, false); err != nil {
 		return err
 	}
 
@@ -443,13 +449,13 @@ func run(ctx context.Context, controlAddr, codeAddr, devAddr string) error {
 	control := http.NewServeMux()
 	control.HandleFunc("GET /ready", func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, "ok") })
 	var resetting sync.Mutex
-	// POST /reset[?warn=<duration>][&devrex=1]: with the warning an idle sleep gives, that long before
-	// it; with a whole devrexd in the devbox (tests/fakes/box).
+	// POST /reset[?warn=<duration>][&site=1][&devrex=1]: with the warning an idle sleep gives, that long
+	// before it; with DevRex's address, for its demo; with a whole devrexd in the devbox (tests/fakes/box).
 	control.HandleFunc("POST /reset", func(w http.ResponseWriter, r *http.Request) {
 		resetting.Lock()
 		defer resetting.Unlock()
 		warn, _ := time.ParseDuration(r.URL.Query().Get("warn"))
-		if err := reset(warn, r.URL.Query().Get("devrex") != ""); err != nil {
+		if err := reset(warn, r.URL.Query().Get("site") != "", r.URL.Query().Get("devrex") != ""); err != nil {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return
 		}

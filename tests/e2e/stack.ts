@@ -81,6 +81,12 @@ export async function ownerStatus(request: APIRequestContext): Promise<{
   };
 }
 
+/** DevRex's address, for its demo: no devrexd, and a devbox that sleeps. */
+export async function site(request: APIRequestContext): Promise<void> {
+  const response = await request.post(`${CONTROL}/reset`, { params: { site: "1" } });
+  if (!response.ok()) throw new Error(`reset: ${await response.text()}`);
+}
+
 /** A devbox with a whole devrexd in it, awake, and the cookie of somebody who is signed in. */
 export async function devrex(request: APIRequestContext, awake = true): Promise<string> {
   const response = await request.post(`${CONTROL}/reset`, { params: { devrex: "1" } });

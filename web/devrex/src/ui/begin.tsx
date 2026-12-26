@@ -1,5 +1,5 @@
 import type { JSX } from "preact";
-import { useEffect, useRef, useState } from "preact/hooks";
+import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import { inUse } from "../backend.ts";
 import type { Begin } from "../context.ts";
 import { usePart, useUi } from "../context.ts";
@@ -75,7 +75,7 @@ function Sheet({ o, close }: { o: Begin; close: () => void }): JSX.Element {
   const [images, attach] = useState<{ src: string; id: string }[]>([]);
   const [branches, know] = useState<string[]>([]);
   const area = useRef<HTMLTextAreaElement>(null);
-  useEffect(() => {
+  useLayoutEffect(() => {
     area.current?.focus({ preventScroll: true });
     return backend.need("settings", "load");
   }, []);

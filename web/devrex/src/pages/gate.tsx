@@ -1,5 +1,5 @@
 import type { JSX } from "preact";
-import { useEffect, useMemo, useRef, useState } from "preact/hooks";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
 import { encode } from "uqr";
 import { usePart, useUi } from "../context.ts";
 import { Mech } from "../mech/Mech.tsx";
@@ -111,8 +111,8 @@ function SignIn({ at }: { at: At & { is: "out" } }): JSX.Element {
       },
     );
   };
-  useEffect(() => {
-    if (pad) input.current?.focus();
+  useLayoutEffect(() => {
+    if (pad) input.current?.focus({ preventScroll: true });
   }, [pad]);
   useEffect(() => {
     if (digits.length !== 6) return;
@@ -210,8 +210,8 @@ function First({ at }: { at: At & { is: "first" } }): JSX.Element {
   useEffect(() => {
     if (at.step !== undefined) go(at.step);
   }, [at.step]);
-  useEffect(() => {
-    if (step === 1) input.current?.focus();
+  useLayoutEffect(() => {
+    if (step === 1) input.current?.focus({ preventScroll: true });
   }, [step]);
   // The phone comes in with a link of its own.
   const [link, find] = useState(at.phone);
