@@ -659,7 +659,7 @@ func TestAKeyAskedAboutFromThisHostIsNoUnsignedRecord(t *testing.T) {
 	if unsigned := h.status().SSH.Unsigned; unsigned != nil {
 		t.Errorf("a probe was recorded: %+v", unsigned)
 	}
-	if !strings.Contains(h.logs.String(), `msg="ssh: a key that may log in was asked about"`) {
-		t.Error("the probe was not logged as one")
-	}
+	eventually(t, "the probe to be logged as one", func() bool {
+		return strings.Contains(h.logs.String(), `msg="ssh: a key that may log in was asked about"`)
+	})
 }

@@ -66,7 +66,7 @@ test("a pull request comes with what was said, and its links open here", async (
   const p = await read<PullPage>("pulls/atlas/212");
   expect(p).toMatchObject({ repo: "atlas", number: 212, run: 7682, failures: 1, files: 2 });
   expect(p.html).toBe("https://github.com/alex/atlas/pull/212");
-  expect(p.body).toContain('href="/pulls/atlas/210"');
+  expect(p.body).toContain('href="/pulls/atlas/42"');
   expect(p.body).toContain('href="https://github.com/alex/atlas/issues/198"');
   expect(p.notes.map((n) => [n.by, n.bot, n.at_])).toEqual([
     ["standards", true, undefined],

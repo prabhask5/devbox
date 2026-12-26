@@ -76,8 +76,8 @@ func (d *dashboard) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		d.wrong(w, 401, "signed_out", "Pair again.")
 		return
 	}
-	switch {
-	case path == "events":
+	switch path {
+	case "events":
 		w.Header().Set("Content-Type", "text/event-stream")
 		d.mu.Lock()
 		d.streams++
@@ -99,22 +99,22 @@ func (d *dashboard) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			}
 			w.(http.Flusher).Flush()
 		}
-	case path == "notices":
+	case "notices":
 		d.mu.Lock()
 		defer d.mu.Unlock()
 		answer(d.notices)
-	case path == "pulls":
+	case "pulls":
 		answer(`[{"repo":"dev/feed","number":7}]`)
-	case path == "pulls/dev/feed/7/merge":
+	case "pulls/dev/feed/7/merge":
 		body, _ := io.ReadAll(r.Body)
 		if !strings.Contains(string(body), "abc") {
 			d.wrong(w, 409, "moved_on", "There is a newer commit.")
 			return
 		}
 		answer(`{"repo":"dev/feed","number":7,"state":"merged"}`)
-	case path == "runs/dev/feed/9":
+	case "runs/dev/feed/9":
 		d.wrong(w, 404, "not_there", "It is not there.")
-	case path == "device":
+	case "device":
 		d.mu.Lock()
 		d.token = ""
 		d.mu.Unlock()

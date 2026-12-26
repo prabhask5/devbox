@@ -64,6 +64,10 @@ type Options struct {
 	Timings Timings
 	// Web is how the gateway reaches the internet: push services, GitHub. Nil is directly.
 	Web http.RoundTripper
+	// SSH is the gateway's SSH server; nil without one.
+	SSH SSH
+	// Health answers any monitor how the gateway and devbox stand.
+	Health http.Handler
 }
 
 // Timings are the API's intervals; tests shorten them.
@@ -94,6 +98,7 @@ var Schema = append([]string{
 	`CREATE TABLE IF NOT EXISTS keys (name TEXT PRIMARY KEY, v BLOB NOT NULL)`,
 	`CREATE TABLE IF NOT EXISTS dashboard (address TEXT NOT NULL, token TEXT NOT NULL, notice INTEGER NOT NULL)`,
 	`CREATE TABLE IF NOT EXISTS notices (at INTEGER NOT NULL, kind TEXT NOT NULL, body TEXT NOT NULL)`,
+	`CREATE TABLE IF NOT EXISTS computers (fingerprint TEXT PRIMARY KEY, name TEXT NOT NULL, mac INTEGER NOT NULL DEFAULT 0, agents INTEGER NOT NULL DEFAULT 0, about TEXT NOT NULL DEFAULT '', made INTEGER NOT NULL, out INTEGER NOT NULL DEFAULT 0)`,
 	`CREATE TABLE IF NOT EXISTS kept (path TEXT PRIMARY KEY, at INTEGER NOT NULL, body BLOB NOT NULL)`,
 }, live.Schema...)
 
@@ -112,6 +117,8 @@ type API struct {
 
 	mu         sync.Mutex
 	challenges map[string]time.Time
+	computers  map[string]Computer  // by their keys' fingerprints
+	connects   map[string]time.Time // the lines for a new computer, by their keys' hashes
 	// What is open for each device, ended when it is removed.
 	open     map[string]map[*context.CancelCauseFunc]struct{}
 	power    string // the last power event, so that nothing is said twice
@@ -137,13 +144,16 @@ func New(ctx context.Context, o Options) (*API, error) {
 	}
 	a := &API{
 		o: o, db: o.DB, hub: hub, log: o.Log, tries: httpx.NewLoginLimiter(),
-		challenges: map[string]time.Time{}, open: map[string]map[*context.CancelCauseFunc]struct{}{},
+		challenges: map[string]time.Time{}, connects: map[string]time.Time{}, open: map[string]map[*context.CancelCauseFunc]struct{}{},
 		looks: map[*websocket.Conn]string{}, web: &http.Client{Transport: o.Web, Timeout: 30 * time.Second},
 		wokeFor: map[string]time.Time{}, triedFor: map[string]time.Time{},
 	}
 	a.closing, a.endLines = context.WithCancel(context.Background())
 	a.box = newBox(a)
 	if a.dashboard, err = newDashboard(ctx, a); err != nil {
+		return nil, err
+	}
+	if err := a.readComputers(ctx); err != nil {
 		return nil, err
 	}
 	a.routes()
@@ -206,6 +216,11 @@ func (a *API) tidy(ctx context.Context) {
 	for c, until := range a.challenges {
 		if now.After(until) {
 			delete(a.challenges, c)
+		}
+	}
+	for c, until := range a.connects {
+		if now.After(until) {
+			delete(a.connects, c)
 		}
 	}
 	a.mu.Unlock()
@@ -275,6 +290,9 @@ func (a *API) routes() {
 	in("POST devices", a.addDevice)
 	in("DELETE devices/{id}", a.dropDevice)
 
+	if a.o.Health != nil {
+		open("GET health", a.o.Health.ServeHTTP)
+	}
 	open("GET power", a.getPower)
 	in("GET power/log", a.getLog)
 	in("POST power/wake", a.wake)
@@ -294,6 +312,13 @@ func (a *API) routes() {
 	in("PUT schedules/{id}", a.putSchedule)
 	in("DELETE schedules/{id}", a.dropSchedule)
 	in("POST schedules/{id}/run", a.runSchedule)
+
+	in("GET computers", a.getComputers)
+	in("POST computers", a.addComputer)
+	in("PATCH computers", a.changeMac)
+	in("DELETE computers/{id...}", a.dropComputer)
+	open("GET connect/{key}", a.connect)
+	open("POST connect/{key}", a.letIn)
 
 	d := a.dashboard
 	in("GET dashboard", d.get)
@@ -364,8 +389,9 @@ func (a *API) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	// A browser names the page a change comes from; a program that has a token has none.
-	if r.Method != http.MethodGet && r.Method != http.MethodHead && origin == "" && bearer(r) == "" {
+	// A browser names the page a change comes from; a program that has a token has none, and neither
+	// has a new computer, whose line has a key of its own.
+	if r.Method != http.MethodGet && r.Method != http.MethodHead && origin == "" && bearer(r) == "" && !strings.HasPrefix(r.URL.Path, devapi.Version+"/connect/") {
 		devapi.Refuse(w, http.StatusForbidden, devapi.CodeRefused, "The request does not say which page it comes from.")
 		return
 	}

@@ -212,7 +212,7 @@
      {
       "name": "The files every repository has",
       "ok": false,
-      "says": ".githooks/pre-push: pull request #210 brings it",
+      "says": ".githooks/pre-push: pull request #42 brings it",
       "pulls": [
        210
       ]
@@ -757,7 +757,7 @@
    ],
    "how": "blocked"
   },
-  "body": "<p dir=\"auto\">Rows are cleaned on every core, so an import of a whole country takes a quarter of the time. Follows <a class=\"issue-link js-issue-link\" href=\"https://ci.example.com/pulls/alex/atlas/210\">#210</a>, for <a class=\"issue-link js-issue-link\" href=\"https://github.com/alex/atlas/issues/198\">#198</a>.</p>\n<h3 dir=\"auto\">What changed</h3>\n<ul dir=\"auto\">\n<li><code class=\"notranslate\">Import::read</code> hands rows to <a href=\"https://github.com/rayon-rs/rayon\">rayon</a></li>\n<li>doubled rows are dropped by their id</li>\n</ul>\n<p dir=\"auto\"><img src=\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='520' height='120'%3E%3Crect width='520' height='120' rx='8' fill='%23dfe8e4'/%3E%3Crect x='20' y='28' width='440' height='22' rx='4' fill='%238a9893'/%3E%3Crect x='20' y='68' width='116' height='22' rx='4' fill='%231c7d4d'/%3E%3C/svg%3E\" alt=\"Seconds an import takes, before and after\" style=\"max-width: 100%;\"></p>\n<ul class=\"contains-task-list\">\n<li class=\"task-list-item\"><input type=\"checkbox\" class=\"task-list-item-checkbox\" disabled=\"\" checked=\"\"> measured on a whole country</li>\n<li class=\"task-list-item\"><input type=\"checkbox\" class=\"task-list-item-checkbox\" disabled=\"\"> the export reads the new order</li>\n</ul>",
+  "body": "<p dir=\"auto\">Rows are cleaned on every core, so an import of a whole country takes a quarter of the time. Follows <a class=\"issue-link js-issue-link\" href=\"https://ci.example.com/pulls/alex/atlas/42\">#42</a>, for <a class=\"issue-link js-issue-link\" href=\"https://github.com/alex/atlas/issues/198\">#198</a>.</p>\n<h3 dir=\"auto\">What changed</h3>\n<ul dir=\"auto\">\n<li><code class=\"notranslate\">Import::read</code> hands rows to <a href=\"https://github.com/rayon-rs/rayon\">rayon</a></li>\n<li>doubled rows are dropped by their id</li>\n</ul>\n<p dir=\"auto\"><img src=\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='520' height='120'%3E%3Crect width='520' height='120' rx='8' fill='%23dfe8e4'/%3E%3Crect x='20' y='28' width='440' height='22' rx='4' fill='%238a9893'/%3E%3Crect x='20' y='68' width='116' height='22' rx='4' fill='%231c7d4d'/%3E%3C/svg%3E\" alt=\"Seconds an import takes, before and after\" style=\"max-width: 100%;\"></p>\n<ul class=\"contains-task-list\">\n<li class=\"task-list-item\"><input type=\"checkbox\" class=\"task-list-item-checkbox\" disabled=\"\" checked=\"\"> measured on a whole country</li>\n<li class=\"task-list-item\"><input type=\"checkbox\" class=\"task-list-item-checkbox\" disabled=\"\"> the export reads the new order</li>\n</ul>",
   "talk": [
    {
     "author": "github-actions[bot]",
@@ -1225,7 +1225,7 @@
     "repo": "alex/atlas",
     "id": 7675,
     "attempt": 1,
-    "title": "Tiles are read once (#210)",
+    "title": "Tiles are read once (#42)",
     "branch": "main",
     "commit": "98ae24ff02505dcf688eb05cfec64c2edf82179c",
     "event": "push",

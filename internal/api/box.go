@@ -15,6 +15,7 @@ import (
 	"github.com/coder/websocket"
 
 	"github.com/prabhask5/devbox/internal/devapi"
+	"github.com/prabhask5/devbox/internal/httpx"
 )
 
 // boxParts are the parts of the API devrexd answers.
@@ -62,6 +63,8 @@ func newBox(a *API) *box {
 			p.Out.Header.Del("Cookie")
 			p.Out.Header.Del("Authorization")
 			p.Out.Header.Del("Origin")
+			// Where a page that leads elsewhere, a sign-in, comes back to.
+			p.Out.Header.Set("X-Devbox-Origin", "https://"+httpx.RequestHost(p.In))
 		},
 		FlushInterval: -1,
 		ErrorHandler: func(w http.ResponseWriter, r *http.Request, err error) {
