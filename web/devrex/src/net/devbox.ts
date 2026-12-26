@@ -814,8 +814,10 @@ export class Devbox implements Backend {
       case "pin":
         await http.call("PUT", "auth/pin", { pin: id });
         return {};
-      case "agent":
-        return open(await http.call("POST", `agents/${name}/${value === "manage" ? "out" : "in"}`));
+      case "agent": {
+        const { session } = (await http.call("POST", `agents/${name}/in`)) as { session: string };
+        return { id: `/sessions/${session}` };
+      }
       case "connection":
         if (name === "remove") await http.call("DELETE", `connections/${id}`);
         else if (name === "signin") return open(await http.call("POST", `connections/${id}/in`));

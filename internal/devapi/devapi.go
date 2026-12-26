@@ -128,8 +128,6 @@ type Gate struct {
 	Passkey bool   `json:"passkey,omitempty"`
 	PIN     bool   `json:"pin,omitempty"`
 	Locked  int64  `json:"locked,omitempty"` // the PIN is locked until then
-	Phone   string `json:"phone,omitempty"`  // first: the link that brings another device in
-	Step    int    `json:"step,omitempty"`
 }
 
 // Me is who asks.

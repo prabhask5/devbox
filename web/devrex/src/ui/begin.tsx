@@ -90,6 +90,7 @@ function Sheet({ o, close }: { o: Begin; close: () => void }): JSX.Element {
   const mine = settings?.agents.find((a) => a.kind === kind);
   const models = mine?.models ?? [];
   const start = settings?.start;
+  const out = kind !== "tm" && to === "new" && mine?.signedIn === false;
   const at = model ?? {
     model: models.some((m) => m.name === start?.model)
       ? (start?.model ?? "")
@@ -112,6 +113,18 @@ function Sheet({ o, close }: { o: Begin; close: () => void }): JSX.Element {
   const words = [text.trim(), ...(from?.bad === undefined ? [] : [from.note])]
     .filter(Boolean)
     .join("\n\n");
+  const signIn = (): void => {
+    backend.act({ do: "set", key: `agent.${kind}`, value: "signin" }).then(
+      ({ id }) => {
+        if (id === undefined) return;
+        close();
+        go(id, "swap");
+      },
+      (e: unknown) => {
+        toast(e instanceof Error ? e.message : "devbox did not answer");
+      },
+    );
+  };
   const send = (): void => {
     const go1 = (path: string): void => {
       close();
@@ -395,19 +408,32 @@ function Sheet({ o, close }: { o: Begin; close: () => void }): JSX.Element {
         )}
       </div>
       <div class="shf">
-        <span class="fit">{to === "open" ? "It reads this at its next step" : fit}</span>
+        <span class="fit">
+          {to === "open"
+            ? "It reads this at its next step"
+            : out
+              ? `${AGENT[kind]} isn't signed in yet`
+              : fit}
+        </span>
         <button
           type="button"
           class="btn p"
           data-start
           disabled={
             (to === "open" && chosen === undefined) ||
-            (from !== undefined && kind !== "tm" && words === "") ||
-            (kind !== "tm" && to === "new" && mine?.signedIn === false)
+            (!out && from !== undefined && kind !== "tm" && words === "")
           }
-          onClick={send}
+          onClick={out ? signIn : send}
         >
-          {asleep ? "Power up" : to === "open" ? "Send" : full ? "Start anyway" : "Start"}
+          {out
+            ? "Sign in"
+            : asleep
+              ? "Power up"
+              : to === "open"
+                ? "Send"
+                : full
+                  ? "Start anyway"
+                  : "Start"}
         </button>
       </div>
     </>

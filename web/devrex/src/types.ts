@@ -550,5 +550,6 @@ export type Gate =
       /** The PIN is locked until then. */
       locked?: number;
     }
-  | { is: "first"; phone: string; step?: number; typed?: string }
+  /** The first time: `phone` is the link for the phone, when it is known already; there may be a PIN. */
+  | { is: "first"; phone?: string; pin?: boolean; step?: number; typed?: string }
   | { is: "removed" };

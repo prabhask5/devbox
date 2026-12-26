@@ -21,8 +21,6 @@ function ended(e: unknown): Refused {
   const name = e instanceof Error ? e.name : "";
   if (name === "NotAllowedError" || name === "AbortError")
     return new Refused("refused", "No passkey was used. Try again when you like.");
-  if (name === "InvalidStateError")
-    return new Refused("refused", "This device has a passkey for devbox already.");
   return new Refused("refused", "This browser could not use a passkey here.");
 }
 
@@ -54,7 +52,10 @@ export async function usePasskey(http: Http): Promise<void> {
   });
 }
 
-/** Makes a passkey for this devbox, kept wherever the system keeps the user's. */
+/**
+ * Makes a passkey for this devbox, kept wherever the system keeps the user's. A device that has it
+ * already, from another of the user's, signs in with it.
+ */
 export async function makePasskey(http: Http): Promise<void> {
   const { value: q } = await http.get<Question>("auth/passkey");
   let c: Credential | null;
@@ -77,6 +78,10 @@ export async function makePasskey(http: Http): Promise<void> {
       },
     });
   } catch (e) {
+    if (e instanceof Error && e.name === "InvalidStateError") {
+      await usePasskey(http);
+      return;
+    }
     throw ended(e);
   }
   if (!(c instanceof PublicKeyCredential)) throw ended(undefined);

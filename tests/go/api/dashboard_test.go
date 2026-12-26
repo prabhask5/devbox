@@ -190,12 +190,14 @@ func TestPullRequestsAndRunsAreTheDashboards(t *testing.T) {
 	c := b.live("")
 	heard := func(kind, id string) {
 		t.Helper()
-		for {
+		for end := time.Now().Add(5 * time.Second); time.Now().Before(end); {
 			if e := next(t, c); e.Kind == kind && strings.Contains(string(e.V), id) {
 				return
 			}
 		}
+		t.Fatalf("nothing was heard of %s %s", kind, id)
 	}
+	heard("ready", "") // from here on nothing is missed
 	d.names <- "live:dev/feed/9"
 	heard("live", "dev/feed/9")
 	d.names <- "a-new-word:dev/feed"

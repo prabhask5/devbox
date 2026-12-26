@@ -203,14 +203,14 @@ func (a *API) pinState(ctx context.Context) (hash string, locked int64, err erro
 
 // gate is what stands before the app for somebody who is not in.
 func (a *API) gate(r *http.Request) (*devapi.Gate, error) {
-	if a.linkIn(r) != "" {
-		return &devapi.Gate{Is: "first"}, nil
-	}
-	any, err := a.hasPasskey(r.Context())
+	pin, locked, err := a.pinState(r.Context())
 	if err != nil {
 		return nil, err
 	}
-	pin, locked, err := a.pinState(r.Context())
+	if a.linkIn(r) != "" {
+		return &devapi.Gate{Is: "first", PIN: pin != ""}, nil
+	}
+	any, err := a.hasPasskey(r.Context())
 	if err != nil {
 		return nil, err
 	}

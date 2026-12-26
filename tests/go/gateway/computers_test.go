@@ -63,7 +63,7 @@ exec ` + curl + ` -H "Host: ` + devHost + `" "$@"`,
 }
 
 func (c *computer) run(line string, env ...string) (string, error) {
-	cmd := exec.Command("sh", "-c", line)
+	cmd := exec.Command("bash", "-c", line)
 	cmd.Env = slices.Concat(c.env, env)
 	out, err := cmd.CombinedOutput()
 	return string(out), err
@@ -98,7 +98,7 @@ func withDevRex(t *testing.T, h *harness) (in requestOption, computers func() se
 		var made struct{ Line string }
 		eventually(t, "SSH to have its name", func() bool { return h.do("POST", devHost, "/api/v1/computers", "", in).code == 200 })
 		h.do("POST", devHost, "/api/v1/computers", "", in).json(t, &made)
-		if !regexp.MustCompile(`^sh -c "\$\(curl -fsSL https://dev\.example\.com/api/v1/connect/[\w-]{40,}\)"$`).MatchString(made.Line) {
+		if !regexp.MustCompile(`^bash <\(curl -fsS https://dev\.example\.com/api/v1/connect/[\w-]{40,}\)$`).MatchString(made.Line) {
 			t.Fatalf("the line to paste: %q", made.Line)
 		}
 		return made.Line

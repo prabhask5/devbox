@@ -167,7 +167,7 @@ func (a *API) addComputer(w http.ResponseWriter, r *http.Request, _ *visitor) {
 	a.connects[digest(key)] = a.now().Add(connectFor)
 	a.mu.Unlock()
 	devapi.Write(w, http.StatusOK, map[string]string{
-		"line": `sh -c "$(curl -fsSL https://` + httpx.RequestHost(r) + devapi.Version + "/connect/" + key + `)"`,
+		"line": "bash <(curl -fsS https://" + httpx.RequestHost(r) + devapi.Version + "/connect/" + key + ")",
 	})
 }
 

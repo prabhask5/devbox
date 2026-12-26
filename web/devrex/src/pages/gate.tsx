@@ -213,6 +213,19 @@ function First({ at }: { at: At & { is: "first" } }): JSX.Element {
   useEffect(() => {
     if (step === 1) input.current?.focus();
   }, [step]);
+  // The phone comes in with a link of its own.
+  const [link, find] = useState(at.phone);
+  useEffect(() => {
+    if (step === 2 && !phone && link === undefined)
+      backend.act({ do: "set", key: "device.add", value: true }).then(
+        ({ id }) => {
+          find(id);
+        },
+        (e: unknown) => {
+          toast(e instanceof Error ? e.message : "devbox did not answer");
+        },
+      );
+  }, [step]);
   const done = useRise((step + 1) / 3, step / 3);
   const end = (): void => {
     void backend.act({ do: "in" });
@@ -242,7 +255,7 @@ function First({ at }: { at: At & { is: "first" } }): JSX.Element {
                 show("ok");
                 after(700, () => {
                   show("");
-                  go(1);
+                  go(at.pin === true ? 2 : 1);
                 });
               }, no);
             }}
@@ -326,7 +339,7 @@ function First({ at }: { at: At & { is: "first" } }): JSX.Element {
       title="Pair your iPhone"
       about="Point its camera at this code."
     >
-      <Qr text={at.phone} />
+      <Qr text={link} />
       <div class="pk fades8">
         <button type="button" class="btn" onClick={end}>
           Later
@@ -350,8 +363,9 @@ function useRise(to: number, from: number): number {
 }
 
 /** A link as a code for a camera. */
-function Qr({ text }: { text: string }): JSX.Element {
-  const code = useMemo(() => encode(text, { ecc: "M", border: 0 }), [text]);
+function Qr({ text }: { text: string | undefined }): JSX.Element {
+  // Until there is a link, its room is there.
+  const code = useMemo(() => encode(text ?? "devbox", { ecc: "M", border: 0 }), [text]);
   const d = useMemo(
     () =>
       code.data
@@ -369,7 +383,7 @@ function Qr({ text }: { text: string }): JSX.Element {
         aria-label="A code for your iPhone's camera"
         shape-rendering="crispEdges"
       >
-        <path d={d} fill="#14182e" />
+        {text === undefined ? null : <path d={d} fill="#14182e" />}
       </svg>
     </div>
   );

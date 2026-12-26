@@ -209,10 +209,12 @@ function Part({ id, all }: { id: Id; all: All }): JSX.Element {
   const open = (key: string, value: unknown): void => {
     backend.act({ do: "set", key, value }).then(
       ({ id: to }) => {
-        if (to !== undefined) window.open(to, "_blank", "noopener");
+        // An agent signs in in a terminal of its own; a connection on its own page, which comes back.
+        if (to?.startsWith("/") === true) go(to, "push");
+        else if (to !== undefined) location.assign(to);
       },
-      () => {
-        toast("devbox did not answer");
+      (e: unknown) => {
+        toast(e instanceof Error ? e.message : "devbox did not answer");
       },
     );
   };
@@ -785,7 +787,7 @@ function AddConnection({ close }: { close: () => void }): JSX.Element {
               ({ id }) => {
                 close();
                 if (id === undefined) toast(`${value.name} was added`, { tick: true });
-                else window.open(id, "_blank", "noopener");
+                else location.assign(id);
               },
               (e: unknown) => {
                 toast(e instanceof Error ? e.message : "It was not added");

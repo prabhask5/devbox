@@ -41,6 +41,8 @@ import (
 	"github.com/prabhask5/devbox/internal/gateway"
 	"github.com/prabhask5/devbox/internal/httpx"
 	"github.com/prabhask5/devbox/internal/sys"
+	"github.com/prabhask5/devbox/tests/fakes/box"
+	"github.com/prabhask5/devbox/tests/fakes/ci"
 	incusfake "github.com/prabhask5/devbox/tests/fakes/incus"
 	"github.com/prabhask5/devbox/tests/fakes/sshd"
 	"github.com/prabhask5/devbox/tests/fakes/vmcmd"
@@ -55,6 +57,9 @@ const (
 )
 
 func main() {
+	if code, done := box.Program(os.Args[1:]); done {
+		os.Exit(code)
+	}
 	// Below 32768: above it Linux picks the ports of outgoing connections, and one that holds one of
 	// these, Playwright's own question whether the harness is ready included, would keep it from starting.
 	control := flag.String("control", "127.0.0.1:27100", "address of the control API (plain HTTP)")
@@ -271,9 +276,6 @@ func run(ctx context.Context, controlAddr, codeAddr, devAddr string) error {
 	if err := os.WriteFile(filepath.Join(dir, "etc", "secrets.toml"), []byte(secrets), 0o600); err != nil {
 		return err
 	}
-	if err := os.WriteFile(filepath.Join(dir, "etc", "dev.json"), []byte(`{"v":1,"host":"`+devHost+`"}`), 0o644); err != nil {
-		return err
-	}
 
 	// Production behaviour at a pace tests can wait for.
 	timings := gateway.DefaultTimings()
@@ -289,9 +291,30 @@ func run(ctx context.Context, controlAddr, codeAddr, devAddr string) error {
 	// a test asks for one with its reset (`POST /reset?warn=10s`).
 	timings.Warn = 0
 
+	// What is on the internet: the user's standards dashboard, and nothing else.
+	answers, err := os.ReadFile(filepath.Join("tests", "fixtures", "dashboard", "answers.json"))
+	if err != nil {
+		return err
+	}
+	var web atomic.Pointer[ci.Dashboard]
+	webListener, err := listen("127.0.0.1:0")
+	if err != nil {
+		return err
+	}
+	go http.Serve(webListener, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { web.Load().ServeHTTP(w, r) })) // ends with the process
+	internet := func(r *http.Request) (*http.Response, error) {
+		if r.URL.Host != "ci.example.com" {
+			return nil, fmt.Errorf("%s is not on this internet", r.URL.Host)
+		}
+		there := r.Clone(r.Context())
+		there.URL.Scheme, there.URL.Host = "http", webListener.Addr().String()
+		return http.DefaultTransport.RoundTrip(there)
+	}
+
 	// startGateway runs a fresh gateway with empty state and returns how to stop it.
 	var gatewayAddr, sshAddr atomic.Pointer[string]
 	generation := 0
+	var inside *box.Box // the devrexd of the devbox, for the tests that ask for one
 	startGateway := func() (stop func(), err error) {
 		generation++
 		httpListener, err := listen("127.0.0.1:0")
@@ -307,7 +330,12 @@ func run(ctx context.Context, controlAddr, codeAddr, devAddr string) error {
 		if err := vmSSH.AuthorizeGateway(filepath.Join(state, "ssh")); err != nil {
 			return nil, err
 		}
+		devrexd := ""
+		if inside != nil {
+			devrexd = inside.Socket
+		}
 		gw := gateway.New(gateway.Options{
+			Devrexd: devrexd, Web: roundTrip(internet),
 			ConfigDir: filepath.Join(dir, "etc"), StateDir: state,
 			IncusSocket: incus.Socket(), Version: "e2e", HTTP: httpListener, SSH: sshProxy,
 			FS: sys.OS(), Clock: sys.SystemClock(), Timings: timings, Log: slog.New(slog.NewTextHandler(os.Stderr, nil)),
@@ -345,10 +373,32 @@ func run(ctx context.Context, controlAddr, codeAddr, devAddr string) error {
 	// reset puts everything back to "asleep with saved memory, all services fine" behind a
 	// gateway that remembers nothing.
 	var stopGateway func()
-	reset := func(warn time.Duration) error {
+	reset := func(warn time.Duration, withDevRex bool) error {
 		timings.Warn = warn
 		if stopGateway != nil {
 			stopGateway()
+		}
+		if inside != nil {
+			inside.Close()
+			inside = nil
+		}
+		dashboard, err := ci.New(answers)
+		if err != nil {
+			return err
+		}
+		web.Store(dashboard)
+		dev := gateway.DevFile{V: 1, Host: devHost}
+		if withDevRex {
+			dev.Code, dev.Party = codeHost, "example.com"
+		}
+		file, _ := json.Marshal(dev)
+		if err := os.WriteFile(filepath.Join(dir, "etc", "dev.json"), file, 0o644); err != nil {
+			return err
+		}
+		if withDevRex {
+			if inside, err = box.Open(slog.New(slog.NewTextHandler(os.Stderr, nil)), "atlas", "harbor"); err != nil {
+				return err
+			}
 		}
 		if err := writeConfig("15m"); err != nil {
 			return err
@@ -363,11 +413,10 @@ func run(ctx context.Context, controlAddr, codeAddr, devAddr string) error {
 		machine.mu.Lock()
 		machine.codeUp = true
 		machine.mu.Unlock()
-		var err error
 		stopGateway, err = startGateway()
 		return err
 	}
-	if err := reset(0); err != nil {
+	if err := reset(0, false); err != nil {
 		return err
 	}
 
@@ -392,12 +441,13 @@ func run(ctx context.Context, controlAddr, codeAddr, devAddr string) error {
 	control := http.NewServeMux()
 	control.HandleFunc("GET /ready", func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, "ok") })
 	var resetting sync.Mutex
-	// POST /reset[?warn=<duration>]: with the warning an idle sleep gives, that long before it.
+	// POST /reset[?warn=<duration>][&devrex=1]: with the warning an idle sleep gives, that long before
+	// it; with a whole devrexd in the devbox (tests/fakes/box).
 	control.HandleFunc("POST /reset", func(w http.ResponseWriter, r *http.Request) {
 		resetting.Lock()
 		defer resetting.Unlock()
 		warn, _ := time.ParseDuration(r.URL.Query().Get("warn"))
-		if err := reset(warn); err != nil {
+		if err := reset(warn, r.URL.Query().Get("devrex") != ""); err != nil {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return
 		}
@@ -433,6 +483,19 @@ func run(ctx context.Context, controlAddr, codeAddr, devAddr string) error {
 			incus.SetDelays(time.Duration(ms)*time.Millisecond, 0)
 		}
 		_, _ = io.WriteString(w, "ok")
+	})
+	// POST /link: what `devbox passkey` writes for the gateway. It answers with the link's path.
+	control.HandleFunc("POST /link", func(w http.ResponseWriter, _ *http.Request) {
+		link := make([]byte, 24)
+		_, _ = rand.Read(link)
+		text := hex.EncodeToString(link)
+		sum := sha256.Sum256([]byte(text))
+		file, _ := json.Marshal(gateway.PasskeyLink{V: 1, Hash: hex.EncodeToString(sum[:]), Until: time.Now().Add(10 * time.Minute).UnixMilli()})
+		if err := os.WriteFile(filepath.Join(dir, "etc", "passkey.json"), file, 0o644); err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+		_, _ = io.WriteString(w, "/link/"+text)
 	})
 	// POST /pair?token=<t>&name=<n>: what `devbox pair` writes for the gateway, a link
 	// that works for ten minutes. GET /pair-received: what the gateway kept of the key it got.
@@ -521,8 +584,15 @@ func run(ctx context.Context, controlAddr, codeAddr, devAddr string) error {
 	_ = controlServer.Close()
 	resetting.Lock()
 	stopGateway()
+	if inside != nil {
+		inside.Close()
+	}
 	return nil
 }
+
+type roundTrip func(*http.Request) (*http.Response, error)
+
+func (f roundTrip) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
 
 // pressEnter runs a command in a terminal, and presses Enter once the gateway says the devbox is
 // asleep, as its owner does to wake it.
