@@ -712,6 +712,8 @@ func TestConnectionsThatHaveNotLoggedInAreBounded(t *testing.T) {
 	h := start(t, withTimings(func(t *gateway.Timings) { t.SSHPending = 2 }))
 	signer := h.pair()
 	_ = h.mustSSH(signer).Close()
+	// The client knows a moment before the gateway counts it as logged in.
+	eventually(t, "the login", func() bool { return strings.Contains(h.logs.String(), `msg="ssh: logged in"`) })
 	// Two connections that say nothing hold the two places there are.
 	var idle []net.Conn
 	for range 2 {
