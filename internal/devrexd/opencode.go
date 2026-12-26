@@ -739,7 +739,7 @@ func (c *openCode) said(ctx context.Context, data []byte) {
 		case "retry":
 			// It waits by itself, and says until when.
 			if p.Status.Next-c.s.d.now() > 60_000 {
-				c.s.pauses(ctx, p.Status.Next, p.Status.Message)
+				c.s.pauses(ctx, p.Status.Next)
 			}
 		}
 	case "session.idle":

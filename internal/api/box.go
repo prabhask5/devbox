@@ -39,7 +39,8 @@ type box struct {
 
 	mu    sync.Mutex
 	awake bool
-	up    chan struct{} // closed while the line of its events is connected
+	rex   *devapi.Mismatch // Rex speaks another version than devrexd knows
+	up    chan struct{}    // closed while the line of its events is connected
 }
 
 func newBox(a *API) *box {
@@ -247,6 +248,7 @@ func (b *box) listen(ctx context.Context) bool {
 	close(up)
 	// What changed while nobody listened is read again by every page.
 	b.a.Say("box", map[string]bool{"up": true})
+	b.hears(ctx)
 	defer func() {
 		b.mu.Lock()
 		b.up = make(chan struct{})
@@ -267,6 +269,8 @@ func (b *box) listen(ctx context.Context) bool {
 		}
 		switch e.Kind {
 		case "beat":
+		case "rex":
+			go b.hears(ctx)
 		case "typed":
 			var said struct {
 				Text string `json:"text"`
@@ -289,4 +293,29 @@ func (b *box) listen(ctx context.Context) bool {
 			b.a.Say(e.Kind, e.V)
 		}
 	}
+}
+
+// hears asks devrexd whether it understands Rex.
+func (b *box) hears(ctx context.Context) {
+	var is struct {
+		Mismatch *devapi.Mismatch `json:"mismatch"`
+	}
+	if b.ask(ctx, http.MethodGet, "/ready", nil, nil, &is) != nil {
+		return
+	}
+	b.mu.Lock()
+	b.rex = is.Mismatch
+	b.mu.Unlock()
+	b.a.PowerChanged()
+}
+
+// powerNow is how devbox stands, with what devrexd says of Rex.
+func (a *API) powerNow() devapi.Power {
+	p := a.o.Devbox.Power()
+	if p.State == "awake" {
+		a.box.mu.Lock()
+		p.Mismatch = a.box.rex
+		a.box.mu.Unlock()
+	}
+	return p
 }

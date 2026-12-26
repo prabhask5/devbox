@@ -580,7 +580,7 @@ func (d *Daemon) wrote() {
 		w.Uptime = s.since(w.State, up)
 		words = append(words, w)
 	}
-	data, _ := json.Marshal(map[string]any{"pid": os.Getpid(), "sessions": words, "problems": d.docs.ill()})
+	data, _ := json.Marshal(map[string]any{"pid": os.Getpid(), "sessions": words, "problems": d.problems()})
 	path := filepath.Join(d.o.State, "devrexd.json")
 	if err := os.WriteFile(path+".new", data, 0o600); err == nil {
 		_ = os.Rename(path+".new", path)
@@ -603,4 +603,15 @@ func (s *session) since(word string, up int64) int64 {
 		s.word, s.wordAt = word, up
 	}
 	return s.wordAt
+}
+
+// problems are what health says of devrexd's own, word for word.
+func (d *Daemon) problems() []string {
+	all := d.docs.ill()
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.mismatch != 0 {
+		all = append(all, fmt.Sprintf("Rex speaks another version: %d", d.mismatch))
+	}
+	return all
 }

@@ -10,7 +10,7 @@ import (
 // getPower says whether devbox is there. Somebody who is not in gets what the powered-down
 // screen shows, and nothing of what runs or is called in it.
 func (a *API) getPower(w http.ResponseWriter, r *http.Request) {
-	p := a.o.Devbox.Power()
+	p := a.powerNow()
 	if a.visitor(r) == nil {
 		p = forAnyone(p)
 	}
@@ -40,7 +40,7 @@ func (a *API) getLog(w http.ResponseWriter, _ *http.Request, _ *visitor) {
 
 // PowerChanged says how devbox stands, when that is not what was said last.
 func (a *API) PowerChanged() {
-	p := a.o.Devbox.Power()
+	p := a.powerNow()
 	data, err := json.Marshal(p)
 	if err != nil {
 		return

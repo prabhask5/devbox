@@ -23,7 +23,7 @@ func itoa(n int) string { return strconv.Itoa(n) }
 func (s *session) fails(ctx context.Context, kind, text string) {
 	s.chat.halt()
 	if kind == "rate_limit" {
-		s.pauses(ctx, resetTime(text, s.d.o.Now()), text)
+		s.pauses(ctx, resetTime(text, s.d.o.Now()))
 		return
 	}
 	text = strings.TrimSpace(cmp.Or(text, "The model did not answer"))
@@ -39,7 +39,7 @@ func (s *session) fails(ctx context.Context, kind, text string) {
 const noReset = 30 * time.Minute
 
 // pauses waits a plan's limit out, and lets the agent go on after it.
-func (s *session) pauses(ctx context.Context, until int64, text string) {
+func (s *session) pauses(ctx context.Context, until int64) {
 	now := s.d.now()
 	said := "Goes on at " + clock(until)
 	if until <= now {

@@ -279,9 +279,14 @@ func (d *Daemon) keepRex(ctx context.Context) {
 		case err == nil:
 			pause = d.o.Quick
 			d.mu.Lock()
+			was := d.mismatch
 			d.rex, d.mismatch = c, 0
 			close(d.rexUp)
 			d.mu.Unlock()
+			if was != 0 {
+				d.say("rex", nil)
+				d.wrote()
+			}
 			d.attachAll(ctx)
 			select {
 			case <-c.Done():
@@ -293,8 +298,13 @@ func (d *Daemon) keepRex(ctx context.Context) {
 			d.mu.Unlock()
 		case errors.Is(err, rex.ErrMismatch):
 			d.mu.Lock()
+			was := d.mismatch
 			d.mismatch = rex.Tested + 1
 			d.mu.Unlock()
+			if was == 0 {
+				d.say("rex", nil)
+				d.wrote()
+			}
 			d.log.Error("Rex speaks another version of its interface", "error", err)
 			pause = 30 * time.Second
 		}

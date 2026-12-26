@@ -138,7 +138,7 @@ func (s subscription) seal(text []byte) ([]byte, error) {
 	}
 	out := append([]byte{}, salt...)
 	out = binary.BigEndian.AppendUint32(out, 4096)
-	out = append(out, byte(len(ours.PublicKey().Bytes())))
+	out = append(out, 65) // the length of the key after it, which is a point as it is written out
 	out = append(out, ours.PublicKey().Bytes()...)
 	return gcm.Seal(out, nonce, append(slices.Clone(text), 2), nil), nil
 }

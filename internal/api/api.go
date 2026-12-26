@@ -92,6 +92,7 @@ var Schema = append([]string{
 	`CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, v TEXT NOT NULL)`,
 	`CREATE TABLE IF NOT EXISTS schedules (id TEXT PRIMARY KEY, made INTEGER NOT NULL, body TEXT NOT NULL, zone TEXT NOT NULL, next INTEGER NOT NULL DEFAULT 0, last INTEGER NOT NULL DEFAULT 0, owed INTEGER NOT NULL DEFAULT 0)`,
 	`CREATE TABLE IF NOT EXISTS keys (name TEXT PRIMARY KEY, v BLOB NOT NULL)`,
+	`CREATE TABLE IF NOT EXISTS dashboard (address TEXT NOT NULL, token TEXT NOT NULL, notice INTEGER NOT NULL)`,
 	`CREATE TABLE IF NOT EXISTS notices (at INTEGER NOT NULL, kind TEXT NOT NULL, body TEXT NOT NULL)`,
 	`CREATE TABLE IF NOT EXISTS kept (path TEXT PRIMARY KEY, at INTEGER NOT NULL, body BLOB NOT NULL)`,
 }, live.Schema...)
@@ -106,6 +107,8 @@ type API struct {
 	mux   http.Handler
 	tries *httpx.LoginLimiter
 	box   *box
+
+	dashboard *dashboard
 
 	mu         sync.Mutex
 	challenges map[string]time.Time
@@ -140,6 +143,9 @@ func New(ctx context.Context, o Options) (*API, error) {
 	}
 	a.closing, a.endLines = context.WithCancel(context.Background())
 	a.box = newBox(a)
+	if a.dashboard, err = newDashboard(ctx, a); err != nil {
+		return nil, err
+	}
 	a.routes()
 	return a, nil
 }
@@ -152,6 +158,7 @@ func (a *API) SetUp(s *Setup) { a.setup.Store(s) }
 func (a *API) Run(ctx context.Context) {
 	var all sync.WaitGroup
 	all.Go(func() { a.box.follow(ctx) })
+	all.Go(func() { a.dashboard.follow(ctx) })
 	all.Go(func() {
 		tick := time.NewTicker(5 * time.Second)
 		defer tick.Stop()
@@ -287,6 +294,17 @@ func (a *API) routes() {
 	in("PUT schedules/{id}", a.putSchedule)
 	in("DELETE schedules/{id}", a.dropSchedule)
 	in("POST schedules/{id}/run", a.runSchedule)
+
+	d := a.dashboard
+	in("GET dashboard", d.get)
+	in("DELETE dashboard", d.drop)
+	in("GET dashboard/pair", d.getPair)
+	in("POST dashboard/pair", d.beginPair)
+	in("GET waits", d.relay)
+	for _, part := range []string{"pulls", "runs"} {
+		in("GET "+part, d.relay)
+		in(part+"/{rest...}", d.relay)
+	}
 
 	// Everything else that devrexd knows.
 	for _, part := range boxParts {

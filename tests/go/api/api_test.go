@@ -90,12 +90,12 @@ func (b *box) done() string {
 
 type world struct {
 	services *pushServices
-	t     *testing.T
-	api   *api.API
-	box   *box
-	clock *sys.FakeClock
-	web   *httptest.Server
-	inner *http.ServeMux
+	t        *testing.T
+	api      *api.API
+	box      *box
+	clock    *sys.FakeClock
+	web      *httptest.Server
+	inner    *http.ServeMux
 }
 
 func start(t *testing.T) *world {

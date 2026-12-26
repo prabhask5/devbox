@@ -133,6 +133,11 @@ func (g *Gateway) health() Health {
 		if g.pool.low {
 			add(g.pool.problem())
 		}
+		if g.devrexOn() {
+			for _, problem := range g.api.Trouble() {
+				add(problem)
+			}
+		}
 		if sshd := g.sshd.Load(); sshd != nil {
 			for _, problem := range sshd.problems(now, g.t.WakeFailedFor) {
 				add(problem)

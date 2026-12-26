@@ -736,7 +736,7 @@ func (c *codex) said(ctx context.Context, method string, params json.RawMessage)
 			if strings.Contains(kind, "usageLimit") {
 				kind = "rate_limit"
 				if at := c.resets(ctx); at > 0 {
-					c.s.pauses(ctx, at, text)
+					c.s.pauses(ctx, at)
 					return
 				}
 			}

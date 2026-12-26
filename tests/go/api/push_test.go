@@ -15,6 +15,7 @@ import (
 	"io"
 	"math/big"
 	"net/http"
+	"net/http/httptest"
 	"slices"
 	"strings"
 	"sync"
@@ -33,6 +34,8 @@ type pushServices struct {
 	mu      sync.Mutex
 	devices map[string]*pushDevice
 	answers []int // what they answer next; then 201
+	// The standards dashboard at ci.example.com; elsewhere there is a page.
+	far *httptest.Server
 }
 
 type pushDevice struct {
@@ -65,6 +68,14 @@ func (p *pushServices) got(url string) []string {
 }
 
 func (p *pushServices) RoundTrip(r *http.Request) (*http.Response, error) {
+	switch {
+	case r.URL.Host == "ci.example.com":
+		out := r.Clone(r.Context())
+		out.URL.Host = p.far.Listener.Addr().String()
+		return p.far.Client().Transport.RoundTrip(out)
+	case strings.HasSuffix(r.URL.Host, ".example.com"):
+		return &http.Response{StatusCode: 200, Header: http.Header{"Content-Type": {"text/html"}}, Body: io.NopCloser(strings.NewReader("<h1>Sign in")), Request: r}, nil
+	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	answer := func(code int) (*http.Response, error) {
