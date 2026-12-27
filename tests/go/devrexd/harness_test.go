@@ -117,6 +117,28 @@ func start(t *testing.T) *harness {
 	}}}
 	h.open()
 	t.Cleanup(h.close)
+	t.Cleanup(func() {
+		if !t.Failed() {
+			return
+		}
+		pids, _ := filepath.Glob("/proc/[0-9]*/environ")
+		for _, p := range pids {
+			env, _ := os.ReadFile(p)
+			if !strings.Contains(string(env), home) {
+				continue
+			}
+			cmd, _ := os.ReadFile(filepath.Join(filepath.Dir(p), "cmdline"))
+			var names []string
+			for _, v := range strings.Split(string(env), "\x00") {
+				n, val, _ := strings.Cut(v, "=")
+				if strings.HasPrefix(n, "XDG") || strings.HasPrefix(n, "OPENCODE_CONFIG") || n == "HOME" || strings.Contains(n, "SYSTEMD") {
+					n += "=" + val
+				}
+				names = append(names, n)
+			}
+			t.Logf("DBG %.120q %v", string(cmd), names)
+		}
+	})
 	return h
 }
 
