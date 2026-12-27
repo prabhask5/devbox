@@ -104,6 +104,8 @@ self.addEventListener("fetch", (e) => {
   if (e.request.method !== "GET" || at.origin !== self.location.origin) return;
   // The API answers for itself, and so does whatever stands in front of the gateway.
   if (/^\/(api|cdn-cgi|__devbox)\//.test(at.pathname)) return;
+  // The demo has files of its own under its own path, and works without a sign-in: not from here.
+  if (/^\/demo(\/|$)/.test(at.pathname)) return;
   if (e.request.mode === "navigate") e.respondWith(page(e));
   else if (at.pathname.startsWith("/assets/")) e.respondWith(file(e.request));
 });

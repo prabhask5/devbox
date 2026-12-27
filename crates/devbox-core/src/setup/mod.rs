@@ -196,6 +196,10 @@ pub struct UpOptions {
     /// DevRex's address and the editor's under names of the house (`dev.home`, `code.home`), on a
     /// server whose embedder gives it some; `None` keeps the ones there are.
     pub home: Option<Vec<passkey::HomeAddress>>,
+    /// Your program routes DevRex's address and the editor's itself, once the plan is agreed to (in
+    /// `UpExtras::applied`). Without it, a server of devbox 1 stops here until DevRex's address leads
+    /// to the gateway.
+    pub routes_follow: bool,
     /// The SSH host, when it is not `devbox.<domain>`.
     pub ssh_host: Option<String>,
     /// The Incus instance.

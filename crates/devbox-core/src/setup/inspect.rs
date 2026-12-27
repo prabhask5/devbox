@@ -2296,7 +2296,7 @@ fn key_checks(system: &dyn System, paths: &Paths, config: &Value, checks: &mut C
         } else {
             cannot.join("; ")
         },
-        Fix::say("on that computer, put the key back in its agent (on a Mac, `/usr/bin/ssh-add --apple-use-keychain ~/.ssh/id_ed25519`), or let it in again: in DevRex, Settings, Computers"),
+        Fix::say("on that computer, put the key back in its agent (on a Mac, `/usr/bin/ssh-add --apple-use-keychain ~/.ssh/id_ed25519`), or let it in again: in DevRex, Settings, Your Mac"),
     );
 }
 

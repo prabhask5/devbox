@@ -62,4 +62,4 @@ Your devbox
   SSH      devbox.example.com
   Repositories    not cloned or synced: there is no GitHub token. `devbox up` on a terminal asks for one
 
-  A computer   in DevRex, Settings, Computers: one block to paste, and `ssh devbox` works there
+  A computer   in DevRex, Settings, Your Mac: one block to paste, and `ssh devbox` works there

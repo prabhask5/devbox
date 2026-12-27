@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -209,8 +210,12 @@ func TestPullRequestsAndRunsAreTheDashboards(t *testing.T) {
 		{"id":7,"kind":"ci","mood":"bad","what":"nightly","title":"The nightly failed","text":"x","repo":"dev/feed","run":11}]}`
 	d.mu.Unlock()
 	d.names <- "notice"
-	eventually(t, "the notifications", func() bool { return len(w.services.Got(onPhone)) == 2 })
-	if got := strings.Join(w.services.Got(onPhone), "; "); !strings.Contains(got, "#7 failed twice | 3 tests | /pulls/feed/7") || !strings.Contains(got, "The nightly failed | x | /runs/feed/11") {
+	// (Its own sign-in reaches the phone too when it is sent after the phone asked for pushes.)
+	told := func() []string {
+		return slices.DeleteFunc(w.services.Got(onPhone), func(n string) bool { return strings.HasPrefix(n, "New sign-in") })
+	}
+	eventually(t, "the notifications", func() bool { return len(told()) == 2 })
+	if got := strings.Join(told(), "; "); !strings.Contains(got, "#7 failed twice | 3 tests | /pulls/feed/7") || !strings.Contains(got, "The nightly failed | x | /runs/feed/11") {
 		t.Errorf("notifications: %s", got)
 	}
 

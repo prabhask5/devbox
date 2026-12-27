@@ -46,6 +46,8 @@ const others: Plugin = {
 };
 
 export default defineConfig({
+  // Files are named beside each other, so that the gateway can serve them under /demo too.
+  base: "./",
   plugins: [others],
   // Every file has a name of its own content's hash, so that the gateway lets browsers keep it for
   // good; no data: URLs, which the page's policy refuses.

@@ -694,8 +694,14 @@ fn a_server_of_devbox_1_is_left_alone_until_dev_leads_to_it() {
     let before = system.files();
     let (code, said) = up(&system);
     assert_eq!(code, ExitCode::from(2), "{said}");
-    assert!(said.contains("moi does not route it to the gateway yet: update moi, which adds the route, then run `devbox up`. Nothing was changed."), "{said}");
+    assert!(said.contains("moi does not route it to the gateway yet: with the newest moi, `moi devbox update` at a terminal adds the route. Nothing was changed."), "{said}");
     assert_eq!(system.files(), before);
+
+    // moi makes the route itself once the plan is agreed to: nothing has to answer before.
+    let options = setup::UpOptions { routes_follow: true, ..setup::UpOptions::default() };
+    let report = setup::up(&system, &options, &mut setup::Yes).unwrap();
+    assert_eq!(report.dev_host, "dev.example.com");
+    assert!(system.text("/etc/devbox/dev.json").is_some());
 
     // It answers: devbox 2 is set up.
     let system = moi();
@@ -705,4 +711,120 @@ fn a_server_of_devbox_1_is_left_alone_until_dev_leads_to_it() {
         said.contains("moi's routes: https://dev.example.com and https://code.example.com to "),
         "{said}"
     );
+}
+
+/// An embedder can see that the server runs a devbox of an earlier major than its own.
+#[test]
+fn an_earlier_major_is_said_and_the_same_one_is_not() {
+    let system = dokploy();
+    let paths = setup::Paths::default();
+    let installed = |tag: &str| {
+        let (to, at) = (format!("releases/{tag}"), Path::new("/usr/local/lib/devbox/current"));
+        system.symlink(Path::new(&to), at).unwrap();
+        update::behind(&system, &paths)
+    };
+    assert_eq!(installed("v1.23.0").as_deref(), Some("v1.23.0"));
+    assert_eq!(installed(&format!("v{}", devbox_core::CORE_VERSION)), None);
+    assert_eq!(installed("v99.0.0"), None);
+}
+
+/// What an embedder does before an update: said in the question, done once it is agreed to and
+/// before anything is installed; where it fails, nothing is.
+#[test]
+fn an_embedders_work_comes_before_the_update() {
+    use devbox_core::commands::{Front, UpdateExtras, update_with};
+    use devbox_core::setup::update::UpdateReport;
+    use devbox_core::talk::Answers;
+
+    struct Route(Vec<String>, Result<(), String>);
+    impl UpdateExtras for Route {
+        fn before_said(&mut self, planned: &UpdateReport) -> Option<String> {
+            Some(format!("moi routes dev.example.com for {}", planned.to))
+        }
+        fn before(
+            &mut self,
+            planned: &UpdateReport,
+            _: &mut dyn std::io::Write,
+        ) -> Result<(), String> {
+            self.0.push(planned.to.clone());
+            self.1.clone()
+        }
+        fn after(&mut self, updated: &UpdateReport, _: &mut dyn std::io::Write) {
+            self.0.push(format!("after {}", updated.to));
+        }
+    }
+    let run = |answer: &'static str, yes: bool, result: Result<(), String>| {
+        let (system, _) = host(|_| printed(""));
+        publish(&system, "v1.2.0", false);
+        let asked = std::cell::RefCell::new(String::new());
+        let reply = |question: &str, _: bool| {
+            asked.borrow_mut().push_str(question);
+            Some(answer.to_owned())
+        };
+        let terminal = Answers::new(&reply);
+        let front = Front { system: &system, program: "moi devbox", terminal: &terminal };
+        let mut extras = Route(Vec::new(), result);
+        let mut out = Vec::new();
+        let done =
+            update_with(&front, &UpdateOptions::default(), (yes, false), &mut extras, &mut out);
+        (done.map_err(|why| why.message), extras.0, current(&system), asked.into_inner())
+    };
+    let (done, did, now, asked) = run("y", false, Ok(()));
+    assert!(done.unwrap().changed);
+    assert_eq!(
+        (did, now.as_str()),
+        (vec!["v1.2.0".to_owned(), "after v1.2.0".to_owned()], "releases/v1.2.0")
+    );
+    assert!(
+        asked
+            .replace('\n', " ")
+            .contains("first, moi routes dev.example.com for v1.2.0. Then v1.2.0"),
+        "{asked}"
+    );
+    // A dry run says it, and does nothing.
+    let (system, _) = host(|_| printed(""));
+    let terminal = Answers::new(&|_: &str, _: bool| None);
+    let front = Front { system: &system, program: "moi devbox", terminal: &terminal };
+    let mut extras = Route(Vec::new(), Ok(()));
+    let mut out = Vec::new();
+    let dry = UpdateOptions { dry_run: true, ..UpdateOptions::default() };
+    update_with(&front, &dry, (false, false), &mut extras, &mut out).unwrap();
+    let out = String::from_utf8(out).unwrap();
+    assert!(out.ends_with("\nBefore that, moi routes dev.example.com for v1.2.0.\n"), "{out}");
+    assert_eq!(extras.0, Vec::<String>::new());
+    // A no: neither.
+    let (done, did, now, _) = run("n", false, Ok(()));
+    assert!(!done.unwrap().changed);
+    assert_eq!((did.len(), now.as_str()), (0, "releases/v1.1.0"));
+    // Agreed to beforehand, and it fails.
+    let (done, did, now, asked) = run("", true, Err("Cloudflare said no".to_owned()));
+    assert_eq!(done.unwrap_err(), "devbox update: Cloudflare said no");
+    assert_eq!((did.len(), now.as_str(), asked.as_str()), (1, "releases/v1.1.0", ""));
+}
+
+/// An update at a terminal that brings DevRex ends as a first `up` does: with the link that makes
+/// the passkey. At night the command is said.
+#[test]
+fn an_update_ends_with_the_passkey_while_nobody_can_sign_in() {
+    use devbox_core::commands::{self, Front};
+    use devbox_core::talk::Answers;
+    use devbox_tests::hosts::{LINK, NO_PASSKEY};
+
+    let updated = |yes: bool| {
+        let (system, _) = host(|_| printed(""));
+        publish(&system, "v1.2.0", false);
+        NO_PASSKEY.set(true);
+        LINK.set(vec!["new", "used"]);
+        let agree = |_: &str, _: bool| Some("y".to_owned());
+        let terminal = Answers::new(&agree);
+        let front = Front { system: &system, program: "devbox", terminal: &terminal };
+        let mut out = Vec::new();
+        commands::update(&front, &UpdateOptions::default(), (yes, false), &mut out).unwrap();
+        String::from_utf8(out).unwrap()
+    };
+    let out = updated(false);
+    assert!(out.contains("https://dev.example.com/link/"), "{out}");
+    assert!(out.ends_with("Your devbox is ready.\n"), "{out}");
+    let out = updated(true);
+    assert!(out.contains("Nobody can sign in to DevRex yet: `devbox passkey`"), "{out}");
 }

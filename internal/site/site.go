@@ -55,6 +55,10 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	name := strings.TrimPrefix(path.Clean("/"+r.URL.Path), "/")
+	base := "/"
+	if rest, ok := strings.CutPrefix(name, "demo"); ok && (rest == "" || rest[0] == '/') {
+		base, name = "/demo/", strings.TrimPrefix(rest, "/")
+	}
 	if info, err := fs.Stat(h.files, name); err != nil || info.IsDir() || name == "index.html" {
 		if strings.HasPrefix(name, "assets/") {
 			// A file of another release: the page that asks for it is older than this gateway.
@@ -85,14 +89,27 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "not readable", http.StatusInternalServerError)
 		return
 	}
+	switch name {
+	case "index.html":
+		body = at(base, body)
+	case "manifest.webmanifest":
+		body = bytes.ReplaceAll(body, []byte(`: "/`), []byte(`: "`+base))
+	}
 	if compresses(name) {
 		header.Set("Vary", "Accept-Encoding")
 		if strings.Contains(r.Header.Get("Accept-Encoding"), "gzip") {
 			header.Set("Content-Encoding", "gzip")
-			body = h.compressed(name, body)
+			body = h.compressed(base+name, body)
 		}
 	}
 	http.ServeContent(w, r, "", time.Time{}, bytes.NewReader(body))
+}
+
+// at gives the page its files' addresses under base. The build leaves them relative ("./assets/…"),
+// and the scripts and styles find each other beside themselves. So all the demo loads is under /demo,
+// and that one path can be left open where a sign-in stands in front of the rest.
+func at(base string, page []byte) []byte {
+	return bytes.ReplaceAll(page, []byte(`="./`), []byte(`="`+base))
 }
 
 // slot is where the page learns which address its API is at, when that is not its own.
@@ -113,7 +130,7 @@ func (h *Handler) ServeAt(w http.ResponseWriter, api string) {
 	header.Set("Content-Security-Policy", strings.Replace(policy, "connect-src 'self'", "connect-src 'self' "+api+" "+socket, 1))
 	header.Set("Cache-Control", "no-store")
 	header.Set("Content-Type", "text/html; charset=utf-8")
-	_, _ = w.Write(bytes.Replace(body, []byte(slot), []byte(slot[:len(slot)-1]+html.EscapeString(api)+`"`), 1))
+	_, _ = w.Write(bytes.Replace(at("/", body), []byte(slot), []byte(slot[:len(slot)-1]+html.EscapeString(api)+`"`), 1))
 }
 
 // Has says whether a path is one of the app's built files, which have names of their own content.

@@ -747,7 +747,7 @@ fn devrex(
 /// is changed there before DevRex's own address leads here too, so that the daily update, which
 /// asks nobody, leaves devbox 1 running until it does.
 fn reachable(c: &Context, host: &Host, desired: &Desired) -> Result<(), SetupError> {
-    if host.existing.is_none() || c.system.exists(&c.paths.devrex()) {
+    if c.options.routes_follow || host.existing.is_none() || c.system.exists(&c.paths.devrex()) {
         return Ok(());
     }
     let dev = &desired.devrex.host;
@@ -769,11 +769,11 @@ fn reachable(c: &Context, host: &Host, desired: &Desired) -> Result<(), SetupErr
         return Ok(());
     }
     let service = desired.config["routing"]["service_url"].as_str().unwrap_or_default();
-    fail(match embedder(c) {
-        Some(by) => format!(
-            "DevRex gets an address of its own, https://{dev}, and {by} does not route it to the gateway yet: update {by}, which adds the route, then run `devbox up`. Nothing was changed."
+    fail(match (embedder(c), command(c)) {
+        (Some(by), Some(command)) => format!(
+            "DevRex gets an address of its own, https://{dev}, and {by} does not route it to the gateway yet: with the newest {by}, `{command} update` at a terminal adds the route. Nothing was changed."
         ),
-        None => format!(
+        _ => format!(
             "DevRex gets an address of its own: route https://{dev} to {service}, as https://{} is, then run `devbox up`. Nothing was changed.",
             desired.code_host
         ),
